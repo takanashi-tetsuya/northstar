@@ -754,7 +754,7 @@ require_module_literal crates/contexts/roster/northstar-roster-postgres/src/rost
   'roster mutation still writes users directly'
 require_module_literal crates/contexts/room/northstar-room-postgres/src/mix.rs 'SELECT northstar_user_bump_roster_version($1)' \
   'MIX roster mutation still writes users directly'
-require_literal "$omemo_recovery_source" 'SELECT northstar_user_consume_recovery_generation($1,$2,$3)' \
+require_module_literal crates/contexts/auth/northstar-auth-postgres/src/omemo_recovery.rs 'SELECT northstar_user_consume_recovery_generation($1,$2,$3)' \
   'OMEMO recovery does not use the exact bearer/generation capability'
 require_module_literal crates/contexts/workflows/northstar-data-tools/src/pie.rs 'production PIE import requires MIGRATOR_DATABASE_URL_FILE' \
   'offline PIE import was not moved behind the stopped migrator boundary'

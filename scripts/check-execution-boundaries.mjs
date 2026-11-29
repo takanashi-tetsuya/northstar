@@ -30,7 +30,7 @@ const files = {
 // Sources read as whole production modules (the file plus its non-test
 // child module files), so items keep being found after a module split.
 const productionModules = new Set([
-  'bosh', 'mix', 'mixCore', 'mixDb', 'state',
+  'authDb', 'bosh', 'mix', 'mixCore', 'mixDb', 'state',
 ]);
 
 // These directories hold independently owned modules, so read the file plus

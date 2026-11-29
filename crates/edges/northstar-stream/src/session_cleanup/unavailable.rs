@@ -12,12 +12,11 @@ use northstar_session_application::sm_teardown_presence::{
     TerminalPresenceTarget, TerminalRouteCandidate,
 };
 use northstar_xmpp_types::jid_text::bare_jid;
-use std::{
-    future::Future,
-    sync::{atomic::Ordering, Arc},
-};
+use std::{future::Future, sync::Arc};
 
+mod local_candidates;
 mod retry;
+use local_candidates::{local_candidates, AvailableAudience};
 
 /// Cluster and federation delivery bound by the composition root.
 pub trait SessionCleanupUnavailablePorts: Send + Sync {
@@ -74,61 +73,52 @@ where
         mut request: TerminalPresenceRequest<'a>,
     ) -> Result<Option<TerminalPresenceAudience>> {
         request.local_domain = &self.local_domain;
-        let mut routes: Vec<_> = self
-            .recipients
-            .iter()
-            .filter(|entry| entry.routable.load(Ordering::Acquire))
-            .map(|entry| {
-                let recipient = entry.value();
-                TerminalRouteCandidate {
-                    route: TerminalRoute {
-                        full_jid: entry.key().clone(),
-                        account_id: recipient.user_id,
-                        auth_generation: recipient.auth_generation,
-                        connection_id: recipient.connection_id,
-                        node_id: None,
-                    },
-                    expects_active: recipient
-                        .privacy_active
-                        .read()
-                        .unwrap_or_else(|poisoned| poisoned.into_inner())
-                        .is_some(),
-                    available: recipient.available.load(Ordering::Acquire),
-                }
-            })
-            .collect();
         // A directed withdrawal uses its recorded transport even when its
         // recipient is no longer available. Policy will still fence its account.
-        if request.available {
-            // This list is only a hint for remote route discovery. Subscription
-            // direction and every policy decision are sampled by the final read.
-            let mut peers = match self.policy.roster_subscribers(request.owner_id).await {
-                Ok(peers) => peers,
+        let mut grants = Vec::new();
+        for entry in request.directed {
+            if let Some(grant) = DirectedGrant::decode(entry)? {
+                grants.push(grant);
+            }
+        }
+        // The roster list is only a hint for local and remote route discovery.
+        // Subscription direction and every policy decision are sampled by the
+        // final read; without the hint, every available local route stays.
+        let peers = if request.available {
+            let (mut peers, complete) = match self.policy.roster_subscribers(request.owner_id).await
+            {
+                Ok(peers) => (peers, true),
                 Err(error) => {
                     tracing::warn!(?error, "could not discover remote terminal presence peers");
-                    Vec::new()
+                    (Vec::new(), false)
                 }
             };
             peers.push(bare_jid(request.full_jid).to_owned());
             peers.sort_unstable();
             peers.dedup();
-            for peer in peers {
-                if northstar_xmpp_types::jid::CanonicalJid::parse_bare(&peer)
-                    .is_ok_and(|jid| jid.domainpart() == self.local_domain)
-                {
-                    match self.ports.capture_remote_routes(&peer).await {
-                        Ok(captured) => routes.extend(captured),
-                        Err(error) => {
-                            tracing::warn!(?error, %peer, "could not capture remote terminal presence routes")
-                        }
+            Some((peers, complete))
+        } else {
+            None
+        };
+        let audience = match &peers {
+            None => AvailableAudience::DirectedOnly,
+            Some((peers, true)) => AvailableAudience::Peers(peers),
+            Some((_, false)) => AvailableAudience::Any,
+        };
+        let mut routes = local_candidates(&self.recipients, audience, &grants);
+        for peer in peers.iter().flat_map(|(peers, _)| peers) {
+            if northstar_xmpp_types::jid::CanonicalJid::parse_bare(peer)
+                .is_ok_and(|jid| jid.domainpart() == self.local_domain)
+            {
+                match self.ports.capture_remote_routes(peer).await {
+                    Ok(captured) => routes.extend(captured),
+                    Err(error) => {
+                        tracing::warn!(?error, %peer, "could not capture remote terminal presence routes")
                     }
                 }
             }
         }
-        for entry in request.directed {
-            let Some(grant) = DirectedGrant::decode(entry)? else {
-                continue;
-            };
+        for grant in grants {
             if routes
                 .iter()
                 .any(|candidate| candidate.route.same_transport(&grant.route))

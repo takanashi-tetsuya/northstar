@@ -2350,6 +2350,7 @@ C6-15、C7-03、C7-08、C7-12、C7-16），其他採審計的預設。C6 與 C7 
 | WP-758 | C7-11，C7-17 的 room 部分，C7-03 的 MUC 部分：room-application 的 `RoomDeliveryPolicyReader` 以一個唯讀陳述式把一批查詢（擷取的帳號與路由、可見的對象、可選的真實對象、stanza 種類）判為 Allow、PrivacyDenies、Blocked 或 StaleRoute，預期的 active 清單過期或不見時 fail closed。MUC 加入與重新加入省略被拒對象的 presence 與歷史，保留 self-presence、狀態碼、主題與錯誤；匿名房間的真實對象比對只在內部；拒絕邀請檢查房間與真實寄件者，離線儲存依收件者的預設清單。MIX 的 live 與持久頻道副本套用確切資源的隱私，遠端 relay 在一個 repeatable-read 快照讀 PAM 成員與政策；管理與 return-control IQ 豁免，直接邀請沿用 `CommunicationPolicyReader`。wire 與 ledger 不變。6 個 DB 測試 |
 | WP-759 | C7-12、19，C7-03 與 C7-16 的 PubSub／Profile 部分：`NotificationAdmission` 為 Service 或 PepPublisher 來源授權一個 `NotificationRecipient`（full JID、帳號、驗證 generation、連線、active 清單），回 Accepted、Suppressed 或 Retry；收件者的預設清單只在資源沒有 active 選擇時適用（C7-12，使用者決定）。PubSub outbox、PEP 重播與最後項目的 port 用一個聯合的封鎖與隱私 admission；presence 重播的 port 改讀 `CommunicationPolicyReader`，不再刷新租約，過期或不見的選擇 fail closed（取消 S46 的 PubSub 例外，C7-03）。Profile 的 `OwnerPrivacyPolicy` 載入評估對象相關的所有名冊事實並重用 kernel 評估器，訂閱資格仍由受眾決定。最後的轉交指向擷取的確切路由，本地與叢集的自我投遞同一規則。4 個 DB 測試；presence 重播的測試名稱不變，改為斷言不刷新租約 |
 | WP-760 | 記錄階段；新增 CI 執行的 `roster-presence-db-wsl.sh`，登記 S51 的 79 個資料庫測試；stateful 資料庫 lane 的接續與取消夾具涵蓋 7 個套件 |
+| WP-763 | 完成：修正 S51 推送後的 CI 失敗：終止 presence 只擷取最終受眾讀取會採用的本地路由（可用的訂閱者與本帳號路由，以及 directed 授權的確切連線），每次斷線不再把整個 session 表送進 SQL，production envelope 的殘留記憶體回到基準；`roster-presence-db-wsl.sh` 記錄並刪除 MUC harness 自建的 schema | 見 `git log --grep '\[WP-763\]'` |
 
 讀寫規則：
 
@@ -2797,6 +2798,11 @@ S51 後最大的生產檔仍是 `northstar-message-core` 的 `jingle.rs`（1,376
     `gpt-6.2-sol`）執行，呼叫方式與
     限制同第 8 點，`model_reasoning_effort` 依任務難度選擇；第 1、3、4、7 點與第 9 點的機械搬移做法照舊。agy 恢復後回到
     第 9 點。
+11. 直接實作（S52 起，2026-11-29）：Codex 額度用盡（至 2026-12-03）且 agy 仍不可用期間，使用者選擇由架構
+    負責人直接修改程式；第 1、3、7 點照舊，機械搬移仍以 `check-move-only.mjs` 驗證。S51 首次推送後 CI 失敗的
+    教訓（WP-763）：新增的 DB runner 在推送前必須以 CI 實際執行的腳本跑過一次（含其 trap 與清理），逐一執行
+    測試的等價 harness 不能取代；production envelope 的記憶體比較在同一台機器上以 4 核（`taskset -c 0-3`，與 CI
+    相同）分別跑基準與候選版本，全核的結果噪音過大，不能用來二分。
 
 WP 規格固定包含：目標、允許修改的檔案、不得改變的語義（SQL、migration、鎖、交易、wire、
 錯誤訊息、門禁強度）、不得觸碰的證據檔、退出檢查。

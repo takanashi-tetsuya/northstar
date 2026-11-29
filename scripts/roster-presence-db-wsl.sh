@@ -8,12 +8,71 @@ set -euo pipefail
 # presence decisions and projection, and the room/PubSub policy
 # readers. Every test runs exactly once against one fully migrated
 # isolated schema; tests that need their own schema create and remove
-# it themselves.
+# it themselves through the MUC harness, which records each schema and
+# its ownership token in a private log so that an interrupted run still
+# removes it.
 
 project_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 source "$project_dir/scripts/lib/isolated-test-schema.sh"
 northstar_start_test_schema "northstar_roster_presence_" "roster presence"
+
+schema_log="$(umask 077 && mktemp --tmpdir="${TMPDIR:-/tmp}" northstar-roster-presence-schemas.XXXXXXXX)"
+export XMPP_TEST_CREATED_SCHEMA_LOG="$schema_log"
+
+drop_recorded_schemas() {
+  local failed=0 schema token trailing remains
+  while IFS=' ' read -r schema token trailing || [[ -n "${schema:-}${token:-}${trailing:-}" ]]; do
+    [[ -n "${schema:-}${token:-}${trailing:-}" ]] || continue
+    if [[ -n "${trailing:-}" || ! "$schema" =~ ^room_delivery_policy_[a-f0-9]{32}$ ||
+          ! "$token" =~ ^[a-f0-9]{32}$ ]]; then
+      echo "refusing unsafe entry from the roster presence schema log" >&2
+      failed=1
+      continue
+    fi
+    if ! PGPASSWORD=xmpp-test-password psql "${northstar_schema_database_args[@]}" \
+      --set ON_ERROR_STOP=1 \
+      --command "DO \$northstar_schema_cleanup\$
+                 DECLARE observed_token TEXT;
+                 BEGIN
+                   IF to_regnamespace('$schema') IS NULL THEN RETURN; END IF;
+                   EXECUTE 'SELECT token FROM \"$schema\".northstar_test_schema_guard WHERE singleton FOR UPDATE'
+                     INTO STRICT observed_token;
+                   IF observed_token <> '$token' THEN
+                     RAISE EXCEPTION 'schema ownership guard mismatch';
+                   END IF;
+                   EXECUTE 'DROP SCHEMA \"$schema\" CASCADE';
+                 END
+                 \$northstar_schema_cleanup\$" >/dev/null; then
+      echo "refusing or unable to delete a recorded room delivery policy schema: $schema" >&2
+      failed=1
+      continue
+    fi
+    remains="$(PGPASSWORD=xmpp-test-password psql "${northstar_schema_database_args[@]}" \
+      --tuples-only --no-align \
+      --command "SELECT EXISTS(SELECT 1 FROM pg_namespace WHERE nspname='$schema')" \
+      2>/dev/null || printf unknown)"
+    if [[ "$remains" != f ]]; then
+      echo "recorded room delivery policy schema was not removed: $schema (exists=$remains)" >&2
+      failed=1
+    fi
+  done < "$schema_log"
+  return "$failed"
+}
+
+cleanup_roster_presence_schemas() {
+  local status=$?
+  set +e
+  if drop_recorded_schemas; then
+    rm -f -- "$schema_log" || status=1
+  else
+    echo "roster presence schema log retained for manual recovery: $schema_log" >&2
+    status=1
+  fi
+  (exit "$status")
+  northstar_cleanup_test_schema
+}
+trap cleanup_roster_presence_schemas EXIT
 
 cd "$project_dir"
 northstar_use_test_toolchain "$project_dir"

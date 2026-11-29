@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
-import { readModuleParts, readProductionModule, readRoleSplitFile, rustItemBody } from './lib/source-module.mjs';
+import { findRustItem, readModuleParts, readProductionModule, readRoleSplitFile, rustItemBody } from './lib/source-module.mjs';
 
 const root = new URL('../', import.meta.url);
 const read = (path) => readFile(new URL(path, root), 'utf8');
@@ -20,7 +20,7 @@ const [abuseSources, envExample, apiRouter, authRoutes, reportRoutes, messaging,
   read('.env.example'),
   readRoleSplitFile('crates/edges/northstar-http/src/lib.rs'), read('crates/edges/northstar-http/src/auth_routes.rs'),
   read('crates/edges/northstar-http/src/reports.rs'),
-  readProductionModule('crates/contexts/message/northstar-message-xmpp/src/messaging.rs'), readProductionModule('crates/edges/northstar-stream/src/protocol/misc.rs'), read('crates/edges/northstar-stream/src/protocol/ibr.rs'), read('crates/contexts/workflows/northstar-workflows/src/account_repository.rs'),
+  readProductionModule('crates/contexts/message/northstar-message-xmpp/src/messaging.rs'), readProductionModule('crates/edges/northstar-stream/src/protocol/misc.rs'), read('crates/edges/northstar-stream/src/protocol/ibr.rs'), readProductionModule('crates/contexts/workflows/northstar-workflows/src/account_repository.rs'),
   read('migrations/0009_abuse_reports.sql'), read('migrations/0078_message_pow_admissions.sql'),
   read('migrations/0084_pow_intent_v2.sql'), read('migrations/0100_parallel_pow_challenges.sql'), read('migrations/0101_durable_account_deletion_recovery.sql'), Promise.all([
     read('src/node/workers/maintenance.rs'),
@@ -76,10 +76,7 @@ assert.match(ratedAdmission, /\blet request = MessageAdmissionRequest \{[^{}]*\b
 assert.match(powIntentMigration, /protocol_version SMALLINT NOT NULL DEFAULT 1/);
 assert.match(powIntentMigration, /intent_method[\s\S]*intent_path[\s\S]*body_sha256[\s\S]*server_nonce[\s\S]*issued_at/,
   'durable challenges must store every v2 intent/time/nonce component');
-const xmppRegistration = accountRepository.slice(
-  accountRepository.indexOf('async fn register('),
-  accountRepository.indexOf('async fn change_password('),
-);
+const xmppRegistration = findRustItem(accountRepository, 'async fn register_body(').text;
 assert.match(xmppRegistration, /password_work: northstar_security::password_work::PasswordWorkReservation/,
   'the registration transaction must require the service-reserved CPU permit');
 assert.doesNotMatch(xmppRegistration, /verify_or_allow_in_tx\(/,

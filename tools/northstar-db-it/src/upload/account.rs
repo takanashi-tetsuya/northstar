@@ -146,6 +146,21 @@ fn upload_cascade_capacity_requires_explicit_immutable_provenance() {
         include_str!(
             "../../../../crates/contexts/workflows/northstar-workflows/src/account_lifecycle.rs"
         ),
+        include_str!(
+            "../../../../crates/contexts/workflows/northstar-workflows/src/account_lifecycle/delete_projection.rs"
+        ),
+        include_str!(
+            "../../../../crates/contexts/workflows/northstar-workflows/src/account_lifecycle/epoch_publication.rs"
+        ),
+        include_str!(
+            "../../../../crates/contexts/workflows/northstar-workflows/src/account_lifecycle/password.rs"
+        ),
+        include_str!(
+            "../../../../crates/contexts/workflows/northstar-workflows/src/account_lifecycle/quiesce.rs"
+        ),
+        include_str!(
+            "../../../../crates/contexts/workflows/northstar-workflows/src/account_lifecycle/registration.rs"
+        ),
         northstar_data_tools::pie::module_source().as_str(),
         include_str!(
             "../../../../crates/contexts/workflows/northstar-data-tools/src/pie_repository.rs"
@@ -154,7 +169,7 @@ fn upload_cascade_capacity_requires_explicit_immutable_provenance() {
         assert!(!source.contains("INSERT INTO upload_cleanup_queue"));
     }
     let account_delete = include_str!(
-        "../../../../crates/contexts/workflows/northstar-workflows/src/account_lifecycle.rs"
+        "../../../../crates/contexts/workflows/northstar-workflows/src/account_lifecycle/delete_projection.rs"
     )
     .split("async fn delete_user_with_roster_inner<")
     .nth(1)

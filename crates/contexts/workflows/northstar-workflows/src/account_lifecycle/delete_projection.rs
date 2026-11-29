@@ -1,0 +1,389 @@
+//! Permanent account removal with its roster and presence projection.
+
+use super::*;
+
+pub type RemovedRosterItem = (String, Option<String>, String, Option<String>);
+
+#[derive(Debug)]
+pub struct RemovedAccount {
+    pub roster: Vec<RemovedRosterItem>,
+    /// Exact committed roster-version snapshots for affected local contacts.
+    pub reverse_roster_changes: Vec<(Uuid, String, northstar_roster_core::RosterChange)>,
+}
+
+pub struct AdminDeletionFence<'a> {
+    pub actor_id: Uuid,
+    pub actor_username: &'a str,
+    pub actor_generation: i64,
+    pub claim_token: &'a str,
+    pub node: &'a str,
+    pub target_digest: &'a [u8],
+    pub complete_command: bool,
+    pub result_payload: &'a str,
+}
+
+/// Atomically snapshot every presence relationship and permanently remove an
+/// account. All involved local user rows are locked in UUID order, while
+/// serializable isolation prevents a concurrent roster/FK insertion from
+/// slipping in after the XEP-0077 cancellation snapshot. Account-owned state
+/// cascades; room ownership and audit actors deliberately become NULL.
+#[cfg(any(test, feature = "test-support"))]
+pub async fn delete_user_with_roster<E: RosterTransactionEffects>(
+    effects: &E,
+    pool: &PgPool,
+    user_id: Uuid,
+    domain: &str,
+) -> Result<Option<RemovedAccount>> {
+    delete_user_with_roster_inner(effects, pool, user_id, domain, None).await
+}
+
+/// XEP-0077 account cancellation with an audit record committed by the same
+/// serializable transaction. If either the audit insert or deletion fails,
+/// neither side is allowed to survive independently.
+pub async fn delete_user_with_roster_audited<E: RosterTransactionEffects>(
+    effects: &E,
+    pool: &PgPool,
+    user_id: Uuid,
+    domain: &str,
+    details: serde_json::Value,
+) -> Result<Option<RemovedAccount>> {
+    delete_user_with_roster_inner(
+        effects,
+        pool,
+        user_id,
+        domain,
+        Some((user_id, "user.account.remove", details)),
+    )
+    .await
+}
+
+async fn delete_user_with_roster_inner<E: RosterTransactionEffects>(
+    effects: &E,
+    pool: &PgPool,
+    user_id: Uuid,
+    domain: &str,
+    audit: Option<(Uuid, &'static str, serde_json::Value)>,
+) -> Result<Option<RemovedAccount>> {
+    let mut transaction = pool.begin().await?;
+    // The account deletion and every local reverse-roster transition must
+    // commit as one unit. SERIALIZABLE also turns a roster mutation racing the
+    // initial contact discovery into a retryable transaction failure instead
+    // of leaving a stale reverse subscription.
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL SERIALIZABLE")
+        .execute(&mut *transaction)
+        .await?;
+    // Global storage capacity always precedes every user/account row. Upload
+    // cascade triggers update this ledger, so taking it after the user lock
+    // would invert create-slot admission and permit a deadlock.
+    // The capability is SQL-native NOWAIT as of migration 0131, so capacity
+    // contention is an immediate 55P03 rather than an arbitrary short
+    // timeout applied to every later account/roster mutation.
+    if let Err(error) = sqlx::query("SELECT northstar_upload_capacity_lock()")
+        .fetch_one(&mut *transaction)
+        .await
+    {
+        transaction.rollback().await?;
+        if matches!(&error, sqlx::Error::Database(db) if db.code().as_deref()==Some("55P03")) {
+            return Err(anyhow::Error::from(error)
+                .context("upload storage capacity busy; retry account deletion"));
+        }
+        return Err(error.into());
+    }
+    // After this transaction owns the ledger, retain the normal bounded
+    // mutation budget for its many roster/upload rows. That operational bound
+    // no longer controls capacity admission itself.
+    sqlx::query("SET LOCAL lock_timeout='2s'")
+        .execute(&mut *transaction)
+        .await?;
+    let local_rows = sqlx::query(
+        "SELECT r.contact_jid, u.id, u.username
+           FROM roster_items r
+           JOIN users u ON u.username = split_part(r.contact_jid, '@', 1)
+          WHERE r.owner_id = $1
+            AND split_part(r.contact_jid, '@', 2) = $2
+            AND position('/' in r.contact_jid) = 0",
+    )
+    .bind(user_id)
+    .bind(domain)
+    .fetch_all(&mut *transaction)
+    .await?;
+    let mut local_contacts = HashMap::new();
+    let mut lock_ids = vec![user_id];
+    for row in local_rows {
+        let contact_jid: String = row.get("contact_jid");
+        let contact_id: Uuid = row.get("id");
+        let username: String = row.get("username");
+        if contact_id != user_id {
+            lock_ids.push(contact_id);
+            local_contacts.insert(contact_jid, (contact_id, username));
+        }
+    }
+    lock_ids.sort_unstable();
+    lock_ids.dedup();
+    // The runtime role has no UPDATE on users; the reviewed row-lock
+    // capability locks every affected account in id order.
+    let locked =
+        sqlx::query_scalar::<_, Uuid>("SELECT id FROM northstar_lock_user_rows_update($1)")
+            .bind(&lock_ids)
+            .fetch_all(&mut *transaction)
+            .await?;
+    if !locked.contains(&user_id) {
+        transaction.rollback().await?;
+        return Ok(None);
+    }
+    let removed = delete_user_with_roster_locked_in_transaction(
+        effects,
+        &mut transaction,
+        user_id,
+        domain,
+        local_contacts,
+        audit,
+        None,
+    )
+    .await?;
+    transaction.commit().await?;
+    Ok(Some(removed))
+}
+
+/// Delete one account after the caller has locked the account and every local
+/// reverse-roster peer. Keeping this unit transaction-agnostic lets an
+/// administrative multi-account command use one SERIALIZABLE transaction for
+/// the complete batch instead of committing a successful prefix.
+pub async fn delete_user_with_roster_locked_in_transaction<E: RosterTransactionEffects>(
+    effects: &E,
+    transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    user_id: Uuid,
+    domain: &str,
+    local_contacts: HashMap<String, (Uuid, String)>,
+    audit: Option<(Uuid, &'static str, serde_json::Value)>,
+    admin_fence: Option<AdminDeletionFence<'_>>,
+) -> Result<RemovedAccount> {
+    let username: String = sqlx::query_scalar("SELECT username FROM users WHERE id=$1")
+        .bind(user_id)
+        .fetch_one(&mut **transaction)
+        .await?;
+    let rows = sqlx::query(
+        "SELECT contact_jid, display_name, subscription, ask
+           FROM roster_items WHERE owner_id = $1 ORDER BY contact_jid FOR UPDATE",
+    )
+    .bind(user_id)
+    .fetch_all(&mut **transaction)
+    .await?;
+    let roster: Vec<RemovedRosterItem> = rows
+        .iter()
+        .map(|row| {
+            (
+                row.get("contact_jid"),
+                row.get("display_name"),
+                row.get("subscription"),
+                row.get("ask"),
+            )
+        })
+        .collect();
+    let account = format!("{username}@{domain}");
+    let account = northstar_xmpp_types::jid::canonicalize_bare(&account)?;
+    let mut reverse_roster_changes = Vec::new();
+    for (contact, _, subscription, _) in &roster {
+        let Some((contact_id, contact_username)) = local_contacts.get(contact) else {
+            continue;
+        };
+        let existing = sqlx::query_scalar::<_, String>(
+            "SELECT subscription FROM roster_items WHERE owner_id=$1 AND contact_jid=$2 FOR UPDATE",
+        )
+        .bind(contact_id)
+        .bind(&account)
+        .fetch_optional(&mut **transaction)
+        .await?;
+        let Some(existing) = existing else {
+            continue;
+        };
+        let without_deleted_subscriber = if matches!(subscription.as_str(), "to" | "both") {
+            remove_subscription_direction(&existing, "from")
+        } else {
+            existing.clone()
+        };
+        let cancelled = if matches!(subscription.as_str(), "from" | "both") {
+            remove_subscription_direction(&without_deleted_subscriber, "to")
+        } else {
+            without_deleted_subscriber
+        };
+        if cancelled != existing {
+            let change = northstar_roster_postgres::roster::update_subscription_in_transaction(
+                effects,
+                transaction,
+                *contact_id,
+                &account,
+                &cancelled,
+                None,
+                None,
+            )
+            .await?;
+            reverse_roster_changes.push((*contact_id, contact_username.clone(), change));
+        }
+    }
+    #[cfg(any(test, feature = "test-support"))]
+    let unaudited_test_delete = audit.is_none();
+    if let Some((actor_id, action, details)) = audit {
+        sqlx::query(
+            "INSERT INTO audit_log (actor_id, action, target, details) VALUES ($1,$2,$3,$4)",
+        )
+        .bind(actor_id)
+        .bind(action)
+        .bind(&account)
+        .bind(details)
+        .execute(&mut **transaction)
+        .await?;
+    }
+    // Generic PubSub stores JIDs because subscribers and co-owners may be
+    // federated, so these rows cannot use a direct users(id) foreign key.
+    // Account deletion is therefore the ownership boundary for local JIDs.
+    // Delete creator-owned and otherwise-ownerless nodes first so all node
+    // items, edges and node-scoped rows disappear through their FKs.
+    sqlx::query(
+        "DELETE FROM pubsub_nodes n
+          WHERE n.creator_jid = $1
+             OR (EXISTS (
+                    SELECT 1 FROM pubsub_affiliations mine
+                     WHERE mine.node_id = n.id AND mine.jid = $1
+                       AND mine.affiliation = 'owner'
+                 ) AND NOT EXISTS (
+                    SELECT 1 FROM pubsub_affiliations other
+                     WHERE other.node_id = n.id AND other.jid <> $1
+                       AND other.affiliation = 'owner'
+                 ))",
+    )
+    .bind(&account)
+    .execute(&mut **transaction)
+    .await?;
+    // Digest rows deliberately are not coupled to a subscription FK because
+    // they are a durable delivery queue. Remove them explicitly before the
+    // subscription identity is removed, including resource subscriptions.
+    sqlx::query("DELETE FROM pubsub_digest_queue WHERE split_part(subscriber_jid, '/', 1) = $1")
+        .bind(&account)
+        .execute(&mut **transaction)
+        .await?;
+    sqlx::query("DELETE FROM pubsub_subscriptions WHERE split_part(jid, '/', 1) = $1")
+        .bind(&account)
+        .execute(&mut **transaction)
+        .await?;
+    sqlx::query("DELETE FROM pubsub_affiliations WHERE jid = $1")
+        .bind(&account)
+        .execute(&mut **transaction)
+        .await?;
+    sqlx::query(
+        "UPDATE pubsub_nodes
+            SET children_association_whitelist = array_remove(children_association_whitelist, $1),
+                updated_at = NOW()
+          WHERE $1 = ANY(children_association_whitelist)",
+    )
+    .bind(&account)
+    .execute(&mut **transaction)
+    .await?;
+    // Admission rows deliberately do not have a users FK: their canonical
+    // actor/target scopes may name a remote principal, while their durable
+    // archive, C2S, and S2S projections must survive ordinary retention.
+    // That projection-preservation rule used to leave a replay tombstone
+    // behind when an account's archive cascaded during deletion.  Account
+    // deletion is a different authority boundary: remove every admission
+    // whose canonical personal-message scope belongs to this account before
+    // deleting its projections.  The user row is already exclusively locked,
+    // so concurrent durable admissions either commit before this transaction
+    // or observe the disabled/deleted account; the surrounding transaction
+    // also restores these rows if a later teardown step fails.
+    // The scope lookup indexes use a fixed-width domain-separated digest;
+    // retain the exact canonical comparison so an MD5 collision cannot erase
+    // another principal's admission. Lock IDs in one total order before the
+    // delete: two simultaneous account removals for opposite ends of the same
+    // conversation then contend/retry rather than lock the same rows in
+    // actor-vs-target order.
+    let admission_ids = sqlx::query_scalar::<_, Uuid>(
+        "SELECT admission.id
+           FROM personal_message_admissions admission
+          WHERE (
+                    pg_catalog.md5('northstar:personal-admission-scope:v1:' || admission.actor_scope)
+                      = pg_catalog.md5('northstar:personal-admission-scope:v1:' || $1)
+                AND admission.actor_scope=$1
+                )
+             OR (
+                    pg_catalog.md5('northstar:personal-admission-scope:v1:' || admission.target_scope)
+                      = pg_catalog.md5('northstar:personal-admission-scope:v1:' || $1)
+                AND admission.target_scope=$1
+                )
+          ORDER BY admission.id
+          FOR UPDATE",
+    )
+    .bind(&account)
+    .fetch_all(&mut **transaction)
+    .await?;
+    if !admission_ids.is_empty() {
+        sqlx::query("DELETE FROM personal_message_admissions WHERE id = ANY($1)")
+            .bind(&admission_ids)
+            .execute(&mut **transaction)
+            .await?;
+    }
+    // Fences every live room incarnation the account owns before its user row is erased.
+    northstar_room_postgres::cluster_muc::revoke_cluster_muc_account_in_tx(
+        transaction,
+        user_id,
+        &account,
+    )
+    .await?;
+    let deletion: Result<()> = if let Some(fence) = admin_fence {
+        let outcome: String = sqlx::query_scalar(
+            "SELECT northstar_admin_command_delete_user(
+              $1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",
+        )
+        .bind(fence.claim_token)
+        .bind(fence.actor_id)
+        .bind(fence.actor_username)
+        .bind(fence.actor_generation)
+        .bind(fence.node)
+        .bind(fence.target_digest)
+        .bind(user_id)
+        .bind(&username)
+        .bind(fence.complete_command)
+        .bind(fence.result_payload)
+        .fetch_one(&mut **transaction)
+        .await?;
+        anyhow::ensure!(
+            outcome == "applied",
+            "administrative account-delete capability returned {outcome:?}"
+        );
+        Ok(())
+    } else {
+        #[cfg(any(test, feature = "test-support"))]
+        if unaudited_test_delete {
+            return sqlx::query("DELETE FROM users WHERE id=$1")
+                .bind(user_id)
+                .execute(&mut **transaction)
+                .await
+                .map(|_| RemovedAccount {
+                    roster,
+                    reverse_roster_changes,
+                })
+                .map_err(Into::into);
+        }
+        let deleted: bool = sqlx::query_scalar("SELECT northstar_user_delete_quiesced($1,$2)")
+            .bind(user_id)
+            .bind(&username)
+            .fetch_one(&mut **transaction)
+            .await?;
+        anyhow::ensure!(deleted, "account is not durably quiesced for deletion");
+        Ok(())
+    };
+    deletion?;
+    Ok(RemovedAccount {
+        roster,
+        reverse_roster_changes,
+    })
+}
+
+fn remove_subscription_direction(current: &str, direction: &str) -> String {
+    match (current, direction) {
+        ("both", "to") => "from",
+        ("both", "from") => "to",
+        ("to", "to") | ("from", "from") => "none",
+        _ => current,
+    }
+    .to_owned()
+}

@@ -33,10 +33,14 @@ pub trait DiscoveryHost: SessionHost {
     fn external_service_discovery_available(&self) -> bool;
     fn server_info_addresses(&self) -> [(&'static str, &[String]); 6];
     fn configured_component_domains(&self) -> Vec<String>;
+    /// Occupants of a room for disco#items. `viewer_account` is the
+    /// authenticated local account; a locked room is visible only to the
+    /// account and full JID that reserved it.
     fn discovery_room_occupants(
         &self,
         localpart: &str,
         viewer_full_jid: Option<&str>,
+        viewer_account: Option<uuid::Uuid>,
     ) -> impl Future<Output = Result<MucRoomView>> + Send;
 
     fn mix_service_disco_info_payload(server_name: &str, mirror: &str) -> Result<String>;

@@ -12,8 +12,17 @@ use rand::RngCore;
 use sqlx::{pool::PoolConnection, postgres::PgRow, Acquire, PgPool, Postgres, Row, Transaction};
 use uuid::Uuid;
 
+/// A federated viewer sees a locked room only as its exact remote reserver,
+/// before the configuration deadline.
 const MAM_CONFIGURATION_VISIBLE: &str = "(r.configuration_state <> 'locked'
     OR (r.configuration_owner_jid=$2 AND r.configuration_expires_at>clock_timestamp()))";
+
+/// A local viewer must also be the account that reserved the room: deleting
+/// the creator clears `owner_id`, so an account recreated at the same full
+/// JID does not inherit the reservation before its deadline.
+const MAM_LOCAL_CONFIGURATION_VISIBLE: &str = "(r.configuration_state <> 'locked'
+    OR (r.configuration_owner_jid=$2 AND r.owner_id=$3
+        AND r.configuration_expires_at>clock_timestamp()))";
 
 async fn mam_occupancy_matches(
     transaction: &mut Transaction<'_, Postgres>,
@@ -117,7 +126,7 @@ pub async fn authorize_mam_room_in_transaction(
            FROM muc_rooms r
            LEFT JOIN muc_affiliations a
              ON a.room_id=r.id AND a.user_id=$3
-          WHERE r.localpart=$1 AND r.destroyed_at IS NULL AND {MAM_CONFIGURATION_VISIBLE}"
+          WHERE r.localpart=$1 AND r.destroyed_at IS NULL AND {MAM_LOCAL_CONFIGURATION_VISIBLE}"
     );
     let row = sqlx::query(sqlx::AssertSqlSafe(statement.as_str()))
         .bind(localpart)

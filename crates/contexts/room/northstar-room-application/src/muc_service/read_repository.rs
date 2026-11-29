@@ -13,6 +13,10 @@ pub struct MucRoomRead {
     pub room: MucRoom,
     pub occupant_id_secret_state: MucOccupantIdSecretState,
     pub configuration_expired: bool,
+    /// The local account that created the room. It is absent for a federated
+    /// creator and once the creating account is deleted, so a locked room's
+    /// reservation never passes to a later account at the same address.
+    pub owner_id: Option<Uuid>,
 }
 
 #[derive(Clone, Copy)]

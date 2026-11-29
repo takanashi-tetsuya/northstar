@@ -73,6 +73,7 @@ for test_name in \
   mam_read_authority_tests::muc_mam_requires_the_exact_live_occupancy_on_all_read_surfaces \
   mam_read_authority_tests::muc_mam_leave_during_page_read_keeps_a_serial_result \
   mam_read_authority_tests::muc_mam_hides_locked_rooms_without_initializing_their_secret \
+  mam_read_authority_tests::muc_mam_hides_a_locked_room_from_an_account_recreated_at_the_creators_address \
   mam_read_authority_tests::federated_mam_keeps_the_visible_legacy_repair_when_response_admission_fails \
   mam_read_authority_tests::mam_stale_local_account_denies_reads_and_preference_writes \
   mam_read_authority_tests::personal_mam_reads_work_on_read_only_connections \

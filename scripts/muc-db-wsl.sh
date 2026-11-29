@@ -252,6 +252,9 @@ cargo test --locked --offline -p northstar-db-it \
   room::muc_read_snapshots::room_items_snapshot_binds_one_room_incarnation \
   -- --ignored --exact --nocapture
 cargo test --locked --offline -p northstar-db-it \
+  room::muc_read_snapshots::a_recreated_creator_does_not_inherit_a_locked_room_view \
+  -- --ignored --exact --nocapture
+cargo test --locked --offline -p northstar-db-it \
   room::muc_read_snapshots::registration_view_serializes_against_unregister \
   -- --ignored --exact --nocapture
 cargo test --locked --offline -p northstar-db-it \

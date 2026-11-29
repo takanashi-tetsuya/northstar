@@ -429,6 +429,7 @@ pub(crate) fn muc_room_read_from_row(row: &sqlx::postgres::PgRow) -> MucRoomRead
             MucOccupantIdSecretState::AbsentLegacy
         },
         configuration_expired: row.get("configuration_expired"),
+        owner_id: row.get("owner_id"),
     }
 }
 

@@ -1,3 +1,4 @@
+use super::locked_visibility::{locked_room_visible, LockedRoomViewer};
 use super::*;
 use crate::muc::{read_muc_room, LIVE_MUC_ROOM};
 use northstar_room_core::occupancy::MucOccupantRoute;
@@ -19,12 +20,6 @@ pub(crate) async fn begin_read(pool: &PgPool) -> Result<Transaction<'_, Postgres
         .execute(&mut *transaction)
         .await?;
     Ok(transaction)
-}
-
-fn visible(view: &MucRoomRead, full_jid: Option<&str>, federated: bool) -> bool {
-    !view.room.is_locked()
-        || (view.room.configuration_owner_jid.as_deref() == full_jid
-            && (!federated || !view.configuration_expired))
 }
 
 async fn affiliation_and_reservation(
@@ -229,7 +224,10 @@ impl<E: RoomEffects> MucReadRepository for PostgresMucRepository<E> {
             return Ok(MucRoomView::Missing);
         };
         if (viewer.federated || kind != MucRoomViewKind::Registration)
-            && !visible(&view, viewer.full_jid, viewer.federated)
+            && !locked_room_visible(
+                &view,
+                LockedRoomViewer::new(viewer.full_jid, viewer.principal, viewer.federated),
+            )
         {
             return Ok(MucRoomView::Missing);
         }
@@ -318,7 +316,9 @@ impl<E: RoomEffects> MucReadRepository for PostgresMucRepository<E> {
             return Ok(MucAdminSnapshot::Stale);
         }
         let federated = matches!(viewer.principal, MucReadPrincipal::Federated { .. });
-        if !visible(&view, Some(viewer.full_jid), federated) {
+        let locked_viewer =
+            LockedRoomViewer::new(Some(viewer.full_jid), Some(viewer.principal), federated);
+        if !locked_room_visible(&view, locked_viewer) {
             return Ok(if federated {
                 MucAdminSnapshot::Stale
             } else {
@@ -352,7 +352,10 @@ impl<E: RoomEffects> MucReadRepository for PostgresMucRepository<E> {
             return Ok(MucAdminSnapshot::Stale);
         };
         let federated = matches!(viewer.principal, MucReadPrincipal::Federated { .. });
-        if (federated && !visible(&view, Some(viewer.full_jid), true))
+        let federated_viewer = LockedRoomViewer::Federated {
+            full_jid: Some(viewer.full_jid),
+        };
+        if (federated && !locked_room_visible(&view, federated_viewer))
             || (!federated && view.room.is_locked() && !matches!(kind, MucAdminListKind::Invalid))
         {
             return Ok(MucAdminSnapshot::Stale);

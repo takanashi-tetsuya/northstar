@@ -53,8 +53,9 @@ impl DiscoveryHost for ServerNode {
         &self,
         localpart: &str,
         viewer_full_jid: Option<&str>,
+        viewer_account: Option<uuid::Uuid>,
     ) -> Result<MucRoomView> {
-        ServerNode::discovery_room_occupants(self, localpart, viewer_full_jid).await
+        ServerNode::discovery_room_occupants(self, localpart, viewer_full_jid, viewer_account).await
     }
 
     fn mix_service_disco_info_payload(server_name: &str, mirror: &str) -> Result<String> {

@@ -126,6 +126,8 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
 - Stop the last enabled administrator from deleting its own account
   (`not-allowed`). Add `xmpp-server admin promote USERNAME`, which uses the
   migrator credentials to make an enabled account an administrator.
+- Hide a MUC room still awaiting its initial configuration from a new account
+  that reuses a deleted creator's address, in disco and MUC MAM.
 
 ## [0.2.0] - Release notes (publication date: GitHub Releases)
 

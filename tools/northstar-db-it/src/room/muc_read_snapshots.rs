@@ -306,6 +306,77 @@ async fn room_items_snapshot_binds_one_room_incarnation() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires TEST_DATABASE_URL; uses and removes a random isolated schema"]
+async fn a_recreated_creator_does_not_inherit_a_locked_room_view() {
+    let _pauses = PAUSES.lock().await;
+    let harness = Harness::new().await;
+    let room = harness.room(false).await;
+    assert!(room.is_locked());
+    let repo = PostgresMucRepository::new(harness.pool.clone());
+    let kinds = [
+        MucRoomViewKind::Info {
+            include_mirror: false,
+        },
+        MucRoomViewKind::Items,
+        MucRoomViewKind::ReservedNick,
+    ];
+    let creator = local_viewer(harness.owner, "owner@local.test", OWNER);
+    for kind in kinds {
+        assert!(matches!(repo.room_view(ROOM, creator, kind).await.unwrap(),
+            MucRoomView::Found { room: found, .. } if found.room.id == room.id));
+    }
+    assert!(matches!(
+        repo.owner_form(ROOM, owner_viewer(harness.owner), "local.test")
+            .await
+            .unwrap(),
+        MucAdminSnapshot::Authorized(_)
+    ));
+    // A local session must name its account to see a locked room.
+    let anonymous = MucRoomViewer {
+        principal: None,
+        ..creator
+    };
+    assert!(matches!(
+        repo.room_view(ROOM, anonymous, MucRoomViewKind::Items)
+            .await
+            .unwrap(),
+        MucRoomView::Missing
+    ));
+
+    sqlx::query("DELETE FROM users WHERE id=$1")
+        .bind(harness.owner)
+        .execute(&harness.pool)
+        .await
+        .unwrap();
+    let recreated = Uuid::new_v4();
+    sqlx::query("INSERT INTO users(id,username,password_hash) VALUES ($1,'owner','test')")
+        .bind(recreated)
+        .execute(&harness.pool)
+        .await
+        .unwrap();
+    let reserved = muc_room(&harness.pool, ROOM).await.unwrap().unwrap();
+    assert_eq!(
+        reserved.id, room.id,
+        "the locked room survives until its deadline"
+    );
+    assert_eq!(reserved.configuration_owner_jid.as_deref(), Some(OWNER));
+    let successor = local_viewer(recreated, "owner@local.test", OWNER);
+    for kind in kinds {
+        assert!(matches!(
+            repo.room_view(ROOM, successor, kind).await.unwrap(),
+            MucRoomView::Missing
+        ));
+    }
+    assert!(matches!(
+        repo.owner_form(ROOM, owner_viewer(recreated), "local.test")
+            .await
+            .unwrap(),
+        MucAdminSnapshot::Unauthorized
+    ));
+    harness.finish().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires TEST_DATABASE_URL; uses and removes a random isolated schema"]
 async fn registration_view_serializes_against_unregister() {
     let _pauses = PAUSES.lock().await;
     let harness = Harness::new().await;

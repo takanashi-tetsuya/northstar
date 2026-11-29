@@ -800,6 +800,7 @@ impl<H: DiscoveryHost> ProtocolSession<H> {
                 .discovery_room_occupants(
                     target.localpart().expect("MUC room localpart checked"),
                     self.full_jid.as_deref(),
+                    self.authenticated.as_ref().map(|user| user.id),
                 )
                 .await?
             else {

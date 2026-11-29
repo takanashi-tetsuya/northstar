@@ -43,5 +43,6 @@ fn test_room_read(room: MucRoom) -> MucRoomRead {
         },
         room,
         configuration_expired: false,
+        owner_id: None,
     }
 }

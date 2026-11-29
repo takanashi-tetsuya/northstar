@@ -15,6 +15,7 @@ mod invitation_admission;
 mod join_continuity;
 mod lifecycle;
 mod live_audience;
+mod locked_visibility;
 mod occupancy;
 pub(crate) mod read_snapshot;
 pub mod retirement_identity;

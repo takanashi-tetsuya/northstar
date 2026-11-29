@@ -525,13 +525,16 @@ async fn muc_mam_hides_locked_rooms_without_initializing_their_secret() {
         let owner = viewer(&format!("owner@{domain}/Phone"), None);
         let other_resource = viewer(&format!("owner@{domain}/Tablet"), None);
         let outsider = viewer(&format!("outsider@{domain}/Phone"), None);
+        // A local reservation names its creating account; a federated one has
+        // no local owner.
         sqlx::query(
-            "INSERT INTO muc_rooms(id,localpart,configuration_state,configuration_owner_jid,
+            "INSERT INTO muc_rooms(id,localpart,owner_id,configuration_state,configuration_owner_jid,
                                    configuration_expires_at,occupant_id_secret)
-             VALUES(gen_random_uuid(),$1,'locked',$2,clock_timestamp()+INTERVAL '10 minutes',NULL)",
+             VALUES(gen_random_uuid(),$1,$3,'locked',$2,clock_timestamp()+INTERVAL '10 minutes',NULL)",
         )
         .bind(room)
         .bind(&owner.full_jid)
+        .bind(local_owner.map(|account| account.id))
         .execute(pool)
         .await
         .unwrap();
@@ -572,6 +575,63 @@ async fn muc_mam_hides_locked_rooms_without_initializing_their_secret() {
             assert_eq!(secret().await.unwrap(), None);
         }
     }
+    fixture.cleanup().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires TEST_DATABASE_URL; uses and removes a random isolated schema"]
+async fn muc_mam_hides_a_locked_room_from_an_account_recreated_at_the_creators_address() {
+    let fixture = Fixture::new().await;
+    let pool = &fixture.pool;
+    let repository = PostgresMamRepository::new(pool.clone());
+    let room = "locked-recreated";
+    let creator = account(pool, "creator").await;
+    let full_jid = viewer("creator@local.test/Phone", None);
+    let (reserved, created) = northstar_room_postgres::muc::get_or_create_muc_room(
+        pool,
+        room,
+        creator.id,
+        &full_jid.full_jid,
+    )
+    .await
+    .unwrap();
+    assert!(created && reserved.is_locked());
+    assert_room_replies(
+        &repository,
+        room,
+        Some(&creator),
+        &full_jid,
+        RoomReply::Allowed,
+    )
+    .await;
+
+    // Deleting the creator keeps the locked room until its deadline but
+    // clears its owner. The next account with the same username and resource
+    // does not inherit the reservation.
+    sqlx::query("DELETE FROM users WHERE id=$1")
+        .bind(creator.id)
+        .execute(pool)
+        .await
+        .unwrap();
+    let recreated = account(pool, "creator").await;
+    assert_ne!(recreated.id, creator.id);
+    let (owner_id, locked): (Option<Uuid>, bool) = sqlx::query_as(
+        "SELECT owner_id,configuration_state='locked' AND configuration_expires_at>clock_timestamp()
+           FROM muc_rooms WHERE localpart=$1 AND destroyed_at IS NULL",
+    )
+    .bind(room)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!((owner_id, locked), (None, true));
+    assert_room_replies(
+        &repository,
+        room,
+        Some(&recreated),
+        &full_jid,
+        RoomReply::Missing,
+    )
+    .await;
     fixture.cleanup().await;
 }
 

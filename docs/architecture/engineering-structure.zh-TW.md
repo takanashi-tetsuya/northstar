@@ -2354,6 +2354,7 @@ C6-15、C7-03、C7-08、C7-12、C7-16），其他採審計的預設。C6 與 C7 
 | WP-765 | 完成：只移動地把 `account_lifecycle.rs` 拆成密碼、quiesce、刪除投影、登入 epoch 發佈與註冊葉模組，`account_repository.rs` 拆出 XMPP 與 HTTP 註冊葉模組；介面、SQL 與行為不變 | 見 `git log --grep '\[WP-765\]'` |
 | WP-766 | 完成：只移動地把 `authentication.rs` 拆出憑證發佈、FAST 提交與 Bind2 葉模組，`omemo_recovery.rs` 拆成寫入、終結、讀取、清理與測試葉模組；介面、SQL 與行為不變 | 見 `git log --grep '\[WP-766\]'` |
 | WP-767 | 完成：C9-02／C9-08：migration 0166 以相同簽章重建三個帳號生命週期能力：刪除開始後兩種管理傳輸都拒絕重新啟用（REST 409、XEP-0133 `pending_deletion`），自助刪除在管理閘鎖下保留最後一位啟用中的管理員（XMPP `not-allowed`，一次性證明不消耗），並清除已重新啟用帳號殘留的刪除意圖；新增以 migrator 憑證執行的 `xmpp-server admin promote` 緊急提升 | 見 `git log --grep '\[WP-767\]'` |
+| WP-768 | 完成：C9-20：鎖定待設定的 MUC 房間只對保留它的本地帳號（`muc_rooms.owner_id`）加上完整 JID 可見；刪除建立者後 `owner_id` 清空，期限前以同一位址重建的帳號在 disco#info／items、擁有者表單與本地 MUC MAM 都看不到該房間。可見性判斷移入 `room/locked_visibility.rs` 葉模組，聯邦保留維持遠端完整 JID 加期限 | 見 `git log --grep '\[WP-768\]'` |
 
 讀寫規則：
 

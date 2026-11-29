@@ -324,6 +324,10 @@ async fn mutate_admin_accounts_authorized_inner<
                         tx.rollback().await?;
                         return Ok(AdminBatchAccountWriteOutcome::LastAdministrator);
                     }
+                    "pending_deletion" => {
+                        tx.rollback().await?;
+                        return Ok(AdminBatchAccountWriteOutcome::PendingDeletion);
+                    }
                     other => anyhow::bail!("admin lifecycle capability returned {other:?}"),
                 }
             }

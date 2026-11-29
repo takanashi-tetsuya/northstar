@@ -253,7 +253,8 @@ pub(super) async fn execute_form_command(
                 AccountMutationOutcome::Unauthorized
                 | AccountMutationOutcome::TargetChanged
                 | AccountMutationOutcome::SelfMutation
-                | AccountMutationOutcome::LastAdministrator => return Ok(None),
+                | AccountMutationOutcome::LastAdministrator
+                | AccountMutationOutcome::PendingDeletion => return Ok(None),
             }
             Ok(Some(payload))
         }

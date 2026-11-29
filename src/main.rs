@@ -118,6 +118,36 @@ async fn run_migrations() -> Result<()> {
     Ok(())
 }
 
+/// Break-glass: restore an administrator with the migrator credentials.
+async fn promote_administrator(username: &str) -> Result<()> {
+    use northstar_workflows::account_lifecycle::{
+        promote_administrator_break_glass, BreakGlassPromotion,
+    };
+    let username = northstar_auth_core::normalize_username(username)
+        .context("USERNAME is not a valid account name")?;
+    let environment = migration_environment()?;
+    let pool = connect_migrator_pool(&environment).await?;
+    let outcome = promote_administrator_break_glass(&pool, &username).await;
+    pool.close().await;
+    match outcome? {
+        BreakGlassPromotion::Promoted => {
+            println!("{username} is now an administrator; its existing sessions were revoked");
+            Ok(())
+        }
+        BreakGlassPromotion::AlreadyAdministrator => {
+            println!("{username} is already an administrator");
+            Ok(())
+        }
+        BreakGlassPromotion::Disabled => {
+            anyhow::bail!("{username} is disabled; promote an enabled account")
+        }
+        BreakGlassPromotion::PendingDeletion => {
+            anyhow::bail!("{username} is being deleted and cannot be promoted")
+        }
+        BreakGlassPromotion::Missing => anyhow::bail!("no account is named {username}"),
+    }
+}
+
 fn install_crypto_provider() -> Result<()> {
     tokio_rustls::rustls::crypto::aws_lc_rs::default_provider()
         .install_default()
@@ -155,7 +185,7 @@ async fn run() -> Result<()> {
     let arguments = std::env::args().skip(1).collect::<Vec<_>>();
     if matches!(arguments.first().map(String::as_str), Some("--help" | "-h")) {
         anyhow::ensure!(arguments.len() == 1, "usage: xmpp-server --help");
-        println!("Northstar XMPP server\n\n  xmpp-server serve core         Start protocol/session/administration server\n  xmpp-server serve maintenance  Start isolated retention and subscription maintenance server\n  xmpp-server serve standalone   Start the compatible combined server (default)\n  xmpp-server --subservers       Show process responsibility inventory\n  xmpp-server migrate           Apply migrations with explicit migrator credentials\n  xmpp-server storage migrate --from local|s3 --to s3|local --all-nodes-stopped\n  xmpp-server storage backup-object export|import ...\n  xmpp-server --healthcheck [IP:PORT]\n  xmpp-server --version");
+        println!("Northstar XMPP server\n\n  xmpp-server serve core         Start protocol/session/administration server\n  xmpp-server serve maintenance  Start isolated retention and subscription maintenance server\n  xmpp-server serve standalone   Start the compatible combined server (default)\n  xmpp-server --subservers       Show process responsibility inventory\n  xmpp-server migrate           Apply migrations with explicit migrator credentials\n  xmpp-server admin promote USERNAME  Restore an administrator with migrator credentials\n  xmpp-server storage migrate --from local|s3 --to s3|local --all-nodes-stopped\n  xmpp-server storage backup-object export|import ...\n  xmpp-server --healthcheck [IP:PORT]\n  xmpp-server --version");
         return Ok(());
     }
     if arguments.first().map(String::as_str) == Some("--subservers") {
@@ -230,6 +260,14 @@ async fn run() -> Result<()> {
             anyhow::bail!("usage: xmpp-server migrate");
         }
         return run_migrations().await;
+    }
+    if arguments.first().map(String::as_str) == Some("admin") {
+        let ["admin", "promote", username] =
+            arguments.iter().map(String::as_str).collect::<Vec<_>>()[..]
+        else {
+            anyhow::bail!("usage: xmpp-server admin promote USERNAME");
+        };
+        return promote_administrator(username).await;
     }
     if arguments.first().map(String::as_str) == Some("storage") {
         match arguments.get(1).map(String::as_str) {

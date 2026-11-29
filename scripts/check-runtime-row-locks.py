@@ -52,6 +52,10 @@ NON_RUNTIME_LOCKS: dict[str, tuple[str, dict[str, int]]] = {
         "PIE import connects with the migrator role",
         {"users": 1},
     ),
+    "crates/contexts/workflows/northstar-workflows/src/account_lifecycle/break_glass.rs": (
+        "`admin promote` break-glass connects with the migrator role",
+        {"users": 1},
+    ),
 }
 
 RELATION_ROW = re.compile(

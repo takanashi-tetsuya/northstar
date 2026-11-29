@@ -3,6 +3,29 @@
 
 use super::*;
 
+/// Constraint the quiesce capability names when it refuses the last enabled
+/// administrator (migration 0166).
+const LAST_ENABLED_ADMINISTRATOR: &str = "northstar_last_enabled_administrator";
+
+/// What an admitted guarded quiesce did.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum GuardedQuiesce {
+    /// The deletion boundary committed together with the consumed proof.
+    Quiesced,
+    /// No protected mutation exists; the proof was restored.
+    Missing,
+    /// The account is the last enabled administrator; nothing changed and
+    /// the proof was restored.
+    LastEnabledAdministrator,
+}
+
+fn is_last_enabled_administrator(error: &sqlx::Error) -> bool {
+    error.as_database_error().is_some_and(|database| {
+        database.code().as_deref() == Some("55000")
+            && database.constraint() == Some(LAST_ENABLED_ADMINISTRATOR)
+    })
+}
+
 /// Consume the exact v2 account-removal proof and establish the durable
 /// deletion boundary in the same transaction.  A crash before commit restores
 /// the one-use proof; a committed proof always has a disabled account and
@@ -17,7 +40,7 @@ pub async fn begin_account_deletion_quiesce_guarded_v2(
     intent: &northstar_abuse_policy::PowIntent,
     user_id: Uuid,
     expected_auth_generation: i64,
-) -> Result<std::result::Result<bool, GuardError>> {
+) -> Result<std::result::Result<GuardedQuiesce, GuardError>> {
     let mut transaction = pool.begin().await?;
     match northstar_abuse_postgres::transaction::verify_in_tx(
         &mut transaction,
@@ -31,18 +54,27 @@ pub async fn begin_account_deletion_quiesce_guarded_v2(
     .await?
     {
         TransactionalGuardOutcome::Allowed => {
-            let found: bool = sqlx::query_scalar("SELECT northstar_user_quiesce_deletion($1,$2)")
-                .bind(user_id)
-                .bind(expected_auth_generation)
-                .fetch_one(&mut *transaction)
-                .await?;
-            if !found {
-                // No protected mutation exists, so do not burn a valid proof.
+            let found =
+                sqlx::query_scalar::<_, bool>("SELECT northstar_user_quiesce_deletion($1,$2)")
+                    .bind(user_id)
+                    .bind(expected_auth_generation)
+                    .fetch_one(&mut *transaction)
+                    .await;
+            let outcome = match found {
+                Ok(true) => GuardedQuiesce::Quiesced,
+                Ok(false) => GuardedQuiesce::Missing,
+                Err(error) if is_last_enabled_administrator(&error) => {
+                    GuardedQuiesce::LastEnabledAdministrator
+                }
+                Err(error) => return Err(error.into()),
+            };
+            if outcome != GuardedQuiesce::Quiesced {
+                // No protected mutation happened, so do not burn a valid proof.
                 transaction.rollback().await?;
-                return Ok(Ok(false));
+                return Ok(Ok(outcome));
             }
             transaction.commit().await?;
-            Ok(Ok(true))
+            Ok(Ok(outcome))
         }
         TransactionalGuardOutcome::DeniedNeedsCommit(error) => {
             // A rejected one-use proof and its penalty are intentional durable

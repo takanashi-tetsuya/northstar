@@ -712,3 +712,13 @@ creates `blocklist_revisions` and `blocklist_change_log`, both removed with
 their `users` row. Runtime holds `SELECT`, `INSERT` and `UPDATE` on the
 revision counter and `SELECT`, `INSERT` and `DELETE` on the journal, which it
 prunes to the retained window. It adds no routine.
+[Migration `0166`](../migrations/0166_account_lifecycle_floors.sql)
+replaces `northstar_user_set_status_api`, `northstar_admin_user_lifecycle` and
+`northstar_user_quiesce_deletion` under the same signatures, owners and grants
+and re-pins all three. Re-enabling an account that has a deletion intent
+returns `-5` or `pending_deletion`. Quiesce takes the administrator advisory
+lock before the account row and raises SQLSTATE `55000` with constraint
+`northstar_last_enabled_administrator` for the last enabled administrator.
+The migration also deletes intents of accounts that are not disabled.
+`xmpp-server admin promote` runs as the migrator, which owns the tables; the
+runtime role gains nothing.

@@ -338,6 +338,7 @@ pub async fn set_user_status_admin_in_tx(
         -2 => Err(UserStatusError::Unauthorized),
         -3 => Err(UserStatusError::SelfMutation),
         -4 => Err(UserStatusError::LastAdministrator),
+        -5 => Err(UserStatusError::PendingDeletion),
         _ => Err(UserStatusError::Internal(anyhow::anyhow!(
             "account-status capability returned unknown outcome {outcome}"
         ))),

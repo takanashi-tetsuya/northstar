@@ -1213,6 +1213,18 @@ deleting an account removes its journal. Drain every old blocklist writer
 before starting updated binaries: an older process changes `blocked_jids`
 without advancing the revision, so connected resources would not see the
 change until their next full blocklist request.
+[Migration `0166`](../migrations/0166_account_lifecycle_floors.sql) makes
+account deletion irreversible once it starts: REST returns 409 and XEP-0133
+refuses to re-enable an account with a pending deletion. Intents left on
+accounts that were re-enabled before the upgrade are removed, so disabling
+those accounts later does not delete them. The last enabled administrator can
+no longer delete its own account; promote another administrator first. If no
+usable administrator remains, run `xmpp-server admin promote USERNAME` with
+`MIGRATOR_DATABASE_URL_FILE` (or `MIGRATOR_DATABASE_URL`) and `XMPP_DOMAIN`.
+It promotes an enabled account under the administrator lock, revokes that
+account's sessions so it signs in again, and records `operator.user.promote`
+in the audit log with no actor. Disabled accounts and accounts being deleted
+are refused.
 S50 cluster nodes send personal message payloads as exact delivery contract
 version 14, which carries the captured route (account UUID, authentication
 generation, connection UUID) and the initial spool reservation. A version 13

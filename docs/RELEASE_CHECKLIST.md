@@ -239,9 +239,12 @@ and Docker artifacts and their provenance. They do not repeat source CI.
 - [ ] Apply [migration `0165`](../migrations/0165_blocklist_revisions.sql)
   after draining every old blocklist writer; an older process changes the
   blocklist without advancing its revision. Start only updated binaries.
+- [ ] Apply [migration `0166`](../migrations/0166_account_lifecycle_floors.sql);
+  it retires deletion intents left on accounts that were re-enabled, so a
+  later disable does not resume those deletions.
 - [ ] Run `cargo run --release --locked -- migrate` using only the migrator
-  identity and verify all 164 migrations from `0001` through the current
-  repository maximum `0165`, with `0021` as the sole intentional gap.
+  identity and verify all 165 migrations from `0001` through the current
+  repository maximum `0166`, with `0021` as the sole intentional gap.
 - [ ] Start the final runtime identity and prove startup performs only ledger,
   checksum and authority verification.
 - [ ] Budget one additional PostgreSQL connection per process for the

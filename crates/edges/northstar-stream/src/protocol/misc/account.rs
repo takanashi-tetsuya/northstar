@@ -437,6 +437,9 @@ impl<H: SessionHost> ProtocolSession<H> {
                     "registration-required",
                 )));
             }
+            Ok(DeletionQuiesceOutcome::LastEnabledAdministrator) => {
+                return Ok(Action::Send(iq_registration_error(id, "not-allowed")));
+            }
             Ok(DeletionQuiesceOutcome::AbuseDenied(requirement)) => {
                 self.host.account_abuse_telemetry().rate_limited();
                 return Ok(Action::Send(iq_registration_abuse_error(

@@ -1753,6 +1753,34 @@ if grep -Eiq '^[[:space:]]*(GRANT|REVOKE|DELETE|INSERT|TRUNCATE)\b|DROP[[:space:
 fi
 echo "migration 0164 scopes local retraction intents to the sender account"
 
+lifecycle_floor_migration="migrations/0166_account_lifecycle_floors.sql"
+lifecycle_floor_sql=$(tr -s '[:space:]' ' ' < "$lifecycle_floor_migration")
+for required_fragment in \
+    'DELETE FROM account_deletion_requests request USING users account WHERE account.id=request.user_id AND NOT account.is_disabled;' \
+    'IF target_disabled AND requested_disabled IS FALSE AND EXISTS(SELECT 1 FROM account_deletion_requests WHERE user_id=requested_target_id) THEN RETURN -5;' \
+    "IF requested_action='reenable' AND target_disabled AND EXISTS(SELECT 1 FROM account_deletion_requests WHERE user_id=requested_target_id) THEN RETURN 'pending_deletion';" \
+    "USING ERRCODE='55000',CONSTRAINT='northstar_last_enabled_administrator';" \
+    'ALTER FUNCTION %I.%s SECURITY DEFINER SET search_path TO pg_catalog, %I, pg_temp' \
+    'REVOKE ALL ON FUNCTION %I.%s FROM PUBLIC'
+do
+    if ! printf '%s\n' "$lifecycle_floor_sql" | grep -Fq "$required_fragment"; then
+        echo "migration 0166 lifecycle floors are missing: $required_fragment" >&2
+        exit 1
+    fi
+done
+# The self-deletion floor is race-free only behind the administrator gate,
+# taken before the account row like every administrator mutation.
+if ! printf '%s\n' "$lifecycle_floor_sql" | grep -Fq 'PERFORM pg_catalog.pg_advisory_xact_lock(5645368709120101); SELECT is_disabled,is_admin,auth_generation INTO disabled,administrator,current_generation FROM users WHERE id=requested_id FOR UPDATE;'; then
+    echo "migration 0166 quiesce must take the administrator gate before the account row" >&2
+    exit 1
+fi
+# Same identities, owners and grants: no new routine, table or grant.
+if grep -Eiq '^[[:space:]]*(GRANT|TRUNCATE|ALTER[[:space:]]+TABLE|DROP)\b|CREATE[[:space:]]+(FUNCTION|TABLE|TRIGGER|PROCEDURE)\b' "$lifecycle_floor_migration"; then
+    echo "migration 0166 must only replace existing lifecycle routines" >&2
+    exit 1
+fi
+echo "migration 0166 makes deletion irreversible and keeps one enabled administrator"
+
 # Versions 0001-0013 form the published 0.1.0 baseline that predates the 0.2.0
 # development line. They are immutable: SQLx will reject changed content in an
 # existing database, and this repository-side manifest catches the same mistake

@@ -154,6 +154,7 @@ pub enum AccountMutationOutcome {
     TargetChanged,
     SelfMutation,
     LastAdministrator,
+    PendingDeletion,
     Retryable,
 }
 

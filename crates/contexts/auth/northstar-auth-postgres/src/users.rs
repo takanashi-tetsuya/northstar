@@ -49,6 +49,8 @@ pub enum UserStatusError {
     SelfMutation,
     #[error("the last enabled administrator cannot be disabled or demoted")]
     LastAdministrator,
+    #[error("the account is being deleted and cannot be re-enabled")]
+    PendingDeletion,
     #[error("user status backend failed")]
     Internal(#[source] anyhow::Error),
 }

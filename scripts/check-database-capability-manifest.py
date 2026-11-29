@@ -68,6 +68,7 @@ MIGRATIONS = {
     "0158": ROOT / "migrations/0158_sm_cleanup_claim_alias.sql",
     "0161": ROOT / "migrations/0161_archive_display_overlays.sql",
     "0162": ROOT / "migrations/0162_user_row_lock_capabilities.sql",
+    "0166": ROOT / "migrations/0166_account_lifecycle_floors.sql",
 }
 
 # A later migration may replace an existing routine without changing its
@@ -117,6 +118,11 @@ RESECURED_BY_MIGRATION = {
         "northstar_session_capability_catalog_healthy(text)",
     },
     "0158": {"northstar_session_cleanup_live(int8)"},
+    "0166": {
+        "northstar_user_set_status_api(uuid,int8,bytea,uuid,bool,bool)",
+        "northstar_admin_user_lifecycle(uuid,text,int8,uuid,text,text)",
+        "northstar_user_quiesce_deletion(uuid,int8)",
+    },
 }
 
 # A replacement migration may preserve a callable identity while changing its

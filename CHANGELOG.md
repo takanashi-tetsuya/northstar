@@ -121,6 +121,11 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
 - Settle both subscription directions when removing a disabled local contact.
 - Fix a deadlock between a MIX presence-sharing change and a roster update on
   the same item.
+- Reject re-enabling an account whose deletion has started, through both the
+  REST API (409) and XEP-0133.
+- Stop the last enabled administrator from deleting its own account
+  (`not-allowed`). Add `xmpp-server admin promote USERNAME`, which uses the
+  migrator credentials to make an enabled account an administrator.
 
 ## [0.2.0] - Release notes (publication date: GitHub Releases)
 

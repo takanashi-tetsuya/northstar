@@ -50,6 +50,9 @@ pub enum PasswordChangeOutcome {
 pub enum DeletionQuiesceOutcome {
     Quiesced,
     Missing,
+    /// The account is the last enabled administrator. Operators restore
+    /// another administrator first (`xmpp-server admin promote`).
+    LastEnabledAdministrator,
     AbuseDenied(WorkRequirement),
 }
 

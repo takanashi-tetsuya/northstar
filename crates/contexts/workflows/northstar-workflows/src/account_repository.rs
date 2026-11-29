@@ -122,8 +122,15 @@ impl<E: northstar_roster_postgres::RosterTransactionEffects> AccountRepository
         )
         .await?
         {
-            Ok(true) => Ok(DeletionQuiesceOutcome::Quiesced),
-            Ok(false) => Ok(DeletionQuiesceOutcome::Missing),
+            Ok(crate::account_lifecycle::GuardedQuiesce::Quiesced) => {
+                Ok(DeletionQuiesceOutcome::Quiesced)
+            }
+            Ok(crate::account_lifecycle::GuardedQuiesce::Missing) => {
+                Ok(DeletionQuiesceOutcome::Missing)
+            }
+            Ok(crate::account_lifecycle::GuardedQuiesce::LastEnabledAdministrator) => {
+                Ok(DeletionQuiesceOutcome::LastEnabledAdministrator)
+            }
             Err(error) => Ok(DeletionQuiesceOutcome::AbuseDenied(
                 error.requirement().clone(),
             )),

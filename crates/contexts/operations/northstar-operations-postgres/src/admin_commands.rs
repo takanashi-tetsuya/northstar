@@ -114,6 +114,7 @@ pub enum AdminBatchAccountWriteOutcome {
     TargetChanged,
     SelfMutation,
     LastAdministrator,
+    PendingDeletion,
 }
 
 #[cfg(any(test, feature = "test-support"))]

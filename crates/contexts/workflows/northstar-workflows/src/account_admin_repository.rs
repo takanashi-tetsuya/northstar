@@ -53,7 +53,8 @@ impl AccountAdminRepository for PostgresAccountAdminRepository {
                     let rejection = match error {
                     northstar_auth_postgres::users::UserStatusError::NotFound =>
                         ApiMutationRejection::BadRequest("user does not exist"),
-                    northstar_auth_postgres::users::UserStatusError::LastAdministrator =>
+                    northstar_auth_postgres::users::UserStatusError::LastAdministrator
+                    | northstar_auth_postgres::users::UserStatusError::PendingDeletion =>
                         ApiMutationRejection::Conflict(error.to_string()),
                     northstar_auth_postgres::users::UserStatusError::SelfMutation => ApiMutationRejection::BadRequest(
                         "an administrator cannot disable or demote the account authorizing this request",

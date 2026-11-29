@@ -2353,6 +2353,7 @@ C6-15、C7-03、C7-08、C7-12、C7-16），其他採審計的預設。C6 與 C7 
 | WP-763 | 完成：修正 S51 推送後的 CI 失敗：終止 presence 只擷取最終受眾讀取會採用的本地路由（可用的訂閱者與本帳號路由，以及 directed 授權的確切連線），每次斷線不再把整個 session 表送進 SQL，production envelope 的殘留記憶體回到基準；`roster-presence-db-wsl.sh` 記錄並刪除 MUC harness 自建的 schema | 見 `git log --grep '\[WP-763\]'` |
 | WP-765 | 完成：只移動地把 `account_lifecycle.rs` 拆成密碼、quiesce、刪除投影、登入 epoch 發佈與註冊葉模組，`account_repository.rs` 拆出 XMPP 與 HTTP 註冊葉模組；介面、SQL 與行為不變 | 見 `git log --grep '\[WP-765\]'` |
 | WP-766 | 完成：只移動地把 `authentication.rs` 拆出憑證發佈、FAST 提交與 Bind2 葉模組，`omemo_recovery.rs` 拆成寫入、終結、讀取、清理與測試葉模組；介面、SQL 與行為不變 | 見 `git log --grep '\[WP-766\]'` |
+| WP-767 | 完成：C9-02／C9-08：migration 0166 以相同簽章重建三個帳號生命週期能力：刪除開始後兩種管理傳輸都拒絕重新啟用（REST 409、XEP-0133 `pending_deletion`），自助刪除在管理閘鎖下保留最後一位啟用中的管理員（XMPP `not-allowed`，一次性證明不消耗），並清除已重新啟用帳號殘留的刪除意圖；新增以 migrator 憑證執行的 `xmpp-server admin promote` 緊急提升 | 見 `git log --grep '\[WP-767\]'` |
 
 讀寫規則：
 

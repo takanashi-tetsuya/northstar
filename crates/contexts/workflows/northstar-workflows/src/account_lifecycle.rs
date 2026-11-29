@@ -9,12 +9,14 @@ use std::collections::HashMap;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
+mod break_glass;
 mod delete_projection;
 mod epoch_publication;
 mod password;
 mod quiesce;
 mod registration;
 
+pub use break_glass::{promote_administrator_break_glass, BreakGlassPromotion};
 #[cfg(any(test, feature = "test-support"))]
 pub use delete_projection::delete_user_with_roster;
 pub use delete_projection::{
@@ -25,7 +27,7 @@ pub use epoch_publication::publish_user_agent_login_epoch_in_transaction;
 pub use password::change_password_guarded_v2;
 #[cfg(any(test, feature = "test-support"))]
 pub use quiesce::begin_account_deletion_quiesce;
-pub use quiesce::begin_account_deletion_quiesce_guarded_v2;
+pub use quiesce::{begin_account_deletion_quiesce_guarded_v2, GuardedQuiesce};
 pub use registration::{
     create_user_with_invitation_guarded_in_tx_bound, create_user_with_invitation_guarded_in_tx_v2,
     GuardedRegistrationOutcome,
@@ -131,6 +133,18 @@ async fn set_user_status_in_tx(
         .await
         .map_err(|error| UserStatusError::Internal(error.into()))?
         .ok_or(UserStatusError::NotFound)?;
+    if target.get::<bool, _>("is_disabled") && disabled == Some(false) {
+        let pending: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM account_deletion_requests WHERE user_id=$1)",
+        )
+        .bind(id)
+        .fetch_one(&mut **tx)
+        .await
+        .map_err(|error| UserStatusError::Internal(error.into()))?;
+        if pending {
+            return Err(UserStatusError::PendingDeletion);
+        }
+    }
     let was_enabled_admin =
         target.get::<bool, _>("is_admin") && !target.get::<bool, _>("is_disabled");
     let will_be_enabled_admin = admin.unwrap_or_else(|| target.get("is_admin"))

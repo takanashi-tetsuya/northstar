@@ -367,6 +367,9 @@ impl<E: northstar_roster_postgres::RosterTransactionEffects + Clone + 'static>
             northstar_operations_postgres::admin_commands::AdminBatchAccountWriteOutcome::LastAdministrator => {
                 AccountMutationOutcome::LastAdministrator
             }
+            northstar_operations_postgres::admin_commands::AdminBatchAccountWriteOutcome::PendingDeletion => {
+                AccountMutationOutcome::PendingDeletion
+            }
         })
     }
     #[allow(clippy::too_many_arguments)]

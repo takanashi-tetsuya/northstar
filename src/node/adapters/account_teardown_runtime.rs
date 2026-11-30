@@ -1,16 +1,16 @@
-//! Post-commit account teardown for credential changes that replace all sessions.
+//! Post-commit teardown of every session of a deleted account. Credential
+//! changes revoke below their committed generation instead
+//! (`account_generation_teardown`).
 
 use crate::node::{
     adapters::session_cleanup_sm_revoker::SessionCleanupSmRevoker, AccountRevocationRoutes,
     ServerNode,
 };
-use futures::future::BoxFuture;
 use northstar_auth_application::account_teardown::{
     disconnect_account, AccountGenerationService, AccountTeardownEffects,
 };
 use northstar_auth_postgres::account_teardown_repository::PostgresAccountGenerationRepository;
 use northstar_cluster::ClusterAccountTeardownNotifier;
-use northstar_http::contexts::account_teardown::AccountSessionTeardown;
 use std::sync::Arc;
 use uuid::Uuid;
 
@@ -19,20 +19,6 @@ pub(crate) struct AccountTeardownRuntime {
     sm: SessionCleanupSmRevoker,
     generation: AccountGenerationService<PostgresAccountGenerationRepository>,
     notifier: ClusterAccountTeardownNotifier,
-}
-
-impl AccountSessionTeardown for AccountTeardownRuntime {
-    fn disconnect_account<'a>(
-        &'a self,
-        user_id: Uuid,
-        bare_account_jid: &'a str,
-    ) -> BoxFuture<'a, ()> {
-        Box::pin(AccountTeardownRuntime::disconnect_account(
-            self,
-            user_id,
-            bare_account_jid,
-        ))
-    }
 }
 
 impl ServerNode {

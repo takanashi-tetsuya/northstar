@@ -370,6 +370,8 @@ impl PasswordChangeRepository for PostgresPasswordChangeRepository {
             .await?;
             return Ok(Outcome::Unauthorized);
         }
+        let auth_generation_exclusive =
+            northstar_auth_postgres::users::written_auth_generation_in_tx(&mut tx, user.id).await?;
         let response = self
             .complete_response(
                 &mut tx,
@@ -387,6 +389,7 @@ impl PasswordChangeRepository for PostgresPasswordChangeRepository {
             DisconnectedAccount {
                 user_id: user.id,
                 username: user.username.clone(),
+                auth_generation_exclusive,
             },
         ))
     }

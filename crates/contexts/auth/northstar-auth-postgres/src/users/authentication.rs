@@ -666,6 +666,21 @@ pub async fn apply_password_credentials_in_tx(
     .context("stream password-change capability failed")
 }
 
+/// The account's authorization generation as this transaction wrote it.
+/// A credential change reads it after its capability succeeds: sessions
+/// below it predate the commit and are torn down, and sessions at or above
+/// it authenticated with the new credentials and survive.
+pub async fn written_auth_generation_in_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    user_id: Uuid,
+) -> Result<i64> {
+    sqlx::query_scalar("SELECT auth_generation FROM users WHERE id=$1")
+        .bind(user_id)
+        .fetch_one(&mut **tx)
+        .await
+        .context("could not read the written authorization generation")
+}
+
 pub fn user_from_row(row: &sqlx::postgres::PgRow) -> User {
     let mut salt = row.get::<Option<Vec<u8>>, _>("scram_sha256_salt");
     let iterations = row

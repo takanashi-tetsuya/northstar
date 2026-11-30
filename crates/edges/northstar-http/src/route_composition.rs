@@ -318,7 +318,7 @@ macro_rules! route_pair_contexts {
 
 route_pair_contexts!(
     crate::contexts::password_change_http::PasswordChangeHttpContext<R>,
-    crate::contexts::account_teardown::AccountTeardownContext
+    crate::contexts::account_teardown::AccountGenerationTeardownContext
 );
 route_pair_contexts!(
     OmemoRecoveryHttpContext<R>,
@@ -483,7 +483,7 @@ pub(super) fn personal_credential_routes<H: HttpHost>(state: &Arc<H>) -> Router 
                 )
                 .with_state(RoutePair {
                     first: state.password_change_http_context(),
-                    second: state.account_teardown_context(),
+                    second: state.account_generation_teardown_context(),
                 }),
         )
         .merge(

@@ -352,8 +352,10 @@ impl<H: SessionHost> ProtocolSession<H> {
                 password: &password,
             })
             .await;
-        match changed {
-            Ok(PasswordChangeOutcome::Changed) => {}
+        let auth_generation_exclusive = match changed {
+            Ok(PasswordChangeOutcome::Changed {
+                auth_generation_exclusive,
+            }) => auth_generation_exclusive,
             Ok(PasswordChangeOutcome::AbuseDenied(requirement)) => {
                 self.host.account_abuse_telemetry().rate_limited();
                 return Ok(Action::Send(iq_registration_abuse_error(
@@ -376,12 +378,16 @@ impl<H: SessionHost> ProtocolSession<H> {
                     "internal-server-error",
                 )));
             }
-        }
-        // Revoke other local and resumable sessions before acknowledging the
-        // credential change. The terminal action then delivers this IQ result
-        // and closes the initiating stream without a detached crash window.
+        };
+        // Revoke the sessions that predate the committed change, local and
+        // resumable, before acknowledging it; a session that authenticated
+        // with the new password meanwhile is at or above the cutoff and
+        // survives. The terminal action then delivers this IQ result and
+        // closes the initiating stream without a detached crash window.
         let account = format!("{}@{}", user.username, self.host.local_domain());
-        self.host.disconnect_account(user.id, &account).await;
+        self.host
+            .teardown_account_before_generation(user.id, &account, auth_generation_exclusive)
+            .await;
         Ok(Action::SendManyAndClose(vec![iq_result(id, "")]))
     }
 

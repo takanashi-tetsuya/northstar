@@ -54,6 +54,20 @@ impl ServerNode {
             }),
         }
     }
+
+    /// Revoke the account's local routes and durable SM sessions below a
+    /// committed authorization generation, then fence the cluster at it.
+    pub(crate) async fn teardown_account_before_generation(
+        &self,
+        user_id: Uuid,
+        bare_account_jid: &str,
+        auth_generation_exclusive: i64,
+    ) {
+        self.account_generation_teardown_sequence()
+            .sequence
+            .run(user_id, bare_account_jid, auth_generation_exclusive)
+            .await;
+    }
 }
 
 impl AccountGenerationTeardownPorts for AccountGenerationTeardownAdapters {

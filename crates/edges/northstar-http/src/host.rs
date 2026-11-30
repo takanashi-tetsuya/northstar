@@ -2,7 +2,7 @@
 //! context per route family. A route family asks for its context only when the router composes it.
 
 use crate::contexts::{
-    account_teardown::{AccountGenerationTeardownContext, AccountTeardownContext},
+    account_teardown::AccountGenerationTeardownContext,
     api_session_http::ApiSessionHttpContext,
     http_challenge_endpoint::HttpChallengeEndpointContext,
     http_registration_endpoint::HttpRegistrationEndpointContext,
@@ -58,7 +58,6 @@ pub trait HttpHost: Send + Sync + 'static {
     fn passkey_account_http_context(&self) -> PasskeyAccountHttpContext<Self::Repositories>;
     fn passkey_start_http_context(&self) -> PasskeyStartHttpContext<Self::Repositories>;
     fn passkey_login_finish_context(&self) -> PasskeyLoginFinishContext<Self::Repositories>;
-    fn account_teardown_context(&self) -> AccountTeardownContext;
     fn account_generation_teardown_context(&self) -> AccountGenerationTeardownContext;
 
     fn upload_http_read_context(&self) -> UploadHttpReadContext<Self::Repositories>;

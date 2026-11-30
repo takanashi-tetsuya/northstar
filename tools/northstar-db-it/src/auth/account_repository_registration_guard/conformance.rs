@@ -525,7 +525,9 @@ async fn guarded_password_and_deletion_restore_proof_on_stale_generation_and_con
                     })
                     .await
                     .unwrap(),
-                PasswordChangeOutcome::Changed
+                PasswordChangeOutcome::Changed {
+                    auth_generation_exclusive: 1
+                }
             ));
         } else {
             assert!(matches!(

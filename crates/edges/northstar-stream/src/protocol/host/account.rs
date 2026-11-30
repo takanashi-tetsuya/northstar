@@ -43,12 +43,14 @@ pub trait SessionAccountHost: Send + Sync + 'static {
         user_id: uuid::Uuid,
         username: &str,
     ) -> impl std::future::Future<Output = Result<FinalizeAccountDeletion>> + Send;
-    /// Revoke local account routes and request durable SM revocation.
-    /// Remote nodes receive the generation fence over Redis, with a 30-second
-    /// maintenance sweep as fallback while PostgreSQL remains available.
-    fn disconnect_account(
+    /// Revoke the account's local routes and durable SM sessions below the
+    /// committed authorization generation, then fence remote nodes at it
+    /// over Redis, with the maintenance sweep as fallback while PostgreSQL
+    /// remains available.
+    fn teardown_account_before_generation(
         &self,
         user_id: uuid::Uuid,
         bare_account_jid: &str,
+        auth_generation_exclusive: i64,
     ) -> impl std::future::Future<Output = ()> + Send;
 }

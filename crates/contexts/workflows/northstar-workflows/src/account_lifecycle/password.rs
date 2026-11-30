@@ -5,6 +5,9 @@ use super::*;
 /// Password rotation for an already-authorized XMPP stream. The XMPP
 /// protocol layer owns that stream's credential-generation check; REST uses
 /// `change_password_cas` because its bearer must also be locked and compared.
+///
+/// A committed change returns the authorization generation it wrote: the
+/// exclusive cutoff its session teardown revokes below.
 #[allow(clippy::too_many_arguments)]
 pub async fn change_password_guarded_v2(
     pool: &PgPool,
@@ -18,7 +21,7 @@ pub async fn change_password_guarded_v2(
     new_password: &str,
     scram_iterations: u32,
     scram_sha1_enabled: bool,
-) -> Result<std::result::Result<(), GuardError>> {
+) -> Result<std::result::Result<i64, GuardError>> {
     // Reserve bounded CPU capacity before borrowing a database connection.
     // Proof consumption and the credential write remain one transaction, but
     // password-work queueing can no longer occupy the entire PgPool.
@@ -57,8 +60,9 @@ pub async fn change_password_guarded_v2(
                 changed,
                 "authenticated password-change generation became stale"
             );
+            let auth_generation_exclusive = written_auth_generation_in_tx(&mut tx, user_id).await?;
             tx.commit().await?;
-            Ok(Ok(()))
+            Ok(Ok(auth_generation_exclusive))
         }
         TransactionalGuardOutcome::DeniedNeedsCommit(error) => {
             // Challenge consumption and the penalty are intentional denial

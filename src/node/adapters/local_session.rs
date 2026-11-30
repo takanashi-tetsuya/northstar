@@ -84,15 +84,6 @@ impl ServerNode {
             .remove_session_if_connection(key, connection_id)
     }
 
-    /// Revoke local account routes and request durable SM revocation.
-    /// Remote nodes receive the generation fence over Redis, with a 30-second
-    /// maintenance sweep as fallback while PostgreSQL remains available.
-    pub async fn disconnect_account(&self, user_id: uuid::Uuid, bare_account_jid: &str) {
-        self.account_teardown_runtime()
-            .disconnect_account(user_id, bare_account_jid)
-            .await;
-    }
-
     pub async fn revoke_sm_session_with_teardown(&self, id: uuid::Uuid) -> anyhow::Result<()> {
         self.sm_teardown_claims()
             .revoke_exact(id, |snapshot| {

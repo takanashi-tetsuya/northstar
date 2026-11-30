@@ -16,10 +16,9 @@ use crate::node::ServerNode;
 use axum::routing::{get, options, post};
 use axum::Router;
 use northstar_http::contexts::{
-    account_teardown::{AccountGenerationTeardownContext, AccountTeardownContext},
-    http_login_endpoint::HttpLoginEndpointCounters,
-    reports, AdminGatewayVerifier, HttpTransportPolicy, PublicDiscoveryContext,
-    UploadHttpReplayReadContext,
+    account_teardown::AccountGenerationTeardownContext,
+    http_login_endpoint::HttpLoginEndpointCounters, reports, AdminGatewayVerifier,
+    HttpTransportPolicy, PublicDiscoveryContext, UploadHttpReplayReadContext,
 };
 use northstar_http::host::HttpHost;
 use std::net::SocketAddr;
@@ -190,10 +189,6 @@ impl HttpHost for ServerNode {
 
     fn passkey_login_finish_context(&self) -> PasskeyLoginFinishContext {
         PasskeyLoginFinishContext::new(Arc::clone(&self.auth.passkey_service))
-    }
-
-    fn account_teardown_context(&self) -> AccountTeardownContext {
-        AccountTeardownContext::new(Arc::new(self.account_teardown_runtime()))
     }
 
     fn account_generation_teardown_context(&self) -> AccountGenerationTeardownContext {

@@ -95,7 +95,9 @@ impl<E: northstar_roster_postgres::RosterTransactionEffects> AccountRepository
         )
         .await
         {
-            Ok(Ok(())) => Ok(PasswordChangeOutcome::Changed),
+            Ok(Ok(auth_generation_exclusive)) => Ok(PasswordChangeOutcome::Changed {
+                auth_generation_exclusive,
+            }),
             Ok(Err(error)) => Ok(PasswordChangeOutcome::AbuseDenied(
                 error.requirement().clone(),
             )),

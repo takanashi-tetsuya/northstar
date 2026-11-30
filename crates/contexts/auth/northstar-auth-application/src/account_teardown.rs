@@ -4,7 +4,7 @@ use anyhow::Result;
 use std::future::Future;
 use uuid::Uuid;
 
-/// Effects of a committed credential change that replaces every session of the account.
+/// Effects of a committed account deletion, which replaces every session of the account.
 pub trait AccountTeardownEffects: Send + Sync {
     fn revoke_local_routes(&self, user_id: Uuid, bare_account_jid: &str);
     fn revoke_sm_sessions(&self, user_id: Uuid) -> impl Future<Output = Result<usize>> + Send;

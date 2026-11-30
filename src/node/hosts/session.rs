@@ -182,8 +182,19 @@ impl SessionAccountHost for ServerNode {
         .await
     }
 
-    async fn disconnect_account(&self, user_id: uuid::Uuid, bare_account_jid: &str) {
-        ServerNode::disconnect_account(self, user_id, bare_account_jid).await
+    async fn teardown_account_before_generation(
+        &self,
+        user_id: uuid::Uuid,
+        bare_account_jid: &str,
+        auth_generation_exclusive: i64,
+    ) {
+        ServerNode::teardown_account_before_generation(
+            self,
+            user_id,
+            bare_account_jid,
+            auth_generation_exclusive,
+        )
+        .await
     }
 }
 

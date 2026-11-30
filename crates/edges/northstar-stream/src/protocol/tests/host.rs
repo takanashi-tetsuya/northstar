@@ -144,8 +144,13 @@ mod host_ports {
             panic!("unexpected host call: finalize_account_deletion")
         }
         #[allow(clippy::too_many_arguments)]
-        async fn disconnect_account(&self, _user_id: uuid::Uuid, _bare_account_jid: &str) -> () {
-            panic!("unexpected host call: disconnect_account")
+        async fn teardown_account_before_generation(
+            &self,
+            _user_id: uuid::Uuid,
+            _bare_account_jid: &str,
+            _auth_generation_exclusive: i64,
+        ) -> () {
+            panic!("unexpected host call: teardown_account_before_generation")
         }
     }
 

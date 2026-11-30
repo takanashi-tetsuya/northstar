@@ -1,4 +1,4 @@
-use crate::contexts::account_teardown::AccountTeardownContext;
+use crate::contexts::account_teardown::AccountGenerationTeardownContext;
 use crate::repositories::HttpRepositories;
 use crate::*;
 use axum::{
@@ -29,7 +29,7 @@ pub async fn me<R: HttpRepositories>(
 
 pub async fn change_password<R: HttpRepositories>(
     State(state): State<PasswordChangeHttpContext<R>>,
-    State(teardown): State<AccountTeardownContext>,
+    State(teardown): State<AccountGenerationTeardownContext>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
     mut request: ApiJson<PasswordChange>,
@@ -72,9 +72,10 @@ pub async fn change_password<R: HttpRepositories>(
         }
         PasswordChangeResult::Changed(response, account) => {
             teardown
-                .disconnect_account(
+                .run(
                     account.user_id,
                     &format!("{}@{}", account.username, state.domain()),
+                    account.auth_generation_exclusive,
                 )
                 .await;
             crate::idempotency::stored_api_response(response)

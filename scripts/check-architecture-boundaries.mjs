@@ -1686,9 +1686,10 @@ if (/\b(?:ServerNode|ClusterManager|PgPool)\b/.test(teardownSequence)
     || !/effects\.revoke_local_routes\(user_id, bare_account_jid\);[\s\S]+effects\.revoke_sm_sessions\(user_id\)\.await[\s\S]+effects\.committed_generation\(user_id\)\.await[\s\S]+\.notify_generation_teardown\(bare_account_jid, user_id, generation\)/.test(accountTeardownFlow)
     || !/pub\(super\) async fn remove<R: HttpRepositories>\(\s*State\(teardown\): State<AccountGenerationTeardownContext>/.test(passkeyApiSource)
     || !/pub async fn consume_omemo_recovery<R: HttpRepositories>\(\s*State\(context\): State<OmemoRecoveryHttpContext<R>>,\s*State\(teardown\): State<AccountGenerationTeardownContext>/.test(recoveryApiSource)
-    || !/pub async fn change_password<R: HttpRepositories>\(\s*State\(state\): State<PasswordChangeHttpContext<R>>,\s*State\(teardown\): State<AccountTeardownContext>/.test(read('crates/edges/northstar-http/src/users.rs'))
+    || !/pub async fn change_password<R: HttpRepositories>\(\s*State\(state\): State<PasswordChangeHttpContext<R>>,\s*State\(teardown\): State<AccountGenerationTeardownContext>/.test(read('crates/edges/northstar-http/src/users.rs'))
+    || !/PasswordChangeResult::Changed\(response, account\) => \{\s*teardown\s*\.run\([\s\S]*?account\.auth_generation_exclusive,?\s*\)/.test(read('crates/edges/northstar-http/src/users.rs'))
     || /\b(?:ServerNode|ClusterManager|PgPool)\b|crate::node\b/.test(accountTeardownPorts)
-    || !accountTeardownPorts.includes('teardown: Arc<dyn AccountSessionTeardown>')
+    || /\bAccountSessionTeardown\b|\bAccountTeardownContext\b/.test(accountTeardownPorts)
     || !accountTeardownPorts.includes('teardown: Arc<dyn AccountGenerationTeardown>')
     || /State<Arc<ServerNode>>/.test(passkeyApiSource + recoveryApiSource + read('crates/edges/northstar-http/src/users.rs'))) {
   throw new Error('post-commit account teardown must use scoped HTTP contexts and ordered effects');

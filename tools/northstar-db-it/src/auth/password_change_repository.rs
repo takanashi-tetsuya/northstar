@@ -124,6 +124,18 @@ async fn password_change_replays_committed_response_after_bearer_revocation() {
         panic!("expected a committed password change");
     };
     assert_eq!(account.user_id, user.id);
+    let written_generation: i64 =
+        sqlx::query_scalar("SELECT auth_generation FROM users WHERE id=$1")
+            .bind(user.id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        account.auth_generation_exclusive,
+        user.auth_generation + 1,
+        "the teardown cutoff is the generation the change committed"
+    );
+    assert_eq!(account.auth_generation_exclusive, written_generation);
     assert_eq!(response.status, 200);
     assert_eq!(response.headers, api_mutations::json_replay_headers());
     assert_eq!(

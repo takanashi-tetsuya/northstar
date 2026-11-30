@@ -131,6 +131,9 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
 - Fix deadlocks between concurrent administrator account changes: REST status
   changes and XEP-0133 account commands now queue on the administrator lock
   before locking any account.
+- Keep sessions that sign in with the new password while a password change
+  commits: XEP-0077 and REST password changes now end only the sessions and
+  resumable streams that predate the change, on every node.
 
 ## [0.2.0] - Release notes (publication date: GitHub Releases)
 

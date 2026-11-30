@@ -41,7 +41,11 @@ pub struct RegistrationAccount {
 
 #[derive(Debug)]
 pub enum PasswordChangeOutcome {
-    Changed,
+    /// The new credentials committed at this authorization generation.
+    /// Sessions below it predate the change; teardown revokes exactly those.
+    Changed {
+        auth_generation_exclusive: i64,
+    },
     AbuseDenied(WorkRequirement),
     PasswordWorkOverloaded,
 }

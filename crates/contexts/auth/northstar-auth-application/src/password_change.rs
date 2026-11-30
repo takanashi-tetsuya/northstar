@@ -27,6 +27,9 @@ pub struct PasswordChangePolicy {
 pub struct DisconnectedAccount {
     pub user_id: Uuid,
     pub username: String,
+    /// The authorization generation the change committed; sessions below it
+    /// are torn down and sessions at or above it survive.
+    pub auth_generation_exclusive: i64,
 }
 
 pub enum PasswordChangeResult {

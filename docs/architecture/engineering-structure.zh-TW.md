@@ -2356,6 +2356,7 @@ C6-15、C7-03、C7-08、C7-12、C7-16），其他採審計的預設。C6 與 C7 
 | WP-767 | 完成：C9-02／C9-08：migration 0166 以相同簽章重建三個帳號生命週期能力：刪除開始後兩種管理傳輸都拒絕重新啟用（REST 409、XEP-0133 `pending_deletion`），自助刪除在管理閘鎖下保留最後一位啟用中的管理員（XMPP `not-allowed`，一次性證明不消耗），並清除已重新啟用帳號殘留的刪除意圖；新增以 migrator 憑證執行的 `xmpp-server admin promote` 緊急提升 | 見 `git log --grep '\[WP-767\]'` |
 | WP-768 | 完成：C9-20：鎖定待設定的 MUC 房間只對保留它的本地帳號（`muc_rooms.owner_id`）加上完整 JID 可見；刪除建立者後 `owner_id` 清空，期限前以同一位址重建的帳號在 disco#info／items、擁有者表單與本地 MUC MAM 都看不到該房間。可見性判斷移入 `room/locked_visibility.rs` 葉模組，聯邦保留維持遠端完整 JID 加期限 | 見 `git log --grep '\[WP-768\]'` |
 | WP-769 | 完成：C9-05：帳號權限閘鎖（`northstar_auth_postgres::users::lock_account_authority_gate_in_tx`）成為所有帳號權限命令的第一把鎖：REST 帳號狀態變更以 `AdminMutationStore::start_account_authority` 在驗證管理員工作階段前取得閘鎖，XEP-0133 批次、新增、重設密碼與管理員替換在命令 claim 前取得（刪除仍先取上傳 ledger）；全系統順序為上傳 ledger → 閘鎖 → claim／工作階段 → UUID 排序帳號列，不需 migration | 見 `git log --grep '\[WP-769\]'` |
+| WP-770 | 完成：C9-01：密碼變更（XEP-0077 `change_password_guarded_v2` 與 REST `/api/v1/me/password`）在交易內讀回 capability 寫入的 `auth_generation`，作為獨佔 cutoff 交給 `AccountGenerationTeardownSequence`：本地路由、SM 與跨節點 fence 只撤銷 cutoff 以下的工作階段，提交期間以新密碼登入的工作階段保留。`PasswordChangeOutcome::Changed` 與 `DisconnectedAccount` 帶出 cutoff；舊的全帳號 `AccountSessionTeardown` 埠與 `account_teardown_context` 移除，全帳號 teardown 只留給刪除，不需 migration | 見 `git log --grep '\[WP-770\]'` |
 
 讀寫規則：
 

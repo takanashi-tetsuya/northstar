@@ -37,6 +37,24 @@ impl AdminMutationStore {
         &self,
         admission: &AdminMutationAdmission<'_>,
     ) -> Result<AdminMutationStart<'_>> {
+        self.begin(admission, false).await
+    }
+    /// Start a command that changes an account's status or role. It takes the
+    /// account-authority gate before revalidating the actor, so the actor's
+    /// session and row locks follow the gate as in every other
+    /// account-authority command; locking the actor first and waiting for the
+    /// gate afterwards could deadlock with a command holding the gate.
+    pub async fn start_account_authority(
+        &self,
+        admission: &AdminMutationAdmission<'_>,
+    ) -> Result<AdminMutationStart<'_>> {
+        self.begin(admission, true).await
+    }
+    async fn begin(
+        &self,
+        admission: &AdminMutationAdmission<'_>,
+        account_authority: bool,
+    ) -> Result<AdminMutationStart<'_>> {
         let mut tx = self.pool.begin().await?;
         // Recheck after pool admission: health can change while waiting for a connection.
         if let Err(error) = self.gate.admit_admin_mutation() {
@@ -44,6 +62,9 @@ impl AdminMutationStore {
             return Ok(AdminMutationStart::Finished(ApiMutationOutcome::Rejected(
                 ApiMutationRejection::Unavailable(error.to_string()),
             )));
+        }
+        if account_authority {
+            northstar_auth_postgres::users::lock_account_authority_gate_in_tx(&mut tx).await?;
         }
         let actor = &admission.authority;
         if !northstar_auth_postgres::users::authorize_admin_in_tx(

@@ -29,7 +29,7 @@ impl AccountAdminRepository for PostgresAccountAdminRepository {
         user_id: Uuid,
         patch: UserStatusPatch,
     ) -> Result<ApiMutationOutcome<StoredApiResponse>> {
-        let (mut tx, lease) = match self.mutations.start(&admission).await? {
+        let (mut tx, lease) = match self.mutations.start_account_authority(&admission).await? {
             AdminMutationStart::Ready(tx, lease) => (tx, lease),
             AdminMutationStart::Finished(outcome) => return Ok(outcome),
         };

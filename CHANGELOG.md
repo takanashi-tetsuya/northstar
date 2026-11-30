@@ -128,6 +128,9 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   migrator credentials to make an enabled account an administrator.
 - Hide a MUC room still awaiting its initial configuration from a new account
   that reuses a deleted creator's address, in disco and MUC MAM.
+- Fix deadlocks between concurrent administrator account changes: REST status
+  changes and XEP-0133 account commands now queue on the administrator lock
+  before locking any account.
 
 ## [0.2.0] - Release notes (publication date: GitHub Releases)
 

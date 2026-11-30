@@ -102,6 +102,8 @@ for port_test in \
   operations::account_admin_repository::registration_command_repository_commits_200_and_replays_without_reapplying_policy \
   operations::account_admin_repository::session_kick_snapshots_after_replay_and_retains_missing_session_response \
   operations::account_admin_repository::offline_clear_preserves_transport_owned_queue_and_retries_the_rolled_back_key \
+  operations::admin_gate_order::reciprocal_account_status_patches_queue_on_the_gate \
+  operations::admin_gate_order::xep_account_commands_queue_on_the_gate_before_their_claim \
   operations::report_moderation_repository::moderation_ports_commit_decisions_and_replay_terminal_errors_once \
   operations::invitation_admin_repository::invitation_ports_revalidate_secret_replay_and_commit_revoke_outcomes_once \
   operations::retention_policy_repository::policy_ports_preserve_ceilings_room_ownership_and_response_replay \

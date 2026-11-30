@@ -91,6 +91,9 @@ pub async fn create_admin_account_authorized(
     sqlx::query("SET LOCAL statement_timeout='15s'")
         .execute(&mut *tx)
         .await?;
+    // The capability locks the command claim and its actor before the gate,
+    // so take the gate first, as every account-authority command does.
+    northstar_auth_postgres::users::lock_account_authority_gate_in_tx(&mut tx).await?;
     let user_id = Uuid::new_v4();
     let scram_iterations = i32::try_from(credentials.scram_iterations)?;
     let sha1_iterations = credentials
@@ -165,6 +168,9 @@ pub async fn reset_admin_account_password_authorized(
     sqlx::query("SET LOCAL statement_timeout='15s'")
         .execute(&mut *tx)
         .await?;
+    // The reset locks its actor and then its target; behind the gate it
+    // cannot cross an account-status command locking the same two rows.
+    northstar_auth_postgres::users::lock_account_authority_gate_in_tx(&mut tx).await?;
     let scram_iterations = i32::try_from(credentials.scram_iterations)?;
     let sha1_iterations = credentials
         .scram_sha1_stored_key
@@ -244,6 +250,7 @@ pub async fn replace_admins_authorized(
     sqlx::query("SET LOCAL statement_timeout='15s'")
         .execute(&mut *tx)
         .await?;
+    northstar_auth_postgres::users::lock_account_authority_gate_in_tx(&mut tx).await?;
     let claim_session: Option<Uuid> =
         sqlx::query_scalar("SELECT northstar_admin_command_authorize_claim($1,$2,$3,$4,$5,$6)")
             .bind(fence.claim_token)
@@ -258,9 +265,6 @@ pub async fn replace_admins_authorized(
         tx.rollback().await?;
         return Ok(AdminAccountWriteOutcome::Unauthorized);
     }
-    sqlx::query("SELECT pg_advisory_xact_lock(5645368709120101)")
-        .execute(&mut *tx)
-        .await?;
     // Lock both the current and requested administrator sets in one UUID-ordered
     // statement.  A promotion racing this command is therefore either included
     // in this replacement or waits until the replacement has committed; it

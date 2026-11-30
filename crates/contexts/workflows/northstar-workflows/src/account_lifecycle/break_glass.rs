@@ -33,9 +33,7 @@ pub async fn promote_administrator_break_glass(
     username: &str,
 ) -> Result<BreakGlassPromotion> {
     let mut transaction = pool.begin().await?;
-    sqlx::query("SELECT pg_catalog.pg_advisory_xact_lock(5645368709120101)")
-        .execute(&mut *transaction)
-        .await?;
+    lock_account_authority_gate_in_tx(&mut transaction).await?;
     let account = sqlx::query(
         "SELECT account.id, account.is_admin, account.is_disabled,
                 EXISTS(SELECT 1 FROM account_deletion_requests request

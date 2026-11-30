@@ -4,6 +4,7 @@ mod account_admin_repository;
 mod admin_command_sessions;
 mod admin_commands_boundary;
 mod admin_dispatch_repository;
+mod admin_gate_order;
 mod admin_read_authorization;
 mod api_control;
 mod api_pages;

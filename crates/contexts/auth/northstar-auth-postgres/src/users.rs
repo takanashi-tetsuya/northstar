@@ -12,10 +12,12 @@ use zeroize::{Zeroize, Zeroizing};
 
 mod api_sessions;
 mod authentication;
+mod authority_gate;
 mod registration;
 
 pub use self::api_sessions::*;
 pub use self::authentication::*;
+pub use self::authority_gate::*;
 pub use self::registration::*;
 pub use northstar_auth_core::api_session::ApiPrincipal;
 
@@ -463,6 +465,7 @@ const MODULE_SOURCE: &[(&str, &str)] = &[
     ("api_sessions", include_str!("users/api_sessions.rs")),
     ("registration", include_str!("users/registration.rs")),
     ("authentication", include_str!("users/authentication.rs")),
+    ("authority_gate", include_str!("users/authority_gate.rs")),
 ];
 
 #[cfg(any(test, feature = "test-support"))]

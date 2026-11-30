@@ -70,10 +70,9 @@ pub async fn set_user_status(
     // All administrator-role mutations share this transaction lock. It closes
     // the two-admin race where both requests could otherwise demote the other
     // after independently observing an enabled administrator.
-    sqlx::query("SELECT pg_advisory_xact_lock(5645368709120101)")
-        .execute(&mut *tx)
+    lock_account_authority_gate_in_tx(&mut tx)
         .await
-        .map_err(|error| UserStatusError::Internal(error.into()))?;
+        .map_err(UserStatusError::Internal)?;
     set_user_status_in_tx(&mut tx, actor_id, id, disabled, admin, false).await?;
     tx.commit()
         .await
@@ -95,10 +94,9 @@ pub async fn set_user_status_api(
         .begin()
         .await
         .map_err(|error| UserStatusError::Internal(error.into()))?;
-    sqlx::query("SELECT pg_advisory_xact_lock(5645368709120101)")
-        .execute(&mut *tx)
+    lock_account_authority_gate_in_tx(&mut tx)
         .await
-        .map_err(|error| UserStatusError::Internal(error.into()))?;
+        .map_err(UserStatusError::Internal)?;
     if !authorize_admin_in_tx(&mut tx, actor_id, actor_generation, presented_session)
         .await
         .map_err(UserStatusError::Internal)?
@@ -228,9 +226,7 @@ pub async fn replace_admins(pool: &PgPool, actor_id: Uuid, admin_ids: &[Uuid]) -
     );
 
     let mut tx = pool.begin().await?;
-    sqlx::query("SELECT pg_advisory_xact_lock(5645368709120101)")
-        .execute(&mut *tx)
-        .await?;
+    lock_account_authority_gate_in_tx(&mut tx).await?;
     let eligible: i64 =
         sqlx::query_scalar("SELECT COUNT(*) FROM users WHERE id=ANY($1) AND NOT is_disabled")
             .bind(&ids)

@@ -85,16 +85,17 @@ async fn mutate_admin_accounts_authorized_inner<
     sqlx::query("SET LOCAL statement_timeout='15s'")
         .execute(&mut *tx)
         .await?;
-    // Account deletion cascades update the shared upload ledger. Preserve the
-    // system-wide lock order used by self-service deletion: ledger, then
-    // command session/actor authority, then the account-authority gate and
-    // UUID-ordered target rows.
+    // Account deletion cascades update the shared upload ledger, which
+    // precedes every account lock. Then the system-wide account-authority
+    // order: the gate, the command claim and its actor, and UUID-ordered
+    // account rows.
     if action == AdminAccountMutationAction::Delete {
         sqlx::query("SELECT northstar_upload_capacity_lock()")
             .fetch_one(&mut *tx)
             .await
             .context("upload storage capacity busy; retry administrative account deletion")?;
     }
+    northstar_auth_postgres::users::lock_account_authority_gate_in_tx(&mut tx).await?;
     let claim_session: Option<Uuid> =
         sqlx::query_scalar("SELECT northstar_admin_command_authorize_claim($1,$2,$3,$4,$5,$6)")
             .bind(fence.claim_token)
@@ -109,9 +110,6 @@ async fn mutate_admin_accounts_authorized_inner<
         tx.rollback().await?;
         return Ok(AdminBatchAccountWriteOutcome::Unauthorized);
     }
-    sqlx::query("SELECT pg_advisory_xact_lock(5645368709120101)")
-        .execute(&mut *tx)
-        .await?;
 
     let mut local_contacts: HashMap<Uuid, HashMap<String, (Uuid, String)>> = HashMap::new();
     let mut lock_ids = target_ids.clone();

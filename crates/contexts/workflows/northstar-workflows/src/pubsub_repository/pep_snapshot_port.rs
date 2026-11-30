@@ -134,7 +134,7 @@ impl PepSnapshotRepository for PostgresPubSubRepository {
             let outcome = if current.is_some_and(|user| user.id == owner.id)
                 && pep_node(&mut *tx, owner.id, query.node).await?.is_some()
             {
-                let subscriptions = pep_subscribers(&mut *tx, owner.id, query.node)
+                let subscriptions = pep_subscribers(&mut *tx, owner.id, query.node, &self.domain)
                     .await?
                     .into_iter()
                     .map(Into::into)

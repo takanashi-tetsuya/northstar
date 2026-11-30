@@ -245,9 +245,12 @@ and Docker artifacts and their provenance. They do not repeat source CI.
 - [ ] Apply [migration `0167`](../migrations/0167_mix_role_account_incarnation.sql),
   then list channels with `owner_frozen_at` set: their owner grants could not
   be tied to a current account, and a server administrator must assign owners.
+- [ ] Apply [migration `0168`](../migrations/0168_pep_subscription_account_incarnation.sql);
+  existing PEP subscriptions stay unbound and count only for an account created
+  no later than the subscription.
 - [ ] Run `cargo run --release --locked -- migrate` using only the migrator
-  identity and verify all 166 migrations from `0001` through the current
-  repository maximum `0167`, with `0021` as the sole intentional gap.
+  identity and verify all 167 migrations from `0001` through the current
+  repository maximum `0168`, with `0021` as the sole intentional gap.
 - [ ] Start the final runtime identity and prove startup performs only ledger,
   checksum and authority verification.
 - [ ] Budget one additional PostgreSQL connection per process for the

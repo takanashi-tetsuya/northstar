@@ -1240,6 +1240,14 @@ the freeze without making the administrator an owner. The migration keeps a
 local role only when the account at that address was created no later than
 the role's last change. It drops other local roles and freezes a channel left
 without owners.
+[Migration `0168`](../migrations/0168_pep_subscription_account_incarnation.sql)
+binds each explicit PEP subscription a local account makes to that account.
+Deleting the account removes its subscriptions to other accounts' nodes, so a
+new account at the same address inherits no subscription, subid or last-item
+replay. Federated subscribers stay address-scoped. Existing rows are left
+unbound; an unbound row of a local address counts only while the account at
+that address was created no later than the subscription, and the new account
+replaces it when it subscribes.
 S50 cluster nodes send personal message payloads as exact delivery contract
 version 14, which carries the captured route (account UUID, authentication
 generation, connection UUID) and the initial spool reservation. A version 13

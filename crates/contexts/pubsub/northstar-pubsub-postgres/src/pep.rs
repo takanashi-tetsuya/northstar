@@ -460,18 +460,23 @@ async fn unsubscribe_pep_nodes_batch_inner(
 /// Returns explicit subscriptions which should receive a last-item event when
 /// this exact resource becomes available. A bare subscription applies to all
 /// of the subscriber's resources, while a full-JID subscription applies only
-/// to the resource named by the subscription.
+/// to the resource named by the subscription. A subscription of an earlier
+/// account at a local address is not returned (see `pep_incarnation`).
 pub async fn pep_subscriptions_for_available_resource(
     pool: &PgPool,
     subscriber_jid: &str,
+    local_domain: &str,
 ) -> Result<Vec<PepPresenceSubscription>> {
     let subscriber_jid = northstar_xmpp_types::jid::canonical_session_key(subscriber_jid)?;
     let subscriber_bare = northstar_xmpp_types::jid::canonical_bare_key(&subscriber_jid)?;
-    let rows = sqlx::query(
-        "SELECT p.owner_id, u.username, p.node FROM pep_subscriptions p JOIN users u ON u.id=p.owner_id WHERE p.state='subscribed' AND p.subscriber_jid IN ($1,$2) ORDER BY p.owner_id,p.node LIMIT 1000",
-    )
+    let rows = sqlx::query(concat!(
+        "SELECT p.owner_id, u.username, p.node FROM pep_subscriptions p JOIN users u ON u.id=p.owner_id WHERE p.state='subscribed' AND p.subscriber_jid IN ($1,$2) AND ",
+        crate::pep_subscription_is_current!("p", "$3"),
+        " ORDER BY p.owner_id,p.node LIMIT 1000",
+    ))
     .bind(&subscriber_jid)
     .bind(&subscriber_bare)
+    .bind(local_domain)
     .fetch_all(pool)
     .await?;
     Ok(rows

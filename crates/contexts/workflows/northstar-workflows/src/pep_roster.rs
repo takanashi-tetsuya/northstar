@@ -60,6 +60,8 @@ mod integration_tests {
     use northstar_pubsub_core::PubSubAccount;
     use northstar_pubsub_postgres::*;
 
+    const LOCAL_DOMAIN: &str = "example.test";
+
     async fn insert_pep_account(pool: &PgPool, username: String) -> PubSubAccount {
         let id = Uuid::new_v4();
         let auth_generation = sqlx::query_scalar(
@@ -134,7 +136,7 @@ mod integration_tests {
             .unwrap()
             .unwrap();
         assert_eq!(first.jid, subscriber);
-        let available = pep_subscriptions_for_available_resource(&pool, &subscriber)
+        let available = pep_subscriptions_for_available_resource(&pool, &subscriber, LOCAL_DOMAIN)
             .await
             .unwrap();
         assert_eq!(available.len(), 1);
@@ -143,6 +145,7 @@ mod integration_tests {
         assert!(pep_subscriptions_for_available_resource(
             &pool,
             &format!("remote-{suffix}@remote.test/tablet"),
+            LOCAL_DOMAIN,
         )
         .await
         .unwrap()
@@ -165,10 +168,12 @@ mod integration_tests {
         crate::roster::update_subscription(&pool, first_owner, &subscriber_bare, "none", None)
             .await
             .unwrap();
-        assert!(pep_subscribers(&pool, first_owner, first_node)
-            .await
-            .unwrap()
-            .is_empty());
+        assert!(
+            pep_subscribers(&pool, first_owner, first_node, LOCAL_DOMAIN)
+                .await
+                .unwrap()
+                .is_empty()
+        );
 
         let mut roster_config = config.clone();
         roster_config.access_model = "roster".to_owned();
@@ -205,10 +210,12 @@ mod integration_tests {
         )
         .await
         .unwrap();
-        assert!(pep_subscribers(&pool, second_owner, "urn:example:other")
-            .await
-            .unwrap()
-            .is_empty());
+        assert!(
+            pep_subscribers(&pool, second_owner, "urn:example:other", LOCAL_DOMAIN)
+                .await
+                .unwrap()
+                .is_empty()
+        );
 
         crate::roster::update_subscription(&pool, first_owner, &subscriber_bare, "from", None)
             .await
@@ -222,10 +229,12 @@ mod integration_tests {
         crate::roster::delete_roster(&pool, first_owner, &subscriber_bare)
             .await
             .unwrap();
-        assert!(pep_subscribers(&pool, first_owner, first_node)
-            .await
-            .unwrap()
-            .is_empty());
+        assert!(
+            pep_subscribers(&pool, first_owner, first_node, LOCAL_DOMAIN)
+                .await
+                .unwrap()
+                .is_empty()
+        );
 
         let batch_a = format!("batch-a-{suffix}@remote.test/phone");
         let batch_b = format!("batch-b-{suffix}@remote.test/tablet");
@@ -248,7 +257,7 @@ mod integration_tests {
         )
         .await
         .unwrap());
-        let still_subscribed = pep_subscribers(&pool, first_owner, first_node)
+        let still_subscribed = pep_subscribers(&pool, first_owner, first_node, LOCAL_DOMAIN)
             .await
             .unwrap();
         assert!(still_subscribed.iter().any(|sub| sub.jid == batch_a));
@@ -351,10 +360,12 @@ mod integration_tests {
         assert!(delete_pep_node(&pool, first_owner, first_node)
             .await
             .unwrap());
-        assert!(pep_subscribers(&pool, first_owner, first_node)
-            .await
-            .unwrap()
-            .is_empty());
+        assert!(
+            pep_subscribers(&pool, first_owner, first_node, LOCAL_DOMAIN)
+                .await
+                .unwrap()
+                .is_empty()
+        );
 
         sqlx::query("DELETE FROM users WHERE id=ANY($1)")
             .bind(vec![first_owner, second_owner])

@@ -6,18 +6,24 @@ use northstar_pubsub_core::PubSubAddress;
 use sqlx::{postgres::PgRow, Executor, Postgres, Row};
 use uuid::Uuid;
 
-// The same resource match and cap as the existing pool-only replay read.
-// Apply the cap before selecting the page or filtering to caps replay owners.
-// A macro, not a const, so the composed statements stay static SQL.
+// The same resource match, incarnation check and cap as the pool-only
+// replay read. Apply the cap before selecting the page or filtering to caps
+// replay owners. `$domain` is the placeholder bound to the local domain. A
+// macro, not a const, so the composed statements stay static SQL.
 macro_rules! available_subscriptions {
-    () => {
-        "SELECT p.owner_id, u.username, p.node FROM pep_subscriptions p JOIN users u ON u.id=p.owner_id WHERE p.state='subscribed' AND p.subscriber_jid IN ($1,$2) ORDER BY p.owner_id,p.node LIMIT 1000"
+    ($domain:literal) => {
+        concat!(
+            "SELECT p.owner_id, u.username, p.node FROM pep_subscriptions p JOIN users u ON u.id=p.owner_id WHERE p.state='subscribed' AND p.subscriber_jid IN ($1,$2) AND ",
+            crate::pep_subscription_is_current!("p", $domain),
+            " ORDER BY p.owner_id,p.node LIMIT 1000"
+        )
     };
 }
 
 pub async fn pep_replay_explicit_page<'e>(
     executor: impl Executor<'e, Database = Postgres>,
     requester: &PubSubAddress,
+    local_domain: &str,
     after: Option<Uuid>,
     limit: i64,
 ) -> Result<(Vec<PepPresenceSubscription>, bool)> {
@@ -25,7 +31,7 @@ pub async fn pep_replay_explicit_page<'e>(
     // the selected owners, including all their nodes in the capped set.
     let rows = sqlx::query(concat!(
         "WITH subscriptions AS (",
-        available_subscriptions!(),
+        available_subscriptions!("$6"),
         "),
          owner_window AS (
              SELECT DISTINCT owner_id FROM subscriptions
@@ -45,6 +51,7 @@ pub async fn pep_replay_explicit_page<'e>(
     .bind(after)
     .bind(limit.saturating_add(1))
     .bind(limit)
+    .bind(local_domain)
     .fetch_all(executor)
     .await?;
     let has_more = rows.first().is_some_and(|row| row.get("has_more"));
@@ -54,11 +61,12 @@ pub async fn pep_replay_explicit_page<'e>(
 pub async fn pep_replay_caps_subscriptions<'e>(
     executor: impl Executor<'e, Database = Postgres>,
     requester: &PubSubAddress,
+    local_domain: &str,
     owners: &[Uuid],
 ) -> Result<Vec<PepPresenceSubscription>> {
     let rows = sqlx::query(concat!(
         "SELECT owner_id, username, node FROM (",
-        available_subscriptions!(),
+        available_subscriptions!("$4"),
         ") subscriptions
          WHERE owner_id = ANY($3::uuid[])
          ORDER BY owner_id, node"
@@ -66,6 +74,7 @@ pub async fn pep_replay_caps_subscriptions<'e>(
     .bind(requester.to_string())
     .bind(requester.bare().to_string())
     .bind(owners)
+    .bind(local_domain)
     .fetch_all(executor)
     .await?;
     Ok(rows.iter().map(presence_subscription).collect())

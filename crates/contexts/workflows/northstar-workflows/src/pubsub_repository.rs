@@ -400,14 +400,17 @@ impl PostgresPubSubRepository {
 
         // Subscribe/unsubscribe and roster-driven cancellation serialize on
         // this node advisory. FOR SHARE also protects direct legacy cleanup.
-        let explicit = sqlx::query_scalar::<_, String>(
-            "SELECT subscriber_jid FROM pep_subscriptions
-              WHERE owner_id=$1 AND node=$2 AND state='subscribed'
-              ORDER BY subscriber_jid
-              FOR SHARE",
-        )
+        // An earlier local incarnation's subscription is not an audience.
+        let explicit = sqlx::query_scalar::<_, String>(concat!(
+            "SELECT p.subscriber_jid FROM pep_subscriptions p
+              WHERE p.owner_id=$1 AND p.node=$2 AND p.state='subscribed' AND ",
+            northstar_pubsub_postgres::pep_subscription_is_current!("p", "$3"),
+            " ORDER BY p.subscriber_jid
+              FOR SHARE OF p",
+        ))
         .bind(owner_id)
         .bind(node)
+        .bind(&self.domain)
         .fetch_all(&mut **transaction)
         .await?
         .into_iter()

@@ -85,14 +85,17 @@ impl PostgresProfileRepository {
         // Node lock is already held. FOR SHARE additionally serializes legacy
         // roster-driven cancellation code which deletes rows without taking
         // that advisory lock.
-        let explicit_rows = sqlx::query_scalar::<_, String>(
-            "SELECT subscriber_jid FROM pep_subscriptions
-              WHERE owner_id=$1 AND node=$2 AND state='subscribed'
-              ORDER BY subscriber_jid
-              FOR SHARE",
-        )
+        // An earlier local incarnation's subscription is not an audience.
+        let explicit_rows = sqlx::query_scalar::<_, String>(concat!(
+            "SELECT p.subscriber_jid FROM pep_subscriptions p
+              WHERE p.owner_id=$1 AND p.node=$2 AND p.state='subscribed' AND ",
+            northstar_pubsub_postgres::pep_subscription_is_current!("p", "$3"),
+            " ORDER BY p.subscriber_jid
+              FOR SHARE OF p",
+        ))
         .bind(user_id)
         .bind(node)
+        .bind(&self.domain)
         .fetch_all(&mut **transaction)
         .await?;
         let explicit = explicit_rows

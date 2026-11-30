@@ -89,14 +89,22 @@ pub async fn pep_items_by_ids<'e>(
         .collect())
 }
 
+/// Current explicit subscribers of a PEP node. A subscription of an earlier
+/// account at a local address is not returned (see `pep_incarnation`).
 pub async fn pep_subscribers<'e>(
     executor: impl Executor<'e, Database = Postgres>,
     owner_id: Uuid,
     node: &str,
+    local_domain: &str,
 ) -> Result<Vec<PepSubscription>> {
-    let rows = sqlx::query("SELECT subscriber_jid, subid FROM pep_subscriptions WHERE owner_id=$1 AND node=$2 AND state='subscribed' ORDER BY subscriber_jid LIMIT 10000")
+    let rows = sqlx::query(concat!(
+        "SELECT p.subscriber_jid, p.subid FROM pep_subscriptions p WHERE p.owner_id=$1 AND p.node=$2 AND p.state='subscribed' AND ",
+        crate::pep_subscription_is_current!("p", "$3"),
+        " ORDER BY p.subscriber_jid LIMIT 10000",
+    ))
         .bind(owner_id)
         .bind(node)
+        .bind(local_domain)
         .fetch_all(executor)
         .await?;
     Ok(rows

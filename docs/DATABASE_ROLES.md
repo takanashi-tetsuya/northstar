@@ -728,3 +728,7 @@ runtime role gains nothing.
 grant: runtime already writes both tables and reads `users`, and the
 foreign-key check runs as the table owner with only a `FOR KEY SHARE` lock on
 the referenced `users` row.
+[Migration `0168`](../migrations/0168_pep_subscription_account_incarnation.sql)
+adds `pep_subscriptions.subscriber_user_id`, a nullable reference to `users`
+with `ON DELETE CASCADE`, and a partial index on it. It adds no routine or
+grant: runtime already writes `pep_subscriptions` and reads `users`.

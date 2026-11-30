@@ -1801,6 +1801,24 @@ if grep -Eiq '^[[:space:]]*(GRANT|REVOKE|TRUNCATE|DROP)\b|CREATE[[:space:]]+(FUN
 fi
 echo "migration 0167 binds local MIX roles to one account incarnation"
 
+pep_incarnation_migration="migrations/0168_pep_subscription_account_incarnation.sql"
+pep_incarnation_sql=$(tr -s '[:space:]' ' ' < "$pep_incarnation_migration")
+for required_fragment in \
+    'ALTER TABLE pep_subscriptions ADD COLUMN subscriber_user_id UUID NULL REFERENCES users(id) ON DELETE CASCADE;' \
+    'CREATE INDEX pep_subscriptions_subscriber_user_idx ON pep_subscriptions(subscriber_user_id) WHERE subscriber_user_id IS NOT NULL;'
+do
+    if ! printf '%s\n' "$pep_incarnation_sql" | grep -Fq "$required_fragment"; then
+        echo "migration 0168 PEP subscription incarnation is missing: $required_fragment" >&2
+        exit 1
+    fi
+done
+# The runtime role already reads users and writes pep_subscriptions.
+if grep -Eiq '^[[:space:]]*(GRANT|REVOKE|TRUNCATE|DROP|UPDATE|DELETE|INSERT)\b|CREATE[[:space:]]+(FUNCTION|TABLE|TRIGGER|PROCEDURE)\b|SET[[:space:]]+NOT[[:space:]]+NULL' "$pep_incarnation_migration"; then
+    echo "migration 0168 must only add the PEP subscriber account binding" >&2
+    exit 1
+fi
+echo "migration 0168 binds local PEP subscriptions to one account incarnation"
+
 # Versions 0001-0013 form the published 0.1.0 baseline that predates the 0.2.0
 # development line. They are immutable: SQLx will reject changed content in an
 # existing database, and this repository-side manifest catches the same mistake

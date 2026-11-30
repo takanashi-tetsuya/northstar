@@ -109,7 +109,8 @@ impl PostgresPubSubRepository {
         if wanted.is_some() && !owners.is_empty() {
             let owner_ids = owners.iter().map(|(owner, _)| owner.id).collect::<Vec<_>>();
             for subscription in
-                pep_replay_caps_subscriptions(&mut **tx, &query.requester, &owner_ids).await?
+                pep_replay_caps_subscriptions(&mut **tx, &query.requester, &self.domain, &owner_ids)
+                    .await?
             {
                 explicit
                     .entry(subscription.owner_id)
@@ -152,7 +153,7 @@ impl PostgresPubSubRepository {
             return Ok(PepReplayPage::default());
         };
         let requester_jid = query.requester.to_string();
-        let has_explicit = pep_subscribers(&mut **tx, owner.id, node)
+        let has_explicit = pep_subscribers(&mut **tx, owner.id, node, &self.domain)
             .await?
             .iter()
             .any(|sub| sub.jid == requester_jid);
@@ -185,6 +186,7 @@ async fn presence_candidates(
             let (subscriptions, has_more) = pep_replay_explicit_page(
                 &mut **tx,
                 &query.requester,
+                &query.local_domain,
                 after,
                 i64::try_from(limit).unwrap_or(i64::MAX),
             )

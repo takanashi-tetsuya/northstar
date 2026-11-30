@@ -177,6 +177,7 @@ INSERT INTO pg_temp.northstar_migration_ledger_manifest(
   (164,'retraction intent account incarnation',pg_catalog.decode('f979ea6f25cebc20f4f06ec4c159ffa76f95ea1eb1d5ca6a418a2b751448721d7a57e58a6463cd05527e4d36fc453443','hex')),
   (165,'blocklist revisions',pg_catalog.decode('ab9ae1902db145734df757a8ab51dc61386fc18fbd6f5629b4c0e7ae997eac20f46541ec4e3e49a66458f6fe388c69cc','hex')),
   (166,'account lifecycle floors',pg_catalog.decode('d0bc3dce796af397df2b23c38ecbe86b9ae0d7c93944b1e0a7fc0bd402fbf261a543f289f9c75a117f8a1960c473a381','hex')),
-  (167,'mix role account incarnation',pg_catalog.decode('3f158faeb51960a8a479c463fed424c63298d9c0ee927810981c2b26013a0ce3bba1926fa3220c85a2bd791df8854a31','hex'));
+  (167,'mix role account incarnation',pg_catalog.decode('3f158faeb51960a8a479c463fed424c63298d9c0ee927810981c2b26013a0ce3bba1926fa3220c85a2bd791df8854a31','hex')),
+  (168,'pep subscription account incarnation',pg_catalog.decode('ee705f9ebe206e859b25e6bf7e36508d3655727ed03f70441edbfccfb7a697a85ef653037f34c149904360757469c0f8','hex'));
 
 \set northstar_migration_ledger_manifest_is_loaded true

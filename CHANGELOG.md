@@ -141,6 +141,11 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   Owner and administrator lists can no longer name a local address that has no
   account. Migration `0167` drops existing local roles that cannot be tied to
   the current account and freezes channels left without owners.
+- Stop a new account at a deleted account's address from inheriting its PEP
+  subscriptions to other accounts' nodes, with their subids, quota use and
+  last-item replay. Migration `0168` binds new subscriptions of local accounts
+  to the account; existing subscriptions count only for an account created no
+  later than the subscription.
 
 ## [0.2.0] - Release notes (publication date: GitHub Releases)
 

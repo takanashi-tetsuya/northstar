@@ -577,16 +577,20 @@ impl PepItemMutationRepository for PostgresPubSubRepository {
 }
 impl PepSubscriptionQueryRepository for PostgresPubSubRepository {
     async fn pep_subscribers(&self, owner_id: Uuid, node: &str) -> Result<Vec<PepSubscription>> {
-        let outcome: Result<_> = async {
-            Ok(
-                northstar_pubsub_postgres::pep_subscribers(&self.pool, owner_id, node)
-                    .await?
-                    .into_iter()
-                    .map(Into::into)
-                    .collect(),
-            )
-        }
-        .await;
+        let outcome: Result<_> =
+            async {
+                Ok(northstar_pubsub_postgres::pep_subscribers(
+                    &self.pool,
+                    owner_id,
+                    node,
+                    &self.domain,
+                )
+                .await?
+                .into_iter()
+                .map(Into::into)
+                .collect())
+            }
+            .await;
         outcome.map_err(map_database_busy)
     }
     async fn pep_subscriptions_for_available_resource(
@@ -598,6 +602,7 @@ impl PepSubscriptionQueryRepository for PostgresPubSubRepository {
                 northstar_pubsub_postgres::pep_subscriptions_for_available_resource(
                     &self.pool,
                     subscriber_jid,
+                    &self.domain,
                 )
                 .await?
                 .into_iter()
@@ -757,31 +762,73 @@ impl PepSubscriptionMutationRepository for PostgresPubSubRepository {
             ));
         }
 
-        let existing = sqlx::query_scalar::<_, String>(
-            "SELECT subid FROM pep_subscriptions
-              WHERE owner_id=$1 AND node=$2 AND subscriber_jid=$3
+        // A row is reused only when it belongs to this subscriber's current
+        // incarnation. A row of an earlier account at this local address
+        // (C9-06) is replaced, so its subid never reaches the new account; a
+        // current unbound row from before migration 0168 is bound on reuse.
+        let existing = sqlx::query(concat!(
+            "SELECT p.subid, p.subscriber_user_id IS NULL AS unbound,
+                    COALESCE(p.subscriber_user_id = $4, FALSE)
+                    OR (p.subscriber_user_id IS NULL AND ",
+            northstar_pubsub_postgres::pep_subscription_is_current!("p", "$5"),
+            ") AS current
+               FROM pep_subscriptions p
+              WHERE p.owner_id=$1 AND p.node=$2 AND p.subscriber_jid=$3
               FOR UPDATE",
-        )
+        ))
         .bind(write.owner.id)
         .bind(write.node)
         .bind(&principal.subscriber_jid)
+        .bind(principal.local_subscriber_id)
+        .bind(&self.domain)
         .fetch_optional(&mut *transaction)
         .await?;
-        if let Some(subid) = existing {
-            transaction.commit().await?;
-            return Ok(PepSubscribeResult::from(PepSubscribeOutcome::Subscribed(
-                PepSubscription {
-                    jid: principal.subscriber_jid,
-                    subid,
-                },
-            )));
+        match existing {
+            Some(row) if row.try_get::<bool, _>("current")? => {
+                if let (Some(subscriber_id), true) = (
+                    principal.local_subscriber_id,
+                    row.try_get::<bool, _>("unbound")?,
+                ) {
+                    sqlx::query(
+                        "UPDATE pep_subscriptions SET subscriber_user_id=$4
+                          WHERE owner_id=$1 AND node=$2 AND subscriber_jid=$3",
+                    )
+                    .bind(write.owner.id)
+                    .bind(write.node)
+                    .bind(&principal.subscriber_jid)
+                    .bind(subscriber_id)
+                    .execute(&mut *transaction)
+                    .await?;
+                }
+                transaction.commit().await?;
+                return Ok(PepSubscribeResult::from(PepSubscribeOutcome::Subscribed(
+                    PepSubscription {
+                        jid: principal.subscriber_jid,
+                        subid: row.try_get("subid")?,
+                    },
+                )));
+            }
+            Some(_) => {
+                sqlx::query(
+                    "DELETE FROM pep_subscriptions
+                      WHERE owner_id=$1 AND node=$2 AND subscriber_jid=$3",
+                )
+                .bind(write.owner.id)
+                .bind(write.node)
+                .bind(&principal.subscriber_jid)
+                .execute(&mut *transaction)
+                .await?;
+            }
+            None => {}
         }
 
-        let subscriber_count: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM pep_subscriptions
-              WHERE split_part(subscriber_jid, '/', 1)=$1",
-        )
+        let subscriber_count: i64 = sqlx::query_scalar(concat!(
+            "SELECT COUNT(*) FROM pep_subscriptions p
+              WHERE split_part(p.subscriber_jid, '/', 1)=$1 AND ",
+            northstar_pubsub_postgres::pep_subscription_is_current!("p", "$2"),
+        ))
         .bind(&principal.subscriber_bare)
+        .bind(&self.domain)
         .fetch_one(&mut *transaction)
         .await?;
         let node_count: i64 = sqlx::query_scalar(
@@ -824,13 +871,14 @@ impl PepSubscriptionMutationRepository for PostgresPubSubRepository {
             None
         };
         sqlx::query(
-            "INSERT INTO pep_subscriptions(owner_id,node,subscriber_jid,subid)
-             VALUES($1,$2,$3,$4)",
+            "INSERT INTO pep_subscriptions(owner_id,node,subscriber_jid,subid,subscriber_user_id)
+             VALUES($1,$2,$3,$4,$5)",
         )
         .bind(write.owner.id)
         .bind(write.node)
         .bind(&principal.subscriber_jid)
         .bind(write.requested_subid)
+        .bind(principal.local_subscriber_id)
         .execute(&mut *transaction)
         .await?;
         let snapshot = PepSubscribeSnapshot {

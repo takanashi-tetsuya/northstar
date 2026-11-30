@@ -1989,6 +1989,15 @@ are cached for safe IQ retry. An ambiguous crash after a separately committed
 business mutation is fail-stop: the server does not automatically replay the
 operation, and the audit log plus target state must be inspected.
 
+Registration invitations belong to the deployment, not to the
+administrator who created them. Demoting, disabling or deleting the
+creating account leaves its outstanding invitations redeemable until they
+expire, run out of uses or are revoked. Deletion only clears the creator
+reference, and an account later created at the same address is never
+shown as their creator. When an administrator leaves, or their account
+may be compromised, list the invitations (`GET /api/v1/admin/invitations`
+shows each creator) and revoke the ones that must not outlive that role.
+
 The REST registration switch and island-mode switch are PostgreSQL settings.
 Nodes refresh them once per second; entering island mode stops new federation,
 clears local outbound routes and rejects stanzas on already-authenticated S2S

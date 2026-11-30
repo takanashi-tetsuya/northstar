@@ -4,6 +4,7 @@ mod account_deletion;
 mod account_repository_registration_guard;
 mod account_revocations;
 mod fast;
+mod invitation_issuer;
 mod passkeys;
 mod password_change_repository;
 mod publication_conformance;

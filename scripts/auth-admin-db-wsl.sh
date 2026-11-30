@@ -92,6 +92,8 @@ if [[ "$scope" == "all" || "$scope" == "users" ]]; then
     auth::account_repository_registration_guard::http_registration_replays_exact_created_and_rejected_responses_after_policy_closure
   run_exact_ignored \
     auth::account_repository_registration_guard::registration_guard_consumes_v2_proof_with_marker_and_fences_old_worker
+  run_exact_ignored \
+    auth::invitation_issuer::an_invitation_outlives_its_creators_demotion_disablement_and_deletion
 fi
 if [[ "$scope" == "all" || "$scope" == "password-api" ]]; then
   run_exact_ignored \

@@ -98,6 +98,10 @@ if [[ "$scope" == "all" || "$scope" == "users" ]]; then
     auth::bootstrap_admin::concurrent_nodes_with_one_configuration_create_one_administrator
   run_exact_ignored \
     auth::bootstrap_admin::a_node_refused_by_the_capability_observes_the_committed_winner
+  run_exact_ignored \
+    auth::registration_admissions::the_hourly_limit_counts_public_admissions_that_outlive_their_accounts
+  run_exact_ignored \
+    auth::registration_admissions::an_invitation_that_expires_while_its_row_is_held_is_rejected
 fi
 if [[ "$scope" == "all" || "$scope" == "password-api" ]]; then
   run_exact_ignored \

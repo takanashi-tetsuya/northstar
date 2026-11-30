@@ -445,11 +445,9 @@ pub async fn change_password(
 
 #[cfg(any(test, feature = "test-support"))]
 pub async fn registrations_last_hour(pool: &PgPool) -> Result<i64> {
-    Ok(sqlx::query_scalar(
-        "SELECT COUNT(*) FROM users WHERE created_at >= NOW() - INTERVAL '1 hour'",
-    )
-    .fetch_one(pool)
-    .await?)
+    Ok(sqlx::query_scalar(registration::REGISTRATIONS_LAST_HOUR)
+        .fetch_one(pool)
+        .await?)
 }
 
 /// Production source of this module: the file itself followed by each

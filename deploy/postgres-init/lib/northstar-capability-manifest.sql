@@ -398,4 +398,5 @@ VALUES
   ('s2s_outbox_enqueue_generation',TRUE,FALSE,TRUE,FALSE,'0160'),
   ('personal_archive_display_changes',TRUE,TRUE,FALSE,FALSE,'0161'),
   ('muc_archive_display_changes',TRUE,TRUE,FALSE,FALSE,'0161'),
-  ('legal_hold_export_display_cutoffs',TRUE,TRUE,FALSE,FALSE,'0161');
+  ('legal_hold_export_display_cutoffs',TRUE,TRUE,FALSE,FALSE,'0161'),
+  ('public_registration_admissions',TRUE,FALSE,FALSE,FALSE,'0169');

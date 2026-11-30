@@ -1998,6 +1998,17 @@ shown as their creator. When an administrator leaves, or their account
 may be compromised, list the invitations (`GET /api/v1/admin/invitations`
 shows each creator) and revoke the ones that must not outlive that role.
 
+`REGISTRATION_RATE_PER_HOUR` limits public registrations admitted in the
+last hour across the deployment. [Migration
+`0169`](../migrations/0169_public_registration_admissions.sql) records each
+admission in `public_registration_admissions`, which the limit counts.
+Deleting an account does not return its admission, and accounts created by
+an administrator or the bootstrap step are not counted. The migration seeds
+the current hour from the registration audit log. An invitation's expiry is
+checked against the database clock when its row is locked, not when the
+registration transaction started, so a registration delayed past the
+deadline is rejected and consumes no use.
+
 The REST registration switch and island-mode switch are PostgreSQL settings.
 Nodes refresh them once per second; entering island mode stops new federation,
 clears local outbound routes and rejects stanzas on already-authenticated S2S

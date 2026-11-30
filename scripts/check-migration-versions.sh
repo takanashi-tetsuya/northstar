@@ -1819,6 +1819,30 @@ if grep -Eiq '^[[:space:]]*(GRANT|REVOKE|TRUNCATE|DROP|UPDATE|DELETE|INSERT)\b|C
 fi
 echo "migration 0168 binds local PEP subscriptions to one account incarnation"
 
+registration_ledger_migration="migrations/0169_public_registration_admissions.sql"
+registration_ledger_sql=$(tr -s '[:space:]' ' ' < "$registration_ledger_migration")
+for required_fragment in \
+    'CREATE TABLE public_registration_admissions ( account_id UUID PRIMARY KEY, admitted_at TIMESTAMPTZ NOT NULL );' \
+    'REVOKE ALL ON TABLE public_registration_admissions FROM PUBLIC;' \
+    "admission_time := pg_catalog.clock_timestamp(); DELETE FROM public_registration_admissions admission WHERE admission.admitted_at<=admission_time-INTERVAL '1 hour'; IF (SELECT pg_catalog.count(*) FROM public_registration_admissions) >= registration_rate_per_hour THEN RETURN 'rate_limited';" \
+    'admission_time := pg_catalog.clock_timestamp(); IF invitation_revoked_at IS NOT NULL OR (invitation_expires_at IS NOT NULL AND invitation_expires_at<=admission_time) OR invitation_use_count>=invitation_max_uses THEN' \
+    'INSERT INTO public_registration_admissions(account_id,admitted_at) VALUES(requested_id,admission_time);' \
+    'ALTER FUNCTION %I.%s SECURITY DEFINER SET search_path TO pg_catalog, %I, pg_temp' \
+    'REVOKE ALL ON FUNCTION %I.%s FROM PUBLIC'
+do
+    if ! printf '%s\n' "$registration_ledger_sql" | grep -Fq "$required_fragment"; then
+        echo "migration 0169 registration ledger is missing: $required_fragment" >&2
+        exit 1
+    fi
+done
+# Admissions outlive their accounts, and only the capability writes them.
+if grep -Eiq 'REFERENCES|^[[:space:]]*(GRANT|TRUNCATE|DROP)\b|CREATE[[:space:]]+(TRIGGER|PROCEDURE)\b' "$registration_ledger_migration" \
+    || grep -Fq 'expires_at>pg_catalog.now()' "$registration_ledger_migration"; then
+    echo "migration 0169 must keep the ledger unreferenced, ungranted and on clock time" >&2
+    exit 1
+fi
+echo "migration 0169 records public registrations and judges invitations when held"
+
 # Versions 0001-0013 form the published 0.1.0 baseline that predates the 0.2.0
 # development line. They are immutable: SQLx will reject changed content in an
 # existing database, and this repository-side manifest catches the same mistake

@@ -2273,6 +2273,30 @@ PSQL
 [[ "$mix_source_retraction_acl_ok" == 't' ]] \
   || fail 'MIX source retractions are not runtime append-only and backup read-only'
 
+# Only northstar_user_register writes the public registration ledger; runtime
+# reads it for the HTTP pre-check (migration 0169).
+registration_admission_acl_ok=$(control_psql --dbname="$database_name" \
+  --tuples-only --no-align <<'PSQL'
+SELECT pg_catalog.has_table_privilege('northstar_runtime','public.public_registration_admissions','SELECT')
+   AND pg_catalog.has_table_privilege('northstar_backup','public.public_registration_admissions','SELECT')
+   AND NOT pg_catalog.has_table_privilege('northstar_runtime','public.public_registration_admissions',
+                                         'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+   AND NOT pg_catalog.has_table_privilege('northstar_backup','public.public_registration_admissions',
+                                         'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+   AND NOT pg_catalog.has_any_column_privilege('northstar_runtime','public.public_registration_admissions',
+                                              'INSERT,UPDATE,REFERENCES')
+   AND NOT EXISTS (
+     SELECT 1 FROM pg_catalog.pg_class AS relation
+     CROSS JOIN LATERAL pg_catalog.aclexplode(COALESCE(
+       relation.relacl, pg_catalog.acldefault('r', relation.relowner)
+     )) AS privilege
+     WHERE relation.oid='public.public_registration_admissions'::regclass AND privilege.grantee=0
+   );
+PSQL
+)
+[[ "$registration_admission_acl_ok" == 't' ]] \
+  || fail 'the public registration ledger is not runtime and backup read-only'
+
 users_acl_ok=$(control_psql --dbname="$database_name" --tuples-only --no-align <<'PSQL'
 SELECT pg_catalog.has_table_privilege('northstar_runtime','public.users','SELECT')
    AND NOT pg_catalog.has_table_privilege('northstar_runtime','public.users','INSERT')

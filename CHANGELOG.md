@@ -149,6 +149,10 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
 - Start every node of a new deployment that shares the same bootstrap
   administrator configuration: a node that loses the empty-database bootstrap
   to another node now uses the committed administrator instead of failing.
+- Count public registrations, not current accounts, against
+  `REGISTRATION_RATE_PER_HOUR`: deleting an account no longer frees its slot,
+  and accounts created by an administrator no longer use one. An invitation
+  that expires while its registration waits for it is now rejected.
 
 ## [0.2.0] - Release notes (publication date: GitHub Releases)
 

@@ -248,9 +248,13 @@ and Docker artifacts and their provenance. They do not repeat source CI.
 - [ ] Apply [migration `0168`](../migrations/0168_pep_subscription_account_incarnation.sql);
   existing PEP subscriptions stay unbound and count only for an account created
   no later than the subscription.
+- [ ] Apply [migration `0169`](../migrations/0169_public_registration_admissions.sql);
+  the hourly registration limit then counts only public registrations,
+  seeded from the last hour of `user.register` audit entries. Processes that
+  are still running keep registering through the same capability.
 - [ ] Run `cargo run --release --locked -- migrate` using only the migrator
-  identity and verify all 167 migrations from `0001` through the current
-  repository maximum `0168`, with `0021` as the sole intentional gap.
+  identity and verify all 168 migrations from `0001` through the current
+  repository maximum `0169`, with `0021` as the sole intentional gap.
 - [ ] Start the final runtime identity and prove startup performs only ledger,
   checksum and authority verification.
 - [ ] Budget one additional PostgreSQL connection per process for the

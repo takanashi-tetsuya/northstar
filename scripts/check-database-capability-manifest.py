@@ -69,6 +69,7 @@ MIGRATIONS = {
     "0161": ROOT / "migrations/0161_archive_display_overlays.sql",
     "0162": ROOT / "migrations/0162_user_row_lock_capabilities.sql",
     "0166": ROOT / "migrations/0166_account_lifecycle_floors.sql",
+    "0169": ROOT / "migrations/0169_public_registration_admissions.sql",
 }
 
 # A later migration may replace an existing routine without changing its
@@ -122,6 +123,9 @@ RESECURED_BY_MIGRATION = {
         "northstar_user_set_status_api(uuid,int8,bytea,uuid,bool,bool)",
         "northstar_admin_user_lifecycle(uuid,text,int8,uuid,text,text)",
         "northstar_user_quiesce_deletion(uuid,int8)",
+    },
+    "0169": {
+        "northstar_user_register(uuid,text,text,bytea,int4,bytea,bytea,bytea,int4,bytea,bytea,bytea,bool,int4,uuid)",
     },
 }
 
@@ -1117,6 +1121,7 @@ for relation_name, expected_acl in {
     "sm_resume_sessions": (False, False, False, False),
     "mix_source_retractions": (True, True, False, False),
     "s2s_outbox_enqueue_generation": (True, False, True, False),
+    "public_registration_admissions": (True, False, False, False),
 }.items():
     if relation_manifest.get(relation_name, ())[:4] != expected_acl:
         fail(f"least-privilege runtime ACL drifted for {relation_name}")

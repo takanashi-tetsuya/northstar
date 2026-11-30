@@ -251,6 +251,10 @@ pub async fn audit_registration_rejection_in_tx(
     Ok(())
 }
 
+pub(super) const REGISTRATIONS_LAST_HOUR: &str =
+    "SELECT COUNT(*) FROM public_registration_admissions
+      WHERE admitted_at > clock_timestamp() - INTERVAL '1 hour'";
+
 /// How the configured bootstrap administrator was established.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum BootstrapAdminOutcome {
@@ -327,12 +331,15 @@ async fn configured_admin_exists(pool: &PgPool, username: &str) -> Result<bool> 
     }
 }
 
+/// Public registrations admitted in the last hour (C9-11, migration 0169).
+/// A deleted account keeps its admission, and accounts created by an
+/// administrator or the bootstrap path have none. This is the cheap HTTP
+/// pre-check; `northstar_user_register` decides under the registration-hour
+/// lock.
 pub async fn registrations_last_hour_in_tx(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
 ) -> Result<i64> {
-    Ok(sqlx::query_scalar(
-        "SELECT COUNT(*) FROM users WHERE created_at >= NOW() - INTERVAL '1 hour'",
-    )
-    .fetch_one(&mut **tx)
-    .await?)
+    Ok(sqlx::query_scalar(REGISTRATIONS_LAST_HOUR)
+        .fetch_one(&mut **tx)
+        .await?)
 }

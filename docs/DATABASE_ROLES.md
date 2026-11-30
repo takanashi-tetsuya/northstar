@@ -732,3 +732,14 @@ the referenced `users` row.
 adds `pep_subscriptions.subscriber_user_id`, a nullable reference to `users`
 with `ON DELETE CASCADE`, and a partial index on it. It adds no routine or
 grant: runtime already writes `pep_subscriptions` and reads `users`.
+[Migration `0169`](../migrations/0169_public_registration_admissions.sql)
+adds `public_registration_admissions`, one row per public registration with
+its admission time and no reference to `users`, so deleting an account leaves
+its admission counted. `northstar_user_register` is replaced under the same
+signature, owner and grants and re-pinned: under the registration-hour lock it
+deletes admissions older than one hour, counts the rest against the limit and
+inserts the new account's row, and it judges an invitation's expiry against
+`clock_timestamp()` taken after the invitation row is locked. Runtime holds
+exactly `SELECT` on the table for the HTTP pre-check; only the capability,
+running as the table owner, writes it. Backup reads it; storage, command and
+`PUBLIC` have no access.

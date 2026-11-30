@@ -2360,6 +2360,7 @@ C6-15、C7-03、C7-08、C7-12、C7-16），其他採審計的預設。C6 與 C7 
 | WP-771 | 完成：C9-03：本地位址持有的 MIX owner／administrator 角色綁定確切帳號（`mix_channel_roles.local_user_id`，`ON DELETE CASCADE`），唯一寫入點為 `northstar_room_postgres::mix::role_authority::grant_mix_channel_role_tx`；同位址重建的帳號不繼承角色，名單列出無帳號的本地位址即拒絕；遠端主體、ban 與 allow 名單維持按位址。刪除交易以 `freeze_mix_channels_owned_by_account_in_tx` 凍結失去最後 owner 的頻道（`mix_channels.owner_frozen_at`）：不接受新參與者、訊息、allow 項目、資訊或頭像變更，離開、讀取、ban 與撤回頭像仍可；啟用中的本地伺服器管理員以設定表單指派 owner 解除凍結。migration 0167 只遷移可驗證的授權 | 見 `git log --grep '\[WP-771\]'` |
 | WP-772 | 完成：C9-06：migration 0168 新增 `pep_subscriptions.subscriber_user_id`（`users` 外鍵 `ON DELETE CASCADE`，部分索引），本地帳號的 PEP 訂閱綁定確切帳號，刪除帳號即移除；舊列不綁定，由 `pep_subscription_is_current!` 統一判斷（已綁定、遠端網域、或本地位址帳號建立不晚於訂閱），套用於訂閱者清單、可用資源重播、明確重播頁、caps 重播、PEP／profile outbox 與訂閱配額；`subscribe_pep_node` 重用目前列、綁定舊列、替換前一個帳號的列；新增 `pubsub::integration::pep_incarnation` 測試 | 見 `git log --grep '\[WP-772\]'` |
 | WP-773 | 完成：C9-21：註冊邀請屬於部署而非建立者：降級、停用或刪除建立者都不使邀請失效（刪除只清空 `invitation_tokens.created_by`），同一位址重建的管理員也不會成為建立者；新增 `auth::invitation_issuer` 資料庫測試，`PRODUCTION_OPERATIONS.md` 要求管理員離職或遭入侵時明確列出並撤銷其邀請，程式碼不變 | 見 `git log --grep '\[WP-773\]'` |
+| WP-774 | 完成：C9-19：`ensure_bootstrap_admin_account` 在兩種 cfg 都經 `northstar_user_create_bootstrap_admin` 能力建立首位管理員，能力因 users 非空而拒絕時重讀帳號：同設定的並行節點觀察到已提交的贏家（`BootstrapAdminOutcome::Current`）而不讓啟動失敗；其他名稱或同名非管理員仍失敗。新增 `auth::bootstrap_admin` 兩個 schema 隔離測試，不需 migration | 見 `git log --grep '\[WP-774\]'` |
 
 讀寫規則：
 

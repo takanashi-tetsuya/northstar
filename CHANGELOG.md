@@ -146,6 +146,9 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   last-item replay. Migration `0168` binds new subscriptions of local accounts
   to the account; existing subscriptions count only for an account created no
   later than the subscription.
+- Start every node of a new deployment that shares the same bootstrap
+  administrator configuration: a node that loses the empty-database bootstrap
+  to another node now uses the committed administrator instead of failing.
 
 ## [0.2.0] - Release notes (publication date: GitHub Releases)
 

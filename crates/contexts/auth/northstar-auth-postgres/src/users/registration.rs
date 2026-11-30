@@ -26,30 +26,7 @@ pub async fn create_user(
             admin,
             "production create_user is reserved for the empty-database bootstrap administrator"
         );
-        let created: bool = sqlx::query_scalar(
-            "SELECT northstar_user_create_bootstrap_admin(
-                $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)",
-        )
-        .bind(user_id)
-        .bind(&username)
-        .bind(&creds.hash)
-        .bind(&creds.scram_salt)
-        .bind(i32::try_from(creds.scram_iterations)?)
-        .bind(&creds.scram_stored_key)
-        .bind(&creds.scram_server_key)
-        .bind(&creds.scram_sha1_salt)
-        .bind(
-            creds
-                .scram_sha1_stored_key
-                .as_ref()
-                .map(|_| i32::try_from(creds.scram_iterations))
-                .transpose()?,
-        )
-        .bind(&creds.scram_sha1_stored_key)
-        .bind(&creds.scram_sha1_server_key)
-        .fetch_one(pool)
-        .await
-        .context("bootstrap administrator capability failed")?;
+        let created = create_bootstrap_admin_row(pool, user_id, &username, &creds).await?;
         anyhow::ensure!(
             created,
             "bootstrap administrator requires an empty users table"
@@ -79,6 +56,40 @@ pub async fn create_user(
     .await
     .context("could not create user")?;
     Ok(user_from_row(&row))
+}
+
+/// The empty-database bootstrap administrator capability. `false` means the
+/// users table was not empty and nothing was written.
+async fn create_bootstrap_admin_row(
+    pool: &PgPool,
+    user_id: Uuid,
+    username: &str,
+    creds: &auth::PasswordCredentials,
+) -> Result<bool> {
+    sqlx::query_scalar(
+        "SELECT northstar_user_create_bootstrap_admin(
+            $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)",
+    )
+    .bind(user_id)
+    .bind(username)
+    .bind(&creds.hash)
+    .bind(&creds.scram_salt)
+    .bind(i32::try_from(creds.scram_iterations)?)
+    .bind(&creds.scram_stored_key)
+    .bind(&creds.scram_server_key)
+    .bind(&creds.scram_sha1_salt)
+    .bind(
+        creds
+            .scram_sha1_stored_key
+            .as_ref()
+            .map(|_| i32::try_from(creds.scram_iterations))
+            .transpose()?,
+    )
+    .bind(&creds.scram_sha1_stored_key)
+    .bind(&creds.scram_sha1_server_key)
+    .fetch_one(pool)
+    .await
+    .context("bootstrap administrator capability failed")
 }
 
 pub struct PreparedRegistration {
@@ -240,6 +251,16 @@ pub async fn audit_registration_rejection_in_tx(
     Ok(())
 }
 
+/// How the configured bootstrap administrator was established.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum BootstrapAdminOutcome {
+    /// This call created the administrator in an empty database.
+    Created,
+    /// The configured administrator already exists, possibly created by a
+    /// node that started at the same time.
+    Current,
+}
+
 pub async fn ensure_bootstrap_admin(pool: &PgPool, config: &Config) -> Result<()> {
     let (Some(username), Some(password)) = (
         config.bootstrap_admin_username.as_deref(),
@@ -247,27 +268,63 @@ pub async fn ensure_bootstrap_admin(pool: &PgPool, config: &Config) -> Result<()
     ) else {
         return Ok(());
     };
-    let username = auth::normalize_username(username)?;
-    if let Some(existing) = find_user(pool, &username).await? {
-        if !existing.is_admin {
-            anyhow::bail!(
-                "bootstrap administrator username already belongs to a non-admin account"
-            );
-        }
-        return Ok(());
-    }
-    create_user(
+    if ensure_bootstrap_admin_account(
         pool,
-        &username,
+        username,
         password,
-        true,
-        false,
         config.scram_iterations,
         config.scram_sha1_enabled,
     )
-    .await?;
-    tracing::warn!(%username, "created bootstrap administrator; rotate its password immediately");
+    .await?
+        == BootstrapAdminOutcome::Created
+    {
+        tracing::warn!(%username, "created bootstrap administrator; rotate its password immediately");
+    }
     Ok(())
+}
+
+/// Create the configured administrator in an empty database, or confirm
+/// that it already exists. The capability refuses a non-empty users table;
+/// after that refusal the account is read again, so a node that loses a
+/// concurrent bootstrap to another node with the same configuration
+/// observes the winner instead of failing startup (C9-19). A different
+/// account, a non-administrator at the configured address, or any database
+/// error still fails.
+pub async fn ensure_bootstrap_admin_account(
+    pool: &PgPool,
+    username: &str,
+    password: &str,
+    scram_iterations: u32,
+    scram_sha1_enabled: bool,
+) -> Result<BootstrapAdminOutcome> {
+    let username = auth::normalize_username(username)?;
+    if configured_admin_exists(pool, &username).await? {
+        return Ok(BootstrapAdminOutcome::Current);
+    }
+    let password = Zeroizing::new(password.to_owned());
+    let creds = northstar_security::password_work::run(move || {
+        auth::hash_password(&password, true, scram_iterations, scram_sha1_enabled)
+    })
+    .await
+    .map_err(anyhow::Error::from)
+    .context("password hashing task failed")?;
+    if create_bootstrap_admin_row(pool, Uuid::new_v4(), &username, &creds).await? {
+        return Ok(BootstrapAdminOutcome::Created);
+    }
+    if configured_admin_exists(pool, &username).await? {
+        return Ok(BootstrapAdminOutcome::Current);
+    }
+    anyhow::bail!("bootstrap administrator requires an empty users table")
+}
+
+async fn configured_admin_exists(pool: &PgPool, username: &str) -> Result<bool> {
+    match find_user(pool, username).await? {
+        Some(existing) if existing.is_admin => Ok(true),
+        Some(_) => {
+            anyhow::bail!("bootstrap administrator username already belongs to a non-admin account")
+        }
+        None => Ok(false),
+    }
 }
 
 pub async fn registrations_last_hour_in_tx(

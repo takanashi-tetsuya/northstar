@@ -94,6 +94,10 @@ if [[ "$scope" == "all" || "$scope" == "users" ]]; then
     auth::account_repository_registration_guard::registration_guard_consumes_v2_proof_with_marker_and_fences_old_worker
   run_exact_ignored \
     auth::invitation_issuer::an_invitation_outlives_its_creators_demotion_disablement_and_deletion
+  run_exact_ignored \
+    auth::bootstrap_admin::concurrent_nodes_with_one_configuration_create_one_administrator
+  run_exact_ignored \
+    auth::bootstrap_admin::a_node_refused_by_the_capability_observes_the_committed_winner
 fi
 if [[ "$scope" == "all" || "$scope" == "password-api" ]]; then
   run_exact_ignored \

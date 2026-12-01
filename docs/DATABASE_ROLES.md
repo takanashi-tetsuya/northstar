@@ -722,3 +722,9 @@ lock before the account row and raises SQLSTATE `55000` with constraint
 The migration also deletes intents of accounts that are not disabled.
 `xmpp-server admin promote` runs as the migrator, which owns the tables; the
 runtime role gains nothing.
+[Migration `0167`](../migrations/0167_mix_role_account_incarnation.sql) adds
+`mix_channel_roles.local_user_id`, a nullable reference to `users` with
+`ON DELETE CASCADE`, and `mix_channels.owner_frozen_at`. It adds no routine or
+grant: runtime already writes both tables and reads `users`, and the
+foreign-key check runs as the table owner with only a `FOR KEY SHARE` lock on
+the referenced `users` row.

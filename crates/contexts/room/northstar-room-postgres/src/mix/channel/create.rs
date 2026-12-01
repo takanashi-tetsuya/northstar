@@ -78,11 +78,12 @@ pub async fn create_mix_channel_at(
         transaction.rollback().await?;
         return Ok((CreateChannelOutcome::Conflict, localpart));
     }
-    sqlx::query("INSERT INTO mix_channel_roles (channel_id, jid, role) VALUES ($1, $2, 'owner')")
-        .bind(id)
-        .bind(creator_jid)
-        .execute(&mut *transaction)
-        .await?;
+    // A local creator's ownership belongs to its current account; a creator
+    // whose account vanished before this transaction cannot own the channel.
+    anyhow::ensure!(
+        grant_mix_channel_role_tx(&mut transaction, id, creator_jid, "owner").await?,
+        "MIX channel creator has no local account"
+    );
     let channel_row = sqlx::query("SELECT * FROM mix_channels WHERE id = $1")
         .bind(id)
         .fetch_one(&mut *transaction)

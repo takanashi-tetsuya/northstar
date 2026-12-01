@@ -1781,6 +1781,26 @@ if grep -Eiq '^[[:space:]]*(GRANT|TRUNCATE|ALTER[[:space:]]+TABLE|DROP)\b|CREATE
 fi
 echo "migration 0166 makes deletion irreversible and keeps one enabled administrator"
 
+mix_role_migration="migrations/0167_mix_role_account_incarnation.sql"
+mix_role_sql=$(tr -s '[:space:]' ' ' < "$mix_role_migration")
+for required_fragment in \
+    'ALTER TABLE mix_channels ADD COLUMN owner_frozen_at TIMESTAMPTZ NULL;' \
+    'ALTER TABLE mix_channel_roles ADD COLUMN local_user_id UUID NULL REFERENCES users(id) ON DELETE CASCADE;' \
+    "AND channel.service_domain = 'mix.' || split_part(role.jid, '@', 2) AND account.username = split_part(role.jid, '@', 1) AND account.created_at <= role.updated_at;" \
+    "AND channel.service_domain = 'mix.' || split_part(role.jid, '@', 2) AND role.local_user_id IS NULL;"
+do
+    if ! printf '%s\n' "$mix_role_sql" | grep -Fq "$required_fragment"; then
+        echo "migration 0167 MIX role incarnation is missing: $required_fragment" >&2
+        exit 1
+    fi
+done
+# The runtime role already reads users and writes every MIX table involved.
+if grep -Eiq '^[[:space:]]*(GRANT|REVOKE|TRUNCATE|DROP)\b|CREATE[[:space:]]+(FUNCTION|TABLE|TRIGGER|PROCEDURE)\b|SET[[:space:]]+NOT[[:space:]]+NULL' "$mix_role_migration"; then
+    echo "migration 0167 must only add the role account binding and the owner freeze" >&2
+    exit 1
+fi
+echo "migration 0167 binds local MIX roles to one account incarnation"
+
 # Versions 0001-0013 form the published 0.1.0 baseline that predates the 0.2.0
 # development line. They are immutable: SQLx will reject changed content in an
 # existing database, and this repository-side manifest catches the same mistake

@@ -156,7 +156,9 @@ pub async fn publish_mix_avatar(
     .bind(&actor)
     .fetch_one(&mut *transaction)
     .await?;
-    if !authorized {
+    // A channel frozen awaiting owners publishes nothing new; retracting an
+    // avatar, like a ban, still removes content.
+    if !authorized || mix_channel_owner_frozen(&channel_row) {
         transaction.rollback().await?;
         return Ok(false);
     }

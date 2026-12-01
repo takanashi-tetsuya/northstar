@@ -92,6 +92,7 @@ impl Fixture {
 }
 
 async fn join_annotated_channel(pool: &PgPool, owner: &User) -> (i64, String) {
+    crate::support::local_account(pool, "creator@example.test").await;
     let (outcome, _) = mix::create_mix_channel(
         &WorkflowRoomEffects,
         pool,

@@ -242,9 +242,12 @@ and Docker artifacts and their provenance. They do not repeat source CI.
 - [ ] Apply [migration `0166`](../migrations/0166_account_lifecycle_floors.sql);
   it retires deletion intents left on accounts that were re-enabled, so a
   later disable does not resume those deletions.
+- [ ] Apply [migration `0167`](../migrations/0167_mix_role_account_incarnation.sql),
+  then list channels with `owner_frozen_at` set: their owner grants could not
+  be tied to a current account, and a server administrator must assign owners.
 - [ ] Run `cargo run --release --locked -- migrate` using only the migrator
-  identity and verify all 165 migrations from `0001` through the current
-  repository maximum `0166`, with `0021` as the sole intentional gap.
+  identity and verify all 166 migrations from `0001` through the current
+  repository maximum `0167`, with `0021` as the sole intentional gap.
 - [ ] Start the final runtime identity and prove startup performs only ledger,
   checksum and authority verification.
 - [ ] Budget one additional PostgreSQL connection per process for the

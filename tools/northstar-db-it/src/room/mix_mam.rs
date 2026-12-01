@@ -36,6 +36,7 @@ async fn mix_mam_snapshot_filters_cursors_and_metadata_are_consistent() {
 
     let suffix = Uuid::new_v4().simple().to_string();
     let owner = format!("owner-{suffix}@example.test");
+    crate::support::local_account(&pool, &owner).await;
     let localpart = format!("mam-{}", &suffix[..16]);
     let (outcome, _) = create_mix_channel(
         &northstar_workflows::room_effects::WorkflowRoomEffects,

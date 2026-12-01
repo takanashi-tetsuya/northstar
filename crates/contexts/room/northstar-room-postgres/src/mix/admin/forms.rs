@@ -150,7 +150,8 @@ async fn apply_info_update(
     .bind(actor.as_str())
     .fetch_one(&mut *transaction)
     .await?;
-    if !authorized {
+    // A frozen channel takes no administration until it has owners again.
+    if !authorized || mix_channel_owner_frozen(&locked) {
         transaction.rollback().await?;
         return Ok(MixMutationOutcome::Forbidden);
     }
@@ -403,7 +404,15 @@ async fn apply_config_update(
     .bind(actor.as_str())
     .fetch_one(&mut *transaction)
     .await?;
-    if !actor_is_owner {
+    // A channel frozen by its last owner's account deletion is reassigned by
+    // a local server administrator through this same form.
+    let frozen = mix_channel_owner_frozen(&locked);
+    let assigns_frozen_channel = !actor_is_owner
+        && frozen
+        && federated.is_none()
+        && mix_actor_is_server_administrator_tx(&mut transaction, channel_id, actor.as_str())
+            .await?;
+    if !actor_is_owner && !assigns_frozen_channel {
         transaction.rollback().await?;
         return Ok(MixMutationOutcome::Forbidden);
     }
@@ -446,15 +455,16 @@ async fn apply_config_update(
         owners.is_disjoint(administrators),
         "a MIX JID cannot have two roles"
     );
+    anyhow::ensure!(!owners.is_empty(), "a MIX channel needs owners");
     let row = sqlx::query(
         "UPDATE mix_channels SET access_model=$3,jid_visibility=$4,nick_required=$5,
                 max_participants=$6,max_events=$7,allow_private_messages=$8,
                 allow_participant_invites=$9,allow_user_message_retraction=$10,
                 administrator_retraction_rights=$11,enforce_registered_nick=$12,
-                revision=revision+1,updated_at=NOW()
+                owner_frozen_at=NULL,revision=revision+1,updated_at=NOW()
           WHERE id=$1 AND revision=$13
-            AND EXISTS (SELECT 1 FROM mix_channel_roles
-                         WHERE channel_id=$1 AND jid=$2 AND role='owner')
+            AND ($14 OR EXISTS (SELECT 1 FROM mix_channel_roles
+                                 WHERE channel_id=$1 AND jid=$2 AND role='owner'))
         RETURNING *",
     )
     .bind(channel_id)
@@ -470,6 +480,7 @@ async fn apply_config_update(
     .bind(update.administrator_retraction_rights)
     .bind(update.enforce_registered_nick)
     .bind(update.expected_revision)
+    .bind(assigns_frozen_channel)
     .fetch_optional(&mut *transaction)
     .await?;
     let Some(row) = row else {
@@ -483,13 +494,10 @@ async fn apply_config_update(
             .execute(&mut *transaction)
             .await?;
         for owner in owners {
-            sqlx::query(
-                "INSERT INTO mix_channel_roles (channel_id, jid, role) VALUES ($1, $2, 'owner') ON CONFLICT (channel_id, jid) DO UPDATE SET role = 'owner', updated_at = NOW()",
-            )
-            .bind(channel_id)
-            .bind(owner)
-            .execute(&mut *transaction)
-            .await?;
+            anyhow::ensure!(
+                grant_mix_channel_role_tx(&mut transaction, channel_id, owner, "owner").await?,
+                "MIX owner list names a local address without an account"
+            );
         }
     }
     if requested_administrators.is_some() {
@@ -500,13 +508,16 @@ async fn apply_config_update(
         .execute(&mut *transaction)
         .await?;
         for administrator in administrators {
-            sqlx::query(
-                "INSERT INTO mix_channel_roles (channel_id, jid, role) VALUES ($1, $2, 'administrator') ON CONFLICT (channel_id, jid) DO UPDATE SET role = 'administrator', updated_at = NOW()",
-            )
-            .bind(channel_id)
-            .bind(administrator)
-            .execute(&mut *transaction)
-            .await?;
+            anyhow::ensure!(
+                grant_mix_channel_role_tx(
+                    &mut transaction,
+                    channel_id,
+                    administrator,
+                    "administrator"
+                )
+                .await?,
+                "MIX administrator list names a local address without an account"
+            );
         }
     }
     sqlx::query(

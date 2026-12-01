@@ -72,6 +72,7 @@ impl Fixture {
     }
 
     async fn joined_user(&self) -> Result<(MixChannelId, CommittedMixRosterDelta, i64)> {
+        crate::support::local_account(&self.pool, "creator@preference.test").await;
         let (created, _) = mix::create_mix_channel(
             &WorkflowRoomEffects,
             &self.pool,

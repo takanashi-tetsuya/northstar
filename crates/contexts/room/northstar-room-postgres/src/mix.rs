@@ -37,6 +37,7 @@ mod pam_projection;
 mod participant;
 mod projection;
 mod publish;
+mod role_authority;
 
 pub use self::admin::*;
 pub(crate) use self::admin::{apply_config_patch, apply_info_patch};
@@ -59,6 +60,10 @@ use self::pam_projection::*;
 pub use self::participant::*;
 pub use self::projection::*;
 pub use self::publish::*;
+pub use self::role_authority::freeze_mix_channels_owned_by_account_in_tx;
+pub(crate) use self::role_authority::{
+    grant_mix_channel_role_tx, mix_actor_is_server_administrator_tx, mix_channel_owner_frozen,
+};
 
 pub const NODE_MESSAGES: &str = "urn:xmpp:mix:nodes:messages";
 pub const NODE_PRESENCE: &str = "urn:xmpp:mix:nodes:presence";

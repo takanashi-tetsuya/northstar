@@ -84,7 +84,10 @@ pub async fn set_mix_access_entry(
     .bind(&actor)
     .fetch_one(&mut *transaction)
     .await?;
-    if !authorized {
+    // A frozen channel admits no one new: administrators may still ban or
+    // withdraw an allowance, but neither allow nor unban until it has owners.
+    let grants_access = present != banned;
+    if !authorized || (grants_access && mix_channel_owner_frozen(&channel_row)) {
         transaction.rollback().await?;
         return Ok(None);
     }

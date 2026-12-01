@@ -134,6 +134,13 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
 - Keep sessions that sign in with the new password while a password change
   commits: XEP-0077 and REST password changes now end only the sessions and
   resumable streams that predate the change, on every node.
+- Stop a new account at a deleted account's address from inheriting its MIX
+  channel owner and administrator roles. A channel whose last owner account is
+  deleted is frozen until a server administrator assigns owners through the
+  channel's configuration form; participants can still leave and read it.
+  Owner and administrator lists can no longer name a local address that has no
+  account. Migration `0167` drops existing local roles that cannot be tied to
+  the current account and freezes channels left without owners.
 
 ## [0.2.0] - Release notes (publication date: GitHub Releases)
 

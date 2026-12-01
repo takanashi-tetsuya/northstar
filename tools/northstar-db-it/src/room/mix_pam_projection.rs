@@ -69,6 +69,7 @@ impl Fixture {
     }
 
     async fn channel(&self) -> Result<MixChannelId> {
+        crate::support::local_account(&self.pool, OWNER).await;
         let (outcome, _) = db::create_mix_channel(
             &WorkflowRoomEffects,
             &self.pool,

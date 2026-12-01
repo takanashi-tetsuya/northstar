@@ -77,3 +77,33 @@ pub(crate) async fn blocked_backend(pool: &sqlx::PgPool, blocker: i32) -> i32 {
 }
 
 pub(crate) mod delivery;
+
+/// The account holding a local bare JID's address, created when absent.
+/// Hosted MIX roles of a local address bind an existing account (C9-03), so
+/// fixtures that create or administer channels as a local address need one.
+pub(crate) async fn local_account(pool: &sqlx::PgPool, bare_jid: &str) -> uuid::Uuid {
+    let username = bare_jid
+        .split_once('@')
+        .map(|(localpart, _)| localpart)
+        .expect("local bare JID");
+    for _ in 0..3 {
+        sqlx::query(
+            "INSERT INTO users(id,username,password_hash) VALUES($1,$2,'test-only')
+             ON CONFLICT (username) DO NOTHING",
+        )
+        .bind(uuid::Uuid::new_v4())
+        .bind(username)
+        .execute(pool)
+        .await
+        .unwrap();
+        if let Some(id) = sqlx::query_scalar("SELECT id FROM users WHERE username=$1")
+            .bind(username)
+            .fetch_optional(pool)
+            .await
+            .unwrap()
+        {
+            return id;
+        }
+    }
+    panic!("fixture account {username} vanished while it was created")
+}

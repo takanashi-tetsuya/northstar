@@ -1074,6 +1074,16 @@ if (
     'production MIX-PAM code must use blocking owner-held insert/prune capabilities instead of try-lock, COUNT, or direct journal DML',
   );
 }
+// C9-03: a local MIX role binds the account holding its address, so every
+// grant goes through the one role-authority insert.
+const mixRoleAuthority = read('crates/contexts/room/northstar-room-postgres/src/mix/role_authority.rs');
+if (
+  countMatches(mixRepositoryProduction, /INSERT INTO mix_channel_roles\b/g) !== 1 ||
+  !mixRoleAuthority.includes('INSERT INTO mix_channel_roles (channel_id, jid, role, local_user_id)') ||
+  countMatches(mixRepositoryProduction, /UPDATE mix_channel_roles\b/g) !== 0
+) {
+  throw new Error('hosted MIX roles must be granted only through grant_mix_channel_role_tx');
+}
 
 // ARCH-SVC PubSub/PEP vertical slice (2026-08-29): the protocol layer now
 // reaches persistence through a private PubSubService capability. Keep the

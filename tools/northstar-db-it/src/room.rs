@@ -22,6 +22,7 @@ mod mix_pam_projection;
 mod mix_preference_roster_lock;
 mod mix_presence_recovery;
 mod mix_publisher_visibility;
+mod mix_role_incarnation;
 mod mix_sequence_retention;
 mod mix_source_retractions;
 mod muc;

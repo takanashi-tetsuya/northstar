@@ -1225,6 +1225,21 @@ It promotes an enabled account under the administrator lock, revokes that
 account's sessions so it signs in again, and records `operator.user.promote`
 in the audit log with no actor. Disabled accounts and accounts being deleted
 are refused.
+[Migration `0167`](../migrations/0167_mix_role_account_incarnation.sql) binds
+each hosted MIX owner or administrator role of a local address to that exact
+account. Deleting the account removes its roles, and a new account registered
+at the same address starts with none. Remote principals keep address-scoped
+roles, and ban and allow lists stay address-scoped. Owner and administrator
+lists that name a local address without an account are rejected. A channel
+whose last owner account is deleted is frozen: it admits no new participant,
+message, allow-list entry, information or avatar change. Participants can
+still leave and read the archive, and administrators can still ban and
+retract avatars. An enabled local server administrator assigns new owners by
+submitting the channel's configuration form with an owner list, which clears
+the freeze without making the administrator an owner. The migration keeps a
+local role only when the account at that address was created no later than
+the role's last change. It drops other local roles and freezes a channel left
+without owners.
 S50 cluster nodes send personal message payloads as exact delivery contract
 version 14, which carries the captured route (account UUID, authentication
 generation, connection UUID) and the initial spool reservation. A version 13

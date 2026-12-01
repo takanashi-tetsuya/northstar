@@ -328,6 +328,10 @@ pub async fn delete_user_with_roster_locked_in_transaction<E: RosterTransactionE
         &account,
     )
     .await?;
+    // The account's hosted MIX roles cascade with its row; a channel it alone
+    // owned is frozen awaiting a server administrator's owner assignment.
+    northstar_room_postgres::mix::freeze_mix_channels_owned_by_account_in_tx(transaction, user_id)
+        .await?;
     let deletion: Result<()> = if let Some(fence) = admin_fence {
         let outcome: String = sqlx::query_scalar(
             "SELECT northstar_admin_command_delete_user(

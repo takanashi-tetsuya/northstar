@@ -178,6 +178,7 @@ fn page(outcome: MixMamReadOutcome) -> MixMamPage {
 }
 
 async fn create_channel(pool: &PgPool, localpart: &str) -> Uuid {
+    crate::support::local_account(pool, OWNER).await;
     let (outcome, _) = create_mix_channel(
         &WorkflowRoomEffects,
         pool,

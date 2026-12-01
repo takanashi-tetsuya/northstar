@@ -184,6 +184,18 @@ run_exact_ignored \
   room::mix_delivery_identity::migration_backfills_existing_local_recipients
 
 run_exact_ignored \
+  room::mix_role_incarnation::deleting_the_last_owner_freezes_and_a_recreated_account_inherits_no_role
+
+run_exact_ignored \
+  room::mix_role_incarnation::a_server_administrator_assigns_owners_to_a_frozen_channel
+
+run_exact_ignored \
+  room::mix_role_incarnation::role_lists_bind_local_accounts_and_keep_remote_principals_by_address
+
+run_exact_ignored \
+  room::mix_role_incarnation::a_frozen_channel_refuses_new_access_but_still_bans_and_lets_participants_leave
+
+run_exact_ignored \
   room::mix_delivery_capacity::bound_delivery_ack_releases_original_capacity
 
 run_exact_ignored \

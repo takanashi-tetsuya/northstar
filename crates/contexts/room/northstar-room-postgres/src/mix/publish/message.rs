@@ -166,6 +166,15 @@ async fn admit_message(
             });
         }
     }
+    // A channel frozen awaiting owners is read-only: an exact replay above
+    // still answers, but no new message is admitted.
+    if mix_channel_owner_frozen(&channel_row) {
+        transaction.rollback().await?;
+        return Ok(StoreMixMessageAdmission {
+            outcome: StoreEventOutcome::NotParticipant,
+            recipients: Vec::new(),
+        });
+    }
     let Some(participant) = mix_participant(&mut *transaction, channel_id, actor).await? else {
         transaction.rollback().await?;
         return Ok(StoreMixMessageAdmission {

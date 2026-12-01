@@ -304,6 +304,12 @@ pub async fn join_mix_channel(
         }
         participant
     } else {
+        // A channel frozen awaiting owners keeps its participants but admits
+        // no new ones.
+        if mix_channel_owner_frozen(&row) {
+            transaction.rollback().await?;
+            return Ok(JoinChannelOutcome::NotAllowed);
+        }
         let count: i64 =
             sqlx::query_scalar("SELECT COUNT(*) FROM mix_participants WHERE channel_id = $1")
                 .bind(channel_id)

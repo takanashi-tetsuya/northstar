@@ -75,6 +75,7 @@ impl Fixture {
     }
 
     async fn channel(&self, localpart: Option<&str>) -> Result<(MixChannelId, MixChannelAddress)> {
+        crate::support::local_account(&self.pool, OWNER).await;
         let (created, localpart) = self
             .service()?
             .create_mix_channel(SERVICE, localpart, OWNER, 100, None)
@@ -89,11 +90,8 @@ impl Fixture {
     }
 
     async fn muc(&self) -> Result<Uuid> {
-        let owner_id = Uuid::new_v4();
-        sqlx::query("INSERT INTO users (id, username, password_hash, is_admin) VALUES ($1, 'owner', 'test-only', FALSE)")
-            .bind(owner_id)
-            .execute(&self.pool)
-            .await?;
+        // The MIX channel fixture may already have created this account.
+        let owner_id = crate::support::local_account(&self.pool, OWNER).await;
         let (room, created) =
             get_or_create_muc_room(&self.pool, ROOM, owner_id, "owner@example.test/pc").await?;
         ensure!(created);

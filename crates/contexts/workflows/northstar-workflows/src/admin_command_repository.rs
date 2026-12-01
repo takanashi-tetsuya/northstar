@@ -366,15 +366,17 @@ impl<E: northstar_roster_postgres::RosterTransactionEffects + Clone + 'static>
             domain,
         )
         .await;
-        let outcome = match outcome {
-            Ok(outcome) => outcome,
+        let batch = match outcome {
+            Ok(batch) => batch,
             Err(error) if is_retryable_database_error(&error) => {
                 return Ok(AccountMutationOutcome::Retryable);
             }
             Err(error) => return Err(error),
         };
-        Ok(match outcome {
-            northstar_operations_postgres::admin_commands::AdminBatchAccountWriteOutcome::Applied(_) => AccountMutationOutcome::Applied,
+        Ok(match batch.outcome {
+            northstar_operations_postgres::admin_commands::AdminBatchAccountWriteOutcome::Applied(_) => {
+                AccountMutationOutcome::Applied(batch.deleted)
+            }
             northstar_operations_postgres::admin_commands::AdminBatchAccountWriteOutcome::Unauthorized => AccountMutationOutcome::Unauthorized,
             northstar_operations_postgres::admin_commands::AdminBatchAccountWriteOutcome::TargetChanged => {
                 AccountMutationOutcome::TargetChanged

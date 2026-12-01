@@ -4,6 +4,7 @@ use anyhow::Result;
 use northstar_operations_application::admin_commands::{
     AdminCommandRepository, AdminCommandService, AdminScramPolicy,
 };
+use northstar_roster_core::DeletedAccountFanout;
 use std::collections::BTreeSet;
 
 /// What the node provides to the administrative command handlers of a client session. The composition root
@@ -37,4 +38,10 @@ pub trait OperationsSessionHost: Send + Sync {
     fn command_activity_bare_jids(
         &self,
     ) -> impl std::future::Future<Output = Result<(BTreeSet<String>, BTreeSet<String>)>> + Send;
+    /// Delivers what each account a committed batch deleted owes its
+    /// surviving local contacts, to their exact incarnations.
+    fn command_deliver_deleted_accounts(
+        &self,
+        deleted: &[DeletedAccountFanout],
+    ) -> impl std::future::Future<Output = ()> + Send;
 }

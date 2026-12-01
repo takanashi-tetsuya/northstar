@@ -14,6 +14,7 @@ dashmap = "6.1"
 northstar-auth-core = { path = "../../auth/northstar-auth-core" }
 northstar-operations-application = { path = "../northstar-operations-application" }
 northstar-room-core = { path = "../../room/northstar-room-core" }
+northstar-roster-core = { path = "../../roster/northstar-roster-core" }
 northstar-runtime = { path = "../../../platform/northstar-runtime" }
 northstar-security = { path = "../../../platform/northstar-security" }
 northstar-stream = { path = "../../../edges/northstar-stream" }

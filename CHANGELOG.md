@@ -185,6 +185,10 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   transaction locked, each ahead of the roster push it caused: an account
   recreated at a contact's address no longer receives the former account's
   cancellation, and contacts connected to other cluster nodes now receive it.
+- Deliver the same exact cancellation presence and reverse roster pushes to
+  the local contacts of accounts deleted through the XEP-0133 administrator
+  commands, which sent them none; a contact the same batch deletes receives
+  nothing.
 
 ## [0.2.0] - Release notes (publication date: GitHub Releases)
 

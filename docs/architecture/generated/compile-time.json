@@ -4398,6 +4398,10 @@
     ],
     [
       "northstar-operations-application",
+      "northstar-roster-core"
+    ],
+    [
+      "northstar-operations-application",
       "northstar-runtime"
     ],
     [
@@ -4587,6 +4591,10 @@
     [
       "northstar-operations-xmpp",
       "northstar-room-core"
+    ],
+    [
+      "northstar-operations-xmpp",
+      "northstar-roster-core"
     ],
     [
       "northstar-operations-xmpp",

@@ -6,6 +6,7 @@ use crate::OperationsSessionHost;
 use northstar_operations_application::admin_commands::{
     AdminActor, AdminCommandRepository, AdminCommandService, AdminScramPolicy,
 };
+use northstar_roster_core::DeletedAccountFanout;
 use northstar_stream::protocol::{ProtocolSession, SessionHost};
 use std::collections::BTreeSet;
 
@@ -68,5 +69,9 @@ impl<H: SessionHost + OperationsSessionHost> CommandSession for ProtocolSession<
         &self,
     ) -> anyhow::Result<(BTreeSet<String>, BTreeSet<String>)> {
         self.host().command_activity_bare_jids().await
+    }
+
+    async fn command_deliver_deleted_accounts(&self, deleted: &[DeletedAccountFanout]) {
+        self.host().command_deliver_deleted_accounts(deleted).await;
     }
 }

@@ -1,5 +1,6 @@
 //! C9-04: a deletion commits its remote subscription cancellations to the
-//! durable S2S outbox, on the self-service and the administrator path alike.
+//! durable S2S outbox, on the self-service and the administrator path alike,
+//! and an administrator batch returns its local fanout for delivery.
 
 use super::*;
 use northstar_operations_postgres::admin_commands::{
@@ -173,6 +174,79 @@ async fn a_deletion_commits_its_remote_cancellations_with_the_account_removal() 
     assert!(woken.try_recv().is_ok());
 }
 
+async fn insert_user(pool: &PgPool, id: Uuid, username: &str, admin: bool) {
+    sqlx::query(
+        "INSERT INTO users(id,username,password_hash,is_admin) VALUES($1,$2,'test-only',$3)",
+    )
+    .bind(id)
+    .bind(username)
+    .bind(admin)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+async fn delete_users(pool: &PgPool, ids: &[Uuid]) {
+    // Later suites in the schema configure account capacity from an empty
+    // ledger; do not leave accounts behind.
+    sqlx::query("DELETE FROM users WHERE id=ANY($1)")
+        .bind(ids)
+        .execute(pool)
+        .await
+        .unwrap();
+}
+
+/// Delete `targets` through the XEP-0133 batch as administrator `actor`.
+async fn administrator_delete(
+    pool: &PgPool,
+    (actor_id, actor_name): (Uuid, &str),
+    targets: &[(Uuid, &str)],
+    federation: &AccountDeletionFederation,
+) -> northstar_workflows::admin_accounts::AdminAccountBatch {
+    let node = "http://jabber.org/protocol/admin#delete-user";
+    let owner = format!("{actor_name}@example.test/console");
+    let bearer =
+        create_admin_command_session(pool, actor_id, &owner, "example.test", 0, node, "form")
+            .await
+            .unwrap()
+            .expect("test command session must be created");
+    let digest = sha2::Sha256::digest(Uuid::new_v4().as_bytes()).to_vec();
+    let AdminCommandExecutionState::Started(claim) =
+        begin_admin_command_execution(pool, bearer.as_str(), actor_id, &owner, 0, node, &digest)
+            .await
+            .unwrap()
+    else {
+        panic!("the delete command execution starts");
+    };
+    let targets = targets
+        .iter()
+        .map(|(id, username)| AdminAccountMutationTarget {
+            id: *id,
+            username: (*username).to_owned(),
+            exact_full_jid: None,
+        })
+        .collect::<Vec<_>>();
+    northstar_workflows::admin_accounts::mutate_admin_accounts_federated(
+        &WorkflowRosterEffects,
+        pool,
+        federation,
+        AdminCommandFence {
+            claim_token: claim.token.as_str(),
+            actor_id,
+            actor_username: actor_name,
+            actor_generation: 0,
+            node,
+            target_digest: &digest,
+            result_payload: "<done/>",
+        },
+        &targets,
+        AdminAccountMutationAction::Delete,
+        "example.test",
+    )
+    .await
+    .unwrap()
+}
+
 #[tokio::test]
 #[ignore = "requires an isolated TEST_DATABASE_URL PostgreSQL database"]
 async fn an_administrator_deletion_federates_the_same_cancellations() {
@@ -183,74 +257,107 @@ async fn an_administrator_deletion_federates_the_same_cancellations() {
     let target_id = Uuid::new_v4();
     let actor_name = format!("fed-admin-{suffix}");
     let username = format!("fed-target-{suffix}");
-    for (id, name, admin) in [(actor_id, &actor_name, true), (target_id, &username, false)] {
-        sqlx::query(
-            "INSERT INTO users(id,username,password_hash,is_admin) VALUES($1,$2,'test-only',$3)",
-        )
-        .bind(id)
-        .bind(name)
-        .bind(admin)
-        .execute(&pool)
-        .await
-        .unwrap();
-    }
+    insert_user(&pool, actor_id, &actor_name, true).await;
+    insert_user(&pool, target_id, &username, false).await;
     let account = format!("{username}@example.test");
     let bob = format!("bob@{remote}");
     add_roster_item(&pool, target_id, &bob, "to").await;
     add_roster_item(&pool, target_id, "room@conference.example.test", "both").await;
 
-    let node = "http://jabber.org/protocol/admin#delete-user";
-    let owner = format!("{actor_name}@example.test/console");
-    let bearer =
-        create_admin_command_session(&pool, actor_id, &owner, "example.test", 0, node, "form")
-            .await
-            .unwrap()
-            .expect("test command session must be created");
-    let digest = sha2::Sha256::digest(b"federated-delete").to_vec();
-    let AdminCommandExecutionState::Started(claim) =
-        begin_admin_command_execution(&pool, bearer.as_str(), actor_id, &owner, 0, node, &digest)
-            .await
-            .unwrap()
-    else {
-        panic!("the delete command execution starts");
-    };
     let (federation, mut woken) = deletion_federation(outbox_policy());
-    let outcome = northstar_workflows::admin_accounts::mutate_admin_accounts_federated(
-        &WorkflowRosterEffects,
+    let batch = administrator_delete(
         &pool,
+        (actor_id, &actor_name),
+        &[(target_id, &username)],
         &federation,
-        AdminCommandFence {
-            claim_token: claim.token.as_str(),
-            actor_id,
-            actor_username: &actor_name,
-            actor_generation: 0,
-            node,
-            target_digest: &digest,
-            result_payload: "<done/>",
-        },
-        &[AdminAccountMutationTarget {
-            id: target_id,
-            username: username.clone(),
-            exact_full_jid: None,
-        }],
-        AdminAccountMutationAction::Delete,
-        "example.test",
     )
-    .await
-    .unwrap();
-    assert!(matches!(outcome, AdminBatchAccountWriteOutcome::Applied(_)));
+    .await;
+    assert!(matches!(
+        batch.outcome,
+        AdminBatchAccountWriteOutcome::Applied(_)
+    ));
+    assert!(batch.deleted.is_empty());
     assert!(!user_exists(&pool, target_id).await);
     assert_eq!(
         cancellations(&pool, &account).await,
         [cancellation(&remote, &account, &bob, "unsubscribe")]
     );
     assert!(woken.try_recv().is_ok());
+    delete_users(&pool, &[actor_id]).await;
+}
 
-    // Later suites in the schema configure account capacity from an empty
-    // ledger; do not leave the administrator behind.
-    sqlx::query("DELETE FROM users WHERE id=$1")
-        .bind(actor_id)
+/// C9-04: an administrator batch returns each deletion's local fanout for
+/// delivery after commit, owed only to the contacts that survive the batch.
+#[tokio::test]
+#[ignore = "requires an isolated TEST_DATABASE_URL PostgreSQL database"]
+async fn an_administrator_batch_owes_its_fanout_only_to_surviving_contacts() {
+    let pool = database().await;
+    let suffix = &Uuid::new_v4().simple().to_string()[..12];
+    let [actor_id, target_id, codeleted_id, peer_id] = [(); 4].map(|_| Uuid::new_v4());
+    let actor_name = format!("fan-admin-{suffix}");
+    let target = format!("fan-target-{suffix}");
+    let codeleted = format!("fan-codeleted-{suffix}");
+    let peer = format!("fan-peer-{suffix}");
+    insert_user(&pool, actor_id, &actor_name, true).await;
+    for (id, username) in [
+        (target_id, &target),
+        (codeleted_id, &codeleted),
+        (peer_id, &peer),
+    ] {
+        insert_user(&pool, id, username, false).await;
+    }
+    sqlx::query("UPDATE users SET auth_generation=7 WHERE id=$1")
+        .bind(peer_id)
         .execute(&pool)
         .await
         .unwrap();
+    for (owner, contact) in [
+        (target_id, &peer),
+        (peer_id, &target),
+        (target_id, &codeleted),
+        (codeleted_id, &target),
+    ] {
+        add_roster_item(&pool, owner, &format!("{contact}@example.test"), "both").await;
+    }
+
+    let (federation, _woken) = deletion_federation(outbox_policy());
+    let batch = administrator_delete(
+        &pool,
+        (actor_id, &actor_name),
+        &[(target_id, &target), (codeleted_id, &codeleted)],
+        &federation,
+    )
+    .await;
+    assert!(matches!(
+        batch.outcome,
+        AdminBatchAccountWriteOutcome::Applied(_)
+    ));
+    assert!(!user_exists(&pool, target_id).await && !user_exists(&pool, codeleted_id).await);
+    // The co-deleted account is owed nothing, and its own fanout named only
+    // the target.
+    let [fanout] = batch.deleted.as_slice() else {
+        panic!(
+            "only the target's fanout survives the batch: {:?}",
+            batch.deleted
+        );
+    };
+    assert_eq!(fanout.account.id, target_id);
+    let [owed] = fanout.contacts.as_slice() else {
+        panic!("only the surviving peer is owed the target's fanout");
+    };
+    assert_eq!(
+        (owed.contact.id, owed.contact.auth_generation),
+        (peer_id, 7)
+    );
+    assert_eq!(
+        owed.cancellations,
+        [
+            northstar_roster_core::SubscriptionCancellation::Unsubscribe,
+            northstar_roster_core::SubscriptionCancellation::Unsubscribed,
+        ]
+    );
+    let change = owed.roster_change.as_ref().expect("reverse roster change");
+    assert_eq!(change.subscription.as_deref(), Some("none"));
+    assert_eq!(change.owner_authority, Some((peer_id, 7)));
+    delete_users(&pool, &[actor_id, peer_id]).await;
 }

@@ -19,6 +19,7 @@ northstar-archive-core = { path = "../../archive/northstar-archive-core" }
 northstar-auth-core = { path = "../../auth/northstar-auth-core" }
 northstar-config = { path = "../../../platform/northstar-config" }
 northstar-operations-core = { path = "../northstar-operations-core" }
+northstar-roster-core = { path = "../../roster/northstar-roster-core" }
 northstar-runtime = { path = "../../../platform/northstar-runtime" }
 northstar-security = { path = "../../../platform/northstar-security" }
 northstar-telemetry = { path = "../../../platform/northstar-telemetry" }

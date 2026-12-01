@@ -215,9 +215,20 @@ pub async fn reset_admin_account_password_authorized(
     Ok(outcome)
 }
 
+/// A committed or refused administrator batch, with what its deletions owe
+/// the local contacts that survive it.
+#[derive(Debug)]
+pub struct AdminAccountBatch {
+    pub outcome: AdminBatchAccountWriteOutcome,
+    /// Empty unless the batch committed deletions with surviving local
+    /// contacts.
+    pub deleted: Vec<northstar_roster_core::DeletedAccountFanout>,
+}
+
 /// Apply one administrative account mutation batch. A deletion commits each
 /// account's remote subscription cancellations to the durable outbox through
-/// `federation`, the path an XEP-0077 self-deletion shares.
+/// `federation` and returns its local fanout for delivery after commit, the
+/// paths an XEP-0077 self-deletion shares.
 #[allow(clippy::too_many_arguments)]
 pub async fn mutate_admin_accounts_federated<
     E: northstar_roster_postgres::RosterTransactionEffects,
@@ -229,8 +240,9 @@ pub async fn mutate_admin_accounts_federated<
     targets: &[AdminAccountMutationTarget],
     action: AdminAccountMutationAction,
     domain: &str,
-) -> Result<AdminBatchAccountWriteOutcome> {
-    mutate_admin_accounts_authorized_inner(
+) -> Result<AdminAccountBatch> {
+    let mut deleted = Vec::new();
+    let outcome = mutate_admin_accounts_authorized_inner(
         effects,
         pool,
         fence,
@@ -239,8 +251,10 @@ pub async fn mutate_admin_accounts_federated<
         domain,
         Some(federation),
         None,
+        &mut deleted,
     )
-    .await
+    .await?;
+    Ok(AdminAccountBatch { outcome, deleted })
 }
 
 /// The batch mutation without deletion federation, for tests of the other
@@ -258,7 +272,15 @@ pub async fn mutate_admin_accounts_authorized<
     domain: &str,
 ) -> Result<AdminBatchAccountWriteOutcome> {
     mutate_admin_accounts_authorized_inner(
-        effects, pool, fence, targets, action, domain, None, None,
+        effects,
+        pool,
+        fence,
+        targets,
+        action,
+        domain,
+        None,
+        None,
+        &mut Vec::new(),
     )
     .await
 }

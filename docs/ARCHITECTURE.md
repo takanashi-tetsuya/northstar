@@ -551,7 +551,9 @@ address therefore never receives the former account's cancellation. A
 receiving node accepts a subscription cancellation whose owner no longer
 exists only while no account holds the deleted id or address and the
 recipient is the exact enabled incarnation it was captured for. The XEP-0133
-batch deletion captures the same fanout but does not deliver it yet.
+batch deletion returns each deleted account's fanout from its transaction and
+delivers it the same way after commit, before the command result, without
+the contacts the same batch deleted.
 
 An explicit XEP-0334 `no-store` direct message takes a separate volatile path:
 no MAM, recipient spool, offline row or personal-history admission projection

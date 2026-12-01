@@ -30,6 +30,7 @@ pub async fn mutate_admin_accounts_authorized_with_failure_after<
         domain,
         None,
         Some(fail_after),
+        &mut Vec::new(),
     )
     .await
 }
@@ -46,6 +47,7 @@ async fn mutate_admin_accounts_authorized_inner<
     domain: &str,
     federation: Option<&crate::account_lifecycle::AccountDeletionFederation>,
     fail_after: Option<usize>,
+    deleted: &mut Vec<northstar_roster_core::DeletedAccountFanout>,
 ) -> Result<AdminBatchAccountWriteOutcome> {
     anyhow::ensure!(!targets.is_empty(), "account mutation target list is empty");
     anyhow::ensure!(targets.len() <= 200, "too many account mutation targets");
@@ -234,6 +236,7 @@ async fn mutate_admin_accounts_authorized_inner<
     let mut ordered = targets.to_vec();
     ordered.sort_by_key(|target| target.id);
     let mut federated_cancellations = 0;
+    let mut fanouts = Vec::new();
     for (index, target) in ordered.iter().enumerate() {
         let bare_jid = northstar_xmpp_types::jid::CanonicalJid::parse_bare(&format!(
             "{}@{}",
@@ -292,6 +295,7 @@ async fn mutate_admin_accounts_authorized_inner<
                     )
                     .await?;
                 federated_cancellations += removed.federated_cancellations;
+                fanouts.push(removed.fanout);
             }
             AdminAccountMutationAction::Disable | AdminAccountMutationAction::Reenable => {
                 let lifecycle = if action == AdminAccountMutationAction::Disable {
@@ -385,6 +389,16 @@ async fn mutate_admin_accounts_authorized_inner<
             federation.wake();
         }
     }
+    // A contact the same batch deleted is owed nothing.
+    *deleted = fanouts
+        .into_iter()
+        .filter_map(|mut fanout| {
+            fanout
+                .contacts
+                .retain(|owed| target_ids.binary_search(&owed.contact.id).is_err());
+            (!fanout.contacts.is_empty()).then_some(fanout)
+        })
+        .collect();
     Ok(AdminBatchAccountWriteOutcome::Applied(targets.to_vec()))
 }
 

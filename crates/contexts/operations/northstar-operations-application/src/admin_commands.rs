@@ -149,7 +149,9 @@ pub struct AdminCommandRetryable;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum AccountMutationOutcome {
-    Applied,
+    /// The batch committed. A deletion batch carries what each deleted
+    /// account owes the local contacts that survive the batch (C9-04).
+    Applied(Vec<northstar_roster_core::DeletedAccountFanout>),
     Unauthorized,
     TargetChanged,
     SelfMutation,

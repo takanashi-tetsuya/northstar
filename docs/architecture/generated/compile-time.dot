@@ -1437,6 +1437,7 @@ digraph compile_time {
   "northstar-operations-application" -> "northstar-auth-core";
   "northstar-operations-application" -> "northstar-config";
   "northstar-operations-application" -> "northstar-operations-core";
+  "northstar-operations-application" -> "northstar-roster-core";
   "northstar-operations-application" -> "northstar-runtime";
   "northstar-operations-application" -> "northstar-security";
   "northstar-operations-application" -> "northstar-telemetry";
@@ -1485,6 +1486,7 @@ digraph compile_time {
   "northstar-operations-xmpp" -> "northstar-auth-core";
   "northstar-operations-xmpp" -> "northstar-operations-application";
   "northstar-operations-xmpp" -> "northstar-room-core";
+  "northstar-operations-xmpp" -> "northstar-roster-core";
   "northstar-operations-xmpp" -> "northstar-runtime";
   "northstar-operations-xmpp" -> "northstar-security";
   "northstar-operations-xmpp" -> "northstar-session-application";

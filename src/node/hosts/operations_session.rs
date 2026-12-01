@@ -5,6 +5,7 @@ use northstar_operations_application::admin_commands::{
     AdminCommandRepository, AdminCommandService, AdminScramPolicy,
 };
 use northstar_operations_xmpp::OperationsSessionHost;
+use northstar_roster_core::DeletedAccountFanout;
 use std::collections::BTreeSet;
 
 impl OperationsSessionHost for ServerNode {
@@ -65,5 +66,12 @@ impl OperationsSessionHost for ServerNode {
             self.config.admin_idle_seconds,
         )
         .await
+    }
+
+    async fn command_deliver_deleted_accounts(&self, deleted: &[DeletedAccountFanout]) {
+        let delivery = self.deleted_account_delivery();
+        for fanout in deleted {
+            fanout.deliver(&delivery).await;
+        }
     }
 }

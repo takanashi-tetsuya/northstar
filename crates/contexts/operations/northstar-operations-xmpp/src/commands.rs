@@ -5,6 +5,7 @@ use northstar_operations_application::admin_commands::{
     AdminWriteOutcome, CommandExecutionOutcome, CommandSessionOutcome, CreateAccountOutcome,
     ExecutionReleaseOutcome,
 };
+use northstar_roster_core::DeletedAccountFanout;
 use northstar_xml_builder::XmlElement;
 use roxmltree::Node;
 use sha2::{Digest, Sha256};
@@ -55,6 +56,12 @@ pub trait CommandSession: Sync {
     fn command_activity_bare_jids(
         &self,
     ) -> impl std::future::Future<Output = Result<(BTreeSet<String>, BTreeSet<String>)>> + Send;
+    /// Delivers what each account a committed batch deleted owes its
+    /// surviving local contacts, to their exact incarnations.
+    fn command_deliver_deleted_accounts(
+        &self,
+        deleted: &[DeletedAccountFanout],
+    ) -> impl std::future::Future<Output = ()> + Send;
 }
 
 const COMMANDS_NS: &str = "http://jabber.org/protocol/commands";

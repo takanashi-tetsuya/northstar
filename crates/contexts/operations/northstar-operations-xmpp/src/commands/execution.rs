@@ -248,7 +248,11 @@ pub(super) async fn execute_form_command(
                 )
                 .await?;
             match outcome {
-                AccountMutationOutcome::Applied => {}
+                // The deletions committed: their notifications cannot fail
+                // the command.
+                AccountMutationOutcome::Applied(deleted) => {
+                    session.command_deliver_deleted_accounts(&deleted).await;
+                }
                 AccountMutationOutcome::Retryable => return Err(AdminCommandRetryable.into()),
                 AccountMutationOutcome::Unauthorized
                 | AccountMutationOutcome::TargetChanged

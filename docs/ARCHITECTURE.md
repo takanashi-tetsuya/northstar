@@ -268,7 +268,10 @@ Key ownership:
   proof, finalization) takes the account's generation lock at SHARE
   strength, then a per-device advisory gate, then token rows; finalization
   addresses the exact token its proof verified and never upgrades the
-  account lock. A password login's SCRAM upgrade is planned against the
+  account lock. FAST mechanisms cross the ports as a `FastMechanism`, parsed
+  once where the name enters, and a verified token carries its
+  `FastTokenSlot`; a stored row whose slot is unknown fails closed like a
+  derivation mismatch. A password login's SCRAM upgrade is planned against the
   verifier read before password work and re-evaluated under the account lock
   it publishes with. A plan that verifier no longer requires is discarded
   and the login publishes without an upgrade, never replacing or lowering a

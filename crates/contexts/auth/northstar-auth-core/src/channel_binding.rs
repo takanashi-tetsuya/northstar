@@ -73,11 +73,11 @@ impl ChannelBindings {
     /// Channel-binding bytes used by the hash-token SASL mechanisms from
     /// XEP-0484. Keeping this mapping next to the SCRAM binding container
     /// prevents the two authentication profiles from silently disagreeing.
-    pub fn for_fast_mechanism(&self, mechanism: &str) -> Option<&[u8]> {
+    /// `HT-SHA-256-NONE` binds nothing, so it has no bytes here.
+    pub fn for_fast_mechanism(&self, mechanism: crate::fast::FastMechanism) -> Option<&[u8]> {
         match mechanism {
-            "HT-SHA-256-ENDP" => self.get("tls-server-end-point"),
-            "HT-SHA-256-EXPR" => self.get("tls-exporter"),
-            _ => None,
+            crate::fast::FastMechanism::HtSha256None => None,
+            bound => self.get(bound.channel_binding_name()),
         }
     }
 }
@@ -116,5 +116,29 @@ mod tests {
             .is_none());
         assert!(ChannelBindings::from_available(None, Some(vec![0; 31])).is_err());
         assert!(ChannelBindings::from_available(Some(Vec::new()), None).is_err());
+    }
+
+    #[test]
+    fn each_fast_mechanism_takes_its_own_binding_bytes() {
+        use crate::fast::FastMechanism;
+        let both = ChannelBindings::from_available(Some(vec![0x22; 32]), Some(vec![0x11; 32]))
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            both.for_fast_mechanism(FastMechanism::HtSha256Endp),
+            Some(&[0x22; 32][..])
+        );
+        assert_eq!(
+            both.for_fast_mechanism(FastMechanism::HtSha256Expr),
+            Some(&[0x11; 32][..])
+        );
+        assert_eq!(both.for_fast_mechanism(FastMechanism::HtSha256None), None);
+        let endpoint_only = ChannelBindings::from_available(Some(vec![0x22; 32]), None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            endpoint_only.for_fast_mechanism(FastMechanism::HtSha256Expr),
+            None
+        );
     }
 }

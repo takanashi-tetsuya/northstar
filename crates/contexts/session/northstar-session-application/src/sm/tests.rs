@@ -549,7 +549,7 @@ async fn observed_sm_services_preserve_exact_requests_and_commit_cuts() {
                 token: Some(northstar_auth_core::credential::VerifiedFastToken {
                     id: Uuid::from_u128(10),
                     device_id: Uuid::from_u128(4),
-                    was_new: true,
+                    slot: northstar_auth_core::FastTokenSlot::New,
                 }),
                 invalidate: true,
                 issue: None,

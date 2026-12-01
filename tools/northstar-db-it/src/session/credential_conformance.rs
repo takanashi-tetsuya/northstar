@@ -59,7 +59,7 @@ async fn binding_credential_receipts_follow_commit_and_keep_reservation_and_fast
             token: Some(VerifiedFastToken {
                 id: Uuid::from_u128(0x573_906500),
                 device_id: Uuid::from_u128(0x573_906501),
-                was_new: false,
+                slot: northstar_auth_core::FastTokenSlot::Current,
             }),
             ..FastCommitPlan::default()
         };
@@ -254,7 +254,7 @@ async fn resume_credential_receipts_keep_activation_privacy_and_fast_rollback_si
             token: Some(VerifiedFastToken {
                 id: Uuid::from_u128(0x573_907100),
                 device_id: Uuid::from_u128(0x573_907101),
-                was_new: false,
+                slot: northstar_auth_core::FastTokenSlot::Current,
             }),
             ..FastCommitPlan::default()
         };

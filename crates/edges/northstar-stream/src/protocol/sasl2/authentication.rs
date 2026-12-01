@@ -79,7 +79,11 @@ pub(crate) fn authentication_feature_xml<H: SessionHost>(session: &ProtocolSessi
 }
 
 impl<H: SessionHost> ProtocolSession<H> {
-    pub(super) async fn authenticate_fast(&mut self, mut request: Sasl2Request) -> Result<Action> {
+    pub(super) async fn authenticate_fast(
+        &mut self,
+        mut request: Sasl2Request,
+        mechanism: auth::FastMechanism,
+    ) -> Result<Action> {
         use base64::Engine;
         let Some(fast) = request.fast.clone() else {
             return Ok(Action::Send(failure_xml("malformed-request", None)));
@@ -134,12 +138,12 @@ impl<H: SessionHost> ProtocolSession<H> {
                 )
                 .await);
         }
-        let channel_binding: &[u8] = match request.mechanism.as_str() {
-            "HT-SHA-256-NONE" => &[],
-            mechanism => match self
+        let channel_binding: &[u8] = match mechanism {
+            auth::FastMechanism::HtSha256None => &[],
+            bound => match self
                 .channel_bindings
                 .as_ref()
-                .and_then(|bindings| bindings.for_fast_mechanism(mechanism))
+                .and_then(|bindings| bindings.for_fast_mechanism(bound))
             {
                 Some(binding) => binding,
                 None => return Ok(Action::Send(failure_xml("invalid-mechanism", None))),
@@ -152,7 +156,7 @@ impl<H: SessionHost> ProtocolSession<H> {
                 northstar_auth_application::authentication::FastProofRequest {
                     username: &authcid,
                     device_id: user_agent_id,
-                    mechanism: &request.mechanism,
+                    mechanism,
                     counter: fast.count,
                     initiator_proof: &decoded[separator + 1..],
                     channel_binding,
@@ -262,18 +266,17 @@ impl<H: SessionHost> ProtocolSession<H> {
             context
                 .request
                 .request_token
-                .as_deref()
-                .or(Some(context.request.mechanism.as_str()))
+                .or_else(|| auth::FastMechanism::parse(&context.request.mechanism))
         } else {
-            context.request.request_token.as_deref()
+            context.request.request_token
         };
         let issue = mechanism
-            .filter(|mechanism| self.fast_mechanism_available(mechanism))
+            .filter(|mechanism| self.fast_mechanism_available(*mechanism))
             .zip(context.request.user_agent_id)
             .map(|(mechanism, device_id)| {
                 northstar_auth_application::authentication::FastTokenIssue {
                     device_id,
-                    mechanism: mechanism.to_owned(),
+                    mechanism,
                     ttl_days: fast_policy.ttl_days,
                     strong_reauth_max_days: fast_policy.strong_reauth_max_days,
                     inherited_chain: context.inherited_fast_chain,
@@ -286,16 +289,16 @@ impl<H: SessionHost> ProtocolSession<H> {
         }
     }
 
-    pub(super) fn fast_mechanism_available(&self, mechanism: &str) -> bool {
+    pub(super) fn fast_mechanism_available(&self, mechanism: auth::FastMechanism) -> bool {
         if !self.host.sasl2_fast_token_policy().enabled {
             return false;
         }
         match mechanism {
-            "HT-SHA-256-NONE" => true,
-            mechanism => self
+            auth::FastMechanism::HtSha256None => true,
+            bound => self
                 .channel_bindings
                 .as_ref()
-                .and_then(|bindings| bindings.for_fast_mechanism(mechanism))
+                .and_then(|bindings| bindings.for_fast_mechanism(bound))
                 .is_some(),
         }
     }

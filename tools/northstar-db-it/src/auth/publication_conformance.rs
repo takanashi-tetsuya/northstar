@@ -400,7 +400,7 @@ async fn unbound_credential_receipts_follow_commit_and_preserve_explicit_refusal
             token: missing_token.then_some(VerifiedFastToken {
                 id: Uuid::from_u128(0x573_90605),
                 device_id: device.unwrap_or(user),
-                was_new: false,
+                slot: northstar_auth_core::FastTokenSlot::Current,
             }),
             ..FastCommitPlan::default()
         };

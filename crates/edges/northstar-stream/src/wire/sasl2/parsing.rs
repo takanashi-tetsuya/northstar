@@ -229,9 +229,8 @@ pub fn parse_authenticate(root: Node<'_, '_>) -> std::result::Result<Sasl2Reques
                 request_token = Some(
                     child
                         .attribute("mechanism")
-                        .filter(|mechanism| auth::is_fast_mechanism(mechanism))
-                        .ok_or("invalid-mechanism")?
-                        .to_owned(),
+                        .and_then(auth::FastMechanism::parse)
+                        .ok_or("invalid-mechanism")?,
                 );
             }
             ("fast", Some(FAST_NS)) if fast.is_none() => {

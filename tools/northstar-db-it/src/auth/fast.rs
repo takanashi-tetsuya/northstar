@@ -362,7 +362,7 @@ async fn durable_fast_tokens_support_optional_counts_replay_and_status_revocatio
         invalidate: false,
         issue: Some(FastTokenIssue {
             device_id: replacement_device,
-            mechanism: "HT-SHA-256-NONE".to_owned(),
+            mechanism: auth::FastMechanism::HtSha256None,
             ttl_days: 30,
             strong_reauth_max_days: 90,
             inherited_chain: Some((
@@ -413,7 +413,7 @@ async fn durable_fast_tokens_support_optional_counts_replay_and_status_revocatio
         FastAuthentication::Success(verified) => verified,
         other => panic!("expected pending FAST replacement success, got {other:?}"),
     };
-    assert!(replacement_verified.verified.was_new);
+    assert_eq!(replacement_verified.verified.slot, auth::FastTokenSlot::New);
     assert!(finalize_fast_token(
         &pool,
         user_id,
@@ -757,7 +757,7 @@ async fn bind2_fast_side_effects_rollback_with_route_sql_and_commit_failures() {
         invalidate: false,
         issue: Some(FastTokenIssue {
             device_id,
-            mechanism: "HT-SHA-256-ENDP".to_owned(),
+            mechanism: auth::FastMechanism::HtSha256Endp,
             ttl_days: 30,
             strong_reauth_max_days: 90,
             inherited_chain: Some((verified.strong_auth_at, verified.chain_expires_at)),
@@ -789,10 +789,11 @@ async fn bind2_fast_side_effects_rollback_with_route_sql_and_commit_failures() {
     assert_bind_side_effects_absent(&pool, user_id, device_id, verified.verified.id).await;
 
     // Exercise the production unbound-SASL2 helper. A late issuance
-    // error occurs after both epoch allocation and promotion SQL have
-    // run; dropping its transaction must leak neither side effect.
+    // error (a lifetime PostgreSQL cannot store) occurs after both epoch
+    // allocation and promotion SQL have run; dropping its transaction must
+    // leak neither side effect.
     let mut invalid_plan = plan.clone();
-    invalid_plan.issue.as_mut().unwrap().mechanism = "unsupported".to_owned();
+    invalid_plan.issue.as_mut().unwrap().ttl_days = i64::MAX;
     assert!(commit_fast_state_with_login_epoch(
         &pool,
         &master,

@@ -36,7 +36,7 @@ fn request_and_context_debug_redact_all_bearer_material() {
             northstar_auth_application::authentication::VerifiedFastToken {
                 id: token_id,
                 device_id: Uuid::new_v4(),
-                was_new: false,
+                slot: auth::FastTokenSlot::Current,
             },
         ),
         fast_invalidate: false,
@@ -56,7 +56,10 @@ fn parses_password_auth_with_inline_bind() {
     );
     let request = parse(&xml).unwrap();
     assert_eq!(request.bind.unwrap().tag.as_deref(), Some("Phone"));
-    assert_eq!(request.request_token.as_deref(), Some("HT-SHA-256-ENDP"));
+    assert_eq!(
+        request.request_token,
+        Some(auth::FastMechanism::HtSha256Endp)
+    );
 }
 
 #[test]

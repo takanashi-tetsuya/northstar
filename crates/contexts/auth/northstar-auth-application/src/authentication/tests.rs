@@ -562,12 +562,12 @@ async fn observed_services_preserve_repository_results_and_reject_publication_mi
                 token: Some(VerifiedFastToken {
                     id: Uuid::from_u128(6),
                     device_id: stage().device_id,
-                    was_new: true,
+                    slot: auth::FastTokenSlot::New,
                 }),
                 invalidate: true,
                 issue: Some(FastTokenIssue {
                     device_id: stage().device_id,
-                    mechanism: "HT-SHA-256-NONE".to_owned(),
+                    mechanism: auth::FastMechanism::HtSha256None,
                     ttl_days: 9,
                     strong_reauth_max_days: 3,
                     inherited_chain: Some((

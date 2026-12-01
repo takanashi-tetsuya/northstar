@@ -793,7 +793,7 @@ fn credential_stage_error_keeps_original_sql_operation_and_device_roles() {
         let plan = FastCommitPlan {
             issue: Some(northstar_auth_core::credential::FastTokenIssue {
                 device_id: Uuid::from_u128(9),
-                mechanism: "HT-SHA-256-NONE".to_owned(),
+                mechanism: northstar_auth_core::FastMechanism::HtSha256None,
                 ttl_days: 7,
                 strong_reauth_max_days: 30,
                 inherited_chain: None,
@@ -1649,7 +1649,7 @@ fn publication_and_credential_commands_keep_original_identity_and_phase() {
             token: Some(northstar_auth_core::credential::VerifiedFastToken {
                 id: Uuid::from_u128(10),
                 device_id: device,
-                was_new: true,
+                slot: northstar_auth_core::FastTokenSlot::New,
             }),
             invalidate: true,
             issue: None,
@@ -1807,12 +1807,15 @@ fn publication_and_credential_commands_keep_original_identity_and_phase() {
                     "token device" => {
                         actual_plan.token.as_mut().unwrap().device_id = Uuid::from_u128(99)
                     }
-                    "token new" => actual_plan.token.as_mut().unwrap().was_new = false,
+                    "token new" => {
+                        actual_plan.token.as_mut().unwrap().slot =
+                            northstar_auth_core::FastTokenSlot::Current
+                    }
                     "invalidate" => actual_plan.invalidate = false,
                     "issue" => {
                         actual_plan.issue = Some(northstar_auth_core::credential::FastTokenIssue {
                             device_id: Uuid::from_u128(9),
-                            mechanism: "HT-SHA-256-NONE".into(),
+                            mechanism: northstar_auth_core::FastMechanism::HtSha256None,
                             ttl_days: 7,
                             strong_reauth_max_days: 30,
                             inherited_chain: None,
@@ -1926,7 +1929,7 @@ fn publication_and_credential_commands_keep_original_identity_and_phase() {
             let plan = FastCommitPlan {
                 issue: Some(northstar_auth_core::credential::FastTokenIssue {
                     device_id: Uuid::from_u128(9),
-                    mechanism: "HT-SHA-256-NONE".into(),
+                    mechanism: northstar_auth_core::FastMechanism::HtSha256None,
                     ttl_days: 7,
                     strong_reauth_max_days: 30,
                     inherited_chain: None,

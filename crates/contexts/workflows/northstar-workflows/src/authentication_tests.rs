@@ -181,12 +181,12 @@ fn credential_plan() -> FastCommitPlan {
         token: Some(VerifiedFastToken {
             id: Uuid::from_u128(8),
             device_id: Uuid::from_u128(9),
-            was_new: true,
+            slot: auth::FastTokenSlot::New,
         }),
         invalidate: true,
         issue: Some(FastTokenIssue {
             device_id: Uuid::from_u128(9),
-            mechanism: "HT-SHA-256-NONE".to_owned(),
+            mechanism: auth::FastMechanism::HtSha256None,
             ttl_days: 7,
             strong_reauth_max_days: 30,
             inherited_chain: None,
@@ -663,7 +663,7 @@ async fn authentication_service_fences_all_credential_and_inline_state_transitio
                 FastProofRequest {
                     username: &fast_username,
                     device_id,
-                    mechanism: "HT-SHA-256-NONE",
+                    mechanism: auth::FastMechanism::HtSha256None,
                     counter: None,
                     initiator_proof: &proof,
                     channel_binding: &[],
@@ -733,14 +733,14 @@ fn fast_service_dto_conversions_keep_secrets_move_only() {
 
     let service_issue = FastTokenIssue {
         device_id,
-        mechanism: "HT-SHA-256-NONE".to_string(),
+        mechanism: auth::FastMechanism::HtSha256None,
         ttl_days: 30,
         strong_reauth_max_days: 90,
         inherited_chain: Some((now, later)),
     };
     let db_issue = northstar_auth_postgres::fast::FastTokenIssue::from(&service_issue);
     assert_eq!(db_issue.device_id, device_id);
-    assert_eq!(db_issue.mechanism, "HT-SHA-256-NONE");
+    assert_eq!(db_issue.mechanism, auth::FastMechanism::HtSha256None);
     assert_eq!(db_issue.ttl_days, 30);
     assert_eq!(db_issue.strong_reauth_max_days, 90);
     assert_eq!(db_issue.inherited_chain, Some((now, later)));
@@ -751,7 +751,7 @@ fn fast_service_dto_conversions_keep_secrets_move_only() {
     let verified = VerifiedFastToken {
         id: token_id,
         device_id,
-        was_new: true,
+        slot: auth::FastTokenSlot::New,
     };
     let service_plan = FastCommitPlan {
         token: Some(verified),

@@ -65,7 +65,7 @@ async fn commit(pool: &PgPool, user_id: Uuid, plan: FastCommitPlan) -> Option<Is
 fn replacement(device_id: Uuid, chain_of: &AuthenticatedFastToken) -> Option<FastTokenIssue> {
     Some(FastTokenIssue {
         device_id,
-        mechanism: MECHANISM.to_owned(),
+        mechanism: auth::FastMechanism::HtSha256None,
         ttl_days: 30,
         strong_reauth_max_days: 90,
         inherited_chain: Some((chain_of.strong_auth_at, chain_of.chain_expires_at)),
@@ -89,7 +89,7 @@ async fn a_reply_lost_after_the_proof_keeps_the_counter_and_every_slot() {
     ));
     let retry = accepted(prove(&pool, user_id, device_id, &issued.token, 2, false).await);
     assert_eq!(retry.verified, first.verified);
-    assert!(retry.verified.was_new);
+    assert_eq!(retry.verified.slot, auth::FastTokenSlot::New);
     assert_eq!(
         fast_slots(&pool, user_id, device_id).await,
         [(first.verified.id, "new".to_owned())]
@@ -112,7 +112,7 @@ async fn a_reply_lost_after_promotion_leaves_the_presented_token_current() {
     // The client received a pending replacement and presents it.
     let new = issue(&pool, user_id, device_id).await;
     let presented = accepted(prove(&pool, user_id, device_id, &new.token, 1, false).await);
-    assert!(presented.verified.was_new);
+    assert_eq!(presented.verified.slot, auth::FastTokenSlot::New);
     let plan = FastCommitPlan {
         token: Some(presented.verified),
         ..FastCommitPlan::default()
@@ -128,7 +128,7 @@ async fn a_reply_lost_after_promotion_leaves_the_presented_token_current() {
     assert_eq!(
         retry.verified,
         VerifiedFastToken {
-            was_new: false,
+            slot: auth::FastTokenSlot::Current,
             ..presented.verified
         }
     );
@@ -196,7 +196,7 @@ async fn a_lost_replacement_waits_in_the_pending_slot_until_the_next_issue() {
     let unreceived = slots[1].0;
     let retry = accepted(prove(&pool, user_id, device_id, &current.token, 3, false).await);
     assert_eq!(retry.verified, rotating.verified);
-    assert!(!retry.verified.was_new);
+    assert_eq!(retry.verified.slot, auth::FastTokenSlot::Current);
 
     // The next issue overwrites the single pending slot.
     let plan = FastCommitPlan {
@@ -218,5 +218,5 @@ async fn a_lost_replacement_waits_in_the_pending_slot_until_the_next_issue() {
     ));
     let first_use = accepted(prove(&pool, user_id, device_id, &delivered.token, 1, false).await);
     assert_eq!(first_use.verified.id, slots[1].0);
-    assert!(first_use.verified.was_new);
+    assert_eq!(first_use.verified.slot, auth::FastTokenSlot::New);
 }

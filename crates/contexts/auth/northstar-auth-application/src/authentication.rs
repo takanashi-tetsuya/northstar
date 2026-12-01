@@ -98,7 +98,7 @@ impl ScramCredentialSet {
 pub struct FastProofRequest<'a> {
     pub username: &'a str,
     pub device_id: Uuid,
-    pub mechanism: &'a str,
+    pub mechanism: auth::FastMechanism,
     pub counter: Option<i64>,
     pub initiator_proof: &'a [u8],
     pub channel_binding: &'a [u8],

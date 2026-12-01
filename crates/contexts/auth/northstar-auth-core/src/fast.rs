@@ -6,17 +6,91 @@ use uuid::Uuid;
 
 pub const FAST_MECHANISMS: [&str; 3] = ["HT-SHA-256-ENDP", "HT-SHA-256-EXPR", "HT-SHA-256-NONE"];
 
+/// One of the XEP-0484 hash-token mechanisms this server offers (C8-16).
+///
+/// The wire and the `fast_tokens.mechanism` column keep the registered
+/// names; parsing happens once where a name enters, so the ports carry only
+/// a mechanism the server supports.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum FastMechanism {
+    /// `HT-SHA-256-ENDP`, bound to `tls-server-end-point`.
+    HtSha256Endp,
+    /// `HT-SHA-256-EXPR`, bound to `tls-exporter`.
+    HtSha256Expr,
+    /// `HT-SHA-256-NONE`, without channel binding.
+    HtSha256None,
+}
+
+impl FastMechanism {
+    pub const ALL: [Self; 3] = [Self::HtSha256Endp, Self::HtSha256Expr, Self::HtSha256None];
+
+    /// The mechanism with this registered name, if the server offers it.
+    pub fn parse(name: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|mechanism| mechanism.as_str() == name)
+    }
+
+    /// The registered name, as sent on the wire and stored.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::HtSha256Endp => "HT-SHA-256-ENDP",
+            Self::HtSha256Expr => "HT-SHA-256-EXPR",
+            Self::HtSha256None => "HT-SHA-256-NONE",
+        }
+    }
+
+    /// The channel-binding type stored with a token for this mechanism;
+    /// `none` for `HT-SHA-256-NONE`.
+    pub fn channel_binding_name(self) -> &'static str {
+        match self {
+            Self::HtSha256Endp => "tls-server-end-point",
+            Self::HtSha256Expr => "tls-exporter",
+            Self::HtSha256None => "none",
+        }
+    }
+}
+
+impl std::fmt::Display for FastMechanism {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(self.as_str())
+    }
+}
+
+/// The slot a FAST token occupied when its proof verified (C8-16): the
+/// `fast_tokens.slot` values `current` and `new`.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum FastTokenSlot {
+    /// The device's established token.
+    Current,
+    /// A replacement the client has not yet proven it holds.
+    New,
+}
+
+impl FastTokenSlot {
+    /// The slot a stored `slot` value names; `None` for any other value.
+    pub fn from_stored(slot: &str) -> Option<Self> {
+        match slot {
+            "current" => Some(Self::Current),
+            "new" => Some(Self::New),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Current => "current",
+            Self::New => "new",
+        }
+    }
+}
+
 pub fn is_fast_mechanism(mechanism: &str) -> bool {
-    FAST_MECHANISMS.contains(&mechanism)
+    FastMechanism::parse(mechanism).is_some()
 }
 
 pub fn fast_channel_binding_name(mechanism: &str) -> Option<&'static str> {
-    match mechanism {
-        "HT-SHA-256-ENDP" => Some("tls-server-end-point"),
-        "HT-SHA-256-EXPR" => Some("tls-exporter"),
-        "HT-SHA-256-NONE" => Some("none"),
-        _ => None,
-    }
+    FastMechanism::parse(mechanism).map(FastMechanism::channel_binding_name)
 }
 
 /// Derive a FAST bearer token without storing it in PostgreSQL. `nonce` is
@@ -99,6 +173,34 @@ mod tests {
         );
         assert_eq!(fast_channel_binding_name("HT-SHA-256-NONE"), Some("none"));
         assert_eq!(fast_channel_binding_name("OTHER"), None);
+    }
+
+    #[test]
+    fn fast_mechanism_names_round_trip_and_match_the_offered_list() {
+        assert_eq!(
+            FastMechanism::ALL.map(FastMechanism::as_str),
+            FAST_MECHANISMS
+        );
+        for mechanism in FastMechanism::ALL {
+            assert_eq!(FastMechanism::parse(mechanism.as_str()), Some(mechanism));
+            assert_eq!(mechanism.to_string(), mechanism.as_str());
+            assert_eq!(
+                fast_channel_binding_name(mechanism.as_str()),
+                Some(mechanism.channel_binding_name())
+            );
+        }
+        for name in ["", "PLAIN", "ht-sha-256-endp", "HT-SHA-256-ENDP "] {
+            assert_eq!(FastMechanism::parse(name), None);
+        }
+    }
+
+    #[test]
+    fn fast_token_slots_round_trip_their_stored_values() {
+        for slot in [FastTokenSlot::Current, FastTokenSlot::New] {
+            assert_eq!(FastTokenSlot::from_stored(slot.as_str()), Some(slot));
+        }
+        assert_eq!(FastTokenSlot::from_stored("old"), None);
+        assert_eq!(FastTokenSlot::from_stored("New"), None);
     }
 
     #[test]

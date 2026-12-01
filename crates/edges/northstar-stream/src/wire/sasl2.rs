@@ -48,7 +48,7 @@ pub struct Sasl2Request {
     pub initial_response: Option<Zeroizing<String>>,
     pub user_agent_id: Option<Uuid>,
     pub bind: Option<Bind2Request>,
-    pub request_token: Option<String>,
+    pub request_token: Option<auth::FastMechanism>,
     pub fast: Option<FastRequest>,
     pub resume: Option<SmResumeRequest>,
 }

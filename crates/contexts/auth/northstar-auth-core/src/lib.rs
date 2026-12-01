@@ -25,7 +25,7 @@ pub use channel_binding::ChannelBindings;
 pub use entropy::{CredentialEntropy, LifecycleEntropy, NewInvitation, OsEntropy};
 pub use fast::{
     derive_fast_token, fast_channel_binding_name, fast_proof, is_fast_mechanism, verify_fast_proof,
-    FAST_MECHANISMS,
+    FastMechanism, FastTokenSlot, FAST_MECHANISMS,
 };
 pub use password::{
     constant_time_bytes_eq, hash_password, hash_password_with,

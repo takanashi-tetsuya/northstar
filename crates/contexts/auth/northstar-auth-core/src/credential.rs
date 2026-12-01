@@ -176,7 +176,7 @@ impl CredentialCommitReceipt {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct FastTokenIssue {
     pub device_id: Uuid,
-    pub mechanism: String,
+    pub mechanism: crate::fast::FastMechanism,
     pub ttl_days: i64,
     pub strong_reauth_max_days: i64,
     pub inherited_chain: Option<(DateTime<Utc>, DateTime<Utc>)>,
@@ -189,8 +189,8 @@ pub struct FastTokenIssue {
 pub struct VerifiedFastToken {
     pub id: Uuid,
     pub device_id: Uuid,
-    /// The token was in the pending `new` slot when its proof verified.
-    pub was_new: bool,
+    /// The slot the token occupied when its proof verified.
+    pub slot: crate::fast::FastTokenSlot,
 }
 
 impl std::fmt::Debug for VerifiedFastToken {
@@ -199,7 +199,7 @@ impl std::fmt::Debug for VerifiedFastToken {
             .debug_struct("VerifiedFastToken")
             .field("id", &"[REDACTED]")
             .field("device_id", &self.device_id)
-            .field("was_new", &self.was_new)
+            .field("slot", &self.slot)
             .finish()
     }
 }

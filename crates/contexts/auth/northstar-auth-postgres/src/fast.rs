@@ -25,7 +25,7 @@ impl std::fmt::Debug for IssuedFastToken {
 #[derive(Clone, Debug)]
 pub struct FastTokenIssue {
     pub device_id: Uuid,
-    pub mechanism: String,
+    pub mechanism: auth::FastMechanism,
     pub ttl_days: i64,
     pub strong_reauth_max_days: i64,
     pub inherited_chain: Option<(DateTime<Utc>, DateTime<Utc>)>,
@@ -99,7 +99,8 @@ struct FastTokenRow {
     device_id: Uuid,
     mechanism: String,
     channel_binding: String,
-    slot: String,
+    /// `None` when the stored value names no slot; such a row fails closed.
+    slot: Option<auth::FastTokenSlot>,
     nonce: Vec<u8>,
     token_hash: Vec<u8>,
     should_rotate: bool,
@@ -115,7 +116,7 @@ fn row_from_pg(row: &sqlx::postgres::PgRow) -> FastTokenRow {
         device_id: row.get("device_id"),
         mechanism: row.get("mechanism"),
         channel_binding: row.get("channel_binding"),
-        slot: row.get("slot"),
+        slot: auth::FastTokenSlot::from_stored(row.get::<&str, _>("slot")),
         nonce: row.get("derivation_nonce"),
         token_hash: row.get("token_hash"),
         should_rotate: row.get("should_rotate"),
@@ -382,6 +383,10 @@ pub async fn authenticate_fast_token_in_transaction(
     let mut selected = None;
     let mut derivation_integrity_failure = false;
     for row in candidates {
+        let Some(slot) = row.slot else {
+            derivation_integrity_failure = true;
+            continue;
+        };
         if auth::fast_channel_binding_name(&row.mechanism) != Some(row.channel_binding.as_str()) {
             derivation_integrity_failure = true;
             continue;
@@ -396,7 +401,7 @@ pub async fn authenticate_fast_token_in_transaction(
         if selected.is_none()
             && auth::verify_fast_proof(&token, false, channel_binding, initiator_proof)
         {
-            selected = Some((row, token));
+            selected = Some((row, token, slot));
         }
     }
     // Fail closed if any active candidate row cannot be reproduced. In a
@@ -405,7 +410,7 @@ pub async fn authenticate_fast_token_in_transaction(
     if derivation_integrity_failure {
         return Ok(FastAuthentication::IntegrityFailure);
     }
-    let Some((row, token)) = selected else {
+    let Some((row, token, slot)) = selected else {
         return Ok(FastAuthentication::Invalid);
     };
 
@@ -438,7 +443,7 @@ pub async fn authenticate_fast_token_in_transaction(
         verified: VerifiedFastToken {
             id: row.id,
             device_id: row.device_id,
-            was_new: row.slot == "new",
+            slot,
         },
         auth_generation: row.auth_generation,
         strong_auth_at: row.strong_auth_at,
@@ -518,7 +523,7 @@ pub async fn finalize_fast_token_in_transaction(
     if locked.is_none() {
         return Ok(false);
     }
-    if token.was_new {
+    if token.slot == auth::FastTokenSlot::New {
         sqlx::query(
             "DELETE FROM fast_tokens
              WHERE user_id=$1 AND device_id=$2
@@ -575,7 +580,7 @@ pub async fn commit_fast_state_in_transaction(
                 master_key,
                 user_id,
                 issue.device_id,
-                &issue.mechanism,
+                issue.mechanism.as_str(),
                 expected_auth_generation,
                 issue.ttl_days,
                 issue.strong_reauth_max_days,
@@ -676,7 +681,7 @@ mod tests {
             verified: VerifiedFastToken {
                 id: Uuid::from_u128(0x5ec4e7),
                 device_id: Uuid::nil(),
-                was_new: false,
+                slot: auth::FastTokenSlot::Current,
             },
             auth_generation: 7,
             strong_auth_at: Utc::now(),

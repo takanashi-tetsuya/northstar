@@ -65,23 +65,21 @@ impl<H: SessionHost> ProtocolSession<H> {
         }
         if request
             .request_token
-            .as_deref()
             .is_some_and(|mechanism| !self.fast_mechanism_available(mechanism))
         {
             return Ok(Action::Send(failure_xml("invalid-mechanism", None)));
         }
-        if auth::is_fast_mechanism(&request.mechanism) {
-            if !self.fast_mechanism_available(&request.mechanism) {
+        if let Some(mechanism) = auth::FastMechanism::parse(&request.mechanism) {
+            if !self.fast_mechanism_available(mechanism) {
                 return Ok(Action::Send(failure_xml("invalid-mechanism", None)));
             }
             if request
                 .request_token
-                .as_ref()
-                .is_some_and(|mechanism| mechanism != &request.mechanism)
+                .is_some_and(|requested| requested != mechanism)
             {
                 return Ok(Action::Send(failure_xml("invalid-mechanism", None)));
             }
-            return self.authenticate_fast(request).await;
+            return self.authenticate_fast(request, mechanism).await;
         }
         if request.fast.is_some() {
             return Ok(Action::Send(failure_xml("malformed-request", None)));

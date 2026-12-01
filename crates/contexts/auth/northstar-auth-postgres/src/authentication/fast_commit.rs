@@ -148,7 +148,7 @@ impl<E: AuthenticationEffects> PostgresAuthenticationRepository<E> {
             crate::fast::FastAuthenticationRequest {
                 user_id: user.id,
                 device_id: request.device_id,
-                mechanism: request.mechanism,
+                mechanism: request.mechanism.as_str(),
                 counter: request.counter,
                 initiator_proof: request.initiator_proof,
                 channel_binding: request.channel_binding,

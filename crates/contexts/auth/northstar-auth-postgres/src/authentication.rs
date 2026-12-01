@@ -473,7 +473,7 @@ impl From<&FastTokenIssue> for crate::fast::FastTokenIssue {
     fn from(issue: &FastTokenIssue) -> Self {
         Self {
             device_id: issue.device_id,
-            mechanism: issue.mechanism.clone(),
+            mechanism: issue.mechanism,
             ttl_days: issue.ttl_days,
             strong_reauth_max_days: issue.strong_reauth_max_days,
             inherited_chain: issue.inherited_chain,

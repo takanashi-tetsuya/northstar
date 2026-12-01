@@ -3,6 +3,7 @@
 use super::*;
 use crate::protocol::SessionHost;
 use crate::wire::sasl2::{legacy_sasl_auth, legacy_sasl_payload};
+use northstar_auth_application::attempt_disposition::AttemptDisposition;
 
 impl<H: SessionHost> ProtocolSession<H> {
     pub(crate) fn auth_replies(&mut self, replies: Vec<String>) -> Result<Action> {
@@ -333,11 +334,26 @@ impl<H: SessionHost> ProtocolSession<H> {
                         ));
                     }
                 }
-                let legacy_stream_identity_mismatch = self.sasl2_state.is_none()
-                    && self
-                        .negotiation
-                        .stream_from()
-                        .is_some_and(|stream_from| stream_from != username);
+                // C8-05: on either SASL profile, a credential exchange for an
+                // identity other than the one the stream asserted never
+                // reaches the authoritative credential command, which may
+                // record a login or upgrade the stored verifier.
+                let stream_identity_mismatch = self
+                    .negotiation
+                    .stream_from()
+                    .is_some_and(|stream_from| stream_from != username);
+                if stream_identity_mismatch {
+                    if let Some(secret) = data_opt.as_mut() {
+                        secret.zeroize();
+                    }
+                    return self
+                        .refuse_sasl_attempt(
+                            sasl_mech.name(),
+                            &username,
+                            AttemptDisposition::IdentityMismatch,
+                        )
+                        .await;
+                }
                 let user_result = if sasl_mech.name() == "PLAIN" {
                     let password = data_opt.take();
                     if let Some(password) = password.as_deref() {
@@ -360,15 +376,7 @@ impl<H: SessionHost> ProtocolSession<H> {
                         .authenticate_external(&username)
                         .await
                 };
-                let user_result = if legacy_stream_identity_mismatch
-                    && matches!(
-                        &user_result,
-                        northstar_auth_application::authentication::AuthenticationResult::Authenticated(_)
-                    ) {
-                    northstar_auth_application::authentication::AuthenticationResult::UnknownCredentials
-                } else {
-                    user_result
-                };
+                let disposition = AttemptDisposition::of_password(&user_result);
                 let user = match user_result {
                     northstar_auth_application::authentication::AuthenticationResult::Authenticated(user) => {
                         Some(user)
@@ -451,31 +459,8 @@ impl<H: SessionHost> ProtocolSession<H> {
                         Ok(Action::Send(success_xml))
                     }
                     None => {
-                        self.sasl_scram_fence = None;
-                        if let Err(error) = self.record_sasl_failure(Some(&username)).await {
-                            return Ok(self.authentication_backend_failure(
-                                sasl_mech.name(),
-                                &username,
-                                "record failed login",
-                                &error,
-                            ));
-                        }
-                        self.host
-                            .c2s_authentication_telemetry()
-                            .authentication_failed();
-                        self.sasl_state = None;
-                        self.legacy_sasl_awaiting_initial_response = false;
-                        if self.sasl2_state.take().is_some() {
-                            Ok(Action::Send(crate::wire::sasl2::failure_xml(
-                                "not-authorized",
-                                None,
-                            )))
-                        } else {
-                            Ok(Action::Send(failure(
-                                "urn:ietf:params:xml:ns:xmpp-sasl",
-                                "not-authorized",
-                            )))
-                        }
+                        self.refuse_sasl_attempt(sasl_mech.name(), &username, disposition)
+                            .await
                     }
                 }
             }
@@ -565,6 +550,47 @@ impl<H: SessionHost> ProtocolSession<H> {
             .sasl_login_abuse_service()
             .record_failure(&actors)
             .await
+    }
+
+    /// Refuse a completed SASL exchange that did not authenticate. The
+    /// attempt is charged to the abuse budget only when its disposition says
+    /// so, whichever path refused it (C8-18).
+    async fn refuse_sasl_attempt(
+        &mut self,
+        mechanism: &str,
+        username: &str,
+        disposition: AttemptDisposition,
+    ) -> Result<Action> {
+        self.sasl_scram_fence = None;
+        if disposition == AttemptDisposition::IdentityMismatch {
+            tracing::debug!(%username, mechanism, "SASL identity does not match the stream's from address");
+        }
+        if disposition.charges_login_failure() {
+            if let Err(error) = self.record_sasl_failure(Some(username)).await {
+                return Ok(self.authentication_backend_failure(
+                    mechanism,
+                    username,
+                    "record failed login",
+                    &error,
+                ));
+            }
+        }
+        self.host
+            .c2s_authentication_telemetry()
+            .authentication_failed();
+        self.sasl_state = None;
+        self.legacy_sasl_awaiting_initial_response = false;
+        if self.sasl2_state.take().is_some() {
+            Ok(Action::Send(crate::wire::sasl2::failure_xml(
+                "not-authorized",
+                None,
+            )))
+        } else {
+            Ok(Action::Send(failure(
+                "urn:ietf:params:xml:ns:xmpp-sasl",
+                "not-authorized",
+            )))
+        }
     }
 
     pub(super) fn sasl_rate_limit_failure(&mut self) -> Action {

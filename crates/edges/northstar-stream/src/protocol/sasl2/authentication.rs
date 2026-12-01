@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::protocol::SessionHost;
+use northstar_auth_application::attempt_disposition::AttemptDisposition;
 
 pub(crate) fn authentication_feature_xml<H: SessionHost>(session: &ProtocolSession<H>) -> String {
     let fast_policy = session.host.sasl2_fast_token_policy();
@@ -97,13 +98,13 @@ impl<H: SessionHost> ProtocolSession<H> {
         if decoded[separator + 1..].len() != 32 {
             return Ok(Action::Send(failure_xml("malformed-request", None)));
         }
-        let authcid = match std::str::from_utf8(&decoded[..separator])
+        let Some(authcid) = std::str::from_utf8(&decoded[..separator])
             .ok()
             .and_then(|value| auth::normalize_username(value).ok())
-        {
-            Some(authcid) if authcid == stream_username => authcid,
-            _ => return Ok(Action::Send(failure_xml("not-authorized", None))),
+        else {
+            return Ok(Action::Send(failure_xml("not-authorized", None)));
         };
+        let stream_identity_mismatch = authcid != stream_username;
         match self.sasl_login_is_limited(&authcid).await {
             Ok(true) => return Ok(self.sasl_rate_limit_failure()),
             Ok(false) => {}
@@ -115,6 +116,18 @@ impl<H: SessionHost> ProtocolSession<H> {
                     &error,
                 ));
             }
+        }
+        if stream_identity_mismatch {
+            // C8-05/C8-18: a FAST proof for an identity other than the one
+            // the stream asserted is a charged refusal, exactly like the
+            // password mechanisms; the token is never consulted.
+            return Ok(self
+                .refuse_fast_attempt(
+                    &request.mechanism,
+                    &authcid,
+                    AttemptDisposition::IdentityMismatch,
+                )
+                .await);
         }
         let channel_binding: &[u8] = match request.mechanism.as_str() {
             "HT-SHA-256-NONE" => &[],
@@ -155,22 +168,18 @@ impl<H: SessionHost> ProtocolSession<H> {
             northstar_auth_application::authentication::AuthenticationResult::Authenticated(verified) => {
                 verified.into_parts()
             }
-            northstar_auth_application::authentication::AuthenticationResult::UnknownCredentials
+            refused @ (northstar_auth_application::authentication::AuthenticationResult::UnknownCredentials
             | northstar_auth_application::authentication::AuthenticationResult::Disabled
-            | northstar_auth_application::authentication::AuthenticationResult::ReplayedCredentials => {
-                if let Err(error) = self.record_sasl_failure(Some(&authcid)).await {
-                    return Ok(self.authentication_backend_failure(
+            | northstar_auth_application::authentication::AuthenticationResult::ReplayedCredentials
+            | northstar_auth_application::authentication::AuthenticationResult::StaleGeneration
+            | northstar_auth_application::authentication::AuthenticationResult::ExpiredCredentials) => {
+                return Ok(self
+                    .refuse_fast_attempt(
                         &request.mechanism,
                         &authcid,
-                        "record invalid FAST login",
-                        &error,
-                    ));
-                }
-                return Ok(Action::Send(failure_xml("not-authorized", None)));
-            }
-            northstar_auth_application::authentication::AuthenticationResult::StaleGeneration
-            | northstar_auth_application::authentication::AuthenticationResult::ExpiredCredentials => {
-                return Ok(Action::Send(failure_xml("credentials-expired", None)));
+                        AttemptDisposition::of_fast(&refused),
+                    )
+                    .await);
             }
             northstar_auth_application::authentication::AuthenticationResult::BackendFailure(error) => {
                 return Ok(self.authentication_backend_failure(
@@ -203,6 +212,34 @@ impl<H: SessionHost> ProtocolSession<H> {
             inherited_fast_chain: Some((strong_auth_at, chain_expires_at)),
         });
         self.complete_sasl2(user, Some(responder), false).await
+    }
+}
+
+impl<H: SessionHost> ProtocolSession<H> {
+    /// Refuse a FAST proof. Only the disposition decides the abuse charge and
+    /// the wire condition (C8-18): a lapsed or stale token asks the client to
+    /// fall back to its password and is not charged.
+    async fn refuse_fast_attempt(
+        &mut self,
+        mechanism: &str,
+        authcid: &str,
+        disposition: AttemptDisposition,
+    ) -> Action {
+        if disposition.charges_login_failure() {
+            if let Err(error) = self.record_sasl_failure(Some(authcid)).await {
+                return self.authentication_backend_failure(
+                    mechanism,
+                    authcid,
+                    "record invalid FAST login",
+                    &error,
+                );
+            }
+        }
+        let condition = match disposition {
+            AttemptDisposition::CredentialsExpired => "credentials-expired",
+            _ => "not-authorized",
+        };
+        Action::Send(failure_xml(condition, None))
     }
 }
 

@@ -2,6 +2,7 @@ use super::*;
 use std::sync::Mutex;
 use uuid::Uuid;
 
+mod attempt_disposition;
 mod host;
 mod repository;
 

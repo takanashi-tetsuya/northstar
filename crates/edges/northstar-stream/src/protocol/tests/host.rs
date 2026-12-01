@@ -127,7 +127,7 @@ mod host_ports {
         #[allow(clippy::too_many_arguments)]
         fn sasl2_fast_token_policy(&self) -> Sasl2FastTokenPolicy {
             Sasl2FastTokenPolicy {
-                enabled: false,
+                enabled: self.fast_enabled,
                 rotation_days: 1,
                 ttl_days: 1,
                 strong_reauth_max_days: 1,
@@ -1003,6 +1003,7 @@ mod host_ports {
 pub(super) struct TestHost {
     pub(super) repository: UnusedRepository,
     mam_enabled: bool,
+    fast_enabled: bool,
     pub(super) events: Arc<Mutex<Vec<&'static str>>>,
     pub(super) routes: Arc<dashmap::DashMap<String, crate::local_routes::session::OnlineSession>>,
     workers: Arc<northstar_runtime::workers::WorkerRegistry>,
@@ -1047,10 +1048,21 @@ impl TestHost {
     }
 
     pub(super) fn with_auth_profile(mam_enabled: bool, stale_generation: bool) -> Arc<Self> {
+        Self::build(mam_enabled, stale_generation, false)
+    }
+
+    /// A host whose credential and login-abuse ports record their calls and
+    /// which offers FAST.
+    pub(super) fn recording_authentication() -> Arc<Self> {
+        Self::build(true, false, true)
+    }
+
+    fn build(mam_enabled: bool, stale_generation: bool, auth_attempts: bool) -> Arc<Self> {
         let events = Arc::new(Mutex::new(Vec::new()));
         let repository = UnusedRepository {
             events: Arc::clone(&events),
             stale_generation,
+            auth_attempts,
             archive_boundary_calls: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             binding: Arc::new(Mutex::new(None)),
             replay_calls: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
@@ -1059,6 +1071,7 @@ impl TestHost {
         Arc::new(Self {
             events,
             mam_enabled,
+            fast_enabled: auth_attempts,
             routes: Arc::new(dashmap::DashMap::new()),
             workers: northstar_runtime::workers::WorkerRegistry::new(),
             counter: AtomicU64::new(0),

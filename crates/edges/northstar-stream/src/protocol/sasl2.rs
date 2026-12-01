@@ -283,6 +283,8 @@ impl<H: SessionHost> ProtocolSession<H> {
             }
         }
         self.user_agent_id = context.request.user_agent_id;
+        // Every mechanism refuses a mismatched stream identity before its
+        // credential command (C8-05); this stays as a fail-closed guard.
         if self
             .negotiation
             .stream_from()

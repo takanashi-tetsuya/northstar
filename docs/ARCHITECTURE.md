@@ -271,6 +271,11 @@ Key ownership:
   from the Tokio queue adapter. A rejected or stale item is returned to its
   durable owner, and only the adapter owns channel/cancellation primitives.
 - `northstar-abuse-application` owns PostgreSQL-backed PoW/rate/message-admission policy.
+- Every SASL profile and FAST classify a finished credential attempt as an
+  auth-application `AttemptDisposition`; the stream maps only that to its wire
+  condition, and only an identity mismatch or a failed proof charges the
+  login-abuse budget, exactly once. An exchange for an identity other than the
+  stream's `from` address is refused before its credential command runs.
 - `src/cluster.rs` owns optional Redis leases/PubSub, the node/delivery-contract
   protocol v13 and its explicit degraded state machine;
   `crates/platform/northstar-security/src/cluster_bus.rs` independently owns the signed Ed25519 envelope

@@ -13,6 +13,10 @@ pub(super) struct UnusedRepository {
     pub(super) binding: Arc<Mutex<Option<String>>>,
     pub(super) replay_calls: Arc<std::sync::atomic::AtomicUsize>,
     pub(super) replay_finished: Arc<tokio::sync::Notify>,
+    /// Record credential and login-abuse port calls in `events` instead of
+    /// panicking: PLAIN accepts, FAST reports an expired token and the abuse
+    /// budget is never exhausted.
+    pub(super) auth_attempts: bool,
 }
 
 mod account_ports {
@@ -167,11 +171,20 @@ mod authentication_ports {
         #[allow(clippy::too_many_arguments)]
         async fn authenticate_plain(
             &self,
-            _username: &str,
+            username: &str,
             _password: &str,
             _policy: AuthenticationPolicy,
         ) -> AuthenticationResult<AuthenticatedAccount> {
-            panic!("unexpected port call: authenticate_plain")
+            assert!(
+                self.auth_attempts,
+                "unexpected port call: authenticate_plain"
+            );
+            self.events.lock().unwrap().push("authenticate_plain");
+            AuthenticationResult::Authenticated(AuthenticatedAccount {
+                id: Uuid::from_u128(303),
+                username: username.to_owned(),
+                auth_generation: 2,
+            })
         }
 
         #[allow(clippy::too_many_arguments)]
@@ -224,7 +237,12 @@ mod authentication_ports {
             &self,
             _request: FastProofRequest<'_>,
         ) -> AuthenticationResult<FastAuthenticationSuccess> {
-            panic!("unexpected port call: authenticate_fast")
+            assert!(
+                self.auth_attempts,
+                "unexpected port call: authenticate_fast"
+            );
+            self.events.lock().unwrap().push("authenticate_fast");
+            AuthenticationResult::ExpiredCredentials
         }
 
         #[allow(clippy::too_many_arguments)]
@@ -363,12 +381,29 @@ mod login_ports {
     impl SaslLoginAbuseRepository for UnusedRepository {
         #[allow(clippy::too_many_arguments)]
         async fn current_requirement(&self, _actors: &[String]) -> Result<WorkRequirement> {
-            panic!("unexpected port call: current_requirement")
+            assert!(
+                self.auth_attempts,
+                "unexpected port call: current_requirement"
+            );
+            self.events.lock().unwrap().push("current_requirement");
+            Ok(WorkRequirement {
+                action: "sasl_login".to_owned(),
+                step: 0,
+                work_factor: 1,
+                max_work_factor: 1,
+                hard_wait_seconds: 0,
+                retry_after_seconds: 0,
+                cooldown_seconds: 0,
+                approximate_max_device_seconds: 0,
+                notice: String::new(),
+            })
         }
 
         #[allow(clippy::too_many_arguments)]
         async fn record_failure(&self, _actors: &[String]) -> Result<()> {
-            panic!("unexpected port call: record_failure")
+            assert!(self.auth_attempts, "unexpected port call: record_failure");
+            self.events.lock().unwrap().push("record_failure");
+            Ok(())
         }
     }
 }

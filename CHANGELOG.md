@@ -201,6 +201,11 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   PostgreSQL: finalization no longer upgrades its account lock, and every
   FAST write of a device now runs in one lock order behind a per-device
   gate, so logins on other devices of the account never wait for it.
+- Refuse a login for an account other than the stream's `from` address
+  before checking its password: on SASL2 such a login could record a
+  successful sign-in or upgrade the stored verifier before it was refused.
+  It now counts against the login rate limit on SASL2 and FAST as it already
+  did on legacy SASL.
 
 ## [0.2.0] - Release notes (publication date: GitHub Releases)
 

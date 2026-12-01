@@ -1,6 +1,6 @@
 //! A ceremony start prepares options again from a fresh credential read
 //! while the issue fence reports them stale, a bounded number of times
-//! (C8-07).
+//! (C8-07), and passes the port its typed ceremony (C8-16).
 
 use super::*;
 use std::collections::VecDeque;
@@ -49,13 +49,18 @@ impl PasskeyRepository for Scripted {
         &self,
         _: Uuid,
         _: i64,
-        kind: &str,
-        session_hash: Option<&[u8]>,
+        ceremony: PasskeyCeremony,
         credentials: &[CredentialRevision],
         _: &serde_json::Value,
     ) -> Result<ChallengeIssue> {
-        assert_eq!(kind, "register");
-        assert!(session_hash.is_some());
+        let session = ceremony
+            .session()
+            .expect("a registration binds its session");
+        assert_eq!(ceremony.kind(), "register");
+        assert_eq!(
+            session.as_bytes(),
+            northstar_auth_core::BearerDigest::of("issue-retry-session").as_bytes()
+        );
         assert!(credentials.is_empty());
         self.issued.fetch_add(1, Ordering::SeqCst);
         Ok(self
@@ -66,7 +71,7 @@ impl PasskeyRepository for Scripted {
             .expect("an unscripted challenge was issued"))
     }
 
-    async fn consume(&self, _: Uuid, _: &str, _: Option<&[u8]>) -> Result<Option<StoredChallenge>> {
+    async fn consume(&self, _: Uuid, _: PasskeyCeremony) -> Result<Option<StoredChallenge>> {
         unimplemented!("not used by registration starts")
     }
 
@@ -175,4 +180,19 @@ fn the_snapshot_lists_every_credential_version_in_ascending_order() {
         credential_snapshot(&[key(3, 30), key(1, 10), key(2, 20)]),
         [version(1, 10), version(2, 20), version(3, 30)]
     );
+}
+
+#[test]
+fn each_ceremony_keeps_its_stored_name_and_session_binding() {
+    let registration = PasskeyCeremony::registration("bound-session");
+    assert_eq!(registration.kind(), "register");
+    assert_eq!(
+        registration
+            .session()
+            .map(|session| session.as_bytes().to_vec()),
+        Some(northstar_auth_core::token_hash("bound-session"))
+    );
+    assert_eq!(PasskeyCeremony::Login.kind(), "login");
+    assert!(PasskeyCeremony::Login.session().is_none());
+    assert!(!format!("{registration:?}").contains("bound-session"));
 }

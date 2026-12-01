@@ -76,6 +76,43 @@ pub struct CredentialRevision {
     pub revision: Uuid,
 }
 
+/// The WebAuthn ceremony a challenge belongs to and what it is bound to
+/// (C8-16). A registration challenge is bound to the API session that asked
+/// for it and only that session can consume it; a login challenge is bound
+/// to no session.
+#[derive(Clone, Copy, Debug)]
+pub enum PasskeyCeremony {
+    Registration {
+        session: northstar_auth_core::BearerDigest,
+    },
+    Login,
+}
+
+impl PasskeyCeremony {
+    /// A registration ceremony for the session presenting `session_token`.
+    pub fn registration(session_token: &str) -> Self {
+        Self::Registration {
+            session: northstar_auth_core::BearerDigest::of(session_token),
+        }
+    }
+
+    /// The ceremony name a challenge is stored under.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::Registration { .. } => "register",
+            Self::Login => "login",
+        }
+    }
+
+    /// The digest of the session the challenge is bound to, if any.
+    pub fn session(&self) -> Option<&northstar_auth_core::BearerDigest> {
+        match self {
+            Self::Registration { session } => Some(session),
+            Self::Login => None,
+        }
+    }
+}
+
 /// The result of issuing a ceremony challenge.
 #[derive(Debug, Eq, PartialEq)]
 pub enum ChallengeIssue {
@@ -172,16 +209,16 @@ pub trait PasskeyRepository: Send + Sync {
         &self,
         user: Uuid,
         generation: i64,
-        kind: &str,
-        session_hash: Option<&[u8]>,
+        ceremony: PasskeyCeremony,
         credentials: &[CredentialRevision],
         state: &serde_json::Value,
     ) -> impl std::future::Future<Output = Result<ChallengeIssue>> + Send;
+    /// Consume a challenge of `ceremony`, bound to its session if it has
+    /// one.
     fn consume(
         &self,
         id: Uuid,
-        kind: &str,
-        session_hash: Option<&[u8]>,
+        ceremony: PasskeyCeremony,
     ) -> impl std::future::Future<Output = Result<Option<StoredChallenge>>> + Send;
     fn register(
         &self,
@@ -303,12 +340,10 @@ impl<R: PasskeyRepository> PasskeyService<R> {
             ));
         }
         self.verify_password(&actor, password).await?;
-        let session = northstar_auth_core::token_hash(actor.session_token);
         self.issue_challenge(
             actor.id,
             actor.auth_generation,
-            "register",
-            Some(&session),
+            PasskeyCeremony::registration(actor.session_token),
             |keys| {
                 if keys.len() >= 10 {
                     return Err(PasskeyError::Invalid(
@@ -347,10 +382,12 @@ impl<R: PasskeyRepository> PasskeyService<R> {
         credential: RegisterPublicKeyCredential,
     ) -> Result<Uuid, PasskeyError> {
         let party = self.party()?;
-        let session = northstar_auth_core::token_hash(actor.session_token);
         let challenge = self
             .repository
-            .consume(challenge_id, "register", Some(&session))
+            .consume(
+                challenge_id,
+                PasskeyCeremony::registration(actor.session_token),
+            )
             .await?
             .ok_or(PasskeyError::Unauthorized)?;
         if challenge.user_id != actor.id || challenge.auth_generation != actor.auth_generation {
@@ -383,34 +420,39 @@ impl<R: PasskeyRepository> PasskeyService<R> {
             .account(username)
             .await?
             .ok_or(PasskeyError::Unauthorized)?;
-        self.issue_challenge(user.id, user.auth_generation, "login", None, |keys| {
-            let credentials = keys
-                .into_iter()
-                .map(|key| {
-                    Ok(CredentialVersion {
-                        id: key.id,
-                        revision: key.revision,
-                        passkey: serde_json::from_value(key.credential)?,
+        self.issue_challenge(
+            user.id,
+            user.auth_generation,
+            PasskeyCeremony::Login,
+            |keys| {
+                let credentials = keys
+                    .into_iter()
+                    .map(|key| {
+                        Ok(CredentialVersion {
+                            id: key.id,
+                            revision: key.revision,
+                            passkey: serde_json::from_value(key.credential)?,
+                        })
                     })
-                })
-                .collect::<std::result::Result<Vec<_>, serde_json::Error>>()?;
-            if credentials.is_empty() {
-                return Err(PasskeyError::Unauthorized);
-            }
-            let keys = credentials
-                .iter()
-                .map(|key| key.passkey.clone())
-                .collect::<Vec<_>>();
-            let (options, login) = party
-                .start_passkey_authentication(&keys)
-                .map_err(anyhow::Error::from)?;
-            let stored = serde_json::to_value(Login {
-                state: login,
-                device_id,
-                credentials,
-            })?;
-            Ok((options, stored))
-        })
+                    .collect::<std::result::Result<Vec<_>, serde_json::Error>>()?;
+                if credentials.is_empty() {
+                    return Err(PasskeyError::Unauthorized);
+                }
+                let keys = credentials
+                    .iter()
+                    .map(|key| key.passkey.clone())
+                    .collect::<Vec<_>>();
+                let (options, login) = party
+                    .start_passkey_authentication(&keys)
+                    .map_err(anyhow::Error::from)?;
+                let stored = serde_json::to_value(Login {
+                    state: login,
+                    device_id,
+                    credentials,
+                })?;
+                Ok((options, stored))
+            },
+        )
         .await
     }
 
@@ -422,8 +464,7 @@ impl<R: PasskeyRepository> PasskeyService<R> {
         &self,
         user: Uuid,
         generation: i64,
-        kind: &str,
-        session_hash: Option<&[u8]>,
+        ceremony: PasskeyCeremony,
         mut prepare: impl FnMut(Vec<StoredCredential>) -> Result<(O, serde_json::Value), PasskeyError>,
     ) -> Result<PasskeyOptions<O>, PasskeyError> {
         for _ in 0..CHALLENGE_ATTEMPTS {
@@ -432,7 +473,7 @@ impl<R: PasskeyRepository> PasskeyService<R> {
             let (options, state) = prepare(keys)?;
             match self
                 .repository
-                .challenge(user, generation, kind, session_hash, &snapshot, &state)
+                .challenge(user, generation, ceremony, &snapshot, &state)
                 .await?
             {
                 ChallengeIssue::Issued(challenge_id) => {
@@ -456,7 +497,7 @@ impl<R: PasskeyRepository> PasskeyService<R> {
         let party = self.party()?;
         let challenge = self
             .repository
-            .consume(challenge_id, "login", None)
+            .consume(challenge_id, PasskeyCeremony::Login)
             .await?
             .ok_or(PasskeyError::Unauthorized)?;
         let login: Login = serde_json::from_value(challenge.state)?;

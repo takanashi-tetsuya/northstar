@@ -176,8 +176,8 @@ pub async fn remove(
 }
 
 use northstar_auth_application::passkeys::{
-    ChallengeIssue, CredentialRevision, PasskeyAccount, PasskeyActor, PasskeyLoginCommit,
-    PasskeyLoginSession, PasskeyRepository, StoredChallenge, StoredCredential,
+    ChallengeIssue, CredentialRevision, PasskeyAccount, PasskeyActor, PasskeyCeremony,
+    PasskeyLoginCommit, PasskeyLoginSession, PasskeyRepository, StoredChallenge, StoredCredential,
 };
 use std::sync::Arc;
 use zeroize::Zeroizing;
@@ -266,8 +266,7 @@ impl PasskeyRepository for PostgresPasskeyRepository {
         &self,
         user: Uuid,
         generation: i64,
-        kind: &str,
-        session_hash: Option<&[u8]>,
+        ceremony: PasskeyCeremony,
         credentials: &[CredentialRevision],
         state: &Value,
     ) -> Result<ChallengeIssue> {
@@ -275,8 +274,10 @@ impl PasskeyRepository for PostgresPasskeyRepository {
             &self.pool,
             user,
             generation,
-            kind,
-            session_hash,
+            ceremony.kind(),
+            ceremony
+                .session()
+                .map(|session| session.as_bytes().as_slice()),
             credentials,
             state,
         )
@@ -286,16 +287,22 @@ impl PasskeyRepository for PostgresPasskeyRepository {
     async fn consume(
         &self,
         id: Uuid,
-        kind: &str,
-        session_hash: Option<&[u8]>,
+        ceremony: PasskeyCeremony,
     ) -> Result<Option<StoredChallenge>> {
-        Ok(consume(&self.pool, id, kind, session_hash)
-            .await?
-            .map(|challenge| StoredChallenge {
-                user_id: challenge.user_id,
-                auth_generation: challenge.auth_generation,
-                state: challenge.state,
-            }))
+        Ok(consume(
+            &self.pool,
+            id,
+            ceremony.kind(),
+            ceremony
+                .session()
+                .map(|session| session.as_bytes().as_slice()),
+        )
+        .await?
+        .map(|challenge| StoredChallenge {
+            user_id: challenge.user_id,
+            auth_generation: challenge.auth_generation,
+            state: challenge.state,
+        }))
     }
 
     async fn register(

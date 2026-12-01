@@ -20,6 +20,7 @@ pub mod password;
 pub mod sasl;
 pub mod scram;
 
+pub use api_session::BearerDigest;
 pub use channel_binding::ChannelBindings;
 pub use entropy::{CredentialEntropy, LifecycleEntropy, NewInvitation, OsEntropy};
 pub use fast::{

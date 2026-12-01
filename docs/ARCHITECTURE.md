@@ -127,6 +127,9 @@ Key ownership:
   prepared from is current: the adapter compares that sorted `(id, revision)`
   snapshot under the account share lock that registration and removal exclude,
   and the service prepares stale options again a bounded number of times.
+  The port names the ceremony: a registration challenge is bound to the
+  fixed-width `BearerDigest` of the session that asked for it, a login
+  challenge to no session.
   A challenge is consumed once, before verification: its TTL bounds
   consumption, not completion, and a failed or interrupted finish needs a new
   ceremony. A finish whose credential revision another ceremony advanced is

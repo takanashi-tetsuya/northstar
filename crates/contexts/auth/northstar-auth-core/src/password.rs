@@ -4,7 +4,6 @@ use argon2::{
     password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString},
     Algorithm, Argon2, Params, Version,
 };
-use sha2::{Digest, Sha256};
 use std::sync::OnceLock;
 use zeroize::Zeroize;
 
@@ -267,7 +266,9 @@ pub fn new_session_token_with(entropy: &dyn CredentialEntropy) -> String {
 }
 
 pub fn token_hash(token: &str) -> Vec<u8> {
-    Sha256::digest(token.as_bytes()).to_vec()
+    crate::api_session::BearerDigest::of(token)
+        .as_bytes()
+        .to_vec()
 }
 
 pub fn constant_time_bytes_eq(left: &[u8], right: &[u8]) -> bool {

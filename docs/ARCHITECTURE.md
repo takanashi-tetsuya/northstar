@@ -185,6 +185,10 @@ Key ownership:
   admission: acquire the connection, check live cluster health, lock the exact
   administrator bearer/generation, and commit business changes with replay.
   Invitation replay also checks that its secret-bearing resource remains valid.
+- REST login replays a completed key before abuse admission or password work.
+  Acquisition is its authorization point: the stored fingerprint covers the
+  password-bearing body, and the exact recorded session must still be live.
+  The replay returns the recorded historical bytes, not a current projection.
 - TLS reload, panic disconnect, island-mode changes, room destruction and
   broadcast requests now enter a separate administrative dispatch service.
   Its repository commits the operation, audit, replay response and any room

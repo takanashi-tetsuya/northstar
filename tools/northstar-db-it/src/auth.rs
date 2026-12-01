@@ -7,6 +7,7 @@ mod authority_sweep;
 mod bootstrap_admin;
 mod fast;
 mod invitation_issuer;
+mod login_replay;
 mod passkeys;
 mod password_change_repository;
 mod publication_conformance;

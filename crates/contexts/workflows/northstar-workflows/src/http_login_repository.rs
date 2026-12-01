@@ -1,5 +1,7 @@
 //! Durable REST login: idempotency, abuse admission, verifier work, and
-//! session publication. Password work occurs outside SQL transactions.
+//! session publication. Password work occurs outside SQL transactions. A
+//! completed key replays its recorded response before admission or password
+//! work.
 use anyhow::{anyhow, Result};
 use northstar_abuse_application::guard::{AbuseGuard, TransactionalGuardOutcome};
 use northstar_abuse_policy::AbuseAction;
@@ -125,7 +127,7 @@ impl HttpLoginRepository for PostgresHttpLoginRepository {
     async fn login(&self, request: HttpLoginRequest<'_>) -> Result<HttpLoginOutcome> {
         use HttpLoginOutcome as Outcome;
         let mut reserve_tx = self.pool.begin().await?;
-        let (lease, replay) = match northstar_operations_postgres::api_control::acquire_idempotency_in_tx(
+        let lease = match northstar_operations_postgres::api_control::acquire_idempotency_in_tx(
             &self.api_control,
             &mut reserve_tx,
             &request.idempotency,
@@ -134,11 +136,16 @@ impl HttpLoginRepository for PostgresHttpLoginRepository {
         {
             northstar_operations_postgres::api_control::IdempotencyAcquire::Acquired(lease) => {
                 reserve_tx.commit().await?;
-                (Some(lease), None)
+                lease
             }
+            // The acquisition authorized this replay: the stored fingerprint
+            // covers the password-bearing body and the exact session it
+            // recorded is still live. The replay returns those historical
+            // bytes; repeating the password proof could not authorize them
+            // and could only add overload or backend failures (C8-06).
             northstar_operations_postgres::api_control::IdempotencyAcquire::Replay(replay) => {
                 reserve_tx.commit().await?;
-                (None, Some(replay))
+                return Ok(Outcome::Replay(replay));
             }
             northstar_operations_postgres::api_control::IdempotencyAcquire::FingerprintConflict
             | northstar_operations_postgres::api_control::IdempotencyAcquire::RotationConflict => {
@@ -170,11 +177,11 @@ impl HttpLoginRepository for PostgresHttpLoginRepository {
         };
 
         let mut proof_recorded_attempt = false;
-        if let Some(lease) = lease.as_ref().filter(|lease| !lease.guard_verified) {
+        if !lease.guard_verified {
             let mut guard_tx = self.pool.begin().await?;
             if !northstar_operations_postgres::api_control::resume_idempotency_lease_in_tx(
                 &mut guard_tx,
-                lease,
+                &lease,
                 request.idempotency.lease_seconds,
             )
             .await?
@@ -193,7 +200,7 @@ impl HttpLoginRepository for PostgresHttpLoginRepository {
                 if request.proof.is_none() {
                     if !northstar_operations_postgres::api_control::abandon_idempotency_lease_in_tx(
                         &mut guard_tx,
-                        lease,
+                        &lease,
                     )
                     .await?
                     {
@@ -218,13 +225,13 @@ impl HttpLoginRepository for PostgresHttpLoginRepository {
                 {
                     TransactionalGuardOutcome::Allowed => {
                         proof_recorded_attempt = true;
-                        if !northstar_operations_postgres::api_control::mark_idempotency_guard_verified_in_tx(&mut guard_tx, lease).await? {
+                        if !northstar_operations_postgres::api_control::mark_idempotency_guard_verified_in_tx(&mut guard_tx, &lease).await? {
                             guard_tx.rollback().await?;
                             return Ok(Outcome::LeaseLost);
                         }
                     }
                     TransactionalGuardOutcome::DeniedNeedsCommit(error) => {
-                        if !northstar_operations_postgres::api_control::abandon_idempotency_lease_in_tx(&mut guard_tx, lease).await? {
+                        if !northstar_operations_postgres::api_control::abandon_idempotency_lease_in_tx(&mut guard_tx, &lease).await? {
                             guard_tx.rollback().await?;
                             return Ok(Outcome::LeaseLost);
                         }
@@ -249,14 +256,12 @@ impl HttpLoginRepository for PostgresHttpLoginRepository {
         {
             Ok(prepared) => prepared,
             Err(error) if northstar_security::password_work::is_overloaded(&error) => {
-                if let Some(lease) = lease.as_ref() {
-                    if !northstar_operations_postgres::api_control::yield_idempotency_lease(
-                        &self.pool, lease,
-                    )
-                    .await?
-                    {
-                        return Ok(Outcome::LeaseLost);
-                    }
+                if !northstar_operations_postgres::api_control::yield_idempotency_lease(
+                    &self.pool, &lease,
+                )
+                .await?
+                {
+                    return Ok(Outcome::LeaseLost);
                 }
                 return Ok(Outcome::PasswordWorkOverloaded);
             }
@@ -269,14 +274,12 @@ impl HttpLoginRepository for PostgresHttpLoginRepository {
                 None
             }
             Err(error) => {
-                if let Some(lease) = lease.as_ref() {
-                    if !northstar_operations_postgres::api_control::yield_idempotency_lease(
-                        &self.pool, lease,
-                    )
-                    .await?
-                    {
-                        return Ok(Outcome::LeaseLost);
-                    }
+                if !northstar_operations_postgres::api_control::yield_idempotency_lease(
+                    &self.pool, &lease,
+                )
+                .await?
+                {
+                    return Ok(Outcome::LeaseLost);
                 }
                 tracing::error!(
                     integrity_failure = auth::is_password_verifier_integrity_error(&error),
@@ -286,12 +289,6 @@ impl HttpLoginRepository for PostgresHttpLoginRepository {
                 return Ok(Outcome::BackendUnavailable);
             }
         };
-        // Replays still perform current credential verification and never
-        // advance the abuse counter twice.
-        if let Some(replay) = replay {
-            return Ok(Outcome::Replay(replay));
-        }
-        let lease = lease.expect("acquired lease exists when response is not replayed");
         let Some(prepared) = prepared else {
             let mut tx = self.pool.begin().await?;
             if !northstar_operations_postgres::api_control::resume_idempotency_lease_in_tx(

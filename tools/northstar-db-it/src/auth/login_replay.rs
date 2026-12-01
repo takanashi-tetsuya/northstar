@@ -1,0 +1,203 @@
+//! A completed REST login key replays its recorded response without
+//! repeating the password proof (C8-06).
+//!
+//! Acquisition authorizes the replay: the stored fingerprint covers the
+//! password-bearing body and the exact recorded session must still be live.
+
+use northstar_abuse_policy::{AbuseAction, AbuseConfig, PowIntent};
+use northstar_auth_application::http_login::{
+    HttpLoginOutcome, HttpLoginPolicy, HttpLoginRepository, HttpLoginRequest, LoginFailureMetrics,
+};
+use northstar_operations_core::api_mutations::{
+    api_request_fingerprint, ApiPrincipalKind, IdempotencyRequest,
+};
+use northstar_operations_postgres::api_control::ApiControlKeyring;
+use northstar_workflows::http_login_repository::PostgresHttpLoginRepository;
+use sqlx::PgPool;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
+use uuid::Uuid;
+
+const PASSWORD: &str = "login-replay-password-0001";
+const KEY: &str = "login-replay-key-0001";
+
+/// Counts verifier integrity failures; a replay that ran the password proof
+/// against a corrupt stored verifier would record one.
+#[derive(Default)]
+struct VerifierFailures(AtomicUsize);
+
+impl LoginFailureMetrics for VerifierFailures {
+    fn record_authentication_backend_failure(&self) {
+        self.0.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+impl VerifierFailures {
+    fn count(&self) -> usize {
+        self.0.load(Ordering::SeqCst)
+    }
+}
+
+async fn replay_pool() -> PgPool {
+    let url = std::env::var("TEST_DATABASE_URL")
+        .expect("set TEST_DATABASE_URL to an isolated PostgreSQL database");
+    let pool = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(4)
+        .connect(&url)
+        .await
+        .unwrap();
+    crate::support::migrate(&pool).await.unwrap();
+    pool
+}
+
+fn repository(pool: &PgPool, failures: Arc<VerifierFailures>) -> PostgresHttpLoginRepository {
+    let guard = northstar_workflows::abuse_effects::persistent_guard(
+        AbuseConfig {
+            base_work_factor: 2,
+            max_work_factor: 64,
+            window: Duration::from_secs(60),
+            cooldown_step: Duration::from_secs(60),
+            max_wait: Duration::from_secs(900),
+            message_free_burst: 6,
+            approximate_max_device_seconds: 8,
+        },
+        pool.clone(),
+        Some(b"login-replay-test-abuse-key-0000001"),
+        None,
+    );
+    PostgresHttpLoginRepository::new(
+        pool.clone(),
+        Arc::new(guard),
+        Arc::new(ApiControlKeyring::new(b"login-replay-test-control-key-000001", None).unwrap()),
+        HttpLoginPolicy {
+            domain: "replay.test".to_owned(),
+            scram_iterations: northstar_auth_core::MIN_SCRAM_ITERATIONS,
+            scram_sha1_enabled: false,
+            session_ttl_hours: 1,
+        },
+        failures,
+    )
+}
+
+/// One `POST /api/v1/login` attempt under `KEY`, as the HTTP edge builds it.
+async fn login(
+    repository: &PostgresHttpLoginRepository,
+    username: &str,
+    password: &str,
+) -> HttpLoginOutcome {
+    let body = serde_json::json!({ "password": password, "username": username });
+    let bytes = serde_json::to_vec(&body).unwrap();
+    let intent = PowIntent::http_json(AbuseAction::Login, "/api/v1/login", &body);
+    let subject = format!("account:{username}");
+    let actors = vec!["ip:192.0.2.80".to_owned(), subject.clone()];
+    repository
+        .login(HttpLoginRequest {
+            idempotency: IdempotencyRequest {
+                request_id: Uuid::new_v4(),
+                actor_id: None,
+                principal_scope: subject.as_bytes(),
+                capacity_scope: b"ip:192.0.2.80",
+                target_scope: b"",
+                principal_kind: ApiPrincipalKind::Anonymous,
+                method: "POST",
+                route: "/api/v1/login",
+                idempotency_key: KEY,
+                request_fingerprint: api_request_fingerprint("application/json", &bytes),
+                ttl_seconds: 3_600,
+                lease_seconds: 30,
+            },
+            username,
+            password,
+            subject: &subject,
+            actors: &actors,
+            proof: None,
+            intent: &intent,
+        })
+        .await
+        .unwrap()
+}
+
+async fn sessions(pool: &PgPool, user_id: Uuid) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM api_sessions WHERE user_id=$1")
+        .bind(user_id)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated TEST_DATABASE_URL PostgreSQL database"]
+async fn a_completed_login_replays_its_session_without_repeating_the_password_proof() {
+    let pool = replay_pool().await;
+    let suffix = Uuid::new_v4().simple().to_string();
+    let username = format!("replay{}", &suffix[..10]);
+    let user = northstar_auth_postgres::users::create_user(
+        &pool,
+        &username,
+        PASSWORD,
+        false,
+        true,
+        northstar_auth_core::MIN_SCRAM_ITERATIONS,
+        false,
+    )
+    .await
+    .unwrap();
+    let failures = Arc::new(VerifierFailures::default());
+    let repository = repository(&pool, failures.clone());
+
+    let HttpLoginOutcome::Committed(committed) = login(&repository, &username, PASSWORD).await
+    else {
+        panic!("the first login must commit a session");
+    };
+    assert_eq!(committed.status, 200);
+    assert_eq!(sessions(&pool, user.id).await, 1);
+
+    // A password proof would now fail integrity validation and be counted.
+    sqlx::query("UPDATE users SET password_hash='not-a-phc-verifier' WHERE id=$1")
+        .bind(user.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let HttpLoginOutcome::Replay(replay) = login(&repository, &username, PASSWORD).await else {
+        panic!("a completed key with a live session must replay");
+    };
+    assert_eq!(
+        (replay.status, &replay.headers, &replay.body),
+        (committed.status, &committed.headers, &committed.body)
+    );
+    assert_eq!(failures.count(), 0, "the replay ran the password verifier");
+    assert_eq!(sessions(&pool, user.id).await, 1);
+
+    // Another password is another request body; it never replays.
+    assert!(matches!(
+        login(&repository, &username, "another-password-00001").await,
+        HttpLoginOutcome::IdempotencyConflict
+    ));
+    assert_eq!(failures.count(), 0);
+
+    // Once the recorded session is revoked the key stops replaying, and no
+    // session is minted in its place.
+    let token = serde_json::from_slice::<serde_json::Value>(&committed.body).unwrap()["token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let mut logout = pool.begin().await.unwrap();
+    assert!(
+        northstar_auth_postgres::users::delete_api_session_audited_in_tx(
+            &mut logout,
+            &token,
+            Uuid::new_v4()
+        )
+        .await
+        .unwrap()
+    );
+    logout.commit().await.unwrap();
+    assert!(matches!(
+        login(&repository, &username, PASSWORD).await,
+        HttpLoginOutcome::ReplayInvalidated
+    ));
+    assert_eq!(sessions(&pool, user.id).await, 0);
+    assert_eq!(failures.count(), 0);
+}

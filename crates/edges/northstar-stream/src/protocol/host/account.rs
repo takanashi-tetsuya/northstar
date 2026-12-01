@@ -46,7 +46,6 @@ pub trait SessionAccountHost: Send + Sync + 'static {
     fn finalize_account_deletion(
         &self,
         user_id: uuid::Uuid,
-        username: &str,
     ) -> impl std::future::Future<Output = Result<FinalizeAccountDeletion>> + Send;
     /// Revoke the account's local routes and durable SM sessions below the
     /// committed authorization generation, then fence remote nodes at it

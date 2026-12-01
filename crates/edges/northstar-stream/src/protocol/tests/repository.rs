@@ -108,8 +108,24 @@ mod account_ports {
         }
 
         #[allow(clippy::too_many_arguments)]
-        async fn delete_quiesced(&self, _user_id: Uuid) -> Result<Option<RemovedAccount>> {
+        async fn delete_quiesced(&self, _job: &DeletionRecoveryJob) -> Result<DeleteQuiesced> {
             panic!("unexpected port call: delete_quiesced")
+        }
+
+        async fn claim_deletion(
+            &self,
+            _user_id: Uuid,
+            _lease_seconds: i64,
+        ) -> Result<DeletionClaim> {
+            panic!("unexpected port call: claim_deletion")
+        }
+
+        async fn renew_deletion_lease(
+            &self,
+            _job: &DeletionRecoveryJob,
+            _lease_seconds: i64,
+        ) -> Result<bool> {
+            panic!("unexpected port call: renew_deletion_lease")
         }
 
         #[allow(clippy::too_many_arguments)]

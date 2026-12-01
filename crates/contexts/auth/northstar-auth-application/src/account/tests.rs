@@ -146,7 +146,13 @@ impl AccountRepository for Repository<'_> {
     ) -> Result<DeletionQuiesceOutcome> {
         panic!("unexpected deletion")
     }
-    async fn delete_quiesced(&self, _: Uuid) -> Result<Option<RemovedAccount>> {
+    async fn delete_quiesced(&self, _: &DeletionRecoveryJob) -> Result<DeleteQuiesced> {
+        panic!("unexpected deletion")
+    }
+    async fn claim_deletion(&self, _: Uuid, _: i64) -> Result<DeletionClaim> {
+        panic!("unexpected deletion")
+    }
+    async fn renew_deletion_lease(&self, _: &DeletionRecoveryJob, _: i64) -> Result<bool> {
         panic!("unexpected deletion")
     }
     async fn claim_deletion_recovery(&self, _: i64, _: i64) -> Result<Vec<DeletionRecoveryJob>> {

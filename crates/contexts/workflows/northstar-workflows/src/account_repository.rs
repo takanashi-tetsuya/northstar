@@ -1,4 +1,5 @@
 //! Atomic account registration, credential mutation and deletion persistence.
+use crate::account_lifecycle::LeasedDeletion;
 use anyhow::{Context, Result};
 use northstar_abuse_application::guard::AbuseGuard;
 use northstar_auth_application::account::*;
@@ -139,19 +140,39 @@ impl<E: northstar_roster_postgres::RosterTransactionEffects> AccountRepository
         }
     }
 
-    async fn delete_quiesced(&self, user_id: Uuid) -> Result<Option<RemovedAccount>> {
-        Ok(crate::account_lifecycle::delete_user_with_roster_audited(
-            &self.effects,
-            &self.pool,
-            user_id,
-            &self.domain,
-            serde_json::json!({"source":"xep-0077"}),
+    async fn delete_quiesced(&self, job: &DeletionRecoveryJob) -> Result<DeleteQuiesced> {
+        Ok(
+            match crate::account_lifecycle::delete_user_with_roster_audited(
+                &self.effects,
+                &self.pool,
+                job.user_id,
+                job.claim_token(),
+                &self.domain,
+                serde_json::json!({"source":"xep-0077"}),
+            )
+            .await?
+            {
+                LeasedDeletion::Deleted(removed) => DeleteQuiesced::Deleted(RemovedAccount {
+                    roster: removed.roster,
+                    reverse_roster_changes: removed.reverse_roster_changes,
+                }),
+                LeasedDeletion::Missing => DeleteQuiesced::Missing,
+                LeasedDeletion::LeaseLost => DeleteQuiesced::LeaseLost,
+            },
         )
-        .await?
-        .map(|removed| RemovedAccount {
-            roster: removed.roster,
-            reverse_roster_changes: removed.reverse_roster_changes,
-        }))
+    }
+
+    async fn claim_deletion(&self, user_id: Uuid, lease_seconds: i64) -> Result<DeletionClaim> {
+        crate::account_deletion::claim_account_deletion_job(&self.pool, user_id, lease_seconds)
+            .await
+    }
+
+    async fn renew_deletion_lease(
+        &self,
+        job: &DeletionRecoveryJob,
+        lease_seconds: i64,
+    ) -> Result<bool> {
+        crate::account_deletion::renew_account_deletion_job(&self.pool, job, lease_seconds).await
     }
 
     async fn claim_deletion_recovery(

@@ -64,6 +64,8 @@ pub struct RemovedAccount {
     pub reverse_roster_changes: Vec<(Uuid, String, northstar_roster_core::RosterChange)>,
 }
 
+/// One finalizer's lease on a committed deletion request. The client path
+/// and the recovery worker both finish a deletion only while holding it.
 #[derive(Clone, Debug)]
 pub struct DeletionRecoveryJob {
     pub user_id: Uuid,
@@ -71,6 +73,29 @@ pub struct DeletionRecoveryJob {
     claim_token: Uuid,
     attempts: i32,
 }
+
+/// The client path's attempt to lease its own committed deletion request.
+#[derive(Debug)]
+pub enum DeletionClaim {
+    /// This finalizer holds the lease and finishes the deletion.
+    Claimed(DeletionRecoveryJob),
+    /// Another finalizer holds an unexpired lease and finishes the deletion.
+    Held,
+    /// No deletion request remains: the account was already deleted.
+    Missing,
+}
+
+/// The outcome of a leased deletion's final transaction.
+#[derive(Debug)]
+pub enum DeleteQuiesced {
+    Deleted(RemovedAccount),
+    /// The account row is gone; another finalizer deleted it.
+    Missing,
+    /// The lease expired or passed to another finalizer before the final
+    /// transaction; nothing was deleted.
+    LeaseLost,
+}
+
 impl DeletionRecoveryJob {
     pub fn from_lease(user_id: Uuid, username: String, claim_token: Uuid, attempts: i32) -> Self {
         Self {
@@ -231,10 +256,26 @@ pub trait AccountRepository: Send + Sync {
         &self,
         request: DeletionQuiesceRequest<'_>,
     ) -> impl std::future::Future<Output = Result<DeletionQuiesceOutcome>> + Send;
+    /// Delete a quiesced account in one transaction that also requires
+    /// `job`'s lease to be current.
     fn delete_quiesced(
         &self,
+        job: &DeletionRecoveryJob,
+    ) -> impl std::future::Future<Output = Result<DeleteQuiesced>> + Send;
+    /// Lease one account's deletion request unless another finalizer holds
+    /// an unexpired lease on it.
+    fn claim_deletion(
+        &self,
         user_id: Uuid,
-    ) -> impl std::future::Future<Output = Result<Option<RemovedAccount>>> + Send;
+        lease_seconds: i64,
+    ) -> impl std::future::Future<Output = Result<DeletionClaim>> + Send;
+    /// Extend `job`'s lease while it is still current; `false` means another
+    /// finalizer may now own the request.
+    fn renew_deletion_lease(
+        &self,
+        job: &DeletionRecoveryJob,
+        lease_seconds: i64,
+    ) -> impl std::future::Future<Output = Result<bool>> + Send;
     fn claim_deletion_recovery(
         &self,
         limit: i64,
@@ -309,8 +350,22 @@ impl<R: AccountRepository> AccountService<R> {
         self.repository.quiesce_for_deletion(request).await
     }
 
-    pub async fn delete_quiesced(&self, user_id: Uuid) -> Result<Option<RemovedAccount>> {
-        self.repository.delete_quiesced(user_id).await
+    pub async fn delete_quiesced(&self, job: &DeletionRecoveryJob) -> Result<DeleteQuiesced> {
+        self.repository.delete_quiesced(job).await
+    }
+
+    pub async fn claim_deletion(&self, user_id: Uuid, lease_seconds: i64) -> Result<DeletionClaim> {
+        self.repository.claim_deletion(user_id, lease_seconds).await
+    }
+
+    pub async fn renew_deletion_lease(
+        &self,
+        job: &DeletionRecoveryJob,
+        lease_seconds: i64,
+    ) -> Result<bool> {
+        self.repository
+            .renew_deletion_lease(job, lease_seconds)
+            .await
     }
 
     pub async fn claim_deletion_recovery(

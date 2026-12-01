@@ -45,6 +45,8 @@ run_exact_ignored \
 run_exact_ignored \
   auth::account_deletion::deletion_recovery_is_delayed_single_owner_and_cascading
 run_exact_ignored \
+  auth::account_deletion::deletion_finalization_requires_a_current_lease
+run_exact_ignored \
   session::sm_service::binding_reservation_is_bounded_leased_and_rechecks_auth_generation
 run_exact_ignored \
   session::sm_service::sm_activation_and_privacy_selection_commit_or_roll_back_together

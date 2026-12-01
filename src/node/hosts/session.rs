@@ -176,12 +176,10 @@ impl SessionAccountHost for ServerNode {
     async fn finalize_account_deletion(
         &self,
         user_id: uuid::Uuid,
-        username: &str,
     ) -> Result<FinalizeAccountDeletion> {
         northstar_auth_xmpp::account_deletion::finalize(
             &self.account_deletion_recovery_context(),
             user_id,
-            username,
         )
         .await
     }

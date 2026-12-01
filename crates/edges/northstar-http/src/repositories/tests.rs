@@ -416,7 +416,9 @@ impl auth::account::AccountRepository for Accounts {
         async fn register(&self, request: auth::account::RegistrationRequest<'_>, policy: auth::account::AccountPolicy, reservation: northstar_security::password_work::PasswordWorkReservation) -> anyhow::Result<auth::account::RegistrationOutcome>;
         async fn change_password(&self, request: auth::account::PasswordChangeRequest<'_>, policy: auth::account::AccountPolicy) -> anyhow::Result<auth::account::PasswordChangeOutcome>;
         async fn quiesce_for_deletion(&self, request: auth::account::DeletionQuiesceRequest<'_>) -> anyhow::Result<auth::account::DeletionQuiesceOutcome>;
-        async fn delete_quiesced(&self, user_id: Uuid) -> anyhow::Result<Option<auth::account::RemovedAccount>>;
+        async fn delete_quiesced(&self, job: &auth::account::DeletionRecoveryJob) -> anyhow::Result<auth::account::DeleteQuiesced>;
+        async fn claim_deletion(&self, user_id: Uuid, lease_seconds: i64) -> anyhow::Result<auth::account::DeletionClaim>;
+        async fn renew_deletion_lease(&self, job: &auth::account::DeletionRecoveryJob, lease_seconds: i64) -> anyhow::Result<bool>;
         async fn claim_deletion_recovery(&self, limit: i64, lease_seconds: i64) -> anyhow::Result<Vec<auth::account::DeletionRecoveryJob>>;
         async fn release_deletion_recovery(&self, job: &auth::account::DeletionRecoveryJob, error_code: &str) -> anyhow::Result<bool>;
     }

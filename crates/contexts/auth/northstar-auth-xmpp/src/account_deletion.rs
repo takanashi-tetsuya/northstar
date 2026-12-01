@@ -8,7 +8,9 @@ mod context;
 
 use anyhow::{Context, Result};
 pub use context::{AccountDeletionRecoveryContext, AccountDeletionRecoveryPorts};
-use northstar_auth_application::account::AccountRepository;
+use northstar_auth_application::account::{
+    AccountRepository, DeleteQuiesced, DeletionClaim, DeletionRecoveryJob,
+};
 use northstar_auth_application::account_teardown::FinalizeAccountDeletion;
 use northstar_runtime::workers::WorkerHeartbeat;
 use std::{
@@ -51,19 +53,57 @@ impl<'a> AccountDeletionRecoveryTelemetry<'a> {
     }
 }
 
+/// Lease a finalizer holds on one committed deletion request. The client path
+/// and the recovery worker use the same lease: teardown renews it before
+/// durable stream-management work, and the final transaction requires it.
+pub const DELETION_LEASE_SECONDS: i64 = 900;
+
+/// Finish the client's own committed deletion. It leases the request first;
+/// when the recovery worker already holds it, that worker completes the
+/// deletion and this path reports it pending.
 pub async fn finalize<R: AccountRepository, P: AccountDeletionRecoveryPorts>(
     context: &AccountDeletionRecoveryContext<R, P>,
     user_id: Uuid,
-    username: &str,
 ) -> Result<FinalizeAccountDeletion> {
-    finalize_with(context, user_id, username).await
+    let job = match context.claim_one(user_id).await? {
+        DeletionClaim::Claimed(job) => job,
+        DeletionClaim::Held => return Ok(FinalizeAccountDeletion::Pending),
+        DeletionClaim::Missing => return Ok(FinalizeAccountDeletion::Missing),
+    };
+    let outcome = finalize_leased(context, &job).await;
+    if outcome.is_err() && !context.release(&job).await.unwrap_or(false) {
+        // The recovery worker claims the request once the lease expires.
+        lease_passed_on(
+            context,
+            user_id,
+            "account deletion lease was lost before release",
+        );
+    }
+    outcome
 }
 
-async fn finalize_with<R: AccountRepository, P: AccountDeletionRecoveryPorts>(
+/// Record that a finalizer no longer owns a deletion request: its lease
+/// expired, or another finalizer claimed it, so the remaining effects belong
+/// to that owner.
+fn lease_passed_on<R: AccountRepository, P: AccountDeletionRecoveryPorts>(
     context: &AccountDeletionRecoveryContext<R, P>,
     user_id: Uuid,
-    username: &str,
+    event: &'static str,
+) {
+    context.telemetry().lease_lost();
+    tracing::warn!(%user_id, "{event}");
+}
+
+async fn finalize_leased<R: AccountRepository, P: AccountDeletionRecoveryPorts>(
+    context: &AccountDeletionRecoveryContext<R, P>,
+    job: &DeletionRecoveryJob,
 ) -> Result<FinalizeAccountDeletion> {
+    let user_id = job.user_id;
+    // A finalizer paused past its lease must not start durable teardown for
+    // a request that another finalizer now owns.
+    if !context.renew(job).await? {
+        return Ok(FinalizeAccountDeletion::Pending);
+    }
     // Durable SM teardown records must be consumed while the user row still
     // exists; deleting first would cascade the only retry authority.
     context
@@ -71,14 +111,16 @@ async fn finalize_with<R: AccountRepository, P: AccountDeletionRecoveryPorts>(
         .await
         .context("could not quiesce durable stream-management sessions")?;
 
-    let Some(removed) = context
-        .delete_quiesced(user_id)
+    let removed = match context
+        .delete_quiesced(job)
         .await
         .context("could not delete quiesced account")?
-    else {
-        return Ok(FinalizeAccountDeletion::Missing);
+    {
+        DeleteQuiesced::Deleted(removed) => removed,
+        DeleteQuiesced::Missing => return Ok(FinalizeAccountDeletion::Missing),
+        DeleteQuiesced::LeaseLost => return Ok(FinalizeAccountDeletion::Pending),
     };
-    let account = format!("{}@{}", username, context.local_domain());
+    let account = format!("{}@{}", job.username, context.local_domain());
 
     // Deletion is already committed. Notification failures are observable but
     // cannot truthfully turn the successful mutation into an IQ failure.
@@ -127,7 +169,7 @@ pub async fn serve<R: AccountRepository + 'static, P: AccountDeletionRecoveryPor
                 let mut failed = false;
                 for job in jobs {
                     heartbeat.pulse();
-                    match finalize_with(&context, job.user_id, &job.username).await {
+                    match finalize_leased(&context, &job).await {
                         Ok(FinalizeAccountDeletion::Deleted) => {
                             context.telemetry().succeeded();
                             tracing::info!(user_id = %job.user_id, "recovered interrupted account deletion");
@@ -137,14 +179,18 @@ pub async fn serve<R: AccountRepository + 'static, P: AccountDeletionRecoveryPor
                             // Treat the stale claim as benign and observable.
                             tracing::info!(user_id = %job.user_id, "account deletion recovery found an already removed account");
                         }
+                        Ok(FinalizeAccountDeletion::Pending) => {
+                            // Another finalizer owns the request now; it
+                            // performs the remaining effects.
+                            lease_passed_on(&context, job.user_id, "account deletion recovery lease passed to another finalizer");
+                        }
                         Err(error) => {
                             failed = true;
                             context.telemetry().failed();
                             tracing::error!(user_id = %job.user_id, ?error, "account deletion recovery failed");
                             if !context.release(&job).await?
                             {
-                                context.telemetry().lease_lost();
-                                tracing::warn!(user_id = %job.user_id, "account deletion recovery lease was lost before release");
+                                lease_passed_on(&context, job.user_id, "account deletion recovery lease was lost before release");
                             }
                         }
                     }

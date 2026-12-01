@@ -144,7 +144,6 @@ mod host_ports {
         async fn finalize_account_deletion(
             &self,
             _user_id: uuid::Uuid,
-            _username: &str,
         ) -> Result<FinalizeAccountDeletion> {
             panic!("unexpected host call: finalize_account_deletion")
         }

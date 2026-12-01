@@ -168,6 +168,11 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   account: it ends the account's sessions and deletes its Passkeys and
   unconsumed OMEMO device transfers, which password changes and disabling
   keep (migration 0170).
+- Finish an XEP-0077 account removal only under the deletion request's
+  lease: the client path leases its own request, and a finalizer whose lease
+  expired (a paused recovery worker, or a client path the worker took over)
+  no longer tears down sessions, deletes the account or sends its
+  cancellation presence.
 
 ## [0.2.0] - Release notes (publication date: GitHub Releases)
 

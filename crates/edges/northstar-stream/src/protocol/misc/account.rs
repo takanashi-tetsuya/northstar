@@ -465,12 +465,13 @@ impl<H: SessionHost> ProtocolSession<H> {
                 )));
             }
         }
-        match self
-            .host
-            .finalize_account_deletion(user.id, &user.username)
-            .await
-        {
-            Ok(northstar_auth_application::account_teardown::FinalizeAccountDeletion::Deleted) => {}
+        match self.host.finalize_account_deletion(user.id).await {
+            // A pending deletion is committed and irreversible; the finalizer
+            // holding its lease completes it.
+            Ok(
+                northstar_auth_application::account_teardown::FinalizeAccountDeletion::Deleted
+                | northstar_auth_application::account_teardown::FinalizeAccountDeletion::Pending,
+            ) => {}
             Ok(northstar_auth_application::account_teardown::FinalizeAccountDeletion::Missing) => {
                 return Ok(Action::Send(iq_registration_error(
                     id,

@@ -1,14 +1,99 @@
-//! Durable recovery leases for XEP-0077 account removal.
+//! Durable finalization leases for XEP-0077 account removal.
 //!
-//! The account row remains the deletion authority. This table only records
-//! that a client-authorized quiesce has committed and gives one process at a
-//! time a bounded lease to finish teardown and deletion after a crash.
+//! The account row remains the deletion authority. This table records that a
+//! client-authorized quiesce has committed and gives one finalizer at a time
+//! a bounded lease to finish teardown and deletion: the client path leases
+//! its own request, and the recovery worker leases requests after a crash.
+//! The final deletion transaction requires the lease
+//! (`account_lifecycle::delete_user_with_roster_audited`).
 
 use anyhow::{Context, Result};
+use northstar_auth_application::account::DeletionClaim;
 use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
 pub use northstar_auth_application::account::DeletionRecoveryJob as AccountDeletionJob;
+
+fn ensure_lease_seconds(lease_seconds: i64) -> Result<()> {
+    anyhow::ensure!(
+        (30..=3_600).contains(&lease_seconds),
+        "invalid deletion claim lease"
+    );
+    Ok(())
+}
+
+/// Lease one account's committed deletion request for the client path,
+/// unless another finalizer holds an unexpired lease on it. The request row
+/// is locked before it is judged, so a finalizer committing the deletion
+/// makes this claim observe the request as missing.
+pub async fn claim_account_deletion_job(
+    pool: &PgPool,
+    user_id: Uuid,
+    lease_seconds: i64,
+) -> Result<DeletionClaim> {
+    ensure_lease_seconds(lease_seconds)?;
+    let claim_token = Uuid::new_v4();
+    let row = sqlx::query(
+        "WITH target AS (
+             SELECT request.user_id,
+                    (request.claim_until IS NULL
+                     OR request.claim_until <= clock_timestamp()) AS claimable
+               FROM account_deletion_requests AS request
+              WHERE request.user_id=$1
+              FOR UPDATE
+         ), claimed AS (
+             UPDATE account_deletion_requests AS request
+                SET claim_token=$2,
+                    claim_until=clock_timestamp() + $3 * INTERVAL '1 second',
+                    attempts=request.attempts+1
+               FROM target
+              WHERE request.user_id=target.user_id AND target.claimable
+          RETURNING request.attempts
+         )
+         SELECT users.username,target.claimable,claimed.attempts
+           FROM target
+           JOIN users ON users.id=target.user_id
+           LEFT JOIN claimed ON TRUE",
+    )
+    .bind(user_id)
+    .bind(claim_token)
+    .bind(lease_seconds)
+    .fetch_optional(pool)
+    .await
+    .context("could not lease the account-deletion request")?;
+    let Some(row) = row else {
+        return Ok(DeletionClaim::Missing);
+    };
+    Ok(match row.get::<Option<i32>, _>("attempts") {
+        Some(attempts) if row.get::<bool, _>("claimable") => DeletionClaim::Claimed(
+            AccountDeletionJob::from_lease(user_id, row.get("username"), claim_token, attempts),
+        ),
+        _ => DeletionClaim::Held,
+    })
+}
+
+/// Extend a finalizer's lease while it is still current. An expired lease is
+/// never revived: another finalizer may already have claimed the request.
+pub async fn renew_account_deletion_job(
+    pool: &PgPool,
+    job: &AccountDeletionJob,
+    lease_seconds: i64,
+) -> Result<bool> {
+    ensure_lease_seconds(lease_seconds)?;
+    Ok(sqlx::query(
+        "UPDATE account_deletion_requests
+            SET claim_until=clock_timestamp() + $3 * INTERVAL '1 second'
+          WHERE user_id=$1 AND claim_token=$2 AND claim_until > clock_timestamp()",
+    )
+    .bind(job.user_id)
+    .bind(job.claim_token())
+    .bind(lease_seconds)
+    .execute(pool)
+    .await
+    .context("could not renew the account-deletion lease")?
+    .rows_affected()
+        == 1)
+}
 
 pub async fn claim_account_deletion_jobs(
     pool: &PgPool,
@@ -16,10 +101,7 @@ pub async fn claim_account_deletion_jobs(
     lease_seconds: i64,
 ) -> Result<Vec<AccountDeletionJob>> {
     anyhow::ensure!((1..=128).contains(&limit), "invalid deletion claim limit");
-    anyhow::ensure!(
-        (30..=3_600).contains(&lease_seconds),
-        "invalid deletion claim lease"
-    );
+    ensure_lease_seconds(lease_seconds)?;
     let claim_token = Uuid::new_v4();
     let rows = sqlx::query(
         "WITH candidates AS (

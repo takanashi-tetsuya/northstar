@@ -11,6 +11,17 @@ pub struct RemovedAccount {
     pub reverse_roster_changes: Vec<(Uuid, String, northstar_roster_core::RosterChange)>,
 }
 
+/// The final transaction of a leased XEP-0077 deletion.
+#[derive(Debug)]
+pub enum LeasedDeletion {
+    Deleted(RemovedAccount),
+    /// The account row is gone; another finalizer deleted it.
+    Missing,
+    /// The finalizer's lease on the deletion request expired or passed to
+    /// another finalizer; the transaction rolled back without deleting.
+    LeaseLost,
+}
+
 pub struct AdminDeletionFence<'a> {
     pub actor_id: Uuid,
     pub actor_username: &'a str,
@@ -34,24 +45,34 @@ pub async fn delete_user_with_roster<E: RosterTransactionEffects>(
     user_id: Uuid,
     domain: &str,
 ) -> Result<Option<RemovedAccount>> {
-    delete_user_with_roster_inner(effects, pool, user_id, domain, None).await
+    Ok(
+        match delete_user_with_roster_inner(effects, pool, user_id, domain, None, None).await? {
+            LeasedDeletion::Deleted(removed) => Some(removed),
+            LeasedDeletion::Missing | LeasedDeletion::LeaseLost => None,
+        },
+    )
 }
 
 /// XEP-0077 account cancellation with an audit record committed by the same
 /// serializable transaction. If either the audit insert or deletion fails,
-/// neither side is allowed to survive independently.
+/// neither side is allowed to survive independently. The transaction locks
+/// the deletion request and requires `claim_token`'s lease to be current, so
+/// a finalizer whose lease expired or passed to another finalizer deletes
+/// nothing.
 pub async fn delete_user_with_roster_audited<E: RosterTransactionEffects>(
     effects: &E,
     pool: &PgPool,
     user_id: Uuid,
+    claim_token: Uuid,
     domain: &str,
     details: serde_json::Value,
-) -> Result<Option<RemovedAccount>> {
+) -> Result<LeasedDeletion> {
     delete_user_with_roster_inner(
         effects,
         pool,
         user_id,
         domain,
+        Some(claim_token),
         Some((user_id, "user.account.remove", details)),
     )
     .await
@@ -62,8 +83,9 @@ async fn delete_user_with_roster_inner<E: RosterTransactionEffects>(
     pool: &PgPool,
     user_id: Uuid,
     domain: &str,
+    claim_token: Option<Uuid>,
     audit: Option<(Uuid, &'static str, serde_json::Value)>,
-) -> Result<Option<RemovedAccount>> {
+) -> Result<LeasedDeletion> {
     let mut transaction = pool.begin().await?;
     // The account deletion and every local reverse-roster transition must
     // commit as one unit. SERIALIZABLE also turns a roster mutation racing the
@@ -129,7 +151,26 @@ async fn delete_user_with_roster_inner<E: RosterTransactionEffects>(
             .await?;
     if !locked.contains(&user_id) {
         transaction.rollback().await?;
-        return Ok(None);
+        return Ok(LeasedDeletion::Missing);
+    }
+    if let Some(claim_token) = claim_token {
+        // Lock the request after the account rows, the order every
+        // quiesce uses; claims, renewals and releases lock only the request.
+        // Holding it until commit keeps another finalizer from claiming the
+        // request while this transaction deletes the account.
+        let leased = sqlx::query_scalar::<_, Uuid>(
+            "SELECT user_id FROM account_deletion_requests
+              WHERE user_id=$1 AND claim_token=$2 AND claim_until > clock_timestamp()
+              FOR UPDATE",
+        )
+        .bind(user_id)
+        .bind(claim_token)
+        .fetch_optional(&mut *transaction)
+        .await?;
+        if leased.is_none() {
+            transaction.rollback().await?;
+            return Ok(LeasedDeletion::LeaseLost);
+        }
     }
     let removed = delete_user_with_roster_locked_in_transaction(
         effects,
@@ -142,7 +183,7 @@ async fn delete_user_with_roster_inner<E: RosterTransactionEffects>(
     )
     .await?;
     transaction.commit().await?;
-    Ok(Some(removed))
+    Ok(LeasedDeletion::Deleted(removed))
 }
 
 /// Delete one account after the caller has locked the account and every local

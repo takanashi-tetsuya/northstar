@@ -21,7 +21,7 @@ pub use break_glass::{promote_administrator_break_glass, BreakGlassPromotion};
 pub use delete_projection::delete_user_with_roster;
 pub use delete_projection::{
     delete_user_with_roster_audited, delete_user_with_roster_locked_in_transaction,
-    AdminDeletionFence, RemovedAccount, RemovedRosterItem,
+    AdminDeletionFence, LeasedDeletion, RemovedAccount, RemovedRosterItem,
 };
 pub use epoch_publication::publish_user_agent_login_epoch_in_transaction;
 pub use password::change_password_guarded_v2;

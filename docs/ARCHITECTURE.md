@@ -516,6 +516,17 @@ lease with bounded retry state; successful user deletion cascades the request.
 Thus a crash can extend the fail-closed disabled interval but cannot silently
 leave a permanently quiesced account with no recovery owner.
 
+The client path and the worker finish a deletion only under that one lease.
+The client path leases its own request first; when the worker already holds
+it, the reply still reports the committed removal and the worker completes
+it. Each finalizer renews its unexpired lease before durable XEP-0198
+teardown, never revives an expired one, and the final serializable
+transaction locks the request after the account rows and requires the
+current lease. A finalizer paused past its lease therefore deletes nothing
+and sends no post-deletion notification; the finalizer that took the request
+over performs them. No completion receipt is kept: the deleted account can no
+longer authenticate to retry, so a later finalizer reports the account missing.
+
 An explicit XEP-0334 `no-store` direct message takes a separate volatile path:
 no MAM, recipient spool, offline row or personal-history admission projection
 is created. Local and cross-node online routes are attempted directly. A

@@ -3,7 +3,7 @@
 use super::AccountDeletionRecoveryTelemetry;
 use anyhow::Result;
 use northstar_auth_application::account::{
-    AccountRepository, AccountService, DeletionRecoveryJob, RemovedAccount,
+    AccountRepository, AccountService, DeleteQuiesced, DeletionClaim, DeletionRecoveryJob,
 };
 use northstar_roster_core::RosterChange;
 use northstar_xml_builder::XmlElement;
@@ -107,7 +107,21 @@ impl<R: AccountRepository, P: AccountDeletionRecoveryPorts> AccountDeletionRecov
     }
 
     pub async fn claim(&self) -> Result<Vec<DeletionRecoveryJob>> {
-        self.accounts.claim_deletion_recovery(16, 900).await
+        self.accounts
+            .claim_deletion_recovery(16, super::DELETION_LEASE_SECONDS)
+            .await
+    }
+
+    pub async fn claim_one(&self, user_id: Uuid) -> Result<DeletionClaim> {
+        self.accounts
+            .claim_deletion(user_id, super::DELETION_LEASE_SECONDS)
+            .await
+    }
+
+    pub async fn renew(&self, job: &DeletionRecoveryJob) -> Result<bool> {
+        self.accounts
+            .renew_deletion_lease(job, super::DELETION_LEASE_SECONDS)
+            .await
     }
 
     pub async fn release(&self, job: &DeletionRecoveryJob) -> Result<bool> {
@@ -120,8 +134,8 @@ impl<R: AccountRepository, P: AccountDeletionRecoveryPorts> AccountDeletionRecov
         self.ports.revoke_sm(user_id).await
     }
 
-    pub async fn delete_quiesced(&self, user_id: Uuid) -> Result<Option<RemovedAccount>> {
-        self.accounts.delete_quiesced(user_id).await
+    pub async fn delete_quiesced(&self, job: &DeletionRecoveryJob) -> Result<DeleteQuiesced> {
+        self.accounts.delete_quiesced(job).await
     }
 
     pub async fn deliver_roster_change(

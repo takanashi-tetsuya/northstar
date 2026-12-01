@@ -75,6 +75,10 @@ impl<R: AccountGenerationRepository> AccountGenerationService<R> {
 pub enum FinalizeAccountDeletion {
     Deleted,
     Missing,
+    /// Another finalizer holds, or took over, the lease on the committed
+    /// deletion request and completes it. The account stays quiesced: a
+    /// pending deletion cannot be re-enabled.
+    Pending,
 }
 
 #[cfg(test)]

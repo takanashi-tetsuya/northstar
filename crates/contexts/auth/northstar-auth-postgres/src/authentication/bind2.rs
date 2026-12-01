@@ -1,4 +1,6 @@
-//! Bind 2 archive-boundary reads under the authentication fence.
+//! Bind 2 archive-boundary reads under the authentication fence. The
+//! stream reads them after the binding commits, so the metadata it reports
+//! is never older than the binding (C8-13).
 
 use super::*;
 
@@ -58,7 +60,7 @@ impl<E: AuthenticationEffects> PostgresAuthenticationRepository<E> {
             if isolation != "repeatable read" {
                 return (
                     AuthenticationResult::BackendFailure(anyhow::anyhow!(
-                        "Bind 2 archive preflight did not enter repeatable read isolation"
+                        "Bind 2 archive metadata read did not enter repeatable read isolation"
                     )),
                     false,
                 );

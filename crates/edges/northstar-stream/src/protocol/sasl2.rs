@@ -296,8 +296,6 @@ impl<H: SessionHost> ProtocolSession<H> {
         }
         let mam_enabled = self.host.mam_enabled();
         let bind_plan = if let Some(bind) = context.request.bind.clone() {
-            use northstar_auth_application::authentication::AuthenticationResult;
-
             let tag = match bind.tag.as_deref() {
                 Some(tag) if !tag.is_empty() => {
                     match northstar_xmpp_types::jid::prepare_resourcepart(tag) {
@@ -314,49 +312,7 @@ impl<H: SessionHost> ProtocolSession<H> {
             let resource = tag
                 .map(|tag| format!("{tag}/{generated}"))
                 .unwrap_or(generated);
-            let boundaries = if mam_enabled {
-                match self
-                    .host
-                    .authentication_service()
-                    .bind2_archive_boundaries(user.id, expected_auth_generation)
-                    .await
-                {
-                    AuthenticationResult::Authenticated(boundaries) => boundaries,
-                    AuthenticationResult::Disabled
-                    | AuthenticationResult::StaleGeneration
-                    | AuthenticationResult::ExpiredCredentials
-                    | AuthenticationResult::ReplayedCredentials => {
-                        self.sasl_state = None;
-                        self.user_agent_id = None;
-                        return Ok(Action::Send(failure_xml("credentials-expired", None)));
-                    }
-                    AuthenticationResult::UnknownCredentials => {
-                        self.sasl_state = None;
-                        self.user_agent_id = None;
-                        return Ok(Action::Send(failure_xml("not-authorized", None)));
-                    }
-                    AuthenticationResult::IntegrityFailure => {
-                        self.host
-                            .sasl2_authentication_telemetry()
-                            .integrity_failed();
-                        tracing::error!(user_id = %user.id, "credential integrity failure during Bind2 preflight");
-                        self.sasl_state = None;
-                        self.user_agent_id = None;
-                        return Ok(Action::Send(failure_xml("temporary-auth-failure", None)));
-                    }
-                    AuthenticationResult::BackendFailure(error) => {
-                        self.host.sasl2_authentication_telemetry().backend_failed();
-                        tracing::error!(?error, "could not preflight Bind 2 MAM metadata");
-                        self.sasl_state = None;
-                        self.user_agent_id = None;
-                        return Ok(Action::Send(failure_xml("temporary-auth-failure", None)));
-                    }
-                }
-            } else {
-                // The account-generation preflight above applies to every SASL2 bind.
-                (None, None)
-            };
-            Some((bind, resource, boundaries))
+            Some((bind, resource))
         } else {
             None
         };
@@ -517,7 +473,7 @@ impl<H: SessionHost> ProtocolSession<H> {
         }
         let mut bound_inner = String::new();
         let mut bound_xml = String::new();
-        let authorization_identifier = if let Some((bind, resource, boundaries)) = bind_plan {
+        let authorization_identifier = if let Some((bind, resource)) = bind_plan {
             let jid = match self
                 .bind_resource_sasl2_internal(
                     &user,
@@ -559,7 +515,22 @@ impl<H: SessionHost> ProtocolSession<H> {
                     return Ok(Action::Send(failure_xml("temporary-auth-failure", None)));
                 }
             };
-            let (archive_start, archive_end) = boundaries;
+            // The archive is sampled only after the binding committed, in a
+            // snapshot that rechecks the account fence, so `<bound>` never
+            // describes an archive older than the binding it reports. An
+            // inline resume that succeeded never samples it (C8-13).
+            let (archive_start, archive_end) = if mam_enabled {
+                let Some(boundaries) = self
+                    .bind2_archive_metadata(&user, expected_auth_generation)
+                    .await
+                else {
+                    self.sasl_state = None;
+                    return Ok(Action::Close);
+                };
+                boundaries
+            } else {
+                (None, None)
+            };
             if archive_start.is_some() || archive_end.is_some() {
                 let mut metadata = XmlElement::namespaced("metadata", "urn:xmpp:mam:2");
                 if let Some(boundary) = archive_start {
@@ -652,6 +623,49 @@ impl<H: SessionHost> ProtocolSession<H> {
 }
 
 impl<H: SessionHost> ProtocolSession<H> {
+    /// The account's archive boundaries for a committed Bind2 binding, read
+    /// under the account fence, or `None` when they cannot be. The binding's
+    /// credential effects already persist, so the caller closes the stream
+    /// rather than reporting a SASL failure.
+    async fn bind2_archive_metadata(
+        &self,
+        user: &northstar_auth_application::authentication::AuthenticatedAccount,
+        expected_auth_generation: i64,
+    ) -> Option<(
+        Option<northstar_auth_application::authentication::ArchiveBoundary>,
+        Option<northstar_auth_application::authentication::ArchiveBoundary>,
+    )> {
+        use northstar_auth_application::authentication::AuthenticationResult;
+        match self
+            .host
+            .authentication_service()
+            .bind2_archive_boundaries(user.id, expected_auth_generation)
+            .await
+        {
+            AuthenticationResult::Authenticated(boundaries) => Some(boundaries),
+            AuthenticationResult::IntegrityFailure => {
+                self.host
+                    .sasl2_authentication_telemetry()
+                    .integrity_failed();
+                tracing::error!(user_id = %user.id, "credential integrity failure while reading Bind2 MAM metadata");
+                None
+            }
+            AuthenticationResult::BackendFailure(error) => {
+                self.host.sasl2_authentication_telemetry().backend_failed();
+                tracing::error!(?error, user_id = %user.id, "could not read Bind2 MAM metadata after the binding committed");
+                None
+            }
+            AuthenticationResult::UnknownCredentials
+            | AuthenticationResult::Disabled
+            | AuthenticationResult::StaleGeneration
+            | AuthenticationResult::ExpiredCredentials
+            | AuthenticationResult::ReplayedCredentials => {
+                tracing::info!(user_id = %user.id, "account credentials changed after its Bind2 binding committed");
+                None
+            }
+        }
+    }
+
     async fn commit_sasl2_unbound_state(
         &self,
         plan: &northstar_auth_application::authentication::FastCommitPlan,

@@ -210,6 +210,12 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   authorization sweep in one statement, so a single pass no longer
   disconnects a session for a device replacement committed after an account
   change it missed.
+- Read the MAM metadata of a SASL2 Bind2 response after the binding
+  commits, so it no longer omits messages archived while the binding was
+  being committed. A request that also offers inline stream resumption no
+  longer fails on that read when the resumption succeeds, and a read that
+  fails after the binding committed closes the stream instead of reporting
+  an authentication failure.
 
 ## [0.2.0] - Release notes (publication date: GitHub Releases)
 

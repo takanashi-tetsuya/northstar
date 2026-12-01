@@ -29,7 +29,7 @@ This document records the implemented Northstar profile for XEP-0388, XEP-0484 a
 2. The parser validates the entire `<authenticate/>` shape before creating a SASL2 context. No inline mutation occurs on a parser or authentication failure.
 3. PLAIN/SCRAM completes credential verification, or FAST verifies its installation-bound proof and consumes a replay counter. FAST promotion, invalidation and replacement issuance are still staged.
 4. Inline SM resume is attempted first. A successful claim atomically commits SM activation, FAST changes and the user-agent epoch. Bind2 is ignored. A failed claim contributes `<failed/>` and allows Bind2 to continue.
-5. Bind2 preflights MAM metadata, reserves non-routable local/cluster ownership, and commits auth-generation, user-agent epoch and FAST state in one PostgreSQL transaction.
+5. Bind2 reserves non-routable local/cluster ownership and commits auth-generation, user-agent epoch and FAST state in one PostgreSQL transaction. Only then does it read MAM metadata, in a repeatable-read snapshot that rechecks the account fence, so the metadata is never older than the binding. A failed read after the commit closes the stream: the binding's credential effects persist, so no SASL failure is reported.
 6. Carbons/CSI and optional SM enable are applied. Optional SM enable failure is reported inside `<bound/>`; it does not fabricate an authentication failure after the bind has committed.
 7. The transport writes SASL2 success, activates the committed route, writes the mandatory stream features, then releases replay/deferred work. TCP and WebSocket wait for their write futures; BOSH preserves the same order in the session response queue.
 

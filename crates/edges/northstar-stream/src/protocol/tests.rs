@@ -3,6 +3,7 @@ use std::sync::Mutex;
 use uuid::Uuid;
 
 mod attempt_disposition;
+mod bind2_metadata;
 mod host;
 mod repository;
 
@@ -1215,6 +1216,7 @@ async fn bind2_defers_the_same_busy_replay_until_transport_publication() {
         [
             "bind reserved",
             "bind finalized",
+            "archive boundaries",
             "publication repository",
             "replay busy",
             "replay acquired",

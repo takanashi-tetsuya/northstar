@@ -390,6 +390,11 @@ transport and certificate/channel-binding state:
 Legacy SASL restarts the XML stream. SASL2 does not. Successful inline SM
 resume is evaluated before a fresh Bind2, and failed resume is reported before
 new binding. Resource publication and token/login state are transaction-gated.
+Bind2 MAM metadata is read only after the binding commits, in a repeatable-read
+snapshot that rechecks the account fence, so `<bound>` never describes an
+archive older than the binding; a successful inline resume never reads it, and
+a failed read after the commit closes the stream instead of reporting a SASL
+failure for credential effects that persist.
 
 ## Entity-capability observation authority
 

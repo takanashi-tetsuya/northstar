@@ -1064,6 +1064,7 @@ impl TestHost {
             stale_generation,
             auth_attempts,
             archive_boundary_calls: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+            archive_fault: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             binding: Arc::new(Mutex::new(None)),
             replay_calls: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             replay_finished: Arc::new(tokio::sync::Notify::new()),

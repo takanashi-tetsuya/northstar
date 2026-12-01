@@ -201,6 +201,8 @@ pub trait AuthenticationRepository: Send + Sync {
         &self,
         fence: AuthenticationFence,
     ) -> impl std::future::Future<Output = AuthenticationResult<()>> + Send;
+    /// The account's first and last visible archive positions, read in one
+    /// snapshot with the account fence after a Bind2 binding committed.
     fn bind2_archive_boundaries(
         &self,
         user_id: Uuid,

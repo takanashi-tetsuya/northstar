@@ -10,6 +10,8 @@ pub(super) struct UnusedRepository {
     pub(super) events: Arc<Mutex<Vec<&'static str>>>,
     pub(super) stale_generation: bool,
     pub(super) archive_boundary_calls: Arc<std::sync::atomic::AtomicUsize>,
+    /// Fail the Bind2 archive-boundary read as a backend outage.
+    pub(super) archive_fault: Arc<std::sync::atomic::AtomicBool>,
     pub(super) binding: Arc<Mutex<Option<String>>>,
     pub(super) replay_calls: Arc<std::sync::atomic::AtomicUsize>,
     pub(super) replay_finished: Arc<tokio::sync::Notify>,
@@ -221,6 +223,10 @@ mod authentication_ports {
             assert_eq!(_expected_auth_generation, 2);
             self.archive_boundary_calls
                 .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            self.events.lock().unwrap().push("archive boundaries");
+            if self.archive_fault.load(std::sync::atomic::Ordering::SeqCst) {
+                return AuthenticationResult::BackendFailure(anyhow::anyhow!("archive offline"));
+            }
             let start = ArchiveBoundary {
                 id: Uuid::from_u128(1),
                 created_at: northstar_time::DateTime::from_timestamp(1_700_000_000, 0).unwrap(),

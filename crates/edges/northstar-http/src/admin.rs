@@ -105,6 +105,35 @@ pub async fn admin_update_user<R: HttpRepositories>(
     admin_mutation_response(outcome)
 }
 
+/// Revoke a compromised account's sessions, passkeys and unconsumed OMEMO
+/// transfers. The password and the enabled and administrator flags stay;
+/// an operator resets or disables them separately.
+pub async fn admin_revoke_user_credentials<R: HttpRepositories>(
+    State(state): State<crate::contexts::AccountAdminContext<R>>,
+    actor: ApiAdmin,
+    ApiPath(id): ApiPath<Uuid>,
+    request: ApiEmpty,
+) -> Result<Response, AppError> {
+    let mut idempotency = request.idempotency(
+        Some(actor.id),
+        actor.id.as_bytes(),
+        northstar_operations_core::api_mutations::ApiPrincipalKind::Admin,
+        "POST",
+        "/api/v1/admin/users/{id}/revoke_credentials",
+    );
+    idempotency.target_scope = id.as_bytes();
+    let outcome = state
+        .revoke_compromised_credentials(
+            northstar_operations_core::api_mutations::AdminMutationAdmission {
+                authority: actor.read_authority(),
+                idempotency,
+            },
+            id,
+        )
+        .await?;
+    admin_mutation_response(outcome)
+}
+
 pub async fn admin_reports<R: HttpRepositories>(
     State(state): State<crate::contexts::ApiQueryContext<R>>,
     actor: ApiAdmin,

@@ -99,6 +99,7 @@ for port_test in \
   operations::operation_journal_worker_repository::claim_and_target_plan_commit_or_roll_back_together \
   operations::governance_repository::governance_ports_replay_before_cursor_validation_and_bound_exports_before_commit \
   operations::account_admin_repository::account_disable_commits_exact_old_generation_and_rolls_back_failed_cleanup_enqueue \
+  operations::account_admin_repository::compromise::compromise_revocation_removes_credentials_that_routine_changes_keep \
   operations::account_admin_repository::registration_command_repository_commits_200_and_replays_without_reapplying_policy \
   operations::account_admin_repository::session_kick_snapshots_after_replay_and_retains_missing_session_response \
   operations::account_admin_repository::offline_clear_preserves_transport_owned_queue_and_retries_the_rolled_back_key \

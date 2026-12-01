@@ -166,6 +166,15 @@ must explicitly revoke it or wait for expiry. This prevents another endpoint
 holding the same REST bearer from invalidating an in-flight package merely by
 allocating a newer one.
 
+Changing the account password does not revoke an unconsumed transfer, and
+disabling the account blocks prepare, seal and consume without revoking it,
+so re-enabling resumes it. When an account may be compromised, an
+administrator's credential revocation (`POST
+/api/v1/admin/users/{id}/revoke_credentials`) revokes every unconsumed
+transfer with the account's sessions and Passkeys; the source poll then reads
+`revoked` for at most 24 hours. Consumed transfers and the high-water mark are
+unchanged.
+
 ## Trust reset and failure handling
 
 Import preserves ratchet material but converts every cached remote identity to

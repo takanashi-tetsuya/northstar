@@ -761,6 +761,18 @@ paths:
         "200": { description: Account updated }
         "202": { $ref: "#/components/responses/AcceptedOperation", description: Account disabled durably; session cleanup was queued }
         "403": { $ref: "#/components/responses/Error" }
+  /api/v1/admin/users/{id}/revoke_credentials:
+    post:
+      summary: Revoke a compromised account's sessions, passkeys and unconsumed OMEMO transfers
+      description: Password changes and disabling keep enrolled passkeys and unconsumed OMEMO device transfers. This command removes them in one transaction with the account's API bearers, FAST tokens and resumable streams. The password, the enabled and administrator flags, consumed transfers and the consumed-generation high-water mark are unchanged. An administrator cannot name the account authorizing the request.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+      responses:
+        "202": { $ref: "#/components/responses/AcceptedOperation", description: Credentials revoked durably; session cleanup was queued }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
   /api/v1/admin/reports:
     get:
       summary: List the moderation queue, selected evidence and appeals

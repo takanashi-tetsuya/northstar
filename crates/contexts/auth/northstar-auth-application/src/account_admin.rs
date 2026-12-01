@@ -19,6 +19,14 @@ pub trait AccountAdminRepository: Send + Sync {
         user_id: Uuid,
         patch: UserStatusPatch,
     ) -> impl std::future::Future<Output = Result<ApiMutationOutcome<StoredApiResponse>>> + Send;
+    /// Revoke a compromised account's sessions, enrolled passkeys and
+    /// unconsumed OMEMO transfers. Routine password changes and disabling
+    /// keep the passkeys and transfers (C9-16); this is the explicit path.
+    fn revoke_compromised_credentials(
+        &self,
+        admission: AdminMutationAdmission<'_>,
+        user_id: Uuid,
+    ) -> impl std::future::Future<Output = Result<ApiMutationOutcome<StoredApiResponse>>> + Send;
     fn clear_offline_messages(
         &self,
         admission: AdminMutationAdmission<'_>,
@@ -45,6 +53,15 @@ impl<R: AccountAdminRepository> AccountAdminService<R> {
             ));
         }
         self.repository.update_user(admission, user_id, patch).await
+    }
+    pub async fn revoke_compromised_credentials(
+        &self,
+        admission: AdminMutationAdmission<'_>,
+        user_id: Uuid,
+    ) -> Result<ApiMutationOutcome<StoredApiResponse>> {
+        self.repository
+            .revoke_compromised_credentials(admission, user_id)
+            .await
     }
     pub async fn clear_offline_messages(
         &self,

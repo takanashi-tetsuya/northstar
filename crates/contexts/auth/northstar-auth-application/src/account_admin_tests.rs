@@ -185,6 +185,13 @@ impl AccountAdminRepository for NoAdmission {
     ) -> Result<ApiMutationOutcome<StoredApiResponse>> {
         panic!("invalid input reached admission")
     }
+    async fn revoke_compromised_credentials(
+        &self,
+        _: AdminMutationAdmission<'_>,
+        _: Uuid,
+    ) -> Result<ApiMutationOutcome<StoredApiResponse>> {
+        panic!("unused fixture method")
+    }
     async fn clear_offline_messages(
         &self,
         _: AdminMutationAdmission<'_>,

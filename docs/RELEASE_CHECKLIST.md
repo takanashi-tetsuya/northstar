@@ -252,9 +252,13 @@ and Docker artifacts and their provenance. They do not repeat source CI.
   the hourly registration limit then counts only public registrations,
   seeded from the last hour of `user.register` audit entries. Processes that
   are still running keep registering through the same capability.
+- [ ] Apply [migration `0170`](../migrations/0170_account_compromise_revocation.sql),
+  reconcile exact grants and verify that runtime holds `EXECUTE` on
+  `northstar_user_revoke_compromised_credentials_api(uuid,int8,bytea,uuid)`.
+  Older processes do not call it and keep running.
 - [ ] Run `cargo run --release --locked -- migrate` using only the migrator
-  identity and verify all 168 migrations from `0001` through the current
-  repository maximum `0169`, with `0021` as the sole intentional gap.
+  identity and verify all 169 migrations from `0001` through the current
+  repository maximum `0170`, with `0021` as the sole intentional gap.
 - [ ] Start the final runtime identity and prove startup performs only ledger,
   checksum and authority verification.
 - [ ] Budget one additional PostgreSQL connection per process for the

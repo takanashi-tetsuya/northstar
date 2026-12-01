@@ -614,6 +614,26 @@ Passkeys protect against phishing through RP ID and Origin verification. They
 do not expose a TLS exporter to JavaScript, replace HTTPS or prevent same-origin
 script compromise. OMEMO device keys remain independent of login credentials.
 
+### Compromised accounts
+
+Changing a password keeps the account's Passkeys and any OMEMO device transfer
+that has not been consumed. Disabling an account blocks their use and keeps
+them, so re-enabling restores them. When an account may be compromised, an
+administrator calls `POST /api/v1/admin/users/{id}/revoke_credentials` with an
+`Idempotency-Key`. [Migration
+`0170`](../migrations/0170_account_compromise_revocation.sql) adds the
+capability behind it. In one transaction it advances the account's credential
+generation, which ends API bearers, FAST tokens and resumable streams as a
+disable does, deletes every Passkey and pending Passkey ceremony, and revokes
+every unconsumed OMEMO transfer, whose source poll capability then lasts at
+most 24 hours. The response is `202` with the session-cleanup operation that
+disconnects streams authenticated before the revocation. The password, the
+enabled and administrator flags, consumed transfers and the consumed-generation
+high-water mark do not change: reset the password or disable the account
+separately. An administrator cannot name the account authorizing the request.
+The audit log records `admin.user.credentials.revoke` with the number of
+Passkeys and transfers removed.
+
 ## Authentication key separation
 
 Normal and clustered deployments require two distinct owner-only authentication

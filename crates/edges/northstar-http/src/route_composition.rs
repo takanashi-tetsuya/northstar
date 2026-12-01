@@ -69,6 +69,10 @@ pub(super) fn administrator_command_routes<H: HttpHost>(
                     patch(admin_update_user::<H::Repositories>),
                 )
                 .route(
+                    "/api/v1/admin/users/{id}/revoke_credentials",
+                    post(admin_revoke_user_credentials::<H::Repositories>),
+                )
+                .route(
                     "/api/v1/admin/offline_messages",
                     get(admin_offline_messages_stats::<H::Repositories>)
                         .delete(admin_clear_offline_messages::<H::Repositories>),

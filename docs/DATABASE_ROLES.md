@@ -743,3 +743,15 @@ inserts the new account's row, and it judges an invitation's expiry against
 exactly `SELECT` on the table for the HTTP pre-check; only the capability,
 running as the table owner, writes it. Backup reads it; storage, command and
 `PUBLIC` have no access.
+[Migration `0170`](../migrations/0170_account_compromise_revocation.sql) adds
+the runtime-only `SECURITY DEFINER` capability
+`northstar_user_revoke_compromised_credentials_api(uuid,int8,bytea,uuid)`.
+Under the account-authority advisory lock it locks the actor and target rows
+in id order, revalidates the enabled administrator and its exact bearer, then
+advances the target's `auth_generation`, revokes its FAST tokens, API sessions
+and resumable streams, deletes its `webauthn_credentials` and
+`webauthn_challenges`, revokes its `preparing` and `prepared` OMEMO transfers
+and shortens their poll capabilities to at most 24 hours, and writes one
+audit row. It returns the previous generation, or `-1` (no target), `-2`
+(unauthorized) or `-3` (the actor's own account). Runtime gains no table
+privilege; the migrator owns the function.

@@ -1843,6 +1843,34 @@ if grep -Eiq 'REFERENCES|^[[:space:]]*(GRANT|TRUNCATE|DROP)\b|CREATE[[:space:]]+
 fi
 echo "migration 0169 records public registrations and judges invitations when held"
 
+compromise_migration="migrations/0170_account_compromise_revocation.sql"
+compromise_sql=$(tr -s '[:space:]' ' ' < "$compromise_migration")
+for required_fragment in \
+    'CREATE FUNCTION northstar_user_revoke_compromised_credentials_api( requested_actor_id UUID, expected_actor_generation BIGINT, requested_session_hash BYTEA, requested_target_id UUID ) RETURNS BIGINT LANGUAGE plpgsql VOLATILE SECURITY DEFINER' \
+    'PERFORM pg_catalog.pg_advisory_xact_lock(5645368709120101); PERFORM id FROM users WHERE id=ANY(ARRAY[requested_actor_id,requested_target_id]) ORDER BY id FOR UPDATE;' \
+    'AND actor.is_admin AND NOT actor.is_disabled AND session.token_hash=requested_session_hash AND session.expires_at>pg_catalog.clock_timestamp()' \
+    'IF requested_actor_id=requested_target_id THEN RETURN -3; END IF;' \
+    'UPDATE users SET auth_generation=auth_generation+1 WHERE id=requested_target_id;' \
+    'DELETE FROM webauthn_challenges WHERE user_id=requested_target_id; DELETE FROM webauthn_credentials WHERE user_id=requested_target_id;' \
+    "WHERE user_id=requested_target_id AND state IN ('preparing','prepared')" \
+    "SET expires_at=LEAST(capability.expires_at, pg_catalog.clock_timestamp()+INTERVAL '24 hours')" \
+    'ALTER FUNCTION %I.%s SECURITY DEFINER SET search_path TO pg_catalog, %I, pg_temp' \
+    'REVOKE ALL ON FUNCTION %I.%s FROM PUBLIC'
+do
+    if ! printf '%s\n' "$compromise_sql" | grep -Fq "$required_fragment"; then
+        echo "migration 0170 compromise revocation is missing: $required_fragment" >&2
+        exit 1
+    fi
+done
+# The password, the account flags and consumed transfers are not touched, and
+# runtime gains no table privilege.
+if grep -Eiq '^[[:space:]]*(GRANT|TRUNCATE|DROP)\b|CREATE[[:space:]]+(TABLE|TRIGGER|PROCEDURE)\b|password_hash|is_disabled=|is_admin=' "$compromise_migration" \
+    || grep -Fq "state='consumed'" "$compromise_migration"; then
+    echo "migration 0170 must revoke only retained credentials and grant nothing" >&2
+    exit 1
+fi
+echo "migration 0170 revokes a compromised account's retained credentials"
+
 # Versions 0001-0013 form the published 0.1.0 baseline that predates the 0.2.0
 # development line. They are immutable: SQLx will reject changed content in an
 # existing database, and this repository-side manifest catches the same mistake

@@ -160,6 +160,7 @@ impl HttpRepositories for Repositories {
 impl auth::account_admin::AccountAdminRepository for Unused {
     unused_methods! {
         async fn update_user(&self, admission: AdminMutationAdmission<'_>, user_id: Uuid, patch: auth::account_admin::UserStatusPatch) -> Mutation;
+        async fn revoke_compromised_credentials(&self, admission: AdminMutationAdmission<'_>, user_id: Uuid) -> Mutation;
         async fn clear_offline_messages(&self, admission: AdminMutationAdmission<'_>) -> Mutation;
     }
 }

@@ -87,6 +87,61 @@ impl AccountAdminRepository for PostgresAccountAdminRepository {
         self.mutations.finish(tx, &lease, response).await
     }
 
+    async fn revoke_compromised_credentials(
+        &self,
+        admission: AdminMutationAdmission<'_>,
+        user_id: Uuid,
+    ) -> Result<ApiMutationOutcome<StoredApiResponse>> {
+        use northstar_auth_postgres::users::CompromiseRevocationError as Error;
+        let (mut tx, lease) = match self.mutations.start_account_authority(&admission).await? {
+            AdminMutationStart::Ready(tx, lease) => (tx, lease),
+            AdminMutationStart::Finished(outcome) => return Ok(outcome),
+        };
+        let actor = &admission.authority;
+        let previous_auth_generation =
+            match northstar_auth_postgres::users::revoke_compromised_credentials_admin_in_tx(
+                &mut tx,
+                actor.user_id,
+                actor.auth_generation,
+                actor.session_token,
+                user_id,
+            )
+            .await
+            {
+                Ok(generation) => generation,
+                Err(error) => {
+                    // As for status changes, a refusal keeps no reservation.
+                    let rejection = match error {
+                        Error::NotFound => ApiMutationRejection::BadRequest("user does not exist"),
+                        Error::SelfMutation => ApiMutationRejection::BadRequest(
+                            "an administrator cannot revoke the credentials of the account authorizing this request",
+                        ),
+                        Error::Unauthorized => ApiMutationRejection::Forbidden,
+                        Error::Internal(error) => return Err(error),
+                    };
+                    tx.rollback().await?;
+                    return Ok(ApiMutationOutcome::Rejected(rejection));
+                }
+            };
+        // The revocation committed with the reservation; disconnecting the
+        // streams that authenticated at the old generation is its durable
+        // consequence, exactly as for a disable.
+        let target = format!("user:{user_id}:generation:{previous_auth_generation}");
+        let (response, _) = enqueue_operation_response_in_tx(
+            &mut tx,
+            &admission,
+            &lease,
+            AdminOperationIntent {
+                kind: "admin.user_session_cleanup",
+                target: Some(&target),
+                policy: AuthorizationPolicy::CommittedConsequence,
+                payload: &json!({"user_id":user_id,"auth_generation":previous_auth_generation}),
+            },
+        )
+        .await?;
+        self.mutations.finish(tx, &lease, response).await
+    }
+
     async fn clear_offline_messages(
         &self,
         admission: AdminMutationAdmission<'_>,

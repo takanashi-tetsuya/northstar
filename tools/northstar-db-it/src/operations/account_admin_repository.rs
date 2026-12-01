@@ -80,6 +80,8 @@ impl<'a> Request<'a> {
         admission
     }
 }
+mod compromise;
+
 async fn fixture() -> (PgPool, AdminMutationStore, Uuid, String) {
     let pool = crate::support::operation_mutation_pool().await;
     let actor = Uuid::new_v4();

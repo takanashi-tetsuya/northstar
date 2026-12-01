@@ -246,6 +246,7 @@ pub async fn attest_runtime_role(pool: &PgPool) -> Result<()> {
                ('northstar_lock_user_rows_key_share(uuid[])'),
                ('northstar_lock_user_rows_share(uuid[])'),
                ('northstar_lock_user_rows_update(uuid[])'),
+               ('northstar_user_revoke_compromised_credentials_api(uuid,int8,bytea,uuid)'),
                ('northstar_session_extend_live(uuid,int8)'),
                ('northstar_sm_create(uuid,bytea,uuid,int8,text,text,text,uuid,int8,int8,int8,int8,bool,bool,int2,bool,bool,text,bool,inet,uuid,jsonb,jsonb,text,int8,int8)'),
                ('northstar_sm_update_snapshot(uuid,uuid,int8,int8,int8,bool,bool,int2,bool,bool,text,bool,inet,uuid,jsonb,jsonb,text,bool,int8,int8)'),

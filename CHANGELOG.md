@@ -164,6 +164,10 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   in the source poll and transfer responses whether or not the cleanup job
   has run; a swept transfer used to read `revoked`. The poll judges both
   deadlines by database time, not the node's clock.
+- Add `POST /api/v1/admin/users/{id}/revoke_credentials` for a compromised
+  account: it ends the account's sessions and deletes its Passkeys and
+  unconsumed OMEMO device transfers, which password changes and disabling
+  keep (migration 0170).
 
 ## [0.2.0] - Release notes (publication date: GitHub Releases)
 

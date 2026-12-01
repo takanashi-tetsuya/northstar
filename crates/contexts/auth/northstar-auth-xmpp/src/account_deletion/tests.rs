@@ -21,6 +21,8 @@ use tokio::sync::{oneshot, Notify};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
+mod capacity_busy;
+
 #[derive(Debug, PartialEq, Eq)]
 enum Call {
     Claim(i64, i64),
@@ -75,6 +77,7 @@ enum Final {
     Deleted,
     Missing,
     LeaseLost,
+    CapacityBusy,
 }
 
 struct Recording {
@@ -143,6 +146,7 @@ impl AccountRepository for Repository {
                 self.0.finished.notify_one();
                 DeleteQuiesced::LeaseLost
             }
+            Final::CapacityBusy => DeleteQuiesced::CapacityBusy,
         })
     }
 

@@ -60,7 +60,8 @@ pub const DELETION_LEASE_SECONDS: i64 = 900;
 
 /// Finish the client's own committed deletion. It leases the request first;
 /// when the recovery worker already holds it, that worker completes the
-/// deletion and this path reports it pending.
+/// deletion and this path reports it pending. A failure or busy upload
+/// capacity returns the lease, so a retry or the recovery worker can finish.
 pub async fn finalize<R: AccountRepository, P: AccountDeletionRecoveryPorts>(
     context: &AccountDeletionRecoveryContext<R, P>,
     user_id: Uuid,
@@ -71,7 +72,13 @@ pub async fn finalize<R: AccountRepository, P: AccountDeletionRecoveryPorts>(
         DeletionClaim::Missing => return Ok(FinalizeAccountDeletion::Missing),
     };
     let outcome = finalize_leased(context, &job).await;
-    if outcome.is_err() && !context.release(&job).await.unwrap_or(false) {
+    let unfinished = !matches!(
+        outcome,
+        Ok(FinalizeAccountDeletion::Deleted
+            | FinalizeAccountDeletion::Missing
+            | FinalizeAccountDeletion::Pending)
+    );
+    if unfinished && !context.release(&job).await.unwrap_or(false) {
         // The recovery worker claims the request once the lease expires.
         lease_passed_on(
             context,
@@ -119,6 +126,7 @@ async fn finalize_leased<R: AccountRepository, P: AccountDeletionRecoveryPorts>(
         DeleteQuiesced::Deleted(removed) => removed,
         DeleteQuiesced::Missing => return Ok(FinalizeAccountDeletion::Missing),
         DeleteQuiesced::LeaseLost => return Ok(FinalizeAccountDeletion::Pending),
+        DeleteQuiesced::CapacityBusy => return Ok(FinalizeAccountDeletion::CapacityBusy),
     };
     let account = format!("{}@{}", job.username, context.local_domain());
 
@@ -160,10 +168,15 @@ pub async fn serve<R: AccountRepository + 'static, P: AccountDeletionRecoveryPor
                             // performs the remaining effects.
                             lease_passed_on(&context, job.user_id, "account deletion recovery lease passed to another finalizer");
                         }
-                        Err(error) => {
+                        unfinished @ (Ok(FinalizeAccountDeletion::CapacityBusy) | Err(_)) => {
+                            // Busy upload capacity is counted and released
+                            // like a failure, so a later turn retries it.
                             failed = true;
                             context.telemetry().failed();
-                            tracing::error!(user_id = %job.user_id, ?error, "account deletion recovery failed");
+                            match unfinished {
+                                Err(error) => tracing::error!(user_id = %job.user_id, ?error, "account deletion recovery failed"),
+                                Ok(_) => tracing::warn!(user_id = %job.user_id, "account deletion recovery found upload storage capacity busy"),
+                            }
                             if !context.release(&job).await?
                             {
                                 lease_passed_on(&context, job.user_id, "account deletion recovery lease was lost before release");

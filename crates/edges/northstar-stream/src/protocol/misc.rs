@@ -4,6 +4,8 @@ mod delivery_settings;
 
 pub(crate) use self::account::registration_retry_seconds;
 #[cfg(test)]
+pub(crate) use self::account::unfinished_deletion_condition;
+#[cfg(test)]
 use self::account::{
     iq_registration_abuse_error, iq_registration_error, parse_account_remove,
     parse_legacy_register, parse_password_change,

@@ -27,6 +27,10 @@ pub enum LeasedDeletion {
     /// The finalizer's lease on the deletion request expired or passed to
     /// another finalizer; the transaction rolled back without deleting.
     LeaseLost,
+    /// Upload storage capacity was held by another transaction, reported by
+    /// its NOWAIT lock as 55P03 before any account row was locked; the
+    /// transaction rolled back without deleting (C9-18).
+    CapacityBusy,
 }
 
 pub struct AdminDeletionFence<'a> {
@@ -53,13 +57,25 @@ pub async fn delete_user_with_roster<E: RosterTransactionEffects>(
     domain: &str,
 ) -> Result<Option<RemovedAccount>> {
     Ok(
-        match delete_user_with_roster_inner(effects, pool, user_id, domain, None, None, None)
-            .await?
-        {
+        match delete_user_with_roster_outcome(effects, pool, user_id, domain).await? {
             LeasedDeletion::Deleted(removed) => Some(removed),
             LeasedDeletion::Missing | LeasedDeletion::LeaseLost => None,
+            LeasedDeletion::CapacityBusy => {
+                anyhow::bail!("upload storage capacity busy; retry account deletion")
+            }
         },
     )
+}
+
+/// [`delete_user_with_roster`] with the typed outcome of its transaction.
+#[cfg(any(test, feature = "test-support"))]
+pub async fn delete_user_with_roster_outcome<E: RosterTransactionEffects>(
+    effects: &E,
+    pool: &PgPool,
+    user_id: Uuid,
+    domain: &str,
+) -> Result<LeasedDeletion> {
+    delete_user_with_roster_inner(effects, pool, user_id, domain, None, None, None).await
 }
 
 /// XEP-0077 account cancellation with an audit record committed by the same
@@ -119,8 +135,7 @@ async fn delete_user_with_roster_inner<E: RosterTransactionEffects>(
     {
         transaction.rollback().await?;
         if matches!(&error, sqlx::Error::Database(db) if db.code().as_deref()==Some("55P03")) {
-            return Err(anyhow::Error::from(error)
-                .context("upload storage capacity busy; retry account deletion"));
+            return Ok(LeasedDeletion::CapacityBusy);
         }
         return Err(error.into());
     }

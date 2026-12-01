@@ -93,6 +93,9 @@ pub enum DeleteQuiesced {
     /// The lease expired or passed to another finalizer before the final
     /// transaction; nothing was deleted.
     LeaseLost,
+    /// Upload storage capacity, which precedes every account lock, was held
+    /// by another transaction; nothing was deleted (C9-18).
+    CapacityBusy,
 }
 
 impl DeletionRecoveryJob {

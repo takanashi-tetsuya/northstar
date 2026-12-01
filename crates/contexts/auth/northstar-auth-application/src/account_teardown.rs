@@ -4,16 +4,40 @@ use anyhow::Result;
 use std::future::Future;
 use uuid::Uuid;
 
+/// Which of an account's sessions a committed change tears down (C9-18).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum GenerationCutoff {
+    /// Sessions authorized below this committed generation.
+    Below(i64),
+    /// The account no longer exists: every session.
+    AccountRemoved,
+}
+
+impl GenerationCutoff {
+    /// The generation sent to other nodes, which tear down sessions below
+    /// it. A removed account is sent as the largest generation, which no
+    /// session reaches.
+    pub fn wire_generation(self) -> i64 {
+        match self {
+            Self::Below(generation) => generation,
+            Self::AccountRemoved => i64::MAX,
+        }
+    }
+}
+
 /// Effects of a committed account deletion, which replaces every session of the account.
 pub trait AccountTeardownEffects: Send + Sync {
     fn revoke_local_routes(&self, user_id: Uuid, bare_account_jid: &str);
     fn revoke_sm_sessions(&self, user_id: Uuid) -> impl Future<Output = Result<usize>> + Send;
-    fn committed_generation(&self, user_id: Uuid) -> impl Future<Output = Result<i64>> + Send;
+    fn teardown_cutoff(
+        &self,
+        user_id: Uuid,
+    ) -> impl Future<Output = Result<GenerationCutoff>> + Send;
     fn notify_generation_teardown(
         &self,
         bare_account_jid: &str,
         user_id: Uuid,
-        generation: i64,
+        cutoff: GenerationCutoff,
     ) -> impl Future<Output = Result<()>> + Send;
 }
 
@@ -28,21 +52,21 @@ pub async fn disconnect_account(
     }
     // Credentials are already committed. A read failure leaves the
     // periodic generation sweep responsible for cross-node teardown.
-    let generation = match effects.committed_generation(user_id).await {
-        Ok(generation) => generation,
+    let cutoff = match effects.teardown_cutoff(user_id).await {
+        Ok(cutoff) => cutoff,
         Err(error) => {
             tracing::error!(?error, %user_id, "could not load the post-mutation auth generation");
             return;
         }
     };
     if let Err(error) = effects
-        .notify_generation_teardown(bare_account_jid, user_id, generation)
+        .notify_generation_teardown(bare_account_jid, user_id, cutoff)
         .await
     {
         tracing::error!(
             ?error,
             %user_id,
-            auth_generation = generation,
+            ?cutoff,
             "cross-node account revocation was not acknowledged; maintenance will retry"
         );
     }
@@ -61,12 +85,13 @@ impl<R: AccountGenerationRepository> AccountGenerationService<R> {
         Self { repository }
     }
 
-    pub async fn committed_generation(&self, user_id: Uuid) -> Result<i64> {
-        Ok(self
-            .repository
-            .generation(user_id)
-            .await?
-            .unwrap_or(i64::MAX))
+    /// The cutoff of the account's committed generation, or every session
+    /// once the account is gone.
+    pub async fn teardown_cutoff(&self, user_id: Uuid) -> Result<GenerationCutoff> {
+        Ok(match self.repository.generation(user_id).await? {
+            Some(generation) => GenerationCutoff::Below(generation),
+            None => GenerationCutoff::AccountRemoved,
+        })
     }
 }
 
@@ -79,6 +104,10 @@ pub enum FinalizeAccountDeletion {
     /// deletion request and completes it. The account stays quiesced: a
     /// pending deletion cannot be re-enabled.
     Pending,
+    /// Upload storage capacity was held by another transaction. Nothing was
+    /// deleted and the lease was released, so the deletion can be retried;
+    /// the account stays quiesced (C9-18).
+    CapacityBusy,
 }
 
 #[cfg(test)]
@@ -93,8 +122,8 @@ mod tests {
     enum Call {
         Local(Uuid, String),
         Sm(Uuid),
-        Generation(Uuid),
-        Notify(String, Uuid, i64),
+        Cutoff(Uuid),
+        Notify(String, Uuid, GenerationCutoff),
     }
 
     #[derive(Clone, Copy)]
@@ -125,24 +154,24 @@ mod tests {
             Ok(2)
         }
 
-        async fn committed_generation(&self, user_id: Uuid) -> Result<i64> {
-            self.calls.lock().unwrap().push(Call::Generation(user_id));
+        async fn teardown_cutoff(&self, user_id: Uuid) -> Result<GenerationCutoff> {
+            self.calls.lock().unwrap().push(Call::Cutoff(user_id));
             if matches!(self.failure, Some(Failure::Generation)) {
                 anyhow::bail!("generation read failed");
             }
-            Ok(73)
+            Ok(GenerationCutoff::Below(73))
         }
 
         async fn notify_generation_teardown(
             &self,
             bare_account_jid: &str,
             user_id: Uuid,
-            generation: i64,
+            cutoff: GenerationCutoff,
         ) -> Result<()> {
             self.calls.lock().unwrap().push(Call::Notify(
                 bare_account_jid.to_owned(),
                 user_id,
-                generation,
+                cutoff,
             ));
             if matches!(self.failure, Some(Failure::Notification)) {
                 anyhow::bail!("notification failed");
@@ -164,8 +193,8 @@ mod tests {
         vec![
             Call::Local(USER_ID, ACCOUNT_JID.to_owned()),
             Call::Sm(USER_ID),
-            Call::Generation(USER_ID),
-            Call::Notify(ACCOUNT_JID.to_owned(), USER_ID, 73),
+            Call::Cutoff(USER_ID),
+            Call::Notify(ACCOUNT_JID.to_owned(), USER_ID, GenerationCutoff::Below(73)),
         ]
     }
 
@@ -206,9 +235,16 @@ mod tests {
     #[tokio::test]
     async fn deleted_account_uses_full_revocation_fence() {
         let service = AccountGenerationService::new(Stub(None));
-        assert_eq!(
-            service.committed_generation(Uuid::new_v4()).await.unwrap(),
-            i64::MAX
-        );
+        let cutoff = service.teardown_cutoff(Uuid::new_v4()).await.unwrap();
+        assert_eq!(cutoff, GenerationCutoff::AccountRemoved);
+        assert_eq!(cutoff.wire_generation(), i64::MAX);
+    }
+
+    #[tokio::test]
+    async fn a_present_account_tears_down_below_its_committed_generation() {
+        let service = AccountGenerationService::new(Stub(Some(5)));
+        let cutoff = service.teardown_cutoff(Uuid::new_v4()).await.unwrap();
+        assert_eq!(cutoff, GenerationCutoff::Below(5));
+        assert_eq!(cutoff.wire_generation(), 5);
     }
 }

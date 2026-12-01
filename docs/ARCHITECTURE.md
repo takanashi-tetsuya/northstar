@@ -587,6 +587,11 @@ current lease. A finalizer paused past its lease therefore deletes nothing
 and sends no post-deletion notification; the finalizer that took the request
 over performs them. No completion receipt is kept: the deleted account can no
 longer authenticate to retry, so a later finalizer reports the account missing.
+Busy upload storage capacity, whose NOWAIT lock precedes every account row, is
+a typed outcome rather than an error: nothing is deleted, the lease is
+released, the client receives `resource-constraint` and the worker retries on
+a later turn. Post-deletion teardown sends other nodes a typed cutoff: the
+committed generation, or every session once the account is gone.
 
 The transaction that deletes an account, on the XEP-0077 and the
 administrator path alike, also enqueues the `unsubscribe` (subscription `to`

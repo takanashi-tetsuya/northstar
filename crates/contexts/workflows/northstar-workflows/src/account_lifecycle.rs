@@ -21,6 +21,8 @@ pub use break_glass::{promote_administrator_break_glass, BreakGlassPromotion};
 pub use delete_federation::AccountDeletionFederation;
 #[cfg(any(test, feature = "test-support"))]
 pub use delete_projection::delete_user_with_roster;
+#[cfg(any(test, feature = "test-support"))]
+pub use delete_projection::delete_user_with_roster_outcome;
 pub use delete_projection::{
     delete_user_with_roster_audited, delete_user_with_roster_locked_in_transaction,
     AdminDeletionFence, LeasedDeletion, RemovedAccount, RemovedRosterItem,

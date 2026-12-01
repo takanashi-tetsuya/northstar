@@ -7,7 +7,7 @@ use crate::node::{
     ServerNode,
 };
 use northstar_auth_application::account_teardown::{
-    disconnect_account, AccountGenerationService, AccountTeardownEffects,
+    disconnect_account, AccountGenerationService, AccountTeardownEffects, GenerationCutoff,
 };
 use northstar_auth_postgres::account_teardown_repository::PostgresAccountGenerationRepository;
 use northstar_cluster::ClusterAccountTeardownNotifier;
@@ -43,18 +43,18 @@ impl AccountTeardownEffects for AccountTeardownRuntime {
         self.sm.revoke_user_with_teardown(user_id).await
     }
 
-    async fn committed_generation(&self, user_id: Uuid) -> anyhow::Result<i64> {
-        self.generation.committed_generation(user_id).await
+    async fn teardown_cutoff(&self, user_id: Uuid) -> anyhow::Result<GenerationCutoff> {
+        self.generation.teardown_cutoff(user_id).await
     }
 
     async fn notify_generation_teardown(
         &self,
         bare_account_jid: &str,
         user_id: Uuid,
-        generation: i64,
+        cutoff: GenerationCutoff,
     ) -> anyhow::Result<()> {
         self.notifier
-            .send_account_generation_teardown(bare_account_jid, user_id, generation)
+            .send_account_generation_teardown(bare_account_jid, user_id, cutoff.wire_generation())
             .await
     }
 }

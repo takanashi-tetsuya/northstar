@@ -4,6 +4,7 @@ use uuid::Uuid;
 
 mod attempt_disposition;
 mod bind2_metadata;
+mod deletion_outcome;
 mod fast_advertisement;
 mod host;
 mod repository;

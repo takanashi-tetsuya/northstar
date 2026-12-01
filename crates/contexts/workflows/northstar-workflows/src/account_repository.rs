@@ -186,6 +186,7 @@ impl<E: northstar_roster_postgres::RosterTransactionEffects> AccountRepository
                 }),
                 LeasedDeletion::Missing => DeleteQuiesced::Missing,
                 LeasedDeletion::LeaseLost => DeleteQuiesced::LeaseLost,
+                LeasedDeletion::CapacityBusy => DeleteQuiesced::CapacityBusy,
             },
         )
     }

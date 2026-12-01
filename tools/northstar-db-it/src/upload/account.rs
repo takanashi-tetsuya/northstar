@@ -535,17 +535,18 @@ async fn account_delete_and_upload_mutations_share_retryable_ledger_first_order(
         .fetch_one(&mut *cleanup_tx)
         .await
         .unwrap();
-    let delete_error = northstar_workflows::account_lifecycle::delete_user_with_roster(
-        &northstar_workflows::roster::WorkflowRosterEffects,
-        &pool,
-        user_id,
-        "example.test",
-    )
-    .await
-    .unwrap_err();
-    assert!(delete_error
-        .to_string()
-        .contains("upload storage capacity busy; retry account deletion"));
+    // The contention is a typed outcome, not error text (C9-18).
+    assert!(matches!(
+        northstar_workflows::account_lifecycle::delete_user_with_roster_outcome(
+            &northstar_workflows::roster::WorkflowRosterEffects,
+            &pool,
+            user_id,
+            "example.test",
+        )
+        .await
+        .unwrap(),
+        northstar_workflows::account_lifecycle::LeasedDeletion::CapacityBusy
+    ));
     cleanup_tx.rollback().await.unwrap();
 
     sqlx::query("DELETE FROM upload_cleanup_queue WHERE object_id=$1")

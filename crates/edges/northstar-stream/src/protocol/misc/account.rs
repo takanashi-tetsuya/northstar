@@ -8,6 +8,7 @@ use northstar_auth_application::account::{
     DeletionQuiesceOutcome, DeletionQuiesceRequest, PasswordChangeOutcome, PasswordChangeRequest,
     RegistrationOutcome, RegistrationRequest,
 };
+use northstar_auth_application::account_teardown::FinalizeAccountDeletion;
 use northstar_auth_core as auth;
 use northstar_xml_builder::stanza::{iq_result, stanza_error_type};
 use northstar_xml_builder::stream::stream_error;
@@ -465,35 +466,38 @@ impl<H: SessionHost> ProtocolSession<H> {
                 )));
             }
         }
-        match self.host.finalize_account_deletion(user.id).await {
-            // A pending deletion is committed and irreversible; the finalizer
-            // holding its lease completes it.
-            Ok(
-                northstar_auth_application::account_teardown::FinalizeAccountDeletion::Deleted
-                | northstar_auth_application::account_teardown::FinalizeAccountDeletion::Pending,
-            ) => {}
-            Ok(northstar_auth_application::account_teardown::FinalizeAccountDeletion::Missing) => {
-                return Ok(Action::Send(iq_registration_error(
-                    id,
-                    "registration-required",
-                )));
+        let outcome = self.host.finalize_account_deletion(user.id).await;
+        match &outcome {
+            Ok(FinalizeAccountDeletion::CapacityBusy) => {
+                tracing::warn!(user_id = %user.id, "XEP-0077 account deletion found upload storage capacity busy");
             }
             Err(error) => {
                 tracing::error!(?error, user_id = %user.id, "XEP-0077 account deletion failed");
-                return Ok(Action::Send(iq_registration_error(
-                    id,
-                    if error.to_string().contains("upload storage capacity busy") {
-                        "resource-constraint"
-                    } else {
-                        "internal-server-error"
-                    },
-                )));
             }
+            Ok(_) => {}
+        }
+        if let Some(condition) = unfinished_deletion_condition(&outcome) {
+            return Ok(Action::Send(iq_registration_error(id, condition)));
         }
         Ok(Action::SendManyAndClose(vec![
             iq_result(id, ""),
             stream_error("not-authorized"),
         ]))
+    }
+}
+
+/// The XEP-0077 condition for a deletion that did not finish, or `None`
+/// once it is committed. A pending deletion is committed and irreversible:
+/// the finalizer holding its lease completes it. Busy upload capacity
+/// deleted nothing and returned the lease, so the client may retry (C9-18).
+pub(crate) fn unfinished_deletion_condition(
+    outcome: &Result<FinalizeAccountDeletion>,
+) -> Option<&'static str> {
+    match outcome {
+        Ok(FinalizeAccountDeletion::Deleted | FinalizeAccountDeletion::Pending) => None,
+        Ok(FinalizeAccountDeletion::Missing) => Some("registration-required"),
+        Ok(FinalizeAccountDeletion::CapacityBusy) => Some("resource-constraint"),
+        Err(_) => Some("internal-server-error"),
     }
 }
 

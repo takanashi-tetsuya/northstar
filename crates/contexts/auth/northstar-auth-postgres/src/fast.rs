@@ -1,5 +1,6 @@
 use anyhow::{Context, Result};
 use northstar_auth_core as auth;
+pub use northstar_auth_core::credential::VerifiedFastToken;
 use northstar_time::{DateTime, Utc};
 use rand::RngCore;
 use sqlx::{PgPool, Postgres, Row, Transaction};
@@ -32,8 +33,7 @@ pub struct FastTokenIssue {
 
 #[derive(Clone, Debug, Default)]
 pub struct FastCommitPlan {
-    pub token_id: Option<Uuid>,
-    pub token_was_new: bool,
+    pub token: Option<VerifiedFastToken>,
     pub invalidate: bool,
     pub issue: Option<FastTokenIssue>,
 }
@@ -47,8 +47,7 @@ pub enum FastCommitOutcome {
 pub struct AuthenticatedFastToken {
     pub token: Zeroizing<String>,
     pub should_rotate: bool,
-    pub id: Uuid,
-    pub was_new: bool,
+    pub verified: VerifiedFastToken,
     pub auth_generation: i64,
     pub strong_auth_at: DateTime<Utc>,
     pub chain_expires_at: DateTime<Utc>,
@@ -60,8 +59,7 @@ impl std::fmt::Debug for AuthenticatedFastToken {
             .debug_struct("AuthenticatedFastToken")
             .field("token", &"[REDACTED]")
             .field("should_rotate", &self.should_rotate)
-            .field("id", &"[REDACTED]")
-            .field("was_new", &self.was_new)
+            .field("verified", &self.verified)
             .field("auth_generation", &self.auth_generation)
             .field("strong_auth_at", &self.strong_auth_at)
             .field("chain_expires_at", &self.chain_expires_at)
@@ -138,6 +136,25 @@ fn derived_token(master_key: &[u8], row: &FastTokenRow) -> Result<Zeroizing<Stri
     )?))
 }
 
+/// Serialize every FAST write of one device (C8-03). Each caller first holds
+/// the account's generation lock at SHARE strength and takes no `fast_tokens`
+/// row lock before this gate, so issuance, proof and finalization of one
+/// device lock its slots in one order, and two devices of one account never
+/// wait for each other. A hash collision only serializes two unrelated
+/// devices.
+async fn lock_fast_device(
+    tx: &mut Transaction<'_, Postgres>,
+    user_id: Uuid,
+    device_id: Uuid,
+) -> Result<()> {
+    sqlx::query("SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended($1, 0))")
+        .bind(format!("northstar.fast-device:{user_id}:{device_id}"))
+        .execute(&mut **tx)
+        .await
+        .context("could not take the FAST device gate")?;
+    Ok(())
+}
+
 /// Installs a pending token while retaining the current token.  This is the
 /// two-slot rotation rule from XEP-0484: the old credential is invalidated
 /// only once the client proves possession of the replacement.
@@ -200,6 +217,8 @@ pub async fn issue_fast_token_in_transaction(
     // Both mutation paths lock the user row before touching fast_tokens.
     // The runtime role cannot lock users directly; the reviewed capability
     // takes the same FOR SHARE lock on the enabled, current-generation row.
+    // The device gate then orders this upsert with the device's proofs and
+    // finalizations (C8-03).
     let eligible = sqlx::query_scalar::<_, DateTime<Utc>>(
         "SELECT clock_timestamp() WHERE northstar_lock_auth_generation($1,$2)",
     )
@@ -208,6 +227,7 @@ pub async fn issue_fast_token_in_transaction(
     .fetch_optional(&mut **tx)
     .await?;
     let now = eligible.context("FAST account credentials changed")?;
+    lock_fast_device(tx, user_id, device_id).await?;
     let (strong_auth_at, chain_expires_at) = inherited_chain.unwrap_or_else(|| {
         (
             now,
@@ -346,6 +366,7 @@ pub async fn authenticate_fast_token_in_transaction(
     if counter.is_some_and(|counter| counter < 0) || !auth::is_fast_mechanism(mechanism) {
         return Ok(FastAuthentication::Invalid);
     }
+    lock_fast_device(tx, user_id, device_id).await?;
     let candidates = select_candidates(
         tx,
         user_id,
@@ -414,8 +435,11 @@ pub async fn authenticate_fast_token_in_transaction(
     Ok(FastAuthentication::Success(AuthenticatedFastToken {
         token,
         should_rotate: !invalidate && row.should_rotate,
-        id: row.id,
-        was_new: row.slot == "new",
+        verified: VerifiedFastToken {
+            id: row.id,
+            device_id: row.device_id,
+            was_new: row.slot == "new",
+        },
         auth_generation: row.auth_generation,
         strong_auth_at: row.strong_auth_at,
         chain_expires_at: row.chain_expires_at,
@@ -428,16 +452,16 @@ pub async fn authenticate_fast_token_in_transaction(
 #[cfg(any(test, feature = "test-support"))]
 pub async fn finalize_fast_token(
     pool: &PgPool,
-    token_id: Uuid,
-    was_new: bool,
+    user_id: Uuid,
+    token: VerifiedFastToken,
     invalidate: bool,
     expected_auth_generation: i64,
 ) -> Result<bool> {
     let mut tx = pool.begin().await?;
     let finalized = finalize_fast_token_in_transaction(
         &mut tx,
-        token_id,
-        was_new,
+        user_id,
+        token,
         invalidate,
         expected_auth_generation,
     )
@@ -450,67 +474,69 @@ pub async fn finalize_fast_token(
     Ok(true)
 }
 
+/// Promote or revoke exactly the token one proof verified (C8-03).
+///
+/// The lock order is the one every FAST writer takes: the account's
+/// generation lock at the SHARE strength the credential phase already holds,
+/// then the device's FAST gate, then the token row. Nothing upgrades the
+/// account lock, so concurrent finalizers never wait on each other's account
+/// lock, and a password change or disablement either commits first (the
+/// generation check refuses) or waits for this transaction. The token is
+/// addressed by the verified identity, not discovered from its row.
 pub async fn finalize_fast_token_in_transaction(
     tx: &mut Transaction<'_, Postgres>,
-    token_id: Uuid,
-    was_new: bool,
+    user_id: Uuid,
+    token: VerifiedFastToken,
     invalidate: bool,
     expected_auth_generation: i64,
 ) -> Result<bool> {
-    // Lock the token and then its account in the order the former joined
-    // FOR UPDATE OF token,users took them. The account lock goes through the
-    // runtime row-lock capability because the runtime role has no UPDATE on
-    // users; its predicates are applied to the locked row version.
-    let row = sqlx::query(
-        "SELECT token.user_id,token.device_id
-         FROM fast_tokens token
-         WHERE token.id=$1 AND token.revoked_at IS NULL
-           AND token.expires_at > clock_timestamp()
-           AND token.chain_expires_at > clock_timestamp()
-           AND token.auth_generation=$2
-         FOR UPDATE OF token",
-    )
-    .bind(token_id)
-    .bind(expected_auth_generation)
-    .fetch_optional(&mut **tx)
-    .await?;
-    let Some(row) = row else {
-        return Ok(false);
-    };
-    let account_current = sqlx::query_scalar::<_, bool>(
-        "SELECT EXISTS(
-             SELECT 1 FROM northstar_lock_user_rows_update(ARRAY[$1::uuid]) locked
-              WHERE locked.auth_generation=$2 AND NOT locked.is_disabled
-         )",
-    )
-    .bind(row.get::<Uuid, _>("user_id"))
-    .bind(expected_auth_generation)
-    .fetch_one(&mut **tx)
-    .await?;
+    let account_current =
+        sqlx::query_scalar::<_, bool>("SELECT northstar_lock_auth_generation($1,$2)")
+            .bind(user_id)
+            .bind(expected_auth_generation)
+            .fetch_one(&mut **tx)
+            .await?;
     if !account_current {
         return Ok(false);
     }
-    if was_new {
-        let user_id: Uuid = row.get("user_id");
-        let device_id: Uuid = row.get("device_id");
+    lock_fast_device(tx, user_id, token.device_id).await?;
+    let locked = sqlx::query_scalar::<_, Uuid>(
+        "SELECT id FROM fast_tokens
+         WHERE id=$1 AND user_id=$2 AND device_id=$3
+           AND revoked_at IS NULL
+           AND expires_at > clock_timestamp()
+           AND chain_expires_at > clock_timestamp()
+           AND auth_generation=$4
+         FOR UPDATE",
+    )
+    .bind(token.id)
+    .bind(user_id)
+    .bind(token.device_id)
+    .bind(expected_auth_generation)
+    .fetch_optional(&mut **tx)
+    .await?;
+    if locked.is_none() {
+        return Ok(false);
+    }
+    if token.was_new {
         sqlx::query(
             "DELETE FROM fast_tokens
              WHERE user_id=$1 AND device_id=$2
                AND slot='current' AND id<>$3",
         )
         .bind(user_id)
-        .bind(device_id)
-        .bind(token_id)
+        .bind(token.device_id)
+        .bind(token.id)
         .execute(&mut **tx)
         .await?;
         sqlx::query("UPDATE fast_tokens SET slot='current' WHERE id=$1")
-            .bind(token_id)
+            .bind(token.id)
             .execute(&mut **tx)
             .await?;
     }
     if invalidate {
         sqlx::query("UPDATE fast_tokens SET revoked_at=NOW() WHERE id=$1")
-            .bind(token_id)
+            .bind(token.id)
             .execute(&mut **tx)
             .await?;
     }
@@ -529,11 +555,11 @@ pub async fn commit_fast_state_in_transaction(
     expected_auth_generation: i64,
     plan: &FastCommitPlan,
 ) -> Result<FastCommitOutcome> {
-    if let Some(token_id) = plan.token_id {
+    if let Some(token) = plan.token {
         if !finalize_fast_token_in_transaction(
             tx,
-            token_id,
-            plan.token_was_new,
+            user_id,
+            token,
             plan.invalidate,
             expected_auth_generation,
         )
@@ -647,8 +673,11 @@ mod tests {
         let authenticated = AuthenticatedFastToken {
             token: Zeroizing::new(secret.to_owned()),
             should_rotate: false,
-            id: Uuid::nil(),
-            was_new: false,
+            verified: VerifiedFastToken {
+                id: Uuid::from_u128(0x5ec4e7),
+                device_id: Uuid::nil(),
+                was_new: false,
+            },
             auth_generation: 7,
             strong_auth_at: Utc::now(),
             chain_expires_at: Utc::now(),
@@ -657,6 +686,8 @@ mod tests {
             assert!(formatted.contains("[REDACTED]"));
             assert!(!formatted.contains(secret));
         }
+        let authenticated = format!("{authenticated:?}");
+        assert!(!authenticated.contains(&Uuid::from_u128(0x5ec4e7).to_string()));
     }
 
     #[test]

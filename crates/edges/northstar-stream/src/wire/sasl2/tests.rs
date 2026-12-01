@@ -32,8 +32,13 @@ fn request_and_context_debug_redact_all_bearer_material() {
         request,
         fast_should_rotate: false,
         awaiting_initial_response: false,
-        fast_token_id: Some(token_id),
-        fast_token_was_new: false,
+        fast_token: Some(
+            northstar_auth_application::authentication::VerifiedFastToken {
+                id: token_id,
+                device_id: Uuid::new_v4(),
+                was_new: false,
+            },
+        ),
         fast_invalidate: false,
         authenticated_generation: Some(7),
         inherited_fast_chain: None,

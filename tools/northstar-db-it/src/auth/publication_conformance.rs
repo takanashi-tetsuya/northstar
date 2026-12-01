@@ -397,7 +397,11 @@ async fn unbound_credential_receipts_follow_commit_and_preserve_explicit_refusal
     ] {
         let prepared = PreparedCredential::new(frame, connection, 0, CredentialKind::UnboundFast);
         let plan = FastCommitPlan {
-            token_id: missing_token.then_some(Uuid::from_u128(0x573_90605)),
+            token: missing_token.then_some(VerifiedFastToken {
+                id: Uuid::from_u128(0x573_90605),
+                device_id: device.unwrap_or(user),
+                was_new: false,
+            }),
             ..FastCommitPlan::default()
         };
         let blocker = if device.is_some() && generation == 0 && !missing_token {

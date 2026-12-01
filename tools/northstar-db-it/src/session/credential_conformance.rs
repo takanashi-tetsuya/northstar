@@ -1,4 +1,6 @@
-use northstar_auth_application::authentication::{publication::*, FastCommitPlan};
+use northstar_auth_application::authentication::{
+    publication::*, FastCommitPlan, VerifiedFastToken,
+};
 use northstar_session_application::sm::{
     BindingFinalizationOutcome, BindingReservationOutcome, SmResumeFinalizationOutcome,
     SmResumeFinalizationRequest, SmService,
@@ -54,7 +56,11 @@ async fn binding_credential_receipts_follow_commit_and_keep_reservation_and_fast
         let frame = Uuid::from_u128(0x573_906400 + ordinal);
         let prepared = PreparedCredential::new(frame, connection, 0, CredentialKind::Binding);
         let plan = FastCommitPlan {
-            token_id: Some(Uuid::from_u128(0x573_906500)),
+            token: Some(VerifiedFastToken {
+                id: Uuid::from_u128(0x573_906500),
+                device_id: Uuid::from_u128(0x573_906501),
+                was_new: false,
+            }),
             ..FastCommitPlan::default()
         };
         let result = service
@@ -245,7 +251,11 @@ async fn resume_credential_receipts_keep_activation_privacy_and_fast_rollback_si
         let frame = Uuid::from_u128(0x573_907000 + ordinal);
         let prepared = PreparedCredential::new(frame, connection, 0, CredentialKind::Resume);
         let plan = FastCommitPlan {
-            token_id: Some(Uuid::from_u128(0x573_907100)),
+            token: Some(VerifiedFastToken {
+                id: Uuid::from_u128(0x573_907100),
+                device_id: Uuid::from_u128(0x573_907101),
+                was_new: false,
+            }),
             ..FastCommitPlan::default()
         };
         let result = service

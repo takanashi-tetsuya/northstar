@@ -130,6 +130,12 @@ if [[ "$scope" == "all" || "$scope" == "fast" ]]; then
     auth::fast::durable_fast_tokens_support_optional_counts_replay_and_status_revocation
   run_exact_ignored \
     auth::fast::bind2_fast_side_effects_rollback_with_route_sql_and_commit_failures
+  run_exact_ignored \
+    auth::fast::lock_order::fast_finalizers_never_wait_for_each_others_account_lock
+  run_exact_ignored \
+    auth::fast::lock_order::one_devices_fast_finalizers_serialize_on_its_gate
+  run_exact_ignored \
+    auth::fast::lock_order::a_fast_finalizer_waits_for_a_credential_change_before_locking_its_token
 fi
 if [[ "$scope" == "all" || "$scope" == "commands" ]]; then
   run_exact_ignored \

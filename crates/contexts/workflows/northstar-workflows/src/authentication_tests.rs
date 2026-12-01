@@ -178,8 +178,11 @@ fn credential_service(cut: CredentialCut) -> AuthenticationService<CredentialRep
 }
 fn credential_plan() -> FastCommitPlan {
     FastCommitPlan {
-        token_id: Some(Uuid::from_u128(8)),
-        token_was_new: true,
+        token: Some(VerifiedFastToken {
+            id: Uuid::from_u128(8),
+            device_id: Uuid::from_u128(9),
+            was_new: true,
+        }),
         invalidate: true,
         issue: Some(FastTokenIssue {
             device_id: Uuid::from_u128(9),
@@ -693,7 +696,7 @@ async fn authentication_service_fences_all_credential_and_inline_state_transitio
         AuthenticationResult::Authenticated(success) => success,
         _ => panic!("valid FAST proof was rejected"),
     };
-    let (fast_user, responder, _, _, _, authenticated_generation, _, _) = fast_success.into_parts();
+    let (fast_user, responder, _, _, authenticated_generation, _, _) = fast_success.into_parts();
     assert_eq!(fast_user.id, dave_id);
     assert_eq!(authenticated_generation, dave_generation);
     assert_eq!(responder.len(), 32);
@@ -745,15 +748,18 @@ fn fast_service_dto_conversions_keep_secrets_move_only() {
     let round_trip_issue = FastTokenIssue::from(db_issue);
     assert_eq!(round_trip_issue, service_issue);
 
+    let verified = VerifiedFastToken {
+        id: token_id,
+        device_id,
+        was_new: true,
+    };
     let service_plan = FastCommitPlan {
-        token_id: Some(token_id),
-        token_was_new: true,
+        token: Some(verified),
         invalidate: true,
         issue: Some(service_issue),
     };
     let db_plan = northstar_auth_postgres::fast::FastCommitPlan::from(&service_plan);
-    assert_eq!(db_plan.token_id, Some(token_id));
-    assert!(db_plan.token_was_new);
+    assert_eq!(db_plan.token, Some(verified));
     assert!(db_plan.invalidate);
     assert!(db_plan.issue.is_some());
 

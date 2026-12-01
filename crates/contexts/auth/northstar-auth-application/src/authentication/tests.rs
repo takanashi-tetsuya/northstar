@@ -559,8 +559,11 @@ async fn observed_services_preserve_repository_results_and_reject_publication_mi
             );
             let observation = prepared.observation();
             let plan = FastCommitPlan {
-                token_id: Some(Uuid::from_u128(6)),
-                token_was_new: true,
+                token: Some(VerifiedFastToken {
+                    id: Uuid::from_u128(6),
+                    device_id: stage().device_id,
+                    was_new: true,
+                }),
                 invalidate: true,
                 issue: Some(FastTokenIssue {
                     device_id: stage().device_id,

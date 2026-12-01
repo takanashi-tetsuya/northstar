@@ -182,10 +182,31 @@ pub struct FastTokenIssue {
     pub inherited_chain: Option<(DateTime<Utc>, DateTime<Utc>)>,
 }
 
+/// The FAST token one verified proof selected (C8-03): the exact row its
+/// finalization may promote or revoke, and the device whose FAST gate
+/// serializes that finalization with the device's other FAST writers.
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub struct VerifiedFastToken {
+    pub id: Uuid,
+    pub device_id: Uuid,
+    /// The token was in the pending `new` slot when its proof verified.
+    pub was_new: bool,
+}
+
+impl std::fmt::Debug for VerifiedFastToken {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("VerifiedFastToken")
+            .field("id", &"[REDACTED]")
+            .field("device_id", &self.device_id)
+            .field("was_new", &self.was_new)
+            .finish()
+    }
+}
+
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct FastCommitPlan {
-    pub token_id: Option<Uuid>,
-    pub token_was_new: bool,
+    pub token: Option<VerifiedFastToken>,
     pub invalidate: bool,
     pub issue: Option<FastTokenIssue>,
 }

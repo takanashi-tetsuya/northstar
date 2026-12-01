@@ -546,8 +546,11 @@ async fn observed_sm_services_preserve_exact_requests_and_commit_cuts() {
             .unwrap();
             let prepared = PreparedCredential::new(Uuid::from_u128(1), Uuid::from_u128(3), 0, kind);
             let plan = FastCommitPlan {
-                token_id: Some(Uuid::from_u128(10)),
-                token_was_new: true,
+                token: Some(northstar_auth_core::credential::VerifiedFastToken {
+                    id: Uuid::from_u128(10),
+                    device_id: Uuid::from_u128(4),
+                    was_new: true,
+                }),
                 invalidate: true,
                 issue: None,
             };

@@ -241,7 +241,11 @@ Key ownership:
   the account incarnation phase two admitted (in its binding, or for an
   inline resume as the receipt's resumed authority), and its publication
   rechecks it under the account lock even without a device stage; only an
-  unbound continuation publishes without SQL.
+  unbound continuation publishes without SQL. Every FAST writer (issuance,
+  proof, finalization) takes the account's generation lock at SHARE
+  strength, then a per-device advisory gate, then token rows; finalization
+  addresses the exact token its proof verified and never upgrades the
+  account lock.
 - Retractions validate owner projections and compute content commitments before
   persistence. Tombstones, action archives and delivery share one repository
   transaction, including replay and account fences.

@@ -57,8 +57,7 @@ pub struct Sasl2Context {
     pub request: Sasl2Request,
     pub fast_should_rotate: bool,
     pub awaiting_initial_response: bool,
-    pub fast_token_id: Option<Uuid>,
-    pub fast_token_was_new: bool,
+    pub fast_token: Option<northstar_auth_application::authentication::VerifiedFastToken>,
     pub fast_invalidate: bool,
     pub authenticated_generation: Option<i64>,
     pub inherited_fast_chain: Option<(
@@ -102,8 +101,7 @@ impl std::fmt::Debug for Sasl2Context {
             .field("request", &self.request)
             .field("fast_should_rotate", &self.fast_should_rotate)
             .field("awaiting_initial_response", &self.awaiting_initial_response)
-            .field("fast_token_id", &self.fast_token_id.map(|_| "[REDACTED]"))
-            .field("fast_token_was_new", &self.fast_token_was_new)
+            .field("fast_token", &self.fast_token)
             .field("fast_invalidate", &self.fast_invalidate)
             .field("authenticated_generation", &self.authenticated_generation)
             .field("inherited_fast_chain", &self.inherited_fast_chain)

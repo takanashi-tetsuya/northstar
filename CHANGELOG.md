@@ -197,6 +197,10 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   resumption without a device identifier is published: a password change,
   disable or account recreation committed between authentication and the
   success response now refuses the session instead of making it routable.
+- Stop concurrent FAST logins of one account from deadlocking each other in
+  PostgreSQL: finalization no longer upgrades its account lock, and every
+  FAST write of a device now runs in one lock order behind a per-device
+  gate, so logins on other devices of the account never wait for it.
 
 ## [0.2.0] - Release notes (publication date: GitHub Releases)
 

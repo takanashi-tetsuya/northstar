@@ -454,7 +454,7 @@ mod host_ports {
             assert_eq!(_request.max_stanzas, 32);
             assert_eq!(_request.max_bytes, 16384);
             if let Some(plan) = _request.fast_plan {
-                assert!(plan.token_id.is_none());
+                assert!(plan.token.is_none());
                 assert!(plan.issue.is_none());
             }
             if self.resume_success || self.resume_contradiction {

@@ -1646,8 +1646,11 @@ fn publication_and_credential_commands_keep_original_identity_and_phase() {
         let user = Uuid::from_u128(2);
         let device = Uuid::from_u128(4);
         let plan = FastCommitPlan {
-            token_id: Some(Uuid::from_u128(10)),
-            token_was_new: true,
+            token: Some(northstar_auth_core::credential::VerifiedFastToken {
+                id: Uuid::from_u128(10),
+                device_id: device,
+                was_new: true,
+            }),
             invalidate: true,
             issue: None,
         };
@@ -1749,6 +1752,7 @@ fn publication_and_credential_commands_keep_original_identity_and_phase() {
                     "connection",
                     "device",
                     "token",
+                    "token device",
                     "token new",
                     "invalidate",
                     "issue",
@@ -1759,6 +1763,7 @@ fn publication_and_credential_commands_keep_original_identity_and_phase() {
                     "connection",
                     "device",
                     "token",
+                    "token device",
                     "token new",
                     "invalidate",
                     "issue",
@@ -1772,6 +1777,7 @@ fn publication_and_credential_commands_keep_original_identity_and_phase() {
                     "connection",
                     "device",
                     "token",
+                    "token device",
                     "token new",
                     "invalidate",
                     "issue",
@@ -1797,8 +1803,11 @@ fn publication_and_credential_commands_keep_original_identity_and_phase() {
                     "generation" => actual.expected_auth_generation += 1,
                     "connection" => actual.connection_id = Uuid::from_u128(99),
                     "device" => actual.user_agent_id = None,
-                    "token" => actual_plan.token_id = None,
-                    "token new" => actual_plan.token_was_new = false,
+                    "token" => actual_plan.token = None,
+                    "token device" => {
+                        actual_plan.token.as_mut().unwrap().device_id = Uuid::from_u128(99)
+                    }
+                    "token new" => actual_plan.token.as_mut().unwrap().was_new = false,
                     "invalidate" => actual_plan.invalidate = false,
                     "issue" => {
                         actual_plan.issue = Some(northstar_auth_core::credential::FastTokenIssue {

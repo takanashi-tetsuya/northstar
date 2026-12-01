@@ -3,6 +3,8 @@ use northstar_auth_postgres::fast::*;
 use sqlx::PgPool;
 use uuid::Uuid;
 
+mod lock_order;
+
 #[tokio::test]
 #[ignore = "requires an isolated TEST_DATABASE_URL PostgreSQL database"]
 async fn durable_fast_tokens_support_optional_counts_replay_and_status_revocation() {
@@ -252,8 +254,8 @@ async fn durable_fast_tokens_support_optional_counts_replay_and_status_revocatio
     assert!(!rotating_verified.should_rotate);
     assert!(finalize_fast_token(
         &restarted_pool,
-        rotating_verified.id,
-        rotating_verified.was_new,
+        user_id,
+        rotating_verified.verified,
         true,
         rotating_verified.auth_generation,
     )
@@ -316,8 +318,7 @@ async fn durable_fast_tokens_support_optional_counts_replay_and_status_revocatio
     };
     assert!(current_verified.should_rotate);
     let replacement_plan = FastCommitPlan {
-        token_id: Some(current_verified.id),
-        token_was_new: current_verified.was_new,
+        token: Some(current_verified.verified),
         invalidate: false,
         issue: Some(FastTokenIssue {
             device_id: replacement_device,
@@ -372,11 +373,11 @@ async fn durable_fast_tokens_support_optional_counts_replay_and_status_revocatio
         FastAuthentication::Success(verified) => verified,
         other => panic!("expected pending FAST replacement success, got {other:?}"),
     };
-    assert!(replacement_verified.was_new);
+    assert!(replacement_verified.verified.was_new);
     assert!(finalize_fast_token(
         &pool,
-        replacement_verified.id,
-        true,
+        user_id,
+        replacement_verified.verified,
         false,
         replacement_verified.auth_generation,
     )
@@ -390,7 +391,7 @@ async fn durable_fast_tokens_support_optional_counts_replay_and_status_revocatio
     .fetch_all(&pool)
     .await
     .unwrap();
-    assert_eq!(remaining_ids, vec![replacement_verified.id]);
+    assert_eq!(remaining_ids, vec![replacement_verified.verified.id]);
     assert_eq!(
         outcomes
             .iter()
@@ -411,8 +412,8 @@ async fn durable_fast_tokens_support_optional_counts_replay_and_status_revocatio
     };
     assert!(finalize_fast_token(
         &pool,
-        original.id,
-        original.was_new,
+        user_id,
+        original.verified,
         false,
         original.auth_generation,
     )
@@ -466,8 +467,8 @@ async fn durable_fast_tokens_support_optional_counts_replay_and_status_revocatio
     assert_eq!(promoted.chain_expires_at, original.chain_expires_at);
     assert!(finalize_fast_token(
         &pool,
-        promoted.id,
-        promoted.was_new,
+        user_id,
+        promoted.verified,
         false,
         promoted.auth_generation,
     )
@@ -712,8 +713,7 @@ async fn bind2_fast_side_effects_rollback_with_route_sql_and_commit_failures() {
         other => panic!("expected FAST success, got {other:?}"),
     };
     let plan = FastCommitPlan {
-        token_id: Some(verified.id),
-        token_was_new: verified.was_new,
+        token: Some(verified.verified),
         invalidate: false,
         issue: Some(FastTokenIssue {
             device_id,
@@ -746,7 +746,7 @@ async fn bind2_fast_side_effects_rollback_with_route_sql_and_commit_failures() {
         FastCommitOutcome::Committed(Some(_))
     ));
     tx.rollback().await.unwrap();
-    assert_bind_side_effects_absent(&pool, user_id, device_id, verified.id).await;
+    assert_bind_side_effects_absent(&pool, user_id, device_id, verified.verified.id).await;
 
     // Exercise the production unbound-SASL2 helper. A late issuance
     // error occurs after both epoch allocation and promotion SQL have
@@ -763,7 +763,7 @@ async fn bind2_fast_side_effects_rollback_with_route_sql_and_commit_failures() {
     )
     .await
     .is_err());
-    assert_bind_side_effects_absent(&pool, user_id, device_id, verified.id).await;
+    assert_bind_side_effects_absent(&pool, user_id, device_id, verified.verified.id).await;
 
     // Force a real commit-time PostgreSQL failure with a deferred FK.
     // The FAST/epoch writes share that transaction and must roll back.
@@ -802,7 +802,7 @@ async fn bind2_fast_side_effects_rollback_with_route_sql_and_commit_failures() {
         .await
         .unwrap();
     assert!(tx.commit().await.is_err());
-    assert_bind_side_effects_absent(&pool, user_id, device_id, verified.id).await;
+    assert_bind_side_effects_absent(&pool, user_id, device_id, verified.verified.id).await;
 }
 
 async fn assert_bind_side_effects_absent(

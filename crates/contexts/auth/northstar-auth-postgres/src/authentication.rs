@@ -483,8 +483,7 @@ impl From<&FastTokenIssue> for crate::fast::FastTokenIssue {
 impl From<crate::fast::FastCommitPlan> for FastCommitPlan {
     fn from(plan: crate::fast::FastCommitPlan) -> Self {
         Self {
-            token_id: plan.token_id,
-            token_was_new: plan.token_was_new,
+            token: plan.token,
             invalidate: plan.invalidate,
             issue: plan.issue.map(Into::into),
         }
@@ -493,8 +492,7 @@ impl From<crate::fast::FastCommitPlan> for FastCommitPlan {
 impl From<FastCommitPlan> for crate::fast::FastCommitPlan {
     fn from(plan: FastCommitPlan) -> Self {
         Self {
-            token_id: plan.token_id,
-            token_was_new: plan.token_was_new,
+            token: plan.token,
             invalidate: plan.invalidate,
             issue: plan.issue.map(Into::into),
         }
@@ -503,8 +501,7 @@ impl From<FastCommitPlan> for crate::fast::FastCommitPlan {
 impl From<&FastCommitPlan> for crate::fast::FastCommitPlan {
     fn from(plan: &FastCommitPlan) -> Self {
         Self {
-            token_id: plan.token_id,
-            token_was_new: plan.token_was_new,
+            token: plan.token,
             invalidate: plan.invalidate,
             issue: plan.issue.as_ref().map(Into::into),
         }

@@ -147,8 +147,7 @@ impl<H: SessionHost> ProtocolSession<H> {
             user,
             responder,
             should_rotate,
-            fast_token_id,
-            fast_token_was_new,
+            fast_token,
             authenticated_generation,
             strong_auth_at,
             chain_expires_at,
@@ -198,8 +197,7 @@ impl<H: SessionHost> ProtocolSession<H> {
             request,
             fast_should_rotate: should_rotate,
             awaiting_initial_response: false,
-            fast_token_id: Some(fast_token_id),
-            fast_token_was_new,
+            fast_token: Some(fast_token),
             fast_invalidate: fast.invalidate,
             authenticated_generation: Some(authenticated_generation),
             inherited_fast_chain: Some((strong_auth_at, chain_expires_at)),
@@ -240,8 +238,7 @@ impl<H: SessionHost> ProtocolSession<H> {
                 }
             });
         northstar_auth_application::authentication::FastCommitPlan {
-            token_id: context.fast_token_id,
-            token_was_new: context.fast_token_was_new,
+            token: context.fast_token,
             invalidate: context.fast_invalidate,
             issue,
         }

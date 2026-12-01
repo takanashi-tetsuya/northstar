@@ -2363,6 +2363,7 @@ C6-15、C7-03、C7-08、C7-12、C7-16），其他採審計的預設。C6 與 C7 
 | WP-774 | 完成：C9-19：`ensure_bootstrap_admin_account` 在兩種 cfg 都經 `northstar_user_create_bootstrap_admin` 能力建立首位管理員，能力因 users 非空而拒絕時重讀帳號：同設定的並行節點觀察到已提交的贏家（`BootstrapAdminOutcome::Current`）而不讓啟動失敗；其他名稱或同名非管理員仍失敗。新增 `auth::bootstrap_admin` 兩個 schema 隔離測試，不需 migration | 見 `git log --grep '\[WP-774\]'` |
 | WP-775 | 完成：C9-10／C9-11：migration 0169 新增 `public_registration_admissions`（每筆公開註冊一列、無 `users` 外鍵，刪除帳號不退額度，管理員與 bootstrap 建立的帳號不計），以相同簽章重建並重新釘選 `northstar_user_register`：在註冊小時鎖下刪除逾一小時的紀錄、以紀錄數判斷上限並寫入新列；邀請在列鎖取得後以 `clock_timestamp()` 判斷到期。HTTP 預檢改讀紀錄表（runtime 僅 `SELECT`）；新增 `auth::registration_admissions` 兩個 schema 隔離測試 | 見 `git log --grep '\[WP-775\]'` |
 | WP-776 | 完成：C9-09：節點快取的註冊關閉位元只用於表單、IBR 流程清單與功能宣告；提交只受靜態相依鎖否決，HTTP 在取得冪等租約後、XMPP 在驗證 PoW 前於交易內讀 `admin_runtime_settings.registration_closed`（缺列視為關閉）。`HttpRegistrationAvailability` 不再持有快取旗標；串流主機新增 `registration_is_locked()`；更新應用、串流與資料庫測試 | 見 `git log --grep '\[WP-776\]'` |
+| WP-777 | 完成：C9-12：HTTP 註冊在 PoW 標記提交後遇到可自行解除的拒絕（關閉、每小時上限、帳號容量、密碼工作過載）時，以 `yield_idempotency_lease_in_tx` 讓出租約而非刪除，同一請求重試保留標記、不需新證明；其他請求不能借用已消耗的證明，被接手的舊 worker 被租約 token 隔離。已持標記的重試在預檢遇到關閉或上限時同樣讓出；`refusal_keeps_proof_marker` 分類可解除與終局拒絕。新增 `transient_refusal` 資料庫測試，不需 migration | 見 `git log --grep '\[WP-777\]'` |
 
 讀寫規則：
 

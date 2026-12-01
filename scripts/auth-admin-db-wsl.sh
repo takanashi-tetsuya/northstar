@@ -93,6 +93,8 @@ if [[ "$scope" == "all" || "$scope" == "users" ]]; then
   run_exact_ignored \
     auth::account_repository_registration_guard::registration_guard_consumes_v2_proof_with_marker_and_fences_old_worker
   run_exact_ignored \
+    auth::account_repository_registration_guard::transient_refusal::a_transient_refusal_after_the_proof_keeps_the_marker_for_the_exact_retry_only
+  run_exact_ignored \
     auth::invitation_issuer::an_invitation_outlives_its_creators_demotion_disablement_and_deletion
   run_exact_ignored \
     auth::bootstrap_admin::concurrent_nodes_with_one_configuration_create_one_administrator

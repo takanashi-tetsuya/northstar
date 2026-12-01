@@ -116,8 +116,12 @@ either current/previous generation can verify its own rows.
 Proof deletion, actor advancement and an idempotent HTTP mutation or durable
 message admission still share one database transaction. A rollback restores
 the proof. An exact idempotency replay uses its already committed guard marker
-and does not consume a second challenge. Changing method, path, body, subject
-or actor fails after atomically consuming and penalizing the invalid attempt.
+and does not consume a second challenge. HTTP registration keeps that marker
+after password-work overload and after refusals that clear on their own
+(registration closed, hourly limit or account capacity reached), so the exact
+retry needs no new proof; any other refusal releases the request. Changing
+method, path, body, subject or actor fails after atomically consuming and
+penalizing the invalid attempt.
 
 ## v1 migration window
 

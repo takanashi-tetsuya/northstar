@@ -988,19 +988,35 @@ pub async fn yield_idempotency_lease(
     pool: &sqlx::PgPool,
     lease: &IdempotencyLease,
 ) -> Result<bool> {
-    Ok(sqlx::query(
-        "UPDATE api_idempotency_records
-         SET lease_expires_at=clock_timestamp(),updated_at=clock_timestamp()
-         WHERE id=$1 AND state='started' AND lease_token=$2
-           AND lease_expires_at > clock_timestamp()",
-    )
-    .bind(lease.record_id)
-    .bind(lease.lease_token)
-    .execute(pool)
-    .await?
-    .rows_affected()
+    Ok(sqlx::query(YIELD_IDEMPOTENCY_LEASE)
+        .bind(lease.record_id)
+        .bind(lease.lease_token)
+        .execute(pool)
+        .await?
+        .rows_affected()
         == 1)
 }
+
+/// Transactional counterpart of [`yield_idempotency_lease`], used when the
+/// request's refusal commits in the same transaction, so the refusal and the
+/// yielded lease become visible together.
+pub async fn yield_idempotency_lease_in_tx(
+    tx: &mut Transaction<'_, Postgres>,
+    lease: &IdempotencyLease,
+) -> Result<bool> {
+    Ok(sqlx::query(YIELD_IDEMPOTENCY_LEASE)
+        .bind(lease.record_id)
+        .bind(lease.lease_token)
+        .execute(&mut **tx)
+        .await?
+        .rows_affected()
+        == 1)
+}
+
+const YIELD_IDEMPOTENCY_LEASE: &str = "UPDATE api_idempotency_records
+     SET lease_expires_at=clock_timestamp(),updated_at=clock_timestamp()
+     WHERE id=$1 AND state='started' AND lease_token=$2
+       AND lease_expires_at > clock_timestamp()";
 
 /// Transactional counterpart used when a deterministic anti-abuse denial has
 /// already changed one-use challenge or penalty state. Deleting the lease and

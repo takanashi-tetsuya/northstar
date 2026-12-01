@@ -59,9 +59,8 @@ impl<E: northstar_roster_postgres::RosterTransactionEffects> PostgresAccountRepo
             }
         };
 
-        // A replay precedes policy checks. For a fresh lease, abandon and
-        // commit the cheap reservation together with the policy decision.
-        // Closure is read from the database, not from the node's cached
+        // A replay precedes policy checks. A policy refusal releases or
+        // yields the cheap reservation in the same transaction. Closure is read from the database, not from the node's cached
         // setting, before proof verification and password work (C9-09).
         let closed = request.availability.is_locked()
             || northstar_auth_postgres::users::registration_closed_in_tx(&mut reservation).await?;
@@ -72,12 +71,24 @@ impl<E: northstar_roster_postgres::RosterTransactionEffects> PostgresAccountRepo
                 >= i64::from(policy.registration_rate_per_hour)
         };
         if closed || rate_limited {
-            if !northstar_operations_postgres::api_control::abandon_idempotency_lease_in_tx(
-                &mut reservation,
-                &lease,
-            )
-            .await?
-            {
+            // Both refusals clear without a change to the request. A retry
+            // whose proof an earlier attempt already consumed keeps that
+            // committed marker (C9-12); a request without one has nothing
+            // to keep and releases its reservation.
+            let released = if lease.guard_verified {
+                northstar_operations_postgres::api_control::yield_idempotency_lease_in_tx(
+                    &mut reservation,
+                    &lease,
+                )
+                .await?
+            } else {
+                northstar_operations_postgres::api_control::abandon_idempotency_lease_in_tx(
+                    &mut reservation,
+                    &lease,
+                )
+                .await?
+            };
+            if !released {
                 reservation.rollback().await?;
                 return Ok(Outcome::LeaseLost);
             }
@@ -270,12 +281,24 @@ impl<E: northstar_roster_postgres::RosterTransactionEffects> PostgresAccountRepo
                 Ok(Outcome::Rejected(body))
             }
             crate::account_lifecycle::GuardedRegistrationOutcome::Rejected(error) => {
-                if !northstar_operations_postgres::api_control::abandon_idempotency_lease_in_tx(
-                    &mut publication,
-                    &lease,
-                )
-                .await?
-                {
+                // The proof marker committed before password work. A refusal
+                // that can clear on its own yields the lease and keeps the
+                // marker for the exact retry, as password-work overload
+                // does; any other refusal releases the reservation (C9-12).
+                let released = if refusal_keeps_proof_marker(&error) {
+                    northstar_operations_postgres::api_control::yield_idempotency_lease_in_tx(
+                        &mut publication,
+                        &lease,
+                    )
+                    .await?
+                } else {
+                    northstar_operations_postgres::api_control::abandon_idempotency_lease_in_tx(
+                        &mut publication,
+                        &lease,
+                    )
+                    .await?
+                };
+                if !released {
                     publication.rollback().await?;
                     return Ok(Outcome::LeaseLost);
                 }
@@ -310,3 +333,25 @@ impl<E: northstar_roster_postgres::RosterTransactionEffects> PostgresAccountRepo
         }
     }
 }
+
+/// Whether a registration refusal can clear without any change to the
+/// request: an administrator reopens registration, the hourly admission
+/// window moves on, account capacity is freed or password work drains. The
+/// exact retry of such a request keeps its committed proof marker; every
+/// other refusal is final for that request (C9-12).
+fn refusal_keeps_proof_marker(error: &northstar_auth_postgres::users::RegistrationError) -> bool {
+    use northstar_auth_postgres::users::RegistrationError as Error;
+    match error {
+        Error::Closed
+        | Error::RateLimited
+        | Error::CapacityExhausted
+        | Error::PasswordWorkOverloaded => true,
+        Error::InvalidUsername(_)
+        | Error::InvitationRejected
+        | Error::UsernameTaken
+        | Error::Internal(_) => false,
+    }
+}
+
+#[cfg(test)]
+mod tests;

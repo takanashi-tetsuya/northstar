@@ -157,6 +157,9 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   a node whose cached setting still reads closed no longer refuses the
   submission, and a node whose cached setting still reads open refuses it
   before consuming the proof of work or deriving the password.
+- Let an HTTP registration retry with the same idempotency key and body
+  after a refusal that clears on its own (registration closed, hourly limit
+  or account capacity reached) without solving a new proof of work.
 
 ## [0.2.0] - Release notes (publication date: GitHub Releases)
 

@@ -189,7 +189,7 @@ impl HttpLoginRepository for PostgresHttpLoginRepository {
                 guard_tx.rollback().await?;
                 return Ok(Outcome::LeaseLost);
             }
-            let requirement = northstar_abuse_postgres::transaction::current_requirement_in_tx(
+            let requirement = northstar_abuse_postgres::transaction::advance_requirement_in_tx(
                 &mut guard_tx,
                 &self.abuse,
                 AbuseAction::Login,

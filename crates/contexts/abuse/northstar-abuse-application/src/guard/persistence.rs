@@ -230,7 +230,10 @@ impl AbuseGuard {
         }
     }
 
-    pub fn current_requirement_decision(
+    /// The requirement decision [`AbuseGuard::advance_requirement`] applies
+    /// to locked persistent states: it decays them and merges the previous
+    /// key's states in place before deriving the requirement.
+    pub fn advance_requirement_decision(
         &self,
         action: AbuseAction,
         actors: &[String],
@@ -251,7 +254,7 @@ impl AbuseGuard {
         now: northstar_time::DateTime<northstar_time::Utc>,
     ) {
         let shared_ip_keys = self.persistent_shared_ip_keys(action, actors);
-        let requirement = self.current_requirement_decision(action, actors, states, now);
+        let requirement = self.advance_requirement_decision(action, actors, states, now);
         record_db_states(states, &shared_ip_keys, now, &requirement);
     }
 
@@ -349,7 +352,7 @@ impl AbuseGuard {
             .await
     }
 
-    pub(super) async fn current_requirement_persistent(
+    pub(super) async fn advance_requirement_persistent(
         &self,
         action: AbuseAction,
         actors: &[String],
@@ -359,7 +362,7 @@ impl AbuseGuard {
         let keys = self.persistent_actor_state_keys(action, actors);
         let shared_ip_keys = self.persistent_shared_ip_keys(action, actors);
         persistence
-            .current_requirement(
+            .advance_requirement(
                 &keys,
                 Box::new(|states, now| {
                     decay_db_states(states, now, &self.config);

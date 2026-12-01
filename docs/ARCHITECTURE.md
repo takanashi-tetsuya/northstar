@@ -294,6 +294,10 @@ Key ownership:
   condition, and only an identity mismatch or a failed proof charges the
   login-abuse budget, exactly once. An exchange for an identity other than the
   stream's `from` address is refused before its credential command runs.
+  Login admission is a command, not a read: `SaslLoginAbuseService::admit`
+  and `advance_requirement_in_tx` advance the actors' abuse state (missing
+  rows, decay, carry-over across an abuse key rotation) and persist it, once
+  per attempt. No observation-only requirement port exists.
 - `src/cluster.rs` owns optional Redis leases/PubSub, the node/delivery-contract
   protocol v13 and its explicit degraded state machine;
   `crates/platform/northstar-security/src/cluster_bus.rs` independently owns the signed Ed25519 envelope

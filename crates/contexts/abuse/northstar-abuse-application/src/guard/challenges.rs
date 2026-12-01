@@ -466,13 +466,19 @@ impl AbuseGuard {
         Ok(challenge.requirement)
     }
 
-    pub async fn current_requirement(
+    /// Advance the actors' state for `action` to now and return the work it
+    /// requires. Enforcement calls this once per attempt: it decays state,
+    /// and with persistent storage it also creates missing actor rows,
+    /// carries state across an abuse key rotation and persists the result.
+    /// It is not an observation and must not authorize anything but the
+    /// attempt that called it (C8-20).
+    pub async fn advance_requirement(
         &self,
         action: AbuseAction,
         actors: &[String],
     ) -> anyhow::Result<WorkRequirement> {
         if self.persistence.is_some() {
-            self.current_requirement_persistent(action, actors).await
+            self.advance_requirement_persistent(action, actors).await
         } else {
             Ok(self.requirement(action, actors, Instant::now()))
         }

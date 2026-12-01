@@ -567,7 +567,7 @@ async fn report_and_appeal_transactions_are_idempotent_pow_atomic_and_serialized
         Some("report evidence is invalid")
     );
     let step_before_invalid = guard
-        .current_requirement(AbuseAction::Report, &actors)
+        .advance_requirement(AbuseAction::Report, &actors)
         .await
         .unwrap()
         .step;
@@ -637,7 +637,7 @@ async fn report_and_appeal_transactions_are_idempotent_pow_atomic_and_serialized
     invalid_replay_tx.commit().await.unwrap();
     assert!(
         guard
-            .current_requirement(AbuseAction::Report, &actors)
+            .advance_requirement(AbuseAction::Report, &actors)
             .await
             .unwrap()
             .step

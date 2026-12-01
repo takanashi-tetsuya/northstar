@@ -115,7 +115,7 @@ pub(crate) async fn begin_message_admission(
             retry_after_seconds,
         } => {
             let mut requirement = actor_state::apply_in_tx(&mut tx, &state_keys, |states, now| {
-                guard.current_requirement_decision(
+                guard.advance_requirement_decision(
                     AbuseAction::Message,
                     request.actors,
                     states,
@@ -149,7 +149,7 @@ pub(crate) async fn begin_message_admission(
             .execute(&mut *tx)
             .await?;
             let requirement = actor_state::apply_in_tx(&mut tx, &state_keys, |states, now| {
-                guard.current_requirement_decision(
+                guard.advance_requirement_decision(
                     AbuseAction::Message,
                     request.actors,
                     states,

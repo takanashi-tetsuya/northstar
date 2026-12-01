@@ -498,7 +498,7 @@ async fn postgres_challenges_are_one_use_restart_safe_and_deidentified() {
 
     let restarted = persistent_guard(config, pool.clone(), Some(secret), None);
     let requirement = restarted
-        .current_requirement(AbuseAction::Report, &actors)
+        .advance_requirement(AbuseAction::Report, &actors)
         .await
         .unwrap();
     assert!(requirement.step >= 2, "accepted proof must survive restart");
@@ -551,7 +551,7 @@ async fn postgres_challenges_are_one_use_restart_safe_and_deidentified() {
         .unwrap()
         .unwrap();
     let before = rotated
-        .current_requirement(AbuseAction::Report, &actors)
+        .advance_requirement(AbuseAction::Report, &actors)
         .await
         .unwrap();
     assert!(before.step >= 2);
@@ -584,11 +584,11 @@ async fn postgres_challenges_are_one_use_restart_safe_and_deidentified() {
     // A dual-key read mirrors the old-only node's accepted transition into
     // the new generation before the previous generation is removed.
     rotated
-        .current_requirement(AbuseAction::Report, &actors)
+        .advance_requirement(AbuseAction::Report, &actors)
         .await
         .unwrap();
     let after_overlap = persistent_guard(config, pool.clone(), Some(new_secret), None)
-        .current_requirement(AbuseAction::Report, &actors)
+        .advance_requirement(AbuseAction::Report, &actors)
         .await
         .unwrap();
     assert!(after_overlap.step > before.step);

@@ -269,7 +269,9 @@ pub trait AbusePersistence: Send + Sync {
         witness: Option<&'a dyn AdmissionCommitObserver>,
     ) -> AbusePersistenceFuture<'a, std::result::Result<WorkRequirement, GuardError>>;
 
-    fn current_requirement<'a>(
+    /// Apply `decide` to the locked actor states and persist the advanced
+    /// states it leaves, returning its requirement.
+    fn advance_requirement<'a>(
         &'a self,
         actor_state_keys: &'a [String],
         decide: RequirementPolicy<'a>,

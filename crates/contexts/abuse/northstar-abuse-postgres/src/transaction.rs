@@ -44,7 +44,9 @@ pub async fn verify_in_tx(
     })
 }
 
-pub async fn current_requirement_in_tx(
+/// [`AbuseGuard::advance_requirement`] inside the caller's transaction: the
+/// advanced actor state commits or rolls back with it.
+pub async fn advance_requirement_in_tx(
     tx: &mut Transaction<'_, Postgres>,
     guard: &AbuseGuard,
     action: AbuseAction,
@@ -56,7 +58,7 @@ pub async fn current_requirement_in_tx(
     );
     let keys = guard.persistent_actor_state_keys(action, actors);
     actor_state::apply_in_tx(tx, &keys, |states, now| {
-        guard.current_requirement_decision(action, actors, states, now)
+        guard.advance_requirement_decision(action, actors, states, now)
     })
     .await
 }

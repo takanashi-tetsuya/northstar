@@ -82,7 +82,7 @@ async fn legacy_sasl_authenticates_a_matching_or_absent_stream_identity() {
         assert!(session.authenticated.is_some(), "{from:?}");
         assert_eq!(
             events(&host),
-            ["current_requirement", "authenticate_plain"],
+            ["advance_requirement", "authenticate_plain"],
             "{from:?}"
         );
     }
@@ -100,7 +100,7 @@ async fn legacy_sasl_refuses_a_mismatched_identity_before_its_credential_command
     // The password never reached the credential command, which would have
     // recorded a login or upgraded the stored verifier, and the attempt was
     // charged exactly once.
-    assert_eq!(events(&host), ["current_requirement", "record_failure"]);
+    assert_eq!(events(&host), ["advance_requirement", "record_failure"]);
 }
 
 #[tokio::test]
@@ -118,7 +118,7 @@ async fn sasl2_refuses_a_mismatched_identity_before_its_credential_command() {
         events(&host),
         [
             "authentication timer",
-            "current_requirement",
+            "advance_requirement",
             "record_failure"
         ]
     );
@@ -144,7 +144,7 @@ async fn fast_charges_a_mismatched_identity_without_consulting_the_token() {
         events(&host),
         [
             "authentication timer",
-            "current_requirement",
+            "advance_requirement",
             "record_failure"
         ]
     );
@@ -170,7 +170,7 @@ async fn an_expired_fast_token_asks_for_the_password_without_a_charge() {
         events(&host),
         [
             "authentication timer",
-            "current_requirement",
+            "advance_requirement",
             "authenticate_fast"
         ]
     );

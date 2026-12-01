@@ -17,9 +17,9 @@ impl PostgresSaslLoginAbuseRepository {
 }
 
 impl SaslLoginAbuseRepository for PostgresSaslLoginAbuseRepository {
-    async fn current_requirement(&self, actors: &[String]) -> Result<WorkRequirement> {
+    async fn advance_requirement(&self, actors: &[String]) -> Result<WorkRequirement> {
         self.guard
-            .current_requirement(AbuseAction::Login, actors)
+            .advance_requirement(AbuseAction::Login, actors)
             .await
     }
 

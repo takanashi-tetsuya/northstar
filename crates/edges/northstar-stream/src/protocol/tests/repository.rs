@@ -386,12 +386,12 @@ mod login_ports {
 
     impl SaslLoginAbuseRepository for UnusedRepository {
         #[allow(clippy::too_many_arguments)]
-        async fn current_requirement(&self, _actors: &[String]) -> Result<WorkRequirement> {
+        async fn advance_requirement(&self, _actors: &[String]) -> Result<WorkRequirement> {
             assert!(
                 self.auth_attempts,
-                "unexpected port call: current_requirement"
+                "unexpected port call: advance_requirement"
             );
-            self.events.lock().unwrap().push("current_requirement");
+            self.events.lock().unwrap().push("advance_requirement");
             Ok(WorkRequirement {
                 action: "sasl_login".to_owned(),
                 step: 0,

@@ -988,7 +988,7 @@ impl AbusePersistence for UnusedPersistence {
         unreachable!()
     }
 
-    fn current_requirement<'a>(
+    fn advance_requirement<'a>(
         &'a self,
         _: &'a [String],
         _: RequirementPolicy<'a>,

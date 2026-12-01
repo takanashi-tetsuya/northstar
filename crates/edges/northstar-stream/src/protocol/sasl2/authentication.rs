@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::protocol::SessionHost;
+use northstar_abuse_application::login::LoginAdmission;
 use northstar_auth_application::attempt_disposition::AttemptDisposition;
 
 pub(crate) fn authentication_feature_xml<H: SessionHost>(session: &ProtocolSession<H>) -> String {
@@ -109,9 +110,9 @@ impl<H: SessionHost> ProtocolSession<H> {
             return Ok(Action::Send(failure_xml("not-authorized", None)));
         };
         let stream_identity_mismatch = authcid != stream_username;
-        match self.sasl_login_is_limited(&authcid).await {
-            Ok(true) => return Ok(self.sasl_rate_limit_failure()),
-            Ok(false) => {}
+        match self.admit_sasl_login(&authcid).await {
+            Ok(LoginAdmission::Limited) => return Ok(self.sasl_rate_limit_failure()),
+            Ok(LoginAdmission::Admitted) => {}
             Err(error) => {
                 return Ok(self.authentication_backend_failure(
                     &request.mechanism,

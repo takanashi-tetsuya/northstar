@@ -50,13 +50,13 @@ impl<E: AbuseEffects> AbusePersistence for PostgresAbusePersistence<E> {
         })
     }
 
-    fn current_requirement<'a>(
+    fn advance_requirement<'a>(
         &'a self,
         actor_state_keys: &'a [String],
         decide: RequirementPolicy<'a>,
     ) -> AbusePersistenceFuture<'a, northstar_abuse_policy::WorkRequirement> {
         Box::pin(async move {
-            actor_state::current_requirement(&self.pool, actor_state_keys, decide).await
+            actor_state::advance_requirement(&self.pool, actor_state_keys, decide).await
         })
     }
 

@@ -108,9 +108,10 @@ pub(crate) async fn record_failure(
     Ok(())
 }
 
-/// Read and persist a requirement under the same actor-state locks. Decay and
-/// key-rotation policy remain in the application callback.
-pub(crate) async fn current_requirement<R>(
+/// Advance actor states and persist them with their requirement under the
+/// same actor-state locks. Decay and key-rotation policy remain in the
+/// application callback.
+pub(crate) async fn advance_requirement<R>(
     pool: &PgPool,
     keys: &[String],
     decide: impl FnOnce(&mut [DbActorState], DateTime<Utc>) -> R,

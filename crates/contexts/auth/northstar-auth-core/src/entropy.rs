@@ -6,10 +6,16 @@
 //! without a source still draw from; tests pass a fixed source to make the
 //! derived material reproducible. Wire formats and distributions are the
 //! same for every source: only where the bytes come from changes.
+//! [`LifecycleEntropy`] names the identifiers and bearer secrets the account
+//! lifecycle allocates from such a source (C9-17).
 
 use rand::RngCore;
 use uuid::Uuid;
 use zeroize::Zeroize;
+
+mod lifecycle;
+
+pub use lifecycle::{LifecycleEntropy, NewInvitation};
 
 /// A source of uniformly random bytes for credential material.
 pub trait CredentialEntropy: Send + Sync {

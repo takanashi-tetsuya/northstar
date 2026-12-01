@@ -232,12 +232,15 @@ async fn deletion_finalization_requires_a_current_lease() {
     );
 
     // The client path leases its own request; a second finalizer observes it
-    // held, and the delayed recovery worker does not see it at all.
+    // held, and the delayed recovery worker does not see it at all. The lease
+    // nonce is the claimant's lifecycle draw (C9-17).
+    let (recording, lifecycle) = crate::support::entropy::Recording::lifecycle();
     let client = claimed(
-        claim_account_deletion_job(&pool, user.id, 60)
+        claim_account_deletion_job_with(&pool, &lifecycle, user.id, 60)
             .await
             .unwrap(),
     );
+    assert_eq!(client.claim_token(), recording.replay().deletion_claim());
     assert_eq!(client.username, username);
     assert!(matches!(
         claim_account_deletion_job(&pool, user.id, 60)

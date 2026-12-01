@@ -21,7 +21,7 @@ pub mod sasl;
 pub mod scram;
 
 pub use channel_binding::ChannelBindings;
-pub use entropy::{CredentialEntropy, OsEntropy};
+pub use entropy::{CredentialEntropy, LifecycleEntropy, NewInvitation, OsEntropy};
 pub use fast::{
     derive_fast_token, fast_channel_binding_name, fast_proof, is_fast_mechanism, verify_fast_proof,
     FAST_MECHANISMS,

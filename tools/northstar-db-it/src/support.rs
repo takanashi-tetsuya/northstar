@@ -77,6 +77,7 @@ pub(crate) async fn blocked_backend(pool: &sqlx::PgPool, blocker: i32) -> i32 {
 }
 
 pub(crate) mod delivery;
+pub(crate) mod entropy;
 
 /// The account holding a local bare JID's address, created when absent.
 /// Hosted MIX roles of a local address bind an existing account (C9-03), so

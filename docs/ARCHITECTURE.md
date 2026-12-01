@@ -247,7 +247,10 @@ Key ownership:
 - Authentication keeps mechanism policy and dummy SCRAM derivation in the
   service. Salts, SCRAM server nonces and bearer tokens come from an
   auth-core `CredentialEntropy`: production draws from `OsEntropy`, the
-  operating system CSPRNG, and owner tests may pass a fixed source.
+  operating system CSPRNG, and owner tests may pass a fixed source. The
+  account and invitation repositories draw new account ids, invitation ids
+  and tokens and deletion lease nonces from a `LifecycleEntropy` over such a
+  source; a replayed request draws nothing.
   Its repository owns verifier reads, FAST derivation and atomic
   generation, epoch and binding checks; authenticated identities contain no
   reusable credential material. Device-epoch publication locks the account

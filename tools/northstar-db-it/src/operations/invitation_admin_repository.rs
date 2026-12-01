@@ -97,9 +97,15 @@ async fn invitation_ports_revalidate_secret_replay_and_commit_revoke_outcomes_on
         northstar_operations_postgres::api_control::ApiControlKeyring::new(secret.as_bytes(), None)
             .unwrap(),
     );
-    let service = InvitationAdminService::new(PostgresInvitationAdminRepository::new(
-        AdminMutationStore::new(pool.clone(), keyring, cluster.admission()),
-    ));
+    let (recording, lifecycle) = crate::support::entropy::Recording::lifecycle();
+    let service = InvitationAdminService::new(
+        PostgresInvitationAdminRepository::new(AdminMutationStore::new(
+            pool.clone(),
+            keyring,
+            cluster.admission(),
+        ))
+        .with_lifecycle_entropy(lifecycle),
+    );
     let create = Request::new(&admin, &session);
     let ApiMutationOutcome::Committed(response) = service
         .create(create.admission(None), input())
@@ -112,6 +118,10 @@ async fn invitation_ports_revalidate_secret_replay_and_commit_revoke_outcomes_on
     let body: serde_json::Value = serde_json::from_slice(&response.body).unwrap();
     let id: Uuid = serde_json::from_value(body["id"].clone()).unwrap();
     let token = body["token"].as_str().unwrap();
+    // The id and the token are the repository's lifecycle draws (C9-17).
+    let drawn = recording.drawn();
+    let expected = recording.replay().invitation();
+    assert_eq!((id, token), (expected.id, expected.token.as_str()));
     let protected: bool = sqlx::query_scalar(
         "SELECT response.replay_resource_id=invitation.id AND response.expires_at<=invitation.expires_at
             AND invitation.label='Team access' AND invitation.max_uses=2 AND invitation.token_hash=$3
@@ -134,6 +144,11 @@ async fn invitation_ports_revalidate_secret_replay_and_commit_revoke_outcomes_on
     assert_eq!(replay.body, response.body);
     assert_eq!(replay.headers, response.headers);
     assert_eq!(replay.request_id, create.request_id);
+    assert_eq!(
+        recording.drawn(),
+        drawn,
+        "a replayed invitation draws no new id or token"
+    );
 
     for (target, expected_status, expected_outcome) in [
         (id, 200, "revoked"),

@@ -115,9 +115,15 @@ async fn the_hourly_limit_counts_public_admissions_that_outlive_their_accounts()
     assert_eq!(registrations_last_hour(pool).await.unwrap(), 1);
 
     // A registration whose transaction rolls back consumes nothing.
-    let prepared = prepare_registration("abandoned", PASSWORD, auth::MIN_SCRAM_ITERATIONS, false)
-        .await
-        .unwrap();
+    let prepared = prepare_registration(
+        &auth::LifecycleEntropy::default(),
+        "abandoned",
+        PASSWORD,
+        auth::MIN_SCRAM_ITERATIONS,
+        false,
+    )
+    .await
+    .unwrap();
     let mut abandoned = pool.begin().await.unwrap();
     create_user_with_invitation_in_tx(&mut abandoned, prepared, None, false, 2, None)
         .await

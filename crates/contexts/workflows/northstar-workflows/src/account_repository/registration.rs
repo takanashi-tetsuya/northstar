@@ -113,6 +113,7 @@ impl<E: northstar_roster_postgres::RosterTransactionEffects> PostgresAccountRepo
         }
 
         let prepared = match northstar_auth_postgres::users::prepare_registration_with_reservation(
+            &self.lifecycle,
             request.username,
             request.password,
             policy.scram_iterations,

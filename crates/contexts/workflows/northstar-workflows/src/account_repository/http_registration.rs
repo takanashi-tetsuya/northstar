@@ -126,6 +126,7 @@ impl<E: northstar_roster_postgres::RosterTransactionEffects> PostgresAccountRepo
         // allows an exact retry to skip already-consumed proof after a worker
         // or database failure, while the rotated lease fences the old worker.
         let prepared = match northstar_auth_postgres::users::prepare_registration(
+            &self.lifecycle,
             request.username,
             request.password,
             policy.scram_iterations,

@@ -92,12 +92,17 @@ async fn create_bootstrap_admin_row(
     .context("bootstrap administrator capability failed")
 }
 
+/// An account ready to be stored: its id, drawn from the caller's
+/// [`auth::LifecycleEntropy`] (C9-17), the canonical username and the
+/// derived password credentials.
 pub struct PreparedRegistration {
+    pub account_id: Uuid,
     pub username: String,
     pub credentials: auth::PasswordCredentials,
 }
 
 pub async fn prepare_registration(
+    entropy: &auth::LifecycleEntropy,
     username: &str,
     password: &str,
     scram_iterations: u32,
@@ -105,6 +110,7 @@ pub async fn prepare_registration(
 ) -> std::result::Result<PreparedRegistration, RegistrationError> {
     let username =
         auth::normalize_username(username).map_err(RegistrationError::InvalidUsername)?;
+    let account_id = entropy.account_id();
     let password = Zeroizing::new(password.to_owned());
     let creds = northstar_security::password_work::run(move || {
         auth::hash_password(&password, true, scram_iterations, scram_sha1_enabled)
@@ -118,6 +124,7 @@ pub async fn prepare_registration(
         }
     })?;
     Ok(PreparedRegistration {
+        account_id,
         username,
         credentials: creds,
     })
@@ -129,6 +136,7 @@ pub async fn prepare_registration(
 /// still share one rollback boundary.  Reserving first also caps the number of
 /// database connections that can be held during the expensive computation.
 pub async fn prepare_registration_with_reservation(
+    entropy: &auth::LifecycleEntropy,
     username: &str,
     password: &str,
     scram_iterations: u32,
@@ -137,6 +145,7 @@ pub async fn prepare_registration_with_reservation(
 ) -> std::result::Result<PreparedRegistration, RegistrationError> {
     let username =
         auth::normalize_username(username).map_err(RegistrationError::InvalidUsername)?;
+    let account_id = entropy.account_id();
     let password = Zeroizing::new(password.to_owned());
     let creds = password_work
         .run(move || auth::hash_password(&password, true, scram_iterations, scram_sha1_enabled))
@@ -149,6 +158,7 @@ pub async fn prepare_registration_with_reservation(
             }
         })?;
     Ok(PreparedRegistration {
+        account_id,
         username,
         credentials: creds,
     })
@@ -167,13 +177,13 @@ pub async fn create_user_with_invitation_in_tx(
         return Err(RegistrationError::InvitationRejected);
     }
     let PreparedRegistration {
+        account_id: user_id,
         username,
         credentials: creds,
     } = prepared;
     let invitation_hash = invitation_token
         .filter(|token| !token.trim().is_empty())
         .map(|token| auth::token_hash(token.trim()));
-    let user_id = Uuid::new_v4();
     let outcome: String = sqlx::query_scalar(
         "SELECT northstar_user_register(
             $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)",
@@ -362,3 +372,6 @@ pub async fn registration_closed_in_tx(
     .await?;
     Ok(closed.unwrap_or(true))
 }
+
+#[cfg(test)]
+mod tests;

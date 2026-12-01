@@ -9,6 +9,7 @@
 
 use anyhow::{Context, Result};
 use northstar_auth_application::account::DeletionClaim;
+use northstar_auth_core::LifecycleEntropy;
 use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
@@ -31,8 +32,20 @@ pub async fn claim_account_deletion_job(
     user_id: Uuid,
     lease_seconds: i64,
 ) -> Result<DeletionClaim> {
+    claim_account_deletion_job_with(pool, &LifecycleEntropy::default(), user_id, lease_seconds)
+        .await
+}
+
+/// [`claim_account_deletion_job`] with the lease nonce drawn from `entropy`
+/// (C9-17).
+pub async fn claim_account_deletion_job_with(
+    pool: &PgPool,
+    entropy: &LifecycleEntropy,
+    user_id: Uuid,
+    lease_seconds: i64,
+) -> Result<DeletionClaim> {
     ensure_lease_seconds(lease_seconds)?;
-    let claim_token = Uuid::new_v4();
+    let claim_token = entropy.deletion_claim();
     let row = sqlx::query(
         "WITH target AS (
              SELECT request.user_id,
@@ -100,9 +113,20 @@ pub async fn claim_account_deletion_jobs(
     limit: i64,
     lease_seconds: i64,
 ) -> Result<Vec<AccountDeletionJob>> {
+    claim_account_deletion_jobs_with(pool, &LifecycleEntropy::default(), limit, lease_seconds).await
+}
+
+/// [`claim_account_deletion_jobs`] with the batch's lease nonce drawn from
+/// `entropy` (C9-17).
+pub async fn claim_account_deletion_jobs_with(
+    pool: &PgPool,
+    entropy: &LifecycleEntropy,
+    limit: i64,
+    lease_seconds: i64,
+) -> Result<Vec<AccountDeletionJob>> {
     anyhow::ensure!((1..=128).contains(&limit), "invalid deletion claim limit");
     ensure_lease_seconds(lease_seconds)?;
-    let claim_token = Uuid::new_v4();
+    let claim_token = entropy.deletion_claim();
     let rows = sqlx::query(
         "WITH candidates AS (
              SELECT request.user_id

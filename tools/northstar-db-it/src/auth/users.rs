@@ -580,6 +580,7 @@ async fn guarded_registration_rolls_back_and_replays_proof_invitation_user_and_a
             .unwrap();
 
     let prepared = prepare_registration(
+        &auth::LifecycleEntropy::default(),
         &username,
         registration_password,
         auth::MIN_SCRAM_ITERATIONS,
@@ -633,13 +634,15 @@ async fn guarded_registration_rolls_back_and_replays_proof_invitation_user_and_a
     .await
     .unwrap());
 
+    let (recording, lifecycle) = crate::support::entropy::Recording::lifecycle();
     let service = northstar_auth_application::account::AccountService::new(
         northstar_workflows::account_repository::WorkflowAccountRepository::new(
             pool.clone(),
             "example.test".to_owned(),
             std::sync::Arc::clone(&guard),
             northstar_workflows::roster::WorkflowRosterEffects,
-        ),
+        )
+        .with_lifecycle_entropy(lifecycle),
         true,
         1_000_000,
         auth::MIN_SCRAM_ITERATIONS,
@@ -675,6 +678,19 @@ async fn guarded_registration_rolls_back_and_replays_proof_invitation_user_and_a
         panic!("a rolled-back proof and invitation must remain usable");
     };
     assert_eq!(created.username, username);
+    // The account's id is the repository's latest lifecycle draw (C9-17).
+    let replayed = recording.replay();
+    let mut latest = None;
+    for _ in 0..recording.drawn() / 16 {
+        latest = Some(replayed.account_id());
+    }
+    assert_eq!(
+        find_user(&pool, &username)
+            .await
+            .unwrap()
+            .map(|user| user.id),
+        latest
+    );
 
     let replay_intent = northstar_abuse_policy::PowIntent::xmpp_registration(
         &replay_username,

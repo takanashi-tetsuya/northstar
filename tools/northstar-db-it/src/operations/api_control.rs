@@ -1203,6 +1203,7 @@ async fn concurrent_register_and_login_execute_once_per_idempotency_key() {
     .await
     .unwrap();
     let prepared_a = northstar_auth_postgres::users::prepare_registration(
+        &northstar_auth_core::LifecycleEntropy::default(),
         &username,
         password,
         northstar_auth_core::MIN_SCRAM_ITERATIONS,
@@ -1211,6 +1212,7 @@ async fn concurrent_register_and_login_execute_once_per_idempotency_key() {
     .await
     .unwrap();
     let prepared_b = northstar_auth_postgres::users::prepare_registration(
+        &northstar_auth_core::LifecycleEntropy::default(),
         &username,
         password,
         northstar_auth_core::MIN_SCRAM_ITERATIONS,
@@ -1514,6 +1516,7 @@ async fn concurrent_register_and_login_execute_once_per_idempotency_key() {
     // boundary rather than a one-second cache race.
     let race_name = format!("race{}", &suffix[..8]);
     let race_prepared = northstar_auth_postgres::users::prepare_registration(
+        &northstar_auth_core::LifecycleEntropy::default(),
         &race_name,
         "registration-toggle-race-password",
         northstar_auth_core::MIN_SCRAM_ITERATIONS,
@@ -1601,6 +1604,7 @@ async fn concurrent_register_and_login_execute_once_per_idempotency_key() {
     .unwrap();
     let blocked_name = format!("closed{}", &suffix[..8]);
     let blocked = northstar_auth_postgres::users::prepare_registration(
+        &northstar_auth_core::LifecycleEntropy::default(),
         &blocked_name,
         "closed-registration-password",
         northstar_auth_core::MIN_SCRAM_ITERATIONS,

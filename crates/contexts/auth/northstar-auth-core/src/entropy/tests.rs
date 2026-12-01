@@ -104,3 +104,37 @@ fn the_scram_server_nonce_comes_from_the_injected_source() {
     };
     assert!(server_first.starts_with("r=clientnonceABCDEFGHIJKLMNOPQRSTUVWX,"));
 }
+
+#[test]
+fn lifecycle_material_is_drawn_from_the_given_source_in_call_order() {
+    let lifecycle = LifecycleEntropy::new(std::sync::Arc::new(Counting::from(0)));
+    assert_eq!(lifecycle.account_id(), random_uuid(&Counting::from(0)));
+    let invitation = lifecycle.invitation();
+    assert_eq!(invitation.id, random_uuid(&Counting::from(16)));
+    assert_eq!(invitation.token, alphanumeric(&Counting::from(32), 64));
+    // The token took one 64-byte block, all of it below the rejection bound.
+    assert_eq!(lifecycle.deletion_claim(), random_uuid(&Counting::from(96)));
+}
+
+#[test]
+fn every_lifecycle_draw_takes_fresh_bytes() {
+    let lifecycle = LifecycleEntropy::default();
+    let (first, second) = (lifecycle.account_id(), lifecycle.account_id());
+    assert_ne!(first, second);
+    assert_eq!(first.get_version_num(), 4);
+    assert_ne!(lifecycle.deletion_claim(), lifecycle.deletion_claim());
+    let (left, right) = (lifecycle.invitation(), lifecycle.invitation());
+    assert_ne!(left.id, right.id);
+    assert_ne!(left.token, right.token);
+    assert_eq!(left.token.len(), 64);
+    assert!(left.token.bytes().all(|byte| byte.is_ascii_alphanumeric()));
+}
+
+#[test]
+fn debug_output_never_shows_an_invitation_token() {
+    let lifecycle = LifecycleEntropy::new(std::sync::Arc::new(Counting::from(0)));
+    let invitation = lifecycle.invitation();
+    let shown = format!("{invitation:?} {lifecycle:?}");
+    assert!(!shown.contains(&invitation.token));
+    assert!(shown.contains(&invitation.id.to_string()));
+}

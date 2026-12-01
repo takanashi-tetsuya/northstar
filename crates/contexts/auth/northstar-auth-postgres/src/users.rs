@@ -203,7 +203,14 @@ pub async fn create_user_with_invitation(
     registration_rate_per_hour: u32,
     scram_iterations: u32,
 ) -> std::result::Result<User, RegistrationError> {
-    let prepared = prepare_registration(username, password, scram_iterations, true).await?;
+    let prepared = prepare_registration(
+        &auth::LifecycleEntropy::default(),
+        username,
+        password,
+        scram_iterations,
+        true,
+    )
+    .await?;
     let mut tx = pool
         .begin()
         .await

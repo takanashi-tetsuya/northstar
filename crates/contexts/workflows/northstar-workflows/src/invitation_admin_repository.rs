@@ -2,16 +2,28 @@
 use crate::admin_mutations::{AdminMutationStart, AdminMutationStore};
 use anyhow::Result;
 use northstar_auth_application::invitation_admin::*;
+use northstar_auth_core::{LifecycleEntropy, NewInvitation};
 use northstar_operations_core::api_mutations::*;
 use uuid::Uuid;
 
 #[derive(Clone)]
 pub struct PostgresInvitationAdminRepository {
     mutations: AdminMutationStore,
+    lifecycle: LifecycleEntropy,
 }
 impl PostgresInvitationAdminRepository {
     pub fn new(mutations: AdminMutationStore) -> Self {
-        Self { mutations }
+        Self {
+            mutations,
+            lifecycle: LifecycleEntropy::default(),
+        }
+    }
+
+    /// Where invitation ids and tokens come from. The default is the
+    /// operating system CSPRNG (C9-17). A replayed request draws nothing.
+    pub fn with_lifecycle_entropy(mut self, lifecycle: LifecycleEntropy) -> Self {
+        self.lifecycle = lifecycle;
+        self
     }
 }
 impl InvitationAdminRepository for PostgresInvitationAdminRepository {
@@ -23,8 +35,7 @@ impl InvitationAdminRepository for PostgresInvitationAdminRepository {
             AdminMutationStart::Ready(tx, lease) => (tx, lease),
             AdminMutationStart::Finished(outcome) => return Ok(outcome),
         };
-        let id = Uuid::new_v4();
-        let token = northstar_auth_core::new_session_token();
+        let NewInvitation { id, token } = self.lifecycle.invitation();
         northstar_operations_postgres::reports::create_invitation_in_tx(
             &mut tx,
             command.admission.authority.user_id,

@@ -23,6 +23,7 @@ pub struct PostgresAccountRepository<E> {
     api_control: Option<Arc<northstar_operations_postgres::api_control::ApiControlKeyring>>,
     effects: E,
     deletion_federation: Option<crate::account_lifecycle::AccountDeletionFederation>,
+    lifecycle: northstar_auth_core::LifecycleEntropy,
 }
 impl<E> PostgresAccountRepository<E> {
     pub fn new(pool: PgPool, domain: String, abuse: Arc<AbuseGuard>, effects: E) -> Self {
@@ -33,7 +34,18 @@ impl<E> PostgresAccountRepository<E> {
             api_control: None,
             effects,
             deletion_federation: None,
+            lifecycle: northstar_auth_core::LifecycleEntropy::default(),
         }
+    }
+
+    /// Where new account ids and deletion lease nonces come from. The
+    /// default is the operating system CSPRNG (C9-17).
+    pub fn with_lifecycle_entropy(
+        mut self,
+        lifecycle: northstar_auth_core::LifecycleEntropy,
+    ) -> Self {
+        self.lifecycle = lifecycle;
+        self
     }
 
     /// Where account deletions federate their subscription cancellations.
@@ -179,8 +191,13 @@ impl<E: northstar_roster_postgres::RosterTransactionEffects> AccountRepository
     }
 
     async fn claim_deletion(&self, user_id: Uuid, lease_seconds: i64) -> Result<DeletionClaim> {
-        crate::account_deletion::claim_account_deletion_job(&self.pool, user_id, lease_seconds)
-            .await
+        crate::account_deletion::claim_account_deletion_job_with(
+            &self.pool,
+            &self.lifecycle,
+            user_id,
+            lease_seconds,
+        )
+        .await
     }
 
     async fn renew_deletion_lease(
@@ -196,7 +213,13 @@ impl<E: northstar_roster_postgres::RosterTransactionEffects> AccountRepository
         limit: i64,
         lease_seconds: i64,
     ) -> Result<Vec<DeletionRecoveryJob>> {
-        crate::account_deletion::claim_account_deletion_jobs(&self.pool, limit, lease_seconds).await
+        crate::account_deletion::claim_account_deletion_jobs_with(
+            &self.pool,
+            &self.lifecycle,
+            limit,
+            lease_seconds,
+        )
+        .await
     }
 
     async fn release_deletion_recovery(

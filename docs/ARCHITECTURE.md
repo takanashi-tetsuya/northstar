@@ -647,7 +647,10 @@ for each registered node process. PostgreSQL notifications and signed Redis
 events wake the consumers; a one-second poll recovers missed notifications.
 Each process acknowledges the exact revision only after fencing its local
 routes. Database failures close local sessions, while the existing 30-second
-authorization sweep remains a backstop. Multi-node mode is Experimental;
+authorization sweep remains a backstop. The sweep reads the account states and
+device epochs of all local sessions in one statement and decides on that one
+snapshot; a failed read cancels nothing and the sweep is retried whole.
+Multi-node mode is Experimental;
 revocation is asynchronous and does not promise a zero-length partition window.
 
 ### Federation and components

@@ -206,6 +206,10 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   successful sign-in or upgrade the stored verifier before it was refused.
   It now counts against the login rate limit on SASL2 and FAST as it already
   did on legacy SASL.
+- Read the account states and device epochs of the periodic session
+  authorization sweep in one statement, so a single pass no longer
+  disconnects a session for a device replacement committed after an account
+  change it missed.
 
 ## [0.2.0] - Release notes (publication date: GitHub Releases)
 

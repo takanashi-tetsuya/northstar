@@ -2,10 +2,9 @@
 
 use anyhow::Result;
 use northstar_session_application::session_authority_sweep::{
-    AccountAuthState, SessionAuthoritySweepRepository,
+    AccountAuthState, SessionAuthorityProjection, SessionAuthoritySweepRepository,
 };
 use sqlx::PgPool;
-use std::collections::HashMap;
 use uuid::Uuid;
 
 pub struct PostgresSessionAuthoritySweepRepository {
@@ -19,13 +18,17 @@ impl PostgresSessionAuthoritySweepRepository {
 }
 
 impl SessionAuthoritySweepRepository for PostgresSessionAuthoritySweepRepository {
-    async fn auth_states_for_users(
+    async fn authority_projection(
         &self,
         user_ids: &[Uuid],
-    ) -> Result<HashMap<Uuid, AccountAuthState>> {
-        Ok(
-            northstar_auth_postgres::users::auth_states_for_users(&self.pool, user_ids)
-                .await?
+        agents: &[(Uuid, Uuid)],
+    ) -> Result<SessionAuthorityProjection> {
+        let rows =
+            northstar_auth_postgres::users::session_authority_rows(&self.pool, user_ids, agents)
+                .await?;
+        Ok(SessionAuthorityProjection {
+            accounts: rows
+                .accounts
                 .into_iter()
                 .map(|(user_id, state)| {
                     (
@@ -37,13 +40,7 @@ impl SessionAuthoritySweepRepository for PostgresSessionAuthoritySweepRepository
                     )
                 })
                 .collect(),
-        )
-    }
-
-    async fn user_agent_login_epochs(
-        &self,
-        agents: &[(Uuid, Uuid)],
-    ) -> Result<HashMap<(Uuid, Uuid), i64>> {
-        northstar_auth_postgres::users::user_agent_login_epochs(&self.pool, agents).await
+            device_epochs: rows.device_epochs,
+        })
     }
 }

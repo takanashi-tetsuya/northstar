@@ -1,6 +1,7 @@
 //! Read-only credential authority for the cluster maintenance safety sweep.
-//! Local route cancellation remains with the cluster worker, between the two
-//! database reads within the existing maintenance budget.
+//! Local route cancellation remains with the cluster worker; the account
+//! states and device epochs it decides on come from one database snapshot
+//! (C8-12).
 
 use anyhow::Result;
 use std::{collections::HashMap, future::Future};
@@ -20,16 +21,33 @@ pub struct AccountAuthState {
     pub is_disabled: bool,
 }
 
+/// One coherent view of the credential authority of a batch of sessions.
+/// Absent accounts and devices without a published epoch are left out.
+#[derive(Clone, Default)]
+pub struct SessionAuthorityProjection {
+    pub accounts: HashMap<Uuid, AccountAuthState>,
+    pub device_epochs: HashMap<(Uuid, Uuid), i64>,
+}
+
 pub trait SessionAuthoritySweepRepository: Send + Sync {
-    fn auth_states_for_users(
+    /// Read the state of every account in `user_ids` and the published epoch
+    /// of every device in `agents` from one snapshot.
+    fn authority_projection(
         &self,
         user_ids: &[Uuid],
-    ) -> impl Future<Output = Result<HashMap<Uuid, AccountAuthState>>> + Send;
-
-    fn user_agent_login_epochs(
-        &self,
         agents: &[(Uuid, Uuid)],
-    ) -> impl Future<Output = Result<HashMap<(Uuid, Uuid), i64>>> + Send;
+    ) -> impl Future<Output = Result<SessionAuthorityProjection>> + Send;
+}
+
+/// Why a live session no longer holds its credential authority.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum StaleAuthority {
+    /// The account is missing or disabled, or its credential generation
+    /// changed.
+    Credential,
+    /// The device has no published epoch, or a later login of the same device
+    /// published a newer one.
+    ReplacedDevice,
 }
 
 pub struct SessionAuthoritySweepService<R> {
@@ -41,35 +59,24 @@ impl<R: SessionAuthoritySweepRepository> SessionAuthoritySweepService<R> {
         Self { repository }
     }
 
-    /// A missing or disabled account, or any generation mismatch, revokes the
-    /// local route. Preserve the input order so callers can fence exact routes.
-    pub async fn stale_generations(
+    /// Classify every session against one authority projection, preserving
+    /// the input order so callers can fence exact routes. A credential change
+    /// takes precedence over a replaced device. Only sessions carrying both a
+    /// device ID and an epoch are checked for replacement; a newer local epoch
+    /// is valid. A failed read decides nothing: the sweep is retried whole.
+    pub async fn stale_sessions(
         &self,
         sessions: &[SessionAuthoritySnapshot],
-    ) -> Result<Vec<bool>> {
+    ) -> Result<Vec<Option<StaleAuthority>>> {
+        if sessions.is_empty() {
+            return Ok(Vec::new());
+        }
         let mut user_ids = sessions
             .iter()
             .map(|session| session.user_id)
             .collect::<Vec<_>>();
         user_ids.sort_unstable();
         user_ids.dedup();
-        let states = self.repository.auth_states_for_users(&user_ids).await?;
-        Ok(sessions
-            .iter()
-            .map(|session| {
-                states.get(&session.user_id).is_none_or(|state| {
-                    state.is_disabled || state.auth_generation != session.auth_generation
-                })
-            })
-            .collect())
-    }
-
-    /// Only sessions carrying both a device ID and an epoch are checked. A
-    /// missing durable epoch revokes the route; a newer local epoch is valid.
-    pub async fn stale_device_epochs(
-        &self,
-        sessions: &[SessionAuthoritySnapshot],
-    ) -> Result<Vec<bool>> {
         let mut agents = sessions
             .iter()
             .filter_map(|session| {
@@ -81,141 +88,39 @@ impl<R: SessionAuthoritySweepRepository> SessionAuthoritySweepService<R> {
             .collect::<Vec<_>>();
         agents.sort_unstable();
         agents.dedup();
-        let epochs = self.repository.user_agent_login_epochs(&agents).await?;
+        let projection = self
+            .repository
+            .authority_projection(&user_ids, &agents)
+            .await?;
         Ok(sessions
             .iter()
             .map(|session| {
-                session
-                    .device_id
-                    .zip(session.device_epoch)
-                    .is_some_and(|(device_id, epoch)| {
-                        epochs
+                let credential_stale =
+                    projection
+                        .accounts
+                        .get(&session.user_id)
+                        .is_none_or(|state| {
+                            state.is_disabled || state.auth_generation != session.auth_generation
+                        });
+                let device_replaced = session.device_id.zip(session.device_epoch).is_some_and(
+                    |(device_id, epoch)| {
+                        projection
+                            .device_epochs
                             .get(&(session.user_id, device_id))
                             .is_none_or(|current| epoch < *current)
-                    })
+                    },
+                );
+                if credential_stale {
+                    Some(StaleAuthority::Credential)
+                } else if device_replaced {
+                    Some(StaleAuthority::ReplacedDevice)
+                } else {
+                    None
+                }
             })
             .collect())
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::sync::{Arc, Mutex};
-
-    struct StubRepository {
-        users: HashMap<Uuid, AccountAuthState>,
-        agents: HashMap<(Uuid, Uuid), i64>,
-        reads: Arc<Mutex<Vec<String>>>,
-    }
-
-    impl SessionAuthoritySweepRepository for StubRepository {
-        async fn auth_states_for_users(
-            &self,
-            user_ids: &[Uuid],
-        ) -> Result<HashMap<Uuid, AccountAuthState>> {
-            self.reads
-                .lock()
-                .unwrap()
-                .push(format!("users:{user_ids:?}"));
-            Ok(self.users.clone())
-        }
-
-        async fn user_agent_login_epochs(
-            &self,
-            agents: &[(Uuid, Uuid)],
-        ) -> Result<HashMap<(Uuid, Uuid), i64>> {
-            self.reads
-                .lock()
-                .unwrap()
-                .push(format!("agents:{agents:?}"));
-            Ok(self.agents.clone())
-        }
-    }
-
-    #[tokio::test]
-    async fn missing_disabled_and_replaced_authorities_fence_only_matching_routes() {
-        let active = Uuid::from_u128(1);
-        let disabled = Uuid::from_u128(2);
-        let missing = Uuid::from_u128(3);
-        let device = Uuid::from_u128(4);
-        let other_device = Uuid::from_u128(5);
-        let reads = Arc::new(Mutex::new(Vec::new()));
-        let service = SessionAuthoritySweepService::new(StubRepository {
-            users: HashMap::from([
-                (
-                    active,
-                    AccountAuthState {
-                        auth_generation: 7,
-                        is_disabled: false,
-                    },
-                ),
-                (
-                    disabled,
-                    AccountAuthState {
-                        auth_generation: 7,
-                        is_disabled: true,
-                    },
-                ),
-            ]),
-            agents: HashMap::from([((active, device), 9), ((active, other_device), 8)]),
-            reads: Arc::clone(&reads),
-        });
-        let sessions = [
-            SessionAuthoritySnapshot {
-                user_id: active,
-                auth_generation: 7,
-                device_id: Some(device),
-                device_epoch: Some(8),
-            },
-            SessionAuthoritySnapshot {
-                user_id: active,
-                auth_generation: 6,
-                device_id: Some(other_device),
-                device_epoch: Some(9),
-            },
-            SessionAuthoritySnapshot {
-                user_id: disabled,
-                auth_generation: 7,
-                device_id: None,
-                device_epoch: None,
-            },
-            SessionAuthoritySnapshot {
-                user_id: missing,
-                auth_generation: 7,
-                device_id: Some(device),
-                device_epoch: Some(1),
-            },
-            SessionAuthoritySnapshot {
-                user_id: active,
-                auth_generation: 7,
-                device_id: Some(other_device),
-                device_epoch: Some(8),
-            },
-            SessionAuthoritySnapshot {
-                user_id: active,
-                auth_generation: 7,
-                device_id: Some(device),
-                device_epoch: None,
-            },
-        ];
-        assert_eq!(
-            service.stale_generations(&sessions).await.unwrap(),
-            [false, true, true, true, false, false]
-        );
-        assert_eq!(
-            service.stale_device_epochs(&sessions).await.unwrap(),
-            [true, false, false, true, false, false]
-        );
-        let reads = reads.lock().unwrap();
-        assert_eq!(reads.len(), 2);
-        assert_eq!(reads[0], format!("users:{:?}", [active, disabled, missing]));
-        assert_eq!(
-            reads[1],
-            format!(
-                "agents:{:?}",
-                [(active, device), (active, other_device), (missing, device)]
-            )
-        );
-    }
-}
+mod tests;

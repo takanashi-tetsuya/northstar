@@ -104,6 +104,10 @@ if [[ "$scope" == "all" || "$scope" == "users" ]]; then
     auth::registration_admissions::the_hourly_limit_counts_public_admissions_that_outlive_their_accounts
   run_exact_ignored \
     auth::registration_admissions::an_invitation_that_expires_while_its_row_is_held_is_rejected
+  run_exact_ignored \
+    auth::authority_sweep::one_statement_projects_requested_accounts_and_published_devices
+  run_exact_ignored \
+    auth::authority_sweep::a_sweep_sees_a_committed_disable_and_replacement_together_or_not_at_all
 fi
 if [[ "$scope" == "all" || "$scope" == "password-api" ]]; then
   run_exact_ignored \

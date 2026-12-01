@@ -3,6 +3,7 @@
 mod account_deletion;
 mod account_repository_registration_guard;
 mod account_revocations;
+mod authority_sweep;
 mod bootstrap_admin;
 mod fast;
 mod invitation_issuer;

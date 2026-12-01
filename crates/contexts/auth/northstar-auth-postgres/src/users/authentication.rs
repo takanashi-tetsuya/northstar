@@ -159,31 +159,63 @@ pub async fn lock_enabled_users_in_transaction(
     Ok(true)
 }
 
-/// Fetch credential epochs for a bounded set of live users in one round trip.
-/// Missing rows deliberately stay absent so deleted accounts fail closed.
-pub async fn auth_states_for_users(
+/// The credential authority of a bounded set of live sessions.
+#[derive(Debug, Default)]
+pub struct SessionAuthorityRows {
+    pub accounts: HashMap<Uuid, UserAuthState>,
+    pub device_epochs: HashMap<(Uuid, Uuid), i64>,
+}
+
+/// Read the account state of every user and the published epoch of every
+/// device in one statement, so both come from one snapshot (C8-12). Missing
+/// rows deliberately stay absent so deleted accounts and devices without a
+/// published epoch fail closed.
+pub async fn session_authority_rows(
     pool: &PgPool,
     user_ids: &[Uuid],
-) -> Result<HashMap<Uuid, UserAuthState>> {
-    if user_ids.is_empty() {
-        return Ok(HashMap::new());
+    agents: &[(Uuid, Uuid)],
+) -> Result<SessionAuthorityRows> {
+    if user_ids.is_empty() && agents.is_empty() {
+        return Ok(SessionAuthorityRows::default());
     }
-    let rows = sqlx::query("SELECT id, auth_generation, is_disabled FROM users WHERE id = ANY($1)")
-        .bind(user_ids)
-        .fetch_all(pool)
-        .await?;
-    Ok(rows
-        .into_iter()
-        .map(|row| {
-            (
-                row.get("id"),
-                UserAuthState {
-                    auth_generation: row.get("auth_generation"),
-                    is_disabled: row.get("is_disabled"),
-                },
-            )
-        })
-        .collect())
+    let agent_users = agents.iter().map(|(user, _)| *user).collect::<Vec<_>>();
+    let agent_devices = agents.iter().map(|(_, device)| *device).collect::<Vec<_>>();
+    let rows = sqlx::query(
+        "SELECT account.id AS user_id,NULL::UUID AS device_id,
+                account.auth_generation AS value,account.is_disabled
+           FROM users account
+          WHERE account.id=ANY($1)
+         UNION ALL
+         SELECT epoch.user_id,epoch.device_id,epoch.epoch,NULL::BOOLEAN
+           FROM user_agent_login_epochs epoch
+           JOIN UNNEST($2::UUID[],$3::UUID[]) AS requested(user_id,device_id)
+             ON requested.user_id=epoch.user_id AND requested.device_id=epoch.device_id",
+    )
+    .bind(user_ids)
+    .bind(agent_users)
+    .bind(agent_devices)
+    .fetch_all(pool)
+    .await?;
+    let mut projection = SessionAuthorityRows::default();
+    for row in rows {
+        let user_id: Uuid = row.get("user_id");
+        let value: i64 = row.get("value");
+        match row.get::<Option<Uuid>, _>("device_id") {
+            None => {
+                projection.accounts.insert(
+                    user_id,
+                    UserAuthState {
+                        auth_generation: value,
+                        is_disabled: row.get("is_disabled"),
+                    },
+                );
+            }
+            Some(device_id) => {
+                projection.device_epochs.insert((user_id, device_id), value);
+            }
+        }
+    }
+    Ok(projection)
 }
 
 /// Allocate, but do not publish, the next XEP-0388 user-agent epoch.
@@ -261,31 +293,6 @@ pub async fn cleanup_expired_user_agent_login_epoch_stages(
     .execute(pool)
     .await?
     .rows_affected())
-}
-
-pub async fn user_agent_login_epochs(
-    pool: &PgPool,
-    agents: &[(Uuid, Uuid)],
-) -> Result<HashMap<(Uuid, Uuid), i64>> {
-    if agents.is_empty() {
-        return Ok(HashMap::new());
-    }
-    let user_ids = agents.iter().map(|(user, _)| *user).collect::<Vec<_>>();
-    let device_ids = agents.iter().map(|(_, device)| *device).collect::<Vec<_>>();
-    let rows = sqlx::query(
-        "SELECT epoch.user_id,epoch.device_id,epoch.epoch
-         FROM user_agent_login_epochs epoch
-         JOIN UNNEST($1::UUID[],$2::UUID[]) AS requested(user_id,device_id)
-           ON requested.user_id=epoch.user_id AND requested.device_id=epoch.device_id",
-    )
-    .bind(user_ids)
-    .bind(device_ids)
-    .fetch_all(pool)
-    .await?;
-    Ok(rows
-        .into_iter()
-        .map(|row| ((row.get("user_id"), row.get("device_id")), row.get("epoch")))
-        .collect())
 }
 
 pub struct PreparedScramUpgrade {

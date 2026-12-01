@@ -2694,7 +2694,7 @@ if (clusterListener.includes('db::cluster_session_route_authority(')
   throw new Error('signed session termination must re-read exact route authority through its service');
 }
 if (!clusterMaintenance.includes('.session_authority')
-    || /(?:crate::)?db::(?:auth_states_for_users|user_agent_login_epochs)\s*\(/.test(clusterMaintenance)) {
+    || /\b(?:session_authority_rows|auth_states_for_users|user_agent_login_epochs)\s*\(/.test(clusterMaintenance)) {
   throw new Error('cluster credential maintenance must use the read-only session authority service');
 }
 if (/tokio::spawn\s*\(\s*admin_session_cleanup_heartbeat/.test(operationRuntimeOwnershipSource)) {

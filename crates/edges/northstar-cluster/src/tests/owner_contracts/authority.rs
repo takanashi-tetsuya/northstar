@@ -14,7 +14,7 @@ use northstar_session_application::{
     },
     cluster_session_store::ClusterStoreFuture,
     session_authority_sweep::{
-        AccountAuthState, SessionAuthoritySweepRepository, SessionAuthoritySweepService,
+        SessionAuthorityProjection, SessionAuthoritySweepRepository, SessionAuthoritySweepService,
     },
     session_route_maintenance::{
         SessionRouteLease, SessionRouteRenewalPort, SessionRouteRenewalService,
@@ -123,23 +123,12 @@ impl ClusterSessionRouteMaintenanceRepository for AuthorityPorts {
 }
 
 impl SessionAuthoritySweepRepository for AuthorityPorts {
-    async fn auth_states_for_users(
+    async fn authority_projection(
         &self,
-        users: &[Uuid],
-    ) -> Result<HashMap<Uuid, AccountAuthState>> {
-        assert!(
-            users.is_empty(),
-            "maintenance fixture contains only MUC projections"
-        );
-        Ok(HashMap::new())
-    }
-
-    async fn user_agent_login_epochs(
-        &self,
-        agents: &[(Uuid, Uuid)],
-    ) -> Result<HashMap<(Uuid, Uuid), i64>> {
-        assert!(agents.is_empty());
-        Ok(HashMap::new())
+        _: &[Uuid],
+        _: &[(Uuid, Uuid)],
+    ) -> Result<SessionAuthorityProjection> {
+        panic!("maintenance fixture contains only MUC projections, so the sweep reads nothing");
     }
 }
 

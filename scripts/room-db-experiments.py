@@ -161,6 +161,8 @@ EXPECTED_TESTS = {
         'authentication_tests::bind2_resets_active_pooled_transaction_before_preflight',
         'authentication_tests::login_epoch_publication_is_fenced_invisible_and_atomic_with_binding',
         'authentication_tests::publication_lease_lock_blocks_reserve_release_and_fences_expiry_cleanup',
+        'authentication_tests::epoch_order::a_superseded_login_epoch_stage_publishes_nothing',
+        'authentication_tests::epoch_order::epoch_publication_waits_for_the_account_before_its_stage',
         'auth::fast::fast_derivation_integrity_failures_are_side_effect_free',
         'capacity::tests::postgres_capacity_audit_compares_complete_entity_and_counter_sets',
         'capacity::tests::postgres_capacity_fixture_is_atomic_leased_and_idempotent',

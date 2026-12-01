@@ -4,6 +4,12 @@ use super::*;
 
 /// Transactional form used to publish a login epoch and a replacement binding
 /// lease in one post-transport commit.
+///
+/// The account is locked before the stage, the order of phase-two staging
+/// and of account deletion, whose cascade removes the stage under the account
+/// lock (C8-04). A stage whose epoch is not above the durable one lost to a
+/// later login on the same device and publishes nothing: the caller rolls its
+/// binding back rather than installing an epoch already stale (C8-01).
 pub async fn publish_user_agent_login_epoch_in_transaction(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     operation_id: Uuid,
@@ -13,6 +19,22 @@ pub async fn publish_user_agent_login_epoch_in_transaction(
     expected_auth_generation: i64,
     allow_binding_claim: bool,
 ) -> Result<Option<i64>> {
+    // The runtime role has no UPDATE on users, so the account lock uses the
+    // reviewed row-lock capability and the stage's generation is compared
+    // with the locked row version.
+    let account_current = sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS(
+             SELECT 1 FROM northstar_lock_user_rows_update(ARRAY[$1::uuid]) u
+              WHERE NOT u.is_disabled AND u.auth_generation=$2
+         )",
+    )
+    .bind(user_id)
+    .bind(expected_auth_generation)
+    .fetch_one(&mut **tx)
+    .await?;
+    if !account_current {
+        return Ok(None);
+    }
     let epoch = sqlx::query_scalar::<_, i64>(
         "SELECT stage.epoch
            FROM user_agent_login_epoch_stages stage
@@ -46,35 +68,23 @@ pub async fn publish_user_agent_login_epoch_in_transaction(
     let Some(epoch) = epoch else {
         return Ok(None);
     };
-    // Lock the account after the stage, the order of the former joined
-    // FOR UPDATE OF stage,u. The runtime role has no UPDATE on users, so the
-    // account lock uses the reviewed row-lock capability and the stage's
-    // generation is compared with the locked row version.
-    let account_current = sqlx::query_scalar::<_, bool>(
-        "SELECT EXISTS(
-             SELECT 1 FROM northstar_lock_user_rows_update(ARRAY[$1::uuid]) u
-              WHERE NOT u.is_disabled AND u.auth_generation=$2
-         )",
-    )
-    .bind(user_id)
-    .bind(expected_auth_generation)
-    .fetch_one(&mut **tx)
-    .await?;
-    if !account_current {
-        return Ok(None);
-    }
-    sqlx::query(
+    let published = sqlx::query_scalar::<_, i64>(
         "INSERT INTO user_agent_login_epochs(user_id,device_id,epoch)
          VALUES($1,$2,$3)
          ON CONFLICT(user_id,device_id) DO UPDATE
-         SET epoch=GREATEST(user_agent_login_epochs.epoch,EXCLUDED.epoch),
-             updated_at=clock_timestamp()",
+         SET epoch=EXCLUDED.epoch,
+             updated_at=clock_timestamp()
+         WHERE user_agent_login_epochs.epoch<EXCLUDED.epoch
+         RETURNING epoch",
     )
     .bind(user_id)
     .bind(device_id)
     .bind(epoch)
-    .execute(&mut **tx)
+    .fetch_optional(&mut **tx)
     .await?;
+    if published.is_none() {
+        return Ok(None);
+    }
     let deleted = sqlx::query(
         "DELETE FROM user_agent_login_epoch_stages
           WHERE operation_id=$1 AND connection_id=$2",

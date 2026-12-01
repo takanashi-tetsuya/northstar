@@ -233,7 +233,11 @@ Key ownership:
 - Authentication keeps mechanism policy and dummy SCRAM derivation in the
   service. Its repository owns verifier reads, FAST derivation and atomic
   generation, epoch and binding checks; authenticated identities contain no
-  reusable credential material.
+  reusable credential material. Device-epoch publication locks the account
+  before its stage and installs only an epoch above the durable one: a stage
+  that lost to a later login on the same device publishes nothing and rolls
+  its binding back, and activation refuses an epoch below one a route of the
+  same device already installed on that node.
 - Retractions validate owner projections and compute content commitments before
   persistence. Tombstones, action archives and delivery share one repository
   transaction, including replay and account fences.

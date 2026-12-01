@@ -189,6 +189,10 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   the local contacts of accounts deleted through the XEP-0133 administrator
   commands, which sent them none; a contact the same batch deletes receives
   nothing.
+- Refuse the publication of a login whose device epoch a later login on the
+  same device already published, instead of activating it with an epoch
+  already stale, and lock the account before the epoch stage so publication
+  can no longer deadlock against account deletion.
 
 ## [0.2.0] - Release notes (publication date: GitHub Releases)
 

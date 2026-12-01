@@ -266,6 +266,24 @@ impl<H: SessionHost> crate::auth_publication::PublicationPort for SessionAuthPub
         {
             return false;
         }
+        if let (Some(epoch), Some(device), Some(user)) = (
+            epoch,
+            self.session.user_agent_id,
+            self.session.authenticated.as_ref(),
+        ) {
+            use crate::auth_publication::supersession::{superseded_locally, LocalDeviceRoute};
+            let account = format!("{}@{}", user.username, self.session.host.local_domain());
+            let entries = self.session.host.session_entries_for(&account);
+            let routes = entries.iter().map(|(key, session)| LocalDeviceRoute {
+                key,
+                user: session.user_id,
+                device: session.user_agent_id,
+                epoch: session.user_agent_epoch,
+            });
+            if superseded_locally(routes, &route.key, route.user, device, epoch) {
+                return false;
+            }
+        }
         let current = self.session.host.publish_user_agent_epoch_if_current(
             &route.key,
             route.connection,

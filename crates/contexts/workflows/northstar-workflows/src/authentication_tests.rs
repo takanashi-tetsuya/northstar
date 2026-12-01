@@ -9,6 +9,8 @@ use tokio::sync::oneshot;
 use uuid::Uuid;
 use zeroize::{Zeroize, Zeroizing};
 
+mod epoch_order;
+
 #[derive(Clone, Copy)]
 enum CredentialCut {
     Matching,

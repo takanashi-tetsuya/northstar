@@ -874,6 +874,7 @@ impl AuthReplies {
 
 #[cfg(any(test, feature = "test-support"))]
 pub mod fixture;
+pub mod supersession;
 
 #[cfg(test)]
 mod tests;

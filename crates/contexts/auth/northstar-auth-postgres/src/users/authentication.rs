@@ -296,6 +296,10 @@ pub async fn cleanup_expired_user_agent_login_epoch_stages(
 }
 
 pub struct PreparedScramUpgrade {
+    /// The configured (iterations, SHA-1 enabled) profile the upgrade was
+    /// prepared for; publication re-evaluates it against the committed
+    /// verifier (C8-09).
+    pub profile: (u32, bool),
     pub sha256_salt: Vec<u8>,
     pub sha1_salt: Option<Vec<u8>>,
     pub sha256_iterations: u32,
@@ -445,7 +449,8 @@ async fn prepare_password_login(
     // enabled families, but each keeps the greater of its own stored cost and
     // the configured floor. A SHA-1 compatibility update can therefore never
     // lower a stronger SHA-256 verifier (and vice versa).
-    let upgrade_plan = scram_profile.and_then(|(scram_iterations, scram_sha1_enabled)| {
+    let upgrade_plan = scram_profile.and_then(|profile| {
+        let (scram_iterations, scram_sha1_enabled) = profile;
         let (sha256_iterations, sha1_iterations, upgrade_required) = scram_upgrade_targets(
             user.scram_iterations,
             user.scram_iteration_floor,
@@ -456,6 +461,7 @@ async fn prepare_password_login(
         );
         upgrade_required.then(|| {
             (
+                profile,
                 sha256_iterations,
                 sha1_iterations,
                 auth::generate_scram_salt(),
@@ -487,7 +493,8 @@ async fn prepare_password_login(
             if !password_matches || is_disabled {
                 return Ok(None);
             }
-            let Some((sha256_iterations, sha1_iterations, sha256_salt, sha1_salt)) = upgrade_plan
+            let Some((profile, sha256_iterations, sha1_iterations, sha256_salt, sha1_salt)) =
+                upgrade_plan
             else {
                 return Ok(Some(None));
             };
@@ -501,6 +508,7 @@ async fn prepare_password_login(
                 .map(|(stored, server)| (Some(stored), Some(server)))
                 .unwrap_or((None, None));
             Ok(Some(Some(PreparedScramUpgrade {
+                profile,
                 sha256_salt,
                 sha1_salt,
                 sha256_iterations,
@@ -524,11 +532,100 @@ async fn prepare_password_login(
     }))
 }
 
+/// The SCRAM verifier state of an account as committed, in the terms
+/// [`scram_upgrade_targets`] compares.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct CommittedScram {
+    sha256: Option<u32>,
+    sha256_floor: u32,
+    sha1: Option<u32>,
+    sha1_floor: u32,
+}
+
+impl CommittedScram {
+    fn of(user: &User) -> Self {
+        Self {
+            sha256: user.scram_iterations,
+            sha256_floor: user.scram_iteration_floor,
+            sha1: user.scram_sha1_iterations,
+            sha1_floor: user.scram_sha1_iteration_floor,
+        }
+    }
+}
+
+/// Whether `upgrade` is still what its profile requires of the verifier
+/// `current` committed now. Another login may have published a verifier
+/// after this one was prepared. Either that verifier already satisfies the
+/// profile, or the plan would lower a family below its floor or replace
+/// material no weaker than its own. Such a plan is discarded and the login
+/// publishes without an upgrade. The next login prepares against the
+/// committed verifier.
+fn prepared_upgrade_still_required(
+    upgrade: &PreparedScramUpgrade,
+    current: CommittedScram,
+) -> bool {
+    let (configured, sha1_enabled) = upgrade.profile;
+    let (sha256, sha1, required) = scram_upgrade_targets(
+        current.sha256,
+        current.sha256_floor,
+        current.sha1,
+        current.sha1_floor,
+        configured,
+        sha1_enabled,
+    );
+    required && (sha256, sha1) == (upgrade.sha256_iterations, upgrade.sha1_iterations)
+}
+
+/// Lock the account a prepared login observed and read its committed
+/// verifier, or `None` once its password, generation or status changed.
+async fn locked_login_verifier_in_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    prepared: &PreparedLogin,
+) -> Result<Option<CommittedScram>> {
+    // The runtime role has no UPDATE on users, so the lock uses the reviewed
+    // row-lock capability. It is the exclusive lock the login capability
+    // takes next; holding it first fences every UPDATE of the row, so the
+    // read below sees exactly the version the capability will publish over.
+    let account_current = sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS(
+             SELECT 1 FROM northstar_lock_user_rows_update(ARRAY[$1::uuid]) account
+              WHERE account.auth_generation=$2 AND NOT account.is_disabled
+         )",
+    )
+    .bind(prepared.user.id)
+    .bind(prepared.user.auth_generation)
+    .fetch_one(&mut **tx)
+    .await
+    .context("login account lock failed")?;
+    if !account_current {
+        return Ok(None);
+    }
+    let row = sqlx::query("SELECT * FROM users WHERE id=$1 AND password_hash=$2")
+        .bind(prepared.user.id)
+        .bind(prepared.expected_password_hash.as_str())
+        .fetch_optional(&mut **tx)
+        .await
+        .context("login verifier read failed")?;
+    Ok(row
+        .as_ref()
+        .map(|row| CommittedScram::of(&user_from_row(row))))
+}
+
 pub async fn apply_prepared_login_in_tx(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     prepared: PreparedLogin,
 ) -> Result<bool> {
-    let upgrade = prepared.scram_upgrade.as_ref();
+    // An upgrade was planned against the verifier observed before password
+    // work. Re-evaluate it under the account lock before publishing (C8-09).
+    let upgrade = match prepared.scram_upgrade.as_ref() {
+        Some(upgrade) => {
+            let Some(current) = locked_login_verifier_in_tx(tx, &prepared).await? else {
+                return Ok(false);
+            };
+            prepared_upgrade_still_required(upgrade, current).then_some(upgrade)
+        }
+        None => None,
+    };
     let iterations = upgrade
         .map(|upgrade| i32::try_from(upgrade.sha256_iterations))
         .transpose()?;
@@ -815,6 +912,97 @@ pub fn user_from_row(row: &sqlx::postgres::PgRow) -> User {
         auth_generation: row.get("auth_generation"),
         created_at: row.get("created_at"),
         last_login_at: row.get("last_login_at"),
+    }
+}
+
+#[cfg(test)]
+mod upgrade_reevaluation_tests {
+    use super::{prepared_upgrade_still_required, CommittedScram, PreparedScramUpgrade};
+
+    const OFF: bool = false;
+    const ON: bool = true;
+
+    fn plan(profile: (u32, bool), sha256: u32, sha1: Option<u32>) -> PreparedScramUpgrade {
+        PreparedScramUpgrade {
+            profile,
+            sha256_salt: vec![1; 16],
+            sha1_salt: sha1.map(|_| vec![2; 16]),
+            sha256_iterations: sha256,
+            sha1_iterations: sha1,
+            sha256_stored_key: vec![3; 32],
+            sha256_server_key: vec![4; 32],
+            sha1_stored_key: sha1.map(|_| vec![5; 20]),
+            sha1_server_key: sha1.map(|_| vec![6; 20]),
+        }
+    }
+
+    fn committed(sha256: Option<u32>, sha1: Option<u32>, floors: (u32, u32)) -> CommittedScram {
+        CommittedScram {
+            sha256,
+            sha256_floor: floors.0,
+            sha1,
+            sha1_floor: floors.1,
+        }
+    }
+
+    #[test]
+    fn an_unchanged_verifier_keeps_the_plan_prepared_against_it() {
+        let observed = committed(Some(4_096), Some(4_096), (4_096, 4_096));
+        assert!(prepared_upgrade_still_required(
+            &plan((8_000, ON), 8_000, Some(8_000)),
+            observed
+        ));
+        assert!(prepared_upgrade_still_required(
+            &plan((8_000, OFF), 8_000, None),
+            observed
+        ));
+        // Dropping SHA-1 alone is an upgrade for a node with it off.
+        let sha256_done = committed(Some(8_000), Some(4_096), (8_000, 4_096));
+        assert!(prepared_upgrade_still_required(
+            &plan((8_000, OFF), 8_000, None),
+            sha256_done
+        ));
+    }
+
+    #[test]
+    fn a_verifier_another_login_already_published_is_not_replaced() {
+        // Same profile: the first publication satisfies the second plan.
+        let published = committed(Some(8_000), Some(8_000), (8_000, 8_000));
+        assert!(!prepared_upgrade_still_required(
+            &plan((8_000, ON), 8_000, Some(8_000)),
+            published
+        ));
+        // A stronger SHA-1 publication satisfies a weaker SHA-1 profile.
+        let stronger = committed(Some(10_000), Some(8_000), (10_000, 8_000));
+        assert!(!prepared_upgrade_still_required(
+            &plan((6_000, ON), 10_000, Some(6_000)),
+            stronger
+        ));
+        assert!(!prepared_upgrade_still_required(
+            &plan((8_000, OFF), 8_000, None),
+            committed(Some(8_000), None, (8_000, 4_096))
+        ));
+    }
+
+    #[test]
+    fn a_plan_below_a_raised_floor_is_discarded() {
+        // A SHA-1-off node raised SHA-256 and cleared SHA-1. The SHA-1-on
+        // plan would lower SHA-256; its profile now needs (8k, 6k).
+        let cleared = committed(Some(8_000), None, (8_000, 4_096));
+        assert!(!prepared_upgrade_still_required(
+            &plan((6_000, ON), 6_000, Some(6_000)),
+            cleared
+        ));
+        // A cleared SHA-1 keeps its high-water mark.
+        let sha1_floor = committed(Some(10_000), None, (10_000, 8_000));
+        assert!(!prepared_upgrade_still_required(
+            &plan((6_000, ON), 10_000, Some(6_000)),
+            sha1_floor
+        ));
+        assert!(prepared_upgrade_still_required(
+            &plan((6_000, ON), 10_000, Some(8_000)),
+            sha1_floor
+        ));
     }
 }
 

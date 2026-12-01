@@ -126,8 +126,11 @@ async fn login_publication_preserves_each_scram_family_across_rolling_configurat
     .unwrap();
 
     // Both nodes finish password work before either publishes. The newer
-    // node raises only SHA-1 to 8k (SHA-256 remains 10k); the older node's
-    // otherwise-valid 6k publication must then lose under the row lock.
+    // node raises only SHA-1 to 8k (SHA-256 remains 10k). The older node's
+    // 6k plan is re-evaluated under the row lock (C8-09): the committed
+    // verifier already satisfies its profile, so its login succeeds without
+    // replacing or lowering what the newer node published. So does an
+    // equal-cost plan prepared against the same older verifier.
     let newer = prepare_login(&pool, &username, password, 8_000, true)
         .await
         .unwrap()
@@ -136,30 +139,23 @@ async fn login_publication_preserves_each_scram_family_across_rolling_configurat
         .await
         .unwrap()
         .unwrap();
+    let equal = prepare_login(&pool, &username, password, 8_000, true)
+        .await
+        .unwrap()
+        .unwrap();
     let mut newer_tx = pool.begin().await.unwrap();
     assert!(apply_prepared_login_in_tx(&mut newer_tx, newer)
         .await
         .unwrap());
     newer_tx.commit().await.unwrap();
-
-    let mut older_tx = pool.begin().await.unwrap();
-    let error = apply_prepared_login_in_tx(&mut older_tx, older)
-        .await
-        .unwrap_err();
-    older_tx.rollback().await.unwrap();
-    assert!(
-        format!("{error:#}").contains("invalid or downgraded SCRAM login upgrade"),
-        "{error:#}"
-    );
-    let iterations: (i32, i32) = sqlx::query_as(
-        "SELECT scram_sha256_iterations,scram_sha1_iterations
-           FROM users WHERE id=$1",
-    )
-    .bind(account.id)
-    .fetch_one(&pool)
-    .await
-    .unwrap();
-    assert_eq!(iterations, (10_000, 8_000));
+    let published = scram_material(&pool, account.id).await;
+    assert_eq!((published.1, published.3), (Some(10_000), Some(8_000)));
+    for plan in [older, equal] {
+        let mut tx = pool.begin().await.unwrap();
+        assert!(apply_prepared_login_in_tx(&mut tx, plan).await.unwrap());
+        tx.commit().await.unwrap();
+        assert_eq!(scram_material(&pool, account.id).await, published);
+    }
 
     // A compatibility-off node may deliberately clear SHA-1. The durable
     // high-water mark survives, and an older compatibility-on node derives
@@ -187,6 +183,76 @@ async fn login_publication_preserves_each_scram_family_across_rolling_configurat
     .await
     .unwrap();
     assert_eq!(rebuilt_iterations, (10_000, 8_000));
+
+    // A compatibility-off node raises SHA-256 to 12k and clears SHA-1 while
+    // a compatibility-on node holds a 10k plan for both families. That plan
+    // would now lower SHA-256 below its floor; it is discarded and the login
+    // still succeeds, leaving the committed verifier as it is.
+    let raising = prepare_login(&pool, &username, password, 12_000, false)
+        .await
+        .unwrap()
+        .unwrap();
+    let below = prepare_login(&pool, &username, password, 10_000, true)
+        .await
+        .unwrap()
+        .unwrap();
+    let mut raising_tx = pool.begin().await.unwrap();
+    assert!(apply_prepared_login_in_tx(&mut raising_tx, raising)
+        .await
+        .unwrap());
+    raising_tx.commit().await.unwrap();
+    let raised = scram_material(&pool, account.id).await;
+    assert_eq!((raised.1, raised.3), (Some(12_000), None));
+    let mut below_tx = pool.begin().await.unwrap();
+    assert!(apply_prepared_login_in_tx(&mut below_tx, below)
+        .await
+        .unwrap());
+    below_tx.commit().await.unwrap();
+    assert_eq!(scram_material(&pool, account.id).await, raised);
+
+    // A plan prepared before a password change never publishes over the new
+    // password.
+    let stale = prepare_login(&pool, &username, password, 14_000, true)
+        .await
+        .unwrap()
+        .unwrap();
+    let changed =
+        auth::hash_password("a newer password for this account", false, 4_096, false).unwrap();
+    sqlx::query("UPDATE users SET password_hash=$2 WHERE id=$1")
+        .bind(account.id)
+        .bind(&changed.hash)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let mut stale_tx = pool.begin().await.unwrap();
+    assert!(!apply_prepared_login_in_tx(&mut stale_tx, stale)
+        .await
+        .unwrap());
+    stale_tx.rollback().await.unwrap();
+    assert_eq!(scram_material(&pool, account.id).await, raised);
+}
+
+/// Salt, iterations and stored key of each SCRAM family, as committed.
+type ScramMaterial = (
+    Option<Vec<u8>>,
+    Option<i32>,
+    Option<Vec<u8>>,
+    Option<i32>,
+    Option<Vec<u8>>,
+    Option<Vec<u8>>,
+);
+
+async fn scram_material(pool: &sqlx::PgPool, user_id: Uuid) -> ScramMaterial {
+    sqlx::query_as(
+        "SELECT scram_sha256_salt,scram_sha256_iterations,
+                scram_sha1_salt,scram_sha1_iterations,
+                scram_sha256_stored_key,scram_sha1_stored_key
+           FROM users WHERE id=$1",
+    )
+    .bind(user_id)
+    .fetch_one(pool)
+    .await
+    .unwrap()
 }
 
 fn solve_pow(challenge: &northstar_abuse_policy::PowChallenge) -> northstar_abuse_policy::PowProof {

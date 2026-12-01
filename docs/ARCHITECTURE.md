@@ -251,7 +251,11 @@ Key ownership:
   proof, finalization) takes the account's generation lock at SHARE
   strength, then a per-device advisory gate, then token rows; finalization
   addresses the exact token its proof verified and never upgrades the
-  account lock.
+  account lock. A password login's SCRAM upgrade is planned against the
+  verifier read before password work and re-evaluated under the account lock
+  it publishes with. A plan that verifier no longer requires is discarded
+  and the login publishes without an upgrade, never replacing or lowering a
+  verifier another login committed meanwhile.
 - Retractions validate owner projections and compute content commitments before
   persistence. Tombstones, action archives and delivery share one repository
   transaction, including replay and account fences.

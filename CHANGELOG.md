@@ -218,6 +218,10 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   an authentication failure.
 - Stop deriving SCRAM upgrade material that is never stored when a passkey
   is added or removed: the password step now only verifies the password.
+- Stop failing a password login when another login of the same account
+  upgraded its stored SCRAM verifier during password verification, as two
+  nodes with different iteration settings could do. The later login now
+  succeeds and keeps the verifier the earlier one stored.
 - Replay a completed REST login without verifying its password again. The
   replay is already bound to the same request body and a still-live session,
   so a retry no longer fails when password verification is overloaded or its

@@ -6,6 +6,8 @@ use std::sync::Arc;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
+mod password_step;
+
 #[tokio::test]
 #[ignore = "requires TEST_DATABASE_URL for a disposable PostgreSQL schema"]
 async fn ceremonies_are_single_use_and_key_removal_fences_sessions() {

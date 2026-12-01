@@ -365,12 +365,55 @@ pub fn scram_upgrade_targets(
     (sha256, sha1, required)
 }
 
+/// An account whose current password a caller proved.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct VerifiedPassword {
+    pub user_id: Uuid,
+    pub auth_generation: i64,
+}
+
+/// Verify a login password and prepare any SCRAM upgrade the configured
+/// profile requires, for [`apply_prepared_login_in_tx`] to publish.
 pub async fn prepare_login(
     pool: &PgPool,
     username: &str,
     password: &str,
     scram_iterations: u32,
     scram_sha1_enabled: bool,
+) -> Result<Option<PreparedLogin>> {
+    prepare_password_login(
+        pool,
+        username,
+        password,
+        Some((scram_iterations, scram_sha1_enabled)),
+    )
+    .await
+}
+
+/// Verify an account password for a caller that publishes no login, such as
+/// passkey registration (C8-19). Admission, the unknown-account dummy work,
+/// malformed-verifier handling and secret disposal are those of
+/// [`prepare_login`], but no salt is generated and no SCRAM family derived.
+pub async fn verify_login_password(
+    pool: &PgPool,
+    username: &str,
+    password: &str,
+) -> Result<Option<VerifiedPassword>> {
+    Ok(prepare_password_login(pool, username, password, None)
+        .await?
+        .map(|login| VerifiedPassword {
+            user_id: login.user.id,
+            auth_generation: login.user.auth_generation,
+        }))
+}
+
+/// `scram_profile` is the configured (iterations, SHA-1 enabled) profile a
+/// successful login upgrades to; `None` only verifies.
+async fn prepare_password_login(
+    pool: &PgPool,
+    username: &str,
+    password: &str,
+    scram_profile: Option<(u32, bool)>,
 ) -> Result<Option<PreparedLogin>> {
     let Ok(username) = auth::normalize_username(username) else {
         return Ok(None);
@@ -402,16 +445,24 @@ pub async fn prepare_login(
     // enabled families, but each keeps the greater of its own stored cost and
     // the configured floor. A SHA-1 compatibility update can therefore never
     // lower a stronger SHA-256 verifier (and vice versa).
-    let (sha256_iterations, sha1_iterations, upgrade_required) = scram_upgrade_targets(
-        user.scram_iterations,
-        user.scram_iteration_floor,
-        user.scram_sha1_iterations,
-        user.scram_sha1_iteration_floor,
-        scram_iterations,
-        scram_sha1_enabled,
-    );
-    let sha256_salt = upgrade_required.then(auth::generate_scram_salt);
-    let sha1_salt = (upgrade_required && scram_sha1_enabled).then(auth::generate_scram_salt);
+    let upgrade_plan = scram_profile.and_then(|(scram_iterations, scram_sha1_enabled)| {
+        let (sha256_iterations, sha1_iterations, upgrade_required) = scram_upgrade_targets(
+            user.scram_iterations,
+            user.scram_iteration_floor,
+            user.scram_sha1_iterations,
+            user.scram_sha1_iteration_floor,
+            scram_iterations,
+            scram_sha1_enabled,
+        );
+        upgrade_required.then(|| {
+            (
+                sha256_iterations,
+                sha1_iterations,
+                auth::generate_scram_salt(),
+                sha1_iterations.map(|_| auth::generate_scram_salt()),
+            )
+        })
+    });
     let is_disabled = user.is_disabled;
     // Verification and an optional SCRAM upgrade share one admission and one
     // blocking closure.  A login cannot consume two queue positions, and a
@@ -436,7 +487,8 @@ pub async fn prepare_login(
             if !password_matches || is_disabled {
                 return Ok(None);
             }
-            let Some(sha256_salt) = sha256_salt else {
+            let Some((sha256_iterations, sha1_iterations, sha256_salt, sha1_salt)) = upgrade_plan
+            else {
                 return Ok(Some(None));
             };
             let (sha256_stored_key, sha256_server_key) =

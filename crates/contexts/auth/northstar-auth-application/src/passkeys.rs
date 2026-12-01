@@ -122,12 +122,12 @@ pub trait PasskeyRepository: Send + Sync {
         &self,
         actor: &PasskeyActor<'_>,
     ) -> impl std::future::Future<Output = Result<Option<Vec<StoredCredential>>>> + Send;
+    /// Whether `password` is the actor's current password. It verifies only:
+    /// no SCRAM upgrade is prepared or published (C8-19).
     fn verify_password(
         &self,
         actor: &PasskeyActor<'_>,
         password: &str,
-        iterations: u32,
-        sha1: bool,
     ) -> impl std::future::Future<Output = Result<bool>> + Send;
     fn challenge(
         &self,
@@ -166,8 +166,6 @@ pub struct PasskeyConfig {
     pub enabled: bool,
     pub public_url: String,
     pub domain: String,
-    pub scram_iterations: u32,
-    pub scram_sha1_enabled: bool,
     pub fast_token_ttl_days: i64,
     pub fast_strong_reauth_max_days: i64,
     pub session_ttl_hours: i64,
@@ -242,15 +240,7 @@ impl<R: PasskeyRepository> PasskeyService<R> {
     ) -> Result<(), PasskeyError> {
         if password.is_empty()
             || password.len() > 1024
-            || !self
-                .repository
-                .verify_password(
-                    actor,
-                    password,
-                    self.config.scram_iterations,
-                    self.config.scram_sha1_enabled,
-                )
-                .await?
+            || !self.repository.verify_password(actor, password).await?
         {
             return Err(PasskeyError::Unauthorized);
         }

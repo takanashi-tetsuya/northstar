@@ -123,6 +123,8 @@ Key ownership:
 - Roster and upload reservation services use their existing application ports.
   Passkeys HTTP delegates WebAuthn ceremonies to its service; accepting a
   credential revision, issuing FAST and creating the API session commit together.
+  Its password step uses the verify-only `verify_login_password`, which shares
+  login admission and dummy work but never derives or publishes a SCRAM upgrade.
   MAM uses an archive port and only a wake channel for post-commit delivery.
 - MUC uses an injected room repository for complete mutations and snapshots.
   Room and occupant fences stay inside the PostgreSQL adapter. A separate wake

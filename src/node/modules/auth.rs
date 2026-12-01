@@ -184,8 +184,6 @@ impl AuthModule {
                 enabled: config.passkey_login_configured(),
                 public_url: config.public_url.clone(),
                 domain: config.domain.clone(),
-                scram_iterations: config.scram_iterations,
-                scram_sha1_enabled: config.scram_sha1_enabled,
                 fast_token_ttl_days: config.fast_token_ttl_days,
                 fast_strong_reauth_max_days: config.fast_strong_reauth_max_days,
                 session_ttl_hours: config.session_ttl_hours,

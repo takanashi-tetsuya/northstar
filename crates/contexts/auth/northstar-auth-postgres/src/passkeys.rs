@@ -221,18 +221,13 @@ impl PasskeyRepository for PostgresPasskeyRepository {
         Ok(Some(keys.into_iter().map(Into::into).collect()))
     }
 
-    async fn verify_password(
-        &self,
-        actor: &PasskeyActor<'_>,
-        password: &str,
-        iterations: u32,
-        sha1: bool,
-    ) -> Result<bool> {
+    async fn verify_password(&self, actor: &PasskeyActor<'_>, password: &str) -> Result<bool> {
         Ok(
-            crate::users::prepare_login(&self.pool, actor.username, password, iterations, sha1)
+            crate::users::verify_login_password(&self.pool, actor.username, password)
                 .await?
-                .is_some_and(|login| {
-                    login.user.id == actor.id && login.user.auth_generation == actor.auth_generation
+                .is_some_and(|verified| {
+                    verified.user_id == actor.id
+                        && verified.auth_generation == actor.auth_generation
                 }),
         )
     }

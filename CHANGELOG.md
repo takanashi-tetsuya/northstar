@@ -216,6 +216,8 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   longer fails on that read when the resumption succeeds, and a read that
   fails after the binding committed closes the stream instead of reporting
   an authentication failure.
+- Stop deriving SCRAM upgrade material that is never stored when a passkey
+  is added or removed: the password step now only verifies the password.
 
 ## [0.2.0] - Release notes (publication date: GitHub Releases)
 

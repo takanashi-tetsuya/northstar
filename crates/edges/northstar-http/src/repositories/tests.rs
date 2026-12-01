@@ -1108,7 +1108,7 @@ mod passkey_repository {
             async fn account(&self, username: &str) -> anyhow::Result<Option<PasskeyAccount>>;
             async fn credentials(&self, user_id: Uuid) -> anyhow::Result<Vec<StoredCredential>>;
             async fn authorized_credentials(&self, actor: &PasskeyActor<'_>) -> anyhow::Result<Option<Vec<StoredCredential>>>;
-            async fn verify_password(&self, actor: &PasskeyActor<'_>, password: &str, iterations: u32, sha1: bool) -> anyhow::Result<bool>;
+            async fn verify_password(&self, actor: &PasskeyActor<'_>, password: &str) -> anyhow::Result<bool>;
             async fn challenge(&self, user: Uuid, generation: i64, kind: &str, session_hash: Option<&[u8]>, state: &serde_json::Value) -> anyhow::Result<Option<Uuid>>;
             async fn register(&self, actor: &PasskeyActor<'_>, credential_id: &[u8], credential: &serde_json::Value, label: &str) -> anyhow::Result<Option<Uuid>>;
             async fn complete_login(&self, command: PasskeyLoginCommit<'_>) -> anyhow::Result<Option<PasskeyLoginSession>>;
@@ -1133,8 +1133,6 @@ async fn rejected_passkey_origin_never_consumes_the_login_challenge() {
                 enabled: true,
                 public_url: "https://chat.example.test".into(),
                 domain: "chat.example.test".into(),
-                scram_iterations: 4096,
-                scram_sha1_enabled: false,
                 fast_token_ttl_days: 7,
                 fast_strong_reauth_max_days: 30,
                 session_ttl_hours: 24,

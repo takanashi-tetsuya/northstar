@@ -170,6 +170,7 @@ EXPECTED_TESTS = {
         'capacity::tests::postgres_capacity_fixture_is_atomic_leased_and_idempotent',
         'auth::account_revocations::committed_revocations_survive_lost_wakes_and_stale_acknowledgements',
         'auth::passkeys::ceremonies_are_single_use_and_key_removal_fences_sessions',
+        'auth::passkeys::password_step::passkey_password_verification_never_prepares_or_publishes_a_login_upgrade',
     ),
 }
 

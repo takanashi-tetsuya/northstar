@@ -226,6 +226,13 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   replay is already bound to the same request body and a still-live session,
   so a retry no longer fails when password verification is overloaded or its
   backend is unavailable.
+- Stop issuing a Passkey challenge prepared from credentials that changed
+  before it was stored. Such a ceremony could only fail after the user
+  completed it on their authenticator: adding a Passkey neither excluded a
+  key added meanwhile nor counted it toward the 10-key limit, and signing in
+  offered a key version that can no longer be accepted. The start now
+  prepares its options again, and reports that the service is busy if the
+  credentials keep changing.
 
 ## [0.2.0] - Release notes (publication date: GitHub Releases)
 

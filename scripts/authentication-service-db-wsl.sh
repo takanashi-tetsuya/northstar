@@ -138,5 +138,7 @@ run_exact_ignored \
   auth::passkeys::ceremonies_are_single_use_and_key_removal_fences_sessions
 run_exact_ignored \
   auth::passkeys::password_step::passkey_password_verification_never_prepares_or_publishes_a_login_upgrade
+run_exact_ignored \
+  auth::passkeys::issue_fence::a_challenge_is_issued_only_while_its_credential_snapshot_is_current
 
 trap - EXIT

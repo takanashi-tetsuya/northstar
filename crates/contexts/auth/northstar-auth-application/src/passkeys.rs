@@ -69,6 +69,41 @@ pub struct StoredChallenge {
     pub state: serde_json::Value,
 }
 
+/// One credential version a ceremony's options were prepared from.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub struct CredentialRevision {
+    pub id: Uuid,
+    pub revision: Uuid,
+}
+
+/// The result of issuing a ceremony challenge.
+#[derive(Debug, Eq, PartialEq)]
+pub enum ChallengeIssue {
+    Issued(Uuid),
+    /// The account's credentials changed after the options were prepared.
+    Stale,
+    /// The account, its bearer or challenge capacity refused the challenge.
+    Refused,
+}
+
+/// Options prepared from one credential snapshot are issued at most this
+/// many times before the start reports that the service is busy (C8-07).
+const CHALLENGE_ATTEMPTS: usize = 3;
+
+/// The versions of `keys`, the account's complete credential set, in the
+/// ascending order [`PasskeyRepository::challenge`] compares.
+fn credential_snapshot(keys: &[StoredCredential]) -> Vec<CredentialRevision> {
+    let mut snapshot = keys
+        .iter()
+        .map(|key| CredentialRevision {
+            id: key.id,
+            revision: key.revision,
+        })
+        .collect::<Vec<_>>();
+    snapshot.sort_unstable();
+    snapshot
+}
+
 #[derive(Serialize)]
 pub struct PasskeySummary {
     pub id: Uuid,
@@ -129,14 +164,19 @@ pub trait PasskeyRepository: Send + Sync {
         actor: &PasskeyActor<'_>,
         password: &str,
     ) -> impl std::future::Future<Output = Result<bool>> + Send;
+    /// Issue a challenge whose options were prepared from `credentials`, the
+    /// account's complete credential set in ascending order. It is issued
+    /// only while that set is current, checked under the account lock that
+    /// credential registration and removal take (C8-07).
     fn challenge(
         &self,
         user: Uuid,
         generation: i64,
         kind: &str,
         session_hash: Option<&[u8]>,
+        credentials: &[CredentialRevision],
         state: &serde_json::Value,
-    ) -> impl std::future::Future<Output = Result<Option<Uuid>>> + Send;
+    ) -> impl std::future::Future<Output = Result<ChallengeIssue>> + Send;
     fn consume(
         &self,
         id: Uuid,
@@ -263,40 +303,41 @@ impl<R: PasskeyRepository> PasskeyService<R> {
             ));
         }
         self.verify_password(&actor, password).await?;
-        let keys = self.repository.credentials(actor.id).await?;
-        if keys.len() >= 10 {
-            return Err(PasskeyError::Invalid(
-                "An account can have at most 10 Passkeys",
-            ));
-        }
-        let excluded = keys
-            .into_iter()
-            .map(|key| {
-                serde_json::from_value::<Passkey>(key.credential).map(|key| key.cred_id().clone())
-            })
-            .collect::<std::result::Result<Vec<_>, _>>()?;
-        let (options, registration) = party
-            .start_passkey_registration(actor.id, actor.username, actor.username, Some(excluded))
-            .map_err(anyhow::Error::from)?;
-        let stored = serde_json::to_value(Registration {
-            state: registration,
-            label,
-        })?;
-        let id = self
-            .repository
-            .challenge(
-                actor.id,
-                actor.auth_generation,
-                "register",
-                Some(&northstar_auth_core::token_hash(actor.session_token)),
-                &stored,
-            )
-            .await?
-            .ok_or(PasskeyError::Busy)?;
-        Ok(PasskeyOptions {
-            challenge_id: id,
-            options,
-        })
+        let session = northstar_auth_core::token_hash(actor.session_token);
+        self.issue_challenge(
+            actor.id,
+            actor.auth_generation,
+            "register",
+            Some(&session),
+            |keys| {
+                if keys.len() >= 10 {
+                    return Err(PasskeyError::Invalid(
+                        "An account can have at most 10 Passkeys",
+                    ));
+                }
+                let excluded = keys
+                    .into_iter()
+                    .map(|key| {
+                        serde_json::from_value::<Passkey>(key.credential)
+                            .map(|key| key.cred_id().clone())
+                    })
+                    .collect::<std::result::Result<Vec<_>, _>>()?;
+                let (options, registration) = party
+                    .start_passkey_registration(
+                        actor.id,
+                        actor.username,
+                        actor.username,
+                        Some(excluded),
+                    )
+                    .map_err(anyhow::Error::from)?;
+                let stored = serde_json::to_value(Registration {
+                    state: registration,
+                    label: label.clone(),
+                })?;
+                Ok((options, stored))
+            },
+        )
+        .await
     }
 
     pub async fn register_finish(
@@ -342,43 +383,69 @@ impl<R: PasskeyRepository> PasskeyService<R> {
             .account(username)
             .await?
             .ok_or(PasskeyError::Unauthorized)?;
-        let credentials = self
-            .repository
-            .credentials(user.id)
-            .await?
-            .into_iter()
-            .map(|key| {
-                Ok(CredentialVersion {
-                    id: key.id,
-                    revision: key.revision,
-                    passkey: serde_json::from_value(key.credential)?,
+        self.issue_challenge(user.id, user.auth_generation, "login", None, |keys| {
+            let credentials = keys
+                .into_iter()
+                .map(|key| {
+                    Ok(CredentialVersion {
+                        id: key.id,
+                        revision: key.revision,
+                        passkey: serde_json::from_value(key.credential)?,
+                    })
                 })
-            })
-            .collect::<std::result::Result<Vec<_>, serde_json::Error>>()?;
-        if credentials.is_empty() {
-            return Err(PasskeyError::Unauthorized);
-        }
-        let keys = credentials
-            .iter()
-            .map(|key| key.passkey.clone())
-            .collect::<Vec<_>>();
-        let (options, login) = party
-            .start_passkey_authentication(&keys)
-            .map_err(anyhow::Error::from)?;
-        let stored = serde_json::to_value(Login {
-            state: login,
-            device_id,
-            credentials,
-        })?;
-        let id = self
-            .repository
-            .challenge(user.id, user.auth_generation, "login", None, &stored)
-            .await?
-            .ok_or(PasskeyError::Busy)?;
-        Ok(PasskeyOptions {
-            challenge_id: id,
-            options,
+                .collect::<std::result::Result<Vec<_>, serde_json::Error>>()?;
+            if credentials.is_empty() {
+                return Err(PasskeyError::Unauthorized);
+            }
+            let keys = credentials
+                .iter()
+                .map(|key| key.passkey.clone())
+                .collect::<Vec<_>>();
+            let (options, login) = party
+                .start_passkey_authentication(&keys)
+                .map_err(anyhow::Error::from)?;
+            let stored = serde_json::to_value(Login {
+                state: login,
+                device_id,
+                credentials,
+            })?;
+            Ok((options, stored))
         })
+        .await
+    }
+
+    /// Prepare options from the account's current credentials and issue
+    /// their challenge. When the credentials changed in between, the
+    /// options are prepared again from a fresh read, a bounded number of
+    /// times (C8-07). WebAuthn preparation never runs under a lock.
+    async fn issue_challenge<O>(
+        &self,
+        user: Uuid,
+        generation: i64,
+        kind: &str,
+        session_hash: Option<&[u8]>,
+        mut prepare: impl FnMut(Vec<StoredCredential>) -> Result<(O, serde_json::Value), PasskeyError>,
+    ) -> Result<PasskeyOptions<O>, PasskeyError> {
+        for _ in 0..CHALLENGE_ATTEMPTS {
+            let keys = self.repository.credentials(user).await?;
+            let snapshot = credential_snapshot(&keys);
+            let (options, state) = prepare(keys)?;
+            match self
+                .repository
+                .challenge(user, generation, kind, session_hash, &snapshot, &state)
+                .await?
+            {
+                ChallengeIssue::Issued(challenge_id) => {
+                    return Ok(PasskeyOptions {
+                        challenge_id,
+                        options,
+                    })
+                }
+                ChallengeIssue::Refused => return Err(PasskeyError::Busy),
+                ChallengeIssue::Stale => {}
+            }
+        }
+        Err(PasskeyError::Busy)
     }
 
     pub async fn login_finish(
@@ -442,6 +509,9 @@ impl<R: PasskeyRepository> PasskeyService<R> {
             .ok_or(PasskeyError::Unauthorized)
     }
 }
+
+#[cfg(test)]
+mod challenge_issue_tests;
 
 #[cfg(test)]
 mod tests {

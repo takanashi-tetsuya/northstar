@@ -1109,7 +1109,7 @@ mod passkey_repository {
             async fn credentials(&self, user_id: Uuid) -> anyhow::Result<Vec<StoredCredential>>;
             async fn authorized_credentials(&self, actor: &PasskeyActor<'_>) -> anyhow::Result<Option<Vec<StoredCredential>>>;
             async fn verify_password(&self, actor: &PasskeyActor<'_>, password: &str) -> anyhow::Result<bool>;
-            async fn challenge(&self, user: Uuid, generation: i64, kind: &str, session_hash: Option<&[u8]>, state: &serde_json::Value) -> anyhow::Result<Option<Uuid>>;
+            async fn challenge(&self, user: Uuid, generation: i64, kind: &str, session_hash: Option<&[u8]>, credentials: &[CredentialRevision], state: &serde_json::Value) -> anyhow::Result<ChallengeIssue>;
             async fn register(&self, actor: &PasskeyActor<'_>, credential_id: &[u8], credential: &serde_json::Value, label: &str) -> anyhow::Result<Option<Uuid>>;
             async fn complete_login(&self, command: PasskeyLoginCommit<'_>) -> anyhow::Result<Option<PasskeyLoginSession>>;
             async fn remove(&self, actor: &PasskeyActor<'_>, id: Uuid) -> anyhow::Result<Option<i64>>;

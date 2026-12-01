@@ -40,24 +40,54 @@ pub async fn credentials_in_tx(
     .await?)
 }
 
+/// Issue a ceremony challenge prepared from `credentials`, the account's
+/// complete credential set in ascending order (C8-07).
+///
+/// The capability locks the account at SHARE strength, which credential
+/// registration and removal exclude, before it inserts the challenge. The
+/// set is then read again in the same transaction, and the challenge rolls
+/// back unless it is unchanged. A passkey use advances a revision without
+/// that lock; one committing after the comparison is ordered after the
+/// issue and leaves a challenge that needs a new ceremony (C8-10).
 pub async fn challenge(
     pool: &PgPool,
     user: Uuid,
     generation: i64,
     kind: &str,
     session_hash: Option<&[u8]>,
+    credentials: &[CredentialRevision],
     state: &Value,
-) -> Result<Option<Uuid>> {
-    Ok(
-        sqlx::query_scalar("SELECT northstar_passkey_challenge($1,$2,$3,$4,$5)")
+) -> Result<ChallengeIssue> {
+    let mut tx = pool.begin().await?;
+    let issued =
+        sqlx::query_scalar::<_, Option<Uuid>>("SELECT northstar_passkey_challenge($1,$2,$3,$4,$5)")
             .bind(user)
             .bind(generation)
             .bind(kind)
             .bind(session_hash)
             .bind(state)
-            .fetch_one(pool)
-            .await?,
+            .fetch_one(&mut *tx)
+            .await?;
+    let Some(id) = issued else {
+        tx.rollback().await?;
+        return Ok(ChallengeIssue::Refused);
+    };
+    let current = sqlx::query_as::<_, (Uuid, Uuid)>(
+        "SELECT id,revision FROM webauthn_credentials WHERE user_id=$1 ORDER BY id",
     )
+    .bind(user)
+    .fetch_all(&mut *tx)
+    .await?;
+    let unchanged = current
+        .into_iter()
+        .map(|(id, revision)| CredentialRevision { id, revision })
+        .eq(credentials.iter().copied());
+    if !unchanged {
+        tx.rollback().await?;
+        return Ok(ChallengeIssue::Stale);
+    }
+    tx.commit().await?;
+    Ok(ChallengeIssue::Issued(id))
 }
 
 #[derive(sqlx::FromRow)]
@@ -146,8 +176,8 @@ pub async fn remove(
 }
 
 use northstar_auth_application::passkeys::{
-    PasskeyAccount, PasskeyActor, PasskeyLoginCommit, PasskeyLoginSession, PasskeyRepository,
-    StoredChallenge, StoredCredential,
+    ChallengeIssue, CredentialRevision, PasskeyAccount, PasskeyActor, PasskeyLoginCommit,
+    PasskeyLoginSession, PasskeyRepository, StoredChallenge, StoredCredential,
 };
 use std::sync::Arc;
 use zeroize::Zeroizing;
@@ -238,9 +268,19 @@ impl PasskeyRepository for PostgresPasskeyRepository {
         generation: i64,
         kind: &str,
         session_hash: Option<&[u8]>,
+        credentials: &[CredentialRevision],
         state: &Value,
-    ) -> Result<Option<Uuid>> {
-        challenge(&self.pool, user, generation, kind, session_hash, state).await
+    ) -> Result<ChallengeIssue> {
+        challenge(
+            &self.pool,
+            user,
+            generation,
+            kind,
+            session_hash,
+            credentials,
+            state,
+        )
+        .await
     }
 
     async fn consume(

@@ -6,7 +6,30 @@ use std::sync::Arc;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
+mod issue_fence;
 mod password_step;
+
+/// The account's complete credential set, as a ceremony start reads it.
+async fn snapshot(pool: &sqlx::PgPool, user: Uuid) -> Vec<CredentialRevision> {
+    let mut keys = credentials(pool, user)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|key| CredentialRevision {
+            id: key.id,
+            revision: key.revision,
+        })
+        .collect::<Vec<_>>();
+    keys.sort_unstable();
+    keys
+}
+
+fn issued(issue: ChallengeIssue) -> Uuid {
+    match issue {
+        ChallengeIssue::Issued(id) => id,
+        other => panic!("expected an issued challenge, got {other:?}"),
+    }
+}
 
 #[tokio::test]
 #[ignore = "requires TEST_DATABASE_URL for a disposable PostgreSQL schema"]
@@ -42,16 +65,33 @@ async fn ceremonies_are_single_use_and_key_removal_fences_sessions() {
         .unwrap();
     let session = northstar_auth_core::token_hash(&token);
     let state = serde_json::json!({"fixture":"database lifecycle; signature verification is tested separately"});
-    assert!(
-        challenge(&pool, user, generation, "register", Some(&[0; 32]), &state)
-            .await
-            .unwrap()
-            .is_none()
-    );
-    let id = challenge(&pool, user, generation, "register", Some(&session), &state)
+    assert_eq!(
+        challenge(
+            &pool,
+            user,
+            generation,
+            "register",
+            Some(&[0; 32]),
+            &[],
+            &state
+        )
         .await
-        .unwrap()
-        .unwrap();
+        .unwrap(),
+        ChallengeIssue::Refused
+    );
+    let id = issued(
+        challenge(
+            &pool,
+            user,
+            generation,
+            "register",
+            Some(&session),
+            &[],
+            &state,
+        )
+        .await
+        .unwrap(),
+    );
     assert!(consume(&pool, id, "login", None).await.unwrap().is_none());
     assert!(consume(&pool, id, "register", Some(&[0; 32]))
         .await
@@ -69,10 +109,11 @@ async fn ceremonies_are_single_use_and_key_removal_fences_sessions() {
         .await
         .unwrap()
         .is_none());
-    let expired = challenge(&pool, user, generation, "login", None, &state)
-        .await
-        .unwrap()
-        .unwrap();
+    let expired = issued(
+        challenge(&pool, user, generation, "login", None, &[], &state)
+            .await
+            .unwrap(),
+    );
     sqlx::query("UPDATE webauthn_challenges SET expires_at=clock_timestamp()-interval '1 second' WHERE id=$1")
         .bind(expired).execute(&pool).await.unwrap();
     assert!(consume(&pool, expired, "login", None)
@@ -232,10 +273,12 @@ async fn ceremonies_are_single_use_and_key_removal_fences_sessions() {
     .await
     .unwrap());
     tx.rollback().await.unwrap();
-    let pending = challenge(&pool, user, generation, "login", None, &state)
-        .await
-        .unwrap()
-        .unwrap();
+    let current = snapshot(&pool, user).await;
+    let pending = issued(
+        challenge(&pool, user, generation, "login", None, &current, &state)
+            .await
+            .unwrap(),
+    );
     assert_eq!(
         remove(&pool, user, generation, &session, id).await.unwrap(),
         Some(generation + 1)

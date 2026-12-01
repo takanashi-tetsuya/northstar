@@ -123,6 +123,10 @@ Key ownership:
 - Roster and upload reservation services use their existing application ports.
   Passkeys HTTP delegates WebAuthn ceremonies to its service; accepting a
   credential revision, issuing FAST and creating the API session commit together.
+  A ceremony challenge is issued only while the credential set its options were
+  prepared from is current: the adapter compares that sorted `(id, revision)`
+  snapshot under the account share lock that registration and removal exclude,
+  and the service prepares stale options again a bounded number of times.
   Its password step uses the verify-only `verify_login_password`, which shares
   login admission and dummy work but never derives or publishes a SCRAM upgrade.
   MAM uses an archive port and only a wake channel for post-commit delivery.

@@ -171,6 +171,7 @@ EXPECTED_TESTS = {
         'auth::account_revocations::committed_revocations_survive_lost_wakes_and_stale_acknowledgements',
         'auth::passkeys::ceremonies_are_single_use_and_key_removal_fences_sessions',
         'auth::passkeys::password_step::passkey_password_verification_never_prepares_or_publishes_a_login_upgrade',
+        'auth::passkeys::issue_fence::a_challenge_is_issued_only_while_its_credential_snapshot_is_current',
     ),
 }
 

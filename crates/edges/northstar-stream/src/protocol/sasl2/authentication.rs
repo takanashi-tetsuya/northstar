@@ -22,14 +22,18 @@ pub(crate) fn authentication_feature_xml<H: SessionHost>(session: &ProtocolSessi
     }
     mechanism_names.push("PLAIN");
 
+    // Listed in the server's preference order, as SASL mechanisms are: only
+    // the exporter binds a proof to its own connection, so a client that can
+    // use it should (C8-14). Endpoint and unbound tokens stay available for
+    // compatibility.
     let mut fast_mechanism_names = Vec::with_capacity(3);
     if fast_policy.enabled {
         if let Some(bindings) = session.channel_bindings.as_ref() {
-            if bindings.get("tls-server-end-point").is_some() {
-                fast_mechanism_names.push("HT-SHA-256-ENDP");
-            }
             if bindings.get("tls-exporter").is_some() {
                 fast_mechanism_names.push("HT-SHA-256-EXPR");
+            }
+            if bindings.get("tls-server-end-point").is_some() {
+                fast_mechanism_names.push("HT-SHA-256-ENDP");
             }
         }
         fast_mechanism_names.push("HT-SHA-256-NONE");

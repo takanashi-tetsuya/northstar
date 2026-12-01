@@ -233,6 +233,9 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   offered a key version that can no longer be accepted. The start now
   prepares its options again, and reports that the service is busy if the
   credentials keep changing.
+- Advertise the FAST exporter mechanism before the endpoint and unbound
+  ones, so clients that follow the server's order use the only token proof
+  bound to its connection. All three mechanisms remain available.
 
 ## [0.2.0] - Release notes (publication date: GitHub Releases)
 

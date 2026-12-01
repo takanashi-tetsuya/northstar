@@ -127,6 +127,10 @@ Key ownership:
   prepared from is current: the adapter compares that sorted `(id, revision)`
   snapshot under the account share lock that registration and removal exclude,
   and the service prepares stale options again a bounded number of times.
+  A challenge is consumed once, before verification: its TTL bounds
+  consumption, not completion, and a failed or interrupted finish needs a new
+  ceremony. A finish whose credential revision another ceremony advanced is
+  refused rather than merged, even with a larger counter.
   Its password step uses the verify-only `verify_login_password`, which shares
   login admission and dummy work but never derives or publishes a SCRAM upgrade.
   MAM uses an archive port and only a wake channel for post-commit delivery.
@@ -397,9 +401,17 @@ transport and certificate/channel-binding state:
 - PLAIN only inside TLS;
 - SCRAM-SHA-256 and `-PLUS`, with optional SHA-1 compatibility;
 - EXTERNAL only when a configured client-certificate trust path can authorize
-  the identity;
+  the identity. It authenticates the certified bare JID, not an account
+  incarnation: a still-trusted certificate authenticates whichever account
+  holds that address, including one recreated after deletion, so retiring an
+  address means revoking its certificates;
 - SASL2 with inline Bind2/SM;
-- FAST HT-SHA-256-NONE and the available ENDPOINT/EXPORTER mechanisms.
+- FAST with the available EXPORTER and ENDPOINT mechanisms, in that
+  preference order, then HT-SHA-256-NONE. Only EXPORTER binds a proof to its
+  connection. Under ENDPOINT or NONE the proof is the same on every
+  connection and does not cover `count`, so a disclosed proof can be replayed
+  until its token rotates or expires; those mechanisms stay for clients
+  without an exporter, such as browsers.
 
 Legacy SASL restarts the XML stream. SASL2 does not. Successful inline SM
 resume is evaluated before a fresh Bind2, and failed resume is reported before

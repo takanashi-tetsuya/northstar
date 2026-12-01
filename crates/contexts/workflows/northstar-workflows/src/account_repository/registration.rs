@@ -75,6 +75,18 @@ impl<E: northstar_roster_postgres::RosterTransactionEffects> PostgresAccountRepo
             .begin()
             .await
             .context("could not begin registration admission")?;
+        // The database decides closure before the proof is consumed and the
+        // password is derived; the stream only offers forms from its cached
+        // copy of the setting (C9-09).
+        if northstar_auth_postgres::users::registration_closed_in_tx(&mut transaction)
+            .await
+            .context("could not read the registration setting")?
+        {
+            if let Err(rollback_error) = transaction.rollback().await {
+                tracing::error!(?rollback_error, "registration rollback failed");
+            }
+            return Ok(RegistrationOutcome::Closed);
+        }
         let admission_outcome = northstar_abuse_postgres::transaction::verify_in_tx(
             &mut transaction,
             &self.abuse,

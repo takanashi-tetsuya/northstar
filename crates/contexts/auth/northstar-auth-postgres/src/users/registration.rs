@@ -343,3 +343,22 @@ pub async fn registrations_last_hour_in_tx(
         .fetch_one(&mut **tx)
         .await?)
 }
+
+/// Whether public registration is closed, read from the authoritative
+/// runtime setting inside the caller's transaction (C9-09). Submissions
+/// read it before they consume an anti-abuse proof or derive a password, so
+/// a node's cached copy of the setting only shapes forms and feature
+/// advertisements and can neither refuse a reopened deployment nor admit
+/// expensive work into a closed one. A missing setting reads as closed.
+/// `northstar_user_register` reads the row again under a share lock, so a
+/// closure committed after this read still refuses the account.
+pub async fn registration_closed_in_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+) -> Result<bool> {
+    let closed: Option<bool> = sqlx::query_scalar(
+        "SELECT enabled FROM admin_runtime_settings WHERE key='registration_closed'",
+    )
+    .fetch_optional(&mut **tx)
+    .await?;
+    Ok(closed.unwrap_or(true))
+}

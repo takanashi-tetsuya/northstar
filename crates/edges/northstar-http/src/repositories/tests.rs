@@ -387,7 +387,7 @@ impl auth::account::AccountRepository for Accounts {
         assert_eq!(policy.scram_iterations, 4096);
         assert!(policy.invitation_required);
         assert!(!policy.scram_sha1_enabled);
-        assert!(!request.availability.is_closed());
+        assert!(!request.availability.is_locked());
         assert!(request.availability.requires_invitation());
         assert!(request.proof.is_none());
         self.0.lock().unwrap().push(RegistrationCall {
@@ -436,7 +436,7 @@ async fn registration_forwards_the_typed_request_with_the_transport_source_ident
         extract::{ConnectInfo, State},
         http::{HeaderMap, HeaderValue, StatusCode},
     };
-    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+    use std::sync::atomic::{AtomicU64, Ordering};
 
     for (label, peer, trusted, forwarded, expected_ip) in [
         ("direct source", "192.0.2.10", false, None, "192.0.2.10"),
@@ -470,11 +470,7 @@ async fn registration_forwards_the_typed_request_with_the_transport_source_ident
                     4096,
                     false,
                 ),
-                availability: auth::account::HttpRegistrationAvailability::new(
-                    Arc::new(AtomicBool::new(false)),
-                    false,
-                    true,
-                ),
+                availability: auth::account::HttpRegistrationAvailability::new(false, true),
                 trusted_proxies: if trusted {
                     vec![peer.parse().unwrap()]
                 } else {

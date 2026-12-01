@@ -147,6 +147,10 @@ impl SessionAccountHost for ServerNode {
         self.auth.registration.is_closed()
     }
 
+    fn registration_is_locked(&self) -> bool {
+        self.auth.registration.is_locked()
+    }
+
     fn registration_requires_invitation(&self) -> bool {
         self.config
             .registration_requires_invitation(self.auth.registration.is_closed())

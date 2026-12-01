@@ -75,7 +75,7 @@ async fn registration_commits_one_reservation_before_guard_and_rejects_before_pa
     let worker = tokio::spawn(async move {
         register_http_once(
             &worker_service,
-            &HttpRegistrationAvailability::new(Arc::new(AtomicBool::new(false)), false, false),
+            &HttpRegistrationAvailability::new(false, false),
             "invalid/username",
             "reservation-before-guard",
             request_id,
@@ -97,7 +97,7 @@ async fn registration_commits_one_reservation_before_guard_and_rejects_before_pa
     let duplicate = tokio::spawn(async move {
         register_http_once(
             &service,
-            &HttpRegistrationAvailability::new(Arc::new(AtomicBool::new(false)), false, false),
+            &HttpRegistrationAvailability::new(false, false),
             "invalid/username",
             "reservation-before-guard",
             Uuid::from_u128(0x573_3702),
@@ -251,6 +251,13 @@ async fn account_repository_recovery_preserves_claim_tokens_and_commits_retry_ba
 #[ignore = "requires the ordinary-role random schema and TEST_DATABASE_URL"]
 async fn guarded_account_mutations_commit_denial_without_password_or_deletion_effects() {
     let pool = crate::support::operation_mutation_pool().await;
+    // Registration reads the committed setting before verifying the proof,
+    // and a missing row reads as closed (C9-09).
+    northstar_operations_postgres::admin_commands::initialize_admin_runtime_settings(
+        &pool, false, false, false,
+    )
+    .await
+    .unwrap();
     let user = Uuid::from_u128(0x573_12401);
     sqlx::query("INSERT INTO users(id,username,password_hash) VALUES($1,'guarded-account-conformance','original-verifier')")
         .bind(user).execute(&pool).await.unwrap();

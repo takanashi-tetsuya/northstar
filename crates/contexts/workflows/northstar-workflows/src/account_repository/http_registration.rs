@@ -61,7 +61,10 @@ impl<E: northstar_roster_postgres::RosterTransactionEffects> PostgresAccountRepo
 
         // A replay precedes policy checks. For a fresh lease, abandon and
         // commit the cheap reservation together with the policy decision.
-        let closed = request.availability.is_closed();
+        // Closure is read from the database, not from the node's cached
+        // setting, before proof verification and password work (C9-09).
+        let closed = request.availability.is_locked()
+            || northstar_auth_postgres::users::registration_closed_in_tx(&mut reservation).await?;
         let rate_limited = if closed {
             false
         } else {

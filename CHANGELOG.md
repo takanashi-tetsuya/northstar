@@ -153,6 +153,10 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   `REGISTRATION_RATE_PER_HOUR`: deleting an account no longer frees its slot,
   and accounts created by an administrator no longer use one. An invitation
   that expires while its registration waits for it is now rejected.
+- Accept registration on every node as soon as an administrator reopens it:
+  a node whose cached setting still reads closed no longer refuses the
+  submission, and a node whose cached setting still reads open refuses it
+  before consuming the proof of work or deriving the password.
 
 ## [0.2.0] - Release notes (publication date: GitHub Releases)
 

@@ -579,7 +579,7 @@ async fn guarded_registration_rolls_back_and_replays_proof_invitation_user_and_a
         auth::MIN_SCRAM_ITERATIONS,
         false,
     );
-    let request = northstar_auth_application::account::RegistrationRequest {
+    let request = || northstar_auth_application::account::RegistrationRequest {
         username: &username,
         password: registration_password,
         invitation_token: Some(&invitation),
@@ -588,8 +588,23 @@ async fn guarded_registration_rolls_back_and_replays_proof_invitation_user_and_a
         subject: &subject,
         actors: &actors,
     };
+    // A closure committed by any node refuses the submission before its
+    // proof is consumed, so the proof still admits it after reopening
+    // (C9-09).
+    let set_closed = |closed: bool| {
+        sqlx::query("UPDATE admin_runtime_settings SET enabled=$1 WHERE key='registration_closed'")
+            .bind(closed)
+            .execute(&pool)
+    };
+    set_closed(true).await.unwrap();
+    let closed_outcome = service.register(request()).await;
+    set_closed(false).await.unwrap();
+    assert!(matches!(
+        closed_outcome.unwrap(),
+        northstar_auth_application::account::RegistrationOutcome::Closed
+    ));
     let northstar_auth_application::account::RegistrationOutcome::Created(created) =
-        service.register(request).await.unwrap()
+        service.register(request()).await.unwrap()
     else {
         panic!("a rolled-back proof and invitation must remain usable");
     };

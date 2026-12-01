@@ -1,4 +1,9 @@
 //! Shared registration availability for account administration and public admission.
+//!
+//! The closed flag is the node's cached copy of the runtime setting. It
+//! shapes registration forms and feature advertisements only; submissions
+//! are refused here solely by the static dependency lock and otherwise read
+//! the authoritative setting in their transaction (C9-09).
 
 use std::sync::{
     atomic::{AtomicBool, Ordering},
@@ -19,8 +24,15 @@ impl RegistrationAvailability {
         }
     }
 
+    /// The cached closure hint, for forms and feature advertisements.
     pub fn is_closed(&self) -> bool {
         self.dependency_locked || self.closed.load(Ordering::Acquire)
+    }
+
+    /// The static dependency lock, the only veto a submission takes from
+    /// this node's state.
+    pub fn is_locked(&self) -> bool {
+        self.dependency_locked
     }
 
     pub fn shared_flag(&self) -> Arc<AtomicBool> {
@@ -31,11 +43,7 @@ impl RegistrationAvailability {
         &self,
         invitation_only: bool,
     ) -> crate::account::HttpRegistrationAvailability {
-        crate::account::HttpRegistrationAvailability::new(
-            Arc::clone(&self.closed),
-            self.dependency_locked,
-            invitation_only,
-        )
+        crate::account::HttpRegistrationAvailability::new(self.dependency_locked, invitation_only)
     }
 }
 
@@ -89,16 +97,38 @@ mod tests {
     }
 
     #[test]
-    fn http_availability_shares_the_original_flag() {
+    fn submissions_take_only_the_dependency_lock_from_the_cache() {
         let shared = Arc::new(AtomicBool::new(false));
         let availability = RegistrationAvailability::new(false, Arc::clone(&shared));
-        let http = availability.http_availability(true);
-        assert!(!http.is_closed());
+        // A cached closure is a hint: it closes forms, keeps the invitation
+        // policy and never locks a submission.
         availability.apply_current_closed(true);
-        assert!(shared.load(Ordering::Acquire));
-        assert!(http.is_closed());
-        availability.apply_current_closed(false);
-        assert!(!shared.load(Ordering::Acquire));
-        assert!(!http.is_closed());
+        assert!(availability.is_closed());
+        assert!(!availability.is_locked());
+        let http = availability.http_availability(true);
+        assert!(!http.is_locked());
+        assert!(http.requires_invitation());
+        assert!(!availability.http_availability(false).requires_invitation());
+
+        let locked = RegistrationAvailability::new(true, shared);
+        locked.apply_current_closed(false);
+        assert!(locked.is_locked());
+        assert!(locked.http_availability(true).is_locked());
+    }
+
+    #[test]
+    fn refreshes_completing_out_of_order_leave_only_a_stale_hint() {
+        // Two refreshes read opposite settings and store them in the reverse
+        // order. The hint is stale until the next refresh, but a submission
+        // never consults it, so the newer setting is still the one applied.
+        let shared = Arc::new(AtomicBool::new(true));
+        let availability = RegistrationAvailability::new(false, Arc::clone(&shared));
+        let newer_reopen = false;
+        let older_close = true;
+        availability.apply_current_closed(newer_reopen);
+        availability.apply_current_closed(older_close);
+        assert!(availability.is_closed(), "stale hint");
+        assert!(!availability.is_locked());
+        assert!(!availability.http_availability(false).is_locked());
     }
 }

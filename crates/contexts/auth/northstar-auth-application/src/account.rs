@@ -7,10 +7,6 @@
 use anyhow::Result;
 pub use northstar_abuse_policy::PowProof;
 use northstar_abuse_policy::{GuardError, PowIntent, WorkRequirement};
-use std::sync::{
-    atomic::{AtomicBool, Ordering},
-    Arc,
-};
 use uuid::Uuid;
 
 #[derive(Clone, Copy)]
@@ -115,31 +111,34 @@ pub enum RegistrationGuardOutcome {
     LeaseLost,
 }
 
-/// The live public-registration setting shared with runtime administration.
-/// Repository admission reads it after acquiring the idempotency lease; the
-/// final transaction reads it again after password derivation.
-#[derive(Clone)]
+/// The static registration policy an HTTP submission carries. It holds no
+/// copy of the live runtime switch: repository admission reads the
+/// authoritative setting after acquiring the idempotency lease, and the
+/// registration capability reads it again after password derivation, so a
+/// node's stale cache can neither refuse a reopened deployment nor admit
+/// work into a closed one (C9-09).
+#[derive(Clone, Copy)]
 pub struct HttpRegistrationAvailability {
-    closed: Arc<AtomicBool>,
     dependency_locked: bool,
     invitation_only: bool,
 }
 
 impl HttpRegistrationAvailability {
-    pub fn new(closed: Arc<AtomicBool>, dependency_locked: bool, invitation_only: bool) -> Self {
+    pub fn new(dependency_locked: bool, invitation_only: bool) -> Self {
         Self {
-            closed,
             dependency_locked,
             invitation_only,
         }
     }
 
-    pub fn is_closed(&self) -> bool {
-        self.dependency_locked || self.closed.load(Ordering::Acquire)
+    /// Registration cannot open on this deployment because a required
+    /// dependency is missing; no runtime setting overrides that.
+    pub fn is_locked(&self) -> bool {
+        self.dependency_locked
     }
 
     pub fn requires_invitation(&self) -> bool {
-        !self.is_closed() && self.invitation_only
+        self.invitation_only
     }
 }
 

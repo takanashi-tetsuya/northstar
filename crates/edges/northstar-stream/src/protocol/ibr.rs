@@ -33,7 +33,8 @@ impl<H: SessionHost> ProtocolSession<H> {
     }
 
     pub(crate) async fn handle_ibr_response(&mut self, node: Node<'_, '_>) -> Result<Action> {
-        if self.ibr_flow != Some(IbrFlowTransport::Stream) || !self.registration_transport_allowed()
+        if self.ibr_flow != Some(IbrFlowTransport::Stream)
+            || !self.registration_submission_allowed()
         {
             self.ibr_flow = None;
             return Ok(Action::CloseWith(stream_error("unexpected-request")));
@@ -106,7 +107,7 @@ impl<H: SessionHost> ProtocolSession<H> {
     }
 
     pub async fn handle_ibr_response_iq(&mut self, id: &str, node: Node<'_, '_>) -> Result<Action> {
-        if self.ibr_flow != Some(IbrFlowTransport::Iq) || !self.registration_transport_allowed() {
+        if self.ibr_flow != Some(IbrFlowTransport::Iq) || !self.registration_submission_allowed() {
             self.ibr_flow = None;
             return Ok(Action::Send(iq_error(id, "unexpected-request")));
         }
@@ -145,11 +146,21 @@ impl<H: SessionHost> ProtocolSession<H> {
         Action::Send(iq_result(id, ""))
     }
 
+    /// Whether to offer registration flows: the cached closure hint may
+    /// withhold an offer.
     fn registration_transport_allowed(&self) -> bool {
+        self.registration_submission_allowed() && !self.host.registration_is_closed()
+    }
+
+    /// Whether to pass a submission in an open flow to the repository. Only
+    /// the static dependency lock refuses it here; the repository reads the
+    /// live setting, so a stale cached closure never refuses registration
+    /// that another node has reopened (C9-09).
+    fn registration_submission_allowed(&self) -> bool {
         self.secure_transport
             && self.authenticated.is_none()
             && !self.negotiation.registration_completed()
-            && !self.host.registration_is_closed()
+            && !self.host.registration_is_locked()
     }
 
     fn ibr_challenge(

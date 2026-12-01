@@ -113,6 +113,11 @@ mod host_ports {
         }
         #[allow(clippy::too_many_arguments)]
         fn registration_is_closed(&self) -> bool {
+            self.registration_hint_closed
+                .load(std::sync::atomic::Ordering::Acquire)
+        }
+        #[allow(clippy::too_many_arguments)]
+        fn registration_is_locked(&self) -> bool {
             false
         }
         #[allow(clippy::too_many_arguments)]
@@ -1021,6 +1026,7 @@ pub(super) struct TestHost {
     pub(super) resume_success: bool,
     pub(super) resume_contradiction: bool,
     pub(super) resume_error: bool,
+    pub(super) registration_hint_closed: std::sync::atomic::AtomicBool,
 }
 
 impl TestHost {
@@ -1068,6 +1074,7 @@ impl TestHost {
             resume_success: false,
             resume_contradiction: false,
             resume_error: false,
+            registration_hint_closed: std::sync::atomic::AtomicBool::new(false),
             timer: Arc::new(northstar_telemetry::metrics::DurationHistogram::default()),
             account: northstar_auth_application::account::AccountService::new(
                 repository.clone(),

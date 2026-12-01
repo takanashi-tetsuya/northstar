@@ -7,7 +7,6 @@ use northstar_operations_core::api_mutations::{
 use northstar_workflows::account_repository::WorkflowAccountRepository;
 use ring::rand::{SecureRandom, SystemRandom};
 use sha2::{Digest, Sha256};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use uuid::Uuid;
@@ -34,6 +33,16 @@ fn solve_pow(challenge: &PowChallenge) -> PowProof {
         }
     }
     unreachable!()
+}
+
+/// Change the authoritative registration setting; nodes' cached copies are
+/// left as they were, which submissions no longer consult (C9-09).
+async fn set_registration_closed(pool: &sqlx::PgPool, closed: bool) {
+    sqlx::query("UPDATE admin_runtime_settings SET enabled=$1 WHERE key='registration_closed'")
+        .bind(closed)
+        .execute(pool)
+        .await
+        .unwrap();
 }
 
 async fn register_http_once(
@@ -86,7 +95,7 @@ async fn register_http_once(
             intent: &intent,
             subject: scope,
             actors: &actors,
-            availability: availability.clone(),
+            availability: *availability,
         })
         .await
         .unwrap()
@@ -141,8 +150,8 @@ async fn http_registration_replays_exact_created_and_rejected_responses_after_po
         northstar_auth_core::MIN_SCRAM_ITERATIONS,
         false,
     );
-    let closed = Arc::new(AtomicBool::new(false));
-    let availability = HttpRegistrationAvailability::new(Arc::clone(&closed), false, false);
+    set_registration_closed(&pool, false).await;
+    let availability = HttpRegistrationAvailability::new(false, false);
     let suffix = Uuid::new_v4().simple().to_string();
     let username = format!("registration-{suffix}");
     let created_key = format!("created-{suffix}");
@@ -166,7 +175,7 @@ async fn http_registration_replays_exact_created_and_rejected_responses_after_po
         serde_json::to_vec(&serde_json::json!({"jid": format!("{username}@example.test")}))
             .unwrap()
     );
-    closed.store(true, Ordering::Release);
+    set_registration_closed(&pool, true).await;
     let replayed = register_http_once(
         &service,
         &availability,
@@ -188,7 +197,7 @@ async fn http_registration_replays_exact_created_and_rejected_responses_after_po
     );
     assert_eq!(replayed.body, created_body);
 
-    closed.store(false, Ordering::Release);
+    set_registration_closed(&pool, false).await;
     let rejected_key = format!("rejected-{suffix}");
     let rejected_id = Uuid::new_v4();
     let rejected_scope = "registration:192.0.2.41";
@@ -215,7 +224,7 @@ async fn http_registration_replays_exact_created_and_rejected_responses_after_po
         }))
         .unwrap()
     );
-    closed.store(true, Ordering::Release);
+    set_registration_closed(&pool, true).await;
     let replayed = register_http_once(
         &service,
         &availability,
@@ -236,6 +245,48 @@ async fn http_registration_replays_exact_created_and_rejected_responses_after_po
         northstar_operations_core::api_mutations::json_replay_headers()
     );
     assert_eq!(replayed.body, rejected_body);
+
+    // A fresh request is refused from the committed setting before its proof
+    // is verified, and its lease is abandoned, so the same request succeeds
+    // as soon as any node reopens registration (C9-09).
+    let reopened_username = format!("reopened-{suffix}");
+    let reopened_key = format!("reopened-{suffix}");
+    let reopened_id = Uuid::new_v4();
+    let reopened_scope = "registration:192.0.2.42";
+    assert!(matches!(
+        register_http_once(
+            &service,
+            &availability,
+            &reopened_username,
+            &reopened_key,
+            reopened_id,
+            reopened_scope,
+            None,
+        )
+        .await,
+        HttpRegistrationOutcome::Closed
+    ));
+    set_registration_closed(&pool, false).await;
+    let HttpRegistrationOutcome::Created(reopened_body) = register_http_once(
+        &service,
+        &availability,
+        &reopened_username,
+        &reopened_key,
+        reopened_id,
+        reopened_scope,
+        None,
+    )
+    .await
+    else {
+        panic!("a reopened deployment must admit the request refused while closed");
+    };
+    assert_eq!(
+        reopened_body,
+        serde_json::to_vec(&serde_json::json!({
+            "jid": format!("{reopened_username}@example.test")
+        }))
+        .unwrap()
+    );
     pool.close().await;
 }
 
@@ -288,8 +339,7 @@ async fn http_registration_overload_preserves_committed_proof_marker_for_exact_r
         northstar_auth_core::MIN_SCRAM_ITERATIONS,
         false,
     );
-    let availability =
-        HttpRegistrationAvailability::new(Arc::new(AtomicBool::new(false)), false, false);
+    let availability = HttpRegistrationAvailability::new(false, false);
     let suffix = Uuid::new_v4().simple().to_string();
     let username = format!("retry-{suffix}");
     let key = format!("retry-{suffix}");

@@ -102,7 +102,9 @@ impl<H: SessionHost> ProtocolSession<H> {
         if !self.secure_transport {
             return Ok(Action::Send(iq_registration_error(id, "not-authorized")));
         }
-        if self.host.registration_is_closed() {
+        // The repository refuses a closed registration from the live setting
+        // (C9-09); the cached hint only withholds the form above.
+        if self.host.registration_is_locked() {
             return Ok(Action::Send(iq_registration_error(id, "not-allowed")));
         }
         if self.negotiation.registration_completed() {

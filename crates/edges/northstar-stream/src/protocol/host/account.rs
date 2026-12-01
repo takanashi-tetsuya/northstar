@@ -27,8 +27,13 @@ pub trait SessionAccountHost: Send + Sync + 'static {
     fn challenge_issue_service(
         &self,
     ) -> &northstar_abuse_application::challenge::ChallengeIssueService<Self::ChallengeStore>;
-    /// Read the public-registration kill switch with acquire ordering.
+    /// This node's cached copy of the public-registration kill switch. It is
+    /// a hint for forms, flow lists and feature advertisements only; another
+    /// node may already have changed the setting (C9-09).
     fn registration_is_closed(&self) -> bool;
+    /// The static dependency lock, the only registration veto a submission
+    /// takes from this node. The repository reads the live setting.
+    fn registration_is_locked(&self) -> bool;
     /// See `ServerNode::registration_requires_invitation`.
     fn registration_requires_invitation(&self) -> bool;
     /// See `ServerNode::sasl2_fast_token_policy`.

@@ -26,7 +26,7 @@ impl<R: HttpRepositories> HttpRegistrationEndpointContext<R> {
     }
 
     pub fn availability(&self) -> HttpRegistrationAvailability {
-        self.availability.clone()
+        self.availability
     }
 
     pub fn trusted_proxies(&self) -> &[IpAddr] {

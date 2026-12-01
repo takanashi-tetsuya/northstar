@@ -3,7 +3,10 @@ use northstar_operations_core::api_mutations::{ApiPrincipalKind, IdempotencyRequ
 use northstar_security::password_work::{self, PasswordWorkReservation};
 use std::{
     future::Future,
-    sync::Mutex,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Mutex,
+    },
     task::{Context, Poll, Waker},
 };
 
@@ -279,7 +282,6 @@ fn registration_waits_for_password_capacity_and_forwards_complete_http_command()
         "overload never reaches persistence"
     );
 
-    let closed = Arc::new(AtomicBool::new(false));
     let http_request = || HttpRegistrationRequest {
         idempotency: IdempotencyRequest {
             request_id: Uuid::from_u128(11),
@@ -302,7 +304,7 @@ fn registration_waits_for_password_capacity_and_forwards_complete_http_command()
         intent: &http_intent,
         subject: "registration:alice",
         actors: &actors,
-        availability: HttpRegistrationAvailability::new(closed.clone(), false, true),
+        availability: HttpRegistrationAvailability::new(false, true),
     };
     // HTTP persistence owns admission; even an exhausted public password
     // queue must not prevent forwarding the complete idempotent command.
@@ -328,16 +330,10 @@ fn registration_waits_for_password_capacity_and_forwards_complete_http_command()
         .unwrap()
         .take()
         .unwrap();
-    assert!(!availability.is_closed(), "original availability");
+    assert!(!availability.is_locked(), "original dependency lock");
     assert!(
         availability.requires_invitation(),
         "original invitation policy"
-    );
-    closed.store(true, Ordering::Release);
-    assert!(availability.is_closed(), "same live availability flag");
-    assert!(
-        !availability.requires_invitation(),
-        "same live availability flag"
     );
     service.repository.fail_http.store(true, Ordering::Release);
     let mut failed_http = Box::pin(service.register_http(http_request()));

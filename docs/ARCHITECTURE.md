@@ -190,8 +190,11 @@ Key ownership:
 - User status, registration, session kick and offline-message clearing each
   use narrow administrative capabilities. The repositories own authorization,
   idempotency and all database changes. Registration refreshes the shared
-  discovery flag from durable state after a successful commit or replay;
-  session kick snapshots only the requested live connection after admission.
+  discovery flag from durable state after a successful commit or replay.
+  That flag only shapes registration forms, flow lists and feature
+  advertisements: a public submission reads the durable setting in its own
+  transaction before proof or password work. Session kick snapshots only the
+  requested live connection after admission.
 - User and room retention policies have a separate context containing the
   service, policy ceilings and read timers. Reads hold bearer/account locks
   through the policy snapshot; writes preserve policy, audit and replay in one

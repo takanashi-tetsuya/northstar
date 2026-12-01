@@ -911,6 +911,79 @@ async fn registration_transports_issue_only_body_bound_challenges_after_metered_
 }
 
 #[tokio::test]
+async fn a_cached_registration_closure_withholds_offers_but_never_refuses_a_submission() {
+    // C9-09: another node may already have reopened registration while this
+    // node's cache still reads closed. The cache withholds forms and flows;
+    // a submission in an open flow reaches the repository, which reads the
+    // live setting.
+    let host = TestHost::new();
+    let mut session = host.session();
+    let selection = roxmltree::Document::parse(
+        "<register xmlns='urn:xmpp:register:0'><flow id='northstar-pow-v2'/></register>",
+    )
+    .unwrap();
+    let Action::Send(_) = session
+        .handle_ibr_register(selection.root_element())
+        .await
+        .unwrap()
+    else {
+        panic!("registration flow offered while the cache is open")
+    };
+    host.registration_hint_closed
+        .store(true, std::sync::atomic::Ordering::Release);
+
+    let empty = roxmltree::Document::parse("<query xmlns='jabber:iq:register'/>").unwrap();
+    let Action::Send(form) = session
+        .registration_form("form", empty.root_element())
+        .await
+        .unwrap()
+    else {
+        panic!("form request answered")
+    };
+    assert!(form.contains("service-unavailable"), "{form}");
+    let flows = roxmltree::Document::parse("<register xmlns='urn:xmpp:register:0'/>").unwrap();
+    let Action::Send(flows) = session.ibr_flows_iq("flows", flows.root_element()) else {
+        panic!("flow list answered")
+    };
+    assert!(!flows.contains("northstar-pow-v2"), "{flows}");
+
+    let fields = "<field var='username'><value>fixture</value></field><field var='password'><value>correct-horse-battery</value></field><field var='urn:northstar:pow:version'><value>2</value></field>";
+    let stream = format!(
+        "<response xmlns='urn:xmpp:register:0'><x xmlns='jabber:x:data' type='submit'><field var='FORM_TYPE' type='hidden'><value>urn:xmpp:register:0</value></field>{fields}</x></response>"
+    );
+    let stream = roxmltree::Document::parse(&stream).unwrap();
+    let Action::Send(challenge) = session
+        .handle_ibr_response(stream.root_element())
+        .await
+        .unwrap()
+    else {
+        panic!("stream submission must reach the repository")
+    };
+    assert!(challenge.contains("urn:northstar:pow:2"), "{challenge}");
+    let legacy = format!(
+        "<query xmlns='jabber:iq:register'><x xmlns='jabber:x:data' type='submit'><field var='FORM_TYPE' type='hidden'><value>jabber:iq:register</value></field>{fields}</x></query>"
+    );
+    let legacy = roxmltree::Document::parse(&legacy).unwrap();
+    let Action::Send(challenge) = session
+        .register("legacy", legacy.root_element())
+        .await
+        .unwrap()
+    else {
+        panic!("legacy submission must reach the repository")
+    };
+    assert!(challenge.contains("urn:northstar:pow:2"), "{challenge}");
+    assert_eq!(
+        host.events.lock().unwrap().as_slice(),
+        [
+            "registration guard",
+            "registration challenge",
+            "registration guard",
+            "registration challenge"
+        ]
+    );
+}
+
+#[tokio::test]
 async fn replacement_notifications_filter_local_routes_and_forward_captured_remote_identity() {
     use crate::auth_publication::{NotificationIntent, PublicationPort as _};
     let host = TestHost::new();

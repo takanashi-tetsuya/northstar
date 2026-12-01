@@ -68,11 +68,7 @@ fn transfer_view(transfer: &OmemoRecoveryTransfer) -> Value {
         "generation": transfer.generation,
         "source_device_id": transfer.source_device_id,
         "package_sha256": transfer.package_sha256.as_ref().map(hex_digest),
-        "state": if transfer.expired && matches!(transfer.state.as_str(), "preparing" | "prepared") {
-            "expired"
-        } else {
-            transfer.state.as_str()
-        },
+        "state": transfer.observed_state(),
         "consumer_commitment": transfer.consumer_commitment.as_ref().map(hex_digest),
         "created_at": transfer.created_at,
         "prepared_at": transfer.prepared_at,

@@ -53,6 +53,10 @@ pub(crate) async fn omemo_recovery_authority_in_tx(
 /// as the terminal fence, so tying this observation to the old session would
 /// make an uncertain HTTP result unrecoverable.  The response deliberately
 /// contains only the state and monotonic generation.
+///
+/// One database time, sampled once, judges both the capability's lifetime and
+/// the transfer deadline, so node clocks do not take part (C9-13). The read
+/// writes nothing and renews nothing.
 pub async fn poll_omemo_recovery_transfer(
     pool: &PgPool,
     server_domain: &str,
@@ -64,13 +68,17 @@ pub async fn poll_omemo_recovery_transfer(
         .execute(&mut *tx)
         .await?;
     let row = sqlx::query(
-        "SELECT actor.username,transfer.user_id,transfer.generation,transfer.state,\
-                transfer.expires_at AS transfer_expires_at,capability.secret_hash \
-         FROM omemo_recovery_poll_capabilities AS capability \
+        "WITH sampled AS (SELECT clock_timestamp() AS observed_at) \
+         SELECT actor.username,transfer.generation,transfer.state,\
+                transfer.expires_at AS transfer_expires_at,transfer.revoked_at,\
+                transfer.expires_at<=sampled.observed_at AS transfer_expired,\
+                capability.secret_hash \
+         FROM sampled \
+         JOIN omemo_recovery_poll_capabilities AS capability \
+           ON capability.expires_at>sampled.observed_at \
          JOIN omemo_recovery_transfers AS transfer ON transfer.id=capability.transfer_id \
          JOIN users AS actor ON actor.id=transfer.user_id \
-         WHERE capability.transfer_id=$1 \
-           AND capability.expires_at>clock_timestamp()",
+         WHERE capability.transfer_id=$1",
     )
     .bind(transfer_id)
     .fetch_optional(&mut *tx)
@@ -85,11 +93,14 @@ pub async fn poll_omemo_recovery_transfer(
     if !secret_digest_matches(&stored, &expected) {
         return Ok(None);
     }
-    let mut state: String = row.try_get("state")?;
-    let transfer_expires_at: DateTime<Utc> = row.try_get("transfer_expires_at")?;
-    if matches!(state.as_str(), "preparing" | "prepared") && transfer_expires_at <= Utc::now() {
-        state = "expired".to_owned();
-    }
+    let stored_state: String = row.try_get("state")?;
+    let state = northstar_auth_application::omemo_recovery::observed_recovery_state(
+        &stored_state,
+        row.try_get("transfer_expired")?,
+        row.try_get("revoked_at")?,
+        row.try_get("transfer_expires_at")?,
+    )
+    .to_owned();
     let result = OmemoRecoveryPollStatus {
         generation: row.try_get("generation")?,
         state,

@@ -160,6 +160,10 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
 - Let an HTTP registration retry with the same idempotency key and body
   after a refusal that clears on its own (registration closed, hourly limit
   or account capacity reached) without solving a new proof of work.
+- Report an OMEMO recovery transfer whose deadline has passed as `expired`
+  in the source poll and transfer responses whether or not the cleanup job
+  has run; a swept transfer used to read `revoked`. The poll judges both
+  deadlines by database time, not the node's clock.
 
 ## [0.2.0] - Release notes (publication date: GitHub Releases)
 

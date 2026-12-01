@@ -21,6 +21,36 @@ pub struct OmemoRecoveryTransfer {
     pub expired: bool,
 }
 
+impl OmemoRecoveryTransfer {
+    /// The state reported for this row, judged at the database time the row
+    /// was read (`expired`).
+    pub fn observed_state(&self) -> &str {
+        observed_recovery_state(&self.state, self.expired, self.revoked_at, self.expires_at)
+    }
+}
+
+/// The state a client observes for a stored recovery transfer (C9-13, C9-14).
+///
+/// `expired` is the transfer deadline judged at one database time sampled by
+/// the read. An active row past its deadline reads `expired`. A revocation
+/// committed at or after the deadline also reads `expired`: the expiry sweep,
+/// the inline expiry of a mutation and an explicit revocation of an
+/// unswept expired row all store `revoked` at or after the deadline, so the
+/// reported state does not depend on whether or by whom the row was swept.
+/// Only a revocation before the deadline reads `revoked`.
+pub fn observed_recovery_state(
+    stored: &str,
+    expired: bool,
+    revoked_at: Option<DateTime<Utc>>,
+    expires_at: DateTime<Utc>,
+) -> &str {
+    match stored {
+        "preparing" | "prepared" if expired => "expired",
+        "revoked" if revoked_at.is_some_and(|revoked_at| revoked_at >= expires_at) => "expired",
+        other => other,
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct OmemoRecoveryAuthority {
     pub next_generation: i64,
@@ -209,3 +239,6 @@ impl<R: OmemoRecoveryPollRepository> OmemoRecoveryPollService<R> {
         self.repository.poll(domain, transfer_id, poll_secret).await
     }
 }
+
+#[cfg(test)]
+mod tests;

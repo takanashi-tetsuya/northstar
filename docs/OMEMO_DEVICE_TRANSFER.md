@@ -193,8 +193,11 @@ does not poll with that stale credential. It uses the separate read-only
 capability, which returns only state and generation, supports repeated reads
 after a lost response, and expires no later than 24 hours after terminal state
 or 24 hours after normal transfer expiry. A consumed result causes local key
-and outbox erasure. Revoked/expired results safely unfreeze the source. The
-capability secret remains only in the sealed source marker and is never placed
+and outbox erasure. Revoked/expired results safely unfreeze the source. A
+transfer past its deadline reads `expired` whether or not the cleanup job has
+swept it; only a revocation before the deadline reads `revoked`. The lookup
+judges the capability lifetime and the transfer deadline at one database time,
+never the node's clock. The capability secret remains only in the sealed source marker and is never placed
 inside the exported package.
 
 The public poll path resolves client IPs with the same explicit trusted-proxy

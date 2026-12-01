@@ -5,7 +5,6 @@ pub use northstar_auth_application::omemo_recovery::{
 };
 
 use anyhow::{Context, Result};
-use northstar_time::{DateTime, Utc};
 use sha2::{Digest, Sha256};
 use sqlx::{PgPool, Postgres, Row, Transaction};
 use subtle::ConstantTimeEq;

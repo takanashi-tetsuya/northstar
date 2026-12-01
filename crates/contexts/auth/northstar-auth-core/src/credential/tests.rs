@@ -39,6 +39,7 @@ fn equal_receipt_payloads_have_distinct_authority_and_redact_bearers() {
     let binding = BindingPublication {
         connection_id: stage.connection_id,
         user_id: stage.user_id,
+        auth_generation: stage.auth_generation,
         full_jid: "alice@example.test/device".to_owned(),
         lease_seconds: 61,
     };
@@ -109,4 +110,37 @@ fn credential_receipts_cannot_be_cloned_or_copied() {
     assert!(CloneProbe::<String>(std::marker::PhantomData).is_clone());
     assert!(!CopyProbe::<CredentialCommitReceipt>(std::marker::PhantomData).is_copy());
     assert!(CopyProbe::<u64>(std::marker::PhantomData).is_copy());
+}
+
+#[test]
+fn bound_continuations_carry_the_admitted_incarnation() {
+    let fence = AuthenticationFence {
+        user_id: Uuid::from_u128(3),
+        auth_generation: 17,
+    };
+    let unbound = CredentialCommitReceipt::new(None, None, None);
+    assert!(!unbound.requires_publication());
+    assert_eq!(unbound.bound_authority(), None);
+
+    let bound = CredentialCommitReceipt::new(
+        None,
+        None,
+        Some(BindingPublication {
+            connection_id: Uuid::from_u128(2),
+            user_id: fence.user_id,
+            auth_generation: fence.auth_generation,
+            full_jid: "alice@example.test/device".to_owned(),
+            lease_seconds: 61,
+        }),
+    );
+    assert!(bound.requires_publication());
+    assert_eq!(bound.bound_authority(), Some(fence));
+    assert_eq!(bound.resumed_authority(), None);
+
+    // An inline resume has no binding, but its continuation is bound.
+    let resumed = CredentialCommitReceipt::resumed(None, None, fence);
+    assert!(resumed.requires_publication());
+    assert!(resumed.binding_publication().is_none());
+    assert_eq!(resumed.resumed_authority(), Some(fence));
+    assert_eq!(resumed.bound_authority(), Some(fence));
 }

@@ -407,6 +407,7 @@ impl SmRepository for Repository {
             Some(BindingPublication {
                 connection_id: connection,
                 user_id: user,
+                auth_generation: generation,
                 full_jid: key.to_owned(),
                 lease_seconds: lease,
             }),

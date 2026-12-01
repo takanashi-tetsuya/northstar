@@ -85,6 +85,7 @@ async fn protocol_auth_adapter_publishes_only_the_captured_principal_and_route()
                 Some(BindingPublication {
                     connection_id: session.connection_id,
                     user_id,
+                    auth_generation: 2,
                     full_jid: key.to_owned(),
                     lease_seconds: 30,
                 }),
@@ -614,6 +615,7 @@ async fn captured_caps_waits_on_original_gate_and_revalidates_original_connectio
                 Some(BindingPublication {
                     connection_id: session.connection_id,
                     user_id: Uuid::from_u128(303),
+                    auth_generation: 2,
                     full_jid: key.to_owned(),
                     lease_seconds: 30,
                 }),

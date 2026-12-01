@@ -391,8 +391,7 @@ impl Invocation<'_> {
             "no-SQL auth publication must remain in service"
         );
         ensure!(
-            self.receipt.staged_login_epoch().is_none()
-                && self.receipt.binding_publication().is_none(),
+            !self.receipt.requires_publication(),
             "auth publication SQL is required"
         );
         state.snapshot.publication = Knowledge::NotRequired;

@@ -9,6 +9,7 @@ use tokio::sync::oneshot;
 use uuid::Uuid;
 use zeroize::{Zeroize, Zeroizing};
 
+mod continuation_fence;
 mod epoch_order;
 
 #[derive(Clone, Copy)]
@@ -141,6 +142,7 @@ impl AuthenticationRepository for CredentialRepository {
             matches!(self.cut, CredentialCut::WrongProjection).then(|| BindingPublication {
                 connection_id,
                 user_id,
+                auth_generation: expected_auth_generation,
                 full_jid: "private@example.test/wrong".to_owned(),
                 lease_seconds: 77,
             });
@@ -976,6 +978,7 @@ async fn login_epoch_publication_is_fenced_invisible_and_atomic_with_binding() {
         Some(BindingPublication {
             connection_id,
             user_id,
+            auth_generation,
             full_jid: full_jid.clone(),
             lease_seconds: 120,
         }),
@@ -1046,6 +1049,7 @@ async fn login_epoch_publication_is_fenced_invisible_and_atomic_with_binding() {
         Some(BindingPublication {
             connection_id: failed_connection,
             user_id,
+            auth_generation,
             full_jid: failed_full_jid,
             lease_seconds: 120,
         }),

@@ -123,6 +123,10 @@ run_exact_ignored \
 run_exact_ignored \
   authentication_tests::epoch_order::epoch_publication_waits_for_the_account_before_its_stage
 run_exact_ignored \
+  authentication_tests::continuation_fence::a_deviceless_binding_publication_rechecks_its_account
+run_exact_ignored \
+  authentication_tests::continuation_fence::a_deviceless_inline_resume_publication_rechecks_its_account
+run_exact_ignored \
   auth::fast::fast_derivation_integrity_failures_are_side_effect_free
 run_exact_ignored \
   capacity::tests::postgres_capacity_audit_compares_complete_entity_and_counter_sets

@@ -370,6 +370,7 @@ impl super::SmRepository for ResumeRepository {
             Some(northstar_auth_core::credential::BindingPublication {
                 connection_id,
                 user_id,
+                auth_generation: expected_auth_generation,
                 full_jid: full_jid.to_owned(),
                 lease_seconds,
             }),
@@ -425,8 +426,14 @@ impl super::SmRepository for ResumeRepository {
         invocation.preparation_entered(CredentialPreparation::Privacy);
         invocation.preparation_returned(CredentialPreparation::Privacy, PreparationResult::Present);
         self.commit_credential(invocation).await?;
-        let receipt =
-            northstar_auth_core::credential::CredentialCommitReceipt::new(None, Some(stage), None);
+        let receipt = northstar_auth_core::credential::CredentialCommitReceipt::resumed(
+            None,
+            Some(stage),
+            northstar_auth_core::credential::AuthenticationFence {
+                user_id: request.user_id,
+                auth_generation: request.expected_auth_generation,
+            },
+        );
         invocation.constructed(&receipt);
         Ok(SmResumeFinalizationOutcome::Committed(Box::new(
             super::SmResumeFinalizationCommit {

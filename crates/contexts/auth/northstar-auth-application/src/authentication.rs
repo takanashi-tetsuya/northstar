@@ -9,18 +9,12 @@ pub use northstar_session_core::publication;
 pub use northstar_archive_core::ArchiveBoundary;
 use northstar_auth_core as auth;
 pub use northstar_auth_core::credential::{
-    AuthenticationResult, BindingPublication, CredentialCommitReceipt, FastCommitPlan,
-    FastTokenIssue, IssuedFastToken, StagedLoginEpoch,
+    AuthenticationFence, AuthenticationResult, BindingPublication, CredentialCommitReceipt,
+    FastCommitPlan, FastTokenIssue, IssuedFastToken, StagedLoginEpoch,
 };
 use std::sync::Arc;
 use uuid::Uuid;
 use zeroize::{Zeroize, Zeroizing};
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct AuthenticationFence {
-    pub user_id: Uuid,
-    pub auth_generation: i64,
-}
 
 /// Least-authority identity installed into an authenticated XMPP session.
 /// Reusable password/SCRAM verifier material is structurally absent rather
@@ -508,7 +502,7 @@ impl<R: AuthenticationRepository> AuthenticationService<R> {
         &self,
         receipt: &CredentialCommitReceipt,
     ) -> AuthenticationResult<Option<i64>> {
-        if receipt.staged_login_epoch().is_none() && receipt.binding_publication().is_none() {
+        if !receipt.requires_publication() {
             return AuthenticationResult::Authenticated(None);
         }
         self.repository.publish_credential_commit(receipt).await
@@ -522,18 +516,17 @@ impl<R: AuthenticationRepository> AuthenticationService<R> {
             return AuthenticationResult::IntegrityFailure;
         }
         let receipt = invocation.receipt();
-        let result =
-            if receipt.staged_login_epoch().is_none() && receipt.binding_publication().is_none() {
-                if invocation.not_required().is_err() {
-                    AuthenticationResult::IntegrityFailure
-                } else {
-                    AuthenticationResult::Authenticated(None)
-                }
+        let result = if !receipt.requires_publication() {
+            if invocation.not_required().is_err() {
+                AuthenticationResult::IntegrityFailure
             } else {
-                self.repository
-                    .publish_credential_commit_observed(invocation)
-                    .await
-            };
+                AuthenticationResult::Authenticated(None)
+            }
+        } else {
+            self.repository
+                .publish_credential_commit_observed(invocation)
+                .await
+        };
         if !invocation.returned(&result) {
             return AuthenticationResult::IntegrityFailure;
         }

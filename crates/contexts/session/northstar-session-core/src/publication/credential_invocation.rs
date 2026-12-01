@@ -314,6 +314,12 @@ impl CredentialInvocation<'_> {
         Some(ReceiptProjection {
             stage: state.stage,
             binding: request.binding.clone(),
+            resumed: request.resume.is_some().then_some(
+                northstar_auth_core::credential::AuthenticationFence {
+                    user_id: request.user,
+                    auth_generation: request.generation,
+                },
+            ),
         })
     }
     pub async fn commit<F, E>(

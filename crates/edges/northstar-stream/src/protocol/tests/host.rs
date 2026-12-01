@@ -211,7 +211,7 @@ mod host_ports {
                 return Ok(northstar_session_application::sm::BindingFinalizationOutcome::Committed {
         receipt: northstar_auth_application::authentication::CredentialCommitReceipt::new(None, None, Some(
             northstar_auth_application::authentication::BindingPublication {
-                connection_id: _connection_id, user_id: _user_id, full_jid: _full_jid.to_owned(), lease_seconds: 30,
+                connection_id: _connection_id, user_id: _user_id, auth_generation: _expected_auth_generation, full_jid: _full_jid.to_owned(), lease_seconds: 30,
             },
         )),
     });
@@ -465,6 +465,7 @@ mod host_ports {
             receipt: northstar_auth_application::authentication::CredentialCommitReceipt::new(None, None, Some(
                 northstar_auth_application::authentication::BindingPublication {
                     connection_id: _request.connection_id, user_id: _request.user_id,
+                    auth_generation: _request.expected_auth_generation,
                     full_jid: "fixture@example.test/captured".to_owned(), lease_seconds: 30,
                 },
             )),

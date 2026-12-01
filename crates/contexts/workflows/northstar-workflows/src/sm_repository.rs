@@ -168,6 +168,7 @@ impl PostgresSmRepository {
                 northstar_auth_application::authentication::BindingPublication {
                     connection_id,
                     user_id,
+                    auth_generation: expected_auth_generation,
                     full_jid: full_jid.to_owned(),
                     lease_seconds,
                 },
@@ -333,10 +334,13 @@ impl PostgresSmRepository {
         CredentialInvocation::commit(observation, tx.commit())
             .await
             .map_err(credential_error)?;
-        let receipt = northstar_auth_application::authentication::CredentialCommitReceipt::new(
+        let receipt = northstar_auth_application::authentication::CredentialCommitReceipt::resumed(
             issued_fast,
             staged_login_epoch,
-            None,
+            northstar_auth_application::authentication::AuthenticationFence {
+                user_id: request.user_id,
+                auth_generation: request.expected_auth_generation,
+            },
         );
         if let Some(observation) = observation {
             observation.constructed(&receipt);

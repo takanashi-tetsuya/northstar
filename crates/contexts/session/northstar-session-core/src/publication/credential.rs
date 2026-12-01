@@ -4,7 +4,8 @@ use super::credential_invocation::CredentialInvocation;
 use super::{CommitError, HandlerReturn};
 use anyhow::{ensure, Result};
 use northstar_auth_core::credential::{
-    BindingPublication, CredentialCommitReceipt, FastCommitPlan, StagedLoginEpoch,
+    AuthenticationFence, BindingPublication, CredentialCommitReceipt, FastCommitPlan,
+    StagedLoginEpoch,
 };
 use std::sync::{Arc, Mutex};
 use uuid::Uuid;
@@ -13,12 +14,14 @@ use uuid::Uuid;
 pub(super) struct ReceiptProjection {
     pub(super) stage: Option<StagedLoginEpoch>,
     pub(super) binding: Option<BindingPublication>,
+    pub(super) resumed: Option<AuthenticationFence>,
 }
 impl ReceiptProjection {
     pub(super) fn of(receipt: &CredentialCommitReceipt) -> Self {
         Self {
             stage: receipt.staged_login_epoch(),
             binding: receipt.binding_publication().cloned(),
+            resumed: receipt.resumed_authority(),
         }
     }
 }
@@ -282,6 +285,7 @@ impl CredentialRequest {
             binding: Some(BindingPublication {
                 connection_id: connection,
                 user_id: user,
+                auth_generation: generation,
                 full_jid: key.to_owned(),
                 lease_seconds: lease,
             }),

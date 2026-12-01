@@ -600,6 +600,7 @@ async fn unbound_selected_control_does_not_take_queued_bind_owner() {
         Some(BindingPublication {
             connection_id: connection,
             user_id: Uuid::from_u128(303),
+            auth_generation: 2,
             full_jid: "fixture@example.test/captured".to_owned(),
             lease_seconds: 120,
         }),

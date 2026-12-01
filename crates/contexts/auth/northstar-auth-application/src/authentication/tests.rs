@@ -448,6 +448,7 @@ async fn observed_services_preserve_repository_results_and_reject_publication_mi
         let binding = bound.then(|| BindingPublication {
             connection_id: stage().connection_id,
             user_id: stage().user_id,
+            auth_generation: stage().auth_generation,
             full_jid: "alice@example.test/device".to_owned(),
             lease_seconds: 61,
         });

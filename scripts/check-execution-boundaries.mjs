@@ -235,14 +235,15 @@ export function verifyAuthPublicationBoundaries(sources) {
   const transfer = method(prepared, 'transfer');
   requireBoundary(!/\.await|spawn|rollback\(|commit\(/.test(method(body(facts, "impl\\s+Drop\\s+for\\s+CredentialInvocation<'_>"), 'drop')),
     'credential invocation Drop cannot contain await, spawn, rollback or commit calls');
-  for (const [source, name, start, receiptResult, sites] of [
-    [authDb, 'commit_fast_with_login_epoch_inner', 'observation.enter_fast(', 'AuthenticationResult::Authenticated(receipt)', ['FastExpired']],
-    [credentialSmDb, 'finalize_binding_inner', 'observation.enter_binding(', 'Ok(BindingFinalizationOutcome::Committed{receipt})', ['BindingReservationLost', 'BindingStageMissing', 'BindingFastExpired']],
-    [credentialSmDb, 'finalize_resume_inner', 'observation.enter_resume(', 'SmResumeFinalizationCommit{activated:activated.into(),receipt}', ['ResumeStageMissing', 'ResumeClaimLost', 'ResumeFastExpired', 'ResumePrivacyMissing']],
+  for (const [source, name, start, receiptConstructor, receiptResult, sites] of [
+    [authDb, 'commit_fast_with_login_epoch_inner', 'observation.enter_fast(', 'CredentialCommitReceipt::new(', 'AuthenticationResult::Authenticated(receipt)', ['FastExpired']],
+    [credentialSmDb, 'finalize_binding_inner', 'observation.enter_binding(', 'CredentialCommitReceipt::new(', 'Ok(BindingFinalizationOutcome::Committed{receipt})', ['BindingReservationLost', 'BindingStageMissing', 'BindingFastExpired']],
+    // An inline resume's receipt carries the account incarnation it resumed.
+    [credentialSmDb, 'finalize_resume_inner', 'observation.enter_resume(', 'CredentialCommitReceipt::resumed(', 'SmResumeFinalizationCommit{activated:activated.into(),receipt}', ['ResumeStageMissing', 'ResumeClaimLost', 'ResumeFastExpired', 'ResumePrivacyMissing']],
   ]) {
     const transaction = method(source, name);
     ordered(transaction, [start, source === authDb ? 'crate::users::lock_auth_generation_observed(' : 'northstar_auth_postgres::users::lock_auth_generation_observed(', 'stage_login_epoch_in_transaction_observed(',
-      'CredentialInvocation::commit(observation,tx.commit()).await', 'CredentialCommitReceipt::new(', 'observation.constructed(&receipt)', receiptResult],
+      'CredentialInvocation::commit(observation,tx.commit()).await', receiptConstructor, 'observation.constructed(&receipt)', receiptResult],
       `credential ${name} must observe its actual transaction and construct only after acknowledged COMMIT`);
     requireBoundary(count(transaction, 'CredentialInvocation::commit(observation,tx.commit()).await') === 1 &&
       count(transaction, 'CredentialInvocation::rollback(') === sites.length,

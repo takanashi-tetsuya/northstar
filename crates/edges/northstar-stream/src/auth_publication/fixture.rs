@@ -44,6 +44,7 @@ pub fn fixture_bound_control(
         Some(BindingPublication {
             connection_id: connection,
             user_id: user,
+            auth_generation: 2,
             full_jid: "fixture@example.test/captured".to_owned(),
             lease_seconds: 120,
         }),
@@ -127,9 +128,7 @@ impl PublicationPort for FakePort {
         invocation.enter_service().unwrap();
         let result = if matches!(self.cut, Cut::BeforeCommit) {
             AuthenticationResult::BackendFailure(anyhow::anyhow!("controlled pre-COMMIT failure"))
-        } else if invocation.receipt().staged_login_epoch().is_none()
-            && invocation.receipt().binding_publication().is_none()
-        {
+        } else if !invocation.receipt().requires_publication() {
             invocation.not_required().unwrap();
             AuthenticationResult::Authenticated(None)
         } else {

@@ -12,7 +12,7 @@ impl<E: AuthenticationEffects> PostgresAuthenticationRepository<E> {
         receipt: &CredentialCommitReceipt,
         invocation: Option<&publication::Invocation<'_>>,
     ) -> AuthenticationResult<Option<i64>> {
-        if receipt.staged_login_epoch().is_none() && receipt.binding_publication().is_none() {
+        if !receipt.requires_publication() {
             if invocation.is_some_and(|invocation| invocation.not_required().is_err()) {
                 return AuthenticationResult::IntegrityFailure;
             }
@@ -53,6 +53,31 @@ impl<E: AuthenticationEffects> PostgresAuthenticationRepository<E> {
                 Err(error) => return AuthenticationResult::BackendFailure(error),
             }
         } else {
+            // Without a device stage nothing above checked the account: a
+            // bound continuation rechecks the incarnation phase two admitted
+            // before its binding becomes live (C8-02).
+            if let Some(authority) = receipt.bound_authority() {
+                let current =
+                    sqlx::query_scalar::<_, bool>("SELECT northstar_lock_auth_generation($1,$2)")
+                        .bind(authority.user_id)
+                        .bind(authority.auth_generation)
+                        .fetch_one(&mut *tx)
+                        .await;
+                match current {
+                    Ok(true) => {}
+                    Ok(false) => {
+                        let _ = match invocation {
+                            Some(invocation) => invocation
+                                .rollback(tx.rollback())
+                                .await
+                                .map_err(anyhow::Error::from),
+                            None => tx.rollback().await.map_err(anyhow::Error::from),
+                        };
+                        return AuthenticationResult::ExpiredCredentials;
+                    }
+                    Err(error) => return AuthenticationResult::BackendFailure(error.into()),
+                }
+            }
             None
         };
         if let Some(binding) = receipt.binding_publication() {

@@ -237,7 +237,11 @@ Key ownership:
   before its stage and installs only an epoch above the durable one: a stage
   that lost to a later login on the same device publishes nothing and rolls
   its binding back, and activation refuses an epoch below one a route of the
-  same device already installed on that node.
+  same device already installed on that node. A bound continuation carries
+  the account incarnation phase two admitted (in its binding, or for an
+  inline resume as the receipt's resumed authority), and its publication
+  rechecks it under the account lock even without a device stage; only an
+  unbound continuation publishes without SQL.
 - Retractions validate owner projections and compute content commitments before
   persistence. Tombstones, action archives and delivery share one repository
   transaction, including replay and account fences.

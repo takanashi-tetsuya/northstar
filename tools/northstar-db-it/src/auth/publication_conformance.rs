@@ -71,6 +71,7 @@ async fn credential_publication_observes_commit_and_both_refusal_rollbacks() {
             with_binding.then(|| BindingPublication {
                 connection_id: connection,
                 user_id: user,
+                auth_generation: 0,
                 full_jid: "publication-fence@example.test/missing".to_owned(),
                 lease_seconds: 120,
             }),
@@ -150,6 +151,7 @@ async fn credential_publication_observes_commit_and_both_refusal_rollbacks() {
             with_binding.then(|| BindingPublication {
                 connection_id: connection,
                 user_id: user,
+                auth_generation: 0,
                 full_jid: "publication-fence@example.test/missing".into(),
                 lease_seconds: 120,
             }),

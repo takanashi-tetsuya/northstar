@@ -2,7 +2,7 @@
 
 use super::*;
 
-async fn epoch_pool() -> PgPool {
+pub(super) async fn epoch_pool() -> PgPool {
     let pool = isolated_pool().await;
     northstar_session_postgres::capacity::reconcile_deployment_capacity(
         &pool,
@@ -21,7 +21,7 @@ async fn epoch_pool() -> PgPool {
     pool
 }
 
-fn epoch_service(
+pub(super) fn epoch_service(
     pool: &PgPool,
 ) -> AuthenticationService<crate::authentication_effects::PostgresAuthenticationRepository> {
     AuthenticationService::new(
@@ -71,6 +71,7 @@ fn bound_receipt(staged: StagedLoginEpoch, full_jid: &str) -> CredentialCommitRe
         Some(BindingPublication {
             connection_id: staged.connection_id,
             user_id: staged.user_id,
+            auth_generation: staged.auth_generation,
             full_jid: full_jid.to_owned(),
             lease_seconds: 120,
         }),

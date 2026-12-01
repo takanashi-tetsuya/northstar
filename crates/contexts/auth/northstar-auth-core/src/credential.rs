@@ -19,6 +19,13 @@ impl std::fmt::Debug for IssuedFastToken {
     }
 }
 
+/// The exact account incarnation an authentication was admitted under.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct AuthenticationFence {
+    pub user_id: Uuid,
+    pub auth_generation: i64,
+}
+
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub struct StagedLoginEpoch {
     pub operation_id: Uuid,
@@ -46,19 +53,36 @@ impl std::fmt::Debug for StagedLoginEpoch {
 /// Durable proof that FAST side effects committed. The issued bearer can be
 /// consumed exactly once for the SASL2 success XML; the staged login epoch is
 /// published only by the transport-success callback.
+///
+/// A bound continuation carries the account incarnation phase two admitted,
+/// in its binding or, for an inline resume, as `resumed_authority`, so the
+/// transport-success publication rechecks it even without a device stage
+/// (C8-02). Only an unbound continuation publishes without SQL.
 pub struct CredentialCommitReceipt {
     publication_identity: Uuid,
     issued_fast: Option<IssuedFastToken>,
     staged_login_epoch: Option<StagedLoginEpoch>,
     binding_publication: Option<BindingPublication>,
+    resumed_authority: Option<AuthenticationFence>,
 }
 
 #[derive(Clone, Eq, PartialEq)]
 pub struct BindingPublication {
     pub connection_id: Uuid,
     pub user_id: Uuid,
+    /// The account generation phase two finalized the binding under.
+    pub auth_generation: i64,
     pub full_jid: String,
     pub lease_seconds: u64,
+}
+
+impl BindingPublication {
+    pub fn fence(&self) -> AuthenticationFence {
+        AuthenticationFence {
+            user_id: self.user_id,
+            auth_generation: self.auth_generation,
+        }
+    }
 }
 
 impl std::fmt::Debug for BindingPublication {
@@ -67,6 +91,7 @@ impl std::fmt::Debug for BindingPublication {
             .debug_struct("BindingPublication")
             .field("connection_id", &self.connection_id)
             .field("user_id", &self.user_id)
+            .field("auth_generation", &self.auth_generation)
             .field("full_jid", &self.full_jid)
             .field("lease_seconds", &self.lease_seconds)
             .finish()
@@ -83,6 +108,7 @@ impl std::fmt::Debug for CredentialCommitReceipt {
             )
             .field("staged_login_epoch", &self.staged_login_epoch)
             .field("binding_publication", &self.binding_publication)
+            .field("resumed_authority", &self.resumed_authority)
             .finish()
     }
 }
@@ -97,6 +123,23 @@ impl CredentialCommitReceipt {
     pub fn binding_publication(&self) -> Option<&BindingPublication> {
         self.binding_publication.as_ref()
     }
+    pub fn resumed_authority(&self) -> Option<AuthenticationFence> {
+        self.resumed_authority
+    }
+    /// The account incarnation a bound continuation must still match when
+    /// it publishes, if the receipt carries no device stage that checks it.
+    pub fn bound_authority(&self) -> Option<AuthenticationFence> {
+        self.binding_publication
+            .as_ref()
+            .map(BindingPublication::fence)
+            .or(self.resumed_authority)
+    }
+    /// Whether transport-success publication needs a database transaction.
+    pub fn requires_publication(&self) -> bool {
+        self.staged_login_epoch.is_some()
+            || self.binding_publication.is_some()
+            || self.resumed_authority.is_some()
+    }
 
     pub fn new(
         issued_fast: Option<IssuedFastToken>,
@@ -108,6 +151,20 @@ impl CredentialCommitReceipt {
             issued_fast,
             staged_login_epoch,
             binding_publication,
+            resumed_authority: None,
+        }
+    }
+
+    /// The receipt of an inline stream-management resume admitted under
+    /// `authority`.
+    pub fn resumed(
+        issued_fast: Option<IssuedFastToken>,
+        staged_login_epoch: Option<StagedLoginEpoch>,
+        authority: AuthenticationFence,
+    ) -> Self {
+        Self {
+            resumed_authority: Some(authority),
+            ..Self::new(issued_fast, staged_login_epoch, None)
         }
     }
 

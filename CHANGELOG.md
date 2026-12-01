@@ -193,6 +193,10 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   same device already published, instead of activating it with an epoch
   already stale, and lock the account before the epoch stage so publication
   can no longer deadlock against account deletion.
+- Recheck the account generation when a resource binding or inline stream
+  resumption without a device identifier is published: a password change,
+  disable or account recreation committed between authentication and the
+  success response now refuses the session instead of making it routable.
 
 ## [0.2.0] - Release notes (publication date: GitHub Releases)
 

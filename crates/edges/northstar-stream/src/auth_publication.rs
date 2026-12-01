@@ -53,8 +53,7 @@ impl CapturedEffects {
     fn validate(&self, receipt: &CredentialCommitReceipt, connection: Uuid) -> Result<()> {
         match &self.route {
             RouteIntent::Unbound => ensure!(
-                receipt.staged_login_epoch().is_none()
-                    && receipt.binding_publication().is_none()
+                !receipt.requires_publication()
                     && self.caps.is_none()
                     && self.notification.is_none(),
                 "unbound auth control has bound effects"
@@ -84,6 +83,13 @@ impl CapturedEffects {
                             && binding.user_id == route.user
                             && binding.full_jid == route.key,
                         "auth binding identity mismatch"
+                    );
+                }
+                if let Some(authority) = receipt.bound_authority() {
+                    ensure!(
+                        authority.user_id == route.user
+                            && authority.auth_generation == route.generation,
+                        "auth bound authority mismatch"
                     );
                 }
                 if let Some(caps) = &self.caps {

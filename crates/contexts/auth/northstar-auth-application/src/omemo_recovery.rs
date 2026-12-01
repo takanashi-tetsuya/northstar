@@ -86,6 +86,11 @@ pub enum SealOmemoRecovery {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ConsumeOmemoRecovery {
     Consumed(OmemoRecoveryTransfer),
+    /// The historical receipt of an exact earlier consume (C9-15). It is
+    /// returned even after a newer generation was consumed, allocates
+    /// nothing and revokes nothing, and does not assert that this transfer
+    /// is current: callers wanting current state read the recovery
+    /// authority.
     Replay(OmemoRecoveryTransfer),
     Missing,
     Expired,

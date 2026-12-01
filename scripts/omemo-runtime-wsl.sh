@@ -99,8 +99,8 @@ env \
 
 TEST_DATABASE_URL="$database_url" cargo test -p northstar-auth-postgres "${cargo_args[@]}" \
   omemo_recovery -- --ignored --test-threads=1 | tee "$runtime_dir/recovery-db-tests.log"
-if ! grep -q '^test result: ok\. 3 passed;' "$runtime_dir/recovery-db-tests.log"; then
-  echo "expected all three OMEMO recovery database tests to run" >&2
+if ! grep -q '^test result: ok\. 4 passed;' "$runtime_dir/recovery-db-tests.log"; then
+  echo "expected all four OMEMO recovery database tests to run" >&2
   exit 1
 fi
 

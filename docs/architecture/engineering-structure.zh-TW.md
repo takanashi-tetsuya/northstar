@@ -2365,6 +2365,7 @@ C6-15、C7-03、C7-08、C7-12、C7-16），其他採審計的預設。C6 與 C7 
 | WP-776 | 完成：C9-09：節點快取的註冊關閉位元只用於表單、IBR 流程清單與功能宣告；提交只受靜態相依鎖否決，HTTP 在取得冪等租約後、XMPP 在驗證 PoW 前於交易內讀 `admin_runtime_settings.registration_closed`（缺列視為關閉）。`HttpRegistrationAvailability` 不再持有快取旗標；串流主機新增 `registration_is_locked()`；更新應用、串流與資料庫測試 | 見 `git log --grep '\[WP-776\]'` |
 | WP-777 | 完成：C9-12：HTTP 註冊在 PoW 標記提交後遇到可自行解除的拒絕（關閉、每小時上限、帳號容量、密碼工作過載）時，以 `yield_idempotency_lease_in_tx` 讓出租約而非刪除，同一請求重試保留標記、不需新證明；其他請求不能借用已消耗的證明，被接手的舊 worker 被租約 token 隔離。已持標記的重試在預檢遇到關閉或上限時同樣讓出；`refusal_keeps_proof_marker` 分類可解除與終局拒絕。新增 `transient_refusal` 資料庫測試，不需 migration | 見 `git log --grep '\[WP-777\]'` |
 | WP-778 | 完成：C9-13／C9-14：OMEMO 恢復來源輪詢以單一 CTE 取樣一次資料庫時間，同時判斷輪詢能力與轉移期限，不再混用節點 `Utc::now()`，且不寫入、不續期。`observed_recovery_state`（`OmemoRecoveryTransfer::observed_state`）統一輪詢與已驗證讀取的狀態：期限已過的進行中轉移、以及在期限當下或之後提交的撤銷（清理工作、變更的就地過期、prepare 的批次清掃、對未清掃過期列的明確撤銷）一律讀作 `expired`，只有期限前的撤銷讀作 `revoked`；能力保留期依原因決定（過期：期限後一天；撤銷：撤銷後一天）。新增 `omemo_recovery::tests::expiry` 資料庫測試，不需 migration | 見 `git log --grep '\[WP-778\]'` |
+| WP-779 | 完成：C9-15：OMEMO 恢復 consume 的完全相同重試在高水位檢查前以歷史收據回應（`ConsumeOmemoRecovery::Replay`），較新世代已 consume 後仍可解析，不配置世代、不撤銷任何憑證，也不代表該轉移為目前權威（以恢復權威查詢目前狀態）；在型別、consume 分支與 `OMEMO_DEVICE_TRANSFER.md` 明文化，新增 `omemo_recovery::tests::historical_replay` 資料庫測試，行為與程式碼路徑不變 | 見 `git log --grep '\[WP-779\]'` |
 
 讀寫規則：
 

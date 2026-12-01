@@ -100,6 +100,9 @@ transfer and a permanent consumed-generation high-water mark. The flow is:
 7. post-commit teardown disconnects only sessions authenticated below that
    generation cutoff, locally and across the cluster. An exact replay never
    disconnects a destination that has since authenticated at the new generation;
+   it returns the historical receipt even after a newer transfer was consumed,
+   and is not a claim that this transfer is current: the recovery authority
+   carries the newest consumed generation;
 8. every browser holding a transferred marker checks the high-water mark before
    initialization, reconnect publication and message processing. A source with
    an absent/mismatched consumer is fenced, drains writes and erases its sealed

@@ -54,6 +54,9 @@ pub async fn consume_omemo_recovery_transfer(
         tx.commit().await?;
         return Ok(ConsumeOmemoRecovery::Expired);
     }
+    // An exact earlier consume replays as history before the high-water
+    // check, so its retry still resolves after a newer generation was
+    // consumed (C9-15). It writes nothing and tears nothing down.
     if existing.state == "consumed"
         && existing.consumer_commitment.as_ref().is_some_and(|stored| {
             bool::from(stored.as_slice().ct_eq(consumer_commitment.as_slice()))

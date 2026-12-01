@@ -47,6 +47,10 @@ run_exact_ignored \
 run_exact_ignored \
   auth::account_deletion::deletion_finalization_requires_a_current_lease
 run_exact_ignored \
+  auth::account_deletion::federation::a_deletion_commits_its_remote_cancellations_with_the_account_removal
+run_exact_ignored \
+  auth::account_deletion::federation::an_administrator_deletion_federates_the_same_cancellations
+run_exact_ignored \
   session::sm_service::binding_reservation_is_bounded_leased_and_rechecks_auth_generation
 run_exact_ignored \
   session::sm_service::sm_activation_and_privacy_selection_commit_or_roll_back_together

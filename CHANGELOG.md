@@ -173,6 +173,13 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   expired (a paused recovery worker, or a client path the worker took over)
   no longer tears down sessions, deletes the account or sends its
   cancellation presence.
+- Commit a deleted account's `unsubscribe`/`unsubscribed` presence for remote
+  contacts to the durable S2S outbox in the deleting transaction, on the
+  XEP-0077 and the administrator path alike: a crash after the deletion no
+  longer loses them, and administrator deletions now send them. Contacts on
+  the services this server hosts receive none, and a peer whose outbox
+  allowance is full loses its cancellation rather than holding the deletion
+  back.
 
 ## [0.2.0] - Release notes (publication date: GitHub Releases)
 

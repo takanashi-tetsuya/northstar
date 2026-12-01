@@ -525,6 +525,7 @@ async fn finish_delete(mut tx: Transaction<'_, Postgres>, user: Uuid, generation
             serde_json::json!({"source":"test"}),
         )),
         None,
+        None,
     )
     .await
     .unwrap();

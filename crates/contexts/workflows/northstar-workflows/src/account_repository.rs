@@ -22,6 +22,7 @@ pub struct PostgresAccountRepository<E> {
     abuse: Arc<AbuseGuard>,
     api_control: Option<Arc<northstar_operations_postgres::api_control::ApiControlKeyring>>,
     effects: E,
+    deletion_federation: Option<crate::account_lifecycle::AccountDeletionFederation>,
 }
 impl<E> PostgresAccountRepository<E> {
     pub fn new(pool: PgPool, domain: String, abuse: Arc<AbuseGuard>, effects: E) -> Self {
@@ -31,7 +32,18 @@ impl<E> PostgresAccountRepository<E> {
             abuse,
             api_control: None,
             effects,
+            deletion_federation: None,
         }
+    }
+
+    /// Where account deletions federate their subscription cancellations.
+    /// A repository without it refuses to finish a deletion.
+    pub fn with_deletion_federation(
+        mut self,
+        federation: crate::account_lifecycle::AccountDeletionFederation,
+    ) -> Self {
+        self.deletion_federation = Some(federation);
+        self
     }
 
     pub fn with_api_control(
@@ -141,6 +153,10 @@ impl<E: northstar_roster_postgres::RosterTransactionEffects> AccountRepository
     }
 
     async fn delete_quiesced(&self, job: &DeletionRecoveryJob) -> Result<DeleteQuiesced> {
+        let federation = self
+            .deletion_federation
+            .as_ref()
+            .context("account deletion federation is not configured")?;
         Ok(
             match crate::account_lifecycle::delete_user_with_roster_audited(
                 &self.effects,
@@ -149,6 +165,7 @@ impl<E: northstar_roster_postgres::RosterTransactionEffects> AccountRepository
                 job.claim_token(),
                 &self.domain,
                 serde_json::json!({"source":"xep-0077"}),
+                federation,
             )
             .await?
             {

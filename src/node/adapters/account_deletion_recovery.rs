@@ -1,6 +1,5 @@
 //! Root bindings for auth-owned account deletion and recovery.
 
-use crate::node::FederationRouter;
 use crate::node::{
     adapters::account_teardown_runtime::AccountTeardownRuntime,
     adapters::session_cleanup_sm_revoker::SessionCleanupSmRevoker, session_entries_for_in,
@@ -12,7 +11,6 @@ use northstar_auth_xmpp::account_deletion::{
     AccountDeletionRecoveryContext, AccountDeletionRecoveryPorts,
 };
 use northstar_cluster::{ClusterListenerPresenceRoutes, ClusterManager, ClusterNodeDelivery};
-use northstar_federation_application::effective_policy::EffectiveFederationPolicy;
 use northstar_roster_core::{RosterChange, RosterVersion};
 use northstar_roster_xmpp::roster_push::{RosterPushDelivery, RosterPushDeliveryPorts};
 use northstar_stream::local_routes::session_table::try_send_to_entries_in;
@@ -57,8 +55,6 @@ pub(crate) struct AccountDeletionRecoveryAdapters {
     roster: RosterPushDelivery<RosterPushDeliveryAdapters>,
     routes: ClusterListenerPresenceRoutes,
     sender: ClusterNodeDelivery,
-    federation: FederationRouter,
-    policy: EffectiveFederationPolicy,
     teardown: AccountTeardownRuntime,
 }
 
@@ -87,8 +83,6 @@ impl ServerNode {
                 roster: self.roster_push_delivery(),
                 routes: self.cluster.listener_presence_routes(),
                 sender: self.cluster.node_delivery(),
-                federation: self.federation.federation_outbox.clone(),
-                policy: self.federation.effective_policy.clone(),
                 teardown: self.account_teardown_runtime(),
             },
             Arc::clone(&self.metrics),
@@ -135,16 +129,6 @@ impl AccountDeletionRecoveryPorts for AccountDeletionRecoveryAdapters {
     ) -> Result<bool> {
         self.sender
             .send_account_removal_presence(node_id, to, stanza)
-            .await
-    }
-
-    fn federation_domain_allowed(&self, domain: &str) -> bool {
-        self.policy.prepared_domain_allowed(domain)
-    }
-
-    async fn send_federation_presence(&self, domain: &str, stanza: String, from: &str) -> bool {
-        self.federation
-            .send(domain, stanza, Some(from.to_owned()))
             .await
     }
 

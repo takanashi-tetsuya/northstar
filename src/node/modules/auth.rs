@@ -68,6 +68,8 @@ pub(in crate::node) struct AuthModuleParts<'a> {
     /// The poll repository over the dedicated pool the composition root connects.
     pub(in crate::node) omemo_recovery_poll_repository:
         northstar_auth_postgres::omemo_recovery_repository::PostgresOmemoRecoveryPollRepository,
+    pub(in crate::node) account_deletion_federation:
+        &'a northstar_workflows::account_lifecycle::AccountDeletionFederation,
 }
 
 impl AuthModule {
@@ -120,6 +122,7 @@ impl AuthModule {
             dummy_scram_secret,
             dummy_scram_iteration_profiles,
             omemo_recovery_poll_repository,
+            account_deletion_federation,
         } = parts;
         let account_service = northstar_auth_application::account::AccountService::new(
             northstar_workflows::account_repository::WorkflowAccountRepository::new(
@@ -128,7 +131,8 @@ impl AuthModule {
                 Arc::clone(abuse),
                 northstar_workflows::roster::WorkflowRosterEffects,
             )
-            .with_api_control(Arc::clone(api_control)),
+            .with_api_control(Arc::clone(api_control))
+            .with_deletion_federation(account_deletion_federation.clone()),
             config.configured_registration_mode()
                 == northstar_config::RegistrationMode::InvitationOnly,
             config.registration_rate_per_hour,

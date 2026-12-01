@@ -28,6 +28,7 @@ pub async fn mutate_admin_accounts_authorized_with_failure_after<
         targets,
         action,
         domain,
+        None,
         Some(fail_after),
     )
     .await
@@ -43,6 +44,7 @@ async fn mutate_admin_accounts_authorized_inner<
     targets: &[AdminAccountMutationTarget],
     action: AdminAccountMutationAction,
     domain: &str,
+    federation: Option<&crate::account_lifecycle::AccountDeletionFederation>,
     fail_after: Option<usize>,
 ) -> Result<AdminBatchAccountWriteOutcome> {
     anyhow::ensure!(!targets.is_empty(), "account mutation target list is empty");
@@ -224,6 +226,7 @@ async fn mutate_admin_accounts_authorized_inner<
 
     let mut ordered = targets.to_vec();
     ordered.sort_by_key(|target| target.id);
+    let mut federated_cancellations = 0;
     for (index, target) in ordered.iter().enumerate() {
         let bare_jid = northstar_xmpp_types::jid::CanonicalJid::parse_bare(&format!(
             "{}@{}",
@@ -256,29 +259,32 @@ async fn mutate_admin_accounts_authorized_inner<
                     tx.rollback().await?;
                     return Ok(AdminBatchAccountWriteOutcome::TargetChanged);
                 }
-                crate::account_lifecycle::delete_user_with_roster_locked_in_transaction(
-                    effects,
-                    &mut tx,
-                    target.id,
-                    &domain,
-                    local_contacts.remove(&target.id).unwrap_or_default(),
-                    Some((
-                        fence.actor_id,
-                        "admin.user.delete",
-                        serde_json::json!({"source":"xep-0133","username":target.username}),
-                    )),
-                    Some(crate::account_lifecycle::AdminDeletionFence {
-                        actor_id: fence.actor_id,
-                        actor_username: fence.actor_username,
-                        actor_generation: fence.actor_generation,
-                        claim_token: fence.claim_token,
-                        node: fence.node,
-                        target_digest: fence.target_digest,
-                        complete_command: index + 1 == ordered.len(),
-                        result_payload: fence.result_payload,
-                    }),
-                )
-                .await?;
+                let removed =
+                    crate::account_lifecycle::delete_user_with_roster_locked_in_transaction(
+                        effects,
+                        &mut tx,
+                        target.id,
+                        &domain,
+                        local_contacts.remove(&target.id).unwrap_or_default(),
+                        Some((
+                            fence.actor_id,
+                            "admin.user.delete",
+                            serde_json::json!({"source":"xep-0133","username":target.username}),
+                        )),
+                        Some(crate::account_lifecycle::AdminDeletionFence {
+                            actor_id: fence.actor_id,
+                            actor_username: fence.actor_username,
+                            actor_generation: fence.actor_generation,
+                            claim_token: fence.claim_token,
+                            node: fence.node,
+                            target_digest: fence.target_digest,
+                            complete_command: index + 1 == ordered.len(),
+                            result_payload: fence.result_payload,
+                        }),
+                        federation,
+                    )
+                    .await?;
+                federated_cancellations += removed.federated_cancellations;
             }
             AdminAccountMutationAction::Disable | AdminAccountMutationAction::Reenable => {
                 let lifecycle = if action == AdminAccountMutationAction::Disable {
@@ -367,6 +373,11 @@ async fn mutate_admin_accounts_authorized_inner<
         }
     }
     tx.commit().await?;
+    if federated_cancellations > 0 {
+        if let Some(federation) = federation {
+            federation.wake();
+        }
+    }
     Ok(AdminBatchAccountWriteOutcome::Applied(targets.to_vec()))
 }
 

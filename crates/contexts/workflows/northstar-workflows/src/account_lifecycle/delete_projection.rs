@@ -9,6 +9,8 @@ pub struct RemovedAccount {
     pub roster: Vec<RemovedRosterItem>,
     /// Exact committed roster-version snapshots for affected local contacts.
     pub reverse_roster_changes: Vec<(Uuid, String, northstar_roster_core::RosterChange)>,
+    /// Subscription cancellations committed to the durable S2S outbox.
+    pub federated_cancellations: usize,
 }
 
 /// The final transaction of a leased XEP-0077 deletion.
@@ -46,7 +48,9 @@ pub async fn delete_user_with_roster<E: RosterTransactionEffects>(
     domain: &str,
 ) -> Result<Option<RemovedAccount>> {
     Ok(
-        match delete_user_with_roster_inner(effects, pool, user_id, domain, None, None).await? {
+        match delete_user_with_roster_inner(effects, pool, user_id, domain, None, None, None)
+            .await?
+        {
             LeasedDeletion::Deleted(removed) => Some(removed),
             LeasedDeletion::Missing | LeasedDeletion::LeaseLost => None,
         },
@@ -58,7 +62,8 @@ pub async fn delete_user_with_roster<E: RosterTransactionEffects>(
 /// neither side is allowed to survive independently. The transaction locks
 /// the deletion request and requires `claim_token`'s lease to be current, so
 /// a finalizer whose lease expired or passed to another finalizer deletes
-/// nothing.
+/// nothing. It also commits the remote subscription cancellations to the
+/// durable outbox through `federation`.
 pub async fn delete_user_with_roster_audited<E: RosterTransactionEffects>(
     effects: &E,
     pool: &PgPool,
@@ -66,6 +71,7 @@ pub async fn delete_user_with_roster_audited<E: RosterTransactionEffects>(
     claim_token: Uuid,
     domain: &str,
     details: serde_json::Value,
+    federation: &AccountDeletionFederation,
 ) -> Result<LeasedDeletion> {
     delete_user_with_roster_inner(
         effects,
@@ -74,6 +80,7 @@ pub async fn delete_user_with_roster_audited<E: RosterTransactionEffects>(
         domain,
         Some(claim_token),
         Some((user_id, "user.account.remove", details)),
+        Some(federation),
     )
     .await
 }
@@ -85,6 +92,7 @@ async fn delete_user_with_roster_inner<E: RosterTransactionEffects>(
     domain: &str,
     claim_token: Option<Uuid>,
     audit: Option<(Uuid, &'static str, serde_json::Value)>,
+    federation: Option<&AccountDeletionFederation>,
 ) -> Result<LeasedDeletion> {
     let mut transaction = pool.begin().await?;
     // The account deletion and every local reverse-roster transition must
@@ -180,16 +188,26 @@ async fn delete_user_with_roster_inner<E: RosterTransactionEffects>(
         local_contacts,
         audit,
         None,
+        federation,
     )
     .await?;
     transaction.commit().await?;
+    if removed.federated_cancellations > 0 {
+        if let Some(federation) = federation {
+            federation.wake();
+        }
+    }
     Ok(LeasedDeletion::Deleted(removed))
 }
 
 /// Delete one account after the caller has locked the account and every local
 /// reverse-roster peer. Keeping this unit transaction-agnostic lets an
 /// administrative multi-account command use one SERIALIZABLE transaction for
-/// the complete batch instead of committing a successful prefix.
+/// the complete batch instead of committing a successful prefix. With
+/// `federation`, the account's remote subscription cancellations commit to
+/// the durable outbox in the same transaction; the caller wakes the outbox
+/// after commit.
+#[allow(clippy::too_many_arguments)]
 pub async fn delete_user_with_roster_locked_in_transaction<E: RosterTransactionEffects>(
     effects: &E,
     transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
@@ -198,6 +216,7 @@ pub async fn delete_user_with_roster_locked_in_transaction<E: RosterTransactionE
     local_contacts: HashMap<String, (Uuid, String)>,
     audit: Option<(Uuid, &'static str, serde_json::Value)>,
     admin_fence: Option<AdminDeletionFence<'_>>,
+    federation: Option<&AccountDeletionFederation>,
 ) -> Result<RemovedAccount> {
     let username: String = sqlx::query_scalar("SELECT username FROM users WHERE id=$1")
         .bind(user_id)
@@ -262,6 +281,14 @@ pub async fn delete_user_with_roster_locked_in_transaction<E: RosterTransactionE
             reverse_roster_changes.push((*contact_id, contact_username.clone(), change));
         }
     }
+    let federated_cancellations = match federation {
+        Some(federation) => {
+            federation
+                .enqueue_cancellations(effects, transaction, &account, &roster)
+                .await?
+        }
+        None => 0,
+    };
     #[cfg(any(test, feature = "test-support"))]
     let unaudited_test_delete = audit.is_none();
     if let Some((actor_id, action, details)) = audit {
@@ -405,6 +432,7 @@ pub async fn delete_user_with_roster_locked_in_transaction<E: RosterTransactionE
                 .map(|_| RemovedAccount {
                     roster,
                     reverse_roster_changes,
+                    federated_cancellations,
                 })
                 .map_err(Into::into);
         }
@@ -420,6 +448,7 @@ pub async fn delete_user_with_roster_locked_in_transaction<E: RosterTransactionE
     Ok(RemovedAccount {
         roster,
         reverse_roster_changes,
+        federated_cancellations,
     })
 }
 

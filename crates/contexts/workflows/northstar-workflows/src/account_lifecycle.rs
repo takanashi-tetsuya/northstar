@@ -10,6 +10,7 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 mod break_glass;
+mod delete_federation;
 mod delete_projection;
 mod epoch_publication;
 mod password;
@@ -17,6 +18,7 @@ mod quiesce;
 mod registration;
 
 pub use break_glass::{promote_administrator_break_glass, BreakGlassPromotion};
+pub use delete_federation::AccountDeletionFederation;
 #[cfg(any(test, feature = "test-support"))]
 pub use delete_projection::delete_user_with_roster;
 pub use delete_projection::{

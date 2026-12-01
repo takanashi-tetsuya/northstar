@@ -27,13 +27,6 @@ pub trait AccountDeletionRecoveryPorts: Send + Sync + 'static {
         to: &str,
         stanza: &str,
     ) -> impl Future<Output = Result<bool>> + Send;
-    fn federation_domain_allowed(&self, domain: &str) -> bool;
-    fn send_federation_presence(
-        &self,
-        domain: &str,
-        stanza: String,
-        from: &str,
-    ) -> impl Future<Output = bool> + Send;
     fn disconnect_account(&self, user_id: Uuid, bare_jid: &str) -> impl Future<Output = ()> + Send;
 }
 
@@ -44,30 +37,28 @@ struct AccountDeletionPresence<'a, P> {
 
 impl<P: AccountDeletionRecoveryPorts> AccountDeletionPresence<'_, P> {
     async fn route(&self, from: &str, to: &str, kind: &str) {
+        // The deleting transaction committed the remote cancellations to the
+        // durable S2S outbox (C9-04); contacts on the services this server
+        // hosts receive none.
+        let Ok(target) = northstar_xmpp_types::jid::CanonicalJid::parse(to) else {
+            return;
+        };
+        if target.domainpart() != self.local_domain {
+            return;
+        }
         let stanza = XmlElement::namespaced("presence", "jabber:client")
             .attr("from", from)
             .attr("to", to)
             .attr("type", kind)
             .finish();
-        let Ok(target) = northstar_xmpp_types::jid::CanonicalJid::parse(to) else {
-            return;
-        };
-        let domain = target.domainpart();
-        if domain == self.local_domain {
-            self.ports.deliver_local_presence(to, &stanza);
-            if let Ok(nodes) = self.ports.remote_nodes(to).await {
-                for node_id in nodes {
-                    let _ = self
-                        .ports
-                        .send_account_removal_presence(&node_id, to, &stanza)
-                        .await;
-                }
+        self.ports.deliver_local_presence(to, &stanza);
+        if let Ok(nodes) = self.ports.remote_nodes(to).await {
+            for node_id in nodes {
+                let _ = self
+                    .ports
+                    .send_account_removal_presence(&node_id, to, &stanza)
+                    .await;
             }
-        } else if self.ports.federation_domain_allowed(domain) {
-            let _ = self
-                .ports
-                .send_federation_presence(domain, stanza, from)
-                .await;
         }
     }
 }

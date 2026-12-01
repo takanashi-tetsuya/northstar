@@ -495,6 +495,19 @@ impl ServerNode {
             Arc::clone(&api_control),
             cluster.admission(),
         );
+        // A deleted account's remote subscription cancellations commit to the
+        // durable outbox with the deletion; the services this server hosts
+        // are not federated, as for a roster removal (C9-04).
+        let account_deletion_federation =
+            northstar_workflows::account_lifecycle::AccountDeletionFederation::new(
+                federation.federation_outbox.outbox_policy(),
+                [
+                    northstar_muc_xmpp::muc::muc_service_domain(&config.domain),
+                    northstar_upload_xmpp::upload_service_domain(&config.domain),
+                    format!("pubsub.{}", config.domain),
+                ],
+                federation.federation_outbox.outbox_wakeup(),
+            )?;
         let auth = AuthModule::new(AuthModuleParts {
             config: &config,
             pool: &pool,
@@ -510,6 +523,7 @@ impl ServerNode {
             dummy_scram_secret,
             dummy_scram_iteration_profiles,
             omemo_recovery_poll_repository,
+            account_deletion_federation: &account_deletion_federation,
         });
         let operations = OperationsModule::new(OperationsModuleParts {
             config: &config,
@@ -526,6 +540,7 @@ impl ServerNode {
             sessions: session.live().sessions(),
             muc_occupants: &room.muc_occupants,
             started_at,
+            account_deletion_federation: &account_deletion_federation,
         });
         let state = Arc::new(Self {
             config,

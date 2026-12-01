@@ -234,14 +234,6 @@ impl AccountDeletionRecoveryPorts for Ports {
         panic!("fixture has no roster contacts")
     }
 
-    fn federation_domain_allowed(&self, _: &str) -> bool {
-        panic!("fixture has no roster contacts")
-    }
-
-    async fn send_federation_presence(&self, _: &str, _: String, _: &str) -> bool {
-        panic!("fixture has no roster contacts")
-    }
-
     async fn disconnect_account(&self, user_id: Uuid, bare_jid: &str) {
         self.0
             .calls
@@ -302,6 +294,26 @@ fn leased_fixture(
         "example.test".into(),
     ));
     (context, recording, metrics)
+}
+
+#[tokio::test]
+async fn a_deleted_account_routes_no_presence_beyond_its_local_domain() {
+    // Remote cancellations commit to the durable outbox with the deletion.
+    // Every presence port of the fixture panics, so a routed stanza fails.
+    let (context, recording, _) = fixture(Failure::None, true);
+    for contact in [
+        "bob@remote.example",
+        "remote.example",
+        "room@conference.example.test",
+        "not a jid@",
+    ] {
+        for kind in ["unsubscribe", "unsubscribed"] {
+            context
+                .route_presence("recovery-user@example.test", contact, kind)
+                .await;
+        }
+    }
+    assert!(recording.calls.lock().unwrap().is_empty());
 }
 
 #[tokio::test]

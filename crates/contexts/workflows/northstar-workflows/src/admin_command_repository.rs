@@ -13,6 +13,7 @@ pub struct PostgresAdminCommandRepository<E> {
     pool: PgPool,
     command_pool: PgPool,
     effects: E,
+    deletion_federation: Option<crate::account_lifecycle::AccountDeletionFederation>,
 }
 impl<E> PostgresAdminCommandRepository<E> {
     pub fn new(pool: PgPool, command_pool: PgPool, effects: E) -> Self {
@@ -20,7 +21,17 @@ impl<E> PostgresAdminCommandRepository<E> {
             pool,
             command_pool,
             effects,
+            deletion_federation: None,
         }
+    }
+    /// Where account deletions federate their subscription cancellations.
+    /// A repository without it refuses every account mutation batch.
+    pub fn with_deletion_federation(
+        mut self,
+        federation: crate::account_lifecycle::AccountDeletionFederation,
+    ) -> Self {
+        self.deletion_federation = Some(federation);
+        self
     }
     fn fence<'a>(
         &self,
@@ -341,9 +352,14 @@ impl<E: northstar_roster_postgres::RosterTransactionEffects + Clone + 'static>
             AccountCommandAction::Reenable => northstar_operations_postgres::admin_commands::AdminAccountMutationAction::Reenable,
             AccountCommandAction::EndSessions => northstar_operations_postgres::admin_commands::AdminAccountMutationAction::EndSessions,
         };
-        let outcome = db::mutate_admin_accounts_authorized(
+        let federation = self
+            .deletion_federation
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("account deletion federation is not configured"))?;
+        let outcome = db::mutate_admin_accounts_federated(
             &self.effects,
             &self.pool,
+            federation,
             self.fence(actor, claim, node, result_payload)?,
             &exact,
             action,

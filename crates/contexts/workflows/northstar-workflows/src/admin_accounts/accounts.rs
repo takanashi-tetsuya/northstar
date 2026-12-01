@@ -215,6 +215,37 @@ pub async fn reset_admin_account_password_authorized(
     Ok(outcome)
 }
 
+/// Apply one administrative account mutation batch. A deletion commits each
+/// account's remote subscription cancellations to the durable outbox through
+/// `federation`, the path an XEP-0077 self-deletion shares.
+#[allow(clippy::too_many_arguments)]
+pub async fn mutate_admin_accounts_federated<
+    E: northstar_roster_postgres::RosterTransactionEffects,
+>(
+    effects: &E,
+    pool: &PgPool,
+    federation: &crate::account_lifecycle::AccountDeletionFederation,
+    fence: AdminCommandFence<'_>,
+    targets: &[AdminAccountMutationTarget],
+    action: AdminAccountMutationAction,
+    domain: &str,
+) -> Result<AdminBatchAccountWriteOutcome> {
+    mutate_admin_accounts_authorized_inner(
+        effects,
+        pool,
+        fence,
+        targets,
+        action,
+        domain,
+        Some(federation),
+        None,
+    )
+    .await
+}
+
+/// The batch mutation without deletion federation, for tests of the other
+/// steps.
+#[cfg(any(test, feature = "test-support"))]
 #[allow(clippy::too_many_arguments)]
 pub async fn mutate_admin_accounts_authorized<
     E: northstar_roster_postgres::RosterTransactionEffects,
@@ -226,8 +257,10 @@ pub async fn mutate_admin_accounts_authorized<
     action: AdminAccountMutationAction,
     domain: &str,
 ) -> Result<AdminBatchAccountWriteOutcome> {
-    mutate_admin_accounts_authorized_inner(effects, pool, fence, targets, action, domain, None)
-        .await
+    mutate_admin_accounts_authorized_inner(
+        effects, pool, fence, targets, action, domain, None, None,
+    )
+    .await
 }
 
 pub async fn replace_admins_authorized(

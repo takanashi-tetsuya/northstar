@@ -62,6 +62,8 @@ pub(in crate::node) struct OperationsModuleParts<'a> {
     pub(in crate::node) sessions: &'a Arc<DashMap<String, OnlineSession>>,
     pub(in crate::node) muc_occupants: &'a Arc<DashMap<String, MucOccupant>>,
     pub(in crate::node) started_at: Instant,
+    pub(in crate::node) account_deletion_federation:
+        &'a northstar_workflows::account_lifecycle::AccountDeletionFederation,
 }
 
 impl OperationsModule {
@@ -110,6 +112,7 @@ impl OperationsModule {
             sessions,
             muc_occupants,
             started_at,
+            account_deletion_federation,
         } = parts;
         let api_query_context = api_queries::ApiQueryContext::new(
             northstar_operations_application::api_queries::ApiQueryService::new(
@@ -237,7 +240,8 @@ impl OperationsModule {
                         pool.clone(),
                         command_pool.clone(),
                         northstar_workflows::roster::WorkflowRosterEffects,
-                    ),
+                    )
+                    .with_deletion_federation(account_deletion_federation.clone()),
                 ),
             report_service,
             operation_admin_service: northstar_http::contexts::ServiceContext(operation_admin_service),

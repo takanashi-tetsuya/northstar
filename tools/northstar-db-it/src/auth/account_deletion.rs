@@ -1,9 +1,38 @@
 use northstar_auth_application::account::DeletionClaim;
+use northstar_federation_core::S2sOutboxPolicy;
 use northstar_workflows::account_deletion::*;
-use northstar_workflows::account_lifecycle::LeasedDeletion;
+use northstar_workflows::account_lifecycle::{AccountDeletionFederation, LeasedDeletion};
+use tokio::sync::mpsc;
 use uuid::Uuid;
 
+mod federation;
+
+/// The deletion federation of the `example.test` test server and the
+/// receiver of its outbox wake.
+fn deletion_federation(policy: S2sOutboxPolicy) -> (AccountDeletionFederation, mpsc::Receiver<()>) {
+    let (wake, woken) = mpsc::channel(1);
+    let federation = AccountDeletionFederation::new(
+        policy,
+        ["conference", "upload", "pubsub"].map(|service| format!("{service}.example.test")),
+        wake,
+    )
+    .unwrap();
+    (federation, woken)
+}
+
+fn outbox_policy() -> S2sOutboxPolicy {
+    S2sOutboxPolicy::new(300, 1_000_000, 1 << 40, 100)
+}
+
 async fn delete_leased(pool: &sqlx::PgPool, job: &AccountDeletionJob) -> LeasedDeletion {
+    delete_leased_federated(pool, job, &deletion_federation(outbox_policy()).0).await
+}
+
+async fn delete_leased_federated(
+    pool: &sqlx::PgPool,
+    job: &AccountDeletionJob,
+    federation: &AccountDeletionFederation,
+) -> LeasedDeletion {
     northstar_workflows::account_lifecycle::delete_user_with_roster_audited(
         &northstar_workflows::roster::WorkflowRosterEffects,
         pool,
@@ -11,6 +40,7 @@ async fn delete_leased(pool: &sqlx::PgPool, job: &AccountDeletionJob) -> LeasedD
         job.claim_token(),
         "example.test",
         serde_json::json!({"source":"test"}),
+        federation,
     )
     .await
     .unwrap()

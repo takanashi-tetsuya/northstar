@@ -527,6 +527,17 @@ and sends no post-deletion notification; the finalizer that took the request
 over performs them. No completion receipt is kept: the deleted account can no
 longer authenticate to retry, so a later finalizer reports the account missing.
 
+The transaction that deletes an account, on the XEP-0077 and the
+administrator path alike, also enqueues the `unsubscribe` (subscription `to`
+or `both`) and `unsubscribed` (`from` or `both`) presence it owes each remote
+contact in the durable S2S outbox, without a bounce address, and wakes the
+outbox after commit. A crash after the deletion therefore cannot lose them,
+and the dispatcher applies the federation policy current at delivery.
+Contacts on the local domain and on the MUC, upload and PubSub services it
+hosts are not federated, as for a roster removal. A peer whose outbox
+allowance is full drops that cancellation instead of failing the deletion: an
+account removal is not held back by peer capacity.
+
 An explicit XEP-0334 `no-store` direct message takes a separate volatile path:
 no MAM, recipient spool, offline row or personal-history admission projection
 is created. Local and cross-node online routes are attempted directly. A

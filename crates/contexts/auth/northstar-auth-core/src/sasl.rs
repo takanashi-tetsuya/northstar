@@ -1,5 +1,5 @@
+use crate::entropy::{alphanumeric, CredentialEntropy, OsEntropy};
 use base64::{engine::general_purpose::STANDARD, Engine};
-use rand::{distributions::Alphanumeric, Rng};
 use sha1::Sha1;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
@@ -306,7 +306,23 @@ impl Drop for ScramSha256Mechanism {
     }
 }
 
+/// The number of alphanumeric characters in a SCRAM server nonce.
+const SERVER_NONCE_LEN: usize = 24;
+
 impl ScramSha256Mechanism {
+    /// Draw this exchange's server nonce from `entropy` instead of the
+    /// operating system. It is consumed by the first server message, so it
+    /// must be set before the client-first message is processed.
+    pub fn with_nonce_entropy(mut self, entropy: &dyn CredentialEntropy) -> Self {
+        assert!(
+            matches!(self.state, ScramState::WaitingForClientFirst),
+            "the SCRAM server nonce is fixed once the exchange starts"
+        );
+        self.server_nonce.zeroize();
+        self.server_nonce = alphanumeric(entropy, SERVER_NONCE_LEN);
+        self
+    }
+
     pub fn new(domain: String) -> Self {
         Self::new_inner(domain, ScramAlgorithm::Sha256, false, false, None)
     }
@@ -350,11 +366,7 @@ impl ScramSha256Mechanism {
         channel_binding_advertised: bool,
         channel_bindings: Option<ChannelBindings>,
     ) -> Self {
-        let server_nonce: String = rand::thread_rng()
-            .sample_iter(&Alphanumeric)
-            .take(24)
-            .map(char::from)
-            .collect();
+        let server_nonce = alphanumeric(&OsEntropy, SERVER_NONCE_LEN);
 
         Self {
             state: ScramState::WaitingForClientFirst,

@@ -245,7 +245,10 @@ Key ownership:
   repository. Sensitive reads retain their generation lock and snapshot;
   command mutations retain their dedicated database authority.
 - Authentication keeps mechanism policy and dummy SCRAM derivation in the
-  service. Its repository owns verifier reads, FAST derivation and atomic
+  service. Salts, SCRAM server nonces and bearer tokens come from an
+  auth-core `CredentialEntropy`: production draws from `OsEntropy`, the
+  operating system CSPRNG, and owner tests may pass a fixed source.
+  Its repository owns verifier reads, FAST derivation and atomic
   generation, epoch and binding checks; authenticated identities contain no
   reusable credential material. Device-epoch publication locks the account
   before its stage and installs only an epoch above the durable one: a stage

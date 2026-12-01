@@ -1,15 +1,15 @@
+use crate::entropy::{alphanumeric, CredentialEntropy, OsEntropy};
 use anyhow::Result;
 use argon2::{
     password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString},
     Algorithm, Argon2, Params, Version,
 };
-use rand::{distributions::Alphanumeric, rngs::OsRng, Rng};
 use sha2::{Digest, Sha256};
 use std::sync::OnceLock;
 use zeroize::Zeroize;
 
 use crate::scram::{
-    compute_scram_sha1, compute_scram_sha256, generate_scram_salt, MAX_SCRAM_ITERATIONS,
+    compute_scram_sha1, compute_scram_sha256, generate_scram_salt_with, MAX_SCRAM_ITERATIONS,
     MIN_SCRAM_ITERATIONS,
 };
 
@@ -99,6 +99,23 @@ pub fn hash_password(
     scram_iterations: u32,
     scram_sha1_enabled: bool,
 ) -> Result<PasswordCredentials> {
+    hash_password_with(
+        &OsEntropy,
+        value,
+        validate,
+        scram_iterations,
+        scram_sha1_enabled,
+    )
+}
+
+/// [`hash_password`] with its Argon2 and SCRAM salts drawn from `entropy`.
+pub fn hash_password_with(
+    entropy: &dyn CredentialEntropy,
+    value: &str,
+    validate: bool,
+    scram_iterations: u32,
+    scram_sha1_enabled: bool,
+) -> Result<PasswordCredentials> {
     if !(MIN_SCRAM_ITERATIONS..=MAX_SCRAM_ITERATIONS).contains(&scram_iterations) {
         anyhow::bail!(
             "SCRAM iteration count must be between {MIN_SCRAM_ITERATIONS} and {MAX_SCRAM_ITERATIONS}"
@@ -107,17 +124,17 @@ pub fn hash_password(
     if validate {
         validate_password(value)?;
     }
-    let salt = SaltString::generate(&mut OsRng);
+    let salt = argon2_salt(entropy)?;
     let hash = Argon2::default()
         .hash_password(value.as_bytes(), &salt)
         .map(|hash| hash.to_string())
         .map_err(|error| anyhow::anyhow!("password hashing failed: {error}"))?;
 
-    let scram_salt = generate_scram_salt();
+    let scram_salt = generate_scram_salt_with(entropy);
     let (scram_stored_key, scram_server_key) =
         compute_scram_sha256(value, &scram_salt, scram_iterations);
     let (scram_sha1_salt, scram_sha1_stored_key, scram_sha1_server_key) = if scram_sha1_enabled {
-        let salt = generate_scram_salt();
+        let salt = generate_scram_salt_with(entropy);
         let (stored_key, server_key) = compute_scram_sha1(value, &salt, scram_iterations);
         (Some(salt), Some(stored_key), Some(server_key))
     } else {
@@ -223,7 +240,7 @@ pub fn verify_against_dummy_hash(
 ) -> std::result::Result<(), PasswordVerifierError> {
     static DUMMY_HASH: OnceLock<String> = OnceLock::new();
     let hash = DUMMY_HASH.get_or_init(|| {
-        let salt = SaltString::generate(&mut OsRng);
+        let salt = argon2_salt(&OsEntropy).expect("a recommended-length salt encodes");
         Argon2::default()
             .hash_password(b"northstar-dummy-authentication-secret", &salt)
             .expect("dummy password hashing should succeed")
@@ -232,12 +249,21 @@ pub fn verify_against_dummy_hash(
     verify_password(hash, candidate).map(|_| ())
 }
 
+/// An Argon2 salt of the recommended length, as `SaltString::generate`
+/// encodes it, drawn from `entropy`.
+fn argon2_salt(entropy: &dyn CredentialEntropy) -> Result<SaltString> {
+    let mut bytes = [0_u8; argon2::password_hash::Salt::RECOMMENDED_LENGTH];
+    entropy.fill(&mut bytes);
+    SaltString::encode_b64(&bytes).map_err(|error| anyhow::anyhow!("invalid Argon2 salt: {error}"))
+}
+
 pub fn new_session_token() -> String {
-    rand::thread_rng()
-        .sample_iter(&Alphanumeric)
-        .take(64)
-        .map(char::from)
-        .collect()
+    new_session_token_with(&OsEntropy)
+}
+
+/// A 64-character alphanumeric bearer token drawn from `entropy`.
+pub fn new_session_token_with(entropy: &dyn CredentialEntropy) -> String {
+    alphanumeric(entropy, 64)
 }
 
 pub fn token_hash(token: &str) -> Vec<u8> {

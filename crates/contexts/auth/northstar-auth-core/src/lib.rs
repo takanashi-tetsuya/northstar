@@ -14,18 +14,21 @@
 pub mod api_session;
 pub mod channel_binding;
 pub mod credential;
+pub mod entropy;
 pub mod fast;
 pub mod password;
 pub mod sasl;
 pub mod scram;
 
 pub use channel_binding::ChannelBindings;
+pub use entropy::{CredentialEntropy, OsEntropy};
 pub use fast::{
     derive_fast_token, fast_channel_binding_name, fast_proof, is_fast_mechanism, verify_fast_proof,
     FAST_MECHANISMS,
 };
 pub use password::{
-    constant_time_bytes_eq, hash_password, is_password_verifier_integrity_error, new_session_token,
+    constant_time_bytes_eq, hash_password, hash_password_with,
+    is_password_verifier_integrity_error, new_session_token, new_session_token_with,
     normalize_username, token_hash, validate_password, verify_against_dummy_hash, verify_password,
     PasswordCredentials, PasswordVerifierError,
 };
@@ -34,6 +37,6 @@ pub use sasl::{
 };
 pub use scram::{
     compute_scram_sha1, compute_scram_sha256, dummy_scram_credentials, dummy_scram_iterations,
-    generate_scram_salt, scram_hmac, ScramAlgorithm, DEFAULT_SCRAM_ITERATIONS,
-    MAX_SCRAM_ITERATIONS, MIN_SCRAM_ITERATIONS,
+    generate_scram_salt, generate_scram_salt_with, scram_hmac, ScramAlgorithm,
+    DEFAULT_SCRAM_ITERATIONS, MAX_SCRAM_ITERATIONS, MIN_SCRAM_ITERATIONS,
 };

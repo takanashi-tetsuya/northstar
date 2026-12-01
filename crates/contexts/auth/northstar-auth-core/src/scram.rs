@@ -1,6 +1,6 @@
+use crate::entropy::{CredentialEntropy, OsEntropy};
 use hmac::{Hmac, Mac};
 use pbkdf2::pbkdf2;
-use rand::Rng;
 use sha1::Sha1;
 use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
@@ -32,8 +32,13 @@ impl ScramAlgorithm {
 }
 
 pub fn generate_scram_salt() -> Vec<u8> {
+    generate_scram_salt_with(&OsEntropy)
+}
+
+/// A 32-byte SCRAM salt drawn from `entropy`.
+pub fn generate_scram_salt_with(entropy: &dyn CredentialEntropy) -> Vec<u8> {
     let mut salt = vec![0u8; 32];
-    rand::thread_rng().fill(&mut salt[..]);
+    entropy.fill(&mut salt);
     salt
 }
 

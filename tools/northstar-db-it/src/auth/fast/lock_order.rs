@@ -7,32 +7,6 @@ use std::time::Duration;
 
 const WAIT: Duration = Duration::from_secs(5);
 
-async fn lock_order_pool() -> PgPool {
-    let url = std::env::var("TEST_DATABASE_URL")
-        .expect("set TEST_DATABASE_URL to an isolated PostgreSQL database");
-    let pool = sqlx::postgres::PgPoolOptions::new()
-        .max_connections(8)
-        .connect(&url)
-        .await
-        .unwrap();
-    crate::support::migrate(&pool).await.unwrap();
-    pool
-}
-
-async fn account(pool: &PgPool) -> Uuid {
-    let user_id = Uuid::new_v4();
-    sqlx::query("INSERT INTO users(id,username,password_hash) VALUES($1,$2,'test-only')")
-        .bind(user_id)
-        .bind(format!(
-            "fast-order-{}",
-            &user_id.simple().to_string()[..10]
-        ))
-        .execute(pool)
-        .await
-        .unwrap();
-    user_id
-}
-
 const MASTER: [u8; 32] = [0x52; 32];
 
 /// Issue a pending token for `device` and verify it with `counters`, as the
@@ -94,19 +68,6 @@ async fn credential_phase(pool: &PgPool, user_id: Uuid) -> sqlx::Transaction<'st
     tx
 }
 
-async fn slots(pool: &PgPool, user_id: Uuid, device_id: Uuid) -> Vec<(Uuid, String)> {
-    sqlx::query_as(
-        "SELECT id,slot FROM fast_tokens
-          WHERE user_id=$1 AND device_id=$2 AND revoked_at IS NULL
-          ORDER BY slot",
-    )
-    .bind(user_id)
-    .bind(device_id)
-    .fetch_all(pool)
-    .await
-    .unwrap()
-}
-
 /// Wait until another backend is blocked on a lock while running a
 /// statement that contains `statement`, or the task finished first.
 async fn wait_for_lock(pool: &PgPool, statement: &str, task: &tokio::task::JoinHandle<impl Sized>) {
@@ -138,8 +99,8 @@ async fn wait_for_lock(pool: &PgPool, statement: &str, task: &tokio::task::JoinH
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "requires an isolated TEST_DATABASE_URL PostgreSQL database"]
 async fn fast_finalizers_never_wait_for_each_others_account_lock() {
-    let pool = lock_order_pool().await;
-    let user_id = account(&pool).await;
+    let pool = fast_pool().await;
+    let user_id = fast_account(&pool, "fast-order").await;
     let (phone, laptop) = (Uuid::new_v4(), Uuid::new_v4());
     let phone_token = verified(&pool, user_id, phone, &[1]).await.remove(0);
     let laptop_token = verified(&pool, user_id, laptop, &[1]).await.remove(0);
@@ -165,7 +126,7 @@ async fn fast_finalizers_never_wait_for_each_others_account_lock() {
     laptop_phase.commit().await.unwrap();
     for (device, token) in [(phone, &phone_token), (laptop, &laptop_token)] {
         assert_eq!(
-            slots(&pool, user_id, device).await,
+            fast_slots(&pool, user_id, device).await,
             [(token.verified.id, "current".to_owned())]
         );
     }
@@ -174,8 +135,8 @@ async fn fast_finalizers_never_wait_for_each_others_account_lock() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "requires an isolated TEST_DATABASE_URL PostgreSQL database"]
 async fn one_devices_fast_finalizers_serialize_on_its_gate() {
-    let pool = lock_order_pool().await;
-    let user_id = account(&pool).await;
+    let pool = fast_pool().await;
+    let user_id = fast_account(&pool, "fast-order").await;
     let (phone, laptop) = (Uuid::new_v4(), Uuid::new_v4());
     // Two sessions verified the same pending token with distinct counters.
     let mut sessions = verified(&pool, user_id, phone, &[1, 2]).await;
@@ -229,7 +190,7 @@ async fn one_devices_fast_finalizers_serialize_on_its_gate() {
     // promotion is then a no-op.
     assert!(second_finalizer.await.unwrap());
     assert_eq!(
-        slots(&pool, user_id, phone).await,
+        fast_slots(&pool, user_id, phone).await,
         [(first.verified.id, "current".to_owned())]
     );
 }
@@ -237,7 +198,7 @@ async fn one_devices_fast_finalizers_serialize_on_its_gate() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "requires an isolated TEST_DATABASE_URL PostgreSQL database"]
 async fn a_fast_finalizer_waits_for_a_credential_change_before_locking_its_token() {
-    let pool = lock_order_pool().await;
+    let pool = fast_pool().await;
     for (label, change) in [
         (
             "password change",
@@ -245,7 +206,7 @@ async fn a_fast_finalizer_waits_for_a_credential_change_before_locking_its_token
         ),
         ("disable", "UPDATE users SET is_disabled=TRUE WHERE id=$1"),
     ] {
-        let user_id = account(&pool).await;
+        let user_id = fast_account(&pool, "fast-order").await;
         let device_id = Uuid::new_v4();
         let token = verified(&pool, user_id, device_id, &[1]).await.remove(0);
 
@@ -291,7 +252,7 @@ async fn a_fast_finalizer_waits_for_a_credential_change_before_locking_its_token
         );
         // Neither promotion nor the requested invalidation took effect.
         assert_eq!(
-            slots(&pool, user_id, device_id).await,
+            fast_slots(&pool, user_id, device_id).await,
             [(token.verified.id, "new".to_owned())],
             "{label}"
         );

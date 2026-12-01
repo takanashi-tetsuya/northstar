@@ -4,6 +4,46 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 mod lock_order;
+mod lost_reply;
+
+/// A migrated pool on the isolated FAST test database.
+async fn fast_pool() -> PgPool {
+    let url = std::env::var("TEST_DATABASE_URL")
+        .expect("set TEST_DATABASE_URL to an isolated PostgreSQL database");
+    let pool = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(8)
+        .connect(&url)
+        .await
+        .unwrap();
+    crate::support::migrate(&pool).await.unwrap();
+    pool
+}
+
+/// An enabled account at generation 0 whose username starts with `prefix`.
+async fn fast_account(pool: &PgPool, prefix: &str) -> Uuid {
+    let user_id = Uuid::new_v4();
+    sqlx::query("INSERT INTO users(id,username,password_hash) VALUES($1,$2,'test-only')")
+        .bind(user_id)
+        .bind(format!("{prefix}-{}", &user_id.simple().to_string()[..10]))
+        .execute(pool)
+        .await
+        .unwrap();
+    user_id
+}
+
+/// The device's unrevoked tokens as (id, slot), `current` before `new`.
+async fn fast_slots(pool: &PgPool, user_id: Uuid, device_id: Uuid) -> Vec<(Uuid, String)> {
+    sqlx::query_as(
+        "SELECT id,slot FROM fast_tokens
+          WHERE user_id=$1 AND device_id=$2 AND revoked_at IS NULL
+          ORDER BY slot",
+    )
+    .bind(user_id)
+    .bind(device_id)
+    .fetch_all(pool)
+    .await
+    .unwrap()
+}
 
 #[tokio::test]
 #[ignore = "requires an isolated TEST_DATABASE_URL PostgreSQL database"]

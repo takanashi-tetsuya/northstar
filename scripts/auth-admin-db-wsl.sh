@@ -140,6 +140,14 @@ if [[ "$scope" == "all" || "$scope" == "fast" ]]; then
     auth::fast::lock_order::one_devices_fast_finalizers_serialize_on_its_gate
   run_exact_ignored \
     auth::fast::lock_order::a_fast_finalizer_waits_for_a_credential_change_before_locking_its_token
+  run_exact_ignored \
+    auth::fast::lost_reply::a_reply_lost_after_the_proof_keeps_the_counter_and_every_slot
+  run_exact_ignored \
+    auth::fast::lost_reply::a_reply_lost_after_promotion_leaves_the_presented_token_current
+  run_exact_ignored \
+    auth::fast::lost_reply::a_reply_lost_after_invalidation_keeps_the_token_revoked
+  run_exact_ignored \
+    auth::fast::lost_reply::a_lost_replacement_waits_in_the_pending_slot_until_the_next_issue
 fi
 if [[ "$scope" == "all" || "$scope" == "commands" ]]; then
   run_exact_ignored \

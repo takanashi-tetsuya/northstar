@@ -1,5 +1,6 @@
 //! A completed REST login key replays its recorded response without
-//! repeating the password proof (C8-06).
+//! repeating the password proof (C8-06). The session a login issues is the
+//! repository's draw, and a replay draws nothing (C8-17).
 //!
 //! Acquisition authorizes the replay: the stored fingerprint covers the
 //! password-bearing body and the exact recorded session must still be live.
@@ -144,7 +145,8 @@ async fn a_completed_login_replays_its_session_without_repeating_the_password_pr
     .await
     .unwrap();
     let failures = Arc::new(VerifierFailures::default());
-    let repository = repository(&pool, failures.clone());
+    let (recording, issuance) = crate::support::entropy::Recording::issuance();
+    let repository = repository(&pool, failures.clone()).with_issuance_entropy(issuance);
 
     let HttpLoginOutcome::Committed(committed) = login(&repository, &username, PASSWORD).await
     else {
@@ -152,6 +154,19 @@ async fn a_completed_login_replays_its_session_without_repeating_the_password_pr
     };
     assert_eq!(committed.status, 200);
     assert_eq!(sessions(&pool, user.id).await, 1);
+    let token = serde_json::from_slice::<serde_json::Value>(&committed.body).unwrap()["token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let drawn = recording.replay_issuance().api_session();
+    assert_eq!(token, drawn.token);
+    let session_id: Uuid = sqlx::query_scalar("SELECT id FROM api_sessions WHERE user_id=$1")
+        .bind(user.id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(session_id, drawn.id);
+    let drawn_bytes = recording.drawn();
 
     // A password proof would now fail integrity validation and be counted.
     sqlx::query("UPDATE users SET password_hash='not-a-phc-verifier' WHERE id=$1")
@@ -169,6 +184,7 @@ async fn a_completed_login_replays_its_session_without_repeating_the_password_pr
     );
     assert_eq!(failures.count(), 0, "the replay ran the password verifier");
     assert_eq!(sessions(&pool, user.id).await, 1);
+    assert_eq!(recording.drawn(), drawn_bytes, "the replay drew a session");
 
     // Another password is another request body; it never replays.
     assert!(matches!(
@@ -179,10 +195,6 @@ async fn a_completed_login_replays_its_session_without_repeating_the_password_pr
 
     // Once the recorded session is revoked the key stops replaying, and no
     // session is minted in its place.
-    let token = serde_json::from_slice::<serde_json::Value>(&committed.body).unwrap()["token"]
-        .as_str()
-        .unwrap()
-        .to_owned();
     let mut logout = pool.begin().await.unwrap();
     assert!(
         northstar_auth_postgres::users::delete_api_session_audited_in_tx(

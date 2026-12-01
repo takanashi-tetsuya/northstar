@@ -20,13 +20,22 @@ pub use privacy_selection::{
 pub struct PostgresSmRepository {
     pool: PgPool,
     fast_token_secret: Arc<Zeroizing<Vec<u8>>>,
+    issuance: northstar_auth_core::IssuanceEntropy,
 }
 impl PostgresSmRepository {
     pub fn new(pool: PgPool, fast_token_secret: Arc<Zeroizing<Vec<u8>>>) -> Self {
         Self {
             pool,
             fast_token_secret,
+            issuance: northstar_auth_core::IssuanceEntropy::default(),
         }
+    }
+    /// Draws the FAST tokens and login epoch stages that binding and
+    /// resumption issue from `issuance` instead of the operating system
+    /// (C8-17).
+    pub fn with_issuance_entropy(mut self, issuance: northstar_auth_core::IssuanceEntropy) -> Self {
+        self.issuance = issuance;
+        self
     }
     #[allow(clippy::too_many_arguments)]
     async fn finalize_binding_inner(
@@ -96,6 +105,7 @@ impl PostgresSmRepository {
         let staged_login_epoch =
             northstar_auth_postgres::authentication::stage_login_epoch_in_transaction_observed(
                 &mut tx,
+                &self.issuance,
                 user_id,
                 device_id,
                 expected_auth_generation,
@@ -120,6 +130,7 @@ impl PostgresSmRepository {
             }
             let fast_result = northstar_auth_postgres::fast::commit_fast_state_in_transaction(
                 &mut tx,
+                &self.issuance,
                 self.fast_token_secret.as_slice(),
                 user_id,
                 expected_auth_generation,
@@ -200,6 +211,7 @@ impl PostgresSmRepository {
         let staged_login_epoch =
             northstar_auth_postgres::authentication::stage_login_epoch_in_transaction_observed(
                 &mut tx,
+                &self.issuance,
                 request.user_id,
                 request.user_agent_id,
                 request.expected_auth_generation,
@@ -262,6 +274,7 @@ impl PostgresSmRepository {
             }
             let fast_result = northstar_auth_postgres::fast::commit_fast_state_in_transaction(
                 &mut tx,
+                &self.issuance,
                 self.fast_token_secret.as_slice(),
                 request.user_id,
                 request.expected_auth_generation,

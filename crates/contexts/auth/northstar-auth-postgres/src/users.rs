@@ -364,7 +364,14 @@ pub async fn next_user_agent_login_epoch_in_transaction(
 #[cfg(any(test, feature = "test-support"))]
 pub async fn create_api_session(pool: &PgPool, user_id: Uuid, ttl_hours: i64) -> Result<String> {
     let mut tx = pool.begin().await?;
-    let session = create_api_session_in_tx(&mut tx, user_id, ttl_hours, None).await?;
+    let session = create_api_session_in_tx(
+        &mut tx,
+        &auth::IssuanceEntropy::default(),
+        user_id,
+        ttl_hours,
+        None,
+    )
+    .await?;
     tx.commit().await?;
     Ok(session.token)
 }

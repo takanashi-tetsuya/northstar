@@ -32,15 +32,17 @@ pub struct CreatedApiSession {
     pub expires_at: DateTime<Utc>,
 }
 
+/// Stores a new bearer session in the caller's transaction. Its id and token
+/// are drawn from `entropy` (C8-17).
 pub async fn create_api_session_in_tx(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    entropy: &auth::IssuanceEntropy,
     user_id: Uuid,
     ttl_hours: i64,
     request_id: Option<Uuid>,
 ) -> Result<CreatedApiSession> {
-    let token = auth::new_session_token();
+    let auth::NewApiSession { id, token } = entropy.api_session();
     let token_hash = auth::token_hash(&token);
-    let id = Uuid::new_v4();
     // Serialize session creation per account so concurrent successful logins
     // cannot race past the bounded-session invariant.
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))")

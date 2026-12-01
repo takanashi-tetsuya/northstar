@@ -2,7 +2,6 @@ use anyhow::{Context, Result};
 use northstar_auth_core as auth;
 pub use northstar_auth_core::credential::VerifiedFastToken;
 use northstar_time::{DateTime, Utc};
-use rand::RngCore;
 use sqlx::{PgPool, Postgres, Row, Transaction};
 use uuid::Uuid;
 use zeroize::Zeroizing;
@@ -175,6 +174,7 @@ pub async fn issue_fast_token(
     let mut tx = pool.begin().await?;
     let issued = issue_fast_token_in_transaction(
         &mut tx,
+        &auth::IssuanceEntropy::default(),
         master_key,
         user_id,
         device_id,
@@ -189,9 +189,12 @@ pub async fn issue_fast_token(
     Ok(issued)
 }
 
+/// Installs a pending token in the caller's transaction. Its row id and
+/// derivation nonce are drawn from `entropy` (C8-17).
 #[allow(clippy::too_many_arguments)]
 pub async fn issue_fast_token_in_transaction(
     tx: &mut Transaction<'_, Postgres>,
+    entropy: &auth::IssuanceEntropy,
     master_key: &[u8],
     user_id: Uuid,
     device_id: Uuid,
@@ -203,11 +206,14 @@ pub async fn issue_fast_token_in_transaction(
 ) -> Result<IssuedFastToken> {
     let channel_binding =
         auth::fast_channel_binding_name(mechanism).context("unsupported FAST mechanism")?;
-    let id = Uuid::new_v4();
-    let mut nonce = vec![0_u8; 32];
-    rand::thread_rng().fill_bytes(&mut nonce);
+    let auth::NewFastToken { id, nonce } = entropy.fast_token();
     let token = Zeroizing::new(auth::derive_fast_token(
-        master_key, id, user_id, device_id, mechanism, &nonce,
+        master_key,
+        id,
+        user_id,
+        device_id,
+        mechanism,
+        nonce.as_slice(),
     )?);
     let token_hash = auth::token_hash(&token);
     let ttl_days =
@@ -263,7 +269,7 @@ pub async fn issue_fast_token_in_transaction(
     .bind(device_id)
     .bind(mechanism)
     .bind(channel_binding)
-    .bind(nonce)
+    .bind(nonce.as_slice())
     .bind(token_hash)
     .bind(expected_auth_generation)
     .bind(strong_auth_at)
@@ -555,6 +561,7 @@ pub async fn finalize_fast_token_in_transaction(
 /// credential behind without holding a database lock across Redis I/O.
 pub async fn commit_fast_state_in_transaction(
     tx: &mut Transaction<'_, Postgres>,
+    entropy: &auth::IssuanceEntropy,
     master_key: &[u8],
     user_id: Uuid,
     expected_auth_generation: i64,
@@ -577,6 +584,7 @@ pub async fn commit_fast_state_in_transaction(
         Some(
             issue_fast_token_in_transaction(
                 tx,
+                entropy,
                 master_key,
                 user_id,
                 issue.device_id,
@@ -631,6 +639,7 @@ pub async fn commit_fast_state_with_login_epoch(
     };
     let issued = match commit_fast_state_in_transaction(
         &mut tx,
+        &auth::IssuanceEntropy::default(),
         master_key,
         user_id,
         expected_auth_generation,

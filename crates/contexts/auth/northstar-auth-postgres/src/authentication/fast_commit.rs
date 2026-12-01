@@ -45,6 +45,7 @@ impl<E: AuthenticationEffects> PostgresAuthenticationRepository<E> {
         };
         let staged = match stage_login_epoch_in_transaction_observed(
             &mut tx,
+            &self.issuance,
             user_id,
             device_id,
             expected_auth_generation,
@@ -61,6 +62,7 @@ impl<E: AuthenticationEffects> PostgresAuthenticationRepository<E> {
         }
         let fast_result = crate::fast::commit_fast_state_in_transaction(
             &mut tx,
+            &self.issuance,
             self.fast_token_secret.as_slice(),
             user_id,
             expected_auth_generation,

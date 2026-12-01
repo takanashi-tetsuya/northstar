@@ -22,7 +22,10 @@ pub mod scram;
 
 pub use api_session::BearerDigest;
 pub use channel_binding::ChannelBindings;
-pub use entropy::{CredentialEntropy, LifecycleEntropy, NewInvitation, OsEntropy};
+pub use entropy::{
+    CredentialEntropy, IssuanceEntropy, LifecycleEntropy, NewApiSession, NewFastToken,
+    NewInvitation, OsEntropy,
+};
 pub use fast::{
     derive_fast_token, fast_channel_binding_name, fast_proof, is_fast_mechanism, verify_fast_proof,
     FastMechanism, FastTokenSlot, FAST_MECHANISMS,

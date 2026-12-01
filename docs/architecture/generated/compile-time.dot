@@ -990,7 +990,6 @@ digraph compile_time {
   "northstar-auth-postgres" -> "northstar-postgres";
   "northstar-auth-postgres" -> "northstar-security";
   "northstar-auth-postgres" -> "northstar-time";
-  "northstar-auth-postgres" -> "rand";
   "northstar-auth-postgres" -> "serde";
   "northstar-auth-postgres" -> "serde_json";
   "northstar-auth-postgres" -> "sha2";

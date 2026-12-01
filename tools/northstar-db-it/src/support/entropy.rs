@@ -1,5 +1,5 @@
-//! A lifecycle entropy source that remembers what it handed out (C9-17).
-use northstar_auth_core::{CredentialEntropy, LifecycleEntropy, OsEntropy};
+//! An entropy source that remembers what it handed out (C9-17, C8-17).
+use northstar_auth_core::{CredentialEntropy, IssuanceEntropy, LifecycleEntropy, OsEntropy};
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
@@ -16,11 +16,27 @@ impl Recording {
         (recording, lifecycle)
     }
 
+    /// A recording source and the issuance entropy drawing from it.
+    pub(crate) fn issuance() -> (Arc<Self>, IssuanceEntropy) {
+        let recording = Arc::new(Self::default());
+        let issuance = IssuanceEntropy::new(recording.clone());
+        (recording, issuance)
+    }
+
     /// Lifecycle entropy handing out the recorded bytes again, in order, so
     /// the same calls reproduce what a repository drew.
     pub(crate) fn replay(&self) -> LifecycleEntropy {
+        LifecycleEntropy::new(self.replaying())
+    }
+
+    /// Issuance entropy handing out the recorded bytes again, in order.
+    pub(crate) fn replay_issuance(&self) -> IssuanceEntropy {
+        IssuanceEntropy::new(self.replaying())
+    }
+
+    fn replaying(&self) -> Arc<Replaying> {
         let recorded = self.0.lock().unwrap().iter().copied().collect();
-        LifecycleEntropy::new(Arc::new(Replaying(Mutex::new(recorded))))
+        Arc::new(Replaying(Mutex::new(recorded)))
     }
 
     /// How many bytes have been handed out.

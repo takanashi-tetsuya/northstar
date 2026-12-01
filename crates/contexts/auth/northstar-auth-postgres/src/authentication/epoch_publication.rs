@@ -130,6 +130,7 @@ pub async fn stage_login_epoch_in_transaction(
 ) -> anyhow::Result<Option<StagedLoginEpoch>> {
     stage_login_epoch_in_transaction_observed(
         tx,
+        &auth::IssuanceEntropy::default(),
         user_id,
         device_id,
         auth_generation,
@@ -138,8 +139,11 @@ pub async fn stage_login_epoch_in_transaction(
     )
     .await
 }
+/// Stages the device's next login epoch in the caller's transaction. The
+/// stage's operation id is drawn from `entropy` (C8-17).
 pub async fn stage_login_epoch_in_transaction_observed(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    entropy: &auth::IssuanceEntropy,
     user_id: Uuid,
     device_id: Option<Uuid>,
     auth_generation: i64,
@@ -155,7 +159,7 @@ pub async fn stage_login_epoch_in_transaction_observed(
         }
         return Ok(None);
     };
-    let operation_id = Uuid::new_v4();
+    let operation_id = entropy.epoch_stage();
     if let Some(observation) = observation {
         observation.stage_id(operation_id);
     }

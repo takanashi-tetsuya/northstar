@@ -253,7 +253,10 @@ Key ownership:
   operating system CSPRNG, and owner tests may pass a fixed source. The
   account and invitation repositories draw new account ids, invitation ids
   and tokens and deletion lease nonces from a `LifecycleEntropy` over such a
-  source; a replayed request draws nothing.
+  source; a replayed request draws nothing. The authentication, SM, passkey
+  and REST login repositories draw FAST token ids and nonces, API session
+  ids and tokens and login epoch stage ids from an `IssuanceEntropy` the
+  same way.
   Its repository owns verifier reads, FAST derivation and atomic
   generation, epoch and binding checks; authenticated identities contain no
   reusable credential material. Device-epoch publication locks the account

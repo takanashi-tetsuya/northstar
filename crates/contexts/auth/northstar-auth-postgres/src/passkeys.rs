@@ -185,6 +185,7 @@ use zeroize::Zeroizing;
 pub struct PostgresPasskeyRepository {
     pool: PgPool,
     fast_token_secret: Arc<Zeroizing<Vec<u8>>>,
+    issuance: northstar_auth_core::IssuanceEntropy,
 }
 
 impl PostgresPasskeyRepository {
@@ -192,7 +193,15 @@ impl PostgresPasskeyRepository {
         Self {
             pool,
             fast_token_secret,
+            issuance: northstar_auth_core::IssuanceEntropy::default(),
         }
+    }
+
+    /// Draws the FAST token and API session a passkey login issues from
+    /// `issuance` instead of the operating system (C8-17).
+    pub fn with_issuance_entropy(mut self, issuance: northstar_auth_core::IssuanceEntropy) -> Self {
+        self.issuance = issuance;
+        self
     }
 }
 
@@ -345,10 +354,11 @@ impl PasskeyRepository for PostgresPasskeyRepository {
         }
         let fast = crate::fast::issue_fast_token_in_transaction(
             &mut tx,
+            &self.issuance,
             &self.fast_token_secret,
             command.user_id,
             command.device_id,
-            "HT-SHA-256-NONE",
+            northstar_auth_core::FastMechanism::HtSha256None.as_str(),
             command.auth_generation,
             command.fast_token_ttl_days,
             command.fast_strong_reauth_max_days,
@@ -357,6 +367,7 @@ impl PasskeyRepository for PostgresPasskeyRepository {
         .await?;
         let session = crate::users::create_api_session_in_tx(
             &mut tx,
+            &self.issuance,
             command.user_id,
             command.session_ttl_hours,
             None,

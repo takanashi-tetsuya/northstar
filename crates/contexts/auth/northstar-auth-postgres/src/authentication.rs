@@ -20,6 +20,7 @@ pub struct PostgresAuthenticationRepository<E> {
     pool: PgPool,
     fast_token_secret: Arc<Zeroizing<Vec<u8>>>,
     effects: E,
+    issuance: auth::IssuanceEntropy,
 }
 impl<E> PostgresAuthenticationRepository<E> {
     pub fn new(pool: PgPool, fast_token_secret: Arc<Zeroizing<Vec<u8>>>, effects: E) -> Self {
@@ -27,7 +28,15 @@ impl<E> PostgresAuthenticationRepository<E> {
             pool,
             fast_token_secret,
             effects,
+            issuance: auth::IssuanceEntropy::default(),
         }
+    }
+
+    /// Draws the FAST tokens and login epoch stages this repository issues
+    /// from `issuance` instead of the operating system (C8-17).
+    pub fn with_issuance_entropy(mut self, issuance: auth::IssuanceEntropy) -> Self {
+        self.issuance = issuance;
+        self
     }
 }
 impl<E: AuthenticationEffects> PostgresAuthenticationRepository<E> {

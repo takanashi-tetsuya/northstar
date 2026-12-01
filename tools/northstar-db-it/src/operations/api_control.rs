@@ -1392,6 +1392,7 @@ async fn concurrent_register_and_login_execute_once_per_idempotency_key() {
                             .unwrap());
                         let session = northstar_auth_postgres::users::create_api_session_in_tx(
                             &mut tx,
+                            &northstar_auth_core::IssuanceEntropy::default(),
                             user.id,
                             1,
                             Some(lease.request_id),

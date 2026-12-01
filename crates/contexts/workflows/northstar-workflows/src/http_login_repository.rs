@@ -22,6 +22,7 @@ pub struct PostgresHttpLoginRepository {
     api_control: Arc<northstar_operations_postgres::api_control::ApiControlKeyring>,
     policy: HttpLoginPolicy,
     metrics: Arc<dyn LoginFailureMetrics>,
+    issuance: auth::IssuanceEntropy,
 }
 
 impl PostgresHttpLoginRepository {
@@ -38,7 +39,15 @@ impl PostgresHttpLoginRepository {
             api_control,
             policy,
             metrics,
+            issuance: auth::IssuanceEntropy::default(),
         }
+    }
+
+    /// Draws the API sessions this repository issues from `issuance` instead
+    /// of the operating system (C8-17).
+    pub fn with_issuance_entropy(mut self, issuance: auth::IssuanceEntropy) -> Self {
+        self.issuance = issuance;
+        self
     }
 
     async fn yield_lease(
@@ -360,6 +369,7 @@ impl HttpLoginRepository for PostgresHttpLoginRepository {
         }
         let created_session = northstar_auth_postgres::users::create_api_session_in_tx(
             &mut tx,
+            &self.issuance,
             user_id,
             self.policy.session_ttl_hours,
             Some(lease.request_id),

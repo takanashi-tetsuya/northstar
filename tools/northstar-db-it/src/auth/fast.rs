@@ -779,12 +779,43 @@ async fn bind2_fast_side_effects_rollback_with_route_sql_and_commit_failures() {
         .unwrap(),
         Some(1)
     );
-    assert!(matches!(
-        commit_fast_state_in_transaction(&mut tx, &master, user_id, 0, &plan)
+    let (recording, issuance) = crate::support::entropy::Recording::issuance();
+    let FastCommitOutcome::Committed(Some(issued)) =
+        commit_fast_state_in_transaction(&mut tx, &issuance, &master, user_id, 0, &plan)
             .await
-            .unwrap(),
-        FastCommitOutcome::Committed(Some(_))
-    ));
+            .unwrap()
+    else {
+        panic!("the plan issues a replacement token");
+    };
+    // The pending token's row id and derivation nonce are the caller's draws,
+    // and the token returned is derived from them (C8-17).
+    let drawn = recording.replay_issuance().fast_token();
+    assert_eq!(recording.drawn(), 48);
+    let (pending_id, pending_nonce): (Uuid, Vec<u8>) = sqlx::query_as(
+        "SELECT id,derivation_nonce FROM fast_tokens
+         WHERE user_id=$1 AND device_id=$2 AND slot='new'",
+    )
+    .bind(user_id)
+    .bind(device_id)
+    .fetch_one(&mut *tx)
+    .await
+    .unwrap();
+    assert_eq!(
+        (pending_id, pending_nonce.as_slice()),
+        (drawn.id, drawn.nonce.as_slice())
+    );
+    assert_eq!(
+        *issued.token,
+        auth::derive_fast_token(
+            &master,
+            drawn.id,
+            user_id,
+            device_id,
+            auth::FastMechanism::HtSha256Endp.as_str(),
+            drawn.nonce.as_slice(),
+        )
+        .unwrap()
+    );
     tx.rollback().await.unwrap();
     assert_bind_side_effects_absent(&pool, user_id, device_id, verified.verified.id).await;
 
@@ -833,9 +864,16 @@ async fn bind2_fast_side_effects_rollback_with_route_sql_and_commit_failures() {
     .unwrap()
     .unwrap();
     assert!(matches!(
-        commit_fast_state_in_transaction(&mut tx, &master, user_id, 0, &plan)
-            .await
-            .unwrap(),
+        commit_fast_state_in_transaction(
+            &mut tx,
+            &auth::IssuanceEntropy::default(),
+            &master,
+            user_id,
+            0,
+            &plan
+        )
+        .await
+        .unwrap(),
         FastCommitOutcome::Committed(Some(_))
     ));
     sqlx::query("INSERT INTO test_fast_commit_child(id,parent_id) VALUES(1,999999)")

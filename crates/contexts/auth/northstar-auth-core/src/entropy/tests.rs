@@ -138,3 +138,43 @@ fn debug_output_never_shows_an_invitation_token() {
     assert!(!shown.contains(&invitation.token));
     assert!(shown.contains(&invitation.id.to_string()));
 }
+
+#[test]
+fn issuance_material_is_drawn_from_the_given_source_in_call_order() {
+    let issuance = IssuanceEntropy::new(std::sync::Arc::new(Counting::from(0)));
+    let fast = issuance.fast_token();
+    assert_eq!(fast.id, random_uuid(&Counting::from(0)));
+    assert_eq!(fast.nonce.as_slice(), bytes(16..48));
+    let session = issuance.api_session();
+    assert_eq!(session.id, random_uuid(&Counting::from(48)));
+    // The token took one 64-byte block, all of it below the rejection bound.
+    assert_eq!(session.token, alphanumeric(&Counting::from(64), 64));
+    assert_eq!(issuance.epoch_stage(), random_uuid(&Counting::from(128)));
+}
+
+#[test]
+fn every_issuance_draw_takes_fresh_bytes() {
+    let issuance = IssuanceEntropy::default();
+    let (first, second) = (issuance.fast_token(), issuance.fast_token());
+    assert_ne!(first.id, second.id);
+    assert_ne!(*first.nonce, *second.nonce);
+    assert_eq!(first.id.get_version_num(), 4);
+    let (left, right) = (issuance.api_session(), issuance.api_session());
+    assert_ne!(left.id, right.id);
+    assert_ne!(left.token, right.token);
+    assert_eq!(left.token.len(), 64);
+    assert!(left.token.bytes().all(|byte| byte.is_ascii_alphanumeric()));
+    assert_ne!(issuance.epoch_stage(), issuance.epoch_stage());
+}
+
+#[test]
+fn debug_output_never_shows_an_issued_secret() {
+    let issuance = IssuanceEntropy::new(std::sync::Arc::new(Counting::from(0)));
+    let fast = issuance.fast_token();
+    let session = issuance.api_session();
+    let shown = format!("{fast:?} {session:?} {issuance:?}");
+    assert!(!shown.contains(&session.token));
+    assert!(!shown.contains("16, 17, 18"));
+    assert!(shown.contains(&fast.id.to_string()));
+    assert!(shown.contains(&session.id.to_string()));
+}

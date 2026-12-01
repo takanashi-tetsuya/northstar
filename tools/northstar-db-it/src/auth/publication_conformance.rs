@@ -52,9 +52,11 @@ async fn credential_publication_observes_commit_and_both_refusal_rollbacks() {
             .await
             .unwrap()
             .unwrap();
+        let (recording, issuance) = crate::support::entropy::Recording::issuance();
         let staged =
             northstar_auth_postgres::authentication::stage_login_epoch_in_transaction_observed(
                 &mut tx,
+                &issuance,
                 user,
                 Some(device),
                 0,
@@ -65,6 +67,12 @@ async fn credential_publication_observes_commit_and_both_refusal_rollbacks() {
             .unwrap()
             .unwrap();
         tx.commit().await.unwrap();
+        // The stage's operation id is the caller's draw (C8-17).
+        assert_eq!(
+            staged.operation_id,
+            recording.replay_issuance().epoch_stage(),
+            "{label}"
+        );
         let receipt = CredentialCommitReceipt::new(
             None,
             Some(staged),
@@ -135,6 +143,7 @@ async fn credential_publication_observes_commit_and_both_refusal_rollbacks() {
         let staged =
             northstar_auth_postgres::authentication::stage_login_epoch_in_transaction_observed(
                 &mut tx,
+                &northstar_auth_core::IssuanceEntropy::default(),
                 user,
                 Some(device),
                 0,
@@ -313,6 +322,7 @@ async fn credential_generation_and_stage_observations_match_durable_rows() {
             let staged =
                 northstar_auth_postgres::authentication::stage_login_epoch_in_transaction_observed(
                     &mut tx,
+                    &northstar_auth_core::IssuanceEntropy::default(),
                     user,
                     Some(device),
                     0,

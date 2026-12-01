@@ -170,8 +170,7 @@ impl<E: northstar_roster_postgres::RosterTransactionEffects> AccountRepository
             .await?
             {
                 LeasedDeletion::Deleted(removed) => DeleteQuiesced::Deleted(RemovedAccount {
-                    roster: removed.roster,
-                    reverse_roster_changes: removed.reverse_roster_changes,
+                    fanout: removed.fanout,
                 }),
                 LeasedDeletion::Missing => DeleteQuiesced::Missing,
                 LeasedDeletion::LeaseLost => DeleteQuiesced::LeaseLost,

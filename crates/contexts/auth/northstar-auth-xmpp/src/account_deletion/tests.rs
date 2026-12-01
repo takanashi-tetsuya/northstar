@@ -8,7 +8,10 @@ use northstar_auth_application::account::{
     RemovedAccount,
 };
 use northstar_auth_application::account_teardown::FinalizeAccountDeletion;
-use northstar_roster_core::RosterChange;
+use northstar_roster_core::{
+    DeletedAccountContact, DeletedAccountFanout, DeletedAccountFanoutPorts, LocalRosterContact,
+    PresenceAccount, RosterChange, SubscriptionCancellation,
+};
 use northstar_runtime::workers::{WorkerCriticality, WorkerMode, WorkerRegistry};
 use northstar_security::password_work::PasswordWorkReservation;
 use northstar_telemetry::metrics::Metrics;
@@ -25,6 +28,10 @@ enum Call {
     Renew(Uuid, i64),
     Revoke(Uuid),
     Delete(Uuid),
+    /// A cancellation to the exact `(contact, generation)` incarnation.
+    Cancellation(Uuid, i64, &'static str),
+    /// A roster push to the exact incarnation, at the change's version.
+    Push(Uuid, i64, i64),
     Disconnect(Uuid, String),
     Release {
         user_id: Uuid,
@@ -130,10 +137,7 @@ impl AccountRepository for Repository {
             anyhow::bail!("fixture deletion failed");
         }
         Ok(match self.0.deletion {
-            Final::Deleted => DeleteQuiesced::Deleted(RemovedAccount {
-                roster: Vec::new(),
-                reverse_roster_changes: Vec::new(),
-            }),
+            Final::Deleted => DeleteQuiesced::Deleted(RemovedAccount { fanout: fanout() }),
             Final::Missing => DeleteQuiesced::Missing,
             Final::LeaseLost => {
                 self.0.finished.notify_one();
@@ -218,22 +222,6 @@ impl AccountDeletionRecoveryPorts for Ports {
         Ok(3)
     }
 
-    async fn deliver_roster_change(&self, _: Uuid, _: &str, _: &RosterChange) -> Result<()> {
-        panic!("fixture has no reverse roster changes")
-    }
-
-    fn deliver_local_presence(&self, _: &str, _: &str) {
-        panic!("fixture has no roster contacts")
-    }
-
-    async fn remote_nodes(&self, _: &str) -> Result<Vec<String>> {
-        panic!("fixture has no roster contacts")
-    }
-
-    async fn send_account_removal_presence(&self, _: &str, _: &str, _: &str) -> Result<bool> {
-        panic!("fixture has no roster contacts")
-    }
-
     async fn disconnect_account(&self, user_id: Uuid, bare_jid: &str) {
         self.0
             .calls
@@ -242,6 +230,72 @@ impl AccountDeletionRecoveryPorts for Ports {
             .push(Call::Disconnect(user_id, bare_jid.to_owned()));
         self.0.finished.notify_one();
     }
+}
+
+impl DeletedAccountFanoutPorts for Ports {
+    async fn deliver_cancellation(
+        &self,
+        account: &PresenceAccount,
+        contact: &LocalRosterContact,
+        kind: SubscriptionCancellation,
+    ) {
+        assert_eq!(account, &fanout().account);
+        self.0.calls.lock().unwrap().push(Call::Cancellation(
+            contact.id,
+            contact.auth_generation,
+            kind.presence_type(),
+        ));
+    }
+
+    async fn push_roster_change(&self, contact: &LocalRosterContact, change: &RosterChange) {
+        self.0.calls.lock().unwrap().push(Call::Push(
+            contact.id,
+            contact.auth_generation,
+            change.version,
+        ));
+    }
+}
+
+const CONTACT: Uuid = Uuid::from_u128(0x5830);
+
+/// The deleted account owed one local contact both cancellations and a
+/// roster push.
+fn fanout() -> DeletedAccountFanout {
+    DeletedAccountFanout {
+        account: PresenceAccount {
+            id: job().user_id,
+            username: "recovery-user".into(),
+            auth_generation: 3,
+        },
+        contacts: vec![DeletedAccountContact {
+            contact: LocalRosterContact {
+                id: CONTACT,
+                username: "contact".into(),
+                auth_generation: 11,
+            },
+            cancellations: SubscriptionCancellation::owed_for("both").collect(),
+            roster_change: Some(RosterChange {
+                version: 12,
+                contact_jid: "recovery-user@example.test".into(),
+                display_name: None,
+                subscription: Some("none".into()),
+                ask: None,
+                groups: Vec::new(),
+                approved: false,
+                removed: false,
+                owner_authority: None,
+            }),
+        }],
+    }
+}
+
+/// The fanout a committed deletion delivers before it disconnects the account.
+fn fanout_calls() -> [Call; 3] {
+    [
+        Call::Cancellation(CONTACT, 11, "unsubscribe"),
+        Call::Cancellation(CONTACT, 11, "unsubscribed"),
+        Call::Push(CONTACT, 11, 12),
+    ]
 }
 
 fn job() -> DeletionRecoveryJob {
@@ -294,26 +348,6 @@ fn leased_fixture(
         "example.test".into(),
     ));
     (context, recording, metrics)
-}
-
-#[tokio::test]
-async fn a_deleted_account_routes_no_presence_beyond_its_local_domain() {
-    // Remote cancellations commit to the durable outbox with the deletion.
-    // Every presence port of the fixture panics, so a routed stanza fails.
-    let (context, recording, _) = fixture(Failure::None, true);
-    for contact in [
-        "bob@remote.example",
-        "remote.example",
-        "room@conference.example.test",
-        "not a jid@",
-    ] {
-        for kind in ["unsubscribe", "unsubscribed"] {
-            context
-                .route_presence("recovery-user@example.test", contact, kind)
-                .await;
-        }
-    }
-    assert!(recording.calls.lock().unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -402,6 +436,7 @@ async fn recovery_revokes_before_deleting_and_releases_failed_jobs() {
         if failed {
             expected.push(Call::release(&job));
         } else {
+            expected.extend(fanout_calls());
             expected.push(Call::Disconnect(
                 job.user_id,
                 "recovery-user@example.test".into(),
@@ -502,6 +537,7 @@ async fn client_path_finishes_only_under_its_own_lease() {
             }
         }
         if effects {
+            expected.extend(fanout_calls());
             expected.push(Call::Disconnect(
                 job.user_id,
                 "recovery-user@example.test".into(),

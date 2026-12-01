@@ -5,62 +5,17 @@ use anyhow::Result;
 use northstar_auth_application::account::{
     AccountRepository, AccountService, DeleteQuiesced, DeletionClaim, DeletionRecoveryJob,
 };
-use northstar_roster_core::RosterChange;
-use northstar_xml_builder::XmlElement;
+use northstar_roster_core::{DeletedAccountFanout, DeletedAccountFanoutPorts};
 use std::{future::Future, sync::Arc};
 use uuid::Uuid;
 
-/// Infrastructure reached by account removal; repositories remain generic application ports.
-pub trait AccountDeletionRecoveryPorts: Send + Sync + 'static {
+/// Infrastructure reached by account removal; repositories remain generic
+/// application ports. The deleting transaction committed the remote
+/// cancellations to the durable S2S outbox (C9-04); the fanout ports reach
+/// the exact local contact incarnations it captured.
+pub trait AccountDeletionRecoveryPorts: DeletedAccountFanoutPorts + 'static {
     fn revoke_sm(&self, user_id: Uuid) -> impl Future<Output = Result<usize>> + Send;
-    fn deliver_roster_change(
-        &self,
-        owner_id: Uuid,
-        owner: &str,
-        change: &RosterChange,
-    ) -> impl Future<Output = Result<()>> + Send;
-    fn deliver_local_presence(&self, to: &str, stanza: &str);
-    fn remote_nodes(&self, to: &str) -> impl Future<Output = Result<Vec<String>>> + Send;
-    fn send_account_removal_presence(
-        &self,
-        node_id: &str,
-        to: &str,
-        stanza: &str,
-    ) -> impl Future<Output = Result<bool>> + Send;
     fn disconnect_account(&self, user_id: Uuid, bare_jid: &str) -> impl Future<Output = ()> + Send;
-}
-
-struct AccountDeletionPresence<'a, P> {
-    ports: &'a P,
-    local_domain: &'a str,
-}
-
-impl<P: AccountDeletionRecoveryPorts> AccountDeletionPresence<'_, P> {
-    async fn route(&self, from: &str, to: &str, kind: &str) {
-        // The deleting transaction committed the remote cancellations to the
-        // durable S2S outbox (C9-04); contacts on the services this server
-        // hosts receive none.
-        let Ok(target) = northstar_xmpp_types::jid::CanonicalJid::parse(to) else {
-            return;
-        };
-        if target.domainpart() != self.local_domain {
-            return;
-        }
-        let stanza = XmlElement::namespaced("presence", "jabber:client")
-            .attr("from", from)
-            .attr("to", to)
-            .attr("type", kind)
-            .finish();
-        self.ports.deliver_local_presence(to, &stanza);
-        if let Ok(nodes) = self.ports.remote_nodes(to).await {
-            for node_id in nodes {
-                let _ = self
-                    .ports
-                    .send_account_removal_presence(&node_id, to, &stanza)
-                    .await;
-            }
-        }
-    }
 }
 
 pub struct AccountDeletionRecoveryContext<R, P> {
@@ -129,24 +84,9 @@ impl<R: AccountRepository, P: AccountDeletionRecoveryPorts> AccountDeletionRecov
         self.accounts.delete_quiesced(job).await
     }
 
-    pub async fn deliver_roster_change(
-        &self,
-        owner_id: Uuid,
-        owner: &str,
-        change: &RosterChange,
-    ) -> Result<()> {
-        self.ports
-            .deliver_roster_change(owner_id, owner, change)
-            .await
-    }
-
-    pub async fn route_presence(&self, from: &str, to: &str, kind: &str) {
-        AccountDeletionPresence {
-            ports: &self.ports,
-            local_domain: &self.domain,
-        }
-        .route(from, to, kind)
-        .await;
+    /// Deliver what a committed deletion owes its local contacts.
+    pub async fn deliver_fanout(&self, fanout: &DeletedAccountFanout) {
+        fanout.deliver(&self.ports).await;
     }
 
     pub async fn disconnect_account(&self, user_id: Uuid, bare_jid: &str) {

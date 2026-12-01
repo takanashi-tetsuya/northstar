@@ -61,6 +61,29 @@ impl<A: ClusterAdapters> ClusterListenerMessagePolicy<A> {
             .unwrap_or(false)
     }
 
+    /// Whether a subscription cancellation from a deleted local account is
+    /// still owed to the exact recipient incarnation.
+    pub async fn deleted_owner_cancellation_is_current(
+        &self,
+        owner: &str,
+        owner_id: Uuid,
+        recipient: &str,
+        recipient_id: Uuid,
+        recipient_auth_generation: i64,
+    ) -> bool {
+        self.presence
+            .deleted_owner_cancellation_is_current(
+                &self.local_domain,
+                owner,
+                owner_id,
+                recipient,
+                recipient_id,
+                recipient_auth_generation,
+            )
+            .await
+            .unwrap_or(false)
+    }
+
     pub async fn owner_avatar_hash(&self, user_id: Uuid) -> anyhow::Result<Option<String>> {
         self.presence.avatar_hash(user_id).await
     }

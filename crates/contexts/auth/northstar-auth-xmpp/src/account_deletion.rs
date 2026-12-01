@@ -124,31 +124,7 @@ async fn finalize_leased<R: AccountRepository, P: AccountDeletionRecoveryPorts>(
 
     // Deletion is already committed. Notification failures are observable but
     // cannot truthfully turn the successful mutation into an IQ failure.
-    for (contact_id, contact_username, change) in &removed.reverse_roster_changes {
-        if let Err(error) = context
-            .deliver_roster_change(*contact_id, contact_username, change)
-            .await
-        {
-            tracing::warn!(
-                contact = %contact_username,
-                version = change.version,
-                ?error,
-                "failed to deliver post-deletion reverse roster push"
-            );
-        }
-    }
-    for (contact, _, subscription, _) in removed.roster {
-        if matches!(subscription.as_str(), "to" | "both") {
-            context
-                .route_presence(&account, &contact, "unsubscribe")
-                .await;
-        }
-        if matches!(subscription.as_str(), "from" | "both") {
-            context
-                .route_presence(&account, &contact, "unsubscribed")
-                .await;
-        }
-    }
+    context.deliver_fanout(&removed.fanout).await;
 
     context.disconnect_account(user_id, &account).await;
     Ok(FinalizeAccountDeletion::Deleted)

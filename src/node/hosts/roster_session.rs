@@ -140,7 +140,7 @@ impl RosterSessionHost for ServerNode {
         stanza: &str,
     ) {
         deliver_roster_removal_presence(
-            self,
+            &self.removal_presence_routes(),
             owner.id,
             owner.auth_generation,
             recipient.id,

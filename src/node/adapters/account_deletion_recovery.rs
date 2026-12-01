@@ -2,6 +2,7 @@
 
 use crate::node::{
     adapters::account_teardown_runtime::AccountTeardownRuntime,
+    adapters::roster_removal_presence::RemovalPresenceRoutes,
     adapters::session_cleanup_sm_revoker::SessionCleanupSmRevoker, session_entries_for_in,
     OnlineSession, ServerNode,
 };
@@ -10,10 +11,13 @@ use dashmap::DashMap;
 use northstar_auth_xmpp::account_deletion::{
     AccountDeletionRecoveryContext, AccountDeletionRecoveryPorts,
 };
-use northstar_cluster::{ClusterListenerPresenceRoutes, ClusterManager, ClusterNodeDelivery};
-use northstar_roster_core::{RosterChange, RosterVersion};
+use northstar_cluster::{ClusterManager, ClusterNodeDelivery};
+use northstar_roster_core::{
+    DeletedAccountFanoutPorts, LocalRosterContact, PresenceAccount, RosterChange, RosterVersion,
+    SubscriptionCancellation,
+};
+use northstar_roster_xmpp::deleted_account::DeletedAccountDelivery;
 use northstar_roster_xmpp::roster_push::{RosterPushDelivery, RosterPushDeliveryPorts};
-use northstar_stream::local_routes::session_table::try_send_to_entries_in;
 use northstar_workflows::account_repository::WorkflowAccountRepository;
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -49,12 +53,13 @@ impl RosterPushDeliveryPorts for RosterPushDeliveryAdapters {
     }
 }
 
+/// The node's delivery of a committed account deletion's local fanout.
+pub(crate) type NodeDeletedAccountDelivery =
+    DeletedAccountDelivery<RemovalPresenceRoutes, RosterPushDeliveryAdapters>;
+
 pub(crate) struct AccountDeletionRecoveryAdapters {
-    sessions: Arc<DashMap<String, OnlineSession>>,
     sm: SessionCleanupSmRevoker,
-    roster: RosterPushDelivery<RosterPushDeliveryAdapters>,
-    routes: ClusterListenerPresenceRoutes,
-    sender: ClusterNodeDelivery,
+    fanout: NodeDeletedAccountDelivery,
     teardown: AccountTeardownRuntime,
 }
 
@@ -71,6 +76,10 @@ impl ServerNode {
         )
     }
 
+    pub(crate) fn deleted_account_delivery(&self) -> NodeDeletedAccountDelivery {
+        DeletedAccountDelivery::new(self.removal_presence_routes(), self.roster_push_delivery())
+    }
+
     pub(crate) fn account_deletion_recovery_context(
         &self,
     ) -> AccountDeletionRecoveryContext<WorkflowAccountRepository, AccountDeletionRecoveryAdapters>
@@ -78,11 +87,8 @@ impl ServerNode {
         AccountDeletionRecoveryContext::new(
             self.auth.account_service.clone(),
             AccountDeletionRecoveryAdapters {
-                sessions: Arc::clone(self.session.live().sessions()),
                 sm: self.session_cleanup_sm_revoker(),
-                roster: self.roster_push_delivery(),
-                routes: self.cluster.listener_presence_routes(),
-                sender: self.cluster.node_delivery(),
+                fanout: self.deleted_account_delivery(),
                 teardown: self.account_teardown_runtime(),
             },
             Arc::clone(&self.metrics),
@@ -91,45 +97,26 @@ impl ServerNode {
     }
 }
 
+impl DeletedAccountFanoutPorts for AccountDeletionRecoveryAdapters {
+    async fn deliver_cancellation(
+        &self,
+        account: &PresenceAccount,
+        contact: &LocalRosterContact,
+        kind: SubscriptionCancellation,
+    ) {
+        self.fanout
+            .deliver_cancellation(account, contact, kind)
+            .await;
+    }
+
+    async fn push_roster_change(&self, contact: &LocalRosterContact, change: &RosterChange) {
+        self.fanout.push_roster_change(contact, change).await;
+    }
+}
+
 impl AccountDeletionRecoveryPorts for AccountDeletionRecoveryAdapters {
     async fn revoke_sm(&self, user_id: Uuid) -> Result<usize> {
         self.sm.revoke_user_with_teardown(user_id).await
-    }
-
-    async fn deliver_roster_change(
-        &self,
-        owner_id: Uuid,
-        owner: &str,
-        change: &RosterChange,
-    ) -> Result<()> {
-        northstar_roster_xmpp::roster_push::deliver_committed_roster_change(
-            &self.roster,
-            owner_id,
-            owner,
-            change,
-            None,
-            &northstar_roster_application::SystemRosterEvents,
-        )
-        .await
-    }
-
-    fn deliver_local_presence(&self, to: &str, stanza: &str) {
-        try_send_to_entries_in(&self.sessions, to, stanza);
-    }
-
-    async fn remote_nodes(&self, to: &str) -> Result<Vec<String>> {
-        self.routes.remote_nodes(to).await
-    }
-
-    async fn send_account_removal_presence(
-        &self,
-        node_id: &str,
-        to: &str,
-        stanza: &str,
-    ) -> Result<bool> {
-        self.sender
-            .send_account_removal_presence(node_id, to, stanza)
-            .await
     }
 
     async fn disconnect_account(&self, user_id: Uuid, bare_jid: &str) {

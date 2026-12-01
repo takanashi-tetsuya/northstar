@@ -818,3 +818,75 @@ async fn cluster_presence_authority_rejects_generation_change_and_same_name_recr
         .unwrap());
     database.finish().await;
 }
+
+/// C9-04: a deleted account's cancellations cross the cluster after its row
+/// is gone. They stay owed to the exact enabled recipient incarnation until
+/// the deleted id or address is reused.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires TEST_DATABASE_URL; creates and removes a random isolated schema"]
+async fn a_deleted_owners_cancellation_is_current_until_its_address_is_reused() {
+    let database = IsolatedDatabase::create("deleted_owner_cancellation").await;
+    let (owner_id, owner, _) = insert_user(&database.pool, "owner").await;
+    let (recipient_id, recipient, recipient_generation) =
+        insert_user(&database.pool, "recipient").await;
+    let service = PresenceService::new(
+        northstar_workflows::presence_repository::PostgresPresenceRepository::new(
+            database.pool.clone(),
+        ),
+    );
+    let owner_jid = format!("{owner}@example.test");
+    let recipient_jid = format!("{recipient}@example.test");
+    let current = |owner_jid: String, generation: i64| {
+        let service = &service;
+        let recipient_jid = &recipient_jid;
+        async move {
+            service
+                .deleted_owner_cancellation_is_current(
+                    "example.test",
+                    &owner_jid,
+                    owner_id,
+                    recipient_jid,
+                    recipient_id,
+                    generation,
+                )
+                .await
+                .unwrap()
+        }
+    };
+
+    // A live owner speaks through the ordinary authority only.
+    assert!(!current(owner_jid.clone(), recipient_generation).await);
+
+    sqlx::query("DELETE FROM users WHERE id=$1")
+        .bind(owner_id)
+        .execute(&database.pool)
+        .await
+        .unwrap();
+    assert!(current(owner_jid.clone(), recipient_generation).await);
+    // Only the exact, enabled recipient incarnation of this server.
+    assert!(!current(owner_jid.clone(), recipient_generation + 1).await);
+    assert!(!current(format!("{owner}@remote.test"), recipient_generation).await);
+    sqlx::query("UPDATE users SET is_disabled=TRUE WHERE id=$1")
+        .bind(recipient_id)
+        .execute(&database.pool)
+        .await
+        .unwrap();
+    assert!(!current(owner_jid.clone(), recipient_generation).await);
+    sqlx::query("UPDATE users SET is_disabled=FALSE WHERE id=$1")
+        .bind(recipient_id)
+        .execute(&database.pool)
+        .await
+        .unwrap();
+    assert!(current(owner_jid.clone(), recipient_generation).await);
+
+    // An account recreated at the deleted address ends the deleted one's
+    // authority.
+    sqlx::query("INSERT INTO users(id,username,password_hash) VALUES($1,$2,'test')")
+        .bind(Uuid::new_v4())
+        .bind(&owner)
+        .execute(&database.pool)
+        .await
+        .unwrap();
+    assert!(!current(owner_jid, recipient_generation).await);
+    database.finish().await;
+}

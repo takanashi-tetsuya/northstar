@@ -3,12 +3,17 @@
 
 #![forbid(unsafe_code)]
 
+mod account_removal;
 mod authority;
 mod events;
 pub mod roster_sync;
 mod subscription_action;
 mod subscription_transitions;
 
+pub use account_removal::{
+    DeletedAccountContact, DeletedAccountFanout, DeletedAccountFanoutPorts,
+    SubscriptionCancellation,
+};
 pub use authority::{ExactPresenceRoute, RosterActor, RosterVersion};
 pub use events::RosterEventSource;
 pub use roster_sync::*;

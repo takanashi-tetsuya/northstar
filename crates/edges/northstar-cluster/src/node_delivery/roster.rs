@@ -41,16 +41,4 @@ impl ClusterNodeDelivery {
             .await?
             .delivered)
     }
-
-    pub async fn send_account_removal_presence(
-        &self,
-        node_id: &str,
-        target_jid: &str,
-        stanza: &str,
-    ) -> Result<bool> {
-        Ok(self
-            .send_to_node_receipt(node_id, target_jid, stanza, NodeDeliveryOptions::default())
-            .await?
-            .delivered)
-    }
 }

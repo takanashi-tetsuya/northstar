@@ -2678,14 +2678,6 @@
     ],
     [
       "northstar-auth-xmpp",
-      "northstar-xml-builder"
-    ],
-    [
-      "northstar-auth-xmpp",
-      "northstar-xmpp-types"
-    ],
-    [
-      "northstar-auth-xmpp",
       "tokio"
     ],
     [

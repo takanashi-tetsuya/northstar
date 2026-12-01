@@ -5,6 +5,7 @@
 
 mod avatar_presence;
 pub mod blocking;
+pub mod deleted_account;
 pub mod fanout;
 pub mod federated_presence;
 pub mod presence;

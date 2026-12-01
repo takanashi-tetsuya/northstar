@@ -90,17 +90,34 @@ pub(in super::super) async fn validate_stanza_presence<'a, A: ClusterAdapters>(
                 .ok()
                 .as_deref()
                 != Some(recipient.as_str())
-            || !message_policy
-                .presence_authority_is_current(
-                    &owner.bare(),
-                    authority.owner_id,
-                    authority.owner_auth_generation,
-                    &recipient,
-                    authority.recipient_id,
-                    authority.recipient_auth_generation,
-                )
-                .await
         {
+            return ListenerStep::Continue;
+        }
+        let owner = owner.bare();
+        // A deleted account's cancellations are delivered after the deletion
+        // committed, so their owner no longer exists (C9-04). They stay
+        // exact while neither its id nor its address has been reused.
+        let current = message_policy
+            .presence_authority_is_current(
+                &owner,
+                authority.owner_id,
+                authority.owner_auth_generation,
+                &recipient,
+                authority.recipient_id,
+                authority.recipient_auth_generation,
+            )
+            .await
+            || (matches!(root.attribute("type"), Some("unsubscribe" | "unsubscribed"))
+                && message_policy
+                    .deleted_owner_cancellation_is_current(
+                        &owner,
+                        authority.owner_id,
+                        &recipient,
+                        authority.recipient_id,
+                        authority.recipient_auth_generation,
+                    )
+                    .await);
+        if !current {
             return ListenerStep::Continue;
         }
     } else if authority.is_some() {

@@ -1,14 +1,19 @@
 //! Permanent account removal with its roster and presence projection.
 
 use super::*;
+use northstar_roster_core::{
+    DeletedAccountContact, DeletedAccountFanout, LocalRosterContact, PresenceAccount,
+    SubscriptionCancellation,
+};
 
 pub type RemovedRosterItem = (String, Option<String>, String, Option<String>);
 
 #[derive(Debug)]
 pub struct RemovedAccount {
     pub roster: Vec<RemovedRosterItem>,
-    /// Exact committed roster-version snapshots for affected local contacts.
-    pub reverse_roster_changes: Vec<(Uuid, String, northstar_roster_core::RosterChange)>,
+    /// What the deletion owes its local contacts: their exact incarnations,
+    /// cancellations and committed reverse-roster changes.
+    pub fanout: DeletedAccountFanout,
     /// Subscription cancellations committed to the durable S2S outbox.
     pub federated_cancellations: usize,
 }
@@ -126,7 +131,7 @@ async fn delete_user_with_roster_inner<E: RosterTransactionEffects>(
         .execute(&mut *transaction)
         .await?;
     let local_rows = sqlx::query(
-        "SELECT r.contact_jid, u.id, u.username
+        "SELECT r.contact_jid, u.id, u.username, u.auth_generation
            FROM roster_items r
            JOIN users u ON u.username = split_part(r.contact_jid, '@', 1)
           WHERE r.owner_id = $1
@@ -140,12 +145,14 @@ async fn delete_user_with_roster_inner<E: RosterTransactionEffects>(
     let mut local_contacts = HashMap::new();
     let mut lock_ids = vec![user_id];
     for row in local_rows {
-        let contact_jid: String = row.get("contact_jid");
-        let contact_id: Uuid = row.get("id");
-        let username: String = row.get("username");
-        if contact_id != user_id {
-            lock_ids.push(contact_id);
-            local_contacts.insert(contact_jid, (contact_id, username));
+        let contact = LocalRosterContact {
+            id: row.get("id"),
+            username: row.get("username"),
+            auth_generation: row.get("auth_generation"),
+        };
+        if contact.id != user_id {
+            lock_ids.push(contact.id);
+            local_contacts.insert(row.get::<String, _>("contact_jid"), contact);
         }
     }
     lock_ids.sort_unstable();
@@ -213,15 +220,16 @@ pub async fn delete_user_with_roster_locked_in_transaction<E: RosterTransactionE
     transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     user_id: Uuid,
     domain: &str,
-    local_contacts: HashMap<String, (Uuid, String)>,
+    local_contacts: HashMap<String, LocalRosterContact>,
     audit: Option<(Uuid, &'static str, serde_json::Value)>,
     admin_fence: Option<AdminDeletionFence<'_>>,
     federation: Option<&AccountDeletionFederation>,
 ) -> Result<RemovedAccount> {
-    let username: String = sqlx::query_scalar("SELECT username FROM users WHERE id=$1")
-        .bind(user_id)
-        .fetch_one(&mut **transaction)
-        .await?;
+    let (username, auth_generation): (String, i64) =
+        sqlx::query_as("SELECT username,auth_generation FROM users WHERE id=$1")
+            .bind(user_id)
+            .fetch_one(&mut **transaction)
+            .await?;
     let rows = sqlx::query(
         "SELECT contact_jid, display_name, subscription, ask
            FROM roster_items WHERE owner_id = $1 ORDER BY contact_jid FOR UPDATE",
@@ -242,45 +250,33 @@ pub async fn delete_user_with_roster_locked_in_transaction<E: RosterTransactionE
         .collect();
     let account = format!("{username}@{domain}");
     let account = northstar_xmpp_types::jid::canonicalize_bare(&account)?;
-    let mut reverse_roster_changes = Vec::new();
+    // The caller locked every local contact row, so each captured
+    // incarnation stays current until commit; delivery reaches only it.
+    let mut contacts = Vec::new();
     for (contact, _, subscription, _) in &roster {
-        let Some((contact_id, contact_username)) = local_contacts.get(contact) else {
+        let Some(local) = local_contacts.get(contact) else {
             continue;
         };
-        let existing = sqlx::query_scalar::<_, String>(
-            "SELECT subscription FROM roster_items WHERE owner_id=$1 AND contact_jid=$2 FOR UPDATE",
-        )
-        .bind(contact_id)
-        .bind(&account)
-        .fetch_optional(&mut **transaction)
-        .await?;
-        let Some(existing) = existing else {
-            continue;
-        };
-        let without_deleted_subscriber = if matches!(subscription.as_str(), "to" | "both") {
-            remove_subscription_direction(&existing, "from")
-        } else {
-            existing.clone()
-        };
-        let cancelled = if matches!(subscription.as_str(), "from" | "both") {
-            remove_subscription_direction(&without_deleted_subscriber, "to")
-        } else {
-            without_deleted_subscriber
-        };
-        if cancelled != existing {
-            let change = northstar_roster_postgres::roster::update_subscription_in_transaction(
-                effects,
-                transaction,
-                *contact_id,
-                &account,
-                &cancelled,
-                None,
-                None,
-            )
-            .await?;
-            reverse_roster_changes.push((*contact_id, contact_username.clone(), change));
+        let cancellations = SubscriptionCancellation::owed_for(subscription).collect::<Vec<_>>();
+        let roster_change =
+            cancel_reverse_subscription(effects, transaction, local, &account, subscription)
+                .await?;
+        if !cancellations.is_empty() || roster_change.is_some() {
+            contacts.push(DeletedAccountContact {
+                contact: local.clone(),
+                cancellations,
+                roster_change,
+            });
         }
     }
+    let fanout = DeletedAccountFanout {
+        account: PresenceAccount {
+            id: user_id,
+            username: username.clone(),
+            auth_generation,
+        },
+        contacts,
+    };
     let federated_cancellations = match federation {
         Some(federation) => {
             federation
@@ -431,7 +427,7 @@ pub async fn delete_user_with_roster_locked_in_transaction<E: RosterTransactionE
                 .await
                 .map(|_| RemovedAccount {
                     roster,
-                    reverse_roster_changes,
+                    fanout,
                     federated_cancellations,
                 })
                 .map_err(Into::into);
@@ -447,9 +443,56 @@ pub async fn delete_user_with_roster_locked_in_transaction<E: RosterTransactionE
     deletion?;
     Ok(RemovedAccount {
         roster,
-        reverse_roster_changes,
+        fanout,
         federated_cancellations,
     })
+}
+
+/// Cancel, in the locked `contact`'s roster, the directions the deleted
+/// `account` held with roster `subscription`. Returns the committed change,
+/// or `None` when the contact's roster held none of them.
+async fn cancel_reverse_subscription<E: RosterTransactionEffects>(
+    effects: &E,
+    transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    contact: &LocalRosterContact,
+    account: &str,
+    subscription: &str,
+) -> Result<Option<northstar_roster_core::RosterChange>> {
+    let existing = sqlx::query_scalar::<_, String>(
+        "SELECT subscription FROM roster_items WHERE owner_id=$1 AND contact_jid=$2 FOR UPDATE",
+    )
+    .bind(contact.id)
+    .bind(account)
+    .fetch_optional(&mut **transaction)
+    .await?;
+    let Some(existing) = existing else {
+        return Ok(None);
+    };
+    let without_deleted_subscriber = if matches!(subscription, "to" | "both") {
+        remove_subscription_direction(&existing, "from")
+    } else {
+        existing.clone()
+    };
+    let cancelled = if matches!(subscription, "from" | "both") {
+        remove_subscription_direction(&without_deleted_subscriber, "to")
+    } else {
+        without_deleted_subscriber
+    };
+    if cancelled == existing {
+        return Ok(None);
+    }
+    Ok(Some(
+        northstar_roster_postgres::roster::update_subscription_in_transaction(
+            effects,
+            transaction,
+            contact.id,
+            account,
+            &cancelled,
+            None,
+            None,
+        )
+        .await?,
+    ))
 }
 
 fn remove_subscription_direction(current: &str, direction: &str) -> String {

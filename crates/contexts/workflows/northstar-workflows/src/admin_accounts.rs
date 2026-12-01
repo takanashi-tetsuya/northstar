@@ -113,12 +113,15 @@ async fn mutate_admin_accounts_authorized_inner<
         return Ok(AdminBatchAccountWriteOutcome::Unauthorized);
     }
 
-    let mut local_contacts: HashMap<Uuid, HashMap<String, (Uuid, String)>> = HashMap::new();
+    let mut local_contacts: HashMap<
+        Uuid,
+        HashMap<String, northstar_roster_core::LocalRosterContact>,
+    > = HashMap::new();
     let mut lock_ids = target_ids.clone();
     lock_ids.push(fence.actor_id);
     if action == AdminAccountMutationAction::Delete {
         for row in sqlx::query(
-            "SELECT r.owner_id,r.contact_jid,u.id,u.username
+            "SELECT r.owner_id,r.contact_jid,u.id,u.username,u.auth_generation
                FROM roster_items r
                JOIN users u ON u.username=split_part(r.contact_jid,'@',1)
               WHERE r.owner_id=ANY($1)
@@ -131,13 +134,17 @@ async fn mutate_admin_accounts_authorized_inner<
         .await?
         {
             let owner_id: Uuid = row.get("owner_id");
-            let contact_id: Uuid = row.get("id");
-            if contact_id != owner_id {
-                lock_ids.push(contact_id);
+            let contact = northstar_roster_core::LocalRosterContact {
+                id: row.get("id"),
+                username: row.get("username"),
+                auth_generation: row.get("auth_generation"),
+            };
+            if contact.id != owner_id {
+                lock_ids.push(contact.id);
                 local_contacts
                     .entry(owner_id)
                     .or_default()
-                    .insert(row.get("contact_jid"), (contact_id, row.get("username")));
+                    .insert(row.get("contact_jid"), contact);
             }
         }
     }

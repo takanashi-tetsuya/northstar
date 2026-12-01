@@ -207,6 +207,18 @@ pub trait PresenceRepository:
         recipient_id: Uuid,
         recipient_auth_generation: i64,
     ) -> impl std::future::Future<Output = Result<bool>> + Send;
+    /// A deleted local account's subscription cancellation is current while
+    /// no account holds the deleted id or address and the recipient is the
+    /// exact enabled incarnation it was captured for (C9-04).
+    fn deleted_owner_cancellation_is_current(
+        &self,
+        local_domain: &str,
+        owner_jid: &str,
+        owner_id: Uuid,
+        recipient_jid: &str,
+        recipient_id: Uuid,
+        recipient_auth_generation: i64,
+    ) -> impl std::future::Future<Output = Result<bool>> + Send;
 }
 
 #[derive(Clone)]
@@ -425,6 +437,27 @@ impl<R: PresenceRepository> PresenceService<R> {
                 owner_jid,
                 owner_id,
                 owner_auth_generation,
+                recipient_jid,
+                recipient_id,
+                recipient_auth_generation,
+            )
+            .await
+    }
+
+    pub async fn deleted_owner_cancellation_is_current(
+        &self,
+        local_domain: &str,
+        owner_jid: &str,
+        owner_id: Uuid,
+        recipient_jid: &str,
+        recipient_id: Uuid,
+        recipient_auth_generation: i64,
+    ) -> Result<bool> {
+        self.repository
+            .deleted_owner_cancellation_is_current(
+                local_domain,
+                owner_jid,
+                owner_id,
                 recipient_jid,
                 recipient_id,
                 recipient_auth_generation,

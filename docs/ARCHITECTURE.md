@@ -538,6 +538,21 @@ hosts are not federated, as for a roster removal. A peer whose outbox
 allowance is full drops that cancellation instead of failing the deletion: an
 account removal is not held back by peer capacity.
 
+The same transaction captures what the deletion owes each local contact as a
+`DeletedAccountFanout`: the contact's exact account incarnation (id and
+authentication generation, read under the serializable row locks), the
+cancellations it is owed and its committed reverse-roster change. After
+commit the XEP-0077 finalizer delivers each contact's cancellations through
+the exact roster-removal presence path, to the available resources of that
+incarnation on this node under their privacy selection and to the other
+nodes under `SubscriptionPresence` exact control, and then the contact's
+roster push, keeping RFC 6121's order. An account recreated at a contact's
+address therefore never receives the former account's cancellation. A
+receiving node accepts a subscription cancellation whose owner no longer
+exists only while no account holds the deleted id or address and the
+recipient is the exact enabled incarnation it was captured for. The XEP-0133
+batch deletion captures the same fanout but does not deliver it yet.
+
 An explicit XEP-0334 `no-store` direct message takes a separate volatile path:
 no MAM, recipient spool, offline row or personal-history admission projection
 is created. Local and cross-node online routes are attempted directly. A

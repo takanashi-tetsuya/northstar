@@ -180,6 +180,11 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   the services this server hosts receive none, and a peer whose outbox
   allowance is full loses its cancellation rather than holding the deletion
   back.
+- Deliver a deleted account's `unsubscribe`/`unsubscribed` presence to its
+  local contacts only on the exact account incarnation the deleting
+  transaction locked, each ahead of the roster push it caused: an account
+  recreated at a contact's address no longer receives the former account's
+  cancellation, and contacts connected to other cluster nodes now receive it.
 
 ## [0.2.0] - Release notes (publication date: GitHub Releases)
 

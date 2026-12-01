@@ -830,6 +830,18 @@ mod presence {
         ) -> Result<bool> {
             panic!("unused PresenceRepository::cluster_authority_is_current port");
         }
+
+        async fn deleted_owner_cancellation_is_current(
+            &self,
+            _local_domain: &str,
+            _owner_jid: &str,
+            _owner_id: Uuid,
+            _recipient_jid: &str,
+            _recipient_id: Uuid,
+            _recipient_auth_generation: i64,
+        ) -> Result<bool> {
+            panic!("unused PresenceRepository::deleted_owner_cancellation_is_current port");
+        }
     }
 }
 

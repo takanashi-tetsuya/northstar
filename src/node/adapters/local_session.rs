@@ -5,6 +5,28 @@ use crate::node::*;
 use northstar_session_application::sm_teardown::SmTeardownService;
 use northstar_workflows::sm_teardown_repository::PostgresSmTeardownRepository;
 
+/// [`ServerNode::privacy_allows_session`] for adapters that hold the
+/// message service rather than the node.
+pub(in crate::node) async fn privacy_allows_session_in(
+    message: &northstar_message_application::messaging::MessageService<
+        northstar_workflows::message_repository::PostgresMessageRepository,
+    >,
+    session: &OnlineSession,
+    peer: &str,
+    kind: northstar_roster_application::privacy::PrivacyStanzaKind,
+) -> anyhow::Result<bool> {
+    let active = session.privacy_active_snapshot();
+    message
+        .privacy_allows_session(
+            session.user_id,
+            session.connection_id,
+            active.as_deref(),
+            peer,
+            kind,
+        )
+        .await
+}
+
 impl ServerNode {
     /// Evaluate one resource's session-local XEP-0016 selection (or the
     /// account default when no active list is selected) without renewing it.
@@ -18,17 +40,7 @@ impl ServerNode {
         peer: &str,
         kind: impl Into<northstar_roster_application::privacy::PrivacyStanzaKind>,
     ) -> anyhow::Result<bool> {
-        let active = session.privacy_active_snapshot();
-        self.message
-            .message_service
-            .privacy_allows_session(
-                session.user_id,
-                session.connection_id,
-                active.as_deref(),
-                peer,
-                kind.into(),
-            )
-            .await
+        privacy_allows_session_in(&self.message.message_service, session, peer, kind.into()).await
     }
 
     #[allow(clippy::too_many_arguments)]

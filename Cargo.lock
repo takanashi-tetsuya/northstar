@@ -1912,8 +1912,6 @@ dependencies = [
  "northstar-runtime",
  "northstar-security",
  "northstar-telemetry",
- "northstar-xml-builder",
- "northstar-xmpp-types",
  "tokio",
  "tokio-util",
  "tracing",

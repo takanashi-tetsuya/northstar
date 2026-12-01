@@ -9,6 +9,7 @@
 
 use super::*;
 use northstar_federation_core::{S2sOutboxCapacityExceeded, S2sOutboxPolicy};
+use northstar_roster_core::SubscriptionCancellation;
 use northstar_xml_builder::XmlElement;
 use northstar_xmpp_types::jid::{prepare_domainpart, CanonicalJid};
 use tokio::sync::mpsc;
@@ -68,7 +69,8 @@ impl AccountDeletionFederation {
             let Some(domain) = self.remote_domain(owner.domainpart(), contact) else {
                 continue;
             };
-            for kind in cancellation_kinds(subscription) {
+            for kind in SubscriptionCancellation::owed_for(subscription) {
+                let kind = kind.presence_type();
                 let stanza = cancellation_stanza(account, contact, kind);
                 match effects
                     .enqueue_federated_stanza(transaction, &domain, &stanza, None, self.policy)
@@ -95,17 +97,6 @@ impl AccountDeletionFederation {
     pub(crate) fn wake(&self) {
         let _ = self.wake.try_send(());
     }
-}
-
-/// The cancellations a deleted account owes a contact with `subscription`:
-/// `unsubscribe` while it was subscribed to the contact, then
-/// `unsubscribed` while the contact was subscribed to it.
-fn cancellation_kinds(subscription: &str) -> impl Iterator<Item = &'static str> {
-    let to = matches!(subscription, "to" | "both");
-    let from = matches!(subscription, "from" | "both");
-    [(to, "unsubscribe"), (from, "unsubscribed")]
-        .into_iter()
-        .filter_map(|(owed, kind)| owed.then_some(kind))
 }
 
 fn cancellation_stanza(account: &str, contact: &str, kind: &str) -> String {
@@ -153,15 +144,6 @@ mod tests {
         ] {
             assert_eq!(federation.remote_domain(local, contact), None, "{contact}");
         }
-    }
-
-    #[test]
-    fn each_subscription_direction_owes_its_own_cancellation() {
-        let kinds = |subscription| cancellation_kinds(subscription).collect::<Vec<_>>();
-        assert_eq!(kinds("both"), ["unsubscribe", "unsubscribed"]);
-        assert_eq!(kinds("to"), ["unsubscribe"]);
-        assert_eq!(kinds("from"), ["unsubscribed"]);
-        assert!(kinds("none").is_empty());
     }
 
     #[test]

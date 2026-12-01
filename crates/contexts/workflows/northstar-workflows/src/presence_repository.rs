@@ -260,6 +260,43 @@ impl PresenceRepository for PostgresPresenceRepository {
         Ok(matches(owner_id, owner_username, owner_auth_generation)
             && matches(recipient_id, recipient_username, recipient_auth_generation))
     }
+
+    async fn deleted_owner_cancellation_is_current(
+        &self,
+        local_domain: &str,
+        owner_jid: &str,
+        owner_id: Uuid,
+        recipient_jid: &str,
+        recipient_id: Uuid,
+        recipient_auth_generation: i64,
+    ) -> Result<bool> {
+        let domain = northstar_xmpp_types::jid::prepare_domainpart(local_domain)?;
+        let owner = northstar_xmpp_types::jid::CanonicalJid::parse(owner_jid)?;
+        let recipient = northstar_xmpp_types::jid::CanonicalJid::parse(recipient_jid)?;
+        if owner.domainpart() != domain || recipient.domainpart() != domain {
+            return Ok(false);
+        }
+        let (Some(owner_username), Some(recipient_username)) =
+            (owner.localpart(), recipient.localpart())
+        else {
+            return Ok(false);
+        };
+        // An account recreated at the deleted address never speaks for the
+        // deleted one.
+        Ok(sqlx::query_scalar(
+            "SELECT NOT EXISTS(SELECT 1 FROM users WHERE id=$1 OR username=$2)
+                AND EXISTS(SELECT 1 FROM users
+                            WHERE id=$3 AND username=$4 AND auth_generation=$5
+                              AND NOT is_disabled)",
+        )
+        .bind(owner_id)
+        .bind(owner_username)
+        .bind(recipient_id)
+        .bind(recipient_username)
+        .bind(recipient_auth_generation)
+        .fetch_one(&self.pool)
+        .await?)
+    }
 }
 
 fn map_remote_transition(

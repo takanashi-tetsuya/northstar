@@ -56,12 +56,11 @@ pub enum DeletionQuiesceOutcome {
     AbuseDenied(WorkRequirement),
 }
 
-pub type RemovedRosterItem = (String, Option<String>, String, Option<String>);
-
+/// A committed account deletion. Its remote cancellations committed to the
+/// durable outbox with it; `fanout` is what it still owes its local contacts.
 #[derive(Debug)]
 pub struct RemovedAccount {
-    pub roster: Vec<RemovedRosterItem>,
-    pub reverse_roster_changes: Vec<(Uuid, String, northstar_roster_core::RosterChange)>,
+    pub fanout: northstar_roster_core::DeletedAccountFanout,
 }
 
 /// One finalizer's lease on a committed deletion request. The client path

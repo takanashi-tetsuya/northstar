@@ -1829,12 +1829,27 @@ async fn account_deletion_atomically_cancels_local_reverse_rosters() {
     .unwrap()
     .unwrap();
     assert_eq!(removed.roster.len(), 1);
-    assert_eq!(removed.reverse_roster_changes.len(), 1);
-    assert_eq!(removed.reverse_roster_changes[0].0, contact_id);
-    assert_eq!(removed.reverse_roster_changes[0].1, contact_name);
+    // C9-04: the fanout names the exact incarnations the deletion locked,
+    // with each contact's cancellations ahead of its roster push.
+    assert_eq!(removed.fanout.account.id, removed_id);
+    assert_eq!(removed.fanout.account.username, removed_name);
+    let [owed] = removed.fanout.contacts.as_slice() else {
+        panic!("one local contact is owed the deletion's fanout");
+    };
+    assert_eq!(owed.contact.id, contact_id);
+    assert_eq!(owed.contact.username, contact_name);
     assert_eq!(
-        removed.reverse_roster_changes[0].2.subscription.as_deref(),
-        Some("none")
+        owed.cancellations,
+        [
+            northstar_roster_core::SubscriptionCancellation::Unsubscribe,
+            northstar_roster_core::SubscriptionCancellation::Unsubscribed,
+        ]
+    );
+    let change = owed.roster_change.as_ref().expect("reverse roster change");
+    assert_eq!(change.subscription.as_deref(), Some("none"));
+    assert_eq!(
+        change.owner_authority,
+        Some((contact_id, owed.contact.auth_generation))
     );
     assert!(find_user(&pool, &removed_name).await.unwrap().is_none());
     assert_eq!(

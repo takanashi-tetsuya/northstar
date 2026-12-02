@@ -169,8 +169,6 @@ async fn sm_checkpoint_receipts_preserve_atomic_queue() {
         &initial,
         300,
         300,
-        8,
-        64,
     )
     .await
     .unwrap();

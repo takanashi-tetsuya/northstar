@@ -190,8 +190,6 @@ pub async fn create_sm_session(
     snapshot: &SmSessionSnapshot,
     ttl_seconds: u64,
     live_lease_seconds: u64,
-    _max_per_account: usize,
-    _max_global: usize,
 ) -> Result<Uuid> {
     Ok(create_sm_session_with_ownership_resolution(
         pool,
@@ -205,8 +203,6 @@ pub async fn create_sm_session(
         snapshot,
         ttl_seconds,
         live_lease_seconds,
-        _max_per_account,
-        _max_global,
     )
     .await?
     .id)
@@ -227,8 +223,6 @@ pub async fn create_sm_session_with_ownership_resolution(
     snapshot: &SmSessionSnapshot,
     ttl_seconds: u64,
     live_lease_seconds: u64,
-    _max_per_account: usize,
-    _max_global: usize,
 ) -> Result<CreatedSmSession> {
     validate_snapshot(snapshot, usize::MAX, usize::MAX)?;
     let (joined_rooms, directed_presence) = canonical_snapshot_identities(snapshot)?;

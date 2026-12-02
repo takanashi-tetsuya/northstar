@@ -195,8 +195,6 @@ async fn sm_activation_and_privacy_selection_commit_or_roll_back_together() {
         &snapshot,
         300,
         30,
-        8,
-        64,
     )
     .await
     .unwrap();
@@ -522,8 +520,6 @@ async fn resumable_binding_lease_transfers_only_after_transport_publication() {
         &snapshot,
         300,
         120,
-        8,
-        8,
     )
     .await
     .unwrap();

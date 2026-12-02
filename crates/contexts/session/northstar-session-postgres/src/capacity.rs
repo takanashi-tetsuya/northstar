@@ -1176,10 +1176,8 @@ pub async fn finalize_binding_live_session_in_transaction(
     connection_id: Uuid,
     user_id: Uuid,
     full_jid: &str,
-    lease_seconds: u64,
 ) -> Result<bool> {
     let full_jid = northstar_xmpp_types::jid::canonical_session_key(full_jid)?;
-    let _ = lease_seconds;
     Ok(
         sqlx::query_scalar("SELECT northstar_session_finalize_binding($1,$2,$3)")
             .bind(connection_id)

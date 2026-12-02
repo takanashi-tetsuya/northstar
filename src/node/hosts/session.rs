@@ -503,8 +503,6 @@ impl SessionSmHost for ServerNode {
             resume_timeout_seconds: self.config.sm_resume_timeout_seconds,
             live_lease_seconds: self.config.sm_live_lease_seconds,
             claim_lease_seconds: self.config.sm_claim_lease_seconds,
-            max_per_account: self.config.max_sessions_per_account,
-            max_global: self.config.sm_max_resumable_sessions,
         }
     }
 

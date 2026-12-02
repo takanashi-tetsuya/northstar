@@ -208,8 +208,6 @@ async fn install_authorization_test_sm(
         &snapshot,
         300,
         30,
-        8,
-        100,
     )
     .await
     .unwrap();
@@ -543,8 +541,6 @@ async fn durable_delivery_fence_survives_checkpoint_resume_and_revocation() {
         &first_snapshot,
         300,
         30,
-        128,
-        10_000,
     )
     .await
     .unwrap();
@@ -612,8 +608,6 @@ async fn durable_delivery_fence_survives_checkpoint_resume_and_revocation() {
         &second_snapshot,
         300,
         30,
-        128,
-        10_000,
     )
     .await
     .unwrap();
@@ -644,8 +638,6 @@ async fn durable_delivery_fence_survives_checkpoint_resume_and_revocation() {
         &third_snapshot,
         300,
         30,
-        128,
-        10_000,
     )
     .await
     .unwrap();
@@ -768,8 +760,6 @@ async fn strict_same_device_claim_rejects_legacy_and_null_claimant() {
         &base_snapshot,
         300,
         30,
-        8,
-        100,
     )
     .await
     .unwrap();
@@ -842,8 +832,6 @@ async fn strict_same_device_claim_rejects_legacy_and_null_claimant() {
         &bound_snapshot,
         300,
         30,
-        8,
-        100,
     )
     .await
     .unwrap();
@@ -960,8 +948,6 @@ async fn durable_claim_is_single_consumer_and_revocable() {
         &snapshot,
         300,
         30,
-        4,
-        100,
     )
     .await
     .unwrap();
@@ -1038,8 +1024,6 @@ async fn durable_claim_is_single_consumer_and_revocable() {
         &snapshot,
         300,
         30,
-        4,
-        100,
     )
     .await
     .unwrap();
@@ -1169,8 +1153,6 @@ async fn durable_claim_is_single_consumer_and_revocable() {
         &snapshot,
         300,
         30,
-        4,
-        100,
     )
     .await
     .unwrap();
@@ -1257,8 +1239,6 @@ async fn durable_claim_is_single_consumer_and_revocable() {
         &protected_snapshot,
         300,
         30,
-        4,
-        100,
     )
     .await
     .unwrap();
@@ -1614,8 +1594,6 @@ async fn account_deletion_quiesce_closes_all_sm_race_barriers() {
         &snapshot,
         300,
         30,
-        8,
-        100,
     )
     .await
     .is_err());

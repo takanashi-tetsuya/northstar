@@ -114,8 +114,6 @@ impl<H: SessionHost> ProtocolSession<H> {
                         snapshot: &snapshot,
                         ttl_seconds: negotiated_max,
                         live_lease_seconds: self.sm_runtime_policy.session.live_lease_seconds,
-                        max_per_account: self.sm_runtime_policy.session.max_per_account,
-                        max_global: self.sm_runtime_policy.session.max_global,
                     }),
             )
             .await

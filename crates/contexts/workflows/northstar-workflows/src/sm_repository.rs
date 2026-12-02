@@ -79,7 +79,6 @@ impl PostgresSmRepository {
                 connection_id,
                 user_id,
                 full_jid,
-                lease_seconds,
             )
             .await;
         if let Some(observation) = observation {
@@ -388,8 +387,6 @@ impl SmRepository for PostgresSmRepository {
             &snapshot,
             request.ttl_seconds,
             request.live_lease_seconds,
-            request.max_per_account,
-            request.max_global,
         )
         .await
         {

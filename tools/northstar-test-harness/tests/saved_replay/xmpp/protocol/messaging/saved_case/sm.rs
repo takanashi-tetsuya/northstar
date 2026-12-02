@@ -309,8 +309,6 @@ impl Recorder {
                 resume_timeout_seconds: 60,
                 live_lease_seconds: 30,
                 claim_lease_seconds: 10,
-                max_per_account: 4,
-                max_global: 100,
             },
             buffer: northstar_session_application::sm::SmBufferLimits {
                 max_unacked_stanzas: 32,
@@ -335,8 +333,6 @@ impl Recorder {
                     resume_timeout_seconds: config.resume_timeout_seconds,
                     live_lease_seconds: config.live_lease_seconds,
                     claim_lease_seconds: config.claim_lease_seconds,
-                    max_per_account: config.max_per_account as usize,
-                    max_global: config.max_global as usize,
                 },
                 buffer: northstar_session_application::sm::SmBufferLimits {
                     max_unacked_stanzas: config.max_unacked_stanzas as usize,

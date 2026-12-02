@@ -165,8 +165,6 @@ pub struct SmSessionCreationRequest<'a> {
     pub snapshot: &'a SmSessionSnapshot,
     pub ttl_seconds: u64,
     pub live_lease_seconds: u64,
-    pub max_per_account: usize,
-    pub max_global: usize,
 }
 
 /// A committed source-capability rewrite which the protocol must apply to its
@@ -949,8 +947,6 @@ pub struct SmSessionPolicy {
     pub resume_timeout_seconds: u64,
     pub live_lease_seconds: u64,
     pub claim_lease_seconds: u64,
-    pub max_per_account: usize,
-    pub max_global: usize,
 }
 
 #[cfg(test)]

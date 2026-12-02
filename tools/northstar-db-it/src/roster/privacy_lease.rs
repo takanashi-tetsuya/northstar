@@ -92,8 +92,6 @@ impl Fixture {
             &snapshot(None),
             300,
             120,
-            8,
-            64,
         )
         .await
         .unwrap();

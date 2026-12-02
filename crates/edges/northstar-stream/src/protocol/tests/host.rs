@@ -532,8 +532,6 @@ mod host_ports {
                 resume_timeout_seconds: 60,
                 live_lease_seconds: 30,
                 claim_lease_seconds: 10,
-                max_per_account: 4,
-                max_global: 100,
             }
         }
         #[allow(clippy::too_many_arguments)]

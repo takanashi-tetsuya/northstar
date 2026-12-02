@@ -666,8 +666,6 @@ async fn offline_retention_and_admin_clear_respect_sm_and_bosh_owners() {
         &sm_snapshot,
         300,
         30,
-        128,
-        10_000,
     )
     .await
     .unwrap();

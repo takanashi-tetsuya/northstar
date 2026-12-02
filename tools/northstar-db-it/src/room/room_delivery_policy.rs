@@ -338,8 +338,6 @@ async fn suspended_muc_delivery_uses_the_sm_selection_and_room_blocks() {
         &snapshot,
         300,
         30,
-        8,
-        100,
     )
     .await
     .unwrap();

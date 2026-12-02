@@ -224,8 +224,6 @@ async fn resume_credential_receipts_keep_activation_privacy_and_fast_rollback_si
             &state,
             300,
             120,
-            8,
-            64,
         )
         .await
         .unwrap();

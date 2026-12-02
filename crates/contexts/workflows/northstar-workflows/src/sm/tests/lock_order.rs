@@ -128,8 +128,6 @@ async fn sm_creation_waits_for_an_uncommitted_credential_change_and_then_refuses
             &plain_snapshot(),
             300,
             30,
-            8,
-            100,
         )
         .await
     });
@@ -167,8 +165,6 @@ async fn sm_creation_waits_for_an_uncommitted_credential_change_and_then_refuses
         &plain_snapshot(),
         300,
         30,
-        8,
-        100,
     )
     .await
     .unwrap();

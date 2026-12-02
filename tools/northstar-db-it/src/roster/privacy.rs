@@ -265,8 +265,6 @@ mod tests {
             &sm_snapshot,
             300,
             30,
-            8,
-            100,
         )
         .await
         .unwrap();

@@ -901,8 +901,6 @@ async fn default_and_remove_observe_suspended_lease_and_sm_transfer() {
         &snapshot,
         300,
         30,
-        8,
-        100,
     )
     .await
     .unwrap();

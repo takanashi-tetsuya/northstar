@@ -417,8 +417,6 @@ async fn sm_expiry_captures_directed_only_grants_from_an_unavailable_source() {
         &snapshot,
         300,
         30,
-        8,
-        64,
     )
     .await
     .unwrap();

@@ -1,24 +1,40 @@
 use super::*;
 use crate::auth_publication_write_tests::MemoryWrite;
 use crate::direct_delivery::DirectWritePort;
+use anyhow::Result;
+use axum::extract::ws::{Message, WebSocket};
 use northstar_auth_application::authentication::publication as auth_facts;
 use northstar_delivery_core::native_write::{self, AckRequest};
 use northstar_stream::auth_publication::fixture::{
     fixture_bound_control, Cut as PublicationCut, FakePort as PublicationPort,
 };
 use northstar_stream::auth_publication::{AuthReplies, OwnedPublication};
+use northstar_stream::frame_execution::FrameFailure;
 use northstar_stream::host::TransportHost;
 use northstar_stream::outbound::{
     DurableDelivery, MixDelivery, OutboundItem, OutboundSender, TransportOwnershipSource,
 };
 use northstar_stream::transport::Action;
+use northstar_stream::transport::{ClientTransport, TlsSessionEvidence};
+use northstar_stream::transport_parsing::{
+    take_websocket_frame, websocket_close_has_content,
+    websocket_has_invalid_stream_header_namespace, WEBSOCKET_FRAMING_NS,
+};
+use northstar_xml_framing::XmlEntityFramer;
+use std::{future::Future, net::SocketAddr, sync::Arc};
 use std::{
     pin::Pin,
     sync::Mutex,
     task::{Context as TaskContext, Poll},
 };
 use tokio::sync::{oneshot, Notify};
+use tokio::{
+    io::{AsyncReadExt, AsyncWrite, AsyncWriteExt},
+    net::{TcpListener, TcpStream},
+    sync::mpsc,
+};
 use tokio_rustls::rustls;
+use tokio_rustls::TlsAcceptor;
 use tokio_util::sync::CancellationToken;
 use tracing::instrument::WithSubscriber;
 use uuid::Uuid;

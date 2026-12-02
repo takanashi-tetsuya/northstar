@@ -1,0 +1,539 @@
+//! XMPP over WebSocket (RFC 7395): the framing open and close elements, bounded live and terminal writes, the
+//! closing sequence and the per-connection driver.
+
+use super::host::C2sHost;
+use super::{
+    direct_delivery, finish_protocol_session, native_stream_limits, websocket_action,
+    BackpressureDisconnectMetric, NativeTransportPolicy, PeerIdleTracker,
+    WEBSOCKET_TERMINAL_WRITE_TIMEOUT, XMPP_WRITE_TIMEOUT,
+};
+use axum::extract::ws::{Message, WebSocket};
+use futures::FutureExt;
+use northstar_stream::frame_execution::FrameFailure;
+use northstar_stream::session::StreamSession;
+use northstar_stream::transport::{ClientTransport, SessionTerminationSignals};
+use northstar_stream::transport_parsing::{
+    take_websocket_frame, websocket_close_has_content,
+    websocket_has_invalid_stream_header_namespace, WEBSOCKET_FRAMING_NS,
+};
+use northstar_stream::MAX_XMPP_FRAME_BYTES;
+use northstar_xml_framing::XmlEntityFramer;
+use std::{future::Future, panic::AssertUnwindSafe, sync::Arc, time::Duration};
+use tokio::sync::mpsc;
+
+pub(super) fn websocket_server_open(domain: &str) -> String {
+    northstar_xml_builder::XmlElement::new("open")
+        .attr("xmlns", WEBSOCKET_FRAMING_NS)
+        .attr("from", domain)
+        .attr("id", northstar_xml_builder::stream::stream_id())
+        .attr("version", "1.0")
+        .attr("xml:lang", "en")
+        .finish()
+}
+
+pub(super) fn websocket_close() -> String {
+    northstar_xml_builder::XmlElement::new("close")
+        .attr("xmlns", WEBSOCKET_FRAMING_NS)
+        .finish()
+}
+
+pub(super) struct WebSocketSendCancellation<'a> {
+    pub(super) actor_shutdown: &'a tokio_util::sync::CancellationToken,
+    pub(super) signals: &'a SessionTerminationSignals,
+}
+
+pub(super) async fn websocket_send_live(
+    socket: &mut WebSocket,
+    message: Message,
+    cancellation: &WebSocketSendCancellation<'_>,
+) -> bool {
+    bounded_websocket_live_write(socket.send(message), cancellation).await
+}
+
+pub(super) async fn bounded_websocket_live_write<F, E>(
+    write: F,
+    cancellation: &WebSocketSendCancellation<'_>,
+) -> bool
+where
+    F: Future<Output = std::result::Result<(), E>>,
+{
+    tokio::select! {
+        biased;
+        _ = cancellation.actor_shutdown.cancelled() => false,
+        _ = cancellation.signals.revoked() => false,
+        _ = cancellation.signals.backpressured() => false,
+        result = tokio::time::timeout(XMPP_WRITE_TIMEOUT, write) => {
+            matches!(result, Ok(Ok(())))
+        }
+    }
+}
+
+pub(super) async fn websocket_send_terminal(socket: &mut WebSocket, message: Message) -> bool {
+    bounded_websocket_terminal_write(socket.send(message)).await
+}
+
+pub(super) async fn bounded_websocket_terminal_write<F, T, E>(write: F) -> bool
+where
+    F: Future<Output = std::result::Result<T, E>>,
+{
+    matches!(
+        tokio::time::timeout(WEBSOCKET_TERMINAL_WRITE_TIMEOUT, write).await,
+        Ok(Ok(_))
+    )
+}
+
+#[derive(Default)]
+pub(super) struct WebSocketTerminalSequence {
+    pub(super) started: bool,
+}
+
+impl WebSocketTerminalSequence {
+    pub(super) fn begin(&mut self) -> bool {
+        if self.started {
+            false
+        } else {
+            self.started = true;
+            true
+        }
+    }
+
+    pub(super) fn has_started(&self) -> bool {
+        self.started
+    }
+}
+
+pub(super) fn needs_shutdown_terminal_sequence(
+    actor_shutdown: bool,
+    session_disconnect: bool,
+    terminal: &WebSocketTerminalSequence,
+) -> bool {
+    (actor_shutdown || session_disconnect) && !terminal.has_started()
+}
+
+pub(super) async fn websocket_fatal_error(
+    socket: &mut WebSocket,
+    domain: &str,
+    opening: bool,
+    error: String,
+    terminal: &mut WebSocketTerminalSequence,
+) {
+    if !terminal.begin() {
+        return;
+    }
+    // RFC 7395 section 3.5 requires a server opening frame before an error
+    // raised while the peer's opening frame is being processed.
+    if opening
+        && !websocket_send_terminal(socket, Message::Text(websocket_server_open(domain).into()))
+            .await
+    {
+        return;
+    }
+    if !websocket_send_terminal(socket, Message::Text(error.into())).await {
+        return;
+    }
+    if !websocket_send_terminal(socket, Message::Text(websocket_close().into())).await {
+        return;
+    }
+    // Sending the XMPP <close/> is not the WebSocket closing handshake.
+    let _ = websocket_send_terminal(socket, Message::Close(None)).await;
+}
+
+pub(super) async fn websocket_orderly_close(
+    socket: &mut WebSocket,
+    stream_opened: bool,
+    terminal: &mut WebSocketTerminalSequence,
+) {
+    websocket_send_many_and_close(socket, Vec::new(), stream_opened, terminal).await;
+}
+
+pub(super) async fn websocket_send_many_and_close(
+    socket: &mut WebSocket,
+    replies: Vec<String>,
+    stream_opened: bool,
+    terminal: &mut WebSocketTerminalSequence,
+) {
+    if !terminal.begin() {
+        return;
+    }
+
+    // An explicit terminal action owns its complete ordered output sequence.
+    // Account deletion and password replacement deliberately disconnect every
+    // resource before returning this action, so live-send cancellation must
+    // not overtake the final IQ response. Each write remains independently
+    // bounded by WEBSOCKET_TERMINAL_WRITE_TIMEOUT.
+    for message in websocket_terminal_messages(replies, stream_opened) {
+        if !websocket_send_terminal(socket, message).await {
+            return;
+        }
+    }
+}
+
+pub(super) fn websocket_terminal_messages(
+    replies: Vec<String>,
+    stream_opened: bool,
+) -> Vec<Message> {
+    let mut messages = Vec::with_capacity(replies.len() + usize::from(stream_opened) + 1);
+    messages.extend(replies.into_iter().map(|reply| Message::Text(reply.into())));
+    if stream_opened {
+        messages.push(Message::Text(websocket_close().into()));
+    }
+    messages.push(Message::Close(None));
+    messages
+}
+
+pub async fn websocket_connection<H: C2sHost>(
+    mut socket: WebSocket,
+    host: Arc<H>,
+    peer_ip: std::net::IpAddr,
+    actor_shutdown: tokio_util::sync::CancellationToken,
+) {
+    host.record_c2s_websocket_connection();
+    let (tx, mut rx) = mpsc::channel(512);
+    let stream_limits = native_stream_limits();
+    let transport_policy = NativeTransportPolicy::from_host(&*host);
+    let mut session = host.open_session(
+        northstar_stream::outbound::OutboundSender::new(tx),
+        true,
+        ClientTransport::WebSocket,
+        Some(stream_limits),
+        peer_ip,
+    );
+    let mut framer = XmlEntityFramer::default();
+    let signals = session.termination_signals();
+    let send_cancellation = WebSocketSendCancellation {
+        actor_shutdown: &actor_shutdown,
+        signals: &signals,
+    };
+    let _backpressure_metric = BackpressureDisconnectMetric {
+        telemetry: transport_policy.backpressure_telemetry.clone(),
+        signals: signals.clone(),
+    };
+    let mut authentication_watch = tokio::time::interval(Duration::from_secs(1));
+    let mut sm_lease_watch = tokio::time::interval(transport_policy.sm_lease_poll_interval);
+    sm_lease_watch.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut peer_idle = PeerIdleTracker::new(
+        stream_limits,
+        session.is_authenticated(),
+        tokio::time::Instant::now(),
+    );
+    let mut terminal_sequence = WebSocketTerminalSequence::default();
+    let transport = AssertUnwindSafe(async {
+        loop {
+        peer_idle.synchronize_authentication(
+            session.is_authenticated(),
+            tokio::time::Instant::now(),
+        );
+        let resource_bind_deadline = session
+            .resource_bind_deadline()
+            .unwrap_or_else(|| std::time::Instant::now() + Duration::from_secs(86_400));
+        tokio::select! {
+            _ = actor_shutdown.cancelled() => {
+                let opened = session.is_stream_open();
+                websocket_orderly_close(
+                    &mut socket,
+                    opened,
+                    &mut terminal_sequence,
+                ).await;
+                break;
+            }
+            _ = signals.backpressured() => {
+                tracing::warn!(%peer_ip, "closed slow WebSocket XMPP client after an ordered outbound delivery could not be queued; recoverable messages remain available for replay and committed state will resynchronize after reconnect");
+                break;
+            }
+            _ = signals.revoked() => {
+                session.forbid_sm_resume();
+                let opened = session.is_stream_open();
+                websocket_orderly_close(&mut socket, opened, &mut terminal_sequence).await;
+                break;
+            }
+            _ = tokio::time::sleep_until(peer_idle.deadline) => {
+                session.forbid_sm_resume();
+                tracing::debug!(%peer_ip, authenticated = session.is_authenticated(), "closed byte-idle WebSocket XMPP connection at the advertised XEP-0478 limit");
+                let opening = !session.is_stream_open();
+                let domain = session.local_domain().to_owned();
+                websocket_fatal_error(
+                    &mut socket,
+                    &domain,
+                    opening,
+                    northstar_xml_builder::stream::stream_error("policy-violation"),
+                    &mut terminal_sequence,
+                ).await;
+                break;
+            }
+            _ = authentication_watch.tick(), if !session.is_authenticated() => {
+                if session.unauthenticated_timed_out(std::time::Instant::now()) {
+                    tracing::debug!(%peer_ip, "closed unauthenticated WebSocket after deadline");
+                    session.forbid_sm_resume();
+                    let opening = !session.is_stream_open();
+                    let domain = session.local_domain().to_owned();
+                    websocket_fatal_error(
+                        &mut socket,
+                        &domain,
+                        opening,
+                        northstar_xml_builder::stream::stream_error("policy-violation"),
+                        &mut terminal_sequence,
+                    ).await;
+                    break;
+                }
+            }
+            _ = sm_lease_watch.tick(), if session.has_sm_session() => {
+                if session.checkpoint_sm().await.is_err() {
+                    session.forbid_sm_resume();
+                    let opening = !session.is_stream_open();
+                    let domain = session.local_domain().to_owned();
+                    websocket_fatal_error(
+                        &mut socket,
+                        &domain,
+                        opening,
+                        northstar_xml_builder::stream::stream_error("internal-server-error"),
+                        &mut terminal_sequence,
+                    ).await;
+                    break;
+                }
+            }
+            _ = tokio::time::sleep_until(resource_bind_deadline.into()), if session.resource_bind_deadline().is_some() => {
+                session.forbid_sm_resume();
+                let opening = !session.is_stream_open();
+                let domain = session.local_domain().to_owned();
+                websocket_fatal_error(
+                    &mut socket,
+                    &domain,
+                    opening,
+                    northstar_xml_builder::stream::stream_error("policy-violation"),
+                    &mut terminal_sequence,
+                ).await;
+                break;
+            }
+            incoming = socket.recv() => {
+                if matches!(&incoming, Some(Ok(_))) {
+                    peer_idle.note_peer_traffic(
+                        session.is_authenticated(),
+                        tokio::time::Instant::now(),
+                    );
+                }
+                match incoming {
+                    Some(Ok(Message::Text(text))) => {
+                        let frame = match take_websocket_frame(
+                            text.as_str(),
+                            &mut framer,
+                            MAX_XMPP_FRAME_BYTES,
+                        ) {
+                            Ok(frame) => frame,
+                            Err(error) => {
+                                tracing::debug!(?error, "invalid WebSocket XMPP framing");
+                                session.forbid_sm_resume();
+                                let condition = northstar_xml_framing::stream_error_condition(&error);
+                                let opening = !session.is_stream_open();
+                                let domain = session.local_domain().to_owned();
+                                websocket_fatal_error(
+                                    &mut socket,
+                                    &domain,
+                                    opening,
+                                    northstar_xml_builder::stream::stream_error(condition),
+                                    &mut terminal_sequence,
+                                ).await;
+                                break;
+                            }
+                        };
+                        if websocket_has_invalid_stream_header_namespace(&frame) {
+                            session.forbid_sm_resume();
+                            let opening = !session.is_stream_open();
+                            let domain = session.local_domain().to_owned();
+                            websocket_fatal_error(
+                                &mut socket,
+                                &domain,
+                                opening,
+                                northstar_xml_builder::stream::stream_error("invalid-namespace"),
+                                &mut terminal_sequence,
+                            ).await;
+                            break;
+                        }
+                        if websocket_close_has_content(&frame) {
+                            session.forbid_sm_resume();
+                            let opening = !session.is_stream_open();
+                            let domain = session.local_domain().to_owned();
+                            websocket_fatal_error(
+                                &mut socket,
+                                &domain,
+                                opening,
+                                northstar_xml_builder::stream::stream_error("not-well-formed"),
+                                &mut terminal_sequence,
+                            ).await;
+                            break;
+                        }
+                        let opening = !session.is_stream_open();
+                        let stream_was_opened = session.is_stream_open();
+                        let action = match session.process_frame(&frame).await {
+                            Ok(action) => Ok(action),
+                            Err(FrameFailure::Backend(error)) => Err(error),
+                            Err(FrameFailure::TimedOut) => {
+                                Err(anyhow::anyhow!("XMPP protocol/backend operation timed out"))
+                            }
+                        };
+                        if stream_was_opened
+                            && !session.is_stream_open()
+                            && session.is_authenticated()
+                        {
+                            framer.reset_entity();
+                        }
+                        if !websocket_action::apply(
+                            &mut socket,
+                            &mut session,
+                            action,
+                            opening,
+                            &mut terminal_sequence,
+                            &send_cancellation,
+                        )
+                        .await
+                        {
+                            break;
+                        }
+                        session.start_post_action_tasks();
+                    },
+                    Some(Ok(Message::Ping(value))) => {
+                        if !websocket_send_live(
+                            &mut socket,
+                            Message::Pong(value),
+                                    &send_cancellation,
+                        ).await {
+                            break;
+                        }
+                    }
+                    Some(Ok(Message::Close(frame))) => {
+                        // A WebSocket-only close is an implicit XMPP close.
+                        // Preserve the resumable stream lease if XEP-0198 was
+                        // negotiated, and complete the WebSocket handshake.
+                        if terminal_sequence.begin() {
+                            let _ = websocket_send_terminal(
+                                &mut socket,
+                                Message::Close(frame),
+                            ).await;
+                        }
+                        break;
+                    }
+                    None | Some(Err(_)) => break,
+                    Some(Ok(Message::Binary(payload))) => {
+                        tracing::debug!(
+                            payload_bytes = payload.len(),
+                            "rejected binary WebSocket XMPP message before XML processing"
+                        );
+                        session.forbid_sm_resume();
+                        let opening = !session.is_stream_open();
+                        let domain = session.local_domain().to_owned();
+                        websocket_fatal_error(
+                            &mut socket,
+                            &domain,
+                            opening,
+                            northstar_xml_builder::stream::stream_error("unsupported-stanza-type"),
+                            &mut terminal_sequence,
+                        ).await;
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+            outgoing = rx.recv() => {
+                let Some(outgoing) = outgoing else { break; };
+                let outgoing = session.csi_filter_outbound(outgoing);
+                if let Some(outgoing) = outgoing {
+                    let opening = !session.is_stream_open();
+                    if !websocket_record_and_send_item(
+                        &mut socket,
+                        &mut session,
+                        &outgoing,
+                        opening,
+                        &mut terminal_sequence,
+                        &send_cancellation,
+                    )
+                    .await
+                    {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    })
+    .catch_unwind()
+    .await;
+    // A session-policy disconnect can win while a socket write is pending.
+    // Preserve resumability for transport/backpressure failures, but never for
+    // an explicit administrative or certificate-driven session revocation.
+    if signals.is_revoked() {
+        session.forbid_sm_resume();
+    }
+    if needs_shutdown_terminal_sequence(
+        actor_shutdown.is_cancelled(),
+        signals.is_revoked(),
+        &terminal_sequence,
+    ) {
+        let opened = session.is_stream_open();
+        websocket_orderly_close(&mut socket, opened, &mut terminal_sequence).await;
+    }
+    finish_protocol_session(&mut session, transport).await;
+}
+
+pub(super) async fn websocket_record_and_send_item<
+    P: StreamSession + direct_delivery::DirectWritePort,
+>(
+    socket: &mut WebSocket,
+    session: &mut P,
+    item: &northstar_stream::outbound::OutboundItem,
+    opening: bool,
+    terminal: &mut WebSocketTerminalSequence,
+    cancellation: &WebSocketSendCancellation<'_>,
+) -> bool {
+    let observation = northstar_delivery_core::native_write::Observation::new(item.durable_source);
+    direct_delivery::NativeWriteRunner::new(observation.clone(), async move {
+        let lease =
+            match direct_delivery::DirectWriteLease::prepare(session, item, &observation).await {
+                Ok(lease) => lease,
+                Err(error)
+                    if error
+                        .downcast_ref::<northstar_stream::outbound::DurableDeliverySuperseded>()
+                        .is_some() =>
+                {
+                    tracing::debug!(
+                        ?error,
+                        "superseded durable WebSocket item skipped before write"
+                    );
+                    return true;
+                }
+                Err(error) => {
+                    tracing::error!(?error, "failed to prepare durable WebSocket write");
+                    session.forbid_sm_resume();
+                    let domain = session.local_domain().to_owned();
+                    websocket_fatal_error(
+                        socket,
+                        &domain,
+                        opening,
+                        northstar_xml_builder::stream::stream_error("internal-server-error"),
+                        terminal,
+                    )
+                    .await;
+                    return false;
+                }
+            };
+        let written = match lease
+            .write(|stanza| async move {
+                anyhow::ensure!(
+                    websocket_send_live(
+                        socket,
+                        Message::Text(stanza.to_owned().into()),
+                        cancellation
+                    )
+                    .await,
+                    "native WebSocket write did not complete"
+                );
+                Ok(())
+            })
+            .await
+        {
+            Ok(written) => written,
+            Err(_) => return false,
+        };
+        written.settle(session).await;
+        true
+    })
+    .await
+}

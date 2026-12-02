@@ -1328,7 +1328,11 @@ if (/\b(?:ServerNode|Arc)\b/.test(smRuntimePolicyBody)
     || !/\bsm_runtime_policy\s*:\s*SmRuntimePolicy\b/.test(protocolSessionBody)) {
   throw new Error('ProtocolSession SM safety policy must be a narrow owned snapshot');
 }
-const nativeTransportSource = read('crates/edges/northstar-c2s/src/lib.rs');
+// The crate root, the native TCP transport and the WebSocket transport are
+// one boundary; the checks below hold wherever each declaration lives.
+const nativeTransportSource = ['lib.rs', 'native.rs', 'websocket.rs']
+  .map((file) => read(`crates/edges/northstar-c2s/src/${file}`))
+  .join('\n');
 const backpressureGuard = structBody(nativeTransportSource, 'struct BackpressureDisconnectMetric');
 if (/\bServerNode\b/.test(backpressureGuard)
     || !/\btelemetry\s*:\s*C2sBackpressureTelemetry\b/.test(backpressureGuard)) {

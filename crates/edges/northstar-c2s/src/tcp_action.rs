@@ -1,7 +1,7 @@
 //! Execute protocol actions on the ordered TCP stream shared by plain and TLS C2S.
 
 use super::direct_delivery::DirectWritePort;
-use super::{
+use super::native::{
     send, tcp_fatal_error, tcp_record_and_send, tcp_record_and_send_auth, tcp_record_and_send_item,
 };
 use anyhow::Result;

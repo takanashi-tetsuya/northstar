@@ -1,7 +1,7 @@
 //! Execute XMPP protocol actions over RFC 7395 WebSocket framing.
 
 use super::direct_delivery::DirectWritePort;
-use super::{
+use super::websocket::{
     websocket_fatal_error, websocket_orderly_close, websocket_record_and_send_item,
     websocket_send_live, websocket_send_many_and_close, WebSocketSendCancellation,
     WebSocketTerminalSequence,

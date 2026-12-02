@@ -232,6 +232,7 @@ impl ServerNode {
         let client_admission = Arc::new(northstar_stream::client_admission::ClientAdmission::new(
             client_connections,
             config.max_connections_per_ip,
+            config.connections_per_ip_ipv6_prefix,
         ));
         let connection_actors =
             northstar_runtime::connection_actors::ConnectionActorRegistry::for_transport_limits(

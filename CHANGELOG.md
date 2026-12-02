@@ -277,6 +277,11 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   and send `Vary: Origin`. A request from any other origin is terminated with
   `policy-violation`, and its preflight is refused with 403. Requests without
   `Origin`, from native clients, are unaffected.
+- Count an IPv6 client's connections against `MAX_CONNECTIONS_PER_IP` by its
+  /64 network, so rotating addresses within one network no longer escapes the
+  limit; `CONNECTIONS_PER_IP_IPV6_PREFIX` (32-128, default 64) sets the prefix
+  and 128 restores exact addresses. An IPv4-mapped IPv6 address now counts as
+  its IPv4 address.
 
 ## [0.2.0] - Release notes (publication date: GitHub Releases)
 

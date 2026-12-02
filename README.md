@@ -445,7 +445,7 @@ The most commonly changed Compose inputs are:
 | Identity/TLS | `XMPP_DOMAIN`, `SERVER_NAME`, `TLS_CERT_HOST_PATH`, `TLS_KEY_HOST_PATH` |
 | Registration | `OPEN_REGISTRATION`, `INVITATION_REQUIRED`, `REGISTRATION_RATE_PER_HOUR` |
 | Authentication | `SCRAM_ITERATIONS`, `SCRAM_SHA1_ENABLED`, FAST secret-file selectors |
-| Capacity | `MAX_CLIENT_CONNECTIONS`, `MAX_CONNECTIONS_PER_IP`, `MAX_SESSIONS_PER_ACCOUNT` |
+| Capacity | `MAX_CLIENT_CONNECTIONS`, `MAX_CONNECTIONS_PER_IP`, `CONNECTIONS_PER_IP_IPV6_PREFIX`, `MAX_SESSIONS_PER_ACCOUNT` |
 | Storage | `UPLOAD_STORAGE_BACKEND`, upload limits, S3 file-backed credentials |
 | Federation | `FEDERATION_ENABLED`, allow/deny lists, DANE and trust/CRL paths |
 | Logging | `LOG_FORMAT`, `LOG_ROTATION`, `LOG_RETENTION_FILES`, `RUST_LOG` |

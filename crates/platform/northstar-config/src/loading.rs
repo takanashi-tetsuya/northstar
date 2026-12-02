@@ -800,6 +800,9 @@ impl Config {
                 "MAX_CONNECTIONS_PER_IP must be positive and no larger than MAX_CLIENT_CONNECTIONS"
             );
         }
+        if !(32..=128).contains(&raw.connections_per_ip_ipv6_prefix) {
+            anyhow::bail!("CONNECTIONS_PER_IP_IPV6_PREFIX must be between 32 and 128");
+        }
         if !(1..=10_000).contains(&raw.max_sessions_per_account) {
             anyhow::bail!("MAX_SESSIONS_PER_ACCOUNT must be between 1 and 10000");
         }

@@ -217,6 +217,9 @@ pub(super) fn default_max_client_connections() -> usize {
 pub(super) fn default_max_connections_per_ip() -> usize {
     512
 }
+pub(super) fn default_connections_per_ip_ipv6_prefix() -> u8 {
+    64
+}
 pub(super) fn default_max_sessions_per_account() -> usize {
     64
 }

@@ -1154,3 +1154,34 @@ fn web_origin_admission_returns_the_origin_as_sent() {
         WebOriginAdmission::Rejected
     );
 }
+
+#[test]
+fn the_ipv6_admission_prefix_defaults_to_64_and_is_validated() {
+    let values = development_example();
+    let defaults: Vec<(&str, &str)> = values
+        .iter()
+        .filter(|(key, _)| key != "CONNECTIONS_PER_IP_IPV6_PREFIX")
+        .map(|(key, value)| (key.as_str(), value.as_str()))
+        .collect();
+    let config = super::Config::from_variables(&defaults).unwrap();
+    assert_eq!(config.raw.connections_per_ip_ipv6_prefix, 64);
+    for (prefix, accepted) in [("31", false), ("32", true), ("128", true), ("129", false)] {
+        let variables = development_example_with(&values, "CONNECTIONS_PER_IP_IPV6_PREFIX", prefix);
+        match super::Config::from_variables(&variables) {
+            Ok(config) => {
+                assert!(accepted, "prefix {prefix} must be refused");
+                assert_eq!(
+                    config.raw.connections_per_ip_ipv6_prefix.to_string(),
+                    prefix
+                );
+            }
+            Err(error) => {
+                assert!(!accepted, "prefix {prefix} must load: {error:#}");
+                assert!(
+                    format!("{error:#}").contains("CONNECTIONS_PER_IP_IPV6_PREFIX"),
+                    "prefix {prefix}: {error:#}"
+                );
+            }
+        }
+    }
+}

@@ -210,8 +210,9 @@ only when BOSH is enabled and `PUBLIC_URL` is HTTPS.
 ## Connection, cache and storage bounds
 
 The single-node defaults reject new work rather than allowing unbounded memory
-growth: 4,096 C2S connections globally, 512 from one IP, 64 resources for one
-account, a 30-second unauthenticated deadline, and 512 total inbound/outbound S2S streams.
+growth: 4,096 C2S connections globally, 512 from one IP (an IPv6 client is
+counted by its /64, set by `CONNECTIONS_PER_IP_IPV6_PREFIX`, and an IPv4-mapped
+address as its IPv4 address), 64 resources for one account, a 30-second unauthenticated deadline, and 512 total inbound/outbound S2S streams.
 Entity-capability, pending push and DNS maps are bounded or periodically pruned.
 Changing a password or disabling an account revokes API tokens and cancels live
 and resumable XMPP sessions. Sensitive API responses are emitted with

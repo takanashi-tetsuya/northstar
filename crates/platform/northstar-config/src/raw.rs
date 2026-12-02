@@ -369,6 +369,10 @@ pub struct RawConfig {
     #[serde(default = "default_max_connections_per_ip")]
     pub max_connections_per_ip: usize,
 
+    /// The IPv6 prefix length whose network `MAX_CONNECTIONS_PER_IP` counts as one client.
+    #[serde(default = "default_connections_per_ip_ipv6_prefix")]
+    pub connections_per_ip_ipv6_prefix: u8,
+
     #[serde(default = "default_max_sessions_per_account")]
     pub max_sessions_per_account: usize,
 

@@ -469,10 +469,6 @@ impl SessionSmHost for ServerNode {
         }
     }
 
-    fn sm_ip_binding(&self) -> &str {
-        &self.config.sm_ip_binding
-    }
-
     fn sm_pending_route_removal_signal(
         &self,
         key: &str,
@@ -499,6 +495,7 @@ impl SessionSmHost for ServerNode {
 
     fn sm_session_policy(&self) -> SmSessionPolicy {
         northstar_session_application::sm::SmSessionPolicy {
+            ip_policy: self.config.sm_ip_policy,
             require_same_device: self.config.sm_require_same_device,
             resume_timeout_seconds: self.config.sm_resume_timeout_seconds,
             live_lease_seconds: self.config.sm_live_lease_seconds,

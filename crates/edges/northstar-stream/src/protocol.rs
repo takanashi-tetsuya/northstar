@@ -122,7 +122,6 @@ pub struct PresenceSubstate {
 pub struct SmRuntimePolicy {
     pub session: SmSessionPolicy,
     pub buffer: SmBufferLimits,
-    pub ip_binding: String,
 }
 
 impl SmRuntimePolicy {
@@ -130,7 +129,6 @@ impl SmRuntimePolicy {
         Self {
             session: state.sm_session_policy(),
             buffer: state.sm_buffer_limits(),
-            ip_binding: state.sm_ip_binding().to_owned(),
         }
     }
 }

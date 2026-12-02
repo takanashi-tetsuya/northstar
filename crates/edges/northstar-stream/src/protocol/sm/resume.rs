@@ -102,7 +102,7 @@ impl<H: SessionHost> ProtocolSession<H> {
                     user_id: current_user.id,
                     peer_ip: self.peer_ip,
                     user_agent_id: self.user_agent_id,
-                    ip_binding: self.sm_runtime_policy.ip_binding.as_str(),
+                    ip_policy: self.sm_runtime_policy.session.ip_policy,
                     require_same_device: self.sm_runtime_policy.session.require_same_device,
                     claim_lease_seconds: self.sm_runtime_policy.session.claim_lease_seconds,
                 }))

@@ -507,10 +507,6 @@ mod host_ports {
             }
         }
         #[allow(clippy::too_many_arguments)]
-        fn sm_ip_binding(&self) -> &str {
-            "none"
-        }
-        #[allow(clippy::too_many_arguments)]
         fn sm_pending_route_removal_signal(
             &self,
             _key: &str,
@@ -528,6 +524,7 @@ mod host_ports {
         #[allow(clippy::too_many_arguments)]
         fn sm_session_policy(&self) -> SmSessionPolicy {
             northstar_session_application::sm::SmSessionPolicy {
+                ip_policy: northstar_session_application::sm::SmIpPolicy::None,
                 require_same_device: false,
                 resume_timeout_seconds: 60,
                 live_lease_seconds: 30,

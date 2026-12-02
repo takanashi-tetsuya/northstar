@@ -193,6 +193,8 @@ pub struct Config {
     pub raw: RawConfig,
     pub admin_command_pool_mode: AdminCommandPoolMode,
     pub storage_pool_mode: StoragePoolMode,
+    /// `SM_IP_BINDING`, parsed once when the configuration is loaded.
+    pub sm_ip_policy: SmIpPolicy,
     pub domain: String,
     pub public_url: String,
     pub websocket_allowed_origins: Vec<String>,

@@ -417,7 +417,6 @@ mod login_ports {
 mod sm_ports {
     use super::UnusedRepository;
     use anyhow::Result;
-    use northstar_config::SmIpPolicy;
     use northstar_session_application::sm::*;
     use northstar_session_core::publication::CredentialInvocation;
     use uuid::Uuid;
@@ -440,7 +439,6 @@ mod sm_ports {
         async fn claim_resume(
             &self,
             _request: SmResumeClaimRequest<'_>,
-            _ip_policy: SmIpPolicy,
         ) -> Result<SmResumeClaimOutcome> {
             assert_eq!(_request.user_id, Uuid::from_u128(303));
             assert_eq!(

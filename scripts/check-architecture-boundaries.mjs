@@ -1324,7 +1324,7 @@ const smRuntimePolicyBody = structBody(legacyAuthProtocolSource, 'struct SmRunti
 if (/\b(?:ServerNode|Arc)\b/.test(smRuntimePolicyBody)
     || !/\bsession\s*:\s*SmSessionPolicy\b/.test(smRuntimePolicyBody)
     || !/\bbuffer\s*:\s*SmBufferLimits\b/.test(smRuntimePolicyBody)
-    || !/\bip_binding\s*:\s*String\b/.test(smRuntimePolicyBody)
+    || /\bString\b/.test(smRuntimePolicyBody)
     || !/\bsm_runtime_policy\s*:\s*SmRuntimePolicy\b/.test(protocolSessionBody)) {
   throw new Error('ProtocolSession SM safety policy must be a narrow owned snapshot');
 }

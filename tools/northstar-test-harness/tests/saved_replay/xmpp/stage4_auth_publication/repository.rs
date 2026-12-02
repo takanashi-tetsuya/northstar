@@ -6,7 +6,6 @@ use northstar_auth_application::authentication::publication::{
 };
 use northstar_auth_application::authentication::*;
 use northstar_auth_core as auth;
-use northstar_config::SmIpPolicy;
 use northstar_session_application::sm::*;
 
 /// One supplied repository COMMIT child, with no timer or task. Its destructor
@@ -297,11 +296,7 @@ impl SmRepository for Repository {
     ) -> Result<SmSessionCreationOutcome> {
         Err(self.unsupported())
     }
-    async fn claim_resume(
-        &self,
-        _: SmResumeClaimRequest<'_>,
-        _: SmIpPolicy,
-    ) -> Result<SmResumeClaimOutcome> {
+    async fn claim_resume(&self, _: SmResumeClaimRequest<'_>) -> Result<SmResumeClaimOutcome> {
         Err(self.unsupported())
     }
     async fn checkpoint_session(

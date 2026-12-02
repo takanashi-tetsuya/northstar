@@ -53,8 +53,6 @@ pub trait SessionSmHost: Send + Sync + 'static {
     ) -> impl std::future::Future<Output = anyhow::Result<()>> + Send;
     /// See `ServerNode::sm_buffer_limits`.
     fn sm_buffer_limits(&self) -> SmBufferLimits;
-    /// See `ServerNode::sm_ip_binding`.
-    fn sm_ip_binding(&self) -> &str;
     /// See `LocalSessionTable::sm_pending_route_removal_signal`.
     fn sm_pending_route_removal_signal(
         &self,

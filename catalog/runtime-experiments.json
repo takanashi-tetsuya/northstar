@@ -319,13 +319,13 @@
           "id": "session-regression",
           "level": "deterministic_unit",
           "status": "declared",
-          "command": "cargo test --locked -p northstar-session-application resume_policy_releases_only_the_exact_mismatched_claim",
+          "command": "cargo test --locked -p northstar-session-application resume_claims_carry_the_configured_bindings_to_the_repository",
           "test": {
             "path": "crates/contexts/session/northstar-session-application/src/sm/tests.rs",
-            "anchor": "async fn resume_policy_releases_only_the_exact_mismatched_claim() {"
+            "anchor": "async fn resume_claims_carry_the_configured_bindings_to_the_repository() {"
           },
           "assertions": [
-            "Resume request binding is validated; matching claims pass through and only exact mismatched device claims are released, including release failures."
+            "The resume request carries the configured address policy and device binding to the repository, whose claim statement enforces them; the service neither re-checks nor releases the claim it receives."
           ],
           "artifacts": [
             "command.log",

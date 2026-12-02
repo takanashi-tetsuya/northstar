@@ -311,6 +311,7 @@ impl Fixture {
             metadata,
             policy: SmRuntimePolicy {
                 session: northstar_session_application::sm::SmSessionPolicy {
+                    ip_policy: northstar_session_application::sm::SmIpPolicy::None,
                     require_same_device: true,
                     resume_timeout_seconds: 60,
                     live_lease_seconds: 30,
@@ -321,7 +322,6 @@ impl Fixture {
                     max_unacked_bytes: 16_384,
                     max_snapshot_bytes: 32_768,
                 },
-                ip_binding: "none".to_owned(),
             },
             port: FakePort {
                 governor,

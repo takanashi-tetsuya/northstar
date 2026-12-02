@@ -34,6 +34,7 @@ fn startup_policy_fixture() -> super::Config {
         raw,
         admin_command_pool_mode: AdminCommandPoolMode::SharedUnsafeDevelopment,
         storage_pool_mode: StoragePoolMode::SharedUnsafeDevelopment,
+        sm_ip_policy: super::SmIpPolicy::Subnet,
         domain: "localhost".to_owned(),
         public_url: "http://localhost:18080".to_owned(),
         websocket_allowed_origins: Vec::new(),
@@ -1057,6 +1058,28 @@ fn from_variables_loads_only_the_given_variables() {
     assert!(error
         .to_string()
         .contains("Failed to parse config from variables"));
+}
+
+#[test]
+fn sm_ip_binding_is_parsed_once_at_load() {
+    let values = development_example();
+    for (binding, expected) in [
+        ("none", Some(super::SmIpPolicy::None)),
+        ("Exact", Some(super::SmIpPolicy::Exact)),
+        (" subnet ", Some(super::SmIpPolicy::Subnet)),
+        ("prefix", None),
+    ] {
+        let variables = development_example_with(&values, "SM_IP_BINDING", binding);
+        match (super::Config::from_variables(&variables), expected) {
+            (Ok(config), Some(expected)) => assert_eq!(config.sm_ip_policy, expected),
+            (Err(error), None) => assert!(
+                format!("{error:#}").contains("SM_IP_BINDING must be one of"),
+                "{binding}: {error:#}"
+            ),
+            (Ok(config), None) => panic!("{binding} loaded as {:?}", config.sm_ip_policy),
+            (Err(error), Some(_)) => panic!("{binding} must load: {error:#}"),
+        }
+    }
 }
 
 #[test]

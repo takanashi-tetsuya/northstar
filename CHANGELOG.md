@@ -265,6 +265,12 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
 - Answer a BOSH session request refused for lack of capacity with the
   XEP-0124 condition `policy-violation`, as the other capacity refusals
   already did, instead of the undefined `resource-constraint`.
+- Keep renewing the other clustered session routes when one renewal fails;
+  the pass stops early only after three failures in a row, and the node
+  still reports itself not ready until a pass succeeds.
+- Finish every other claimed row of an account-wide, global or
+  authorization-generation SM teardown when one row's effects fail, then
+  report the failure; the failed row is retried after its lease.
 
 ## [0.2.0] - Release notes (publication date: GitHub Releases)
 

@@ -155,7 +155,7 @@ impl<R: SmTeardownRepository> SmTeardownService<R> {
         &self,
         user_id: Uuid,
         generation_exclusive: i64,
-        mut render: Render,
+        render: Render,
     ) -> Result<usize>
     where
         Render: FnMut(R::Snapshot) -> RenderFuture + Send,
@@ -165,88 +165,97 @@ impl<R: SmTeardownRepository> SmTeardownService<R> {
             generation_exclusive > 0,
             "invalid SM authorization-generation teardown fence"
         );
-        let deadline =
-            tokio::time::Instant::now() + Duration::from_secs(self.lease_seconds.saturating_add(2));
-        let mut total = 0usize;
-        loop {
-            let batch = self
-                .repository
-                .take_before_generation(user_id, generation_exclusive, self.lease_seconds)
-                .await?;
-            total = total.saturating_add(batch.snapshots.len());
-            for snapshot in batch.snapshots {
-                self.finish(snapshot, &mut render).await?;
-            }
-            if batch.pending == 0
-                && self
-                    .repository
-                    .count_before_generation(user_id, generation_exclusive)
-                    .await?
-                    == 0
-            {
-                return Ok(total);
-            }
-            ensure!(
-                tokio::time::Instant::now() < deadline,
-                "generation-fenced SM teardown claims did not quiesce before the deadline"
-            );
-            tokio::time::sleep(Duration::from_millis(25)).await;
-        }
+        let repository = &self.repository;
+        let lease_seconds = self.lease_seconds;
+        self.drain(
+            || repository.take_before_generation(user_id, generation_exclusive, lease_seconds),
+            || repository.count_before_generation(user_id, generation_exclusive),
+            render,
+            "generation-fenced SM teardown claims did not quiesce before the deadline",
+        )
+        .await
     }
 
-    pub async fn revoke_all<Render, RenderFuture>(&self, mut render: Render) -> Result<usize>
+    pub async fn revoke_all<Render, RenderFuture>(&self, render: Render) -> Result<usize>
     where
         Render: FnMut(R::Snapshot) -> RenderFuture + Send,
         RenderFuture: Future<Output = Result<()>> + Send,
     {
-        let deadline =
-            tokio::time::Instant::now() + Duration::from_secs(self.lease_seconds.saturating_add(2));
-        let mut total = 0usize;
-        loop {
-            let batch = self.repository.take_all(self.lease_seconds).await?;
-            total = total.saturating_add(batch.snapshots.len());
-            for snapshot in batch.snapshots {
-                self.finish(snapshot, &mut render).await?;
-            }
-            if batch.pending == 0 && self.repository.count_all().await? == 0 {
-                return Ok(total);
-            }
-            ensure!(
-                tokio::time::Instant::now() < deadline,
-                "global durable SM teardown claims did not quiesce before the deadline"
-            );
-            tokio::time::sleep(Duration::from_millis(25)).await;
-        }
+        let repository = &self.repository;
+        let lease_seconds = self.lease_seconds;
+        self.drain(
+            || repository.take_all(lease_seconds),
+            || repository.count_all(),
+            render,
+            "global durable SM teardown claims did not quiesce before the deadline",
+        )
+        .await
     }
 
     pub async fn revoke_user<Render, RenderFuture>(
         &self,
         user_id: Uuid,
-        mut render: Render,
+        render: Render,
     ) -> Result<usize>
     where
+        Render: FnMut(R::Snapshot) -> RenderFuture + Send,
+        RenderFuture: Future<Output = Result<()>> + Send,
+    {
+        let repository = &self.repository;
+        let lease_seconds = self.lease_seconds;
+        self.drain(
+            || repository.take_user(user_id, lease_seconds),
+            || repository.count_user(user_id),
+            render,
+            "durable SM account teardown claims did not quiesce before the deadline",
+        )
+        .await
+    }
+
+    /// Takes and finishes batches until no row is left within the lease.
+    ///
+    /// A failed effect leaves its row leased for a retry; the other rows are
+    /// still finished, and the first failure is reported once a take returns
+    /// nothing more (or the deadline passes), since the failed rows cannot
+    /// quiesce before their lease expires.
+    async fn drain<Take, TakeFuture, Remaining, RemainingFuture, Render, RenderFuture>(
+        &self,
+        mut take: Take,
+        mut remaining: Remaining,
+        mut render: Render,
+        stalled: &'static str,
+    ) -> Result<usize>
+    where
+        Take: FnMut() -> TakeFuture,
+        TakeFuture: Future<Output = Result<SmTeardownBatch<R::Snapshot>>>,
+        Remaining: FnMut() -> RemainingFuture,
+        RemainingFuture: Future<Output = Result<i64>>,
         Render: FnMut(R::Snapshot) -> RenderFuture + Send,
         RenderFuture: Future<Output = Result<()>> + Send,
     {
         let deadline =
             tokio::time::Instant::now() + Duration::from_secs(self.lease_seconds.saturating_add(2));
         let mut total = 0usize;
+        let mut first_error = None;
         loop {
-            let batch = self
-                .repository
-                .take_user(user_id, self.lease_seconds)
-                .await?;
-            total = total.saturating_add(batch.snapshots.len());
+            let batch = take().await?;
+            let taken = batch.snapshots.len();
+            total = total.saturating_add(taken);
             for snapshot in batch.snapshots {
-                self.finish(snapshot, &mut render).await?;
+                if let Err(error) = self.finish(snapshot, &mut render).await {
+                    tracing::warn!(?error, "SM teardown will be retried after its lease");
+                    first_error.get_or_insert(error);
+                }
             }
-            if batch.pending == 0 && self.repository.count_user(user_id).await? == 0 {
+            if first_error.is_none() && batch.pending == 0 && remaining().await? == 0 {
                 return Ok(total);
             }
-            ensure!(
-                tokio::time::Instant::now() < deadline,
-                "durable SM account teardown claims did not quiesce before the deadline"
-            );
+            if taken == 0 || tokio::time::Instant::now() >= deadline {
+                if let Some(error) = first_error.take() {
+                    return Err(error);
+                }
+            }
+            ensure!(tokio::time::Instant::now() < deadline, stalled);
             tokio::time::sleep(Duration::from_millis(25)).await;
         }
     }
@@ -572,6 +581,12 @@ mod tests {
                     snapshots: vec![claimed.clone()],
                     pending: 0,
                 },
+                // The failed row stays leased: the next take finds nothing
+                // and the pass reports the failure.
+                SmTeardownBatch {
+                    snapshots: vec![],
+                    pending: 1,
+                },
                 SmTeardownBatch {
                     snapshots: vec![claimed.clone()],
                     pending: 0,
@@ -592,6 +607,70 @@ mod tests {
             .unwrap();
         assert_eq!(completed, 1);
         assert_eq!(trace.lock().unwrap().finalized, [claimed.0]);
+    }
+
+    #[tokio::test]
+    async fn fenced_revocations_finish_every_claim_before_reporting_the_first_failure() {
+        let user_id = Uuid::new_v4();
+        for scope in ["generation", "account", "global"] {
+            let failed = snapshot();
+            let later = snapshot();
+            let next_batch = snapshot();
+            let batches = || {
+                VecDeque::from([
+                    SmTeardownBatch {
+                        snapshots: vec![failed.clone(), later.clone()],
+                        pending: 0,
+                    },
+                    SmTeardownBatch {
+                        snapshots: vec![next_batch.clone()],
+                        pending: 1,
+                    },
+                    SmTeardownBatch {
+                        snapshots: vec![],
+                        pending: 1,
+                    },
+                ])
+            };
+            let trace = Arc::new(Mutex::new(match scope {
+                "generation" => Trace {
+                    batches: batches(),
+                    ..Trace::default()
+                },
+                "account" => Trace {
+                    user_batches: batches(),
+                    ..Trace::default()
+                },
+                _ => Trace {
+                    all_batches: batches(),
+                    ..Trace::default()
+                },
+            }));
+            let service = SmTeardownService::new(FakeRepository(Arc::clone(&trace)), 2);
+            let failed_id = failed.0.session_id;
+            let render = move |snapshot: Snapshot| async move {
+                if snapshot.0.session_id == failed_id {
+                    anyhow::bail!("presence failed");
+                }
+                Ok(())
+            };
+            let error = match scope {
+                "generation" => service.revoke_before_generation(user_id, 7, render).await,
+                "account" => service.revoke_user(user_id, render).await,
+                _ => service.revoke_all(render).await,
+            }
+            .expect_err("the failed effect is reported");
+            assert_eq!(error.to_string(), "presence failed", "{scope}");
+            let trace = trace.lock().unwrap();
+            // Every other claim of the pass is finalized; the failed row is
+            // left leased for a retry and no count is consulted.
+            assert_eq!(trace.finalized, [later.0, next_batch.0], "{scope}");
+            assert_eq!(
+                trace.takes.len() + trace.user_takes.len() + trace.all_takes.len(),
+                3,
+                "{scope}"
+            );
+        }
     }
 
     #[tokio::test]

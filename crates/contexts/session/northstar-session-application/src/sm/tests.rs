@@ -1,7 +1,6 @@
 use super::{
-    same_device_binding_matches, BindingFinalizationOutcome, BindingReservationOutcome,
-    CredentialInvocation, SmAuthorityBroker, SmAuthorityNotification, SmResumeFinalizationOutcome,
-    SmResumeFinalizationRequest, SmService,
+    BindingFinalizationOutcome, BindingReservationOutcome, CredentialInvocation, SmAuthorityBroker,
+    SmAuthorityNotification, SmResumeFinalizationOutcome, SmResumeFinalizationRequest, SmService,
 };
 use anyhow::Result;
 use std::{
@@ -155,27 +154,6 @@ fn authority_notification_payload_is_minimal_and_schema_scoped() {
     .is_err());
 }
 
-#[test]
-fn strict_same_device_precheck_rejects_every_unprovable_binding() {
-    let device = Uuid::new_v4();
-    assert!(same_device_binding_matches(
-        Some(device),
-        Some(device),
-        true
-    ));
-    assert!(!same_device_binding_matches(None, Some(device), true));
-    assert!(!same_device_binding_matches(Some(device), None, true));
-    assert!(!same_device_binding_matches(
-        Some(device),
-        Some(Uuid::new_v4()),
-        true
-    ));
-    // Compatibility is an explicit operator choice, not an implicit
-    // exception inside strict mode.
-    assert!(same_device_binding_matches(None, None, false));
-    assert!(same_device_binding_matches(None, Some(device), false));
-}
-
 #[derive(Clone, Copy)]
 enum CredentialCut {
     PreCommitError,
@@ -188,7 +166,6 @@ struct ResumeRepository {
     device: Uuid,
     session: Uuid,
     token: Uuid,
-    fail_release: bool,
     calls: std::sync::Mutex<Vec<&'static str>>,
 }
 
@@ -199,10 +176,11 @@ impl super::SmRepository for ResumeRepository {
 
     async fn claim_resume(
         &self,
-        _request: super::SmResumeClaimRequest<'_>,
-        policy: super::SmIpPolicy,
+        request: super::SmResumeClaimRequest<'_>,
     ) -> anyhow::Result<super::SmResumeClaimOutcome> {
-        assert_eq!(policy, super::SmIpPolicy::Exact);
+        assert_eq!(request.ip_policy, super::SmIpPolicy::Exact);
+        assert!(request.require_same_device);
+        assert_eq!(request.user_agent_id, Some(self.device));
         self.calls.lock().unwrap().push("claim");
         Ok(super::SmResumeClaimOutcome::Claimed(Box::new(
             super::SmResumeClaim {
@@ -232,7 +210,6 @@ impl super::SmRepository for ResumeRepository {
     async fn release_claim(&self, session: Uuid, token: Uuid) -> anyhow::Result<()> {
         assert_eq!((session, token), (self.session, self.token));
         self.calls.lock().unwrap().push("release");
-        anyhow::ensure!(!self.fail_release, "release failed");
         Ok(())
     }
     async fn create_session(
@@ -538,7 +515,6 @@ async fn observed_sm_services_preserve_exact_requests_and_commit_cuts() {
                     device: Uuid::from_u128(4),
                     session: Uuid::from_u128(6),
                     token: Uuid::from_u128(8),
-                    fail_release: false,
                     calls: std::sync::Mutex::new(Vec::new()),
                 },
                 "public".into(),
@@ -655,64 +631,35 @@ async fn observed_sm_services_preserve_exact_requests_and_commit_cuts() {
 }
 
 #[tokio::test]
-async fn resume_policy_releases_only_the_exact_mismatched_claim() {
+async fn resume_claims_carry_the_configured_bindings_to_the_repository() {
     let device = Uuid::new_v4();
-    let requested_device = Uuid::new_v4();
-    for fail_release in [false, true] {
-        let service = SmService::new(
-            ResumeRepository {
-                credential_cut: None,
-                device,
-                session: Uuid::new_v4(),
-                token: Uuid::new_v4(),
-                fail_release,
-                calls: std::sync::Mutex::new(Vec::new()),
-            },
-            "public".into(),
-        )
-        .unwrap();
-        let request = |user_agent_id, ip_binding| super::SmResumeClaimRequest {
+    let service = SmService::new(
+        ResumeRepository {
+            credential_cut: None,
+            device,
+            session: Uuid::new_v4(),
+            token: Uuid::new_v4(),
+            calls: std::sync::Mutex::new(Vec::new()),
+        },
+        "public".into(),
+    )
+    .unwrap();
+    // The repository decides the address and device bindings in the claim
+    // statement; the service neither re-checks nor releases what it claimed.
+    let outcome = service
+        .claim_resume(super::SmResumeClaimRequest {
             token_hash: &[7; 32],
             user_id: Uuid::new_v4(),
             peer_ip: "127.0.0.1".parse().unwrap(),
-            user_agent_id,
-            ip_binding,
+            user_agent_id: Some(device),
+            ip_policy: super::SmIpPolicy::Exact,
             require_same_device: true,
             claim_lease_seconds: 10,
-        };
-        assert!(service
-            .claim_resume(request(Some(device), "invalid"))
-            .await
-            .is_err());
-        assert!(service.repository.calls.lock().unwrap().is_empty());
-        assert!(matches!(
-            service
-                .claim_resume(request(Some(device), "exact"))
-                .await
-                .unwrap(),
-            super::SmResumeClaimOutcome::Claimed(_)
-        ));
-        assert_eq!(*service.repository.calls.lock().unwrap(), ["claim"]);
-        service.repository.calls.lock().unwrap().clear();
-        let result = service
-            .claim_resume(request(Some(requested_device), "exact"))
-            .await;
-        if fail_release {
-            assert!(
-                result.is_err(),
-                "failed release must not be reported as a clean rejection"
-            );
-        } else {
-            assert!(matches!(
-                result.unwrap(),
-                super::SmResumeClaimOutcome::Rejected
-            ));
-        }
-        assert_eq!(
-            *service.repository.calls.lock().unwrap(),
-            ["claim", "release"]
-        );
-    }
+        })
+        .await
+        .unwrap();
+    assert!(matches!(outcome, super::SmResumeClaimOutcome::Claimed(_)));
+    assert_eq!(*service.repository.calls.lock().unwrap(), ["claim"]);
 }
 
 #[tokio::test]
@@ -727,7 +674,6 @@ async fn observed_finalization_rejects_mismatched_preparation_without_fallback()
                     device: Uuid::from_u128(4),
                     session: Uuid::from_u128(6),
                     token: Uuid::from_u128(8),
-                    fail_release: false,
                     calls: std::sync::Mutex::new(Vec::new()),
                 },
                 "public".into(),

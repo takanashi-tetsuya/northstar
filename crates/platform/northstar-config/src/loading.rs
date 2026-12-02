@@ -754,9 +754,9 @@ impl Config {
                 "SM snapshot, process-memory, and recovery-queue byte limits are inconsistent"
             );
         }
-        if crate::SmIpPolicy::parse(&raw.sm_ip_binding).is_none() {
+        let Some(sm_ip_policy) = crate::SmIpPolicy::parse(&raw.sm_ip_binding) else {
             anyhow::bail!("SM_IP_BINDING must be one of: none, exact, subnet");
-        }
+        };
         if !(60..=86_400).contains(&raw.turn_credentials_ttl_seconds) {
             anyhow::bail!("TURN_CREDENTIALS_TTL_SECONDS must be between 60 and 86400");
         }
@@ -1127,6 +1127,7 @@ impl Config {
             raw,
             admin_command_pool_mode,
             storage_pool_mode,
+            sm_ip_policy,
             domain,
             public_url,
             websocket_allowed_origins,

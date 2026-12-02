@@ -4,7 +4,7 @@ pub mod ownership;
 
 use anyhow::Result;
 use dashmap::mapref::entry::Entry;
-use northstar_config::SmIpPolicy;
+pub use northstar_config::SmIpPolicy;
 pub use northstar_session_core::finalization::{
     ActivatedSmSession, BindingFinalizationOutcome, SmResumeFinalizationCommit,
     SmResumeFinalizationOutcome, SmResumeFinalizationRequest,
@@ -222,7 +222,7 @@ pub struct SmResumeClaimRequest<'a> {
     pub user_id: Uuid,
     pub peer_ip: IpAddr,
     pub user_agent_id: Option<Uuid>,
-    pub ip_binding: &'a str,
+    pub ip_policy: SmIpPolicy,
     pub require_same_device: bool,
     pub claim_lease_seconds: u64,
 }
@@ -533,15 +533,6 @@ struct SmAuthorityNotification {
     state_version: i64,
 }
 
-fn same_device_binding_matches(
-    stored: Option<Uuid>,
-    requested: Option<Uuid>,
-    require_same_device: bool,
-) -> bool {
-    !require_same_device
-        || matches!((stored, requested), (Some(left), Some(right)) if left == right)
-}
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum BindingReservationOutcome {
     Reserved,
@@ -565,10 +556,11 @@ pub trait SmRepository: Send + Sync {
         &self,
         request: SmSessionCreationRequest<'_>,
     ) -> impl std::future::Future<Output = Result<SmSessionCreationOutcome>> + Send;
+    /// Claims the resumable session the token names. The repository decides
+    /// the peer-address and same-device bindings with the claim itself.
     fn claim_resume(
         &self,
         request: SmResumeClaimRequest<'_>,
-        ip_policy: SmIpPolicy,
     ) -> impl std::future::Future<Output = Result<SmResumeClaimOutcome>> + Send;
     #[allow(clippy::too_many_arguments)]
     fn checkpoint_session(
@@ -696,24 +688,7 @@ impl<R: SmRepository> SmService<R> {
         &self,
         request: SmResumeClaimRequest<'_>,
     ) -> Result<SmResumeClaimOutcome> {
-        let ip_policy = SmIpPolicy::parse(request.ip_binding)
-            .ok_or_else(|| anyhow::anyhow!("invalid configured SM IP binding"))?;
-        let requested_device = request.user_agent_id;
-        let require_same_device = request.require_same_device;
-        let outcome = self.repository.claim_resume(request, ip_policy).await?;
-        if let SmResumeClaimOutcome::Claimed(claim) = &outcome {
-            if !same_device_binding_matches(
-                claim.user_agent_id,
-                requested_device,
-                require_same_device,
-            ) {
-                self.repository
-                    .release_claim(claim.session_id, claim.claim_token)
-                    .await?;
-                return Ok(SmResumeClaimOutcome::Rejected);
-            }
-        }
-        Ok(outcome)
+        self.repository.claim_resume(request).await
     }
     #[allow(clippy::too_many_arguments)]
     pub async fn checkpoint_session(
@@ -943,6 +918,7 @@ pub struct SmBufferLimits {
 /// The SM resumption and admission policy of one connection.
 #[derive(Clone, Copy)]
 pub struct SmSessionPolicy {
+    pub ip_policy: SmIpPolicy,
     pub require_same_device: bool,
     pub resume_timeout_seconds: u64,
     pub live_lease_seconds: u64,

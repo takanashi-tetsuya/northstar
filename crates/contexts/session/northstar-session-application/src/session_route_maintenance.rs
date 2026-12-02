@@ -52,47 +52,91 @@ impl<P: SessionRouteRenewalPort> SessionRouteRenewalService<P> {
 
     /// Authority renewal precedes projection. A rejected projection releases
     /// the exact authority claim; an unavailable projection does the same best-
-    /// effort compensation and stops the pass for the supervisor to fence
-    /// readiness. A lost exact route cancels only its local stream.
+    /// effort compensation. A lost exact route cancels only its local stream.
+    ///
+    /// A failed renewal does not end the pass: the routes after it are still
+    /// renewed, and the first failure is returned once the pass is over so the
+    /// supervisor fences readiness. Only [`CONSECUTIVE_FAILURE_BUDGET`]
+    /// failures in a row, the shape of an outage of PostgreSQL or the
+    /// projection store, stop the pass early.
     pub async fn renew_all(&self, leases: Vec<SessionRouteLease>) -> Result<()> {
+        let attempted = leases.len();
+        let mut failed = 0usize;
+        let mut consecutive = 0usize;
+        let mut first_error = None;
         for lease in leases {
-            let Some(authority_token) = self
-                .port
-                .renew_authority(&lease.full_jid, lease.connection_id)
-                .await?
-            else {
-                cancel_lost_route(&lease);
-                continue;
-            };
-            match self
-                .port
-                .refresh_projection(
-                    &lease.full_jid,
-                    lease.activity_age_seconds,
-                    lease.connection_id,
-                )
-                .await
-            {
-                Ok(true) => {}
-                Ok(false) => {
-                    let _ = self
-                        .port
-                        .release_authority(&lease.full_jid, lease.connection_id, authority_token)
-                        .await;
-                    cancel_lost_route(&lease);
-                }
+            match self.renew(&lease).await {
+                Ok(()) => consecutive = 0,
                 Err(error) => {
-                    let _ = self
-                        .port
-                        .release_authority(&lease.full_jid, lease.connection_id, authority_token)
-                        .await;
-                    return Err(error);
+                    failed += 1;
+                    consecutive += 1;
+                    tracing::warn!(
+                        ?error,
+                        connection_id = %lease.connection_id,
+                        "session route renewal failed"
+                    );
+                    first_error.get_or_insert(error);
+                    if consecutive >= CONSECUTIVE_FAILURE_BUDGET {
+                        break;
+                    }
                 }
             }
         }
-        Ok(())
+        match first_error {
+            None => Ok(()),
+            Some(error) => {
+                tracing::warn!(
+                    failed,
+                    attempted,
+                    stopped_early = consecutive >= CONSECUTIVE_FAILURE_BUDGET,
+                    "session route renewal pass failed"
+                );
+                Err(error)
+            }
+        }
+    }
+
+    async fn renew(&self, lease: &SessionRouteLease) -> Result<()> {
+        let Some(authority_token) = self
+            .port
+            .renew_authority(&lease.full_jid, lease.connection_id)
+            .await?
+        else {
+            cancel_lost_route(lease);
+            return Ok(());
+        };
+        match self
+            .port
+            .refresh_projection(
+                &lease.full_jid,
+                lease.activity_age_seconds,
+                lease.connection_id,
+            )
+            .await
+        {
+            Ok(true) => Ok(()),
+            Ok(false) => {
+                let _ = self
+                    .port
+                    .release_authority(&lease.full_jid, lease.connection_id, authority_token)
+                    .await;
+                cancel_lost_route(lease);
+                Ok(())
+            }
+            Err(error) => {
+                let _ = self
+                    .port
+                    .release_authority(&lease.full_jid, lease.connection_id, authority_token)
+                    .await;
+                Err(error)
+            }
+        }
     }
 }
+
+/// Renewal failures in a row after which a pass stops; see
+/// [`SessionRouteRenewalService::renew_all`].
+pub const CONSECUTIVE_FAILURE_BUDGET: usize = 3;
 
 fn cancel_lost_route(lease: &SessionRouteLease) {
     tracing::warn!(
@@ -255,23 +299,18 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn redis_outage_compensates_and_stops_pass_until_retry() {
+    async fn an_isolated_projection_failure_is_compensated_and_the_pass_continues() {
         let first = Uuid::new_v4();
         let second = Uuid::new_v4();
         let third = Uuid::new_v4();
         let second_cancel = CancellationToken::new();
         let third_cancel = CancellationToken::new();
         let port = FaultPort {
-            authority: Mutex::new(VecDeque::from([
-                Ok(Some(token(100))),
-                Ok(Some(token(101))),
-                Ok(Some(token(102))),
-                Ok(Some(token(103))),
-                Ok(Some(token(104))),
-            ])),
+            authority: Mutex::new((100..106).map(|epoch| Ok(Some(token(epoch)))).collect()),
             projection: Mutex::new(VecDeque::from([
                 Ok(true),
-                Err(anyhow::anyhow!("injected Redis outage")),
+                Err(anyhow::anyhow!("injected Redis failure")),
+                Ok(true),
                 Ok(true),
                 Ok(true),
                 Ok(true),
@@ -289,7 +328,7 @@ mod tests {
             ])
             .await
             .unwrap_err();
-        assert!(error.to_string().contains("injected Redis outage"));
+        assert_eq!(error.to_string(), "injected Redis failure");
         assert!(!second_cancel.is_cancelled());
         assert!(!third_cancel.is_cancelled());
         assert_eq!(
@@ -299,7 +338,9 @@ mod tests {
                 Call::Projection(first),
                 Call::Authority(second),
                 Call::Projection(second),
-                Call::Release(second, token(101))
+                Call::Release(second, token(101)),
+                Call::Authority(third),
+                Call::Projection(third),
             ]
         );
 
@@ -311,8 +352,56 @@ mod tests {
             ])
             .await
             .unwrap();
-        assert_eq!(port.calls.lock().unwrap().len(), 11);
+        assert_eq!(port.calls.lock().unwrap().len(), 13);
         assert!(!second_cancel.is_cancelled());
         assert!(!third_cancel.is_cancelled());
+    }
+
+    #[tokio::test]
+    async fn consecutive_failures_stop_the_pass_at_the_budget() {
+        let connections: Vec<Uuid> = (0..CONSECUTIVE_FAILURE_BUDGET + 2)
+            .map(|_| Uuid::new_v4())
+            .collect();
+        let port = FaultPort {
+            authority: Mutex::new(VecDeque::from([
+                Ok(Some(token(1))),
+                Err(anyhow::anyhow!("injected PostgreSQL outage")),
+                Ok(Some(token(3))),
+            ])),
+            projection: Mutex::new(VecDeque::from([
+                Err(anyhow::anyhow!("injected Redis outage")),
+                Err(anyhow::anyhow!("injected Redis outage")),
+            ])),
+            release: Mutex::new(VecDeque::from([
+                Err(anyhow::anyhow!("release failed")),
+                Ok(()),
+            ])),
+            calls: Mutex::new(Vec::new()),
+        };
+
+        let error = SessionRouteRenewalService::new(&port)
+            .renew_all(
+                connections
+                    .iter()
+                    .map(|&id| lease(id, CancellationToken::new()))
+                    .collect(),
+            )
+            .await
+            .unwrap_err();
+        // The first failure is reported; the routes after the budget are not
+        // touched in this pass.
+        assert_eq!(error.to_string(), "injected Redis outage");
+        assert_eq!(
+            *port.calls.lock().unwrap(),
+            vec![
+                Call::Authority(connections[0]),
+                Call::Projection(connections[0]),
+                Call::Release(connections[0], token(1)),
+                Call::Authority(connections[1]),
+                Call::Authority(connections[2]),
+                Call::Projection(connections[2]),
+                Call::Release(connections[2], token(3)),
+            ]
+        );
     }
 }

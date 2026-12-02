@@ -305,6 +305,7 @@ impl Recorder {
         let mut sm = SmSubstate::default();
         let mut policy = SmRuntimePolicy {
             session: northstar_session_application::sm::SmSessionPolicy {
+                ip_policy: northstar_session_application::sm::SmIpPolicy::None,
                 require_same_device: true,
                 resume_timeout_seconds: 60,
                 live_lease_seconds: 30,
@@ -315,7 +316,6 @@ impl Recorder {
                 max_unacked_bytes: 16_384,
                 max_snapshot_bytes: 32_768,
             },
-            ip_binding: "none".into(),
         };
         let governor = if let Some(config) = config {
             metadata.peer_ip = Some(config.peer_ip.parse()?);
@@ -329,6 +329,10 @@ impl Recorder {
             *sm.session_id_shared.write().unwrap() = sm.db_id;
             policy = SmRuntimePolicy {
                 session: northstar_session_application::sm::SmSessionPolicy {
+                    ip_policy: northstar_session_application::sm::SmIpPolicy::parse(
+                        &config.ip_binding,
+                    )
+                    .context("invalid saved SM IP binding")?,
                     require_same_device: config.require_same_device,
                     resume_timeout_seconds: config.resume_timeout_seconds,
                     live_lease_seconds: config.live_lease_seconds,
@@ -339,7 +343,6 @@ impl Recorder {
                     max_unacked_bytes: config.max_unacked_bytes as usize,
                     max_snapshot_bytes: config.max_snapshot_bytes as usize,
                 },
-                ip_binding: config.ip_binding.clone(),
             };
             let value = &config.governor;
             let governor = SmMemoryGovernor::new(

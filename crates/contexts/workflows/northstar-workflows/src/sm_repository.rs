@@ -4,7 +4,6 @@ use northstar_auth_application::authentication::publication::{
     credential_error, CredentialInvocation, CredentialPreparation, CredentialRollbackSite,
     PreparationResult,
 };
-use northstar_config::SmIpPolicy;
 use northstar_session_application::sm::*;
 use sqlx::PgPool;
 use std::sync::Arc;
@@ -403,7 +402,6 @@ impl SmRepository for PostgresSmRepository {
     async fn claim_resume(
         &self,
         request: SmResumeClaimRequest<'_>,
-        ip_policy: SmIpPolicy,
     ) -> Result<SmResumeClaimOutcome> {
         Ok(
             match crate::sm::claim_sm_session_status(
@@ -412,7 +410,7 @@ impl SmRepository for PostgresSmRepository {
                 request.user_id,
                 request.peer_ip,
                 request.user_agent_id,
-                ip_policy,
+                request.ip_policy,
                 request.require_same_device,
                 request.claim_lease_seconds,
             )

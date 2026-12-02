@@ -1,4 +1,7 @@
-use super::{finish_live_session_release, run_cleanup_step, CleanupRecovery, CleanupReport};
+use super::{
+    finish_live_session_release, run_cleanup_step, CleanupRecovery, CleanupReport,
+    SuspensionDisposition,
+};
 use std::sync::Arc;
 use uuid::Uuid;
 
@@ -72,17 +75,25 @@ async fn only_completed_steps_without_failures_can_restore_cleanup_health() {
 }
 
 #[tokio::test]
-async fn unowned_or_suspended_cleanup_never_polls_the_exact_database_release() {
+async fn unowned_suspended_or_pending_cleanup_never_polls_the_exact_database_release() {
     let registry = cleanup_observer();
     for _ in 0..3 {
         registry.observer_error("session-cleanup", "existing real cleanup debt");
     }
     // The release step fails like a closed database pool once polled. The
     // same lazy release boundary used by finish must leave it untouched.
-    for (may_own, suspended) in [(false, false), (false, true), (true, true)] {
+    // A pending suspension is retried by the recovery queue, which needs
+    // the exact live lease to commit; cleanup must leave it in place.
+    for (may_own, disposition) in [
+        (false, SuspensionDisposition::Terminal),
+        (false, SuspensionDisposition::Suspended),
+        (false, SuspensionDisposition::Pending),
+        (true, SuspensionDisposition::Suspended),
+        (true, SuspensionDisposition::Pending),
+    ] {
         let polled = std::cell::Cell::new(false);
         let mut report = CleanupReport::default();
-        finish_live_session_release(may_own, suspended, async {
+        finish_live_session_release(may_own, disposition, async {
             let _ = run_cleanup_step(
                 tokio::time::Instant::now() + std::time::Duration::from_secs(1),
                 "release-live-session",
@@ -107,7 +118,7 @@ async fn unowned_or_suspended_cleanup_never_polls_the_exact_database_release() {
     }
     let polled = std::cell::Cell::new(false);
     let mut owned = CleanupReport::default();
-    finish_live_session_release(true, false, async {
+    finish_live_session_release(true, SuspensionDisposition::Terminal, async {
         let _ = run_cleanup_step(
             tokio::time::Instant::now() + std::time::Duration::from_secs(1),
             "release-live-session",

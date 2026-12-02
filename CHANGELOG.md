@@ -237,6 +237,10 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   resume fails, as it could when the server was short of memory. The rooms
   stay with the suspended stream, so a later resume can still restore them,
   instead of being left half-moved.
+- Keep a stream resumable when storing its XEP-0198 state times out as the
+  client disconnects. Contacts no longer see it go offline, and the retry no
+  longer fails because the session's lease was already released. If the
+  state is never stored, the session ends when it would have expired.
 - Advertise the FAST exporter mechanism before the endpoint and unbound
   ones, so clients that follow the server's order use the only token proof
   bound to its connection. All three mechanisms remain available.

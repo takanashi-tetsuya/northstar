@@ -169,14 +169,38 @@ pub struct QuiescedSessionCleanup {
     revoke_sm_session: Option<Uuid>,
 }
 
+/// Who owns the stream's terminal presence and its exact live lease once
+/// the durable suspension step has run.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum SuspensionDisposition {
+    /// No suspension committed: this cleanup publishes unavailable and
+    /// releases the exact live lease.
+    Terminal,
+    /// PostgreSQL owns the resumable stream and extended its live lease.
+    Suspended,
+    /// The suspension step timed out or failed and the recovery queue
+    /// retries it. The first attempt may have committed, and a retry needs
+    /// the live lease, so cleanup leaves the lease and the presence to that
+    /// retry. If no attempt commits, the expired SM teardown publishes the
+    /// terminal presence from the durable row.
+    Pending,
+}
+
+impl SuspensionDisposition {
+    fn cleanup_owns_terminal(self) -> bool {
+        self == Self::Terminal
+    }
+}
+
 /// Keep the exact release future completely unpolled for transports that
-/// never attempted a lease, and for streams whose lease was suspended.
+/// never attempted a lease, and for streams whose lease was suspended or
+/// whose suspension is still pending.
 async fn finish_live_session_release(
     may_own: bool,
-    suspended: bool,
+    disposition: SuspensionDisposition,
     release: impl std::future::Future<Output = ()>,
 ) {
-    if may_own && !suspended {
+    if may_own && disposition.cleanup_owns_terminal() {
         release.await;
     }
 }
@@ -355,7 +379,7 @@ impl<P: SessionCleanupPorts> SessionCleanupService<P> {
         let mix_presence_epoch = Arc::clone(&work.mix_presence_gate).lock_owned().await;
         drop(mix_presence_epoch);
 
-        let mut suspended = false;
+        let mut disposition = SuspensionDisposition::Terminal;
         if let Some(suspension) = work.durable_suspension {
             let DurableSuspension {
                 session_id,
@@ -424,7 +448,7 @@ impl<P: SessionCleanupPorts> SessionCleanupService<P> {
                             // PostgreSQL now owns the resumable stream and its
                             // deployment-capacity lease even if MUC soft-state
                             // promotion below needs reconciliation.
-                            suspended = true;
+                            disposition = SuspensionDisposition::Suspended;
                             let promotion_endpoints = endpoints.clone();
                             let promotion_ports = &self.ports;
                             let promotion = self
@@ -452,7 +476,7 @@ impl<P: SessionCleanupPorts> SessionCleanupService<P> {
                                         .expect("SM suspension owns its capacity lease"),
                                 );
                                 if !queued {
-                                    suspended = false;
+                                    disposition = SuspensionDisposition::Terminal;
                                     report.failed(
                                         "queue-sm-promotion",
                                         CleanupRecovery::LeaseOrEpoch,
@@ -502,7 +526,9 @@ impl<P: SessionCleanupPorts> SessionCleanupService<P> {
                                     .take()
                                     .expect("SM suspension owns its capacity lease"),
                             );
-                            if !queued {
+                            if queued {
+                                disposition = SuspensionDisposition::Pending;
+                            } else {
                                 report.failed("queue-sm-suspension", CleanupRecovery::LeaseOrEpoch);
                                 let _ = self
                                     .step(
@@ -566,7 +592,7 @@ impl<P: SessionCleanupPorts> SessionCleanupService<P> {
         self.cleanup_muc_departures(deadline, work.departures, &mut report)
             .await;
 
-        if work.route_removed && !suspended {
+        if work.route_removed && disposition.cleanup_owns_terminal() {
             if let Some(available) = &work.available {
                 available.store(false, Ordering::Release);
             }
@@ -585,11 +611,12 @@ impl<P: SessionCleanupPorts> SessionCleanupService<P> {
         }
 
         // A successfully suspended stream retains its deployment capacity
-        // lease across resume. On every terminal path, keep the exact resource
+        // lease across resume, and a pending suspension leaves it to the
+        // recovery retry. On every terminal path, keep the exact resource
         // lease until its unavailable projection has completed (or entered
         // the documented recovery path), so a new bind cannot be followed by
         // stale cleanup from the connection it replaced.
-        finish_live_session_release(work.may_own_live_session, suspended, async {
+        finish_live_session_release(work.may_own_live_session, disposition, async {
             let _ = self
                 .step(
                     deadline,

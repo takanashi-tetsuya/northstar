@@ -141,6 +141,9 @@ run_exact_ignored \
   room::room_delivery_policy::remote_mix_relay_cannot_combine_joined_membership_with_a_later_unblock
 
 run_exact_ignored \
+  room::room_delivery_policy::room_delivery_policy_plan_stays_below_the_jit_threshold
+
+run_exact_ignored \
   room::room_delivery_policy::suspended_muc_delivery_uses_the_sm_selection_and_room_blocks
 
 run_exact_ignored \

@@ -19,7 +19,9 @@ use northstar_roster_postgres::{
 };
 use northstar_workflows::{
     mix_archive::archive_mix_message_once,
-    muc_delivery_repository::{PostgresMucDeliveryRepository, PostgresRoomDeliveryPolicy},
+    muc_delivery_repository::{
+        room_delivery_policy_statement, PostgresMucDeliveryRepository, PostgresRoomDeliveryPolicy,
+    },
     room_effects::PostgresMixRepository,
     sm::{self, SmSessionSnapshot},
 };
@@ -666,5 +668,56 @@ async fn muc_policy_read_neither_waits_for_nor_renews_the_active_lease() {
         )
         .await
         .unwrap());
+    fixture.close().await;
+}
+
+/// Every MUC and MIX copy runs the policy statement. On freshly migrated tables
+/// without statistics (as in the listener stress fixtures) its estimate must stay
+/// below PostgreSQL's default `jit_above_cost`; otherwise every delivery pays for
+/// JIT compilation, which once cost about a second per call under load.
+#[tokio::test]
+#[ignore = "requires TEST_DATABASE_URL; uses and removes a random isolated schema"]
+async fn room_delivery_policy_plan_stays_below_the_jit_threshold() {
+    const POSTGRES_DEFAULT_JIT_ABOVE_COST: f64 = 100_000.0;
+    let fixture = Fixture::new().await;
+    let request = serde_json::json!([
+        {
+            "position": 0,
+            "owner_id": fixture.owner.id,
+            "auth_generation": fixture.owner.auth_generation,
+            "connection_id": fixture.connection_id,
+            "expects_active": false,
+            "sm_id": null,
+            "check_privacy": true,
+            "recipient_name": "owner",
+            "peer_bare": ROOM,
+            "block_keys": [ROOM],
+        },
+        {
+            "position": 1,
+            "owner_id": fixture.owner.id,
+            "auth_generation": fixture.owner.auth_generation,
+            "connection_id": null,
+            "expects_active": false,
+            "sm_id": Uuid::new_v4(),
+            "check_privacy": false,
+            "recipient_name": "owner",
+            "peer_bare": ROOM,
+            "block_keys": [ROOM],
+        },
+    ]);
+    let plan: serde_json::Value = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "EXPLAIN (FORMAT JSON) {}",
+        room_delivery_policy_statement()
+    )))
+    .bind(request)
+    .fetch_one(&fixture.pool)
+    .await
+    .unwrap();
+    let cost = plan[0]["Plan"]["Total Cost"].as_f64().unwrap();
+    assert!(
+        cost < POSTGRES_DEFAULT_JIT_ABOVE_COST,
+        "room delivery policy plan cost {cost} reaches the JIT threshold"
+    );
     fixture.close().await;
 }

@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 mod room_delivery_policy;
 pub(crate) use room_delivery_policy::read_policies as read_room_delivery_policies_on;
-pub use room_delivery_policy::PostgresRoomDeliveryPolicy;
+pub use room_delivery_policy::{room_delivery_policy_statement, PostgresRoomDeliveryPolicy};
 
 #[derive(Clone)]
 pub struct PostgresMucDeliveryRepository {

@@ -4,13 +4,17 @@
 use super::host::C2sHost;
 use super::{
     direct_delivery, finish_protocol_session, native_stream_limits, tcp_action,
-    BackpressureDisconnectMetric, NativeTransportPolicy, PeerIdleTracker, XMPP_WRITE_TIMEOUT,
+    BackpressureDisconnectMetric, LiveWriteCancellation, NativeTransportPolicy, PeerIdleTracker,
+    CLIENT_ACCEPT_RESOURCE_BACKOFF, XMPP_WRITE_TIMEOUT,
 };
 use anyhow::{Context, Result};
 use futures::FutureExt;
+use northstar_runtime::accept::accept_or_back_off;
 use northstar_stream::frame_execution::FrameFailure;
 use northstar_stream::session::StreamSession;
-use northstar_stream::transport::{ClientTransport, StreamLimits, TlsSessionEvidence};
+use northstar_stream::transport::{
+    ClientTransport, SessionTerminationSignals, StreamLimits, TlsSessionEvidence,
+};
 use northstar_stream::MAX_XMPP_FRAME_BYTES;
 use northstar_xml_framing::XmlEntityFramer;
 use std::{net::SocketAddr, panic::AssertUnwindSafe, sync::Arc, time::Duration};
@@ -31,9 +35,16 @@ pub async fn serve_tcp<H: C2sHost>(
         .context("could not inspect XMPP listener")?;
     tracing::info!(%address, "XMPP TCP listener ready");
     loop {
-        let (stream, peer) = tokio::select! {
-            _ = cancel.cancelled() => return Ok(()),
-            accepted = listener.accept() => accepted?,
+        let Some((stream, peer)) = accept_or_back_off(
+            "XMPP",
+            &cancel,
+            host.connection_actors(),
+            CLIENT_ACCEPT_RESOURCE_BACKOFF,
+            || listener.accept(),
+        )
+        .await?
+        else {
+            return Ok(());
         };
         let host = host.clone();
         let Some(connection_guard) = host.acquire_client_connection(peer.ip()) else {
@@ -49,18 +60,10 @@ pub async fn serve_tcp<H: C2sHost>(
             async move {
                 let _connection_guard = connection_guard;
                 host.record_c2s_tcp_connection();
-                let material = host.tls_context().c2s_snapshot(false);
-                let tls = TlsAcceptor::from(material.server_config.clone());
-                if let Err(error) = tcp_connection(
-                    stream,
-                    peer,
-                    host,
-                    tls,
-                    material.tls_server_end_point.clone(),
-                    material.generation,
-                    actor_shutdown,
-                )
-                .await
+                let tls_host = host.clone();
+                let load_tls = move || NativeTlsSnapshot::current(&*tls_host, false);
+                if let Err(error) =
+                    tcp_connection(stream, peer, host, load_tls, actor_shutdown).await
                 {
                     tracing::debug!(%peer, ?error, "XMPP connection closed with error");
                 }
@@ -82,9 +85,16 @@ pub async fn serve_xmpps_tcp<H: C2sHost>(
         .context("could not inspect XMPPS listener")?;
     tracing::info!(%address, "XMPPS Direct TLS listener ready");
     loop {
-        let (stream, peer) = tokio::select! {
-            _ = cancel.cancelled() => return Ok(()),
-            accepted = listener.accept() => accepted?,
+        let Some((stream, peer)) = accept_or_back_off(
+            "XMPPS",
+            &cancel,
+            host.connection_actors(),
+            CLIENT_ACCEPT_RESOURCE_BACKOFF,
+            || listener.accept(),
+        )
+        .await?
+        else {
+            return Ok(());
         };
         let host = host.clone();
         let Some(connection_guard) = host.acquire_client_connection(peer.ip()) else {
@@ -100,18 +110,9 @@ pub async fn serve_xmpps_tcp<H: C2sHost>(
             async move {
                 let _connection_guard = connection_guard;
                 host.record_c2s_tcp_connection();
-                let material = host.tls_context().c2s_snapshot(true);
-                let tls = TlsAcceptor::from(material.server_config.clone());
-                if let Err(error) = xmpps_tcp_connection(
-                    stream,
-                    peer,
-                    host,
-                    tls,
-                    material.tls_server_end_point.clone(),
-                    material.generation,
-                    actor_shutdown,
-                )
-                .await
+                let tls = NativeTlsSnapshot::current(&*host, true);
+                if let Err(error) =
+                    xmpps_tcp_connection(stream, peer, host, tls, actor_shutdown).await
                 {
                     tracing::debug!(%peer, ?error, "XMPPS connection closed with error");
                 }
@@ -123,19 +124,36 @@ pub async fn serve_xmpps_tcp<H: C2sHost>(
     }
 }
 
+/// The TLS acceptor and channel-binding inputs of one handshake, read from the certificate generation that is current
+/// when the handshake starts.
+pub(super) struct NativeTlsSnapshot {
+    pub(super) acceptor: TlsAcceptor,
+    pub(super) tls_server_end_point: Option<Vec<u8>>,
+    pub(super) generation: u64,
+}
+
+impl NativeTlsSnapshot {
+    pub(super) fn current<H: C2sHost>(host: &H, direct_tls: bool) -> Self {
+        let material = host.tls_context().c2s_snapshot(direct_tls);
+        Self {
+            acceptor: TlsAcceptor::from(material.server_config.clone()),
+            tls_server_end_point: material.tls_server_end_point.clone(),
+            generation: material.generation,
+        }
+    }
+}
+
 pub(super) async fn xmpps_tcp_connection<H: C2sHost>(
     stream: TcpStream,
     peer: SocketAddr,
     host: Arc<H>,
-    tls: TlsAcceptor,
-    tls_server_end_point: Option<Vec<u8>>,
-    tls_generation: u64,
+    tls: NativeTlsSnapshot,
     actor_shutdown: tokio_util::sync::CancellationToken,
 ) -> Result<()> {
     stream.set_nodelay(true)?;
     let secure = tokio::select! {
         _ = actor_shutdown.cancelled() => return Ok(()),
-        result = tokio::time::timeout(Duration::from_secs(15), tls.accept(stream)) => {
+        result = tokio::time::timeout(Duration::from_secs(15), tls.acceptor.accept(stream)) => {
             result.context("Direct TLS handshake timed out")?.context("Direct TLS handshake failed")?
         }
     };
@@ -158,8 +176,8 @@ pub(super) async fn xmpps_tcp_connection<H: C2sHost>(
     let transport_policy = NativeTransportPolicy::from_host(&*host);
     let evidence = tls_session_evidence(
         &secure,
-        tls_server_end_point,
-        tls_generation,
+        tls.tls_server_end_point,
+        tls.generation,
         host.local_domain(),
     )?;
     let mut session = host.open_session(
@@ -186,13 +204,12 @@ pub(super) async fn xmpps_tcp_connection<H: C2sHost>(
         .map(|_| ())
 }
 
-pub(super) async fn tcp_connection<H: C2sHost>(
+/// Drives a plain stream; `load_tls` runs only if the client sends `<starttls/>`.
+pub(super) async fn tcp_connection<H: C2sHost, L: FnOnce() -> NativeTlsSnapshot>(
     stream: TcpStream,
     peer: SocketAddr,
     host: Arc<H>,
-    tls: TlsAcceptor,
-    tls_server_end_point: Option<Vec<u8>>,
-    tls_generation: u64,
+    load_tls: L,
     actor_shutdown: tokio_util::sync::CancellationToken,
 ) -> Result<()> {
     stream.set_nodelay(true)?;
@@ -222,6 +239,9 @@ pub(super) async fn tcp_connection<H: C2sHost>(
         // STARTTLS is a transport transition, not a session exit. Keep this
         // exact ProtocolSession alive through the handshake and finalize it
         // only after the upgraded transport (or the handshake itself) ends.
+        // A plain stream can negotiate for a while before it upgrades, so the
+        // certificate generation is read now rather than at accept.
+        let tls = load_tls();
         send(
             &mut plain,
             "<proceed xmlns='urn:ietf:params:xml:ns:xmpp-tls'/>",
@@ -229,14 +249,14 @@ pub(super) async fn tcp_connection<H: C2sHost>(
         .await?;
         let secure = tokio::select! {
             _ = actor_shutdown.cancelled() => return Ok(()),
-            result = tokio::time::timeout(Duration::from_secs(15), tls.accept(plain)) => {
+            result = tokio::time::timeout(Duration::from_secs(15), tls.acceptor.accept(plain)) => {
                 result.context("STARTTLS handshake timed out")?.context("TLS handshake failed")?
             }
         };
         let evidence = tls_session_evidence(
             &secure,
-            tls_server_end_point,
-            tls_generation,
+            tls.tls_server_end_point,
+            tls.generation,
             session.local_domain(),
         )?;
         session.activate_tls(evidence);
@@ -307,7 +327,7 @@ pub(super) enum DriveOutcome<S> {
 }
 
 pub(super) async fn drive_io<S, P>(
-    mut io: S,
+    io: S,
     transport_policy: &NativeTransportPolicy,
     session: &mut P,
     rx: &mut mpsc::Receiver<northstar_stream::outbound::OutboundItem>,
@@ -319,6 +339,41 @@ where
     P: StreamSession + direct_delivery::DirectWritePort,
 {
     let signals = session.termination_signals();
+    let outcome = drive_io_until_exit(
+        io,
+        transport_policy,
+        session,
+        rx,
+        actor_shutdown,
+        stream_limits,
+        &signals,
+    )
+    .await;
+    // A revocation can also stop a pending live write or win alongside any
+    // other exit. As on WebSocket, a revoked stream is never left resumable.
+    if signals.is_revoked() {
+        session.forbid_sm_resume();
+    }
+    outcome
+}
+
+async fn drive_io_until_exit<S, P>(
+    mut io: S,
+    transport_policy: &NativeTransportPolicy,
+    session: &mut P,
+    rx: &mut mpsc::Receiver<northstar_stream::outbound::OutboundItem>,
+    actor_shutdown: &tokio_util::sync::CancellationToken,
+    stream_limits: StreamLimits,
+    signals: &SessionTerminationSignals,
+) -> Result<DriveOutcome<S>>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+    P: StreamSession + direct_delivery::DirectWritePort,
+{
+    let cancellation = LiveWriteCancellation {
+        actor_shutdown,
+        signals,
+    };
     let _backpressure_metric = BackpressureDisconnectMetric {
         telemetry: transport_policy.backpressure_telemetry.clone(),
         signals: signals.clone(),
@@ -336,6 +391,16 @@ where
     let mut sm_lease_watch = tokio::time::interval(transport_policy.sm_lease_poll_interval);
     sm_lease_watch.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
+        // A termination that has already fired wins over input that is
+        // readable and output that is queued, so a revoked stream writes no
+        // further item. The select below stays fair between input and output;
+        // a termination that fires during a write cancels the write itself.
+        if signals.is_revoked() || actor_shutdown.is_cancelled() {
+            return Ok(DriveOutcome::Done);
+        }
+        if signals.is_backpressured() {
+            return Ok(backpressure_exit(session));
+        }
         peer_idle
             .synchronize_authentication(session.is_authenticated(), tokio::time::Instant::now());
         let resource_bind_deadline = session
@@ -347,14 +412,9 @@ where
                 // keep an already-negotiated SM stream eligible for resume.
                 return Ok(DriveOutcome::Done);
             }
-            _ = signals.backpressured() => {
-                tracing::warn!(peer_ip = %session.peer_ip(), "closed slow XMPP client after an ordered outbound delivery could not be queued; recoverable messages remain available for replay and committed state will resynchronize after reconnect");
-                return Ok(DriveOutcome::Done);
-            }
-            _ = signals.revoked() => {
-                session.forbid_sm_resume();
-                return Ok(DriveOutcome::Done);
-            }
+            _ = signals.backpressured() => return Ok(backpressure_exit(session)),
+            // `drive_io` forbids resume for a revoked stream.
+            _ = signals.revoked() => return Ok(DriveOutcome::Done),
             _ = tokio::time::sleep_until(peer_idle.deadline) => {
                 session.forbid_sm_resume();
                 tracing::debug!(peer_ip = %session.peer_ip(), authenticated = session.is_authenticated(), "closed byte-idle XMPP connection at the advertised XEP-0478 limit");
@@ -512,7 +572,7 @@ where
                         }
                     };
                     let xml_entity_restarted = stream_was_open && !session.is_stream_open();
-                    match tcp_action::apply(&mut io, session, action, opening).await? {
+                    match tcp_action::apply(&mut io, session, action, opening, &cancellation).await? {
                         tcp_action::TcpActionDisposition::Continue => {}
                         tcp_action::TcpActionDisposition::Close => {
                             return Ok(DriveOutcome::Done);
@@ -543,6 +603,7 @@ where
                         session,
                         &outgoing,
                         !session.is_stream_open(),
+                        &cancellation,
                     ).await? {
                         return Ok(DriveOutcome::Done);
                     }
@@ -550,6 +611,11 @@ where
             }
         }
     }
+}
+
+fn backpressure_exit<S, P: StreamSession>(session: &P) -> DriveOutcome<S> {
+    tracing::warn!(peer_ip = %session.peer_ip(), "closed slow XMPP client after an ordered outbound delivery could not be queued; recoverable messages remain available for replay and committed state will resynchronize after reconnect");
+    DriveOutcome::Done
 }
 
 pub(super) fn append_utf8(pending: &mut Vec<u8>, output: &mut String) -> Result<()> {
@@ -588,6 +654,42 @@ pub async fn send<S: AsyncWrite + Unpin>(io: &mut S, stanza: &str) -> Result<()>
     Ok(())
 }
 
+/// A live TCP write that shutdown, revocation or backpressure stopped first.
+#[derive(Debug)]
+pub(super) struct LiveWriteCancelled;
+
+impl std::fmt::Display for LiveWriteCancelled {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("live XMPP write stopped by session termination")
+    }
+}
+
+impl std::error::Error for LiveWriteCancelled {}
+
+/// Writes one live stanza as [`send`] does, unless shutdown, revocation or backpressure fires first. The signals are
+/// polled before the socket, so a stream that is already revoked writes no byte. `bounded_websocket_live_write` is the
+/// WebSocket counterpart. Terminal close sequences keep using [`send`].
+pub(super) async fn tcp_send_live<S: AsyncWrite + Unpin>(
+    io: &mut S,
+    stanza: &str,
+    cancellation: &LiveWriteCancellation<'_>,
+) -> Result<()> {
+    tokio::select! {
+        biased;
+        _ = cancellation.cancelled() => Err(LiveWriteCancelled.into()),
+        result = send(io, stanza) => result,
+    }
+}
+
+/// `None` when a live write was cancelled: the caller closes without a stream error, as on WebSocket.
+pub(super) fn unless_cancelled<T>(result: Result<T>) -> Result<Option<T>> {
+    match result {
+        Ok(value) => Ok(Some(value)),
+        Err(error) if error.is::<LiveWriteCancelled>() => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
 pub(super) fn tcp_server_open(domain: &str) -> String {
     northstar_xml_builder::XmlElement::new("stream:stream")
         .attr("from", domain)
@@ -619,13 +721,13 @@ pub(super) async fn tcp_record_and_send<S: AsyncWrite + Unpin, P: StreamSession>
     session: &mut P,
     stanza: &str,
     opening: bool,
+    cancellation: &LiveWriteCancellation<'_>,
 ) -> Result<bool> {
     if let Err(error) = session.record_outbound(stanza).await {
         tcp_internal_backend_error(io, session, opening, "record outbound stanza", &error).await;
         return Ok(false);
     }
-    send(io, stanza).await?;
-    Ok(true)
+    Ok(unless_cancelled(tcp_send_live(io, stanza, cancellation).await)?.is_some())
 }
 
 pub(super) async fn tcp_record_and_send_auth<S: AsyncWrite + Unpin, P: StreamSession>(
@@ -634,6 +736,7 @@ pub(super) async fn tcp_record_and_send_auth<S: AsyncWrite + Unpin, P: StreamSes
     stanza: String,
     holder: northstar_stream::auth_publication::AuthControlHolder,
     opening: bool,
+    cancellation: &LiveWriteCancellation<'_>,
 ) -> Result<Option<northstar_stream::auth_publication::OwnedPublication>> {
     holder.validate_connection(session.connection_id())?;
     holder.validate_control(&stanza)?;
@@ -642,10 +745,13 @@ pub(super) async fn tcp_record_and_send_auth<S: AsyncWrite + Unpin, P: StreamSes
         tcp_internal_backend_error(io, session, opening, "record outbound stanza", &error).await;
         return Ok(None);
     }
-    let owner = holder
-        .write(stanza, |stanza| async move { send(io, &stanza).await })
-        .await?;
-    Ok(Some(owner))
+    unless_cancelled(
+        holder
+            .write(stanza, |stanza| async move {
+                tcp_send_live(io, &stanza, cancellation).await
+            })
+            .await,
+    )
 }
 
 pub(super) async fn tcp_record_and_send_item<
@@ -656,6 +762,7 @@ pub(super) async fn tcp_record_and_send_item<
     session: &mut P,
     item: &northstar_stream::outbound::OutboundItem,
     opening: bool,
+    cancellation: &LiveWriteCancellation<'_>,
 ) -> Result<bool> {
     let observation = northstar_delivery_core::native_write::Observation::new(item.durable_source);
     direct_delivery::NativeWriteRunner::new(observation.clone(), async move {
@@ -685,7 +792,14 @@ pub(super) async fn tcp_record_and_send_item<
                     return Ok(false);
                 }
             };
-        let written = lease.write(|stanza| send(io, stanza)).await?;
+        let Some(written) = unless_cancelled(
+            lease
+                .write(|stanza| tcp_send_live(io, stanza, cancellation))
+                .await,
+        )?
+        else {
+            return Ok(false);
+        };
         written.settle(session).await;
         Ok(true)
     })

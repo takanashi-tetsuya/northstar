@@ -26,6 +26,8 @@ use northstar_telemetry::metrics::C2sBackpressureTelemetry;
 use std::{panic::AssertUnwindSafe, time::Duration};
 
 const XMPP_WRITE_TIMEOUT: Duration = Duration::from_secs(10);
+/// Pause of a client listener after `accept` ran out of descriptors, buffers or memory.
+const CLIENT_ACCEPT_RESOURCE_BACKOFF: Duration = Duration::from_secs(1);
 const WEBSOCKET_TERMINAL_WRITE_TIMEOUT: Duration = Duration::from_secs(2);
 pub(crate) const C2S_NEGOTIATION_IDLE_TIMEOUT: Duration = Duration::from_secs(15);
 pub(crate) const C2S_AUTHENTICATED_IDLE_TIMEOUT: Duration = Duration::from_secs(300);
@@ -71,6 +73,25 @@ impl PeerIdleTracker {
 use self::{native::*, websocket::*};
 pub use native::{send, serve_tcp, serve_xmpps_tcp};
 pub use websocket::websocket_connection;
+
+/// What stops a live write on either transport before it completes: process shutdown, session revocation or
+/// backpressure. Terminal close sequences are bounded by their own deadlines instead.
+struct LiveWriteCancellation<'a> {
+    actor_shutdown: &'a tokio_util::sync::CancellationToken,
+    signals: &'a SessionTerminationSignals,
+}
+
+impl LiveWriteCancellation<'_> {
+    /// Resolves once any of the three has fired.
+    async fn cancelled(&self) {
+        tokio::select! {
+            biased;
+            _ = self.actor_shutdown.cancelled() => {}
+            _ = self.signals.revoked() => {}
+            _ = self.signals.backpressured() => {}
+        }
+    }
+}
 
 struct BackpressureDisconnectMetric {
     telemetry: C2sBackpressureTelemetry,

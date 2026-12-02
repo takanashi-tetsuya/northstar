@@ -316,6 +316,7 @@ const SUFFIX: &str = "<features/>";
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum NativeEvent {
     Open(Uuid, ClientTransport, bool),
+    TlsSnapshot,
     Tls(Uuid, u64),
     Frame(Uuid, String),
     Record(String),
@@ -904,7 +905,7 @@ async fn native_writers_preserve_receipts_cancellation_and_authentication_order(
             let (mut socket, _client) = within(label, websocket_pair()).await;
             let shutdown = CancellationToken::new();
             let signals = session.termination_signals();
-            let cancellation = WebSocketSendCancellation {
+            let cancellation = LiveWriteCancellation {
                 actor_shutdown: &shutdown,
                 signals: &signals,
             };
@@ -923,9 +924,15 @@ async fn native_writers_preserve_receipts_cancellation_and_authentication_order(
             );
         } else {
             let mut io = MemoryWrite::default();
+            let shutdown = CancellationToken::new();
+            let signals = session.termination_signals();
+            let cancellation = LiveWriteCancellation {
+                actor_shutdown: &shutdown,
+                signals: &signals,
+            };
             cancel_record(
                 &trace,
-                tcp_record_and_send_item(&mut io, &mut session, &item, false),
+                tcp_record_and_send_item(&mut io, &mut session, &item, false, &cancellation),
                 label,
             );
             assert!(io.bytes.is_empty(), "{label}");
@@ -968,11 +975,18 @@ async fn native_writers_preserve_receipts_cancellation_and_authentication_order(
                 },
                 trace: trace.clone(),
             };
+            let shutdown = CancellationToken::new();
+            let signals = session.termination_signals();
+            let cancellation = LiveWriteCancellation {
+                actor_shutdown: &shutdown,
+                signals: &signals,
+            };
             let mut future = Box::pin(tcp_record_and_send_item(
                 &mut io,
                 &mut session,
                 &item,
                 false,
+                &cancellation,
             ));
             let result = poll_native(&trace, future.as_mut());
             if cut >= 3 || matches!(ack, NativeAck::Pending) {
@@ -1100,7 +1114,7 @@ async fn native_writers_preserve_receipts_cancellation_and_authentication_order(
                     _ => {}
                 }
                 let signals = SessionTerminationSignals::new(revoke, backpressure);
-                let cancellation = WebSocketSendCancellation {
+                let cancellation = LiveWriteCancellation {
                     actor_shutdown: &shutdown,
                     signals: &signals,
                 };
@@ -1171,10 +1185,23 @@ async fn native_writers_preserve_receipts_cancellation_and_authentication_order(
         let mut session = RecordingSession::new(trace.clone());
         let (holder, observation) = fixture_bound_control(CONTROL, connection, false);
         let mut io = MemoryWrite::default();
+        let shutdown = CancellationToken::new();
+        let signals = session.termination_signals();
+        let cancellation = LiveWriteCancellation {
+            actor_shutdown: &shutdown,
+            signals: &signals,
+        };
         assert!(
-            tcp_record_and_send_auth(&mut io, &mut session, stanza.to_owned(), holder, false)
-                .await
-                .is_err(),
+            tcp_record_and_send_auth(
+                &mut io,
+                &mut session,
+                stanza.to_owned(),
+                holder,
+                false,
+                &cancellation,
+            )
+            .await
+            .is_err(),
             "{label}",
         );
         assert!(trace.events().is_empty(), "{label}");
@@ -1209,8 +1236,20 @@ async fn native_writers_preserve_receipts_cancellation_and_authentication_order(
                 },
                 trace: trace.clone(),
             };
+            let shutdown = CancellationToken::new();
+            let signals = session.termination_signals();
+            let cancellation = LiveWriteCancellation {
+                actor_shutdown: &shutdown,
+                signals: &signals,
+            };
             if cut == 4 {
-                let mut future = Box::pin(tcp_action::apply(&mut io, &mut session, action, false));
+                let mut future = Box::pin(tcp_action::apply(
+                    &mut io,
+                    &mut session,
+                    action,
+                    false,
+                    &cancellation,
+                ));
                 assert!(futures::poll!(&mut future).is_pending(), "{label}");
                 assert_eq!(publication_count(&trace), 0, "{label}");
                 drop(future);
@@ -1222,7 +1261,8 @@ async fn native_writers_preserve_receipts_cancellation_and_authentication_order(
                 );
                 continue;
             }
-            let result = tcp_action::apply(&mut io, &mut session, action, false).await;
+            let result =
+                tcp_action::apply(&mut io, &mut session, action, false, &cancellation).await;
             if cut == 1 || cut == 2 {
                 assert!(result.is_err(), "{label}");
                 assert_eq!(publication_count(&trace), 0, "{label}");
@@ -1273,7 +1313,7 @@ async fn native_writers_preserve_receipts_cancellation_and_authentication_order(
                     shutdown.cancel();
                 }
                 let signals = session.termination_signals();
-                let cancellation = WebSocketSendCancellation {
+                let cancellation = LiveWriteCancellation {
                     actor_shutdown: &shutdown,
                     signals: &signals,
                 };
@@ -1330,7 +1370,13 @@ async fn native_writers_preserve_receipts_cancellation_and_authentication_order(
         let mut session = RecordingSession::new(trace.clone());
         let (action, _) = authentication_action(true, activation, holder_present);
         let mut io = MemoryWrite::default();
-        let result = tcp_action::apply(&mut io, &mut session, action, false).await;
+        let shutdown = CancellationToken::new();
+        let signals = session.termination_signals();
+        let cancellation = LiveWriteCancellation {
+            actor_shutdown: &shutdown,
+            signals: &signals,
+        };
+        let result = tcp_action::apply(&mut io, &mut session, action, false, &cancellation).await;
         assert_eq!(result.is_ok(), valid, "{label}");
         assert_eq!(publication_count(&trace), 0, "{label}");
         assert_eq!(io.bytes.is_empty(), !valid, "{label}");
@@ -1341,7 +1387,7 @@ async fn native_writers_preserve_receipts_cancellation_and_authentication_order(
             let (action, _) = authentication_action(true, activation, holder_present);
             let shutdown = CancellationToken::new();
             let signals = session.termination_signals();
-            let cancellation = WebSocketSendCancellation {
+            let cancellation = LiveWriteCancellation {
                 actor_shutdown: &shutdown,
                 signals: &signals,
             };
@@ -1386,7 +1432,7 @@ async fn native_writers_preserve_receipts_cancellation_and_authentication_order(
         let revoke = CancellationToken::new();
         let backpressure = CancellationToken::new();
         let signals = SessionTerminationSignals::new(revoke.clone(), backpressure.clone());
-        let cancellation = WebSocketSendCancellation {
+        let cancellation = LiveWriteCancellation {
             actor_shutdown: &shutdown,
             signals: &signals,
         };
@@ -1684,9 +1730,7 @@ async fn open_native_connection(
             server,
             peer,
             host,
-            acceptor,
-            Some(vec![7; 32]),
-            7,
+            test_tls_snapshot(acceptor),
             shutdown,
         ));
         let secure = connector
@@ -1698,16 +1742,28 @@ async fn open_native_connection(
             .unwrap();
         (NativeClient::Tls(Box::new(secure)), task)
     } else {
-        let task = tokio::spawn(tcp_connection(
-            server,
-            peer,
-            host,
-            acceptor,
-            Some(vec![7; 32]),
-            7,
-            shutdown,
-        ));
+        let load_tls = recorded_tls_loader(host.trace.clone(), acceptor);
+        let task = tokio::spawn(tcp_connection(server, peer, host, load_tls, shutdown));
         (NativeClient::Tcp(client), task)
+    }
+}
+
+fn test_tls_snapshot(acceptor: TlsAcceptor) -> NativeTlsSnapshot {
+    NativeTlsSnapshot {
+        acceptor,
+        tls_server_end_point: Some(vec![7; 32]),
+        generation: 7,
+    }
+}
+
+/// A STARTTLS snapshot source that records when the connection reads it.
+fn recorded_tls_loader(
+    trace: Arc<NativeTrace>,
+    acceptor: TlsAcceptor,
+) -> impl FnOnce() -> NativeTlsSnapshot + Send + 'static {
+    move || {
+        trace.push(NativeEvent::TlsSnapshot);
+        test_tls_snapshot(acceptor)
     }
 }
 
@@ -1882,6 +1938,10 @@ async fn native_entries_finalize_once_and_starttls_keeps_the_original_session() 
                         "{kind}/{label}",
                     );
                 }
+                assert!(
+                    !events.contains(&NativeEvent::TlsSnapshot),
+                    "{kind}/{label}: a stream that never sent <starttls/> read TLS material",
+                );
             })
             .await;
         }
@@ -1897,9 +1957,7 @@ async fn native_entries_finalize_once_and_starttls_keeps_the_original_session() 
                 server,
                 peer,
                 host.clone(),
-                acceptor,
-                Some(vec![7; 32]),
-                7,
+                recorded_tls_loader(trace.clone(), acceptor),
                 CancellationToken::new(),
             ));
             let starttls = "<starttls xmlns='urn:ietf:params:xml:ns:xmpp-tls'/>";
@@ -1913,6 +1971,8 @@ async fn native_entries_finalize_once_and_starttls_keeps_the_original_session() 
                 [
                     NativeEvent::Open(CONNECTION, ClientTransport::Tcp, false),
                     NativeEvent::Frame(CONNECTION, starttls.to_owned()),
+                    // The certificate generation is read at <starttls/>, before <proceed/>.
+                    NativeEvent::TlsSnapshot,
                 ],
                 "{label}: upgrade finalized or replaced the plain session",
             );
@@ -1984,3 +2044,5 @@ async fn native_entries_finalize_once_and_starttls_keeps_the_original_session() 
         .await;
     }
 }
+
+mod revocation;

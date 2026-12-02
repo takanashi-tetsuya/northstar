@@ -3,9 +3,9 @@
 use super::direct_delivery::DirectWritePort;
 use super::websocket::{
     websocket_fatal_error, websocket_orderly_close, websocket_record_and_send_item,
-    websocket_send_live, websocket_send_many_and_close, WebSocketSendCancellation,
-    WebSocketTerminalSequence,
+    websocket_send_live, websocket_send_many_and_close, WebSocketTerminalSequence,
 };
+use super::LiveWriteCancellation;
 use anyhow::Result;
 use axum::extract::ws::{Message, WebSocket};
 use northstar_stream::session::StreamSession;
@@ -17,7 +17,7 @@ pub(super) async fn apply<P: StreamSession + DirectWritePort>(
     action: Result<Action>,
     opening: bool,
     terminal_sequence: &mut WebSocketTerminalSequence,
-    send_cancellation: &WebSocketSendCancellation<'_>,
+    send_cancellation: &LiveWriteCancellation<'_>,
 ) -> bool {
     match action {
         Ok(Action::Send(reply)) => {
@@ -252,7 +252,7 @@ async fn write_auth_control(
     socket: &mut WebSocket,
     control: String,
     holder: northstar_stream::auth_publication::AuthControlHolder,
-    cancellation: &WebSocketSendCancellation<'_>,
+    cancellation: &LiveWriteCancellation<'_>,
 ) -> Option<northstar_stream::auth_publication::OwnedPublication> {
     holder
         .write(control, |control| async move {

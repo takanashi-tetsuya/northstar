@@ -12,7 +12,7 @@ use std::{
     future::Future,
     panic::AssertUnwindSafe,
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         Arc, Mutex,
     },
     time::Duration,
@@ -121,17 +121,35 @@ pub struct ConnectionActorRegistry {
 #[derive(Clone)]
 pub struct ConnectionAdmissionReadiness {
     accepting: Arc<AtomicBool>,
+    exhausted_listeners: Arc<AtomicUsize>,
     shutdown: CancellationToken,
 }
 
 impl ConnectionAdmissionReadiness {
     pub fn is_accepting(&self) -> bool {
-        self.accepting.load(Ordering::Acquire) && !self.shutdown.is_cancelled()
+        self.accepting.load(Ordering::Acquire)
+            && self.exhausted_listeners.load(Ordering::Acquire) == 0
+            && !self.shutdown.is_cancelled()
+    }
+}
+
+/// Held by a listener whose `accept` is failing for lack of descriptors,
+/// buffers or memory. Readiness reports the node as not accepting until every
+/// such listener has accepted again (or stopped) and dropped its guard.
+#[must_use = "readiness recovers as soon as the guard is dropped"]
+pub struct AcceptExhaustion {
+    exhausted_listeners: Arc<AtomicUsize>,
+}
+
+impl Drop for AcceptExhaustion {
+    fn drop(&mut self) {
+        self.exhausted_listeners.fetch_sub(1, Ordering::AcqRel);
     }
 }
 
 struct RegistryInner {
     accepting: Arc<AtomicBool>,
+    exhausted_listeners: Arc<AtomicUsize>,
     total_capacity: Arc<Semaphore>,
     client_capacity: Arc<Semaphore>,
     s2s_capacity: Arc<Semaphore>,
@@ -196,6 +214,7 @@ impl ConnectionActorRegistry {
         Self {
             inner: Arc::new(RegistryInner {
                 accepting: Arc::new(AtomicBool::new(true)),
+                exhausted_listeners: Arc::new(AtomicUsize::new(0)),
                 total_capacity: Arc::new(Semaphore::new(total)),
                 client_capacity: Arc::new(Semaphore::new(client)),
                 s2s_capacity: Arc::new(Semaphore::new(s2s)),
@@ -221,13 +240,25 @@ impl ConnectionActorRegistry {
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn is_accepting(&self) -> bool {
-        self.inner.accepting.load(Ordering::Acquire) && !self.inner.shutdown.is_cancelled()
+        self.readiness_probe().is_accepting()
     }
 
     pub fn readiness_probe(&self) -> ConnectionAdmissionReadiness {
         ConnectionAdmissionReadiness {
             accepting: Arc::clone(&self.inner.accepting),
+            exhausted_listeners: Arc::clone(&self.inner.exhausted_listeners),
             shutdown: self.inner.shutdown.clone(),
+        }
+    }
+
+    /// Mark one listener as unable to accept for lack of resources; see
+    /// [`AcceptExhaustion`]. Admission of already accepted sockets is unchanged.
+    pub fn accept_exhausted(&self) -> AcceptExhaustion {
+        self.inner
+            .exhausted_listeners
+            .fetch_add(1, Ordering::AcqRel);
+        AcceptExhaustion {
+            exhausted_listeners: Arc::clone(&self.inner.exhausted_listeners),
         }
     }
 
@@ -477,6 +508,29 @@ mod tests {
         );
         registry
             .join_or_abort(Duration::from_millis(1), Duration::from_secs(1))
+            .await;
+    }
+
+    #[tokio::test]
+    async fn accept_exhaustion_withdraws_readiness_until_every_listener_recovers() {
+        let registry = ConnectionActorRegistry::new(1);
+        let readiness = registry.readiness_probe();
+        let plain = registry.accept_exhausted();
+        let direct_tls = registry.accept_exhausted();
+        assert!(!readiness.is_accepting());
+        assert!(!registry.is_accepting());
+        // Readiness only: a socket that was already accepted is still admitted.
+        assert!(registry
+            .try_spawn(ConnectionActorKind::C2sTcp, None, async {})
+            .is_ok());
+        drop(plain);
+        assert!(!readiness.is_accepting());
+        drop(direct_tls);
+        assert!(readiness.is_accepting());
+        registry.begin_shutdown();
+        assert!(!readiness.is_accepting());
+        registry
+            .join_or_abort(Duration::from_secs(1), Duration::from_secs(1))
             .await;
     }
 }

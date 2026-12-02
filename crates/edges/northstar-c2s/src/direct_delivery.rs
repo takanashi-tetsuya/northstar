@@ -854,7 +854,7 @@ mod tests {
                 revoke.clone(),
                 backpressure.clone(),
             );
-            let cancellation = super::super::WebSocketSendCancellation {
+            let cancellation = super::super::LiveWriteCancellation {
                 actor_shutdown: &shutdown,
                 signals: &signals,
             };

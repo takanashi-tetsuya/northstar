@@ -2,6 +2,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod accept;
 pub mod connection_actors;
 pub mod durable_outbox;
 pub mod listeners;

@@ -4,14 +4,14 @@
 use super::host::C2sHost;
 use super::{
     direct_delivery, finish_protocol_session, native_stream_limits, websocket_action,
-    BackpressureDisconnectMetric, NativeTransportPolicy, PeerIdleTracker,
+    BackpressureDisconnectMetric, LiveWriteCancellation, NativeTransportPolicy, PeerIdleTracker,
     WEBSOCKET_TERMINAL_WRITE_TIMEOUT, XMPP_WRITE_TIMEOUT,
 };
 use axum::extract::ws::{Message, WebSocket};
 use futures::FutureExt;
 use northstar_stream::frame_execution::FrameFailure;
 use northstar_stream::session::StreamSession;
-use northstar_stream::transport::{ClientTransport, SessionTerminationSignals};
+use northstar_stream::transport::ClientTransport;
 use northstar_stream::transport_parsing::{
     take_websocket_frame, websocket_close_has_content,
     websocket_has_invalid_stream_header_namespace, WEBSOCKET_FRAMING_NS,
@@ -37,31 +37,24 @@ pub(super) fn websocket_close() -> String {
         .finish()
 }
 
-pub(super) struct WebSocketSendCancellation<'a> {
-    pub(super) actor_shutdown: &'a tokio_util::sync::CancellationToken,
-    pub(super) signals: &'a SessionTerminationSignals,
-}
-
 pub(super) async fn websocket_send_live(
     socket: &mut WebSocket,
     message: Message,
-    cancellation: &WebSocketSendCancellation<'_>,
+    cancellation: &LiveWriteCancellation<'_>,
 ) -> bool {
     bounded_websocket_live_write(socket.send(message), cancellation).await
 }
 
 pub(super) async fn bounded_websocket_live_write<F, E>(
     write: F,
-    cancellation: &WebSocketSendCancellation<'_>,
+    cancellation: &LiveWriteCancellation<'_>,
 ) -> bool
 where
     F: Future<Output = std::result::Result<(), E>>,
 {
     tokio::select! {
         biased;
-        _ = cancellation.actor_shutdown.cancelled() => false,
-        _ = cancellation.signals.revoked() => false,
-        _ = cancellation.signals.backpressured() => false,
+        _ = cancellation.cancelled() => false,
         result = tokio::time::timeout(XMPP_WRITE_TIMEOUT, write) => {
             matches!(result, Ok(Ok(())))
         }
@@ -200,7 +193,7 @@ pub async fn websocket_connection<H: C2sHost>(
     );
     let mut framer = XmlEntityFramer::default();
     let signals = session.termination_signals();
-    let send_cancellation = WebSocketSendCancellation {
+    let send_cancellation = LiveWriteCancellation {
         actor_shutdown: &actor_shutdown,
         signals: &signals,
     };
@@ -481,7 +474,7 @@ pub(super) async fn websocket_record_and_send_item<
     item: &northstar_stream::outbound::OutboundItem,
     opening: bool,
     terminal: &mut WebSocketTerminalSequence,
-    cancellation: &WebSocketSendCancellation<'_>,
+    cancellation: &LiveWriteCancellation<'_>,
 ) -> bool {
     let observation = northstar_delivery_core::native_write::Observation::new(item.durable_source);
     direct_delivery::NativeWriteRunner::new(observation.clone(), async move {

@@ -3,7 +3,9 @@
 use super::direct_delivery::DirectWritePort;
 use super::native::{
     send, tcp_fatal_error, tcp_record_and_send, tcp_record_and_send_auth, tcp_record_and_send_item,
+    tcp_send_live, unless_cancelled,
 };
+use super::LiveWriteCancellation;
 use anyhow::Result;
 use northstar_stream::resume::ResumeTransportParts;
 use northstar_stream::session::StreamSession;
@@ -21,23 +23,24 @@ pub(super) async fn apply<S: AsyncWrite + Unpin, P: StreamSession + DirectWriteP
     session: &mut P,
     action: Action,
     opening: bool,
+    cancellation: &LiveWriteCancellation<'_>,
 ) -> Result<TcpActionDisposition> {
     match action {
         Action::Send(reply) => {
-            if !tcp_record_and_send(io, session, &reply, opening).await? {
+            if !tcp_record_and_send(io, session, &reply, opening, cancellation).await? {
                 return Ok(TcpActionDisposition::Close);
             }
         }
         Action::SendMany(replies) => {
             for reply in replies {
-                if !tcp_record_and_send(io, session, &reply, opening).await? {
+                if !tcp_record_and_send(io, session, &reply, opening, cancellation).await? {
                     return Ok(TcpActionDisposition::Close);
                 }
             }
         }
         Action::SendManyItems(items) => {
             for item in items {
-                if !tcp_record_and_send_item(io, session, &item, opening).await? {
+                if !tcp_record_and_send_item(io, session, &item, opening, cancellation).await? {
                     return Ok(TcpActionDisposition::Close);
                 }
             }
@@ -48,7 +51,8 @@ pub(super) async fn apply<S: AsyncWrite + Unpin, P: StreamSession + DirectWriteP
             for reply in replies {
                 if let Some(holder) = holder.take() {
                     let Some(owner) =
-                        tcp_record_and_send_auth(io, session, reply, holder, opening).await?
+                        tcp_record_and_send_auth(io, session, reply, holder, opening, cancellation)
+                            .await?
                     else {
                         return Ok(TcpActionDisposition::Close);
                     };
@@ -58,7 +62,7 @@ pub(super) async fn apply<S: AsyncWrite + Unpin, P: StreamSession + DirectWriteP
                     {
                         return Ok(TcpActionDisposition::Close);
                     }
-                } else if !tcp_record_and_send(io, session, &reply, opening).await? {
+                } else if !tcp_record_and_send(io, session, &reply, opening, cancellation).await? {
                     return Ok(TcpActionDisposition::Close);
                 }
             }
@@ -89,7 +93,8 @@ pub(super) async fn apply<S: AsyncWrite + Unpin, P: StreamSession + DirectWriteP
                     anyhow::anyhow!("activating resume has no sealed auth control")
                 })?;
                 let Some(owner) =
-                    tcp_record_and_send_auth(io, session, control, holder, opening).await?
+                    tcp_record_and_send_auth(io, session, control, holder, opening, cancellation)
+                        .await?
                 else {
                     return Ok(TcpActionDisposition::Close);
                 };
@@ -99,16 +104,18 @@ pub(super) async fn apply<S: AsyncWrite + Unpin, P: StreamSession + DirectWriteP
                 {
                     return Ok(TcpActionDisposition::Close);
                 }
-            } else if !tcp_record_and_send(io, session, &control, opening).await? {
+            } else if !tcp_record_and_send(io, session, &control, opening, cancellation).await? {
                 return Ok(TcpActionDisposition::Close);
             }
             for nonza in post_control {
-                if !tcp_record_and_send(io, session, &nonza, opening).await? {
+                if !tcp_record_and_send(io, session, &nonza, opening, cancellation).await? {
                     return Ok(TcpActionDisposition::Close);
                 }
             }
             for stanza in replay {
-                send(io, &stanza).await?;
+                if unless_cancelled(tcp_send_live(io, &stanza, cancellation).await)?.is_none() {
+                    return Ok(TcpActionDisposition::Close);
+                }
                 session.record_replayed();
             }
         }

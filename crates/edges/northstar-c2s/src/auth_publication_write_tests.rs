@@ -161,7 +161,7 @@ async fn actual_websocket_live_write_gate_preserves_success_and_cancellation() {
         }
         let signals =
             northstar_stream::transport::SessionTerminationSignals::new(revoke, backpressure);
-        let cancellation = super::WebSocketSendCancellation {
+        let cancellation = super::LiveWriteCancellation {
             actor_shutdown: &shutdown,
             signals: &signals,
         };

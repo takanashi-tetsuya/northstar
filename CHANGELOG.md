@@ -253,6 +253,15 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   waits for the stream and then revokes it, instead of leaving it resumable
   under the old credentials. Selecting a privacy list no longer takes the
   session's lease for writing (migration 0171).
+- Keep accepting XMPP clients when the server runs out of file descriptors
+  or socket buffers. The listener now waits a second and tries again, and
+  the readiness check reports the node as not ready until it accepts again;
+  before, one such error stopped the node. A connection that fails while it
+  is being accepted is skipped.
+- Stop writing to a TCP client once its session is revoked, as WebSocket
+  already did: stanzas still queued for it are no longer sent.
+- Use the current certificate for STARTTLS when it was replaced after the
+  client connected but before it started TLS.
 
 ## [0.2.0] - Release notes (publication date: GitHub Releases)
 

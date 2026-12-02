@@ -5326,6 +5326,10 @@
     ],
     [
       "northstar-runtime",
+      "libc"
+    ],
+    [
+      "northstar-runtime",
       "serde"
     ],
     [

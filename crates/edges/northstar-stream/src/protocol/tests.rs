@@ -41,6 +41,56 @@ async fn protocol_sm_entries_retain_distinct_turns_and_actual_returned_outcomes(
     assert!(host.events.lock().unwrap().is_empty());
 }
 
+#[test]
+fn suspension_flushes_csi_deferred_stanzas_into_the_sm_replay_fifo_within_budget() {
+    let host = TestHost::new();
+    let governor = northstar_session_application::sm_capacity::SmMemoryGovernor::new(
+        1024 * 1024,
+        512 * 1024,
+        16,
+        256 * 1024,
+        Arc::new(northstar_session_application::sm_capacity::SmCapacityMetrics::default()),
+    )
+    .unwrap();
+    let bob = "<presence from='bob@example.test/Phone'><show>away</show></presence>";
+    let carol = "<presence from='carol@example.test/Desk'><show>dnd</show></presence>";
+    for (max_unacked_stanzas, kept) in [(32, 2), (1, 1), (0, 0)] {
+        let mut session = host.session();
+        session.sm.enabled = true;
+        session.sm.outbound_h = 7;
+        session.sm_runtime_policy.buffer.max_unacked_stanzas = max_unacked_stanzas;
+        session.sm.capacity = Some(
+            governor
+                .try_reserve_live(session.sm_resident_bytes().unwrap())
+                .unwrap(),
+        );
+        session.set_csi_active(false);
+        for stanza in [bob, carol] {
+            let item = crate::outbound::OutboundItem::plain(stanza.to_owned());
+            assert!(session.csi_filter_outbound(item).is_none());
+        }
+        session.flush_csi_deferred_into_sm();
+        let replay = session
+            .sm
+            .unacked
+            .iter()
+            .map(|entry| entry.stanza.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(replay, [bob, carol][..kept], "{max_unacked_stanzas}");
+        assert!(session
+            .sm
+            .unacked
+            .iter()
+            .all(|entry| entry.source.is_none()));
+        assert_eq!(session.sm.outbound_h, 7 + kept as u32);
+        let reserved = session.sm.capacity.as_ref().unwrap().reserved_bytes();
+        assert_eq!(Some(reserved), session.sm_resident_bytes());
+        // The flush drained the queue whether or not the stanzas fitted.
+        session.flush_csi_deferred_into_sm();
+        assert_eq!(session.sm.unacked.len(), kept);
+    }
+}
+
 #[tokio::test]
 async fn protocol_auth_adapter_publishes_only_the_captured_principal_and_route() {
     use crate::auth_publication::{

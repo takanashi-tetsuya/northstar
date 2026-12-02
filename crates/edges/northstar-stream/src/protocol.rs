@@ -707,6 +707,7 @@ impl<H: SessionHost> ProtocolSession<H> {
             && account.is_some()
             && self.sm.capacity.is_some();
         let sm = if resumable {
+            self.flush_csi_deferred_into_sm();
             let snapshot = self.take_sm_snapshot();
             crate::session_cleanup::SessionSmCleanup::Suspend {
                 session_id: sm_session_id.expect("resumable session has an SM id"),

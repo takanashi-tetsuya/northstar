@@ -241,6 +241,10 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   client disconnects. Contacts no longer see it go offline, and the retry no
   longer fails because the session's lease was already released. If the
   state is never stored, the session ends when it would have expired.
+- Deliver the updates a client deferred with XEP-0352 (Client State
+  Indication) when it resumes its XEP-0198 stream; they were dropped when
+  the stream was suspended. Updates beyond the stream's replay limits are
+  still dropped.
 - Advertise the FAST exporter mechanism before the endpoint and unbound
   ones, so clients that follow the server's order use the only token proof
   bound to its connection. All three mechanisms remain available.

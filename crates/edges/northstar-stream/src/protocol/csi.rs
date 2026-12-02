@@ -1,5 +1,5 @@
 use super::{Action, ProtocolSession};
-use crate::outbound::PresenceDelivery;
+use crate::outbound::{PresenceDelivery, SmUnackedStanza};
 use crate::protocol::SessionHost;
 use northstar_xep_0352::policy::{PresenceEpoch, PresenceScope};
 use northstar_xep_0352::{
@@ -61,6 +61,73 @@ impl<H: SessionHost> ProtocolSession<H> {
             return Some(item);
         }
         defer_stanza(&mut self.csi.deferred, item)
+    }
+
+    /// XEP-0352 only delays transient traffic while the client is inactive.
+    /// When the stream is suspended for XEP-0198 resumption, the deferred
+    /// items join the replay FIFO in their coalesced order, as if they had
+    /// been written before the transport was lost, so a resumed client sees
+    /// the latest presence instead of a stale one. They use the stanza, byte
+    /// and memory budget of a recorded stanza; whatever does not fit is
+    /// dropped, as every deferred item was before.
+    pub(super) fn flush_csi_deferred_into_sm(&mut self) {
+        let deferred = self.csi.deferred.drain_all();
+        let total = deferred.len();
+        let mut appended = 0;
+        for item in deferred {
+            if !self.try_append_suspended_sm_stanza(item.stanza) {
+                break;
+            }
+            appended += 1;
+        }
+        if appended < total {
+            tracing::warn!(
+                dropped = total - appended,
+                "XEP-0198 suspension dropped CSI-deferred stanzas past the replay budget"
+            );
+        }
+    }
+
+    fn try_append_suspended_sm_stanza(&mut self, stanza: String) -> bool {
+        if !super::is_counted_stanza(&stanza) {
+            return true;
+        }
+        let buffer = &self.sm_runtime_policy.buffer;
+        let queued_bytes = self
+            .sm
+            .unacked
+            .iter()
+            .map(|entry| entry.stanza.len())
+            .sum::<usize>()
+            .saturating_add(stanza.len());
+        if self.sm.unacked.len() >= buffer.max_unacked_stanzas
+            || queued_bytes > buffer.max_unacked_bytes
+        {
+            return false;
+        }
+        let max_snapshot_bytes = buffer.max_snapshot_bytes;
+        let Some(projected) = self
+            .sm_resident_bytes()
+            .and_then(|bytes| bytes.checked_add(std::mem::size_of::<SmUnackedStanza>()))
+            .and_then(|bytes| bytes.checked_add(stanza.len()))
+            .filter(|bytes| *bytes <= max_snapshot_bytes)
+        else {
+            return false;
+        };
+        if self
+            .sm
+            .capacity
+            .as_ref()
+            .is_none_or(|lease| lease.try_grow_to(projected).is_err())
+        {
+            return false;
+        }
+        self.sm.outbound_h = self.sm.outbound_h.wrapping_add(1);
+        self.sm.unacked.push_back(SmUnackedStanza {
+            stanza,
+            source: None,
+        });
+        true
     }
 }
 

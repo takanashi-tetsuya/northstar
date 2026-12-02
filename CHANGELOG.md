@@ -248,6 +248,11 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
 - Advertise the FAST exporter mechanism before the endpoint and unbound
   ones, so clients that follow the server's order use the only token proof
   bound to its connection. All three mechanisms remain available.
+- Revoke a resumable XEP-0198 stream that was being stored while its
+  account's password changed or the account was disabled: the change now
+  waits for the stream and then revokes it, instead of leaving it resumable
+  under the old credentials. Selecting a privacy list no longer takes the
+  session's lease for writing (migration 0171).
 
 ## [0.2.0] - Release notes (publication date: GitHub Releases)
 

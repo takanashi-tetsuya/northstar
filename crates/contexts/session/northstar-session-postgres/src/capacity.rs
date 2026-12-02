@@ -1212,6 +1212,26 @@ pub async fn publish_binding_live_session_in_transaction(
     )
 }
 
+/// Read-only binding fence: share-locks this exact live lease until the
+/// transaction ends, so a release or a lease transfer commits after it, and
+/// never moves or extends the lease.
+pub async fn check_live_binding_in_transaction(
+    tx: &mut Transaction<'_, Postgres>,
+    connection_id: Uuid,
+    user_id: Uuid,
+    full_jid: &str,
+) -> Result<bool> {
+    let full_jid = northstar_xmpp_types::jid::canonical_session_key(full_jid)?;
+    Ok(
+        sqlx::query_scalar("SELECT northstar_session_check_live_binding($1,$2,$3)")
+            .bind(connection_id)
+            .bind(user_id)
+            .bind(&full_jid)
+            .fetch_one(&mut **tx)
+            .await?,
+    )
+}
+
 #[allow(clippy::too_many_arguments)]
 pub async fn transfer_claimed_sm_live_session_in_transaction(
     tx: &mut Transaction<'_, Postgres>,

@@ -5,7 +5,7 @@ use northstar_roster_postgres::privacy::{
     renew_active_privacy_selection, set_active_privacy_list_in_transaction,
 };
 use northstar_session_postgres::capacity::{
-    publish_binding_live_session_in_transaction, refresh_live_session_leases,
+    check_live_binding_in_transaction, refresh_live_session_leases,
 };
 use sqlx::{PgPool, Postgres, Transaction};
 use std::collections::HashSet;
@@ -75,12 +75,11 @@ pub async fn activate_privacy_selection(
             tx.rollback().await?;
             return Ok(Conflict);
         }
-    } else if !publish_binding_live_session_in_transaction(
+    } else if !check_live_binding_in_transaction(
         &mut tx,
         actor.connection_id,
         actor.account_id,
         &actor.full_jid,
-        1,
     )
     .await?
     {

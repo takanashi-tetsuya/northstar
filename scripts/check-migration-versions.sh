@@ -1871,6 +1871,28 @@ if grep -Eiq '^[[:space:]]*(GRANT|TRUNCATE|DROP)\b|CREATE[[:space:]]+(TABLE|TRIG
 fi
 echo "migration 0170 revokes a compromised account's retained credentials"
 
+fence_migration="migrations/0171_session_live_binding_fence.sql"
+fence_sql=$(tr -s '[:space:]' ' ' < "$fence_migration")
+for required_fragment in \
+    'CREATE FUNCTION northstar_session_check_live_binding( requested_connection UUID, requested_user UUID, requested_full_jid TEXT ) RETURNS BOOLEAN LANGUAGE plpgsql VOLATILE SECURITY DEFINER' \
+    'PERFORM pg_catalog.pg_advisory_xact_lock( 1314079573,pg_catalog.hashtext(requested_full_jid));' \
+    'AND lease_until>pg_catalog.clock_timestamp() FOR SHARE; RETURN FOUND;' \
+    'ALTER FUNCTION %I.%s SECURITY DEFINER SET search_path TO pg_catalog, %I, pg_temp' \
+    'REVOKE ALL ON FUNCTION %I.%s FROM PUBLIC'
+do
+    if ! printf '%s\n' "$fence_sql" | grep -Fq "$required_fragment"; then
+        echo "migration 0171 live binding fence is missing: $required_fragment" >&2
+        exit 1
+    fi
+done
+# The fence only reads and share-locks the exact lease; it never writes a
+# session table and grants nothing.
+if grep -Eiq '^[[:space:]]*(GRANT|TRUNCATE|DROP)\b|CREATE[[:space:]]+(TABLE|TRIGGER|PROCEDURE)\b|\b(UPDATE|INSERT|DELETE)\b|FOR[[:space:]]+(NO[[:space:]]+KEY[[:space:]]+)?UPDATE' "$fence_migration"; then
+    echo "migration 0171 must stay a read-only share-lock fence" >&2
+    exit 1
+fi
+echo "migration 0171 keeps the live binding fence read-only"
+
 # Versions 0001-0013 form the published 0.1.0 baseline that predates the 0.2.0
 # development line. They are immutable: SQLx will reject changed content in an
 # existing database, and this repository-side manifest catches the same mistake

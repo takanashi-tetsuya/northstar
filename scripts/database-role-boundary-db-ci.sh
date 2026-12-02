@@ -2327,6 +2327,37 @@ PSQL
 [[ "$compromise_revocation_acl_ok" == 't' ]] \
   || fail '0170 compromise revocation is not an exact runtime-only definer'
 
+# Migration 0171: only runtime executes the read-only live binding fence,
+# which the migrator owns, pinned to the installation schema. Runtime still
+# cannot lock or write the lease table itself.
+live_binding_fence_acl_ok=$(control_psql --dbname="$database_name" \
+  --tuples-only --no-align <<'PSQL'
+SELECT pg_catalog.count(*)=1
+   AND pg_catalog.bool_and(
+         routine.prosecdef
+     AND routine.provolatile='v'
+     AND pg_catalog.pg_get_userbyid(routine.proowner)='northstar_migrator'
+     AND routine.proconfig=ARRAY['search_path=pg_catalog, public, pg_temp']::pg_catalog.text[]
+     AND pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
+     AND NOT EXISTS (
+       SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
+        WHERE acl.grantee=0 OR (acl.grantee<>routine.proowner AND NOT (
+          pg_catalog.pg_get_userbyid(acl.grantee)='northstar_runtime'
+          AND acl.privilege_type='EXECUTE' AND NOT acl.is_grantable
+        ))
+     )
+   )
+   AND NOT pg_catalog.has_table_privilege('northstar_runtime','public.deployment_session_leases','UPDATE')
+  FROM pg_catalog.pg_proc routine
+ WHERE routine.oid='public.northstar_session_check_live_binding(uuid,uuid,text)'::pg_catalog.regprocedure;
+PSQL
+)
+[[ "$live_binding_fence_acl_ok" == 't' ]] \
+  || fail '0171 live binding fence is not an exact runtime-only definer'
+
 users_acl_ok=$(control_psql --dbname="$database_name" --tuples-only --no-align <<'PSQL'
 SELECT pg_catalog.has_table_privilege('northstar_runtime','public.users','SELECT')
    AND NOT pg_catalog.has_table_privilege('northstar_runtime','public.users','INSERT')

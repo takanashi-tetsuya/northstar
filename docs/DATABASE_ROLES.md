@@ -755,3 +755,12 @@ and shortens their poll capabilities to at most 24 hours, and writes one
 audit row. It returns the previous generation, or `-1` (no target), `-2`
 (unauthorized) or `-3` (the actor's own account). Runtime gains no table
 privilege; the migrator owns the function.
+[Migration `0171`](../migrations/0171_session_live_binding_fence.sql) adds
+the runtime-only `SECURITY DEFINER` capability
+`northstar_session_check_live_binding(uuid,uuid,text)`. Under the session's
+full-JID advisory lock it share-locks the exact connection, account and
+full-JID lease row and returns whether its lease is still current. It never
+writes, so a privacy-list selection no longer borrows
+`northstar_session_publish_binding` as its liveness fence. Runtime still has
+no row-lock or write privilege on `deployment_session_leases`; the migrator
+owns the function.

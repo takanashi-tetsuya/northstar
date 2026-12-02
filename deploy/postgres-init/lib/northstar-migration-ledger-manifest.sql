@@ -180,6 +180,7 @@ INSERT INTO pg_temp.northstar_migration_ledger_manifest(
   (167,'mix role account incarnation',pg_catalog.decode('3f158faeb51960a8a479c463fed424c63298d9c0ee927810981c2b26013a0ce3bba1926fa3220c85a2bd791df8854a31','hex')),
   (168,'pep subscription account incarnation',pg_catalog.decode('ee705f9ebe206e859b25e6bf7e36508d3655727ed03f70441edbfccfb7a697a85ef653037f34c149904360757469c0f8','hex')),
   (169,'public registration admissions',pg_catalog.decode('39edf02c4f5413277ed8331f023eca1e758cfacd8e54996a820bdaeebe67b0be6816b172ac0eff0f31127989c2465501','hex')),
-  (170,'account compromise revocation',pg_catalog.decode('44871f1c7d02e9b2b4af7dfda6c88393c38e95dba6bfeff754cc40154414fe62f104e12bd3f704c406c4cffc1e6ae4c8','hex'));
+  (170,'account compromise revocation',pg_catalog.decode('44871f1c7d02e9b2b4af7dfda6c88393c38e95dba6bfeff754cc40154414fe62f104e12bd3f704c406c4cffc1e6ae4c8','hex')),
+  (171,'session live binding fence',pg_catalog.decode('c2f5ce4cb073ba6eb30e5818ed1290430b0451f775a26d8209a658b04ed06c852e9db8f4b4633e043e4ebf7b7d769b71','hex'));
 
 \set northstar_migration_ledger_manifest_is_loaded true

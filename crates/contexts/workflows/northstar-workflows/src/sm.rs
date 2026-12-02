@@ -242,7 +242,16 @@ pub async fn create_sm_session_with_ownership_resolution(
     let server_domain = northstar_xmpp_types::jid::prepare_domainpart(server_domain)?;
     let ttl = seconds_i64(ttl_seconds, "SM resume TTL")?;
     let live_lease = seconds_i64(live_lease_seconds, "SM live lease")?;
-    let mut transaction = pool.begin().await?;
+    // Share-lock the account generation first, as the binding paths do: a
+    // password change, disable or compromise revocation then waits for this
+    // row to commit and revokes it, instead of committing between the check
+    // below and the insert. Users stay first in the session lock order.
+    let Some(mut transaction) =
+        northstar_auth_postgres::users::lock_auth_generation(pool, user_id, auth_generation)
+            .await?
+    else {
+        anyhow::bail!("durable SM authorization changed");
+    };
     // The bound route normally owns this lease already. Direct/internal SM
     // callers reserve it here as an idempotent safety net. Deployment-wide and
     // per-account SM state are admitted by the INSERT trigger below; neither

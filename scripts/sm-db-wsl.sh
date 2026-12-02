@@ -43,6 +43,10 @@ run_exact_ignored \
 run_exact_ignored \
   sm::tests::account_deletion_quiesce_closes_all_sm_race_barriers
 run_exact_ignored \
+  sm::tests::lock_order::sm_creation_waits_for_an_uncommitted_credential_change_and_then_refuses
+run_exact_ignored \
+  sm::tests::lock_order::the_live_binding_fence_share_locks_the_exact_lease_without_moving_it
+run_exact_ignored \
   auth::account_deletion::deletion_recovery_is_delayed_single_owner_and_cascading
 run_exact_ignored \
   auth::account_deletion::deletion_finalization_requires_a_current_lease

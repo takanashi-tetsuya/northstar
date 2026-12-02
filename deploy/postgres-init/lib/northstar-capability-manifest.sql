@@ -14,7 +14,7 @@ CREATE TEMPORARY TABLE northstar_capability_manifest (
   workload pg_catalog.text NOT NULL
     CHECK (workload IN ('runtime','storage','command','private')),
   origin pg_catalog.text NOT NULL
-    CHECK (origin IN ('baseline-0111','0112','0113','0114','0126','0127','0128','0131','0144','0145','0146','0149','0150','0151','0153','0154','0155','0156','0157','0161','0162','0170'))
+    CHECK (origin IN ('baseline-0111','0112','0113','0114','0126','0127','0128','0131','0144','0145','0146','0149','0150','0151','0153','0154','0155','0156','0157','0161','0162','0170','0171'))
 );
 
 INSERT INTO pg_temp.northstar_capability_manifest(signature,workload,origin)
@@ -206,7 +206,8 @@ VALUES
   ('northstar_lock_user_rows_key_share(uuid[])','runtime','0162'),
   ('northstar_lock_user_rows_share(uuid[])','runtime','0162'),
   ('northstar_lock_user_rows_update(uuid[])','runtime','0162'),
-  ('northstar_user_revoke_compromised_credentials_api(uuid,int8,bytea,uuid)','runtime','0170');
+  ('northstar_user_revoke_compromised_credentials_api(uuid,int8,bytea,uuid)','runtime','0170'),
+  ('northstar_session_check_live_binding(uuid,uuid,text)','runtime','0171');
 
 -- Complete, positive table-level privilege manifest for the runtime login.
 -- Every final public application table (plus sqlx's ledger) appears exactly

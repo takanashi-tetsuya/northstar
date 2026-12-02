@@ -237,6 +237,7 @@ pub async fn attest_runtime_role(pool: &PgPool) -> Result<()> {
                ('northstar_session_reserve_live(uuid,uuid,text,int8,bool)'),
                ('northstar_session_finalize_binding(uuid,uuid,text)'),
                ('northstar_session_publish_binding(uuid,uuid,text,int8)'),
+               ('northstar_session_check_live_binding(uuid,uuid,text)'),
                ('northstar_session_transfer_sm(uuid,uuid,uuid,uuid,uuid,text,int8)'),
                ('northstar_session_release_live(uuid)'),
                ('northstar_session_refresh_live(uuid[],int8)'),

@@ -1288,6 +1288,12 @@ until clients recover through a roster or blocklist request, the 30-second
 blocklist reconciliation or the next presence refresh; upgrade all nodes
 together. Policy reads no longer extend expired privacy active-list
 selections; the elected capacity lease reaper deletes them.
+[Migration `0171`](../migrations/0171_session_live_binding_fence.sql) adds
+the read-only capability `northstar_session_check_live_binding`, which
+privacy-list selection now uses as its liveness fence instead of the binding
+publication capability. It only adds a function: migrate and reconcile exact
+grants, and processes that predate it keep fencing through the publication
+capability until they are replaced.
 On an existing volume, stop every old server process, generate the new storage
 password and URL secrets, reconcile the new role, run migrations and exact
 grants, then start the new binary. The older binary's exact role/ACL audit does

@@ -256,9 +256,13 @@ and Docker artifacts and their provenance. They do not repeat source CI.
   reconcile exact grants and verify that runtime holds `EXECUTE` on
   `northstar_user_revoke_compromised_credentials_api(uuid,int8,bytea,uuid)`.
   Older processes do not call it and keep running.
+- [ ] Apply [migration `0171`](../migrations/0171_session_live_binding_fence.sql),
+  reconcile exact grants and verify that runtime holds `EXECUTE` on
+  `northstar_session_check_live_binding(uuid,uuid,text)`. Older processes
+  keep fencing privacy selection through the binding publication capability.
 - [ ] Run `cargo run --release --locked -- migrate` using only the migrator
-  identity and verify all 169 migrations from `0001` through the current
-  repository maximum `0170`, with `0021` as the sole intentional gap.
+  identity and verify all 170 migrations from `0001` through the current
+  repository maximum `0171`, with `0021` as the sole intentional gap.
 - [ ] Start the final runtime identity and prove startup performs only ledger,
   checksum and authority verification.
 - [ ] Budget one additional PostgreSQL connection per process for the

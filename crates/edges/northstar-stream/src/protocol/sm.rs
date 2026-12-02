@@ -1,4 +1,6 @@
+mod claim_wait;
 mod enable;
+mod muc_replay;
 mod resume;
 
 use super::{Action, ProtocolSession};
@@ -9,11 +11,12 @@ use roxmltree::Node;
 use sha2::{Digest, Sha256};
 
 #[cfg(test)]
-use self::resume::{
-    claim_sm_route_lifecycle, lock_mix_presence_gate_for_claim, muc_resume_failure_stanza,
-    stage_muc_replay_suffix, validated_sm_session_key, wait_for_exact_route_removal,
+use self::claim_wait::{
+    claim_sm_route_lifecycle, lock_mix_presence_gate_for_claim, wait_for_exact_route_removal,
     ClaimBoundWaitAbort, RouteRemovalWait, SmRouteTakeover,
 };
+#[cfg(test)]
+use self::muc_replay::{muc_resume_failure_stanza, stage_muc_replay_suffix};
 #[cfg(test)]
 use crate::local_routes::session_table::matching_sm_route;
 #[cfg(test)]
@@ -23,6 +26,14 @@ use northstar_xep_0198::{
 
 fn sm_resume_token_hash(emitted_bearer: &str) -> [u8; 32] {
     Sha256::digest(emitted_bearer.as_bytes()).into()
+}
+
+fn validated_sm_session_key(full_jid: &str, resource: &str, account: &str) -> Option<String> {
+    let key = northstar_xmpp_types::jid::canonical_session_key(full_jid).ok()?;
+    let jid = northstar_xmpp_types::jid::CanonicalJid::parse(&key).ok()?;
+    (jid.bare() == northstar_xmpp_types::jid::canonical_bare_key(account).ok()?
+        && jid.resourcepart() == Some(resource))
+    .then_some(key)
 }
 
 impl<H: SessionHost> ProtocolSession<H> {

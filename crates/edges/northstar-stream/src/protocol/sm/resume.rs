@@ -1,6 +1,11 @@
 //! Stream resumption, claim ownership, and replay.
 
-use super::sm_resume_token_hash;
+use super::claim_wait::{
+    claim_sm_route_lifecycle, lock_mix_presence_gate_for_claim, wait_for_exact_route_removal,
+    wait_for_pending_authority, PendingAuthorityWait, RouteRemovalWait, SmRouteTakeover,
+};
+use super::muc_replay::{muc_resume_failure_stanza, stage_muc_replay_suffix};
+use super::{sm_resume_token_hash, validated_sm_session_key};
 use crate::local_routes::muc::RestoredMucOccupancy as _;
 use crate::protocol::{Action, ProtocolSession, SessionHost};
 use anyhow::{Context, Result};
@@ -11,141 +16,12 @@ use northstar_session_application::sm::{
 };
 use northstar_xep_0198::build_failed_str as sm_failed;
 use northstar_xep_0198::{acknowledgement_delta, resumed_offline_replay_eligible};
-use northstar_xml_builder::XmlElement;
 use roxmltree::Node;
 use std::{
     collections::VecDeque,
     sync::{atomic::Ordering, Arc},
 };
 use zeroize::Zeroizing;
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum SmRouteTakeover {
-    Acquired,
-    Dropping,
-    Conflict,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum RouteRemovalWait {
-    Removed,
-    ConnectionCancelled,
-    ClaimLeaseExpired,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum ClaimBoundWaitAbort {
-    ConnectionCancelled,
-    ClaimLeaseExpired,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum PendingAuthorityWait {
-    AuthorityChanged,
-    RouteRemoved,
-    ConnectionCancelled,
-    RetryBoundary,
-}
-
-async fn wait_for_route_removed(mut removed: tokio::sync::watch::Receiver<bool>) {
-    while !*removed.borrow() {
-        if removed.changed().await.is_err() {
-            break;
-        }
-    }
-}
-
-async fn wait_for_pending_authority(
-    subscription: &mut northstar_session_application::sm::SmAuthoritySubscription,
-    route_removed: Option<tokio::sync::watch::Receiver<bool>>,
-    disconnect: &tokio_util::sync::CancellationToken,
-    retry_at: tokio::time::Instant,
-) -> PendingAuthorityWait {
-    let route = async move {
-        match route_removed {
-            Some(removed) => wait_for_route_removed(removed).await,
-            None => std::future::pending::<()>().await,
-        }
-    };
-    tokio::pin!(route);
-    tokio::select! {
-        biased;
-        _ = subscription.changed() => PendingAuthorityWait::AuthorityChanged,
-        _ = &mut route => PendingAuthorityWait::RouteRemoved,
-        _ = disconnect.cancelled() => PendingAuthorityWait::ConnectionCancelled,
-        _ = tokio::time::sleep_until(retry_at) => PendingAuthorityWait::RetryBoundary,
-    }
-}
-
-pub(super) async fn lock_mix_presence_gate_for_claim(
-    gate: Arc<tokio::sync::Mutex<()>>,
-    disconnect: &tokio_util::sync::CancellationToken,
-    claim_deadline: tokio::time::Instant,
-) -> std::result::Result<tokio::sync::OwnedMutexGuard<()>, ClaimBoundWaitAbort> {
-    if tokio::time::Instant::now() >= claim_deadline {
-        return Err(ClaimBoundWaitAbort::ClaimLeaseExpired);
-    }
-    let guard = tokio::select! {
-        biased;
-        _ = disconnect.cancelled() => return Err(ClaimBoundWaitAbort::ConnectionCancelled),
-        _ = tokio::time::sleep_until(claim_deadline) => return Err(ClaimBoundWaitAbort::ClaimLeaseExpired),
-        guard = gate.lock_owned() => guard,
-    };
-    if tokio::time::Instant::now() >= claim_deadline {
-        drop(guard);
-        return Err(ClaimBoundWaitAbort::ClaimLeaseExpired);
-    }
-    Ok(guard)
-}
-
-/// Wait for the terminal notification of one exact route incarnation.
-///
-/// `watch` retains the terminal value, which closes the subscribe-after-remove
-/// lost-wakeup window. Callers must still re-read the route map after
-/// `Removed`: another connection may already have installed the same full JID.
-pub(super) async fn wait_for_exact_route_removal(
-    mut removed: tokio::sync::watch::Receiver<bool>,
-    disconnect: &tokio_util::sync::CancellationToken,
-    claim_deadline: tokio::time::Instant,
-) -> RouteRemovalWait {
-    loop {
-        if *removed.borrow() {
-            return RouteRemovalWait::Removed;
-        }
-        tokio::select! {
-            biased;
-            changed = removed.changed() => {
-                if changed.is_err() || *removed.borrow() {
-                    return RouteRemovalWait::Removed;
-                }
-            }
-            _ = disconnect.cancelled() => {
-                // Prefer a concurrently committed removal over abandoning the
-                // claim; either result is safe, but this preserves progress.
-                return if *removed.borrow() {
-                    RouteRemovalWait::Removed
-                } else {
-                    RouteRemovalWait::ConnectionCancelled
-                };
-            }
-            _ = tokio::time::sleep_until(claim_deadline) => {
-                return if *removed.borrow() {
-                    RouteRemovalWait::Removed
-                } else {
-                    RouteRemovalWait::ClaimLeaseExpired
-                };
-            }
-        }
-    }
-}
-
-pub(super) fn claim_sm_route_lifecycle(lifecycle: &std::sync::atomic::AtomicU8) -> SmRouteTakeover {
-    match lifecycle.compare_exchange(0, 2, Ordering::AcqRel, Ordering::Acquire) {
-        Ok(_) => SmRouteTakeover::Acquired,
-        Err(1) => SmRouteTakeover::Dropping,
-        Err(_) => SmRouteTakeover::Conflict,
-    }
-}
 
 impl<H: SessionHost> ProtocolSession<H> {
     pub(crate) async fn resume(&mut self, root: Node<'_, '_>) -> Result<Action> {
@@ -1151,66 +1027,4 @@ impl<H: SessionHost> ProtocolSession<H> {
         }
         Ok((Action::Resume(resume_payload), issued_fast))
     }
-}
-
-/// Stage the complete session FIFO without taking ownership from the suspended
-/// endpoint. Capacity and byte accounting include the durable unacked prefix,
-/// so one disconnect cannot obtain an independent per-room overflow budget.
-pub(super) fn stage_muc_replay_suffix(
-    unacked: &VecDeque<crate::outbound::SmUnackedStanza>,
-    outbound_h: u32,
-    suffix: Vec<String>,
-    max_stanzas: usize,
-    max_bytes: usize,
-) -> Option<(VecDeque<crate::outbound::SmUnackedStanza>, u32)> {
-    let total_stanzas = unacked.len().checked_add(suffix.len())?;
-    let existing_bytes = unacked
-        .iter()
-        .try_fold(0usize, |total, entry| total.checked_add(entry.stanza.len()))?;
-    let total_bytes = suffix.iter().try_fold(existing_bytes, |total, stanza| {
-        total.checked_add(stanza.len())
-    })?;
-    if total_stanzas > max_stanzas || total_bytes > max_bytes {
-        return None;
-    }
-    let mut staged = unacked.clone();
-    let mut staged_h = outbound_h;
-    for stanza in suffix {
-        staged_h = staged_h.wrapping_add(1);
-        staged.push_back(crate::outbound::SmUnackedStanza {
-            stanza,
-            source: None,
-        });
-    }
-    Some((staged, staged_h))
-}
-
-pub(super) fn muc_resume_failure_stanza(
-    full_jid: &str,
-    membership: &northstar_session_application::sm::SmMucMembership,
-) -> String {
-    XmlElement::namespaced("presence", "jabber:client")
-        .attr(
-            "from",
-            format!("{}/{}", membership.room_jid, membership.nick),
-        )
-        .attr("to", full_jid)
-        .attr("type", "unavailable")
-        .child(
-            XmlElement::namespaced("x", "http://jabber.org/protocol/muc#user")
-                .child(XmlElement::new("status").attr("code", "332")),
-        )
-        .finish()
-}
-
-pub(super) fn validated_sm_session_key(
-    full_jid: &str,
-    resource: &str,
-    account: &str,
-) -> Option<String> {
-    let key = northstar_xmpp_types::jid::canonical_session_key(full_jid).ok()?;
-    let jid = northstar_xmpp_types::jid::CanonicalJid::parse(&key).ok()?;
-    (jid.bare() == northstar_xmpp_types::jid::canonical_bare_key(account).ok()?
-        && jid.resourcepart() == Some(resource))
-    .then_some(key)
 }

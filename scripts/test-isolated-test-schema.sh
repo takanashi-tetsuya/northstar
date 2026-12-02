@@ -93,7 +93,12 @@ for runner in retention pie mix-mam abuse-reporting mix-family pubsub-outbox sm;
     PGPORT=35845 \
     bash "$project_dir/scripts/$runner-db-wsl.sh" >/dev/null
   [[ ! -e "$fixture_dir/state" ]]
-  [[ "$(wc -l <"$fixture_dir/calls")" == 4 ]]
+  # Four calls per schema; the SM runner uses one schema per test group.
+  expected_calls=4
+  if [[ "$runner" == sm ]]; then
+    expected_calls=8
+  fi
+  [[ "$(wc -l <"$fixture_dir/calls")" == "$expected_calls" ]]
 done
 
 # A renamed or missing ignored MIX regression must not silently become green.

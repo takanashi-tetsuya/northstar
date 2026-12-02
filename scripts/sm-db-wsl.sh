@@ -3,6 +3,24 @@ set -euo pipefail
 
 project_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
+# Two groups, each in a schema of its own. The SM service scenarios
+# reconcile a one-session deployment ceiling and count every lease in the
+# schema, while the store and account-deletion tests leave accounts and
+# leases behind on any of the 64 capacity shards.
+group="${1:-all}"
+case "$group" in
+  all)
+    bash "${BASH_SOURCE[0]}" store
+    bash "${BASH_SOURCE[0]}" service
+    exit 0
+    ;;
+  store | service) ;;
+  *)
+    echo "usage: $0 [store|service]" >&2
+    exit 2
+    ;;
+esac
+
 source "$project_dir/scripts/lib/isolated-test-schema.sh"
 northstar_start_test_schema "northstar_sm_it_" "Stream Management integration"
 
@@ -27,6 +45,16 @@ run_exact_ignored() {
     exit 1
   }
 }
+
+if [[ "$group" == service ]]; then
+  run_exact_ignored \
+    session::sm_service::binding_reservation_is_bounded_leased_and_rechecks_auth_generation
+  run_exact_ignored \
+    session::sm_service::sm_activation_and_privacy_selection_commit_or_roll_back_together
+  run_exact_ignored \
+    session::sm_service::resumable_binding_lease_transfers_only_after_transport_publication
+  exit 0
+fi
 
 run_exact_ignored \
   sm::tests::owner_only_session_catalog_is_strict_and_development_safe
@@ -56,9 +84,3 @@ run_exact_ignored \
   auth::account_deletion::federation::an_administrator_deletion_federates_the_same_cancellations
 run_exact_ignored \
   auth::account_deletion::federation::an_administrator_batch_owes_its_fanout_only_to_surviving_contacts
-run_exact_ignored \
-  session::sm_service::binding_reservation_is_bounded_leased_and_rechecks_auth_generation
-run_exact_ignored \
-  session::sm_service::sm_activation_and_privacy_selection_commit_or_roll_back_together
-run_exact_ignored \
-  session::sm_service::resumable_binding_lease_transfers_only_after_transport_publication

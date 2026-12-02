@@ -195,7 +195,11 @@ HTTP listener as a BOSH endpoint: Northstar deliberately rejects BOSH requests
 that do not arrive through a trusted HTTPS proxy.
 
 The canonical endpoint is `/http-bind`; `/bosh` is an equivalent alias. CORS is
-enabled only on those paths. Session count, concurrent request-body reads,
+enabled only on those paths and admits the same browser origins as WebSocket:
+the normalized origin of `PUBLIC_URL` and those in `WEBSOCKET_ALLOWED_ORIGINS`.
+An admitted origin is named in `Access-Control-Allow-Origin`; a request from
+any other origin is terminated with `policy-violation` and its preflight gets
+403. Native clients that send no `Origin` are unaffected. Session count, concurrent request-body reads,
 body-read time, request and response sizes, stanza counts, queued output, wait,
 inactivity, polling and pause are all separately bounded with the `BOSH_*`
 settings in `.env.example`. Monitor

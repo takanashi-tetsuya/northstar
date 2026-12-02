@@ -170,19 +170,28 @@ impl Harness {
 }
 
 pub(super) async fn http(host: Arc<TestHost>, body: String) -> (StatusCode, String) {
-    let request = axum::http::Request::builder()
-        .header("x-forwarded-proto", "https")
-        .body(Body::from(body))
-        .unwrap();
-    let response = http_bind(
-        State(host),
-        ConnectInfo(SocketAddr::from((Ipv4Addr::LOCALHOST, 5280))),
-        request,
-    )
-    .await;
+    let response = http_response(host, None, body).await;
     let status = response.status();
     let bytes = axum::body::to_bytes(response.into_body(), 64 * 1024)
         .await
         .unwrap();
     (status, String::from_utf8(bytes.to_vec()).unwrap())
+}
+
+/// A request through the trusted HTTPS proxy, from a browser at `origin` when one is given.
+pub(super) async fn http_response(
+    host: Arc<TestHost>,
+    origin: Option<&'static str>,
+    body: String,
+) -> axum::response::Response {
+    let mut request = axum::http::Request::builder().header("x-forwarded-proto", "https");
+    if let Some(origin) = origin {
+        request = request.header(axum::http::header::ORIGIN, origin);
+    }
+    http_bind(
+        State(host),
+        ConnectInfo(SocketAddr::from((Ipv4Addr::LOCALHOST, 5280))),
+        request.body(Body::from(body)).unwrap(),
+    )
+    .await
 }

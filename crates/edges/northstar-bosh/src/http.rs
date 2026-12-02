@@ -8,6 +8,7 @@ use axum::body::Body;
 use axum::extract::{ConnectInfo, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
+use northstar_config::WebOriginAdmission;
 use std::collections::VecDeque;
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -35,17 +36,35 @@ pub async fn http_bind<H: BoshHost>(
     request: axum::extract::Request,
 ) -> Response {
     let headers = request.headers().clone();
+    let origin = match host.admit_web_origin(&headers) {
+        WebOriginAdmission::Absent => None,
+        WebOriginAdmission::Admitted(origin) => Some(origin),
+        WebOriginAdmission::Rejected => {
+            return cors_response(
+                None,
+                StatusCode::OK,
+                terminal_response(BoshCondition::PolicyViolation),
+            );
+        }
+    };
+    let origin = origin.as_ref();
     if !secure_proxy_request(peer.ip(), &headers, host.trusted_proxy_ips()) {
         return cors_response(
+            origin,
             StatusCode::OK,
             terminal_response(BoshCondition::PolicyViolation),
         );
     }
     if !supported_request_headers(&headers) {
-        return cors_response(StatusCode::OK, terminal_response(BoshCondition::BadRequest));
+        return cors_response(
+            origin,
+            StatusCode::OK,
+            terminal_response(BoshCondition::BadRequest),
+        );
     }
     let Some(body_read_slot) = host.bosh_manager().try_body_read() else {
         return cors_response(
+            origin,
             StatusCode::OK,
             terminal_response(BoshCondition::PolicyViolation),
         );
@@ -60,12 +79,14 @@ pub async fn http_bind<H: BoshHost>(
         Ok(Ok(body)) => body,
         Ok(Err(_)) => {
             return cors_response(
+                origin,
                 StatusCode::PAYLOAD_TOO_LARGE,
                 terminal_response(BoshCondition::PolicyViolation),
             );
         }
         Err(_) => {
             return cors_response(
+                origin,
                 StatusCode::OK,
                 terminal_response(BoshCondition::PolicyViolation),
             );
@@ -94,16 +115,30 @@ pub async fn http_bind<H: BoshHost>(
         }
         Err(condition) => terminal_response(condition),
     };
-    cors_response(StatusCode::OK, response)
+    cors_response(origin, StatusCode::OK, response)
 }
 
-pub async fn http_bind_options() -> Response {
-    let mut response = StatusCode::NO_CONTENT.into_response();
-    apply_cors(response.headers_mut());
+/// Answers a CORS preflight: an admitted origin is granted, a native client gets an empty answer
+/// and any other origin is refused.
+pub async fn http_bind_options<H: BoshHost>(
+    State(host): State<Arc<H>>,
+    headers: HeaderMap,
+) -> Response {
+    let (status, origin) = match host.admit_web_origin(&headers) {
+        WebOriginAdmission::Absent => (StatusCode::NO_CONTENT, None),
+        WebOriginAdmission::Admitted(origin) => (StatusCode::NO_CONTENT, Some(origin)),
+        WebOriginAdmission::Rejected => (StatusCode::FORBIDDEN, None),
+    };
+    let mut response = status.into_response();
+    apply_cors(response.headers_mut(), origin.as_ref());
     response
 }
 
-pub(super) fn cors_response(status: StatusCode, response: BoshHttpResponse) -> Response {
+pub(super) fn cors_response(
+    origin: Option<&HeaderValue>,
+    status: StatusCode,
+    response: BoshHttpResponse,
+) -> Response {
     let BoshHttpResponse { body, content_type } = response;
     let content_type = HeaderValue::from_str(&content_type)
         .unwrap_or_else(|_| HeaderValue::from_static("text/xml; charset=utf-8"));
@@ -119,15 +154,19 @@ pub(super) fn cors_response(status: StatusCode, response: BoshHttpResponse) -> R
         header::CACHE_CONTROL,
         HeaderValue::from_static("no-store, max-age=0"),
     );
-    apply_cors(response.headers_mut());
+    apply_cors(response.headers_mut(), origin);
     response
 }
 
-fn apply_cors(headers: &mut HeaderMap) {
-    headers.insert(
-        header::ACCESS_CONTROL_ALLOW_ORIGIN,
-        HeaderValue::from_static("*"),
-    );
+/// Every response varies with the request's `Origin`. Only an admitted origin is named, as the
+/// browser sent it, with the method and header a preflight may cache for a day; a request without
+/// one gets no grant.
+fn apply_cors(headers: &mut HeaderMap, origin: Option<&HeaderValue>) {
+    headers.insert(header::VARY, HeaderValue::from_static("Origin"));
+    let Some(origin) = origin else {
+        return;
+    };
+    headers.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, origin.clone());
     headers.insert(
         header::ACCESS_CONTROL_ALLOW_METHODS,
         HeaderValue::from_static("POST, OPTIONS"),

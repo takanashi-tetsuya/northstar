@@ -252,9 +252,15 @@ pub(crate) fn xmpp_transport_routes(state: &Arc<ServerNode>) -> Router {
     if policy.bosh_enabled {
         router = router
             .route("/http-bind", post(northstar_bosh::http_bind::<ServerNode>))
-            .route("/http-bind", options(northstar_bosh::http_bind_options))
+            .route(
+                "/http-bind",
+                options(northstar_bosh::http_bind_options::<ServerNode>),
+            )
             .route("/bosh", post(northstar_bosh::http_bind::<ServerNode>))
-            .route("/bosh", options(northstar_bosh::http_bind_options));
+            .route(
+                "/bosh",
+                options(northstar_bosh::http_bind_options::<ServerNode>),
+            );
     }
     router.with_state(Arc::clone(state))
 }

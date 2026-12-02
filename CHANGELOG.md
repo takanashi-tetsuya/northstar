@@ -271,6 +271,12 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
 - Finish every other claimed row of an account-wide, global or
   authorization-generation SM teardown when one row's effects fail, then
   report the failure; the failed row is retried after its lease.
+- Admit BOSH browser clients from the same origins as WebSocket: the origin
+  of `PUBLIC_URL` and those in `WEBSOCKET_ALLOWED_ORIGINS`. BOSH responses no
+  longer send `Access-Control-Allow-Origin: *`; they name an admitted origin
+  and send `Vary: Origin`. A request from any other origin is terminated with
+  `policy-violation`, and its preflight is refused with 403. Requests without
+  `Origin`, from native clients, are unaffected.
 
 ## [0.2.0] - Release notes (publication date: GitHub Releases)
 

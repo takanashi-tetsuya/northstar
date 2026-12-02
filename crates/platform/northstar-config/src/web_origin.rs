@@ -26,6 +26,50 @@ pub fn canonical_public_web_origin(value: &str) -> Option<String> {
     canonical_origin_uri(&uri)
 }
 
+/// How a browser request's `Origin` stands against the deployment's web
+/// origins: the origin of `PUBLIC_URL` and the exact origins in
+/// `WEBSOCKET_ALLOWED_ORIGINS`. The WebSocket upgrade and BOSH both apply it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WebOriginAdmission {
+    /// No `Origin` header: a native client, not a cross-origin browser request.
+    Absent,
+    /// One `Origin` header naming an admitted origin, as the browser sent it.
+    Admitted(axum::http::HeaderValue),
+    /// Several `Origin` headers, an origin that does not parse, or one that
+    /// is not admitted.
+    Rejected,
+}
+
+/// Judge a request's `Origin` headers against the origin of `public_url` and
+/// the configured exact origins.
+pub fn admit_web_origin(
+    headers: &axum::http::HeaderMap,
+    public_url: &str,
+    configured_origins: &[String],
+) -> WebOriginAdmission {
+    let mut origins = headers.get_all(axum::http::header::ORIGIN).iter();
+    let origin = match (origins.next(), origins.next()) {
+        (None, None) => return WebOriginAdmission::Absent,
+        (Some(origin), None) => origin,
+        _ => return WebOriginAdmission::Rejected,
+    };
+    let admitted = origin
+        .to_str()
+        .ok()
+        .and_then(canonical_web_origin)
+        .is_some_and(|origin| {
+            canonical_public_web_origin(public_url).as_ref() == Some(&origin)
+                || configured_origins
+                    .iter()
+                    .any(|configured| configured == &origin)
+        });
+    if admitted {
+        WebOriginAdmission::Admitted(origin.clone())
+    } else {
+        WebOriginAdmission::Rejected
+    }
+}
+
 pub(super) fn canonical_origin_uri(uri: &axum::http::Uri) -> Option<String> {
     let scheme = uri.scheme_str()?.to_ascii_lowercase();
     let authority = uri.authority()?;

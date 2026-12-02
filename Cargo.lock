@@ -1929,6 +1929,7 @@ dependencies = [
  "hmac 0.12.1",
  "northstar-abuse-policy",
  "northstar-auth-application",
+ "northstar-config",
  "northstar-delivery-core",
  "northstar-federation-core",
  "northstar-room-application",

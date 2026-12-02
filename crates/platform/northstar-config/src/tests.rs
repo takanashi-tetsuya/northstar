@@ -1107,3 +1107,50 @@ fn message_free_burst_is_validated_between_ten_and_ten_thousand() {
         }
     }
 }
+
+#[test]
+fn web_origin_admission_returns_the_origin_as_sent() {
+    use super::{admit_web_origin, WebOriginAdmission};
+    use axum::http::{header, HeaderMap, HeaderValue};
+
+    let allowed = ["https://web.example:8443".to_owned()];
+    assert_eq!(
+        admit_web_origin(&HeaderMap::new(), "https://chat.example", &allowed),
+        WebOriginAdmission::Absent
+    );
+    for origin in [
+        "https://chat.example:443",
+        "https://Chat.Example",
+        "https://web.example:8443",
+    ] {
+        let mut headers = HeaderMap::new();
+        headers.insert(header::ORIGIN, HeaderValue::from_static(origin));
+        assert_eq!(
+            admit_web_origin(&headers, "https://chat.example/client", &allowed),
+            WebOriginAdmission::Admitted(HeaderValue::from_static(origin)),
+            "{origin}"
+        );
+    }
+    for origin in ["null", "https://evil.example", "https://web.example"] {
+        let mut headers = HeaderMap::new();
+        headers.insert(header::ORIGIN, HeaderValue::from_static(origin));
+        assert_eq!(
+            admit_web_origin(&headers, "https://chat.example", &allowed),
+            WebOriginAdmission::Rejected,
+            "{origin}"
+        );
+    }
+    let mut headers = HeaderMap::new();
+    headers.append(
+        header::ORIGIN,
+        HeaderValue::from_static("https://chat.example"),
+    );
+    headers.append(
+        header::ORIGIN,
+        HeaderValue::from_static("https://chat.example"),
+    );
+    assert_eq!(
+        admit_web_origin(&headers, "https://chat.example", &allowed),
+        WebOriginAdmission::Rejected
+    );
+}

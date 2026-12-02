@@ -8,6 +8,7 @@ use northstar_abuse_policy::content_identity::{
     MixMessageContentKeyring, MixRetractionContentKeyring,
 };
 use northstar_auth_application::authentication::publication::Transport;
+use northstar_config::WebOriginAdmission;
 use northstar_delivery_core::{DurableDeliverySuperseded, MixDelivery, TransportOwnershipSource};
 use northstar_room_application::mix_service::MixService;
 use northstar_runtime::connection_actors::ConnectionActorRegistry;
@@ -34,6 +35,8 @@ pub(super) const CONNECTION: Uuid = Uuid::from_u128(9001);
 pub(super) const DELIVERY_SESSION: Uuid = Uuid::from_u128(9002);
 pub(super) const SUPERSEDED_MESSAGE: Uuid = Uuid::from_u128(9004);
 pub(super) const CONTENT_TYPE: &str = "application/xmpp+xml; charset=utf-8";
+/// The deployment origin the test host admits browsers from.
+pub(super) const PUBLIC_URL: &str = "https://chat.example";
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct ItemFacts {
@@ -293,6 +296,11 @@ impl BoshHost for TestHost {
     fn client_ip(&self, peer_ip: IpAddr, _: &HeaderMap) -> IpAddr {
         self.trace.push(Event::Read("client IP"));
         peer_ip
+    }
+
+    fn admit_web_origin(&self, headers: &HeaderMap) -> WebOriginAdmission {
+        self.trace.push(Event::Read("web origin"));
+        northstar_config::admit_web_origin(headers, PUBLIC_URL, &[])
     }
 
     fn replay_service(&self) -> &ReplayService<ReplayStore> {

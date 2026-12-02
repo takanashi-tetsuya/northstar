@@ -4,6 +4,7 @@ use crate::node::ServerNode;
 use axum::http::HeaderMap;
 use northstar_bosh::host::{BoshHost, BoshPolicy};
 use northstar_bosh::BoshManager;
+use northstar_config::WebOriginAdmission;
 use northstar_room_application::mix_service::MixService;
 use northstar_session_application::replay::ReplayService;
 use northstar_session_application::sm_capacity::SmMemoryGovernor;
@@ -40,6 +41,15 @@ impl BoshHost for ServerNode {
 
     fn client_ip(&self, peer_ip: IpAddr, headers: &HeaderMap) -> IpAddr {
         northstar_http::client_ip(peer_ip, headers, &self.http_transport_policy())
+    }
+
+    fn admit_web_origin(&self, headers: &HeaderMap) -> WebOriginAdmission {
+        let policy = self.http.discovery().policy();
+        northstar_config::admit_web_origin(
+            headers,
+            &policy.public_url,
+            &policy.websocket_allowed_origins,
+        )
     }
 
     fn replay_service(&self) -> &ReplayService<PostgresReplayRepository> {

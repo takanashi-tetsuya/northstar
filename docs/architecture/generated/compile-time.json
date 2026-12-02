@@ -2722,6 +2722,10 @@
     ],
     [
       "northstar-bosh",
+      "northstar-config"
+    ],
+    [
+      "northstar-bosh",
       "northstar-delivery-core"
     ],
     [

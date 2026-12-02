@@ -1,4 +1,4 @@
-use super::actor_fixture::{durable, http, poll_once, request, submit, Harness};
+use super::actor_fixture::{durable, http, http_response, poll_once, request, submit, Harness};
 use super::actor_host::{Event, TestHost, CONTENT_TYPE, DELIVERY_SESSION};
 use super::replay_store::{Call, Outcome};
 use super::response_body_text;
@@ -621,4 +621,36 @@ async fn http_actor_creation_preserves_response_bytes_replay_ack_and_pause_contr
             .count(),
         1
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn http_names_only_an_admitted_origin_and_refuses_the_others() {
+    use axum::http::header;
+
+    let host = TestHost::new();
+    let creation = format!(
+        "<body xmlns='http://jabber.org/protocol/httpbind' rid='1' to='example.test' wait='60' hold='0' content='{CONTENT_TYPE}'/>"
+    );
+
+    let refused = http_response(host.clone(), Some("https://evil.example"), creation.clone()).await;
+    assert_eq!(refused.status(), axum::http::StatusCode::OK);
+    assert!(!refused
+        .headers()
+        .contains_key(header::ACCESS_CONTROL_ALLOW_ORIGIN));
+    assert_eq!(refused.headers()[header::VARY], "Origin");
+    let body = axum::body::to_bytes(refused.into_body(), 64 * 1024)
+        .await
+        .unwrap();
+    let body = String::from_utf8(body.to_vec()).unwrap();
+    assert!(body.contains("condition='policy-violation'"), "{body}");
+    assert!(host.manager.inner.sessions.is_empty());
+
+    let admitted = http_response(host.clone(), Some("https://chat.example"), creation).await;
+    assert_eq!(admitted.status(), axum::http::StatusCode::OK);
+    assert_eq!(
+        admitted.headers()[header::ACCESS_CONTROL_ALLOW_ORIGIN],
+        "https://chat.example"
+    );
+    assert_eq!(admitted.headers()[header::VARY], "Origin");
+    assert_eq!(host.manager.inner.sessions.len(), 1);
 }

@@ -132,22 +132,10 @@ fn allowed_websocket_origin(
     public_url: &str,
     configured_origins: &[String],
 ) -> bool {
-    let mut origins = headers.get_all(header::ORIGIN).iter();
-    let origin = match (origins.next(), origins.next()) {
-        (None, None) => return true,
-        (Some(origin), None) => match origin.to_str() {
-            Ok(origin) if !origin.contains(',') && origin.len() <= 2_048 => origin,
-            _ => return false,
-        },
-        _ => return false,
-    };
-    let Some(origin) = northstar_config::canonical_web_origin(origin) else {
-        return false;
-    };
-    northstar_config::canonical_public_web_origin(public_url).as_ref() == Some(&origin)
-        || configured_origins
-            .iter()
-            .any(|configured| configured == &origin)
+    !matches!(
+        northstar_config::admit_web_origin(headers, public_url, configured_origins),
+        northstar_config::WebOriginAdmission::Rejected
+    )
 }
 
 fn origin_host_is_loopback(host: &str) -> bool {

@@ -18,6 +18,7 @@ base64 = "0.22"
 dashmap = "6.1"
 futures = "0.3"
 hmac = "0.12"
+northstar-config = { path = "../../platform/northstar-config" }
 northstar-delivery-core = { path = "../../contexts/message/northstar-delivery-core" }
 northstar-room-application = { path = "../../contexts/room/northstar-room-application" }
 northstar-runtime = { path = "../../platform/northstar-runtime" }

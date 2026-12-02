@@ -1018,6 +1018,7 @@ digraph compile_time {
   "northstar-bosh" -> "hmac";
   "northstar-bosh" -> "northstar-abuse-policy";
   "northstar-bosh" -> "northstar-auth-application";
+  "northstar-bosh" -> "northstar-config";
   "northstar-bosh" -> "northstar-delivery-core";
   "northstar-bosh" -> "northstar-federation-core";
   "northstar-bosh" -> "northstar-room-application";

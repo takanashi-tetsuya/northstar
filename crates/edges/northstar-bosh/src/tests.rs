@@ -848,7 +848,7 @@ fn bosh_response_and_transport_drop_retain_then_release_resume_capacity() {
         body: bosh_response_bytes(body, holds),
         content_type: "text/xml; charset=utf-8".to_owned(),
     };
-    let transport = cors_response(StatusCode::OK, cached.clone());
+    let transport = cors_response(None, StatusCode::OK, cached.clone());
     drop(cached);
     assert!(
         metrics
@@ -1022,14 +1022,55 @@ fn request_headers_ignore_media_type_but_reject_compression_and_ambiguity() {
 }
 
 #[tokio::test]
-async fn cors_is_scoped_and_cache_safe() {
-    let response = http_bind_options().await;
-    assert_eq!(response.status(), StatusCode::NO_CONTENT);
-    assert_eq!(response.headers()[header::ACCESS_CONTROL_ALLOW_ORIGIN], "*");
+async fn preflight_grants_only_an_admitted_origin() {
+    let host = actor_host::TestHost::new();
+    let preflight = |origin: Option<&'static str>| {
+        let mut headers = HeaderMap::new();
+        if let Some(origin) = origin {
+            headers.insert(header::ORIGIN, HeaderValue::from_static(origin));
+        }
+        http_bind_options(State(Arc::clone(&host)), headers)
+    };
+
+    let granted = preflight(Some("https://chat.example")).await;
+    assert_eq!(granted.status(), StatusCode::NO_CONTENT);
+    let headers = granted.headers();
     assert_eq!(
-        response.headers()[header::ACCESS_CONTROL_ALLOW_METHODS],
+        headers[header::ACCESS_CONTROL_ALLOW_ORIGIN],
+        "https://chat.example"
+    );
+    assert_eq!(
+        headers[header::ACCESS_CONTROL_ALLOW_METHODS],
         "POST, OPTIONS"
     );
+    assert_eq!(
+        headers[header::ACCESS_CONTROL_ALLOW_HEADERS],
+        "Content-Type"
+    );
+    assert_eq!(headers[header::ACCESS_CONTROL_MAX_AGE], "86400");
+    assert_eq!(headers[header::VARY], "Origin");
+
+    let native = preflight(None).await;
+    assert_eq!(native.status(), StatusCode::NO_CONTENT);
+    assert!(!native
+        .headers()
+        .contains_key(header::ACCESS_CONTROL_ALLOW_ORIGIN));
+    assert!(!native
+        .headers()
+        .contains_key(header::ACCESS_CONTROL_ALLOW_METHODS));
+    assert_eq!(native.headers()[header::VARY], "Origin");
+
+    for origin in ["https://evil.example", "null", "http://chat.example"] {
+        let refused = preflight(Some(origin)).await;
+        assert_eq!(refused.status(), StatusCode::FORBIDDEN, "{origin}");
+        assert!(
+            !refused
+                .headers()
+                .contains_key(header::ACCESS_CONTROL_ALLOW_ORIGIN),
+            "{origin}"
+        );
+        assert_eq!(refused.headers()[header::VARY], "Origin", "{origin}");
+    }
 }
 
 #[test]

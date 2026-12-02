@@ -147,14 +147,14 @@ pub struct ProtocolSession<H: SessionHost> {
     pub frame_executions: crate::frame_execution::SessionExecutions,
     stream_limits: Option<StreamLimits>,
     pub peer_ip: IpAddr,
-    connected_at: std::time::Instant,
+    connected_at: crate::transport_clock::Instant,
     pub(crate) last_activity: Arc<std::sync::RwLock<std::time::Instant>>,
     /// Whether this transport has a currently open XML stream. STARTTLS and
     /// legacy SASL both invalidate it and require a fresh opening tag before
     /// any further negotiation or application stanza is accepted.
     negotiation: northstar_session_core::StreamNegotiation,
     pub authenticated: Option<northstar_auth_application::authentication::AuthenticatedAccount>,
-    pub(crate) authenticated_at: Option<std::time::Instant>,
+    pub(crate) authenticated_at: Option<crate::transport_clock::Instant>,
     pub full_jid: Option<String>,
     pub(crate) registered_key: Option<String>,
     pub available: Option<Arc<AtomicBool>>,

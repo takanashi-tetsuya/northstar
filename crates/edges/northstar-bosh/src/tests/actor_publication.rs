@@ -9,9 +9,10 @@ use northstar_stream::auth_publication::fixture::fixture_control;
 use northstar_stream::auth_publication::AuthReplies;
 use northstar_stream::outbound::OutboundItem;
 use northstar_stream::transport::Action;
+use northstar_stream::transport_clock::Instant;
 use std::cmp::Reverse;
 use std::task::Poll;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use tokio::sync::mpsc;
 use uuid::Uuid;
 

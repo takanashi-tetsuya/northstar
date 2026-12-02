@@ -21,6 +21,7 @@ use futures::FutureExt;
 use host::C2sHost;
 use northstar_stream::session::StreamSession;
 use northstar_stream::transport::{SessionTerminationSignals, StreamLimits};
+use northstar_stream::transport_clock::Instant;
 use northstar_stream::MAX_XMPP_FRAME_BYTES;
 use northstar_telemetry::metrics::C2sBackpressureTelemetry;
 use std::{panic::AssertUnwindSafe, time::Duration};
@@ -44,11 +45,11 @@ fn native_stream_limits() -> StreamLimits {
 struct PeerIdleTracker {
     limits: StreamLimits,
     authenticated: bool,
-    deadline: tokio::time::Instant,
+    deadline: Instant,
 }
 
 impl PeerIdleTracker {
-    fn new(limits: StreamLimits, authenticated: bool, now: tokio::time::Instant) -> Self {
+    fn new(limits: StreamLimits, authenticated: bool, now: Instant) -> Self {
         Self {
             limits,
             authenticated,
@@ -56,14 +57,14 @@ impl PeerIdleTracker {
         }
     }
 
-    fn synchronize_authentication(&mut self, authenticated: bool, now: tokio::time::Instant) {
+    fn synchronize_authentication(&mut self, authenticated: bool, now: Instant) {
         if self.authenticated != authenticated {
             self.authenticated = authenticated;
             self.deadline = now + self.limits.idle_timeout(authenticated);
         }
     }
 
-    fn note_peer_traffic(&mut self, authenticated: bool, now: tokio::time::Instant) {
+    fn note_peer_traffic(&mut self, authenticated: bool, now: Instant) {
         self.authenticated = authenticated;
         self.deadline = now + self.limits.idle_timeout(authenticated);
     }

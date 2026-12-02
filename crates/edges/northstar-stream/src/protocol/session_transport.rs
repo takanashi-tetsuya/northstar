@@ -92,7 +92,7 @@ impl<H: SessionHost> ProtocolSession<H> {
 
     /// The authentication clock belongs to the session. Transports keep
     /// their own polling cadence and decide how to close an expired stream.
-    pub(crate) fn unauthenticated_timed_out(&self, now: std::time::Instant) -> bool {
+    pub(crate) fn unauthenticated_timed_out(&self, now: crate::transport_clock::Instant) -> bool {
         unauthenticated_timed_out_for(
             self.is_authenticated(),
             self.connected_at,
@@ -125,7 +125,7 @@ impl<H: SessionHost> ProtocolSession<H> {
             frame_executions: crate::frame_execution::SessionExecutions::default(),
             stream_limits,
             peer_ip,
-            connected_at: std::time::Instant::now(),
+            connected_at: crate::transport_clock::Instant::now(),
             last_activity: Arc::new(std::sync::RwLock::new(std::time::Instant::now())),
             negotiation: northstar_session_core::StreamNegotiation::default(),
             authenticated: None,
@@ -174,7 +174,7 @@ impl<H: SessionHost> ProtocolSession<H> {
 }
 
 impl<H: SessionHost> ProtocolSession<H> {
-    pub(crate) fn resource_bind_deadline(&self) -> Option<std::time::Instant> {
+    pub(crate) fn resource_bind_deadline(&self) -> Option<crate::transport_clock::Instant> {
         resource_bind_deadline_for(
             self.authenticated.is_some(),
             self.full_jid.is_some(),
@@ -289,9 +289,9 @@ impl<H: SessionHost> ProtocolSession<H> {
 
 pub(crate) fn unauthenticated_timed_out_for(
     authenticated: bool,
-    connected_at: std::time::Instant,
+    connected_at: crate::transport_clock::Instant,
     timeout: std::time::Duration,
-    now: std::time::Instant,
+    now: crate::transport_clock::Instant,
 ) -> bool {
     !authenticated && now.saturating_duration_since(connected_at) >= timeout
 }
@@ -299,9 +299,9 @@ pub(crate) fn unauthenticated_timed_out_for(
 pub(crate) fn resource_bind_deadline_for(
     authenticated: bool,
     bound: bool,
-    authenticated_at: Option<std::time::Instant>,
+    authenticated_at: Option<crate::transport_clock::Instant>,
     timeout_seconds: u64,
-) -> Option<std::time::Instant> {
+) -> Option<crate::transport_clock::Instant> {
     if authenticated && !bound {
         authenticated_at.map(|instant| instant + std::time::Duration::from_secs(timeout_seconds))
     } else {

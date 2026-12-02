@@ -2762,10 +2762,6 @@
     ],
     [
       "northstar-bosh",
-      "rand"
-    ],
-    [
-      "northstar-bosh",
       "roxmltree"
     ],
     [

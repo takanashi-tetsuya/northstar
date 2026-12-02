@@ -12,6 +12,7 @@ use northstar_stream::outbound::{
     BoshResponseOwnership, MixDelivery, MixTransportCompletion, OutboundItem,
     TransportOwnershipSource as Source,
 };
+use northstar_stream::transport_clock::Instant;
 use std::{
     collections::VecDeque,
     future::Future,
@@ -20,7 +21,6 @@ use std::{
         Arc, Mutex,
     },
     task::Poll,
-    time::Instant,
 };
 use tokio::sync::{mpsc, oneshot};
 

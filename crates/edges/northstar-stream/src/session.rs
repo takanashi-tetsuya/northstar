@@ -7,8 +7,9 @@ use crate::auth_publication::OwnedPublication;
 use crate::frame_execution::FrameFailure;
 use crate::outbound::OutboundItem;
 use crate::transport::{Action, SessionTerminationSignals, TlsSessionEvidence};
+use crate::transport_clock::Instant;
 use northstar_xml_builder::stream::StreamErrorCondition;
-use std::{future::Future, net::IpAddr, time::Instant};
+use std::{future::Future, net::IpAddr};
 use uuid::Uuid;
 
 pub trait StreamSession: Send {

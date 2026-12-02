@@ -22,6 +22,8 @@ pub mod resume;
 pub mod session;
 pub mod session_cleanup;
 pub mod transport;
+pub mod transport_clock;
+pub mod transport_entropy;
 pub mod transport_parsing;
 pub mod wire;
 

@@ -11,7 +11,7 @@ use crate::{
 };
 use axum::body::Bytes;
 use northstar_stream::session::StreamSession;
-use std::time::Instant;
+use northstar_stream::transport_clock::Instant;
 
 impl<H: BoshHost> BoshActor<H> {
     pub(super) async fn record_and_push(&mut self, stanza: String) -> bool {

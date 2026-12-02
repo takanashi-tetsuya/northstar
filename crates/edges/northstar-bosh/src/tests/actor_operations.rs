@@ -63,9 +63,7 @@ async fn actor_times_out_each_selected_backend_child_at_five_seconds() {
                     .all(|cached| !cached.durable_ownership.is_empty()));
                 response = Some(submit(&manager, request(4, "", "")));
                 assert!(harness.pump());
-                hold_deadline = Some(tokio::time::Instant::from_std(
-                    harness.actor.held.as_ref().unwrap().deadline,
-                ));
+                hold_deadline = Some(harness.actor.held.as_ref().unwrap().deadline);
                 // A full durable cache makes the timer's response preparation
                 // await the real release port before reporting its limit.
                 harness.host.replay.set_outcome("release", Outcome::Pending);
@@ -80,8 +78,7 @@ async fn actor_times_out_each_selected_backend_child_at_five_seconds() {
         let mut running = Box::pin(tokio::task::unconstrained(harness.actor.run_loop()));
         assert!(poll_once(running.as_mut()).is_pending(), "{label}");
         if let Some(deadline) = hold_deadline {
-            // The actor's std::Instant deadline can have a sub-millisecond
-            // offset. Await Tokio's timer at that same deadline so its rounded
+            // Await Tokio's timer at the actor's own deadline so its rounded
             // expiration has fired before polling the actor and measuring the
             // separate backend budget. Paused time advances without a wall wait.
             tokio::time::sleep_until(deadline).await;

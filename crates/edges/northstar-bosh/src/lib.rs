@@ -48,6 +48,8 @@ use futures::FutureExt;
 use northstar_stream::resume::ResumeTransportParts;
 #[cfg(test)]
 use northstar_stream::transport::ClientTransport;
+use northstar_stream::transport_clock::Instant;
+use northstar_stream::transport_entropy::{OsEntropy, TransportEntropy};
 use northstar_stream::transport_parsing::parse_bosh_frame;
 use northstar_xml_builder::XmlElement;
 use roxmltree::Document;
@@ -58,7 +60,7 @@ use std::net::IpAddr;
 #[cfg(test)]
 use std::net::SocketAddr;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use subtle::ConstantTimeEq;
 use tokio::sync::{mpsc, oneshot, OwnedSemaphorePermit, Semaphore};
 use tokio_util::sync::CancellationToken;
@@ -101,6 +103,7 @@ pub struct BoshManager {
 struct BoshManagerInner {
     sessions: DashMap<[u8; 32], BoshHandle>,
     sid_mac_key: [u8; 32],
+    entropy: Arc<dyn TransportEntropy>,
     session_slots: Arc<Semaphore>,
     body_read_slots: Arc<Semaphore>,
 }

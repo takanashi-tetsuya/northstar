@@ -353,7 +353,7 @@ impl<H: SessionHost> ProtocolSession<H> {
             return Ok(Action::Close);
         }
         self.authenticated = Some(user.clone());
-        self.authenticated_at = Some(std::time::Instant::now());
+        self.authenticated_at = Some(crate::transport_clock::Instant::now());
         let mut resume_xml = String::new();
         if let Some(resume) = context.request.resume.as_ref() {
             match self

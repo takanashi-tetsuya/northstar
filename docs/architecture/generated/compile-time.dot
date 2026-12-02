@@ -1028,7 +1028,6 @@ digraph compile_time {
   "northstar-bosh" -> "northstar-time";
   "northstar-bosh" -> "northstar-xml-builder";
   "northstar-bosh" -> "northstar-xmpp-types";
-  "northstar-bosh" -> "rand";
   "northstar-bosh" -> "roxmltree";
   "northstar-bosh" -> "sha1";
   "northstar-bosh" -> "sha2";

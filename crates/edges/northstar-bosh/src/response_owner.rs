@@ -21,7 +21,8 @@ use northstar_stream::auth_publication::{
     OutboundAuthPublication, OwnedPublication, SelectedControls,
 };
 use northstar_stream::outbound::{BoshResponseOwnership, OutboundItem};
-use std::{collections::VecDeque, future::Future, sync::Arc, time::Instant};
+use northstar_stream::transport_clock::Instant;
+use std::{collections::VecDeque, future::Future, sync::Arc};
 use tokio::sync::{mpsc, oneshot};
 pub type Responder = oneshot::Sender<BoshHttpResponse>;
 

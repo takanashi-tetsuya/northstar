@@ -22,10 +22,11 @@ use northstar_stream::session::StreamSession;
 use northstar_stream::transport::{
     Action, ClientTransport, SessionTerminationSignals, StreamLimits, TlsSessionEvidence,
 };
+use northstar_stream::transport_clock::Instant;
+use northstar_stream::transport_entropy::TransportEntropy;
 use std::collections::VecDeque;
 use std::net::{IpAddr, Ipv4Addr};
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
@@ -152,12 +153,25 @@ pub(super) struct TestHost {
 
 impl TestHost {
     pub(super) fn new() -> Arc<Self> {
+        Self::with_manager(BoshManager::new(1, 1), 1)
+    }
+
+    /// A host that admits `sessions` sessions, whose manager draws from
+    /// `entropy`.
+    pub(super) fn with_entropy(sessions: usize, entropy: Arc<dyn TransportEntropy>) -> Arc<Self> {
+        Self::with_manager(
+            BoshManager::with_entropy(sessions, sessions, entropy),
+            sessions,
+        )
+    }
+
+    fn with_manager(manager: BoshManager, actors: usize) -> Arc<Self> {
         let trace = Trace::default();
         let replay = ReplayStore::with_trace(trace.clone());
         let mix = MixStore::new(trace.clone());
         let generations = Arc::new(Vec::new());
         Arc::new(Self {
-            manager: BoshManager::new(1, 1),
+            manager,
             replay_service: ReplayService::new(replay.clone(), "example.test", 30),
             mix_service: MixService::new(
                 mix.clone(),
@@ -168,7 +182,7 @@ impl TestHost {
             )
             .unwrap(),
             governor: super::response_test_governor(),
-            actors: ConnectionActorRegistry::new(1),
+            actors: ConnectionActorRegistry::new(actors),
             trace,
             replay,
             mix,

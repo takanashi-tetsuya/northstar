@@ -574,10 +574,10 @@ impl StreamSession for RecordingSession {
     fn sasl2_in_progress(&self) -> bool {
         false
     }
-    fn unauthenticated_timed_out(&self, _: std::time::Instant) -> bool {
+    fn unauthenticated_timed_out(&self, _: northstar_stream::transport_clock::Instant) -> bool {
         false
     }
-    fn resource_bind_deadline(&self) -> Option<std::time::Instant> {
+    fn resource_bind_deadline(&self) -> Option<northstar_stream::transport_clock::Instant> {
         None
     }
     fn termination_signals(&self) -> SessionTerminationSignals {

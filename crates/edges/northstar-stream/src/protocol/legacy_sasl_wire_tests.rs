@@ -163,7 +163,7 @@ fn rejects_sasl_attribute_and_child_smuggling() {
 
 #[test]
 fn resource_bind_deadline_applies_only_to_authenticated_unbound_streams() {
-    let authenticated_at = std::time::Instant::now();
+    let authenticated_at = crate::transport_clock::Instant::now();
     assert_eq!(
         resource_bind_deadline_for(true, false, Some(authenticated_at), 30),
         Some(authenticated_at + std::time::Duration::from_secs(30))
@@ -182,7 +182,7 @@ fn resource_bind_deadline_applies_only_to_authenticated_unbound_streams() {
 
 #[test]
 fn unauthenticated_deadline_is_inclusive_and_stops_after_authentication() {
-    let connected_at = std::time::Instant::now();
+    let connected_at = crate::transport_clock::Instant::now();
     let timeout = std::time::Duration::from_secs(30);
     assert!(!unauthenticated_timed_out_for(
         false,

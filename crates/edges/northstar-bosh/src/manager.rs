@@ -7,7 +7,7 @@ use crate::request_policy::{
 use crate::response_output::terminal_response;
 use crate::{
     BoshActor, BoshCommand, BoshCondition, BoshHandle, BoshHttpResponse, BoshManager,
-    BoshManagerInner, BoshRequest, HTTP_BIND_NS, XBOSH_NS,
+    BoshManagerInner, BoshRequest, Instant, OsEntropy, TransportEntropy, HTTP_BIND_NS, XBOSH_NS,
 };
 use axum::body::Bytes;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
@@ -16,23 +16,33 @@ use hmac::{Hmac, Mac};
 use northstar_stream::session::StreamSession;
 use northstar_stream::transport::ClientTransport;
 use northstar_xml_builder::XmlElement;
-use rand::{rngs::OsRng, RngCore};
 use sha2::Sha256;
 use std::collections::{BTreeMap, VecDeque};
 use std::net::IpAddr;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use tokio::sync::{mpsc, oneshot, OwnedSemaphorePermit, Semaphore};
 use tokio_util::sync::CancellationToken;
 
 impl BoshManager {
     pub fn new(max_sessions: usize, max_body_reads: usize) -> Self {
+        Self::with_entropy(max_sessions, max_body_reads, Arc::new(OsEntropy))
+    }
+
+    /// A manager whose session ids, their MAC key and the sessions' delivery
+    /// ids come from `entropy`.
+    pub fn with_entropy(
+        max_sessions: usize,
+        max_body_reads: usize,
+        entropy: Arc<dyn TransportEntropy>,
+    ) -> Self {
         let mut sid_mac_key = [0_u8; 32];
-        OsRng.fill_bytes(&mut sid_mac_key);
+        entropy.fill_bytes(&mut sid_mac_key);
         Self {
             inner: Arc::new(BoshManagerInner {
                 sessions: DashMap::new(),
                 sid_mac_key,
+                entropy,
                 session_slots: Arc::new(Semaphore::new(max_sessions)),
                 body_read_slots: Arc::new(Semaphore::new(max_body_reads)),
             }),
@@ -130,7 +140,7 @@ impl BoshManager {
         };
         let (sid, session_key) = loop {
             let mut bytes = [0_u8; 32];
-            OsRng.fill_bytes(&mut bytes);
+            self.inner.entropy.fill_bytes(&mut bytes);
             let candidate = URL_SAFE_NO_PAD.encode(bytes);
             let key = self.sid_key(&candidate);
             if let Entry::Vacant(entry) = self.inner.sessions.entry(key) {
@@ -172,7 +182,7 @@ impl BoshManager {
             last_empty_poll: None,
             expected_key: request.newkey.clone(),
             client_acknowledgements: request.ack == Some(1),
-            delivery_session_id: uuid::Uuid::new_v4(),
+            delivery_session_id: self.inner.entropy.uuid(),
             delivery_fence_ttl_seconds: policy
                 .inactivity_seconds
                 .max(policy.max_pause_seconds)

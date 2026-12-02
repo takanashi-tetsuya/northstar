@@ -15,8 +15,9 @@ use crate::{
 use futures::FutureExt;
 use northstar_stream::frame_execution::FrameFailure;
 use northstar_stream::session::StreamSession;
+use northstar_stream::transport_clock::{self, Instant};
 use std::panic::AssertUnwindSafe;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use tokio::sync::oneshot;
 
 impl<H: BoshHost> BoshActor<H> {
@@ -71,26 +72,16 @@ impl<H: BoshHost> BoshActor<H> {
                 self.terminate_for_overactivity();
                 break;
             }
-            let now = Instant::now();
-            let hold_deadline = self
-                .held
-                .as_ref()
-                .map(|held| held.deadline)
-                .unwrap_or(now + Duration::from_secs(86_400));
+            let hold_deadline = self.held.as_ref().map(|held| held.deadline);
             let buffered_deadline = self
                 .buffered
                 .values()
                 .map(|pending| pending.request.received_at + self.wait)
-                .min()
-                .unwrap_or(now + Duration::from_secs(86_400));
+                .min();
             let request_held = self.held.is_some() || !self.buffered.is_empty();
             let inactivity_deadline =
-                inactivity_deadline(self.last_response, self.active_inactivity, request_held)
-                    .unwrap_or(now + Duration::from_secs(86_400));
-            let resource_bind_deadline = self
-                .protocol
-                .resource_bind_deadline()
-                .unwrap_or(now + Duration::from_secs(86_400));
+                inactivity_deadline(self.last_response, self.active_inactivity, request_held);
+            let resource_bind_deadline = self.protocol.resource_bind_deadline();
             tokio::select! {
                 _ = self.actor_shutdown.cancelled() => {
                     // Root shutdown is a transport loss. Preserve negotiated
@@ -174,7 +165,7 @@ impl<H: BoshHost> BoshActor<H> {
                         }
                     }
                 }
-                _ = tokio::time::sleep_until(hold_deadline.into()), if self.held.is_some() => {
+                _ = transport_clock::sleep_until(hold_deadline) => {
                     let operation = self.begin_ownership_operation(northstar_delivery_core::bosh_ownership::OperationKind::HeldResponse);
                     if !matches!(
                         ownership::OperationRunner::new(operation.clone(), tokio::time::timeout(
@@ -189,13 +180,13 @@ impl<H: BoshHost> BoshActor<H> {
                         keep_running = false;
                     }
                 }
-                _ = tokio::time::sleep_until(buffered_deadline.into()), if !self.buffered.is_empty() => {
+                _ = transport_clock::sleep_until(buffered_deadline) => {
                     self.expire_buffered_requests(Instant::now());
                 }
-                _ = tokio::time::sleep_until(inactivity_deadline.into()), if !request_held => {
+                _ = transport_clock::sleep_until(inactivity_deadline) => {
                     keep_running = false;
                 }
-                _ = tokio::time::sleep_until(resource_bind_deadline.into()), if self.protocol.resource_bind_deadline().is_some() => {
+                _ = transport_clock::sleep_until(resource_bind_deadline) => {
                     self.protocol.forbid_sm_resume();
                     self.terminate_waiters(BoshCondition::PolicyViolation);
                     keep_running = false;

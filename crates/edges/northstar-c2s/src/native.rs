@@ -15,6 +15,7 @@ use northstar_stream::session::StreamSession;
 use northstar_stream::transport::{
     ClientTransport, SessionTerminationSignals, StreamLimits, TlsSessionEvidence,
 };
+use northstar_stream::transport_clock;
 use northstar_stream::MAX_XMPP_FRAME_BYTES;
 use northstar_xml_builder::stream::StreamErrorCondition;
 use northstar_xml_framing::XmlEntityFramer;
@@ -386,7 +387,7 @@ where
     let mut peer_idle = PeerIdleTracker::new(
         stream_limits,
         session.is_authenticated(),
-        tokio::time::Instant::now(),
+        transport_clock::Instant::now(),
     );
     let mut authentication_watch = tokio::time::interval(Duration::from_secs(1));
     let mut sm_lease_watch = tokio::time::interval(transport_policy.sm_lease_poll_interval);
@@ -402,11 +403,11 @@ where
         if signals.is_backpressured() {
             return Ok(backpressure_exit(session));
         }
-        peer_idle
-            .synchronize_authentication(session.is_authenticated(), tokio::time::Instant::now());
-        let resource_bind_deadline = session
-            .resource_bind_deadline()
-            .unwrap_or_else(|| std::time::Instant::now() + Duration::from_secs(86_400));
+        peer_idle.synchronize_authentication(
+            session.is_authenticated(),
+            transport_clock::Instant::now(),
+        );
+        let resource_bind_deadline = session.resource_bind_deadline();
         tokio::select! {
             _ = actor_shutdown.cancelled() => {
                 // Process shutdown is a transport loss, not a policy revoke;
@@ -430,7 +431,7 @@ where
                 return Ok(DriveOutcome::Done);
             }
             _ = authentication_watch.tick(), if !session.is_authenticated() => {
-                if session.unauthenticated_timed_out(std::time::Instant::now()) {
+                if session.unauthenticated_timed_out(transport_clock::Instant::now()) {
                     tracing::debug!(peer_ip = %session.peer_ip(), "closed unauthenticated XMPP connection after deadline");
                     return Ok(DriveOutcome::Done);
                 }
@@ -447,7 +448,7 @@ where
                     return Ok(DriveOutcome::Done);
                 }
             }
-            _ = tokio::time::sleep_until(resource_bind_deadline.into()), if session.resource_bind_deadline().is_some() => {
+            _ = transport_clock::sleep_until(resource_bind_deadline) => {
                 session.forbid_sm_resume();
                 let domain = session.local_domain().to_owned();
                 let _ = tcp_fatal_error(
@@ -466,7 +467,7 @@ where
                 }
                 peer_idle.note_peer_traffic(
                     session.is_authenticated(),
-                    tokio::time::Instant::now(),
+                    transport_clock::Instant::now(),
                 );
                 pending_utf8.extend_from_slice(&bytes[..count]);
                 if let Err(error) = append_utf8(&mut pending_utf8, &mut buffer) {

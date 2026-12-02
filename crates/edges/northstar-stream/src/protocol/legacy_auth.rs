@@ -441,7 +441,7 @@ impl<H: SessionHost> ProtocolSession<H> {
                             }
                         }
                         self.authenticated = Some(user);
-                        self.authenticated_at = Some(std::time::Instant::now());
+                        self.authenticated_at = Some(crate::transport_clock::Instant::now());
                         // RFC 6120 legacy SASL success resets the stream. Bind
                         // and all other post-authentication traffic must wait
                         // for a fresh client stream opening. SASL2 is handled

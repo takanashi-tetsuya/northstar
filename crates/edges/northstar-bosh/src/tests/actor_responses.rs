@@ -4,15 +4,20 @@ use super::replay_store::{Call, Outcome};
 use super::response_body_text;
 use crate::condition::ResponseEnd;
 use crate::{PendingRequest, BOSH_BACKEND_OPERATION_TIMEOUT};
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use northstar_delivery_core::bosh_ownership::{
     response::{Knowledge, ResponseKind},
     OperationKind, Terminal,
 };
 use northstar_stream::outbound::OutboundItem;
+use northstar_stream::transport_clock::Instant;
+use northstar_stream::transport_entropy::TransportEntropy;
 use sha1::{Digest, Sha1};
+use std::collections::VecDeque;
 use std::fmt::Write as _;
+use std::sync::{Arc, Mutex};
 use std::task::Poll;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
 
 const KEY: &str = "0000000000000000000000000000000000000001";
@@ -490,6 +495,43 @@ async fn actor_pause_wrapper_only_sends_empty_controls_and_updates_response_posi
     assert_eq!(control.control_refused, 1);
     assert!(control.bookkeeping && !control.cached && control.attempts.is_empty());
     harness.finish().await;
+}
+
+/// Session ids come from the manager's entropy; a candidate that names a live
+/// session is drawn again.
+#[tokio::test(start_paused = true)]
+async fn a_session_id_that_names_a_live_session_is_drawn_again() {
+    struct Scripted(Mutex<VecDeque<u8>>);
+    impl TransportEntropy for Scripted {
+        fn fill_bytes(&self, bytes: &mut [u8]) {
+            let byte = self.0.lock().unwrap().pop_front().expect("unscripted draw");
+            bytes.fill(byte);
+        }
+    }
+    // The SID MAC key, then for each session its SID candidates and its
+    // delivery id.
+    let entropy = Arc::new(Scripted(Mutex::new(VecDeque::from([
+        0, 1, 0xd1, 1, 2, 0xd2,
+    ]))));
+    let host = TestHost::with_entropy(2, entropy.clone());
+    let mut sids = Vec::new();
+    for _ in 0..2 {
+        let (status, creation) = http(host.clone(), format!(
+            "<body xmlns='http://jabber.org/protocol/httpbind' rid='1' to='example.test' wait='60' hold='0' content='{CONTENT_TYPE}'/>"
+        )).await;
+        assert_eq!(status, axum::http::StatusCode::OK, "{creation}");
+        let document = roxmltree::Document::parse(&creation).unwrap();
+        sids.push(document.root_element().attribute("sid").unwrap().to_owned());
+    }
+    assert_eq!(
+        sids,
+        [
+            URL_SAFE_NO_PAD.encode([1_u8; 32]),
+            URL_SAFE_NO_PAD.encode([2_u8; 32])
+        ]
+    );
+    assert!(entropy.0.lock().unwrap().is_empty());
+    assert_eq!(host.manager.inner.sessions.len(), 2);
 }
 
 #[tokio::test(start_paused = true)]

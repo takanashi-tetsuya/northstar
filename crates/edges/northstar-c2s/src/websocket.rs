@@ -12,6 +12,7 @@ use futures::FutureExt;
 use northstar_stream::frame_execution::FrameFailure;
 use northstar_stream::session::StreamSession;
 use northstar_stream::transport::ClientTransport;
+use northstar_stream::transport_clock;
 use northstar_stream::transport_parsing::{
     take_websocket_frame, websocket_close_has_content,
     websocket_has_invalid_stream_header_namespace, WEBSOCKET_FRAMING_NS,
@@ -208,18 +209,16 @@ pub async fn websocket_connection<H: C2sHost>(
     let mut peer_idle = PeerIdleTracker::new(
         stream_limits,
         session.is_authenticated(),
-        tokio::time::Instant::now(),
+        transport_clock::Instant::now(),
     );
     let mut terminal_sequence = WebSocketTerminalSequence::default();
     let transport = AssertUnwindSafe(async {
         loop {
         peer_idle.synchronize_authentication(
             session.is_authenticated(),
-            tokio::time::Instant::now(),
+            transport_clock::Instant::now(),
         );
-        let resource_bind_deadline = session
-            .resource_bind_deadline()
-            .unwrap_or_else(|| std::time::Instant::now() + Duration::from_secs(86_400));
+        let resource_bind_deadline = session.resource_bind_deadline();
         tokio::select! {
             _ = actor_shutdown.cancelled() => {
                 let opened = session.is_stream_open();
@@ -255,7 +254,7 @@ pub async fn websocket_connection<H: C2sHost>(
                 break;
             }
             _ = authentication_watch.tick(), if !session.is_authenticated() => {
-                if session.unauthenticated_timed_out(std::time::Instant::now()) {
+                if session.unauthenticated_timed_out(transport_clock::Instant::now()) {
                     tracing::debug!(%peer_ip, "closed unauthenticated WebSocket after deadline");
                     session.forbid_sm_resume();
                     let opening = !session.is_stream_open();
@@ -285,7 +284,7 @@ pub async fn websocket_connection<H: C2sHost>(
                     break;
                 }
             }
-            _ = tokio::time::sleep_until(resource_bind_deadline.into()), if session.resource_bind_deadline().is_some() => {
+            _ = transport_clock::sleep_until(resource_bind_deadline) => {
                 session.forbid_sm_resume();
                 let opening = !session.is_stream_open();
                 let domain = session.local_domain().to_owned();
@@ -302,7 +301,7 @@ pub async fn websocket_connection<H: C2sHost>(
                 if matches!(&incoming, Some(Ok(_))) {
                     peer_idle.note_peer_traffic(
                         session.is_authenticated(),
-                        tokio::time::Instant::now(),
+                        transport_clock::Instant::now(),
                     );
                 }
                 match incoming {

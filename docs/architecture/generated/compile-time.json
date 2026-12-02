@@ -7514,6 +7514,10 @@
     ],
     [
       "northstar-xml-builder",
+      "northstar-xml-framing"
+    ],
+    [
+      "northstar-xml-builder",
       "northstar-xmpp-types"
     ],
     [

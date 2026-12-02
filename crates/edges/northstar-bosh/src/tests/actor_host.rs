@@ -389,7 +389,10 @@ impl StreamSession for RecordingSession {
         self.trace.push(Event::Read("features"));
         "<stream:features xmlns:stream='http://etherx.jabber.org/streams'/>".to_owned()
     }
-    fn capture_stream_from(&mut self, opening: &str) -> Result<(), &'static str> {
+    fn capture_stream_from(
+        &mut self,
+        opening: &str,
+    ) -> Result<(), northstar_xml_builder::stream::StreamErrorCondition> {
         self.trace.push(Event::Capture(opening.to_owned()));
         Ok(())
     }

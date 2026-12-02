@@ -5,7 +5,7 @@ use anyhow::Result;
 use northstar_abuse_policy::{AbuseAction, PowChallenge, PowIntent, WorkRequirement};
 use northstar_auth_application::account::{RegistrationOutcome, RegistrationRequest};
 use northstar_xml_builder::stanza::{iq_error, iq_result};
-use northstar_xml_builder::stream::stream_error;
+use northstar_xml_builder::stream::{stream_error, StreamErrorCondition};
 use northstar_xml_builder::xdata::xdata_value_field;
 use northstar_xml_builder::XmlElement;
 use roxmltree::Node;
@@ -19,13 +19,17 @@ enum IbrCompletion {
 impl<H: SessionHost> ProtocolSession<H> {
     pub(crate) async fn handle_ibr_register(&mut self, node: Node<'_, '_>) -> Result<Action> {
         if !self.registration_transport_allowed() {
-            return Ok(Action::CloseWith(stream_error("not-authorized")));
+            return Ok(Action::CloseWith(stream_error(
+                StreamErrorCondition::NotAuthorized,
+            )));
         }
         if !valid_flow_selection(node) {
             return Ok(Action::CloseWith(invalid_flow_stream_error()));
         }
         if self.ibr_flow.is_some() {
-            return Ok(Action::CloseWith(stream_error("unexpected-request")));
+            return Ok(Action::CloseWith(stream_error(
+                StreamErrorCondition::UndefinedCondition,
+            )));
         }
         self.ibr_flow = Some(IbrFlowTransport::Stream);
         self.ibr_pow_enabled = pow_flow_selected(node);
@@ -37,7 +41,9 @@ impl<H: SessionHost> ProtocolSession<H> {
             || !self.registration_submission_allowed()
         {
             self.ibr_flow = None;
-            return Ok(Action::CloseWith(stream_error("unexpected-request")));
+            return Ok(Action::CloseWith(stream_error(
+                StreamErrorCondition::UndefinedCondition,
+            )));
         }
         self.ibr_flow = None;
         let submission = match parse_response(node) {
@@ -67,7 +73,7 @@ impl<H: SessionHost> ProtocolSession<H> {
         if !valid_empty_element(node, "cancel", IBR2_NS)
             || self.ibr_flow != Some(IbrFlowTransport::Stream)
         {
-            return Action::CloseWith(stream_error("unexpected-request"));
+            return Action::CloseWith(stream_error(StreamErrorCondition::UndefinedCondition));
         }
         self.ibr_flow = None;
         Action::None

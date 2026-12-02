@@ -11,7 +11,7 @@ use northstar_auth_application::account::{
 use northstar_auth_application::account_teardown::FinalizeAccountDeletion;
 use northstar_auth_core as auth;
 use northstar_xml_builder::stanza::{iq_result, stanza_error_type};
-use northstar_xml_builder::stream::stream_error;
+use northstar_xml_builder::stream::{stream_error, StreamErrorCondition};
 use northstar_xml_builder::xdata::xdata_value_field;
 use northstar_xml_builder::XmlElement;
 use roxmltree::Node;
@@ -481,7 +481,7 @@ impl<H: SessionHost> ProtocolSession<H> {
         }
         Ok(Action::SendManyAndClose(vec![
             iq_result(id, ""),
-            stream_error("not-authorized"),
+            stream_error(StreamErrorCondition::NotAuthorized),
         ]))
     }
 }

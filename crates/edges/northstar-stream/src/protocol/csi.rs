@@ -6,6 +6,7 @@ use northstar_xep_0352::{
     classify_stanza, CoalescingKey, CsiIndication, CsiPolicyConfig, CsiStateMachine, DeferredQueue,
     DeliveryAction, EnqueueResult, OverflowDecision, StanzaMetadata,
 };
+use northstar_xml_builder::stream::StreamErrorCondition;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static CSI_EVICTIONS: AtomicU64 = AtomicU64::new(0);
@@ -38,7 +39,7 @@ impl<H: SessionHost> ProtocolSession<H> {
         // resource binding, so the state may be changed before binding.
         if self.authenticated.is_none() {
             return Action::Send(northstar_xml_builder::stream::stream_error(
-                "not-authorized",
+                StreamErrorCondition::NotAuthorized,
             ));
         }
         self.csi.state.apply_indication(indication);

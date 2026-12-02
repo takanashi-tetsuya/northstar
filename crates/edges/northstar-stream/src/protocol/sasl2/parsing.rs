@@ -16,16 +16,16 @@ pub(crate) enum StreamOpenError {
 }
 
 impl StreamOpenError {
-    pub(crate) fn condition(self) -> &'static str {
+    pub(crate) fn condition(self) -> StreamErrorCondition {
         match self {
-            Self::NotWellFormed => "not-well-formed",
-            Self::BadNamespacePrefix => "bad-namespace-prefix",
-            Self::InvalidNamespace => "invalid-namespace",
-            Self::UnsupportedVersion => "unsupported-version",
-            Self::ImproperAddressing => "improper-addressing",
-            Self::HostUnknown => "host-unknown",
-            Self::InvalidFrom => "invalid-from",
-            Self::BadFormat => "bad-format",
+            Self::NotWellFormed => StreamErrorCondition::NotWellFormed,
+            Self::BadNamespacePrefix => StreamErrorCondition::BadNamespacePrefix,
+            Self::InvalidNamespace => StreamErrorCondition::InvalidNamespace,
+            Self::UnsupportedVersion => StreamErrorCondition::UnsupportedVersion,
+            Self::ImproperAddressing => StreamErrorCondition::ImproperAddressing,
+            Self::HostUnknown => StreamErrorCondition::HostUnknown,
+            Self::InvalidFrom => StreamErrorCondition::InvalidFrom,
+            Self::BadFormat => StreamErrorCondition::BadFormat,
         }
     }
 }

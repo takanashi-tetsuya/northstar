@@ -56,7 +56,7 @@ pub fn s2s_read_stream_error_condition(error: &anyhow::Error) -> Option<&'static
         Some(S2sReadError::InvalidUtf8) => Some("unsupported-encoding"),
         Some(S2sReadError::NegotiationTimedOut) => Some("connection-timeout"),
         None if error.downcast_ref::<std::io::Error>().is_some() => None,
-        None => Some(northstar_xml_framing::stream_error_condition(error)),
+        None => Some(northstar_xml_builder::stream::framing_error_condition(error).as_str()),
     }
 }
 
@@ -416,8 +416,8 @@ mod stream_open_tests {
             .await
             .unwrap_err();
         assert_eq!(
-            northstar_xml_framing::stream_error_condition(&error),
-            "not-well-formed"
+            northstar_xml_builder::stream::framing_error_condition(&error),
+            northstar_xml_builder::stream::StreamErrorCondition::NotWellFormed
         );
     }
 

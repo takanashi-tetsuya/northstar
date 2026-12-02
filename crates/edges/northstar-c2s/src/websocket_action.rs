@@ -10,6 +10,7 @@ use anyhow::Result;
 use axum::extract::ws::{Message, WebSocket};
 use northstar_stream::session::StreamSession;
 use northstar_stream::transport::Action;
+use northstar_xml_builder::stream::StreamErrorCondition;
 
 pub(super) async fn apply<P: StreamSession + DirectWritePort>(
     socket: &mut WebSocket,
@@ -28,7 +29,9 @@ pub(super) async fn apply<P: StreamSession + DirectWritePort>(
                     socket,
                     &domain,
                     opening,
-                    northstar_xml_builder::stream::stream_error("internal-server-error"),
+                    northstar_xml_builder::stream::stream_error(
+                        StreamErrorCondition::InternalServerError,
+                    ),
                     terminal_sequence,
                 )
                 .await;
@@ -48,7 +51,9 @@ pub(super) async fn apply<P: StreamSession + DirectWritePort>(
                         socket,
                         &domain,
                         opening,
-                        northstar_xml_builder::stream::stream_error("internal-server-error"),
+                        northstar_xml_builder::stream::stream_error(
+                            StreamErrorCondition::InternalServerError,
+                        ),
                         terminal_sequence,
                     )
                     .await;
@@ -165,7 +170,9 @@ pub(super) async fn apply<P: StreamSession + DirectWritePort>(
                     socket,
                     &domain,
                     opening,
-                    northstar_xml_builder::stream::stream_error("internal-server-error"),
+                    northstar_xml_builder::stream::stream_error(
+                        StreamErrorCondition::InternalServerError,
+                    ),
                     terminal_sequence,
                 )
                 .await;
@@ -238,7 +245,9 @@ pub(super) async fn apply<P: StreamSession + DirectWritePort>(
                 socket,
                 &domain,
                 opening,
-                northstar_xml_builder::stream::stream_error("internal-server-error"),
+                northstar_xml_builder::stream::stream_error(
+                    StreamErrorCondition::InternalServerError,
+                ),
                 terminal_sequence,
             )
             .await;

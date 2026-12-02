@@ -22,11 +22,127 @@ pub fn failure(ns: &str, condition: &str) -> String {
         .finish()
 }
 
-pub fn stream_error(condition: &str) -> String {
+/// A defined stream error condition of RFC 6120 section 4.9.3.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum StreamErrorCondition {
+    BadFormat,
+    BadNamespacePrefix,
+    Conflict,
+    ConnectionTimeout,
+    HostGone,
+    HostUnknown,
+    ImproperAddressing,
+    InternalServerError,
+    InvalidFrom,
+    InvalidNamespace,
+    InvalidXml,
+    NotAuthorized,
+    NotWellFormed,
+    PolicyViolation,
+    RemoteConnectionFailed,
+    Reset,
+    ResourceConstraint,
+    RestrictedXml,
+    SeeOtherHost,
+    SystemShutdown,
+    UndefinedCondition,
+    UnsupportedEncoding,
+    UnsupportedFeature,
+    UnsupportedStanzaType,
+    UnsupportedVersion,
+}
+
+impl StreamErrorCondition {
+    pub const ALL: [Self; 25] = [
+        Self::BadFormat,
+        Self::BadNamespacePrefix,
+        Self::Conflict,
+        Self::ConnectionTimeout,
+        Self::HostGone,
+        Self::HostUnknown,
+        Self::ImproperAddressing,
+        Self::InternalServerError,
+        Self::InvalidFrom,
+        Self::InvalidNamespace,
+        Self::InvalidXml,
+        Self::NotAuthorized,
+        Self::NotWellFormed,
+        Self::PolicyViolation,
+        Self::RemoteConnectionFailed,
+        Self::Reset,
+        Self::ResourceConstraint,
+        Self::RestrictedXml,
+        Self::SeeOtherHost,
+        Self::SystemShutdown,
+        Self::UndefinedCondition,
+        Self::UnsupportedEncoding,
+        Self::UnsupportedFeature,
+        Self::UnsupportedStanzaType,
+        Self::UnsupportedVersion,
+    ];
+
+    /// The element name in the `urn:ietf:params:xml:ns:xmpp-streams`
+    /// namespace.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::BadFormat => "bad-format",
+            Self::BadNamespacePrefix => "bad-namespace-prefix",
+            Self::Conflict => "conflict",
+            Self::ConnectionTimeout => "connection-timeout",
+            Self::HostGone => "host-gone",
+            Self::HostUnknown => "host-unknown",
+            Self::ImproperAddressing => "improper-addressing",
+            Self::InternalServerError => "internal-server-error",
+            Self::InvalidFrom => "invalid-from",
+            Self::InvalidNamespace => "invalid-namespace",
+            Self::InvalidXml => "invalid-xml",
+            Self::NotAuthorized => "not-authorized",
+            Self::NotWellFormed => "not-well-formed",
+            Self::PolicyViolation => "policy-violation",
+            Self::RemoteConnectionFailed => "remote-connection-failed",
+            Self::Reset => "reset",
+            Self::ResourceConstraint => "resource-constraint",
+            Self::RestrictedXml => "restricted-xml",
+            Self::SeeOtherHost => "see-other-host",
+            Self::SystemShutdown => "system-shutdown",
+            Self::UndefinedCondition => "undefined-condition",
+            Self::UnsupportedEncoding => "unsupported-encoding",
+            Self::UnsupportedFeature => "unsupported-feature",
+            Self::UnsupportedStanzaType => "unsupported-stanza-type",
+            Self::UnsupportedVersion => "unsupported-version",
+        }
+    }
+
+    /// The defined condition with this element name, if there is one.
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|condition| condition.as_str() == name)
+    }
+}
+
+impl std::fmt::Display for StreamErrorCondition {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(self.as_str())
+    }
+}
+
+/// The condition that ends a stream whose XML could not be framed.
+pub fn framing_error_condition(error: &anyhow::Error) -> StreamErrorCondition {
+    use northstar_xml_framing::XmlFramingError;
+    match error.downcast_ref::<XmlFramingError>() {
+        Some(XmlFramingError::Restricted(_)) => StreamErrorCondition::RestrictedXml,
+        Some(XmlFramingError::UnsupportedEncoding) => StreamErrorCondition::UnsupportedEncoding,
+        Some(XmlFramingError::ResourceLimit(_)) => StreamErrorCondition::PolicyViolation,
+        None => StreamErrorCondition::NotWellFormed,
+    }
+}
+
+pub fn stream_error(condition: StreamErrorCondition) -> String {
     XmlElement::new("stream:error")
         .attr("xmlns:stream", "http://etherx.jabber.org/streams")
         .child(
-            XmlElement::new(stream_error_condition_name(condition))
+            XmlElement::new(condition.as_str())
                 .attr("xmlns", "urn:ietf:params:xml:ns:xmpp-streams"),
         )
         .finish()
@@ -49,32 +165,50 @@ fn sasl_failure_condition_name(condition: &str) -> &'static str {
     }
 }
 
-fn stream_error_condition_name(condition: &str) -> &'static str {
-    match condition {
-        "bad-format" => "bad-format",
-        "bad-namespace-prefix" => "bad-namespace-prefix",
-        "conflict" => "conflict",
-        "connection-timeout" => "connection-timeout",
-        "host-gone" => "host-gone",
-        "host-unknown" => "host-unknown",
-        "improper-addressing" => "improper-addressing",
-        "internal-server-error" => "internal-server-error",
-        "invalid-from" => "invalid-from",
-        "invalid-namespace" => "invalid-namespace",
-        "invalid-xml" => "invalid-xml",
-        "not-authorized" => "not-authorized",
-        "not-well-formed" => "not-well-formed",
-        "policy-violation" => "policy-violation",
-        "remote-connection-failed" => "remote-connection-failed",
-        "reset" => "reset",
-        "resource-constraint" => "resource-constraint",
-        "restricted-xml" => "restricted-xml",
-        "see-other-host" => "see-other-host",
-        "system-shutdown" => "system-shutdown",
-        "unsupported-encoding" => "unsupported-encoding",
-        "unsupported-feature" => "unsupported-feature",
-        "unsupported-stanza-type" => "unsupported-stanza-type",
-        "unsupported-version" => "unsupported-version",
-        _ => "undefined-condition",
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_defined_stream_condition_round_trips_by_name() {
+        for condition in StreamErrorCondition::ALL {
+            assert_eq!(
+                StreamErrorCondition::from_name(condition.as_str()),
+                Some(condition)
+            );
+            let error = stream_error(condition);
+            let document = roxmltree::Document::parse(&error).unwrap();
+            let element = document.root_element().first_element_child().unwrap();
+            assert_eq!(element.tag_name().name(), condition.as_str());
+            assert_eq!(
+                element.tag_name().namespace(),
+                Some("urn:ietf:params:xml:ns:xmpp-streams")
+            );
+        }
+        // Stanza error conditions are not stream conditions.
+        for name in ["unexpected-request", "bad-request", "policy-violation/><x"] {
+            assert_eq!(StreamErrorCondition::from_name(name), None, "{name}");
+        }
+    }
+    #[test]
+    fn framing_failures_map_to_their_stream_conditions() {
+        use northstar_xml_framing::{resource_limit, restricted, unsupported_encoding};
+        for (error, condition) in [
+            (restricted("comment"), StreamErrorCondition::RestrictedXml),
+            (
+                unsupported_encoding(),
+                StreamErrorCondition::UnsupportedEncoding,
+            ),
+            (
+                resource_limit("depth"),
+                StreamErrorCondition::PolicyViolation,
+            ),
+            (
+                anyhow::anyhow!("mismatched end tag"),
+                StreamErrorCondition::NotWellFormed,
+            ),
+        ] {
+            assert_eq!(framing_error_condition(&error), condition, "{error}");
+        }
     }
 }

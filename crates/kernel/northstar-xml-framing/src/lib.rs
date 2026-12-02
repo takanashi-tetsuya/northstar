@@ -36,15 +36,6 @@ pub enum XmlFramingError {
     ResourceLimit(&'static str),
 }
 
-pub fn stream_error_condition(error: &anyhow::Error) -> &'static str {
-    match error.downcast_ref::<XmlFramingError>() {
-        Some(XmlFramingError::Restricted(_)) => "restricted-xml",
-        Some(XmlFramingError::UnsupportedEncoding) => "unsupported-encoding",
-        Some(XmlFramingError::ResourceLimit(_)) => "policy-violation",
-        None => "not-well-formed",
-    }
-}
-
 pub fn restricted(feature: &'static str) -> anyhow::Error {
     XmlFramingError::Restricted(feature).into()
 }
@@ -738,6 +729,16 @@ fn is_self_closing(xml: &str, tag_end: usize) -> bool {
 mod tests {
     use super::*;
 
+    /// The typed failure behind a framing error; untyped errors are syntax.
+    fn failure_kind(error: &anyhow::Error) -> &'static str {
+        match error.downcast_ref::<XmlFramingError>() {
+            Some(XmlFramingError::Restricted(_)) => "restricted",
+            Some(XmlFramingError::UnsupportedEncoding) => "encoding",
+            Some(XmlFramingError::ResourceLimit(_)) => "limit",
+            None => "malformed",
+        }
+    }
+
     #[test]
     fn separates_stream_and_stanzas() {
         let mut data =
@@ -968,7 +969,7 @@ mod tests {
         ] {
             let mut buffer = xml.to_owned();
             let error = take_frame(&mut buffer).unwrap_err();
-            assert_eq!(stream_error_condition(&error), "restricted-xml");
+            assert_eq!(failure_kind(&error), "restricted");
         }
 
         let mut allowed =
@@ -1002,7 +1003,7 @@ mod tests {
             " ".repeat(MAX_XML_DECLARATION_BYTES)
         );
         let error = take_frame(&mut unfinished).unwrap_err();
-        assert_eq!(stream_error_condition(&error), "policy-violation");
+        assert_eq!(failure_kind(&error), "limit");
         assert!(error.to_string().contains("XML declaration bytes"));
     }
 
@@ -1011,7 +1012,7 @@ mod tests {
         let mut nested = "<x>".repeat(MAX_XML_DEPTH + 1);
         nested.push_str(&"</x>".repeat(MAX_XML_DEPTH + 1));
         let error = take_frame(&mut nested).unwrap_err();
-        assert_eq!(stream_error_condition(&error), "policy-violation");
+        assert_eq!(failure_kind(&error), "limit");
         assert!(error.to_string().contains("nesting"));
 
         let mut close = "</stream:stream bogus='true'>".to_owned();
@@ -1027,7 +1028,7 @@ mod tests {
         too_many_elements.push_str(&"<x/>".repeat(MAX_XML_ELEMENTS));
         too_many_elements.push_str("</message>");
         let error = take_frame(&mut too_many_elements).unwrap_err();
-        assert_eq!(stream_error_condition(&error), "policy-violation");
+        assert_eq!(failure_kind(&error), "limit");
         assert!(error.to_string().contains("element count"));
 
         let mut too_many_attributes = String::from("<message");
@@ -1036,13 +1037,13 @@ mod tests {
         }
         too_many_attributes.push_str("/>");
         let error = take_frame(&mut too_many_attributes).unwrap_err();
-        assert_eq!(stream_error_condition(&error), "policy-violation");
+        assert_eq!(failure_kind(&error), "limit");
         assert!(error.to_string().contains("attributes per element"));
 
         let mut oversized_start_tag =
             format!("<message value='{}'/>", "x".repeat(MAX_XML_START_TAG_BYTES));
         let error = take_frame(&mut oversized_start_tag).unwrap_err();
-        assert_eq!(stream_error_condition(&error), "policy-violation");
+        assert_eq!(failure_kind(&error), "limit");
         assert!(error.to_string().contains("start-tag bytes"));
     }
 
@@ -1057,7 +1058,7 @@ mod tests {
         assert!(framer.take_frame(&mut at_limit).unwrap().is_none());
         at_limit.push('x');
         let error = framer.take_frame(&mut at_limit).unwrap_err();
-        assert_eq!(stream_error_condition(&error), "policy-violation");
+        assert_eq!(failure_kind(&error), "limit");
         assert!(error.to_string().contains("start-tag bytes"));
 
         let suffix = "'/>";
@@ -1083,7 +1084,7 @@ mod tests {
 
         buffer.push_str(&stanza[split..]);
         let error = framer.take_frame(&mut buffer).unwrap_err();
-        assert_eq!(stream_error_condition(&error), "policy-violation");
+        assert_eq!(failure_kind(&error), "limit");
         assert!(error.to_string().contains("attributes per element"));
     }
 
@@ -1106,10 +1107,10 @@ mod tests {
                     assert!(first.unwrap().is_none(), "U+{:04X}", character as u32);
                     buffer.push_str(&stanza[split..]);
                     let error = framer.take_frame(&mut buffer).unwrap_err();
-                    assert_eq!(stream_error_condition(&error), "not-well-formed");
+                    assert_eq!(failure_kind(&error), "malformed");
                 } else {
                     let error = first.unwrap_err();
-                    assert_eq!(stream_error_condition(&error), "not-well-formed");
+                    assert_eq!(failure_kind(&error), "malformed");
                 }
             }
         }
@@ -1128,7 +1129,7 @@ mod tests {
         artifact_shape.push_str(&"=".repeat(MAX_XML_ATTRIBUTES_PER_ELEMENT + 1));
         artifact_shape.push_str("/>");
         let error = take_frame(&mut artifact_shape).unwrap_err();
-        assert_eq!(stream_error_condition(&error), "not-well-formed");
+        assert_eq!(failure_kind(&error), "malformed");
         assert!(error.to_string().contains("U+0000"));
     }
 
@@ -1195,19 +1196,16 @@ mod tests {
     #[test]
     fn error_types_and_conditions() {
         let restricted_err = restricted("processing instruction");
-        assert_eq!(stream_error_condition(&restricted_err), "restricted-xml");
+        assert_eq!(failure_kind(&restricted_err), "restricted");
 
         let encoding_err = unsupported_encoding();
-        assert_eq!(
-            stream_error_condition(&encoding_err),
-            "unsupported-encoding"
-        );
+        assert_eq!(failure_kind(&encoding_err), "encoding");
 
         let limit_err = resource_limit("element count");
-        assert_eq!(stream_error_condition(&limit_err), "policy-violation");
+        assert_eq!(failure_kind(&limit_err), "limit");
 
         let generic_err = anyhow::anyhow!("syntax error");
-        assert_eq!(stream_error_condition(&generic_err), "not-well-formed");
+        assert_eq!(failure_kind(&generic_err), "malformed");
     }
 
     #[test]

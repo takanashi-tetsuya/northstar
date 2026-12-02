@@ -17,6 +17,7 @@ use northstar_stream::transport_parsing::{
     websocket_has_invalid_stream_header_namespace, WEBSOCKET_FRAMING_NS,
 };
 use northstar_stream::MAX_XMPP_FRAME_BYTES;
+use northstar_xml_builder::stream::StreamErrorCondition;
 use northstar_xml_framing::XmlEntityFramer;
 use std::{future::Future, panic::AssertUnwindSafe, sync::Arc, time::Duration};
 use tokio::sync::mpsc;
@@ -248,7 +249,7 @@ pub async fn websocket_connection<H: C2sHost>(
                     &mut socket,
                     &domain,
                     opening,
-                    northstar_xml_builder::stream::stream_error("policy-violation"),
+                    northstar_xml_builder::stream::stream_error(StreamErrorCondition::PolicyViolation),
                     &mut terminal_sequence,
                 ).await;
                 break;
@@ -263,7 +264,7 @@ pub async fn websocket_connection<H: C2sHost>(
                         &mut socket,
                         &domain,
                         opening,
-                        northstar_xml_builder::stream::stream_error("policy-violation"),
+                        northstar_xml_builder::stream::stream_error(StreamErrorCondition::PolicyViolation),
                         &mut terminal_sequence,
                     ).await;
                     break;
@@ -278,7 +279,7 @@ pub async fn websocket_connection<H: C2sHost>(
                         &mut socket,
                         &domain,
                         opening,
-                        northstar_xml_builder::stream::stream_error("internal-server-error"),
+                        northstar_xml_builder::stream::stream_error(StreamErrorCondition::InternalServerError),
                         &mut terminal_sequence,
                     ).await;
                     break;
@@ -292,7 +293,7 @@ pub async fn websocket_connection<H: C2sHost>(
                     &mut socket,
                     &domain,
                     opening,
-                    northstar_xml_builder::stream::stream_error("policy-violation"),
+                    northstar_xml_builder::stream::stream_error(StreamErrorCondition::PolicyViolation),
                     &mut terminal_sequence,
                 ).await;
                 break;
@@ -315,7 +316,7 @@ pub async fn websocket_connection<H: C2sHost>(
                             Err(error) => {
                                 tracing::debug!(?error, "invalid WebSocket XMPP framing");
                                 session.forbid_sm_resume();
-                                let condition = northstar_xml_framing::stream_error_condition(&error);
+                                let condition = northstar_xml_builder::stream::framing_error_condition(&error);
                                 let opening = !session.is_stream_open();
                                 let domain = session.local_domain().to_owned();
                                 websocket_fatal_error(
@@ -336,7 +337,7 @@ pub async fn websocket_connection<H: C2sHost>(
                                 &mut socket,
                                 &domain,
                                 opening,
-                                northstar_xml_builder::stream::stream_error("invalid-namespace"),
+                                northstar_xml_builder::stream::stream_error(StreamErrorCondition::InvalidNamespace),
                                 &mut terminal_sequence,
                             ).await;
                             break;
@@ -349,7 +350,7 @@ pub async fn websocket_connection<H: C2sHost>(
                                 &mut socket,
                                 &domain,
                                 opening,
-                                northstar_xml_builder::stream::stream_error("not-well-formed"),
+                                northstar_xml_builder::stream::stream_error(StreamErrorCondition::NotWellFormed),
                                 &mut terminal_sequence,
                             ).await;
                             break;
@@ -417,7 +418,7 @@ pub async fn websocket_connection<H: C2sHost>(
                             &mut socket,
                             &domain,
                             opening,
-                            northstar_xml_builder::stream::stream_error("unsupported-stanza-type"),
+                            northstar_xml_builder::stream::stream_error(StreamErrorCondition::UnsupportedStanzaType),
                             &mut terminal_sequence,
                         ).await;
                         break;
@@ -500,7 +501,9 @@ pub(super) async fn websocket_record_and_send_item<
                         socket,
                         &domain,
                         opening,
-                        northstar_xml_builder::stream::stream_error("internal-server-error"),
+                        northstar_xml_builder::stream::stream_error(
+                            StreamErrorCondition::InternalServerError,
+                        ),
                         terminal,
                     )
                     .await;

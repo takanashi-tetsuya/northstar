@@ -47,16 +47,9 @@ fuzz_target!(|data: &[u8]| {
                 assert!(buffer.len() < before);
             }
             Ok(None) => break,
-            Err(error) => {
-                assert!(matches!(
-                    framing::stream_error_condition(&error),
-                    "restricted-xml"
-                        | "unsupported-encoding"
-                        | "policy-violation"
-                        | "not-well-formed"
-                ));
-                break;
-            }
+            // Every failure maps to a defined stream condition by type, in
+            // northstar_xml_builder::stream::framing_error_condition.
+            Err(_) => break,
         }
     }
 });

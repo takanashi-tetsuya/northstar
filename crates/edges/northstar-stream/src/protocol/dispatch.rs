@@ -11,7 +11,7 @@ use northstar_xml_builder::stanza::{
     blocked_stanza_error, iq_error, iq_error_from, iq_result_from, reflect_iq_error_response,
     stanza_error,
 };
-use northstar_xml_builder::stream::stream_error;
+use northstar_xml_builder::stream::{stream_error, StreamErrorCondition};
 use northstar_xmpp_types::jid_text::bare_jid;
 use roxmltree::{Document, Node};
 
@@ -48,7 +48,9 @@ impl<H: SessionHost> ProtocolSession<H> {
             || (self.uses_websocket_framing() && is_websocket_open(xml));
         if stream_open {
             if self.negotiation.is_open() {
-                return Ok(Action::CloseWith(stream_error("unexpected-request")));
+                return Ok(Action::CloseWith(stream_error(
+                    StreamErrorCondition::UndefinedCondition,
+                )));
             }
             if let Err(error) = self.capture_stream_from(xml) {
                 return Ok(Action::CloseWith(stream_error(error.condition())));
@@ -64,7 +66,9 @@ impl<H: SessionHost> ProtocolSession<H> {
             Ok(document) => document,
             Err(error) => {
                 tracing::debug!(?error, "malformed XML stanza");
-                return Ok(Action::CloseWith(stream_error("not-well-formed")));
+                return Ok(Action::CloseWith(stream_error(
+                    StreamErrorCondition::NotWellFormed,
+                )));
             }
         };
         // Keep the exact client frame separate from the authoritative stanza
@@ -81,7 +85,9 @@ impl<H: SessionHost> ProtocolSession<H> {
             return Ok(Action::Close);
         }
         if !self.negotiation.is_open() {
-            return Ok(Action::CloseWith(stream_error("not-well-formed")));
+            return Ok(Action::CloseWith(stream_error(
+                StreamErrorCondition::NotWellFormed,
+            )));
         }
         if root.tag_name().name() == "starttls"
             && root.tag_name().namespace() == Some("urn:ietf:params:xml:ns:xmpp-tls")
@@ -136,7 +142,9 @@ impl<H: SessionHost> ProtocolSession<H> {
         {
             self.sasl_state = None;
             self.legacy_sasl_awaiting_initial_response = false;
-            return Ok(Action::CloseWith(stream_error("unexpected-request")));
+            return Ok(Action::CloseWith(stream_error(
+                StreamErrorCondition::UndefinedCondition,
+            )));
         }
         // A selected XEP-0389 flow is a stateful stream negotiation. Do not
         // allow SASL or application stanzas to interleave with its challenge.
@@ -147,7 +155,9 @@ impl<H: SessionHost> ProtocolSession<H> {
             )
         {
             self.ibr_flow = None;
-            return Ok(Action::CloseWith(stream_error("unexpected-request")));
+            return Ok(Action::CloseWith(stream_error(
+                StreamErrorCondition::UndefinedCondition,
+            )));
         }
         if root.tag_name().namespace() == Some(northstar_xep_0198::NAMESPACE) {
             if !self.host.xmpp_route_enabled(
@@ -155,34 +165,48 @@ impl<H: SessionHost> ProtocolSession<H> {
                 northstar_xep_0198::NAMESPACE,
                 root.tag_name().name(),
             ) {
-                return Ok(Action::CloseWith(stream_error("unsupported-stanza-type")));
+                return Ok(Action::CloseWith(stream_error(
+                    StreamErrorCondition::UnsupportedStanzaType,
+                )));
             }
             self.enter_frame_stage(Stage::Handler);
             return self.stream_management(root).await;
         }
         if root.tag_name().namespace() == Some(northstar_xep_0352::NAMESPACE) {
             if self.authenticated.is_none() {
-                return Ok(Action::CloseWith(stream_error("not-authorized")));
+                return Ok(Action::CloseWith(stream_error(
+                    StreamErrorCondition::NotAuthorized,
+                )));
             }
             let indication = match northstar_xep_0352::parse_indication_node(root) {
                 Ok(indication) => indication,
-                Err(_) => return Ok(Action::CloseWith(stream_error("bad-format"))),
+                Err(_) => {
+                    return Ok(Action::CloseWith(stream_error(
+                        StreamErrorCondition::BadFormat,
+                    )))
+                }
             };
             if !self.host.xmpp_route_enabled(
                 northstar_xep_core::StanzaKind::Stream,
                 northstar_xep_0352::NAMESPACE,
                 indication.local_name(),
             ) {
-                return Ok(Action::CloseWith(stream_error("unsupported-stanza-type")));
+                return Ok(Action::CloseWith(stream_error(
+                    StreamErrorCondition::UnsupportedStanzaType,
+                )));
             }
             if !super::csi::valid_indication(root) {
-                return Ok(Action::CloseWith(stream_error("bad-format")));
+                return Ok(Action::CloseWith(stream_error(
+                    StreamErrorCondition::BadFormat,
+                )));
             }
             return Ok(self.client_state(indication));
         }
         if matches!(root.tag_name().name(), "iq" | "message" | "presence") {
             if !valid_client_stanza_namespace(root, self.uses_websocket_framing(), xml) {
-                return Ok(Action::CloseWith(stream_error("invalid-namespace")));
+                return Ok(Action::CloseWith(stream_error(
+                    StreamErrorCondition::InvalidNamespace,
+                )));
             }
             if let Err(condition) =
                 northstar_xml_builder::stanza_validation::validate_client_stanza(root)
@@ -199,7 +223,9 @@ impl<H: SessionHost> ProtocolSession<H> {
             if self.authenticated.is_none()
                 && !(self.secure_transport && pre_auth_registration_iq(root))
             {
-                return Ok(Action::CloseWith(stream_error("not-authorized")));
+                return Ok(Action::CloseWith(stream_error(
+                    StreamErrorCondition::NotAuthorized,
+                )));
             }
             if self.authenticated.is_some() && self.full_jid.is_none() && !resource_binding_iq(root)
             {
@@ -298,7 +324,9 @@ impl<H: SessionHost> ProtocolSession<H> {
             "iq" => self.iq(root, xml).await,
             "message" => H::dispatch_message(self, root, xml, client_xml).await,
             "presence" => H::dispatch_presence(self, root, xml).await,
-            _ => Ok(Action::CloseWith(stream_error("unsupported-stanza-type"))),
+            _ => Ok(Action::CloseWith(stream_error(
+                StreamErrorCondition::UnsupportedStanzaType,
+            ))),
         }?;
         let action = if root.tag_name().name() == "iq"
             && matches!(root.attribute("type"), Some("get" | "set"))

@@ -16,6 +16,7 @@ use northstar_stream::transport::{
     ClientTransport, SessionTerminationSignals, StreamLimits, TlsSessionEvidence,
 };
 use northstar_stream::MAX_XMPP_FRAME_BYTES;
+use northstar_xml_builder::stream::StreamErrorCondition;
 use northstar_xml_framing::XmlEntityFramer;
 use std::{net::SocketAddr, panic::AssertUnwindSafe, sync::Arc, time::Duration};
 use tokio::{
@@ -424,7 +425,7 @@ where
                     &mut io,
                     &domain,
                     opening,
-                    &northstar_xml_builder::stream::stream_error("policy-violation"),
+                    &northstar_xml_builder::stream::stream_error(StreamErrorCondition::PolicyViolation),
                 ).await;
                 return Ok(DriveOutcome::Done);
             }
@@ -453,7 +454,7 @@ where
                     &mut io,
                     &domain,
                     !session.is_stream_open(),
-                    &northstar_xml_builder::stream::stream_error("policy-violation"),
+                    &northstar_xml_builder::stream::stream_error(StreamErrorCondition::PolicyViolation),
                 ).await;
                 return Ok(DriveOutcome::Done);
             }
@@ -476,7 +477,7 @@ where
                         &mut io,
                         session.local_domain(),
                         opening,
-                        &northstar_xml_builder::stream::stream_error("unsupported-encoding"),
+                        &northstar_xml_builder::stream::stream_error(StreamErrorCondition::UnsupportedEncoding),
                     )
                     .await?;
                     return Ok(DriveOutcome::Done);
@@ -501,7 +502,7 @@ where
                                     &mut io,
                                     session.local_domain(),
                                     opening,
-                                    &northstar_xml_builder::stream::stream_error("policy-violation"),
+                                    &northstar_xml_builder::stream::stream_error(StreamErrorCondition::PolicyViolation),
                                 )
                                 .await?;
                                 return Ok(DriveOutcome::Done);
@@ -520,7 +521,7 @@ where
                                     &mut io,
                                     session.local_domain(),
                                     opening,
-                                    &northstar_xml_builder::stream::stream_error("policy-violation"),
+                                    &northstar_xml_builder::stream::stream_error(StreamErrorCondition::PolicyViolation),
                                 )
                                 .await?;
                                 return Ok(DriveOutcome::Done);
@@ -530,7 +531,7 @@ where
                         Err(error) => {
                             tracing::debug!(?error, peer_ip = %session.peer_ip(), "invalid XMPP framing");
                             session.forbid_sm_resume();
-                            let condition = northstar_xml_framing::stream_error_condition(&error);
+                            let condition = northstar_xml_builder::stream::framing_error_condition(&error);
                             let opening = !session.is_stream_open();
                             tcp_fatal_error(
                                 &mut io,
@@ -553,7 +554,7 @@ where
                                 &mut io,
                                 session.local_domain(),
                                 opening,
-                                &northstar_xml_builder::stream::stream_error("internal-server-error"),
+                                &northstar_xml_builder::stream::stream_error(StreamErrorCondition::InternalServerError),
                             )
                             .await?;
                             return Ok(DriveOutcome::Done);
@@ -821,7 +822,7 @@ pub(super) async fn tcp_internal_backend_error<S: AsyncWrite + Unpin, P: StreamS
         io,
         &domain,
         opening,
-        &northstar_xml_builder::stream::stream_error("internal-server-error"),
+        &northstar_xml_builder::stream::stream_error(StreamErrorCondition::InternalServerError),
     )
     .await;
 }

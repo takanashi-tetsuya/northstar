@@ -6,6 +6,7 @@
 //! dispatch: it only establishes that one bounded XML transport unit exists.
 
 use anyhow::Result;
+use northstar_xml_framing::XmlFramingError;
 use roxmltree::Document;
 
 pub const WEBSOCKET_FRAMING_NS: &str = "urn:ietf:params:xml:ns:xmpp-framing";
@@ -32,12 +33,10 @@ pub fn parse_bosh_frame(
     }
     let mut frame_buffer = raw.to_owned();
     let frame = northstar_xml_framing::take_frame(&mut frame_buffer)
-        .map_err(
-            |error| match northstar_xml_framing::stream_error_condition(&error) {
-                "policy-violation" => "policy-violation",
-                _ => "bad-request",
-            },
-        )?
+        .map_err(|error| match error.downcast_ref::<XmlFramingError>() {
+            Some(XmlFramingError::ResourceLimit(_)) => "policy-violation",
+            _ => "bad-request",
+        })?
         .ok_or("bad-request")?;
     if !frame_buffer
         .chars()
@@ -212,10 +211,10 @@ mod tests {
             1_024,
         )
         .unwrap_err();
-        assert_eq!(
-            northstar_xml_framing::stream_error_condition(&error),
-            "policy-violation"
-        );
+        assert!(matches!(
+            error.downcast_ref::<XmlFramingError>(),
+            Some(XmlFramingError::ResourceLimit(_))
+        ));
     }
 
     #[test]

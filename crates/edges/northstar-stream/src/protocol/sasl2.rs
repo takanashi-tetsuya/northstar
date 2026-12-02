@@ -1,7 +1,7 @@
 use crate::wire::sasl2::*;
 use anyhow::{Context, Result};
 use northstar_auth_core as auth;
-use northstar_xml_builder::XmlElement;
+use northstar_xml_builder::{stream::StreamErrorCondition, XmlElement};
 use northstar_xmpp_types::text::valid_language_tag;
 use roxmltree::{Document, Node};
 use uuid::Uuid;
@@ -36,7 +36,7 @@ impl<H: SessionHost> ProtocolSession<H> {
         }
         if self.authenticated.is_some() {
             return Ok(Action::Send(northstar_xml_builder::stream::stream_error(
-                "not-authorized",
+                StreamErrorCondition::NotAuthorized,
             )));
         }
         if self.sasl_state.is_some() || self.sasl2_state.is_some() {

@@ -3,6 +3,7 @@
 use anyhow::{Context, Result};
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
+use northstar_xml_builder::stream::StreamErrorCondition;
 use northstar_xml_builder::XmlElement;
 use northstar_xmpp_types::jid::prepare_domainpart;
 
@@ -14,35 +15,12 @@ pub fn same_s2s_domain(left: &str, right: &str) -> bool {
     )
 }
 
+/// The element for a stream condition name; an undefined name becomes
+/// `undefined-condition`.
 pub fn stream_error_element(condition: &str) -> &'static str {
-    match condition {
-        "bad-format" => "bad-format",
-        "bad-namespace-prefix" => "bad-namespace-prefix",
-        "conflict" => "conflict",
-        "connection-timeout" => "connection-timeout",
-        "host-gone" => "host-gone",
-        "host-unknown" => "host-unknown",
-        "improper-addressing" => "improper-addressing",
-        "internal-server-error" => "internal-server-error",
-        "invalid-from" => "invalid-from",
-        "invalid-namespace" => "invalid-namespace",
-        "invalid-xml" => "invalid-xml",
-        "not-authorized" => "not-authorized",
-        "not-well-formed" => "not-well-formed",
-        "policy-violation" => "policy-violation",
-        "remote-connection-failed" => "remote-connection-failed",
-        "reset" => "reset",
-        "resource-constraint" => "resource-constraint",
-        "restricted-xml" => "restricted-xml",
-        "see-other-host" => "see-other-host",
-        "system-shutdown" => "system-shutdown",
-        "undefined-condition" => "undefined-condition",
-        "unsupported-encoding" => "unsupported-encoding",
-        "unsupported-feature" => "unsupported-feature",
-        "unsupported-stanza-type" => "unsupported-stanza-type",
-        "unsupported-version" => "unsupported-version",
-        _ => "undefined-condition",
-    }
+    StreamErrorCondition::from_name(condition)
+        .unwrap_or(StreamErrorCondition::UndefinedCondition)
+        .as_str()
 }
 
 pub fn peer_stream_error_condition(raw: &str) -> Option<String> {

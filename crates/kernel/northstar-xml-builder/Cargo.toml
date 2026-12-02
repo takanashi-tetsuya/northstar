@@ -10,6 +10,7 @@ publish = false
 [dependencies]
 anyhow = "1.0"
 northstar-time = { path = "../northstar-time" }
+northstar-xml-framing = { path = "../northstar-xml-framing" }
 northstar-xmpp-types = { path = "../northstar-xmpp-types" }
 roxmltree = "0.20"
 tracing = "0.1"

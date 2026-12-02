@@ -6,6 +6,7 @@ use crate::frame_execution::FrameFailure;
 use crate::outbound::OutboundItem;
 use crate::session::StreamSession;
 use crate::transport::{Action, SessionTerminationSignals, TlsSessionEvidence};
+use northstar_xml_builder::stream::StreamErrorCondition;
 use std::{future::Future, net::IpAddr, time::Instant};
 use uuid::Uuid;
 
@@ -50,7 +51,7 @@ impl<H: SessionHost> StreamSession for ProtocolSession<H> {
         ProtocolSession::features(self)
     }
 
-    fn capture_stream_from(&mut self, opening: &str) -> Result<(), &'static str> {
+    fn capture_stream_from(&mut self, opening: &str) -> Result<(), StreamErrorCondition> {
         ProtocolSession::capture_stream_from(self, opening).map_err(|error| error.condition())
     }
 

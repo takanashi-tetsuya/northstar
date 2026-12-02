@@ -7,6 +7,7 @@ use crate::auth_publication::OwnedPublication;
 use crate::frame_execution::FrameFailure;
 use crate::outbound::OutboundItem;
 use crate::transport::{Action, SessionTerminationSignals, TlsSessionEvidence};
+use northstar_xml_builder::stream::StreamErrorCondition;
 use std::{future::Future, net::IpAddr, time::Instant};
 use uuid::Uuid;
 
@@ -40,7 +41,7 @@ pub trait StreamSession: Send {
 
     /// Checks the addressing of a stream header the transport synthesised; the error is the
     /// stream error condition.
-    fn capture_stream_from(&mut self, opening: &str) -> Result<(), &'static str>;
+    fn capture_stream_from(&mut self, opening: &str) -> Result<(), StreamErrorCondition>;
 
     fn activate_tls(&mut self, evidence: TlsSessionEvidence);
 

@@ -2216,6 +2216,7 @@ digraph compile_time {
   "northstar-xep-catalog" -> "northstar-xep-core";
   "northstar-xml-builder" -> "anyhow";
   "northstar-xml-builder" -> "northstar-time";
+  "northstar-xml-builder" -> "northstar-xml-framing";
   "northstar-xml-builder" -> "northstar-xmpp-types";
   "northstar-xml-builder" -> "roxmltree";
   "northstar-xml-builder" -> "tracing";

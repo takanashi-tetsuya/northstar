@@ -20,6 +20,7 @@ use northstar_stream::transport_parsing::{
     take_websocket_frame, websocket_close_has_content,
     websocket_has_invalid_stream_header_namespace, WEBSOCKET_FRAMING_NS,
 };
+use northstar_xml_builder::stream::StreamErrorCondition;
 use northstar_xml_framing::XmlEntityFramer;
 use std::{future::Future, net::SocketAddr, sync::Arc};
 use std::{
@@ -261,7 +262,7 @@ async fn tcp_initial_header_failure_opens_errors_and_closes_the_stream() {
         &mut server,
         "example.test",
         true,
-        &northstar_xml_builder::stream::stream_error("invalid-namespace"),
+        &northstar_xml_builder::stream::stream_error(StreamErrorCondition::InvalidNamespace),
     )
     .await
     .unwrap();
@@ -280,7 +281,7 @@ async fn tcp_backend_failure_is_a_terminal_internal_server_error_on_wire() {
         &mut server,
         "example.test",
         false,
-        &northstar_xml_builder::stream::stream_error("internal-server-error"),
+        &northstar_xml_builder::stream::stream_error(StreamErrorCondition::InternalServerError),
     )
     .await
     .unwrap();
@@ -301,7 +302,7 @@ async fn tcp_terminal_write_failure_returns_instead_of_hanging() {
             &mut server,
             "example.test",
             false,
-            &northstar_xml_builder::stream::stream_error("internal-server-error"),
+            &northstar_xml_builder::stream::stream_error(StreamErrorCondition::InternalServerError),
         ),
     )
     .await;
@@ -585,7 +586,7 @@ impl StreamSession for RecordingSession {
     fn features(&self) -> String {
         SUFFIX.to_owned()
     }
-    fn capture_stream_from(&mut self, _: &str) -> Result<(), &'static str> {
+    fn capture_stream_from(&mut self, _: &str) -> Result<(), StreamErrorCondition> {
         Ok(())
     }
     fn activate_tls(&mut self, evidence: TlsSessionEvidence) {

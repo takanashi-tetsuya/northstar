@@ -22,7 +22,9 @@ use anyhow::{Context, Result};
 use dashmap::DashSet;
 use northstar_session_application::post_actions::PostActionHandle;
 use northstar_session_application::sm::{SmBufferLimits, SmSessionPolicy};
-use northstar_xml_builder::stream::{failure, is_counted_stanza, stream_error, stream_id};
+use northstar_xml_builder::stream::{
+    failure, is_counted_stanza, stream_error, stream_id, StreamErrorCondition,
+};
 use northstar_xml_builder::XmlElement;
 
 use roxmltree::Node;

@@ -16,7 +16,7 @@ use northstar_xml_builder::stanza::{
     blocked_stanza_error, child_text, iq_error, iq_error_to, iq_result, iq_result_to, is_encrypted,
     reflect_iq_error_response, stanza_error, stanza_error_type,
 };
-use northstar_xml_builder::stream::{failure, stream_error, stream_id};
+use northstar_xml_builder::stream::{failure, stream_error, stream_id, StreamErrorCondition};
 use northstar_xmpp_types::text::valid_language_tag;
 use roxmltree::Document;
 
@@ -157,11 +157,16 @@ fn common_error_builders_escape_values_and_whitelist_condition_elements() {
             && node.tag_name().namespace() == Some("urn:ietf:params:xml:ns:xmpp-stanzas")
     }));
 
-    let stream = stream_error("policy-violation/><injected");
+    // A stream condition is a closed type; an injected name is not one.
+    assert_eq!(
+        StreamErrorCondition::from_name("policy-violation/><injected"),
+        None
+    );
+    let stream = stream_error(StreamErrorCondition::PolicyViolation);
     let document = Document::parse(&stream).unwrap();
     assert!(document
         .descendants()
-        .any(|node| node.is_element() && node.tag_name().name() == "undefined-condition"));
+        .any(|node| node.is_element() && node.tag_name().name() == "policy-violation"));
 
     let sasl = failure(
         "urn:ietf:params:xml:ns:xmpp-sasl' injected='true",

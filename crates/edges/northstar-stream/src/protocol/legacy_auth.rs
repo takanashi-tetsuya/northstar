@@ -54,7 +54,9 @@ impl<H: SessionHost> ProtocolSession<H> {
             self.sasl_scram_fence = None;
             self.legacy_sasl_awaiting_initial_response = false;
             self.sasl2_state = None;
-            return Some(Action::CloseWith(stream_error("policy-violation")));
+            return Some(Action::CloseWith(stream_error(
+                StreamErrorCondition::PolicyViolation,
+            )));
         }
         None
     }

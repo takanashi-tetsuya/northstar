@@ -233,6 +233,10 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   offered a key version that can no longer be accepted. The start now
   prepares its options again, and reports that the service is busy if the
   credentials keep changing.
+- Undo the group chat part of a XEP-0198 resume when a later step of the
+  resume fails, as it could when the server was short of memory. The rooms
+  stay with the suspended stream, so a later resume can still restore them,
+  instead of being left half-moved.
 - Advertise the FAST exporter mechanism before the endpoint and unbound
   ones, so clients that follow the server's order use the only token proof
   bound to its connection. All three mechanisms remain available.

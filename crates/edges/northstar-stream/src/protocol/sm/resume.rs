@@ -14,6 +14,7 @@ use northstar_session_application::sm::{
     SmResumeClaimOutcome, SmResumeClaimRequest, SmResumeFinalizationOutcome,
     SmResumeFinalizationRequest, SmSessionSnapshot,
 };
+use northstar_session_application::sm_capacity::SmCapacityLease;
 use northstar_xep_0198::build_failed_str as sm_failed;
 use northstar_xep_0198::{acknowledgement_delta, resumed_offline_replay_eligible};
 use roxmltree::Node;
@@ -857,19 +858,18 @@ impl<H: SessionHost> ProtocolSession<H> {
                 return Err(error);
             }
         };
-        let staged_live_bytes = self
-            .sm_resident_bytes()
-            .ok_or_else(|| anyhow::anyhow!("resumed SM resident-size overflow"))?;
-        let _staged_snapshot_clone_capacity = self
-            .host
-            .sm_memory_governor()
-            .try_reserve_live(staged_live_bytes)
-            .context("resumed SM transient snapshot capacity reached")?;
-        let staged_snapshot = self.sm_snapshot();
-        let staged_bytes = staged_snapshot
-            .resident_bytes()
-            .ok_or_else(|| anyhow::anyhow!("resumed SM resident-size overflow"))?;
-        claim_capacity.shrink_to(staged_bytes)?;
+        // The suffix is staged in this session but no checkpoint holds it yet:
+        // a failure here rolls the restore back exactly like the payload
+        // failure above.
+        let (_staged_snapshot_clone_capacity, staged_snapshot) =
+            match self.stage_resumed_snapshot(&claim_capacity) {
+                Ok(staged) => staged,
+                Err(error) => {
+                    self.sm.resume_allowed = false;
+                    self.host.abort_local_muc_resume(&restored_muc, false).await;
+                    return Err(error);
+                }
+            };
         let checkpointed = self
             .host
             .sm_service()
@@ -1010,7 +1010,7 @@ impl<H: SessionHost> ProtocolSession<H> {
                 .clone();
             let replay_availability_generation = self.presence.availability_generation.clone();
             let replay_expected_generation = replay_availability_generation.load(Ordering::Acquire);
-            self.defer_after_transport("resumed-offline-replay", async move {
+            let deferred = self.defer_after_transport("resumed-offline-replay", async move {
                 crate::replay::replay_resumed_offline(
                     replay_service,
                     replay_outbound,
@@ -1020,11 +1020,57 @@ impl<H: SessionHost> ProtocolSession<H> {
                     replay_expected_generation,
                 )
                 .await;
-            })?;
+            });
+            if let Err(error) = deferred {
+                self.abort_queued_muc_resume(&restored_muc).await;
+                return Err(error);
+            }
         }
         if !defer_visibility {
-            self.seal_resume_authentication(&mut resume_payload)?;
+            if let Err(error) = self.seal_resume_authentication(&mut resume_payload) {
+                self.abort_queued_muc_resume(&restored_muc).await;
+                return Err(error);
+            }
         }
         Ok((Action::Resume(resume_payload), issued_fast))
+    }
+
+    /// Reserve the transient clone and stage the snapshot that the resume
+    /// checkpoint persists. The returned lease must outlive the checkpoint.
+    fn stage_resumed_snapshot(
+        &self,
+        claim_capacity: &SmCapacityLease,
+    ) -> Result<(SmCapacityLease, SmSessionSnapshot)> {
+        let staged_live_bytes = self
+            .sm_resident_bytes()
+            .ok_or_else(|| anyhow::anyhow!("resumed SM resident-size overflow"))?;
+        let clone_capacity = self
+            .host
+            .sm_memory_governor()
+            .try_reserve_live(staged_live_bytes)
+            .context("resumed SM transient snapshot capacity reached")?;
+        let staged_snapshot = self.sm_snapshot();
+        let staged_bytes = staged_snapshot
+            .resident_bytes()
+            .ok_or_else(|| anyhow::anyhow!("resumed SM resident-size overflow"))?;
+        claim_capacity.shrink_to(staged_bytes)?;
+        Ok((clone_capacity, staged_snapshot))
+    }
+
+    /// Roll back a checkpointed MUC restore whose post-transport task was
+    /// queued but never starts, because this frame fails before its
+    /// transport action. Cleanup aborts the queued task without running it,
+    /// so the plan is still in the slot.
+    async fn abort_queued_muc_resume(
+        &self,
+        restored_muc: &std::sync::Mutex<Option<H::RestoredMuc>>,
+    ) {
+        let restored = restored_muc
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take();
+        if let Some(restored) = restored {
+            self.host.abort_local_muc_resume(&restored, true).await;
+        }
     }
 }

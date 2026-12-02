@@ -6,8 +6,8 @@ use crate::request_policy::{
 };
 use crate::response_output::terminal_response;
 use crate::{
-    BoshActor, BoshCommand, BoshHandle, BoshHttpResponse, BoshManager, BoshManagerInner,
-    BoshRequest, HTTP_BIND_NS, XBOSH_NS,
+    BoshActor, BoshCommand, BoshCondition, BoshHandle, BoshHttpResponse, BoshManager,
+    BoshManagerInner, BoshRequest, HTTP_BIND_NS, XBOSH_NS,
 };
 use axum::body::Bytes;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
@@ -58,34 +58,37 @@ impl BoshManager {
         request: BoshRequest,
         peer_ip: IpAddr,
         connection_guard: H::ConnectionGuard,
-    ) -> Result<BoshHttpResponse, &'static str> {
+    ) -> Result<BoshHttpResponse, BoshCondition> {
         let session_slot = Arc::clone(&self.inner.session_slots)
             .try_acquire_owned()
-            .map_err(|_| "policy-violation")?;
-        let to = request.to.as_deref().ok_or("improper-addressing")?;
+            .map_err(|_| BoshCondition::PolicyViolation)?;
+        let to = request
+            .to
+            .as_deref()
+            .ok_or(BoshCondition::ImproperAddressing)?;
         if northstar_xmpp_types::jid::prepare_domainpart(to)
             .ok()
             .as_deref()
             != Some(host.local_domain())
         {
-            return Err("host-unknown");
+            return Err(BoshCondition::HostUnknown);
         }
         if !request.payloads.is_empty()
             || request.pause.is_some()
             || request.terminate
             || request.restart
         {
-            return Err("bad-request");
+            return Err(BoshCondition::BadRequest);
         }
         if request.ack.is_some_and(|ack| ack != 1) {
-            return Err("bad-request");
+            return Err(BoshCondition::BadRequest);
         }
         if request
             .xmpp_version
             .as_deref()
             .is_some_and(|version| version != "1.0")
         {
-            return Err("bad-request");
+            return Err(BoshCondition::BadRequest);
         }
 
         let policy = host.bosh_policy();
@@ -111,7 +114,7 @@ impl BoshManager {
             request.from.as_deref(),
             request.language.as_deref(),
         )
-        .map_err(|_| "improper-addressing")?;
+        .map_err(|_| BoshCondition::ImproperAddressing)?;
         let features = protocol.features();
 
         let (command_tx, command_rx) = mpsc::channel(4);
@@ -192,7 +195,7 @@ impl BoshManager {
             // exact freshly inserted key is a complete rollback.
             self.inner.sessions.remove(&session_key);
             tracing::debug!(%peer_ip, ?error, "rejected BOSH connection actor admission");
-            return Err("resource-constraint");
+            return Err(BoshCondition::PolicyViolation);
         }
         host.record_bosh_session_opened();
 
@@ -213,7 +216,7 @@ impl BoshManager {
             .attr("xmpp:version", "1.0")
             .attr("xmpp:restartlogic", "true")
             .validated_fragment(&features)
-            .map_err(|_| "internal-server-error")?
+            .map_err(|_| BoshCondition::InternalServerError)?
             .finish();
         Ok(BoshHttpResponse {
             body: Bytes::from(body),
@@ -223,14 +226,14 @@ impl BoshManager {
 
     pub(super) async fn request(&self, request: BoshRequest) -> BoshHttpResponse {
         let Some(sid) = request.sid.as_deref() else {
-            return terminal_response("bad-request");
+            return terminal_response(BoshCondition::BadRequest);
         };
         let key = self.sid_key(sid);
         let Some(handle) = self.inner.sessions.get(&key).map(|entry| entry.clone()) else {
-            return terminal_response("item-not-found");
+            return terminal_response(BoshCondition::ItemNotFound);
         };
         if handle.overactivity.is_cancelled() {
-            return terminal_response("policy-violation");
+            return terminal_response(BoshCondition::PolicyViolation);
         }
         let is_extra_control = request.pause.is_some() || request.terminate;
         let permit = match Arc::clone(&handle.requests).try_acquire_owned() {
@@ -240,7 +243,7 @@ impl BoshManager {
                     Ok(permit) => permit,
                     Err(_) => {
                         handle.overactivity.cancel();
-                        return terminal_response("policy-violation");
+                        return terminal_response(BoshCondition::PolicyViolation);
                     }
                 }
             }
@@ -248,7 +251,7 @@ impl BoshManager {
                 // One sticky signal survives caller cancellation and a full
                 // mailbox without retaining an unpermitted HTTP send waiter.
                 handle.overactivity.cancel();
-                return terminal_response("policy-violation");
+                return terminal_response(BoshCondition::PolicyViolation);
             }
         };
         let (response_tx, response_rx) = oneshot::channel();
@@ -261,11 +264,11 @@ impl BoshManager {
             .await
             .is_err()
         {
-            return terminal_response("item-not-found");
+            return terminal_response(BoshCondition::ItemNotFound);
         }
         let response = response_rx
             .await
-            .unwrap_or_else(|_| terminal_response("item-not-found"));
+            .unwrap_or_else(|_| terminal_response(BoshCondition::ItemNotFound));
         drop(permit);
         response
     }

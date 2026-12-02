@@ -8,9 +8,9 @@ use crate::request_policy::{
 };
 use crate::response_output::terminal_response;
 use crate::{
-    next_bosh_command, ownership, response_owner, BoshActor, BoshCommand, BoshHttpResponse,
-    BoshRequest, HeldRequest, PendingRequest, RidDisposition, BOSH_BACKEND_OPERATION_TIMEOUT,
-    MAX_RID,
+    next_bosh_command, ownership, response_owner, BoshActor, BoshCommand, BoshCondition,
+    BoshHttpResponse, BoshRequest, HeldRequest, PendingRequest, ResponseEnd, RidDisposition,
+    BOSH_BACKEND_OPERATION_TIMEOUT, MAX_RID,
 };
 use futures::FutureExt;
 use northstar_stream::frame_execution::FrameFailure;
@@ -95,17 +95,17 @@ impl<H: BoshHost> BoshActor<H> {
                 _ = self.actor_shutdown.cancelled() => {
                     // Root shutdown is a transport loss. Preserve negotiated
                     // XEP-0198 resumability while terminating held HTTP calls.
-                    self.terminate_waiters("system-shutdown");
+                    self.terminate_waiters(BoshCondition::SystemShutdown);
                     break;
                 }
                 _ = signals.backpressured() => {
                     tracing::warn!(peer_ip = %self.protocol.peer_ip(), "closed slow BOSH XMPP client after an ordered outbound delivery could not be queued; recoverable messages remain available for replay and committed state will resynchronize after reconnect");
-                    self.terminate_waiters("policy-violation");
+                    self.terminate_waiters(BoshCondition::PolicyViolation);
                     break;
                 }
                 _ = signals.revoked() => {
                     self.protocol.forbid_sm_resume();
-                    self.terminate_waiters("system-shutdown");
+                    self.terminate_waiters(BoshCondition::SystemShutdown);
                     break;
                 }
                 command = next_bosh_command(&mut self.commands, &self.overactivity) => {
@@ -148,7 +148,7 @@ impl<H: BoshHost> BoshActor<H> {
                                 Ok(true)
                             ) {
                                 self.protocol.forbid_sm_resume();
-                                self.terminate_waiters("policy-violation");
+                                self.terminate_waiters(BoshCondition::PolicyViolation);
                                 keep_running = false;
                             } else if self.held.is_some()
                                 && !matches!(
@@ -156,20 +156,20 @@ impl<H: BoshHost> BoshActor<H> {
                                         let operation = self.begin_ownership_operation(northstar_delivery_core::bosh_ownership::OperationKind::HeldResponse);
                                         ownership::OperationRunner::new(operation.clone(), tokio::time::timeout(
                                             BOSH_BACKEND_OPERATION_TIMEOUT,
-                                            self.finish_held(None, &operation),
+                                            self.finish_held(ResponseEnd::Continue, &operation),
                                         )).await
                                     },
                                     Ok(true)
                                 )
                             {
                                 self.protocol.forbid_sm_resume();
-                                self.terminate_waiters("internal-server-error");
+                                self.terminate_waiters(BoshCondition::InternalServerError);
                                 keep_running = false;
                             }
                         }
                         None => {
                             self.protocol.forbid_sm_resume();
-                            self.terminate_waiters("internal-server-error");
+                            self.terminate_waiters(BoshCondition::InternalServerError);
                             keep_running = false;
                         }
                     }
@@ -179,13 +179,13 @@ impl<H: BoshHost> BoshActor<H> {
                     if !matches!(
                         ownership::OperationRunner::new(operation.clone(), tokio::time::timeout(
                             BOSH_BACKEND_OPERATION_TIMEOUT,
-                            self.finish_held(None, &operation),
+                            self.finish_held(ResponseEnd::Continue, &operation),
                         ))
                         .await,
                         Ok(true)
                     ) {
                         self.protocol.forbid_sm_resume();
-                        self.terminate_waiters("internal-server-error");
+                        self.terminate_waiters(BoshCondition::InternalServerError);
                         keep_running = false;
                     }
                 }
@@ -197,18 +197,18 @@ impl<H: BoshHost> BoshActor<H> {
                 }
                 _ = tokio::time::sleep_until(resource_bind_deadline.into()), if self.protocol.resource_bind_deadline().is_some() => {
                     self.protocol.forbid_sm_resume();
-                    self.terminate_waiters("policy-violation");
+                    self.terminate_waiters(BoshCondition::PolicyViolation);
                     keep_running = false;
                 }
                 _ = maintenance.tick() => {
                     if self.protocol.unauthenticated_timed_out(Instant::now()) {
-                        self.terminate_waiters("policy-violation");
+                        self.terminate_waiters(BoshCondition::PolicyViolation);
                         keep_running = false;
                     } else if self.protocol.has_sm_session()
                         && self.protocol.checkpoint_sm().await.is_err()
                     {
                         self.protocol.forbid_sm_resume();
-                        self.terminate_waiters("internal-server-error");
+                        self.terminate_waiters(BoshCondition::InternalServerError);
                         keep_running = false;
                     }
                 }
@@ -258,8 +258,8 @@ impl<H: BoshHost> BoshActor<H> {
             request.rid,
             request.ack,
         ) {
-            let _ = response.send(terminal_response("bad-request"));
-            self.terminate_waiters("other-request");
+            let _ = response.send(terminal_response(BoshCondition::BadRequest));
+            self.terminate_waiters(BoshCondition::OtherRequest);
             return false;
         }
         let response = match response_owner::replay_cached(
@@ -277,7 +277,7 @@ impl<H: BoshHost> BoshActor<H> {
             response_owner::ReplayOutcome::Miss(response) => response,
             response_owner::ReplayOutcome::Sent { terminate } => {
                 if terminate {
-                    self.terminate_waiters("other-request");
+                    self.terminate_waiters(BoshCondition::OtherRequest);
                 }
                 return !terminate;
             }
@@ -285,9 +285,9 @@ impl<H: BoshHost> BoshActor<H> {
                 responder,
                 error: _error,
             } => {
-                let _ = responder.send(terminal_response("internal-server-error"));
+                let _ = responder.send(terminal_response(BoshCondition::InternalServerError));
                 self.protocol.forbid_sm_resume();
-                self.terminate_waiters("internal-server-error");
+                self.terminate_waiters(BoshCondition::InternalServerError);
                 return false;
             }
         };
@@ -302,14 +302,14 @@ impl<H: BoshHost> BoshActor<H> {
                 response,
                 &self.content_type,
             ) {
-                self.terminate_waiters("other-request");
+                self.terminate_waiters(BoshCondition::OtherRequest);
                 return false;
             }
             return true;
         }
         if let Some(pending) = self.buffered.get_mut(&request.rid) {
             if !replace_duplicate_responders(pending, &request, response, &self.content_type) {
-                self.terminate_waiters("other-request");
+                self.terminate_waiters(BoshCondition::OtherRequest);
                 return false;
             }
             return true;
@@ -317,8 +317,8 @@ impl<H: BoshHost> BoshActor<H> {
         match classify_rid(self.next_rid, request.rid) {
             RidDisposition::Expected | RidDisposition::BufferedOneAhead => {}
             RidDisposition::Old | RidDisposition::OutsideWindow => {
-                let _ = response.send(terminal_response("item-not-found"));
-                self.terminate_waiters("other-request");
+                let _ = response.send(terminal_response(BoshCondition::ItemNotFound));
+                self.terminate_waiters(BoshCondition::OtherRequest);
                 return false;
             }
         }
@@ -349,7 +349,7 @@ impl<H: BoshHost> BoshActor<H> {
                     // has data to send. A second empty request inside the
                     // advertised polling interval is XEP-0124 overactivity.
                     self.protocol.forbid_sm_resume();
-                    self.terminate_waiters("policy-violation");
+                    self.terminate_waiters(BoshCondition::PolicyViolation);
                     return false;
                 }
             }
@@ -375,18 +375,21 @@ impl<H: BoshHost> BoshActor<H> {
                 }
                 std::mem::swap(&mut oldest.responders, &mut terminating.responders);
                 let _ = self.process_pending(terminating, operation).await;
-                if !self.finish_pending(oldest, None, false, operation).await {
+                if !self
+                    .finish_pending(oldest, ResponseEnd::Continue, false, operation)
+                    .await
+                {
                     self.protocol.forbid_sm_resume();
                 }
-                self.terminate_waiters("other-request");
+                self.terminate_waiters(BoshCondition::OtherRequest);
                 return false;
             }
             if self.held.is_some()
                 && self.buffered.contains_key(&self.next_rid)
-                && !self.finish_held(None, operation).await
+                && !self.finish_held(ResponseEnd::Continue, operation).await
             {
                 self.protocol.forbid_sm_resume();
-                self.terminate_waiters("internal-server-error");
+                self.terminate_waiters(BoshCondition::InternalServerError);
                 return false;
             }
             if self.held.is_some() {
@@ -398,16 +401,21 @@ impl<H: BoshHost> BoshActor<H> {
             let final_rid = self.next_rid == MAX_RID;
             if final_rid && !pending.request.terminate {
                 let _ = self
-                    .finish_pending(pending, Some("item-not-found"), false, operation)
+                    .finish_pending(
+                        pending,
+                        ResponseEnd::Terminal(BoshCondition::ItemNotFound),
+                        false,
+                        operation,
+                    )
                     .await;
-                self.terminate_waiters("other-request");
+                self.terminate_waiters(BoshCondition::OtherRequest);
                 return false;
             }
             if !final_rid {
                 self.next_rid += 1;
             }
             if !self.process_pending(pending, operation).await {
-                self.terminate_waiters("other-request");
+                self.terminate_waiters(BoshCondition::OtherRequest);
                 return false;
             }
         }
@@ -427,13 +435,18 @@ impl<H: BoshHost> BoshActor<H> {
             request.newkey.as_deref(),
         ) {
             let _ = self
-                .finish_pending(pending, Some("item-not-found"), false, operation)
+                .finish_pending(
+                    pending,
+                    ResponseEnd::Terminal(BoshCondition::ItemNotFound),
+                    false,
+                    operation,
+                )
                 .await;
             return false;
         }
         if let Some(condition) = bosh_request_shape_error(request, self.protocol.is_stream_open()) {
             let _ = self
-                .finish_pending(pending, Some(condition), false, operation)
+                .finish_pending(pending, ResponseEnd::Terminal(condition), false, operation)
                 .await;
             return false;
         }
@@ -446,7 +459,12 @@ impl<H: BoshHost> BoshActor<H> {
         {
             tracing::error!(?error, session_id = %self.delivery_session_id, ack = ?request.ack, "failed to commit authenticated BOSH response acknowledgement");
             let _ = self
-                .finish_pending(pending, Some("internal-server-error"), false, operation)
+                .finish_pending(
+                    pending,
+                    ResponseEnd::Terminal(BoshCondition::InternalServerError),
+                    false,
+                    operation,
+                )
                 .await;
             return false;
         }
@@ -454,7 +472,12 @@ impl<H: BoshHost> BoshActor<H> {
         if let Some(pause) = request.pause {
             if pause > self.max_pause {
                 let _ = self
-                    .finish_pending(pending, Some("policy-violation"), false, operation)
+                    .finish_pending(
+                        pending,
+                        ResponseEnd::Terminal(BoshCondition::PolicyViolation),
+                        false,
+                        operation,
+                    )
                     .await;
                 return false;
             }
@@ -476,7 +499,7 @@ impl<H: BoshHost> BoshActor<H> {
                 Ok(target) => target,
                 Err(condition) => {
                     let _ = self
-                        .finish_pending(pending, Some(condition), false, operation)
+                        .finish_pending(pending, ResponseEnd::Terminal(condition), false, operation)
                         .await;
                     return false;
                 }
@@ -490,42 +513,50 @@ impl<H: BoshHost> BoshActor<H> {
             .is_err()
             {
                 let _ = self
-                    .finish_pending(pending, Some("improper-addressing"), false, operation)
+                    .finish_pending(
+                        pending,
+                        ResponseEnd::Terminal(BoshCondition::ImproperAddressing),
+                        false,
+                        operation,
+                    )
                     .await;
                 return false;
             }
             if !self.push_output(self.protocol.features()) {
                 let _ = self
-                    .finish_pending(pending, Some("policy-violation"), false, operation)
+                    .finish_pending(
+                        pending,
+                        ResponseEnd::Terminal(BoshCondition::PolicyViolation),
+                        false,
+                        operation,
+                    )
                     .await;
                 return false;
             }
         } else {
-            let mut failure = None;
+            let mut failure: Option<ResponseEnd> = None;
             for payload in &request.payloads {
                 match self.protocol.process_frame(payload).await {
                     Ok(action) => {
                         if !self.apply_action(action, operation).await {
-                            failure = Some("remote-stream-error");
+                            failure = Some(ResponseEnd::StreamError);
                             break;
                         }
                     }
                     Err(FrameFailure::Backend(error)) => {
                         tracing::debug!(?error, "BOSH XMPP stanza processing failed");
-                        failure = Some("internal-server-error");
+                        failure = Some(ResponseEnd::Terminal(BoshCondition::InternalServerError));
                         break;
                     }
                     Err(FrameFailure::TimedOut) => {
                         tracing::warn!(session_id = %self.delivery_session_id, "BOSH stanza backend budget expired");
-                        failure = Some("internal-server-error");
+                        failure = Some(ResponseEnd::Terminal(BoshCondition::InternalServerError));
                         break;
                     }
                 }
             }
-            if let Some(condition) = failure {
-                let _ = self
-                    .finish_pending(pending, Some(condition), false, operation)
-                    .await;
+            if let Some(end) = failure {
+                let _ = self.finish_pending(pending, end, false, operation).await;
                 return false;
             }
         }
@@ -535,7 +566,12 @@ impl<H: BoshHost> BoshActor<H> {
             };
             if !self.queue_outbound(stanza, operation).await {
                 let _ = self
-                    .finish_pending(pending, Some("policy-violation"), false, operation)
+                    .finish_pending(
+                        pending,
+                        ResponseEnd::Terminal(BoshCondition::PolicyViolation),
+                        false,
+                        operation,
+                    )
                     .await;
                 return false;
             }
@@ -544,16 +580,19 @@ impl<H: BoshHost> BoshActor<H> {
         if request.terminate {
             self.protocol.forbid_sm_resume();
             let _ = self
-                .finish_pending(pending, Some("terminate"), false, operation)
+                .finish_pending(pending, ResponseEnd::Terminated, false, operation)
                 .await;
-            self.terminate_waiters("other-request");
+            self.terminate_waiters(BoshCondition::OtherRequest);
             return false;
         }
         if !self.output.is_empty() || request.restart {
             // A non-empty response breaks the consecutive-empty-poll pair
             // defined by XEP-0124 section 12.
             self.last_empty_poll = None;
-            if !self.finish_pending(pending, None, true, operation).await {
+            if !self
+                .finish_pending(pending, ResponseEnd::Continue, true, operation)
+                .await
+            {
                 return false;
             }
         } else if self.hold == 0 {
@@ -563,12 +602,20 @@ impl<H: BoshHost> BoshActor<H> {
                 })
             {
                 let _ = self
-                    .finish_pending(pending, Some("policy-violation"), false, operation)
+                    .finish_pending(
+                        pending,
+                        ResponseEnd::Terminal(BoshCondition::PolicyViolation),
+                        false,
+                        operation,
+                    )
                     .await;
                 return false;
             }
             self.last_empty_poll = request.payloads.is_empty().then_some(request.received_at);
-            if !self.finish_pending(pending, None, true, operation).await {
+            if !self
+                .finish_pending(pending, ResponseEnd::Continue, true, operation)
+                .await
+            {
                 return false;
             }
         } else {

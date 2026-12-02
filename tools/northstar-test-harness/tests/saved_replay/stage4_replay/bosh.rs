@@ -558,7 +558,7 @@ impl Session {
                                 fingerprint: request.fingerprint,
                                 cache: true,
                             },
-                            None,
+                            ResponseEnd::Continue,
                             &operation_child,
                             &ServiceReplay { service: &service },
                         )
@@ -779,7 +779,7 @@ impl Session {
                                 fingerprint: request.fingerprint,
                                 cache: true,
                             },
-                            None,
+                            ResponseEnd::Continue,
                             &operation,
                             &ServiceReplay { service: &service },
                         )

@@ -330,7 +330,7 @@ impl Harness {
         operation: &Operation,
         port: &FakeReplay,
         rid: u64,
-        condition: Option<&str>,
+        end: ResponseEnd,
     ) -> Result<BoundResponse, PreparationFailure> {
         let bound = prepare(
             &mut Fields {
@@ -344,7 +344,7 @@ impl Harness {
                 received_rid: Some(rid),
             },
             metadata(rid),
-            condition,
+            end,
             operation,
             port,
         )
@@ -426,7 +426,12 @@ async fn actual_bounded_selection_publishes_unbound_u_without_taking_queued_bind
     assert!(harness.bytes <= 64 * 1024);
     let operation = operation();
     let bound = harness
-        .prepare(&operation, &FakeReplay::default(), 10, None)
+        .prepare(
+            &operation,
+            &FakeReplay::default(),
+            10,
+            ResponseEnd::Continue,
+        )
         .await
         .unwrap();
     let selection = bound.selection_observation();
@@ -514,7 +519,12 @@ async fn selected_facts_keep_actual_fifo_bytes_sources_and_distinct_same_byte_co
     ]);
     let operation = operation();
     let bound = harness
-        .prepare(&operation, &FakeReplay::default(), 41, None)
+        .prepare(
+            &operation,
+            &FakeReplay::default(),
+            41,
+            ResponseEnd::Continue,
+        )
         .await
         .unwrap();
     let selection = bound.selection_observation();
@@ -620,7 +630,7 @@ async fn selected_facts_record_connection_only_after_actual_successful_validatio
                 received_rid: Some(42),
             },
             metadata(42),
-            None,
+            ResponseEnd::Continue,
             &operation,
             &port,
         )
@@ -661,7 +671,12 @@ async fn selected_fact_rebinding_keeps_actual_connections_and_sticky_history_los
         );
         let operation = operation();
         let bound = harness
-            .prepare(&operation, &FakeReplay::default(), 49, None)
+            .prepare(
+                &operation,
+                &FakeReplay::default(),
+                49,
+                ResponseEnd::Continue,
+            )
             .await
             .unwrap();
         let selection = bound.selection_observation();
@@ -721,7 +736,12 @@ async fn selected_fact_handle_cannot_keep_bound_or_exposed_auth_authority_alive(
             .unwrap()]);
         let operation = operation();
         let bound = harness
-            .prepare(&operation, &FakeReplay::default(), 43, None)
+            .prepare(
+                &operation,
+                &FakeReplay::default(),
+                43,
+                ResponseEnd::Continue,
+            )
             .await
             .unwrap();
         let selection = bound.selection_observation();
@@ -772,7 +792,12 @@ async fn selected_fact_handle_survives_publication_callback_error_and_pending_dr
             .unwrap()]);
         let operation = operation();
         let bound = harness
-            .prepare(&operation, &FakeReplay::default(), 44, None)
+            .prepare(
+                &operation,
+                &FakeReplay::default(),
+                44,
+                ResponseEnd::Continue,
+            )
             .await
             .unwrap();
         let selection = bound.selection_observation();
@@ -824,7 +849,10 @@ async fn selected_facts_use_only_successful_superseded_rebuild_final_membership(
     let operation = operation();
     let port = FakeReplay::bind_cuts([Cut::Superseded, Cut::Success]);
     let mut harness = Harness::new([durable_item(506), durable_item(507), auth_control()]);
-    let bound = harness.prepare(&operation, &port, 45, None).await.unwrap();
+    let bound = harness
+        .prepare(&operation, &port, 45, ResponseEnd::Continue)
+        .await
+        .unwrap();
     let selection = bound.selection_observation();
     let snapshot = selection.snapshot();
     assert_eq!(operation.snapshot().responses[0].attempts.len(), 2);
@@ -864,7 +892,12 @@ async fn selected_fact_overflow_is_explicit_and_does_not_truncate_actual_selecti
         let mut harness = Harness::new(items);
         let operation = operation();
         let bound = harness
-            .prepare(&operation, &FakeReplay::default(), 46, None)
+            .prepare(
+                &operation,
+                &FakeReplay::default(),
+                46,
+                ResponseEnd::Continue,
+            )
             .await
             .unwrap();
         let selection = bound.selection_observation();
@@ -919,7 +952,12 @@ async fn altered_selected_control_bytes_cannot_produce_a_successful_selection_vi
     let operation = operation();
     let mut harness = Harness::new([item]);
     assert!(harness
-        .prepare(&operation, &FakeReplay::default(), 47, None)
+        .prepare(
+            &operation,
+            &FakeReplay::default(),
+            47,
+            ResponseEnd::Continue
+        )
         .await
         .is_err());
     assert_eq!(joins.snapshot(), before);
@@ -939,7 +977,12 @@ async fn true_callback_without_selected_owner_completion_cannot_cache() {
             .with_auth_publication(holder)
             .unwrap()]);
         let bound = harness
-            .prepare(&operation, &FakeReplay::default(), 10, None)
+            .prepare(
+                &operation,
+                &FakeReplay::default(),
+                10,
+                ResponseEnd::Continue,
+            )
             .await
             .unwrap();
         let (tx, rx) = oneshot::channel();
@@ -977,7 +1020,12 @@ async fn wrong_connection_or_repeated_selected_alias_cannot_expose_auth_bytes() 
     let operation = operation();
     let mut harness = Harness::new([auth_control()]);
     let bound = harness
-        .prepare(&operation, &FakeReplay::default(), 10, None)
+        .prepare(
+            &operation,
+            &FakeReplay::default(),
+            10,
+            ResponseEnd::Continue,
+        )
         .await
         .unwrap();
     assert!(bound.for_connection(Uuid::from_u128(999)).is_err());
@@ -988,11 +1036,21 @@ async fn wrong_connection_or_repeated_selected_alias_cannot_expose_auth_bytes() 
     let mut first = Harness::new([item.clone()]);
     let mut second = Harness::new([item]);
     let first = first
-        .prepare(&operation, &FakeReplay::default(), 11, None)
+        .prepare(
+            &operation,
+            &FakeReplay::default(),
+            11,
+            ResponseEnd::Continue,
+        )
         .await
         .unwrap();
     let second = second
-        .prepare(&operation, &FakeReplay::default(), 12, None)
+        .prepare(
+            &operation,
+            &FakeReplay::default(),
+            12,
+            ResponseEnd::Continue,
+        )
         .await
         .unwrap();
     let (tx, rx) = oneshot::channel();
@@ -1033,7 +1091,10 @@ async fn auth_publication_selected_prefix_has_same_input_old_gate_witness() {
     let limit = prefix.stanza.len() + 256;
     let mut harness = Harness::new([prefix, auth_control()]);
     harness.max_bytes = limit;
-    let bound = harness.prepare(&operation, &port, 10, None).await.unwrap();
+    let bound = harness
+        .prepare(&operation, &port, 10, ResponseEnd::Continue)
+        .await
+        .unwrap();
     let (tx, rx) = oneshot::channel();
     let exposed = bound.expose(vec![tx]).unwrap();
     assert!(!body(&rx.await.unwrap()).contains("success"));
@@ -1064,7 +1125,10 @@ async fn auth_publication_selected_prefix_has_same_input_old_gate_witness() {
         .unwrap();
     assert_eq!(highest, 10);
 
-    let bound = harness.prepare(&operation, &port, 11, None).await.unwrap();
+    let bound = harness
+        .prepare(&operation, &port, 11, ResponseEnd::Continue)
+        .await
+        .unwrap();
     let (tx, rx) = oneshot::channel();
     let exposed = bound.expose(vec![tx]).unwrap();
     assert!(body(&rx.await.unwrap()).contains("success"));
@@ -1095,7 +1159,10 @@ async fn auth_publication_requires_actual_acceptance_and_calls_once() {
         let operation = operation();
         let port = FakeReplay::default();
         let mut harness = Harness::new([auth_control()]);
-        let bound = harness.prepare(&operation, &port, 10, None).await.unwrap();
+        let bound = harness
+            .prepare(&operation, &port, 10, ResponseEnd::Continue)
+            .await
+            .unwrap();
         let mut responders = Vec::new();
         let mut receivers = Vec::new();
         for accept in &accepts {
@@ -1131,14 +1198,15 @@ async fn auth_publication_requires_actual_acceptance_and_calls_once() {
 
 #[tokio::test]
 async fn auth_publication_terminal_and_pause_controls_leave_marker_unselected() {
-    for condition in ["terminate", "policy-violation", "internal-server-error"] {
+    for end in [
+        ResponseEnd::Terminated,
+        ResponseEnd::Terminal(BoshCondition::PolicyViolation),
+        ResponseEnd::Terminal(BoshCondition::InternalServerError),
+    ] {
         let operation = operation();
         let port = FakeReplay::default();
         let mut harness = Harness::new([auth_control()]);
-        let bound = harness
-            .prepare(&operation, &port, 10, Some(condition))
-            .await
-            .unwrap();
+        let bound = harness.prepare(&operation, &port, 10, end).await.unwrap();
         let (tx, rx) = oneshot::channel();
         let exposed = bound.expose(vec![tx]).unwrap();
         assert!(!body(&rx.await.unwrap()).contains("success"));
@@ -1184,7 +1252,7 @@ async fn auth_remote_stream_error_uses_actual_selected_control() {
             harness.max_bytes = limit;
         }
         let bound = harness
-            .prepare(&operation, &port, 10, Some("remote-stream-error"))
+            .prepare(&operation, &port, 10, ResponseEnd::StreamError)
             .await
             .unwrap();
         let (tx, rx) = oneshot::channel();
@@ -1216,7 +1284,10 @@ async fn auth_control_membership_survives_construction_and_supersession_restorat
         .unwrap();
     let pointer = malformed.stanza.as_ptr();
     let mut harness = Harness::new([malformed]);
-    assert!(harness.prepare(&operation, &port, 10, None).await.is_err());
+    assert!(harness
+        .prepare(&operation, &port, 10, ResponseEnd::Continue)
+        .await
+        .is_err());
     assert!(harness.output[0].is_bosh_auth_control());
     assert_eq!(harness.output[0].stanza.as_ptr(), pointer);
     assert_eq!(operation.summary().responses.accepted_responders, 0);
@@ -1225,7 +1296,10 @@ async fn auth_control_membership_survives_construction_and_supersession_restorat
     let operation = self::operation();
     let port = FakeReplay::bind_cuts([Cut::Superseded]);
     let mut harness = Harness::new([durable_item(506), auth_control()]);
-    let bound = harness.prepare(&operation, &port, 11, None).await.unwrap();
+    let bound = harness
+        .prepare(&operation, &port, 11, ResponseEnd::Continue)
+        .await
+        .unwrap();
     assert!(bound.auth_control_selected);
     assert!(harness.output.is_empty());
     assert_eq!(operation.snapshot().responses[0].attempts.len(), 2);
@@ -1250,7 +1324,10 @@ async fn auth_publication_failure_and_pending_drop_preserve_exposure_without_boo
         let operation = operation();
         let port = FakeReplay::default();
         let mut harness = Harness::new([auth_control()]);
-        let bound = harness.prepare(&operation, &port, 10, None).await.unwrap();
+        let bound = harness
+            .prepare(&operation, &port, 10, ResponseEnd::Continue)
+            .await
+            .unwrap();
         let (tx, rx) = oneshot::channel();
         let exposed = bound.expose(vec![tx]).unwrap();
         assert!(body(&rx.await.unwrap()).contains("success"));
@@ -1298,7 +1375,10 @@ async fn selected_auth_control_cannot_use_plain_finish_to_bypass_publication() {
     let operation = operation();
     let port = FakeReplay::default();
     let mut harness = Harness::new([auth_control()]);
-    let bound = harness.prepare(&operation, &port, 10, None).await.unwrap();
+    let bound = harness
+        .prepare(&operation, &port, 10, ResponseEnd::Continue)
+        .await
+        .unwrap();
     let (tx, rx) = oneshot::channel();
     let exposed = bound.expose(vec![tx]).unwrap();
     let mut last = Instant::now();
@@ -1319,7 +1399,10 @@ async fn auth_publication_cache_replay_and_plain_suffix_cannot_reissue_gate() {
     let operation = operation();
     let port = FakeReplay::default();
     let mut harness = Harness::new([auth_control()]);
-    let bound = harness.prepare(&operation, &port, 10, None).await.unwrap();
+    let bound = harness
+        .prepare(&operation, &port, 10, ResponseEnd::Continue)
+        .await
+        .unwrap();
     let (tx, rx) = oneshot::channel();
     let calls = std::cell::Cell::new(0);
     let ready = bound
@@ -1356,7 +1439,10 @@ async fn auth_publication_cache_replay_and_plain_suffix_cannot_reissue_gate() {
     let plain = OutboundItem::plain("<success xmlns='urn:xmpp:sasl:2'/>".to_owned());
     harness.bytes += plain.stanza.len();
     harness.output.push_back(plain);
-    let bound = harness.prepare(&operation, &port, 11, None).await.unwrap();
+    let bound = harness
+        .prepare(&operation, &port, 11, ResponseEnd::Continue)
+        .await
+        .unwrap();
     let (tx, rx) = oneshot::channel();
     let ready = bound
         .expose(vec![tx])
@@ -1385,7 +1471,10 @@ async fn exact_bind_exposure_and_cache_share_bytes_membership_and_real_receipts(
         OutboundItem::with_transport_receipt("<presence/>".to_owned(), receipt),
         mix_item,
     ]);
-    let bound = harness.prepare(&operation, &port, 10, None).await.unwrap();
+    let bound = harness
+        .prepare(&operation, &port, 10, ResponseEnd::Continue)
+        .await
+        .unwrap();
     assert!(harness.output.is_empty());
     assert_eq!(harness.bytes, 0);
     let debug = format!("{bound:?}");
@@ -1447,7 +1536,10 @@ async fn bind_cut_owner_retains_unknown_or_receipt_without_exposure_or_cache() {
         let mut runner = Box::pin(super::super::ownership::OperationRunner::new(
             operation.clone(),
             tokio::time::timeout(super::super::BOSH_BACKEND_OPERATION_TIMEOUT, async {
-                harness.prepare(&operation, &port, 10, None).await.is_ok()
+                harness
+                    .prepare(&operation, &port, 10, ResponseEnd::Continue)
+                    .await
+                    .is_ok()
             }),
         ));
         let polled = poll_once(runner.as_mut());
@@ -1495,7 +1587,7 @@ async fn bare_wrong_invocation_and_mismatched_bind_returns_cannot_expose() {
         let port = FakeReplay::bind_cuts([cut]);
         let mut harness = Harness::new([durable_item(506)]);
         let failure = harness
-            .prepare(&operation, &port, 10, None)
+            .prepare(&operation, &port, 10, ResponseEnd::Continue)
             .await
             .unwrap_err();
         let (tx, rx) = oneshot::channel();
@@ -1523,7 +1615,10 @@ async fn responder_refusal_and_abandoned_post_exposure_continuation_remain_disti
         let operation = operation();
         let port = FakeReplay::default();
         let mut harness = Harness::new([durable_item(506)]);
-        let bound = harness.prepare(&operation, &port, 10, None).await.unwrap();
+        let bound = harness
+            .prepare(&operation, &port, 10, ResponseEnd::Continue)
+            .await
+            .unwrap();
         let (tx, rx) = oneshot::channel();
         if !abandon {
             drop(rx);
@@ -1580,7 +1675,10 @@ async fn typed_supersession_restores_peers_and_removes_every_matching_message() 
         durable_item(507),
         OutboundItem::plain("<presence id='after'/>".to_owned()),
     ]);
-    let bound = harness.prepare(&operation, &port, 10, None).await.unwrap();
+    let bound = harness
+        .prepare(&operation, &port, 10, ResponseEnd::Continue)
+        .await
+        .unwrap();
     let text = body(&bound.response);
     assert!(!text.contains("id='506'"));
     assert!(!text.contains("same-id-other-claim"));
@@ -1611,7 +1709,10 @@ async fn supersession_after_commit_knowledge_never_restores_or_rebuilds() {
             durable_item(506),
             OutboundItem::plain("<presence/>".to_owned()),
         ]);
-        assert!(harness.prepare(&operation, &port, 10, None).await.is_err());
+        assert!(harness
+            .prepare(&operation, &port, 10, ResponseEnd::Continue)
+            .await
+            .is_err());
         assert!(harness.output.is_empty());
         assert_eq!(harness.bytes, 0);
         let snapshot = operation.snapshot();
@@ -1643,7 +1744,10 @@ async fn missing_supersession_and_rebuild_exhaustion_preserve_actual_restoration
         // Controlled exhaustion of the existing configurable loop guard;
         // no new production limit or alternate restoration algorithm.
         harness.max_stanzas = 0;
-        assert!(harness.prepare(&operation, &port, 10, None).await.is_err());
+        assert!(harness
+            .prepare(&operation, &port, 10, ResponseEnd::Continue)
+            .await
+            .is_err());
         assert_eq!(harness.output.len(), if missing { 2 } else { 1 });
         assert_eq!(
             harness.bytes,
@@ -1668,7 +1772,10 @@ async fn repeated_single_removals_retain_linear_measured_vector_capacity() {
         let operation = operation();
         let port = FakeReplay::bind_cuts(std::iter::repeat_n(Cut::Superseded, count));
         let mut harness = Harness::new((0..count).map(|index| durable_item(1_000 + index as u128)));
-        let bound = harness.prepare(&operation, &port, 10, None).await.unwrap();
+        let bound = harness
+            .prepare(&operation, &port, 10, ResponseEnd::Continue)
+            .await
+            .unwrap();
         assert!(bound.ownership.is_empty());
         // Read the live retained allocation, not a Snapshot clone that
         // could shrink Vec spare capacity and conceal a quadratic history.
@@ -1702,7 +1809,10 @@ async fn malformed_output_restores_same_items_and_byte_limit_precedes_selection(
     let malformed = OutboundItem::plain("<message>".to_owned());
     let pointer = malformed.stanza.as_ptr();
     let mut harness = Harness::new([malformed, durable_item(506)]);
-    assert!(harness.prepare(&operation, &port, 10, None).await.is_err());
+    assert!(harness
+        .prepare(&operation, &port, 10, ResponseEnd::Continue)
+        .await
+        .is_err());
     assert_eq!(harness.output.len(), 2);
     assert_eq!(harness.output[0].stanza.as_ptr(), pointer);
     assert_eq!(operation.snapshot().responses[0].construction_restored, 2);
@@ -1710,7 +1820,10 @@ async fn malformed_output_restores_same_items_and_byte_limit_precedes_selection(
     let mut harness = Harness::new([durable_item(506)]);
     harness.max_bytes = 256;
     let bytes = harness.bytes;
-    assert!(harness.prepare(&operation, &port, 11, None).await.is_err());
+    assert!(harness
+        .prepare(&operation, &port, 11, ResponseEnd::Continue)
+        .await
+        .is_err());
     assert_eq!(harness.output.len(), 1);
     assert_eq!(harness.bytes, bytes);
     assert!(port.events.lock().unwrap().is_empty());
@@ -1721,7 +1834,10 @@ async fn plain_payload_and_pause_control_keep_distinct_no_bind_paths() {
     let operation = operation();
     let port = FakeReplay::default();
     let mut harness = Harness::new([OutboundItem::plain("<presence/>".to_owned())]);
-    let bound = harness.prepare(&operation, &port, 10, None).await.unwrap();
+    let bound = harness
+        .prepare(&operation, &port, 10, ResponseEnd::Continue)
+        .await
+        .unwrap();
     assert!(bound.ownership.is_empty());
     assert!(port.events.lock().unwrap().is_empty());
     drop(bound);
@@ -1760,7 +1876,7 @@ async fn unacknowledged_limit_preserves_release_before_terminal_without_bind() {
         harness.replay.push_back(cached);
     }
     let failure = harness
-        .prepare(&operation, &port, 10, None)
+        .prepare(&operation, &port, 10, ResponseEnd::Continue)
         .await
         .unwrap_err();
     assert!(matches!(failure.stage, FailureStage::Limit));
@@ -2015,7 +2131,10 @@ async fn real_resume_governor_holds_follow_shared_response_bytes_until_last_drop
         harness.output[0].transient_sm_capacity.as_ref().unwrap(),
         harness.output[1].transient_sm_capacity.as_ref().unwrap()
     ));
-    let bound = harness.prepare(&operation, &port, 10, None).await.unwrap();
+    let bound = harness
+        .prepare(&operation, &port, 10, ResponseEnd::Continue)
+        .await
+        .unwrap();
     let retained = metrics
         .reserved_bytes
         .load(std::sync::atomic::Ordering::Relaxed);
@@ -2069,7 +2188,10 @@ async fn real_governor_rejection_preserves_fifo_before_response_buffer_allocatio
     let blocker = governor.try_reserve_transient(1024 * 1024 - 512).unwrap();
     let pointer = harness.output[0].stanza.as_ptr();
     let before_bytes = harness.bytes;
-    assert!(harness.prepare(&operation, &port, 10, None).await.is_err());
+    assert!(harness
+        .prepare(&operation, &port, 10, ResponseEnd::Continue)
+        .await
+        .is_err());
     assert_eq!(harness.output.len(), 1);
     assert_eq!(harness.output[0].stanza.as_ptr(), pointer);
     assert_eq!(harness.bytes, before_bytes);
@@ -2112,7 +2234,10 @@ async fn each_cached_rid_keeps_its_selected_bytes_sources_and_receipt_channel() 
     let before_last = last;
     let mut highest = 7;
 
-    let first = harness.prepare(&operation, &port, 61, None).await.unwrap();
+    let first = harness
+        .prepare(&operation, &port, 61, ResponseEnd::Continue)
+        .await
+        .unwrap();
     let first_membership = first.ownership.clone();
     assert_eq!(*first_membership, membership(&[Source::C2s(c2s(601))]));
     assert_eq!(harness.output.len(), 2);
@@ -2154,7 +2279,10 @@ async fn each_cached_rid_keeps_its_selected_bytes_sources_and_receipt_channel() 
     assert!(operation.snapshot().responses[0].cached);
 
     harness.max_bytes = 64 * 1024;
-    let second = harness.prepare(&operation, &port, 62, None).await.unwrap();
+    let second = harness
+        .prepare(&operation, &port, 62, ResponseEnd::Continue)
+        .await
+        .unwrap();
     let second_membership = second.ownership.clone();
     assert_eq!(*second_membership, membership(&[Source::Mix(mix())]));
     assert!(harness.output.is_empty());

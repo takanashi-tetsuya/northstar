@@ -5,7 +5,10 @@ use crate::request_policy::{highest_contiguous_buffered_rid, take_expired_buffer
 use crate::response_output::{
     bosh_body_element, superseded_bosh_message_id, terminal_response_with_content,
 };
-use crate::{ownership, response_owner, BoshActor, BoshHttpResponse, PendingRequest};
+use crate::{
+    ownership, response_owner, BoshActor, BoshCondition, BoshHttpResponse, PendingRequest,
+    ResponseEnd,
+};
 use axum::body::Bytes;
 use northstar_stream::session::StreamSession;
 use std::time::Instant;
@@ -109,12 +112,12 @@ impl<H: BoshHost> BoshActor<H> {
 
     pub(super) async fn finish_held(
         &mut self,
-        condition: Option<&str>,
+        end: ResponseEnd,
         operation: &northstar_delivery_core::bosh_ownership::Operation,
     ) -> bool {
         if let Some(held) = self.held.take() {
             return self
-                .finish_pending(held.pending, condition, true, operation)
+                .finish_pending(held.pending, end, true, operation)
                 .await;
         }
         true
@@ -126,11 +129,7 @@ impl<H: BoshHost> BoshActor<H> {
             return;
         }
         let recoverable = BoshHttpResponse {
-            body: Bytes::from(
-                bosh_body_element(None, false, None)
-                    .attr("type", "error")
-                    .finish(),
-            ),
+            body: Bytes::from(bosh_body_element(None).attr("type", "error").finish()),
             content_type: self.content_type.clone(),
         };
         for pending in expired {
@@ -150,7 +149,7 @@ impl<H: BoshHost> BoshActor<H> {
     pub(super) async fn finish_pending(
         &mut self,
         pending: PendingRequest,
-        condition: Option<&str>,
+        end: ResponseEnd,
         cache: bool,
         operation: &northstar_delivery_core::bosh_ownership::Operation,
     ) -> bool {
@@ -158,7 +157,7 @@ impl<H: BoshHost> BoshActor<H> {
         let metadata = response_owner::Metadata {
             rid,
             fingerprint: pending.request.fingerprint,
-            cache: cache && condition.is_none() && pending.request.pause.is_none(),
+            cache: cache && end == ResponseEnd::Continue && pending.request.pause.is_none(),
         };
         let received_rid =
             highest_contiguous_buffered_rid(self.next_rid, self.highest_received, &self.buffered);
@@ -174,7 +173,7 @@ impl<H: BoshHost> BoshActor<H> {
                 received_rid,
             },
             metadata,
-            condition,
+            end,
             operation,
             &response_owner::ServiceReplay {
                 service: &self.replay_service,
@@ -252,10 +251,10 @@ impl<H: BoshHost> BoshActor<H> {
 
     pub(super) fn terminate_for_overactivity(&mut self) {
         self.protocol.forbid_sm_resume();
-        self.terminate_waiters("policy-violation");
+        self.terminate_waiters(BoshCondition::PolicyViolation);
     }
 
-    pub(super) fn terminate_waiters(&mut self, condition: &str) {
+    pub(super) fn terminate_waiters(&mut self, condition: BoshCondition) {
         if let Some(held) = self.held.take() {
             let response = terminal_response_with_content(condition, &self.content_type);
             for responder in held.pending.responders {

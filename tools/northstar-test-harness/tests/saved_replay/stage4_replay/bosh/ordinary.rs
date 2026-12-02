@@ -271,7 +271,7 @@ async fn skipped_publication_stays_notstarted_and_baseline_has_no_cache_continua
             fingerprint: [0; 32],
             cache: true,
         },
-        None,
+        ResponseEnd::Continue,
         &operation,
         &ServiceReplay { service: &service },
     )

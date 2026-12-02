@@ -3,7 +3,7 @@
 use crate::host::BoshHost;
 use crate::request_policy::{parse_body, secure_proxy_request, supported_request_headers};
 use crate::response_output::terminal_response;
-use crate::BoshHttpResponse;
+use crate::{BoshCondition, BoshHttpResponse};
 use axum::body::Body;
 use axum::extract::{ConnectInfo, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
@@ -36,13 +36,19 @@ pub async fn http_bind<H: BoshHost>(
 ) -> Response {
     let headers = request.headers().clone();
     if !secure_proxy_request(peer.ip(), &headers, host.trusted_proxy_ips()) {
-        return cors_response(StatusCode::OK, terminal_response("policy-violation"));
+        return cors_response(
+            StatusCode::OK,
+            terminal_response(BoshCondition::PolicyViolation),
+        );
     }
     if !supported_request_headers(&headers) {
-        return cors_response(StatusCode::OK, terminal_response("bad-request"));
+        return cors_response(StatusCode::OK, terminal_response(BoshCondition::BadRequest));
     }
     let Some(body_read_slot) = host.bosh_manager().try_body_read() else {
-        return cors_response(StatusCode::OK, terminal_response("policy-violation"));
+        return cors_response(
+            StatusCode::OK,
+            terminal_response(BoshCondition::PolicyViolation),
+        );
     };
     let policy = host.bosh_policy();
     let body = match tokio::time::timeout(
@@ -55,15 +61,18 @@ pub async fn http_bind<H: BoshHost>(
         Ok(Err(_)) => {
             return cors_response(
                 StatusCode::PAYLOAD_TOO_LARGE,
-                terminal_response("policy-violation"),
+                terminal_response(BoshCondition::PolicyViolation),
             );
         }
         Err(_) => {
-            return cors_response(StatusCode::OK, terminal_response("policy-violation"));
+            return cors_response(
+                StatusCode::OK,
+                terminal_response(BoshCondition::PolicyViolation),
+            );
         }
     };
     let parsed = std::str::from_utf8(&body)
-        .map_err(|_| "bad-request")
+        .map_err(|_| BoshCondition::BadRequest)
         .and_then(|raw| parse_body(raw, policy.max_stanzas_per_request));
     drop(body);
     drop(body_read_slot);
@@ -80,7 +89,7 @@ pub async fn http_bind<H: BoshHost>(
                     Ok(response) => response,
                     Err(condition) => terminal_response(condition),
                 },
-                None => terminal_response("policy-violation"),
+                None => terminal_response(BoshCondition::PolicyViolation),
             }
         }
         Err(condition) => terminal_response(condition),

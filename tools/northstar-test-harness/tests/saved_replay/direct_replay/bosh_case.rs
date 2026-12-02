@@ -843,7 +843,7 @@ pub(crate) async fn run<R: ownership::RecordPort>(
                 fingerprint: request.fingerprint,
                 cache: true,
             },
-            None,
+            response_owner::ResponseEnd::Continue,
             &log.operation,
             &port,
         )
@@ -1347,7 +1347,7 @@ mod tests {
                     fingerprint: request.fingerprint,
                     cache: true,
                 },
-                None,
+                response_owner::ResponseEnd::Continue,
                 &log.operation,
                 &port,
             )
@@ -1454,7 +1454,7 @@ mod tests {
                     fingerprint: request.fingerprint,
                     cache: true,
                 },
-                None,
+                response_owner::ResponseEnd::Continue,
                 &log.operation,
                 &port,
             )

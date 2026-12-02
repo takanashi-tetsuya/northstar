@@ -3,10 +3,11 @@
 //! publication callback after accepted exposure and before cache bookkeeping.
 
 use super::{
-    bosh_body_element, bosh_response_bytes, bosh_unacknowledged_limit_exceeded,
-    restore_response_items, restore_response_items_observed, superseded_bosh_message_id,
-    take_response_payload, terminal_response_with_content, BoshHttpResponse, BoshRequest,
-    BoshResponseBody, CachedResponse, RESPONSE_CACHE_SIZE,
+    bosh_body_element, bosh_response_bytes, bosh_terminate_element,
+    bosh_unacknowledged_limit_exceeded, restore_response_items, restore_response_items_observed,
+    superseded_bosh_message_id, take_response_payload, terminal_response_with_content,
+    BoshCondition, BoshHttpResponse, BoshRequest, BoshResponseBody, CachedResponse, ResponseEnd,
+    RESPONSE_CACHE_SIZE,
 };
 use anyhow::Result;
 use axum::body::Bytes;
@@ -67,19 +68,18 @@ pub struct Metadata {
     pub cache: bool,
 }
 impl Fields<'_> {
-    fn body(
-        &mut self,
-        condition: Option<&str>,
-        terminate: bool,
-        build: &ResponseBuild,
-    ) -> Result<BoshResponseBody> {
+    fn body(&mut self, end: ResponseEnd, build: &ResponseBuild) -> Result<BoshResponseBody> {
         let (payload, sources, receipts, capacity, selected) = take_response_payload(
             self.output,
             self.output_bytes,
             self.max_response_bytes,
             self.governor,
         )?;
-        let body = bosh_body_element(condition, terminate, self.received_rid);
+        let body = if end == ResponseEnd::StreamError {
+            bosh_terminate_element(Some(BoshCondition::RemoteStreamError))
+        } else {
+            bosh_body_element(self.received_rid)
+        };
         let body = match body.validated_fragment(&payload) {
             Ok(body) => body.finish(),
             Err(error) => {
@@ -108,7 +108,7 @@ pub enum FailureStage {
 }
 pub struct PreparationFailure {
     pub stage: FailureStage,
-    pub condition: &'static str,
+    pub condition: BoshCondition,
     pub error: anyhow::Error,
     control: Option<response::ControlObservation>,
 }
@@ -122,7 +122,7 @@ impl std::fmt::Debug for PreparationFailure {
 impl PreparationFailure {
     fn new(
         stage: FailureStage,
-        condition: &'static str,
+        condition: BoshCondition,
         error: anyhow::Error,
         build: Option<&ResponseBuild>,
     ) -> Self {
@@ -472,11 +472,11 @@ impl PublicationReadyResponse {
 pub async fn prepare<P: ReplayPort>(
     fields: &mut Fields<'_>,
     metadata: Metadata,
-    condition: Option<&str>,
+    end: ResponseEnd,
     operation: &Operation,
     port: &P,
 ) -> Result<BoundResponse, PreparationFailure> {
-    let selects_output = condition.is_none() || condition == Some("remote-stream-error");
+    let selects_output = end.selects_output();
     let lineage = if selects_output {
         fields
             .output
@@ -499,39 +499,35 @@ pub async fn prepare<P: ReplayPort>(
         .map_err(|error| {
             PreparationFailure::new(
                 FailureStage::Construction,
-                "internal-server-error",
+                BoshCondition::InternalServerError,
                 error.into(),
                 None,
             )
         })?;
     let mut superseded_rebuilds = 0;
     loop {
-        let built = if condition == Some("remote-stream-error") {
-            fields.body(condition, true, &build)
-        } else if condition == Some("terminate") {
-            Ok((
+        let built = match end {
+            ResponseEnd::Continue | ResponseEnd::StreamError => fields.body(end, &build),
+            ResponseEnd::Terminated => Ok((
                 BoshHttpResponse {
-                    body: Bytes::from(bosh_body_element(None, true, None).finish()),
+                    body: Bytes::from(bosh_terminate_element(None).finish()),
                     content_type: fields.content_type.to_owned(),
                 },
                 vec![],
                 vec![],
                 VecDeque::new(),
-            ))
-        } else if let Some(condition) = condition {
-            Ok((
+            )),
+            ResponseEnd::Terminal(condition) => Ok((
                 terminal_response_with_content(condition, fields.content_type),
                 vec![],
                 vec![],
                 VecDeque::new(),
-            ))
-        } else {
-            fields.body(None, false, &build)
+            )),
         };
         let (response, sources, receipts, selected) = built.map_err(|error| {
             PreparationFailure::new(
                 FailureStage::Construction,
-                "internal-server-error",
+                BoshCondition::InternalServerError,
                 error,
                 Some(&build),
             )
@@ -555,7 +551,7 @@ pub async fn prepare<P: ReplayPort>(
                 let _ = port.release(operation.session_id()).await;
                 return Err(PreparationFailure::new(
                     FailureStage::Limit,
-                    "policy-violation",
+                    BoshCondition::PolicyViolation,
                     anyhow::anyhow!("BOSH unacknowledged response limit exceeded"),
                     Some(&build),
                 ));
@@ -566,7 +562,7 @@ pub async fn prepare<P: ReplayPort>(
             .map_err(|error| {
                 PreparationFailure::new(
                     FailureStage::Binding,
-                    "internal-server-error",
+                    BoshCondition::InternalServerError,
                     error.into(),
                     Some(&build),
                 )
@@ -581,7 +577,7 @@ pub async fn prepare<P: ReplayPort>(
                 let bound = request.returned(ownership).map_err(|error| {
                     PreparationFailure::new(
                         FailureStage::Binding,
-                        "internal-server-error",
+                        BoshCondition::InternalServerError,
                         error.into(),
                         Some(&build),
                     )
@@ -593,7 +589,7 @@ pub async fn prepare<P: ReplayPort>(
                 {
                     return Err(PreparationFailure::new(
                         FailureStage::Construction,
-                        "internal-server-error",
+                        BoshCondition::InternalServerError,
                         anyhow::anyhow!("auth control marker and holder disagree"),
                         Some(&build),
                     ));
@@ -606,7 +602,7 @@ pub async fn prepare<P: ReplayPort>(
                 .map_err(|error| {
                     PreparationFailure::new(
                         FailureStage::Construction,
-                        "internal-server-error",
+                        BoshCondition::InternalServerError,
                         error,
                         Some(&build),
                     )
@@ -643,7 +639,7 @@ pub async fn prepare<P: ReplayPort>(
                         restoration.restored(removed_indices).map_err(|error| {
                             PreparationFailure::new(
                                 FailureStage::Binding,
-                                "internal-server-error",
+                                BoshCondition::InternalServerError,
                                 error.into(),
                                 Some(&build),
                             )
@@ -657,7 +653,7 @@ pub async fn prepare<P: ReplayPort>(
                 }
                 return Err(PreparationFailure::new(
                     FailureStage::Binding,
-                    "internal-server-error",
+                    BoshCondition::InternalServerError,
                     error,
                     Some(&build),
                 ));
@@ -693,7 +689,7 @@ pub fn finish_empty_control(
 ) {
     let control = operation.observe_empty_control(rid);
     let response = BoshHttpResponse {
-        body: Bytes::from(bosh_body_element(None, false, None).finish()),
+        body: Bytes::from(bosh_body_element(None).finish()),
         content_type: content_type.to_owned(),
     };
     for responder in responders {

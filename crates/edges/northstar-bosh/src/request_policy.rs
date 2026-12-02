@@ -97,15 +97,14 @@ pub(super) fn replace_duplicate_responders(
     content_type: &str,
 ) -> bool {
     if pending.request.fingerprint != request.fingerprint {
-        let _ = newest.send(terminal_response_with_content("bad-request", content_type));
+        let _ = newest.send(terminal_response_with_content(
+            BoshCondition::BadRequest,
+            content_type,
+        ));
         return false;
     }
     let recoverable = BoshHttpResponse {
-        body: Bytes::from(
-            bosh_body_element(None, false, None)
-                .attr("type", "error")
-                .finish(),
-        ),
+        body: Bytes::from(bosh_body_element(None).attr("type", "error").finish()),
         content_type: content_type.to_owned(),
     };
     for previous in std::mem::take(&mut pending.responders) {
@@ -180,14 +179,14 @@ pub(super) fn highest_contiguous_buffered_rid(
     Some(contiguous)
 }
 
-pub fn parse_body(raw: &str, max_stanzas: usize) -> Result<BoshRequest, &'static str> {
+pub fn parse_body(raw: &str, max_stanzas: usize) -> Result<BoshRequest, BoshCondition> {
     let frame = parse_bosh_frame(
         raw,
         max_stanzas,
         northstar_stream::MAX_XMPP_FRAME_BYTES,
         HTTP_BIND_NS,
     )?;
-    let document = Document::parse(&frame).map_err(|_| "bad-request")?;
+    let document = Document::parse(&frame).map_err(|_| BoshCondition::BadRequest)?;
     let root = document.root_element();
 
     let sid = attr(root, "sid").map(str::to_owned);
@@ -222,13 +221,13 @@ pub fn parse_body(raw: &str, max_stanzas: usize) -> Result<BoshRequest, &'static
             _ => false,
         };
         if !allowed {
-            return Err("bad-request");
+            return Err(BoshCondition::BadRequest);
         }
     }
 
-    let rid = positive_number(attr(root, "rid").ok_or("bad-request")?)?;
+    let rid = positive_number(attr(root, "rid").ok_or(BoshCondition::BadRequest)?)?;
     if creation && rid >= MAX_RID {
-        return Err("bad-request");
+        return Err(BoshCondition::BadRequest);
     }
     let ack = attr(root, "ack").map(positive_number).transpose()?;
     let key = attr(root, "key").map(bosh_key).transpose()?;
@@ -239,24 +238,24 @@ pub fn parse_body(raw: &str, max_stanzas: usize) -> Result<BoshRequest, &'static
         .transpose()?
         .map(u8::try_from)
         .transpose()
-        .map_err(|_| "bad-request")?;
+        .map_err(|_| BoshCondition::BadRequest)?;
     let pause = attr(root, "pause").map(nonnegative_number).transpose()?;
     let terminate = match attr(root, "type") {
         None => false,
         Some("terminate") => true,
-        Some(_) => return Err("bad-request"),
+        Some(_) => return Err(BoshCondition::BadRequest),
     };
     let restart = match root.attribute((XBOSH_NS, "restart")) {
         None | Some("0" | "false") => false,
         Some("1" | "true") => true,
-        Some(_) => return Err("bad-request"),
+        Some(_) => return Err(BoshCondition::BadRequest),
     };
     let xmpp_version = root.attribute((XBOSH_NS, "version")).map(str::to_owned);
     let content = attr(root, "content")
         .map(validate_content_type)
         .transpose()?;
     if attr(root, "route").is_some_and(|route| route.chars().any(char::is_control)) {
-        return Err("bad-request");
+        return Err(BoshCondition::BadRequest);
     }
 
     let payloads = root
@@ -266,11 +265,11 @@ pub fn parse_body(raw: &str, max_stanzas: usize) -> Result<BoshRequest, &'static
             frame
                 .get(child.range())
                 .map(str::to_owned)
-                .ok_or("bad-request")
+                .ok_or(BoshCondition::BadRequest)
         })
         .collect::<Result<Vec<_>, _>>()?;
     if attr(root, "ver").is_some_and(|version| parse_bosh_version(version).is_none()) {
-        return Err("bad-request");
+        return Err(BoshCondition::BadRequest);
     }
     let fingerprint = Sha256::digest(raw.as_bytes()).into();
     Ok(BoshRequest {
@@ -296,35 +295,35 @@ pub fn parse_body(raw: &str, max_stanzas: usize) -> Result<BoshRequest, &'static
     })
 }
 
-pub(super) fn bosh_key(value: &str) -> Result<String, &'static str> {
+pub(super) fn bosh_key(value: &str) -> Result<String, BoshCondition> {
     (value.len() == 40 && value.bytes().all(|byte| byte.is_ascii_hexdigit()))
         .then(|| value.to_ascii_lowercase())
-        .ok_or("bad-request")
+        .ok_or(BoshCondition::BadRequest)
 }
 
 pub(super) fn attr<'a>(root: roxmltree::Node<'a, 'a>, name: &str) -> Option<&'a str> {
     root.attribute(name)
 }
 
-pub(super) fn positive_number(value: &str) -> Result<u64, &'static str> {
+pub(super) fn positive_number(value: &str) -> Result<u64, BoshCondition> {
     let parsed = nonnegative_number(value)?;
     (parsed > 0 && parsed <= MAX_RID)
         .then_some(parsed)
-        .ok_or("bad-request")
+        .ok_or(BoshCondition::BadRequest)
 }
 
-pub(super) fn nonnegative_number(value: &str) -> Result<u64, &'static str> {
+pub(super) fn nonnegative_number(value: &str) -> Result<u64, BoshCondition> {
     if value.is_empty()
         || value.len() > 16
         || (value.len() > 1 && value.starts_with('0'))
         || !value.bytes().all(|byte| byte.is_ascii_digit())
     {
-        return Err("bad-request");
+        return Err(BoshCondition::BadRequest);
     }
-    value.parse().map_err(|_| "bad-request")
+    value.parse().map_err(|_| BoshCondition::BadRequest)
 }
 
-pub(super) fn validate_content_type(value: &str) -> Result<String, &'static str> {
+pub(super) fn validate_content_type(value: &str) -> Result<String, BoshCondition> {
     let mut parts = value.split(';');
     let essence = parts.next().unwrap_or_default().trim();
     let valid_parameters = parts.all(|parameter| {
@@ -343,7 +342,7 @@ pub(super) fn validate_content_type(value: &str) -> Result<String, &'static str>
             "text/xml" | "application/xml" | "application/xmpp+xml"
         )
     {
-        return Err("bad-request");
+        return Err(BoshCondition::BadRequest);
     }
     Ok(value.to_owned())
 }
@@ -408,17 +407,17 @@ pub(super) fn capture_bosh_stream<P: StreamSession>(
 pub(super) fn bosh_request_shape_error(
     request: &BoshRequest,
     stream_opened: bool,
-) -> Option<&'static str> {
+) -> Option<BoshCondition> {
     if (request.to.is_some() || request.from.is_some()) && !request.restart {
-        return Some("bad-request");
+        return Some(BoshCondition::BadRequest);
     }
     if request.pause.is_some()
         && (request.terminate || request.restart || !request.payloads.is_empty())
     {
-        return Some("bad-request");
+        return Some(BoshCondition::BadRequest);
     }
     if request.restart && (request.terminate || stream_opened) {
-        return Some("bad-request");
+        return Some(BoshCondition::BadRequest);
     }
     None
 }
@@ -430,7 +429,7 @@ pub(super) fn bosh_request_shape_error(
 pub(super) fn validated_bosh_restart_target(
     requested: Option<&str>,
     configured_domain: &str,
-) -> Result<String, &'static str> {
+) -> Result<String, BoshCondition> {
     match requested {
         Some(value)
             if northstar_xmpp_types::jid::prepare_domainpart(value)
@@ -440,7 +439,7 @@ pub(super) fn validated_bosh_restart_target(
         {
             Ok(configured_domain.to_owned())
         }
-        Some(_) => Err("improper-addressing"),
+        Some(_) => Err(BoshCondition::ImproperAddressing),
         None => Ok(configured_domain.to_owned()),
     }
 }

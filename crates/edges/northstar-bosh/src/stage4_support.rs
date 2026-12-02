@@ -10,6 +10,7 @@ pub mod ownership {
 }
 
 pub mod response_owner {
+    pub use crate::condition::ResponseEnd;
     pub use crate::response_owner::*;
 }
 

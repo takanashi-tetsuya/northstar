@@ -2,6 +2,7 @@ use super::actor_fixture::{durable, http, poll_once, request, submit, Harness};
 use super::actor_host::{Event, TestHost, CONTENT_TYPE, DELIVERY_SESSION};
 use super::replay_store::{Call, Outcome};
 use super::response_body_text;
+use crate::condition::ResponseEnd;
 use crate::{PendingRequest, BOSH_BACKEND_OPERATION_TIMEOUT};
 use northstar_delivery_core::bosh_ownership::{
     response::{Knowledge, ResponseKind},
@@ -47,33 +48,38 @@ fn methods(calls: &[Call]) -> Vec<&'static str> {
 
 #[tokio::test(start_paused = true)]
 async fn response_preparation_uses_actor_fields_and_only_caches_ordinary_requested_responses() {
-    for (label, cache, condition, pause) in [
-        ("cache ordinary response", true, None, None),
-        ("uncached ordinary response", false, None, None),
+    for (label, cache, end, pause) in [
+        ("cache ordinary response", true, ResponseEnd::Continue, None),
+        (
+            "uncached ordinary response",
+            false,
+            ResponseEnd::Continue,
+            None,
+        ),
         (
             "terminal suppresses cache",
             true,
-            Some("remote-stream-error"),
+            ResponseEnd::StreamError,
             None,
         ),
+        ("uncached terminal", false, ResponseEnd::StreamError, None),
         (
-            "uncached terminal",
-            false,
-            Some("remote-stream-error"),
-            None,
+            "pause suppresses cache",
+            true,
+            ResponseEnd::Continue,
+            Some(10),
         ),
-        ("pause suppresses cache", true, None, Some(10)),
-        ("uncached pause", false, None, Some(10)),
+        ("uncached pause", false, ResponseEnd::Continue, Some(10)),
         (
             "terminal pause suppresses cache",
             true,
-            Some("remote-stream-error"),
+            ResponseEnd::StreamError,
             Some(10),
         ),
         (
             "uncached terminal pause",
             false,
-            Some("remote-stream-error"),
+            ResponseEnd::StreamError,
             Some(10),
         ),
     ] {
@@ -111,7 +117,7 @@ async fn response_preparation_uses_actor_fields_and_only_caches_ordinary_request
                         request: pending,
                         responders: vec![sender]
                     },
-                    condition,
+                    end,
                     cache,
                     &operation,
                 )
@@ -124,13 +130,17 @@ async fn response_preparation_uses_actor_fields_and_only_caches_ordinary_request
         let root = document.root_element();
         assert_eq!(
             root.attribute("ack"),
-            condition.is_none().then_some("4"),
+            (end == ResponseEnd::Continue).then_some("4"),
             "{label}"
         );
-        assert_eq!(root.attribute("condition"), condition, "{label}");
+        assert_eq!(
+            root.attribute("condition"),
+            (end == ResponseEnd::StreamError).then_some("remote-stream-error"),
+            "{label}"
+        );
         assert_eq!(
             root.attribute("type"),
-            condition.map(|_| "terminate"),
+            (end == ResponseEnd::StreamError).then_some("terminate"),
             "{label}"
         );
         assert!(
@@ -141,7 +151,7 @@ async fn response_preparation_uses_actor_fields_and_only_caches_ordinary_request
         assert!(harness.actor.output.is_empty(), "{label}");
         assert_eq!(harness.actor.output_bytes, 0, "{label}");
         assert_eq!(harness.actor.highest_responded, 3, "{label}");
-        let should_cache = cache && condition.is_none() && pause.is_none();
+        let should_cache = cache && end == ResponseEnd::Continue && pause.is_none();
         assert_eq!(
             harness.actor.replay.len(),
             1 + usize::from(should_cache),

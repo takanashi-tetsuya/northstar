@@ -237,14 +237,14 @@ pub(super) fn replay_response(
     let cached = replay.iter_mut().find(|cached| cached.rid == request.rid)?;
     if cached.fingerprint != request.fingerprint {
         return Some((
-            terminal_response("bad-request"),
+            terminal_response(BoshCondition::BadRequest),
             true,
             Arc::new(northstar_stream::outbound::BoshResponseOwnership::default()),
         ));
     }
     if cached.replays >= MAX_RESPONSE_REPLAYS {
         return Some((
-            terminal_response("policy-violation"),
+            terminal_response(BoshCondition::PolicyViolation),
             true,
             Arc::new(northstar_stream::outbound::BoshResponseOwnership::default()),
         ));
@@ -274,36 +274,41 @@ pub(super) fn bosh_unacknowledged_limit_exceeded(
             .is_some_and(|cached| now.duration_since(cached.owned_at) >= MAX_RESPONSE_ACK_AGE)
 }
 
-pub(super) fn bosh_body_element(
-    condition: Option<&str>,
-    terminate: bool,
-    highest_contiguous_received: Option<u64>,
-) -> XmlElement {
-    let mut body = XmlElement::new("body").attr("xmlns", HTTP_BIND_NS);
-    if terminate {
-        body = body.attr("type", "terminate");
-        if let Some(condition) = condition.filter(|condition| *condition != "terminate") {
-            body = body.attr("condition", condition);
-            if condition == "remote-stream-error" {
-                body = body.attr("xmlns:stream", "http://etherx.jabber.org/streams");
-            }
+/// The `<body/>` of a response that keeps the session: it acknowledges the
+/// highest contiguous request when that is not the request it answers.
+pub(super) fn bosh_body_element(highest_contiguous_received: Option<u64>) -> XmlElement {
+    let body = XmlElement::new("body").attr("xmlns", HTTP_BIND_NS);
+    match highest_contiguous_received {
+        Some(highest_contiguous_received) => body.attr("ack", highest_contiguous_received),
+        None => body,
+    }
+}
+
+/// The `<body type='terminate'/>` that ends the session, with its condition
+/// if it has one.
+pub(super) fn bosh_terminate_element(condition: Option<BoshCondition>) -> XmlElement {
+    let mut body = XmlElement::new("body")
+        .attr("xmlns", HTTP_BIND_NS)
+        .attr("type", "terminate");
+    if let Some(condition) = condition {
+        body = body.attr("condition", condition.as_str());
+        if condition == BoshCondition::RemoteStreamError {
+            body = body.attr("xmlns:stream", "http://etherx.jabber.org/streams");
         }
-    } else if let Some(highest_contiguous_received) = highest_contiguous_received {
-        body = body.attr("ack", highest_contiguous_received);
     }
     body
 }
 
-pub(super) fn terminal_response(condition: &str) -> BoshHttpResponse {
+pub(super) fn terminal_response(condition: BoshCondition) -> BoshHttpResponse {
     terminal_response_with_content(condition, "text/xml; charset=utf-8")
 }
 
 pub(super) fn terminal_response_with_content(
-    condition: &str,
+    condition: BoshCondition,
     content_type: &str,
 ) -> BoshHttpResponse {
     BoshHttpResponse {
-        body: Bytes::from(bosh_body_element(Some(condition), true, None).finish()),
+        body: Bytes::from(bosh_terminate_element(Some(condition)).finish()),
         content_type: content_type.to_owned(),
     }
 }

@@ -14,12 +14,15 @@
 mod action;
 mod actor;
 mod actor_output;
+mod condition;
 pub mod host;
 mod http;
 mod manager;
 mod ownership;
 mod protocol_session;
 mod response_owner;
+pub use condition::BoshCondition;
+use condition::ResponseEnd;
 pub use ownership::RecordPort;
 #[cfg(any(test, feature = "test-support"))]
 pub mod stage4_support;
@@ -74,10 +77,10 @@ use self::request_policy::{
 #[cfg(test)]
 use self::response_output::terminal_response;
 use self::response_output::{
-    bosh_body_element, bosh_response_bytes, bosh_unacknowledged_limit_exceeded,
-    queue_bosh_resume_payload, replay_response, restore_response_items,
-    restore_response_items_observed, superseded_bosh_message_id, take_response_payload,
-    terminal_response_with_content,
+    bosh_body_element, bosh_response_bytes, bosh_terminate_element,
+    bosh_unacknowledged_limit_exceeded, queue_bosh_resume_payload, replay_response,
+    restore_response_items, restore_response_items_observed, superseded_bosh_message_id,
+    take_response_payload, terminal_response_with_content,
 };
 
 const HTTP_BIND_NS: &str = "http://jabber.org/protocol/httpbind";

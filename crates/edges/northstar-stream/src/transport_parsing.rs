@@ -15,6 +15,18 @@ const MAX_BOSH_REQUEST_BYTES: usize = 4 * 1024 * 1024;
 const MAX_BODY_ATTRIBUTES: usize = 24;
 const MAX_ATTRIBUTE_BYTES: usize = 2_048;
 
+/// Why a BOSH request was not one bounded `<body/>` frame. The connection
+/// manager answers with the XEP-0124 condition of the same name.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum BoshFrameRejection {
+    /// Not exactly one well-formed `<body/>` in the HTTP binding namespace
+    /// within the request, attribute and text bounds.
+    BadRequest,
+    /// More stanzas than allowed, an oversized stanza or an XML framing
+    /// resource limit.
+    PolicyViolation,
+}
+
 /// Return the one complete BOSH `<body/>` frame after enforcing the shared
 /// XML structural limits and BOSH transport ceilings.
 ///
@@ -27,27 +39,27 @@ pub fn parse_bosh_frame(
     max_stanzas: usize,
     max_stanza_bytes: usize,
     http_bind_ns: &str,
-) -> Result<String, &'static str> {
+) -> Result<String, BoshFrameRejection> {
     if raw.len() > MAX_BOSH_REQUEST_BYTES {
-        return Err("bad-request");
+        return Err(BoshFrameRejection::BadRequest);
     }
     let mut frame_buffer = raw.to_owned();
     let frame = northstar_xml_framing::take_frame(&mut frame_buffer)
         .map_err(|error| match error.downcast_ref::<XmlFramingError>() {
-            Some(XmlFramingError::ResourceLimit(_)) => "policy-violation",
-            _ => "bad-request",
+            Some(XmlFramingError::ResourceLimit(_)) => BoshFrameRejection::PolicyViolation,
+            _ => BoshFrameRejection::BadRequest,
         })?
-        .ok_or("bad-request")?;
+        .ok_or(BoshFrameRejection::BadRequest)?;
     if !frame_buffer
         .chars()
         .all(northstar_xml_framing::is_xml_whitespace)
     {
-        return Err("bad-request");
+        return Err(BoshFrameRejection::BadRequest);
     }
-    let document = Document::parse(&frame).map_err(|_| "bad-request")?;
+    let document = Document::parse(&frame).map_err(|_| BoshFrameRejection::BadRequest)?;
     let root = document.root_element();
     if root.tag_name().name() != "body" || root.tag_name().namespace() != Some(http_bind_ns) {
-        return Err("bad-request");
+        return Err(BoshFrameRejection::BadRequest);
     }
     if root.attributes().len() > MAX_BODY_ATTRIBUTES
         || root
@@ -62,7 +74,7 @@ pub fn parse_bosh_frame(
                     .all(northstar_xml_framing::is_xml_whitespace)
         })
     {
-        return Err("bad-request");
+        return Err(BoshFrameRejection::BadRequest);
     }
 
     let stanza_count = root.children().filter(|child| child.is_element()).count();
@@ -77,7 +89,7 @@ pub fn parse_bosh_frame(
                     .unwrap_or(true)
             })
     {
-        return Err("policy-violation");
+        return Err(BoshFrameRejection::PolicyViolation);
     }
     Ok(frame)
 }
@@ -164,14 +176,14 @@ mod tests {
                 1024,
                 HTTP_BIND_NS,
             ),
-            Err("policy-violation")
+            Err(BoshFrameRejection::PolicyViolation)
         );
 
         let nested_elements = format!("{}{}", "<x>".repeat(257), "</x>".repeat(257));
         let deeply_nested = format!("<body xmlns='{HTTP_BIND_NS}'>{nested_elements}</body>");
         assert_eq!(
             parse_bosh_frame(&deeply_nested, 1, 1024 * 1024, HTTP_BIND_NS),
-            Err("policy-violation")
+            Err(BoshFrameRejection::PolicyViolation)
         );
         assert_eq!(
             parse_bosh_frame(
@@ -180,7 +192,7 @@ mod tests {
                 1024,
                 HTTP_BIND_NS,
             ),
-            Err("bad-request")
+            Err(BoshFrameRejection::BadRequest)
         );
     }
 

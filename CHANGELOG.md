@@ -262,6 +262,9 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   already did: stanzas still queued for it are no longer sent.
 - Use the current certificate for STARTTLS when it was replaced after the
   client connected but before it started TLS.
+- Answer a BOSH session request refused for lack of capacity with the
+  XEP-0124 condition `policy-violation`, as the other capacity refusals
+  already did, instead of the undefined `resource-constraint`.
 
 ## [0.2.0] - Release notes (publication date: GitHub Releases)
 

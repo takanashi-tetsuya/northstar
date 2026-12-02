@@ -57,7 +57,7 @@ fn restart_terminate_and_pause_shapes_are_unambiguous() {
     );
     assert_eq!(
         validated_bosh_restart_target(Some("elsewhere.test"), "example.test"),
-        Err("improper-addressing")
+        Err(BoshCondition::ImproperAddressing)
     );
 
     let terminate = parse_body(
@@ -100,14 +100,17 @@ fn rejects_restricted_xml_unknown_attributes_and_body_text() {
 fn request_and_stanza_limits_are_enforced() {
     let body =
         "<body xmlns='http://jabber.org/protocol/httpbind' rid='1' sid='s'><iq/><iq/></body>";
-    assert_eq!(parse_body(body, 1).unwrap_err(), "policy-violation");
+    assert_eq!(
+        parse_body(body, 1).unwrap_err(),
+        BoshCondition::PolicyViolation
+    );
     let oversized_stanza = format!(
         "<body xmlns='http://jabber.org/protocol/httpbind' rid='2' sid='s'><message><body>{}</body></message></body>",
         "x".repeat(northstar_stream::MAX_XMPP_FRAME_BYTES)
     );
     assert_eq!(
         parse_body(&oversized_stanza, 64).unwrap_err(),
-        "policy-violation"
+        BoshCondition::PolicyViolation
     );
     assert!(parse_body(&"x".repeat(4 * 1024 * 1024 + 1), 64).is_err());
     assert!(parse_body(
@@ -360,7 +363,10 @@ fn overactivity_preserves_selected_operation_before_next_command() {
             panic!("the first request must be selected before overload");
         };
         completion.await.unwrap();
-        let _ = response.send(terminal_response("selected-operation-completed"));
+        let _ = response.send(BoshHttpResponse {
+            body: Bytes::from_static(b"selected-operation-completed"),
+            content_type: "text/xml; charset=utf-8".to_owned(),
+        });
         next_bosh_command(&mut receiver, &handle.overactivity).await
     });
     assert!(operation.as_mut().now_or_never().is_none());
@@ -934,16 +940,17 @@ fn remote_stream_errors_and_maximum_rid_acknowledgements_are_well_formed() {
     // XEP-0124 section 13 specifies an empty type='terminate' body.
     // `newkey` is client-to-connection-manager key-sequence state and is
     // never reflected in the termination acknowledgement.
-    let graceful = bosh_body_element(None, true, None).finish();
+    let graceful = bosh_terminate_element(None).finish();
     assert!(graceful.contains("type='terminate'"));
     assert!(!graceful.contains("newkey="));
 
-    let remote = bosh_body_element(Some("remote-stream-error"), true, None).finish();
+    let remote = bosh_terminate_element(Some(BoshCondition::RemoteStreamError)).finish();
     assert!(remote.contains("type='terminate'"));
     assert!(remote.contains("condition='remote-stream-error'"));
     assert!(remote.contains("xmlns:stream='http://etherx.jabber.org/streams'"));
 
-    let ack = bosh_body_element(None, false, Some(MAX_RID)).finish();
+    let ack = bosh_body_element(Some(MAX_RID)).finish();
+    assert!(!ack.contains("type="));
     assert!(ack.contains(&format!("ack='{MAX_RID}'")));
 }
 
@@ -1026,10 +1033,21 @@ async fn cors_is_scoped_and_cache_safe() {
 }
 
 #[test]
-fn terminal_xml_escapes_untrusted_conditions() {
-    let response = terminal_response("bad' condition");
-    assert!(response_body_text(&response).contains("bad&apos; condition"));
-    assert!(!response_body_text(&response).contains("condition='bad' condition'"));
+fn every_terminal_condition_ends_the_session_with_its_name() {
+    for condition in BoshCondition::ALL {
+        let response = terminal_response(condition);
+        let body = response_body_text(&response);
+        assert!(body.contains("type='terminate'"), "{condition}");
+        assert!(
+            body.contains(&format!("condition='{condition}'")),
+            "{condition}"
+        );
+        assert_eq!(
+            body.contains("xmlns:stream="),
+            condition == BoshCondition::RemoteStreamError,
+            "{condition}"
+        );
+    }
 }
 
 #[test]

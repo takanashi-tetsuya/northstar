@@ -2739,7 +2739,7 @@ const accountRevocationWorker = rustItemBody(
 if (!clusterWorkers.includes('account_revocation_worker_context(state)')
     || /Arc<ServerNode>|\bstate\./.test(accountRevocationWorker)
     || !accountRevocationWorker.includes('context.authority.identity()')
-    || !accountRevocationWorker.includes('context.routes.revoke(')
+    || !/context\s*\.routes\s*\.revoke\(/.test(accountRevocationWorker)
     || !accountRevocationWorker.includes('context.routes.fence_all()')) {
   throw new Error('account revocation worker must use a narrow live-identity and fail-closed route context');
 }

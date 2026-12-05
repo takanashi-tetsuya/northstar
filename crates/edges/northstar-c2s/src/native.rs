@@ -13,7 +13,7 @@ use northstar_runtime::accept::accept_or_back_off;
 use northstar_stream::frame_execution::FrameFailure;
 use northstar_stream::session::StreamSession;
 use northstar_stream::transport::{
-    ClientTransport, SessionTerminationSignals, StreamLimits, TlsSessionEvidence,
+    ClientTransport, SessionTerminationSignals, StreamLimits, TerminationReason, TlsSessionEvidence,
 };
 use northstar_stream::transport_clock;
 use northstar_stream::MAX_XMPP_FRAME_BYTES;
@@ -397,7 +397,8 @@ where
         // readable and output that is queued, so a revoked stream writes no
         // further item. The select below stays fair between input and output;
         // a termination that fires during a write cancels the write itself.
-        if signals.is_revoked() || actor_shutdown.is_cancelled() {
+        if let Some(reason) = cancellation.termination() {
+            tcp_terminate(&mut io, session, reason).await;
             return Ok(DriveOutcome::Done);
         }
         if signals.is_backpressured() {
@@ -412,11 +413,16 @@ where
             _ = actor_shutdown.cancelled() => {
                 // Process shutdown is a transport loss, not a policy revoke;
                 // keep an already-negotiated SM stream eligible for resume.
+                let reason = cancellation.termination().unwrap_or(TerminationReason::Shutdown);
+                tcp_terminate(&mut io, session, reason).await;
                 return Ok(DriveOutcome::Done);
             }
             _ = signals.backpressured() => return Ok(backpressure_exit(session)),
             // `drive_io` forbids resume for a revoked stream.
-            _ = signals.revoked() => return Ok(DriveOutcome::Done),
+            _ = signals.revoked() => {
+                tcp_terminate(&mut io, session, signals.revocation_reason()).await;
+                return Ok(DriveOutcome::Done);
+            }
             _ = tokio::time::sleep_until(peer_idle.deadline) => {
                 session.forbid_sm_resume();
                 tracing::debug!(peer_ip = %session.peer_ip(), authenticated = session.is_authenticated(), "closed byte-idle XMPP connection at the advertised XEP-0478 limit");
@@ -716,6 +722,25 @@ pub(super) async fn tcp_fatal_error<S: AsyncWrite + Unpin>(
     }
     send(io, error).await?;
     send(io, "</stream:stream>").await
+}
+
+/// Ends a stream that a revocation or shutdown stopped between writes with
+/// the stream error that names why (RFC 6120 section 4.9.3) and the closing
+/// tag. A stream stopped inside a live write closes without them instead
+/// ([`unless_cancelled`]): nothing can follow its partial stanza.
+async fn tcp_terminate<S: AsyncWrite + Unpin, P: StreamSession>(
+    io: &mut S,
+    session: &P,
+    reason: TerminationReason,
+) {
+    let domain = session.local_domain().to_owned();
+    let _ = tcp_fatal_error(
+        io,
+        &domain,
+        !session.is_stream_open(),
+        &northstar_xml_builder::stream::stream_error(reason.stream_condition()),
+    )
+    .await;
 }
 
 pub(super) async fn tcp_record_and_send<S: AsyncWrite + Unpin, P: StreamSession>(

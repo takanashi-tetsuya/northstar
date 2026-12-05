@@ -95,8 +95,7 @@ impl<H: BoshHost> BoshActor<H> {
                     break;
                 }
                 _ = signals.revoked() => {
-                    self.protocol.forbid_sm_resume();
-                    self.terminate_waiters(BoshCondition::SystemShutdown);
+                    self.terminate_for_revocation(signals.revocation_reason());
                     break;
                 }
                 command = next_bosh_command(&mut self.commands, &self.overactivity) => {

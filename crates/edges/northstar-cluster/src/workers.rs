@@ -2,6 +2,7 @@
 
 use super::*;
 use northstar_session_application::session_authority_sweep::StaleAuthority;
+use northstar_stream::transport::TerminationReason;
 
 /// Read committed account fences independently of Redis and cluster maintenance.
 /// Notifications reduce latency; polling recovers missed notifications.
@@ -38,7 +39,15 @@ pub async fn run_account_revocations<
             let more = context
                 .service
                 .consume_batch(&identity, |user_id, bare_jid, before_generation| {
-                    context.routes.revoke(user_id, bare_jid, before_generation);
+                    // The queue names no generation only for a deleted account.
+                    let reason = if before_generation.is_some() {
+                        TerminationReason::CredentialRevoked
+                    } else {
+                        TerminationReason::AccountRemoved
+                    };
+                    context
+                        .routes
+                        .revoke(user_id, bare_jid, before_generation, reason);
                 })
                 .await?;
             if more {
@@ -201,18 +210,21 @@ pub(super) async fn maintenance_once<A: ClusterAdapters>(
     for (snapshot, stale) in snapshots.iter().zip(stale_sessions) {
         let full_jid = &snapshot.full_jid;
         let user_id = snapshot.authority.user_id;
-        match stale {
+        let reason = match stale {
             None => continue,
             Some(StaleAuthority::Credential) => {
                 let generation = snapshot.authority.auth_generation;
                 tracing::warn!(%full_jid, %user_id, auth_generation = generation, "disconnecting credential-stale live session");
+                TerminationReason::CredentialRevoked
             }
             Some(StaleAuthority::ReplacedDevice) => {
                 let device_id = snapshot.authority.device_id;
                 let epoch = snapshot.authority.device_epoch;
                 tracing::warn!(%full_jid, %user_id, ?device_id, ?epoch, "disconnecting replaced user-agent session");
+                TerminationReason::Replaced
             }
-        }
+        };
+        snapshot.termination.record(reason);
         snapshot.disconnect.cancel();
     }
     if !control.enabled {

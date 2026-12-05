@@ -36,7 +36,12 @@ impl ServerNode {
 
 impl AccountTeardownEffects for AccountTeardownRuntime {
     fn revoke_local_routes(&self, user_id: Uuid, bare_account_jid: &str) {
-        self.routes.revoke(user_id, bare_account_jid, None);
+        self.routes.revoke(
+            user_id,
+            bare_account_jid,
+            None,
+            northstar_stream::transport::TerminationReason::AccountRemoved,
+        );
     }
 
     async fn revoke_sm_sessions(&self, user_id: Uuid) -> anyhow::Result<usize> {

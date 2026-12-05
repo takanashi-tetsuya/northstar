@@ -220,7 +220,11 @@ async fn actor_exit_stops_admission_before_fence_release_and_finalizes_once_even
             match label {
                 "overactivity" => handle.overactivity.cancel(),
                 "backpressure" => host.backpressure.cancel(),
-                "revocation" => host.policy_revoke.cancel(),
+                "revocation" => {
+                    host.termination
+                        .record(northstar_stream::transport::TerminationReason::Replaced);
+                    host.policy_revoke.cancel();
+                }
                 "mailbox closed" => harness.actor.commands.close(),
                 _ => harness.actor.actor_shutdown.cancel(),
             }
@@ -303,6 +307,8 @@ async fn actor_exit_stops_admission_before_fence_release_and_finalizes_once_even
             "terminate" => "type='terminate'",
             "overactivity" | "backpressure" => "condition='policy-violation'",
             "frame panicked" | "mailbox closed" => "condition='item-not-found'",
+            // A replaced session names its RFC 6120 condition.
+            "revocation" => "condition='remote-stream-error'",
             _ => "condition='system-shutdown'",
         };
         assert!(response_body_text(&held).contains(condition), "{label}");

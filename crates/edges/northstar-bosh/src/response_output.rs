@@ -299,6 +299,37 @@ pub(super) fn bosh_terminate_element(condition: Option<BoshCondition>) -> XmlEle
     body
 }
 
+/// The terminate body for a session that a revocation or shutdown ended
+/// (XEP-0206 section 7). BOSH has its own `policy-violation` and
+/// `system-shutdown`; a replaced or deauthorised session carries its RFC 6120
+/// stream error inside `remote-stream-error`.
+pub(super) fn termination_response(
+    reason: northstar_stream::transport::TerminationReason,
+    content_type: &str,
+) -> BoshHttpResponse {
+    use northstar_stream::transport::TerminationReason;
+    let body = match reason {
+        TerminationReason::PolicyRevoked => {
+            bosh_terminate_element(Some(BoshCondition::PolicyViolation))
+        }
+        TerminationReason::Shutdown => bosh_terminate_element(Some(BoshCondition::SystemShutdown)),
+        TerminationReason::Replaced
+        | TerminationReason::CredentialRevoked
+        | TerminationReason::AccountRemoved => {
+            bosh_terminate_element(Some(BoshCondition::RemoteStreamError)).child(
+                XmlElement::new("stream:error").child(
+                    XmlElement::new(reason.stream_condition().as_str())
+                        .attr("xmlns", "urn:ietf:params:xml:ns:xmpp-streams"),
+                ),
+            )
+        }
+    };
+    BoshHttpResponse {
+        body: Bytes::from(body.finish()),
+        content_type: content_type.to_owned(),
+    }
+}
+
 pub(super) fn terminal_response(condition: BoshCondition) -> BoshHttpResponse {
     terminal_response_with_content(condition, "text/xml; charset=utf-8")
 }

@@ -78,7 +78,7 @@ pub(super) fn replace_user_agent<A: ClusterAdapters>(
                 device_id,
                 epoch,
             ) {
-                session.disconnect.cancel();
+                session.terminate(northstar_stream::transport::TerminationReason::Replaced);
                 *delivered += 1;
             }
         }

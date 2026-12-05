@@ -77,8 +77,14 @@ impl AccountGenerationTeardownPorts for AccountGenerationTeardownAdapters {
         bare_account_jid: &str,
         auth_generation_exclusive: Option<i64>,
     ) -> usize {
+        // A generation teardown without a cutoff removes the account.
+        let reason = if auth_generation_exclusive.is_some() {
+            northstar_stream::transport::TerminationReason::CredentialRevoked
+        } else {
+            northstar_stream::transport::TerminationReason::AccountRemoved
+        };
         self.routes
-            .revoke(user_id, bare_account_jid, auth_generation_exclusive)
+            .revoke(user_id, bare_account_jid, auth_generation_exclusive, reason)
     }
 
     async fn revoke_durable_sm(

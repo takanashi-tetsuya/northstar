@@ -535,7 +535,7 @@ impl LocalSessionKickRoutes {
                     && session.auth_generation == auth_generation
             })
             .is_some_and(|session| {
-                session.disconnect.cancel();
+                session.terminate(northstar_stream::transport::TerminationReason::PolicyRevoked);
                 true
             })
     }
@@ -560,7 +560,8 @@ impl LocalGenerationCleanupRoutes {
         let mut disconnected = 0_u64;
         for session in self.sessions.iter() {
             if session.user_id == user_id && session.auth_generation == auth_generation {
-                session.disconnect.cancel();
+                session
+                    .terminate(northstar_stream::transport::TerminationReason::CredentialRevoked);
                 disconnected += 1;
             }
         }
@@ -586,7 +587,7 @@ impl LocalPanicDisconnectRoutes {
     pub fn cancel_all(&self) -> u64 {
         let mut disconnected = 0_u64;
         for session in self.sessions.iter() {
-            session.disconnect.cancel();
+            session.terminate(northstar_stream::transport::TerminationReason::PolicyRevoked);
             disconnected += 1;
         }
         disconnected

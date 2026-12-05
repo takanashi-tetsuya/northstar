@@ -45,8 +45,12 @@ impl<A: ClusterAdapters> ClusterListenerDispatch<A> {
         bare_jid: &str,
         generation: i64,
     ) -> usize {
-        self.account_routes
-            .revoke(user_id, bare_jid, Some(generation))
+        self.account_routes.revoke(
+            user_id,
+            bare_jid,
+            Some(generation),
+            northstar_stream::transport::TerminationReason::CredentialRevoked,
+        )
     }
 
     /// Return cloned routable routes; no DashMap guard crosses listener I/O.

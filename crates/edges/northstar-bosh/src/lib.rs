@@ -76,14 +76,14 @@ use self::request_policy::{
     supported_request_headers, take_expired_buffered, too_frequent_held_empty_request,
     valid_client_response_ack, validated_bosh_restart_target, within_polling_interval,
 };
-#[cfg(test)]
-use self::response_output::terminal_response;
 use self::response_output::{
     bosh_body_element, bosh_response_bytes, bosh_terminate_element,
     bosh_unacknowledged_limit_exceeded, queue_bosh_resume_payload, replay_response,
     restore_response_items, restore_response_items_observed, superseded_bosh_message_id,
     take_response_payload, terminal_response_with_content,
 };
+#[cfg(test)]
+use self::response_output::{terminal_response, termination_response};
 
 const HTTP_BIND_NS: &str = "http://jabber.org/protocol/httpbind";
 const XBOSH_NS: &str = "urn:xmpp:xbosh";

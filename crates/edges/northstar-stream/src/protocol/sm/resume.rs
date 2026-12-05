@@ -355,6 +355,7 @@ impl<H: SessionHost> ProtocolSession<H> {
                     connected_at: std::time::Instant::now(),
                     last_activity: Arc::clone(&self.last_activity),
                     disconnect: self.disconnect.clone(),
+                    termination: self.termination.clone(),
                     pending_subscription_delivery: Arc::default(),
                     blocklist_observation: Arc::default(),
                 },
@@ -406,10 +407,12 @@ impl<H: SessionHost> ProtocolSession<H> {
                     connection_id: old_connection_id,
                     lifecycle: old_lifecycle,
                     disconnect: old_disconnect,
+                    termination: old_termination,
                     route_incarnation: old_route_incarnation,
                 } => {
                     match claim_sm_route_lifecycle(&old_lifecycle) {
                         SmRouteTakeover::Acquired => {
+                            old_termination.record(crate::transport::TerminationReason::Replaced);
                             old_disconnect.cancel();
                             self.host
                                 .remove_session_if_connection(&key, old_connection_id);

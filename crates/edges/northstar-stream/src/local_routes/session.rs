@@ -110,6 +110,8 @@ pub struct OnlineSession {
     pub connected_at: Instant,
     pub last_activity: Arc<std::sync::RwLock<Instant>>,
     pub disconnect: CancellationToken,
+    /// Why `disconnect` was cancelled; a revoker records it before cancelling.
+    pub termination: crate::transport::TerminationCause,
     pub pending_subscription_delivery:
         Arc<super::pending_subscription::PendingSubscriptionDelivery>,
     pub blocklist_observation: Arc<BlocklistObservation>,
@@ -168,6 +170,7 @@ pub fn test_online_session(
             connected_at: now,
             last_activity: Arc::new(std::sync::RwLock::new(now)),
             disconnect: CancellationToken::new(),
+            termination: Default::default(),
             pending_subscription_delivery: Arc::default(),
             blocklist_observation: Arc::default(),
         },
@@ -176,6 +179,13 @@ pub fn test_online_session(
 }
 
 impl OnlineSession {
+    /// Ends this route's connection, recording why first so that its
+    /// transport names the reason when it closes.
+    pub fn terminate(&self, reason: crate::transport::TerminationReason) {
+        self.termination.record(reason);
+        self.disconnect.cancel();
+    }
+
     /// Samples availability and its cached stanza under the broadcast commit guard.
     pub fn current_presence(&self) -> Option<Option<String>> {
         let cached = self
@@ -238,6 +248,7 @@ pub enum SmStagedRouteClaim {
         connection_id: uuid::Uuid,
         lifecycle: Arc<AtomicU8>,
         disconnect: CancellationToken,
+        termination: crate::transport::TerminationCause,
         route_incarnation: Arc<RouteIncarnationSignal>,
     },
 }
@@ -254,11 +265,15 @@ impl AccountRevocationRoutes {
         Self { sessions }
     }
 
+    /// Fences the account's routes whose authentication generation precedes
+    /// `auth_generation_exclusive`, or all of them for `None`, ending each
+    /// connection for `reason`.
     pub(crate) fn revoke_in(
         sessions: &DashMap<String, OnlineSession>,
         user_id: uuid::Uuid,
         bare_account_jid: &str,
         auth_generation_exclusive: Option<i64>,
+        reason: crate::transport::TerminationReason,
     ) -> usize {
         let Ok(bare_account_jid) = northstar_xmpp_types::jid::canonicalize_bare(bare_account_jid)
         else {
@@ -272,7 +287,7 @@ impl AccountRevocationRoutes {
                     .is_none_or(|generation| entry.auth_generation < generation)
             {
                 entry.routable.store(false, Ordering::Release);
-                entry.disconnect.cancel();
+                entry.terminate(reason);
                 revoked += 1;
             }
         }
@@ -284,19 +299,23 @@ impl AccountRevocationRoutes {
         user_id: uuid::Uuid,
         bare_account_jid: &str,
         auth_generation_exclusive: Option<i64>,
+        reason: crate::transport::TerminationReason,
     ) -> usize {
         Self::revoke_in(
             &self.sessions,
             user_id,
             bare_account_jid,
             auth_generation_exclusive,
+            reason,
         )
     }
 
+    /// Fences every local route when the node can no longer confirm that
+    /// their credentials stand. The streams end as a server-side closure.
     pub fn fence_all(&self) {
         for session in self.sessions.iter_mut() {
             session.routable.store(false, Ordering::Release);
-            session.disconnect.cancel();
+            session.terminate(crate::transport::TerminationReason::Shutdown);
         }
     }
 }

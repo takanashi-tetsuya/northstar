@@ -1,6 +1,11 @@
 //! The values a transport hands a protocol session, or reads back from it: which transport carries the
 //! stream, the limits it enforces, the TLS evidence it observed and the session's exit signals.
 
+use northstar_xml_builder::stream::StreamErrorCondition;
+use std::sync::{
+    atomic::{AtomicU8, Ordering},
+    Arc,
+};
 use tokio_util::sync::CancellationToken;
 
 /// What a protocol session asks its transport to do with one processed frame.
@@ -64,6 +69,71 @@ pub struct TlsSessionEvidence {
     pub generation: u64,
 }
 
+/// Why application authority ended a session, so that each transport closes it with the
+/// matching condition (RFC 6120 section 4.9.3, XEP-0124 section 17).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(u8)]
+pub enum TerminationReason {
+    /// Another connection of the account took over the session.
+    Replaced = 1,
+    /// The account's credentials or authorization generation changed.
+    CredentialRevoked = 2,
+    /// The account was removed or disabled.
+    AccountRemoved = 3,
+    /// A policy ended the session: an administrator, a privacy or blocking rule, or a stale
+    /// delivery fence. A cancellation that records no reason reads as this one.
+    PolicyRevoked = 4,
+    /// The server closed the stream on its own account: the process is shutting down, or the
+    /// node fenced the route because it could no longer vouch for it (the revocation authority
+    /// is unreachable or the capacity lease was lost). Only a process shutdown leaves the SM
+    /// session resumable; a fence is a revocation and forbids resumption.
+    Shutdown = 5,
+}
+
+impl TerminationReason {
+    /// The RFC 6120 stream error that tells the client why its stream ended.
+    pub fn stream_condition(self) -> StreamErrorCondition {
+        match self {
+            Self::Replaced => StreamErrorCondition::Conflict,
+            Self::CredentialRevoked | Self::AccountRemoved => StreamErrorCondition::NotAuthorized,
+            Self::PolicyRevoked => StreamErrorCondition::PolicyViolation,
+            Self::Shutdown => StreamErrorCondition::SystemShutdown,
+        }
+    }
+
+    fn from_raw(raw: u8) -> Option<Self> {
+        match raw {
+            1 => Some(Self::Replaced),
+            2 => Some(Self::CredentialRevoked),
+            3 => Some(Self::AccountRemoved),
+            4 => Some(Self::PolicyRevoked),
+            5 => Some(Self::Shutdown),
+            _ => None,
+        }
+    }
+}
+
+/// The reason recorded for a session's revocation, shared by the session, its local route and
+/// its transport. A revoker records the reason before it cancels the session's disconnect token;
+/// the first recorded reason wins.
+#[derive(Clone, Debug, Default)]
+pub struct TerminationCause(Arc<AtomicU8>);
+
+impl TerminationCause {
+    /// Records `reason` unless an earlier revocation already recorded one.
+    pub fn record(&self, reason: TerminationReason) {
+        let _ = self
+            .0
+            .compare_exchange(0, reason as u8, Ordering::AcqRel, Ordering::Acquire);
+    }
+
+    /// The recorded reason, or [`TerminationReason::PolicyRevoked`] when none was recorded.
+    pub fn reason(&self) -> TerminationReason {
+        TerminationReason::from_raw(self.0.load(Ordering::Acquire))
+            .unwrap_or(TerminationReason::PolicyRevoked)
+    }
+}
+
 /// Read-only transport observation of the two independent session exit
 /// signals. The transport owns process shutdown separately; only protocol and
 /// application authority may cancel a session or its outbound queue.
@@ -71,6 +141,7 @@ pub struct TlsSessionEvidence {
 pub struct SessionTerminationSignals {
     policy_revoke: CancellationToken,
     backpressure: CancellationToken,
+    cause: TerminationCause,
 }
 
 impl SessionTerminationSignals {
@@ -79,7 +150,19 @@ impl SessionTerminationSignals {
         Self {
             policy_revoke,
             backpressure,
+            cause: TerminationCause::default(),
         }
+    }
+
+    /// Reads the revocation's reason from `cause`.
+    pub fn with_cause(mut self, cause: TerminationCause) -> Self {
+        self.cause = cause;
+        self
+    }
+
+    /// Why the session was revoked; meaningful once [`Self::is_revoked`] holds.
+    pub fn revocation_reason(&self) -> TerminationReason {
+        self.cause.reason()
     }
 
     pub async fn revoked(&self) {
@@ -120,5 +203,46 @@ mod tests {
         signals.revoked().await;
         assert!(signals.is_revoked());
         assert!(signals.is_backpressured());
+    }
+
+    #[test]
+    fn the_first_recorded_reason_wins_and_none_reads_as_a_policy_revocation() {
+        let cause = TerminationCause::default();
+        let signals =
+            SessionTerminationSignals::new(CancellationToken::new(), CancellationToken::new())
+                .with_cause(cause.clone());
+        assert_eq!(
+            signals.revocation_reason(),
+            TerminationReason::PolicyRevoked
+        );
+        cause.record(TerminationReason::Replaced);
+        cause.record(TerminationReason::Shutdown);
+        assert_eq!(signals.revocation_reason(), TerminationReason::Replaced);
+    }
+
+    #[test]
+    fn each_reason_names_its_stream_error() {
+        for (reason, condition) in [
+            (TerminationReason::Replaced, StreamErrorCondition::Conflict),
+            (
+                TerminationReason::CredentialRevoked,
+                StreamErrorCondition::NotAuthorized,
+            ),
+            (
+                TerminationReason::AccountRemoved,
+                StreamErrorCondition::NotAuthorized,
+            ),
+            (
+                TerminationReason::PolicyRevoked,
+                StreamErrorCondition::PolicyViolation,
+            ),
+            (
+                TerminationReason::Shutdown,
+                StreamErrorCondition::SystemShutdown,
+            ),
+        ] {
+            assert_eq!(reason.stream_condition(), condition, "{reason:?}");
+            assert_eq!(TerminationReason::from_raw(reason as u8), Some(reason));
+        }
     }
 }

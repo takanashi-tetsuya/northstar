@@ -255,13 +255,27 @@ impl<H: BoshHost> BoshActor<H> {
     }
 
     pub(super) fn terminate_waiters(&mut self, condition: BoshCondition) {
+        let response = terminal_response_with_content(condition, &self.content_type);
+        self.answer_waiters(response);
+    }
+
+    /// Ends a revoked session's held and buffered requests with the
+    /// terminate body that names why.
+    pub(super) fn terminate_for_revocation(
+        &mut self,
+        reason: northstar_stream::transport::TerminationReason,
+    ) {
+        self.protocol.forbid_sm_resume();
+        let response = crate::response_output::termination_response(reason, &self.content_type);
+        self.answer_waiters(response);
+    }
+
+    fn answer_waiters(&mut self, response: BoshHttpResponse) {
         if let Some(held) = self.held.take() {
-            let response = terminal_response_with_content(condition, &self.content_type);
             for responder in held.pending.responders {
                 let _ = responder.send(response.clone());
             }
         }
-        let response = terminal_response_with_content(condition, &self.content_type);
         for (_, pending) in std::mem::take(&mut self.buffered) {
             for responder in pending.responders {
                 let _ = responder.send(response.clone());

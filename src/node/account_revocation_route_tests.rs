@@ -1,5 +1,6 @@
 use super::*;
 use northstar_session_application::RouteIncarnationSignal;
+use northstar_stream::transport::TerminationReason;
 use std::time::Instant;
 
 fn session(user_id: uuid::Uuid, generation: i64, routable: bool) -> OnlineSession {
@@ -43,6 +44,7 @@ fn session(user_id: uuid::Uuid, generation: i64, routable: bool) -> OnlineSessio
         connected_at: Instant::now(),
         last_activity: Arc::new(std::sync::RwLock::new(Instant::now())),
         disconnect: tokio_util::sync::CancellationToken::new(),
+        termination: Default::default(),
         pending_subscription_delivery: Arc::default(),
         blocklist_observation: Arc::default(),
     }
@@ -65,11 +67,23 @@ fn narrow_revoker_fences_pending_old_generations_but_not_replacements() {
     sessions.insert("bob@example.test/device".into(), session(owner, 1, true));
 
     let routes = AccountRevocationRoutes::new(Arc::clone(&sessions));
-    assert_eq!(routes.revoke(owner, "alice@example.test", Some(5)), 2);
+    assert_eq!(
+        routes.revoke(
+            owner,
+            "alice@example.test",
+            Some(5),
+            TerminationReason::CredentialRevoked
+        ),
+        2
+    );
     for key in ["alice@example.test/old", "alice@example.test/pending"] {
         let entry = sessions.get(key).unwrap();
         assert!(!entry.routable.load(Ordering::Acquire));
         assert!(entry.disconnect.is_cancelled());
+        assert_eq!(
+            entry.termination.reason(),
+            TerminationReason::CredentialRevoked
+        );
     }
     for key in [
         "alice@example.test/current",
@@ -85,6 +99,15 @@ fn narrow_revoker_fences_pending_old_generations_but_not_replacements() {
     assert!(sessions.iter().all(|entry| {
         !entry.routable.load(Ordering::Acquire) && entry.disconnect.is_cancelled()
     }));
+    // A route keeps the reason it was revoked for; the fence names the rest.
+    for entry in sessions.iter() {
+        let expected = if entry.key().ends_with("/old") || entry.key().ends_with("/pending") {
+            TerminationReason::CredentialRevoked
+        } else {
+            TerminationReason::Shutdown
+        };
+        assert_eq!(entry.termination.reason(), expected, "{}", entry.key());
+    }
 }
 
 #[test]
@@ -205,6 +228,10 @@ fn sm_and_admin_controls_require_exact_route_identity() {
         },
     ));
     assert!(!sessions.get(key).unwrap().routable.load(Ordering::Acquire));
+    assert_eq!(
+        sessions.get(key).unwrap().termination.reason(),
+        TerminationReason::PolicyRevoked
+    );
 
     let rebound = session(owner, 5, true);
     sessions.insert(key.into(), rebound);
@@ -221,6 +248,14 @@ fn sm_and_admin_controls_require_exact_route_identity() {
         LocalSessionFence::Sm(sm_session_id),
     ));
     assert!(!sessions.get(key).unwrap().routable.load(Ordering::Acquire));
+    // A durable SM teardown (XEP-0077 removal runs it before deleting the
+    // account) tells the client not-authorized, not policy-violation.
+    let fenced = sessions.get(key).unwrap();
+    assert!(fenced.disconnect.is_cancelled());
+    assert_eq!(
+        fenced.termination.reason(),
+        TerminationReason::CredentialRevoked
+    );
 }
 
 #[test]

@@ -32,6 +32,7 @@ pub struct LocalSessionAuthoritySnapshot {
     pub full_jid: String,
     pub authority: northstar_session_application::session_authority_sweep::SessionAuthoritySnapshot,
     pub disconnect: CancellationToken,
+    pub termination: crate::transport::TerminationCause,
 }
 
 /// Captured only after instance authority is refreshed, immediately before
@@ -58,6 +59,7 @@ pub fn local_session_authority_snapshots_in(
                     device_epoch: entry.user_agent_epoch,
                 },
             disconnect: entry.disconnect.clone(),
+            termination: entry.termination.clone(),
         })
         .collect()
 }
@@ -203,6 +205,7 @@ pub fn stage_sm_resumed_session_in(
                     connection_id: existing.connection_id,
                     lifecycle: Arc::clone(&existing.lifecycle),
                     disconnect: existing.disconnect.clone(),
+                    termination: existing.termination.clone(),
                     route_incarnation: Arc::clone(&existing.route_incarnation),
                 }
             }
@@ -218,6 +221,22 @@ pub enum LocalSessionFence {
         auth_generation: i64,
         connection_id: uuid::Uuid,
     },
+}
+
+impl LocalSessionFence {
+    /// Why a fenced route's transport says its stream ended. A durable SM
+    /// teardown revokes the session's authority: the account is being
+    /// deleted or its credentials changed, so the client hears
+    /// not-authorized. An exact instance or administrator fence ends one
+    /// session by policy.
+    pub fn reason(&self) -> crate::transport::TerminationReason {
+        match self {
+            Self::Sm(_) => crate::transport::TerminationReason::CredentialRevoked,
+            Self::Instance(_) | Self::Admin { .. } => {
+                crate::transport::TerminationReason::PolicyRevoked
+            }
+        }
+    }
 }
 
 pub fn local_caps_route_epoch_matches(
@@ -316,7 +335,8 @@ pub fn fence_local_session_in(
     full_jid: &str,
     fence: LocalSessionFence,
 ) -> bool {
-    fence_local_session_if(sessions, full_jid, |session| match fence {
+    let reason = fence.reason();
+    fence_local_session_if(sessions, full_jid, reason, |session| match fence {
         LocalSessionFence::Instance(connection_id) => {
             !connection_id.is_nil() && session.connection_id == connection_id
         }
@@ -342,6 +362,7 @@ pub fn fence_local_session_in(
 pub(crate) fn fence_local_session_if(
     sessions: &DashMap<String, OnlineSession>,
     full_jid: &str,
+    reason: crate::transport::TerminationReason,
     matches: impl FnOnce(&OnlineSession) -> bool,
 ) -> bool {
     let Some(session) = sessions.get_mut(full_jid) else {
@@ -352,7 +373,7 @@ pub(crate) fn fence_local_session_if(
     }
     // Serialize the fence with two-phase route activation and revocation.
     session.routable.store(false, Ordering::Release);
-    session.disconnect.cancel();
+    session.terminate(reason);
     true
 }
 
@@ -458,7 +479,7 @@ impl LocalSessionTable {
             return None;
         }
         if cancel_live_route {
-            session.disconnect.cancel();
+            session.terminate(crate::transport::TerminationReason::Replaced);
         }
         Some(session.route_incarnation.subscribe())
     }

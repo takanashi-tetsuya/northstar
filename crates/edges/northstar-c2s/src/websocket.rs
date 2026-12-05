@@ -11,7 +11,7 @@ use axum::extract::ws::{Message, WebSocket};
 use futures::FutureExt;
 use northstar_stream::frame_execution::FrameFailure;
 use northstar_stream::session::StreamSession;
-use northstar_stream::transport::ClientTransport;
+use northstar_stream::transport::{ClientTransport, TerminationReason};
 use northstar_stream::transport_clock;
 use northstar_stream::transport_parsing::{
     take_websocket_frame, websocket_close_has_content,
@@ -133,6 +133,27 @@ pub(super) async fn websocket_fatal_error(
     let _ = websocket_send_terminal(socket, Message::Close(None)).await;
 }
 
+/// Ends a stream that a revocation or shutdown stopped with the stream error
+/// that names why (RFC 6120 section 4.9.3), then both closes. Unlike TCP, a
+/// WebSocket message is never cut short, so this also follows a stopped
+/// live write.
+pub(super) async fn websocket_terminate<P: StreamSession>(
+    socket: &mut WebSocket,
+    session: &P,
+    reason: TerminationReason,
+    terminal: &mut WebSocketTerminalSequence,
+) {
+    let domain = session.local_domain().to_owned();
+    websocket_fatal_error(
+        socket,
+        &domain,
+        !session.is_stream_open(),
+        northstar_xml_builder::stream::stream_error(reason.stream_condition()),
+        terminal,
+    )
+    .await;
+}
+
 pub(super) async fn websocket_orderly_close(
     socket: &mut WebSocket,
     stream_opened: bool,
@@ -221,12 +242,10 @@ pub async fn websocket_connection<H: C2sHost>(
         let resource_bind_deadline = session.resource_bind_deadline();
         tokio::select! {
             _ = actor_shutdown.cancelled() => {
-                let opened = session.is_stream_open();
-                websocket_orderly_close(
-                    &mut socket,
-                    opened,
-                    &mut terminal_sequence,
-                ).await;
+                let reason = send_cancellation
+                    .termination()
+                    .unwrap_or(TerminationReason::Shutdown);
+                websocket_terminate(&mut socket, &session, reason, &mut terminal_sequence).await;
                 break;
             }
             _ = signals.backpressured() => {
@@ -235,8 +254,8 @@ pub async fn websocket_connection<H: C2sHost>(
             }
             _ = signals.revoked() => {
                 session.forbid_sm_resume();
-                let opened = session.is_stream_open();
-                websocket_orderly_close(&mut socket, opened, &mut terminal_sequence).await;
+                let reason = signals.revocation_reason();
+                websocket_terminate(&mut socket, &session, reason, &mut terminal_sequence).await;
                 break;
             }
             _ = tokio::time::sleep_until(peer_idle.deadline) => {
@@ -460,8 +479,10 @@ pub async fn websocket_connection<H: C2sHost>(
         signals.is_revoked(),
         &terminal_sequence,
     ) {
-        let opened = session.is_stream_open();
-        websocket_orderly_close(&mut socket, opened, &mut terminal_sequence).await;
+        let reason = send_cancellation
+            .termination()
+            .unwrap_or(TerminationReason::Shutdown);
+        websocket_terminate(&mut socket, &session, reason, &mut terminal_sequence).await;
     }
     finish_protocol_session(&mut session, transport).await;
 }

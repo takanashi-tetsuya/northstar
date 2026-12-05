@@ -88,6 +88,7 @@ impl<H: SessionHost> ProtocolSession<H> {
             self.disconnect.clone(),
             self.outbound.backpressure_disconnect(),
         )
+        .with_cause(self.termination.clone())
     }
 
     /// The authentication clock belongs to the session. Transports keep
@@ -164,6 +165,7 @@ impl<H: SessionHost> ProtocolSession<H> {
             tls_generation: 0,
             _certificate_session: None,
             disconnect: tokio_util::sync::CancellationToken::new(),
+            termination: crate::transport::TerminationCause::default(),
             connection_id: uuid::Uuid::new_v4(),
             live_session_ownership: LiveSessionOwnership::default(),
             route_lifecycle: Arc::new(AtomicU8::new(0)),

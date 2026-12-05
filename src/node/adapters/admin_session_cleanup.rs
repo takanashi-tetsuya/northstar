@@ -50,8 +50,12 @@ impl AdminSessionCleanupContext {
         bare_account_jid: &str,
         auth_generation: i64,
     ) -> usize {
-        self.routes
-            .revoke(user_id, bare_account_jid, Some(auth_generation))
+        self.routes.revoke(
+            user_id,
+            bare_account_jid,
+            Some(auth_generation),
+            northstar_stream::transport::TerminationReason::CredentialRevoked,
+        )
     }
 
     pub(crate) fn fence_exact_session(

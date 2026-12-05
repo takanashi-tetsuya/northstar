@@ -20,7 +20,7 @@ pub mod websocket_upgrade;
 use futures::FutureExt;
 use host::C2sHost;
 use northstar_stream::session::StreamSession;
-use northstar_stream::transport::{SessionTerminationSignals, StreamLimits};
+use northstar_stream::transport::{SessionTerminationSignals, StreamLimits, TerminationReason};
 use northstar_stream::transport_clock::Instant;
 use northstar_stream::MAX_XMPP_FRAME_BYTES;
 use northstar_telemetry::metrics::C2sBackpressureTelemetry;
@@ -90,6 +90,19 @@ impl LiveWriteCancellation<'_> {
             _ = self.actor_shutdown.cancelled() => {}
             _ = self.signals.revoked() => {}
             _ = self.signals.backpressured() => {}
+        }
+    }
+
+    /// Why the stream ends, once a revocation or shutdown has fired. A
+    /// revocation names its own reason and wins over a concurrent shutdown,
+    /// as it also forbids the SM resumption that a shutdown keeps.
+    fn termination(&self) -> Option<TerminationReason> {
+        if self.signals.is_revoked() {
+            Some(self.signals.revocation_reason())
+        } else if self.actor_shutdown.is_cancelled() {
+            Some(TerminationReason::Shutdown)
+        } else {
+            None
         }
     }
 }

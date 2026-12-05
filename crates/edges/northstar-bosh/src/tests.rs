@@ -936,6 +936,37 @@ fn out_of_order_request_is_released_at_the_negotiated_wait_deadline() {
 }
 
 #[test]
+fn a_terminated_session_names_why() {
+    use northstar_stream::transport::TerminationReason;
+    for (reason, expected) in [
+        (
+            TerminationReason::Replaced,
+            "<body xmlns='http://jabber.org/protocol/httpbind' type='terminate' condition='remote-stream-error' xmlns:stream='http://etherx.jabber.org/streams'><stream:error><conflict xmlns='urn:ietf:params:xml:ns:xmpp-streams'/></stream:error></body>",
+        ),
+        (
+            TerminationReason::CredentialRevoked,
+            "<body xmlns='http://jabber.org/protocol/httpbind' type='terminate' condition='remote-stream-error' xmlns:stream='http://etherx.jabber.org/streams'><stream:error><not-authorized xmlns='urn:ietf:params:xml:ns:xmpp-streams'/></stream:error></body>",
+        ),
+        (
+            TerminationReason::AccountRemoved,
+            "<body xmlns='http://jabber.org/protocol/httpbind' type='terminate' condition='remote-stream-error' xmlns:stream='http://etherx.jabber.org/streams'><stream:error><not-authorized xmlns='urn:ietf:params:xml:ns:xmpp-streams'/></stream:error></body>",
+        ),
+        (
+            TerminationReason::PolicyRevoked,
+            "<body xmlns='http://jabber.org/protocol/httpbind' type='terminate' condition='policy-violation'/>",
+        ),
+        (
+            TerminationReason::Shutdown,
+            "<body xmlns='http://jabber.org/protocol/httpbind' type='terminate' condition='system-shutdown'/>",
+        ),
+    ] {
+        let response = termination_response(reason, "text/xml; charset=utf-8");
+        assert_eq!(response.body, expected.as_bytes(), "{reason:?}");
+        assert_eq!(response.content_type, "text/xml; charset=utf-8");
+    }
+}
+
+#[test]
 fn remote_stream_errors_and_maximum_rid_acknowledgements_are_well_formed() {
     // XEP-0124 section 13 specifies an empty type='terminate' body.
     // `newkey` is client-to-connection-manager key-sequence state and is

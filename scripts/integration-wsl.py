@@ -2642,7 +2642,10 @@ def create_muc_controls_room(
 
 
 def expect_orderly_websocket_close(
-    client: XmppWebSocket, reason: str, timeout: float = 3
+    client: XmppWebSocket,
+    reason: str,
+    timeout: float = 3,
+    condition: str | None = None,
 ) -> None:
     deadline = time.monotonic() + timeout
     frames = []
@@ -2659,6 +2662,15 @@ def expect_orderly_websocket_close(
         closed and any("<close " in frame for frame in frames),
         f"{reason} did not complete an orderly XMPP/WebSocket close: {frames}",
     )
+    if condition is not None:
+        # A revoked stream names why it ended before it closes (C11-02).
+        check(
+            any(
+                "<stream:error" in frame and f"<{condition} " in frame
+                for frame in frames
+            ),
+            f"{reason} did not end with the {condition} stream error: {frames}",
+        )
 
 
 def bosh_post_xml(body: str) -> bytes:
@@ -6349,7 +6361,7 @@ def run() -> None:
         "DELETE", f"/api/v1/admin/sessions/{kick_row['connection_id']}", admin_token
     )
     wait_operation(admin_token, kick_location)
-    expect_orderly_websocket_close(kick_target, "admin session kick")
+    expect_orderly_websocket_close(kick_target, "admin session kick", condition="policy-violation")
 
     kick_operation_id = kick_location.rsplit("/", 1)[1]
     status, operation_page = admin_api(
@@ -6604,7 +6616,7 @@ def run() -> None:
         status == 200 and changed.get("sessions_revoked"),
         f"password change did not report session revocation: {changed}",
     )
-    expect_orderly_websocket_close(password_target, "password change")
+    expect_orderly_websocket_close(password_target, "password change", condition="not-authorized")
     status, _ = api("GET", "/api/v1/me", token=bob_token)
     check(status == 401, "password change did not revoke the REST session")
     status, _ = api("POST", "/api/v1/login", {"username": BOB, "password": PASSWORD})
@@ -6620,7 +6632,7 @@ def run() -> None:
         "PATCH", f"/api/v1/admin/users/{bob_id}", admin_token, {"disabled": True}
     )
     wait_operation(admin_token, disable_location)
-    expect_orderly_websocket_close(disable_target, "account disable")
+    expect_orderly_websocket_close(disable_target, "account disable", condition="not-authorized")
     status, _ = api("GET", "/api/v1/me", token=rotated_login["token"])
     check(status == 401, "disabled account retained REST access")
     status, _ = api(
@@ -6650,7 +6662,9 @@ def run() -> None:
     )
     removed, _ = delete_primary.receive_until("account-remove")
     check("type='result'" in removed, f"XEP-0077 removal failed: {removed}")
-    expect_orderly_websocket_close(delete_resumable, "XEP-0077 sibling-session revocation")
+    expect_orderly_websocket_close(
+        delete_resumable, "XEP-0077 sibling-session revocation", condition="not-authorized"
+    )
     status, _ = api("GET", "/api/v1/me", token=delete_login["token"])
     check(status == 401, "XEP-0077 removal retained REST access")
     status, _ = api(

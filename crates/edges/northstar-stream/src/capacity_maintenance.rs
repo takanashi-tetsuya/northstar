@@ -69,14 +69,20 @@ impl<R: CapacityMaintenanceRepository> CapacityLeaseRenewalContext<R> {
                     && session.lifecycle.load(Ordering::Acquire) == 0
                     && !session.disconnect.is_cancelled()
             })
-            .map(|session| (session.connection_id, session.disconnect.clone()))
+            .map(|session| {
+                (
+                    session.connection_id,
+                    session.disconnect.clone(),
+                    session.termination.clone(),
+                )
+            })
             .collect::<Vec<_>>();
         // An idle node owns no lease to renew. The elected reaper handles
         // deployment-wide expiry without creating traffic on every idle node.
         if local.is_empty() {
             return Ok(true);
         }
-        let ids = local.iter().map(|(id, _)| *id).collect::<Vec<_>>();
+        let ids = local.iter().map(|(id, _, _)| *id).collect::<Vec<_>>();
         let refreshed = tokio::select! {
             _ = cancel.cancelled() => return Ok(false),
             result = tokio::time::timeout(
@@ -88,12 +94,13 @@ impl<R: CapacityMaintenanceRepository> CapacityLeaseRenewalContext<R> {
         };
         // Keep the tokens captured before the database await: a replacement
         // at the same JID must not inherit an older connection's lease loss.
-        for (connection_id, disconnect) in local {
+        for (connection_id, disconnect, termination) in local {
             if !refreshed.contains(&connection_id) {
                 self.metrics
                     .capacity_session_lease_losses_total
                     .fetch_add(1, Ordering::Relaxed);
                 tracing::error!(%connection_id, "committed route lost its PostgreSQL capacity lease; disconnecting fail closed");
+                termination.record(crate::transport::TerminationReason::Shutdown);
                 disconnect.cancel();
             }
         }

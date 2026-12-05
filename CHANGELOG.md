@@ -282,6 +282,16 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   limit; `CONNECTIONS_PER_IP_IPV6_PREFIX` (32-128, default 64) sets the prefix
   and 128 restores exact addresses. An IPv4-mapped IPv6 address now counts as
   its IPv4 address.
+- Tell a client why the server ended its session. TCP and WebSocket streams
+  now end with a stream error before closing: `conflict` when another
+  connection replaced the session, `not-authorized` after a password change,
+  credential revocation, account disable or deletion, `policy-violation` when
+  an administrator or a policy ended it, and `system-shutdown` when the server
+  is stopping or can no longer confirm the session. TCP previously closed
+  without a word, and WebSocket sent a bare `<close/>`. BOSH reports a
+  replaced or deauthorised session as `remote-stream-error` carrying the
+  stream error, instead of `system-shutdown`. Shutdown still leaves an SM
+  session resumable.
 
 ## [0.2.0] - Release notes (publication date: GitHub Releases)
 

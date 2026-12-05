@@ -146,6 +146,7 @@ pub(super) struct TestHost {
     pub publication_gate: Arc<tokio::sync::Semaphore>,
     pub reject_stanza_record: Arc<Mutex<bool>>,
     pub policy_revoke: CancellationToken,
+    pub termination: northstar_stream::transport::TerminationCause,
     pub backpressure: CancellationToken,
     pub outbound: Mutex<Option<OutboundSender>>,
     replay_service: ReplayService<ReplayStore>,
@@ -197,6 +198,7 @@ impl TestHost {
             publication_gate: Arc::new(tokio::sync::Semaphore::new(0)),
             reject_stanza_record: Arc::new(Mutex::new(false)),
             policy_revoke: CancellationToken::new(),
+            termination: Default::default(),
             backpressure: CancellationToken::new(),
             outbound: Mutex::new(None),
             proxies: [Ipv4Addr::LOCALHOST.into()],
@@ -258,7 +260,8 @@ impl TransportHost for TestHost {
             signals: SessionTerminationSignals::new(
                 self.policy_revoke.clone(),
                 self.backpressure.clone(),
-            ),
+            )
+            .with_cause(self.termination.clone()),
         }
     }
 }

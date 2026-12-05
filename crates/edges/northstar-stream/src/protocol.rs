@@ -211,6 +211,8 @@ pub struct ProtocolSession<H: SessionHost> {
     tls_generation: u64,
     _certificate_session: Option<northstar_security::tls::CertificateSessionGuard>,
     pub disconnect: tokio_util::sync::CancellationToken,
+    /// Why `disconnect` was cancelled, recorded by whoever revoked the session.
+    pub termination: crate::transport::TerminationCause,
     /// Stable owner of the durable stream row.  A resumed transport gets a
     /// fresh value so a late checkpoint from the old connection cannot win.
     pub connection_id: uuid::Uuid,
@@ -317,6 +319,9 @@ impl<H: SessionHost> crate::auth_publication::PublicationPort for SessionAuthPub
                 && session.user_agent_id == Some(intent.device)
                 && session.user_agent_epoch.is_some_and(|value| value < epoch)
             {
+                session
+                    .termination
+                    .record(crate::transport::TerminationReason::Replaced);
                 session.disconnect.cancel();
             }
         }

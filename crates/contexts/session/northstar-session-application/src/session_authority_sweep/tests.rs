@@ -45,7 +45,7 @@ fn session(
 ) -> SessionAuthoritySnapshot {
     SessionAuthoritySnapshot {
         user_id,
-        auth_generation,
+        auth_generation: crate::AuthGeneration::new(auth_generation),
         device_id: device.map(|(device_id, _)| device_id),
         device_epoch: device.and_then(|(_, epoch)| epoch),
     }
@@ -64,14 +64,14 @@ async fn one_projection_fences_missing_disabled_and_replaced_authorities() {
             (
                 active,
                 AccountAuthState {
-                    auth_generation: 7,
+                    auth_generation: crate::AuthGeneration::new(7),
                     is_disabled: false,
                 },
             ),
             (
                 disabled,
                 AccountAuthState {
-                    auth_generation: 7,
+                    auth_generation: crate::AuthGeneration::new(7),
                     is_disabled: true,
                 },
             ),
@@ -119,7 +119,7 @@ async fn a_device_without_a_published_epoch_is_replaced() {
         accounts: HashMap::from([(
             user,
             AccountAuthState {
-                auth_generation: 3,
+                auth_generation: crate::AuthGeneration::new(3),
                 is_disabled: false,
             },
         )]),

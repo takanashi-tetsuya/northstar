@@ -42,7 +42,7 @@ fn candidate(peer: &User) -> TerminalRouteCandidate {
         route: TerminalRoute {
             full_jid: PEER.to_owned(),
             account_id: peer.id,
-            auth_generation: peer.auth_generation,
+            auth_generation: peer.auth_generation.into(),
             connection_id: Uuid::new_v4(),
             node_id: None,
         },
@@ -67,7 +67,7 @@ fn live<'a>(
     TerminalPresenceRequest {
         owner_id: owner.id,
         owner: TerminalOwner::Live {
-            auth_generation: owner.auth_generation,
+            auth_generation: owner.auth_generation.into(),
             connection_id,
         },
         full_jid: SOURCE,

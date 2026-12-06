@@ -308,7 +308,7 @@ where
             if let Some(pending) = pending {
                 let replay_route = ReplayRoute {
                     recipient_id: exact.account_id,
-                    auth_generation: exact.auth_generation,
+                    auth_generation: exact.auth_generation.into(),
                     connection_id: exact.connection_id,
                     full_jid: exact.full_jid.clone(),
                 };

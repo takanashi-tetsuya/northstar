@@ -18,11 +18,15 @@ pub struct PostgresReplayRepository {
 pub struct RecoveryReplayAuthority {
     pool: PgPool,
     user_id: Uuid,
-    auth_generation: i64,
+    auth_generation: northstar_session_application::AuthGeneration,
 }
 
 impl RecoveryReplayAuthority {
-    pub fn new(pool: PgPool, user_id: Uuid, auth_generation: i64) -> Self {
+    pub fn new(
+        pool: PgPool,
+        user_id: Uuid,
+        auth_generation: northstar_session_application::AuthGeneration,
+    ) -> Self {
         Self {
             pool,
             user_id,
@@ -66,7 +70,7 @@ impl RecoveryReplayStore for PostgresRecoveryReplayStore {
     fn recovery_authority(
         &self,
         user_id: Uuid,
-        auth_generation: i64,
+        auth_generation: northstar_session_application::AuthGeneration,
     ) -> northstar_session_application::replay::RecoveryReplayAuthority {
         northstar_session_application::replay::RecoveryReplayAuthority::new(
             RecoveryReplayAuthority::new(self.pool.clone(), user_id, auth_generation),

@@ -49,7 +49,7 @@ impl PostgresSmRepository {
         &self,
         connection_id: Uuid,
         user_id: Uuid,
-        expected_auth_generation: i64,
+        expected_auth_generation: northstar_session_application::AuthGeneration,
         full_jid: &str,
         lease_seconds: u64,
         device_id: Option<Uuid>,
@@ -70,7 +70,7 @@ impl PostgresSmRepository {
         let Some(mut tx) = northstar_auth_postgres::users::lock_auth_generation_observed(
             &self.pool,
             user_id,
-            expected_auth_generation,
+            expected_auth_generation.get(),
             observation,
         )
         .await?
@@ -114,7 +114,7 @@ impl PostgresSmRepository {
                 &self.issuance,
                 user_id,
                 device_id,
-                expected_auth_generation,
+                expected_auth_generation.get(),
                 connection_id,
                 observation,
             )
@@ -139,7 +139,7 @@ impl PostgresSmRepository {
                 &self.issuance,
                 self.fast_token_secret.as_slice(),
                 user_id,
-                expected_auth_generation,
+                expected_auth_generation.get(),
                 &db_plan,
             )
             .await;
@@ -185,7 +185,7 @@ impl PostgresSmRepository {
                 northstar_auth_application::authentication::BindingPublication {
                     connection_id,
                     user_id,
-                    auth_generation: expected_auth_generation,
+                    auth_generation: expected_auth_generation.get(),
                     full_jid: full_jid.to_owned(),
                     lease_seconds,
                 },
@@ -207,7 +207,7 @@ impl PostgresSmRepository {
         let Some(mut tx) = northstar_auth_postgres::users::lock_auth_generation_observed(
             &self.pool,
             request.user_id,
-            request.expected_auth_generation,
+            request.expected_auth_generation.get(),
             observation,
         )
         .await?
@@ -220,7 +220,7 @@ impl PostgresSmRepository {
                 &self.issuance,
                 request.user_id,
                 request.user_agent_id,
-                request.expected_auth_generation,
+                request.expected_auth_generation.get(),
                 request.connection_id,
                 observation,
             )
@@ -283,7 +283,7 @@ impl PostgresSmRepository {
                 &self.issuance,
                 self.fast_token_secret.as_slice(),
                 request.user_id,
-                request.expected_auth_generation,
+                request.expected_auth_generation.get(),
                 &db_plan,
             )
             .await;
@@ -358,7 +358,7 @@ impl PostgresSmRepository {
             staged_login_epoch,
             northstar_auth_application::authentication::AuthenticationFence {
                 user_id: request.user_id,
-                auth_generation: request.expected_auth_generation,
+                auth_generation: request.expected_auth_generation.get(),
             },
         );
         if let Some(observation) = observation {
@@ -387,7 +387,7 @@ impl SmRepository for PostgresSmRepository {
             &self.entropy,
             request.token_hash,
             request.user_id,
-            request.auth_generation,
+            request.auth_generation.get(),
             request.full_jid,
             request.resource,
             request.server_domain,
@@ -573,14 +573,14 @@ impl SmRepository for PostgresSmRepository {
         &self,
         connection_id: Uuid,
         user_id: Uuid,
-        expected_auth_generation: i64,
+        expected_auth_generation: northstar_session_application::AuthGeneration,
         full_jid: &str,
         lease_seconds: u64,
     ) -> Result<BindingReservationOutcome> {
         let Some(mut tx) = northstar_auth_postgres::users::lock_auth_generation(
             &self.pool,
             user_id,
-            expected_auth_generation,
+            expected_auth_generation.get(),
         )
         .await?
         else {
@@ -616,7 +616,7 @@ impl SmRepository for PostgresSmRepository {
         &self,
         connection_id: Uuid,
         user_id: Uuid,
-        expected_auth_generation: i64,
+        expected_auth_generation: northstar_session_application::AuthGeneration,
         full_jid: &str,
         lease_seconds: u64,
         device_id: Option<Uuid>,
@@ -639,7 +639,7 @@ impl SmRepository for PostgresSmRepository {
         &self,
         connection_id: Uuid,
         user_id: Uuid,
-        expected_auth_generation: i64,
+        expected_auth_generation: northstar_session_application::AuthGeneration,
         full_jid: &str,
         lease_seconds: u64,
         device_id: Option<Uuid>,
@@ -683,7 +683,7 @@ impl SmRepository for PostgresSmRepository {
         session_id: Uuid,
         connection_id: Uuid,
         user_id: Uuid,
-        expected_auth_generation: i64,
+        expected_auth_generation: northstar_session_application::AuthGeneration,
         snapshot: &SmSessionSnapshot,
         ttl_seconds: u64,
         max_stanzas: usize,
@@ -695,7 +695,7 @@ impl SmRepository for PostgresSmRepository {
             session_id,
             connection_id,
             user_id,
-            expected_auth_generation,
+            expected_auth_generation.get(),
             &snapshot,
             ttl_seconds,
             max_stanzas,

@@ -470,7 +470,7 @@ impl<R: AuthenticationRepository> AuthenticationService<R> {
         };
         let Ok(invocation) = prepared.fast(
             user_id,
-            expected_auth_generation,
+            expected_auth_generation.into(),
             plan,
             device_id,
             connection_id,

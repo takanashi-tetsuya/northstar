@@ -20,11 +20,11 @@ test('comments and ordinary formatting are not executable authority', () => {
     'let /* comment { } */ result =\n future . await;'));
 });
 rejects('comment cannot replace root credential forwarding', 'state',
-  'self.session.sm_service.finalize_binding_observed(connection_id, user_id, expected_auth_generation, full_jid, self.config.capacity_session_lease_seconds, device_id, fast_plan, observation).await',
-  '/* self.session.sm_service.finalize_binding_observed(connection_id, user_id, expected_auth_generation, full_jid, self.config.capacity_session_lease_seconds, device_id, fast_plan, observation).await */', /state forwarding/);
+  'self.session.sm_service.finalize_binding_observed(connection_id, user_id, expected_auth_generation.into(), full_jid, self.config.capacity_session_lease_seconds, device_id, fast_plan, observation).await',
+  '/* self.session.sm_service.finalize_binding_observed(connection_id, user_id, expected_auth_generation.into(), full_jid, self.config.capacity_session_lease_seconds, device_id, fast_plan, observation).await */', /state forwarding/);
 rejects('raw string cannot replace root credential forwarding', 'state',
-  'self.session.sm_service.finalize_binding_observed(connection_id, user_id, expected_auth_generation, full_jid, self.config.capacity_session_lease_seconds, device_id, fast_plan, observation).await',
-  'r###"self.session.sm_service.finalize_binding_observed(connection_id, user_id, expected_auth_generation, full_jid, self.config.capacity_session_lease_seconds, device_id, fast_plan, observation).await"###', /state forwarding/);
+  'self.session.sm_service.finalize_binding_observed(connection_id, user_id, expected_auth_generation.into(), full_jid, self.config.capacity_session_lease_seconds, device_id, fast_plan, observation).await',
+  'r###"self.session.sm_service.finalize_binding_observed(connection_id, user_id, expected_auth_generation.into(), full_jid, self.config.capacity_session_lease_seconds, device_id, fast_plan, observation).await"###', /state forwarding/);
 rejects('publication cannot fork a detached observer', 'frame',
   'let result = future.await;',
   'tokio::spawn(async {}); let result = future.await;', /without adding a deadline/);
@@ -121,8 +121,8 @@ for (const [file, site] of [['authDb', 'FastExpired'], ['credentialSmDb', 'Bindi
     'tx.rollback().await', /exact COMMIT and rollback inventory|ignored versus propagated rollback errors/);
 }
 rejects('credential binding state must retain configured lease policy', 'state',
-  'self.session.sm_service.finalize_binding_observed(connection_id, user_id, expected_auth_generation, full_jid, self.config.capacity_session_lease_seconds, device_id, fast_plan, observation).await',
-  'self.session.sm_service.finalize_binding_observed(connection_id, user_id, expected_auth_generation, full_jid, 99, device_id, fast_plan, observation).await', /actual lease and exact resume request/);
+  'self.session.sm_service.finalize_binding_observed(connection_id, user_id, expected_auth_generation.into(), full_jid, self.config.capacity_session_lease_seconds, device_id, fast_plan, observation).await',
+  'self.session.sm_service.finalize_binding_observed(connection_id, user_id, expected_auth_generation.into(), full_jid, 99, device_id, fast_plan, observation).await', /actual lease and exact resume request/);
 
 // Reuse the bounded token-span mutation helper for auth and room guards.
 // Match the exact selected token span while tolerating whitespace and optional final commas;
@@ -248,11 +248,11 @@ rejectsRoute("route CAPS delegate preserves the queried key", "mixOutboxState",
   "session_mix_capability_in(&self.sessions, &self.caps_by_jid, &self.pending_caps, full_jid)",
   "session_mix_capability_in(&self.sessions, &self.caps_by_jid, &self.pending_caps, other_jid)");
 rejectsRoute("route activation must call the actual shared predicate", "sessionTable",
-  "if !staged_route_activation_allowed(StagedRouteActivationCheck {\n        session: StagedRouteIdentity {\n            connection_id: session.connection_id,\n            user_id: session.user_id,\n            auth_generation: session.auth_generation,\n        },\n        expected: StagedRouteIdentity {\n            connection_id,\n            user_id,\n            auth_generation,\n        },\n        same_lifecycle: Arc::ptr_eq(&session.lifecycle, lifecycle),\n        lifecycle_state: session.lifecycle.load(Ordering::Acquire),\n        session_cancelled: session.disconnect.is_cancelled(),\n        owner_cancelled: disconnect.is_cancelled(),\n    }) {\n        return false;\n    }",
+  "if !staged_route_activation_allowed(StagedRouteActivationCheck {\n        session: StagedRouteIdentity {\n            connection_id: session.connection_id,\n            user_id: session.user_id,\n            auth_generation: session.auth_generation.into(),\n        },\n        expected: StagedRouteIdentity {\n            connection_id,\n            user_id,\n            auth_generation: auth_generation.into(),\n        },\n        same_lifecycle: Arc::ptr_eq(&session.lifecycle, lifecycle),\n        lifecycle_state: session.lifecycle.load(Ordering::Acquire),\n        session_cancelled: session.disconnect.is_cancelled(),\n        owner_cancelled: disconnect.is_cancelled(),\n    }) {\n        return false;\n    }",
   "if false { return false; }", true);
 rejectsRoute("route activation passes actual staged identity", "sessionTable",
-  "session: StagedRouteIdentity { connection_id: session.connection_id, user_id: session.user_id, auth_generation: session.auth_generation, }",
-  "session: StagedRouteIdentity { connection_id, user_id, auth_generation, }");
+  "session: StagedRouteIdentity { connection_id: session.connection_id, user_id: session.user_id, auth_generation: session.auth_generation.into(), }",
+  "session: StagedRouteIdentity { connection_id, user_id, auth_generation: auth_generation.into(), }");
 rejectsRoute("route activation passes actual lifecycle identity", "sessionTable",
   "same_lifecycle: Arc::ptr_eq(&session.lifecycle, lifecycle),",
   "same_lifecycle: true,");

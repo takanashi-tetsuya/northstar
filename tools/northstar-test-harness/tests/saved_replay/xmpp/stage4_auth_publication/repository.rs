@@ -217,7 +217,7 @@ impl AuthenticationRepository for Repository {
         invocation: &CredentialInvocation<'_>,
     ) -> AuthenticationResult<CredentialCommitReceipt> {
         let result: Result<CredentialCommitReceipt> = async {
-            invocation.enter_fast(user, generation, plan, device, connection)?;
+            invocation.enter_fast(user, generation.into(), plan, device, connection)?;
             self.begin(invocation).await?;
             let stage = self.stage(invocation, connection, user, generation, device)?;
             invocation.preparation_entered(CredentialPreparation::Fast);
@@ -345,7 +345,7 @@ impl SmRepository for Repository {
         &self,
         _: Uuid,
         _: Uuid,
-        _: i64,
+        _: northstar_session_application::AuthGeneration,
         _: &str,
         _: u64,
     ) -> Result<BindingReservationOutcome> {
@@ -355,7 +355,7 @@ impl SmRepository for Repository {
         &self,
         _: Uuid,
         _: Uuid,
-        _: i64,
+        _: northstar_session_application::AuthGeneration,
         _: &str,
         _: u64,
         _: Option<Uuid>,
@@ -373,7 +373,7 @@ impl SmRepository for Repository {
         &self,
         connection: Uuid,
         user: Uuid,
-        generation: i64,
+        generation: northstar_session_application::AuthGeneration,
         key: &str,
         lease: u64,
         device: Option<Uuid>,
@@ -394,7 +394,7 @@ impl SmRepository for Repository {
             },
         );
         ensure!(reserved, "unsupported refused reservation input");
-        let stage = self.stage(invocation, connection, user, generation, device)?;
+        let stage = self.stage(invocation, connection, user, generation.get(), device)?;
         self.commit(invocation).await?;
         let receipt = CredentialCommitReceipt::new(
             None,
@@ -402,7 +402,7 @@ impl SmRepository for Repository {
             Some(BindingPublication {
                 connection_id: connection,
                 user_id: user,
-                auth_generation: generation,
+                auth_generation: generation.get(),
                 full_jid: key.to_owned(),
                 lease_seconds: lease,
             }),
@@ -429,7 +429,7 @@ impl SmRepository for Repository {
         _: Uuid,
         _: Uuid,
         _: Uuid,
-        _: i64,
+        _: northstar_session_application::AuthGeneration,
         _: &SmSessionSnapshot,
         _: u64,
         _: usize,

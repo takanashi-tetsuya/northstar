@@ -34,7 +34,7 @@ impl PendingPresenceRepository for ReplayRepositoryFake {
 fn pending_request() -> PendingPresenceReplay {
     PendingPresenceReplay {
         requester: "bob@example.test".to_owned(),
-        requester_auth_generation: Some(0),
+        requester_auth_generation: Some(northstar_session_application::AuthGeneration::new(0)),
         stanza: None,
         cursor: PendingPresenceCursor {
             created_at: Utc::now(),

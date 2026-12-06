@@ -485,9 +485,20 @@ async fn credential_attempts_survive_actual_frame_pending_timeout_and_unwind_cut
         let mut runner = Box::pin(frame.run(async move {
             let _marker = marker;
             let plan = FastCommitPlan::default();
-            let invocation =
-                prepared.fast(Uuid::from_u128(2), 7, &plan, None, Uuid::from_u128(3))?;
-            invocation.enter_fast(Uuid::from_u128(2), 7, &plan, None, Uuid::from_u128(3))?;
+            let invocation = prepared.fast(
+                Uuid::from_u128(2),
+                northstar_session_application::AuthGeneration::new(7),
+                &plan,
+                None,
+                Uuid::from_u128(3),
+            )?;
+            invocation.enter_fast(
+                Uuid::from_u128(2),
+                northstar_session_application::AuthGeneration::new(7),
+                &plan,
+                None,
+                Uuid::from_u128(3),
+            )?;
             CredentialInvocation::begin(
                 Some(&invocation),
                 std::future::ready(Ok::<(), std::io::Error>(())),
@@ -1626,7 +1637,7 @@ async fn credential_trace_retains_bounded_facts_without_private_request_receipt_
                 claim_token: claim,
                 connection_id: Uuid::from_u128(3),
                 user_id: Uuid::from_u128(2),
-                expected_auth_generation: 7,
+                expected_auth_generation: northstar_session_application::AuthGeneration::new(7),
                 client_h: 1,
                 acknowledged_count: 0,
                 peer_ip: "192.0.2.19".parse().unwrap(),
@@ -1664,7 +1675,7 @@ async fn credential_trace_retains_bounded_facts_without_private_request_receipt_
             let invocation = binding.binding(
                 Uuid::from_u128(3),
                 Uuid::from_u128(2),
-                7,
+                northstar_session_application::AuthGeneration::new(7),
                 key,
                 43,
                 None,
@@ -1673,7 +1684,7 @@ async fn credential_trace_retains_bounded_facts_without_private_request_receipt_
             invocation.enter_binding(
                 Uuid::from_u128(3),
                 Uuid::from_u128(2),
-                7,
+                northstar_session_application::AuthGeneration::new(7),
                 key,
                 43,
                 None,

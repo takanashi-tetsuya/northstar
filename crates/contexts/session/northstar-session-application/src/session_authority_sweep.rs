@@ -10,14 +10,14 @@ use uuid::Uuid;
 #[derive(Clone, Copy)]
 pub struct SessionAuthoritySnapshot {
     pub user_id: Uuid,
-    pub auth_generation: i64,
+    pub auth_generation: crate::AuthGeneration,
     pub device_id: Option<Uuid>,
     pub device_epoch: Option<i64>,
 }
 
 #[derive(Clone, Copy)]
 pub struct AccountAuthState {
-    pub auth_generation: i64,
+    pub auth_generation: crate::AuthGeneration,
     pub is_disabled: bool,
 }
 

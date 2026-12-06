@@ -9,6 +9,7 @@ pub mod publication;
 
 pub use entropy::SessionEntropy;
 pub use identity::{AccountAddress, ClusterNodeId};
+pub use northstar_auth_core::AuthGeneration;
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -112,11 +113,11 @@ impl JoinedMucMembership {
 pub struct StagedRouteIdentity {
     pub connection_id: Uuid,
     pub user_id: Uuid,
-    pub auth_generation: i64,
+    pub auth_generation: AuthGeneration,
 }
 
 impl StagedRouteIdentity {
-    pub fn new(connection_id: Uuid, user_id: Uuid, auth_generation: i64) -> Self {
+    pub fn new(connection_id: Uuid, user_id: Uuid, auth_generation: AuthGeneration) -> Self {
         Self {
             connection_id,
             user_id,
@@ -263,7 +264,7 @@ mod tests {
     fn staged_route_activation_decision() {
         let id1 = Uuid::new_v4();
         let u1 = Uuid::new_v4();
-        let session = StagedRouteIdentity::new(id1, u1, 1);
+        let session = StagedRouteIdentity::new(id1, u1, AuthGeneration::new(1));
         let expected = session;
         let check = StagedRouteActivationCheck {
             session,

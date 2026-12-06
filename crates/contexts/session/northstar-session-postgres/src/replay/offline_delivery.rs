@@ -150,7 +150,7 @@ impl RecoveryReplayAuthorizationGuard {
 pub async fn lock_recovery_replay_authorization(
     pool: &PgPool,
     user_id: Uuid,
-    expected_auth_generation: i64,
+    expected_auth_generation: northstar_session_application::AuthGeneration,
 ) -> Result<Option<RecoveryReplayAuthorizationGuard>> {
     let mut transaction = pool.begin().await?;
     // The runtime role has no UPDATE on users; the reviewed capability takes

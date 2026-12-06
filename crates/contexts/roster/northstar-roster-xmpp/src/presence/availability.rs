@@ -57,7 +57,7 @@ fn grant(scope: &str, route: ExactPresenceRoute) -> DirectedGrant {
         scope: scope.to_owned(),
         route: TerminalRoute {
             account_id: route.account_id,
-            auth_generation: route.auth_generation,
+            auth_generation: route.auth_generation.into(),
             connection_id: route.connection_id,
             full_jid: route.full_jid,
             node_id: route.node_id,

@@ -64,7 +64,7 @@ impl SessionCleanupUnavailablePorts for SessionCleanupUnavailableAdapters {
                 route: TerminalRoute {
                     full_jid: route.full_jid,
                     account_id: route.account_id,
-                    auth_generation: route.auth_generation,
+                    auth_generation: route.auth_generation.into(),
                     connection_id: route.connection_id,
                     node_id: route.node_id,
                 },

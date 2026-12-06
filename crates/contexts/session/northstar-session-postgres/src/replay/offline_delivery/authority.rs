@@ -5,12 +5,12 @@ use northstar_session_application::replay::{ReplayPreparation, ReplayRoute};
 pub(super) async fn lock_account(
     transaction: &mut Transaction<'_, Postgres>,
     recipient_id: Uuid,
-    auth_generation: i64,
+    auth_generation: northstar_session_application::AuthGeneration,
 ) -> Result<bool> {
     Ok(
         sqlx::query_scalar("SELECT northstar_lock_auth_generation($1,$2)")
             .bind(recipient_id)
-            .bind(auth_generation)
+            .bind(auth_generation.get())
             .fetch_one(&mut **transaction)
             .await?,
     )
@@ -46,7 +46,7 @@ pub(super) async fn policy_version(
     .bind(route.recipient_id)
     .bind(route.connection_id)
     .bind(selected)
-    .bind(route.auth_generation)
+    .bind(route.auth_generation.get())
     .fetch_optional(&mut **transaction)
     .await?;
     Ok(version.map(ReplayPolicyVersion))
@@ -169,7 +169,7 @@ pub(crate) async fn prepare_current_message(
           WHERE locked.auth_generation=$2 AND NOT locked.is_disabled",
     )
     .bind(route.recipient_id)
-    .bind(route.auth_generation)
+    .bind(route.auth_generation.get())
     .fetch_optional(&mut *transaction)
     .await?;
     if authorized.is_none() {

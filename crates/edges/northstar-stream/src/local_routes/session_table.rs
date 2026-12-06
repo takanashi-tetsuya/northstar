@@ -54,7 +54,7 @@ pub fn local_session_authority_snapshots_in(
             authority:
                 northstar_session_application::session_authority_sweep::SessionAuthoritySnapshot {
                     user_id: entry.user_id,
-                    auth_generation: entry.auth_generation,
+                    auth_generation: entry.auth_generation.into(),
                     device_id: entry.user_agent_id,
                     device_epoch: entry.user_agent_epoch,
                 },
@@ -142,12 +142,12 @@ pub fn activate_session_if_current_in(
         session: StagedRouteIdentity {
             connection_id: session.connection_id,
             user_id: session.user_id,
-            auth_generation: session.auth_generation,
+            auth_generation: session.auth_generation.into(),
         },
         expected: StagedRouteIdentity {
             connection_id,
             user_id,
-            auth_generation,
+            auth_generation: auth_generation.into(),
         },
         same_lifecycle: Arc::ptr_eq(&session.lifecycle, lifecycle),
         lifecycle_state: session.lifecycle.load(Ordering::Acquire),

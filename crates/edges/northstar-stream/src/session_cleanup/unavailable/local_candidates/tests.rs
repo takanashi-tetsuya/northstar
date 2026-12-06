@@ -44,7 +44,7 @@ fn grant(table: &Table, jid: &str, account: Uuid) -> DirectedGrant {
         route: TerminalRoute {
             full_jid: jid.to_owned(),
             account_id: account,
-            auth_generation: session.auth_generation,
+            auth_generation: session.auth_generation.into(),
             connection_id: session.connection_id,
             node_id: None,
         },

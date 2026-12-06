@@ -17,10 +17,22 @@ async fn observed_unbound_owner(frame: &FrameExecution, connection: Uuid) -> Kno
         .unwrap();
     let plan = FastCommitPlan::default();
     let invocation = prepared
-        .fast(Uuid::from_u128(2), 7, &plan, None, connection)
+        .fast(
+            Uuid::from_u128(2),
+            northstar_session_application::AuthGeneration::new(7),
+            &plan,
+            None,
+            connection,
+        )
         .unwrap();
     invocation
-        .enter_fast(Uuid::from_u128(2), 7, &plan, None, connection)
+        .enter_fast(
+            Uuid::from_u128(2),
+            northstar_session_application::AuthGeneration::new(7),
+            &plan,
+            None,
+            connection,
+        )
         .unwrap();
     CredentialInvocation::begin(Some(&invocation), std::future::ready(Ok::<(), ()>(())))
         .await
@@ -68,7 +80,7 @@ async fn unknown_resume_and_successful_fallback_keep_distinct_original_frame_att
             claim_token: Uuid::from_u128(22),
             connection_id: Uuid::from_u128(302),
             user_id: Uuid::from_u128(2),
-            expected_auth_generation: 7,
+            expected_auth_generation: northstar_session_application::AuthGeneration::new(7),
             client_h: 4,
             acknowledged_count: 1,
             peer_ip: "192.0.2.8".parse().unwrap(),
@@ -138,7 +150,7 @@ async fn unknown_resume_and_successful_fallback_keep_distinct_original_frame_att
         claim_token: Uuid::from_u128(22),
         connection_id: Uuid::from_u128(302),
         user_id: Uuid::from_u128(2),
-        expected_auth_generation: 7,
+        expected_auth_generation: northstar_session_application::AuthGeneration::new(7),
         client_h: 4,
         acknowledged_count: 1,
         peer_ip: "192.0.2.8".parse().unwrap(),
@@ -550,7 +562,7 @@ async fn unbound_selected_control_does_not_take_queued_bind_owner() {
         .binding(
             connection,
             Uuid::from_u128(303),
-            2,
+            northstar_session_application::AuthGeneration::new(2),
             "fixture@example.test/captured",
             120,
             Some(Uuid::from_u128(304)),
@@ -561,7 +573,7 @@ async fn unbound_selected_control_does_not_take_queued_bind_owner() {
         .enter_binding(
             connection,
             Uuid::from_u128(303),
-            2,
+            northstar_session_application::AuthGeneration::new(2),
             "fixture@example.test/captured",
             120,
             Some(Uuid::from_u128(304)),
@@ -1110,10 +1122,22 @@ async fn receipt_for_attempt(
     let prepared = attempt.prepared().expect("observed credential attempt");
     let plan = northstar_auth_application::authentication::FastCommitPlan::default();
     let invocation = prepared
-        .fast(Uuid::from_u128(2), 7, &plan, None, connection)
+        .fast(
+            Uuid::from_u128(2),
+            northstar_session_application::AuthGeneration::new(7),
+            &plan,
+            None,
+            connection,
+        )
         .unwrap();
     invocation
-        .enter_fast(Uuid::from_u128(2), 7, &plan, None, connection)
+        .enter_fast(
+            Uuid::from_u128(2),
+            northstar_session_application::AuthGeneration::new(7),
+            &plan,
+            None,
+            connection,
+        )
         .unwrap();
     CredentialInvocation::begin(Some(&invocation), std::future::ready(Ok::<(), ()>(())))
         .await

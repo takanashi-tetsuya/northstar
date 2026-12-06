@@ -53,7 +53,7 @@ fn session(
 ) -> SessionAuthoritySnapshot {
     SessionAuthoritySnapshot {
         user_id,
-        auth_generation,
+        auth_generation: auth_generation.into(),
         device_id: device.map(|(device_id, _)| device_id),
         device_epoch: device.map(|(_, epoch)| epoch),
     }
@@ -86,12 +86,12 @@ async fn one_statement_projects_requested_accounts_and_published_devices() {
     );
     let state = projection.accounts[&active];
     assert_eq!(
-        (state.auth_generation, state.is_disabled),
+        (state.auth_generation.get(), state.is_disabled),
         (generation, false)
     );
     let state = projection.accounts[&disabled];
     assert_eq!(
-        (state.auth_generation, state.is_disabled),
+        (state.auth_generation.get(), state.is_disabled),
         (disabled_generation, true)
     );
     // Only requested devices with a published epoch are projected.

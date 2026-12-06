@@ -516,7 +516,7 @@ mod tests {
             SessionCleanupAccount {
                 user_id: Uuid::new_v4(),
                 address: AccountAddress::new("alice", "example.test"),
-                auth_generation: 7,
+                auth_generation: northstar_session_application::AuthGeneration::new(7),
             },
             connection_id,
             session_id,
@@ -550,7 +550,7 @@ mod tests {
             SessionCleanupAccount {
                 user_id: Uuid::new_v4(),
                 address: AccountAddress::new("alice", "example.test"),
-                auth_generation: 1,
+                auth_generation: northstar_session_application::AuthGeneration::new(1),
             },
             first_connection,
             first_session,
@@ -563,7 +563,7 @@ mod tests {
             SessionCleanupAccount {
                 user_id: Uuid::new_v4(),
                 address: AccountAddress::new("bob", "example.test"),
-                auth_generation: 1,
+                auth_generation: northstar_session_application::AuthGeneration::new(1),
             },
             second_connection,
             second_session,
@@ -599,7 +599,7 @@ mod tests {
             SessionCleanupAccount {
                 user_id: Uuid::new_v4(),
                 address: AccountAddress::new("alice", "example.test"),
-                auth_generation: 1,
+                auth_generation: northstar_session_application::AuthGeneration::new(1),
             },
             connection_id,
             session_id,

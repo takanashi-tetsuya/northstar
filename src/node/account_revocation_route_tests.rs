@@ -126,7 +126,10 @@ fn maintenance_snapshots_include_pending_routes_and_do_not_follow_replacements()
     assert_eq!(authority.len(), 1);
     assert_eq!(authority[0].full_jid, key);
     assert_eq!(authority[0].authority.user_id, user_id);
-    assert_eq!(authority[0].authority.auth_generation, 4);
+    assert_eq!(
+        authority[0].authority.auth_generation,
+        northstar_session_core::AuthGeneration::new(4)
+    );
     assert_eq!(authority[0].authority.device_id, Some(device_id));
     assert_eq!(authority[0].authority.device_epoch, Some(2));
 

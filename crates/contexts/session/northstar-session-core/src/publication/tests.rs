@@ -38,7 +38,7 @@ async fn prepare_empty_fast_result(invocation: &CredentialInvocation<'_>, prepar
     invocation
         .enter_fast(
             Uuid::from_u128(2),
-            7,
+            crate::AuthGeneration::new(7),
             &FastCommitPlan::default(),
             None,
             Uuid::from_u128(3),
@@ -91,7 +91,7 @@ fn credential_joins_preserve_actual_construction_return_and_transfer_cuts() {
         let invocation = prepared
             .fast(
                 Uuid::from_u128(2),
-                7,
+                crate::AuthGeneration::new(7),
                 &FastCommitPlan::default(),
                 None,
                 Uuid::from_u128(3),
@@ -158,7 +158,7 @@ fn credential_joins_expose_swapped_raw_returns_after_anchored_construction() {
             prepared
                 .fast(
                     Uuid::from_u128(2),
-                    7,
+                    crate::AuthGeneration::new(7),
                     &FastCommitPlan::default(),
                     None,
                     Uuid::from_u128(3),
@@ -259,7 +259,7 @@ fn credential_transfer_remains_distinct_from_publication_begin_after_bosh_exposu
         let invocation = prepared
             .fast(
                 Uuid::from_u128(2),
-                7,
+                crate::AuthGeneration::new(7),
                 &FastCommitPlan::default(),
                 None,
                 connection,
@@ -344,7 +344,7 @@ fn credential_acknowledgement_and_receipt_instance_are_independent_authority() {
             let invocation = prepared
                 .fast(
                     Uuid::from_u128(2),
-                    7,
+                    crate::AuthGeneration::new(7),
                     &FastCommitPlan::default(),
                     None,
                     Uuid::from_u128(3),
@@ -391,7 +391,7 @@ fn credential_matching_receipt_transfers_only_its_original_attempt() {
         let invocation = prepared
             .fast(
                 Uuid::from_u128(2),
-                7,
+                crate::AuthGeneration::new(7),
                 &FastCommitPlan::default(),
                 None,
                 Uuid::from_u128(3),
@@ -441,7 +441,7 @@ fn credential_generation_helper_retains_exact_query_and_rollback_results() {
             let invocation = prepared
                 .fast(
                     Uuid::from_u128(2),
-                    7,
+                    crate::AuthGeneration::new(7),
                     &FastCommitPlan::default(),
                     None,
                     Uuid::from_u128(3),
@@ -450,7 +450,7 @@ fn credential_generation_helper_retains_exact_query_and_rollback_results() {
             invocation
                 .enter_fast(
                     Uuid::from_u128(2),
-                    7,
+                    crate::AuthGeneration::new(7),
                     &FastCommitPlan::default(),
                     None,
                     Uuid::from_u128(3),
@@ -525,7 +525,7 @@ fn credential_begin_and_query_error_or_pending_do_not_invent_rollback() {
             let invocation = prepared
                 .fast(
                     Uuid::from_u128(2),
-                    7,
+                    crate::AuthGeneration::new(7),
                     &FastCommitPlan::default(),
                     None,
                     Uuid::from_u128(3),
@@ -534,7 +534,7 @@ fn credential_begin_and_query_error_or_pending_do_not_invent_rollback() {
             invocation
                 .enter_fast(
                     Uuid::from_u128(2),
-                    7,
+                    crate::AuthGeneration::new(7),
                     &FastCommitPlan::default(),
                     None,
                     Uuid::from_u128(3),
@@ -606,7 +606,7 @@ fn credential_duplicate_and_late_operations_never_poll_or_replace_first_facts() 
             let invocation = prepared
                 .fast(
                     Uuid::from_u128(2),
-                    7,
+                    crate::AuthGeneration::new(7),
                     &FastCommitPlan::default(),
                     None,
                     Uuid::from_u128(3),
@@ -685,7 +685,7 @@ fn credential_duplicate_and_late_operations_never_poll_or_replace_first_facts() 
         let invocation = prepared
             .fast(
                 Uuid::from_u128(2),
-                7,
+                crate::AuthGeneration::new(7),
                 &FastCommitPlan::default(),
                 None,
                 Uuid::from_u128(3),
@@ -752,7 +752,7 @@ fn credential_commit_entry_freezes_preparation_and_stage_identity() {
         let invocation = prepared
             .fast(
                 Uuid::from_u128(2),
-                7,
+                crate::AuthGeneration::new(7),
                 &FastCommitPlan::default(),
                 None,
                 Uuid::from_u128(3),
@@ -809,7 +809,7 @@ fn credential_stage_error_keeps_original_sql_operation_and_device_roles() {
         let invocation = prepared
             .fast(
                 Uuid::from_u128(2),
-                7,
+                crate::AuthGeneration::new(7),
                 &plan,
                 Some(Uuid::from_u128(4)),
                 Uuid::from_u128(3),
@@ -818,7 +818,7 @@ fn credential_stage_error_keeps_original_sql_operation_and_device_roles() {
         invocation
             .enter_fast(
                 Uuid::from_u128(2),
-                7,
+                crate::AuthGeneration::new(7),
                 &plan,
                 Some(Uuid::from_u128(4)),
                 Uuid::from_u128(3),
@@ -932,7 +932,7 @@ fn credential_refusal_sites_preserve_rollback_propagation_and_never_authorize_co
                 claim_token: Uuid::from_u128(8),
                 connection_id: Uuid::from_u128(3),
                 user_id: Uuid::from_u128(2),
-                expected_auth_generation: 7,
+                expected_auth_generation: crate::AuthGeneration::new(7),
                 client_h: 1,
                 acknowledged_count: 0,
                 peer_ip: "192.0.2.1".parse().unwrap(),
@@ -945,13 +945,17 @@ fn credential_refusal_sites_preserve_rollback_propagation_and_never_authorize_co
                 fast_plan: Some(&plan),
             };
             let invocation = match kind {
-                CredentialKind::UnboundFast => {
-                    prepared.fast(Uuid::from_u128(2), 7, &plan, None, Uuid::from_u128(3))
-                }
+                CredentialKind::UnboundFast => prepared.fast(
+                    Uuid::from_u128(2),
+                    crate::AuthGeneration::new(7),
+                    &plan,
+                    None,
+                    Uuid::from_u128(3),
+                ),
                 CredentialKind::Binding => prepared.binding(
                     Uuid::from_u128(3),
                     Uuid::from_u128(2),
-                    7,
+                    crate::AuthGeneration::new(7),
                     "private@example.test/resource",
                     43,
                     Some(Uuid::from_u128(4)),
@@ -961,13 +965,17 @@ fn credential_refusal_sites_preserve_rollback_propagation_and_never_authorize_co
             }
             .unwrap();
             match kind {
-                CredentialKind::UnboundFast => {
-                    invocation.enter_fast(Uuid::from_u128(2), 7, &plan, None, Uuid::from_u128(3))
-                }
+                CredentialKind::UnboundFast => invocation.enter_fast(
+                    Uuid::from_u128(2),
+                    crate::AuthGeneration::new(7),
+                    &plan,
+                    None,
+                    Uuid::from_u128(3),
+                ),
                 CredentialKind::Binding => invocation.enter_binding(
                     Uuid::from_u128(3),
                     Uuid::from_u128(2),
-                    7,
+                    crate::AuthGeneration::new(7),
                     "private@example.test/resource",
                     43,
                     Some(Uuid::from_u128(4)),
@@ -1113,7 +1121,7 @@ fn credential_incomplete_preparation_rejects_commit_without_polling_and_keeps_er
         let invocation = prepared
             .fast(
                 Uuid::from_u128(2),
-                7,
+                crate::AuthGeneration::new(7),
                 &FastCommitPlan::default(),
                 None,
                 Uuid::from_u128(3),
@@ -1122,7 +1130,7 @@ fn credential_incomplete_preparation_rejects_commit_without_polling_and_keeps_er
         invocation
             .enter_fast(
                 Uuid::from_u128(2),
-                7,
+                crate::AuthGeneration::new(7),
                 &FastCommitPlan::default(),
                 None,
                 Uuid::from_u128(3),
@@ -1665,7 +1673,7 @@ fn publication_and_credential_commands_keep_original_identity_and_phase() {
                 claim_token: Uuid::from_u128(8),
                 connection_id: connection,
                 user_id: user,
-                expected_auth_generation: 7,
+                expected_auth_generation: crate::AuthGeneration::new(7),
                 client_h: 11,
                 acknowledged_count: 2,
                 peer_ip: "192.0.2.7".parse().unwrap(),
@@ -1681,26 +1689,36 @@ fn publication_and_credential_commands_keep_original_identity_and_phase() {
                 prepared.binding(
                     connection,
                     user,
-                    7,
+                    crate::AuthGeneration::new(7),
                     "alice@example.test/phone",
                     43,
                     Some(device),
                     Some(&plan),
                 )
             } else {
-                prepared.fast(user, 7, &plan, Some(device), connection)
+                prepared.fast(
+                    user,
+                    crate::AuthGeneration::new(7),
+                    &plan,
+                    Some(device),
+                    connection,
+                )
             };
             assert!(wrong_kind.is_err(), "{kind:?}: wrong kind");
             let mut foreign_request = request();
             foreign_request.connection_id = Uuid::from_u128(99);
             let wrong_connection = match kind {
-                CredentialKind::UnboundFast => {
-                    prepared.fast(user, 7, &plan, Some(device), foreign_request.connection_id)
-                }
+                CredentialKind::UnboundFast => prepared.fast(
+                    user,
+                    crate::AuthGeneration::new(7),
+                    &plan,
+                    Some(device),
+                    foreign_request.connection_id,
+                ),
                 CredentialKind::Binding => prepared.binding(
                     foreign_request.connection_id,
                     user,
-                    7,
+                    crate::AuthGeneration::new(7),
                     "alice@example.test/phone",
                     43,
                     Some(device),
@@ -1714,13 +1732,17 @@ fn publication_and_credential_commands_keep_original_identity_and_phase() {
                 .observation()
                 .handler_returned(HandlerReturn::Completed);
             let after_handler = match kind {
-                CredentialKind::UnboundFast => {
-                    retired.fast(user, 7, &plan, Some(device), connection)
-                }
+                CredentialKind::UnboundFast => retired.fast(
+                    user,
+                    crate::AuthGeneration::new(7),
+                    &plan,
+                    Some(device),
+                    connection,
+                ),
                 CredentialKind::Binding => retired.binding(
                     connection,
                     user,
-                    7,
+                    crate::AuthGeneration::new(7),
                     "alice@example.test/phone",
                     43,
                     Some(device),
@@ -1730,13 +1752,17 @@ fn publication_and_credential_commands_keep_original_identity_and_phase() {
             };
             assert!(after_handler.is_err(), "{kind:?}: handler finished");
             let invocation = match kind {
-                CredentialKind::UnboundFast => {
-                    prepared.fast(user, 7, &plan, Some(device), connection)
-                }
+                CredentialKind::UnboundFast => prepared.fast(
+                    user,
+                    crate::AuthGeneration::new(7),
+                    &plan,
+                    Some(device),
+                    connection,
+                ),
                 CredentialKind::Binding => prepared.binding(
                     connection,
                     user,
-                    7,
+                    crate::AuthGeneration::new(7),
                     "alice@example.test/phone",
                     43,
                     Some(device),
@@ -1800,7 +1826,10 @@ fn publication_and_credential_commands_keep_original_identity_and_phase() {
                 let mut jid = "alice@example.test/phone";
                 match label {
                     "user" => actual.user_id = Uuid::from_u128(99),
-                    "generation" => actual.expected_auth_generation += 1,
+                    "generation" => {
+                        actual.expected_auth_generation =
+                            crate::AuthGeneration::new(actual.expected_auth_generation.get() + 1)
+                    }
                     "connection" => actual.connection_id = Uuid::from_u128(99),
                     "device" => actual.user_agent_id = None,
                     "token" => actual_plan.token = None,
@@ -1869,13 +1898,17 @@ fn publication_and_credential_commands_keep_original_identity_and_phase() {
                 );
             }
             match kind {
-                CredentialKind::UnboundFast => {
-                    invocation.enter_fast(user, 7, &plan, Some(device), connection)
-                }
+                CredentialKind::UnboundFast => invocation.enter_fast(
+                    user,
+                    crate::AuthGeneration::new(7),
+                    &plan,
+                    Some(device),
+                    connection,
+                ),
                 CredentialKind::Binding => invocation.enter_binding(
                     connection,
                     user,
-                    7,
+                    crate::AuthGeneration::new(7),
                     "alice@example.test/phone",
                     43,
                     Some(device),
@@ -1889,13 +1922,17 @@ fn publication_and_credential_commands_keep_original_identity_and_phase() {
                 "{kind:?}: original request"
             );
             let duplicate = match kind {
-                CredentialKind::UnboundFast => {
-                    prepared.fast(user, 7, &plan, Some(device), connection)
-                }
+                CredentialKind::UnboundFast => prepared.fast(
+                    user,
+                    crate::AuthGeneration::new(7),
+                    &plan,
+                    Some(device),
+                    connection,
+                ),
                 CredentialKind::Binding => prepared.binding(
                     connection,
                     user,
-                    7,
+                    crate::AuthGeneration::new(7),
                     "alice@example.test/phone",
                     43,
                     Some(device),
@@ -1941,7 +1978,7 @@ fn publication_and_credential_commands_keep_original_identity_and_phase() {
                 claim_token: Uuid::from_u128(8),
                 connection_id: connection,
                 user_id: user,
-                expected_auth_generation: 7,
+                expected_auth_generation: crate::AuthGeneration::new(7),
                 client_h: 11,
                 acknowledged_count: 2,
                 peer_ip: "192.0.2.7".parse().unwrap(),
@@ -1954,13 +1991,17 @@ fn publication_and_credential_commands_keep_original_identity_and_phase() {
                 fast_plan: Some(&plan),
             };
             let invocation = match kind {
-                CredentialKind::UnboundFast => {
-                    prepared.fast(user, 7, &plan, Some(device), connection)
-                }
+                CredentialKind::UnboundFast => prepared.fast(
+                    user,
+                    crate::AuthGeneration::new(7),
+                    &plan,
+                    Some(device),
+                    connection,
+                ),
                 CredentialKind::Binding => prepared.binding(
                     connection,
                     user,
-                    7,
+                    crate::AuthGeneration::new(7),
                     "alice@example.test/phone",
                     43,
                     Some(device),
@@ -1970,13 +2011,17 @@ fn publication_and_credential_commands_keep_original_identity_and_phase() {
             }
             .unwrap();
             match kind {
-                CredentialKind::UnboundFast => {
-                    invocation.enter_fast(user, 7, &plan, Some(device), connection)
-                }
+                CredentialKind::UnboundFast => invocation.enter_fast(
+                    user,
+                    crate::AuthGeneration::new(7),
+                    &plan,
+                    Some(device),
+                    connection,
+                ),
                 CredentialKind::Binding => invocation.enter_binding(
                     connection,
                     user,
-                    7,
+                    crate::AuthGeneration::new(7),
                     "alice@example.test/phone",
                     43,
                     Some(device),
@@ -2070,7 +2115,13 @@ fn publication_and_credential_commands_keep_original_identity_and_phase() {
             let prepared =
                 PreparedCredential::new(frame, connection, 0, CredentialKind::UnboundFast);
             let invocation = prepared
-                .fast(user, 7, &FastCommitPlan::default(), None, connection)
+                .fast(
+                    user,
+                    crate::AuthGeneration::new(7),
+                    &FastCommitPlan::default(),
+                    None,
+                    connection,
+                )
                 .unwrap();
             prepare_empty_fast(&invocation).await;
             let ready = Cell::new(None);
@@ -2144,7 +2195,13 @@ fn publication_and_credential_commands_keep_original_identity_and_phase() {
             let prepared =
                 PreparedCredential::new(frame, connection, 0, CredentialKind::UnboundFast);
             let invocation = prepared
-                .fast(user, 7, &FastCommitPlan::default(), None, connection)
+                .fast(
+                    user,
+                    crate::AuthGeneration::new(7),
+                    &FastCommitPlan::default(),
+                    None,
+                    connection,
+                )
                 .unwrap();
             prepare_empty_fast(&invocation).await;
             let receipt = CredentialCommitReceipt::new(None, None, None);

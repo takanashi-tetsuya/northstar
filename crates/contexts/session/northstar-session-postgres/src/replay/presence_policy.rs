@@ -57,7 +57,9 @@ async fn pending_presence_rows(
         .into_iter()
         .map(|row| PendingPresenceReplay {
             requester: row.get("requester"),
-            requester_auth_generation: row.get("auth_generation"),
+            requester_auth_generation: row
+                .get::<Option<i64>, _>("auth_generation")
+                .map(northstar_session_application::AuthGeneration::new),
             stanza: row.get("stanza"),
             cursor: PendingPresenceCursor {
                 created_at: row.get("created_at"),
@@ -271,7 +273,7 @@ async fn pending_presence_snapshot(
             AND recipient.username=$3 AND NOT recipient.is_disabled",
     )
     .bind(recipient_id)
-    .bind(authority.route.auth_generation)
+    .bind(authority.route.auth_generation.get())
     .bind(full_jid.localpart())
     .bind(authority.route.connection_id)
     .fetch_optional(&mut *transaction)

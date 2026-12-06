@@ -979,6 +979,7 @@ digraph compile_time {
   "northstar-auth-core" -> "northstar-xmpp-types";
   "northstar-auth-core" -> "pbkdf2";
   "northstar-auth-core" -> "rand";
+  "northstar-auth-core" -> "serde";
   "northstar-auth-core" -> "sha1";
   "northstar-auth-core" -> "sha2";
   "northstar-auth-core" -> "uuid";

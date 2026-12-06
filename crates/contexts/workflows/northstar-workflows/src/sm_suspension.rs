@@ -30,7 +30,7 @@ impl SmSuspensionRepository for PostgresSmSuspensionRepository {
             request.session_id,
             request.connection_id,
             request.user_id,
-            request.auth_generation,
+            request.auth_generation.get(),
             &snapshot,
             request.ttl_seconds,
             limits.max_stanzas,

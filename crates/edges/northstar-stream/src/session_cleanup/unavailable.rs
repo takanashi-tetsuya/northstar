@@ -205,7 +205,7 @@ where
                 let exact = ExactMessageRoute {
                     full_jid: route.full_jid.clone(),
                     account_id: route.account_id,
-                    auth_generation: route.auth_generation,
+                    auth_generation: route.auth_generation.get(),
                     connection_id: route.connection_id,
                     node_id: None,
                     priority: None,

@@ -16,6 +16,7 @@ pub mod channel_binding;
 pub mod credential;
 pub mod entropy;
 pub mod fast;
+pub mod generation;
 pub mod password;
 pub mod sasl;
 pub mod scram;
@@ -30,6 +31,7 @@ pub use fast::{
     derive_fast_token, fast_channel_binding_name, fast_proof, is_fast_mechanism, verify_fast_proof,
     FastMechanism, FastTokenSlot, FAST_MECHANISMS,
 };
+pub use generation::AuthGeneration;
 pub use password::{
     constant_time_bytes_eq, hash_password, hash_password_with,
     is_password_verifier_integrity_error, new_session_token, new_session_token_with,

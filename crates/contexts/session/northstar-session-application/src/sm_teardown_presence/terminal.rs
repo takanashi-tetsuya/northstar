@@ -16,7 +16,7 @@ pub struct DirectedGrant {
 pub struct TerminalRoute {
     pub full_jid: String,
     pub account_id: Uuid,
-    pub auth_generation: i64,
+    pub auth_generation: crate::AuthGeneration,
     pub connection_id: Uuid,
     pub node_id: Option<String>,
 }
@@ -55,7 +55,7 @@ impl DirectedGrant {
                 && (scope.resourcepart().is_none() || scope == route)
                 && !grant.route.account_id.is_nil()
                 && !grant.route.connection_id.is_nil()
-                && grant.route.auth_generation >= 0
+                && grant.route.auth_generation.get() >= 0
                 && grant
                     .route
                     .node_id
@@ -77,7 +77,7 @@ impl DirectedGrant {
 #[derive(Clone, Copy)]
 pub enum TerminalOwner {
     Live {
-        auth_generation: i64,
+        auth_generation: crate::AuthGeneration,
         connection_id: Uuid,
     },
     Suspended {

@@ -214,7 +214,7 @@ pub(super) async fn maintenance_once<A: ClusterAdapters>(
             None => continue,
             Some(StaleAuthority::Credential) => {
                 let generation = snapshot.authority.auth_generation;
-                tracing::warn!(%full_jid, %user_id, auth_generation = generation, "disconnecting credential-stale live session");
+                tracing::warn!(%full_jid, %user_id, auth_generation = generation.get(), "disconnecting credential-stale live session");
                 TerminationReason::CredentialRevoked
             }
             Some(StaleAuthority::ReplacedDevice) => {

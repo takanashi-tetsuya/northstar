@@ -266,7 +266,7 @@ impl super::SmRepository for ResumeRepository {
         &self,
         _connection_id: Uuid,
         _user_id: Uuid,
-        _expected_auth_generation: i64,
+        _expected_auth_generation: crate::AuthGeneration,
         _full_jid: &str,
         _lease_seconds: u64,
     ) -> Result<BindingReservationOutcome> {
@@ -277,7 +277,7 @@ impl super::SmRepository for ResumeRepository {
         &self,
         _connection_id: Uuid,
         _user_id: Uuid,
-        _expected_auth_generation: i64,
+        _expected_auth_generation: crate::AuthGeneration,
         _full_jid: &str,
         _lease_seconds: u64,
         _device_id: Option<Uuid>,
@@ -296,7 +296,7 @@ impl super::SmRepository for ResumeRepository {
         &self,
         connection_id: Uuid,
         user_id: Uuid,
-        expected_auth_generation: i64,
+        expected_auth_generation: crate::AuthGeneration,
         full_jid: &str,
         lease_seconds: u64,
         device_id: Option<Uuid>,
@@ -325,7 +325,7 @@ impl super::SmRepository for ResumeRepository {
             (
                 Uuid::from_u128(3),
                 Uuid::from_u128(2),
-                7,
+                crate::AuthGeneration::new(7),
                 "private@example.test/resource",
                 43
             )
@@ -347,7 +347,7 @@ impl super::SmRepository for ResumeRepository {
             Some(northstar_auth_core::credential::BindingPublication {
                 connection_id,
                 user_id,
-                auth_generation: expected_auth_generation,
+                auth_generation: expected_auth_generation.get(),
                 full_jid: full_jid.to_owned(),
                 lease_seconds,
             }),
@@ -408,7 +408,7 @@ impl super::SmRepository for ResumeRepository {
             Some(stage),
             northstar_auth_core::credential::AuthenticationFence {
                 user_id: request.user_id,
-                auth_generation: request.expected_auth_generation,
+                auth_generation: request.expected_auth_generation.get(),
             },
         );
         invocation.constructed(&receipt);
@@ -431,7 +431,7 @@ impl super::SmRepository for ResumeRepository {
         _session_id: Uuid,
         _connection_id: Uuid,
         _user_id: Uuid,
-        _expected_auth_generation: i64,
+        _expected_auth_generation: crate::AuthGeneration,
         _snapshot: &super::SmSessionSnapshot,
         _ttl_seconds: u64,
         _max_stanzas: usize,
@@ -459,7 +459,7 @@ impl ResumeRepository {
         invocation: &CredentialInvocation<'_>,
         connection_id: Uuid,
         user_id: Uuid,
-        auth_generation: i64,
+        auth_generation: crate::AuthGeneration,
     ) -> northstar_auth_core::credential::StagedLoginEpoch {
         invocation
             .preparation_entered(northstar_session_core::publication::CredentialPreparation::Stage);
@@ -467,7 +467,7 @@ impl ResumeRepository {
             operation_id: Uuid::from_u128(5),
             connection_id,
             user_id,
-            auth_generation,
+            auth_generation: auth_generation.get(),
             device_id: self.device,
             epoch: 19,
         };
@@ -536,7 +536,7 @@ async fn observed_sm_services_preserve_exact_requests_and_commit_cuts() {
                         .finalize_binding_observed(
                             Uuid::from_u128(3),
                             Uuid::from_u128(2),
-                            7,
+                            crate::AuthGeneration::new(7),
                             "private@example.test/resource",
                             43,
                             Some(Uuid::from_u128(4)),
@@ -555,7 +555,7 @@ async fn observed_sm_services_preserve_exact_requests_and_commit_cuts() {
                                 claim_token: Uuid::from_u128(8),
                                 connection_id: Uuid::from_u128(3),
                                 user_id: Uuid::from_u128(2),
-                                expected_auth_generation: 7,
+                                expected_auth_generation: crate::AuthGeneration::new(7),
                                 client_h: 11,
                                 acknowledged_count: 2,
                                 peer_ip: "192.0.2.7".parse().unwrap(),
@@ -702,7 +702,7 @@ async fn observed_finalization_rejects_mismatched_preparation_without_fallback()
                     .finalize_binding_observed(
                         Uuid::from_u128(3),
                         Uuid::from_u128(2),
-                        7,
+                        crate::AuthGeneration::new(7),
                         "private@example.test/resource",
                         43,
                         Some(Uuid::from_u128(4)),
@@ -718,7 +718,7 @@ async fn observed_finalization_rejects_mismatched_preparation_without_fallback()
                             claim_token: Uuid::from_u128(8),
                             connection_id: Uuid::from_u128(3),
                             user_id: Uuid::from_u128(2),
-                            expected_auth_generation: 7,
+                            expected_auth_generation: crate::AuthGeneration::new(7),
                             client_h: 11,
                             acknowledged_count: 2,
                             peer_ip: "192.0.2.7".parse().unwrap(),

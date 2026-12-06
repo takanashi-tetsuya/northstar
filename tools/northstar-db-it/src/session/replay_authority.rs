@@ -84,7 +84,7 @@ impl Fixture {
             .start(
                 ReplayRoute {
                     recipient_id,
-                    auth_generation,
+                    auth_generation: auth_generation.into(),
                     connection_id: Uuid::new_v4(),
                     full_jid: RESOURCE.to_owned(),
                 },
@@ -562,7 +562,7 @@ async fn replay_revalidates_block_active_default_roster_and_password() {
             "password" => assert!(apply_password_credentials_in_tx(
                 &mut lock,
                 owner,
-                route.auth_generation,
+                route.auth_generation.get(),
                 replacement.take().unwrap(),
             )
             .await

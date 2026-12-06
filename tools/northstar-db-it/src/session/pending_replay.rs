@@ -161,7 +161,7 @@ impl Fixture {
 fn route(actor: RosterActor) -> ReplayRoute {
     ReplayRoute {
         recipient_id: actor.account_id,
-        auth_generation: actor.auth_generation,
+        auth_generation: actor.auth_generation.into(),
         connection_id: actor.connection_id,
         full_jid: actor.full_jid,
     }
@@ -197,7 +197,7 @@ async fn pending_handoff_rechecks_cancellation_and_accepts_the_new_request() {
     let old = fixture.pending(&route, false).await;
     let (resource, mut queue) = test_online_session(
         route.recipient_id,
-        route.auth_generation,
+        route.auth_generation.get(),
         route.connection_id,
         "phone",
         2,
@@ -345,7 +345,7 @@ async fn pending_handoff_rechecks_requester_disablement_and_recreation() {
         .await
         .unwrap());
     let stale = ReplayRoute {
-        auth_generation: route.auth_generation + 1,
+        auth_generation: (route.auth_generation.get() + 1).into(),
         ..route.clone()
     };
     assert!(!fixture

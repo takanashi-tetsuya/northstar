@@ -74,7 +74,7 @@ pub async fn deliver_exact_directed<H: PresenceDeliveryHost>(
             .iter()
             .map(|grant| ExactPresenceRoute {
                 account_id: grant.route.account_id,
-                auth_generation: grant.route.auth_generation,
+                auth_generation: grant.route.auth_generation.get(),
                 connection_id: grant.route.connection_id,
                 full_jid: grant.route.full_jid.clone(),
                 node_id: grant.route.node_id.clone(),
@@ -126,7 +126,7 @@ pub async fn deliver_exact_directed<H: PresenceDeliveryHost>(
                 grant.route.connection_id == route.connection_id
                     && grant.route.full_jid == route.full_jid
                     && grant.route.account_id == route.account_id
-                    && grant.route.auth_generation == route.auth_generation
+                    && grant.route.auth_generation.get() == route.auth_generation
             });
         if new_grant && free_slots == 0 {
             outcome.at_capacity = true;
@@ -272,7 +272,7 @@ pub fn directed_presence_recipient<H: PresenceDeliveryHost>(
                             .any(|(jid, current)| {
                                 grant.route.full_jid == jid
                                     && grant.route.account_id == current.user_id
-                                    && grant.route.auth_generation == current.auth_generation
+                                    && grant.route.auth_generation.get() == current.auth_generation
                                     && grant.route.connection_id == current.connection_id
                             })
                     }

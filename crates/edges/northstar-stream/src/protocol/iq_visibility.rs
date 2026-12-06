@@ -150,7 +150,7 @@ fn has_directed_grant(
                         fence
                             == RequesterFence {
                                 account_id: grant.route.account_id,
-                                auth_generation: grant.route.auth_generation,
+                                auth_generation: grant.route.auth_generation.get(),
                                 connection_id: grant.route.connection_id,
                             }
                     })

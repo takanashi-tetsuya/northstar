@@ -658,7 +658,7 @@ impl<H: SessionHost> ProtocolSession<H> {
                     &user.username,
                     self.host.local_domain(),
                 ),
-                auth_generation: user.auth_generation,
+                auth_generation: user.auth_generation.into(),
             }
         })
     }

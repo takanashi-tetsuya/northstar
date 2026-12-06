@@ -462,7 +462,7 @@ async fn resume_rebuilds_only_the_new_selector_while_old_clear_and_reaper_overla
             claim_token: claim.claim_token,
             connection_id: new,
             user_id: owner,
-            expected_auth_generation: fixture.actor.auth_generation,
+            expected_auth_generation: fixture.actor.auth_generation.into(),
             client_h: 0,
             acknowledged_count: 0,
             peer_ip: suspended.peer_ip,

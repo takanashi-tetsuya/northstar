@@ -281,7 +281,7 @@ mod authentication_ports {
             _invocation
                 .enter_fast(
                     _user_id,
-                    _expected_auth_generation,
+                    _expected_auth_generation.into(),
                     _plan,
                     _device_id,
                     _connection_id,
@@ -534,13 +534,16 @@ mod sm_ports {
             &self,
             _connection_id: Uuid,
             _user_id: Uuid,
-            _expected_auth_generation: i64,
+            _expected_auth_generation: northstar_session_application::AuthGeneration,
             _full_jid: &str,
             _lease_seconds: u64,
         ) -> Result<BindingReservationOutcome> {
             assert_eq!(_connection_id, Uuid::from_u128(302));
             assert_eq!(_user_id, Uuid::from_u128(303));
-            assert_eq!(_expected_auth_generation, 2);
+            assert_eq!(
+                _expected_auth_generation,
+                northstar_session_application::AuthGeneration::new(2)
+            );
             assert!(
                 _full_jid == "fixture@example.test/captured"
                     || _full_jid.starts_with("fixture@example.test/captured/")
@@ -556,7 +559,7 @@ mod sm_ports {
             &self,
             _connection_id: Uuid,
             _user_id: Uuid,
-            _expected_auth_generation: i64,
+            _expected_auth_generation: northstar_session_application::AuthGeneration,
             _full_jid: &str,
             _lease_seconds: u64,
             _device_id: Option<Uuid>,
@@ -578,7 +581,7 @@ mod sm_ports {
             &self,
             _connection_id: Uuid,
             _user_id: Uuid,
-            _expected_auth_generation: i64,
+            _expected_auth_generation: northstar_session_application::AuthGeneration,
             _full_jid: &str,
             _lease_seconds: u64,
             _device_id: Option<Uuid>,
@@ -618,7 +621,7 @@ mod sm_ports {
             _session_id: Uuid,
             _connection_id: Uuid,
             _user_id: Uuid,
-            _expected_auth_generation: i64,
+            _expected_auth_generation: northstar_session_application::AuthGeneration,
             _snapshot: &SmSessionSnapshot,
             _ttl_seconds: u64,
             _max_stanzas: usize,

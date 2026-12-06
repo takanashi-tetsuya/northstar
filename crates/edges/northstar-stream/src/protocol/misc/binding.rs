@@ -137,7 +137,7 @@ impl<H: SessionHost> ProtocolSession<H> {
             .attempt(self.host.sm_service().reserve_binding(
                 self.connection_id,
                 user.id,
-                user.auth_generation,
+                user.auth_generation.into(),
                 &key,
                 self.host.capacity_session_lease_seconds(),
             ))

@@ -34,7 +34,7 @@ impl SessionAuthoritySweepRepository for PostgresSessionAuthoritySweepRepository
                     (
                         user_id,
                         AccountAuthState {
-                            auth_generation: state.auth_generation,
+                            auth_generation: state.auth_generation.into(),
                             is_disabled: state.is_disabled,
                         },
                     )

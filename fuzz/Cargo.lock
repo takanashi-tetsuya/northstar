@@ -629,6 +629,7 @@ dependencies = [
  "northstar-xmpp-types",
  "pbkdf2",
  "rand",
+ "serde",
  "sha1",
  "sha2",
  "uuid",

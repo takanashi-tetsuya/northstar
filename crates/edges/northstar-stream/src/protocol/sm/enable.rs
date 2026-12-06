@@ -109,7 +109,7 @@ impl<H: SessionHost> ProtocolSession<H> {
                     .create_session(SmSessionCreationRequest {
                         token_hash: &token_hash,
                         user_id: user.id,
-                        auth_generation: user.auth_generation,
+                        auth_generation: user.auth_generation.into(),
                         full_jid: &full_jid,
                         resource,
                         server_domain: self.host.local_domain(),

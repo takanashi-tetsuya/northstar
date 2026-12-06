@@ -92,7 +92,7 @@ impl AuthenticationRepository for CredentialRepository {
         invocation
             .enter_fast(
                 user_id,
-                expected_auth_generation,
+                expected_auth_generation.into(),
                 plan,
                 device_id,
                 connection_id,

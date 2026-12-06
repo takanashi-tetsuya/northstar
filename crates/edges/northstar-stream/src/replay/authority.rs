@@ -41,7 +41,7 @@ impl ReplayTarget {
     ) -> Self {
         let route = ReplayRoute {
             recipient_id: account.id,
-            auth_generation: account.auth_generation,
+            auth_generation: account.auth_generation.into(),
             connection_id: session.connection_id,
             full_jid: full_jid.to_owned(),
         };
@@ -102,7 +102,7 @@ impl ReplayTarget {
 fn matches_route(route: &ReplayRoute, session: &OnlineSession) -> bool {
     session.connection_id == route.connection_id
         && session.user_id == route.recipient_id
-        && session.auth_generation == route.auth_generation
+        && session.auth_generation == route.auth_generation.get()
 }
 
 pub(super) async fn handoff_pending(

@@ -83,7 +83,7 @@ impl CredentialInvocation<'_> {
     pub fn enter_fast(
         &self,
         user: Uuid,
-        generation: i64,
+        generation: crate::AuthGeneration,
         plan: &FastCommitPlan,
         device: Option<Uuid>,
         connection: Uuid,
@@ -97,7 +97,7 @@ impl CredentialInvocation<'_> {
         &self,
         connection: Uuid,
         user: Uuid,
-        generation: i64,
+        generation: crate::AuthGeneration,
         key: &str,
         lease: u64,
         device: Option<Uuid>,
@@ -282,7 +282,7 @@ impl CredentialInvocation<'_> {
                     && Some(stage.operation_id) == snapshot.stage_id
                     && stage.connection_id == request.connection
                     && stage.user_id == request.user
-                    && stage.auth_generation == request.generation
+                    && stage.auth_generation == request.generation.get()
                     && stage.device_id == device => {}
             // FAST's existing API permits a missing stage. Binding/resume do not.
             (Some(_), None)
@@ -317,7 +317,7 @@ impl CredentialInvocation<'_> {
             resumed: request.resume.is_some().then_some(
                 northstar_auth_core::credential::AuthenticationFence {
                     user_id: request.user,
-                    auth_generation: request.generation,
+                    auth_generation: request.generation.get(),
                 },
             ),
         })

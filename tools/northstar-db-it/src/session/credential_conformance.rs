@@ -5,6 +5,7 @@ use northstar_session_application::sm::{
     BindingFinalizationOutcome, BindingReservationOutcome, SmResumeFinalizationOutcome,
     SmResumeFinalizationRequest, SmService,
 };
+use northstar_session_application::AuthGeneration;
 use northstar_workflows::{
     sm::{self, SmClaimStatus, SmSessionSnapshot},
     sm_repository::PostgresSmRepository,
@@ -46,7 +47,7 @@ async fn binding_credential_receipts_follow_commit_and_keep_reservation_and_fast
         if reserved {
             assert_eq!(
                 service
-                    .reserve_binding(connection, user, 0, &full, 120)
+                    .reserve_binding(connection, user, AuthGeneration::new(0), &full, 120)
                     .await
                     .unwrap(),
                 BindingReservationOutcome::Reserved,
@@ -67,7 +68,7 @@ async fn binding_credential_receipts_follow_commit_and_keep_reservation_and_fast
             .finalize_binding_observed(
                 connection,
                 user,
-                generation,
+                AuthGeneration::new(generation),
                 &full,
                 120,
                 device,
@@ -269,7 +270,7 @@ async fn resume_credential_receipts_keep_activation_privacy_and_fast_rollback_si
                     },
                     connection_id: connection,
                     user_id: user,
-                    expected_auth_generation: generation,
+                    expected_auth_generation: AuthGeneration::new(generation),
                     client_h: 4,
                     acknowledged_count: 0,
                     peer_ip,

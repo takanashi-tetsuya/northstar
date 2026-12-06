@@ -18,7 +18,7 @@ impl TerminalPresenceRepository for PostgresSmTeardownPresenceRepository {
             TerminalOwner::Live {
                 auth_generation,
                 connection_id,
-            } => (Some(auth_generation), Some(connection_id), None, None),
+            } => (Some(auth_generation.get()), Some(connection_id), None, None),
             TerminalOwner::Suspended {
                 session_id,
                 deadline,
@@ -86,7 +86,9 @@ fn decode_audience(
     let source = TerminalRoute {
         full_jid: request.full_jid.to_owned(),
         account_id: request.owner_id,
-        auth_generation: first.try_get("source_generation")?,
+        auth_generation: northstar_session_application::AuthGeneration::new(
+            first.try_get("source_generation")?,
+        ),
         connection_id: first.try_get("source_connection")?,
         node_id: None,
     };

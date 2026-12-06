@@ -444,7 +444,10 @@ mod host_ports {
             assert_eq!(_request.claim_token, Uuid::from_u128(402));
             assert_eq!(_request.connection_id, Uuid::from_u128(302));
             assert_eq!(_request.user_id, Uuid::from_u128(303));
-            assert_eq!(_request.expected_auth_generation, 2);
+            assert_eq!(
+                _request.expected_auth_generation,
+                northstar_session_application::AuthGeneration::new(2)
+            );
             assert_eq!(_request.client_h, 3);
             assert_eq!(_request.acknowledged_count, 0);
             assert_eq!(
@@ -468,7 +471,7 @@ mod host_ports {
             receipt: northstar_auth_application::authentication::CredentialCommitReceipt::new(None, None, Some(
                 northstar_auth_application::authentication::BindingPublication {
                     connection_id: _request.connection_id, user_id: _request.user_id,
-                    auth_generation: _request.expected_auth_generation,
+                    auth_generation: _request.expected_auth_generation.get(),
                     full_jid: "fixture@example.test/captured".to_owned(), lease_seconds: 30,
                 },
             )),

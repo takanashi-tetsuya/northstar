@@ -228,7 +228,7 @@ pub struct CredentialJoins {
 #[derive(Clone, Eq, PartialEq)]
 pub(super) struct CredentialRequest {
     pub(super) user: Uuid,
-    pub(super) generation: i64,
+    pub(super) generation: crate::AuthGeneration,
     pub(super) connection: Uuid,
     pub(super) device: Option<Uuid>,
     pub(super) fast: Option<FastCommitPlan>,
@@ -251,7 +251,7 @@ pub(super) struct ResumeRequest {
 impl CredentialRequest {
     pub(super) fn fast(
         user: Uuid,
-        generation: i64,
+        generation: crate::AuthGeneration,
         plan: &FastCommitPlan,
         device: Option<Uuid>,
         connection: Uuid,
@@ -270,7 +270,7 @@ impl CredentialRequest {
     pub(super) fn binding(
         connection: Uuid,
         user: Uuid,
-        generation: i64,
+        generation: crate::AuthGeneration,
         key: &str,
         lease: u64,
         device: Option<Uuid>,
@@ -285,7 +285,7 @@ impl CredentialRequest {
             binding: Some(BindingPublication {
                 connection_id: connection,
                 user_id: user,
-                auth_generation: generation,
+                auth_generation: generation.get(),
                 full_jid: key.to_owned(),
                 lease_seconds: lease,
             }),
@@ -432,7 +432,7 @@ impl PreparedCredential {
     pub fn fast(
         &self,
         user: Uuid,
-        generation: i64,
+        generation: crate::AuthGeneration,
         plan: &FastCommitPlan,
         device: Option<Uuid>,
         connection: Uuid,
@@ -447,7 +447,7 @@ impl PreparedCredential {
         &self,
         connection: Uuid,
         user: Uuid,
-        generation: i64,
+        generation: crate::AuthGeneration,
         key: &str,
         lease: u64,
         device: Option<Uuid>,

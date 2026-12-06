@@ -12,11 +12,9 @@ pub mod cluster_session_store;
 pub mod node_message_contract_verifier;
 pub mod outbound;
 pub mod post_actions;
-pub mod repository;
-pub mod session_authority_sweep;
-pub use repository::*;
 pub mod replay;
 pub mod routing;
+pub mod session_authority_sweep;
 pub use routing::RemoteRoutePort;
 pub mod session_route_maintenance;
 pub mod session_termination_authority;
@@ -69,7 +67,7 @@ impl RouteIncarnationSignal {
 pub struct SessionCleanupAccount {
     pub user_id: Uuid,
     pub address: AccountAddress,
-    pub auth_generation: i64,
+    pub auth_generation: AuthGeneration,
 }
 
 #[cfg(test)]

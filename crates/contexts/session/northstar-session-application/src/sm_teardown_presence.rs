@@ -88,4 +88,29 @@ mod tests {
             vec!["a@example.test".to_owned(), "c@example.test".to_owned()]
         );
     }
+
+    /// C10-14: the typed generation keeps the durable directed-grant format.
+    #[test]
+    fn a_directed_grant_keeps_its_durable_format() {
+        let grant = DirectedGrant {
+            scope: "bob@example.test".to_owned(),
+            route: TerminalRoute {
+                full_jid: "bob@example.test/phone".to_owned(),
+                account_id: Uuid::from_u128(1),
+                auth_generation: crate::AuthGeneration::new(7),
+                connection_id: Uuid::from_u128(2),
+                node_id: None,
+            },
+        };
+        let encoded = grant.encode();
+        assert_eq!(
+            encoded,
+            "\u{1}{\"scope\":\"bob@example.test\",\"route\":{\"full_jid\":\"bob@example.test/phone\",\
+             \"account_id\":\"00000000-0000-0000-0000-000000000001\",\"auth_generation\":7,\
+             \"connection_id\":\"00000000-0000-0000-0000-000000000002\",\"node_id\":null}}"
+        );
+        assert_eq!(DirectedGrant::decode(&encoded).unwrap(), Some(grant));
+        let negative = encoded.replace("\"auth_generation\":7", "\"auth_generation\":-1");
+        assert!(DirectedGrant::decode(&negative).is_err());
+    }
 }

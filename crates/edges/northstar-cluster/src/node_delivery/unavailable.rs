@@ -28,14 +28,14 @@ impl ClusterUnavailableDelivery {
                 node,
                 &ExactPresenceRoute {
                     account_id: target.account_id,
-                    auth_generation: target.auth_generation,
+                    auth_generation: target.auth_generation.get(),
                     connection_id: target.connection_id,
                     full_jid: target.full_jid.clone(),
                     node_id: target.node_id.clone(),
                 },
                 &RosterActor {
                     account_id: source.account_id,
-                    auth_generation: source.auth_generation,
+                    auth_generation: source.auth_generation.get(),
                     connection_id: source.connection_id,
                     full_jid: source.full_jid.clone(),
                 },

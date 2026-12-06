@@ -55,7 +55,7 @@ pub(super) fn local_candidates(
                 route: TerminalRoute {
                     full_jid: entry.key().clone(),
                     account_id: recipient.user_id,
-                    auth_generation: recipient.auth_generation,
+                    auth_generation: recipient.auth_generation.into(),
                     connection_id: recipient.connection_id,
                     node_id: None,
                 },

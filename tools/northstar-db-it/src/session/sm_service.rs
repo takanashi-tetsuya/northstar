@@ -3,6 +3,7 @@ use northstar_session_application::sm::{
     BindingFinalizationOutcome, BindingReservationOutcome, SmResumeFinalizationOutcome,
     SmResumeFinalizationRequest, SmService,
 };
+use northstar_session_application::AuthGeneration;
 use northstar_session_postgres::capacity::DeploymentCapacityConfiguration;
 use northstar_workflows::sm::{SmClaimStatus, SmSessionSnapshot};
 use sqlx::postgres::PgPoolOptions;
@@ -65,7 +66,13 @@ async fn binding_reservation_is_bounded_leased_and_rechecks_auth_generation() {
     let first_jid = format!("{username}@example.test/first");
     assert_eq!(
         service
-            .reserve_binding(first_connection, user_id, 0, &first_jid, 30)
+            .reserve_binding(
+                first_connection,
+                user_id,
+                AuthGeneration::new(0),
+                &first_jid,
+                30
+            )
             .await
             .unwrap(),
         BindingReservationOutcome::Reserved
@@ -85,7 +92,7 @@ async fn binding_reservation_is_bounded_leased_and_rechecks_auth_generation() {
             .reserve_binding(
                 Uuid::new_v4(),
                 user_id,
-                0,
+                AuthGeneration::new(0),
                 &format!("{username}@example.test/second"),
                 30,
             )
@@ -115,7 +122,15 @@ async fn binding_reservation_is_bounded_leased_and_rechecks_auth_generation() {
     .unwrap();
     assert!(matches!(
         service
-            .finalize_binding(first_connection, user_id, 0, &first_jid, 30, None, None,)
+            .finalize_binding(
+                first_connection,
+                user_id,
+                AuthGeneration::new(0),
+                &first_jid,
+                30,
+                None,
+                None,
+            )
             .await
             .unwrap(),
         BindingFinalizationOutcome::CredentialsExpired
@@ -260,7 +275,7 @@ async fn sm_activation_and_privacy_selection_commit_or_roll_back_together() {
         claim_token: claim.claim_token,
         connection_id: new_connection,
         user_id,
-        expected_auth_generation: 0,
+        expected_auth_generation: AuthGeneration::new(0),
         client_h: 4,
         acknowledged_count: 0,
         peer_ip,
@@ -324,7 +339,7 @@ async fn sm_activation_and_privacy_selection_commit_or_roll_back_together() {
             session_id,
             Uuid::new_v4(),
             user_id,
-            0,
+            AuthGeneration::new(0),
             &service_snapshot,
             300,
             64,
@@ -342,7 +357,7 @@ async fn sm_activation_and_privacy_selection_commit_or_roll_back_together() {
             session_id,
             new_connection,
             user_id,
-            0,
+            AuthGeneration::new(0),
             &service_snapshot,
             300,
             64,
@@ -370,7 +385,7 @@ async fn sm_activation_and_privacy_selection_commit_or_roll_back_together() {
             session_id,
             new_connection,
             user_id,
-            0,
+            AuthGeneration::new(0),
             &service_snapshot,
             300,
             64,
@@ -404,7 +419,7 @@ async fn sm_activation_and_privacy_selection_commit_or_roll_back_together() {
                 session_id,
                 new_connection,
                 user_id,
-                0,
+                AuthGeneration::new(0),
                 &service_snapshot,
                 300,
                 64,
@@ -557,16 +572,22 @@ async fn resumable_binding_lease_transfers_only_after_transport_publication() {
     // not delete or transfer the old resumable stream's live lease.
     let abandoned_connection = Uuid::new_v4();
     assert_eq!(
-        sm.reserve_binding(abandoned_connection, user_id, 0, &full_jid, 120)
-            .await
-            .unwrap(),
+        sm.reserve_binding(
+            abandoned_connection,
+            user_id,
+            AuthGeneration::new(0),
+            &full_jid,
+            120
+        )
+        .await
+        .unwrap(),
         BindingReservationOutcome::Reserved
     );
     let abandoned_receipt = match sm
         .finalize_binding(
             abandoned_connection,
             user_id,
-            0,
+            AuthGeneration::new(0),
             &full_jid,
             120,
             Some(device_id),
@@ -603,16 +624,22 @@ async fn resumable_binding_lease_transfers_only_after_transport_publication() {
 
     let published_connection = Uuid::new_v4();
     assert_eq!(
-        sm.reserve_binding(published_connection, user_id, 0, &full_jid, 120)
-            .await
-            .unwrap(),
+        sm.reserve_binding(
+            published_connection,
+            user_id,
+            AuthGeneration::new(0),
+            &full_jid,
+            120
+        )
+        .await
+        .unwrap(),
         BindingReservationOutcome::Reserved
     );
     let receipt = match sm
         .finalize_binding(
             published_connection,
             user_id,
-            0,
+            AuthGeneration::new(0),
             &full_jid,
             120,
             Some(device_id),

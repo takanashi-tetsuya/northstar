@@ -303,10 +303,22 @@ async fn credential_generation_and_stage_observations_match_durable_rows() {
         );
         let plan = FastCommitPlan::default();
         let invocation = prepared
-            .fast(user, expected_generation, &plan, Some(device), connection)
+            .fast(
+                user,
+                expected_generation.into(),
+                &plan,
+                Some(device),
+                connection,
+            )
             .unwrap();
         invocation
-            .enter_fast(user, expected_generation, &plan, Some(device), connection)
+            .enter_fast(
+                user,
+                expected_generation.into(),
+                &plan,
+                Some(device),
+                connection,
+            )
             .unwrap();
         let observation = prepared.observation();
         let transaction = northstar_auth_postgres::users::lock_auth_generation_observed(

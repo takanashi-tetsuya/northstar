@@ -2566,6 +2566,10 @@
     ],
     [
       "northstar-auth-core",
+      "serde"
+    ],
+    [
+      "northstar-auth-core",
       "sha1"
     ],
     [

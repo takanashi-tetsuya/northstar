@@ -387,7 +387,7 @@ where
         let replay_target = replay::ReplayTarget::new(
             ReplayRoute {
                 recipient_id: session.user_id,
-                auth_generation: session.auth_generation,
+                auth_generation: session.auth_generation.into(),
                 connection_id,
                 full_jid: replay_key,
             },

@@ -78,7 +78,9 @@ impl ReplayAuthorityRepository for ReplayRepositoryFake {
             let mut route = cut.route.lock().unwrap();
             assert_eq!(session.route(), &*route);
             if cut.generation {
-                route.auth_generation += 1;
+                route.auth_generation = northstar_session_application::AuthGeneration::new(
+                    route.auth_generation.get() + 1,
+                );
                 return Ok(ReplayPreparation::StaleRoute);
             }
             route.connection_id = Uuid::new_v4();

@@ -61,7 +61,7 @@ impl ServerNode {
             .finalize_binding_observed(
                 connection_id,
                 user_id,
-                expected_auth_generation,
+                expected_auth_generation.into(),
                 full_jid,
                 self.config.capacity_session_lease_seconds,
                 device_id,

@@ -27,7 +27,7 @@ pub struct SmResumeFinalizationRequest<'a> {
     pub claim_token: Uuid,
     pub connection_id: Uuid,
     pub user_id: Uuid,
-    pub expected_auth_generation: i64,
+    pub expected_auth_generation: crate::AuthGeneration,
     pub client_h: u32,
     pub acknowledged_count: usize,
     pub peer_ip: IpAddr,

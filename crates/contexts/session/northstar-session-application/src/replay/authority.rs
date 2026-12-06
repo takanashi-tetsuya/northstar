@@ -4,7 +4,7 @@ use super::*;
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ReplayRoute {
     pub recipient_id: Uuid,
-    pub auth_generation: i64,
+    pub auth_generation: crate::AuthGeneration,
     pub connection_id: Uuid,
     pub full_jid: String,
 }

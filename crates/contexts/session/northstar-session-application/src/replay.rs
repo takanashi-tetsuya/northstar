@@ -55,7 +55,11 @@ impl RecoveryReplayAuthority {
 /// Where the cluster's recovery wake gets an account's recovery fence and the cutoff of one recovery pass.
 pub trait RecoveryReplayStore: Send + Sync {
     /// The recovery-only fence of one account at one authentication generation.
-    fn recovery_authority(&self, user_id: Uuid, auth_generation: i64) -> RecoveryReplayAuthority;
+    fn recovery_authority(
+        &self,
+        user_id: Uuid,
+        auth_generation: crate::AuthGeneration,
+    ) -> RecoveryReplayAuthority;
 
     /// A cutoff for one bounded recovery pass, taken only after every direct admission that holds this process's
     /// exact key and instance rows has committed.
@@ -151,7 +155,7 @@ pub struct PendingPresenceCursor {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PendingPresenceReplay {
     pub requester: String,
-    pub requester_auth_generation: Option<i64>,
+    pub requester_auth_generation: Option<crate::AuthGeneration>,
     pub stanza: Option<String>,
     pub cursor: PendingPresenceCursor,
 }
@@ -493,7 +497,7 @@ mod tests {
         let user = Uuid::new_v4();
         let route = |jid: &str| ReplayRoute {
             recipient_id: user,
-            auth_generation: 0,
+            auth_generation: crate::AuthGeneration::new(0),
             connection_id: Uuid::new_v4(),
             full_jid: jid.to_owned(),
         };
@@ -529,7 +533,7 @@ mod tests {
                 .start(
                     ReplayRoute {
                         recipient_id: Uuid::new_v4(),
-                        auth_generation: 0,
+                        auth_generation: crate::AuthGeneration::new(0),
                         connection_id: Uuid::new_v4(),
                         full_jid: "alice@example.test/Phone".to_owned(),
                     },

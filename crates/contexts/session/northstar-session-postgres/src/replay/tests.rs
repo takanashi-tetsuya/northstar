@@ -257,11 +257,13 @@ async fn recovery_replay_authorization_serializes_with_account_disable() {
         .execute(&pool)
         .await
         .unwrap();
-    let generation: i64 = sqlx::query_scalar("SELECT auth_generation FROM users WHERE id=$1")
-        .bind(user_id)
-        .fetch_one(&pool)
-        .await
-        .unwrap();
+    let generation = northstar_session_application::AuthGeneration::new(
+        sqlx::query_scalar("SELECT auth_generation FROM users WHERE id=$1")
+            .bind(user_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap(),
+    );
     let guard = lock_recovery_replay_authorization(&pool, user_id, generation)
         .await
         .unwrap()

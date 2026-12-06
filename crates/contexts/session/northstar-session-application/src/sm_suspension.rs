@@ -16,7 +16,7 @@ pub struct SmSuspensionRequest<'a> {
     pub session_id: Uuid,
     pub connection_id: Uuid,
     pub user_id: Uuid,
-    pub auth_generation: i64,
+    pub auth_generation: crate::AuthGeneration,
     pub snapshot: &'a SmSessionSnapshot,
     pub ttl_seconds: u64,
 }

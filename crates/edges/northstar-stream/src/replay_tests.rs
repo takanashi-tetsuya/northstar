@@ -8,7 +8,7 @@ use tokio::sync::mpsc;
 fn replay_route(recipient_id: Uuid, jid: &str) -> ReplayRoute {
     ReplayRoute {
         recipient_id,
-        auth_generation: 0,
+        auth_generation: northstar_session_application::AuthGeneration::new(0),
         connection_id: Uuid::new_v4(),
         full_jid: jid.to_owned(),
     }

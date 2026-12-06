@@ -671,7 +671,7 @@ fn staged_route_cannot_reactivate_after_identity_or_revocation_fence_changes() {
     let user = uuid::Uuid::new_v4();
     let allowed = |actual_connection,
                    actual_user,
-                   actual_generation,
+                   actual_generation: i64,
                    same_lifecycle,
                    lifecycle_state,
                    session_cancelled,
@@ -680,12 +680,12 @@ fn staged_route_cannot_reactivate_after_identity_or_revocation_fence_changes() {
             session: StagedRouteIdentity {
                 connection_id: actual_connection,
                 user_id: actual_user,
-                auth_generation: actual_generation,
+                auth_generation: northstar_session_core::AuthGeneration::new(actual_generation),
             },
             expected: StagedRouteIdentity {
                 connection_id: connection,
                 user_id: user,
-                auth_generation: 7,
+                auth_generation: northstar_session_core::AuthGeneration::new(7),
             },
             same_lifecycle,
             lifecycle_state,

@@ -346,7 +346,7 @@ async fn build_inner(
                             .finalize_binding_observed(
                                 input.frame.connection_id.0,
                                 input.user_id.0,
-                                input.auth_generation,
+                                input.auth_generation.into(),
                                 binding.full_jid.as_str(),
                                 binding.lease_seconds,
                                 input.device_id.get().map(|v| v.0),

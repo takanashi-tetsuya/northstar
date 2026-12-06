@@ -1,6 +1,8 @@
 //! Cluster session route authority and its startup validation.
 
 use anyhow::{Context, Result};
+use northstar_session_application::session_termination_authority::SessionRouteAuthority;
+use northstar_session_core::ClusterNodeId;
 use sqlx::PgPool;
 use std::time::Duration;
 use uuid::Uuid;
@@ -31,14 +33,6 @@ pub async fn validate_cluster_session_route_authority(pool: &PgPool) -> Result<(
         "cluster session route authority failed reconciliation"
     );
     Ok(())
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ClusterSessionRouteAuthority {
-    pub owner_node_id: String,
-    pub owner_instance_uuid: Uuid,
-    pub owner_instance_epoch: i64,
-    pub connection_uuid: Uuid,
 }
 
 /// Proof that a cluster route is part of an already-authorized C2S bind.
@@ -155,11 +149,13 @@ pub async fn release_cluster_session_route(
     )
 }
 
+/// The exact owner of one routed full JID. The owner's node id is checked
+/// here, so a malformed row fails the read instead of reaching a comparison.
 pub async fn cluster_session_route_authority(
     pool: &PgPool,
     namespace: &str,
     full_jid: &str,
-) -> Result<Option<ClusterSessionRouteAuthority>> {
+) -> Result<Option<SessionRouteAuthority>> {
     let row: Option<(String, Uuid, i64, Uuid)> = sqlx::query_as(
         "SELECT owner_node_id,owner_instance_uuid,owner_instance_epoch,connection_uuid
            FROM northstar_cluster_session_route($1,$2)",
@@ -168,16 +164,18 @@ pub async fn cluster_session_route_authority(
     .bind(full_jid)
     .fetch_optional(pool)
     .await?;
-    Ok(row.map(
+    row.map(
         |(owner_node_id, owner_instance_uuid, owner_instance_epoch, connection_uuid)| {
-            ClusterSessionRouteAuthority {
-                owner_node_id,
+            Ok(SessionRouteAuthority {
+                owner_node_id: ClusterNodeId::parse(owner_node_id)
+                    .context("cluster session route owner is invalid")?,
                 owner_instance_uuid,
                 owner_instance_epoch,
                 connection_uuid,
-            }
+            })
         },
-    ))
+    )
+    .transpose()
 }
 
 pub async fn cluster_session_nodes_for_bare(
@@ -219,13 +217,6 @@ impl From<northstar_session_core::SessionRouteClaimProof> for ClusterSessionRout
 }
 
 fn validate_node_id(node_id: &str) -> Result<()> {
-    anyhow::ensure!(
-        !node_id.is_empty()
-            && node_id.len() <= 128
-            && node_id
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-')),
-        "cluster MUC node ID is invalid"
-    );
+    ClusterNodeId::parse(node_id)?;
     Ok(())
 }

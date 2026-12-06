@@ -644,7 +644,10 @@ impl<H: SessionHost> ProtocolSession<H> {
         self.authenticated.as_ref().map(|user| {
             northstar_session_application::SessionCleanupAccount {
                 user_id: user.id,
-                username: user.username.clone(),
+                address: northstar_session_application::AccountAddress::new(
+                    &user.username,
+                    self.host.local_domain(),
+                ),
                 auth_generation: user.auth_generation,
             }
         })

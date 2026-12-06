@@ -4,9 +4,11 @@
 
 pub mod entropy;
 pub mod finalization;
+pub mod identity;
 pub mod publication;
 
 pub use entropy::SessionEntropy;
+pub use identity::{AccountAddress, ClusterNodeId};
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;

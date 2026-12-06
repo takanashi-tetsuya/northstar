@@ -7,7 +7,6 @@ use crate::node::{
     adapters::session_cleanup_bookkeeping::SessionCleanupBookkeeping,
     adapters::session_cleanup_mix::SessionCleanupMix,
     adapters::session_cleanup_muc_departure::SessionCleanupPgMucDeparture,
-    adapters::session_cleanup_presence::SessionCleanupPresence,
     adapters::session_cleanup_rooms::SessionCleanupRooms,
     adapters::session_cleanup_sm::SessionCleanupSm,
     adapters::session_cleanup_sm_revoker::SessionCleanupSmRevoker,
@@ -38,7 +37,6 @@ use uuid::Uuid;
 pub struct SessionCleanupAdapters {
     sm: SessionCleanupSm,
     sm_revoker: SessionCleanupSmRevoker,
-    presence: SessionCleanupPresence,
     rooms: SessionCleanupRooms,
     muc_delivery: MucDeliveryContext,
     muc_departure: ClusterMucDeparture,
@@ -54,7 +52,6 @@ impl ServerNode {
         let sm = self.session_cleanup_sm();
         let sm_revoker = self.session_cleanup_sm_revoker();
         let local = self.session_cleanup_local();
-        let presence = self.session_cleanup_presence();
         let rooms = self.session_cleanup_rooms();
         let muc_delivery = self.muc_delivery_context();
         let muc_departure = self.session_cleanup_muc_departure();
@@ -68,7 +65,6 @@ impl ServerNode {
             SessionCleanupAdapters {
                 sm,
                 sm_revoker,
-                presence,
                 rooms,
                 muc_delivery,
                 muc_departure,
@@ -182,10 +178,6 @@ impl SessionCleanupPorts for SessionCleanupAdapters {
         self.route_release
             .release_exact_local_session_route(full_jid, connection_id)
             .await
-    }
-
-    fn actor_bare_jid(&self, username: &str) -> String {
-        self.presence.actor_bare_jid(username)
     }
 
     async fn disconnect_mix_presence(

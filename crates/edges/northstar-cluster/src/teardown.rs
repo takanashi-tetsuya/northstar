@@ -136,7 +136,7 @@ impl ClusterAccountTeardownNotifier {
             return Ok(false);
         };
         if route.connection_uuid != expected_connection_id
-            || route.owner_node_id == self.routes.node_id()
+            || route.owner_node_id.as_str() == self.routes.node_id()
         {
             return Ok(false);
         }
@@ -147,7 +147,7 @@ impl ClusterAccountTeardownNotifier {
         });
         let acknowledgement = self
             .sender
-            .send_control_to_node_ack(&route.owner_node_id, &full_jid, payload)
+            .send_control_to_node_ack(route.owner_node_id.as_str(), &full_jid, payload)
             .await?;
         match acknowledgement.control_outcome {
             Some(ClusterControlOutcome::Matched) => Ok(true),

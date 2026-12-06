@@ -312,9 +312,9 @@ pub async fn create_sm_session_with_ownership_resolution(
     };
     anyhow::ensure!(
         northstar_xmpp_types::jid::canonical_bare_key(&full_jid)?
-            == northstar_xmpp_types::jid::canonicalize_bare(&format!(
-                "{username}@{server_domain}"
-            ))?,
+            == northstar_xmpp_types::jid::canonicalize_bare(
+                northstar_session_core::AccountAddress::new(&username, &server_domain).as_str()
+            )?,
         "durable SM full JID does not belong to its account on this server"
     );
     let id = entropy.sm_session_id();

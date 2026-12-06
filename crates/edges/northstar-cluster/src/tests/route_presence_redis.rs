@@ -267,7 +267,8 @@ async fn redis_message_route_capture_uses_presence_only_for_the_captured_connect
         .into_iter()
         .map(|jid| {
             let authority = SessionRouteAuthority {
-                owner_node_id: owner.node_id.clone(),
+                owner_node_id: northstar_session_core::ClusterNodeId::parse(owner.node_id.clone())
+                    .unwrap(),
                 owner_instance_uuid: owner.connection_uuid,
                 owner_instance_epoch: 1,
                 connection_uuid: connection,

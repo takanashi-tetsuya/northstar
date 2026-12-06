@@ -93,7 +93,6 @@ pub trait SessionCleanupPorts: TerminalPresenceCleanup {
         full_jid: &str,
         connection_id: Uuid,
     ) -> impl Future<Output = Result<()>> + Send;
-    fn actor_bare_jid(&self, username: &str) -> String;
     fn disconnect_mix_presence(
         &self,
         user_id: Uuid,
@@ -836,7 +835,6 @@ impl<P: SessionCleanupPorts> SessionCleanupService<P> {
         full_jid: &str,
         audience: Option<TerminalPresenceAudience>,
     ) -> Result<()> {
-        let actor_bare = self.ports.actor_bare_jid(&account.username);
         let (presence, mix) = tokio::join!(
             async {
                 match audience {
@@ -845,7 +843,7 @@ impl<P: SessionCleanupPorts> SessionCleanupService<P> {
                 }
             },
             self.ports
-                .disconnect_mix_presence(account.user_id, &actor_bare, full_jid),
+                .disconnect_mix_presence(account.user_id, account.address.as_str(), full_jid),
         );
         presence.and(mix)
     }

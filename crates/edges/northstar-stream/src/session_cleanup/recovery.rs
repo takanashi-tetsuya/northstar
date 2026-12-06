@@ -454,6 +454,7 @@ pub fn start_sm_suspension_recovery<
 #[cfg(test)]
 mod tests {
     use super::*;
+    use northstar_session_application::AccountAddress;
 
     fn queue() -> Arc<SmSuspensionRecoveryQueue> {
         let metrics =
@@ -514,7 +515,7 @@ mod tests {
         assert!(queue.enqueue(
             SessionCleanupAccount {
                 user_id: Uuid::new_v4(),
-                username: "alice".to_owned(),
+                address: AccountAddress::new("alice", "example.test"),
                 auth_generation: 7,
             },
             connection_id,
@@ -548,7 +549,7 @@ mod tests {
         assert!(queue.enqueue(
             SessionCleanupAccount {
                 user_id: Uuid::new_v4(),
-                username: "alice".to_owned(),
+                address: AccountAddress::new("alice", "example.test"),
                 auth_generation: 1,
             },
             first_connection,
@@ -561,7 +562,7 @@ mod tests {
         assert!(queue.enqueue(
             SessionCleanupAccount {
                 user_id: Uuid::new_v4(),
-                username: "bob".to_owned(),
+                address: AccountAddress::new("bob", "example.test"),
                 auth_generation: 1,
             },
             second_connection,
@@ -597,7 +598,7 @@ mod tests {
         assert!(queue.enqueue(
             SessionCleanupAccount {
                 user_id: Uuid::new_v4(),
-                username: "alice".to_owned(),
+                address: AccountAddress::new("alice", "example.test"),
                 auth_generation: 1,
             },
             connection_id,

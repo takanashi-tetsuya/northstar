@@ -371,7 +371,7 @@ impl ClusterListenerPresenceRoutes {
             store
                 .session_route_authority(&self.namespace, &jid.to_string())
                 .await?
-                .map(|authority| authority.owner_node_id)
+                .map(|authority| authority.owner_node_id.into_string())
                 .into_iter()
                 .collect()
         } else {

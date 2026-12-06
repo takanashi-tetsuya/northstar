@@ -1,4 +1,4 @@
-//! Capability-injected XMPP session application boundaries, signals, and typed commands.
+//! Capability-injected XMPP session application boundaries and signals.
 
 #![forbid(unsafe_code)]
 
@@ -64,60 +64,12 @@ impl RouteIncarnationSignal {
     }
 }
 
-/// Typed command for requesting resource binding.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct SessionBindCommand {
-    pub username: String,
-    pub domain: String,
-    pub requested_resource: Option<String>,
-    pub connection_id: Uuid,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum SessionCommandValidationError {
-    EmptyUsername,
-    EmptyDomain,
-    ResourceTooLong,
-    InvalidResourceCharacters,
-}
-
-/// Pure validation of a session bind command.
-pub fn validate_session_bind_command(
-    command: &SessionBindCommand,
-) -> Result<(), SessionCommandValidationError> {
-    if command.username.trim().is_empty() {
-        return Err(SessionCommandValidationError::EmptyUsername);
-    }
-    if command.domain.trim().is_empty() {
-        return Err(SessionCommandValidationError::EmptyDomain);
-    }
-    if let Some(res) = &command.requested_resource {
-        if res.is_empty() || res.len() > 1023 {
-            return Err(SessionCommandValidationError::ResourceTooLong);
-        }
-        if res.contains('\0') || res.contains('/') || res.contains('\\') {
-            return Err(SessionCommandValidationError::InvalidResourceCharacters);
-        }
-    }
-    Ok(())
-}
-
 /// Durable account identity captured for session quiescing and cleanup.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SessionCleanupAccount {
     pub user_id: Uuid,
-    pub username: String,
+    pub address: AccountAddress,
     pub auth_generation: i64,
-}
-
-impl SessionCleanupAccount {
-    pub fn new(user_id: Uuid, username: String, auth_generation: i64) -> Self {
-        Self {
-            user_id,
-            username,
-            auth_generation,
-        }
-    }
 }
 
 #[cfg(test)]
@@ -139,39 +91,5 @@ mod tests {
         // Late subscriber observes terminal state
         let late_rx = signal.subscribe();
         assert!(*late_rx.borrow());
-    }
-
-    #[test]
-    fn session_bind_command_validation() {
-        let cid = Uuid::new_v4();
-        let valid = SessionBindCommand {
-            username: "alice".to_string(),
-            domain: "example.org".to_string(),
-            requested_resource: Some("mobile".to_string()),
-            connection_id: cid,
-        };
-        assert!(validate_session_bind_command(&valid).is_ok());
-
-        let invalid_user = SessionBindCommand {
-            username: "".to_string(),
-            domain: "example.org".to_string(),
-            requested_resource: None,
-            connection_id: cid,
-        };
-        assert_eq!(
-            validate_session_bind_command(&invalid_user),
-            Err(SessionCommandValidationError::EmptyUsername)
-        );
-
-        let invalid_res = SessionBindCommand {
-            username: "alice".to_string(),
-            domain: "example.org".to_string(),
-            requested_resource: Some("bad/resource".to_string()),
-            connection_id: cid,
-        };
-        assert_eq!(
-            validate_session_bind_command(&invalid_res),
-            Err(SessionCommandValidationError::InvalidResourceCharacters)
-        );
     }
 }

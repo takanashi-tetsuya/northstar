@@ -207,8 +207,12 @@ impl<H: SessionHost> ProtocolSession<H> {
                 .await?;
             return Ok((Action::Send(sm_failed("undefined-condition")), None));
         };
-        let account = format!("{}@{}", current_user.username, self.host.local_domain());
-        let key = match validated_sm_session_key(&claim.full_jid, &claim.resource, &account) {
+        let account = northstar_session_application::AccountAddress::new(
+            &current_user.username,
+            self.host.local_domain(),
+        );
+        let key = match validated_sm_session_key(&claim.full_jid, &claim.resource, account.as_str())
+        {
             Some(key) => key,
             _ => {
                 self.host
@@ -709,7 +713,7 @@ impl<H: SessionHost> ProtocolSession<H> {
                     let queued = self.host.enqueue_sm_suspension_recovery(
                         northstar_session_application::SessionCleanupAccount {
                             user_id: current_user.id,
-                            username: current_user.username.clone(),
+                            address: account.clone(),
                             auth_generation: current_user.auth_generation,
                         },
                         self.connection_id,

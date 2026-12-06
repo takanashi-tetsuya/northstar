@@ -55,7 +55,6 @@ pub(crate) mod session_cleanup;
 pub(crate) mod session_cleanup_bookkeeping;
 pub(crate) mod session_cleanup_mix;
 pub(crate) mod session_cleanup_muc_departure;
-pub(crate) mod session_cleanup_presence;
 pub(crate) mod session_cleanup_rooms;
 pub(crate) mod session_cleanup_sm;
 pub(crate) mod session_cleanup_sm_revoker;

@@ -58,7 +58,7 @@ impl ClusterManager {
                     account_id,
                     auth_generation,
                     connection_id: owner.connection_uuid,
-                    node_id: Some(owner.owner_node_id),
+                    node_id: Some(owner.owner_node_id.into_string()),
                     priority: None,
                     available: None,
                 });

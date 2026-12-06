@@ -2,12 +2,13 @@
 //! The listener retains ownership of the local connection fence and ACK.
 
 use anyhow::Result;
+use northstar_session_core::ClusterNodeId;
 use std::future::Future;
 use uuid::Uuid;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SessionRouteAuthority {
-    pub owner_node_id: String,
+    pub owner_node_id: ClusterNodeId,
     pub owner_instance_uuid: Uuid,
     pub owner_instance_epoch: i64,
     pub connection_uuid: Uuid,
@@ -111,7 +112,7 @@ mod tests {
 
     fn route(connection_uuid: Uuid) -> SessionRouteAuthority {
         SessionRouteAuthority {
-            owner_node_id: "node-a".into(),
+            owner_node_id: ClusterNodeId::parse("node-a").unwrap(),
             owner_instance_uuid: Uuid::from_u128(1),
             owner_instance_epoch: 7,
             connection_uuid,
@@ -131,7 +132,7 @@ mod tests {
             ),
             (
                 Some(SessionRouteAuthority {
-                    owner_node_id: "node-b".into(),
+                    owner_node_id: ClusterNodeId::parse("node-b").unwrap(),
                     ..route(connection)
                 }),
                 SessionTerminationAuthority::WrongOwner,

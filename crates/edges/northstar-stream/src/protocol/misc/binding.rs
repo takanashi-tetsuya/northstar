@@ -52,7 +52,7 @@ impl<H: SessionHost> ProtocolSession<H> {
         let Some(user) = self.authenticated.clone() else {
             return Ok(Action::Send(iq_error(id, "not-authorized")));
         };
-        let generated = uuid::Uuid::new_v4().to_string();
+        let generated = self.host.session_entropy().assigned_resource().to_string();
         let resource = match child_text(bind, "resource") {
             Some(resource) => match northstar_xmpp_types::jid::prepare_resourcepart(resource) {
                 Ok(resource) => resource,

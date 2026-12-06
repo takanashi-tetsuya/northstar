@@ -407,6 +407,7 @@ async fn sm_expiry_captures_directed_only_grants_from_an_unavailable_source() {
     };
     let session = sm::create_sm_session(
         &db.pool,
+        &northstar_session_core::SessionEntropy::default(),
         &[21; 32],
         owner.id,
         owner.auth_generation,
@@ -430,11 +431,15 @@ async fn sm_expiry_captures_directed_only_grants_from_an_unavailable_source() {
         .execute(&db.pool)
         .await
         .unwrap();
-    let claimed = sm::cleanup_expired_sm_sessions(&db.pool, 30)
-        .await
-        .unwrap()
-        .pop()
-        .unwrap();
+    let claimed = sm::cleanup_expired_sm_sessions(
+        &db.pool,
+        &northstar_session_core::SessionEntropy::default(),
+        30,
+    )
+    .await
+    .unwrap()
+    .pop()
+    .unwrap();
     let mut request = live(&owner, connection, &claimed.directed_presence);
     request.available = claimed.available;
     request.owner = TerminalOwner::Suspended {

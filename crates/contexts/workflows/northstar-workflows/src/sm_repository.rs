@@ -20,6 +20,7 @@ pub struct PostgresSmRepository {
     pool: PgPool,
     fast_token_secret: Arc<Zeroizing<Vec<u8>>>,
     issuance: northstar_auth_core::IssuanceEntropy,
+    entropy: northstar_session_core::SessionEntropy,
 }
 impl PostgresSmRepository {
     pub fn new(pool: PgPool, fast_token_secret: Arc<Zeroizing<Vec<u8>>>) -> Self {
@@ -27,6 +28,7 @@ impl PostgresSmRepository {
             pool,
             fast_token_secret,
             issuance: northstar_auth_core::IssuanceEntropy::default(),
+            entropy: northstar_session_core::SessionEntropy::default(),
         }
     }
     /// Draws the FAST tokens and login epoch stages that binding and
@@ -34,6 +36,12 @@ impl PostgresSmRepository {
     /// (C8-17).
     pub fn with_issuance_entropy(mut self, issuance: northstar_auth_core::IssuanceEntropy) -> Self {
         self.issuance = issuance;
+        self
+    }
+    /// Draws the SM session ids and resume claim tokens from `entropy`
+    /// instead of the operating system (C10-05).
+    pub fn with_session_entropy(mut self, entropy: northstar_session_core::SessionEntropy) -> Self {
+        self.entropy = entropy;
         self
     }
     #[allow(clippy::too_many_arguments)]
@@ -376,6 +384,7 @@ impl SmRepository for PostgresSmRepository {
         let snapshot = crate::sm::SmSessionSnapshot::from(request.snapshot);
         match crate::sm::create_sm_session_with_ownership_resolution(
             &self.pool,
+            &self.entropy,
             request.token_hash,
             request.user_id,
             request.auth_generation,
@@ -406,6 +415,7 @@ impl SmRepository for PostgresSmRepository {
         Ok(
             match crate::sm::claim_sm_session_status(
                 &self.pool,
+                &self.entropy,
                 request.token_hash,
                 request.user_id,
                 request.peer_ip,

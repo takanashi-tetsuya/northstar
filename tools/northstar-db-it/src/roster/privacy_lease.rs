@@ -82,6 +82,7 @@ impl Fixture {
         );
         let sm_id = sm::create_sm_session(
             pool,
+            &northstar_session_core::SessionEntropy::default(),
             &TOKEN,
             actor.account_id,
             actor.auth_generation,
@@ -432,6 +433,7 @@ async fn resume_rebuilds_only_the_new_selector_while_old_clear_and_reaper_overla
     );
     let SmClaimStatus::Claimed(claim) = sm::claim_sm_session_status(
         pool,
+        &northstar_session_core::SessionEntropy::default(),
         &TOKEN,
         owner,
         suspended.peer_ip,

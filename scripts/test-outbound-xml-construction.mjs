@@ -141,11 +141,11 @@ test('MIX excludes a cfg(test) bodyless child module', () => {
 
 test('the SASL2 parser literal exemption remains specific to its original file', () => {
   fixture(({ write, append, check }) => {
-    const parserLiteral = '\n'.repeat(23) + 'fn parser_input() { let closing = "</stream:stream>"; }\n';
+    const parserLiteral = '\n'.repeat(22) + 'fn parser_input() { let closing = "</stream:stream>"; }\n';
     write('crates/edges/northstar-stream/src/protocol/sasl2.rs', parserLiteral);
     passes(check());
     append('crates/edges/northstar-stream/src/protocol/sasl2.rs', 'mod zz_probe;\n');
     write('crates/edges/northstar-stream/src/protocol/sasl2/zz_probe.rs', parserLiteral);
-    rejects(check(), 'crates/edges/northstar-stream/src/protocol/sasl2/zz_probe.rs', 24);
+    rejects(check(), 'crates/edges/northstar-stream/src/protocol/sasl2/zz_probe.rs', 23);
   });
 });

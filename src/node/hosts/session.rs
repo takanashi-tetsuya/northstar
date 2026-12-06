@@ -103,6 +103,10 @@ impl SessionIdentityHost for ServerNode {
         self.config
             .xmpp_route_enabled(stanza, namespace, local_name)
     }
+
+    fn session_entropy(&self) -> &northstar_session_core::SessionEntropy {
+        &self.session.session_entropy
+    }
 }
 
 impl SessionAccountHost for ServerNode {

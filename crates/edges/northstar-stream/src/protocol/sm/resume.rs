@@ -79,7 +79,7 @@ impl<H: SessionHost> ProtocolSession<H> {
         // resume request wait forever. This is not an application timeout: it
         // is the exact lease/expiry boundary returned under the authority row
         // lock by the first valid Pending decision.
-        let mut pending_ownership_horizon: Option<std::time::Instant> = None;
+        let mut pending_ownership_horizon: Option<tokio::time::Instant> = None;
         let (claim, claim_ownership_deadline, claim_capacity) = loop {
             // Only an actual authority probe reserves the maximum possible
             // materialized snapshot. A Pending response drops this RAII lease
@@ -109,7 +109,7 @@ impl<H: SessionHost> ProtocolSession<H> {
                 .await?
             {
                 SmResumeClaimOutcome::Claimed(claim) => {
-                    let claim_deadline = tokio::time::Instant::from_std(claim.claim_deadline);
+                    let claim_deadline = claim.claim_deadline;
                     break (*claim, claim_deadline, claim_capacity);
                 }
                 SmResumeClaimOutcome::Rejected => {
@@ -119,7 +119,7 @@ impl<H: SessionHost> ProtocolSession<H> {
                     drop(claim_capacity);
                     let ownership_horizon =
                         *pending_ownership_horizon.get_or_insert(pending.retry_at);
-                    if std::time::Instant::now() >= ownership_horizon {
+                    if tokio::time::Instant::now() >= ownership_horizon {
                         tracing::debug!(
                             session_id = %pending.session_id,
                             old_connection_id = %pending.old_connection_id,
@@ -167,8 +167,7 @@ impl<H: SessionHost> ProtocolSession<H> {
                                 | northstar_session_application::sm::SmPendingReason::LiveAndClaim
                         ),
                     );
-                    let retry_at =
-                        tokio::time::Instant::from_std(pending.retry_at.min(ownership_horizon));
+                    let retry_at = pending.retry_at.min(ownership_horizon);
                     let wait = wait_for_pending_authority(
                         subscription,
                         route_removed,

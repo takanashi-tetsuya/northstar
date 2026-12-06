@@ -8,11 +8,22 @@ use uuid::Uuid;
 #[derive(Clone)]
 pub struct PostgresSmTeardownRepository {
     pool: PgPool,
+    entropy: northstar_session_core::SessionEntropy,
 }
 
 impl PostgresSmTeardownRepository {
     pub fn new(pool: PgPool) -> Self {
-        Self { pool }
+        Self {
+            pool,
+            entropy: northstar_session_core::SessionEntropy::default(),
+        }
+    }
+
+    /// Draws the teardown lease tokens from `entropy` instead of the
+    /// operating system (C10-05).
+    pub fn with_session_entropy(mut self, entropy: northstar_session_core::SessionEntropy) -> Self {
+        self.entropy = entropy;
+        self
     }
 }
 
@@ -33,11 +44,17 @@ impl SmTeardownRepository for PostgresSmTeardownRepository {
         session_id: Uuid,
         lease_seconds: u64,
     ) -> Result<Option<Self::Snapshot>> {
-        crate::sm::take_sm_session_for_teardown(&self.pool, session_id, lease_seconds).await
+        crate::sm::take_sm_session_for_teardown(
+            &self.pool,
+            &self.entropy,
+            session_id,
+            lease_seconds,
+        )
+        .await
     }
 
     async fn take_expired(&self, lease_seconds: u64) -> Result<Vec<Self::Snapshot>> {
-        crate::sm::cleanup_expired_sm_sessions(&self.pool, lease_seconds).await
+        crate::sm::cleanup_expired_sm_sessions(&self.pool, &self.entropy, lease_seconds).await
     }
 
     async fn take_before_generation(
@@ -48,6 +65,7 @@ impl SmTeardownRepository for PostgresSmTeardownRepository {
     ) -> Result<SmTeardownBatch<Self::Snapshot>> {
         let batch = crate::sm::take_user_sm_sessions_before_auth_generation_for_teardown(
             &self.pool,
+            &self.entropy,
             user_id,
             generation_exclusive,
             lease_seconds,
@@ -60,7 +78,9 @@ impl SmTeardownRepository for PostgresSmTeardownRepository {
     }
 
     async fn take_all(&self, lease_seconds: u64) -> Result<SmTeardownBatch<Self::Snapshot>> {
-        let batch = crate::sm::take_all_sm_sessions_for_teardown(&self.pool, lease_seconds).await?;
+        let batch =
+            crate::sm::take_all_sm_sessions_for_teardown(&self.pool, &self.entropy, lease_seconds)
+                .await?;
         Ok(SmTeardownBatch {
             snapshots: batch.snapshots,
             pending: batch.pending,
@@ -76,9 +96,13 @@ impl SmTeardownRepository for PostgresSmTeardownRepository {
         user_id: Uuid,
         lease_seconds: u64,
     ) -> Result<SmTeardownBatch<Self::Snapshot>> {
-        let batch =
-            crate::sm::take_user_sm_sessions_for_teardown(&self.pool, user_id, lease_seconds)
-                .await?;
+        let batch = crate::sm::take_user_sm_sessions_for_teardown(
+            &self.pool,
+            &self.entropy,
+            user_id,
+            lease_seconds,
+        )
+        .await?;
         Ok(SmTeardownBatch {
             snapshots: batch.snapshots,
             pending: batch.pending,

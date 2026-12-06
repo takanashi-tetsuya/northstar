@@ -185,6 +185,7 @@ async fn sm_activation_and_privacy_selection_commit_or_roll_back_together() {
     let token_hash = [19_u8; 32];
     let session_id = northstar_workflows::sm::create_sm_session(
         &pool,
+        &northstar_session_core::SessionEntropy::default(),
         &token_hash,
         user_id,
         0,
@@ -211,6 +212,7 @@ async fn sm_activation_and_privacy_selection_commit_or_roll_back_together() {
     .unwrap());
     let claim = match northstar_workflows::sm::claim_sm_session_status(
         &pool,
+        &northstar_session_core::SessionEntropy::default(),
         &token_hash,
         user_id,
         peer_ip,
@@ -510,6 +512,7 @@ async fn resumable_binding_lease_transfers_only_after_transport_publication() {
     };
     let sm_session_id = northstar_workflows::sm::create_sm_session(
         &pool,
+        &northstar_session_core::SessionEntropy::default(),
         &[0x45; 32],
         user_id,
         0,

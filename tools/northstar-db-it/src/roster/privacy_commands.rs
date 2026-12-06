@@ -891,6 +891,7 @@ async fn default_and_remove_observe_suspended_lease_and_sm_transfer() {
     let token_hash = [17; 32];
     let session = sm::create_sm_session(
         pool,
+        &northstar_session_core::SessionEntropy::default(),
         &token_hash,
         actor.account_id,
         actor.auth_generation,
@@ -912,6 +913,7 @@ async fn default_and_remove_observe_suspended_lease_and_sm_transfer() {
     assert_topology_conflict(&fixture.repository, &actor, old, "home", "sm-list").await;
     let SmClaimStatus::Claimed(claim) = sm::claim_sm_session_status(
         pool,
+        &northstar_session_core::SessionEntropy::default(),
         &token_hash,
         actor.account_id,
         snapshot.peer_ip,

@@ -60,11 +60,11 @@ pub struct SmSessionSnapshot {
 pub struct SmResumeClaim {
     pub session_id: Uuid,
     pub claim_token: Uuid,
-    /// Conservative process-clock deadline for the exact database claim. It
+    /// Conservative deadline, on Tokio's clock, for the exact database claim. It
     /// is measured after acquiring the pool connection and immediately before
     /// invoking the authority function, so local waiters cannot outlive the
     /// persisted `claimed_until` lease or lose time to pool acquisition.
-    pub claim_deadline: std::time::Instant,
+    pub claim_deadline: tokio::time::Instant,
     pub full_jid: String,
     pub resource: String,
     pub resume_timeout_seconds: u64,
@@ -106,11 +106,11 @@ pub struct SmResumePending {
     pub old_connection_id: Uuid,
     pub full_jid: String,
     pub state_version: i64,
-    /// Process-clock translation of the database's exact next possible state
+    /// Translation onto Tokio's clock of the database's exact next possible state
     /// boundary. It is anchored before the authority statement, so query and
     /// network latency can only make the wake conservative (early), never
     /// extend the durable lease guessed by the application.
-    pub retry_at: std::time::Instant,
+    pub retry_at: tokio::time::Instant,
     pub reason: SmPendingReason,
 }
 
@@ -180,6 +180,7 @@ pub fn peer_ip_matches(policy: SmIpPolicy, expected: IpAddr, actual: IpAddr) -> 
 #[allow(clippy::too_many_arguments)]
 pub async fn create_sm_session(
     pool: &PgPool,
+    entropy: &northstar_session_core::SessionEntropy,
     token_hash: &[u8; 32],
     user_id: Uuid,
     auth_generation: i64,
@@ -193,6 +194,7 @@ pub async fn create_sm_session(
 ) -> Result<Uuid> {
     Ok(create_sm_session_with_ownership_resolution(
         pool,
+        entropy,
         token_hash,
         user_id,
         auth_generation,
@@ -213,6 +215,7 @@ pub async fn create_sm_session(
 #[allow(clippy::too_many_arguments)]
 pub async fn create_sm_session_with_ownership_resolution(
     pool: &PgPool,
+    entropy: &northstar_session_core::SessionEntropy,
     token_hash: &[u8; 32],
     user_id: Uuid,
     auth_generation: i64,
@@ -292,7 +295,7 @@ pub async fn create_sm_session_with_ownership_resolution(
             ))?,
         "durable SM full JID does not belong to its account on this server"
     );
-    let id = Uuid::new_v4();
+    let id = entropy.sm_session_id();
     let created: bool = sqlx::query_scalar(
         "SELECT northstar_sm_create(
             $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,
@@ -591,6 +594,7 @@ pub async fn suspend_activated_sm_resume_exact(
 #[cfg(test)]
 pub async fn claim_sm_session(
     pool: &PgPool,
+    entropy: &northstar_session_core::SessionEntropy,
     token_hash: &[u8; 32],
     user_id: Uuid,
     claimant_ip: IpAddr,
@@ -602,6 +606,7 @@ pub async fn claim_sm_session(
     Ok(
         match claim_sm_session_status(
             pool,
+            entropy,
             token_hash,
             user_id,
             claimant_ip,
@@ -704,12 +709,14 @@ pub async fn activate_claimed_sm_session_in_transaction(
 #[cfg(test)]
 pub async fn take_sm_sessions_for_full_jid_teardown(
     pool: &PgPool,
+    entropy: &northstar_session_core::SessionEntropy,
     full_jid: &str,
     lease_seconds: u64,
 ) -> Result<SmTeardownBatch> {
     let full_jid = northstar_xmpp_types::jid::canonical_session_key(full_jid)?;
     take_sm_teardown_scope(
         pool,
+        entropy,
         "full",
         None,
         None,

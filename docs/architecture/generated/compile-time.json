@@ -3354,6 +3354,10 @@
     ],
     [
       "northstar-db-it",
+      "northstar-session-core"
+    ],
+    [
+      "northstar-db-it",
       "northstar-session-postgres"
     ],
     [
@@ -6103,6 +6107,10 @@
     [
       "northstar-session-core",
       "uuid"
+    ],
+    [
+      "northstar-session-core",
+      "zeroize"
     ],
     [
       "northstar-session-postgres",

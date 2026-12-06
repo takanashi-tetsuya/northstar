@@ -90,7 +90,7 @@ impl SmSessionSnapshot {
 pub struct SmResumeClaim {
     pub session_id: Uuid,
     pub claim_token: Uuid,
-    pub claim_deadline: std::time::Instant,
+    pub claim_deadline: tokio::time::Instant,
     pub full_jid: String,
     pub resource: String,
     pub resume_timeout_seconds: u64,
@@ -251,7 +251,7 @@ pub struct SmResumePending {
     pub full_jid: String,
     pub state_version: i64,
     pub reason: SmPendingReason,
-    pub retry_at: std::time::Instant,
+    pub retry_at: tokio::time::Instant,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]

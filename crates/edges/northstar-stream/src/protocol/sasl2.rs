@@ -4,7 +4,6 @@ use northstar_auth_core as auth;
 use northstar_xml_builder::{stream::StreamErrorCondition, XmlElement};
 use northstar_xmpp_types::text::valid_language_tag;
 use roxmltree::{Document, Node};
-use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use super::{Action, ProtocolSession, SessionHost};
@@ -306,7 +305,12 @@ impl<H: SessionHost> ProtocolSession<H> {
                 }
                 _ => None,
             };
-            let generated = Uuid::new_v4().simple().to_string();
+            let generated = self
+                .host
+                .session_entropy()
+                .assigned_resource()
+                .simple()
+                .to_string();
             let resource = tag
                 .map(|tag| format!("{tag}/{generated}"))
                 .unwrap_or(generated);

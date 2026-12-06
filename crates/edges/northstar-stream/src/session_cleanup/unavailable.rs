@@ -164,11 +164,10 @@ where
     pub async fn publish(&self, audience: TerminalPresenceAudience) -> Result<()> {
         if let Some(deadline) = audience.deadline {
             anyhow::ensure!(
-                std::time::Instant::now() < deadline,
+                tokio::time::Instant::now() < deadline,
                 "terminal presence lease expired"
             );
-            return tokio::time::timeout_at(deadline.into(), self.publish_audience(audience))
-                .await?;
+            return tokio::time::timeout_at(deadline, self.publish_audience(audience)).await?;
         }
         self.publish_audience(audience).await
     }

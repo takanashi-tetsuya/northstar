@@ -118,6 +118,7 @@ async fn sm_creation_waits_for_an_uncommitted_credential_change_and_then_refuses
     let create = tokio::spawn(async move {
         create_sm_session(
             &create_pool,
+            &SessionEntropy::default(),
             &[0x31; 32],
             user_id,
             0,
@@ -155,6 +156,7 @@ async fn sm_creation_waits_for_an_uncommitted_credential_change_and_then_refuses
     // The current generation still creates the stream and its lease.
     create_sm_session(
         &pool,
+        &SessionEntropy::default(),
         &[0x32; 32],
         user_id,
         1,

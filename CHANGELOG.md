@@ -292,6 +292,10 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   replaced or deauthorised session as `remote-stream-error` carrying the
   stream error, instead of `system-shutdown`. Shutdown still leaves an SM
   session resumable.
+- Leave stream management off when the server refuses to enable it because
+  it cannot size the session's queued stanzas; the refusal previously left
+  SM half-enabled, still counting stanzas and answering acknowledgement
+  requests for a session the client was told had failed.
 
 ## [0.2.0] - Release notes (publication date: GitHub Releases)
 

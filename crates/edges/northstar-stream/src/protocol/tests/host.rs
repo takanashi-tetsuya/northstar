@@ -80,6 +80,9 @@ mod host_ports {
         ) -> bool {
             true
         }
+        fn session_entropy(&self) -> &northstar_session_core::SessionEntropy {
+            &self.entropy
+        }
     }
 
     impl SessionAccountHost for TestHost {
@@ -1023,6 +1026,7 @@ pub(super) struct TestHost {
     pub(super) resume_contradiction: bool,
     pub(super) resume_error: bool,
     pub(super) registration_hint_closed: std::sync::atomic::AtomicBool,
+    pub(super) entropy: northstar_session_core::SessionEntropy,
 }
 
 impl TestHost {
@@ -1084,6 +1088,7 @@ impl TestHost {
             resume_contradiction: false,
             resume_error: false,
             registration_hint_closed: std::sync::atomic::AtomicBool::new(false),
+            entropy: northstar_session_core::SessionEntropy::default(),
             timer: Arc::new(northstar_telemetry::metrics::DurationHistogram::default()),
             account: northstar_auth_application::account::AccountService::new(
                 repository.clone(),

@@ -656,6 +656,7 @@ async fn offline_retention_and_admin_clear_respect_sm_and_bosh_owners() {
     };
     let sm_session = northstar_workflows::sm::create_sm_session(
         &pool,
+        &northstar_session_core::SessionEntropy::default(),
         &[81_u8; 32],
         user,
         0,

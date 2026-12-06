@@ -5,7 +5,6 @@ use crate::protocol::{ProtocolSession, SessionHost};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use northstar_session_application::sm::{SmSessionCreationOutcome, SmSessionCreationRequest};
 use northstar_xep_0198::resumability_allowed;
-use rand::RngCore;
 use zeroize::Zeroizing;
 
 impl<H: SessionHost> ProtocolSession<H> {
@@ -72,15 +71,19 @@ impl<H: SessionHost> ProtocolSession<H> {
             // this TTL is only a crash-recovery ceiling.
             server_max.max(1)
         };
-        let mut token = Zeroizing::new([0_u8; 32]);
-        rand::thread_rng().fill_bytes(&mut *token);
+        let token = self.host.session_entropy().resume_bearer();
         let resume_id = Zeroizing::new(URL_SAFE_NO_PAD.encode(token.as_ref()));
         // The client proves the exact base64url text emitted in `id`. Hashing
         // the pre-encoding random bytes would create an unreachable row: no
         // conforming wire client ever sends those raw bytes back.
         let token_hash = sm_resume_token_hash(resume_id.as_str());
         let snapshot = self.sm_snapshot();
-        let snapshot_bytes = snapshot.resident_bytes().ok_or("resource-constraint")?;
+        // An unmeasurable snapshot refuses SM like an oversized one: the
+        // half-built SM state is reset before the failure is answered (C10-13).
+        let Some(snapshot_bytes) = snapshot.resident_bytes() else {
+            self.reset_sm();
+            return Err("resource-constraint");
+        };
         if snapshot_bytes > self.sm_runtime_policy.buffer.max_snapshot_bytes {
             self.reset_sm();
             return Err("resource-constraint");

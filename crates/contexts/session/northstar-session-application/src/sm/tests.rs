@@ -186,7 +186,7 @@ impl super::SmRepository for ResumeRepository {
             super::SmResumeClaim {
                 session_id: self.session,
                 claim_token: self.token,
-                claim_deadline: std::time::Instant::now() + Duration::from_secs(10),
+                claim_deadline: tokio::time::Instant::now() + Duration::from_secs(10),
                 full_jid: "alice@example.test/phone".into(),
                 resource: "phone".into(),
                 resume_timeout_seconds: 30,

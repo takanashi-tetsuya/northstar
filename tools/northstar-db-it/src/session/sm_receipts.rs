@@ -159,6 +159,7 @@ async fn sm_checkpoint_receipts_preserve_atomic_queue() {
     let initial = snapshot(vec![acknowledged.clone(), plain.clone()]);
     let session = db::create_sm_session(
         &pool,
+        &northstar_session_core::SessionEntropy::default(),
         &[58; 32],
         user,
         0,

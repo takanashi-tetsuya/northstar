@@ -66,7 +66,7 @@ const EXCLUDED_CHILD_MODULES = new Map([
 const STATIC_LITERAL_ALLOWLIST = [
   {
     file: 'crates/edges/northstar-stream/src/protocol/sasl2.rs',
-    line: 24,
+    line: 23,
     literal: '</stream:stream>',
     reason: 'parser-only synthetic close used to validate a stream opening element',
   },
@@ -401,9 +401,10 @@ if (findings('self-test.rs', splitProductionSelfTest).length !== 2) {
 // The parser-only exemption is pinned independently of the allowlist:
 // exact file, line and literal must match; each single-field change fails closed.
 // These bounded in-memory controls perform no filesystem probes or TAP registration.
-const parserLiteralSelfTest = '\n'.repeat(23) + 'fn parser_input() { let closing = "</stream:stream>"; }\n';
+const parserLiteralLine = STATIC_LITERAL_ALLOWLIST[0].line;
+const parserLiteralSelfTest = '\n'.repeat(parserLiteralLine - 1) + 'fn parser_input() { let closing = "</stream:stream>"; }\n';
 if (findings('crates/edges/northstar-stream/src/protocol/sasl2.rs', parserLiteralSelfTest).length !== 0) {
-  throw new Error('outbound XML detector rejected the exact parser-only literal at line 24');
+  throw new Error(`outbound XML detector rejected the exact parser-only literal at line ${parserLiteralLine}`);
 }
 const movedParserLiteralSelfTest = findings(
   'crates/edges/northstar-stream/src/protocol/sasl2.rs',
@@ -411,7 +412,7 @@ const movedParserLiteralSelfTest = findings(
 );
 if (
   movedParserLiteralSelfTest.length !== 1 ||
-  movedParserLiteralSelfTest[0].line !== 25 ||
+  movedParserLiteralSelfTest[0].line !== parserLiteralLine + 1 ||
   movedParserLiteralSelfTest[0].value !== '</stream:stream>'
 ) {
   throw new Error('outbound XML detector exempted the parser-only literal after a line move');
@@ -419,7 +420,7 @@ if (
 const wrongFileParserLiteralSelfTest = findings('self-test.rs', parserLiteralSelfTest);
 if (
   wrongFileParserLiteralSelfTest.length !== 1 ||
-  wrongFileParserLiteralSelfTest[0].line !== 24 ||
+  wrongFileParserLiteralSelfTest[0].line !== parserLiteralLine ||
   wrongFileParserLiteralSelfTest[0].value !== '</stream:stream>'
 ) {
   throw new Error('outbound XML detector exempted the parser-only literal in a different file');
@@ -430,7 +431,7 @@ const wrongValueParserLiteralSelfTest = findings(
 );
 if (
   wrongValueParserLiteralSelfTest.length !== 1 ||
-  wrongValueParserLiteralSelfTest[0].line !== 24 ||
+  wrongValueParserLiteralSelfTest[0].line !== parserLiteralLine ||
   wrongValueParserLiteralSelfTest[0].value !== '</stream:other>'
 ) {
   throw new Error('outbound XML detector exempted a different literal at the parser-only anchor');

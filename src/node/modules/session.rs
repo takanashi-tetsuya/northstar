@@ -132,6 +132,9 @@ pub(in crate::node) struct SessionModule {
         Arc<northstar_stream::session_cleanup::recovery::SmSuspensionRecoveryQueue>,
     pub(in crate::node) sm_memory_governor:
         Arc<northstar_session_application::sm_capacity::SmMemoryGovernor>,
+    /// The one source of this node's connection ids, assigned resources,
+    /// resume bearers and SM row, claim and teardown tokens (C10-05).
+    pub(in crate::node) session_entropy: northstar_session_core::SessionEntropy,
 }
 
 /// What the session context is built from.
@@ -207,6 +210,7 @@ impl SessionModule {
             config.sm_max_snapshot_bytes,
             Arc::clone(&sm_capacity_metrics),
         )?;
+        let session_entropy = northstar_session_core::SessionEntropy::default();
         Ok(Self {
             live,
             sm_teardown_presence_service: northstar_session_application::sm_teardown_presence::SmTeardownPresenceService::new(
@@ -228,7 +232,8 @@ impl SessionModule {
                 northstar_workflows::sm_repository::PostgresSmRepository::new(
                     pool.clone(),
                     Arc::clone(fast_token_secret),
-                ),
+                )
+                .with_session_entropy(session_entropy.clone()),
                 sm_authority_schema,
             )?,
             replay_service: northstar_session_application::replay::ReplayService::new(
@@ -246,6 +251,7 @@ impl SessionModule {
                     Arc::clone(&sm_memory_governor),
                 ),
             sm_memory_governor,
+            session_entropy,
         })
     }
 }

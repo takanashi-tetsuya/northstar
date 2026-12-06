@@ -15,7 +15,7 @@ use uuid::Uuid;
 /// The committed state needed to render teardown, borrowed from its lease owner.
 pub struct SmTeardownSnapshot<'a> {
     pub session_id: Uuid,
-    pub presence_deadline: std::time::Instant,
+    pub presence_deadline: tokio::time::Instant,
     pub user_id: Uuid,
     pub full_jid: &'a str,
     pub available: bool,

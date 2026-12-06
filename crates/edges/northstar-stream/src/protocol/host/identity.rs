@@ -35,4 +35,7 @@ pub trait SessionIdentityHost: Send + Sync + 'static {
         namespace: &str,
         local_name: &str,
     ) -> bool;
+    /// The source of this node's connection ids, assigned resources and
+    /// resume bearers (C10-05).
+    fn session_entropy(&self) -> &northstar_session_core::SessionEntropy;
 }

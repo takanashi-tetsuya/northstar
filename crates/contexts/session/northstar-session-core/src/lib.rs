@@ -2,8 +2,11 @@
 
 #![forbid(unsafe_code)]
 
+pub mod entropy;
 pub mod finalization;
 pub mod publication;
+
+pub use entropy::SessionEntropy;
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;

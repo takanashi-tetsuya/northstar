@@ -117,7 +117,8 @@ impl ServerNode {
         &self,
     ) -> SmTeardownService<PostgresSmTeardownRepository> {
         SmTeardownService::new(
-            PostgresSmTeardownRepository::new(self.pool.clone()),
+            PostgresSmTeardownRepository::new(self.pool.clone())
+                .with_session_entropy(self.session.session_entropy.clone()),
             self.config.sm_claim_lease_seconds,
         )
     }

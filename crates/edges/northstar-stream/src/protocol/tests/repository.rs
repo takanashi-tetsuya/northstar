@@ -450,7 +450,7 @@ mod sm_ports {
             Ok(SmResumeClaimOutcome::Claimed(Box::new(SmResumeClaim {
                 session_id: Uuid::from_u128(401),
                 claim_token: Uuid::from_u128(402),
-                claim_deadline: std::time::Instant::now() + std::time::Duration::from_secs(60),
+                claim_deadline: tokio::time::Instant::now() + std::time::Duration::from_secs(60),
                 full_jid: "fixture@example.test/captured".to_owned(),
                 resource: "captured".to_owned(),
                 resume_timeout_seconds: 60,

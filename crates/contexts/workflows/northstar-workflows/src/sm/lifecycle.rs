@@ -9,7 +9,7 @@ use super::*;
 pub struct SmTeardownSnapshot {
     pub session_id: Uuid,
     pub teardown_token: Uuid,
-    pub presence_deadline: std::time::Instant,
+    pub presence_deadline: tokio::time::Instant,
     pub user_id: Uuid,
     pub username: String,
     pub full_jid: String,
@@ -30,6 +30,7 @@ pub struct SmTeardownBatch {
 #[allow(clippy::too_many_arguments)]
 pub async fn claim_sm_session_status(
     pool: &PgPool,
+    entropy: &northstar_session_core::SessionEntropy,
     token_hash: &[u8; 32],
     user_id: Uuid,
     claimant_ip: IpAddr,
@@ -40,11 +41,11 @@ pub async fn claim_sm_session_status(
 ) -> Result<SmClaimStatus> {
     let lease = seconds_i64(claim_lease_seconds, "SM claim lease")?;
     let mut transaction = pool.begin().await?;
-    let claim_token = Uuid::new_v4();
+    let claim_token = entropy.claim_token();
     // Anchor database wall-clock durations to a monotonic point captured
     // before the authority statement. Query/commit latency therefore consumes
     // the lease instead of accidentally extending it in process time.
-    let authority_probe_started = std::time::Instant::now();
+    let authority_probe_started = tokio::time::Instant::now();
     let row = sqlx::query("SELECT * FROM northstar_sm_claim($1,$2,$3::inet,$4,$5,$6,$7,$8)")
         .bind(token_hash.as_slice())
         .bind(user_id)
@@ -184,20 +185,41 @@ pub async fn revoke_sm_session(pool: &PgPool, id: Uuid) -> Result<()> {
 
 pub async fn take_sm_session_for_teardown(
     pool: &PgPool,
+    entropy: &northstar_session_core::SessionEntropy,
     id: Uuid,
     lease_seconds: u64,
 ) -> Result<Option<SmTeardownSnapshot>> {
-    let mut batch =
-        take_sm_teardown_scope(pool, "single", Some(id), None, None, None, lease_seconds).await?;
+    let mut batch = take_sm_teardown_scope(
+        pool,
+        entropy,
+        "single",
+        Some(id),
+        None,
+        None,
+        None,
+        lease_seconds,
+    )
+    .await?;
     Ok(batch.snapshots.pop())
 }
 
 pub async fn take_user_sm_sessions_for_teardown(
     pool: &PgPool,
+    entropy: &northstar_session_core::SessionEntropy,
     user_id: Uuid,
     lease_seconds: u64,
 ) -> Result<SmTeardownBatch> {
-    take_sm_teardown_scope(pool, "user", None, Some(user_id), None, None, lease_seconds).await
+    take_sm_teardown_scope(
+        pool,
+        entropy,
+        "user",
+        None,
+        Some(user_id),
+        None,
+        None,
+        lease_seconds,
+    )
+    .await
 }
 
 /// Lease only resumable sessions authenticated before an authorization
@@ -205,6 +227,7 @@ pub async fn take_user_sm_sessions_for_teardown(
 /// which has already logged in at the replacement generation.
 pub async fn take_user_sm_sessions_before_auth_generation_for_teardown(
     pool: &PgPool,
+    entropy: &northstar_session_core::SessionEntropy,
     user_id: Uuid,
     auth_generation_exclusive: i64,
     lease_seconds: u64,
@@ -215,6 +238,7 @@ pub async fn take_user_sm_sessions_before_auth_generation_for_teardown(
     );
     take_sm_teardown_scope(
         pool,
+        entropy,
         "before_generation",
         None,
         Some(user_id),
@@ -245,9 +269,10 @@ pub async fn count_user_sm_rows_before_auth_generation(
 
 pub async fn take_all_sm_sessions_for_teardown(
     pool: &PgPool,
+    entropy: &northstar_session_core::SessionEntropy,
     lease_seconds: u64,
 ) -> Result<SmTeardownBatch> {
-    take_sm_teardown_scope(pool, "all", None, None, None, None, lease_seconds).await
+    take_sm_teardown_scope(pool, entropy, "all", None, None, None, None, lease_seconds).await
 }
 
 pub async fn count_user_sm_rows(pool: &PgPool, user_id: Uuid) -> Result<i64> {
@@ -269,16 +294,24 @@ pub async fn count_all_sm_rows(pool: &PgPool) -> Result<i64> {
 
 pub async fn cleanup_expired_sm_sessions(
     pool: &PgPool,
+    entropy: &northstar_session_core::SessionEntropy,
     lease_seconds: u64,
 ) -> Result<Vec<SmTeardownSnapshot>> {
     // A claim acquired before expiry owns the row until its short claim lease
     // ends.  Skipping it here lets activation either extend the session or
     // fail before a later maintenance pass atomically acquires teardown.
-    Ok(
-        take_sm_teardown_scope(pool, "expired", None, None, None, None, lease_seconds)
-            .await?
-            .snapshots,
+    Ok(take_sm_teardown_scope(
+        pool,
+        entropy,
+        "expired",
+        None,
+        None,
+        None,
+        None,
+        lease_seconds,
     )
+    .await?
+    .snapshots)
 }
 
 pub async fn finalize_sm_teardown(
@@ -302,6 +335,7 @@ pub async fn finalize_sm_teardown(
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn take_sm_teardown_scope(
     pool: &PgPool,
+    entropy: &northstar_session_core::SessionEntropy,
     scope: &str,
     session_id: Option<Uuid>,
     user_id: Option<Uuid>,
@@ -310,10 +344,10 @@ pub(super) async fn take_sm_teardown_scope(
     lease_seconds: u64,
 ) -> Result<SmTeardownBatch> {
     let lease = seconds_i64(lease_seconds, "SM teardown lease")?;
-    let token = Uuid::new_v4();
+    let token = entropy.teardown_token();
     let mut transaction = pool.begin().await?;
     let presence_deadline =
-        std::time::Instant::now() + std::time::Duration::from_secs(lease_seconds);
+        tokio::time::Instant::now() + std::time::Duration::from_secs(lease_seconds);
     let rows = sqlx::query("SELECT * FROM northstar_sm_take_teardown($1,$2,$3,$4,$5,$6,$7)")
         .bind(scope)
         .bind(session_id)
@@ -346,7 +380,7 @@ pub(super) async fn take_sm_teardown_scope(
 
 fn sm_teardown_snapshot(
     row: &sqlx::postgres::PgRow,
-    presence_deadline: std::time::Instant,
+    presence_deadline: tokio::time::Instant,
 ) -> Result<SmTeardownSnapshot> {
     Ok(SmTeardownSnapshot {
         session_id: row.try_get("id")?,

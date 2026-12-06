@@ -59,6 +59,7 @@ northstar-roster-core = { path = "../../crates/contexts/roster/northstar-roster-
 northstar-roster-postgres = { path = "../../crates/contexts/roster/northstar-roster-postgres", features = ["test-support"] }
 northstar-security = { path = "../../crates/platform/northstar-security", features = ["test-support"] }
 northstar-session-application = { path = "../../crates/contexts/session/northstar-session-application", features = ["test-support"] }
+northstar-session-core = { path = "../../crates/contexts/session/northstar-session-core" }
 northstar-session-postgres = { path = "../../crates/contexts/session/northstar-session-postgres", features = ["test-support"] }
 northstar-stream = { path = "../../crates/edges/northstar-stream", features = ["test-support"] }
 northstar-time = { path = "../../crates/kernel/northstar-time", features = ["serde", "postgres"] }

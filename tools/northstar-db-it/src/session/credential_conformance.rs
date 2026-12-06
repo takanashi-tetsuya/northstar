@@ -214,6 +214,7 @@ async fn resume_credential_receipts_keep_activation_privacy_and_fast_rollback_si
         let token_hash = [70 + ordinal as u8; 32];
         let session = sm::create_sm_session(
             &pool,
+            &northstar_session_core::SessionEntropy::default(),
             &token_hash,
             user,
             0,
@@ -234,6 +235,7 @@ async fn resume_credential_receipts_keep_activation_privacy_and_fast_rollback_si
         );
         let SmClaimStatus::Claimed(claim) = sm::claim_sm_session_status(
             &pool,
+            &northstar_session_core::SessionEntropy::default(),
             &token_hash,
             user,
             peer_ip,

@@ -255,6 +255,7 @@ mod tests {
         };
         northstar_workflows::sm::create_sm_session(
             &pool,
+            &northstar_session_core::SessionEntropy::default(),
             &[7_u8; 32],
             owner_id,
             0,

@@ -82,7 +82,7 @@ pub enum TerminalOwner {
     },
     Suspended {
         session_id: Uuid,
-        deadline: std::time::Instant,
+        deadline: tokio::time::Instant,
     },
 }
 
@@ -119,7 +119,7 @@ pub enum ExactPresenceAcceptance {
 pub struct TerminalPresenceAudience {
     pub source: TerminalRoute,
     pub targets: Vec<TerminalPresenceTarget>,
-    pub deadline: Option<std::time::Instant>,
+    pub deadline: Option<tokio::time::Instant>,
 }
 
 pub trait TerminalPresenceRepository: Send + Sync {

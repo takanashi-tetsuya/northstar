@@ -117,6 +117,7 @@ impl<H: SessionHost> ProtocolSession<H> {
         peer_ip: IpAddr,
     ) -> Self {
         let sm_runtime_policy = SmRuntimePolicy::from_state(&*state);
+        let connection_id = state.session_entropy().connection_id();
         Self {
             host: state,
             sm_runtime_policy,
@@ -166,7 +167,7 @@ impl<H: SessionHost> ProtocolSession<H> {
             _certificate_session: None,
             disconnect: tokio_util::sync::CancellationToken::new(),
             termination: crate::transport::TerminationCause::default(),
-            connection_id: uuid::Uuid::new_v4(),
+            connection_id,
             live_session_ownership: LiveSessionOwnership::default(),
             route_lifecycle: Arc::new(AtomicU8::new(0)),
             local_quiesced: false,

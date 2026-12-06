@@ -2117,6 +2117,7 @@ dependencies = [
  "northstar-roster-postgres",
  "northstar-security",
  "northstar-session-application",
+ "northstar-session-core",
  "northstar-session-postgres",
  "northstar-stream",
  "northstar-time",
@@ -3015,6 +3016,7 @@ dependencies = [
  "northstar-delivery-core",
  "serde",
  "uuid",
+ "zeroize",
 ]
 
 [[package]]

@@ -1,4 +1,5 @@
 use super::*;
+use northstar_session_core::SessionEntropy;
 use sha2::{Digest, Sha256};
 use std::net::{Ipv4Addr, Ipv6Addr};
 
@@ -198,6 +199,7 @@ async fn install_authorization_test_sm(
     };
     let id = create_sm_session(
         pool,
+        &SessionEntropy::default(),
         &hash,
         user_id,
         0,
@@ -224,6 +226,7 @@ async fn assert_authorization_revocation_is_durably_teardownable(
     assert!(matches!(
         claim_sm_session_status(
             pool,
+            &SessionEntropy::default(),
             hash,
             user_id,
             snapshot.peer_ip,
@@ -242,13 +245,14 @@ async fn assert_authorization_revocation_is_durably_teardownable(
         .await
         .unwrap();
     assert_eq!(rows, 1, "authorization mutation destroyed teardown state");
-    let teardown = take_user_sm_sessions_for_teardown(pool, user_id, 30)
-        .await
-        .unwrap()
-        .snapshots
-        .into_iter()
-        .find(|candidate| candidate.session_id == id)
-        .expect("expired authorization epoch must retain a teardown lease");
+    let teardown =
+        take_user_sm_sessions_for_teardown(pool, &SessionEntropy::default(), user_id, 30)
+            .await
+            .unwrap()
+            .snapshots
+            .into_iter()
+            .find(|candidate| candidate.session_id == id)
+            .expect("expired authorization epoch must retain a teardown lease");
     assert!(teardown.available);
     assert_eq!(teardown.joined_rooms, snapshot.joined_rooms);
     assert_eq!(teardown.directed_presence, snapshot.directed_presence);
@@ -531,6 +535,7 @@ async fn durable_delivery_fence_survives_checkpoint_resume_and_revocation() {
     let first_connection = Uuid::new_v4();
     let first_id = create_sm_session(
         &pool,
+        &SessionEntropy::default(),
         &[31_u8; 32],
         user_id,
         0,
@@ -598,6 +603,7 @@ async fn durable_delivery_fence_survives_checkpoint_resume_and_revocation() {
     let second_snapshot = snapshot(peer_ip, second);
     let second_id = create_sm_session(
         &pool,
+        &SessionEntropy::default(),
         &[32_u8; 32],
         user_id,
         0,
@@ -628,6 +634,7 @@ async fn durable_delivery_fence_survives_checkpoint_resume_and_revocation() {
     let third_hash = [33_u8; 32];
     let third_id = create_sm_session(
         &pool,
+        &SessionEntropy::default(),
         &third_hash,
         user_id,
         0,
@@ -654,6 +661,7 @@ async fn durable_delivery_fence_survives_checkpoint_resume_and_revocation() {
     .unwrap());
     let claim = claim_sm_session(
         &pool,
+        &SessionEntropy::default(),
         &third_hash,
         user_id,
         peer_ip,
@@ -750,6 +758,7 @@ async fn strict_same_device_claim_rejects_legacy_and_null_claimant() {
     let legacy_connection = Uuid::new_v4();
     let legacy_id = create_sm_session(
         &pool,
+        &SessionEntropy::default(),
         &legacy_hash,
         user_id,
         0,
@@ -777,6 +786,7 @@ async fn strict_same_device_claim_rejects_legacy_and_null_claimant() {
     assert!(matches!(
         claim_sm_session_status(
             &pool,
+            &SessionEntropy::default(),
             &legacy_hash,
             user_id,
             peer_ip,
@@ -791,6 +801,7 @@ async fn strict_same_device_claim_rejects_legacy_and_null_claimant() {
     ));
     let compatibility_claim = match claim_sm_session_status(
         &pool,
+        &SessionEntropy::default(),
         &legacy_hash,
         user_id,
         peer_ip,
@@ -822,6 +833,7 @@ async fn strict_same_device_claim_rejects_legacy_and_null_claimant() {
     let bound_connection = Uuid::new_v4();
     let bound_id = create_sm_session(
         &pool,
+        &SessionEntropy::default(),
         &bound_hash,
         user_id,
         0,
@@ -850,6 +862,7 @@ async fn strict_same_device_claim_rejects_legacy_and_null_claimant() {
         assert!(matches!(
             claim_sm_session_status(
                 &pool,
+                &SessionEntropy::default(),
                 &bound_hash,
                 user_id,
                 peer_ip,
@@ -865,6 +878,7 @@ async fn strict_same_device_claim_rejects_legacy_and_null_claimant() {
     }
     let matching_claim = match claim_sm_session_status(
         &pool,
+        &SessionEntropy::default(),
         &bound_hash,
         user_id,
         peer_ip,
@@ -938,6 +952,7 @@ async fn durable_claim_is_single_consumer_and_revocable() {
     let connection_id = Uuid::new_v4();
     let id = create_sm_session(
         &pool,
+        &SessionEntropy::default(),
         &hash,
         user_id,
         0,
@@ -976,8 +991,10 @@ async fn durable_claim_is_single_consumer_and_revocable() {
     );
 
     let device = snapshot.user_agent_id;
+    let entropy = SessionEntropy::default();
     let first = claim_sm_session(
         &pool,
+        &entropy,
         &hash,
         user_id,
         snapshot.peer_ip,
@@ -988,6 +1005,7 @@ async fn durable_claim_is_single_consumer_and_revocable() {
     );
     let second = claim_sm_session(
         &pool,
+        &entropy,
         &hash,
         user_id,
         snapshot.peer_ip,
@@ -1014,6 +1032,7 @@ async fn durable_claim_is_single_consumer_and_revocable() {
     let race_connection = Uuid::new_v4();
     let race_id = create_sm_session(
         &pool,
+        &SessionEntropy::default(),
         &race_hash,
         user_id,
         0,
@@ -1030,6 +1049,7 @@ async fn durable_claim_is_single_consumer_and_revocable() {
     assert!(matches!(
         claim_sm_session_status(
             &pool,
+            &SessionEntropy::default(),
             &race_hash,
             user_id,
             snapshot.peer_ip,
@@ -1061,6 +1081,7 @@ async fn durable_claim_is_single_consumer_and_revocable() {
     let raced_claim = loop {
         match claim_sm_session_status(
             &pool,
+            &SessionEntropy::default(),
             &race_hash,
             user_id,
             snapshot.peer_ip,
@@ -1126,6 +1147,7 @@ async fn durable_claim_is_single_consumer_and_revocable() {
         .unwrap();
     assert!(claim_sm_session(
         &pool,
+        &SessionEntropy::default(),
         &hash,
         user_id,
         snapshot.peer_ip,
@@ -1143,6 +1165,7 @@ async fn durable_claim_is_single_consumer_and_revocable() {
     let crash_hash: [u8; 32] = Sha256::digest([10_u8; 32]).into();
     let crash_id = create_sm_session(
         &pool,
+        &SessionEntropy::default(),
         &crash_hash,
         user_id,
         1,
@@ -1165,6 +1188,7 @@ async fn durable_claim_is_single_consumer_and_revocable() {
     .unwrap();
     let crash_claim = claim_sm_session(
         &pool,
+        &SessionEntropy::default(),
         &crash_hash,
         user_id,
         snapshot.peer_ip,
@@ -1186,6 +1210,7 @@ async fn durable_claim_is_single_consumer_and_revocable() {
         .unwrap();
     assert!(claim_sm_session(
         &pool,
+        &SessionEntropy::default(),
         &crash_hash,
         user_id,
         snapshot.peer_ip,
@@ -1197,7 +1222,7 @@ async fn durable_claim_is_single_consumer_and_revocable() {
     .await
     .unwrap()
     .is_none());
-    let crash_teardown = cleanup_expired_sm_sessions(&pool, 30)
+    let crash_teardown = cleanup_expired_sm_sessions(&pool, &SessionEntropy::default(), 30)
         .await
         .unwrap()
         .into_iter()
@@ -1229,6 +1254,7 @@ async fn durable_claim_is_single_consumer_and_revocable() {
     let protected_connection = Uuid::new_v4();
     let protected_id = create_sm_session(
         &pool,
+        &SessionEntropy::default(),
         &protected_hash,
         user_id,
         1,
@@ -1255,6 +1281,7 @@ async fn durable_claim_is_single_consumer_and_revocable() {
     .unwrap());
     let protected_claim = claim_sm_session(
         &pool,
+        &SessionEntropy::default(),
         &protected_hash,
         user_id,
         protected_snapshot.peer_ip,
@@ -1271,11 +1298,13 @@ async fn durable_claim_is_single_consumer_and_revocable() {
         .execute(&pool)
         .await
         .unwrap();
-    assert!(!cleanup_expired_sm_sessions(&pool, 30)
-        .await
-        .unwrap()
-        .iter()
-        .any(|candidate| candidate.session_id == protected_id));
+    assert!(
+        !cleanup_expired_sm_sessions(&pool, &SessionEntropy::default(), 30)
+            .await
+            .unwrap()
+            .iter()
+            .any(|candidate| candidate.session_id == protected_id)
+    );
     release_sm_claim(
         &pool,
         protected_claim.session_id,
@@ -1283,8 +1312,9 @@ async fn durable_claim_is_single_consumer_and_revocable() {
     )
     .await
     .unwrap();
-    let first_cleanup = cleanup_expired_sm_sessions(&pool, 30);
-    let second_cleanup = cleanup_expired_sm_sessions(&pool, 30);
+    let entropy = SessionEntropy::default();
+    let first_cleanup = cleanup_expired_sm_sessions(&pool, &entropy, 30);
+    let second_cleanup = cleanup_expired_sm_sessions(&pool, &entropy, 30);
     let (first_cleanup, second_cleanup) = tokio::join!(first_cleanup, second_cleanup);
     let teardowns = first_cleanup
         .unwrap()
@@ -1314,7 +1344,7 @@ async fn durable_claim_is_single_consumer_and_revocable() {
     .execute(&pool)
     .await
     .unwrap();
-    let retry = cleanup_expired_sm_sessions(&pool, 30)
+    let retry = cleanup_expired_sm_sessions(&pool, &SessionEntropy::default(), 30)
         .await
         .unwrap()
         .into_iter()
@@ -1339,6 +1369,7 @@ async fn durable_claim_is_single_consumer_and_revocable() {
         .unwrap();
     assert!(claim_sm_session(
         &pool,
+        &SessionEntropy::default(),
         &hash,
         user_id,
         snapshot.peer_ip,
@@ -1350,10 +1381,11 @@ async fn durable_claim_is_single_consumer_and_revocable() {
     .await
     .unwrap()
     .is_none());
-    let revoked = take_user_sm_sessions_for_teardown(&pool, user_id, 30)
-        .await
-        .unwrap()
-        .snapshots;
+    let revoked =
+        take_user_sm_sessions_for_teardown(&pool, &SessionEntropy::default(), user_id, 30)
+            .await
+            .unwrap()
+            .snapshots;
     assert_eq!(revoked.len(), 1);
     assert!(
         finalize_sm_teardown(&pool, revoked[0].session_id, revoked[0].teardown_token)
@@ -1421,7 +1453,7 @@ async fn every_teardown_scope_preserves_the_active_privacy_list() {
     let (single_id, _) = install(&pool, user_id, &username, 91).await;
     finish(
         &pool,
-        take_sm_session_for_teardown(&pool, single_id, 30)
+        take_sm_session_for_teardown(&pool, &SessionEntropy::default(), single_id, 30)
             .await
             .unwrap()
             .unwrap(),
@@ -1430,9 +1462,10 @@ async fn every_teardown_scope_preserves_the_active_privacy_list() {
     .await;
 
     let (user_id_row, _) = install(&pool, user_id, &username, 92).await;
-    let user_batch = take_user_sm_sessions_for_teardown(&pool, user_id, 30)
-        .await
-        .unwrap();
+    let user_batch =
+        take_user_sm_sessions_for_teardown(&pool, &SessionEntropy::default(), user_id, 30)
+            .await
+            .unwrap();
     assert_eq!(user_batch.pending, 0);
     assert_eq!(user_batch.snapshots.len(), 1);
     finish(
@@ -1443,9 +1476,10 @@ async fn every_teardown_scope_preserves_the_active_privacy_list() {
     .await;
 
     let (full_id, full_jid) = install(&pool, user_id, &username, 93).await;
-    let full_batch = take_sm_sessions_for_full_jid_teardown(&pool, &full_jid, 30)
-        .await
-        .unwrap();
+    let full_batch =
+        take_sm_sessions_for_full_jid_teardown(&pool, &SessionEntropy::default(), &full_jid, 30)
+            .await
+            .unwrap();
     assert_eq!(full_batch.pending, 0);
     assert_eq!(full_batch.snapshots.len(), 1);
     finish(
@@ -1456,7 +1490,9 @@ async fn every_teardown_scope_preserves_the_active_privacy_list() {
     .await;
 
     let (all_id, _) = install(&pool, user_id, &username, 94).await;
-    let all_batch = take_all_sm_sessions_for_teardown(&pool, 30).await.unwrap();
+    let all_batch = take_all_sm_sessions_for_teardown(&pool, &SessionEntropy::default(), 30)
+        .await
+        .unwrap();
     assert_eq!(all_batch.pending, 0);
     assert_eq!(all_batch.snapshots.len(), 1);
     finish(
@@ -1472,7 +1508,7 @@ async fn every_teardown_scope_preserves_the_active_privacy_list() {
         .execute(&pool)
         .await
         .unwrap();
-    let expired = cleanup_expired_sm_sessions(&pool, 30)
+    let expired = cleanup_expired_sm_sessions(&pool, &SessionEntropy::default(), 30)
         .await
         .unwrap()
         .into_iter()
@@ -1517,6 +1553,7 @@ async fn account_deletion_quiesce_closes_all_sm_race_barriers() {
         .unwrap();
     let claim = match claim_sm_session_status(
         &pool,
+        &SessionEntropy::default(),
         &hash,
         user_id,
         snapshot.peer_ip,
@@ -1533,17 +1570,25 @@ async fn account_deletion_quiesce_closes_all_sm_race_barriers() {
     };
 
     // Barrier 1: none of the bulk teardown scopes may steal a live claim.
-    let user_batch = take_user_sm_sessions_for_teardown(&pool, user_id, 30)
-        .await
-        .unwrap();
+    let user_batch =
+        take_user_sm_sessions_for_teardown(&pool, &SessionEntropy::default(), user_id, 30)
+            .await
+            .unwrap();
     assert!(user_batch.snapshots.is_empty());
     assert_eq!(user_batch.pending, 1);
-    let full_batch = take_sm_sessions_for_full_jid_teardown(&pool, &claim.full_jid, 30)
-        .await
-        .unwrap();
+    let full_batch = take_sm_sessions_for_full_jid_teardown(
+        &pool,
+        &SessionEntropy::default(),
+        &claim.full_jid,
+        30,
+    )
+    .await
+    .unwrap();
     assert!(full_batch.snapshots.is_empty());
     assert_eq!(full_batch.pending, 1);
-    let all_batch = take_all_sm_sessions_for_teardown(&pool, 30).await.unwrap();
+    let all_batch = take_all_sm_sessions_for_teardown(&pool, &SessionEntropy::default(), 30)
+        .await
+        .unwrap();
     assert!(all_batch.snapshots.is_empty());
     assert_eq!(all_batch.pending, 1);
     let persisted_token: Option<Uuid> =
@@ -1584,6 +1629,7 @@ async fn account_deletion_quiesce_closes_all_sm_race_barriers() {
     // Barrier 3: a stale live connection cannot enable new durable SM.
     assert!(create_sm_session(
         &pool,
+        &SessionEntropy::default(),
         &[82_u8; 32],
         user_id,
         0,
@@ -1603,6 +1649,7 @@ async fn account_deletion_quiesce_closes_all_sm_race_barriers() {
     assert!(matches!(
         claim_sm_session_status(
             &pool,
+            &SessionEntropy::default(),
             &hash,
             user_id,
             snapshot.peer_ip,
@@ -1618,7 +1665,7 @@ async fn account_deletion_quiesce_closes_all_sm_race_barriers() {
     release_sm_claim(&pool, session_id, claim.claim_token)
         .await
         .unwrap();
-    let batch = take_user_sm_sessions_for_teardown(&pool, user_id, 30)
+    let batch = take_user_sm_sessions_for_teardown(&pool, &SessionEntropy::default(), user_id, 30)
         .await
         .unwrap();
     assert_eq!(batch.pending, 0);

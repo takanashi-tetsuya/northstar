@@ -1176,6 +1176,7 @@ digraph compile_time {
   "northstar-db-it" -> "northstar-roster-postgres";
   "northstar-db-it" -> "northstar-security";
   "northstar-db-it" -> "northstar-session-application";
+  "northstar-db-it" -> "northstar-session-core";
   "northstar-db-it" -> "northstar-session-postgres";
   "northstar-db-it" -> "northstar-stream";
   "northstar-db-it" -> "northstar-time";
@@ -1864,6 +1865,7 @@ digraph compile_time {
   "northstar-session-core" -> "northstar-delivery-core";
   "northstar-session-core" -> "serde";
   "northstar-session-core" -> "uuid";
+  "northstar-session-core" -> "zeroize";
   "northstar-session-postgres" -> "anyhow";
   "northstar-session-postgres" -> "northstar-config";
   "northstar-session-postgres" -> "northstar-delivery-core";

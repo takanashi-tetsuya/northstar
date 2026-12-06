@@ -328,6 +328,7 @@ async fn suspended_muc_delivery_uses_the_sm_selection_and_room_blocks() {
     };
     let id = sm::create_sm_session(
         &fixture.pool,
+        &northstar_session_core::SessionEntropy::default(),
         &[3; 32],
         fixture.owner.id,
         fixture.owner.auth_generation,

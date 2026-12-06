@@ -24,7 +24,7 @@ impl TerminalPresenceRepository for PostgresSmTeardownPresenceRepository {
                 deadline,
             } => (None, None, Some(session_id), Some(deadline)),
         };
-        if deadline.is_some_and(|deadline| std::time::Instant::now() >= deadline) {
+        if deadline.is_some_and(|deadline| tokio::time::Instant::now() >= deadline) {
             return Ok(None);
         }
         let mut grants = Vec::new();
@@ -78,7 +78,7 @@ fn decode_audience(
     rows: &[PgRow],
     request: &TerminalPresenceRequest<'_>,
     routes: &[TerminalRouteCandidate],
-    deadline: Option<std::time::Instant>,
+    deadline: Option<tokio::time::Instant>,
 ) -> Result<Option<TerminalPresenceAudience>> {
     let Some(first) = rows.first() else {
         return Ok(None);

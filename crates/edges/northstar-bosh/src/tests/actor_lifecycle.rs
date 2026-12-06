@@ -1,5 +1,5 @@
 use super::actor_fixture::{http, poll_once, request, submit, Harness, SID};
-use super::actor_host::{Event, CONNECTION, DELIVERY_SESSION};
+use super::actor_host::{Event, CHECKPOINT_REPLY, CONNECTION, DELIVERY_SESSION};
 use super::replay_store::{Call, Outcome};
 use super::response_body_text;
 use crate::{BoshCommand, BOSH_BACKEND_OPERATION_TIMEOUT};
@@ -385,4 +385,66 @@ async fn actor_exit_stops_admission_before_fence_release_and_finalizes_once_even
         );
         assert!(manager.inner.sessions.is_empty(), "{label}");
     }
+}
+
+/// C11-05: a frame whose budget expires during its counted stanza's SM
+/// checkpoint still answers with its reply and a `connection-timeout`
+/// stream error, and the run loop leaves the stream resumable.
+#[tokio::test(start_paused = true)]
+async fn a_checkpoint_deadline_delivers_the_reply_and_keeps_the_stream_resumable() {
+    let mut harness = Harness::new(0);
+    let mut response = Box::pin(http(harness.host.clone(), format!(
+        "<body xmlns='http://jabber.org/protocol/httpbind' rid='2' sid='{SID}'><checkpoint-pending/><last/></body>"
+    )));
+    assert!(poll_once(response.as_mut()).is_pending());
+    let BoshCommand::Request {
+        request: incoming,
+        response: responder,
+    } = harness.actor.commands.try_recv().unwrap()
+    else {
+        panic!("missing HTTP command")
+    };
+    let operation = harness
+        .actor
+        .begin_ownership_operation(OperationKind::Request);
+    let mut handling = Box::pin(
+        harness
+            .actor
+            .accept_request(*incoming, responder, &operation),
+    );
+    assert!(poll_once(handling.as_mut()).is_pending());
+    tokio::time::advance(Duration::from_secs(5)).await;
+    assert_eq!(poll_once(handling.as_mut()), Poll::Ready(false));
+    drop(handling);
+    assert!(
+        harness.actor.checkpoint_timed_out,
+        "the run loop must not forbid resume after a counted stanza"
+    );
+    let Poll::Ready((status, body)) = poll_once(response.as_mut()) else {
+        panic!("the checkpoint timeout did not reach HTTP")
+    };
+    assert_eq!(status, axum::http::StatusCode::OK);
+    assert!(
+        body.contains("type='terminate' condition='remote-stream-error'"),
+        "{body}"
+    );
+    let reply = body.find(CHECKPOINT_REPLY).expect(&body);
+    let error = body
+        .find("<connection-timeout xmlns='urn:ietf:params:xml:ns:xmpp-streams'/>")
+        .expect(&body);
+    assert!(reply < error, "{body}");
+    let effects = harness.host.trace.effects();
+    assert!(
+        !effects.contains(&Event::Session("forbid resume")),
+        "{effects:?}"
+    );
+    let frames = effects
+        .iter()
+        .filter(|event| matches!(event, Event::Frame(_)))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        frames,
+        [&Event::Frame("<checkpoint-pending/>".to_owned())],
+        "the frames after the timed-out one never run"
+    );
 }

@@ -33,6 +33,7 @@ use uuid::Uuid;
 
 pub(super) const CONNECTION: Uuid = Uuid::from_u128(9001);
 pub(super) const DELIVERY_SESSION: Uuid = Uuid::from_u128(9002);
+pub(super) const CHECKPOINT_REPLY: &str = "<message id='checkpoint-reply'/>";
 pub(super) const SUPERSEDED_MESSAGE: Uuid = Uuid::from_u128(9004);
 pub(super) const CONTENT_TYPE: &str = "application/xmpp+xml; charset=utf-8";
 /// The deployment origin the test host admits browsers from.
@@ -262,6 +263,7 @@ impl TransportHost for TestHost {
                 self.backpressure.clone(),
             )
             .with_cause(self.termination.clone()),
+            checkpoint_reply: None,
         }
     }
 }
@@ -336,6 +338,8 @@ pub(super) struct RecordingSession {
     publication_gate: Arc<tokio::sync::Semaphore>,
     reject_stanza_record: Arc<Mutex<bool>>,
     signals: SessionTerminationSignals,
+    /// The reply a `<checkpoint-pending/>` frame stashes before it stalls.
+    checkpoint_reply: Option<Action>,
 }
 
 struct RecordDrop(Trace);
@@ -449,6 +453,12 @@ impl StreamSession for RecordingSession {
                         let _drop = FrameDrop(self.trace.clone());
                         std::future::pending().await
                     }
+                    "<checkpoint-pending/>" => {
+                        execution.enter(Stage::SmCheckpoint);
+                        self.checkpoint_reply = Some(Action::Send(CHECKPOINT_REPLY.to_owned()));
+                        let _drop = FrameDrop(self.trace.clone());
+                        std::future::pending().await
+                    }
                     "<panic/>" => panic!("recorded frame panic"),
                     _ => Action::None,
                 })
@@ -515,6 +525,9 @@ impl StreamSession for RecordingSession {
     }
     fn forbid_sm_resume(&mut self) {
         self.trace.push(Event::Session("forbid resume"));
+    }
+    fn take_checkpoint_reply(&mut self) -> Option<Action> {
+        self.checkpoint_reply.take()
     }
     fn has_sm_session(&self) -> bool {
         self.trace.push(Event::Read("has SM session"));

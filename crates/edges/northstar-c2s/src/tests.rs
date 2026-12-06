@@ -357,6 +357,7 @@ async fn tcp_terminal_write_failure_returns_instead_of_hanging() {
 const CONNECTION: Uuid = Uuid::from_u128(0x567);
 const CONTROL: &str = "<success/>";
 const SUFFIX: &str = "<features/>";
+const CHECKPOINT_REPLY: &str = "<checkpoint-reply/>";
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum NativeEvent {
@@ -510,6 +511,8 @@ struct RecordingSession {
     publication_cut: PublicationCut,
     finalize_release: CancellationToken,
     panic_finalize: bool,
+    /// The reply a `<checkpoint-timeout/>` frame stashes before it fails.
+    checkpoint_reply: Option<Action>,
     _outbound: Option<OutboundSender>,
 }
 
@@ -530,6 +533,7 @@ impl RecordingSession {
             publication_cut: PublicationCut::Success,
             finalize_release,
             panic_finalize: false,
+            checkpoint_reply: None,
             _outbound: None,
         }
     }
@@ -648,6 +652,10 @@ impl StreamSession for RecordingSession {
                 "recorded backend failure"
             ))),
             "<timeout/>" => Err(FrameFailure::TimedOut),
+            "<checkpoint-timeout/>" => {
+                self.checkpoint_reply = Some(Action::Send(CHECKPOINT_REPLY.to_owned()));
+                Err(FrameFailure::CheckpointTimedOut)
+            }
             "<exit/>" => Ok(Action::Close),
             _ => Ok(Action::None),
         }
@@ -687,6 +695,9 @@ impl StreamSession for RecordingSession {
     fn record_backpressure_disconnect(&self) {}
     fn forbid_sm_resume(&mut self) {
         self.trace.push(NativeEvent::ForbidResume);
+    }
+    fn take_checkpoint_reply(&mut self) -> Option<Action> {
+        self.checkpoint_reply.take()
     }
     fn has_sm_session(&self) -> bool {
         false
@@ -822,9 +833,14 @@ async fn websocket_text(client: &mut TcpStream, text: &str) {
 
 async fn read_websocket_text(client: &mut TcpStream) -> String {
     assert_eq!(client.read_u8().await.unwrap(), 0x81);
-    let length = client.read_u8().await.unwrap();
-    assert!(length < 126);
-    let mut bytes = vec![0; usize::from(length)];
+    let length = match client.read_u8().await.unwrap() {
+        126 => usize::from(client.read_u16().await.unwrap()),
+        length => {
+            assert!(length < 126);
+            usize::from(length)
+        }
+    };
+    let mut bytes = vec![0; length];
     client.read_exact(&mut bytes).await.unwrap();
     String::from_utf8(bytes).unwrap()
 }
@@ -2096,3 +2112,52 @@ async fn native_entries_finalize_once_and_starttls_keeps_the_original_session() 
 }
 
 mod revocation;
+
+/// C11-05: a frame whose budget expires during its counted stanza's SM
+/// checkpoint still delivers its reply, then closes with
+/// `connection-timeout` and leaves the stream resumable.
+#[tokio::test]
+async fn a_checkpoint_timeout_sends_the_reply_and_keeps_the_stream_resumable() {
+    let error =
+        northstar_xml_builder::stream::stream_error(StreamErrorCondition::ConnectionTimeout);
+    for kind in ["tcp", "websocket"] {
+        within(kind, async {
+            let host = RecordingHost::new(false);
+            let trace = host.trace.clone();
+            let (mut client, task) = open_native_connection(kind, host.clone()).await;
+            client.frame("<checkpoint-timeout/>").await;
+            trace.wait_for(NativeEvent::Finalize(CONNECTION)).await;
+            host.finalize_release.cancel();
+            task.await.unwrap().unwrap();
+            match client {
+                NativeClient::Tcp(mut client) => {
+                    let mut bytes = Vec::new();
+                    client.read_to_end(&mut bytes).await.unwrap();
+                    assert_eq!(
+                        String::from_utf8(bytes).unwrap(),
+                        format!("{CHECKPOINT_REPLY}{error}</stream:stream>"),
+                    );
+                }
+                NativeClient::WebSocket(mut client) => {
+                    assert_eq!(read_websocket_text(&mut client).await, CHECKPOINT_REPLY);
+                    assert_eq!(read_websocket_text(&mut client).await, error);
+                }
+                NativeClient::Tls(_) => unreachable!("only plain TCP and WebSocket run"),
+            }
+            let events = trace.events();
+            assert!(
+                events.contains(&NativeEvent::Record(CHECKPOINT_REPLY.to_owned())),
+                "{kind}: {events:?}",
+            );
+            assert!(
+                !events.contains(&NativeEvent::ForbidResume),
+                "{kind}: the stanza is counted, so the stream stays resumable",
+            );
+            assert!(
+                !events.contains(&NativeEvent::PostAction),
+                "{kind}: a closing session starts no post-action tasks",
+            );
+        })
+        .await;
+    }
+}

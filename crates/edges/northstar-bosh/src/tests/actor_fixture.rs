@@ -119,6 +119,7 @@ impl Harness {
             delivery_session_id: DELIVERY_SESSION,
             delivery_fence_ttl_seconds: 150,
             ownership_operation: None,
+            checkpoint_timed_out: false,
             actor_shutdown: host.actors.shutdown_token().child_token(),
             overactivity,
             _connection_guard: connection_guard,

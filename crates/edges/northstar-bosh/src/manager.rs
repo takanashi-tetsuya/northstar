@@ -190,6 +190,7 @@ impl BoshManager {
                 .saturating_add(30)
                 .min(86_400),
             ownership_operation: None,
+            checkpoint_timed_out: false,
             actor_shutdown,
             overactivity,
             _connection_guard: connection_guard,

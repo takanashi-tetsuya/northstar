@@ -302,6 +302,11 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   `C2S_IDLE_TIMEOUT_SECONDS` (default 300). The defaults are the former fixed
   values, and streams advertise the configured idle limits as XEP-0478
   `idle-seconds`.
+- Deliver the reply to a stanza whose stream management checkpoint outlasts
+  the frame budget, then close the stream with `connection-timeout` and keep
+  it resumable. The stanza was already counted in the acknowledged `h`, but
+  the connection previously closed with `internal-server-error`, dropped the
+  reply and refused resumption.
 
 ## [0.2.0] - Release notes (publication date: GitHub Releases)
 

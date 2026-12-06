@@ -89,6 +89,41 @@ impl<H: BoshHost> BoshActor<H> {
         self.record_and_push_item(item, operation).await
     }
 
+    /// Ends the session after a frame's budget expired during its counted
+    /// stanza's Stream Management checkpoint (C11-05).
+    ///
+    /// The stanza is already counted in the acknowledged `h`, so its reply
+    /// is delivered before a `connection-timeout` stream error, and the
+    /// stream stays resumable from the suspension snapshot.
+    pub(super) async fn end_after_checkpoint_timeout(
+        &mut self,
+        operation: &northstar_delivery_core::bosh_ownership::Operation,
+    ) -> ResponseEnd {
+        tracing::warn!(
+            session_id = %self.delivery_session_id,
+            "BOSH frame budget expired during its SM checkpoint"
+        );
+        let Some(reply) = self.protocol.take_checkpoint_reply() else {
+            return ResponseEnd::Terminal(BoshCondition::InternalServerError);
+        };
+        if !self.apply_action(reply, operation).await {
+            // The reply closes the stream itself and decides about resume.
+            return ResponseEnd::StreamError;
+        }
+        self.checkpoint_timed_out = true;
+        let error = northstar_xml_builder::stream::stream_error(
+            northstar_xml_builder::stream::StreamErrorCondition::ConnectionTimeout,
+        );
+        if !self.push_output(error.clone()) {
+            // As with `Action::CloseWith`, the stream error is the final
+            // payload and displaces queued stanzas that would crowd it out.
+            self.output.clear();
+            self.output_bytes = 0;
+            let _ = self.push_output(error);
+        }
+        ResponseEnd::StreamError
+    }
+
     pub(super) fn push_output(&mut self, stanza: String) -> bool {
         self.push_output_item(northstar_stream::outbound::OutboundItem::plain(stanza))
     }

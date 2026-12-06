@@ -125,6 +125,7 @@ impl<H: SessionHost> ProtocolSession<H> {
             secure_transport,
             transport,
             frame_executions: crate::frame_execution::SessionExecutions::default(),
+            checkpoint_reply: None,
             stream_limits,
             peer_ip,
             connected_at: crate::transport_clock::Instant::now(),

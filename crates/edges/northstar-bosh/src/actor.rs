@@ -114,7 +114,7 @@ impl<H: BoshHost> BoshActor<H> {
                                     false
                                 }
                             };
-                            if !keep_running {
+                            if !keep_running && !std::mem::take(&mut self.checkpoint_timed_out) {
                                 self.protocol.forbid_sm_resume();
                             }
                         }
@@ -541,6 +541,10 @@ impl<H: BoshHost> BoshActor<H> {
                     Err(FrameFailure::TimedOut) => {
                         tracing::warn!(session_id = %self.delivery_session_id, "BOSH stanza backend budget expired");
                         failure = Some(ResponseEnd::Terminal(BoshCondition::InternalServerError));
+                        break;
+                    }
+                    Err(FrameFailure::CheckpointTimedOut) => {
+                        failure = Some(self.end_after_checkpoint_timeout(operation).await);
                         break;
                     }
                 }

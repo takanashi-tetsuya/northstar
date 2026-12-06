@@ -143,6 +143,9 @@ pub struct ProtocolSession<H: SessionHost> {
     secure_transport: bool,
     transport: ClientTransport,
     pub frame_executions: crate::frame_execution::SessionExecutions,
+    /// The reply of a counted stanza while its SM checkpoint is written. A
+    /// frame that times out there leaves it for the transport (C11-05).
+    checkpoint_reply: Option<Action>,
     stream_limits: Option<StreamLimits>,
     pub peer_ip: IpAddr,
     connected_at: crate::transport_clock::Instant,
@@ -390,8 +393,15 @@ impl<H: SessionHost> ProtocolSession<H> {
         &mut self,
         frame: &str,
     ) -> std::result::Result<Action, crate::frame_execution::FrameFailure> {
+        self.checkpoint_reply = None;
         let execution = self.frame_executions.begin(self.transport, frame);
         execution.run(self.handle(frame)).await
+    }
+
+    /// The reply of the stanza whose frame ended in
+    /// `FrameFailure::CheckpointTimedOut`.
+    pub(crate) fn take_checkpoint_reply(&mut self) -> Option<Action> {
+        self.checkpoint_reply.take()
     }
 }
 

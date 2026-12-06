@@ -1543,6 +1543,21 @@ async fn pending_frame_times_out_at_its_policy_budget() {
     assert_eq!(outcome(&execution), Outcome::TimedOut as u8);
 }
 
+/// C11-05: a budget that runs out during the SM checkpoint is told apart, so
+/// the transports can still deliver the counted stanza's reply.
+#[tokio::test(start_paused = true)]
+async fn a_budget_that_expires_in_the_sm_checkpoint_says_so() {
+    let execution = execution();
+    let result = execution
+        .run(async {
+            execution.enter(Stage::SmCheckpoint);
+            pending::<anyhow::Result<()>>().await
+        })
+        .await;
+    assert!(matches!(result, Err(FrameFailure::CheckpointTimedOut)));
+    assert_eq!(outcome(&execution), Outcome::TimedOut as u8);
+}
+
 #[tokio::test]
 async fn enclosing_cancellation_observes_last_stage_once() {
     let execution = execution();

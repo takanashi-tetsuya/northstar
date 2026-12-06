@@ -339,6 +339,13 @@ impl SessionExecutions {
 pub enum FrameFailure {
     Backend(anyhow::Error),
     TimedOut,
+    /// The handler had returned and its stanza was counted toward the SM
+    /// inbound `h`; the budget ran out while the SM checkpoint was written
+    /// (C11-05). The session still holds the handler's reply, which the
+    /// transport takes with `take_checkpoint_reply` and sends before it
+    /// closes the stream with `connection-timeout`. The stream stays
+    /// resumable: the suspension records the counted `h` and the reply.
+    CheckpointTimedOut,
 }
 
 impl FrameExecution {
@@ -424,6 +431,12 @@ impl FrameExecution {
         );
         *slot = Some(observation);
         Ok(())
+    }
+
+    /// Whether the frame's last stage is the SM checkpoint, which the
+    /// dispatcher enters only after the handler returned.
+    fn in_sm_checkpoint(&self) -> bool {
+        self.0.stage.load(Ordering::Relaxed) == Stage::SmCheckpoint as u8
     }
 
     pub fn enter(&self, stage: Stage) {
@@ -530,7 +543,11 @@ where
             }
             Err(_) => {
                 this.observation.finish(Outcome::TimedOut);
-                Err(FrameFailure::TimedOut)
+                if this.observation.execution.in_sm_checkpoint() {
+                    Err(FrameFailure::CheckpointTimedOut)
+                } else {
+                    Err(FrameFailure::TimedOut)
+                }
             }
         })
     }

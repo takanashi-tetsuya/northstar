@@ -1,7 +1,7 @@
 use crate::frame_execution::Stage;
 use crate::protocol::SessionHost;
 use crate::protocol::{Action, ProtocolSession};
-use anyhow::Result;
+use anyhow::{Context, Result};
 use northstar_federation_core::FederationRoute as _;
 use northstar_roster_application::CommunicationDecision;
 use northstar_xml_builder::rewrite::{
@@ -344,7 +344,14 @@ impl<H: SessionHost> ProtocolSession<H> {
         if counted && self.sm.enabled {
             self.sm.inbound_h = self.sm.inbound_h.wrapping_add(1);
             self.enter_frame_stage(Stage::SmCheckpoint);
-            self.checkpoint_sm().await?;
+            // The stanza is counted now. Should the frame budget end while
+            // the checkpoint is written, the transport still sends this
+            // reply before it closes the stream (C11-05).
+            self.checkpoint_reply = Some(action);
+            let checkpoint = self.checkpoint_sm().await;
+            let action = self.checkpoint_reply.take();
+            checkpoint?;
+            return action.context("the SM checkpoint reply was taken during the checkpoint");
         }
         Ok(action)
     }

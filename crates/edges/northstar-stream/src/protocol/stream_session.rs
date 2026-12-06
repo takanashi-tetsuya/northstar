@@ -110,6 +110,10 @@ impl<H: SessionHost> StreamSession for ProtocolSession<H> {
         ProtocolSession::checkpoint_sm(self)
     }
 
+    fn take_checkpoint_reply(&mut self) -> Option<Action> {
+        ProtocolSession::take_checkpoint_reply(self)
+    }
+
     async fn finalize(&mut self) {
         ProtocolSession::finalize(self).await;
     }

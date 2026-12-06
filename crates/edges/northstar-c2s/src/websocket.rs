@@ -375,11 +375,27 @@ pub async fn websocket_connection<H: C2sHost>(
                         }
                         let opening = !session.is_stream_open();
                         let stream_was_opened = session.is_stream_open();
+                        // C11-05: a frame that timed out during its counted
+                        // stanza's SM checkpoint still sends the reply, then
+                        // closes with connection-timeout and stays resumable.
+                        let mut checkpoint_timed_out = false;
                         let action = match session.process_frame(&frame).await {
                             Ok(action) => Ok(action),
                             Err(FrameFailure::Backend(error)) => Err(error),
                             Err(FrameFailure::TimedOut) => {
                                 Err(anyhow::anyhow!("XMPP protocol/backend operation timed out"))
+                            }
+                            Err(FrameFailure::CheckpointTimedOut) => {
+                                tracing::warn!(peer_ip = %session.peer_ip(), "XMPP frame timed out during its SM checkpoint");
+                                match session.take_checkpoint_reply() {
+                                    Some(reply) => {
+                                        checkpoint_timed_out = true;
+                                        Ok(reply)
+                                    }
+                                    None => Err(anyhow::anyhow!(
+                                        "XMPP SM checkpoint timed out without its reply"
+                                    )),
+                                }
                             }
                         };
                         if stream_was_opened
@@ -398,6 +414,18 @@ pub async fn websocket_connection<H: C2sHost>(
                         )
                         .await
                         {
+                            break;
+                        }
+                        if checkpoint_timed_out {
+                            let opening = !session.is_stream_open();
+                            let domain = session.local_domain().to_owned();
+                            websocket_fatal_error(
+                                &mut socket,
+                                &domain,
+                                opening,
+                                northstar_xml_builder::stream::stream_error(StreamErrorCondition::ConnectionTimeout),
+                                &mut terminal_sequence,
+                            ).await;
                             break;
                         }
                         session.start_post_action_tasks();

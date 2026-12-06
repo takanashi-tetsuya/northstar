@@ -238,6 +238,9 @@ struct BoshActor<H: BoshHost> {
     delivery_fence_ttl_seconds: u64,
     /// One current-or-last operation; retained old readers remain independent.
     ownership_operation: Option<northstar_delivery_core::bosh_ownership::Operation>,
+    /// A request ended because a frame timed out during its counted
+    /// stanza's SM checkpoint, which leaves the stream resumable (C11-05).
+    checkpoint_timed_out: bool,
     actor_shutdown: CancellationToken,
     overactivity: CancellationToken,
     _connection_guard: H::ConnectionGuard,

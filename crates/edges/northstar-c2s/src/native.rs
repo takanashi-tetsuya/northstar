@@ -578,6 +578,10 @@ where
                             ).await;
                             return Ok(DriveOutcome::Done);
                         }
+                        Err(FrameFailure::CheckpointTimedOut) => {
+                            tcp_checkpoint_timeout(&mut io, session, opening, &cancellation).await?;
+                            return Ok(DriveOutcome::Done);
+                        }
                     };
                     let xml_entity_restarted = stream_was_open && !session.is_stream_open();
                     match tcp_action::apply(&mut io, session, action, opening, &cancellation).await? {
@@ -832,6 +836,40 @@ pub(super) async fn tcp_record_and_send_item<
     })
     .await
 }
+/// A frame whose budget ended while its counted stanza's SM checkpoint was
+/// written (C11-05): the stanza's reply is sent, then the stream closes with
+/// `connection-timeout` and stays resumable.
+async fn tcp_checkpoint_timeout<
+    S: AsyncWrite + Unpin,
+    P: StreamSession + direct_delivery::DirectWritePort,
+>(
+    io: &mut S,
+    session: &mut P,
+    opening: bool,
+    cancellation: &LiveWriteCancellation<'_>,
+) -> Result<()> {
+    tracing::warn!(peer_ip = %session.peer_ip(), "XMPP frame timed out during its SM checkpoint");
+    let Some(reply) = session.take_checkpoint_reply() else {
+        let error = anyhow::anyhow!("XMPP SM checkpoint timed out without its reply");
+        tcp_internal_backend_error(io, session, opening, "process inbound stanza", &error).await;
+        return Ok(());
+    };
+    if !matches!(
+        tcp_action::apply(io, session, reply, opening, cancellation).await?,
+        tcp_action::TcpActionDisposition::Continue
+    ) {
+        return Ok(());
+    }
+    let domain = session.local_domain().to_owned();
+    tcp_fatal_error(
+        io,
+        &domain,
+        !session.is_stream_open(),
+        &northstar_xml_builder::stream::stream_error(StreamErrorCondition::ConnectionTimeout),
+    )
+    .await
+}
+
 pub(super) async fn tcp_internal_backend_error<S: AsyncWrite + Unpin, P: StreamSession>(
     io: &mut S,
     session: &mut P,

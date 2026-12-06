@@ -81,6 +81,11 @@ pub trait StreamSession: Send {
 
     fn checkpoint_sm(&mut self) -> impl Future<Output = anyhow::Result<()>> + Send;
 
+    /// The reply the session kept for a frame that ended in
+    /// [`FrameFailure::CheckpointTimedOut`]; the transport sends it before
+    /// it closes the stream with `connection-timeout`.
+    fn take_checkpoint_reply(&mut self) -> Option<Action>;
+
     /// Releases the session's routes and runs its cleanup; the transport only awaits it.
     fn finalize(&mut self) -> impl Future<Output = ()> + Send;
 }

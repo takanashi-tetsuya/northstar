@@ -28,43 +28,4 @@ impl SmTeardownPresenceRepository for PostgresSmTeardownPresenceRepository {
                 .collect(),
         )
     }
-
-    async fn is_blocked(
-        &self,
-        owner_id: Uuid,
-        owner_bare_jid: &str,
-        candidate: &str,
-    ) -> Result<bool> {
-        northstar_roster_postgres::roster::is_blocked_for_account(
-            &self.pool,
-            owner_id,
-            owner_bare_jid,
-            candidate,
-        )
-        .await
-    }
-
-    async fn outbound_privacy_denies(
-        &self,
-        owner_id: Uuid,
-        active_list: Option<&str>,
-        candidate: &str,
-    ) -> Result<bool> {
-        northstar_roster_postgres::privacy::privacy_denies(
-            &self.pool,
-            owner_id,
-            active_list,
-            candidate,
-            northstar_xep_0016::PrivacyStanzaKind::PresenceOut,
-        )
-        .await
-    }
-
-    async fn enabled_user_id(&self, username: &str) -> Result<Option<Uuid>> {
-        Ok(
-            northstar_auth_postgres::users::find_enabled_user(&self.pool, username)
-                .await?
-                .map(|recipient| recipient.id),
-        )
-    }
 }

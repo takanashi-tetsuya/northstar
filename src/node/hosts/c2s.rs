@@ -10,7 +10,7 @@ use northstar_stream::outbound::OutboundSender;
 use northstar_stream::protocol::ProtocolSession;
 use northstar_stream::transport::{ClientTransport, StreamLimits};
 use northstar_telemetry::metrics::C2sBackpressureTelemetry;
-use std::{net::IpAddr, sync::Arc};
+use std::{net::IpAddr, sync::Arc, time::Duration};
 
 impl TransportHost for ServerNode {
     type Session = ClientSession;
@@ -74,6 +74,14 @@ impl C2sHost for ServerNode {
 
     fn c2s_backpressure_telemetry(&self) -> C2sBackpressureTelemetry {
         self.metrics.c2s_backpressure_telemetry()
+    }
+
+    fn transport_limits(&self) -> northstar_c2s::TransportLimits {
+        northstar_c2s::TransportLimits {
+            tls_handshake: Duration::from_secs(self.config.c2s_tls_handshake_timeout_seconds),
+            negotiation_idle: Duration::from_secs(self.config.c2s_negotiation_idle_timeout_seconds),
+            authenticated_idle: Duration::from_secs(self.config.c2s_idle_timeout_seconds),
+        }
     }
 }
 

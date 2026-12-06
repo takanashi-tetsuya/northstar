@@ -250,6 +250,15 @@ pub(super) fn default_unauthenticated_timeout() -> u64 {
 pub(super) fn default_resource_bind_timeout() -> u64 {
     30
 }
+pub(super) fn default_c2s_tls_handshake_timeout() -> u64 {
+    15
+}
+pub(super) fn default_c2s_negotiation_idle_timeout() -> u64 {
+    15
+}
+pub(super) fn default_c2s_idle_timeout() -> u64 {
+    300
+}
 pub(super) fn default_pubsub_max_nodes_per_owner() -> i64 {
     100
 }

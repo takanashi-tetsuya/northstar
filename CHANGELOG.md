@@ -296,6 +296,12 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   it cannot size the session's queued stanzas; the refusal previously left
   SM half-enabled, still counting stanzas and answering acknowledgement
   requests for a session the client was told had failed.
+- Let operators set the native client TLS handshake and idle limits with
+  `C2S_TLS_HANDSHAKE_TIMEOUT_SECONDS` (default 15),
+  `C2S_NEGOTIATION_IDLE_TIMEOUT_SECONDS` (default 15) and
+  `C2S_IDLE_TIMEOUT_SECONDS` (default 300). The defaults are the former fixed
+  values, and streams advertise the configured idle limits as XEP-0478
+  `idle-seconds`.
 
 ## [0.2.0] - Release notes (publication date: GitHub Releases)
 

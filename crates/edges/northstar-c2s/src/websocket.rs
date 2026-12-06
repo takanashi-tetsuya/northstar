@@ -205,8 +205,8 @@ pub async fn websocket_connection<H: C2sHost>(
 ) {
     host.record_c2s_websocket_connection();
     let (tx, mut rx) = mpsc::channel(512);
-    let stream_limits = native_stream_limits();
     let transport_policy = NativeTransportPolicy::from_host(&*host);
+    let stream_limits = native_stream_limits(&transport_policy.limits);
     let mut session = host.open_session(
         northstar_stream::outbound::OutboundSender::new(tx),
         true,

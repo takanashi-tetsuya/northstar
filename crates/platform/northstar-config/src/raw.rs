@@ -406,6 +406,18 @@ pub struct RawConfig {
     #[serde(default = "default_unauthenticated_timeout")]
     pub unauthenticated_timeout_seconds: u64,
 
+    /// Time a native client has for one TLS handshake, direct or after STARTTLS.
+    #[serde(default = "default_c2s_tls_handshake_timeout")]
+    pub c2s_tls_handshake_timeout_seconds: u64,
+
+    /// Silence a native client stream may keep before it authenticates.
+    #[serde(default = "default_c2s_negotiation_idle_timeout")]
+    pub c2s_negotiation_idle_timeout_seconds: u64,
+
+    /// Silence an authenticated native client stream may keep.
+    #[serde(default = "default_c2s_idle_timeout")]
+    pub c2s_idle_timeout_seconds: u64,
+
     /// Maximum time after successful SASL for a legacy/unbound stream to bind
     /// a resource. SASL2 Bind 2 and successful inline SM resume are already
     /// bound and therefore never enter this deadline state.

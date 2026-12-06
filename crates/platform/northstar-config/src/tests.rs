@@ -1185,3 +1185,46 @@ fn the_ipv6_admission_prefix_defaults_to_64_and_is_validated() {
         }
     }
 }
+
+#[test]
+fn the_c2s_transport_limits_default_to_the_former_values_and_are_validated() {
+    const KEYS: [&str; 3] = [
+        "C2S_TLS_HANDSHAKE_TIMEOUT_SECONDS",
+        "C2S_NEGOTIATION_IDLE_TIMEOUT_SECONDS",
+        "C2S_IDLE_TIMEOUT_SECONDS",
+    ];
+    let values = development_example();
+    let defaults: Vec<(&str, &str)> = values
+        .iter()
+        .filter(|(key, _)| !KEYS.contains(&key.as_str()))
+        .map(|(key, value)| (key.as_str(), value.as_str()))
+        .collect();
+    let config = super::Config::from_variables(&defaults).unwrap();
+    assert_eq!(config.raw.c2s_tls_handshake_timeout_seconds, 15);
+    assert_eq!(config.raw.c2s_negotiation_idle_timeout_seconds, 15);
+    assert_eq!(config.raw.c2s_idle_timeout_seconds, 300);
+    for (key, refused_below, accepted_low, accepted_high, refused_above) in [
+        (KEYS[0], "0", "1", "120", "121"),
+        (KEYS[1], "4", "5", "600", "601"),
+        (KEYS[2], "29", "30", "86400", "86401"),
+    ] {
+        for (value, accepted) in [
+            (refused_below, false),
+            (accepted_low, true),
+            (accepted_high, true),
+            (refused_above, false),
+        ] {
+            let variables = development_example_with(&values, key, value);
+            match super::Config::from_variables(&variables) {
+                Ok(_) => assert!(accepted, "{key}={value} must be refused"),
+                Err(error) => {
+                    assert!(!accepted, "{key}={value} must load: {error:#}");
+                    assert!(
+                        format!("{error:#}").contains(key),
+                        "{key}={value}: {error:#}"
+                    );
+                }
+            }
+        }
+    }
+}

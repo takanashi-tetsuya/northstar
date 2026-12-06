@@ -153,9 +153,10 @@ pub(super) async fn xmpps_tcp_connection<H: C2sHost>(
     actor_shutdown: tokio_util::sync::CancellationToken,
 ) -> Result<()> {
     stream.set_nodelay(true)?;
+    let transport_policy = NativeTransportPolicy::from_host(&*host);
     let secure = tokio::select! {
         _ = actor_shutdown.cancelled() => return Ok(()),
-        result = tokio::time::timeout(Duration::from_secs(15), tls.acceptor.accept(stream)) => {
+        result = tokio::time::timeout(transport_policy.limits.tls_handshake, tls.acceptor.accept(stream)) => {
             result.context("Direct TLS handshake timed out")?.context("Direct TLS handshake failed")?
         }
     };
@@ -174,8 +175,7 @@ pub(super) async fn xmpps_tcp_connection<H: C2sHost>(
         anyhow::bail!("client selected an invalid ALPN protocol");
     }
     let (tx, mut rx) = mpsc::channel(512);
-    let stream_limits = native_stream_limits();
-    let transport_policy = NativeTransportPolicy::from_host(&*host);
+    let stream_limits = native_stream_limits(&transport_policy.limits);
     let evidence = tls_session_evidence(
         &secure,
         tls.tls_server_end_point,
@@ -216,8 +216,8 @@ pub(super) async fn tcp_connection<H: C2sHost, L: FnOnce() -> NativeTlsSnapshot>
 ) -> Result<()> {
     stream.set_nodelay(true)?;
     let (tx, mut rx) = mpsc::channel(512);
-    let stream_limits = native_stream_limits();
     let transport_policy = NativeTransportPolicy::from_host(&*host);
+    let stream_limits = native_stream_limits(&transport_policy.limits);
     let mut session = host.open_session(
         northstar_stream::outbound::OutboundSender::new(tx),
         false,
@@ -251,7 +251,7 @@ pub(super) async fn tcp_connection<H: C2sHost, L: FnOnce() -> NativeTlsSnapshot>
         .await?;
         let secure = tokio::select! {
             _ = actor_shutdown.cancelled() => return Ok(()),
-            result = tokio::time::timeout(Duration::from_secs(15), tls.acceptor.accept(plain)) => {
+            result = tokio::time::timeout(transport_policy.limits.tls_handshake, tls.acceptor.accept(plain)) => {
                 result.context("STARTTLS handshake timed out")?.context("TLS handshake failed")?
             }
         };

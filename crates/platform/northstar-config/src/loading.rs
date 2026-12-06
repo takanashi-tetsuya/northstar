@@ -857,6 +857,15 @@ impl Config {
         if !(5..=600).contains(&raw.unauthenticated_timeout_seconds) {
             anyhow::bail!("UNAUTHENTICATED_TIMEOUT_SECONDS must be between 5 and 600");
         }
+        if !(1..=120).contains(&raw.c2s_tls_handshake_timeout_seconds) {
+            anyhow::bail!("C2S_TLS_HANDSHAKE_TIMEOUT_SECONDS must be between 1 and 120");
+        }
+        if !(5..=600).contains(&raw.c2s_negotiation_idle_timeout_seconds) {
+            anyhow::bail!("C2S_NEGOTIATION_IDLE_TIMEOUT_SECONDS must be between 5 and 600");
+        }
+        if !(30..=86_400).contains(&raw.c2s_idle_timeout_seconds) {
+            anyhow::bail!("C2S_IDLE_TIMEOUT_SECONDS must be between 30 and 86400");
+        }
         if !(5..=600).contains(&raw.resource_bind_timeout_seconds) {
             anyhow::bail!("RESOURCE_BIND_TIMEOUT_SECONDS must be between 5 and 600");
         }

@@ -10,6 +10,7 @@
 mod auth_publication_write_tests;
 pub mod direct_delivery;
 pub mod host;
+mod limits;
 mod native;
 mod protocol_session;
 mod tcp_action;
@@ -30,14 +31,12 @@ const XMPP_WRITE_TIMEOUT: Duration = Duration::from_secs(10);
 /// Pause of a client listener after `accept` ran out of descriptors, buffers or memory.
 const CLIENT_ACCEPT_RESOURCE_BACKOFF: Duration = Duration::from_secs(1);
 const WEBSOCKET_TERMINAL_WRITE_TIMEOUT: Duration = Duration::from_secs(2);
-pub(crate) const C2S_NEGOTIATION_IDLE_TIMEOUT: Duration = Duration::from_secs(15);
-pub(crate) const C2S_AUTHENTICATED_IDLE_TIMEOUT: Duration = Duration::from_secs(300);
 
-fn native_stream_limits() -> StreamLimits {
+fn native_stream_limits(limits: &TransportLimits) -> StreamLimits {
     StreamLimits {
         max_bytes: MAX_XMPP_FRAME_BYTES,
-        negotiation_idle: C2S_NEGOTIATION_IDLE_TIMEOUT,
-        authenticated_idle: C2S_AUTHENTICATED_IDLE_TIMEOUT,
+        negotiation_idle: limits.negotiation_idle,
+        authenticated_idle: limits.authenticated_idle,
     }
 }
 
@@ -72,6 +71,7 @@ impl PeerIdleTracker {
 
 #[cfg(test)]
 use self::{native::*, websocket::*};
+pub use limits::TransportLimits;
 pub use native::{send, serve_tcp, serve_xmpps_tcp};
 pub use websocket::websocket_connection;
 
@@ -113,6 +113,7 @@ struct BackpressureDisconnectMetric {
 }
 
 struct NativeTransportPolicy {
+    limits: TransportLimits,
     sm_lease_poll_interval: Duration,
     backpressure_telemetry: C2sBackpressureTelemetry,
 }
@@ -120,6 +121,7 @@ struct NativeTransportPolicy {
 impl NativeTransportPolicy {
     fn from_host(host: &impl C2sHost) -> Self {
         Self {
+            limits: host.transport_limits(),
             sm_lease_poll_interval: sm_lease_poll_interval(host.sm_live_lease_seconds()),
             backpressure_telemetry: host.c2s_backpressure_telemetry(),
         }

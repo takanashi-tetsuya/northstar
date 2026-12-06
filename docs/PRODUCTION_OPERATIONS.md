@@ -179,8 +179,11 @@ does not use a cookie-authenticated XMPP session.
 Both WebSocket frames and reassembled messages are capped at 1 MiB.
 Native C2S TCP and WebSocket streams advertise and enforce XEP-0478's 1 MiB
 first-level XML limit plus a 15-second pre-authentication and five-minute
-post-authentication byte-idle window. Only bytes received from the peer refresh
-that window; local delivery and timer work do not. BOSH deliberately omits the
+post-authentication byte-idle window, set by
+`C2S_NEGOTIATION_IDLE_TIMEOUT_SECONDS` and `C2S_IDLE_TIMEOUT_SECONDS`. Only
+bytes received from the peer refresh that window; local delivery and timer work
+do not. A TLS handshake, direct or after STARTTLS, must finish within
+`C2S_TLS_HANDSHAKE_TIMEOUT_SECONDS` (15 by default). BOSH deliberately omits the
 feature because its independently configurable HTTP request and XEP-0124
 inactivity limits include body-envelope overhead and are authoritative.
 

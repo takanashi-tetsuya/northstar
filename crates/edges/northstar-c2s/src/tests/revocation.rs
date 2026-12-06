@@ -59,7 +59,7 @@ async fn a_revoked_native_stream_writes_no_queued_item() {
                 &mut session,
                 &mut rx,
                 &CancellationToken::new(),
-                native_stream_limits(),
+                native_stream_limits(&TransportLimits::DEFAULT),
             ),
         )
         .await;
@@ -194,7 +194,7 @@ async fn a_native_stream_names_why_it_was_revoked() {
                 &mut session,
                 &mut rx,
                 &shutdown,
-                native_stream_limits(),
+                native_stream_limits(&TransportLimits::DEFAULT),
             ));
             if while_waiting {
                 assert!(futures::poll!(&mut driving).is_pending(), "{label}");
@@ -232,7 +232,7 @@ async fn a_native_shutdown_says_so_and_keeps_the_session_resumable() {
             &mut session,
             &mut rx,
             &shutdown,
-            native_stream_limits(),
+            native_stream_limits(&TransportLimits::DEFAULT),
         ));
         if while_waiting {
             assert!(futures::poll!(&mut driving).is_pending(), "{label}");

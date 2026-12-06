@@ -96,25 +96,34 @@ fn websocket_terminal_action_orders_replies_before_both_close_frames() {
 #[test]
 fn peer_idle_deadline_changes_only_for_peer_traffic_or_authentication() {
     let started = tokio::time::Instant::now();
-    let limits = native_stream_limits();
+    let limits = native_stream_limits(&TransportLimits::DEFAULT);
     let mut tracker = PeerIdleTracker::new(limits, false, started);
-    assert_eq!(tracker.deadline, started + C2S_NEGOTIATION_IDLE_TIMEOUT);
+    assert_eq!(
+        tracker.deadline,
+        started + TransportLimits::DEFAULT.negotiation_idle
+    );
 
     // Local queue/timer selection does not call either mutating method.
     // Merely re-entering the loop with the same auth state must preserve
     // the original absolute deadline.
     let local_event = started + Duration::from_secs(5);
     tracker.synchronize_authentication(false, local_event);
-    assert_eq!(tracker.deadline, started + C2S_NEGOTIATION_IDLE_TIMEOUT);
+    assert_eq!(
+        tracker.deadline,
+        started + TransportLimits::DEFAULT.negotiation_idle
+    );
 
     tracker.note_peer_traffic(false, local_event);
-    assert_eq!(tracker.deadline, local_event + C2S_NEGOTIATION_IDLE_TIMEOUT);
+    assert_eq!(
+        tracker.deadline,
+        local_event + TransportLimits::DEFAULT.negotiation_idle
+    );
 
     let authenticated_at = started + Duration::from_secs(7);
     tracker.synchronize_authentication(true, authenticated_at);
     assert_eq!(
         tracker.deadline,
-        authenticated_at + C2S_AUTHENTICATED_IDLE_TIMEOUT
+        authenticated_at + TransportLimits::DEFAULT.authenticated_idle
     );
 }
 
@@ -132,6 +141,41 @@ fn peer_idle_deadline_uses_transport_supplied_limits() {
     assert_eq!(tracker.deadline, started + Duration::from_secs(8));
     tracker.note_peer_traffic(true, started + Duration::from_secs(3));
     assert_eq!(tracker.deadline, started + Duration::from_secs(10));
+}
+
+#[test]
+fn a_connection_takes_its_handshake_and_idle_limits_from_the_host() {
+    let configured = TransportLimits {
+        tls_handshake: Duration::from_secs(4),
+        negotiation_idle: Duration::from_secs(6),
+        authenticated_idle: Duration::from_secs(90),
+    };
+    let mut host = RecordingHost::new(false);
+    Arc::get_mut(&mut host).unwrap().limits = configured;
+    let policy = NativeTransportPolicy::from_host(&*host);
+    assert_eq!(policy.limits, configured);
+    // The stream advertises and enforces the configured idle limits.
+    let stream = native_stream_limits(&policy.limits);
+    assert_eq!(stream.max_bytes, MAX_XMPP_FRAME_BYTES);
+    assert_eq!(stream.negotiation_idle, Duration::from_secs(6));
+    assert_eq!(stream.authenticated_idle, Duration::from_secs(90));
+}
+
+#[test]
+fn the_default_limits_are_the_former_fixed_values() {
+    assert_eq!(TransportLimits::default(), TransportLimits::DEFAULT);
+    assert_eq!(
+        TransportLimits::DEFAULT.tls_handshake,
+        Duration::from_secs(15)
+    );
+    assert_eq!(
+        TransportLimits::DEFAULT.negotiation_idle,
+        Duration::from_secs(15)
+    );
+    assert_eq!(
+        TransportLimits::DEFAULT.authenticated_idle,
+        Duration::from_secs(300)
+    );
 }
 
 #[test]
@@ -1464,6 +1508,7 @@ struct RecordingHost {
     actors: northstar_runtime::connection_actors::ConnectionActorRegistry,
     finalize_release: CancellationToken,
     panic_finalize: bool,
+    limits: TransportLimits,
 }
 
 impl RecordingHost {
@@ -1473,6 +1518,7 @@ impl RecordingHost {
             actors: northstar_runtime::connection_actors::ConnectionActorRegistry::new(1),
             finalize_release: CancellationToken::new(),
             panic_finalize,
+            limits: TransportLimits::DEFAULT,
         })
     }
 }
@@ -1522,6 +1568,9 @@ impl C2sHost for RecordingHost {
     }
     fn c2s_backpressure_telemetry(&self) -> C2sBackpressureTelemetry {
         northstar_telemetry::metrics::Metrics::default().c2s_backpressure_telemetry()
+    }
+    fn transport_limits(&self) -> TransportLimits {
+        self.limits
     }
 }
 

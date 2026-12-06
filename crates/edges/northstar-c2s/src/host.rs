@@ -19,4 +19,7 @@ pub trait C2sHost: TransportHost<Session: DirectWritePort> {
     fn sm_live_lease_seconds(&self) -> u64;
 
     fn c2s_backpressure_telemetry(&self) -> C2sBackpressureTelemetry;
+
+    /// The TLS handshake and idle limits of a new connection (C11-08).
+    fn transport_limits(&self) -> crate::TransportLimits;
 }

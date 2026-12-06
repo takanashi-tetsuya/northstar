@@ -262,6 +262,12 @@ S34 後（[工程結構藍圖](engineering-structure.zh-TW.md) 5.30）：`Server
   獨立的 admission ledger，提交以交易內的設定判斷；登入 epoch 發佈先鎖帳號並只安裝較新的 epoch，沒有裝置 stage 的延續
   重驗世代；FAST 的寫入者共用一個鎖順序；SASL 結果型別化為嘗試處置；憑證素材、帳號生命週期與認證發出的識別碼由注入的
   entropy 取值。C8 與 C9 的 41 項發現關閉，跨到 session／傳輸的型別與時鐘併入 D1。
+- S53 後（[工程結構藍圖](engineering-structure.zh-TW.md) 5.49）：SM 建立與綁定同樣先取認證世代鎖，隱私選擇的 liveness
+  fence 是唯讀的資料庫能力；暫停失敗時把租約與 presence 留給重試，resume 在 MUC 還原之後的任何失敗都回滾；CSI 的延遲
+  stanza 在暫停時倒入 SM 未確認 FIFO；撤銷者記錄型別化的終止原因，TCP、WebSocket 與 BOSH 依原因送出 RFC 6120 的
+  stream error，撤銷一律禁止恢復；accept 錯誤依範圍分類並在資源耗盡時退避；BOSH 與 WebSocket 共用來源白名單，每 IP
+  admission 以 IPv6 網段計數；傳輸與 SM 的期限在一個時鐘上，識別碼由注入的 entropy 取值；SM 擁有者狀態、teardown 範圍、
+  帳號位址、叢集節點 id 與認證世代在 session port 上型別化。C10 與 C11 的 25 項發現關閉，D1 完成。
 
 ## 5. 遷移順序
 
@@ -299,6 +305,7 @@ S34 後（[工程結構藍圖](engineering-structure.zh-TW.md) 5.30）：`Server
 | S50 C5 語義退出 | 唯讀審計 message 上下文（C5，21 項），先只移動地拆分訊息處理的大檔並落地行動者 fence 與事件來源，再平行修正叢集交接與確切路由、提交授權與唯讀隱私、重播權威、撤回生命週期、Push、處理政策、ExtDisco、全叢集優先權與 Carbons 受眾；C5-03、04、06、10、11、12／13、14、21 依使用者的決定 | 每個修正都有競態或並發的資料庫測試；不受決定影響的 stanza、錯誤條件與儲存格式不變；叢集訊息契約以版本區分，混版時退回重播；migration 0164 在停止舊程序後套用；全部門禁與完整 CI 通過。已完成（WP-718、722–735，見[工程結構藍圖](engineering-structure.zh-TW.md) 5.46） |
 | S51 C6/C7 語義退出 | 平行唯讀審計 roster／presence（C6，22 項）與隱私／封鎖（C7，19 項），先只移動地拆分名冊、presence、隱私與封鎖的大檔並落地行動者、確切路由、第 15 版控制契約與唯讀政策讀取，再平行修正訂閱轉移、名冊與封鎖清單推送的順序、presence 提交與 CSI、服務通知、MIX 偏好的鎖順序、注入的時間與 ID、隱私命令與租約、廣播與 probe、資源可見性、聯邦 presence、待處理訂閱、終止 presence、封鎖 presence、房間與 PubSub 的政策；C6-01／C7-04、C6-12／C6-04、C6-14／C6-07、C6-15、C7-03、08、12、16 依使用者的決定 | 每個修正都有競態或並發的資料庫測試；不受決定影響的 stanza、錯誤條件與儲存格式不變；叢集控制契約以版本區分，拒絕舊形式；migration 0165 在排空舊的封鎖清單寫入者後套用；全部門禁與完整 CI 通過。已完成（WP-736–760，見[工程結構藍圖](engineering-structure.zh-TW.md) 5.47） |
 | S52 C8/C9 語義退出 | 平行唯讀審計認證與工作階段權威（C8，20 項）與帳號生命週期（C9，21 項），先只移動地拆分帳號生命週期、註冊、認證與 OMEMO 恢復的大檔，再修正刪除的不可逆、租約、outbox 與確切扇出、帳號權威閘鎖、改密的世代 cutoff、MIX 角色、PEP 訂閱與鎖定房間的帳號綁定、註冊的 admission ledger 與提交的設定、OMEMO 恢復的期限、入侵撤銷、登入 epoch 發佈、延續的世代 fence、FAST 的鎖順序、嘗試處置、授權掃描的快照、Bind2 中繼資料、passkey 與 REST 登入、SCRAM 升級、注入的 entropy 與 port 型別；C9-02、03、08、11、16 與 C8-14、15 依使用者的決定 | 每個修正都有競態或並發的資料庫測試；不受決定影響的 stanza、錯誤條件與儲存格式不變；migration 0166–0170 依序套用、不需排空；全部門禁與完整 CI 通過。已完成（WP-761–804，見[工程結構藍圖](engineering-structure.zh-TW.md) 5.48） |
+| S53 C10/C11 語義退出 | 平行唯讀審計工作階段生命週期（C10，15 項）與用戶端傳輸（C11，10 項），先只移動地拆分 SM resume 與 c2s 根模組，再修正 resume 的回滾、暫停的 pending 處置、CSI 延遲佇列、SM 建立的世代鎖與唯讀的 live 綁定 fence、accept 錯誤、TCP 寫入前的撤銷檢查、stream 與 BOSH 條件、帶原因的終止、BOSH 來源、IPv6 admission、傳輸期限、checkpoint 逾時、注入的時鐘與 entropy、SM 擁有者狀態、帳號位址、叢集節點 id 與認證世代型別；C10-03、06 與 C11-02、03、04 依使用者的決定，C10-15 接受現狀 | 每個修正都有單元、並發或資料庫測試；不受決定影響的 stanza、錯誤條件與儲存格式不變；migration 0171 套用後舊程序可繼續運作；全部門禁與完整 CI 通過。已完成（WP-805–833，見[工程結構藍圖](engineering-structure.zh-TW.md) 5.49） |
 
 與其他計劃的關係：模組化執行計劃的 C1（PubSub）與 C2（MAM）是語義上的重構，在對應上下文搬進新 crate 後於新
 結構中進行；D1 由 S18 與 S30 吸收；R1–R3 不受影響。

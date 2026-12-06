@@ -154,6 +154,7 @@ WP-495 後，operation runtime 的現行位置為
 | S50 C5 語義退出 | WP-718、722–735 | 唯讀審計 message 上下文（WP-718，C5 的 21 項）後修正：先只移動地拆分訊息處理的大檔（WP-722），單獨修正持久叢集信封送到同名重建帳號的問題（WP-723），落地行動者 fence 與事件來源（WP-724）；叢集訊息契約第 14 版攜帶初始預留與確切受眾（WP-725）；直接訊息以一個政策快照授權提交，隱私查詢唯讀（WP-726）；重播重驗權威，Bind2 以確切的 MAM 投影證明才抑制（WP-727）；撤回綁定寄件者帳號並取消未被持有的原文（WP-728，migration 0164）；Push 的 claim 快照與擁有者 fence（WP-729）；C2S、S2S 與元件共用一個處理政策（WP-730）；ExtDisco 的查詢與命令型別化（WP-731）；bare JID 主要訊息依全叢集優先權排序（WP-732）；Carbons 投遞到擷取並重驗的受眾（WP-733）；記錄階段（WP-734）；推送後修正叢集測試的 ACK probe（WP-735）。盤點見 5.46 | C5 的 21 項發現全部關閉；新增 47 個單元測試與 35 個 ignored 測試（32 個資料庫測試登記在 CI 執行的 `message-authority-db-wsl.sh`，3 個 Redis 測試在 `muc-cluster-wsl.sh`），合併前在本機 PostgreSQL 全部通過；workspace 測試原有名稱全部保留；全部門禁、Python 腳本測試、離線 CI 與本機 PostgreSQL protocol integration 通過 |
 | S51 C6/C7 語義退出 | WP-736–760 | 平行唯讀審計 roster／presence（WP-736，C6 的 22 項）與隱私／封鎖（WP-737，C7 的 19 項）後修正：先只移動地拆分名冊、presence、隱私與封鎖處理的大檔（WP-738、739），落地共用的名冊行動者與確切路由型別（WP-740）、叢集確切控制契約第 15 版（WP-741）與唯讀的通訊政策讀取（WP-742）；訂閱轉移型別化，聯邦回覆在名冊交易內進 outbox（WP-743）；名冊推送依每資源游標排序並送到確切收件者（WP-744）；本地 available 在讀取完成後原子提交，CSI 依連線比較（WP-745）；服務通知的 claim 轉交 fence（WP-746）；MIX 偏好寫入先鎖帳號（WP-747）；名冊、政策推送與 caps 的協定 ID 與時間改為注入（WP-748）；封鎖清單修訂 journal（WP-749，migration 0165）；隱私命令 fence 行動者與租約拓撲（WP-750）；active 隱私選擇只有一個租約生命週期（WP-751）；本地廣播與 probe 由快照決定（WP-752）；full-JID IQ、caps 與 stanza 的資源可見性一次決定（WP-753）；聯邦 presence 經擷取的擁有節點投遞（WP-754）；待處理訂閱的重播依資源 gate（WP-755）；終止 presence 擷取受眾並逐目標重試（WP-756）；封鎖 presence 由提交的事實推導（WP-757）；MUC 與 MIX 共用房間投遞政策（WP-758）；PubSub 通知依確切路由政策 admission（WP-759）；記錄階段（WP-760）。盤點見 5.47 | C6 與 C7 的 41 項發現全部關閉；新增 115 個單元測試與 79 個 ignored 資料庫測試，資料庫測試登記在 CI 執行的 `roster-presence-db-wsl.sh`，合併前在本機 PostgreSQL 全部通過；workspace 測試原有名稱全部保留；全部門禁、Python 腳本測試、離線 CI 與本機 PostgreSQL protocol integration 通過 |
 | S52 C8/C9 語義退出 | WP-761–804 | 平行唯讀審計認證與工作階段權威（WP-761，C8 的 20 項）與帳號生命週期（WP-762，C9 的 21 項）後修正：先只移動地拆分帳號生命週期、註冊、認證與 OMEMO 恢復的大檔（WP-765、766）；開始刪除不可逆並保留最後一位管理員（WP-767，migration 0166）；鎖定房間、MIX 角色與 PEP 訂閱綁定確切帳號（WP-768、771、772，migration 0167、0168）；帳號權威閘鎖排在所有帳號鎖之前（WP-769）；改密的 teardown 以提交世代為 cutoff（WP-770）；邀請屬於部署（WP-773）；bootstrap 管理員的並行啟動（WP-774）；公開註冊的 admission ledger、以提交的設定判斷註冊、可解除的拒絕保留 PoW 標記（WP-775–777，migration 0169）；OMEMO 恢復的期限與重播（WP-778、779）；入侵撤銷（WP-780，migration 0170）；刪除的租約、outbox 與確切扇出（WP-781–784）；登入 epoch 發佈與延續的世代 fence（WP-785、786）；FAST 的鎖順序與遺失的回覆（WP-787、790）；嘗試處置與授權掃描的快照（WP-788、789）；Bind2 中繼資料、passkey 的密碼步驟與挑戰、REST 登入重播、SCRAM 升級（WP-791–795）；FAST 與 EXTERNAL 的信任決定（WP-796）；abuse 的推進命令（WP-797）；注入的 entropy（WP-798、799、803）；passkey、FAST 與 teardown 的型別（WP-800–802）；記錄階段（WP-804）。盤點見 5.48 | C8 與 C9 的 41 項發現關閉（C8-16、C8-17、C9-18 跨到 session／傳輸的部分延後）；新增 67 個單元測試與 43 個 ignored 資料庫測試，資料庫測試登記在 CI 執行的既有 runner，合併前在本機 PostgreSQL 全部通過；workspace 測試原有名稱除了 WP-776、789 改寫的兩個之外全部保留；全部門禁、Python 腳本測試、離線 CI 與本機 PostgreSQL protocol integration 通過 |
+| S53 C10/C11 語義退出 | WP-805–833 | 平行唯讀審計工作階段生命週期（WP-806，C10 的 15 項）與用戶端傳輸（WP-807，C11 的 10 項）後修正：先只移動地拆分 SM resume（WP-809）與 c2s 根模組（WP-814）；resume 在 MUC 還原之後失敗時回滾（WP-810）；暫停的 pending 處置（WP-811）；CSI 延遲佇列倒入 SM 未確認 FIFO（WP-812）；SM 建立的世代鎖與唯讀的 live 綁定 fence（WP-813，migration 0171）；accept 錯誤分類、TCP 寫入前的撤銷檢查與 STARTTLS 的憑證快照（WP-815）；型別化的 stream 與 BOSH 條件（WP-816、817）；傳輸的時鐘與 entropy（WP-818）；移除未使用的 SM 參數（WP-819）；SM IP 政策、撤銷 drain 與續約越過單一失敗（WP-820）；BOSH 來源白名單（WP-821）；IPv6 依網段的 admission（WP-822）；帶原因的終止（WP-825）；工作階段 entropy 與快照估算失敗的重設（WP-826）；移除未使用的終止 presence 授權路徑（WP-827）；可設定的用戶端期限（WP-828）；SM 擁有者狀態、teardown 範圍、帳號位址與叢集節點 id 型別化（WP-829、830）；checkpoint 逾時保留可恢復性（WP-831）；認證世代型別化（WP-832）；維護：tracing 擷取的 flake（WP-805）、聯邦壓力測試的 JIT 退化（WP-808）、SM 資料庫套件的隔離 schema（WP-823）、被撤回的 pin-project-lite（WP-824）；記錄階段（WP-833）。盤點見 5.49 | C10 與 C11 的 25 項發現關閉（C10-15 接受現狀）；新增 52 個單元測試與 3 個 ignored 資料庫測試，資料庫測試登記在 CI 執行的既有 runner，合併前在本機 PostgreSQL 全部通過；workspace 測試原有名稱除了隨行為或介面改寫或移除的 10 個之外全部保留；全部門禁、Python 腳本測試、離線 CI、本機 PostgreSQL protocol integration 與聯邦、MIX 聯邦壓力測試通過 |
 
 獨立於結構工作的已知缺陷另以 `BUG-xx` 工作包處理。BUG-01（`operation_runtime::run_one`
 取消時 lease heartbeat 未停止）已修正；修正會讓檔案超過行數預算，因此先以 WP-31 把該檔測試
@@ -2591,6 +2592,137 @@ WP-789 讓授權掃描以一個快照決定，分開的三種授權情形改由
 `one_projection_fences_missing_disabled_and_replaced_authorities` 涵蓋。新增 67 個單元測試與 43 個 ignored 資料庫
 測試，登記在 CI 執行的既有 runner。Cargo.lock 仍是 485 個套件（auth-postgres 不再依賴 `rand`）；新增 migration 0166–0170，共 169 項。
 
+### 5.49 S53 盤點：D1 session／傳輸語義退出（`be4bc87637b88713dc9cd559510b173fdddbfed6`）
+
+S53 依[後續路線圖](next-steps-roadmap.zh-TW.md)處理 D 的第五個上下文 session／傳輸（D1）。先平行唯讀審計兩份（WP-806
+工作階段生命週期，C10 的 15 項；WP-807 用戶端傳輸，C11 的 10 項；報告不入庫）。WP-809、814 先只移動地拆分之後會被修改
+的 SM resume 與 c2s 根模組，之後 WP-810–832 各負責一組發現，依序疊在一條鏈上，分批驗證後推送。使用者決定了需要產品判斷
+的五項（C10-03、C10-06、C11-02、C11-03、C11-04），其他採審計的預設。C10 與 C11 的 25 項發現至此關閉：C10-15 是審計
+認定的良性多次讀取，以文件固定、程式碼不變。S52 延後的 C8-16、C8-17、C9-18 在 session 的部分由 C10-08、C10-05、
+C10-14 完成（見「與審計的差異」）。另有四個維護 WP：WP-805 修正 tracing 擷取的 flake，WP-808 修正自 S51 起失敗的聯邦
+壓力測試，WP-823 讓 SM 資料庫套件的兩組情境各用自己的 schema，WP-824 把被撤回的 pin-project-lite 換成 0.2.19。Codex
+額度用盡且 agy 不可用，程式修改由架構負責人直接實作（第 6 節第 11 點）。
+
+| WP | 內容 |
+| --- | --- |
+| WP-805 | 直接延續的 tracing 擷取測試先安裝一次全域 no-op subscriber（與 WP-365 的串流擷取相同），沒有 subscriber 的執行緒不再讓 callsite 快取 `never` 而吃掉擷取的警告；生產碼與斷言不變 |
+| WP-806 | 唯讀審計工作階段生命週期（SM 啟用、暫停、恢復、teardown、CSI、路由續約、隱私 fence，報告不入庫）：C10 的 15 項發現、封包與需要使用者決定的選項，並評估 S52 延後的 C8-16、C8-17、C9-18 |
+| WP-807 | 唯讀審計用戶端傳輸（TCP、Direct TLS、STARTTLS、WebSocket、BOSH 的 accept、寫入、關閉、逾時與 admission，報告不入庫）：C11 的 10 項發現、封包與需要使用者決定的選項 |
+| WP-808 | 房間投遞政策的陳述式把 SM 擁有者改成純量子查詢，planner 的估計由約 4,880 萬列降到約 1,000 列，不再每次呼叫都以 JIT 編譯；自 WP-758 起 2×50 聯邦與 MIX 聯邦壓力測試在 4 核上由 73–76 秒變成 116–120 秒並出現 frame budget 逾時，修正後恢復。db-it 測試確認新 migrate 的 schema 上計畫成本低於 PostgreSQL 預設的 `jit_above_cost`，接到 roster-presence runner；結果不變 |
+| WP-809 | 只移動地把 `protocol/sm/resume.rs`（1,216 行）拆出 `sm/claim_wait.rs`（claim 期限內的等待與路由接管）與 `sm/muc_replay.rs`（MUC 重播後綴與 332 失敗 stanza），`validated_sm_session_key` 移到 `sm.rs`；`check-move-only` 前後都是 37 項 |
+| WP-810 | C10-02：resume 在 MUC 還原與重播後綴之後的六個提早返回都會回滾：快照複製預留、快照與 claim 縮減移入 `stage_resumed_snapshot`，失敗時與旁邊的 payload 失敗一樣回滾；checkpoint 之後排入離線重播或封存恢復認證失敗時，從 post-action 槽取回計畫並以快照為準中止 |
+| WP-811 | C10-01：`suspend-sm` 清理步驟逾時或失敗且恢復佇列接受時，清理記為 `SuspensionDisposition::Pending`，不發佈 unavailable、不釋放確切的 live 租約，交給重試；沒有任何嘗試提交時，過期的 SM teardown 以持久狀態發佈終止 presence，租約回收器移除過期租約；佇列拒絕的暫停維持終止並撤銷 |
+| WP-812 | C10-03（使用者決定）：暫停時把 XEP-0352 延遲佇列依合併後的順序倒入 XEP-0198 未確認 FIFO 再取快照，每個 stanza 像已記錄的一樣計入 outbound h、stanza 與位元組上限、快照上限與容量租約；第一個放不下的 stanza 停止倒入，其餘捨棄（與以前全部捨棄相同） |
+| WP-813 | C10-04：SM 建立先以 `northstar_lock_auth_generation`（FOR SHARE）開交易再預留租約，與綁定路徑同序，進行中的憑證變更讓建立等待後以「durable SM authorization changed」失敗。C10-06（使用者決定）：migration 0171 新增 runtime 專用、唯讀的 `northstar_session_check_live_binding(uuid,uuid,text)`，在 full-JID advisory lock 下 share-lock 確切的租約列並回傳是否仍有效；隱私選擇改呼叫它，不再借用綁定發佈能力 |
+| WP-814 | 只移動地把 `northstar-c2s/src/lib.rs`（1,344 行）拆成 `native.rs`（TCP、Direct TLS、`drive_io`、`send`）與 `websocket.rs`（RFC 7395 開關元素、有界的 live 與終止寫入），根模組保留共用常數與 policy 並 re-export 原有的公開路徑；`check-move-only` 前後都是 49 項，只有可見性改變 |
+| WP-815 | C11-01：TCP 與 Direct TLS 的 listener 經 `northstar_runtime::accept::accept_or_back_off` 分類 accept 錯誤：單一連線的錯誤略過，EMFILE、ENFILE、ENOBUFS、ENOMEM 退避 1 秒並撤下 admission readiness，其他錯誤才停止 listener（runtime 直接依賴已鎖定的 libc 0.2.189）。C11-10：`drive_io` 每輪先檢查撤銷、關機與 backpressure，live 寫入經 `tcp_send_live` 在寫 socket 前輪詢；被撤銷的串流一律禁止恢復。C11-09：STARTTLS 在 `<starttls/>` 時才讀 TLS 快照，協商期間輪替的憑證會被使用 |
+| WP-816 | C11-07：`StreamErrorCondition` 列出 RFC 6120 第 4.9.3 節的 25 個條件，`stream_error` 接受列舉；framing 失敗經 `framing_error_condition` 對應，xml-framing 不再含 XMPP 詞彙；federation-core 的第二份對照表改為委派。行為不變，六處原本要求 `unexpected-request`（串流命名空間沒有）的地方一直送 `undefined-condition`，現在直接寫明 |
+| WP-817 | C11-07：`BoshCondition` 列出 XEP-0124 第 17.2 節的 13 個終止條件，`ResponseEnd` 描述一個請求的回應如何結束（`Continue`、`StreamError`、`Terminated`、`Terminal`）；body 解析、restart 與形狀檢查回傳型別，串流的 `parse_bosh_frame` 回傳 `BoshFrameRejection`。唯一的 wire 變更：actor admission 因容量失敗時由 XEP-0124 未定義的 `resource-constraint` 改為 `policy-violation` |
+| WP-818 | C11-06：傳輸改用一個時鐘（`transport_clock::Instant` 即 Tokio 的 Instant，`sleep_until` 接受 `Option`，沒有期限時永不完成）與一個 entropy 來源（`TransportEntropy`，正式來源 `OsEntropy`）；TCP、WebSocket 與 BOSH 的期限不再混用 std 與 Tokio 的時鐘，也不再以 now + 86,400 秒代替缺少的期限；BOSH manager 的 session id、MAC 金鑰與投遞 id 由注入的來源取值，不再依賴 `rand` |
+| WP-819 | C10-09：SM 建立請求與 `create_sm_session` 移除沒人讀的 `max_per_account`、`max_global`，`finalize_binding_live_session_in_transaction` 移除被丟棄的 `lease_seconds`；設定的上限仍經容量設定到達資料庫 |
+| WP-820 | C10-07：`SM_IP_BINDING` 在載入設定時解析一次為 `SmIpPolicy`，resume 的 claim 直接攜帶它；移除 claim 之後重複的裝置檢查與釋放（`northstar_sm_claim` 已在同一陳述式拒絕）。C10-12：`revoke_before_generation`、`revoke_all`、`revoke_user` 共用一個 drain，一個 teardown 失敗不再讓同批其他 claim 留到租約過期。C10-10：路由續約越過單一失敗，連續三次失敗才提早結束 |
+| WP-821 | C11-03（使用者決定）：BOSH 以 WebSocket 的來源白名單（`PUBLIC_URL` 的來源與 `WEBSOCKET_ALLOWED_ORIGINS`）判斷 `Origin`：被拒的來源在讀 body 前以 `policy-violation` 終止，preflight 回 403；回應帶 `Vary: Origin`，只有被接受的來源才出現在 `Access-Control-Allow-Origin`；沒有 `Origin` 的原生用戶端不受影響 |
+| WP-822 | C11-04（使用者決定）：`ClientAdmission` 依 `AdmissionKey` 計數：IPv4 位址、正規化回 IPv4 的 IPv4-mapped 位址，或 IPv6 位址在設定前綴長度的網段；`CONNECTIONS_PER_IP_IPV6_PREFIX`（32–128，預設 64，128 即逐位址計數）；TCP、WebSocket 與 BOSH 都經過它 |
+| WP-823 | `scripts/sm-db-wsl.sh` 不帶參數時依序在各自新建的隔離 schema 執行 store 與 service 兩組，避免 store 組留下的帳號與租約占用 service 組的容量分片（CI 的「persisted shard 12」）；測試與順序不變 |
+| WP-824 | crates.io 撤回 pin-project-lite 0.2.10–0.2.18，RustSec 與 cargo-deny 對被撤回的版本失敗；Cargo.lock 升到 0.2.19（使用者批准），manifest 不變 |
+| WP-825 | C11-02（使用者決定）：`TerminationReason`（`Replaced`、`CredentialRevoked`、`AccountRemoved`、`PolicyRevoked`、`Shutdown`）對應 RFC 6120 的 `conflict`、`not-authorized`、`policy-violation`、`system-shutdown`；protocol session、local route 與傳輸共用的 `TerminationCause` 記錄第一個原因，各撤銷者記錄自己的原因，`LocalSessionFence` 也各有原因（durable SM teardown 為 `CredentialRevoked`）。TCP 在寫入之間被撤銷或關機時送 stream error 與 `</stream:stream>`，WebSocket 送 stream error、`<close/>` 與 close frame，BOSH 送 `policy-violation`、`system-shutdown` 或帶 stream error 的 `remote-stream-error`；可恢復性不變 |
+| WP-826 | C10-05：`SessionEntropy`（建立在 `CredentialEntropy` 之上，每個用途一個方法）提供連線 id、伺服器指派的資源、XEP-0198 恢復 bearer 與 SM 列、resume claim、teardown 租約的 id；SM 的 claim 期限、resume 重試、teardown presence 與終止 presence 受眾的期限改用 Tokio 的 Instant。C10-13：快照大小無法估算的 SM 啟用先重設半建好的 SM 狀態再回 `resource-constraint` |
+| WP-827 | C10-11：終止 unavailable 早已由 `capture_terminal_presence` 的單一快照授權，移除沒有生產呼叫者的 `allows_unavailable` 與它每個聯絡人最多四次讀取的三個 port；行為不變 |
+| WP-828 | C11-08：`TransportLimits` 讓運維設定 TLS 握手、認證前與認證後的閒置期限（`C2S_TLS_HANDSHAKE_TIMEOUT_SECONDS` 1–120 預設 15、`C2S_NEGOTIATION_IDLE_TIMEOUT_SECONDS` 5–600 預設 15、`C2S_IDLE_TIMEOUT_SECONDS` 30–86,400 預設 300），閒置值也是 XEP-0478 宣告的 `idle-seconds`；寫入期限、WebSocket 終止寫入、frame budget 與 BOSH 後端 budget 維持固定 |
+| WP-829 | C10-08：SM 擁有者狀態（`SmOwnerState`）、teardown 範圍（`SmTeardownScope`，各範圍只帶自己讀的參數，`take_sm_teardown_scope` 不再需要 `too_many_arguments`）、teardown 名冊提示的訂閱狀態與 live-session 能力的結果各解碼一次；SQL 文字不變，未知的拼寫是錯誤 |
+| WP-830 | C10-08：`AccountAddress`（由儲存的帳號名與本地網域組成一次）與 `ClusterNodeId`（1–128 個 ASCII 字母、數字、`.`、`_`、`-`）在 session port 上取代字串；移除沒有呼叫者的 `SessionBindCommand` 與只為 `actor_bare_jid` 存在的 adapter |
+| WP-831 | C11-05：frame budget 在 SM checkpoint 期間用完時回傳 `FrameFailure::CheckpointTimedOut`；dispatcher 在 checkpoint 前把回覆暫存在 session，TCP 與 WebSocket 送出回覆後以 `connection-timeout` 關閉、不禁止恢復，BOSH 以帶回覆與 `connection-timeout` 的 `remote-stream-error` 結束該請求並跳過禁止恢復 |
+| WP-832 | C10-14：auth-core 的 `AuthGeneration`（Copy、有序、由 i64 轉換、serde transparent）在 session port 上取代裸 i64：staged route、resume 終結、憑證呼叫、清理帳號、SM 建立與暫停、每個 `SmRepository` 世代參數、授權掃描快照、重播路由與恢復權威、終止 presence 的路由與擁有者；directed grant 的 JSON 拼寫不變。移除沒有呼叫者、還帶密碼雜湊的 `SessionRepository` port |
+| WP-833 | 記錄階段；S53 的資料庫測試登記在既有的 SM、roster-presence 與角色邊界 runner，角色邊界檢查涵蓋 migration 0171 |
+
+讀寫規則：
+
+- SM 生命週期：SM 建立與綁定一樣先取 `northstar_lock_auth_generation` 再預留租約；隱私選擇的 liveness fence 是唯讀的
+  `northstar_session_check_live_binding`，不寫租約。暫停的結果是 `SuspensionDisposition`：`Pending` 的暫停把租約與
+  presence 留給恢復重試；resume 在 MUC 還原之後的任何失敗都回滾到暫停狀態；CSI 的延遲 stanza 在暫停時倒入未確認
+  FIFO，受同一組上限約束。
+- 批次的 teardown 與續約：撤銷 drain 與路由續約越過單一失敗，最後回報第一個失敗；續約連續三次失敗才提早結束。
+- 終止原因：撤銷者先記錄 `TerminationReason` 再取消路由，第一個原因勝出，沒有記錄原因的取消讀作 `PolicyRevoked`；
+  撤銷一律禁止恢復，只有程序關機保留可恢復性；SM checkpoint 逾時送出已計入 h 的回覆並保留可恢復性。
+- 傳輸：accept 錯誤依範圍分類，資源耗盡時退避並撤下 readiness；TCP 的 live 寫入在寫 socket 前檢查撤銷、關機與
+  backpressure；STARTTLS 在升級時讀 TLS 快照；BOSH 與 WebSocket 共用來源白名單；每 IP admission 以 IPv4 位址或
+  IPv6 網段計數。
+- 時間與 entropy：傳輸與 SM 的期限都在 Tokio 的時鐘上，沒有期限就不設 timer；連線 id、資源、恢復 bearer、SM 與
+  BOSH 的識別碼由注入的 `SessionEntropy`、`TransportEntropy` 取值，正式來源只有作業系統的 CSPRNG；SQL 擁有的期限
+  留在 SQL。
+- 型別：stream 與 BOSH 條件、終止原因、SM 擁有者狀態與 teardown 範圍、帳號位址、叢集節點 id 與認證世代在 port 上
+  型別化，wire 與持久化編碼不變。
+
+部署：
+
+- migration 0171 新增唯讀的 `northstar_session_check_live_binding`，runtime 要有其 `EXECUTE` 權限；舊程序在套用後
+  繼續運作，不需要排空。權限記在[資料庫角色](../DATABASE_ROLES.md)，步驟記在[發佈檢查清單](../RELEASE_CHECKLIST.md)。
+- 新設定：`CONNECTIONS_PER_IP_IPV6_PREFIX`、`C2S_TLS_HANDSHAKE_TIMEOUT_SECONDS`、`C2S_NEGOTIATION_IDLE_TIMEOUT_SECONDS`、
+  `C2S_IDLE_TIMEOUT_SECONDS`，預設值與以前相同（IPv6 由逐位址改為 /64）；BOSH 的跨來源請求改用
+  `WEBSOCKET_ALLOWED_ORIGINS`，部署在其他來源的 BOSH 網頁用戶端要把來源加入白名單。見[生產運維](../PRODUCTION_OPERATIONS.md)。
+- 叢集契約、Redis 與 worker 都不變。
+
+線上行為的改變：
+
+- 被撤銷的工作階段在 TCP、WebSocket 與 BOSH 上都說明原因：被取代為 `conflict`，改密、停用、刪除帳號為
+  `not-authorized`，管理員踢除與緊急斷線為 `policy-violation`，程序關機與節點 fence 為 `system-shutdown`；BOSH
+  對被取代或失去授權的工作階段回帶 stream error 的 `remote-stream-error`（C11-02 使用者決定）。
+- 未列入白名單的來源不能再從瀏覽器驅動 BOSH（C11-03 使用者決定）；同一 IPv6 /64 的連線共用每 IP 上限，IPv4-mapped
+  位址與其 IPv4 位址共用（C11-04 使用者決定）。
+- 非活躍後暫停再恢復的用戶端會收到暫停前延遲的 presence 等 stanza（C10-03 使用者決定）。
+- SM checkpoint 逾時的 stanza 仍收到回覆，串流以 `connection-timeout` 關閉並可恢復，不再是 `internal-server-error`
+  且禁止恢復。
+- BOSH actor 因容量拒絕時回 `policy-violation`（原為 XEP-0124 未定義的 `resource-constraint`）。
+- 暫停步驟逾時時聯絡人不再先看到 unavailable；accept 的暫時錯誤不再停止節點；被撤銷的 TCP 串流不再寫出排隊的項目；
+  STARTTLS 使用協商期間輪替的憑證。
+
+其他 stanza、錯誤條件、儲存的編碼與 wire 格式都不變。
+
+與審計的差異：
+
+- C10-05：審計要求注入工作階段的時鐘與識別碼。WP-826 完成連線 id、資源、恢復 bearer 與 SM 的識別碼與期限；MIX 投遞被
+  SM 佇列接手時的租約 token 留在 MIX 投遞租約協定內，MUC 暫停的 operation id 與 IBR 成功 id 仍在原處取值；沒有另設時鐘
+  型別，Tokio 的時鐘就是工作階段時鐘。
+- C10-08：審計列出 session port 上的字串權威。WP-829、830 型別化擁有者狀態、teardown 範圍、訂閱狀態、live-session
+  結果、帳號位址與節點 id；認證 DTO 上的帳號名稱與 JID 仍與 auth 共用文字。
+- C10-14：WP-832 型別化 session port 上的世代；auth-core 的憑證紀錄（staged login epoch、binding publication、
+  authentication fence、FAST plan）與串流的 local route table 仍用 i64，在 session port 轉換；C9-18 的 verifier 區分與
+  恢復世代留在 auth。
+- C10-11：審計建議批次化終止 presence 的受眾；批次的陳述式早已存在，WP-827 只移除無人呼叫的逐聯絡人路徑。
+- C11-08：審計列出所有固定期限；WP-828 只讓描述用戶端的三個期限可設定，保護伺服器自身順序的期限維持固定。
+- C11-02：撤銷原因的 `CredentialRevoked` 也涵蓋 durable SM teardown 的 fence（XEP-0077 刪除在刪除帳號前執行它），
+  所以刪除帳號時有 SM 的兄弟串流讀到 `not-authorized`。
+- C10-15：依審計維持現狀，以文件固定語義，程式碼不變。
+
+尚未處理：auth-core 憑證紀錄與串流 local route 的 i64 世代、認證 DTO 的帳號名稱與 JID（見上）；s2s 與元件 listener
+改用 `accept_or_back_off`、s2s 的條件型別化屬於聯邦審計；叢集確切 IQ 的信封仍不帶請求者的帳號與連線 fence；
+`clippy::too_many_arguments` 豁免改成參數結構；runtime 資料庫連線池是否關閉 JIT 待使用者決定；D 的下一個上下文
+依 5.4 的順序；聯邦的對端互通仍是 `EXT-FEDERATION`。
+
+新決定：
+
+- CSI 的延遲佇列在暫停時併入 SM 未確認 FIFO（C10-03，WP-812）。
+- 隱私選擇的 liveness fence 是唯讀的新能力（C10-06，WP-813，migration 0171）。
+- 撤銷與關機依原因送出對應的 stream error（C11-02，WP-825）。
+- BOSH 使用 WebSocket 的來源白名單（C11-03，WP-821）。
+- 每 IP admission 的 IPv6 依 /64 聚合，可設定前綴（C11-04，WP-822）。
+
+S53 後最大的生產檔是 `northstar-session-postgres` 的 `capacity.rs`（1,391 行，S52 為 1,363 行），`jingle.rs` 仍是
+1,376 行。c2s 的 `lib.rs` 由 1,344 行降為 169 行（`native.rs` 892 行、`websocket.rs` 583 行），SM 的 `resume.rs` 由
+1,216 行降為 1,082 行（`claim_wait.rs` 131 行、`muc_replay.rs` 54 行）；最大的測試檔仍是 `stage4_replay/tests.rs`
+（2,742 行）。workspace 測試由 4,245 個增為 4,290 個（ignored 由 640 個增為 643 個，其中 509 個在 `northstar-db-it`）。
+原有名稱有 10 個不再存在，都隨行為或介面的改變改寫或移除：WP-811 的 pending 暫停把
+`unowned_or_suspended_cleanup_never_polls_the_exact_database_release` 改寫為
+`unowned_suspended_or_pending_cleanup_never_polls_the_exact_database_release`；WP-817 型別化條件後不再有未受信任的
+條件字串，`terminal_xml_escapes_untrusted_conditions` 改由 `every_terminal_condition_ends_the_session_with_its_name`
+涵蓋；WP-820 移除 claim 之後重複的裝置檢查與單一失敗即停的續約，三個測試改由
+`resume_claims_carry_the_configured_bindings_to_the_repository` 與續約的兩個新測試涵蓋；WP-821 把
+`cors_is_scoped_and_cache_safe` 改寫為來源白名單的 `preflight_grants_only_an_admitted_origin` 與
+`http_names_only_an_admitted_origin_and_refuses_the_others`；WP-827、830 移除沒有生產呼叫者的程式碼與它們的四個測試
+（`sm_teardown_presence` 的三個與 `session_bind_command_validation`）。新增 52 個單元測試與 3 個 ignored 資料庫測試，
+資料庫測試登記在 CI 執行的既有 runner。Cargo.lock 仍是 485 個套件（pin-project-lite 升到 0.2.19，runtime 直接依賴
+已鎖定的 libc，bosh 不再依賴 `rand`，auth-core 依賴已鎖定的 serde）；新增 migration 0171，共 170 項。
+
 ## 6. 委派與驗收協議
 
 角色：**架構負責人**撰寫 WP 規格、執行全部驗證並審閱差異；**程式修改**由 Antigravity CLI（`agy`）執行，S8–S13 改由 Codex CLI 執行（第 8 點），S14 起回到 agy（第 9 點），S31 的 WP-483 起 agy 額度用盡，再改由 Codex CLI 執行（第 10 點）。
@@ -3674,3 +3806,32 @@ Stage 證據仍綁定其原提交。
 | WP-802 | 完成：FAST 機制與已驗證 token 的槽型別化（C8-16） | 見 `git log --grep '\[WP-802\]'` |
 | WP-803 | 完成：FAST token、API session 與 epoch stage 的識別碼由注入的 `IssuanceEntropy` 取值（C8-17） | 見 `git log --grep '\[WP-803\]'` |
 | WP-804 | 完成：記錄 S52 的階段與盤點（5.48）、目標架構第 4、5 節、執行計劃的 C8／C9 列、已知問題的 `ARCH-AUTH-ACCOUNT-AUTHORITY` 與路線圖的狀態。WP-765–798 分批驗證後推送，最後一批 WP-799–803 接成一條鏈驗證：fmt、clippy、受影響 14 個 crate 的單獨建置與測試、workspace 測試與名稱比對、全部門禁與 Python 腳本測試、Stage 4 lanes、node 腳本測試、離線 CI、本機 PostgreSQL 上認證、SM、帳號管理、repository conformance、operations API、roster 與 upload 的資料庫測試，以及本機的 PostgreSQL protocol integration。接鏈抓到 WP-799 資料庫測試的 clippy 錯誤（`double_ended_iterator_last`），以及 WP-801 讓架構邊界檢查失敗的兩處：teardown 的順序檢查仍鎖著改名前的 `committed_generation`，刪除恢復的 busy 分支多了一次 `failed()` 計數（改與錯誤分支共用一個處理），修正併入對應的 WP | 見 `git log --grep '\[WP-804\]'` |
+| WP-805 | 完成：直接延續的 tracing 擷取測試先安裝全域 no-op subscriber，callsite 快取不再吃掉擷取的警告 | 見 `git log --grep '\[WP-805\]'` |
+| WP-806 | 完成：唯讀審計工作階段生命週期（C10 的 15 項，報告不入庫） | 見 `git log --grep '\[WP-806\]'` |
+| WP-807 | 完成：唯讀審計用戶端傳輸（C11 的 10 項，報告不入庫） | 見 `git log --grep '\[WP-807\]'` |
+| WP-808 | 完成：房間投遞政策的 SM 擁有者改為純量子查詢，計畫成本低於 `jit_above_cost`，聯邦壓力測試恢復 | 見 `git log --grep '\[WP-808\]'` |
+| WP-809 | 完成：只移動地拆分 `protocol/sm/resume.rs`（`claim_wait.rs`、`muc_replay.rs`） | 見 `git log --grep '\[WP-809\]'` |
+| WP-810 | 完成：resume 在 MUC 還原與重播後綴之後的失敗都回滾到暫停狀態（C10-02） | 見 `git log --grep '\[WP-810\]'` |
+| WP-811 | 完成：暫停清理逾時或失敗時記為 `SuspensionDisposition::Pending`，租約與 presence 留給重試（C10-01） | 見 `git log --grep '\[WP-811\]'` |
+| WP-812 | 完成：暫停時把 CSI 延遲佇列倒入 SM 未確認 FIFO（C10-03，使用者決定） | 見 `git log --grep '\[WP-812\]'` |
+| WP-813 | 完成：SM 建立先取認證世代鎖（C10-04）；唯讀的 `northstar_session_check_live_binding`（C10-06，使用者決定，migration 0171） | 見 `git log --grep '\[WP-813\]'` |
+| WP-814 | 完成：只移動地把 `northstar-c2s/src/lib.rs` 拆成 `native.rs` 與 `websocket.rs` | 見 `git log --grep '\[WP-814\]'` |
+| WP-815 | 完成：accept 錯誤分類與退避（C11-01）、TCP 寫入前的撤銷與關機檢查（C11-10）、STARTTLS 在升級時讀憑證快照（C11-09） | 見 `git log --grep '\[WP-815\]'` |
+| WP-816 | 完成：`StreamErrorCondition` 列出 RFC 6120 的 25 個條件（C11-07） | 見 `git log --grep '\[WP-816\]'` |
+| WP-817 | 完成：`BoshCondition` 與 `ResponseEnd` 型別化 BOSH 的終止（C11-07） | 見 `git log --grep '\[WP-817\]'` |
+| WP-818 | 完成：傳輸共用 Tokio 時鐘與注入的 `TransportEntropy`（C11-06） | 見 `git log --grep '\[WP-818\]'` |
+| WP-819 | 完成：移除 SM 建立與綁定終結沒人讀的參數（C10-09） | 見 `git log --grep '\[WP-819\]'` |
+| WP-820 | 完成：SM IP 政策解析一次（C10-07）、撤銷 drain 越過單一失敗（C10-12）、路由續約連續三次失敗才結束（C10-10） | 見 `git log --grep '\[WP-820\]'` |
+| WP-821 | 完成：BOSH 使用 WebSocket 的來源白名單（C11-03，使用者決定） | 見 `git log --grep '\[WP-821\]'` |
+| WP-822 | 完成：每 IP admission 以 IPv4 位址或 IPv6 網段計數（C11-04，使用者決定） | 見 `git log --grep '\[WP-822\]'` |
+| WP-823 | 完成：`sm-db-wsl.sh` 的 store 與 service 兩組各用新建的隔離 schema | 見 `git log --grep '\[WP-823\]'` |
+| WP-824 | 完成：Cargo.lock 的 pin-project-lite 升到 0.2.19（使用者批准） | 見 `git log --grep '\[WP-824\]'` |
+| WP-825 | 完成：`TerminationReason` 與依原因送出的 stream error（C11-02，使用者決定） | 見 `git log --grep '\[WP-825\]'` |
+| WP-826 | 完成：注入的 `SessionEntropy` 與 SM 期限的 Tokio 時鐘（C10-05）；快照估算失敗時重設 SM 狀態（C10-13） | 見 `git log --grep '\[WP-826\]'` |
+| WP-827 | 完成：移除沒有生產呼叫者的 `allows_unavailable` 與它的三個 port（C10-11） | 見 `git log --grep '\[WP-827\]'` |
+| WP-828 | 完成：`TransportLimits` 讓 TLS 握手、認證前與認證後的閒置期限可設定（C11-08） | 見 `git log --grep '\[WP-828\]'` |
+| WP-829 | 完成：SM 擁有者狀態、teardown 範圍、訂閱狀態與 live-session 結果型別化（C10-08） | 見 `git log --grep '\[WP-829\]'` |
+| WP-830 | 完成：`AccountAddress` 與 `ClusterNodeId` 在 session port 上取代字串（C10-08） | 見 `git log --grep '\[WP-830\]'` |
+| WP-831 | 完成：checkpoint 逾時送出回覆並以 `connection-timeout` 關閉、保留可恢復性（C11-05） | 見 `git log --grep '\[WP-831\]'` |
+| WP-832 | 完成：`AuthGeneration` 在 session port 上取代裸 i64（C10-14） | 見 `git log --grep '\[WP-832\]'` |
+| WP-833 | 完成：記錄 S53 的階段與盤點（5.49）、目標架構第 4、5 節、執行計劃的 C10／C11 列、已知問題的 `ARCH-SESSION-TRANSPORT-AUTHORITY` 與路線圖的狀態。WP-805–815 先完成並驗證；WP-816–828 接成一條鏈，以兩次完整驗證通過後推送（CI 綠燈）；最後一批 WP-829–832 接成一條鏈驗證：fmt、clippy、受影響 15 個 crate 的單獨建置與測試、workspace 測試（4,290 個）與名稱比對、全部門禁與 Python 腳本測試等於基準、Stage 4 lanes、node 腳本測試、離線 CI、本機 PostgreSQL 上 10 個資料庫 runner、5 個 PostgreSQL protocol integration 腳本，以及聯邦與 MIX 聯邦壓力測試。接鏈抓到 WP-826 讓對外 XML 門禁的行號錨點失效、WP-825 的 durable SM fence 讀作 `policy-violation`（XEP-0077 刪帳的兄弟串流改為 `not-authorized`）、WP-830 在 workflows 的 `&server_domain` 編譯錯誤、WP-832 的測試替身與執行邊界門禁的轉送字串，以及 WP-832 漏更新的 `fuzz/Cargo.lock`（離線 CI 不跑 fuzz 的 `--locked` 檢查），修正併入對應的 WP | 見 `git log --grep '\[WP-833\]'` |

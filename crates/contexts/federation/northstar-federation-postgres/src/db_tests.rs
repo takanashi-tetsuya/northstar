@@ -848,3 +848,109 @@ async fn scoped_claims_are_cross_worker_ordered_and_component_safe() {
         .unwrap();
     admin.close().await;
 }
+
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "requires TEST_DATABASE_URL; uses and removes a random isolated schema"]
+async fn expired_row_under_a_live_lease_blocks_its_route_and_is_not_swept() {
+    let (admin, pool, schema) = route_recovery_test_pool().await;
+    let policy = S2sOutboxPolicy::new(300, 100, 1_000_000, 100);
+    let domain = "lease.remote.test";
+    for id in ["head", "next"] {
+        let mut transaction = pool.begin().await.unwrap();
+        enqueue_s2s_outbox_in_transaction(
+            &mut transaction,
+            domain,
+            &format!("<message from='sender@local.test' id='{id}'/>"),
+            None,
+            policy,
+        )
+        .await
+        .unwrap();
+        transaction.commit().await.unwrap();
+    }
+    let head = claim_due_s2s_outbox(&pool, 10, 60).await.unwrap();
+    assert_eq!(head.len(), 1, "only the FIFO head is claimable");
+    let head = head.into_iter().next().unwrap();
+    assert!(head.stanza.contains("id='head'"));
+    // s2s_outbox_valid_expiry requires expires_at > created_at.
+    sqlx::query(
+        "UPDATE s2s_outbox SET created_at = NOW() - INTERVAL '1 hour',
+                expires_at = NOW() - INTERVAL '1 second'
+         WHERE id = $1",
+    )
+    .bind(head.id)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    assert!(
+        claim_due_s2s_outbox(&pool, 10, 60)
+            .await
+            .unwrap()
+            .is_empty(),
+        "a successor was claimed while the expired head was still being written"
+    );
+    let observed = s2s_route_recovery_head(&pool, domain)
+        .await
+        .unwrap()
+        .expect("the leased expired head still owns the route");
+    assert_eq!(observed.id, head.id);
+    assert!(observed.claim_in_flight);
+    let next_id: Uuid = sqlx::query_scalar(
+        "UPDATE s2s_outbox SET next_attempt_at = NOW() + INTERVAL '1 hour'
+         WHERE target_domain = $1 AND id <> $2 RETURNING id",
+    )
+    .bind(domain)
+    .bind(head.id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(
+        !wake_s2s_route_recovery_head(&pool, next_id, domain, 0)
+            .await
+            .unwrap(),
+        "route recovery woke a successor behind a leased expired head"
+    );
+    assert!(
+        expire_s2s_outbox(&pool, 10).await.unwrap().is_empty(),
+        "expiry deleted a row whose lease owner may already have written it"
+    );
+
+    // The lease owner finishes the row itself and bounces exactly once.
+    assert_eq!(
+        fail_s2s_outbox(&pool, &head, "socket closed", 1, 60, 10, false)
+            .await
+            .unwrap(),
+        S2sFailureDisposition::Expired
+    );
+    sqlx::query("UPDATE s2s_outbox SET next_attempt_at = NOW() WHERE id = $1")
+        .bind(next_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let next = claim_due_s2s_outbox(&pool, 10, 60).await.unwrap();
+    assert_eq!(next.len(), 1);
+    let next = next.into_iter().next().unwrap();
+    assert_eq!(next.id, next_id);
+
+    // Once the lease lapses without its owner, expiry sweeps the row.
+    sqlx::query(
+        "UPDATE s2s_outbox SET created_at = NOW() - INTERVAL '1 hour',
+                expires_at = NOW() - INTERVAL '1 second',
+                locked_until = NOW() - INTERVAL '1 second'
+         WHERE id = $1",
+    )
+    .bind(next.id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let swept = expire_s2s_outbox(&pool, 10).await.unwrap();
+    assert_eq!(swept.len(), 1);
+    assert_eq!(swept[0].id, next.id);
+    assert!(s2s_route_recovery_head(&pool, domain)
+        .await
+        .unwrap()
+        .is_none());
+
+    close_route_recovery_test_pool(admin, pool, schema).await;
+}

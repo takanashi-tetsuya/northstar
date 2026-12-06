@@ -98,8 +98,9 @@ pub struct S2sRouteRecoveryHead {
     pub claim_in_flight: bool,
 }
 
-/// Observe the oldest unexpired row even while it is leased or in backoff.
-/// Filtering either state would let a recovery hint bind to a successor.
+/// Observe the oldest row that still blocks its route: unexpired, or expired
+/// but still inside a live lease (its owner may be writing it). Filtering
+/// either state would let a recovery hint bind to a successor.
 pub async fn s2s_route_recovery_head(
     pool: &PgPool,
     canonical_target: &str,
@@ -109,7 +110,8 @@ pub async fn s2s_route_recovery_head(
                 next_attempt_at <= NOW() AS retry_due,
                 (lock_token IS NOT NULL OR COALESCE(locked_until > NOW(), FALSE)) AS claim_in_flight
          FROM s2s_outbox
-         WHERE target_domain = $1 AND expires_at > NOW()
+         WHERE target_domain = $1
+           AND (expires_at > NOW() OR locked_until > NOW())
          ORDER BY enqueue_sequence
          LIMIT 1",
     )
@@ -152,7 +154,7 @@ pub async fn wake_s2s_route_recovery_head(
            AND NOT EXISTS (
                SELECT 1 FROM s2s_outbox AS earlier
                WHERE earlier.target_domain = current.target_domain
-                 AND earlier.expires_at > NOW()
+                 AND (earlier.expires_at > NOW() OR earlier.locked_until > NOW())
                  AND earlier.enqueue_sequence < current.enqueue_sequence
            )",
     )
@@ -399,7 +401,9 @@ async fn claim_due_s2s_outbox_scoped(
                   SELECT 1
                   FROM s2s_outbox AS earlier
                   WHERE earlier.target_domain = current.target_domain
-                    AND earlier.expires_at > NOW()
+                    -- An expired row still blocks while its lease is live:
+                    -- its owner may be writing it right now.
+                    AND (earlier.expires_at > NOW() OR earlier.locked_until > NOW())
                     AND earlier.enqueue_sequence < current.enqueue_sequence
               )
             ORDER BY current.next_attempt_at, current.enqueue_sequence
@@ -569,6 +573,9 @@ pub async fn expire_s2s_outbox(pool: &PgPool, limit: i64) -> Result<Vec<ExpiredS
         "WITH expired AS (
             SELECT id FROM s2s_outbox
             WHERE expires_at <= NOW()
+              -- A live lease owner finishes the row itself: completion, or
+              -- fail_s2s_outbox's Expired disposition, which bounces once.
+              AND (locked_until IS NULL OR locked_until <= NOW())
             ORDER BY expires_at, id
             FOR UPDATE SKIP LOCKED
             LIMIT $1

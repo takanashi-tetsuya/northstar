@@ -640,11 +640,19 @@ pub async fn drive_authenticated_inbound_inner<H: S2sHost>(
 /// `policy-violation` stanza error. A peer can advertise a limit so small
 /// that even the error cannot fit (including zero); in that case emitting no
 /// stanza is the only way to honor the advertised receive limit.
+///
+/// Every S2S reply passes through here, so this is also the one place that
+/// enforces RFC 6120 section 8.3.1: an error stanza is never answered with
+/// another error stanza, whichever handler produced it.
 pub fn reply_within_peer_limit(
     reply: &str,
     request: &str,
     peer_max_bytes: Option<usize>,
 ) -> Result<Option<String>> {
+    if is_error_stanza(request) && is_error_stanza(reply) {
+        tracing::debug!("dropped an S2S error reply to an error stanza");
+        return Ok(None);
+    }
     match crate::outbound::serialize_for_peer(reply, peer_max_bytes) {
         Ok(reply) => Ok(Some(reply)),
         Err(error) if crate::outbound::is_peer_stanza_limit_error(&error) => {
@@ -665,4 +673,12 @@ pub fn reply_within_peer_limit(
         }
         Err(error) => Err(error),
     }
+}
+
+fn is_error_stanza(raw: &str) -> bool {
+    Document::parse(raw).is_ok_and(|document| {
+        let root = document.root_element();
+        matches!(root.tag_name().name(), "iq" | "message" | "presence")
+            && root.attribute("type") == Some("error")
+    })
 }

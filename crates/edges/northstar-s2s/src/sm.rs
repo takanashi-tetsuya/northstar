@@ -114,17 +114,39 @@ impl StreamManagement {
     }
 
     pub async fn acknowledge<H: S2sHost>(&mut self, state: &H, h: u32) -> Result<()> {
+        let service = state.s2s_sm_outbox_service();
+        self.acknowledge_with(h, |claim| service.complete_acknowledged(claim))
+            .await
+    }
+
+    /// Advance the queue over every stanza the peer acknowledged. A row whose
+    /// lease was lost is still handled by the peer: another worker owns it
+    /// now, and stopping here would retry the acknowledged stanzas after it.
+    async fn acknowledge_with<Complete, Completion>(
+        &mut self,
+        h: u32,
+        mut complete: Complete,
+    ) -> Result<()>
+    where
+        Complete: FnMut(SmOutboxClaim) -> Completion,
+        Completion: std::future::Future<Output = Result<bool>>,
+    {
         let count = self.ack_count(h)?;
         tokio::time::timeout(Duration::from_secs(5), async {
             for _ in 0..count {
                 if let Some(item) = &self.pending.front().expect("validated ack count").durable {
-                    state
-                        .s2s_sm_outbox_service()
-                        .complete_acknowledged(SmOutboxClaim {
-                            id: item.id,
-                            lock_token: item.lock_token,
-                        })
-                        .await?;
+                    let completed = complete(SmOutboxClaim {
+                        id: item.id,
+                        lock_token: item.lock_token,
+                    })
+                    .await?;
+                    if !completed {
+                        tracing::warn!(
+                            outbox_id = %item.id,
+                            domain = %item.target_domain,
+                            "acknowledged S2S stanza had lost its outbox lease; another worker owns the row"
+                        );
+                    }
                 }
                 let item = self.pending.pop_front().expect("validated ack count");
                 self.bytes -= item
@@ -321,11 +343,14 @@ impl StreamManagement {
                         return Err(error);
                     }
                 };
+                // Apply a valid acknowledgement even when it arrives late: the
+                // peer handled these stanzas, and retrying them would deliver
+                // them twice. Only the stanzas still pending can be overdue.
+                self.acknowledge(state, h).await?;
                 ensure!(
                     count == 0 || self.deadline() > Instant::now(),
-                    "late S2S acknowledgement"
+                    "S2S acknowledgement timed out"
                 );
-                self.acknowledge(state, h).await?;
             }
             _ => {
                 crate::util::send_stream_error(stream, "unexpected-request").await?;
@@ -408,6 +433,67 @@ mod tests {
         sm.handled("<r xmlns='urn:xmpp:sm:3'/>");
         sm.handled("<message xmlns='urn:untrusted'/>");
         assert_eq!(sm.received, 0);
+    }
+
+    fn durable_item(id: u128) -> northstar_federation_core::S2sOutboxItem {
+        northstar_federation_core::S2sOutboxItem {
+            id: uuid::Uuid::from_u128(id),
+            lock_token: uuid::Uuid::from_u128(id + 100),
+            target_domain: "remote.example".into(),
+            bounce_to: None,
+            stanza: format!("<message id='{id}'/>"),
+            attempt_count: 1,
+        }
+    }
+
+    #[tokio::test]
+    async fn late_and_lease_lost_acknowledgements_still_advance_the_queue() {
+        let mut sm = StreamManagement::enabled();
+        for id in 1..=3 {
+            sm.track(None, "<message/>").unwrap();
+            sm.pending.back_mut().unwrap().durable = Some(durable_item(id));
+        }
+        // Every deadline has passed: the acknowledgement is late.
+        for pending in &mut sm.pending {
+            pending.deadline = Instant::now() - Duration::from_secs(1);
+        }
+        let mut completed = Vec::new();
+        sm.acknowledge_with(2, |claim| {
+            completed.push(claim.id);
+            // The first row's lease was lost to another worker.
+            let owned = claim.id != uuid::Uuid::from_u128(1);
+            async move { Ok(owned) }
+        })
+        .await
+        .unwrap();
+        assert_eq!(
+            completed,
+            [uuid::Uuid::from_u128(1), uuid::Uuid::from_u128(2)]
+        );
+        assert_eq!(sm.acknowledged, 2);
+        assert_eq!(
+            sm.pending.len(),
+            1,
+            "only the unacknowledged stanza remains"
+        );
+        assert_eq!(
+            sm.pending.front().unwrap().durable.as_ref().unwrap().id,
+            uuid::Uuid::from_u128(3)
+        );
+        assert!(sm.deadline() <= Instant::now(), "the remainder is overdue");
+
+        let error = sm
+            .acknowledge_with(3, |_| async {
+                Err(anyhow::anyhow!("database unavailable"))
+            })
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("database unavailable"));
+        assert_eq!(
+            sm.pending.len(),
+            1,
+            "a database error keeps the item for retry"
+        );
     }
 
     #[test]

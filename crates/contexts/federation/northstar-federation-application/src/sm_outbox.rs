@@ -44,14 +44,13 @@ impl<R: SmOutboxRepository> SmOutboxService<R> {
         Ok(())
     }
 
-    /// A successful fenced delete permits exactly one pending queue item to
-    /// advance; failure leaves it in place for the existing retry path.
-    pub async fn complete_acknowledged(&self, claim: SmOutboxClaim) -> Result<()> {
-        ensure!(
-            self.repository.complete(claim).await?,
-            "S2S outbox lease was lost before acknowledgement"
-        );
-        Ok(())
+    /// Delete one row the peer acknowledged. `Ok(false)` means the lease was
+    /// lost and another worker owns the row; the peer still handled this
+    /// stanza, so the caller advances its queue instead of retrying the
+    /// stanzas acknowledged after it. A database error leaves the queue item
+    /// in place for the existing retry path.
+    pub async fn complete_acknowledged(&self, claim: SmOutboxClaim) -> Result<bool> {
+        self.repository.complete(claim).await
     }
 }
 
@@ -104,15 +103,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn acknowledgement_requires_fenced_delete() {
+    async fn acknowledgement_reports_a_lost_fence_without_failing() {
         let service = SmOutboxService::new(StubRepository {
             fail_complete: true,
             ..StubRepository::default()
         });
-        let error = service.complete_acknowledged(claim(7)).await.unwrap_err();
-        assert!(error
-            .to_string()
-            .contains("S2S outbox lease was lost before acknowledgement"));
+        assert!(!service.complete_acknowledged(claim(7)).await.unwrap());
         assert_eq!(*service.repository.completed.lock().unwrap(), [claim(7)]);
     }
 
@@ -121,7 +117,7 @@ mod tests {
         let service = SmOutboxService::new(StubRepository::default());
         let claims = [claim(11), claim(12)];
         service.renew_pending(&claims, 150).await.unwrap();
-        service.complete_acknowledged(claims[0]).await.unwrap();
+        assert!(service.complete_acknowledged(claims[0]).await.unwrap());
         assert_eq!(
             service.repository.renewed.lock().unwrap().as_slice(),
             claims

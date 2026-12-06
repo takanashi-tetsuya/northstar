@@ -281,6 +281,71 @@ fn subnet_binding_uses_v4_24_and_v6_64() {
 }
 
 #[test]
+fn owner_states_decode_and_unknown_spellings_fail_closed() {
+    assert_eq!(
+        SmOwnerState::decode("missing").unwrap(),
+        SmOwnerState::Missing
+    );
+    assert_eq!(
+        SmOwnerState::decode("resumable").unwrap(),
+        SmOwnerState::Resumable
+    );
+    assert_eq!(
+        SmOwnerState::decode("active").unwrap(),
+        SmOwnerState::Active
+    );
+    assert!(SmOwnerState::decode("Active").is_err());
+}
+
+#[test]
+fn each_teardown_scope_binds_only_the_arguments_its_sql_scope_reads() {
+    let id = Uuid::from_u128(1);
+    let user = Uuid::from_u128(2);
+    let none = |name| SmTeardownScopeArgs {
+        name,
+        session_id: None,
+        user_id: None,
+        generation_exclusive: None,
+        full_jid: None,
+    };
+    assert_eq!(
+        SmTeardownScope::Single(id).args(),
+        SmTeardownScopeArgs {
+            session_id: Some(id),
+            ..none("single")
+        }
+    );
+    assert_eq!(
+        SmTeardownScope::User(user).args(),
+        SmTeardownScopeArgs {
+            user_id: Some(user),
+            ..none("user")
+        }
+    );
+    assert_eq!(
+        SmTeardownScope::BeforeGeneration {
+            user_id: user,
+            generation_exclusive: 7,
+        }
+        .args(),
+        SmTeardownScopeArgs {
+            user_id: Some(user),
+            generation_exclusive: Some(7),
+            ..none("before_generation")
+        }
+    );
+    assert_eq!(
+        SmTeardownScope::FullJid("a@example.test/r").args(),
+        SmTeardownScopeArgs {
+            full_jid: Some("a@example.test/r"),
+            ..none("full")
+        }
+    );
+    assert_eq!(SmTeardownScope::All.args(), none("all"));
+    assert_eq!(SmTeardownScope::Expired.args(), none("expired"));
+}
+
+#[test]
 fn queue_limits_are_enforced() {
     assert!(validate_queue(
         &[northstar_delivery_core::SmUnackedStanza::plain("x".into())],

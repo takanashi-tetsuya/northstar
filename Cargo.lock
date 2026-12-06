@@ -2992,6 +2992,7 @@ dependencies = [
  "northstar-delivery-core",
  "northstar-message-core",
  "northstar-room-core",
+ "northstar-roster-core",
  "northstar-security",
  "northstar-session-core",
  "northstar-telemetry",

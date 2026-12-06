@@ -39,6 +39,25 @@ fn protected_retention_fixture() -> ProtectedRetentionProjection {
 }
 
 #[test]
+fn live_session_outcomes_decode_in_one_place() {
+    for (spelling, outcome) in [
+        ("reserved", LiveSessionReservation::Reserved),
+        (
+            "replaced_resumable",
+            LiveSessionReservation::ReplacedResumable,
+        ),
+        ("conflict", LiveSessionReservation::Conflict),
+        (
+            "capacity_exhausted",
+            LiveSessionReservation::CapacityExhausted,
+        ),
+    ] {
+        assert_eq!(LiveSessionReservation::decode(spelling).unwrap(), outcome);
+    }
+    assert!(LiveSessionReservation::decode("Reserved").is_err());
+}
+
+#[test]
 fn protected_retention_precheck_rejects_missing_mapping_and_shared_charge_corruption() {
     let original = protected_retention_fixture();
     assert!(original.validate_integrity().is_ok());

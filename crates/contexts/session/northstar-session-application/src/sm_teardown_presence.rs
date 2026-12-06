@@ -5,6 +5,7 @@
 //! statement behind [`TerminalPresenceRepository::capture_terminal_presence`].
 
 use anyhow::Result;
+pub use northstar_roster_core::SubscriptionType;
 use std::future::Future;
 use uuid::Uuid;
 
@@ -13,7 +14,7 @@ pub use terminal::*;
 
 pub struct RosterPresenceContact {
     pub jid: String,
-    pub subscription: String,
+    pub subscription: SubscriptionType,
 }
 
 pub trait SmTeardownPresenceRepository: Send + Sync {
@@ -39,7 +40,12 @@ impl<R: SmTeardownPresenceRepository> SmTeardownPresenceService<R> {
             .roster_contacts(owner_id)
             .await?
             .into_iter()
-            .filter(|contact| matches!(contact.subscription.as_str(), "from" | "both"))
+            .filter(|contact| {
+                matches!(
+                    contact.subscription,
+                    SubscriptionType::From | SubscriptionType::Both
+                )
+            })
             .map(|contact| contact.jid)
             .collect())
     }
@@ -50,7 +56,7 @@ mod tests {
     use super::*;
 
     struct FakeRepository {
-        contacts: Vec<(String, String)>,
+        contacts: Vec<(String, SubscriptionType)>,
     }
 
     impl SmTeardownPresenceRepository for FakeRepository {
@@ -60,7 +66,7 @@ mod tests {
                 .iter()
                 .map(|(jid, subscription)| RosterPresenceContact {
                     jid: jid.clone(),
-                    subscription: subscription.clone(),
+                    subscription: *subscription,
                 })
                 .collect())
         }
@@ -70,10 +76,10 @@ mod tests {
     async fn roster_audience_includes_only_presence_subscribers_in_order() {
         let repository = FakeRepository {
             contacts: vec![
-                ("a@example.test".into(), "from".into()),
-                ("b@example.test".into(), "to".into()),
-                ("c@example.test".into(), "both".into()),
-                ("d@example.test".into(), "none".into()),
+                ("a@example.test".into(), SubscriptionType::From),
+                ("b@example.test".into(), SubscriptionType::To),
+                ("c@example.test".into(), SubscriptionType::Both),
+                ("d@example.test".into(), SubscriptionType::None),
             ],
         };
         let service = SmTeardownPresenceService::new(repository);

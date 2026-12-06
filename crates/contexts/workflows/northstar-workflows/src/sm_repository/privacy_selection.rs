@@ -54,7 +54,7 @@ pub async fn activate_privacy_selection(
             actor.auth_generation,
         )
         .await?;
-        if owner != "active"
+        if owner != crate::sm::SmOwnerState::Active
             || !crate::privacy::sm_privacy_state_exists(&mut tx, checkpoint.session_id).await?
         {
             tx.rollback().await?;

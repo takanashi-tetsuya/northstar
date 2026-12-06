@@ -14,22 +14,44 @@ pub use self::persistence::*;
 
 const U32_MODULUS: i64 = 4_294_967_296;
 
+/// What `northstar_sm_exact_owner_state` found for one exact (session,
+/// connection, account, authorization generation) tuple (C10-08).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum SmOwnerState {
+    /// The account or the exact row is gone, disabled or claimed.
+    Missing,
+    /// The row is already suspended for resumption.
+    Resumable,
+    /// The row is live and owned by this connection.
+    Active,
+}
+
+impl SmOwnerState {
+    fn decode(state: &str) -> Result<Self> {
+        match state {
+            "missing" => Ok(Self::Missing),
+            "resumable" => Ok(Self::Resumable),
+            "active" => Ok(Self::Active),
+            other => anyhow::bail!("unknown SM owner state: {other}"),
+        }
+    }
+}
+
 pub(crate) async fn sm_exact_owner_state(
     transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     id: Uuid,
     connection_id: Uuid,
     user_id: Uuid,
     auth_generation: i64,
-) -> Result<String> {
-    Ok(
-        sqlx::query_scalar("SELECT northstar_sm_exact_owner_state($1,$2,$3,$4)")
-            .bind(id)
-            .bind(connection_id)
-            .bind(user_id)
-            .bind(auth_generation)
-            .fetch_one(&mut **transaction)
-            .await?,
-    )
+) -> Result<SmOwnerState> {
+    let state: String = sqlx::query_scalar("SELECT northstar_sm_exact_owner_state($1,$2,$3,$4)")
+        .bind(id)
+        .bind(connection_id)
+        .bind(user_id)
+        .bind(auth_generation)
+        .fetch_one(&mut **transaction)
+        .await?;
+    SmOwnerState::decode(&state)
 }
 
 pub(crate) use persistence::update_snapshot as update_privacy_selection_snapshot;
@@ -553,7 +575,7 @@ pub async fn suspend_activated_sm_resume_exact(
         expected_auth_generation,
     )
     .await?;
-    if exact_owner == "missing" {
+    if exact_owner == SmOwnerState::Missing {
         transaction.rollback().await?;
         return Ok(false);
     }
@@ -562,7 +584,7 @@ pub async fn suspend_activated_sm_resume_exact(
     // generation) tuple can only be the committed result of this suspension.
     // Treat it as an idempotent replay so a lost COMMIT response does not make
     // cleanup discard or indefinitely seal the associated MUC FIFO.
-    if exact_owner == "resumable" {
+    if exact_owner == SmOwnerState::Resumable {
         transaction.rollback().await?;
         return Ok(true);
     }
@@ -717,11 +739,7 @@ pub async fn take_sm_sessions_for_full_jid_teardown(
     take_sm_teardown_scope(
         pool,
         entropy,
-        "full",
-        None,
-        None,
-        None,
-        Some(&full_jid),
+        SmTeardownScope::FullJid(&full_jid),
         lease_seconds,
     )
     .await

@@ -19,12 +19,17 @@ impl PostgresSmTeardownPresenceRepository {
 }
 
 impl SmTeardownPresenceRepository for PostgresSmTeardownPresenceRepository {
+    /// A row whose subscription is not an RFC 6121 state names no presence
+    /// subscriber, so it is left out as it was when the state was a string.
     async fn roster_contacts(&self, owner_id: Uuid) -> Result<Vec<RosterPresenceContact>> {
         Ok(
             northstar_roster_postgres::roster::roster(&self.pool, owner_id)
                 .await?
                 .into_iter()
-                .map(|(jid, _, subscription, _)| RosterPresenceContact { jid, subscription })
+                .filter_map(|(jid, _, subscription, _)| {
+                    SubscriptionType::parse(&subscription)
+                        .map(|subscription| RosterPresenceContact { jid, subscription })
+                })
                 .collect(),
         )
     }

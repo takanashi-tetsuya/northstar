@@ -20,6 +20,7 @@ northstar-config = { path = "../../../platform/northstar-config" }
 northstar-delivery-core = { path = "../../message/northstar-delivery-core" }
 northstar-message-core = { path = "../../message/northstar-message-core" }
 northstar-room-core = { path = "../../room/northstar-room-core" }
+northstar-roster-core = { path = "../../roster/northstar-roster-core" }
 northstar-security = { path = "../../../platform/northstar-security" }
 northstar-session-core = { path = "../northstar-session-core" }
 northstar-telemetry = { path = "../../../platform/northstar-telemetry" }

@@ -49,6 +49,20 @@ pub enum LiveSessionReservation {
     CapacityExhausted,
 }
 
+impl LiveSessionReservation {
+    /// Reads the outcome a live-session capability function returns. Both
+    /// the binding reservation and the SM transfer spell outcomes this way.
+    fn decode(outcome: &str) -> Result<Self> {
+        match outcome {
+            "reserved" => Ok(Self::Reserved),
+            "replaced_resumable" => Ok(Self::ReplacedResumable),
+            "conflict" => Ok(Self::Conflict),
+            "capacity_exhausted" => Ok(Self::CapacityExhausted),
+            other => anyhow::bail!("unknown live-session capability outcome: {other}"),
+        }
+    }
+}
+
 #[cfg(test)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct DeploymentCapacitySnapshot {
@@ -1159,13 +1173,7 @@ pub async fn reserve_live_session_in_transaction(
             .bind(allow_resumable_replacement)
             .fetch_one(&mut **tx)
             .await?;
-    match outcome.as_str() {
-        "reserved" => Ok(LiveSessionReservation::Reserved),
-        "replaced_resumable" => Ok(LiveSessionReservation::ReplacedResumable),
-        "conflict" => Ok(LiveSessionReservation::Conflict),
-        "capacity_exhausted" => Ok(LiveSessionReservation::CapacityExhausted),
-        other => anyhow::bail!("unknown live-session capability outcome: {other}"),
-    }
+    LiveSessionReservation::decode(&outcome)
 }
 
 /// Revalidate a phase-one binding reservation while credential state commits.
@@ -1254,11 +1262,13 @@ pub async fn transfer_claimed_sm_live_session_in_transaction(
             .bind(lease_seconds)
             .fetch_one(&mut **tx)
             .await?;
-    match outcome.as_str() {
-        "reserved" => Ok(LiveSessionReservation::Reserved),
-        "replaced_resumable" => Ok(LiveSessionReservation::ReplacedResumable),
-        "conflict" => Ok(LiveSessionReservation::Conflict),
-        other => anyhow::bail!("unknown SM live-session transfer outcome: {other}"),
+    // A transfer keeps the stream's existing lease, so it never consumes
+    // fresh capacity and the function never reports exhaustion.
+    match LiveSessionReservation::decode(&outcome)? {
+        LiveSessionReservation::CapacityExhausted => {
+            anyhow::bail!("unknown SM live-session transfer outcome: {outcome}")
+        }
+        reservation => Ok(reservation),
     }
 }
 

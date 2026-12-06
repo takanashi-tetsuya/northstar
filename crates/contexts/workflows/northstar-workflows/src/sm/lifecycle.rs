@@ -189,17 +189,8 @@ pub async fn take_sm_session_for_teardown(
     id: Uuid,
     lease_seconds: u64,
 ) -> Result<Option<SmTeardownSnapshot>> {
-    let mut batch = take_sm_teardown_scope(
-        pool,
-        entropy,
-        "single",
-        Some(id),
-        None,
-        None,
-        None,
-        lease_seconds,
-    )
-    .await?;
+    let mut batch =
+        take_sm_teardown_scope(pool, entropy, SmTeardownScope::Single(id), lease_seconds).await?;
     Ok(batch.snapshots.pop())
 }
 
@@ -209,17 +200,7 @@ pub async fn take_user_sm_sessions_for_teardown(
     user_id: Uuid,
     lease_seconds: u64,
 ) -> Result<SmTeardownBatch> {
-    take_sm_teardown_scope(
-        pool,
-        entropy,
-        "user",
-        None,
-        Some(user_id),
-        None,
-        None,
-        lease_seconds,
-    )
-    .await
+    take_sm_teardown_scope(pool, entropy, SmTeardownScope::User(user_id), lease_seconds).await
 }
 
 /// Lease only resumable sessions authenticated before an authorization
@@ -239,11 +220,10 @@ pub async fn take_user_sm_sessions_before_auth_generation_for_teardown(
     take_sm_teardown_scope(
         pool,
         entropy,
-        "before_generation",
-        None,
-        Some(user_id),
-        Some(auth_generation_exclusive),
-        None,
+        SmTeardownScope::BeforeGeneration {
+            user_id,
+            generation_exclusive: auth_generation_exclusive,
+        },
         lease_seconds,
     )
     .await
@@ -272,7 +252,7 @@ pub async fn take_all_sm_sessions_for_teardown(
     entropy: &northstar_session_core::SessionEntropy,
     lease_seconds: u64,
 ) -> Result<SmTeardownBatch> {
-    take_sm_teardown_scope(pool, entropy, "all", None, None, None, None, lease_seconds).await
+    take_sm_teardown_scope(pool, entropy, SmTeardownScope::All, lease_seconds).await
 }
 
 pub async fn count_user_sm_rows(pool: &PgPool, user_id: Uuid) -> Result<i64> {
@@ -300,18 +280,11 @@ pub async fn cleanup_expired_sm_sessions(
     // A claim acquired before expiry owns the row until its short claim lease
     // ends.  Skipping it here lets activation either extend the session or
     // fail before a later maintenance pass atomically acquires teardown.
-    Ok(take_sm_teardown_scope(
-        pool,
-        entropy,
-        "expired",
-        None,
-        None,
-        None,
-        None,
-        lease_seconds,
+    Ok(
+        take_sm_teardown_scope(pool, entropy, SmTeardownScope::Expired, lease_seconds)
+            .await?
+            .snapshots,
     )
-    .await?
-    .snapshots)
 }
 
 pub async fn finalize_sm_teardown(
@@ -332,39 +305,105 @@ pub async fn finalize_sm_teardown(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
+/// Which durable SM rows one teardown lease selects (C10-08). Each variant
+/// carries exactly the arguments its scope of `northstar_sm_take_teardown`
+/// and `northstar_sm_teardown_pending` reads, so no call can pass a scope
+/// name with the wrong optional argument.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum SmTeardownScope<'a> {
+    /// One stream by its SM id.
+    Single(Uuid),
+    /// Every stream of one account.
+    User(Uuid),
+    /// One account's streams authenticated before a credential rotation.
+    BeforeGeneration {
+        user_id: Uuid,
+        generation_exclusive: i64,
+    },
+    /// Every stream bound to one canonical full JID.
+    #[cfg_attr(not(test), allow(dead_code))]
+    FullJid(&'a str),
+    /// Every stream.
+    All,
+    /// Streams whose resumption window has ended.
+    Expired,
+}
+
+/// The scope name and its arguments in the order both SQL functions take.
+#[derive(Debug, Eq, PartialEq)]
+pub(super) struct SmTeardownScopeArgs<'a> {
+    pub(super) name: &'static str,
+    pub(super) session_id: Option<Uuid>,
+    pub(super) user_id: Option<Uuid>,
+    pub(super) generation_exclusive: Option<i64>,
+    pub(super) full_jid: Option<&'a str>,
+}
+
+impl<'a> SmTeardownScope<'a> {
+    pub(super) fn args(self) -> SmTeardownScopeArgs<'a> {
+        let none = |name| SmTeardownScopeArgs {
+            name,
+            session_id: None,
+            user_id: None,
+            generation_exclusive: None,
+            full_jid: None,
+        };
+        match self {
+            Self::Single(id) => SmTeardownScopeArgs {
+                session_id: Some(id),
+                ..none("single")
+            },
+            Self::User(user_id) => SmTeardownScopeArgs {
+                user_id: Some(user_id),
+                ..none("user")
+            },
+            Self::BeforeGeneration {
+                user_id,
+                generation_exclusive,
+            } => SmTeardownScopeArgs {
+                user_id: Some(user_id),
+                generation_exclusive: Some(generation_exclusive),
+                ..none("before_generation")
+            },
+            Self::FullJid(full_jid) => SmTeardownScopeArgs {
+                full_jid: Some(full_jid),
+                ..none("full")
+            },
+            Self::All => none("all"),
+            Self::Expired => none("expired"),
+        }
+    }
+}
+
 pub(super) async fn take_sm_teardown_scope(
     pool: &PgPool,
     entropy: &northstar_session_core::SessionEntropy,
-    scope: &str,
-    session_id: Option<Uuid>,
-    user_id: Option<Uuid>,
-    auth_generation: Option<i64>,
-    full_jid: Option<&str>,
+    scope: SmTeardownScope<'_>,
     lease_seconds: u64,
 ) -> Result<SmTeardownBatch> {
+    let scope = scope.args();
     let lease = seconds_i64(lease_seconds, "SM teardown lease")?;
     let token = entropy.teardown_token();
     let mut transaction = pool.begin().await?;
     let presence_deadline =
         tokio::time::Instant::now() + std::time::Duration::from_secs(lease_seconds);
     let rows = sqlx::query("SELECT * FROM northstar_sm_take_teardown($1,$2,$3,$4,$5,$6,$7)")
-        .bind(scope)
-        .bind(session_id)
-        .bind(user_id)
-        .bind(auth_generation)
-        .bind(full_jid)
+        .bind(scope.name)
+        .bind(scope.session_id)
+        .bind(scope.user_id)
+        .bind(scope.generation_exclusive)
+        .bind(scope.full_jid)
         .bind(token)
         .bind(lease)
         .fetch_all(&mut *transaction)
         .await?;
     let pending: i64 =
         sqlx::query_scalar("SELECT northstar_sm_teardown_pending($1,$2,$3,$4,$5,$6)")
-            .bind(scope)
-            .bind(session_id)
-            .bind(user_id)
-            .bind(auth_generation)
-            .bind(full_jid)
+            .bind(scope.name)
+            .bind(scope.session_id)
+            .bind(scope.user_id)
+            .bind(scope.generation_exclusive)
+            .bind(scope.full_jid)
             .bind(token)
             .fetch_one(&mut *transaction)
             .await?;

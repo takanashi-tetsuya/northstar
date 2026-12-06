@@ -6038,6 +6038,10 @@
     ],
     [
       "northstar-session-application",
+      "northstar-roster-core"
+    ],
+    [
+      "northstar-session-application",
       "northstar-security"
     ],
     [

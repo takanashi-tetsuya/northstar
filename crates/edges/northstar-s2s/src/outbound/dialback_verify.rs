@@ -1,6 +1,8 @@
 //! Asks the authoritative server to verify a peer's dialback key (XEP-0220 section 2.3).
 
 use crate::host::S2sHost;
+use northstar_xml_builder::XmlElement;
+use tokio::io::AsyncWriteExt;
 
 use super::*;
 
@@ -50,5 +52,9 @@ pub async fn verify_remote<H: S2sHost>(
     .await?;
     let response = timed_read_frame(&mut stream, &mut input).await?;
     drop(permit);
+    // RFC 6120 section 4.4: close the one-shot verification stream instead of
+    // dropping the connection. Best effort: the verdict is already read.
+    let _ = write_xml(&mut stream, &XmlElement::new("stream:stream").close()).await;
+    let _ = tokio::time::timeout(IO_TIMEOUT, stream.shutdown()).await;
     parse_verify_response(&response, &originating_domain, &receiving_domain, stream_id)
 }

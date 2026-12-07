@@ -5,7 +5,6 @@
 
 pub mod abuse_effects;
 pub mod account_admin_repository;
-pub mod account_deletion;
 pub mod account_lifecycle;
 pub mod account_repository;
 pub mod admin_accounts;

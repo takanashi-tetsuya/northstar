@@ -5,7 +5,7 @@
 //! a bounded lease to finish teardown and deletion: the client path leases
 //! its own request, and the recovery worker leases requests after a crash.
 //! The final deletion transaction requires the lease
-//! (`account_lifecycle::delete_user_with_roster_audited`).
+//! (`northstar_workflows::account_lifecycle::delete_user_with_roster_audited`).
 
 use anyhow::{Context, Result};
 use northstar_auth_application::account::DeletionClaim;

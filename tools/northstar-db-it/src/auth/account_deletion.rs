@@ -1,6 +1,6 @@
 use northstar_auth_application::account::DeletionClaim;
+use northstar_auth_postgres::account_deletion::*;
 use northstar_federation_core::S2sOutboxPolicy;
-use northstar_workflows::account_deletion::*;
 use northstar_workflows::account_lifecycle::{AccountDeletionFederation, LeasedDeletion};
 use tokio::sync::mpsc;
 use uuid::Uuid;

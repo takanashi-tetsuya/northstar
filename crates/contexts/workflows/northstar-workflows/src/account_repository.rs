@@ -192,7 +192,7 @@ impl<E: northstar_roster_postgres::RosterTransactionEffects> AccountRepository
     }
 
     async fn claim_deletion(&self, user_id: Uuid, lease_seconds: i64) -> Result<DeletionClaim> {
-        crate::account_deletion::claim_account_deletion_job_with(
+        northstar_auth_postgres::account_deletion::claim_account_deletion_job_with(
             &self.pool,
             &self.lifecycle,
             user_id,
@@ -206,7 +206,12 @@ impl<E: northstar_roster_postgres::RosterTransactionEffects> AccountRepository
         job: &DeletionRecoveryJob,
         lease_seconds: i64,
     ) -> Result<bool> {
-        crate::account_deletion::renew_account_deletion_job(&self.pool, job, lease_seconds).await
+        northstar_auth_postgres::account_deletion::renew_account_deletion_job(
+            &self.pool,
+            job,
+            lease_seconds,
+        )
+        .await
     }
 
     async fn claim_deletion_recovery(
@@ -214,7 +219,7 @@ impl<E: northstar_roster_postgres::RosterTransactionEffects> AccountRepository
         limit: i64,
         lease_seconds: i64,
     ) -> Result<Vec<DeletionRecoveryJob>> {
-        crate::account_deletion::claim_account_deletion_jobs_with(
+        northstar_auth_postgres::account_deletion::claim_account_deletion_jobs_with(
             &self.pool,
             &self.lifecycle,
             limit,
@@ -228,6 +233,9 @@ impl<E: northstar_roster_postgres::RosterTransactionEffects> AccountRepository
         job: &DeletionRecoveryJob,
         error_code: &str,
     ) -> Result<bool> {
-        crate::account_deletion::release_account_deletion_job(&self.pool, job, error_code).await
+        northstar_auth_postgres::account_deletion::release_account_deletion_job(
+            &self.pool, job, error_code,
+        )
+        .await
     }
 }

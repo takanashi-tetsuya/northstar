@@ -298,10 +298,6 @@ async fn minio_exact_version_cleanup_preserves_newer_version_without_marker() {
         .abort(&id.to_string(), &attempt.to_string(), Some(&first_version))
         .await
         .unwrap());
-    assert!(store
-        .abort(&id.to_string(), &attempt.to_string(), None)
-        .await
-        .is_err());
     assert!(store.delete(&key, Some("null")).await.is_err());
     assert_eq!(
         minio_versions(&settings, &full_key),
@@ -368,8 +364,23 @@ async fn minio_exact_version_cleanup_preserves_newer_version_without_marker() {
     assert_eq!(bytes, b"latest");
     assert!(minio_versions(&settings, &full_key).1.is_empty());
 
+    // A dead attempt whose version never reached the database is cleaned
+    // by resolving the key's current version and deleting exactly that
+    // version: the older version becomes current, no marker appears, and a
+    // pass that finds the key absent reports nothing removed.
+    assert!(store
+        .abort(&id.to_string(), &attempt.to_string(), None)
+        .await
+        .unwrap());
+    assert_eq!(
+        minio_versions(&settings, &full_key),
+        (vec![second_version.clone()], Vec::new())
+    );
     assert!(store.delete(&key, Some(&second_version)).await.unwrap());
-    assert!(store.delete(&key, Some(&latest_version)).await.unwrap());
+    assert!(!store
+        .abort(&id.to_string(), &attempt.to_string(), None)
+        .await
+        .unwrap());
     assert!(store.get(&key, None).await.unwrap().is_none());
     assert_eq!(
         minio_versions(&settings, &full_key),

@@ -33,17 +33,53 @@ pub(crate) async fn lock_db_states(
             return Err(AbuseStateBusy.into());
         }
     }
+    insert_db_states(tx, &keys, now).await?;
+    let mut states = select_locked_db_states(tx, &keys).await?;
+    if states.len() < keys.len() {
+        // The bounded cleanup deletes stale rows without these advisory
+        // locks. One that committed between the first-use insert and the
+        // locking read removed a row; without it the decision would run on
+        // an empty state and the final UPDATE would drop this event. A
+        // recreated row is fresh, so the cleanup cannot select it again.
+        let missing = keys
+            .iter()
+            .filter(|key| !states.iter().any(|state| &state.key == *key))
+            .cloned()
+            .collect::<Vec<_>>();
+        insert_db_states(tx, &missing, now).await?;
+        states.extend(select_locked_db_states(tx, &missing).await?);
+        states.sort_by(|left, right| left.key.cmp(&right.key));
+        anyhow::ensure!(
+            states.len() == keys.len(),
+            "anti-abuse actor state rows disappeared while they were being locked"
+        );
+    }
+    Ok(states)
+}
+
+async fn insert_db_states(
+    tx: &mut Transaction<'_, Postgres>,
+    keys: &[String],
+    now: DateTime<Utc>,
+) -> Result<()> {
     sqlx::query(
         "INSERT INTO abuse_actor_states (state_key, last_activity, blocked_until)
          SELECT key, $2, $2 FROM UNNEST($1::text[]) AS key
          ON CONFLICT (state_key) DO NOTHING",
     )
-    .bind(&keys)
+    .bind(keys)
     .bind(now)
     .execute(&mut **tx)
     .await?;
+    Ok(())
+}
+
+async fn select_locked_db_states(
+    tx: &mut Transaction<'_, Postgres>,
+    keys: &[String],
+) -> Result<Vec<DbActorState>> {
     let rows = sqlx::query("SELECT state_key, event_times, penalty_level, last_activity, blocked_until, sequence FROM abuse_actor_states WHERE state_key = ANY($1) ORDER BY state_key FOR UPDATE NOWAIT")
-        .bind(&keys)
+        .bind(keys)
         .fetch_all(&mut **tx)
         .await
         .map_err(|error| {

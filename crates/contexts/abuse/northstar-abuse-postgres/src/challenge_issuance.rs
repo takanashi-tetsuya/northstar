@@ -6,7 +6,7 @@ use northstar_abuse_application::guard::records::{DbActorState, IssueRecord, Iss
 use northstar_abuse_application::guard::ChallengeCapacityExceeded;
 use northstar_abuse_policy::PowChallenge;
 use northstar_time::{DateTime, Utc};
-use sqlx::{PgPool, Row};
+use sqlx::{PgPool, Postgres, Row, Transaction};
 use std::{
     collections::{BTreeMap, HashMap},
     time::Duration,
@@ -35,26 +35,26 @@ pub(crate) async fn issue(
         .collect::<Vec<_>>();
     issue_keys.sort();
     issue_keys.dedup();
-    for key in &issue_keys {
-        sqlx::query("INSERT INTO abuse_challenge_issue_windows (actor_key) VALUES ($1) ON CONFLICT (actor_key) DO NOTHING")
-            .bind(key).execute(&mut *tx).await?;
+    insert_issue_windows(&mut tx, &issue_keys).await?;
+    let mut issue_state = lock_issue_windows(&mut tx, &issue_keys).await?;
+    if issue_state.len() < issue_keys.len() {
+        // The bounded cleanup deletes stale windows without the capacity
+        // lock. One that committed between the first-use insert and the
+        // locking read removed a window; the final UPDATE would then drop
+        // this issue event. A recreated window is fresh, so the cleanup
+        // cannot select it again.
+        let missing = issue_keys
+            .iter()
+            .filter(|key| !issue_state.contains_key(*key))
+            .cloned()
+            .collect::<Vec<_>>();
+        insert_issue_windows(&mut tx, &missing).await?;
+        issue_state.extend(lock_issue_windows(&mut tx, &missing).await?);
+        anyhow::ensure!(
+            issue_state.len() == issue_keys.len(),
+            "challenge issue windows disappeared while they were being locked"
+        );
     }
-    let rows = sqlx::query(
-        "SELECT actor_key,event_times FROM abuse_challenge_issue_windows
-         WHERE actor_key=ANY($1) ORDER BY actor_key FOR UPDATE",
-    )
-    .bind(&issue_keys)
-    .fetch_all(&mut *tx)
-    .await?;
-    let issue_state = rows
-        .into_iter()
-        .map(|row| {
-            (
-                row.get::<String, _>("actor_key"),
-                row.get::<Vec<DateTime<Utc>>, _>("event_times"),
-            )
-        })
-        .collect::<HashMap<_, _>>();
     let mut merged_issue_state = BTreeMap::new();
     for (group, limit) in request.issue_groups {
         let mut events = group
@@ -154,6 +154,40 @@ pub(crate) async fn issue(
     .await?;
     tx.commit().await?;
     Ok(challenge)
+}
+
+async fn insert_issue_windows(tx: &mut Transaction<'_, Postgres>, keys: &[String]) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO abuse_challenge_issue_windows (actor_key, updated_at)
+         SELECT key, clock_timestamp() FROM UNNEST($1::text[]) AS key
+         ON CONFLICT (actor_key) DO NOTHING",
+    )
+    .bind(keys)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+async fn lock_issue_windows(
+    tx: &mut Transaction<'_, Postgres>,
+    keys: &[String],
+) -> Result<HashMap<String, Vec<DateTime<Utc>>>> {
+    let rows = sqlx::query(
+        "SELECT actor_key,event_times FROM abuse_challenge_issue_windows
+         WHERE actor_key=ANY($1) ORDER BY actor_key FOR UPDATE",
+    )
+    .bind(keys)
+    .fetch_all(&mut **tx)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|row| {
+            (
+                row.get::<String, _>("actor_key"),
+                row.get::<Vec<DateTime<Utc>>, _>("event_times"),
+            )
+        })
+        .collect())
 }
 
 fn duration(value: Duration) -> northstar_time::Duration {

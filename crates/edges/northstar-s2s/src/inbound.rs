@@ -39,7 +39,9 @@ mod iq;
 mod negotiation;
 mod session;
 
-pub use self::dispatch::{route_inbound_component, route_inbound_for_connection};
+pub use self::dispatch::{
+    route_inbound_component, route_inbound_for_connection, route_outbox_bounce,
+};
 use self::iq::route_inbound_iq;
 pub use self::negotiation::{
     authenticated_s2s_sender, locally_hosted_identity_domain, same_s2s_domain,

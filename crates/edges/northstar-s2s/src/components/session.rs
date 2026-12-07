@@ -163,7 +163,7 @@ where
         {
             Ok(()) => {}
             Err(ComponentOutboxWriteError::Socket(error)) => {
-                crate::outbound::fail_envelope(state.as_ref(), &envelope, &error, false).await;
+                crate::outbound::fail_envelope(&state, &envelope, &error, false).await;
                 return Err(error);
             }
             Err(ComponentOutboxWriteError::Lease(error)) => {

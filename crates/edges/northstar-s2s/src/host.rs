@@ -8,7 +8,7 @@
 //! components (XEP-0114 and XEP-0225) need [`ComponentHost`] on top of it.
 
 use crate::dns::FederationDnsContext;
-use crate::outbox::{S2sOutboxDispatchContext, S2sOutboxFailureEffects};
+use crate::outbox::{OutboxBounce, S2sOutboxDispatchContext, S2sOutboxFailureEffects};
 use crate::resume;
 use hickory_resolver::TokioResolver;
 use northstar_config::ComponentCredential;
@@ -124,6 +124,13 @@ pub trait S2sHost: Send + Sync + 'static {
     fn s2s_outbox_dispatch_context(&self) -> S2sOutboxDispatchContext<Self::DispatchStore>;
 
     fn s2s_outbox_failure_effects(&self) -> S2sOutboxFailureEffects<Self::DispatchStore>;
+
+    /// Routes the error for a stanza the outbox gave up on back to its local sender through the
+    /// node's ordinary inbound router, as an error from the stanza's target domain.
+    fn route_outbox_bounce(
+        self: Arc<Self>,
+        bounce: OutboxBounce,
+    ) -> impl Future<Output = ()> + Send;
 
     fn s2s_inbound_connection_telemetry(&self) -> InboundConnectionTelemetry<'_>;
 

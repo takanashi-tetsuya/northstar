@@ -1,7 +1,8 @@
 //! The view of the node that drains the durable federation outbox: the dispatch service and its
-//! failure effects (telemetry and bounces to the local sender), the routes and policies an
-//! envelope is checked against, and the domains the node serves itself. The node builds one per
-//! drain or per failure, so a drain sees one consistent policy.
+//! failure telemetry, the routes and policies an envelope is checked against, and the domains the
+//! node serves itself. The node builds one per drain or per failure, so a drain sees one
+//! consistent policy. A given-up stanza's [`OutboxBounce`] goes back through
+//! [`S2sHost::route_outbox_bounce`](crate::host::S2sHost::route_outbox_bounce).
 
 use northstar_federation_application::dispatch::S2sOutboxDispatchService;
 use northstar_federation_application::effective_policy::EffectiveFederationPolicy;
@@ -15,16 +16,33 @@ use northstar_xmpp_types::jid::prepare_domainpart;
 use roxmltree::Document;
 use std::sync::{atomic::AtomicU64, Arc};
 
-/// Hands a stanza error to every local session of the entity whose stanza the outbox gave up on.
-pub trait LocalBounce: Send + Sync {
-    fn bounce_to_local(&self, origin: &str, error: &str);
+/// The error for a stanza the outbox gave up on, addressed back to its local sender.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct OutboxBounce {
+    /// The domain the stanza was for; the error comes from it.
+    pub target_domain: String,
+    /// The stanza error, in the client namespace.
+    pub error: String,
 }
 
-/// What an envelope's delivery failure does: the disposition counters and the bounce to its
-/// local sender.
+impl OutboxBounce {
+    /// The bounce for `envelope`, if its admission asked for one and it is not itself an error.
+    pub fn for_envelope(
+        envelope: &FederationEnvelope,
+        condition: StanzaErrorCondition,
+    ) -> Option<Self> {
+        envelope.bounce_to.as_ref()?;
+        Some(Self {
+            target_domain: envelope.target_domain.clone(),
+            error: delivery_failure_stanza(&envelope.stanza, condition)?,
+        })
+    }
+}
+
+/// What an envelope's delivery failure records: the dispatch service and the disposition
+/// counters.
 pub struct S2sOutboxFailureEffects<R> {
     pub service: S2sOutboxDispatchService<R>,
-    pub local: Arc<dyn LocalBounce>,
     pub connection_failure: Arc<AtomicU64>,
     pub lease_lost: Arc<AtomicU64>,
     pub delivered: Arc<AtomicU64>,
@@ -47,16 +65,6 @@ impl<R> S2sOutboxFailureEffects<R> {
             &self.expired,
             &self.retry,
         )
-    }
-
-    pub fn bounce(&self, envelope: &FederationEnvelope, condition: StanzaErrorCondition) {
-        let Some(origin) = &envelope.bounce_to else {
-            return;
-        };
-        let Some(error) = delivery_failure_stanza(&envelope.stanza, condition) else {
-            return;
-        };
-        self.local.bounce_to_local(origin, &error);
     }
 }
 

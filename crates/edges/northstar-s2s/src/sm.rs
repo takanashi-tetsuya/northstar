@@ -360,7 +360,7 @@ impl StreamManagement {
         Ok(true)
     }
 
-    pub async fn retry_unacknowledged<H: S2sHost>(&mut self, state: &H) {
+    pub async fn retry_unacknowledged<H: S2sHost>(&mut self, state: &Arc<H>) {
         let error = anyhow::anyhow!("S2S stream closed before acknowledgement");
         self.bytes = 0;
         while let Some(item) = self.pending.pop_front() {

@@ -1,21 +1,10 @@
-//! Builds the federation outbox drain's view of the node and bounces given-up stanzas to their
-//! local senders.
+//! Builds the federation outbox drain's view of the node. Given-up stanzas bounce through
+//! `S2sHost::route_outbox_bounce`, the node's ordinary inbound router.
 
-use crate::node::{OnlineSession, ServerNode};
-use dashmap::DashMap;
+use crate::node::ServerNode;
 use northstar_federation_postgres::dispatch_repository::PostgresS2sOutboxDispatchRepository;
-use northstar_s2s::outbox::{LocalBounce, S2sOutboxDispatchContext, S2sOutboxFailureEffects};
-use northstar_stream::local_routes::session_table::try_send_to_entries_in;
+use northstar_s2s::outbox::{S2sOutboxDispatchContext, S2sOutboxFailureEffects};
 use std::sync::Arc;
-
-/// The local sessions a given-up stanza's error goes back to.
-struct LocalSessions(Arc<DashMap<String, OnlineSession>>);
-
-impl LocalBounce for LocalSessions {
-    fn bounce_to_local(&self, origin: &str, error: &str) {
-        try_send_to_entries_in(&self.0, origin, error);
-    }
-}
 
 impl ServerNode {
     pub(crate) fn s2s_outbox_failure_effects(
@@ -23,7 +12,6 @@ impl ServerNode {
     ) -> S2sOutboxFailureEffects<PostgresS2sOutboxDispatchRepository> {
         S2sOutboxFailureEffects {
             service: self.federation.s2s_outbox_dispatch_service.clone(),
-            local: Arc::new(LocalSessions(Arc::clone(self.session.live().sessions()))),
             connection_failure: Arc::clone(&self.metrics.federation_failures_total),
             lease_lost: Arc::clone(&self.metrics.s2s_outbox_lease_lost_total),
             delivered: Arc::clone(&self.metrics.federation_outbound_deliveries_total),

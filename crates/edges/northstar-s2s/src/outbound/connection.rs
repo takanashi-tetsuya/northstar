@@ -80,10 +80,10 @@ pub async fn run_outbound_connection<H: S2sHost>(
             || is_peer_stanza_limit_error(error)
             || is_dialback_authorization_error(error);
         if !first_delivered {
-            fail_envelope(state.as_ref(), &first, error, permanent).await;
+            fail_envelope(&state, &first, error, permanent).await;
         }
         while let Ok(envelope) = rx.try_recv() {
-            fail_envelope(state.as_ref(), &envelope, error, permanent).await;
+            fail_envelope(&state, &envelope, error, permanent).await;
         }
     }
     result
@@ -346,7 +346,7 @@ pub async fn connect_and_multiplex_inner<H: S2sHost>(
                 let Some(mut envelope) = envelope else { break };
                 if let Err(error) = deliver_managed_envelope(state.as_ref(), &mut secure, &mut envelope, peer_limits.max_bytes, &mut sm).await {
                     let permanent = is_peer_stanza_limit_error(&error);
-                    if !sm.owns(&envelope) { fail_envelope(state.as_ref(), &envelope, &error, permanent).await; }
+                    if !sm.owns(&envelope) { fail_envelope(state, &envelope, &error, permanent).await; }
                     if permanent {
                         continue;
                     }
@@ -475,6 +475,6 @@ pub async fn connect_and_multiplex_inner<H: S2sHost>(
     }
     }.await;
     authenticated.store(false, Ordering::Release);
-    sm.retry_unacknowledged(state.as_ref()).await;
+    sm.retry_unacknowledged(state).await;
     result
 }

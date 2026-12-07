@@ -115,8 +115,73 @@ fn allows_configured_component_target(
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum InboundRouteAuthority {
+    /// A stanza a peer sent over an authenticated S2S stream.
     Federation { connection_id: uuid::Uuid },
+    /// A stanza an external component sent.
     Component { connection_id: uuid::Uuid },
+    /// The error for a stanza the outbox gave up on, built locally. It is
+    /// not peer traffic, so island mode and the entity policy do not apply.
+    OutboxBounce,
+}
+
+impl InboundRouteAuthority {
+    fn connection_id(self) -> Option<uuid::Uuid> {
+        match self {
+            Self::Federation { connection_id } | Self::Component { connection_id } => {
+                Some(connection_id)
+            }
+            Self::OutboxBounce => None,
+        }
+    }
+}
+
+/// Route the error for a stanza the outbox gave up on (`error`, in the
+/// client namespace) to its local sender through the ordinary inbound
+/// router, as an error from `target_domain`: local users through their
+/// exact, cluster and offline routes, components through their own route.
+/// Rooms, channels and other services are not told: a MUC or MIX sender
+/// learns of an unreachable occupant through its own expiry. Whatever the
+/// router answers is dropped, since a bounce is never answered.
+pub async fn route_outbox_bounce<H: InboundHost>(
+    state: &Arc<H>,
+    target_domain: &str,
+    error: &str,
+) -> Result<()> {
+    let wire = stanza_namespace(error, "jabber:client", "jabber:server");
+    let document = Document::parse(&wire).context("invalid outbox bounce")?;
+    let root = document.root_element();
+    anyhow::ensure!(
+        root.attribute("type") == Some("error"),
+        "an outbox bounce must be a stanza error"
+    );
+    let Some(recipient) = root
+        .attribute("to")
+        .and_then(|to| CanonicalJid::parse(to).ok())
+    else {
+        return Ok(());
+    };
+    let recipient_domain = recipient.domainpart();
+    if !same_s2s_domain(recipient_domain, state.local_domain())
+        && !state.s2s_component_domain_configured(recipient_domain)
+    {
+        return Ok(());
+    }
+    drop(document);
+    if let Some(reply) = route_inbound_scoped(
+        state.as_ref(),
+        target_domain,
+        InboundRouteAuthority::OutboxBounce,
+        &wire,
+    )
+    .await?
+    {
+        tracing::debug!(
+            %target_domain,
+            reply_bytes = reply.len(),
+            "dropped the inbound router's answer to an outbox bounce"
+        );
+    }
+    Ok(())
 }
 
 pub(super) enum MixDispatch {
@@ -326,9 +391,10 @@ pub(super) async fn route_inbound_scoped<H: InboundHost>(
                 StanzaErrorCondition::NotAuthorized,
             )));
         }
-        let connection_id = match authority {
-            InboundRouteAuthority::Federation { connection_id }
-            | InboundRouteAuthority::Component { connection_id } => connection_id,
+        // A room learns of an unreachable occupant through its own expiry,
+        // never from an outbox bounce.
+        let Some(connection_id) = authority.connection_id() else {
+            return Ok(None);
         };
         return match root.tag_name().name() {
             "presence" => {
@@ -410,10 +476,10 @@ pub(super) async fn route_inbound_scoped<H: InboundHost>(
             StanzaErrorCondition::NotAuthorized,
         )));
     }
-    let connection_id = match authority {
-        InboundRouteAuthority::Federation { connection_id }
-        | InboundRouteAuthority::Component { connection_id } => connection_id,
-    };
+    // Only an outbox bounce has no connection. Only the presence branch
+    // reads the id, for its caps observer, and a bounce is a stanza error,
+    // which never reaches that observer.
+    let connection_id = authority.connection_id().unwrap_or_else(uuid::Uuid::nil);
     match root.tag_name().name() {
         "message" if to_is_pubsub_service => {
             state

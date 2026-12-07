@@ -530,7 +530,7 @@ pub async fn drive_authenticated_inbound_inner<H: S2sHost>(
                             };
                             state.s2s_connection_registry().remove_bidirectional_if_connection(&route_key, connection_id);
                             while let Ok(envelope) = outgoing.try_recv() {
-                                fail_envelope(state.as_ref(), &envelope, &anyhow::anyhow!("S2S route moved to resumed stream"), false).await;
+                                fail_envelope(&state, &envelope, &anyhow::anyhow!("S2S route moved to resumed stream"), false).await;
                             }
                             let (reply, response) = tokio::sync::oneshot::channel();
                             let request = crate::resume::Request { transport: transport.take().expect("active transport"), h, epoch, result: reply };
@@ -586,7 +586,7 @@ pub async fn drive_authenticated_inbound_inner<H: S2sHost>(
                     used = true;
                     if let Err(error) = deliver_managed_envelope(state.as_ref(), &mut current.stream, &mut envelope, peer_limits.max_bytes, &mut sm).await {
                         let permanent = is_peer_stanza_limit_error(&error);
-                        if !sm.owns(&envelope) { fail_envelope(state.as_ref(), &envelope, &error, permanent).await; }
+                        if !sm.owns(&envelope) { fail_envelope(&state, &envelope, &error, permanent).await; }
                         if permanent { continue; }
                         return Err(error);
                     }
@@ -622,10 +622,10 @@ pub async fn drive_authenticated_inbound_inner<H: S2sHost>(
     }
     }.await;
     drop(registration);
-    sm.retry_unacknowledged(state.as_ref()).await;
+    sm.retry_unacknowledged(&state).await;
     while let Ok(envelope) = outgoing.try_recv() {
         fail_envelope(
-            state.as_ref(),
+            &state,
             &envelope,
             &anyhow::anyhow!("S2S connection closed"),
             false,

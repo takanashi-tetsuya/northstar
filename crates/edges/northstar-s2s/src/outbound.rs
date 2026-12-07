@@ -41,7 +41,7 @@ pub type SecureS2sConnection = (
 );
 
 use crate::host::S2sHost;
-use crate::outbox::{S2sOutboxDispatchContext, S2sOutboxFailureEffects};
+use crate::outbox::{OutboxBounce, S2sOutboxDispatchContext, S2sOutboxFailureEffects};
 use anyhow::{Context, Result};
 use northstar_xml_builder::stanza::StanzaErrorCondition;
 use northstar_xmpp_types::jid::{prepare_domainpart, CanonicalJid};
@@ -444,13 +444,14 @@ pub fn serialize_for_peer(stanza: &str, peer_max_bytes: Option<usize>) -> Result
 }
 
 pub async fn fail_envelope<H: S2sHost>(
-    state: &H,
+    state: &Arc<H>,
     envelope: &FederationEnvelope,
     error: &anyhow::Error,
     permanent: bool,
 ) {
     fail_envelope_with(
         &state.s2s_outbox_failure_effects(),
+        state,
         envelope,
         error,
         permanent,
@@ -458,8 +459,20 @@ pub async fn fail_envelope<H: S2sHost>(
     .await;
 }
 
-async fn fail_envelope_with<R: S2sOutboxDispatchRepository>(
-    effects: &S2sOutboxFailureEffects<R>,
+/// Send `envelope`'s error back to its local sender, if it asked for one.
+async fn bounce<H: S2sHost>(
+    state: &Arc<H>,
+    envelope: &FederationEnvelope,
+    condition: StanzaErrorCondition,
+) {
+    if let Some(bounce) = OutboxBounce::for_envelope(envelope, condition) {
+        Arc::clone(state).route_outbox_bounce(bounce).await;
+    }
+}
+
+async fn fail_envelope_with<H: S2sHost>(
+    effects: &S2sOutboxFailureEffects<H::DispatchStore>,
+    state: &Arc<H>,
     envelope: &FederationEnvelope,
     error: &anyhow::Error,
     permanent: bool,
@@ -492,11 +505,11 @@ async fn fail_envelope_with<R: S2sOutboxDispatchRepository>(
     {
         Ok(OutboxFailureDisposition::Dropped) => {
             effects.telemetry().permanent_failure();
-            effects.bounce(envelope, bounce_condition);
+            bounce(state, envelope, bounce_condition).await;
         }
         Ok(OutboxFailureDisposition::Expired) => {
             effects.telemetry().expired();
-            effects.bounce(envelope, bounce_condition);
+            bounce(state, envelope, bounce_condition).await;
         }
         Ok(OutboxFailureDisposition::RetryScheduled) => {
             effects.telemetry().retry();
@@ -650,9 +663,12 @@ pub async fn dispatch_due_outbox<H: S2sHost>(
             expired.stanza,
             FederationDeliveryMode::DurableOutbox,
         );
-        context
-            .failure()
-            .bounce(&envelope, StanzaErrorCondition::RemoteServerNotFound);
+        bounce(
+            actor_state,
+            &envelope,
+            StanzaErrorCondition::RemoteServerNotFound,
+        )
+        .await;
     }
 
     if context.island_mode_enabled() {
@@ -689,6 +705,7 @@ pub async fn dispatch_due_outbox<H: S2sHost>(
         {
             fail_envelope_with(
                 context.failure(),
+                actor_state,
                 &envelope,
                 &anyhow::anyhow!("target domain is denied by federation policy"),
                 true,
@@ -714,6 +731,7 @@ pub async fn dispatch_due_outbox<H: S2sHost>(
         else {
             fail_envelope_with(
                 context.failure(),
+                actor_state,
                 &envelope,
                 &anyhow::anyhow!("federation connection capacity is exhausted"),
                 false,
@@ -725,6 +743,7 @@ pub async fn dispatch_due_outbox<H: S2sHost>(
             let envelope = error.into_inner();
             fail_envelope_with(
                 context.failure(),
+                actor_state,
                 &envelope,
                 &anyhow::anyhow!("local federation worker queue is saturated"),
                 false,

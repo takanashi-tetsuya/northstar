@@ -140,24 +140,31 @@ impl InboundHost for Host {
     }
     async fn route_inbound_message(
         &self,
-        _: Node<'_, '_>,
+        root: Node<'_, '_>,
         _: &str,
-        _: &str,
-        _: &str,
-        _: &str,
+        from: &str,
+        to: &str,
+        verified_peer: &str,
     ) -> Result<Option<String>> {
-        unreachable!()
+        assert_eq!(root.attribute("type"), Some("error"));
+        assert_eq!((from, to, verified_peer), (BOUNCER, TO, "remote.test"));
+        self.record("message");
+        Ok(None)
     }
     async fn route_inbound_presence(
         &self,
-        _: Node<'_, '_>,
+        root: Node<'_, '_>,
         _: &str,
-        _: &str,
-        _: &str,
+        from: &str,
+        to: &str,
         _: Uuid,
-        _: &str,
+        verified_peer: &str,
     ) -> Result<Option<String>> {
-        unreachable!()
+        assert_eq!(root.attribute("type"), Some("error"));
+        assert_eq!((from, to, verified_peer), (BOUNCER, TO, "remote.test"));
+        self.record("presence");
+        // The router's answer to a bounce is dropped.
+        Ok(Some("<presence type='error'/>".to_owned()))
     }
     async fn find_enabled_presence_user(&self, _: &str) -> Result<Option<PresenceAccount>> {
         unreachable!()
@@ -303,4 +310,56 @@ async fn denied_uncorrelated_responses_do_not_emit_errors() {
         assert!(host.route(&raw, TO).await.is_none());
     }
     assert_eq!(*host.calls.lock().unwrap(), ["forward", "forward"]);
+}
+
+// Outbox bounces enter the same router, so this host also observes them.
+
+const BOUNCER: &str = "alice@remote.test";
+
+fn bounce(kind: &str, to: &str) -> String {
+    format!(
+        "<{kind} xmlns='jabber:client' type='error' id='b1' from='{BOUNCER}' to='{to}'>\
+         <error type='cancel'><remote-server-not-found \
+         xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'/></error></{kind}>"
+    )
+}
+
+#[tokio::test]
+async fn outbox_bounces_reach_local_users_through_the_inbound_router() {
+    let host = Arc::new(Host::new(true, true));
+    for kind in ["message", "presence"] {
+        crate::inbound::route_outbox_bounce(&host, "remote.test", &bounce(kind, TO))
+            .await
+            .unwrap();
+    }
+    assert_eq!(*host.calls.lock().unwrap(), ["message", "presence"]);
+}
+
+#[tokio::test]
+async fn outbox_bounces_to_rooms_channels_and_services_are_dropped() {
+    let host = Arc::new(Host::new(true, true));
+    for to in [
+        "room@conference.example.test/nick",
+        "channel@mix.example.test",
+        "pubsub.example.test",
+        "upload.example.test",
+        "carol@elsewhere.test",
+    ] {
+        crate::inbound::route_outbox_bounce(&host, "remote.test", &bounce("message", to))
+            .await
+            .unwrap();
+    }
+    assert!(host.calls.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn an_outbox_bounce_must_be_a_stanza_error() {
+    let host = Arc::new(Host::new(true, true));
+    let message = format!("<message xmlns='jabber:client' from='{BOUNCER}' to='{TO}'/>");
+    assert!(
+        crate::inbound::route_outbox_bounce(&host, "remote.test", &message)
+            .await
+            .is_err()
+    );
+    assert!(host.calls.lock().unwrap().is_empty());
 }

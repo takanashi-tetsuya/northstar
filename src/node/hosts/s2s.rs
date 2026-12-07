@@ -18,7 +18,7 @@ use northstar_federation_postgres::sm_outbox_repository::PostgresSmOutboxReposit
 use northstar_runtime::connection_actors::ConnectionActorRegistry;
 use northstar_s2s::dns::FederationDnsContext;
 use northstar_s2s::host::{ComponentHost, ComponentRuntimePolicy, InboundFederationRoute, S2sHost};
-use northstar_s2s::outbox::{S2sOutboxDispatchContext, S2sOutboxFailureEffects};
+use northstar_s2s::outbox::{OutboxBounce, S2sOutboxDispatchContext, S2sOutboxFailureEffects};
 use northstar_s2s::resume;
 use northstar_security::dane::DaneMode;
 use northstar_security::tls::TlsContext;
@@ -145,6 +145,19 @@ impl S2sHost for ServerNode {
         &self,
     ) -> S2sOutboxFailureEffects<PostgresS2sOutboxDispatchRepository> {
         ServerNode::s2s_outbox_failure_effects(self)
+    }
+
+    async fn route_outbox_bounce(self: Arc<Self>, bounce: OutboxBounce) {
+        if let Err(error) =
+            northstar_s2s::inbound::route_outbox_bounce(&self, &bounce.target_domain, &bounce.error)
+                .await
+        {
+            tracing::warn!(
+                target_domain = %bounce.target_domain,
+                ?error,
+                "could not route an outbox bounce"
+            );
+        }
     }
 
     fn s2s_inbound_connection_telemetry(&self) -> InboundConnectionTelemetry<'_> {

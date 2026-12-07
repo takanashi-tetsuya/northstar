@@ -91,39 +91,43 @@ impl OperationAdminRepository for PostgresOperationAdminRepository {
             AdminMutationStart::Ready(tx, lease) => (tx, lease),
             AdminMutationStart::Finished(result) => return Ok(result),
         };
-        let outcome =
-            northstar_operations_postgres::api_operations::request_operation_cancel_in_tx(
-                &mut tx,
-                id,
-                admission.authority.user_id,
-                lease.request_id,
-            )
-            .await?;
-        let response = match outcome {
-            northstar_operations_postgres::api_operations::CancelOutcome::NotFound => {
-                error_response(404, "not_found", "operation does not exist")?
-            }
-            northstar_operations_postgres::api_operations::CancelOutcome::NotCancelable => {
-                error_response(409, "conflict", "operation does not support cancellation")?
-            }
-            northstar_operations_postgres::api_operations::CancelOutcome::PastPointOfNoReturn => {
-                error_response(
-                    409,
-                    "conflict",
-                    "operation has passed its point of no return",
-                )?
-            }
-            northstar_operations_postgres::api_operations::CancelOutcome::Requested => {
-                StoredApiResponse::json(200, json!({"outcome":"requested"}))?
-            }
-            northstar_operations_postgres::api_operations::CancelOutcome::Canceled => {
-                StoredApiResponse::json(200, json!({"outcome":"canceled"}))?
-            }
-            northstar_operations_postgres::api_operations::CancelOutcome::AlreadyTerminal => {
-                StoredApiResponse::json(200, json!({"outcome":"already_terminal"}))?
-            }
-        };
-        self.mutations.finish(tx, &lease, response).await
+        let outcome = async {
+            let outcome =
+                northstar_operations_postgres::api_operations::request_operation_cancel_in_tx(
+                    &mut tx,
+                    id,
+                    admission.authority.user_id,
+                    lease.request_id,
+                )
+                .await?;
+            let response = match outcome {
+                northstar_operations_postgres::api_operations::CancelOutcome::NotFound => {
+                    error_response(404, "not_found", "operation does not exist")?
+                }
+                northstar_operations_postgres::api_operations::CancelOutcome::NotCancelable => {
+                    error_response(409, "conflict", "operation does not support cancellation")?
+                }
+                northstar_operations_postgres::api_operations::CancelOutcome::PastPointOfNoReturn => {
+                    error_response(
+                        409,
+                        "conflict",
+                        "operation has passed its point of no return",
+                    )?
+                }
+                northstar_operations_postgres::api_operations::CancelOutcome::Requested => {
+                    StoredApiResponse::json(200, json!({"outcome":"requested"}))?
+                }
+                northstar_operations_postgres::api_operations::CancelOutcome::Canceled => {
+                    StoredApiResponse::json(200, json!({"outcome":"canceled"}))?
+                }
+                northstar_operations_postgres::api_operations::CancelOutcome::AlreadyTerminal => {
+                    StoredApiResponse::json(200, json!({"outcome":"already_terminal"}))?
+                }
+            };
+            self.mutations.finish(tx, &lease, response).await
+        }
+        .await;
+        self.mutations.settle(&lease, outcome).await
     }
     async fn reconcile(
         &self,
@@ -135,15 +139,19 @@ impl OperationAdminRepository for PostgresOperationAdminRepository {
             AdminMutationStart::Ready(tx, lease) => (tx, lease),
             AdminMutationStart::Finished(result) => return Ok(result),
         };
-        let input = reconciliation(&admission, &lease, input);
-        let outcome =
-            northstar_operations_postgres::api_operations::reconcile_indeterminate_operation_in_tx(
-                &mut tx, id, &input,
-            )
-            .await?;
-        self.mutations
-            .finish(tx, &lease, operation_reconciliation_response(outcome)?)
-            .await
+        let outcome = async {
+            let input = reconciliation(&admission, &lease, input);
+            let outcome =
+                northstar_operations_postgres::api_operations::reconcile_indeterminate_operation_in_tx(
+                    &mut tx, id, &input,
+                )
+                .await?;
+            self.mutations
+                .finish(tx, &lease, operation_reconciliation_response(outcome)?)
+                .await
+        }
+        .await;
+        self.mutations.settle(&lease, outcome).await
     }
     async fn reconcile_target(
         &self,
@@ -156,27 +164,33 @@ impl OperationAdminRepository for PostgresOperationAdminRepository {
             AdminMutationStart::Ready(tx, lease) => (tx, lease),
             AdminMutationStart::Finished(result) => return Ok(result),
         };
-        if northstar_operations_postgres::api_operations::operation_target_by_id(&mut tx, target_id)
+        let outcome = async {
+            if northstar_operations_postgres::api_operations::operation_target_by_id(
+                &mut tx, target_id,
+            )
             .await?
             .is_none_or(|target| target.operation_id != operation_id)
-        {
-            return self
-                .mutations
-                .finish(
-                    tx,
-                    &lease,
-                    error_response(404, "not_found", "operation target does not exist")?,
+            {
+                return self
+                    .mutations
+                    .finish(
+                        tx,
+                        &lease,
+                        error_response(404, "not_found", "operation target does not exist")?,
+                    )
+                    .await;
+            }
+            let input = reconciliation(&admission, &lease, input);
+            let outcome =
+                northstar_operations_postgres::api_operations::reconcile_indeterminate_target_in_tx(
+                    &mut tx, target_id, &input,
                 )
-                .await;
+                .await?;
+            self.mutations
+                .finish(tx, &lease, target_reconciliation_response(outcome)?)
+                .await
         }
-        let input = reconciliation(&admission, &lease, input);
-        let outcome =
-            northstar_operations_postgres::api_operations::reconcile_indeterminate_target_in_tx(
-                &mut tx, target_id, &input,
-            )
-            .await?;
-        self.mutations
-            .finish(tx, &lease, target_reconciliation_response(outcome)?)
-            .await
+        .await;
+        self.mutations.settle(&lease, outcome).await
     }
 }

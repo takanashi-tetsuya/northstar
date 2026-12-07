@@ -1,4 +1,5 @@
-//! One transaction owns report/appeal authorization, one-use proof, mutation and replay.
+//! A committed reservation, then one transaction owning report/appeal
+//! authorization, one-use proof, mutation and replay.
 use anyhow::Result;
 use northstar_abuse_application::guard::{AbuseGuard, TransactionalGuardOutcome};
 use northstar_abuse_policy::AbuseAction;
@@ -37,91 +38,105 @@ impl PostgresReportRepository {
         admission: &UserMutationAdmission<'_>,
         action: AbuseAction,
     ) -> Result<MutationStart<'_>> {
-        let mut tx = self.pool.begin().await?;
-        let actor = &admission.authority;
-        if !northstar_auth_postgres::users::authorize_user_in_tx(
-            &mut tx,
-            actor.user_id,
-            actor.auth_generation,
-            actor.session_token,
-        )
-        .await?
-        {
-            tx.rollback().await?;
+        // The reservation commits on its own: the proof, the evidence locks
+        // and the report itself never run under the cluster-wide idempotency
+        // capacity lock (C17-01).
+        let mut reserve = self.pool.begin().await?;
+        if !self.authorize(&mut reserve, admission).await? {
+            reserve.rollback().await?;
             return Ok(MutationStart::Finished(ApiMutationOutcome::Rejected(
                 ApiMutationRejection::Unauthorized,
             )));
         }
-        let acquired = northstar_operations_postgres::api_control::acquire_idempotency_in_tx(
+        let lease = match crate::idempotency_reservation::commit_reservation(
             &self.keyring,
-            &mut tx,
+            reserve,
             &admission.idempotency,
         )
-        .await?;
-        let rejection = match acquired {
-            northstar_operations_postgres::api_control::IdempotencyAcquire::Acquired(lease) => {
-                if !lease.guard_verified {
-                    match northstar_abuse_postgres::transaction::verify_in_tx(
-                        &mut tx,
-                        &self.abuse,
-                        action,
-                        admission.subject,
-                        admission.actors,
-                        admission.proof,
-                        Some(admission.intent),
-                    )
-                    .await?
-                    {
-                        TransactionalGuardOutcome::Allowed => {
-                            anyhow::ensure!(
-                                northstar_operations_postgres::api_control::mark_idempotency_guard_verified_in_tx(&mut tx, &lease).await?,
-                                "report/appeal idempotency guard lease changed"
-                            );
-                        }
-                        TransactionalGuardOutcome::DeniedNeedsCommit(error) => {
-                            let response = guard_denial_response(error)?;
-                            let result = self
-                                .finish(tx, &lease, response, ReportEffect::RateLimited)
-                                .await?;
-                            return Ok(MutationStart::Finished(result));
-                        }
-                    }
-                }
-                return Ok(MutationStart::Ready(tx, lease));
-            }
-            northstar_operations_postgres::api_control::IdempotencyAcquire::Replay(response) => {
-                tx.commit().await?;
-                return Ok(MutationStart::Finished(ApiMutationOutcome::Replay(
-                    response,
-                )));
-            }
-            northstar_operations_postgres::api_control::IdempotencyAcquire::FingerprintConflict
-            | northstar_operations_postgres::api_control::IdempotencyAcquire::RotationConflict => {
-                ApiMutationRejection::IdempotencyConflict
-            }
-            northstar_operations_postgres::api_control::IdempotencyAcquire::ReplayInvalidated => {
-                ApiMutationRejection::ReplayInvalidated
-            }
-            northstar_operations_postgres::api_control::IdempotencyAcquire::Busy {
-                retry_after_seconds,
-            } => ApiMutationRejection::Busy {
-                retry_after: retry_after_seconds,
-            },
-            northstar_operations_postgres::api_control::IdempotencyAcquire::CapacityLimited {
-                retry_after_seconds,
-            } => ApiMutationRejection::CapacityLimited {
-                retry_after: retry_after_seconds,
-            },
-            northstar_operations_postgres::api_control::IdempotencyAcquire::InProgress {
-                retry_after_seconds,
-            } => ApiMutationRejection::InProgress {
-                retry_after: retry_after_seconds,
-            },
+        .await?
+        {
+            Ok(lease) => lease,
+            Err(exit) => return Ok(MutationStart::Finished(exit.outcome())),
         };
-        tx.rollback().await?;
-        Ok(MutationStart::Finished(ApiMutationOutcome::Rejected(
-            rejection,
-        )))
+        let outcome = match self.resume(admission, action, &lease).await {
+            Ok(Ok(tx)) => return Ok(MutationStart::Ready(tx, lease)),
+            Ok(Err(outcome)) => Ok(outcome),
+            Err(error) => Err(error),
+        };
+        crate::idempotency_reservation::settle(&self.pool, &lease, outcome)
+            .await
+            .map(MutationStart::Finished)
+    }
+    /// Open the mutation transaction: authorize again, resume the reserved
+    /// lease and pass the one-use anti-abuse gate unless an earlier attempt
+    /// committed its marker.
+    async fn resume(
+        &self,
+        admission: &UserMutationAdmission<'_>,
+        action: AbuseAction,
+        lease: &northstar_operations_postgres::api_control::IdempotencyLease,
+    ) -> Result<Result<Transaction<'_, Postgres>, ApiMutationOutcome<ReportCommit>>> {
+        let mut tx = self.pool.begin().await?;
+        if !self.authorize(&mut tx, admission).await? {
+            tx.rollback().await?;
+            return Ok(Err(ApiMutationOutcome::Rejected(
+                ApiMutationRejection::Unauthorized,
+            )));
+        }
+        if !crate::idempotency_reservation::resume_reservation_in_tx(
+            &mut tx,
+            lease,
+            &admission.idempotency,
+        )
+        .await?
+        {
+            tx.rollback().await?;
+            return Ok(Err(ApiMutationOutcome::Rejected(
+                crate::idempotency_reservation::taken_over(),
+            )));
+        }
+        if !lease.guard_verified {
+            match northstar_abuse_postgres::transaction::verify_in_tx(
+                &mut tx,
+                &self.abuse,
+                action,
+                admission.subject,
+                admission.actors,
+                admission.proof,
+                Some(admission.intent),
+            )
+            .await?
+            {
+                TransactionalGuardOutcome::Allowed => {
+                    anyhow::ensure!(
+                        northstar_operations_postgres::api_control::mark_idempotency_guard_verified_in_tx(&mut tx, lease).await?,
+                        "report/appeal idempotency guard lease changed"
+                    );
+                }
+                TransactionalGuardOutcome::DeniedNeedsCommit(error) => {
+                    let response = guard_denial_response(error)?;
+                    let result = self
+                        .finish(tx, lease, response, ReportEffect::RateLimited)
+                        .await?;
+                    return Ok(Err(result));
+                }
+            }
+        }
+        Ok(Ok(tx))
+    }
+    async fn authorize(
+        &self,
+        tx: &mut Transaction<'_, Postgres>,
+        admission: &UserMutationAdmission<'_>,
+    ) -> Result<bool> {
+        let actor = &admission.authority;
+        northstar_auth_postgres::users::authorize_user_in_tx(
+            tx,
+            actor.user_id,
+            actor.auth_generation,
+            actor.session_token,
+        )
+        .await
     }
     async fn finish(
         &self,
@@ -156,52 +171,58 @@ impl ReportRepository for PostgresReportRepository {
             MutationStart::Ready(tx, lease) => (tx, lease),
             MutationStart::Finished(result) => return Ok(result),
         };
-        let content = match command.content {
-            Ok(content) => content,
-            Err(message) => {
-                return self
-                    .finish(
-                        tx,
-                        &lease,
-                        error_response(400, "bad_request", message)?,
-                        ReportEffect::None,
-                    )
-                    .await
-            }
-        };
-        let result = northstar_operations_postgres::reports::create_report_in_tx(
-            &mut tx,
-            command.admission.authority.user_id,
-            &content.reported_jid,
-            content.category,
-            content.description,
-            &content.evidence,
-            Some(lease.request_id),
-        )
+        let outcome = async {
+            let content = match command.content {
+                Ok(content) => content,
+                Err(message) => {
+                    return self
+                        .finish(
+                            tx,
+                            &lease,
+                            error_response(400, "bad_request", message)?,
+                            ReportEffect::None,
+                        )
+                        .await
+                }
+            };
+            let result = northstar_operations_postgres::reports::create_report_in_tx(
+                &mut tx,
+                command.admission.authority.user_id,
+                &content.reported_jid,
+                content.category,
+                content.description,
+                &content.evidence,
+                Some(lease.request_id),
+            )
+            .await;
+            let id = match result {
+                Ok(id) => id,
+                Err(
+                    northstar_operations_postgres::reports::ReportCreateError::InvalidEvidence(_),
+                ) => {
+                    return self
+                        .finish(
+                            tx,
+                            &lease,
+                            error_response(400, "bad_request", "report evidence is invalid")?,
+                            ReportEffect::None,
+                        )
+                        .await
+                }
+                Err(northstar_operations_postgres::reports::ReportCreateError::Internal(error)) => {
+                    return Err(error)
+                }
+            };
+            self.finish(
+                tx,
+                &lease,
+                StoredApiResponse::json(201, serde_json::json!({"id":id,"status":"submitted"}))?,
+                ReportEffect::ReportCreated,
+            )
+            .await
+        }
         .await;
-        let id = match result {
-            Ok(id) => id,
-            Err(northstar_operations_postgres::reports::ReportCreateError::InvalidEvidence(_)) => {
-                return self
-                    .finish(
-                        tx,
-                        &lease,
-                        error_response(400, "bad_request", "report evidence is invalid")?,
-                        ReportEffect::None,
-                    )
-                    .await
-            }
-            Err(northstar_operations_postgres::reports::ReportCreateError::Internal(error)) => {
-                return Err(error)
-            }
-        };
-        self.finish(
-            tx,
-            &lease,
-            StoredApiResponse::json(201, serde_json::json!({"id":id,"status":"submitted"}))?,
-            ReportEffect::ReportCreated,
-        )
-        .await
+        crate::idempotency_reservation::settle(&self.pool, &lease, outcome).await
     }
     async fn create_appeal(
         &self,
@@ -211,49 +232,55 @@ impl ReportRepository for PostgresReportRepository {
             MutationStart::Ready(tx, lease) => (tx, lease),
             MutationStart::Finished(result) => return Ok(result),
         };
-        let reason = match command.reason {
-            Ok(reason) => reason,
-            Err(message) => {
-                return self
-                    .finish(
-                        tx,
-                        &lease,
-                        error_response(400, "bad_request", message)?,
-                        ReportEffect::None,
-                    )
-                    .await
-            }
-        };
-        let id = match northstar_operations_postgres::reports::create_appeal_in_tx(
-            &mut tx,
-            command.report_id,
-            command.admission.authority.user_id,
-            reason,
-            Some(lease.request_id),
-        )
-        .await
-        {
-            Ok(id) => id,
-            Err(error @ northstar_operations_postgres::reports::AppealCreateError::Conflict) => {
-                return self
-                    .finish(
-                        tx,
-                        &lease,
-                        error_response(409, "conflict", &error.to_string())?,
-                        ReportEffect::None,
-                    )
-                    .await
-            }
-            Err(northstar_operations_postgres::reports::AppealCreateError::Internal(error)) => {
-                return Err(error)
-            }
-        };
-        self.finish(
-            tx,
-            &lease,
-            StoredApiResponse::json(201, serde_json::json!({"id":id,"status":"submitted"}))?,
-            ReportEffect::AppealCreated,
-        )
-        .await
+        let outcome = async {
+            let reason = match command.reason {
+                Ok(reason) => reason,
+                Err(message) => {
+                    return self
+                        .finish(
+                            tx,
+                            &lease,
+                            error_response(400, "bad_request", message)?,
+                            ReportEffect::None,
+                        )
+                        .await
+                }
+            };
+            let id = match northstar_operations_postgres::reports::create_appeal_in_tx(
+                &mut tx,
+                command.report_id,
+                command.admission.authority.user_id,
+                reason,
+                Some(lease.request_id),
+            )
+            .await
+            {
+                Ok(id) => id,
+                Err(
+                    error @ northstar_operations_postgres::reports::AppealCreateError::Conflict,
+                ) => {
+                    return self
+                        .finish(
+                            tx,
+                            &lease,
+                            error_response(409, "conflict", &error.to_string())?,
+                            ReportEffect::None,
+                        )
+                        .await
+                }
+                Err(northstar_operations_postgres::reports::AppealCreateError::Internal(error)) => {
+                    return Err(error)
+                }
+            };
+            self.finish(
+                tx,
+                &lease,
+                StoredApiResponse::json(201, serde_json::json!({"id":id,"status":"submitted"}))?,
+                ReportEffect::AppealCreated,
+            )
+            .await
+        }
+        .await;
+        crate::idempotency_reservation::settle(&self.pool, &lease, outcome).await
     }
 }

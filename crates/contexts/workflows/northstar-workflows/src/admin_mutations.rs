@@ -55,74 +55,102 @@ impl AdminMutationStore {
         admission: &AdminMutationAdmission<'_>,
         account_authority: bool,
     ) -> Result<AdminMutationStart<'_>> {
-        let mut tx = self.pool.begin().await?;
-        // Recheck after pool admission: health can change while waiting for a connection.
-        if let Err(error) = self.gate.admit_admin_mutation() {
-            tx.rollback().await?;
+        // The reservation commits on its own, so no administrator command
+        // runs under the cluster-wide idempotency capacity lock (C17-01).
+        // The account-authority gate serializes the commands themselves and
+        // is taken only by the mutation transaction.
+        let mut reserve = self.pool.begin().await?;
+        if let Some(rejection) = self.admit(&mut reserve, admission, false).await? {
+            reserve.rollback().await?;
             return Ok(AdminMutationStart::Finished(ApiMutationOutcome::Rejected(
-                ApiMutationRejection::Unavailable(error.to_string()),
+                rejection,
             )));
         }
+        let lease = match crate::idempotency_reservation::commit_reservation(
+            &self.keyring,
+            reserve,
+            &admission.idempotency,
+        )
+        .await?
+        {
+            Ok(lease) => lease,
+            Err(exit) => return Ok(AdminMutationStart::Finished(exit.outcome())),
+        };
+        match self.resume(admission, account_authority, &lease).await {
+            Ok(Ok(tx)) => Ok(AdminMutationStart::Ready(tx, lease)),
+            Ok(Err(rejection)) => {
+                crate::idempotency_reservation::release(&self.pool, &lease).await;
+                Ok(AdminMutationStart::Finished(ApiMutationOutcome::Rejected(
+                    rejection,
+                )))
+            }
+            Err(error) => {
+                crate::idempotency_reservation::release(&self.pool, &lease).await;
+                Err(error)
+            }
+        }
+    }
+    /// Open the mutation transaction: admit the actor again and resume the
+    /// reserved lease.
+    async fn resume(
+        &self,
+        admission: &AdminMutationAdmission<'_>,
+        account_authority: bool,
+        lease: &northstar_operations_postgres::api_control::IdempotencyLease,
+    ) -> Result<Result<Transaction<'_, Postgres>, ApiMutationRejection>> {
+        let mut tx = self.pool.begin().await?;
+        if let Some(rejection) = self.admit(&mut tx, admission, account_authority).await? {
+            tx.rollback().await?;
+            return Ok(Err(rejection));
+        }
+        if !crate::idempotency_reservation::resume_reservation_in_tx(
+            &mut tx,
+            lease,
+            &admission.idempotency,
+        )
+        .await?
+        {
+            tx.rollback().await?;
+            return Ok(Err(crate::idempotency_reservation::taken_over()));
+        }
+        Ok(Ok(tx))
+    }
+    /// Admit the actor in `tx`: the mutation gate, the account-authority gate
+    /// when requested, then the administrator's session.
+    async fn admit(
+        &self,
+        tx: &mut Transaction<'_, Postgres>,
+        admission: &AdminMutationAdmission<'_>,
+        account_authority: bool,
+    ) -> Result<Option<ApiMutationRejection>> {
+        // Recheck after pool admission: health can change while waiting for a connection.
+        if let Err(error) = self.gate.admit_admin_mutation() {
+            return Ok(Some(ApiMutationRejection::Unavailable(error.to_string())));
+        }
         if account_authority {
-            northstar_auth_postgres::users::lock_account_authority_gate_in_tx(&mut tx).await?;
+            northstar_auth_postgres::users::lock_account_authority_gate_in_tx(tx).await?;
         }
         let actor = &admission.authority;
         if !northstar_auth_postgres::users::authorize_admin_in_tx(
-            &mut tx,
+            tx,
             actor.user_id,
             actor.auth_generation,
             actor.session_token,
         )
         .await?
         {
-            tx.rollback().await?;
-            return Ok(AdminMutationStart::Finished(ApiMutationOutcome::Rejected(
-                ApiMutationRejection::Forbidden,
-            )));
+            return Ok(Some(ApiMutationRejection::Forbidden));
         }
-        let rejection = match northstar_operations_postgres::api_control::acquire_idempotency_in_tx(
-            &self.keyring,
-            &mut tx,
-            &admission.idempotency,
-        )
-        .await?
-        {
-            northstar_operations_postgres::api_control::IdempotencyAcquire::Acquired(lease) => {
-                return Ok(AdminMutationStart::Ready(tx, lease))
-            }
-            northstar_operations_postgres::api_control::IdempotencyAcquire::Replay(response) => {
-                tx.commit().await?;
-                return Ok(AdminMutationStart::Finished(ApiMutationOutcome::Replay(
-                    response,
-                )));
-            }
-            northstar_operations_postgres::api_control::IdempotencyAcquire::FingerprintConflict
-            | northstar_operations_postgres::api_control::IdempotencyAcquire::RotationConflict => {
-                ApiMutationRejection::IdempotencyConflict
-            }
-            northstar_operations_postgres::api_control::IdempotencyAcquire::ReplayInvalidated => {
-                ApiMutationRejection::ReplayInvalidated
-            }
-            northstar_operations_postgres::api_control::IdempotencyAcquire::Busy {
-                retry_after_seconds,
-            } => ApiMutationRejection::Busy {
-                retry_after: retry_after_seconds,
-            },
-            northstar_operations_postgres::api_control::IdempotencyAcquire::CapacityLimited {
-                retry_after_seconds,
-            } => ApiMutationRejection::CapacityLimited {
-                retry_after: retry_after_seconds,
-            },
-            northstar_operations_postgres::api_control::IdempotencyAcquire::InProgress {
-                retry_after_seconds,
-            } => ApiMutationRejection::InProgress {
-                retry_after: retry_after_seconds,
-            },
-        };
-        tx.rollback().await?;
-        Ok(AdminMutationStart::Finished(ApiMutationOutcome::Rejected(
-            rejection,
-        )))
+        Ok(None)
+    }
+    /// End a started command: anything but a committed response releases
+    /// its reservation, so the request leaves no idempotency record.
+    pub async fn settle<E>(
+        &self,
+        lease: &northstar_operations_postgres::api_control::IdempotencyLease,
+        outcome: Result<ApiMutationOutcome<StoredApiResponse>, E>,
+    ) -> Result<ApiMutationOutcome<StoredApiResponse>, E> {
+        crate::idempotency_reservation::settle(&self.pool, lease, outcome).await
     }
     pub async fn finish(
         &self,

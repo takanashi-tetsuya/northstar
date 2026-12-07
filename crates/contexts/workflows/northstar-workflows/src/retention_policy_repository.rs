@@ -1,4 +1,5 @@
-//! Complete authorization, retention policy and response replay transactions.
+//! A committed reservation, then complete authorization, retention policy
+//! and response replay transactions.
 use northstar_operations_application::retention_policy::*;
 use northstar_operations_core::api_mutations::*;
 use sqlx::{PgPool, Postgres, Transaction};
@@ -49,51 +50,55 @@ impl PostgresRetentionPolicyRepository {
         &self,
         admission: &RetentionMutationAdmission<'_>,
     ) -> Result<RetentionMutationStart<'_>, RetentionPolicyError> {
-        let (mut tx, user_id) = self.authorized(admission.session_token).await?;
-        let rejection = match northstar_operations_postgres::api_control::acquire_idempotency_in_tx(
+        // The reservation commits on its own, so the policy change and its
+        // audit never run under the cluster-wide idempotency capacity lock
+        // (C17-01). The mutation transaction resolves the bearer again.
+        let (reserve, _) = self.authorized(admission.session_token).await?;
+        let lease = match crate::idempotency_reservation::commit_reservation(
             &self.keyring,
-            &mut tx,
+            reserve,
             &admission.idempotency,
         )
         .await
         .map_err(backend)?
         {
-            northstar_operations_postgres::api_control::IdempotencyAcquire::Acquired(lease) => {
+            Ok(lease) => lease,
+            Err(exit) => return Ok(RetentionMutationStart::Finished(exit.outcome())),
+        };
+        let outcome = match self.resume(admission, &lease).await {
+            Ok(Some((tx, user_id))) => {
                 return Ok(RetentionMutationStart::Ready(tx, user_id, lease))
             }
-            northstar_operations_postgres::api_control::IdempotencyAcquire::Replay(response) => {
-                tx.commit().await.map_err(backend)?;
-                return Ok(RetentionMutationStart::Finished(
-                    ApiMutationOutcome::Replay(response),
-                ));
-            }
-            northstar_operations_postgres::api_control::IdempotencyAcquire::FingerprintConflict
-            | northstar_operations_postgres::api_control::IdempotencyAcquire::RotationConflict => {
-                ApiMutationRejection::IdempotencyConflict
-            }
-            northstar_operations_postgres::api_control::IdempotencyAcquire::ReplayInvalidated => {
-                ApiMutationRejection::ReplayInvalidated
-            }
-            northstar_operations_postgres::api_control::IdempotencyAcquire::Busy {
-                retry_after_seconds,
-            } => ApiMutationRejection::Busy {
-                retry_after: retry_after_seconds,
-            },
-            northstar_operations_postgres::api_control::IdempotencyAcquire::CapacityLimited {
-                retry_after_seconds,
-            } => ApiMutationRejection::CapacityLimited {
-                retry_after: retry_after_seconds,
-            },
-            northstar_operations_postgres::api_control::IdempotencyAcquire::InProgress {
-                retry_after_seconds,
-            } => ApiMutationRejection::InProgress {
-                retry_after: retry_after_seconds,
-            },
+            Ok(None) => Ok(ApiMutationOutcome::Rejected(
+                crate::idempotency_reservation::taken_over(),
+            )),
+            Err(error) => Err(error),
         };
-        tx.rollback().await.map_err(backend)?;
-        Ok(RetentionMutationStart::Finished(
-            ApiMutationOutcome::Rejected(rejection),
-        ))
+        crate::idempotency_reservation::settle(&self.pool, &lease, outcome)
+            .await
+            .map(RetentionMutationStart::Finished)
+    }
+
+    /// Open the mutation transaction: resolve the bearer again and resume the
+    /// reserved lease, or `None` when a retry took the request over.
+    async fn resume(
+        &self,
+        admission: &RetentionMutationAdmission<'_>,
+        lease: &northstar_operations_postgres::api_control::IdempotencyLease,
+    ) -> Result<Option<(Transaction<'_, Postgres>, Uuid)>, RetentionPolicyError> {
+        let (mut tx, user_id) = self.authorized(admission.session_token).await?;
+        if !crate::idempotency_reservation::resume_reservation_in_tx(
+            &mut tx,
+            lease,
+            &admission.idempotency,
+        )
+        .await
+        .map_err(backend)?
+        {
+            tx.rollback().await.map_err(backend)?;
+            return Ok(None);
+        }
+        Ok(Some((tx, user_id)))
     }
 
     async fn finish(
@@ -160,18 +165,22 @@ impl RetentionPolicyRepository for PostgresRetentionPolicyRepository {
             RetentionMutationStart::Ready(tx, user_id, lease) => (tx, user_id, lease),
             RetentionMutationStart::Finished(outcome) => return Ok(outcome),
         };
-        northstar_operations_postgres::data_lifecycle::set_user_retention_policy_in_tx(
-            &mut tx,
-            user_id,
-            user_id,
-            requested,
-            limits,
-            lease.request_id,
-        )
-        .await?;
-        let response = StoredApiResponse::json(200, serde_json::json!({"policy":requested}))
-            .map_err(backend)?;
-        self.finish(tx, &lease, response).await
+        let outcome = async {
+            northstar_operations_postgres::data_lifecycle::set_user_retention_policy_in_tx(
+                &mut tx,
+                user_id,
+                user_id,
+                requested,
+                limits,
+                lease.request_id,
+            )
+            .await?;
+            let response = StoredApiResponse::json(200, serde_json::json!({"policy":requested}))
+                .map_err(backend)?;
+            self.finish(tx, &lease, response).await
+        }
+        .await;
+        crate::idempotency_reservation::settle(&self.pool, &lease, outcome).await
     }
 
     async fn set_muc_policy(
@@ -185,20 +194,24 @@ impl RetentionPolicyRepository for PostgresRetentionPolicyRepository {
             RetentionMutationStart::Ready(tx, user_id, lease) => (tx, user_id, lease),
             RetentionMutationStart::Finished(outcome) => return Ok(outcome),
         };
-        northstar_operations_postgres::data_lifecycle::set_muc_retention_policy_in_tx(
-            &mut tx,
-            user_id,
-            room_id,
-            requested_days,
-            global_days,
-            lease.request_id,
-        )
-        .await?;
-        let response = StoredApiResponse::json(
-            200,
-            serde_json::json!({"room_id":room_id,"retention_days":requested_days}),
-        )
-        .map_err(backend)?;
-        self.finish(tx, &lease, response).await
+        let outcome = async {
+            northstar_operations_postgres::data_lifecycle::set_muc_retention_policy_in_tx(
+                &mut tx,
+                user_id,
+                room_id,
+                requested_days,
+                global_days,
+                lease.request_id,
+            )
+            .await?;
+            let response = StoredApiResponse::json(
+                200,
+                serde_json::json!({"room_id":room_id,"retention_days":requested_days}),
+            )
+            .map_err(backend)?;
+            self.finish(tx, &lease, response).await
+        }
+        .await;
+        crate::idempotency_reservation::settle(&self.pool, &lease, outcome).await
     }
 }

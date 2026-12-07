@@ -35,24 +35,28 @@ impl InvitationAdminRepository for PostgresInvitationAdminRepository {
             AdminMutationStart::Ready(tx, lease) => (tx, lease),
             AdminMutationStart::Finished(outcome) => return Ok(outcome),
         };
-        let NewInvitation { id, token } = self.lifecycle.invitation();
-        northstar_operations_postgres::reports::create_invitation_in_tx(
-            &mut tx,
-            command.admission.authority.user_id,
-            id,
-            &token,
-            command.label,
-            command.max_uses,
-            command.expires_in_hours,
-            Some(lease.request_id),
-        )
-        .await?;
-        let response = StoredApiResponse::json(
-            201,
-            serde_json::json!({"id":id,"token":token,"shown_once":true}),
-        )?
-        .with_optional_replay_resource_id(Some(id));
-        self.mutations.finish(tx, &lease, response).await
+        let outcome = async {
+            let NewInvitation { id, token } = self.lifecycle.invitation();
+            northstar_operations_postgres::reports::create_invitation_in_tx(
+                &mut tx,
+                command.admission.authority.user_id,
+                id,
+                &token,
+                command.label,
+                command.max_uses,
+                command.expires_in_hours,
+                Some(lease.request_id),
+            )
+            .await?;
+            let response = StoredApiResponse::json(
+                201,
+                serde_json::json!({"id":id,"token":token,"shown_once":true}),
+            )?
+            .with_optional_replay_resource_id(Some(id));
+            self.mutations.finish(tx, &lease, response).await
+        }
+        .await;
+        self.mutations.settle(&lease, outcome).await
     }
 
     async fn revoke(
@@ -64,25 +68,29 @@ impl InvitationAdminRepository for PostgresInvitationAdminRepository {
             AdminMutationStart::Ready(tx, lease) => (tx, lease),
             AdminMutationStart::Finished(outcome) => return Ok(outcome),
         };
-        let outcome = northstar_operations_postgres::reports::revoke_invitation_in_tx(
-            &mut tx,
-            admission.authority.user_id,
-            id,
-            Some(lease.request_id),
-        )
-        .await?;
-        let response = match outcome {
-            northstar_operations_postgres::reports::InvitationRevokeOutcome::NotFound => {
-                error_response(404, "not_found", "invitation does not exist")?
-            }
-            northstar_operations_postgres::reports::InvitationRevokeOutcome::Revoked
-            | northstar_operations_postgres::reports::InvitationRevokeOutcome::AlreadyRevoked => {
-                StoredApiResponse::json(
-                    200,
-                    serde_json::json!({"revoked":true,"already_revoked":outcome == northstar_operations_postgres::reports::InvitationRevokeOutcome::AlreadyRevoked}),
-                )?
-            }
-        };
-        self.mutations.finish(tx, &lease, response).await
+        let outcome = async {
+            let outcome = northstar_operations_postgres::reports::revoke_invitation_in_tx(
+                &mut tx,
+                admission.authority.user_id,
+                id,
+                Some(lease.request_id),
+            )
+            .await?;
+            let response = match outcome {
+                northstar_operations_postgres::reports::InvitationRevokeOutcome::NotFound => {
+                    error_response(404, "not_found", "invitation does not exist")?
+                }
+                northstar_operations_postgres::reports::InvitationRevokeOutcome::Revoked
+                | northstar_operations_postgres::reports::InvitationRevokeOutcome::AlreadyRevoked => {
+                    StoredApiResponse::json(
+                        200,
+                        serde_json::json!({"revoked":true,"already_revoked":outcome == northstar_operations_postgres::reports::InvitationRevokeOutcome::AlreadyRevoked}),
+                    )?
+                }
+            };
+            self.mutations.finish(tx, &lease, response).await
+        }
+        .await;
+        self.mutations.settle(&lease, outcome).await
     }
 }

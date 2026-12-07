@@ -93,8 +93,11 @@ async fn registration_commits_one_reservation_before_guard_and_rejects_before_pa
         "guard waits after the reservation has committed on another connection"
     );
     drop(observer);
-    let duplicate_proof = proof.clone();
-    let duplicate = tokio::spawn(async move {
+    // The worker's guard transaction holds the record. A retry answers in
+    // progress at once instead of waiting for it while holding the
+    // cluster-wide capacity row (C17-01).
+    let duplicate = tokio::time::timeout(
+        Duration::from_secs(5),
         register_http_once(
             &service,
             &HttpRegistrationAvailability::new(false, false),
@@ -102,24 +105,25 @@ async fn registration_commits_one_reservation_before_guard_and_rejects_before_pa
             "reservation-before-guard",
             Uuid::from_u128(0x573_3702),
             "registration:conformance",
-            Some(&duplicate_proof),
-        )
+            Some(&proof),
+        ),
+    )
+    .await
+    .expect("a retry waited for the held reservation");
+    assert!(
+        matches!(duplicate, HttpRegistrationOutcome::InProgress(1)),
+        "a retry of a held reservation is in progress"
+    );
+    let still_blocked: bool = sqlx::query_scalar("SELECT $1=ANY(pg_blocking_pids($2))")
+        .bind(blocker_pid)
+        .bind(worker_pid)
+        .fetch_one(&pool)
         .await
-    });
-    let duplicate_pid = crate::support::blocked_backend(&pool, worker_pid).await;
-    duplicate.abort();
-    let Err(cancelled) = duplicate.await else {
-        panic!("blocked retry unexpectedly completed");
-    };
-    assert!(cancelled.is_cancelled());
-    tokio::time::timeout(Duration::from_secs(5), async {
-        loop {
-            let released: bool = sqlx::query_scalar("SELECT NOT EXISTS(SELECT 1 FROM pg_stat_activity WHERE pid=$1 AND xact_start IS NOT NULL)")
-                .bind(duplicate_pid).fetch_one(&pool).await.unwrap();
-            if released { break; }
-            tokio::task::yield_now().await;
-        }
-    }).await.expect("cancelled retry retained its reservation transaction");
+        .unwrap();
+    assert!(
+        still_blocked,
+        "the worker still waits behind the challenge lock"
+    );
     blocker.rollback().await.unwrap();
     assert!(
         matches!(

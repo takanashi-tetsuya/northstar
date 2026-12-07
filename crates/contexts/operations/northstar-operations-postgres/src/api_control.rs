@@ -492,7 +492,45 @@ pub async fn acquire_idempotency_in_tx(
     tx: &mut Transaction<'_, Postgres>,
     request: &IdempotencyRequest<'_>,
 ) -> Result<IdempotencyAcquire> {
+    acquire_idempotency_with_lease_in_tx(keyring, tx, request, request.lease_seconds).await
+}
+
+/// The lease a two-phase reservation commits. The mutation transaction
+/// renews it to the request's full lease with
+/// [`resume_reserved_idempotency_lease_in_tx`], so this only bounds how long
+/// an exact retry waits after that transaction failed and rolled back, or
+/// after the process stopped between the two transactions.
+pub const IDEMPOTENCY_RESERVATION_LEASE_SECONDS: i64 = 5;
+
+/// Reserve the idempotency record of a mutation whose transaction does more
+/// than a short write, such as verifying a proof, locking evidence or running
+/// an administrator command. The caller commits this reservation on its own,
+/// so the cluster-wide capacity row, which this call and the record insert
+/// lock until commit, is never held through the mutation itself. The
+/// mutation transaction then fences itself with
+/// [`resume_reserved_idempotency_lease_in_tx`].
+pub async fn reserve_idempotency_in_tx(
+    keyring: &ApiControlKeyring,
+    tx: &mut Transaction<'_, Postgres>,
+    request: &IdempotencyRequest<'_>,
+) -> Result<IdempotencyAcquire> {
+    acquire_idempotency_with_lease_in_tx(
+        keyring,
+        tx,
+        request,
+        IDEMPOTENCY_RESERVATION_LEASE_SECONDS,
+    )
+    .await
+}
+
+async fn acquire_idempotency_with_lease_in_tx(
+    keyring: &ApiControlKeyring,
+    tx: &mut Transaction<'_, Postgres>,
+    request: &IdempotencyRequest<'_>,
+    lease_seconds: i64,
+) -> Result<IdempotencyAcquire> {
     validate_request(request)?;
+    anyhow::ensure!((5..=300).contains(&lease_seconds), "invalid lease duration");
     let (current_scope_hash_array, previous_scope_hash) = keyring.scope_hashes(request);
     let (current_principal_hash_array, previous_principal_hash) = keyring.principal_hashes(request);
     let (current_request_fingerprint, previous_request_fingerprint) =
@@ -551,8 +589,13 @@ pub async fn acquire_idempotency_in_tx(
     .execute(&mut **tx)
     .await?;
 
-    let mut rows =
-        existing_records(tx, &current_scope_hash, previous_scope_hash.as_deref()).await?;
+    let Some(mut rows) =
+        lock_existing_records(tx, &current_scope_hash, previous_scope_hash.as_deref()).await?
+    else {
+        return Ok(IdempotencyAcquire::InProgress {
+            retry_after_seconds: 1,
+        });
+    };
     if rows.len() > 1 {
         return Ok(IdempotencyAcquire::RotationConflict);
     }
@@ -620,7 +663,7 @@ pub async fn acquire_idempotency_in_tx(
         .bind(current_request_fingerprint.as_slice())
         .bind(request_id)
         .bind(lease_token)
-        .bind(request.lease_seconds)
+        .bind(lease_seconds)
         .bind(request.ttl_seconds)
         .bind(STARTED_TTL_SECONDS)
         .fetch_optional(&mut **tx)
@@ -636,7 +679,11 @@ pub async fn acquire_idempotency_in_tx(
                 request_fingerprint: current_request_fingerprint,
             }));
         }
-        let mut rows = existing_records(tx, &current_scope_hash, None).await?;
+        let Some(mut rows) = lock_existing_records(tx, &current_scope_hash, None).await? else {
+            return Ok(IdempotencyAcquire::InProgress {
+                retry_after_seconds: 1,
+            });
+        };
         anyhow::ensure!(rows.len() == 1, "idempotency conflict row disappeared");
         rows.pop().expect("length checked")
     };
@@ -652,25 +699,44 @@ pub async fn acquire_idempotency_in_tx(
             previous_fingerprint: previous_request_fingerprint.as_ref(),
         },
         row,
+        lease_seconds,
     )
     .await
 }
 
-async fn existing_records(
+/// Lock the records of an idempotency scope without waiting, or `None` when
+/// another transaction holds one. A held record belongs to a request whose
+/// mutation transaction is running, so the caller answers in progress; this
+/// caller holds the cluster-wide capacity row, and waiting here would stall
+/// every reservation for that whole transaction. The count is an MVCC probe
+/// that takes no lock.
+async fn lock_existing_records(
     tx: &mut Transaction<'_, Postgres>,
     current_scope_hash: &[u8],
     previous_scope_hash: Option<&[u8]>,
-) -> Result<Vec<sqlx::postgres::PgRow>> {
-    Ok(sqlx::query(
+) -> Result<Option<Vec<sqlx::postgres::PgRow>>> {
+    let rows = sqlx::query(
         "SELECT * FROM api_idempotency_records
          WHERE scope_hash=$1 OR ($2::bytea IS NOT NULL AND scope_hash=$2)
          ORDER BY created_at,id
-         FOR UPDATE",
+         FOR UPDATE SKIP LOCKED",
     )
     .bind(current_scope_hash)
     .bind(previous_scope_hash)
     .fetch_all(&mut **tx)
-    .await?)
+    .await?;
+    let visible: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM api_idempotency_records
+         WHERE scope_hash=$1 OR ($2::bytea IS NOT NULL AND scope_hash=$2)",
+    )
+    .bind(current_scope_hash)
+    .bind(previous_scope_hash)
+    .fetch_one(&mut **tx)
+    .await?;
+    if usize::try_from(visible).unwrap_or(usize::MAX) > rows.len() {
+        return Ok(None);
+    }
+    Ok(Some(rows))
 }
 
 struct ExistingRecordHashes<'a> {
@@ -686,6 +752,7 @@ async fn existing_record_result(
     request: &IdempotencyRequest<'_>,
     hashes: ExistingRecordHashes<'_>,
     row: sqlx::postgres::PgRow,
+    lease_seconds: i64,
 ) -> Result<IdempotencyAcquire> {
     let stored_fingerprint: Vec<u8> = row.get("request_fingerprint");
     let fingerprint_matches = stored_fingerprint.len() == 32
@@ -874,7 +941,7 @@ async fn existing_record_result(
     )
     .bind(id)
     .bind(lease_token)
-    .bind(request.lease_seconds)
+    .bind(lease_seconds)
     .bind(hashes.current_scope.as_slice())
     .bind(hashes.current_principal.as_slice())
     .bind(hashes.current_fingerprint.as_slice())
@@ -924,6 +991,34 @@ pub async fn resume_idempotency_lease_fence_in_tx(
     )
     .bind(record_id)
     .bind(lease_token)
+    .bind(lease_seconds)
+    .execute(&mut **tx)
+    .await?
+    .rows_affected()
+        == 1)
+}
+
+/// Renew a lease that [`reserve_idempotency_in_tx`] committed, as the first
+/// write of the mutation transaction it reserved. The lease token alone
+/// fences: a retry replaces it only after the short reservation lease expired
+/// and under the record's row lock, and once this update holds that lock a
+/// retry neither takes the record over nor waits for it. A reservation whose
+/// short lease lapsed while its mutation waited for a pool connection is
+/// therefore still resumed unless a retry has taken it over.
+pub async fn resume_reserved_idempotency_lease_in_tx(
+    tx: &mut Transaction<'_, Postgres>,
+    lease: &IdempotencyLease,
+    lease_seconds: i64,
+) -> Result<bool> {
+    anyhow::ensure!((5..=300).contains(&lease_seconds), "invalid lease duration");
+    Ok(sqlx::query(
+        "UPDATE api_idempotency_records
+         SET lease_expires_at=clock_timestamp()+($3*INTERVAL '1 second'),
+             updated_at=clock_timestamp()
+         WHERE id=$1 AND state='started' AND lease_token=$2",
+    )
+    .bind(lease.record_id)
+    .bind(lease.lease_token)
     .bind(lease_seconds)
     .execute(&mut **tx)
     .await?

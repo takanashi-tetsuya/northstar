@@ -107,31 +107,35 @@ impl<C: GovernanceCursorCodec> GovernanceRepository for PostgresGovernanceReposi
             AdminMutationStart::Ready(tx, lease) => (tx, lease),
             AdminMutationStart::Finished(outcome) => return Ok(outcome),
         };
-        let id = Uuid::new_v4();
-        let input = northstar_operations_postgres::data_lifecycle::CreateLegalHold {
-            id,
-            title: command.title,
-            authority_reference: command.authority_reference,
-            reason: command.reason,
-            targets: command.targets,
-            request_id: lease.request_id,
-        };
-        northstar_operations_postgres::data_lifecycle::create_legal_hold_in_tx(
-            &mut tx,
-            command.admission.authority.user_id,
-            &input,
-        )
-        .await
-        .map_err(|error| GovernanceFailure::hold(error).operation())?;
-        let response = StoredApiResponse::json(
-            201,
-            serde_json::json!({"id":id,"active":true,"target_count":command.targets.len()}),
-        )
-        .map_err(GovernanceFailure::internal)?;
-        self.mutations
-            .finish(tx, &lease, response)
+        let outcome = async {
+            let id = Uuid::new_v4();
+            let input = northstar_operations_postgres::data_lifecycle::CreateLegalHold {
+                id,
+                title: command.title,
+                authority_reference: command.authority_reference,
+                reason: command.reason,
+                targets: command.targets,
+                request_id: lease.request_id,
+            };
+            northstar_operations_postgres::data_lifecycle::create_legal_hold_in_tx(
+                &mut tx,
+                command.admission.authority.user_id,
+                &input,
+            )
             .await
-            .map_err(GovernanceFailure::internal)
+            .map_err(|error| GovernanceFailure::hold(error).operation())?;
+            let response = StoredApiResponse::json(
+                201,
+                serde_json::json!({"id":id,"active":true,"target_count":command.targets.len()}),
+            )
+            .map_err(GovernanceFailure::internal)?;
+            self.mutations
+                .finish(tx, &lease, response)
+                .await
+                .map_err(GovernanceFailure::internal)
+        }
+        .await;
+        self.mutations.settle(&lease, outcome).await
     }
 
     async fn release_hold(
@@ -149,21 +153,26 @@ impl<C: GovernanceCursorCodec> GovernanceRepository for PostgresGovernanceReposi
             AdminMutationStart::Ready(tx, lease) => (tx, lease),
             AdminMutationStart::Finished(outcome) => return Ok(outcome),
         };
-        northstar_operations_postgres::data_lifecycle::release_legal_hold_in_tx(
-            &mut tx,
-            admission.authority.user_id,
-            id,
-            reason,
-            lease.request_id,
-        )
-        .await
-        .map_err(|error| GovernanceFailure::hold(error).operation())?;
-        let response = StoredApiResponse::json(200, serde_json::json!({"id":id,"active":false}))
-            .map_err(GovernanceFailure::internal)?;
-        self.mutations
-            .finish(tx, &lease, response)
+        let outcome = async {
+            northstar_operations_postgres::data_lifecycle::release_legal_hold_in_tx(
+                &mut tx,
+                admission.authority.user_id,
+                id,
+                reason,
+                lease.request_id,
+            )
             .await
-            .map_err(GovernanceFailure::internal)
+            .map_err(|error| GovernanceFailure::hold(error).operation())?;
+            let response =
+                StoredApiResponse::json(200, serde_json::json!({"id":id,"active":false}))
+                    .map_err(GovernanceFailure::internal)?;
+            self.mutations
+                .finish(tx, &lease, response)
+                .await
+                .map_err(GovernanceFailure::internal)
+        }
+        .await;
+        self.mutations.settle(&lease, outcome).await
     }
 
     async fn export_hold(
@@ -180,32 +189,37 @@ impl<C: GovernanceCursorCodec> GovernanceRepository for PostgresGovernanceReposi
             AdminMutationStart::Ready(tx, lease) => (tx, lease),
             AdminMutationStart::Finished(outcome) => return Ok(outcome),
         };
-        // Replay wins before cursor expiry checks; a fresh key must verify
-        // against the clock on the connection that already owns this request.
-        let continuation = if let Some(token) = command.cursor {
-            let now = northstar_postgres::database_cursor_clock_in_tx(&mut tx)
+        let outcome = async {
+            // Replay wins before cursor expiry checks; a fresh key must verify
+            // against the clock on the connection that already owns this request.
+            let continuation = if let Some(token) = command.cursor {
+                let now = northstar_postgres::database_cursor_clock_in_tx(&mut tx)
+                    .await
+                    .map_err(GovernanceFailure::internal)?;
+                Some(
+                    self.cursors
+                        .decode_hold(actor, command.hold_id, token, now)?,
+                )
+            } else {
+                None
+            };
+            let export =
+                northstar_operations_postgres::data_lifecycle::export_legal_hold_page_in_tx(
+                    &mut tx,
+                    actor,
+                    command.hold_id,
+                    command.max_rows,
+                    Uuid::new_v4(),
+                    continuation,
+                    lease.request_id,
+                )
                 .await
-                .map_err(GovernanceFailure::internal)?;
-            Some(
-                self.cursors
-                    .decode_hold(actor, command.hold_id, token, now)?,
-            )
-        } else {
-            None
-        };
-        let export = northstar_operations_postgres::data_lifecycle::export_legal_hold_page_in_tx(
-            &mut tx,
-            actor,
-            command.hold_id,
-            command.max_rows,
-            Uuid::new_v4(),
-            continuation,
-            lease.request_id,
-        )
-        .await
-        .map_err(GovernanceFailure::export)?;
-        let next_cursor = self.cursors.encode_hold(actor, &export)?;
-        self.finish_export(tx, &lease, &export, next_cursor).await
+                .map_err(GovernanceFailure::export)?;
+            let next_cursor = self.cursors.encode_hold(actor, &export)?;
+            self.finish_export(tx, &lease, &export, next_cursor).await
+        }
+        .await;
+        self.mutations.settle(&lease, outcome).await
     }
 
     async fn export_audit(
@@ -222,35 +236,40 @@ impl<C: GovernanceCursorCodec> GovernanceRepository for PostgresGovernanceReposi
             AdminMutationStart::Ready(tx, lease) => (tx, lease),
             AdminMutationStart::Finished(outcome) => return Ok(outcome),
         };
-        let continuation = if let Some(token) = command.cursor {
-            let now = northstar_postgres::database_cursor_clock_in_tx(&mut tx)
+        let outcome = async {
+            let continuation = if let Some(token) = command.cursor {
+                let now = northstar_postgres::database_cursor_clock_in_tx(&mut tx)
+                    .await
+                    .map_err(GovernanceFailure::internal)?;
+                Some(
+                    self.cursors
+                        .decode_audit(actor, command.start, command.end, token, now)?,
+                )
+            } else {
+                None
+            };
+            let export =
+                northstar_operations_postgres::data_lifecycle::export_audit_log_page_in_tx(
+                    &mut tx,
+                    northstar_operations_postgres::data_lifecycle::AuditExportPageRequest {
+                        actor_id: actor,
+                        start: command.start,
+                        end: command.end,
+                        max_rows: command.max_rows,
+                        initial_export_id: Uuid::new_v4(),
+                        continuation,
+                        access_request_id: lease.request_id,
+                    },
+                )
                 .await
-                .map_err(GovernanceFailure::internal)?;
-            Some(
+                .map_err(GovernanceFailure::export)?;
+            let next_cursor =
                 self.cursors
-                    .decode_audit(actor, command.start, command.end, token, now)?,
-            )
-        } else {
-            None
-        };
-        let export = northstar_operations_postgres::data_lifecycle::export_audit_log_page_in_tx(
-            &mut tx,
-            northstar_operations_postgres::data_lifecycle::AuditExportPageRequest {
-                actor_id: actor,
-                start: command.start,
-                end: command.end,
-                max_rows: command.max_rows,
-                initial_export_id: Uuid::new_v4(),
-                continuation,
-                access_request_id: lease.request_id,
-            },
-        )
-        .await
-        .map_err(GovernanceFailure::export)?;
-        let next_cursor = self
-            .cursors
-            .encode_audit(actor, command.start, command.end, &export)?;
-        self.finish_export(tx, &lease, &export, next_cursor).await
+                    .encode_audit(actor, command.start, command.end, &export)?;
+            self.finish_export(tx, &lease, &export, next_cursor).await
+        }
+        .await;
+        self.mutations.settle(&lease, outcome).await
     }
 }
 

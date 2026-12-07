@@ -30,37 +30,41 @@ impl UploadAdminRepository for PostgresUploadAdminRepository {
             AdminMutationStart::Ready(tx, lease) => (tx, lease),
             AdminMutationStart::Finished(outcome) => return Ok(outcome),
         };
-        let actor = &admission.authority;
-        let outcome = northstar_upload_postgres::admin::retry_upload_dead_letter_in_tx(
-            &mut tx,
-            actor.user_id,
-            actor.auth_generation,
-            actor.session_token,
-            id,
-            lease.request_id,
-        )
-        .await?;
-        let response = match outcome {
-            northstar_upload_postgres::admin::RetryUploadDeadLetter::Retried => {
-                let kind = match id {
-                    UploadDeadLetterId::StorageJob(_) => UploadDeadLetterKind::StorageJob,
-                    UploadDeadLetterId::Cleanup(_) => UploadDeadLetterKind::Cleanup,
-                };
-                StoredApiResponse::json(
-                    202,
-                    json!({"kind":kind.as_str(),"id":id.as_api_string(),"state":"queued"}),
-                )?
-            }
-            northstar_upload_postgres::admin::RetryUploadDeadLetter::Unavailable => {
-                error_response(404, "not_found", "upload dead-letter entry is unavailable")?
-            }
-            northstar_upload_postgres::admin::RetryUploadDeadLetter::Unauthorized => {
-                tx.rollback().await?;
-                return Ok(ApiMutationOutcome::Rejected(
-                    ApiMutationRejection::Forbidden,
-                ));
-            }
-        };
-        self.mutations.finish(tx, &lease, response).await
+        let outcome = async {
+            let actor = &admission.authority;
+            let outcome = northstar_upload_postgres::admin::retry_upload_dead_letter_in_tx(
+                &mut tx,
+                actor.user_id,
+                actor.auth_generation,
+                actor.session_token,
+                id,
+                lease.request_id,
+            )
+            .await?;
+            let response = match outcome {
+                northstar_upload_postgres::admin::RetryUploadDeadLetter::Retried => {
+                    let kind = match id {
+                        UploadDeadLetterId::StorageJob(_) => UploadDeadLetterKind::StorageJob,
+                        UploadDeadLetterId::Cleanup(_) => UploadDeadLetterKind::Cleanup,
+                    };
+                    StoredApiResponse::json(
+                        202,
+                        json!({"kind":kind.as_str(),"id":id.as_api_string(),"state":"queued"}),
+                    )?
+                }
+                northstar_upload_postgres::admin::RetryUploadDeadLetter::Unavailable => {
+                    error_response(404, "not_found", "upload dead-letter entry is unavailable")?
+                }
+                northstar_upload_postgres::admin::RetryUploadDeadLetter::Unauthorized => {
+                    tx.rollback().await?;
+                    return Ok(ApiMutationOutcome::Rejected(
+                        ApiMutationRejection::Forbidden,
+                    ));
+                }
+            };
+            self.mutations.finish(tx, &lease, response).await
+        }
+        .await;
+        self.mutations.settle(&lease, outcome).await
     }
 }

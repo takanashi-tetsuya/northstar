@@ -102,9 +102,11 @@ pub async fn acquire_idempotency_in_tx(
 
 /// The lease a two-phase reservation commits. The mutation transaction
 /// renews it to the request's full lease with
-/// [`resume_reserved_idempotency_lease_in_tx`], so this only bounds how long
-/// an exact retry waits after that transaction failed and rolled back, or
-/// after the process stopped between the two transactions.
+/// [`resume_reserved_idempotency_lease_in_tx`], and a mutation that does not
+/// commit a response releases the reservation (see
+/// [`crate::idempotency_reservation::settle`]). So this only bounds how long
+/// an exact retry waits after the process stopped between the two
+/// transactions, or after that release failed.
 pub const IDEMPOTENCY_RESERVATION_LEASE_SECONDS: i64 = 5;
 
 /// Reserve the idempotency record of a mutation whose transaction does more

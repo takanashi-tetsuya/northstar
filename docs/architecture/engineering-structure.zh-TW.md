@@ -155,6 +155,7 @@ WP-495 後，operation runtime 的現行位置為
 | S51 C6/C7 語義退出 | WP-736–760 | 平行唯讀審計 roster／presence（WP-736，C6 的 22 項）與隱私／封鎖（WP-737，C7 的 19 項）後修正：先只移動地拆分名冊、presence、隱私與封鎖處理的大檔（WP-738、739），落地共用的名冊行動者與確切路由型別（WP-740）、叢集確切控制契約第 15 版（WP-741）與唯讀的通訊政策讀取（WP-742）；訂閱轉移型別化，聯邦回覆在名冊交易內進 outbox（WP-743）；名冊推送依每資源游標排序並送到確切收件者（WP-744）；本地 available 在讀取完成後原子提交，CSI 依連線比較（WP-745）；服務通知的 claim 轉交 fence（WP-746）；MIX 偏好寫入先鎖帳號（WP-747）；名冊、政策推送與 caps 的協定 ID 與時間改為注入（WP-748）；封鎖清單修訂 journal（WP-749，migration 0165）；隱私命令 fence 行動者與租約拓撲（WP-750）；active 隱私選擇只有一個租約生命週期（WP-751）；本地廣播與 probe 由快照決定（WP-752）；full-JID IQ、caps 與 stanza 的資源可見性一次決定（WP-753）；聯邦 presence 經擷取的擁有節點投遞（WP-754）；待處理訂閱的重播依資源 gate（WP-755）；終止 presence 擷取受眾並逐目標重試（WP-756）；封鎖 presence 由提交的事實推導（WP-757）；MUC 與 MIX 共用房間投遞政策（WP-758）；PubSub 通知依確切路由政策 admission（WP-759）；記錄階段（WP-760）。盤點見 5.47 | C6 與 C7 的 41 項發現全部關閉；新增 115 個單元測試與 79 個 ignored 資料庫測試，資料庫測試登記在 CI 執行的 `roster-presence-db-wsl.sh`，合併前在本機 PostgreSQL 全部通過；workspace 測試原有名稱全部保留；全部門禁、Python 腳本測試、離線 CI 與本機 PostgreSQL protocol integration 通過 |
 | S52 C8/C9 語義退出 | WP-761–804 | 平行唯讀審計認證與工作階段權威（WP-761，C8 的 20 項）與帳號生命週期（WP-762，C9 的 21 項）後修正：先只移動地拆分帳號生命週期、註冊、認證與 OMEMO 恢復的大檔（WP-765、766）；開始刪除不可逆並保留最後一位管理員（WP-767，migration 0166）；鎖定房間、MIX 角色與 PEP 訂閱綁定確切帳號（WP-768、771、772，migration 0167、0168）；帳號權威閘鎖排在所有帳號鎖之前（WP-769）；改密的 teardown 以提交世代為 cutoff（WP-770）；邀請屬於部署（WP-773）；bootstrap 管理員的並行啟動（WP-774）；公開註冊的 admission ledger、以提交的設定判斷註冊、可解除的拒絕保留 PoW 標記（WP-775–777，migration 0169）；OMEMO 恢復的期限與重播（WP-778、779）；入侵撤銷（WP-780，migration 0170）；刪除的租約、outbox 與確切扇出（WP-781–784）；登入 epoch 發佈與延續的世代 fence（WP-785、786）；FAST 的鎖順序與遺失的回覆（WP-787、790）；嘗試處置與授權掃描的快照（WP-788、789）；Bind2 中繼資料、passkey 的密碼步驟與挑戰、REST 登入重播、SCRAM 升級（WP-791–795）；FAST 與 EXTERNAL 的信任決定（WP-796）；abuse 的推進命令（WP-797）；注入的 entropy（WP-798、799、803）；passkey、FAST 與 teardown 的型別（WP-800–802）；記錄階段（WP-804）。盤點見 5.48 | C8 與 C9 的 41 項發現關閉（C8-16、C8-17、C9-18 跨到 session／傳輸的部分延後）；新增 67 個單元測試與 43 個 ignored 資料庫測試，資料庫測試登記在 CI 執行的既有 runner，合併前在本機 PostgreSQL 全部通過；workspace 測試原有名稱除了 WP-776、789 改寫的兩個之外全部保留；全部門禁、Python 腳本測試、離線 CI 與本機 PostgreSQL protocol integration 通過 |
 | S53 C10/C11 語義退出 | WP-805–833 | 平行唯讀審計工作階段生命週期（WP-806，C10 的 15 項）與用戶端傳輸（WP-807，C11 的 10 項）後修正：先只移動地拆分 SM resume（WP-809）與 c2s 根模組（WP-814）；resume 在 MUC 還原之後失敗時回滾（WP-810）；暫停的 pending 處置（WP-811）；CSI 延遲佇列倒入 SM 未確認 FIFO（WP-812）；SM 建立的世代鎖與唯讀的 live 綁定 fence（WP-813，migration 0171）；accept 錯誤分類、TCP 寫入前的撤銷檢查與 STARTTLS 的憑證快照（WP-815）；型別化的 stream 與 BOSH 條件（WP-816、817）；傳輸的時鐘與 entropy（WP-818）；移除未使用的 SM 參數（WP-819）；SM IP 政策、撤銷 drain 與續約越過單一失敗（WP-820）；BOSH 來源白名單（WP-821）；IPv6 依網段的 admission（WP-822）；帶原因的終止（WP-825）；工作階段 entropy 與快照估算失敗的重設（WP-826）；移除未使用的終止 presence 授權路徑（WP-827）；可設定的用戶端期限（WP-828）；SM 擁有者狀態、teardown 範圍、帳號位址與叢集節點 id 型別化（WP-829、830）；checkpoint 逾時保留可恢復性（WP-831）；認證世代型別化（WP-832）；維護：tracing 擷取的 flake（WP-805）、聯邦壓力測試的 JIT 退化（WP-808）、SM 資料庫套件的隔離 schema（WP-823）、被撤回的 pin-project-lite（WP-824）；記錄階段（WP-833）。盤點見 5.49 | C10 與 C11 的 25 項發現關閉（C10-15 接受現狀）；新增 52 個單元測試與 3 個 ignored 資料庫測試，資料庫測試登記在 CI 執行的既有 runner，合併前在本機 PostgreSQL 全部通過；workspace 測試原有名稱除了隨行為或介面改寫或移除的 10 個之外全部保留；全部門禁、Python 腳本測試、離線 CI、本機 PostgreSQL protocol integration 與聯邦、MIX 聯邦壓力測試通過 |
+| S54 C12/C13 語義退出 | WP-834–848 | 架構負責人唯讀審計聯邦權威（C12 的 7 項）與 S2S 傳輸（C13 的 5 項，報告不入庫）後修正：outbox 過期與 FIFO 依租約判斷（WP-834）；遲到與失去租約的 S2S 確認先套用（WP-835）；不以錯誤回覆錯誤（WP-836）；dialback 驗證連線正常關閉（WP-837）；型別化的 stanza 錯誤條件（WP-838）；admission 的 stanza 識別與型別化結果（WP-839）；放棄的 stanza 經本地 router 退回（WP-840）；受監督的 `federation outbox` 任務（WP-841）；未協商 bidi 的回覆經 outbox（WP-842）；outbox 處置與託管網域只定義一次（WP-843）；host-meta 的 HTTP framing 移到 S2S edge（WP-844）、快取歸節點擁有（WP-845）；S2S 與元件 listener 的 accept 分類（WP-847，S53 的延續）；維護：runtime 連線池關閉 JIT（WP-846）；記錄階段（WP-848）。盤點見 5.50 | C12 與 C13 的 12 項發現關閉（C13-05 的無 type IQ 由既有驗證處理）；新增 13 個單元與整合測試，以及 2 個 ignored 資料庫測試，資料庫測試登記在 CI 執行的既有 runner，合併前在本機 PostgreSQL 全部通過；workspace 測試原有名稱除了 WP-835、WP-838 隨行為改名的 2 個之外全部保留（2 個 host-meta 測試隨 WP-844 移到 S2S edge）；全部門禁、Python 腳本測試、離線 CI、本機 PostgreSQL protocol integration 與聯邦、MIX 聯邦壓力測試通過 |
 
 獨立於結構工作的已知缺陷另以 `BUG-xx` 工作包處理。BUG-01（`operation_runtime::run_one`
 取消時 lease heartbeat 未停止）已修正；修正會讓檔案超過行數預算，因此先以 WP-31 把該檔測試
@@ -2723,6 +2724,108 @@ S53 後最大的生產檔是 `northstar-session-postgres` 的 `capacity.rs`（1,
 資料庫測試登記在 CI 執行的既有 runner。Cargo.lock 仍是 485 個套件（pin-project-lite 升到 0.2.19，runtime 直接依賴
 已鎖定的 libc，bosh 不再依賴 `rand`，auth-core 依賴已鎖定的 serde）；新增 migration 0171，共 170 項。
 
+### 5.50 S54 盤點：聯邦語義退出（`56fa4d2e8612008014f3525efbde81a5470308ac`）
+
+S54 依[後續路線圖](next-steps-roadmap.zh-TW.md)處理 D 的第六個上下文 federation。架構負責人先唯讀審計兩部分（C12 聯邦
+權威：outbox 的 admission、claim、租約、過期與退回、registry、政策與元件狀態，7 項；C13 S2S 傳輸：入站與出站串流、
+TLS、DNS、dialback、SM 與恢復、元件線格式，5 項；報告不入庫，不另編 WP）。使用者授權架構負責人自行選擇各項的建議方案
+（2026-12-07），選擇記在下方的「新決定」。WP-834–845 各負責一組發現，依序疊在一條鏈上；WP-846 是維護，WP-847 完成
+S53 留給聯邦階段的 S2S 與元件 listener 的 accept 分類。C12 與 C13 的 12 項發現至此關閉：C13-05 的無 type IQ 早已由
+入站驗證拒絕，程式碼不變（見「與審計的差異」）。Codex 額度用盡且 agy 不可用，程式修改由架構負責人直接實作（第 6 節
+第 11 點）。
+
+| WP | 內容 |
+| --- | --- |
+| WP-834 | C12-02、C12-03：outbox 的過期只刪除沒有 live 租約的列；已寫出 stanza 的租約擁有者經 `fail_s2s_outbox` 的 `Expired` 處置自己退回一次，不再既投遞又退回。claim 的 FIFO、路由恢復的 head 與恢復喚醒都把未過期或仍被租用的前一列視為阻擋，後繼不會在前一列寫出期間並行寫出。新的資料庫測試涵蓋租用中的過期 head 阻擋 claim、恢復 head 與喚醒、不被清除、擁有者的 `Expired` 處置與租約失效後的清除，登記在 `s2s-db-wsl.sh` |
+| WP-835 | C13-03：S2S SM 先套用有效的確認，再只對仍待確認的 stanza 執行 15 秒期限；以前遲到的確認被拒絕，串流關閉後 `retry_unacknowledged` 重送對端已處理的 stanza。`complete_acknowledged` 對失去的 fence 回傳 `Ok(false)`，佇列記警告後前進（該列由另一個 worker 擁有，對端已處理），資料庫錯誤仍保留項目給重試 |
+| WP-836 | C13-02：RFC 6120 第 8.3.1 節的守衛放在所有 S2S 回覆都經過的 `reply_within_peer_limit`：回覆錯誤 stanza 的錯誤被丟棄，兩台伺服器不再互相回錯誤 |
+| WP-837 | C13-05：XEP-0220 的一次性驗證連線讀到結果後寫出 `</stream:stream>` 並關閉 TLS（close_notify），盡力而為並受 I/O 期限約束；以前直接丟棄連線 |
+| WP-838 | C13-04：`northstar-xml-builder` 的 `StanzaErrorType` 與 `StanzaErrorCondition`（RFC 6120 第 8.3.2、8.3.3 節）取代聯邦 builder 的字串與執行期白名單：`s2s_stanza_error`、`s2s_iq_error`、`component_stanza_error`、`component_iq_error`、`delivery_failure_stanza`、outbox 退回與 dialback 退回條件；federation-core 的私有條件表移除，共用驗證器回傳的名稱在聯邦邊界轉換一次，未定義的名稱仍是 `undefined-condition`。唯一的 wire 變更：`s2s_iq_error` 使用條件的 RFC 建議 type（例如 `bad-request` 為 `modify`、`not-authorized` 為 `auth`），不再一律 `cancel` |
+| WP-839 | C12-01、C12-06：federation-core 定義 admission 契約。`FederationAdmission` 帶目標網域、stanza、選擇性的退回位址與 `FederationStanzaIdentity`：`ServerAssigned`（列 id 成為 stanza-id，與以前相同）、`Preassigned`（保留寄件權威自己的 stanza-id 並移除其他聲稱該網域的 id，缺少時才以列 id 補上）、`Unstamped`（移除聲稱寄件網域的 id，不加新的）；`FederationAdmissionOutcome` 是 `Admitted` 或帶 `QuotaExceeded`、`Invalid`、`Unavailable` 的 `Rejected`。`FederationOutboxAdmission::admit` 是進入 outbox 的唯一途徑，`FederationRoute::send` 移除。MUC 與 MIX 的扇出以 `Preassigned` admission，MIX 的錯誤回覆以 `Unstamped`；元件 relay、用戶端 IQ 路由與 MIX IQ relay 對配額拒絕回 `resource-constraint`、對無效 stanza 回 `bad-request` |
+| WP-840 | C12-04：outbox 放棄的 stanza 不再直接寫入剛好排空它的節點的 session table。`OutboxBounce`（目標網域與用戶端命名空間的錯誤）交給 `S2sHost::route_outbox_bounce`，節點以 `northstar_s2s::inbound::route_outbox_bounce` 在新的 `OutboxBounce` 權威下把它當作來自目標網域的錯誤交給一般的入站 router：本地使用者經確切、叢集與離線路由收到，設定的元件經自己的路由收到；房間、頻道與其他服務不通知，router 對退回的回答被丟棄；island 模式與聯邦實體政策不適用，只接受 stanza 錯誤。移除 `LocalBounce` trait 與節點的 `LocalSessions` adapter |
+| WP-841 | C12-05：`northstar_s2s::outbox_worker::serve` 每秒輪詢並在每次喚醒時排空 outbox，直到取消。聯邦啟用時執行 `dispatch_due_outbox`，停用時執行新的 `expire_due_outbox`（刪除沒有 live 租約的過期列並退回給寄件者），`dispatch_due_outbox` 也先呼叫它，過期只有一個實作。main.rs 把它登記為 `federation outbox` 服務任務，意外結束與 S2S listener 一樣是程序失敗；`inbound::serve` 不再接收喚醒通道。架構門禁的服務任務清單、[程式責任](../PROGRAM_RESPONSIBILITIES.md)與 runtime 實驗目錄列出新任務 |
+| WP-842 | C13-01：沒有協商 XEP-0288 bidi 的入站串流上的回覆改以 `Unstamped` admission 送往對端網域，經我方的出站串流離開；被拒絕時記 debug 後丟棄。bidi 串流仍在原處寫回覆（受對端的 stanza 上限約束）。兩條路徑共用 `answers_an_error_with_an_error` |
+| WP-843 | C12-07：federation-core 擁有 `OutboxFailureDisposition`，application 重新匯出、`fail_s2s_outbox` 回傳它，移除 PostgreSQL crate 的 `S2sFailureDisposition` 與兩者間的轉譯；S2S edge 以 `classify_hosted_domain` 分類一次目標，出站來源網域檢查用 `hosted_s2s_domain`（upload 仍排除）；`same_dialback_domain` 由 `wire::same_s2s_domain` 取代。行為不變 |
+| WP-844 | C12-07：只移動地把 XEP-0487 host-meta 擷取的 HTTP/1.x 回應解析、chunked 解碼與 HTTPS 重新導向解析由 federation application 的 `endpoint.rs` 移到 `northstar-s2s` 的 `dns/https.rs`（含兩個測試）；host-meta 的大小上限、文件解析、RFC 2782 排序與快取 admission 留在 application |
+| WP-845 | C12-07：host-meta 文件快取、負面快取與兩個有界 admission 由程序全域的 `OnceLock` 改為 `northstar_s2s::dns::HostMetaCache`；`FederationDnsContext` 帶它的參照，節點的聯邦模組每個節點擁有一個並經 `federation_dns_context` 借出。探索、過期、過時 fallback 與 admission 上限不變 |
+| WP-846 | 維護：`northstar_postgres::pool::runtime_connect_options` 在 runtime 連線池的啟動選項加上 `jit=off` 並保留 URL 原有的選項；migrator、maintenance、runtime-control 與工具連線池不變。新的 ignored 測試確認工作階段回報 `jit=off` 並保留 URL 的 `search_path`，`postgres-pool-db-wsl.sh` 以確切名稱執行兩個連線池測試 |
+| WP-847 | S53 的延續：S2S、S2S Direct TLS 與外部元件 listener 改經 `accept_or_back_off`（退避 1 秒）：單一連線的錯誤略過，資源耗盡時退避並撤下 admission readiness，只有 listening socket 失敗才停止 listener；元件 listener 經正常的結束路徑回傳該失敗，中止並等待 connect 模式的 supervisor |
+| WP-848 | 記錄階段；S54 的資料庫測試登記在既有的 `s2s-db-wsl.sh` 與 `postgres-pool-db-wsl.sh` |
+
+讀寫規則：
+
+- outbox 租約：仍有 live 租約的過期列屬於租約擁有者，由它以 `Expired` 處置結束並退回一次；過期清除只刪除沒有 live
+  租約的列。同一網域的前一列在未過期或仍被租用時阻擋後繼，claim、恢復 head 與恢復喚醒一致。
+- admission：進入 outbox 只有 `FederationOutboxAdmission::admit`，呼叫者明確選擇 stanza 識別：個人訊息與 workflow
+  effect 為 `ServerAssigned`，房間與頻道的扇出為 `Preassigned`，錯誤回覆為 `Unstamped`；結果型別化，呼叫者依拒絕
+  原因選擇錯誤條件。
+- 退回：outbox 的退回是來自目標網域、在 `OutboxBounce` 權威下的 stanza 錯誤，只送到本地使用者（確切、叢集與離線
+  路由）與設定的元件，不受 island 模式與聯邦實體政策影響。
+- S2S 回覆：只有協商 bidi 的入站串流在原處寫回覆，其他回覆經 outbox 由出站串流送出；不以錯誤回覆錯誤，守衛只有一個。
+  SM 的有效確認先套用再檢查期限；失去 fence 的列屬於另一個 worker，佇列前進。
+- 所有權：outbox 只由 `federation outbox` 服務任務排空（聯邦停用時只過期與退回）；host-meta 快取屬於節點；HTTP framing
+  在 S2S edge；託管網域分類、outbox 處置與 stanza 錯誤條件各只有一個定義；runtime 連線池的工作階段關閉 JIT。
+
+部署：
+
+- 沒有 migration（仍到 0171），叢集契約、Redis、設定與資料庫權限都不變；`jit` 是工作階段可以設定的參數，runtime
+  角色不需要新權限。
+- 新的服務任務 `federation outbox`：它意外結束時與其他服務任務一樣讓程序失敗。
+- 混版期間舊節點的過期清除仍不看租約，退回仍只寫到本機 session；C12-02 與 C12-04 的修正在全部節點升級後才完整。
+
+線上行為的改變：
+
+- 遠端房客收到的 MUC 房間與 MIX 頻道副本帶房間或頻道自己的封存 stanza-id，不再是每個網域不同的 outbox 列 id
+  （C12-01）；MIX 的錯誤回覆與經 outbox 的 S2S 回覆不帶寄件網域的 stanza-id。
+- 沒有協商 bidi 的對端從我方的出站串流收到回覆，不再在它自己的出站串流上收到（RFC 6120 第 4.2 節）。
+- 寄件者在叢集的其他節點或離線時也收到 outbox 的退回；房間、頻道與服務不收到退回（以前也沒有 session 能收）。
+- S2S IQ 錯誤使用條件的 RFC 建議 type；元件 relay、用戶端 IQ 路由與 MIX IQ relay 對配額拒絕回 `resource-constraint`
+  （元件 relay 以前回 `remote-server-timeout`），對無效 stanza 回 `bad-request`。
+- 遲到的確認不再造成重複投遞；正在寫出的過期 stanza 不再既投遞又退回，後繼也不會越過它。
+- 不再以錯誤回覆錯誤 stanza；dialback 驗證連線正常關閉；accept 的暫時錯誤不再停止 S2S 或元件 listener。
+- 聯邦被政策停用時（例如只用元件），過期的 outbox 列仍會過期並退回給寄件者。
+
+其他 stanza、錯誤條件、儲存的編碼與 wire 格式都不變。
+
+與審計的差異：
+
+- C12-04：決定是經一般的 router 投遞退回，包括房間與離線政策。WP-840 送到本地使用者（確切、叢集與離線路由）與設定
+  的元件；房間、頻道與其他服務不通知，它們經自己的過期得知遠端房客不可達。MUC 與 MIX 的扇出本來就不帶退回位址；MUC
+  邀請與拒絕以房間為退回位址，這些退回被丟棄，與以前（房間沒有 session）相同。
+- C12-05：決定是由聯邦模組擁有獨立的 worker。WP-841 的 worker 在 `northstar-s2s`，由 main.rs 作為受監督的服務任務
+  啟動，與 S2S listener 同一個監督者。
+- C12-07：決定是 host-meta 快取成為聯邦 runtime 擁有的值；WP-845 由節點的聯邦模組擁有，型別在 S2S edge 的 `dns`
+  模組。託管網域的單一來源是 federation-core 的 `classify_hosted_domain`，S2S 的 `hosted_s2s_domain` 委派給它。
+- C13-05：無 type 的 IQ 在入站核心驗證（`validate_client_stanza`）就以 `bad-request` 拒絕，`route_inbound_iq` 的
+  `get` 預設不可達，程式碼不變；只實作驗證連線的正常關閉（WP-837）。
+- S53 留給聯邦階段的 S2S 條件型別化由 WP-838 完成（stanza 錯誤；stream error 已在 WP-816 共用），S2S 與元件
+  listener 的 accept 分類由 WP-847 完成。
+
+尚未處理：聯邦的對端互通仍是 `EXT-FEDERATION`，房間副本的 stanza-id、單向串流經出站送出的回覆與 IQ 錯誤 type 要以
+固定版本的 Prosody 與 ejabberd 驗證；房間與頻道不會因退回得知遠端房客不可達；auth-core 憑證紀錄與串流 local route
+的 i64 世代、認證 DTO 的帳號名稱與 JID（5.49）；叢集確切 IQ 的信封仍不帶請求者的帳號與連線 fence；
+`clippy::too_many_arguments` 豁免改成參數結構；D 的下一個上下文依 5.4 的順序是 upload。
+
+新決定（使用者授權架構負責人選擇，2026-12-07）：
+
+- outbox 的 stanza 識別在 admission 時明確指定，房間與頻道保留自己的封存 id（C12-01，WP-839）。
+- 過期與 FIFO 依租約判斷，租約擁有者自己結束過期列（C12-02、C12-03，WP-834）。
+- 退回經本地 router，只送到使用者與元件（C12-04，WP-840）。
+- outbox 由獨立的受監督任務排空（C12-05，WP-841）。
+- 未協商 bidi 的回覆經 outbox（C13-01，WP-842）。
+- runtime 連線池關閉 PostgreSQL JIT（S53 待決，WP-846）。
+
+S54 後最大的生產檔仍是 `northstar-session-postgres` 的 `capacity.rs`（1,391 行），`jingle.rs` 仍是 1,376 行。federation
+application 的 `endpoint.rs` 由 726 行降為 523 行（`northstar-s2s` 的 `dns/https.rs` 215 行），S2S 的 `outbound.rs` 由
+789 行增為 815 行、`inbound/session.rs` 由 668 行增為 716 行；最大的測試檔仍是 `stage4_replay/tests.rs`（2,742 行）。
+workspace 測試由 4,290 個增為 4,305 個（ignored 由 643 個增為 645 個，其中 509 個在 `northstar-db-it`）。
+WP-835 把 `acknowledgement_requires_fenced_delete` 改名為
+`acknowledgement_reports_a_lost_fence_without_failing`，WP-838 把 federated PEP 拒絕的對應測試由 `..._to_cancel_...`
+改名為 `..._to_auth_...`，兩者都是行為本身改了；兩個 host-meta HTTP 測試隨 WP-844 由 federation application 移到
+`northstar-s2s`，名稱不變。
+新增 13 個單元與整合測試，以及 2 個 ignored 資料庫測試，資料庫測試登記在 CI 執行的既有 runner。Cargo.lock 仍是 485 個
+套件，沒有新的 migration（共 170 項）。
+
 ## 6. 委派與驗收協議
 
 角色：**架構負責人**撰寫 WP 規格、執行全部驗證並審閱差異；**程式修改**由 Antigravity CLI（`agy`）執行，S8–S13 改由 Codex CLI 執行（第 8 點），S14 起回到 agy（第 9 點），S31 的 WP-483 起 agy 額度用盡，再改由 Codex CLI 執行（第 10 點）。
@@ -3835,3 +3938,18 @@ Stage 證據仍綁定其原提交。
 | WP-831 | 完成：checkpoint 逾時送出回覆並以 `connection-timeout` 關閉、保留可恢復性（C11-05） | 見 `git log --grep '\[WP-831\]'` |
 | WP-832 | 完成：`AuthGeneration` 在 session port 上取代裸 i64（C10-14） | 見 `git log --grep '\[WP-832\]'` |
 | WP-833 | 完成：記錄 S53 的階段與盤點（5.49）、目標架構第 4、5 節、執行計劃的 C10／C11 列、已知問題的 `ARCH-SESSION-TRANSPORT-AUTHORITY` 與路線圖的狀態。WP-805–815 先完成並驗證；WP-816–828 接成一條鏈，以兩次完整驗證通過後推送（CI 綠燈）；最後一批 WP-829–832 接成一條鏈驗證：fmt、clippy、受影響 15 個 crate 的單獨建置與測試、workspace 測試（4,290 個）與名稱比對、全部門禁與 Python 腳本測試等於基準、Stage 4 lanes、node 腳本測試、離線 CI、本機 PostgreSQL 上 10 個資料庫 runner、5 個 PostgreSQL protocol integration 腳本，以及聯邦與 MIX 聯邦壓力測試。接鏈抓到 WP-826 讓對外 XML 門禁的行號錨點失效、WP-825 的 durable SM fence 讀作 `policy-violation`（XEP-0077 刪帳的兄弟串流改為 `not-authorized`）、WP-830 在 workflows 的 `&server_domain` 編譯錯誤、WP-832 的測試替身與執行邊界門禁的轉送字串，以及 WP-832 漏更新的 `fuzz/Cargo.lock`（離線 CI 不跑 fuzz 的 `--locked` 檢查），修正併入對應的 WP | 見 `git log --grep '\[WP-833\]'` |
+| WP-834 | 完成：outbox 的過期只刪除沒有 live 租約的列，前一列在未過期或被租用時阻擋後繼（C12-02、C12-03） | 見 `git log --grep '\[WP-834\]'` |
+| WP-835 | 完成：S2S SM 先套用遲到的有效確認，失去 fence 的確認不再中止整批（C13-03） | 見 `git log --grep '\[WP-835\]'` |
+| WP-836 | 完成：所有 S2S 回覆共用一個守衛，不以錯誤回覆錯誤 stanza（C13-02） | 見 `git log --grep '\[WP-836\]'` |
+| WP-837 | 完成：dialback 驗證連線寫出結束標籤並關閉 TLS（C13-05） | 見 `git log --grep '\[WP-837\]'` |
+| WP-838 | 完成：`StanzaErrorType` 與 `StanzaErrorCondition` 取代聯邦 builder 的字串（C13-04） | 見 `git log --grep '\[WP-838\]'` |
+| WP-839 | 完成：型別化的 admission 結果與明確的 stanza 識別（C12-01、C12-06） | 見 `git log --grep '\[WP-839\]'` |
+| WP-840 | 完成：放棄的 stanza 經本地 router 退回給使用者與元件（C12-04） | 見 `git log --grep '\[WP-840\]'` |
+| WP-841 | 完成：outbox 由受監督的 `federation outbox` 服務任務排空（C12-05） | 見 `git log --grep '\[WP-841\]'` |
+| WP-842 | 完成：未協商 bidi 的 S2S 回覆經 outbox 由出站串流送出（C13-01） | 見 `git log --grep '\[WP-842\]'` |
+| WP-843 | 完成：outbox 處置、託管網域與 S2S 網域比較只定義一次（C12-07） | 見 `git log --grep '\[WP-843\]'` |
+| WP-844 | 完成：只移動地把 host-meta 的 HTTP framing 移到 S2S edge 的 `dns/https.rs`（C12-07） | 見 `git log --grep '\[WP-844\]'` |
+| WP-845 | 完成：host-meta 快取由節點擁有（C12-07） | 見 `git log --grep '\[WP-845\]'` |
+| WP-846 | 完成：runtime 連線池的工作階段關閉 PostgreSQL JIT | 見 `git log --grep '\[WP-846\]'` |
+| WP-847 | 完成：S2S 與元件 listener 經 `accept_or_back_off` 分類 accept 錯誤 | 見 `git log --grep '\[WP-847\]'` |
+| WP-848 | 完成：記錄 S54 的階段與盤點（5.50）、目標架構第 4、5 節、執行計劃的 C12／C13 列、已知問題的 `ARCH-FEDERATION-AUTHORITY` 與路線圖的狀態。WP-834–847 接成一條鏈驗證：fmt、clippy、受影響 18 個 crate 的單獨建置與測試、workspace 測試（4,305 個）與名稱比對、全部門禁與 Python 腳本測試等於基準、Stage 4 lanes、fuzz 的 `--locked` 檢查、node 腳本測試、離線 CI、本機 PostgreSQL 上 10 個資料庫 runner、5 個 PostgreSQL protocol integration 腳本，以及聯邦與 MIX 聯邦壓力測試。接鏈抓到 WP-839 讓架構門禁的 MIX admission 呼叫式失效、WP-841 的服務任務清單與 runtime 實驗目錄、WP-843 的兩個匯入（未使用的 `prepare_domainpart` 與只在測試匯入的 `hosted_s2s_domain`），以及 WP-840 在 `tokio::select!` 內的兩個多餘借用（rustfmt 不格式化巨集內容，只有 clippy 抓到），修正併入對應的 WP；聯邦壓力測試另抓到 fixture 的 S2S 串流管理檢查仍在未協商 bidi 的串流上等回覆，fixture 改為確認該串流沒有 stanza 回來、等回覆經 outbox 送出，再在 bidi 串流上檢查計數、範圍與 Jingle 注入，併入 WP-842 | 見 `git log --grep '\[WP-848\]'` |

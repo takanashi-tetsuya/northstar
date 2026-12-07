@@ -29,7 +29,7 @@
 9. **每個語義修正都有證據。** 單元測試證明純決策；資料庫測試以暫停點在讀取或寫入中途提交競爭的變更，證明快照與 fence；
    在唯讀連線上執行查詢，證明查詢不寫入。穩定狀態下的 XML、錯誤條件、順序與 RSM 游標不變，除非該變更是記錄在案的決定。
 
-## 2. S53 後的現況
+## 2. S54 後的現況
 
 - 工作區 95 個 package（94 個 member 加根 crate）：`kernel`（XEP 線格式、XML、時間型別）、`platform`（設定、PostgreSQL、runtime、安全、遙測、web
   surface）、`contexts`（abuse、archive、auth、federation、message、operations、pubsub、room、roster、session、upload，
@@ -48,13 +48,14 @@
   並全部關閉（5.46），message 完成。S51 審計 roster／presence（C6，22 項）與隱私／封鎖（C7，19 項）並全部關閉（5.47），
   roster 完成。S52 審計 auth 的認證與工作階段權威（C8，20 項）與帳號生命週期（C9，21 項）並關閉（5.48；C8-16、
   C8-17、C9-18 跨到 session／傳輸的部分延後），auth 完成。S53 審計 session 生命週期（C10，15 項）與傳輸（C11，10 項）
-  並關閉（5.49；C10-15 接受現狀），session／傳輸（D1）完成。其他上下文尚未做語義退出審計，下一個是 federation。
-- workspace 測試 4,290 個（S53 的 `be4bc876`），其中 643 個是 ignored 測試，需要 PostgreSQL、Redis 或其他專用環境，
+  並關閉（5.49；C10-15 接受現狀），session／傳輸（D1）完成。S54 審計 federation 的聯邦權威（C12，7 項）與 S2S 傳輸
+  （C13，5 項）並關閉（5.50），federation 完成。其他上下文尚未做語義退出審計，下一個是 upload。
+- workspace 測試 4,305 個（S54 的 `56fa4d2e`），其中 645 個是 ignored 測試，需要 PostgreSQL、Redis 或其他專用環境，
   由 CI 的專用腳本執行（其中 509 個在 `northstar-db-it`，包括 6 個不在 CI 執行的按需量測情境）。
 - Cargo.lock 485 個套件；migration 到 `0171`；`cargo audit` 忽略 RUSTSEC-2026-0459（SQLx 的 `libsqlite3-sys` 升到 ≥ 0.39
   前保留）、RUSTSEC-2026-0543 與 RUSTSEC-2026-0542（`object_store` 經 chrono／humantime 引入，`cargo deny` 有相同例外）。
 
-## 3. 已完成的任務（S0–S53）
+## 3. 已完成的任務（S0–S54）
 
 細節見工程結構藍圖第 5 節的階段表與各盤點小節。
 
@@ -77,6 +78,7 @@
 | S51 | D 的 roster C6、C7：平行唯讀審計名冊與 presence（C6，22 項）和隱私與封鎖（C7，19 項），先只移動地拆分大檔並落地行動者、確切路由、第 15 版確切控制契約與唯讀的通訊政策讀取，再修正 41 項：訂閱轉移型別化與交易內的聯邦回覆、名冊推送的每資源游標與封鎖清單修訂 journal（migration 0165）、presence 的原子提交與 CSI、服務通知 fence、MIX 偏好的鎖順序、注入的時間與 ID、隱私命令與 active 選擇的租約、廣播與 probe 的快照、資源可見性、聯邦 presence 經擁有節點、待處理訂閱 gate、終止與封鎖 presence、房間與 PubSub 的政策 |
 | S52 | D 的 auth C8、C9：平行唯讀審計認證與工作階段權威（C8，20 項）和帳號生命週期（C9，21 項），先只移動地拆分帳號生命週期、註冊、認證與 OMEMO 恢復的大檔，再修正 41 項：開始刪除不可逆與最後一位管理員、帳號權威閘鎖、改密的世代 cutoff、MIX 角色、PEP 訂閱與鎖定房間綁定確切帳號、公開註冊的 admission ledger、入侵撤銷、刪除的租約與確切扇出（migration 0166–0170）、登入 epoch 發佈與延續的世代 fence、FAST 的鎖順序、嘗試處置、授權掃描快照、Bind2 中繼資料、passkey 與 REST 登入、SCRAM 升級、注入的 entropy 與 port 型別；C8-16、C8-17、C9-18 跨到 session／傳輸的部分延後 |
 | S53 | D 的 session／傳輸 D1（C10、C11）：平行唯讀審計工作階段生命週期（C10，15 項）和用戶端傳輸（C11，10 項），先只移動地拆分 SM resume 與 c2s 根模組，再修正 24 項：resume 的完整回滾、暫停的 pending 處置、CSI 延遲佇列倒入 SM 未確認 FIFO、SM 建立的世代鎖與唯讀的 live 綁定 fence（migration 0171）、accept 錯誤分類與退避、TCP 寫入前的撤銷檢查、型別化的 stream 與 BOSH 條件、帶原因的終止（conflict、not-authorized、policy-violation、system-shutdown）、BOSH 來源白名單、IPv6 依網段的 admission、可設定的傳輸期限、checkpoint 逾時保留可恢復性、注入的時鐘與 entropy、SM 擁有者狀態、帳號位址、叢集節點 id 與認證世代型別；C10-15 接受現狀；另修復自 S51 起變慢的聯邦壓力測試與被撤回的 pin-project-lite |
+| S54 | D 的 federation（C12、C13）：唯讀審計聯邦權威（C12，7 項）和 S2S 傳輸（C13，5 項），關閉 12 項：outbox 過期與 FIFO 依租約判斷、admission 的明確 stanza 識別與型別化結果、經本地 router 的退回、受監督的 `federation outbox` 任務、未協商 bidi 的回覆經 outbox、錯誤對錯誤的守衛、遲到的 S2S 確認先套用、型別化的 stanza 錯誤條件、dialback 驗證連線的關閉、單一的處置、託管網域與 host-meta 快取擁有者；另完成 S53 留下的 S2S 與元件 listener 的 accept 分類，runtime 連線池關閉 JIT |
 
 ## 4. 待辦總表
 
@@ -88,8 +90,8 @@
 | A | C1 語義退出第二批（C1-05、07、08、09、12、14、15、16） | 程式 | P0 | 無；A0 先做 | 5.1 | 完成（S46，工程結構藍圖 5.42） |
 | B | C2 的 4 項產品決策與實作（C2-08、09、10、13） | 決策＋程式 | P1 | 使用者決定 | 5.2 | 完成（S47，工程結構藍圖 5.43） |
 | C | 接近行數上限的檔案預先拆分 | 結構 | P0（隨 A 一起） | 無 | 5.3 | 完成（S46，工程結構藍圖 5.42） |
-| D | 其他上下文的語義退出審計與修正 | 審計＋程式 | P1 | A 的做法定型 | 5.4 | 進行中：room 完成（S48 的 C3 MUC、S49 的 C4 MIX，工程結構藍圖 5.44、5.45），message 完成（S50 的 C5，5.46），roster／presence／privacy 完成（S51 的 C6、C7，5.47），auth 完成（S52 的 C8、C9，5.48），session／傳輸完成（S53 的 C10、C11，5.49），下一個是 federation |
-| E | `northstar-workflows` 的範圍審查 | 結構 | P2 | D 的審計結果 | 5.5 | 未開始；前提（room、message、roster、auth、session 的審計）已在 S53 完成 |
+| D | 其他上下文的語義退出審計與修正 | 審計＋程式 | P1 | A 的做法定型 | 5.4 | 進行中：room 完成（S48 的 C3 MUC、S49 的 C4 MIX，工程結構藍圖 5.44、5.45），message 完成（S50 的 C5，5.46），roster／presence／privacy 完成（S51 的 C6、C7，5.47），auth 完成（S52 的 C8、C9，5.48），session／傳輸完成（S53 的 C10、C11，5.49），federation 完成（S54 的 C12、C13，5.50），下一個是 upload |
+| E | `northstar-workflows` 的範圍審查 | 結構 | P2 | D 的審計結果 | 5.5 | 未開始；前提（room、message、roster、auth、session、federation 的審計）已在 S54 完成 |
 | F | 服務能力收斂（`ARCH-SVC`） | 程式 | P2 | 無 | 5.6 | 未開始 |
 | G | 資料庫角色分權（`ARCH-DB-ROLE`） | 程式＋migration | P2 | F | 5.7 | 未開始 |
 | H | 叢集與投影的故障證據（`ARCH-CLU*`） | 測試＋環境 | P3 | 隔離 VM | 5.8 | 未開始 |
@@ -98,7 +100,7 @@
 | K | 發佈資格（8.2 的 7 個 gate、R1–R3） | 環境證據 | P3 | 凍結候選版本 | 5.11 | 未開始 |
 | L | 可選產品範圍（XEP-0357、0447/0448、0487） | 產品 | P3 | K | 5.12 | 未開始 |
 
-建議的階段編號（實際編號以開工時為準）：S46 = A＋C（已完成）；S47 = B（已完成）；S48 = D 的 room C3（已完成）；S49 = room C4（MIX，已完成）；S50 = message C5（已完成）；S51 = roster／presence／privacy C6、C7（已完成）；S52 = auth C8、C9（已完成）；S53 = session／傳輸 C10、C11（已完成）；S54 起依 5.4 的順序每個上下文一個階段；
+建議的階段編號（實際編號以開工時為準）：S46 = A＋C（已完成）；S47 = B（已完成）；S48 = D 的 room C3（已完成）；S49 = room C4（MIX，已完成）；S50 = message C5（已完成）；S51 = roster／presence／privacy C6、C7（已完成）；S52 = auth C8、C9（已完成）；S53 = session／傳輸 C10、C11（已完成）；S54 = federation C12、C13（已完成）；S55 起依 5.4 的順序每個上下文一個階段；
 E、F、G、I 在 D 的空檔或之後插入。WP 編號接續 WP-662（本文件）。
 
 ## 5. 各項詳細說明
@@ -188,7 +190,7 @@ R1 的上限是生產檔 1,500 行、測試檔 3,000 行，由 `node scripts/che
 
 ### 5.4 D：其他上下文的語義退出審計
 
-**進度**：room 已審計（S48，C3 MUC 19 項、C4 MIX 19 項；審計報告不入庫）。C3 在 S48、C4 在 S49 全部關閉（見[工程結構藍圖](engineering-structure.zh-TW.md) 5.44、5.45），room 完成。message 在 S50 審計（C5，21 項）並全部關閉（5.46），message 完成。roster／presence／privacy 在 S51 審計（C6 名冊與 presence 22 項、C7 隱私與封鎖 19 項）並全部關閉（5.47），roster 完成。auth 在 S52 審計（C8 認證與工作階段權威 20 項、C9 帳號生命週期 21 項）並關閉（5.48），auth 完成；C8-16 的名稱與 JID 型別、C8-17 的串流識別碼與時鐘、C9-18 的 incarnation 與世代型別併入 D1。session／傳輸（D1）在 S53 審計（C10 工作階段生命週期 15 項、C11 用戶端傳輸 10 項）並關閉（5.49），D1 完成；C8-16、C8-17、C9-18 在 session 的部分由 C10-08、C10-05、C10-14 完成。下一個是 federation（順序 6）。
+**進度**：room 已審計（S48，C3 MUC 19 項、C4 MIX 19 項；審計報告不入庫）。C3 在 S48、C4 在 S49 全部關閉（見[工程結構藍圖](engineering-structure.zh-TW.md) 5.44、5.45），room 完成。message 在 S50 審計（C5，21 項）並全部關閉（5.46），message 完成。roster／presence／privacy 在 S51 審計（C6 名冊與 presence 22 項、C7 隱私與封鎖 19 項）並全部關閉（5.47），roster 完成。auth 在 S52 審計（C8 認證與工作階段權威 20 項、C9 帳號生命週期 21 項）並關閉（5.48），auth 完成；C8-16 的名稱與 JID 型別、C8-17 的串流識別碼與時鐘、C9-18 的 incarnation 與世代型別併入 D1。session／傳輸（D1）在 S53 審計（C10 工作階段生命週期 15 項、C11 用戶端傳輸 10 項）並關閉（5.49），D1 完成；C8-16、C8-17、C9-18 在 session 的部分由 C10-08、C10-05、C10-14 完成。federation 在 S54 審計（C12 聯邦權威 7 項、C13 S2S 傳輸 5 項）並關閉（5.50），federation 完成；S53 留下的 S2S 與元件 listener 的 accept 分類與 S2S 條件型別化一併完成。下一個是 upload（順序 7）。
 
 S19–S30 把各上下文搬成 crate 時，SQL 與交易邊界逐字搬移，沒有逐條檢查快照與競態。C1、C2 的審計都找到 15 項左右的發現，
 其他上下文很可能有同類問題。每個上下文照 C1／C2 的方式做：先唯讀審計（一個 WP，報告不入庫），再依發現切修正 WP。
@@ -307,8 +309,9 @@ S50  D-message C5（已完成）：WP-722 只移動、WP-723 單獨修正、WP-7
 S51  D-roster C6／C7（已完成）：兩份審計並行，WP-738、739 只移動，WP-740–742 契約先行，WP-743–759 平行
 S52  D-auth C8／C9（已完成）：兩份審計並行，WP-765、766 只移動，WP-767–803 依序疊在一條鏈上
 S53  D-session C10／C11（已完成）：兩份審計並行，WP-809、814 只移動，WP-810–832 依序疊在一條鏈上
-S54+ D：每個上下文先審計，再修正；審計可提前並行（唯讀），修正依順序
-     E：D 的 room、message、roster、auth、session 審計已完成，可以開始
+S54  D-federation C12／C13（已完成）：架構負責人審計，WP-834–847 依序疊在一條鏈上
+S55+ D：每個上下文先審計，再修正；審計可提前並行（唯讀），修正依順序
+     E：D 的 room、message、roster、auth、session、federation 審計已完成，可以開始
      F → G：可在 D 的空檔並行（G 的 migration 依領域逐一進行）
      I：隨時可做的小 WP
 K、L：凍結候選版本後
@@ -466,6 +469,12 @@ crate 當成最新（S44 的教訓）。不要在 codex、驗證或 cargo 正在
 - fuzz workspace 用到的 crate 新增依賴時（即使是已鎖定的版本），同時更新 `fuzz/Cargo.lock`；離線 CI 不執行
   `cargo check --manifest-path fuzz/Cargo.toml --bins --locked`，只有 CI 的 rust-quality 會失敗（S53 的 WP-832：
   auth-core 依賴 serde）。
+- 前一階段的盤點留給本階段的項目（「尚未處理」中指名本上下文的部分），在審計開始時列入清單；S54 的審計漏了 S53 留下的
+  S2S 與元件 listener 的 accept 分類，寫盤點時才補上（WP-847）。
+- 新增服務任務時，同時更新架構門禁的服務任務清單（`check-architecture-boundaries.mjs`）、[程式責任](../PROGRAM_RESPONSIBILITIES.md)、
+  `catalog/runtime-experiments.json` 與它的自我測試的項目數；缺一個都只在門禁或其自我測試失敗（S54 的 WP-841）。
+- `tokio::select!` 等巨集內的程式碼不被 rustfmt 格式化，型別改變後留下的多餘借用只有 clippy 抓得到；改函式的參數型別
+  時，搜尋巨集內的呼叫點，接鏈前跑過受影響 crate 的 clippy（S54 的 WP-840）。
 
 ### 9.4 委派
 

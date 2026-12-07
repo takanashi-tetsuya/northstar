@@ -121,6 +121,21 @@ Migration triggers make storage-job and cleanup-queue identity fields
 immutable; only lease, retry time, attempt count and sanitized error text may
 change.
 
+The post-body handoffs, recording the stage and releasing a claim, take the
+capacity ledger with NOWAIT after the client has sent the whole body. A
+collision is retried up to six times with jittered backoff, under one second
+in total, before the request answers 503; no lock is held while waiting. When
+lease renewal gives up, PUT releases its claim before it asks the client to
+retry in one second, so the retry can reclaim the slot instead of waiting for
+the lease to lapse. A node whose storage backend differs from the slot's
+refuses the PUT before reading the body.
+
+The `acquired` row of `northstar_upload_claim_slot` reports the slot's object
+key and version from before the claim and reuses `retry_after_seconds` for the
+remaining PUT window. The edge derives the attempt's keys from the returned
+claim and `northstar_upload_record_stage` re-verifies them, so those locator
+columns carry no authority.
+
 The worker scans bounded PostgreSQL queues (`LIMIT 4` per queue claim and a
 bounded expired-row batch). It never lists an S3 bucket. Local startup retains
 one bounded, canonical `.part` name scan solely to upgrade/recover legacy local
@@ -157,8 +172,9 @@ credentials. The runtime role cannot mutate upload queues; the storage role
 owns the bounded upload-storage operations and has no general application-table
 write access. See [database roles](DATABASE_ROLES.md).
 
-New-slot admission evaluates `pending + debt`, locks that one row with a 50 ms lock timeout (then
-the account row in fixed order), enforces configured retained-file/byte
+New-slot admission evaluates `pending + debt`, locks that one row with NOWAIT
+(then the owner's account row, also NOWAIT, in fixed order), refuses a
+disabled owner, enforces configured retained-file/byte
 ceilings and stops at 75% of the configured durable job ceiling. On first
 startup PostgreSQL binds `UPLOAD_STORAGE_MAX_PENDING_JOBS` (128–100,000), a
 25% recovery reserve and the independent 100,000-row disaster ceiling; every
@@ -166,11 +182,26 @@ later node must match that immutable policy generation. The reserved quarter
 is for promotion and mandatory deletion; at the configured hard ceiling those maintenance
 transactions fail closed and leave the slot/obligation durable for a later
 bounded pass rather than creating untracked work. Per-account quotas include
-expired/deleting rows until physical reconciliation. Due cleanup debt and its
+expired/deleting rows until physical reconciliation: their bytes and cleanup
+debt are real until the worker confirms removal, so a deleted file returns its
+quota only after its storage cleanup completes. Due cleanup debt and its
 oldest age are queried through bounded indexed windows and affect readiness.
 During migration, legacy cleanup rows obtain `expected_size` from their
 matching slot. If any orphan has no recoverable size, migration fails with an
 operator-repair error; it never records unknown historical debt as zero.
+
+Reservation has typed outcomes (migration 0172). A disabled owner, including
+an account quiesced for deletion, is refused with
+`northstar_upload_reserve_owner_inactive`, and the XEP-0363 request receives
+`forbidden` (`auth`). Exhausted quota or capacity is not admitted and receives
+`resource-constraint` (`wait`). A NOWAIT collision on the ledger or the owner
+row is raised as SQLSTATE `55P03` after the savepoint has released both locks;
+it also receives `resource-constraint` (`wait`) but is logged separately, so a
+busy database is not mistaken for a full deployment. Claim applies the same
+owner check: a new write into a disabled owner's slot is rejected, while a
+replay of an already committed upload carries no new bytes and is unchanged.
+Re-enabling the account makes its pending slots writable again within their
+PUT window.
 
 A legacy migration is allowed to discover more obligations than either the
 requested deployment limit or the absolute disaster ceiling. Binding the
@@ -193,7 +224,12 @@ queue row.
 
 Existing account/data-lifecycle legal-hold gates remain authoritative: a held
 account cannot enter the destructive account-deletion path. Object storage is
-not an independent legal-hold database. Provider Object Lock, retention and
+not an independent legal-hold database. Legal holds freeze message and
+archive state only: upload slots still expire, and their owners may still
+delete them, while a hold covers the account. XEP-0363 files are usually
+end-to-end encrypted blobs with their own retention, so a deployment that must
+preserve them under a hold needs provider retention for that namespace.
+Provider Object Lock, retention and
 backup policies must be aligned with the application's legal policy; a
 provider-enforced retention error keeps the cleanup row pending and readiness
 observable rather than pretending deletion completed.
@@ -204,6 +240,15 @@ marker. By default, Northstar uses a signed version-qualified DELETE for a
 non-null provider version, then verifies that exact version is absent. This
 also removes noncurrent versions without hiding a newer object. Provider
 retention and Object Lock can still defer cleanup.
+
+An attempt key `objects/<upload UUID>/<attempt UUID>` learns its version only
+when the stage is recorded, so releasing a claim, a takeover, and deleting or
+expiring a `writing` slot queue cleanup with no version. The key is written
+once by exactly one claim, and PostgreSQL fences that attempt dead before such
+cleanup exists. In exact-version mode the worker therefore resolves the key's
+current version with HEAD and deletes exactly that version; absence reports
+nothing removed, and the absence quiet window still catches a late multipart
+completion. A HEAD that returns no provider version keeps the cleanup debt.
 
 An unversioned compatible store returns no version identifier. Northstar still
 binds the canonical attempt key, exact size and SHA-256 and fails closed on a
@@ -394,6 +439,10 @@ from being polled. PUT capacity cannot be consumed to exhaust the GET guard.
 Northstar is not a full bandwidth-shaping CDN: public deployments should put
 an authenticated, origin-shielding CDN/reverse proxy in front, preserve the
 application authorization boundary, and apply egress/range/cache policy there.
+GET answers `Cache-Control: private, max-age=<remaining slot lifetime>,
+immutable`: a user DELETE cannot purge shared caches, so only the requesting
+client may keep the bytes. An edge cache that stores uploads is an explicit
+operator choice and must purge on deletion.
 The database committed gate remains authoritative, so direct public bucket
 URLs must stay disabled.
 

@@ -274,6 +274,10 @@ S34 後（[工程結構藍圖](engineering-structure.zh-TW.md) 5.30）：`Server
   仍過期並退回；未協商 bidi 的回覆經 outbox 由出站串流送出，不以錯誤回覆錯誤，有效的 S2S 確認先套用；stanza 錯誤條件
   型別化；outbox 處置、託管網域與 host-meta 快取各只有一個擁有者，HTTP framing 在 S2S edge；S2S 與元件 listener 分類
   accept 錯誤；runtime 連線池關閉 JIT。C12 與 C13 的 12 項發現關閉，federation 完成。
+- S55 後（[工程結構藍圖](engineering-structure.zh-TW.md) 5.51）：停用（含刪除靜止中）的擁有者不能預留 slot，也不能寫入
+  先前取得的 slot，已提交上傳的重播不變；預留的結果型別化（已預留、配額或容量不足、資料庫忙碌、擁有者停用），XEP-0363
+  依結果選擇錯誤條件；收到本體後的交接對容量 ledger 的衝突有界重試，放棄寫入時釋放 claim，後端在讀本體前比對；下載只
+  允許私有快取；S3 沒有記錄版本的 attempt 以 HEAD 解析當前版本後精確刪除。C14 與 C15 的 10 項發現關閉，upload 完成。
 
 ## 5. 遷移順序
 
@@ -313,6 +317,7 @@ S34 後（[工程結構藍圖](engineering-structure.zh-TW.md) 5.30）：`Server
 | S52 C8/C9 語義退出 | 平行唯讀審計認證與工作階段權威（C8，20 項）與帳號生命週期（C9，21 項），先只移動地拆分帳號生命週期、註冊、認證與 OMEMO 恢復的大檔，再修正刪除的不可逆、租約、outbox 與確切扇出、帳號權威閘鎖、改密的世代 cutoff、MIX 角色、PEP 訂閱與鎖定房間的帳號綁定、註冊的 admission ledger 與提交的設定、OMEMO 恢復的期限、入侵撤銷、登入 epoch 發佈、延續的世代 fence、FAST 的鎖順序、嘗試處置、授權掃描的快照、Bind2 中繼資料、passkey 與 REST 登入、SCRAM 升級、注入的 entropy 與 port 型別；C9-02、03、08、11、16 與 C8-14、15 依使用者的決定 | 每個修正都有競態或並發的資料庫測試；不受決定影響的 stanza、錯誤條件與儲存格式不變；migration 0166–0170 依序套用、不需排空；全部門禁與完整 CI 通過。已完成（WP-761–804，見[工程結構藍圖](engineering-structure.zh-TW.md) 5.48） |
 | S53 C10/C11 語義退出 | 平行唯讀審計工作階段生命週期（C10，15 項）與用戶端傳輸（C11，10 項），先只移動地拆分 SM resume 與 c2s 根模組，再修正 resume 的回滾、暫停的 pending 處置、CSI 延遲佇列、SM 建立的世代鎖與唯讀的 live 綁定 fence、accept 錯誤、TCP 寫入前的撤銷檢查、stream 與 BOSH 條件、帶原因的終止、BOSH 來源、IPv6 admission、傳輸期限、checkpoint 逾時、注入的時鐘與 entropy、SM 擁有者狀態、帳號位址、叢集節點 id 與認證世代型別；C10-03、06 與 C11-02、03、04 依使用者的決定，C10-15 接受現狀 | 每個修正都有單元、並發或資料庫測試；不受決定影響的 stanza、錯誤條件與儲存格式不變；migration 0171 套用後舊程序可繼續運作；全部門禁與完整 CI 通過。已完成（WP-805–833，見[工程結構藍圖](engineering-structure.zh-TW.md) 5.49） |
 | S54 C12/C13 語義退出 | 唯讀審計聯邦權威（C12，7 項）與 S2S 傳輸（C13，5 項），修正 outbox 過期與 FIFO 的租約判斷、遲到的 S2S 確認、錯誤對錯誤的守衛、dialback 驗證連線的關閉、stanza 錯誤條件型別、admission 的 stanza 識別與結果、經本地 router 的退回、受監督的 outbox 任務、單向串流的回覆、單一的處置與託管網域、host-meta 的 HTTP framing 與快取擁有權，並完成 S53 留下的 S2S 與元件 listener 的 accept 分類；使用者授權架構負責人選擇各項方案，C13-05 的無 type IQ 由既有驗證處理；另讓 runtime 連線池關閉 JIT | 每個修正都有單元或資料庫測試；不受決定影響的 stanza、錯誤條件與儲存格式不變；沒有 migration；全部門禁與完整 CI 通過。已完成（WP-834–848，見[工程結構藍圖](engineering-structure.zh-TW.md) 5.50） |
+| S55 C14/C15 語義退出 | 唯讀審計上傳寫入權威（C14，7 項）與上傳清理（C15，3 項），修正停用擁有者的預留與寫入、預留爭用與配額的區分、收到本體後的交接重試、續約放棄時的 claim 釋放、後端比對的時機、下載的快取範圍與 S3 沒有記錄版本的 attempt 清理；使用者授權架構負責人選擇各項方案，C14-06、C15-02、C15-03 只寫入文件 | 每個修正都有單元或資料庫測試；不受決定影響的 stanza、錯誤條件與儲存格式不變；migration 0172 只取代兩個既有能力，全部節點一起升級；全部門禁與完整 CI 通過。已完成（WP-849–853，見[工程結構藍圖](engineering-structure.zh-TW.md) 5.51） |
 
 與其他計劃的關係：模組化執行計劃的 C1（PubSub）與 C2（MAM）是語義上的重構，在對應上下文搬進新 crate 後於新
 結構中進行；D1 由 S18 與 S30 吸收；R1–R3 不受影響。

@@ -156,6 +156,7 @@ WP-495 後，operation runtime 的現行位置為
 | S52 C8/C9 語義退出 | WP-761–804 | 平行唯讀審計認證與工作階段權威（WP-761，C8 的 20 項）與帳號生命週期（WP-762，C9 的 21 項）後修正：先只移動地拆分帳號生命週期、註冊、認證與 OMEMO 恢復的大檔（WP-765、766）；開始刪除不可逆並保留最後一位管理員（WP-767，migration 0166）；鎖定房間、MIX 角色與 PEP 訂閱綁定確切帳號（WP-768、771、772，migration 0167、0168）；帳號權威閘鎖排在所有帳號鎖之前（WP-769）；改密的 teardown 以提交世代為 cutoff（WP-770）；邀請屬於部署（WP-773）；bootstrap 管理員的並行啟動（WP-774）；公開註冊的 admission ledger、以提交的設定判斷註冊、可解除的拒絕保留 PoW 標記（WP-775–777，migration 0169）；OMEMO 恢復的期限與重播（WP-778、779）；入侵撤銷（WP-780，migration 0170）；刪除的租約、outbox 與確切扇出（WP-781–784）；登入 epoch 發佈與延續的世代 fence（WP-785、786）；FAST 的鎖順序與遺失的回覆（WP-787、790）；嘗試處置與授權掃描的快照（WP-788、789）；Bind2 中繼資料、passkey 的密碼步驟與挑戰、REST 登入重播、SCRAM 升級（WP-791–795）；FAST 與 EXTERNAL 的信任決定（WP-796）；abuse 的推進命令（WP-797）；注入的 entropy（WP-798、799、803）；passkey、FAST 與 teardown 的型別（WP-800–802）；記錄階段（WP-804）。盤點見 5.48 | C8 與 C9 的 41 項發現關閉（C8-16、C8-17、C9-18 跨到 session／傳輸的部分延後）；新增 67 個單元測試與 43 個 ignored 資料庫測試，資料庫測試登記在 CI 執行的既有 runner，合併前在本機 PostgreSQL 全部通過；workspace 測試原有名稱除了 WP-776、789 改寫的兩個之外全部保留；全部門禁、Python 腳本測試、離線 CI 與本機 PostgreSQL protocol integration 通過 |
 | S53 C10/C11 語義退出 | WP-805–833 | 平行唯讀審計工作階段生命週期（WP-806，C10 的 15 項）與用戶端傳輸（WP-807，C11 的 10 項）後修正：先只移動地拆分 SM resume（WP-809）與 c2s 根模組（WP-814）；resume 在 MUC 還原之後失敗時回滾（WP-810）；暫停的 pending 處置（WP-811）；CSI 延遲佇列倒入 SM 未確認 FIFO（WP-812）；SM 建立的世代鎖與唯讀的 live 綁定 fence（WP-813，migration 0171）；accept 錯誤分類、TCP 寫入前的撤銷檢查與 STARTTLS 的憑證快照（WP-815）；型別化的 stream 與 BOSH 條件（WP-816、817）；傳輸的時鐘與 entropy（WP-818）；移除未使用的 SM 參數（WP-819）；SM IP 政策、撤銷 drain 與續約越過單一失敗（WP-820）；BOSH 來源白名單（WP-821）；IPv6 依網段的 admission（WP-822）；帶原因的終止（WP-825）；工作階段 entropy 與快照估算失敗的重設（WP-826）；移除未使用的終止 presence 授權路徑（WP-827）；可設定的用戶端期限（WP-828）；SM 擁有者狀態、teardown 範圍、帳號位址與叢集節點 id 型別化（WP-829、830）；checkpoint 逾時保留可恢復性（WP-831）；認證世代型別化（WP-832）；維護：tracing 擷取的 flake（WP-805）、聯邦壓力測試的 JIT 退化（WP-808）、SM 資料庫套件的隔離 schema（WP-823）、被撤回的 pin-project-lite（WP-824）；記錄階段（WP-833）。盤點見 5.49 | C10 與 C11 的 25 項發現關閉（C10-15 接受現狀）；新增 52 個單元測試與 3 個 ignored 資料庫測試，資料庫測試登記在 CI 執行的既有 runner，合併前在本機 PostgreSQL 全部通過；workspace 測試原有名稱除了隨行為或介面改寫或移除的 10 個之外全部保留；全部門禁、Python 腳本測試、離線 CI、本機 PostgreSQL protocol integration 與聯邦、MIX 聯邦壓力測試通過 |
 | S54 C12/C13 語義退出 | WP-834–848 | 架構負責人唯讀審計聯邦權威（C12 的 7 項）與 S2S 傳輸（C13 的 5 項，報告不入庫）後修正：outbox 過期與 FIFO 依租約判斷（WP-834）；遲到與失去租約的 S2S 確認先套用（WP-835）；不以錯誤回覆錯誤（WP-836）；dialback 驗證連線正常關閉（WP-837）；型別化的 stanza 錯誤條件（WP-838）；admission 的 stanza 識別與型別化結果（WP-839）；放棄的 stanza 經本地 router 退回（WP-840）；受監督的 `federation outbox` 任務（WP-841）；未協商 bidi 的回覆經 outbox（WP-842）；outbox 處置與託管網域只定義一次（WP-843）；host-meta 的 HTTP framing 移到 S2S edge（WP-844）、快取歸節點擁有（WP-845）；S2S 與元件 listener 的 accept 分類（WP-847，S53 的延續）；維護：runtime 連線池關閉 JIT（WP-846）；記錄階段（WP-848）。盤點見 5.50 | C12 與 C13 的 12 項發現關閉（C13-05 的無 type IQ 由既有驗證處理）；新增 13 個單元與整合測試，以及 2 個 ignored 資料庫測試，資料庫測試登記在 CI 執行的既有 runner，合併前在本機 PostgreSQL 全部通過；workspace 測試原有名稱除了 WP-835、WP-838 隨行為改名的 2 個之外全部保留（2 個 host-meta 測試隨 WP-844 移到 S2S edge）；全部門禁、Python 腳本測試、離線 CI、本機 PostgreSQL protocol integration 與聯邦、MIX 聯邦壓力測試通過 |
+| S55 C14/C15 語義退出 | WP-849–853 | 架構負責人唯讀審計上傳寫入權威（C14 的 7 項）與上傳清理（C15 的 3 項，報告不入庫）後修正：停用擁有者的預留與 claim 及型別化的預留結果（WP-849，migration 0172）；收到本體後的交接對 `55P03` 有界重試（WP-850）；續約放棄時釋放 claim、讀本體前檢查後端、下載只允許私有快取（WP-851）；S3 沒有記錄版本的 attempt 以 HEAD 解析後精確刪除（WP-852）；文件與記錄階段（WP-853）。盤點見 5.51 | C14 與 C15 的 10 項發現關閉（C14-06、C15-02、C15-03 只寫入文件）；新增 3 個單元測試與 1 個 ignored 資料庫測試，資料庫測試登記在 CI 執行的既有 runner，合併前在本機 PostgreSQL 全部通過；workspace 測試原有名稱除了 WP-852 隨行為改名的 1 個之外全部保留；全部門禁、Python 腳本測試、離線 CI、本機 PostgreSQL protocol integration 與聯邦、MIX 聯邦壓力測試通過 |
 
 獨立於結構工作的已知缺陷另以 `BUG-xx` 工作包處理。BUG-01（`operation_runtime::run_one`
 取消時 lease heartbeat 未停止）已修正；修正會讓檔案超過行數預算，因此先以 WP-31 把該檔測試
@@ -2826,6 +2827,82 @@ WP-835 把 `acknowledgement_requires_fenced_delete` 改名為
 新增 13 個單元與整合測試，以及 2 個 ignored 資料庫測試，資料庫測試登記在 CI 執行的既有 runner。Cargo.lock 仍是 485 個
 套件，沒有新的 migration（共 170 項）。
 
+### 5.51 S55 盤點：上傳語義退出（`15951325b797d6e13d87446bbde2129ce0dd0c20`）
+
+S55 依[後續路線圖](next-steps-roadmap.zh-TW.md)處理 D 的第七個上下文 upload。架構負責人先唯讀審計兩部分（C14 上傳寫入
+權威：slot 預留、bearer claim、租約與續約、stage 交接、PUT edge 與下載，7 項；C15 上傳清理：storage job、清理佇列、S3
+版本、legal hold 與配額，3 項；報告不入庫，不另編 WP）。使用者授權架構負責人自行選擇各項的建議方案（2026-12-07），
+選擇記在下方的「新決定」。WP-849–852 各負責一組發現，依序疊在一條鏈上；WP-853 補文件並記錄階段。C14 與 C15 的 10 項
+發現至此關閉：C14-06、C15-02、C15-03 只寫入文件（見「與審計的差異」）。Codex 額度用盡且 agy 不可用，程式修改由架構
+負責人直接實作（第 6 節第 11 點）。
+
+| WP | 內容 |
+| --- | --- |
+| WP-849 | C14-01、C14-02：migration 0172 取代 `northstar_upload_reserve_slot` 與 `northstar_upload_claim_slot`（簽章與權限不變）。預留在既有的 NOWAIT 擁有者列鎖下讀 `is_disabled`，停用（含刪除靜止中）的擁有者以型別化的 `northstar_upload_reserve_owner_inactive` 拒絕；NOWAIT 衝突在 savepoint 釋放 ledger 後以 `55P03` 重新拋出，不再併入配額的 false。claim 拒絕寫入停用擁有者的 slot，已提交上傳的重播不帶新位元組、不變。兩者重新綁定安裝 schema 的 search_path 並驗證。預留 port 回傳 `UploadReservationOutcome`（`Reserved`、`NotAdmitted`、`Busy`、`OwnerInactive`），`UploadSlotAdmission` 增加 `Busy` 與 `OwnerInactive`；XEP-0363 對停用回 `forbidden`（`auth`）、對忙碌仍回 `resource-constraint`（`wait`）並分開記錄。新的資料庫測試涵蓋停用擁有者的預留、待寫 slot 的 claim、已提交的重播與重新啟用，登記在 `upload-db-wsl.sh`；擁有者列爭用的測試改為期待 `55P03`；遷移版本門禁固定 0172 的片段 |
+| WP-850 | C14-03：收到整個本體後的 `record_upload_stage` 與 `release_upload_claim` 對 `55P03` 最多重試 6 次，抖動的指數退避合計不到一秒，與租約續約同形；每次都是新的語句，等待時不持有鎖，其他錯誤與最後一次衝突照原樣回傳。重試判斷不再只限測試，adapter 以一般依賴使用 tokio 的計時器 |
+| WP-851 | C14-04：續約放棄（爭用重試用盡或資料庫錯誤）時，PUT 先盡力釋放 claim 再回一秒後重試；已失去的租約不屬於自己，釋放會忽略。C14-05：儲存後端不符改在讀本體前檢查，釋放 claim 後照舊回 500。C14-07：GET 的 `Cache-Control` 由 `public` 改為 `private, max-age=<剩餘時間>, immutable`；GET 測試固定新值 |
+| WP-852 | C15-01：S3 的 attempt key `objects/{id}/{attempt}` 只在記錄 stage 時得知版本；釋放、接手與 `writing` slot 的刪除或過期都以沒有版本的清理排入。精確版本模式的 `abort` 沒有版本時以 HEAD 解析該 key 的當前版本並精確刪除，不存在時回報沒有移除（既有的 300 秒缺席靜默期仍會抓到晚到的完成），HEAD 沒有供應商版本時仍拒絕；qualified-unversioned 模式不變。清理 worker 對 key 正是自己 attempt key 且沒有記錄版本的 S3 tombstone 改走 attempt 清理（`unrecorded_s3_attempt`），不再 key-only 刪除。S3 測試改名並涵蓋缺席與無版本，worker 測試涵蓋只有這種 tombstone 走 attempt 清理 |
+| WP-853 | C14-06、C15-02、C15-03 寫入[上傳儲存](../UPLOAD_STORAGE.md)；已知問題新增 `ARCH-UPLOAD-WRITE-AUTHORITY` 並收窄 `PROVIDER-S3`；記錄階段 |
+
+讀寫規則：
+
+- 擁有者狀態：停用與刪除靜止都更新擁有者列；預留在 NOWAIT 擁有者列鎖下讀它，claim 在寫入前檢查它。停用的擁有者不會
+  得到新的 slot 或新的位元組，已提交上傳的重播不變；重新啟用後待寫的 slot 在 PUT 視窗內可再寫。
+- 預留結果：配額或容量不足、資料庫忙碌與擁有者停用是不同的型別化結果，呼叫者依結果選擇 stanza 錯誤條件；NOWAIT 衝突
+  一律在 savepoint 釋放鎖之後回報。
+- 交接：收到本體後的 stage 記錄與 claim 釋放對容量 ledger 的衝突有界重試；PUT 在放棄寫入時釋放自己的 claim；後端在讀
+  本體前比對。
+- 清理：S3 attempt key 只由一次 claim 寫入，資料庫先 fence 該 attempt 再排入清理，因此沒有記錄版本時以 HEAD 解析並精確
+  刪除；精確版本模式不以 key-only DELETE 清理。
+- 快取：上傳的下載只允許請求的用戶端快取；共享快取由營運方在 edge 明確設定並負責刪除時清除。
+
+部署：
+
+- migration 0172（共 171 項）只取代兩個既有的 storage 能力，簽章、exact grants 與 Redis、叢集契約、設定都不變。
+- 混版期間舊節點把型別化的停用拒絕與 `55P03` 當作預留錯誤，回 `internal-server-error`，不是 `forbidden` 或
+  `resource-constraint`；全部節點一起升級。
+
+線上行為的改變：
+
+- 停用或刪除中的帳號請求 slot 收到 `forbidden`（`auth`），以前得到 slot；對先前取得的 slot 的 PUT 收到 401（與錯誤
+  token 相同），以前寫入成功；已提交上傳的重送仍被接受。
+- 資料庫忙碌時的 slot 請求仍回 `resource-constraint`，但記錄為忙碌而不是配額用盡。
+- 收到整個本體後遇到一次容量鎖衝突不再回 503 並讓用戶端重送整個檔案；續約放棄時一秒後的重試可以重新取得 slot，不必
+  等租約過期；後端不符在讀本體前就拒絕。
+- 下載回應是 `private`，共享快取不再在擁有者刪除後繼續提供檔案。
+- 版本化 S3 上被中斷的上傳（用戶端中止、長度不符、過期、接手）被清除並釋放容量，以前約 13 小時後 dead-letter。
+
+其他 stanza、錯誤條件、儲存的編碼與 wire 格式都不變。
+
+與審計的差異：
+
+- C14-06：claim 的 `acquired` 列帶 claim 前的物件 key 與版本，並以 `retry_after_seconds` 表示剩餘的 PUT 視窗。edge 由
+  回傳的 claim 自行推導 attempt 的 key，`northstar_upload_record_stage` 重新驗證，這些欄位沒有權威；接受現狀，只寫入文件。
+- C15-02：legal hold 只凍結訊息與封存狀態，上傳 slot 仍會過期、仍可由擁有者刪除；需要在 hold 下保存上傳的部署以供應商
+  的保留設定處理。只寫入文件與已知問題。
+- C15-03：配額計入刪除中與已過期未清除的 slot，位元組與清理債務在 worker 確認移除前是真實的；只寫入文件。
+
+尚未處理：無版本供應商與未完成 multipart 的資格仍是 `PROVIDER-S3`；auth-core 憑證紀錄與串流 local route 的 i64 世代、
+認證 DTO 的帳號名稱與 JID（5.49）；叢集確切 IQ 的信封仍不帶請求者的帳號與連線 fence；`clippy::too_many_arguments`
+豁免改成參數結構；D 的下一個上下文依 5.4 的順序是 abuse 與 operations。
+
+新決定（使用者授權架構負責人選擇，2026-12-07）：
+
+- 停用的擁有者不能預留或寫入，已提交的重播不變（C14-01，WP-849）。
+- 預留的爭用是獨立的忙碌結果，不是配額用盡（C14-02，WP-849）。
+- 收到本體後的交接對 `55P03` 有界重試（C14-03，WP-850）；續約放棄時釋放 claim、讀本體前檢查後端（C14-04、05，WP-851）。
+- 下載只允許私有快取（C14-07，WP-851）。
+- S3 沒有記錄版本的 attempt 以 HEAD 解析後精確刪除（C15-01，WP-852）。
+
+S55 後最大的生產檔仍是 `northstar-session-postgres` 的 `capacity.rs`（1,391 行）。upload 的 `s3.rs` 由 1,175 行增為
+1,208 行、`worker.rs` 由 1,207 行增為 1,231 行、HTTP edge 的 `upload.rs` 由 808 行增為 821 行、upload-xmpp 的 `lib.rs`
+由 219 行增為 298 行；最大的測試檔仍是 `stage4_replay/tests.rs`（2,742 行）。workspace 測試由 4,305 個增為 4,308 個
+（ignored 由 645 個增為 646 個，其中 509 個在 `northstar-db-it`）。WP-852 把
+`versionless_attempt_cleanup_remains_pending_after_late_appearance` 改名為
+`unrecorded_attempt_cleanup_waits_for_absence_and_refuses_unversioned_objects`，是行為本身改了（缺席的 attempt 不再是
+錯誤）。新增 3 個單元測試與 1 個 ignored 資料庫測試，資料庫測試登記在 CI 執行的既有 `upload-db-wsl.sh`。Cargo.lock 仍是
+485 個套件（upload-xmpp 以 dev 依賴使用已鎖定的 tokio），新增 migration 0172，共 171 項。
+
 ## 6. 委派與驗收協議
 
 角色：**架構負責人**撰寫 WP 規格、執行全部驗證並審閱差異；**程式修改**由 Antigravity CLI（`agy`）執行，S8–S13 改由 Codex CLI 執行（第 8 點），S14 起回到 agy（第 9 點），S31 的 WP-483 起 agy 額度用盡，再改由 Codex CLI 執行（第 10 點）。
@@ -3953,3 +4030,8 @@ Stage 證據仍綁定其原提交。
 | WP-846 | 完成：runtime 連線池的工作階段關閉 PostgreSQL JIT | 見 `git log --grep '\[WP-846\]'` |
 | WP-847 | 完成：S2S 與元件 listener 經 `accept_or_back_off` 分類 accept 錯誤 | 見 `git log --grep '\[WP-847\]'` |
 | WP-848 | 完成：記錄 S54 的階段與盤點（5.50）、目標架構第 4、5 節、執行計劃的 C12／C13 列、已知問題的 `ARCH-FEDERATION-AUTHORITY` 與路線圖的狀態。WP-834–847 接成一條鏈驗證：fmt、clippy、受影響 18 個 crate 的單獨建置與測試、workspace 測試（4,305 個）與名稱比對、全部門禁與 Python 腳本測試等於基準、Stage 4 lanes、fuzz 的 `--locked` 檢查、node 腳本測試、離線 CI、本機 PostgreSQL 上 10 個資料庫 runner、5 個 PostgreSQL protocol integration 腳本，以及聯邦與 MIX 聯邦壓力測試。接鏈抓到 WP-839 讓架構門禁的 MIX admission 呼叫式失效、WP-841 的服務任務清單與 runtime 實驗目錄、WP-843 的兩個匯入（未使用的 `prepare_domainpart` 與只在測試匯入的 `hosted_s2s_domain`），以及 WP-840 在 `tokio::select!` 內的兩個多餘借用（rustfmt 不格式化巨集內容，只有 clippy 抓到），修正併入對應的 WP；聯邦壓力測試另抓到 fixture 的 S2S 串流管理檢查仍在未協商 bidi 的串流上等回覆，fixture 改為確認該串流沒有 stanza 回來、等回覆經 outbox 送出，再在 bidi 串流上檢查計數、範圍與 Jingle 注入，併入 WP-842 | 見 `git log --grep '\[WP-848\]'` |
+| WP-849 | 完成：migration 0172 讓預留與 claim 拒絕停用的擁有者，預留的爭用以 `55P03` 回報，預留結果型別化（C14-01、C14-02） | 見 `git log --grep '\[WP-849\]'` |
+| WP-850 | 完成：收到本體後的 stage 記錄與 claim 釋放對 `55P03` 有界重試（C14-03） | 見 `git log --grep '\[WP-850\]'` |
+| WP-851 | 完成：續約放棄時釋放 claim、讀本體前檢查後端、下載回應改為 `private`（C14-04、C14-05、C14-07） | 見 `git log --grep '\[WP-851\]'` |
+| WP-852 | 完成：S3 沒有記錄版本的 attempt 以 HEAD 解析當前版本後精確刪除，清理 worker 對這種 tombstone 走 attempt 清理（C15-01） | 見 `git log --grep '\[WP-852\]'` |
+| WP-853 | 完成：C14-06、C15-02、C15-03 寫入上傳儲存文件；記錄 S55 的階段與盤點（5.51）、目標架構第 4、5 節、執行計劃的 C14／C15 列、已知問題的 `ARCH-UPLOAD-WRITE-AUTHORITY` 與 `PROVIDER-S3`、CHANGELOG 與路線圖的狀態。WP-849–852 接成一條鏈驗證：fmt、clippy、受影響 8 個 crate 的單獨建置與測試、workspace 測試（4,308 個）與名稱比對、全部門禁與 Python 腳本測試等於基準、Stage 4 lanes、fuzz 的 `--locked` 檢查、node 腳本測試、離線 CI、本機 PostgreSQL 上 7 個資料庫 runner、5 個 PostgreSQL protocol integration 腳本，以及聯邦與 MIX 聯邦壓力測試。接鏈抓到 WP-849 漏改 `role_attestation/tests.rs` 寫死的 ledger 版本（9.3 已記載的教訓）與 upload-xmpp 新增 tokio dev 依賴後的生成依賴圖，修正併入 WP-849 | 見 `git log --grep '\[WP-853\]'` |

@@ -307,6 +307,24 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   it resumable. The stanza was already counted in the acknowledged `h`, but
   the connection previously closed with `internal-server-error`, dropped the
   reply and refused resumption.
+- Refuse new uploads from a disabled account, including one being deleted:
+  a slot request is answered with `forbidden` and a PUT into a slot issued
+  earlier is rejected, while re-sending an upload that already completed is
+  still accepted (migration 0172). A slot request refused because the
+  database was busy is still answered with `resource-constraint` but is no
+  longer logged as exhausted quota.
+- Retry the last database step of an upload when another upload briefly
+  holds the capacity lock, instead of answering 503 after the whole file was
+  sent and making the client send it again.
+- Release an upload's claim when its lease renewal gives up, so the client's
+  retry a second later can upload again instead of waiting for the lease to
+  lapse. A node with a different storage backend now refuses the upload
+  before reading the file.
+- Serve uploaded files with `Cache-Control: private`, so shared caches no
+  longer keep serving a file after its owner deletes it.
+- Clean up interrupted uploads on versioned S3 buckets: the attempt's object
+  is found with HEAD and deleted at its exact version, instead of failing for
+  about 13 hours, dead-lettering and keeping its capacity charged.
 
 ## [0.2.0] - Release notes (publication date: GitHub Releases)
 

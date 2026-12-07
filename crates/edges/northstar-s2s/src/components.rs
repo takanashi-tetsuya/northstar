@@ -2,6 +2,7 @@ use crate::host::ComponentHost;
 use anyhow::{Context, Result};
 use northstar_config::{ComponentConnectionMode, ComponentCredential};
 use northstar_federation_application::components::*;
+use northstar_runtime::accept::accept_or_back_off;
 use rand::{rngs::OsRng, RngCore};
 use roxmltree::Document;
 use sha1::Sha1;
@@ -112,7 +113,17 @@ pub async fn serve<H: ComponentHost>(
                     Err(error) => break Err(error),
                 }
             }
-            accepted = listener.accept() => accepted?,
+            accepted = accept_or_back_off(
+                "external component",
+                &cancel,
+                state.connection_actors(),
+                crate::ACCEPT_RESOURCE_BACKOFF,
+                || listener.accept(),
+            ) => match accepted {
+                Ok(Some(connection)) => connection,
+                Ok(None) => break Ok(()),
+                Err(error) => break Err(error),
+            },
         };
         let Ok(connection_permit) = state.try_acquire_component_connection() else {
             state.component_telemetry().connection_failed();

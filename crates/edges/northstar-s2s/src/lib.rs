@@ -18,3 +18,7 @@ pub mod resume;
 mod sm;
 pub mod tls;
 pub mod util;
+
+/// Pause of an S2S or component listener after `accept` ran out of
+/// descriptors, buffers or memory.
+const ACCEPT_RESOURCE_BACKOFF: std::time::Duration = std::time::Duration::from_secs(1);

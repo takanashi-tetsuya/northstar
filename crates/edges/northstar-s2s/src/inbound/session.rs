@@ -1,6 +1,7 @@
 //! Run inbound listeners and connection actors with authenticated stream management and resumption.
 
 use crate::host::S2sHost;
+use northstar_runtime::accept::accept_or_back_off;
 use northstar_xml_builder::XmlElement;
 
 use super::*;
@@ -26,8 +27,14 @@ pub async fn serve_s2s_tls<H: S2sHost>(
     loop {
         tokio::select! {
             _ = cancel.cancelled() => return Ok(()),
-            accepted = listener.accept() => {
-                let (stream, peer) = accepted?;
+            accepted = accept_or_back_off(
+                "S2S Direct TLS",
+                &cancel,
+                state.connection_actors(),
+                crate::ACCEPT_RESOURCE_BACKOFF,
+                || listener.accept(),
+            ) => {
+                let Some((stream, peer)) = accepted? else { return Ok(()) };
                 let Ok(connection_permit) = state.try_acquire_s2s_connection() else {
                     tracing::debug!(%peer, "rejected XMPPS federation connection at the configured capacity limit");
                     continue;
@@ -80,8 +87,14 @@ pub async fn serve<H: S2sHost>(
     loop {
         tokio::select! {
             _ = cancel.cancelled() => return Ok(()),
-            accepted = listener.accept() => {
-                let (stream, peer) = accepted?;
+            accepted = accept_or_back_off(
+                "S2S",
+                &cancel,
+                state.connection_actors(),
+                crate::ACCEPT_RESOURCE_BACKOFF,
+                || listener.accept(),
+            ) => {
+                let Some((stream, peer)) = accepted? else { return Ok(()) };
                 let Ok(connection_permit) = state.try_acquire_s2s_connection() else {
                     tracing::debug!(%peer, "rejected federation connection at the configured capacity limit");
                     continue;

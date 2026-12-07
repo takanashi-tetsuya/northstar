@@ -124,7 +124,7 @@ async fn authenticated_route_recovery_integrates_with_fifo_and_leased_failure_co
         )
         .await
         .unwrap(),
-        northstar_federation_postgres::S2sFailureDisposition::RetryScheduled
+        northstar_federation_core::OutboxFailureDisposition::RetryScheduled
     );
     assert_eq!(
         recover_authenticated_route_heads(&dispatch, &registry, &[], |_| true, 4)
@@ -180,7 +180,7 @@ async fn authenticated_route_recovery_integrates_with_fifo_and_leased_failure_co
         )
         .await
         .unwrap(),
-        northstar_federation_postgres::S2sFailureDisposition::RetryScheduled
+        northstar_federation_core::OutboxFailureDisposition::RetryScheduled
     );
     assert_eq!(
         recover_authenticated_route_heads(&dispatch, &registry, &[], |_| true, 4)
@@ -273,7 +273,7 @@ async fn authenticated_route_recovery_integrates_with_fifo_and_leased_failure_co
             .expect("released row lock must allow the real failure to commit")
             .unwrap()
             .unwrap(),
-        northstar_federation_postgres::S2sFailureDisposition::RetryScheduled
+        northstar_federation_core::OutboxFailureDisposition::RetryScheduled
     );
     assert_eq!(
         recover_authenticated_route_heads(&dispatch, &registry, &[], |_| true, 4)

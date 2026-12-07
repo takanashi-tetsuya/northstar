@@ -271,9 +271,9 @@ pub(super) fn unbound_mix_dispatch(
     local_domain: &str,
 ) -> Option<MixDispatch> {
     let to = CanonicalJid::parse(root.attribute("to").unwrap_or_default()).ok();
-    let target_is_mix = to
-        .as_ref()
-        .is_some_and(|jid| same_s2s_domain(jid.domainpart(), &format!("mix.{local_domain}")));
+    let target_is_mix = to.as_ref().is_some_and(|jid| {
+        classify_hosted_domain(local_domain, jid.domainpart()) == Some(HostedDomain::Mix)
+    });
     let source_is_mix = prepare_domainpart(authenticated_domain).is_ok_and(|domain| {
         domain.strip_prefix("mix.").is_some()
             && CanonicalJid::parse(root.attribute("from").unwrap_or_default())
@@ -372,6 +372,7 @@ pub(super) async fn route_inbound_scoped<H: InboundHost>(
     }
     let from_is_authenticated = authenticated_s2s_sender(&from, authenticated_domain);
     let to_domain = to_jid.domainpart();
+    let to_hosted = classify_hosted_domain(state.local_domain(), to_domain);
     if matches!(authority, InboundRouteAuthority::Component { .. })
         && (!from_is_authenticated || !component_local_target(state, to_domain))
     {
@@ -381,8 +382,7 @@ pub(super) async fn route_inbound_scoped<H: InboundHost>(
             StanzaErrorCondition::NotAuthorized,
         )));
     }
-    let to_is_muc_service =
-        same_s2s_domain(to_domain, &format!("conference.{}", state.local_domain()));
+    let to_is_muc_service = to_hosted == Some(HostedDomain::Conference);
     if to_is_muc_service {
         if !from_is_authenticated {
             return Ok(Some(s2s_stanza_error(
@@ -421,7 +421,7 @@ pub(super) async fn route_inbound_scoped<H: InboundHost>(
     }
     let to_is_upload_service = to_jid.localpart().is_none()
         && to_jid.resourcepart().is_none()
-        && same_s2s_domain(to_domain, &format!("upload.{}", state.local_domain()));
+        && to_hosted == Some(HostedDomain::Upload);
     if matches!(authority, InboundRouteAuthority::Component { .. }) && to_is_upload_service {
         // Upload reservations are owned and quota-accounted by a local user
         // row. An external component domain is authenticated, but is not a
@@ -432,10 +432,10 @@ pub(super) async fn route_inbound_scoped<H: InboundHost>(
             StanzaErrorCondition::NotAuthorized,
         )));
     }
-    let to_is_local_domain = same_s2s_domain(to_domain, state.local_domain());
+    let to_is_local_domain = to_hosted == Some(HostedDomain::Primary);
     let to_is_pubsub_service = matches!(root.tag_name().name(), "iq" | "message")
         && to_jid.localpart().is_none()
-        && same_s2s_domain(to_domain, &format!("pubsub.{}", state.local_domain()));
+        && to_hosted == Some(HostedDomain::PubSub);
     let to_is_component = from_is_authenticated && state.s2s_component_domain_configured(to_domain);
     if from_is_authenticated
         && (to_is_component || to_is_pubsub_service)

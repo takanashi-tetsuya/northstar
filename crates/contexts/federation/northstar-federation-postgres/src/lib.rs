@@ -15,8 +15,9 @@ use uuid::Uuid;
 
 const OUTBOX_ADVISORY_LOCK: i64 = 0x4e53_5332_534f_5554;
 use northstar_federation_core::{
-    ExpiredS2sOutboxItem, FederationAdmission, FederationStanzaIdentity, S2sOutboxCapacityExceeded,
-    S2sOutboxInvalidAdmission, S2sOutboxItem, S2sOutboxPolicy, MAX_S2S_STANZA_BYTES,
+    ExpiredS2sOutboxItem, FederationAdmission, FederationStanzaIdentity, OutboxFailureDisposition,
+    S2sOutboxCapacityExceeded, S2sOutboxInvalidAdmission, S2sOutboxItem, S2sOutboxPolicy,
+    MAX_S2S_STANZA_BYTES,
 };
 
 /// One internally consistent PostgreSQL view of the durable delivery queue.
@@ -75,14 +76,6 @@ pub async fn s2s_outbox_snapshot(
         locked_rows: row.try_get("locked_rows")?,
         component_pending_rows: row.try_get("component_pending_rows")?,
     })
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum S2sFailureDisposition {
-    RetryScheduled,
-    Expired,
-    Dropped,
-    LeaseLost,
 }
 
 /// Observation of one target's FIFO head for a process-local authenticated
@@ -533,7 +526,7 @@ pub async fn fail_s2s_outbox(
     retry_max_seconds: u64,
     max_attempts: i32,
     permanent: bool,
-) -> Result<S2sFailureDisposition> {
+) -> Result<OutboxFailureDisposition> {
     let error = truncate_utf8(error, 2048);
     if permanent || item.attempt_count >= max_attempts {
         let deleted = sqlx::query("DELETE FROM s2s_outbox WHERE id = $1 AND lock_token = $2")
@@ -543,9 +536,9 @@ pub async fn fail_s2s_outbox(
             .await?
             .rows_affected();
         return Ok(if deleted == 1 {
-            S2sFailureDisposition::Dropped
+            OutboxFailureDisposition::Dropped
         } else {
-            S2sFailureDisposition::LeaseLost
+            OutboxFailureDisposition::LeaseLost
         });
     }
 
@@ -569,7 +562,7 @@ pub async fn fail_s2s_outbox(
     .await?
     .rows_affected();
     if updated == 1 {
-        return Ok(S2sFailureDisposition::RetryScheduled);
+        return Ok(OutboxFailureDisposition::RetryScheduled);
     }
 
     let deleted = sqlx::query("DELETE FROM s2s_outbox WHERE id = $1 AND lock_token = $2")
@@ -579,9 +572,9 @@ pub async fn fail_s2s_outbox(
         .await?
         .rows_affected();
     Ok(if deleted == 1 {
-        S2sFailureDisposition::Expired
+        OutboxFailureDisposition::Expired
     } else {
-        S2sFailureDisposition::LeaseLost
+        OutboxFailureDisposition::LeaseLost
     })
 }
 

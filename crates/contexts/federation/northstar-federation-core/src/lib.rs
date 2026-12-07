@@ -4,7 +4,6 @@
 
 use hmac::{Hmac, Mac};
 use northstar_time::{DateTime, Utc};
-use northstar_xmpp_types::prepare_domainpart;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
@@ -19,6 +18,20 @@ pub use admission::{
     FederationAdmission, FederationAdmissionOutcome, FederationAdmissionRejection,
     FederationStanzaIdentity, S2sOutboxInvalidAdmission,
 };
+
+/// What became of a durable outbox row whose delivery attempt failed.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum OutboxFailureDisposition {
+    /// The row is unlocked and due again after its backoff.
+    RetryScheduled,
+    /// The row outlived its expiry and was deleted.
+    Expired,
+    /// The failure was permanent or the attempts are exhausted; the row was
+    /// deleted.
+    Dropped,
+    /// Another dispatcher owns the row now; nothing changed.
+    LeaseLost,
+}
 
 pub const DIALBACK_NS: &str = "jabber:server:dialback";
 pub const STREAM_LIMITS_NS: &str = "urn:xmpp:stream-limits:0";
@@ -201,14 +214,6 @@ pub fn matches_dialback_key(expected: &str, supplied: &str) -> bool {
     expected_mac.verify_slice(&supplied_tag).is_ok()
 }
 
-/// Pure comparison to check if two domains match after RFC 7622 preparation.
-pub fn same_dialback_domain(left: &str, right: &str) -> bool {
-    matches!(
-        (prepare_domainpart(left), prepare_domainpart(right)),
-        (Ok(left), Ok(right)) if left == right
-    )
-}
-
 /// A domain hosted by this server rather than a federated peer.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum HostedDomain {
@@ -242,7 +247,7 @@ pub fn classify_hosted_domain(local_domain: &str, candidate: &str) -> Option<Hos
         (format!("upload.{local_domain}"), HostedDomain::Upload),
     ]
     .into_iter()
-    .find_map(|(domain, hosted)| same_dialback_domain(candidate, &domain).then_some(hosted))
+    .find_map(|(domain, hosted)| wire::same_s2s_domain(candidate, &domain).then_some(hosted))
 }
 
 /// Check if a stanza is within the maximum allowed S2S bytes.
@@ -299,9 +304,10 @@ mod tests {
 
     #[test]
     fn dialback_domain_matching() {
-        assert!(same_dialback_domain("EXAMPLE.COM", "example.com"));
-        assert!(same_dialback_domain("chat.example.org", "CHAT.EXAMPLE.ORG"));
-        assert!(!same_dialback_domain("example.com", "other.com"));
+        use crate::wire::same_s2s_domain;
+        assert!(same_s2s_domain("EXAMPLE.COM", "example.com"));
+        assert!(same_s2s_domain("chat.example.org", "CHAT.EXAMPLE.ORG"));
+        assert!(!same_s2s_domain("example.com", "other.com"));
     }
 
     #[test]

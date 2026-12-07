@@ -1,7 +1,8 @@
 use crate::sm;
+use crate::wire::same_s2s_domain;
 use crate::{
-    same_dialback_domain, AdvertisedStreamLimits, DialbackOutcome, DIALBACK_NS, IO_TIMEOUT,
-    MAX_S2S_STANZA_BYTES, S2S_AUTHENTICATED_IDLE_TIMEOUT, STREAM_LIMITS_NS,
+    AdvertisedStreamLimits, DialbackOutcome, DIALBACK_NS, IO_TIMEOUT, MAX_S2S_STANZA_BYTES,
+    S2S_AUTHENTICATED_IDLE_TIMEOUT, STREAM_LIMITS_NS,
 };
 use anyhow::{Context, Result};
 use northstar_xml_builder::XmlElement;
@@ -300,10 +301,10 @@ fn parse_dialback_response(
         || root.tag_name().namespace() != Some(DIALBACK_NS)
         || root
             .attribute("from")
-            .is_none_or(|domain| !same_dialback_domain(domain, expected_from))
+            .is_none_or(|domain| !same_s2s_domain(domain, expected_from))
         || root
             .attribute("to")
-            .is_none_or(|domain| !same_dialback_domain(domain, expected_to))
+            .is_none_or(|domain| !same_s2s_domain(domain, expected_to))
         || expected_id.is_some_and(|id| root.attribute("id") != Some(id))
     {
         anyhow::bail!("unsolicited or mismatched authoritative dialback response");

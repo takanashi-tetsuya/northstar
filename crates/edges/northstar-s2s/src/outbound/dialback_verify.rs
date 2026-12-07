@@ -34,9 +34,9 @@ pub async fn verify_remote<H: S2sHost>(
         )
         .await?;
     if stream_attribute(&opening, "from")
-        .is_none_or(|domain| !same_dialback_domain(&domain, &originating_domain))
+        .is_none_or(|domain| !same_s2s_domain(&domain, &originating_domain))
         || stream_attribute(&opening, "to")
-            .is_none_or(|domain| !same_dialback_domain(&domain, &receiving_domain))
+            .is_none_or(|domain| !same_s2s_domain(&domain, &receiving_domain))
     {
         anyhow::bail!("authoritative dialback endpoint returned an invalid stream identity");
     }

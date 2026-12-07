@@ -64,7 +64,7 @@ use northstar_federation_application::{FederationDeliveryMode, FederationEnvelop
 use northstar_federation_core::dialback::*;
 use northstar_federation_core::wire::*;
 use northstar_federation_core::{
-    same_dialback_domain, AdvertisedStreamLimits, DialbackOutcome, S2S_AUTHENTICATED_IDLE_TIMEOUT,
+    AdvertisedStreamLimits, DialbackOutcome, S2S_AUTHENTICATED_IDLE_TIMEOUT,
 };
 
 use northstar_federation_application::dispatch::{
@@ -776,10 +776,7 @@ fn envelope_source_domain<R: S2sOutboxDispatchRepository>(
     source
         .filter(|domain| {
             context.component_domain_configured(domain)
-                || same_s2s_domain(domain, context.local_domain())
-                || same_s2s_domain(domain, &format!("pubsub.{}", context.local_domain()))
-                || same_s2s_domain(domain, &format!("conference.{}", context.local_domain()))
-                || same_s2s_domain(domain, &format!("mix.{}", context.local_domain()))
+                || crate::inbound::hosted_s2s_domain(context.local_domain(), domain)
         })
         .unwrap_or_else(|| context.local_domain().to_owned())
 }

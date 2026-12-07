@@ -4,13 +4,7 @@ use anyhow::{Context, Result};
 use northstar_federation_core::{ExpiredS2sOutboxItem, S2sOutboxItem};
 use uuid::Uuid;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum OutboxFailureDisposition {
-    RetryScheduled,
-    Expired,
-    Dropped,
-    LeaseLost,
-}
+pub use northstar_federation_core::OutboxFailureDisposition;
 
 /// A non-authoritative observation. The caller still validates the live route
 /// and exact attempt before issuing the conditional wake operation.

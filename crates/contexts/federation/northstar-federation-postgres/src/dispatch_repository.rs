@@ -36,7 +36,7 @@ impl S2sOutboxDispatchRepository for PostgresS2sOutboxDispatchRepository {
         max_attempts: i32,
         permanent: bool,
     ) -> Result<OutboxFailureDisposition> {
-        let disposition = crate::fail_s2s_outbox(
+        crate::fail_s2s_outbox(
             &self.pool,
             item,
             error,
@@ -45,15 +45,7 @@ impl S2sOutboxDispatchRepository for PostgresS2sOutboxDispatchRepository {
             max_attempts,
             permanent,
         )
-        .await?;
-        Ok(match disposition {
-            crate::S2sFailureDisposition::RetryScheduled => {
-                OutboxFailureDisposition::RetryScheduled
-            }
-            crate::S2sFailureDisposition::Expired => OutboxFailureDisposition::Expired,
-            crate::S2sFailureDisposition::Dropped => OutboxFailureDisposition::Dropped,
-            crate::S2sFailureDisposition::LeaseLost => OutboxFailureDisposition::LeaseLost,
-        })
+        .await
     }
 
     async fn expire(&self, limit: i64) -> Result<Vec<ExpiredS2sOutboxItem>> {

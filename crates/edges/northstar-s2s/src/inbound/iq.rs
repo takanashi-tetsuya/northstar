@@ -190,6 +190,9 @@ async fn answer_or_forward_iq<H: InboundHost>(
         local_admission,
     } = iq;
     let recipient_name = to_jid.localpart();
+    let to_pubsub_service = recipient_name.is_none()
+        && classify_hosted_domain(state.local_domain(), to_jid.domainpart())
+            == Some(HostedDomain::PubSub);
     let Some(child) = child else {
         return Ok(Some(s2s_iq_error(
             id,
@@ -210,12 +213,7 @@ async fn answer_or_forward_iq<H: InboundHost>(
             return Ok(Some(northstar_xml_builder::rewrite::set_to(&result, from)));
         }
     }
-    if to_jid.localpart().is_none()
-        && same_s2s_domain(
-            to_jid.domainpart(),
-            &format!("pubsub.{}", state.local_domain()),
-        )
-    {
+    if to_pubsub_service {
         let reply = match state.handle_pubsub_request(from, kind, child).await {
             Ok(reply) => reply,
             Err(error) if northstar_pubsub_application::is_pubsub_mutation_busy(&error) => {
@@ -311,12 +309,7 @@ async fn answer_or_forward_iq<H: InboundHost>(
             ))
         }
         ("query", "http://jabber.org/protocol/disco#info", "get") => {
-            if to_jid.localpart().is_none()
-                && same_s2s_domain(
-                    to_jid.domainpart(),
-                    &format!("pubsub.{}", state.local_domain()),
-                )
-            {
+            if to_pubsub_service {
                 let reply = state
                     .pubsub_disco_info(from, child.attribute("node"))
                     .await?;
@@ -363,13 +356,7 @@ async fn answer_or_forward_iq<H: InboundHost>(
             }
             Ok(Some(s2s_iq_result(id, to, from, &payload.finish())))
         }
-        ("query", "http://jabber.org/protocol/disco#items", "get")
-            if to_jid.localpart().is_none()
-                && same_s2s_domain(
-                    to_jid.domainpart(),
-                    &format!("pubsub.{}", state.local_domain()),
-                ) =>
-        {
+        ("query", "http://jabber.org/protocol/disco#items", "get") if to_pubsub_service => {
             let reply = state.pubsub_disco_items(from, child).await?;
             Ok(Some(match reply {
                 PubSubReply::Result(payload) => s2s_iq_result(id, to, from, &payload),

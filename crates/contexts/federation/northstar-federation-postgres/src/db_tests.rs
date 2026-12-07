@@ -1,5 +1,7 @@
 use crate::*;
-use northstar_federation_core::{FederationAdmission, FederationStanzaIdentity, S2sOutboxPolicy};
+use northstar_federation_core::{
+    FederationAdmission, FederationStanzaIdentity, OutboxFailureDisposition, S2sOutboxPolicy,
+};
 use northstar_telemetry::delivery_counters::s2s_outbox_capacity_rejections_total;
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -189,7 +191,7 @@ async fn route_recovery_wakes_only_the_observed_fifo_head_and_attempt() {
         fail_s2s_outbox(&pool, &first, "injected route outage", 60, 60, 200, false)
             .await
             .unwrap(),
-        S2sFailureDisposition::RetryScheduled
+        OutboxFailureDisposition::RetryScheduled
     );
     let observed = s2s_route_recovery_head(&pool, target)
         .await
@@ -255,7 +257,7 @@ async fn route_recovery_wakes_only_the_observed_fifo_head_and_attempt() {
         fail_s2s_outbox(&pool, &first, "stale owner", 60, 60, 200, false)
             .await
             .unwrap(),
-        S2sFailureDisposition::LeaseLost
+        OutboxFailureDisposition::LeaseLost
     );
     assert_eq!(
         fail_s2s_outbox(
@@ -269,7 +271,7 @@ async fn route_recovery_wakes_only_the_observed_fifo_head_and_attempt() {
         )
         .await
         .unwrap(),
-        S2sFailureDisposition::RetryScheduled
+        OutboxFailureDisposition::RetryScheduled
     );
     assert!(
         !wake_s2s_route_recovery_head(&pool, head_id, target, first.attempt_count)
@@ -411,7 +413,7 @@ async fn route_recovery_waits_for_lease_failure_commit_and_preserves_fencing() {
             .expect("releasing the blocker must let the real failure commit")
             .unwrap()
             .unwrap(),
-        S2sFailureDisposition::RetryScheduled
+        OutboxFailureDisposition::RetryScheduled
     );
     let after_commit = s2s_route_recovery_head(&pool, target)
         .await
@@ -468,7 +470,7 @@ async fn route_recovery_waits_for_lease_failure_commit_and_preserves_fencing() {
         )
         .await
         .unwrap(),
-        S2sFailureDisposition::RetryScheduled
+        OutboxFailureDisposition::RetryScheduled
     );
     // A fully unleased but expired row must remain invisible and cannot
     // be revived by an otherwise matching recovery observation.
@@ -691,7 +693,7 @@ async fn scoped_claims_are_cross_worker_ordered_and_component_safe() {
         fail_s2s_outbox(&pool, a1, "injected outage", 60, 60, 5, false)
             .await
             .unwrap(),
-        S2sFailureDisposition::RetryScheduled
+        OutboxFailureDisposition::RetryScheduled
     );
     let b1 = federated
         .iter()
@@ -935,7 +937,7 @@ async fn expired_row_under_a_live_lease_blocks_its_route_and_is_not_swept() {
         fail_s2s_outbox(&pool, &head, "socket closed", 1, 60, 10, false)
             .await
             .unwrap(),
-        S2sFailureDisposition::Expired
+        OutboxFailureDisposition::Expired
     );
     sqlx::query("UPDATE s2s_outbox SET next_attempt_at = NOW() WHERE id = $1")
         .bind(next_id)

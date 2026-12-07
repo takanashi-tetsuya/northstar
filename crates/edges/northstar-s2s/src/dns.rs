@@ -10,7 +10,7 @@ use northstar_security::tls::TlsContext;
 use std::{
     collections::HashSet,
     net::SocketAddr,
-    sync::{Mutex, OnceLock},
+    sync::Mutex,
     time::{Duration, Instant},
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -21,11 +21,13 @@ mod https;
 use self::https::{parse_http_response, parse_https_redirect, HttpResponse, HttpsLocation};
 
 /// What federation endpoint discovery reads from the composition root: the
-/// S2S resolver, the configured DNS overrides, the DANE and private-address
-/// policies and the federation TLS material for XEP-0487 HTTPS lookups.
+/// S2S resolver, the node's host-meta cache, the configured DNS overrides,
+/// the DANE and private-address policies and the federation TLS material for
+/// XEP-0487 HTTPS lookups.
 #[derive(Clone, Copy)]
 pub struct FederationDnsContext<'a> {
     pub resolver: &'a TokioResolver,
+    pub host_meta: &'a HostMetaCache,
     pub overrides: &'a [(String, SocketAddr, bool)],
     pub dane_required: bool,
     pub private_addresses_allowed: bool,
@@ -63,17 +65,16 @@ struct CachedHostMeta {
     endpoints: Vec<FederationEndpoint>,
 }
 
-static HOST_META_CACHE: OnceLock<dashmap::DashMap<String, CachedHostMeta>> = OnceLock::new();
-static HOST_META_NEGATIVE_CACHE: OnceLock<dashmap::DashMap<String, Instant>> = OnceLock::new();
-static HOST_META_CACHE_ADMISSION: OnceLock<Mutex<BoundedCacheAdmission>> = OnceLock::new();
-static HOST_META_NEGATIVE_CACHE_ADMISSION: OnceLock<Mutex<BoundedCacheAdmission>> = OnceLock::new();
-
-fn host_meta_cache() -> &'static dashmap::DashMap<String, CachedHostMeta> {
-    HOST_META_CACHE.get_or_init(dashmap::DashMap::new)
-}
-
-fn host_meta_negative_cache() -> &'static dashmap::DashMap<String, Instant> {
-    HOST_META_NEGATIVE_CACHE.get_or_init(dashmap::DashMap::new)
+/// The XEP-0487 host-meta caches one node owns, each under its own bounded
+/// admission: the documents it fetched (an expired one stays a fallback when
+/// a refresh fails) and the domains whose discovery recently failed or found
+/// no document, with the instant their negative entry expires.
+#[derive(Default)]
+pub struct HostMetaCache {
+    documents: dashmap::DashMap<String, CachedHostMeta>,
+    documents_admission: Mutex<BoundedCacheAdmission>,
+    unavailable: dashmap::DashMap<String, Instant>,
+    unavailable_admission: Mutex<BoundedCacheAdmission>,
 }
 
 /// Resolve every usable endpoint in RFC 2782 order. Hickory owns the positive
@@ -103,7 +104,11 @@ pub async fn resolve_federation_endpoints(
         }]);
     }
 
-    let cached = host_meta_cache().get(&domain).map(|entry| entry.clone());
+    let cached = dns
+        .host_meta
+        .documents
+        .get(&domain)
+        .map(|entry| entry.clone());
     if cached
         .as_ref()
         .is_some_and(|cached| cached.expires_at > Instant::now())
@@ -112,14 +117,14 @@ pub async fn resolve_federation_endpoints(
             .map(|cached| cached.endpoints)
             .context("fresh XEP-0487 cache entry disappeared");
     }
-    if let Some(expires_at) = host_meta_negative_cache().get(&domain).map(|entry| *entry) {
+    if let Some(expires_at) = dns.host_meta.unavailable.get(&domain).map(|entry| *entry) {
         if expires_at > Instant::now() {
             if let Some(cached) = cached {
                 return stale_host_meta_with_dns(dns, &domain, cached.endpoints).await;
             }
             return resolve_dns_endpoints(dns, &domain).await;
         }
-        host_meta_negative_cache().remove(&domain);
+        dns.host_meta.unavailable.remove(&domain);
     }
     let host_meta = tokio::time::timeout(HOST_META_DISCOVERY_TIMEOUT, fetch_xep_0487(dns, &domain))
         .await
@@ -131,9 +136,8 @@ pub async fn resolve_federation_endpoints(
             endpoints,
         }) => {
             bounded_cache_insert(
-                host_meta_cache(),
-                HOST_META_CACHE_ADMISSION
-                    .get_or_init(|| Mutex::new(BoundedCacheAdmission::default())),
+                &dns.host_meta.documents,
+                &dns.host_meta.documents_admission,
                 domain.clone(),
                 CachedHostMeta {
                     expires_at: Instant::now() + Duration::from_secs(ttl_seconds),
@@ -142,7 +146,7 @@ pub async fn resolve_federation_endpoints(
                 Instant::now(),
                 |cached: &CachedHostMeta| cached.expires_at,
             );
-            host_meta_negative_cache().remove(&domain);
+            dns.host_meta.unavailable.remove(&domain);
             if endpoints.is_empty() {
                 anyhow::bail!(
                     "remote XEP-0487 metadata publishes no policy-compliant S2S endpoint"
@@ -151,11 +155,10 @@ pub async fn resolve_federation_endpoints(
             return Ok(endpoints);
         }
         Ok(HostMetaDiscovery::Legacy) => {
-            host_meta_cache().remove(&domain);
+            dns.host_meta.documents.remove(&domain);
             bounded_cache_insert(
-                host_meta_negative_cache(),
-                HOST_META_NEGATIVE_CACHE_ADMISSION
-                    .get_or_init(|| Mutex::new(BoundedCacheAdmission::default())),
+                &dns.host_meta.unavailable,
+                &dns.host_meta.unavailable_admission,
                 domain.clone(),
                 Instant::now() + Duration::from_secs(HOST_META_LEGACY_CACHE_SECONDS),
                 Instant::now(),
@@ -172,9 +175,8 @@ pub async fn resolve_federation_endpoints(
         Err(error) => {
             tracing::debug!(%domain, ?error, "XEP-0487 discovery unavailable; trying cached and DNS connection methods");
             bounded_cache_insert(
-                host_meta_negative_cache(),
-                HOST_META_NEGATIVE_CACHE_ADMISSION
-                    .get_or_init(|| Mutex::new(BoundedCacheAdmission::default())),
+                &dns.host_meta.unavailable,
+                &dns.host_meta.unavailable_admission,
                 domain.clone(),
                 Instant::now() + Duration::from_secs(HOST_META_FAILURE_CACHE_SECONDS),
                 Instant::now(),

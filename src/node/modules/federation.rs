@@ -30,6 +30,8 @@ pub(in crate::node) struct FederationModule {
     /// that an ordinary resolver answer can never be mistaken for secure
     /// TLSA material.
     pub(in crate::node) s2s_dnssec_resolver: Option<TokioResolver>,
+    /// XEP-0487 host-meta documents and negative entries, owned by this node.
+    pub(in crate::node) host_meta_cache: northstar_s2s::dns::HostMetaCache,
     pub(in crate::node) dialback_secret: Zeroizing<Vec<u8>>,
     pub(in crate::node) dialback_verifications: Arc<Semaphore>,
     /// The unauthenticated OMEMO source completion capability is bounded
@@ -140,6 +142,7 @@ impl FederationModule {
             s2s_resumption: northstar_s2s::resume::Registry::default(),
             s2s_dns_resolver: resolvers.s2s,
             s2s_dnssec_resolver: resolvers.dnssec,
+            host_meta_cache: northstar_s2s::dns::HostMetaCache::default(),
             dialback_secret,
             dialback_verifications: Arc::new(Semaphore::new(64)),
             s2s_connections: Arc::new(Semaphore::new(config.max_s2s_connections)),

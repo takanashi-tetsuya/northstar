@@ -18,6 +18,7 @@ use northstar_federation_core::{
     AdvertisedStreamLimits, DialbackOutcome, DIALBACK_NS, IO_TIMEOUT,
     S2S_AUTHENTICATED_IDLE_TIMEOUT, STREAM_LIMITS_NS,
 };
+use northstar_xml_builder::stanza::{StanzaErrorCondition, StanzaErrorType};
 use northstar_xml_builder::stream::stream_id;
 use northstar_xml_builder::XmlElement;
 use northstar_xmpp_types::jid::{prepare_domainpart, CanonicalJid};

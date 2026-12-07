@@ -2,7 +2,7 @@
 
 use crate::node::ServerNode;
 use anyhow::Result;
-use northstar_federation_core::wire::s2s_stanza_error;
+use northstar_federation_core::wire::{s2s_stanza_error, StanzaErrorCondition, StanzaErrorType};
 use northstar_message_core::processing_policy::{
     classify_message_effects, validation_refusal, MessageDirection, MessageEffects,
 };
@@ -364,7 +364,13 @@ async fn route_component_message(
     }
     let effects = classify_message_effects(root, MessageDirection::Component { healthy });
     if matches!(effects, MessageEffects::Persist { .. }) {
-        return (!enqueue.await).then(|| s2s_stanza_error(root, "cancel", "service-unavailable"));
+        return (!enqueue.await).then(|| {
+            s2s_stanza_error(
+                root,
+                StanzaErrorType::Cancel,
+                StanzaErrorCondition::ServiceUnavailable,
+            )
+        });
     }
     if send_volatile.await {
         return None;

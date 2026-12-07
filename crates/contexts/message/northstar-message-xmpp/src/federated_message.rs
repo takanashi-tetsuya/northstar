@@ -17,7 +17,7 @@ use northstar_message_core::retraction::{personal_retraction_command, InvalidPer
 use northstar_message_core::validation::strip_untrusted_direct_delays;
 use northstar_xep_0359::{add_stanza_id, strip_stanza_ids_by_domain};
 use northstar_xml_builder::message_policy::encrypted_archive_stanza;
-use northstar_xml_builder::stanza::{is_encrypted, stanza_error_type};
+use northstar_xml_builder::stanza::{is_encrypted, StanzaErrorCondition, StanzaErrorType};
 use northstar_xmpp_types::jid::{prepare_domainpart, CanonicalJid};
 use std::ops::ControlFlow;
 use std::sync::atomic::Ordering;
@@ -44,30 +44,49 @@ pub async fn route_inbound_message<H: FederatedMessageHost>(
     authenticated_domain: &str,
 ) -> Result<Option<String>> {
     if let Err(condition) = state.validate_routed_message(root) {
+        let condition = StanzaErrorCondition::from_name_or_undefined(condition);
         return Ok(inbound_message_error(
             root,
-            stanza_error_type(condition),
+            condition.default_type(),
             condition,
         ));
     }
     let personal_retraction_command = match personal_retraction_command(root) {
         Ok(command) => command,
         Err(InvalidPersonalRetraction::Malformed) => {
-            return Ok(inbound_message_error(root, "modify", "bad-request"));
+            return Ok(inbound_message_error(
+                root,
+                StanzaErrorType::Modify,
+                StanzaErrorCondition::BadRequest,
+            ));
         }
         Err(InvalidPersonalRetraction::NoStore) => {
-            return Ok(inbound_message_error(root, "wait", "service-unavailable"));
+            return Ok(inbound_message_error(
+                root,
+                StanzaErrorType::Wait,
+                StanzaErrorCondition::ServiceUnavailable,
+            ));
         }
     };
     let personal_retraction = personal_retraction_command.is_some();
     let effects = classify_message_effects(root, MessageDirection::Local { healthy: true });
     let from_jid = match CanonicalJid::parse(from) {
         Ok(from) => from,
-        Err(_) => return Ok(inbound_message_error(root, "modify", "jid-malformed")),
+        Err(_) => {
+            return Ok(inbound_message_error(
+                root,
+                StanzaErrorType::Modify,
+                StanzaErrorCondition::JidMalformed,
+            ))
+        }
     };
     let canonical_from = from_jid.to_string();
     let Ok(to_jid) = CanonicalJid::parse(to) else {
-        return Ok(inbound_message_error(root, "modify", "jid-malformed"));
+        return Ok(inbound_message_error(
+            root,
+            StanzaErrorType::Modify,
+            StanzaErrorCondition::JidMalformed,
+        ));
     };
     let bare_target = to_jid.resourcepart().is_none();
     let degraded_spool_eligible = degraded_inbound_direct_eligible(
@@ -84,13 +103,21 @@ pub async fn route_inbound_message<H: FederatedMessageHost>(
     )
     .is_none()
     {
-        return Ok(inbound_message_error(root, "wait", "service-unavailable"));
+        return Ok(inbound_message_error(
+            root,
+            StanzaErrorType::Wait,
+            StanzaErrorCondition::ServiceUnavailable,
+        ));
     }
     if state.handle_push_disable(root, from, to).await? {
         return Ok(None);
     }
     let Some(recipient_name) = to_jid.localpart() else {
-        return Ok(inbound_message_error(root, "modify", "jid-malformed"));
+        return Ok(inbound_message_error(
+            root,
+            StanzaErrorType::Modify,
+            StanzaErrorCondition::JidMalformed,
+        ));
     };
     let recipient = match state
         .message_service()
@@ -103,18 +130,32 @@ pub async fn route_inbound_message<H: FederatedMessageHost>(
                     root.attribute("type").unwrap_or("normal"),
                 );
             return Ok(should_error
-                .then(|| inbound_message_error(root, "cancel", "service-unavailable"))
+                .then(|| {
+                    inbound_message_error(
+                        root,
+                        StanzaErrorType::Cancel,
+                        StanzaErrorCondition::ServiceUnavailable,
+                    )
+                })
                 .flatten());
         }
         LocalRecipientDecision::Blocked => {
-            return Ok(inbound_message_error(root, "cancel", "service-unavailable"));
+            return Ok(inbound_message_error(
+                root,
+                StanzaErrorType::Cancel,
+                StanzaErrorCondition::ServiceUnavailable,
+            ));
         }
         LocalRecipientDecision::Deliver(recipient) => recipient,
     };
     let recipient_bare = format!("{}@{}", recipient.username, state.local_domain());
     let message_type = root.attribute("type").unwrap_or("normal");
     if personal_retraction && !matches!(message_type, "normal" | "chat") {
-        return Ok(inbound_message_error(root, "modify", "bad-request"));
+        return Ok(inbound_message_error(
+            root,
+            StanzaErrorType::Modify,
+            StanzaErrorCondition::BadRequest,
+        ));
     }
     let recipient_policy::RecipientPolicy {
         privacy_selections,
@@ -231,7 +272,11 @@ pub async fn route_inbound_message<H: FederatedMessageHost>(
             return Ok(None);
         }
         InboundLiveEffect::Reject => {
-            return Ok(inbound_message_error(root, "wait", "service-unavailable"));
+            return Ok(inbound_message_error(
+                root,
+                StanzaErrorType::Wait,
+                StanzaErrorCondition::ServiceUnavailable,
+            ));
         }
     }
     let mut targets = state.session_entries_for(to);
@@ -342,10 +387,14 @@ pub async fn route_inbound_message<H: FederatedMessageHost>(
         }
         DirectRouteOutcome::Rejected(reason) => {
             let kind = match reason {
-                DirectRouteRejection::Unavailable => "wait",
-                DirectRouteRejection::NoMatchingResource => "cancel",
+                DirectRouteRejection::Unavailable => StanzaErrorType::Wait,
+                DirectRouteRejection::NoMatchingResource => StanzaErrorType::Cancel,
             };
-            return Ok(inbound_message_error(root, kind, "service-unavailable"));
+            return Ok(inbound_message_error(
+                root,
+                kind,
+                StanzaErrorCondition::ServiceUnavailable,
+            ));
         }
     };
 
@@ -408,14 +457,14 @@ fn authoritative_remote_stanza_identity(
 /// validation, privacy and routing rejection shares the same behavior.
 fn inbound_message_error(
     root: roxmltree::Node<'_, '_>,
-    error_type: &str,
-    condition: &str,
+    error_type: StanzaErrorType,
+    condition: StanzaErrorCondition,
 ) -> Option<String> {
     (root.attribute("type") != Some("error")).then(|| {
-        let error_type = if condition == "service-unavailable"
+        let error_type = if condition == StanzaErrorCondition::ServiceUnavailable
             && northstar_xml_builder::message_policy::has_explicit_no_store_hint(root)
         {
-            "wait"
+            StanzaErrorType::Wait
         } else {
             error_type
         };
@@ -425,12 +474,20 @@ fn inbound_message_error(
 
 #[cfg(test)]
 fn offline_quota_error(root: roxmltree::Node<'_, '_>) -> String {
-    s2s_stanza_error(root, "wait", "resource-constraint")
+    s2s_stanza_error(
+        root,
+        StanzaErrorType::Wait,
+        StanzaErrorCondition::ResourceConstraint,
+    )
 }
 
 #[cfg(test)]
 fn recipient_unavailable_error(root: roxmltree::Node<'_, '_>) -> String {
-    s2s_stanza_error(root, "wait", "recipient-unavailable")
+    s2s_stanza_error(
+        root,
+        StanzaErrorType::Wait,
+        StanzaErrorCondition::RecipientUnavailable,
+    )
 }
 
 fn is_remote_muc_private_message(

@@ -29,13 +29,13 @@ fn federated_pep_subscription_branch_has_no_split_authority_reads() {
 }
 
 #[test]
-fn federated_pep_item_read_maps_denial_to_cancel_without_a_pubsub_extension() {
+fn federated_pep_item_read_maps_denial_to_auth_without_a_pubsub_extension() {
     let to = "owner@example.test";
     let from = "reader@remote.test/phone";
     for outcome in [PepItemRead::OwnerMissing, PepItemRead::NodeMissing] {
         assert_eq!(
             federated_pep_item_reply("read", to, from, "news", None, outcome).unwrap(),
-            s2s_iq_error("read", to, from, "item-not-found"),
+            s2s_iq_error("read", to, from, StanzaErrorCondition::ItemNotFound),
         );
     }
     let xml = federated_pep_item_reply(
@@ -53,7 +53,8 @@ fn federated_pep_item_read_maps_denial_to_cancel_without_a_pubsub_extension() {
     assert_eq!(iq.attribute("from"), Some(to));
     assert_eq!(iq.attribute("to"), Some(from));
     let error = iq.first_element_child().unwrap();
-    assert_eq!(error.attribute("type"), Some("cancel"));
+    // RFC 6120 section 8.3.3.11: not-authorized carries type='auth'.
+    assert_eq!(error.attribute("type"), Some("auth"));
     let children = error
         .children()
         .filter(Node::is_element)
@@ -70,7 +71,7 @@ fn federated_pep_item_read_maps_denial_to_cancel_without_a_pubsub_extension() {
     };
     assert_eq!(
         federated_pep_item_reply("read", to, from, "news", None, authorized).unwrap(),
-        s2s_iq_error("read", to, from, "bad-request"),
+        s2s_iq_error("read", to, from, StanzaErrorCondition::BadRequest),
     );
 }
 

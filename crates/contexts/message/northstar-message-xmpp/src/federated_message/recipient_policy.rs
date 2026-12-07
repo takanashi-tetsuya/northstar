@@ -2,6 +2,7 @@ use super::{degraded::degraded_inbound_privacy_uses_default, inbound_message_err
 use crate::ports::FederatedMessageHost;
 use anyhow::Result;
 use northstar_message_application::messaging::{FullJidFallbackPort, LocalRecipient};
+use northstar_xml_builder::stanza::{StanzaErrorCondition, StanzaErrorType};
 use std::ops::ControlFlow::{self, Break, Continue};
 use std::sync::atomic::Ordering;
 
@@ -29,8 +30,8 @@ pub(super) async fn select<H: FederatedMessageHost>(
             northstar_message_core::BareMessageRoute::Reject => {
                 return Ok(Break(inbound_message_error(
                     root,
-                    "cancel",
-                    "service-unavailable",
+                    StanzaErrorType::Cancel,
+                    StanzaErrorCondition::ServiceUnavailable,
                 )));
             }
             northstar_message_core::BareMessageRoute::Ignore => return Ok(Break(None)),
@@ -49,8 +50,8 @@ pub(super) async fn select<H: FederatedMessageHost>(
     ) else {
         return Ok(Break(inbound_message_error(
             root,
-            "wait",
-            "service-unavailable",
+            StanzaErrorType::Wait,
+            StanzaErrorCondition::ServiceUnavailable,
         )));
     };
     let mut privacy_candidates = if spool_only_privacy {
@@ -75,8 +76,8 @@ pub(super) async fn select<H: FederatedMessageHost>(
     if unfiltered_privacy_candidates > 0 && !privacy_allowed {
         return Ok(Break(inbound_message_error(
             root,
-            "cancel",
-            "service-unavailable",
+            StanzaErrorType::Cancel,
+            StanzaErrorCondition::ServiceUnavailable,
         )));
     }
     let remote_route_exists =
@@ -90,8 +91,8 @@ pub(super) async fn select<H: FederatedMessageHost>(
     {
         return Ok(Break(inbound_message_error(
             root,
-            "cancel",
-            "service-unavailable",
+            StanzaErrorType::Cancel,
+            StanzaErrorCondition::ServiceUnavailable,
         )));
     }
     // Deterministic full-resource failure is still a truthful stanza error
@@ -104,8 +105,8 @@ pub(super) async fn select<H: FederatedMessageHost>(
             northstar_message_core::FullNoMatchRoute::Reject => {
                 return Ok(Break(inbound_message_error(
                     root,
-                    "cancel",
-                    "service-unavailable",
+                    StanzaErrorType::Cancel,
+                    StanzaErrorCondition::ServiceUnavailable,
                 )));
             }
             northstar_message_core::FullNoMatchRoute::FallbackChat => {}

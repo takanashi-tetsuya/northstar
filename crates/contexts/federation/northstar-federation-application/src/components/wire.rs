@@ -280,41 +280,32 @@ pub fn client_to_component(raw: &str, protocol: ComponentProtocol) -> String {
     }
 }
 
-pub fn component_iq_error(id: &str, condition: &str) -> String {
-    let (error_type, condition) = match condition {
-        "bad-request" => ("modify", "bad-request"),
-        "internal-server-error" => ("wait", "internal-server-error"),
-        "resource-constraint" => ("wait", "resource-constraint"),
-        "conflict" => ("cancel", "conflict"),
-        "not-allowed" => ("cancel", "not-allowed"),
-        _ => ("cancel", "service-unavailable"),
-    };
+/// An IQ error reply to a component, with the RFC 6120 recommended type.
+pub fn component_iq_error(id: &str, condition: StanzaErrorCondition) -> String {
     XmlElement::new("iq")
         .attr("xmlns", "jabber:client")
         .attr("type", "error")
         .attr("id", id)
         .child(
-            XmlElement::new("error").attr("type", error_type).child(
-                XmlElement::new(condition).attr("xmlns", "urn:ietf:params:xml:ns:xmpp-stanzas"),
-            ),
+            XmlElement::new("error")
+                .attr("type", condition.default_type().as_str())
+                .child(
+                    XmlElement::new(condition.as_str())
+                        .attr("xmlns", "urn:ietf:params:xml:ns:xmpp-stanzas"),
+                ),
         )
         .finish()
 }
 
-pub fn component_stanza_error(root: Node<'_, '_>, condition: &str) -> Option<String> {
+/// The error reply to a component stanza, or `None` for an error stanza,
+/// which is never answered with another error.
+pub fn component_stanza_error(
+    root: Node<'_, '_>,
+    condition: StanzaErrorCondition,
+) -> Option<String> {
     if root.attribute("type") == Some("error") {
         return None;
     }
-    let (error_type, condition) = match condition {
-        "bad-request" => ("modify", "bad-request"),
-        "jid-malformed" => ("modify", "jid-malformed"),
-        "not-authorized" => ("auth", "not-authorized"),
-        "remote-server-not-found" => ("cancel", "remote-server-not-found"),
-        "remote-server-timeout" => ("wait", "remote-server-timeout"),
-        "resource-constraint" => ("wait", "resource-constraint"),
-        "service-unavailable" => ("cancel", "service-unavailable"),
-        _ => ("cancel", "undefined-condition"),
-    };
     Some(northstar_xml_builder::stanza::reflected_stanza_error(
         root,
         &XmlElement::new("error")
@@ -322,8 +313,11 @@ pub fn component_stanza_error(root: Node<'_, '_>, condition: &str) -> Option<Str
                 "xmlns",
                 root.tag_name().namespace().unwrap_or("jabber:client"),
             )
-            .attr("type", error_type)
-            .child(XmlElement::new(condition).attr("xmlns", "urn:ietf:params:xml:ns:xmpp-stanzas"))
+            .attr("type", condition.default_type().as_str())
+            .child(
+                XmlElement::new(condition.as_str())
+                    .attr("xmlns", "urn:ietf:params:xml:ns:xmpp-stanzas"),
+            )
             .finish(),
     ))
 }
@@ -347,13 +341,13 @@ pub fn decode_hex_20(value: &str) -> Option<[u8; 20]> {
     Some(decoded)
 }
 
-pub fn invalid_component_stanza(root: Node<'_, '_>) -> Option<&'static str> {
+pub fn invalid_component_stanza(root: Node<'_, '_>) -> Option<StanzaErrorCondition> {
     match root.tag_name().name() {
         "message" => {
             if root.attribute("type").is_some_and(|kind| {
                 !matches!(kind, "normal" | "chat" | "groupchat" | "headline" | "error")
             }) {
-                return Some("bad-request");
+                return Some(StanzaErrorCondition::BadRequest);
             }
         }
         "presence" => {
@@ -369,30 +363,31 @@ pub fn invalid_component_stanza(root: Node<'_, '_>) -> Option<&'static str> {
                         | "error"
                 )
             }) {
-                return Some("bad-request");
+                return Some(StanzaErrorCondition::BadRequest);
             }
         }
         "iq" => {
             let Some(kind) = root.attribute("type") else {
-                return Some("bad-request");
+                return Some(StanzaErrorCondition::BadRequest);
             };
             if !matches!(kind, "get" | "set" | "result" | "error")
                 || root.attribute("id").is_none_or(str::is_empty)
             {
-                return Some("bad-request");
+                return Some(StanzaErrorCondition::BadRequest);
             }
             let payloads = root
                 .children()
                 .filter(|node| node.is_element() && node.tag_name().name() != "error")
                 .count();
             if matches!(kind, "get" | "set") && payloads != 1 {
-                return Some("bad-request");
+                return Some(StanzaErrorCondition::BadRequest);
             }
             if matches!(kind, "result" | "error") && payloads > 1 {
-                return Some("bad-request");
+                return Some(StanzaErrorCondition::BadRequest);
             }
         }
-        _ => return Some("unsupported-stanza-type"),
+        // Not a stanza: the session closes the stream before asking.
+        _ => return Some(StanzaErrorCondition::UndefinedCondition),
     }
     None
 }

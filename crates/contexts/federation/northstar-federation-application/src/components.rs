@@ -6,6 +6,7 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 use dashmap::{mapref::entry::Entry, DashMap};
 use northstar_config::ComponentCredential;
 use northstar_telemetry::metrics::{DurationHistogram, DurationTimer};
+use northstar_xml_builder::stanza::StanzaErrorCondition;
 use northstar_xml_builder::XmlElement;
 use roxmltree::{Document, Node};
 use sha1::Sha1;

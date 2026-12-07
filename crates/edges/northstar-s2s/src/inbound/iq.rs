@@ -41,9 +41,16 @@ pub(super) async fn route_inbound_iq<H: InboundHost>(
     let kind = root.attribute("type").unwrap_or("get");
     let request = matches!(kind, "get" | "set");
     let id = root.attribute("id").unwrap_or_default();
-    let unavailable = || request.then(|| s2s_iq_error(id, to, from, "service-unavailable"));
+    let unavailable =
+        || request.then(|| s2s_iq_error(id, to, from, StanzaErrorCondition::ServiceUnavailable));
     let Ok(to_jid) = CanonicalJid::parse(to) else {
-        return Ok(request.then(|| s2s_stanza_error(root, "modify", "jid-malformed")));
+        return Ok(request.then(|| {
+            s2s_stanza_error(
+                root,
+                StanzaErrorType::Modify,
+                StanzaErrorCondition::JidMalformed,
+            )
+        }));
     };
     if matches!(kind, "result" | "error") {
         // These authenticated return handlers own correlation and consume
@@ -70,7 +77,8 @@ pub(super) async fn route_inbound_iq<H: InboundHost>(
         })
         .and_then(|child| {
             northstar_message_core::jingle::validate_jingle_iq(root, child, None).err()
-        });
+        })
+        .map(StanzaErrorCondition::from_name_or_undefined);
     let local_admission = if full_target {
         state
             .session_entries_for(to)
@@ -162,7 +170,7 @@ struct AdmittedIqRequest<'a, 'input> {
     to: &'a str,
     target: &'a CanonicalJid,
     child: Option<roxmltree::Node<'a, 'input>>,
-    jingle_error: Option<&'static str>,
+    jingle_error: Option<StanzaErrorCondition>,
     local_admission: Option<&'a LocalIqAdmission<'a>>,
 }
 
@@ -183,7 +191,12 @@ async fn answer_or_forward_iq<H: InboundHost>(
     } = iq;
     let recipient_name = to_jid.localpart();
     let Some(child) = child else {
-        return Ok(Some(s2s_iq_error(id, to, from, "bad-request")));
+        return Ok(Some(s2s_iq_error(
+            id,
+            to,
+            from,
+            StanzaErrorCondition::BadRequest,
+        )));
     };
     if let Some(condition) = jingle_error {
         return Ok(Some(s2s_iq_error(id, to, from, condition)));
@@ -221,7 +234,12 @@ async fn answer_or_forward_iq<H: InboundHost>(
     match (child.tag_name().name(), namespace, kind) {
         ("ping", northstar_xep_0199::NAMESPACE, "get") if state.s2s_ping_route_enabled() => {
             if northstar_xep_0199::parse_ping_element(child).is_err() {
-                Ok(Some(s2s_iq_error(id, to, from, "bad-request")))
+                Ok(Some(s2s_iq_error(
+                    id,
+                    to,
+                    from,
+                    StanzaErrorCondition::BadRequest,
+                )))
             } else {
                 Ok(Some(s2s_iq_result(
                     id,
@@ -231,16 +249,29 @@ async fn answer_or_forward_iq<H: InboundHost>(
                 )))
             }
         }
-        ("ping", northstar_xep_0199::NAMESPACE, "get") => {
-            Ok(Some(s2s_iq_error(id, to, from, "service-unavailable")))
-        }
+        ("ping", northstar_xep_0199::NAMESPACE, "get") => Ok(Some(s2s_iq_error(
+            id,
+            to,
+            from,
+            StanzaErrorCondition::ServiceUnavailable,
+        ))),
         ("vCard", "vcard-temp", "get") => {
             let Some(owner_name) = recipient_name else {
-                return Ok(Some(s2s_iq_error(id, to, from, "item-not-found")));
+                return Ok(Some(s2s_iq_error(
+                    id,
+                    to,
+                    from,
+                    StanzaErrorCondition::ItemNotFound,
+                )));
             };
             let payload = match state.public_vcard(owner_name).await? {
                 northstar_pubsub_application::profile::PublicVCard::MissingAccount => {
-                    return Ok(Some(s2s_iq_error(id, to, from, "item-not-found")));
+                    return Ok(Some(s2s_iq_error(
+                        id,
+                        to,
+                        from,
+                        StanzaErrorCondition::ItemNotFound,
+                    )));
                 }
                 northstar_pubsub_application::profile::PublicVCard::Profile(Some(payload)) => {
                     payload
@@ -301,7 +332,12 @@ async fn answer_or_forward_iq<H: InboundHost>(
                     .pep_disco_info(owner_name, from, child.attribute("node"))
                     .await?
                 else {
-                    return Ok(Some(s2s_iq_error(id, to, from, "item-not-found")));
+                    return Ok(Some(s2s_iq_error(
+                        id,
+                        to,
+                        from,
+                        StanzaErrorCondition::ItemNotFound,
+                    )));
                 };
                 return Ok(Some(s2s_iq_result(id, to, from, &payload)));
             }
@@ -350,7 +386,12 @@ async fn answer_or_forward_iq<H: InboundHost>(
                 .pep_disco_items(owner_name, from, child.attribute("node"))
                 .await?
             else {
-                return Ok(Some(s2s_iq_error(id, to, from, "item-not-found")));
+                return Ok(Some(s2s_iq_error(
+                    id,
+                    to,
+                    from,
+                    StanzaErrorCondition::ItemNotFound,
+                )));
             };
             Ok(Some(s2s_iq_result(id, to, from, &payload)))
         }
@@ -364,7 +405,12 @@ async fn answer_or_forward_iq<H: InboundHost>(
             // the IQ through one deterministic service resource.  Domain-only
             // Push Service JIDs are handled as server services above.
             if bare_target && !bare_account_iq_may_route_to_service_resource(to_jid, child) {
-                return Ok(Some(s2s_iq_error(id, to, from, "service-unavailable")));
+                return Ok(Some(s2s_iq_error(
+                    id,
+                    to,
+                    from,
+                    StanzaErrorCondition::ServiceUnavailable,
+                )));
             }
             // Never spray the narrow service-resource exception across
             // resources: highest priority wins and the canonical full JID is
@@ -400,7 +446,12 @@ async fn answer_or_forward_iq<H: InboundHost>(
                 false
             };
             if !delivered {
-                return Ok(Some(s2s_iq_error(id, to, from, "service-unavailable")));
+                return Ok(Some(s2s_iq_error(
+                    id,
+                    to,
+                    from,
+                    StanzaErrorCondition::ServiceUnavailable,
+                )));
             }
             Ok(None)
         }

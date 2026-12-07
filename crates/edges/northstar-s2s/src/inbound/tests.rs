@@ -159,11 +159,11 @@ fn inbound_federation_uses_the_same_strict_core_stanza_grammar() {
     for (invalid, expected) in [
         (
             "<message xmlns='jabber:client' from='a@remote.test' to='b@local.test' type='invented'/>",
-            InboundCoreValidation::Error("bad-request"),
+            InboundCoreValidation::Error(StanzaErrorCondition::BadRequest),
         ),
         (
             "<presence xmlns='jabber:client' from='a@remote.test' to='b@local.test'><priority>128</priority></presence>",
-            InboundCoreValidation::Error("bad-request"),
+            InboundCoreValidation::Error(StanzaErrorCondition::BadRequest),
         ),
     ] {
         let document = Document::parse(invalid).unwrap();
@@ -294,8 +294,8 @@ fn bidi_replies_honor_the_peer_limit_and_use_policy_violation_when_possible() {
     );
     let error = s2s_stanza_error(
         Document::parse(request).unwrap().root_element(),
-        "modify",
-        "policy-violation",
+        StanzaErrorType::Modify,
+        StanzaErrorCondition::PolicyViolation,
     );
     let error_bytes = crate::outbound::serialize_for_peer(&error, None)
         .unwrap()
@@ -321,8 +321,8 @@ fn error_stanzas_are_never_answered_with_errors() {
     let request = "<message xmlns='jabber:server' type='error' id='m1' from='user@remote.test' to='local@local.test'><error type='cancel'><item-not-found xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'/></error></message>";
     let error = s2s_stanza_error(
         Document::parse(request).unwrap().root_element(),
-        "auth",
-        "forbidden",
+        StanzaErrorType::Auth,
+        StanzaErrorCondition::Forbidden,
     );
     assert!(reply_within_peer_limit(&error, request, None)
         .unwrap()
@@ -330,8 +330,8 @@ fn error_stanzas_are_never_answered_with_errors() {
     let normal = request.replace("type='error'", "type='chat'");
     let error = s2s_stanza_error(
         Document::parse(&normal).unwrap().root_element(),
-        "auth",
-        "forbidden",
+        StanzaErrorType::Auth,
+        StanzaErrorCondition::Forbidden,
     );
     assert!(reply_within_peer_limit(&error, &normal, None)
         .unwrap()

@@ -11,6 +11,7 @@ use northstar_message_application::messaging::{
 use northstar_message_core::{DirectDeliveryMode, DirectPostCommitMode};
 use northstar_xep_0280::should_copy as should_carbon;
 use northstar_xml_builder::message_policy::add_delay_from;
+use northstar_xml_builder::stanza::{StanzaErrorCondition, StanzaErrorType};
 use uuid::Uuid;
 
 #[expect(
@@ -40,7 +41,11 @@ pub(super) async fn finish<H: FederatedMessageHost>(
     encrypted: bool,
 ) -> Result<Option<String>> {
     if !delivered && direct_delivery_mode == DirectDeliveryMode::VolatileExplicitNoStore {
-        return Ok(inbound_message_error(root, "wait", "service-unavailable"));
+        return Ok(inbound_message_error(
+            root,
+            StanzaErrorType::Wait,
+            StanzaErrorCondition::ServiceUnavailable,
+        ));
     }
     if !delivered && message_type == "headline" {
         return Ok(None);
@@ -101,7 +106,11 @@ pub(super) async fn finish<H: FederatedMessageHost>(
             InboundLiveEffect::Proceed => {}
             InboundLiveEffect::AcceptedSpool => return Ok(None),
             InboundLiveEffect::Reject => {
-                return Ok(inbound_message_error(root, "wait", "service-unavailable"));
+                return Ok(inbound_message_error(
+                    root,
+                    StanzaErrorType::Wait,
+                    StanzaErrorCondition::ServiceUnavailable,
+                ));
             }
         }
         let delayed = add_delay_from(
@@ -148,7 +157,11 @@ pub(super) async fn finish<H: FederatedMessageHost>(
                 }
                 return Ok(None);
             }
-            return Ok(inbound_message_error(root, "wait", "resource-constraint"));
+            return Ok(inbound_message_error(
+                root,
+                StanzaErrorType::Wait,
+                StanzaErrorCondition::ResourceConstraint,
+            ));
         }
         finalize_accepted_inbound_history(
             state,
@@ -167,7 +180,11 @@ pub(super) async fn finish<H: FederatedMessageHost>(
         }
         return Ok(None);
     }
-    Ok(inbound_message_error(root, "wait", "recipient-unavailable"))
+    Ok(inbound_message_error(
+        root,
+        StanzaErrorType::Wait,
+        StanzaErrorCondition::RecipientUnavailable,
+    ))
 }
 
 /// Complete ordinary best-effort history after a legacy online/offline route.

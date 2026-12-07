@@ -108,53 +108,161 @@ pub fn iq_error_to(id: &str, from: &str, to: &str, error_type: &str, condition: 
         .finish()
 }
 
-fn stanza_condition_name(condition: &str) -> &'static str {
-    match condition {
-        "bad-request" => "bad-request",
-        "conflict" => "conflict",
-        "feature-not-implemented" => "feature-not-implemented",
-        "forbidden" => "forbidden",
-        "gone" => "gone",
-        "internal-server-error" => "internal-server-error",
-        "item-not-found" => "item-not-found",
-        "jid-malformed" => "jid-malformed",
-        "not-acceptable" => "not-acceptable",
-        "not-allowed" => "not-allowed",
-        "not-authorized" => "not-authorized",
-        "policy-violation" => "policy-violation",
-        "recipient-unavailable" => "recipient-unavailable",
-        "redirect" => "redirect",
-        "registration-required" => "registration-required",
-        "remote-server-not-found" => "remote-server-not-found",
-        "remote-server-timeout" => "remote-server-timeout",
-        "resource-constraint" => "resource-constraint",
-        "service-unavailable" => "service-unavailable",
-        "subscription-required" => "subscription-required",
-        "unexpected-request" => "unexpected-request",
-        _ => "undefined-condition",
+/// RFC 6120 section 8.3.2 stanza error types.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub enum StanzaErrorType {
+    Auth,
+    Cancel,
+    Continue,
+    Modify,
+    Wait,
+}
+
+impl StanzaErrorType {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Auth => "auth",
+            Self::Cancel => "cancel",
+            Self::Continue => "continue",
+            Self::Modify => "modify",
+            Self::Wait => "wait",
+        }
+    }
+}
+
+/// RFC 6120 section 8.3.3 defined stanza error conditions. Builders that take
+/// this type cannot emit an element name a peer or a caller chose.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub enum StanzaErrorCondition {
+    BadRequest,
+    Conflict,
+    FeatureNotImplemented,
+    Forbidden,
+    Gone,
+    InternalServerError,
+    ItemNotFound,
+    JidMalformed,
+    NotAcceptable,
+    NotAllowed,
+    NotAuthorized,
+    PolicyViolation,
+    RecipientUnavailable,
+    Redirect,
+    RegistrationRequired,
+    RemoteServerNotFound,
+    RemoteServerTimeout,
+    ResourceConstraint,
+    ServiceUnavailable,
+    SubscriptionRequired,
+    UndefinedCondition,
+    UnexpectedRequest,
+}
+
+impl StanzaErrorCondition {
+    pub const ALL: [Self; 22] = [
+        Self::BadRequest,
+        Self::Conflict,
+        Self::FeatureNotImplemented,
+        Self::Forbidden,
+        Self::Gone,
+        Self::InternalServerError,
+        Self::ItemNotFound,
+        Self::JidMalformed,
+        Self::NotAcceptable,
+        Self::NotAllowed,
+        Self::NotAuthorized,
+        Self::PolicyViolation,
+        Self::RecipientUnavailable,
+        Self::Redirect,
+        Self::RegistrationRequired,
+        Self::RemoteServerNotFound,
+        Self::RemoteServerTimeout,
+        Self::ResourceConstraint,
+        Self::ServiceUnavailable,
+        Self::SubscriptionRequired,
+        Self::UndefinedCondition,
+        Self::UnexpectedRequest,
+    ];
+
+    /// The condition element name, e.g. `bad-request`.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::BadRequest => "bad-request",
+            Self::Conflict => "conflict",
+            Self::FeatureNotImplemented => "feature-not-implemented",
+            Self::Forbidden => "forbidden",
+            Self::Gone => "gone",
+            Self::InternalServerError => "internal-server-error",
+            Self::ItemNotFound => "item-not-found",
+            Self::JidMalformed => "jid-malformed",
+            Self::NotAcceptable => "not-acceptable",
+            Self::NotAllowed => "not-allowed",
+            Self::NotAuthorized => "not-authorized",
+            Self::PolicyViolation => "policy-violation",
+            Self::RecipientUnavailable => "recipient-unavailable",
+            Self::Redirect => "redirect",
+            Self::RegistrationRequired => "registration-required",
+            Self::RemoteServerNotFound => "remote-server-not-found",
+            Self::RemoteServerTimeout => "remote-server-timeout",
+            Self::ResourceConstraint => "resource-constraint",
+            Self::ServiceUnavailable => "service-unavailable",
+            Self::SubscriptionRequired => "subscription-required",
+            Self::UndefinedCondition => "undefined-condition",
+            Self::UnexpectedRequest => "unexpected-request",
+        }
+    }
+
+    /// The error type RFC 6120 recommends for this condition.
+    pub const fn default_type(self) -> StanzaErrorType {
+        match self {
+            Self::Forbidden
+            | Self::NotAuthorized
+            | Self::RegistrationRequired
+            | Self::SubscriptionRequired => StanzaErrorType::Auth,
+            Self::BadRequest
+            | Self::JidMalformed
+            | Self::NotAcceptable
+            | Self::PolicyViolation
+            | Self::Redirect => StanzaErrorType::Modify,
+            Self::InternalServerError
+            | Self::RecipientUnavailable
+            | Self::RemoteServerTimeout
+            | Self::ResourceConstraint
+            | Self::UnexpectedRequest => StanzaErrorType::Wait,
+            Self::Conflict
+            | Self::FeatureNotImplemented
+            | Self::Gone
+            | Self::ItemNotFound
+            | Self::NotAllowed
+            | Self::RemoteServerNotFound
+            | Self::ServiceUnavailable
+            | Self::UndefinedCondition => StanzaErrorType::Cancel,
+        }
+    }
+
+    /// The defined condition named `value`, if any.
+    pub fn parse(value: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|condition| condition.as_str() == value)
+    }
+
+    /// For conditions that still arrive as names from shared validators: an
+    /// undefined name becomes `undefined-condition`.
+    pub fn from_name_or_undefined(value: &str) -> Self {
+        Self::parse(value).unwrap_or(Self::UndefinedCondition)
     }
 }
 
 pub fn stanza_condition_element(condition: &str) -> XmlElement {
-    XmlElement::new(stanza_condition_name(condition))
+    XmlElement::new(StanzaErrorCondition::from_name_or_undefined(condition).as_str())
         .attr("xmlns", "urn:ietf:params:xml:ns:xmpp-stanzas")
 }
 
 pub fn stanza_error_type(condition: &str) -> &'static str {
-    match condition {
-        "forbidden" | "not-authorized" | "registration-required" | "subscription-required" => {
-            "auth"
-        }
-        "bad-request" | "jid-malformed" | "not-acceptable" | "policy-violation" | "redirect" => {
-            "modify"
-        }
-        "internal-server-error"
-        | "recipient-unavailable"
-        | "remote-server-timeout"
-        | "resource-constraint"
-        | "unexpected-request" => "wait",
-        _ => "cancel",
-    }
+    StanzaErrorCondition::parse(condition)
+        .map_or(StanzaErrorType::Cancel, StanzaErrorCondition::default_type)
+        .as_str()
 }
 
 /// The text of the first child `name` of `node`, in the namespace of `node`.
@@ -312,4 +420,61 @@ pub fn reflect_iq_error_response(request: Node<'_, '_>, response: &str) -> Optio
         reflected = set_root_attribute(&reflected, "to", to);
     }
     Some(reflected)
+}
+
+#[cfg(test)]
+mod stanza_error_condition_tests {
+    use super::*;
+
+    #[test]
+    fn every_condition_round_trips_through_its_name() {
+        for condition in StanzaErrorCondition::ALL {
+            assert_eq!(
+                StanzaErrorCondition::parse(condition.as_str()),
+                Some(condition)
+            );
+            assert_eq!(
+                stanza_error_type(condition.as_str()),
+                condition.default_type().as_str()
+            );
+        }
+        assert_eq!(StanzaErrorCondition::parse("x"), None);
+        assert_eq!(
+            StanzaErrorCondition::from_name_or_undefined("x"),
+            StanzaErrorCondition::UndefinedCondition
+        );
+        assert_eq!(stanza_error_type("x"), "cancel");
+    }
+
+    #[test]
+    fn default_types_follow_rfc_6120() {
+        use StanzaErrorCondition as C;
+        use StanzaErrorType as T;
+        for (condition, expected) in [
+            (C::Forbidden, T::Auth),
+            (C::NotAuthorized, T::Auth),
+            (C::RegistrationRequired, T::Auth),
+            (C::SubscriptionRequired, T::Auth),
+            (C::BadRequest, T::Modify),
+            (C::JidMalformed, T::Modify),
+            (C::NotAcceptable, T::Modify),
+            (C::PolicyViolation, T::Modify),
+            (C::Redirect, T::Modify),
+            (C::InternalServerError, T::Wait),
+            (C::RecipientUnavailable, T::Wait),
+            (C::RemoteServerTimeout, T::Wait),
+            (C::ResourceConstraint, T::Wait),
+            (C::UnexpectedRequest, T::Wait),
+            (C::Conflict, T::Cancel),
+            (C::FeatureNotImplemented, T::Cancel),
+            (C::Gone, T::Cancel),
+            (C::ItemNotFound, T::Cancel),
+            (C::NotAllowed, T::Cancel),
+            (C::RemoteServerNotFound, T::Cancel),
+            (C::ServiceUnavailable, T::Cancel),
+            (C::UndefinedCondition, T::Cancel),
+        ] {
+            assert_eq!(condition.default_type(), expected, "{condition:?}");
+        }
+    }
 }

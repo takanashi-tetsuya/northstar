@@ -13,6 +13,7 @@ use northstar_roster_application::presence::{
 };
 use northstar_roster_application::probe_decision::PresenceRoute;
 use northstar_roster_core::{SubscriptionAction, SubscriptionReply};
+use northstar_xml_builder::stanza::{StanzaErrorCondition, StanzaErrorType};
 use roxmltree::Node;
 use std::ops::ControlFlow;
 
@@ -60,8 +61,8 @@ pub(super) async fn transition_inbound_subscription(
             tracing::warn!(?error, %contact, %kind, "federated subscription admission rolled back");
             return Ok(ControlFlow::Break(Some(s2s_stanza_error(
                 root,
-                "wait",
-                "resource-constraint",
+                StanzaErrorType::Wait,
+                StanzaErrorCondition::ResourceConstraint,
             ))));
         }
         Err(error) => return Err(error),

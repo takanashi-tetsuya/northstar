@@ -1,6 +1,7 @@
 //! Drive authenticated component sessions, durable outbox delivery, hostname binding, routing and cleanup.
 
 use crate::host::ComponentHost;
+use northstar_xml_builder::stanza::StanzaErrorCondition;
 use northstar_xml_builder::XmlElement;
 
 use super::*;
@@ -348,7 +349,10 @@ pub async fn handle_hostname_binding<H: ComponentHost>(
         .collect::<Vec<_>>();
     if element_children.len() != 1 {
         let id = root.attribute("id").unwrap_or_default();
-        return Ok(Some(component_iq_error(id, "bad-request")));
+        return Ok(Some(component_iq_error(
+            id,
+            StanzaErrorCondition::BadRequest,
+        )));
     }
     let command = element_children[0];
     if !matches!(command.tag_name().name(), "bind" | "unbind")
@@ -358,7 +362,10 @@ pub async fn handle_hostname_binding<H: ComponentHost>(
     }
     let id = root.attribute("id").unwrap_or_default().to_owned();
     if id.is_empty() || id.len() > 128 {
-        return Ok(Some(component_iq_error(&id, "bad-request")));
+        return Ok(Some(component_iq_error(
+            &id,
+            StanzaErrorCondition::BadRequest,
+        )));
     }
     let hostname_children = command
         .children()
@@ -371,33 +378,56 @@ pub async fn handle_hostname_binding<H: ComponentHost>(
             .children()
             .any(|node| node.is_element())
     {
-        return Ok(Some(component_iq_error(&id, "bad-request")));
+        return Ok(Some(component_iq_error(
+            &id,
+            StanzaErrorCondition::BadRequest,
+        )));
     }
     let Some(hostname) = hostname_children[0].text() else {
-        return Ok(Some(component_iq_error(&id, "bad-request")));
+        return Ok(Some(component_iq_error(
+            &id,
+            StanzaErrorCondition::BadRequest,
+        )));
     };
     if hostname.contains('/') {
         // XEP-0225 permits an application-specific domain/resource form, but
         // defines no interoperable routing semantics for it.
-        return Ok(Some(component_iq_error(&id, "not-allowed")));
+        return Ok(Some(component_iq_error(
+            &id,
+            StanzaErrorCondition::NotAllowed,
+        )));
     }
     let hostname = match northstar_xmpp_types::jid::prepare_domainpart(hostname) {
         Ok(hostname) => hostname,
-        Err(_) => return Ok(Some(component_iq_error(&id, "bad-request"))),
+        Err(_) => {
+            return Ok(Some(component_iq_error(
+                &id,
+                StanzaErrorCondition::BadRequest,
+            )))
+        }
     };
     if !credential.allowed_domains.contains(&hostname) {
-        return Ok(Some(component_iq_error(&id, "not-allowed")));
+        return Ok(Some(component_iq_error(
+            &id,
+            StanzaErrorCondition::NotAllowed,
+        )));
     }
     if command.tag_name().name() == "bind" {
         if bound_domains.contains(&hostname) {
-            return Ok(Some(component_iq_error(&id, "conflict")));
+            return Ok(Some(component_iq_error(
+                &id,
+                StanzaErrorCondition::Conflict,
+            )));
         }
         if state
             .component_registry()
             .register_domain(&hostname, connection_id, session_sender.clone())
             .is_err()
         {
-            return Ok(Some(component_iq_error(&id, "conflict")));
+            return Ok(Some(component_iq_error(
+                &id,
+                StanzaErrorCondition::Conflict,
+            )));
         }
         bound_domains.insert(hostname.clone());
         return Ok(Some(
@@ -421,7 +451,10 @@ pub async fn handle_hostname_binding<H: ComponentHost>(
         .component_registry()
         .connection_owns_domain(&hostname, connection_id);
     if !owned {
-        return Ok(Some(component_iq_error(&id, "not-allowed")));
+        return Ok(Some(component_iq_error(
+            &id,
+            StanzaErrorCondition::NotAllowed,
+        )));
     }
     // Everything derived from the stanza parser is now owned (`id` and
     // `hostname`); release the document before the asynchronous MUC cleanup.
@@ -436,7 +469,10 @@ pub async fn handle_hostname_binding<H: ComponentHost>(
             ?error,
             "failed to clean up MUC occupants after component hostname unbind"
         );
-        return Ok(Some(component_iq_error(&id, "internal-server-error")));
+        return Ok(Some(component_iq_error(
+            &id,
+            StanzaErrorCondition::InternalServerError,
+        )));
     }
     state
         .component_registry()
@@ -464,7 +500,10 @@ pub async fn route_component_stanza<H: ComponentHost>(
         anyhow::bail!("component sent an unsupported top-level stanza");
     }
     if root.tag_name().namespace() != Some("jabber:client") {
-        return Ok(component_stanza_error(root, "bad-request"));
+        return Ok(component_stanza_error(
+            root,
+            StanzaErrorCondition::BadRequest,
+        ));
     }
     if let Some(condition) = invalid_component_stanza(root) {
         return Ok(component_stanza_error(root, condition));
@@ -472,13 +511,22 @@ pub async fn route_component_stanza<H: ComponentHost>(
     let from = root.attribute("from").unwrap_or_default();
     let to = root.attribute("to").unwrap_or_default();
     let Some(from_domain) = target_domain(from) else {
-        return Ok(component_stanza_error(root, "jid-malformed"));
+        return Ok(component_stanza_error(
+            root,
+            StanzaErrorCondition::JidMalformed,
+        ));
     };
     if to.is_empty() || target_domain(to).is_none() {
-        return Ok(component_stanza_error(root, "jid-malformed"));
+        return Ok(component_stanza_error(
+            root,
+            StanzaErrorCondition::JidMalformed,
+        ));
     }
     if !bound_domains.contains(&from_domain) {
-        return Ok(component_stanza_error(root, "not-authorized"));
+        return Ok(component_stanza_error(
+            root,
+            StanzaErrorCondition::NotAuthorized,
+        ));
     }
 
     let target = target_domain(to).expect("checked above");
@@ -489,7 +537,10 @@ pub async fn route_component_stanza<H: ComponentHost>(
         relay_grant,
     );
     if route_target == ComponentRouteTarget::Denied {
-        return Ok(component_stanza_error(root, "remote-server-not-found"));
+        return Ok(component_stanza_error(
+            root,
+            StanzaErrorCondition::RemoteServerNotFound,
+        ));
     }
     if route_target == ComponentRouteTarget::LocalService {
         let server_raw = northstar_federation_core::wire::stanza_namespace(
@@ -520,7 +571,7 @@ pub async fn route_component_stanza<H: ComponentHost>(
     }
 
     if route_target == ComponentRouteTarget::ConfiguredComponent {
-        let error = component_stanza_error(root, "service-unavailable");
+        let error = component_stanza_error(root, StanzaErrorCondition::ServiceUnavailable);
         let federation = state.federation_outbox().clone();
         let from = from.to_owned();
         drop(document);
@@ -530,12 +581,18 @@ pub async fn route_component_stanza<H: ComponentHost>(
         };
     }
     if state.island_mode_enabled() {
-        return Ok(component_stanza_error(root, "remote-server-not-found"));
+        return Ok(component_stanza_error(
+            root,
+            StanzaErrorCondition::RemoteServerNotFound,
+        ));
     }
     if !state.federation_domain_allowed(&target) {
-        return Ok(component_stanza_error(root, "remote-server-not-found"));
+        return Ok(component_stanza_error(
+            root,
+            StanzaErrorCondition::RemoteServerNotFound,
+        ));
     }
-    let timeout_error = component_stanza_error(root, "remote-server-timeout");
+    let timeout_error = component_stanza_error(root, StanzaErrorCondition::RemoteServerTimeout);
     let federation = state.federation_outbox().clone();
     let from = from.to_owned();
     drop(document);

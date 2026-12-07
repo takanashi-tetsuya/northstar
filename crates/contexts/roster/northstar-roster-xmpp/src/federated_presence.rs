@@ -3,6 +3,7 @@
 use anyhow::Result;
 use northstar_federation_core::wire::s2s_stanza_error;
 use northstar_stream::protocol::caps::{observe_federated_caps, FederatedCapsObservationResult};
+use northstar_xml_builder::stanza::{StanzaErrorCondition, StanzaErrorType};
 use northstar_xmpp_types::jid::{canonical_session_key, prepare_domainpart, CanonicalJid};
 use roxmltree::Node;
 use std::ops::ControlFlow;
@@ -34,10 +35,18 @@ pub async fn route_inbound_presence<H: FederatedPresenceHost + FederatedPresence
     verified_peer: &str,
 ) -> Result<Option<String>> {
     let Ok(to_jid) = CanonicalJid::parse(to) else {
-        return Ok(Some(s2s_stanza_error(root, "modify", "jid-malformed")));
+        return Ok(Some(s2s_stanza_error(
+            root,
+            StanzaErrorType::Modify,
+            StanzaErrorCondition::JidMalformed,
+        )));
     };
     let Some(recipient_name) = to_jid.localpart() else {
-        return Ok(Some(s2s_stanza_error(root, "modify", "jid-malformed")));
+        return Ok(Some(s2s_stanza_error(
+            root,
+            StanzaErrorType::Modify,
+            StanzaErrorCondition::JidMalformed,
+        )));
     };
     let sender = CanonicalJid::parse(from)?;
     let remote_peer = prepare_domainpart(verified_peer)?;
@@ -111,7 +120,11 @@ pub async fn route_inbound_presence<H: FederatedPresenceHost + FederatedPresence
                 return Ok(None);
             }
             FederatedCapsObservationResult::Saturated => {
-                return Ok(Some(s2s_stanza_error(root, "wait", "resource-constraint")));
+                return Ok(Some(s2s_stanza_error(
+                    root,
+                    StanzaErrorType::Wait,
+                    StanzaErrorCondition::ResourceConstraint,
+                )));
             }
         }
     }

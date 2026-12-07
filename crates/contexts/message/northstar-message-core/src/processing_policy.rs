@@ -4,7 +4,7 @@ use crate::DirectDeliveryMode;
 use northstar_xml_builder::message_policy::{
     has_explicit_no_store_hint, is_signal_only_message, message_storage_policy,
 };
-use northstar_xml_builder::stanza::stanza_error_type;
+use northstar_xml_builder::stanza::{StanzaErrorCondition, StanzaErrorType};
 use roxmltree::Node;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -28,18 +28,23 @@ pub enum MessageEffects {
 impl MessageEffects {
     /// An explicit no-store request requires live acceptance. Other
     /// best-effort traffic can be dropped without reflecting a bounce.
-    pub const fn volatile_route_refusal(self) -> Option<(&'static str, &'static str)> {
+    pub const fn volatile_route_refusal(self) -> Option<(StanzaErrorType, StanzaErrorCondition)> {
         match self {
-            Self::NoStore => Some(("wait", "service-unavailable")),
+            Self::NoStore => Some((
+                StanzaErrorType::Wait,
+                StanzaErrorCondition::ServiceUnavailable,
+            )),
             _ => None,
         }
     }
 }
 
 /// The stanza error a validation refusal reflects: its RFC 6120 error type
-/// and the defined condition.
-pub fn validation_refusal(condition: &'static str) -> (&'static str, &'static str) {
-    (stanza_error_type(condition), condition)
+/// and the defined condition (an undefined name becomes
+/// `undefined-condition`).
+pub fn validation_refusal(condition: &str) -> (StanzaErrorType, StanzaErrorCondition) {
+    let condition = StanzaErrorCondition::from_name_or_undefined(condition);
+    (condition.default_type(), condition)
 }
 
 impl From<MessageEffects> for DirectDeliveryMode {

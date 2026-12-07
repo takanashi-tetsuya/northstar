@@ -43,6 +43,7 @@ pub type SecureS2sConnection = (
 use crate::host::S2sHost;
 use crate::outbox::{S2sOutboxDispatchContext, S2sOutboxFailureEffects};
 use anyhow::{Context, Result};
+use northstar_xml_builder::stanza::StanzaErrorCondition;
 use northstar_xmpp_types::jid::{prepare_domainpart, CanonicalJid};
 use roxmltree::Document;
 use std::{future::Future, sync::Arc, time::Duration};
@@ -97,10 +98,10 @@ impl std::fmt::Display for PeerStanzaLimitExceeded {
 impl std::error::Error for PeerStanzaLimitExceeded {}
 
 impl DialbackAuthorizationFailure {
-    fn bounce_condition(&self) -> &'static str {
+    fn bounce_condition(&self) -> StanzaErrorCondition {
         match self {
-            Self::Invalid => "internal-server-error",
-            Self::Error(_) => "remote-server-timeout",
+            Self::Invalid => StanzaErrorCondition::InternalServerError,
+            Self::Error(_) => StanzaErrorCondition::RemoteServerTimeout,
         }
     }
 }
@@ -471,9 +472,9 @@ async fn fail_envelope_with<R: S2sOutboxDispatchRepository>(
         .map(DialbackAuthorizationFailure::bounce_condition)
         .unwrap_or_else(|| {
             if is_peer_stanza_limit_error(error) {
-                "policy-violation"
+                StanzaErrorCondition::PolicyViolation
             } else {
-                "remote-server-not-found"
+                StanzaErrorCondition::RemoteServerNotFound
             }
         });
     let item = northstar_federation_core::S2sOutboxItem {
@@ -651,7 +652,7 @@ pub async fn dispatch_due_outbox<H: S2sHost>(
         );
         context
             .failure()
-            .bounce(&envelope, "remote-server-not-found");
+            .bounce(&envelope, StanzaErrorCondition::RemoteServerNotFound);
     }
 
     if context.island_mode_enabled() {

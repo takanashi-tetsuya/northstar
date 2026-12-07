@@ -59,7 +59,9 @@ pub(super) async fn route<S: MessageSession>(
                     "volatile stanza was not accepted by an authenticated S2S route"
                 );
                 return Ok(Some(match effects.volatile_route_refusal() {
-                    Some((kind, condition)) => message_error(root, kind, condition),
+                    Some((kind, condition)) => {
+                        message_error(root, kind.as_str(), condition.as_str())
+                    }
                     None => S::Action::none(),
                 }));
             }

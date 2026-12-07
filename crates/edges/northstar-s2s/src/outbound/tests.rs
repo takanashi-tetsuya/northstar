@@ -559,14 +559,14 @@ fn dialback_authorization_failures_use_xep_0220_bounce_conditions() {
             .downcast_ref::<DialbackAuthorizationFailure>()
             .unwrap()
             .bounce_condition(),
-        "internal-server-error"
+        StanzaErrorCondition::InternalServerError
     );
     assert_eq!(
         timeout
             .downcast_ref::<DialbackAuthorizationFailure>()
             .unwrap()
             .bounce_condition(),
-        "remote-server-timeout"
+        StanzaErrorCondition::RemoteServerTimeout
     );
 }
 
@@ -574,10 +574,10 @@ fn dialback_authorization_failures_use_xep_0220_bounce_conditions() {
 fn federation_failure_bounces_reflect_the_original_stanza_without_error_loops() {
     let original = "<message xmlns='jabber:server' from='alice@local.test/Phone' to='bob@remote.test' type='chat' id='m1'><body>still here</body><x xmlns='urn:example:extension'/></message>";
     for (condition, error_type) in [
-        ("internal-server-error", "wait"),
-        ("remote-server-timeout", "wait"),
-        ("remote-server-not-found", "cancel"),
-        ("policy-violation", "modify"),
+        (StanzaErrorCondition::InternalServerError, "wait"),
+        (StanzaErrorCondition::RemoteServerTimeout, "wait"),
+        (StanzaErrorCondition::RemoteServerNotFound, "cancel"),
+        (StanzaErrorCondition::PolicyViolation, "modify"),
     ] {
         let bounced = delivery_failure_stanza(original, condition).unwrap();
         let document = Document::parse(&bounced).unwrap();
@@ -608,14 +608,13 @@ fn federation_failure_bounces_reflect_the_original_stanza_without_error_loops() 
         assert_eq!(error.attribute("type"), Some(error_type));
         assert!(error.children().any(|child| {
             child.is_element()
-                && child.tag_name().name() == condition
+                && child.tag_name().name() == condition.as_str()
                 && child.tag_name().namespace() == Some("urn:ietf:params:xml:ns:xmpp-stanzas")
         }));
     }
 
     let error = "<message xmlns='jabber:client' from='alice@local.test' to='bob@remote.test' type='error' id='e1'><error type='cancel'><service-unavailable xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'/></error></message>";
-    assert!(delivery_failure_stanza(error, "remote-server-not-found").is_none());
-    assert!(delivery_failure_stanza(original, "invented-condition").is_none());
+    assert!(delivery_failure_stanza(error, StanzaErrorCondition::RemoteServerNotFound).is_none());
 }
 
 #[test]

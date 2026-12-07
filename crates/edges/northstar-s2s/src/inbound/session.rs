@@ -660,7 +660,13 @@ pub fn reply_within_peer_limit(
                 let root = document.root_element();
                 (root.attribute("type") != Some("error")
                     && matches!(root.tag_name().name(), "iq" | "message" | "presence"))
-                .then(|| s2s_stanza_error(root, "modify", "policy-violation"))
+                .then(|| {
+                    s2s_stanza_error(
+                        root,
+                        StanzaErrorType::Modify,
+                        StanzaErrorCondition::PolicyViolation,
+                    )
+                })
             });
             let Some(error_reply) = error_reply else {
                 return Ok(None);

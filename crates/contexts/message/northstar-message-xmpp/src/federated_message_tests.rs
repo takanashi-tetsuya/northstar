@@ -195,15 +195,23 @@ fn message_errors_never_generate_error_loops() {
         "<message xmlns='jabber:server' from='alice@remote.test/a' to='bob@local.test'><body>hello</body></message>",
     )
     .unwrap();
-    assert!(
-        inbound_message_error(ordinary.root_element(), "cancel", "service-unavailable").is_some()
-    );
+    assert!(inbound_message_error(
+        ordinary.root_element(),
+        StanzaErrorType::Cancel,
+        StanzaErrorCondition::ServiceUnavailable,
+    )
+    .is_some());
 
     let error = Document::parse(
         "<message xmlns='jabber:server' type='error' from='alice@remote.test/a' to='missing@local.test'><error type='cancel'><service-unavailable xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'/></error></message>",
     )
     .unwrap();
-    assert!(inbound_message_error(error.root_element(), "cancel", "service-unavailable").is_none());
+    assert!(inbound_message_error(
+        error.root_element(),
+        StanzaErrorType::Cancel,
+        StanzaErrorCondition::ServiceUnavailable,
+    )
+    .is_none());
 }
 
 #[test]

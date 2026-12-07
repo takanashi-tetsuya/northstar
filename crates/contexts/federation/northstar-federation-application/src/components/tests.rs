@@ -301,7 +301,7 @@ fn component_stanza_shape_is_strict_before_remote_routing() {
         let document = Document::parse(invalid).unwrap();
         assert_eq!(
             invalid_component_stanza(document.root_element()),
-            Some("bad-request"),
+            Some(StanzaErrorCondition::BadRequest),
             "accepted {invalid}"
         );
     }
@@ -333,7 +333,7 @@ fn component_error_stanzas_never_create_error_loops() {
     )
     .unwrap();
     assert_eq!(
-        component_stanza_error(document.root_element(), "not-authorized"),
+        component_stanza_error(document.root_element(), StanzaErrorCondition::NotAuthorized),
         None
     );
 }
@@ -344,8 +344,11 @@ fn rejected_remote_component_route_uses_the_standard_condition() {
         "<message xmlns='jabber:client' id='relay' from='gateway.example' to='user@denied.example'><body>blocked</body></message>",
     )
     .unwrap();
-    let error = component_stanza_error(document.root_element(), "remote-server-not-found")
-        .expect("ordinary stanza must be reflected as an error");
+    let error = component_stanza_error(
+        document.root_element(),
+        StanzaErrorCondition::RemoteServerNotFound,
+    )
+    .expect("ordinary stanza must be reflected as an error");
     assert!(
         error.contains("<remote-server-not-found xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'/>")
     );

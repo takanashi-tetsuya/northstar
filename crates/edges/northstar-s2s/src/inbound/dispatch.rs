@@ -137,7 +137,9 @@ pub(super) async fn route_inbound_mix<H: InboundHost>(
         InboundCoreValidation::Drop => return Ok(MixDispatch::Handled(None)),
         InboundCoreValidation::Error(condition) => {
             return Ok(MixDispatch::Handled(Some(s2s_stanza_error(
-                root, "modify", condition,
+                root,
+                StanzaErrorType::Modify,
+                condition,
             ))));
         }
     }
@@ -145,8 +147,8 @@ pub(super) async fn route_inbound_mix<H: InboundHost>(
     if enforce_federation_policy && !state.federation_entity_allowed(from) {
         return Ok(MixDispatch::Handled(Some(s2s_stanza_error(
             root,
-            "auth",
-            "not-authorized",
+            StanzaErrorType::Auth,
+            StanzaErrorCondition::NotAuthorized,
         ))));
     }
     if let Some(dispatch) = unbound_mix_dispatch(root, authenticated_domain, state.local_domain()) {
@@ -155,12 +157,16 @@ pub(super) async fn route_inbound_mix<H: InboundHost>(
     if !authenticated_s2s_sender(from, authenticated_domain) {
         return Ok(MixDispatch::Handled(Some(s2s_stanza_error(
             root,
-            "auth",
-            "not-authorized",
+            StanzaErrorType::Auth,
+            StanzaErrorCondition::NotAuthorized,
         ))));
     }
     let stanza_name = root.tag_name().name().to_owned();
-    let unsupported_error = s2s_stanza_error(root, "cancel", "unsupported-stanza-type");
+    let unsupported_error = s2s_stanza_error(
+        root,
+        StanzaErrorType::Cancel,
+        StanzaErrorCondition::UndefinedCondition,
+    );
     drop(document);
     let consumed = match stanza_name.as_str() {
         "iq" => {
@@ -271,34 +277,54 @@ pub(super) async fn route_inbound_scoped<H: InboundHost>(
         InboundCoreValidation::Valid => {}
         InboundCoreValidation::Drop => return Ok(None),
         InboundCoreValidation::Error(condition) => {
-            return Ok(Some(s2s_stanza_error(root, "modify", condition)));
+            return Ok(Some(s2s_stanza_error(
+                root,
+                StanzaErrorType::Modify,
+                condition,
+            )));
         }
     }
     let raw_from = root.attribute("from").unwrap_or_default();
     let raw_to = root.attribute("to").unwrap_or_default();
     let (Ok(from_jid), Ok(to_jid)) = (CanonicalJid::parse(raw_from), CanonicalJid::parse(raw_to))
     else {
-        return Ok(Some(s2s_stanza_error(root, "modify", "jid-malformed")));
+        return Ok(Some(s2s_stanza_error(
+            root,
+            StanzaErrorType::Modify,
+            StanzaErrorCondition::JidMalformed,
+        )));
     };
     let from = from_jid.to_string();
     let to = to_jid.to_string();
     if matches!(authority, InboundRouteAuthority::Federation { .. })
         && !state.federation_entity_allowed(&from)
     {
-        return Ok(Some(s2s_stanza_error(root, "auth", "not-authorized")));
+        return Ok(Some(s2s_stanza_error(
+            root,
+            StanzaErrorType::Auth,
+            StanzaErrorCondition::NotAuthorized,
+        )));
     }
     let from_is_authenticated = authenticated_s2s_sender(&from, authenticated_domain);
     let to_domain = to_jid.domainpart();
     if matches!(authority, InboundRouteAuthority::Component { .. })
         && (!from_is_authenticated || !component_local_target(state, to_domain))
     {
-        return Ok(Some(s2s_stanza_error(root, "auth", "not-authorized")));
+        return Ok(Some(s2s_stanza_error(
+            root,
+            StanzaErrorType::Auth,
+            StanzaErrorCondition::NotAuthorized,
+        )));
     }
     let to_is_muc_service =
         same_s2s_domain(to_domain, &format!("conference.{}", state.local_domain()));
     if to_is_muc_service {
         if !from_is_authenticated {
-            return Ok(Some(s2s_stanza_error(root, "auth", "not-authorized")));
+            return Ok(Some(s2s_stanza_error(
+                root,
+                StanzaErrorType::Auth,
+                StanzaErrorCondition::NotAuthorized,
+            )));
         }
         let connection_id = match authority {
             InboundRouteAuthority::Federation { connection_id }
@@ -322,8 +348,8 @@ pub(super) async fn route_inbound_scoped<H: InboundHost>(
             }
             _ => Ok(Some(s2s_stanza_error(
                 root,
-                "cancel",
-                "unsupported-stanza-type",
+                StanzaErrorType::Cancel,
+                StanzaErrorCondition::UndefinedCondition,
             ))),
         };
     }
@@ -334,7 +360,11 @@ pub(super) async fn route_inbound_scoped<H: InboundHost>(
         // Upload reservations are owned and quota-accounted by a local user
         // row. An external component domain is authenticated, but is not a
         // local user and must never be converted into one implicitly.
-        return Ok(Some(s2s_stanza_error(root, "auth", "not-authorized")));
+        return Ok(Some(s2s_stanza_error(
+            root,
+            StanzaErrorType::Auth,
+            StanzaErrorCondition::NotAuthorized,
+        )));
     }
     let to_is_local_domain = same_s2s_domain(to_domain, state.local_domain());
     let to_is_pubsub_service = matches!(root.tag_name().name(), "iq" | "message")
@@ -349,8 +379,13 @@ pub(super) async fn route_inbound_scoped<H: InboundHost>(
             Err(northstar_message_core::retraction::InvalidPersonalRetraction::NoStore)
         )
     {
-        return Ok((root.attribute("type") != Some("error"))
-            .then(|| s2s_stanza_error(root, "wait", "service-unavailable")));
+        return Ok((root.attribute("type") != Some("error")).then(|| {
+            s2s_stanza_error(
+                root,
+                StanzaErrorType::Wait,
+                StanzaErrorCondition::ServiceUnavailable,
+            )
+        }));
     }
     if to_is_component {
         if root.has_tag_name(("jabber:client", "message")) {
@@ -363,13 +398,17 @@ pub(super) async fn route_inbound_scoped<H: InboundHost>(
         } else {
             Ok(Some(s2s_stanza_error(
                 root,
-                "cancel",
-                "service-unavailable",
+                StanzaErrorType::Cancel,
+                StanzaErrorCondition::ServiceUnavailable,
             )))
         };
     }
     if !from_is_authenticated || (!to_is_local_domain && !to_is_pubsub_service) {
-        return Ok(Some(s2s_stanza_error(root, "auth", "not-authorized")));
+        return Ok(Some(s2s_stanza_error(
+            root,
+            StanzaErrorType::Auth,
+            StanzaErrorCondition::NotAuthorized,
+        )));
     }
     let connection_id = match authority {
         InboundRouteAuthority::Federation { connection_id }
@@ -402,8 +441,8 @@ pub(super) async fn route_inbound_scoped<H: InboundHost>(
         }
         _ => Ok(Some(s2s_stanza_error(
             root,
-            "cancel",
-            "unsupported-stanza-type",
+            StanzaErrorType::Cancel,
+            StanzaErrorCondition::UndefinedCondition,
         ))),
     }
 }
@@ -419,7 +458,7 @@ pub(super) enum InboundCoreValidation {
     /// are ignored. Reflecting them would either create an error loop or emit
     /// another non-stanza element on an authenticated stream.
     Drop,
-    Error(&'static str),
+    Error(StanzaErrorCondition),
 }
 
 pub(super) fn valid_inbound_wire_namespace(raw: &str) -> bool {
@@ -464,7 +503,7 @@ pub(super) fn validate_inbound_core_stanza(root: roxmltree::Node<'_, '_>) -> Inb
         return if root.attribute("type") == Some("error") {
             InboundCoreValidation::Drop
         } else {
-            InboundCoreValidation::Error("jid-malformed")
+            InboundCoreValidation::Error(StanzaErrorCondition::JidMalformed)
         };
     }
     if root.tag_name().name() == "iq" && root.attribute("id").is_none() {
@@ -474,7 +513,9 @@ pub(super) fn validate_inbound_core_stanza(root: roxmltree::Node<'_, '_>) -> Inb
     match northstar_xml_builder::stanza_validation::validate_client_stanza(root) {
         Ok(()) => InboundCoreValidation::Valid,
         Err(_) if root.attribute("type") == Some("error") => InboundCoreValidation::Drop,
-        Err(condition) => InboundCoreValidation::Error(condition),
+        Err(condition) => {
+            InboundCoreValidation::Error(StanzaErrorCondition::from_name_or_undefined(condition))
+        }
     }
 }
 

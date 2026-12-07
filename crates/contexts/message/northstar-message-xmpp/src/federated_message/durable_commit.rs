@@ -10,6 +10,7 @@ use northstar_message_application::messaging::{
 };
 use northstar_message_core::{DirectDeliveryMode, DirectPostCommitMode};
 use northstar_xml_builder::message_policy::add_delay_from;
+use northstar_xml_builder::stanza::{StanzaErrorCondition, StanzaErrorType};
 use std::ops::ControlFlow::{self, Break, Continue};
 use uuid::Uuid;
 
@@ -137,8 +138,8 @@ pub(super) async fn commit<H: FederatedMessageHost>(
                 tracing::warn!(?error, %authenticated_domain, "inbound message history/C2S admission failed atomically");
                 return Ok(Break(inbound_message_error(
                     root,
-                    "wait",
-                    "resource-constraint",
+                    StanzaErrorType::Wait,
+                    StanzaErrorCondition::ResourceConstraint,
                 )));
             }
         }
@@ -151,9 +152,9 @@ pub(super) fn policy_error(
     denial: northstar_message_core::DirectPolicyDenial,
 ) -> Option<String> {
     let kind = if denial == northstar_message_core::DirectPolicyDenial::DegradedSpool {
-        "wait"
+        StanzaErrorType::Wait
     } else {
-        "cancel"
+        StanzaErrorType::Cancel
     };
-    inbound_message_error(root, kind, "service-unavailable")
+    inbound_message_error(root, kind, StanzaErrorCondition::ServiceUnavailable)
 }

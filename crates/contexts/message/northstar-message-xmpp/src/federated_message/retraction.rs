@@ -8,6 +8,7 @@ use northstar_message_application::retractions::{
 use northstar_message_core::{retraction::PersonalRetractionCommand, DirectPostCommitMode};
 use northstar_stream::local_routes::session::OnlineSession;
 use northstar_xml_builder::message_policy::add_delay_from;
+use northstar_xml_builder::stanza::{StanzaErrorCondition, StanzaErrorType};
 use std::ops::ControlFlow::{self, Break, Continue};
 use uuid::Uuid;
 
@@ -38,8 +39,8 @@ pub(super) async fn apply<H: FederatedMessageHost>(
         if state.message_service().direct_mode() != DirectPostCommitMode::Live {
             return Ok(Break(inbound_message_error(
                 root,
-                "wait",
-                "service-unavailable",
+                StanzaErrorType::Wait,
+                StanzaErrorCondition::ServiceUnavailable,
             )));
         }
         // A full-JID route that is deterministically invalid must be rejected
@@ -51,8 +52,8 @@ pub(super) async fn apply<H: FederatedMessageHost>(
                 northstar_message_core::FullNoMatchRoute::Reject => {
                     return Ok(Break(inbound_message_error(
                         root,
-                        "cancel",
-                        "service-unavailable",
+                        StanzaErrorType::Cancel,
+                        StanzaErrorCondition::ServiceUnavailable,
                     )));
                 }
                 northstar_message_core::FullNoMatchRoute::FallbackChat => {}
@@ -106,25 +107,33 @@ pub(super) async fn apply<H: FederatedMessageHost>(
             }
             Ok(RetractionOutcome::Replay) => return Ok(Break(None)),
             Ok(RetractionOutcome::Conflict) => {
-                return Ok(Break(inbound_message_error(root, "cancel", "conflict")));
+                return Ok(Break(inbound_message_error(
+                    root,
+                    StanzaErrorType::Cancel,
+                    StanzaErrorCondition::Conflict,
+                )));
             }
             Ok(RetractionOutcome::Forbidden) => {
-                return Ok(Break(inbound_message_error(root, "auth", "forbidden")));
+                return Ok(Break(inbound_message_error(
+                    root,
+                    StanzaErrorType::Auth,
+                    StanzaErrorCondition::Forbidden,
+                )));
             }
             Ok(RetractionOutcome::AccountUnavailable) => return Ok(Break(None)),
             Ok(RetractionOutcome::CapacityExceeded) => {
                 return Ok(Break(inbound_message_error(
                     root,
-                    "wait",
-                    "resource-constraint",
+                    StanzaErrorType::Wait,
+                    StanzaErrorCondition::ResourceConstraint,
                 )));
             }
             Err(error) => {
                 tracing::warn!(?error, %authenticated_domain, "inbound retraction admission failed atomically before delivery");
                 return Ok(Break(inbound_message_error(
                     root,
-                    "wait",
-                    "resource-constraint",
+                    StanzaErrorType::Wait,
+                    StanzaErrorCondition::ResourceConstraint,
                 )));
             }
         }

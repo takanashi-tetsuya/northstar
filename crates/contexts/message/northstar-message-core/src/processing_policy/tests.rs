@@ -68,7 +68,10 @@ fn processing_hints_select_effects_by_type_payload_and_direction() {
                 assert_eq!(effects, expected, "{direction:?}: {raw}");
                 assert_eq!(
                     effects.volatile_route_refusal(),
-                    (expected == NoStore).then_some(("wait", "service-unavailable")),
+                    (expected == NoStore).then_some((
+                        northstar_xml_builder::stanza::StanzaErrorType::Wait,
+                        northstar_xml_builder::stanza::StanzaErrorCondition::ServiceUnavailable,
+                    )),
                     "{direction:?}: {raw}",
                 );
             }

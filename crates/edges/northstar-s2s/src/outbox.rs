@@ -10,6 +10,7 @@ use northstar_federation_application::telemetry::OutboundDispositionTelemetry;
 use northstar_federation_application::write_policy::FederationWritePolicy;
 use northstar_federation_application::FederationEnvelope;
 use northstar_federation_core::wire::client_namespace;
+use northstar_xml_builder::stanza::StanzaErrorCondition;
 use northstar_xmpp_types::jid::prepare_domainpart;
 use roxmltree::Document;
 use std::sync::{atomic::AtomicU64, Arc};
@@ -48,7 +49,7 @@ impl<R> S2sOutboxFailureEffects<R> {
         )
     }
 
-    pub fn bounce(&self, envelope: &FederationEnvelope, condition: &str) {
+    pub fn bounce(&self, envelope: &FederationEnvelope, condition: StanzaErrorCondition) {
         let Some(origin) = &envelope.bounce_to else {
             return;
         };
@@ -112,19 +113,7 @@ impl<R> S2sOutboxDispatchContext<R> {
 }
 
 /// The stanza error a local sender receives when the outbox gives up on its stanza.
-pub fn delivery_failure_stanza(stanza: &str, condition: &str) -> Option<String> {
-    // Restrict element names to the conditions emitted by this outbox. This
-    // keeps the generic reflector from ever receiving an attacker-controlled
-    // XML name if a future caller passes through a remote diagnostic string.
-    if !matches!(
-        condition,
-        "internal-server-error"
-            | "policy-violation"
-            | "remote-server-not-found"
-            | "remote-server-timeout"
-    ) {
-        return None;
-    }
+pub fn delivery_failure_stanza(stanza: &str, condition: StanzaErrorCondition) -> Option<String> {
     let client_stanza = client_namespace(stanza);
     let document = Document::parse(&client_stanza).ok()?;
     let root = document.root_element();
@@ -135,7 +124,7 @@ pub fn delivery_failure_stanza(stanza: &str, condition: &str) -> Option<String> 
     }
     Some(northstar_xml_builder::stanza::stanza_error(
         root,
-        northstar_xml_builder::stanza::stanza_error_type(condition),
-        condition,
+        condition.default_type().as_str(),
+        condition.as_str(),
     ))
 }

@@ -4,6 +4,7 @@ use anyhow::Result;
 use northstar_federation_core::wire::s2s_stanza_error;
 use northstar_roster_application::probe_decision::ProbeStatus;
 use northstar_roster_core::PresenceAccount;
+use northstar_xml_builder::stanza::{StanzaErrorCondition, StanzaErrorType};
 use roxmltree::Node;
 
 pub(super) async fn route_inbound_presence_probe(
@@ -29,7 +30,11 @@ pub(super) async fn route_inbound_presence_probe(
                 target = handoff.target,
                 "federated probe handoff failed"
             );
-            return Ok(Some(s2s_stanza_error(root, "wait", "resource-constraint")));
+            return Ok(Some(s2s_stanza_error(
+                root,
+                StanzaErrorType::Wait,
+                StanzaErrorCondition::ResourceConstraint,
+            )));
         }
     };
     Ok(Some(presence_probe_status_response(

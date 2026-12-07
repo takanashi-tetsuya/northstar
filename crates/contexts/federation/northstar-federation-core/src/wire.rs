@@ -3,6 +3,8 @@
 use anyhow::{Context, Result};
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
+/// The typed stanza error vocabulary every federation error builder takes.
+pub use northstar_xml_builder::stanza::{StanzaErrorCondition, StanzaErrorType};
 use northstar_xml_builder::stream::StreamErrorCondition;
 use northstar_xml_builder::XmlElement;
 use northstar_xmpp_types::jid::prepare_domainpart;
@@ -337,24 +339,18 @@ pub fn decode_external(value: &str) -> Result<String> {
 
 pub fn s2s_stanza_error(
     root: roxmltree::Node<'_, '_>,
-    error_type: &str,
-    condition: &str,
+    error_type: StanzaErrorType,
+    condition: StanzaErrorCondition,
 ) -> String {
-    let error_type = match error_type {
-        "auth" => "auth",
-        "cancel" => "cancel",
-        "continue" => "continue",
-        "modify" => "modify",
-        "wait" => "wait",
-        _ => "cancel",
-    };
-    let condition = stanza_error_element(condition);
     northstar_xml_builder::stanza::reflected_stanza_error(
         root,
         &XmlElement::new("error")
             .attr("xmlns", "jabber:server")
-            .attr("type", error_type)
-            .child(XmlElement::new(condition).attr("xmlns", "urn:ietf:params:xml:ns:xmpp-stanzas"))
+            .attr("type", error_type.as_str())
+            .child(
+                XmlElement::new(condition.as_str())
+                    .attr("xmlns", "urn:ietf:params:xml:ns:xmpp-stanzas"),
+            )
             .finish(),
     )
 }
@@ -371,8 +367,8 @@ pub fn s2s_iq_result(id: &str, from: &str, to: &str, payload: &str) -> String {
         .finish()
 }
 
-pub fn s2s_iq_error(id: &str, from: &str, to: &str, condition: &str) -> String {
-    let condition = stanza_error_element(condition);
+/// An IQ error reply with the RFC 6120 recommended type for `condition`.
+pub fn s2s_iq_error(id: &str, from: &str, to: &str, condition: StanzaErrorCondition) -> String {
     XmlElement::new("iq")
         .attr("xmlns", "jabber:server")
         .attr("type", "error")
@@ -380,39 +376,14 @@ pub fn s2s_iq_error(id: &str, from: &str, to: &str, condition: &str) -> String {
         .attr("from", from)
         .attr("to", to)
         .child(
-            XmlElement::new("error").attr("type", "cancel").child(
-                XmlElement::new(condition).attr("xmlns", "urn:ietf:params:xml:ns:xmpp-stanzas"),
-            ),
+            XmlElement::new("error")
+                .attr("type", condition.default_type().as_str())
+                .child(
+                    XmlElement::new(condition.as_str())
+                        .attr("xmlns", "urn:ietf:params:xml:ns:xmpp-stanzas"),
+                ),
         )
         .finish()
-}
-
-fn stanza_error_element(condition: &str) -> &'static str {
-    match condition {
-        "bad-request" => "bad-request",
-        "conflict" => "conflict",
-        "feature-not-implemented" => "feature-not-implemented",
-        "forbidden" => "forbidden",
-        "gone" => "gone",
-        "internal-server-error" => "internal-server-error",
-        "item-not-found" => "item-not-found",
-        "jid-malformed" => "jid-malformed",
-        "not-acceptable" => "not-acceptable",
-        "not-allowed" => "not-allowed",
-        "not-authorized" => "not-authorized",
-        "policy-violation" => "policy-violation",
-        "recipient-unavailable" => "recipient-unavailable",
-        "redirect" => "redirect",
-        "registration-required" => "registration-required",
-        "remote-server-not-found" => "remote-server-not-found",
-        "remote-server-timeout" => "remote-server-timeout",
-        "resource-constraint" => "resource-constraint",
-        "service-unavailable" => "service-unavailable",
-        "subscription-required" => "subscription-required",
-        "undefined-condition" => "undefined-condition",
-        "unexpected-request" => "unexpected-request",
-        _ => "undefined-condition",
-    }
 }
 
 #[cfg(test)]
@@ -555,7 +526,9 @@ mod stream_open_tests {
 
 #[cfg(test)]
 mod stanza_namespace_tests {
-    use super::{client_namespace, s2s_stanza_error, server_namespace};
+    use super::{
+        client_namespace, s2s_stanza_error, server_namespace, StanzaErrorCondition, StanzaErrorType,
+    };
     use roxmltree::Document;
 
     #[test]
@@ -591,7 +564,11 @@ mod stanza_namespace_tests {
             "<message xmlns='jabber:server' from='alice@remote.test/a' to='bob@local.test'><body>hello</body></message>",
         )
         .unwrap();
-        let error = s2s_stanza_error(document.root_element(), "cancel", "service-unavailable");
+        let error = s2s_stanza_error(
+            document.root_element(),
+            StanzaErrorType::Cancel,
+            StanzaErrorCondition::ServiceUnavailable,
+        );
         let document = Document::parse(&error).unwrap();
         let root = document.root_element();
         assert_eq!(root.attribute("from"), Some("bob@local.test"));

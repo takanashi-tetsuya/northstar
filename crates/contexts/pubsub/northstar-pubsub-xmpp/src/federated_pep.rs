@@ -4,6 +4,7 @@ use anyhow::{Context, Result};
 use northstar_federation_core::wire::{s2s_iq_error, s2s_iq_result};
 use northstar_pubsub_application::{PepItemQuery, PepItemRead, PepItemSelection};
 use northstar_pubsub_core::PepSubscribeSnapshot;
+use northstar_xml_builder::stanza::StanzaErrorCondition;
 use roxmltree::Node;
 
 use crate::pep::parse_pep_item_selection;
@@ -20,27 +21,32 @@ pub async fn federated_pep_items<H: PubSubHost>(
     from: &str,
 ) -> Result<String> {
     if full_target || child.children().filter(|node| node.is_element()).count() != 1 {
-        return Ok(s2s_iq_error(id, to, from, "bad-request"));
+        return Ok(s2s_iq_error(id, to, from, StanzaErrorCondition::BadRequest));
     }
     let Some(items) = child
         .children()
         .find(|node| node.is_element() && node.tag_name().name() == "items")
     else {
-        return Ok(s2s_iq_error(id, to, from, "bad-request"));
+        return Ok(s2s_iq_error(id, to, from, StanzaErrorCondition::BadRequest));
     };
     if items
         .attributes()
         .any(|attribute| !matches!(attribute.name(), "node" | "max_items" | "subid"))
     {
-        return Ok(s2s_iq_error(id, to, from, "bad-request"));
+        return Ok(s2s_iq_error(id, to, from, StanzaErrorCondition::BadRequest));
     }
     let Some(node) = items.attribute("node").filter(|node| {
         !node.is_empty() && node.len() <= 1_024 && !node.chars().any(char::is_control)
     }) else {
-        return Ok(s2s_iq_error(id, to, from, "bad-request"));
+        return Ok(s2s_iq_error(id, to, from, StanzaErrorCondition::BadRequest));
     };
     let Some(owner_name) = owner_name else {
-        return Ok(s2s_iq_error(id, to, from, "item-not-found"));
+        return Ok(s2s_iq_error(
+            id,
+            to,
+            from,
+            StanzaErrorCondition::ItemNotFound,
+        ));
     };
     let query = PepItemQuery {
         owner_username: owner_name,
@@ -65,16 +71,33 @@ fn federated_pep_item_reply(
 ) -> Result<String> {
     let stored = match read {
         PepItemRead::OwnerMissing | PepItemRead::NodeMissing => {
-            return Ok(s2s_iq_error(id, to, from, "item-not-found"));
+            return Ok(s2s_iq_error(
+                id,
+                to,
+                from,
+                StanzaErrorCondition::ItemNotFound,
+            ));
         }
-        PepItemRead::Denied(_) => return Ok(s2s_iq_error(id, to, from, "not-authorized")),
+        PepItemRead::Denied(_) => {
+            return Ok(s2s_iq_error(
+                id,
+                to,
+                from,
+                StanzaErrorCondition::NotAuthorized,
+            ))
+        }
         PepItemRead::Items { items, .. } => items,
     };
     let Some(selection) = selection else {
-        return Ok(s2s_iq_error(id, to, from, "bad-request"));
+        return Ok(s2s_iq_error(id, to, from, StanzaErrorCondition::BadRequest));
     };
     if stored.is_empty() && !selection.item_ids.is_empty() {
-        return Ok(s2s_iq_error(id, to, from, "item-not-found"));
+        return Ok(s2s_iq_error(
+            id,
+            to,
+            from,
+            StanzaErrorCondition::ItemNotFound,
+        ));
     }
     let mut item_list = northstar_xml_builder::XmlElement::new("items").attr("node", node);
     for (_, item) in stored {
@@ -101,41 +124,66 @@ pub async fn federated_pep_subscription<H: PubSubHost>(
     from: &str,
 ) -> Result<String> {
     if full_target {
-        return Ok(s2s_iq_error(id, to, from, "jid-malformed"));
+        return Ok(s2s_iq_error(
+            id,
+            to,
+            from,
+            StanzaErrorCondition::JidMalformed,
+        ));
     }
     let Some(owner_name) = owner_name else {
-        return Ok(s2s_iq_error(id, to, from, "item-not-found"));
+        return Ok(s2s_iq_error(
+            id,
+            to,
+            from,
+            StanzaErrorCondition::ItemNotFound,
+        ));
     };
     let Some(owner) = host
         .pubsub_application_service()
         .find_enabled_user(owner_name)
         .await?
     else {
-        return Ok(s2s_iq_error(id, to, from, "item-not-found"));
+        return Ok(s2s_iq_error(
+            id,
+            to,
+            from,
+            StanzaErrorCondition::ItemNotFound,
+        ));
     };
     let operations = child
         .children()
         .filter(|node| node.is_element())
         .collect::<Vec<_>>();
     if operations.len() != 1 {
-        return Ok(s2s_iq_error(id, to, from, "bad-request"));
+        return Ok(s2s_iq_error(id, to, from, StanzaErrorCondition::BadRequest));
     }
     let operation = operations[0];
     if operation.tag_name().namespace() != Some("http://jabber.org/protocol/pubsub")
         || !matches!(operation.tag_name().name(), "subscribe" | "unsubscribe")
     {
-        return Ok(s2s_iq_error(id, to, from, "feature-not-implemented"));
+        return Ok(s2s_iq_error(
+            id,
+            to,
+            from,
+            StanzaErrorCondition::FeatureNotImplemented,
+        ));
     }
     let Some(node) = operation.attribute("node").filter(|node| {
         !node.is_empty() && node.len() <= 1_024 && !node.chars().any(char::is_control)
     }) else {
-        return Ok(s2s_iq_error(id, to, from, "bad-request"));
+        return Ok(s2s_iq_error(id, to, from, StanzaErrorCondition::BadRequest));
     };
     let Some(requested) = operation.attribute("jid") else {
-        return Ok(s2s_iq_error(id, to, from, "bad-request"));
+        return Ok(s2s_iq_error(id, to, from, StanzaErrorCondition::BadRequest));
     };
     let Ok(requested) = northstar_xmpp_types::jid::canonicalize(requested) else {
-        return Ok(s2s_iq_error(id, to, from, "jid-malformed"));
+        return Ok(s2s_iq_error(
+            id,
+            to,
+            from,
+            StanzaErrorCondition::JidMalformed,
+        ));
     };
     if operation.tag_name().name() == "subscribe" {
         let service = host.pubsub_application_service();
@@ -177,16 +225,31 @@ pub async fn federated_pep_subscription<H: PubSubHost>(
         let subscription = match outcome.outcome {
             northstar_pubsub_core::PepSubscribeOutcome::Subscribed(subscription) => subscription,
             northstar_pubsub_core::PepSubscribeOutcome::NotFound => {
-                return Ok(s2s_iq_error(id, to, from, "item-not-found"));
+                return Ok(s2s_iq_error(
+                    id,
+                    to,
+                    from,
+                    StanzaErrorCondition::ItemNotFound,
+                ));
             }
             northstar_pubsub_core::PepSubscribeOutcome::Forbidden => {
-                return Ok(s2s_iq_error(id, to, from, "forbidden"));
+                return Ok(s2s_iq_error(id, to, from, StanzaErrorCondition::Forbidden));
             }
             northstar_pubsub_core::PepSubscribeOutcome::NotAuthorized(_) => {
-                return Ok(s2s_iq_error(id, to, from, "not-authorized"));
+                return Ok(s2s_iq_error(
+                    id,
+                    to,
+                    from,
+                    StanzaErrorCondition::NotAuthorized,
+                ));
             }
             northstar_pubsub_core::PepSubscribeOutcome::LimitExceeded => {
-                return Ok(s2s_iq_error(id, to, from, "policy-violation"));
+                return Ok(s2s_iq_error(
+                    id,
+                    to,
+                    from,
+                    StanzaErrorCondition::PolicyViolation,
+                ));
             }
         };
         let payload = northstar_xml_builder::XmlElement::new("pubsub")
@@ -231,13 +294,23 @@ pub async fn federated_pep_subscription<H: PubSubHost>(
         match outcome.outcome {
             northstar_pubsub_core::PepUnsubscribeOutcome::Unsubscribed(_) => {}
             northstar_pubsub_core::PepUnsubscribeOutcome::NotFound => {
-                return Ok(s2s_iq_error(id, to, from, "item-not-found"));
+                return Ok(s2s_iq_error(
+                    id,
+                    to,
+                    from,
+                    StanzaErrorCondition::ItemNotFound,
+                ));
             }
             northstar_pubsub_core::PepUnsubscribeOutcome::Forbidden => {
-                return Ok(s2s_iq_error(id, to, from, "forbidden"));
+                return Ok(s2s_iq_error(id, to, from, StanzaErrorCondition::Forbidden));
             }
             northstar_pubsub_core::PepUnsubscribeOutcome::InvalidSubid => {
-                return Ok(s2s_iq_error(id, to, from, "unexpected-request"));
+                return Ok(s2s_iq_error(
+                    id,
+                    to,
+                    from,
+                    StanzaErrorCondition::UnexpectedRequest,
+                ));
             }
         }
         Ok(s2s_iq_result(id, to, from, ""))

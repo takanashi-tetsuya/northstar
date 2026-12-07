@@ -1893,6 +1893,28 @@ if grep -Eiq '^[[:space:]]*(GRANT|TRUNCATE|DROP)\b|CREATE[[:space:]]+(TABLE|TRIG
 fi
 echo "migration 0171 keeps the live binding fence read-only"
 
+owner_active_migration="migrations/0172_upload_owner_active_admission.sql"
+owner_active_sql=$(tr -s '[:space:]' ' ' < "$owner_active_migration")
+for required_fragment in \
+    'SELECT owner.is_disabled INTO owner_disabled FROM users owner WHERE id=requested_user_id FOR UPDATE NOWAIT;' \
+    "RAISE EXCEPTION 'northstar_upload_reserve_owner_inactive' USING ERRCODE='P0001';" \
+    "RAISE EXCEPTION 'upload reservation is contended; retry' USING ERRCODE='55P03';" \
+    'WHERE owner.id=slot_row.user_id AND owner.is_disabled' \
+    'ALTER FUNCTION %I.%s SECURITY DEFINER SET search_path TO pg_catalog, %I, pg_temp' \
+    'REVOKE ALL ON FUNCTION %I.%s FROM PUBLIC'
+do
+    if ! printf '%s\n' "$owner_active_sql" | grep -Fq "$required_fragment"; then
+        echo "migration 0172 owner-active upload admission is missing: $required_fragment" >&2
+        exit 1
+    fi
+done
+# Only the two existing capabilities are replaced; no grant or schema change.
+if grep -Eiq '^[[:space:]]*(GRANT|TRUNCATE|DROP)\b|CREATE[[:space:]]+(TABLE|TRIGGER|PROCEDURE)\b|ALTER[[:space:]]+TABLE\b' "$owner_active_migration"; then
+    echo "migration 0172 must only replace the reserve and claim capabilities" >&2
+    exit 1
+fi
+echo "migration 0172 refuses upload writes for disabled owners"
+
 # Versions 0001-0013 form the published 0.1.0 baseline that predates the 0.2.0
 # development line. They are immutable: SQLx will reject changed content in an
 # existing database, and this repository-side manifest catches the same mistake

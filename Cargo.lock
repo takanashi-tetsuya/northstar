@@ -3254,6 +3254,7 @@ dependencies = [
  "northstar-xml-builder",
  "northstar-xmpp-types",
  "roxmltree",
+ "tokio",
  "tracing",
  "uuid",
 ]

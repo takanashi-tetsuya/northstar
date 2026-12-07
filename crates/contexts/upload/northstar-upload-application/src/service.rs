@@ -7,8 +7,8 @@
 use crate::maintenance::{CommittedUploadIdentity, PromotedUploadProjection};
 use crate::safety::UploadSafetyGate;
 use crate::{
-    validate_upload_slot_request, UploadIoClass, UploadRepository, UploadSlotAdmission,
-    UploadSlotRequest, UploadSlotRequestCommand,
+    validate_upload_slot_request, UploadIoClass, UploadRepository, UploadReservationOutcome,
+    UploadSlotAdmission, UploadSlotRequest, UploadSlotRequestCommand,
 };
 use anyhow::Result;
 use northstar_auth_core as auth;
@@ -258,11 +258,16 @@ impl<R: UploadRepository<Error = anyhow::Error>> UploadService<R> {
         self.safety_gate.permit(UploadIoClass::NewWrite)?;
         let bearer_token = auth::new_session_token();
         let token_hash = auth::token_hash(&bearer_token);
-        let id = self.repository.reserve_slot(&request, &token_hash).await?;
-        Ok(match id {
-            Some(id) => UploadSlotAdmission::Reserved { id, bearer_token },
-            None => UploadSlotAdmission::CapacityExceeded,
-        })
+        Ok(
+            match self.repository.reserve_slot(&request, &token_hash).await? {
+                UploadReservationOutcome::Reserved(id) => {
+                    UploadSlotAdmission::Reserved { id, bearer_token }
+                }
+                UploadReservationOutcome::NotAdmitted => UploadSlotAdmission::CapacityExceeded,
+                UploadReservationOutcome::Busy => UploadSlotAdmission::Busy,
+                UploadReservationOutcome::OwnerInactive => UploadSlotAdmission::OwnerInactive,
+            },
+        )
     }
 }
 
@@ -891,12 +896,14 @@ mod tests {
             &self,
             request: &UploadSlotRequest<'_>,
             token_hash: &[u8],
-        ) -> Result<Option<Uuid>> {
+        ) -> Result<UploadReservationOutcome> {
             assert_eq!(request.max_pending_jobs, 128);
             self.hashes.lock().unwrap().push(token_hash.to_vec());
             match *self.outcome.lock().unwrap() {
-                0 => Ok(Some(request.user_id)),
-                1 => Ok(None),
+                0 => Ok(UploadReservationOutcome::Reserved(request.user_id)),
+                1 => Ok(UploadReservationOutcome::NotAdmitted),
+                2 => Ok(UploadReservationOutcome::Busy),
+                3 => Ok(UploadReservationOutcome::OwnerInactive),
                 _ => anyhow::bail!("reservation interrupted"),
             }
         }
@@ -957,10 +964,26 @@ mod tests {
             service
                 .execute_upload_slot_reservation(request)
                 .await
+                .unwrap(),
+            UploadSlotAdmission::Busy
+        );
+        *service.repository.outcome.lock().unwrap() = 3;
+        assert_eq!(
+            service
+                .execute_upload_slot_reservation(request)
+                .await
+                .unwrap(),
+            UploadSlotAdmission::OwnerInactive
+        );
+        *service.repository.outcome.lock().unwrap() = 4;
+        assert_eq!(
+            service
+                .execute_upload_slot_reservation(request)
+                .await
                 .unwrap_err()
                 .to_string(),
             "reservation interrupted"
         );
-        assert_eq!(service.repository.hashes.lock().unwrap().len(), 3);
+        assert_eq!(service.repository.hashes.lock().unwrap().len(), 5);
     }
 }

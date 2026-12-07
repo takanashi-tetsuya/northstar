@@ -52,19 +52,29 @@ pub struct UploadReservation<'a> {
     pub storage_backend: &'a str,
 }
 
+/// Test helper: `Some` only for an admitted reservation. Contention, quota
+/// denial and an inactive owner all create nothing and read as `None`.
 #[cfg(any(test, feature = "test-support"))]
 pub async fn create_upload_slot(
     pool: &PgPool,
     reservation: UploadReservation<'_>,
 ) -> Result<Option<Uuid>> {
-    create_upload_slot_bounded(
-        pool,
-        reservation,
-        TEST_UPLOAD_RETAINED_FILES_LIMIT,
-        TEST_UPLOAD_RETAINED_BYTES_LIMIT,
-        TEST_UPLOAD_PENDING_LIMIT,
+    Ok(
+        match create_upload_slot_bounded(
+            pool,
+            reservation,
+            TEST_UPLOAD_RETAINED_FILES_LIMIT,
+            TEST_UPLOAD_RETAINED_BYTES_LIMIT,
+            TEST_UPLOAD_PENDING_LIMIT,
+        )
+        .await?
+        {
+            UploadReservationOutcome::Reserved(id) => Some(id),
+            UploadReservationOutcome::NotAdmitted
+            | UploadReservationOutcome::Busy
+            | UploadReservationOutcome::OwnerInactive => None,
+        },
     )
-    .await
 }
 
 pub async fn create_upload_slot_bounded(
@@ -73,7 +83,7 @@ pub async fn create_upload_slot_bounded(
     max_retained_files: i64,
     max_retained_bytes: i64,
     max_pending_jobs: i64,
-) -> Result<Option<Uuid>> {
+) -> Result<UploadReservationOutcome> {
     let UploadReservation {
         user_id,
         filename,
@@ -90,9 +100,9 @@ pub async fn create_upload_slot_bounded(
         "unsupported upload storage backend"
     );
     let id = Uuid::new_v4();
-    // Both the ledger and owner-row acquisitions are SQL-native NOWAIT.  The
-    // established false result covers either contention case without holding
-    // a pool connection behind a lock owner.
+    // Both the ledger and owner-row acquisitions are SQL-native NOWAIT. The
+    // capability rolls its savepoint back before answering, so neither a
+    // contention error (55P03) nor a typed denial holds a lock afterwards.
     let admitted = sqlx::query_scalar::<_, bool>(
         "SELECT northstar_upload_reserve_slot(
              $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12
@@ -111,8 +121,21 @@ pub async fn create_upload_slot_bounded(
     .bind(max_retained_bytes)
     .bind(max_pending_jobs)
     .fetch_one(pool)
-    .await?;
-    Ok(admitted.then_some(id))
+    .await;
+    Ok(match admitted {
+        Ok(true) => UploadReservationOutcome::Reserved(id),
+        Ok(false) => UploadReservationOutcome::NotAdmitted,
+        Err(sqlx::Error::Database(error)) if error.code().as_deref() == Some("55P03") => {
+            UploadReservationOutcome::Busy
+        }
+        Err(sqlx::Error::Database(error))
+            if error.code().as_deref() == Some("P0001")
+                && error.message() == "northstar_upload_reserve_owner_inactive" =>
+        {
+            UploadReservationOutcome::OwnerInactive
+        }
+        Err(error) => return Err(error.into()),
+    })
 }
 
 pub async fn validate_upload_storage_backend(

@@ -1,11 +1,12 @@
 use super::{
     audit_upload_capacity_authority, claim_upload_slot, cleanup_object_version,
-    complete_queued_upload_cleanup, create_upload_slot, defer_queued_upload_cleanup,
+    complete_queued_upload_cleanup, complete_upload, create_upload_slot,
+    create_upload_slot_bounded, defer_queued_upload_cleanup, is_retryable_upload_capacity_lock,
     queued_upload_cleanup, reconcile_upload_capacity_ledger, release_upload_claim,
     upload_cleanup_generation_is_quiescent, upload_queue_metrics, validate_upload_capacity_policy,
     UploadCapacityAuthorityAudit, UploadCapacityReconciliation, UploadClaimOutcome,
-    UploadReservation, MAX_UPLOAD_ATTEMPTS, MAX_UPLOAD_REPLAYS, TEST_UPLOAD_PENDING_LIMIT,
-    TEST_UPLOAD_RETAINED_BYTES_LIMIT, TEST_UPLOAD_RETAINED_FILES_LIMIT,
+    UploadReservation, UploadReservationOutcome, MAX_UPLOAD_ATTEMPTS, MAX_UPLOAD_REPLAYS,
+    TEST_UPLOAD_PENDING_LIMIT, TEST_UPLOAD_RETAINED_BYTES_LIMIT, TEST_UPLOAD_RETAINED_FILES_LIMIT,
 };
 use sqlx::PgPool;
 use std::sync::Arc;

@@ -15,6 +15,7 @@ pub use northstar_upload_application::service::{
     UploadClaimOutcome, UploadLease, UploadRenewOutcome, UploadSlot, UploadStageProjection,
     UserUploadDeleteOutcome,
 };
+pub use northstar_upload_application::UploadReservationOutcome;
 
 mod capacity_audit;
 mod deletion;
@@ -52,7 +53,7 @@ impl northstar_upload_application::UploadRepository for PostgresUploadRepository
         &self,
         request: &northstar_upload_application::UploadSlotRequest<'_>,
         token_hash: &[u8],
-    ) -> Result<Option<Uuid>> {
+    ) -> Result<UploadReservationOutcome> {
         let size = i64::try_from(request.size)
             .map_err(|_| anyhow::anyhow!("upload reservation exceeds PostgreSQL BIGINT"))?;
         create_upload_slot_bounded(

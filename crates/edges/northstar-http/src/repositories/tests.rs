@@ -766,7 +766,7 @@ struct Uploads {
 impl northstar_upload_application::UploadRepository for Uploads {
     type Error = anyhow::Error;
     unused_methods! {
-        async fn reserve_slot(&self, request: &northstar_upload_application::UploadSlotRequest<'_>, token_hash: &[u8]) -> anyhow::Result<Option<Uuid>>;
+        async fn reserve_slot(&self, request: &northstar_upload_application::UploadSlotRequest<'_>, token_hash: &[u8]) -> anyhow::Result<northstar_upload_application::UploadReservationOutcome>;
     }
 }
 

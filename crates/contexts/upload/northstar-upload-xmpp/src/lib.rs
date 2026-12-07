@@ -113,6 +113,15 @@ pub async fn http_upload_slot<S: UploadSlotSession>(
         UploadSlotAdmission::CapacityExceeded => {
             return Ok(iq_error_from(id, &upload_domain, "resource-constraint"));
         }
+        UploadSlotAdmission::Busy => {
+            // Same wait-type answer as exhaustion; only the log differs so
+            // operators can tell contention from a full deployment.
+            tracing::debug!("upload slot reservation contended; asked client to retry");
+            return Ok(iq_error_from(id, &upload_domain, "resource-constraint"));
+        }
+        UploadSlotAdmission::OwnerInactive => {
+            return Ok(iq_error_from(id, &upload_domain, "forbidden"));
+        }
     };
     let put_url = format!("{}/api/v1/upload/{}", session.upload_public_url(), slot_id);
     let get_url = format!("{}/uploads/{}", session.upload_public_url(), slot_id);
@@ -175,6 +184,76 @@ mod tests {
             ),
             Err("feature-not-implemented")
         );
+    }
+
+    struct AdmissionSession(UploadSlotAdmission);
+
+    impl UploadSlotSession for AdmissionSession {
+        fn upload_user_id(&self) -> Option<uuid::Uuid> {
+            Some(uuid::Uuid::nil())
+        }
+        fn upload_service_domain(&self) -> String {
+            "upload.example.test".to_owned()
+        }
+        fn upload_public_url(&self) -> &str {
+            "https://example.test"
+        }
+        fn upload_slot_limits(&self) -> UploadSlotLimits {
+            UploadSlotLimits {
+                max_file_bytes: 1024,
+                max_files_per_user: 10,
+                max_bytes_per_user: 4096,
+                max_retained_files: 100,
+                max_retained_bytes: 40960,
+                max_pending_jobs: 128,
+            }
+        }
+        fn upload_storage_backend(&self) -> &'static str {
+            "local"
+        }
+        async fn reserve_upload_slot(
+            &self,
+            _command: UploadSlotRequestCommand<'_>,
+        ) -> anyhow::Result<UploadSlotAdmission> {
+            Ok(self.0.clone())
+        }
+    }
+
+    #[tokio::test]
+    async fn every_denied_admission_has_its_own_stanza_condition() {
+        let request = Document::parse(
+            "<request xmlns='urn:xmpp:http:upload:0' filename='cipher.bin' size='12'/>",
+        )
+        .unwrap();
+        for (admission, condition, error_type) in [
+            (
+                UploadSlotAdmission::CapacityExceeded,
+                "resource-constraint",
+                "wait",
+            ),
+            (UploadSlotAdmission::Busy, "resource-constraint", "wait"),
+            (UploadSlotAdmission::OwnerInactive, "forbidden", "auth"),
+        ] {
+            let reply = http_upload_slot(
+                &AdmissionSession(admission.clone()),
+                "slot-1",
+                Some("upload.example.test"),
+                request.root_element(),
+            )
+            .await
+            .unwrap();
+            let document = Document::parse(&reply).unwrap();
+            let error = document
+                .root_element()
+                .children()
+                .find(|child| child.has_tag_name("error"))
+                .unwrap_or_else(|| panic!("{admission:?} must answer with an error: {reply}"));
+            assert_eq!(error.attribute("type"), Some(error_type), "{admission:?}");
+            assert!(
+                error.children().any(|child| child.has_tag_name(condition)),
+                "{admission:?} must answer {condition}: {reply}"
+            );
+        }
     }
 
     #[test]

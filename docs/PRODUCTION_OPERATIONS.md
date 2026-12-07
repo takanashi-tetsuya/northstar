@@ -1302,6 +1302,15 @@ privacy-list selection now uses as its liveness fence instead of the binding
 publication capability. It only adds a function: migrate and reconcile exact
 grants, and processes that predate it keep fencing through the publication
 capability until they are replaced.
+[Migration `0172`](../migrations/0172_upload_owner_active_admission.sql)
+replaces `northstar_upload_reserve_slot` and `northstar_upload_claim_slot`.
+Reservation refuses a disabled owner, including one quiesced for deletion,
+with the typed error `northstar_upload_reserve_owner_inactive`, and reports a
+NOWAIT owner-row or ledger collision as SQLSTATE `55P03` instead of the quota
+answer. Claim rejects a new write into a disabled owner's slot; a replay of a
+committed upload is unchanged. Upgrade every node together: an older process
+reads the typed refusal and `55P03` as reservation errors and answers
+`internal-server-error` instead of `forbidden` or `resource-constraint`.
 On an existing volume, stop every old server process, generate the new storage
 password and URL secrets, reconcile the new role, run migrations and exact
 grants, then start the new binary. The older binary's exact role/ACL audit does

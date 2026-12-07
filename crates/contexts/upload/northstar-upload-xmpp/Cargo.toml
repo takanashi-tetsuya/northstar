@@ -17,3 +17,6 @@ northstar-xmpp-types = { path = "../../../kernel/northstar-xmpp-types" }
 roxmltree = "0.20"
 tracing = "0.1"
 uuid = { version = "1.12", features = ["v4"] }
+
+[dev-dependencies]
+tokio = { version = "1.43", features = ["macros", "rt"] }

@@ -260,9 +260,13 @@ and Docker artifacts and their provenance. They do not repeat source CI.
   reconcile exact grants and verify that runtime holds `EXECUTE` on
   `northstar_session_check_live_binding(uuid,uuid,text)`. Older processes
   keep fencing privacy selection through the binding publication capability.
+- [ ] Apply [migration `0172`](../migrations/0172_upload_owner_active_admission.sql)
+  and upgrade every node together: older processes treat the typed
+  owner-inactive refusal and `55P03` reservation contention as internal
+  errors.
 - [ ] Run `cargo run --release --locked -- migrate` using only the migrator
-  identity and verify all 170 migrations from `0001` through the current
-  repository maximum `0171`, with `0021` as the sole intentional gap.
+  identity and verify all 171 migrations from `0001` through the current
+  repository maximum `0172`, with `0021` as the sole intentional gap.
 - [ ] Start the final runtime identity and prove startup performs only ledger,
   checksum and authority verification.
 - [ ] Budget one additional PostgreSQL connection per process for the

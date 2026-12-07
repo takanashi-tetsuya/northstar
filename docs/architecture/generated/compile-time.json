@@ -6822,6 +6822,10 @@
     ],
     [
       "northstar-upload-xmpp",
+      "tokio"
+    ],
+    [
+      "northstar-upload-xmpp",
       "tracing"
     ],
     [

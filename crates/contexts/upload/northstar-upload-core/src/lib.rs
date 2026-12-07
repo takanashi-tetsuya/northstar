@@ -11,8 +11,16 @@ use uuid::Uuid;
 /// Outcome of reserving an upload slot.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum UploadSlotAdmission {
-    Reserved { id: Uuid, bearer_token: String },
+    Reserved {
+        id: Uuid,
+        bearer_token: String,
+    },
+    /// Account quota or deployment capacity denied the reservation.
     CapacityExceeded,
+    /// Capacity authority was contended; nothing was decided, retry later.
+    Busy,
+    /// The owning account is disabled or quiesced for deletion.
+    OwnerInactive,
 }
 
 /// Generation proof for upload physical namespace and capacity authority.

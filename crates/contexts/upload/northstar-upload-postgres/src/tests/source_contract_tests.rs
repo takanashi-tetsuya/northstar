@@ -300,6 +300,9 @@ fn upload_capability_lock_scope_matches_cleanup_debt_invariant() {
     let authority =
         include_str!("../../../../../../migrations/0113_upload_authority_capabilities.sql");
     let nowait = include_str!("../../../../../../migrations/0131_upload_capacity_nowait.sql");
+    // 0172 replaced reservation and claim; their contracts follow it.
+    let owner_active =
+        include_str!("../../../../../../migrations/0172_upload_owner_active_admission.sql");
     let trigger = nowait
         .split("CREATE OR REPLACE FUNCTION reserve_upload_cleanup_debt()")
         .nth(1)
@@ -360,9 +363,9 @@ fn upload_capability_lock_scope_matches_cleanup_debt_invariant() {
         "only claim may introduce new locators, and it must acquire capacity first"
     );
 
-    // Reservation and claim have no Rust lock-timeout wrapper. Their SQL
-    // contracts preserve `false` and `in_progress` for both ledger and
-    // later user/slot contention.
+    // Reservation and claim have no Rust lock-timeout wrapper. Reservation
+    // reports ledger and owner contention as SQLSTATE 55P03 after its
+    // savepoint rolled back; claim keeps its typed `in_progress`.
     for (name, next) in [
         (
             "create_upload_slot_bounded",
@@ -381,7 +384,7 @@ fn upload_capability_lock_scope_matches_cleanup_debt_invariant() {
         );
     }
 
-    let reserve = nowait
+    let reserve = owner_active
         .split("CREATE OR REPLACE FUNCTION northstar_upload_reserve_slot(")
         .nth(1)
         .and_then(|tail| tail.split("$northstar_upload_reserve_slot$;").next())
@@ -390,7 +393,7 @@ fn upload_capability_lock_scope_matches_cleanup_debt_invariant() {
         .find("FROM upload_storage_capacity_ledger\n         WHERE singleton FOR UPDATE NOWAIT")
         .expect("reserve capacity acquisition");
     let reserve_owner = reserve
-        .find("users WHERE id=requested_user_id FOR UPDATE NOWAIT")
+        .find("FROM users owner WHERE id=requested_user_id FOR UPDATE NOWAIT")
         .expect("reserve owner acquisition");
     let reserve_handler = reserve
         .find("WHEN lock_not_available THEN")
@@ -405,7 +408,13 @@ fn upload_capability_lock_scope_matches_cleanup_debt_invariant() {
                 && reserve.contains("GET STACKED DIAGNOSTICS caught_message = MESSAGE_TEXT"),
             "typed false outcomes must abort the capacity-acquiring subtransaction rather than retain its ledger lock"
         );
-    let claim = nowait
+    assert!(
+        reserve[reserve_handler..].contains("USING ERRCODE='55P03'")
+            && reserve.contains("northstar_upload_reserve_owner_inactive")
+            && reserve.contains("SELECT owner.is_disabled INTO owner_disabled"),
+        "reserve must report contention as 55P03 and refuse a disabled owner with a typed error"
+    );
+    let claim = owner_active
         .split("CREATE OR REPLACE FUNCTION northstar_upload_claim_slot(")
         .nth(1)
         .and_then(|tail| tail.split("$northstar_upload_claim_slot$;").next())
@@ -436,6 +445,19 @@ fn upload_capability_lock_scope_matches_cleanup_debt_invariant() {
                 && claim.contains("RETURN NEXT;\n        RETURN;"),
             "typed claim outcomes must be emitted after rolling back the capacity-acquiring subtransaction"
         );
+    let claim_owner = claim
+        .find("owner.id=slot_row.user_id AND owner.is_disabled")
+        .expect("claim owner-active check");
+    let claim_replay = claim
+        .find("IF slot_row.uploaded THEN")
+        .expect("claim replay branch");
+    let claim_new_attempt = claim
+        .find("storage_attempt=new_claim")
+        .expect("claim new attempt locator");
+    assert!(
+        claim_replay < claim_owner && claim_owner < claim_new_attempt,
+        "claim must refuse a disabled owner's new writes after replays and before any new attempt"
+    );
 
     // These state-only paths run only after claim established debt (or
     // while an exact same-slot cleanup projection exists).  They must stay

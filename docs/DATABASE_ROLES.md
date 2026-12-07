@@ -764,3 +764,12 @@ writes, so a privacy-list selection no longer borrows
 `northstar_session_publish_binding` as its liveness fence. Runtime still has
 no row-lock or write privilege on `deployment_session_leases`; the migrator
 owns the function.
+[Migration `0172`](../migrations/0172_upload_owner_active_admission.sql)
+replaces the runtime-only `SECURITY DEFINER` capabilities
+`northstar_upload_reserve_slot` and `northstar_upload_claim_slot` with the same
+signatures and exact grants. Reservation reads the owner's `is_disabled` under
+its existing NOWAIT owner-row lock and raises
+`northstar_upload_reserve_owner_inactive`; a lock collision is re-raised as
+`55P03` after the savepoint releases the ledger. Claim rejects a new write
+when the owner is disabled. Both are rebound to the installation search path
+and attested; runtime gains no privilege.

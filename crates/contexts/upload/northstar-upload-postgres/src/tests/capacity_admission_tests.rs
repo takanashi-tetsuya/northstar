@@ -580,6 +580,128 @@ async fn upload_recovery_capacity_counts_every_locator_and_releases_last_owner()
 
 #[tokio::test]
 #[ignore = "requires an isolated TEST_DATABASE_URL PostgreSQL database"]
+async fn disabled_owner_cannot_reserve_or_write_but_committed_replays_survive() {
+    let url = std::env::var("TEST_DATABASE_URL")
+        .expect("set TEST_DATABASE_URL to an isolated PostgreSQL database");
+    let pool = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(4)
+        .connect(&url)
+        .await
+        .unwrap();
+    northstar_postgres::MIGRATOR.run(&pool).await.unwrap();
+    validate_upload_capacity_policy(
+        &pool,
+        TEST_UPLOAD_PENDING_LIMIT,
+        TEST_UPLOAD_RETAINED_FILES_LIMIT,
+        TEST_UPLOAD_RETAINED_BYTES_LIMIT,
+    )
+    .await
+    .unwrap();
+    let user_id = insert_user(&pool).await;
+    let reservation = |filename: &'static str, token_hash: &'static [u8]| UploadReservation {
+        user_id,
+        filename,
+        content_type: "application/octet-stream",
+        size: 1,
+        token_hash,
+        max_files_per_user: 10,
+        max_bytes_per_user: 10,
+        storage_backend: "local",
+    };
+    let reserve = |reservation| {
+        create_upload_slot_bounded(
+            &pool,
+            reservation,
+            TEST_UPLOAD_RETAINED_FILES_LIMIT,
+            TEST_UPLOAD_RETAINED_BYTES_LIMIT,
+            TEST_UPLOAD_PENDING_LIMIT,
+        )
+    };
+    let UploadReservationOutcome::Reserved(committed) =
+        reserve(reservation("committed.bin", b"inactive-owner-committed"))
+            .await
+            .unwrap()
+    else {
+        panic!("an active owner must be admitted");
+    };
+    let UploadReservationOutcome::Reserved(pending) =
+        reserve(reservation("pending.bin", b"inactive-owner-pending"))
+            .await
+            .unwrap()
+    else {
+        panic!("an active owner must be admitted");
+    };
+    let UploadClaimOutcome::Acquired(lease) =
+        claim_upload_slot(&pool, committed, b"inactive-owner-committed", 90)
+            .await
+            .unwrap()
+    else {
+        panic!("an active owner's slot must be claimable");
+    };
+    let digest = [9_u8; 32];
+    assert!(
+        complete_upload(&pool, committed, lease.claim_token, &digest, 600)
+            .await
+            .unwrap()
+    );
+
+    sqlx::query("UPDATE users SET is_disabled=TRUE WHERE id=$1")
+        .bind(user_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        reserve(reservation("late.bin", b"inactive-owner-late"))
+            .await
+            .unwrap(),
+        UploadReservationOutcome::OwnerInactive,
+        "a disabled owner must get a typed refusal, not a quota answer"
+    );
+    assert!(
+        matches!(
+            claim_upload_slot(&pool, pending, b"inactive-owner-pending", 90)
+                .await
+                .unwrap(),
+            UploadClaimOutcome::Rejected
+        ),
+        "a bearer token issued before the disable must not write new bytes"
+    );
+    assert!(
+        matches!(
+            claim_upload_slot(&pool, committed, b"inactive-owner-committed", 90)
+                .await
+                .unwrap(),
+            UploadClaimOutcome::Replay { .. }
+        ),
+        "a committed upload's replay carries no new bytes and stays available"
+    );
+    let slots: i64 = sqlx::query_scalar("SELECT count(*) FROM upload_slots WHERE user_id=$1")
+        .bind(user_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(slots, 2, "a refused reservation creates no slot");
+
+    sqlx::query("UPDATE users SET is_disabled=FALSE WHERE id=$1")
+        .bind(user_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(matches!(
+        claim_upload_slot(&pool, pending, b"inactive-owner-pending", 90)
+            .await
+            .unwrap(),
+        UploadClaimOutcome::Acquired(_)
+    ));
+    sqlx::query("DELETE FROM users WHERE id=$1")
+        .bind(user_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated TEST_DATABASE_URL PostgreSQL database"]
 async fn typed_upload_admission_results_release_capacity_lock_from_outer_transaction() {
     let url = std::env::var("TEST_DATABASE_URL")
         .expect("set TEST_DATABASE_URL to an isolated PostgreSQL database");
@@ -601,7 +723,7 @@ async fn typed_upload_admission_results_release_capacity_lock_from_outer_transac
 
     // Reserve obtains the ledger before it attempts the owner row.  Hold
     // that owner on one connection, retain the caller transaction after
-    // its typed `false`, and prove another connection can still acquire
+    // its contention error, and prove another connection can still acquire
     // the ledger before either transaction completes.
     let mut owner_tx = pool.begin().await.unwrap();
     sqlx::query("SELECT id FROM users WHERE id=$1 FOR UPDATE")
@@ -610,7 +732,7 @@ async fn typed_upload_admission_results_release_capacity_lock_from_outer_transac
         .await
         .unwrap();
     let mut reserve_outer_tx = pool.begin().await.unwrap();
-    let reserved: bool = sqlx::query_scalar(
+    let contended = sqlx::query_scalar::<_, bool>(
         "SELECT northstar_upload_reserve_slot(
                  $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12
              )",
@@ -629,10 +751,10 @@ async fn typed_upload_admission_results_release_capacity_lock_from_outer_transac
     .bind(TEST_UPLOAD_PENDING_LIMIT)
     .fetch_one(&mut *reserve_outer_tx)
     .await
-    .unwrap();
+    .unwrap_err();
     assert!(
-        !reserved,
-        "owner-row NOWAIT contention must retain the established typed false result"
+        is_retryable_upload_capacity_lock(&contended),
+        "owner-row NOWAIT contention must surface as SQLSTATE 55P03, not a quota false: {contended}"
     );
     sqlx::query(
         "SELECT singleton FROM upload_storage_capacity_ledger
@@ -640,7 +762,7 @@ async fn typed_upload_admission_results_release_capacity_lock_from_outer_transac
     )
     .fetch_one(&pool)
     .await
-    .expect("typed reserve false must not retain the ledger in its outer transaction");
+    .expect("reserve contention must not retain the ledger in its outer transaction");
     reserve_outer_tx.rollback().await.unwrap();
     owner_tx.rollback().await.unwrap();
 

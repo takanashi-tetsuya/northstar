@@ -16,25 +16,25 @@
 //! the process stops between the transactions, or the release fails, does
 //! the short reservation lease remain; an exact retry takes the request over
 //! after
-//! [`IDEMPOTENCY_RESERVATION_LEASE_SECONDS`](northstar_operations_postgres::api_control::IDEMPOTENCY_RESERVATION_LEASE_SECONDS).
+//! [`IDEMPOTENCY_RESERVATION_LEASE_SECONDS`](crate::api_control::IDEMPOTENCY_RESERVATION_LEASE_SECONDS).
+use crate::api_control::{
+    abandon_idempotency_lease, resume_reserved_idempotency_lease_in_tx, yield_idempotency_lease,
+    ApiControlKeyring, IdempotencyAcquire, IdempotencyLease,
+};
 use anyhow::Result;
 use northstar_operations_core::api_mutations::{
     ApiMutationOutcome, ApiMutationRejection, IdempotencyRequest, IdempotentResponse,
 };
-use northstar_operations_postgres::api_control::{
-    abandon_idempotency_lease, resume_reserved_idempotency_lease_in_tx, yield_idempotency_lease,
-    ApiControlKeyring, IdempotencyAcquire, IdempotencyLease,
-};
 use sqlx::{PgPool, Postgres, Transaction};
 
 /// Why a reservation did not yield a lease for the mutation.
-pub(crate) enum ReservationExit {
+pub enum ReservationExit {
     Replay(IdempotentResponse),
     Rejected(ApiMutationRejection),
 }
 
 impl ReservationExit {
-    pub(crate) fn outcome<T>(self) -> ApiMutationOutcome<T> {
+    pub fn outcome<T>(self) -> ApiMutationOutcome<T> {
         match self {
             Self::Replay(response) => ApiMutationOutcome::Replay(response),
             Self::Rejected(rejection) => ApiMutationOutcome::Rejected(rejection),
@@ -45,44 +45,41 @@ impl ReservationExit {
 /// Reserve the request in `tx`, which has already authorized the actor, and
 /// end that transaction: commit a new lease or a replay, roll back any other
 /// outcome.
-pub(crate) async fn commit_reservation(
+pub async fn commit_reservation(
     keyring: &ApiControlKeyring,
     mut tx: Transaction<'_, Postgres>,
     request: &IdempotencyRequest<'_>,
 ) -> Result<Result<IdempotencyLease, ReservationExit>> {
-    let rejection = match northstar_operations_postgres::api_control::reserve_idempotency_in_tx(
-        keyring, &mut tx, request,
-    )
-    .await?
-    {
-        IdempotencyAcquire::Acquired(lease) => {
-            tx.commit().await?;
-            return Ok(Ok(lease));
-        }
-        IdempotencyAcquire::Replay(response) => {
-            tx.commit().await?;
-            return Ok(Err(ReservationExit::Replay(response)));
-        }
-        IdempotencyAcquire::FingerprintConflict | IdempotencyAcquire::RotationConflict => {
-            ApiMutationRejection::IdempotencyConflict
-        }
-        IdempotencyAcquire::ReplayInvalidated => ApiMutationRejection::ReplayInvalidated,
-        IdempotencyAcquire::Busy {
-            retry_after_seconds,
-        } => ApiMutationRejection::Busy {
-            retry_after: retry_after_seconds,
-        },
-        IdempotencyAcquire::CapacityLimited {
-            retry_after_seconds,
-        } => ApiMutationRejection::CapacityLimited {
-            retry_after: retry_after_seconds,
-        },
-        IdempotencyAcquire::InProgress {
-            retry_after_seconds,
-        } => ApiMutationRejection::InProgress {
-            retry_after: retry_after_seconds,
-        },
-    };
+    let rejection =
+        match crate::api_control::reserve_idempotency_in_tx(keyring, &mut tx, request).await? {
+            IdempotencyAcquire::Acquired(lease) => {
+                tx.commit().await?;
+                return Ok(Ok(lease));
+            }
+            IdempotencyAcquire::Replay(response) => {
+                tx.commit().await?;
+                return Ok(Err(ReservationExit::Replay(response)));
+            }
+            IdempotencyAcquire::FingerprintConflict | IdempotencyAcquire::RotationConflict => {
+                ApiMutationRejection::IdempotencyConflict
+            }
+            IdempotencyAcquire::ReplayInvalidated => ApiMutationRejection::ReplayInvalidated,
+            IdempotencyAcquire::Busy {
+                retry_after_seconds,
+            } => ApiMutationRejection::Busy {
+                retry_after: retry_after_seconds,
+            },
+            IdempotencyAcquire::CapacityLimited {
+                retry_after_seconds,
+            } => ApiMutationRejection::CapacityLimited {
+                retry_after: retry_after_seconds,
+            },
+            IdempotencyAcquire::InProgress {
+                retry_after_seconds,
+            } => ApiMutationRejection::InProgress {
+                retry_after: retry_after_seconds,
+            },
+        };
     tx.rollback().await?;
     Ok(Err(ReservationExit::Rejected(rejection)))
 }
@@ -90,7 +87,7 @@ pub(crate) async fn commit_reservation(
 /// Fence the mutation transaction with the reserved lease and renew it to the
 /// request's full lease. `false` means an exact retry took the request over
 /// after the reservation lease lapsed; that retry now owns it.
-pub(crate) async fn resume_reservation_in_tx(
+pub async fn resume_reservation_in_tx(
     tx: &mut Transaction<'_, Postgres>,
     lease: &IdempotencyLease,
     request: &IdempotencyRequest<'_>,
@@ -99,7 +96,7 @@ pub(crate) async fn resume_reservation_in_tx(
 }
 
 /// The rejection for a reservation that a retry took over.
-pub(crate) fn taken_over() -> ApiMutationRejection {
+pub fn taken_over() -> ApiMutationRejection {
     ApiMutationRejection::InProgress { retry_after: 1 }
 }
 
@@ -109,7 +106,7 @@ pub(crate) fn taken_over() -> ApiMutationRejection {
 /// token fences both, so a committed response or a retry that took the
 /// request over is never touched. A failed release leaves the short
 /// reservation lease to expire.
-pub(crate) async fn release(pool: &PgPool, lease: &IdempotencyLease) {
+pub async fn release(pool: &PgPool, lease: &IdempotencyLease) {
     let released = if lease.guard_verified {
         yield_idempotency_lease(pool, lease).await
     } else {
@@ -126,7 +123,7 @@ pub(crate) async fn release(pool: &PgPool, lease: &IdempotencyLease) {
 
 /// End a mutation that holds `lease`: anything but a committed response
 /// releases the reservation.
-pub(crate) async fn settle<T, E>(
+pub async fn settle<T, E>(
     pool: &PgPool,
     lease: &IdempotencyLease,
     outcome: Result<ApiMutationOutcome<T>, E>,

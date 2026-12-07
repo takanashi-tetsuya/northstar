@@ -66,26 +66,29 @@ impl AdminMutationStore {
                 rejection,
             )));
         }
-        let lease = match crate::idempotency_reservation::commit_reservation(
-            &self.keyring,
-            reserve,
-            &admission.idempotency,
-        )
-        .await?
-        {
-            Ok(lease) => lease,
-            Err(exit) => return Ok(AdminMutationStart::Finished(exit.outcome())),
-        };
+        let lease =
+            match northstar_operations_postgres::idempotency_reservation::commit_reservation(
+                &self.keyring,
+                reserve,
+                &admission.idempotency,
+            )
+            .await?
+            {
+                Ok(lease) => lease,
+                Err(exit) => return Ok(AdminMutationStart::Finished(exit.outcome())),
+            };
         match self.resume(admission, account_authority, &lease).await {
             Ok(Ok(tx)) => Ok(AdminMutationStart::Ready(tx, lease)),
             Ok(Err(rejection)) => {
-                crate::idempotency_reservation::release(&self.pool, &lease).await;
+                northstar_operations_postgres::idempotency_reservation::release(&self.pool, &lease)
+                    .await;
                 Ok(AdminMutationStart::Finished(ApiMutationOutcome::Rejected(
                     rejection,
                 )))
             }
             Err(error) => {
-                crate::idempotency_reservation::release(&self.pool, &lease).await;
+                northstar_operations_postgres::idempotency_reservation::release(&self.pool, &lease)
+                    .await;
                 Err(error)
             }
         }
@@ -103,7 +106,7 @@ impl AdminMutationStore {
             tx.rollback().await?;
             return Ok(Err(rejection));
         }
-        if !crate::idempotency_reservation::resume_reservation_in_tx(
+        if !northstar_operations_postgres::idempotency_reservation::resume_reservation_in_tx(
             &mut tx,
             lease,
             &admission.idempotency,
@@ -111,7 +114,9 @@ impl AdminMutationStore {
         .await?
         {
             tx.rollback().await?;
-            return Ok(Err(crate::idempotency_reservation::taken_over()));
+            return Ok(Err(
+                northstar_operations_postgres::idempotency_reservation::taken_over(),
+            ));
         }
         Ok(Ok(tx))
     }
@@ -150,7 +155,8 @@ impl AdminMutationStore {
         lease: &northstar_operations_postgres::api_control::IdempotencyLease,
         outcome: Result<ApiMutationOutcome<StoredApiResponse>, E>,
     ) -> Result<ApiMutationOutcome<StoredApiResponse>, E> {
-        crate::idempotency_reservation::settle(&self.pool, lease, outcome).await
+        northstar_operations_postgres::idempotency_reservation::settle(&self.pool, lease, outcome)
+            .await
     }
     pub async fn finish(
         &self,

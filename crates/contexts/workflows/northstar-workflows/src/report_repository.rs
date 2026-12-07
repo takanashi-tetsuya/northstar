@@ -48,22 +48,23 @@ impl PostgresReportRepository {
                 ApiMutationRejection::Unauthorized,
             )));
         }
-        let lease = match crate::idempotency_reservation::commit_reservation(
-            &self.keyring,
-            reserve,
-            &admission.idempotency,
-        )
-        .await?
-        {
-            Ok(lease) => lease,
-            Err(exit) => return Ok(MutationStart::Finished(exit.outcome())),
-        };
+        let lease =
+            match northstar_operations_postgres::idempotency_reservation::commit_reservation(
+                &self.keyring,
+                reserve,
+                &admission.idempotency,
+            )
+            .await?
+            {
+                Ok(lease) => lease,
+                Err(exit) => return Ok(MutationStart::Finished(exit.outcome())),
+            };
         let outcome = match self.resume(admission, action, &lease).await {
             Ok(Ok(tx)) => return Ok(MutationStart::Ready(tx, lease)),
             Ok(Err(outcome)) => Ok(outcome),
             Err(error) => Err(error),
         };
-        crate::idempotency_reservation::settle(&self.pool, &lease, outcome)
+        northstar_operations_postgres::idempotency_reservation::settle(&self.pool, &lease, outcome)
             .await
             .map(MutationStart::Finished)
     }
@@ -83,7 +84,7 @@ impl PostgresReportRepository {
                 ApiMutationRejection::Unauthorized,
             )));
         }
-        if !crate::idempotency_reservation::resume_reservation_in_tx(
+        if !northstar_operations_postgres::idempotency_reservation::resume_reservation_in_tx(
             &mut tx,
             lease,
             &admission.idempotency,
@@ -92,7 +93,7 @@ impl PostgresReportRepository {
         {
             tx.rollback().await?;
             return Ok(Err(ApiMutationOutcome::Rejected(
-                crate::idempotency_reservation::taken_over(),
+                northstar_operations_postgres::idempotency_reservation::taken_over(),
             )));
         }
         if !lease.guard_verified {
@@ -222,7 +223,8 @@ impl ReportRepository for PostgresReportRepository {
             .await
         }
         .await;
-        crate::idempotency_reservation::settle(&self.pool, &lease, outcome).await
+        northstar_operations_postgres::idempotency_reservation::settle(&self.pool, &lease, outcome)
+            .await
     }
     async fn create_appeal(
         &self,
@@ -281,6 +283,7 @@ impl ReportRepository for PostgresReportRepository {
             .await
         }
         .await;
-        crate::idempotency_reservation::settle(&self.pool, &lease, outcome).await
+        northstar_operations_postgres::idempotency_reservation::settle(&self.pool, &lease, outcome)
+            .await
     }
 }

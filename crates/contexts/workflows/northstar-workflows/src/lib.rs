@@ -18,7 +18,6 @@ pub mod authority_listener;
 pub mod background_housekeeping_repository;
 pub mod governance_repository;
 pub mod http_login_repository;
-mod idempotency_reservation;
 pub mod identity_migration;
 pub mod invitation_admin_repository;
 pub mod maintenance_repository;

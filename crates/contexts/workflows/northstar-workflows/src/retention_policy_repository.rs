@@ -54,27 +54,28 @@ impl PostgresRetentionPolicyRepository {
         // audit never run under the cluster-wide idempotency capacity lock
         // (C17-01). The mutation transaction resolves the bearer again.
         let (reserve, _) = self.authorized(admission.session_token).await?;
-        let lease = match crate::idempotency_reservation::commit_reservation(
-            &self.keyring,
-            reserve,
-            &admission.idempotency,
-        )
-        .await
-        .map_err(backend)?
-        {
-            Ok(lease) => lease,
-            Err(exit) => return Ok(RetentionMutationStart::Finished(exit.outcome())),
-        };
+        let lease =
+            match northstar_operations_postgres::idempotency_reservation::commit_reservation(
+                &self.keyring,
+                reserve,
+                &admission.idempotency,
+            )
+            .await
+            .map_err(backend)?
+            {
+                Ok(lease) => lease,
+                Err(exit) => return Ok(RetentionMutationStart::Finished(exit.outcome())),
+            };
         let outcome = match self.resume(admission, &lease).await {
             Ok(Some((tx, user_id))) => {
                 return Ok(RetentionMutationStart::Ready(tx, user_id, lease))
             }
             Ok(None) => Ok(ApiMutationOutcome::Rejected(
-                crate::idempotency_reservation::taken_over(),
+                northstar_operations_postgres::idempotency_reservation::taken_over(),
             )),
             Err(error) => Err(error),
         };
-        crate::idempotency_reservation::settle(&self.pool, &lease, outcome)
+        northstar_operations_postgres::idempotency_reservation::settle(&self.pool, &lease, outcome)
             .await
             .map(RetentionMutationStart::Finished)
     }
@@ -87,7 +88,7 @@ impl PostgresRetentionPolicyRepository {
         lease: &northstar_operations_postgres::api_control::IdempotencyLease,
     ) -> Result<Option<(Transaction<'_, Postgres>, Uuid)>, RetentionPolicyError> {
         let (mut tx, user_id) = self.authorized(admission.session_token).await?;
-        if !crate::idempotency_reservation::resume_reservation_in_tx(
+        if !northstar_operations_postgres::idempotency_reservation::resume_reservation_in_tx(
             &mut tx,
             lease,
             &admission.idempotency,
@@ -180,7 +181,8 @@ impl RetentionPolicyRepository for PostgresRetentionPolicyRepository {
             self.finish(tx, &lease, response).await
         }
         .await;
-        crate::idempotency_reservation::settle(&self.pool, &lease, outcome).await
+        northstar_operations_postgres::idempotency_reservation::settle(&self.pool, &lease, outcome)
+            .await
     }
 
     async fn set_muc_policy(
@@ -212,6 +214,7 @@ impl RetentionPolicyRepository for PostgresRetentionPolicyRepository {
             self.finish(tx, &lease, response).await
         }
         .await;
-        crate::idempotency_reservation::settle(&self.pool, &lease, outcome).await
+        northstar_operations_postgres::idempotency_reservation::settle(&self.pool, &lease, outcome)
+            .await
     }
 }

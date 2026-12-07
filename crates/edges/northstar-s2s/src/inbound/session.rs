@@ -545,6 +545,9 @@ pub async fn drive_authenticated_inbound_inner<H: S2sHost>(
                     let routed = S2sHost::route_inbound_stanza(Arc::clone(&state), scope.remote.clone(), scope.local.clone(), connection_id, frame.clone()).await?;
                     sm.handled(&frame);
                     match routed {
+                        InboundFederationRoute::Reply(Some(reply)) if !scope.bidi => {
+                            admit_unidirectional_reply(state.as_ref(), &scope.remote, &frame, reply).await;
+                        }
                         InboundFederationRoute::Reply(Some(reply)) => {
                             if let Some(reply) = reply_within_peer_limit(&reply, &frame, peer_limits.max_bytes)? {
                                 sm.track(None, &reply)?;
@@ -620,16 +623,15 @@ pub async fn drive_authenticated_inbound_inner<H: S2sHost>(
 /// that even the error cannot fit (including zero); in that case emitting no
 /// stanza is the only way to honor the advertised receive limit.
 ///
-/// Every S2S reply passes through here, so this is also the one place that
-/// enforces RFC 6120 section 8.3.1: an error stanza is never answered with
-/// another error stanza, whichever handler produced it.
+/// Every reply written on a bidirectional S2S stream passes through here,
+/// and every reply (unidirectional ones included) passes the RFC 6120
+/// section 8.3.1 guard in `answers_an_error_with_an_error`.
 pub fn reply_within_peer_limit(
     reply: &str,
     request: &str,
     peer_max_bytes: Option<usize>,
 ) -> Result<Option<String>> {
-    if is_error_stanza(request) && is_error_stanza(reply) {
-        tracing::debug!("dropped an S2S error reply to an error stanza");
+    if answers_an_error_with_an_error(request, reply) {
         return Ok(None);
     }
     match crate::outbound::serialize_for_peer(reply, peer_max_bytes) {
@@ -658,6 +660,38 @@ pub fn reply_within_peer_limit(
         }
         Err(error) => Err(error),
     }
+}
+
+/// RFC 6120 section 4.2 and XEP-0288: without bidirectional negotiation an
+/// inbound stream carries only the peer's stanzas, and a peer (Northstar's
+/// own outbound among them) may close it on any stanza from us. A reply
+/// therefore leaves through the durable outbox, on our own outbound stream,
+/// and never gains an archive identity.
+async fn admit_unidirectional_reply<H: S2sHost>(
+    state: &H,
+    peer_domain: &str,
+    request: &str,
+    reply: String,
+) {
+    if answers_an_error_with_an_error(request, &reply) {
+        return;
+    }
+    let admission = northstar_federation_core::FederationAdmission::unstamped(peer_domain, reply);
+    if let northstar_federation_core::FederationAdmissionOutcome::Rejected(rejection) =
+        state.federation_outbox().admit(admission).await
+    {
+        tracing::debug!(%peer_domain, %rejection, "dropped an S2S reply the outbox refused");
+    }
+}
+
+/// RFC 6120 section 8.3.1: an error stanza is never answered with another
+/// error stanza, whichever handler produced it.
+fn answers_an_error_with_an_error(request: &str, reply: &str) -> bool {
+    let both = is_error_stanza(request) && is_error_stanza(reply);
+    if both {
+        tracing::debug!("dropped an S2S error reply to an error stanza");
+    }
+    both
 }
 
 fn is_error_stanza(raw: &str) -> bool {

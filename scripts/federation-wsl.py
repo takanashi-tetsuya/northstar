@@ -696,9 +696,29 @@ def verify_s2s_stream_management() -> None:
     if os.environ.get("FEDERATION_TEST_EXTERNAL", "true").lower() != "true":
         return
     cert_dir = pathlib.Path(os.environ["FEDERATION_TEST_CERT_DIR"])
+    # Without XEP-0288 BIDI the receiving server writes no stanza on an
+    # inbound stream (RFC 6120 section 4.2): the reply leaves through the
+    # outbox, and the stream carries only stream-level elements.
     stream = open_direct_s2s(str(cert_dir / "federation-b.crt"), str(cert_dir / "federation-b.key"))
     try:
         authenticate_external(stream, "remote.localhost")
+        stream.sendall(b"<iq xmlns='jabber:server' from='remote.localhost' to='localhost' type='get' id='unidirectional-ping'><ping xmlns='urn:xmpp:ping'/></iq></stream:stream>")
+        response = receive_tls_until(stream, "</stream:stream>")
+        fixture.check("unidirectional-ping" not in response and "<iq" not in response, f"S2S answered on a unidirectional inbound stream: {response!r}")
+    finally:
+        stream.close()
+    # The reply was admitted before the stream closed; let our own outbound
+    # route deliver it so it cannot ride on the BIDI stream opened below.
+    schema = os.environ["FEDERATION_TEST_SCHEMA_A"]
+    database = required_test_database("FEDERATION_TEST_DATABASE_A")
+    deadline = time.monotonic() + 30
+    while int(psql_schema(schema, database, "SELECT count(*) FROM s2s_outbox WHERE stanza LIKE '%unidirectional-ping%'")):
+        fixture.check(time.monotonic() < deadline, "the unidirectional S2S reply stayed in the outbox")
+        time.sleep(0.1)
+    # Stream management of replies needs a BIDI stream, which carries them.
+    stream = open_direct_s2s(str(cert_dir / "federation-b.crt"), str(cert_dir / "federation-b.key"))
+    try:
+        authenticate_external(stream, "remote.localhost", bidi=True)
         stream.sendall(b"<resume xmlns='urn:xmpp:sm:3' previd='missing' h='0'/>")
         response = receive_tls_until(stream, "</failed>")
         fixture.check("item-not-found" in response, "S2S accepted an unknown resume ID")
@@ -714,7 +734,7 @@ def verify_s2s_stream_management() -> None:
         stream.sendall(b"<a xmlns='urn:xmpp:sm:3' h='1'/><r xmlns='urn:xmpp:sm:3'/>")
         fixture.check("h='1'" in receive_tls_until(stream, "h='1'"), "SM controls advanced the stanza counter")
         # Invalid counters and a different BIDI scope must not steal the owner.
-        for bidi, h, condition in ((True, 1, "item-not-found"), (False, 9, "policy-violation")):
+        for bidi, h, condition in ((False, 1, "item-not-found"), (True, 9, "policy-violation")):
             other = open_direct_s2s(str(cert_dir / "federation-b.crt"), str(cert_dir / "federation-b.key"))
             try:
                 authenticate_external(other, "remote.localhost", bidi=bidi)
@@ -729,7 +749,7 @@ def verify_s2s_stream_management() -> None:
         fixture.check("sm-replay" in first, "missing reply before transport interruption")
         stream.close()
         stream = open_direct_s2s(str(cert_dir / "federation-b.crt"), str(cert_dir / "federation-b.key"))
-        authenticate_external(stream, "remote.localhost")
+        authenticate_external(stream, "remote.localhost", bidi=True)
         stream.sendall(f"<resume xmlns='urn:xmpp:sm:3' previd='{resume_id}' h='1'/>".encode())
         replay = receive_tls_until(stream, "<r xmlns='urn:xmpp:sm:3'/>")
         fixture.check("<resumed" in replay and "h='2'" in replay and "sm-replay" in replay, "resumption lost counters or the pending reply")
@@ -737,7 +757,7 @@ def verify_s2s_stream_management() -> None:
         fixture.check("h='2'" in receive_tls_until(stream, "h='2'"), "replay advanced the receive counter")
 
         other = open_direct_s2s(str(cert_dir / "federation-b.crt"), str(cert_dir / "federation-b.key"))
-        authenticate_external(other, "remote.localhost")
+        authenticate_external(other, "remote.localhost", bidi=True)
         other.sendall(f"<resume xmlns='urn:xmpp:sm:3' previd='{resume_id}' h='2'/>".encode())
         response = receive_tls_until(other, "<r xmlns='urn:xmpp:sm:3'/>")
         fixture.check("<resumed" in response and "sm-replay" not in response, "acknowledged reply was replayed")
@@ -1740,7 +1760,8 @@ def run(server_pids: tuple[int, ...] = ()) -> None:
             str(cert_dir / "federation-b.crt"), str(cert_dir / "federation-b.key")
         )
         try:
-            authenticate_external(injected, "remote.localhost")
+            # BIDI lets the rejection come back on this stream (XEP-0288).
+            authenticate_external(injected, "remote.localhost", bidi=True)
             injected.sendall(
                 b"<iq xmlns='jabber:server' type='set' id='inbound-jingle-invalid-ice' "
                 b"from='bob_fed@remote.localhost/bob-federation' "

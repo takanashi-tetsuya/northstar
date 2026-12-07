@@ -93,17 +93,50 @@ pub async fn renew_upload_claim(
     }
 }
 
+/// Attempts of a post-body handoff before a capacity collision is returned.
+const HANDOFF_CONTENTION_ATTEMPTS: u32 = 6;
+
+/// Release and stage handoff run after the client has sent the whole body.
+/// One NOWAIT collision on the capacity ledger must not throw that work
+/// away while the lease stays held, so retry a contended call a bounded
+/// number of times with jittered backoff (under one second in total), the
+/// same shape lease renewal uses. Every attempt is a fresh statement whose
+/// savepoint already released its locks; no lock is held while waiting.
+async fn retry_handoff_contention<T, F, Fut>(claim_token: Uuid, mut call: F) -> Result<T>
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = std::result::Result<T, sqlx::Error>>,
+{
+    let jitter_millis = (claim_token.as_u128() % 41) as u64;
+    let mut attempt = 0_u32;
+    loop {
+        match call().await {
+            Err(error)
+                if attempt + 1 < HANDOFF_CONTENTION_ATTEMPTS
+                    && is_retryable_upload_capacity_lock(&error) =>
+            {
+                let delay = 25_u64
+                    .saturating_mul(1_u64 << attempt.min(4))
+                    .saturating_add(jitter_millis);
+                attempt += 1;
+                tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
+            }
+            result => return Ok(result?),
+        }
+    }
+}
+
 pub async fn release_upload_claim(pool: &PgPool, id: Uuid, claim_token: Uuid) -> Result<bool> {
     // The SQL capability takes the capacity ledger with NOWAIT before it can
     // create a cleanup projection. Do not add an application timeout around
-    // that authoritative admission path.
-    Ok(
+    // that authoritative admission path; only a bounded contention retry.
+    retry_handoff_contention(claim_token, || {
         sqlx::query_scalar::<_, bool>("SELECT northstar_upload_release_claim($1,$2)")
             .bind(id)
             .bind(claim_token)
             .fetch_one(pool)
-            .await?,
-    )
+    })
+    .await
 }
 
 /// Used by startup recovery before removing a well-formed staging file. This
@@ -138,22 +171,25 @@ pub async fn record_upload_stage(
         storage_fence,
     } = projection;
     let size = i64::try_from(size)?;
-    // This capability atomically creates the promotion projection and now
-    // performs its capacity admission as SQL-native NOWAIT.
-    Ok(sqlx::query_scalar::<_, bool>(
-        "SELECT northstar_upload_record_stage($1,$2,$3,$4,$5,$6,$7,$8,$9)",
-    )
-    .bind(id)
-    .bind(claim_token)
-    .bind(storage_backend)
-    .bind(stage_key)
-    .bind(stage_version)
-    .bind(object_key)
-    .bind(content_sha256.as_slice())
-    .bind(size)
-    .bind(storage_fence)
-    .fetch_one(pool)
-    .await?)
+    // This capability atomically creates the promotion projection and
+    // performs its capacity admission as SQL-native NOWAIT; a collision is
+    // retried a bounded number of times instead of discarding the body.
+    retry_handoff_contention(claim_token, || {
+        sqlx::query_scalar::<_, bool>(
+            "SELECT northstar_upload_record_stage($1,$2,$3,$4,$5,$6,$7,$8,$9)",
+        )
+        .bind(id)
+        .bind(claim_token)
+        .bind(storage_backend)
+        .bind(stage_key)
+        .bind(stage_version)
+        .bind(object_key)
+        .bind(content_sha256.as_slice())
+        .bind(size)
+        .bind(storage_fence)
+        .fetch_one(pool)
+    })
+    .await
 }
 
 pub async fn begin_upload_promotion(

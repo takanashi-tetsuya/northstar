@@ -19,7 +19,6 @@ pub(super) async fn lock_upload_capacity_ledger(
     }
 }
 
-#[cfg(any(test, feature = "test-support"))]
 pub fn is_retryable_upload_capacity_lock(error: &sqlx::Error) -> bool {
     matches!(error, sqlx::Error::Database(database_error)
         if database_error.code().as_deref()==Some("55P03"))

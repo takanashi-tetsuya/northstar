@@ -19,6 +19,7 @@ northstar-postgres = { path = "../../../platform/northstar-postgres" }
 northstar-upload-application = { path = "../northstar-upload-application" }
 serde_json = "1.0"
 sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "postgres", "uuid", "json"] }
+tokio = { version = "1.43", features = ["time"] }
 uuid = { version = "1.12", features = ["v4"] }
 zeroize = "1.8"
 

@@ -141,6 +141,21 @@ pub fn relay_error(id: &str, from: &str, to: &str, kind: &str, condition: &str) 
     iq_error_to(id, from, to, kind, condition)
 }
 
+/// The error a requester gets when federation refuses its relayed IQ.
+pub(crate) fn relay_admission_error(
+    id: &str,
+    from: &str,
+    to: &str,
+    rejection: FederationAdmissionRejection,
+) -> String {
+    let (kind, condition) = match rejection {
+        FederationAdmissionRejection::QuotaExceeded => ("wait", "resource-constraint"),
+        FederationAdmissionRejection::Invalid => ("modify", "bad-request"),
+        FederationAdmissionRejection::Unavailable => ("wait", "remote-server-timeout"),
+    };
+    relay_error(id, from, to, kind, condition)
+}
+
 pub fn register_mix_iq_relay(
     state: &Arc<impl MixHost>,
     id: String,
@@ -318,18 +333,17 @@ pub(super) async fn handle_channel_relay_request_for(
         ));
     }
     let outbound = relay_iq_xml(request, &relay_id, &requester_encoded, &target_jid);
-    if !state
+    if let FederationAdmissionOutcome::Rejected(rejection) = state
         .federation_outbox()
-        .send(&target_domain, outbound, Some(channel_jid))
+        .admit(FederationAdmission::server_assigned(target_domain, outbound).bounce_to(channel_jid))
         .await
     {
         state.pending_mix_iq().remove(&relay_id);
-        return Ok(relay_error(
+        return Ok(relay_admission_error(
             &request.id,
             &request.to,
             actor_full,
-            "wait",
-            "remote-server-timeout",
+            rejection,
         ));
     }
     Ok(String::new())

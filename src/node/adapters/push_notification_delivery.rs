@@ -60,8 +60,14 @@ impl northstar_message_xmpp::push_routing::PushNotificationRoutes for ServerNode
     async fn send_federation(&self, domain: &str, notification: String) -> bool {
         self.federation
             .federation_outbox
-            .send(domain, notification, None)
+            .admit(
+                northstar_federation_core::FederationAdmission::server_assigned(
+                    domain,
+                    notification,
+                ),
+            )
             .await
+            .is_admitted()
     }
 }
 

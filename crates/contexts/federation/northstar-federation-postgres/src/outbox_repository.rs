@@ -1,6 +1,6 @@
 //! PostgreSQL implementation of durable federation admission.
 use northstar_federation_application::outbox::FederationOutboxRepository;
-use northstar_federation_core::S2sOutboxPolicy;
+use northstar_federation_core::{FederationAdmission, S2sOutboxPolicy};
 use sqlx::PgPool;
 
 #[derive(Clone)]
@@ -17,22 +17,10 @@ impl PostgresFederationOutboxRepository {
 impl FederationOutboxRepository for PostgresFederationOutboxRepository {
     async fn enqueue<'a>(
         &'a self,
-        target_domain: &'a str,
-        stanza: &'a str,
-        bounce_to: Option<&'a str>,
+        admission: &'a FederationAdmission,
         policy: S2sOutboxPolicy,
     ) -> anyhow::Result<()> {
-        crate::enqueue_s2s_outbox(
-            &self.pool,
-            target_domain,
-            stanza,
-            bounce_to,
-            policy.ttl_seconds,
-            policy.max_rows,
-            policy.max_bytes,
-            policy.max_per_domain,
-        )
-        .await?;
+        crate::enqueue_s2s_outbox(&self.pool, admission, policy).await?;
         Ok(())
     }
 }

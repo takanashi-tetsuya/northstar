@@ -45,8 +45,9 @@ impl InboundHost for ServerNode {
     async fn send_to_component(&self, domain: &str, stanza: String) -> bool {
         self.federation
             .federation_outbox
-            .send(domain, stanza, None)
+            .admit(northstar_federation_core::FederationAdmission::server_assigned(domain, stanza))
             .await
+            .is_admitted()
     }
 
     async fn federated_mix_iq(

@@ -9,10 +9,16 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
+pub mod admission;
 pub mod dialback;
 pub mod policy;
 pub mod sm;
 pub mod wire;
+
+pub use admission::{
+    FederationAdmission, FederationAdmissionOutcome, FederationAdmissionRejection,
+    FederationStanzaIdentity, S2sOutboxInvalidAdmission,
+};
 
 pub const DIALBACK_NS: &str = "jabber:server:dialback";
 pub const STREAM_LIMITS_NS: &str = "urn:xmpp:stream-limits:0";
@@ -25,27 +31,19 @@ pub const IO_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
 /// The one operation MIX needs while it owns its database admission permit.
 /// It cannot read the federation repository or wake a dispatcher prematurely.
 pub trait FederationOutboxAdmission: Send + Sync {
-    fn admit<'a>(
-        &'a self,
-        target_domain: &'a str,
-        stanza: String,
-    ) -> impl std::future::Future<Output = bool> + Send + 'a;
+    fn admit(
+        &self,
+        admission: FederationAdmission,
+    ) -> impl std::future::Future<Output = FederationAdmissionOutcome> + Send + '_;
 }
 
 /// The durable outbox and the direct federation route, as other contexts
-/// see them.
+/// see them. Every federated stanza crosses `admit`.
 pub trait FederationRoute: FederationOutboxAdmission + 'static {
     fn outbox_policy(&self) -> S2sOutboxPolicy;
 
     /// Call only after a caller-owned outbox transaction commits.
     fn wake_outbox(&self);
-
-    fn send(
-        &self,
-        target_domain: &str,
-        stanza: String,
-        bounce_to: Option<String>,
-    ) -> impl std::future::Future<Output = bool> + Send;
 }
 
 /// Capacity and lifetime policy applied whenever a stanza crosses the durable

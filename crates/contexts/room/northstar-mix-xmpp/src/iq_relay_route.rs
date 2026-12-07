@@ -2,7 +2,7 @@
 
 use crate::ports::{MixFederationPolicy, MixIqRelayRoutePort};
 use dashmap::DashMap;
-use northstar_federation_core::FederationRoute;
+use northstar_federation_core::{FederationAdmission, FederationRoute};
 use northstar_room_core::mix_iq_relay::RelayReturnRoute;
 use northstar_stream::local_routes::session::OnlineSession;
 use northstar_stream::local_routes::session_table::session_entries_for_in;
@@ -46,7 +46,10 @@ impl<F: FederationRoute, P: MixFederationPolicy> MixIqRelayRoutePort for MixIqRe
                 let _ = target.sender.try_send(stanza.clone());
             }
         } else if self.policy.prepared_domain_allowed(&domain) {
-            let _ = self.federation.send(&domain, stanza, None).await;
+            let _ = self
+                .federation
+                .admit(FederationAdmission::server_assigned(domain, stanza))
+                .await;
         }
     }
 
@@ -72,7 +75,10 @@ impl<F: FederationRoute, P: MixFederationPolicy> MixIqRelayRoutePort for MixIqRe
             RelayReturnRoute::Federated(jid) => {
                 let domain = jid.domainpart();
                 if domain != self.local_domain && self.policy.prepared_domain_allowed(domain) {
-                    let _ = self.federation.send(domain, stanza, None).await;
+                    let _ = self
+                        .federation
+                        .admit(FederationAdmission::server_assigned(domain, stanza))
+                        .await;
                 }
             }
         }
@@ -82,7 +88,9 @@ impl<F: FederationRoute, P: MixFederationPolicy> MixIqRelayRoutePort for MixIqRe
 #[cfg(test)]
 mod tests {
     use super::*;
-    use northstar_federation_core::{FederationOutboxAdmission, S2sOutboxPolicy};
+    use northstar_federation_core::{
+        FederationAdmissionOutcome, FederationOutboxAdmission, S2sOutboxPolicy,
+    };
     use northstar_stream::local_routes::session::test_online_session;
     use std::sync::Mutex;
     use uuid::Uuid;
@@ -95,8 +103,23 @@ mod tests {
     }
 
     impl FederationOutboxAdmission for FakeFederation {
-        async fn admit(&self, _target_domain: &str, _stanza: String) -> bool {
-            panic!("IQ relay delivery must use send")
+        async fn admit(&self, admission: FederationAdmission) -> FederationAdmissionOutcome {
+            assert_eq!(
+                admission.identity,
+                northstar_federation_core::FederationStanzaIdentity::ServerAssigned
+            );
+            self.sends.lock().unwrap().push((
+                admission.target_domain,
+                admission.stanza,
+                admission.bounce_to,
+            ));
+            if self.succeeds {
+                FederationAdmissionOutcome::Admitted
+            } else {
+                FederationAdmissionOutcome::Rejected(
+                    northstar_federation_core::FederationAdmissionRejection::Unavailable,
+                )
+            }
         }
     }
 
@@ -106,20 +129,7 @@ mod tests {
         }
 
         fn wake_outbox(&self) {
-            panic!("IQ relay delivery must use send");
-        }
-
-        async fn send(
-            &self,
-            target_domain: &str,
-            stanza: String,
-            bounce_to: Option<String>,
-        ) -> bool {
-            self.sends
-                .lock()
-                .unwrap()
-                .push((target_domain.into(), stanza, bounce_to));
-            self.succeeds
+            panic!("IQ relay delivery must not wake the outbox itself");
         }
     }
 

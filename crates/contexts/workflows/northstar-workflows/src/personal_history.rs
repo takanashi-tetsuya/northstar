@@ -538,6 +538,8 @@ async fn admit_history_in_transaction(
             outbox.target_domain,
             outbox.stanza,
             outbox.bounce_to,
+            // A personal message: its outbox row is its XEP-0359 identity.
+            northstar_federation_core::FederationStanzaIdentity::ServerAssigned,
             outbox.policy,
         )
         .await?;

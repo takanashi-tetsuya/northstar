@@ -62,3 +62,43 @@ pub fn strip_stanza_ids_by_domain(stanza: &str, domain: &str) -> String {
     }
     cleaned
 }
+
+/// [`strip_stanza_ids_by_domain`] for a stanza whose authority (a room or a
+/// channel) already assigned its own id: the first id `by` exactly
+/// `authority` is kept, every other id claiming the authority's domain is
+/// removed. Returns the cleaned stanza and whether the authority's id was kept.
+pub fn retain_authority_stanza_id(
+    stanza: &str,
+    authority: &northstar_xmpp_types::jid::CanonicalJid,
+) -> (String, bool) {
+    let Ok(document) = Document::parse(stanza) else {
+        return (stanza.to_owned(), false);
+    };
+    let mut kept = false;
+    let mut ranges = document
+        .root_element()
+        .children()
+        .filter(|node| {
+            node.is_element()
+                && node.tag_name().name() == "stanza-id"
+                && node.tag_name().namespace() == Some(crate::NAMESPACE)
+        })
+        .filter_map(|node| {
+            let stanza_id = crate::parse_stanza_id(node).ok()?;
+            if stanza_id.by.domainpart() != authority.domainpart() {
+                return None;
+            }
+            if !kept && stanza_id.by == *authority {
+                kept = true;
+                return None;
+            }
+            Some(node.range())
+        })
+        .collect::<Vec<_>>();
+    ranges.sort_by_key(|range| std::cmp::Reverse(range.start));
+    let mut cleaned = stanza.to_owned();
+    for range in ranges {
+        cleaned.replace_range(range, "");
+    }
+    (cleaned, kept)
+}

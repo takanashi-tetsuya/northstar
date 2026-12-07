@@ -1122,7 +1122,7 @@ pub async fn ingress_contracts() {
         });
         if federated {
             expected.push(Call::Federation(
-                false,
+                northstar_federation_core::FederationStanzaIdentity::Unstamped,
                 "remote.test".into(),
                 message::message_error(
                     "message",

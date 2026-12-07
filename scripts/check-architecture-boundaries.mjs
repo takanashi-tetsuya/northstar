@@ -814,9 +814,9 @@ const mixOutboxDbMethods = new Map([
     {
       description: 'FederationOutboxAdmission::admit durable outbox admission',
       callPattern:
-        /\bfederation\s*\.\s*admit\s*\(\s*target_domain\s*,\s*stanza\s*\)\s*\.\s*await\b/,
+        /\bfederation\s*\.\s*admit\s*\(\s*admission\s*\)\s*\.\s*await\b/,
       awaitPattern:
-        /\bfederation\s*\.\s*admit\s*\(\s*target_domain\s*,\s*stanza\s*\)/,
+        /\bfederation\s*\.\s*admit\s*\(\s*admission\s*\)/,
     },
   ],
   ['claim_mix_deliveries', 'claim_mix_deliveries'],

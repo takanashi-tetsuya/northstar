@@ -147,13 +147,12 @@ async fn message_acceptance_boundary_prevents_mam_retraction_and_offline_ghosts(
     );
     assert!(northstar_federation_postgres::enqueue_s2s_outbox(
         &pool,
-        "remote.test",
-        "<message from='alice@local.test' to='carol@remote.test'/>",
-        Some("alice@local.test/Phone"),
-        300,
-        0,
-        1_000_000,
-        100,
+        &northstar_federation_core::FederationAdmission::server_assigned(
+            "remote.test",
+            "<message from='alice@local.test' to='carol@remote.test'/>".to_owned(),
+        )
+        .bounce_to("alice@local.test/Phone"),
+        northstar_federation_core::S2sOutboxPolicy::new(300, 0, 1_000_000, 100),
     )
     .await
     .is_err());
@@ -339,13 +338,12 @@ async fn message_acceptance_boundary_prevents_mam_retraction_and_offline_ghosts(
 
     northstar_federation_postgres::enqueue_s2s_outbox(
         &pool,
-        "remote.test",
-        "<message from='alice@local.test' to='carol@remote.test'><retract xmlns='urn:xmpp:message-retract:1' id='outbound-original'/></message>",
-        Some("alice@local.test/Phone"),
-        300,
-        100,
-        1_000_000,
-        100,
+        &northstar_federation_core::FederationAdmission::server_assigned(
+            "remote.test",
+            "<message from='alice@local.test' to='carol@remote.test'><retract xmlns='urn:xmpp:message-retract:1' id='outbound-original'/></message>".to_owned(),
+        )
+        .bounce_to("alice@local.test/Phone"),
+        northstar_federation_core::S2sOutboxPolicy::new(300, 100, 1_000_000, 100),
     )
     .await
     .unwrap();

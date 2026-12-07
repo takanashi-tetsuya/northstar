@@ -775,7 +775,7 @@ async fn durable_channel_uses_only_outbox_authority() {
             assert_eq!(
                 calls,
                 vec![Call::Federation(
-                    durable,
+                    northstar_federation_core::FederationStanzaIdentity::Preassigned,
                     "remote.test".into(),
                     stanza,
                     usize::from(!durable)

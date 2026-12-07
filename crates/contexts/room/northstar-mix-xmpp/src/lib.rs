@@ -73,7 +73,10 @@ use self::session::push_mix_roster_update;
 pub use self::workers::iq_relay_expiry::start_mix_iq_relay_expiry;
 pub use self::workers::presence_recovery::start_mix_presence_recovery;
 use anyhow::{Context, Result};
-use northstar_federation_core::FederationRoute;
+use northstar_federation_core::{
+    FederationAdmission, FederationAdmissionOutcome, FederationAdmissionRejection,
+    FederationOutboxAdmission, FederationRoute,
+};
 use northstar_room_application::mix_service::outbox;
 use northstar_room_application::mix_service::outbox::core as mix_worker;
 #[cfg(test)]

@@ -184,7 +184,10 @@ pub async fn federated_mix_iq_relay(
         if !response.is_empty() {
             let _ = state
                 .federation_outbox()
-                .send(authenticated_domain, response, None)
+                .admit(FederationAdmission::server_assigned(
+                    authenticated_domain,
+                    response,
+                ))
                 .await;
         }
         return Ok(true);
@@ -224,7 +227,10 @@ pub async fn federated_mix_iq_relay(
         let response = relay_profile_reply(&request.id, &request.to, &request.from, result)?;
         let _ = state
             .federation_outbox()
-            .send(authenticated_domain, response, None)
+            .admit(FederationAdmission::server_assigned(
+                authenticated_domain,
+                response,
+            ))
             .await;
         return Ok(true);
     }
@@ -300,7 +306,10 @@ pub async fn federated_mix_message(
             let response = message_error(&id, &to, &from, error_type, condition);
             let _ = state
                 .federation_outbox()
-                .send(authenticated_domain, response, None)
+                .admit(FederationAdmission::unstamped(
+                    authenticated_domain,
+                    response,
+                ))
                 .await;
         }
         return Ok(true);
@@ -313,7 +322,7 @@ pub async fn federated_mix_message(
         {
             let _ = state
                 .federation_outbox()
-                .send(authenticated_domain, error, None)
+                .admit(FederationAdmission::unstamped(authenticated_domain, error))
                 .await;
         }
         return Ok(true);
@@ -412,7 +421,10 @@ pub async fn federated_mix_presence(
                     .finish();
                 let _ = state
                     .federation_outbox()
-                    .send(authenticated_domain, response, Some(to.clone()))
+                    .admit(
+                        FederationAdmission::server_assigned(authenticated_domain, response)
+                            .bounce_to(to.clone()),
+                    )
                     .await;
             }
         }
@@ -440,7 +452,7 @@ pub async fn federated_mix_presence(
         if let Some(error) = process_channel_presence(&state, &actor_bare, &actor, &raw).await? {
             let _ = state
                 .federation_outbox()
-                .send(authenticated_domain, error, None)
+                .admit(FederationAdmission::unstamped(authenticated_domain, error))
                 .await;
         }
         return Ok(true);

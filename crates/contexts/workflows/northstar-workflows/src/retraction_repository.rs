@@ -738,6 +738,7 @@ impl PostgresRetractionRepository {
                 &outbound.target_domain,
                 projection.stanza,
                 projection.bounce_to,
+                northstar_federation_core::FederationStanzaIdentity::ServerAssigned,
                 projection.policy.into(),
             )
             .await?;

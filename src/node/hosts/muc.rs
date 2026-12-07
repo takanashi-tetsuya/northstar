@@ -87,8 +87,15 @@ impl MucHost for ServerNode {
     ) -> bool {
         self.federation
             .federation_outbox
-            .send(target_domain, stanza, bounce_to)
+            .admit(northstar_federation_core::FederationAdmission {
+                bounce_to,
+                ..northstar_federation_core::FederationAdmission::server_assigned(
+                    target_domain,
+                    stanza,
+                )
+            })
             .await
+            .is_admitted()
     }
 
     async fn federated_mam_room_visible(

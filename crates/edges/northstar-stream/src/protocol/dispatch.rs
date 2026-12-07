@@ -2,7 +2,10 @@ use crate::frame_execution::Stage;
 use crate::protocol::SessionHost;
 use crate::protocol::{Action, ProtocolSession};
 use anyhow::{Context, Result};
-use northstar_federation_core::FederationRoute as _;
+use northstar_federation_core::{
+    FederationAdmission, FederationAdmissionOutcome, FederationAdmissionRejection,
+    FederationOutboxAdmission as _,
+};
 use northstar_roster_application::CommunicationDecision;
 use northstar_xml_builder::rewrite::{
     root_resets_default_namespace, set_from, set_root_attribute, set_to,
@@ -618,14 +621,18 @@ impl<H: SessionHost> ProtocolSession<H> {
                     Action::None
                 });
             }
-            if !self
-                .host
-                .federation_outbox()
-                .send(domain, set_from(raw, from), Some(from.to_owned()))
-                .await
+            let admission =
+                FederationAdmission::server_assigned(domain, set_from(raw, from)).bounce_to(from);
+            if let FederationAdmissionOutcome::Rejected(rejection) =
+                self.host.federation_outbox().admit(admission).await
             {
+                let condition = match rejection {
+                    FederationAdmissionRejection::QuotaExceeded => "resource-constraint",
+                    FederationAdmissionRejection::Invalid => "bad-request",
+                    FederationAdmissionRejection::Unavailable => "remote-server-timeout",
+                };
                 return Ok(if request {
-                    Action::Send(iq_error(id, "remote-server-timeout"))
+                    Action::Send(iq_error(id, condition))
                 } else {
                     Action::None
                 });

@@ -1,5 +1,5 @@
 use crate::*;
-use northstar_federation_core::S2sOutboxPolicy;
+use northstar_federation_core::{FederationAdmission, FederationStanzaIdentity, S2sOutboxPolicy};
 use northstar_telemetry::delivery_counters::s2s_outbox_capacity_rejections_total;
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -72,13 +72,11 @@ async fn sm_ack_accepts_terminal_pam_cleanup_without_losing_other_claim_fences()
 
     let request_id = enqueue_s2s_outbox(
         &pool,
-        "remote.test",
-        "<iq from='user@local.test/device' to='remote.test' id='pam-request'/>",
-        None,
-        300,
-        100,
-        1_000_000,
-        100,
+        &FederationAdmission::server_assigned(
+            "remote.test",
+            "<iq from='user@local.test/device' to='remote.test' id='pam-request'/>".to_owned(),
+        ),
+        S2sOutboxPolicy::new(300, 100, 1_000_000, 100),
     )
     .await
     .unwrap();
@@ -153,25 +151,23 @@ async fn route_recovery_wakes_only_the_observed_fifo_head_and_attempt() {
         .is_none());
     let head_id = enqueue_s2s_outbox(
         &pool,
-        target,
-        "<message from='sender@local.test' to='peer@recovery.remote.test' id='head'/>",
-        None,
-        300,
-        100,
-        1_000_000,
-        100,
+        &FederationAdmission::server_assigned(
+            target,
+            "<message from='sender@local.test' to='peer@recovery.remote.test' id='head'/>"
+                .to_owned(),
+        ),
+        S2sOutboxPolicy::new(300, 100, 1_000_000, 100),
     )
     .await
     .unwrap();
     let successor_id = enqueue_s2s_outbox(
         &pool,
-        target,
-        "<message from='sender@local.test' to='peer@recovery.remote.test' id='successor'/>",
-        None,
-        300,
-        100,
-        1_000_000,
-        100,
+        &FederationAdmission::server_assigned(
+            target,
+            "<message from='sender@local.test' to='peer@recovery.remote.test' id='successor'/>"
+                .to_owned(),
+        ),
+        S2sOutboxPolicy::new(300, 100, 1_000_000, 100),
     )
     .await
     .unwrap();
@@ -345,11 +341,14 @@ async fn route_recovery_wakes_only_the_observed_fifo_head_and_attempt() {
 async fn route_recovery_waits_for_lease_failure_commit_and_preserves_fencing() {
     let (admin, pool, schema) = route_recovery_test_pool().await;
     let target = "leased-recovery.remote.test";
+    let head = "<message from='sender@local.test' to='peer@leased-recovery.remote.test' id='leased-head'/>";
     let head_id = enqueue_s2s_outbox(
-        &pool, target,
-        "<message from='sender@local.test' to='peer@leased-recovery.remote.test' id='leased-head'/>",
-        None, 300, 100, 1_000_000, 100,
-    ).await.unwrap();
+        &pool,
+        &FederationAdmission::server_assigned(target, head.to_owned()),
+        S2sOutboxPolicy::new(300, 100, 1_000_000, 100),
+    )
+    .await
+    .unwrap();
     let domains = vec![target.to_owned()];
     let mut claimed = claim_due_s2s_outbox_for_domains(&pool, 10, 120, &domains)
         .await
@@ -530,9 +529,13 @@ async fn claim_preserves_mam_results_before_fin() {
         "<iq from='local.test' id='mam-fin'/>",
     ];
     for stanza in admitted {
-        enqueue_s2s_outbox(&pool, &domain, stanza, None, 300, 100, 1024 * 1024, 100)
-            .await
-            .unwrap();
+        enqueue_s2s_outbox(
+            &pool,
+            &FederationAdmission::server_assigned(&domain, stanza.to_owned()),
+            S2sOutboxPolicy::new(300, 100, 1024 * 1024, 100),
+        )
+        .await
+        .unwrap();
     }
     for expected_id in ["mam-result-1", "mam-result-2", "mam-fin"] {
         let claimed = claim_due_s2s_outbox(&pool, 10_000, 60).await.unwrap();
@@ -615,9 +618,16 @@ async fn scoped_claims_are_cross_worker_ordered_and_component_safe() {
         ),
     ] {
         let mut transaction = pool.begin().await.unwrap();
-        enqueue_s2s_outbox_in_transaction(&mut transaction, domain, stanza, None, policy)
-            .await
-            .unwrap();
+        enqueue_s2s_outbox_in_transaction(
+            &mut transaction,
+            domain,
+            stanza,
+            None,
+            FederationStanzaIdentity::ServerAssigned,
+            policy,
+        )
+        .await
+        .unwrap();
         transaction.commit().await.unwrap();
     }
 
@@ -743,6 +753,7 @@ async fn scoped_claims_are_cross_worker_ordered_and_component_safe() {
             "duplicates.remote.test",
             "<message from='sender@local.test'><body>same</body></message>",
             None,
+            FederationStanzaIdentity::ServerAssigned,
             policy,
         )
         .await
@@ -767,6 +778,7 @@ async fn scoped_claims_are_cross_worker_ordered_and_component_safe() {
         "capacity.remote.test",
         "<message from='sender@local.test'/>",
         None,
+        FederationStanzaIdentity::ServerAssigned,
         S2sOutboxPolicy {
             max_rows: 0,
             ..policy
@@ -786,6 +798,7 @@ async fn scoped_claims_are_cross_worker_ordered_and_component_safe() {
         "restart.remote.test",
         "<message from='sender@local.test' id='restart-head'/>",
         None,
+        FederationStanzaIdentity::ServerAssigned,
         policy,
     )
     .await
@@ -862,6 +875,7 @@ async fn expired_row_under_a_live_lease_blocks_its_route_and_is_not_swept() {
             domain,
             &format!("<message from='sender@local.test' id='{id}'/>"),
             None,
+            FederationStanzaIdentity::ServerAssigned,
             policy,
         )
         .await

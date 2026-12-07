@@ -1,6 +1,9 @@
 //! Drive authenticated component sessions, durable outbox delivery, hostname binding, routing and cleanup.
 
 use crate::host::ComponentHost;
+use northstar_federation_core::{
+    FederationAdmission, FederationAdmissionOutcome, FederationAdmissionRejection,
+};
 use northstar_xml_builder::stanza::StanzaErrorCondition;
 use northstar_xml_builder::XmlElement;
 
@@ -571,14 +574,14 @@ pub async fn route_component_stanza<H: ComponentHost>(
     }
 
     if route_target == ComponentRouteTarget::ConfiguredComponent {
-        let error = component_stanza_error(root, StanzaErrorCondition::ServiceUnavailable);
+        let errors = ComponentAdmissionErrors::new(root, StanzaErrorCondition::ServiceUnavailable);
         let federation = state.federation_outbox().clone();
         let from = from.to_owned();
         drop(document);
-        return match federation.send(&target, raw, Some(from)).await {
-            true => Ok(None),
-            false => Ok(error),
-        };
+        let outcome = federation
+            .admit(FederationAdmission::server_assigned(target, raw).bounce_to(from))
+            .await;
+        return Ok(errors.answer(outcome));
     }
     if state.island_mode_enabled() {
         return Ok(component_stanza_error(
@@ -592,14 +595,44 @@ pub async fn route_component_stanza<H: ComponentHost>(
             StanzaErrorCondition::RemoteServerNotFound,
         ));
     }
-    let timeout_error = component_stanza_error(root, StanzaErrorCondition::RemoteServerTimeout);
+    let errors = ComponentAdmissionErrors::new(root, StanzaErrorCondition::RemoteServerTimeout);
     let federation = state.federation_outbox().clone();
     let from = from.to_owned();
     drop(document);
-    if federation.send(&target, raw, Some(from)).await {
-        Ok(None)
-    } else {
-        Ok(timeout_error)
+    let outcome = federation
+        .admit(FederationAdmission::server_assigned(target, raw).bounce_to(from))
+        .await;
+    Ok(errors.answer(outcome))
+}
+
+/// The answers a component gets when the federation outbox refuses its
+/// stanza, built before the parsed document is dropped for the await.
+pub(super) struct ComponentAdmissionErrors {
+    quota_exceeded: Option<String>,
+    invalid: Option<String>,
+    unavailable: Option<String>,
+}
+
+impl ComponentAdmissionErrors {
+    /// `unavailable` is the condition for an unreachable outbox: the
+    /// configured component or the remote server cannot be reached.
+    pub(super) fn new(root: roxmltree::Node<'_, '_>, unavailable: StanzaErrorCondition) -> Self {
+        Self {
+            quota_exceeded: component_stanza_error(root, StanzaErrorCondition::ResourceConstraint),
+            invalid: component_stanza_error(root, StanzaErrorCondition::BadRequest),
+            unavailable: component_stanza_error(root, unavailable),
+        }
+    }
+
+    pub(super) fn answer(self, outcome: FederationAdmissionOutcome) -> Option<String> {
+        match outcome {
+            FederationAdmissionOutcome::Admitted => None,
+            FederationAdmissionOutcome::Rejected(rejection) => match rejection {
+                FederationAdmissionRejection::QuotaExceeded => self.quota_exceeded,
+                FederationAdmissionRejection::Invalid => self.invalid,
+                FederationAdmissionRejection::Unavailable => self.unavailable,
+            },
+        }
     }
 }
 

@@ -4,14 +4,18 @@ use std::{collections::HashSet, future::Future, sync::Arc};
 
 use tokio::sync::mpsc;
 
-use northstar_federation_core::{FederationOutboxAdmission, FederationRoute, S2sOutboxPolicy};
+use northstar_federation_core::{
+    FederationAdmission, FederationAdmissionOutcome, FederationAdmissionRejection,
+    FederationOutboxAdmission, FederationRoute, S2sOutboxPolicy,
+};
 
 pub trait FederationOutboxRepository: Clone + Send + Sync {
+    /// Persist one admission. A capacity refusal is an
+    /// `S2sOutboxCapacityExceeded` error and a content refusal an
+    /// `S2sOutboxInvalidAdmission` error.
     fn enqueue<'a>(
         &'a self,
-        target_domain: &'a str,
-        stanza: &'a str,
-        bounce_to: Option<&'a str>,
+        admission: &'a FederationAdmission,
         policy: S2sOutboxPolicy,
     ) -> impl Future<Output = anyhow::Result<()>> + Send + 'a;
 }
@@ -59,24 +63,21 @@ impl<R: FederationOutboxRepository> FederationOutboxService<R> {
         )
     }
 
-    pub async fn send(
-        &self,
-        target_domain: &str,
-        stanza: String,
-        bounce_to: Option<String>,
-    ) -> bool {
-        match self
-            .repository
-            .enqueue(target_domain, &stanza, bounce_to.as_deref(), self.policy)
-            .await
-        {
+    pub async fn admit(&self, admission: FederationAdmission) -> FederationAdmissionOutcome {
+        match self.repository.enqueue(&admission, self.policy).await {
             Ok(()) => {
-                self.wake_admitted_route(target_domain);
-                true
+                self.wake_admitted_route(&admission.target_domain);
+                FederationAdmissionOutcome::Admitted
             }
             Err(error) => {
-                tracing::warn!(%target_domain, ?error, "federation stanza was not persisted");
-                false
+                let rejection = FederationAdmissionRejection::classify(&error);
+                tracing::warn!(
+                    target_domain = %admission.target_domain,
+                    ?rejection,
+                    ?error,
+                    "federation stanza was not persisted"
+                );
+                FederationAdmissionOutcome::Rejected(rejection)
             }
         }
     }
@@ -108,12 +109,11 @@ impl<R: FederationOutboxRepository> FederationOutboxService<R> {
 }
 
 impl<R: FederationOutboxRepository> FederationOutboxAdmission for FederationOutboxService<R> {
-    fn admit<'a>(
-        &'a self,
-        target_domain: &'a str,
-        stanza: String,
-    ) -> impl Future<Output = bool> + Send + 'a {
-        self.send(target_domain, stanza, None)
+    fn admit(
+        &self,
+        admission: FederationAdmission,
+    ) -> impl Future<Output = FederationAdmissionOutcome> + Send + '_ {
+        FederationOutboxService::admit(self, admission)
     }
 }
 
@@ -124,10 +124,6 @@ impl<R: FederationOutboxRepository + 'static> FederationRoute for FederationOutb
 
     fn wake_outbox(&self) {
         FederationOutboxService::wake_outbox(self);
-    }
-
-    async fn send(&self, target_domain: &str, stanza: String, bounce_to: Option<String>) -> bool {
-        FederationOutboxService::send(self, target_domain, stanza, bounce_to).await
     }
 }
 
@@ -154,9 +150,7 @@ mod tests {
     impl FederationOutboxRepository for GatedRepository {
         async fn enqueue<'a>(
             &'a self,
-            _target_domain: &'a str,
-            _stanza: &'a str,
-            _bounce_to: Option<&'a str>,
+            _admission: &'a FederationAdmission,
             _policy: S2sOutboxPolicy,
         ) -> anyhow::Result<()> {
             let receiver = self.result.lock().unwrap().take().unwrap();
@@ -191,13 +185,16 @@ mod tests {
         let (service, mut wake, entered, finish) = gated_service();
         let task = tokio::spawn(async move {
             service
-                .send("remote.example", "<message/>".into(), None)
+                .admit(FederationAdmission::server_assigned(
+                    "remote.example",
+                    "<message/>".into(),
+                ))
                 .await
         });
         entered.notified().await;
         assert!(wake.try_recv().is_err());
         finish.send(Ok(())).unwrap();
-        assert!(task.await.unwrap());
+        assert_eq!(task.await.unwrap(), FederationAdmissionOutcome::Admitted);
         assert!(wake.try_recv().is_ok());
     }
 
@@ -206,12 +203,37 @@ mod tests {
         let (service, mut wake, entered, finish) = gated_service();
         let task = tokio::spawn(async move {
             service
-                .send("remote.example", "<message/>".into(), None)
+                .admit(FederationAdmission::server_assigned(
+                    "remote.example",
+                    "<message/>".into(),
+                ))
                 .await
         });
         entered.notified().await;
         finish.send(Err(anyhow::anyhow!("rejected"))).unwrap();
-        assert!(!task.await.unwrap());
+        assert_eq!(
+            task.await.unwrap(),
+            FederationAdmissionOutcome::Rejected(FederationAdmissionRejection::Unavailable)
+        );
         assert!(wake.try_recv().is_err());
+    }
+
+    #[test]
+    fn enqueue_errors_classify_into_typed_rejections() {
+        use northstar_federation_core::{S2sOutboxCapacityExceeded, S2sOutboxInvalidAdmission};
+        let quota = anyhow::Error::new(S2sOutboxCapacityExceeded::PerDomain).context("enqueue");
+        assert_eq!(
+            FederationAdmissionRejection::classify(&quota),
+            FederationAdmissionRejection::QuotaExceeded
+        );
+        let invalid = anyhow::Error::new(S2sOutboxInvalidAdmission("bad target"));
+        assert_eq!(
+            FederationAdmissionRejection::classify(&invalid),
+            FederationAdmissionRejection::Invalid
+        );
+        assert_eq!(
+            FederationAdmissionRejection::classify(&anyhow::anyhow!("pool closed")),
+            FederationAdmissionRejection::Unavailable
+        );
     }
 }

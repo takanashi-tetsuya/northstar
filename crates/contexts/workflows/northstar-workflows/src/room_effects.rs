@@ -33,11 +33,15 @@ impl RoomEffects for WorkflowRoomEffects {
         bounce_to: Option<&str>,
         policy: S2sOutboxPolicy,
     ) -> Result<Uuid> {
+        // Room persistence admits IQ results, presence, invitations and MAM
+        // pages; the room fan-out that carries archive ids is admitted by the
+        // delivery services as `Preassigned`.
         northstar_federation_postgres::enqueue_s2s_outbox_in_transaction(
             transaction,
             target_domain,
             stanza,
             bounce_to,
+            northstar_federation_core::FederationStanzaIdentity::ServerAssigned,
             policy,
         )
         .await
@@ -128,6 +132,7 @@ impl RoomEffects for WorkflowRoomEffects {
             target_domain,
             stanza,
             bounce_to,
+            northstar_federation_core::FederationStanzaIdentity::ServerAssigned,
             policy,
         )
         .await

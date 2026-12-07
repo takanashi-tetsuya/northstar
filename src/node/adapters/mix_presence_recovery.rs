@@ -57,7 +57,13 @@ impl MixPresenceRecoveryPort for MixPresenceRecoveryContext {
     }
 
     async fn send_federated(&self, domain: &str, stanza: String, source: Option<String>) {
-        let _ = self.federation.send(domain, stanza, source).await;
+        let _ = self
+            .federation
+            .admit(northstar_federation_core::FederationAdmission {
+                bounce_to: source,
+                ..northstar_federation_core::FederationAdmission::server_assigned(domain, stanza)
+            })
+            .await;
     }
 
     async fn find_enabled_user(&self, username: &str) -> Result<Option<MixAccount>> {

@@ -173,3 +173,54 @@ fn connect_endpoint_ssrf_policy_requires_explicit_public_opt_in() {
         ));
     }
 }
+
+#[test]
+fn refused_component_admissions_name_their_cause() {
+    use northstar_federation_core::{FederationAdmissionOutcome, FederationAdmissionRejection};
+    use northstar_xml_builder::stanza::StanzaErrorCondition;
+
+    let raw = "<message xmlns='jabber:component:accept' id='m1' \
+               from='bot@component.test' to='bob@remote.test'><body>hi</body></message>";
+    let document = Document::parse(raw).unwrap();
+    let answer = |outcome| {
+        ComponentAdmissionErrors::new(
+            document.root_element(),
+            StanzaErrorCondition::RemoteServerTimeout,
+        )
+        .answer(outcome)
+    };
+    assert_eq!(answer(FederationAdmissionOutcome::Admitted), None);
+    for (rejection, error_type, condition) in [
+        (
+            FederationAdmissionRejection::QuotaExceeded,
+            "wait",
+            "resource-constraint",
+        ),
+        (
+            FederationAdmissionRejection::Invalid,
+            "modify",
+            "bad-request",
+        ),
+        (
+            FederationAdmissionRejection::Unavailable,
+            "wait",
+            "remote-server-timeout",
+        ),
+    ] {
+        let reply = answer(FederationAdmissionOutcome::Rejected(rejection)).unwrap();
+        let reply_document = Document::parse(&reply).unwrap();
+        let error = reply_document
+            .root_element()
+            .children()
+            .find(|child| child.has_tag_name("error"))
+            .unwrap_or_else(|| panic!("{reply}"));
+        assert_eq!(error.attribute("type"), Some(error_type), "{reply}");
+        assert!(
+            error.children().any(|child| child.has_tag_name((
+                "urn:ietf:params:xml:ns:xmpp-stanzas",
+                condition
+            ))),
+            "{reply}"
+        );
+    }
+}

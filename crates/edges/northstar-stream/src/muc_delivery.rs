@@ -10,7 +10,7 @@ use crate::local_routes::muc_table::{
 use crate::local_routes::session::OnlineSession;
 use crate::local_routes::session_table::session_entries_for_in;
 use dashmap::DashMap;
-use northstar_federation_core::FederationRoute;
+use northstar_federation_core::{FederationAdmission, FederationRoute};
 use northstar_room_application::cluster_muc_receipt_claim::ClusterMucReceiptClaimRepository;
 use northstar_room_application::cluster_muc_receipt_claim::ClusterMucReceiptClaimService;
 use northstar_room_application::muc_delivery::MucDeliveryRepository;
@@ -372,8 +372,12 @@ where
             } => {
                 anyhow::ensure!(
                     self.federation_outbox
-                        .send(authenticated_domain, stanza, None)
-                        .await,
+                        .admit(FederationAdmission::preassigned(
+                            authenticated_domain,
+                            stanza
+                        ))
+                        .await
+                        .is_admitted(),
                     "federation queue rejected MUC stanza"
                 );
                 if let Some(receipt) = receipt {

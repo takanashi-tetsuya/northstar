@@ -1,7 +1,10 @@
 use super::*;
 mod hosted_disco;
 use northstar_abuse_policy::ContentIdentityAuthenticators;
-use northstar_federation_core::{FederationOutboxAdmission, S2sOutboxPolicy};
+use northstar_federation_core::{
+    FederationAdmission, FederationAdmissionOutcome, FederationOutboxAdmission,
+    FederationStanzaIdentity, S2sOutboxPolicy,
+};
 use northstar_room_application::mix_service::*;
 use northstar_time::{DateTime, Utc};
 
@@ -28,7 +31,7 @@ pub enum Call {
     Settle(MixDelivery, i64, mix_worker::SettlementCommand),
     Renew(MixDelivery),
     Maintenance(&'static str, i64),
-    Federation(bool, String, String, usize),
+    Federation(FederationStanzaIdentity, String, String, usize),
     Frame(MixFrameStage),
     Register,
     Replay(bool),
@@ -629,14 +632,15 @@ pub fn settlement_receipt(
 #[derive(Clone)]
 pub struct Federation(pub Arc<State>);
 impl FederationOutboxAdmission for Federation {
-    async fn admit<'a>(&'a self, target_domain: &'a str, stanza: String) -> bool {
+    async fn admit(&self, admission: FederationAdmission) -> FederationAdmissionOutcome {
+        assert!(admission.bounce_to.is_none());
         self.0.record(Call::Federation(
-            true,
-            target_domain.into(),
-            stanza,
+            admission.identity,
+            admission.target_domain,
+            admission.stanza,
             self.0.admission.available_permits(),
         ));
-        true
+        FederationAdmissionOutcome::Admitted
     }
 }
 impl FederationRoute for Federation {
@@ -645,16 +649,6 @@ impl FederationRoute for Federation {
     }
     fn wake_outbox(&self) {
         self.0.outbox_wakes.fetch_add(1, Ordering::SeqCst);
-    }
-    async fn send(&self, target_domain: &str, stanza: String, bounce_to: Option<String>) -> bool {
-        assert!(bounce_to.is_none());
-        self.0.record(Call::Federation(
-            false,
-            target_domain.into(),
-            stanza,
-            self.0.admission.available_permits(),
-        ));
-        true
     }
 }
 

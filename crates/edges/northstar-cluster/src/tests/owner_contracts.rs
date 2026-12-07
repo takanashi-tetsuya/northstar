@@ -386,7 +386,10 @@ impl MucDeliveryRepository for Ports {
 }
 
 impl northstar_federation_core::FederationOutboxAdmission for UnusedPorts {
-    async fn admit<'a>(&'a self, _: &'a str, _: String) -> bool {
+    async fn admit(
+        &self,
+        _: northstar_federation_core::FederationAdmission,
+    ) -> northstar_federation_core::FederationAdmissionOutcome {
         panic!("unexpected federation admission");
     }
 }
@@ -398,10 +401,6 @@ impl northstar_federation_core::FederationRoute for UnusedPorts {
 
     fn wake_outbox(&self) {
         panic!("unexpected federation wake");
-    }
-
-    async fn send(&self, _: &str, _: String, _: Option<String>) -> bool {
-        panic!("unexpected federated endpoint");
     }
 }
 

@@ -150,23 +150,17 @@ pub async fn try_mix_iq_relay(session: &impl MixSession, raw: &str) -> Result<Op
         ))));
     }
     let outbound = relay_iq_xml(&request, &relay_id, full_jid, &request.to);
-    if !session
-        .host()
-        .federation_outbox()
-        .send(
-            channel_domain,
-            outbound,
-            Some(CanonicalJid::parse(full_jid)?.bare()),
-        )
-        .await
+    let admission = FederationAdmission::server_assigned(channel_domain, outbound)
+        .bounce_to(CanonicalJid::parse(full_jid)?.bare());
+    if let FederationAdmissionOutcome::Rejected(rejection) =
+        session.host().federation_outbox().admit(admission).await
     {
         session.host().pending_mix_iq().remove(&relay_id);
-        return Ok(Some(MixAction::Send(relay_error(
+        return Ok(Some(MixAction::Send(crate::relay::relay_admission_error(
             &request.id,
             &request.to,
             full_jid,
-            "wait",
-            "remote-server-timeout",
+            rejection,
         ))));
     }
     Ok(Some(MixAction::None))

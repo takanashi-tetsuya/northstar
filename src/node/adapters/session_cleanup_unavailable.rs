@@ -90,6 +90,12 @@ impl SessionCleanupUnavailablePorts for SessionCleanupUnavailableAdapters {
     }
 
     async fn send_federation(&self, domain: &str, stanza: String, origin: Option<String>) -> bool {
-        self.federation.send(domain, stanza, origin).await
+        self.federation
+            .admit(northstar_federation_core::FederationAdmission {
+                bounce_to: origin,
+                ..northstar_federation_core::FederationAdmission::server_assigned(domain, stanza)
+            })
+            .await
+            .is_admitted()
     }
 }

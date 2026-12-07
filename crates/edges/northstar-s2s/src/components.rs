@@ -33,7 +33,8 @@ use self::connections::{component_connection, outbound_component_connection};
 use self::session::{cleanup_component_muc, drive_component};
 #[cfg(test)]
 use self::session::{
-    component_lease_renewal_period, write_component_outbox_with_renewal, ComponentOutboxWriteError,
+    component_lease_renewal_period, write_component_outbox_with_renewal, ComponentAdmissionErrors,
+    ComponentOutboxWriteError,
 };
 use self::wire::{
     component_read_error_condition, read_handshake_frame, read_handshake_frame_after_open,

@@ -26,7 +26,9 @@ async fn enqueue_authenticated_recovery_test_row(
     stanza: &str,
 ) -> uuid::Uuid {
     northstar_federation_postgres::enqueue_s2s_outbox(
-        pool, target, stanza, None, 300, 100, 1_000_000, 100,
+        pool,
+        &northstar_federation_core::FederationAdmission::server_assigned(target, stanza.to_owned()),
+        northstar_federation_core::S2sOutboxPolicy::new(300, 100, 1_000_000, 100),
     )
     .await
     .unwrap()

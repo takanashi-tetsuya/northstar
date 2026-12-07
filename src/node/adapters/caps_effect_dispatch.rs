@@ -51,8 +51,12 @@ impl northstar_stream::caps_effects::CapsEventSource for CapsEffectAdapters {}
 impl CapsEffectPorts for CapsEffectAdapters {
     async fn send_federated_disco(&self, domain: &str, query: String, local_domain: &str) -> bool {
         self.federation_outbox
-            .send(domain, query, Some(local_domain.to_owned()))
+            .admit(
+                northstar_federation_core::FederationAdmission::server_assigned(domain, query)
+                    .bounce_to(local_domain),
+            )
             .await
+            .is_admitted()
     }
 
     async fn deliver_explicit_pep_last_items_for_resource(

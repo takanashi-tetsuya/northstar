@@ -2,9 +2,9 @@
 
 use northstar_xep_0359::{
     authoritative_deduplication_key, build_origin_id, build_referenced_stanza, build_stanza_id,
-    origin_deduplication_key, parse_message, plan_authority_update, stanza_id_trust, validate_id,
-    DeduplicationKey, ReferenceTrust, SidError, DESCRIPTOR, MAX_ID_BYTES, MAX_ID_ELEMENTS,
-    NAMESPACE, XEP_ID,
+    origin_deduplication_key, parse_message, plan_authority_update, retain_authority_stanza_id,
+    stanza_id_trust, validate_id, DeduplicationKey, ReferenceTrust, SidError, DESCRIPTOR,
+    MAX_ID_BYTES, MAX_ID_ELEMENTS, NAMESPACE, XEP_ID,
 };
 use northstar_xep_core::{StanzaKind, XepId};
 use northstar_xmpp_types::jid::CanonicalJid;
@@ -249,4 +249,21 @@ fn descriptor_matches_extension_contract() {
         .routes
         .iter()
         .all(|route| route.stanza == StanzaKind::Message && route.namespace == NAMESPACE));
+}
+
+#[test]
+fn a_room_keeps_its_own_archive_id_and_loses_same_domain_forgeries() {
+    let room = CanonicalJid::parse("room@muc.local.test").unwrap();
+    let stanza = "<message from='room@muc.local.test/nick'><stanza-id xmlns='urn:xmpp:sid:0' by='other@muc.local.test' id='forged'/><stanza-id xmlns='urn:xmpp:sid:0' by='room@muc.local.test' id='archive-1'/><stanza-id xmlns='urn:xmpp:sid:0' by='room@muc.local.test' id='archive-2'/><stanza-id xmlns='urn:xmpp:sid:0' by='remote.test' id='peer'/><body>hi</body></message>";
+    let (cleaned, kept) = retain_authority_stanza_id(stanza, &room);
+    assert!(kept);
+    assert!(cleaned.contains("id='archive-1'"));
+    assert!(!cleaned.contains("archive-2"));
+    assert!(!cleaned.contains("forged"));
+    assert!(cleaned.contains("id='peer'"));
+
+    let (unchanged, kept) =
+        retain_authority_stanza_id("<message from='room@muc.local.test'/>", &room);
+    assert!(!kept);
+    assert_eq!(unchanged, "<message from='room@muc.local.test'/>");
 }

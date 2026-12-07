@@ -75,6 +75,7 @@ impl RosterTransactionEffects for WorkflowRosterEffects {
             target_domain,
             stanza,
             bounce_to,
+            northstar_federation_core::FederationStanzaIdentity::ServerAssigned,
             policy,
         )
         .await?;

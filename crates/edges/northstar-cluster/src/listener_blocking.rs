@@ -4,7 +4,7 @@ use crate::{ClusterAdapters, ClusterManager};
 use anyhow::Result;
 use dashmap::DashMap;
 use futures::future::BoxFuture;
-use northstar_federation_core::FederationRoute;
+use northstar_federation_core::{FederationAdmission, FederationOutboxAdmission as _};
 use northstar_roster_application::{
     blocking_mutation::{BlockingPresenceTarget, BlockingRouteCandidate},
     CommunicationDecision, CommunicationPolicyQuery, CommunicationPolicyReader, ExactPresenceRoute,
@@ -179,8 +179,12 @@ impl<A: ClusterAdapters> ClusterListenerBlocking<A> {
         {
             anyhow::ensure!(
                 self.federation
-                    .send(jid.domainpart(), stanza, Some(target.source.full_jid))
-                    .await,
+                    .admit(
+                        FederationAdmission::server_assigned(jid.domainpart(), stanza)
+                            .bounce_to(target.source.full_jid)
+                    )
+                    .await
+                    .is_admitted(),
                 "federation refused blocking presence"
             );
         }

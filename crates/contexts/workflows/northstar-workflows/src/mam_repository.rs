@@ -323,6 +323,7 @@ impl PostgresMamRepository {
                 request.target_domain,
                 response,
                 None,
+                northstar_federation_core::FederationStanzaIdentity::ServerAssigned,
                 policy,
             )
             .await

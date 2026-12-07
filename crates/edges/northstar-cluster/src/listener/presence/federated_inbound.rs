@@ -5,7 +5,7 @@ use crate::{
     ClusterControlOutcome, ExactControl, ExactControlKind, EXACT_CONTROL_DELIVERY_VERSION,
 };
 use anyhow::{Context, Result};
-use northstar_federation_core::FederationRoute;
+use northstar_federation_core::{FederationAdmission, FederationRoute};
 use northstar_roster_application::presence::{PresenceRepository, PresenceService};
 use northstar_roster_application::probe_decision::{
     PresenceRoute, ProbeCandidate, ProbeDecision, ProbeQuery, ProbeStatus,
@@ -413,7 +413,14 @@ where
                         })
                         .flatten();
                     if let Some(reply) = reply {
-                        failed |= !self.federation.send(request.remote_peer, reply, None).await;
+                        failed |= !self
+                            .federation
+                            .admit(FederationAdmission::server_assigned(
+                                request.remote_peer,
+                                reply,
+                            ))
+                            .await
+                            .is_admitted();
                     }
                 }
             }
@@ -476,8 +483,12 @@ where
                     .finish();
                 failed |= !self
                     .federation
-                    .send(request.remote_peer, stanza, None)
-                    .await;
+                    .admit(FederationAdmission::server_assigned(
+                        request.remote_peer,
+                        stanza,
+                    ))
+                    .await
+                    .is_admitted();
             }
         }
         anyhow::ensure!(

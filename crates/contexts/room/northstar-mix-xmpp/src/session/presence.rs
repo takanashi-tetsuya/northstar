@@ -115,7 +115,10 @@ pub async fn forward_presence_to_mix_channels(
             let _ = session
                 .host()
                 .federation_outbox()
-                .send(domain, directed, Some(actor_bare.clone()))
+                .admit(
+                    FederationAdmission::server_assigned(domain, directed)
+                        .bounce_to(actor_bare.clone()),
+                )
                 .await;
         }
     }

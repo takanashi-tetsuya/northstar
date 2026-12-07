@@ -632,24 +632,26 @@ pub async fn deliver_channel_stanza_inner(
         if let Some(delivery_id) = durable_delivery_id {
             tracing::debug!(delivery_id = %delivery_id, target_domain = domain, "MIX durable delivery admitting federation outbox projection");
         }
-        let admitted = match database_lane {
+        // A channel copy carries the channel's archive id: keep it.
+        let admission = FederationAdmission::preassigned(domain, stanza);
+        let outcome = match database_lane {
             ChannelStanzaDatabaseLane::LiveIngress => {
-                context.federation_outbox().send(domain, stanza, None).await
+                context.federation_outbox().admit(admission).await
             }
             ChannelStanzaDatabaseLane::DurableOutbox => {
                 context
                     .service()
-                    .outbox_admit_federated_stanza(context.federation_outbox(), domain, stanza)
+                    .outbox_admit_federated_stanza(context.federation_outbox(), admission)
                     .await
             }
         };
-        if !admitted {
+        if let FederationAdmissionOutcome::Rejected(rejection) = outcome {
             record_mix_post_commit_failure(
                 context,
                 channel_jid,
                 &recipient.jid,
                 "federation queue rejected stanza",
-                &"not accepted",
+                &rejection,
             );
             if durable {
                 anyhow::bail!("federated MIX delivery was not admitted");

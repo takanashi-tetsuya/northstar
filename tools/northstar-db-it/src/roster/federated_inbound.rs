@@ -4,7 +4,10 @@ use northstar_cluster::{
     presence_routing::{FederatedPresenceOwner, FederatedPresenceRequest},
     ClusterManager, ExactControlKind,
 };
-use northstar_federation_core::{FederationOutboxAdmission, FederationRoute, S2sOutboxPolicy};
+use northstar_federation_core::{
+    FederationAdmission, FederationAdmissionOutcome, FederationOutboxAdmission, FederationRoute,
+    FederationStanzaIdentity, S2sOutboxPolicy,
+};
 use northstar_roster_application::{
     presence::{
         InboundSubscriptionRequest, InboundSubscriptionTransition, PresenceMutation,
@@ -48,10 +51,12 @@ const AVAILABLE: &str =
 struct Outbox(Mutex<Vec<String>>);
 
 impl FederationOutboxAdmission for Outbox {
-    async fn admit(&self, target_domain: &str, stanza: String) -> bool {
-        assert_eq!(target_domain, PEER);
-        self.0.lock().unwrap().push(stanza);
-        true
+    async fn admit(&self, admission: FederationAdmission) -> FederationAdmissionOutcome {
+        assert_eq!(admission.target_domain, PEER);
+        assert_eq!(admission.bounce_to, None);
+        assert_eq!(admission.identity, FederationStanzaIdentity::ServerAssigned);
+        self.0.lock().unwrap().push(admission.stanza);
+        FederationAdmissionOutcome::Admitted
     }
 }
 
@@ -61,11 +66,6 @@ impl FederationRoute for Outbox {
     }
 
     fn wake_outbox(&self) {}
-
-    async fn send(&self, target_domain: &str, stanza: String, bounce_to: Option<String>) -> bool {
-        assert!(bounce_to.is_none());
-        self.admit(target_domain, stanza).await
-    }
 }
 
 struct Fixture {

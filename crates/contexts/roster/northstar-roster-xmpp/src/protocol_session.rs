@@ -10,7 +10,7 @@ use crate::roster::RosterGetOutcome;
 use crate::PresenceRouting;
 use crate::RosterSessionHost;
 use anyhow::Result;
-use northstar_federation_core::FederationRoute as _;
+use northstar_federation_core::{FederationAdmission, FederationOutboxAdmission as _};
 use northstar_roster_application::blocking::{BlockingRepository, BlockingService};
 use northstar_roster_application::presence::{PresenceRepository, PresenceService};
 use northstar_roster_application::privacy::commands::PolicyCommandRepository;
@@ -290,8 +290,12 @@ impl<H: SessionHost + RosterSessionHost> crate::presence::PresenceSession for Pr
         let accepted = self
             .host()
             .federation_outbox()
-            .send(domain, stanza, bounce_to)
-            .await;
+            .admit(FederationAdmission {
+                bounce_to,
+                ..FederationAdmission::server_assigned(domain, stanza)
+            })
+            .await
+            .is_admitted();
         if !accepted {
             self.host().post_accept_failure_telemetry().record_failure();
             tracing::warn!(%domain, "could not admit federated presence");

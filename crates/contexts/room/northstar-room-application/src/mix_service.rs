@@ -673,11 +673,10 @@ impl<R: MixRepository> MixService<R> {
     pub async fn outbox_admit_federated_stanza<F: FederationOutboxAdmission>(
         &self,
         federation: &F,
-        target_domain: &str,
-        stanza: String,
-    ) -> bool {
+        admission: northstar_federation_core::FederationAdmission,
+    ) -> northstar_federation_core::FederationAdmissionOutcome {
         let _outbox_db_admission = self.outbox_db_admission_guard().await;
-        federation.admit(target_domain, stanza).await
+        federation.admit(admission).await
     }
 
     /// Idempotently archive one claimed durable MIX delivery under the same

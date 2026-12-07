@@ -51,7 +51,10 @@ pub async fn disconnect_mix_presence(
                 northstar_xml_builder::rewrite::set_to(&unavailable, &membership.channel_jid);
             let _ = port
                 .federation_outbox()
-                .send(domain, directed, Some(actor_bare.to_owned()))
+                .admit(
+                    FederationAdmission::server_assigned(domain, directed)
+                        .bounce_to(actor_bare.to_owned()),
+                )
                 .await;
         }
     }

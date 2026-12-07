@@ -13,7 +13,10 @@ pub(super) async fn dispatch_disco_info(
     let response = federated_mix_disco_info(state, request, &requester).await?;
     let _ = state
         .federation_outbox()
-        .send(authenticated_domain, response, None)
+        .admit(FederationAdmission::server_assigned(
+            authenticated_domain,
+            response,
+        ))
         .await;
     Ok(true)
 }
@@ -40,7 +43,12 @@ pub(super) async fn dispatch_mam(
     ) {
         Ok(command) => command,
         Err(response) => {
-            let _ = outbox.send(authenticated_domain, response, None).await;
+            let _ = outbox
+                .admit(FederationAdmission::unstamped(
+                    authenticated_domain,
+                    response,
+                ))
+                .await;
             return Ok(true);
         }
     };
@@ -64,7 +72,7 @@ pub(super) async fn dispatch_mam(
             );
             if error.downcast_ref::<S2sOutboxCapacityExceeded>().is_none() {
                 let _ = outbox
-                    .send(
+                    .admit(FederationAdmission::unstamped(
                         authenticated_domain,
                         iq_error_to(
                             &request.id,
@@ -73,8 +81,7 @@ pub(super) async fn dispatch_mam(
                             "wait",
                             "remote-server-timeout",
                         ),
-                        None,
-                    )
+                    ))
                     .await;
             }
         }
@@ -230,7 +237,10 @@ pub(super) async fn dispatch_channel_iq(
     } else {
         let _ = state
             .federation_outbox()
-            .send(authenticated_domain, response, None)
+            .admit(FederationAdmission::server_assigned(
+                authenticated_domain,
+                response,
+            ))
             .await;
     }
     Ok(true)

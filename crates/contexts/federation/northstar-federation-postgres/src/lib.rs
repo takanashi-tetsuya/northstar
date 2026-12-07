@@ -15,8 +15,8 @@ use uuid::Uuid;
 
 const OUTBOX_ADVISORY_LOCK: i64 = 0x4e53_5332_534f_5554;
 use northstar_federation_core::{
-    ExpiredS2sOutboxItem, S2sOutboxCapacityExceeded, S2sOutboxItem, S2sOutboxPolicy,
-    MAX_S2S_STANZA_BYTES,
+    ExpiredS2sOutboxItem, FederationAdmission, FederationStanzaIdentity, S2sOutboxCapacityExceeded,
+    S2sOutboxInvalidAdmission, S2sOutboxItem, S2sOutboxPolicy, MAX_S2S_STANZA_BYTES,
 };
 
 /// One internally consistent PostgreSQL view of the durable delivery queue.
@@ -170,26 +170,16 @@ pub async fn wake_s2s_route_recovery_head(
 #[allow(clippy::too_many_arguments)]
 pub async fn enqueue_s2s_outbox(
     pool: &PgPool,
-    target_domain: &str,
-    stanza: &str,
-    bounce_to: Option<&str>,
-    ttl_seconds: u64,
-    max_rows: i64,
-    max_bytes: i64,
-    max_per_domain: i64,
+    admission: &FederationAdmission,
+    policy: S2sOutboxPolicy,
 ) -> Result<Uuid> {
-    let policy = S2sOutboxPolicy {
-        ttl_seconds,
-        max_rows,
-        max_bytes,
-        max_per_domain,
-    };
     let mut transaction = pool.begin().await?;
     let id = enqueue_s2s_outbox_in_transaction(
         &mut transaction,
-        target_domain,
-        stanza,
-        bounce_to,
+        &admission.target_domain,
+        &admission.stanza,
+        admission.bounce_to.as_deref(),
+        admission.identity,
         policy,
     )
     .await?;
@@ -206,6 +196,7 @@ pub async fn enqueue_s2s_outbox_in_transaction(
     target_domain: &str,
     stanza: &str,
     bounce_to: Option<&str>,
+    identity: FederationStanzaIdentity,
     policy: S2sOutboxPolicy,
 ) -> Result<Uuid> {
     let id = Uuid::new_v4();
@@ -215,6 +206,7 @@ pub async fn enqueue_s2s_outbox_in_transaction(
         target_domain,
         stanza,
         bounce_to,
+        identity,
         policy,
     )
     .await?;
@@ -231,25 +223,31 @@ pub async fn enqueue_s2s_outbox_with_id_in_transaction(
     target_domain: &str,
     stanza: &str,
     bounce_to: Option<&str>,
+    identity: FederationStanzaIdentity,
     policy: S2sOutboxPolicy,
 ) -> Result<()> {
     let target_domain = northstar_xmpp_types::jid::prepare_domainpart(target_domain)
-        .context("federation target domain is invalid")?;
+        .map_err(|_| S2sOutboxInvalidAdmission("federation target domain is invalid"))?;
     if stanza.is_empty() || stanza.len() > MAX_S2S_STANZA_BYTES {
-        anyhow::bail!("federation stanza must contain 1 byte to 1 MiB");
+        return Err(
+            S2sOutboxInvalidAdmission("federation stanza must contain 1 byte to 1 MiB").into(),
+        );
     }
     let bounce_to = bounce_to
         .map(northstar_xmpp_types::jid::canonicalize)
         .transpose()
-        .context("federation bounce address is invalid")?;
+        .map_err(|_| S2sOutboxInvalidAdmission("federation bounce address is invalid"))?;
     // XMPP does not define byte-identical stanzas as duplicates.  Every
     // admission therefore receives its own durable identity; retries operate
     // on that row and never re-enqueue by content.  The legacy column name is
     // retained for migration compatibility, but its value is an admission
     // key rather than a payload fingerprint.
-    let stanza = durable_federation_stanza(stanza, id)?;
+    let stanza = durable_federation_stanza(stanza, id, identity)?;
     if stanza.len() > MAX_S2S_STANZA_BYTES {
-        anyhow::bail!("federation stanza exceeds 1 MiB after server identity stamping");
+        return Err(S2sOutboxInvalidAdmission(
+            "federation stanza exceeds 1 MiB after server identity stamping",
+        )
+        .into());
     }
     let admission_key = Sha256::digest(id.as_bytes());
     sqlx::query("SELECT pg_advisory_xact_lock($1)")
@@ -317,31 +315,50 @@ pub async fn enqueue_s2s_outbox_with_id_in_transaction(
     Ok(())
 }
 
-/// Give every durable message one server-authoritative XEP-0359 identity
-/// derived from its outbox row. Socket retries therefore carry byte-identical
-/// identity, allowing conforming peers (and Northstar's inbound admission)
-/// to suppress a write-before-delete replay without guessing from content.
-fn durable_federation_stanza(stanza: &str, outbox_id: Uuid) -> Result<String> {
-    let document = roxmltree::Document::parse(stanza).context("federation stanza is malformed")?;
+/// Give a durable message the XEP-0359 identity its admission asked for.
+/// A server-assigned identity is derived from the outbox row, so socket
+/// retries carry byte-identical identity and conforming peers (and
+/// Northstar's inbound admission) can suppress a write-before-delete replay
+/// without guessing from content. A room or channel copy keeps the archive id
+/// its authority assigned, and an error reply gains none. Every other id
+/// claiming the sender's domain is removed in all three cases.
+fn durable_federation_stanza(
+    stanza: &str,
+    outbox_id: Uuid,
+    identity: FederationStanzaIdentity,
+) -> Result<String> {
+    let document = roxmltree::Document::parse(stanza)
+        .map_err(|_| S2sOutboxInvalidAdmission("federation stanza is malformed"))?;
     let root = document.root_element();
     if root.tag_name().name() != "message" {
         return Ok(stanza.to_owned());
     }
-    let from = root
-        .attribute("from")
-        .context("durable federation message is missing its from address")?;
+    let from = root.attribute("from").ok_or(S2sOutboxInvalidAdmission(
+        "durable federation message is missing its from address",
+    ))?;
     let authority = northstar_xmpp_types::jid::CanonicalJid::parse(from)
-        .context("federation message from JID is invalid")?
+        .map_err(|_| S2sOutboxInvalidAdmission("federation message from JID is invalid"))?
         .bare();
-    let sanitized = northstar_xep_0359::strip_stanza_ids_by_domain(
-        stanza,
-        northstar_xmpp_types::jid::CanonicalJid::parse(&authority)
-            .expect("authority was parsed above")
-            .domainpart(),
-    );
-    Ok(northstar_xep_0359::add_stanza_id(
-        &sanitized, &authority, outbox_id,
-    ))
+    let authority_jid = northstar_xmpp_types::jid::CanonicalJid::parse(&authority)
+        .expect("a bare JID of a parsed JID parses");
+    Ok(match identity {
+        FederationStanzaIdentity::ServerAssigned => northstar_xep_0359::add_stanza_id(
+            &northstar_xep_0359::strip_stanza_ids_by_domain(stanza, authority_jid.domainpart()),
+            &authority,
+            outbox_id,
+        ),
+        FederationStanzaIdentity::Preassigned => {
+            match northstar_xep_0359::retain_authority_stanza_id(stanza, &authority_jid) {
+                (kept, true) => kept,
+                (cleaned, false) => {
+                    northstar_xep_0359::add_stanza_id(&cleaned, &authority, outbox_id)
+                }
+            }
+        }
+        FederationStanzaIdentity::Unstamped => {
+            northstar_xep_0359::strip_stanza_ids_by_domain(stanza, authority_jid.domainpart())
+        }
+    })
 }
 
 #[cfg(any(test, feature = "test-support"))]

@@ -16,6 +16,10 @@ use std::{
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio_rustls::{rustls::pki_types::ServerName, TlsConnector};
 
+mod https;
+
+use self::https::{parse_http_response, parse_https_redirect, HttpResponse, HttpsLocation};
+
 /// What federation endpoint discovery reads from the composition root: the
 /// S2S resolver, the configured DNS overrides, the DANE and private-address
 /// policies and the federation TLS material for XEP-0487 HTTPS lookups.

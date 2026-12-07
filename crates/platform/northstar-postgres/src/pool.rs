@@ -13,9 +13,13 @@
 //! A simple query is a single command message, so its statement timestamp
 //! equals its transaction timestamp exactly when it starts its own
 //! transaction. Any other connection is closed instead of reused.
+//!
+//! The runtime's OLTP pool also connects with [`runtime_connect_options`],
+//! which turns PostgreSQL's JIT compiler off for its sessions.
 
-use sqlx::postgres::PgPoolOptions;
+use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use sqlx::{Executor, Row};
+use std::str::FromStr;
 
 pub fn options() -> PgPoolOptions {
     PgPoolOptions::new().after_release(|connection, _| {
@@ -36,6 +40,14 @@ pub fn options() -> PgPoolOptions {
             Ok(reusable)
         })
     })
+}
+
+/// The connect options of the runtime's OLTP pool: `url` with PostgreSQL's
+/// JIT compiler off for every session. The runtime serves short indexed
+/// statements, and a JIT compile that a cost estimate above `jit_above_cost`
+/// triggers can take longer than the statement it compiles.
+pub fn runtime_connect_options(url: &str) -> Result<PgConnectOptions, sqlx::Error> {
+    Ok(PgConnectOptions::from_str(url)?.options([("jit", "off")]))
 }
 
 #[cfg(test)]
@@ -107,6 +119,32 @@ mod tests {
         assert_ne!(
             fresh, leaked,
             "the connection left in a transaction was reused"
+        );
+        pool.close().await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires a random-schema TEST_DATABASE_URL"]
+    async fn runtime_sessions_start_with_jit_off() {
+        let url = std::env::var("TEST_DATABASE_URL")
+            .expect("set TEST_DATABASE_URL to a disposable random-schema xmpp_test URL");
+        let pool = options()
+            .max_connections(1)
+            .connect_with(runtime_connect_options(&url).unwrap())
+            .await
+            .unwrap();
+        let jit: String = sqlx::query_scalar("SELECT pg_catalog.current_setting('jit')")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(jit, "off");
+        let schema: String = sqlx::query_scalar("SELECT pg_catalog.current_schema()")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert!(
+            schema.starts_with("northstar_postgres_pool_it_"),
+            "the URL's own startup options are kept: {schema}"
         );
         pool.close().await;
     }

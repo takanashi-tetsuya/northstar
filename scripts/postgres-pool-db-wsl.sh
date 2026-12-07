@@ -54,16 +54,19 @@ if [[ "${XMPP_TEST_SYSTEM_TOOLCHAIN:-false}" != "true" ]]; then
 fi
 export TEST_DATABASE_URL="$(northstar_test_database_url_for_schema "$test_schema")"
 
-test_name="pool::tests::a_connection_released_inside_a_transaction_is_closed_not_reused"
-if ! output="$(cargo test --locked --offline -p northstar-postgres "$test_name" -- --ignored --exact --nocapture --test-threads=1 2>&1)"; then
+for test_name in \
+  pool::tests::a_connection_released_inside_a_transaction_is_closed_not_reused \
+  pool::tests::runtime_sessions_start_with_jit_off; do
+  if ! output="$(cargo test --locked --offline -p northstar-postgres "$test_name" -- --ignored --exact --nocapture --test-threads=1 2>&1)"; then
+    printf '%s\n' "$output"
+    exit 1
+  fi
   printf '%s\n' "$output"
-  exit 1
-fi
-printf '%s\n' "$output"
-if ! grep -Eq 'test result: ok\. 1 passed; 0 failed' <<<"$output"; then
-  echo "expected exactly one ignored PostgreSQL pool database test to execute" >&2
-  exit 1
-fi
+  if ! grep -Eq 'test result: ok\. 1 passed; 0 failed' <<<"$output"; then
+    echo "expected exactly one ignored PostgreSQL pool database test to execute: $test_name" >&2
+    exit 1
+  fi
+done
 
 cleanup
 created=0

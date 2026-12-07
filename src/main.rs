@@ -348,8 +348,10 @@ async fn run() -> Result<()> {
     } else {
         northstar_postgres::role_attestation::pin_public_application_schema(pool_options)
     };
+    let connect_options = northstar_postgres::pool::runtime_connect_options(&config.database_url)
+        .map_err(|_| anyhow::anyhow!("invalid PostgreSQL URL"))?;
     let pool = pool_options
-        .connect(&config.database_url)
+        .connect_with(connect_options)
         .await
         .context("could not connect to PostgreSQL")?;
     if config.database_allow_unsafe_role_for_development {

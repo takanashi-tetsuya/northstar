@@ -7,9 +7,9 @@ import { readRuntimeExperiments, verifyRuntimeExperiments } from './check-runtim
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const baseline = readRuntimeExperiments();
 const clone = () => structuredClone(baseline);
-test('complete production index has 16 families and 71 exact runtime identities', () => {
+test('complete production index has 16 families and 72 exact runtime identities', () => {
   const result = verifyRuntimeExperiments(clone());
-  assert.equal(result.families, 16); assert.equal(result.runtimeIdentities, 71);
+  assert.equal(result.families, 16); assert.equal(result.runtimeIdentities, 72);
   assert.match(result.interpretation, /no experiment was executed/);
 });
 test('accepts a package-qualified Cargo experiment', () => {

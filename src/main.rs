@@ -479,7 +479,12 @@ async fn run() -> Result<()> {
     spawn_service_task(
         &mut service_tasks,
         "S2S",
-        northstar_s2s::inbound::serve(state.clone(), federation_rx, cancel.clone(), s2s_listener),
+        northstar_s2s::inbound::serve(state.clone(), cancel.clone(), s2s_listener),
+    );
+    spawn_service_task(
+        &mut service_tasks,
+        "federation outbox",
+        northstar_s2s::outbox_worker::serve(state.clone(), federation_rx, cancel.clone()),
     );
     spawn_service_task(
         &mut service_tasks,

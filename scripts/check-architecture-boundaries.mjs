@@ -2848,6 +2848,7 @@ const serviceTaskNames = [
   'XMPPS',
   'S2S',
   'S2S TLS',
+  'federation outbox',
   'external component',
   'durable operation worker',
   'HTTP',

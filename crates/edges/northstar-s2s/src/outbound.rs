@@ -641,36 +641,12 @@ async fn recover_authenticated_route_heads<R: S2sOutboxDispatchRepository>(
     Ok(recovered)
 }
 
+/// Expire, recover and claim due outbox rows, handing each claimed row to its route.
 pub async fn dispatch_due_outbox<H: S2sHost>(
     context: &S2sOutboxDispatchContext<H::DispatchStore>,
     actor_state: &Arc<H>,
 ) -> Result<()> {
-    for expired in context.service().expire().await? {
-        context.failure().telemetry().expired();
-        tracing::warn!(
-            outbox_id = %expired.id,
-            domain = %expired.target_domain,
-            attempts = expired.attempt_count,
-            queued_at = %expired.created_at,
-            "federation stanza expired before delivery"
-        );
-        let envelope = FederationEnvelope::new(
-            expired.id,
-            uuid::Uuid::nil(),
-            expired.attempt_count,
-            expired.target_domain,
-            expired.bounce_to,
-            expired.stanza,
-            FederationDeliveryMode::DurableOutbox,
-        );
-        bounce(
-            actor_state,
-            &envelope,
-            StanzaErrorCondition::RemoteServerNotFound,
-        )
-        .await;
-    }
-
+    expire_due_outbox(context, actor_state).await?;
     if context.island_mode_enabled() {
         return Ok(());
     }
@@ -750,6 +726,39 @@ pub async fn dispatch_due_outbox<H: S2sHost>(
             )
             .await;
         }
+    }
+    Ok(())
+}
+
+/// Delete the expired outbox rows no live lease owns and bounce each to its local sender.
+pub async fn expire_due_outbox<H: S2sHost>(
+    context: &S2sOutboxDispatchContext<H::DispatchStore>,
+    actor_state: &Arc<H>,
+) -> Result<()> {
+    for expired in context.service().expire().await? {
+        context.failure().telemetry().expired();
+        tracing::warn!(
+            outbox_id = %expired.id,
+            domain = %expired.target_domain,
+            attempts = expired.attempt_count,
+            queued_at = %expired.created_at,
+            "federation stanza expired before delivery"
+        );
+        let envelope = FederationEnvelope::new(
+            expired.id,
+            uuid::Uuid::nil(),
+            expired.attempt_count,
+            expired.target_domain,
+            expired.bounce_to,
+            expired.stanza,
+            FederationDeliveryMode::DurableOutbox,
+        );
+        bounce(
+            actor_state,
+            &envelope,
+            StanzaErrorCondition::RemoteServerNotFound,
+        )
+        .await;
     }
     Ok(())
 }

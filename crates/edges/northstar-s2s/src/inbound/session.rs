@@ -59,16 +59,16 @@ pub async fn serve_s2s_tls<H: S2sHost>(
     }
 }
 
+/// Accept inbound S2S connections until `cancel` fires. The outbox is
+/// drained by [`crate::outbox_worker::serve`], never by this accept loop.
 pub async fn serve<H: S2sHost>(
     state: Arc<H>,
-    mut outbound_wake: mpsc::Receiver<()>,
     cancel: tokio_util::sync::CancellationToken,
     listener: Option<TcpListener>,
 ) -> Result<()> {
     if !state.s2s_federation_enabled() {
         tracing::warn!("server-to-server federation is disabled by policy");
-        // This task is selected by main as a long-lived listener. Closing the
-        // optional outbox wake channel is not a server shutdown signal.
+        // This task is selected by main as a long-lived listener.
         wait_for_federation_shutdown(&cancel).await;
         return Ok(());
     }
@@ -77,10 +77,6 @@ pub async fn serve<H: S2sHost>(
         .local_addr()
         .context("could not inspect S2S listener")?;
     tracing::info!(%address, "XMPP S2S listener ready");
-    let mut outbox_poll = tokio::time::interval(std::time::Duration::from_secs(1));
-    outbox_poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-    let mut outbound_wake_open = true;
-    let outbox_dispatch = state.s2s_outbox_dispatch_context();
     loop {
         tokio::select! {
             _ = cancel.cancelled() => return Ok(()),
@@ -111,23 +107,6 @@ pub async fn serve<H: S2sHost>(
                 );
                 if let Err(error) = result {
                     tracing::debug!(%peer, ?error, "rejected inbound S2S actor admission");
-                }
-            }
-            _ = outbox_poll.tick() => {
-                if let Err(error) = dispatch_due_outbox(&outbox_dispatch, &state).await {
-                    tracing::error!(?error, "failed to dispatch the durable federation outbox");
-                }
-            }
-            wake = outbound_wake.recv(), if outbound_wake_open => {
-                if wake.is_some() {
-                    if let Err(error) = dispatch_due_outbox(&outbox_dispatch, &state).await {
-                        tracing::error!(?error, "failed to dispatch the durable federation outbox after wake-up");
-                    }
-                } else {
-                    // The periodic outbox poll and inbound listener remain
-                    // valid after every sender of the optimization hint has
-                    // gone away.
-                    outbound_wake_open = false;
                 }
             }
         }

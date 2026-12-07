@@ -185,7 +185,8 @@ task whose disappearance would change accepted behavior.
 | --- | --- | --- | --- | --- |
 | `XMPP` | `xmpp::serve_tcp` | STARTTLS C2S accept loop and connection-actor admission | process-fatal | session business transactions |
 | `XMPPS` | `xmpp::serve_xmpps_tcp` | direct-TLS C2S accept loop | process-fatal | certificate policy mutation or account authorization |
-| `S2S` | `s2s::serve` | inbound STARTTLS plus outbound STARTTLS/direct-TLS federation actors and durable-outbox attempts | process-fatal | local account identity or message commit arbitration |
+| `S2S` | `s2s::serve` | inbound STARTTLS accept loop plus the outbound STARTTLS/direct-TLS federation actors that deliver claimed outbox rows | process-fatal | local account identity, message commit arbitration or draining the outbox |
+| `federation outbox` | `northstar_s2s::outbox_worker::serve` | periodic and woken durable federation outbox drains: expiry and its bounces through the inbound router, authenticated route recovery and claims; with federation disabled by policy, expiry only | process-fatal; a failed drain logs and the next poll retries | delivering on a socket or delaying an S2S accept |
 | `S2S TLS` | `s2s::serve_s2s_tls` | inbound direct-TLS federation accept loop | process-fatal | outbound transport selection or DNS/federation policy authority outside its typed inputs |
 | `external component` | `components::serve` | component stream authentication, route registration and delivery attempts | process-fatal | granting a component unconfigured domains |
 | `durable operation worker` | `northstar_operations_xmpp::operation_runtime::serve` | administrator operation journal claims and bounded execution | unexpected task exit is process-fatal; repeated in-loop database/business errors currently log and sleep without WorkerRegistry heartbeat, an explicit supervision debt | HTTP authentication or inventing completion after an indeterminate effect |

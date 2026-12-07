@@ -376,19 +376,49 @@ impl S3UploadStore {
         }))
     }
 
+    fn delete_gate(&self) -> Option<&ExactDeleteGate> {
+        #[cfg(test)]
+        {
+            self.exact_delete_gate.as_ref()
+        }
+        #[cfg(not(test))]
+        {
+            None
+        }
+    }
+
     async fn delete_expected_version(&self, path: &Path, version: Option<&str>) -> Result<bool> {
         let snapshot = self.client_snapshot();
-        let gate = {
-            #[cfg(test)]
-            {
-                self.exact_delete_gate.as_ref()
-            }
-            #[cfg(not(test))]
-            {
-                None
-            }
+        delete_with_snapshot(&snapshot, path, version, self.delete_gate()).await
+    }
+
+    /// Clean an attempt key whose version never reached the database.
+    ///
+    /// `objects/{id}/{attempt}` is written once by exactly one claim, and the
+    /// database fences that attempt dead before it queues a cleanup without a
+    /// version (release, takeover, or deletion or expiry of a `writing`
+    /// slot). In exact-version mode the current version is therefore resolved
+    /// by HEAD and deleted exactly, never by a key-only DELETE that would
+    /// leave a marker. Absence reports nothing removed: the caller's absence
+    /// quiet window still catches an upload that completes later.
+    async fn delete_unrecorded_attempt(&self, path: &Path) -> Result<bool> {
+        let snapshot = self.client_snapshot();
+        if snapshot.cleanup_mode == S3CleanupMode::QualifiedUnversioned {
+            return delete_with_snapshot(&snapshot, path, None, self.delete_gate()).await;
+        }
+        let current = match snapshot.store.head(path).await {
+            Ok(current) => current,
+            Err(object_store::Error::NotFound { .. }) => return Ok(false),
+            Err(error) => return Err(error.into()),
         };
-        delete_with_snapshot(&snapshot, path, version, gate).await
+        let version = current
+            .version
+            .as_deref()
+            .filter(|version| !version.is_empty() && !version.eq_ignore_ascii_case("null"))
+            .context(
+                "S3 attempt object has no provider version; key-only cleanup requires qualified-unversioned opt-in",
+            )?;
+        delete_exact_version_with_snapshot(&snapshot, path, version, self.delete_gate()).await
     }
 }
 
@@ -927,7 +957,10 @@ impl UploadStore for S3UploadStore {
             let attempt =
                 uuid::Uuid::parse_str(attempt).context("upload attempt key is not a UUID")?;
             let path = self.path(&format!("objects/{id}/{attempt}"))?;
-            self.delete_expected_version(&path, stage_version).await
+            match stage_version {
+                Some(_) => self.delete_expected_version(&path, stage_version).await,
+                None => self.delete_unrecorded_attempt(&path).await,
+            }
         })
     }
 

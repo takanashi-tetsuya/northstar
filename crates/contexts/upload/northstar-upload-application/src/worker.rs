@@ -1129,6 +1129,20 @@ enum CleanupOutcome {
     Deferred,
 }
 
+/// An S3 tombstone of a `writing` attempt names that attempt's own key with
+/// no recorded version. Such a key is only ever written by that attempt, so
+/// route it through attempt cleanup, which resolves the version exactly,
+/// instead of a key-only delete that exact-version mode refuses forever.
+fn unrecorded_s3_attempt(job: &UploadCleanupJob) -> Option<uuid::Uuid> {
+    let attempt = job.storage_attempt?;
+    (job.storage_backend == "s3"
+        && job.object_version.is_none()
+        && job.stage_version.is_none()
+        && job.stage_key.as_deref() == Some(job.object_key.as_str())
+        && job.object_key == format!("objects/{}/{attempt}", job.object_id))
+    .then_some(attempt)
+}
+
 async fn process_cleanup_job<R: UploadMaintenanceRepository>(
     context: &UploadMaintenanceContext<R>,
     job: &UploadCleanupJob,
@@ -1159,12 +1173,22 @@ async fn process_cleanup_job<R: UploadMaintenanceRepository>(
             .await?;
         return Ok(CleanupOutcome::Deferred);
     }
-    let object_removed = tokio::time::timeout(
-        STORAGE_OPERATION_TIMEOUT,
-        context
-            .store
-            .delete(&job.object_key, job.object_version.as_deref()),
-    )
+    let object_removed = tokio::time::timeout(STORAGE_OPERATION_TIMEOUT, async {
+        match unrecorded_s3_attempt(job) {
+            Some(attempt) => {
+                context
+                    .store
+                    .abort(&job.object_id.to_string(), &attempt.to_string(), None)
+                    .await
+            }
+            None => {
+                context
+                    .store
+                    .delete(&job.object_key, job.object_version.as_deref())
+                    .await
+            }
+        }
+    })
     .await
     .context("upload cleanup timed out")??;
     let mut removed_any = object_removed;

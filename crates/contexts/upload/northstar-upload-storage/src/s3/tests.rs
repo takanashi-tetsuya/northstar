@@ -123,18 +123,21 @@ async fn client_swap_is_atomic_and_old_client_remains_valid_for_in_flight_work()
 }
 
 #[tokio::test]
-async fn versionless_attempt_cleanup_remains_pending_after_late_appearance() {
+async fn unrecorded_attempt_cleanup_waits_for_absence_and_refuses_unversioned_objects() {
     let shared: Arc<dyn ObjectStore> = Arc::new(InMemory::new());
     let store = S3UploadStore::with_client_for_test(shared);
     let id = uuid::Uuid::new_v4();
     let attempt = uuid::Uuid::new_v4();
-    assert!(store
+    // An absent attempt key with no recorded version reports nothing
+    // removed; the worker's absence quiet window decides completion.
+    assert!(!store
         .abort(&id.to_string(), &attempt.to_string(), None)
         .await
-        .is_err());
+        .unwrap());
 
     // A timed-out multipart may still complete after cleanup first sees
-    // an unversioned locator. Refusing the deletion keeps recovery pending.
+    // the key absent. The fake provider returns no version, and exact-version
+    // mode never deletes by key alone, so recovery stays pending.
     let mut late = store
         .put(
             &id.to_string(),

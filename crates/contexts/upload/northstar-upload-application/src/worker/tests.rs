@@ -1,6 +1,12 @@
-use super::{Duration, StartupAuditHandoff, UploadAuthorityGeneration, UploadSafetyGate};
-use crate::maintenance::{UploadCapacityAuthorityAudit, UploadCapacityReconciliation};
+use super::{
+    unrecorded_s3_attempt, Duration, StartupAuditHandoff, UploadAuthorityGeneration,
+    UploadSafetyGate,
+};
+use crate::maintenance::{
+    UploadCapacityAuthorityAudit, UploadCapacityReconciliation, UploadCleanupJob,
+};
 use tokio::time::Instant;
+use uuid::Uuid;
 
 const STARTUP_GENERATION: UploadAuthorityGeneration = UploadAuthorityGeneration {
     namespace: 7,
@@ -782,4 +788,48 @@ fn late_multipart_stage_requires_a_fresh_quiet_absence_window() {
     assert!(!tombstone.completed);
     observe(&mut tombstone, false, true); // quiet confirmation
     assert!(tombstone.completed);
+}
+
+#[test]
+fn only_an_unversioned_s3_attempt_tombstone_uses_attempt_cleanup() {
+    let object_id = Uuid::new_v4();
+    let attempt = Uuid::new_v4();
+    let attempt_key = format!("objects/{object_id}/{attempt}");
+    let job = UploadCleanupJob {
+        object_id,
+        storage_backend: "s3".to_owned(),
+        object_key: attempt_key.clone(),
+        object_version: None,
+        stage_key: Some(attempt_key.clone()),
+        stage_version: None,
+        storage_attempt: Some(attempt),
+        storage_fence: 1,
+        claim_token: Uuid::new_v4(),
+    };
+    assert_eq!(unrecorded_s3_attempt(&job), Some(attempt));
+    for other in [
+        UploadCleanupJob {
+            object_version: Some("v1".to_owned()),
+            stage_version: Some("v1".to_owned()),
+            ..job.clone()
+        },
+        UploadCleanupJob {
+            storage_backend: "local".to_owned(),
+            ..job.clone()
+        },
+        UploadCleanupJob {
+            storage_attempt: None,
+            ..job.clone()
+        },
+        UploadCleanupJob {
+            object_key: format!("objects/{object_id}/{}", Uuid::new_v4()),
+            ..job.clone()
+        },
+        UploadCleanupJob {
+            stage_key: None,
+            ..job.clone()
+        },
+    ] {
+        assert_eq!(unrecorded_s3_attempt(&other), None, "{other:?}");
+    }
 }

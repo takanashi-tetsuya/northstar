@@ -138,6 +138,15 @@ pub async fn upload_put<R: HttpRepositories>(
         release_claim(&state, slot.id, lease.claim_token).await?;
         return Err(error);
     }
+    // The slot names its backend at reservation. Refuse a node with another
+    // backend before reading the body, not after writing it to the wrong
+    // store.
+    if state.store().backend() != slot.storage_backend {
+        release_claim_best_effort(&state, slot.id, lease.claim_token).await;
+        return Err(AppError::Internal(anyhow::anyhow!(
+            "upload slot storage backend differs from this node"
+        )));
+    }
 
     let stream = body.into_data_stream().map_err(std::io::Error::other);
     let async_read = tokio_util::io::StreamReader::new(stream);
@@ -201,7 +210,14 @@ pub async fn upload_put<R: HttpRepositories>(
             release_claim(&state, slot.id, lease.claim_token).await?;
             return Err(AppError::BadRequest("upload slot expired".into()));
         }
-        None => return upload_in_progress(1),
+        None => {
+            // Renewal gave up (contention or a database error) and the write
+            // was dropped. Release the lease so the advertised one-second
+            // retry can reclaim the slot instead of waiting out the lease. A
+            // lease that was already lost is not ours, and release ignores it.
+            release_claim_best_effort(&state, slot.id, lease.claim_token).await;
+            return upload_in_progress(1);
+        }
     };
 
     if staged.bytes_written() != slot.size as u64 {
@@ -215,12 +231,6 @@ pub async fn upload_put<R: HttpRepositories>(
             "storage backend accepted exact bytes without an upload digest"
         ))
     })?;
-    if state.store().backend() != slot.storage_backend {
-        release_claim_best_effort(&state, slot.id, lease.claim_token).await;
-        return Err(AppError::Internal(anyhow::anyhow!(
-            "upload slot storage backend differs from this node"
-        )));
-    }
     // Disarm request-local cleanup before awaiting the database handoff.  A
     // PostgreSQL COMMIT may succeed even when this future is cancelled before
     // its response is observed.  The pre-existing `writing` row already names
@@ -582,10 +592,13 @@ pub async fn upload_get<R: HttpRepositories>(
         HeaderValue::from_str(&stored.size.to_string())
             .map_err(|error| AppError::Internal(error.into()))?,
     );
+    // `private`: a user DELETE cannot reach shared caches, so only the
+    // requesting client may keep the bytes. Operators who want an edge cache
+    // opt in at the edge, where they also own its purge.
     let max_age = slot.remaining_seconds;
     response_headers.insert(
         header::CACHE_CONTROL,
-        HeaderValue::from_str(&format!("public, max-age={max_age}, immutable"))
+        HeaderValue::from_str(&format!("private, max-age={max_age}, immutable"))
             .map_err(|error| AppError::Internal(error.into()))?,
     );
     response_headers.insert(

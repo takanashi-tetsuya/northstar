@@ -1257,6 +1257,11 @@ async fn download_keeps_streaming_permits_until_the_stalled_reader_deadline() {
     .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(response.headers()["content-length"], "8");
+    let cache_control = response.headers()["cache-control"].to_str().unwrap();
+    assert!(
+        cache_control.starts_with("private, max-age=") && cache_control.ends_with(", immutable"),
+        "a deleted upload must not stay in shared caches: {cache_control}"
+    );
     read_started.await.unwrap();
     assert_eq!(
         admission.semaphore.available_permits(),

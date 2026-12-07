@@ -213,6 +213,13 @@ async fn report_evidence_is_owned_peer_bound_atomic_and_moderation_is_serialized
     .await
     .unwrap();
     assert_eq!(
+        delete_moderation_purge_candidates_for_test(&pool, 365, &[report])
+            .await
+            .unwrap(),
+        0,
+        "a candidate chosen before its appeal committed must be re-checked"
+    );
+    assert_eq!(
         purge_resolved_moderation_batch(&pool, 365, 100)
             .await
             .unwrap(),

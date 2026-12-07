@@ -57,10 +57,66 @@ pub async fn moderation_counts_in_tx(
     Ok((pending_reports, pending_appeals, active_invitations))
 }
 
+/// The eligibility of a completed moderation case for purge, over
+/// `abuse_reports AS report` left-joined to the reporter's
+/// `user_retention_policies AS policy`, with `$1` the deployment retention
+/// ceiling in days. A literal macro keeps both purge statements on one
+/// predicate and visible to the SQL literal gates.
+macro_rules! moderation_purge_eligible {
+    () => {
+        "report.status IN ('actioned','rejected','closed')
+          AND report.resolved_at IS NOT NULL
+          AND COALESCE(
+                policy.moderation_evidence_days,NULLIF($1::BIGINT,0)
+              ) IS NOT NULL
+          AND report.resolved_at < clock_timestamp() - (
+                COALESCE(
+                    policy.moderation_evidence_days,NULLIF($1::BIGINT,0)
+                )::BIGINT * INTERVAL '1 day')
+          AND NOT EXISTS (
+              SELECT 1 FROM abuse_appeals AS appeal
+              WHERE appeal.report_id=report.id
+                AND (
+                    appeal.status IN ('submitted','reviewing')
+                    OR appeal.resolved_at IS NULL
+                    OR appeal.resolved_at >= clock_timestamp() - (
+                        COALESCE(
+                            policy.moderation_evidence_days,NULLIF($1::BIGINT,0)
+                        )::BIGINT * INTERVAL '1 day')
+                )
+          )
+          AND NOT EXISTS (
+              SELECT 1 FROM legal_holds hold
+               WHERE hold.released_at IS NULL AND (
+                   EXISTS (
+                       SELECT 1 FROM legal_hold_scopes scope_link
+                        WHERE scope_link.hold_id=hold.id
+                          AND scope_link.scope_type='report_evidence_report'
+                          AND scope_link.subject_id=report.id
+                   )
+                   OR EXISTS (
+                       SELECT 1 FROM abuse_report_evidence evidence
+                       JOIN legal_hold_report_evidence exact_link
+                         ON exact_link.evidence_id=evidence.id
+                        AND exact_link.hold_id=hold.id
+                        WHERE evidence.report_id=report.id
+                   )
+               )
+          )"
+    };
+}
+
 /// Purge a bounded batch of completed moderation cases. Evidence and appeals
 /// cascade with the report; pending reports and pending/reviewing appeals are
 /// never eligible. Audit rows intentionally remain as a content-free action
 /// trail after the copied message material has expired.
+///
+/// Appeal creation and report-scope legal holds lock the report row without
+/// changing it, so a single locking statement could delete a report whose
+/// appeal or hold committed after that statement's snapshot but before the
+/// row lock: PostgreSQL re-checks only an updated row. The first statement
+/// therefore only locks candidates, and a second statement, with a newer
+/// snapshot, re-checks eligibility before it deletes.
 pub async fn purge_resolved_moderation_batch(
     pool: &PgPool,
     retention_days: i64,
@@ -73,64 +129,77 @@ pub async fn purge_resolved_moderation_batch(
         (0..=36_500).contains(&retention_days),
         "invalid moderation retention ceiling"
     );
-    let deleted = sqlx::query_scalar::<_, Uuid>(
-        "WITH doomed AS (
+    let mut tx = pool.begin().await?;
+    let candidates = sqlx::query_scalar::<_, Uuid>(concat!(
+        "SELECT report.id
+         FROM abuse_reports AS report
+         LEFT JOIN user_retention_policies AS policy
+           ON policy.user_id=report.reporter_id
+         WHERE ",
+        moderation_purge_eligible!(),
+        "
+         ORDER BY report.resolved_at, report.id
+         LIMIT $2
+         FOR UPDATE OF report SKIP LOCKED"
+    ))
+    .bind(retention_days)
+    .bind(batch_size.min(10_000))
+    .fetch_all(&mut *tx)
+    .await?;
+    let deleted = delete_locked_moderation_candidates(&mut tx, retention_days, &candidates).await?;
+    tx.commit().await?;
+    Ok(deleted)
+}
+
+/// Delete the locked purge candidates that are still eligible in this
+/// statement's snapshot. Every appeal or report-scope hold that raced the
+/// candidate snapshot committed before the candidate row lock was granted,
+/// and later ones wait for this transaction.
+async fn delete_locked_moderation_candidates(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    retention_days: i64,
+    candidates: &[Uuid],
+) -> Result<u64> {
+    if candidates.is_empty() {
+        return Ok(0);
+    }
+    let deleted = sqlx::query_scalar::<_, Uuid>(concat!(
+        "WITH eligible AS (
             SELECT report.id
             FROM abuse_reports AS report
             LEFT JOIN user_retention_policies AS policy
               ON policy.user_id=report.reporter_id
-            WHERE report.status IN ('actioned','rejected','closed')
-              AND report.resolved_at IS NOT NULL
-              AND COALESCE(
-                    policy.moderation_evidence_days,NULLIF($1::BIGINT,0)
-                  ) IS NOT NULL
-              AND report.resolved_at < clock_timestamp() - (
-                    COALESCE(
-                        policy.moderation_evidence_days,NULLIF($1::BIGINT,0)
-                    )::BIGINT * INTERVAL '1 day')
-              AND NOT EXISTS (
-                  SELECT 1 FROM abuse_appeals AS appeal
-                  WHERE appeal.report_id=report.id
-                    AND (
-                        appeal.status IN ('submitted','reviewing')
-                        OR appeal.resolved_at IS NULL
-                        OR appeal.resolved_at >= clock_timestamp() - (
-                            COALESCE(
-                                policy.moderation_evidence_days,NULLIF($1::BIGINT,0)
-                            )::BIGINT * INTERVAL '1 day')
-                    )
-              )
-              AND NOT EXISTS (
-                  SELECT 1 FROM legal_holds hold
-                   WHERE hold.released_at IS NULL AND (
-                       EXISTS (
-                           SELECT 1 FROM legal_hold_scopes scope_link
-                            WHERE scope_link.hold_id=hold.id
-                              AND scope_link.scope_type='report_evidence_report'
-                              AND scope_link.subject_id=report.id
-                       )
-                       OR EXISTS (
-                           SELECT 1 FROM abuse_report_evidence evidence
-                           JOIN legal_hold_report_evidence exact_link
-                             ON exact_link.evidence_id=evidence.id
-                            AND exact_link.hold_id=hold.id
-                            WHERE evidence.report_id=report.id
-                       )
-                   )
-              )
-            ORDER BY report.resolved_at, report.id
-            LIMIT $2
-            FOR UPDATE OF report SKIP LOCKED
+            WHERE report.id=ANY($2::uuid[]) AND ",
+        moderation_purge_eligible!(),
+        "
          )
          DELETE FROM abuse_reports AS report
-         USING doomed WHERE report.id=doomed.id
-         RETURNING report.id",
-    )
+         USING eligible WHERE report.id=eligible.id
+         RETURNING report.id"
+    ))
     .bind(retention_days)
-    .bind(batch_size.min(10_000))
-    .fetch_all(pool)
+    .bind(candidates)
+    .fetch_all(&mut **tx)
     .await?;
     Ok(deleted.len() as u64)
+}
+
+/// Re-check and delete moderation purge candidates chosen from an older
+/// snapshot, as the second purge statement does after its row locks.
+#[cfg(feature = "test-support")]
+pub async fn delete_moderation_purge_candidates_for_test(
+    pool: &PgPool,
+    retention_days: i64,
+    candidates: &[Uuid],
+) -> Result<u64> {
+    let mut tx = pool.begin().await?;
+    sqlx::query("SELECT id FROM abuse_reports WHERE id=ANY($1::uuid[]) FOR UPDATE")
+        .bind(candidates)
+        .fetch_all(&mut *tx)
+        .await?;
+    let deleted = delete_locked_moderation_candidates(&mut tx, retention_days, candidates).await?;
+    tx.commit().await?;
+    Ok(deleted)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -614,8 +683,8 @@ pub async fn update_moderation_record_in_tx(
         return Err(ModerationUpdateError::InvalidTransition);
     }
     let update = match kind {
-        ModerationKind::Report => "UPDATE abuse_reports SET status=$3, resolution=$4, assigned_admin_id=$2, resolved_at=CASE WHEN $3 IN ('actioned','rejected','closed') THEN COALESCE(resolved_at, NOW()) ELSE NULL END, updated_at=NOW() WHERE id=$1",
-        ModerationKind::Appeal => "UPDATE abuse_appeals SET status=$3, resolution=$4, assigned_admin_id=$2, resolved_at=CASE WHEN $3 IN ('upheld','denied') THEN COALESCE(resolved_at, NOW()) ELSE NULL END, updated_at=NOW() WHERE id=$1",
+        ModerationKind::Report => "UPDATE abuse_reports SET status=$3, resolution=$4, assigned_admin_id=$2, resolved_at=CASE WHEN $3 IN ('actioned','rejected','closed') THEN COALESCE(resolved_at, clock_timestamp()) ELSE NULL END, updated_at=clock_timestamp() WHERE id=$1",
+        ModerationKind::Appeal => "UPDATE abuse_appeals SET status=$3, resolution=$4, assigned_admin_id=$2, resolved_at=CASE WHEN $3 IN ('upheld','denied') THEN COALESCE(resolved_at, clock_timestamp()) ELSE NULL END, updated_at=clock_timestamp() WHERE id=$1",
     };
     sqlx::query(update)
         .bind(id)

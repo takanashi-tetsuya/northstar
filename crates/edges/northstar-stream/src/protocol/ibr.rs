@@ -319,9 +319,12 @@ impl<H: SessionHost> ProtocolSession<H> {
         {
             Ok(outcome) => outcome,
             Err(error) => {
-                tracing::error!(?error, "XEP-0389 registration backend failed");
                 self.host.registration_telemetry().backend_failed();
-                return IbrCompletion::Failed("internal-server-error");
+                return IbrCompletion::Failed(super::misc::account_backend_failure(
+                    &error,
+                    "XEP-0389 registration",
+                    None,
+                ));
             }
         };
         match outcome {

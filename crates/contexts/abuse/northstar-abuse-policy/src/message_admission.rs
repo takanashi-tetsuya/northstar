@@ -15,8 +15,14 @@ impl std::fmt::Display for AbuseStateBusy {
 
 impl std::error::Error for AbuseStateBusy {}
 
+/// Whether a busy anti-abuse actor state caused this error. Callers add
+/// operation context or wrap it as the source of their own error types, so
+/// the whole causal chain is read.
 pub fn is_abuse_state_busy(error: &anyhow::Error) -> bool {
     error.downcast_ref::<AbuseStateBusy>().is_some()
+        || error
+            .chain()
+            .any(|cause| cause.downcast_ref::<AbuseStateBusy>().is_some())
 }
 
 pub fn validate_message_admission_request(

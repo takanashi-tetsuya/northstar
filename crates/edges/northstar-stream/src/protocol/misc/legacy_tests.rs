@@ -168,3 +168,23 @@ async fn metered_registration_error_carries_a_parseable_bound_v2_challenge() {
         .all(|node| node.tag_name().namespace() == Some("urn:ietf:params:xml:ns:xmpp-stanzas")));
     assert!(children[1].text().unwrap().contains("300 seconds"));
 }
+
+#[test]
+fn busy_anti_abuse_state_asks_registration_clients_to_wait() {
+    let busy = anyhow::Error::new(northstar_abuse_policy::message_admission::AbuseStateBusy)
+        .context("verify registration proof");
+    let condition = account_backend_failure(&busy, "XEP-0077 registration", None);
+    assert_eq!(condition, "resource-constraint");
+    let wire = iq_registration_error("busy", condition);
+    let document = Document::parse(&wire).unwrap();
+    let error = document.root_element().first_element_child().unwrap();
+    assert_eq!(error.attribute("type"), Some("wait"));
+    assert_eq!(
+        account_backend_failure(
+            &anyhow::anyhow!("database is down"),
+            "XEP-0077 registration",
+            None
+        ),
+        "internal-server-error"
+    );
+}

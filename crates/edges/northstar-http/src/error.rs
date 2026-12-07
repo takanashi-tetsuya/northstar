@@ -155,12 +155,24 @@ impl IntoResponse for AppError {
                 return response;
             }
             Self::Internal(error) => {
-                tracing::error!(?error, "request failed");
-                (
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "internal_error",
-                    "internal server error".into(),
-                )
+                // Handlers that map a typed failure enum construct `Internal`
+                // directly; a contention or busy cause inside it is still a
+                // retryable scheduling outcome, not a server fault.
+                if let Some(message) = retryable_internal_message(error) {
+                    tracing::warn!(?error, "request deferred by retryable contention");
+                    (
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        "service_unavailable",
+                        message.to_owned(),
+                    )
+                } else {
+                    tracing::error!(?error, "request failed");
+                    (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "internal_error",
+                        "internal server error".into(),
+                    )
+                }
             }
         };
         (
@@ -177,13 +189,25 @@ impl AppError {
     /// the complete causal chain. Returning the sanitized 503 tells HTTP
     /// callers to retry and avoids exposing PostgreSQL diagnostics.
     pub fn from_internal(error: anyhow::Error) -> Self {
-        if northstar_postgres::is_retryable_contention(&error) {
-            return Self::Unavailable(
-                "database operation is temporarily busy; retry the request".into(),
-            );
+        if let Some(message) = retryable_internal_message(&error) {
+            return Self::Unavailable(message.into());
         }
         Self::Internal(error)
     }
+}
+
+/// The sanitized retry message for an internal error whose cause is a
+/// bounded scheduling outcome: PostgreSQL contention, or an anti-abuse actor
+/// state that another request holds. Anti-abuse state uses try-locks so a hot
+/// account or NAT address never parks pool connections; the caller retries.
+fn retryable_internal_message(error: &anyhow::Error) -> Option<&'static str> {
+    if northstar_abuse_policy::message_admission::is_abuse_state_busy(error) {
+        return Some("anti-abuse state is temporarily busy; retry the request");
+    }
+    if northstar_postgres::is_retryable_contention(error) {
+        return Some("database operation is temporarily busy; retry the request");
+    }
+    None
 }
 
 impl From<anyhow::Error> for AppError {
@@ -332,5 +356,34 @@ mod tests {
             AppError::Unavailable(message)
                 if message == "database operation is temporarily busy; retry the request"
         ));
+    }
+
+    #[tokio::test]
+    async fn busy_anti_abuse_state_is_retryable_on_every_internal_path() {
+        let busy = || {
+            anyhow::Error::new(northstar_abuse_policy::message_admission::AbuseStateBusy)
+                .context("verify registration proof")
+        };
+        assert!(matches!(
+            AppError::from_internal(busy()),
+            AppError::Unavailable(message)
+                if message == "anti-abuse state is temporarily busy; retry the request"
+        ));
+        let response = AppError::Internal(busy()).into_response();
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        let body = axum::body::to_bytes(response.into_body(), 1024)
+            .await
+            .unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(body["error"]["code"], "service_unavailable");
+        assert_eq!(
+            body["error"]["message"],
+            "anti-abuse state is temporarily busy; retry the request"
+        );
+        let contention = AppError::Internal(anyhow::Error::new(sqlx::Error::Database(Box::new(
+            TestLockNotAvailable,
+        ))))
+        .into_response();
+        assert_eq!(contention.status(), StatusCode::SERVICE_UNAVAILABLE);
     }
 }

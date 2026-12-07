@@ -2,6 +2,7 @@ mod account;
 mod binding;
 mod delivery_settings;
 
+pub(crate) use self::account::account_backend_failure;
 pub(crate) use self::account::registration_retry_seconds;
 #[cfg(test)]
 pub(crate) use self::account::unfinished_deletion_condition;

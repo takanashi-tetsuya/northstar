@@ -222,11 +222,10 @@ impl<H: SessionHost> ProtocolSession<H> {
         {
             Ok(outcome) => outcome,
             Err(error) => {
-                tracing::error!(?error, "XEP-0077 registration backend failed");
                 self.host.registration_telemetry().backend_failed();
                 return Ok(Action::Send(iq_registration_error(
                     id,
-                    "internal-server-error",
+                    account_backend_failure(&error, "XEP-0077 registration", None),
                 )));
             }
         };
@@ -374,11 +373,10 @@ impl<H: SessionHost> ProtocolSession<H> {
                 )));
             }
             Err(error) => {
-                tracing::error!(?error, user_id = %user.id, "XEP-0077 password change failed");
                 self.host.account_abuse_telemetry().backend_failed();
                 return Ok(Action::Send(iq_registration_error(
                     id,
-                    "internal-server-error",
+                    account_backend_failure(&error, "XEP-0077 password change", Some(user.id)),
                 )));
             }
         };
@@ -458,11 +456,14 @@ impl<H: SessionHost> ProtocolSession<H> {
                 )));
             }
             Err(error) => {
-                tracing::error!(?error, user_id = %user.id, "XEP-0077 guarded account quiesce failed");
                 self.host.account_abuse_telemetry().backend_failed();
                 return Ok(Action::Send(iq_registration_error(
                     id,
-                    "internal-server-error",
+                    account_backend_failure(
+                        &error,
+                        "XEP-0077 guarded account quiesce",
+                        Some(user.id),
+                    ),
                 )));
             }
         }
@@ -507,6 +508,28 @@ fn valid_empty_register_query(query: Node<'_, '_>) -> bool {
         && query.attributes().len() == 0
         && !query.children().any(|child| child.is_element())
         && query.text().is_none_or(|text| text.trim().is_empty())
+}
+
+/// The stanza condition for a failed account backend call. A busy anti-abuse
+/// actor state is a bounded try-lock outcome shared by concurrent requests
+/// from one address or account, so the client is told to wait and retry
+/// instead of receiving a server fault.
+pub(crate) fn account_backend_failure(
+    error: &anyhow::Error,
+    operation: &'static str,
+    user_id: Option<uuid::Uuid>,
+) -> &'static str {
+    if northstar_abuse_policy::message_admission::is_abuse_state_busy(error) {
+        tracing::warn!(
+            operation,
+            ?user_id,
+            "anti-abuse actor state was busy; asked the client to retry"
+        );
+        "resource-constraint"
+    } else {
+        tracing::error!(?error, operation, ?user_id, "account backend failed");
+        "internal-server-error"
+    }
 }
 
 /// XEP-0077 section 9 requires both the legacy HTTP-style code and the

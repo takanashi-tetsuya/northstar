@@ -29,6 +29,22 @@ row with no expiry can extend the rotation. Follow the exact query and rollout
 in `PRODUCTION_OPERATIONS.md` rather than removing the key after a wall-clock
 guess.
 
+Writers do not re-read the key deployment phase inside each transaction. An
+old-only node keeps writing under the old key until the security-critical
+`abuse-key-deployment-authority` worker cancels it. The worker polls PostgreSQL
+every five seconds and acts after the authority moves to `retiring`. Writes in
+that interval stay valid: both keys verify until the minimum overlap has passed,
+and the overlap is far longer than one poll.
+
+Actor state is locked with per-key advisory try-locks and `FOR UPDATE NOWAIT`,
+so a busy account or NAT address never holds database connections waiting.
+Another request may already hold the state, for example a second request from
+the same address. This is a retryable outcome, not a server fault: HTTP answers
+503 `service_unavailable` and XMPP answers `wait/resource-constraint`, both
+logged as warnings. State rows are created on first use. If maintenance deletes
+a stale row between that insert and the lock, the row is created and locked
+again, so the event is still recorded.
+
 The default policies are:
 
 | Action | Normal allowance | Escalation |
@@ -63,11 +79,16 @@ boundary with standard retryable errors.
 
 The HTTP/browser client can prefetch a challenge for registration, login,
 message, password change, report or appeal, inspect the advertised work ceiling
-and wait, solve it, and consume it once. A replay is rejected. The default
-`POW_MAX_WORK_FACTOR` is the enforced ceiling. `POW_MAX_DEVICE_SECONDS=8` is an
-operator calibration target, not a timing guarantee: device speed, thermal
-throttling and solver implementation all affect runtime. Operators must
-benchmark the slowest supported phone before changing the work factors.
+and wait, solve it, and consume it once. A replay is rejected. A challenge is
+consumed when it is presented, before its validity window is checked: a proof
+sent before the challenge's `not_before` or after its expiry consumes it like
+any other rejected proof, and the client requests a new challenge. Every
+challenge therefore allows exactly one attempt and reveals nothing about timing.
+The default `POW_MAX_WORK_FACTOR` is the enforced ceiling.
+`POW_MAX_DEVICE_SECONDS=8` is an operator calibration target, not a timing
+guarantee: device speed, thermal throttling and solver implementation all
+affect runtime. Operators must benchmark the slowest supported phone before
+changing the work factors.
 
 PoW action intent v2 binds a challenge to the server-reconstructed method or
 XMPP action, canonical path and pow-less body digest in addition to actor,
@@ -119,7 +140,30 @@ Administrator transitions use a serialized state machine; terminal cases
 cannot be silently reopened. Report creation, appeal creation and moderation
 transitions write their audit entries in the same transaction as the state
 change, so an audit write failure rolls back the operation instead of returning
-a false failure after a committed change.
+a false failure after a committed change. Resolution times are taken from
+`clock_timestamp()` at the update, not from the start of the transaction.
+
+An appeal decision is a record only. Moving an appeal to `upheld` or `denied`
+changes the appeal; the report keeps its outcome. Reversing a sanction is a
+separate administrator action, for example re-enabling the account.
+
+Reports, appeals, administrator mutations and retention policy changes reserve
+their `Idempotency-Key` in a short transaction of their own. The proof check,
+the evidence locks and the change itself then run in a second transaction that
+renews the reservation first. The cluster-wide idempotency capacity row is
+therefore never held through a slow report, so logins, registrations and
+password changes elsewhere in the cluster are not refused as busy meanwhile. A
+request that does not commit a response, because the change failed, the input
+was invalid or the actor lost its authorization, releases its reservation and
+leaves no idempotency record, so a corrected retry with the same key is
+accepted at once. Only if the process stops between the two transactions does
+the short reservation lease (5 seconds) remain; an exact retry then takes the
+request over. A request that was taken over, or whose record another
+transaction holds, is answered as in progress and retried a second later.
+Retries of logins, registrations and password changes likewise no longer wait
+for the request that holds their record. The TLS reload, panic disconnect and
+registration commands still reserve and complete in one transaction, through
+their SQL capabilities. That transaction is short and does no other work.
 
 ## Retention, bounds and operations
 
@@ -130,8 +174,12 @@ appeals retain the case. Evidence and appeals cascade when an eligible case is
 removed; the operator audit trail remains subject to its separate legal and
 operational retention policy.
 
-Cleanup uses bounded batches (maximum 10,000) and `SKIP LOCKED`. Anti-abuse
-maintenance removes at most 1,000 expired rows from each state table per tick.
+Cleanup uses bounded batches (maximum 10,000) and `SKIP LOCKED`. A moderation
+purge batch first locks its candidate reports and then re-checks eligibility in
+a second statement before it deletes them. An appeal or report-scope legal hold
+that commits while the batch is being chosen therefore keeps its case.
+Anti-abuse maintenance removes at most 1,000 expired rows from each state table
+per tick.
 No proof search or imposed wait is performed inside a database transaction; the
 server verifies only the submitted digest and makes a short atomic decision.
 

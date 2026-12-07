@@ -325,6 +325,24 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
 - Clean up interrupted uploads on versioned S3 buckets: the attempt's object
   is found with HEAD and deleted at its exact version, instead of failing for
   about 13 hours, dead-lettering and keeping its capacity charged.
+- Answer a request that finds its anti-abuse state held by another request
+  (for example a second request from the same address) as retryable: HTTP
+  returns 503 `service_unavailable` and XMPP registration and password
+  change return `wait/resource-constraint`, instead of a 500 or
+  `internal-server-error` logged as a server fault.
+- Keep logins, registrations and password changes across the cluster
+  available while a report, appeal, administrator change or retention policy
+  change is running. These requests now reserve their `Idempotency-Key` in a
+  short transaction of their own, and a failed attempt still leaves no
+  record of the key. A retry with the same key that finds the original
+  request still running, including a login, registration or password change,
+  is answered 409 at once and told to retry a second later instead of
+  waiting for the original request.
+- Keep a moderation case whose appeal or legal hold was created while the
+  retention purge was choosing what to delete; previously the purge could
+  delete the report together with the new appeal.
+- Stop failing one of two simultaneous first logins of the same account
+  while the welcome message is claimed; exactly one login delivers it.
 
 ## [0.2.0] - Release notes (publication date: GitHub Releases)
 

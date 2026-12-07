@@ -157,6 +157,7 @@ WP-495 後，operation runtime 的現行位置為
 | S53 C10/C11 語義退出 | WP-805–833 | 平行唯讀審計工作階段生命週期（WP-806，C10 的 15 項）與用戶端傳輸（WP-807，C11 的 10 項）後修正：先只移動地拆分 SM resume（WP-809）與 c2s 根模組（WP-814）；resume 在 MUC 還原之後失敗時回滾（WP-810）；暫停的 pending 處置（WP-811）；CSI 延遲佇列倒入 SM 未確認 FIFO（WP-812）；SM 建立的世代鎖與唯讀的 live 綁定 fence（WP-813，migration 0171）；accept 錯誤分類、TCP 寫入前的撤銷檢查與 STARTTLS 的憑證快照（WP-815）；型別化的 stream 與 BOSH 條件（WP-816、817）；傳輸的時鐘與 entropy（WP-818）；移除未使用的 SM 參數（WP-819）；SM IP 政策、撤銷 drain 與續約越過單一失敗（WP-820）；BOSH 來源白名單（WP-821）；IPv6 依網段的 admission（WP-822）；帶原因的終止（WP-825）；工作階段 entropy 與快照估算失敗的重設（WP-826）；移除未使用的終止 presence 授權路徑（WP-827）；可設定的用戶端期限（WP-828）；SM 擁有者狀態、teardown 範圍、帳號位址與叢集節點 id 型別化（WP-829、830）；checkpoint 逾時保留可恢復性（WP-831）；認證世代型別化（WP-832）；維護：tracing 擷取的 flake（WP-805）、聯邦壓力測試的 JIT 退化（WP-808）、SM 資料庫套件的隔離 schema（WP-823）、被撤回的 pin-project-lite（WP-824）；記錄階段（WP-833）。盤點見 5.49 | C10 與 C11 的 25 項發現關閉（C10-15 接受現狀）；新增 52 個單元測試與 3 個 ignored 資料庫測試，資料庫測試登記在 CI 執行的既有 runner，合併前在本機 PostgreSQL 全部通過；workspace 測試原有名稱除了隨行為或介面改寫或移除的 10 個之外全部保留；全部門禁、Python 腳本測試、離線 CI、本機 PostgreSQL protocol integration 與聯邦、MIX 聯邦壓力測試通過 |
 | S54 C12/C13 語義退出 | WP-834–848 | 架構負責人唯讀審計聯邦權威（C12 的 7 項）與 S2S 傳輸（C13 的 5 項，報告不入庫）後修正：outbox 過期與 FIFO 依租約判斷（WP-834）；遲到與失去租約的 S2S 確認先套用（WP-835）；不以錯誤回覆錯誤（WP-836）；dialback 驗證連線正常關閉（WP-837）；型別化的 stanza 錯誤條件（WP-838）；admission 的 stanza 識別與型別化結果（WP-839）；放棄的 stanza 經本地 router 退回（WP-840）；受監督的 `federation outbox` 任務（WP-841）；未協商 bidi 的回覆經 outbox（WP-842）；outbox 處置與託管網域只定義一次（WP-843）；host-meta 的 HTTP framing 移到 S2S edge（WP-844）、快取歸節點擁有（WP-845）；S2S 與元件 listener 的 accept 分類（WP-847，S53 的延續）；維護：runtime 連線池關閉 JIT（WP-846）；記錄階段（WP-848）。盤點見 5.50 | C12 與 C13 的 12 項發現關閉（C13-05 的無 type IQ 由既有驗證處理）；新增 13 個單元與整合測試，以及 2 個 ignored 資料庫測試，資料庫測試登記在 CI 執行的既有 runner，合併前在本機 PostgreSQL 全部通過；workspace 測試原有名稱除了 WP-835、WP-838 隨行為改名的 2 個之外全部保留（2 個 host-meta 測試隨 WP-844 移到 S2S edge）；全部門禁、Python 腳本測試、離線 CI、本機 PostgreSQL protocol integration 與聯邦、MIX 聯邦壓力測試通過 |
 | S55 C14/C15 語義退出 | WP-849–853 | 架構負責人唯讀審計上傳寫入權威（C14 的 7 項）與上傳清理（C15 的 3 項，報告不入庫）後修正：停用擁有者的預留與 claim 及型別化的預留結果（WP-849，migration 0172）；收到本體後的交接對 `55P03` 有界重試（WP-850）；續約放棄時釋放 claim、讀本體前檢查後端、下載只允許私有快取（WP-851）；S3 沒有記錄版本的 attempt 以 HEAD 解析後精確刪除（WP-852）；文件與記錄階段（WP-853）。盤點見 5.51 | C14 與 C15 的 10 項發現關閉（C14-06、C15-02、C15-03 只寫入文件）；新增 3 個單元測試與 1 個 ignored 資料庫測試，資料庫測試登記在 CI 執行的既有 runner，合併前在本機 PostgreSQL 全部通過；workspace 測試原有名稱除了 WP-852 隨行為改名的 1 個之外全部保留；全部門禁、Python 腳本測試、離線 CI、本機 PostgreSQL protocol integration 與聯邦、MIX 聯邦壓力測試通過 |
+| S56 C16/C17 語義退出 | WP-855–860 | 架構負責人唯讀審計防濫用（C16 的 4 項）與營運（C17 的 5 項，報告不入庫）後修正：反濫用狀態忙碌在 HTTP 與 XMPP 回可重試的結果（WP-855）；首次使用的狀態列與挑戰視窗被清理刪除時重新建立並鎖定（WP-856）；審核清除先鎖定候選再以第二個語句重新檢查資格，審核時間用 `clock_timestamp()`（WP-857）；歡迎訊息以 `ON CONFLICT DO NOTHING` 認領、MOTD 清理跳過被鎖的列（WP-858）；舉報、申訴、管理命令與保留政策的 `Idempotency-Key` 先在短交易保留，業務交易以 lease token 續約（WP-859）；文件與記錄階段（WP-860）。盤點見 5.52 | C16 與 C17 的 9 項發現關閉（C16-03、C16-04、C17-05 只寫入文件）；新增 2 個單元測試與 1 個 ignored 資料庫測試，既有的審核清除資料庫測試加一個斷言，資料庫測試登記在 CI 執行的既有 runner，合併前在本機 PostgreSQL 全部通過；workspace 測試原有名稱全部保留；沒有 migration；全部門禁、Python 腳本測試、離線 CI、本機 PostgreSQL protocol integration 與聯邦、MIX 聯邦壓力測試通過 |
 
 獨立於結構工作的已知缺陷另以 `BUG-xx` 工作包處理。BUG-01（`operation_runtime::run_one`
 取消時 lease heartbeat 未停止）已修正；修正會讓檔案超過行數預算，因此先以 WP-31 把該檔測試
@@ -2903,6 +2904,88 @@ S55 後最大的生產檔仍是 `northstar-session-postgres` 的 `capacity.rs`�
 錯誤）。新增 3 個單元測試與 1 個 ignored 資料庫測試，資料庫測試登記在 CI 執行的既有 `upload-db-wsl.sh`。Cargo.lock 仍是
 485 個套件（upload-xmpp 以 dev 依賴使用已鎖定的 tokio），新增 migration 0172，共 171 項。
 
+### 5.52 S56 盤點：反濫用與營運語義退出（`106b562cc0288ba43eff64f58d226e2af2bc771c`）
+
+S56 依[後續路線圖](next-steps-roadmap.zh-TW.md)處理 D 的第八個上下文 abuse 與 operations。架構負責人先唯讀審計兩部分
+（C16 反濫用：actor 狀態的鎖、首次使用的列、PoW 挑戰的消耗與金鑰部署，4 項；C17 營運：API 冪等的容量鎖、審核清除、
+服務訊息的認領、審核時間與申訴，5 項；報告不入庫，不另編 WP）。使用者授權架構負責人自行選擇各項的建議方案
+（2026-12-07），選擇記在下方的「新決定」。WP-855–859 各負責一組發現，依序疊在一條鏈上；WP-860 補文件並記錄階段。
+C16 與 C17 的 9 項發現至此關閉：C16-03、C16-04、C17-05 只寫入文件（見「與審計的差異」）。Codex 額度用盡且 agy 不可用，
+程式修改由架構負責人直接實作（第 6 節第 11 點）。
+
+| WP | 內容 |
+| --- | --- |
+| WP-855 | C16-01：actor 狀態以 advisory try-lock 與 `FOR UPDATE NOWAIT` 取得，失敗與 `55P03` 都成為 `AbuseStateBusy`，以前只有訊息路徑分類它，挑戰簽發、註冊、登入、改密、檢舉、申訴與管理挑戰回 HTTP 500，XEP-0389、XEP-0077 的註冊、改密與受保護的靜止回 `internal-server-error`。HTTP 的 `from_internal` 與 `Internal` 回應共用 `retryable_internal_message`，反濫用忙碌與 PostgreSQL 爭用回 503 `service_unavailable` 並記警告；串流的 `account_backend_failure` 對忙碌回 `resource-constraint`（`wait`），其他仍是 `internal-server-error`；`is_abuse_state_busy` 讀整條錯誤鏈。單元測試涵蓋 HTTP 的兩條路徑與 XEP-0077 註冊的回答 |
+| WP-856 | C16-02：`lock_db_states` 與挑戰簽發在鎖定後比對要求的鍵，清理在首次插入與鎖定之間刪掉的列重新插入並再鎖一次，仍缺少時是錯誤而不是靜默遺失；簽發視窗改以一個 UNNEST 語句建立並蓋 `clock_timestamp()` |
+| WP-857 | C17-02、C17-04：審核清除改為同一交易內的兩個語句，先 `FOR UPDATE SKIP LOCKED` 鎖候選，再以新語句重新檢查資格並刪除，共用一個字面巨集的資格條件；資料庫測試新增「候選在申訴提交前選出，重新檢查後保留」。審核更新的 `resolved_at` 與 `updated_at` 改用 `clock_timestamp()` |
+| WP-858 | C17-03：歡迎訊息的 ledger 列以 `ON CONFLICT DO NOTHING RETURNING TRUE` 認領，兩次首次登入的輸家等待贏家的索引項後看到已認領，不再因唯一鍵中止交易並丟失 MOTD 認領；MOTD ledger 清理的子查詢加上 `FOR UPDATE SKIP LOCKED`。新的資料庫測試以 barrier 同時啟動八次首次登入，全部成功且恰好一次認領歡迎訊息，登記在 `roster-presence-db-wsl.sh` |
+| WP-859 | C17-01：檢舉與申訴、管理員變更與保留政策改為兩階段 admission。保留交易授權後以 `reserve_idempotency_in_tx` 保留記錄（5 秒租約 `IDEMPOTENCY_RESERVATION_LEASE_SECONDS`）並提交；業務交易再授權（管理員在此先取帳號權威閘鎖），以 `resume_reserved_idempotency_lease_in_tx` 只憑 lease token 把租約續到請求的完整租約；被重試接手時回 in-progress、一秒後重試。共用的兩步在 workflows 的 `idempotency_reservation.rs`。保留不再在持有容量列時等待記錄鎖：`lock_existing_records` 以 `SKIP LOCKED` 加 MVCC 計數，記錄被其他交易持有時回進行中（一秒後重試）。沒有提交回應的變更以 lease token 釋放保留（`settle`），不留冪等記錄；已提交防濫用標記的記錄只讓出租約 |
+| WP-860 | C16-03、C16-04、C17-01、C17-02、C17-05 寫入[反濫用與審核](../ABUSE_AND_MODERATION_PRODUCTION_AUDIT.md)；已知問題新增 `ARCH-ABUSE-OPERATIONS-AUTHORITY`；記錄階段 |
+
+讀寫規則：
+
+- 反濫用狀態：actor 狀態只以 try-lock 與 NOWAIT 取得，忙碌是可重試的結果，不是伺服器錯誤；首次使用的列在鎖定時必須全部
+  存在，缺少的重建一次。
+- API 冪等：除了登入、註冊與改密的短交易，凡是業務交易會做驗證、鎖證據或執行管理命令的變更，都先在獨立的短交易保留並提交，
+  業務交易以 lease token 續約；持有叢集容量列時不等待任何其他交易的記錄鎖。
+- 清除：資格只在已取得列鎖之後的語句中判斷；未被更新的列不會被 PostgreSQL 重新檢查。
+- 時間：審核、清除與反濫用的決策都用 `clock_timestamp()`。
+
+部署：
+
+- 沒有 migration、設定、Redis 或叢集契約的變更。混版期間舊節點仍在業務交易內保留冪等記錄，全部節點升級後容量列才不再被長交易
+  持有；新節點保留的記錄舊節點照常處理。
+
+線上行為的改變：
+
+- 反濫用狀態忙碌時，HTTP 回 503 `service_unavailable`，XMPP 的註冊、改密與受保護的靜止回 `resource-constraint`（`wait`），
+  以前是 500 與 `internal-server-error`。
+- 檢舉、申訴、管理員變更或保留政策執行期間，叢集其他的登入、註冊與改密不再收到忙碌。這些請求沒有提交回應時（業務失敗、
+  輸入無效或再授權失敗）釋放保留、不留冪等記錄，與以前整個交易回滾相同，以同一個 `Idempotency-Key` 修正後的重試立即被
+  接受；只有程序在兩個交易之間停止或釋放失敗時才留下 5 秒的保留租約，重試在租約過期後接手。proof 的消耗在業務交易內，
+  仍隨回滾恢復。
+- 以同一個 `Idempotency-Key` 重試時，若原請求的交易仍持有記錄，立即回 409 進行中（`Retry-After: 1`），不再等待原請求
+  結束後重播；登入、註冊與改密的重試也一樣。
+- 清除選擇期間提交的申訴或報告範圍的 legal hold 會保留案件；同一帳號同時的兩次首次登入都成功。
+
+其他 stanza、錯誤條件、儲存的編碼與 wire 格式都不變。
+
+與審計的差異：
+
+- C17-01：審計建議沿用登入的 `resume_idempotency_lease_fence_in_tx`。該 fence 要求租約未過期，業務交易等待連線超過 5 秒
+  就會失敗；改為新的 `resume_reserved_idempotency_lease_in_tx`，只憑 lease token 判斷並續約，重試只能在保留租約過期後於
+  記錄的列鎖下更換 token。另外把保留時對既有記錄的阻塞鎖改為 `SKIP LOCKED`（審計未要求），被持有的記錄回進行中，否則重試仍會在
+  持有容量列時等待正在執行的業務交易。
+- C17-01：審計沒有處理拆成兩個交易後的失敗：保留已提交，失敗的請求會留下記錄，以同一個 key 修正後的重試在記錄過期前收到
+  指紋衝突。沒有提交回應的變更改以 lease token 刪除自己的保留（`idempotency_reservation::settle`），已提交防濫用標記的
+  記錄只讓出租約，維持失敗不留痕的契約。
+- C17-01：TLS 重新載入、緊急斷線與註冊開關的 SQL 能力在同一個短交易內保留並完成，交易內沒有其他工作，維持不變。
+- C16-03：過早或過期的證明照樣消耗挑戰，維持一次挑戰一次嘗試、不洩漏時間；只寫入文件。
+- C16-04：寫入者不在交易內重讀金鑰部署階段，舊節點由 5 秒輪詢的 `abuse-key-deployment-authority` worker 取消，期間的寫入
+  在最短重疊期內仍可驗證；只寫入文件。
+- C17-05：申訴的決定只改申訴，撤銷處分是另外的管理操作；只寫入文件。
+
+尚未處理：auth-core 憑證紀錄與串流 local route 的 i64 世代、認證 DTO 的帳號名稱與 JID（5.49）；叢集確切 IQ 的信封仍不帶
+請求者的帳號與連線 fence；`clippy::too_many_arguments` 豁免改成參數結構；`northstar-operations-postgres` 的 `api_control.rs` 因兩階段保留長到
+1,458 行，接近上限，下一次修改前先只移動地拆出 idempotency 模組；D 依 5.4 的順序已全部完成，下一步是 E
+（`northstar-workflows` 的範圍審查）。
+
+新決定（使用者授權架構負責人選擇，2026-12-07）：
+
+- 反濫用狀態的忙碌是可重試的結果：HTTP 503、XMPP `wait`（C16-01，WP-855）。
+- 首次使用的列被清理後重建並重新上鎖（C16-02，WP-856）。
+- 會做長工作的變更以兩階段冪等保留，保留不等待記錄鎖（C17-01，WP-859）。
+- 審核清除鎖後重新檢查（C17-02，WP-857）；歡迎訊息冪等認領、MOTD 清理不阻塞（C17-03，WP-858）。
+
+S56 後最大的生產檔是 `northstar-operations-postgres` 的 `api_control.rs`，由 1,363 行增為 1,458 行（兩階段保留），
+超過 `northstar-session-postgres` 的 `capacity.rs`（1,391 行）；審核清除的 `reports.rs` 由 663 行增為 732 行，
+`northstar-workflows` 新增 138 行的 `idempotency_reservation.rs`；最大的測試檔仍是 `stage4_replay/tests.rs`（2,742 行）。
+workspace 測試由 4,308 個增為 4,311 個（ignored 由 646 個增為 647 個，其中 510 個在 `northstar-db-it`），原有名稱全部保留。
+新增 2 個單元測試（HTTP 的忙碌回應、XMPP 註冊的忙碌回應）與 1 個 ignored 資料庫測試（同帳號的並發首次登入），資料庫測試
+登記在 CI 執行的既有 `roster-presence-db-wsl.sh`；既有的審核清除資料庫測試加一個斷言（申訴提交前選中的候選，刪除時重新檢查而不刪）。
+WP-859 改寫一個既有資料庫測試的斷言以符合不等待被持有的記錄（重試立即回進行中），名稱不變。
+Cargo.lock 仍是 485 個套件，沒有 migration，共 171 項。
+
 ## 6. 委派與驗收協議
 
 角色：**架構負責人**撰寫 WP 規格、執行全部驗證並審閱差異；**程式修改**由 Antigravity CLI（`agy`）執行，S8–S13 改由 Codex CLI 執行（第 8 點），S14 起回到 agy（第 9 點），S31 的 WP-483 起 agy 額度用盡，再改由 Codex CLI 執行（第 10 點）。
@@ -4036,3 +4119,9 @@ Stage 證據仍綁定其原提交。
 | WP-852 | 完成：S3 沒有記錄版本的 attempt 以 HEAD 解析當前版本後精確刪除，清理 worker 對這種 tombstone 走 attempt 清理（C15-01） | 見 `git log --grep '\[WP-852\]'` |
 | WP-853 | 完成：C14-06、C15-02、C15-03 寫入上傳儲存文件；記錄 S55 的階段與盤點（5.51）、目標架構第 4、5 節、執行計劃的 C14／C15 列、已知問題的 `ARCH-UPLOAD-WRITE-AUTHORITY` 與 `PROVIDER-S3`、CHANGELOG 與路線圖的狀態。WP-849–852 接成一條鏈驗證：fmt、clippy、受影響 8 個 crate 的單獨建置與測試、workspace 測試（4,308 個）與名稱比對、全部門禁與 Python 腳本測試等於基準、Stage 4 lanes、fuzz 的 `--locked` 檢查、node 腳本測試、離線 CI、本機 PostgreSQL 上 7 個資料庫 runner、5 個 PostgreSQL protocol integration 腳本，以及聯邦與 MIX 聯邦壓力測試。接鏈抓到 WP-849 漏改 `role_attestation/tests.rs` 寫死的 ledger 版本（9.3 已記載的教訓）與 upload-xmpp 新增 tokio dev 依賴後的生成依賴圖，修正併入 WP-849 | 見 `git log --grep '\[WP-853\]'` |
 | WP-854 | 完成：推送後 CI 的版本化 S3 儲存遷移工作（`scripts/test-storage-migration-wsl.sh`）以 MinIO 執行 ignored 的 `minio_exact_version_cleanup_preserves_newer_version_without_marker`，其中仍斷言沒有版本的 `abort` 會失敗，與 WP-852 的 HEAD 解析清理矛盾。改為斷言沒有版本的 `abort` 只精確刪除當前版本、不產生刪除標記，key 不存在時回報沒有移除。教訓：改 S3 語義時要搜尋只在 CI 以 MinIO 執行的 ignored 測試，本機沒有 MinIO 映像 | 見 `git log --grep '\[WP-854\]'` |
+| WP-855 | 完成：反濫用狀態被持有在 HTTP 回 503 `service_unavailable`、在 XMPP 註冊與帳號操作回 `wait/resource-constraint`，記為警告（C16-01） | 見 `git log --grep '\[WP-855\]'` |
+| WP-856 | 完成：首次使用的 actor 狀態列與挑戰發放視窗在插入與鎖定之間被清理刪除時重新建立並鎖定（C16-02） | 見 `git log --grep '\[WP-856\]'` |
+| WP-857 | 完成：審核清除先 `FOR UPDATE SKIP LOCKED` 鎖定候選，再以第二個語句重新檢查資格並刪除；審核時間取 `clock_timestamp()`（C17-02、C17-04） | 見 `git log --grep '\[WP-857\]'` |
+| WP-858 | 完成：首次登入的歡迎訊息以 `ON CONFLICT DO NOTHING` 認領一次，同帳號的並發首次登入不再失敗；MOTD 清理 `SKIP LOCKED`（C17-03） | 見 `git log --grep '\[WP-858\]'` |
+| WP-859 | 完成：舉報、申訴、管理命令與保留政策的 `Idempotency-Key` 先在短交易提交 5 秒的保留，業務交易以 lease token 續約，被接手或記錄被他人持有時回進行中，不等待；沒有提交回應時釋放保留，不留冪等記錄（C17-01） | 見 `git log --grep '\[WP-859\]'` |
+| WP-860 | 完成：C16-03、C16-04、C17-05 寫入反濫用與審核文件；記錄 S56 的階段與盤點（5.52）、目標架構第 4、5 節、執行計劃的 C16／C17 列、已知問題的 `ARCH-ABUSE-OPERATIONS-AUTHORITY`、CHANGELOG 與路線圖的狀態。WP-855–859 接成一條鏈驗證：fmt、clippy、受影響 8 個 crate 的單獨建置與測試、workspace 測試（4,311 個）與名稱比對、全部門禁與 Python 腳本測試等於基準、Stage 4 lanes、fuzz 的 `--locked` 檢查、node 腳本測試、離線 CI、本機 PostgreSQL 上 13 個資料庫 runner、5 個 PostgreSQL protocol integration 腳本，以及聯邦與 MIX 聯邦壓力測試。接鏈的資料庫 runner 抓到兩類問題：`registration_commits_one_reservation_before_guard_and_rejects_before_password_preparation` 斷言重試等待被持有的記錄（現在立即回進行中），改寫斷言、名稱不變，並把被持有記錄的回應由忙碌改為進行中，與文件一致；`command_port_rolls_back_without_response_and_reauthorizes_replays` 與 `governance_ports_replay_before_cursor_validation_and_bound_exports_before_commit` 斷言失敗的請求不留冪等記錄與稽核，而兩階段後失敗的請求留下保留記錄，以同一個 key 修正後的重試會收到指紋衝突，因此改為沒有提交回應就以 lease token 釋放保留，兩個測試不變。修正併入 WP-859，之後整條鏈重跑通過 | 見 `git log --grep '\[WP-860\]'` |

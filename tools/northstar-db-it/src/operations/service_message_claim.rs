@@ -318,3 +318,35 @@ async fn service_message_claim_handoffs_and_completes_once() {
         .is_empty());
     fixture.close().await;
 }
+
+#[tokio::test]
+#[ignore = "requires an isolated TEST_DATABASE_URL PostgreSQL database"]
+async fn concurrent_first_logins_claim_the_welcome_once_without_failing() {
+    let fixture = Fixture::new("welcome").await;
+    let routes = (0..8)
+        .map(|index| ServiceMessageRoute {
+            connection_id: Uuid::new_v4(),
+            full_jid: format!("member@example.test/Device{index}"),
+            ..fixture.first.clone()
+        })
+        .collect::<Vec<_>>();
+    let barrier = std::sync::Arc::new(tokio::sync::Barrier::new(routes.len()));
+    let claims = futures::future::join_all(routes.into_iter().map(|route| {
+        let service = fixture.service.clone();
+        let barrier = barrier.clone();
+        tokio::spawn(async move {
+            barrier.wait().await;
+            service.claim_service_messages(&route).await
+        })
+    }))
+    .await;
+    let mut claimed = 0;
+    for claim in claims {
+        claimed += claim
+            .unwrap()
+            .expect("a concurrent first login must not fail its claim transaction")
+            .len();
+    }
+    assert_eq!(claimed, 1);
+    fixture.close().await;
+}

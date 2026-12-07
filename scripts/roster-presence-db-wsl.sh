@@ -93,6 +93,9 @@ run_exact_ignored() {
 }
 
 run_exact_ignored \
+  operations::service_message_claim::concurrent_first_logins_claim_the_welcome_once_without_failing
+
+run_exact_ignored \
   operations::service_message_claim::disabled_account_cannot_handoff_service_message_claim
 
 run_exact_ignored \

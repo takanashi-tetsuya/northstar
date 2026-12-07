@@ -126,20 +126,24 @@ async fn claim_service_messages(
             .fetch_optional(&mut *tx)
             .await?;
             match existing {
-                None => {
-                    sqlx::query(
-                        "INSERT INTO admin_service_message_deliveries
-                         (kind,revision,user_id,delivery_date,delivered_at,claim_id,claim_expires_at)
-                         VALUES('welcome',$1,$2,$3,NULL,$4,statement_timestamp()+INTERVAL '30 seconds')",
-                    )
-                    .bind(revision)
-                    .bind(user_id)
-                    .bind(message_date)
-                    .bind(claim_id)
-                    .execute(&mut *tx)
-                    .await?;
-                    true
-                }
+                // Two first logins of one account both see no row. The
+                // loser waits on the winner's index entry and then finds the
+                // welcome already claimed; a unique violation would instead
+                // abort this transaction and drop the MOTD claims with it.
+                None => sqlx::query(
+                    "INSERT INTO admin_service_message_deliveries
+                     (kind,revision,user_id,delivery_date,delivered_at,claim_id,claim_expires_at)
+                     VALUES('welcome',$1,$2,$3,NULL,$4,statement_timestamp()+INTERVAL '30 seconds')
+                     ON CONFLICT DO NOTHING
+                     RETURNING TRUE",
+                )
+                .bind(revision)
+                .bind(user_id)
+                .bind(message_date)
+                .bind(claim_id)
+                .fetch_optional(&mut *tx)
+                .await?
+                .is_some(),
                 Some(existing) if existing.get::<bool, _>("claimable") => {
                     sqlx::query(
                         "UPDATE admin_service_message_deliveries
@@ -188,12 +192,15 @@ async fn claim_service_messages(
         }
     }
     // Keep the delivery ledger bounded without a table-wide blocking delete.
+    // Every login runs this; concurrent logins skip the rows another one is
+    // already deleting instead of queueing behind it.
     sqlx::query(
         "DELETE FROM admin_service_message_deliveries WHERE (kind,revision,user_id,delivery_date) IN (
              SELECT kind,revision,user_id,delivery_date FROM admin_service_message_deliveries
              WHERE kind='motd'
                AND COALESCE(delivered_at,claim_expires_at) < clock_timestamp()-INTERVAL '90 days'
              ORDER BY COALESCE(delivered_at,claim_expires_at) LIMIT 1000
+             FOR UPDATE SKIP LOCKED
          )",
     )
     .execute(&mut *tx)

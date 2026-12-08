@@ -159,6 +159,7 @@ WP-495 後，operation runtime 的現行位置為
 | S55 C14/C15 語義退出 | WP-849–853 | 架構負責人唯讀審計上傳寫入權威（C14 的 7 項）與上傳清理（C15 的 3 項，報告不入庫）後修正：停用擁有者的預留與 claim 及型別化的預留結果（WP-849，migration 0172）；收到本體後的交接對 `55P03` 有界重試（WP-850）；續約放棄時釋放 claim、讀本體前檢查後端、下載只允許私有快取（WP-851）；S3 沒有記錄版本的 attempt 以 HEAD 解析後精確刪除（WP-852）；文件與記錄階段（WP-853）。盤點見 5.51 | C14 與 C15 的 10 項發現關閉（C14-06、C15-02、C15-03 只寫入文件）；新增 3 個單元測試與 1 個 ignored 資料庫測試，資料庫測試登記在 CI 執行的既有 runner，合併前在本機 PostgreSQL 全部通過；workspace 測試原有名稱除了 WP-852 隨行為改名的 1 個之外全部保留；全部門禁、Python 腳本測試、離線 CI、本機 PostgreSQL protocol integration 與聯邦、MIX 聯邦壓力測試通過 |
 | S56 C16/C17 語義退出 | WP-855–860 | 架構負責人唯讀審計防濫用（C16 的 4 項）與營運（C17 的 5 項，報告不入庫）後修正：反濫用狀態忙碌在 HTTP 與 XMPP 回可重試的結果（WP-855）；首次使用的狀態列與挑戰視窗被清理刪除時重新建立並鎖定（WP-856）；審核清除先鎖定候選再以第二個語句重新檢查資格，審核時間用 `clock_timestamp()`（WP-857）；歡迎訊息以 `ON CONFLICT DO NOTHING` 認領、MOTD 清理跳過被鎖的列（WP-858）；舉報、申訴、管理命令與保留政策的 `Idempotency-Key` 先在短交易保留，業務交易以 lease token 續約（WP-859）；文件與記錄階段（WP-860）。盤點見 5.52 | C16 與 C17 的 9 項發現關閉（C16-03、C16-04、C17-05 只寫入文件）；新增 2 個單元測試與 1 個 ignored 資料庫測試，既有的審核清除資料庫測試加一個斷言，資料庫測試登記在 CI 執行的既有 runner，合併前在本機 PostgreSQL 全部通過；workspace 測試原有名稱全部保留；沒有 migration；全部門禁、Python 腳本測試、離線 CI、本機 PostgreSQL protocol integration 與聯邦、MIX 聯邦壓力測試通過 |
 | S57 `northstar-workflows` 範圍審查（E） | WP-861–866 | 先只移動地把 `northstar-operations-postgres` 的 `api_control.rs`（1,458 行）拆成 `acquire.rs`、`lease.rs`、`codec.rs` 三個子模組（WP-861）；盤點 `northstar-workflows` 的 54 個生產模組，只碰一個上下文的帳號刪除收尾租約移到 `northstar-auth-postgres`（WP-862）、兩階段冪等保留移到 `northstar-operations-postgres`（WP-863）；修正保留租約常數的註解（WP-864）；量測增量編譯與依賴扇入後決定維持一個 workflow crate；S56 推送後 CI 的 RustSec 與 cargo-deny 因新公告失敗，把 serde_json 升到 1.0.157（WP-865）；記錄階段（WP-866）。盤點見 5.53 | 只移動檢查通過；除了 serde_json 的修補版之外沒有行為、wire、儲存、設定或 migration 的變更；workspace 測試 4,311 個，名稱全部保留；全部門禁、Python 腳本測試、離線 CI、本機 PostgreSQL protocol integration 與聯邦、MIX 聯邦壓力測試通過 |
+| S58 服務能力收斂（F） | WP-867–872 | 盤點組合根中每個 worker 與傳輸入口拿到的能力：Redis pub/sub listener 是唯一把整個 `ServerNode` 捕獲進受監督閉包的 worker，改為在受監督前只組一次 listener runtime（WP-867）；刪除沒有生產呼叫者的 port 方法與只服務它們的 helper：roster（WP-868）、room、message、upload 與 pubsub（WP-869）、s2s、stream、SM 復原與聯邦名冊授權（WP-870）；新門禁 `check-port-methods.mjs` 要求每個 port 方法都有生產呼叫者，架構門禁禁止 worker 組合 clone 節點（WP-871）；關閉已知問題 `ARCH-SVC`，記錄階段（WP-872）。盤點見 5.54 | 沒有行為、wire、儲存、設定或 migration 的變更；workspace 測試 4,306 個，刪除 6 個測試（聯邦名冊授權服務的 2 個、`privacy_list_active_locally` 的 4 個），新增 1 個 poisoned lock 下的 `privacy_active_snapshot` 測試，其餘名稱保留；全部門禁、Python 腳本測試、離線 CI、本機 PostgreSQL protocol integration 與聯邦、MIX 聯邦壓力測試通過 |
 
 獨立於結構工作的已知缺陷另以 `BUG-xx` 工作包處理。BUG-01（`operation_runtime::run_one`
 取消時 lease heartbeat 未停止）已修正；修正會讓檔案超過行數預算，因此先以 WP-31 把該檔測試
@@ -3075,6 +3076,52 @@ S57 後最大的生產檔是 `northstar-session-postgres` 的 `capacity.rs`（1,
 647 個，其中 510 個在 `northstar-db-it`），沒有新增或改名的測試。Cargo.lock 仍是 485 個套件（serde_json 1.0.157），沒有 migration，
 共 171 項。
 
+### 5.54 S58 盤點：服務能力收斂（`46fe51a800f7aab06971ba0b0a8ed14219bc399a`）
+
+S58 依[後續路線圖](next-steps-roadmap.zh-TW.md) 5.6 處理 F。規則：組合根的每個 worker 與傳輸入口只接收它呼叫的能力；
+port trait 只宣告有生產呼叫者的方法，以門禁鎖住。Codex 額度用盡且 agy 不可用，修改由架構負責人直接實作（第 6 節第 11
+點）。WP-867–871 依序疊在一條鏈上；WP-872 記錄階段。
+
+| WP | 內容 |
+| --- | --- |
+| WP-867 | Redis pub/sub listener 是唯一把整個 `ServerNode` 捕獲進受監督閉包的 worker，每次重啟都複製節點並重新呼叫 `cluster_listener_runtime`，重建分派表。改為在受監督前組好一次 `ClusterListenerRuntime`，重啟的 listener 借用同一個 `Arc`，`listen_once` 改收參考；閉包與接收迴圈都不再持有應用狀態 |
+| WP-868 | roster 上下文中沒有生產呼叫者的 port 方法：`PresenceSession` 7 個、`PrivacySession` 的 `privacy_has_remote_resources` 與 `privacy_list_active_locally`、`RosterSessionHost` 背後的 8 個節點方法、`PresenceDeliveryHost` 3 個、`PolicyCommandRepository::read_blocklist`、`RosterFanoutRoutes::fanout_sessions`；連帶刪除只服務它們的 presence 投遞函式、叢集廣播與節點路由 helper、session table helper。被刪 helper 的測試改為一個 poisoned lock 下 `privacy_active_snapshot` 的測試；封鎖清單在撤銷中讀同一帳號快照的資料庫測試改讀生產路徑 `blocklist_snapshot` |
+| WP-869 | room、message、upload 與 pubsub：`MessageHost` 的直接邀請房間與 affiliation 查詢（直接邀請由 `MessageService::admit_direct_invitation` 在一個交易內准入）、`MucHost::deliver_to_muc_occupant_unchecked` 與其 stream 入口、`MucHandlers::authorized_muc_occupant`（handler 直接呼叫同名的自由函式）、`MucDeliveryRepository::suspended_privacy_denies`（房間投遞政策自己讀 SM 的隱私快照）、`UploadSessionHost` 的 `upload_enabled` 與 `upload_local_domain`（stream 的 session host 已 gate XEP-0363）、`PubSubSubscriptionQueryRepository::is_subscribed`（授權讀 `node_authorization_facts`）、`MixPresenceRecoveryPort::expire_unrefreshed` 與其背後以 cutoff 過期的整條路徑（復原以 `expire_recovery_presence_page` 分頁過期）。MIX producer conformance 的資料庫測試與架構門禁的 producer 對應改指分頁過期 |
+| WP-870 | s2s、stream 與復原：`InboundHost` 的 `allows_presence`、`privacy_allows_iq`、`route_s2s_iq_response_to_remote_resource` 與叢集的 IQ 回應路由；只服務 `allows_presence` 的 `FederatedRosterAuthorizationService`、其 PostgreSQL repository 與 roster 模組存取器（架構門禁、runtime 實驗目錄與其自測的 identity 數、程式責任表同步移除）；`SessionRoutesHost::route_client_iq_to_remote_resource` 與叢集入口；`RecoveryReplayStore::recovery_authority`、應用層的 `RecoveryReplayAuthority`、其授權 port 與 PostgreSQL 包裝。入站 probe 由名冊的 probe 決定授權；入站 IQ（含回應）由套用隱私清單的 `authorize_iq_resource` 授權，用戶端與入站 IQ 都經擷取的確切路由（`capture_remote_iq_route`、`remote_iq_handoff`）到其他節點；復原 guard 由離線投遞的 authority 在鎖帳號列時取得，單獨取得 guard 的 PostgreSQL helper 只留給列鎖測試 |
+| WP-871 | 新門禁 `scripts/check-port-methods.mjs`：根 crate、上下文與 edge crate 生產碼宣告的 trait，每個方法都要有生產呼叫者（方法呼叫、路徑呼叫或函式值）；測試檔、`cfg(test)` 與 `test-support` 的項目和它們宣告的模組、同名轉送的 trait 實作都不算呼叫者；kernel crate 不掃描；以名稱比對，不比對型別。審閱過的例外只有 `AuthenticationRepository::publish_credential_commit`（資料庫測試直接驅動的 SQL 控制入口，生產經 `publish_credential_commit_observed`），例外取得生產呼叫者或不再對應宣告的方法時門禁失敗。自測 `scripts/test-port-methods.mjs` 10 項；CI、release preflight、發行清單與腳本說明執行它。架構門禁另禁止 worker 組合中 clone 或 downgrade `ServerNode`，並要求叢集 worker 只組一次 listener runtime |
+| WP-872 | 記錄盤點；關閉已知問題 `ARCH-SVC`；目標架構、執行計劃與路線圖的狀態；記錄階段 |
+
+盤點（組合根的入口與它們拿到的能力）：
+
+- 受監督的 worker：`src/node/workers/` 的 14 個 worker（abuse、session、upload、maintenance、operations、cluster）在 `start`
+  時由 `&Arc<ServerNode>` 組出窄的 context，只把 context 移進受監督閉包；`construction.rs` 啟動的 PubSub 事件 outbox、MUC
+  outbox、鎖定房間過期與 runtime control 更新也一樣。S57 後唯一的例外是 Redis pub/sub listener（WP-867）。
+- 傳輸入口：`main.rs` 把節點交給以 host trait 為界的泛型入口：C2S 的 TCP 與 XMPPS（`C2sHost`）、S2S 的 inbound、TLS 與
+  federation outbox（`S2sHost`）、外部元件（`ComponentHost`）、HTTP 與網頁管理（`HttpHost`），WebSocket 與 BOSH 經
+  `xmpp_transport_routes` 也一樣；edge crate 只能呼叫 trait 方法。durable operation worker 與 metrics 只拿各自的 runtime
+  與 context。
+- 會話清理：`SessionCleanupService` 由 `compose_session_cleanup` 組出的 `SessionCleanupAdapters` 與 `SessionCleanupLocal`
+  驅動，不持有節點；已知問題寫的「建構時接收 `Arc<ServerNode>`」已過時。
+- port：S57 後的掃描列出 28 個沒有生產呼叫者或只有測試呼叫的 trait 方法；WP-868–870 刪除它們，以及因此失去呼叫者的
+  方法與 helper。門禁上線時只剩上面的一個審閱例外。
+
+讀寫規則：
+
+- 新增 port 方法時同時加入生產呼叫者；只給測試用的入口放在 `cfg(test)` 或 `test-support` 之後，或列入門禁的審閱例外並
+  寫明原因。
+- worker 在啟動時組好 context，受監督閉包與重啟只持有 context；傳輸入口以 host trait 為界，不讀節點的欄位。
+
+部署：沒有 migration、設定、wire、儲存格式或叢集契約的變更；刪除的都是沒有生產呼叫者的程式，線上行為不變。
+
+尚未處理：門禁以名稱比對，不證明每個實作都被呼叫；auth-core 憑證紀錄與串流 local route 的 i64 世代、認證 DTO 的帳號名稱
+與 JID（5.49）；叢集確切 IQ 的信封仍不帶請求者的帳號與連線 fence；`clippy::too_many_arguments` 豁免改成參數結構。零公開
+欄位與窄能力不等於資料庫角色已分權，那是 G（`ARCH-DB-ROLE`），下一階段（S59）；I 可隨時插入。
+
+S58 在 `src`、`crates` 與 `tools` 新增 96 行、刪除 1,306 行，刪除 `northstar-roster-application` 的 `s2s_roster_authorization.rs`
+與 `northstar-roster-postgres` 的 `federated_roster.rs`；新門禁與自測共 399 行。最大的生產檔仍是 `northstar-session-postgres`
+的 `capacity.rs`（1,391 行），其次是 `northstar-message-core` 的 `jingle.rs`（1,376 行）。workspace 測試 4,306 個（ignored
+647 個，其中 510 個在 `northstar-db-it`），刪除 6 個測試（聯邦名冊授權服務的 2 個、`privacy_list_active_locally` 的 4 個），新增 1 個 poisoned lock 下的 `privacy_active_snapshot` 測試，其餘名稱保留。Cargo.lock 仍是 485 個套件，沒有 migration，共 171 項。
+
 ## 6. 委派與驗收協議
 
 角色：**架構負責人**撰寫 WP 規格、執行全部驗證並審閱差異；**程式修改**由 Antigravity CLI（`agy`）執行，S8–S13 改由 Codex CLI 執行（第 8 點），S14 起回到 agy（第 9 點），S31 的 WP-483 起 agy 額度用盡，再改由 Codex CLI 執行（第 10 點）。
@@ -4220,3 +4267,9 @@ Stage 證據仍綁定其原提交。
 | WP-864 | 完成：保留租約常數的註解改為只在程序停止或釋放失敗時有作用，連到 `settle` | 見 `git log --grep '\[WP-864\]'` |
 | WP-865 | 完成：serde_json 升到 1.0.157，修補 RUSTSEC-2026-0649、0650，兩個 lockfile 對齊 | 見 `git log --grep '\[WP-865\]'` |
 | WP-866 | 完成：記錄 S57 的盤點、量測與維持一個 crate 的決定（5.53）、目標架構第 4.5 節與第 5 節、執行計劃與路線圖的狀態。WP-861–865 接成一條鏈驗證：fmt、clippy、受影響 7 個 crate 的單獨建置與測試、workspace 測試（4,311 個）與名稱比對、全部門禁與 Python 腳本測試等於基準、Stage 4 lanes、fuzz 的 `--locked` 檢查、node 腳本測試、離線 CI、本機 PostgreSQL 上 11 個資料庫 runner、5 個 PostgreSQL protocol integration 腳本，以及聯邦與 MIX 聯邦壓力測試 | 見 `git log --grep '\[WP-866\]'` |
+| WP-867 | 完成：叢集 listener runtime 在受監督前只組一次，Redis pub/sub worker 不再捕獲 `ServerNode` | 見 `git log --grep '\[WP-867\]'` |
+| WP-868 | 完成：刪除 roster 上下文沒有生產呼叫者的 port 方法與只服務它們的 helper | 見 `git log --grep '\[WP-868\]'` |
+| WP-869 | 完成：刪除 room、message、upload 與 pubsub 沒有生產呼叫者的 port 方法與 MIX 的 cutoff 過期路徑 | 見 `git log --grep '\[WP-869\]'` |
+| WP-870 | 完成：刪除 s2s、stream、SM 復原與聯邦名冊授權沒有生產呼叫者的 port 方法與服務 | 見 `git log --grep '\[WP-870\]'` |
+| WP-871 | 完成：port 方法門禁與自測，接入 CI、release preflight 與發行清單；架構門禁禁止 worker 組合 clone 節點 | 見 `git log --grep '\[WP-871\]'` |
+| WP-872 | 完成：記錄 S58 的盤點（5.54），關閉 `ARCH-SVC`，更新目標架構、執行計劃與路線圖的狀態。WP-867–871 接成一條鏈驗證：fmt、clippy、受影響 21 個 crate 的單獨建置與測試、workspace 測試與名稱比對、全部門禁與 Python 腳本測試等於基準、Stage 4 lanes、fuzz 的 `--locked` 檢查、port 方法門禁、node 腳本測試、離線 CI、本機 PostgreSQL 上 17 個資料庫 runner、5 個 PostgreSQL protocol integration 腳本，以及聯邦與 MIX 聯邦壓力測試 | 見 `git log --grep '\[WP-872\]'` |

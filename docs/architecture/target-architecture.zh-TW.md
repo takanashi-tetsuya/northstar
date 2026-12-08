@@ -287,6 +287,9 @@ S34 後（[工程結構藍圖](engineering-structure.zh-TW.md) 5.30）：`Server
 - S57 後（[工程結構藍圖](engineering-structure.zh-TW.md) 5.53）：`northstar-workflows` 只放跨上下文的交易，只碰一個上下文的
   帳號刪除收尾租約與兩階段冪等保留移回 auth 與 operations 的 `-postgres` crate；`api_control.rs` 依角色拆成取得、租約與
   編碼三個子模組。增量建置的主要成本在 `northstar-server` binary，拆分 workflows 沒有改善，因此維持一個 crate；E 完成。
+- S58 後（[工程結構藍圖](engineering-structure.zh-TW.md) 5.54）：組合根的 worker 在啟動時組好窄的 context，受監督閉包與
+  重啟只持有 context；傳輸入口是以 host trait 為界的泛型；port trait 只宣告有生產呼叫者的方法，由
+  `check-port-methods.mjs` 執行。`ARCH-SVC` 關閉，F 完成；資料庫角色分權是 G。
 
 ## 5. 遷移順序
 
@@ -329,6 +332,7 @@ S34 後（[工程結構藍圖](engineering-structure.zh-TW.md) 5.30）：`Server
 | S55 C14/C15 語義退出 | 唯讀審計上傳寫入權威（C14，7 項）與上傳清理（C15，3 項），修正停用擁有者的預留與寫入、預留爭用與配額的區分、收到本體後的交接重試、續約放棄時的 claim 釋放、後端比對的時機、下載的快取範圍與 S3 沒有記錄版本的 attempt 清理；使用者授權架構負責人選擇各項方案，C14-06、C15-02、C15-03 只寫入文件 | 每個修正都有單元或資料庫測試；不受決定影響的 stanza、錯誤條件與儲存格式不變；migration 0172 只取代兩個既有能力，全部節點一起升級；全部門禁與完整 CI 通過。已完成（WP-849–853，見[工程結構藍圖](engineering-structure.zh-TW.md) 5.51） |
 | S56 C16/C17 語義退出 | 唯讀審計防濫用（C16，4 項）與營運（C17，5 項），修正狀態忙碌的可重試回應、首次使用列的重新鎖定、審核清除的鎖後重新檢查、歡迎訊息的單次認領與 MOTD 清理、審核時間，以及舉報、申訴、管理命令與保留政策的兩階段冪等保留；使用者授權架構負責人選擇各項方案，C16-03、C16-04、C17-05 只寫入文件 | 每個修正都有單元或資料庫測試；不受決定影響的 stanza、錯誤條件與儲存格式不變；沒有 migration，混版期間舊節點照常處理新節點的保留；全部門禁與完整 CI 通過。已完成（WP-855–860，見[工程結構藍圖](engineering-structure.zh-TW.md) 5.52） |
 | S57 `northstar-workflows` 範圍審查（E） | 先只移動地拆分 `api_control.rs`，再盤點 `northstar-workflows` 每個模組碰到的上下文：只碰一個上下文的移回該上下文的 `-postgres` crate，跨上下文的模組量測拆分前後的增量編譯與依賴扇入，沒有改善就不拆 | 只移動檢查通過；沒有行為、wire、儲存或 migration 的變更；兩個模組移出，其餘 52 個生產模組確認跨上下文，量測後維持一個 crate；全部門禁與完整 CI 通過。已完成（WP-861–866，見[工程結構藍圖](engineering-structure.zh-TW.md) 5.53） |
+| S58 服務能力收斂（F） | 列出組合根中每個 worker 與傳輸入口拿到的能力，捕獲整個節點的入口改為只接收組好的 context；刪除沒有生產呼叫者的 port 方法，以門禁要求每個 port 方法都有生產呼叫者 | 沒有行為、wire、儲存或 migration 的變更；`ARCH-SVC` 關閉；全部門禁與完整 CI 通過。已完成（WP-867–872，見[工程結構藍圖](engineering-structure.zh-TW.md) 5.54） |
 
 與其他計劃的關係：模組化執行計劃的 C1（PubSub）與 C2（MAM）是語義上的重構，在對應上下文搬進新 crate 後於新
 結構中進行；D1 由 S18 與 S30 吸收；R1–R3 不受影響。

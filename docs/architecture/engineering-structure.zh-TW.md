@@ -160,6 +160,7 @@ WP-495 後，operation runtime 的現行位置為
 | S56 C16/C17 語義退出 | WP-855–860 | 架構負責人唯讀審計防濫用（C16 的 4 項）與營運（C17 的 5 項，報告不入庫）後修正：反濫用狀態忙碌在 HTTP 與 XMPP 回可重試的結果（WP-855）；首次使用的狀態列與挑戰視窗被清理刪除時重新建立並鎖定（WP-856）；審核清除先鎖定候選再以第二個語句重新檢查資格，審核時間用 `clock_timestamp()`（WP-857）；歡迎訊息以 `ON CONFLICT DO NOTHING` 認領、MOTD 清理跳過被鎖的列（WP-858）；舉報、申訴、管理命令與保留政策的 `Idempotency-Key` 先在短交易保留，業務交易以 lease token 續約（WP-859）；文件與記錄階段（WP-860）。盤點見 5.52 | C16 與 C17 的 9 項發現關閉（C16-03、C16-04、C17-05 只寫入文件）；新增 2 個單元測試與 1 個 ignored 資料庫測試，既有的審核清除資料庫測試加一個斷言，資料庫測試登記在 CI 執行的既有 runner，合併前在本機 PostgreSQL 全部通過；workspace 測試原有名稱全部保留；沒有 migration；全部門禁、Python 腳本測試、離線 CI、本機 PostgreSQL protocol integration 與聯邦、MIX 聯邦壓力測試通過 |
 | S57 `northstar-workflows` 範圍審查（E） | WP-861–866 | 先只移動地把 `northstar-operations-postgres` 的 `api_control.rs`（1,458 行）拆成 `acquire.rs`、`lease.rs`、`codec.rs` 三個子模組（WP-861）；盤點 `northstar-workflows` 的 54 個生產模組，只碰一個上下文的帳號刪除收尾租約移到 `northstar-auth-postgres`（WP-862）、兩階段冪等保留移到 `northstar-operations-postgres`（WP-863）；修正保留租約常數的註解（WP-864）；量測增量編譯與依賴扇入後決定維持一個 workflow crate；S56 推送後 CI 的 RustSec 與 cargo-deny 因新公告失敗，把 serde_json 升到 1.0.157（WP-865）；記錄階段（WP-866）。盤點見 5.53 | 只移動檢查通過；除了 serde_json 的修補版之外沒有行為、wire、儲存、設定或 migration 的變更；workspace 測試 4,311 個，名稱全部保留；全部門禁、Python 腳本測試、離線 CI、本機 PostgreSQL protocol integration 與聯邦、MIX 聯邦壓力測試通過 |
 | S58 服務能力收斂（F） | WP-867–872 | 盤點組合根中每個 worker 與傳輸入口拿到的能力：Redis pub/sub listener 是唯一把整個 `ServerNode` 捕獲進受監督閉包的 worker，改為在受監督前只組一次 listener runtime（WP-867）；刪除沒有生產呼叫者的 port 方法與只服務它們的 helper：roster（WP-868）、room、message、upload 與 pubsub（WP-869）、s2s、stream、SM 復原與聯邦名冊授權（WP-870）；新門禁 `check-port-methods.mjs` 要求每個 port 方法都有生產呼叫者，架構門禁禁止 worker 組合 clone 節點（WP-871）；關閉已知問題 `ARCH-SVC`，記錄階段（WP-872）。盤點見 5.54 | 沒有行為、wire、儲存、設定或 migration 的變更；workspace 測試 4,306 個，刪除 6 個測試（聯邦名冊授權服務的 2 個、`privacy_list_active_locally` 的 4 個），新增 1 個 poisoned lock 下的 `privacy_active_snapshot` 測試，其餘名稱保留；全部門禁、Python 腳本測試、離線 CI、本機 PostgreSQL protocol integration 與聯邦、MIX 聯邦壓力測試通過 |
+| S59 資料庫角色分權：認證第一片（G） | WP-873–876 | 把兩張 bearer 憑證表移到 typed capability：FAST token 的簽發、候選、計數器、收尾、撤銷與清理改經 migration 0173 的 6 個 runtime 專用 `SECURITY DEFINER` 函式，runtime 失去 `fast_tokens` 的全部權限（WP-873）；`check-runtime-row-locks.py` 加入寫入門禁，生產 SQL 對 runtime 在 manifest 中沒有該權限的關聯寫入即失敗（WP-874）；REST API session 的建立、持有、登出、撤銷與清理改經 migration 0174 的 5 個函式，runtime 只保留 `api_sessions` 的 `SELECT`，每次建立都寫入稽核列（WP-875）；記錄階段（WP-876）。盤點見 5.55 | migration 0173、0174 只新增函式，grant reconciliation 收回 runtime 的表權限，全部節點一起升級；passkey 登入也寫入 `user.session.login` 稽核列；workspace 測試 4,314 個，新增 8 個資料庫測試，其餘名稱保留；全部門禁、Python 腳本測試、離線 CI、本機 PostgreSQL 的 38 個資料庫 runner 與 protocol integration、聯邦與 MIX 聯邦壓力測試通過；角色邊界 CI 只在 CI 執行 |
 
 獨立於結構工作的已知缺陷另以 `BUG-xx` 工作包處理。BUG-01（`operation_runtime::run_one`
 取消時 lease heartbeat 未停止）已修正；修正會讓檔案超過行數預算，因此先以 WP-31 把該檔測試
@@ -3122,6 +3123,50 @@ S58 在 `src`、`crates` 與 `tools` 新增 96 行、刪除 1,306 行，刪除 `
 的 `capacity.rs`（1,391 行），其次是 `northstar-message-core` 的 `jingle.rs`（1,376 行）。workspace 測試 4,306 個（ignored
 647 個，其中 510 個在 `northstar-db-it`），刪除 6 個測試（聯邦名冊授權服務的 2 個、`privacy_list_active_locally` 的 4 個），新增 1 個 poisoned lock 下的 `privacy_active_snapshot` 測試，其餘名稱保留。Cargo.lock 仍是 485 個套件，沒有 migration，共 171 項。
 
+### 5.55 S59 盤點：資料庫角色分權，認證第一片（`40d584fdb632a9f8a63f8b06f190f864d4f21680`）
+
+S59 依[後續路線圖](next-steps-roadmap.zh-TW.md) 5.7 開始 G，先處理認證領域中最敏感的兩張 bearer 憑證表。規則：runtime
+對一張表只保留它不加鎖讀取所需的權限；寫入與加鎖讀取都經 typed capability，由函式在任意 runtime SQL 下也強制不變式；
+函式進入 canonical manifest，由 migrator 持有並 pin schema。使用者授權架構負責人選擇方案（第 6 節第 11 點），Codex
+額度用盡且 agy 不可用，修改由架構負責人直接實作。WP-873–875 依序疊在一條鏈上；WP-876 記錄階段。
+
+| WP | 內容 |
+| --- | --- |
+| WP-873 | migration 0173 的 6 個函式：`northstar_fast_issue`、`northstar_fast_candidates`、`northstar_fast_advance`、`northstar_fast_finalize` 先以 SHARE 鎖住預期世代且啟用中的帳號，再取裝置的 FAST advisory gate，最後鎖 token 列，與原本 Rust adapter 的鎖序相同。token 與強認證壽命限 1–3650 天；強認證鏈只能從同一帳號、裝置與世代上已帶有同一條鏈的 token 複製；replay 計數器只前進；收尾依鎖住列上的 slot 晉升；只有安裝新的 pending token 才清除撤銷。`northstar_fast_revoke_account` 撤銷一個帳號的全部 token，`northstar_fast_cleanup` 每次最多刪 10000 列。runtime 失去 `fast_tokens` 的全部權限。FAST lock-order 測試改等待 `pg_stat_activity` 看得到的收尾呼叫 |
+| WP-874 | `check-runtime-row-locks.py` 加入寫入門禁：生產 SQL 的 `INSERT`、`UPDATE`、`DELETE`、`TRUNCATE`、`MERGE`，目標在 runtime manifest 中沒有該權限、不是 manifest 關聯、屬於其他 schema 或在執行期組出時失敗，暫存表除外。10 個以 migrator 連線或執行身分遷移的模組列出確切的寫入與原因，列出的寫入消失或新增寫入都失敗。先前直接寫入已唯讀的表能通過編譯與擁有者角色的資料庫測試，只在角色 CI 或生產失敗 |
+| WP-875 | migration 0174 的 5 個函式：`northstar_api_session_create` 以 SHARE 鎖住預期世代且啟用中的帳號，依帳號序列化，刪除過期 session 並保留最新 31 個，再插入 32 位元組摘要，壽命 1–8760 小時取資料庫時鐘，同一次呼叫寫入 `user.session.login` 稽核列（passkey 登入沒有 HTTP 請求 id，也會寫入）；`northstar_api_session_hold` 在呼叫端已鎖帳號後以 `FOR SHARE` 或改密用的 `FOR UPDATE` 鎖一個有效 bearer；`northstar_api_session_logout` 維持 users → api_sessions 鎖序，沒有稽核請求 id 就拒絕；帳號撤銷與過期清理補齊。runtime 只保留 `api_sessions` 的 `SELECT`；角色 CI 自己的 runtime session 也改由建立函式產生 |
+| WP-876 | 記錄盤點；已知問題 `ARCH-DB-ROLE` 的進度；目標架構、執行計劃與路線圖的狀態；記錄階段 |
+
+盤點（認證領域中 runtime 可寫的表，只看生產 SQL）：
+
+- `fast_tokens`：原本 runtime 有 SELECT／INSERT／UPDATE／DELETE，讀取全部是加鎖讀取，因此 runtime 失去全部權限（WP-873）。
+- `api_sessions`：原本 runtime 有 SELECT／INSERT／UPDATE／DELETE；不加鎖的擁有者查找、bearer 解析與登入 replay 檢查仍
+  直接讀取，因此只保留 `SELECT`（WP-875）。
+- 其餘留給 G 的後續階段：`user_agent_login_epochs` 與其序列、階段表，`account_deletion_requests`，`invitation_tokens`，
+  `omemo_recovery_*`。`admin promote` 的 break-glass 以 migrator 連線，不受影響；`test-support` 的項目在資料庫測試中以
+  schema 擁有者執行。
+
+讀寫規則：
+
+- 新的生產 SQL 寫入 runtime 唯讀的表時寫門禁失敗，改為新增 typed capability；加鎖讀取同樣經函式。函式的不變式要在
+  任意 runtime SQL 下成立，不能依賴 Rust adapter 的檢查。
+- 函式不能驗證密碼、passkey 或 HMAC 證明：被攻陷的 runtime 仍可為目前世代的啟用帳號簽發憑證，但不能復活已撤銷的
+  token、重設計數器、延長強認證鏈、延長或轉移 session、超過 session 上限、不留稽核地建立 session，或為停用、已輪替
+  的帳號寫入。
+- 鎖等待測試比對 `pg_stat_activity.query` 時要用頂層陳述式，也就是函式呼叫的文字。
+
+部署：migration 0173、0174 只新增函式，grant reconciliation 收回 runtime 的表權限；舊節點直接讀寫這兩張表，在 grant
+reconciliation 後 FAST 驗證與 REST 登入、登出、改密以 `insufficient_privilege` 失敗，因此全部節點一起升級。每次建立
+session 都寫入稽核列，包括 passkey 登入。
+
+尚未處理：認證領域其餘的表（上面的清單）、訊息、MUC／PubSub 與上傳的分權依 5.7 的順序；角色邊界只在 CI 驗證（本機的
+資料庫測試以 schema 擁有者執行）；command URL 與 runtime URL 仍在同一 OS 程序。
+
+S59 在 `src`、`crates` 與 `tools` 新增 881 行、刪除 315 行，新增 `northstar-db-it` 的 `auth/fast/capabilities.rs` 與
+`auth/api_sessions.rs`；兩個 migration 共 545 行。最大的生產檔仍是 `northstar-session-postgres` 的 `capacity.rs`（1,391
+行）。workspace 測試 4,314 個（ignored 655 個，其中 518 個在 `northstar-db-it`），新增 8 個資料庫測試，其餘名稱保留。
+Cargo.lock 仍是 485 個套件，migration 到 `0174`，共 173 項。
+
 ## 6. 委派與驗收協議
 
 角色：**架構負責人**撰寫 WP 規格、執行全部驗證並審閱差異；**程式修改**由 Antigravity CLI（`agy`）執行，S8–S13 改由 Codex CLI 執行（第 8 點），S14 起回到 agy（第 9 點），S31 的 WP-483 起 agy 額度用盡，再改由 Codex CLI 執行（第 10 點）。
@@ -4273,3 +4318,7 @@ Stage 證據仍綁定其原提交。
 | WP-870 | 完成：刪除 s2s、stream、SM 復原與聯邦名冊授權沒有生產呼叫者的 port 方法與服務 | 見 `git log --grep '\[WP-870\]'` |
 | WP-871 | 完成：port 方法門禁與自測，接入 CI、release preflight 與發行清單；架構門禁禁止 worker 組合 clone 節點 | 見 `git log --grep '\[WP-871\]'` |
 | WP-872 | 完成：記錄 S58 的盤點（5.54），關閉 `ARCH-SVC`，更新目標架構、執行計劃與路線圖的狀態。WP-867–871 接成一條鏈驗證：fmt、clippy、受影響 21 個 crate 的單獨建置與測試、workspace 測試與名稱比對、全部門禁與 Python 腳本測試等於基準、Stage 4 lanes、fuzz 的 `--locked` 檢查、port 方法門禁、node 腳本測試、離線 CI、本機 PostgreSQL 上 17 個資料庫 runner、5 個 PostgreSQL protocol integration 腳本，以及聯邦與 MIX 聯邦壓力測試 | 見 `git log --grep '\[WP-872\]'` |
+| WP-873 | 完成：FAST token 的寫入與加鎖讀取改經 migration 0173 的 6 個 capability，runtime 失去 `fast_tokens` 的全部權限 | 見 `git log --grep '\[WP-873\]'` |
+| WP-874 | 完成：runtime 寫入門禁，生產 SQL 不得寫入 runtime 在 manifest 中沒有該權限的關聯 | 見 `git log --grep '\[WP-874\]'` |
+| WP-875 | 完成：REST API session 的寫入與加鎖讀取改經 migration 0174 的 5 個 capability，runtime 只保留 `api_sessions` 的 `SELECT` | 見 `git log --grep '\[WP-875\]'` |
+| WP-876 | 完成：記錄 S59 的盤點（5.55）、`ARCH-DB-ROLE` 的進度，更新目標架構、執行計劃與路線圖的狀態。WP-873–875 接成一條鏈驗證：fmt、clippy、受影響 5 個 crate 的單獨建置與測試、workspace 測試與名稱比對、全部門禁與 Python 腳本測試等於基準、Stage 4 lanes、fuzz 的 `--locked` 檢查、node 腳本測試、離線 CI、本機 PostgreSQL 上 38 個資料庫 runner、5 個 PostgreSQL protocol integration 腳本，以及聯邦與 MIX 聯邦壓力測試；角色邊界 CI 只在 CI 執行 | 見 `git log --grep '\[WP-876\]'` |

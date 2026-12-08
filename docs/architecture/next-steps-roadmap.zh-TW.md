@@ -29,7 +29,7 @@
 9. **每個語義修正都有證據。** 單元測試證明純決策；資料庫測試以暫停點在讀取或寫入中途提交競爭的變更，證明快照與 fence；
    在唯讀連線上執行查詢，證明查詢不寫入。穩定狀態下的 XML、錯誤條件、順序與 RSM 游標不變，除非該變更是記錄在案的決定。
 
-## 2. S58 後的現況
+## 2. S59 後的現況
 
 - 工作區 95 個 package（94 個 member 加根 crate）：`kernel`（XEP 線格式、XML、時間型別）、`platform`（設定、PostgreSQL、runtime、安全、遙測、web
   surface）、`contexts`（abuse、archive、auth、federation、message、operations、pubsub、room、roster、session、upload，
@@ -48,6 +48,8 @@
 - 服務能力：S58 收斂（F）。worker 在啟動時組好窄的 context，受監督閉包只持有 context；傳輸入口是以 host trait 為界的
   泛型；沒有生產呼叫者的 port 方法已刪除，`check-port-methods.mjs` 要求每個 port 方法都有生產呼叫者；已知問題
   `ARCH-SVC` 關閉（工程結構藍圖 5.54）。
+- 資料庫角色：S59 開始 G，認證的兩張 bearer 憑證表改經 typed capability：runtime 失去 `fast_tokens` 的全部權限，
+  `api_sessions` 只保留 `SELECT`；寫入門禁禁止生產 SQL 寫入 runtime 唯讀的表（工程結構藍圖 5.55）。
 - 語義退出：C1（PubSub/PEP）16 項發現全部關閉（S44 的 8 項、S46 的 8 項），C2（Archive/MAM）15 項
   全部關閉：S45 修正 10 項、C2-12（良性競態）以測試固定並維持現狀，S47 依使用者的產品決策實作其餘 4 項（C2-08、09、10、
   13）。聯邦 MUC MAM 統一格式的對端互通證據留在 K 的 `EXT-FEDERATION`。D 從 room 開始：S48 審計 C3（MUC）與 C4
@@ -59,12 +61,12 @@
   （C13，5 項）並關閉（5.50），federation 完成。S55 審計 upload 的寫入權威（C14，7 項）與清理（C15，3 項）並關閉
   （5.51），upload 完成。S56 審計 abuse（C16，4 項）與 operations（C17，5 項）並關閉（5.52；C16-03、C16-04、C17-05
   只寫入文件），abuse 與 operations 完成，5.4 的上下文審計全部完成。
-- workspace 測試 4,306 個（S58 的 `46fe51a800f7aab06971ba0b0a8ed14219bc399a`），其中 647 個是 ignored 測試，需要 PostgreSQL、Redis 或其他專用環境，
-  由 CI 的專用腳本執行（其中 510 個在 `northstar-db-it`，包括 6 個不在 CI 執行的按需量測情境）。
-- Cargo.lock 485 個套件；migration 到 `0172`；`cargo audit` 忽略 RUSTSEC-2026-0459（SQLx 的 `libsqlite3-sys` 升到 ≥ 0.39
+- workspace 測試 4,314 個（S59 的 `40d584fdb632a9f8a63f8b06f190f864d4f21680`），其中 655 個是 ignored 測試，需要 PostgreSQL、Redis 或其他專用環境，
+  由 CI 的專用腳本執行（其中 518 個在 `northstar-db-it`，包括 6 個不在 CI 執行的按需量測情境）。
+- Cargo.lock 485 個套件；migration 到 `0174`；`cargo audit` 忽略 RUSTSEC-2026-0459（SQLx 的 `libsqlite3-sys` 升到 ≥ 0.39
   前保留）、RUSTSEC-2026-0543 與 RUSTSEC-2026-0542（`object_store` 經 chrono／humantime 引入，`cargo deny` 有相同例外）。
 
-## 3. 已完成的任務（S0–S58）
+## 3. 已完成的任務（S0–S59）
 
 細節見工程結構藍圖第 5 節的階段表與各盤點小節。
 
@@ -92,6 +94,7 @@
 | S56 | D 的 abuse 與 operations（C16、C17）：唯讀審計防濫用（C16，4 項）和營運（C17，5 項），關閉 9 項：狀態被持有回答可重試（HTTP 503、XMPP `wait/resource-constraint`）、首次使用的列被清理刪除時重新建立並鎖定、審核清除先鎖定候選再重新檢查資格、首次登入的歡迎訊息只認領一次且不讓登入失敗、舉報與管理命令的 `Idempotency-Key` 先在短交易預留再執行長交易；C16-03、C16-04、C17-05 只寫入文件；沒有 migration |
 | S57 | E：`northstar-workflows` 的範圍審查。先只移動地拆分 `api_control.rs`，盤點 56 個模組後把只碰一個上下文的帳號刪除收尾租約與兩階段冪等保留移回 auth 與 operations 的 `-postgres` crate；量測增量編譯與依賴扇入後維持一個 crate；沒有行為變更；另把 serde_json 升到 1.0.157 修補兩個 RustSec 公告 |
 | S58 | F：服務能力收斂。叢集 listener runtime 在受監督前只組一次，worker 都只持有窄的 context；刪除 roster、room、message、upload、pubsub、s2s、stream 與 SM 復原中沒有生產呼叫者的 port 方法，以及只服務聯邦名冊授權的服務；新門禁要求每個 port 方法都有生產呼叫者；`ARCH-SVC` 關閉；沒有行為變更 |
+| S59 | G 的第一片：FAST token 與 REST API session 的寫入與加鎖讀取改經 migration 0173、0174 的 typed capability，runtime 失去 `fast_tokens` 的全部權限、`api_sessions` 只保留 `SELECT`；寫入門禁禁止生產 SQL 寫入 runtime 唯讀的表；每次建立 session 都寫入稽核列 |
 
 ## 4. 待辦總表
 
@@ -106,7 +109,7 @@
 | D | 其他上下文的語義退出審計與修正 | 審計＋程式 | P1 | A 的做法定型 | 5.4 | 完成（S48–S56）：room 完成（S48 的 C3 MUC、S49 的 C4 MIX，工程結構藍圖 5.44、5.45），message 完成（S50 的 C5，5.46），roster／presence／privacy 完成（S51 的 C6、C7，5.47），auth 完成（S52 的 C8、C9，5.48），session／傳輸完成（S53 的 C10、C11，5.49），federation 完成（S54 的 C12、C13，5.50），upload 完成（S55 的 C14、C15，5.51），abuse 與 operations 完成（S56 的 C16、C17，5.52）；5.4 的上下文全部完成 |
 | E | `northstar-workflows` 的範圍審查 | 結構 | P0 | D 的審計結果 | 5.5 | 完成（S57，工程結構藍圖 5.53） |
 | F | 服務能力收斂（`ARCH-SVC`） | 程式 | P0 | 無 | 5.6 | 完成（S58，工程結構藍圖 5.54） |
-| G | 資料庫角色分權（`ARCH-DB-ROLE`） | 程式＋migration | P2 | F | 5.7 | 未開始；下一階段（S59） |
+| G | 資料庫角色分權（`ARCH-DB-ROLE`） | 程式＋migration | P2 | F | 5.7 | 進行中：S59 完成認證的 bearer 憑證表（工程結構藍圖 5.55）；下一階段（S60）是認證其餘的表 |
 | H | 叢集與投影的故障證據（`ARCH-CLU*`） | 測試＋環境 | P3 | 隔離 VM | 5.8 | 未開始 |
 | I | XML 構造的審計範圍（`ARCH-XML`） | 測試 | P2 | 無 | 5.9 | 未開始 |
 | J | 依賴、供應鏈與安全例外 | 維護 | 持續 | 上游版本 | 5.10 | 持續進行 |
@@ -114,7 +117,7 @@
 | L | 可選產品範圍（XEP-0357、0447/0448、0487） | 產品 | P3 | K | 5.12 | 未開始 |
 
 建議的階段編號（實際編號以開工時為準）：S46 = A＋C（已完成）；S47 = B（已完成）；S48 = D 的 room C3（已完成）；S49 = room C4（MIX，已完成）；S50 = message C5（已完成）；S51 = roster／presence／privacy C6、C7（已完成）；S52 = auth C8、C9（已完成）；S53 = session／傳輸 C10、C11（已完成）；S54 = federation C12、C13（已完成）；S55 = upload C14、C15（已完成）；S56 = abuse、operations C16、C17（已完成）；S57 = E（已完成）；
-S58 = F（已完成）；S59 = G；I 可隨時插入。WP 編號接續 WP-662（本文件）。
+S58 = F（已完成）；S59 = G 的認證第一片（已完成）；S60 = G 的認證其餘部分；I 可隨時插入。WP 編號接續 WP-662（本文件）。
 
 ## 5. 各項詳細說明
 
@@ -278,6 +281,12 @@ context，唯一捕獲整個節點的 Redis pub/sub listener 改為只組一次 
 注意：manifest 的 exact allowlist 只能收窄，不能退回名字或數量門禁；每個 migration 的版本檢查見
 `scripts/check-migration-versions.sh`；目標部署的升級與還原驗收屬於 K。
 
+**進行中**（S59，見[工程結構藍圖](engineering-structure.zh-TW.md) 5.55）：認證的第一片完成。FAST token 的寫入與加鎖讀取
+改經 migration 0173 的 6 個函式，runtime 失去 `fast_tokens` 的全部權限（WP-873）；`check-runtime-row-locks.py` 的寫入
+門禁禁止生產 SQL 寫入 runtime 唯讀的表（WP-874）；REST API session 改經 migration 0174 的 5 個函式，runtime 只保留
+`api_sessions` 的 `SELECT`，每次建立都寫入稽核列（WP-875）。下一片是認證其餘的表：登入 epoch、帳號刪除請求、邀請與
+OMEMO 復原。
+
 ### 5.8 H：叢集與投影（`ARCH-CLU`、`ARCH-CLU-DEGRADE`、`ARCH-CLU-VOLATILE`）
 
 多節點模式維持 `Experimental`。程式面還能做的：
@@ -335,7 +344,8 @@ S55  D-upload C14／C15（已完成）：架構負責人審計，WP-849–852 �
 S56  D-abuse/operations C16／C17（已完成）：架構負責人審計，WP-855–859 依序疊在一條鏈上
 S57  E（已完成）：WP-861 只移動，WP-862–865 依序疊在一條鏈上；量測後維持一個 crate
 S58  F（已完成）：WP-867 收窄叢集 listener，WP-868–870 刪除 dead port，WP-871 門禁，依序疊在一條鏈上
-S59  G：接在 F 之後（G 的 migration 依領域逐一進行）
+S59  G 認證第一片（已完成）：WP-873 FAST、WP-874 寫入門禁、WP-875 API session，依序疊在一條鏈上
+S60  G 認證其餘部分：登入 epoch、帳號刪除請求、邀請、OMEMO 復原；之後依 5.7 的順序處理訊息、MUC／PubSub、上傳
      I：隨時可做的小 WP
 K、L：凍結候選版本後
 ```

@@ -393,6 +393,16 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   tokens, or mutate a transfer without the account's live API session at the
   expected generation. Upgrade every node together: an older node's OMEMO
   recovery requests and recovery cleanup fail once grants are reconciled.
+- Enable, disable, claim and settle XEP-0357 push registrations only through
+  typed database functions; the runtime database login keeps read access to
+  the registrations and their delivery correlations, and none to the enable
+  rate limits (migration 0179). A compromised server process can no longer
+  exceed the 16-registration quota or the 30-per-minute enable limit, register
+  or disable on behalf of an account at a stale authorization generation,
+  settle a correlation from another service, or reuse a correlation after it
+  expires. The claim now counts spooled messages and pending subscriptions in
+  one snapshot. Upgrade every node together: an older node's push
+  registrations and push settlement fail once grants are reconciled.
 
 ## [0.2.0] - Release notes (publication date: GitHub Releases)
 

@@ -1354,6 +1354,14 @@ runtime only `SELECT` on the three recovery tables. Upgrade every node
 together: after grant reconciliation an older process fails OMEMO recovery
 requests and the recovery step of retention cleanup with
 `insufficient_privilege` until it is replaced; the source poll keeps working.
+
+[Migration `0179`](../migrations/0179_push_capabilities.sql) moves push
+registration, claim and settlement behind typed capabilities, and exact grant
+reconciliation then leaves runtime only `SELECT` on `push_subscriptions` and
+`push_delivery_attempts` and nothing on `push_enable_rate_limits`. Upgrade
+every node together: after grant reconciliation an older process fails push
+enables, disables, claims and responses with `insufficient_privilege` until it
+is replaced.
 On an existing volume, stop every old server process, generate the new storage
 password and URL secrets, reconcile the new role, run migrations and exact
 grants, then start the new binary. The older binary's exact role/ACL audit does

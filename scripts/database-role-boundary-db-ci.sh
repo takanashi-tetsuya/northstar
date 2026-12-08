@@ -2943,6 +2943,136 @@ PSQL
 [[ "$omemo_recovery_capability_bounds_ok" == 't' ]] \
   || fail '0178 OMEMO recovery capabilities accepted an invalid request'
 
+# Migration 0179: only runtime executes the seven push capabilities, which
+# the migrator owns, pinned to the installation schema; runtime keeps
+# SELECT on the push registrations and correlations for the hand-off check,
+# and no privilege at all on the enable rate limits.
+push_capabilities_acl_ok=$(control_psql --dbname="$database_name" \
+  --tuples-only --no-align <<'PSQL'
+SELECT pg_catalog.count(*)=7
+   AND pg_catalog.bool_and(
+         routine.prosecdef
+     AND routine.provolatile='v'
+     AND pg_catalog.pg_get_userbyid(routine.proowner)='northstar_migrator'
+     AND routine.proconfig=ARRAY['search_path=pg_catalog, public, pg_temp']::pg_catalog.text[]
+     AND pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
+     AND NOT EXISTS (
+       SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
+        WHERE acl.grantee=0 OR (acl.grantee<>routine.proowner AND NOT (
+          pg_catalog.pg_get_userbyid(acl.grantee)='northstar_runtime'
+          AND acl.privilege_type='EXECUTE' AND NOT acl.is_grantable
+        ))
+     )
+   )
+   AND (
+     SELECT pg_catalog.bool_and(
+              pg_catalog.has_table_privilege('northstar_runtime',relation.name,'SELECT')
+          AND NOT EXISTS (
+            SELECT 1
+              FROM pg_catalog.unnest(ARRAY[
+                'INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER'
+              ]::pg_catalog.text[]) AS privilege(name)
+             WHERE pg_catalog.has_table_privilege(
+               'northstar_runtime',relation.name,privilege.name)
+          )
+          AND NOT EXISTS (
+            SELECT 1
+              FROM pg_catalog.unnest(ARRAY[
+                'INSERT','UPDATE','REFERENCES'
+              ]::pg_catalog.text[]) AS privilege(name)
+             WHERE pg_catalog.has_any_column_privilege(
+               'northstar_runtime',relation.name,privilege.name)
+          ))
+       FROM pg_catalog.unnest(ARRAY[
+         'public.push_subscriptions',
+         'public.push_delivery_attempts'
+       ]::pg_catalog.text[]) AS relation(name)
+   )
+   AND NOT EXISTS (
+     SELECT 1
+       FROM pg_catalog.unnest(ARRAY[
+         'SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER'
+       ]::pg_catalog.text[]) AS privilege(name)
+      WHERE pg_catalog.has_table_privilege(
+        'northstar_runtime','public.push_enable_rate_limits',privilege.name)
+         OR (privilege.name IN ('SELECT','INSERT','UPDATE','REFERENCES')
+             AND pg_catalog.has_any_column_privilege(
+               'northstar_runtime','public.push_enable_rate_limits',privilege.name))
+   )
+  FROM pg_catalog.pg_proc routine
+ WHERE routine.oid IN (
+   'public.northstar_push_enable(uuid,int8,text,text,text)'::pg_catalog.regprocedure,
+   'public.northstar_push_disable_owned(uuid,int8,text,text)'::pg_catalog.regprocedure,
+   'public.northstar_push_disable_for_account(uuid,text,text)'::pg_catalog.regprocedure,
+   'public.northstar_push_expire_attempts(int4)'::pg_catalog.regprocedure,
+   'public.northstar_push_claim(uuid)'::pg_catalog.regprocedure,
+   'public.northstar_push_mark_unroutable(uuid)'::pg_catalog.regprocedure,
+   'public.northstar_push_complete(uuid,text,bool)'::pg_catalog.regprocedure
+ );
+PSQL
+)
+[[ "$push_capabilities_acl_ok" == 't' ]] \
+  || fail '0179 push capabilities are not exact runtime-only definers'
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime raw push registration creation' \
+  "INSERT INTO public.push_subscriptions(user_id,service_jid,node) SELECT '00000000-0000-0000-0000-0000000f0101','push.example','node' WHERE false"
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime raw push registration removal' \
+  'DELETE FROM public.push_subscriptions WHERE false'
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime raw push correlation creation' \
+  "INSERT INTO public.push_delivery_attempts(request_id,user_id,service_jid,node,expires_at) SELECT '00000000-0000-0000-0000-0000000f0102','00000000-0000-0000-0000-0000000f0101','push.example','node',pg_catalog.clock_timestamp() WHERE false"
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime raw push correlation row lock' \
+  'SELECT 1 FROM public.push_delivery_attempts WHERE false FOR UPDATE'
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime raw push rate limit read' \
+  'SELECT 1 FROM public.push_enable_rate_limits WHERE false'
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime raw push rate limit reset' \
+  'UPDATE public.push_enable_rate_limits SET attempts=0 WHERE false'
+# Runtime reaches the capabilities, and they refuse a full or empty service
+# JID, an oversized node, a negative generation, an unknown account, an
+# out-of-range expiry batch and an unknown correlation.
+push_capability_bounds_ok=$(psql_as "$runtime_role" "$runtime_password" \
+  --tuples-only --no-align <<'PSQL'
+SELECT public.northstar_push_enable(
+         '00000000-0000-0000-0000-0000000f0101',0,'push.example/resource','node',NULL) IS NULL
+   AND public.northstar_push_enable(
+         '00000000-0000-0000-0000-0000000f0101',0,'','node',NULL) IS NULL
+   AND public.northstar_push_enable(
+         '00000000-0000-0000-0000-0000000f0101',0,'push.example',repeat('n',1025),NULL) IS NULL
+   AND public.northstar_push_enable(
+         '00000000-0000-0000-0000-0000000f0101',-1,'push.example','node',NULL) IS NULL
+   AND public.northstar_push_enable(
+         '00000000-0000-0000-0000-0000000f0101',0,'push.example','node',NULL)
+       ='account-unavailable'
+   AND public.northstar_push_disable_owned(
+         '00000000-0000-0000-0000-0000000f0101',0,'push.example',NULL) IS NULL
+   AND public.northstar_push_disable_for_account(
+         '00000000-0000-0000-0000-0000000f0101','',NULL) IS NULL
+   AND public.northstar_push_disable_for_account(
+         '00000000-0000-0000-0000-0000000f0101','push.example',NULL)=0
+   AND public.northstar_push_expire_attempts(0)=0
+   AND public.northstar_push_expire_attempts(1025)=0
+   AND NOT EXISTS (SELECT 1 FROM public.northstar_push_claim(NULL))
+   AND (SELECT pg_catalog.count(*)=1
+           AND pg_catalog.bool_and(claim.delivery_request IS NULL
+                                   AND claim.pending_messages=0)
+          FROM public.northstar_push_claim('00000000-0000-0000-0000-0000000f0101') AS claim)
+   AND NOT public.northstar_push_mark_unroutable('00000000-0000-0000-0000-0000000f0102')
+   AND public.northstar_push_complete(
+         '00000000-0000-0000-0000-0000000f0102','push.example',TRUE)='unknown'
+   AND public.northstar_push_complete(
+         '00000000-0000-0000-0000-0000000f0102','',TRUE) IS NULL;
+PSQL
+)
+[[ "$push_capability_bounds_ok" == 't' ]] \
+  || fail '0179 push capabilities accepted an invalid request'
+
 users_acl_ok=$(control_psql --dbname="$database_name" --tuples-only --no-align <<'PSQL'
 SELECT pg_catalog.has_table_privilege('northstar_runtime','public.users','SELECT')
    AND NOT pg_catalog.has_table_privilege('northstar_runtime','public.users','INSERT')

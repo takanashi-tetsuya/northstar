@@ -70,6 +70,14 @@ impl Fixture {
     }
 }
 
+/// The database clock, read where no session shadows now().
+async fn database_clock(pool: &PgPool) -> DateTime<Utc> {
+    sqlx::query_scalar("SELECT pg_catalog.now()")
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
 async fn connect(url: &str, schema: &str, database_time: Option<DateTime<Utc>>) -> PgPool {
     let search_path = if database_time.is_some() {
         format!("{schema}, pg_catalog")
@@ -445,9 +453,14 @@ async fn request_timestamps_and_expiry_follow_the_database_clock_under_skew() {
     .execute(&fixture.pool)
     .await
     .unwrap();
+    // The session shadows now() two days back; neither the application clock
+    // nor a session-level now() moves the push clock, which is the database's
+    // pg_catalog.now() (the capabilities pin their search_path to it).
     let skewed_time = Utc::now() - Duration::days(2);
     let pool = connect(&fixture.url, &fixture.schema, Some(skewed_time)).await;
     let repository = PostgresPushRepository::new(pool.clone());
+    type Timestamp = DateTime<Utc>;
+    let before = database_clock(&fixture.pool).await;
     enable(&repository, &user, DEVICE, None).await;
     let claimed = repository
         .claim_batch(user.id)
@@ -455,10 +468,10 @@ async fn request_timestamps_and_expiry_follow_the_database_clock_under_skew() {
         .unwrap()
         .deliveries
         .remove(0);
-    type Timestamp = DateTime<Utc>;
-    let (database_now, created, expires, next, updated, window) =
-        sqlx::query_as::<_, (Timestamp, Timestamp, Timestamp, Timestamp, Timestamp, Timestamp)>(
-            "SELECT now(), attempt.created_at, attempt.expires_at,
+    let after = database_clock(&fixture.pool).await;
+    let (created, expires, next, updated, window) =
+        sqlx::query_as::<_, (Timestamp, Timestamp, Timestamp, Timestamp, Timestamp)>(
+            "SELECT attempt.created_at, attempt.expires_at,
                     subscription.next_notification_at, subscription.updated_at, rate.window_started_at
                FROM push_delivery_attempts attempt
                JOIN push_subscriptions subscription USING (user_id, service_jid, node)
@@ -469,31 +482,37 @@ async fn request_timestamps_and_expiry_follow_the_database_clock_under_skew() {
         .fetch_one(&pool)
         .await
         .unwrap();
-    assert_eq!(
-        (created, updated, window),
-        (database_now, database_now, database_now)
-    );
-    assert_eq!(next, database_now + Duration::seconds(15));
-    assert_eq!(expires, database_now + Duration::seconds(300));
+    // The registration and its rate window share the enable's timestamp.
+    assert_eq!(updated, window);
+    assert!(before <= updated && updated <= created && created <= after);
+    assert_eq!(next, created + Duration::seconds(15));
+    assert_eq!(expires, created + Duration::seconds(300));
     assert!(repository
         .validate_handoff(user.id, &claimed)
         .await
         .unwrap());
 
-    let expiry_pool = connect(&fixture.url, &fixture.schema, Some(expires)).await;
-    let expiry_repository = PostgresPushRepository::new(expiry_pool.clone());
-    assert!(!expiry_repository
+    // Once the database clock passes the correlation's expiry, neither its
+    // handoff nor its response is accepted, whatever the session's now().
+    sqlx::query(
+        "UPDATE push_delivery_attempts SET expires_at = pg_catalog.now() - INTERVAL '1 second'
+          WHERE request_id = $1",
+    )
+    .bind(claimed.request_id)
+    .execute(&fixture.pool)
+    .await
+    .unwrap();
+    assert!(!repository
         .validate_handoff(user.id, &claimed)
         .await
         .unwrap());
     assert_eq!(
-        expiry_repository
+        repository
             .complete_response(claimed.request_id, SERVICE, PushResponseKind::Success)
             .await
             .unwrap(),
         PushResponseOutcome::Unknown,
     );
     pool.close().await;
-    expiry_pool.close().await;
     fixture.close().await;
 }

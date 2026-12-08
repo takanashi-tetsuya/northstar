@@ -9,6 +9,7 @@ mod message_repository;
 mod processing_policy;
 mod push;
 mod push_authority;
+mod push_capabilities;
 mod retention;
 mod retraction_conformance;
 mod retraction_lifecycle;

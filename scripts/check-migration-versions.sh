@@ -2134,6 +2134,59 @@ if grep -Eiq '^[[:space:]]*(GRANT|TRUNCATE|DROP)\b|CREATE[[:space:]]+(TABLE|TRIG
 fi
 echo "migration 0178 moves OMEMO recovery writes behind typed capabilities"
 
+push_migration="migrations/0179_push_capabilities.sql"
+push_sql=$(tr -s '[:space:]' ' ' < "$push_migration")
+for required_fragment in \
+    'CREATE FUNCTION northstar_push_enable( requested_user UUID, expected_generation BIGINT, requested_service TEXT, requested_node TEXT, requested_options TEXT ) RETURNS TEXT LANGUAGE plpgsql VOLATILE SECURITY DEFINER' \
+    'CREATE FUNCTION northstar_push_disable_owned( requested_user UUID, expected_generation BIGINT, requested_service TEXT, requested_node TEXT ) RETURNS BIGINT LANGUAGE plpgsql VOLATILE SECURITY DEFINER' \
+    'CREATE FUNCTION northstar_push_disable_for_account( requested_user UUID, requested_service TEXT, requested_node TEXT ) RETURNS BIGINT LANGUAGE plpgsql VOLATILE SECURITY DEFINER' \
+    'CREATE FUNCTION northstar_push_expire_attempts(requested_limit INTEGER) RETURNS BIGINT LANGUAGE plpgsql VOLATILE SECURITY DEFINER' \
+    'CREATE FUNCTION northstar_push_claim(requested_user UUID) RETURNS TABLE( claimed_at TIMESTAMPTZ, pending_messages BIGINT, pending_subscriptions BIGINT, delivery_request UUID, delivery_service TEXT, delivery_node TEXT, delivery_options TEXT ) LANGUAGE plpgsql VOLATILE SECURITY DEFINER' \
+    'CREATE FUNCTION northstar_push_mark_unroutable(requested_request UUID) RETURNS BOOLEAN LANGUAGE plpgsql VOLATILE SECURITY DEFINER' \
+    'CREATE FUNCTION northstar_push_complete( requested_request UUID, requested_sender TEXT, requested_success BOOLEAN ) RETURNS TEXT LANGUAGE plpgsql VOLATILE SECURITY DEFINER' \
+    "IF enable_attempts > 30 THEN RETURN 'rate-limited'; END IF;" \
+    "IF registration_count >= 16 THEN RETURN 'quota-exceeded'; END IF;" \
+    "SET next_notification_at = claimed_at + INTERVAL '15 seconds'" \
+    'delivery_request := pg_catalog.gen_random_uuid();' \
+    "eligible.node, claimed_at + INTERVAL '300 seconds', claimed_at);" \
+    "IF attempt_service <> requested_sender THEN RETURN 'sender-mismatch'; END IF;" \
+    'IF requested_limit IS NULL OR requested_limit NOT BETWEEN 1 AND 1024 THEN RETURN 0; END IF;' \
+    'LIMIT requested_limit FOR UPDATE SKIP LOCKED' \
+    'ALTER FUNCTION %I.%s SECURITY DEFINER SET search_path TO pg_catalog, %I, pg_temp' \
+    'REVOKE ALL ON FUNCTION %I.%s FROM PUBLIC'
+do
+    if ! printf '%s\n' "$push_sql" | grep -Fq "$required_fragment"; then
+        echo "migration 0179 push capability is missing: $required_fragment" >&2
+        exit 1
+    fi
+done
+# An owner's enable and disable hold the account at the expected
+# generation; every function takes the account's push advisory lock after
+# the account row, the order the adapter used.
+for repeated_fragment in \
+    'AND account.auth_generation=expected_generation AND NOT account.is_disabled FOR SHARE;:2' \
+    'PERFORM pg_catalog.pg_advisory_xact_lock( pg_catalog.hashtextextended(requested_user::TEXT, 7) );:4' \
+    'PERFORM pg_catalog.pg_advisory_xact_lock( pg_catalog.hashtextextended(attempt_user::TEXT, 7) );:2'
+do
+    fragment=${repeated_fragment%:*}
+    expected=${repeated_fragment##*:}
+    if [ "$(printf '%s\n' "$push_sql" | grep -Fo "$fragment" | wc -l)" -ne "$expected" ]; then
+        echo "migration 0179 push capabilities must hold $expected times: $fragment" >&2
+        exit 1
+    fi
+done
+# Only enable and claim insert, and the functions never touch an account.
+if grep -Eiq '^[[:space:]]*(GRANT|TRUNCATE|DROP)\b|CREATE[[:space:]]+(TABLE|TRIGGER|PROCEDURE)\b|ALTER[[:space:]]+TABLE\b|(UPDATE|DELETE[[:space:]]+FROM)[[:space:]]+users\b' "$push_migration" \
+    || [ "$(grep -Fo 'INSERT INTO push_subscriptions' "$push_migration" | wc -l)" -ne 1 ] \
+    || [ "$(grep -Fo 'INSERT INTO push_delivery_attempts' "$push_migration" | wc -l)" -ne 1 ] \
+    || [ "$(grep -Fo 'INSERT INTO push_enable_rate_limits' "$push_migration" | wc -l)" -ne 1 ] \
+    || [ "$(grep -Fo 'DELETE FROM push_subscriptions' "$push_migration" | wc -l)" -ne 3 ] \
+    || [ "$(grep -Fo 'DELETE FROM push_delivery_attempts' "$push_migration" | wc -l)" -ne 5 ]; then
+    echo "migration 0179 must only add the push capabilities" >&2
+    exit 1
+fi
+echo "migration 0179 moves push registration writes behind typed capabilities"
+
 # Versions 0001-0013 form the published 0.1.0 baseline that predates the 0.2.0
 # development line. They are immutable: SQLx will reject changed content in an
 # existing database, and this repository-side manifest catches the same mistake

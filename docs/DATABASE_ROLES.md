@@ -896,3 +896,23 @@ within one batch of 1 to 10000 rows, skipping rows a live request holds. Every
 mutation writes its audit row in the same transaction. Only digests reach the
 functions: the poll secret, the consumer secret and the package stay outside
 PostgreSQL. The migrator owns the functions.
+
+[Migration `0179`](../migrations/0179_push_capabilities.sql) moves XEP-0357
+push registrations behind seven runtime-only `SECURITY DEFINER` capabilities.
+Grant reconciliation leaves runtime only `SELECT` on `push_subscriptions` and
+`push_delivery_attempts`, for the handoff check, and no privilege on
+`push_enable_rate_limits`. `northstar_push_enable` and
+`northstar_push_disable_owned` lock the account at the expected authorization
+generation; `northstar_push_disable_for_account`, used when the push service
+itself disables a node, holds the account `FOR KEY SHARE`. Every capability
+then serializes on the account's push advisory lock. Enabling enforces the
+30-per-minute limit, counting refused attempts, and the 16-registration quota.
+`northstar_push_claim` counts the account's spooled messages and pending
+subscriptions in one statement and reserves one correlation per due
+registration, deferring its next notification by 15 seconds;
+`northstar_push_expire_attempts` deletes expired correlations within a batch
+of 1 to 1024 rows, skipping rows a live request holds.
+`northstar_push_mark_unroutable` and `northstar_push_complete` settle a
+correlation once; only the registered service completes it, and a permanent
+error removes the registration. Every timestamp is `pg_catalog.now()` under
+the pinned search path.

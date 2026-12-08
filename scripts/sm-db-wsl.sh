@@ -98,3 +98,11 @@ run_exact_ignored \
   auth::omemo_recovery_capabilities::a_consume_is_the_one_authorization_boundary_and_replays_without_teardown
 run_exact_ignored \
   auth::omemo_recovery_capabilities::cleanup_spends_one_bounded_budget_and_skips_held_rows
+run_exact_ignored \
+  message::push_capabilities::registrations_require_the_current_generation_and_stay_within_quota_and_rate
+run_exact_ignored \
+  message::push_capabilities::a_claim_coalesces_each_registration_under_correlations_postgres_issues
+run_exact_ignored \
+  message::push_capabilities::only_the_registered_service_settles_each_correlation_once
+run_exact_ignored \
+  message::push_capabilities::disables_hold_the_owner_generation_and_remove_only_the_named_registrations

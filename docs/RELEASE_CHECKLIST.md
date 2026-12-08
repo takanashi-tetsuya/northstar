@@ -301,9 +301,15 @@ and Docker artifacts and their provenance. They do not repeat source CI.
   `omemo_recovery_poll_capabilities`, and upgrade every node together: older
   processes write and lock recovery rows directly and their OMEMO recovery
   requests and recovery cleanup fail after grant reconciliation.
+- [ ] Apply [migration `0179`](../migrations/0179_push_capabilities.sql),
+  reconcile exact grants, verify that runtime holds `EXECUTE` on the seven
+  `northstar_push_*` capabilities, only `SELECT` on `push_subscriptions` and
+  `push_delivery_attempts` and nothing on `push_enable_rate_limits`, and
+  upgrade every node together: older processes write push rows directly and
+  their push registrations and settlement fail after grant reconciliation.
 - [ ] Run `cargo run --release --locked -- migrate` using only the migrator
-  identity and verify all 177 migrations from `0001` through the current
-  repository maximum `0178`, with `0021` as the sole intentional gap.
+  identity and verify all 178 migrations from `0001` through the current
+  repository maximum `0179`, with `0021` as the sole intentional gap.
 - [ ] Start the final runtime identity and prove startup performs only ledger,
   checksum and authority verification.
 - [ ] Budget one additional PostgreSQL connection per process for the

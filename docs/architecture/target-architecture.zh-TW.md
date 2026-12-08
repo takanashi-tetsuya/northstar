@@ -162,7 +162,7 @@ S34 後（[工程結構藍圖](engineering-structure.zh-TW.md) 5.30）：`Server
 - 必須在同一交易中跨上下文完成的流程（例如帳號刪除與拆除、MUC／MIX 鏡像連結），
   放在 `northstar-workflows`：它取得一個交易，依序呼叫各上下文 `-postgres` 的 `*_in(&mut tx)` 函式（現有程式
   已普遍使用這個形式），鎖順序與原本相同。已知的例子是 MUC／MIX 鏡像連結：`link_mix_muc_by_localpart` 在同一
-  交易中確認同一擁有者後寫入兩邊的資料表。S20 與 S21 確認的例子還有：`PostgresMamRepository`（封存、房間政策與 S2S outbox），以及 `PostgresPubSubRepository`、`db/profile.rs`、`db/pep_roster.rs`（在 pubsub 交易中讀取名冊與隱私資料表）。S22 確認的例子：`RosterTransactionEffects`（名冊交易中取消 PEP 訂閱、寫入 S2S outbox、讀取 MIX 參與者），根 crate 的 `RootRosterEffects` 是它的暫時實作。S23 確認的例子：`AbuseEffects`（金鑰退役時計算其他上下文的引用、清理過期的離線准入），以及帳號、登入與檢舉交易中呼叫的 `northstar_abuse_postgres::transaction`。S24 確認的例子：`AuthenticationEffects`（憑證交易內發布登入 epoch、轉移存活會話、讀封存邊界）。S25 確認的例子：`northstar-workflows` 的帳號生命週期、管理命令、保存與 REST 查詢 repository，帳號刪除時撤銷房間帳號的一步也在其中。S26 確認的例子：`RoomEffects`（房間交易中寫入 S2S outbox、記錄名冊變更、讀封鎖清單、PEP 與 vCard、寫入 MIX 封存），根 crate 的 `RootRoomEffects` 是它的暫時實作；以及 `northstar-workflows` 的 `operation_muc_destroy_repository`（操作日誌、稽核與房間資料表同一交易）與 `sm_teardown_muc_repository`。S27 確認的例子：`message_repository`、`retraction_repository`、`push_repository`、`mam_repository` 都整筆進入 `northstar-workflows`，連同 SQL。完整清單在各上下文的階段中逐一確認，記錄在本節。
+  交易中確認同一擁有者後寫入兩邊的資料表。S20 與 S21 確認的例子還有：`PostgresMamRepository`（封存、房間政策與 S2S outbox），以及 `PostgresPubSubRepository`、`db/profile.rs`、`db/pep_roster.rs`（在 pubsub 交易中讀取名冊與隱私資料表）。S22 確認的例子：`RosterTransactionEffects`（名冊交易中取消 PEP 訂閱、寫入 S2S outbox、讀取 MIX 參與者），根 crate 的 `RootRosterEffects` 是它的暫時實作。S23 確認的例子：`AbuseEffects`（金鑰退役時計算其他上下文的引用、清理過期的離線准入），以及帳號、登入與檢舉交易中呼叫的 `northstar_abuse_postgres::transaction`。S24 確認的例子：`AuthenticationEffects`（憑證交易內發布登入 epoch、轉移存活會話、讀封存邊界）。S25 確認的例子：`northstar-workflows` 的帳號生命週期、管理命令、保存與 REST 查詢 repository，帳號刪除時撤銷房間帳號的一步也在其中。S26 確認的例子：`RoomEffects`（房間交易中寫入 S2S outbox、記錄名冊變更、讀封鎖清單、PEP 與 vCard、寫入 MIX 封存），根 crate 的 `RootRoomEffects` 是它的暫時實作；以及 `northstar-workflows` 的 `operation_muc_destroy_repository`（操作日誌、稽核與房間資料表同一交易）與 `sm_teardown_muc_repository`。S27 確認的例子：`message_repository`、`retraction_repository`、`push_repository`、`mam_repository` 都整筆進入 `northstar-workflows`，連同 SQL。完整清單在各上下文的階段中逐一確認，記錄在本節。S57 盤點全部模組（[工程結構藍圖](engineering-structure.zh-TW.md) 5.53）：只碰一個上下文的帳號刪除收尾租約與兩階段冪等保留移回 `northstar-auth-postgres` 與 `northstar-operations-postgres`；其餘 52 個生產模組都跨上下文，依業務分為帳號與認證、管理與營運、訊息與封存、room、PubSub／profile／名冊、session 與 SM 六群；量測增量編譯後維持一個 crate。
 
 ### 4.6 測試
 
@@ -284,6 +284,9 @@ S34 後（[工程結構藍圖](engineering-structure.zh-TW.md) 5.30）：`Server
   續約，叢集的冪等容量列不再被長交易持有；審核清除先鎖定候選再重新檢查資格；首次登入的歡迎訊息只認領一次，MOTD 清理
   跳過被鎖的列；審核時間取 `clock_timestamp()`。C16 與 C17 的 9 項發現關閉，abuse 與 operations 完成，D 的上下文審計
   全部完成。
+- S57 後（[工程結構藍圖](engineering-structure.zh-TW.md) 5.53）：`northstar-workflows` 只放跨上下文的交易，只碰一個上下文的
+  帳號刪除收尾租約與兩階段冪等保留移回 auth 與 operations 的 `-postgres` crate；`api_control.rs` 依角色拆成取得、租約與
+  編碼三個子模組。增量建置的主要成本在 `northstar-server` binary，拆分 workflows 沒有改善，因此維持一個 crate；E 完成。
 
 ## 5. 遷移順序
 
@@ -325,6 +328,7 @@ S34 後（[工程結構藍圖](engineering-structure.zh-TW.md) 5.30）：`Server
 | S54 C12/C13 語義退出 | 唯讀審計聯邦權威（C12，7 項）與 S2S 傳輸（C13，5 項），修正 outbox 過期與 FIFO 的租約判斷、遲到的 S2S 確認、錯誤對錯誤的守衛、dialback 驗證連線的關閉、stanza 錯誤條件型別、admission 的 stanza 識別與結果、經本地 router 的退回、受監督的 outbox 任務、單向串流的回覆、單一的處置與託管網域、host-meta 的 HTTP framing 與快取擁有權，並完成 S53 留下的 S2S 與元件 listener 的 accept 分類；使用者授權架構負責人選擇各項方案，C13-05 的無 type IQ 由既有驗證處理；另讓 runtime 連線池關閉 JIT | 每個修正都有單元或資料庫測試；不受決定影響的 stanza、錯誤條件與儲存格式不變；沒有 migration；全部門禁與完整 CI 通過。已完成（WP-834–848，見[工程結構藍圖](engineering-structure.zh-TW.md) 5.50） |
 | S55 C14/C15 語義退出 | 唯讀審計上傳寫入權威（C14，7 項）與上傳清理（C15，3 項），修正停用擁有者的預留與寫入、預留爭用與配額的區分、收到本體後的交接重試、續約放棄時的 claim 釋放、後端比對的時機、下載的快取範圍與 S3 沒有記錄版本的 attempt 清理；使用者授權架構負責人選擇各項方案，C14-06、C15-02、C15-03 只寫入文件 | 每個修正都有單元或資料庫測試；不受決定影響的 stanza、錯誤條件與儲存格式不變；migration 0172 只取代兩個既有能力，全部節點一起升級；全部門禁與完整 CI 通過。已完成（WP-849–853，見[工程結構藍圖](engineering-structure.zh-TW.md) 5.51） |
 | S56 C16/C17 語義退出 | 唯讀審計防濫用（C16，4 項）與營運（C17，5 項），修正狀態忙碌的可重試回應、首次使用列的重新鎖定、審核清除的鎖後重新檢查、歡迎訊息的單次認領與 MOTD 清理、審核時間，以及舉報、申訴、管理命令與保留政策的兩階段冪等保留；使用者授權架構負責人選擇各項方案，C16-03、C16-04、C17-05 只寫入文件 | 每個修正都有單元或資料庫測試；不受決定影響的 stanza、錯誤條件與儲存格式不變；沒有 migration，混版期間舊節點照常處理新節點的保留；全部門禁與完整 CI 通過。已完成（WP-855–860，見[工程結構藍圖](engineering-structure.zh-TW.md) 5.52） |
+| S57 `northstar-workflows` 範圍審查（E） | 先只移動地拆分 `api_control.rs`，再盤點 `northstar-workflows` 每個模組碰到的上下文：只碰一個上下文的移回該上下文的 `-postgres` crate，跨上下文的模組量測拆分前後的增量編譯與依賴扇入，沒有改善就不拆 | 只移動檢查通過；沒有行為、wire、儲存或 migration 的變更；兩個模組移出，其餘 52 個生產模組確認跨上下文，量測後維持一個 crate；全部門禁與完整 CI 通過。已完成（WP-861–866，見[工程結構藍圖](engineering-structure.zh-TW.md) 5.53） |
 
 與其他計劃的關係：模組化執行計劃的 C1（PubSub）與 C2（MAM）是語義上的重構，在對應上下文搬進新 crate 後於新
 結構中進行；D1 由 S18 與 S30 吸收；R1–R3 不受影響。

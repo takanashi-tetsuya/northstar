@@ -158,6 +158,7 @@ WP-495 後，operation runtime 的現行位置為
 | S54 C12/C13 語義退出 | WP-834–848 | 架構負責人唯讀審計聯邦權威（C12 的 7 項）與 S2S 傳輸（C13 的 5 項，報告不入庫）後修正：outbox 過期與 FIFO 依租約判斷（WP-834）；遲到與失去租約的 S2S 確認先套用（WP-835）；不以錯誤回覆錯誤（WP-836）；dialback 驗證連線正常關閉（WP-837）；型別化的 stanza 錯誤條件（WP-838）；admission 的 stanza 識別與型別化結果（WP-839）；放棄的 stanza 經本地 router 退回（WP-840）；受監督的 `federation outbox` 任務（WP-841）；未協商 bidi 的回覆經 outbox（WP-842）；outbox 處置與託管網域只定義一次（WP-843）；host-meta 的 HTTP framing 移到 S2S edge（WP-844）、快取歸節點擁有（WP-845）；S2S 與元件 listener 的 accept 分類（WP-847，S53 的延續）；維護：runtime 連線池關閉 JIT（WP-846）；記錄階段（WP-848）。盤點見 5.50 | C12 與 C13 的 12 項發現關閉（C13-05 的無 type IQ 由既有驗證處理）；新增 13 個單元與整合測試，以及 2 個 ignored 資料庫測試，資料庫測試登記在 CI 執行的既有 runner，合併前在本機 PostgreSQL 全部通過；workspace 測試原有名稱除了 WP-835、WP-838 隨行為改名的 2 個之外全部保留（2 個 host-meta 測試隨 WP-844 移到 S2S edge）；全部門禁、Python 腳本測試、離線 CI、本機 PostgreSQL protocol integration 與聯邦、MIX 聯邦壓力測試通過 |
 | S55 C14/C15 語義退出 | WP-849–853 | 架構負責人唯讀審計上傳寫入權威（C14 的 7 項）與上傳清理（C15 的 3 項，報告不入庫）後修正：停用擁有者的預留與 claim 及型別化的預留結果（WP-849，migration 0172）；收到本體後的交接對 `55P03` 有界重試（WP-850）；續約放棄時釋放 claim、讀本體前檢查後端、下載只允許私有快取（WP-851）；S3 沒有記錄版本的 attempt 以 HEAD 解析後精確刪除（WP-852）；文件與記錄階段（WP-853）。盤點見 5.51 | C14 與 C15 的 10 項發現關閉（C14-06、C15-02、C15-03 只寫入文件）；新增 3 個單元測試與 1 個 ignored 資料庫測試，資料庫測試登記在 CI 執行的既有 runner，合併前在本機 PostgreSQL 全部通過；workspace 測試原有名稱除了 WP-852 隨行為改名的 1 個之外全部保留；全部門禁、Python 腳本測試、離線 CI、本機 PostgreSQL protocol integration 與聯邦、MIX 聯邦壓力測試通過 |
 | S56 C16/C17 語義退出 | WP-855–860 | 架構負責人唯讀審計防濫用（C16 的 4 項）與營運（C17 的 5 項，報告不入庫）後修正：反濫用狀態忙碌在 HTTP 與 XMPP 回可重試的結果（WP-855）；首次使用的狀態列與挑戰視窗被清理刪除時重新建立並鎖定（WP-856）；審核清除先鎖定候選再以第二個語句重新檢查資格，審核時間用 `clock_timestamp()`（WP-857）；歡迎訊息以 `ON CONFLICT DO NOTHING` 認領、MOTD 清理跳過被鎖的列（WP-858）；舉報、申訴、管理命令與保留政策的 `Idempotency-Key` 先在短交易保留，業務交易以 lease token 續約（WP-859）；文件與記錄階段（WP-860）。盤點見 5.52 | C16 與 C17 的 9 項發現關閉（C16-03、C16-04、C17-05 只寫入文件）；新增 2 個單元測試與 1 個 ignored 資料庫測試，既有的審核清除資料庫測試加一個斷言，資料庫測試登記在 CI 執行的既有 runner，合併前在本機 PostgreSQL 全部通過；workspace 測試原有名稱全部保留；沒有 migration；全部門禁、Python 腳本測試、離線 CI、本機 PostgreSQL protocol integration 與聯邦、MIX 聯邦壓力測試通過 |
+| S57 `northstar-workflows` 範圍審查（E） | WP-861–866 | 先只移動地把 `northstar-operations-postgres` 的 `api_control.rs`（1,458 行）拆成 `acquire.rs`、`lease.rs`、`codec.rs` 三個子模組（WP-861）；盤點 `northstar-workflows` 的 54 個生產模組，只碰一個上下文的帳號刪除收尾租約移到 `northstar-auth-postgres`（WP-862）、兩階段冪等保留移到 `northstar-operations-postgres`（WP-863）；修正保留租約常數的註解（WP-864）；量測增量編譯與依賴扇入後決定維持一個 workflow crate；S56 推送後 CI 的 RustSec 與 cargo-deny 因新公告失敗，把 serde_json 升到 1.0.157（WP-865）；記錄階段（WP-866）。盤點見 5.53 | 只移動檢查通過；除了 serde_json 的修補版之外沒有行為、wire、儲存、設定或 migration 的變更；workspace 測試 4,311 個，名稱全部保留；全部門禁、Python 腳本測試、離線 CI、本機 PostgreSQL protocol integration 與聯邦、MIX 聯邦壓力測試通過 |
 
 獨立於結構工作的已知缺陷另以 `BUG-xx` 工作包處理。BUG-01（`operation_runtime::run_one`
 取消時 lease heartbeat 未停止）已修正；修正會讓檔案超過行數預算，因此先以 WP-31 把該檔測試
@@ -2986,6 +2987,94 @@ workspace 測試由 4,308 個增為 4,311 個（ignored 由 646 個增為 647 �
 WP-859 改寫一個既有資料庫測試的斷言以符合不等待被持有的記錄（重試立即回進行中），名稱不變。
 Cargo.lock 仍是 485 個套件，沒有 migration，共 171 項。
 
+### 5.53 S57 盤點：`northstar-workflows` 範圍審查（`733ccff51d360357d3e8ca390c76bbe8ac4f1967`）
+
+S57 依[後續路線圖](next-steps-roadmap.zh-TW.md) 5.5 處理 E。規則：一個模組在一個交易內只碰一個上下文的資料表，就移回該
+上下文的 `-postgres` crate；真正跨上下文的模組，只有在拆分後增量編譯或依賴扇入有改善時，才依業務群組拆成數個 workflow
+crate。S56 的兩階段保留讓 `api_control.rs` 長到 1,458 行，先只移動地拆分。Codex 額度用盡且 agy 不可用，修改由架構負責人
+直接實作（第 6 節第 11 點）。WP-861–865 依序疊在一條鏈上；WP-866 記錄階段。
+
+| WP | 內容 |
+| --- | --- |
+| WP-861 | `northstar-operations-postgres` 的 `api_control.rs` 依角色只移動地拆成三個子模組：`acquire.rs`（改密重播的唯讀查詢、以請求的租約取得、兩階段保留與已有記錄時的回答）、`lease.rs`（續約、防濫用標記、釋放與讓出、綁定工作階段與行動者、完成回應與過期清理）、`codec.rs`（請求與重播標頭的驗證、密封的重播信封）。金鑰環、記錄型別與 test-support 的 impl 留在父模組，父模組以原路徑轉出全部公開項目；codec 的 7 個函式改為 `pub(super)`，只移動檢查的 69 個項目通過 |
+| WP-862 | `account_deletion.rs`（帳號刪除請求的收尾租約：取得、續約與釋放）只讀寫 auth 擁有的 `account_deletion_requests` 與 `users`，原樣移到 `northstar_auth_postgres::account_deletion`；workflows 的帳號 repository 與資料庫測試改由新路徑呼叫，不留相容轉出，模組註解以 crate 路徑指名要求租約的 workflows 函式 |
+| WP-863 | WP-859 的 `idempotency_reservation.rs`（提交保留、在業務交易內續約、沒有提交回應時釋放）只使用 `northstar-operations-postgres` 的冪等儲存與 operations-core 的型別，移到 `northstar_operations_postgres::idempotency_reservation`，7 個 `pub(crate)` 項目改為 `pub`；舉報、保留政策與管理變更的 repository 改由新路徑呼叫 |
+| WP-864 | `IDEMPOTENCY_RESERVATION_LEASE_SECONDS` 的註解仍說保留租約限制業務交易失敗回滾後重試的等待；WP-859 起每個 `reserve_idempotency_in_tx` 的呼叫者都經 `settle` 在沒有提交回應時釋放保留，註解改為只有程序在兩個交易之間停止或釋放失敗時才有作用 |
+| WP-865 | S56 推送後 CI 的 RustSec 與 cargo-deny 因 2026-12-06 的兩個公告失敗：RUSTSEC-2026-0650（含原始值標記的輸入繞過 128 層巢狀上限，解析 `Value` 時可 stack overflow）與 RUSTSEC-2026-0649（從 `Map` 反序列化的 `RawValue` 未驗證）。workspace 經依賴啟用 `raw_value`，伺服器解析用戶端 JSON；`Cargo.lock` 與 fuzz 的 lock 把 serde_json 由 1.0.151 升到修補版 1.0.157（使用者同意，2026-12-08），依賴版本不變，manifest 不變；CHANGELOG 記錄 |
+| WP-866 | 記錄盤點、量測與維持一個 crate 的決定；目標架構第 4.5 節補上盤點；記錄階段 |
+
+盤點：S56 後 `northstar-workflows` 有 56 個頂層模組（54 個生產模組、2 個測試模組），以每個模組匯入的上下文 crate 與 SQL
+直接引用的資料表判斷它碰了哪些上下文。只碰一個上下文的只有 `account_deletion`（auth）與 `idempotency_reservation`
+（operations），已移出。另有 8 個模組只匯入一個上下文的 crate，實際仍跨上下文，留在 workflows：
+
+- `abuse_effects`：金鑰退役時計算 message 與 room 資料表中的引用，清理過期的離線准入。
+- `retention`：依 operations 的保留政策與 legal hold 清除封存、離線訊息、MUC 訊息與 SM 暫存。
+- `metrics_snapshot_repository`：在一個唯讀快照中讀 operations、聯邦 outbox 與 session 容量的資料表。
+- `pep_roster`：PEP 的交易內讀 `users` 與名冊。
+- `privacy`：名冊的隱私清單加上 session 的 SQL 函式。
+- `sm_teardown_repository`：以 workflows 的 `sm` 模組實作 session 的 teardown port，`sm` 在同一交易處理 SM 暫存與 room
+  的 MIX 投遞資料。
+- `operation_admin_repository`、`report_moderation_repository`：經 `AdminMutationStore` 在同一交易內以 auth 授權。
+
+其餘 44 個生產模組都匯入兩個以上上下文的 crate。若要拆分，52 個生產模組依業務分成六群：
+
+| 群組 | 模組 | 個數 |
+| --- | --- | --- |
+| 帳號與認證 | `account_lifecycle`、`account_repository`、`authentication_effects`、`http_login_repository`、`password_change_repository`、`identity_migration`、`session_authority_sweep_repository`、`abuse_effects` | 8 |
+| 管理與營運 | `account_admin_repository`、`admin_accounts`、`admin_command_repository`、`admin_dispatch_repository`、`admin_mutations`、`api_pages`、`api_queries`、`background_housekeeping_repository`、`governance_repository`、`invitation_admin_repository`、`maintenance_repository`、`metrics_snapshot_repository`、`operation_admin_repository`、`operation_muc_destroy_repository`、`readiness_repository`、`report_moderation_repository`、`report_repository`、`retention`、`retention_policy_repository`、`upload_admin_repository` | 20 |
+| 訊息與封存 | `message_admission_port`、`message_policy`、`message_repository`、`personal_history`、`retraction_repository`、`push_repository`、`mam_repository`、`mam_room`、`mix_archive` | 9 |
+| room | `room_effects`、`muc_delivery_repository`、`sm_teardown_muc_repository` | 3 |
+| PubSub、profile 與名冊 | `pubsub_repository`、`profile`、`pep_roster`、`roster`、`presence_repository`、`privacy` | 6 |
+| session 與 SM | `sm`、`sm_repository`、`sm_suspension`、`sm_teardown_repository`、`sm_teardown_presence_repository`、`authority_listener` | 6 |
+
+群組之間互相呼叫：帳號 repository 呼叫名冊與帳號生命週期，管理命令呼叫帳號生命週期與名冊，MUC 投遞與 SM repository
+呼叫隱私與 SM，`pep_roster` 呼叫身分 migration 與名冊。拆成數個 crate 需要先抽出共用的基礎 workflow crate。
+
+扇入與扇出：生產程式中依賴 `northstar-workflows` 的只有根 crate `northstar-server`；`northstar-s2s`、`northstar-db-it`、
+`northstar-data-tools` 與根 crate 的測試以 dev 依賴（`test-support`）使用它。它本身依賴 42 個 workspace crate（各上下文的
+core、application 與 `-postgres`，以及部分平台與 kernel crate）。
+
+量測（dev profile，共用 target，`cargo build --timings --bin northstar-server`，每種修改一次，修改後還原）：
+
+| 修改 | workflows | 其他重建的 crate | `northstar-server` binary | 總時間 |
+| --- | --- | --- | --- | --- |
+| 只 touch workflows 的 `lib.rs` | 0.86 s | 無 | 3.25 s | 4.4 s |
+| workflows 新增一個公開函式 | 1.20 s | 無 | 3.66 s | 5.1 s |
+| workflows 一個函式本體（`pubsub_repository/pubsub_ports.rs` 的字串） | 1.08 s | 無 | 17.98 s | 19.3 s |
+| `northstar-pubsub-postgres` 一個函式本體（`outbox.rs` 的字串） | 1.21 s | pubsub-postgres 0.42 s | 18.05 s | 19.8 s |
+| `cargo clean -p northstar-workflows` 後重建 workflows | 7.40 s | | | |
+
+全量重建 workflows 的 7.40 秒與 `northstar-room-postgres`（7.61 秒）相近，不是建置的瓶頸。
+
+決定：維持一個 crate，不拆。
+
+- 函式本體修改約 19 秒，其中 workflows 只佔 1.1–1.2 秒，約 18 秒是 `northstar-server` binary 的 codegen 與連結；拆成數個
+  workflow crate 最多省下那 1 秒的一部分，binary 的成本不變。
+- 生產扇入只有根 crate，拆分不會讓任何下游少重建。
+- 群組之間互相呼叫，拆分要再抽出共用的基礎 crate，增加 manifest、層級規則與目錄的維護成本。
+
+依路線圖 5.5「拆分前後量測，沒有改善就不拆」。增量建置的主要成本在 binary；若要縮短，下一步是量測 binary 的 codegen 與
+連結各佔多少，而不是拆分 workflows。
+
+讀寫規則：
+
+- `northstar-workflows` 只放跨上下文的交易與 port 組合；新模組若只碰一個上下文，放在該上下文的 `-postgres` crate。
+- 判斷時同時看匯入的上下文 crate 與 SQL 直接引用的資料表：只匯入一個上下文 crate 的模組仍可能跨上下文（上面的 8 個）。
+
+部署：沒有 migration、設定、wire、儲存格式或叢集契約的變更；除了 serde_json 的修補（WP-865）之外線上行為不變。
+
+尚未處理：auth-core 憑證紀錄與串流 local route 的 i64 世代、認證 DTO 的帳號名稱與 JID（5.49）；叢集確切 IQ 的信封仍不帶
+請求者的帳號與連線 fence；`clippy::too_many_arguments` 豁免改成參數結構。下一階段是 F（服務能力收斂，`ARCH-SVC`），
+I 可隨時插入。
+
+S57 後最大的生產檔是 `northstar-session-postgres` 的 `capacity.rs`（1,391 行），其次是 `northstar-message-core` 的
+`jingle.rs`（1,376 行）；`api_control.rs` 由 1,458 行降為 438 行，子模組 `acquire.rs` 571 行（含 WP-864 的註解）、
+`lease.rs` 327 行、`codec.rs` 163 行。`northstar-workflows` 由 56 個模組、38,841 行減為 54 個模組、38,520 行；
+`northstar-auth-postgres` 新增 201 行的 `account_deletion.rs`，`northstar-operations-postgres` 新增 135 行的
+`idempotency_reservation.rs`；最大的測試檔仍是 `stage4_replay/tests.rs`（2,742 行）。workspace 測試 4,311 個（ignored
+647 個，其中 510 個在 `northstar-db-it`），沒有新增或改名的測試。Cargo.lock 仍是 485 個套件（serde_json 1.0.157），沒有 migration，
+共 171 項。
+
 ## 6. 委派與驗收協議
 
 角色：**架構負責人**撰寫 WP 規格、執行全部驗證並審閱差異；**程式修改**由 Antigravity CLI（`agy`）執行，S8–S13 改由 Codex CLI 執行（第 8 點），S14 起回到 agy（第 9 點），S31 的 WP-483 起 agy 額度用盡，再改由 Codex CLI 執行（第 10 點）。
@@ -4125,3 +4214,9 @@ Stage 證據仍綁定其原提交。
 | WP-858 | 完成：首次登入的歡迎訊息以 `ON CONFLICT DO NOTHING` 認領一次，同帳號的並發首次登入不再失敗；MOTD 清理 `SKIP LOCKED`（C17-03） | 見 `git log --grep '\[WP-858\]'` |
 | WP-859 | 完成：舉報、申訴、管理命令與保留政策的 `Idempotency-Key` 先在短交易提交 5 秒的保留，業務交易以 lease token 續約，被接手或記錄被他人持有時回進行中，不等待；沒有提交回應時釋放保留，不留冪等記錄（C17-01） | 見 `git log --grep '\[WP-859\]'` |
 | WP-860 | 完成：C16-03、C16-04、C17-05 寫入反濫用與審核文件；記錄 S56 的階段與盤點（5.52）、目標架構第 4、5 節、執行計劃的 C16／C17 列、已知問題的 `ARCH-ABUSE-OPERATIONS-AUTHORITY`、CHANGELOG 與路線圖的狀態。WP-855–859 接成一條鏈驗證：fmt、clippy、受影響 8 個 crate 的單獨建置與測試、workspace 測試（4,311 個）與名稱比對、全部門禁與 Python 腳本測試等於基準、Stage 4 lanes、fuzz 的 `--locked` 檢查、node 腳本測試、離線 CI、本機 PostgreSQL 上 13 個資料庫 runner、5 個 PostgreSQL protocol integration 腳本，以及聯邦與 MIX 聯邦壓力測試。接鏈的資料庫 runner 抓到兩類問題：`registration_commits_one_reservation_before_guard_and_rejects_before_password_preparation` 斷言重試等待被持有的記錄（現在立即回進行中），改寫斷言、名稱不變，並把被持有記錄的回應由忙碌改為進行中，與文件一致；`command_port_rolls_back_without_response_and_reauthorizes_replays` 與 `governance_ports_replay_before_cursor_validation_and_bound_exports_before_commit` 斷言失敗的請求不留冪等記錄與稽核，而兩階段後失敗的請求留下保留記錄，以同一個 key 修正後的重試會收到指紋衝突，因此改為沒有提交回應就以 lease token 釋放保留，兩個測試不變。修正併入 WP-859，之後整條鏈重跑通過 | 見 `git log --grep '\[WP-860\]'` |
+| WP-861 | 完成：`northstar-operations-postgres` 的 `api_control.rs` 只移動地拆成 `acquire.rs`、`lease.rs`、`codec.rs`，父模組以原路徑轉出公開項目 | 見 `git log --grep '\[WP-861\]'` |
+| WP-862 | 完成：帳號刪除的收尾租約由 `northstar-workflows` 移到 `northstar-auth-postgres`，不留相容轉出 | 見 `git log --grep '\[WP-862\]'` |
+| WP-863 | 完成：兩階段冪等保留由 `northstar-workflows` 移到 `northstar-operations-postgres`，與冪等儲存同處 | 見 `git log --grep '\[WP-863\]'` |
+| WP-864 | 完成：保留租約常數的註解改為只在程序停止或釋放失敗時有作用，連到 `settle` | 見 `git log --grep '\[WP-864\]'` |
+| WP-865 | 完成：serde_json 升到 1.0.157，修補 RUSTSEC-2026-0649、0650，兩個 lockfile 對齊 | 見 `git log --grep '\[WP-865\]'` |
+| WP-866 | 完成：記錄 S57 的盤點、量測與維持一個 crate 的決定（5.53）、目標架構第 4.5 節與第 5 節、執行計劃與路線圖的狀態。WP-861–865 接成一條鏈驗證：fmt、clippy、受影響 7 個 crate 的單獨建置與測試、workspace 測試（4,311 個）與名稱比對、全部門禁與 Python 腳本測試等於基準、Stage 4 lanes、fuzz 的 `--locked` 檢查、node 腳本測試、離線 CI、本機 PostgreSQL 上 11 個資料庫 runner、5 個 PostgreSQL protocol integration 腳本，以及聯邦與 MIX 聯邦壓力測試 | 見 `git log --grep '\[WP-866\]'` |

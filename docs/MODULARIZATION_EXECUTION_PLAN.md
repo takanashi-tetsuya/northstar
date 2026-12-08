@@ -17,6 +17,10 @@ Northstar is split into protocol libraries that hold no capabilities, narrow
 application services, repository adapters and network or HTTP edges that each
 own their surface. The split follows authority and transaction ownership, not
 file size. The root binary is the composition root and process supervisor.
+Transactions that span contexts live in `northstar-workflows`; a module whose
+transaction touches one context belongs to that context's adapter crate.
+S57 moved the two such modules out and kept the workflows crate whole,
+because measured incremental builds are dominated by the server binary.
 
 ```text
 composition root

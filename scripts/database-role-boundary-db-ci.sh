@@ -2642,6 +2642,90 @@ PSQL
 [[ "$login_epoch_capability_bounds_ok" == 't' ]] \
   || fail '0175 login epoch capabilities accepted an invalid request'
 
+# Migration 0176: only runtime executes the five account deletion lease
+# capabilities, which the migrator owns, pinned to the installation schema;
+# runtime keeps SELECT on account_deletion_requests for the pending-deletion
+# checks and no other table or column privilege.
+deletion_lease_capabilities_acl_ok=$(control_psql --dbname="$database_name" \
+  --tuples-only --no-align <<'PSQL'
+SELECT pg_catalog.count(*)=5
+   AND pg_catalog.bool_and(
+         routine.prosecdef
+     AND routine.provolatile='v'
+     AND pg_catalog.pg_get_userbyid(routine.proowner)='northstar_migrator'
+     AND routine.proconfig=ARRAY['search_path=pg_catalog, public, pg_temp']::pg_catalog.text[]
+     AND pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
+     AND NOT EXISTS (
+       SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
+        WHERE acl.grantee=0 OR (acl.grantee<>routine.proowner AND NOT (
+          pg_catalog.pg_get_userbyid(acl.grantee)='northstar_runtime'
+          AND acl.privilege_type='EXECUTE' AND NOT acl.is_grantable
+        ))
+     )
+   )
+   AND pg_catalog.has_table_privilege(
+     'northstar_runtime','public.account_deletion_requests','SELECT')
+   AND NOT EXISTS (
+     SELECT 1
+       FROM pg_catalog.unnest(ARRAY[
+         'INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER'
+       ]::pg_catalog.text[]) AS privilege(name)
+      WHERE pg_catalog.has_table_privilege(
+        'northstar_runtime','public.account_deletion_requests',privilege.name)
+   )
+   AND NOT EXISTS (
+     SELECT 1
+       FROM pg_catalog.unnest(ARRAY[
+         'INSERT','UPDATE','REFERENCES'
+       ]::pg_catalog.text[]) AS privilege(name)
+      WHERE pg_catalog.has_any_column_privilege(
+        'northstar_runtime','public.account_deletion_requests',privilege.name)
+   )
+  FROM pg_catalog.pg_proc routine
+ WHERE routine.oid IN (
+   'public.northstar_account_deletion_claim(uuid,uuid,int4)'::pg_catalog.regprocedure,
+   'public.northstar_account_deletion_renew(uuid,uuid,int4)'::pg_catalog.regprocedure,
+   'public.northstar_account_deletion_claim_due(int4,uuid,int4)'::pg_catalog.regprocedure,
+   'public.northstar_account_deletion_release(uuid,uuid,text)'::pg_catalog.regprocedure,
+   'public.northstar_account_deletion_hold(uuid,uuid)'::pg_catalog.regprocedure
+ );
+PSQL
+)
+[[ "$deletion_lease_capabilities_acl_ok" == 't' ]] \
+  || fail '0176 account deletion lease capabilities are not exact runtime-only definers'
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime raw account deletion request write' \
+  "UPDATE public.account_deletion_requests SET recovery_after='infinity' WHERE false"
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime raw account deletion request removal' \
+  'DELETE FROM public.account_deletion_requests WHERE false'
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime raw account deletion request row lock' \
+  'SELECT 1 FROM public.account_deletion_requests WHERE false FOR UPDATE'
+# Runtime reaches the capabilities, and they refuse out-of-bounds leases and
+# batches, an unknown request and a malformed error code.
+deletion_lease_capability_bounds_ok=$(psql_as "$runtime_role" "$runtime_password" \
+  --tuples-only --no-align <<'PSQL'
+SELECT NOT EXISTS (SELECT 1 FROM public.northstar_account_deletion_claim(
+         '00000000-0000-0000-0000-0000000d0001','00000000-0000-0000-0000-0000000d0002',29))
+   AND NOT EXISTS (SELECT 1 FROM public.northstar_account_deletion_claim(
+         '00000000-0000-0000-0000-0000000d0001','00000000-0000-0000-0000-0000000d0002',60))
+   AND NOT public.northstar_account_deletion_renew(
+         '00000000-0000-0000-0000-0000000d0001','00000000-0000-0000-0000-0000000d0002',3601)
+   AND NOT EXISTS (SELECT 1 FROM public.northstar_account_deletion_claim_due(
+         129,'00000000-0000-0000-0000-0000000d0002',60))
+   AND NOT public.northstar_account_deletion_release(
+         '00000000-0000-0000-0000-0000000d0001','00000000-0000-0000-0000-0000000d0002',E'bad\ncode')
+   AND NOT public.northstar_account_deletion_hold(
+         '00000000-0000-0000-0000-0000000d0001','00000000-0000-0000-0000-0000000d0002');
+PSQL
+)
+[[ "$deletion_lease_capability_bounds_ok" == 't' ]] \
+  || fail '0176 account deletion lease capabilities accepted an invalid request'
+
 users_acl_ok=$(control_psql --dbname="$database_name" --tuples-only --no-align <<'PSQL'
 SELECT pg_catalog.has_table_privilege('northstar_runtime','public.users','SELECT')
    AND NOT pg_catalog.has_table_privilege('northstar_runtime','public.users','INSERT')

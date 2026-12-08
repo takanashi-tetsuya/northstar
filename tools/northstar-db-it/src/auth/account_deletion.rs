@@ -5,6 +5,7 @@ use northstar_workflows::account_lifecycle::{AccountDeletionFederation, LeasedDe
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
+mod capabilities;
 mod federation;
 
 /// The deletion federation of the `example.test` test server and the

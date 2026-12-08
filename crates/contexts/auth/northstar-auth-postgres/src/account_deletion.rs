@@ -15,12 +15,14 @@ use uuid::Uuid;
 
 pub use northstar_auth_application::account::DeletionRecoveryJob as AccountDeletionJob;
 
-fn ensure_lease_seconds(lease_seconds: i64) -> Result<()> {
+/// Validate a lease length; migration 0176's capabilities refuse the same
+/// bounds, so this only turns a caller bug into an error instead of a no-op.
+fn lease_seconds_arg(lease_seconds: i64) -> Result<i32> {
     anyhow::ensure!(
         (30..=3_600).contains(&lease_seconds),
         "invalid deletion claim lease"
     );
-    Ok(())
+    i32::try_from(lease_seconds).context("invalid deletion claim lease")
 }
 
 /// Lease one account's committed deletion request for the client path,
@@ -44,29 +46,12 @@ pub async fn claim_account_deletion_job_with(
     user_id: Uuid,
     lease_seconds: i64,
 ) -> Result<DeletionClaim> {
-    ensure_lease_seconds(lease_seconds)?;
+    let lease_seconds = lease_seconds_arg(lease_seconds)?;
     let claim_token = entropy.deletion_claim();
+    // Migration 0176: the capability locks the request row, leases it only
+    // when no unexpired lease is held, and counts the attempt.
     let row = sqlx::query(
-        "WITH target AS (
-             SELECT request.user_id,
-                    (request.claim_until IS NULL
-                     OR request.claim_until <= clock_timestamp()) AS claimable
-               FROM account_deletion_requests AS request
-              WHERE request.user_id=$1
-              FOR UPDATE
-         ), claimed AS (
-             UPDATE account_deletion_requests AS request
-                SET claim_token=$2,
-                    claim_until=clock_timestamp() + $3 * INTERVAL '1 second',
-                    attempts=request.attempts+1
-               FROM target
-              WHERE request.user_id=target.user_id AND target.claimable
-          RETURNING request.attempts
-         )
-         SELECT users.username,target.claimable,claimed.attempts
-           FROM target
-           JOIN users ON users.id=target.user_id
-           LEFT JOIN claimed ON TRUE",
+        "SELECT claimed,username,attempts FROM northstar_account_deletion_claim($1,$2,$3)",
     )
     .bind(user_id)
     .bind(claim_token)
@@ -78,7 +63,7 @@ pub async fn claim_account_deletion_job_with(
         return Ok(DeletionClaim::Missing);
     };
     Ok(match row.get::<Option<i32>, _>("attempts") {
-        Some(attempts) if row.get::<bool, _>("claimable") => DeletionClaim::Claimed(
+        Some(attempts) if row.get::<bool, _>("claimed") => DeletionClaim::Claimed(
             AccountDeletionJob::from_lease(user_id, row.get("username"), claim_token, attempts),
         ),
         _ => DeletionClaim::Held,
@@ -92,20 +77,14 @@ pub async fn renew_account_deletion_job(
     job: &AccountDeletionJob,
     lease_seconds: i64,
 ) -> Result<bool> {
-    ensure_lease_seconds(lease_seconds)?;
-    Ok(sqlx::query(
-        "UPDATE account_deletion_requests
-            SET claim_until=clock_timestamp() + $3 * INTERVAL '1 second'
-          WHERE user_id=$1 AND claim_token=$2 AND claim_until > clock_timestamp()",
-    )
-    .bind(job.user_id)
-    .bind(job.claim_token())
-    .bind(lease_seconds)
-    .execute(pool)
-    .await
-    .context("could not renew the account-deletion lease")?
-    .rows_affected()
-        == 1)
+    let lease_seconds = lease_seconds_arg(lease_seconds)?;
+    sqlx::query_scalar::<_, bool>("SELECT northstar_account_deletion_renew($1,$2,$3)")
+        .bind(job.user_id)
+        .bind(job.claim_token())
+        .bind(lease_seconds)
+        .fetch_one(pool)
+        .await
+        .context("could not renew the account-deletion lease")
 }
 
 pub async fn claim_account_deletion_jobs(
@@ -125,26 +104,13 @@ pub async fn claim_account_deletion_jobs_with(
     lease_seconds: i64,
 ) -> Result<Vec<AccountDeletionJob>> {
     anyhow::ensure!((1..=128).contains(&limit), "invalid deletion claim limit");
-    ensure_lease_seconds(lease_seconds)?;
+    let limit = i32::try_from(limit).context("invalid deletion claim limit")?;
+    let lease_seconds = lease_seconds_arg(lease_seconds)?;
     let claim_token = entropy.deletion_claim();
+    // Migration 0176: the capability skips requests another finalizer is
+    // judging and leases due, unleased requests under one batch token.
     let rows = sqlx::query(
-        "WITH candidates AS (
-             SELECT request.user_id
-               FROM account_deletion_requests AS request
-              WHERE request.recovery_after <= clock_timestamp()
-                AND (request.claim_until IS NULL OR request.claim_until <= clock_timestamp())
-              ORDER BY request.recovery_after,request.requested_at,request.user_id
-              LIMIT $1
-              FOR UPDATE SKIP LOCKED
-         )
-         UPDATE account_deletion_requests AS request
-            SET claim_token=$2,
-                claim_until=clock_timestamp() + $3 * INTERVAL '1 second',
-                attempts=request.attempts+1
-           FROM candidates,users
-          WHERE request.user_id=candidates.user_id
-            AND users.id=request.user_id
-         RETURNING request.user_id,users.username,request.attempts",
+        "SELECT user_id,username,attempts FROM northstar_account_deletion_claim_due($1,$2,$3)",
     )
     .bind(limit)
     .bind(claim_token)
@@ -178,24 +144,14 @@ pub async fn release_account_deletion_job(
     );
     // A bounded exponential retry keeps a broken storage or SM dependency from
     // becoming a tight database loop. The durable row remains visible to
-    // operators while another process may claim it after this delay.
-    let exponent = u32::try_from(job.attempts().clamp(1, 10)).unwrap_or(10);
-    let retry_seconds = 2_i64.saturating_pow(exponent).clamp(2, 3_600);
-    Ok(sqlx::query(
-        "UPDATE account_deletion_requests
-            SET claim_token=NULL,
-                claim_until=NULL,
-                recovery_after=clock_timestamp() + $3 * INTERVAL '1 second',
-                last_error_code=$4
-          WHERE user_id=$1 AND claim_token=$2",
-    )
-    .bind(job.user_id)
-    .bind(job.claim_token())
-    .bind(retry_seconds)
-    .bind(error_code)
-    .execute(pool)
-    .await
-    .context("could not release durable account-deletion recovery job")?
-    .rows_affected()
-        == 1)
+    // operators while another process may claim it after this delay, which
+    // migration 0176's capability derives from the row's own attempt count
+    // (2^attempts seconds, clamped to 2..1024).
+    sqlx::query_scalar::<_, bool>("SELECT northstar_account_deletion_release($1,$2,$3)")
+        .bind(job.user_id)
+        .bind(job.claim_token())
+        .bind(error_code)
+        .fetch_one(pool)
+        .await
+        .context("could not release durable account-deletion recovery job")
 }

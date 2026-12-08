@@ -282,9 +282,15 @@ and Docker artifacts and their provenance. They do not repeat source CI.
   stages, and upgrade every node together: older processes write the epoch
   tables directly and their user-agent logins fail after grant
   reconciliation.
+- [ ] Apply [migration `0176`](../migrations/0176_account_deletion_lease_capabilities.sql),
+  reconcile exact grants, verify that runtime holds `EXECUTE` on the five
+  `northstar_account_deletion_*` lease capabilities and only `SELECT` on
+  `account_deletion_requests`, and upgrade every node together: older
+  processes update and lock the requests directly and their deletion
+  finalizers fail after grant reconciliation.
 - [ ] Run `cargo run --release --locked -- migrate` using only the migrator
-  identity and verify all 174 migrations from `0001` through the current
-  repository maximum `0175`, with `0021` as the sole intentional gap.
+  identity and verify all 175 migrations from `0001` through the current
+  repository maximum `0176`, with `0021` as the sole intentional gap.
 - [ ] Start the final runtime identity and prove startup performs only ledger,
   checksum and authority verification.
 - [ ] Budget one additional PostgreSQL connection per process for the

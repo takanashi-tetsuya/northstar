@@ -14,7 +14,7 @@ CREATE TEMPORARY TABLE northstar_capability_manifest (
   workload pg_catalog.text NOT NULL
     CHECK (workload IN ('runtime','storage','command','private')),
   origin pg_catalog.text NOT NULL
-    CHECK (origin IN ('baseline-0111','0112','0113','0114','0126','0127','0128','0131','0144','0145','0146','0149','0150','0151','0153','0154','0155','0156','0157','0161','0162','0170','0171','0173','0174','0175'))
+    CHECK (origin IN ('baseline-0111','0112','0113','0114','0126','0127','0128','0131','0144','0145','0146','0149','0150','0151','0153','0154','0155','0156','0157','0161','0162','0170','0171','0173','0174','0175','0176'))
 );
 
 INSERT INTO pg_temp.northstar_capability_manifest(signature,workload,origin)
@@ -221,7 +221,12 @@ VALUES
   ('northstar_api_session_cleanup()','runtime','0174'),
   ('northstar_login_epoch_stage(uuid,uuid,int8,uuid,uuid,int4)','runtime','0175'),
   ('northstar_login_epoch_publish(uuid,uuid,uuid,uuid,int8,bool)','runtime','0175'),
-  ('northstar_login_epoch_stage_cleanup(int4)','runtime','0175');
+  ('northstar_login_epoch_stage_cleanup(int4)','runtime','0175'),
+  ('northstar_account_deletion_claim(uuid,uuid,int4)','runtime','0176'),
+  ('northstar_account_deletion_renew(uuid,uuid,int4)','runtime','0176'),
+  ('northstar_account_deletion_claim_due(int4,uuid,int4)','runtime','0176'),
+  ('northstar_account_deletion_release(uuid,uuid,text)','runtime','0176'),
+  ('northstar_account_deletion_hold(uuid,uuid)','runtime','0176');
 
 -- Complete, positive table-level privilege manifest for the runtime login.
 -- Every final public application table (plus sqlx's ledger) appears exactly
@@ -383,7 +388,7 @@ VALUES
   ('cluster_muc_event_delivery_items',TRUE,TRUE,TRUE,TRUE,'0094'),
   ('cluster_muc_delivery_handoffs',TRUE,FALSE,FALSE,FALSE,'0094'),
   ('cluster_signed_envelope_replays',FALSE,FALSE,FALSE,FALSE,'0095'),
-  ('account_deletion_requests',TRUE,TRUE,TRUE,TRUE,'0101'),
+  ('account_deletion_requests',TRUE,FALSE,FALSE,FALSE,'0101'),
   ('personal_retraction_intents',TRUE,TRUE,TRUE,TRUE,'0102'),
   ('personal_retraction_action_projections',TRUE,TRUE,TRUE,TRUE,'0102'),
   ('offline_replay_leases',TRUE,TRUE,TRUE,TRUE,'0103'),

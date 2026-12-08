@@ -835,3 +835,21 @@ authentication proof: a compromised runtime can still stage an epoch for an
 enabled account at its current generation, but can no longer lower an epoch,
 publish one without its own live route, or write for a disabled or rotated
 account. The migrator owns the functions.
+[Migration `0176`](../migrations/0176_account_deletion_lease_capabilities.sql)
+moves account-deletion finalization leases behind five runtime-only
+`SECURITY DEFINER` capabilities. Grant reconciliation leaves runtime only
+`SELECT` on `account_deletion_requests`, for the non-locking pending-deletion
+checks; the quiesce capabilities create a request and the account deletion
+cascade removes it, so no capability inserts or deletes one.
+`northstar_account_deletion_claim` and `northstar_account_deletion_claim_due`
+(at most 128 due requests, skipping locked rows) lease only a request whose
+lease is free, for 30 to 3600 seconds from the database clock, and count every
+claim as an attempt. `northstar_account_deletion_renew` extends only a current
+lease and never revives an expired one. `northstar_account_deletion_release`
+accepts an error code of 1 to 128 non-control characters and makes the
+request due again after `2^attempts` seconds clamped to 2..1024, computed from
+the locked row rather than from the caller. `northstar_account_deletion_hold`
+locks the caller's current lease until commit inside the final deletion,
+after the account rows. A compromised runtime can still claim and release a
+due request, but cannot postpone its recovery beyond 1024 seconds, take over
+a held lease, or erase the request. The migrator owns the functions.

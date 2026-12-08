@@ -368,6 +368,13 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   connection, or stage one for a disabled or rotated account. Upgrade every
   node together: an older node's SASL2 logins with a user-agent id fail once
   grants are reconciled.
+- Lease, renew, release and hold account-deletion finalization requests only
+  through typed database functions; the runtime database login keeps read
+  access to the requests only (migration 0176). The retry delay after a
+  failed finalization is now derived in the database from the attempt count,
+  2 to 1024 seconds, so a compromised server process can no longer postpone
+  or erase a pending deletion. Upgrade every node together: an older node's
+  deletion finalizer fails once grants are reconciled.
 
 ## [0.2.0] - Release notes (publication date: GitHub Releases)
 

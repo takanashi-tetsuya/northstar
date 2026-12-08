@@ -2018,6 +2018,37 @@ if grep -Eiq '^[[:space:]]*(GRANT|TRUNCATE|DROP)\b|CREATE[[:space:]]+(TABLE|TRIG
     exit 1
 fi
 echo "migration 0175 moves login epoch writes behind typed capabilities"
+deletion_migration="migrations/0176_account_deletion_lease_capabilities.sql"
+deletion_sql=$(tr -s '[:space:]' ' ' < "$deletion_migration")
+for required_fragment in \
+    'CREATE FUNCTION northstar_account_deletion_claim( requested_user UUID, requested_token UUID, lease_seconds INTEGER ) RETURNS TABLE(claimed BOOLEAN, username TEXT, attempts INTEGER) LANGUAGE plpgsql VOLATILE SECURITY DEFINER' \
+    'OR lease_seconds IS NULL OR lease_seconds NOT BETWEEN 30 AND 3600 THEN' \
+    'attempts=request.attempts + 1' \
+    'CREATE FUNCTION northstar_account_deletion_renew( requested_user UUID, requested_token UUID, lease_seconds INTEGER ) RETURNS BOOLEAN' \
+    'AND request.claim_until > pg_catalog.clock_timestamp(); RETURN FOUND;' \
+    'CREATE FUNCTION northstar_account_deletion_claim_due( batch_limit INTEGER, requested_token UUID, lease_seconds INTEGER ) RETURNS TABLE(user_id UUID, username TEXT, attempts INTEGER)' \
+    'IF batch_limit IS NULL OR batch_limit NOT BETWEEN 1 AND 128' \
+    'FOR UPDATE SKIP LOCKED' \
+    'CREATE FUNCTION northstar_account_deletion_release( requested_user UUID, requested_token UUID, error_code TEXT ) RETURNS BOOLEAN' \
+    'pg_catalog.power(2, LEAST(GREATEST(request.attempts, 1), 10))),' \
+    'CREATE FUNCTION northstar_account_deletion_hold( requested_user UUID, requested_token UUID ) RETURNS BOOLEAN' \
+    'ALTER FUNCTION %I.%s SECURITY DEFINER SET search_path TO pg_catalog, %I, pg_temp' \
+    'REVOKE ALL ON FUNCTION %I.%s FROM PUBLIC'
+do
+    if ! printf '%s\n' "$deletion_sql" | grep -Fq "$required_fragment"; then
+        echo "migration 0176 account deletion lease capability is missing: $required_fragment" >&2
+        exit 1
+    fi
+done
+# A pending deletion is created by quiesce and removed only by the account
+# cascade: no lease capability may insert or delete a request, and only the
+# claims may count an attempt.
+if grep -Eiq '^[[:space:]]*(GRANT|TRUNCATE|DROP)\b|CREATE[[:space:]]+(TABLE|TRIGGER|PROCEDURE)\b|ALTER[[:space:]]+TABLE\b|INSERT[[:space:]]+INTO[[:space:]]+account_deletion_requests|DELETE[[:space:]]+FROM[[:space:]]+account_deletion_requests' "$deletion_migration" \
+    || [ "$(grep -Fo 'attempts=request.attempts + 1' "$deletion_migration" | wc -l)" -ne 2 ]; then
+    echo "migration 0176 must only add the account deletion lease capabilities" >&2
+    exit 1
+fi
+echo "migration 0176 moves account deletion leases behind typed capabilities"
 
 # Versions 0001-0013 form the published 0.1.0 baseline that predates the 0.2.0
 # development line. They are immutable: SQLx will reject changed content in an

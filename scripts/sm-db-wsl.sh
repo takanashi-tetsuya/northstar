@@ -84,3 +84,9 @@ run_exact_ignored \
   auth::account_deletion::federation::an_administrator_deletion_federates_the_same_cancellations
 run_exact_ignored \
   auth::account_deletion::federation::an_administrator_batch_owes_its_fanout_only_to_surviving_contacts
+run_exact_ignored \
+  auth::account_deletion::capabilities::deletion_leases_count_attempts_and_never_take_over_a_held_lease
+run_exact_ignored \
+  auth::account_deletion::capabilities::deletion_release_derives_a_bounded_retry_delay_from_the_attempts
+run_exact_ignored \
+  auth::account_deletion::capabilities::due_deletion_claims_take_only_due_unleased_requests_in_bounded_batches

@@ -187,17 +187,14 @@ async fn delete_user_with_roster_inner<E: RosterTransactionEffects>(
         // Lock the request after the account rows, the order every
         // quiesce uses; claims, renewals and releases lock only the request.
         // Holding it until commit keeps another finalizer from claiming the
-        // request while this transaction deletes the account.
-        let leased = sqlx::query_scalar::<_, Uuid>(
-            "SELECT user_id FROM account_deletion_requests
-              WHERE user_id=$1 AND claim_token=$2 AND claim_until > clock_timestamp()
-              FOR UPDATE",
-        )
-        .bind(user_id)
-        .bind(claim_token)
-        .fetch_optional(&mut *transaction)
-        .await?;
-        if leased.is_none() {
+        // request while this transaction deletes the account. Runtime cannot
+        // lock the request directly (migration 0176).
+        let leased = sqlx::query_scalar::<_, bool>("SELECT northstar_account_deletion_hold($1,$2)")
+            .bind(user_id)
+            .bind(claim_token)
+            .fetch_one(&mut *transaction)
+            .await?;
+        if !leased {
             transaction.rollback().await?;
             return Ok(LeasedDeletion::LeaseLost);
         }

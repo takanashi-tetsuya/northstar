@@ -1332,6 +1332,14 @@ capabilities, and exact grant reconciliation then leaves runtime only
 grant reconciliation an older process fails SASL2 logins that carry a
 user-agent id, and its housekeeping fails stage cleanup, with
 `insufficient_privilege` until it is replaced.
+[Migration `0176`](../migrations/0176_account_deletion_lease_capabilities.sql)
+moves account-deletion finalization leases behind typed capabilities, and
+exact grant reconciliation then leaves runtime only `SELECT` on
+`account_deletion_requests`. A failed finalization is retried after
+`2^attempts` seconds, at most 1024, derived in the database. Upgrade every
+node together: after grant reconciliation an older process's deletion
+finalizer fails with `insufficient_privilege` until it is replaced, and the
+pending requests stay durable for the upgraded nodes to finish.
 On an existing volume, stop every old server process, generate the new storage
 password and URL secrets, reconcile the new role, run migrations and exact
 grants, then start the new binary. The older binary's exact role/ACL audit does

@@ -275,9 +275,16 @@ and Docker artifacts and their provenance. They do not repeat source CI.
   `api_sessions`, and upgrade every node together: older processes write and
   lock `api_sessions` directly and their REST logins fail after grant
   reconciliation.
+- [ ] Apply [migration `0175`](../migrations/0175_login_epoch_capabilities.sql),
+  reconcile exact grants, verify that runtime holds `EXECUTE` on the three
+  `northstar_login_epoch_*` capabilities, only `SELECT` on
+  `user_agent_login_epochs` and no privilege on the epoch sequences and
+  stages, and upgrade every node together: older processes write the epoch
+  tables directly and their user-agent logins fail after grant
+  reconciliation.
 - [ ] Run `cargo run --release --locked -- migrate` using only the migrator
-  identity and verify all 173 migrations from `0001` through the current
-  repository maximum `0174`, with `0021` as the sole intentional gap.
+  identity and verify all 174 migrations from `0001` through the current
+  repository maximum `0175`, with `0021` as the sole intentional gap.
 - [ ] Start the final runtime identity and prove startup performs only ledger,
   checksum and authority verification.
 - [ ] Budget one additional PostgreSQL connection per process for the

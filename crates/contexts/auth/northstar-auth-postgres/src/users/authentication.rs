@@ -232,67 +232,36 @@ pub async fn stage_user_agent_login_epoch_in_transaction(
     operation_id: Uuid,
     ttl_seconds: u64,
 ) -> Result<Option<i64>> {
-    let eligible = sqlx::query_scalar::<_, bool>("SELECT northstar_lock_auth_generation($1,$2)")
-        .bind(user_id)
-        .bind(expected_auth_generation)
-        .fetch_one(&mut **tx)
-        .await?;
-    if !eligible {
-        return Ok(None);
-    }
+    // Migration 0175: the capability locks the account at the expected
+    // generation, advances the device's allocation sequence and stores the
+    // stage with a bounded database-clock lifetime (1..3600 seconds).
     let ttl_seconds =
-        i64::try_from(ttl_seconds).context("user-agent login epoch stage TTL is too large")?;
-    let epoch: i64 = sqlx::query_scalar(
-        "INSERT INTO user_agent_login_epoch_sequences(user_id,device_id,allocated_epoch)
-         VALUES(
-             $1,$2,
-             COALESCE((
-                 SELECT epoch FROM user_agent_login_epochs
-                  WHERE user_id=$1 AND device_id=$2
-             ),0)+1
-         )
-         ON CONFLICT(user_id,device_id) DO UPDATE
-         SET allocated_epoch=user_agent_login_epoch_sequences.allocated_epoch+1,
-             updated_at=clock_timestamp()
-         RETURNING allocated_epoch",
+        i32::try_from(ttl_seconds).context("user-agent login epoch stage TTL is too large")?;
+    let epoch = sqlx::query_scalar::<_, Option<i64>>(
+        "SELECT northstar_login_epoch_stage($1,$2,$3,$4,$5,$6)",
     )
-    .bind(user_id)
-    .bind(device_id)
-    .fetch_one(&mut **tx)
-    .await?;
-    sqlx::query(
-        "INSERT INTO user_agent_login_epoch_stages
-         (operation_id,connection_id,user_id,device_id,auth_generation,epoch,expires_at)
-         VALUES($1,$2,$3,$4,$5,$6,
-                clock_timestamp()+make_interval(secs=>$7))",
-    )
-    .bind(operation_id)
-    .bind(connection_id)
     .bind(user_id)
     .bind(device_id)
     .bind(expected_auth_generation)
-    .bind(epoch)
-    .bind(ttl_seconds as f64)
-    .execute(&mut **tx)
+    .bind(connection_id)
+    .bind(operation_id)
+    .bind(ttl_seconds)
+    .fetch_one(&mut **tx)
     .await?;
-    Ok(Some(epoch))
+    Ok(epoch)
 }
 
 pub async fn cleanup_expired_user_agent_login_epoch_stages(
     pool: &PgPool,
     limit: i64,
 ) -> Result<u64> {
-    Ok(sqlx::query(
-        "DELETE FROM user_agent_login_epoch_stages WHERE operation_id IN (
-             SELECT operation_id FROM user_agent_login_epoch_stages
-              WHERE expires_at<=clock_timestamp()
-              ORDER BY expires_at,operation_id LIMIT $1
-         )",
-    )
-    .bind(limit.max(1))
-    .execute(pool)
-    .await?
-    .rows_affected())
+    let limit =
+        i32::try_from(limit.clamp(1, 10_000)).context("login epoch cleanup batch is invalid")?;
+    let deleted = sqlx::query_scalar::<_, i64>("SELECT northstar_login_epoch_stage_cleanup($1)")
+        .bind(limit)
+        .fetch_one(pool)
+        .await?;
+    u64::try_from(deleted).context("login epoch stage cleanup returned a negative count")
 }
 
 pub struct PreparedScramUpgrade {

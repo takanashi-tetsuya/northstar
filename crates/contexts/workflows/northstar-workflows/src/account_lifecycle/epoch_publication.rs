@@ -19,43 +19,13 @@ pub async fn publish_user_agent_login_epoch_in_transaction(
     expected_auth_generation: i64,
     allow_binding_claim: bool,
 ) -> Result<Option<i64>> {
-    // The runtime role has no UPDATE on users, so the account lock uses the
-    // reviewed row-lock capability and the stage's generation is compared
-    // with the locked row version.
-    let account_current = sqlx::query_scalar::<_, bool>(
-        "SELECT EXISTS(
-             SELECT 1 FROM northstar_lock_user_rows_update(ARRAY[$1::uuid]) u
-              WHERE NOT u.is_disabled AND u.auth_generation=$2
-         )",
-    )
-    .bind(user_id)
-    .bind(expected_auth_generation)
-    .fetch_one(&mut **tx)
-    .await?;
-    if !account_current {
-        return Ok(None);
-    }
-    let epoch = sqlx::query_scalar::<_, i64>(
-        "SELECT stage.epoch
-           FROM user_agent_login_epoch_stages stage
-          WHERE stage.operation_id=$1 AND stage.connection_id=$2
-            AND stage.user_id=$3 AND stage.device_id=$4
-            AND stage.auth_generation=$5 AND stage.expires_at>clock_timestamp()
-            AND (
-                EXISTS (
-                    SELECT 1 FROM deployment_session_leases lease
-                     WHERE lease.connection_id=stage.connection_id
-                       AND lease.user_id=stage.user_id
-                       AND lease.lease_until>clock_timestamp()
-                )
-                OR ($6 AND EXISTS (
-                    SELECT 1 FROM deployment_session_binding_claims claim
-                     WHERE claim.connection_id=stage.connection_id
-                       AND claim.user_id=stage.user_id
-                       AND claim.expires_at>clock_timestamp()
-                ))
-            )
-          FOR UPDATE OF stage",
+    // Migration 0175: the capability locks the account row for update and
+    // compares its generation, then locks the exact unexpired stage while its
+    // connection holds a live lease (or, when allowed, a binding claim),
+    // advances the durable epoch and consumes the stage. The runtime role
+    // cannot write either epoch table.
+    let epoch = sqlx::query_scalar::<_, Option<i64>>(
+        "SELECT northstar_login_epoch_publish($1,$2,$3,$4,$5,$6)",
     )
     .bind(operation_id)
     .bind(connection_id)
@@ -63,40 +33,7 @@ pub async fn publish_user_agent_login_epoch_in_transaction(
     .bind(device_id)
     .bind(expected_auth_generation)
     .bind(allow_binding_claim)
-    .fetch_optional(&mut **tx)
+    .fetch_one(&mut **tx)
     .await?;
-    let Some(epoch) = epoch else {
-        return Ok(None);
-    };
-    let published = sqlx::query_scalar::<_, i64>(
-        "INSERT INTO user_agent_login_epochs(user_id,device_id,epoch)
-         VALUES($1,$2,$3)
-         ON CONFLICT(user_id,device_id) DO UPDATE
-         SET epoch=EXCLUDED.epoch,
-             updated_at=clock_timestamp()
-         WHERE user_agent_login_epochs.epoch<EXCLUDED.epoch
-         RETURNING epoch",
-    )
-    .bind(user_id)
-    .bind(device_id)
-    .bind(epoch)
-    .fetch_optional(&mut **tx)
-    .await?;
-    if published.is_none() {
-        return Ok(None);
-    }
-    let deleted = sqlx::query(
-        "DELETE FROM user_agent_login_epoch_stages
-          WHERE operation_id=$1 AND connection_id=$2",
-    )
-    .bind(operation_id)
-    .bind(connection_id)
-    .execute(&mut **tx)
-    .await?
-    .rows_affected();
-    anyhow::ensure!(
-        deleted == 1,
-        "staged login epoch publication fence was lost"
-    );
-    Ok(Some(epoch))
+    Ok(epoch)
 }

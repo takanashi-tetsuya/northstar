@@ -169,7 +169,7 @@ async fn epoch_publication_waits_for_the_account_before_its_stage() {
             "SELECT EXISTS(
                  SELECT 1 FROM pg_stat_activity
                   WHERE datname=current_database() AND wait_event_type='Lock'
-                    AND query LIKE '%northstar_lock_user_rows_update%'
+                    AND query LIKE '%northstar_login_epoch_publish%'
                     AND pid<>pg_backend_pid())",
         )
         .fetch_one(&pool)

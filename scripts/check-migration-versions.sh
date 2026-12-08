@@ -1987,6 +1987,37 @@ if grep -Eiq '^[[:space:]]*(GRANT|TRUNCATE|DROP)\b|CREATE[[:space:]]+(TABLE|TRIG
     exit 1
 fi
 echo "migration 0174 moves API session writes behind typed capabilities"
+epoch_migration="migrations/0175_login_epoch_capabilities.sql"
+epoch_sql=$(tr -s '[:space:]' ' ' < "$epoch_migration")
+for required_fragment in \
+    'CREATE FUNCTION northstar_login_epoch_stage( requested_user UUID, requested_device UUID, expected_generation BIGINT, requested_connection UUID, requested_operation UUID, ttl_seconds INTEGER ) RETURNS BIGINT LANGUAGE plpgsql VOLATILE SECURITY DEFINER' \
+    'OR ttl_seconds IS NULL OR ttl_seconds NOT BETWEEN 1 AND 3600 THEN' \
+    'WHERE account.id=requested_user AND account.auth_generation=expected_generation AND NOT account.is_disabled FOR SHARE;' \
+    'SET allocated_epoch=allocation.allocated_epoch + 1,' \
+    'CREATE FUNCTION northstar_login_epoch_publish( requested_operation UUID, requested_connection UUID, requested_user UUID, requested_device UUID, expected_generation BIGINT, allow_binding_claim BOOLEAN ) RETURNS BIGINT' \
+    'WHERE account.id=requested_user FOR UPDATE OF account;' \
+    'AND lease.lease_until > pg_catalog.clock_timestamp()' \
+    'OR (allow_binding_claim AND EXISTS (' \
+    'FOR UPDATE OF stage;' \
+    'WHERE durable.epoch < EXCLUDED.epoch' \
+    "RAISE EXCEPTION 'staged login epoch publication fence was lost';" \
+    'CREATE FUNCTION northstar_login_epoch_stage_cleanup(batch_limit INTEGER) RETURNS BIGINT' \
+    'IF batch_limit IS NULL OR batch_limit NOT BETWEEN 1 AND 10000 THEN' \
+    'ALTER FUNCTION %I.%s SECURITY DEFINER SET search_path TO pg_catalog, %I, pg_temp' \
+    'REVOKE ALL ON FUNCTION %I.%s FROM PUBLIC'
+do
+    if ! printf '%s\n' "$epoch_sql" | grep -Fq "$required_fragment"; then
+        echo "migration 0175 login epoch capability is missing: $required_fragment" >&2
+        exit 1
+    fi
+done
+# The published epoch only advances and the allocation sequence only grows:
+# no capability may lower or delete either.
+if grep -Eiq '^[[:space:]]*(GRANT|TRUNCATE|DROP)\b|CREATE[[:space:]]+(TABLE|TRIGGER|PROCEDURE)\b|ALTER[[:space:]]+TABLE\b|\bUPDATE[[:space:]]+user_agent_login_epoch|DELETE[[:space:]]+FROM[[:space:]]+user_agent_login_epoch(s|_sequences)\b' "$epoch_migration"; then
+    echo "migration 0175 must only add the login epoch capabilities" >&2
+    exit 1
+fi
+echo "migration 0175 moves login epoch writes behind typed capabilities"
 
 # Versions 0001-0013 form the published 0.1.0 baseline that predates the 0.2.0
 # development line. They are immutable: SQLx will reject changed content in an

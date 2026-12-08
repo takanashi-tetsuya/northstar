@@ -8,6 +8,7 @@ mod authority_sweep;
 mod bootstrap_admin;
 mod fast;
 mod invitation_issuer;
+mod login_epochs;
 mod login_replay;
 mod passkeys;
 mod password_change_repository;

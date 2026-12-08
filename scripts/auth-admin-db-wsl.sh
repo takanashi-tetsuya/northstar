@@ -166,6 +166,12 @@ if [[ "$scope" == "all" || "$scope" == "fast" ]]; then
     auth::api_sessions::api_session_holds_fence_logout_and_revocation
   run_exact_ignored \
     auth::api_sessions::api_session_cleanup_removes_only_expired_sessions
+  run_exact_ignored \
+    auth::login_epochs::login_epoch_staging_refuses_stale_disabled_and_unbounded_requests
+  run_exact_ignored \
+    auth::login_epochs::login_epoch_publication_requires_a_live_route_and_only_advances
+  run_exact_ignored \
+    auth::login_epochs::login_epoch_stage_cleanup_removes_only_expired_stages
 fi
 if [[ "$scope" == "all" || "$scope" == "commands" ]]; then
   run_exact_ignored \

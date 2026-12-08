@@ -816,3 +816,22 @@ compromised runtime can still open a session for an enabled account at its
 current generation, but can no longer extend or reassign a session, exceed
 the bound, or open one unaudited or for a disabled or rotated account. The
 migrator owns the functions.
+[Migration `0175`](../migrations/0175_login_epoch_capabilities.sql) moves
+XEP-0388 user-agent login epochs behind three runtime-only `SECURITY DEFINER`
+capabilities. Grant reconciliation leaves runtime only `SELECT` on
+`user_agent_login_epochs`, for the replacement projection, and no privilege on
+`user_agent_login_epoch_sequences` or `user_agent_login_epoch_stages`.
+`northstar_login_epoch_stage` share-locks the enabled account at the expected
+`auth_generation`, advances the device's allocation sequence from the
+published epoch and stores the stage under its connection and operation fence
+with a lifetime of 1 to 3600 seconds from the database clock.
+`northstar_login_epoch_publish` locks the account row for update and compares
+its generation, locks the exact unexpired stage while its connection holds a
+live lease or, when the caller allows it, a binding claim, raises the
+published epoch only upward and consumes the stage; a stage that lost to a
+later login publishes nothing. `northstar_login_epoch_stage_cleanup` deletes
+at most 10000 expired stages per call. The routines cannot verify the
+authentication proof: a compromised runtime can still stage an epoch for an
+enabled account at its current generation, but can no longer lower an epoch,
+publish one without its own live route, or write for a disabled or rotated
+account. The migrator owns the functions.

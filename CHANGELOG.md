@@ -361,6 +361,13 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   session, move it to another account or open one for a disabled or rotated
   account. Upgrade every node together: an older node's REST logins fail
   once grants are reconciled.
+- Stage and publish XEP-0388 user-agent login epochs only through typed
+  database functions; the runtime database login keeps read access to the
+  published epochs only (migration 0175). A compromised server process can no
+  longer lower a device's epoch, publish one without its own live
+  connection, or stage one for a disabled or rotated account. Upgrade every
+  node together: an older node's SASL2 logins with a user-agent id fail once
+  grants are reconciled.
 
 ## [0.2.0] - Release notes (publication date: GitHub Releases)
 

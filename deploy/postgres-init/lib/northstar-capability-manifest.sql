@@ -14,7 +14,7 @@ CREATE TEMPORARY TABLE northstar_capability_manifest (
   workload pg_catalog.text NOT NULL
     CHECK (workload IN ('runtime','storage','command','private')),
   origin pg_catalog.text NOT NULL
-    CHECK (origin IN ('baseline-0111','0112','0113','0114','0126','0127','0128','0131','0144','0145','0146','0149','0150','0151','0153','0154','0155','0156','0157','0161','0162','0170','0171','0173','0174'))
+    CHECK (origin IN ('baseline-0111','0112','0113','0114','0126','0127','0128','0131','0144','0145','0146','0149','0150','0151','0153','0154','0155','0156','0157','0161','0162','0170','0171','0173','0174','0175'))
 );
 
 INSERT INTO pg_temp.northstar_capability_manifest(signature,workload,origin)
@@ -218,7 +218,10 @@ VALUES
   ('northstar_api_session_hold(uuid,bytea,bool)','runtime','0174'),
   ('northstar_api_session_logout(bytea,uuid)','runtime','0174'),
   ('northstar_api_session_revoke_account(uuid)','runtime','0174'),
-  ('northstar_api_session_cleanup()','runtime','0174');
+  ('northstar_api_session_cleanup()','runtime','0174'),
+  ('northstar_login_epoch_stage(uuid,uuid,int8,uuid,uuid,int4)','runtime','0175'),
+  ('northstar_login_epoch_publish(uuid,uuid,uuid,uuid,int8,bool)','runtime','0175'),
+  ('northstar_login_epoch_stage_cleanup(int4)','runtime','0175');
 
 -- Complete, positive table-level privilege manifest for the runtime login.
 -- Every final public application table (plus sqlx's ledger) appears exactly
@@ -304,7 +307,7 @@ VALUES
   ('abuse_actor_states',TRUE,TRUE,TRUE,TRUE,'0047'),
   ('abuse_pow_challenges',TRUE,TRUE,TRUE,TRUE,'0047'),
   ('abuse_challenge_issue_windows',TRUE,TRUE,TRUE,TRUE,'0047'),
-  ('user_agent_login_epochs',TRUE,TRUE,TRUE,TRUE,'0048'),
+  ('user_agent_login_epochs',TRUE,FALSE,FALSE,FALSE,'0048'),
   ('admin_command_sessions',FALSE,FALSE,FALSE,FALSE,'0048'),
   ('admin_service_messages',TRUE,FALSE,FALSE,FALSE,'0048'),
   ('admin_service_message_deliveries',TRUE,TRUE,TRUE,TRUE,'0048'),
@@ -384,8 +387,8 @@ VALUES
   ('personal_retraction_intents',TRUE,TRUE,TRUE,TRUE,'0102'),
   ('personal_retraction_action_projections',TRUE,TRUE,TRUE,TRUE,'0102'),
   ('offline_replay_leases',TRUE,TRUE,TRUE,TRUE,'0103'),
-  ('user_agent_login_epoch_sequences',TRUE,TRUE,TRUE,TRUE,'0106'),
-  ('user_agent_login_epoch_stages',TRUE,TRUE,TRUE,TRUE,'0106'),
+  ('user_agent_login_epoch_sequences',FALSE,FALSE,FALSE,FALSE,'0106'),
+  ('user_agent_login_epoch_stages',FALSE,FALSE,FALSE,FALSE,'0106'),
   ('deployment_session_binding_claims',TRUE,FALSE,FALSE,FALSE,'0106'),
   ('admin_command_capability_authority',FALSE,FALSE,FALSE,FALSE,'0108'),
   ('admin_session_cleanup_capacity',FALSE,FALSE,FALSE,FALSE,'0111'),

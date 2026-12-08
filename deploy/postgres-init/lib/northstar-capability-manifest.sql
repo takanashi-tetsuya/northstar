@@ -14,7 +14,7 @@ CREATE TEMPORARY TABLE northstar_capability_manifest (
   workload pg_catalog.text NOT NULL
     CHECK (workload IN ('runtime','storage','command','private')),
   origin pg_catalog.text NOT NULL
-    CHECK (origin IN ('baseline-0111','0112','0113','0114','0126','0127','0128','0131','0144','0145','0146','0149','0150','0151','0153','0154','0155','0156','0157','0161','0162','0170','0171','0173','0174','0175','0176','0177','0178','0179','0180'))
+    CHECK (origin IN ('baseline-0111','0112','0113','0114','0126','0127','0128','0131','0144','0145','0146','0149','0150','0151','0153','0154','0155','0156','0157','0161','0162','0170','0171','0173','0174','0175','0176','0177','0178','0179','0180','0181'))
 );
 
 INSERT INTO pg_temp.northstar_capability_manifest(signature,workload,origin)
@@ -242,7 +242,10 @@ VALUES
   ('northstar_push_claim(uuid)','runtime','0179'),
   ('northstar_push_mark_unroutable(uuid)','runtime','0179'),
   ('northstar_push_complete(uuid,text,bool)','runtime','0179'),
-  ('northstar_mam_preferences_replace(uuid,text,int8,text,text[],text[])','runtime','0180');
+  ('northstar_mam_preferences_replace(uuid,text,int8,text,text[],text[])','runtime','0180'),
+  ('northstar_offline_replay_lease_acquire(uuid,text,uuid,int8)','runtime','0181'),
+  ('northstar_offline_replay_lease_renew(uuid,text,uuid,int8)','runtime','0181'),
+  ('northstar_offline_replay_lease_release(uuid,text,uuid)','runtime','0181');
 
 -- Complete, positive table-level privilege manifest for the runtime login.
 -- Every final public application table (plus sqlx's ledger) appears exactly
@@ -407,7 +410,7 @@ VALUES
   ('account_deletion_requests',TRUE,FALSE,FALSE,FALSE,'0101'),
   ('personal_retraction_intents',TRUE,TRUE,TRUE,TRUE,'0102'),
   ('personal_retraction_action_projections',TRUE,TRUE,TRUE,TRUE,'0102'),
-  ('offline_replay_leases',TRUE,TRUE,TRUE,TRUE,'0103'),
+  ('offline_replay_leases',FALSE,FALSE,FALSE,FALSE,'0103'),
   ('user_agent_login_epoch_sequences',FALSE,FALSE,FALSE,FALSE,'0106'),
   ('user_agent_login_epoch_stages',FALSE,FALSE,FALSE,FALSE,'0106'),
   ('deployment_session_binding_claims',TRUE,FALSE,FALSE,FALSE,'0106'),

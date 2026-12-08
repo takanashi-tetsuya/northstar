@@ -37,39 +37,23 @@ pub async fn acquire_offline_replay_lease(
         (1..=1023).contains(&owner_resource.len()),
         "offline replay resource must be between 1 and 1023 bytes"
     );
-    // A conflicting INSERT can disappear between statements if its owner
-    // releases immediately. Retry that narrow race with a new transaction;
-    // every returned wait duration is still measured by PostgreSQL.
-    for race_attempt in 0..2 {
-        let mut transaction = pool.begin().await?;
-        let database_now: DateTime<Utc> = sqlx::query_scalar("SELECT clock_timestamp()")
-            .fetch_one(&mut *transaction)
-            .await?;
-        let acquired = sqlx::query_scalar::<_, DateTime<Utc>>(
-            "INSERT INTO offline_replay_leases(
-                 recipient_id,resource,owner_token,acquired_at,renewed_at,expires_at
-             ) VALUES(
-                 $1,$2,$3,$4,$4,
-                 $4+($5::DOUBLE PRECISION*INTERVAL '1 second')
-             )
-             ON CONFLICT(recipient_id,resource) DO UPDATE
-                SET owner_token=EXCLUDED.owner_token,
-                    acquired_at=EXCLUDED.acquired_at,
-                    renewed_at=EXCLUDED.renewed_at,
-                    expires_at=EXCLUDED.expires_at
-              WHERE offline_replay_leases.expires_at<=$4
-             RETURNING acquired_at",
-        )
-        .bind(recipient_id)
-        .bind(owner_resource)
-        .bind(owner_token)
-        .bind(database_now)
-        .bind(lease_seconds)
-        .fetch_optional(&mut *transaction)
-        .await?;
-        if acquired.is_some() {
-            transaction.commit().await?;
-            return Ok(OfflineReplayLeaseAcquire::Acquired(OfflineReplayLease {
+    // The capability takes over only an expired lease and measures every
+    // returned time on the PostgreSQL clock. It retries the narrow race in
+    // which a conflicting owner releases between its two statements.
+    let outcome = sqlx::query_as::<_, (Option<DateTime<Utc>>, Option<DateTime<Utc>>, Option<i64>)>(
+        "SELECT acquired_at,busy_until,retry_after_ms
+           FROM northstar_offline_replay_lease_acquire($1,$2,$3,$4)",
+    )
+    .bind(recipient_id)
+    .bind(owner_resource)
+    .bind(owner_token)
+    .bind(lease_seconds)
+    .fetch_optional(pool)
+    .await?
+    .context("offline replay lease capability refused the request")?;
+    match outcome {
+        (Some(database_now), None, None) => {
+            Ok(OfflineReplayLeaseAcquire::Acquired(OfflineReplayLease {
                 recipient_id,
                 resource: owner_resource.to_owned(),
                 owner_token,
@@ -78,40 +62,21 @@ pub async fn acquire_offline_replay_lease(
                 // accidental application-clock value cannot widen the epoch.
                 replay_started_at: explicit_cutoff
                     .map_or(database_now, |cutoff| cutoff.min(database_now)),
-            }));
+            }))
         }
-
-        let busy = sqlx::query_as::<_, (DateTime<Utc>, i64)>(
-            "SELECT expires_at,
-                    GREATEST(
-                      0,
-                      CEIL(EXTRACT(EPOCH FROM
-                        (expires_at-clock_timestamp()))*1000)
-                    )::BIGINT AS retry_after_ms
-               FROM offline_replay_leases
-              WHERE recipient_id=$1 AND resource=$2",
-        )
-        .bind(recipient_id)
-        .bind(owner_resource)
-        .fetch_optional(&mut *transaction)
-        .await?;
-        if let Some((expires_at, retry_after_ms)) = busy {
-            transaction.commit().await?;
-            return Ok(OfflineReplayLeaseAcquire::BusyUntil(
-                OfflineReplayBusyUntil {
-                    expires_at,
-                    retry_after: Duration::from_millis(
-                        u64::try_from(retry_after_ms).unwrap_or(u64::MAX),
-                    ),
-                },
-            ));
+        (None, Some(expires_at), Some(retry_after_ms)) => Ok(OfflineReplayLeaseAcquire::BusyUntil(
+            OfflineReplayBusyUntil {
+                expires_at,
+                retry_after: Duration::from_millis(
+                    u64::try_from(retry_after_ms).unwrap_or(u64::MAX),
+                ),
+            },
+        )),
+        (None, None, None) => {
+            anyhow::bail!("offline replay lease conflict disappeared twice during acquisition")
         }
-        transaction.rollback().await?;
-        if race_attempt == 1 {
-            anyhow::bail!("offline replay lease conflict disappeared twice during acquisition");
-        }
+        _ => anyhow::bail!("offline replay lease capability returned an inconsistent outcome"),
     }
-    unreachable!("bounded replay-lease acquisition loop always returns")
 }
 
 /// Release only the exact logical owner. A stale process can never delete a
@@ -120,17 +85,13 @@ pub async fn release_offline_replay_lease(
     pool: &PgPool,
     lease: &OfflineReplayLease,
 ) -> Result<bool> {
-    Ok(sqlx::query(
-        "DELETE FROM offline_replay_leases
-          WHERE recipient_id=$1 AND resource=$2 AND owner_token=$3",
-    )
-    .bind(lease.recipient_id)
-    .bind(&lease.resource)
-    .bind(lease.owner_token)
-    .execute(pool)
-    .await?
-    .rows_affected()
-        == 1)
+    sqlx::query_scalar::<_, Option<bool>>("SELECT northstar_offline_replay_lease_release($1,$2,$3)")
+        .bind(lease.recipient_id)
+        .bind(&lease.resource)
+        .bind(lease.owner_token)
+        .fetch_one(pool)
+        .await?
+        .context("offline replay lease capability refused the release")
 }
 
 /// Keep the exact account incarnation authorized until a recovery replay
@@ -739,21 +700,16 @@ async fn renew_owner(
     lease: &OfflineReplayLease,
     lease_seconds: i64,
 ) -> Result<bool> {
-    Ok(sqlx::query(
-        "UPDATE offline_replay_leases
-            SET renewed_at=clock_timestamp(),
-                expires_at=clock_timestamp()+($4::DOUBLE PRECISION*INTERVAL '1 second')
-          WHERE recipient_id=$1 AND resource=$2 AND owner_token=$3
-            AND expires_at>clock_timestamp()",
+    sqlx::query_scalar::<_, Option<bool>>(
+        "SELECT northstar_offline_replay_lease_renew($1,$2,$3,$4)",
     )
     .bind(lease.recipient_id)
     .bind(&lease.resource)
     .bind(lease.owner_token)
     .bind(lease_seconds)
-    .execute(&mut **transaction)
+    .fetch_one(&mut **transaction)
     .await?
-    .rows_affected()
-        == 1)
+    .context("offline replay lease capability refused the renewal")
 }
 
 /// Clear only claims which have not crossed queue acceptance.  Earlier rows

@@ -6,5 +6,6 @@ mod native_receipts;
 mod pending_replay;
 mod replay_authority;
 mod replay_fencing;
+mod replay_lease_capabilities;
 mod sm_receipts;
 mod sm_service;

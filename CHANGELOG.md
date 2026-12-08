@@ -411,6 +411,13 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   compromised server process can no longer write another account's
   preferences, a stale account's preferences, more than 500 JIDs or a JID with
   two policies. Upgrade every node together.
+- Acquire, renew and release XEP-0160 offline replay leases only through
+  typed database functions; the runtime database login keeps no privilege on
+  the leases (migration 0181). A compromised server process can no longer
+  read another resource's lease owner, take over a lease before it expires,
+  renew or release a lease it does not own, or set a lease outside 75 to 300
+  seconds. Upgrade every node together: an older node's offline replay fails
+  once grants are reconciled.
 
 ## [0.2.0] - Release notes (publication date: GitHub Releases)
 

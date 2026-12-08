@@ -63,6 +63,8 @@ conformance_tests=(
   session::credential_conformance::resume_credential_receipts_keep_activation_privacy_and_fast_rollback_sites
   session::native_receipts::native_ack_receipts_follow_commit
   session::replay_fencing::replay_replacement_preserves_other_resources_and_rejects_stale_tokens
+  session::replay_lease_capabilities::a_lease_is_taken_over_only_after_expiry_and_kept_by_its_exact_owner
+  session::replay_lease_capabilities::the_lease_capabilities_refuse_malformed_requests
   session::sm_receipts::sm_checkpoint_receipts_preserve_atomic_queue
   session::sm_receipts::unpersisted_sm_ack_receipts_bind_the_batch
   time_codec::northstar_time_and_chrono_store_and_read_identical_postgres_timestamps_and_dates

@@ -2216,6 +2216,37 @@ if grep -Eiq '^[[:space:]]*(GRANT|TRUNCATE|DROP)\b|CREATE[[:space:]]+(TABLE|TRIG
     exit 1
 fi
 echo "migration 0180 moves MAM preference writes behind a typed capability"
+replay_lease_migration="migrations/0181_offline_replay_lease_capabilities.sql"
+replay_lease_sql=$(tr -s '[:space:]' ' ' < "$replay_lease_migration")
+for required_fragment in \
+    'CREATE FUNCTION northstar_offline_replay_lease_acquire( requested_recipient UUID, requested_resource TEXT, requested_owner UUID, lease_seconds BIGINT ) RETURNS TABLE ( acquired_at TIMESTAMPTZ, busy_until TIMESTAMPTZ, retry_after_ms BIGINT ) LANGUAGE plpgsql VOLATILE SECURITY DEFINER' \
+    'CREATE FUNCTION northstar_offline_replay_lease_renew( requested_recipient UUID, requested_resource TEXT, requested_owner UUID, lease_seconds BIGINT ) RETURNS BOOLEAN LANGUAGE plpgsql VOLATILE SECURITY DEFINER' \
+    'CREATE FUNCTION northstar_offline_replay_lease_release( requested_recipient UUID, requested_resource TEXT, requested_owner UUID ) RETURNS BOOLEAN LANGUAGE plpgsql VOLATILE SECURITY DEFINER' \
+    'OR pg_catalog.octet_length(requested_resource) NOT BETWEEN 1 AND 1023' \
+    'OR lease_seconds IS NULL OR lease_seconds NOT BETWEEN 75 AND 300 THEN RETURN; END IF;' \
+    'OR lease_seconds IS NULL OR lease_seconds NOT BETWEEN 75 AND 300 THEN RETURN NULL; END IF;' \
+    'WHERE lease.expires_at <= observed RETURNING lease.acquired_at INTO acquired;' \
+    'AND lease.owner_token = requested_owner AND lease.expires_at > pg_catalog.clock_timestamp(); RETURN FOUND;' \
+    'AND lease.owner_token = requested_owner; RETURN FOUND;' \
+    'ALTER FUNCTION %I.%s SECURITY DEFINER SET search_path TO pg_catalog, %I, pg_temp' \
+    'REVOKE ALL ON FUNCTION %I.%s FROM PUBLIC'
+do
+    if ! printf '%s\n' "$replay_lease_sql" | grep -Fq "$required_fragment"; then
+        echo "migration 0181 offline replay lease capability is missing: $required_fragment" >&2
+        exit 1
+    fi
+done
+# The capabilities write only the lease table: one acquisition, one renewal
+# and one release.
+if grep -Eiq '^[[:space:]]*(GRANT|TRUNCATE|DROP)\b|CREATE[[:space:]]+(TABLE|TRIGGER|PROCEDURE)\b|ALTER[[:space:]]+TABLE\b' "$replay_lease_migration" \
+    || [ "$(grep -Fo 'INSERT INTO offline_replay_leases ' "$replay_lease_migration" | wc -l)" -ne 1 ] \
+    || [ "$(grep -Fo 'UPDATE offline_replay_leases ' "$replay_lease_migration" | wc -l)" -ne 1 ] \
+    || [ "$(grep -Fo 'DELETE FROM offline_replay_leases ' "$replay_lease_migration" | wc -l)" -ne 1 ] \
+    || [ "$(grep -v '^[[:space:]]*--' "$replay_lease_migration" | grep -Eo '(INSERT INTO|UPDATE|DELETE FROM) [a-z_]+' | wc -l)" -ne 3 ]; then
+    echo "migration 0181 must only add the offline replay lease capabilities" >&2
+    exit 1
+fi
+echo "migration 0181 moves offline replay leases behind typed capabilities"
 
 # Versions 0001-0013 form the published 0.1.0 baseline that predates the 0.2.0
 # development line. They are immutable: SQLx will reject changed content in an

@@ -932,3 +932,18 @@ array, an empty, `NULL` or over-long JID, and a JID listed twice; it returns
 generation and is enabled. It holds the account `FOR SHARE`, which runtime
 cannot take itself, while it replaces the default policy and both lists in
 one statement, so an account change waits for an admitted replacement.
+
+[Migration `0181`](../migrations/0181_offline_replay_lease_capabilities.sql)
+moves XEP-0160 offline replay leases behind three runtime-only
+`SECURITY DEFINER` capabilities, and grant reconciliation leaves runtime no
+privilege on `offline_replay_leases`. `northstar_offline_replay_lease_acquire`
+returns no rows for a `NULL` argument, a resource outside 1 to 1023 bytes or a
+lease outside 75 to 300 seconds. Otherwise it takes over a resource lease only
+once it has expired on the database clock, returning the acquisition time, or
+returns the live lease's expiry and the remaining wait in milliseconds; it
+tries twice when the conflicting lease disappears between its statements.
+`northstar_offline_replay_lease_renew` extends only the exact unexpired owner
+and `northstar_offline_replay_lease_release` removes only the exact owner;
+both return `NULL` for a malformed request. The lease fences concurrent
+replay of one resource; it does not prove that the caller authenticated as
+the account.

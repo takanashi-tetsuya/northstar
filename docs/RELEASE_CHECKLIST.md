@@ -311,9 +311,15 @@ and Docker artifacts and their provenance. They do not repeat source CI.
   reconcile exact grants, verify that runtime holds `EXECUTE` on
   `northstar_mam_preferences_replace` and only `SELECT` on `mam_preferences`
   and `mam_preference_jids`, and upgrade every node together.
+- [ ] Apply [migration `0181`](../migrations/0181_offline_replay_lease_capabilities.sql),
+  reconcile exact grants, verify that runtime holds `EXECUTE` on the three
+  `northstar_offline_replay_lease_*` capabilities and no privilege on
+  `offline_replay_leases`, and upgrade every node together: older processes
+  write leases directly and their offline replay fails after grant
+  reconciliation.
 - [ ] Run `cargo run --release --locked -- migrate` using only the migrator
-  identity and verify all 179 migrations from `0001` through the current
-  repository maximum `0180`, with `0021` as the sole intentional gap.
+  identity and verify all 180 migrations from `0001` through the current
+  repository maximum `0181`, with `0021` as the sole intentional gap.
 - [ ] Start the final runtime identity and prove startup performs only ledger,
   checksum and authority verification.
 - [ ] Budget one additional PostgreSQL connection per process for the

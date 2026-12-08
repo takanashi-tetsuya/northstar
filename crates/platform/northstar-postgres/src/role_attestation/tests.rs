@@ -154,6 +154,17 @@ fn embedded_capability_manifest_is_complete_and_partitioned() {
         })
         .expect("MAM preference capability is absent");
     assert_eq!(workloads[mam_preferences], "runtime");
+    for signature in [
+        "northstar_offline_replay_lease_acquire(uuid,text,uuid,int8)",
+        "northstar_offline_replay_lease_renew(uuid,text,uuid,int8)",
+        "northstar_offline_replay_lease_release(uuid,text,uuid)",
+    ] {
+        let index = signatures
+            .iter()
+            .position(|candidate| candidate == signature)
+            .unwrap_or_else(|| panic!("offline replay lease capability {signature} is absent"));
+        assert_eq!(workloads[index], "runtime");
+    }
     assert!(signatures
         .iter()
         .all(|signature| signature.contains('(') && signature.ends_with(')')));
@@ -291,8 +302,8 @@ fn embedded_migration_ledger_is_complete_and_preserves_intentional_gaps() {
     // The ledger has one intentional historical gap (0021).  Keep this
     // assertion exact so adding a migration requires reviewing both the
     // embedded capability manifest and its attestation expectation.
-    assert_eq!(manifest.versions.last(), Some(&180));
-    assert_eq!(manifest.versions.len(), 179);
+    assert_eq!(manifest.versions.last(), Some(&181));
+    assert_eq!(manifest.versions.len(), 180);
     assert!(!manifest.versions.contains(&21));
     assert!(manifest
         .checksum_hex

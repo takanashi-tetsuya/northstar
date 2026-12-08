@@ -5,7 +5,6 @@ use crate::direct_cluster::DirectCommitCluster;
 use crate::direct_spool_wake::record_direct_spool_wake_in_transaction;
 use anyhow::Result;
 use northstar_message_core::DirectSpoolEligibility;
-use northstar_time::{DateTime, Utc};
 // Still named through this module by `src/node/hosts/s2s_inbound_tests.rs` (S28 federation path).
 pub use northstar_message_core::{OfflineStoreOutcome, OfflineStorePolicy};
 use northstar_postgres::cluster_lock::lock_direct_spool_instance_claims_in_transaction;
@@ -16,6 +15,9 @@ use uuid::Uuid;
 mod authorization;
 pub use authorization::OfflineAuthorization;
 
+// The offline identity admission bounds that migration 0185's capabilities
+// enforce in the database: capacity shards, live admissions per shard and per
+// recipient, and expired admissions a reservation clears from its shard.
 pub const OFFLINE_DEDUPE_CAPACITY_SHARDS: u8 = 64;
 pub const MAX_OFFLINE_DEDUPE_PER_SHARD: i32 = 32_768;
 pub const MAX_OFFLINE_DEDUPE_PER_RECIPIENT: i64 = 4_096;
@@ -241,25 +243,12 @@ async fn store_offline_idempotent_inner(
         .bind(recipient_id.to_string())
         .execute(&mut *transaction)
         .await?;
-    let now: DateTime<Utc> = sqlx::query_scalar("SELECT clock_timestamp()")
-        .fetch_one(&mut *transaction)
-        .await?;
     if let Some(identity) = identity {
-        // Expired retention can never mask the live key being considered.
-        // The trigger releases its capacity slot in this same transaction.
-        sqlx::query(
-            "DELETE FROM offline_message_admissions
-              WHERE identity_digest=$1 AND offline_message_id IS NULL
-                AND expires_at IS NOT NULL AND expires_at <= $2",
-        )
-        .bind(&identity.identity_digest)
-        .bind(now)
-        .execute(&mut *transaction)
-        .await?;
+        // The capability drops an expired admission of this identity, so
+        // expired retention never masks the live key, and locks a live one.
         if let Some(row) = sqlx::query(
             "SELECT recipient_id,payload_key_id,payload_mac
-               FROM offline_message_admissions
-              WHERE identity_digest=$1 FOR UPDATE",
+               FROM northstar_offline_admission_lock($1)",
         )
         .bind(&identity.identity_digest)
         .fetch_optional(&mut *transaction)
@@ -345,76 +334,34 @@ async fn store_offline_idempotent_inner(
         return Ok(OfflineStoreOutcome::QuotaExceeded);
     }
     let offline_message_id = Uuid::new_v4();
+    sqlx::query("INSERT INTO offline_messages (id, recipient_id, sender_jid, stanza, target_resource, encrypted, mam_backed) VALUES ($1, $2, $3, $4, $5, $6, $7)")
+        .bind(offline_message_id).bind(recipient_id).bind(sender_jid).bind(stanza).bind(target_resource).bind(encrypted).bind(policy.mam_backed)
+        .execute(&mut *transaction).await?;
     if let Some(identity) = identity {
-        let capacity_shard =
-            i16::from(identity.identity_digest[0] % OFFLINE_DEDUPE_CAPACITY_SHARDS);
-        sqlx::query(
-            "WITH doomed AS (
-                 SELECT identity_digest FROM offline_message_admissions
-                  WHERE capacity_shard=$1 AND offline_message_id IS NULL
-                    AND expires_at IS NOT NULL AND expires_at <= $2
-                  ORDER BY expires_at,identity_digest
-                  LIMIT $3 FOR UPDATE SKIP LOCKED
-             )
-             DELETE FROM offline_message_admissions AS target
-              USING doomed WHERE target.identity_digest=doomed.identity_digest",
-        )
-        .bind(capacity_shard)
-        .bind(now)
-        .bind(OFFLINE_DEDUPE_FOREGROUND_CLEANUP)
-        .execute(&mut *transaction)
-        .await?;
-        let recipient_active: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM offline_message_admissions
-              WHERE recipient_id=$1 AND (expires_at IS NULL OR expires_at > $2)",
-        )
-        .bind(recipient_id)
-        .bind(now)
-        .fetch_one(&mut *transaction)
-        .await?;
-        if recipient_active >= MAX_OFFLINE_DEDUPE_PER_RECIPIENT {
-            return Ok(OfflineStoreOutcome::QuotaExceeded);
-        }
-        let capacity_reserved = sqlx::query_scalar::<_, i32>(
-            "UPDATE offline_message_admission_capacity
-                SET active_records=active_records+1
-              WHERE shard=$1 AND active_records < $2
-              RETURNING active_records",
-        )
-        .bind(capacity_shard)
-        .bind(MAX_OFFLINE_DEDUPE_PER_SHARD)
-        .fetch_optional(&mut *transaction)
-        .await?
-        .is_some();
-        if !capacity_reserved {
-            return Ok(OfflineStoreOutcome::QuotaExceeded);
-        }
         let current = identity
             .candidates
             .first()
             .expect("validated offline dedupe identity has a current HMAC");
-        sqlx::query(
-            "INSERT INTO offline_message_admissions
-             (identity_digest,payload_key_id,recipient_id,offline_message_id,
-              capacity_shard,payload_mac,expires_at)
-             VALUES($1,$2,$3,$4,$5,$6,
-                    CASE WHEN $7::bigint=0 THEN NULL
-                         ELSE $8 + (($7 + 1) * INTERVAL '1 day') END)",
-        )
-        .bind(&identity.identity_digest)
-        .bind(&current.key_id)
-        .bind(recipient_id)
-        .bind(offline_message_id)
-        .bind(capacity_shard)
-        .bind(&current.payload_mac)
-        .bind(policy.ttl_days)
-        .bind(now)
-        .execute(&mut *transaction)
-        .await?;
+        // The capability bounds the recipient's live admissions and the
+        // identity's capacity shard. A refusal drops the transaction, and
+        // with it the spooled message.
+        let reserved: Option<String> =
+            sqlx::query_scalar("SELECT northstar_offline_admission_reserve($1,$2,$3,$4,$5,$6)")
+                .bind(&identity.identity_digest)
+                .bind(&current.key_id)
+                .bind(recipient_id)
+                .bind(offline_message_id)
+                .bind(&current.payload_mac)
+                .bind(policy.ttl_days)
+                .fetch_one(&mut *transaction)
+                .await?;
+        match reserved.as_deref() {
+            Some("reserved") => {}
+            Some("quota") => return Ok(OfflineStoreOutcome::QuotaExceeded),
+            Some("conflict") => anyhow::bail!("conflicting offline message identity"),
+            other => anyhow::bail!("offline message admission was refused: {other:?}"),
+        }
     }
-    sqlx::query("INSERT INTO offline_messages (id, recipient_id, sender_jid, stanza, target_resource, encrypted, mam_backed) VALUES ($1, $2, $3, $4, $5, $6, $7)")
-        .bind(offline_message_id).bind(recipient_id).bind(sender_jid).bind(stanza).bind(target_resource).bind(encrypted).bind(policy.mam_backed)
-        .execute(&mut *transaction).await?;
     commit_live_direct_offline_transaction(transaction, cluster, Some(recipient_id)).await?;
     Ok(OfflineStoreOutcome::Stored)
 }

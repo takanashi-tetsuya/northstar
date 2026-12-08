@@ -998,3 +998,22 @@ delivery and federation outbox detach. A trigger keeps the ledgers consistent
 when runtime deletes a spooled message, an archived message or an outbox row,
 so it must not run with the deleting role's privileges once those ledgers
 leave the runtime grant.
+
+[Migration `0185`](../migrations/0185_offline_message_admission_capabilities.sql)
+moves offline message identity admissions behind three runtime-only
+`SECURITY DEFINER` capabilities. Grant reconciliation leaves runtime only
+`SELECT` on `offline_message_admissions`, for the anti-abuse key rotation
+fence, and no privilege on `offline_message_admission_capacity`.
+`northstar_offline_admission_lock` first removes the identity's expired
+admission that no longer names a spooled message, then returns the live one
+locked, or no row for a digest that is not 32 bytes.
+`northstar_offline_admission_reserve` returns `NULL` for a digest or MAC that
+is not 32 bytes, a key name outside 1 to 64 characters, a `NULL` identifier or
+a retention outside 0 to 3650 days. It returns `unknown` unless the message is
+spooled for the stated recipient, `conflict` for an identity or message that
+is already admitted, and `quota` beyond 4096 live admissions per recipient or
+32768 per capacity shard; otherwise it admits the identity until the retention
+plus one day and returns `reserved`. Before counting, it removes at most 128
+expired admissions of the identity's shard. `northstar_offline_admissions_expire`
+removes at most 1000 expired admissions that no longer name a spooled message.
+The server process still verifies the stored authenticator in constant time.

@@ -14,7 +14,7 @@ CREATE TEMPORARY TABLE northstar_capability_manifest (
   workload pg_catalog.text NOT NULL
     CHECK (workload IN ('runtime','storage','command','private')),
   origin pg_catalog.text NOT NULL
-    CHECK (origin IN ('baseline-0111','0112','0113','0114','0126','0127','0128','0131','0144','0145','0146','0149','0150','0151','0153','0154','0155','0156','0157','0161','0162','0170','0171','0173','0174','0175','0176','0177','0178','0179','0180','0181','0182','0183','0184'))
+    CHECK (origin IN ('baseline-0111','0112','0113','0114','0126','0127','0128','0131','0144','0145','0146','0149','0150','0151','0153','0154','0155','0156','0157','0161','0162','0170','0171','0173','0174','0175','0176','0177','0178','0179','0180','0181','0182','0183','0184','0185'))
 );
 
 INSERT INTO pg_temp.northstar_capability_manifest(signature,workload,origin)
@@ -258,7 +258,10 @@ VALUES
   ('detach_delivered_offline_message_admission()','private','0184'),
   ('preserve_personal_message_archive_identity()','private','0184'),
   ('preserve_personal_message_delivery_identity()','private','0184'),
-  ('preserve_personal_message_s2s_identity()','private','0184');
+  ('preserve_personal_message_s2s_identity()','private','0184'),
+  ('northstar_offline_admission_lock(bytea)','runtime','0185'),
+  ('northstar_offline_admission_reserve(bytea,text,uuid,uuid,bytea,int8)','runtime','0185'),
+  ('northstar_offline_admissions_expire(int8)','runtime','0185');
 
 -- Complete, positive table-level privilege manifest for the runtime login.
 -- Every final public application table (plus sqlx's ledger) appears exactly
@@ -370,8 +373,8 @@ VALUES
   ('privacy_active_sessions',TRUE,TRUE,TRUE,TRUE,'0064'),
   ('abuse_message_admission_capacity',TRUE,TRUE,TRUE,TRUE,'0078'),
   ('abuse_message_admissions',TRUE,TRUE,TRUE,TRUE,'0078'),
-  ('offline_message_admission_capacity',TRUE,TRUE,TRUE,TRUE,'0079'),
-  ('offline_message_admissions',TRUE,TRUE,TRUE,TRUE,'0079'),
+  ('offline_message_admission_capacity',FALSE,FALSE,FALSE,FALSE,'0079'),
+  ('offline_message_admissions',TRUE,FALSE,FALSE,FALSE,'0079'),
   ('abuse_key_deployments',TRUE,TRUE,TRUE,TRUE,'0082'),
   ('bosh_delivery_fences',TRUE,FALSE,FALSE,FALSE,'0083'),
   -- MIX leases have a distinct primary-key and acknowledgement authority from

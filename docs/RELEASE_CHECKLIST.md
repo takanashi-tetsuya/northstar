@@ -333,9 +333,16 @@ and Docker artifacts and their provenance. They do not repeat source CI.
   and verify that the five admission ledger trigger functions are schema-owner
   `SECURITY DEFINER` routines with the pinned search path and no `EXECUTE`
   grant to any login.
+- [ ] Apply [migration `0185`](../migrations/0185_offline_message_admission_capabilities.sql),
+  reconcile exact grants, verify that runtime holds `EXECUTE` on the three
+  `northstar_offline_admission*` capabilities, only `SELECT` on
+  `offline_message_admissions` and no privilege on
+  `offline_message_admission_capacity`, and upgrade every node together:
+  older processes write admissions directly and fail to spool messages that
+  carry an identity after grant reconciliation.
 - [ ] Run `cargo run --release --locked -- migrate` using only the migrator
-  identity and verify all 183 migrations from `0001` through the current
-  repository maximum `0184`, with `0021` as the sole intentional gap.
+  identity and verify all 184 migrations from `0001` through the current
+  repository maximum `0185`, with `0021` as the sole intentional gap.
 - [ ] Start the final runtime identity and prove startup performs only ledger,
   checksum and authority verification.
 - [ ] Budget one additional PostgreSQL connection per process for the

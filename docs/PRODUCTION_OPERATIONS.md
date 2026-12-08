@@ -1397,6 +1397,15 @@ expire.
 runs the admission ledger triggers as private definers. It needs no grant
 change and no coordinated restart; startup attestation then requires those
 five functions to stay owner-only.
+
+[Migration `0185`](../migrations/0185_offline_message_admission_capabilities.sql)
+moves offline message identity admissions behind typed capabilities, and exact
+grant reconciliation then leaves runtime only `SELECT` on
+`offline_message_admissions` and no privilege on
+`offline_message_admission_capacity`. Upgrade every node together: after grant
+reconciliation an older process fails to spool a message that carries an
+identity, and its admission cleanup fails, with `insufficient_privilege` until
+it is replaced.
 On an existing volume, stop every old server process, generate the new storage
 password and URL secrets, reconcile the new role, run migrations and exact
 grants, then start the new binary. The older binary's exact role/ACL audit does

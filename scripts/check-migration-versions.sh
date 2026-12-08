@@ -2336,6 +2336,37 @@ if grep -Eiq '^[[:space:]]*(GRANT|TRUNCATE|DROP)\b|CREATE[[:space:]]+(OR[[:space
     exit 1
 fi
 echo "migration 0184 runs the admission ledger triggers as private definers"
+offline_admission_migration="migrations/0185_offline_message_admission_capabilities.sql"
+offline_admission_sql=$(tr -s '[:space:]' ' ' < "$offline_admission_migration")
+for required_fragment in \
+    'CREATE FUNCTION northstar_offline_admission_lock(requested_identity BYTEA) RETURNS TABLE (recipient_id UUID, payload_key_id TEXT, payload_mac BYTEA) LANGUAGE plpgsql VOLATILE SECURITY DEFINER' \
+    'CREATE FUNCTION northstar_offline_admission_reserve( requested_identity BYTEA, requested_key_id TEXT, requested_recipient UUID, requested_message UUID, requested_mac BYTEA, ttl_days BIGINT ) RETURNS TEXT LANGUAGE plpgsql VOLATILE SECURITY DEFINER' \
+    'CREATE FUNCTION northstar_offline_admissions_expire(batch_limit BIGINT) RETURNS BIGINT LANGUAGE plpgsql VOLATILE SECURITY DEFINER' \
+    'OR ttl_days IS NULL OR ttl_days NOT BETWEEN 0 AND 3650 THEN RETURN NULL; END IF;' \
+    'WHERE message.id = requested_message AND message.recipient_id = requested_recipient FOR UPDATE;' \
+    'LIMIT 128 FOR UPDATE SKIP LOCKED' \
+    'IF recipient_active >= 4096 THEN RETURN '"'"'quota'"'"'; END IF;' \
+    'AND capacity.active_records < 32768;' \
+    'IF batch_limit IS NULL OR batch_limit NOT BETWEEN 1 AND 1000 THEN RETURN NULL; END IF;' \
+    'ALTER FUNCTION %I.%s SECURITY DEFINER SET search_path TO pg_catalog, %I, pg_temp' \
+    'REVOKE ALL ON FUNCTION %I.%s FROM PUBLIC'
+do
+    if ! printf '%s\n' "$offline_admission_sql" | grep -Fq "$required_fragment"; then
+        echo "migration 0185 offline message admission capability is missing: $required_fragment" >&2
+        exit 1
+    fi
+done
+# The capabilities insert one admission, take one capacity slot and remove
+# expired admissions in three places; the capacity triggers free the slots.
+if grep -Eiq '^[[:space:]]*(GRANT|TRUNCATE|DROP)\b|CREATE[[:space:]]+(TABLE|TRIGGER|PROCEDURE)\b|ALTER[[:space:]]+TABLE\b' "$offline_admission_migration" \
+    || [ "$(grep -Fo 'INSERT INTO offline_message_admissions ' "$offline_admission_migration" | wc -l)" -ne 1 ] \
+    || [ "$(grep -Fo 'UPDATE offline_message_admission_capacity ' "$offline_admission_migration" | wc -l)" -ne 1 ] \
+    || [ "$(grep -Fo 'DELETE FROM offline_message_admissions ' "$offline_admission_migration" | wc -l)" -ne 3 ] \
+    || [ "$(grep -v '^[[:space:]]*--' "$offline_admission_migration" | grep -Eo '(INSERT INTO|UPDATE|DELETE FROM) [a-z_]+' | wc -l)" -ne 5 ]; then
+    echo "migration 0185 must only add the offline message admission capabilities" >&2
+    exit 1
+fi
+echo "migration 0185 moves offline message admissions behind typed capabilities"
 
 # Versions 0001-0013 form the published 0.1.0 baseline that predates the 0.2.0
 # development line. They are immutable: SQLx will reject changed content in an

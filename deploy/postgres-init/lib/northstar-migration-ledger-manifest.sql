@@ -194,6 +194,7 @@ INSERT INTO pg_temp.northstar_migration_ledger_manifest(
   (181,'offline replay lease capabilities',pg_catalog.decode('a46c85c9951e1118e18d16ac71eca07475e8f9051b7711b5a48a575a33420a5028c4052afdb40fc0814dd2e6db393668','hex')),
   (182,'sm resume queue capabilities',pg_catalog.decode('b053e4441beec2abdb829629edd810cc87edc87f16fcf831fcf013b139a9d010810990fe7a23f2253af4aa45a1924218','hex')),
   (183,'bosh delivery fence capabilities',pg_catalog.decode('9351595f895077c20048444bab5939906516aefb71ad973c6f30b352929d5fda6d4a5324d227858413d4538c5c7e8c80','hex')),
-  (184,'admission ledger trigger definers',pg_catalog.decode('766c3fb5a1438635c28442146ab5404f33c4d3e6835b62c5acf9f3364607ad2e2faa410f10deda8a0303c3fed67d7712','hex'));
+  (184,'admission ledger trigger definers',pg_catalog.decode('766c3fb5a1438635c28442146ab5404f33c4d3e6835b62c5acf9f3364607ad2e2faa410f10deda8a0303c3fed67d7712','hex')),
+  (185,'offline message admission capabilities',pg_catalog.decode('816474bd276ec301afae5168f1cba95314fc57dcbe09e240b1b6beb7c79fc475fe8888139cfd8a2b5a5407687b113f06','hex'));
 
 \set northstar_migration_ledger_manifest_is_loaded true

@@ -47,20 +47,15 @@ impl AbuseEffects for WorkflowAbuseEffects {
     }
 
     async fn delete_expired_offline_admissions(&self, pool: &PgPool) -> Result<()> {
-        sqlx::query(
-            "WITH doomed AS (
-            SELECT identity_digest FROM offline_message_admissions
-            WHERE offline_message_id IS NULL
-              AND expires_at IS NOT NULL AND expires_at <= clock_timestamp()
-            ORDER BY expires_at,identity_digest
-            LIMIT $1 FOR UPDATE SKIP LOCKED
-         )
-         DELETE FROM offline_message_admissions AS target
-         USING doomed WHERE target.identity_digest=doomed.identity_digest",
-        )
-        .bind(northstar_abuse_policy::MESSAGE_ADMISSION_CLEANUP_BATCH)
-        .execute(pool)
-        .await?;
+        let expired: Option<i64> =
+            sqlx::query_scalar("SELECT northstar_offline_admissions_expire($1)")
+                .bind(northstar_abuse_policy::MESSAGE_ADMISSION_CLEANUP_BATCH)
+                .fetch_one(pool)
+                .await?;
+        anyhow::ensure!(
+            expired.is_some(),
+            "offline admission expiry refused its batch limit"
+        );
         Ok(())
     }
 }

@@ -442,6 +442,15 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   or a federation outbox row keeps releasing or detaching its admission after
   the runtime database login loses its write access to the admission ledgers,
   and no database login can call the trigger functions directly.
+- Admit, look up and expire the identities of spooled offline messages only
+  through typed database functions; the runtime database login keeps read
+  access to the admissions and no privilege on their capacity ledger
+  (migration 0185). A compromised server process can no longer admit an
+  identity for a message spooled to another recipient, exceed 4096 live
+  admissions per recipient or 32768 per capacity shard, keep an admission
+  beyond the offline retention plus one day, or remove one that still names a
+  spooled message. Upgrade every node together: an older node fails to spool a
+  message that carries an identity once grants are reconciled.
 
 ## [0.2.0] - Release notes (publication date: GitHub Releases)
 

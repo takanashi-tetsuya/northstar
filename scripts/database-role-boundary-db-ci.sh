@@ -3494,6 +3494,138 @@ PSQL
 [[ "$admission_ledger_trigger_acl_ok" == 't' ]] \
   || fail '0184 admission ledger triggers are not owner-only private definers'
 
+# Migration 0185: only runtime executes the three offline message admission
+# capabilities, which the migrator owns, pinned to the installation schema;
+# runtime keeps only SELECT on offline_message_admissions and nothing on
+# offline_message_admission_capacity.
+offline_admission_capability_acl_ok=$(control_psql --dbname="$database_name" \
+  --tuples-only --no-align <<'PSQL'
+SELECT pg_catalog.count(*)=3
+   AND pg_catalog.bool_and(
+         routine.prosecdef
+     AND routine.provolatile='v'
+     AND pg_catalog.pg_get_userbyid(routine.proowner)='northstar_migrator'
+     AND routine.proconfig=ARRAY['search_path=pg_catalog, public, pg_temp']::pg_catalog.text[]
+     AND pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
+     AND NOT EXISTS (
+       SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
+        WHERE acl.grantee=0 OR (acl.grantee<>routine.proowner AND NOT (
+          pg_catalog.pg_get_userbyid(acl.grantee)='northstar_runtime'
+          AND acl.privilege_type='EXECUTE' AND NOT acl.is_grantable
+        ))
+     )
+   )
+   AND pg_catalog.has_table_privilege(
+         'northstar_runtime','public.offline_message_admissions','SELECT')
+   AND NOT EXISTS (
+     SELECT 1
+       FROM pg_catalog.unnest(ARRAY[
+         'INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER'
+       ]::pg_catalog.text[]) AS privilege(name)
+      WHERE pg_catalog.has_table_privilege(
+        'northstar_runtime','public.offline_message_admissions',privilege.name)
+   )
+   AND NOT EXISTS (
+     SELECT 1
+       FROM pg_catalog.unnest(ARRAY[
+         'SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER'
+       ]::pg_catalog.text[]) AS privilege(name)
+      WHERE pg_catalog.has_table_privilege(
+        'northstar_runtime','public.offline_message_admission_capacity',privilege.name)
+   )
+  FROM pg_catalog.pg_proc routine
+ WHERE routine.oid IN (
+   'public.northstar_offline_admission_lock(bytea)'::pg_catalog.regprocedure,
+   'public.northstar_offline_admission_reserve(bytea,text,uuid,uuid,bytea,int8)'::pg_catalog.regprocedure,
+   'public.northstar_offline_admissions_expire(int8)'::pg_catalog.regprocedure
+ );
+PSQL
+)
+[[ "$offline_admission_capability_acl_ok" == 't' ]] \
+  || fail '0185 offline message admission capabilities are not exact runtime-only definers'
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime raw offline admission insertion' \
+  "INSERT INTO public.offline_message_admissions(identity_digest,payload_key_id,recipient_id,capacity_shard,payload_mac) SELECT pg_catalog.decode(pg_catalog.repeat('00',32),'hex'),'ci','00000000-0000-0000-0000-0000000f0601',0,pg_catalog.decode(pg_catalog.repeat('00',32),'hex') WHERE false"
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime raw offline admission extension' \
+  'UPDATE public.offline_message_admissions SET expires_at=NULL WHERE false'
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime raw offline admission removal' \
+  'DELETE FROM public.offline_message_admissions WHERE false'
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime offline admission row lock' \
+  'SELECT identity_digest FROM public.offline_message_admissions WHERE false FOR UPDATE'
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime offline admission capacity read' \
+  'SELECT shard FROM public.offline_message_admission_capacity WHERE false'
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime offline admission capacity change' \
+  'UPDATE public.offline_message_admission_capacity SET active_records=0 WHERE false'
+# Runtime spools a message, admits its identity through the capability, and
+# deleting the message still detaches the admission through the 0184
+# private definer trigger although runtime cannot update admissions itself.
+control_psql --dbname="$database_name" --quiet <<'PSQL'
+INSERT INTO public.users(id,username,password_hash) VALUES
+  ('11111111-1111-4111-8111-111111111185','northstar_ci_offline_admission','ci-only-placeholder');
+PSQL
+offline_admission_capability_flow_ok=$(psql_as "$runtime_role" "$runtime_password" \
+  --quiet --tuples-only --no-align <<'PSQL'
+INSERT INTO public.offline_messages(id,recipient_id,sender_jid,stanza)
+VALUES ('11111111-1111-4111-8111-111111118501',
+        '11111111-1111-4111-8111-111111111185',
+        'ci@ci.northstar.invalid','<message/>'),
+       ('11111111-1111-4111-8111-111111118502',
+        '11111111-1111-4111-8111-111111111185',
+        'ci@ci.northstar.invalid','<message/>');
+SELECT public.northstar_offline_admission_reserve(
+          pg_catalog.decode(pg_catalog.repeat('85',32),'hex'),'ci',
+          '11111111-1111-4111-8111-111111111185',
+          '11111111-1111-4111-8111-111111118501',
+          pg_catalog.decode(pg_catalog.repeat('01',32),'hex'),7)='reserved'
+   AND public.northstar_offline_admission_reserve(
+          pg_catalog.decode(pg_catalog.repeat('85',32),'hex'),'ci',
+          '11111111-1111-4111-8111-111111111185',
+          '11111111-1111-4111-8111-111111118502',
+          pg_catalog.decode(pg_catalog.repeat('01',32),'hex'),7)='conflict'
+   AND public.northstar_offline_admission_reserve(
+          pg_catalog.decode(pg_catalog.repeat('86',32),'hex'),'ci',
+          '11111111-1111-4111-8111-111111111185',
+          '11111111-1111-4111-8111-111111118503',
+          pg_catalog.decode(pg_catalog.repeat('01',32),'hex'),7)='unknown'
+   AND public.northstar_offline_admission_reserve(
+          pg_catalog.decode(pg_catalog.repeat('86',32),'hex'),'ci',
+          '11111111-1111-4111-8111-111111111185',
+          '11111111-1111-4111-8111-111111118502',
+          pg_catalog.decode(pg_catalog.repeat('01',31),'hex'),7) IS NULL
+   AND public.northstar_offline_admission_reserve(
+          pg_catalog.decode(pg_catalog.repeat('86',32),'hex'),'ci',
+          '11111111-1111-4111-8111-111111111185',
+          '11111111-1111-4111-8111-111111118502',
+          pg_catalog.decode(pg_catalog.repeat('01',32),'hex'),3651) IS NULL
+   AND (SELECT pg_catalog.count(*) FROM public.northstar_offline_admission_lock(
+          pg_catalog.decode(pg_catalog.repeat('85',31),'hex')))=0
+   AND (SELECT admission.recipient_id='11111111-1111-4111-8111-111111111185'
+               AND admission.payload_key_id='ci'
+          FROM public.northstar_offline_admission_lock(
+               pg_catalog.decode(pg_catalog.repeat('85',32),'hex')) AS admission)
+   AND public.northstar_offline_admissions_expire(0) IS NULL
+   AND public.northstar_offline_admissions_expire(1001) IS NULL
+   AND public.northstar_offline_admissions_expire(1000)>=0;
+DELETE FROM public.offline_messages
+ WHERE recipient_id='11111111-1111-4111-8111-111111111185';
+SELECT admission.offline_message_id IS NULL
+   AND admission.expires_at>pg_catalog.clock_timestamp()+INTERVAL '29 days'
+   AND admission.expires_at<=pg_catalog.clock_timestamp()+INTERVAL '30 days'
+  FROM public.offline_message_admissions AS admission
+ WHERE admission.identity_digest=pg_catalog.decode(pg_catalog.repeat('85',32),'hex');
+PSQL
+)
+[[ "$offline_admission_capability_flow_ok" == $'t\nt' ]] \
+  || fail '0185 offline message admission capabilities or the 0184 delivery trigger misbehaved'
+
 users_acl_ok=$(control_psql --dbname="$database_name" --tuples-only --no-align <<'PSQL'
 SELECT pg_catalog.has_table_privilege('northstar_runtime','public.users','SELECT')
    AND NOT pg_catalog.has_table_privilege('northstar_runtime','public.users','INSERT')

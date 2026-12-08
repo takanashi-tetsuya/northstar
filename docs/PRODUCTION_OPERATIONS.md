@@ -1418,6 +1418,14 @@ exact grant reconciliation then leaves runtime only `SELECT` on
 reconciliation an older process fails to accept a chat message that carries
 an identity, to delete an account and to expire delivery tombstones, with
 `insufficient_privilege` until it is replaced.
+
+[Migration `0188`](../migrations/0188_admin_service_message_delivery_capabilities.sql)
+moves service message deliveries behind typed capabilities, and exact grant
+reconciliation then leaves runtime only `SELECT` on
+`admin_service_message_deliveries`. Upgrade every node together: after grant
+reconciliation an older process logs `insufficient_privilege` and stops
+delivering the welcome message and the message of the day until it is
+replaced.
 On an existing volume, stop every old server process, generate the new storage
 password and URL secrets, reconcile the new role, run migrations and exact
 grants, then start the new binary. The older binary's exact role/ACL audit does

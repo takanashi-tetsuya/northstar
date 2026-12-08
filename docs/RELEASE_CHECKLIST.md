@@ -350,9 +350,16 @@ and Docker artifacts and their provenance. They do not repeat source CI.
   processes write admissions directly and fail to accept messages that carry
   an identity, delete accounts and expire delivery tombstones after grant
   reconciliation.
+- [ ] Apply [migration `0188`](../migrations/0188_admin_service_message_delivery_capabilities.sql),
+  reconcile exact grants, verify that runtime holds `EXECUTE` on
+  `northstar_admin_service_messages_claim` and
+  `northstar_admin_service_message_complete` and only `SELECT` on
+  `admin_service_message_deliveries`, and upgrade every node together: older
+  processes write deliveries directly and stop delivering service messages
+  after grant reconciliation.
 - [ ] Run `cargo run --release --locked -- migrate` using only the migrator
-  identity and verify all 186 migrations from `0001` through the current
-  repository maximum `0187`, with `0021` as the sole intentional gap.
+  identity and verify all 187 migrations from `0001` through the current
+  repository maximum `0188`, with `0021` as the sole intentional gap.
 - [ ] Start the final runtime identity and prove startup performs only ledger,
   checksum and authority verification.
 - [ ] Budget one additional PostgreSQL connection per process for the

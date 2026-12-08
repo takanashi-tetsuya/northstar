@@ -3779,6 +3779,106 @@ PSQL
 [[ "$personal_admission_release_ok" == 't' ]] \
   || fail '0187 personal admission release refused a quiesced account deletion'
 
+# Migration 0188: only runtime executes the two administrator service message
+# delivery capabilities, which the migrator owns, pinned to the installation
+# schema; runtime keeps only SELECT on admin_service_message_deliveries.
+service_message_capability_acl_ok=$(control_psql --dbname="$database_name" \
+  --tuples-only --no-align <<'PSQL'
+SELECT pg_catalog.count(*)=2
+   AND pg_catalog.bool_and(
+         routine.prosecdef
+     AND routine.provolatile='v'
+     AND pg_catalog.pg_get_userbyid(routine.proowner)='northstar_migrator'
+     AND routine.proconfig=ARRAY['search_path=pg_catalog, public, pg_temp']::pg_catalog.text[]
+     AND pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
+     AND NOT EXISTS (
+       SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
+        WHERE acl.grantee=0 OR (acl.grantee<>routine.proowner AND NOT (
+          pg_catalog.pg_get_userbyid(acl.grantee)='northstar_runtime'
+          AND acl.privilege_type='EXECUTE' AND NOT acl.is_grantable
+        ))
+     )
+   )
+   AND pg_catalog.has_table_privilege(
+         'northstar_runtime','public.admin_service_message_deliveries','SELECT')
+   AND NOT EXISTS (
+     SELECT 1
+       FROM pg_catalog.unnest(ARRAY[
+         'INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER'
+       ]::pg_catalog.text[]) AS privilege(name)
+      WHERE pg_catalog.has_table_privilege(
+        'northstar_runtime','public.admin_service_message_deliveries',privilege.name)
+   )
+  FROM pg_catalog.pg_proc routine
+ WHERE routine.oid IN (
+   'public.northstar_admin_service_messages_claim(uuid,int8)'::pg_catalog.regprocedure,
+   'public.northstar_admin_service_message_complete(text,uuid,uuid,date,uuid)'::pg_catalog.regprocedure
+ );
+PSQL
+)
+[[ "$service_message_capability_acl_ok" == 't' ]] \
+  || fail '0188 service message delivery capabilities are not exact runtime-only definers'
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime raw service message delivery insertion' \
+  "INSERT INTO public.admin_service_message_deliveries(kind,revision,user_id,delivery_date,delivered_at) SELECT 'motd','00000000-0000-0000-0000-0000000f0801','00000000-0000-0000-0000-0000000f0802',CURRENT_DATE,pg_catalog.clock_timestamp() WHERE false"
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime raw service message delivery rewrite' \
+  'UPDATE public.admin_service_message_deliveries SET delivered_at=NULL WHERE false'
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime raw service message delivery removal' \
+  'DELETE FROM public.admin_service_message_deliveries WHERE false'
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime service message delivery row lock' \
+  'SELECT user_id FROM public.admin_service_message_deliveries WHERE false FOR UPDATE'
+# Runtime leases both service messages once for an enabled account at its
+# current generation, and completes each only under its exact claim.
+control_psql --dbname="$database_name" --quiet <<'PSQL'
+INSERT INTO public.users(id,username,password_hash) VALUES
+  ('11111111-1111-4111-8111-111111111188','northstar_ci_service_message','ci-only-placeholder');
+INSERT INTO public.admin_service_messages(kind,body,revision) VALUES
+  ('motd','CI notice','11111111-1111-4111-8111-111111118801'),
+  ('welcome','CI welcome','11111111-1111-4111-8111-111111118802')
+ON CONFLICT (kind) DO UPDATE SET body=EXCLUDED.body,revision=EXCLUDED.revision;
+PSQL
+service_message_capability_flow_ok=$(psql_as "$runtime_role" "$runtime_password" \
+  --quiet --tuples-only --no-align <<'PSQL'
+SELECT (SELECT pg_catalog.count(*) FROM public.northstar_admin_service_messages_claim(
+               '11111111-1111-4111-8111-111111111188',1))=0
+   AND (SELECT pg_catalog.count(*) FROM public.northstar_admin_service_messages_claim(
+               '11111111-1111-4111-8111-111111111188',-1))=0;
+SELECT pg_catalog.array_agg(claim.message_kind ORDER BY claim.message_kind)
+       =ARRAY['motd','welcome']::pg_catalog.text[]
+  FROM public.northstar_admin_service_messages_claim(
+       '11111111-1111-4111-8111-111111111188',0) AS claim;
+SELECT pg_catalog.count(*)=0
+  FROM public.northstar_admin_service_messages_claim(
+       '11111111-1111-4111-8111-111111111188',0);
+SELECT pg_catalog.bool_and(NOT public.northstar_admin_service_message_complete(
+               delivery.kind,delivery.revision,delivery.user_id,
+               delivery.delivery_date,pg_catalog.gen_random_uuid()))
+   AND public.northstar_admin_service_message_complete(
+               'banner','11111111-1111-4111-8111-111111118801',
+               '11111111-1111-4111-8111-111111111188',CURRENT_DATE,
+               pg_catalog.gen_random_uuid()) IS NULL
+  FROM public.admin_service_message_deliveries AS delivery
+ WHERE delivery.user_id='11111111-1111-4111-8111-111111111188';
+SELECT pg_catalog.bool_and(public.northstar_admin_service_message_complete(
+               delivery.kind,delivery.revision,delivery.user_id,
+               delivery.delivery_date,delivery.claim_id))
+  FROM public.admin_service_message_deliveries AS delivery
+ WHERE delivery.user_id='11111111-1111-4111-8111-111111111188';
+SELECT pg_catalog.count(*)=2
+   AND pg_catalog.bool_and(delivery.delivered_at IS NOT NULL AND delivery.claim_id IS NULL)
+  FROM public.admin_service_message_deliveries AS delivery
+ WHERE delivery.user_id='11111111-1111-4111-8111-111111111188';
+PSQL
+)
+[[ "$service_message_capability_flow_ok" == $'t\nt\nt\nt\nt\nt' ]] \
+  || fail '0188 service message delivery capabilities misbehaved'
+
 users_acl_ok=$(control_psql --dbname="$database_name" --tuples-only --no-align <<'PSQL'
 SELECT pg_catalog.has_table_privilege('northstar_runtime','public.users','SELECT')
    AND NOT pg_catalog.has_table_privilege('northstar_runtime','public.users','INSERT')

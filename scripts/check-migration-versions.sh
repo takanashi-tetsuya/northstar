@@ -2427,6 +2427,38 @@ if grep -Eiq '^[[:space:]]*(GRANT|TRUNCATE|DROP)\b|CREATE[[:space:]]+(TABLE|TRIG
     exit 1
 fi
 echo "migration 0187 moves personal message admissions behind typed capabilities"
+service_delivery_migration="migrations/0188_admin_service_message_delivery_capabilities.sql"
+service_delivery_sql=$(tr -s '[:space:]' ' ' < "$service_delivery_migration")
+for required_fragment in \
+    'CREATE FUNCTION northstar_admin_service_messages_claim( requested_user UUID, expected_generation BIGINT ) RETURNS TABLE ( message_kind TEXT, message_body TEXT, message_revision UUID, message_date DATE, message_claim UUID ) LANGUAGE plpgsql VOLATILE SECURITY DEFINER' \
+    'AND NOT account.is_disabled AND account.auth_generation = expected_generation; IF NOT FOUND THEN RETURN; END IF;' \
+    'pg_catalog.statement_timestamp() + INTERVAL '"'"'30 seconds'"'"'' \
+    'ON CONFLICT (kind,revision,user_id,delivery_date) DO UPDATE' \
+    'WHERE delivery.delivered_at IS NULL AND delivery.claim_expires_at <= pg_catalog.statement_timestamp()' \
+    '< pg_catalog.clock_timestamp() - INTERVAL '"'"'90 days'"'"'' \
+    'LIMIT 1000 FOR UPDATE SKIP LOCKED' \
+    'CREATE FUNCTION northstar_admin_service_message_complete( requested_kind TEXT, requested_revision UUID, requested_user UUID, requested_date DATE, requested_claim UUID ) RETURNS BOOLEAN LANGUAGE plpgsql VOLATILE SECURITY DEFINER' \
+    'AND delivery.claim_id = requested_claim AND delivery.delivered_at IS NULL; RETURN FOUND;' \
+    'ALTER FUNCTION %I.%s SECURITY DEFINER SET search_path TO pg_catalog, %I, pg_temp' \
+    'REVOKE ALL ON FUNCTION %I.%s FROM PUBLIC'
+do
+    if ! printf '%s\n' "$service_delivery_sql" | grep -Fq "$required_fragment"; then
+        echo "migration 0188 service message delivery capability is missing: $required_fragment" >&2
+        exit 1
+    fi
+done
+# The claim inserts a welcome or a message-of-the-day lease, reclaims an
+# expired welcome lease and purges old deliveries; completion marks one
+# delivery.
+if grep -Eiq '^[[:space:]]*(GRANT|TRUNCATE|DROP)\b|CREATE[[:space:]]+(TABLE|TRIGGER|PROCEDURE)\b|ALTER[[:space:]]+TABLE\b' "$service_delivery_migration" \
+    || [ "$(grep -Eo 'INSERT INTO admin_service_message_deliveries([^a-z_]|$)' "$service_delivery_migration" | wc -l)" -ne 2 ] \
+    || [ "$(grep -Eo 'UPDATE admin_service_message_deliveries([^a-z_]|$)' "$service_delivery_migration" | wc -l)" -ne 2 ] \
+    || [ "$(grep -Eo 'DELETE FROM admin_service_message_deliveries([^a-z_]|$)' "$service_delivery_migration" | wc -l)" -ne 1 ] \
+    || [ "$(grep -v '^[[:space:]]*--' "$service_delivery_migration" | grep -Eo '(INSERT INTO|UPDATE|DELETE FROM) [a-z_]+' | wc -l)" -ne 5 ]; then
+    echo "migration 0188 must only add the service message delivery capabilities" >&2
+    exit 1
+fi
+echo "migration 0188 moves service message deliveries behind typed capabilities"
 
 # Versions 0001-0013 form the published 0.1.0 baseline that predates the 0.2.0
 # development line. They are immutable: SQLx will reject changed content in an

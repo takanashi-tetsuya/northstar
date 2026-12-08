@@ -197,6 +197,7 @@ INSERT INTO pg_temp.northstar_migration_ledger_manifest(
   (184,'admission ledger trigger definers',pg_catalog.decode('766c3fb5a1438635c28442146ab5404f33c4d3e6835b62c5acf9f3364607ad2e2faa410f10deda8a0303c3fed67d7712','hex')),
   (185,'offline message admission capabilities',pg_catalog.decode('816474bd276ec301afae5168f1cba95314fc57dcbe09e240b1b6beb7c79fc475fe8888139cfd8a2b5a5407687b113f06','hex')),
   (186,'offline replay lease renew instant',pg_catalog.decode('ad4eb85431bb7f3a1b4458a2f10bda4af5157e2c808caaaa9be3c2b1a525310ac13227edf19b5b647f9fe39dd2ac20d6','hex')),
-  (187,'personal message admission capabilities',pg_catalog.decode('67fde970204edf94ff7080f8a5561ca66f22262c5fb9eb0bc1f25c5f7d8af99c19a3c38b8c240cd46be620846606f2d3','hex'));
+  (187,'personal message admission capabilities',pg_catalog.decode('67fde970204edf94ff7080f8a5561ca66f22262c5fb9eb0bc1f25c5f7d8af99c19a3c38b8c240cd46be620846606f2d3','hex')),
+  (188,'admin service message delivery capabilities',pg_catalog.decode('67f9bc33d516a666fbb4501f49695df9d9157416d8a3d90f06c393bc798ec5b7f3c10dfed61ecef563d108e3d948cba9','hex'));
 
 \set northstar_migration_ledger_manifest_is_loaded true

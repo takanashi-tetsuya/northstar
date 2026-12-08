@@ -63,7 +63,7 @@ pub async fn claim_admin_service_messages_for_route(
     pool: &PgPool,
     route: &ServiceMessageRoute,
 ) -> Result<Vec<ClaimedAdminServiceMessage>> {
-    claim_service_messages(pool, route.account_id, Some(route.auth_generation)).await
+    claim_service_messages(pool, route.account_id, route.auth_generation).await
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -71,142 +71,45 @@ pub async fn claim_admin_service_messages(
     pool: &PgPool,
     user_id: Uuid,
 ) -> Result<Vec<ClaimedAdminServiceMessage>> {
-    claim_service_messages(pool, user_id, None).await
+    // Claim at the account's current generation, as its route would.
+    let generation: Option<i64> =
+        sqlx::query_scalar("SELECT auth_generation FROM users WHERE id=$1")
+            .bind(user_id)
+            .fetch_optional(pool)
+            .await?;
+    match generation {
+        Some(generation) => claim_service_messages(pool, user_id, generation).await,
+        None => Ok(Vec::new()),
+    }
 }
 
 async fn claim_service_messages(
     pool: &PgPool,
     user_id: Uuid,
-    expected_generation: Option<i64>,
+    expected_generation: i64,
 ) -> Result<Vec<ClaimedAdminServiceMessage>> {
-    let mut tx = pool.begin().await?;
-    if let Some(generation) = expected_generation {
-        let current: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM users
-             WHERE id=$1 AND NOT is_disabled AND auth_generation=$2)",
-        )
-        .bind(user_id)
-        .bind(generation)
-        .fetch_one(&mut *tx)
-        .await?;
-        if !current {
-            tx.rollback().await?;
-            return Ok(Vec::new());
-        }
-    }
-    let rows = sqlx::query("SELECT kind,body,revision FROM admin_service_messages ORDER BY kind")
-        .fetch_all(&mut *tx)
-        .await?;
-    let mut claimed = Vec::new();
-    let delivery_date: northstar_time::NaiveDate = sqlx::query_scalar("SELECT CURRENT_DATE")
-        .fetch_one(&mut *tx)
-        .await?;
-    for row in rows {
-        let kind: String = row.get("kind");
-        let body: String = row.get("body");
-        let revision: Uuid = row.get("revision");
-        let message_date = if kind == "motd" {
-            delivery_date
-        } else {
-            northstar_time::NaiveDate::from_ymd_opt(1970, 1, 1)
-                .expect("fixed welcome delivery date is valid")
-        };
-        let claim_id = Uuid::new_v4();
-        let leased = if kind == "welcome" {
-            // The partial welcome index intentionally means once per account,
-            // not once per edited revision.  Only an expired, never-completed
-            // first delivery may be reclaimed.
-            let existing = sqlx::query(
-                "SELECT delivered_at IS NULL
-                        AND claim_expires_at <= statement_timestamp() AS claimable
-                 FROM admin_service_message_deliveries
-                 WHERE kind='welcome' AND user_id=$1 FOR UPDATE",
-            )
-            .bind(user_id)
-            .fetch_optional(&mut *tx)
-            .await?;
-            match existing {
-                // Two first logins of one account both see no row. The
-                // loser waits on the winner's index entry and then finds the
-                // welcome already claimed; a unique violation would instead
-                // abort this transaction and drop the MOTD claims with it.
-                None => sqlx::query(
-                    "INSERT INTO admin_service_message_deliveries
-                     (kind,revision,user_id,delivery_date,delivered_at,claim_id,claim_expires_at)
-                     VALUES('welcome',$1,$2,$3,NULL,$4,statement_timestamp()+INTERVAL '30 seconds')
-                     ON CONFLICT DO NOTHING
-                     RETURNING TRUE",
-                )
-                .bind(revision)
-                .bind(user_id)
-                .bind(message_date)
-                .bind(claim_id)
-                .fetch_optional(&mut *tx)
-                .await?
-                .is_some(),
-                Some(existing) if existing.get::<bool, _>("claimable") => {
-                    sqlx::query(
-                        "UPDATE admin_service_message_deliveries
-                         SET revision=$2,claim_id=$3,
-                             claim_expires_at=statement_timestamp()+INTERVAL '30 seconds'
-                         WHERE kind='welcome' AND user_id=$1",
-                    )
-                    .bind(user_id)
-                    .bind(revision)
-                    .bind(claim_id)
-                    .execute(&mut *tx)
-                    .await?;
-                    true
-                }
-                _ => false,
-            }
-        } else {
-            sqlx::query(
-                "INSERT INTO admin_service_message_deliveries
-                 (kind,revision,user_id,delivery_date,delivered_at,claim_id,claim_expires_at)
-                 VALUES($1,$2,$3,$4,NULL,$5,statement_timestamp()+INTERVAL '30 seconds')
-                 ON CONFLICT(kind,revision,user_id,delivery_date) DO UPDATE
-                 SET claim_id=EXCLUDED.claim_id,
-                     claim_expires_at=EXCLUDED.claim_expires_at
-                 WHERE admin_service_message_deliveries.delivered_at IS NULL
-                   AND admin_service_message_deliveries.claim_expires_at <= statement_timestamp()
-                 RETURNING TRUE",
-            )
-            .bind(&kind)
-            .bind(revision)
-            .bind(user_id)
-            .bind(message_date)
-            .bind(claim_id)
-            .fetch_optional(&mut *tx)
-            .await?
-            .is_some()
-        };
-        if leased {
-            claimed.push(ClaimedAdminServiceMessage {
-                kind,
-                body,
-                revision,
-                delivery_date: message_date,
-                claim_id,
-            });
-        }
-    }
-    // Keep the delivery ledger bounded without a table-wide blocking delete.
-    // Every login runs this; concurrent logins skip the rows another one is
-    // already deleting instead of queueing behind it.
-    sqlx::query(
-        "DELETE FROM admin_service_message_deliveries WHERE (kind,revision,user_id,delivery_date) IN (
-             SELECT kind,revision,user_id,delivery_date FROM admin_service_message_deliveries
-             WHERE kind='motd'
-               AND COALESCE(delivered_at,claim_expires_at) < clock_timestamp()-INTERVAL '90 days'
-             ORDER BY COALESCE(delivered_at,claim_expires_at) LIMIT 1000
-             FOR UPDATE SKIP LOCKED
-         )",
+    // Migration 0188: one capability call checks the account generation,
+    // leases each message for 30 seconds (the welcome message once per
+    // account, the message of the day once per revision and day) and purges
+    // at most 1000 old message-of-the-day deliveries, all in one statement.
+    let rows = sqlx::query(
+        "SELECT message_kind,message_body,message_revision,message_date,message_claim
+         FROM northstar_admin_service_messages_claim($1,$2)",
     )
-    .execute(&mut *tx)
+    .bind(user_id)
+    .bind(expected_generation)
+    .fetch_all(pool)
     .await?;
-    tx.commit().await?;
-    Ok(claimed)
+    Ok(rows
+        .into_iter()
+        .map(|row| ClaimedAdminServiceMessage {
+            kind: row.get("message_kind"),
+            body: row.get("message_body"),
+            revision: row.get("message_revision"),
+            delivery_date: row.get("message_date"),
+            claim_id: row.get("message_claim"),
+        })
+        .collect())
 }
 
 pub async fn admit_admin_service_message_claim(
@@ -257,21 +160,16 @@ async fn complete_service_message_claim(
     user_id: Uuid,
     claim: &ClaimedAdminServiceMessage,
 ) -> Result<bool> {
-    Ok(sqlx::query(
-        "UPDATE admin_service_message_deliveries
-         SET delivered_at=clock_timestamp(),claim_id=NULL,claim_expires_at=NULL
-         WHERE kind=$1 AND revision=$2 AND user_id=$3 AND delivery_date=$4
-           AND claim_id=$5 AND delivered_at IS NULL",
-    )
-    .bind(&claim.kind)
-    .bind(claim.revision)
-    .bind(user_id)
-    .bind(claim.delivery_date)
-    .bind(claim.claim_id)
-    .execute(pool)
-    .await?
-    .rows_affected()
-        == 1)
+    let completed: Option<bool> =
+        sqlx::query_scalar("SELECT northstar_admin_service_message_complete($1,$2,$3,$4,$5)")
+            .bind(&claim.kind)
+            .bind(claim.revision)
+            .bind(user_id)
+            .bind(claim.delivery_date)
+            .bind(claim.claim_id)
+            .fetch_one(pool)
+            .await?;
+    Ok(completed == Some(true))
 }
 
 pub(super) fn federation_runtime_rules_from_rows(

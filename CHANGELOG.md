@@ -463,6 +463,14 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   admission that still has a projection or whose delivery ended less than 720
   hours ago. Upgrade every node together: an older node fails to accept a
   chat message that carries an identity once grants are reconciled.
+- Lease and complete welcome message and message-of-the-day deliveries only
+  through typed database functions; the runtime database login keeps read
+  access to the deliveries and loses its write access (migration 0188). A
+  compromised server process can no longer lease a service message for a
+  disabled account or a stale authentication generation, complete another
+  lease's delivery, or remove delivery records that ended less than 90 days
+  ago. Upgrade every node together: an older node stops delivering service
+  messages once grants are reconciled.
 
 ## [0.2.0] - Release notes (publication date: GitHub Releases)
 

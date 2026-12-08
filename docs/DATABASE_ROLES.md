@@ -1048,3 +1048,17 @@ disabled and pending deletion. `northstar_personal_admissions_expire` returns
 `NULL` for a batch outside 1 to 10000, and otherwise removes at most that
 many admissions with no remaining projection whose delivery ended before both
 the requested cutoff and 720 hours ago.
+
+[Migration `0188`](../migrations/0188_admin_service_message_delivery_capabilities.sql)
+moves administrator service message deliveries behind two runtime-only
+`SECURITY DEFINER` capabilities. Grant reconciliation leaves runtime only
+`SELECT` on `admin_service_message_deliveries`, for the check that a lease is
+still live before its message is queued.
+`northstar_admin_service_messages_claim` returns no row unless the account is
+enabled at the stated authentication generation. It then leases each
+configured message for 30 seconds, the welcome message once per account and
+the message of the day once per revision and day, leases again only an
+expired lease that never completed, and removes at most 1000
+message-of-the-day deliveries that ended more than 90 days ago.
+`northstar_admin_service_message_complete` returns `NULL` for an unknown kind
+or a missing argument, and marks a delivery done only under its exact lease.

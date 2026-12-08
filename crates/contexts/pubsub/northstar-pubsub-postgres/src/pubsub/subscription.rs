@@ -2,20 +2,6 @@
 
 use super::*;
 
-pub async fn is_subscribed(pool: &PgPool, node_id: Uuid, jid: &str) -> Result<bool> {
-    let jid = northstar_xmpp_types::jid::canonicalize(jid)?;
-    let bare = northstar_xmpp_types::jid::canonical_bare_key(&jid)?;
-    sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM pubsub_subscriptions WHERE node_id = $1 AND (jid = $2 OR split_part(jid, '/', 1) = $3) AND state = 'subscribed' AND (expire IS NULL OR expire > NOW()))",
-    )
-    .bind(node_id)
-    .bind(jid)
-    .bind(bare)
-    .fetch_one(pool)
-    .await
-    .map_err(Into::into)
-}
-
 /// Read affiliation and active subscription from one statement snapshot.
 /// Publication transactions still make their authoritative decision under
 /// their existing locks.

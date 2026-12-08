@@ -1007,7 +1007,6 @@ async fn all_producers_wait_before_repository() {
         vcard: "allow".into(),
         share_presence: false,
     };
-    let cutoff = DateTime::<Utc>::from_timestamp(1_700_000_000, 0).unwrap();
     let target = Uuid::from_u128(203);
     let retraction = Uuid::from_u128(204);
     let mut cases: Vec<(&str, String, BoxFuture<'_, Result<()>>)> = Vec::new();
@@ -1025,7 +1024,6 @@ async fn all_producers_wait_before_repository() {
         "join channel",
         join_mix_channel(channel_id, join.clone(), context)
     );
-    case!("expire presence", expire_unrefreshed_mix_presence(cutoff));
     case!(
         "subscriptions",
         update_mix_subscriptions(channel_id, actor, &subscribe, &unsubscribe, context)
@@ -1149,7 +1147,7 @@ async fn all_producers_wait_before_repository() {
         "requeue dead letter",
         requeue_mix_delivery_dead_letter(Uuid::from_u128(205))
     );
-    assert_eq!(cases.len(), 19);
+    assert_eq!(cases.len(), 18);
     for (label, _, future) in &mut cases {
         assert!(futures::poll!(future.as_mut()).is_pending(), "{label}");
         assert!(repository.calls().is_empty(), "{label}");

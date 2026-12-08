@@ -195,24 +195,6 @@ impl MucHost for Host {
         HashSet::new()
     }
 
-    async fn deliver_to_muc_occupant_unchecked(
-        &self,
-        recipient: &Occupant<Self>,
-        stanza: String,
-    ) -> bool {
-        self.state
-            .record(Event::Deliver(recipient.full_jid.clone(), stanza));
-        futures::future::poll_fn(|_| {
-            if self.state.delivery_pending.load(Ordering::Relaxed) {
-                std::task::Poll::Pending
-            } else {
-                std::task::Poll::Ready(())
-            }
-        })
-        .await;
-        true
-    }
-
     async fn wake_committed_muc_operation(&self, operation_id: Uuid) -> Result<()> {
         self.state.record(Event::Wake(operation_id));
         Ok(())

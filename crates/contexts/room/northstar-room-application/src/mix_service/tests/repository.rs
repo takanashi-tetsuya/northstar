@@ -98,7 +98,6 @@ impl MixRepository for Repository {
     recording_ports! {
         destroy_mix_channel(channel_id: Uuid, actor: &str, federated: Option<&FederatedMixMutation>) -> bool;
         join_mix_channel(channel_id: Uuid, request: JoinMixRequest, federated: Option<&FederatedMixMutation>) -> JoinChannelOutcome;
-        expire_unrefreshed_mix_presence(cutoff: DateTime<Utc>) -> Vec<ExpiredMixPresence>;
         update_mix_subscriptions(channel_id: Uuid, actor: &str, subscribe: &[String], unsubscribe: &[String], federated: Option<&FederatedMixMutation>) -> Option<UpdateSubscriptionsOutcome>;
         set_mix_nick(channel_id: Uuid, actor: &str, nick: &str, federated: Option<&FederatedMixMutation>) -> std::result::Result<MixParticipant, SetNickError>;
         leave_mix_channel(channel_id: Uuid, actor: &str, pam_user_id: Option<Uuid>, federated: Option<&FederatedMixMutation>) -> Option<LeaveMixOutcome>;

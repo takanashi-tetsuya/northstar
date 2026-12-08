@@ -43,10 +43,10 @@ pub use self::administration_repository::{
 };
 pub use self::contracts::{
     AccessChangeOutcome, BeginRemotePamJoin, BeginRemotePamLeave, ClaimedMixDelivery,
-    ClaimedPamResult, CreateChannelOutcome, ExpiredMixPresence, FederatedMixIqReplay,
-    FederatedMixMutation, JoinChannelOutcome, JoinMixRequest, LeaveMixOutcome,
-    MixAccessEntryOperation, MixAccessEntryUpdate, MixAccessList, MixAccount, MixChannel,
-    MixConfigUpdate, MixDeliveryDeadLetter, MixInfoUpdate, MixInvitationProof, MixMucLinkOutcome,
+    ClaimedPamResult, CreateChannelOutcome, FederatedMixIqReplay, FederatedMixMutation,
+    JoinChannelOutcome, JoinMixRequest, LeaveMixOutcome, MixAccessEntryOperation,
+    MixAccessEntryUpdate, MixAccessList, MixAccount, MixChannel, MixConfigUpdate,
+    MixDeliveryDeadLetter, MixInfoUpdate, MixInvitationProof, MixMucLinkOutcome,
     MixMutationAdmission, MixMutationOutcome, MixParticipantPreference,
     MixParticipantPreferenceUpdateOutcome, MixReflectionKind, MixRelayProfileDenial,
     MixRelayProfileKind, MixRelayProfileQuery, MixRelayProfileRequester, MixRelayProfileResult,
@@ -298,15 +298,6 @@ impl<R: MixRepository> MixService<R> {
         let _admission = self.delivery_admission_guard().await;
         self.repository
             .join_mix_channel(channel_id, request, federated)
-            .await
-    }
-    pub async fn expire_unrefreshed_mix_presence(
-        &self,
-        cutoff: DateTime<Utc>,
-    ) -> Result<Vec<ExpiredMixPresence>> {
-        let _admission = self.delivery_admission_guard().await;
-        self.repository
-            .expire_unrefreshed_mix_presence(cutoff)
             .await
     }
     pub async fn update_mix_subscriptions(

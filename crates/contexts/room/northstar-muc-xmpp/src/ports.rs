@@ -196,11 +196,6 @@ pub trait MucHost:
         occupant: &Occupant<Self>,
         stanza: String,
     ) -> impl Future<Output = bool> + Send;
-    fn deliver_to_muc_occupant_unchecked(
-        &self,
-        occupant: &Occupant<Self>,
-        stanza: String,
-    ) -> impl Future<Output = bool> + Send;
     fn dispatch_push_notification(
         &self,
         recipient_id: uuid::Uuid,

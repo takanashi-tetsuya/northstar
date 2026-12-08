@@ -173,7 +173,6 @@ impl PubSubItemMutationRepository for PublishRepository {
 
 impl PubSubSubscriptionQueryRepository for PublishRepository {
     unexpected_calls! {
-        fn is_subscribed(_node_id: Uuid, _jid: &str) -> bool;
         fn subscriptions_for_jid(_jid: &str, _node: Option<&str>) -> Vec<PubSubSubscription>;
         fn subscriptions_addressing_jid_page(_jid: &str, _after: Option<(&str, &str)>, _limit: i64)
             -> Vec<PubSubSubscription>;

@@ -132,24 +132,6 @@ impl<E: RoomEffects> MixRepository for PostgresMixRepository<E> {
     async fn mix_participant(&self, channel_id: Uuid, jid: &str) -> Result<Option<MixParticipant>> {
         crate::mix::mix_participant(&self.pool, channel_id, jid).await
     }
-    async fn expire_unrefreshed_mix_presence(
-        &self,
-        cutoff: DateTime<Utc>,
-    ) -> Result<Vec<ExpiredMixPresence>> {
-        Ok(
-            crate::mix::expire_unrefreshed_mix_presence(&self.pool, cutoff, &MixPayloads)
-                .await?
-                .into_iter()
-                .map(|expired| ExpiredMixPresence {
-                    channel_id: expired.channel_id,
-                    participant: expired.participant,
-                    item_id: expired.item_id,
-                    payload: expired.payload,
-                    source_full_jid: expired.source_full_jid,
-                })
-                .collect(),
-        )
-    }
     async fn update_mix_subscriptions(
         &self,
         channel_id: Uuid,

@@ -57,29 +57,13 @@ pub(crate) async fn prepare_recovery(pool: &PgPool) -> Result<RecoveryEpochAndTa
     Ok(RecoveryEpochAndTargets { epoch, targets })
 }
 
-pub async fn expire_unrefreshed_mix_presence(
-    pool: &PgPool,
-    cutoff: DateTime<Utc>,
-    payloads: &dyn MixEventPayloadRenderer,
-) -> Result<Vec<ExpiredMixPresence>> {
-    let (expired, _) = expire_presence_page(
-        pool,
-        RecoveryEpoch { cutoff },
-        RECOVERY_PRESENCE_PAGE_CAP,
-        payloads,
-    )
-    .await?;
-    Ok(expired)
-}
-
-pub(crate) async fn expire_recovery_presence_page(
+pub async fn expire_recovery_presence_page(
     pool: &PgPool,
     epoch: RecoveryEpoch,
     budget: u32,
     payloads: &dyn MixEventPayloadRenderer,
 ) -> Result<RecoveryProgress> {
-    let (_, progress) = expire_presence_page(pool, epoch, budget, payloads).await?;
-    Ok(progress)
+    expire_presence_page(pool, epoch, budget, payloads).await
 }
 
 async fn expire_presence_page(
@@ -87,7 +71,7 @@ async fn expire_presence_page(
     epoch: RecoveryEpoch,
     budget: u32,
     payloads: &dyn MixEventPayloadRenderer,
-) -> Result<(Vec<ExpiredMixPresence>, RecoveryProgress)> {
+) -> Result<RecoveryProgress> {
     anyhow::ensure!(
         budget > 0,
         "MIX presence recovery requires a positive page budget"
@@ -180,11 +164,8 @@ async fn expire_presence_page(
     .fetch_one(&mut *transaction)
     .await?;
     transaction.commit().await?;
-    Ok((
-        expired,
-        RecoveryProgress {
-            expired: expired_count,
-            has_remaining,
-        },
-    ))
+    Ok(RecoveryProgress {
+        expired: expired_count,
+        has_remaining,
+    })
 }

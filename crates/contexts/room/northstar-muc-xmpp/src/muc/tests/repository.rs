@@ -302,7 +302,6 @@ mod mix {
             fn destroy_mix_channel(&self, channel_id: Uuid, actor: &str, federated: Option<&FederatedMixMutation>) -> Result<bool>;
             fn join_mix_channel(&self, channel_id: Uuid, request: JoinMixRequest, federated: Option<&FederatedMixMutation>) -> Result<JoinChannelOutcome>;
             fn mix_participant(&self, channel_id: Uuid, jid: &str) -> Result<Option<MixParticipant>>;
-            fn expire_unrefreshed_mix_presence(&self, cutoff: DateTime<Utc>) -> Result<Vec<ExpiredMixPresence>>;
             fn update_mix_subscriptions(&self, channel_id: Uuid, actor: &str, subscribe: &[String], unsubscribe: &[String], federated: Option<&FederatedMixMutation>) -> Result<Option<UpdateSubscriptionsOutcome>>;
             fn set_mix_nick(&self, channel_id: Uuid, actor: &str, nick: &str, federated: Option<&FederatedMixMutation>) -> Result<std::result::Result<MixParticipant, SetNickError>>;
             fn leave_mix_channel(&self, channel_id: Uuid, actor: &str, pam_user_id: Option<Uuid>, federated: Option<&FederatedMixMutation>) -> Result<Option<LeaveMixOutcome>>;

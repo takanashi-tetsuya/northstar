@@ -128,12 +128,6 @@ impl MixRepository for ControlledRepository {
     ) -> impl std::future::Future<Output = Result<Option<MixParticipant>>> + Send {
         std::future::ready(Err(self.unused("mix_participant")))
     }
-    fn expire_unrefreshed_mix_presence(
-        &self,
-        cutoff: DateTime<Utc>,
-    ) -> impl std::future::Future<Output = Result<Vec<ExpiredMixPresence>>> + Send {
-        std::future::ready(Err(self.unused("expire_unrefreshed_mix_presence")))
-    }
     fn update_mix_subscriptions(
         &self,
         channel_id: Uuid,

@@ -7,14 +7,6 @@ use northstar_upload_application::{
 use northstar_upload_xmpp::UploadSessionHost;
 
 impl UploadSessionHost for ServerNode {
-    fn upload_enabled(&self) -> bool {
-        self.config.xmpp_http_upload_enabled()
-    }
-
-    fn upload_local_domain(&self) -> &str {
-        self.config.domain.as_str()
-    }
-
     fn upload_public_url(&self) -> &str {
         &self.config.public_url
     }

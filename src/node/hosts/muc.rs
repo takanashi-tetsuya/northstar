@@ -216,16 +216,6 @@ impl MucHost for ServerNode {
             .await
     }
 
-    async fn deliver_to_muc_occupant_unchecked(
-        &self,
-        occupant: &MucOccupant,
-        stanza: String,
-    ) -> bool {
-        self.muc_delivery_context()
-            .deliver_to_muc_occupant_unchecked(occupant, stanza)
-            .await
-    }
-
     async fn dispatch_push_notification(&self, recipient_id: uuid::Uuid) -> Result<()> {
         ServerNode::dispatch_push_notification(self, recipient_id).await
     }

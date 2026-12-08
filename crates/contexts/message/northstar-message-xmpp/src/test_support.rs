@@ -1,8 +1,6 @@
 //! Recording ports for the actual client and federation message pipelines.
 
-use crate::ports::{
-    DirectInviteRoom, FederatedMessageHost, MessageFrameStage, MessageHost, MessageSession,
-};
+use crate::ports::{FederatedMessageHost, MessageFrameStage, MessageHost, MessageSession};
 use anyhow::Result;
 use northstar_abuse_policy::admission_execution::{
     AdmissionCommitObserver, BeginCommitPurpose, BeginRequest, CommitFact, Effect, FinalizeSuccess,
@@ -638,12 +636,6 @@ impl MessageHost for Host {
     async fn dispatch_push_notification(&self, recipient: Uuid) -> Result<()> {
         self.state.record(Event::Push(recipient));
         Ok(())
-    }
-    async fn direct_invite_room(&self, _: &str) -> Result<Option<DirectInviteRoom>> {
-        panic!("unexpected invite lookup")
-    }
-    async fn direct_invite_affiliation(&self, _: Uuid, _: Uuid) -> Result<Option<String>> {
-        panic!("unexpected invite affiliation")
     }
     fn direct_muc_invite_cluster_authority(
         &self,

@@ -364,15 +364,6 @@ impl MucDeliveryRepository for Ports {
         Ok(true)
     }
 
-    async fn suspended_privacy_denies(
-        &self,
-        _: Uuid,
-        _: &str,
-        _: northstar_xep_0016::PrivacyStanzaKind,
-    ) -> Result<Option<bool>> {
-        panic!("unexpected suspended fallback");
-    }
-
     async fn append_suspended_stanza(
         &self,
         _: Uuid,

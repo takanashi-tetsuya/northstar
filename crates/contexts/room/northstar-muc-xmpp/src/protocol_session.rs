@@ -3,7 +3,6 @@
 //! dispatch calls on it.
 
 use crate::muc as handlers;
-use crate::ports::Occupant;
 use crate::ports::{MucFrameStage, MucHost, MucSession, MucSessionUser};
 use anyhow::Result;
 use dashmap::DashMap;
@@ -76,12 +75,6 @@ impl<H: SessionHost + MucHost<Outbound = OutboundSender>> MucSession for Protoco
 /// The MUC handlers the root calls on the session.
 #[allow(async_fn_in_trait)] // Called on the root's concrete session type only.
 pub trait MucHandlers {
-    /// The session host whose occupancy records the handlers return.
-    type Host: MucHost;
-
-    async fn authorized_muc_occupant(&self, room_jid: &str)
-        -> Result<Option<Occupant<Self::Host>>>;
-
     async fn muc_message(&self, root: Node<'_, '_>, raw: &str) -> Result<Action>;
 
     async fn muc_presence(&mut self, root: Node<'_, '_>, raw: &str) -> Result<Action>;
@@ -127,12 +120,6 @@ pub trait MucHandlers {
 }
 
 impl<H: SessionHost + MucHost<Outbound = OutboundSender>> MucHandlers for ProtocolSession<H> {
-    type Host = H;
-
-    async fn authorized_muc_occupant(&self, room_jid: &str) -> Result<Option<Occupant<H>>> {
-        handlers::authorized_muc_occupant(self, room_jid).await
-    }
-
     async fn muc_message(&self, root: Node<'_, '_>, raw: &str) -> Result<Action> {
         Ok(handlers::groupchat::muc_message(self, root, raw)
             .await?

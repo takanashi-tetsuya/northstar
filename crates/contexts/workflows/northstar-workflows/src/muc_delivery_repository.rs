@@ -70,15 +70,6 @@ impl MucDeliveryRepository for PostgresMucDeliveryRepository {
         .await?)
     }
 
-    async fn suspended_privacy_denies(
-        &self,
-        session_id: Uuid,
-        candidate: &str,
-        kind: northstar_xep_0016::PrivacyStanzaKind,
-    ) -> Result<Option<bool>> {
-        crate::privacy::privacy_denies_for_sm_session(&self.pool, session_id, candidate, kind).await
-    }
-
     async fn append_suspended_stanza(
         &self,
         session_id: Uuid,

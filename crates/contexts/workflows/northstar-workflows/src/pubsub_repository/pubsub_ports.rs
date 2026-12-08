@@ -343,12 +343,6 @@ impl PubSubItemMutationRepository for PostgresPubSubRepository {
     }
 }
 impl PubSubSubscriptionQueryRepository for PostgresPubSubRepository {
-    async fn is_subscribed(&self, node_id: Uuid, jid: &str) -> Result<bool> {
-        let outcome: Result<_> =
-            async { northstar_pubsub_postgres::is_subscribed(&self.pool, node_id, jid).await }
-                .await;
-        outcome.map_err(map_database_busy)
-    }
     async fn subscriptions_for_jid(
         &self,
         jid: &str,

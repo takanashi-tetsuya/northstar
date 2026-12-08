@@ -11,7 +11,6 @@ use northstar_room_application::mix_service::{
     RecoveryPresenceSource, RecoveryProgress,
 };
 use northstar_room_core::mix::MixChannelId;
-use northstar_time::{DateTime, Utc};
 use northstar_workflows::room_effects::PostgresMixRepository;
 use std::sync::Arc;
 use uuid::Uuid;
@@ -92,14 +91,6 @@ impl MixPresenceRecoveryPort for MixPresenceRecoveryContext {
         self.service
             .ensure_mix_presence(channel_id, actor_bare, actor_full, "")
             .await
-    }
-
-    async fn expire_unrefreshed(&self, cutoff: DateTime<Utc>) -> Result<usize> {
-        Ok(self
-            .service
-            .expire_unrefreshed_mix_presence(cutoff)
-            .await?
-            .len())
     }
 
     async fn refresh_recovery_presence(

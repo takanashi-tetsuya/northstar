@@ -10,7 +10,7 @@ use northstar_message_application::telemetry::PersonalMessageTelemetry;
 use northstar_message_application::SystemMessageEvents;
 use northstar_message_core::{MessageEventSource, OfflineDeliveryLimits};
 use northstar_message_xmpp::extdisco::ExtDiscoHost;
-use northstar_message_xmpp::ports::{DirectInviteRoom, FederatedMessageHost, MessageHost};
+use northstar_message_xmpp::ports::{FederatedMessageHost, MessageHost};
 use northstar_room_core::{ClusterMucAffiliationSubject, ClusterMucInviteAuthority};
 use northstar_session_application::RemoteRoutePort;
 use northstar_stream::local_routes::session::OnlineSession;
@@ -106,31 +106,6 @@ impl MessageHost for ServerNode {
 
     async fn dispatch_push_notification(&self, recipient_id: uuid::Uuid) -> Result<()> {
         ServerNode::dispatch_push_notification(self, recipient_id).await
-    }
-
-    async fn direct_invite_room(&self, localpart: &str) -> Result<Option<DirectInviteRoom>> {
-        Ok(self
-            .room
-            .muc_service()
-            .room(localpart)
-            .await?
-            .map(|room| DirectInviteRoom {
-                id: room.id,
-                members_only: room.members_only,
-                room_epoch: room.room_epoch,
-                config_version: room.config_version,
-            }))
-    }
-
-    async fn direct_invite_affiliation(
-        &self,
-        room_id: uuid::Uuid,
-        account_id: uuid::Uuid,
-    ) -> Result<Option<String>> {
-        self.room
-            .muc_service()
-            .local_affiliation(room_id, account_id)
-            .await
     }
 
     fn direct_muc_invite_cluster_authority(

@@ -1,4 +1,6 @@
-use northstar_room_application::mix_service::{MixPayloads, MixPublisherIdentity};
+use northstar_room_application::mix_service::{
+    MixPayloads, MixPublisherIdentity, RecoveryEpoch, RECOVERY_PRESENCE_PAGE_CAP,
+};
 use northstar_room_postgres::mix::*;
 use northstar_workflows::room_effects::WorkflowRoomEffects;
 use sqlx::PgPool;
@@ -41,9 +43,12 @@ async fn producer(pool: &PgPool, label: &str) -> anyhow::Result<()> {
             .await?;
         }
         "expire presence" => {
-            expire_unrefreshed_mix_presence(
+            expire_recovery_presence_page(
                 pool,
-                northstar_time::DateTime::from_timestamp(0, 0).unwrap(),
+                RecoveryEpoch {
+                    cutoff: northstar_time::DateTime::from_timestamp(0, 0).unwrap(),
+                },
+                RECOVERY_PRESENCE_PAGE_CAP,
                 &payloads,
             )
             .await?;

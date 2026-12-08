@@ -189,11 +189,6 @@ pub trait PubSubItemMutationRepository: Send + Sync {
     ) -> impl std::future::Future<Output = Result<RetractItemsOutcome>> + Send;
 }
 pub trait PubSubSubscriptionQueryRepository: Send + Sync {
-    fn is_subscribed(
-        &self,
-        node_id: Uuid,
-        jid: &str,
-    ) -> impl std::future::Future<Output = Result<bool>> + Send;
     fn subscriptions_for_jid(
         &self,
         jid: &str,

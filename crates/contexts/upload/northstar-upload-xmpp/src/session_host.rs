@@ -6,10 +6,6 @@ use northstar_upload_application::{
 
 /// What the node provides to the XEP-0363 handler of a client session. The composition root implements it.
 pub trait UploadSessionHost: Send + Sync {
-    /// Whether XEP-0363 is enabled on this node.
-    fn upload_enabled(&self) -> bool;
-    /// The server's local domain.
-    fn upload_local_domain(&self) -> &str;
     /// The public base URL slots are built on.
     fn upload_public_url(&self) -> &str;
     /// The configured limits a slot request is admitted against.

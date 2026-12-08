@@ -29,13 +29,6 @@ pub trait MucDeliveryRepository: crate::room_delivery_policy::RoomDeliveryPolicy
         kind: PrivacyStanzaKind,
     ) -> impl Future<Output = Result<bool>> + Send;
 
-    fn suspended_privacy_denies(
-        &self,
-        session_id: Uuid,
-        candidate: &str,
-        kind: PrivacyStanzaKind,
-    ) -> impl Future<Output = Result<Option<bool>>> + Send;
-
     fn append_suspended_stanza(
         &self,
         session_id: Uuid,

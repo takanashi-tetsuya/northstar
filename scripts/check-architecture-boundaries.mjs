@@ -702,7 +702,6 @@ const mixProducerMappings = [
   ['destroy_mix_channel', 'destroy_mix_channel'],
   ['destroy_mix_channel_committed', 'destroy_mix_channel', 'destroy_mix_channel'],
   ['join_mix_channel', 'join_mix_channel'],
-  ['expire_unrefreshed_mix_presence', 'expire_presence_page'],
   ['expire_recovery_presence_page', 'expire_presence_page'],
   ['update_mix_subscriptions', 'update_mix_subscriptions'],
   ['set_mix_nick', 'set_mix_nick'],

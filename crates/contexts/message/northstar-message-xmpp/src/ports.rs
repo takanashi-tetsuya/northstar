@@ -56,15 +56,6 @@ impl MessageOutcome for Action {
     }
 }
 
-/// The facts of a local room that a direct invitation needs.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct DirectInviteRoom {
-    pub id: Uuid,
-    pub members_only: bool,
-    pub room_epoch: Uuid,
-    pub config_version: i64,
-}
-
 /// The node as the message pipeline sees it.
 pub trait MessageHost:
     DirectMessageRoutePort<Session = OnlineSession> + CarbonDeliveryPort + Send + Sync + 'static
@@ -99,15 +90,6 @@ pub trait MessageHost:
         &self,
         recipient_id: Uuid,
     ) -> impl Future<Output = Result<()>> + Send;
-    fn direct_invite_room(
-        &self,
-        localpart: &str,
-    ) -> impl Future<Output = Result<Option<DirectInviteRoom>>> + Send;
-    fn direct_invite_affiliation(
-        &self,
-        room_id: Uuid,
-        account_id: Uuid,
-    ) -> impl Future<Output = Result<Option<String>>> + Send;
     fn direct_muc_invite_cluster_authority(
         &self,
         operation_id: Uuid,

@@ -73,10 +73,6 @@ impl PubSubNodeQueryRepository for SubscriptionRepository {
 }
 
 impl PubSubSubscriptionQueryRepository for SubscriptionRepository {
-    async fn is_subscribed(&self, _node_id: Uuid, _jid: &str) -> Result<bool> {
-        panic!("unexpected active subscription lookup");
-    }
-
     async fn subscriptions_for_jid(
         &self,
         _jid: &str,

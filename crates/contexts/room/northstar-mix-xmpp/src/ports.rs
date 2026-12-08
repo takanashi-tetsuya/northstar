@@ -24,7 +24,6 @@ use northstar_stream::frame_execution::{SessionExecutions, Stage};
 use northstar_stream::local_routes::session::OnlineSession;
 use northstar_stream::outbound::OutboundSender;
 use northstar_stream::transport::Action;
-use northstar_time::{DateTime, Utc};
 use northstar_xep_core::XepId;
 use roxmltree::Node;
 use std::{future::Future, sync::Arc, time::Instant};
@@ -270,10 +269,6 @@ pub trait MixPresenceRecoveryPort: Send + Sync + 'static {
         actor_bare: &str,
         actor_full: &str,
     ) -> impl Future<Output = Result<PresenceOutcome>> + Send;
-    fn expire_unrefreshed(
-        &self,
-        cutoff: DateTime<Utc>,
-    ) -> impl Future<Output = Result<usize>> + Send;
     fn refresh_recovery_presence(
         &self,
         epoch: RecoveryEpoch,

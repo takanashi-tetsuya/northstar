@@ -126,13 +126,6 @@ mod mix {
             panic!("unused MixRepository::mix_participant port");
         }
 
-        async fn expire_unrefreshed_mix_presence(
-            &self,
-            _cutoff: DateTime<Utc>,
-        ) -> Result<Vec<ExpiredMixPresence>> {
-            panic!("unused MixRepository::expire_unrefreshed_mix_presence port");
-        }
-
         async fn update_mix_subscriptions(
             &self,
             _channel_id: Uuid,

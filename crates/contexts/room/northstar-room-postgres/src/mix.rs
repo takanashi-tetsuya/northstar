@@ -132,7 +132,7 @@ pub struct MixPresenceProbeTarget {
 }
 
 #[derive(Clone, Debug)]
-pub struct ExpiredMixPresence {
+pub(crate) struct ExpiredMixPresence {
     pub channel_id: Uuid,
     pub participant: MixParticipant,
     pub item_id: String,

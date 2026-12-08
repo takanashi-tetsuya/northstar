@@ -134,14 +134,6 @@ impl MixRepository for MixStore {
     }
 
     #[allow(clippy::too_many_arguments)]
-    async fn expire_unrefreshed_mix_presence(
-        &self,
-        _cutoff: DateTime<Utc>,
-    ) -> Result<Vec<ExpiredMixPresence>> {
-        panic!("unexpected port call: expire_unrefreshed_mix_presence")
-    }
-
-    #[allow(clippy::too_many_arguments)]
     async fn update_mix_subscriptions(
         &self,
         _channel_id: Uuid,

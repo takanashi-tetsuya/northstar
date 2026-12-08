@@ -31,7 +31,16 @@ impl crate::ports::MucOccupantPolicyDelivery<OutboundSender, ()> for Host {
                 .await
                 .is_empty());
         }
-        self.deliver_to_muc_occupant_unchecked(recipient, stanza)
-            .await
+        self.state
+            .record(Event::Deliver(recipient.full_jid.clone(), stanza));
+        futures::future::poll_fn(|_| {
+            if self.state.delivery_pending.load(Ordering::Relaxed) {
+                std::task::Poll::Pending
+            } else {
+                std::task::Poll::Ready(())
+            }
+        })
+        .await;
+        true
     }
 }

@@ -96,15 +96,6 @@ pub struct MixDeliveryDeadLetter {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ExpiredMixPresence {
-    pub channel_id: Uuid,
-    pub participant: MixParticipant,
-    pub item_id: String,
-    pub payload: String,
-    pub source_full_jid: Option<String>,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PamMembership {
     pub id: Uuid,
     pub user_id: Uuid,
@@ -594,10 +585,6 @@ pub trait MixRepository:
         channel_id: Uuid,
         jid: &str,
     ) -> impl std::future::Future<Output = Result<Option<MixParticipant>>> + Send;
-    fn expire_unrefreshed_mix_presence(
-        &self,
-        cutoff: DateTime<Utc>,
-    ) -> impl std::future::Future<Output = Result<Vec<ExpiredMixPresence>>> + Send;
     fn update_mix_subscriptions(
         &self,
         channel_id: Uuid,

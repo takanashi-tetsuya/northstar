@@ -161,20 +161,6 @@ where
         }
     }
 
-    /// Compatibility entry point for callers that already supplied their block candidates.
-    pub async fn deliver_to_muc_occupant_unchecked(
-        &self,
-        occupant: &MucOccupant,
-        stanza: String,
-    ) -> bool {
-        self.deliver_to_muc_occupant_unchecked_result(occupant, stanza)
-            .await
-            .unwrap_or_else(|error| {
-                tracing::warn!(?error, "failed to deliver a MUC stanza");
-                false
-            })
-    }
-
     pub async fn deliver_to_muc_occupant_unchecked_result(
         &self,
         occupant: &MucOccupant,

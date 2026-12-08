@@ -2187,6 +2187,36 @@ if grep -Eiq '^[[:space:]]*(GRANT|TRUNCATE|DROP)\b|CREATE[[:space:]]+(TABLE|TRIG
 fi
 echo "migration 0179 moves push registration writes behind typed capabilities"
 
+mam_preference_migration="migrations/0180_mam_preference_capabilities.sql"
+mam_preference_sql=$(tr -s '[:space:]' ' ' < "$mam_preference_migration")
+for required_fragment in \
+    'CREATE FUNCTION northstar_mam_preferences_replace( requested_user UUID, requested_username TEXT, expected_generation BIGINT, requested_default TEXT, requested_always TEXT[], requested_never TEXT[] ) RETURNS BOOLEAN LANGUAGE plpgsql VOLATILE SECURITY DEFINER' \
+    "OR requested_default NOT IN ('always', 'never', 'roster')" \
+    'OR pg_catalog.cardinality(requested_always) + pg_catalog.cardinality(requested_never) > 500 THEN RETURN NULL; END IF;' \
+    'OR pg_catalog.char_length(listed_jid.jid) NOT BETWEEN 1 AND 3071' \
+    'IF malformed <> 0 OR distinct_listed <> listed THEN RETURN NULL; END IF;' \
+    'AND account.username=requested_username AND account.auth_generation=expected_generation AND NOT account.is_disabled FOR SHARE; IF NOT FOUND THEN RETURN FALSE; END IF;' \
+    'DELETE FROM mam_preference_jids AS preference_jid WHERE preference_jid.user_id=requested_user;' \
+    'ALTER FUNCTION %I.%s SECURITY DEFINER SET search_path TO pg_catalog, %I, pg_temp' \
+    'REVOKE ALL ON FUNCTION %I.%s FROM PUBLIC'
+do
+    if ! printf '%s\n' "$mam_preference_sql" | grep -Fq "$required_fragment"; then
+        echo "migration 0180 MAM preference capability is missing: $required_fragment" >&2
+        exit 1
+    fi
+done
+# The capability replaces one account's preferences and never touches an
+# account or another table.
+if grep -Eiq '^[[:space:]]*(GRANT|TRUNCATE|DROP)\b|CREATE[[:space:]]+(TABLE|TRIGGER|PROCEDURE)\b|ALTER[[:space:]]+TABLE\b|(UPDATE|DELETE[[:space:]]+FROM)[[:space:]]+users\b' "$mam_preference_migration" \
+    || [ "$(grep -Fo 'INSERT INTO mam_preferences ' "$mam_preference_migration" | wc -l)" -ne 1 ] \
+    || [ "$(grep -Fo 'INSERT INTO mam_preference_jids ' "$mam_preference_migration" | wc -l)" -ne 1 ] \
+    || [ "$(grep -Fo 'DELETE FROM mam_preference_jids ' "$mam_preference_migration" | wc -l)" -ne 1 ] \
+    || [ "$(grep -v '^[[:space:]]*--' "$mam_preference_migration" | grep -Eo '(INSERT INTO|UPDATE|DELETE FROM) [a-z_]+' | wc -l)" -ne 3 ]; then
+    echo "migration 0180 must only add the MAM preference capability" >&2
+    exit 1
+fi
+echo "migration 0180 moves MAM preference writes behind a typed capability"
+
 # Versions 0001-0013 form the published 0.1.0 baseline that predates the 0.2.0
 # development line. They are immutable: SQLx will reject changed content in an
 # existing database, and this repository-side manifest catches the same mistake

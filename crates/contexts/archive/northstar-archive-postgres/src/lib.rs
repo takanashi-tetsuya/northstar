@@ -165,38 +165,24 @@ pub async fn set_mam_preferences(
         );
         never.push(jid);
     }
-    let mut transaction = pool.begin().await?;
-    // Keep account revocation behind the preference replacement once admitted.
-    if !account_fence::lock_mam_account(&mut transaction, authority).await? {
-        transaction.rollback().await?;
-        return Ok(MamAccountOutcome::StaleAccount);
-    }
-    let user_id = authority.id;
-    sqlx::query(
-        "INSERT INTO mam_preferences (user_id, default_policy) VALUES ($1, $2) ON CONFLICT (user_id) DO UPDATE SET default_policy = EXCLUDED.default_policy, updated_at = NOW()",
-    )
-    .bind(user_id)
-    .bind(&preferences.default_policy)
-    .execute(&mut *transaction)
-    .await?;
-    sqlx::query("DELETE FROM mam_preference_jids WHERE user_id = $1")
-        .bind(user_id)
-        .execute(&mut *transaction)
-        .await?;
-    for (policy, entries) in [("always", always.as_slice()), ("never", never.as_slice())] {
-        for jid in entries {
-            sqlx::query(
-                "INSERT INTO mam_preference_jids (user_id, jid, policy) VALUES ($1, $2, $3)",
-            )
-            .bind(user_id)
-            .bind(jid)
-            .bind(policy)
-            .execute(&mut *transaction)
+    // The capability holds the account FOR SHARE at the expected name and
+    // generation while it replaces the policy and both lists, so account
+    // revocation stays behind an admitted replacement.
+    let replaced: Option<bool> =
+        sqlx::query_scalar("SELECT northstar_mam_preferences_replace($1,$2,$3,$4,$5,$6)")
+            .bind(authority.id)
+            .bind(&authority.username)
+            .bind(authority.auth_generation)
+            .bind(&preferences.default_policy)
+            .bind(&always)
+            .bind(&never)
+            .fetch_one(pool)
             .await?;
-        }
+    match replaced {
+        Some(true) => Ok(MamAccountOutcome::Authorized(())),
+        Some(false) => Ok(MamAccountOutcome::StaleAccount),
+        None => anyhow::bail!("MAM preference capability rejected validated preferences"),
     }
-    transaction.commit().await?;
-    Ok(MamAccountOutcome::Authorized(()))
 }
 
 pub async fn archive_allowed(pool: &PgPool, owner_id: Uuid, peer_jid: &str) -> Result<bool> {

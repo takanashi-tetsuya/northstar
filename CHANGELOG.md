@@ -403,6 +403,14 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   expires. The claim now counts spooled messages and pending subscriptions in
   one snapshot. Upgrade every node together: an older node's push
   registrations and push settlement fail once grants are reconciled.
+- Fix XEP-0313 preference changes failing with `insufficient_privilege` under
+  reconciled grants: the runtime login cannot lock the account row it held
+  while replacing the preferences. The replacement now runs in one typed
+  database function that takes that lock as the migration owner, and the
+  runtime login keeps read access to the preferences only (migration 0180). A
+  compromised server process can no longer write another account's
+  preferences, a stale account's preferences, more than 500 JIDs or a JID with
+  two policies. Upgrade every node together.
 
 ## [0.2.0] - Release notes (publication date: GitHub Releases)
 

@@ -28,14 +28,6 @@ pub async fn mam_account_is_current(
     account_matches(transaction, MAM_ACCOUNT, authority).await
 }
 
-pub(super) async fn lock_mam_account(
-    transaction: &mut Transaction<'_, Postgres>,
-    authority: &MamLocalAuthority,
-) -> Result<bool> {
-    let statement = format!("{MAM_ACCOUNT} FOR SHARE");
-    account_matches(transaction, &statement, authority).await
-}
-
 async fn account_matches(
     connection: &mut PgConnection,
     statement: &str,

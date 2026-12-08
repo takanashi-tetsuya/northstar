@@ -282,6 +282,7 @@ pub async fn attest_runtime_role(pool: &PgPool) -> Result<()> {
                ('northstar_push_claim(uuid)'),
                ('northstar_push_mark_unroutable(uuid)'),
                ('northstar_push_complete(uuid,text,bool)'),
+               ('northstar_mam_preferences_replace(uuid,text,int8,text,text[],text[])'),
                ('northstar_session_extend_live(uuid,int8)'),
                ('northstar_sm_create(uuid,bytea,uuid,int8,text,text,text,uuid,int8,int8,int8,int8,bool,bool,int2,bool,bool,text,bool,inet,uuid,jsonb,jsonb,text,int8,int8)'),
                ('northstar_sm_update_snapshot(uuid,uuid,int8,int8,int8,bool,bool,int2,bool,bool,text,bool,inet,uuid,jsonb,jsonb,text,bool,int8,int8)'),

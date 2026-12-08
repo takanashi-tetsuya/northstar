@@ -516,15 +516,15 @@ def self_test_writes(privileges: dict[str, dict[str, bool]]) -> None:
         'q("DELETE FROM public.webauthn_challenges WHERE id=$1")': ["DELETE webauthn_challenges"],
         'q("WITH gone AS (DELETE FROM webauthn_challenges WHERE id=$1 RETURNING id)\n'
         '     SELECT count(*) FROM gone")': ["DELETE webauthn_challenges"],
-        'q("UPDATE mam_preferences AS pref SET default_mode=$2 WHERE pref.user_id=$1")': [],
-        'q("INSERT INTO mam_preferences(user_id) VALUES($1)\n'
+        'q("UPDATE private_xml AS pref SET default_mode=$2 WHERE pref.user_id=$1")': [],
+        'q("INSERT INTO private_xml(user_id) VALUES($1)\n'
         '     ON CONFLICT (user_id) DO UPDATE SET default_mode=EXCLUDED.default_mode")': [],
         'q("INSERT INTO pg_temp.northstar_capability_manifest VALUES($1)")': [],
         'q("SELECT id FROM users WHERE id IN (SELECT user_id FROM fast_tokens)")': [],
         'format!("UPDATE {table} SET jid=$1")': ["UPDATE dynamic relation {table}"],
         'q("INSERT INTO no_such_relation(a) VALUES(1)")': ["INSERT unknown relation no_such_relation"],
         'q("DELETE FROM other.users")': ["DELETE foreign relation other.users"],
-        'q("TRUNCATE mam_preferences")': ["TRUNCATE mam_preferences"],
+        'q("TRUNCATE private_xml")': ["TRUNCATE private_xml"],
         '#[cfg(test)]\nmod tests { fn f() { q("DELETE FROM users"); } }': [],
         '// q("UPDATE users SET is_admin=TRUE")\nlet x = 1;': [],
     }
@@ -539,7 +539,7 @@ def self_test(read_only: set[str]) -> None:
         'sqlx::query("SELECT id FROM users WHERE id=$1 FOR UPDATE")': ["users"],
         'q("SELECT TRUE FROM users AS actor JOIN api_sessions AS session ON session.user_id=actor.id\n'
         '     WHERE actor.id=$1 FOR UPDATE OF actor,session")': ["users", "api_sessions"],
-        'q("SELECT pref.user_id FROM mam_preferences pref JOIN users ON users.id=pref.user_id FOR UPDATE OF pref")': [],
+        'q("SELECT pref.user_id FROM private_xml pref JOIN users ON users.id=pref.user_id FOR UPDATE OF pref")': [],
         'q("SELECT token.id FROM fast_tokens token WHERE token.user_id=$1 FOR UPDATE")': ["fast_tokens"],
         'q("SELECT EXISTS(SELECT 1 FROM users WHERE id=$1 FOR SHARE)")': ["users"],
         'q("SELECT locked.id FROM northstar_lock_user_rows_update(ARRAY[$1::uuid]) locked")': [],

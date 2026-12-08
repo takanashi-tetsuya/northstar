@@ -916,3 +916,15 @@ of 1 to 1024 rows, skipping rows a live request holds.
 correlation once; only the registered service completes it, and a permanent
 error removes the registration. Every timestamp is `pg_catalog.now()` under
 the pinned search path.
+
+[Migration `0180`](../migrations/0180_mam_preference_capabilities.sql) moves
+XEP-0313 archiving preferences behind the runtime-only `SECURITY DEFINER`
+capability `northstar_mam_preferences_replace`. Grant reconciliation leaves
+runtime only `SELECT` on `mam_preferences` and `mam_preference_jids`, for the
+archive admission and the preference query. The capability returns `NULL`
+for an unknown default policy, more than 500 JIDs across both lists, a nested
+array, an empty, `NULL` or over-long JID, and a JID listed twice; it returns
+`FALSE` unless the account holds the expected name and authorization
+generation and is enabled. It holds the account `FOR SHARE`, which runtime
+cannot take itself, while it replaces the default policy and both lists in
+one statement, so an account change waits for an admitted replacement.

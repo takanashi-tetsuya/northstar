@@ -3073,6 +3073,100 @@ PSQL
 [[ "$push_capability_bounds_ok" == 't' ]] \
   || fail '0179 push capabilities accepted an invalid request'
 
+# Migration 0180: only runtime executes the MAM preference capability,
+# which the migrator owns, pinned to the installation schema; runtime keeps
+# SELECT on the preferences and their JID lists for the archive admission
+# and the preference query, and no other table or column privilege.
+mam_preference_capability_acl_ok=$(control_psql --dbname="$database_name" \
+  --tuples-only --no-align <<'PSQL'
+SELECT pg_catalog.count(*)=1
+   AND pg_catalog.bool_and(
+         routine.prosecdef
+     AND routine.provolatile='v'
+     AND pg_catalog.pg_get_userbyid(routine.proowner)='northstar_migrator'
+     AND routine.proconfig=ARRAY['search_path=pg_catalog, public, pg_temp']::pg_catalog.text[]
+     AND pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
+     AND NOT EXISTS (
+       SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
+        WHERE acl.grantee=0 OR (acl.grantee<>routine.proowner AND NOT (
+          pg_catalog.pg_get_userbyid(acl.grantee)='northstar_runtime'
+          AND acl.privilege_type='EXECUTE' AND NOT acl.is_grantable
+        ))
+     )
+   )
+   AND (
+     SELECT pg_catalog.bool_and(
+              pg_catalog.has_table_privilege('northstar_runtime',relation.name,'SELECT')
+          AND NOT EXISTS (
+            SELECT 1
+              FROM pg_catalog.unnest(ARRAY[
+                'INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER'
+              ]::pg_catalog.text[]) AS privilege(name)
+             WHERE pg_catalog.has_table_privilege(
+               'northstar_runtime',relation.name,privilege.name)
+          )
+          AND NOT EXISTS (
+            SELECT 1
+              FROM pg_catalog.unnest(ARRAY[
+                'INSERT','UPDATE','REFERENCES'
+              ]::pg_catalog.text[]) AS privilege(name)
+             WHERE pg_catalog.has_any_column_privilege(
+               'northstar_runtime',relation.name,privilege.name)
+          ))
+       FROM pg_catalog.unnest(ARRAY[
+         'public.mam_preferences',
+         'public.mam_preference_jids'
+       ]::pg_catalog.text[]) AS relation(name)
+   )
+  FROM pg_catalog.pg_proc routine
+ WHERE routine.oid IN (
+   'public.northstar_mam_preferences_replace(uuid,text,int8,text,text[],text[])'::pg_catalog.regprocedure
+ );
+PSQL
+)
+[[ "$mam_preference_capability_acl_ok" == 't' ]] \
+  || fail '0180 MAM preference capability is not an exact runtime-only definer'
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime raw MAM default policy change' \
+  "UPDATE public.mam_preferences SET default_policy='never' WHERE false"
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime raw MAM preference JID insertion' \
+  "INSERT INTO public.mam_preference_jids(user_id,jid,policy) SELECT '00000000-0000-0000-0000-0000000f0201','alice@example.test','always' WHERE false"
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime raw MAM preference JID removal' \
+  'DELETE FROM public.mam_preference_jids WHERE false'
+# Runtime reaches the capability through the account lock it cannot take
+# itself, and the capability refuses an unknown policy, a duplicate or
+# oversized list, a malformed JID and an unknown account.
+mam_preference_capability_bounds_ok=$(psql_as "$runtime_role" "$runtime_password" \
+  --tuples-only --no-align <<'PSQL'
+SELECT public.northstar_mam_preferences_replace(
+         '00000000-0000-0000-0000-0000000f0201','nobody',0,'sometimes',
+         ARRAY[]::TEXT[],ARRAY[]::TEXT[]) IS NULL
+   AND public.northstar_mam_preferences_replace(
+         '00000000-0000-0000-0000-0000000f0201','nobody',0,'always',
+         ARRAY['a@example.test'],ARRAY['a@example.test']) IS NULL
+   AND public.northstar_mam_preferences_replace(
+         '00000000-0000-0000-0000-0000000f0201','nobody',0,'always',
+         ARRAY(SELECT 'c'||n||'@example.test' FROM pg_catalog.generate_series(1,501) AS n),
+         ARRAY[]::TEXT[]) IS NULL
+   AND public.northstar_mam_preferences_replace(
+         '00000000-0000-0000-0000-0000000f0201','nobody',0,'always',
+         ARRAY[''],ARRAY[]::TEXT[]) IS NULL
+   AND public.northstar_mam_preferences_replace(
+         '00000000-0000-0000-0000-0000000f0201','nobody',0,'always',
+         ARRAY[NULL]::TEXT[],ARRAY[]::TEXT[]) IS NULL
+   AND NOT public.northstar_mam_preferences_replace(
+         '00000000-0000-0000-0000-0000000f0201','nobody',0,'always',
+         ARRAY['a@example.test'],ARRAY[]::TEXT[]);
+PSQL
+)
+[[ "$mam_preference_capability_bounds_ok" == 't' ]] \
+  || fail '0180 MAM preference capability accepted an invalid request'
+
 users_acl_ok=$(control_psql --dbname="$database_name" --tuples-only --no-align <<'PSQL'
 SELECT pg_catalog.has_table_privilege('northstar_runtime','public.users','SELECT')
    AND NOT pg_catalog.has_table_privilege('northstar_runtime','public.users','INSERT')

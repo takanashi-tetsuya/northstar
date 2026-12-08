@@ -14,7 +14,7 @@ CREATE TEMPORARY TABLE northstar_capability_manifest (
   workload pg_catalog.text NOT NULL
     CHECK (workload IN ('runtime','storage','command','private')),
   origin pg_catalog.text NOT NULL
-    CHECK (origin IN ('baseline-0111','0112','0113','0114','0126','0127','0128','0131','0144','0145','0146','0149','0150','0151','0153','0154','0155','0156','0157','0161','0162','0170','0171','0173','0174','0175','0176','0177','0178','0179'))
+    CHECK (origin IN ('baseline-0111','0112','0113','0114','0126','0127','0128','0131','0144','0145','0146','0149','0150','0151','0153','0154','0155','0156','0157','0161','0162','0170','0171','0173','0174','0175','0176','0177','0178','0179','0180'))
 );
 
 INSERT INTO pg_temp.northstar_capability_manifest(signature,workload,origin)
@@ -241,7 +241,8 @@ VALUES
   ('northstar_push_expire_attempts(int4)','runtime','0179'),
   ('northstar_push_claim(uuid)','runtime','0179'),
   ('northstar_push_mark_unroutable(uuid)','runtime','0179'),
-  ('northstar_push_complete(uuid,text,bool)','runtime','0179');
+  ('northstar_push_complete(uuid,text,bool)','runtime','0179'),
+  ('northstar_mam_preferences_replace(uuid,text,int8,text,text[],text[])','runtime','0180');
 
 -- Complete, positive table-level privilege manifest for the runtime login.
 -- Every final public application table (plus sqlx's ledger) appears exactly
@@ -301,8 +302,8 @@ VALUES
   ('blocklist_revisions',TRUE,TRUE,TRUE,FALSE,'0165'),
   ('blocklist_change_log',TRUE,TRUE,FALSE,TRUE,'0165'),
   ('s2s_outbox',TRUE,TRUE,TRUE,TRUE,'0019'),
-  ('mam_preferences',TRUE,TRUE,TRUE,TRUE,'0025'),
-  ('mam_preference_jids',TRUE,TRUE,TRUE,TRUE,'0025'),
+  ('mam_preferences',TRUE,FALSE,FALSE,FALSE,'0025'),
+  ('mam_preference_jids',TRUE,FALSE,FALSE,FALSE,'0025'),
   ('fast_tokens',FALSE,FALSE,FALSE,FALSE,'0026'),
   ('muc_external_affiliations',TRUE,TRUE,TRUE,TRUE,'0027'),
   ('sm_resume_sessions',FALSE,FALSE,FALSE,FALSE,'0028'),

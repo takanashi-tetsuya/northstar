@@ -77,7 +77,9 @@ for test_name in \
   mam_read_authority_tests::federated_mam_keeps_the_visible_legacy_repair_when_response_admission_fails \
   mam_read_authority_tests::mam_stale_local_account_denies_reads_and_preference_writes \
   mam_read_authority_tests::personal_mam_reads_work_on_read_only_connections \
-  mam_read_authority_tests::federated_mam_projection_failure_never_admits_a_prefix
+  mam_read_authority_tests::federated_mam_projection_failure_never_admits_a_prefix \
+  mam_preference_capabilities::a_replacement_requires_the_current_account_and_replaces_both_lists \
+  mam_preference_capabilities::a_replacement_refuses_malformed_or_oversized_lists
 do
   TEST_DATABASE_URL="postgres://xmpp_test:xmpp-test-password@127.0.0.1:${PGPORT:-5432}/xmpp_test?options=-csearch_path%3D$runner_schema" \
     cargo test --locked --offline -p northstar-db-it \

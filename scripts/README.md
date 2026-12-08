@@ -15,6 +15,7 @@ cargo check --workspace --all-targets --all-features --locked
 cargo test --workspace --all-targets --all-features --locked
 cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 node scripts/check-architecture-boundaries.mjs
+node scripts/check-port-methods.mjs
 node scripts/check-subserver-boundaries.mjs
 node scripts/check-documentation-consistency.mjs
 node scripts/check-outbound-xml-construction.mjs

@@ -30,6 +30,8 @@ sh scripts/test-log-security.sh \
     || fail "log permission and container rotation validation failed"
 node scripts/check-architecture-boundaries.mjs \
     || fail "application-service architecture boundary validation failed"
+node scripts/check-port-methods.mjs \
+    || fail "port methods without a production caller"
 node scripts/check-plugin-architecture.mjs \
     || fail "XEP plugin dependency, capability, and ownership boundary validation failed"
 node scripts/test-plugin-architecture.mjs \

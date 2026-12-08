@@ -447,6 +447,13 @@ if (!maintenanceWorkers.includes('retention_context(state)')
     || /PostgresMaintenanceRepository::new\(state\.pool\.clone\(\)\)/.test(workerComposition)) {
   throw new Error('retention workers must receive separate state-owned repository contexts');
 }
+// A supervised worker receives the narrow context built once at start. A
+// clone of the node moved into a worker closure would hand the worker every
+// capability again, and a restart would rebuild its context from it.
+if (/\bArc::(?:clone|downgrade)\(\s*&?state\s*\)|\bstate\.clone\(\)/.test(workerComposition)
+    || !clusterWorkers.includes('let listener_runtime = Arc::new(cluster_listener_runtime(state));')) {
+  throw new Error('node workers must capture narrow contexts built once, not the ServerNode');
+}
 const mainRuntimeControlReservation = runtimeMain.indexOf('node::reserve_runtime_control_connection(&config).await?');
 const mainPrimaryPoolConstruction = runtimeMain.indexOf('let pool_options = northstar_postgres::pool::options()');
 if (mainRuntimeControlReservation < 0 || mainPrimaryPoolConstruction < 0

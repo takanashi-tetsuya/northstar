@@ -343,6 +343,8 @@ jobs:
           node scripts/check-source-structure.mjs
           node --test scripts/test-source-structure.mjs
           node scripts/check-architecture-boundaries.mjs
+          node scripts/check-port-methods.mjs
+          node --test scripts/test-port-methods.mjs
           node --test scripts/test-admission-execution.mjs
           node scripts/check-runtime-experiments.mjs
           node --test scripts/test-runtime-experiments.mjs

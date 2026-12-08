@@ -451,6 +451,9 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   beyond the offline retention plus one day, or remove one that still names a
   spooled message. Upgrade every node together: an older node fails to spool a
   message that carries an identity once grants are reconciled.
+- Renew an offline replay lease at one database instant (migration 0186).
+  The renewal from migration 0181 read the clock twice, so a renewed lease
+  outlived its requested lifetime by a few microseconds.
 
 ## [0.2.0] - Release notes (publication date: GitHub Releases)
 

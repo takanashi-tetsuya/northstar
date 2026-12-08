@@ -1406,6 +1406,10 @@ grant reconciliation then leaves runtime only `SELECT` on
 reconciliation an older process fails to spool a message that carries an
 identity, and its admission cleanup fails, with `insufficient_privilege` until
 it is replaced.
+
+[Migration `0186`](../migrations/0186_offline_replay_lease_renew_instant.sql)
+only replaces the offline replay lease renewal body; it needs no grant change
+and no coordinated restart.
 On an existing volume, stop every old server process, generate the new storage
 password and URL secrets, reconcile the new role, run migrations and exact
 grants, then start the new binary. The older binary's exact role/ACL audit does

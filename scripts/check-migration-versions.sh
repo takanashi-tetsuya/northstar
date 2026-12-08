@@ -2367,6 +2367,28 @@ if grep -Eiq '^[[:space:]]*(GRANT|TRUNCATE|DROP)\b|CREATE[[:space:]]+(TABLE|TRIG
     exit 1
 fi
 echo "migration 0185 moves offline message admissions behind typed capabilities"
+lease_instant_migration="migrations/0186_offline_replay_lease_renew_instant.sql"
+lease_instant_sql=$(tr -s '[:space:]' ' ' < "$lease_instant_migration")
+for required_fragment in \
+    'CREATE OR REPLACE FUNCTION northstar_offline_replay_lease_renew( requested_recipient UUID, requested_resource TEXT, requested_owner UUID, lease_seconds BIGINT ) RETURNS BOOLEAN LANGUAGE plpgsql VOLATILE SECURITY DEFINER' \
+    'renewed_at_instant := pg_catalog.clock_timestamp();' \
+    'SET renewed_at = renewed_at_instant, expires_at = renewed_at_instant + lease_seconds * INTERVAL '"'"'1 second'"'"'' \
+    'AND lease.expires_at > renewed_at_instant;' \
+    'ALTER FUNCTION %I.%s SECURITY DEFINER SET search_path TO pg_catalog, %I, pg_temp' \
+    'REVOKE ALL ON FUNCTION %I.%s FROM PUBLIC'
+do
+    if ! printf '%s\n' "$lease_instant_sql" | grep -Fq "$required_fragment"; then
+        echo "migration 0186 offline replay lease renewal is missing: $required_fragment" >&2
+        exit 1
+    fi
+done
+if grep -Eiq '^[[:space:]]*(GRANT|TRUNCATE|DROP)\b|CREATE[[:space:]]+(TABLE|TRIGGER|PROCEDURE)\b|ALTER[[:space:]]+TABLE\b' "$lease_instant_migration" \
+    || [ "$(grep -v '^[[:space:]]*--' "$lease_instant_migration" | grep -Fo 'clock_timestamp()' | wc -l)" -ne 1 ] \
+    || [ "$(grep -v '^[[:space:]]*--' "$lease_instant_migration" | grep -Eo '(INSERT INTO|UPDATE|DELETE FROM) [a-z_]+' | wc -l)" -ne 1 ]; then
+    echo "migration 0186 must only replace the offline replay lease renewal" >&2
+    exit 1
+fi
+echo "migration 0186 renews an offline replay lease at one instant"
 
 # Versions 0001-0013 form the published 0.1.0 baseline that predates the 0.2.0
 # development line. They are immutable: SQLx will reject changed content in an

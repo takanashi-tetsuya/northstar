@@ -1017,3 +1017,8 @@ plus one day and returns `reserved`. Before counting, it removes at most 128
 expired admissions of the identity's shard. `northstar_offline_admissions_expire`
 removes at most 1000 expired admissions that no longer name a spooled message.
 The server process still verifies the stored authenticator in constant time.
+
+[Migration `0186`](../migrations/0186_offline_replay_lease_renew_instant.sql)
+replaces the body of `northstar_offline_replay_lease_renew` so the renewal
+time, the new expiry and the liveness check share one clock reading. Its
+callable identity, bounds and grants are unchanged.

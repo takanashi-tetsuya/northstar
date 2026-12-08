@@ -3,7 +3,6 @@
 use crate::roster_push::RemoteRouteFailure;
 use anyhow::Result;
 use northstar_roster_core::RosterActor;
-use northstar_stream::local_routes::session::OnlineSession;
 use std::future::Future;
 use std::time::Duration;
 
@@ -20,7 +19,6 @@ pub const BLOCKING_PUSH_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Node-owned routes for committed block-list, privacy-list and blocking-presence changes.
 pub trait RosterFanoutRoutes: PolicyPushLocalRoutes {
-    fn fanout_sessions(&self, jid: &str) -> Vec<(String, OnlineSession)>;
     fn record_fanout_failure(&self);
     fn remote_blocklist_push(
         &self,
@@ -39,7 +37,7 @@ pub trait RosterFanoutRoutes: PolicyPushLocalRoutes {
 mod tests {
     use super::blocking_presence::tests::{change, contact};
     use super::*;
-    use northstar_stream::local_routes::session::test_online_session;
+    use northstar_stream::local_routes::session::{test_online_session, OnlineSession};
     use northstar_xml_builder::rewrite::set_to;
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::sync::{Arc, Mutex};
@@ -64,16 +62,6 @@ mod tests {
     }
 
     impl RosterFanoutRoutes for Routes {
-        fn fanout_sessions(&self, jid: &str) -> Vec<(String, OnlineSession)> {
-            self.sessions
-                .iter()
-                .filter(|(full, _)| {
-                    full == jid || northstar_xmpp_types::jid_text::bare_jid(full) == jid
-                })
-                .cloned()
-                .collect()
-        }
-
         fn record_fanout_failure(&self) {
             self.failures.fetch_add(1, Ordering::Relaxed);
         }

@@ -141,17 +141,6 @@ impl LocalSessionTable {
         }
     }
 
-    pub fn privacy_list_active_locally(&self, account: &str, name: &str) -> bool {
-        self.sessions_for(account).iter().any(|session| {
-            session
-                .privacy_active
-                .read()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .as_deref()
-                == Some(name)
-        })
-    }
-
     pub fn session_entries_for(&self, jid: &str) -> Vec<(String, OnlineSession)> {
         session_entries_for_in(&self.0, jid)
     }

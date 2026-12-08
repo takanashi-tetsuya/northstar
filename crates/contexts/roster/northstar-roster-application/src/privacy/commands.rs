@@ -46,11 +46,6 @@ pub trait PolicyCommandRepository: Send + Sync {
         name: &PrivacyListName,
     ) -> impl Future<Output = Result<ActorOutcome<Option<Vec<PrivacyItem>>>>> + Send;
 
-    fn read_blocklist(
-        &self,
-        actor: &RosterActor,
-    ) -> impl Future<Output = Result<ActorOutcome<Vec<String>>>> + Send;
-
     fn replace_privacy_list(
         &self,
         actor: &RosterActor,

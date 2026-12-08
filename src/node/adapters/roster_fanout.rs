@@ -6,7 +6,6 @@ use northstar_roster_core::RosterActor;
 use northstar_roster_xmpp::fanout::{PolicyPushLocalRoutes, RosterFanoutRoutes};
 use northstar_roster_xmpp::roster_push::RemoteRouteFailure;
 use northstar_roster_xmpp::PostAcceptFailureTelemetry;
-use northstar_stream::local_routes::session::OnlineSession;
 use northstar_stream::local_routes::session_table::LocalSessionTable;
 use std::sync::Arc;
 
@@ -17,10 +16,6 @@ impl PolicyPushLocalRoutes for ServerNode {
 }
 
 impl RosterFanoutRoutes for ServerNode {
-    fn fanout_sessions(&self, jid: &str) -> Vec<(String, OnlineSession)> {
-        self.session.live().sessions().session_entries_for(jid)
-    }
-
     fn record_fanout_failure(&self) {
         PostAcceptFailureTelemetry::new(Arc::clone(
             &self.metrics.post_accept_side_effect_failures_total,

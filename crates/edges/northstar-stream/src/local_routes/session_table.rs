@@ -568,27 +568,6 @@ impl LocalSessionTable {
         (online, active)
     }
 
-    /// Initial key snapshot for an account presence probe. The protocol then
-    /// rechecks each incarnation after its privacy/database awaits.
-    pub fn local_presence_owner_keys(&self) -> Vec<String> {
-        self.0.iter().map(|entry| entry.key().clone()).collect()
-    }
-
-    pub fn local_presence_owner_candidate(
-        &self,
-        key: &str,
-        user_id: uuid::Uuid,
-        auth_generation: i64,
-    ) -> Option<OnlineSession> {
-        self.0.get(key).and_then(|session| {
-            (session.routable.load(Ordering::Acquire)
-                && session.user_id == user_id
-                && session.auth_generation == auth_generation
-                && session.available.load(Ordering::Relaxed))
-            .then(|| session.value().clone())
-        })
-    }
-
     pub fn local_presence_owner_if_current(
         &self,
         key: &str,

@@ -127,14 +127,6 @@ impl PrivacySession for CommandSession {
         unreachable!()
     }
 
-    async fn privacy_has_remote_resources(&self, _: &str) -> Result<bool> {
-        unreachable!()
-    }
-
-    fn privacy_list_active_locally(&self, _: &str, _: &str) -> bool {
-        unreachable!()
-    }
-
     async fn privacy_push_change(&self, _: &RosterActor, _: &str, _: &str) -> Option<String> {
         unreachable!()
     }
@@ -215,10 +207,6 @@ impl PolicyCommandRepository for CommandRepository {
         _: &PrivacyListName,
     ) -> Result<ActorOutcome<Option<Vec<PrivacyItem>>>> {
         Ok(self.outcome(actor, None))
-    }
-
-    async fn read_blocklist(&self, actor: &RosterActor) -> Result<ActorOutcome<Vec<String>>> {
-        Ok(self.outcome(actor, Vec::new()))
     }
 
     async fn replace_privacy_list(

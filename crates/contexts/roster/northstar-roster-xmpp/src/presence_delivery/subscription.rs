@@ -6,7 +6,6 @@ use northstar_roster_core::PresenceAccount;
 use northstar_stream::local_routes::pending_subscription::{
     deliver_pending_subscription, PendingSubscriptionKey,
 };
-use northstar_stream::outbound::PresenceDelivery;
 use northstar_xml_builder::rewrite::set_to;
 use std::sync::atomic::Ordering;
 
@@ -98,63 +97,4 @@ pub async fn deliver_subscription_approval<H: PresenceDeliveryHost>(
     )
     .await;
     Ok(())
-}
-
-/// The node side of `RosterSessionHost::deliver_contact_presence`.
-pub async fn deliver_contact_presence<H: PresenceDeliveryHost>(
-    host: &H,
-    contact: &str,
-    from: &str,
-    stanza: &str,
-    source_epoch: Option<u64>,
-) -> Result<()> {
-    for (_, target) in host
-        .session_entries_for(contact)
-        .into_iter()
-        .filter(|(_, target)| target.available.load(Ordering::Relaxed))
-    {
-        if !host
-            .privacy_allows_session(&target, from, PrivacyStanzaKind::PresenceIn)
-            .await?
-        {
-            continue;
-        }
-        if let Err(error) = target
-            .sender
-            .try_send_presence(stanza.to_owned(), PresenceDelivery::Status { source_epoch })
-        {
-            host.post_accept_failure_telemetry().record_failure();
-            tracing::warn!(%from, %contact, %error, "could not enqueue local broadcast presence");
-        }
-    }
-    host.broadcast_available_presence_remote(contact, stanza)
-        .await;
-    Ok(())
-}
-
-/// The node side of `RosterSessionHost::echo_account_presence`.
-pub async fn echo_account_presence<H: PresenceDeliveryHost>(
-    host: &H,
-    account: &str,
-    from: &str,
-    stanza: &str,
-    source_epoch: Option<u64>,
-) {
-    for (jid, target) in host.session_entries_for(account) {
-        if (target.available.load(Ordering::Relaxed) || jid == from)
-            && target
-                .sender
-                .try_send_presence(
-                    set_to(stanza, &jid),
-                    PresenceDelivery::Status { source_epoch },
-                )
-                .is_err()
-        {
-            host.post_accept_failure_telemetry().record_failure();
-            tracing::warn!(%from, %jid, "could not enqueue broadcast presence echo");
-        }
-    }
-    let account_delivery = set_to(stanza, account);
-    host.broadcast_available_presence_remote(account, &account_delivery)
-        .await;
 }

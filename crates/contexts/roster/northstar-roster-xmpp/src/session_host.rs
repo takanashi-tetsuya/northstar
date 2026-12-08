@@ -103,13 +103,6 @@ pub trait RosterSessionHost:
     ) -> impl Future<Output = ()> + Send;
     /// The number of local resources of `account`.
     fn local_resource_count(&self, account: &str) -> usize;
-    /// Whether another cluster node holds a resource of `account`.
-    fn account_has_remote_resources(
-        &self,
-        account: &str,
-    ) -> impl Future<Output = Result<bool>> + Send;
-    /// Whether a local resource of `account` has the privacy list `name` active.
-    fn privacy_list_active_locally(&self, account: &str, name: &str) -> bool;
     /// Pushes a committed privacy list change to the account's resources that requested privacy lists, on every
     /// node. The push for the resource of connection `current_connection` is returned instead of queued.
     fn push_privacy_change(
@@ -154,50 +147,13 @@ pub trait RosterSessionHost:
         approved: &str,
         skip_full: Option<&str>,
     ) -> impl Future<Output = Result<()>> + Send;
-    /// Delivers broadcast presence from `from` to the available resources of `contact` on every node.
-    fn deliver_contact_presence(
-        &self,
-        contact: &str,
-        from: &str,
-        stanza: &str,
-        source_epoch: Option<u64>,
-    ) -> impl Future<Output = Result<()>> + Send;
-    /// Echoes broadcast presence to the resources of the sender's own account on every node.
-    fn echo_account_presence(
-        &self,
-        account: &str,
-        from: &str,
-        stanza: &str,
-        source_epoch: Option<u64>,
-    ) -> impl Future<Output = ()> + Send;
-    /// Whether a local resource of `bare` is available.
-    fn account_has_available_resource(&self, bare: &str) -> bool;
     /// Whether another cluster node owns an available resource of `bare` that a probe must ask.
     fn probe_has_remote_owner(&self, bare: &str) -> impl Future<Output = Result<bool>> + Send;
-    /// Whether the local resource `owner_full` sent directed presence to `requester`.
-    fn directed_presence_recipient(&self, owner_full: &str, requester: &str) -> bool;
-    /// Answers an authorized full-JID presence probe from `requester`. Returns the stanza to send back to the
-    /// requester's session, or `None` when nothing is to be sent there (privacy, or another node answers).
-    fn answer_full_presence_probe(
-        &self,
-        owner_full: &str,
-        owner_bare: &str,
-        requester: &str,
-        probe_id: Option<&str>,
-    ) -> impl Future<Output = Result<Option<String>>> + Send;
     /// Sends the current presence of `owner` to the available resources of `recipient`, on every node.
     fn send_current_presence(
         &self,
         owner: &str,
         recipient: &str,
-    ) -> impl Future<Output = ()> + Send;
-    /// Sends the current presence of the exact account `owner` to the exact account `recipient`, on every node.
-    fn send_current_presence_exact(
-        &self,
-        owner: &PresenceAccount,
-        recipient: &PresenceAccount,
-        owner_bare: &str,
-        recipient_bare: &str,
     ) -> impl Future<Output = ()> + Send;
     /// Whether some node holds a route for the full JID `full_jid`.
     fn full_presence_target_routed(
@@ -257,16 +213,6 @@ pub trait FederatedPresenceHost: RosterSessionHost + SessionHost {
 /// The node as presence fan-out ([`crate::presence_delivery`]) sees it: the local session table's owner routes,
 /// rechecked after every await, and the cluster's presence routes to the other nodes.
 pub trait PresenceDeliveryHost: FederatedPresenceHost + DirectedPresenceTransport {
-    /// A snapshot of the local session keys. The caller rechecks each route after its awaits.
-    fn local_presence_owner_keys(&self) -> Vec<String>;
-    /// The routable, available local session `key` when it belongs to the account incarnation `user_id` at
-    /// `auth_generation`.
-    fn local_presence_owner_candidate(
-        &self,
-        key: &str,
-        user_id: Uuid,
-        auth_generation: i64,
-    ) -> Option<OnlineSession>;
     /// The local session `key` when it is still the connection and route incarnation of `expected`, of that
     /// account incarnation, routable and available.
     fn local_presence_owner_if_current(
@@ -301,12 +247,6 @@ pub trait PresenceDeliveryHost: FederatedPresenceHost + DirectedPresenceTranspor
         target: &str,
         stanza: &str,
         authority: ClusterPresenceAuthority,
-    ) -> impl Future<Output = ()> + Send;
-    /// Broadcasts available presence to the other nodes holding `target`.
-    fn broadcast_available_presence_remote(
-        &self,
-        target: &str,
-        stanza: &str,
     ) -> impl Future<Output = ()> + Send;
 }
 

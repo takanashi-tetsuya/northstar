@@ -1,7 +1,6 @@
 //! Account-scoped cluster delivery used by roster, privacy, and blocking.
 
 use crate::ClusterManager;
-use anyhow::Result;
 
 mod blocking_presence;
 mod policy_push;
@@ -44,20 +43,6 @@ impl ClusterManager {
         false
     }
 
-    /// Resolve only other nodes. A full-JID lookup retains the exact target
-    /// semantics of the underlying session-route authority.
-    pub async fn remote_resource_nodes(&self, target: &str) -> Result<Vec<String>> {
-        let nodes = self.lookup_nodes(target).await?;
-        Ok(nodes
-            .into_iter()
-            .filter(|node_id| node_id != &self.node_id)
-            .collect())
-    }
-
-    pub async fn account_has_remote_resources(&self, account: &str) -> Result<bool> {
-        Ok(!self.remote_resource_nodes(account).await?.is_empty())
-    }
-
     /// A roster removal's subscription presence is best effort, as it was
     /// before this routing adapter. The authority fences remain unchanged.
     pub async fn route_remote_roster_removal_presence(
@@ -68,15 +53,5 @@ impl ClusterManager {
     ) {
         self.route_presence_subscription_remote(target_bare, stanza, authority)
             .await;
-    }
-
-    pub async fn route_remote_available_presence_to_node(
-        &self,
-        node_id: &str,
-        target: &str,
-        stanza: &str,
-    ) -> Result<bool> {
-        self.send_to_node_available_presence(node_id, target, stanza)
-            .await
     }
 }

@@ -163,14 +163,6 @@ impl<H: SessionHost + RosterSessionHost> crate::privacy::PrivacySession for Prot
         self.host().local_resource_count(account)
     }
 
-    async fn privacy_has_remote_resources(&self, account: &str) -> Result<bool> {
-        self.host().account_has_remote_resources(account).await
-    }
-
-    fn privacy_list_active_locally(&self, account: &str, name: &str) -> bool {
-        self.host().privacy_list_active_locally(account, name)
-    }
-
     async fn privacy_push_change(
         &self,
         actor: &RosterActor,
@@ -244,13 +236,6 @@ impl<H: SessionHost + RosterSessionHost> crate::presence::PresenceSession for Pr
 
     fn presence_try_send(&self, stanza: String) {
         let _ = self.outbound.try_send(stanza);
-    }
-
-    async fn presence_send(&self, stanza: String) -> Result<()> {
-        self.outbound
-            .send(stanza)
-            .await
-            .map_err(|_| anyhow::anyhow!("client delivery queue closed"))
     }
 
     fn presence_directed_contains(&self, target: &str) -> bool {
@@ -359,84 +344,16 @@ impl<H: SessionHost + RosterSessionHost> crate::presence::PresenceSession for Pr
             .await
     }
 
-    async fn presence_deliver_to_contact(
-        &self,
-        contact: &str,
-        from: &str,
-        stanza: &str,
-    ) -> Result<()> {
-        self.host()
-            .deliver_contact_presence(
-                contact,
-                from,
-                stanza,
-                self.presence.broadcast_presence_epoch,
-            )
-            .await
-    }
-
-    async fn presence_echo_to_account(&self, account: &str, from: &str, stanza: &str) {
-        self.host()
-            .echo_account_presence(
-                account,
-                from,
-                stanza,
-                self.presence.broadcast_presence_epoch,
-            )
-            .await;
-    }
-
     fn presence_broadcast_epoch(&self) -> Option<u64> {
         self.presence.broadcast_presence_epoch
-    }
-
-    fn presence_has_available_resource(&self, bare: &str) -> bool {
-        self.host().account_has_available_resource(bare)
     }
 
     async fn presence_probe_has_remote_owner(&self, bare: &str) -> Result<bool> {
         self.host().probe_has_remote_owner(bare).await
     }
 
-    fn presence_directed_recipient(&self, owner_full: &str, requester: &str) -> bool {
-        self.host()
-            .directed_presence_recipient(owner_full, requester)
-    }
-
-    async fn presence_answer_full_probe(
-        &self,
-        owner_full: &str,
-        owner_bare: &str,
-        requester: &str,
-        probe_id: Option<&str>,
-    ) -> Result<()> {
-        if let Some(reply) = self
-            .host()
-            .answer_full_presence_probe(owner_full, owner_bare, requester, probe_id)
-            .await?
-        {
-            let _ = self.outbound.try_send_presence(
-                reply,
-                northstar_stream::outbound::PresenceDelivery::ProbeReply,
-            );
-        }
-        Ok(())
-    }
-
     async fn presence_send_current(&self, owner: &str, recipient: &str) {
         self.host().send_current_presence(owner, recipient).await;
-    }
-
-    async fn presence_send_current_exact(
-        &self,
-        owner: &PresenceAccount,
-        recipient: &PresenceAccount,
-        owner_bare: &str,
-        recipient_bare: &str,
-    ) {
-        self.host()
-            .send_current_presence_exact(owner, recipient, owner_bare, recipient_bare)
-            .await;
     }
 
     async fn presence_full_target_routed(&self, full_jid: &str, account: &PresenceAccount) -> bool {

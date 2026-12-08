@@ -61,8 +61,6 @@ pub trait PresenceSession:
     fn avatar_presence_gate(&self) -> &AvatarPresenceGate;
     /// Queues `stanza` to this session, dropping it when the queue is full.
     fn presence_try_send(&self, stanza: String);
-    /// Queues `stanza` to this session, waiting for room.
-    fn presence_send(&self, stanza: String) -> impl Future<Output = Result<()>> + Send;
 
     /// Whether the session sent directed presence to `target`.
     fn presence_directed_contains(&self, target: &str) -> bool;
@@ -119,54 +117,18 @@ pub trait PresenceSession:
         recipient_bare: &str,
         approved: &str,
     ) -> impl Future<Output = Result<()>> + Send;
-    /// Delivers the broadcast `stanza` of `from` to the available resources of `contact`, a
-    /// local account, on this node and on the others.
-    fn presence_deliver_to_contact(
-        &self,
-        contact: &str,
-        from: &str,
-        stanza: &str,
-    ) -> impl Future<Output = Result<()>> + Send;
-    /// Echoes the broadcast `stanza` of the resource `from` to its own `account`, on this node
-    /// and on the others.
-    fn presence_echo_to_account(
-        &self,
-        account: &str,
-        from: &str,
-        stanza: &str,
-    ) -> impl Future<Output = ()> + Send;
     /// The process-local epoch of the last committed broadcast presence.
     fn presence_broadcast_epoch(&self) -> Option<u64>;
-    /// Whether a resource of the local account `bare` is available on this node.
-    fn presence_has_available_resource(&self, bare: &str) -> bool;
     /// Whether another node holds a resource of the local account `bare`.
     fn presence_probe_has_remote_owner(
         &self,
         bare: &str,
     ) -> impl Future<Output = Result<bool>> + Send;
-    /// Whether a local session of `owner_full` sent directed presence to `requester`.
-    fn presence_directed_recipient(&self, owner_full: &str, requester: &str) -> bool;
-    /// Answers a probe of `requester` for the resource `owner_full`, once it is authorized.
-    fn presence_answer_full_probe(
-        &self,
-        owner_full: &str,
-        owner_bare: &str,
-        requester: &str,
-        probe_id: Option<&str>,
-    ) -> impl Future<Output = Result<()>> + Send;
     /// Sends the current availability of `owner` to `recipient`.
     fn presence_send_current(
         &self,
         owner: &str,
         recipient: &str,
-    ) -> impl Future<Output = ()> + Send;
-    /// Sends the current availability of `owner` to `recipient`, for exactly these accounts.
-    fn presence_send_current_exact(
-        &self,
-        owner: &PresenceAccount,
-        recipient: &PresenceAccount,
-        owner_bare: &str,
-        recipient_bare: &str,
     ) -> impl Future<Output = ()> + Send;
     /// Whether the full JID has a published route for this target precondition.
     fn presence_full_target_routed(

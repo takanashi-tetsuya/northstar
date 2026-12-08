@@ -41,13 +41,6 @@ pub trait PrivacySession: crate::SessionIdentity {
     fn privacy_active_list(&self) -> Option<String>;
     /// How many resources of `account` are connected to this node.
     fn privacy_local_resources(&self, account: &str) -> usize;
-    /// Whether a resource of `account` is connected to another node.
-    fn privacy_has_remote_resources(
-        &self,
-        account: &str,
-    ) -> impl std::future::Future<Output = Result<bool>> + Send;
-    /// Whether a resource of `account` on this node has the list `name` active.
-    fn privacy_list_active_locally(&self, account: &str, name: &str) -> bool;
     /// Delivers the push `base`, addressed to `account`, to every other resource of the account
     /// that asked for privacy lists, on this node and on the others. Returns the push for this
     /// session when it asked for them, for the caller to send after its reply.

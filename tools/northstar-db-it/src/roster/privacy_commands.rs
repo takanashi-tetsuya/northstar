@@ -3,6 +3,7 @@
 use super::presence_service::IsolatedDatabase;
 use crate::support::blocked_backend;
 use northstar_auth_postgres::users::{create_user, lock_auth_generation, User};
+use northstar_roster_application::blocklist_revisions::BlocklistRevisionRepository;
 use northstar_roster_application::privacy::{
     commands::{
         ActorOutcome, PolicyCommandRepository, PrivacyListName, PrivacyOverviewSnapshot,
@@ -14,7 +15,7 @@ use northstar_roster_core::RosterActor;
 use northstar_roster_postgres::privacy::{
     set_active_privacy_list, set_active_privacy_list_in_transaction, PostgresPrivacyRepository,
 };
-use northstar_roster_postgres::roster::{block_jids, BlockJidsUpdate};
+use northstar_roster_postgres::roster::{block_jids, BlockJidsUpdate, PostgresBlockingRepository};
 use northstar_session_postgres::capacity::{
     publish_binding_live_session_in_transaction, release_live_session,
     reserve_live_session_in_transaction, LiveSessionReservation,
@@ -472,6 +473,7 @@ impl Read {
     async fn execute(
         self,
         repo: &PostgresPrivacyRepository,
+        blocking: &PostgresBlockingRepository,
         actor: &RosterActor,
     ) -> ActorOutcome<ReadValue> {
         match self {
@@ -485,9 +487,10 @@ impl Read {
                 }
                 ActorOutcome::Stale => ActorOutcome::Stale,
             },
-            Self::Blocklist => match repo.read_blocklist(actor).await.unwrap() {
-                ActorOutcome::Current(items) => ActorOutcome::Current(ReadValue::Blocklist(items)),
-                ActorOutcome::Stale => ActorOutcome::Stale,
+            // Blocklist gets read the revision-journal snapshot.
+            Self::Blocklist => match blocking.blocklist_snapshot(actor).await.unwrap() {
+                Some(snapshot) => ActorOutcome::Current(ReadValue::Blocklist(snapshot.patterns)),
+                None => ActorOutcome::Stale,
             },
         }
     }
@@ -498,6 +501,7 @@ impl Read {
 async fn privacy_and_blocklist_gets_follow_one_account_snapshot_during_revocation() {
     let fixture = Fixture::new().await;
     let pool = fixture.pool();
+    let blocking = PostgresBlockingRepository::new(pool.clone());
     create_account(pool, "replacement").await;
     for (revocation_index, revocation) in REVOCATIONS.into_iter().enumerate() {
         for (read_index, (read, table_lock)) in [
@@ -527,14 +531,16 @@ async fn privacy_and_blocklist_gets_follow_one_account_snapshot_during_revocatio
                 block_jids(pool, actor.account_id, &["peer@example.test".to_owned()]).await.unwrap(),
                 BlockJidsUpdate::Changed(keys) if keys == ["peer@example.test"]
             ));
-            let before = read.execute(&fixture.repository, &actor).await;
+            let before = read.execute(&fixture.repository, &blocking, &actor).await;
             assert!(matches!(&before, ActorOutcome::Current(_)));
             let mut writer = pool.begin().await.unwrap();
             let blocker = backend(&mut writer).await;
             sqlx::query(table_lock).execute(&mut *writer).await.unwrap();
             let repo = fixture.repository.clone();
+            let blocking_repo = blocking.clone();
             let request = actor.clone();
-            let operation = tokio::spawn(async move { read.execute(&repo, &request).await });
+            let operation =
+                tokio::spawn(async move { read.execute(&repo, &blocking_repo, &request).await });
             let query = waiting_query(pool, blocker).await;
             assert!(query.contains("auth_generation") && query.contains("is_disabled"));
             revoke(&mut writer, &actor, revocation).await;
@@ -545,7 +551,7 @@ async fn privacy_and_blocklist_gets_follow_one_account_snapshot_during_revocatio
                 "{read:?} during {revocation:?}: {actual:?}"
             );
             assert_eq!(
-                read.execute(&fixture.repository, &actor).await,
+                read.execute(&fixture.repository, &blocking, &actor).await,
                 ActorOutcome::Stale
             );
         }

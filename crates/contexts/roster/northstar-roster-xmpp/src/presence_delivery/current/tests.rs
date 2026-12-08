@@ -1,5 +1,6 @@
 use super::*;
 use northstar_stream::local_routes::session::test_online_session;
+use uuid::Uuid;
 
 const OWNER: Uuid = Uuid::from_u128(40);
 const CONNECTION: Uuid = Uuid::from_u128(41);

@@ -253,41 +253,5 @@ pub async fn deliver_directed_presence<H: PresenceDeliveryHost>(
     Ok(delivered)
 }
 
-/// The node side of `RosterSessionHost::directed_presence_recipient`.
-pub fn directed_presence_recipient<H: PresenceDeliveryHost>(
-    host: &H,
-    owner_full: &str,
-    requester: &str,
-) -> bool {
-    host.session_entries_for(owner_full)
-        .into_iter()
-        .any(|(_, owner)| {
-            owner
-                .directed_presence
-                .iter()
-                .any(|target| match DirectedGrant::decode(target.key()) {
-                    Ok(Some(grant)) => {
-                        host.session_entries_for(requester)
-                            .into_iter()
-                            .any(|(jid, current)| {
-                                grant.route.full_jid == jid
-                                    && grant.route.account_id == current.user_id
-                                    && grant.route.auth_generation.get() == current.auth_generation
-                                    && grant.route.connection_id == current.connection_id
-                            })
-                    }
-                    Ok(None) => {
-                        northstar_xmpp_types::jid::CanonicalJid::parse(requester)
-                            .is_ok_and(|jid| jid.domainpart() != host.local_domain())
-                            && northstar_presence_core::directed_recipient_matches(
-                                target.key(),
-                                requester,
-                            )
-                    }
-                    Err(_) => false,
-                })
-        })
-}
-
 #[cfg(test)]
 mod tests;

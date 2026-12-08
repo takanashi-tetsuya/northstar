@@ -6,18 +6,12 @@ mod directed;
 mod directed_ports;
 mod subscription;
 
-pub use self::current::{
-    account_has_available_resource, answer_full_presence_probe, answer_local_probe,
-    replay_to_captured_routes, send_current_availability, send_current_availability_exact,
-};
+pub use self::current::{answer_local_probe, replay_to_captured_routes, send_current_availability};
 pub use self::directed::{
-    deliver_directed_presence, deliver_exact_directed, directed_presence_recipient,
-    DirectedDelivery, DirectedDeliveryResult, DirectedEnqueue,
+    deliver_directed_presence, deliver_exact_directed, DirectedDelivery, DirectedDeliveryResult,
+    DirectedEnqueue,
 };
 pub use self::directed_ports::{
     DirectedPresenceHost, DirectedPresenceSession, DirectedPresenceTransport,
 };
-pub use self::subscription::{
-    deliver_contact_presence, deliver_subscription_approval, deliver_subscription_presence,
-    echo_account_presence,
-};
+pub use self::subscription::{deliver_subscription_approval, deliver_subscription_presence};

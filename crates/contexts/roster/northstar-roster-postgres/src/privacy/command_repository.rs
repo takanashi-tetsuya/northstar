@@ -32,23 +32,6 @@ impl PolicyCommandRepository for PostgresPrivacyRepository {
         read_privacy_list(&self.pool, actor, name).await
     }
 
-    async fn read_blocklist(&self, actor: &RosterActor) -> Result<ActorOutcome<Vec<String>>> {
-        let rows = sqlx::query_scalar::<_, Option<String>>(
-            "SELECT blocked.blocked_jid FROM users owner \
-             LEFT JOIN blocked_jids blocked ON blocked.owner_id=owner.id \
-             WHERE owner.id=$1 AND NOT owner.is_disabled AND owner.auth_generation=$2 \
-             ORDER BY blocked.blocked_jid",
-        )
-        .bind(actor.account_id)
-        .bind(actor.auth_generation)
-        .fetch_all(&self.pool)
-        .await?;
-        if rows.is_empty() {
-            return Ok(ActorOutcome::Stale);
-        }
-        Ok(ActorOutcome::Current(rows.into_iter().flatten().collect()))
-    }
-
     async fn replace_privacy_list(
         &self,
         actor: &RosterActor,

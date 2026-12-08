@@ -169,17 +169,6 @@ impl RosterSessionHost for ServerNode {
         self.session.live().sessions().sessions_for(account).len()
     }
 
-    async fn account_has_remote_resources(&self, account: &str) -> Result<bool> {
-        self.cluster.account_has_remote_resources(account).await
-    }
-
-    fn privacy_list_active_locally(&self, account: &str, name: &str) -> bool {
-        self.session
-            .live()
-            .sessions()
-            .privacy_list_active_locally(account, name)
-    }
-
     async fn push_privacy_change(
         &self,
         actor: &RosterActor,
@@ -256,72 +245,12 @@ impl RosterSessionHost for ServerNode {
         .await
     }
 
-    async fn deliver_contact_presence(
-        &self,
-        contact: &str,
-        from: &str,
-        stanza: &str,
-        source_epoch: Option<u64>,
-    ) -> Result<()> {
-        presence_delivery::deliver_contact_presence(self, contact, from, stanza, source_epoch).await
-    }
-
-    async fn echo_account_presence(
-        &self,
-        account: &str,
-        from: &str,
-        stanza: &str,
-        source_epoch: Option<u64>,
-    ) {
-        presence_delivery::echo_account_presence(self, account, from, stanza, source_epoch).await
-    }
-
-    fn account_has_available_resource(&self, bare: &str) -> bool {
-        presence_delivery::account_has_available_resource(self, bare)
-    }
-
     async fn probe_has_remote_owner(&self, bare: &str) -> Result<bool> {
         self.cluster.presence_probe_has_remote_owner(bare).await
     }
 
-    fn directed_presence_recipient(&self, owner_full: &str, requester: &str) -> bool {
-        presence_delivery::directed_presence_recipient(self, owner_full, requester)
-    }
-
-    async fn answer_full_presence_probe(
-        &self,
-        owner_full: &str,
-        owner_bare: &str,
-        requester: &str,
-        probe_id: Option<&str>,
-    ) -> Result<Option<String>> {
-        presence_delivery::answer_full_presence_probe(
-            self, owner_full, owner_bare, requester, probe_id,
-        )
-        .await
-    }
-
     async fn send_current_presence(&self, owner: &str, recipient: &str) {
         presence_delivery::send_current_availability(self, owner, recipient).await
-    }
-
-    async fn send_current_presence_exact(
-        &self,
-        owner: &PresenceAccount,
-        recipient: &PresenceAccount,
-        owner_bare: &str,
-        recipient_bare: &str,
-    ) {
-        presence_delivery::send_current_availability_exact(
-            self,
-            owner_bare,
-            owner.id,
-            owner.auth_generation,
-            recipient_bare,
-            recipient.id,
-            recipient.auth_generation,
-        )
-        .await
     }
 
     async fn full_presence_target_routed(&self, full_jid: &str, account: &PresenceAccount) -> bool {
@@ -494,22 +423,6 @@ impl DirectedPresenceTransport for ServerNode {
 }
 
 impl PresenceDeliveryHost for ServerNode {
-    fn local_presence_owner_keys(&self) -> Vec<String> {
-        self.session.live().sessions().local_presence_owner_keys()
-    }
-
-    fn local_presence_owner_candidate(
-        &self,
-        key: &str,
-        user_id: Uuid,
-        auth_generation: i64,
-    ) -> Option<OnlineSession> {
-        self.session
-            .live()
-            .sessions()
-            .local_presence_owner_candidate(key, user_id, auth_generation)
-    }
-
     fn local_presence_owner_if_current(
         &self,
         key: &str,
@@ -564,13 +477,6 @@ impl PresenceDeliveryHost for ServerNode {
     ) {
         self.cluster
             .route_presence_subscription_remote(target, stanza, authority)
-            .await
-    }
-
-    async fn broadcast_available_presence_remote(&self, target: &str, stanza: &str) {
-        let telemetry = self.post_accept_failure_telemetry();
-        self.cluster
-            .broadcast_available_presence_remote(target, stanza, move || telemetry.record_failure())
             .await
     }
 }

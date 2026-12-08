@@ -691,7 +691,11 @@ version. The functions change no data, and runtime still has no table or
 column `UPDATE` on `users`. `scripts/check-runtime-row-locks.py` rejects a
 direct row lock in production SQL on any relation whose runtime manifest row
 lacks `UPDATE`, and the role CI replays every production statement that calls
-a runtime lock capability as the reconciled runtime login. The same script
+a runtime lock capability as the reconciled runtime login. It reads a format
+string's `{NAME}` placeholder as the `const NAME: &str` it names (in the same
+module, or unique in the same crate) and the literal arguments of one
+`concat!` as one statement, and it fails a lock it still cannot attribute to
+a manifest relation. The same script
 rejects an `INSERT`, `UPDATE`, `DELETE`, `TRUNCATE` or `MERGE` in production
 SQL whose target lacks that privilege in the runtime manifest, is not a
 manifest relation, names another schema or is assembled at run time; the

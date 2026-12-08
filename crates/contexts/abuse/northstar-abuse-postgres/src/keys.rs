@@ -266,16 +266,20 @@ pub async fn validate_abuse_key_deployment(
     }
 }
 
+const DEPLOYMENT_RECORD: &str =
+    "SELECT epoch,phase,current_key_id,previous_key_id,retire_not_before
+     FROM abuse_key_deployments WHERE xmpp_domain=$1";
+
 async fn load_record(
     tx: &mut Transaction<'_, Postgres>,
     domain: &str,
     for_update: bool,
 ) -> Result<Option<DeploymentRecord>> {
-    let suffix = if for_update { " FOR UPDATE" } else { "" };
-    let query = format!(
-        "SELECT epoch,phase,current_key_id,previous_key_id,retire_not_before
-         FROM abuse_key_deployments WHERE xmpp_domain=$1{suffix}"
-    );
+    let query = if for_update {
+        format!("{DEPLOYMENT_RECORD} FOR UPDATE")
+    } else {
+        DEPLOYMENT_RECORD.to_owned()
+    };
     let row: Option<DeploymentRecordRow> = sqlx::query_as(sqlx::AssertSqlSafe(query.as_str()))
         .bind(domain)
         .fetch_optional(&mut **tx)

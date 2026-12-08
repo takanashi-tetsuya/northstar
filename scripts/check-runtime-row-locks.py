@@ -13,6 +13,14 @@ northstar_lock_enabled_user_name or northstar_lock_user_rows_*).
 This gate scans the SQL string literals of every production Rust module
 (test modules and test/test-support-only items excluded) and fails when a
 locking clause targets a relation whose runtime manifest row has no UPDATE.
+A `{NAME}` placeholder of a format string is replaced by the body of the
+`const NAME: &str` it names, declared in the same module or, when the name is
+unique there, anywhere in the same crate; so `format!("{SQL} FOR SHARE")`
+is judged by the relations SQL reads.  The literal arguments of one
+`concat!` are joined and judged as one statement, so a locking clause split
+from its FROM list is attributed too.  A locking clause that still resolves
+to no relation, or names a relation the runtime manifest does not list, fails
+too: a lock the gate cannot attribute is never assumed to be allowed.
 Code that never runs as the runtime role is listed explicitly below with the
 exact relations it locks, so the exemption cannot silently grow.
 
@@ -161,6 +169,11 @@ FROM_ITEM = re.compile(
     r"INTERSECT|RETURNING|SET|TABLESAMPLE)\b)[a-z_][a-z0-9_]*))?",
     re.IGNORECASE,
 )
+STRING_CONSTANT = re.compile(
+    r"\bconst\s+(?P<name>[A-Z][A-Z0-9_]*)\s*:\s*&\s*(?:'static\s+)?str\s*=\s*"
+)
+CONCAT_MACRO = re.compile(r"\bconcat!\s*\(")
+CONSTANT_PLACEHOLDER = re.compile(r"(?<!\{)\{(?P<name>[A-Z][A-Z0-9_]*)\}(?!\})")
 ITEM_KEYWORD = re.compile(
     r"(?:\s|#\s*\[[^\]]*\])*(?:pub(?:\s*\([^)]*\))?\s+)?"
     r"(?:async\s+|unsafe\s+|extern\s+(?:\"[^\"]*\"\s+)?)*"
@@ -380,6 +393,113 @@ def test_only_regions(text: str, masked: str) -> list[tuple[int, int]]:
     return regions
 
 
+def string_constants(masked: str, literals: list[tuple[int, int, str]]) -> dict[str, str]:
+    """Return NAME -> body for each `const NAME: &str = "...";` of a module."""
+
+    by_start = {start: (end, body) for start, end, body in literals}
+    constants: dict[str, str] = {}
+    for declaration in STRING_CONSTANT.finditer(masked):
+        literal = by_start.get(declaration.end())
+        # Only a constant whose whole value is one literal is resolvable.
+        if literal is None or not re.match(r"\s*;", masked[literal[0] :]):
+            continue
+        constants[declaration.group("name")] = literal[1]
+    return constants
+
+
+def concat_units(
+    masked: str, literals: list[tuple[int, int, str]]
+) -> list[tuple[int, int, list[tuple[int, str]]]]:
+    """Return (start, end, segments) for each outermost concat! invocation.
+
+    segments are (literal start, body) for the literals passed directly to
+    concat!; a nested macro's own arguments are not SQL text and are skipped.
+    """
+
+    by_start = {start: (end, body) for start, end, body in literals}
+    units: list[tuple[int, int, list[tuple[int, str]]]] = []
+    covered_until = -1
+    for call in CONCAT_MACRO.finditer(masked):
+        if call.start() < covered_until:
+            continue
+        opening = call.end() - 1
+        closing = matching_bracket(masked, opening)
+        covered_until = closing
+        segments: list[tuple[int, str]] = []
+        index = opening + 1
+        while index < closing:
+            if index in by_start:
+                end, body = by_start[index]
+                segments.append((index, body))
+                index = end
+            elif masked[index] in "([{":
+                index = matching_bracket(masked, index) + 1
+            else:
+                index += 1
+        units.append((call.start(), closing + 1, segments))
+    return units
+
+
+def statement_units(
+    masked: str, literals: list[tuple[int, int, str]]
+) -> list[tuple[int, int, list[tuple[int, str]]]]:
+    """Each concat! invocation, and each literal outside one, in source order."""
+
+    units = [unit for unit in concat_units(masked, literals) if unit[2]]
+    joined = [(start, end) for start, end, _segments in units]
+    units.extend(
+        (start, end, [(start, body)])
+        for start, end, body in literals
+        if not any(unit_start <= start and end <= unit_end for unit_start, unit_end in joined)
+    )
+    return sorted(units)
+
+
+def segment_line(text: str, segments: list[tuple[int, str]], offset: int) -> int:
+    """The source line of a joined statement's offset."""
+
+    for start, body in segments:
+        if offset < len(body):
+            return text.count("\n", 0, start) + 1 + body.count("\n", 0, offset)
+        offset -= len(body)
+    start, body = segments[-1]
+    return text.count("\n", 0, start) + 1 + body.count("\n")
+
+
+def module_constants(text: str) -> dict[str, str]:
+    return string_constants(*mask_rust(text))
+
+
+def crate_key(relative: str) -> str:
+    """The crate a production module belongs to: its path up to `src/`."""
+
+    marker = relative.find("src/")
+    return relative[: marker + len("src/")] if marker >= 0 else relative
+
+
+def crate_constants(files: list[Path]) -> dict[str, dict[str, str]]:
+    """Return crate -> NAME -> body for names declared with one body there."""
+
+    bodies: dict[str, dict[str, set[str]]] = {}
+    for path in files:
+        crate = crate_key(path.relative_to(ROOT).as_posix())
+        for name, body in module_constants(path.read_text(encoding="utf-8")).items():
+            bodies.setdefault(crate, {}).setdefault(name, set()).add(body)
+    return {
+        crate: {name: next(iter(values)) for name, values in names.items() if len(values) == 1}
+        for crate, names in bodies.items()
+    }
+
+
+def expand_constants(body: str, constants: dict[str, str]) -> str:
+    """Replace each `{NAME}` format placeholder naming a known constant."""
+
+    return CONSTANT_PLACEHOLDER.sub(
+        lambda placeholder: constants.get(placeholder.group("name"), placeholder.group(0)),
+        body,
+    )
+
+
 def locked_relations(sql: str) -> list[tuple[int, str, list[str]]]:
     """Return (offset, strength, relations) for each locking clause in sql."""
 
@@ -458,20 +578,37 @@ def production_files() -> list[Path]:
     return sorted(files)
 
 
-def scan(text: str, read_only: set[str]) -> list[tuple[int, str, str]]:
-    """Return (line, strength, relation) for every forbidden or unresolvable lock."""
+def scan(
+    text: str,
+    read_only: set[str],
+    known: set[str],
+    shared_constants: dict[str, str] | None = None,
+) -> list[tuple[int, str, str]]:
+    """Return (line, strength, relation) for every forbidden or unresolvable lock.
+
+    shared_constants holds the crate's other string constants; the module's
+    own declarations take precedence over them.
+    """
 
     masked, literals = mask_rust(text)
     regions = test_only_regions(text, masked)
+    constants = {**(shared_constants or {}), **string_constants(masked, literals)}
     findings: list[tuple[int, str, str]] = []
-    for start, end, body in literals:
+    for start, end, segments in statement_units(masked, literals):
         if any(region_start <= start and end <= region_end for region_start, region_end in regions):
             continue
-        for offset, strength, relations in locked_relations(body):
-            line = text.count("\n", 0, start) + 1 + body.count("\n", 0, offset)
+        body = "".join(segment for _start, segment in segments)
+        sql = expand_constants(body, constants)
+        for offset, strength, relations in locked_relations(sql):
+            # An expanded statement is reported at its first literal's line.
+            line = segment_line(text, segments, offset if sql == body else 0)
+            if not relations:
+                findings.append((line, strength, "unresolved relation"))
             for relation in relations:
                 if relation.startswith("{"):
                     findings.append((line, strength, f"dynamic relation {relation}"))
+                elif relation not in known:
+                    findings.append((line, strength, f"unknown relation {relation}"))
                 elif relation in read_only:
                     findings.append((line, strength, relation))
     return findings
@@ -509,7 +646,8 @@ def write_exemption_key(kind: str, relation: str) -> str | None:
     return f"{kind} {relation}"
 
 
-def self_test_writes(privileges: dict[str, dict[str, bool]]) -> None:
+def self_test_writes() -> None:
+    privileges = SELF_TEST_PRIVILEGES
     cases = {
         'q("UPDATE users SET is_admin=TRUE WHERE id=$1")': ["UPDATE users"],
         'q("INSERT INTO fast_tokens(id) VALUES($1)")': ["INSERT fast_tokens"],
@@ -534,7 +672,25 @@ def self_test_writes(privileges: dict[str, dict[str, bool]]) -> None:
             fail(f"write self-test drifted for {source!r}: expected {expected}, got {actual}")
 
 
-def self_test(read_only: set[str]) -> None:
+SELF_TEST_PRIVILEGES: dict[str, dict[str, bool]] = {
+    # A synthetic runtime manifest: later migrations never change the cases.
+    name: {"SELECT": True, "INSERT": insert, "UPDATE": update, "DELETE": delete}
+    for name, insert, update, delete in (
+        ("users", False, False, False),
+        ("fast_tokens", False, False, False),
+        ("api_sessions", True, False, True),
+        ("webauthn_challenges", True, True, False),
+        ("legal_hold_scopes", True, True, True),
+        ("private_xml", True, True, True),
+        ("pubsub_subscriptions", True, True, True),
+    )
+}
+
+
+def self_test() -> None:
+    privileges = SELF_TEST_PRIVILEGES
+    read_only = {name for name, allowed in privileges.items() if not allowed["UPDATE"]}
+    known = set(privileges)
     cases = {
         'sqlx::query("SELECT id FROM users WHERE id=$1 FOR UPDATE")': ["users"],
         'q("SELECT TRUE FROM users AS actor JOIN api_sessions AS session ON session.user_id=actor.id\n'
@@ -555,11 +711,43 @@ def self_test(read_only: set[str]) -> None:
         '#[cfg(any(test, feature = "test-support"))]\nasync fn f(tx: &mut T<\'_, P>) -> Result<(), E> {\n'
         '    q("SELECT id FROM users FOR UPDATE");\n}': [],
         'fn f() { let c = \'"\'; q("SELECT id FROM users FOR UPDATE"); }': ["users"],
+        'const ACCOUNT: &str = "SELECT TRUE FROM users WHERE id=$1";\n'
+        'fn f() { q(&format!("{ACCOUNT} FOR SHARE")); }': ["users"],
+        'pub(super) const PREFS: &\'static str = "SELECT 1 FROM private_xml AS pref\n'
+        '     JOIN users AS account ON account.id=pref.user_id";\n'
+        'fn f() { q(&format!("{PREFS} FOR UPDATE OF pref")); }': [],
+        'const PREFS: &str = "SELECT 1 FROM private_xml AS pref";\n'
+        'fn f() { q(&format!("{PREFS} FOR UPDATE OF archive")); }': ["unknown relation archive"],
+        'fn f() { q(&format!("{ELSEWHERE} FOR UPDATE")); }': ["unresolved relation"],
+        'const PREFS: &str = "SELECT 1 FROM private_xml";\n'
+        'fn f() { q(&format!("{{PREFS}} FOR UPDATE")); }': ["unresolved relation"],
+        'q("SELECT id FROM no_such_relation FOR SHARE")': ["unknown relation no_such_relation"],
+        'q(concat!("SELECT pref.user_id FROM private_xml AS pref WHERE ",\n'
+        '    current!("pref", "$1"), " FOR SHARE OF pref"))': [],
+        'q(concat!("SELECT account.id FROM users AS account\\n WHERE ", fence!("account"),\n'
+        '    "\\n FOR UPDATE OF account"))': ["users"],
+        'fn f(u: bool) { let suffix = if u { " FOR UPDATE" } else { "" }; }': ["unresolved relation"],
     }
     for source, expected in cases.items():
-        actual = [relation for _line, _strength, relation in scan(source, read_only)]
+        actual = [relation for _line, _strength, relation in scan(source, read_only, known)]
         if actual != expected:
             fail(f"self-test drifted for {source!r}: expected {expected}, got {actual}")
+    # A constant of another module of the crate resolves; the module's own
+    # declaration takes precedence over it.
+    shared = {"ROW": "SELECT s.id FROM users AS s"}
+    for source, expected in {
+        'fn f() { q(&format!("{ROW} FOR UPDATE OF s")); }': ["users"],
+        'const ROW: &str = "SELECT s.id FROM pubsub_subscriptions AS s";\n'
+        'fn f() { q(&format!("{ROW} FOR UPDATE OF s")); }': [],
+    }.items():
+        actual = [relation for _line, _strength, relation in scan(source, read_only, known, shared)]
+        if actual != expected:
+            fail(f"self-test drifted for {source!r}: expected {expected}, got {actual}")
+    joined = 'fn f() {\n    q(concat!(\n        "SELECT id FROM users\\n",\n        "FOR SHARE"));\n}'
+    if [line for line, _strength, _relation in scan(joined, read_only, known)] != [4]:
+        fail("self-test drifted: a joined statement's lock is reported at its own line")
+    if crate_key("crates/a/b/src/c/d.rs") != "crates/a/b/src/" or crate_key("src/main.rs") != "src/":
+        fail("self-test drifted for crate_key")
 
 
 def production_literals(text: str) -> list[tuple[int, str]]:
@@ -642,8 +830,8 @@ def main() -> None:
         fail(f"could not read {MANIFEST.relative_to(ROOT)}: {error}")
     read_only = runtime_read_only_relations(manifest_text)
     privileges = runtime_relation_privileges(manifest_text)
-    self_test(read_only)
-    self_test_writes(privileges)
+    self_test()
+    self_test_writes()
     arguments = sys.argv[1:]
     if arguments == ["--emit-runtime-capability-replay"]:
         sys.stdout.write(emit_capability_replay(capability_replay_statements(production_files())))
@@ -654,11 +842,18 @@ def main() -> None:
     violations: list[str] = []
     exempted: dict[str, Counter[str]] = {path: Counter() for path in NON_RUNTIME_LOCKS}
     files = production_files()
+    known = set(privileges)
+    shared_constants = crate_constants(files)
     for path in files:
         relative = path.relative_to(ROOT).as_posix()
-        findings = scan(path.read_text(encoding="utf-8"), read_only)
+        findings = scan(
+            path.read_text(encoding="utf-8"),
+            read_only,
+            known,
+            shared_constants.get(crate_key(relative), {}),
+        )
         for line, strength, relation in findings:
-            if relative in NON_RUNTIME_LOCKS and not relation.startswith("dynamic"):
+            if relative in NON_RUNTIME_LOCKS and relation in known:
                 exempted[relative][relation] += 1
                 continue
             violations.append(f"{relative}:{line} FOR {strength} locks {relation}")

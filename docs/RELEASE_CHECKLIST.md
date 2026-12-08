@@ -323,9 +323,15 @@ and Docker artifacts and their provenance. They do not repeat source CI.
   only `SELECT` on `sm_resume_stanzas`, and upgrade every node together:
   older processes write queues directly and their stream management fails
   after grant reconciliation.
+- [ ] Apply [migration `0183`](../migrations/0183_bosh_delivery_fence_capabilities.sql),
+  reconcile exact grants, verify that runtime holds `EXECUTE` on the six
+  `northstar_bosh_fence*` capabilities and only `SELECT` on
+  `bosh_delivery_fences`, and upgrade every node together: older processes
+  write fences directly and their BOSH delivery of spooled messages fails
+  after grant reconciliation.
 - [ ] Run `cargo run --release --locked -- migrate` using only the migrator
-  identity and verify all 181 migrations from `0001` through the current
-  repository maximum `0182`, with `0021` as the sole intentional gap.
+  identity and verify all 182 migrations from `0001` through the current
+  repository maximum `0183`, with `0021` as the sole intentional gap.
 - [ ] Start the final runtime identity and prove startup performs only ledger,
   checksum and authority verification.
 - [ ] Budget one additional PostgreSQL connection per process for the

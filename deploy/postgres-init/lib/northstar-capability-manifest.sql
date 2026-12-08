@@ -14,7 +14,7 @@ CREATE TEMPORARY TABLE northstar_capability_manifest (
   workload pg_catalog.text NOT NULL
     CHECK (workload IN ('runtime','storage','command','private')),
   origin pg_catalog.text NOT NULL
-    CHECK (origin IN ('baseline-0111','0112','0113','0114','0126','0127','0128','0131','0144','0145','0146','0149','0150','0151','0153','0154','0155','0156','0157','0161','0162','0170','0171','0173','0174','0175','0176','0177','0178','0179','0180','0181','0182'))
+    CHECK (origin IN ('baseline-0111','0112','0113','0114','0126','0127','0128','0131','0144','0145','0146','0149','0150','0151','0153','0154','0155','0156','0157','0161','0162','0170','0171','0173','0174','0175','0176','0177','0178','0179','0180','0181','0182','0183'))
 );
 
 INSERT INTO pg_temp.northstar_capability_manifest(signature,workload,origin)
@@ -247,7 +247,13 @@ VALUES
   ('northstar_offline_replay_lease_renew(uuid,text,uuid,int8)','runtime','0181'),
   ('northstar_offline_replay_lease_release(uuid,text,uuid)','runtime','0181'),
   ('northstar_sm_queue_append_suspended(uuid,uuid,text,int8,int8)','runtime','0182'),
-  ('northstar_sm_queue_replace(uuid,uuid,text[],uuid[],uuid[],uuid[],uuid[],uuid[])','runtime','0182');
+  ('northstar_sm_queue_replace(uuid,uuid,text[],uuid[],uuid[],uuid[],uuid[],uuid[])','runtime','0182'),
+  ('northstar_bosh_fence_bind(uuid,int8,uuid,uuid,uuid,int8)','runtime','0183'),
+  ('northstar_bosh_fences_lock_session(uuid)','runtime','0183'),
+  ('northstar_bosh_fences_renew(uuid,int8)','runtime','0183'),
+  ('northstar_bosh_fence_acknowledge(uuid,int8,uuid,uuid)','runtime','0183'),
+  ('northstar_bosh_fences_release(uuid)','runtime','0183'),
+  ('northstar_bosh_fences_expire(uuid)','runtime','0183');
 
 -- Complete, positive table-level privilege manifest for the runtime login.
 -- Every final public application table (plus sqlx's ledger) appears exactly
@@ -362,7 +368,7 @@ VALUES
   ('offline_message_admission_capacity',TRUE,TRUE,TRUE,TRUE,'0079'),
   ('offline_message_admissions',TRUE,TRUE,TRUE,TRUE,'0079'),
   ('abuse_key_deployments',TRUE,TRUE,TRUE,TRUE,'0082'),
-  ('bosh_delivery_fences',TRUE,TRUE,TRUE,TRUE,'0083'),
+  ('bosh_delivery_fences',TRUE,FALSE,FALSE,FALSE,'0083'),
   -- MIX leases have a distinct primary-key and acknowledgement authority from
   -- C2S offline messages.  Its BOSH hand-off fence therefore remains a
   -- separate runtime relation rather than widening `bosh_delivery_fences`.

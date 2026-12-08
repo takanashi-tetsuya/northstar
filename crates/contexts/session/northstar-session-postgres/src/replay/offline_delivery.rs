@@ -456,25 +456,14 @@ async fn claim_offline_replay_page_once(
     .execute(&mut *transaction)
     .await?;
 
-    // Expiry is a lease hand-off, not merely a timestamp predicate.  Every
-    // binder uses the offline-row -> response-fence lock order.
-    sqlx::query(
-        "WITH expired AS (
-             SELECT message.id
-               FROM offline_messages message
-               JOIN bosh_delivery_fences fence ON fence.message_id=message.id
-              WHERE message.recipient_id=$1
-                AND fence.expires_at<=clock_timestamp()
-              ORDER BY fence.expires_at,message.id
-              FOR UPDATE OF message SKIP LOCKED LIMIT 256
-         )
-         DELETE FROM bosh_delivery_fences fence USING expired
-          WHERE fence.message_id=expired.id
-            AND fence.expires_at<=clock_timestamp()",
-    )
-    .bind(lease.recipient_id)
-    .execute(&mut *transaction)
-    .await?;
+    // Expiry is a lease hand-off, not merely a timestamp predicate. The
+    // capability takes each spooled row before its expired response fence,
+    // the order every binder follows.
+    sqlx::query_scalar::<_, Option<i64>>("SELECT northstar_bosh_fences_expire($1)")
+        .bind(lease.recipient_id)
+        .fetch_one(&mut *transaction)
+        .await?
+        .context("BOSH fence capability refused the expiry")?;
 
     let rows = sqlx::query(
         "WITH candidates AS (

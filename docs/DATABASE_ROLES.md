@@ -966,3 +966,25 @@ source that is neither volatile, one offline message, nor one MIX delivery
 lease; it returns `FALSE` unless the stated connection owns the session, and
 otherwise rewrites the queue in order under the session row lock. It does
 not prove that the client acknowledged the stanzas a replacement drops.
+
+[Migration `0183`](../migrations/0183_bosh_delivery_fence_capabilities.sql)
+moves BOSH response fences over spooled C2S messages behind six runtime-only
+`SECURITY DEFINER` capabilities. Grant reconciliation leaves runtime only
+`SELECT` on `bosh_delivery_fences`, for the delivery ownership checks and the
+per-session limits of 512 fenced messages and two unacknowledged responses,
+which the server process still enforces; runtime can neither write nor lock a
+fence. Each capability that touches a spooled message locks it before its
+fence. `northstar_bosh_fence_bind` returns `NULL` for a `NULL` argument other
+than the claim, a negative RID or a lifetime outside 1 to 300 seconds; it
+returns `superseded` when the message is gone, queued for XEP-0198, fenced by
+a live response of another session or RID, or claimed by another replay page,
+`renewed` for the same response, `aged` once that response is five minutes
+old, and otherwise `bound` after consuming the claim. `northstar_bosh_fences_lock_session`
+locks and lists a session's fences, `northstar_bosh_fences_renew` extends only
+live fences within the five-minute bound, `northstar_bosh_fence_acknowledge`
+consumes a message only for its owning session, a RID at or after the fenced
+one and a live fence, and `northstar_bosh_fences_release` and
+`northstar_bosh_fences_expire` drop a session's fences and at most 256
+expired fences of an account. MIX response fences keep their direct grants
+because they share each transaction with the MIX recipient rows that runtime
+still writes.

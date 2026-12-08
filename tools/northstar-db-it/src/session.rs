@@ -1,5 +1,6 @@
 //! Stream-management repositories.
 
+mod bosh_fence_capabilities;
 mod bosh_response_receipts;
 mod credential_conformance;
 mod native_receipts;

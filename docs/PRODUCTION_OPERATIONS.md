@@ -1383,6 +1383,15 @@ grant reconciliation then leaves runtime only `SELECT` on
 `sm_resume_stanzas`. Upgrade every node together: after grant reconciliation
 an older process fails stream management enablement, checkpoints, suspension
 and resumption with `insufficient_privilege` until it is replaced.
+
+[Migration `0183`](../migrations/0183_bosh_delivery_fence_capabilities.sql)
+moves BOSH response fences over spooled messages behind typed capabilities,
+and exact grant reconciliation then leaves runtime only `SELECT` on
+`bosh_delivery_fences`. Upgrade every node together: after grant
+reconciliation an older process fails BOSH delivery, renewal, acknowledgement
+and release of spooled messages with `insufficient_privilege` until it is
+replaced; unacknowledged messages stay spooled and replay once their fences
+expire.
 On an existing volume, stop every old server process, generate the new storage
 password and URL secrets, reconcile the new role, run migrations and exact
 grants, then start the new binary. The older binary's exact role/ACL audit does

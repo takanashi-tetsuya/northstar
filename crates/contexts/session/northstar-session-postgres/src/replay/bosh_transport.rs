@@ -74,79 +74,24 @@ pub(super) async fn bind_bosh_transport_response_inner(
     );
 
     for delivery in c2s.values() {
-        let offline = sqlx::query(
-            "SELECT delivery_claim_id FROM offline_messages
-              WHERE recipient_id=$1 AND id=$2 FOR UPDATE",
+        // The capability locks the spooled message before its fence, renews
+        // the same response, replaces only an expired fence and consumes the
+        // exact replay claim.
+        let outcome = sqlx::query_scalar::<_, Option<String>>(
+            "SELECT northstar_bosh_fence_bind($1,$2,$3,$4,$5,$6)",
         )
+        .bind(session_id)
+        .bind(response_rid)
         .bind(delivery.recipient_id)
         .bind(delivery.message_id)
-        .fetch_optional(&mut *transaction)
-        .await?;
-        let Some(offline) = offline else {
-            return Err(
-                northstar_session_application::outbound::DurableDeliverySuperseded {
-                    message_id: delivery.message_id,
-                }
-                .into(),
-            );
-        };
-        let sm_owned: bool = sqlx::query_scalar(
-            "SELECT EXISTS(
-                 SELECT 1 FROM sm_resume_stanzas WHERE delivery_message_id=$1
-             )",
-        )
-        .bind(delivery.message_id)
+        .bind(delivery.claim_id)
+        .bind(ttl_seconds)
         .fetch_one(&mut *transaction)
-        .await?;
-        if sm_owned {
-            return Err(
-                northstar_session_application::outbound::DurableDeliverySuperseded {
-                    message_id: delivery.message_id,
-                }
-                .into(),
-            );
-        }
-        let existing = sqlx::query(
-            "SELECT session_id,response_rid,expires_at>clock_timestamp() AS active
-               FROM bosh_delivery_fences WHERE message_id=$1 FOR UPDATE",
-        )
-        .bind(delivery.message_id)
-        .fetch_optional(&mut *transaction)
-        .await?;
-        if let Some(existing) = existing {
-            let owner: Uuid = existing.try_get("session_id")?;
-            let rid: i64 = existing.try_get("response_rid")?;
-            if owner == session_id && rid == response_rid {
-                if offline
-                    .try_get::<Option<Uuid>, _>("delivery_claim_id")?
-                    .is_some()
-                {
-                    return Err(
-                        northstar_session_application::outbound::DurableDeliverySuperseded {
-                            message_id: delivery.message_id,
-                        }
-                        .into(),
-                    );
-                }
-                let renewed = sqlx::query(
-                    "UPDATE bosh_delivery_fences
-                        SET expires_at=LEAST(clock_timestamp()+($2*INTERVAL '1 second'),
-                                             first_owned_at+INTERVAL '5 minutes')
-                      WHERE message_id=$1
-                        AND first_owned_at>clock_timestamp()-INTERVAL '5 minutes'",
-                )
-                .bind(delivery.message_id)
-                .bind(ttl_seconds)
-                .execute(&mut *transaction)
-                .await?
-                .rows_affected();
-                anyhow::ensure!(
-                    renewed == 1,
-                    "BOSH response exceeded maximum acknowledgement age"
-                );
-                continue;
-            }
-            if existing.try_get::<bool, _>("active")? {
+        .await?
+        .context("BOSH fence capability refused the response binding")?;
+        match outcome.as_str() {
+            "bound" | "renewed" => {}
+            "superseded" => {
                 return Err(
                     northstar_session_application::outbound::DurableDeliverySuperseded {
                         message_id: delivery.message_id,
@@ -154,42 +99,9 @@ pub(super) async fn bind_bosh_transport_response_inner(
                     .into(),
                 );
             }
-            sqlx::query("DELETE FROM bosh_delivery_fences WHERE message_id=$1")
-                .bind(delivery.message_id)
-                .execute(&mut *transaction)
-                .await?;
+            "aged" => anyhow::bail!("BOSH response exceeded maximum acknowledgement age"),
+            other => anyhow::bail!("BOSH fence capability returned unknown outcome {other}"),
         }
-        if offline.try_get::<Option<Uuid>, _>("delivery_claim_id")? != delivery.claim_id {
-            return Err(
-                northstar_session_application::outbound::DurableDeliverySuperseded {
-                    message_id: delivery.message_id,
-                }
-                .into(),
-            );
-        }
-        sqlx::query(
-            "UPDATE offline_messages
-                SET delivery_claim_id=NULL,delivery_claim_expires_at=NULL
-              WHERE recipient_id=$1 AND id=$2",
-        )
-        .bind(delivery.recipient_id)
-        .bind(delivery.message_id)
-        .execute(&mut *transaction)
-        .await?;
-        sqlx::query(
-            "INSERT INTO bosh_delivery_fences(
-                message_id,recipient_id,session_id,response_rid,expires_at,first_owned_at
-             ) VALUES($1,$2,$3,$4,
-                LEAST(clock_timestamp()+($5*INTERVAL '1 second'),clock_timestamp()+INTERVAL '5 minutes'),
-                clock_timestamp())",
-        )
-        .bind(delivery.message_id)
-        .bind(delivery.recipient_id)
-        .bind(session_id)
-        .bind(response_rid)
-        .bind(ttl_seconds)
-        .execute(&mut *transaction)
-        .await?;
     }
 
     for source in mix.values() {
@@ -287,10 +199,8 @@ pub async fn renew_bosh_transport_fences(
         .context("BOSH delivery-fence TTL is too large")?;
     let mut transaction = pool.begin().await?;
     let c2s = sqlx::query(
-        "SELECT message_id,response_rid,
-                expires_at>clock_timestamp() AND first_owned_at>clock_timestamp()-INTERVAL '5 minutes' AS active
-           FROM bosh_delivery_fences
-          WHERE session_id=$1 ORDER BY message_id FOR UPDATE",
+        "SELECT message_id,response_rid,active
+           FROM northstar_bosh_fences_lock_session($1)",
     )
     .bind(session_id)
     .fetch_all(&mut *transaction)
@@ -366,17 +276,13 @@ pub async fn renew_bosh_transport_fences(
             "cached BOSH response no longer owns its exact durable transport sources"
         );
     }
-    let renewed_c2s = sqlx::query(
-        "UPDATE bosh_delivery_fences
-            SET expires_at=LEAST(clock_timestamp()+($2*INTERVAL '1 second'),
-                                 first_owned_at+INTERVAL '5 minutes')
-          WHERE session_id=$1 AND first_owned_at>clock_timestamp()-INTERVAL '5 minutes'",
-    )
-    .bind(session_id)
-    .bind(ttl_seconds)
-    .execute(&mut *transaction)
-    .await?
-    .rows_affected();
+    let renewed_c2s =
+        sqlx::query_scalar::<_, Option<i64>>("SELECT northstar_bosh_fences_renew($1,$2)")
+            .bind(session_id)
+            .bind(ttl_seconds)
+            .fetch_one(&mut *transaction)
+            .await?
+            .context("BOSH fence capability refused the renewal")?;
     let renewed_mix = sqlx::query(
         "UPDATE mix_bosh_delivery_fences
             SET expires_at=LEAST(clock_timestamp()+($2*INTERVAL '1 second'),
@@ -389,7 +295,7 @@ pub async fn renew_bosh_transport_fences(
     .await?
     .rows_affected();
     anyhow::ensure!(
-        renewed_c2s as usize == c2s.len() && renewed_mix as usize == mix.len(),
+        usize::try_from(renewed_c2s).ok() == Some(c2s.len()) && renewed_mix as usize == mix.len(),
         "BOSH acknowledgement-age fence was lost during renewal"
     );
     northstar_delivery_core::bosh_ownership::response::renew_commit_observed(
@@ -426,35 +332,22 @@ pub async fn acknowledge_bosh_transport_responses(
     for fence in &c2s {
         let recipient_id: Uuid = fence.try_get("recipient_id")?;
         let message_id: Uuid = fence.try_get("message_id")?;
-        let offline = sqlx::query_scalar::<_, bool>(
-            "SELECT TRUE FROM offline_messages WHERE recipient_id=$1 AND id=$2 FOR UPDATE",
+        // The capability locks the spooled message and its live fence for
+        // this session and acknowledged RID, then consumes the message.
+        let consumed = sqlx::query_scalar::<_, Option<bool>>(
+            "SELECT northstar_bosh_fence_acknowledge($1,$2,$3,$4)",
         )
-        .bind(recipient_id)
-        .bind(message_id)
-        .fetch_optional(&mut *transaction)
-        .await?;
-        anyhow::ensure!(offline.is_some(), "BOSH-owned durable delivery disappeared");
-        let active = sqlx::query_scalar::<_, bool>(
-            "SELECT expires_at>clock_timestamp()
-               FROM bosh_delivery_fences
-              WHERE message_id=$1 AND session_id=$2 AND response_rid<=$3 FOR UPDATE",
-        )
-        .bind(message_id)
         .bind(session_id)
         .bind(acknowledged_rid)
-        .fetch_optional(&mut *transaction)
-        .await?;
+        .bind(recipient_id)
+        .bind(message_id)
+        .fetch_one(&mut *transaction)
+        .await?
+        .context("BOSH fence capability refused the acknowledgement")?;
         anyhow::ensure!(
-            active == Some(true),
+            consumed,
             "BOSH durable delivery lease was lost before acknowledgement"
         );
-        let deleted = sqlx::query("DELETE FROM offline_messages WHERE recipient_id=$1 AND id=$2")
-            .bind(recipient_id)
-            .bind(message_id)
-            .execute(&mut *transaction)
-            .await?
-            .rows_affected();
-        anyhow::ensure!(deleted == 1, "BOSH-owned durable delivery disappeared");
         deleted_sources.push(
             northstar_delivery_core::bosh_ownership::response::DeletedSource::C2s {
                 recipient_id,
@@ -533,10 +426,11 @@ pub async fn acknowledge_bosh_transport_responses(
 /// their event/sequence but lose only the exact rotated BOSH lease.
 pub async fn release_bosh_transport_fences(pool: &PgPool, session_id: Uuid) -> Result<()> {
     let mut transaction = pool.begin().await?;
-    sqlx::query("DELETE FROM bosh_delivery_fences WHERE session_id=$1")
+    sqlx::query_scalar::<_, Option<i64>>("SELECT northstar_bosh_fences_release($1)")
         .bind(session_id)
-        .execute(&mut *transaction)
-        .await?;
+        .fetch_one(&mut *transaction)
+        .await?
+        .context("BOSH fence capability refused the release")?;
     let mix = sqlx::query(
         "SELECT delivery_id,lease_token FROM mix_bosh_delivery_fences
           WHERE session_id=$1 ORDER BY delivery_id",

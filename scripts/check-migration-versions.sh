@@ -2278,6 +2278,42 @@ if grep -Eiq '^[[:space:]]*(GRANT|TRUNCATE|DROP)\b|CREATE[[:space:]]+(TABLE|TRIG
     exit 1
 fi
 echo "migration 0182 moves SM resumption queue writes behind typed capabilities"
+bosh_fence_migration="migrations/0183_bosh_delivery_fence_capabilities.sql"
+bosh_fence_sql=$(tr -s '[:space:]' ' ' < "$bosh_fence_migration")
+for required_fragment in \
+    'CREATE FUNCTION northstar_bosh_fence_bind( requested_session UUID, requested_rid BIGINT, requested_recipient UUID, requested_message UUID, requested_claim UUID, ttl_seconds BIGINT ) RETURNS TEXT LANGUAGE plpgsql VOLATILE SECURITY DEFINER' \
+    'CREATE FUNCTION northstar_bosh_fences_lock_session(requested_session UUID) RETURNS TABLE (message_id UUID, response_rid BIGINT, active BOOLEAN) LANGUAGE plpgsql VOLATILE SECURITY DEFINER' \
+    'CREATE FUNCTION northstar_bosh_fences_renew( requested_session UUID, ttl_seconds BIGINT ) RETURNS BIGINT LANGUAGE plpgsql VOLATILE SECURITY DEFINER' \
+    'CREATE FUNCTION northstar_bosh_fence_acknowledge( requested_session UUID, requested_rid BIGINT, requested_recipient UUID, requested_message UUID ) RETURNS BOOLEAN LANGUAGE plpgsql VOLATILE SECURITY DEFINER' \
+    'CREATE FUNCTION northstar_bosh_fences_release(requested_session UUID) RETURNS BIGINT LANGUAGE plpgsql VOLATILE SECURITY DEFINER' \
+    'CREATE FUNCTION northstar_bosh_fences_expire(requested_recipient UUID) RETURNS BIGINT LANGUAGE plpgsql VOLATILE SECURITY DEFINER' \
+    'OR ttl_seconds IS NULL OR ttl_seconds NOT BETWEEN 1 AND 300 THEN RETURN NULL; END IF;' \
+    'IF stored_claim IS DISTINCT FROM requested_claim THEN RETURN '"'"'superseded'"'"'; END IF;' \
+    'AND fence.expires_at > pg_catalog.clock_timestamp() AND fence.first_owned_at > pg_catalog.clock_timestamp() - INTERVAL '"'"'5 minutes'"'"'; GET DIAGNOSTICS renewed = ROW_COUNT;' \
+    'AND fence.response_rid <= requested_rid AND fence.expires_at > pg_catalog.clock_timestamp() FOR UPDATE;' \
+    'FOR UPDATE OF message SKIP LOCKED LIMIT 256' \
+    'ALTER FUNCTION %I.%s SECURITY DEFINER SET search_path TO pg_catalog, %I, pg_temp' \
+    'REVOKE ALL ON FUNCTION %I.%s FROM PUBLIC'
+do
+    if ! printf '%s\n' "$bosh_fence_sql" | grep -Fq "$required_fragment"; then
+        echo "migration 0183 BOSH delivery fence capability is missing: $required_fragment" >&2
+        exit 1
+    fi
+done
+# The capabilities write the fence table (one insertion, two renewals and
+# three removals) and the spooled message only to consume the bound claim
+# and the acknowledged message.
+if grep -Eiq '^[[:space:]]*(GRANT|TRUNCATE|DROP)\b|CREATE[[:space:]]+(TABLE|TRIGGER|PROCEDURE)\b|ALTER[[:space:]]+TABLE\b' "$bosh_fence_migration" \
+    || [ "$(grep -Fo 'INSERT INTO bosh_delivery_fences ' "$bosh_fence_migration" | wc -l)" -ne 1 ] \
+    || [ "$(grep -Fo 'UPDATE bosh_delivery_fences ' "$bosh_fence_migration" | wc -l)" -ne 2 ] \
+    || [ "$(grep -Fo 'DELETE FROM bosh_delivery_fences ' "$bosh_fence_migration" | wc -l)" -ne 3 ] \
+    || [ "$(grep -Fo 'UPDATE offline_messages ' "$bosh_fence_migration" | wc -l)" -ne 1 ] \
+    || [ "$(grep -Fo 'DELETE FROM offline_messages ' "$bosh_fence_migration" | wc -l)" -ne 1 ] \
+    || [ "$(grep -v '^[[:space:]]*--' "$bosh_fence_migration" | grep -Eo '(INSERT INTO|UPDATE|DELETE FROM) [a-z_]+' | wc -l)" -ne 8 ]; then
+    echo "migration 0183 must only add the BOSH delivery fence capabilities" >&2
+    exit 1
+fi
+echo "migration 0183 moves BOSH delivery fences behind typed capabilities"
 
 # Versions 0001-0013 form the published 0.1.0 baseline that predates the 0.2.0
 # development line. They are immutable: SQLx will reject changed content in an

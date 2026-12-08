@@ -426,6 +426,16 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   rewrite the queue of a session another connection owns. Upgrade every node
   together: an older node's stream resumption and suspension fail once grants
   are reconciled.
+- Bind, renew, acknowledge, release and expire BOSH response fences over
+  spooled messages only through typed database functions; the runtime
+  database login keeps read access to the fences only (migration 0183). A
+  compromised server process can no longer fence a message without the
+  replay claim it holds, take over a live fence of another response, keep a
+  fence beyond 300 seconds past its renewal or five minutes past its first
+  ownership, renew an expired fence, or consume a fenced message without the
+  owning session's acknowledgement. MIX response fences are unchanged.
+  Upgrade every node together: an older node's BOSH delivery of spooled
+  messages fails once grants are reconciled.
 
 ## [0.2.0] - Release notes (publication date: GitHub Releases)
 

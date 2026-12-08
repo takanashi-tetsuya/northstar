@@ -2726,6 +2726,98 @@ PSQL
 [[ "$deletion_lease_capability_bounds_ok" == 't' ]] \
   || fail '0176 account deletion lease capabilities accepted an invalid request'
 
+# Migration 0177: only runtime executes the three invitation capabilities,
+# which the migrator owns, pinned to the installation schema; runtime keeps
+# SELECT on invitation_tokens for listings, metrics and replay expiry and no
+# other table or column privilege.
+invitation_capabilities_acl_ok=$(control_psql --dbname="$database_name" \
+  --tuples-only --no-align <<'PSQL'
+SELECT pg_catalog.count(*)=3
+   AND pg_catalog.bool_and(
+         routine.prosecdef
+     AND routine.provolatile='v'
+     AND pg_catalog.pg_get_userbyid(routine.proowner)='northstar_migrator'
+     AND routine.proconfig=ARRAY['search_path=pg_catalog, public, pg_temp']::pg_catalog.text[]
+     AND pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
+     AND NOT EXISTS (
+       SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
+        WHERE acl.grantee=0 OR (acl.grantee<>routine.proowner AND NOT (
+          pg_catalog.pg_get_userbyid(acl.grantee)='northstar_runtime'
+          AND acl.privilege_type='EXECUTE' AND NOT acl.is_grantable
+        ))
+     )
+   )
+   AND pg_catalog.has_table_privilege(
+     'northstar_runtime','public.invitation_tokens','SELECT')
+   AND NOT EXISTS (
+     SELECT 1
+       FROM pg_catalog.unnest(ARRAY[
+         'INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER'
+       ]::pg_catalog.text[]) AS privilege(name)
+      WHERE pg_catalog.has_table_privilege(
+        'northstar_runtime','public.invitation_tokens',privilege.name)
+   )
+   AND NOT EXISTS (
+     SELECT 1
+       FROM pg_catalog.unnest(ARRAY[
+         'INSERT','UPDATE','REFERENCES'
+       ]::pg_catalog.text[]) AS privilege(name)
+      WHERE pg_catalog.has_any_column_privilege(
+        'northstar_runtime','public.invitation_tokens',privilege.name)
+   )
+  FROM pg_catalog.pg_proc routine
+ WHERE routine.oid IN (
+   'public.northstar_invitation_create(uuid,uuid,bytea,text,int4,int4,uuid)'::pg_catalog.regprocedure,
+   'public.northstar_invitation_revoke(uuid,uuid,uuid)'::pg_catalog.regprocedure,
+   'public.northstar_invitation_hold_active(uuid)'::pg_catalog.regprocedure
+ );
+PSQL
+)
+[[ "$invitation_capabilities_acl_ok" == 't' ]] \
+  || fail '0177 invitation capabilities are not exact runtime-only definers'
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime raw invitation creation' \
+  "INSERT INTO public.invitation_tokens(id,token_hash,label,max_uses) SELECT '00000000-0000-0000-0000-0000000e0003',decode(repeat('25',32),'hex'),'raw',1 WHERE false"
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime raw invitation reinstatement' \
+  'UPDATE public.invitation_tokens SET revoked_at=NULL,use_count=0 WHERE false'
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime raw invitation removal' \
+  'DELETE FROM public.invitation_tokens WHERE false'
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime raw invitation row lock' \
+  'SELECT 1 FROM public.invitation_tokens WHERE false FOR SHARE'
+# Runtime reaches the capabilities, and they refuse a malformed token hash,
+# label, use limit or expiry, an actor that is not an enabled administrator
+# and an unknown invitation.
+invitation_capability_bounds_ok=$(psql_as "$runtime_role" "$runtime_password" \
+  --tuples-only --no-align <<'PSQL'
+SELECT NOT public.northstar_invitation_create(
+         '00000000-0000-0000-0000-0000000e0001','00000000-0000-0000-0000-0000000e0002',
+         decode(repeat('25',31),'hex'),'bounded',1,1,NULL)
+   AND NOT public.northstar_invitation_create(
+         '00000000-0000-0000-0000-0000000e0001','00000000-0000-0000-0000-0000000e0002',
+         decode(repeat('25',32),'hex'),E'bad\nlabel',1,1,NULL)
+   AND NOT public.northstar_invitation_create(
+         '00000000-0000-0000-0000-0000000e0001','00000000-0000-0000-0000-0000000e0002',
+         decode(repeat('25',32),'hex'),'bounded',0,1,NULL)
+   AND NOT public.northstar_invitation_create(
+         '00000000-0000-0000-0000-0000000e0001','00000000-0000-0000-0000-0000000e0002',
+         decode(repeat('25',32),'hex'),'bounded',1,8761,NULL)
+   AND NOT public.northstar_invitation_create(
+         '00000000-0000-0000-0000-0000000e0001','00000000-0000-0000-0000-0000000e0002',
+         decode(repeat('25',32),'hex'),'bounded',1,1,NULL)
+   AND public.northstar_invitation_revoke(
+         '00000000-0000-0000-0000-0000000e0001','00000000-0000-0000-0000-0000000e0002',NULL) IS NULL
+   AND NOT public.northstar_invitation_hold_active('00000000-0000-0000-0000-0000000e0002');
+PSQL
+)
+[[ "$invitation_capability_bounds_ok" == 't' ]] \
+  || fail '0177 invitation capabilities accepted an invalid request'
+
 users_acl_ok=$(control_psql --dbname="$database_name" --tuples-only --no-align <<'PSQL'
 SELECT pg_catalog.has_table_privilege('northstar_runtime','public.users','SELECT')
    AND NOT pg_catalog.has_table_privilege('northstar_runtime','public.users','INSERT')

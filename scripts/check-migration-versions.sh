@@ -2049,6 +2049,37 @@ if grep -Eiq '^[[:space:]]*(GRANT|TRUNCATE|DROP)\b|CREATE[[:space:]]+(TABLE|TRIG
     exit 1
 fi
 echo "migration 0176 moves account deletion leases behind typed capabilities"
+invitation_migration="migrations/0177_invitation_capabilities.sql"
+invitation_sql=$(tr -s '[:space:]' ' ' < "$invitation_migration")
+for required_fragment in \
+    'CREATE FUNCTION northstar_invitation_create( requested_actor UUID, requested_id UUID, requested_token_hash BYTEA, requested_label TEXT, requested_max_uses INTEGER, expires_in_hours INTEGER, audit_request_id UUID ) RETURNS BOOLEAN LANGUAGE plpgsql VOLATILE SECURITY DEFINER' \
+    'OR pg_catalog.octet_length(requested_token_hash) <> 32' \
+    "OR requested_label ~ '[\u0001-\u001f\u007f-\u009f‪-‮]'" \
+    'OR requested_max_uses NOT BETWEEN 1 AND 100000' \
+    'AND expires_in_hours NOT BETWEEN 1 AND 8760) THEN' \
+    'AND actor.is_admin AND NOT actor.is_disabled FOR SHARE;' \
+    "VALUES (requested_actor, 'admin.invitation.create', requested_id::TEXT," \
+    'CREATE FUNCTION northstar_invitation_revoke( requested_actor UUID, requested_id UUID, audit_request_id UUID ) RETURNS TEXT' \
+    "VALUES (requested_actor, 'admin.invitation.revoke', requested_id::TEXT," \
+    'CREATE FUNCTION northstar_invitation_hold_active(requested_id UUID) RETURNS BOOLEAN' \
+    'AND invitation.use_count < invitation.max_uses FOR SHARE; RETURN FOUND;' \
+    'ALTER FUNCTION %I.%s SECURITY DEFINER SET search_path TO pg_catalog, %I, pg_temp' \
+    'REVOKE ALL ON FUNCTION %I.%s FROM PUBLIC'
+do
+    if ! printf '%s\n' "$invitation_sql" | grep -Fq "$required_fragment"; then
+        echo "migration 0177 invitation capability is missing: $required_fragment" >&2
+        exit 1
+    fi
+done
+# Registration consumes invitations through its own definers: these
+# capabilities never delete an invitation, change its use count or limit,
+# or clear a revocation.
+if grep -Eiq '^[[:space:]]*(GRANT|TRUNCATE|DROP)\b|CREATE[[:space:]]+(TABLE|TRIGGER|PROCEDURE)\b|ALTER[[:space:]]+TABLE\b|DELETE[[:space:]]+FROM[[:space:]]+invitation_tokens|use_count[[:space:]]*=|max_uses[[:space:]]*=|revoked_at[[:space:]]*=[[:space:]]*NULL' "$invitation_migration" \
+    || [ "$(grep -Fo 'UPDATE invitation_tokens' "$invitation_migration" | wc -l)" -ne 1 ]; then
+    echo "migration 0177 must only add the invitation capabilities" >&2
+    exit 1
+fi
+echo "migration 0177 moves invitation writes behind typed capabilities"
 
 # Versions 0001-0013 form the published 0.1.0 baseline that predates the 0.2.0
 # development line. They are immutable: SQLx will reject changed content in an

@@ -107,6 +107,9 @@ for port_test in \
   operations::admin_gate_order::xep_account_commands_queue_on_the_gate_before_their_claim \
   operations::report_moderation_repository::moderation_ports_commit_decisions_and_replay_terminal_errors_once \
   operations::invitation_admin_repository::invitation_ports_revalidate_secret_replay_and_commit_revoke_outcomes_once \
+  operations::invitation_capabilities::invitation_creation_admits_only_enabled_administrators_and_bounded_invitations \
+  operations::invitation_capabilities::invitation_revocation_is_audited_and_never_undone \
+  operations::invitation_capabilities::a_held_invitation_is_active_and_fences_revocation_until_commit \
   operations::retention_policy_repository::policy_ports_preserve_ceilings_room_ownership_and_response_replay \
   operations::retention_policy_repository::retention_commit_holds_secondary_owner_until_affiliation_demotion \
   operations::admin_dispatch_repository::administrative_dispatch_preserves_intents_replay_and_atomic_side_records; do

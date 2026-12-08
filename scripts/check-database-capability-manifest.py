@@ -76,6 +76,7 @@ MIGRATIONS = {
     "0174": ROOT / "migrations/0174_api_session_capabilities.sql",
     "0175": ROOT / "migrations/0175_login_epoch_capabilities.sql",
     "0176": ROOT / "migrations/0176_account_deletion_lease_capabilities.sql",
+    "0177": ROOT / "migrations/0177_invitation_capabilities.sql",
 }
 
 # A later migration may replace an existing routine without changing its
@@ -148,7 +149,7 @@ REPLACEMENT_HARDENING_SUCCESSORS = {
 
 ROW = re.compile(
     r"^\s*\('([^']+\([^']*\))','(runtime|storage|command|private)',"
-    r"'(baseline-0111|0112|0113|0114|0126|0127|0128|0131|0144|0145|0146|0149|0150|0151|0153|0154|0155|0156|0157|0161|0162|0170|0171|0173|0174|0175|0176)'\)[,;]\s*$",
+    r"'(baseline-0111|0112|0113|0114|0126|0127|0128|0131|0144|0145|0146|0149|0150|0151|0153|0154|0155|0156|0157|0161|0162|0170|0171|0173|0174|0175|0176|0177)'\)[,;]\s*$",
     re.MULTILINE,
 )
 RELATION_ROW = re.compile(
@@ -966,7 +967,7 @@ if "ON COMMIT DROP" in generator_text:
     fail("migration ledger temp table would disappear in autocommit audit sessions")
 
 manifest_text = read(MANIFEST)
-if "'baseline-0111','0112','0113','0114','0126','0127','0128','0131','0144','0145','0146','0149','0150','0151','0153','0154','0155','0156','0157','0161','0162','0170','0171','0173','0174','0175','0176'" not in manifest_text:
+if "'baseline-0111','0112','0113','0114','0126','0127','0128','0131','0144','0145','0146','0149','0150','0151','0153','0154','0155','0156','0157','0161','0162','0170','0171','0173','0174','0175','0176','0177'" not in manifest_text:
     fail("canonical manifest origin constraint omits a reviewed capability migration")
 rows = ROW.findall(manifest_text)
 if not rows:
@@ -980,7 +981,7 @@ by_workload = {
 }
 by_origin = {
     origin: {signature for signature, _, row_origin in rows if row_origin == origin}
-    for origin in ("baseline-0111", "0112", "0113", "0114", "0126", "0127", "0128", "0131", "0144", "0145", "0146", "0149", "0150", "0151", "0153", "0154", "0155", "0156", "0157", "0161", "0162", "0170", "0171", "0173", "0174", "0175", "0176")
+    for origin in ("baseline-0111", "0112", "0113", "0114", "0126", "0127", "0128", "0131", "0144", "0145", "0146", "0149", "0150", "0151", "0153", "0154", "0155", "0156", "0157", "0161", "0162", "0170", "0171", "0173", "0174", "0175", "0176", "0177")
 }
 require_exact(
     "SM retention helper introduction",
@@ -1079,6 +1080,18 @@ require_exact(
 )
 if not ACCOUNT_DELETION_LEASE_CAPABILITIES <= by_workload["runtime"]:
     fail("account deletion lease capabilities must remain in the runtime capability partition")
+INVITATION_CAPABILITIES = {
+    "northstar_invitation_create(uuid,uuid,bytea,text,int4,int4,uuid)",
+    "northstar_invitation_revoke(uuid,uuid,uuid)",
+    "northstar_invitation_hold_active(uuid)",
+}
+require_exact(
+    "invitation capability introduction",
+    by_origin["0177"],
+    INVITATION_CAPABILITIES,
+)
+if not INVITATION_CAPABILITIES <= by_workload["runtime"]:
+    fail("invitation capabilities must remain in the runtime capability partition")
 
 if "northstar_session_cleanup_live(int8)" not in by_origin["0114"]:
     fail("SM cleanup callable identity must retain its 0114 introduction origin")

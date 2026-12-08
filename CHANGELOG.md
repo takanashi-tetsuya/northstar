@@ -375,6 +375,14 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   2 to 1024 seconds, so a compromised server process can no longer postpone
   or erase a pending deletion. Upgrade every node together: an older node's
   deletion finalizer fails once grants are reconciled.
+- Create and revoke registration invitations, and hold one for an idempotent
+  replay, only through typed database functions that also write the audit
+  row; the runtime database login keeps read access to invitations only
+  (migration 0177). A compromised server process can no longer create an
+  unaudited or unbounded invitation, attribute one to an account that is not
+  an enabled administrator, or reinstate a revoked or exhausted one. Upgrade
+  every node together: an older node's invitation administration fails once
+  grants are reconciled.
 
 ## [0.2.0] - Release notes (publication date: GitHub Releases)
 

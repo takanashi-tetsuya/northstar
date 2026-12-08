@@ -288,9 +288,15 @@ and Docker artifacts and their provenance. They do not repeat source CI.
   `account_deletion_requests`, and upgrade every node together: older
   processes update and lock the requests directly and their deletion
   finalizers fail after grant reconciliation.
+- [ ] Apply [migration `0177`](../migrations/0177_invitation_capabilities.sql),
+  reconcile exact grants, verify that runtime holds `EXECUTE` on the three
+  `northstar_invitation_*` capabilities and only `SELECT` on
+  `invitation_tokens`, and upgrade every node together: older processes write
+  and lock invitations directly and their invitation administration fails
+  after grant reconciliation.
 - [ ] Run `cargo run --release --locked -- migrate` using only the migrator
-  identity and verify all 175 migrations from `0001` through the current
-  repository maximum `0176`, with `0021` as the sole intentional gap.
+  identity and verify all 176 migrations from `0001` through the current
+  repository maximum `0177`, with `0021` as the sole intentional gap.
 - [ ] Start the final runtime identity and prove startup performs only ledger,
   checksum and authority verification.
 - [ ] Budget one additional PostgreSQL connection per process for the

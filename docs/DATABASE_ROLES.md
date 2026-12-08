@@ -853,3 +853,22 @@ locks the caller's current lease until commit inside the final deletion,
 after the account rows. A compromised runtime can still claim and release a
 due request, but cannot postpone its recovery beyond 1024 seconds, take over
 a held lease, or erase the request. The migrator owns the functions.
+[Migration `0177`](../migrations/0177_invitation_capabilities.sql) moves
+registration invitations behind three runtime-only `SECURITY DEFINER`
+capabilities. Grant reconciliation leaves runtime only `SELECT` on
+`invitation_tokens`, for listings, metrics and replay expiry; registration
+already consumes invitations through its own definers.
+`northstar_invitation_create` accepts a 32-byte token hash, a label of 1 to
+128 characters without control or bidirectional override characters, a use
+limit of 1 to 100000 and an optional expiry of 1 to 8760 hours from the
+database clock, share-locks the actor only while it is an enabled
+administrator, and writes the invitation with its audit row.
+`northstar_invitation_revoke` takes the same administrator lock, then the
+invitation row, sets `revoked_at` at most once and audits the outcome,
+`not_found` included. `northstar_invitation_hold_active` share-locks an
+invitation only while it can still admit a registration, so an idempotent
+creation replay and a concurrent revocation serialize. The functions cannot
+verify the administrator's bearer: the caller does. A compromised runtime can
+still create or revoke an invitation as an enabled administrator, but can no
+longer do so unaudited or out of bounds, or reinstate a revoked or exhausted
+invitation. The migrator owns the functions.

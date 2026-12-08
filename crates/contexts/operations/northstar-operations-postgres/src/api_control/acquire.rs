@@ -397,17 +397,12 @@ async fn existing_record_result(
         if request.route == "/api/v1/admin/invitations" && request.method == "POST" {
             let invitation_id: Option<Uuid> = row.get("replay_resource_id");
             let replayable = if let Some(invitation_id) = invitation_id {
-                sqlx::query_scalar::<_, bool>(
-                    "SELECT TRUE FROM invitation_tokens
-                     WHERE id=$1 AND revoked_at IS NULL
-                       AND (expires_at IS NULL OR expires_at > clock_timestamp())
-                       AND use_count < max_uses
-                     FOR SHARE",
-                )
-                .bind(invitation_id)
-                .fetch_optional(&mut **tx)
-                .await?
-                .is_some()
+                // Migration 0177: share-lock the still-active invitation
+                // through its capability; runtime cannot lock the row.
+                sqlx::query_scalar::<_, bool>("SELECT northstar_invitation_hold_active($1)")
+                    .bind(invitation_id)
+                    .fetch_one(&mut **tx)
+                    .await?
             } else {
                 false
             };

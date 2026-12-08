@@ -14,6 +14,7 @@ mod data_lifecycle;
 mod governance_repository;
 mod hold_display_races;
 mod invitation_admin_repository;
+mod invitation_capabilities;
 mod operation_journal_worker_repository;
 mod operation_muc_destroy_repository;
 mod read_conformance;

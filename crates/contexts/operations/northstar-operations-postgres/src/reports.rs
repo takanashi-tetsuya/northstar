@@ -237,13 +237,25 @@ pub async fn create_invitation_in_tx(
         expires_in_hours.is_none_or(|hours| (1..=8760).contains(&hours)),
         "invalid invitation expiry"
     );
-    sqlx::query("INSERT INTO invitation_tokens (id, token_hash, label, created_by, max_uses, expires_at) VALUES ($1, $2, $3, $4, $5, CASE WHEN $6::integer IS NULL THEN NULL ELSE clock_timestamp()+($6::bigint*INTERVAL '1 hour') END)")
-        .bind(id).bind(auth::token_hash(token)).bind(label).bind(actor_id).bind(max_uses).bind(expires_in_hours)
-        .execute(&mut **tx).await?;
-    sqlx::query("INSERT INTO audit_log (actor_id, action, target, details, request_id) VALUES ($1, 'admin.invitation.create', $2, $3, $4)")
-        .bind(actor_id).bind(id.to_string()).bind(serde_json::json!({"label":label,"max_uses":max_uses}))
-        .bind(request_id)
-        .execute(&mut **tx).await?;
+    // Migration 0177: the capability re-checks these bounds, share-locks the
+    // enabled administrator already authorized in `tx`, and writes the
+    // invitation with its audit row. The runtime role cannot write
+    // `invitation_tokens` itself.
+    let created =
+        sqlx::query_scalar::<_, bool>("SELECT northstar_invitation_create($1,$2,$3,$4,$5,$6,$7)")
+            .bind(actor_id)
+            .bind(id)
+            .bind(auth::token_hash(token))
+            .bind(label)
+            .bind(max_uses)
+            .bind(expires_in_hours)
+            .bind(request_id)
+            .fetch_one(&mut **tx)
+            .await?;
+    anyhow::ensure!(
+        created,
+        "invitation creation requires an enabled administrator"
+    );
     Ok(())
 }
 
@@ -260,35 +272,22 @@ pub async fn revoke_invitation_in_tx(
     id: Uuid,
     request_id: Option<Uuid>,
 ) -> Result<InvitationRevokeOutcome> {
-    let revoked_at: Option<Option<DateTime<Utc>>> =
-        sqlx::query_scalar("SELECT revoked_at FROM invitation_tokens WHERE id=$1 FOR UPDATE")
+    // Migration 0177: the capability share-locks the enabled administrator,
+    // locks the invitation, revokes it at most once and audits the outcome.
+    let outcome =
+        sqlx::query_scalar::<_, Option<String>>("SELECT northstar_invitation_revoke($1,$2,$3)")
+            .bind(actor_id)
             .bind(id)
-            .fetch_optional(&mut **tx)
+            .bind(request_id)
+            .fetch_one(&mut **tx)
             .await?;
-    let outcome = match revoked_at {
-        None => InvitationRevokeOutcome::NotFound,
-        Some(Some(_)) => InvitationRevokeOutcome::AlreadyRevoked,
-        Some(None) => {
-            sqlx::query("UPDATE invitation_tokens SET revoked_at=clock_timestamp() WHERE id=$1")
-                .bind(id)
-                .execute(&mut **tx)
-                .await?;
-            InvitationRevokeOutcome::Revoked
-        }
-    };
-    sqlx::query("INSERT INTO audit_log (actor_id, action, target, details, request_id) VALUES ($1, 'admin.invitation.revoke', $2, $3, $4)")
-        .bind(actor_id)
-        .bind(id.to_string())
-        .bind(serde_json::json!({
-            "outcome": match outcome {
-                InvitationRevokeOutcome::Revoked => "revoked",
-                InvitationRevokeOutcome::AlreadyRevoked => "already_revoked",
-                InvitationRevokeOutcome::NotFound => "not_found",
-            }
-        }))
-        .bind(request_id)
-        .execute(&mut **tx).await?;
-    Ok(outcome)
+    match outcome.as_deref() {
+        Some("revoked") => Ok(InvitationRevokeOutcome::Revoked),
+        Some("already_revoked") => Ok(InvitationRevokeOutcome::AlreadyRevoked),
+        Some("not_found") => Ok(InvitationRevokeOutcome::NotFound),
+        None => anyhow::bail!("invitation revocation requires an enabled administrator"),
+        Some(other) => anyhow::bail!("invitation revocation returned unknown outcome {other}"),
+    }
 }
 
 #[cfg(any(test, feature = "test-support"))]

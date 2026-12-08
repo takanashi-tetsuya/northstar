@@ -14,7 +14,7 @@ CREATE TEMPORARY TABLE northstar_capability_manifest (
   workload pg_catalog.text NOT NULL
     CHECK (workload IN ('runtime','storage','command','private')),
   origin pg_catalog.text NOT NULL
-    CHECK (origin IN ('baseline-0111','0112','0113','0114','0126','0127','0128','0131','0144','0145','0146','0149','0150','0151','0153','0154','0155','0156','0157','0161','0162','0170','0171','0173','0174','0175','0176'))
+    CHECK (origin IN ('baseline-0111','0112','0113','0114','0126','0127','0128','0131','0144','0145','0146','0149','0150','0151','0153','0154','0155','0156','0157','0161','0162','0170','0171','0173','0174','0175','0176','0177'))
 );
 
 INSERT INTO pg_temp.northstar_capability_manifest(signature,workload,origin)
@@ -226,7 +226,10 @@ VALUES
   ('northstar_account_deletion_renew(uuid,uuid,int4)','runtime','0176'),
   ('northstar_account_deletion_claim_due(int4,uuid,int4)','runtime','0176'),
   ('northstar_account_deletion_release(uuid,uuid,text)','runtime','0176'),
-  ('northstar_account_deletion_hold(uuid,uuid)','runtime','0176');
+  ('northstar_account_deletion_hold(uuid,uuid)','runtime','0176'),
+  ('northstar_invitation_create(uuid,uuid,bytea,text,int4,int4,uuid)','runtime','0177'),
+  ('northstar_invitation_revoke(uuid,uuid,uuid)','runtime','0177'),
+  ('northstar_invitation_hold_active(uuid)','runtime','0177');
 
 -- Complete, positive table-level privilege manifest for the runtime login.
 -- Every final public application table (plus sqlx's ledger) appears exactly
@@ -272,7 +275,7 @@ VALUES
   ('vcards',TRUE,TRUE,TRUE,TRUE,'0006'),
   ('push_subscriptions',TRUE,TRUE,TRUE,TRUE,'0007'),
   ('federated_presence_pending',TRUE,TRUE,TRUE,TRUE,'0008'),
-  ('invitation_tokens',TRUE,TRUE,TRUE,TRUE,'0009'),
+  ('invitation_tokens',TRUE,FALSE,FALSE,FALSE,'0009'),
   ('abuse_reports',TRUE,TRUE,TRUE,TRUE,'0009'),
   ('abuse_report_evidence',TRUE,TRUE,TRUE,TRUE,'0009'),
   ('abuse_appeals',TRUE,TRUE,TRUE,TRUE,'0009'),

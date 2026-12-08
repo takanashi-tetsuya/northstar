@@ -343,6 +343,11 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   delete the report together with the new appeal.
 - Stop failing one of two simultaneous first logins of the same account
   while the welcome message is claimed; exactly one login delivers it.
+- Update serde_json to 1.0.157. Untrusted JSON that embeds a crafted raw
+  value can no longer bypass the nesting limit and overflow the stack
+  ([RUSTSEC-2026-0650](https://rustsec.org/advisories/RUSTSEC-2026-0650.html)),
+  and raw values read from a map are validated
+  ([RUSTSEC-2026-0649](https://rustsec.org/advisories/RUSTSEC-2026-0649.html)).
 
 ## [0.2.0] - Release notes (publication date: GitHub Releases)
 

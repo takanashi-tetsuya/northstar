@@ -3289,6 +3289,53 @@ S62 在 `src`、`crates` 與 `tools` 新增 937 行、刪除 427 行，新增 `n
 （ignored 674 個，其中 537 個在 `northstar-db-it`），新增 6 個資料庫測試，其餘名稱保留。Cargo.lock 仍是 485
 個套件，migration 到 `0180`，共 179 項。
 
+### 5.59 S63 盤點：資料庫角色分權，訊息第二片（`c32dcb5d`）
+
+S63 依 5.7 的順序處理訊息領域熱路徑上的遞送所有權：離線重播租約、XEP-0198 恢復佇列與 BOSH 回應圍欄。這三張表只記錄
+誰擁有一則遞送，寫入已集中在 session adapter 與 workflows store，移到 typed capability 不改變熱路徑的交易形狀。離線
+佇列、個人封存與遞送准入的表帶有 invoker 權限的刪除觸發器，個人撤回與管理服務訊息也寫入這些表，必須先處理觸發器，
+留到 S64；規則同 5.55。使用者授權架構負責人選擇方案（第 6 節第 11 點），Codex 額度用盡且 agy 不可用，修改由架構負責人
+直接實作。WP-887–889 是實作 WP；WP-890 記錄階段。
+
+| WP | 內容 |
+| --- | --- |
+| WP-887 | migration 0181 的 3 個函式：`northstar_offline_replay_lease_acquire` 只在資源租約依資料庫時鐘過期後接手，否則回報資料庫自己的到期時間與等待毫秒；`_renew` 只延長未過期的確切擁有者；`_release` 只刪除確切擁有者；租約限 75–300 秒、資源 1–1023 位元組。runtime 失去 `offline_replay_leases` 的全部權限，adapter 每個操作只呼叫一次函式，取代原本的插入、衝突讀取與重試迴圈 |
+| WP-888 | migration 0182 的 2 個函式：`northstar_sm_queue_append_suspended` 經 `northstar_sm_lock_suspended` 鎖住暫停且未過期的 session，每個 volatile 來源只保留一個 stanza（同來源同內容的重試冪等，內容不同則拒絕），在呼叫端的上限與 16,384 個、64 MiB 的硬上限內追加，並經 `northstar_sm_advance_suspended` 推進 outbound 計數；`_replace` 接受 6 個等長陣列，拒絕巢狀或不等長的陣列、格式錯誤的來源與超過上限的佇列，只有目前擁有 session 的連線能整段取代。workflows store 對每次取代傳入擁有的連線，不再逐列鎖住佇列 |
+| WP-889 | migration 0183 的 6 個函式，都先鎖離線訊息再鎖圍欄：`northstar_bosh_fence_bind` 只消費確切的重播 claim，拒絕 XEP-0198 佇列擁有的訊息與其他 session 或 RID 的有效圍欄，同一回應則續期，滿 5 分鐘回報 `aged`；`_lock_session` 依訊息排序鎖住並列出 session 的圍欄；`_renew` 只延長有效且未滿 5 分鐘的圍欄；`_acknowledge` 只為擁有的 session、不早於圍欄的 RID 與有效的圍欄消費訊息；`_release` 刪除 session 的圍欄；`_expire` 一次最多交還帳號的 256 個過期圍欄，跳過已鎖的訊息。session adapter 與離線重播的 claim 改呼叫函式 |
+| WP-890 | 記錄盤點；已知問題 `ARCH-DB-ROLE` 的進度；目標架構、執行計劃與路線圖的狀態；記錄階段 |
+
+盤點（訊息領域的遞送所有權）：
+
+- `offline_replay_leases`：只由重播租約使用，runtime 沒有權限（WP-887）。
+- `sm_resume_stanzas`：恢復、遞送檢查與 MIX 收件只讀取，保留 `SELECT`；每個寫入者都已經由 authority 函式持有 session
+  列鎖，佇列列不再逐列加鎖（WP-888）。
+- `bosh_delivery_fences`：每個 session 512 則與兩個未確認回應的上限、以及所有權檢查仍由伺服器程序讀取，保留
+  `SELECT`；runtime 不能寫入也不能鎖住圍欄（WP-889）。
+- 仍由 runtime 寫入：`mix_bosh_delivery_fences` 與 runtime 仍寫入的 `mix_delivery_recipients` 共用交易；
+  `offline_messages`、`message_archive`、`offline_message_admissions`（含容量表）與 `personal_message_admissions` 帶有
+  invoker 權限的刪除觸發器；`personal_retraction_*` 與 `admin_service_message_deliveries`。migration 0114 的
+  `northstar_sm_lock_suspended`、`northstar_sm_advance_suspended` 已沒有 runtime 呼叫端，runtime 仍有 `EXECUTE`。
+
+讀寫規則（補充 5.58）：
+
+- 同一列的多個時間欄位取自同一個時間點（一個變數），表的 CHECK 才精確成立；`clock_timestamp()` 每次呼叫都不同。
+- 多參數的 `unnest(a, b, …)` 不能加 schema；definer 內以 `ROWS FROM (pg_catalog.unnest(a), …) WITH ORDINALITY` 展開。
+- authority 函式已持有的列鎖可以序列化從屬表的寫入者，從屬列不必逐列加鎖；函式仍以擁有者條件重新檢查。
+
+部署：migration 0181–0183 只新增函式，grant reconciliation 收回 runtime 的表權限；舊節點直接寫入這些表，在 grant
+reconciliation 後離線重播、串流管理的啟用與暫停恢復，以及 BOSH 的離線訊息遞送以 `insufficient_privilege` 失敗，因此
+全部節點一起升級。
+
+尚未處理：S64 處理離線佇列、個人封存、遞送准入（含容量）、個人撤回與管理服務訊息，先把 invoker 觸發器改為 definer，
+收回 0114 未使用的 runtime `EXECUTE`，並把 MIX 回應圍欄與 MIX 收件表一起移入；之後依 5.7 的順序處理 MUC／PubSub 與
+上傳；角色邊界只在 CI 驗證（本機的資料庫測試以 schema 擁有者執行）；command URL 與 runtime URL 仍在同一 OS 程序。
+
+S63 在 `src`、`crates` 與 `tools` 新增 1,207 行、刪除 345 行，新增 `northstar-db-it` 的
+`session/replay_lease_capabilities.rs`、`session/sm_queue_capabilities.rs` 與 `session/bosh_fence_capabilities.rs`；
+migration 共 620 行。最大的生產檔仍是 `northstar-session-postgres` 的 `capacity.rs`（1,391 行）。workspace 測試 4,340 個
+（ignored 681 個，其中 544 個在 `northstar-db-it`），新增 7 個資料庫測試，其餘名稱保留。Cargo.lock
+仍是 485 個套件，migration 到 `0183`，共 182 項。
+
 ## 6. 委派與驗收協議
 
 角色：**架構負責人**撰寫 WP 規格、執行全部驗證並審閱差異；**程式修改**由 Antigravity CLI（`agy`）執行，S8–S13 改由 Codex CLI 執行（第 8 點），S14 起回到 agy（第 9 點），S31 的 WP-483 起 agy 額度用盡，再改由 Codex CLI 執行（第 10 點）。
@@ -4454,3 +4501,7 @@ Stage 證據仍綁定其原提交。
 | WP-884 | 完成：XEP-0313 偏好的取代改經 migration 0180 的 capability，runtime 對兩張偏好表只保留 `SELECT`，修正偏好變更在 reconciled grants 下以 42501 失敗的錯誤 | 見 `git log --grep '\[WP-884\]'` |
 | WP-885 | 完成：行鎖門禁解析格式字串常數與 `concat!`，無法歸屬或指向未知關聯的鎖一律失敗；自我測試改用合成 manifest | 見 `git log --grep '\[WP-885\]'` |
 | WP-886 | 完成：記錄 S62 的盤點（5.58）、`ARCH-DB-ROLE` 的進度，更新目標架構、執行計劃與路線圖的狀態。WP-883–885 驗證：fmt、clippy、受影響 crate 的單獨建置與測試、workspace 測試與名稱比對、全部門禁與 Python 腳本測試等於基準、Stage 4 lanes、fuzz 的 `--locked` 檢查、node 腳本測試、離線 CI、本機 PostgreSQL 上 38 個資料庫 runner、5 個 PostgreSQL protocol integration 腳本，以及聯邦與 MIX 聯邦壓力測試；角色邊界 CI 只在 CI 執行 | 見 `git log --grep '\[WP-886\]'` |
+| WP-887 | 完成：XEP-0160 離線重播租約改經 migration 0181 的 3 個 capability，runtime 失去 `offline_replay_leases` 的全部權限 | 見 `git log --grep '\[WP-887\]'` |
+| WP-888 | 完成：XEP-0198 恢復佇列的暫停追加與整段取代改經 migration 0182 的 2 個 capability，runtime 對 `sm_resume_stanzas` 只保留 `SELECT` | 見 `git log --grep '\[WP-888\]'` |
+| WP-889 | 完成：BOSH 回應圍欄的綁定、續期、確認、釋放與過期改經 migration 0183 的 6 個 capability，runtime 對 `bosh_delivery_fences` 只保留 `SELECT` | 見 `git log --grep '\[WP-889\]'` |
+| WP-890 | 完成：記錄 S63 的盤點（5.59）、`ARCH-DB-ROLE` 的進度，更新目標架構、執行計劃與路線圖的狀態。WP-887–889 驗證：fmt、clippy、受影響 crate 的單獨建置與測試、workspace 測試與名稱比對、全部門禁與 Python 腳本測試等於基準、Stage 4 lanes、fuzz 的 `--locked` 檢查、node 腳本測試、離線 CI、本機 PostgreSQL 上的資料庫 runner、5 個 PostgreSQL protocol integration 腳本，以及聯邦與 MIX 聯邦壓力測試；角色邊界 CI 只在 CI 執行 | 見 `git log --grep '\[WP-890\]'` |

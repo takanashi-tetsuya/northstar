@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Reject direct row locks the runtime PostgreSQL role is not privileged to take.
+"""Reject row locks and writes the runtime PostgreSQL role is not privileged to take.
 
 PostgreSQL requires UPDATE on a relation (or one of its columns) for every
 SELECT ... FOR KEY SHARE / FOR SHARE / FOR NO KEY UPDATE / FOR UPDATE that
@@ -15,6 +15,14 @@ This gate scans the SQL string literals of every production Rust module
 locking clause targets a relation whose runtime manifest row has no UPDATE.
 Code that never runs as the runtime role is listed explicitly below with the
 exact relations it locks, so the exemption cannot silently grow.
+
+The same scan rejects every INSERT, UPDATE, DELETE, TRUNCATE or MERGE whose
+target relation's runtime manifest row lacks that privilege, names no
+manifest relation, or is formatted at run time.  Once a migration moves a
+relation behind typed SECURITY DEFINER capabilities and its manifest row
+loses a privilege, a remaining direct write fails here instead of failing
+with SQLSTATE 42501 only under the reconciled production grants.  Writes
+into pg_temp are exempt; non-runtime modules list their writes exactly.
 
 With --emit-runtime-capability-replay the script instead prints a psql script
 that PREPAREs and EXECUTEs (with NULL arguments, inside a rolled-back
@@ -58,6 +66,71 @@ NON_RUNTIME_LOCKS: dict[str, tuple[str, dict[str, int]]] = {
     ),
 }
 
+# Modules executed only by a non-runtime database identity that write
+# relations the runtime login may not write.  Each entry counts "<KIND>
+# <relation>" findings ("dynamic" for a relation formatted at run time);
+# drift in either direction fails.
+IDENTITY_MIGRATION = "the RFC 7622 identity migration runs on the migrator pool"
+NON_RUNTIME_WRITES: dict[str, tuple[str, dict[str, int]]] = {
+    "crates/contexts/room/northstar-room-postgres/src/mix_identity.rs": (
+        IDENTITY_MIGRATION,
+        {"INSERT jid_identity_migrations": 1, "UPDATE dynamic": 1},
+    ),
+    "crates/contexts/upload/northstar-upload-postgres/src/migration.rs": (
+        "offline `storage migrate` connects with the migrator role",
+        {
+            "INSERT upload_storage_migration_attempts": 1,
+            "INSERT upload_storage_migration_items": 1,
+            "INSERT upload_storage_migration_runs": 1,
+            "UPDATE upload_slots": 1,
+            "UPDATE upload_storage_authority": 1,
+            "UPDATE upload_storage_migration_attempts": 4,
+            "UPDATE upload_storage_migration_items": 3,
+            "UPDATE upload_storage_migration_runs": 2,
+        },
+    ),
+    "crates/contexts/workflows/northstar-data-tools/src/pie_repository.rs": (
+        "PIE import connects with the migrator role",
+        {"DELETE users": 1, "INSERT users": 1},
+    ),
+    "crates/contexts/workflows/northstar-workflows/src/account_lifecycle/break_glass.rs": (
+        "`admin promote` break-glass connects with the migrator role",
+        {"UPDATE fast_tokens": 1, "UPDATE sm_resume_sessions": 1, "UPDATE users": 1},
+    ),
+    "crates/contexts/workflows/northstar-workflows/src/identity_migration/authorization_identity.rs": (
+        IDENTITY_MIGRATION,
+        {
+            "INSERT jid_identity_migrations": 1,
+            "UPDATE dynamic": 1,
+            "UPDATE federation_runtime_rules": 1,
+        },
+    ),
+    "crates/contexts/workflows/northstar-workflows/src/identity_migration/jid_identity.rs": (
+        IDENTITY_MIGRATION,
+        {"INSERT jid_identity_migrations": 1, "UPDATE dynamic": 2},
+    ),
+    "crates/contexts/workflows/northstar-workflows/src/identity_migration/profile_identity.rs": (
+        IDENTITY_MIGRATION,
+        {"INSERT jid_identity_migrations": 1},
+    ),
+    "crates/contexts/workflows/northstar-workflows/src/identity_migration/push_identity.rs": (
+        IDENTITY_MIGRATION,
+        {"INSERT jid_identity_migrations": 1},
+    ),
+    "crates/contexts/workflows/northstar-workflows/src/identity_migration/remaining_identity.rs": (
+        IDENTITY_MIGRATION,
+        {"INSERT jid_identity_migrations": 1},
+    ),
+    "crates/contexts/workflows/northstar-workflows/src/identity_migration/session_identity.rs": (
+        IDENTITY_MIGRATION,
+        {
+            "INSERT jid_identity_migrations": 1,
+            "UPDATE admin_command_sessions": 1,
+            "UPDATE sm_resume_sessions": 1,
+        },
+    ),
+}
+
 RELATION_ROW = re.compile(
     r"^\s*\('([a-z_][a-z0-9_]*)',(TRUE|FALSE),(TRUE|FALSE),(TRUE|FALSE),"
     r"(TRUE|FALSE),'(?:sqlx|[0-9]{4})'\)[,;]\s*$",
@@ -83,6 +156,26 @@ ITEM_KEYWORD = re.compile(
     r"(?:async\s+|unsafe\s+|extern\s+(?:\"[^\"]*\"\s+)?)*"
     r"(?:fn|mod|impl|struct|enum|trait|type|const|static|use|let|macro_rules!)\b"
 )
+WRITE_TARGET = (
+    r"(?P<relation>\{[^{}]*\}|(?:[a-z_][a-z0-9_]*\s*\.\s*)?(?!SET\b)[a-z_][a-z0-9_]*)"
+)
+WRITE_STATEMENTS = (
+    ("INSERT", re.compile(r"\bINSERT\s+INTO\s+" + WRITE_TARGET, re.IGNORECASE)),
+    (
+        "UPDATE",
+        re.compile(
+            r"\bUPDATE\s+(?:ONLY\s+)?" + WRITE_TARGET
+            + r"(?:\s+(?:AS\s+)?(?!SET\b)[a-z_][a-z0-9_]*)?\s+SET\b",
+            re.IGNORECASE,
+        ),
+    ),
+    ("DELETE", re.compile(r"\bDELETE\s+FROM\s+(?:ONLY\s+)?" + WRITE_TARGET, re.IGNORECASE)),
+    (
+        "TRUNCATE",
+        re.compile(r"\bTRUNCATE\s+(?:TABLE\s+)?(?:ONLY\s+)?" + WRITE_TARGET, re.IGNORECASE),
+    ),
+    ("MERGE", re.compile(r"\bMERGE\s+INTO\s+(?:ONLY\s+)?" + WRITE_TARGET, re.IGNORECASE)),
+)
 RUNTIME_LOCK_CAPABILITY_CALL = re.compile(
     r"\bnorthstar_lock_(?:user_rows_(?:key_share|share|update)|auth_generation|enabled_user_name)\s*\("
 )
@@ -106,6 +199,21 @@ def runtime_read_only_relations(manifest_text: str) -> set[str]:
     if "users" not in read_only:
         fail("the runtime relation manifest no longer keeps users read-only")
     return read_only
+
+
+def runtime_relation_privileges(manifest_text: str) -> dict[str, dict[str, bool]]:
+    privileges = {
+        name: {
+            "SELECT": select == "TRUE",
+            "INSERT": insert == "TRUE",
+            "UPDATE": update == "TRUE",
+            "DELETE": delete == "TRUE",
+        }
+        for name, select, insert, update, delete in RELATION_ROW.findall(manifest_text)
+    }
+    if not privileges:
+        fail("canonical manifest contains no runtime relation rows")
+    return privileges
 
 
 def mask_rust(text: str) -> tuple[str, list[tuple[int, int, str]]]:
@@ -359,6 +467,63 @@ def scan(text: str, read_only: set[str]) -> list[tuple[int, str, str]]:
     return findings
 
 
+def scan_writes(text: str, privileges: dict[str, dict[str, bool]]) -> list[tuple[int, str, str]]:
+    """Return (line, kind, relation) for every write runtime may not perform."""
+
+    findings: list[tuple[int, str, str]] = []
+    for line, body in production_literals(text):
+        for kind, pattern in WRITE_STATEMENTS:
+            for match in pattern.finditer(body):
+                relation = re.sub(r"\s+", "", match.group("relation")).lower()
+                at = line + body.count("\n", 0, match.start())
+                if relation.startswith("{"):
+                    findings.append((at, kind, f"dynamic relation {relation}"))
+                    continue
+                if relation.startswith("pg_temp."):
+                    continue
+                relation = relation.removeprefix("public.")
+                if "." in relation:
+                    findings.append((at, kind, f"foreign relation {relation}"))
+                elif relation not in privileges:
+                    findings.append((at, kind, f"unknown relation {relation}"))
+                elif kind in ("TRUNCATE", "MERGE") or not privileges[relation][kind]:
+                    findings.append((at, kind, relation))
+    return findings
+
+
+def write_exemption_key(kind: str, relation: str) -> str | None:
+    if relation.startswith("dynamic relation "):
+        return f"{kind} dynamic"
+    if relation.startswith(("unknown relation ", "foreign relation ")):
+        return None
+    return f"{kind} {relation}"
+
+
+def self_test_writes(privileges: dict[str, dict[str, bool]]) -> None:
+    cases = {
+        'q("UPDATE users SET is_admin=TRUE WHERE id=$1")': ["UPDATE users"],
+        'q("INSERT INTO fast_tokens(id) VALUES($1)")': ["INSERT fast_tokens"],
+        'q("DELETE FROM public.webauthn_challenges WHERE id=$1")': ["DELETE webauthn_challenges"],
+        'q("WITH gone AS (DELETE FROM webauthn_challenges WHERE id=$1 RETURNING id)\n'
+        '     SELECT count(*) FROM gone")': ["DELETE webauthn_challenges"],
+        'q("UPDATE mam_preferences AS pref SET default_mode=$2 WHERE pref.user_id=$1")': [],
+        'q("INSERT INTO mam_preferences(user_id) VALUES($1)\n'
+        '     ON CONFLICT (user_id) DO UPDATE SET default_mode=EXCLUDED.default_mode")': [],
+        'q("INSERT INTO pg_temp.northstar_capability_manifest VALUES($1)")': [],
+        'q("SELECT id FROM users WHERE id IN (SELECT user_id FROM fast_tokens)")': [],
+        'format!("UPDATE {table} SET jid=$1")': ["UPDATE dynamic relation {table}"],
+        'q("INSERT INTO no_such_relation(a) VALUES(1)")': ["INSERT unknown relation no_such_relation"],
+        'q("DELETE FROM other.users")': ["DELETE foreign relation other.users"],
+        'q("TRUNCATE mam_preferences")': ["TRUNCATE mam_preferences"],
+        '#[cfg(test)]\nmod tests { fn f() { q("DELETE FROM users"); } }': [],
+        '// q("UPDATE users SET is_admin=TRUE")\nlet x = 1;': [],
+    }
+    for source, expected in cases.items():
+        actual = [f"{kind} {relation}" for _line, kind, relation in scan_writes(source, privileges)]
+        if actual != expected:
+            fail(f"write self-test drifted for {source!r}: expected {expected}, got {actual}")
+
+
 def self_test(read_only: set[str]) -> None:
     cases = {
         'sqlx::query("SELECT id FROM users WHERE id=$1 FOR UPDATE")': ["users"],
@@ -466,7 +631,9 @@ def main() -> None:
     except OSError as error:
         fail(f"could not read {MANIFEST.relative_to(ROOT)}: {error}")
     read_only = runtime_read_only_relations(manifest_text)
+    privileges = runtime_relation_privileges(manifest_text)
     self_test(read_only)
+    self_test_writes(privileges)
     arguments = sys.argv[1:]
     if arguments == ["--emit-runtime-capability-replay"]:
         sys.stdout.write(emit_capability_replay(capability_replay_statements(production_files())))
@@ -485,6 +652,30 @@ def main() -> None:
                 exempted[relative][relation] += 1
                 continue
             violations.append(f"{relative}:{line} FOR {strength} locks {relation}")
+    write_violations: list[str] = []
+    write_exempted: dict[str, Counter[str]] = {path: Counter() for path in NON_RUNTIME_WRITES}
+    for path in files:
+        relative = path.relative_to(ROOT).as_posix()
+        for line, kind, relation in scan_writes(path.read_text(encoding="utf-8"), privileges):
+            key = write_exemption_key(kind, relation)
+            if relative in NON_RUNTIME_WRITES and key is not None:
+                write_exempted[relative][key] += 1
+                continue
+            write_violations.append(f"{relative}:{line} {kind} {relation}")
+    for relative, (reason, expected) in NON_RUNTIME_WRITES.items():
+        if (ROOT / relative) not in files:
+            fail(f"non-runtime write exemption names a missing production module: {relative}")
+        if dict(write_exempted[relative]) != expected:
+            fail(
+                f"non-runtime write exemption drifted for {relative} ({reason}): "
+                f"expected {expected}, found {dict(write_exempted[relative])}"
+            )
+    if write_violations:
+        fail(
+            "runtime SQL writes relations whose runtime manifest row lacks that "
+            "privilege (use a reviewed SECURITY DEFINER capability):\n  "
+            + "\n  ".join(write_violations)
+        )
     for relative, (reason, expected) in NON_RUNTIME_LOCKS.items():
         if (ROOT / relative) not in files:
             fail(f"non-runtime exemption names a missing production module: {relative}")
@@ -499,10 +690,18 @@ def main() -> None:
             "(use a reviewed SECURITY DEFINER lock capability):\n  "
             + "\n  ".join(violations)
         )
+    unwritable = sum(
+        not allowed
+        for relation in privileges.values()
+        for kind, allowed in relation.items()
+        if kind != "SELECT"
+    )
     print(
-        "runtime row-lock check passed: "
+        "runtime row-lock and write check passed: "
         f"{len(files)} production modules, {len(read_only)} runtime read-only relations, "
-        f"{len(NON_RUNTIME_LOCKS)} non-runtime modules"
+        f"{unwritable} withheld runtime write privileges, "
+        f"{len(NON_RUNTIME_LOCKS)} non-runtime lock modules, "
+        f"{len(NON_RUNTIME_WRITES)} non-runtime write modules"
     )
 
 

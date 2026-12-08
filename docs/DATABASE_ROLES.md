@@ -691,8 +691,12 @@ version. The functions change no data, and runtime still has no table or
 column `UPDATE` on `users`. `scripts/check-runtime-row-locks.py` rejects a
 direct row lock in production SQL on any relation whose runtime manifest row
 lacks `UPDATE`, and the role CI replays every production statement that calls
-a runtime lock capability as the reconciled runtime login. The migrator owns
-the functions.
+a runtime lock capability as the reconciled runtime login. The same script
+rejects an `INSERT`, `UPDATE`, `DELETE`, `TRUNCATE` or `MERGE` in production
+SQL whose target lacks that privilege in the runtime manifest, is not a
+manifest relation, names another schema or is assembled at run time; the
+modules that connect with the migrator role or run identity migrations list
+their exact flagged writes. The migrator owns the functions.
 [Migration `0163`](../migrations/0163_mix_delivery_recipient_account.sql)
 adds the nullable `recipient_local_user_id` column to
 `mix_delivery_recipients` and `mix_delivery_dead_letters` and backfills live

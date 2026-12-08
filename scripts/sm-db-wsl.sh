@@ -90,3 +90,11 @@ run_exact_ignored \
   auth::account_deletion::capabilities::deletion_release_derives_a_bounded_retry_delay_from_the_attempts
 run_exact_ignored \
   auth::account_deletion::capabilities::due_deletion_claims_take_only_due_unleased_requests_in_bounded_batches
+run_exact_ignored \
+  auth::omemo_recovery_capabilities::recovery_mutations_require_a_live_session_at_the_expected_generation
+run_exact_ignored \
+  auth::omemo_recovery_capabilities::preparation_allocates_each_transfer_once_and_keeps_one_active_transfer
+run_exact_ignored \
+  auth::omemo_recovery_capabilities::a_consume_is_the_one_authorization_boundary_and_replays_without_teardown
+run_exact_ignored \
+  auth::omemo_recovery_capabilities::cleanup_spends_one_bounded_budget_and_skips_held_rows

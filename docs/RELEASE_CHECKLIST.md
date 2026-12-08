@@ -294,9 +294,16 @@ and Docker artifacts and their provenance. They do not repeat source CI.
   `invitation_tokens`, and upgrade every node together: older processes write
   and lock invitations directly and their invitation administration fails
   after grant reconciliation.
+- [ ] Apply [migration `0178`](../migrations/0178_omemo_recovery_capabilities.sql),
+  reconcile exact grants, verify that runtime holds `EXECUTE` on the five
+  `northstar_omemo_recovery_*` capabilities and only `SELECT` on
+  `omemo_recovery_counters`, `omemo_recovery_transfers` and
+  `omemo_recovery_poll_capabilities`, and upgrade every node together: older
+  processes write and lock recovery rows directly and their OMEMO recovery
+  requests and recovery cleanup fail after grant reconciliation.
 - [ ] Run `cargo run --release --locked -- migrate` using only the migrator
-  identity and verify all 176 migrations from `0001` through the current
-  repository maximum `0177`, with `0021` as the sole intentional gap.
+  identity and verify all 177 migrations from `0001` through the current
+  repository maximum `0178`, with `0021` as the sole intentional gap.
 - [ ] Start the final runtime identity and prove startup performs only ledger,
   checksum and authority verification.
 - [ ] Budget one additional PostgreSQL connection per process for the

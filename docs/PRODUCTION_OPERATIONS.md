@@ -1347,6 +1347,13 @@ and exact grant reconciliation then leaves runtime only `SELECT` on
 an older process fails invitation creation and revocation with
 `insufficient_privilege` until it is replaced; registrations with existing
 invitations are unaffected.
+[Migration `0178`](../migrations/0178_omemo_recovery_capabilities.sql) moves
+OMEMO device transfer preparation, sealing, consumption, revocation and
+cleanup behind typed capabilities, and exact grant reconciliation then leaves
+runtime only `SELECT` on the three recovery tables. Upgrade every node
+together: after grant reconciliation an older process fails OMEMO recovery
+requests and the recovery step of retention cleanup with
+`insufficient_privilege` until it is replaced; the source poll keeps working.
 On an existing volume, stop every old server process, generate the new storage
 password and URL secrets, reconcile the new role, run migrations and exact
 grants, then start the new binary. The older binary's exact role/ACL audit does

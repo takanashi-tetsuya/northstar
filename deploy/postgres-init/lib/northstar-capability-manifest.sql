@@ -14,7 +14,7 @@ CREATE TEMPORARY TABLE northstar_capability_manifest (
   workload pg_catalog.text NOT NULL
     CHECK (workload IN ('runtime','storage','command','private')),
   origin pg_catalog.text NOT NULL
-    CHECK (origin IN ('baseline-0111','0112','0113','0114','0126','0127','0128','0131','0144','0145','0146','0149','0150','0151','0153','0154','0155','0156','0157','0161','0162','0170','0171','0173','0174','0175','0176','0177'))
+    CHECK (origin IN ('baseline-0111','0112','0113','0114','0126','0127','0128','0131','0144','0145','0146','0149','0150','0151','0153','0154','0155','0156','0157','0161','0162','0170','0171','0173','0174','0175','0176','0177','0178'))
 );
 
 INSERT INTO pg_temp.northstar_capability_manifest(signature,workload,origin)
@@ -229,7 +229,12 @@ VALUES
   ('northstar_account_deletion_hold(uuid,uuid)','runtime','0176'),
   ('northstar_invitation_create(uuid,uuid,bytea,text,int4,int4,uuid)','runtime','0177'),
   ('northstar_invitation_revoke(uuid,uuid,uuid)','runtime','0177'),
-  ('northstar_invitation_hold_active(uuid)','runtime','0177');
+  ('northstar_invitation_hold_active(uuid)','runtime','0177'),
+  ('northstar_omemo_recovery_prepare(uuid,int8,bytea,uuid,int8,bytea)','runtime','0178'),
+  ('northstar_omemo_recovery_seal(uuid,int8,bytea,uuid,bytea)','runtime','0178'),
+  ('northstar_omemo_recovery_consume(uuid,int8,bytea,uuid,bytea,bytea)','runtime','0178'),
+  ('northstar_omemo_recovery_revoke(uuid,int8,bytea,uuid)','runtime','0178'),
+  ('northstar_omemo_recovery_cleanup(int4)','runtime','0178');
 
 -- Complete, positive table-level privilege manifest for the runtime login.
 -- Every final public application table (plus sqlx's ledger) appears exactly
@@ -385,9 +390,9 @@ VALUES
   ('upload_storage_jobs',FALSE,FALSE,FALSE,FALSE,'0091'),
   ('upload_storage_capacity_ledger',FALSE,FALSE,FALSE,FALSE,'0091'),
   ('governance_export_leases',TRUE,TRUE,TRUE,FALSE,'0092'),
-  ('omemo_recovery_counters',TRUE,TRUE,TRUE,TRUE,'0093'),
-  ('omemo_recovery_transfers',TRUE,TRUE,TRUE,TRUE,'0093'),
-  ('omemo_recovery_poll_capabilities',TRUE,TRUE,TRUE,TRUE,'0093'),
+  ('omemo_recovery_counters',TRUE,FALSE,FALSE,FALSE,'0093'),
+  ('omemo_recovery_transfers',TRUE,FALSE,FALSE,FALSE,'0093'),
+  ('omemo_recovery_poll_capabilities',TRUE,FALSE,FALSE,FALSE,'0093'),
   ('cluster_muc_event_delivery_items',TRUE,TRUE,TRUE,TRUE,'0094'),
   ('cluster_muc_delivery_handoffs',TRUE,FALSE,FALSE,FALSE,'0094'),
   ('cluster_signed_envelope_replays',FALSE,FALSE,FALSE,FALSE,'0095'),

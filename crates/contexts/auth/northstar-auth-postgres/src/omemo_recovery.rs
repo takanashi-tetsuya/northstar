@@ -112,22 +112,22 @@ const TRANSFER_COLUMNS: &str =
      created_at,prepared_at,consumed_at,revoked_at,expires_at,\
      (expires_at<=clock_timestamp()) AS expired";
 
-async fn transfer_for_update(
+/// Read back the transfer a recovery capability just decided on. The
+/// capability locked the transfer, or the account counter that orders every
+/// change to it, so the row is the one it decided on.
+async fn decided_transfer(
     tx: &mut Transaction<'_, Postgres>,
     user_id: Uuid,
     transfer_id: Uuid,
-) -> Result<Option<OmemoRecoveryTransfer>> {
-    let query = format!(
-        "SELECT {TRANSFER_COLUMNS} FROM omemo_recovery_transfers \
-         WHERE id=$1 AND user_id=$2 FOR UPDATE"
-    );
-    sqlx::query(sqlx::AssertSqlSafe(query.as_str()))
-        .bind(transfer_id)
-        .bind(user_id)
-        .fetch_optional(&mut **tx)
+) -> Result<OmemoRecoveryTransfer> {
+    omemo_recovery_transfer_in_tx(tx, user_id, transfer_id)
         .await?
-        .map(|row| transfer_from_row(&row))
-        .transpose()
+        .context("OMEMO recovery capability decided on a transfer it cannot read back")
+}
+
+/// The digest a recovery capability matches against the presented session.
+fn session_digest(presented_session: &str) -> Vec<u8> {
+    northstar_auth_core::token_hash(presented_session)
 }
 
 /// Revalidate and exclusively serialize an authenticated recovery mutation at
@@ -165,57 +165,7 @@ async fn authorize_recovery_mutation(
     if !actor_current {
         return Ok(false);
     }
-    crate::users::hold_api_session(
-        tx,
-        user_id,
-        &northstar_auth_core::token_hash(presented_session),
-        true,
-    )
-    .await
-}
-
-async fn audit_transfer_in_tx(
-    tx: &mut Transaction<'_, Postgres>,
-    user_id: Uuid,
-    transfer_id: Uuid,
-    action: &str,
-    details: serde_json::Value,
-) -> Result<()> {
-    sqlx::query("INSERT INTO audit_log(actor_id,action,target,details) VALUES($1,$2,$3,$4)")
-        .bind(user_id)
-        .bind(action)
-        .bind(transfer_id.to_string())
-        .bind(details)
-        .execute(&mut **tx)
-        .await?;
-    Ok(())
-}
-
-async fn revoke_expired_in_tx(
-    tx: &mut Transaction<'_, Postgres>,
-    transfer_id: Uuid,
-    user_id: Uuid,
-) -> Result<()> {
-    sqlx::query(
-        "UPDATE omemo_recovery_transfers SET state='revoked',\
-                revoked_at=clock_timestamp() \
-         WHERE id=$1 AND user_id=$2 AND state IN ('preparing','prepared') \
-           AND expires_at<=clock_timestamp()",
-    )
-    .bind(transfer_id)
-    .bind(user_id)
-    .execute(&mut **tx)
-    .await?;
-    sqlx::query(
-        "UPDATE omemo_recovery_poll_capabilities \
-         SET expires_at=LEAST(expires_at,clock_timestamp()+INTERVAL '24 hours') \
-         WHERE transfer_id=$1 AND user_id=$2",
-    )
-    .bind(transfer_id)
-    .bind(user_id)
-    .execute(&mut **tx)
-    .await?;
-    Ok(())
+    crate::users::hold_api_session(tx, user_id, &session_digest(presented_session), true).await
 }
 
 #[cfg(test)]

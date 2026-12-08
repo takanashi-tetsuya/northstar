@@ -872,3 +872,27 @@ verify the administrator's bearer: the caller does. A compromised runtime can
 still create or revoke an invitation as an enabled administrator, but can no
 longer do so unaudited or out of bounds, or reinstate a revoked or exhausted
 invitation. The migrator owns the functions.
+[Migration `0178`](../migrations/0178_omemo_recovery_capabilities.sql) moves
+OMEMO device transfer recovery behind five runtime-only `SECURITY DEFINER`
+capabilities. Grant reconciliation leaves runtime only `SELECT` on
+`omemo_recovery_counters`, `omemo_recovery_transfers` and
+`omemo_recovery_poll_capabilities`, for the authority read, the transfer read
+and the source poll. `northstar_omemo_recovery_prepare`,
+`northstar_omemo_recovery_seal`, `northstar_omemo_recovery_consume` and
+`northstar_omemo_recovery_revoke` each lock the account at the expected
+authorization generation and then its live API session by digest, the order
+of the caller's authorization, and return `NULL` without writing when either
+is absent. Preparation serializes retries of one transfer UUID on an advisory
+lock, allocates the next generation at most once, keeps one active transfer
+per account and compacts terminal history to the newest 63 rows. A seal binds
+one 32-byte package digest once. A consume locks the counter before the
+transfer, checks the consumed high-water fence and, in the same statement,
+advances the authorization generation, revokes every FAST token and API
+session, expires every older stream resumption and raises the fence; an exact
+earlier consume replays without tearing anything down again.
+`northstar_omemo_recovery_cleanup` deletes expired poll capabilities, revokes
+expired active transfers and deletes terminal transfers older than 30 days
+within one batch of 1 to 10000 rows, skipping rows a live request holds. Every
+mutation writes its audit row in the same transaction. Only digests reach the
+functions: the poll secret, the consumer secret and the package stay outside
+PostgreSQL. The migrator owns the functions.

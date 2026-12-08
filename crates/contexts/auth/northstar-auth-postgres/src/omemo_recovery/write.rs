@@ -1,4 +1,8 @@
 //! Preparing and sealing a recovery transfer.
+//!
+//! The runtime role cannot write recovery rows: after the caller's locked
+//! authorization, migration 0178's typed capabilities decide and write each
+//! transition, with its audit row, in the caller's transaction.
 
 use super::*;
 
@@ -33,158 +37,32 @@ pub async fn prepare_omemo_recovery_transfer(
         tx.rollback().await?;
         return Ok(PrepareOmemoRecovery::Unauthorized);
     }
-    let mut advisory_bytes = [0_u8; 8];
-    advisory_bytes.copy_from_slice(&transfer_id.as_bytes()[..8]);
-    let advisory_key = i64::from_be_bytes(advisory_bytes);
-    sqlx::query("SELECT pg_advisory_xact_lock($1)")
-        .bind(advisory_key)
-        .execute(&mut *tx)
-        .await?;
-    sqlx::query(
-        "INSERT INTO omemo_recovery_counters(user_id,next_generation) VALUES($1,1) \
-         ON CONFLICT (user_id) DO NOTHING",
-    )
-    .bind(user_id)
-    .execute(&mut *tx)
-    .await?;
-    let next_generation: i64 = sqlx::query_scalar(
-        "SELECT next_generation FROM omemo_recovery_counters \
-         WHERE user_id=$1 FOR UPDATE",
-    )
-    .bind(user_id)
-    .fetch_one(&mut *tx)
-    .await?;
-
-    // Recheck after taking the per-account generation lock. Two uncertain
-    // HTTP retries with the same transfer UUID must never allocate twice.
-    let any_existing = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "SELECT {TRANSFER_COLUMNS} FROM omemo_recovery_transfers WHERE id=$1"
-    )))
-    .bind(transfer_id)
-    .fetch_optional(&mut *tx)
-    .await?;
-    if let Some(row) = any_existing {
-        let existing = transfer_from_row(&row)?;
-        if existing.user_id == user_id
-            && existing.expired
-            && matches!(existing.state.as_str(), "preparing" | "prepared")
-        {
-            revoke_expired_in_tx(&mut tx, transfer_id, user_id).await?;
-            tx.commit().await?;
-            return Ok(PrepareOmemoRecovery::Conflict);
-        }
-        let poll_hash = if existing.user_id == user_id {
-            sqlx::query_scalar::<_, Vec<u8>>(
-                "SELECT secret_hash FROM omemo_recovery_poll_capabilities \
-                 WHERE transfer_id=$1 AND user_id=$2",
-            )
-            .bind(transfer_id)
+    // The capability serializes retries of one transfer UUID, allocates the
+    // account's next generation at most once and compacts old history.
+    let outcome: Option<String> =
+        sqlx::query_scalar("SELECT northstar_omemo_recovery_prepare($1,$2,$3,$4,$5,$6)")
             .bind(user_id)
-            .fetch_optional(&mut *tx)
-            .await?
-        } else {
-            None
-        };
-        tx.commit().await?;
-        return if existing.user_id == user_id
-            && existing.source_device_id == source_device_id
-            && poll_hash
-                .as_deref()
-                .is_some_and(|stored| secret_digest_matches(stored, &poll_secret_hash))
-        {
-            Ok(PrepareOmemoRecovery::Replay(existing))
-        } else {
-            Ok(PrepareOmemoRecovery::Conflict)
-        };
-    }
-
-    sqlx::query(
-        "UPDATE omemo_recovery_transfers SET state='revoked',\
-                revoked_at=clock_timestamp() \
-         WHERE user_id=$1 AND state IN ('preparing','prepared') \
-           AND expires_at<=clock_timestamp()",
-    )
-    .bind(user_id)
-    .execute(&mut *tx)
-    .await?;
-
-    let active_exists: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM omemo_recovery_transfers \
-         WHERE user_id=$1 AND state IN ('preparing','prepared'))",
-    )
-    .bind(user_id)
-    .fetch_one(&mut *tx)
-    .await?;
-    if active_exists {
-        tx.commit().await?;
-        return Ok(PrepareOmemoRecovery::Conflict);
-    }
-
-    anyhow::ensure!(
-        next_generation < 9_007_199_254_740_991_i64,
-        "OMEMO recovery generation is exhausted"
-    );
-    sqlx::query(
-        "UPDATE omemo_recovery_counters SET next_generation=next_generation+1,\
-                updated_at=clock_timestamp() WHERE user_id=$1",
-    )
-    .bind(user_id)
-    .execute(&mut *tx)
-    .await?;
-    // The high-water fence lives in omemo_recovery_counters, so old terminal
-    // request rows may be compacted without allowing rollback. Keeping the
-    // newest 63 plus the new active row bounds storage per account even if an
-    // authenticated client repeatedly allocates and revokes transfers.
-    sqlx::query(
-        "DELETE FROM omemo_recovery_transfers WHERE id IN (\
-             SELECT id FROM omemo_recovery_transfers \
-              WHERE user_id=$1 AND state IN ('consumed','revoked') \
-              ORDER BY generation DESC OFFSET 63)",
-    )
-    .bind(user_id)
-    .execute(&mut *tx)
-    .await?;
-    // Use one database timestamp for both columns. Independent clock_timestamp()
-    // calls can put expiry a few microseconds past the seven-day CHECK bound.
-    let row = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "WITH issued_at AS MATERIALIZED (SELECT clock_timestamp() AS value) \
-         INSERT INTO omemo_recovery_transfers(\
-             id,user_id,generation,source_device_id,state,created_at,expires_at) \
-         SELECT $1,$2,$3,$4,'preparing',issued_at.value,\
-                issued_at.value+INTERVAL '7 days' FROM issued_at \
-         RETURNING {TRANSFER_COLUMNS}"
-    )))
-    .bind(transfer_id)
-    .bind(user_id)
-    .bind(next_generation)
-    .bind(source_device_id)
-    .fetch_one(&mut *tx)
-    .await?;
-    let transfer = transfer_from_row(&row)?;
-    sqlx::query(
-        "INSERT INTO omemo_recovery_poll_capabilities(\
-             transfer_id,user_id,secret_hash,expires_at) \
-         VALUES($1,$2,$3,$4+INTERVAL '1 day')",
-    )
-    .bind(transfer_id)
-    .bind(user_id)
-    .bind(poll_secret_hash.as_slice())
-    .bind(transfer.expires_at)
-    .execute(&mut *tx)
-    .await?;
-    audit_transfer_in_tx(
-        &mut tx,
-        user_id,
-        transfer_id,
-        "user.omemo_recovery.prepare",
-        serde_json::json!({
-            "generation": transfer.generation,
-            "source_device_id": source_device_id,
-        }),
-    )
-    .await?;
+            .bind(expected_auth_generation)
+            .bind(session_digest(presented_session))
+            .bind(transfer_id)
+            .bind(source_device_id)
+            .bind(poll_secret_hash.as_slice())
+            .fetch_one(&mut *tx)
+            .await?;
+    let outcome = match outcome.as_deref() {
+        Some("prepared") => {
+            PrepareOmemoRecovery::Prepared(decided_transfer(&mut tx, user_id, transfer_id).await?)
+        }
+        Some("replay") => {
+            PrepareOmemoRecovery::Replay(decided_transfer(&mut tx, user_id, transfer_id).await?)
+        }
+        Some("conflict") => PrepareOmemoRecovery::Conflict,
+        other => anyhow::bail!(
+            "OMEMO recovery preparation returned {other:?} after its locked authorization"
+        ),
+    };
     tx.commit().await?;
-    Ok(PrepareOmemoRecovery::Prepared(transfer))
+    Ok(outcome)
 }
 
 pub async fn seal_omemo_recovery_transfer(
@@ -207,42 +85,29 @@ pub async fn seal_omemo_recovery_transfer(
         tx.rollback().await?;
         return Ok(SealOmemoRecovery::Unauthorized);
     }
-    let Some(existing) = transfer_for_update(&mut tx, user_id, transfer_id).await? else {
-        tx.rollback().await?;
-        return Ok(SealOmemoRecovery::Missing);
+    let outcome: Option<String> =
+        sqlx::query_scalar("SELECT northstar_omemo_recovery_seal($1,$2,$3,$4,$5)")
+            .bind(user_id)
+            .bind(expected_auth_generation)
+            .bind(session_digest(presented_session))
+            .bind(transfer_id)
+            .bind(package_sha256.as_slice())
+            .fetch_one(&mut *tx)
+            .await?;
+    let outcome = match outcome.as_deref() {
+        Some("sealed") => {
+            SealOmemoRecovery::Sealed(decided_transfer(&mut tx, user_id, transfer_id).await?)
+        }
+        Some("replay") => {
+            SealOmemoRecovery::Replay(decided_transfer(&mut tx, user_id, transfer_id).await?)
+        }
+        Some("expired") => SealOmemoRecovery::Expired,
+        Some("conflict") => SealOmemoRecovery::Conflict,
+        Some("missing") => SealOmemoRecovery::Missing,
+        other => anyhow::bail!(
+            "OMEMO recovery sealing returned {other:?} after its locked authorization"
+        ),
     };
-    if existing.expired && matches!(existing.state.as_str(), "preparing" | "prepared") {
-        revoke_expired_in_tx(&mut tx, transfer_id, user_id).await?;
-        tx.commit().await?;
-        return Ok(SealOmemoRecovery::Expired);
-    }
-    if existing.state == "prepared" && existing.package_sha256 == Some(*package_sha256) {
-        tx.commit().await?;
-        return Ok(SealOmemoRecovery::Replay(existing));
-    }
-    if existing.state != "preparing" || existing.package_sha256.is_some() {
-        tx.rollback().await?;
-        return Ok(SealOmemoRecovery::Conflict);
-    }
-    let row = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "UPDATE omemo_recovery_transfers SET state='prepared',package_sha256=$3,\
-                prepared_at=clock_timestamp() \
-         WHERE id=$1 AND user_id=$2 RETURNING {TRANSFER_COLUMNS}"
-    )))
-    .bind(transfer_id)
-    .bind(user_id)
-    .bind(package_sha256.as_slice())
-    .fetch_one(&mut *tx)
-    .await?;
-    let transfer = transfer_from_row(&row)?;
-    audit_transfer_in_tx(
-        &mut tx,
-        user_id,
-        transfer_id,
-        "user.omemo_recovery.seal",
-        serde_json::json!({"generation": transfer.generation}),
-    )
-    .await?;
     tx.commit().await?;
-    Ok(SealOmemoRecovery::Sealed(transfer))
+    Ok(outcome)
 }

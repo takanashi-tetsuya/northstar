@@ -2818,6 +2818,131 @@ PSQL
 [[ "$invitation_capability_bounds_ok" == 't' ]] \
   || fail '0177 invitation capabilities accepted an invalid request'
 
+# Migration 0178: only runtime executes the five OMEMO recovery
+# capabilities, which the migrator owns, pinned to the installation schema;
+# runtime keeps SELECT on the recovery counters, transfers and poll
+# capabilities for the authority read, the transfer read and the source
+# poll, and no other table or column privilege.
+omemo_recovery_capabilities_acl_ok=$(control_psql --dbname="$database_name" \
+  --tuples-only --no-align <<'PSQL'
+SELECT pg_catalog.count(*)=5
+   AND pg_catalog.bool_and(
+         routine.prosecdef
+     AND routine.provolatile='v'
+     AND pg_catalog.pg_get_userbyid(routine.proowner)='northstar_migrator'
+     AND routine.proconfig=ARRAY['search_path=pg_catalog, public, pg_temp']::pg_catalog.text[]
+     AND pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
+     AND NOT EXISTS (
+       SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
+        WHERE acl.grantee=0 OR (acl.grantee<>routine.proowner AND NOT (
+          pg_catalog.pg_get_userbyid(acl.grantee)='northstar_runtime'
+          AND acl.privilege_type='EXECUTE' AND NOT acl.is_grantable
+        ))
+     )
+   )
+   AND (
+     SELECT pg_catalog.bool_and(
+              pg_catalog.has_table_privilege('northstar_runtime',relation.name,'SELECT')
+          AND NOT EXISTS (
+            SELECT 1
+              FROM pg_catalog.unnest(ARRAY[
+                'INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER'
+              ]::pg_catalog.text[]) AS privilege(name)
+             WHERE pg_catalog.has_table_privilege(
+               'northstar_runtime',relation.name,privilege.name)
+          )
+          AND NOT EXISTS (
+            SELECT 1
+              FROM pg_catalog.unnest(ARRAY[
+                'INSERT','UPDATE','REFERENCES'
+              ]::pg_catalog.text[]) AS privilege(name)
+             WHERE pg_catalog.has_any_column_privilege(
+               'northstar_runtime',relation.name,privilege.name)
+          ))
+       FROM pg_catalog.unnest(ARRAY[
+         'public.omemo_recovery_counters',
+         'public.omemo_recovery_transfers',
+         'public.omemo_recovery_poll_capabilities'
+       ]::pg_catalog.text[]) AS relation(name)
+   )
+  FROM pg_catalog.pg_proc routine
+ WHERE routine.oid IN (
+   'public.northstar_omemo_recovery_prepare(uuid,int8,bytea,uuid,int8,bytea)'::pg_catalog.regprocedure,
+   'public.northstar_omemo_recovery_seal(uuid,int8,bytea,uuid,bytea)'::pg_catalog.regprocedure,
+   'public.northstar_omemo_recovery_consume(uuid,int8,bytea,uuid,bytea,bytea)'::pg_catalog.regprocedure,
+   'public.northstar_omemo_recovery_revoke(uuid,int8,bytea,uuid)'::pg_catalog.regprocedure,
+   'public.northstar_omemo_recovery_cleanup(int4)'::pg_catalog.regprocedure
+ );
+PSQL
+)
+[[ "$omemo_recovery_capabilities_acl_ok" == 't' ]] \
+  || fail '0178 OMEMO recovery capabilities are not exact runtime-only definers'
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime raw OMEMO recovery counter rollback' \
+  'UPDATE public.omemo_recovery_counters SET latest_consumed_generation=0 WHERE false'
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime raw OMEMO recovery transfer creation' \
+  "INSERT INTO public.omemo_recovery_transfers(id,user_id,generation,source_device_id,state,expires_at) SELECT '00000000-0000-0000-0000-0000000f0002','00000000-0000-0000-0000-0000000f0001',1,1,'preparing',pg_catalog.clock_timestamp()+INTERVAL '1 day' WHERE false"
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime raw OMEMO recovery transfer removal' \
+  'DELETE FROM public.omemo_recovery_transfers WHERE false'
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime raw OMEMO recovery poll capability extension' \
+  'UPDATE public.omemo_recovery_poll_capabilities SET expires_at=expires_at WHERE false'
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime raw OMEMO recovery transfer row lock' \
+  'SELECT 1 FROM public.omemo_recovery_transfers WHERE false FOR UPDATE'
+# Runtime reaches the capabilities, and they refuse a malformed session
+# digest, source device, poll digest, package digest or commitment, an
+# unknown account and an out-of-range cleanup batch.
+omemo_recovery_capability_bounds_ok=$(psql_as "$runtime_role" "$runtime_password" \
+  --tuples-only --no-align <<'PSQL'
+SELECT public.northstar_omemo_recovery_prepare(
+         '00000000-0000-0000-0000-0000000f0001',0,decode(repeat('25',31),'hex'),
+         '00000000-0000-0000-0000-0000000f0002',1,decode(repeat('26',32),'hex')) IS NULL
+   AND public.northstar_omemo_recovery_prepare(
+         '00000000-0000-0000-0000-0000000f0001',0,decode(repeat('25',32),'hex'),
+         '00000000-0000-0000-0000-0000000f0002',0,decode(repeat('26',32),'hex')) IS NULL
+   AND public.northstar_omemo_recovery_prepare(
+         '00000000-0000-0000-0000-0000000f0001',0,decode(repeat('25',32),'hex'),
+         '00000000-0000-0000-0000-0000000f0002',1,decode(repeat('26',33),'hex')) IS NULL
+   AND public.northstar_omemo_recovery_prepare(
+         '00000000-0000-0000-0000-0000000f0001',0,decode(repeat('25',32),'hex'),
+         '00000000-0000-0000-0000-0000000f0002',1,decode(repeat('26',32),'hex')) IS NULL
+   AND public.northstar_omemo_recovery_seal(
+         '00000000-0000-0000-0000-0000000f0001',0,decode(repeat('25',32),'hex'),
+         '00000000-0000-0000-0000-0000000f0002',decode(repeat('27',31),'hex')) IS NULL
+   AND public.northstar_omemo_recovery_seal(
+         '00000000-0000-0000-0000-0000000f0001',0,decode(repeat('25',32),'hex'),
+         '00000000-0000-0000-0000-0000000f0002',decode(repeat('27',32),'hex')) IS NULL
+   AND public.northstar_omemo_recovery_consume(
+         '00000000-0000-0000-0000-0000000f0001',0,decode(repeat('25',32),'hex'),
+         '00000000-0000-0000-0000-0000000f0002',decode(repeat('28',31),'hex'),
+         decode(repeat('27',32),'hex')) IS NULL
+   AND public.northstar_omemo_recovery_consume(
+         '00000000-0000-0000-0000-0000000f0001',9223372036854775807,
+         decode(repeat('25',32),'hex'),'00000000-0000-0000-0000-0000000f0002',
+         decode(repeat('28',32),'hex'),decode(repeat('27',32),'hex')) IS NULL
+   AND public.northstar_omemo_recovery_consume(
+         '00000000-0000-0000-0000-0000000f0001',0,decode(repeat('25',32),'hex'),
+         '00000000-0000-0000-0000-0000000f0002',decode(repeat('28',32),'hex'),
+         decode(repeat('27',32),'hex')) IS NULL
+   AND public.northstar_omemo_recovery_revoke(
+         '00000000-0000-0000-0000-0000000f0001',-1,decode(repeat('25',32),'hex'),
+         '00000000-0000-0000-0000-0000000f0002') IS NULL
+   AND public.northstar_omemo_recovery_revoke(
+         '00000000-0000-0000-0000-0000000f0001',0,decode(repeat('25',32),'hex'),
+         '00000000-0000-0000-0000-0000000f0002') IS NULL
+   AND public.northstar_omemo_recovery_cleanup(0)=0
+   AND public.northstar_omemo_recovery_cleanup(10001)=0;
+PSQL
+)
+[[ "$omemo_recovery_capability_bounds_ok" == 't' ]] \
+  || fail '0178 OMEMO recovery capabilities accepted an invalid request'
+
 users_acl_ok=$(control_psql --dbname="$database_name" --tuples-only --no-align <<'PSQL'
 SELECT pg_catalog.has_table_privilege('northstar_runtime','public.users','SELECT')
    AND NOT pg_catalog.has_table_privilege('northstar_runtime','public.users','INSERT')

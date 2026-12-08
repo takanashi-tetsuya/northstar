@@ -2081,6 +2081,59 @@ if grep -Eiq '^[[:space:]]*(GRANT|TRUNCATE|DROP)\b|CREATE[[:space:]]+(TABLE|TRIG
 fi
 echo "migration 0177 moves invitation writes behind typed capabilities"
 
+omemo_recovery_migration="migrations/0178_omemo_recovery_capabilities.sql"
+omemo_recovery_sql=$(tr -s '[:space:]' ' ' < "$omemo_recovery_migration")
+for required_fragment in \
+    'CREATE FUNCTION northstar_omemo_recovery_prepare( requested_user UUID, expected_generation BIGINT, requested_session_hash BYTEA, requested_transfer UUID, requested_source_device BIGINT, requested_poll_hash BYTEA ) RETURNS TEXT LANGUAGE plpgsql VOLATILE SECURITY DEFINER' \
+    'CREATE FUNCTION northstar_omemo_recovery_seal( requested_user UUID, expected_generation BIGINT, requested_session_hash BYTEA, requested_transfer UUID, requested_package_sha256 BYTEA ) RETURNS TEXT LANGUAGE plpgsql VOLATILE SECURITY DEFINER' \
+    'CREATE FUNCTION northstar_omemo_recovery_consume( requested_user UUID, expected_generation BIGINT, requested_session_hash BYTEA, requested_transfer UUID, requested_commitment BYTEA, requested_package_sha256 BYTEA ) RETURNS TEXT LANGUAGE plpgsql VOLATILE SECURITY DEFINER' \
+    'CREATE FUNCTION northstar_omemo_recovery_revoke( requested_user UUID, expected_generation BIGINT, requested_session_hash BYTEA, requested_transfer UUID ) RETURNS TEXT LANGUAGE plpgsql VOLATILE SECURITY DEFINER' \
+    'CREATE FUNCTION northstar_omemo_recovery_cleanup(batch_limit INTEGER) RETURNS BIGINT LANGUAGE plpgsql VOLATILE SECURITY DEFINER' \
+    'OR requested_source_device NOT BETWEEN 1 AND 2147483647' \
+    "PERFORM pg_catalog.pg_advisory_xact_lock( ('x' || pg_catalog.left( pg_catalog.replace(requested_transfer::TEXT, '-', ''), 16 ))::BIT(64)::BIGINT );" \
+    'WHERE counter.user_id=requested_user FOR UPDATE;' \
+    'ORDER BY history.generation DESC OFFSET 63' \
+    "issued_at + INTERVAL '7 days' + INTERVAL '1 day'" \
+    'consumed_generation := northstar_user_consume_recovery_generation( requested_user, expected_generation, requested_session_hash);' \
+    'PERFORM northstar_fast_revoke_account(requested_user); PERFORM northstar_api_session_revoke_account(requested_user); PERFORM northstar_sm_expire_before_generation(requested_user, consumed_generation);' \
+    'AND counter.latest_consumed_generation < transfer_generation; GET DIAGNOSTICS advanced = ROW_COUNT; IF advanced <> 1 THEN RAISE EXCEPTION' \
+    "VALUES (requested_user, 'user.omemo_recovery.prepare', requested_transfer::TEXT," \
+    "VALUES (requested_user, 'user.omemo_recovery.seal', requested_transfer::TEXT," \
+    "VALUES (requested_user, 'user.omemo_recovery.consume', requested_transfer::TEXT," \
+    "VALUES (requested_user, 'user.omemo_recovery.revoke', requested_transfer::TEXT," \
+    'IF batch_limit IS NULL OR batch_limit NOT BETWEEN 1 AND 10000 THEN RETURN 0; END IF;' \
+    'ALTER FUNCTION %I.%s SECURITY DEFINER SET search_path TO pg_catalog, %I, pg_temp' \
+    'REVOKE ALL ON FUNCTION %I.%s FROM PUBLIC'
+do
+    if ! printf '%s\n' "$omemo_recovery_sql" | grep -Fq "$required_fragment"; then
+        echo "migration 0178 OMEMO recovery capability is missing: $required_fragment" >&2
+        exit 1
+    fi
+done
+# Every one of the four mutations relocks the account at the expected
+# generation and then its live API session before it reads a transfer.
+for repeated_fragment in \
+    'AND account.auth_generation=expected_generation AND NOT account.is_disabled FOR UPDATE; IF NOT FOUND THEN RETURN NULL; END IF;' \
+    'AND session.token_hash=requested_session_hash AND session.expires_at > pg_catalog.clock_timestamp() FOR UPDATE; IF NOT FOUND THEN RETURN NULL; END IF;'
+do
+    if [ "$(printf '%s\n' "$omemo_recovery_sql" | grep -Fo "$repeated_fragment" | wc -l)" -ne 4 ]; then
+        echo "migration 0178 OMEMO recovery mutations must each hold: $repeated_fragment" >&2
+        exit 1
+    fi
+done
+# A consume tears authorization down only through the typed account,
+# FAST, API session and stream capabilities; no capability rolls the
+# counter back or reopens a transfer, and only preparation inserts and
+# compaction and cleanup delete.
+if grep -Eiq '^[[:space:]]*(GRANT|TRUNCATE|DROP)\b|CREATE[[:space:]]+(TABLE|TRIGGER|PROCEDURE)\b|ALTER[[:space:]]+TABLE\b|UPDATE[[:space:]]+(users|api_sessions|fast_tokens|sm_)|DELETE[[:space:]]+FROM[[:space:]]+(omemo_recovery_counters|api_sessions|users)\b|state[[:space:]]*=[[:space:]]*'"'"'preparing'"'"'[[:space:]]*,' "$omemo_recovery_migration" \
+    || [ "$(grep -Fo 'INSERT INTO omemo_recovery_transfers' "$omemo_recovery_migration" | wc -l)" -ne 1 ] \
+    || [ "$(grep -Fo 'DELETE FROM omemo_recovery_transfers' "$omemo_recovery_migration" | wc -l)" -ne 2 ] \
+    || [ "$(grep -Fo 'DELETE FROM omemo_recovery_poll_capabilities' "$omemo_recovery_migration" | wc -l)" -ne 1 ]; then
+    echo "migration 0178 must only add the OMEMO recovery capabilities" >&2
+    exit 1
+fi
+echo "migration 0178 moves OMEMO recovery writes behind typed capabilities"
+
 # Versions 0001-0013 form the published 0.1.0 baseline that predates the 0.2.0
 # development line. They are immutable: SQLx will reject changed content in an
 # existing database, and this repository-side manifest catches the same mistake

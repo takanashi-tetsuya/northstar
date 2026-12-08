@@ -383,6 +383,16 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   an enabled administrator, or reinstate a revoked or exhausted one. Upgrade
   every node together: an older node's invitation administration fails once
   grants are reconciled.
+- Prepare, seal, consume and revoke OMEMO device transfers, and clean expired
+  ones, only through typed database functions that also write the audit row;
+  the runtime database login keeps read access to the recovery counters,
+  transfers and poll capabilities only (migration 0178). A compromised server
+  process can no longer roll back the consumed high-water fence, reopen or
+  re-target a terminal transfer, consume a transfer without advancing the
+  account's authorization generation and revoking its sessions and FAST
+  tokens, or mutate a transfer without the account's live API session at the
+  expected generation. Upgrade every node together: an older node's OMEMO
+  recovery requests and recovery cleanup fail once grants are reconciled.
 
 ## [0.2.0] - Release notes (publication date: GitHub Releases)
 

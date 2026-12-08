@@ -10,6 +10,7 @@ mod fast;
 mod invitation_issuer;
 mod login_epochs;
 mod login_replay;
+mod omemo_recovery_capabilities;
 mod passkeys;
 mod password_change_repository;
 mod publication_conformance;

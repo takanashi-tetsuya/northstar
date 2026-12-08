@@ -341,10 +341,6 @@ mod host_ports {
         async fn personal_message_remote_resource_exists(&self, _jid: &str) -> bool {
             panic!("unexpected host call: personal_message_remote_resource_exists")
         }
-        #[allow(clippy::too_many_arguments)]
-        async fn route_client_iq_to_remote_resource(&self, _full_jid: &str, _stanza: &str) -> bool {
-            panic!("unexpected host call: route_client_iq_to_remote_resource")
-        }
     }
 
     impl SessionCapsHost for TestHost {

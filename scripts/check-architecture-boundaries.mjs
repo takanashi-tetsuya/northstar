@@ -2874,7 +2874,6 @@ const moduleServiceAccessors = [
   'cluster_muc_occupancy_maintenance_service',
   'challenge_issue_service',
   'sasl_login_abuse_service',
-  's2s_roster_authorization_service',
   's2s_outbox_dispatch_service',
   's2s_sm_outbox_service',
   'report_service',

@@ -18,7 +18,6 @@ pub mod presence;
 pub mod privacy;
 pub mod probe_decision;
 pub mod repository;
-pub mod s2s_roster_authorization;
 pub mod service;
 pub mod subscription_retry;
 pub use communication_policy::*;

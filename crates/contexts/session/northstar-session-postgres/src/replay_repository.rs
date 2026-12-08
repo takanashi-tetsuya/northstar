@@ -12,48 +12,6 @@ pub struct PostgresReplayRepository {
     pool: PgPool,
 }
 
-/// A recovery-only account fence. Protocol code may hold the returned opaque
-/// guard across a bounded queue enqueue without issuing SQL itself.
-#[derive(Clone)]
-pub struct RecoveryReplayAuthority {
-    pool: PgPool,
-    user_id: Uuid,
-    auth_generation: northstar_session_application::AuthGeneration,
-}
-
-impl RecoveryReplayAuthority {
-    pub fn new(
-        pool: PgPool,
-        user_id: Uuid,
-        auth_generation: northstar_session_application::AuthGeneration,
-    ) -> Self {
-        Self {
-            pool,
-            user_id,
-            auth_generation,
-        }
-    }
-
-    pub async fn lock(&self) -> Result<Option<crate::replay::RecoveryReplayAuthorizationGuard>> {
-        crate::replay::lock_recovery_replay_authorization(
-            &self.pool,
-            self.user_id,
-            self.auth_generation,
-        )
-        .await
-    }
-}
-
-impl RecoveryReplayAuthorizationPort for RecoveryReplayAuthority {
-    fn lock(&self) -> RecoveryAuthorizationFuture<'_> {
-        Box::pin(async move {
-            RecoveryReplayAuthority::lock(self)
-                .await
-                .map(|guard| guard.map(|guard| Box::new(guard) as Box<dyn RecoveryReplayGuardPort>))
-        })
-    }
-}
-
 /// The recovery wake's PostgreSQL store.
 #[derive(Clone)]
 pub struct PostgresRecoveryReplayStore {
@@ -67,16 +25,6 @@ impl PostgresRecoveryReplayStore {
 }
 
 impl RecoveryReplayStore for PostgresRecoveryReplayStore {
-    fn recovery_authority(
-        &self,
-        user_id: Uuid,
-        auth_generation: northstar_session_application::AuthGeneration,
-    ) -> northstar_session_application::replay::RecoveryReplayAuthority {
-        northstar_session_application::replay::RecoveryReplayAuthority::new(
-            RecoveryReplayAuthority::new(self.pool.clone(), user_id, auth_generation),
-        )
-    }
-
     async fn cutoff_after_direct_commits(
         &self,
         authority: &northstar_security::cluster_keys::ClusterReadinessAuthority,

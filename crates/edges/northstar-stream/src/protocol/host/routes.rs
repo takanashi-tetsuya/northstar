@@ -93,10 +93,4 @@ pub trait SessionRoutesHost: Send + Sync + 'static {
         &self,
         jid: &str,
     ) -> impl std::future::Future<Output = bool> + Send;
-    /// Client IQs addressed to a full JID stop at the first accepting node.
-    fn route_client_iq_to_remote_resource(
-        &self,
-        full_jid: &str,
-        stanza: &str,
-    ) -> impl std::future::Future<Output = bool> + Send;
 }

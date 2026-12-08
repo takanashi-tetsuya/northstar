@@ -5,7 +5,6 @@
 #![forbid(unsafe_code)]
 
 mod effects;
-pub mod federated_roster;
 pub mod privacy;
 pub mod roster;
 

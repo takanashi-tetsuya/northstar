@@ -172,9 +172,6 @@ impl InboundHost for Host {
     async fn is_blocked_for_account(&self, _: Uuid, _: &str, _: &str) -> Result<bool> {
         unreachable!()
     }
-    async fn allows_presence(&self, _: Uuid, _: &str) -> Result<bool> {
-        unreachable!()
-    }
     async fn handle_federated_caps_response(
         &self,
         id: &str,
@@ -196,12 +193,6 @@ impl InboundHost for Host {
     }
     fn session_entries_for(&self, _: &str) -> Vec<(String, OnlineSession)> {
         Vec::new()
-    }
-    async fn privacy_allows_iq(&self, _: &OnlineSession, _: &str) -> Result<bool> {
-        unreachable!()
-    }
-    async fn route_s2s_iq_response_to_remote_resource(&self, _: &str, _: &str) {
-        unreachable!()
     }
     async fn s2s_remote_recipient_route_exists(&self, _: &str) -> bool {
         unreachable!()

@@ -18,10 +18,12 @@ pub use self::bosh_transport::{
     renew_bosh_transport_fences,
 };
 #[cfg(test)]
-use self::offline_delivery::{acknowledge_durable_deliveries, claim_offline_replay_page_retrying};
+use self::offline_delivery::{
+    acknowledge_durable_deliveries, claim_offline_replay_page_retrying,
+    lock_recovery_replay_authorization,
+};
 pub use self::offline_delivery::{
-    acknowledge_durable_deliveries_observed, lock_recovery_replay_authorization,
-    RecoveryReplayAuthorizationGuard,
+    acknowledge_durable_deliveries_observed, RecoveryReplayAuthorizationGuard,
 };
 pub use self::offline_delivery::{
     acknowledge_durable_delivery, acquire_offline_replay_lease, claim_offline_replay_page,

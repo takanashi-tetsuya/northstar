@@ -21,23 +21,6 @@ impl ClusterManager {
             .is_ok_and(|nodes| nodes.iter().any(|node| node != &self.node_id))
     }
 
-    /// Client IQs addressed to a full JID stop at the first accepting node.
-    pub async fn route_client_iq_to_remote_resource(&self, full_jid: &str, stanza: &str) -> bool {
-        if let Ok(nodes) = self.lookup_nodes(full_jid).await {
-            for node_id in nodes {
-                if node_id != self.node_id
-                    && self
-                        .send_to_node(&node_id, full_jid, stanza, false, None)
-                        .await
-                        .unwrap_or(false)
-                {
-                    return true;
-                }
-            }
-        }
-        false
-    }
-
     /// Fan out a bare-JID message to every available remote resource.
     pub async fn route_personal_message_to_available_remote_resources(
         &self,

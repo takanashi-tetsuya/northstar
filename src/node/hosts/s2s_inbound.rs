@@ -214,13 +214,6 @@ impl InboundHost for ServerNode {
             .await
     }
 
-    async fn allows_presence(&self, account_id: Uuid, requester_bare: &str) -> Result<bool> {
-        self.roster
-            .s2s_roster_authorization_service()
-            .allows_presence(account_id, requester_bare)
-            .await
-    }
-
     async fn handle_federated_caps_response(
         &self,
         id: &str,
@@ -251,17 +244,6 @@ impl InboundHost for ServerNode {
 
     fn session_entries_for(&self, jid: &str) -> Vec<(String, OnlineSession)> {
         self.session.live().sessions().session_entries_for(jid)
-    }
-
-    async fn privacy_allows_iq(&self, session: &OnlineSession, from: &str) -> Result<bool> {
-        self.privacy_allows_session(session, from, northstar_xep_0016::PrivacyStanzaKind::Iq)
-            .await
-    }
-
-    async fn route_s2s_iq_response_to_remote_resource(&self, to: &str, raw: &str) {
-        self.cluster
-            .route_s2s_iq_response_to_remote_resource(to, raw)
-            .await;
     }
 
     async fn s2s_remote_recipient_route_exists(&self, to: &str) -> bool {

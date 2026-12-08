@@ -91,23 +91,6 @@ impl ClusterManager {
         S2sRemotePrimaryDelivery::default()
     }
 
-    /// An IQ result/error belongs to one full JID. Stop after the first node
-    /// accepts it; never fan an uncorrelated response out to every resource.
-    pub async fn route_s2s_iq_response_to_remote_resource(&self, full_jid: &str, stanza: &str) {
-        if let Ok(nodes) = self.lookup_nodes(full_jid).await {
-            for node_id in nodes {
-                if node_id != self.node_id
-                    && self
-                        .send_to_node(&node_id, full_jid, stanza, false, None)
-                        .await
-                        .unwrap_or(false)
-                {
-                    break;
-                }
-            }
-        }
-    }
-
     /// The first remote primary accepts a bare-JID request; full-JID requests
     /// may be accepted by more than one owning node during a route handoff.
     pub async fn route_s2s_iq_request_remote(

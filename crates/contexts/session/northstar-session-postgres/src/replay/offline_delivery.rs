@@ -147,7 +147,9 @@ impl RecoveryReplayAuthorizationGuard {
     }
 }
 
-pub async fn lock_recovery_replay_authorization(
+/// The recovery guard on its own, for the user-row lock test.
+#[cfg(test)]
+pub(crate) async fn lock_recovery_replay_authorization(
     pool: &PgPool,
     user_id: Uuid,
     expected_auth_generation: northstar_session_application::AuthGeneration,

@@ -344,12 +344,6 @@ impl SessionRoutesHost for ServerNode {
             .personal_message_remote_resource_exists(jid)
             .await
     }
-
-    async fn route_client_iq_to_remote_resource(&self, full_jid: &str, stanza: &str) -> bool {
-        self.cluster
-            .route_client_iq_to_remote_resource(full_jid, stanza)
-            .await
-    }
 }
 
 impl northstar_stream::caps_effects::CapsEventSource for ServerNode {}

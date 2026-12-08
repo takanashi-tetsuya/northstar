@@ -6,7 +6,7 @@
 
 use anyhow::{Context, Result};
 use northstar_time::{DateTime, Utc};
-use std::{future::Future, pin::Pin, sync::Arc};
+use std::{future::Future, pin::Pin};
 use uuid::Uuid;
 
 mod authority;
@@ -17,50 +17,16 @@ pub const OWNER_LEASE_SECONDS: i64 = 90;
 
 pub type PendingPresencePage = PendingPresenceReplayPage;
 
-/// The repository supplies a recovery-only authorization fence without
-/// exposing its transaction or pool to replay orchestration.
-pub type RecoveryAuthorizationFuture<'a> =
-    Pin<Box<dyn Future<Output = Result<Option<Box<dyn RecoveryReplayGuardPort>>>> + Send + 'a>>;
 pub type RecoveryGuardReleaseFuture = Pin<Box<dyn Future<Output = Result<()>> + Send>>;
 
-pub trait RecoveryReplayAuthorizationPort: Send + Sync {
-    fn lock(&self) -> RecoveryAuthorizationFuture<'_>;
-}
-
+/// The adapter's recovery-only authorization fence, held without exposing
+/// its transaction or pool to replay orchestration.
 pub trait RecoveryReplayGuardPort: Send {
     fn release(self: Box<Self>) -> RecoveryGuardReleaseFuture;
 }
 
-/// Opaque recovery-only account authority exposed to the protocol layer.
-#[derive(Clone)]
-pub struct RecoveryReplayAuthority {
-    port: Arc<dyn RecoveryReplayAuthorizationPort>,
-}
-
-impl RecoveryReplayAuthority {
-    pub fn new(port: impl RecoveryReplayAuthorizationPort + 'static) -> Self {
-        Self {
-            port: Arc::new(port),
-        }
-    }
-
-    pub async fn lock(&self) -> Result<Option<RecoveryReplayAuthorizationGuard>> {
-        self.port
-            .lock()
-            .await
-            .map(|guard| guard.map(|inner| RecoveryReplayAuthorizationGuard { inner }))
-    }
-}
-
-/// Where the cluster's recovery wake gets an account's recovery fence and the cutoff of one recovery pass.
+/// Where the cluster's recovery wake gets the cutoff of one recovery pass.
 pub trait RecoveryReplayStore: Send + Sync {
-    /// The recovery-only fence of one account at one authentication generation.
-    fn recovery_authority(
-        &self,
-        user_id: Uuid,
-        auth_generation: crate::AuthGeneration,
-    ) -> RecoveryReplayAuthority;
-
     /// A cutoff for one bounded recovery pass, taken only after every direct admission that holds this process's
     /// exact key and instance rows has committed.
     fn cutoff_after_direct_commits(
@@ -436,7 +402,10 @@ impl<R: ReplayRepository> ReplayService<R> {
 mod tests {
     use super::*;
     use std::{
-        sync::atomic::{AtomicUsize, Ordering},
+        sync::{
+            atomic::{AtomicUsize, Ordering},
+            Arc,
+        },
         time::Duration,
     };
 

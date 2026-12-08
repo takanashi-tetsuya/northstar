@@ -110,11 +110,6 @@ pub trait InboundHost:
         account_bare: &str,
         from: &str,
     ) -> impl Future<Output = Result<bool>> + Send;
-    fn allows_presence(
-        &self,
-        account_id: Uuid,
-        requester_bare: &str,
-    ) -> impl Future<Output = Result<bool>> + Send;
 
     fn handle_federated_caps_response(
         &self,
@@ -133,16 +128,6 @@ pub trait InboundHost:
 
     fn sessions_for(&self, jid: &str) -> Vec<OnlineSession>;
     fn session_entries_for(&self, jid: &str) -> Vec<(String, OnlineSession)>;
-    fn privacy_allows_iq(
-        &self,
-        session: &OnlineSession,
-        from: &str,
-    ) -> impl Future<Output = Result<bool>> + Send;
-    fn route_s2s_iq_response_to_remote_resource(
-        &self,
-        to: &str,
-        raw: &str,
-    ) -> impl Future<Output = ()> + Send;
     fn s2s_remote_recipient_route_exists(&self, to: &str) -> impl Future<Output = bool> + Send;
     fn route_s2s_iq_request_remote(
         &self,

@@ -3460,6 +3460,40 @@ PSQL
 [[ "$bosh_fence_capability_bounds_ok" == 't' ]] \
   || fail '0183 BOSH delivery fence capabilities accepted an invalid request'
 
+# Migration 0184: the five triggers that maintain the message admission
+# ledgers run as private definers the migrator owns, pinned to the
+# installation schema. No role but the owner holds EXECUTE on them.
+admission_ledger_trigger_acl_ok=$(control_psql --dbname="$database_name" \
+  --tuples-only --no-align <<'PSQL'
+SELECT pg_catalog.count(*)=5
+   AND pg_catalog.bool_and(
+         routine.prosecdef
+     AND routine.prokind='f'
+     AND routine.prorettype='pg_catalog.trigger'::pg_catalog.regtype
+     AND pg_catalog.pg_get_userbyid(routine.proowner)='northstar_migrator'
+     AND routine.proconfig=ARRAY['search_path=pg_catalog, public, pg_temp']::pg_catalog.text[]
+     AND NOT pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
+     AND NOT EXISTS (
+       SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
+        WHERE acl.grantee<>routine.proowner
+     )
+   )
+  FROM pg_catalog.pg_proc routine
+ WHERE routine.oid IN (
+   'public.release_offline_message_admission_capacity()'::pg_catalog.regprocedure,
+   'public.detach_delivered_offline_message_admission()'::pg_catalog.regprocedure,
+   'public.preserve_personal_message_archive_identity()'::pg_catalog.regprocedure,
+   'public.preserve_personal_message_delivery_identity()'::pg_catalog.regprocedure,
+   'public.preserve_personal_message_s2s_identity()'::pg_catalog.regprocedure
+ );
+PSQL
+)
+[[ "$admission_ledger_trigger_acl_ok" == 't' ]] \
+  || fail '0184 admission ledger triggers are not owner-only private definers'
+
 users_acl_ok=$(control_psql --dbname="$database_name" --tuples-only --no-align <<'PSQL'
 SELECT pg_catalog.has_table_privilege('northstar_runtime','public.users','SELECT')
    AND NOT pg_catalog.has_table_privilege('northstar_runtime','public.users','INSERT')

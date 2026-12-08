@@ -988,3 +988,13 @@ one and a live fence, and `northstar_bosh_fences_release` and
 expired fences of an account. MIX response fences keep their direct grants
 because they share each transaction with the MIX recipient rows that runtime
 still writes.
+
+[Migration `0184`](../migrations/0184_admission_ledger_trigger_definers.sql)
+turns the five trigger functions that maintain the message admission ledgers
+into private `SECURITY DEFINER` routines owned by the schema owner, with the
+pinned search path and no `EXECUTE` grant: the offline admission capacity
+release and spooled-message detach, and the personal admission archive,
+delivery and federation outbox detach. A trigger keeps the ledgers consistent
+when runtime deletes a spooled message, an archived message or an outbox row,
+so it must not run with the deleting role's privileges once those ledgers
+leave the runtime grant.

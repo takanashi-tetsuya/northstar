@@ -14,7 +14,7 @@ CREATE TEMPORARY TABLE northstar_capability_manifest (
   workload pg_catalog.text NOT NULL
     CHECK (workload IN ('runtime','storage','command','private')),
   origin pg_catalog.text NOT NULL
-    CHECK (origin IN ('baseline-0111','0112','0113','0114','0126','0127','0128','0131','0144','0145','0146','0149','0150','0151','0153','0154','0155','0156','0157','0161','0162','0170','0171','0173','0174','0175','0176','0177','0178','0179','0180','0181','0182','0183'))
+    CHECK (origin IN ('baseline-0111','0112','0113','0114','0126','0127','0128','0131','0144','0145','0146','0149','0150','0151','0153','0154','0155','0156','0157','0161','0162','0170','0171','0173','0174','0175','0176','0177','0178','0179','0180','0181','0182','0183','0184'))
 );
 
 INSERT INTO pg_temp.northstar_capability_manifest(signature,workload,origin)
@@ -253,7 +253,12 @@ VALUES
   ('northstar_bosh_fences_renew(uuid,int8)','runtime','0183'),
   ('northstar_bosh_fence_acknowledge(uuid,int8,uuid,uuid)','runtime','0183'),
   ('northstar_bosh_fences_release(uuid)','runtime','0183'),
-  ('northstar_bosh_fences_expire(uuid)','runtime','0183');
+  ('northstar_bosh_fences_expire(uuid)','runtime','0183'),
+  ('release_offline_message_admission_capacity()','private','0184'),
+  ('detach_delivered_offline_message_admission()','private','0184'),
+  ('preserve_personal_message_archive_identity()','private','0184'),
+  ('preserve_personal_message_delivery_identity()','private','0184'),
+  ('preserve_personal_message_s2s_identity()','private','0184');
 
 -- Complete, positive table-level privilege manifest for the runtime login.
 -- Every final public application table (plus sqlx's ledger) appears exactly

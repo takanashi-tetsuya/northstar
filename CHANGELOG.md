@@ -436,6 +436,12 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   owning session's acknowledgement. MIX response fences are unchanged.
   Upgrade every node together: an older node's BOSH delivery of spooled
   messages fails once grants are reconciled.
+- Run the five triggers that keep message identity admissions in step with
+  their spooled, archived and federation projections as owner-only database
+  functions (migration 0184). Deleting a spooled message, an archived message
+  or a federation outbox row keeps releasing or detaching its admission after
+  the runtime database login loses its write access to the admission ledgers,
+  and no database login can call the trigger functions directly.
 
 ## [0.2.0] - Release notes (publication date: GitHub Releases)
 

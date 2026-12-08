@@ -189,6 +189,19 @@ fn embedded_capability_manifest_is_complete_and_partitioned() {
             .unwrap_or_else(|| panic!("BOSH delivery fence capability {signature} is absent"));
         assert_eq!(workloads[index], "runtime");
     }
+    for signature in [
+        "release_offline_message_admission_capacity()",
+        "detach_delivered_offline_message_admission()",
+        "preserve_personal_message_archive_identity()",
+        "preserve_personal_message_delivery_identity()",
+        "preserve_personal_message_s2s_identity()",
+    ] {
+        let index = signatures
+            .iter()
+            .position(|candidate| candidate == signature)
+            .unwrap_or_else(|| panic!("admission ledger trigger capability {signature} is absent"));
+        assert_eq!(workloads[index], "private");
+    }
     assert!(signatures
         .iter()
         .all(|signature| signature.contains('(') && signature.ends_with(')')));
@@ -326,8 +339,8 @@ fn embedded_migration_ledger_is_complete_and_preserves_intentional_gaps() {
     // The ledger has one intentional historical gap (0021).  Keep this
     // assertion exact so adding a migration requires reviewing both the
     // embedded capability manifest and its attestation expectation.
-    assert_eq!(manifest.versions.last(), Some(&183));
-    assert_eq!(manifest.versions.len(), 182);
+    assert_eq!(manifest.versions.last(), Some(&184));
+    assert_eq!(manifest.versions.len(), 183);
     assert!(!manifest.versions.contains(&21));
     assert!(manifest
         .checksum_hex

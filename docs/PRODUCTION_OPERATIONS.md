@@ -1392,6 +1392,11 @@ reconciliation an older process fails BOSH delivery, renewal, acknowledgement
 and release of spooled messages with `insufficient_privilege` until it is
 replaced; unacknowledged messages stay spooled and replay once their fences
 expire.
+
+[Migration `0184`](../migrations/0184_admission_ledger_trigger_definers.sql)
+runs the admission ledger triggers as private definers. It needs no grant
+change and no coordinated restart; startup attestation then requires those
+five functions to stay owner-only.
 On an existing volume, stop every old server process, generate the new storage
 password and URL secrets, reconcile the new role, run migrations and exact
 grants, then start the new binary. The older binary's exact role/ACL audit does

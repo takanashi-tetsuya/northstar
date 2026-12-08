@@ -329,9 +329,13 @@ and Docker artifacts and their provenance. They do not repeat source CI.
   `bosh_delivery_fences`, and upgrade every node together: older processes
   write fences directly and their BOSH delivery of spooled messages fails
   after grant reconciliation.
+- [ ] Apply [migration `0184`](../migrations/0184_admission_ledger_trigger_definers.sql)
+  and verify that the five admission ledger trigger functions are schema-owner
+  `SECURITY DEFINER` routines with the pinned search path and no `EXECUTE`
+  grant to any login.
 - [ ] Run `cargo run --release --locked -- migrate` using only the migrator
-  identity and verify all 182 migrations from `0001` through the current
-  repository maximum `0183`, with `0021` as the sole intentional gap.
+  identity and verify all 183 migrations from `0001` through the current
+  repository maximum `0184`, with `0021` as the sole intentional gap.
 - [ ] Start the final runtime identity and prove startup performs only ledger,
   checksum and authority verification.
 - [ ] Budget one additional PostgreSQL connection per process for the

@@ -384,10 +384,14 @@ async fn baseline_0013_upgrades_through_the_real_domain_migrator() {
                  pg_catalog.bool_and(namespace.nspname = pg_catalog.current_schema()),
                  false
                )
-           AND COALESCE(pg_catalog.bool_and(NOT routine.prosecdef), false)
+           AND COALESCE(pg_catalog.bool_and(routine.prosecdef), false)
+           AND COALESCE(
+                 pg_catalog.bool_and(routine.proowner = namespace.nspowner),
+                 false
+               )
            AND COALESCE(
                  pg_catalog.bool_and(
-                   routine.proconfig @> ARRAY[
+                   routine.proconfig = ARRAY[
                      pg_catalog.format(
                        'search_path=pg_catalog, %I, pg_temp',
                        pg_catalog.current_schema()
@@ -407,29 +411,30 @@ async fn baseline_0013_upgrades_through_the_real_domain_migrator() {
     .unwrap();
     assert!(
         projection_finalizers_are_schema_safe,
-        "all personal admission projection finalizers must be schema-local invokers with a fixed installation path"
+        "all personal admission projection finalizers must be schema-local private definers with a fixed installation path"
     );
 
     let data_lifecycle_routines_are_schema_safe: bool = sqlx::query_scalar(
         r#"
-        WITH expected(signature) AS (
+        WITH expected(signature, definer) AS (
           VALUES
-            ('release_offline_message_admission_capacity()'),
-            ('detach_delivered_offline_message_admission()'),
-            ('preserve_held_offline_message()'),
-            ('protect_held_data_record()'),
-            ('protect_legal_hold_subject_delete()'),
-            ('enforce_legal_hold_history()'),
-            ('prevent_legal_hold_link_mutation()'),
-            ('enforce_audit_log_immutability()')
+            ('release_offline_message_admission_capacity()', true),
+            ('detach_delivered_offline_message_admission()', true),
+            ('preserve_held_offline_message()', false),
+            ('protect_held_data_record()', false),
+            ('protect_legal_hold_subject_delete()', false),
+            ('enforce_legal_hold_history()', false),
+            ('prevent_legal_hold_link_mutation()', false),
+            ('enforce_audit_log_immutability()', false)
         ), resolved AS (
           SELECT pg_catalog.to_regprocedure(
                    pg_catalog.format('%I.%s',pg_catalog.current_schema(),signature)
-                 ) AS oid
+                 ) AS oid,
+                 definer
             FROM expected
         )
         SELECT pg_catalog.count(routine.oid) = 8
-           AND COALESCE(pg_catalog.bool_and(NOT routine.prosecdef),false)
+           AND COALESCE(pg_catalog.bool_and(routine.prosecdef = resolved.definer),false)
            AND COALESCE(
                  pg_catalog.bool_and(
                    routine.proconfig = ARRAY[
@@ -450,7 +455,7 @@ async fn baseline_0013_upgrades_through_the_real_domain_migrator() {
     .unwrap();
     assert!(
         data_lifecycle_routines_are_schema_safe,
-        "lifecycle guards and offline-admission routines must remain invokers pinned to their isolated installation schema"
+        "lifecycle guards must remain invokers and offline-admission ledger triggers private definers, all pinned to their isolated installation schema"
     );
 
     let cleanup_markers_require_relation_owner: bool = sqlx::query_scalar(

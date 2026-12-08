@@ -2314,6 +2314,28 @@ if grep -Eiq '^[[:space:]]*(GRANT|TRUNCATE|DROP)\b|CREATE[[:space:]]+(TABLE|TRIG
     exit 1
 fi
 echo "migration 0183 moves BOSH delivery fences behind typed capabilities"
+ledger_trigger_migration="migrations/0184_admission_ledger_trigger_definers.sql"
+ledger_trigger_sql=$(tr -s '[:space:]' ' ' < "$ledger_trigger_migration")
+for required_fragment in \
+    "'release_offline_message_admission_capacity()', 'detach_delivered_offline_message_admission()', 'preserve_personal_message_archive_identity()', 'preserve_personal_message_delivery_identity()', 'preserve_personal_message_s2s_identity()' ] LOOP" \
+    "'ALTER FUNCTION %I.%s RESET ALL', migration_schema, routine_signature" \
+    "'ALTER FUNCTION %I.%s SECURITY DEFINER SET search_path TO pg_catalog, %I, pg_temp', migration_schema, routine_signature, migration_schema" \
+    "'REVOKE ALL ON FUNCTION %I.%s FROM PUBLIC', migration_schema, routine_signature" \
+    "AND routine.prorettype = 'pg_catalog.trigger'::pg_catalog.regtype AND routine.prosecdef"
+do
+    if ! printf '%s\n' "$ledger_trigger_sql" | grep -Fq "$required_fragment"; then
+        echo "migration 0184 admission ledger trigger definer is missing: $required_fragment" >&2
+        exit 1
+    fi
+done
+# The migration only changes the five trigger functions' security and path;
+# their bodies and triggers stay as 0079-0098 left them.
+if grep -Eiq '^[[:space:]]*(GRANT|TRUNCATE|DROP)\b|CREATE[[:space:]]+(OR[[:space:]]+REPLACE[[:space:]]+)?(TABLE|TRIGGER|PROCEDURE|FUNCTION)\b|ALTER[[:space:]]+TABLE\b' "$ledger_trigger_migration" \
+    || [ "$(grep -v '^[[:space:]]*--' "$ledger_trigger_migration" | grep -Eo '(INSERT INTO|UPDATE|DELETE FROM) [a-z_]+' | wc -l)" -ne 0 ]; then
+    echo "migration 0184 must only pin the admission ledger trigger definers" >&2
+    exit 1
+fi
+echo "migration 0184 runs the admission ledger triggers as private definers"
 
 # Versions 0001-0013 form the published 0.1.0 baseline that predates the 0.2.0
 # development line. They are immutable: SQLx will reject changed content in an

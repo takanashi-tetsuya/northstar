@@ -16,7 +16,7 @@ pub(super) fn start(state: &Arc<ServerNode>, cancel: &CancellationToken) {
     if state.cluster.is_enabled() {
         let pubsub_transport = Arc::new(state.cluster.pubsub_listener_transport());
         let listener_admission = Arc::new(state.cluster.listener_admission());
-        let state_pubsub = state.clone();
+        let listener_runtime = Arc::new(cluster_listener_runtime(state));
         let pubsub_cancel = cancel.clone();
         worker_registry.supervise(
             "redis-pubsub",
@@ -28,7 +28,7 @@ pub(super) fn start(state: &Arc<ServerNode>, cancel: &CancellationToken) {
                 northstar_cluster::run_pubsub_listener(
                     Arc::clone(&pubsub_transport),
                     Arc::clone(&listener_admission),
-                    cluster_listener_runtime(&state_pubsub),
+                    Arc::clone(&listener_runtime),
                     pubsub_cancel.clone(),
                     heartbeat,
                 )

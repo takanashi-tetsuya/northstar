@@ -61,7 +61,7 @@ struct ListenerTurn {
 pub(super) async fn listen_once<A: ClusterAdapters>(
     transport: Arc<ClusterPubsubListenerTransport>,
     admission: Arc<ClusterListenerAdmission>,
-    runtime: ClusterListenerRuntime<A>,
+    runtime: &ClusterListenerRuntime<A>,
     cancel: CancellationToken,
     heartbeat: northstar_runtime::workers::WorkerHeartbeat,
 ) -> Result<()> {
@@ -82,7 +82,7 @@ pub(super) async fn listen_once<A: ClusterAdapters>(
             &dispatch.account_routes.sessions,
         )),
         &message_policy.presence,
-        &replay,
+        replay,
         &blocking.federation,
         &message_policy.local_domain,
     );
@@ -102,7 +102,7 @@ pub(super) async fn listen_once<A: ClusterAdapters>(
         pubsub_conn,
         channel,
         probe_channel,
-    } = receive::subscribe_listener(client, &transport, &message_policy).await?;
+    } = receive::subscribe_listener(client, &transport, message_policy).await?;
     let (_pubsub_sink, mut stream) = pubsub_conn.split();
     let (mut pending_probe, mut liveness) =
         receive::start_listener_probe(&transport, &probe_channel).await?;
@@ -160,7 +160,7 @@ pub(super) async fn listen_once<A: ClusterAdapters>(
             source_node,
             protocol_version,
         }) = envelope::verify_listener_envelope(
-            &security,
+            security,
             &admission,
             &payload,
             &channel,
@@ -204,20 +204,20 @@ pub(super) async fn listen_once<A: ClusterAdapters>(
             }
             presence::handle_federated_presence(&federated_presence, json, &mut turn).await;
         } else if is_muc_operation_wake {
-            muc::wake_muc_operation(&dispatch, json, target, &mut turn);
+            muc::wake_muc_operation(dispatch, json, target, &mut turn);
         } else if is_session_termination {
-            session::terminate_session(&dispatch, json, target, &mut turn).await?;
+            session::terminate_session(dispatch, json, target, &mut turn).await?;
         } else if is_user_agent_replacement {
-            session::replace_user_agent(&dispatch, json, target, &mut turn);
+            session::replace_user_agent(dispatch, json, target, &mut turn);
         } else if is_account_generation_teardown {
-            session::teardown_account_generation(&dispatch, json, target, &mut turn);
+            session::teardown_account_generation(dispatch, json, target, &mut turn);
         } else if is_sm_session_teardown {
-            session::teardown_sm_session(&dispatch, json, target, &mut turn);
+            session::teardown_sm_session(dispatch, json, target, &mut turn);
         } else if is_presence_probe {
             if let ListenerStep::Continue = presence::handle_presence_probe(
                 &admission,
-                &dispatch,
-                &message_policy,
+                dispatch,
+                message_policy,
                 &source_node,
                 json,
                 target,
@@ -228,36 +228,35 @@ pub(super) async fn listen_once<A: ClusterAdapters>(
                 continue;
             }
         } else if is_blocking_presence_change {
-            presence::deliver_blocking_presence(&blocking, &source_node, json, target, &mut turn)
+            presence::deliver_blocking_presence(blocking, &source_node, json, target, &mut turn)
                 .await;
         } else if is_sm_muc_teardown {
-            session::teardown_sm_muc_session(&sm_muc_teardown, json, target, &mut turn).await;
+            session::teardown_sm_muc_session(sm_muc_teardown, json, target, &mut turn).await;
         } else if is_muc_evict {
             muc::evict_muc_occupant(
-                &dispatch,
-                &muc_endpoints,
-                &muc_delivery,
+                dispatch,
+                muc_endpoints,
+                muc_delivery,
                 json,
                 target,
                 &mut turn,
             )
             .await;
         } else if is_muc_destroy {
-            muc::destroy_muc_room::<A>(&muc_endpoints, &muc_delivery, json, target, &mut turn)
-                .await;
+            muc::destroy_muc_room::<A>(muc_endpoints, muc_delivery, json, target, &mut turn).await;
         } else if is_muc_role_change {
-            muc::change_muc_role::<A>(&muc_endpoints, &muc_delivery, json, target, &mut turn).await;
+            muc::change_muc_role::<A>(muc_endpoints, muc_delivery, json, target, &mut turn).await;
         } else if is_muc_nickname_change {
-            muc::change_muc_nickname::<A>(&muc_endpoints, &muc_delivery, json, target, &mut turn)
+            muc::change_muc_nickname::<A>(muc_endpoints, muc_delivery, json, target, &mut turn)
                 .await;
         } else if is_muc_presence {
-            muc::fan_out_muc_presence::<A>(&muc_endpoints, &muc_delivery, json, target, &mut turn)
+            muc::fan_out_muc_presence::<A>(muc_endpoints, muc_delivery, json, target, &mut turn)
                 .await;
         } else if let Some(stanza) = json["stanza"].as_str() {
             let ListenerStep::Next((parsed_stanza, parsed_presence_authority)) =
                 presence::validate_stanza_presence(
                     &admission,
-                    &message_policy,
+                    message_policy,
                     &source_node,
                     json,
                     target,
@@ -269,7 +268,7 @@ pub(super) async fn listen_once<A: ClusterAdapters>(
             };
             let ListenerStep::Next((stanza_delivery, muc_senders)) =
                 delivery::resolve_stanza_delivery(
-                    &message_policy,
+                    message_policy,
                     json,
                     target,
                     stanza,
@@ -283,8 +282,8 @@ pub(super) async fn listen_once<A: ClusterAdapters>(
             };
             if is_muc_private {
                 muc::deliver_muc_private_stanza::<A>(
-                    &muc_endpoints,
-                    &muc_delivery,
+                    muc_endpoints,
+                    muc_delivery,
                     json,
                     target,
                     stanza,
@@ -294,8 +293,8 @@ pub(super) async fn listen_once<A: ClusterAdapters>(
                 .await;
             } else if is_muc {
                 muc::broadcast_muc_stanza::<A>(
-                    &muc_endpoints,
-                    &muc_delivery,
+                    muc_endpoints,
+                    muc_delivery,
                     json,
                     target,
                     stanza,
@@ -314,9 +313,9 @@ pub(super) async fn listen_once<A: ClusterAdapters>(
                     continue;
                 };
                 delivery::fan_out_direct_delivery(
-                    &dispatch,
-                    &message_policy,
-                    &mix_caps,
+                    dispatch,
+                    message_policy,
+                    mix_caps,
                     target,
                     &stanza_delivery,
                     &options,
@@ -329,10 +328,10 @@ pub(super) async fn listen_once<A: ClusterAdapters>(
         acknowledge_listener_command(
             ListenerAckContext {
                 admission: &admission,
-                security: &security,
-                message_policy: &message_policy,
-                dispatch: &dispatch,
-                presence_sender: &presence_sender,
+                security,
+                message_policy,
+                dispatch,
+                presence_sender,
             },
             (candidate_generation, rotation_epoch),
             envelope,

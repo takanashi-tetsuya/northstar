@@ -423,8 +423,10 @@ pub(super) async fn maintenance_once<A: ClusterAdapters>(
     Ok(())
 }
 
-/// Listener capabilities are assembled once; the receive loop never retains
-/// the application state or a general cluster manager.
+/// Listener capabilities are assembled once, before the worker starts, and
+/// every restarted listener borrows the same runtime. Neither the receive loop
+/// nor its supervisor retains the application state or a general cluster
+/// manager.
 pub struct ClusterListenerRuntime<A: ClusterAdapters> {
     pub message_policy: Arc<ClusterListenerMessagePolicy<A>>,
     pub dispatch: super::listener_dispatch::ClusterListenerDispatch<A>,
@@ -441,7 +443,7 @@ pub struct ClusterListenerRuntime<A: ClusterAdapters> {
 pub async fn run_pubsub_listener<A: ClusterAdapters>(
     transport: Arc<ClusterPubsubListenerTransport>,
     admission: Arc<ClusterListenerAdmission>,
-    runtime: ClusterListenerRuntime<A>,
+    runtime: Arc<ClusterListenerRuntime<A>>,
     cancel: CancellationToken,
     heartbeat: northstar_runtime::workers::WorkerHeartbeat,
 ) -> Result<()> {
@@ -451,7 +453,7 @@ pub async fn run_pubsub_listener<A: ClusterAdapters>(
     let result = listen_once(
         Arc::clone(&transport),
         Arc::clone(&admission),
-        runtime,
+        &runtime,
         cancel.clone(),
         heartbeat,
     )

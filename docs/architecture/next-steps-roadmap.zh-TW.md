@@ -29,7 +29,7 @@
 9. **每個語義修正都有證據。** 單元測試證明純決策；資料庫測試以暫停點在讀取或寫入中途提交競爭的變更，證明快照與 fence；
    在唯讀連線上執行查詢，證明查詢不寫入。穩定狀態下的 XML、錯誤條件、順序與 RSM 游標不變，除非該變更是記錄在案的決定。
 
-## 2. S63 後的現況
+## 2. S64 後的現況
 
 - 工作區 95 個 package（94 個 member 加根 crate）：`kernel`（XEP 線格式、XML、時間型別）、`platform`（設定、PostgreSQL、runtime、安全、遙測、web
   surface）、`contexts`（abuse、archive、auth、federation、message、operations、pubsub、room、roster、session、upload，
@@ -53,7 +53,8 @@
   epoch、帳號刪除租約與邀請，runtime 對這些表只保留 `SELECT` 或沒有權限（工程結構藍圖 5.56）。S61 移走 OMEMO 復原，
   認證領域的可變表都只經 typed capability 寫入與加鎖（工程結構藍圖 5.57）。S62 進入訊息領域，推播註冊與封存偏好
   也只經 typed capability 寫入與加鎖，並修正封存偏好變更在 reconciled grants 下失敗的錯誤（工程結構藍圖 5.58）。S63
-  把離線重播租約、XEP-0198 恢復佇列與 BOSH 回應圍欄這三種遞送所有權也移到 typed capability（工程結構藍圖 5.59）。
+  把離線重播租約、XEP-0198 恢復佇列與 BOSH 回應圍欄這三種遞送所有權也移到 typed capability（工程結構藍圖 5.59）。S64
+  把離線與個人訊息的身分准入及管理服務訊息的遞送移到 typed capability，准入帳本的觸發器改為私有 definer（工程結構藍圖 5.60）。
 - 語義退出：C1（PubSub/PEP）16 項發現全部關閉（S44 的 8 項、S46 的 8 項），C2（Archive/MAM）15 項
   全部關閉：S45 修正 10 項、C2-12（良性競態）以測試固定並維持現狀，S47 依使用者的產品決策實作其餘 4 項（C2-08、09、10、
   13）。聯邦 MUC MAM 統一格式的對端互通證據留在 K 的 `EXT-FEDERATION`。D 從 room 開始：S48 審計 C3（MUC）與 C4
@@ -65,12 +66,12 @@
   （C13，5 項）並關閉（5.50），federation 完成。S55 審計 upload 的寫入權威（C14，7 項）與清理（C15，3 項）並關閉
   （5.51），upload 完成。S56 審計 abuse（C16，4 項）與 operations（C17，5 項）並關閉（5.52；C16-03、C16-04、C17-05
   只寫入文件），abuse 與 operations 完成，5.4 的上下文審計全部完成。
-- workspace 測試 4,340 個（S63 的 `c32dcb5d`），其中 681 個是 ignored 測試，需要 PostgreSQL、Redis 或其他專用環境，
-  由 CI 的專用腳本執行（其中 544 個在 `northstar-db-it`，包括 6 個不在 CI 執行的按需量測情境）。
-- Cargo.lock 485 個套件；migration 到 `0183`；`cargo audit` 忽略 RUSTSEC-2026-0459（SQLx 的 `libsqlite3-sys` 升到 ≥ 0.39
+- workspace 測試 4,351 個（S64 的 `45030175`），其中 692 個是 ignored 測試，需要 PostgreSQL、Redis 或其他專用環境，
+  由 CI 的專用腳本執行（其中 555 個在 `northstar-db-it`，包括 6 個不在 CI 執行的按需量測情境）。
+- Cargo.lock 485 個套件；migration 到 `0188`；`cargo audit` 忽略 RUSTSEC-2026-0459（SQLx 的 `libsqlite3-sys` 升到 ≥ 0.39
   前保留）、RUSTSEC-2026-0543 與 RUSTSEC-2026-0542（`object_store` 經 chrono／humantime 引入，`cargo deny` 有相同例外）。
 
-## 3. 已完成的任務（S0–S63）
+## 3. 已完成的任務（S0–S64）
 
 細節見工程結構藍圖第 5 節的階段表與各盤點小節。
 
@@ -103,6 +104,7 @@
 | S61 | G 的第三片：OMEMO 復原的準備、封存、消費、撤銷與清理改經 migration 0178 的 typed capability，runtime 對三張復原表只保留 `SELECT`；每個變更由函式比對預期世代與活的 API session；消費在同一個陳述式內推進世代、撤銷全部 bearer 並推高已消費的高水位 |
 | S62 | G 的訊息第一片：推播註冊與結算改經 migration 0179 的 typed capability，封存偏好的取代改經 migration 0180；runtime 對這些表只保留 `SELECT` 或沒有權限；修正封存偏好變更在 reconciled grants 下以 42501 失敗的錯誤；行鎖門禁能歸屬格式化常數與 `concat!` 的鎖 |
 | S63 | G 的訊息第二片：離線重播租約、XEP-0198 恢復佇列的寫入與 BOSH 回應圍欄改經 migration 0181–0183 的 typed capability；runtime 對 `sm_resume_stanzas`、`bosh_delivery_fences` 只保留 `SELECT`，對 `offline_replay_leases` 沒有權限；帶有 invoker 刪除觸發器的離線佇列、封存與准入表留到 S64 |
+| S64 | G 的訊息第三片：准入帳本的觸發器改為私有 definer（migration 0184），離線與個人訊息的身分准入及管理服務訊息的遞送改經 migration 0185、0187、0188 的 typed capability，runtime 對這三張表只保留 `SELECT`、對准入容量表沒有權限；migration 0186 修正離線重播租約續期的時間點；離線佇列、個人封存與個人撤回留到 S65 |
 
 ## 4. 待辦總表
 
@@ -117,7 +119,7 @@
 | D | 其他上下文的語義退出審計與修正 | 審計＋程式 | P1 | A 的做法定型 | 5.4 | 完成（S48–S56）：room 完成（S48 的 C3 MUC、S49 的 C4 MIX，工程結構藍圖 5.44、5.45），message 完成（S50 的 C5，5.46），roster／presence／privacy 完成（S51 的 C6、C7，5.47），auth 完成（S52 的 C8、C9，5.48），session／傳輸完成（S53 的 C10、C11，5.49），federation 完成（S54 的 C12、C13，5.50），upload 完成（S55 的 C14、C15，5.51），abuse 與 operations 完成（S56 的 C16、C17，5.52）；5.4 的上下文全部完成 |
 | E | `northstar-workflows` 的範圍審查 | 結構 | P0 | D 的審計結果 | 5.5 | 完成（S57，工程結構藍圖 5.53） |
 | F | 服務能力收斂（`ARCH-SVC`） | 程式 | P0 | 無 | 5.6 | 完成（S58，工程結構藍圖 5.54） |
-| G | 資料庫角色分權（`ARCH-DB-ROLE`） | 程式＋migration | P2 | F | 5.7 | 進行中：S59 完成認證的 bearer 憑證表（工程結構藍圖 5.55），S60 完成登入 epoch、帳號刪除租約與邀請（5.56），S61 完成 OMEMO 復原（5.57），認證領域完成；S62 完成推播註冊與封存偏好（5.58）；S63 完成遞送所有權的三張表（5.59）；下一階段（S64）是離線佇列、個人封存與遞送准入 |
+| G | 資料庫角色分權（`ARCH-DB-ROLE`） | 程式＋migration | P2 | F | 5.7 | 進行中：S59 完成認證的 bearer 憑證表（工程結構藍圖 5.55），S60 完成登入 epoch、帳號刪除租約與邀請（5.56），S61 完成 OMEMO 復原（5.57），認證領域完成；S62 完成推播註冊與封存偏好（5.58）；S63 完成遞送所有權的三張表（5.59）；S64 完成身分准入與服務訊息遞送（5.60）；下一階段（S65）是離線佇列、個人封存與個人撤回 |
 | H | 叢集與投影的故障證據（`ARCH-CLU*`） | 測試＋環境 | P3 | 隔離 VM | 5.8 | 未開始 |
 | I | XML 構造的審計範圍（`ARCH-XML`） | 測試 | P2 | 無 | 5.9 | 未開始 |
 | J | 依賴、供應鏈與安全例外 | 維護 | 持續 | 上游版本 | 5.10 | 持續進行 |
@@ -125,7 +127,7 @@
 | L | 可選產品範圍（XEP-0357、0447/0448、0487） | 產品 | P3 | K | 5.12 | 未開始 |
 
 建議的階段編號（實際編號以開工時為準）：S46 = A＋C（已完成）；S47 = B（已完成）；S48 = D 的 room C3（已完成）；S49 = room C4（MIX，已完成）；S50 = message C5（已完成）；S51 = roster／presence／privacy C6、C7（已完成）；S52 = auth C8、C9（已完成）；S53 = session／傳輸 C10、C11（已完成）；S54 = federation C12、C13（已完成）；S55 = upload C14、C15（已完成）；S56 = abuse、operations C16、C17（已完成）；S57 = E（已完成）；
-S58 = F（已完成）；S59–S61 = G 的認證三片（已完成）；S62、S63 = G 的訊息第一、二片（已完成）；S64 = G 的訊息第三片；I 可隨時插入。WP 編號接續 WP-662（本文件）。
+S58 = F（已完成）；S59–S61 = G 的認證三片（已完成）；S62–S64 = G 的訊息第一至三片（已完成）；S65 = G 的訊息第四片；I 可隨時插入。WP 編號接續 WP-662（本文件）。
 
 ## 5. 各項詳細說明
 
@@ -297,9 +299,10 @@ context，唯一捕獲整個節點的 Redis pub/sub listener 改為只組一次 
 （WP-879）。S61（5.57）完成第三片：OMEMO 復原改經 migration 0178，消費在同一個陳述式內拆除帳號的授權（WP-881）。
 認證領域完成。S62（5.58）完成訊息第一片：推播註冊與封存偏好改經 migration 0179、0180，行鎖門禁能歸屬格式化與
 `concat!` 拆開的鎖（WP-883–885）。S63（5.59）完成第二片：離線重播租約（WP-887）、XEP-0198 恢復佇列的寫入
-（WP-888）與 BOSH 回應圍欄（WP-889）改經 migration 0181–0183。S64 是第三片：離線佇列、個人封存、遞送准入（含容量）、
-個人撤回與管理服務訊息；這些表帶有 invoker 權限的刪除觸發器，要先改為 definer；同時收回 migration 0114 已無呼叫端的
-runtime `EXECUTE`，並把 MIX 回應圍欄與 MIX 收件表一起移入。
+（WP-888）與 BOSH 回應圍欄（WP-889）改經 migration 0181–0183。S64（5.60）完成第三片：准入帳本的觸發器改為私有
+definer（WP-891），離線訊息准入（WP-892）、個人訊息准入（WP-894）與管理服務訊息的遞送（WP-895）改經 migration 0185、
+0187、0188，並修正離線重播租約的續期（WP-893）。S65 是第四片：離線佇列與個人封存本身、個人撤回；同時收回 migration
+0114 已無呼叫端的 runtime `EXECUTE`，並把 MIX 回應圍欄與 MIX 收件表一起移入。
 
 ### 5.8 H：叢集與投影（`ARCH-CLU`、`ARCH-CLU-DEGRADE`、`ARCH-CLU-VOLATILE`）
 
@@ -363,7 +366,8 @@ S60  G 認證第二片（已完成）：WP-877 登入 epoch、WP-878 帳號刪�
 S61  G 認證第三片（已完成）：WP-881 OMEMO 復原
 S62  G 訊息第一片（已完成）：WP-883 推播註冊、WP-884 封存偏好、WP-885 行鎖門禁
 S63  G 訊息第二片（已完成）：WP-887 離線重播租約、WP-888 SM 恢復佇列、WP-889 BOSH 回應圍欄
-S64  G 訊息第三片：離線佇列、個人封存、遞送准入、個人撤回與管理服務訊息；之後依 5.7 的順序處理 MUC／PubSub、上傳
+S64  G 訊息第三片（已完成）：WP-891 觸發器 definer、WP-892 離線准入、WP-893 租約續期、WP-894 個人准入、WP-895 服務訊息
+S65  G 訊息第四片：離線佇列、個人封存與個人撤回；之後依 5.7 的順序處理 MUC／PubSub、上傳
      I：隨時可做的小 WP
 K、L：凍結候選版本後
 ```

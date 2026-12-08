@@ -3336,6 +3336,57 @@ migration 共 620 行。最大的生產檔仍是 `northstar-session-postgres` �
 （ignored 681 個，其中 544 個在 `northstar-db-it`），新增 7 個資料庫測試，其餘名稱保留。Cargo.lock
 仍是 485 個套件，migration 到 `0183`，共 182 項。
 
+### 5.60 S64 盤點：資料庫角色分權，訊息第三片（`45030175`）
+
+S64 依 5.7 的順序處理訊息領域的身分准入：離線訊息與個人訊息的身分准入帳本，以及管理服務訊息的遞送紀錄。准入帳本由五個
+invoker 權限的觸發器維護，刪除離線訊息、封存訊息或聯邦 outbox 列時釋放或分離准入；runtime 失去帳本的寫入權後，這些
+觸發器會以刪除者的權限失敗，所以先把觸發器改為私有 definer。S63 的 CI 量到續期後的離線重播租約多出一微秒，同一階段修正。
+離線佇列與個人封存本身、個人撤回與 MIX 回應圍欄留到 S65；規則同 5.55。使用者授權架構負責人選擇方案（第 6 節第 11 點），
+Codex 額度用盡且 agy 不可用，修改由架構負責人直接實作。WP-891–895 是實作 WP；WP-896 記錄階段。
+
+| WP | 內容 |
+| --- | --- |
+| WP-891 | migration 0184 把 5 個准入帳本觸發器函式（離線准入的容量釋放與離線訊息分離，個人准入的封存、遞送與聯邦 outbox 分離）改為 schema 擁有者的私有 `SECURITY DEFINER`，pin search path，沒有任何登入的 `EXECUTE`；啟動驗證要求它們維持私有 |
+| WP-892 | migration 0185 的 3 個函式：`northstar_offline_admission_lock` 先移除該身分已過期且不再指向離線訊息的准入，再回傳鎖住的有效准入；`_reserve` 只為確實排給該收件者的離線訊息准入身分，每個收件者最多 4,096 個、每個容量分片最多 32,768 個，有效期為保留天數加一天；`_expire` 一次最多移除 1,000 個過期且已分離的准入。runtime 對 `offline_message_admissions` 只保留 `SELECT`，對容量表沒有權限 |
+| WP-893 | migration 0186 取代 0181 的 `northstar_offline_replay_lease_renew` 本體，續期時間、新到期時間與存活檢查取自同一次時鐘讀取，修正 S63 CI 把 300 秒的續期量成 300.000001 秒 |
+| WP-894 | migration 0187 的 4 個函式：`northstar_personal_admission_claim` 只准入帶有 keyed 認證碼與至少一個持久投影的身分，衝突時回傳鎖住的原列，由伺服器逐欄比對是否為重播；`_upgrade_legacy` 只在提出確切的舊摘要時換成 keyed 證據；`_release_account` 只在帳號已為自助刪除靜止、或同一交易內有效的管理員 delete-user claim 已為此帳號發出清理時，移除該 bare JID 的准入；`_expire` 一次最多移除 10,000 個沒有投影且遞送結束超過 720 小時的准入。封存 repository、帳號刪除與保留期改呼叫函式，runtime 只保留 `SELECT` |
+| WP-895 | migration 0188 的 2 個函式：`northstar_admin_service_messages_claim` 只為啟用且認證世代相符的帳號租用歡迎訊息（每個帳號一次）與每日訊息（每個版本每天一次），租約 30 秒，並清除最多 1,000 筆結束超過 90 天的每日訊息紀錄；`_complete` 只在確切的租約下標記完成。runtime 對 `admin_service_message_deliveries` 只保留 `SELECT` |
+| WP-896 | 記錄盤點；已知問題 `ARCH-DB-ROLE` 的進度；目標架構、執行計劃與路線圖的狀態；記錄階段 |
+
+盤點（訊息領域的身分准入）：
+
+- `offline_message_admissions`：防濫用金鑰輪替的圍欄讀取，保留 `SELECT`；`offline_message_admission_capacity`：runtime
+  沒有權限（WP-892）。
+- `personal_message_admissions`：撤回目標查詢、金鑰輪替圍欄與離線重播授權讀取，保留 `SELECT`（WP-894）。
+- `admin_service_message_deliveries`：排入前確認租約仍有效，保留 `SELECT`（WP-895）。
+- 准入帳本的 5 個觸發器函式：私有 definer，沒有登入能直接呼叫（WP-891）。
+- 仍由 runtime 寫入：`offline_messages`、`message_archive` 與 `personal_retraction_*`；`mix_bosh_delivery_fences` 與
+  `mix_delivery_recipients`。migration 0114 的 `northstar_sm_lock_suspended`、`northstar_sm_advance_suspended` 已沒有
+  runtime 呼叫端，runtime 仍有 `EXECUTE`；收回需要新的 catalog health 版本。
+
+讀寫規則（補充 5.59）：
+
+- 維護 runtime 不能寫入之帳本的觸發器函式必須是私有 definer（沒有 `EXECUTE`），否則觸發器以刪除者的權限執行而失敗。
+- `RETURNS TABLE` 的輸出欄名不能與表的欄名相同（plpgsql 會產生歧義），Rust 端以別名還原；`RETURN QUERY` 要求型別
+  完全相符，`VARCHAR` 欄位要轉成 `TEXT`。
+- 要與 Rust `Duration::days` 一致的間隔寫成小時（例如 `INTERVAL '720 hours'`），不受 session 時區的日光節約影響。
+- 呼叫端提供的截止時間只能縮小保留範圍：函式取呼叫端與資料庫下限中較早的時間。
+- 釋放帳號資料的函式綁定刪除授權：自助刪除要求帳號已靜止，管理員刪除要求有效的 claim 與同一交易內已發出的清理效果。
+
+部署：migration 0184、0186 不改權限，不需協調重啟；0185、0187、0188 只新增函式，grant reconciliation 收回 runtime
+的表權限。舊節點直接寫入這些表，在 grant reconciliation 後無法排入或接受帶身分的訊息、無法刪除帳號、無法清除遞送
+紀錄（`insufficient_privilege`），也停止遞送服務訊息，因此全部節點一起升級。
+
+尚未處理：S65 處理離線佇列與個人封存本身與個人撤回，收回 0114 未使用的 runtime `EXECUTE`，並把 MIX 回應圍欄與 MIX
+收件表一起移入；之後依 5.7 的順序處理 MUC／PubSub 與上傳；角色邊界只在 CI 驗證（本機的資料庫測試以 schema 擁有者
+執行）；command URL 與 runtime URL 仍在同一 OS 程序。
+
+S64 在 `src`、`crates` 與 `tools` 新增 1,668 行、刪除 384 行，新增 `northstar-db-it` 的
+`message/offline_admission_capabilities.rs`、`message/personal_admission_capabilities.rs` 與
+`operations/service_message_capabilities.rs`；migration 共 813 行。最大的生產檔仍是 `northstar-session-postgres` 的
+`capacity.rs`（1,391 行）。workspace 測試 4,351 個（ignored 692 個，其中 555 個在 `northstar-db-it`），新增 11 個
+資料庫測試，其餘名稱保留。Cargo.lock 仍是 485 個套件，migration 到 `0188`，共 187 項。
+
 ## 6. 委派與驗收協議
 
 角色：**架構負責人**撰寫 WP 規格、執行全部驗證並審閱差異；**程式修改**由 Antigravity CLI（`agy`）執行，S8–S13 改由 Codex CLI 執行（第 8 點），S14 起回到 agy（第 9 點），S31 的 WP-483 起 agy 額度用盡，再改由 Codex CLI 執行（第 10 點）。
@@ -4505,3 +4556,9 @@ Stage 證據仍綁定其原提交。
 | WP-888 | 完成：XEP-0198 恢復佇列的暫停追加與整段取代改經 migration 0182 的 2 個 capability，runtime 對 `sm_resume_stanzas` 只保留 `SELECT` | 見 `git log --grep '\[WP-888\]'` |
 | WP-889 | 完成：BOSH 回應圍欄的綁定、續期、確認、釋放與過期改經 migration 0183 的 6 個 capability，runtime 對 `bosh_delivery_fences` 只保留 `SELECT` | 見 `git log --grep '\[WP-889\]'` |
 | WP-890 | 完成：記錄 S63 的盤點（5.59）、`ARCH-DB-ROLE` 的進度，更新目標架構、執行計劃與路線圖的狀態。WP-887–889 驗證：fmt、clippy、受影響 crate 的單獨建置與測試、workspace 測試與名稱比對、全部門禁與 Python 腳本測試等於基準、Stage 4 lanes、fuzz 的 `--locked` 檢查、node 腳本測試、離線 CI、本機 PostgreSQL 上的資料庫 runner、5 個 PostgreSQL protocol integration 腳本，以及聯邦與 MIX 聯邦壓力測試；角色邊界 CI 只在 CI 執行 | 見 `git log --grep '\[WP-890\]'` |
+| WP-891 | 完成：准入帳本的 5 個觸發器函式改為 migration 0184 的私有 definer，runtime 失去帳本寫入權後刪除離線訊息、封存訊息與聯邦 outbox 列仍能釋放或分離准入 | 見 `git log --grep '\[WP-891\]'` |
+| WP-892 | 完成：離線訊息的身分准入、查詢與過期改經 migration 0185 的 3 個 capability，runtime 對 `offline_message_admissions` 只保留 `SELECT`、對容量表沒有權限 | 見 `git log --grep '\[WP-892\]'` |
+| WP-893 | 完成：離線重播租約的續期改經 migration 0186 在同一時間點計算，修正 S63 CI 的租約多出一微秒 | 見 `git log --grep '\[WP-893\]'` |
+| WP-894 | 完成：個人訊息的身分准入、舊證據升級、帳號刪除釋放與過期改經 migration 0187 的 4 個 capability，runtime 對 `personal_message_admissions` 只保留 `SELECT` | 見 `git log --grep '\[WP-894\]'` |
+| WP-895 | 完成：歡迎訊息與每日訊息的遞送租約與完成改經 migration 0188 的 2 個 capability，runtime 對 `admin_service_message_deliveries` 只保留 `SELECT` | 見 `git log --grep '\[WP-895\]'` |
+| WP-896 | 完成：記錄 S64 的盤點（5.60）、`ARCH-DB-ROLE` 的進度，更新目標架構、執行計劃與路線圖的狀態。WP-891–895 驗證：fmt、clippy、受影響 crate 的單獨建置與測試、workspace 測試與名稱比對、全部門禁與 Python 腳本測試等於基準、Stage 4 lanes、fuzz 的 `--locked` 檢查、node 腳本測試、離線 CI、本機 PostgreSQL 上的資料庫 runner、5 個 PostgreSQL protocol integration 腳本，以及聯邦與 MIX 聯邦壓力測試；角色邊界 CI 只在 CI 執行 | 見 `git log --grep '\[WP-896\]'` |

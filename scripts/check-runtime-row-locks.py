@@ -364,7 +364,8 @@ def self_test(read_only: set[str]) -> None:
         'sqlx::query("SELECT id FROM users WHERE id=$1 FOR UPDATE")': ["users"],
         'q("SELECT TRUE FROM users AS actor JOIN api_sessions AS session ON session.user_id=actor.id\n'
         '     WHERE actor.id=$1 FOR UPDATE OF actor,session")': ["users"],
-        'q("SELECT token.id FROM fast_tokens token JOIN users ON users.id=token.user_id FOR UPDATE OF token")': [],
+        'q("SELECT pref.user_id FROM mam_preferences pref JOIN users ON users.id=pref.user_id FOR UPDATE OF pref")': [],
+        'q("SELECT token.id FROM fast_tokens token WHERE token.user_id=$1 FOR UPDATE")': ["fast_tokens"],
         'q("SELECT EXISTS(SELECT 1 FROM users WHERE id=$1 FOR SHARE)")': ["users"],
         'q("SELECT locked.id FROM northstar_lock_user_rows_update(ARRAY[$1::uuid]) locked")': [],
         'q("INSERT INTO legal_hold_scopes(a,b) SELECT $1,id FROM users WHERE id=$2 FOR KEY SHARE")': ["users"],

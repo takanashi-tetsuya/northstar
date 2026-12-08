@@ -3,6 +3,7 @@ use northstar_auth_postgres::fast::*;
 use sqlx::PgPool;
 use uuid::Uuid;
 
+mod capabilities;
 mod lock_order;
 mod lost_reply;
 

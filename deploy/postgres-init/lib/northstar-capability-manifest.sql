@@ -14,7 +14,7 @@ CREATE TEMPORARY TABLE northstar_capability_manifest (
   workload pg_catalog.text NOT NULL
     CHECK (workload IN ('runtime','storage','command','private')),
   origin pg_catalog.text NOT NULL
-    CHECK (origin IN ('baseline-0111','0112','0113','0114','0126','0127','0128','0131','0144','0145','0146','0149','0150','0151','0153','0154','0155','0156','0157','0161','0162','0170','0171'))
+    CHECK (origin IN ('baseline-0111','0112','0113','0114','0126','0127','0128','0131','0144','0145','0146','0149','0150','0151','0153','0154','0155','0156','0157','0161','0162','0170','0171','0173'))
 );
 
 INSERT INTO pg_temp.northstar_capability_manifest(signature,workload,origin)
@@ -207,7 +207,13 @@ VALUES
   ('northstar_lock_user_rows_share(uuid[])','runtime','0162'),
   ('northstar_lock_user_rows_update(uuid[])','runtime','0162'),
   ('northstar_user_revoke_compromised_credentials_api(uuid,int8,bytea,uuid)','runtime','0170'),
-  ('northstar_session_check_live_binding(uuid,uuid,text)','runtime','0171');
+  ('northstar_session_check_live_binding(uuid,uuid,text)','runtime','0171'),
+  ('northstar_fast_issue(uuid,uuid,uuid,text,bytea,bytea,int8,int4,int4,timestamptz,timestamptz)','runtime','0173'),
+  ('northstar_fast_candidates(uuid,uuid,text,int8,int4)','runtime','0173'),
+  ('northstar_fast_advance(uuid,uuid,uuid,int8,int8)','runtime','0173'),
+  ('northstar_fast_finalize(uuid,uuid,uuid,int8,bool)','runtime','0173'),
+  ('northstar_fast_revoke_account(uuid)','runtime','0173'),
+  ('northstar_fast_cleanup(int4)','runtime','0173');
 
 -- Complete, positive table-level privilege manifest for the runtime login.
 -- Every final public application table (plus sqlx's ledger) appears exactly
@@ -269,7 +275,7 @@ VALUES
   ('s2s_outbox',TRUE,TRUE,TRUE,TRUE,'0019'),
   ('mam_preferences',TRUE,TRUE,TRUE,TRUE,'0025'),
   ('mam_preference_jids',TRUE,TRUE,TRUE,TRUE,'0025'),
-  ('fast_tokens',TRUE,TRUE,TRUE,TRUE,'0026'),
+  ('fast_tokens',FALSE,FALSE,FALSE,FALSE,'0026'),
   ('muc_external_affiliations',TRUE,TRUE,TRUE,TRUE,'0027'),
   ('sm_resume_sessions',FALSE,FALSE,FALSE,FALSE,'0028'),
   ('sm_resume_stanzas',TRUE,TRUE,TRUE,TRUE,'0028'),

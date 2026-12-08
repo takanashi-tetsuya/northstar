@@ -150,6 +150,14 @@ if [[ "$scope" == "all" || "$scope" == "fast" ]]; then
     auth::fast::lost_reply::a_reply_lost_after_invalidation_keeps_the_token_revoked
   run_exact_ignored \
     auth::fast::lost_reply::a_lost_replacement_waits_in_the_pending_slot_until_the_next_issue
+  run_exact_ignored \
+    auth::fast::capabilities::fast_capabilities_refuse_forged_stale_and_replayed_writes
+  run_exact_ignored \
+    auth::fast::capabilities::a_revoked_fast_token_never_returns
+  run_exact_ignored \
+    auth::fast::capabilities::fast_issue_bounds_lifetimes_and_copies_only_an_existing_chain
+  run_exact_ignored \
+    auth::fast::capabilities::concurrent_fast_invalidations_have_one_winner
 fi
 if [[ "$scope" == "all" || "$scope" == "commands" ]]; then
   run_exact_ignored \

@@ -72,6 +72,7 @@ MIGRATIONS = {
     "0169": ROOT / "migrations/0169_public_registration_admissions.sql",
     "0170": ROOT / "migrations/0170_account_compromise_revocation.sql",
     "0171": ROOT / "migrations/0171_session_live_binding_fence.sql",
+    "0173": ROOT / "migrations/0173_fast_token_capabilities.sql",
 }
 
 # A later migration may replace an existing routine without changing its
@@ -144,7 +145,7 @@ REPLACEMENT_HARDENING_SUCCESSORS = {
 
 ROW = re.compile(
     r"^\s*\('([^']+\([^']*\))','(runtime|storage|command|private)',"
-    r"'(baseline-0111|0112|0113|0114|0126|0127|0128|0131|0144|0145|0146|0149|0150|0151|0153|0154|0155|0156|0157|0161|0162|0170|0171)'\)[,;]\s*$",
+    r"'(baseline-0111|0112|0113|0114|0126|0127|0128|0131|0144|0145|0146|0149|0150|0151|0153|0154|0155|0156|0157|0161|0162|0170|0171|0173)'\)[,;]\s*$",
     re.MULTILINE,
 )
 RELATION_ROW = re.compile(
@@ -962,7 +963,7 @@ if "ON COMMIT DROP" in generator_text:
     fail("migration ledger temp table would disappear in autocommit audit sessions")
 
 manifest_text = read(MANIFEST)
-if "'baseline-0111','0112','0113','0114','0126','0127','0128','0131','0144','0145','0146','0149','0150','0151','0153','0154','0155','0156','0157','0161','0162','0170','0171'" not in manifest_text:
+if "'baseline-0111','0112','0113','0114','0126','0127','0128','0131','0144','0145','0146','0149','0150','0151','0153','0154','0155','0156','0157','0161','0162','0170','0171','0173'" not in manifest_text:
     fail("canonical manifest origin constraint omits a reviewed capability migration")
 rows = ROW.findall(manifest_text)
 if not rows:
@@ -976,7 +977,7 @@ by_workload = {
 }
 by_origin = {
     origin: {signature for signature, _, row_origin in rows if row_origin == origin}
-    for origin in ("baseline-0111", "0112", "0113", "0114", "0126", "0127", "0128", "0131", "0144", "0145", "0146", "0149", "0150", "0151", "0153", "0154", "0155", "0156", "0157", "0161", "0162", "0170", "0171")
+    for origin in ("baseline-0111", "0112", "0113", "0114", "0126", "0127", "0128", "0131", "0144", "0145", "0146", "0149", "0150", "0151", "0153", "0154", "0155", "0156", "0157", "0161", "0162", "0170", "0171", "0173")
 }
 require_exact(
     "SM retention helper introduction",
@@ -1020,6 +1021,21 @@ require_exact(
 )
 if LIVE_BINDING_FENCE_CAPABILITY not in by_workload["runtime"]:
     fail("the live binding fence must remain in the runtime capability partition")
+FAST_TOKEN_CAPABILITIES = {
+    "northstar_fast_issue(uuid,uuid,uuid,text,bytea,bytea,int8,int4,int4,timestamptz,timestamptz)",
+    "northstar_fast_candidates(uuid,uuid,text,int8,int4)",
+    "northstar_fast_advance(uuid,uuid,uuid,int8,int8)",
+    "northstar_fast_finalize(uuid,uuid,uuid,int8,bool)",
+    "northstar_fast_revoke_account(uuid)",
+    "northstar_fast_cleanup(int4)",
+}
+require_exact(
+    "FAST token capability introduction",
+    by_origin["0173"],
+    FAST_TOKEN_CAPABILITIES,
+)
+if not FAST_TOKEN_CAPABILITIES <= by_workload["runtime"]:
+    fail("FAST token capabilities must remain in the runtime capability partition")
 
 if "northstar_session_cleanup_live(int8)" not in by_origin["0114"]:
     fail("SM cleanup callable identity must retain its 0114 introduction origin")

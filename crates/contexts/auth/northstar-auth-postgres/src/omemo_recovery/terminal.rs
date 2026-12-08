@@ -106,13 +106,10 @@ pub async fn consume_omemo_recovery_transfer(
     // boundary, not merely a UI hint.  Make every bearer authenticated before
     // this commit ineligible in the same transaction as the one-consumer
     // fence.  Rows are retained for post-commit presence/MUC teardown.
-    sqlx::query(
-        "UPDATE fast_tokens SET revoked_at=clock_timestamp()
-         WHERE user_id=$1 AND revoked_at IS NULL",
-    )
-    .bind(user_id)
-    .execute(&mut *tx)
-    .await?;
+    sqlx::query_scalar::<_, i64>("SELECT northstar_fast_revoke_account($1)")
+        .bind(user_id)
+        .fetch_one(&mut *tx)
+        .await?;
     sqlx::query("DELETE FROM api_sessions WHERE user_id=$1")
         .bind(user_id)
         .execute(&mut *tx)

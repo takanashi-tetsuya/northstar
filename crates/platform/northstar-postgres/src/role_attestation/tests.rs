@@ -57,6 +57,20 @@ fn embedded_capability_manifest_is_complete_and_partitioned() {
         .position(|signature| signature == "northstar_session_check_live_binding(uuid,uuid,text)")
         .expect("live binding fence capability is absent");
     assert_eq!(workloads[live_binding_fence], "runtime");
+    for signature in [
+        "northstar_fast_issue(uuid,uuid,uuid,text,bytea,bytea,int8,int4,int4,timestamptz,timestamptz)",
+        "northstar_fast_candidates(uuid,uuid,text,int8,int4)",
+        "northstar_fast_advance(uuid,uuid,uuid,int8,int8)",
+        "northstar_fast_finalize(uuid,uuid,uuid,int8,bool)",
+        "northstar_fast_revoke_account(uuid)",
+        "northstar_fast_cleanup(int4)",
+    ] {
+        let index = signatures
+            .iter()
+            .position(|candidate| candidate == signature)
+            .unwrap_or_else(|| panic!("FAST capability {signature} is absent"));
+        assert_eq!(workloads[index], "runtime");
+    }
     assert!(signatures
         .iter()
         .all(|signature| signature.contains('(') && signature.ends_with(')')));
@@ -194,8 +208,8 @@ fn embedded_migration_ledger_is_complete_and_preserves_intentional_gaps() {
     // The ledger has one intentional historical gap (0021).  Keep this
     // assertion exact so adding a migration requires reviewing both the
     // embedded capability manifest and its attestation expectation.
-    assert_eq!(manifest.versions.last(), Some(&172));
-    assert_eq!(manifest.versions.len(), 171);
+    assert_eq!(manifest.versions.last(), Some(&173));
+    assert_eq!(manifest.versions.len(), 172);
     assert!(!manifest.versions.contains(&21));
     assert!(manifest
         .checksum_hex

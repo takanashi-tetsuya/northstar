@@ -136,25 +136,6 @@ fn derived_token(master_key: &[u8], row: &FastTokenRow) -> Result<Zeroizing<Stri
     )?))
 }
 
-/// Serialize every FAST write of one device (C8-03). Each caller first holds
-/// the account's generation lock at SHARE strength and takes no `fast_tokens`
-/// row lock before this gate, so issuance, proof and finalization of one
-/// device lock its slots in one order, and two devices of one account never
-/// wait for each other. A hash collision only serializes two unrelated
-/// devices.
-async fn lock_fast_device(
-    tx: &mut Transaction<'_, Postgres>,
-    user_id: Uuid,
-    device_id: Uuid,
-) -> Result<()> {
-    sqlx::query("SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended($1, 0))")
-        .bind(format!("northstar.fast-device:{user_id}:{device_id}"))
-        .execute(&mut **tx)
-        .await
-        .context("could not take the FAST device gate")?;
-    Ok(())
-}
-
 /// Installs a pending token while retaining the current token.  This is the
 /// two-slot rotation rule from XEP-0484: the old credential is invalidated
 /// only once the client proves possession of the replacement.
@@ -204,8 +185,10 @@ pub async fn issue_fast_token_in_transaction(
     strong_reauth_max_days: i64,
     inherited_chain: Option<(DateTime<Utc>, DateTime<Utc>)>,
 ) -> Result<IssuedFastToken> {
-    let channel_binding =
-        auth::fast_channel_binding_name(mechanism).context("unsupported FAST mechanism")?;
+    anyhow::ensure!(
+        auth::fast_channel_binding_name(mechanism).is_some(),
+        "unsupported FAST mechanism"
+    );
     let auth::NewFastToken { id, nonce } = entropy.fast_token();
     let token = Zeroizing::new(auth::derive_fast_token(
         master_key,
@@ -220,64 +203,29 @@ pub async fn issue_fast_token_in_transaction(
         i32::try_from(ttl_days).context("FAST token lifetime does not fit PostgreSQL")?;
     let strong_reauth_max_days = i32::try_from(strong_reauth_max_days)
         .context("FAST strong-auth lifetime does not fit PostgreSQL")?;
-    // Serialize token issuance with password rotation and account disablement.
-    // Both mutation paths lock the user row before touching fast_tokens.
-    // The runtime role cannot lock users directly; the reviewed capability
-    // takes the same FOR SHARE lock on the enabled, current-generation row.
-    // The device gate then orders this upsert with the device's proofs and
-    // finalizations (C8-03).
-    let eligible = sqlx::query_scalar::<_, DateTime<Utc>>(
-        "SELECT clock_timestamp() WHERE northstar_lock_auth_generation($1,$2)",
-    )
-    .bind(user_id)
-    .bind(expected_auth_generation)
-    .fetch_optional(&mut **tx)
-    .await?;
-    let now = eligible.context("FAST account credentials changed")?;
-    lock_fast_device(tx, user_id, device_id).await?;
-    let (strong_auth_at, chain_expires_at) = inherited_chain.unwrap_or_else(|| {
-        (
-            now,
-            now + northstar_time::Duration::days(i64::from(strong_reauth_max_days)),
-        )
-    });
-    anyhow::ensure!(
-        strong_auth_at <= now && chain_expires_at > now,
-        "FAST strong-auth chain expired"
-    );
-    let expires_at: DateTime<Utc> = sqlx::query_scalar(
-        "INSERT INTO fast_tokens
-         (id, user_id, device_id, mechanism, channel_binding, slot,
-          derivation_nonce, token_hash, last_counter, auth_generation,
-          strong_auth_at, chain_expires_at, expires_at)
-         VALUES ($1,$2,$3,$4,$5,'new',$6,$7,-1,$8,$9,$10,
-                 LEAST($10, clock_timestamp() + make_interval(days => $11)))
-         ON CONFLICT (user_id, device_id, slot) DO UPDATE SET
-          id = EXCLUDED.id, channel_binding = EXCLUDED.channel_binding,
-          mechanism = EXCLUDED.mechanism,
-          derivation_nonce = EXCLUDED.derivation_nonce,
-          token_hash = EXCLUDED.token_hash, last_counter = -1,
-          auth_generation = EXCLUDED.auth_generation,
-          strong_auth_at = EXCLUDED.strong_auth_at,
-          chain_expires_at = EXCLUDED.chain_expires_at,
-          expires_at = EXCLUDED.expires_at, created_at = clock_timestamp(),
-          used_at = NULL, revoked_at = NULL
-         RETURNING expires_at",
+    // The capability holds the enabled, current-generation account at SHARE
+    // strength, then the device gate (C8-03), and accepts an inherited
+    // strong-authentication chain only when a token of this device and
+    // generation already carries it. NULL means the account changed or the
+    // chain is no longer usable.
+    let expires_at = sqlx::query_scalar::<_, Option<DateTime<Utc>>>(
+        "SELECT northstar_fast_issue($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)",
     )
     .bind(id)
     .bind(user_id)
     .bind(device_id)
     .bind(mechanism)
-    .bind(channel_binding)
     .bind(nonce.as_slice())
     .bind(token_hash)
     .bind(expected_auth_generation)
-    .bind(strong_auth_at)
-    .bind(chain_expires_at)
     .bind(ttl_days)
+    .bind(strong_reauth_max_days)
+    .bind(inherited_chain.map(|(strong_auth_at, _)| strong_auth_at))
+    .bind(inherited_chain.map(|(_, chain_expires_at)| chain_expires_at))
     .fetch_one(&mut **tx)
     .await
-    .context("could not persist pending FAST token")?;
+    .context("could not persist pending FAST token")?
+    .context("FAST account credentials changed or its strong-auth chain expired")?;
     Ok(IssuedFastToken { token, expires_at })
 }
 
@@ -291,22 +239,22 @@ async fn select_candidates(
 ) -> Result<Vec<FastTokenRow>> {
     let rotate_within_days = i32::try_from(rotate_within_days)
         .context("FAST rotation window does not fit PostgreSQL")?;
+    anyhow::ensure!(
+        (0..=3650).contains(&rotate_within_days),
+        "FAST rotation window is outside 0..=3650 days"
+    );
+    // The capability re-checks the account generation, takes the device
+    // gate (C8-03) and locks the candidate rows until commit.
     let rows = sqlx::query(
-        "SELECT id,user_id,device_id,mechanism,channel_binding,slot,derivation_nonce,token_hash,
-                auth_generation,strong_auth_at,chain_expires_at,expires_at,
-                expires_at <= clock_timestamp() + make_interval(days => $4) AS should_rotate
-         FROM fast_tokens
-         WHERE user_id=$1 AND device_id=$2 AND mechanism=$3
-           AND auth_generation=$5 AND chain_expires_at > clock_timestamp()
-           AND revoked_at IS NULL AND expires_at > clock_timestamp()
-         ORDER BY CASE slot WHEN 'new' THEN 0 ELSE 1 END
-         FOR UPDATE",
+        "SELECT id,user_id,device_id,mechanism,channel_binding,slot,derivation_nonce,
+                token_hash,auth_generation,strong_auth_at,chain_expires_at,should_rotate
+           FROM northstar_fast_candidates($1,$2,$3,$4,$5)",
     )
     .bind(user_id)
     .bind(device_id)
     .bind(mechanism)
-    .bind(rotate_within_days)
     .bind(auth_generation)
+    .bind(rotate_within_days)
     .fetch_all(&mut **tx)
     .await?;
     Ok(rows.iter().map(row_from_pg).collect())
@@ -373,7 +321,6 @@ pub async fn authenticate_fast_token_in_transaction(
     if counter.is_some_and(|counter| counter < 0) || !auth::is_fast_mechanism(mechanism) {
         return Ok(FastAuthentication::Invalid);
     }
-    lock_fast_device(tx, user_id, device_id).await?;
     let candidates = select_candidates(
         tx,
         user_id,
@@ -420,25 +367,16 @@ pub async fn authenticate_fast_token_in_transaction(
         return Ok(FastAuthentication::Invalid);
     };
 
-    let advanced = sqlx::query(
-        "UPDATE fast_tokens
-            SET last_counter = CASE
-                    WHEN $2::BIGINT IS NULL THEN last_counter + 1
-                    ELSE $2
-                END,
-                used_at=clock_timestamp()
-          WHERE id=$1
-            AND revoked_at IS NULL
-            AND expires_at > clock_timestamp()
-            AND (($2::BIGINT IS NULL AND last_counter < 9223372036854775807)
-                 OR ($2::BIGINT IS NOT NULL AND last_counter < $2))",
-    )
-    .bind(row.id)
-    .bind(counter)
-    .execute(&mut **tx)
-    .await?
-    .rows_affected()
-        == 1;
+    // The counter only advances, and only on a live token of this account,
+    // device and generation.
+    let advanced = sqlx::query_scalar::<_, bool>("SELECT northstar_fast_advance($1,$2,$3,$4,$5)")
+        .bind(row.id)
+        .bind(user_id)
+        .bind(device_id)
+        .bind(row.auth_generation)
+        .bind(counter)
+        .fetch_one(&mut **tx)
+        .await?;
     if !advanced {
         return Ok(FastAuthentication::Replayed);
     }
@@ -501,57 +439,19 @@ pub async fn finalize_fast_token_in_transaction(
     invalidate: bool,
     expected_auth_generation: i64,
 ) -> Result<bool> {
-    let account_current =
-        sqlx::query_scalar::<_, bool>("SELECT northstar_lock_auth_generation($1,$2)")
+    // The capability takes the locks in that order and promotes from the
+    // slot stored in the locked row, so a stale verified slot cannot demote
+    // or duplicate a token.
+    Ok(
+        sqlx::query_scalar::<_, bool>("SELECT northstar_fast_finalize($1,$2,$3,$4,$5)")
+            .bind(token.id)
             .bind(user_id)
+            .bind(token.device_id)
             .bind(expected_auth_generation)
+            .bind(invalidate)
             .fetch_one(&mut **tx)
-            .await?;
-    if !account_current {
-        return Ok(false);
-    }
-    lock_fast_device(tx, user_id, token.device_id).await?;
-    let locked = sqlx::query_scalar::<_, Uuid>(
-        "SELECT id FROM fast_tokens
-         WHERE id=$1 AND user_id=$2 AND device_id=$3
-           AND revoked_at IS NULL
-           AND expires_at > clock_timestamp()
-           AND chain_expires_at > clock_timestamp()
-           AND auth_generation=$4
-         FOR UPDATE",
+            .await?,
     )
-    .bind(token.id)
-    .bind(user_id)
-    .bind(token.device_id)
-    .bind(expected_auth_generation)
-    .fetch_optional(&mut **tx)
-    .await?;
-    if locked.is_none() {
-        return Ok(false);
-    }
-    if token.slot == auth::FastTokenSlot::New {
-        sqlx::query(
-            "DELETE FROM fast_tokens
-             WHERE user_id=$1 AND device_id=$2
-               AND slot='current' AND id<>$3",
-        )
-        .bind(user_id)
-        .bind(token.device_id)
-        .bind(token.id)
-        .execute(&mut **tx)
-        .await?;
-        sqlx::query("UPDATE fast_tokens SET slot='current' WHERE id=$1")
-            .bind(token.id)
-            .execute(&mut **tx)
-            .await?;
-    }
-    if invalidate {
-        sqlx::query("UPDATE fast_tokens SET revoked_at=NOW() WHERE id=$1")
-            .bind(token.id)
-            .execute(&mut **tx)
-            .await?;
-    }
-    Ok(true)
 }
 
 /// Applies FAST promotion/invalidation and replacement issuance in the
@@ -657,20 +557,13 @@ pub async fn commit_fast_state_with_login_epoch(
     Ok(Some((issued, login_epoch)))
 }
 
+/// Delete one bounded batch of expired, chain-expired and long-revoked
+/// tokens.
 pub async fn cleanup_fast_tokens(pool: &PgPool) -> Result<u64> {
-    Ok(sqlx::query(
-        "DELETE FROM fast_tokens WHERE id IN (
-             SELECT id FROM fast_tokens
-             WHERE expires_at <= NOW()
-                OR chain_expires_at <= NOW()
-                OR revoked_at < NOW() - INTERVAL '7 days'
-             ORDER BY COALESCE(revoked_at, expires_at), id
-             LIMIT 1000
-         )",
-    )
-    .execute(pool)
-    .await?
-    .rows_affected())
+    let deleted = sqlx::query_scalar::<_, i64>("SELECT northstar_fast_cleanup(1000)")
+        .fetch_one(pool)
+        .await?;
+    u64::try_from(deleted).context("FAST cleanup returned a negative count")
 }
 
 #[cfg(test)]

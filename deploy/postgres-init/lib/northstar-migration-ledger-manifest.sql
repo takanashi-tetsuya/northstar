@@ -182,6 +182,7 @@ INSERT INTO pg_temp.northstar_migration_ledger_manifest(
   (169,'public registration admissions',pg_catalog.decode('39edf02c4f5413277ed8331f023eca1e758cfacd8e54996a820bdaeebe67b0be6816b172ac0eff0f31127989c2465501','hex')),
   (170,'account compromise revocation',pg_catalog.decode('44871f1c7d02e9b2b4af7dfda6c88393c38e95dba6bfeff754cc40154414fe62f104e12bd3f704c406c4cffc1e6ae4c8','hex')),
   (171,'session live binding fence',pg_catalog.decode('c2f5ce4cb073ba6eb30e5818ed1290430b0451f775a26d8209a658b04ed06c852e9db8f4b4633e043e4ebf7b7d769b71','hex')),
-  (172,'upload owner active admission',pg_catalog.decode('e2eb4aa4dd4afeeebddb1a49acf3d692753395eb59057b140abf2f0df1fa1749e5336567a2064c60f6c848e34f0de215','hex'));
+  (172,'upload owner active admission',pg_catalog.decode('e2eb4aa4dd4afeeebddb1a49acf3d692753395eb59057b140abf2f0df1fa1749e5336567a2064c60f6c848e34f0de215','hex')),
+  (173,'fast token capabilities',pg_catalog.decode('3f860040f08cb78e697bbceb790843e006e1d5c5d7ae966ca7df84d67df464d867b4547e09a4dc592b8b609c7dc82faa','hex'));
 
 \set northstar_migration_ledger_manifest_is_loaded true

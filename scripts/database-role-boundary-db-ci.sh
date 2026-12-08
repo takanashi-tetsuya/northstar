@@ -2358,6 +2358,90 @@ PSQL
 [[ "$live_binding_fence_acl_ok" == 't' ]] \
   || fail '0171 live binding fence is not an exact runtime-only definer'
 
+# Migration 0173: only runtime executes the six FAST capabilities, which the
+# migrator owns, pinned to the installation schema; runtime holds no table or
+# column privilege on fast_tokens.
+fast_capabilities_acl_ok=$(control_psql --dbname="$database_name" \
+  --tuples-only --no-align <<'PSQL'
+SELECT pg_catalog.count(*)=6
+   AND pg_catalog.bool_and(
+         routine.prosecdef
+     AND routine.provolatile='v'
+     AND pg_catalog.pg_get_userbyid(routine.proowner)='northstar_migrator'
+     AND routine.proconfig=ARRAY['search_path=pg_catalog, public, pg_temp']::pg_catalog.text[]
+     AND pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
+     AND NOT EXISTS (
+       SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
+        WHERE acl.grantee=0 OR (acl.grantee<>routine.proowner AND NOT (
+          pg_catalog.pg_get_userbyid(acl.grantee)='northstar_runtime'
+          AND acl.privilege_type='EXECUTE' AND NOT acl.is_grantable
+        ))
+     )
+   )
+   AND NOT EXISTS (
+     SELECT 1
+       FROM pg_catalog.unnest(ARRAY[
+         'SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER'
+       ]::pg_catalog.text[]) AS privilege(name)
+      WHERE pg_catalog.has_table_privilege(
+        'northstar_runtime','public.fast_tokens',privilege.name)
+   )
+   AND NOT EXISTS (
+     SELECT 1
+       FROM pg_catalog.unnest(ARRAY[
+         'SELECT','INSERT','UPDATE','REFERENCES'
+       ]::pg_catalog.text[]) AS privilege(name)
+      WHERE pg_catalog.has_any_column_privilege(
+        'northstar_runtime','public.fast_tokens',privilege.name)
+   )
+  FROM pg_catalog.pg_proc routine
+ WHERE routine.oid IN (
+   'public.northstar_fast_issue(uuid,uuid,uuid,text,bytea,bytea,int8,int4,int4,timestamptz,timestamptz)'::pg_catalog.regprocedure,
+   'public.northstar_fast_candidates(uuid,uuid,text,int8,int4)'::pg_catalog.regprocedure,
+   'public.northstar_fast_advance(uuid,uuid,uuid,int8,int8)'::pg_catalog.regprocedure,
+   'public.northstar_fast_finalize(uuid,uuid,uuid,int8,bool)'::pg_catalog.regprocedure,
+   'public.northstar_fast_revoke_account(uuid)'::pg_catalog.regprocedure,
+   'public.northstar_fast_cleanup(int4)'::pg_catalog.regprocedure
+ );
+PSQL
+)
+[[ "$fast_capabilities_acl_ok" == 't' ]] \
+  || fail '0173 FAST capabilities are not exact runtime-only definers'
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime raw fast_tokens read' \
+  'SELECT 1 FROM public.fast_tokens LIMIT 1'
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime raw fast_tokens mutation' \
+  'DELETE FROM public.fast_tokens WHERE false'
+# Runtime reaches the capabilities, and they refuse out-of-bounds lifetimes,
+# unknown accounts, negative counters and unbounded cleanup batches.
+fast_capability_bounds_ok=$(psql_as "$runtime_role" "$runtime_password" \
+  --tuples-only --no-align <<'PSQL'
+SELECT public.northstar_fast_issue(
+         '00000000-0000-0000-0000-0000000f0001','00000000-0000-0000-0000-0000000f0002',
+         '00000000-0000-0000-0000-0000000f0003','HT-SHA-256-NONE',
+         decode(repeat('01',32),'hex'),decode(repeat('02',32),'hex'),0,30,90,NULL,NULL
+       ) IS NULL
+   AND public.northstar_fast_issue(
+         '00000000-0000-0000-0000-0000000f0001','00000000-0000-0000-0000-0000000f0002',
+         '00000000-0000-0000-0000-0000000f0003','HT-SHA-256-NONE',
+         decode(repeat('01',32),'hex'),decode(repeat('02',32),'hex'),0,0,90,NULL,NULL
+       ) IS NULL
+   AND NOT public.northstar_fast_advance(
+         '00000000-0000-0000-0000-0000000f0001','00000000-0000-0000-0000-0000000f0002',
+         '00000000-0000-0000-0000-0000000f0003',0,-1)
+   AND NOT EXISTS (SELECT 1 FROM public.northstar_fast_candidates(
+         '00000000-0000-0000-0000-0000000f0002','00000000-0000-0000-0000-0000000f0003',
+         'HT-SHA-256-NONE',0,7))
+   AND public.northstar_fast_cleanup(0)=0;
+PSQL
+)
+[[ "$fast_capability_bounds_ok" == 't' ]] \
+  || fail '0173 FAST capabilities accepted an invalid request'
+
 users_acl_ok=$(control_psql --dbname="$database_name" --tuples-only --no-align <<'PSQL'
 SELECT pg_catalog.has_table_privilege('northstar_runtime','public.users','SELECT')
    AND NOT pg_catalog.has_table_privilege('northstar_runtime','public.users','INSERT')

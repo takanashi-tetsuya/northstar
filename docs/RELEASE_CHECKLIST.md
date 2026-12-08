@@ -264,9 +264,14 @@ and Docker artifacts and their provenance. They do not repeat source CI.
   and upgrade every node together: older processes treat the typed
   owner-inactive refusal and `55P03` reservation contention as internal
   errors.
+- [ ] Apply [migration `0173`](../migrations/0173_fast_token_capabilities.sql),
+  reconcile exact grants, verify that runtime holds `EXECUTE` on the six
+  `northstar_fast_*` capabilities and no privilege on `fast_tokens`, and
+  upgrade every node together: older processes write `fast_tokens` directly
+  and their FAST logins fail after grant reconciliation.
 - [ ] Run `cargo run --release --locked -- migrate` using only the migrator
-  identity and verify all 171 migrations from `0001` through the current
-  repository maximum `0172`, with `0021` as the sole intentional gap.
+  identity and verify all 172 migrations from `0001` through the current
+  repository maximum `0173`, with `0021` as the sole intentional gap.
 - [ ] Start the final runtime identity and prove startup performs only ledger,
   checksum and authority verification.
 - [ ] Budget one additional PostgreSQL connection per process for the

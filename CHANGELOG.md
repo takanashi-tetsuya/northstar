@@ -348,6 +348,12 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   ([RUSTSEC-2026-0650](https://rustsec.org/advisories/RUSTSEC-2026-0650.html)),
   and raw values read from a map are validated
   ([RUSTSEC-2026-0649](https://rustsec.org/advisories/RUSTSEC-2026-0649.html)).
+- Write FAST tokens only through typed database functions; the runtime
+  database login loses its direct access to the token table (migration
+  0173). A compromised server process can no longer revive a revoked token,
+  reset its replay counter, extend its strong-authentication chain or write
+  one for a disabled account. Upgrade every node together: an older node's
+  FAST logins fail once grants are reconciled.
 
 ## [0.2.0] - Release notes (publication date: GitHub Releases)
 

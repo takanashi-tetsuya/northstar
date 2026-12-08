@@ -1915,6 +1915,45 @@ if grep -Eiq '^[[:space:]]*(GRANT|TRUNCATE|DROP)\b|CREATE[[:space:]]+(TABLE|TRIG
 fi
 echo "migration 0172 refuses upload writes for disabled owners"
 
+fast_migration="migrations/0173_fast_token_capabilities.sql"
+fast_sql=$(tr -s '[:space:]' ' ' < "$fast_migration")
+for required_fragment in \
+    'CREATE FUNCTION northstar_fast_issue( requested_id UUID, requested_user UUID, requested_device UUID, requested_mechanism TEXT, requested_nonce BYTEA, requested_token_hash BYTEA, expected_generation BIGINT, ttl_days INTEGER, strong_reauth_max_days INTEGER, inherited_strong_auth_at TIMESTAMPTZ, inherited_chain_expires_at TIMESTAMPTZ ) RETURNS TIMESTAMPTZ LANGUAGE plpgsql VOLATILE SECURITY DEFINER' \
+    'OR ttl_days NOT BETWEEN 1 AND 3650 OR strong_reauth_max_days NOT BETWEEN 1 AND 3650' \
+    'WHERE account.id=requested_user AND account.auth_generation=expected_generation AND NOT account.is_disabled FOR SHARE;' \
+    "'northstar.fast-device:' || requested_user::TEXT || ':' || requested_device::TEXT, 0));" \
+    'AND token.auth_generation=expected_generation AND token.strong_auth_at=inherited_strong_auth_at AND token.chain_expires_at=inherited_chain_expires_at;' \
+    'IF strong_at > issued_at OR chain_until <= issued_at THEN RETURN NULL;' \
+    'LEAST(chain_until, issued_at + pg_catalog.make_interval(days => ttl_days))' \
+    'ON CONFLICT (user_id, device_id, slot) DO UPDATE SET id = EXCLUDED.id,' \
+    'OR rotate_within_days NOT BETWEEN 0 AND 3650 THEN' \
+    'FOR UPDATE OF token;' \
+    'OR expected_generation IS NULL OR presented_counter < 0 THEN RETURN FALSE;' \
+    'AND ((presented_counter IS NULL AND token.last_counter < 9223372036854775807) OR (presented_counter IS NOT NULL AND token.last_counter < presented_counter));' \
+    "IF token_slot='new' THEN" \
+    'IF batch_limit IS NULL OR batch_limit NOT BETWEEN 1 AND 10000 THEN' \
+    'ALTER FUNCTION %I.%s SECURITY DEFINER SET search_path TO pg_catalog, %I, pg_temp' \
+    'REVOKE ALL ON FUNCTION %I.%s FROM PUBLIC'
+do
+    if ! printf '%s\n' "$fast_sql" | grep -Fq "$required_fragment"; then
+        echo "migration 0173 FAST capability is missing: $required_fragment" >&2
+        exit 1
+    fi
+done
+# A revoked token never returns: the only write that clears revoked_at is the
+# pending-slot upsert, which installs a fresh id, nonce and digest.
+if [ "$(grep -Eoi 'revoked_at[[:space:]]*=[[:space:]]*NULL' "$fast_migration" | wc -l)" -ne 1 ]; then
+    echo "migration 0173 may clear revoked_at only in the pending-slot upsert" >&2
+    exit 1
+fi
+# The capabilities grant nothing and change no schema; grant reconciliation
+# removes the runtime table privileges.
+if grep -Eiq '^[[:space:]]*(GRANT|TRUNCATE|DROP)\b|CREATE[[:space:]]+(TABLE|TRIGGER|PROCEDURE)\b|ALTER[[:space:]]+TABLE\b' "$fast_migration"; then
+    echo "migration 0173 must only add the FAST capabilities" >&2
+    exit 1
+fi
+echo "migration 0173 moves FAST credential writes behind typed capabilities"
+
 # Versions 0001-0013 form the published 0.1.0 baseline that predates the 0.2.0
 # development line. They are immutable: SQLx will reject changed content in an
 # existing database, and this repository-side manifest catches the same mistake

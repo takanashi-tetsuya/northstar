@@ -1311,6 +1311,13 @@ answer. Claim rejects a new write into a disabled owner's slot; a replay of a
 committed upload is unchanged. Upgrade every node together: an older process
 reads the typed refusal and `55P03` as reservation errors and answers
 `internal-server-error` instead of `forbidden` or `resource-constraint`.
+[Migration `0173`](../migrations/0173_fast_token_capabilities.sql) moves every
+FAST token write behind typed capabilities, and exact grant reconciliation
+then revokes runtime's `fast_tokens` privileges. Upgrade every node together:
+an older process still reads and writes the table directly, so after grant
+reconciliation its FAST authentication, rotation and cleanup fail with
+`insufficient_privilege` until it is replaced. Password, SCRAM and passkey
+logins are unaffected.
 On an existing volume, stop every old server process, generate the new storage
 password and URL secrets, reconcile the new role, run migrations and exact
 grants, then start the new binary. The older binary's exact role/ACL audit does

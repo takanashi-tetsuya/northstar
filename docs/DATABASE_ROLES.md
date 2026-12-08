@@ -773,3 +773,22 @@ its existing NOWAIT owner-row lock and raises
 `55P03` after the savepoint releases the ledger. Claim rejects a new write
 when the owner is disabled. Both are rebound to the installation search path
 and attested; runtime gains no privilege.
+[Migration `0173`](../migrations/0173_fast_token_capabilities.sql) moves XEP-0484
+FAST credentials behind six runtime-only `SECURITY DEFINER` capabilities and
+grant reconciliation removes every runtime privilege on `fast_tokens`.
+`northstar_fast_issue`, `northstar_fast_candidates`, `northstar_fast_advance`
+and `northstar_fast_finalize` share-lock the enabled account at the expected
+`auth_generation`, then take the device's FAST advisory gate, then the token
+rows. Issuance accepts lifetimes of 1 to 3650 days and inherits a
+strong-authentication chain only when a token of the same account, device and
+generation already carries exactly that chain. The replay counter only
+advances, and only on a live token of the named account, device and
+generation. Finalization promotes from the slot stored in the locked row and
+may revoke; nothing clears a revocation except installing a fresh pending
+token with a new identity. `northstar_fast_revoke_account` revokes every live
+token of one account and `northstar_fast_cleanup` deletes at most 10000
+expired or long-revoked rows per call. The routines cannot verify the HMAC
+proof: a compromised runtime can still mint a FAST token for an enabled
+account at its current generation, but can no longer revive a revoked token,
+reset a counter, extend a chain or write for a disabled or rotated account.
+The migrator owns the functions.

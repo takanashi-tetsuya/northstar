@@ -166,7 +166,7 @@ async fn one_devices_fast_finalizers_serialize_on_its_gate() {
             finalized
         }
     });
-    wait_for_lock(&pool, "pg_advisory_xact_lock", &second_finalizer).await;
+    wait_for_lock(&pool, "northstar_fast_finalize", &second_finalizer).await;
 
     // Another device of the same account is not behind that gate.
     let mut laptop_phase = credential_phase(&pool, user_id).await;
@@ -221,7 +221,7 @@ async fn a_fast_finalizer_waits_for_a_credential_change_before_locking_its_token
             let verified = token.verified;
             async move { finalize_fast_token(&pool, user_id, verified, true, 0).await }
         });
-        wait_for_lock(&pool, "northstar_lock_auth_generation", &finalizer).await;
+        wait_for_lock(&pool, "northstar_fast_finalize", &finalizer).await;
 
         // The waiting finalizer holds no lock on the token: the account comes
         // first, so it cannot invert against a credential change that locks

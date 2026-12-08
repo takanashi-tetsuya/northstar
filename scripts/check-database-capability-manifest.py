@@ -81,6 +81,7 @@ MIGRATIONS = {
     "0179": ROOT / "migrations/0179_push_capabilities.sql",
     "0180": ROOT / "migrations/0180_mam_preference_capabilities.sql",
     "0181": ROOT / "migrations/0181_offline_replay_lease_capabilities.sql",
+    "0182": ROOT / "migrations/0182_sm_resume_queue_capabilities.sql",
 }
 
 # A later migration may replace an existing routine without changing its
@@ -153,7 +154,7 @@ REPLACEMENT_HARDENING_SUCCESSORS = {
 
 ROW = re.compile(
     r"^\s*\('([^']+\([^']*\))','(runtime|storage|command|private)',"
-    r"'(baseline-0111|0112|0113|0114|0126|0127|0128|0131|0144|0145|0146|0149|0150|0151|0153|0154|0155|0156|0157|0161|0162|0170|0171|0173|0174|0175|0176|0177|0178|0179|0180|0181)'\)[,;]\s*$",
+    r"'(baseline-0111|0112|0113|0114|0126|0127|0128|0131|0144|0145|0146|0149|0150|0151|0153|0154|0155|0156|0157|0161|0162|0170|0171|0173|0174|0175|0176|0177|0178|0179|0180|0181|0182)'\)[,;]\s*$",
     re.MULTILINE,
 )
 RELATION_ROW = re.compile(
@@ -971,7 +972,7 @@ if "ON COMMIT DROP" in generator_text:
     fail("migration ledger temp table would disappear in autocommit audit sessions")
 
 manifest_text = read(MANIFEST)
-if "'baseline-0111','0112','0113','0114','0126','0127','0128','0131','0144','0145','0146','0149','0150','0151','0153','0154','0155','0156','0157','0161','0162','0170','0171','0173','0174','0175','0176','0177','0178','0179','0180','0181'" not in manifest_text:
+if "'baseline-0111','0112','0113','0114','0126','0127','0128','0131','0144','0145','0146','0149','0150','0151','0153','0154','0155','0156','0157','0161','0162','0170','0171','0173','0174','0175','0176','0177','0178','0179','0180','0181','0182'" not in manifest_text:
     fail("canonical manifest origin constraint omits a reviewed capability migration")
 rows = ROW.findall(manifest_text)
 if not rows:
@@ -985,7 +986,7 @@ by_workload = {
 }
 by_origin = {
     origin: {signature for signature, _, row_origin in rows if row_origin == origin}
-    for origin in ("baseline-0111", "0112", "0113", "0114", "0126", "0127", "0128", "0131", "0144", "0145", "0146", "0149", "0150", "0151", "0153", "0154", "0155", "0156", "0157", "0161", "0162", "0170", "0171", "0173", "0174", "0175", "0176", "0177", "0178", "0179", "0180", "0181")
+    for origin in ("baseline-0111", "0112", "0113", "0114", "0126", "0127", "0128", "0131", "0144", "0145", "0146", "0149", "0150", "0151", "0153", "0154", "0155", "0156", "0157", "0161", "0162", "0170", "0171", "0173", "0174", "0175", "0176", "0177", "0178", "0179", "0180", "0181", "0182")
 }
 require_exact(
     "SM retention helper introduction",
@@ -1148,6 +1149,17 @@ require_exact(
 )
 if not OFFLINE_REPLAY_LEASE_CAPABILITIES <= by_workload["runtime"]:
     fail("offline replay lease capabilities must remain in the runtime capability partition")
+SM_RESUME_QUEUE_CAPABILITIES = {
+    "northstar_sm_queue_append_suspended(uuid,uuid,text,int8,int8)",
+    "northstar_sm_queue_replace(uuid,uuid,text[],uuid[],uuid[],uuid[],uuid[],uuid[])",
+}
+require_exact(
+    "SM resumption queue capability introduction",
+    by_origin["0182"],
+    SM_RESUME_QUEUE_CAPABILITIES,
+)
+if not SM_RESUME_QUEUE_CAPABILITIES <= by_workload["runtime"]:
+    fail("SM resumption queue capabilities must remain in the runtime capability partition")
 
 if "northstar_session_cleanup_live(int8)" not in by_origin["0114"]:
     fail("SM cleanup callable identity must retain its 0114 introduction origin")

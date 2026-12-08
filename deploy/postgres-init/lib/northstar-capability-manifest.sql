@@ -14,7 +14,7 @@ CREATE TEMPORARY TABLE northstar_capability_manifest (
   workload pg_catalog.text NOT NULL
     CHECK (workload IN ('runtime','storage','command','private')),
   origin pg_catalog.text NOT NULL
-    CHECK (origin IN ('baseline-0111','0112','0113','0114','0126','0127','0128','0131','0144','0145','0146','0149','0150','0151','0153','0154','0155','0156','0157','0161','0162','0170','0171','0173','0174','0175','0176','0177','0178','0179','0180','0181'))
+    CHECK (origin IN ('baseline-0111','0112','0113','0114','0126','0127','0128','0131','0144','0145','0146','0149','0150','0151','0153','0154','0155','0156','0157','0161','0162','0170','0171','0173','0174','0175','0176','0177','0178','0179','0180','0181','0182'))
 );
 
 INSERT INTO pg_temp.northstar_capability_manifest(signature,workload,origin)
@@ -245,7 +245,9 @@ VALUES
   ('northstar_mam_preferences_replace(uuid,text,int8,text,text[],text[])','runtime','0180'),
   ('northstar_offline_replay_lease_acquire(uuid,text,uuid,int8)','runtime','0181'),
   ('northstar_offline_replay_lease_renew(uuid,text,uuid,int8)','runtime','0181'),
-  ('northstar_offline_replay_lease_release(uuid,text,uuid)','runtime','0181');
+  ('northstar_offline_replay_lease_release(uuid,text,uuid)','runtime','0181'),
+  ('northstar_sm_queue_append_suspended(uuid,uuid,text,int8,int8)','runtime','0182'),
+  ('northstar_sm_queue_replace(uuid,uuid,text[],uuid[],uuid[],uuid[],uuid[],uuid[])','runtime','0182');
 
 -- Complete, positive table-level privilege manifest for the runtime login.
 -- Every final public application table (plus sqlx's ledger) appears exactly
@@ -310,7 +312,7 @@ VALUES
   ('fast_tokens',FALSE,FALSE,FALSE,FALSE,'0026'),
   ('muc_external_affiliations',TRUE,TRUE,TRUE,TRUE,'0027'),
   ('sm_resume_sessions',FALSE,FALSE,FALSE,FALSE,'0028'),
-  ('sm_resume_stanzas',TRUE,TRUE,TRUE,TRUE,'0028'),
+  ('sm_resume_stanzas',TRUE,FALSE,FALSE,FALSE,'0028'),
   ('mix_channels',TRUE,TRUE,TRUE,TRUE,'0030'),
   ('mix_participant_identities',TRUE,TRUE,TRUE,TRUE,'0030'),
   ('mix_participants',TRUE,TRUE,TRUE,TRUE,'0030'),

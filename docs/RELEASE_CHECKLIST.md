@@ -317,9 +317,15 @@ and Docker artifacts and their provenance. They do not repeat source CI.
   `offline_replay_leases`, and upgrade every node together: older processes
   write leases directly and their offline replay fails after grant
   reconciliation.
+- [ ] Apply [migration `0182`](../migrations/0182_sm_resume_queue_capabilities.sql),
+  reconcile exact grants, verify that runtime holds `EXECUTE` on
+  `northstar_sm_queue_append_suspended` and `northstar_sm_queue_replace` and
+  only `SELECT` on `sm_resume_stanzas`, and upgrade every node together:
+  older processes write queues directly and their stream management fails
+  after grant reconciliation.
 - [ ] Run `cargo run --release --locked -- migrate` using only the migrator
-  identity and verify all 180 migrations from `0001` through the current
-  repository maximum `0181`, with `0021` as the sole intentional gap.
+  identity and verify all 181 migrations from `0001` through the current
+  repository maximum `0182`, with `0021` as the sole intentional gap.
 - [ ] Start the final runtime identity and prove startup performs only ledger,
   checksum and authority verification.
 - [ ] Budget one additional PostgreSQL connection per process for the

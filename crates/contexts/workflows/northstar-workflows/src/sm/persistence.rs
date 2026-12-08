@@ -77,71 +77,25 @@ pub async fn append_suspended_sm_stanza(
     if volatile_source_id.is_nil() || stanza.is_empty() || stanza.len() > 1024 * 1024 {
         return Ok(false);
     }
-    let mut transaction = pool.begin().await?;
-    let locked: Option<i64> = sqlx::query_scalar("SELECT northstar_sm_lock_suspended($1)")
-        .bind(id)
-        .fetch_optional(&mut *transaction)
-        .await?;
-    let Some(outbound) = locked else {
-        transaction.rollback().await?;
-        return Ok(false);
-    };
-    let already_stored: Option<String> = sqlx::query_scalar(
-        "SELECT stanza FROM sm_resume_stanzas
-          WHERE session_id=$1 AND volatile_source_id=$2",
+    // The capability locks the suspended session, keeps one stanza per
+    // volatile source, applies the queue limits and advances the outbound
+    // counter in one statement. Validated configuration never exceeds its
+    // own ceilings of 16384 stanzas and 64 MiB.
+    let max_stanzas = i64::try_from(max_stanzas).unwrap_or(i64::MAX).min(16_384);
+    let max_bytes = i64::try_from(max_bytes)
+        .unwrap_or(i64::MAX)
+        .min(64 * 1024 * 1024);
+    sqlx::query_scalar::<_, Option<bool>>(
+        "SELECT northstar_sm_queue_append_suspended($1,$2,$3,$4,$5)",
     )
     .bind(id)
     .bind(volatile_source_id)
-    .fetch_optional(&mut *transaction)
-    .await?;
-    if let Some(already_stored) = already_stored {
-        let identical = already_stored == stanza;
-        transaction.rollback().await?;
-        return Ok(identical);
-    }
-    let (count, bytes): (i64, i64) = sqlx::query_as(
-        "SELECT COUNT(*), COALESCE(SUM(byte_count), 0) FROM sm_resume_stanzas WHERE session_id=$1",
-    )
-    .bind(id)
-    .fetch_one(&mut *transaction)
-    .await?;
-    if count >= i64::try_from(max_stanzas).unwrap_or(i64::MAX)
-        || bytes.saturating_add(i64::try_from(stanza.len()).unwrap_or(i64::MAX))
-            > i64::try_from(max_bytes).unwrap_or(i64::MAX)
-    {
-        transaction.rollback().await?;
-        return Ok(false);
-    }
-    let position: i32 = sqlx::query_scalar(
-        "SELECT COALESCE(MAX(position), -1) + 1 FROM sm_resume_stanzas WHERE session_id=$1",
-    )
-    .bind(id)
-    .fetch_one(&mut *transaction)
-    .await?;
-    sqlx::query(
-        "INSERT INTO sm_resume_stanzas(
-             session_id,position,stanza,volatile_source_id
-         ) VALUES($1,$2,$3,$4)",
-    )
-    .bind(id)
-    .bind(position)
     .bind(stanza)
-    .bind(volatile_source_id)
-    .execute(&mut *transaction)
-    .await?;
-    let outbound = u32::try_from(outbound).context("invalid suspended SM outbound counter")?;
-    let advanced: bool = sqlx::query_scalar("SELECT northstar_sm_advance_suspended($1,$2,$3)")
-        .bind(id)
-        .bind(i64::from(outbound))
-        .bind(i64::from(outbound.wrapping_add(1)))
-        .fetch_one(&mut *transaction)
-        .await?;
-    anyhow::ensure!(
-        advanced,
-        "suspended SM authority changed while appending stanza"
-    );
-    transaction.commit().await?;
-    Ok(true)
+    .bind(max_stanzas)
+    .bind(max_bytes)
+    .fetch_one(pool)
+    .await?
+    .context("SM queue capability refused the suspended append")
 }
 
 pub(crate) async fn update_snapshot(
@@ -423,30 +377,34 @@ pub async fn acknowledge_transport_sources(
 pub(super) async fn replace_queue(
     transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     id: Uuid,
+    connection_id: Uuid,
     queue: &[northstar_delivery_core::SmUnackedStanza],
     acknowledged: &[northstar_delivery_core::SmUnackedStanza],
 ) -> Result<SmQueueOwnershipResolution> {
-    replace_queue_inner(transaction, id, queue, acknowledged, None).await
+    replace_queue_inner(transaction, id, connection_id, queue, acknowledged, None).await
 }
 
 pub(super) async fn replace_queue_inner(
     transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     id: Uuid,
+    connection_id: Uuid,
     queue: &[northstar_delivery_core::SmUnackedStanza],
     acknowledged: &[northstar_delivery_core::SmUnackedStanza],
     mut settled: Option<&mut Vec<northstar_delivery_core::TransportOwnershipSource>>,
 ) -> Result<SmQueueOwnershipResolution> {
-    // First lock the current SM queue.  All later source locks are ordered
-    // C2S offline rows, then MIX recipient rows, then their BOSH fence rows.
-    // Every queue replacement follows this order, so a mixed snapshot cannot
-    // create a C2S/MIX inversion while preserving XEP-0198 FIFO semantics.
+    // Every caller already holds the session row through its authority
+    // capability (creation, activation or snapshot), and every queue writer
+    // takes that row first, so this read sees a stable queue. All later
+    // source locks are ordered C2S offline rows, then MIX recipient rows,
+    // then their BOSH fence rows. Every queue replacement follows this
+    // order, so a mixed snapshot cannot create a C2S/MIX inversion while
+    // preserving XEP-0198 FIFO semantics.
     let existing_rows = sqlx::query(
         "SELECT delivery_recipient_id,delivery_message_id,delivery_claim_id,
                 mix_delivery_id,mix_delivery_lease_token
            FROM sm_resume_stanzas
           WHERE session_id=$1
-            AND (delivery_message_id IS NOT NULL OR mix_delivery_id IS NOT NULL)
-          FOR UPDATE",
+            AND (delivery_message_id IS NOT NULL OR mix_delivery_id IS NOT NULL)",
     )
     .bind(id)
     .fetch_all(&mut **transaction)
@@ -543,11 +501,13 @@ pub(super) async fn replace_queue_inner(
             .push(SmMixLeaseRotation { previous, current });
     }
 
-    sqlx::query("DELETE FROM sm_resume_stanzas WHERE session_id=$1")
-        .bind(id)
-        .execute(&mut **transaction)
-        .await?;
-    for (position, entry) in queue.iter().enumerate() {
+    let mut stanzas = Vec::with_capacity(queue.len());
+    let mut recipients = Vec::with_capacity(queue.len());
+    let mut messages = Vec::with_capacity(queue.len());
+    let mut claims = Vec::with_capacity(queue.len());
+    let mut mix_deliveries = Vec::with_capacity(queue.len());
+    let mut mix_leases = Vec::with_capacity(queue.len());
+    for entry in queue {
         let source = entry
             .source
             .map(|source| {
@@ -558,24 +518,33 @@ pub(super) async fn replace_queue_inner(
             .transpose()?;
         let c2s = source.and_then(northstar_delivery_core::TransportOwnershipSource::c2s);
         let mix = source.and_then(northstar_delivery_core::TransportOwnershipSource::mix);
-        sqlx::query(
-            "INSERT INTO sm_resume_stanzas(
-                session_id,position,stanza,delivery_recipient_id,
-                delivery_message_id,delivery_claim_id,
-                mix_delivery_id,mix_delivery_lease_token
-             ) VALUES($1,$2,$3,$4,$5,$6,$7,$8)",
-        )
-        .bind(id)
-        .bind(i32::try_from(position).context("SM queue position overflow")?)
-        .bind(&entry.stanza)
-        .bind(c2s.map(|delivery| delivery.recipient_id))
-        .bind(c2s.map(|delivery| delivery.message_id))
-        .bind(c2s.and_then(|delivery| delivery.claim_id))
-        .bind(mix.map(|delivery| delivery.delivery_id))
-        .bind(mix.map(|delivery| delivery.lease_token))
-        .execute(&mut **transaction)
-        .await?;
+        stanzas.push(entry.stanza.as_str());
+        recipients.push(c2s.map(|delivery| delivery.recipient_id));
+        messages.push(c2s.map(|delivery| delivery.message_id));
+        claims.push(c2s.and_then(|delivery| delivery.claim_id));
+        mix_deliveries.push(mix.map(|delivery| delivery.delivery_id));
+        mix_leases.push(mix.map(|delivery| delivery.lease_token));
     }
+    // The capability rewrites the whole queue in position order, only for
+    // the connection that owns the session.
+    let replaced = sqlx::query_scalar::<_, Option<bool>>(
+        "SELECT northstar_sm_queue_replace($1,$2,$3,$4,$5,$6,$7,$8)",
+    )
+    .bind(id)
+    .bind(connection_id)
+    .bind(&stanzas)
+    .bind(&recipients)
+    .bind(&messages)
+    .bind(&claims)
+    .bind(&mix_deliveries)
+    .bind(&mix_leases)
+    .fetch_one(&mut **transaction)
+    .await?
+    .context("SM queue capability refused the replacement")?;
+    anyhow::ensure!(
+        replaced,
+        "SM queue replacement lost the session's connection ownership"
+    );
     let mut completed_c2s = completed
         .values()
         .filter_map(|source| source.c2s())

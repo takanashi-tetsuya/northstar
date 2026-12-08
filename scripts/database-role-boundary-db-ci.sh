@@ -3256,6 +3256,107 @@ PSQL
 [[ "$replay_lease_capability_bounds_ok" == 't' ]] \
   || fail '0181 offline replay lease capabilities accepted an invalid request'
 
+# Migration 0182: only runtime executes the two SM resumption queue
+# capabilities, which the migrator owns, pinned to the installation schema;
+# runtime keeps only SELECT on sm_resume_stanzas, so it cannot write or lock
+# a queue directly.
+sm_queue_capability_acl_ok=$(control_psql --dbname="$database_name" \
+  --tuples-only --no-align <<'PSQL'
+SELECT pg_catalog.count(*)=2
+   AND pg_catalog.bool_and(
+         routine.prosecdef
+     AND routine.provolatile='v'
+     AND pg_catalog.pg_get_userbyid(routine.proowner)='northstar_migrator'
+     AND routine.proconfig=ARRAY['search_path=pg_catalog, public, pg_temp']::pg_catalog.text[]
+     AND pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
+     AND NOT EXISTS (
+       SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
+        WHERE acl.grantee=0 OR (acl.grantee<>routine.proowner AND NOT (
+          pg_catalog.pg_get_userbyid(acl.grantee)='northstar_runtime'
+          AND acl.privilege_type='EXECUTE' AND NOT acl.is_grantable
+        ))
+     )
+   )
+   AND pg_catalog.has_table_privilege(
+         'northstar_runtime','public.sm_resume_stanzas','SELECT')
+   AND NOT EXISTS (
+     SELECT 1
+       FROM pg_catalog.unnest(ARRAY[
+         'INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER'
+       ]::pg_catalog.text[]) AS privilege(name)
+      WHERE pg_catalog.has_table_privilege(
+        'northstar_runtime','public.sm_resume_stanzas',privilege.name)
+   )
+   AND NOT EXISTS (
+     SELECT 1
+       FROM pg_catalog.unnest(ARRAY[
+         'INSERT','UPDATE','REFERENCES'
+       ]::pg_catalog.text[]) AS privilege(name)
+      WHERE pg_catalog.has_any_column_privilege(
+        'northstar_runtime','public.sm_resume_stanzas',privilege.name)
+   )
+  FROM pg_catalog.pg_proc routine
+ WHERE routine.oid IN (
+   'public.northstar_sm_queue_append_suspended(uuid,uuid,text,int8,int8)'::pg_catalog.regprocedure,
+   'public.northstar_sm_queue_replace(uuid,uuid,text[],uuid[],uuid[],uuid[],uuid[],uuid[])'::pg_catalog.regprocedure
+ );
+PSQL
+)
+[[ "$sm_queue_capability_acl_ok" == 't' ]] \
+  || fail '0182 SM resumption queue capabilities are not exact runtime-only definers'
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime raw SM resumption queue insertion' \
+  "INSERT INTO public.sm_resume_stanzas(session_id,position,stanza) SELECT '00000000-0000-0000-0000-0000000f0401',0,'<message/>' WHERE false"
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime raw SM resumption queue rewrite' \
+  "UPDATE public.sm_resume_stanzas SET stanza='<message/>' WHERE false"
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime raw SM resumption queue removal' \
+  'DELETE FROM public.sm_resume_stanzas WHERE false'
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime SM resumption queue row lock' \
+  'SELECT position FROM public.sm_resume_stanzas WHERE false FOR UPDATE'
+# Runtime reaches the capabilities, and they refuse a nil source, limits
+# beyond 16384 stanzas or 64 MiB, unequal arrays and an empty stanza, and
+# change no unknown session.
+sm_queue_capability_bounds_ok=$(psql_as "$runtime_role" "$runtime_password" \
+  --tuples-only --no-align <<'PSQL'
+SELECT public.northstar_sm_queue_append_suspended(
+          '00000000-0000-0000-0000-0000000f0401',
+          '00000000-0000-0000-0000-000000000000','<message/>',16,65536) IS NULL
+   AND public.northstar_sm_queue_append_suspended(
+          '00000000-0000-0000-0000-0000000f0401',
+          '00000000-0000-0000-0000-0000000f0402','<message/>',16385,65536) IS NULL
+   AND public.northstar_sm_queue_append_suspended(
+          '00000000-0000-0000-0000-0000000f0401',
+          '00000000-0000-0000-0000-0000000f0402','<message/>',16,67108865) IS NULL
+   AND NOT public.northstar_sm_queue_append_suspended(
+          '00000000-0000-0000-0000-0000000f0401',
+          '00000000-0000-0000-0000-0000000f0402','<message/>',16,65536)
+   AND public.northstar_sm_queue_replace(
+          '00000000-0000-0000-0000-0000000f0401',
+          '00000000-0000-0000-0000-0000000f0403',
+          ARRAY['<a/>','<b/>'],ARRAY[NULL]::uuid[],ARRAY[NULL,NULL]::uuid[],
+          ARRAY[NULL,NULL]::uuid[],ARRAY[NULL,NULL]::uuid[],
+          ARRAY[NULL,NULL]::uuid[]) IS NULL
+   AND public.northstar_sm_queue_replace(
+          '00000000-0000-0000-0000-0000000f0401',
+          '00000000-0000-0000-0000-0000000f0403',
+          ARRAY['']::text[],ARRAY[NULL]::uuid[],ARRAY[NULL]::uuid[],
+          ARRAY[NULL]::uuid[],ARRAY[NULL]::uuid[],ARRAY[NULL]::uuid[]) IS NULL
+   AND NOT public.northstar_sm_queue_replace(
+          '00000000-0000-0000-0000-0000000f0401',
+          '00000000-0000-0000-0000-0000000f0403',
+          ARRAY[]::text[],ARRAY[]::uuid[],ARRAY[]::uuid[],
+          ARRAY[]::uuid[],ARRAY[]::uuid[],ARRAY[]::uuid[]);
+PSQL
+)
+[[ "$sm_queue_capability_bounds_ok" == 't' ]] \
+  || fail '0182 SM resumption queue capabilities accepted an invalid request'
+
 users_acl_ok=$(control_psql --dbname="$database_name" --tuples-only --no-align <<'PSQL'
 SELECT pg_catalog.has_table_privilege('northstar_runtime','public.users','SELECT')
    AND NOT pg_catalog.has_table_privilege('northstar_runtime','public.users','INSERT')

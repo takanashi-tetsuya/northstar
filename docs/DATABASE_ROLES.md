@@ -947,3 +947,22 @@ and `northstar_offline_replay_lease_release` removes only the exact owner;
 both return `NULL` for a malformed request. The lease fences concurrent
 replay of one resource; it does not prove that the caller authenticated as
 the account.
+
+[Migration `0182`](../migrations/0182_sm_resume_queue_capabilities.sql) moves
+XEP-0198 resumption queue writes behind two runtime-only `SECURITY DEFINER`
+capabilities. Grant reconciliation leaves runtime only `SELECT` on
+`sm_resume_stanzas`, for resumption and the delivery ownership checks, so it
+can neither write nor lock queue rows. `northstar_sm_queue_append_suspended`
+returns `NULL` for a `NULL` or nil volatile source, a stanza outside 1 byte to
+1 MiB, or limits outside 1 to 16384 stanzas and 1 byte to 64 MiB; it returns
+`FALSE` unless the session is suspended and unexpired. It locks the session,
+accepts a retried append of the same source and stanza once, refuses a
+different stanza under that source and a stanza beyond the stated limits,
+and advances the outbound counter modulo 2^32 with the stanza.
+`northstar_sm_queue_replace` takes the whole queue as six equal-length
+arrays and returns `NULL` for a nested or unequal array, more than 16384
+entries, a stanza outside 1 byte to 1 MiB, more than 64 MiB in all, or a
+source that is neither volatile, one offline message, nor one MIX delivery
+lease; it returns `FALSE` unless the stated connection owns the session, and
+otherwise rewrites the queue in order under the session row lock. It does
+not prove that the client acknowledged the stanzas a replacement drops.

@@ -1376,6 +1376,13 @@ reconciliation then leaves runtime no privilege on `offline_replay_leases`.
 Upgrade every node together: after grant reconciliation an older process fails
 every offline replay with `insufficient_privilege` until it is replaced, and
 undelivered messages stay spooled for the replacement.
+
+[Migration `0182`](../migrations/0182_sm_resume_queue_capabilities.sql) moves
+XEP-0198 queue appends and replacements behind typed capabilities, and exact
+grant reconciliation then leaves runtime only `SELECT` on
+`sm_resume_stanzas`. Upgrade every node together: after grant reconciliation
+an older process fails stream management enablement, checkpoints, suspension
+and resumption with `insufficient_privilege` until it is replaced.
 On an existing volume, stop every old server process, generate the new storage
 password and URL secrets, reconcile the new role, run migrations and exact
 grants, then start the new binary. The older binary's exact role/ACL audit does

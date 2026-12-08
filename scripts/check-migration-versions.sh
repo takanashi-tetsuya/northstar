@@ -2248,6 +2248,37 @@ if grep -Eiq '^[[:space:]]*(GRANT|TRUNCATE|DROP)\b|CREATE[[:space:]]+(TABLE|TRIG
 fi
 echo "migration 0181 moves offline replay leases behind typed capabilities"
 
+sm_queue_migration="migrations/0182_sm_resume_queue_capabilities.sql"
+sm_queue_sql=$(tr -s '[:space:]' ' ' < "$sm_queue_migration")
+for required_fragment in \
+    'CREATE FUNCTION northstar_sm_queue_append_suspended( requested_session UUID, requested_source UUID, requested_stanza TEXT, max_stanzas BIGINT, max_bytes BIGINT ) RETURNS BOOLEAN LANGUAGE plpgsql VOLATILE SECURITY DEFINER' \
+    'CREATE FUNCTION northstar_sm_queue_replace( requested_session UUID, requested_connection UUID, requested_stanzas TEXT[], requested_recipients UUID[], requested_messages UUID[], requested_claims UUID[], requested_mix_deliveries UUID[], requested_mix_leases UUID[] ) RETURNS BOOLEAN LANGUAGE plpgsql VOLATILE SECURITY DEFINER' \
+    'OR max_stanzas IS NULL OR max_stanzas NOT BETWEEN 1 AND 16384 OR max_bytes IS NULL OR max_bytes NOT BETWEEN 1 AND 67108864 THEN RETURN NULL; END IF;' \
+    'outbound := northstar_sm_lock_suspended(requested_session); IF outbound IS NULL THEN RETURN FALSE; END IF;' \
+    'RETURN stored = requested_stanza;' \
+    'IF queued_count >= max_stanzas OR queued_bytes + pg_catalog.octet_length(requested_stanza) > max_bytes THEN RETURN FALSE; END IF;' \
+    'IF NOT northstar_sm_advance_suspended( requested_session, outbound, (outbound + 1) % 4294967296 ) THEN' \
+    'IF malformed <> 0 OR total_bytes > 67108864 THEN RETURN NULL; END IF;' \
+    'WHERE stream.id = requested_session AND stream.connection_id = requested_connection FOR UPDATE; IF NOT FOUND THEN RETURN FALSE; END IF;' \
+    'ALTER FUNCTION %I.%s SECURITY DEFINER SET search_path TO pg_catalog, %I, pg_temp' \
+    'REVOKE ALL ON FUNCTION %I.%s FROM PUBLIC'
+do
+    if ! printf '%s\n' "$sm_queue_sql" | grep -Fq "$required_fragment"; then
+        echo "migration 0182 SM resumption queue capability is missing: $required_fragment" >&2
+        exit 1
+    fi
+done
+# The capabilities write only the queue table: one suspended append, and
+# one delete and one insert for a replacement.
+if grep -Eiq '^[[:space:]]*(GRANT|TRUNCATE|DROP)\b|CREATE[[:space:]]+(TABLE|TRIGGER|PROCEDURE)\b|ALTER[[:space:]]+TABLE\b' "$sm_queue_migration" \
+    || [ "$(grep -Fo 'INSERT INTO sm_resume_stanzas ' "$sm_queue_migration" | wc -l)" -ne 2 ] \
+    || [ "$(grep -Fo 'DELETE FROM sm_resume_stanzas ' "$sm_queue_migration" | wc -l)" -ne 1 ] \
+    || [ "$(grep -v '^[[:space:]]*--' "$sm_queue_migration" | grep -Eo '(INSERT INTO|UPDATE|DELETE FROM) [a-z_]+' | wc -l)" -ne 3 ]; then
+    echo "migration 0182 must only add the SM resumption queue capabilities" >&2
+    exit 1
+fi
+echo "migration 0182 moves SM resumption queue writes behind typed capabilities"
+
 # Versions 0001-0013 form the published 0.1.0 baseline that predates the 0.2.0
 # development line. They are immutable: SQLx will reject changed content in an
 # existing database, and this repository-side manifest catches the same mistake

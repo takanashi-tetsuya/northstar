@@ -191,6 +191,7 @@ INSERT INTO pg_temp.northstar_migration_ledger_manifest(
   (178,'omemo recovery capabilities',pg_catalog.decode('77ac4c46288c39c2751a2a13d707d83d9482915ee406c6ce62f091c8ae24463e424082cb8e92b19a10e99f1b161895b9','hex')),
   (179,'push capabilities',pg_catalog.decode('7b960527cfef17ee26a90732c3f1be2f3c63cca697d8fdb8e21b7e232f7418d98f509ba832fbe49a4570f1899032cc73','hex')),
   (180,'mam preference capabilities',pg_catalog.decode('092ef13aed2677a593e3151433f3a2cfcd149ddb4ea0d54fa30e4540130ff98d74db8778b7c8763df3ebcde85ef2a68f','hex')),
-  (181,'offline replay lease capabilities',pg_catalog.decode('a46c85c9951e1118e18d16ac71eca07475e8f9051b7711b5a48a575a33420a5028c4052afdb40fc0814dd2e6db393668','hex'));
+  (181,'offline replay lease capabilities',pg_catalog.decode('a46c85c9951e1118e18d16ac71eca07475e8f9051b7711b5a48a575a33420a5028c4052afdb40fc0814dd2e6db393668','hex')),
+  (182,'sm resume queue capabilities',pg_catalog.decode('b053e4441beec2abdb829629edd810cc87edc87f16fcf831fcf013b139a9d010810990fe7a23f2253af4aa45a1924218','hex'));
 
 \set northstar_migration_ledger_manifest_is_loaded true

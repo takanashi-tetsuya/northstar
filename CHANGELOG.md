@@ -418,6 +418,14 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   renew or release a lease it does not own, or set a lease outside 75 to 300
   seconds. Upgrade every node together: an older node's offline replay fails
   once grants are reconciled.
+- Append to and replace XEP-0198 resumption queues only through typed
+  database functions; the runtime database login keeps read access to the
+  queues only (migration 0182). A compromised server process can no longer
+  queue a stanza for a session that is not suspended or has expired, exceed
+  16384 stanzas or 64 MiB, append without advancing the outbound counter, or
+  rewrite the queue of a session another connection owns. Upgrade every node
+  together: an older node's stream resumption and suspension fail once grants
+  are reconciled.
 
 ## [0.2.0] - Release notes (publication date: GitHub Releases)
 

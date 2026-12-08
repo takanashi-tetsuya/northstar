@@ -352,7 +352,8 @@ pub async fn create_sm_session_with_ownership_resolution(
     .fetch_one(&mut *transaction)
     .await?;
     anyhow::ensure!(created, "durable SM creation authority rejected");
-    let ownership = replace_queue(&mut transaction, id, &snapshot.unacked, &[]).await?;
+    let ownership =
+        replace_queue(&mut transaction, id, connection_id, &snapshot.unacked, &[]).await?;
     transaction.commit().await?;
     Ok(CreatedSmSession { id, ownership })
 }
@@ -482,6 +483,7 @@ pub async fn checkpoint_sm_session_and_acknowledge_observed(
     let ownership = replace_queue_inner(
         &mut transaction,
         id,
+        connection_id,
         &snapshot.unacked,
         acknowledged,
         settled.as_mut(),
@@ -542,7 +544,7 @@ pub async fn suspend_sm_session(
         .await?,
         "suspended SM session lost its deployment capacity lease"
     );
-    replace_queue(&mut transaction, id, &snapshot.unacked, &[]).await?;
+    replace_queue(&mut transaction, id, connection_id, &snapshot.unacked, &[]).await?;
     transaction.commit().await?;
     Ok(true)
 }
@@ -607,7 +609,7 @@ pub async fn suspend_activated_sm_resume_exact(
         connection_id,
     )
     .await?;
-    replace_queue(&mut transaction, id, &snapshot.unacked, &[]).await?;
+    replace_queue(&mut transaction, id, connection_id, &snapshot.unacked, &[]).await?;
     transaction.commit().await?;
     Ok(true)
 }
@@ -720,7 +722,14 @@ pub async fn activate_claimed_sm_session_in_transaction(
         .skip(acknowledged_count)
         .collect::<Vec<_>>();
     validate_queue(&remaining, max_stanzas, max_bytes)?;
-    replace_queue(transaction, session_id, &remaining, &acknowledged).await?;
+    replace_queue(
+        transaction,
+        session_id,
+        connection_id,
+        &remaining,
+        &acknowledged,
+    )
+    .await?;
     let outbound_h = u32::try_from(outbound_h).context("invalid durable SM outbound counter")?;
     Ok(Some(ActivatedSmSession {
         outbound_h,

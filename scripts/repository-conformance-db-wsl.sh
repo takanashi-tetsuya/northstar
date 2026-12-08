@@ -65,6 +65,8 @@ conformance_tests=(
   session::replay_fencing::replay_replacement_preserves_other_resources_and_rejects_stale_tokens
   session::replay_lease_capabilities::a_lease_is_taken_over_only_after_expiry_and_kept_by_its_exact_owner
   session::replay_lease_capabilities::the_lease_capabilities_refuse_malformed_requests
+  session::sm_queue_capabilities::a_suspended_append_is_bounded_idempotent_and_advances_the_counter
+  session::sm_queue_capabilities::a_queue_is_replaced_only_by_the_owning_connection_within_bounds
   session::sm_receipts::sm_checkpoint_receipts_preserve_atomic_queue
   session::sm_receipts::unpersisted_sm_ack_receipts_bind_the_batch
   time_codec::northstar_time_and_chrono_store_and_read_identical_postgres_timestamps_and_dates

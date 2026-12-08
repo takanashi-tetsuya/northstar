@@ -1022,3 +1022,29 @@ The server process still verifies the stored authenticator in constant time.
 replaces the body of `northstar_offline_replay_lease_renew` so the renewal
 time, the new expiry and the liveness check share one clock reading. Its
 callable identity, bounds and grants are unchanged.
+
+[Migration `0187`](../migrations/0187_personal_message_admission_capabilities.sql)
+moves personal message identity admissions behind four runtime-only
+`SECURITY DEFINER` capabilities. Grant reconciliation leaves runtime only
+`SELECT` on `personal_message_admissions`, for retraction target discovery,
+the anti-abuse key rotation fence and offline replay authority.
+`northstar_personal_admission_claim` returns no row for an unknown identity
+kind, a scope outside 1 to 3071 octets, an identity value outside 1 to 1024
+octets, a digest or MAC that is not 32 bytes, a key name that is not 16
+URL-safe characters, or a request without a durable projection. Otherwise it
+admits the identity, or returns the conflicting admission locked with its
+stored scopes, value and evidence; the server process still compares them
+exactly before it treats the message as a replay.
+`northstar_personal_admission_upgrade_legacy` replaces unkeyed evidence only
+for the exact stored legacy digest and never replaces keyed evidence.
+`northstar_personal_admissions_release_account` returns `NULL` for a value
+that is not a bare JID. It removes the admissions whose actor or target scope
+is that bare JID only while the account is quiesced for self-service
+deletion, or inside a live administrator delete-user claim that has issued
+this account's cleanup in the same transaction, and returns `false`
+otherwise. The self-service path binds only the local part to the account,
+since the database does not record the served domain; the account is already
+disabled and pending deletion. `northstar_personal_admissions_expire` returns
+`NULL` for a batch outside 1 to 10000, and otherwise removes at most that
+many admissions with no remaining projection whose delivery ended before both
+the requested cutoff and 720 hours ago.

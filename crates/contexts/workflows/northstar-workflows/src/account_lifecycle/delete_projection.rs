@@ -366,36 +366,36 @@ pub async fn delete_user_with_roster_locked_in_transaction<E: RosterTransactionE
     // so concurrent durable admissions either commit before this transaction
     // or observe the disabled/deleted account; the surrounding transaction
     // also restores these rows if a later teardown step fails.
-    // The scope lookup indexes use a fixed-width domain-separated digest;
-    // retain the exact canonical comparison so an MD5 collision cannot erase
-    // another principal's admission. Lock IDs in one total order before the
-    // delete: two simultaneous account removals for opposite ends of the same
-    // conversation then contend/retry rather than lock the same rows in
-    // actor-vs-target order.
-    let admission_ids = sqlx::query_scalar::<_, Uuid>(
-        "SELECT admission.id
-           FROM personal_message_admissions admission
-          WHERE (
-                    pg_catalog.md5('northstar:personal-admission-scope:v1:' || admission.actor_scope)
-                      = pg_catalog.md5('northstar:personal-admission-scope:v1:' || $1)
-                AND admission.actor_scope=$1
-                )
-             OR (
-                    pg_catalog.md5('northstar:personal-admission-scope:v1:' || admission.target_scope)
-                      = pg_catalog.md5('northstar:personal-admission-scope:v1:' || $1)
-                AND admission.target_scope=$1
-                )
-          ORDER BY admission.id
-          FOR UPDATE",
-    )
-    .bind(&account)
-    .fetch_all(&mut **transaction)
-    .await?;
-    if !admission_ids.is_empty() {
-        sqlx::query("DELETE FROM personal_message_admissions WHERE id = ANY($1)")
-            .bind(&admission_ids)
-            .execute(&mut **transaction)
-            .await?;
+    // Migration 0187's capability releases them in one total id order after
+    // proving this deletion's authority: the account is quiesced for
+    // self-service deletion, or the administrator's live delete-user claim
+    // issued this exact account's cleanup earlier in this transaction.
+    #[cfg(any(test, feature = "test-support"))]
+    let release_by_capability = !unaudited_test_delete;
+    #[cfg(not(any(test, feature = "test-support")))]
+    let release_by_capability = true;
+    if release_by_capability {
+        let fence = admin_fence.as_ref();
+        let released: Option<bool> = sqlx::query_scalar(
+            "SELECT northstar_personal_admissions_release_account($1,$2,$3,$4,$5,$6,$7)",
+        )
+        .bind(user_id)
+        .bind(&account)
+        .bind(fence.map(|fence| fence.claim_token))
+        .bind(fence.map(|fence| fence.actor_id))
+        .bind(fence.map(|fence| fence.actor_username))
+        .bind(fence.map(|fence| fence.actor_generation))
+        .bind(fence.map(|fence| fence.target_digest))
+        .fetch_one(&mut **transaction)
+        .await?;
+        anyhow::ensure!(
+            released == Some(true),
+            "account deletion authority refused the personal admission release"
+        );
+    }
+    #[cfg(any(test, feature = "test-support"))]
+    if !release_by_capability {
+        release_unaudited_test_admissions(transaction, &account).await?;
     }
     // Fences every live room incarnation the account owns before its user row is erased.
     northstar_room_postgres::cluster_muc::revoke_cluster_muc_account_in_tx(
@@ -458,6 +458,23 @@ pub async fn delete_user_with_roster_locked_in_transaction<E: RosterTransactionE
         fanout,
         federated_cancellations,
     })
+}
+
+/// An unaudited test deletion has no deletion authority for the capability
+/// to prove; its privileged fixture role removes the admissions directly.
+#[cfg(any(test, feature = "test-support"))]
+async fn release_unaudited_test_admissions(
+    transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    account: &str,
+) -> Result<()> {
+    sqlx::query(
+        "DELETE FROM personal_message_admissions
+          WHERE actor_scope=$1 OR target_scope=$1",
+    )
+    .bind(account)
+    .execute(&mut **transaction)
+    .await?;
+    Ok(())
 }
 
 /// Cancel, in the locked `contact`'s roster, the directions the deleted

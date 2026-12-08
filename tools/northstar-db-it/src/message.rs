@@ -7,6 +7,7 @@ mod commit_authorization;
 mod direct_spool_wake_repository;
 mod message_repository;
 mod offline_admission_capabilities;
+mod personal_admission_capabilities;
 mod processing_policy;
 mod push;
 mod push_authority;

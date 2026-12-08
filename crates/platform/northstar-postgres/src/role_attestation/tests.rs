@@ -215,6 +215,18 @@ fn embedded_capability_manifest_is_complete_and_partitioned() {
             });
         assert_eq!(workloads[index], "runtime");
     }
+    for signature in [
+        "northstar_personal_admission_claim(uuid,text,text,text,text,text,bytea,text,bytea,uuid,uuid,uuid,uuid)",
+        "northstar_personal_admission_upgrade_legacy(uuid,bytea,text,bytea)",
+        "northstar_personal_admissions_release_account(uuid,text,text,uuid,text,int8,bytea)",
+        "northstar_personal_admissions_expire(timestamptz,int8)",
+    ] {
+        let index = signatures
+            .iter()
+            .position(|candidate| candidate == signature)
+            .unwrap_or_else(|| panic!("personal message admission capability {signature} is absent"));
+        assert_eq!(workloads[index], "runtime");
+    }
     assert!(signatures
         .iter()
         .all(|signature| signature.contains('(') && signature.ends_with(')')));
@@ -352,8 +364,8 @@ fn embedded_migration_ledger_is_complete_and_preserves_intentional_gaps() {
     // The ledger has one intentional historical gap (0021).  Keep this
     // assertion exact so adding a migration requires reviewing both the
     // embedded capability manifest and its attestation expectation.
-    assert_eq!(manifest.versions.last(), Some(&186));
-    assert_eq!(manifest.versions.len(), 185);
+    assert_eq!(manifest.versions.last(), Some(&187));
+    assert_eq!(manifest.versions.len(), 186);
     assert!(!manifest.versions.contains(&21));
     assert!(manifest
         .checksum_hex

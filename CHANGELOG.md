@@ -454,6 +454,15 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
 - Renew an offline replay lease at one database instant (migration 0186).
   The renewal from migration 0181 read the clock twice, so a renewed lease
   outlived its requested lifetime by a few microseconds.
+- Admit, upgrade, release and expire personal message identities only
+  through typed database functions; the runtime database login keeps read
+  access to the admissions and loses its write access (migration 0187). A
+  compromised server process can no longer admit an identity without a keyed
+  authenticator and a durable projection, replace keyed evidence, remove an
+  account's admissions outside that account's deletion, or expire an
+  admission that still has a projection or whose delivery ended less than 720
+  hours ago. Upgrade every node together: an older node fails to accept a
+  chat message that carries an identity once grants are reconciled.
 
 ## [0.2.0] - Release notes (publication date: GitHub Releases)
 

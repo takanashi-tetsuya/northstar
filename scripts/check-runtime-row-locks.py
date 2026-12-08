@@ -137,7 +137,7 @@ NON_RUNTIME_WRITES: dict[str, tuple[str, dict[str, int]]] = {
     ),
     "crates/contexts/workflows/northstar-workflows/src/identity_migration/remaining_identity.rs": (
         IDENTITY_MIGRATION,
-        {"INSERT jid_identity_migrations": 1},
+        {"INSERT jid_identity_migrations": 1, "UPDATE personal_message_admissions": 1},
     ),
     "crates/contexts/workflows/northstar-workflows/src/identity_migration/session_identity.rs": (
         IDENTITY_MIGRATION,

@@ -3626,6 +3626,159 @@ PSQL
 [[ "$offline_admission_capability_flow_ok" == $'t\nt' ]] \
   || fail '0185 offline message admission capabilities or the 0184 delivery trigger misbehaved'
 
+# Migration 0187: only runtime executes the four personal message admission
+# capabilities, which the migrator owns, pinned to the installation schema;
+# runtime keeps only SELECT on personal_message_admissions.
+personal_admission_capability_acl_ok=$(control_psql --dbname="$database_name" \
+  --tuples-only --no-align <<'PSQL'
+SELECT pg_catalog.count(*)=4
+   AND pg_catalog.bool_and(
+         routine.prosecdef
+     AND routine.provolatile='v'
+     AND pg_catalog.pg_get_userbyid(routine.proowner)='northstar_migrator'
+     AND routine.proconfig=ARRAY['search_path=pg_catalog, public, pg_temp']::pg_catalog.text[]
+     AND pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
+     AND NOT EXISTS (
+       SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
+        WHERE acl.grantee=0 OR (acl.grantee<>routine.proowner AND NOT (
+          pg_catalog.pg_get_userbyid(acl.grantee)='northstar_runtime'
+          AND acl.privilege_type='EXECUTE' AND NOT acl.is_grantable
+        ))
+     )
+   )
+   AND pg_catalog.has_table_privilege(
+         'northstar_runtime','public.personal_message_admissions','SELECT')
+   AND NOT EXISTS (
+     SELECT 1
+       FROM pg_catalog.unnest(ARRAY[
+         'INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER'
+       ]::pg_catalog.text[]) AS privilege(name)
+      WHERE pg_catalog.has_table_privilege(
+        'northstar_runtime','public.personal_message_admissions',privilege.name)
+   )
+  FROM pg_catalog.pg_proc routine
+ WHERE routine.oid IN (
+   'public.northstar_personal_admission_claim(uuid,text,text,text,text,text,bytea,text,bytea,uuid,uuid,uuid,uuid)'::pg_catalog.regprocedure,
+   'public.northstar_personal_admission_upgrade_legacy(uuid,bytea,text,bytea)'::pg_catalog.regprocedure,
+   'public.northstar_personal_admissions_release_account(uuid,text,text,uuid,text,int8,bytea)'::pg_catalog.regprocedure,
+   'public.northstar_personal_admissions_expire(timestamptz,int8)'::pg_catalog.regprocedure
+ );
+PSQL
+)
+[[ "$personal_admission_capability_acl_ok" == 't' ]] \
+  || fail '0187 personal message admission capabilities are not exact runtime-only definers'
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime raw personal admission insertion' \
+  "INSERT INTO public.personal_message_admissions(id,identity_kind,actor_scope_raw,actor_scope,target_scope,identity_value,identity_digest,delivery_completed_at,payload_digest) SELECT '00000000-0000-0000-0000-0000000f0701','local-origin','a@ci.invalid','a@ci.invalid','b@ci.invalid','ci',pg_catalog.decode(pg_catalog.repeat('00',32),'hex'),pg_catalog.clock_timestamp(),pg_catalog.decode(pg_catalog.repeat('00',32),'hex') WHERE false"
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime raw personal admission rewrite' \
+  'UPDATE public.personal_message_admissions SET delivery_completed_at=NULL WHERE false'
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime raw personal admission removal' \
+  'DELETE FROM public.personal_message_admissions WHERE false'
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime personal admission row lock' \
+  'SELECT id FROM public.personal_message_admissions WHERE false FOR UPDATE'
+# Runtime spools a message and admits a personal identity for it; a replay
+# returns the locked original, malformed requests are refused, an account
+# that is not being deleted keeps its admissions, and the retention grace
+# outlives the 0184 delivery trigger that detaches the spooled message.
+control_psql --dbname="$database_name" --quiet <<'PSQL'
+INSERT INTO public.users(id,username,password_hash) VALUES
+  ('11111111-1111-4111-8111-111111111187','northstar_ci_personal_admission','ci-only-placeholder');
+PSQL
+personal_admission_capability_flow_ok=$(psql_as "$runtime_role" "$runtime_password" \
+  --quiet --tuples-only --no-align <<'PSQL'
+INSERT INTO public.offline_messages(id,recipient_id,sender_jid,stanza)
+VALUES ('11111111-1111-4111-8111-111111118701',
+        '11111111-1111-4111-8111-111111111187',
+        'ci@ci.northstar.invalid','<message/>');
+SELECT (SELECT claim.admitted
+          FROM public.northstar_personal_admission_claim(
+               '11111111-1111-4111-8111-111111118711','local-origin',
+               'ci@ci.northstar.invalid','ci@ci.northstar.invalid',
+               'northstar_ci_personal_admission@ci.northstar.invalid','ci-origin',
+               pg_catalog.decode(pg_catalog.repeat('87',32),'hex'),'ci_key_012345678',
+               pg_catalog.decode(pg_catalog.repeat('01',32),'hex'),
+               NULL,NULL,'11111111-1111-4111-8111-111111118701',NULL) AS claim)
+   AND (SELECT NOT claim.admitted
+               AND claim.admission_id='11111111-1111-4111-8111-111111118711'
+               AND claim.stored_value='ci-origin'
+               AND claim.stored_key_id='ci_key_012345678'
+          FROM public.northstar_personal_admission_claim(
+               '11111111-1111-4111-8111-111111118712','local-origin',
+               'ci@ci.northstar.invalid','ci@ci.northstar.invalid',
+               'northstar_ci_personal_admission@ci.northstar.invalid','ci-origin',
+               pg_catalog.decode(pg_catalog.repeat('87',32),'hex'),'ci_key_012345678',
+               pg_catalog.decode(pg_catalog.repeat('02',32),'hex'),
+               NULL,NULL,'11111111-1111-4111-8111-111111118701',NULL) AS claim)
+   AND (SELECT pg_catalog.count(*) FROM public.northstar_personal_admission_claim(
+               '11111111-1111-4111-8111-111111118713','local-origin',
+               'ci@ci.northstar.invalid','ci@ci.northstar.invalid',
+               'northstar_ci_personal_admission@ci.northstar.invalid','ci-other',
+               pg_catalog.decode(pg_catalog.repeat('88',32),'hex'),'ci_key_012345678',
+               pg_catalog.decode(pg_catalog.repeat('01',32),'hex'),
+               NULL,NULL,NULL,NULL))=0
+   AND (SELECT pg_catalog.count(*) FROM public.northstar_personal_admission_claim(
+               '11111111-1111-4111-8111-111111118713','local-origin',
+               'ci@ci.northstar.invalid','ci@ci.northstar.invalid',
+               'northstar_ci_personal_admission@ci.northstar.invalid','ci-other',
+               pg_catalog.decode(pg_catalog.repeat('88',32),'hex'),'short',
+               pg_catalog.decode(pg_catalog.repeat('01',32),'hex'),
+               NULL,NULL,'11111111-1111-4111-8111-111111118701',NULL))=0
+   AND NOT public.northstar_personal_admission_upgrade_legacy(
+               '11111111-1111-4111-8111-111111118711',
+               pg_catalog.decode(pg_catalog.repeat('87',32),'hex'),'ci_key_012345678',
+               pg_catalog.decode(pg_catalog.repeat('01',32),'hex'))
+   AND public.northstar_personal_admission_upgrade_legacy(
+               '11111111-1111-4111-8111-111111118711',
+               pg_catalog.decode(pg_catalog.repeat('87',31),'hex'),'ci_key_012345678',
+               pg_catalog.decode(pg_catalog.repeat('01',32),'hex')) IS NULL
+   AND NOT public.northstar_personal_admissions_release_account(
+               '11111111-1111-4111-8111-111111111187',
+               'northstar_ci_personal_admission@ci.northstar.invalid',
+               NULL,NULL,NULL,NULL,NULL)
+   AND public.northstar_personal_admissions_release_account(
+               '11111111-1111-4111-8111-111111111187',
+               'northstar_ci_personal_admission@ci.northstar.invalid/res',
+               NULL,NULL,NULL,NULL,NULL) IS NULL
+   AND public.northstar_personal_admissions_expire(pg_catalog.clock_timestamp(),0) IS NULL
+   AND public.northstar_personal_admissions_expire(pg_catalog.clock_timestamp(),10001) IS NULL;
+DELETE FROM public.offline_messages
+ WHERE recipient_id='11111111-1111-4111-8111-111111111187';
+SELECT public.northstar_personal_admissions_expire(pg_catalog.clock_timestamp(),10000)=0
+   AND (SELECT admission.offline_message_id IS NULL
+               AND admission.delivery_completed_at IS NOT NULL
+          FROM public.personal_message_admissions AS admission
+         WHERE admission.id='11111111-1111-4111-8111-111111118711');
+PSQL
+)
+[[ "$personal_admission_capability_flow_ok" == $'t\nt' ]] \
+  || fail '0187 personal message admission capabilities or the 0184 delivery trigger misbehaved'
+# Once the account is quiesced for deletion, runtime releases its admissions.
+control_psql --dbname="$database_name" --quiet <<'PSQL'
+UPDATE public.users SET is_disabled=TRUE
+ WHERE id='11111111-1111-4111-8111-111111111187';
+INSERT INTO public.account_deletion_requests(user_id)
+VALUES ('11111111-1111-4111-8111-111111111187');
+PSQL
+personal_admission_release_ok=$(psql_as "$runtime_role" "$runtime_password" \
+  --quiet --tuples-only --no-align <<'PSQL'
+SELECT public.northstar_personal_admissions_release_account(
+         '11111111-1111-4111-8111-111111111187',
+         'northstar_ci_personal_admission@ci.northstar.invalid',
+         NULL,NULL,NULL,NULL,NULL)
+   AND NOT EXISTS (
+     SELECT 1 FROM public.personal_message_admissions
+      WHERE id='11111111-1111-4111-8111-111111118711');
+PSQL
+)
+[[ "$personal_admission_release_ok" == 't' ]] \
+  || fail '0187 personal admission release refused a quiesced account deletion'
+
 users_acl_ok=$(control_psql --dbname="$database_name" --tuples-only --no-align <<'PSQL'
 SELECT pg_catalog.has_table_privilege('northstar_runtime','public.users','SELECT')
    AND NOT pg_catalog.has_table_privilege('northstar_runtime','public.users','INSERT')

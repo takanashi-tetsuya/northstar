@@ -1,4 +1,4 @@
-use anyhow::Result;
+use anyhow::{Context, Result};
 use northstar_time::{DateTime, Duration, Utc};
 use sqlx::PgPool;
 
@@ -92,22 +92,10 @@ pub fn retention_delete_sql(store: RetentionStore) -> &'static str {
              USING expired
              WHERE message.id = expired.id"
         }
+        // Migration 0187: the capability waits for every projection to end
+        // and never shortens the fixed 720-hour replay grace.
         RetentionStore::PersonalDeliveryAdmissions => {
-            "WITH expired AS MATERIALIZED (
-                 SELECT id FROM personal_message_admissions
-                 WHERE sender_archive_id IS NULL
-                   AND recipient_archive_id IS NULL
-                   AND offline_message_id IS NULL
-                   AND s2s_outbox_id IS NULL
-                   AND delivery_completed_at IS NOT NULL
-                   AND delivery_completed_at < $1
-                 ORDER BY delivery_completed_at, id
-                 LIMIT $2
-                 FOR UPDATE SKIP LOCKED
-             )
-             DELETE FROM personal_message_admissions AS admission
-             USING expired
-             WHERE admission.id = expired.id"
+            "SELECT northstar_personal_admissions_expire($1,$2)"
         }
     }
 }
@@ -217,6 +205,15 @@ pub async fn purge_retention_batch(
     batch_size: i64,
 ) -> Result<u64> {
     let batch_size = batch_size.clamp(1, 10_000);
+    if store == RetentionStore::PersonalDeliveryAdmissions {
+        let expired: Option<i64> = sqlx::query_scalar(retention_delete_sql(store))
+            .bind(cutoff)
+            .bind(batch_size)
+            .fetch_one(pool)
+            .await?;
+        let expired = expired.context("personal admission expiry refused its batch")?;
+        return Ok(u64::try_from(expired)?);
+    }
     Ok(sqlx::query(retention_delete_sql(store))
         .bind(cutoff)
         .bind(batch_size)

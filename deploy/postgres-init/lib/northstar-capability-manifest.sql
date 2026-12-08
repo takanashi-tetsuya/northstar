@@ -14,7 +14,7 @@ CREATE TEMPORARY TABLE northstar_capability_manifest (
   workload pg_catalog.text NOT NULL
     CHECK (workload IN ('runtime','storage','command','private')),
   origin pg_catalog.text NOT NULL
-    CHECK (origin IN ('baseline-0111','0112','0113','0114','0126','0127','0128','0131','0144','0145','0146','0149','0150','0151','0153','0154','0155','0156','0157','0161','0162','0170','0171','0173','0174','0175','0176','0177','0178','0179','0180','0181','0182','0183','0184','0185'))
+    CHECK (origin IN ('baseline-0111','0112','0113','0114','0126','0127','0128','0131','0144','0145','0146','0149','0150','0151','0153','0154','0155','0156','0157','0161','0162','0170','0171','0173','0174','0175','0176','0177','0178','0179','0180','0181','0182','0183','0184','0185','0187'))
 );
 
 INSERT INTO pg_temp.northstar_capability_manifest(signature,workload,origin)
@@ -261,7 +261,11 @@ VALUES
   ('preserve_personal_message_s2s_identity()','private','0184'),
   ('northstar_offline_admission_lock(bytea)','runtime','0185'),
   ('northstar_offline_admission_reserve(bytea,text,uuid,uuid,bytea,int8)','runtime','0185'),
-  ('northstar_offline_admissions_expire(int8)','runtime','0185');
+  ('northstar_offline_admissions_expire(int8)','runtime','0185'),
+  ('northstar_personal_admission_claim(uuid,text,text,text,text,text,bytea,text,bytea,uuid,uuid,uuid,uuid)','runtime','0187'),
+  ('northstar_personal_admission_upgrade_legacy(uuid,bytea,text,bytea)','runtime','0187'),
+  ('northstar_personal_admissions_release_account(uuid,text,text,uuid,text,int8,bytea)','runtime','0187'),
+  ('northstar_personal_admissions_expire(timestamptz,int8)','runtime','0187');
 
 -- Complete, positive table-level privilege manifest for the runtime login.
 -- Every final public application table (plus sqlx's ledger) appears exactly
@@ -354,7 +358,7 @@ VALUES
   ('federation_runtime_rules',TRUE,FALSE,FALSE,FALSE,'0048'),
   ('muc_origin_admissions',TRUE,TRUE,TRUE,TRUE,'0049'),
   ('upload_cleanup_queue',FALSE,FALSE,FALSE,FALSE,'0050'),
-  ('personal_message_admissions',TRUE,TRUE,TRUE,TRUE,'0051'),
+  ('personal_message_admissions',TRUE,FALSE,FALSE,FALSE,'0051'),
   ('admin_runtime_settings',TRUE,TRUE,TRUE,TRUE,'0052'),
   ('admin_service_control',TRUE,FALSE,FALSE,FALSE,'0052'),
   ('mix_participant_preferences',TRUE,TRUE,TRUE,TRUE,'0055'),

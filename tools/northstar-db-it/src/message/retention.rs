@@ -35,17 +35,40 @@ fn zero_disables_cleanup_and_the_cutoff_is_strictly_age_based() {
 
 #[test]
 fn every_cleanup_statement_is_bounded_lock_skipping_and_evidence_safe() {
+    assert_eq!(
+        retention_delete_sql(RetentionStore::PersonalDeliveryAdmissions),
+        "SELECT northstar_personal_admissions_expire($1,$2)"
+    );
+    let capability =
+        include_str!("../../../../migrations/0187_personal_message_admission_capabilities.sql")
+            .split("CREATE FUNCTION northstar_personal_admissions_expire(")
+            .nth(1)
+            .and_then(|tail| tail.split("$northstar_personal_admissions_expire$;").next())
+            .expect("personal admission expiry capability");
+    for evidence in [
+        "ORDER BY admission.delivery_completed_at,admission.id",
+        "LIMIT batch_limit",
+        "FOR UPDATE SKIP LOCKED",
+        "INTERVAL '720 hours'",
+        "admission.sender_archive_id IS NULL",
+        "admission.recipient_archive_id IS NULL",
+        "admission.offline_message_id IS NULL",
+        "admission.s2s_outbox_id IS NULL",
+    ] {
+        assert!(
+            capability.contains(evidence),
+            "admission expiry must keep {evidence}"
+        );
+    }
     for store in [
         RetentionStore::PersonalMam,
         RetentionStore::MucMam,
         RetentionStore::OfflineMessages,
-        RetentionStore::PersonalDeliveryAdmissions,
     ] {
         let sql = retention_delete_sql(store);
         assert!(
             sql.contains("ORDER BY archive.created_at, archive.id")
                 || sql.contains("ORDER BY message.created_at, message.id")
-                || sql.contains("ORDER BY delivery_completed_at, id")
         );
         assert!(sql.contains("LIMIT $2"));
         assert!(
@@ -69,23 +92,8 @@ fn every_cleanup_statement_is_bounded_lock_skipping_and_evidence_safe() {
             assert!(sql.contains("delivery_claim_expires_at"));
             assert!(sql.contains("FOR UPDATE OF message SKIP LOCKED"));
         }
-        if store == RetentionStore::PersonalDeliveryAdmissions {
-            for projection in [
-                "sender_archive_id IS NULL",
-                "recipient_archive_id IS NULL",
-                "offline_message_id IS NULL",
-                "s2s_outbox_id IS NULL",
-            ] {
-                assert!(
-                    sql.contains(projection),
-                    "admission expiry must wait for projection: {projection}"
-                );
-            }
-        }
-        if store != RetentionStore::PersonalDeliveryAdmissions {
-            assert!(sql.contains("legal_holds"));
-            assert!(sql.contains("released_at IS NULL"));
-        }
+        assert!(sql.contains("legal_holds"));
+        assert!(sql.contains("released_at IS NULL"));
     }
 }
 

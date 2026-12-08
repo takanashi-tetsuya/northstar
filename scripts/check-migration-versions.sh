@@ -2389,6 +2389,44 @@ if grep -Eiq '^[[:space:]]*(GRANT|TRUNCATE|DROP)\b|CREATE[[:space:]]+(TABLE|TRIG
     exit 1
 fi
 echo "migration 0186 renews an offline replay lease at one instant"
+personal_admission_migration="migrations/0187_personal_message_admission_capabilities.sql"
+personal_admission_sql=$(tr -s '[:space:]' ' ' < "$personal_admission_migration")
+for required_fragment in \
+    'CREATE FUNCTION northstar_personal_admission_claim( requested_id UUID, requested_kind TEXT, requested_actor_raw TEXT, requested_actor TEXT, requested_target TEXT, requested_value TEXT, requested_digest BYTEA, requested_key_id TEXT, requested_mac BYTEA, requested_sender_archive UUID, requested_recipient_archive UUID, requested_offline_message UUID, requested_s2s_outbox UUID ) RETURNS TABLE (' \
+    ') LANGUAGE plpgsql VOLATILE SECURITY DEFINER AS $northstar_personal_admission_claim$' \
+    'CREATE FUNCTION northstar_personal_admission_upgrade_legacy( requested_id UUID, requested_legacy_digest BYTEA, requested_key_id TEXT, requested_mac BYTEA ) RETURNS BOOLEAN LANGUAGE plpgsql VOLATILE SECURITY DEFINER' \
+    'CREATE FUNCTION northstar_personal_admissions_release_account( requested_user UUID, requested_account TEXT, admin_claim_token TEXT, admin_actor UUID, admin_actor_username TEXT, admin_generation BIGINT, admin_target_digest BYTEA ) RETURNS BOOLEAN LANGUAGE plpgsql VOLATILE SECURITY DEFINER' \
+    'CREATE FUNCTION northstar_personal_admissions_expire( requested_cutoff TIMESTAMPTZ, batch_limit BIGINT ) RETURNS BIGINT LANGUAGE plpgsql VOLATILE SECURITY DEFINER' \
+    'OR requested_key_id !~ '"'"'^[A-Za-z0-9_-]{16}$'"'"'' \
+    'AND requested_offline_message IS NULL AND requested_s2s_outbox IS NULL) THEN RETURN; END IF;' \
+    'DO NOTHING RETURNING admission.id INTO inserted_id;' \
+    'AND admission.payload_digest = requested_legacy_digest;' \
+    'IF NOT locked_disabled OR NOT EXISTS ( SELECT 1 FROM account_deletion_requests request WHERE request.user_id = requested_user ) THEN RETURN FALSE;' \
+    ''"'"'http://jabber.org/protocol/admin#delete-user'"'"',admin_target_digest);' \
+    'AND effect.kind = '"'"'account_generation'"'"' AND effect.user_id = requested_user AND effect.bare_jid = requested_account;' \
+    'ORDER BY admission.id FOR UPDATE )' \
+    'pg_catalog.clock_timestamp() - INTERVAL '"'"'720 hours'"'"'' \
+    'OR batch_limit NOT BETWEEN 1 AND 10000 THEN RETURN NULL;' \
+    'LIMIT batch_limit FOR UPDATE SKIP LOCKED' \
+    'ALTER FUNCTION %I.%s SECURITY DEFINER SET search_path TO pg_catalog, %I, pg_temp' \
+    'REVOKE ALL ON FUNCTION %I.%s FROM PUBLIC'
+do
+    if ! printf '%s\n' "$personal_admission_sql" | grep -Fq "$required_fragment"; then
+        echo "migration 0187 personal message admission capability is missing: $required_fragment" >&2
+        exit 1
+    fi
+done
+# The capabilities insert one admission, upgrade one legacy authenticator and
+# remove admissions for an account deletion and for retention.
+if grep -Eiq '^[[:space:]]*(GRANT|TRUNCATE|DROP)\b|CREATE[[:space:]]+(TABLE|TRIGGER|PROCEDURE)\b|ALTER[[:space:]]+TABLE\b' "$personal_admission_migration" \
+    || [ "$(grep -Fo 'INSERT INTO personal_message_admissions ' "$personal_admission_migration" | wc -l)" -ne 1 ] \
+    || [ "$(grep -Fo 'UPDATE personal_message_admissions ' "$personal_admission_migration" | wc -l)" -ne 1 ] \
+    || [ "$(grep -Fo 'DELETE FROM personal_message_admissions ' "$personal_admission_migration" | wc -l)" -ne 2 ] \
+    || [ "$(grep -v '^[[:space:]]*--' "$personal_admission_migration" | grep -Eo '(INSERT INTO|UPDATE|DELETE FROM) [a-z_]+' | wc -l)" -ne 4 ]; then
+    echo "migration 0187 must only add the personal message admission capabilities" >&2
+    exit 1
+fi
+echo "migration 0187 moves personal message admissions behind typed capabilities"
 
 # Versions 0001-0013 form the published 0.1.0 baseline that predates the 0.2.0
 # development line. They are immutable: SQLx will reject changed content in an

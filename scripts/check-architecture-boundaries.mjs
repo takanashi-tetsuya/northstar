@@ -2026,11 +2026,19 @@ const personalHistoryIdentityBody = structBody(
 if (/^\s*(?:pub\s+)?payload\s*:/m.test(personalHistoryIdentityBody)) {
   throw new Error('PersonalHistoryIdentity must carry authenticators, never plaintext payload');
 }
-const personalAdmissionInserts = [...archiveRepositorySource.matchAll(
-  /INSERT\s+INTO\s+personal_message_admissions\s*\(([^)]*)\)/gsi,
+// Migration 0187 owns the only personal admission insert; the repository
+// reaches it through the typed claim capability.
+if (/INSERT\s+INTO\s+personal_message_admissions\b/i.test(archiveRepositorySource)) {
+  throw new Error('archive repository must admit personal identities only through northstar_personal_admission_claim');
+}
+if (!/\bnorthstar_personal_admission_claim\s*\(/.test(archiveRepositorySource)) {
+  throw new Error('archive repository lost its personal admission claim capability');
+}
+const personalAdmissionInserts = [...read('migrations/0187_personal_message_admission_capabilities.sql').matchAll(
+  /INSERT\s+INTO\s+personal_message_admissions(?:\s+AS\s+\w+)?\s*\(([^)]*)\)/gsi,
 )];
 if (personalAdmissionInserts.length !== 1) {
-  throw new Error(`archive repository must have one reviewed personal admission insert, found ${personalAdmissionInserts.length}`);
+  throw new Error(`migration 0187 must have one reviewed personal admission insert, found ${personalAdmissionInserts.length}`);
 }
 const personalAdmissionInsertColumns = personalAdmissionInserts[0][1];
 for (const keyedColumn of ['payload_key_id', 'payload_mac']) {

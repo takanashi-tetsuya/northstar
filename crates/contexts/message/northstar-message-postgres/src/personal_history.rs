@@ -326,25 +326,19 @@ pub async fn claim_personal_admission_in_transaction(
 ) -> Result<Option<Vec<Uuid>>> {
     let admission_id = Uuid::new_v4();
     let primary_authenticator = identity.payload_authenticators.primary();
-    let inserted = sqlx::query(
-        "INSERT INTO personal_message_admissions
-         (id,identity_kind,actor_scope_raw,actor_scope,target_scope,
-          identity_value,identity_digest,payload_key_id,payload_mac,
-          sender_archive_id,recipient_archive_id,offline_message_id,s2s_outbox_id)
-         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
-         ON CONFLICT (
-            identity_kind,
-            (pg_catalog.md5(
-                'northstar:personal-admission-actor-scope:v1:'::pg_catalog.text
-                || actor_scope::pg_catalog.text
-            )),
-            (pg_catalog.md5(
-                'northstar:personal-admission-target-scope:v1:'::pg_catalog.text
-                || target_scope::pg_catalog.text
-            )),
-            identity_digest
-         )
-         DO NOTHING",
+    // Migration 0187: runtime records an admission only through this
+    // capability. It inserts a new identity, or returns the conflicting row
+    // locked for the exact replay comparison below.
+    let row = sqlx::query(
+        "SELECT admitted,admission_id AS id,
+                stored_actor_raw AS actor_scope_raw,stored_actor AS actor_scope,
+                stored_target AS target_scope,stored_value AS identity_value,
+                stored_key_id AS payload_key_id,stored_mac AS payload_mac,
+                stored_legacy_digest AS payload_digest,
+                stored_sender_archive AS sender_archive_id,
+                stored_recipient_archive AS recipient_archive_id
+           FROM northstar_personal_admission_claim(
+                $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)",
     )
     .bind(admission_id)
     .bind(identity.kind)
@@ -359,43 +353,14 @@ pub async fn claim_personal_admission_in_transaction(
     .bind(projections.recipient_archive_id)
     .bind(projections.offline_message_id)
     .bind(projections.s2s_outbox_id)
-    .execute(&mut **transaction)
-    .await?
-    .rows_affected()
-        == 1;
-    if !inserted {
-        let row = sqlx::query(
-            "SELECT id,actor_scope_raw,actor_scope,target_scope,identity_value,
-                    payload_key_id,payload_mac,payload_digest,
-                    sender_archive_id,recipient_archive_id
-               FROM personal_message_admissions
-              WHERE identity_kind=$1
-                AND pg_catalog.md5(
-                      'northstar:personal-admission-actor-scope:v1:'::pg_catalog.text
-                      || actor_scope::pg_catalog.text
-                    ) = pg_catalog.md5(
-                      'northstar:personal-admission-actor-scope:v1:'::pg_catalog.text
-                      || $2::pg_catalog.text
-                    )
-                AND pg_catalog.md5(
-                      'northstar:personal-admission-target-scope:v1:'::pg_catalog.text
-                      || target_scope::pg_catalog.text
-                    ) = pg_catalog.md5(
-                      'northstar:personal-admission-target-scope:v1:'::pg_catalog.text
-                      || $3::pg_catalog.text
-                    )
-                AND identity_digest=$4
-              FOR UPDATE",
-        )
-        .bind(identity.kind)
-        .bind(actor_scope)
-        .bind(target_scope)
-        .bind(identity_digest)
-        .fetch_optional(&mut **transaction)
-        .await?;
-        let Some(row) = row else {
-            anyhow::bail!("personal history identity conflict row disappeared during admission");
-        };
+    .fetch_optional(&mut **transaction)
+    .await?;
+    let Some(row) = row else {
+        anyhow::bail!(
+            "personal admission was refused or its conflicting row disappeared during admission"
+        );
+    };
+    if !row.get::<bool, _>("admitted") {
         let stored_key_id = row.get::<Option<String>, _>("payload_key_id");
         let stored_mac = row.get::<Option<Vec<u8>>, _>("payload_mac");
         let legacy_digest = row.get::<Option<Vec<u8>>, _>("payload_digest");
@@ -430,19 +395,19 @@ pub async fn claim_personal_admission_in_transaction(
             return Err(PersonalHistoryIdentityConflict.into());
         }
         if legacy_exact {
-            let upgraded = sqlx::query(
-                "UPDATE personal_message_admissions
-                    SET payload_key_id=$2,payload_mac=$3,payload_digest=NULL
-                  WHERE id=$1 AND payload_key_id IS NULL AND payload_mac IS NULL
-                    AND payload_digest IS NOT NULL",
+            // The capability replaces only the exact legacy digest proven
+            // above with the keyed authenticator.
+            let upgraded: Option<bool> = sqlx::query_scalar(
+                "SELECT northstar_personal_admission_upgrade_legacy($1,$2,$3,$4)",
             )
             .bind(row.get::<Uuid, _>("id"))
+            .bind(identity.legacy_payload_digest.as_slice())
             .bind(primary_authenticator.key_id())
             .bind(primary_authenticator.mac().as_slice())
-            .execute(&mut **transaction)
+            .fetch_one(&mut **transaction)
             .await?;
             anyhow::ensure!(
-                upgraded.rows_affected() == 1,
+                upgraded == Some(true),
                 "legacy personal history evidence changed while locked"
             );
         }

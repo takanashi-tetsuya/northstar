@@ -343,9 +343,16 @@ and Docker artifacts and their provenance. They do not repeat source CI.
 - [ ] Apply [migration `0186`](../migrations/0186_offline_replay_lease_renew_instant.sql)
   and verify that `northstar_offline_replay_lease_renew` keeps its runtime
   `EXECUTE` grant and pinned search path.
+- [ ] Apply [migration `0187`](../migrations/0187_personal_message_admission_capabilities.sql),
+  reconcile exact grants, verify that runtime holds `EXECUTE` on the four
+  `northstar_personal_admission*` capabilities and only `SELECT` on
+  `personal_message_admissions`, and upgrade every node together: older
+  processes write admissions directly and fail to accept messages that carry
+  an identity, delete accounts and expire delivery tombstones after grant
+  reconciliation.
 - [ ] Run `cargo run --release --locked -- migrate` using only the migrator
-  identity and verify all 185 migrations from `0001` through the current
-  repository maximum `0186`, with `0021` as the sole intentional gap.
+  identity and verify all 186 migrations from `0001` through the current
+  repository maximum `0187`, with `0021` as the sole intentional gap.
 - [ ] Start the final runtime identity and prove startup performs only ledger,
   checksum and authority verification.
 - [ ] Budget one additional PostgreSQL connection per process for the

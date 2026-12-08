@@ -295,6 +295,7 @@ S34 後（[工程結構藍圖](engineering-structure.zh-TW.md) 5.30）：`Server
   寫入 runtime 唯讀的表。其餘領域依路線圖 5.7 的順序進行。
 - S60 後（5.56）：登入 epoch、帳號刪除租約與邀請也只經 typed capability 寫入與加鎖；認證領域剩下 OMEMO 復原。
 - S61 後（5.57）：OMEMO 復原也只經 typed capability 寫入與加鎖，認證領域完成；下一個領域是訊息。
+- S62 後（5.58）：推播註冊與封存偏好只經 typed capability 寫入與加鎖；訊息領域剩下熱路徑的離線佇列、個人封存與遞送准入。
 
 ## 5. 遷移順序
 
@@ -341,6 +342,7 @@ S34 後（[工程結構藍圖](engineering-structure.zh-TW.md) 5.30）：`Server
 | S59 資料庫角色分權：認證第一片（G） | 盤點認證領域中 runtime 可寫的表，先把 FAST token 與 REST API session 的寫入與加鎖讀取移到 typed capability，由函式在任意 runtime SQL 下強制世代、壽命、計數器、撤銷、上限與稽核；以寫入門禁禁止生產 SQL 寫入 runtime 唯讀的表 | migration 0173、0174 只新增函式，grant reconciliation 收回 runtime 的表權限，全部節點一起升級；每個函式都有資料庫測試，角色 CI 驗證權限；全部門禁與完整 CI 通過。已完成（WP-873–876，見[工程結構藍圖](engineering-structure.zh-TW.md) 5.55） |
 | S60 資料庫角色分權：認證第二片（G） | 把登入 epoch、帳號刪除租約與邀請的寫入與加鎖讀取移到 typed capability，由函式在任意 runtime SQL 下強制世代、活路由、只升不降、租約歸屬、有界重試延遲、管理員身分與稽核 | migration 0175–0177 只新增函式，grant reconciliation 收回 runtime 的表權限，全部節點一起升級；每個函式都有資料庫測試，角色 CI 驗證權限；全部門禁與完整 CI 通過。已完成（WP-877–880，見[工程結構藍圖](engineering-structure.zh-TW.md) 5.56） |
 | S61 資料庫角色分權：認證第三片（G） | 把 OMEMO 復原的寫入與加鎖讀取移到 typed capability，由函式在任意 runtime SQL 下強制預期世代與活的 API session、單一進行中轉移、單次配發、單次封存、單一消費者、已消費高水位、有界歷史與稽核 | migration 0178 只新增函式，grant reconciliation 收回 runtime 的表權限，全部節點一起升級；每個函式都有資料庫測試，角色 CI 驗證權限；全部門禁與完整 CI 通過。已完成（WP-881–882，見[工程結構藍圖](engineering-structure.zh-TW.md) 5.57） |
+| S62 資料庫角色分權：訊息第一片（G） | 把推播註冊、推播結算與封存偏好的寫入與加鎖讀取移到 typed capability，由函式在任意 runtime SQL 下強制預期世代、啟用上限與配額、單一服務結算與有界的偏好清單；行鎖門禁能歸屬格式化與拆開的鎖 | migration 0179、0180 只新增函式，grant reconciliation 收回 runtime 的表權限，全部節點一起升級；每個函式都有資料庫測試，角色 CI 驗證權限；全部門禁與完整 CI 通過。已完成（WP-883–886，見[工程結構藍圖](engineering-structure.zh-TW.md) 5.58） |
 
 與其他計劃的關係：模組化執行計劃的 C1（PubSub）與 C2（MAM）是語義上的重構，在對應上下文搬進新 crate 後於新
 結構中進行；D1 由 S18 與 S30 吸收；R1–R3 不受影響。

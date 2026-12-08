@@ -163,6 +163,7 @@ WP-495 後，operation runtime 的現行位置為
 | S59 資料庫角色分權：認證第一片（G） | WP-873–876 | 把兩張 bearer 憑證表移到 typed capability：FAST token 的簽發、候選、計數器、收尾、撤銷與清理改經 migration 0173 的 6 個 runtime 專用 `SECURITY DEFINER` 函式，runtime 失去 `fast_tokens` 的全部權限（WP-873）；`check-runtime-row-locks.py` 加入寫入門禁，生產 SQL 對 runtime 在 manifest 中沒有該權限的關聯寫入即失敗（WP-874）；REST API session 的建立、持有、登出、撤銷與清理改經 migration 0174 的 5 個函式，runtime 只保留 `api_sessions` 的 `SELECT`，每次建立都寫入稽核列（WP-875）；記錄階段（WP-876）。盤點見 5.55 | migration 0173、0174 只新增函式，grant reconciliation 收回 runtime 的表權限，全部節點一起升級；passkey 登入也寫入 `user.session.login` 稽核列；workspace 測試 4,314 個，新增 8 個資料庫測試，其餘名稱保留；全部門禁、Python 腳本測試、離線 CI、本機 PostgreSQL 的 38 個資料庫 runner 與 protocol integration、聯邦與 MIX 聯邦壓力測試通過；角色邊界 CI 只在 CI 執行 |
 | S60 資料庫角色分權：認證第二片（G） | WP-877–880 | 再把三組認證表移到 typed capability：XEP-0388 登入 epoch 的暫存、發布與清理改經 migration 0175 的 3 個函式，runtime 只保留 `user_agent_login_epochs` 的 `SELECT`，序列與暫存表沒有權限（WP-877）；帳號刪除收尾的租約改經 migration 0176 的 5 個函式，runtime 只保留 `account_deletion_requests` 的 `SELECT`，重試延遲由資料庫依嘗試次數推導（WP-878）；邀請的建立、撤銷與 replay 持有改經 migration 0177 的 3 個函式，runtime 只保留 `invitation_tokens` 的 `SELECT`，每次建立與撤銷都寫入稽核列（WP-879）；記錄階段（WP-880）。盤點見 5.56 | 三個 migration 只新增函式，grant reconciliation 收回 runtime 的表權限，全部節點一起升級；workspace 測試 4,323 個，新增 9 個資料庫測試，其餘名稱保留；全部門禁、Python 腳本測試、離線 CI、本機 PostgreSQL 的 38 個資料庫 runner 與 protocol integration、聯邦與 MIX 聯邦壓力測試通過；角色邊界 CI 只在 CI 執行 |
 | S61 資料庫角色分權：認證第三片（G） | WP-881–882 | OMEMO 裝置轉移復原的準備、封存、消費、撤銷與清理改經 migration 0178 的 5 個函式，runtime 對 `omemo_recovery_counters`、`omemo_recovery_transfers`、`omemo_recovery_poll_capabilities` 只保留 `SELECT`；每個變更都在函式內以預期世代鎖住帳號、再鎖住活的 API session，消費在同一個陳述式內推進授權世代、撤銷全部 FAST token 與 API session、使較舊的串流恢復過期並推高已消費的高水位（WP-881）；記錄階段（WP-882）。盤點見 5.57 | migration 只新增函式，grant reconciliation 收回 runtime 的表權限，全部節點一起升級；workspace 測試 4,327 個，新增 4 個資料庫測試，其餘名稱保留；全部門禁、Python 腳本測試、離線 CI、本機 PostgreSQL 的 38 個資料庫 runner 與 protocol integration、聯邦與 MIX 聯邦壓力測試通過；角色邊界 CI 只在 CI 執行 |
+| S62 資料庫角色分權：訊息第一片（G） | WP-883–886 | XEP-0357 推播註冊的啟用、停用、到期清理、認領、無法路由與回應完成改經 migration 0179 的 7 個函式，runtime 對 `push_subscriptions`、`push_delivery_attempts` 只保留 `SELECT`、對 `push_enable_rate_limits` 沒有權限（WP-883）；XEP-0313 偏好的取代改經 migration 0180 的函式，修正 runtime 無法持有帳號 `FOR SHARE` 鎖而使偏好變更以 42501 失敗的潛在錯誤（WP-884）；行鎖門禁解析格式字串的常數與 `concat!`，無法歸屬的鎖一律失敗（WP-885）；記錄階段（WP-886）。盤點見 5.58 | migration 只新增函式，grant reconciliation 收回 runtime 的表權限，全部節點一起升級；workspace 測試 4,333 個，新增 6 個資料庫測試，其餘名稱保留；全部門禁、Python 腳本測試、離線 CI、本機 PostgreSQL 的 38 個資料庫 runner 與 protocol integration、聯邦與 MIX 聯邦壓力測試通過；角色邊界 CI 只在 CI 執行 |
 
 獨立於結構工作的已知缺陷另以 `BUG-xx` 工作包處理。BUG-01（`operation_runtime::run_one`
 取消時 lease heartbeat 未停止）已修正；修正會讓檔案超過行數預算，因此先以 WP-31 把該檔測試
@@ -3248,6 +3249,46 @@ S61 在 `src`、`crates` 與 `tools` 新增 839 行、刪除 474 行，新增 `n
 `capacity.rs`（1,391 行）。workspace 測試 4,327 個（ignored 668 個，其中 531 個在 `northstar-db-it`），新增
 4 個資料庫測試，其餘名稱保留。Cargo.lock 仍是 485 個套件，migration 到 `0178`，共 177 項。
 
+### 5.58 S62 盤點：資料庫角色分權，訊息第一片（`ad5aa155`）
+
+S62 依 5.7 的順序進入訊息領域，先處理 runtime 仍可寫、且不在熱路徑大量寫入的推播註冊與封存偏好；規則同 5.55。使用者授權
+架構負責人選擇方案（第 6 節第 11 點），Codex 額度用盡且 agy 不可用，修改由架構負責人直接實作。WP-883、WP-884 是實作
+WP；WP-885 補強門禁；WP-886 記錄階段。
+
+| WP | 內容 |
+| --- | --- |
+| WP-883 | migration 0179 的 7 個函式：`northstar_push_enable` 以預期世代 `FOR SHARE` 鎖住啟用中的帳號、取帳號的推播 advisory lock，在同一個函式內執行每分鐘 30 次的啟用上限與每帳號 16 個註冊的配額，結果是 `enabled`、`account-unavailable`、`rate-limited` 或 `quota-exceeded`；`_disable_owned` 以預期世代停用、`_disable_for_account` 供服務端以帳號 `KEY SHARE` 停用；`_expire_attempts` 以 1–1024 的預算刪除過期關聯並跳過已鎖的列；`_claim` 在一個陳述式內計數離線訊息與待處理訂閱（兩者共用快照），對每個到期註冊配發 `gen_random_uuid()` 關聯並把下次通知推遲 15 秒；`_mark_unroutable` 與 `_complete` 依同樣的鎖序結算，只有註冊的服務能完成，永久錯誤刪除註冊。所有時間取自 `pg_catalog.now()`，交接檢查也是，session 無法遮蔽推播時鐘。Rust 端刪除 `push/settlement.rs`，改以結果字串對應原本的列舉 |
+| WP-884 | migration 0180 的 `northstar_mam_preferences_replace`：拒絕未知的預設政策、超過 500 個 JID、空的／`NULL`／超長的 JID、巢狀陣列與重複的 JID，以名稱與世代 `FOR SHARE` 鎖住啟用中的帳號後，在一個陳述式內取代預設政策與兩份清單。原本的 adapter 直接對 `users` 取 `FOR SHARE`，runtime 沒有 `users` 的 `UPDATE`，在 reconciled grants 下每次偏好變更都以 SQLSTATE 42501 失敗；函式以 migration 擁有者取得同一把鎖，帳號變更仍會等待已准入的取代 |
+| WP-885 | `check-runtime-row-locks.py` 把格式字串的 `{NAME}` 換成同模組（或同 crate 唯一）的 `const NAME: &str`，把同一個 `concat!` 的字面值合併成一個陳述式；仍無法歸屬關聯、或指向 manifest 未列的關聯的鎖一律失敗且不能豁免。abuse 金鑰部署的讀取改為格式化具名常數；自我測試改用固定的合成 manifest |
+| WP-886 | 記錄盤點；已知問題 `ARCH-DB-ROLE` 的進度；目標架構、執行計劃與路線圖的狀態；記錄階段 |
+
+盤點（訊息領域）：
+
+- `push_subscriptions`、`push_delivery_attempts`：原本 runtime 有全部 DML；交接檢查與測試清單仍直接讀取，因此只保留
+  `SELECT`；`push_enable_rate_limits` 只由函式讀寫，runtime 沒有權限（WP-883）。
+- `mam_preferences`、`mam_preference_jids`：封存准入與偏好查詢仍直接讀取，只保留 `SELECT`（WP-884）。
+- 門禁的缺口：`format!("{CONST} FOR SHARE")` 與 `concat!` 拆開的鎖子句原本逐一字面值掃描、解析不到關聯而被放過；
+  `lock_mam_account` 就是這樣在 runtime 鎖住 `users`（WP-885 起失敗）。
+- 訊息領域其餘的可變表（離線佇列、個人封存、遞送准入與 SM 恢復佇列）位於熱路徑，留待下一片。
+
+讀寫規則（補充 5.57）：
+
+- 計數與快照必須在同一個陳述式內取得；PL/pgSQL 的每個陳述式各取一次快照。
+- 函式以固定的 `search_path` 讀取 `pg_catalog.now()`；runtime 端與時間相關的讀取也明確寫 `pg_catalog.now()`。
+- 鎖子句與其 `FROM` 必須能被門禁靜態歸屬：同一個字面值、同一個 `concat!`，或格式化具名常數。
+
+部署：migration 0179、0180 只新增函式，grant reconciliation 收回 runtime 的表權限；舊節點直接讀寫這些表，在 grant
+reconciliation 後推播註冊、推播結算與封存偏好變更以 `insufficient_privilege` 失敗，因此全部節點一起升級。
+
+尚未處理：依 5.7 的順序處理訊息領域其餘的表、MUC／PubSub 與上傳；角色邊界只在 CI 驗證（本機的資料庫測試以 schema
+擁有者執行）；command URL 與 runtime URL 仍在同一 OS 程序。
+
+S62 在 `src`、`crates` 與 `tools` 新增 937 行、刪除 427 行，新增 `northstar-db-it` 的
+`message/push_capabilities.rs` 與 `archive/mam_preference_capabilities.rs`，刪除 `push/settlement.rs`；migration 共
+546 行。最大的生產檔仍是 `northstar-session-postgres` 的 `capacity.rs`（1,391 行）。workspace 測試 4,333 個
+（ignored 674 個，其中 537 個在 `northstar-db-it`），新增 6 個資料庫測試，其餘名稱保留。Cargo.lock 仍是 485
+個套件，migration 到 `0180`，共 179 項。
+
 ## 6. 委派與驗收協議
 
 角色：**架構負責人**撰寫 WP 規格、執行全部驗證並審閱差異；**程式修改**由 Antigravity CLI（`agy`）執行，S8–S13 改由 Codex CLI 執行（第 8 點），S14 起回到 agy（第 9 點），S31 的 WP-483 起 agy 額度用盡，再改由 Codex CLI 執行（第 10 點）。
@@ -4409,3 +4450,7 @@ Stage 證據仍綁定其原提交。
 | WP-880 | 完成：記錄 S60 的盤點（5.56）、`ARCH-DB-ROLE` 的進度，更新目標架構、執行計劃與路線圖的狀態。WP-877–879 接成一條鏈驗證：fmt、clippy、受影響 crate 的單獨建置與測試、workspace 測試與名稱比對、全部門禁與 Python 腳本測試等於基準、Stage 4 lanes、fuzz 的 `--locked` 檢查、node 腳本測試、離線 CI、本機 PostgreSQL 上 38 個資料庫 runner、5 個 PostgreSQL protocol integration 腳本，以及聯邦與 MIX 聯邦壓力測試；角色邊界 CI 只在 CI 執行 | 見 `git log --grep '\[WP-880\]'` |
 | WP-881 | 完成：OMEMO 復原的準備、封存、消費、撤銷與清理改經 migration 0178 的 5 個 capability，runtime 對三張復原表只保留 `SELECT` | 見 `git log --grep '\[WP-881\]'` |
 | WP-882 | 完成：記錄 S61 的盤點（5.57）、`ARCH-DB-ROLE` 的進度，更新目標架構、執行計劃與路線圖的狀態。WP-881 驗證：fmt、clippy、受影響 crate 的單獨建置與測試、workspace 測試與名稱比對、全部門禁與 Python 腳本測試等於基準、Stage 4 lanes、fuzz 的 `--locked` 檢查、node 腳本測試、離線 CI、本機 PostgreSQL 上 38 個資料庫 runner、5 個 PostgreSQL protocol integration 腳本，以及聯邦與 MIX 聯邦壓力測試；角色邊界 CI 只在 CI 執行 | 見 `git log --grep '\[WP-882\]'` |
+| WP-883 | 完成：XEP-0357 推播註冊與結算改經 migration 0179 的 7 個 capability，runtime 對 `push_subscriptions`、`push_delivery_attempts` 只保留 `SELECT`、對 `push_enable_rate_limits` 沒有權限 | 見 `git log --grep '\[WP-883\]'` |
+| WP-884 | 完成：XEP-0313 偏好的取代改經 migration 0180 的 capability，runtime 對兩張偏好表只保留 `SELECT`，修正偏好變更在 reconciled grants 下以 42501 失敗的錯誤 | 見 `git log --grep '\[WP-884\]'` |
+| WP-885 | 完成：行鎖門禁解析格式字串常數與 `concat!`，無法歸屬或指向未知關聯的鎖一律失敗；自我測試改用合成 manifest | 見 `git log --grep '\[WP-885\]'` |
+| WP-886 | 完成：記錄 S62 的盤點（5.58）、`ARCH-DB-ROLE` 的進度，更新目標架構、執行計劃與路線圖的狀態。WP-883–885 驗證：fmt、clippy、受影響 crate 的單獨建置與測試、workspace 測試與名稱比對、全部門禁與 Python 腳本測試等於基準、Stage 4 lanes、fuzz 的 `--locked` 檢查、node 腳本測試、離線 CI、本機 PostgreSQL 上 38 個資料庫 runner、5 個 PostgreSQL protocol integration 腳本，以及聯邦與 MIX 聯邦壓力測試；角色邊界 CI 只在 CI 執行 | 見 `git log --grep '\[WP-886\]'` |

@@ -2442,6 +2442,95 @@ PSQL
 [[ "$fast_capability_bounds_ok" == 't' ]] \
   || fail '0173 FAST capabilities accepted an invalid request'
 
+# Migration 0174: only runtime executes the five API session capabilities,
+# which the migrator owns, pinned to the installation schema; runtime keeps
+# SELECT on api_sessions for owner discovery and login replay, and no other
+# table or column privilege.
+api_session_capabilities_acl_ok=$(control_psql --dbname="$database_name" \
+  --tuples-only --no-align <<'PSQL'
+SELECT pg_catalog.count(*)=5
+   AND pg_catalog.bool_and(
+         routine.prosecdef
+     AND routine.provolatile='v'
+     AND pg_catalog.pg_get_userbyid(routine.proowner)='northstar_migrator'
+     AND routine.proconfig=ARRAY['search_path=pg_catalog, public, pg_temp']::pg_catalog.text[]
+     AND pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
+     AND NOT EXISTS (
+       SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
+        WHERE acl.grantee=0 OR (acl.grantee<>routine.proowner AND NOT (
+          pg_catalog.pg_get_userbyid(acl.grantee)='northstar_runtime'
+          AND acl.privilege_type='EXECUTE' AND NOT acl.is_grantable
+        ))
+     )
+   )
+   AND pg_catalog.has_table_privilege(
+     'northstar_runtime','public.api_sessions','SELECT')
+   AND NOT EXISTS (
+     SELECT 1
+       FROM pg_catalog.unnest(ARRAY[
+         'INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER'
+       ]::pg_catalog.text[]) AS privilege(name)
+      WHERE pg_catalog.has_table_privilege(
+        'northstar_runtime','public.api_sessions',privilege.name)
+   )
+   AND NOT EXISTS (
+     SELECT 1
+       FROM pg_catalog.unnest(ARRAY[
+         'INSERT','UPDATE','REFERENCES'
+       ]::pg_catalog.text[]) AS privilege(name)
+      WHERE pg_catalog.has_any_column_privilege(
+        'northstar_runtime','public.api_sessions',privilege.name)
+   )
+  FROM pg_catalog.pg_proc routine
+ WHERE routine.oid IN (
+   'public.northstar_api_session_create(uuid,uuid,int8,bytea,int4,uuid)'::pg_catalog.regprocedure,
+   'public.northstar_api_session_hold(uuid,bytea,bool)'::pg_catalog.regprocedure,
+   'public.northstar_api_session_logout(bytea,uuid)'::pg_catalog.regprocedure,
+   'public.northstar_api_session_revoke_account(uuid)'::pg_catalog.regprocedure,
+   'public.northstar_api_session_cleanup()'::pg_catalog.regprocedure
+ );
+PSQL
+)
+[[ "$api_session_capabilities_acl_ok" == 't' ]] \
+  || fail '0174 API session capabilities are not exact runtime-only definers'
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime raw api_sessions insert' \
+  "INSERT INTO public.api_sessions(id,user_id,token_hash,expires_at) SELECT id,user_id,token_hash,expires_at FROM public.api_sessions WHERE false"
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime raw api_sessions mutation' \
+  'DELETE FROM public.api_sessions WHERE false'
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime raw api_sessions row lock' \
+  'SELECT 1 FROM public.api_sessions WHERE false FOR SHARE'
+# Runtime reaches the capabilities, and they refuse a malformed digest, an
+# out-of-bounds lifetime, an unknown account and an unaudited logout.
+api_session_capability_bounds_ok=$(psql_as "$runtime_role" "$runtime_password" \
+  --tuples-only --no-align <<'PSQL'
+SELECT public.northstar_api_session_create(
+         '00000000-0000-0000-0000-0000000a0001','00000000-0000-0000-0000-0000000a0002',
+         0,decode(repeat('01',31),'hex'),1,NULL
+       ) IS NULL
+   AND public.northstar_api_session_create(
+         '00000000-0000-0000-0000-0000000a0001','00000000-0000-0000-0000-0000000a0002',
+         0,decode(repeat('01',32),'hex'),0,NULL
+       ) IS NULL
+   AND public.northstar_api_session_create(
+         '00000000-0000-0000-0000-0000000a0001','00000000-0000-0000-0000-0000000a0002',
+         0,decode(repeat('01',32),'hex'),1,NULL
+       ) IS NULL
+   AND NOT public.northstar_api_session_hold(
+         '00000000-0000-0000-0000-0000000a0002',decode(repeat('01',32),'hex'),TRUE)
+   AND NOT public.northstar_api_session_logout(decode(repeat('01',32),'hex'),NULL)
+   AND public.northstar_api_session_revoke_account(
+         '00000000-0000-0000-0000-0000000a0002')=0;
+PSQL
+)
+[[ "$api_session_capability_bounds_ok" == 't' ]] \
+  || fail '0174 API session capabilities accepted an invalid request'
+
 users_acl_ok=$(control_psql --dbname="$database_name" --tuples-only --no-align <<'PSQL'
 SELECT pg_catalog.has_table_privilege('northstar_runtime','public.users','SELECT')
    AND NOT pg_catalog.has_table_privilege('northstar_runtime','public.users','INSERT')
@@ -3460,14 +3549,14 @@ stale_claim='EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE'
   --command="SELECT public.northstar_admin_command_create_session('00000000-0000-0000-0000-000000000026','${stale_bearer}','00000000-0000-0000-0000-000000000012','role-ci-admin','role-ci-admin@ci.northstar.invalid/console','ci.northstar.invalid',0,'http://jabber.org/protocol/admin#announce','form')")" == 't' ]]
 [[ "$(psql_as "$command_role" "$command_password" --tuples-only --no-align \
   --command="SELECT outcome FROM public.northstar_admin_command_begin_execution('${stale_bearer}','${stale_claim}','00000000-0000-0000-0000-000000000027','00000000-0000-0000-0000-000000000012','role-ci-admin','role-ci-admin@ci.northstar.invalid/console',0,'http://jabber.org/protocol/admin#announce',decode(repeat('de',32),'hex'))")" == 'started' ]]
-psql_as "$runtime_role" "$runtime_password" >/dev/null <<'PSQL'
-INSERT INTO public.api_sessions(id,user_id,token_hash,expires_at)
-VALUES(
+[[ "$(psql_as "$runtime_role" "$runtime_password" --tuples-only --no-align <<'PSQL'
+SELECT public.northstar_api_session_create(
   '00000000-0000-0000-0000-000000000014',
-  '00000000-0000-0000-0000-000000000013',
-  decode(repeat('24',32),'hex'),clock_timestamp()+INTERVAL '1 hour'
-);
+  '00000000-0000-0000-0000-000000000013',0,
+  decode(repeat('24',32),'hex'),1,NULL
+) IS NOT NULL;
 PSQL
+)" == 't' ]] || fail 'runtime could not create a bearer through the 0174 capability'
 [[ "$(psql_as "$runtime_role" "$runtime_password" --tuples-only --no-align \
   --command="SELECT public.northstar_user_set_status_api('00000000-0000-0000-0000-000000000013',0,decode(repeat('24',32),'hex'),'00000000-0000-0000-0000-000000000013',NULL,TRUE)")" == '-2' ]] \
   || fail 'non-administrator promotion was not rejected by the command capability'

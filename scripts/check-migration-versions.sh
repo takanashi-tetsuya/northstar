@@ -1953,6 +1953,40 @@ if grep -Eiq '^[[:space:]]*(GRANT|TRUNCATE|DROP)\b|CREATE[[:space:]]+(TABLE|TRIG
     exit 1
 fi
 echo "migration 0173 moves FAST credential writes behind typed capabilities"
+session_migration="migrations/0174_api_session_capabilities.sql"
+session_sql=$(tr -s '[:space:]' ' ' < "$session_migration")
+for required_fragment in \
+    'CREATE FUNCTION northstar_api_session_create( requested_id UUID, requested_user UUID, expected_generation BIGINT, requested_token_hash BYTEA, ttl_hours INTEGER, audit_request_id UUID ) RETURNS TIMESTAMPTZ LANGUAGE plpgsql VOLATILE SECURITY DEFINER' \
+    'OR pg_catalog.octet_length(requested_token_hash) <> 32 OR ttl_hours IS NULL OR ttl_hours NOT BETWEEN 1 AND 8760 THEN' \
+    'WHERE account.id=requested_user AND account.auth_generation=expected_generation AND NOT account.is_disabled FOR SHARE;' \
+    'pg_catalog.hashtextextended(requested_user::TEXT, 0));' \
+    'ORDER BY kept.created_at DESC, kept.id DESC LIMIT 31' \
+    "VALUES (requested_user, 'user.session.login', requested_user::TEXT, '{}'::jsonb, audit_request_id);" \
+    'CREATE FUNCTION northstar_api_session_hold( requested_user UUID, requested_token_hash BYTEA, exclusive_hold BOOLEAN ) RETURNS BOOLEAN' \
+    'PERFORM 1 FROM users AS account WHERE account.id=session_owner FOR SHARE;' \
+    "VALUES (session_owner, 'user.session.logout', session_owner::TEXT, '{}'::jsonb, audit_request_id);" \
+    'CREATE FUNCTION northstar_api_session_revoke_account(requested_user UUID) RETURNS BIGINT' \
+    'CREATE FUNCTION northstar_api_session_cleanup() RETURNS BIGINT' \
+    'ALTER FUNCTION %I.%s SECURITY DEFINER SET search_path TO pg_catalog, %I, pg_temp' \
+    'REVOKE ALL ON FUNCTION %I.%s FROM PUBLIC'
+do
+    if ! printf '%s\n' "$session_sql" | grep -Fq "$required_fragment"; then
+        echo "migration 0174 API session capability is missing: $required_fragment" >&2
+        exit 1
+    fi
+done
+# Every created session is audited: the creation capability has exactly one
+# session INSERT and one audit INSERT, and no branch returns between them.
+if [ "$(grep -Eoi 'INSERT[[:space:]]+INTO[[:space:]]+api_sessions' "$session_migration" | wc -l)" -ne 1 ] \
+    || [ "$(grep -Eoi 'INSERT[[:space:]]+INTO[[:space:]]+audit_log' "$session_migration" | wc -l)" -ne 2 ]; then
+    echo "migration 0174 must audit every session creation and logout" >&2
+    exit 1
+fi
+if grep -Eiq '^[[:space:]]*(GRANT|TRUNCATE|DROP)\b|CREATE[[:space:]]+(TABLE|TRIGGER|PROCEDURE)\b|ALTER[[:space:]]+TABLE\b|\bUPDATE[[:space:]]+api_sessions\b' "$session_migration"; then
+    echo "migration 0174 must only add the API session capabilities" >&2
+    exit 1
+fi
+echo "migration 0174 moves API session writes behind typed capabilities"
 
 # Versions 0001-0013 form the published 0.1.0 baseline that predates the 0.2.0
 # development line. They are immutable: SQLx will reject changed content in an

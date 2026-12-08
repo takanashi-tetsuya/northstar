@@ -371,6 +371,7 @@ impl HttpLoginRepository for PostgresHttpLoginRepository {
             &mut tx,
             &self.issuance,
             user_id,
+            auth_generation,
             self.policy.session_ttl_hours,
             Some(lease.request_id),
         )

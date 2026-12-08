@@ -354,6 +354,13 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   reset its replay counter, extend its strong-authentication chain or write
   one for a disabled account. Upgrade every node together: an older node's
   FAST logins fail once grants are reconciled.
+- Write REST API sessions only through typed database functions; the
+  runtime database login keeps read access to the session table only
+  (migration 0174). Every login, passkey logins included, now writes an
+  audit row, and a compromised server process can no longer extend a
+  session, move it to another account or open one for a disabled or rotated
+  account. Upgrade every node together: an older node's REST logins fail
+  once grants are reconciled.
 
 ## [0.2.0] - Release notes (publication date: GitHub Releases)
 

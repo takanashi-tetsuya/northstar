@@ -158,6 +158,14 @@ if [[ "$scope" == "all" || "$scope" == "fast" ]]; then
     auth::fast::capabilities::fast_issue_bounds_lifetimes_and_copies_only_an_existing_chain
   run_exact_ignored \
     auth::fast::capabilities::concurrent_fast_invalidations_have_one_winner
+  run_exact_ignored \
+    auth::api_sessions::api_session_creation_refuses_stale_disabled_and_malformed_requests
+  run_exact_ignored \
+    auth::api_sessions::raw_api_session_creation_keeps_the_newest_bounded_set
+  run_exact_ignored \
+    auth::api_sessions::api_session_holds_fence_logout_and_revocation
+  run_exact_ignored \
+    auth::api_sessions::api_session_cleanup_removes_only_expired_sessions
 fi
 if [[ "$scope" == "all" || "$scope" == "commands" ]]; then
   run_exact_ignored \

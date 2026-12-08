@@ -1394,6 +1394,7 @@ async fn concurrent_register_and_login_execute_once_per_idempotency_key() {
                             &mut tx,
                             &northstar_auth_core::IssuanceEntropy::default(),
                             user.id,
+                            user.auth_generation,
                             1,
                             Some(lease.request_id),
                         )

@@ -34,56 +34,35 @@ pub struct CreatedApiSession {
 
 /// Stores a new bearer session in the caller's transaction. Its id and token
 /// are drawn from `entropy` (C8-17).
+///
+/// The capability refuses a disabled account or one whose credential
+/// generation is no longer `expected_auth_generation`, keeps at most
+/// `MAX_API_SESSIONS_PER_USER` sessions per account and writes the
+/// `user.session.login` audit row in the same transaction.
 pub async fn create_api_session_in_tx(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     entropy: &auth::IssuanceEntropy,
     user_id: Uuid,
+    expected_auth_generation: i64,
     ttl_hours: i64,
     request_id: Option<Uuid>,
 ) -> Result<CreatedApiSession> {
     let auth::NewApiSession { id, token } = entropy.api_session();
     let token_hash = auth::token_hash(&token);
-    // Serialize session creation per account so concurrent successful logins
-    // cannot race past the bounded-session invariant.
-    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))")
-        .bind(user_id)
-        .execute(&mut **tx)
-        .await?;
-    sqlx::query("DELETE FROM api_sessions WHERE user_id = $1 AND expires_at <= NOW()")
-        .bind(user_id)
-        .execute(&mut **tx)
-        .await?;
-    // Retain room for this new token before inserting it. PostgreSQL `NOW()`
-    // is transaction-scoped, so pruning after insertion could otherwise drop
-    // the just-created row when several lock waiters share close timestamps.
-    sqlx::query(
-        "DELETE FROM api_sessions WHERE user_id = $1 AND id NOT IN (SELECT id FROM api_sessions WHERE user_id = $1 ORDER BY created_at DESC, id DESC LIMIT $2)",
-    )
-    .bind(user_id)
-    .bind(MAX_API_SESSIONS_PER_USER - 1)
-    .execute(&mut **tx)
-    .await?;
-    let expires_at: DateTime<Utc> = sqlx::query_scalar(
-        "INSERT INTO api_sessions (id,user_id,token_hash,expires_at)
-         VALUES($1,$2,$3,clock_timestamp()+($4*INTERVAL '1 hour'))
-         RETURNING expires_at",
+    let ttl_hours =
+        i32::try_from(ttl_hours).context("API session lifetime does not fit PostgreSQL")?;
+    let expires_at = sqlx::query_scalar::<_, Option<DateTime<Utc>>>(
+        "SELECT northstar_api_session_create($1,$2,$3,$4,$5,$6)",
     )
     .bind(id)
     .bind(user_id)
+    .bind(expected_auth_generation)
     .bind(&token_hash)
     .bind(ttl_hours)
+    .bind(request_id)
     .fetch_one(&mut **tx)
-    .await?;
-    if let Some(request_id) = request_id {
-        sqlx::query(
-            "INSERT INTO audit_log(actor_id,action,target,details,request_id)
-             VALUES($1,'user.session.login',$1::text,'{}'::jsonb,$2)",
-        )
-        .bind(user_id)
-        .bind(request_id)
-        .execute(&mut **tx)
-        .await?;
-    }
+    .await?
+    .context("API session account credentials changed or its lifetime is out of bounds")?;
     Ok(CreatedApiSession {
         id,
         token,
@@ -144,17 +123,7 @@ pub async fn user_for_token_in_tx(
     .bind(user_id)
     .fetch_one(&mut **tx)
     .await?;
-    let session_live = sqlx::query_scalar::<_, bool>(
-        "SELECT TRUE FROM api_sessions
-         WHERE user_id=$1 AND token_hash=$2
-           AND expires_at > clock_timestamp()
-         FOR SHARE",
-    )
-    .bind(user_id)
-    .bind(&token_hash)
-    .fetch_optional(&mut **tx)
-    .await?
-    .is_some();
+    let session_live = hold_api_session(tx, user_id, &token_hash, false).await?;
     Ok(session_live.then(|| api_principal_from_row(&row)))
 }
 
@@ -190,17 +159,7 @@ pub async fn password_change_subject_for_token_in_tx(
     .bind(user_id)
     .fetch_one(&mut **tx)
     .await?;
-    let session_live = sqlx::query_scalar::<_, bool>(
-        "SELECT TRUE FROM api_sessions
-         WHERE user_id=$1 AND token_hash=$2
-           AND expires_at>clock_timestamp()
-         FOR SHARE",
-    )
-    .bind(user_id)
-    .bind(&token_hash)
-    .fetch_optional(&mut **tx)
-    .await?
-    .is_some();
+    let session_live = hold_api_session(tx, user_id, &token_hash, false).await?;
     Ok(session_live.then(|| PasswordChangeSubject {
         principal: api_principal_from_row(&row),
         password_hash: Zeroizing::new(row.get("password_hash")),
@@ -212,49 +171,17 @@ pub async fn delete_api_session_audited_in_tx(
     token: &str,
     request_id: Uuid,
 ) -> Result<bool> {
-    let token_hash = auth::token_hash(token);
-    // Resolve without a row mark, then join the same users -> api_sessions
-    // lock order as exact-bearer authorization and credential rotation.  The
-    // DELETE below rechecks both values, so a concurrent revocation between
-    // discovery and locking remains an idempotent no-op.
-    let user_id =
-        sqlx::query_scalar::<_, Uuid>("SELECT user_id FROM api_sessions WHERE token_hash=$1")
-            .bind(&token_hash)
-            .fetch_optional(&mut **tx)
-            .await?;
-    if let Some(user_id) = user_id {
-        let user_exists = sqlx::query_scalar::<_, bool>(
-            "SELECT TRUE FROM northstar_lock_user_rows_share(ARRAY[$1::uuid])",
-        )
-        .bind(user_id)
-        .fetch_optional(&mut **tx)
-        .await?
-        .is_some();
-        if !user_exists {
-            return Ok(false);
-        }
-        let deleted = sqlx::query_scalar::<_, Uuid>(
-            "DELETE FROM api_sessions
-             WHERE token_hash=$1 AND user_id=$2 RETURNING user_id",
-        )
-        .bind(&token_hash)
-        .bind(user_id)
-        .fetch_optional(&mut **tx)
-        .await?;
-        if deleted.is_none() {
-            return Ok(false);
-        }
-        sqlx::query(
-            "INSERT INTO audit_log(actor_id,action,target,details,request_id)
-             VALUES($1,'user.session.logout',$1::text,'{}'::jsonb,$2)",
-        )
-        .bind(user_id)
-        .bind(request_id)
-        .execute(&mut **tx)
-        .await?;
-        return Ok(true);
-    }
-    Ok(false)
+    // The capability resolves the owner without a row mark, then takes the
+    // users -> api_sessions lock order of exact-bearer authorization and
+    // credential rotation, and writes the logout audit row with the delete.
+    // A concurrent revocation leaves an idempotent no-op.
+    Ok(
+        sqlx::query_scalar::<_, bool>("SELECT northstar_api_session_logout($1,$2)")
+            .bind(auth::token_hash(token))
+            .bind(request_id)
+            .fetch_one(&mut **tx)
+            .await?,
+    )
 }
 
 /// Revalidate an administrator at the exact database serialization point of
@@ -301,17 +228,7 @@ pub async fn authorize_user_in_tx(
     if !actor_live {
         return Ok(false);
     }
-    Ok(sqlx::query_scalar::<_, bool>(
-        "SELECT TRUE FROM api_sessions
-         WHERE user_id=$1 AND token_hash=$2
-           AND expires_at > clock_timestamp()
-         FOR SHARE",
-    )
-    .bind(actor_id)
-    .bind(auth::token_hash(presented_session))
-    .fetch_optional(&mut **tx)
-    .await?
-    .is_some())
+    hold_api_session(tx, actor_id, &auth::token_hash(presented_session), false).await
 }
 
 pub async fn set_user_status_admin_in_tx(
@@ -347,6 +264,26 @@ pub async fn set_user_status_admin_in_tx(
     }
 }
 
+/// Lock one live bearer of `user_id` until commit, after the caller locked
+/// the account row. The runtime role cannot lock `api_sessions` rows itself;
+/// the capability takes FOR SHARE, or FOR UPDATE when `exclusive` serializes
+/// two credential changes through one bearer.
+pub async fn hold_api_session(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    user_id: Uuid,
+    token_hash: &[u8],
+    exclusive: bool,
+) -> Result<bool> {
+    Ok(
+        sqlx::query_scalar::<_, bool>("SELECT northstar_api_session_hold($1,$2,$3)")
+            .bind(user_id)
+            .bind(token_hash)
+            .bind(exclusive)
+            .fetch_one(&mut **tx)
+            .await?,
+    )
+}
+
 /// Take the users -> api_sessions authorization lock on an enabled account.
 /// The runtime role has no UPDATE on users, so the FOR SHARE lock goes through
 /// the reviewed row-lock capability and the enabled predicate is applied to
@@ -377,8 +314,8 @@ pub fn api_principal_from_row(row: &sqlx::postgres::PgRow) -> ApiPrincipal {
 }
 
 pub async fn cleanup_expired_sessions(pool: &sqlx::PgPool) -> anyhow::Result<u64> {
-    let res = sqlx::query("DELETE FROM api_sessions WHERE expires_at <= NOW()")
-        .execute(pool)
+    let deleted = sqlx::query_scalar::<_, i64>("SELECT northstar_api_session_cleanup()")
+        .fetch_one(pool)
         .await?;
-    Ok(res.rows_affected())
+    u64::try_from(deleted).context("API session cleanup returned a negative count")
 }

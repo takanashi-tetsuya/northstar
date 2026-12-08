@@ -95,7 +95,12 @@ NON_RUNTIME_WRITES: dict[str, tuple[str, dict[str, int]]] = {
     ),
     "crates/contexts/workflows/northstar-workflows/src/account_lifecycle/break_glass.rs": (
         "`admin promote` break-glass connects with the migrator role",
-        {"UPDATE fast_tokens": 1, "UPDATE sm_resume_sessions": 1, "UPDATE users": 1},
+        {
+            "DELETE api_sessions": 1,
+            "UPDATE fast_tokens": 1,
+            "UPDATE sm_resume_sessions": 1,
+            "UPDATE users": 1,
+        },
     ),
     "crates/contexts/workflows/northstar-workflows/src/identity_migration/authorization_identity.rs": (
         IDENTITY_MIGRATION,
@@ -528,7 +533,7 @@ def self_test(read_only: set[str]) -> None:
     cases = {
         'sqlx::query("SELECT id FROM users WHERE id=$1 FOR UPDATE")': ["users"],
         'q("SELECT TRUE FROM users AS actor JOIN api_sessions AS session ON session.user_id=actor.id\n'
-        '     WHERE actor.id=$1 FOR UPDATE OF actor,session")': ["users"],
+        '     WHERE actor.id=$1 FOR UPDATE OF actor,session")': ["users", "api_sessions"],
         'q("SELECT pref.user_id FROM mam_preferences pref JOIN users ON users.id=pref.user_id FOR UPDATE OF pref")': [],
         'q("SELECT token.id FROM fast_tokens token WHERE token.user_id=$1 FOR UPDATE")': ["fast_tokens"],
         'q("SELECT EXISTS(SELECT 1 FROM users WHERE id=$1 FOR SHARE)")': ["users"],

@@ -1318,6 +1318,13 @@ an older process still reads and writes the table directly, so after grant
 reconciliation its FAST authentication, rotation and cleanup fail with
 `insufficient_privilege` until it is replaced. Password, SCRAM and passkey
 logins are unaffected.
+[Migration `0174`](../migrations/0174_api_session_capabilities.sql) moves every
+REST API session write and row lock behind typed capabilities, and exact grant
+reconciliation then leaves runtime only `SELECT` on `api_sessions`. Upgrade
+every node together: after grant reconciliation an older process fails REST
+login, logout, password change and bearer-authorized mutations with
+`insufficient_privilege` until it is replaced. Every session creation now
+writes a `user.session.login` audit row, passkey logins included.
 On an existing volume, stop every old server process, generate the new storage
 password and URL secrets, reconcile the new role, run migrations and exact
 grants, then start the new binary. The older binary's exact role/ACL audit does

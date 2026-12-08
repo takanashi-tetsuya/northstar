@@ -110,9 +110,9 @@ pub async fn consume_omemo_recovery_transfer(
         .bind(user_id)
         .fetch_one(&mut *tx)
         .await?;
-    sqlx::query("DELETE FROM api_sessions WHERE user_id=$1")
+    sqlx::query_scalar::<_, i64>("SELECT northstar_api_session_revoke_account($1)")
         .bind(user_id)
-        .execute(&mut *tx)
+        .fetch_one(&mut *tx)
         .await?;
     sqlx::query_scalar::<_, i64>("SELECT northstar_sm_expire_before_generation($1,$2)")
         .bind(user_id)

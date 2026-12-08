@@ -149,9 +149,9 @@ async fn authorize_recovery_mutation(
         return Ok(false);
     }
     // Lock the actor and then the session, the order of the former joined
-    // FOR UPDATE OF actor,session. The runtime role has no UPDATE on users, so
-    // the actor lock uses the reviewed row-lock capability and its predicates
-    // are applied to the locked row version.
+    // FOR UPDATE OF actor,session. The runtime role has no UPDATE on users or
+    // api_sessions, so both locks use reviewed capabilities and the actor
+    // predicates are applied to the locked row version.
     let actor_current = sqlx::query_scalar::<_, bool>(
         "SELECT EXISTS(
              SELECT 1 FROM northstar_lock_user_rows_update(ARRAY[$1::uuid]) actor
@@ -165,19 +165,13 @@ async fn authorize_recovery_mutation(
     if !actor_current {
         return Ok(false);
     }
-    Ok(sqlx::query_scalar::<_, bool>(
-        "SELECT TRUE
-         FROM api_sessions AS session
-         WHERE session.user_id=$1
-           AND session.token_hash=$2
-           AND session.expires_at > clock_timestamp()
-         FOR UPDATE OF session",
+    crate::users::hold_api_session(
+        tx,
+        user_id,
+        &northstar_auth_core::token_hash(presented_session),
+        true,
     )
-    .bind(user_id)
-    .bind(northstar_auth_core::token_hash(presented_session))
-    .fetch_optional(&mut **tx)
-    .await?
-    .is_some())
+    .await
 }
 
 async fn audit_transfer_in_tx(

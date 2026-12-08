@@ -269,9 +269,15 @@ and Docker artifacts and their provenance. They do not repeat source CI.
   `northstar_fast_*` capabilities and no privilege on `fast_tokens`, and
   upgrade every node together: older processes write `fast_tokens` directly
   and their FAST logins fail after grant reconciliation.
+- [ ] Apply [migration `0174`](../migrations/0174_api_session_capabilities.sql),
+  reconcile exact grants, verify that runtime holds `EXECUTE` on the five
+  `northstar_api_session_*` capabilities and only `SELECT` on
+  `api_sessions`, and upgrade every node together: older processes write and
+  lock `api_sessions` directly and their REST logins fail after grant
+  reconciliation.
 - [ ] Run `cargo run --release --locked -- migrate` using only the migrator
-  identity and verify all 172 migrations from `0001` through the current
-  repository maximum `0173`, with `0021` as the sole intentional gap.
+  identity and verify all 173 migrations from `0001` through the current
+  repository maximum `0174`, with `0021` as the sole intentional gap.
 - [ ] Start the final runtime identity and prove startup performs only ledger,
   checksum and authority verification.
 - [ ] Budget one additional PostgreSQL connection per process for the

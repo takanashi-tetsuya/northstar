@@ -364,10 +364,16 @@ pub async fn next_user_agent_login_epoch_in_transaction(
 #[cfg(any(test, feature = "test-support"))]
 pub async fn create_api_session(pool: &PgPool, user_id: Uuid, ttl_hours: i64) -> Result<String> {
     let mut tx = pool.begin().await?;
+    let auth_generation =
+        sqlx::query_scalar::<_, i64>("SELECT auth_generation FROM users WHERE id=$1")
+            .bind(user_id)
+            .fetch_one(&mut *tx)
+            .await?;
     let session = create_api_session_in_tx(
         &mut tx,
         &auth::IssuanceEntropy::default(),
         user_id,
+        auth_generation,
         ttl_hours,
         None,
     )

@@ -705,8 +705,8 @@ pub async fn authorize_password_change_in_tx(
         return Ok(false);
     }
     // Lock the actor and then the session, the order of the former joined
-    // FOR UPDATE OF actor,session. The runtime role has no UPDATE on users, so
-    // the actor lock uses the reviewed row-lock capability. The exclusive lock
+    // FOR UPDATE OF actor,session. The runtime role has no UPDATE on users or
+    // api_sessions, so both locks use reviewed capabilities. The exclusive lock
     // fences every UPDATE of the row, so the verifier comparison below reads
     // exactly the locked version.
     let actor_current = sqlx::query_scalar::<_, bool>(
@@ -732,19 +732,7 @@ pub async fn authorize_password_change_in_tx(
     if !verifier_current {
         return Ok(false);
     }
-    Ok(sqlx::query_scalar::<_, bool>(
-        "SELECT TRUE
-         FROM api_sessions AS session
-         WHERE session.user_id=$1
-           AND session.token_hash=$2
-           AND session.expires_at > clock_timestamp()
-         FOR UPDATE OF session",
-    )
-    .bind(user_id)
-    .bind(auth::token_hash(presented_session))
-    .fetch_optional(&mut **tx)
-    .await?
-    .is_some())
+    hold_api_session(tx, user_id, &auth::token_hash(presented_session), true).await
 }
 
 #[allow(clippy::too_many_arguments)]

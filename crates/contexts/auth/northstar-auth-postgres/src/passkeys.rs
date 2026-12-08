@@ -369,6 +369,7 @@ impl PasskeyRepository for PostgresPasskeyRepository {
             &mut tx,
             &self.issuance,
             command.user_id,
+            command.auth_generation,
             command.session_ttl_hours,
             None,
         )

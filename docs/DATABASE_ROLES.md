@@ -796,3 +796,23 @@ proof: a compromised runtime can still mint a FAST token for an enabled
 account at its current generation, but can no longer revive a revoked token,
 reset a counter, extend a chain or write for a disabled or rotated account.
 The migrator owns the functions.
+[Migration `0174`](../migrations/0174_api_session_capabilities.sql) moves REST
+API bearer sessions behind five runtime-only `SECURITY DEFINER` capabilities,
+and grant reconciliation leaves runtime only `SELECT` on `api_sessions`, for
+non-locking owner discovery and login replay. `northstar_api_session_create`
+share-locks the enabled account at the expected `auth_generation`, serializes
+creation per account, deletes the account's expired sessions and keeps its 31
+newest, then inserts a 32-byte digest whose lifetime of 1 to 8760 hours comes
+from the database clock, and writes the `user.session.login` audit row in the
+same call. `northstar_api_session_hold` takes `FOR SHARE`, or `FOR UPDATE` for
+a credential change, on one live bearer of an account whose row the caller has
+already locked. `northstar_api_session_logout` discovers the owner without a
+row mark, share-locks the account, deletes the bearer and writes the
+`user.session.logout` audit row; it refuses a logout without a request id.
+`northstar_api_session_revoke_account` ends every session of an account the
+caller has fenced, and `northstar_api_session_cleanup` deletes expired
+sessions. The routines cannot verify a password or passkey proof: a
+compromised runtime can still open a session for an enabled account at its
+current generation, but can no longer extend or reassign a session, exceed
+the bound, or open one unaudited or for a disabled or rotated account. The
+migrator owns the functions.

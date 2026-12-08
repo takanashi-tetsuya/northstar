@@ -162,6 +162,7 @@ WP-495 後，operation runtime 的現行位置為
 | S58 服務能力收斂（F） | WP-867–872 | 盤點組合根中每個 worker 與傳輸入口拿到的能力：Redis pub/sub listener 是唯一把整個 `ServerNode` 捕獲進受監督閉包的 worker，改為在受監督前只組一次 listener runtime（WP-867）；刪除沒有生產呼叫者的 port 方法與只服務它們的 helper：roster（WP-868）、room、message、upload 與 pubsub（WP-869）、s2s、stream、SM 復原與聯邦名冊授權（WP-870）；新門禁 `check-port-methods.mjs` 要求每個 port 方法都有生產呼叫者，架構門禁禁止 worker 組合 clone 節點（WP-871）；關閉已知問題 `ARCH-SVC`，記錄階段（WP-872）。盤點見 5.54 | 沒有行為、wire、儲存、設定或 migration 的變更；workspace 測試 4,306 個，刪除 6 個測試（聯邦名冊授權服務的 2 個、`privacy_list_active_locally` 的 4 個），新增 1 個 poisoned lock 下的 `privacy_active_snapshot` 測試，其餘名稱保留；全部門禁、Python 腳本測試、離線 CI、本機 PostgreSQL protocol integration 與聯邦、MIX 聯邦壓力測試通過 |
 | S59 資料庫角色分權：認證第一片（G） | WP-873–876 | 把兩張 bearer 憑證表移到 typed capability：FAST token 的簽發、候選、計數器、收尾、撤銷與清理改經 migration 0173 的 6 個 runtime 專用 `SECURITY DEFINER` 函式，runtime 失去 `fast_tokens` 的全部權限（WP-873）；`check-runtime-row-locks.py` 加入寫入門禁，生產 SQL 對 runtime 在 manifest 中沒有該權限的關聯寫入即失敗（WP-874）；REST API session 的建立、持有、登出、撤銷與清理改經 migration 0174 的 5 個函式，runtime 只保留 `api_sessions` 的 `SELECT`，每次建立都寫入稽核列（WP-875）；記錄階段（WP-876）。盤點見 5.55 | migration 0173、0174 只新增函式，grant reconciliation 收回 runtime 的表權限，全部節點一起升級；passkey 登入也寫入 `user.session.login` 稽核列；workspace 測試 4,314 個，新增 8 個資料庫測試，其餘名稱保留；全部門禁、Python 腳本測試、離線 CI、本機 PostgreSQL 的 38 個資料庫 runner 與 protocol integration、聯邦與 MIX 聯邦壓力測試通過；角色邊界 CI 只在 CI 執行 |
 | S60 資料庫角色分權：認證第二片（G） | WP-877–880 | 再把三組認證表移到 typed capability：XEP-0388 登入 epoch 的暫存、發布與清理改經 migration 0175 的 3 個函式，runtime 只保留 `user_agent_login_epochs` 的 `SELECT`，序列與暫存表沒有權限（WP-877）；帳號刪除收尾的租約改經 migration 0176 的 5 個函式，runtime 只保留 `account_deletion_requests` 的 `SELECT`，重試延遲由資料庫依嘗試次數推導（WP-878）；邀請的建立、撤銷與 replay 持有改經 migration 0177 的 3 個函式，runtime 只保留 `invitation_tokens` 的 `SELECT`，每次建立與撤銷都寫入稽核列（WP-879）；記錄階段（WP-880）。盤點見 5.56 | 三個 migration 只新增函式，grant reconciliation 收回 runtime 的表權限，全部節點一起升級；workspace 測試 4,323 個，新增 9 個資料庫測試，其餘名稱保留；全部門禁、Python 腳本測試、離線 CI、本機 PostgreSQL 的 38 個資料庫 runner 與 protocol integration、聯邦與 MIX 聯邦壓力測試通過；角色邊界 CI 只在 CI 執行 |
+| S61 資料庫角色分權：認證第三片（G） | WP-881–882 | OMEMO 裝置轉移復原的準備、封存、消費、撤銷與清理改經 migration 0178 的 5 個函式，runtime 對 `omemo_recovery_counters`、`omemo_recovery_transfers`、`omemo_recovery_poll_capabilities` 只保留 `SELECT`；每個變更都在函式內以預期世代鎖住帳號、再鎖住活的 API session，消費在同一個陳述式內推進授權世代、撤銷全部 FAST token 與 API session、使較舊的串流恢復過期並推高已消費的高水位（WP-881）；記錄階段（WP-882）。盤點見 5.57 | migration 只新增函式，grant reconciliation 收回 runtime 的表權限，全部節點一起升級；workspace 測試 4,327 個，新增 4 個資料庫測試，其餘名稱保留；全部門禁、Python 腳本測試、離線 CI、本機 PostgreSQL 的 38 個資料庫 runner 與 protocol integration、聯邦與 MIX 聯邦壓力測試通過；角色邊界 CI 只在 CI 執行 |
 
 獨立於結構工作的已知缺陷另以 `BUG-xx` 工作包處理。BUG-01（`operation_runtime::run_one`
 取消時 lease heartbeat 未停止）已修正；修正會讓檔案超過行數預算，因此先以 WP-31 把該檔測試
@@ -3211,6 +3212,42 @@ S60 在 `src`、`crates` 與 `tools` 新增 1,224 行、刪除 256 行，新增 
 527 個在 `northstar-db-it`），新增 9 個資料庫測試，其餘名稱保留。Cargo.lock 仍是 485 個套件，migration 到 `0177`，共
 176 項。
 
+### 5.57 S61 盤點：資料庫角色分權，認證第三片（`2be1ae66`）
+
+S61 接續 5.56，處理認證領域中 runtime 最後仍可寫的 OMEMO 復原三張表；規則同 5.55。使用者授權架構負責人選擇方案（第 6
+節第 11 點），Codex 額度用盡且 agy 不可用，修改由架構負責人直接實作。WP-881 是唯一的實作 WP；WP-882 記錄階段。
+
+| WP | 內容 |
+| --- | --- |
+| WP-881 | migration 0178 的 5 個函式：`northstar_omemo_recovery_prepare`、`_seal`、`_consume`、`_revoke` 先以 UPDATE 鎖住預期世代且啟用中的帳號，再鎖住以摘要比對、未過期的 API session（呼叫端授權已持有兩把鎖，再取一次不會等待），任一不在就回傳 `NULL` 且不寫入；準備以轉移 UUID 的前 8 位元組取 advisory lock，讓同一 UUID 的重試序列化，每個帳號最多一個進行中的轉移，世代最多配發一次，終止歷史壓縮到最新 63 列；封存只綁定一次 32 位元組的封包摘要；消費先鎖計數器再鎖轉移，檢查已消費的高水位，並在同一個陳述式內呼叫既有的世代、FAST、API session 與 SM capability，完全相同的重試只回放、不重複拆除；清理以 1–10000 的單一預算刪除過期的輪詢 capability、撤銷過期的進行中轉移、刪除 30 天前的終止轉移，跳過已鎖的列。每個變更都在函式內寫入稽核列；只有摘要進入資料庫。Rust 端保留授權與承諾計算，改以結果字串對應原本的列舉 |
+| WP-882 | 記錄盤點；已知問題 `ARCH-DB-ROLE` 的進度；目標架構、執行計劃與路線圖的狀態；記錄階段 |
+
+盤點（5.56 留下的認證表）：
+
+- `omemo_recovery_counters`、`omemo_recovery_transfers`、`omemo_recovery_poll_capabilities`：原本 runtime 有全部 DML；
+  權威讀取、轉移讀取與來源端輪詢仍直接讀取，因此只保留 `SELECT`（WP-881）。
+- 認證領域的可變表至此都只經 typed capability 寫入與加鎖；`users`、command session 與 session authority 在 S59 之前已
+  完成。
+
+讀寫規則（補充 5.56）：
+
+- 需要 bearer 的變更由函式自己比對 session 摘要與預期世代，不只依賴呼叫端的授權；呼叫端仍先授權，再交給函式決定。
+- 一個 capability 可以在同一交易內呼叫其他既有的 capability（消費呼叫世代、FAST、API session 與 SM 的函式），讓授權
+  邊界的拆除與轉移的終止一起提交，不另開放表權限。
+- 函式只回傳結果字串；呼叫端在同一交易內以 `SELECT` 讀回函式決定的列（函式已鎖住該列或排序它的計數器）。
+
+部署：migration 0178 只新增函式，grant reconciliation 收回 runtime 的表權限；舊節點直接讀寫這些表，在 grant
+reconciliation 後 OMEMO 復原請求與保留期清理中的復原步驟以 `insufficient_privilege` 失敗，因此全部節點一起升級；來源端
+輪詢不受影響。
+
+尚未處理：依 5.7 的順序處理訊息、MUC／PubSub 與上傳；角色邊界只在 CI 驗證（本機的資料庫測試以 schema 擁有者執行）；
+command URL 與 runtime URL 仍在同一 OS 程序。
+
+S61 在 `src`、`crates` 與 `tools` 新增 839 行、刪除 474 行，新增 `northstar-db-it` 的
+`auth/omemo_recovery_capabilities.rs`；migration 共 570 行。最大的生產檔仍是 `northstar-session-postgres` 的
+`capacity.rs`（1,391 行）。workspace 測試 4,327 個（ignored 668 個，其中 531 個在 `northstar-db-it`），新增
+4 個資料庫測試，其餘名稱保留。Cargo.lock 仍是 485 個套件，migration 到 `0178`，共 177 項。
+
 ## 6. 委派與驗收協議
 
 角色：**架構負責人**撰寫 WP 規格、執行全部驗證並審閱差異；**程式修改**由 Antigravity CLI（`agy`）執行，S8–S13 改由 Codex CLI 執行（第 8 點），S14 起回到 agy（第 9 點），S31 的 WP-483 起 agy 額度用盡，再改由 Codex CLI 執行（第 10 點）。
@@ -4370,3 +4407,5 @@ Stage 證據仍綁定其原提交。
 | WP-878 | 完成：帳號刪除收尾的租約改經 migration 0176 的 5 個 capability，重試延遲由資料庫推導，runtime 只保留 `account_deletion_requests` 的 `SELECT` | 見 `git log --grep '\[WP-878\]'` |
 | WP-879 | 完成：邀請的建立、撤銷與 replay 持有改經 migration 0177 的 3 個 capability，runtime 只保留 `invitation_tokens` 的 `SELECT` | 見 `git log --grep '\[WP-879\]'` |
 | WP-880 | 完成：記錄 S60 的盤點（5.56）、`ARCH-DB-ROLE` 的進度，更新目標架構、執行計劃與路線圖的狀態。WP-877–879 接成一條鏈驗證：fmt、clippy、受影響 crate 的單獨建置與測試、workspace 測試與名稱比對、全部門禁與 Python 腳本測試等於基準、Stage 4 lanes、fuzz 的 `--locked` 檢查、node 腳本測試、離線 CI、本機 PostgreSQL 上 38 個資料庫 runner、5 個 PostgreSQL protocol integration 腳本，以及聯邦與 MIX 聯邦壓力測試；角色邊界 CI 只在 CI 執行 | 見 `git log --grep '\[WP-880\]'` |
+| WP-881 | 完成：OMEMO 復原的準備、封存、消費、撤銷與清理改經 migration 0178 的 5 個 capability，runtime 對三張復原表只保留 `SELECT` | 見 `git log --grep '\[WP-881\]'` |
+| WP-882 | 完成：記錄 S61 的盤點（5.57）、`ARCH-DB-ROLE` 的進度，更新目標架構、執行計劃與路線圖的狀態。WP-881 驗證：fmt、clippy、受影響 crate 的單獨建置與測試、workspace 測試與名稱比對、全部門禁與 Python 腳本測試等於基準、Stage 4 lanes、fuzz 的 `--locked` 檢查、node 腳本測試、離線 CI、本機 PostgreSQL 上 38 個資料庫 runner、5 個 PostgreSQL protocol integration 腳本，以及聯邦與 MIX 聯邦壓力測試；角色邊界 CI 只在 CI 執行 | 見 `git log --grep '\[WP-882\]'` |

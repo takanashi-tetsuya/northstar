@@ -294,6 +294,7 @@ S34 後（[工程結構藍圖](engineering-structure.zh-TW.md) 5.30）：`Server
   加鎖：runtime 對 `fast_tokens` 沒有權限，對 `api_sessions` 只有 `SELECT`；`check-runtime-row-locks.py` 禁止生產 SQL
   寫入 runtime 唯讀的表。其餘領域依路線圖 5.7 的順序進行。
 - S60 後（5.56）：登入 epoch、帳號刪除租約與邀請也只經 typed capability 寫入與加鎖；認證領域剩下 OMEMO 復原。
+- S61 後（5.57）：OMEMO 復原也只經 typed capability 寫入與加鎖，認證領域完成；下一個領域是訊息。
 
 ## 5. 遷移順序
 
@@ -339,6 +340,7 @@ S34 後（[工程結構藍圖](engineering-structure.zh-TW.md) 5.30）：`Server
 | S58 服務能力收斂（F） | 列出組合根中每個 worker 與傳輸入口拿到的能力，捕獲整個節點的入口改為只接收組好的 context；刪除沒有生產呼叫者的 port 方法，以門禁要求每個 port 方法都有生產呼叫者 | 沒有行為、wire、儲存或 migration 的變更；`ARCH-SVC` 關閉；全部門禁與完整 CI 通過。已完成（WP-867–872，見[工程結構藍圖](engineering-structure.zh-TW.md) 5.54） |
 | S59 資料庫角色分權：認證第一片（G） | 盤點認證領域中 runtime 可寫的表，先把 FAST token 與 REST API session 的寫入與加鎖讀取移到 typed capability，由函式在任意 runtime SQL 下強制世代、壽命、計數器、撤銷、上限與稽核；以寫入門禁禁止生產 SQL 寫入 runtime 唯讀的表 | migration 0173、0174 只新增函式，grant reconciliation 收回 runtime 的表權限，全部節點一起升級；每個函式都有資料庫測試，角色 CI 驗證權限；全部門禁與完整 CI 通過。已完成（WP-873–876，見[工程結構藍圖](engineering-structure.zh-TW.md) 5.55） |
 | S60 資料庫角色分權：認證第二片（G） | 把登入 epoch、帳號刪除租約與邀請的寫入與加鎖讀取移到 typed capability，由函式在任意 runtime SQL 下強制世代、活路由、只升不降、租約歸屬、有界重試延遲、管理員身分與稽核 | migration 0175–0177 只新增函式，grant reconciliation 收回 runtime 的表權限，全部節點一起升級；每個函式都有資料庫測試，角色 CI 驗證權限；全部門禁與完整 CI 通過。已完成（WP-877–880，見[工程結構藍圖](engineering-structure.zh-TW.md) 5.56） |
+| S61 資料庫角色分權：認證第三片（G） | 把 OMEMO 復原的寫入與加鎖讀取移到 typed capability，由函式在任意 runtime SQL 下強制預期世代與活的 API session、單一進行中轉移、單次配發、單次封存、單一消費者、已消費高水位、有界歷史與稽核 | migration 0178 只新增函式，grant reconciliation 收回 runtime 的表權限，全部節點一起升級；每個函式都有資料庫測試，角色 CI 驗證權限；全部門禁與完整 CI 通過。已完成（WP-881–882，見[工程結構藍圖](engineering-structure.zh-TW.md) 5.57） |
 
 與其他計劃的關係：模組化執行計劃的 C1（PubSub）與 C2（MAM）是語義上的重構，在對應上下文搬進新 crate 後於新
 結構中進行；D1 由 S18 與 S30 吸收；R1–R3 不受影響。

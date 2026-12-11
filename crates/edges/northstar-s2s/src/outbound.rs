@@ -410,11 +410,13 @@ async fn deliver_envelope_inner<H: S2sHost, S: AsyncWrite + Unpin>(
         sm.request(secure).await?;
     }
     if envelope.is_durable() && !managed {
-        if !state
+        if state
             .s2s_outbox_dispatch_service()
             .complete(envelope.outbox_id, envelope.lock_token)
             .await?
         {
+            state.s2s_connection_registry().notify_outbox_progress();
+        } else {
             state.s2s_outbound_disposition_telemetry().lease_lost();
             tracing::warn!(
                 outbox_id = %envelope.outbox_id,
@@ -505,10 +507,12 @@ async fn fail_envelope_with<H: S2sHost>(
     {
         Ok(OutboxFailureDisposition::Dropped) => {
             effects.telemetry().permanent_failure();
+            state.s2s_connection_registry().notify_outbox_progress();
             bounce(state, envelope, bounce_condition).await;
         }
         Ok(OutboxFailureDisposition::Expired) => {
             effects.telemetry().expired();
+            state.s2s_connection_registry().notify_outbox_progress();
             bounce(state, envelope, bounce_condition).await;
         }
         Ok(OutboxFailureDisposition::RetryScheduled) => {

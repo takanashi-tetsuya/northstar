@@ -4,7 +4,7 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
     Arc, Mutex,
 };
-use tokio::sync::mpsc;
+use tokio::sync::{futures::Notified, mpsc, Notify};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
@@ -231,9 +231,23 @@ pub struct S2sConnectionRegistry {
     outbound_count_gate: Arc<Mutex<()>>,
     bidirectional: DashMap<String, RegisteredBidi>,
     bidi_recovery_cursor: AtomicUsize,
+    outbox_progress: Notify,
 }
 
 impl S2sConnectionRegistry {
+    /// Signal that a durable outbox row left the queue. Only a domain's FIFO
+    /// head can be claimed, so the dispatcher drains again at once instead of
+    /// leaving that domain's next row for its poll. Signals coalesce.
+    pub fn notify_outbox_progress(&self) {
+        self.outbox_progress.notify_one();
+    }
+
+    /// Resolves after the next [`Self::notify_outbox_progress`], or at once
+    /// if one arrived while nobody was waiting.
+    pub fn outbox_progress(&self) -> Notified<'_> {
+        self.outbox_progress.notified()
+    }
+
     pub fn live_outbound_sender(&self, key: &str) -> Option<mpsc::Sender<FederationEnvelope>> {
         self.outbound
             .get(key)

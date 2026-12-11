@@ -114,23 +114,31 @@ impl StreamManagement {
 
     pub async fn acknowledge<H: S2sHost>(&mut self, state: &H, h: u32) -> Result<()> {
         let service = state.s2s_sm_outbox_service();
-        self.acknowledge_with(h, |claim| service.complete_acknowledged(claim))
-            .await
+        let completed = self
+            .acknowledge_with(h, |claim| service.complete_acknowledged(claim))
+            .await?;
+        if completed > 0 {
+            // The next row of this domain can be claimed now.
+            state.s2s_connection_registry().notify_outbox_progress();
+        }
+        Ok(())
     }
 
     /// Advance the queue over every stanza the peer acknowledged. A row whose
     /// lease was lost is still handled by the peer: another worker owns it
     /// now, and stopping here would retry the acknowledged stanzas after it.
+    /// Returns how many outbox rows this stream completed.
     async fn acknowledge_with<Complete, Completion>(
         &mut self,
         h: u32,
         mut complete: Complete,
-    ) -> Result<()>
+    ) -> Result<usize>
     where
         Complete: FnMut(SmOutboxClaim) -> Completion,
         Completion: std::future::Future<Output = Result<bool>>,
     {
         let count = self.ack_count(h)?;
+        let mut completed_rows = 0;
         tokio::time::timeout(Duration::from_secs(5), async {
             for _ in 0..count {
                 if let Some(item) = &self.pending.front().expect("validated ack count").durable {
@@ -139,6 +147,7 @@ impl StreamManagement {
                         lock_token: item.lock_token,
                     })
                     .await?;
+                    completed_rows += usize::from(completed);
                     if !completed {
                         tracing::warn!(
                             outbox_id = %item.id,
@@ -154,7 +163,7 @@ impl StreamManagement {
                     .map_or(0, QuotaPermit::amount);
                 self.acknowledged = self.acknowledged.wrapping_add(1);
             }
-            Ok::<_, anyhow::Error>(())
+            Ok::<_, anyhow::Error>(completed_rows)
         })
         .await
         .context("S2S acknowledgement database deadline elapsed")?
@@ -495,14 +504,16 @@ mod tests {
             pending.deadline = Instant::now() - Duration::from_secs(1);
         }
         let mut completed = Vec::new();
-        sm.acknowledge_with(2, |claim| {
-            completed.push(claim.id);
-            // The first row's lease was lost to another worker.
-            let owned = claim.id != uuid::Uuid::from_u128(1);
-            async move { Ok(owned) }
-        })
-        .await
-        .unwrap();
+        let completed_rows = sm
+            .acknowledge_with(2, |claim| {
+                completed.push(claim.id);
+                // The first row's lease was lost to another worker.
+                let owned = claim.id != uuid::Uuid::from_u128(1);
+                async move { Ok(owned) }
+            })
+            .await
+            .unwrap();
+        assert_eq!(completed_rows, 1, "only the owned row was completed here");
         assert_eq!(
             completed,
             [uuid::Uuid::from_u128(1), uuid::Uuid::from_u128(2)]

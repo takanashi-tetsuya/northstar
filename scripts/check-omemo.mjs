@@ -182,6 +182,8 @@ requirePattern(client, /sid:\$\{stanzaIds\[0\]\.by\}/, 'message deduplication is
 requirePattern(client, /readResponseLimited/, 'encrypted attachment downloads are not size bounded');
 requirePattern(client, /referrerPolicy: 'no-referrer'/, 'encrypted attachment downloads disclose the conversation origin as a referrer');
 requirePattern(client, /validateEncryptedAttachmentUrl\(response\.url\)/, 'encrypted attachment redirect endpoints do not reuse the exact-origin validator');
+requirePattern(client, /validateEncryptedAttachmentUrl\(attachment\.url\);\s+const response = await fetch\(attachment\.url/, 'encrypted attachment downloads do not apply the exact-origin policy before the request');
+requirePattern(omemo, /let attachment = null;\s+try \{\s+attachment = fileSharings\.length[\s\S]+?\} catch \(error\) \{/, 'an invalid encrypted attachment discards the authenticated message text');
 requirePattern(xmpp, /secureTransferUrl\(put\.getAttribute\('url'\)\)/, 'HTTP upload PUT URLs are not restricted to secure transports');
 requirePattern(xmpp, /url\.origin !== pageOrigin[\s\S]+Cross-origin file transfer URLs are not permitted/, 'HTTP upload slots can redirect browser ciphertext to another origin');
 requirePattern(omemo, /url\.origin !== pageOrigin[\s\S]+不允许从跨域地址下载加密文件/, 'encrypted attachment metadata can authorize a cross-origin download');

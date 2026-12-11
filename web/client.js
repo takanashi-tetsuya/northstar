@@ -2402,6 +2402,10 @@ async function downloadAttachment(attachment, button) {
   }
   setBusy(button, true, '解密中…');
   try {
+    // Attachment metadata is parsed without an origin check so a message
+    // from another server keeps its text; the exact-origin policy applies
+    // here, before any request is made.
+    validateEncryptedAttachmentUrl(attachment.url);
     const response = await fetch(attachment.url, {
       credentials: 'omit',
       cache: 'force-cache',

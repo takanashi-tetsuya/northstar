@@ -45,10 +45,23 @@ const PROFILE = 'urn:xmpp:omemo:2';
     cryptoUtilities.parseAesGcmBody(`aesgcm://example.test/uploads/opaque.bin#${fragment}`).url,
     'https://example.test/uploads/opaque.bin',
   );
+  // A cross-origin attachment must not make the message unparseable (the
+  // ratchet has already advanced); the origin check runs at download time.
+  const crossOrigin = cryptoUtilities.parseAesGcmBody(`aesgcm://uploads.example.net/opaque.bin#${fragment}`);
+  assert.equal(crossOrigin.url, 'https://uploads.example.net/opaque.bin');
   assert.throws(
-    () => cryptoUtilities.parseAesGcmBody(`aesgcm://uploads.example.net/opaque.bin#${fragment}`),
+    () => validateEncryptedAttachmentUrl(crossOrigin.url),
     /跨域地址/,
     'legacy encrypted attachment metadata authorized a cross-origin fetch',
+  );
+  // A malformed percent-encoded file name must not throw either.
+  assert.equal(
+    cryptoUtilities.parseAesGcmBody(`aesgcm://example.test/uploads/bad%E0%A4%A.bin#${fragment}`).name,
+    'bad%E0%A4%A.bin',
+  );
+  assert.equal(
+    cryptoUtilities.parseAesGcmBody(`aesgcm://example.test/uploads/caf%C3%A9.bin#${fragment}`).name,
+    'café.bin',
   );
 }
 

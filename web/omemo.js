@@ -331,7 +331,12 @@ function strictElementText(element, label, maximum = 4096) {
   return value;
 }
 
-function safeDownloadUrl(value) {
+// Syntax-only validation of attachment metadata. Received messages often
+// carry attachments hosted by the sender's server, so the exact-origin policy
+// is applied only when the user downloads (safeDownloadUrl), never while
+// parsing: by then the OMEMO ratchet has advanced and a parse failure would
+// lose the whole message for good.
+function attachmentUrl(value) {
   let url;
   try {
     url = new URL(value);
@@ -342,6 +347,21 @@ function safeDownloadUrl(value) {
   if (url.username || url.password || (url.protocol !== 'https:' && !(url.protocol === 'http:' && loopback))) {
     throw new Error('加密文件下载地址必须使用 HTTPS');
   }
+  url.hash = '';
+  return url.href;
+}
+
+function attachmentNameFromPath(pathname) {
+  const segment = pathname.split('/').pop() || '';
+  try {
+    return decodeURIComponent(segment) || 'attachment';
+  } catch {
+    return segment || 'attachment';
+  }
+}
+
+function safeDownloadUrl(value) {
+  const url = new URL(attachmentUrl(value));
   let pageOrigin;
   try {
     pageOrigin = new URL(globalThis.location?.origin).origin;
@@ -351,7 +371,6 @@ function safeDownloadUrl(value) {
   if (url.origin !== pageOrigin) {
     throw new Error('不允许从跨域地址下载加密文件');
   }
-  url.hash = '';
   return url.href;
 }
 
@@ -383,8 +402,8 @@ function parseAesGcmBody(value) {
   if (url.username || url.password) return null;
   const decodeHex = (hex) => Uint8Array.from(hex.match(/../g), (byte) => Number.parseInt(byte, 16));
   return {
-    url: safeDownloadUrl(url.href),
-    name: decodeURIComponent(url.pathname.split('/').pop() || 'attachment'),
+    url: attachmentUrl(url.href),
+    name: attachmentNameFromPath(url.pathname),
     type: 'application/octet-stream',
     size: null,
     key: bytesToBase64(decodeHex(fragment.slice(24))),
@@ -458,7 +477,7 @@ function parseEncryptedFileSharing(fileSharing) {
   requireAttributes(urlData, ['target']);
   requireLeaf(urlData);
   return {
-    url: safeDownloadUrl(urlData.getAttribute('target')),
+    url: attachmentUrl(urlData.getAttribute('target')),
     name,
     type,
     size,
@@ -1078,9 +1097,17 @@ async function decryptEnvelope(keyAndTag, payload, {
     }
   }
   const bodyText = body?.textContent || '';
-  const attachment = fileSharings.length
-    ? parseEncryptedFileSharing(fileSharings[0])
-    : parseAesGcmBody(bodyText);
+  // The envelope is authenticated and the ratchet has already advanced, so
+  // an attachment that fails validation is dropped instead of discarding
+  // the message text, which could never be decrypted again.
+  let attachment = null;
+  try {
+    attachment = fileSharings.length
+      ? parseEncryptedFileSharing(fileSharings[0])
+      : parseAesGcmBody(bodyText);
+  } catch (error) {
+    console.warn('Dropped an invalid encrypted attachment', error);
+  }
   const trustMessage = trustMessages.length ? parseTrustMessage(trustMessages[0]) : null;
   const optOut = optOuts.length ? parseOptOut(optOuts[0]) : null;
   if (trustMessage && (times.length !== 1 || toElements.length !== 1)) {

@@ -255,12 +255,15 @@ pub async fn enqueue_s2s_outbox_with_id_in_transaction(
              WHERE singleton
              FOR NO KEY UPDATE
          )
-         SELECT totals.row_count, totals.byte_count, totals.domain_count
+         SELECT totals.row_count, totals.byte_count, totals.domain_count,
+                totals.domain_bytes
          FROM locked_fence
          CROSS JOIN (
              SELECT COUNT(*)::BIGINT AS row_count,
                     COALESCE(SUM(octet_length(stanza)), 0)::BIGINT AS byte_count,
-                    (COUNT(*) FILTER (WHERE target_domain = $1))::BIGINT AS domain_count
+                    (COUNT(*) FILTER (WHERE target_domain = $1))::BIGINT AS domain_count,
+                    COALESCE(SUM(octet_length(stanza)) FILTER (WHERE target_domain = $1), 0)::BIGINT
+                        AS domain_bytes
              FROM s2s_outbox
              WHERE expires_at > statement_timestamp()
          ) AS totals",
@@ -277,7 +280,10 @@ pub async fn enqueue_s2s_outbox_with_id_in_transaction(
     }
 
     let domain_count: i64 = totals.try_get("domain_count")?;
-    if domain_count >= policy.max_per_domain {
+    let domain_bytes: i64 = totals.try_get("domain_bytes")?;
+    if domain_count >= policy.max_per_domain
+        || domain_bytes.saturating_add(stanza_bytes) > policy.max_bytes_per_domain()
+    {
         S2S_OUTBOX_CAPACITY_REJECTIONS_TOTAL.fetch_add(1, Ordering::Relaxed);
         return Err(S2sOutboxCapacityExceeded::PerDomain.into());
     }

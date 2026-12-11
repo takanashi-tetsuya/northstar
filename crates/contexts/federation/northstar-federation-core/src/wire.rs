@@ -337,22 +337,48 @@ pub fn decode_external(value: &str) -> Result<String> {
     String::from_utf8(STANDARD.decode(value)?).context("SASL EXTERNAL identity is not UTF-8")
 }
 
+/// Largest S2S error reply that still reflects the original payload. RFC 6120
+/// section 8.3.1 makes the payload optional; a peer must not be able to make
+/// us queue (and retain in the durable outbox) a copy of every large stanza
+/// it sends us.
+pub const S2S_REFLECTED_ERROR_MAX_BYTES: usize = 4 * 1024;
+
 pub fn s2s_stanza_error(
     root: roxmltree::Node<'_, '_>,
     error_type: StanzaErrorType,
     condition: StanzaErrorCondition,
 ) -> String {
-    northstar_xml_builder::stanza::reflected_stanza_error(
-        root,
-        &XmlElement::new("error")
-            .attr("xmlns", "jabber:server")
-            .attr("type", error_type.as_str())
-            .child(
-                XmlElement::new(condition.as_str())
-                    .attr("xmlns", "urn:ietf:params:xml:ns:xmpp-stanzas"),
-            )
-            .finish(),
-    )
+    let error = XmlElement::new("error")
+        .attr("xmlns", "jabber:server")
+        .attr("type", error_type.as_str())
+        .child(
+            XmlElement::new(condition.as_str())
+                .attr("xmlns", "urn:ietf:params:xml:ns:xmpp-stanzas"),
+        );
+    let reflected =
+        northstar_xml_builder::stanza::reflected_stanza_error(root, &error.clone().finish());
+    if reflected.len() <= S2S_REFLECTED_ERROR_MAX_BYTES {
+        return reflected;
+    }
+    let name = match root.tag_name().name() {
+        "message" => "message",
+        "presence" => "presence",
+        "iq" => "iq",
+        _ => return reflected,
+    };
+    let mut minimal = XmlElement::new(name)
+        .attr("xmlns", "jabber:server")
+        .attr("type", "error");
+    if let Some(id) = root.attribute("id") {
+        minimal = minimal.attr("id", id);
+    }
+    if let Some(from) = root.attribute("to") {
+        minimal = minimal.attr("from", from);
+    }
+    if let Some(to) = root.attribute("from") {
+        minimal = minimal.attr("to", to);
+    }
+    minimal.child(error).finish()
 }
 
 pub fn s2s_iq_result(id: &str, from: &str, to: &str, payload: &str) -> String {
@@ -384,6 +410,60 @@ pub fn s2s_iq_error(id: &str, from: &str, to: &str, condition: StanzaErrorCondit
                 ),
         )
         .finish()
+}
+
+#[cfg(test)]
+mod reflected_error_tests {
+    use super::*;
+
+    #[test]
+    fn large_s2s_stanza_errors_do_not_reflect_the_payload() {
+        let body = "x".repeat(512 * 1024);
+        let raw = format!(
+            "<message xmlns='jabber:server' type='bogus' id='m1' from='a@evil.example' to='b@local.example'><body>{body}</body></message>"
+        );
+        let document = roxmltree::Document::parse(&raw).unwrap();
+        let reply = s2s_stanza_error(
+            document.root_element(),
+            StanzaErrorType::Modify,
+            StanzaErrorCondition::BadRequest,
+        );
+        assert!(
+            reply.len() <= S2S_REFLECTED_ERROR_MAX_BYTES,
+            "{}",
+            reply.len()
+        );
+        let reply = roxmltree::Document::parse(&reply).unwrap();
+        let root = reply.root_element();
+        assert_eq!(root.tag_name().name(), "message");
+        assert_eq!(root.attribute("type"), Some("error"));
+        assert_eq!(root.attribute("id"), Some("m1"));
+        assert_eq!(root.attribute("from"), Some("b@local.example"));
+        assert_eq!(root.attribute("to"), Some("a@evil.example"));
+        assert!(root
+            .descendants()
+            .any(|node| node.tag_name().name() == "bad-request"));
+    }
+
+    #[test]
+    fn small_s2s_stanza_errors_still_reflect_the_payload() {
+        let raw = "<message xmlns='jabber:server' type='bogus' id='m1' from='a@r.example' to='b@l.example'><body>hi</body></message>";
+        let document = roxmltree::Document::parse(raw).unwrap();
+        let reply = s2s_stanza_error(
+            document.root_element(),
+            StanzaErrorType::Modify,
+            StanzaErrorCondition::BadRequest,
+        );
+        assert!(reply.contains("<body>hi</body>"), "{reply}");
+    }
+}
+
+#[test]
+fn per_domain_byte_budget_is_the_row_share_of_the_global_budget() {
+    let policy = crate::S2sOutboxPolicy::new(60, 100_000, 1 << 30, 10_000);
+    assert_eq!(policy.max_bytes_per_domain(), (1_i64 << 30) / 10);
+    let policy = crate::S2sOutboxPolicy::new(60, 10, 1000, 10);
+    assert_eq!(policy.max_bytes_per_domain(), 1000);
 }
 
 #[cfg(test)]

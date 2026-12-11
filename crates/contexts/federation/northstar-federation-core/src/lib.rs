@@ -78,6 +78,21 @@ impl S2sOutboxPolicy {
             max_per_domain,
         }
     }
+
+    /// Byte budget of one remote domain: the same share of `max_bytes` that
+    /// `max_per_domain` is of `max_rows`. Without it one peer could fill the
+    /// global byte budget with a few large stanzas (for example reflected
+    /// errors) and block federation to every other domain.
+    pub fn max_bytes_per_domain(&self) -> i64 {
+        if self.max_rows <= 0 {
+            return self.max_bytes;
+        }
+        let share = (i128::from(self.max_bytes) * i128::from(self.max_per_domain))
+            / i128::from(self.max_rows);
+        i64::try_from(share)
+            .unwrap_or(self.max_bytes)
+            .clamp(1, self.max_bytes.max(1))
+    }
 }
 
 /// A capacity rejection leaves the caller free to roll back its whole batch.

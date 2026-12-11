@@ -421,10 +421,20 @@ pub fn serialize_pubsub_item(node: Node<'_, '_>, item_id: &str) -> Result<String
             .map(ToOwned::to_owned)
     }
 
-    fn write_element(
-        node: Node<'_, '_>,
+    fn too_big() -> PubSubError {
+        PubSubError::new("not-acceptable", "payload-too-big")
+    }
+
+    /// `emitted` maps each prefix (`None` for the default namespace) to the
+    /// URI already declared on an ancestor in the output. Only bindings that
+    /// differ from it are written, so inherited declarations appear once
+    /// instead of on every descendant: repeating them let one publish expand
+    /// to gigabytes before the size check ran.
+    fn write_element<'a>(
+        node: Node<'a, '_>,
         output: &mut String,
         root_item_id: Option<&str>,
+        emitted: &mut std::collections::HashMap<Option<&'a str>, &'a str>,
     ) -> Result<(), PubSubError> {
         let namespace = node.tag_name().namespace();
         let prefix = namespace
@@ -440,10 +450,18 @@ pub fn serialize_pubsub_item(node: Node<'_, '_>, item_id: &str) -> Result<String
         output.push('<');
         output.push_str(&qualified);
 
+        let mut restore: Vec<(Option<&'a str>, Option<&'a str>)> = Vec::new();
         for binding in node.namespaces() {
             if root_item_id.is_some() && binding.name().is_none() && binding.uri() == NS_PUBSUB {
                 continue;
             }
+            if emitted.get(&binding.name()) == Some(&binding.uri()) {
+                continue;
+            }
+            restore.push((
+                binding.name(),
+                emitted.insert(binding.name(), binding.uri()),
+            ));
             if let Some(prefix) = binding.name() {
                 let namespace_attribute = format!("xmlns:{prefix}");
                 validate_qname(&namespace_attribute).map_err(|_| PubSubError::bad_request())?;
@@ -484,12 +502,24 @@ pub fn serialize_pubsub_item(node: Node<'_, '_>, item_id: &str) -> Result<String
         }
 
         output.push('>');
+        if output.len() > MAX_ITEM_XML_BYTES {
+            return Err(too_big());
+        }
         for child in node.children() {
             if child.is_element() {
-                write_element(child, output, None)?;
+                write_element(child, output, None, emitted)?;
             } else if child.is_text() {
                 escape_xml_text(output, child.text().unwrap_or_default());
             }
+            if output.len() > MAX_ITEM_XML_BYTES {
+                return Err(too_big());
+            }
+        }
+        for (prefix, previous) in restore.into_iter().rev() {
+            match previous {
+                Some(uri) => emitted.insert(prefix, uri),
+                None => emitted.remove(&prefix),
+            };
         }
         output.push_str("</");
         output.push_str(&qualified);
@@ -498,9 +528,14 @@ pub fn serialize_pubsub_item(node: Node<'_, '_>, item_id: &str) -> Result<String
     }
 
     let mut output = String::new();
-    write_element(node, &mut output, Some(item_id))?;
+    write_element(
+        node,
+        &mut output,
+        Some(item_id),
+        &mut std::collections::HashMap::new(),
+    )?;
     if output.len() > MAX_ITEM_XML_BYTES {
-        return Err(PubSubError::new("not-acceptable", "payload-too-big"));
+        return Err(too_big());
     }
     Ok(output)
 }

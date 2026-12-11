@@ -657,6 +657,48 @@ fn published_items_keep_inherited_namespaces_and_normalize_ids() {
 }
 
 #[test]
+fn published_items_declare_inherited_namespaces_once() {
+    let document = Document::parse(
+        "<pubsub xmlns='http://jabber.org/protocol/pubsub' xmlns:p='urn:test'><publish node='n'><item><p:a><p:b><p:c/></p:b></p:a></item></publish></pubsub>",
+    )
+    .unwrap();
+    let item = document
+        .descendants()
+        .find(|node| node.is_element() && node.tag_name().name() == "item")
+        .unwrap();
+    let serialized = serialize_pubsub_item(item, "i").unwrap();
+    assert_eq!(serialized.matches("xmlns:p=").count(), 1, "{serialized}");
+    let reparsed = Document::parse(&serialized).unwrap();
+    let c = reparsed
+        .descendants()
+        .find(|node| node.is_element() && node.tag_name().name() == "c")
+        .unwrap();
+    assert_eq!(c.tag_name().namespace(), Some("urn:test"));
+}
+
+#[test]
+fn published_item_with_many_inherited_namespaces_stays_bounded() {
+    // About 600 KB of declarations on <pubsub> and thousands of children used
+    // to be repeated on every element (gigabytes) before the size check.
+    let declarations: String = (0..100)
+        .map(|index| format!(" xmlns:p{index}='urn:{}'", "x".repeat(6_000)))
+        .collect();
+    let children = "<a/>".repeat(5_000);
+    let xml = format!(
+        "<pubsub xmlns='http://jabber.org/protocol/pubsub'{declarations}><publish node='n'><item><payload xmlns='urn:payload'>{children}</payload></item></publish></pubsub>"
+    );
+    let document = Document::parse(&xml).unwrap();
+    let item = document
+        .descendants()
+        .find(|node| node.is_element() && node.tag_name().name() == "item")
+        .unwrap();
+    let started = std::time::Instant::now();
+    let serialized = serialize_pubsub_item(item, "i").unwrap();
+    assert!(serialized.len() < 700_000, "{}", serialized.len());
+    assert!(started.elapsed() < std::time::Duration::from_secs(5));
+}
+
+#[test]
 fn subscription_options_round_trip_collection_fields() {
     let mut options = PubSubSubscriptionOptions::for_node_type("collection");
     options.digest = true;

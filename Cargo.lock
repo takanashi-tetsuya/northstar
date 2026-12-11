@@ -1871,6 +1871,7 @@ dependencies = [
  "northstar-time",
  "northstar-xmpp-types",
  "pbkdf2",
+ "precis-profiles",
  "rand 0.8.7",
  "serde",
  "sha1 0.10.7",
@@ -3344,8 +3345,8 @@ dependencies = [
  "northstar-xep-core",
  "northstar-xml-builder",
  "northstar-xmpp-types",
- "roxmltree",
  "precis-profiles",
+ "roxmltree",
  "serde",
  "thiserror 2.0.20",
 ]

@@ -277,6 +277,10 @@ pub struct PreparedScramUpgrade {
     pub sha256_server_key: Vec<u8>,
     pub sha1_stored_key: Option<Vec<u8>>,
     pub sha1_server_key: Option<Vec<u8>>,
+    /// The password matched only as its raw bytes, so the SCRAM verifier is
+    /// re-derived from its prepared form even where the iteration profile
+    /// alone would keep it.
+    pub rehash_prepared: bool,
 }
 
 impl Drop for PreparedScramUpgrade {
@@ -418,7 +422,7 @@ async fn prepare_password_login(
     // enabled families, but each keeps the greater of its own stored cost and
     // the configured floor. A SHA-1 compatibility update can therefore never
     // lower a stronger SHA-256 verifier (and vice versa).
-    let upgrade_plan = scram_profile.and_then(|profile| {
+    let upgrade_targets = scram_profile.map(|profile| {
         let (scram_iterations, scram_sha1_enabled) = profile;
         let (sha256_iterations, sha1_iterations, upgrade_required) = scram_upgrade_targets(
             user.scram_iterations,
@@ -428,15 +432,12 @@ async fn prepare_password_login(
             scram_iterations,
             scram_sha1_enabled,
         );
-        upgrade_required.then(|| {
-            (
-                profile,
-                sha256_iterations,
-                sha1_iterations,
-                auth::generate_scram_salt(),
-                sha1_iterations.map(|_| auth::generate_scram_salt()),
-            )
-        })
+        (
+            profile,
+            sha256_iterations,
+            sha1_iterations,
+            upgrade_required,
+        )
     });
     let is_disabled = user.is_disabled;
     // Verification and an optional SCRAM upgrade share one admission and one
@@ -445,8 +446,8 @@ async fn prepare_password_login(
     // phases while work is still running.
     let verified = password_work
         .run(move || {
-            let password_matches = match auth::verify_password(&hash, &candidate) {
-                Ok(password_matches) => password_matches,
+            let password_match = match auth::verify_password_match(&hash, &candidate) {
+                Ok(password_match) => password_match,
                 Err(error) => {
                     // A malformed or policy-violating stored verifier is an
                     // operator-visible integrity failure, but it must not be
@@ -459,14 +460,22 @@ async fn prepare_password_login(
                         .context("stored Argon2 verifier failed integrity validation"));
                 }
             };
-            if !password_matches || is_disabled {
+            if !password_match.matched() || is_disabled {
                 return Ok(None);
             }
-            let Some((profile, sha256_iterations, sha1_iterations, sha256_salt, sha1_salt)) =
-                upgrade_plan
+            // A verifier written before passwords were prepared matched only
+            // as raw bytes. Its SCRAM verifier is re-derived from the
+            // prepared password, which a SCRAM client that prepares its
+            // password can use. The Argon2 verifier is kept: no login
+            // capability may replace it, so the raw form keeps verifying.
+            let rehash_prepared = password_match == auth::PasswordMatch::Legacy;
+            let Some((profile, sha256_iterations, sha1_iterations, _)) = upgrade_targets
+                .filter(|(_, _, _, upgrade_required)| *upgrade_required || rehash_prepared)
             else {
                 return Ok(Some(None));
             };
+            let sha256_salt = auth::generate_scram_salt();
+            let sha1_salt = sha1_iterations.map(|_| auth::generate_scram_salt());
             let (sha256_stored_key, sha256_server_key) =
                 auth::compute_scram_sha256(&candidate, &sha256_salt, sha256_iterations);
             let sha1 = sha1_salt
@@ -486,6 +495,7 @@ async fn prepare_password_login(
                 sha256_server_key,
                 sha1_stored_key,
                 sha1_server_key,
+                rehash_prepared,
             })))
         })
         .await
@@ -542,7 +552,8 @@ fn prepared_upgrade_still_required(
         configured,
         sha1_enabled,
     );
-    required && (sha256, sha1) == (upgrade.sha256_iterations, upgrade.sha1_iterations)
+    (required || upgrade.rehash_prepared)
+        && (sha256, sha1) == (upgrade.sha256_iterations, upgrade.sha1_iterations)
 }
 
 /// Lock the account a prepared login observed and read its committed
@@ -890,6 +901,7 @@ mod upgrade_reevaluation_tests {
             sha256_server_key: vec![4; 32],
             sha1_stored_key: sha1.map(|_| vec![5; 20]),
             sha1_server_key: sha1.map(|_| vec![6; 20]),
+            rehash_prepared: false,
         }
     }
 
@@ -939,6 +951,18 @@ mod upgrade_reevaluation_tests {
             &plan((8_000, OFF), 8_000, None),
             committed(Some(8_000), None, (8_000, 4_096))
         ));
+    }
+
+    #[test]
+    fn a_prepared_password_rehash_replaces_an_equally_strong_verifier() {
+        let current = committed(Some(8_000), Some(8_000), (8_000, 8_000));
+        let mut rehash = plan((8_000, ON), 8_000, Some(8_000));
+        assert!(!prepared_upgrade_still_required(&rehash, current));
+        rehash.rehash_prepared = true;
+        assert!(prepared_upgrade_still_required(&rehash, current));
+        // It still never lowers a family below its floor.
+        let raised = committed(Some(10_000), Some(8_000), (10_000, 8_000));
+        assert!(!prepared_upgrade_still_required(&rehash, raised));
     }
 
     #[test]

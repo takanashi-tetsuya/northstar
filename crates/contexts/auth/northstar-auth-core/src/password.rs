@@ -4,8 +4,10 @@ use argon2::{
     password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString},
     Algorithm, Argon2, Params, Version,
 };
+use precis_profiles::{precis_core::profile::PrecisFastInvocation, OpaqueString};
+use std::borrow::Cow;
 use std::sync::OnceLock;
-use zeroize::Zeroize;
+use zeroize::{Zeroize, Zeroizing};
 
 use crate::scram::{
     compute_scram_sha1, compute_scram_sha256, generate_scram_salt_with, MAX_SCRAM_ITERATIONS,
@@ -34,6 +36,34 @@ pub fn normalize_username(value: &str) -> Result<String> {
         anyhow::bail!("username must contain 3 to 64 UTF-8 octets");
     }
     Ok(username)
+}
+
+// PRECIS preparation runs on untrusted input before any policy check, so it
+// is bounded separately from (and above) the password length policy.
+const MAX_PASSWORD_PREPARATION_INPUT: usize = 4 * 1_024;
+
+/// Prepare a password with the PRECIS OpaqueString profile (RFC 8265,
+/// section 4.2), as XMPP requires (RFC 6120 with RFC 8265): non-ASCII spaces
+/// become U+0020 and the result is in Unicode NFC, so "caf\u{e9}" typed on
+/// one system and "cafe\u{301}" on another are the same password, as they are
+/// for a SCRAM client that prepares its password. An empty password or one
+/// holding code points the profile disallows, such as controls, is refused.
+pub fn prepare_password(value: &str) -> Result<Zeroizing<String>> {
+    if value.len() > MAX_PASSWORD_PREPARATION_INPUT {
+        anyhow::bail!("password input is too large");
+    }
+    // The profile's error is not propagated: it may quote the password.
+    match OpaqueString::enforce(value) {
+        Ok(Cow::Borrowed(prepared)) => Ok(Zeroizing::new(prepared.to_owned())),
+        Ok(Cow::Owned(prepared)) => Ok(Zeroizing::new(prepared)),
+        Err(_) => anyhow::bail!("password violates the PRECIS OpaqueString profile"),
+    }
+}
+
+/// The password a SCRAM verifier is derived from: the prepared form, or, for
+/// a legacy password the profile refuses, its stored bytes unchanged.
+pub(crate) fn scram_password(value: &str) -> Zeroizing<String> {
+    prepare_password(value).unwrap_or_else(|_| Zeroizing::new(value.to_owned()))
 }
 
 pub fn validate_password(value: &str) -> Result<()> {
@@ -123,6 +153,12 @@ pub fn hash_password_with(
     if validate {
         validate_password(value)?;
     }
+    // Every stored verifier, Argon2 and SCRAM alike, is of the prepared form.
+    let prepared = prepare_password(value)?;
+    if validate {
+        validate_password(&prepared)?;
+    }
+    let value = prepared.as_str();
     let salt = argon2_salt(entropy)?;
     let hash = Argon2::default()
         .hash_password(value.as_bytes(), &salt)
@@ -189,13 +225,64 @@ pub fn is_password_verifier_integrity_error(error: &anyhow::Error) -> bool {
         .any(|cause| cause.downcast_ref::<PasswordVerifierError>().is_some())
 }
 
+/// How a candidate password matched a stored Argon2 verifier.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PasswordMatch {
+    /// The OpaqueString-prepared candidate matched.
+    Prepared,
+    /// Only the candidate's raw bytes matched: the verifier predates
+    /// password preparation and should be re-derived from the prepared form.
+    Legacy,
+    Mismatch,
+}
+
+impl PasswordMatch {
+    pub fn matched(self) -> bool {
+        !matches!(self, Self::Mismatch)
+    }
+}
+
 /// Verify an Argon2 PHC value without collapsing malformed/corrupt stored
 /// material into an ordinary password mismatch. Callers must expose both
 /// cases uniformly to untrusted users while treating `Err` as an observable
 /// backend-integrity failure.
+///
+/// The prepared candidate is tried first. A verifier written before
+/// passwords were prepared holds the raw bytes, so when preparation changes
+/// the candidate, or refuses it, the raw bytes are tried too.
+pub fn verify_password_match(
+    hash: &str,
+    candidate: &str,
+) -> std::result::Result<PasswordMatch, PasswordVerifierError> {
+    match prepare_password(candidate) {
+        Ok(prepared) => {
+            if verify_password_bytes(hash, prepared.as_bytes())? {
+                Ok(PasswordMatch::Prepared)
+            } else if prepared.as_str() != candidate
+                && verify_password_bytes(hash, candidate.as_bytes())?
+            {
+                Ok(PasswordMatch::Legacy)
+            } else {
+                Ok(PasswordMatch::Mismatch)
+            }
+        }
+        Err(_) if verify_password_bytes(hash, candidate.as_bytes())? => Ok(PasswordMatch::Legacy),
+        Err(_) => Ok(PasswordMatch::Mismatch),
+    }
+}
+
+/// [`verify_password_match`] for a caller that needs only whether the
+/// candidate is the account's password.
 pub fn verify_password(
     hash: &str,
     candidate: &str,
+) -> std::result::Result<bool, PasswordVerifierError> {
+    verify_password_match(hash, candidate).map(PasswordMatch::matched)
+}
+
+fn verify_password_bytes(
+    hash: &str,
+    candidate: &[u8],
 ) -> std::result::Result<bool, PasswordVerifierError> {
     let parsed = PasswordHash::new(hash).map_err(PasswordVerifierError::new)?;
     if parsed.algorithm != Algorithm::Argon2id.ident() {
@@ -227,7 +314,7 @@ pub fn verify_password(
             "parameters do not match the approved stored-verifier shape",
         ));
     }
-    match Argon2::default().verify_password(candidate.as_bytes(), &parsed) {
+    match Argon2::default().verify_password(candidate, &parsed) {
         Ok(()) => Ok(true),
         Err(argon2::password_hash::Error::Password) => Ok(false),
         Err(error) => Err(PasswordVerifierError::new(error)),
@@ -353,6 +440,112 @@ mod tests {
         assert!(debug.contains("[REDACTED]"));
         assert!(!debug.contains("$argon2"));
         assert!(!debug.contains("correct horse battery staple"));
+    }
+
+    const NFC_CAFE: &str = "caf\u{e9} correct horse";
+    const NFD_CAFE: &str = "cafe\u{301} correct horse";
+
+    /// An Argon2id verifier of the candidate's raw bytes, as stored before
+    /// passwords were prepared.
+    fn legacy_hash(raw: &str) -> String {
+        let salt = argon2_salt(&OsEntropy).unwrap();
+        Argon2::default()
+            .hash_password(raw.as_bytes(), &salt)
+            .unwrap()
+            .to_string()
+    }
+
+    #[test]
+    fn passwords_are_prepared_with_the_opaque_string_profile() {
+        assert_eq!(prepare_password(NFD_CAFE).unwrap().as_str(), NFC_CAFE);
+        assert_eq!(prepare_password(NFC_CAFE).unwrap().as_str(), NFC_CAFE);
+        assert_eq!(
+            prepare_password("correct\u{a0}horse\u{3000}battery")
+                .unwrap()
+                .as_str(),
+            "correct horse battery"
+        );
+        // Case and width are kept: OpaqueString maps neither.
+        assert_eq!(
+            prepare_password("Correct Horse").unwrap().as_str(),
+            "Correct Horse"
+        );
+        assert!(prepare_password("").is_err());
+        assert!(prepare_password("correct\u{7}horse battery").is_err());
+        assert!(hash_password("correct\u{7}horse battery", true, 4_096, false).is_err());
+    }
+
+    #[test]
+    fn nfd_and_nfc_spellings_of_a_password_verify_the_same() {
+        for stored in [NFC_CAFE, NFD_CAFE] {
+            let credentials = hash_password(stored, true, 4_096, true).unwrap();
+            for candidate in [NFC_CAFE, NFD_CAFE] {
+                assert_eq!(
+                    verify_password_match(&credentials.hash, candidate).unwrap(),
+                    PasswordMatch::Prepared,
+                    "stored {stored:?}, presented {candidate:?}"
+                );
+            }
+            let salt = credentials.scram_salt.clone();
+            let iterations = credentials.scram_iterations;
+            // A SCRAM client that prepares its password derives the same
+            // SaltedPassword from either spelling.
+            let (stored_key, server_key) = compute_scram_sha256(NFC_CAFE, &salt, iterations);
+            assert_eq!(stored_key, credentials.scram_stored_key);
+            assert_eq!(server_key, credentials.scram_server_key);
+            let sha1_salt = credentials.scram_sha1_salt.clone().unwrap();
+            let (sha1_stored, _) = compute_scram_sha1(NFC_CAFE, &sha1_salt, iterations);
+            assert_eq!(Some(sha1_stored), credentials.scram_sha1_stored_key.clone());
+        }
+        assert_eq!(
+            compute_scram_sha256(NFD_CAFE, b"0123456789abcdef", 4_096),
+            compute_scram_sha256(NFC_CAFE, b"0123456789abcdef", 4_096)
+        );
+    }
+
+    #[test]
+    fn a_non_ascii_space_is_the_same_password_as_an_ascii_space() {
+        let credentials = hash_password("correct\u{a0}horse battery", true, 4_096, false).unwrap();
+        assert!(verify_password(&credentials.hash, "correct horse battery").unwrap());
+        assert!(verify_password(&credentials.hash, "correct\u{a0}horse battery").unwrap());
+        assert!(!verify_password(&credentials.hash, "correcthorse battery").unwrap());
+        assert_eq!(
+            compute_scram_sha256("correct\u{a0}horse battery", b"0123456789abcdef", 4_096),
+            compute_scram_sha256("correct horse battery", b"0123456789abcdef", 4_096)
+        );
+    }
+
+    #[test]
+    fn a_verifier_of_raw_password_bytes_still_verifies_as_legacy() {
+        let legacy = legacy_hash(NFD_CAFE);
+        assert_eq!(
+            verify_password_match(&legacy, NFD_CAFE).unwrap(),
+            PasswordMatch::Legacy
+        );
+        assert!(verify_password(&legacy, NFD_CAFE).unwrap());
+        assert_eq!(
+            verify_password_match(&legacy, "wrong password").unwrap(),
+            PasswordMatch::Mismatch
+        );
+        // A legacy password the profile refuses is still checked raw.
+        let refused = legacy_hash("correct\u{7}horse battery");
+        assert_eq!(
+            verify_password_match(&refused, "correct\u{7}horse battery").unwrap(),
+            PasswordMatch::Legacy
+        );
+        // An ASCII password's raw and prepared forms are one verifier.
+        let ascii = legacy_hash("correct horse battery");
+        assert_eq!(
+            verify_password_match(&ascii, "correct horse battery").unwrap(),
+            PasswordMatch::Prepared
+        );
+        // Re-deriving from the prepared form yields a verifier both
+        // spellings match.
+        let upgraded = hash_password(NFD_CAFE, true, 4_096, false).unwrap();
+        assert_eq!(
+            verify_password_match(&upgraded.hash, NFC_CAFE).unwrap(),
+            PasswordMatch::Prepared
+        );
     }
 
     #[test]

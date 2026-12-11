@@ -232,6 +232,82 @@ async fn login_publication_preserves_each_scram_family_across_rolling_configurat
     assert_eq!(scram_material(&pool, account.id).await, raised);
 }
 
+#[tokio::test]
+#[ignore = "requires an isolated TEST_DATABASE_URL PostgreSQL database"]
+async fn a_legacy_raw_password_verifier_logs_in_and_rederives_scram_from_the_prepared_form() {
+    // An Argon2id verifier of the raw NFD bytes "cafe\u{301} legacy db
+    // password", as stored before passwords were prepared with OpaqueString.
+    const LEGACY_NFD_HASH: &str = "$argon2id$v=19$m=19456,t=2,p=1$urMnIpXaEhHM2GE9T3c2/A$/P3oVvWUWr+Gw+0SGZq1Cq1wax1bNyo0vMSrYb9ggIs";
+    const NFD: &str = "cafe\u{301} legacy db password";
+    const NFC: &str = "caf\u{e9} legacy db password";
+    let url = std::env::var("TEST_DATABASE_URL")
+        .expect("set TEST_DATABASE_URL to an isolated PostgreSQL database");
+    let pool = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(4)
+        .connect(&url)
+        .await
+        .unwrap();
+    crate::support::migrate(&pool).await.unwrap();
+
+    let suffix = Uuid::new_v4().simple().to_string();
+    let username = format!("legacypw{}", &suffix[..10]);
+    let iterations = auth::MIN_SCRAM_ITERATIONS;
+    let account = create_user(&pool, &username, NFC, false, false, iterations, false)
+        .await
+        .unwrap();
+    // A password set now is stored prepared: both spellings log in and the
+    // matching verifier needs no re-derivation.
+    for spelling in [NFC, NFD] {
+        let login = prepare_login(&pool, &username, spelling, iterations, false)
+            .await
+            .unwrap()
+            .expect("a prepared verifier accepts either spelling");
+        assert!(login.scram_upgrade.is_none(), "{spelling:?}");
+    }
+
+    sqlx::query("UPDATE users SET password_hash=$2 WHERE id=$1")
+        .bind(account.id)
+        .bind(LEGACY_NFD_HASH)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let before = scram_material(&pool, account.id).await;
+    let login = prepare_login(&pool, &username, NFD, iterations, false)
+        .await
+        .unwrap()
+        .expect("the raw bytes of a legacy verifier still log in");
+    let upgrade = login
+        .scram_upgrade
+        .as_ref()
+        .expect("a legacy match re-derives the SCRAM verifier");
+    assert!(upgrade.rehash_prepared);
+    assert_eq!(upgrade.sha256_iterations, iterations);
+    let mut tx = pool.begin().await.unwrap();
+    assert!(apply_prepared_login_in_tx(&mut tx, login).await.unwrap());
+    tx.commit().await.unwrap();
+
+    let after = scram_material(&pool, account.id).await;
+    assert_ne!(after.0, before.0, "the SCRAM verifier was re-derived");
+    let (expected_stored_key, _) =
+        auth::compute_scram_sha256(NFC, after.0.as_deref().unwrap(), iterations);
+    assert_eq!(after.4, Some(expected_stored_key));
+    assert_eq!(after.1, Some(i32::try_from(iterations).unwrap()));
+    // No login capability may replace the Argon2 verifier, so the raw form
+    // keeps logging in through it.
+    let stored: String = sqlx::query_scalar("SELECT password_hash FROM users WHERE id=$1")
+        .bind(account.id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(stored, LEGACY_NFD_HASH);
+    assert!(
+        prepare_login(&pool, &username, "wrong legacy password", iterations, false)
+            .await
+            .unwrap()
+            .is_none()
+    );
+}
+
 /// Salt, iterations and stored key of each SCRAM family, as committed.
 type ScramMaterial = (
     Option<Vec<u8>>,

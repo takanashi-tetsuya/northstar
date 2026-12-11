@@ -35,8 +35,9 @@ pub use generation::AuthGeneration;
 pub use password::{
     constant_time_bytes_eq, hash_password, hash_password_with,
     is_password_verifier_integrity_error, new_session_token, new_session_token_with,
-    normalize_username, token_hash, validate_password, verify_against_dummy_hash, verify_password,
-    PasswordCredentials, PasswordVerifierError,
+    normalize_username, prepare_password, token_hash, validate_password, verify_against_dummy_hash,
+    verify_password, verify_password_match, PasswordCredentials, PasswordMatch,
+    PasswordVerifierError,
 };
 pub use sasl::{
     ExternalMechanism, PlainMechanism, SaslFailure, SaslMechanism, SaslStep, ScramSha256Mechanism,

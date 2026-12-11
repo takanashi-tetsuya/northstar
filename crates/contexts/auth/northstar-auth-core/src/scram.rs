@@ -42,7 +42,11 @@ pub fn generate_scram_salt_with(entropy: &dyn CredentialEntropy) -> Vec<u8> {
     salt
 }
 
+/// Derive a SCRAM-SHA-256 verifier. SaltedPassword is computed from the
+/// OpaqueString-prepared password, the form a SCRAM client that prepares its
+/// password (RFC 7677, RFC 8265) hashes.
 pub fn compute_scram_sha256(password: &str, salt: &[u8], iterations: u32) -> (Vec<u8>, Vec<u8>) {
+    let password = crate::password::scram_password(password);
     let mut salted_password = Zeroizing::new(vec![0u8; 32]);
     pbkdf2::<Hmac<Sha256>>(password.as_bytes(), salt, iterations, &mut salted_password)
         .expect("pbkdf2 should not fail");
@@ -66,7 +70,9 @@ pub fn compute_scram_sha256(password: &str, salt: &[u8], iterations: u32) -> (Ve
     (stored_key, server_key)
 }
 
+/// [`compute_scram_sha256`] for SCRAM-SHA-1.
 pub fn compute_scram_sha1(password: &str, salt: &[u8], iterations: u32) -> (Vec<u8>, Vec<u8>) {
+    let password = crate::password::scram_password(password);
     let mut salted_password = Zeroizing::new(vec![0u8; 20]);
     pbkdf2::<Hmac<Sha1>>(password.as_bytes(), salt, iterations, &mut salted_password)
         .expect("pbkdf2 should not fail");

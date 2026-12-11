@@ -20,9 +20,9 @@ impl ServerNode {
 
     pub fn install_service_shutdown(
         self: &Arc<Self>,
-        cancel: CancellationToken,
+        stop: northstar_runtime::process_shutdown::ServiceStop,
     ) -> anyhow::Result<()> {
-        self.runtime.install_service_shutdown(cancel)
+        self.runtime.install_service_shutdown(stop)
     }
 
     pub fn service_control_available(&self) -> bool {

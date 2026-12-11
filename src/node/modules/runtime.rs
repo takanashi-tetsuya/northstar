@@ -1,14 +1,14 @@
 //! Process lifetime state built once by the composition root.
 
+use northstar_runtime::process_shutdown::ServiceStop;
 use northstar_runtime::workers::WorkerRegistry;
 use std::sync::{Arc, OnceLock};
 use std::time::Instant;
-use tokio_util::sync::CancellationToken;
 
 pub(in crate::node) struct RuntimeModule {
     started_at: Instant,
     process_started_at: northstar_time::DateTime<northstar_time::Utc>,
-    service_shutdown: Arc<OnceLock<CancellationToken>>,
+    service_shutdown: Arc<OnceLock<ServiceStop>>,
     runtime_control_liveness: Arc<()>,
     workers: Arc<WorkerRegistry>,
 }
@@ -17,7 +17,7 @@ impl RuntimeModule {
     pub(in crate::node) fn new(
         started_at: Instant,
         process_started_at: northstar_time::DateTime<northstar_time::Utc>,
-        service_shutdown: Arc<OnceLock<CancellationToken>>,
+        service_shutdown: Arc<OnceLock<ServiceStop>>,
         runtime_control_liveness: Arc<()>,
         workers: Arc<WorkerRegistry>,
     ) -> Self {
@@ -40,7 +40,7 @@ impl RuntimeModule {
         self.process_started_at
     }
 
-    pub(in crate::node) fn service_shutdown(&self) -> &Arc<OnceLock<CancellationToken>> {
+    pub(in crate::node) fn service_shutdown(&self) -> &Arc<OnceLock<ServiceStop>> {
         &self.service_shutdown
     }
 
@@ -54,10 +54,10 @@ impl RuntimeModule {
 
     pub(in crate::node) fn install_service_shutdown(
         &self,
-        cancel: CancellationToken,
+        stop: ServiceStop,
     ) -> anyhow::Result<()> {
         self.service_shutdown
-            .set(cancel)
+            .set(stop)
             .map_err(|_| anyhow::anyhow!("service shutdown control was already installed"))?;
         Ok(())
     }

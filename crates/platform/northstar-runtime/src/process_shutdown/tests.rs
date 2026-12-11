@@ -565,3 +565,58 @@ async fn closed_admission_keeps_existing_actor_alive_until_explicit_shutdown() {
     finished_rx.await.unwrap();
     assert_eq!(registry.active_count(), 0);
 }
+
+#[tokio::test]
+async fn service_stop_takes_the_graceful_path_and_keeps_its_action() {
+    let cancel = CancellationToken::new();
+    let workers = WorkerRegistry::new();
+    let actors = ConnectionActorRegistry::new(1);
+    let mut tasks = JoinSet::new();
+    let service_cancel = cancel.clone();
+    spawn_service_task(&mut tasks, "listener", async move {
+        service_cancel.cancelled().await;
+        Ok(())
+    });
+    let ports = TestPorts::new(&actors, &cancel);
+    let stop = ServiceStop::new();
+    stop.request(ServiceStopAction::Restart);
+    stop.request(ServiceStopAction::Shutdown);
+    let signal = stop.clone();
+    supervise_process_shutdown(&ports, &cancel, &workers, &actors, &mut tasks, async move {
+        assert_eq!(signal.requested().await, ServiceStopAction::Restart);
+    })
+    .await
+    .unwrap();
+    // The MUC notification window (XEP-0045 status 332) ran.
+    assert!(ports.events.lock().unwrap().contains(&"MUC window"));
+    assert_eq!(stop.action(), Some(ServiceStopAction::Restart));
+    let result = stop.finish();
+    assert_eq!(requested_exit_code(&result), Some(EXIT_CODE_RESTART));
+}
+
+#[test]
+fn service_stop_exit_codes_are_distinct() {
+    assert_eq!(
+        ServiceStopAction::parse("restart"),
+        Some(ServiceStopAction::Restart)
+    );
+    assert_eq!(
+        ServiceStopAction::parse("shutdown"),
+        Some(ServiceStopAction::Shutdown)
+    );
+    assert_eq!(ServiceStopAction::parse("reboot"), None);
+    assert_eq!(ServiceStopAction::Shutdown.exit_code(), 0);
+    assert_ne!(ServiceStopAction::Restart.exit_code(), 0);
+    assert_ne!(EXIT_CODE_RESTART, EXIT_CODE_SHUTDOWN);
+
+    let shutdown = ServiceStop::new();
+    shutdown.request(ServiceStopAction::Shutdown);
+    let result = shutdown.finish();
+    assert!(result.is_ok());
+    assert_eq!(requested_exit_code(&result), None);
+    assert!(ServiceStop::new().finish().is_ok());
+    assert_eq!(
+        requested_exit_code(&Err(anyhow::anyhow!("other failure"))),
+        None
+    );
+}

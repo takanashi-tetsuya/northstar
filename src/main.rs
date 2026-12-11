@@ -178,7 +178,20 @@ fn server_runtime() -> Result<tokio::runtime::Runtime> {
 }
 
 async fn report_run() -> std::process::ExitCode {
-    northstar_telemetry::logging::report_result(run().await)
+    let result = run().await;
+    // An operator-requested XEP-0133 restart that completed cleanly exits
+    // with EXIT_CODE_RESTART (non-zero) so a service manager restart policy
+    // of `on-failure` starts a new process; a requested shutdown exits 0.
+    // See northstar_runtime::process_shutdown::{EXIT_CODE_RESTART,
+    // EXIT_CODE_SHUTDOWN} and docs/PRODUCTION_OPERATIONS.md.
+    if let Some(code) = northstar_runtime::process_shutdown::requested_exit_code(&result) {
+        tracing::info!(
+            exit_code = code,
+            "exiting for the requested service restart"
+        );
+        return std::process::ExitCode::from(code);
+    }
+    northstar_telemetry::logging::report_result(result)
 }
 
 async fn run() -> Result<()> {
@@ -427,7 +440,12 @@ async fn run() -> Result<()> {
     )
     .await?;
     startup_phase.complete();
-    state.install_service_shutdown(cancel.clone())?;
+    // XEP-0133 restart/shutdown requests a graceful stop rather than
+    // cancelling the root token, so it takes the SIGTERM path below
+    // (including MUC status 332 notices) and keeps its action for the exit
+    // code.
+    let service_stop = northstar_runtime::process_shutdown::ServiceStop::new();
+    state.install_service_shutdown(service_stop.clone())?;
 
     let worker_registry = Arc::clone(state.worker_registry());
     state.start_workers(&cancel, process_role);
@@ -544,15 +562,24 @@ async fn run() -> Result<()> {
         std::process::id(),
     )?;
 
+    let requested_stop = service_stop.clone();
     supervise_process_shutdown(
         shutdown_state.as_ref(),
         &cancel,
         &worker_registry,
         shutdown_state.connection_actors(),
         &mut service_tasks,
-        northstar_http::shutdown_signal(),
+        async move {
+            tokio::select! {
+                () = northstar_http::shutdown_signal() => {}
+                action = requested_stop.requested() => {
+                    tracing::info!(?action, "service control requested a graceful stop");
+                }
+            }
+        },
     )
-    .await
+    .await?;
+    service_stop.finish()
 }
 
 async fn bind_runtime_listener(

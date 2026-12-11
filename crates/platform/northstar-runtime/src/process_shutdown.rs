@@ -7,6 +7,7 @@ use crate::service_tasks::{
     SERVICE_TASK_DRAIN_TIMEOUT,
 };
 use crate::workers::WorkerRegistry;
+use std::sync::{Arc, OnceLock};
 use std::{future::Future, time::Duration};
 use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
@@ -14,6 +15,110 @@ use tokio_util::sync::CancellationToken;
 /// These events moved here from the server binary and keep its log target: operators and the runtime
 /// harnesses select them with `RUST_LOG=northstar_server=info` and wait for "shutdown complete".
 const PROCESS_LOG_TARGET: &str = "northstar_server";
+
+/// Process exit status after an operator-requested (XEP-0133) shutdown that
+/// completed cleanly. It is zero, so a service manager restart policy of
+/// `on-failure` (systemd `Restart=on-failure`, Docker `on-failure`) leaves
+/// the process stopped.
+pub const EXIT_CODE_SHUTDOWN: u8 = 0;
+
+/// Process exit status after an operator-requested (XEP-0133) restart that
+/// completed cleanly. It is non-zero (`EX_TEMPFAIL`), so a restart policy of
+/// `on-failure` starts a new process. A policy that always restarts
+/// (`Restart=always`, `unless-stopped`) also restarts after a shutdown.
+pub const EXIT_CODE_RESTART: u8 = 75;
+
+/// The service-control action an operator requested.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ServiceStopAction {
+    Restart,
+    Shutdown,
+}
+
+impl ServiceStopAction {
+    /// Parse the durable service-control action (`restart` or `shutdown`).
+    pub fn parse(action: &str) -> Option<Self> {
+        match action {
+            "restart" => Some(Self::Restart),
+            "shutdown" => Some(Self::Shutdown),
+            _ => None,
+        }
+    }
+
+    /// The process exit status for a clean stop with this action.
+    pub fn exit_code(self) -> u8 {
+        match self {
+            Self::Restart => EXIT_CODE_RESTART,
+            Self::Shutdown => EXIT_CODE_SHUTDOWN,
+        }
+    }
+}
+
+/// A request to stop the process gracefully, as an operator command asked.
+///
+/// It does not cancel the process's root token: the composition root waits
+/// on [`ServiceStop::requested`] as a graceful shutdown signal, so the stop
+/// takes the same path as SIGTERM (including MUC shutdown notices) and then
+/// exits with the action's exit code.
+#[derive(Clone, Debug, Default)]
+pub struct ServiceStop {
+    signal: CancellationToken,
+    action: Arc<OnceLock<ServiceStopAction>>,
+}
+
+impl ServiceStop {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Ask the process to stop. The first action requested wins.
+    pub fn request(&self, action: ServiceStopAction) {
+        let _ = self.action.set(action);
+        self.signal.cancel();
+    }
+
+    /// The action requested so far, if any.
+    pub fn action(&self) -> Option<ServiceStopAction> {
+        self.action.get().copied()
+    }
+
+    /// Resolves once a stop is requested.
+    pub async fn requested(&self) -> ServiceStopAction {
+        self.signal.cancelled().await;
+        self.action().unwrap_or(ServiceStopAction::Shutdown)
+    }
+
+    /// The result to return once the graceful shutdown finished cleanly:
+    /// a restart becomes [`RestartRequested`] so the caller can exit with
+    /// [`EXIT_CODE_RESTART`].
+    pub fn finish(&self) -> anyhow::Result<()> {
+        match self.action() {
+            Some(ServiceStopAction::Restart) => Err(RestartRequested.into()),
+            Some(ServiceStopAction::Shutdown) | None => Ok(()),
+        }
+    }
+}
+
+/// Marker error: the process stopped cleanly because a restart was requested.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RestartRequested;
+
+impl std::fmt::Display for RestartRequested {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("service restart requested")
+    }
+}
+
+impl std::error::Error for RestartRequested {}
+
+/// The exit status for a finished run: [`EXIT_CODE_RESTART`] when it ended
+/// with [`RestartRequested`], otherwise `None` (use the normal mapping).
+pub fn requested_exit_code(result: &anyhow::Result<()>) -> Option<u8> {
+    match result {
+        Err(error) if error.downcast_ref::<RestartRequested>().is_some() => Some(EXIT_CODE_RESTART),
+        _ => None,
+    }
+}
 
 /// What the process shutdown needs from contexts the runtime cannot name.
 pub trait ProcessShutdownPorts {

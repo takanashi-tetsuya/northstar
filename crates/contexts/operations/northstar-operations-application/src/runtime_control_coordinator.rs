@@ -5,6 +5,7 @@ use crate::runtime_control::{
     service_control_applies, RuntimeControlRepository, RuntimeControlService,
 };
 use anyhow::Result;
+use northstar_runtime::process_shutdown::{ServiceStop, ServiceStopAction};
 use northstar_runtime::workers::WorkerHeartbeat;
 use std::{
     future::Future,
@@ -151,7 +152,7 @@ pub struct RuntimeControlCoordinator<R, E> {
     connection: Arc<Mutex<Option<R>>>,
     effects: E,
     service_control_enabled: bool,
-    service_shutdown: Arc<OnceLock<CancellationToken>>,
+    service_shutdown: Arc<OnceLock<ServiceStop>>,
     process_started_at: northstar_time::DateTime<northstar_time::Utc>,
 }
 
@@ -161,7 +162,7 @@ impl<R: RuntimeControlRepository, E: RuntimePolicyEffects> RuntimeControlCoordin
         repository: R,
         effects: E,
         service_control_enabled: bool,
-        service_shutdown: Arc<OnceLock<CancellationToken>>,
+        service_shutdown: Arc<OnceLock<ServiceStop>>,
         process_started_at: northstar_time::DateTime<northstar_time::Utc>,
     ) -> Self {
         Self {
@@ -239,15 +240,27 @@ impl<R: RuntimeControlRepository, E: RuntimePolicyEffects> RuntimeControlCoordin
                             && acted_service_control != Some(control.generation) =>
                     {
                         acted_service_control = Some(control.generation);
-                        tracing::warn!(
-                            operation = %control.action,
-                            generation = %control.generation,
-                            execute_at = %control.execute_at,
-                            expires_at = %control.expires_at,
-                            "executing durable cluster-wide service control"
-                        );
-                        if let Some(shutdown) = self.service_shutdown.get() {
-                            shutdown.cancel();
+                        match ServiceStopAction::parse(&control.action) {
+                            Some(action) => {
+                                tracing::warn!(
+                                    operation = %control.action,
+                                    generation = %control.generation,
+                                    execute_at = %control.execute_at,
+                                    expires_at = %control.expires_at,
+                                    "executing durable cluster-wide service control"
+                                );
+                                // The composition root turns this into the
+                                // same graceful stop as SIGTERM and exits
+                                // with the action's exit code.
+                                if let Some(shutdown) = self.service_shutdown.get() {
+                                    shutdown.request(action);
+                                }
+                            }
+                            None => tracing::error!(
+                                operation = %control.action,
+                                generation = %control.generation,
+                                "ignoring durable service control with an unknown action"
+                            ),
                         }
                     }
                     Ok(_) => {}
@@ -278,6 +291,7 @@ mod tests {
         DurableServiceControl, RuntimeControlReadPhase, RuntimePolicySnapshot,
     };
     use anyhow::Result;
+    use northstar_runtime::process_shutdown::{ServiceStop, ServiceStopAction};
     use northstar_runtime::workers::WorkerCriticality;
     use northstar_runtime::workers::WorkerHeartbeat;
     use northstar_runtime::workers::WorkerMode;
@@ -427,7 +441,7 @@ mod tests {
         let (workers, cancel, heartbeat) = test_heartbeat().await;
         let liveness = Arc::new(());
         let shutdown = Arc::new(OnceLock::new());
-        shutdown.set(CancellationToken::new()).unwrap();
+        shutdown.set(ServiceStop::new()).unwrap();
         let (sender, mut reads) = tokio::sync::mpsc::unbounded_channel();
         let effects = FakeEffects::default();
         let coordinator = RuntimeControlCoordinator::new(
@@ -485,11 +499,15 @@ mod tests {
         tokio::time::pause();
         let actions = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let _subscriber = tracing::subscriber::set_default(ControlActions(Arc::clone(&actions)));
-        for fired_after_start in [true, false] {
+        for (fired_after_start, action, expected) in [
+            (true, "restart", ServiceStopAction::Restart),
+            (false, "restart", ServiceStopAction::Restart),
+            (true, "shutdown", ServiceStopAction::Shutdown),
+        ] {
             actions.store(0, std::sync::atomic::Ordering::SeqCst);
             let (workers, cancel, heartbeat) = test_heartbeat().await;
             let liveness = Arc::new(());
-            let shutdown = CancellationToken::new();
+            let shutdown = ServiceStop::new();
             let installed = Arc::new(OnceLock::new());
             installed.set(shutdown.clone()).unwrap();
             let process_started_at = northstar_time::Utc::now();
@@ -500,7 +518,7 @@ mod tests {
             };
             let control = DurableServiceControl {
                 generation: uuid::Uuid::new_v4(),
-                action: "restart".to_owned(),
+                action: action.to_owned(),
                 execute_at: fired_at - northstar_time::Duration::seconds(1),
                 fired_at: Some(fired_at),
                 expires_at: fired_at + northstar_time::Duration::minutes(5),
@@ -521,14 +539,14 @@ mod tests {
             let mut run =
                 Box::pin(coordinator.run(heartbeat, cancel.clone(), Duration::from_secs(5)));
             observe_control_read(run.as_mut(), &mut reads).await;
-            assert_eq!(shutdown.is_cancelled(), fired_after_start);
+            assert_eq!(shutdown.action(), fired_after_start.then_some(expected));
             assert_eq!(
                 actions.load(std::sync::atomic::Ordering::SeqCst),
                 usize::from(fired_after_start)
             );
             tokio::time::advance(Duration::from_millis(500)).await;
             observe_control_read(run.as_mut(), &mut reads).await;
-            assert_eq!(shutdown.is_cancelled(), fired_after_start);
+            assert_eq!(shutdown.action(), fired_after_start.then_some(expected));
             assert_eq!(
                 actions.load(std::sync::atomic::Ordering::SeqCst),
                 usize::from(fired_after_start)
@@ -550,7 +568,7 @@ mod tests {
         let liveness = Arc::new(());
         let (sender, mut reads) = tokio::sync::mpsc::unbounded_channel();
         let shutdown = Arc::new(OnceLock::new());
-        shutdown.set(CancellationToken::new()).unwrap();
+        shutdown.set(ServiceStop::new()).unwrap();
         let coordinator = RuntimeControlCoordinator::new(
             Arc::downgrade(&liveness),
             FakeRepository {
@@ -692,7 +710,7 @@ mod tests {
             actions.store(0, Ordering::SeqCst);
             let (workers, cancel, heartbeat) = test_heartbeat().await;
             let liveness = Arc::new(());
-            let shutdown = CancellationToken::new();
+            let shutdown = ServiceStop::new();
             let installed = Arc::new(OnceLock::new());
             if initially_installed {
                 installed.set(shutdown.clone()).unwrap();
@@ -744,7 +762,7 @@ mod tests {
                         reads.try_recv().is_err(),
                         "{label}: read before installation"
                     );
-                    assert!(!shutdown.is_cancelled(), "{label}");
+                    assert!(shutdown.action().is_none(), "{label}");
                     assert_eq!(actions.load(Ordering::SeqCst), 0, "{label}");
                     tokio::time::advance(Duration::from_millis(500)).await;
                 }
@@ -778,7 +796,7 @@ mod tests {
                     "{label}: {step_label}"
                 );
                 assert_eq!(
-                    shutdown.is_cancelled(),
+                    shutdown.action().is_some(),
                     expected > 0,
                     "{label}: {step_label}"
                 );
@@ -826,7 +844,7 @@ mod tests {
             let (workers, cancel, heartbeat) = test_heartbeat().await;
             let liveness = Arc::new(());
             let installed = Arc::new(OnceLock::new());
-            installed.set(CancellationToken::new()).unwrap();
+            installed.set(ServiceStop::new()).unwrap();
             let calls = Arc::new(Mutex::new(Vec::new()));
             let coordinator = RuntimeControlCoordinator::new(
                 Arc::downgrade(&liveness),

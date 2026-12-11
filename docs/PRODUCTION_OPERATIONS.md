@@ -2183,11 +2183,26 @@ allow/deny policy remains the outer ceiling.
 `ENABLE_XMPP_SERVICE_CONTROL=false` remains the safe default. When enabled,
 restart/shutdown requires the exact confirmation phrase and a 5–3600 second
 delay. PostgreSQL admits only one active generation; every process started
-before its database-clock fire epoch observes it and exits. A replacement
+before its database-clock fire epoch observes it and exits. The process stops
+through the same graceful path as SIGTERM, so MUC occupants receive the
+XEP-0045 shutdown notice (status 332) first. A replacement
 service manager must be configured if `restart` is expected to start a new
 process—Northstar intentionally cannot override systemd, Docker or Kubernetes
 restart policy. Announcements are routed to currently available sessions and
 are not persisted in the service-control row.
+
+After a clean stop the exit status tells the service manager which command
+ran:
+
+| Command | Exit status | Effect with `Restart=on-failure` (systemd) or `restart: on-failure` (Compose) |
+| --- | --- | --- |
+| `shutdown` | `0` | stays stopped |
+| `restart` | `75` (`EX_TEMPFAIL`) | a new process is started |
+| any shutdown error | `1` | a new process is started |
+
+A policy that always restarts (`Restart=always`, `unless-stopped`) restarts
+after `shutdown` too; use `on-failure` where `shutdown` must keep the node
+stopped.
 
 Welcome/MOTD delivery uses a 30-second PostgreSQL lease. The ledger is marked
 delivered only after the stanza enters the connection queue. A crash before

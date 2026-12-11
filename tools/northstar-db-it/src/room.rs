@@ -31,6 +31,7 @@ mod muc_join_continuity;
 mod muc_lifecycle_effects;
 mod muc_live_audience;
 mod muc_logging_admission;
+mod muc_nickname_profile;
 mod muc_read_snapshots;
 mod muc_service;
 mod muc_time_sources;

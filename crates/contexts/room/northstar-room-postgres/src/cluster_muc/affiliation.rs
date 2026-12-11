@@ -398,48 +398,28 @@ async fn mutate_cluster_muc_affiliation_in_tx(
         return Ok(ClusterMucAffiliationMutationOutcome::Outcast);
     }
     if let Some(nick) = reserved_nick {
-        let conflict = match subject {
+        let subject_bare_jid = subject.bare_jid();
+        let holder = match subject {
             ClusterMucAffiliationSubject::Local { user_id, .. } => {
-                sqlx::query_scalar::<_, bool>(
-                    "SELECT EXISTS(
-                    SELECT 1 FROM muc_affiliations
-                     WHERE room_id=$1 AND reserved_nick=$2 AND user_id<>$3
-                    UNION ALL
-                    SELECT 1 FROM muc_external_affiliations
-                     WHERE room_id=$1 AND reserved_nick=$2
-                    UNION ALL
-                    SELECT 1 FROM cluster_muc_occupancies
-                     WHERE room_id=$1 AND nick=$2 AND bare_jid<>$4
-                       AND state IN ('active','suspended')
-                       AND lease_until>clock_timestamp())",
-                )
-                .bind(room_id)
-                .bind(nick)
-                .bind(user_id)
-                .bind(subject.bare_jid())
-                .fetch_one(&mut **tx)
-                .await?
+                crate::muc::NickHolder::local(*user_id)
             }
             ClusterMucAffiliationSubject::Federated { bare_jid } => {
-                sqlx::query_scalar::<_, bool>(
-                    "SELECT EXISTS(
-                    SELECT 1 FROM muc_affiliations WHERE room_id=$1 AND reserved_nick=$2
-                    UNION ALL
-                    SELECT 1 FROM muc_external_affiliations
-                     WHERE room_id=$1 AND reserved_nick=$2 AND jid<>$3
-                    UNION ALL
-                    SELECT 1 FROM cluster_muc_occupancies
-                     WHERE room_id=$1 AND nick=$2 AND bare_jid<>$3
-                       AND state IN ('active','suspended')
-                       AND lease_until>clock_timestamp())",
-                )
-                .bind(room_id)
-                .bind(nick)
-                .bind(bare_jid)
-                .fetch_one(&mut **tx)
-                .await?
+                crate::muc::NickHolder::federated(bare_jid)
             }
         };
+        let conflict = crate::muc::reserved_nick_conflicts(&mut **tx, room_id, nick, holder)
+            .await?
+            || crate::muc::live_nick_conflicts(
+                &mut **tx,
+                room_id,
+                nick,
+                crate::muc::LiveNickScope {
+                    except_bare_jid: Some(subject_bare_jid),
+                    require_live_lease: true,
+                    ..Default::default()
+                },
+            )
+            .await?;
         if conflict {
             return Ok(ClusterMucAffiliationMutationOutcome::Conflict);
         }

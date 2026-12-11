@@ -20,8 +20,9 @@ pub mod transitions;
 pub mod xml;
 
 pub use address::{
-    is_valid_occupant_nick, is_valid_room_name, occupant_key, AddressError, MucOccupantJid,
-    MucRoomJid, OccupantNick, RoomName, MAX_OCCUPANT_NICK_BYTES, MAX_ROOM_NAME_BYTES,
+    is_valid_occupant_nick, is_valid_room_name, nick_comparison_key, nicks_conflict, occupancy_key,
+    occupant_key, AddressError, MucOccupantJid, MucRoomJid, OccupantNick, RoomName,
+    MAX_OCCUPANT_NICK_BYTES, MAX_ROOM_NAME_BYTES,
 };
 pub use admin::{
     build_admin_query_result, build_owner_destroy, build_voice_approval_form,

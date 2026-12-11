@@ -149,49 +149,25 @@ pub(crate) async fn commit_cluster_muc_join(
         tx.rollback().await?;
         return Ok(ClusterMucJoinOutcome::RoomLocked.into());
     }
-    let reserved_for_other: bool = match &request.principal {
-        ClusterMucPrincipal::Local { user_id, .. } => {
-            sqlx::query_scalar(
-                "SELECT EXISTS(
-                 SELECT 1 FROM muc_affiliations
-                  WHERE room_id=$1 AND reserved_nick=$2 AND user_id<>$3
-                 UNION ALL
-                 SELECT 1 FROM muc_external_affiliations
-                  WHERE room_id=$1 AND reserved_nick=$2)",
-            )
-            .bind(request.room_id)
-            .bind(request.nick)
-            .bind(user_id)
-            .fetch_one(&mut *tx)
-            .await?
-        }
+    let holder = match &request.principal {
+        ClusterMucPrincipal::Local { user_id, .. } => crate::muc::NickHolder::local(*user_id),
         ClusterMucPrincipal::Federated { bare_jid, .. } => {
-            sqlx::query_scalar(
-                "SELECT EXISTS(
-                 SELECT 1 FROM muc_affiliations
-                  WHERE room_id=$1 AND reserved_nick=$2
-                 UNION ALL
-                 SELECT 1 FROM muc_external_affiliations
-                  WHERE room_id=$1 AND reserved_nick=$2 AND jid<>$3)",
-            )
-            .bind(request.room_id)
-            .bind(request.nick)
-            .bind(bare_jid)
-            .fetch_one(&mut *tx)
-            .await?
+            crate::muc::NickHolder::federated(bare_jid)
         }
     };
+    let reserved_for_other =
+        crate::muc::reserved_nick_conflicts(&mut *tx, request.room_id, request.nick, holder)
+            .await?;
     if reserved_for_other {
         tx.rollback().await?;
         return Ok(ClusterMucJoinOutcome::ReservedNickname.into());
     }
-    let nick_exists: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM cluster_muc_occupancies
-          WHERE room_id=$1 AND nick=$2 AND state IN ('active','suspended'))",
+    let nick_exists = crate::muc::live_nick_conflicts(
+        &mut *tx,
+        request.room_id,
+        request.nick,
+        crate::muc::LiveNickScope::default(),
     )
-    .bind(request.room_id)
-    .bind(request.nick)
-    .fetch_one(&mut *tx)
     .await?;
     if nick_exists {
         tx.rollback().await?;
@@ -1033,34 +1009,29 @@ pub async fn rename_cluster_muc_occupancy(
     };
     let local_user_id: Option<Uuid> = current.get("local_user_id");
     let current = occupancy_from_row(&current);
-    let conflict: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM cluster_muc_occupancies
-          WHERE room_id=$1 AND nick=$2 AND occupant_incarnation<>$3
-            AND state IN ('active','suspended'))",
+    let conflict = crate::muc::live_nick_conflicts(
+        &mut *tx,
+        target.room_id,
+        new_nick,
+        crate::muc::LiveNickScope {
+            except_incarnation: Some(target.occupant_incarnation),
+            ..Default::default()
+        },
     )
-    .bind(target.room_id)
-    .bind(new_nick)
-    .bind(target.occupant_incarnation)
-    .fetch_one(&mut *tx)
     .await?;
     if conflict {
         tx.rollback().await?;
         return Ok(ClusterMucTransitionOutcome::Conflict);
     }
-    let reserved: bool = sqlx::query_scalar(
-        "SELECT EXISTS(
-             SELECT 1 FROM muc_affiliations a
-              WHERE a.room_id=$1 AND a.reserved_nick=$2
-                AND ($3::uuid IS NULL OR a.user_id<>$3)
-             UNION ALL
-             SELECT 1 FROM muc_external_affiliations e
-              WHERE e.room_id=$1 AND e.reserved_nick=$2 AND e.jid<>$4)",
+    let reserved = crate::muc::reserved_nick_conflicts(
+        &mut *tx,
+        target.room_id,
+        new_nick,
+        crate::muc::NickHolder {
+            user_id: local_user_id,
+            bare_jid: Some(&current.bare_jid),
+        },
     )
-    .bind(target.room_id)
-    .bind(new_nick)
-    .bind(local_user_id)
-    .bind(&current.bare_jid)
-    .fetch_one(&mut *tx)
     .await?;
     if reserved {
         tx.rollback().await?;

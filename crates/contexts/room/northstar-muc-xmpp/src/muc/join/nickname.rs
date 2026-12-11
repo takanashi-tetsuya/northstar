@@ -138,11 +138,13 @@ pub(super) async fn prepare_nickname_change<S: MucSession>(
         }
     }
 
+    // Nicknames compare by their RFC 8266 key, so the occupant itself is
+    // found when it only changes the case or spacing of its own nickname.
     if !session.host().muc_pg_authority_enabled()
         && session
             .host()
             .local_muc_occupant_by_nick(room_jid, nick)
-            .is_some()
+            .is_some_and(|other| other.full_jid != occupant.full_jid)
     {
         return Ok(JoinStep::Done(MucAction::Send(muc_stanza_error(
             root, full_jid, "cancel", "conflict",

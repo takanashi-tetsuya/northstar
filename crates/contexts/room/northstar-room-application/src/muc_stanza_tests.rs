@@ -84,12 +84,22 @@ fn muc_status_insertion_handles_prefixed_self_closing_extensions() {
 }
 
 #[test]
-fn muc_occupant_keys_preserve_precis_opaque_nickname_case() {
+fn muc_occupant_keys_compare_with_the_precis_nickname_profile() {
     let upper = muc_occupant_key("ROOM@Conference.Example.test", "Nick");
     let lower = muc_occupant_key("room@conference.example.test", "nick");
-    assert_eq!(upper, "room@conference.example.test/Nick");
-    assert_eq!(lower, "room@conference.example.test/nick");
-    assert_ne!(upper, lower);
+    let spaced = muc_occupant_key("room@conference.example.test", "Nick ");
+    let wide = muc_occupant_key(
+        "room@conference.example.test",
+        "\u{ff2e}\u{ff49}\u{ff43}\u{ff4b}",
+    );
+    assert_eq!(upper, "room@conference.example.test/nick");
+    assert_eq!(lower, upper);
+    assert_eq!(spaced, upper);
+    assert_eq!(wide, upper);
+    assert_ne!(
+        muc_occupant_key("room@conference.example.test", "Nico"),
+        upper
+    );
 }
 
 #[test]

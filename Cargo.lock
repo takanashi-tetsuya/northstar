@@ -3345,6 +3345,7 @@ dependencies = [
  "northstar-xml-builder",
  "northstar-xmpp-types",
  "roxmltree",
+ "precis-profiles",
  "serde",
  "thiserror 2.0.20",
 ]

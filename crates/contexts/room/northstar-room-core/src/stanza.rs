@@ -28,11 +28,23 @@ pub fn prepare_muc_nick(value: &str) -> anyhow::Result<String> {
         .map_err(anyhow::Error::from)
 }
 
+/// Whether two MUC nicknames name the same occupant under the RFC 8266
+/// PRECIS Nickname profile.
+pub fn muc_nicks_conflict(left: &str, right: &str) -> bool {
+    northstar_xep_0045::nicks_conflict(left, right)
+}
+
+/// The live occupancy key of a nickname in a room. Nicknames that compare
+/// equal under the RFC 8266 PRECIS Nickname profile (case, width and
+/// spacing variants) share one key, so they cannot be occupied twice. The
+/// key is not an address: occupants keep their displayed nickname.
 pub fn muc_occupant_key(room_jid: &str, nick: &str) -> String {
-    northstar_xep_0045::occupant_key(room_jid, nick).unwrap_or_else(|_| {
+    northstar_xep_0045::occupancy_key(room_jid, nick).unwrap_or_else(|_| {
         let room_jid = northstar_xmpp_types::jid::canonicalize_bare(room_jid)
             .unwrap_or_else(|_| room_jid.to_owned());
-        let nick = prepare_muc_nick(nick).unwrap_or_else(|_| nick.to_owned());
+        let nick = northstar_xep_0045::nick_comparison_key(nick)
+            .or_else(|_| prepare_muc_nick(nick))
+            .unwrap_or_else(|_| nick.to_owned());
         format!("{room_jid}/{nick}")
     })
 }

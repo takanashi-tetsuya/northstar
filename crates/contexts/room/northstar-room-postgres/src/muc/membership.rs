@@ -84,19 +84,12 @@ pub async fn register_local_muc_member(
         return Ok(MucRegistrationOutcome::Outcast);
     }
     let affiliation_changed = existing.is_none();
-    let conflict: bool = sqlx::query_scalar(
-        "SELECT EXISTS(
-             SELECT 1 FROM muc_affiliations
-              WHERE room_id=$1 AND reserved_nick=$2 AND user_id<>$3
-             UNION ALL
-             SELECT 1 FROM muc_external_affiliations
-              WHERE room_id=$1 AND reserved_nick=$2
-         )",
+    let conflict = super::reserved_nick_conflicts(
+        &mut *transaction,
+        room_id,
+        nick,
+        super::NickHolder::local(user_id),
     )
-    .bind(room_id)
-    .bind(nick)
-    .bind(user_id)
-    .fetch_one(&mut *transaction)
     .await?;
     if conflict {
         transaction.rollback().await?;
@@ -198,18 +191,12 @@ pub async fn register_federated_muc_member(
         return Ok(MucRegistrationOutcome::Outcast);
     }
     let affiliation_changed = existing.is_none();
-    let conflict: bool = sqlx::query_scalar(
-        "SELECT EXISTS(
-             SELECT 1 FROM muc_affiliations WHERE room_id=$1 AND reserved_nick=$2
-             UNION ALL
-             SELECT 1 FROM muc_external_affiliations
-              WHERE room_id=$1 AND reserved_nick=$2 AND jid<>$3
-         )",
+    let conflict = super::reserved_nick_conflicts(
+        &mut *transaction,
+        room_id,
+        nick,
+        super::NickHolder::federated(&actor),
     )
-    .bind(room_id)
-    .bind(nick)
-    .bind(&actor)
-    .fetch_one(&mut *transaction)
     .await?;
     if conflict {
         transaction.rollback().await?;
@@ -285,21 +272,7 @@ pub async fn muc_nick_reserved_for_other(
     user_id: Uuid,
     nick: &str,
 ) -> Result<bool> {
-    sqlx::query_scalar(
-        "SELECT EXISTS(
-             SELECT 1 FROM muc_affiliations
-              WHERE room_id=$1 AND reserved_nick=$2 AND user_id<>$3
-             UNION ALL
-             SELECT 1 FROM muc_external_affiliations
-              WHERE room_id=$1 AND reserved_nick=$2
-         )",
-    )
-    .bind(room_id)
-    .bind(nick)
-    .bind(user_id)
-    .fetch_one(pool)
-    .await
-    .map_err(Into::into)
+    super::reserved_nick_conflicts(pool, room_id, nick, super::NickHolder::local(user_id)).await
 }
 
 /// Federated equivalent of `muc_nick_reserved_for_other`.  A remote account
@@ -316,21 +289,8 @@ pub async fn federated_muc_nick_reserved_for_other(
         actor.localpart().is_some(),
         "a federated MUC registration requires a user bare JID"
     );
-    sqlx::query_scalar(
-        "SELECT EXISTS(
-             SELECT 1 FROM muc_affiliations
-              WHERE room_id=$1 AND reserved_nick=$2
-             UNION ALL
-             SELECT 1 FROM muc_external_affiliations
-              WHERE room_id=$1 AND reserved_nick=$2 AND jid<>$3
-         )",
-    )
-    .bind(room_id)
-    .bind(nick)
-    .bind(actor.to_string())
-    .fetch_one(pool)
-    .await
-    .map_err(Into::into)
+    let actor = actor.to_string();
+    super::reserved_nick_conflicts(pool, room_id, nick, super::NickHolder::federated(&actor)).await
 }
 
 /// Grant the members-only affiliation inside a caller-owned transaction.

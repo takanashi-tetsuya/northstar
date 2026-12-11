@@ -7090,6 +7090,10 @@
     ],
     [
       "northstar-xep-0045",
+      "precis-profiles"
+    ],
+    [
+      "northstar-xep-0045",
       "thiserror"
     ],
     [

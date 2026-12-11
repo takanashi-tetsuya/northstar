@@ -8,6 +8,10 @@
 use northstar_xmpp_types::{
     prepare_domainpart, prepare_localpart, prepare_resourcepart, CanonicalJid,
 };
+use precis_profiles::{
+    precis_core::profile::{stabilize, Profile, Rules},
+    Nickname,
+};
 use std::fmt;
 use thiserror::Error;
 
@@ -106,8 +110,10 @@ pub struct OccupantNick(String);
 impl OccupantNick {
     /// Parse and prepare a MUC occupant nickname.
     ///
-    /// MUC nicknames preserve case using the RFC 8265 PRECIS `OpaqueString`
-    /// profile and must not contain ASCII control characters.
+    /// The displayed nickname keeps its case using the RFC 8265 PRECIS
+    /// `OpaqueString` profile and must not contain ASCII control characters.
+    /// It must also have an RFC 8266 `Nickname` comparison key (see
+    /// [`nick_comparison_key`]), so a nickname of only spaces is rejected.
     pub fn parse(value: &str) -> Result<Self, AddressError> {
         if value.is_empty() || value.len() > MAX_OCCUPANT_NICK_BYTES {
             return Err(AddressError::InvalidNickLength);
@@ -117,7 +123,14 @@ impl OccupantNick {
         }
         let prepared =
             prepare_resourcepart(value).map_err(|_| AddressError::InvalidNickCharacters)?;
+        nick_comparison_key(&prepared)?;
         Ok(Self(prepared))
+    }
+
+    /// The RFC 8266 `Nickname` comparison key used for occupancy and
+    /// conflict checks. The nickname itself stays the display form.
+    pub fn comparison_key(&self) -> String {
+        nick_comparison_key(&self.0).unwrap_or_else(|_| self.0.clone())
     }
 
     /// Return the prepared nickname string slice.
@@ -287,6 +300,49 @@ pub fn occupant_key(room_jid: &str, nick: &str) -> Result<String, AddressError> 
     Ok(format!("{}/{}", room_bare, nick.as_str()))
 }
 
+/// Compute the RFC 8266 PRECIS `Nickname` comparison key of a nickname.
+///
+/// Two nicknames name the same occupant when their keys are equal. The key
+/// maps non-ASCII spaces to U+0020, trims leading and trailing spaces,
+/// collapses runs of interior spaces, applies Unicode default case mapping
+/// and NFKC normalization, so `Alice`, `alice`, `Alice ` and full-width
+/// `Ａｌｉｃｅ` share one key. Use it only for comparison; display and
+/// addressing keep the `OpaqueString`-prepared nickname.
+pub fn nick_comparison_key(value: &str) -> Result<String, AddressError> {
+    let profile = Nickname::new();
+    let key = stabilize(value, |s| {
+        let s = profile.prepare(s)?;
+        let s = profile.additional_mapping_rule(s)?;
+        let s = profile.case_mapping_rule(s)?;
+        profile.normalization_rule(s)
+    })
+    .map_err(|_| AddressError::InvalidNickCharacters)?;
+    if key.is_empty() {
+        return Err(AddressError::InvalidNickCharacters);
+    }
+    Ok(key.into_owned())
+}
+
+/// Whether two nicknames compare equal under the RFC 8266 `Nickname`
+/// profile. Invalid nicknames fall back to exact comparison.
+pub fn nicks_conflict(left: &str, right: &str) -> bool {
+    match (nick_comparison_key(left), nick_comparison_key(right)) {
+        (Ok(left), Ok(right)) => left == right,
+        _ => left == right,
+    }
+}
+
+/// Compute the room-scoped occupancy key `room_jid/<nickname comparison key>`.
+///
+/// Unlike [`occupant_key`], this is not an address: it identifies which
+/// nicknames collide inside one room.
+pub fn occupancy_key(room_jid: &str, nick: &str) -> Result<String, AddressError> {
+    let canonical = CanonicalJid::parse(room_jid).map_err(|_| AddressError::MalformedJid)?;
+    let room_bare = canonical.bare();
+    let nick = OccupantNick::parse(nick)?;
+    Ok(format!("{}/{}", room_bare, nick.comparison_key()))
+}
+
 /// Check if a string is a valid MUC room localpart.
 pub fn is_valid_room_name(value: &str) -> bool {
     RoomName::parse(value).is_ok()
@@ -300,6 +356,49 @@ pub fn is_valid_occupant_nick(value: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nickname_profile_keys_collapse_impersonation_variants() {
+        let variants = [
+            "Alice",
+            "alice",
+            "Alice ",
+            "\u{ff21}\u{ff4c}\u{ff49}\u{ff43}\u{ff45}",
+        ];
+        for variant in variants {
+            assert!(
+                is_valid_occupant_nick(variant),
+                "{variant:?} is a valid nick"
+            );
+            assert_eq!(
+                nick_comparison_key(variant).unwrap(),
+                "alice",
+                "{variant:?}"
+            );
+            assert_eq!(
+                occupancy_key("room@conference.example.test", variant).unwrap(),
+                "room@conference.example.test/alice"
+            );
+            assert!(nicks_conflict("Alice", variant));
+        }
+        // Display forms are kept as given.
+        assert_eq!(OccupantNick::parse("Alice ").unwrap().as_str(), "Alice ");
+        assert_eq!(OccupantNick::parse("alice").unwrap().as_str(), "alice");
+        assert!(!nicks_conflict("Alice", "Bob"));
+    }
+
+    #[test]
+    fn nickname_profile_key_normalizes_spaces() {
+        assert_eq!(
+            nick_comparison_key(" Guybrush \u{3000}  Threepwood ").unwrap(),
+            "guybrush threepwood"
+        );
+        assert!(nicks_conflict(
+            "Guybrush Threepwood",
+            "guybrush   threepwood"
+        ));
+        assert!(!is_valid_occupant_nick("   "));
+    }
 
     #[test]
     fn test_valid_room_name() {

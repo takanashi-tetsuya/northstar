@@ -13,11 +13,15 @@ mod admin;
 mod history;
 mod lifecycle_effects;
 mod membership;
+mod nick_conflict;
 
 pub use self::admin::*;
 pub use self::history::*;
 pub use self::lifecycle_effects::{muc_departed_room, sm_teardown_muc_observers};
 pub use self::membership::*;
+pub(crate) use self::nick_conflict::{
+    live_nick_conflicts, reserved_nick_conflicts, LiveNickScope, NickHolder,
+};
 
 const MAX_HISTORY_STANZA_BYTES: usize = 1_048_576;
 const MAX_MUC_NICK_BYTES: usize = 128;
@@ -1234,6 +1238,7 @@ pub const MODULE_SOURCE: &[(&str, &str)] = &[
         "lifecycle_effects",
         include_str!("muc/lifecycle_effects.rs"),
     ),
+    ("nick_conflict", include_str!("muc/nick_conflict.rs")),
 ];
 
 #[cfg(any(test, feature = "test-support"))]

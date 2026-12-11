@@ -6,6 +6,16 @@ use crate::wire::sasl2::{legacy_sasl_auth, legacy_sasl_payload};
 use northstar_abuse_application::login::LoginAdmission;
 use northstar_auth_application::attempt_disposition::AttemptDisposition;
 
+/// The SASL profile an authentication attempt runs under, which decides the
+/// namespace of its failure. A SASL2 attempt (including FAST, which keeps no
+/// SASL2 context until its proof verifies) must never be answered in the
+/// RFC 6120 namespace: the client would not recognise the failure.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum SaslProfile {
+    Legacy,
+    Sasl2,
+}
+
 impl<H: SessionHost> ProtocolSession<H> {
     pub(crate) fn auth_replies(&mut self, replies: Vec<String>) -> Result<Action> {
         let control = replies
@@ -255,11 +265,12 @@ impl<H: SessionHost> ProtocolSession<H> {
             match self.admit_sasl_login(username).await {
                 Ok(LoginAdmission::Limited) => {
                     self.sasl_state = None;
-                    return Ok(self.sasl_rate_limit_failure());
+                    return Ok(self.sasl_rate_limit_failure(self.sasl_exchange_profile()));
                 }
                 Ok(LoginAdmission::Admitted) => {}
                 Err(error) => {
                     return Ok(self.authentication_backend_failure(
+                        self.sasl_exchange_profile(),
                         sasl_mech.name(),
                         username,
                         "load login abuse state",
@@ -294,13 +305,16 @@ impl<H: SessionHost> ProtocolSession<H> {
                 northstar_auth_application::authentication::AuthenticationResult::IntegrityFailure => {
                     self.host.c2s_authentication_telemetry().integrity_failed();
                     tracing::error!("credential integrity failure while loading SCRAM verifier");
-                    return Ok(Action::Send(failure(
-                        "urn:ietf:params:xml:ns:xmpp-sasl",
+                    let profile = self.sasl_exchange_profile();
+                    return Ok(self.terminate_sasl_attempt(
+                        profile,
                         "temporary-auth-failure",
-                    )));
+                        None,
+                    ));
                 }
                 northstar_auth_application::authentication::AuthenticationResult::BackendFailure(error) => {
                     return Ok(self.authentication_backend_failure(
+                        self.sasl_exchange_profile(),
                         sasl_mech.name(),
                         username,
                         "load SCRAM verifier",
@@ -322,7 +336,7 @@ impl<H: SessionHost> ProtocolSession<H> {
                             password.zeroize();
                         }
                         self.sasl_state = None;
-                        return Ok(self.sasl_rate_limit_failure());
+                        return Ok(self.sasl_rate_limit_failure(self.sasl_exchange_profile()));
                     }
                     Ok(LoginAdmission::Admitted) => {}
                     Err(error) => {
@@ -330,6 +344,7 @@ impl<H: SessionHost> ProtocolSession<H> {
                             password.zeroize();
                         }
                         return Ok(self.authentication_backend_failure(
+                            self.sasl_exchange_profile(),
                             sasl_mech.name(),
                             &username,
                             "load login abuse state",
@@ -402,15 +417,18 @@ impl<H: SessionHost> ProtocolSession<H> {
                         tracing::error!(
                             "credential integrity failure while completing authentication"
                         );
-                        return Ok(Action::Send(failure(
-                            "urn:ietf:params:xml:ns:xmpp-sasl",
+                        let profile = self.sasl_exchange_profile();
+                        return Ok(self.terminate_sasl_attempt(
+                            profile,
                             "temporary-auth-failure",
-                        )));
+                            None,
+                        ));
                     }
                     northstar_auth_application::authentication::AuthenticationResult::BackendFailure(
                         error,
                     ) => {
                         return Ok(self.authentication_backend_failure(
+                        self.sasl_exchange_profile(),
                             sasl_mech.name(),
                             &username,
                             "complete authentication",
@@ -492,6 +510,7 @@ impl<H: SessionHost> ProtocolSession<H> {
                     .await
                 {
                     return Ok(self.authentication_backend_failure(
+                        self.sasl_exchange_profile(),
                         sasl_mech.name(),
                         attempted_username.as_deref().unwrap_or("[unparsed]"),
                         "record malformed login",
@@ -570,6 +589,7 @@ impl<H: SessionHost> ProtocolSession<H> {
         if disposition.charges_login_failure() {
             if let Err(error) = self.record_sasl_failure(Some(username)).await {
                 return Ok(self.authentication_backend_failure(
+                    self.sasl_exchange_profile(),
                     mechanism,
                     username,
                     "record failed login",
@@ -595,33 +615,56 @@ impl<H: SessionHost> ProtocolSession<H> {
         }
     }
 
-    pub(super) fn sasl_rate_limit_failure(&mut self) -> Action {
-        self.legacy_sasl_awaiting_initial_response = false;
-        self.sasl_scram_fence = None;
-        self.host.c2s_authentication_telemetry().rate_limited();
-        if self.sasl2_state.take().is_some() {
-            Action::Send(crate::wire::sasl2::failure_xml(
-                "temporary-auth-failure",
-                Some("login rate limit active; retry after cooldown"),
-            ))
+    /// The profile of the exchange in progress. A SASL1 or non-FAST SASL2
+    /// exchange reaches the shared step machine with its profile recorded:
+    /// SASL2 holds its context for the whole exchange.
+    pub(super) fn sasl_exchange_profile(&self) -> SaslProfile {
+        if self.sasl2_state.is_some() {
+            SaslProfile::Sasl2
         } else {
-            Action::Send(failure(
-                "urn:ietf:params:xml:ns:xmpp-sasl",
-                "temporary-auth-failure",
-            ))
+            SaslProfile::Legacy
         }
+    }
+
+    /// End an authentication attempt with a failure in its profile's
+    /// namespace. Every piece of exchange state is cleared, so the client may
+    /// start a fresh attempt of either profile.
+    pub(super) fn terminate_sasl_attempt(
+        &mut self,
+        profile: SaslProfile,
+        condition: &str,
+        text: Option<&str>,
+    ) -> Action {
+        self.sasl_state = None;
+        self.sasl_scram_fence = None;
+        self.legacy_sasl_awaiting_initial_response = false;
+        self.sasl2_state = None;
+        match profile {
+            SaslProfile::Sasl2 => Action::Send(crate::wire::sasl2::failure_xml(condition, text)),
+            SaslProfile::Legacy => {
+                Action::Send(failure("urn:ietf:params:xml:ns:xmpp-sasl", condition))
+            }
+        }
+    }
+
+    pub(super) fn sasl_rate_limit_failure(&mut self, profile: SaslProfile) -> Action {
+        self.host.c2s_authentication_telemetry().rate_limited();
+        // RFC 6120 failures carry no text here; SASL2 explains the cooldown.
+        let text = match profile {
+            SaslProfile::Sasl2 => Some("login rate limit active; retry after cooldown"),
+            SaslProfile::Legacy => None,
+        };
+        self.terminate_sasl_attempt(profile, "temporary-auth-failure", text)
     }
 
     pub(super) fn authentication_backend_failure(
         &mut self,
+        profile: SaslProfile,
         mechanism: &str,
         username: &str,
         operation: &str,
         error: &anyhow::Error,
     ) -> Action {
-        self.legacy_sasl_awaiting_initial_response = false;
-        self.sasl_state = None;
-        self.sasl_scram_fence = None;
         self.host.c2s_authentication_telemetry().backend_failed();
         tracing::error!(
             %mechanism,
@@ -631,16 +674,6 @@ impl<H: SessionHost> ProtocolSession<H> {
             ?error,
             "XMPP authentication backend failed"
         );
-        if self.sasl2_state.take().is_some() {
-            Action::Send(crate::wire::sasl2::failure_xml(
-                "temporary-auth-failure",
-                None,
-            ))
-        } else {
-            Action::Send(failure(
-                "urn:ietf:params:xml:ns:xmpp-sasl",
-                "temporary-auth-failure",
-            ))
-        }
+        self.terminate_sasl_attempt(profile, "temporary-auth-failure", None)
     }
 }

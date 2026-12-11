@@ -8,6 +8,7 @@ mod deletion_outcome;
 mod fast_advertisement;
 mod host;
 mod repository;
+mod sasl2_failure_profile;
 mod session_entropy;
 
 use host::TestHost;

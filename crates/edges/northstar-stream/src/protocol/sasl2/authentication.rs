@@ -1,6 +1,7 @@
 //! Render authentication features and handle FAST proofs, rotation planning, and mechanism availability.
 
 use super::*;
+use crate::protocol::legacy_auth::SaslProfile;
 use crate::protocol::SessionHost;
 use northstar_abuse_application::login::LoginAdmission;
 use northstar_auth_application::attempt_disposition::AttemptDisposition;
@@ -115,10 +116,13 @@ impl<H: SessionHost> ProtocolSession<H> {
         };
         let stream_identity_mismatch = authcid != stream_username;
         match self.admit_sasl_login(&authcid).await {
-            Ok(LoginAdmission::Limited) => return Ok(self.sasl_rate_limit_failure()),
+            Ok(LoginAdmission::Limited) => {
+                return Ok(self.sasl_rate_limit_failure(SaslProfile::Sasl2))
+            }
             Ok(LoginAdmission::Admitted) => {}
             Err(error) => {
                 return Ok(self.authentication_backend_failure(
+                    SaslProfile::Sasl2,
                     &request.mechanism,
                     &authcid,
                     "load FAST login abuse state",
@@ -192,6 +196,7 @@ impl<H: SessionHost> ProtocolSession<H> {
             }
             northstar_auth_application::authentication::AuthenticationResult::BackendFailure(error) => {
                 return Ok(self.authentication_backend_failure(
+                    SaslProfile::Sasl2,
                     &request.mechanism,
                     &authcid,
                     "verify FAST token",
@@ -238,6 +243,7 @@ impl<H: SessionHost> ProtocolSession<H> {
         if disposition.charges_login_failure() {
             if let Err(error) = self.record_sasl_failure(Some(authcid)).await {
                 return self.authentication_backend_failure(
+                    SaslProfile::Sasl2,
                     mechanism,
                     authcid,
                     "record invalid FAST login",

@@ -19,6 +19,21 @@ pub(super) struct UnusedRepository {
     /// panicking: PLAIN accepts, FAST reports an expired token and the abuse
     /// budget is never exhausted.
     pub(super) auth_attempts: bool,
+    /// Make the recorded credential and login-abuse ports fail one way.
+    pub(super) auth_fault: Arc<Mutex<AuthFault>>,
+}
+
+/// A failure the recording authentication ports inject.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(super) enum AuthFault {
+    #[default]
+    None,
+    /// The login abuse budget is exhausted.
+    RateLimited,
+    /// The login abuse state cannot be read.
+    AbuseBackend,
+    /// PLAIN finds a stored verifier it cannot reproduce.
+    CredentialIntegrity,
 }
 
 mod account_ports {
@@ -182,6 +197,9 @@ mod authentication_ports {
                 "unexpected port call: authenticate_plain"
             );
             self.events.lock().unwrap().push("authenticate_plain");
+            if *self.auth_fault.lock().unwrap() == super::AuthFault::CredentialIntegrity {
+                return AuthenticationResult::IntegrityFailure;
+            }
             AuthenticationResult::Authenticated(AuthenticatedAccount {
                 id: Uuid::from_u128(303),
                 username: username.to_owned(),
@@ -392,10 +410,15 @@ mod login_ports {
                 "unexpected port call: advance_requirement"
             );
             self.events.lock().unwrap().push("advance_requirement");
+            let fault = *self.auth_fault.lock().unwrap();
+            if fault == super::AuthFault::AbuseBackend {
+                anyhow::bail!("login abuse store offline");
+            }
+            let limited = fault == super::AuthFault::RateLimited;
             Ok(WorkRequirement {
                 action: "sasl_login".to_owned(),
                 step: 0,
-                work_factor: 1,
+                work_factor: if limited { 2 } else { 1 },
                 max_work_factor: 1,
                 hard_wait_seconds: 0,
                 retry_after_seconds: 0,

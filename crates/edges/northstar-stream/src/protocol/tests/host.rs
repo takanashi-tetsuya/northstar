@@ -1061,6 +1061,7 @@ impl TestHost {
             events: Arc::clone(&events),
             stale_generation,
             auth_attempts,
+            auth_fault: Arc::new(Mutex::new(Default::default())),
             archive_boundary_calls: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             archive_fault: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             binding: Arc::new(Mutex::new(None)),

@@ -39,6 +39,15 @@ async fn authorize_local_room_in_transaction(
     .await
 }
 
+/// The reader whose XEP-0191 blocklist filters a room archive. The blocklist
+/// matches the sender's real JID, so applying it where the reader may not see
+/// real JIDs would let them map nicknames to JIDs by watching which messages
+/// disappear. Like the `with` filter, it is used only when real JIDs are
+/// visible to this reader.
+fn room_blocklist_viewer(account: &MamLocalAuthority, reveal_real_jid: bool) -> Option<Uuid> {
+    reveal_real_jid.then_some(account.id)
+}
+
 pub async fn authorize_mam_room(
     pool: &PgPool,
     localpart: &str,
@@ -83,7 +92,7 @@ pub async fn mam_room_archive_boundaries_authorized(
     let value = archive_boundaries_for_in_transaction(
         &mut transaction,
         MamArchiveSource::Muc(access.room_id),
-        Some(account.id),
+        room_blocklist_viewer(account, access.reveal_real_jid),
     )
     .await?;
     transaction.commit().await?;
@@ -121,7 +130,7 @@ pub async fn mam_room_archive_page_authorized(
     let value = mam_archive_page_for_in_transaction(
         &mut transaction,
         MamArchiveSource::Muc(access.room_id),
-        Some(account.id),
+        room_blocklist_viewer(account, access.reveal_real_jid),
         query,
     )
     .await?;

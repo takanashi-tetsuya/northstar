@@ -12,7 +12,8 @@ use northstar_muc_xmpp::federated_muc::render_federated_mam_stream;
 use northstar_room_core::stanza::MucMamProjectionError;
 use northstar_workflows::mam_repository::PostgresMamRepository;
 use northstar_workflows::mam_room::{
-    mam_federated_room_archive_page_authorized, mam_room_archive_page_authorized,
+    mam_federated_room_archive_page_authorized, mam_room_archive_boundaries_authorized,
+    mam_room_archive_page_authorized,
 };
 use sqlx::{postgres::PgPoolOptions, PgConnection, PgPool};
 use std::time::Duration;
@@ -1029,5 +1030,93 @@ async fn personal_mam_reads_work_on_read_only_connections() {
         MamAccountOutcome::Authorized(MamPreferences::default())
     );
     read_pool.close().await;
+    fixture.cleanup().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires TEST_DATABASE_URL; uses and removes a random isolated schema"]
+async fn muc_mam_blocklist_never_filters_by_hidden_real_jids() {
+    let fixture = Fixture::new().await;
+    let pool = &fixture.pool;
+    let account = account(pool, "viewer").await;
+    let authority = viewer("viewer@local.test/Phone", None);
+    let room: Uuid = sqlx::query_scalar(
+        "INSERT INTO muc_rooms(id,localpart,non_anonymous,occupant_id_secret)
+         VALUES(gen_random_uuid(),'semi-anonymous',FALSE,$1) RETURNING id",
+    )
+    .bind(vec![7_u8; 32])
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    let mut connection = pool.acquire().await.unwrap();
+    // room_message() is sent by sender@remote.test, whom the reader blocks.
+    let blocked = room_message(&mut connection, room).await;
+    let other: Uuid = sqlx::query_scalar(
+        "INSERT INTO muc_messages(id,room_id,sender_jid,nick,stanza,encrypted,message_kind,
+                                  actor_scope,created_at)
+         VALUES(gen_random_uuid(),$1,'other@remote.test/Phone','Other','<message/>',
+                FALSE,'discussion','other@remote.test',clock_timestamp()+INTERVAL '1 second')
+         RETURNING id",
+    )
+    .bind(room)
+    .fetch_one(&mut *connection)
+    .await
+    .unwrap();
+    drop(connection);
+    sqlx::query("INSERT INTO blocked_jids(owner_id,blocked_jid) VALUES($1,'sender@remote.test')")
+        .bind(account.id)
+        .execute(pool)
+        .await
+        .unwrap();
+
+    let read = |pool: PgPool, account: MamLocalAuthority, authority: MamRoomReadAuthority| async move {
+        let MamDbRoomReadOutcome::Allowed {
+            access,
+            value: Some(page),
+        } = mam_room_archive_page_authorized(
+            &pool,
+            "semi-anonymous",
+            &account,
+            &authority,
+            &query(),
+        )
+        .await
+        .unwrap()
+        else {
+            panic!("a public room archive is readable");
+        };
+        let MamDbRoomReadOutcome::Allowed {
+            value: (first, _), ..
+        } = mam_room_archive_boundaries_authorized(&pool, "semi-anonymous", &account, &authority)
+            .await
+            .unwrap()
+        else {
+            panic!("public room boundaries are readable");
+        };
+        (
+            access.reveal_real_jid,
+            page.total,
+            page.rows.iter().map(|row| row.id).collect::<Vec<_>>(),
+            first.map(|boundary| boundary.id),
+        )
+    };
+
+    // The reader may not see real JIDs, so blocking one must not reveal which
+    // nickname's messages belong to it.
+    assert_eq!(
+        read(pool.clone(), account.clone(), authority.clone()).await,
+        (false, 2, vec![blocked, other], Some(blocked)),
+    );
+
+    // Where real JIDs are visible, the blocklist still applies.
+    sqlx::query("UPDATE muc_rooms SET non_anonymous=TRUE WHERE id=$1")
+        .bind(room)
+        .execute(pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        read(pool.clone(), account.clone(), authority.clone()).await,
+        (true, 1, vec![other], Some(other)),
+    );
     fixture.cleanup().await;
 }

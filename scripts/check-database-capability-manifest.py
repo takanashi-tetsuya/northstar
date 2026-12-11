@@ -88,6 +88,7 @@ MIGRATIONS = {
     "0186": ROOT / "migrations/0186_offline_replay_lease_renew_instant.sql",
     "0187": ROOT / "migrations/0187_personal_message_admission_capabilities.sql",
     "0188": ROOT / "migrations/0188_admin_service_message_delivery_capabilities.sql",
+    "0189": ROOT / "migrations/0189_admin_service_message_claim_purge_index.sql",
 }
 
 # A later migration may replace an existing routine without changing its
@@ -146,6 +147,7 @@ RESECURED_BY_MIGRATION = {
         "northstar_user_register(uuid,text,text,bytea,int4,bytea,bytea,bytea,int4,bytea,bytea,bytea,bool,int4,uuid)",
     },
     "0186": {"northstar_offline_replay_lease_renew(uuid,text,uuid,int8)"},
+    "0189": {"northstar_admin_service_messages_claim(uuid,int8)"},
 }
 
 # A replacement migration may preserve a callable identity while changing its

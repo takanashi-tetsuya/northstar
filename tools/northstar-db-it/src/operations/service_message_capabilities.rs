@@ -303,3 +303,129 @@ async fn a_claim_purges_only_old_message_of_the_day_deliveries() {
     assert_eq!(kept, [WELCOME_DATE, "2000-01-03", "2000-01-04"]);
     transaction.rollback().await.unwrap();
 }
+
+/// Migration 0189: the claim's purge range-scans the partial
+/// message-of-the-day index rather than filtering the welcome row that every
+/// account keeps. Unlike the tests above, this one migrates its own schema
+/// from `TEST_DATABASE_URL`, since it needs a large, analyzed ledger.
+#[tokio::test]
+#[ignore = "requires an isolated TEST_DATABASE_URL PostgreSQL schema"]
+async fn a_claim_purge_does_not_scan_welcome_deliveries() {
+    let url = std::env::var("TEST_DATABASE_URL")
+        .expect("set TEST_DATABASE_URL to an isolated PostgreSQL database");
+    let pool = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(2)
+        .connect(&url)
+        .await
+        .unwrap();
+    crate::support::migrate(&pool).await.unwrap();
+    let mut connection = pool.acquire().await.unwrap();
+    let tx = &mut *connection;
+    let user = account(tx, "service-scan").await;
+    publish(tx, "welcome", "Welcome").await;
+    publish(tx, "motd", "Daily").await;
+    // Twenty thousand accounts that each received the welcome message long
+    // ago and yesterday's message of the day, still within retention, and
+    // the claiming account's own completed welcome.
+    sqlx::query(
+        "WITH accounts AS (
+             INSERT INTO users(id,username,password_hash)
+             SELECT gen_random_uuid(),'welcomed-'||n,'test-only' FROM generate_series(1,20000) n
+             RETURNING id
+         )
+         INSERT INTO admin_service_message_deliveries(kind,revision,user_id,delivery_date,delivered_at)
+         SELECT 'welcome',gen_random_uuid(),id,DATE '1970-01-01',clock_timestamp()-INTERVAL '400 days'
+           FROM accounts
+         UNION ALL
+         SELECT 'motd',gen_random_uuid(),id,CURRENT_DATE-1,clock_timestamp()-INTERVAL '1 day'
+           FROM accounts
+         UNION ALL
+         SELECT 'welcome',gen_random_uuid(),$1,DATE '1970-01-01',clock_timestamp()-INTERVAL '400 days'",
+    )
+    .bind(user)
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    // Three message-of-the-day deliveries: two past retention, one recent.
+    for (date, days) in [("2000-01-01", 91), ("2000-01-02", 120), ("2000-01-03", 10)] {
+        sqlx::query(
+            "INSERT INTO admin_service_message_deliveries(kind,revision,user_id,delivery_date,delivered_at)
+             VALUES('motd',gen_random_uuid(),$1,$2::date,clock_timestamp()-make_interval(days=>$3))",
+        )
+        .bind(user)
+        .bind(date)
+        .bind(days)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    }
+    sqlx::query("ANALYZE admin_service_message_deliveries")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+
+    // The cutoff a claim reads now; every welcome row is older than it.
+    let cutoff: String = sqlx::query_scalar("SELECT (clock_timestamp()-INTERVAL '90 days')::text")
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+    let plan: serde_json::Value = sqlx::query_scalar(
+        "EXPLAIN (FORMAT JSON)
+         SELECT delivery.kind FROM admin_service_message_deliveries delivery
+          WHERE delivery.kind='motd'
+            AND COALESCE(delivery.delivered_at,delivery.claim_expires_at)
+                < $1::timestamptz
+          ORDER BY COALESCE(delivery.delivered_at,delivery.claim_expires_at)
+          LIMIT 1000",
+    )
+    .bind(&cutoff)
+    .fetch_one(&mut *tx)
+    .await
+    .unwrap();
+    assert!(
+        plan.to_string()
+            .contains("admin_service_message_deliveries_motd_retention_idx"),
+        "{plan}"
+    );
+
+    let generation: i64 = sqlx::query_scalar("SELECT auth_generation FROM users WHERE id=$1")
+        .bind(user)
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+    let mut transaction = pool.begin().await.unwrap();
+    let claimed = claim(&mut transaction, Some(user), Some(generation)).await;
+    assert_eq!(
+        claimed
+            .iter()
+            .map(|claimed| claimed.0.as_str())
+            .collect::<Vec<_>>(),
+        ["motd"]
+    );
+    // Statistics for this transaction alone: the claim touched only the rows
+    // it leased, looked up or purged, not the welcome rows or the deliveries
+    // still within retention.
+    let (seq_scans, tuples_read): (i64, i64) = sqlx::query_as(
+        "SELECT seq_scan,seq_tup_read+COALESCE(idx_tup_fetch,0)
+           FROM pg_stat_xact_user_tables
+          WHERE schemaname=current_schema() AND relname='admin_service_message_deliveries'",
+    )
+    .fetch_one(&mut *transaction)
+    .await
+    .unwrap();
+    assert_eq!(seq_scans, 0);
+    assert!(tuples_read < 100, "the claim read {tuples_read} deliveries");
+    transaction.commit().await.unwrap();
+
+    let kept: Vec<String> = sqlx::query_scalar(
+        "SELECT delivery_date::text FROM admin_service_message_deliveries
+          WHERE user_id=$1 AND kind='motd' AND delivery_date<DATE '2001-01-01'
+          ORDER BY delivery_date",
+    )
+    .bind(user)
+    .fetch_all(&mut *connection)
+    .await
+    .unwrap();
+    assert_eq!(kept, ["2000-01-03"]);
+    assert_eq!(deliveries(&mut connection, user).await, 3);
+}

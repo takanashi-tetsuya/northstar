@@ -2459,6 +2459,29 @@ if grep -Eiq '^[[:space:]]*(GRANT|TRUNCATE|DROP)\b|CREATE[[:space:]]+(TABLE|TRIG
     exit 1
 fi
 echo "migration 0188 moves service message deliveries behind typed capabilities"
+service_claim_cutoff_migration="migrations/0189_admin_service_message_claim_purge_index.sql"
+service_claim_cutoff_sql=$(tr -s '[:space:]' ' ' < "$service_claim_cutoff_migration")
+for required_fragment in \
+    'CREATE INDEX IF NOT EXISTS admin_service_message_deliveries_motd_retention_idx ON admin_service_message_deliveries (COALESCE(delivered_at, claim_expires_at)) WHERE kind = '"'"'motd'"'"';' \
+    'CREATE OR REPLACE FUNCTION northstar_admin_service_messages_claim( requested_user UUID, expected_generation BIGINT ) RETURNS TABLE ( message_kind TEXT, message_body TEXT, message_revision UUID, message_date DATE, message_claim UUID ) LANGUAGE plpgsql VOLATILE SECURITY DEFINER' \
+    'AND NOT account.is_disabled AND account.auth_generation = expected_generation; IF NOT FOUND THEN RETURN; END IF;' \
+    'purge_cutoff := pg_catalog.clock_timestamp() - INTERVAL '"'"'90 days'"'"';' \
+    'AND COALESCE(delivery.delivered_at,delivery.claim_expires_at) < purge_cutoff' \
+    'LIMIT 1000 FOR UPDATE SKIP LOCKED' \
+    'ALTER FUNCTION %I.%s SECURITY DEFINER SET search_path TO pg_catalog, %I, pg_temp' \
+    'REVOKE ALL ON FUNCTION %I.%s FROM PUBLIC'
+do
+    if ! printf '%s\n' "$service_claim_cutoff_sql" | grep -Fq "$required_fragment"; then
+        echo "migration 0189 service message claim purge index is missing: $required_fragment" >&2
+        exit 1
+    fi
+done
+if grep -Eiq '^[[:space:]]*(GRANT|TRUNCATE|DROP)\b|CREATE[[:space:]]+(TABLE|TRIGGER|PROCEDURE)\b|ALTER[[:space:]]+TABLE\b' "$service_claim_cutoff_migration" \
+    || [ "$(grep -v '^[[:space:]]*--' "$service_claim_cutoff_migration" | grep -Eo '(INSERT INTO|UPDATE|DELETE FROM) [a-z_]+' | wc -l)" -ne 4 ]; then
+    echo "migration 0189 must only replace the service message claim and add its purge index" >&2
+    exit 1
+fi
+echo "migration 0189 purges old service message deliveries through a partial index"
 
 # Versions 0001-0013 form the published 0.1.0 baseline that predates the 0.2.0
 # development line. They are immutable: SQLx will reject changed content in an

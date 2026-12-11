@@ -121,8 +121,9 @@ async fn durable_fast_tokens_support_optional_counts_replay_and_status_revocatio
         FastAuthentication::CredentialsExpired
     ));
 
-    // Non-0RTT clients are conforming without a count and may reuse the
-    // current token. PostgreSQL still advances a private use counter.
+    // The repository layer still accepts a proof without a count and
+    // advances a private use counter. The authentication service and the
+    // stream edge refuse such a proof before it reaches this layer.
     assert!(matches!(
         authenticate_fast_token(&pool, &master, authenticate(None))
             .await

@@ -89,6 +89,12 @@ impl<H: SessionHost> ProtocolSession<H> {
         let Some(fast) = request.fast.clone() else {
             return Ok(Action::Send(failure_xml("malformed-request", None)));
         };
+        // A proof without a count verifies again for as long as its token
+        // lives, so a captured one could be replayed. Northstar requires the
+        // XEP-0484 count on every FAST authentication.
+        if fast.count.is_none() {
+            return Ok(Action::Send(failure_xml("malformed-request", None)));
+        }
         let Some(user_agent_id) = request.user_agent_id else {
             return Ok(Action::Send(failure_xml("malformed-request", None)));
         };

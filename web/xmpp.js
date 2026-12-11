@@ -565,6 +565,14 @@ export class XmppClient extends EventTarget {
     this.sendRaw(`<authenticate xmlns='${NS.SASL2}' mechanism='SCRAM-SHA-256'><initial-response>${initial}</initial-response>${this.authenticationExtensions({ requestToken: true })}</authenticate>`);
   }
 
+  // The server refuses a FAST proof without a XEP-0484 count, which must
+  // grow with every attempt on a token, across page loads too, so it
+  // follows the wall clock and never repeats.
+  nextFastCount() {
+    this.fastCount = Math.max(Date.now(), (this.fastCount || 0) + 1);
+    return this.fastCount;
+  }
+
   async beginFastAuthentication() {
     let tokenBytes = null;
     let initiator = null;
@@ -585,7 +593,7 @@ export class XmppClient extends EventTarget {
       };
       this.phase = 'authenticating-sasl2';
       this.startAuthenticationTimer();
-      this.sendRaw(`<authenticate xmlns='${NS.SASL2}' mechanism='${this.fastCredential.mechanism}'><initial-response>${bytesBase64(response)}</initial-response>${this.authenticationExtensions()}<fast xmlns='${NS.FAST}'/></authenticate>`);
+      this.sendRaw(`<authenticate xmlns='${NS.SASL2}' mechanism='${this.fastCredential.mechanism}'><initial-response>${bytesBase64(response)}</initial-response>${this.authenticationExtensions()}<fast xmlns='${NS.FAST}' count='${this.nextFastCount()}'/></authenticate>`);
     } catch (error) {
       this.fastCredential = null;
       this.clearAuthenticationSecret();

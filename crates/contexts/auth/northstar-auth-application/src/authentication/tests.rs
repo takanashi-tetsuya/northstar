@@ -707,3 +707,22 @@ async fn observed_services_preserve_repository_results_and_reject_publication_mi
         "wrong prepared kind: no repository or compatibility call"
     );
 }
+
+#[tokio::test]
+async fn a_fast_proof_without_a_count_never_reaches_the_repository() {
+    // The test repository panics on any FAST proof, so reaching it fails.
+    let service = service(Repository::new(Reply::Success));
+    let result = service
+        .authenticate_fast(FastProofRequest {
+            username: "fixture",
+            device_id: Uuid::from_u128(9),
+            mechanism: auth::FastMechanism::HtSha256None,
+            counter: None,
+            initiator_proof: &[0x42; 32],
+            channel_binding: &[],
+            invalidate: false,
+            rotate_within_days: 7,
+        })
+        .await;
+    assert!(matches!(result, AuthenticationResult::UnknownCredentials));
+}

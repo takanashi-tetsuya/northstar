@@ -177,3 +177,25 @@ async fn a_fast_proof_without_a_live_token_asks_for_the_password_and_is_charged(
         ]
     );
 }
+
+#[tokio::test]
+async fn a_fast_proof_without_a_count_is_refused_before_any_port_call() {
+    let host = TestHost::recording_authentication();
+    let mut session = session_from(&host, Some("fixture"));
+    let xml = format!(
+        "<authenticate xmlns='urn:xmpp:sasl:2' mechanism='HT-SHA-256-NONE'><initial-response>{}</initial-response><user-agent id='{DEVICE}'/><fast xmlns='urn:xmpp:fast:0'/></authenticate>",
+        fast_response("fixture")
+    );
+    let document = roxmltree::Document::parse(&xml).unwrap();
+    let action = session
+        .authenticate2(document.root_element())
+        .await
+        .unwrap();
+    assert_eq!(
+        reply(action),
+        crate::wire::sasl2::failure_xml("malformed-request", None)
+    );
+    assert!(session.authenticated.is_none());
+    assert!(session.sasl2_state.is_none());
+    assert_eq!(events(&host), ["authentication timer"]);
+}

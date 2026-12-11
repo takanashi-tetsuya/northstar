@@ -414,6 +414,7 @@ function toBase64(bytes) {
   await new Promise((resolve) => setTimeout(resolve, 30));
   const fastAuth = ws.sent.find((s) => s.includes("<authenticate xmlns='urn:xmpp:sasl:2' mechanism='HT-SHA-256-NONE'"));
   assert.ok(fastAuth, 'FAST authentication sent');
+  assert.match(fastAuth, /<fast xmlns='urn:xmpp:fast:0' count='[1-9][0-9]*'\/>/, 'FAST authentication carries a replay count');
   assert.ok(fastAuth.includes(`previd='${smResumeId}'`), 'Inline SM resume token included');
 
   // Verify server responder HMAC signature

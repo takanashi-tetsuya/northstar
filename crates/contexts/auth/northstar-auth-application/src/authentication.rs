@@ -421,10 +421,18 @@ impl<R: AuthenticationRepository> AuthenticationService<R> {
             .await
     }
 
+    /// Verify one FAST proof. A proof without a XEP-0484 count is refused
+    /// before the repository is consulted: without a count the same proof
+    /// verifies again for as long as its token lives, so a captured proof
+    /// could be replayed. The protocol edge refuses it first; this keeps the
+    /// rule for every caller.
     pub async fn authenticate_fast(
         &self,
         request: FastProofRequest<'_>,
     ) -> AuthenticationResult<FastAuthenticationSuccess> {
+        if request.counter.is_none() {
+            return AuthenticationResult::UnknownCredentials;
+        }
         self.repository.authenticate_fast(request).await
     }
 

@@ -727,6 +727,33 @@ pub async fn update_node_config_and_graph_with_outbox(
         .bind(event_time)
         .execute(&mut *transaction)
         .await?;
+    // Switching to the whitelist model ends every subscription whose bare JID
+    // is not on the whitelist; otherwise earlier subscribers of an open node
+    // kept receiving and reading items after the owner closed it.
+    if config.access_model == "whitelist" && node.access_model != "whitelist" {
+        sqlx::query(
+            "DELETE FROM pubsub_digest_queue
+              WHERE subscription_node_id = $1
+                AND split_part(subscriber_jid, '/', 1) NOT IN (
+                    SELECT a.jid FROM pubsub_affiliations a
+                     WHERE a.node_id = $1
+                       AND a.affiliation IN ('owner', 'publisher', 'member'))",
+        )
+        .bind(node.id)
+        .execute(&mut *transaction)
+        .await?;
+        sqlx::query(
+            "DELETE FROM pubsub_subscriptions
+              WHERE node_id = $1
+                AND split_part(jid, '/', 1) NOT IN (
+                    SELECT a.jid FROM pubsub_affiliations a
+                     WHERE a.node_id = $1
+                       AND a.affiliation IN ('owner', 'publisher', 'member'))",
+        )
+        .bind(node.id)
+        .execute(&mut *transaction)
+        .await?;
+    }
     for parent_id in parent_ids {
         let cycle: bool = sqlx::query_scalar("WITH RECURSIVE descendants(id) AS (
                 SELECT child_node_id FROM pubsub_collection_members WHERE collection_node_id = $1

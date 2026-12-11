@@ -144,7 +144,15 @@ pub async fn set_affiliations_with_renderer(
             }
             affiliation_transitions.push((jid.clone(), (*affiliation).to_owned()));
         }
-        if matches!(*affiliation, "outcast" | "publish-only") {
+        // XEP-0060 section 8.9: an entity removed from the whitelist loses its
+        // subscriptions too. Keeping them let it receive and read every item
+        // after the owner revoked its access.
+        let loses_whitelist_access = *affiliation == "none"
+            && node.access_model == "whitelist"
+            && previous
+                .as_deref()
+                .is_some_and(|value| matches!(value, "owner" | "publisher" | "member"));
+        if matches!(*affiliation, "outcast" | "publish-only") || loses_whitelist_access {
             for subscription in &affected {
                 let mut subscription = row_to_subscription(subscription);
                 revoked_subscriptions.push((subscription.jid.clone(), subscription.subid.clone()));

@@ -103,6 +103,18 @@ async fn restricted_open_publish_is_denied_by_locked_publish_and_retract() {
     set_subscription(&pool, node_id, "watcher@remote.test", "subscribed")
         .await
         .unwrap();
+    // Closing the node to a whitelist ends subscriptions outside it, so the
+    // watcher that must keep receiving events is whitelisted first.
+    assert!(matches!(
+        set_affiliations(
+            &pool,
+            node_id,
+            &[("watcher@remote.test".to_owned(), "member".to_owned())]
+        )
+        .await
+        .unwrap(),
+        SetAffiliationsOutcome::Updated { .. }
+    ));
 
     config.access_model = "whitelist".to_owned();
     assert_eq!(
@@ -609,4 +621,136 @@ async fn prohibited_affiliation_wins_atomically_over_owner_subscription_batch() 
         batch_pool.close().await;
     }
     pool.close().await;
+}
+
+async fn insert_test_subscription(pool: &PgPool, node_id: Uuid, jid: &str) {
+    sqlx::query(
+        "INSERT INTO pubsub_subscriptions(node_id, jid, state, subid) VALUES ($1, $2, 'subscribed', $3)",
+    )
+    .bind(node_id)
+    .bind(jid)
+    .bind(Uuid::new_v4().to_string())
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+async fn live_subscription_count(pool: &PgPool, node_id: Uuid, bare: &str) -> i64 {
+    sqlx::query_scalar(
+        "SELECT COUNT(*) FROM pubsub_subscriptions WHERE node_id=$1 AND split_part(jid, '/', 1)=$2",
+    )
+    .bind(node_id)
+    .bind(bare)
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated TEST_DATABASE_URL PostgreSQL database"]
+async fn removing_a_whitelisted_member_ends_its_subscriptions() {
+    let (_, pool) = integration_pool(2).await;
+    let owner = "alice@example.test";
+    let node = create_default_test_node(
+        &pool,
+        &format!("whitelist-{}", Uuid::new_v4().simple()),
+        owner,
+    )
+    .await;
+    let mut whitelist = node.config();
+    whitelist.access_model = "whitelist".to_owned();
+    assert_eq!(
+        update_node_config_and_graph_with_outbox(
+            &pool,
+            &node,
+            owner,
+            &node.config(),
+            &whitelist,
+            &NoopMutationOutboxRenderer,
+        )
+        .await
+        .unwrap(),
+        PubSubConfigOutcome::Updated
+    );
+    let member = "bob@example.test".to_owned();
+    set_affiliations_with_renderer(
+        &pool,
+        node.id,
+        owner,
+        &[(member.clone(), "member".to_owned())],
+        None,
+        None,
+        &NoopMutationOutboxRenderer,
+    )
+    .await
+    .unwrap();
+    insert_test_subscription(&pool, node.id, "bob@example.test/phone").await;
+
+    let outcome = set_affiliations_with_renderer(
+        &pool,
+        node.id,
+        owner,
+        &[(member.clone(), "none".to_owned())],
+        None,
+        None,
+        &NoopMutationOutboxRenderer,
+    )
+    .await
+    .unwrap();
+    assert!(matches!(
+        outcome,
+        SetAffiliationsOutcome::Updated { revoked_subscriptions, .. }
+            if revoked_subscriptions.len() == 1
+    ));
+    assert_eq!(live_subscription_count(&pool, node.id, &member).await, 0);
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated TEST_DATABASE_URL PostgreSQL database"]
+async fn closing_an_open_node_to_a_whitelist_ends_outside_subscriptions() {
+    let (_, pool) = integration_pool(2).await;
+    let owner = "alice@example.test";
+    let node = create_default_test_node(
+        &pool,
+        &format!("closing-{}", Uuid::new_v4().simple()),
+        owner,
+    )
+    .await;
+    set_affiliations_with_renderer(
+        &pool,
+        node.id,
+        owner,
+        &[("member@example.test".to_owned(), "member".to_owned())],
+        None,
+        None,
+        &NoopMutationOutboxRenderer,
+    )
+    .await
+    .unwrap();
+    insert_test_subscription(&pool, node.id, "member@example.test").await;
+    insert_test_subscription(&pool, node.id, "stranger@example.test/pc").await;
+
+    let mut whitelist = node.config();
+    whitelist.access_model = "whitelist".to_owned();
+    assert_eq!(
+        update_node_config_and_graph_with_outbox(
+            &pool,
+            &node,
+            owner,
+            &node.config(),
+            &whitelist,
+            &NoopMutationOutboxRenderer,
+        )
+        .await
+        .unwrap(),
+        PubSubConfigOutcome::Updated
+    );
+    assert_eq!(
+        live_subscription_count(&pool, node.id, "member@example.test").await,
+        1
+    );
+    assert_eq!(
+        live_subscription_count(&pool, node.id, "stranger@example.test").await,
+        0
+    );
 }

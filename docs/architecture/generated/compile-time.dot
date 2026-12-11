@@ -978,6 +978,7 @@ digraph compile_time {
   "northstar-auth-core" -> "northstar-time";
   "northstar-auth-core" -> "northstar-xmpp-types";
   "northstar-auth-core" -> "pbkdf2";
+  "northstar-auth-core" -> "precis-profiles";
   "northstar-auth-core" -> "rand";
   "northstar-auth-core" -> "serde";
   "northstar-auth-core" -> "sha1";
@@ -2109,8 +2110,8 @@ digraph compile_time {
   "northstar-xep-0045" -> "northstar-xep-core";
   "northstar-xep-0045" -> "northstar-xml-builder";
   "northstar-xep-0045" -> "northstar-xmpp-types";
-  "northstar-xep-0045" -> "roxmltree";
   "northstar-xep-0045" -> "precis-profiles";
+  "northstar-xep-0045" -> "roxmltree";
   "northstar-xep-0045" -> "thiserror";
   "northstar-xep-0059" -> "northstar-xep-core";
   "northstar-xep-0059" -> "roxmltree";

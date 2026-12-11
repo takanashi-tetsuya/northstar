@@ -2562,6 +2562,10 @@
     ],
     [
       "northstar-auth-core",
+      "precis-profiles"
+    ],
+    [
+      "northstar-auth-core",
       "rand"
     ],
     [
@@ -7086,11 +7090,11 @@
     ],
     [
       "northstar-xep-0045",
-      "roxmltree"
+      "precis-profiles"
     ],
     [
       "northstar-xep-0045",
-      "precis-profiles"
+      "roxmltree"
     ],
     [
       "northstar-xep-0045",

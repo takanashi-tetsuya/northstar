@@ -667,31 +667,51 @@ fn drain_frame(buffer: &mut String, end: usize) -> Result<Option<String>> {
 }
 
 fn reject_non_predefined_entities(xml: &str) -> Result<()> {
+    // Single linear pass. Every byte is examined a bounded number of times:
+    // a reference is scanned only until its `;` or the first byte that can
+    // not belong to a reference name, and scanning resumes from there. A
+    // search for `;` across the rest of the frame on every `&` made this
+    // quadratic in attacker-controlled input before authentication.
     let bytes = xml.as_bytes();
     let mut cursor = 0usize;
+    // Once a CDATA opener has no terminator, no later opener can have one.
+    let mut cdata_may_close = true;
     while cursor < bytes.len() {
-        if bytes[cursor..].starts_with(b"<![CDATA[") {
-            let Some(end) = bytes[cursor + 9..]
+        if cdata_may_close && bytes[cursor..].starts_with(b"<![CDATA[") {
+            match bytes[cursor + 9..]
                 .windows(3)
                 .position(|window| window == b"]]>")
-            else {
-                // Incomplete CDATA is handled by the framing loop.
-                return Ok(());
-            };
-            cursor += 9 + end + 3;
-            continue;
+            {
+                Some(end) => {
+                    cursor += 9 + end + 3;
+                    continue;
+                }
+                None => {
+                    // Incomplete CDATA is reported by the XML parser; keep
+                    // checking the remaining references instead of
+                    // accepting the rest of the frame unchecked.
+                    cdata_may_close = false;
+                    cursor += 9;
+                    continue;
+                }
+            }
         }
         if bytes[cursor] != b'&' {
             cursor += 1;
             continue;
         }
-        let Some(relative_end) = bytes[cursor + 1..].iter().position(|byte| *byte == b';') else {
-            // Let the XML parser report the malformed reference.
-            cursor += 1;
+        let name_start = cursor + 1;
+        let mut end = name_start;
+        while end < bytes.len() && !is_reference_terminator(bytes[end]) {
+            end += 1;
+        }
+        if end >= bytes.len() || bytes[end] != b';' {
+            // Not a complete reference: the XML parser reports it. Resume at
+            // the terminator so no byte is rescanned.
+            cursor = end.max(name_start);
             continue;
-        };
-        let end = cursor + 1 + relative_end;
-        let name = &xml[cursor + 1..end];
+        }
+        let name = &xml[name_start..end];
         let numeric = name.strip_prefix("#x").is_some_and(|digits| {
             !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_hexdigit())
         }) || name.strip_prefix('#').is_some_and(|digits| {
@@ -703,6 +723,16 @@ fn reject_non_predefined_entities(xml: &str) -> Result<()> {
         cursor = end + 1;
     }
     Ok(())
+}
+
+/// Bytes that end a candidate entity reference name: `;` itself, markup
+/// delimiters, quotes, another `&` and XML whitespace. None of them can occur
+/// inside an XML Name, so stopping there never misclassifies a reference.
+fn is_reference_terminator(byte: u8) -> bool {
+    matches!(
+        byte,
+        b';' | b'&' | b'<' | b'>' | b'"' | b'\'' | b' ' | b'\t' | b'\n' | b'\r'
+    )
 }
 
 fn element_name(xml: &str, start: usize, tag_end: usize) -> Result<&str> {
@@ -737,6 +767,54 @@ mod tests {
             Some(XmlFramingError::ResourceLimit(_)) => "limit",
             None => "malformed",
         }
+    }
+
+    #[test]
+    fn entity_reference_scan_is_linear_in_unterminated_ampersands() {
+        // One million `&` without any `;` used to cost O(n^2) before
+        // authentication (minutes of CPU for a 1 MiB frame).
+        let mut data = format!("<a>{}</a>", "&".repeat(1_000_000));
+        let started = std::time::Instant::now();
+        let _ = take_frame(&mut data);
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(2),
+            "entity scan took {:?}",
+            started.elapsed()
+        );
+    }
+
+    #[test]
+    fn entity_reference_scan_keeps_classifying_references() {
+        for (frame, expected) in [
+            ("<a>&amp;&lt;&gt;&apos;&quot;&#65;&#x41;</a>", None),
+            ("<a>&custom;</a>", Some("restricted")),
+            ("<a x='&evil;'/>", Some("restricted")),
+            ("<a>&amp &custom;</a>", Some("restricted")),
+            ("<a>&&&custom;</a>", Some("restricted")),
+            ("<a><![CDATA[&custom;]]>&amp;</a>", None),
+        ] {
+            let result = reject_non_predefined_entities(frame);
+            match expected {
+                None => assert!(result.is_ok(), "{frame}: {result:?}"),
+                Some(kind) => {
+                    assert_eq!(failure_kind(&result.unwrap_err()), kind, "{frame}")
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn unclosed_cdata_in_an_attribute_does_not_hide_later_references() {
+        assert_eq!(
+            failure_kind(
+                &reject_non_predefined_entities("<a x='<![CDATA['>&custom;</a>").unwrap_err()
+            ),
+            "restricted"
+        );
+        let many = format!("<a>{}&custom;</a>", "<![CDATA[".repeat(100_000));
+        let started = std::time::Instant::now();
+        assert!(reject_non_predefined_entities(&many).is_err());
+        assert!(started.elapsed() < std::time::Duration::from_secs(2));
     }
 
     #[test]

@@ -1,6 +1,7 @@
 //! The MIX IQ relay correlation index: one linearizable budget of pending relays.
 
 use dashmap::DashMap;
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -12,6 +13,12 @@ pub use clock::{MixRelayMonotonic, SystemMixRelayMonotonic};
 
 pub const MIX_IQ_RELAY_LIMIT: usize = 1_024;
 pub const MIX_IQ_RELAY_TTL: Duration = Duration::from_secs(30);
+/// Pending relays one requesting account (bare JID) may hold at once, so a
+/// single user cannot exhaust the shared pool with a silent remote server.
+pub const MIX_IQ_RELAY_PER_REQUESTER_LIMIT: usize = 32;
+/// Pending relays that may wait on one remote domain at once, so one
+/// unresponsive server cannot exhaust the shared pool.
+pub const MIX_IQ_RELAY_PER_REMOTE_DOMAIN_LIMIT: usize = 256;
 
 #[derive(Clone, Debug)]
 pub enum MixIqRelayStage {
@@ -45,19 +52,99 @@ pub struct PendingMixIqRelay {
     token: Arc<()>,
 }
 
+impl MixIqRelayStage {
+    fn requester_full_jid(&self) -> &str {
+        match self {
+            Self::Participant {
+                requester_full_jid, ..
+            }
+            | Self::Channel {
+                requester_full_jid, ..
+            } => requester_full_jid,
+        }
+    }
+
+    /// The remote party whose answer the relay waits for.
+    fn remote_jid(&self) -> &str {
+        match self {
+            Self::Participant { expected_from, .. } => expected_from,
+            Self::Channel {
+                target_real_jid, ..
+            } => target_real_jid,
+        }
+    }
+
+    fn budget_keys(&self) -> (String, String) {
+        (
+            bare_jid_key(self.requester_full_jid()),
+            domain_key(self.remote_jid()),
+        )
+    }
+}
+
+fn bare_jid_key(jid: &str) -> String {
+    jid.split_once('/')
+        .map_or(jid, |(bare, _)| bare)
+        .to_ascii_lowercase()
+}
+
+fn domain_key(jid: &str) -> String {
+    let bare = jid.split_once('/').map_or(jid, |(bare, _)| bare);
+    bare.rsplit_once('@')
+        .map_or(bare, |(_, domain)| domain)
+        .to_ascii_lowercase()
+}
+
+/// Sub-budget counters, guarded by the admission lock together with every
+/// insert and removal so they always match the entry map.
+#[derive(Default)]
+struct RelayBudgets {
+    per_requester: HashMap<String, usize>,
+    per_domain: HashMap<String, usize>,
+}
+
+impl RelayBudgets {
+    fn count(map: &HashMap<String, usize>, key: &str) -> usize {
+        map.get(key).copied().unwrap_or(0)
+    }
+
+    fn acquire(&mut self, keys: (String, String)) {
+        *self.per_requester.entry(keys.0).or_insert(0) += 1;
+        *self.per_domain.entry(keys.1).or_insert(0) += 1;
+    }
+
+    fn release(&mut self, stage: &MixIqRelayStage) {
+        let (requester, domain) = stage.budget_keys();
+        Self::decrement(&mut self.per_requester, &requester);
+        Self::decrement(&mut self.per_domain, &domain);
+    }
+
+    fn decrement(map: &mut HashMap<String, usize>, key: &str) {
+        if let Some(count) = map.get_mut(key) {
+            *count = count.saturating_sub(1);
+            if *count == 0 {
+                map.remove(key);
+            }
+        }
+    }
+}
+
 pub enum ResponseTake {
     MissingOrReplaced,
     Response(PendingMixIqRelay),
     Expired(PendingMixIqRelay),
 }
 
-/// One linearizable correlation budget for every MIX IQ relay. Expiry is
+/// One linearizable correlation budget for every MIX IQ relay, with
+/// per-requester and per-remote-domain sub-budgets inside it. Expiry is
 /// drained by a single supervised worker; admission never creates one timer
 /// task per untrusted request.
 pub struct MixIqRelayIndex {
     entries: DashMap<String, PendingMixIqRelay>,
-    admission: Mutex<()>,
+    admission: Mutex<RelayBudgets>,
     max_entries: usize,
+    per_requester_limit: usize,
+    per_domain_limit: usize,
     ttl: Duration,
     clock: Arc<dyn MixRelayMonotonic>,
 }
@@ -85,11 +172,24 @@ impl MixIqRelayIndex {
         assert!(max_entries > 0, "MIX relay capacity must be positive");
         Self {
             entries: DashMap::new(),
-            admission: Mutex::new(()),
+            admission: Mutex::new(RelayBudgets::default()),
             max_entries,
+            per_requester_limit: MIX_IQ_RELAY_PER_REQUESTER_LIMIT,
+            per_domain_limit: MIX_IQ_RELAY_PER_REMOTE_DOMAIN_LIMIT,
             ttl,
             clock,
         }
+    }
+
+    /// Overrides the per-requester and per-remote-domain sub-budgets.
+    pub fn with_sub_budgets(mut self, per_requester: usize, per_domain: usize) -> Self {
+        assert!(
+            per_requester > 0 && per_domain > 0,
+            "MIX relay sub-budgets must be positive"
+        );
+        self.per_requester_limit = per_requester;
+        self.per_domain_limit = per_domain;
+        self
     }
 
     pub fn admit(&self, id: String, stage: MixIqRelayStage, now: Instant) -> bool {
@@ -116,13 +216,20 @@ impl MixIqRelayIndex {
         return_authority: Option<RelayReturnAuthority>,
         now: Instant,
     ) -> bool {
-        let _admission = self
+        let mut budgets = self
             .admission
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         if self.entries.contains_key(&id) || self.entries.len() >= self.max_entries {
             return false;
         }
+        let keys = stage.budget_keys();
+        if RelayBudgets::count(&budgets.per_requester, &keys.0) >= self.per_requester_limit
+            || RelayBudgets::count(&budgets.per_domain, &keys.1) >= self.per_domain_limit
+        {
+            return false;
+        }
+        budgets.acquire(keys);
         self.entries.insert(
             id,
             PendingMixIqRelay {
@@ -141,15 +248,17 @@ impl MixIqRelayIndex {
     }
 
     pub fn remove(&self, id: &str) -> Option<PendingMixIqRelay> {
-        let _admission = self
+        let mut budgets = self
             .admission
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        self.entries.remove(id).map(|(_, pending)| pending)
+        let (_, pending) = self.entries.remove(id)?;
+        budgets.release(&pending.stage);
+        Some(pending)
     }
 
     pub fn take_expired(&self, now: Instant) -> Vec<PendingMixIqRelay> {
-        let _admission = self
+        let mut budgets = self
             .admission
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -162,6 +271,7 @@ impl MixIqRelayIndex {
         expired
             .into_iter()
             .filter_map(|id| self.entries.remove(&id).map(|(_, pending)| pending))
+            .inspect(|pending| budgets.release(&pending.stage))
             .collect()
     }
 
@@ -171,13 +281,16 @@ impl MixIqRelayIndex {
         expected: &PendingMixIqRelay,
         now: Instant,
     ) -> ResponseTake {
-        let _admission = self
+        let mut budgets = self
             .admission
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let removed = self.entries.remove_if(id, |_, pending| {
             Arc::ptr_eq(&pending.token, &expected.token)
         });
+        if let Some((_, pending)) = &removed {
+            budgets.release(&pending.stage);
+        }
         match removed {
             Some((_, pending)) if pending.expires_at <= now => ResponseTake::Expired(pending),
             Some((_, pending)) => ResponseTake::Response(pending),
@@ -194,6 +307,8 @@ impl MixIqRelayIndex {
     }
 }
 
+#[cfg(test)]
+mod budget_tests;
 #[cfg(test)]
 mod concurrency_tests;
 #[cfg(test)]

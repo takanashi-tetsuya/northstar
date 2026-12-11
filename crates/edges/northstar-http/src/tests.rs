@@ -380,11 +380,12 @@ async fn rendered_browser_csp_restricts_styles_connections_workers_and_navigatio
             vec![],
             Arc::new(AtomicU64::new(0)),
             Arc::new(contexts::http_body_admission::HttpBodyAdmission::default()),
+            Arc::new(contexts::http_body_admission::HttpBodyAdmission::default()),
         );
         let router = common_http_layers(
             Router::new().route("/", get(|| async { axum::response::Html("<html></html>") })),
             policy,
-            public,
+            (!public).then(|| AdminGatewayVerifier::new(None)),
         );
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();

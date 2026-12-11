@@ -91,18 +91,27 @@ pub struct HttpTransportPolicy {
     trusted_proxies: Arc<[IpAddr]>,
     insecure_rejections: Arc<AtomicU64>,
     body_admission: Arc<super::http_body_admission::HttpBodyAdmission>,
+    admin_body_admission: Arc<super::http_body_admission::HttpBodyAdmission>,
 }
 
 impl HttpTransportPolicy {
+    /// `body_admission` bounds the public listener's REST bodies and `admin_body_admission` the
+    /// administration listener's, so public clients cannot exhaust administrator capacity.
     pub fn new(
         trusted_proxies: Vec<IpAddr>,
         insecure_rejections: Arc<AtomicU64>,
         body_admission: Arc<super::http_body_admission::HttpBodyAdmission>,
+        admin_body_admission: Arc<super::http_body_admission::HttpBodyAdmission>,
     ) -> Self {
+        assert!(
+            !Arc::ptr_eq(&body_admission, &admin_body_admission),
+            "the public and administration listeners need separate REST body pools"
+        );
         Self {
             trusted_proxies: trusted_proxies.into(),
             insecure_rejections,
             body_admission,
+            admin_body_admission,
         }
     }
 
@@ -112,6 +121,10 @@ impl HttpTransportPolicy {
 
     pub fn body_admission(&self) -> &Arc<super::http_body_admission::HttpBodyAdmission> {
         &self.body_admission
+    }
+
+    pub fn admin_body_admission(&self) -> &Arc<super::http_body_admission::HttpBodyAdmission> {
+        &self.admin_body_admission
     }
 
     pub fn record_insecure_rejection(&self) -> u64 {
@@ -235,6 +248,7 @@ mod tests {
             vec![proxy],
             Arc::clone(&metrics.http_insecure_requests_rejected_total),
             Arc::new(super::super::http_body_admission::HttpBodyAdmission::default()),
+            Arc::new(super::super::http_body_admission::HttpBodyAdmission::default()),
         );
         assert_eq!(policy.trusted_proxies(), &[proxy]);
         assert_eq!(policy.clone().record_insecure_rejection(), 8);
@@ -244,6 +258,18 @@ mod tests {
                 .http_insecure_requests_rejected_total
                 .load(Ordering::Relaxed),
             9
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "separate REST body pools")]
+    fn transport_policy_refuses_one_body_pool_for_both_listeners() {
+        let shared = Arc::new(super::super::http_body_admission::HttpBodyAdmission::default());
+        HttpTransportPolicy::new(
+            Vec::new(),
+            Arc::new(AtomicU64::new(0)),
+            Arc::clone(&shared),
+            shared,
         );
     }
 

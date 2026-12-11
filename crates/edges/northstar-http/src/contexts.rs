@@ -4,7 +4,8 @@
 //! [`HttpHost`](crate::host::HttpHost) and implements the ports they hold.
 
 use crate::repositories::HttpRepositories;
-use std::sync::Arc;
+use northstar_stream::client_admission::AdmissionKey;
+use std::{net::IpAddr, sync::Arc};
 
 pub mod account_teardown;
 pub mod api_queries;
@@ -35,6 +36,16 @@ pub use self::metrics::MetricsContext;
 pub use self::passkey_login_finish::PasskeyLoginFinishContext;
 pub use self::readiness::ReadinessContext;
 pub use self::upload_http_read::{UploadHttpReadContext, UploadHttpReplayReadContext};
+
+/// The IPv6 prefix length under which one HTTP client is counted: one subscriber commonly holds a
+/// whole /64, so per-client limits must not be split across its addresses.
+pub const HTTP_CLIENT_IPV6_PREFIX: u8 = 64;
+
+/// The key a client address is counted under by the per-client HTTP limits: an IPv4 address (an
+/// IPv4-mapped IPv6 address included) or the address's IPv6 /64.
+pub fn http_client_key(ip: IpAddr) -> AdmissionKey {
+    AdmissionKey::new(ip, HTTP_CLIENT_IPV6_PREFIX)
+}
 
 /// A service as an extractor context. The route states implement `FromRef` only for a type of this crate, and
 /// the service of an extracted context is not one.

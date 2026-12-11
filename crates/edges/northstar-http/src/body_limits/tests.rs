@@ -1,7 +1,10 @@
 use super::*;
-use crate::{contexts::http_body_admission::HttpBodyAdmission, ApiEmpty, ApiJson};
+use crate::{
+    contexts::{http_body_admission::HttpBodyAdmission, AdminGatewayVerifier},
+    ApiEmpty, ApiJson,
+};
 use axum::{
-    routing::{delete, post, put},
+    routing::{delete, get, post, put},
     Json, Router,
 };
 use serde_json::{json, Value};
@@ -18,6 +21,7 @@ use tokio::{
 struct Fixture {
     address: SocketAddr,
     admission: Arc<HttpBodyAdmission>,
+    admin_admission: Arc<HttpBodyAdmission>,
     task: tokio::task::JoinHandle<()>,
 }
 
@@ -29,9 +33,23 @@ impl Drop for Fixture {
 
 impl Fixture {
     async fn start(admission: Arc<HttpBodyAdmission>, trusted: Vec<IpAddr>) -> Self {
-        let policy =
-            HttpTransportPolicy::new(trusted, Arc::new(AtomicU64::new(0)), admission.clone());
+        Self::start_listener(admission, limits(4, 4, 3000), trusted, None).await
+    }
+
+    async fn start_listener(
+        admission: Arc<HttpBodyAdmission>,
+        admin_admission: Arc<HttpBodyAdmission>,
+        trusted: Vec<IpAddr>,
+        admin_gateway: Option<AdminGatewayVerifier>,
+    ) -> Self {
+        let policy = HttpTransportPolicy::new(
+            trusted,
+            Arc::new(AtomicU64::new(0)),
+            admission.clone(),
+            admin_admission.clone(),
+        );
         let router = Router::new()
+            .route("/api/v1/read", get(|| async { "read" }))
             .route(
                 "/api/v1/login",
                 post(|body: ApiJson<Value>| async move { Json(body.value) }),
@@ -56,7 +74,7 @@ impl Fixture {
             );
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
-        let router = crate::common_http_layers(router, policy, true);
+        let router = crate::common_http_layers(router, policy, admin_gateway);
         let task = tokio::spawn(async move {
             axum::serve(
                 listener,
@@ -68,6 +86,7 @@ impl Fixture {
         Self {
             address,
             admission,
+            admin_admission,
             task,
         }
     }
@@ -90,21 +109,25 @@ impl Fixture {
     }
 
     async fn active(&self, expected: usize) {
+        Self::wait_active(&self.admission, expected).await;
+    }
+
+    async fn wait_active(admission: &HttpBodyAdmission, expected: usize) {
         tokio::time::timeout(Duration::from_secs(3), async {
-            while self.admission.active().0 != expected {
+            while admission.active().0 != expected {
                 tokio::time::sleep(Duration::from_millis(5)).await;
             }
         })
         .await
         .unwrap();
         if expected == 0 {
-            assert_eq!(self.admission.active(), (0, 0));
+            assert_eq!(admission.active(), (0, 0));
         }
     }
 }
 
 async fn raw_body(body: Body) -> Json<Value> {
-    Json(json!({"bytes": to_bytes(body, 1024 * 1024).await.unwrap().len()}))
+    Json(json!({"bytes": axum::body::to_bytes(body, 1024 * 1024).await.unwrap().len()}))
 }
 
 async fn response(mut socket: TcpStream, status: u16) -> String {
@@ -403,4 +426,185 @@ async fn cancelled_task_and_ipv4_mapped_sources_do_not_leak_or_bypass_permits() 
     assert_eq!(admission.active(), (0, 0));
     let response = reject(Version::HTTP_2, AppError::RequestTimeout);
     assert!(!response.headers().contains_key(header::CONNECTION));
+}
+
+#[tokio::test]
+async fn ipv6_sources_in_one_prefix_share_a_client_budget() {
+    let admission = limits(4, 1, 1000);
+    let first = admission
+        .try_acquire("2001:db8::1".parse().unwrap())
+        .unwrap();
+    assert!(admission
+        .try_acquire("2001:db8::ffff:2".parse().unwrap())
+        .is_none());
+    let other_prefix = admission
+        .try_acquire("2001:db8:0:1::1".parse().unwrap())
+        .unwrap();
+    assert_eq!(admission.active(), (2, 2));
+    drop((first, other_prefix));
+    assert_eq!(admission.active(), (0, 0));
+}
+
+#[tokio::test]
+async fn requests_without_a_declared_body_take_no_body_slot() {
+    let fixture = Fixture::start(limits(1, 1, 3000), vec![]).await;
+    let held = fixture
+        .open(
+            "POST",
+            "/api/v1/login",
+            "Content-Length: 128\r\n",
+            b"{",
+            "127.0.0.1",
+        )
+        .await;
+    fixture.active(1).await;
+    for (method, path, headers) in [
+        ("GET", "/api/v1/read", "Connection: close\r\n"),
+        ("DELETE", "/api/v1/empty", "Connection: close\r\n"),
+        (
+            "DELETE",
+            "/api/v1/empty",
+            "Content-Length: 0\r\nConnection: close\r\n",
+        ),
+    ] {
+        let socket = fixture.open(method, path, headers, b"", "127.0.0.1").await;
+        response(socket, 200).await;
+    }
+    // A declared body still needs a slot.
+    let denied = fixture
+        .open(
+            "POST",
+            "/api/v1/login",
+            "Content-Length: 2\r\n",
+            b"{}",
+            "127.0.0.2",
+        )
+        .await;
+    response(denied, 429).await;
+    drop(held);
+    fixture.active(0).await;
+}
+
+#[tokio::test]
+async fn administration_listener_has_its_own_body_pool() {
+    let public = limits(1, 1, 3000);
+    let admin = limits(1, 1, 3000);
+    let public_listener =
+        Fixture::start_listener(public.clone(), admin.clone(), vec![], None).await;
+    let admin_listener = Fixture::start_listener(
+        public.clone(),
+        admin.clone(),
+        vec![],
+        Some(AdminGatewayVerifier::new(None)),
+    )
+    .await;
+    let held = public_listener
+        .open(
+            "POST",
+            "/api/v1/login",
+            "Content-Length: 128\r\n",
+            b"{",
+            "127.0.0.1",
+        )
+        .await;
+    public_listener.active(1).await;
+    let denied = public_listener
+        .open(
+            "POST",
+            "/api/v1/login",
+            "Content-Length: 2\r\n",
+            b"{}",
+            "127.0.0.2",
+        )
+        .await;
+    response(denied, 429).await;
+    let socket = admin_listener
+        .open(
+            "POST",
+            "/api/v1/login",
+            "Content-Length: 2\r\nConnection: close\r\n",
+            b"{}",
+            "127.0.0.1",
+        )
+        .await;
+    response(socket, 200).await;
+    assert_eq!(public.active().0, 1);
+    Fixture::wait_active(&admin_listener.admin_admission, 0).await;
+    drop(held);
+    public_listener.active(0).await;
+}
+
+#[tokio::test]
+async fn administration_gateway_is_verified_before_the_body_is_read() {
+    let secret = Arc::new(zeroize::Zeroizing::new("gateway-secret".to_owned()));
+    let fixture = Fixture::start_listener(
+        limits(1, 1, 3000),
+        limits(1, 1, 3000),
+        vec![],
+        Some(AdminGatewayVerifier::new(Some(secret))),
+    )
+    .await;
+    // An unauthenticated slow body is refused at once and takes no admin slot.
+    let socket = fixture
+        .open(
+            "POST",
+            "/api/v1/login",
+            "Content-Length: 128\r\n",
+            b"{",
+            "127.0.0.1",
+        )
+        .await;
+    let result = tokio::time::timeout(Duration::from_secs(1), response(socket, 401))
+        .await
+        .unwrap();
+    assert!(result.contains("admin_gateway_unauthorized"));
+    assert_eq!(fixture.admin_admission.active(), (0, 0));
+    let held = fixture
+        .open(
+            "POST",
+            "/api/v1/login",
+            "Content-Length: 128\r\nX-Northstar-Admin-Gateway-Token: gateway-secret\r\n",
+            b"{",
+            "127.0.0.1",
+        )
+        .await;
+    Fixture::wait_active(&fixture.admin_admission, 1).await;
+    assert_eq!(fixture.admission.active(), (0, 0));
+    drop(held);
+    Fixture::wait_active(&fixture.admin_admission, 0).await;
+}
+
+#[tokio::test]
+async fn bodies_below_the_minimum_rate_expire_before_the_absolute_deadline() {
+    let admission = Arc::new(
+        HttpBodyAdmission::new(2, 2, Duration::from_secs(5))
+            .with_minimum_rate(Duration::from_millis(150), 100),
+    );
+    let fixture = Fixture::start(admission, vec![]).await;
+    let started = std::time::Instant::now();
+    let socket = fixture
+        .open(
+            "POST",
+            "/api/v1/login",
+            "Content-Length: 128\r\n",
+            b"{",
+            "127.0.0.1",
+        )
+        .await;
+    response(socket, 408).await;
+    assert!(started.elapsed() < Duration::from_secs(2));
+    fixture.active(0).await;
+    // A body that keeps up with the rate completes past the grace period.
+    let mut socket = fixture
+        .open(
+            "POST",
+            "/api/v1/login",
+            "Content-Length: 40\r\nConnection: close\r\n",
+            b"{\"ok\":true       ",
+            "127.0.0.1",
+        )
+        .await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    socket.write_all(b"                      }").await.unwrap();
+    assert!(response(socket, 200).await.contains("\"ok\":true"));
 }

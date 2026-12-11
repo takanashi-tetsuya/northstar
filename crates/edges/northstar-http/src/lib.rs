@@ -328,22 +328,34 @@ pub use upload::*;
 pub use upload_admin::*;
 pub use users::*;
 
+/// `admin_gateway` is `None` for the public listener and the gateway verifier
+/// for the administration listener, whose REST bodies use their own pool and
+/// are read only after the gateway credential was verified.
 fn common_http_layers(
     router: Router,
     state: HttpTransportPolicy,
-    allow_plaintext_observability: bool,
+    admin_gateway: Option<AdminGatewayVerifier>,
 ) -> Router {
-    let router = router.layer(middleware::from_fn_with_state(
-        state.clone(),
-        body_limits::read_rest_body,
-    ));
-    let router = if allow_plaintext_observability {
-        router.layer(middleware::from_fn_with_state(state, secure_http_transport))
-    } else {
-        router.layer(middleware::from_fn_with_state(
-            state,
-            secure_administrator_transport,
-        ))
+    let router = match admin_gateway {
+        None => router
+            .layer(middleware::from_fn_with_state(
+                state.clone(),
+                body_limits::read_public_rest_body,
+            ))
+            .layer(middleware::from_fn_with_state(state, secure_http_transport)),
+        Some(verifier) => router
+            .layer(middleware::from_fn_with_state(
+                state.clone(),
+                body_limits::read_admin_rest_body,
+            ))
+            .layer(middleware::from_fn_with_state(
+                verifier,
+                administrator_gateway_authentication,
+            ))
+            .layer(middleware::from_fn_with_state(
+                state,
+                secure_administrator_transport,
+            )),
     };
     router
         .layer(SetResponseHeaderLayer::if_not_present(
@@ -441,7 +453,7 @@ pub fn public_router<H: HttpHost>(state: Arc<H>, xmpp_transports: Router) -> Rou
     if policy.web_client_enabled {
         router = router.merge(web_client_static_routes());
     }
-    common_http_layers(router, state.http_transport_policy(), true)
+    common_http_layers(router, state.http_transport_policy(), None)
 }
 
 pub fn administrator_router<H: HttpHost>(state: Arc<H>) -> Router {
@@ -467,12 +479,9 @@ pub fn administrator_router<H: HttpHost>(state: Arc<H>) -> Router {
         .merge(discovery_routes(discovery.clone(), true, false, false))
         .merge(administrator_static_routes());
     common_http_layers(
-        router.layer(middleware::from_fn_with_state(
-            state.admin_gateway_verifier(),
-            administrator_gateway_authentication,
-        )),
+        router,
         state.http_transport_policy(),
-        false,
+        Some(state.admin_gateway_verifier()),
     )
 }
 

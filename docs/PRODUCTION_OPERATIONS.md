@@ -77,11 +77,16 @@ All ordinary `/api` and `/api/*` bodies are read before route extractors under
 an absolute 15-second deadline and a 256 KiB ceiling. This includes unauthenticated
 login, direct Axum JSON extractors such as Passkeys, empty-body commands, and
 requests with chunked transfer encoding. Sending occasional bytes does not
-extend the deadline. Public and administration listeners share one process
-budget: at most 128 body reads and 8 per client IP, with no waiting queue.
-Client identity uses the existing trusted-proxy/X-Forwarded-For rules; ambiguous
-forwarding falls back to the peer and IPv4-mapped addresses share the IPv4 slot.
-Inactive source entries are removed, so the admission map is also bounded.
+extend the deadline, and after a 2-second grace period a body must keep up
+with at least 1 KiB per second. Requests that declare no body (no or zero
+`Content-Length` and not chunked) are not read and take no slot. The public and
+administration listeners each have their own budget: at most 128 body reads and
+8 per client, with no waiting queue. The administration listener verifies the
+gateway token before it reads a body. Client identity uses the existing
+trusted-proxy/X-Forwarded-For rules; ambiguous forwarding falls back to the
+peer, IPv4-mapped addresses share the IPv4 slot and one IPv6 /64 counts as one
+client. Inactive source entries are removed, so the admission map is also
+bounded.
 
 Timeout returns `408` / `request_timeout`; exhausted admission returns `429`
 with `Retry-After: 1`. HTTP/1 rejections close the connection instead of draining

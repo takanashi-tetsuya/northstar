@@ -286,6 +286,7 @@ impl ServerNode {
             self.config.trusted_proxy_ips.clone(),
             Arc::clone(&self.metrics.http_insecure_requests_rejected_total),
             Arc::clone(self.http.body_admission()),
+            Arc::clone(self.http.admin_body_admission()),
         )
     }
 

@@ -1062,3 +1062,8 @@ expired lease that never completed, and removes at most 1000
 message-of-the-day deliveries that ended more than 90 days ago.
 `northstar_admin_service_message_complete` returns `NULL` for an unknown kind
 or a missing argument, and marks a delivery done only under its exact lease.
+[Migration `0189`](../migrations/0189_admin_service_message_claim_purge_index.sql)
+replaces the claim with the same signature, pins and grants; its purge reads
+the cutoff once and uses a partial message-of-the-day index.
+[Migration `0190`](../migrations/0190_foreign_key_referencing_indexes.sql)
+adds indexes only and changes no grant.

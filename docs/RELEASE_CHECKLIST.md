@@ -357,9 +357,14 @@ and Docker artifacts and their provenance. They do not repeat source CI.
   `admin_service_message_deliveries`, and upgrade every node together: older
   processes write deliveries directly and stop delivering service messages
   after grant reconciliation.
+- [ ] Apply [migration `0189`](../migrations/0189_admin_service_message_claim_purge_index.sql)
+  and [migration `0190`](../migrations/0190_foreign_key_referencing_indexes.sql),
+  and verify that `northstar_admin_service_messages_claim` keeps its runtime
+  `EXECUTE` grant and pinned search path. Their index builds block writes to
+  each indexed table while it builds.
 - [ ] Run `cargo run --release --locked -- migrate` using only the migrator
-  identity and verify all 187 migrations from `0001` through the current
-  repository maximum `0188`, with `0021` as the sole intentional gap.
+  identity and verify all 189 migrations from `0001` through the current
+  repository maximum `0190`, with `0021` as the sole intentional gap.
 - [ ] Start the final runtime identity and prove startup performs only ledger,
   checksum and authority verification.
 - [ ] Budget one additional PostgreSQL connection per process for the

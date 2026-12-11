@@ -1431,6 +1431,15 @@ reconciliation then leaves runtime only `SELECT` on
 reconciliation an older process logs `insufficient_privilege` and stops
 delivering the welcome message and the message of the day until it is
 replaced.
+
+[Migration `0189`](../migrations/0189_admin_service_message_claim_purge_index.sql)
+replaces the service message claim with the same identity and grants: its
+purge of old message-of-the-day deliveries now uses a partial index instead
+of scanning the delivery ledger on every initial presence.
+[Migration `0190`](../migrations/0190_foreign_key_referencing_indexes.sql)
+adds indexes on five foreign keys' referencing columns. Both build their
+indexes inside the migration transaction, which blocks writes to each
+indexed table while its index builds.
 On an existing volume, stop every old server process, generate the new storage
 password and URL secrets, reconcile the new role, run migrations and exact
 grants, then start the new binary. The older binary's exact role/ACL audit does

@@ -652,9 +652,10 @@ impl PostgresRetractionRepository {
         }
         for write in normalized_writes {
             sqlx::query(
+                // Stamp after the locks; see personal_history.
                 "INSERT INTO message_archive
-                 (id,owner_id,peer_jid,peer_full_jid,stanza,encrypted,stanza_id)
-                 VALUES($1,$2,$3,$4,$5,$6,$7)",
+                 (id,owner_id,peer_jid,peer_full_jid,stanza,encrypted,stanza_id,created_at)
+                 VALUES($1,$2,$3,$4,$5,$6,$7,clock_timestamp())",
             )
             .bind(write.write.id)
             .bind(write.write.owner_id)

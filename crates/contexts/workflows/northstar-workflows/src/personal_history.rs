@@ -515,11 +515,14 @@ async fn admit_history_in_transaction(
         }
     }
 
+    // MAM pages by (created_at,id). Take the time now, after the account
+    // locks, rather than the transaction start: a row stamped before a lock
+    // wait could commit behind rows a client has already paged past.
     for (write, peer_bare_jid, peer_full_jid) in normalized {
         sqlx::query(
             "INSERT INTO message_archive
-             (id,owner_id,peer_jid,peer_full_jid,stanza,encrypted,stanza_id)
-             VALUES($1,$2,$3,$4,$5,$6,$7)",
+             (id,owner_id,peer_jid,peer_full_jid,stanza,encrypted,stanza_id,created_at)
+             VALUES($1,$2,$3,$4,$5,$6,$7,clock_timestamp())",
         )
         .bind(write.id)
         .bind(write.owner_id)

@@ -1269,3 +1269,71 @@ async fn mam_counts_stop_at_the_limit_and_keep_rsm_flags() {
     .await;
     fixture.cleanup().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires TEST_DATABASE_URL; uses and removes a random isolated schema"]
+async fn personal_archive_rows_are_stamped_after_the_account_lock_wait() {
+    use northstar_message_postgres::personal_history::{
+        PersonalArchiveWrite, PersonalHistoryAdmission,
+    };
+    use northstar_workflows::personal_history::admit_personal_history;
+
+    let fixture = Fixture::new().await;
+    let pool = &fixture.pool;
+    let owner = account(pool, "stamped-owner").await.id;
+    // A writer that holds the account row makes the admission wait for its
+    // account lock after its transaction has started.
+    let mut blocker = pool.begin().await.unwrap();
+    sqlx::query("SELECT 1 FROM users WHERE id=$1 FOR UPDATE")
+        .bind(owner)
+        .execute(&mut *blocker)
+        .await
+        .unwrap();
+    let blocker_pid = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *blocker)
+        .await
+        .unwrap();
+    let archive_id = Uuid::new_v4();
+    let admission = {
+        let pool = pool.clone();
+        tokio::spawn(async move {
+            admit_personal_history(
+                &pool,
+                None,
+                &[PersonalArchiveWrite {
+                    id: archive_id,
+                    owner_id: owner,
+                    peer_jid: "peer@example.test/phone",
+                    stanza: "<message/>",
+                    encrypted: false,
+                    stanza_id: None,
+                }],
+            )
+            .await
+        })
+    };
+    crate::support::blocked_backend(pool, blocker_pid).await;
+    let released_at: northstar_time::DateTime<northstar_time::Utc> =
+        sqlx::query_scalar("SELECT clock_timestamp()")
+            .fetch_one(&mut *blocker)
+            .await
+            .unwrap();
+    blocker.commit().await.unwrap();
+    assert_eq!(
+        admission.await.unwrap().unwrap(),
+        PersonalHistoryAdmission::Stored(vec![archive_id])
+    );
+    let created_at: northstar_time::DateTime<northstar_time::Utc> =
+        sqlx::query_scalar("SELECT created_at FROM message_archive WHERE id=$1")
+            .bind(archive_id)
+            .fetch_one(pool)
+            .await
+            .unwrap();
+    // A transaction-start stamp would precede the lock release and could sort
+    // behind rows that other writers committed meanwhile.
+    assert!(
+        created_at > released_at,
+        "archive row stamped {created_at} before the lock was released at {released_at}"
+    );
+    fixture.cleanup().await;
+}

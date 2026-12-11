@@ -287,8 +287,8 @@ async fn archive_mix_message_once_in_tx(
     let inserted = sqlx::query(
         "INSERT INTO message_archive
          (id, owner_id, peer_jid, peer_full_jid, stanza, encrypted, stanza_id,
-          source_by, source_stanza_id, source_payload_digest)
-         VALUES ($1, $2, $3, $3, $4, $5, $6, $3, $7, $8)
+          source_by, source_stanza_id, source_payload_digest, created_at)
+         VALUES ($1, $2, $3, $3, $4, $5, $6, $3, $7, $8, clock_timestamp())
          ON CONFLICT (owner_id, source_by, source_stanza_id)
          WHERE source_stanza_id IS NOT NULL
          DO NOTHING",

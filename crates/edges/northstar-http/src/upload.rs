@@ -620,39 +620,11 @@ pub async fn upload_get<R: HttpRepositories>(
     // merely until this handler returns. Each storage read also has a bounded
     // idle timeout so a stalled origin cannot retain a slot indefinitely.
     let (sender, receiver) = tokio::sync::mpsc::channel::<Result<Bytes, std::io::Error>>(2);
-    let mut reader = stored.reader;
-    let mut remaining = stored.size;
+    let reader = stored.reader;
+    let remaining = stored.size;
     tokio::spawn(async move {
         let _download_guard = download_guard;
-        while remaining > 0 {
-            let mut chunk = vec![0_u8; remaining.min(64 * 1024) as usize];
-            let read_deadline = (tokio::time::Instant::now() + read_timeout).min(download_deadline);
-            let read = match tokio::time::timeout_at(read_deadline, reader.read(&mut chunk)).await {
-                Ok(Ok(read)) if read > 0 => read,
-                Ok(Ok(_)) => {
-                    let _ = sender.try_send(Err(std::io::Error::new(
-                        std::io::ErrorKind::UnexpectedEof,
-                        "upload object ended before its committed size",
-                    )));
-                    return;
-                }
-                Ok(Err(error)) => {
-                    let _ = sender.try_send(Err(error));
-                    return;
-                }
-                Err(_) => return,
-            };
-            chunk.truncate(read);
-            remaining -= read as u64;
-            // The same total deadline covers downstream socket backpressure:
-            // a full two-chunk channel cannot retain the store reader/permit.
-            if tokio::time::timeout_at(download_deadline, sender.send(Ok(Bytes::from(chunk))))
-                .await
-                .is_err()
-            {
-                return;
-            }
-        }
+        pump_stored_object(reader, remaining, sender, read_timeout, download_deadline).await;
     });
     let stream = futures::stream::unfold(receiver, |mut receiver| async move {
         receiver.recv().await.map(|item| (item, receiver))
@@ -660,6 +632,51 @@ pub async fn upload_get<R: HttpRepositories>(
     let body = Body::from_stream(stream);
 
     Ok((response_headers, body).into_response())
+}
+
+/// Copy `remaining` bytes of a stored object into the response channel. The
+/// copy ends at the total deadline, on a stalled read, and as soon as the
+/// client has gone away.
+async fn pump_stored_object<Rd: tokio::io::AsyncRead + Unpin>(
+    mut reader: Rd,
+    mut remaining: u64,
+    sender: tokio::sync::mpsc::Sender<Result<Bytes, std::io::Error>>,
+    read_timeout: std::time::Duration,
+    download_deadline: tokio::time::Instant,
+) {
+    while remaining > 0 {
+        let mut chunk = vec![0_u8; remaining.min(64 * 1024) as usize];
+        let read_deadline = (tokio::time::Instant::now() + read_timeout).min(download_deadline);
+        let read = match tokio::time::timeout_at(read_deadline, reader.read(&mut chunk)).await {
+            Ok(Ok(read)) if read > 0 => read,
+            Ok(Ok(_)) => {
+                let _ = sender.try_send(Err(std::io::Error::new(
+                    std::io::ErrorKind::UnexpectedEof,
+                    "upload object ended before its committed size",
+                )));
+                return;
+            }
+            Ok(Err(error)) => {
+                let _ = sender.try_send(Err(error));
+                return;
+            }
+            Err(_) => return,
+        };
+        chunk.truncate(read);
+        remaining -= read as u64;
+        // The same total deadline covers downstream socket backpressure:
+        // a full two-chunk channel cannot retain the store reader/permit.
+        // Stop on the deadline and also when the client went away: a closed
+        // receiver makes `send` fail at once (`Ok(Err(_))`), and treating
+        // that as success kept reading the whole object while holding the
+        // download permits.
+        if !matches!(
+            tokio::time::timeout_at(download_deadline, sender.send(Ok(Bytes::from(chunk)))).await,
+            Ok(Ok(()))
+        ) {
+            return;
+        }
+    }
 }
 
 pub async fn upload_delete<R: HttpRepositories>(
@@ -742,6 +759,44 @@ mod tests {
         Arc,
     };
     use std::task::{Context, Poll};
+
+    struct CountingReader {
+        read: Arc<std::sync::atomic::AtomicU64>,
+    }
+
+    impl tokio::io::AsyncRead for CountingReader {
+        fn poll_read(
+            self: Pin<&mut Self>,
+            _: &mut Context<'_>,
+            buffer: &mut tokio::io::ReadBuf<'_>,
+        ) -> Poll<std::io::Result<()>> {
+            let length = buffer.remaining();
+            buffer.put_slice(&vec![0_u8; length]);
+            self.read
+                .fetch_add(length as u64, std::sync::atomic::Ordering::Relaxed);
+            Poll::Ready(Ok(()))
+        }
+    }
+
+    #[tokio::test]
+    async fn download_stops_reading_once_the_client_is_gone() {
+        let read = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let (sender, receiver) = tokio::sync::mpsc::channel(2);
+        drop(receiver);
+        super::pump_stored_object(
+            CountingReader { read: read.clone() },
+            64 * 1024 * 1024,
+            sender,
+            std::time::Duration::from_secs(5),
+            tokio::time::Instant::now() + std::time::Duration::from_secs(60),
+        )
+        .await;
+        assert!(
+            read.load(std::sync::atomic::Ordering::Relaxed) <= 64 * 1024,
+            "read {} bytes after the client disconnected",
+            read.load(std::sync::atomic::Ordering::Relaxed)
+        );
+    }
 
     struct PendingOperation(Arc<AtomicBool>);
 

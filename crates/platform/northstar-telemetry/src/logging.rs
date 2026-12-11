@@ -205,6 +205,30 @@ pub fn console(output: impl Write + Send + 'static) -> (ConsoleWriter, WorkerGua
     (writer, guard)
 }
 
+/// Marker error for a run that ended cleanly but must exit with a specific
+/// status, such as a requested service restart. [`report_result`] maps it to
+/// that status without printing it as an error.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RequestedExit(u8);
+
+impl RequestedExit {
+    pub fn new(code: u8) -> Self {
+        Self(code)
+    }
+
+    pub fn code(self) -> u8 {
+        self.0
+    }
+}
+
+impl std::fmt::Display for RequestedExit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "requested exit with status {}", self.0)
+    }
+}
+
+impl std::error::Error for RequestedExit {}
+
 /// Match Result's terminal Debug error report without invoking its synchronous
 /// stderr writer after the runtime's logger guards have already been dropped.
 /// This final sink does not install a subscriber, touch OnceLock, or read config.
@@ -212,6 +236,9 @@ pub fn report_result(result: anyhow::Result<()>) -> std::process::ExitCode {
     match result {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(error) => {
+            if let Some(exit) = error.downcast_ref::<RequestedExit>() {
+                return std::process::ExitCode::from(exit.code());
+            }
             let (writer, guard) = console_with_writer(io::stderr(), 1, CONSOLE_EVENT_BYTES);
             enqueue_terminal_error(&writer, &error);
             drop(LogGuards::new(vec![guard]));
@@ -512,6 +539,10 @@ mod tests {
         assert!(!output.contains("private-fragment"));
         assert_eq!(writer.counters.oversized.load(Ordering::Relaxed), 1);
         assert_eq!(report_result(Ok(())), std::process::ExitCode::SUCCESS);
+        assert_eq!(
+            report_result(Err(RequestedExit::new(75).into())),
+            std::process::ExitCode::from(75)
+        );
     }
 
     #[test]

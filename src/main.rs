@@ -178,20 +178,7 @@ fn server_runtime() -> Result<tokio::runtime::Runtime> {
 }
 
 async fn report_run() -> std::process::ExitCode {
-    let result = run().await;
-    // An operator-requested XEP-0133 restart that completed cleanly exits
-    // with EXIT_CODE_RESTART (non-zero) so a service manager restart policy
-    // of `on-failure` starts a new process; a requested shutdown exits 0.
-    // See northstar_runtime::process_shutdown::{EXIT_CODE_RESTART,
-    // EXIT_CODE_SHUTDOWN} and docs/PRODUCTION_OPERATIONS.md.
-    if let Some(code) = northstar_runtime::process_shutdown::requested_exit_code(&result) {
-        tracing::info!(
-            exit_code = code,
-            "exiting for the requested service restart"
-        );
-        return std::process::ExitCode::from(code);
-    }
-    northstar_telemetry::logging::report_result(result)
+    northstar_telemetry::logging::report_result(run().await)
 }
 
 async fn run() -> Result<()> {
@@ -579,7 +566,21 @@ async fn run() -> Result<()> {
         },
     )
     .await?;
-    service_stop.finish()
+    // A requested XEP-0133 restart that completed cleanly exits with
+    // EXIT_CODE_RESTART (non-zero) so a service manager restart policy of
+    // `on-failure` starts a new process; a requested shutdown exits 0. See
+    // northstar_runtime::process_shutdown::{EXIT_CODE_RESTART,
+    // EXIT_CODE_SHUTDOWN} and docs/PRODUCTION_OPERATIONS.md.
+    match service_stop.exit_code() {
+        northstar_runtime::process_shutdown::EXIT_CODE_SHUTDOWN => Ok(()),
+        code => {
+            tracing::info!(
+                exit_code = code,
+                "exiting for the requested service restart"
+            );
+            Err(northstar_telemetry::logging::RequestedExit::new(code).into())
+        }
+    }
 }
 
 async fn bind_runtime_listener(

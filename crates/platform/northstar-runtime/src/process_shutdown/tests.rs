@@ -590,8 +590,7 @@ async fn service_stop_takes_the_graceful_path_and_keeps_its_action() {
     // The MUC notification window (XEP-0045 status 332) ran.
     assert!(ports.events.lock().unwrap().contains(&"MUC window"));
     assert_eq!(stop.action(), Some(ServiceStopAction::Restart));
-    let result = stop.finish();
-    assert_eq!(requested_exit_code(&result), Some(EXIT_CODE_RESTART));
+    assert_eq!(stop.exit_code(), EXIT_CODE_RESTART);
 }
 
 #[test]
@@ -611,12 +610,6 @@ fn service_stop_exit_codes_are_distinct() {
 
     let shutdown = ServiceStop::new();
     shutdown.request(ServiceStopAction::Shutdown);
-    let result = shutdown.finish();
-    assert!(result.is_ok());
-    assert_eq!(requested_exit_code(&result), None);
-    assert!(ServiceStop::new().finish().is_ok());
-    assert_eq!(
-        requested_exit_code(&Err(anyhow::anyhow!("other failure"))),
-        None
-    );
+    assert_eq!(shutdown.exit_code(), EXIT_CODE_SHUTDOWN);
+    assert_eq!(ServiceStop::new().exit_code(), EXIT_CODE_SHUTDOWN);
 }

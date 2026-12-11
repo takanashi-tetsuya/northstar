@@ -88,35 +88,12 @@ impl ServiceStop {
         self.action().unwrap_or(ServiceStopAction::Shutdown)
     }
 
-    /// The result to return once the graceful shutdown finished cleanly:
-    /// a restart becomes [`RestartRequested`] so the caller can exit with
-    /// [`EXIT_CODE_RESTART`].
-    pub fn finish(&self) -> anyhow::Result<()> {
-        match self.action() {
-            Some(ServiceStopAction::Restart) => Err(RestartRequested.into()),
-            Some(ServiceStopAction::Shutdown) | None => Ok(()),
-        }
-    }
-}
-
-/// Marker error: the process stopped cleanly because a restart was requested.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct RestartRequested;
-
-impl std::fmt::Display for RestartRequested {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("service restart requested")
-    }
-}
-
-impl std::error::Error for RestartRequested {}
-
-/// The exit status for a finished run: [`EXIT_CODE_RESTART`] when it ended
-/// with [`RestartRequested`], otherwise `None` (use the normal mapping).
-pub fn requested_exit_code(result: &anyhow::Result<()>) -> Option<u8> {
-    match result {
-        Err(error) if error.downcast_ref::<RestartRequested>().is_some() => Some(EXIT_CODE_RESTART),
-        _ => None,
+    /// The exit status once the graceful shutdown finished cleanly:
+    /// [`EXIT_CODE_RESTART`] after a restart request, otherwise
+    /// [`EXIT_CODE_SHUTDOWN`].
+    pub fn exit_code(&self) -> u8 {
+        self.action()
+            .map_or(EXIT_CODE_SHUTDOWN, ServiceStopAction::exit_code)
     }
 }
 

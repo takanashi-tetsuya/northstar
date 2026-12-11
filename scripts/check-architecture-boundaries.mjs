@@ -464,7 +464,7 @@ if (!/Self::start_runtime_control_refresh\(\s*Arc::clone\(&state\),\s*runtime_co
   throw new Error('ServerNode must transfer the reserved connection to the coordinated runtime-control worker');
 }
 const serviceControlInstallation = rustItemBody(runtimeModuleSource, 'pub(in crate::node) fn install_service_shutdown(');
-if (!/self\.service_shutdown\s*\.set\(cancel\)/s.test(serviceControlInstallation)) {
+if (!/self\.service_shutdown\s*\.set\((?:cancel|stop)\)/s.test(serviceControlInstallation)) {
   throw new Error('XEP-0133 service control must install the shutdown authority before the coordinator polls it');
 }
 if (!responsibilityDocument.includes('| runtime control pool | `northstar_runtime` | exactly 1 reserved connection; at most 3 s per initial handshake within one absolute 15 s admission deadline, including jitter, role attestation and reservation |')) {

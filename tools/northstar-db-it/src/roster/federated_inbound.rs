@@ -18,7 +18,10 @@ use northstar_roster_application::{
 use northstar_roster_core::{
     ExactPresenceRoute, InboundRemotePresenceEffect, PresenceAccount, SubscriptionAction,
 };
-use northstar_roster_postgres::roster::{block_jids, BlockJidsUpdate};
+use northstar_roster_postgres::roster::{
+    block_jids, BlockJidsUpdate, MAX_PENDING_INBOUND_SUBSCRIPTIONS_PER_RECIPIENT,
+    MAX_PENDING_INBOUND_SUBSCRIPTIONS_PER_SENDER_DOMAIN,
+};
 use northstar_session_application::replay::ReplayService;
 use northstar_session_postgres::replay_repository::PostgresReplayRepository;
 use northstar_stream::{
@@ -145,15 +148,25 @@ impl Fixture {
     }
 
     async fn transition(&self, kind: &str, stanza: &str) -> InboundSubscriptionTransition {
+        self.transition_from(kind, CONTACT, PEER, stanza).await
+    }
+
+    async fn transition_from(
+        &self,
+        kind: &str,
+        contact: &str,
+        peer: &str,
+        stanza: &str,
+    ) -> InboundSubscriptionTransition {
         let mutation = self
             .presence
             .transition_inbound(InboundSubscriptionRequest {
                 recipient: &self.account,
                 local_domain: LOCAL,
-                contact: CONTACT,
+                contact,
                 action: SubscriptionAction::parse(kind).unwrap(),
                 stanza,
-                verified_peer: PEER,
+                verified_peer: peer,
                 subscribed_reply: &reply("subscribed"),
                 unsubscribed_reply: &reply("unsubscribed"),
                 outbox_policy: S2sOutboxPolicy::new(300, 100, 1024 * 1024, 100),
@@ -192,6 +205,43 @@ impl Fixture {
             .await
             .unwrap()
     }
+
+    async fn seed_pending(&self, contacts: impl IntoIterator<Item = String>) {
+        for contact in contacts {
+            sqlx::query(
+                "INSERT INTO federated_presence_pending (recipient_id, from_jid, stanza) VALUES ($1, $2, '<presence/>')",
+            )
+            .bind(self.account.id)
+            .bind(contact)
+            .execute(&self.db.pool)
+            .await
+            .unwrap();
+        }
+    }
+
+    async fn pending_count(&self) -> i64 {
+        sqlx::query_scalar("SELECT count(*) FROM federated_presence_pending WHERE recipient_id=$1")
+            .bind(self.account.id)
+            .fetch_one(&self.db.pool)
+            .await
+            .unwrap()
+    }
+
+    async fn pending_stanza(&self, contact: &str) -> Option<String> {
+        sqlx::query_scalar(
+            "SELECT stanza FROM federated_presence_pending WHERE recipient_id=$1 AND from_jid=$2",
+        )
+        .bind(self.account.id)
+        .bind(contact)
+        .fetch_optional(&self.db.pool)
+        .await
+        .unwrap()
+        .flatten()
+    }
+}
+
+fn subscribe_from(contact: &str) -> String {
+    format!("<presence type='subscribe' from='{contact}' to='{TARGET}'/>")
 }
 
 fn reply(kind: &str) -> String {
@@ -346,5 +396,71 @@ async fn federated_owner_delivery_observes_a_block_committed_after_capture() {
     };
     tokio::join!(owner_handoff, edit);
     assert!(output.try_recv().is_err());
+    fixture.db.finish().await;
+}
+
+#[tokio::test]
+#[ignore = "requires a random-schema TEST_DATABASE_URL"]
+async fn pending_inbound_subscriptions_are_capped_per_domain_and_recipient() {
+    let fixture = Fixture::new().await;
+    let per_domain = MAX_PENDING_INBOUND_SUBSCRIPTIONS_PER_SENDER_DOMAIN;
+    let per_recipient = MAX_PENDING_INBOUND_SUBSCRIPTIONS_PER_RECIPIENT;
+
+    // A first request is stored and pushed.
+    let first = fixture.transition("subscribe", SUBSCRIBE).await;
+    assert_eq!(first.effect, InboundRemotePresenceEffect::Forward);
+    assert!(first.pending_created_at_micros.is_some());
+
+    // Fill the remote domain's share, counting the request above.
+    fixture
+        .seed_pending((1..per_domain).map(|n| format!("spam{n}@{PEER}")))
+        .await;
+    assert_eq!(fixture.pending_count().await, per_domain);
+
+    // A repeated request from a contact that is already pending keeps the
+    // existing row instead of adding another.
+    let repeat = fixture.transition("subscribe", SUBSCRIBE).await;
+    assert_eq!(repeat.effect, InboundRemotePresenceEffect::Suppressed);
+    assert_eq!(fixture.pending_count().await, per_domain);
+    assert!(fixture.pending_stanza(CONTACT).await.is_some());
+
+    // A new contact on the same domain is over the per-domain cap: it is
+    // dropped silently, not stored and not pushed.
+    let over_domain = format!("new@{PEER}");
+    let dropped = fixture
+        .transition_from(
+            "subscribe",
+            &over_domain,
+            PEER,
+            &subscribe_from(&over_domain),
+        )
+        .await;
+    assert_eq!(dropped.effect, InboundRemotePresenceEffect::Suppressed);
+    assert_eq!(dropped.pending_created_at_micros, None);
+    assert_eq!(fixture.pending_stanza(&over_domain).await, None);
+    assert_eq!(fixture.pending_count().await, per_domain);
+
+    // Another domain still gets through.
+    let other = "carol@other.test";
+    let admitted = fixture
+        .transition_from("subscribe", other, "other.test", &subscribe_from(other))
+        .await;
+    assert_eq!(admitted.effect, InboundRemotePresenceEffect::Forward);
+    assert!(fixture.pending_stanza(other).await.is_some());
+
+    // Fill the recipient's total from many domains; then even a fresh
+    // domain is refused.
+    let missing = per_recipient - fixture.pending_count().await;
+    fixture
+        .seed_pending((0..missing).map(|n| format!("user@d{n}.test")))
+        .await;
+    assert_eq!(fixture.pending_count().await, per_recipient);
+    let fresh = "dave@fresh.test";
+    let dropped = fixture
+        .transition_from("subscribe", fresh, "fresh.test", &subscribe_from(fresh))
+        .await;
+    assert_eq!(dropped.effect, InboundRemotePresenceEffect::Suppressed);
+    assert_eq!(fixture.pending_stanza(fresh).await, None);
+    assert_eq!(fixture.pending_count().await, per_recipient);
     fixture.db.finish().await;
 }

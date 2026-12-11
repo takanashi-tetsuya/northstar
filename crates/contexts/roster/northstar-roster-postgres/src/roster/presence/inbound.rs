@@ -4,6 +4,14 @@ use northstar_roster_application::presence::{
     InboundSubscriptionRequest, SubscriptionOutboxAdmissionError,
 };
 
+/// Most pending inbound subscription requests one local account may hold.
+/// Requests over the cap are dropped silently, which RFC 6121 permits for
+/// subscription requests, and are not pushed to online resources.
+pub const MAX_PENDING_INBOUND_SUBSCRIPTIONS_PER_RECIPIENT: i64 = 500;
+/// Most pending inbound subscription requests one local account may hold
+/// from a single remote domain.
+pub const MAX_PENDING_INBOUND_SUBSCRIPTIONS_PER_SENDER_DOMAIN: i64 = 50;
+
 /// Applies the local side of an inbound RFC 6121 federated subscription
 /// transition.  The roster row, version journal and durable pending request
 /// are committed together, so a process/database failure cannot expose a
@@ -107,7 +115,14 @@ pub async fn transition_inbound_remote_presence_subscription<E: RosterTransactio
     let decision =
         inbound_subscription_transition(subscription_facts(existing.as_ref()), pending, action);
     let mut forward = decision.forward;
-    let pending_created_at_micros = if decision.pending == PendingSubscriptionChange::Insert {
+    let pending_created_at_micros = if decision.pending == PendingSubscriptionChange::Insert
+        && !pending_capacity_available(&mut transaction, recipient_id, &verified_peer).await?
+    {
+        // Over a cap: drop the new request silently. The recipient row is
+        // locked above, so concurrent requests cannot overshoot the caps.
+        forward = false;
+        None
+    } else if decision.pending == PendingSubscriptionChange::Insert {
         let created_at = sqlx::query_scalar(
             "INSERT INTO federated_presence_pending (recipient_id, from_jid, stanza) VALUES ($1, $2, $3) ON CONFLICT (recipient_id, from_jid) DO NOTHING RETURNING (EXTRACT(EPOCH FROM created_at) * 1000000)::bigint",
         )
@@ -181,4 +196,30 @@ pub async fn transition_inbound_remote_presence_subscription<E: RosterTransactio
             },
         }),
     ))
+}
+
+/// Whether `recipient_id` may hold one more pending inbound subscription
+/// request from `sender_domain`. The scan is bounded by the per-recipient
+/// cap and uses the (recipient_id, from_jid) primary key.
+async fn pending_capacity_available(
+    transaction: &mut Transaction<'_, Postgres>,
+    recipient_id: Uuid,
+    sender_domain: &str,
+) -> Result<bool> {
+    let row = sqlx::query(
+        "SELECT count(*) AS total,
+                count(*) FILTER (
+                    WHERE substring(from_jid FROM position('@' IN from_jid) + 1) = $2
+                ) AS from_domain
+           FROM federated_presence_pending
+          WHERE recipient_id=$1",
+    )
+    .bind(recipient_id)
+    .bind(sender_domain)
+    .fetch_one(&mut **transaction)
+    .await?;
+    let total: i64 = row.try_get("total")?;
+    let from_domain: i64 = row.try_get("from_domain")?;
+    Ok(total < MAX_PENDING_INBOUND_SUBSCRIPTIONS_PER_RECIPIENT
+        && from_domain < MAX_PENDING_INBOUND_SUBSCRIPTIONS_PER_SENDER_DOMAIN)
 }

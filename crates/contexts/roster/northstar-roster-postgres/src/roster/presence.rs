@@ -12,7 +12,11 @@ mod local;
 mod outbound;
 mod retry;
 
-pub use self::inbound::transition_inbound_remote_presence_subscription;
+pub use self::inbound::{
+    transition_inbound_remote_presence_subscription,
+    MAX_PENDING_INBOUND_SUBSCRIPTIONS_PER_RECIPIENT,
+    MAX_PENDING_INBOUND_SUBSCRIPTIONS_PER_SENDER_DOMAIN,
+};
 pub use self::local::{
     suppressed_local_presence_transition, transition_local_presence_subscription_authorized,
     transition_local_presence_subscription_authorized_with_hook,

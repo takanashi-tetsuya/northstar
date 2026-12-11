@@ -1,13 +1,16 @@
-//! Upload request and download admission: shared global and per-IP limits and their drop guards.
+//! Upload request and download admission: shared global and per-client limits and their drop guards.
 
 use dashmap::DashMap;
+use northstar_stream::client_admission::AdmissionKey;
 use std::sync::Arc;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 #[derive(Clone)]
 pub struct UploadAdmission {
     pub semaphore: Arc<Semaphore>,
-    pub by_ip: Arc<DashMap<std::net::IpAddr, usize>>,
+    /// Counts per [`super::http_client_key`]: IPv4-mapped addresses fold into
+    /// IPv4 and one IPv6 /64 is one client.
+    pub by_ip: Arc<DashMap<AdmissionKey, usize>>,
     pub max_per_ip: usize,
 }
 
@@ -75,12 +78,13 @@ impl UploadRuntime {
 impl UploadAdmission {
     pub fn try_acquire_download(&self, ip: std::net::IpAddr) -> Option<UploadDownloadGuard> {
         let permit = Arc::clone(&self.semaphore).try_acquire_owned().ok()?;
-        let mut count = self.by_ip.entry(ip).or_insert(0);
+        let key = super::http_client_key(ip);
+        let mut count = self.by_ip.entry(key).or_insert(0);
         if *count >= self.max_per_ip {
             let remove_zero = *count == 0;
             drop(count);
             if remove_zero {
-                self.by_ip.remove(&ip);
+                self.by_ip.remove(&key);
             }
             return None;
         }
@@ -88,40 +92,40 @@ impl UploadAdmission {
         drop(count);
         Some(UploadDownloadGuard {
             counts: Arc::clone(&self.by_ip),
-            ip,
+            key,
             _permit: permit,
         })
     }
 }
 
 pub struct UploadRequestGuard {
-    pub counts: Arc<DashMap<std::net::IpAddr, usize>>,
-    pub ip: std::net::IpAddr,
+    pub counts: Arc<DashMap<AdmissionKey, usize>>,
+    pub key: AdmissionKey,
     pub _permit: OwnedSemaphorePermit,
 }
 
 pub struct UploadDownloadGuard {
-    pub counts: Arc<DashMap<std::net::IpAddr, usize>>,
-    pub ip: std::net::IpAddr,
+    pub counts: Arc<DashMap<AdmissionKey, usize>>,
+    pub key: AdmissionKey,
     pub _permit: OwnedSemaphorePermit,
 }
 
 impl Drop for UploadDownloadGuard {
     fn drop(&mut self) {
-        if let Some(mut count) = self.counts.get_mut(&self.ip) {
+        if let Some(mut count) = self.counts.get_mut(&self.key) {
             *count = count.saturating_sub(1);
             drop(count);
-            self.counts.remove_if(&self.ip, |_, count| *count == 0);
+            self.counts.remove_if(&self.key, |_, count| *count == 0);
         }
     }
 }
 
 impl Drop for UploadRequestGuard {
     fn drop(&mut self) {
-        if let Some(mut count) = self.counts.get_mut(&self.ip) {
+        if let Some(mut count) = self.counts.get_mut(&self.key) {
             *count = count.saturating_sub(1);
             drop(count);
-            self.counts.remove_if(&self.ip, |_, count| *count == 0);
+            self.counts.remove_if(&self.key, |_, count| *count == 0);
         }
     }
 }

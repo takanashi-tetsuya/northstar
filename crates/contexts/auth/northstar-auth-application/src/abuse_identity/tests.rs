@@ -11,3 +11,30 @@ fn login_pow_identity_is_bound_to_ip_and_normalized_account() {
     assert_ne!(alice.1, bob.1);
     assert!(login_abuse_identity(ip, "").is_none());
 }
+
+#[test]
+fn ip_budgets_fold_mapped_ipv4_and_share_one_ipv6_prefix() {
+    let ipv4: IpAddr = "203.0.113.9".parse().unwrap();
+    let mapped: IpAddr = "::ffff:203.0.113.9".parse().unwrap();
+    assert_eq!(ip_actor(mapped), ip_actor(ipv4));
+    assert_eq!(ip_actor(ipv4), "ip:203.0.113.9");
+    assert_eq!(
+        login_abuse_identity(mapped, "alice"),
+        login_abuse_identity(ipv4, "alice")
+    );
+
+    let first: IpAddr = "2001:db8:1:2::1".parse().unwrap();
+    let same_prefix: IpAddr = "2001:db8:1:2:ffff:ffff:ffff:ffff".parse().unwrap();
+    let other_prefix: IpAddr = "2001:db8:1:3::1".parse().unwrap();
+    assert_eq!(ip_actor(first), "ip:2001:db8:1:2::");
+    assert_eq!(ip_actor(same_prefix), ip_actor(first));
+    assert_ne!(ip_actor(other_prefix), ip_actor(first));
+    assert_eq!(
+        login_abuse_identity(same_prefix, "alice"),
+        login_abuse_identity(first, "alice")
+    );
+    assert_ne!(
+        login_abuse_identity(other_prefix, "alice"),
+        login_abuse_identity(first, "alice")
+    );
+}

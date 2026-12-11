@@ -35,13 +35,14 @@ impl<R: HttpRepositories> UploadHttpWriteContext<R> {
     pub fn acquire_request(&self, ip: IpAddr) -> Option<UploadRequestGuard> {
         let admission = self.admission.as_ref()?;
         let permit = Arc::clone(&admission.semaphore).try_acquire_owned().ok()?;
+        let key = super::http_client_key(ip);
         {
-            let mut count = admission.by_ip.entry(ip).or_insert(0);
+            let mut count = admission.by_ip.entry(key).or_insert(0);
             if *count >= admission.max_per_ip {
                 let remove_zero = *count == 0;
                 drop(count);
                 if remove_zero {
-                    admission.by_ip.remove(&ip);
+                    admission.by_ip.remove(&key);
                 }
                 return None;
             }
@@ -49,7 +50,7 @@ impl<R: HttpRepositories> UploadHttpWriteContext<R> {
         }
         Some(UploadRequestGuard {
             counts: Arc::clone(&admission.by_ip),
-            ip,
+            key,
             _permit: permit,
         })
     }

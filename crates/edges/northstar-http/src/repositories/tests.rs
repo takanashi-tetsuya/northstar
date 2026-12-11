@@ -1271,7 +1271,9 @@ async fn download_keeps_streaming_permits_until_the_stalled_reader_deadline() {
     assert_eq!(
         *admission
             .by_ip
-            .get(&"192.0.2.1".parse::<std::net::IpAddr>().unwrap())
+            .get(&crate::contexts::http_client_key(
+                "192.0.2.1".parse::<std::net::IpAddr>().unwrap()
+            ))
             .unwrap(),
         1,
         "handler return retains source permit"
@@ -1310,4 +1312,38 @@ async fn download_keeps_streaming_permits_until_the_stalled_reader_deadline() {
             UploadCall::Get("streaming-object".into(), Some("committed-version".into())),
         ]
     );
+}
+
+#[test]
+fn upload_request_admission_counts_one_client_per_ipv6_prefix_and_mapped_ipv4() {
+    let admission = crate::contexts::upload_admission::UploadAdmission {
+        semaphore: Arc::new(tokio::sync::Semaphore::new(8)),
+        by_ip: Arc::new(dashmap::DashMap::new()),
+        max_per_ip: 1,
+    };
+    let state = crate::contexts::upload_http_write::UploadHttpWriteContext::<Repositories> {
+        service: None,
+        guarded_store: None,
+        admission: Some(admission.clone()),
+        safety_gate: northstar_upload_application::safety::UploadSafetyGate::new(),
+        trusted_proxies: Arc::from([]),
+        operation_duration: Arc::default(),
+        retention_seconds: 300,
+    };
+    let ipv4 = state.acquire_request("192.0.2.1".parse().unwrap()).unwrap();
+    assert!(state
+        .acquire_request("::ffff:192.0.2.1".parse().unwrap())
+        .is_none());
+    let ipv6 = state
+        .acquire_request("2001:db8::1".parse().unwrap())
+        .unwrap();
+    assert!(state
+        .acquire_request("2001:db8::ffff:2".parse().unwrap())
+        .is_none());
+    let other_prefix = state
+        .acquire_request("2001:db8:0:1::1".parse().unwrap())
+        .unwrap();
+    assert_eq!(admission.by_ip.len(), 3);
+    drop((ipv4, ipv6, other_prefix));
+    assert!(admission.by_ip.is_empty());
 }

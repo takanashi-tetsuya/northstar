@@ -432,8 +432,9 @@ following conditions once the corresponding Prometheus series are enabled:
 - incomplete multipart bytes/age at the provider;
 - provider authorization, KMS, Object Lock or lifecycle failures.
 
-Downloads have independent global and per-IP concurrency guards and a bounded
-initial lookup/per-read timeout plus `UPLOAD_DOWNLOAD_MAX_SECONDS`, whose total
+Downloads have independent global and per-IP concurrency guards (an IPv4
+address, IPv4-mapped included, or an IPv6 /64 counts as one client, as for
+upload PUT) and a bounded initial lookup/per-read timeout plus `UPLOAD_DOWNLOAD_MAX_SECONDS`, whose total
 deadline also advances while socket backpressure prevents the bounded producer
 from being polled. PUT capacity cannot be consumed to exhaust the GET guard.
 Northstar is not a full bandwidth-shaping CDN: public deployments should put

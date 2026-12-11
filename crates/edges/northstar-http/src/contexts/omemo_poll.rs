@@ -3,6 +3,7 @@ use dashmap::DashMap;
 use northstar_auth_application::omemo_recovery::{
     OmemoRecoveryPollRepository, OmemoRecoveryPollService, OmemoRecoveryPollStatus,
 };
+use northstar_stream::client_admission::AdmissionKey;
 use northstar_telemetry::metrics::Metrics;
 use std::{
     collections::VecDeque,
@@ -32,8 +33,10 @@ pub fn admit_omemo_poll_ip_window(window: &mut VecDeque<Instant>, now: Instant) 
     true
 }
 
+/// Admits one poll from `ip`, windowed per [`super::http_client_key`] so that one
+/// IPv6 /64 holds one table entry and IPv4-mapped addresses share the IPv4 one.
 pub fn admit_bounded_omemo_poll_ip(
-    windows: &DashMap<std::net::IpAddr, VecDeque<Instant>>,
+    windows: &DashMap<AdmissionKey, VecDeque<Instant>>,
     admission: &std::sync::Mutex<()>,
     ip: std::net::IpAddr,
     now: Instant,
@@ -52,10 +55,11 @@ pub fn admit_bounded_omemo_poll_ip(
             !window.is_empty()
         });
     }
-    if !windows.contains_key(&ip) && windows.len() >= max_active_ips {
+    let key = super::http_client_key(ip);
+    if !windows.contains_key(&key) && windows.len() >= max_active_ips {
         return false;
     }
-    let mut window = windows.entry(ip).or_default();
+    let mut window = windows.entry(key).or_default();
     admit_omemo_poll_ip_window(&mut window, now)
 }
 
@@ -70,7 +74,7 @@ struct OmemoRecoveryPollRuntime<R> {
     trusted_proxies: Vec<IpAddr>,
     counters: OmemoRecoveryPollCounters,
     requests: Arc<Semaphore>,
-    requests_by_ip: DashMap<IpAddr, VecDeque<Instant>>,
+    requests_by_ip: DashMap<AdmissionKey, VecDeque<Instant>>,
     ip_admission: Mutex<()>,
     request_checks: AtomicU64,
 }
@@ -183,6 +187,31 @@ mod tests {
         ) -> anyhow::Result<Option<OmemoRecoveryPollStatus>> {
             panic!("admission must not call persistence");
         }
+    }
+
+    #[test]
+    fn one_ipv6_prefix_holds_one_window_and_mapped_ipv4_shares_its_window() {
+        let windows = DashMap::new();
+        let admission = Mutex::new(());
+        let now = Instant::now();
+        let admit = |ip: &str| {
+            admit_bounded_omemo_poll_ip(&windows, &admission, ip.parse().unwrap(), now, false, 2)
+        };
+        // Any number of addresses in one /64 take a single table entry and
+        // share its per-minute budget.
+        for suffix in 0..OMEMO_POLL_IP_REQUESTS_PER_MINUTE {
+            assert!(admit(&format!("2001:db8::{:x}", suffix + 1)));
+        }
+        assert!(!admit("2001:db8::ffff:ffff"));
+        assert_eq!(windows.len(), 1);
+        assert!(admit("192.0.2.1"));
+        for _ in 1..OMEMO_POLL_IP_REQUESTS_PER_MINUTE {
+            assert!(admit("::ffff:192.0.2.1"));
+        }
+        assert!(!admit("192.0.2.1"));
+        assert_eq!(windows.len(), 2);
+        // The table is full, so another prefix is refused.
+        assert!(!admit("2001:db8:0:1::1"));
     }
 
     #[test]

@@ -127,3 +127,38 @@ pub type SessionAdminContext<R> = ServiceContext<
         Arc<dyn northstar_auth_application::account_admin::AdminSessionLookup>,
     >,
 >;
+
+#[cfg(test)]
+mod client_key_tests {
+    use super::http_client_key;
+    use northstar_auth_application::abuse_identity::abuse_client_ip;
+    use std::net::IpAddr;
+
+    #[test]
+    fn http_admission_and_abuse_budgets_share_one_client_key() {
+        let addresses: Vec<IpAddr> = [
+            "192.0.2.1",
+            "::ffff:192.0.2.1",
+            "192.0.2.2",
+            "2001:db8:1:2::1",
+            "2001:db8:1:2:ffff::9",
+            "2001:db8:1:3::1",
+            "::1",
+        ]
+        .iter()
+        .map(|address| address.parse().unwrap())
+        .collect();
+        assert_eq!(http_client_key(addresses[0]), http_client_key(addresses[1]));
+        assert_eq!(http_client_key(addresses[3]), http_client_key(addresses[4]));
+        assert_ne!(http_client_key(addresses[3]), http_client_key(addresses[5]));
+        for left in &addresses {
+            for right in &addresses {
+                assert_eq!(
+                    http_client_key(*left) == http_client_key(*right),
+                    abuse_client_ip(*left) == abuse_client_ip(*right),
+                    "{left} and {right}"
+                );
+            }
+        }
+    }
+}

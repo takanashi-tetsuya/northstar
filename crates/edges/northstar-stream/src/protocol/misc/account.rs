@@ -204,7 +204,9 @@ impl<H: SessionHost> ProtocolSession<H> {
             &password,
             invitation_token.as_deref().map(String::as_str),
         );
-        let actors = vec![format!("ip:{}", self.peer_ip)];
+        let actors = vec![northstar_auth_application::abuse_identity::ip_actor(
+            self.peer_ip,
+        )];
         let subject = format!("registration:{}", self.peer_ip);
         let outcome = match self
             .host
@@ -331,7 +333,7 @@ impl<H: SessionHost> ProtocolSession<H> {
             return Ok(Action::Send(iq_registration_error(id, "not-acceptable")));
         }
         let actors = vec![
-            format!("ip:{}", self.peer_ip),
+            northstar_auth_application::abuse_identity::ip_actor(self.peer_ip),
             format!("user:{}", user.id),
             format!("behavior:{}", user.id),
         ];
@@ -411,7 +413,7 @@ impl<H: SessionHost> ProtocolSession<H> {
             .ok_or_else(|| anyhow::anyhow!("account-removal query range is invalid"))?;
 
         let actors = vec![
-            format!("ip:{}", self.peer_ip),
+            northstar_auth_application::abuse_identity::ip_actor(self.peer_ip),
             format!("user:{}", user.id),
             format!("behavior:{}", user.id),
         ];

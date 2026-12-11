@@ -144,4 +144,31 @@ mod tests {
         drop(second);
         assert!(admission.try_acquire_download(third_ip).is_some());
     }
+
+    #[test]
+    fn download_admission_counts_one_client_per_ipv6_prefix_and_mapped_ipv4() {
+        let admission = UploadAdmission {
+            semaphore: Arc::new(Semaphore::new(8)),
+            by_ip: Arc::new(DashMap::new()),
+            max_per_ip: 1,
+        };
+        let ipv4 = admission
+            .try_acquire_download("192.0.2.1".parse().unwrap())
+            .unwrap();
+        assert!(admission
+            .try_acquire_download("::ffff:192.0.2.1".parse().unwrap())
+            .is_none());
+        let ipv6 = admission
+            .try_acquire_download("2001:db8::1".parse().unwrap())
+            .unwrap();
+        assert!(admission
+            .try_acquire_download("2001:db8::ffff:2".parse().unwrap())
+            .is_none());
+        let other_prefix = admission
+            .try_acquire_download("2001:db8:0:1::1".parse().unwrap())
+            .unwrap();
+        assert_eq!(admission.by_ip.len(), 3);
+        drop((ipv4, ipv6, other_prefix));
+        assert!(admission.by_ip.is_empty());
+    }
 }

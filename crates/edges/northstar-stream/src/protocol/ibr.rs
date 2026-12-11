@@ -301,7 +301,9 @@ impl<H: SessionHost> ProtocolSession<H> {
             &submission.password,
             submission.invitation_token.as_deref(),
         );
-        let actors = vec![format!("ip:{}", self.peer_ip)];
+        let actors = vec![northstar_auth_application::abuse_identity::ip_actor(
+            self.peer_ip,
+        )];
         let subject = format!("registration:{}", self.peer_ip);
         let outcome = match self
             .host

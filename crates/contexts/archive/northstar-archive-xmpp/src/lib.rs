@@ -523,12 +523,14 @@ fn render_mam_page(
     if let (Some(first), Some(last)) = (page.rows.first(), page.rows.last()) {
         set.push_child(
             XmlElement::new("first")
-                .attr("index", page.first_index)
+                .optional_attr("index", page.first_index)
                 .text(first.id.to_string()),
         );
         set.push_child(XmlElement::new("last").text(last.id.to_string()));
     }
-    set.push_child(XmlElement::new("count").text(page.total.to_string()));
+    if let Some(total) = page.total {
+        set.push_child(XmlElement::new("count").text(total.to_string()));
+    }
     let fin = XmlElement::namespaced("fin", MAM_NS)
         .attr("complete", page.complete)
         .attr("stable", "true")

@@ -43,8 +43,12 @@ pub struct ArchiveRow {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ArchivePage {
     pub rows: Vec<ArchiveRow>,
-    pub total: i64,
-    pub first_index: i64,
+    /// The number of results the form selects, or `None` when it exceeds
+    /// [`MAM_COUNT_LIMIT`]. RSM lets a responder omit `<count/>`.
+    pub total: Option<i64>,
+    /// The first returned row's index, or `None` when it exceeds
+    /// [`MAM_COUNT_LIMIT`]. RSM lets a responder omit the index.
+    pub first_index: Option<i64>,
     pub complete: bool,
 }
 
@@ -222,6 +226,47 @@ pub fn plan_mam_page(
         descending,
         offset,
         fetch_limit: max.max(0).saturating_add(1),
+    }
+}
+
+/// Archive counts stop after this many rows, so a page of a large archive
+/// costs a bounded count rather than a scan of every matching row. A count
+/// that reaches past the limit is reported as unknown.
+pub const MAM_COUNT_LIMIT: i64 = 10_000;
+
+/// Interpret a count taken with `LIMIT MAM_COUNT_LIMIT + 1`: exact below the
+/// cap, unknown above it.
+pub fn exact_mam_count(capped: i64) -> Option<i64> {
+    (capped <= MAM_COUNT_LIMIT).then_some(capped)
+}
+
+/// How the index of a page's first row is found.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum MamFirstIndex {
+    /// Follows from the page position and the total without another query.
+    Known(i64),
+    /// Needs a count of the form's rows before the first returned row.
+    Count,
+}
+
+/// A page that starts at the form's start, at an RSM index, or (with an exact
+/// total) at its end needs no second count for its first index. Only pages
+/// that start at a cursor do. `returned` is the row count after trimming.
+pub fn mam_first_index(
+    page: ResolvedMamRsmPage,
+    total: Option<i64>,
+    returned: usize,
+) -> MamFirstIndex {
+    match page {
+        ResolvedMamRsmPage::First => MamFirstIndex::Known(0),
+        ResolvedMamRsmPage::Index(index) => MamFirstIndex::Known(index),
+        ResolvedMamRsmPage::Last => match total {
+            Some(total) => MamFirstIndex::Known(
+                total.saturating_sub(i64::try_from(returned).unwrap_or(i64::MAX)),
+            ),
+            None => MamFirstIndex::Count,
+        },
+        ResolvedMamRsmPage::Before(_) | ResolvedMamRsmPage::After(_) => MamFirstIndex::Count,
     }
 }
 
@@ -482,8 +527,8 @@ impl FederatedMamStreamRow {
 pub struct FederatedMamStreamPage {
     pub access: MamRoomAccess,
     pub rows: Vec<FederatedMamStreamRow>,
-    pub total: i64,
-    pub first_index: i64,
+    pub total: Option<i64>,
+    pub first_index: Option<i64>,
     pub complete: bool,
 }
 
@@ -491,8 +536,8 @@ impl FederatedMamStreamPage {
     pub fn new(
         access: MamRoomAccess,
         rows: Vec<FederatedMamStreamRow>,
-        total: i64,
-        first_index: i64,
+        total: Option<i64>,
+        first_index: Option<i64>,
         complete: bool,
     ) -> Self {
         Self {
@@ -512,11 +557,11 @@ impl FederatedMamStreamPage {
         &self.rows
     }
 
-    pub fn total(&self) -> i64 {
+    pub fn total(&self) -> Option<i64> {
         self.total
     }
 
-    pub fn first_index(&self) -> i64 {
+    pub fn first_index(&self) -> Option<i64> {
         self.first_index
     }
 
@@ -729,6 +774,40 @@ mod tests {
                 MamBlockedPattern::Domain("example.test".to_owned()),
             ]
         );
+    }
+
+    #[test]
+    fn capped_counts_are_exact_only_below_the_limit() {
+        assert_eq!(exact_mam_count(0), Some(0));
+        assert_eq!(exact_mam_count(MAM_COUNT_LIMIT), Some(MAM_COUNT_LIMIT));
+        assert_eq!(exact_mam_count(MAM_COUNT_LIMIT + 1), None);
+    }
+
+    #[test]
+    fn first_index_needs_a_count_only_at_a_cursor() {
+        let point = (Utc::now(), Uuid::new_v4());
+        assert_eq!(
+            mam_first_index(ResolvedMamRsmPage::First, None, 3),
+            MamFirstIndex::Known(0)
+        );
+        assert_eq!(
+            mam_first_index(ResolvedMamRsmPage::Index(7), None, 3),
+            MamFirstIndex::Known(7)
+        );
+        assert_eq!(
+            mam_first_index(ResolvedMamRsmPage::Last, Some(12), 3),
+            MamFirstIndex::Known(9)
+        );
+        assert_eq!(
+            mam_first_index(ResolvedMamRsmPage::Last, None, 3),
+            MamFirstIndex::Count
+        );
+        for page in [
+            ResolvedMamRsmPage::After(point),
+            ResolvedMamRsmPage::Before(point),
+        ] {
+            assert_eq!(mam_first_index(page, Some(12), 3), MamFirstIndex::Count);
+        }
     }
 
     #[test]

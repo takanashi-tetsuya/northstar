@@ -826,7 +826,7 @@ async fn personal_mam_paging_across_deletion_preserves_surviving_cursors() {
         assert_eq!(actual.as_slice(), ids, "{page:?}");
         assert_eq!(
             (result.total, result.first_index, result.complete),
-            (total, index, complete),
+            (Some(total), Some(index), complete),
             "{page:?}"
         );
     };

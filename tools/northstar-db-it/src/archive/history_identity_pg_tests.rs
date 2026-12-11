@@ -740,7 +740,7 @@ async fn mam_policy_and_room_reads_keep_one_authorization_snapshot() {
         .await
         .unwrap(),
         MamRoomReadOutcome::Allowed {
-            value: Some(ArchivePage { total: 1, .. }),
+            value: Some(ArchivePage { total: Some(1), .. }),
             ..
         }
     ));
@@ -754,7 +754,7 @@ async fn mam_policy_and_room_reads_keep_one_authorization_snapshot() {
         .await
         .unwrap(),
         MamRoomReadOutcome::Allowed {
-            value: Some(ArchivePage { total: 1, .. }),
+            value: Some(ArchivePage { total: Some(1), .. }),
             ..
         }
     ));
@@ -1851,7 +1851,7 @@ async fn mix_source_dedupe_and_mam_visibility_share_one_snapshot_scope() {
         .await
         .unwrap()
         .expect("a duplicated visible UID remains one valid reference");
-    assert_eq!(duplicate_page.total, 1);
+    assert_eq!(duplicate_page.total, Some(1));
     assert_eq!(duplicate_page.rows[0].id, bob_id);
 
     let mut missing_reference = duplicate_reference;
@@ -1893,7 +1893,7 @@ async fn mix_source_dedupe_and_mam_visibility_share_one_snapshot_scope() {
         .unwrap()
         .expect("the cursor exists in the archive's visible scope");
     assert!(filtered_after_other_peer.rows.is_empty());
-    assert_eq!(filtered_after_other_peer.total, 1);
+    assert_eq!(filtered_after_other_peer.total, Some(1));
     assert!(filtered_after_other_peer.complete);
 
     sqlx::query("INSERT INTO blocked_jids(owner_id,blocked_jid) VALUES($1,$2)")
@@ -1912,7 +1912,7 @@ async fn mix_source_dedupe_and_mam_visibility_share_one_snapshot_scope() {
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(visible.total, 1);
+    assert_eq!(visible.total, Some(1));
     assert_eq!(visible.rows.len(), 1);
     assert_eq!(visible.rows[0].id, carol_id);
     let personal_boundaries = archive_boundaries_visible(&pool, owner_id).await.unwrap();
@@ -1978,7 +1978,7 @@ async fn mix_source_dedupe_and_mam_visibility_share_one_snapshot_scope() {
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(visible_muc.total, 1);
+    assert_eq!(visible_muc.total, Some(1));
     assert_eq!(visible_muc.rows[0].id, muc_carol_id);
     let muc_boundaries = muc_archive_boundaries_visible(&pool, room_id, owner_id)
         .await

@@ -66,7 +66,7 @@ fn federated_mam_wraps_canonical_projection() {
     ] {
         let (access, row) = fixture(&fixtures, name);
         let uid = row.id().to_string();
-        let page = FederatedMamStreamPage::new(access, vec![row], 1, 0, true);
+        let page = FederatedMamStreamPage::new(access, vec![row], Some(1), Some(0), true);
         let replies = render(&page, false).unwrap();
         assert_eq!(replies, render(&page, false).unwrap());
         assert_eq!(replies.len(), 2);
@@ -122,7 +122,8 @@ fn federated_mam_flip_preserves_rsm_and_fin() {
     let (_, last) = fixture(&fixtures, "author-action");
     let first_id = first.id().to_string();
     let last_id = last.id().to_string();
-    let page = FederatedMamStreamPage::new(access.clone(), vec![first, last], 12, 5, false);
+    let page =
+        FederatedMamStreamPage::new(access.clone(), vec![first, last], Some(12), Some(5), false);
     let forward = render(&page, false).unwrap();
     let flipped = render(&page, true).unwrap();
     for (payload, id) in forward[..2]
@@ -158,7 +159,7 @@ fn federated_mam_flip_preserves_rsm_and_fin() {
         assert_eq!(field.text(), Some(text));
     }
     let empty = render(
-        &FederatedMamStreamPage::new(access, vec![], 0, 0, true),
+        &FederatedMamStreamPage::new(access, vec![], Some(0), Some(0), true),
         true,
     )
     .unwrap();
@@ -179,7 +180,7 @@ fn federated_mam_bad_row_returns_no_stream() {
     let (access, good) = fixture(&fixtures, "discussion-hidden");
     let (_, mut bad) = fixture(&fixtures, "malformed");
     bad.id = Uuid::from_u128(2);
-    let page = FederatedMamStreamPage::new(access, vec![good, bad], 2, 0, true);
+    let page = FederatedMamStreamPage::new(access, vec![good, bad], Some(2), Some(0), true);
     let error = render(&page, false).unwrap_err();
     assert_eq!(
         error.downcast_ref::<MucMamProjectionError>(),

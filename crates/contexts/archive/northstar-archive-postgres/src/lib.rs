@@ -6,8 +6,9 @@
 use anyhow::Result;
 use northstar_archive_application::MAX_MAM_PAGE_SIZE;
 use northstar_archive_core::{
-    classify_mam_blocked_jids, finish_mam_page, mam_referenced_ids, resolve_mam_query,
-    MamBlockedIdentitySource, MamBlockedPattern, MamQueryBounds,
+    classify_mam_blocked_jids, exact_mam_count, finish_mam_page, mam_first_index,
+    mam_referenced_ids, resolve_mam_query, MamBlockedIdentitySource, MamBlockedPattern,
+    MamFirstIndex, MamQueryBounds, MAM_COUNT_LIMIT,
 };
 use northstar_xep_0313::MAX_PREFS_JIDS;
 use sqlx::{PgPool, Postgres, QueryBuilder, Row, Transaction};

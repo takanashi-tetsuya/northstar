@@ -190,8 +190,8 @@ mod tests {
         let access = MamRoomAccess::new("room".to_owned(), vec![7; 32], false);
         let page = ArchivePage {
             rows: Vec::new(),
-            total: 0,
-            first_index: 0,
+            total: Some(0),
+            first_index: Some(0),
             complete: true,
         };
 

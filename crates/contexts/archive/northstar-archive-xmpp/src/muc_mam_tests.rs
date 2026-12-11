@@ -62,8 +62,8 @@ fn local_room_mam_uses_authorized_projection() {
         };
         let mut page = ArchivePage {
             rows: vec![row.clone()],
-            total: 1,
-            first_index: 0,
+            total: Some(1),
+            first_index: Some(0),
             complete: true,
         };
         let MamReply::SendMany(replies) = render_mam_page(&page, projection()).unwrap() else {
@@ -91,7 +91,7 @@ fn local_room_mam_uses_authorized_projection() {
         corrupt.id = Uuid::new_v4();
         corrupt.stanza = "<message><body>".to_owned();
         page.rows.push(corrupt);
-        page.total = 2;
+        page.total = Some(2);
         let MamReply::Send(error) = render_mam_page(&page, projection()).unwrap() else {
             panic!("a good row followed by a bad one must not deliver a prefix or fin");
         };

@@ -485,7 +485,7 @@ async fn muc_mam_leave_during_page_read_keeps_a_serial_result() {
         else {
             panic!("the page must use its already-established pre-leave snapshot");
         };
-        assert_eq!(page.total, i64::try_from(visible_ids.len()).unwrap());
+        assert_eq!(page.total, Some(i64::try_from(visible_ids.len()).unwrap()));
         for id in &visible_ids {
             assert!(page.rows.iter().any(|row| row.id == *id));
         }
@@ -1105,7 +1105,7 @@ async fn muc_mam_blocklist_never_filters_by_hidden_real_jids() {
     // nickname's messages belong to it.
     assert_eq!(
         read(pool.clone(), account.clone(), authority.clone()).await,
-        (false, 2, vec![blocked, other], Some(blocked)),
+        (false, Some(2), vec![blocked, other], Some(blocked)),
     );
 
     // Where real JIDs are visible, the blocklist still applies.
@@ -1116,7 +1116,156 @@ async fn muc_mam_blocklist_never_filters_by_hidden_real_jids() {
         .unwrap();
     assert_eq!(
         read(pool.clone(), account.clone(), authority.clone()).await,
-        (true, 1, vec![other], Some(other)),
+        (true, Some(1), vec![other], Some(other)),
     );
+    fixture.cleanup().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires TEST_DATABASE_URL; uses and removes a random isolated schema"]
+async fn mam_counts_stop_at_the_limit_and_keep_rsm_flags() {
+    use northstar_archive_core::MAM_COUNT_LIMIT;
+    use northstar_archive_postgres::mam_user_archive_page;
+
+    let fixture = Fixture::new().await;
+    let pool = &fixture.pool;
+    let owner = account(pool, "large-archive").await.id;
+    let rows = MAM_COUNT_LIMIT + 5;
+    sqlx::query(
+        "INSERT INTO message_archive(id,owner_id,peer_jid,peer_full_jid,stanza,encrypted,created_at)
+         SELECT gen_random_uuid(),$1,'peer@example.test','peer@example.test','<message/>',FALSE,
+                TIMESTAMPTZ '2026-01-01 00:00:00Z' + n * INTERVAL '1 second'
+           FROM generate_series(1,$2) AS n",
+    )
+    .bind(owner)
+    .bind(rows)
+    .execute(pool)
+    .await
+    .unwrap();
+    let ids: Vec<(Uuid, northstar_time::DateTime<northstar_time::Utc>)> = sqlx::query_as(
+        "SELECT id,created_at FROM message_archive WHERE owner_id=$1 ORDER BY created_at,id",
+    )
+    .bind(owner)
+    .fetch_all(pool)
+    .await
+    .unwrap();
+    let n = ids.len();
+    assert_eq!(i64::try_from(n).unwrap(), rows);
+    let id = |index: usize| ids[index].0;
+
+    let check = async |query: MamArchiveQuery,
+                       expected: &[usize],
+                       total: Option<i64>,
+                       first_index: Option<i64>,
+                       complete: bool| {
+        let page = mam_user_archive_page(pool, owner, &query)
+            .await
+            .unwrap()
+            .expect("every cursor is visible");
+        assert_eq!(
+            (
+                page.rows.iter().map(|row| row.id).collect::<Vec<_>>(),
+                page.total,
+                page.first_index,
+                page.complete,
+            ),
+            (
+                expected.iter().map(|index| id(*index)).collect::<Vec<_>>(),
+                total,
+                first_index,
+                complete,
+            ),
+            "{:?}",
+            query.page
+        );
+    };
+    let paged = |page: MamRsmPage| MamArchiveQuery {
+        page,
+        max: 3,
+        ..query()
+    };
+
+    // The archive is larger than the count limit: the count is omitted, and
+    // an index is reported only where it is known or below the limit.
+    check(paged(MamRsmPage::First), &[0, 1, 2], None, Some(0), false).await;
+    check(
+        paged(MamRsmPage::Index(5)),
+        &[5, 6, 7],
+        None,
+        Some(5),
+        false,
+    )
+    .await;
+    check(
+        paged(MamRsmPage::After(id(2))),
+        &[3, 4, 5],
+        None,
+        Some(3),
+        false,
+    )
+    .await;
+    check(
+        paged(MamRsmPage::After(id(n - 4))),
+        &[n - 3, n - 2, n - 1],
+        None,
+        None,
+        true,
+    )
+    .await;
+    check(
+        paged(MamRsmPage::Before(id(n - 1))),
+        &[n - 4, n - 3, n - 2],
+        None,
+        None,
+        false,
+    )
+    .await;
+    check(
+        paged(MamRsmPage::Last),
+        &[n - 3, n - 2, n - 1],
+        None,
+        None,
+        false,
+    )
+    .await;
+
+    // A form that selects fewer rows than the limit keeps exact counts, and
+    // its last page's index follows from the total.
+    let recent = |page: MamRsmPage| MamArchiveQuery {
+        start: Some(ids[n - 6].1),
+        ..paged(page)
+    };
+    check(
+        recent(MamRsmPage::Last),
+        &[n - 3, n - 2, n - 1],
+        Some(6),
+        Some(3),
+        false,
+    )
+    .await;
+    check(
+        recent(MamRsmPage::First),
+        &[n - 6, n - 5, n - 4],
+        Some(6),
+        Some(0),
+        false,
+    )
+    .await;
+    check(
+        recent(MamRsmPage::After(id(n - 5))),
+        &[n - 4, n - 3, n - 2],
+        Some(6),
+        Some(2),
+        false,
+    )
+    .await;
+    check(
+        recent(MamRsmPage::Before(id(n - 4))),
+        &[n - 6, n - 5],
+        Some(6),
+        Some(0),
+        true,
+    )
+    .await;
     fixture.cleanup().await;
 }

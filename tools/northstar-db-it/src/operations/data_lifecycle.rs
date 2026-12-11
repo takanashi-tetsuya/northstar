@@ -763,8 +763,8 @@ async fn legal_hold_retractions_succeed_without_replacing_evidence() {
     fact.commit().await.unwrap();
 
     let (held_personal, held_muc) = read_pages().await;
-    assert_eq!(held_personal.total, 3);
-    assert_eq!(held_muc.total, 2);
+    assert_eq!(held_personal.total, Some(3));
+    assert_eq!(held_muc.total, Some(2));
     assert_eq!(held_personal.first_index, original_personal.first_index);
     assert_eq!(held_muc.first_index, original_room.first_index);
     assert_eq!(

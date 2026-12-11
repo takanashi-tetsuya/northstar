@@ -251,6 +251,16 @@ pub fn push_mam_scope(
     }
 }
 
+/// Close a `SELECT COUNT(*) FROM (SELECT 1 FROM ...` count so it stops one
+/// row past [`MAM_COUNT_LIMIT`]; `exact_mam_count` then reports whether the
+/// count is exact.
+fn push_mam_count_cap(query_builder: &mut QueryBuilder<Postgres>) {
+    query_builder
+        .push(" LIMIT ")
+        .push_bind(MAM_COUNT_LIMIT + 1)
+        .push(") AS capped");
+}
+
 pub async fn mam_archive_page_for(
     pool: &PgPool,
     source: MamArchiveSource,
@@ -295,7 +305,7 @@ pub async fn mam_archive_page_for_in_transaction(
         return Ok(None);
     };
     let plan = resolved.plan;
-    let mut count_builder = QueryBuilder::<Postgres>::new("SELECT COUNT(*) FROM ");
+    let mut count_builder = QueryBuilder::<Postgres>::new("SELECT COUNT(*) FROM (SELECT 1 FROM ");
     count_builder.push(source.table());
     push_mam_scope(
         &mut count_builder,
@@ -304,10 +314,13 @@ pub async fn mam_archive_page_for_in_transaction(
         &blocked_patterns,
         plan.count_bounds,
     );
-    let total: i64 = count_builder
-        .build_query_scalar()
-        .fetch_one(&mut **transaction)
-        .await?;
+    push_mam_count_cap(&mut count_builder);
+    let total = exact_mam_count(
+        count_builder
+            .build_query_scalar()
+            .fetch_one(&mut **transaction)
+            .await?,
+    );
 
     let max = query.max.clamp(0, MAX_MAM_PAGE_SIZE);
     let page = plan.page_window(resolved.page, max);
@@ -376,28 +389,36 @@ pub async fn mam_archive_page_for_in_transaction(
         page.descending,
     );
 
-    let first_index = if let Some(first) = rows.first() {
-        let mut index_builder = QueryBuilder::<Postgres>::new("SELECT COUNT(*) FROM ");
-        index_builder.push(source.table());
-        push_mam_scope(
-            &mut index_builder,
-            source,
-            query,
-            &blocked_patterns,
-            plan.count_bounds,
-        );
-        index_builder
-            .push(" AND (created_at, id) < (")
-            .push_bind(first.created_at)
-            .push(", ")
-            .push_bind(first.id)
-            .push(")");
-        index_builder
-            .build_query_scalar()
-            .fetch_one(&mut **transaction)
-            .await?
-    } else {
-        0
+    let first_index = match rows.first() {
+        None => Some(0),
+        Some(first) => match mam_first_index(resolved.page, total, rows.len()) {
+            MamFirstIndex::Known(index) => Some(index),
+            MamFirstIndex::Count => {
+                let mut index_builder =
+                    QueryBuilder::<Postgres>::new("SELECT COUNT(*) FROM (SELECT 1 FROM ");
+                index_builder.push(source.table());
+                push_mam_scope(
+                    &mut index_builder,
+                    source,
+                    query,
+                    &blocked_patterns,
+                    plan.count_bounds,
+                );
+                index_builder
+                    .push(" AND (created_at, id) < (")
+                    .push_bind(first.created_at)
+                    .push(", ")
+                    .push_bind(first.id)
+                    .push(")");
+                push_mam_count_cap(&mut index_builder);
+                exact_mam_count(
+                    index_builder
+                        .build_query_scalar()
+                        .fetch_one(&mut **transaction)
+                        .await?,
+                )
+            }
+        },
     };
     Ok(Some(ArchivePage {
         rows,

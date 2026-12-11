@@ -1,9 +1,13 @@
-use std::{sync::Arc, time::Duration};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
 use dashmap::DashMap;
 use tokio::{
     net::TcpStream,
-    sync::{mpsc, oneshot, OwnedSemaphorePermit, Semaphore},
+    sync::{mpsc, oneshot},
     time::Instant,
 };
 use tokio_util::sync::CancellationToken;
@@ -15,7 +19,114 @@ use northstar_security::tls::CertificateSessionGuard;
 
 pub const WINDOW: Duration = Duration::from_secs(60);
 const MAX_SESSIONS: usize = 128;
+/// One remote domain may hold only a share of the resumable sessions.
+const MAX_DOMAIN_SESSIONS: usize = 16;
 const REPLAY_BYTES: usize = 64 * 1024 * 1024;
+/// One remote domain may retain only a share of the replay memory, so a peer
+/// that never acknowledges cannot take resumption away from other domains.
+const DOMAIN_REPLAY_BYTES: usize = 8 * 1024 * 1024;
+
+/// A capacity shared by every remote domain, with a cap on each domain's share.
+pub struct DomainQuota {
+    total: usize,
+    per_domain: usize,
+    used: Mutex<QuotaUse>,
+}
+
+#[derive(Default)]
+struct QuotaUse {
+    total: usize,
+    domains: HashMap<String, usize>,
+}
+
+impl DomainQuota {
+    pub fn new(total: usize, per_domain: usize) -> Arc<Self> {
+        Arc::new(Self {
+            total,
+            per_domain,
+            used: Mutex::new(QuotaUse::default()),
+        })
+    }
+
+    /// Reserve `amount` for `domain`, or `None` when either the domain's
+    /// share or the shared capacity would be exceeded.
+    pub fn try_acquire(self: &Arc<Self>, domain: &str, amount: usize) -> Option<QuotaPermit> {
+        let mut used = self
+            .used
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        let domain_used = used.domains.get(domain).copied().unwrap_or(0);
+        if amount > self.total.saturating_sub(used.total)
+            || amount > self.per_domain.saturating_sub(domain_used)
+        {
+            return None;
+        }
+        used.total += amount;
+        if amount > 0 {
+            *used.domains.entry(domain.to_owned()).or_default() += amount;
+        }
+        Some(QuotaPermit {
+            quota: Arc::clone(self),
+            domain: domain.to_owned(),
+            amount,
+        })
+    }
+
+    #[cfg(test)]
+    fn used(&self, domain: &str) -> (usize, usize) {
+        let used = self.used.lock().unwrap();
+        (used.total, used.domains.get(domain).copied().unwrap_or(0))
+    }
+}
+
+pub struct QuotaPermit {
+    quota: Arc<DomainQuota>,
+    domain: String,
+    amount: usize,
+}
+
+impl QuotaPermit {
+    pub fn amount(&self) -> usize {
+        self.amount
+    }
+}
+
+impl Drop for QuotaPermit {
+    fn drop(&mut self) {
+        let mut used = self
+            .quota
+            .used
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        used.total -= self.amount;
+        if let Some(domain) = used.domains.get_mut(&self.domain) {
+            *domain -= self.amount;
+            if *domain == 0 {
+                used.domains.remove(&self.domain);
+            }
+        }
+    }
+}
+
+/// The replay memory available to the streams of one remote domain.
+#[derive(Clone)]
+pub struct ReplayBudget {
+    quota: Arc<DomainQuota>,
+    domain: String,
+}
+
+impl ReplayBudget {
+    pub fn new(quota: Arc<DomainQuota>, domain: impl Into<String>) -> Self {
+        Self {
+            quota,
+            domain: domain.into(),
+        }
+    }
+
+    pub fn try_acquire(&self, bytes: usize) -> Option<QuotaPermit> {
+        self.quota.try_acquire(&self.domain, bytes)
+    }
+}
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct Scope {
@@ -51,16 +162,16 @@ struct Entry {
 
 pub struct Registry {
     entries: Arc<DashMap<String, Entry>>,
-    slots: Arc<Semaphore>,
-    pub replay_bytes: Arc<Semaphore>,
+    slots: Arc<DomainQuota>,
+    replay_bytes: Arc<DomainQuota>,
 }
 
 impl Default for Registry {
     fn default() -> Self {
         Self {
             entries: Arc::new(DashMap::new()),
-            slots: Arc::new(Semaphore::new(MAX_SESSIONS)),
-            replay_bytes: Arc::new(Semaphore::new(REPLAY_BYTES)),
+            slots: DomainQuota::new(MAX_SESSIONS, MAX_DOMAIN_SESSIONS),
+            replay_bytes: DomainQuota::new(REPLAY_BYTES, DOMAIN_REPLAY_BYTES),
         }
     }
 }
@@ -70,7 +181,7 @@ pub struct Registration {
     pub epoch: Uuid,
     expires_at: Option<Instant>,
     entries: Arc<DashMap<String, Entry>>,
-    _slot: OwnedSemaphorePermit,
+    _slot: QuotaPermit,
 }
 
 impl Registration {
@@ -103,6 +214,11 @@ impl Drop for Registration {
 }
 
 impl Registry {
+    /// Replay memory for streams with `remote_domain`, within that domain's share.
+    pub fn replay_budget(&self, remote_domain: &str) -> ReplayBudget {
+        ReplayBudget::new(Arc::clone(&self.replay_bytes), remote_domain)
+    }
+
     pub fn has_suspended_scope(&self, scope: &Scope) -> bool {
         let now = Instant::now();
         self.entries.iter().any(|entry| {
@@ -113,7 +229,8 @@ impl Registry {
     }
 
     pub fn register(&self, scope: Scope, sender: mpsc::Sender<Request>) -> Option<Registration> {
-        let slot = self.slots.clone().try_acquire_owned().ok()?;
+        // Past the domain's share the stream still runs, only without resumption.
+        let slot = self.slots.try_acquire(&scope.remote, 1)?;
         let id = Uuid::new_v4().to_string();
         let epoch = Uuid::new_v4();
         self.entries.insert(
@@ -201,6 +318,81 @@ mod tests {
         assert!(registry.lookup(&id, &scope).is_some());
         drop(registration);
         assert!(registry.lookup(&id, &scope).is_none());
-        assert_eq!(registry.slots.available_permits(), MAX_SESSIONS);
+        assert_eq!(registry.slots.used(&scope.remote), (0, 0));
+    }
+
+    fn scope(remote: &str) -> Scope {
+        Scope {
+            local: "local.example".into(),
+            remote: remote.into(),
+            external: true,
+            bidi: true,
+        }
+    }
+
+    #[test]
+    fn one_domain_cannot_take_every_resumable_session() {
+        let registry = Registry::default();
+        let mut held = Vec::new();
+        let mut receivers = Vec::new();
+        for _ in 0..MAX_DOMAIN_SESSIONS {
+            let (sender, receiver) = mpsc::channel(1);
+            receivers.push(receiver);
+            held.push(registry.register(scope("greedy.example"), sender).unwrap());
+        }
+        let (sender, _receiver) = mpsc::channel(1);
+        assert!(registry
+            .register(scope("greedy.example"), sender.clone())
+            .is_none());
+        let other = registry.register(scope("other.example"), sender.clone());
+        assert!(other.is_some());
+        drop(held.pop());
+        assert!(registry.register(scope("greedy.example"), sender).is_some());
+    }
+
+    #[test]
+    fn one_domain_exhausting_its_replay_share_leaves_others_intact() {
+        let registry = Registry::default();
+        let greedy = registry.replay_budget("greedy.example");
+        let mut permits = Vec::new();
+        for _ in 0..DOMAIN_REPLAY_BYTES / (1024 * 1024) {
+            permits.push(greedy.try_acquire(1024 * 1024).unwrap());
+        }
+        assert!(greedy.try_acquire(1).is_none());
+        // Another stream of the same domain shares the exhausted share.
+        assert!(registry
+            .replay_budget("greedy.example")
+            .try_acquire(1)
+            .is_none());
+        let other = registry.replay_budget("other.example");
+        let permit = other.try_acquire(DOMAIN_REPLAY_BYTES).unwrap();
+        assert_eq!(permit.amount(), DOMAIN_REPLAY_BYTES);
+        assert_eq!(
+            registry.replay_bytes.used("other.example"),
+            (2 * DOMAIN_REPLAY_BYTES, DOMAIN_REPLAY_BYTES)
+        );
+        drop(permits);
+        drop(permit);
+        assert_eq!(registry.replay_bytes.used("greedy.example"), (0, 0));
+        assert!(registry
+            .replay_bytes
+            .used
+            .lock()
+            .unwrap()
+            .domains
+            .is_empty());
+    }
+
+    #[test]
+    fn the_shared_capacity_still_bounds_every_domain_together() {
+        let quota = DomainQuota::new(10, 6);
+        let first = quota.try_acquire("a.example", 6).unwrap();
+        assert!(quota.try_acquire("b.example", 5).is_none());
+        let second = quota.try_acquire("b.example", 4).unwrap();
+        assert!(quota.try_acquire("c.example", 1).is_none());
+        drop(first);
+        assert!(quota.try_acquire("c.example", 6).is_some());
+        drop(second);
+        assert_eq!(quota.used("b.example"), (0, 0));
     }
 }

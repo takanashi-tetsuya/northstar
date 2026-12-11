@@ -234,8 +234,9 @@ pub async fn connect_and_multiplex_inner<H: S2sHost>(
         certificate: mut certificate_session,
     } = authenticate_transport(state, source_domain, target_domain, &disconnect).await?;
 
-    let mut sm =
-        crate::sm::StreamManagement::with_budget(state.s2s_resumption().replay_bytes.clone());
+    let mut sm = crate::sm::StreamManagement::with_budget(
+        state.s2s_resumption().replay_budget(target_domain),
+    );
     let mut resume = None;
     if northstar_federation_core::sm::advertised(&features) {
         sm.enable();

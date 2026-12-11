@@ -424,8 +424,9 @@ pub async fn drive_authenticated_inbound_inner<H: S2sHost>(
     let route_key =
         bidi_connection_key(&scope.local, &scope.remote).expect("prepared stream domains");
     let mut transport = Some(transport);
-    let mut sm =
-        crate::sm::StreamManagement::with_budget(state.s2s_resumption().replay_bytes.clone());
+    let mut sm = crate::sm::StreamManagement::with_budget(
+        state.s2s_resumption().replay_budget(&scope.remote),
+    );
     let (resume_sender, mut resumes) = mpsc::channel::<crate::resume::Request>(1);
     let mut registration: Option<crate::resume::Registration> = None;
     let mut used = false;

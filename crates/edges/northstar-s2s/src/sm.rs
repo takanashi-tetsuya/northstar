@@ -2,13 +2,12 @@ use std::{collections::VecDeque, sync::Arc, time::Duration};
 
 use anyhow::{bail, ensure, Context, Result};
 use roxmltree::Document;
-use tokio::{
-    io::AsyncWrite,
-    sync::{OwnedSemaphorePermit, Semaphore},
-    time::Instant,
-};
+use tokio::{io::AsyncWrite, time::Instant};
 
-use crate::host::S2sHost;
+use crate::{
+    host::S2sHost,
+    resume::{QuotaPermit, ReplayBudget},
+};
 use northstar_federation_application::sm_outbox::SmOutboxClaim;
 use northstar_federation_core::sm::{is_stanza, parse_control, Control, NS};
 use northstar_xml_builder::XmlElement;
@@ -23,7 +22,7 @@ struct Pending {
     durable: Option<northstar_federation_core::S2sOutboxItem>,
     deadline: Instant,
     replay: Option<String>,
-    _bytes: Option<OwnedSemaphorePermit>,
+    _bytes: Option<QuotaPermit>,
 }
 
 /// Counters and replay bytes belong to the logical stream, across transports.
@@ -33,7 +32,7 @@ pub struct StreamManagement {
     received: u32,
     acknowledged: u32,
     pending: VecDeque<Pending>,
-    budget: Option<Arc<Semaphore>>,
+    budget: Option<ReplayBudget>,
     bytes: usize,
 }
 
@@ -46,7 +45,7 @@ impl StreamManagement {
         }
     }
 
-    pub fn with_budget(budget: Arc<Semaphore>) -> Self {
+    pub fn with_budget(budget: ReplayBudget) -> Self {
         Self {
             budget: Some(budget),
             ..Self::default()
@@ -152,7 +151,7 @@ impl StreamManagement {
                 self.bytes -= item
                     ._bytes
                     .as_ref()
-                    .map_or(0, |permit| permit.num_permits());
+                    .map_or(0, QuotaPermit::amount);
                 self.acknowledged = self.acknowledged.wrapping_add(1);
             }
             Ok::<_, anyhow::Error>(())
@@ -238,20 +237,22 @@ impl StreamManagement {
                 self.bytes + bytes <= 4 * 1024 * 1024,
                 "S2S stream replay buffer is full"
             );
-            Some(
-                budget
-                    .clone()
-                    .try_acquire_many_owned(bytes.try_into()?)
-                    .context("S2S replay memory budget exhausted")?,
-            )
+            // When this remote domain's replay share is used up, keep the
+            // stream but stop retaining the payload: only resumption is lost,
+            // and only for this domain's unacknowledged stanzas.
+            let permit = budget.try_acquire(bytes);
+            if permit.is_none() {
+                tracing::debug!("S2S replay share exhausted; stanza will not be resumable");
+            }
+            permit
         } else {
             None
         };
-        self.bytes += permit.as_ref().map_or(0, |permit| permit.num_permits());
+        self.bytes += permit.as_ref().map_or(0, QuotaPermit::amount);
         self.pending.push_back(Pending {
             durable,
             deadline: Instant::now() + ACK_TIMEOUT,
-            replay: (replayable && self.budget.is_some()).then(|| xml.to_owned()),
+            replay: (replayable && permit.is_some()).then(|| xml.to_owned()),
             _bytes: permit,
         });
         Ok(())
@@ -389,8 +390,9 @@ mod tests {
 
     #[test]
     fn replay_is_bounded_and_does_not_retain_volatile_payloads() {
-        let budget = Arc::new(Semaphore::new(32));
-        let mut sm = StreamManagement::with_budget(budget.clone());
+        let quota = crate::resume::DomainQuota::new(32, 32);
+        let mut sm =
+            StreamManagement::with_budget(ReplayBudget::new(quota.clone(), "remote.example"));
         sm.enable();
         sm.track(None, "<iq id='one'/>").unwrap();
         assert!(sm.can_resume());
@@ -399,7 +401,15 @@ mod tests {
             "S2S replay exceeds peer limit"
         );
         assert!(sm.validate_resume(1, Some(2)).is_ok());
-        assert!(sm.track(None, &"x".repeat(32)).is_err());
+        // Past the budget the stanza is still sent, but cannot be replayed.
+        sm.track(None, &"x".repeat(32)).unwrap();
+        assert!(!sm.can_resume());
+        assert!(sm.pending.back().unwrap().replay.is_none());
+        assert_eq!(
+            sm.validate_resume(1, None).unwrap_err().to_string(),
+            "S2S replay is unavailable"
+        );
+        sm.pending.pop_back();
         assert_eq!(sm.pending.len(), 1);
         let (volatile, _receipt) = FederationEnvelope::volatile(
             "remote.example".into(),
@@ -415,7 +425,34 @@ mod tests {
         );
         assert!(sm.validate_resume(2, None).is_ok());
         drop(sm);
-        assert_eq!(budget.available_permits(), 32);
+        let probe = quota.try_acquire("remote.example", 32).unwrap();
+        assert_eq!(probe.amount(), 32, "every replay byte was released");
+    }
+
+    #[test]
+    fn an_exhausted_domain_share_degrades_only_that_domains_streams() {
+        let quota = crate::resume::DomainQuota::new(256, 128);
+        let budget = |domain: &str| ReplayBudget::new(quota.clone(), domain);
+        let stanza = "<message id='x'>0123456789abcdef</message>";
+        // Two streams of one domain that never acknowledge fill its share.
+        let mut greedy = [
+            StreamManagement::with_budget(budget("greedy.example")),
+            StreamManagement::with_budget(budget("greedy.example")),
+        ];
+        for sm in &mut greedy {
+            sm.enable();
+        }
+        for _ in 0..4 {
+            for sm in &mut greedy {
+                sm.track(None, stanza).unwrap();
+            }
+        }
+        assert!(greedy.iter().all(|sm| !sm.can_resume()));
+        let mut other = StreamManagement::with_budget(budget("other.example"));
+        other.enable();
+        other.track(None, stanza).unwrap();
+        assert!(other.can_resume(), "another domain keeps its replay share");
+        assert!(other.validate_resume(0, None).is_ok());
     }
 
     #[test]

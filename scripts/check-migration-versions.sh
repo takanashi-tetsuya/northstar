@@ -2482,6 +2482,25 @@ if grep -Eiq '^[[:space:]]*(GRANT|TRUNCATE|DROP)\b|CREATE[[:space:]]+(TABLE|TRIG
     exit 1
 fi
 echo "migration 0189 purges old service message deliveries through a partial index"
+foreign_key_index_migration="migrations/0190_foreign_key_referencing_indexes.sql"
+foreign_key_index_sql=$(tr -s '[:space:]' ' ' < "$foreign_key_index_migration")
+for required_fragment in \
+    'CREATE INDEX IF NOT EXISTS personal_retraction_intents_s2s_outbox_idx ON personal_retraction_intents (s2s_outbox_id) WHERE s2s_outbox_id IS NOT NULL;' \
+    'CREATE INDEX IF NOT EXISTS admin_service_message_deliveries_user_idx ON admin_service_message_deliveries (user_id);' \
+    'CREATE INDEX IF NOT EXISTS deployment_session_binding_claims_user_idx ON deployment_session_binding_claims (user_id);' \
+    'CREATE INDEX IF NOT EXISTS direct_spool_wake_outbox_recipient_idx ON direct_spool_wake_outbox (recipient_id);' \
+    'CREATE INDEX IF NOT EXISTS push_delivery_attempts_subscription_idx ON push_delivery_attempts (user_id, service_jid, node);'
+do
+    if ! printf '%s\n' "$foreign_key_index_sql" | grep -Fq "$required_fragment"; then
+        echo "migration 0190 foreign key index is missing: $required_fragment" >&2
+        exit 1
+    fi
+done
+if [ "$(grep -v '^[[:space:]]*--' "$foreign_key_index_migration" | grep -Ec '[^[:space:]]')" -ne "$(grep -v '^[[:space:]]*--' "$foreign_key_index_migration" | grep -Ec '^(CREATE INDEX IF NOT EXISTS [a-z0-9_]+|    (ON|WHERE) [A-Za-z0-9_ (),]+;?)$')" ]; then
+    echo "migration 0190 must only add foreign key indexes" >&2
+    exit 1
+fi
+echo "migration 0190 indexes the referencing side of five foreign keys"
 
 # Versions 0001-0013 form the published 0.1.0 baseline that predates the 0.2.0
 # development line. They are immutable: SQLx will reject changed content in an

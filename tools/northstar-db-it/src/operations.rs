@@ -11,6 +11,7 @@ mod api_pages;
 mod api_queries;
 mod control_conformance;
 mod data_lifecycle;
+mod foreign_key_indexes;
 mod governance_repository;
 mod hold_display_races;
 mod invitation_admin_repository;

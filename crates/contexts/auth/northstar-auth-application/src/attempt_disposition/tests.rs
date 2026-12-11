@@ -17,7 +17,7 @@ fn results() -> [(&'static str, AuthenticationResult<()>); 8] {
 }
 
 #[test]
-fn password_and_fast_results_keep_their_existing_dispositions() {
+fn password_and_fast_results_map_to_their_dispositions() {
     use AttemptDisposition::*;
     let password = [
         Authenticated,
@@ -31,8 +31,8 @@ fn password_and_fast_results_keep_their_existing_dispositions() {
     ];
     let fast = [
         Authenticated,
-        ProofFailure,
-        ProofFailure,
+        CredentialsExpired,
+        CredentialsExpired,
         CredentialsExpired,
         CredentialsExpired,
         ProofFailure,
@@ -46,12 +46,30 @@ fn password_and_fast_results_keep_their_existing_dispositions() {
 }
 
 #[test]
-fn only_a_mismatched_identity_or_a_failed_proof_is_charged() {
+fn fast_refusals_do_not_reveal_whether_the_account_exists() {
+    // An unknown account, a disabled one and an existing account without a
+    // matching token must be indistinguishable on the wire and in the abuse
+    // budget, or FAST becomes a free account-enumeration oracle.
+    let refusals = [
+        AuthenticationResult::<()>::UnknownCredentials,
+        AuthenticationResult::Disabled,
+        AuthenticationResult::ExpiredCredentials,
+        AuthenticationResult::StaleGeneration,
+    ];
+    let dispositions = refusals.iter().map(AttemptDisposition::of_fast);
+    for disposition in dispositions {
+        assert_eq!(disposition, AttemptDisposition::CredentialsExpired);
+        assert!(disposition.charges_login_failure());
+    }
+}
+
+#[test]
+fn only_a_mismatched_identity_or_a_refused_proof_is_charged() {
     use AttemptDisposition::*;
     for (disposition, charged) in [
         (IdentityMismatch, true),
         (ProofFailure, true),
-        (CredentialsExpired, false),
+        (CredentialsExpired, true),
         (IntegrityFailure, false),
         (BackendFailure, false),
         (Authenticated, false),

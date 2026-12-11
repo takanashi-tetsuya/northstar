@@ -139,6 +139,46 @@ fn derived_token(master_key: &[u8], row: &FastTokenRow) -> Result<Zeroizing<Stri
 /// Installs a pending token while retaining the current token.  This is the
 /// two-slot rotation rule from XEP-0484: the old credential is invalidated
 /// only once the client proves possession of the replacement.
+/// Spend the HMAC work of checking one candidate token when there is none:
+/// the account is unknown or disabled, or it holds no live token for this
+/// device and mechanism. Without it, a missing token answers measurably
+/// sooner than a present one and the refusal leaks what exists.
+pub fn spend_dummy_fast_verification(
+    master_key: &[u8],
+    device_id: Uuid,
+    mechanism: &str,
+    channel_binding: &[u8],
+    initiator_proof: &[u8],
+) {
+    const DUMMY_NONCE: [u8; 32] = [0; 32];
+    let mechanism = if auth::is_fast_mechanism(mechanism) {
+        mechanism
+    } else {
+        auth::FastMechanism::HtSha256None.as_str()
+    };
+    let Ok(token) = auth::derive_fast_token(
+        master_key,
+        Uuid::nil(),
+        Uuid::nil(),
+        device_id,
+        mechanism,
+        &DUMMY_NONCE,
+    ) else {
+        return;
+    };
+    let token = Zeroizing::new(token);
+    std::hint::black_box(auth::constant_time_bytes_eq(
+        &auth::token_hash(&token),
+        &[0; 32],
+    ));
+    std::hint::black_box(auth::verify_fast_proof(
+        &token,
+        false,
+        channel_binding,
+        initiator_proof,
+    ));
+}
+
 #[allow(clippy::too_many_arguments)]
 #[cfg(any(test, feature = "test-support"))]
 pub async fn issue_fast_token(
@@ -331,6 +371,13 @@ pub async fn authenticate_fast_token_in_transaction(
     )
     .await?;
     if candidates.is_empty() {
+        spend_dummy_fast_verification(
+            master_key,
+            device_id,
+            mechanism,
+            channel_binding,
+            initiator_proof,
+        );
         return Ok(FastAuthentication::CredentialsExpired);
     }
     let mut selected = None;
@@ -614,5 +661,17 @@ mod tests {
                 .unwrap();
         assert_ne!(a, b);
         assert_ne!(a, downgraded);
+    }
+
+    #[test]
+    fn dummy_fast_verification_accepts_any_presented_input() {
+        // It runs before any input is known to be well formed, so it must
+        // neither panic nor reject on an odd mechanism, proof or key.
+        let key = [7_u8; 32];
+        let device = Uuid::from_u128(2);
+        spend_dummy_fast_verification(&key, device, "HT-SHA-256-NONE", &[], &[0x42; 32]);
+        spend_dummy_fast_verification(&key, device, "HT-SHA-256-EXPR", &[1; 32], &[]);
+        spend_dummy_fast_verification(&key, device, "PLAIN", &[], &[0x42; 32]);
+        spend_dummy_fast_verification(&[1; 4], device, "HT-SHA-256-NONE", &[], &[]);
     }
 }

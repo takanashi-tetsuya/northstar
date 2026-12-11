@@ -226,8 +226,9 @@ impl<H: SessionHost> ProtocolSession<H> {
 
 impl<H: SessionHost> ProtocolSession<H> {
     /// Refuse a FAST proof. Only the disposition decides the abuse charge and
-    /// the wire condition (C8-18): a lapsed or stale token asks the client to
-    /// fall back to its password and is not charged.
+    /// the wire condition (C8-18): a proof that matched no live token, for an
+    /// account that may or may not exist, asks the client to fall back to its
+    /// password and is charged like any other refused proof.
     async fn refuse_fast_attempt(
         &mut self,
         mechanism: &str,

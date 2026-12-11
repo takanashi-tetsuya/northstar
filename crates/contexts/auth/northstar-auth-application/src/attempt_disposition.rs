@@ -17,8 +17,10 @@ pub enum AttemptDisposition {
     IdentityMismatch,
     /// The credential did not prove a current account.
     ProofFailure,
-    /// A FAST token that lapsed or predates a credential change: the client
-    /// is told to fall back to its password and is not charged.
+    /// A FAST proof that matched no live token: the token lapsed, predates a
+    /// credential change, or its account is unknown or disabled. The client
+    /// is told to fall back to its password. Every such refusal reads and is
+    /// charged the same, so FAST is not an account-existence oracle.
     CredentialsExpired,
     /// The stored credential could not be reproduced: an operator-key
     /// mismatch or durable corruption, never a client error.
@@ -46,16 +48,18 @@ impl AttemptDisposition {
     }
 
     /// Classify the result of a FAST proof. A replayed counter is a proof
-    /// failure; a lapsed or stale token asks for the password instead.
+    /// failure. An unknown or disabled account, and a token that lapsed,
+    /// is stale or does not exist, all ask for the password the same way:
+    /// distinguishing them would tell an unauthenticated client whether an
+    /// account exists.
     pub fn of_fast<T>(result: &AuthenticationResult<T>) -> Self {
         match result {
             AuthenticationResult::Authenticated(_) => Self::Authenticated,
+            AuthenticationResult::ReplayedCredentials => Self::ProofFailure,
             AuthenticationResult::UnknownCredentials
             | AuthenticationResult::Disabled
-            | AuthenticationResult::ReplayedCredentials => Self::ProofFailure,
-            AuthenticationResult::StaleGeneration | AuthenticationResult::ExpiredCredentials => {
-                Self::CredentialsExpired
-            }
+            | AuthenticationResult::StaleGeneration
+            | AuthenticationResult::ExpiredCredentials => Self::CredentialsExpired,
             AuthenticationResult::IntegrityFailure => Self::IntegrityFailure,
             AuthenticationResult::BackendFailure(_) => Self::BackendFailure,
         }
@@ -64,7 +68,10 @@ impl AttemptDisposition {
     /// Whether the attempt charges the pre-authentication abuse budget of its
     /// client address and claimed account, exactly once.
     pub fn charges_login_failure(self) -> bool {
-        matches!(self, Self::IdentityMismatch | Self::ProofFailure)
+        matches!(
+            self,
+            Self::IdentityMismatch | Self::ProofFailure | Self::CredentialsExpired
+        )
     }
 }
 

@@ -117,9 +117,25 @@ impl<E: AuthenticationEffects> PostgresAuthenticationRepository<E> {
         F: FnOnce(AuthenticationFence) -> Fut,
         Fut: Future<Output = ()>,
     {
+        // An unknown or disabled account spends the HMAC work of a token
+        // check, as an account without a matching token does, so the refusal
+        // does not reveal by its timing which of them it was. The edge maps
+        // all three to one condition and one abuse charge.
+        let spend_dummy_verification = || {
+            crate::fast::spend_dummy_fast_verification(
+                self.fast_token_secret.as_slice(),
+                request.device_id,
+                request.mechanism.as_str(),
+                request.channel_binding,
+                request.initiator_proof,
+            )
+        };
         let username = match auth::normalize_username(request.username) {
             Ok(username) => username,
-            Err(_) => return AuthenticationResult::UnknownCredentials,
+            Err(_) => {
+                spend_dummy_verification();
+                return AuthenticationResult::UnknownCredentials;
+            }
         };
         let mut transaction = match self.pool.begin().await {
             Ok(transaction) => transaction,
@@ -130,11 +146,13 @@ impl<E: AuthenticationEffects> PostgresAuthenticationRepository<E> {
         {
             Ok(Some(user)) if user.is_disabled => {
                 let _ = transaction.rollback().await;
+                spend_dummy_verification();
                 return AuthenticationResult::Disabled;
             }
             Ok(Some(user)) => user.account,
             Ok(None) => {
                 let _ = transaction.rollback().await;
+                spend_dummy_verification();
                 return AuthenticationResult::UnknownCredentials;
             }
             Err(error) => return AuthenticationResult::BackendFailure(error),

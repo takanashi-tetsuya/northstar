@@ -66,7 +66,7 @@ pub async fn store_mix_event_tx(
     let id = Uuid::new_v4();
     let replace_existing = node != NODE_MESSAGES;
     let affected = sqlx::query(
-        "INSERT INTO mix_events (id, channel_id, node, item_id, publisher_id, publisher_jid, payload) VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (channel_id, node, item_id) DO UPDATE SET publisher_id = EXCLUDED.publisher_id, publisher_jid = EXCLUDED.publisher_jid, payload = EXCLUDED.payload, created_at = NOW() WHERE $8",
+        "INSERT INTO mix_events (id, channel_id, node, item_id, publisher_id, publisher_jid, payload, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, clock_timestamp()) ON CONFLICT (channel_id, node, item_id) DO UPDATE SET publisher_id = EXCLUDED.publisher_id, publisher_jid = EXCLUDED.publisher_jid, payload = EXCLUDED.payload, created_at = EXCLUDED.created_at WHERE $8",
     )
     .bind(id)
     .bind(channel.id)

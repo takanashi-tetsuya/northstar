@@ -416,8 +416,9 @@ pub(crate) async fn admit_muc_discussion_live(
         if archived {
             sqlx::query(
                 "INSERT INTO muc_messages
-                 (id, room_id, sender_jid, nick, stanza, encrypted, message_kind, actor_scope)
-                 VALUES ($1, $2, $3, $4, $5, $6, 'discussion', $7)",
+                 (id, room_id, sender_jid, nick, stanza, encrypted, message_kind, actor_scope,
+                  created_at)
+                 VALUES ($1, $2, $3, $4, $5, $6, 'discussion', $7, clock_timestamp())",
             )
             .bind(message.id)
             .bind(message.room_id)
@@ -455,8 +456,8 @@ pub(crate) async fn admit_muc_discussion_live(
             sqlx::query(
                 "INSERT INTO muc_messages
                  (id, room_id, sender_jid, nick, stanza, encrypted, message_kind,
-                  actor_scope, origin_id, origin_digest)
-                 VALUES ($1, $2, $3, $4, $5, $6, 'discussion', $7, $8, $9)",
+                  actor_scope, origin_id, origin_digest, created_at)
+                 VALUES ($1, $2, $3, $4, $5, $6, 'discussion', $7, $8, $9, clock_timestamp())",
             )
             .bind(message.id)
             .bind(message.room_id)
@@ -612,8 +613,9 @@ pub async fn set_local_muc_subject(
     if let Some(stanza) = archive_stanza {
         sqlx::query(
             "INSERT INTO muc_messages
-             (id, room_id, sender_jid, nick, stanza, encrypted, message_kind, actor_scope)
-             VALUES ($1, $2, $3, $4, $5, $6, 'subject', $7)",
+             (id, room_id, sender_jid, nick, stanza, encrypted, message_kind, actor_scope,
+              created_at)
+             VALUES ($1, $2, $3, $4, $5, $6, 'subject', $7, clock_timestamp())",
         )
         .bind(mutation.stanza_id)
         .bind(mutation.room_id)
@@ -820,8 +822,9 @@ async fn retract_muc_message_once(
     }
     sqlx::query(
         "INSERT INTO muc_messages
-         (id, room_id, sender_jid, nick, stanza, encrypted, message_kind, actor_scope)
-         VALUES ($1, $2, $3, $4, $5, FALSE, $6, $7)",
+         (id, room_id, sender_jid, nick, stanza, encrypted, message_kind, actor_scope,
+          created_at)
+         VALUES ($1, $2, $3, $4, $5, FALSE, $6, $7, clock_timestamp())",
     )
     .bind(mutation.action_id)
     .bind(mutation.room_id)

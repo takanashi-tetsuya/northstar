@@ -395,8 +395,8 @@ pub async fn set_cluster_muc_subject(
             "MUC subject is oversized"
         );
         sqlx::query(
-            "INSERT INTO muc_messages(id,room_id,sender_jid,nick,stanza,encrypted,message_kind,actor_scope)
-             VALUES($1,$2,$3,$4,$5,$6,'subject',$7)
+            "INSERT INTO muc_messages(id,room_id,sender_jid,nick,stanza,encrypted,message_kind,actor_scope,created_at)
+             VALUES($1,$2,$3,$4,$5,$6,'subject',$7,clock_timestamp())
              ON CONFLICT(id) DO NOTHING",
         )
         .bind(mutation.stanza_id)

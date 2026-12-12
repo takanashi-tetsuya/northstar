@@ -99,6 +99,11 @@ jobs:
       - name: Run tests
         run: cargo test --workspace --all-targets --all-features --locked
 
+      - name: Check that a suite script runs every ignored test
+        run: |
+          cargo test --workspace --all-targets --all-features --locked -- --list --ignored --format terse \
+            | python3 scripts/check-ignored-test-suites.py
+
   rust-clippy:
     name: Rust clippy
     runs-on: ubuntu-latest

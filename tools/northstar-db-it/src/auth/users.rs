@@ -265,9 +265,12 @@ async fn a_legacy_raw_password_verifier_logs_in_and_rederives_scram_from_the_pre
         assert!(login.scram_upgrade.is_none(), "{spelling:?}");
     }
 
-    sqlx::query("UPDATE users SET password_hash=$2 WHERE id=$1")
+    // A legacy account's SCRAM verifier was derived from the raw bytes too,
+    // so it does not match the prepared password.
+    sqlx::query("UPDATE users SET password_hash=$2, scram_sha256_stored_key=$3 WHERE id=$1")
         .bind(account.id)
         .bind(LEGACY_NFD_HASH)
+        .bind(vec![0x5a_u8; 32])
         .execute(&pool)
         .await
         .unwrap();
@@ -292,6 +295,13 @@ async fn a_legacy_raw_password_verifier_logs_in_and_rederives_scram_from_the_pre
         auth::compute_scram_sha256(NFC, after.0.as_deref().unwrap(), iterations);
     assert_eq!(after.4, Some(expected_stored_key));
     assert_eq!(after.1, Some(i32::try_from(iterations).unwrap()));
+    // Once re-derived, later legacy logins leave the verifier and its salt
+    // alone instead of rewriting them every time.
+    let again = prepare_login(&pool, &username, NFD, iterations, false)
+        .await
+        .unwrap()
+        .expect("the raw bytes of a legacy verifier still log in");
+    assert!(again.scram_upgrade.is_none());
     // No login capability may replace the Argon2 verifier, so the raw form
     // keeps logging in through it.
     let stored: String = sqlx::query_scalar("SELECT password_hash FROM users WHERE id=$1")

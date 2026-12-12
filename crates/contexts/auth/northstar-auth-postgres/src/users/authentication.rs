@@ -401,7 +401,15 @@ async fn prepare_password_login(
     let password_work = northstar_security::password_work::admit()
         .map_err(anyhow::Error::from)
         .context("password authentication admission failed")?;
-    let Some(mut user) = find_user(pool, &username).await? else {
+    let row = sqlx::query("SELECT * FROM users WHERE username = $1")
+        .bind(&username)
+        .fetch_optional(pool)
+        .await?;
+    // The committed SCRAM-SHA-256 verifier, so that a legacy match whose
+    // verifier was already re-derived from the prepared password does not
+    // rewrite it (and rotate its salt) on every later PLAIN login.
+    let committed_sha256 = row.as_ref().and_then(committed_scram_sha256);
+    let Some(mut user) = row.as_ref().map(user_from_row) else {
         let candidate = Zeroizing::new(password.to_owned());
         password_work
             .run(move || {
@@ -468,7 +476,10 @@ async fn prepare_password_login(
             // prepared password, which a SCRAM client that prepares its
             // password can use. The Argon2 verifier is kept: no login
             // capability may replace it, so the raw form keeps verifying.
-            let rehash_prepared = password_match == auth::PasswordMatch::Legacy;
+            let rehash_prepared = password_match == auth::PasswordMatch::Legacy
+                && !committed_sha256
+                    .as_ref()
+                    .is_some_and(|committed| committed.derives_from(&candidate));
             let Some((profile, sha256_iterations, sha1_iterations, _)) = upgrade_targets
                 .filter(|(_, _, _, upgrade_required)| *upgrade_required || rehash_prepared)
             else {
@@ -803,6 +814,43 @@ pub async fn written_auth_generation_in_tx(
         .fetch_one(&mut **tx)
         .await
         .context("could not read the written authorization generation")
+}
+
+/// A committed SCRAM-SHA-256 verifier, kept only to check whether it was
+/// derived from a given password.
+struct CommittedScramSha256 {
+    salt: Zeroizing<Vec<u8>>,
+    iterations: u32,
+    stored_key: Zeroizing<Vec<u8>>,
+}
+
+impl CommittedScramSha256 {
+    /// Whether this verifier was derived from `password` (prepared as SCRAM
+    /// clients prepare it). Costs one PBKDF2 at the committed iterations.
+    fn derives_from(&self, password: &str) -> bool {
+        use subtle::ConstantTimeEq;
+        let (stored_key, server_key) =
+            auth::compute_scram_sha256(password, &self.salt, self.iterations);
+        let (stored_key, _server_key) = (Zeroizing::new(stored_key), Zeroizing::new(server_key));
+        stored_key
+            .as_slice()
+            .ct_eq(self.stored_key.as_slice())
+            .into()
+    }
+}
+
+fn committed_scram_sha256(row: &sqlx::postgres::PgRow) -> Option<CommittedScramSha256> {
+    let salt = Zeroizing::new(row.get::<Option<Vec<u8>>, _>("scram_sha256_salt")?);
+    let iterations = u32::try_from(row.get::<Option<i32>, _>("scram_sha256_iterations")?).ok()?;
+    let stored_key = Zeroizing::new(row.get::<Option<Vec<u8>>, _>("scram_sha256_stored_key")?);
+    (!salt.is_empty()
+        && (auth::MIN_SCRAM_ITERATIONS..=auth::MAX_SCRAM_ITERATIONS).contains(&iterations)
+        && stored_key.len() == 32)
+        .then_some(CommittedScramSha256 {
+            salt,
+            iterations,
+            stored_key,
+        })
 }
 
 pub fn user_from_row(row: &sqlx::postgres::PgRow) -> User {

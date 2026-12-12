@@ -297,7 +297,6 @@ fn input_command(x: &wire::MucCommand<wire::Id>) -> MucDiscussion {
         unarchived_stanza_bytes: None,
         retention_days: x.retention_days,
         authority: MucActorAuthority {
-            clustered: a.clustered,
             expected_room_epoch: a.expected_room_epoch.0,
             principal: match &a.principal {
                 wire::MucPrincipal::Local(x) => MucActorPrincipal::Local {
@@ -343,7 +342,7 @@ fn observed_command(x: &MucDiscussion) -> Result<wire::MucCommand<E>> {
         archive: x.archive_eligible,
         retention_days: x.retention_days,
         authority: wire::Authority {
-            clustered: a.clustered,
+            clustered: a.cluster_target.is_some(),
             expected_room_epoch: id(a.expected_room_epoch),
             principal: match &a.principal {
                 MucActorPrincipal::Local {

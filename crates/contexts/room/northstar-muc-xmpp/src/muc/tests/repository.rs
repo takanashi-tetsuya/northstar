@@ -99,28 +99,6 @@ impl MucRepository for Repository {
         }))
     }
 
-    async fn set_local_subject(
-        &self,
-        mutation: MucSubjectMutation<'_>,
-        archive_stanza: Option<&str>,
-        authority: MucActorAuthority,
-    ) -> Result<MucSubjectOutcome> {
-        assert_eq!(
-            (
-                mutation.room_id,
-                mutation.sender_jid,
-                mutation.nick,
-                mutation.subject
-            ),
-            (ROOM_ID, SENDER, "Alice", "new topic")
-        );
-        assert_eq!(archive_stanza, Some(mutation.stanza));
-        assert_eq!(authority.expected_room_epoch, ROOM_EPOCH);
-        assert_eq!(authority.connection_uuid, CONNECTION_ID);
-        self.0.record(Event::Subject(mutation.stanza.to_owned()));
-        Ok(MucSubjectOutcome::Applied)
-    }
-
     async fn set_local_cluster_subject(
         &self,
         operation_id: Uuid,
@@ -151,26 +129,6 @@ impl MucRepository for Repository {
             mutation.stanza.to_owned(),
         ));
         Ok(ClusterMucTransitionOutcome::Applied)
-    }
-
-    async fn retract_local_message_and_archive_action(
-        &self,
-        mutation: MucRetractionMutation<'_>,
-    ) -> Result<MucRetractionOutcome> {
-        assert_eq!(
-            (mutation.room_id, mutation.target_id),
-            (ROOM_ID, MESSAGE_ID)
-        );
-        assert_eq!(
-            (mutation.sender_jid, mutation.nick, mutation.actor_scope),
-            (SENDER, "Alice", "alice@local.test")
-        );
-        assert_eq!(mutation.expected_stanza, input(false, true).1);
-        assert_eq!(mutation.kind, MucRetractionKind::Author);
-        assert_eq!(mutation.authority.expected_room_epoch, ROOM_EPOCH);
-        self.0
-            .record(Event::Retraction(mutation.action_stanza.to_owned()));
-        Ok(MucRetractionOutcome::Applied)
     }
 
     async fn local_cluster_occupancy_target(
@@ -226,40 +184,24 @@ impl MucRepository for Repository {
         fn local_history_since(&self, room_id: Uuid, limit: i64, since: Option<DateTime<Utc>>) -> Result<Vec<MucMessage>>;
         fn delete_expired_locked_room(&self, room_id: Uuid) -> Result<bool>;
         fn delete_temporary_room(&self, room_id: Uuid, room_epoch: Uuid, config_version: i64) -> Result<bool>;
-        fn local_reserved_nick(&self, room_id: Uuid, user_id: Uuid) -> Result<Option<String>>;
         fn local_nick_reserved_for_other(&self, room_id: Uuid, user_id: Uuid, nick: &str) -> Result<bool>;
-        fn federated_reserved_nick(&self, room_id: Uuid, bare_jid: &str) -> Result<Option<String>>;
         fn federated_nick_reserved_for_other(&self, room_id: Uuid, bare_jid: &str, nick: &str) -> Result<bool>;
         fn get_or_create_local_room(&self, localpart: &str, creator_id: Uuid, creator_full_jid: &str) -> Result<(MucRoom, bool)>;
         fn get_or_create_federated_room(&self, localpart: &str, creator_full_jid: &str) -> Result<(MucRoom, bool)>;
         fn public_room_page(&self, after: Option<&str>, before: Option<Option<&str>>, max: i64) -> Result<Option<MucDiscoPage>>;
-        fn register_local_member(&self, room_id: Uuid, user_id: Uuid, nick: &str) -> Result<MucRegistrationOutcome>;
-        fn unregister_local_member(&self, room_id: Uuid, user_id: Uuid) -> Result<bool>;
-        fn register_federated_member(&self, room_id: Uuid, bare_jid: &str, nick: &str) -> Result<MucRegistrationOutcome>;
-        fn unregister_federated_member(&self, room_id: Uuid, bare_jid: &str) -> Result<bool>;
         fn mutate_local_cluster_registration(&self, operation_id: Uuid, room_id: Uuid, expected_room_epoch: Uuid, expected_config_version: i64, principal: &ClusterMucPrincipal, actor_full_jid: &str, reserved_nick: Option<&str>) -> Result<ClusterMucRegistrationOutcome>;
-        fn admit_local_invite_command(&self, configured_domain: &str, id: Uuid, room_id: Uuid, recipient_id: Uuid, sender_jid: &str, stanza: &str, encrypted: bool, policy: OfflineStorePolicy, cluster_authority: Option<&ClusterMucInviteAuthority>) -> Result<DurableMucInviteOutcome>;
         fn admit_federated_invite_command(&self, room_id: Uuid, invitee_bare_jid: &str, target_domain: &str, stanza: &str, bounce_to: Option<&str>, policy: FederatedInvitePolicy, cluster_authority: Option<&ClusterMucInviteAuthority>) -> Result<bool>;
         fn update_local_legacy_config(&self, room_id: Uuid, actor_full_jid: &str, config: MucConfigUpdate<'_>) -> Result<MucConfigurationOutcome>;
         fn cancel_locked_room(&self, room_id: Uuid, actor_full_jid: &str) -> Result<bool>;
-        fn set_local_legacy_affiliations_batch(&self, room_id: Uuid, changes: &[MucAffiliationChange]) -> Result<MucAffiliationBatchOutcome>;
-        fn local_affiliations(&self, room_id: Uuid, affiliation: &str) -> Result<Vec<String>>;
-        fn federated_affiliations(&self, room_id: Uuid, affiliation: &str) -> Result<Vec<String>>;
-        fn authorized_admin_role_list(&self, configured_domain: &str, room_id: Uuid, expected_room_epoch: Uuid, user_id: Uuid, actor_scope: &str, asserted_local_role: &str, actor_target: Option<&ClusterMucOccupancyTarget>, clustered: bool, requested_role: &str) -> Result<MucAdminSnapshot<MucAdminRoleList>>;
-        fn authorized_admin_affiliation_list(&self, configured_domain: &str, room_id: Uuid, expected_room_epoch: Uuid, user_id: Uuid, actor_scope: &str, requested_affiliation: &str) -> Result<MucAdminSnapshot<Vec<MucAdminAffiliationEntry>>>;
-        fn claim_local_cluster_occupancy(&self, request: ClusterMucJoin<'_>) -> Result<ClusterMucJoinOutcome>;
         fn refresh_local_cluster_presence(&self, target: &ClusterMucOccupancyTarget, owner_node_id: &str, presence_payload: &str, lease: Duration) -> Result<bool>;
         fn transition_local_cluster_occupancy(&self, operation_id: Uuid, target: &ClusterMucOccupancyTarget, transition: MucOccupancyTransition, owner_node_id: &str, new_connection_uuid: Option<Uuid>, new_connection_epoch: Option<i64>, sm_session_id: Option<Uuid>, lease: Duration) -> Result<ClusterMucTransitionOutcome>;
         fn rebind_federated_cluster_occupancy(&self, operation_id: Uuid, target: &ClusterMucOccupancyTarget, owner_node_id: &str, authenticated_domain: &str, new_connection_uuid: Uuid, lease: Duration) -> Result<ClusterMucTransitionOutcome>;
         fn disconnect_local_cluster_occupancy(&self, operation_id: Uuid, target: &ClusterMucOccupancyTarget, owner_node_id: &str) -> Result<ClusterMucTransitionOutcome>;
         fn rename_local_cluster_occupancy(&self, operation_id: Uuid, target: &ClusterMucOccupancyTarget, owner_node_id: &str, new_nick: &str) -> Result<ClusterMucTransitionOutcome>;
         fn update_local_cluster_config(&self, operation_id: Uuid, room_id: Uuid, expected_room_epoch: Uuid, expected_config_version: i64, actor_target: &ClusterMucOccupancyTarget, principal: &ClusterMucPrincipal, actor_full_jid: &str, config: MucConfigUpdate<'_>) -> Result<ClusterMucConfigurationOutcome>;
-        fn apply_local_cluster_affiliations_batch(&self, operation_id: Uuid, room_id: Uuid, expected_room_epoch: Uuid, expected_config_version: i64, actor_target: &ClusterMucOccupancyTarget, actor: &ClusterMucPrincipal, actor_full_jid: &str, changes: &[MucAffiliationChange]) -> Result<MucAffiliationBatchOutcome>;
         fn apply_local_cluster_admin_batch(&self, operation_id: Uuid, room_id: Uuid, expected_room_epoch: Uuid, expected_config_version: i64, actor_target: Option<&ClusterMucOccupancyTarget>, actor: &ClusterMucPrincipal, actor_full_jid: &str, local_domain: &str, changes: &[MucAdminBatchChange]) -> Result<MucAdminBatchOutcome>;
-        fn kick_local_cluster_occupancy(&self, operation_id: Uuid, actor: &ClusterMucOccupancyTarget, target: &ClusterMucOccupancyTarget, reason: Option<&str>) -> Result<ClusterMucTransitionOutcome>;
         fn change_local_cluster_role(&self, operation_id: Uuid, actor: &ClusterMucOccupancyTarget, target: &ClusterMucOccupancyTarget, new_role: &str, reason: Option<&str>) -> Result<ClusterMucTransitionOutcome>;
         fn destroy_local_cluster_room(&self, operation_id: Uuid, room_id: Uuid, expected_room_epoch: Uuid, actor: Option<&ClusterMucOccupancyTarget>, authorization_source: &str, actor_jid: Option<&str>, alternate_jid: Option<&str>, reason: Option<&str>) -> Result<ClusterMucTransitionOutcome>;
-        fn exact_local_cluster_occupancy_snapshot(&self, target: &ClusterMucOccupancyTarget) -> Result<Option<ClusterMucOccupancy>>;
         fn suspended_local_cluster_occupancy(&self, room_id: Uuid, room_epoch: Uuid, sm_session_id: Uuid, full_jid: &str, nick: &str) -> Result<Option<ClusterMucOccupancy>>;
         fn associate_local_cluster_sm_session(&self, target: &ClusterMucOccupancyTarget, owner_node_id: &str, sm_session_id: Uuid) -> Result<bool>;
         fn cluster_room_is_empty(&self, room_id: Uuid) -> Result<bool>;

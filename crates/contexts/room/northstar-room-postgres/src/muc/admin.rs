@@ -455,37 +455,3 @@ pub async fn authorized_muc_admin_affiliation_list(
     transaction.commit().await?;
     Ok(MucAdminSnapshot::Authorized(entries))
 }
-
-pub async fn get_federated_muc_affiliations(
-    pool: &PgPool,
-    room_id: Uuid,
-    affiliation: &str,
-) -> Result<Vec<String>> {
-    sqlx::query_scalar(
-        "SELECT jid FROM muc_external_affiliations WHERE room_id = $1 AND affiliation = $2 ORDER BY jid",
-    )
-    .bind(room_id)
-    .bind(affiliation)
-    .fetch_all(pool)
-    .await
-    .map_err(Into::into)
-}
-
-pub async fn get_muc_affiliations(
-    pool: &PgPool,
-    room_id: Uuid,
-    affiliation: &str,
-) -> Result<Vec<String>> {
-    let rows = sqlx::query(
-        "SELECT u.username FROM muc_affiliations a JOIN users u ON a.user_id = u.id WHERE a.room_id = $1 AND a.affiliation = $2",
-    )
-    .bind(room_id)
-    .bind(affiliation)
-    .fetch_all(pool)
-    .await?;
-    let mut usernames = Vec::with_capacity(rows.len());
-    for row in rows {
-        usernames.push(row.get::<String, _>("username"));
-    }
-    Ok(usernames)
-}

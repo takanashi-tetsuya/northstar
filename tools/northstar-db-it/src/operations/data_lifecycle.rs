@@ -638,7 +638,6 @@ async fn legal_hold_retractions_succeed_without_replacing_evidence() {
                 reason: Some("Off topic"),
                 kind: MucRetractionKind::Moderator,
                 authority: MucActorAuthority {
-                    clustered: false,
                     expected_room_epoch: room_epoch,
                     principal: MucActorPrincipal::Local {
                         user_id: sender,

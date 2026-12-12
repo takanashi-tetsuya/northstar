@@ -205,7 +205,6 @@ pub mod fixture {
             unarchived_stanza_bytes: None,
             retention_days: 0,
             authority: MucActorAuthority {
-                clustered: false,
                 expected_room_epoch: Uuid::from_u128(13),
                 principal: MucActorPrincipal::Local {
                     user_id: Uuid::from_u128(14),

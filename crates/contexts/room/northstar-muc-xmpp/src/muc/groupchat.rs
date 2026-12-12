@@ -312,7 +312,6 @@ pub async fn muc_message(
     let archive = archive_payload(&rewritten, eligible, encrypted);
     let actor_scope = canonical_bare_key(from)?;
     let actor_authority = MucActorAuthority {
-        clustered: true,
         expected_room_epoch: room.room_epoch,
         principal: MucActorPrincipal::Local {
             user_id: user.id,

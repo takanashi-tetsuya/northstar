@@ -37,23 +37,6 @@ pub async fn muc_reserved_nick(
     .map_err(Into::into)
 }
 
-pub async fn federated_muc_reserved_nick(
-    pool: &PgPool,
-    room_id: Uuid,
-    actor_bare_jid: &str,
-) -> Result<Option<String>> {
-    let actor = northstar_xmpp_types::jid::CanonicalJid::parse_bare(actor_bare_jid)?;
-    sqlx::query_scalar(
-        "SELECT reserved_nick FROM muc_external_affiliations
-          WHERE room_id=$1 AND jid=$2 AND reserved_nick IS NOT NULL",
-    )
-    .bind(room_id)
-    .bind(actor.to_string())
-    .fetch_optional(pool)
-    .await
-    .map_err(Into::into)
-}
-
 /// Atomically register a local account as a room member and reserve its
 /// nickname.  The room-wide advisory lock serializes the cross-table
 /// uniqueness check for local and federated registrations.
@@ -223,46 +206,6 @@ pub async fn register_federated_muc_member(
     Ok(MucRegistrationOutcome::Registered {
         affiliation_changed,
     })
-}
-
-pub async fn unregister_federated_muc_member(
-    pool: &PgPool,
-    room_id: Uuid,
-    actor_bare_jid: &str,
-) -> Result<bool> {
-    let actor = northstar_xmpp_types::jid::CanonicalJid::parse_bare(actor_bare_jid)?.to_string();
-    let mut transaction = pool.begin().await?;
-    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::TEXT, 23))")
-        .bind(room_id.to_string())
-        .execute(&mut *transaction)
-        .await?;
-    let affiliation: Option<String> = sqlx::query_scalar(
-        "SELECT affiliation FROM muc_external_affiliations
-          WHERE room_id=$1 AND jid=$2 FOR UPDATE",
-    )
-    .bind(room_id)
-    .bind(&actor)
-    .fetch_optional(&mut *transaction)
-    .await?;
-    if matches!(affiliation.as_deref(), Some("owner" | "admin" | "outcast")) {
-        sqlx::query(
-            "UPDATE muc_external_affiliations SET reserved_nick=NULL,updated_at=NOW()
-              WHERE room_id=$1 AND jid=$2",
-        )
-        .bind(room_id)
-        .bind(actor)
-        .execute(&mut *transaction)
-        .await?;
-    } else if affiliation.is_some() {
-        sqlx::query("DELETE FROM muc_external_affiliations WHERE room_id=$1 AND jid=$2")
-            .bind(room_id)
-            .bind(actor)
-            .execute(&mut *transaction)
-            .await?;
-    }
-    let affiliation_changed = affiliation.as_deref() == Some("member");
-    transaction.commit().await?;
-    Ok(affiliation_changed)
 }
 
 /// True when `nick` is reserved for another local or federated account.

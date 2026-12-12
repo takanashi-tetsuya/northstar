@@ -78,7 +78,6 @@ fn local_process_authority<'a>(
     affiliation: &'a str,
 ) -> MucActorAuthority<'a> {
     MucActorAuthority {
-        clustered: false,
         expected_room_epoch: room_epoch,
         principal: MucActorPrincipal::Local {
             user_id,
@@ -103,7 +102,6 @@ fn federated_process_authority<'a>(
     authenticated_domain: &'a str,
 ) -> MucActorAuthority<'a> {
     MucActorAuthority {
-        clustered: false,
         expected_room_epoch: room_epoch,
         principal: MucActorPrincipal::Federated {
             bare_jid: actor_scope,
@@ -1802,7 +1800,6 @@ async fn history_identity_and_mutations_are_atomic_under_replay_and_failure() {
                     unarchived_stanza_bytes: None,
                     retention_days: 30,
                     authority: MucActorAuthority {
-                        clustered: true,
                         expected_room_epoch: room_epoch,
                         principal: MucActorPrincipal::Local {
                             user_id: owner_id,
@@ -1898,7 +1895,6 @@ async fn history_identity_and_mutations_are_atomic_under_replay_and_failure() {
                     unarchived_stanza_bytes: None,
                     retention_days: 30,
                     authority: MucActorAuthority {
-                        clustered: true,
                         expected_room_epoch: room_epoch,
                         principal: MucActorPrincipal::Federated {
                             bare_jid: "cluster@remote.test",
@@ -2159,7 +2155,6 @@ async fn history_identity_and_mutations_are_atomic_under_replay_and_failure() {
                     reason: Some("revoked"),
                     kind: MucRetractionKind::Moderator,
                     authority: MucActorAuthority {
-                        clustered: false,
                         expected_room_epoch: room_epoch,
                         principal: MucActorPrincipal::Federated {
                             bare_jid: "moderator@remote.test",

@@ -271,7 +271,6 @@ pub async fn muc_moderate(
                 reason,
                 kind: MucRetractionKind::Moderator,
                 authority: MucActorAuthority {
-                    clustered: true,
                     expected_room_epoch: room.room_epoch,
                     principal: MucActorPrincipal::Local {
                         user_id: user.id,

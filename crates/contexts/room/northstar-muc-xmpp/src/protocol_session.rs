@@ -55,7 +55,6 @@ impl<H: SessionHost + MucHost<Outbound = OutboundSender>> MucSession for Protoco
             self,
             match stage {
                 MucFrameStage::Policy => Stage::MucPolicy,
-                MucFrameStage::GateWait => Stage::MucGateWait,
                 MucFrameStage::Authority => Stage::MucAuthority,
                 MucFrameStage::Admission => Stage::MucAdmission,
                 MucFrameStage::ClusterFanout => Stage::MucClusterFanout,

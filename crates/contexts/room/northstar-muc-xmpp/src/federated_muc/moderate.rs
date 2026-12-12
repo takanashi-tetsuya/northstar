@@ -221,7 +221,6 @@ pub async fn federated_muc_moderate<H: MucHost>(
             reason,
             kind: MucRetractionKind::Moderator,
             authority: MucActorAuthority {
-                clustered: true,
                 expected_room_epoch: room.room_epoch,
                 principal: MucActorPrincipal::Federated {
                     bare_jid: actor_scope.clone(),

@@ -105,7 +105,6 @@ pub fn actor_principal_to_db(principal: &MucActorPrincipal) -> crate::muc::MucAc
 
 pub fn actor_authority_to_db(authority: &MucActorAuthority) -> crate::muc::MucActorAuthority<'_> {
     crate::muc::MucActorAuthority {
-        clustered: authority.clustered,
         expected_room_epoch: authority.expected_room_epoch,
         principal: actor_principal_to_db(&authority.principal),
         actor_scope: &authority.actor_scope,
@@ -377,17 +376,6 @@ impl From<crate::muc::MucAdminRoleList> for MucAdminRoleList {
                 })
                 .collect(),
         }
-    }
-}
-
-pub fn map_admin_snapshot<T, U>(
-    snapshot: crate::muc::MucAdminSnapshot<T>,
-    map: impl FnOnce(T) -> U,
-) -> MucAdminSnapshot<U> {
-    match snapshot {
-        crate::muc::MucAdminSnapshot::Authorized(value) => MucAdminSnapshot::Authorized(map(value)),
-        crate::muc::MucAdminSnapshot::Unauthorized => MucAdminSnapshot::Unauthorized,
-        crate::muc::MucAdminSnapshot::Stale => MucAdminSnapshot::Stale,
     }
 }
 

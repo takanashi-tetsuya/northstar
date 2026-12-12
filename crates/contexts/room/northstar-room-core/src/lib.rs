@@ -51,7 +51,6 @@ pub enum MucActorPrincipal {
 
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize)]
 pub struct MucActorAuthority {
-    pub clustered: bool,
     pub expected_room_epoch: Uuid,
     pub principal: MucActorPrincipal,
     pub actor_scope: String,
@@ -676,7 +675,6 @@ mod tests {
             unarchived_stanza_bytes: None,
             retention_days: 30,
             authority: MucActorAuthority {
-                clustered: false,
                 expected_room_epoch: Uuid::from_u128(3),
                 principal: MucActorPrincipal::Local {
                     user_id: Uuid::from_u128(4),

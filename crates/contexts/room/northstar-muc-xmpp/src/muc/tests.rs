@@ -42,7 +42,6 @@ enum Event {
     Privacy,
     PrivateRoute(northstar_room_core::occupancy::MucOccupantRoute, bool),
     Deliver(String, String),
-    Subject(String),
     ClusterSubject(Uuid, String),
     MessageLookup,
     Retraction(String),
@@ -271,7 +270,6 @@ fn input(encrypted: bool, archive: bool) -> (MucDiscussion, String) {
         unarchived_stanza_bytes: (encrypted && archive).then_some(live.len()),
         retention_days: 7,
         authority: MucActorAuthority {
-            clustered: false,
             expected_room_epoch: ROOM_EPOCH,
             principal: MucActorPrincipal::Local {
                 user_id: USER_ID,
@@ -956,12 +954,7 @@ fn message_stages_preserve_authority_through_fanout() {
         let events = session.host.state.events();
         let index = events
             .iter()
-            .position(|event| {
-                matches!(
-                    event,
-                    Event::Subject(_) | Event::ClusterSubject(..) | Event::Retraction(_)
-                )
-            })
+            .position(|event| matches!(event, Event::ClusterSubject(..) | Event::Retraction(_)))
             .expect("mutation reached repository");
         assert_eq!(
             events[index - 1],
@@ -971,10 +964,6 @@ fn message_stages_preserve_authority_through_fanout() {
         assert!(
             !events.contains(&Event::Operation),
             "{label}: no discussion branch"
-        );
-        assert!(
-            !events.contains(&Event::Stage(MucFrameStage::GateWait)),
-            "{label}: PostgreSQL authority has no local gate"
         );
         match &events[index] {
             Event::ClusterSubject(operation, _) => assert_eq!(

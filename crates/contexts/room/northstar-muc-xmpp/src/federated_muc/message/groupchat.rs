@@ -249,7 +249,6 @@ pub(super) fn prepare_groupchat<'a, S: MucHost>(
     let archive = archive_payload(&reflected, eligible, request.encrypted);
     let actor_scope = northstar_xmpp_types::jid::canonical_bare_key(actor_full_jid)?;
     let actor_authority = MucActorAuthority {
-        clustered: true,
         expected_room_epoch: room.room_epoch,
         principal: MucActorPrincipal::Federated {
             bare_jid: actor_bare_jid.clone(),

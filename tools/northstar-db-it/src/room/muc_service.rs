@@ -115,7 +115,6 @@ async fn local_actor_scope_requires_the_configured_domain_at_the_service_boundar
             unarchived_stanza_bytes: None,
             retention_days: 0,
             authority: MucActorAuthority {
-                clustered: false,
                 expected_room_epoch: Uuid::nil(),
                 principal: MucActorPrincipal::Local {
                     user_id: Uuid::nil(),

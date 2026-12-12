@@ -13,12 +13,8 @@ pub use lifecycle_repository::{
 };
 
 pub use crate::{
-    validate_muc_affiliation_batch_command, validate_muc_configuration_command,
-    validate_muc_registration_command, validate_muc_retraction_command,
-    validate_muc_subject_command, MucAffiliationBatchCommand, MucAffiliationBatchResult,
-    MucConfigurationCommand, MucConfigurationResult, MucDiscussionRepository,
-    MucRegistrationCommand, MucRegistrationResult, MucRetractionCommand, MucRetractionResult,
-    MucSubjectCommand, MucSubjectResult, RepositoryFuture, RoomApplication,
+    validate_muc_retraction_command, MucDiscussionRepository, MucRetractionCommand,
+    RepositoryFuture, RoomApplication,
 };
 use anyhow::Result;
 pub use northstar_room_core::muc_authority::MucOccupancyTransition;
@@ -511,22 +507,12 @@ pub trait MucRepository:
         room_epoch: Uuid,
         config_version: i64,
     ) -> impl std::future::Future<Output = Result<bool>> + Send;
-    fn local_reserved_nick(
-        &self,
-        room_id: Uuid,
-        user_id: Uuid,
-    ) -> impl std::future::Future<Output = Result<Option<String>>> + Send;
     fn local_nick_reserved_for_other(
         &self,
         room_id: Uuid,
         user_id: Uuid,
         nick: &str,
     ) -> impl std::future::Future<Output = Result<bool>> + Send;
-    fn federated_reserved_nick(
-        &self,
-        room_id: Uuid,
-        bare_jid: &str,
-    ) -> impl std::future::Future<Output = Result<Option<String>>> + Send;
     fn federated_nick_reserved_for_other(
         &self,
         room_id: Uuid,
@@ -551,28 +537,6 @@ pub trait MucRepository:
         max: i64,
     ) -> impl std::future::Future<Output = Result<Option<MucDiscoPage>>> + Send;
 
-    fn register_local_member(
-        &self,
-        room_id: Uuid,
-        user_id: Uuid,
-        nick: &str,
-    ) -> impl std::future::Future<Output = Result<MucRegistrationOutcome>> + Send;
-    fn unregister_local_member(
-        &self,
-        room_id: Uuid,
-        user_id: Uuid,
-    ) -> impl std::future::Future<Output = Result<bool>> + Send;
-    fn register_federated_member(
-        &self,
-        room_id: Uuid,
-        bare_jid: &str,
-        nick: &str,
-    ) -> impl std::future::Future<Output = Result<MucRegistrationOutcome>> + Send;
-    fn unregister_federated_member(
-        &self,
-        room_id: Uuid,
-        bare_jid: &str,
-    ) -> impl std::future::Future<Output = Result<bool>> + Send;
     #[allow(clippy::too_many_arguments)]
     fn mutate_local_cluster_registration(
         &self,
@@ -585,19 +549,6 @@ pub trait MucRepository:
         reserved_nick: Option<&str>,
     ) -> impl std::future::Future<Output = Result<ClusterMucRegistrationOutcome>> + Send;
     #[allow(clippy::too_many_arguments)]
-    fn admit_local_invite_command(
-        &self,
-        configured_domain: &str,
-        id: Uuid,
-        room_id: Uuid,
-        recipient_id: Uuid,
-        sender_jid: &str,
-        stanza: &str,
-        encrypted: bool,
-        policy: OfflineStorePolicy,
-        cluster_authority: Option<&ClusterMucInviteAuthority>,
-    ) -> impl std::future::Future<Output = Result<DurableMucInviteOutcome>> + Send;
-    #[allow(clippy::too_many_arguments)]
     fn admit_federated_invite_command(
         &self,
         room_id: Uuid,
@@ -608,12 +559,6 @@ pub trait MucRepository:
         policy: FederatedInvitePolicy,
         cluster_authority: Option<&ClusterMucInviteAuthority>,
     ) -> impl std::future::Future<Output = Result<bool>> + Send;
-    fn set_local_subject(
-        &self,
-        mutation: MucSubjectMutation<'_>,
-        archive_stanza: Option<&str>,
-        authority: MucActorAuthority,
-    ) -> impl std::future::Future<Output = Result<MucSubjectOutcome>> + Send;
     fn set_local_cluster_subject(
         &self,
         operation_id: Uuid,
@@ -623,10 +568,6 @@ pub trait MucRepository:
         mutation: MucSubjectMutation<'_>,
         archive: ClusterMucSubjectArchive<'_>,
     ) -> impl std::future::Future<Output = Result<ClusterMucTransitionOutcome>> + Send;
-    fn retract_local_message_and_archive_action(
-        &self,
-        mutation: MucRetractionMutation<'_>,
-    ) -> impl std::future::Future<Output = Result<MucRetractionOutcome>> + Send;
     fn update_local_legacy_config(
         &self,
         room_id: Uuid,
@@ -638,47 +579,6 @@ pub trait MucRepository:
         room_id: Uuid,
         actor_full_jid: &str,
     ) -> impl std::future::Future<Output = Result<bool>> + Send;
-    fn set_local_legacy_affiliations_batch(
-        &self,
-        room_id: Uuid,
-        changes: &[MucAffiliationChange],
-    ) -> impl std::future::Future<Output = Result<MucAffiliationBatchOutcome>> + Send;
-    fn local_affiliations(
-        &self,
-        room_id: Uuid,
-        affiliation: &str,
-    ) -> impl std::future::Future<Output = Result<Vec<String>>> + Send;
-    fn federated_affiliations(
-        &self,
-        room_id: Uuid,
-        affiliation: &str,
-    ) -> impl std::future::Future<Output = Result<Vec<String>>> + Send;
-    #[allow(clippy::too_many_arguments)]
-    fn authorized_admin_role_list(
-        &self,
-        configured_domain: &str,
-        room_id: Uuid,
-        expected_room_epoch: Uuid,
-        user_id: Uuid,
-        actor_scope: &str,
-        asserted_local_role: &str,
-        actor_target: Option<&ClusterMucOccupancyTarget>,
-        clustered: bool,
-        requested_role: &str,
-    ) -> impl std::future::Future<Output = Result<MucAdminSnapshot<MucAdminRoleList>>> + Send;
-    fn authorized_admin_affiliation_list(
-        &self,
-        configured_domain: &str,
-        room_id: Uuid,
-        expected_room_epoch: Uuid,
-        user_id: Uuid,
-        actor_scope: &str,
-        requested_affiliation: &str,
-    ) -> impl std::future::Future<Output = Result<MucAdminSnapshot<Vec<MucAdminAffiliationEntry>>>> + Send;
-    fn claim_local_cluster_occupancy(
-        &self,
-        request: ClusterMucJoin<'_>,
-    ) -> impl std::future::Future<Output = Result<ClusterMucJoinOutcome>> + Send;
     fn renew_local_cluster_occupancy(
         &self,
         target: &ClusterMucOccupancyTarget,
@@ -739,18 +639,6 @@ pub trait MucRepository:
         config: MucConfigUpdate<'_>,
     ) -> impl std::future::Future<Output = Result<ClusterMucConfigurationOutcome>> + Send;
     #[allow(clippy::too_many_arguments)]
-    fn apply_local_cluster_affiliations_batch(
-        &self,
-        operation_id: Uuid,
-        room_id: Uuid,
-        expected_room_epoch: Uuid,
-        expected_config_version: i64,
-        actor_target: &ClusterMucOccupancyTarget,
-        actor: &ClusterMucPrincipal,
-        actor_full_jid: &str,
-        changes: &[MucAffiliationChange],
-    ) -> impl std::future::Future<Output = Result<MucAffiliationBatchOutcome>> + Send;
-    #[allow(clippy::too_many_arguments)]
     fn apply_local_cluster_admin_batch(
         &self,
         operation_id: Uuid,
@@ -763,13 +651,6 @@ pub trait MucRepository:
         local_domain: &str,
         changes: &[MucAdminBatchChange],
     ) -> impl std::future::Future<Output = Result<MucAdminBatchOutcome>> + Send;
-    fn kick_local_cluster_occupancy(
-        &self,
-        operation_id: Uuid,
-        actor: &ClusterMucOccupancyTarget,
-        target: &ClusterMucOccupancyTarget,
-        reason: Option<&str>,
-    ) -> impl std::future::Future<Output = Result<ClusterMucTransitionOutcome>> + Send;
     fn change_local_cluster_role(
         &self,
         operation_id: Uuid,
@@ -802,10 +683,6 @@ pub trait MucRepository:
         expected_room_epoch: Uuid,
         nick: &str,
     ) -> impl std::future::Future<Output = Result<Option<ClusterMucOccupancyTarget>>> + Send;
-    fn exact_local_cluster_occupancy_snapshot(
-        &self,
-        target: &ClusterMucOccupancyTarget,
-    ) -> impl std::future::Future<Output = Result<Option<ClusterMucOccupancy>>> + Send;
     fn suspended_local_cluster_occupancy(
         &self,
         room_id: Uuid,
@@ -990,10 +867,6 @@ impl<R: MucRepository> MucService<R> {
                 AdmissionError::Observation(error) => anyhow::Error::from(error),
                 AdmissionError::Repository(error) => error,
             })
-    }
-
-    pub async fn room(&self, localpart: &str) -> Result<Option<MucRoom>> {
-        self.local_room_snapshot(localpart).await
     }
 }
 

@@ -48,13 +48,6 @@ impl<R: MucRepository> MucService<R> {
             .await
     }
 
-    pub async fn claim_local_cluster_occupancy(
-        &self,
-        request: ClusterMucJoin<'_>,
-    ) -> Result<ClusterMucJoinOutcome> {
-        self.repository.claim_local_cluster_occupancy(request).await
-    }
-
     pub async fn renew_local_cluster_occupancy(
         &self,
         target: &ClusterMucOccupancyTarget,
@@ -174,32 +167,6 @@ impl<R: MucRepository> MucService<R> {
             .await
     }
 
-    #[allow(clippy::too_many_arguments)]
-    pub async fn apply_local_cluster_affiliations_batch(
-        &self,
-        operation_id: Uuid,
-        room_id: Uuid,
-        expected_room_epoch: Uuid,
-        expected_config_version: i64,
-        actor_target: &ClusterMucOccupancyTarget,
-        actor: &ClusterMucPrincipal,
-        actor_full_jid: &str,
-        changes: &[MucAffiliationChange],
-    ) -> Result<MucAffiliationBatchOutcome> {
-        self.repository
-            .apply_local_cluster_affiliations_batch(
-                operation_id,
-                room_id,
-                expected_room_epoch,
-                expected_config_version,
-                actor_target,
-                actor,
-                actor_full_jid,
-                changes,
-            )
-            .await
-    }
-
     /// The IQ identity intentionally excludes its items. A changed retry on
     /// the same authenticated stream and IQ id must hit the stored digest and
     /// fail as a conflict, even if a target nick no longer exists.
@@ -244,18 +211,6 @@ impl<R: MucRepository> MucService<R> {
             operation_id,
             outcome,
         })
-    }
-
-    pub async fn kick_local_cluster_occupancy(
-        &self,
-        operation_id: Uuid,
-        actor: &ClusterMucOccupancyTarget,
-        target: &ClusterMucOccupancyTarget,
-        reason: Option<&str>,
-    ) -> Result<ClusterMucTransitionOutcome> {
-        self.repository
-            .kick_local_cluster_occupancy(operation_id, actor, target, reason)
-            .await
     }
 
     pub async fn change_local_cluster_role(
@@ -316,15 +271,6 @@ impl<R: MucRepository> MucService<R> {
     ) -> Result<Option<ClusterMucOccupancyTarget>> {
         self.repository
             .local_cluster_occupancy_target_by_nick(room_id, expected_room_epoch, nick)
-            .await
-    }
-
-    pub async fn exact_local_cluster_occupancy_snapshot(
-        &self,
-        target: &ClusterMucOccupancyTarget,
-    ) -> Result<Option<ClusterMucOccupancy>> {
-        self.repository
-            .exact_local_cluster_occupancy_snapshot(target)
             .await
     }
 

@@ -133,7 +133,6 @@ async fn local_and_federated_discussions_follow_locked_logging() {
                     unarchived_stanza_bytes: None,
                     retention_days: 30,
                     authority: MucActorAuthority {
-                        clustered: false,
                         expected_room_epoch: room.room_epoch,
                         principal: principal.clone(),
                         actor_scope: scope.into(),

@@ -21,64 +21,13 @@ pub mod room_delivery_policy;
 pub mod sm_teardown_muc;
 
 use northstar_room_core::{
-    MucActorAuthority, MucAffiliationBatchOutcome, MucAffiliationBatchWrite,
-    MucConfigurationOutcome, MucConfigurationWrite, MucDiscussion, MucDiscussionAdmission,
-    MucRegistrationOutcome, MucRegistrationTarget, MucRegistrationWrite, MucRetractionMutation,
-    MucRetractionOutcome, MucSubjectMutation, MucSubjectOutcome,
+    MucDiscussion, MucDiscussionAdmission, MucRetractionMutation, MucRetractionOutcome,
 };
 use std::{collections::VecDeque, future::Future, pin::Pin};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct MucSubjectCommand<'a> {
-    pub mutation: MucSubjectMutation<'a>,
-    /// Stanza-derived candidate for MAM when the room enables logging.
-    pub archive_stanza: Option<&'a str>,
-    pub authority: MucActorAuthority,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct MucSubjectResult {
-    pub outcome: MucSubjectOutcome,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum MucSubjectValidationError {
-    EmptySenderJid,
-    EmptyNick,
-    SubjectTooLong,
-    EmptyStanza,
-}
-
-pub fn validate_muc_subject_command(
-    cmd: &MucSubjectCommand<'_>,
-) -> Result<(), MucSubjectValidationError> {
-    if cmd.mutation.sender_jid.trim().is_empty() {
-        return Err(MucSubjectValidationError::EmptySenderJid);
-    }
-    if cmd.mutation.nick.trim().is_empty() {
-        return Err(MucSubjectValidationError::EmptyNick);
-    }
-    if cmd.mutation.subject.len() > 10_000 {
-        return Err(MucSubjectValidationError::SubjectTooLong);
-    }
-    if cmd.mutation.stanza.trim().is_empty()
-        || cmd
-            .archive_stanza
-            .is_some_and(|stanza| stanza.trim().is_empty())
-    {
-        return Err(MucSubjectValidationError::EmptyStanza);
-    }
-    Ok(())
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct MucRetractionCommand<'a> {
     pub mutation: MucRetractionMutation<'a>,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct MucRetractionResult {
-    pub outcome: MucRetractionOutcome,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -103,126 +52,6 @@ pub fn validate_muc_retraction_command(
     }
     if cmd.mutation.action_stanza.trim().is_empty() {
         return Err(MucRetractionValidationError::EmptyActionStanza);
-    }
-    Ok(())
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct MucAffiliationBatchCommand<'a> {
-    pub write: MucAffiliationBatchWrite<'a>,
-}
-
-impl<'a> From<MucAffiliationBatchWrite<'a>> for MucAffiliationBatchCommand<'a> {
-    fn from(write: MucAffiliationBatchWrite<'a>) -> Self {
-        Self { write }
-    }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct MucAffiliationBatchResult {
-    pub outcome: MucAffiliationBatchOutcome,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum MucAffiliationBatchValidationError {
-    EmptyChanges,
-    TooManyChanges,
-}
-
-pub fn validate_muc_affiliation_batch_command(
-    cmd: &MucAffiliationBatchCommand<'_>,
-) -> Result<(), MucAffiliationBatchValidationError> {
-    if cmd.write.changes.is_empty() {
-        return Err(MucAffiliationBatchValidationError::EmptyChanges);
-    }
-    if cmd.write.changes.len() > 1000 {
-        return Err(MucAffiliationBatchValidationError::TooManyChanges);
-    }
-    Ok(())
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct MucConfigurationCommand<'a> {
-    pub write: MucConfigurationWrite<'a>,
-}
-
-impl<'a> From<MucConfigurationWrite<'a>> for MucConfigurationCommand<'a> {
-    fn from(write: MucConfigurationWrite<'a>) -> Self {
-        Self { write }
-    }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct MucConfigurationResult {
-    pub outcome: MucConfigurationOutcome,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum MucConfigurationValidationError {
-    EmptyActorJid,
-    TitleTooLong,
-    DescriptionTooLong,
-    InvalidMaxOccupants,
-}
-
-pub fn validate_muc_configuration_command(
-    cmd: &MucConfigurationCommand<'_>,
-) -> Result<(), MucConfigurationValidationError> {
-    if cmd.write.actor_full_jid.trim().is_empty() {
-        return Err(MucConfigurationValidationError::EmptyActorJid);
-    }
-    if let Some(title) = cmd.write.config.title {
-        if title.len() > 1000 {
-            return Err(MucConfigurationValidationError::TitleTooLong);
-        }
-    }
-    if let Some(desc) = cmd.write.config.description {
-        if desc.len() > 10_000 {
-            return Err(MucConfigurationValidationError::DescriptionTooLong);
-        }
-    }
-    if cmd.write.config.max_occupants < 0 || cmd.write.config.max_occupants > 100_000 {
-        return Err(MucConfigurationValidationError::InvalidMaxOccupants);
-    }
-    Ok(())
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct MucRegistrationCommand<'a> {
-    pub write: MucRegistrationWrite<'a>,
-}
-
-impl<'a> From<MucRegistrationWrite<'a>> for MucRegistrationCommand<'a> {
-    fn from(write: MucRegistrationWrite<'a>) -> Self {
-        Self { write }
-    }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct MucRegistrationResult {
-    pub outcome: MucRegistrationOutcome,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum MucRegistrationValidationError {
-    EmptyNick,
-    NickTooLong,
-    EmptyBareJid,
-}
-
-pub fn validate_muc_registration_command(
-    cmd: &MucRegistrationCommand<'_>,
-) -> Result<(), MucRegistrationValidationError> {
-    if cmd.write.nick.trim().is_empty() {
-        return Err(MucRegistrationValidationError::EmptyNick);
-    }
-    if cmd.write.nick.len() > 256 {
-        return Err(MucRegistrationValidationError::NickTooLong);
-    }
-    if let MucRegistrationTarget::Federated { bare_jid } = cmd.write.target {
-        if bare_jid.trim().is_empty() {
-            return Err(MucRegistrationValidationError::EmptyBareJid);
-        }
     }
     Ok(())
 }
@@ -426,7 +255,6 @@ mod tests {
             unarchived_stanza_bytes: None,
             retention_days: 0,
             authority: MucActorAuthority {
-                clustered: false,
                 expected_room_epoch: Uuid::from_u128(3),
                 principal: MucActorPrincipal::Local {
                     user_id: Uuid::from_u128(4),
@@ -513,65 +341,8 @@ mod tests {
     }
 
     #[test]
-    fn subject_command_validation() {
+    fn retraction_command_validation() {
         let auth = MucActorAuthority {
-            clustered: false,
-            expected_room_epoch: Uuid::nil(),
-            principal: MucActorPrincipal::Local {
-                user_id: Uuid::nil(),
-                local_domain: "example.com".to_string(),
-            },
-            actor_scope: "user@example.com".to_string(),
-            full_jid: "user@example.com/res".to_string(),
-            nick: "User".to_string(),
-            occupant_incarnation: Uuid::nil(),
-            connection_uuid: Uuid::nil(),
-            expected_role: "participant".to_string(),
-            expected_affiliation: "member".to_string(),
-            cluster_target: None,
-        };
-        let valid_cmd = MucSubjectCommand {
-            mutation: MucSubjectMutation {
-                stanza_id: Uuid::new_v4(),
-                room_id: Uuid::new_v4(),
-                actor_scope: "user@example.com",
-                sender_jid: "user@example.com/res",
-                nick: "User",
-                subject: "Meeting Topics",
-                stanza: "<message/>",
-                encrypted: false,
-            },
-            archive_stanza: Some("<message/>"),
-            authority: auth.clone(),
-        };
-        assert!(validate_muc_subject_command(&valid_cmd).is_ok());
-
-        let mut invalid_cmd = valid_cmd.clone();
-        invalid_cmd.mutation.sender_jid = "  ";
-        assert_eq!(
-            validate_muc_subject_command(&invalid_cmd),
-            Err(MucSubjectValidationError::EmptySenderJid)
-        );
-
-        let mut invalid_cmd = valid_cmd.clone();
-        invalid_cmd.mutation.nick = "";
-        assert_eq!(
-            validate_muc_subject_command(&invalid_cmd),
-            Err(MucSubjectValidationError::EmptyNick)
-        );
-
-        let mut invalid_cmd = valid_cmd;
-        invalid_cmd.mutation.stanza = "   ";
-        assert_eq!(
-            validate_muc_subject_command(&invalid_cmd),
-            Err(MucSubjectValidationError::EmptyStanza)
-        );
-    }
-
-    #[test]
-    fn retraction_and_registration_command_validation() {
-        let auth = MucActorAuthority {
-            clustered: false,
             expected_room_epoch: Uuid::nil(),
             principal: MucActorPrincipal::Local {
                 user_id: Uuid::nil(),
@@ -603,49 +374,6 @@ mod tests {
             },
         };
         assert!(validate_muc_retraction_command(&retract_cmd).is_ok());
-
-        let reg_cmd = MucRegistrationCommand::from(MucRegistrationWrite {
-            room_id: Uuid::new_v4(),
-            target: MucRegistrationTarget::Local {
-                user_id: Uuid::new_v4(),
-            },
-            nick: "RegisteredNick",
-        });
-        assert!(validate_muc_registration_command(&reg_cmd).is_ok());
-
-        let empty_nick_cmd = MucRegistrationCommand::from(MucRegistrationWrite {
-            room_id: Uuid::new_v4(),
-            target: MucRegistrationTarget::Local {
-                user_id: Uuid::new_v4(),
-            },
-            nick: "   ",
-        });
-        assert_eq!(
-            validate_muc_registration_command(&empty_nick_cmd),
-            Err(MucRegistrationValidationError::EmptyNick)
-        );
-    }
-
-    #[test]
-    fn affiliation_batch_command_validation() {
-        let empty_cmd = MucAffiliationBatchCommand::from(MucAffiliationBatchWrite {
-            room_id: Uuid::new_v4(),
-            changes: &[],
-        });
-        assert_eq!(
-            validate_muc_affiliation_batch_command(&empty_cmd),
-            Err(MucAffiliationBatchValidationError::EmptyChanges)
-        );
-
-        let changes = vec![northstar_room_core::MucAffiliationChange {
-            target: northstar_room_core::MucAffiliationTarget::LocalUsername("bob".to_string()),
-            affiliation: "member".to_string(),
-        }];
-        let valid_cmd = MucAffiliationBatchCommand::from(MucAffiliationBatchWrite {
-            room_id: Uuid::new_v4(),
-            changes: &changes,
-        });
-        assert!(validate_muc_affiliation_batch_command(&valid_cmd).is_ok());
     }
 }
 

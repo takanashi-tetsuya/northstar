@@ -108,15 +108,12 @@ pub enum MucActorPrincipal<'a> {
 
 /// Exact room-occupant authority presented to an atomic MUC operation.
 ///
-/// `cluster_target` is mandatory in clustered mode and is checked against the
-/// live PostgreSQL occupancy incarnation. In single-node mode it is `None`:
-/// the caller must hold the process-wide per-room mutation gate from the final
-/// in-memory incarnation check until every live fan-out has been admitted.
-/// PostgreSQL still locks the room and current affiliation in that mode, so a
-/// ban/membership change cannot race the archive projection.
+/// `cluster_target` names the live PostgreSQL occupancy the actor speaks for
+/// and is checked against it under the room lock. Every production caller
+/// supplies it. `None` is accepted only so tests can exercise the room and
+/// affiliation locks alone; such an authority gets no live audience.
 #[derive(Clone, Debug)]
 pub struct MucActorAuthority<'a> {
-    pub clustered: bool,
     pub expected_room_epoch: Uuid,
     pub principal: MucActorPrincipal<'a>,
     pub actor_scope: &'a str,

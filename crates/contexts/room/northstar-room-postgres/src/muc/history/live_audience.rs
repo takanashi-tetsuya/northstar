@@ -6,7 +6,7 @@ pub(super) async fn capture(
     room_id: Uuid,
     authority: &MucActorAuthority<'_>,
 ) -> Result<Option<LiveAudience>> {
-    if !authority.clustered {
+    if authority.cluster_target.is_none() {
         return Ok(None);
     }
     let rows = sqlx::query_as::<_, (String, String, String, Uuid, Uuid)>(

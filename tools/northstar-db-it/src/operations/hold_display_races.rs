@@ -425,7 +425,6 @@ impl Fixture {
                 reason,
                 kind,
                 authority: MucActorAuthority {
-                    clustered: false,
                     expected_room_epoch: self.room_epoch,
                     principal: MucActorPrincipal::Local {
                         user_id: self.user,

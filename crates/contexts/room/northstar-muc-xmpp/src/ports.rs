@@ -57,7 +57,6 @@ impl From<MucAction> for Action {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum MucFrameStage {
     Policy,
-    GateWait,
     Authority,
     Admission,
     ClusterFanout,

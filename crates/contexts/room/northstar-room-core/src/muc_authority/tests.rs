@@ -21,7 +21,6 @@ fn federated(bare_jid: &str, domain: &str) -> MucActorPrincipal {
 
 fn authority(actor_scope: &str, full_jid: &str, principal: MucActorPrincipal) -> MucActorAuthority {
     MucActorAuthority {
-        clustered: false,
         expected_room_epoch: Uuid::from_u128(2),
         principal,
         actor_scope: actor_scope.to_owned(),

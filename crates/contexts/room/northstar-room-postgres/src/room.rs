@@ -21,8 +21,8 @@ pub(crate) mod read_snapshot;
 pub mod retirement_identity;
 
 use self::conversions::{
-    actor_authority_to_db, cluster_join_into_db, config_update_into_db, map_admin_snapshot,
-    retraction_mutation_as_db, subject_mutation_into_db,
+    actor_authority_to_db, config_update_into_db, retraction_mutation_as_db,
+    subject_mutation_into_db,
 };
 
 #[derive(Clone)]
@@ -216,10 +216,6 @@ impl<E: RoomEffects> MucRepository for PostgresMucRepository<E> {
             .is_some())
     }
 
-    async fn local_reserved_nick(&self, room_id: Uuid, user_id: Uuid) -> Result<Option<String>> {
-        crate::muc::muc_reserved_nick(&self.pool, room_id, user_id).await
-    }
-
     async fn local_nick_reserved_for_other(
         &self,
         room_id: Uuid,
@@ -227,14 +223,6 @@ impl<E: RoomEffects> MucRepository for PostgresMucRepository<E> {
         nick: &str,
     ) -> Result<bool> {
         crate::muc::muc_nick_reserved_for_other(&self.pool, room_id, user_id, nick).await
-    }
-
-    async fn federated_reserved_nick(
-        &self,
-        room_id: Uuid,
-        bare_jid: &str,
-    ) -> Result<Option<String>> {
-        crate::muc::federated_muc_reserved_nick(&self.pool, room_id, bare_jid).await
     }
 
     async fn federated_nick_reserved_for_other(
@@ -284,40 +272,6 @@ impl<E: RoomEffects> MucRepository for PostgresMucRepository<E> {
         )
     }
 
-    async fn register_local_member(
-        &self,
-        room_id: Uuid,
-        user_id: Uuid,
-        nick: &str,
-    ) -> Result<MucRegistrationOutcome> {
-        Ok(
-            crate::muc::register_local_muc_member(&self.pool, room_id, user_id, nick)
-                .await?
-                .into(),
-        )
-    }
-
-    async fn unregister_local_member(&self, room_id: Uuid, user_id: Uuid) -> Result<bool> {
-        crate::muc::unregister_local_muc_member(&self.pool, room_id, user_id).await
-    }
-
-    async fn register_federated_member(
-        &self,
-        room_id: Uuid,
-        bare_jid: &str,
-        nick: &str,
-    ) -> Result<MucRegistrationOutcome> {
-        Ok(
-            crate::muc::register_federated_muc_member(&self.pool, room_id, bare_jid, nick)
-                .await?
-                .into(),
-        )
-    }
-
-    async fn unregister_federated_member(&self, room_id: Uuid, bare_jid: &str) -> Result<bool> {
-        crate::muc::unregister_federated_muc_member(&self.pool, room_id, bare_jid).await
-    }
-
     #[allow(clippy::too_many_arguments)]
     async fn mutate_local_cluster_registration(
         &self,
@@ -339,44 +293,6 @@ impl<E: RoomEffects> MucRepository for PostgresMucRepository<E> {
             &principal,
             actor_full_jid,
             reserved_nick,
-        )
-        .await?
-        .into())
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    async fn admit_local_invite_command(
-        &self,
-        configured_domain: &str,
-        id: Uuid,
-        room_id: Uuid,
-        recipient_id: Uuid,
-        sender_jid: &str,
-        stanza: &str,
-        encrypted: bool,
-        policy: OfflineStorePolicy,
-        cluster_authority: Option<&ClusterMucInviteAuthority>,
-    ) -> Result<DurableMucInviteOutcome> {
-        let recipient = crate::accounts::find_enabled_user_by_id(&self.pool, recipient_id)
-            .await?
-            .ok_or_else(|| anyhow::anyhow!("local MUC invite recipient account is unavailable"))?;
-        let recipient_bare_jid = northstar_xmpp_types::jid::canonicalize_bare(&format!(
-            "{}@{}",
-            recipient.username, configured_domain
-        ))?;
-        let cluster_authority = cluster_authority.map(Into::into);
-        Ok(crate::muc::admit_local_muc_invite(
-            &self.effects,
-            &self.pool,
-            id,
-            room_id,
-            recipient_id,
-            &recipient_bare_jid,
-            sender_jid,
-            stanza,
-            encrypted,
-            policy,
-            cluster_authority.as_ref(),
         )
         .await?
         .into())
@@ -408,23 +324,6 @@ impl<E: RoomEffects> MucRepository for PostgresMucRepository<E> {
         .await
     }
 
-    async fn set_local_subject(
-        &self,
-        mutation: MucSubjectMutation<'_>,
-        archive_stanza: Option<&str>,
-        authority: MucActorAuthority,
-    ) -> Result<MucSubjectOutcome> {
-        let authority = actor_authority_to_db(&authority);
-        Ok(crate::muc::set_local_muc_subject(
-            &self.pool,
-            subject_mutation_into_db(mutation),
-            archive_stanza,
-            authority,
-        )
-        .await?
-        .into())
-    }
-
     async fn set_local_cluster_subject(
         &self,
         operation_id: Uuid,
@@ -445,18 +344,6 @@ impl<E: RoomEffects> MucRepository for PostgresMucRepository<E> {
             archive,
         )
         .await
-    }
-
-    async fn retract_local_message_and_archive_action(
-        &self,
-        mutation: MucRetractionMutation<'_>,
-    ) -> Result<MucRetractionOutcome> {
-        Ok(crate::muc::retract_muc_message_and_archive_action(
-            &self.pool,
-            retraction_mutation_as_db(&mutation),
-        )
-        .await?
-        .into())
     }
 
     async fn update_local_legacy_config(
@@ -480,103 +367,6 @@ impl<E: RoomEffects> MucRepository for PostgresMucRepository<E> {
             .cancel_locked_room_exact(room_id, actor_full_jid)
             .await?
             .is_some())
-    }
-
-    async fn set_local_legacy_affiliations_batch(
-        &self,
-        room_id: Uuid,
-        changes: &[MucAffiliationChange],
-    ) -> Result<MucAffiliationBatchOutcome> {
-        let changes = changes.iter().map(Into::into).collect::<Vec<_>>();
-        Ok(
-            crate::muc::set_muc_affiliations_batch(&self.pool, room_id, &changes)
-                .await?
-                .into(),
-        )
-    }
-
-    async fn local_affiliations(&self, room_id: Uuid, affiliation: &str) -> Result<Vec<String>> {
-        crate::muc::get_muc_affiliations(&self.pool, room_id, affiliation).await
-    }
-
-    async fn federated_affiliations(
-        &self,
-        room_id: Uuid,
-        affiliation: &str,
-    ) -> Result<Vec<String>> {
-        crate::muc::get_federated_muc_affiliations(&self.pool, room_id, affiliation).await
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    async fn authorized_admin_role_list(
-        &self,
-        configured_domain: &str,
-        room_id: Uuid,
-        expected_room_epoch: Uuid,
-        user_id: Uuid,
-        actor_scope: &str,
-        asserted_local_role: &str,
-        actor_target: Option<&ClusterMucOccupancyTarget>,
-        clustered: bool,
-        requested_role: &str,
-    ) -> Result<MucAdminSnapshot<MucAdminRoleList>> {
-        let actor_target = actor_target.map(Into::into);
-        let snapshot = crate::muc::authorized_muc_admin_role_list(
-            &self.pool,
-            room_id,
-            expected_room_epoch,
-            user_id,
-            actor_scope,
-            configured_domain,
-            asserted_local_role,
-            actor_target.as_ref(),
-            clustered,
-            requested_role,
-        )
-        .await?;
-        Ok(map_admin_snapshot(snapshot, Into::into))
-    }
-
-    async fn authorized_admin_affiliation_list(
-        &self,
-        configured_domain: &str,
-        room_id: Uuid,
-        expected_room_epoch: Uuid,
-        user_id: Uuid,
-        actor_scope: &str,
-        requested_affiliation: &str,
-    ) -> Result<MucAdminSnapshot<Vec<MucAdminAffiliationEntry>>> {
-        let snapshot = crate::muc::authorized_muc_admin_affiliation_list(
-            &self.pool,
-            room_id,
-            expected_room_epoch,
-            user_id,
-            actor_scope,
-            requested_affiliation,
-            configured_domain,
-        )
-        .await?;
-        Ok(map_admin_snapshot(snapshot, |entries| {
-            entries
-                .into_iter()
-                .map(|entry| MucAdminAffiliationEntry {
-                    bare_jid: entry.bare_jid,
-                    affiliation: entry.affiliation,
-                })
-                .collect()
-        }))
-    }
-
-    async fn claim_local_cluster_occupancy(
-        &self,
-        request: ClusterMucJoin<'_>,
-    ) -> Result<ClusterMucJoinOutcome> {
-        Ok(crate::cluster_muc::claim_cluster_muc_occupancy(
-            &self.pool,
-            cluster_join_into_db(request),
-        )
-        .await?
-        .into())
     }
 
     async fn renew_local_cluster_occupancy(
@@ -719,38 +509,6 @@ impl<E: RoomEffects> MucRepository for PostgresMucRepository<E> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    async fn apply_local_cluster_affiliations_batch(
-        &self,
-        operation_id: Uuid,
-        room_id: Uuid,
-        expected_room_epoch: Uuid,
-        expected_config_version: i64,
-        actor_target: &ClusterMucOccupancyTarget,
-        actor: &ClusterMucPrincipal,
-        actor_full_jid: &str,
-        changes: &[MucAffiliationChange],
-    ) -> Result<MucAffiliationBatchOutcome> {
-        let actor_target = actor_target.into();
-        let actor = actor.into();
-        let changes = changes.iter().map(Into::into).collect::<Vec<_>>();
-        Ok(crate::cluster_muc::apply_cluster_muc_affiliations_batch(
-            &self.pool,
-            crate::cluster_muc::ClusterMucAffiliationBatch {
-                operation_id,
-                room_id,
-                expected_room_epoch,
-                expected_config_version,
-                actor_target: &actor_target,
-                actor: &actor,
-                actor_full_jid,
-                changes: &changes,
-            },
-        )
-        .await?
-        .into())
-    }
-
-    #[allow(clippy::too_many_arguments)]
     async fn apply_local_cluster_admin_batch(
         &self,
         operation_id: Uuid,
@@ -782,25 +540,6 @@ impl<E: RoomEffects> MucRepository for PostgresMucRepository<E> {
         )
         .await?
         .into())
-    }
-
-    async fn kick_local_cluster_occupancy(
-        &self,
-        operation_id: Uuid,
-        actor: &ClusterMucOccupancyTarget,
-        target: &ClusterMucOccupancyTarget,
-        reason: Option<&str>,
-    ) -> Result<ClusterMucTransitionOutcome> {
-        let actor = actor.into();
-        let target = target.into();
-        crate::cluster_muc::kick_cluster_muc_occupancy(
-            &self.pool,
-            operation_id,
-            &actor,
-            &target,
-            reason,
-        )
-        .await
     }
 
     async fn change_local_cluster_role(
@@ -879,14 +618,6 @@ impl<E: RoomEffects> MucRepository for PostgresMucRepository<E> {
             nick,
         )
         .await
-    }
-
-    async fn exact_local_cluster_occupancy_snapshot(
-        &self,
-        target: &ClusterMucOccupancyTarget,
-    ) -> Result<Option<ClusterMucOccupancy>> {
-        let target = target.into();
-        crate::cluster_muc::cluster_muc_exact_occupancy_snapshot(&self.pool, &target).await
     }
 
     async fn suspended_local_cluster_occupancy(

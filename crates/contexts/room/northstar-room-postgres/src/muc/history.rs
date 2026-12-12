@@ -113,9 +113,6 @@ async fn lock_muc_actor_authority_with_addresses(
     authority: &MucActorAuthority<'_>,
     addresses: Option<&HistoryActorAddresses>,
 ) -> Result<MucAuthorityCheck> {
-    if authority.clustered != authority.cluster_target.is_some() {
-        return Ok(MucAuthorityCheck::Stale);
-    }
     if authority.cluster_target.as_ref().is_some_and(|target| {
         target.room_id != room_id
             || target.room_epoch != authority.expected_room_epoch
@@ -547,7 +544,7 @@ pub async fn set_local_muc_subject(
         mutation.subject.len() <= MAX_HISTORY_STANZA_BYTES,
         "MUC subject exceeds 1048576 bytes"
     );
-    if authority.clustered || authority.cluster_target.is_some() {
+    if authority.cluster_target.is_some() {
         return Ok(MucSubjectOutcome::Stale);
     }
     if authority.actor_scope != actor_scope

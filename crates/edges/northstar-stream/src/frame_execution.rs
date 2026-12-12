@@ -51,6 +51,8 @@ pub enum Stage {
     MessageRouting,
     MessageFollowup,
     MucPolicy,
+    /// No longer entered: the in-process MUC join gate is gone. Kept so trace
+    /// stage 11 still decodes in saved frame traces.
     MucGateWait,
     MucAuthority,
     MucAdmission,

@@ -35,7 +35,6 @@ async fn discussion_receipts_preserve_all_stored_and_replay_commit_exits() {
         unarchived_stanza_bytes: None,
         retention_days: 30,
         authority: MucActorAuthority {
-            clustered: false,
             expected_room_epoch: epoch,
             principal: MucActorPrincipal::Local {
                 user_id: user,

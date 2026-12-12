@@ -110,7 +110,6 @@ impl Fixture {
         let room = muc_room(&pool, LOCALPART).await.unwrap().unwrap();
         let owner = join(&pool, &room, "alice", "alice", DOMAIN, "node-a", Some(user)).await;
         let actor = MucActorAuthority {
-            clustered: true,
             expected_room_epoch: room.room_epoch,
             principal: MucActorPrincipal::Local {
                 user_id: user,

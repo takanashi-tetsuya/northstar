@@ -49,6 +49,8 @@ fi
 
 for test_name in \
     operations::api_pages::postgres_keyset_pages_are_stable_isolated_and_indexed \
+    operations::foreign_key_indexes::every_foreign_key_of_these_tables_has_a_referencing_index \
+    operations::service_message_capabilities::a_claim_purge_does_not_scan_welcome_deliveries \
     operations::api_queries::authorized_projection_holds_account_and_bearer_until_snapshot_finishes; do
     if ! test_output="$(cargo test --locked --offline -p northstar-db-it "$test_name" -- --ignored --exact --nocapture 2>&1)"; then
         printf '%s\n' "$test_output"

@@ -305,6 +305,10 @@ run_exact_ignored \
 run_exact_ignored \
   pubsub::integration::access_policy::concurrent_config_updates_use_a_locked_expected_snapshot
 run_exact_ignored \
+  pubsub::integration::access_policy::removing_a_whitelisted_member_ends_its_subscriptions
+run_exact_ignored \
+  pubsub::integration::access_policy::closing_an_open_node_to_a_whitelist_ends_outside_subscriptions
+run_exact_ignored \
   pubsub::integration::digest_lease::lease_expiry_is_evaluated_after_a_graph_lock_wait
 run_exact_ignored \
   pubsub::integration::access_policy::prohibited_affiliation_wins_atomically_over_owner_subscription_batch

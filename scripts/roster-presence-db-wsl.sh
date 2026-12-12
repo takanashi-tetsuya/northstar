@@ -213,6 +213,9 @@ run_exact_ignored \
   roster::federated_inbound::federated_subscribe_and_subscribed_keep_their_resource_audiences
 
 run_exact_ignored \
+  roster::federated_inbound::pending_inbound_subscriptions_are_capped_per_domain_and_recipient
+
+run_exact_ignored \
   roster::presence_decisions::a_same_name_recreated_owner_cannot_supply_a_captured_probe
 
 run_exact_ignored \

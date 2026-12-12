@@ -87,6 +87,8 @@ if [[ "$scope" == "all" || "$scope" == "users" ]]; then
   run_exact_ignored \
     auth::users::login_publication_preserves_each_scram_family_across_rolling_configuration
   run_exact_ignored \
+    auth::users::a_legacy_raw_password_verifier_logs_in_and_rederives_scram_from_the_prepared_form
+  run_exact_ignored \
     auth::account_repository_registration_guard::http_registration_overload_preserves_committed_proof_marker_for_exact_retry
   run_exact_ignored \
     auth::account_repository_registration_guard::http_registration_replays_exact_created_and_rejected_responses_after_policy_closure

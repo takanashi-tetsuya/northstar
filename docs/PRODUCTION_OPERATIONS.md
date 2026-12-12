@@ -1440,6 +1440,10 @@ of scanning the delivery ledger on every initial presence.
 adds indexes on five foreign keys' referencing columns. Both build their
 indexes inside the migration transaction, which blocks writes to each
 indexed table while its index builds.
+[Migration `0191`](../migrations/0191_drop_redundant_message_indexes.sql)
+drops six indexes on `message_archive`, `muc_messages` and `offline_messages`
+that repeat the leading columns of another index. Each drop waits for running
+statements on its table and then returns at once.
 On an existing volume, stop every old server process, generate the new storage
 password and URL secrets, reconcile the new role, run migrations and exact
 grants, then start the new binary. The older binary's exact role/ACL audit does

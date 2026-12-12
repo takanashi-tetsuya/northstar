@@ -200,6 +200,7 @@ INSERT INTO pg_temp.northstar_migration_ledger_manifest(
   (187,'personal message admission capabilities',pg_catalog.decode('67fde970204edf94ff7080f8a5561ca66f22262c5fb9eb0bc1f25c5f7d8af99c19a3c38b8c240cd46be620846606f2d3','hex')),
   (188,'admin service message delivery capabilities',pg_catalog.decode('67f9bc33d516a666fbb4501f49695df9d9157416d8a3d90f06c393bc798ec5b7f3c10dfed61ecef563d108e3d948cba9','hex')),
   (189,'admin service message claim purge index',pg_catalog.decode('9956e385210d1657ecf5db5f7a98bda11fde1272a4f0078f906baf22079fc37ee2f6fc2f2cb44192a85e52f81116db7e','hex')),
-  (190,'foreign key referencing indexes',pg_catalog.decode('f53f5a23009d6ff848c3a67fd758c96ffeaac62a453ff8cc6b47fbcffa94a79240352ee8348f45a303b6c054d473b80c','hex'));
+  (190,'foreign key referencing indexes',pg_catalog.decode('f53f5a23009d6ff848c3a67fd758c96ffeaac62a453ff8cc6b47fbcffa94a79240352ee8348f45a303b6c054d473b80c','hex')),
+  (191,'drop redundant message indexes',pg_catalog.decode('c6e74eb4d690054df275041453702b90465e054c3aac53d86c47c424c34117069a53a20ea2a825ed396d7cf1a3363968','hex'));
 
 \set northstar_migration_ledger_manifest_is_loaded true

@@ -1067,3 +1067,5 @@ replaces the claim with the same signature, pins and grants; its purge reads
 the cutoff once and uses a partial message-of-the-day index.
 [Migration `0190`](../migrations/0190_foreign_key_referencing_indexes.sql)
 adds indexes only and changes no grant.
+[Migration `0191`](../migrations/0191_drop_redundant_message_indexes.sql)
+drops indexes only and changes no grant.

@@ -2501,6 +2501,19 @@ if [ "$(grep -v '^[[:space:]]*--' "$foreign_key_index_migration" | grep -Ec '[^[
     exit 1
 fi
 echo "migration 0190 indexes the referencing side of five foreign keys"
+redundant_index_migration="migrations/0191_drop_redundant_message_indexes.sql"
+redundant_index_statements=$(grep -v '^[[:space:]]*--' "$redundant_index_migration" | grep -E '[^[:space:]]')
+expected_redundant_index_statements='DROP INDEX IF EXISTS message_archive_owner_retention_v2_idx;
+DROP INDEX IF EXISTS message_archive_owner_time_idx;
+DROP INDEX IF EXISTS message_archive_owner_peer_idx;
+DROP INDEX IF EXISTS idx_muc_messages_room_sender_created_id;
+DROP INDEX IF EXISTS offline_messages_recipient_idx;
+DROP INDEX IF EXISTS offline_messages_recipient_retention_v2_idx;'
+if [ "$redundant_index_statements" != "$expected_redundant_index_statements" ]; then
+    echo "migration 0191 must only drop the six redundant message indexes" >&2
+    exit 1
+fi
+echo "migration 0191 drops six message indexes that other indexes already serve"
 
 # Versions 0001-0013 form the published 0.1.0 baseline that predates the 0.2.0
 # development line. They are immutable: SQLx will reject changed content in an

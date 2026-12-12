@@ -362,9 +362,12 @@ and Docker artifacts and their provenance. They do not repeat source CI.
   and verify that `northstar_admin_service_messages_claim` keeps its runtime
   `EXECUTE` grant and pinned search path. Their index builds block writes to
   each indexed table while it builds.
+- [ ] Apply [migration `0191`](../migrations/0191_drop_redundant_message_indexes.sql),
+  which drops six redundant indexes on `message_archive`, `muc_messages` and
+  `offline_messages`; each drop briefly locks its table.
 - [ ] Run `cargo run --release --locked -- migrate` using only the migrator
-  identity and verify all 189 migrations from `0001` through the current
-  repository maximum `0190`, with `0021` as the sole intentional gap.
+  identity and verify all 190 migrations from `0001` through the current
+  repository maximum `0191`, with `0021` as the sole intentional gap.
 - [ ] Start the final runtime identity and prove startup performs only ledger,
   checksum and authority verification.
 - [ ] Budget one additional PostgreSQL connection per process for the

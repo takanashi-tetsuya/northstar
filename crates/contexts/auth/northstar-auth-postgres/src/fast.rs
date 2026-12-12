@@ -269,6 +269,20 @@ pub async fn issue_fast_token_in_transaction(
     Ok(IssuedFastToken { token, expires_at })
 }
 
+/// Run the candidate lookup that an enabled account's FAST attempt runs, for
+/// an account that is unknown or disabled. The capability returns at once
+/// for the nil account, so this takes no lock; it only gives the refusal the
+/// same number of database round trips as a token check, so its latency does
+/// not tell an unauthenticated client whether the account exists.
+pub(crate) async fn spend_dummy_candidate_lookup(
+    tx: &mut Transaction<'_, Postgres>,
+    device_id: Uuid,
+    mechanism: &str,
+    rotate_within_days: i64,
+) {
+    let _ = select_candidates(tx, Uuid::nil(), device_id, mechanism, 0, rotate_within_days).await;
+}
+
 async fn select_candidates(
     tx: &mut Transaction<'_, Postgres>,
     user_id: Uuid,

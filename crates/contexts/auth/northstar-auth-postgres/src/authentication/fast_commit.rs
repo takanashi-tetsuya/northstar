@@ -117,10 +117,10 @@ impl<E: AuthenticationEffects> PostgresAuthenticationRepository<E> {
         F: FnOnce(AuthenticationFence) -> Fut,
         Fut: Future<Output = ()>,
     {
-        // An unknown or disabled account spends the HMAC work of a token
-        // check, as an account without a matching token does, so the refusal
-        // does not reveal by its timing which of them it was. The edge maps
-        // all three to one condition and one abuse charge.
+        // An unknown or disabled account spends the candidate lookup and the
+        // HMAC work of a token check, as an account without a matching token
+        // does, so the refusal does not reveal by its timing which of them it
+        // was. The edge maps all three to one uncharged condition.
         let spend_dummy_verification = || {
             crate::fast::spend_dummy_fast_verification(
                 self.fast_token_secret.as_slice(),
@@ -128,6 +128,14 @@ impl<E: AuthenticationEffects> PostgresAuthenticationRepository<E> {
                 request.mechanism.as_str(),
                 request.channel_binding,
                 request.initiator_proof,
+            )
+        };
+        let spend_dummy_lookup = |transaction| {
+            crate::fast::spend_dummy_candidate_lookup(
+                transaction,
+                request.device_id,
+                request.mechanism.as_str(),
+                request.rotate_within_days,
             )
         };
         let username = match auth::normalize_username(request.username) {
@@ -145,12 +153,14 @@ impl<E: AuthenticationEffects> PostgresAuthenticationRepository<E> {
             .await
         {
             Ok(Some(user)) if user.is_disabled => {
+                spend_dummy_lookup(&mut transaction).await;
                 let _ = transaction.rollback().await;
                 spend_dummy_verification();
                 return AuthenticationResult::Disabled;
             }
             Ok(Some(user)) => user.account,
             Ok(None) => {
+                spend_dummy_lookup(&mut transaction).await;
                 let _ = transaction.rollback().await;
                 spend_dummy_verification();
                 return AuthenticationResult::UnknownCredentials;

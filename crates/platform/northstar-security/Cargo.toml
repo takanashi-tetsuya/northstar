@@ -8,30 +8,30 @@ description = "Security mechanisms for the Northstar XMPP server"
 publish = false
 
 [dependencies]
-anyhow = "1.0"
-arc-swap = "1"
-base64 = "0.22"
+anyhow = { workspace = true }
+arc-swap = { workspace = true }
+base64 = { workspace = true }
 northstar-time = { path = "../../kernel/northstar-time", features = ["serde"] }
-hickory-resolver = { version = "0.26.2", default-features = false, features = ["dnssec-aws-lc-rs", "system-config", "tokio"] }
-libc = "0.2"
+hickory-resolver = { workspace = true }
+libc = { workspace = true }
 northstar-xmpp-types = { path = "../../kernel/northstar-xmpp-types" }
 # Keep native distributions independent of a system OpenSSL installation.
-openssl = { version = "0.10.81", features = ["vendored"] }
-ring = "0.17.14"
-rustls-webpki = "0.103"
-serde = { version = "1.0", features = ["derive"] }
-serde_json = "1.0"
-sha2 = "0.10"
-subtle = "2.6"
-thiserror = "2.0"
-tokio = { version = "1.43", features = ["full"] }
-tokio-rustls = "0.26"
-tokio-util = { version = "0.7", features = ["rt", "io"] }
-tracing = "0.1"
-uuid = { version = "1.12", features = ["v4", "serde"] }
-webpki-roots = "1"
-x509-parser = { version = "0.18.1", default-features = false }
-zeroize = "1.8"
+openssl = { workspace = true }
+ring = { workspace = true }
+rustls-webpki = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+subtle = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["full"] }
+tokio-rustls = { workspace = true }
+tokio-util = { workspace = true, features = ["rt", "io"] }
+tracing = { workspace = true }
+uuid = { workspace = true, features = ["v4", "serde"] }
+webpki-roots = { workspace = true }
+x509-parser = { workspace = true }
+zeroize = { workspace = true }
 
 [features]
 # Key material that tests in dependent crates use.

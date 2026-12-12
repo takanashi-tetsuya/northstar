@@ -12,8 +12,8 @@ publish = false
 test-support = []
 
 [dependencies]
-anyhow = "1.0"
-base64 = "0.22"
+anyhow = { workspace = true }
+base64 = { workspace = true }
 northstar-archive-postgres = { path = "../../archive/northstar-archive-postgres" }
 northstar-time = { path = "../../../kernel/northstar-time", features = ["serde", "postgres"] }
 northstar-auth-core = { path = "../../auth/northstar-auth-core" }
@@ -22,15 +22,15 @@ northstar-config = { path = "../../../platform/northstar-config" }
 northstar-postgres = { path = "../../../platform/northstar-postgres" }
 northstar-security = { path = "../../../platform/northstar-security" }
 northstar-xmpp-types = { path = "../../../kernel/northstar-xmpp-types" }
-roxmltree = "0.20"
-serde = { version = "1.0", features = ["derive"] }
-serde_json = "1.0"
-sha2 = "0.10"
-sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "postgres", "uuid", "json", "macros"] }
-uuid = { version = "1.12", features = ["v4", "serde"] }
-zeroize = "1.8"
+roxmltree = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+sqlx = { workspace = true, features = ["runtime-tokio", "uuid", "json", "macros"] }
+uuid = { workspace = true, features = ["v4", "serde"] }
+zeroize = { workspace = true }
 
 [dev-dependencies]
 northstar-auth-postgres = { path = "../../auth/northstar-auth-postgres", features = ["test-support"] }
 northstar-workflows = { path = "../northstar-workflows", features = ["test-support"] }
-tokio = { version = "1.43", features = ["macros", "rt"] }
+tokio = { workspace = true, features = ["macros", "rt"] }

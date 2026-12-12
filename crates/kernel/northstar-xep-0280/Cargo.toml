@@ -19,5 +19,5 @@ worker-ids = []
 northstar-xep-core = { path = "../northstar-xep-core" }
 northstar-xmpp-types = { path = "../northstar-xmpp-types" }
 northstar-xml-builder = { path = "../northstar-xml-builder" }
-roxmltree = "0.20"
-thiserror = "2.0"
+roxmltree = { workspace = true }
+thiserror = { workspace = true }

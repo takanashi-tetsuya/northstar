@@ -12,7 +12,7 @@ publish = false
 test-support = []
 
 [dependencies]
-anyhow = "1.0"
+anyhow = { workspace = true }
 northstar-time = { path = "../../../kernel/northstar-time", features = ["serde", "postgres"] }
 northstar-abuse-policy = { path = "../../abuse/northstar-abuse-policy" }
 northstar-archive-core = { path = "../../archive/northstar-archive-core" }
@@ -27,12 +27,12 @@ northstar-telemetry = { path = "../../../platform/northstar-telemetry" }
 northstar-xep-0313 = { path = "../../../kernel/northstar-xep-0313" }
 northstar-xmpp-avatar = { path = "../../../kernel/northstar-xmpp-avatar" }
 northstar-xmpp-types = { path = "../../../kernel/northstar-xmpp-types" }
-rand = "0.8"
-roxmltree = "0.20"
-serde = { version = "1.0", features = ["derive"] }
-serde_json = "1.0"
-sha2 = "0.10"
-sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "postgres", "uuid", "json", "macros"] }
-tokio = { version = "1.43", features = ["sync", "time"] }
-tracing = "0.1"
-uuid = { version = "1.12", features = ["v4", "serde"] }
+rand = { workspace = true }
+roxmltree = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+sqlx = { workspace = true, features = ["runtime-tokio", "uuid", "json", "macros"] }
+tokio = { workspace = true, features = ["sync", "time"] }
+tracing = { workspace = true }
+uuid = { workspace = true, features = ["v4", "serde"] }

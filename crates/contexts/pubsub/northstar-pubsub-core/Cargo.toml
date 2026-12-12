@@ -8,10 +8,10 @@ description = "Core PubSub/PEP domain types and outcomes"
 publish = false
 
 [dependencies]
-anyhow = "1.0"
-base64 = "0.22"
-sha2 = "0.10"
+anyhow = { workspace = true }
+base64 = { workspace = true }
+sha2 = { workspace = true }
 northstar-time = { path = "../../../kernel/northstar-time", features = ["serde"] }
 northstar-xmpp-types = { path = "../../../kernel/northstar-xmpp-types" }
-serde = { version = "1.0", features = ["derive"] }
-uuid = { version = "1.12", features = ["v4", "serde"] }
+serde = { workspace = true, features = ["derive"] }
+uuid = { workspace = true, features = ["v4", "serde"] }

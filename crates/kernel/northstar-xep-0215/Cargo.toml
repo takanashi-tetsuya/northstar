@@ -20,6 +20,6 @@ northstar-time = { path = "../northstar-time" }
 northstar-xml-builder = { path = "../northstar-xml-builder" }
 northstar-xep-core = { path = "../northstar-xep-core" }
 northstar-xmpp-types = { path = "../northstar-xmpp-types" }
-roxmltree = "0.20"
-thiserror = "2.0"
-zeroize = "1.8"
+roxmltree = { workspace = true }
+thiserror = { workspace = true }
+zeroize = { workspace = true }

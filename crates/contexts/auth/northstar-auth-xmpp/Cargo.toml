@@ -8,16 +8,16 @@ description = "SASL2 and in-band registration parsing and wire forms of client s
 publish = false
 
 [dependencies]
-anyhow = "1.0"
+anyhow = { workspace = true }
 northstar-auth-application = { path = "../northstar-auth-application" }
 northstar-roster-core = { path = "../../roster/northstar-roster-core" }
 northstar-runtime = { path = "../../../platform/northstar-runtime" }
 northstar-telemetry = { path = "../../../platform/northstar-telemetry" }
-tokio = { version = "1.43", features = ["macros", "sync", "time"] }
-tokio-util = "0.7"
-tracing = "0.1"
-uuid = { version = "1.12", features = ["v4"] }
+tokio = { workspace = true, features = ["macros", "sync", "time"] }
+tokio-util = { workspace = true }
+tracing = { workspace = true }
+uuid = { workspace = true, features = ["v4"] }
 
 [dev-dependencies]
 northstar-security = { path = "../../../platform/northstar-security" }
-tokio = { version = "1.43", features = ["macros", "rt", "sync", "test-util", "time"] }
+tokio = { workspace = true, features = ["macros", "rt", "sync", "test-util", "time"] }

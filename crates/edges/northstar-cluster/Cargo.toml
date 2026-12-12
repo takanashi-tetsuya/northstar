@@ -8,11 +8,11 @@ description = "Cross-node edge of Northstar: Redis cluster bus, listener, mainte
 publish = false
 
 [dependencies]
-anyhow = "1.0"
-bb8 = "0.9.1"
+anyhow = { workspace = true }
+bb8 = { workspace = true }
 northstar-time = { path = "../../kernel/northstar-time", features = ["serde"] }
-dashmap = "6.1"
-futures = "0.3"
+dashmap = { workspace = true }
+futures = { workspace = true }
 northstar-auth-application = { path = "../../contexts/auth/northstar-auth-application" }
 northstar-config = { path = "../../platform/northstar-config" }
 northstar-delivery-core = { path = "../../contexts/message/northstar-delivery-core" }
@@ -38,20 +38,20 @@ northstar-xep-0359 = { path = "../../kernel/northstar-xep-0359" }
 northstar-xml-builder = { path = "../../kernel/northstar-xml-builder" }
 northstar-xmpp-avatar = { path = "../../kernel/northstar-xmpp-avatar" }
 northstar-xmpp-types = { path = "../../kernel/northstar-xmpp-types" }
-redis = { version = "1.6.0", features = ["tokio-rustls-comp"] }
-roxmltree = "0.20"
-serde = { version = "1.0", features = ["derive"] }
-serde_json = "1.0"
-sha2 = "0.10"
-tokio = { version = "1.43", features = ["full"] }
-tokio-util = { version = "0.7", features = ["rt", "io"] }
-tracing = "0.1"
-uuid = { version = "1.12", features = ["v4", "serde"] }
+redis = { workspace = true }
+roxmltree = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+tokio = { workspace = true, features = ["full"] }
+tokio-util = { workspace = true, features = ["rt", "io"] }
+tracing = { workspace = true }
+uuid = { workspace = true, features = ["v4", "serde"] }
 
 [dev-dependencies]
 northstar-abuse-policy = { path = "../../contexts/abuse/northstar-abuse-policy" }
 northstar-session-postgres = { path = "../../contexts/session/northstar-session-postgres" }
-sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-native-roots", "postgres", "uuid", "json", "migrate", "macros"] }
+sqlx = { workspace = true, features = ["runtime-tokio", "tls-rustls-ring-native-roots", "uuid", "json", "migrate", "macros"] }
 northstar-auth-application = { path = "../../contexts/auth/northstar-auth-application", features = ["test-support"] }
 northstar-message-application = { path = "../../contexts/message/northstar-message-application", features = ["test-support"] }
 northstar-operations-application = { path = "../../contexts/operations/northstar-operations-application", features = ["test-support"] }
@@ -60,4 +60,4 @@ northstar-runtime = { path = "../../platform/northstar-runtime", features = ["te
 northstar-security = { path = "../../platform/northstar-security", features = ["test-support"] }
 northstar-session-application = { path = "../../contexts/session/northstar-session-application", features = ["test-support"] }
 northstar-stream = { path = "../../edges/northstar-stream", features = ["test-support"] }
-tokio = { version = "1.43", features = ["test-util"] }
+tokio = { workspace = true, features = ["test-util"] }

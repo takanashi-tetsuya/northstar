@@ -6,13 +6,13 @@ license = "AGPL-3.0-only"
 publish = false
 
 [dependencies]
-anyhow = "1.0"
-libc = "0.2"
-socket2 = "0.5"
-tokio = { version = "1.43", features = ["full"] }
-tracing = "0.1"
-serde = { version = "1.0", features = ["derive"] }
-serde_json = "1.0"
+anyhow = { workspace = true }
+libc = { workspace = true }
+socket2 = { workspace = true }
+tokio = { workspace = true, features = ["full"] }
+tracing = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
 
 # The saved_replay integration target (tests/saved_replay): Stage 4 and direct
 # saved-case replay, the capture adapters it drives and their controls.
@@ -42,11 +42,11 @@ northstar-stream = { path = "../../crates/edges/northstar-stream", features = ["
 northstar-xml-builder = { path = "../../crates/kernel/northstar-xml-builder" }
 northstar-xmpp-types = { path = "../../crates/kernel/northstar-xmpp-types" }
 northstar-time = { path = "../../crates/kernel/northstar-time", features = ["serde"] }
-sha2 = "0.10"
-dashmap = "6.1"
-futures = "0.3"
-roxmltree = "0.20"
-tokio = { version = "1.43", features = ["full", "test-util"] }
-tokio-util = { version = "0.7", features = ["rt"] }
-uuid = { version = "1.12", features = ["v4", "serde"] }
-zeroize = "1.8"
+sha2 = { workspace = true }
+dashmap = { workspace = true }
+futures = { workspace = true }
+roxmltree = { workspace = true }
+tokio = { workspace = true, features = ["full", "test-util"] }
+tokio-util = { workspace = true, features = ["rt"] }
+uuid = { workspace = true, features = ["v4", "serde"] }
+zeroize = { workspace = true }

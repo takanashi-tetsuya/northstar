@@ -12,9 +12,9 @@ publish = false
 test-support = []
 
 [dependencies]
-anyhow = "1.0"
+anyhow = { workspace = true }
 northstar-time = { path = "../../../kernel/northstar-time", features = ["serde", "postgres"] }
-futures = "0.3"
+futures = { workspace = true }
 northstar-abuse-policy = { path = "../../abuse/northstar-abuse-policy" }
 northstar-federation-core = { path = "../../federation/northstar-federation-core" }
 northstar-message-application = { path = "../northstar-message-application" }
@@ -22,8 +22,8 @@ northstar-message-core = { path = "../northstar-message-core" }
 northstar-postgres = { path = "../../../platform/northstar-postgres" }
 northstar-security = { path = "../../../platform/northstar-security" }
 northstar-xmpp-types = { path = "../../../kernel/northstar-xmpp-types" }
-roxmltree = "0.20"
-sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "postgres", "uuid"] }
-subtle = "2.6"
-thiserror = "2.0"
-uuid = { version = "1.12", features = ["v4", "serde"] }
+roxmltree = { workspace = true }
+sqlx = { workspace = true, features = ["runtime-tokio", "uuid"] }
+subtle = { workspace = true }
+thiserror = { workspace = true }
+uuid = { workspace = true, features = ["v4", "serde"] }

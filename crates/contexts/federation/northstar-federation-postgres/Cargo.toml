@@ -12,17 +12,17 @@ publish = false
 test-support = []
 
 [dependencies]
-anyhow = "1.0"
+anyhow = { workspace = true }
 northstar-federation-application = { path = "../northstar-federation-application" }
 northstar-federation-core = { path = "../northstar-federation-core" }
 northstar-telemetry = { path = "../../../platform/northstar-telemetry" }
 northstar-xep-0359 = { path = "../../../kernel/northstar-xep-0359" }
 northstar-xmpp-types = { path = "../../../kernel/northstar-xmpp-types" }
-roxmltree = "0.20"
-sha2 = "0.10"
-sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "postgres", "uuid"] }
-uuid = { version = "1.12", features = ["v4", "serde"] }
+roxmltree = { workspace = true }
+sha2 = { workspace = true }
+sqlx = { workspace = true, features = ["runtime-tokio", "uuid"] }
+uuid = { workspace = true, features = ["v4", "serde"] }
 
 [dev-dependencies]
 northstar-postgres = { path = "../../../platform/northstar-postgres" }
-tokio = { version = "1.43", features = ["macros", "rt", "sync", "time"] }
+tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }

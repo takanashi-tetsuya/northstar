@@ -8,7 +8,7 @@ description = "Capability-free XEP-0084 avatar namespaces, payload checks, image
 publish = false
 
 [dependencies]
-base64 = "0.22"
+base64 = { workspace = true }
 northstar-xml-builder = { path = "../northstar-xml-builder" }
-roxmltree = "0.20"
-sha1 = "0.10"
+roxmltree = { workspace = true }
+sha1 = { workspace = true }

@@ -13,11 +13,11 @@ publish = false
 test-support = ["northstar-auth-application/test-support", "northstar-session-core/test-support"]
 
 [dependencies]
-anyhow = "1.0"
-base64 = "0.22"
+anyhow = { workspace = true }
+base64 = { workspace = true }
 northstar-time = { path = "../../kernel/northstar-time" }
-dashmap = "6.1"
-futures = "0.3"
+dashmap = { workspace = true }
+futures = { workspace = true }
 northstar-abuse-application = { path = "../../contexts/abuse/northstar-abuse-application" }
 northstar-abuse-policy = { path = "../../contexts/abuse/northstar-abuse-policy" }
 northstar-auth-core = { path = "../../contexts/auth/northstar-auth-core" }
@@ -58,16 +58,16 @@ northstar-xep-core = { path = "../../kernel/northstar-xep-core" }
 northstar-xml-builder = { path = "../../kernel/northstar-xml-builder" }
 northstar-xml-framing = { path = "../../kernel/northstar-xml-framing" }
 northstar-xmpp-types = { path = "../../kernel/northstar-xmpp-types" }
-rand = "0.8"
-roxmltree = "0.20"
-serde_json = "1.0"
-sha2 = "0.10"
-tokio = { version = "1.43", features = ["macros", "sync", "time"] }
-tokio-rustls = "0.26"
-tokio-util = "0.7"
-tracing = "0.1"
-uuid = { version = "1.12", features = ["v4"] }
-zeroize = "1.8"
+rand = { workspace = true }
+roxmltree = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+tokio = { workspace = true, features = ["macros", "sync", "time"] }
+tokio-rustls = { workspace = true }
+tokio-util = { workspace = true }
+tracing = { workspace = true }
+uuid = { workspace = true, features = ["v4"] }
+zeroize = { workspace = true }
 
 [dev-dependencies]
 northstar-abuse-policy = { path = "../../contexts/abuse/northstar-abuse-policy", features = ["test-support"] }
@@ -76,7 +76,7 @@ northstar-config = { path = "../../platform/northstar-config" }
 northstar-message-application = { path = "../../contexts/message/northstar-message-application", features = ["test-support"] }
 northstar-room-application = { path = "../../contexts/room/northstar-room-application", features = ["test-support"] }
 northstar-session-postgres = { path = "../../contexts/session/northstar-session-postgres", features = ["test-support"] }
-serde_json = "1.0"
-tokio = { version = "1.43", features = ["macros", "rt", "sync", "test-util", "time"] }
-tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
-zeroize = "1.8"
+serde_json = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt", "sync", "test-util", "time"] }
+tracing-subscriber = { workspace = true }
+zeroize = { workspace = true }

@@ -8,4 +8,4 @@ description = "Deployment-surface capability model and deterministic dependency 
 publish = false
 
 [dependencies]
-serde = { version = "1", features = ["derive"] }
+serde = { workspace = true, features = ["derive"] }

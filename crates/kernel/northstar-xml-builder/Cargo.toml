@@ -8,10 +8,10 @@ description = "Typed and resource-bounded XML output builder for Northstar"
 publish = false
 
 [dependencies]
-anyhow = "1.0"
+anyhow = { workspace = true }
 northstar-time = { path = "../northstar-time" }
 northstar-xml-framing = { path = "../northstar-xml-framing" }
 northstar-xmpp-types = { path = "../northstar-xmpp-types" }
-roxmltree = "0.20"
-tracing = "0.1"
-uuid = { version = "1.12", features = ["v4"] }
+roxmltree = { workspace = true }
+tracing = { workspace = true }
+uuid = { workspace = true, features = ["v4"] }

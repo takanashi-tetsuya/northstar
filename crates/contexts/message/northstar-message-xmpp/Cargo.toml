@@ -13,7 +13,7 @@ publish = false
 test-support = []
 
 [dependencies]
-anyhow = "1.0"
+anyhow = { workspace = true }
 northstar-time = { path = "../../../kernel/northstar-time" }
 northstar-abuse-policy = { path = "../../abuse/northstar-abuse-policy" }
 northstar-delivery-core = { path = "../northstar-delivery-core" }
@@ -28,17 +28,17 @@ northstar-xep-0357 = { path = "../../../kernel/northstar-xep-0357" }
 northstar-xep-0359 = { path = "../../../kernel/northstar-xep-0359" }
 northstar-xml-builder = { path = "../../../kernel/northstar-xml-builder" }
 northstar-xmpp-types = { path = "../../../kernel/northstar-xmpp-types" }
-roxmltree = "0.20"
-tracing = "0.1"
-uuid = "1.12"
+roxmltree = { workspace = true }
+tracing = { workspace = true }
+uuid = { workspace = true }
 
 [dev-dependencies]
-futures = "0.3"
+futures = { workspace = true }
 northstar-message-application = { path = "../northstar-message-application", features = ["test-support"] }
 northstar-stream = { path = "../../../edges/northstar-stream", features = ["test-support"] }
 northstar-telemetry = { path = "../../../platform/northstar-telemetry" }
 northstar-xep-0016 = { path = "../../../kernel/northstar-xep-0016" }
-serde_json = "1.0"
-tokio = { version = "1.43", features = ["macros", "rt", "sync"] }
-tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
-uuid = { version = "1.12", features = ["v4"] }
+serde_json = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt", "sync"] }
+tracing-subscriber = { workspace = true }
+uuid = { workspace = true, features = ["v4"] }

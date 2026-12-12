@@ -8,9 +8,9 @@ description = "Native client-to-server transports of Northstar: TCP with STARTTL
 publish = false
 
 [dependencies]
-anyhow = "1.0"
-axum = { version = "0.8", features = ["ws", "multipart"] }
-futures = "0.3"
+anyhow = { workspace = true }
+axum = { workspace = true, features = ["ws", "multipart"] }
+futures = { workspace = true }
 northstar-auth-core = { path = "../../contexts/auth/northstar-auth-core" }
 northstar-config = { path = "../../platform/northstar-config" }
 northstar-delivery-core = { path = "../../contexts/message/northstar-delivery-core" }
@@ -20,11 +20,11 @@ northstar-stream = { path = "../../edges/northstar-stream" }
 northstar-telemetry = { path = "../../platform/northstar-telemetry" }
 northstar-xml-builder = { path = "../../kernel/northstar-xml-builder" }
 northstar-xml-framing = { path = "../../kernel/northstar-xml-framing" }
-tokio = { version = "1.43", features = ["full"] }
-tokio-rustls = "0.26"
-tokio-util = { version = "0.7", features = ["rt", "io"] }
-tracing = "0.1"
-uuid = { version = "1.12", features = ["v4", "serde"] }
+tokio = { workspace = true, features = ["full"] }
+tokio-rustls = { workspace = true }
+tokio-util = { workspace = true, features = ["rt", "io"] }
+tracing = { workspace = true }
+uuid = { workspace = true, features = ["v4", "serde"] }
 
 [dev-dependencies]
 northstar-auth-application = { path = "../../contexts/auth/northstar-auth-application", features = ["test-support"] }
@@ -32,5 +32,5 @@ northstar-runtime = { path = "../../platform/northstar-runtime", features = ["te
 northstar-security = { path = "../../platform/northstar-security", features = ["test-support"] }
 northstar-session-application = { path = "../../contexts/session/northstar-session-application" }
 northstar-stream = { path = "../../edges/northstar-stream", features = ["test-support"] }
-roxmltree = "0.20"
-tokio = { version = "1.43", features = ["test-util"] }
+roxmltree = { workspace = true }
+tokio = { workspace = true, features = ["test-util"] }

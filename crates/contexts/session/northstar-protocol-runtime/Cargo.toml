@@ -8,8 +8,8 @@ description = "Transport-neutral in-memory protocol runtime indices, relay state
 publish = false
 
 [dependencies]
-dashmap = "6.1"
+dashmap = { workspace = true }
 northstar-session-core = { path = "../northstar-session-core" }
 northstar-xmpp-types = { path = "../../../kernel/northstar-xmpp-types" }
-tokio = { version = "1.43", features = ["sync", "time"] }
-uuid = { version = "1.12", features = ["v4"] }
+tokio = { workspace = true, features = ["sync", "time"] }
+uuid = { workspace = true, features = ["v4"] }

@@ -20,4 +20,4 @@ worker-ids = []
 
 [dependencies]
 northstar-xep-core = { path = "../northstar-xep-core" }
-roxmltree = "0.20"
+roxmltree = { workspace = true }

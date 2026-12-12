@@ -12,16 +12,16 @@ publish = false
 test-support = []
 
 [dependencies]
-anyhow = "1.0"
+anyhow = { workspace = true }
 northstar-time = { path = "../../../kernel/northstar-time", features = ["postgres"] }
 northstar-auth-core = { path = "../../auth/northstar-auth-core" }
 northstar-postgres = { path = "../../../platform/northstar-postgres" }
 northstar-upload-application = { path = "../northstar-upload-application" }
-serde_json = "1.0"
-sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "postgres", "uuid", "json"] }
-tokio = { version = "1.43", features = ["time"] }
-uuid = { version = "1.12", features = ["v4"] }
-zeroize = "1.8"
+serde_json = { workspace = true }
+sqlx = { workspace = true, features = ["runtime-tokio", "uuid", "json"] }
+tokio = { workspace = true, features = ["time"] }
+uuid = { workspace = true, features = ["v4"] }
+zeroize = { workspace = true }
 
 [dev-dependencies]
-tokio = { version = "1.43", features = ["macros", "rt-multi-thread", "sync", "time"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "time"] }

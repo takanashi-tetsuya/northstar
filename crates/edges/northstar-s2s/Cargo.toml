@@ -8,11 +8,11 @@ description = "Server-to-server transport of Northstar: discovery, TLS identity,
 publish = false
 
 [dependencies]
-anyhow = "1.0"
-base64 = "0.22"
-dashmap = "6.1"
-futures = "0.3"
-hickory-resolver = { version = "0.26.2", default-features = false, features = ["dnssec-aws-lc-rs", "system-config", "tokio"] }
+anyhow = { workspace = true }
+base64 = { workspace = true }
+dashmap = { workspace = true }
+futures = { workspace = true }
+hickory-resolver = { workspace = true }
 northstar-config = { path = "../../platform/northstar-config" }
 northstar-federation-application = { path = "../../contexts/federation/northstar-federation-application" }
 northstar-federation-core = { path = "../../contexts/federation/northstar-federation-core" }
@@ -29,24 +29,24 @@ northstar-xep-0199 = { path = "../../kernel/northstar-xep-0199" }
 northstar-xml-builder = { path = "../../kernel/northstar-xml-builder" }
 northstar-xml-framing = { path = "../../kernel/northstar-xml-framing" }
 northstar-xmpp-types = { path = "../../kernel/northstar-xmpp-types" }
-rand = "0.8"
-roxmltree = "0.20"
-rustls-webpki = "0.103"
-sha1 = "0.10"
-sha2 = "0.10"
-subtle = "2.6"
-thiserror = "2.0"
-tokio = { version = "1.43", features = ["full"] }
-tokio-rustls = "0.26"
-tokio-util = { version = "0.7", features = ["rt", "io"] }
-tracing = "0.1"
-uuid = { version = "1.12", features = ["v4", "serde"] }
-x509-parser = { version = "0.18.1", default-features = false }
+rand = { workspace = true }
+roxmltree = { workspace = true }
+rustls-webpki = { workspace = true }
+sha1 = { workspace = true }
+sha2 = { workspace = true }
+subtle = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["full"] }
+tokio-rustls = { workspace = true }
+tokio-util = { workspace = true, features = ["rt", "io"] }
+tracing = { workspace = true }
+uuid = { workspace = true, features = ["v4", "serde"] }
+x509-parser = { workspace = true }
 
 [dev-dependencies]
 northstar-federation-postgres = { path = "../../contexts/federation/northstar-federation-postgres", features = ["test-support"] }
 northstar-security = { path = "../../platform/northstar-security", features = ["test-support"] }
 northstar-workflows = { path = "../../contexts/workflows/northstar-workflows", features = ["test-support"] }
-openssl = { version = "0.10.81", features = ["vendored"] }
-sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-native-roots", "postgres", "uuid", "json", "migrate", "macros"] }
-tokio = { version = "1.43", features = ["test-util"] }
+openssl = { workspace = true }
+sqlx = { workspace = true, features = ["runtime-tokio", "tls-rustls-ring-native-roots", "uuid", "json", "migrate", "macros"] }
+tokio = { workspace = true, features = ["test-util"] }

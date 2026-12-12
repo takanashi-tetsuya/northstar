@@ -8,10 +8,10 @@ description = "Typed commands, validation rules, and repository contracts for No
 publish = false
 
 [dependencies]
-anyhow = "1.0"
+anyhow = { workspace = true }
 northstar-archive-core = { path = "../northstar-archive-core" }
 northstar-xep-0313 = { path = "../../../kernel/northstar-xep-0313" }
 northstar-xmpp-types = { path = "../../../kernel/northstar-xmpp-types" }
 northstar-time = { path = "../../../kernel/northstar-time" }
-tokio = { version = "1.43", features = ["sync"] }
-uuid = { version = "1.12", features = ["v4"] }
+tokio = { workspace = true, features = ["sync"] }
+uuid = { workspace = true, features = ["v4"] }

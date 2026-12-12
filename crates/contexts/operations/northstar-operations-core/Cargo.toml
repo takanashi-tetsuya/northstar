@@ -8,9 +8,9 @@ description = "Pure contracts of Northstar's API command idempotency and operato
 publish = false
 
 [dependencies]
-anyhow = "1.0"
+anyhow = { workspace = true }
 northstar-abuse-policy = { path = "../../abuse/northstar-abuse-policy" }
 northstar-auth-core = { path = "../../auth/northstar-auth-core" }
-serde_json = "1.0"
-sha2 = "0.10"
-uuid = { version = "1.12", features = ["v4"] }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+uuid = { workspace = true, features = ["v4"] }

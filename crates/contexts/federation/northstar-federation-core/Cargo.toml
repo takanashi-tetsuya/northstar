@@ -8,13 +8,13 @@ description = "Capability-free XMPP S2S federation and outbox domain models and 
 publish = false
 
 [dependencies]
-anyhow = "1.0"
-base64 = "0.22"
+anyhow = { workspace = true }
+base64 = { workspace = true }
 northstar-time = { path = "../../../kernel/northstar-time", features = ["serde"] }
-hmac = "0.12"
+hmac = { workspace = true }
 northstar-xml-builder = { path = "../../../kernel/northstar-xml-builder" }
 northstar-xmpp-types = { path = "../../../kernel/northstar-xmpp-types" }
-roxmltree = "0.20"
-serde = { version = "1.0", features = ["derive"] }
-sha2 = "0.10"
-uuid = { version = "1.12", features = ["v4", "serde"] }
+roxmltree = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+sha2 = { workspace = true }
+uuid = { workspace = true, features = ["v4", "serde"] }

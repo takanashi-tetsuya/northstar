@@ -10,20 +10,20 @@ publish = false
 doctest = false
 
 [dev-dependencies]
-anyhow = "1.0"
-axum = { version = "0.8", features = ["ws", "multipart"] }
-base64 = "0.22"
-futures = "0.3"
-rand = "0.8"
-ring = "0.17.14"
-roxmltree = "0.20"
-serde_json = "1.0"
-sha2 = "0.10"
-sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-native-roots", "postgres", "uuid", "json", "migrate", "macros"] }
-tokio = { version = "1.43", features = ["full", "test-util"] }
-tokio-rustls = "0.26"
-uuid = { version = "1.12", features = ["v4", "serde"] }
-zeroize = "1.8"
+anyhow = { workspace = true }
+axum = { workspace = true, features = ["ws", "multipart"] }
+base64 = { workspace = true }
+futures = { workspace = true }
+rand = { workspace = true }
+ring = { workspace = true }
+roxmltree = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+sqlx = { workspace = true, features = ["runtime-tokio", "tls-rustls-ring-native-roots", "uuid", "json", "migrate", "macros"] }
+tokio = { workspace = true, features = ["full", "test-util"] }
+tokio-rustls = { workspace = true }
+uuid = { workspace = true, features = ["v4", "serde"] }
+zeroize = { workspace = true }
 northstar-abuse-application = { path = "../../crates/contexts/abuse/northstar-abuse-application", features = ["test-support"] }
 northstar-abuse-policy = { path = "../../crates/contexts/abuse/northstar-abuse-policy", features = ["test-support"] }
 northstar-abuse-postgres = { path = "../../crates/contexts/abuse/northstar-abuse-postgres" }

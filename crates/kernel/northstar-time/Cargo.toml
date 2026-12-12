@@ -13,9 +13,9 @@ serde = ["dep:serde"]
 postgres = ["dep:sqlx"]
 
 [dependencies]
-time = { version = "0.3.55", default-features = false, features = ["std", "large-dates"] }
-serde = { version = "1.0", optional = true }
-sqlx = { version = "0.9", default-features = false, features = ["postgres"], optional = true }
+time = { workspace = true }
+serde = { workspace = true, optional = true }
+sqlx = { workspace = true, optional = true }
 
 [dev-dependencies]
-serde_json = "1.0"
+serde_json = { workspace = true }

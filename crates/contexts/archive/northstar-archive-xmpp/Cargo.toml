@@ -8,7 +8,7 @@ description = "XEP-0313 message archive management handlers of client sessions f
 publish = false
 
 [dependencies]
-anyhow = "1.0"
+anyhow = { workspace = true }
 northstar-time = { path = "../../../kernel/northstar-time" }
 northstar-archive-application = { path = "../northstar-archive-application" }
 northstar-archive-core = { path = "../northstar-archive-core" }
@@ -18,5 +18,5 @@ northstar-xep-0313 = { path = "../../../kernel/northstar-xep-0313" }
 northstar-xep-0359 = { path = "../../../kernel/northstar-xep-0359" }
 northstar-xml-builder = { path = "../../../kernel/northstar-xml-builder" }
 northstar-xmpp-types = { path = "../../../kernel/northstar-xmpp-types" }
-roxmltree = "0.20"
-uuid = { version = "1.12", features = ["v4"] }
+roxmltree = { workspace = true }
+uuid = { workspace = true, features = ["v4"] }

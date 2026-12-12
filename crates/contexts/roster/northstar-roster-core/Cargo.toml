@@ -9,5 +9,5 @@ publish = false
 
 [dependencies]
 northstar-time = { path = "../../../kernel/northstar-time" }
-serde = { version = "1.0", features = ["derive"] }
-uuid = { version = "1.12", features = ["v4", "serde"] }
+serde = { workspace = true, features = ["derive"] }
+uuid = { workspace = true, features = ["v4", "serde"] }

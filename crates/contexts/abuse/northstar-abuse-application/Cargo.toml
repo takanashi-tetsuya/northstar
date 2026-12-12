@@ -12,20 +12,20 @@ publish = false
 test-support = []
 
 [dependencies]
-anyhow = "1.0"
-base64 = "0.22"
+anyhow = { workspace = true }
+base64 = { workspace = true }
 northstar-time = { path = "../../../kernel/northstar-time", features = ["serde"] }
-dashmap = "6.1"
+dashmap = { workspace = true }
 northstar-abuse-policy = { path = "../northstar-abuse-policy" }
-rand = "0.8"
-serde_json = "1.0"
-sha2 = "0.10"
-subtle = "2.6"
-tokio = { version = "1.43", features = ["sync"] }
-tracing = "0.1"
-uuid = { version = "1.12", features = ["v4", "serde"] }
-zeroize = "1.8"
+rand = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+subtle = { workspace = true }
+tokio = { workspace = true, features = ["sync"] }
+tracing = { workspace = true }
+uuid = { workspace = true, features = ["v4", "serde"] }
+zeroize = { workspace = true }
 
 [dev-dependencies]
 northstar-abuse-policy = { path = "../northstar-abuse-policy", features = ["test-support"] }
-tokio = { version = "1.43", features = ["macros", "rt-multi-thread", "sync", "time"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "time"] }

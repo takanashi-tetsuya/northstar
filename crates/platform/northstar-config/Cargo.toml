@@ -12,11 +12,11 @@ publish = false
 test-support = []
 
 [dependencies]
-anyhow = "1.0"
-axum = { version = "0.8", features = ["ws", "multipart"] }
+anyhow = { workspace = true }
+axum = { workspace = true, features = ["ws", "multipart"] }
 northstar-time = { path = "../../kernel/northstar-time", features = ["serde"] }
-dotenvy = "0.15"
-envy = "0.4.2"
+dotenvy = { workspace = true }
+envy = { workspace = true }
 northstar-security = { path = "../northstar-security" }
 northstar-web-surface = { path = "../northstar-web-surface" }
 northstar-xep-catalog = { path = "../../kernel/northstar-xep-catalog" }
@@ -24,12 +24,12 @@ northstar-xep-core = { path = "../../kernel/northstar-xep-core" }
 northstar-xep-0199 = { path = "../../kernel/northstar-xep-0199" }
 northstar-xep-0363 = { path = "../../kernel/northstar-xep-0363" }
 northstar-xmpp-types = { path = "../../kernel/northstar-xmpp-types" }
-redis = { version = "1.6.0", features = ["tokio-rustls-comp"] }
-serde = { version = "1.0", features = ["derive"] }
-serde_json = "1.0"
-sha2 = "0.10"
-subtle = "2.6"
-zeroize = "1.8"
+redis = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+subtle = { workspace = true }
+zeroize = { workspace = true }
 
 [dev-dependencies]
-uuid = { version = "1.12", features = ["v4", "serde"] }
+uuid = { workspace = true, features = ["v4", "serde"] }

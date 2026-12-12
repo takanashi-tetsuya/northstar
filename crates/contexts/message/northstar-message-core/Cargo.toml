@@ -12,7 +12,7 @@ publish = false
 test-support = []
 
 [dependencies]
-base64 = "0.22"
+base64 = { workspace = true }
 northstar-time = { path = "../../../kernel/northstar-time" }
 northstar-abuse-policy = { path = "../../abuse/northstar-abuse-policy" }
 northstar-delivery-core = { path = "../northstar-delivery-core" }
@@ -28,6 +28,6 @@ northstar-xep-0461 = { path = "../../../kernel/northstar-xep-0461" }
 northstar-xep-catalog = { path = "../../../kernel/northstar-xep-catalog" }
 northstar-xml-builder = { path = "../../../kernel/northstar-xml-builder" }
 northstar-xmpp-types = { path = "../../../kernel/northstar-xmpp-types" }
-roxmltree = "0.20"
-uuid = "1.12"
+roxmltree = { workspace = true }
+uuid = { workspace = true }
 northstar-federation-core = { path = "../../federation/northstar-federation-core" }

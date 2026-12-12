@@ -12,21 +12,21 @@ publish = false
 test-support = []
 
 [dependencies]
-anyhow = "1.0"
+anyhow = { workspace = true }
 northstar-time = { path = "../../../kernel/northstar-time", features = ["serde", "postgres"] }
 northstar-pubsub-application = { path = "../northstar-pubsub-application" }
 northstar-pubsub-core = { path = "../northstar-pubsub-core" }
 northstar-telemetry = { path = "../../../platform/northstar-telemetry" }
 northstar-xep-0060 = { path = "../../../kernel/northstar-xep-0060" }
 northstar-xmpp-types = { path = "../../../kernel/northstar-xmpp-types" }
-serde = { version = "1.0", features = ["derive"] }
-sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "postgres", "uuid"] }
-thiserror = "2.0"
-tokio = { version = "1.43", features = ["rt", "sync", "time"] }
-uuid = { version = "1.12", features = ["v4"] }
+serde = { workspace = true, features = ["derive"] }
+sqlx = { workspace = true, features = ["runtime-tokio", "uuid"] }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["rt", "sync", "time"] }
+uuid = { workspace = true, features = ["v4"] }
 
 [dev-dependencies]
-futures = "0.3"
+futures = { workspace = true }
 northstar-postgres = { path = "../../../platform/northstar-postgres" }
-tokio = { version = "1.43", features = ["macros", "rt-multi-thread", "sync", "time"] }
-tokio-util = { version = "0.7", features = ["rt"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "time"] }
+tokio-util = { workspace = true, features = ["rt"] }

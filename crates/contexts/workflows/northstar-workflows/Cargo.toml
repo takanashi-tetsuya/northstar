@@ -12,8 +12,8 @@ publish = false
 test-support = ["northstar-room-postgres/test-support", "northstar-roster-postgres/test-support"]
 
 [dependencies]
-anyhow = "1.0"
-base64 = "0.22"
+anyhow = { workspace = true }
+base64 = { workspace = true }
 northstar-time = { path = "../../../kernel/northstar-time", features = ["serde", "postgres"] }
 northstar-abuse-application = { path = "../../abuse/northstar-abuse-application" }
 northstar-abuse-policy = { path = "../../abuse/northstar-abuse-policy" }
@@ -56,21 +56,21 @@ northstar-xep-0060 = { path = "../../../kernel/northstar-xep-0060" }
 northstar-xml-builder = { path = "../../../kernel/northstar-xml-builder" }
 northstar-xmpp-avatar = { path = "../../../kernel/northstar-xmpp-avatar" }
 northstar-xmpp-types = { path = "../../../kernel/northstar-xmpp-types" }
-roxmltree = "0.20"
-serde = { version = "1.0", features = ["derive"] }
-serde_json = "1.0"
-sha2 = "0.10"
-subtle = "2.6"
-thiserror = "2.0"
-tokio = { version = "1.43", features = ["macros", "rt", "sync", "time"] }
-tokio-util = "0.7"
-tracing = "0.1"
-sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "postgres", "uuid", "json", "macros"] }
-zeroize = "1.8"
-uuid = { version = "1.12", features = ["v4", "serde"] }
+roxmltree = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+subtle = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
+tokio-util = { workspace = true }
+tracing = { workspace = true }
+sqlx = { workspace = true, features = ["runtime-tokio", "uuid", "json", "macros"] }
+zeroize = { workspace = true }
+uuid = { workspace = true, features = ["v4", "serde"] }
 
 [dev-dependencies]
-futures = "0.3"
+futures = { workspace = true }
 northstar-auth-application = { path = "../../auth/northstar-auth-application", features = ["test-support"] }
 northstar-auth-postgres = { path = "../../auth/northstar-auth-postgres", features = ["test-support"] }
 northstar-operations-postgres = { path = "../../operations/northstar-operations-postgres", features = ["test-support"] }
@@ -78,4 +78,4 @@ northstar-pubsub-postgres = { path = "../../pubsub/northstar-pubsub-postgres", f
 northstar-room-postgres = { path = "../../room/northstar-room-postgres", features = ["test-support"] }
 northstar-roster-postgres = { path = "../../roster/northstar-roster-postgres", features = ["test-support"] }
 northstar-session-postgres = { path = "../../session/northstar-session-postgres", features = ["test-support"] }
-tokio = { version = "1.43", features = ["macros", "rt", "rt-multi-thread"] }
+tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread"] }

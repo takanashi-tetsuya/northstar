@@ -8,18 +8,18 @@ description = "Typed commands, validation rules, and application boundaries for 
 publish = false
 
 [dependencies]
-anyhow = "1.0"
-futures = "0.3"
+anyhow = { workspace = true }
+futures = { workspace = true }
 northstar-auth-core = { path = "../../auth/northstar-auth-core" }
 northstar-runtime = { path = "../../../platform/northstar-runtime" }
 northstar-telemetry = { path = "../../../platform/northstar-telemetry" }
 northstar-upload-core = { path = "../northstar-upload-core" }
-sha2 = "0.10"
-thiserror = "2.0"
-tokio = { version = "1.43", features = ["macros", "rt", "sync", "time"] }
-tokio-util = "0.7"
-tracing = "0.1"
-uuid = { version = "1.12", features = ["v4"] }
+sha2 = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
+tokio-util = { workspace = true }
+tracing = { workspace = true }
+uuid = { workspace = true, features = ["v4"] }
 
 [dev-dependencies]
-tokio = { version = "1.43", features = ["macros", "rt", "test-util", "time"] }
+tokio = { workspace = true, features = ["macros", "rt", "test-util", "time"] }

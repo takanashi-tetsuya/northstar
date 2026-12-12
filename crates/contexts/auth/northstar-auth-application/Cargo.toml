@@ -12,8 +12,8 @@ publish = false
 test-support = ["northstar-session-core/test-support"]
 
 [dependencies]
-anyhow = "1.0"
-base64 = "0.22"
+anyhow = { workspace = true }
+base64 = { workspace = true }
 northstar-time = { path = "../../../kernel/northstar-time", features = ["serde"] }
 northstar-abuse-policy = { path = "../../abuse/northstar-abuse-policy" }
 northstar-archive-core = { path = "../../archive/northstar-archive-core" }
@@ -23,15 +23,15 @@ northstar-roster-core = { path = "../../roster/northstar-roster-core" }
 northstar-security = { path = "../../../platform/northstar-security" }
 northstar-session-core = { path = "../../session/northstar-session-core" }
 northstar-telemetry = { path = "../../../platform/northstar-telemetry" }
-serde = { version = "1.0", features = ["derive"] }
-serde_json = "1.0"
-thiserror = "2.0"
-tracing = "0.1"
-uuid = { version = "1.12", features = ["v4", "serde"] }
-webauthn-rs = { version = "0.5.5", default-features = false, features = ["danger-allow-state-serialisation"] }
-zeroize = "1.8"
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+uuid = { workspace = true, features = ["v4", "serde"] }
+webauthn-rs = { workspace = true }
+zeroize = { workspace = true }
 
 [dev-dependencies]
-ring = "0.17.14"
-sha2 = "0.10"
-tokio = { version = "1.43", features = ["macros", "rt-multi-thread", "sync", "time"] }
+ring = { workspace = true }
+sha2 = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "time"] }

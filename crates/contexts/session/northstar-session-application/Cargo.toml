@@ -12,9 +12,9 @@ publish = false
 test-support = ["northstar-session-core/test-support"]
 
 [dependencies]
-anyhow = "1.0"
+anyhow = { workspace = true }
 northstar-time = { path = "../../../kernel/northstar-time", features = ["serde"] }
-dashmap = "6.1"
+dashmap = { workspace = true }
 northstar-auth-core = { path = "../../auth/northstar-auth-core" }
 northstar-config = { path = "../../../platform/northstar-config" }
 northstar-delivery-core = { path = "../../message/northstar-delivery-core" }
@@ -26,14 +26,14 @@ northstar-session-core = { path = "../northstar-session-core" }
 northstar-telemetry = { path = "../../../platform/northstar-telemetry" }
 northstar-xml-builder = { path = "../../../kernel/northstar-xml-builder" }
 northstar-xmpp-types = { path = "../../../kernel/northstar-xmpp-types" }
-serde = { version = "1.0", features = ["derive"] }
-serde_json = "1.0"
-tokio = { version = "1.43", features = ["rt", "sync", "time"] }
-tokio-util = "0.7"
-tracing = "0.1"
-uuid = { version = "1.12", features = ["v4", "serde"] }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+tokio = { workspace = true, features = ["rt", "sync", "time"] }
+tokio-util = { workspace = true }
+tracing = { workspace = true }
+uuid = { workspace = true, features = ["v4", "serde"] }
 
 [dev-dependencies]
 northstar-time = { path = "../../../kernel/northstar-time" }
-futures = "0.3"
-tokio = { version = "1.43", features = ["macros", "rt", "sync", "test-util", "time"] }
+futures = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt", "sync", "test-util", "time"] }

@@ -19,8 +19,11 @@ pub enum AttemptDisposition {
     ProofFailure,
     /// A FAST proof that matched no live token: the token lapsed, predates a
     /// credential change, or its account is unknown or disabled. The client
-    /// is told to fall back to its password. Every such refusal reads and is
-    /// charged the same, so FAST is not an account-existence oracle.
+    /// is told to fall back to its password. Every such refusal reads the
+    /// same and none is charged, so FAST is not an account-existence oracle
+    /// and a client whose token lapsed is not locked out of its password
+    /// fallback. A FAST proof cannot guess a password, so there is nothing
+    /// for the budget to slow down.
     CredentialsExpired,
     /// The stored credential could not be reproduced: an operator-key
     /// mismatch or durable corruption, never a client error.
@@ -68,10 +71,7 @@ impl AttemptDisposition {
     /// Whether the attempt charges the pre-authentication abuse budget of its
     /// client address and claimed account, exactly once.
     pub fn charges_login_failure(self) -> bool {
-        matches!(
-            self,
-            Self::IdentityMismatch | Self::ProofFailure | Self::CredentialsExpired
-        )
+        matches!(self, Self::IdentityMismatch | Self::ProofFailure)
     }
 }
 

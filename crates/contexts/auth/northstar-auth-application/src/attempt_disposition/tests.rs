@@ -59,7 +59,7 @@ fn fast_refusals_do_not_reveal_whether_the_account_exists() {
     let dispositions = refusals.iter().map(AttemptDisposition::of_fast);
     for disposition in dispositions {
         assert_eq!(disposition, AttemptDisposition::CredentialsExpired);
-        assert!(disposition.charges_login_failure());
+        assert!(!disposition.charges_login_failure());
     }
 }
 
@@ -69,7 +69,7 @@ fn only_a_mismatched_identity_or_a_refused_proof_is_charged() {
     for (disposition, charged) in [
         (IdentityMismatch, true),
         (ProofFailure, true),
-        (CredentialsExpired, true),
+        (CredentialsExpired, false),
         (IntegrityFailure, false),
         (BackendFailure, false),
         (Authenticated, false),

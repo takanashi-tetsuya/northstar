@@ -151,7 +151,7 @@ async fn fast_charges_a_mismatched_identity_without_consulting_the_token() {
 }
 
 #[tokio::test]
-async fn a_fast_proof_without_a_live_token_asks_for_the_password_and_is_charged() {
+async fn a_fast_proof_without_a_live_token_asks_for_the_password_without_a_charge() {
     let host = TestHost::recording_authentication();
     let (session, reply) = sasl2(
         &host,
@@ -166,14 +166,13 @@ async fn a_fast_proof_without_a_live_token_asks_for_the_password_and_is_charged(
         crate::wire::sasl2::failure_xml("credentials-expired", None)
     );
     assert!(session.authenticated.is_none());
-    // An unknown account reads the same, so the refusal must cost the same.
+    // An unknown account reads the same, and neither is charged.
     assert_eq!(
         events(&host),
         [
             "authentication timer",
             "advance_requirement",
-            "authenticate_fast",
-            "record_failure"
+            "authenticate_fast"
         ]
     );
 }

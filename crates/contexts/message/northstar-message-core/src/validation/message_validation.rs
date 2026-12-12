@@ -621,8 +621,12 @@ pub(super) fn validate_reactions(root: Node<'_, '_>) -> Result<(), &'static str>
 pub(super) fn validate_reply(root: Node<'_, '_>) -> Result<(), &'static str> {
     if let Some(reply) = northstar_xep_0461::parse_message(root).map_err(|_| "bad-request")? {
         // Canonical JID parsing is a server identity policy, deliberately kept
-        // outside the capability-free wire crate.
-        if northstar_xmpp_types::jid::CanonicalJid::parse(reply.to()).is_err() {
+        // outside the capability-free wire crate. XEP-0461 makes `to` a
+        // SHOULD, so only an address the sender included is checked.
+        if reply
+            .to()
+            .is_some_and(|to| northstar_xmpp_types::jid::CanonicalJid::parse(to).is_err())
+        {
             return Err("bad-request");
         }
     }

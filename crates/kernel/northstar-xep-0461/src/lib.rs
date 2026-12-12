@@ -13,7 +13,7 @@
 //! (required non-empty values, length limits, absence of Unicode whitespace and control
 //! characters, and XML-legal scalar values).
 //!
-//! The server adapter MUST pass the returned `to` target string through its canonical
+//! When the optional `to` attribute is present, the server adapter MUST pass it through its canonical
 //! RFC 7622 JID parser and PRECIS profiles before making routing, authorization, or
 //! storage decisions.
 
@@ -42,24 +42,25 @@ pub static DESCRIPTOR: ExtensionDescriptor = ExtensionDescriptor {
 /// A typed XEP-0461 Message Reply advisory reference.
 ///
 /// The `to` field contains the raw target address attribute extracted from the wire.
-/// The server adapter MUST parse and validate this value with its canonical RFC 7622 JID
-/// authority before routing or authorization.
+/// XEP-0461 says a reply SHOULD carry it, so it may be absent. When present, the server
+/// adapter MUST parse and validate it with its canonical RFC 7622 JID authority before
+/// routing or authorization.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MessageReply<'a> {
-    /// The target recipient or author address attribute being referenced.
-    pub to: &'a str,
+    /// The author address of the referenced message, when the sender included one.
+    pub to: Option<&'a str>,
     /// The target message identifier being referenced.
     pub id: &'a str,
 }
 
 impl<'a> MessageReply<'a> {
     /// Construct a new [`MessageReply`] advisory reference.
-    pub const fn new(to: &'a str, id: &'a str) -> Self {
+    pub const fn new(to: Option<&'a str>, id: &'a str) -> Self {
         Self { to, id }
     }
 
-    /// The target address being referenced.
-    pub const fn to(self) -> &'a str {
+    /// The author address being referenced, when the sender included one.
+    pub const fn to(self) -> Option<&'a str> {
         self.to
     }
 
@@ -93,7 +94,6 @@ pub enum ValidationError {
     ElementHasContent,
     MissingId,
     InvalidId,
-    MissingTo,
     InvalidTo,
     InvalidReplyAttributes,
     UnexpectedNamespace,
@@ -122,12 +122,6 @@ impl fmt::Display for ValidationError {
                 write!(
                     formatter,
                     "reply 'id' attribute is empty, oversized, or contains control characters"
-                )
-            }
-            Self::MissingTo => {
-                write!(
-                    formatter,
-                    "reply element is missing required 'to' attribute"
                 )
             }
             Self::InvalidTo => {
@@ -198,8 +192,11 @@ pub fn parse_reply_element<'a, 'input>(
         return Err(ValidationError::ElementHasContent);
     }
 
-    let to = node.attribute("to").ok_or(ValidationError::MissingTo)?;
-    validate_to_attribute(to).map_err(|()| ValidationError::InvalidTo)?;
+    // XEP-0461 makes `to` a SHOULD: a reply that omits it is still valid.
+    let to = node.attribute("to");
+    if let Some(to) = to {
+        validate_to_attribute(to).map_err(|()| ValidationError::InvalidTo)?;
+    }
 
     let id = node.attribute("id").ok_or(ValidationError::MissingId)?;
     validate_identifier(id).map_err(|()| ValidationError::InvalidId)?;
@@ -239,7 +236,8 @@ pub fn parse_message<'a, 'input>(
 
 /// Build an XML string for the `<reply/>` element per XEP-0461.
 ///
-/// Both `to` and `id` are required, non-empty, and bounded. All attribute values are XML-escaped.
+/// This builder always writes the recommended `to` attribute. Both values must be non-empty
+/// and bounded. All attribute values are XML-escaped.
 pub fn build_reply(to: &str, id: &str) -> Result<String, ValidationError> {
     validate_to_attribute(to).map_err(|()| ValidationError::InvalidTo)?;
     validate_identifier(id).map_err(|()| ValidationError::InvalidId)?;
@@ -257,12 +255,12 @@ mod tests {
 
     #[derive(Debug, Eq, PartialEq)]
     enum OwnedReply {
-        Reply { to: String, id: String },
+        Reply { to: Option<String>, id: String },
     }
 
     fn to_owned(reply: MessageReply<'_>) -> OwnedReply {
         OwnedReply::Reply {
-            to: reply.to.to_owned(),
+            to: reply.to.map(str::to_owned),
             id: reply.id.to_owned(),
         }
     }
@@ -282,21 +280,21 @@ mod tests {
         assert_eq!(
             parse("<message id='msg-2'><reply xmlns='urn:xmpp:reply:0' to='juliet@capulet.lit' id='msg-1'/></message>"),
             Ok(Some(OwnedReply::Reply {
-                to: "juliet@capulet.lit".to_owned(),
+                to: Some("juliet@capulet.lit".to_owned()),
                 id: "msg-1".to_owned()
             }))
         );
         assert_eq!(
             parse("<message id='msg-3'><reply xmlns='urn:xmpp:reply:0' to='juliet@capulet.lit/balcony' id='msg-1'/></message>"),
             Ok(Some(OwnedReply::Reply {
-                to: "juliet@capulet.lit/balcony".to_owned(),
+                to: Some("juliet@capulet.lit/balcony".to_owned()),
                 id: "msg-1".to_owned()
             }))
         );
         assert_eq!(
             parse("<message id='msg-4'><reply xmlns='urn:xmpp:reply:0' to='conference.domain.lit' id='msg-1'/></message>"),
             Ok(Some(OwnedReply::Reply {
-                to: "conference.domain.lit".to_owned(),
+                to: Some("conference.domain.lit".to_owned()),
                 id: "msg-1".to_owned()
             }))
         );
@@ -310,35 +308,35 @@ mod tests {
                 "<message><reply xmlns='urn:xmpp:reply:0' to='juliet@élan.lit' id='m1'/></message>"
             ),
             Ok(Some(OwnedReply::Reply {
-                to: "juliet@élan.lit".to_owned(),
+                to: Some("juliet@élan.lit".to_owned()),
                 id: "m1".to_owned()
             }))
         );
         assert_eq!(
             parse("<message><reply xmlns='urn:xmpp:reply:0' to='user@тест.example.com' id='m2'/></message>"),
             Ok(Some(OwnedReply::Reply {
-                to: "user@тест.example.com".to_owned(),
+                to: Some("user@тест.example.com".to_owned()),
                 id: "m2".to_owned()
             }))
         );
         assert_eq!(
             parse("<message><reply xmlns='urn:xmpp:reply:0' to='ユーザー@ドメイン.jp/リソース' id='m3'/></message>"),
             Ok(Some(OwnedReply::Reply {
-                to: "ユーザー@ドメイン.jp/リソース".to_owned(),
+                to: Some("ユーザー@ドメイン.jp/リソース".to_owned()),
                 id: "m3".to_owned()
             }))
         );
         assert_eq!(
             parse("<message><reply xmlns='urn:xmpp:reply:0' to='عمر@مثال.إختبار/بوابة' id='m4'/></message>"),
             Ok(Some(OwnedReply::Reply {
-                to: "عمر@مثال.إختبار/بوابة".to_owned(),
+                to: Some("عمر@مثال.إختبار/بوابة".to_owned()),
                 id: "m4".to_owned()
             }))
         );
         assert_eq!(
             parse("<message><reply xmlns='urn:xmpp:reply:0' to='münchen@münchen.de' id='m5'/></message>"),
             Ok(Some(OwnedReply::Reply {
-                to: "münchen@münchen.de".to_owned(),
+                to: Some("münchen@münchen.de".to_owned()),
                 id: "m5".to_owned()
             }))
         );
@@ -347,21 +345,21 @@ mod tests {
         assert_eq!(
             parse("<message><reply xmlns='urn:xmpp:reply:0' to='romeo@[127.0.0.1]' id='m6'/></message>"),
             Ok(Some(OwnedReply::Reply {
-                to: "romeo@[127.0.0.1]".to_owned(),
+                to: Some("romeo@[127.0.0.1]".to_owned()),
                 id: "m6".to_owned()
             }))
         );
         assert_eq!(
             parse("<message><reply xmlns='urn:xmpp:reply:0' to='romeo@[IPv6:::1]' id='m7'/></message>"),
             Ok(Some(OwnedReply::Reply {
-                to: "romeo@[IPv6:::1]".to_owned(),
+                to: Some("romeo@[IPv6:::1]".to_owned()),
                 id: "m7".to_owned()
             }))
         );
         assert_eq!(
             parse("<message><reply xmlns='urn:xmpp:reply:0' to='room%muc.example.com@gateway.domain.org/nick' id='m8'/></message>"),
             Ok(Some(OwnedReply::Reply {
-                to: "room%muc.example.com@gateway.domain.org/nick".to_owned(),
+                to: Some("room%muc.example.com@gateway.domain.org/nick".to_owned()),
                 id: "m8".to_owned()
             }))
         );
@@ -399,10 +397,15 @@ mod tests {
     }
 
     #[test]
-    fn rejects_missing_to_or_id_attribute() {
+    fn accepts_missing_to_but_rejects_missing_id_attribute() {
+        // XEP-0461 section 3: the reply SHOULD have a 'to' attribute, and
+        // MUST have an 'id' attribute.
         assert_eq!(
             parse("<message><reply xmlns='urn:xmpp:reply:0' id='m1'/></message>"),
-            Err(ValidationError::MissingTo)
+            Ok(Some(OwnedReply::Reply {
+                to: None,
+                id: "m1".to_owned()
+            }))
         );
         assert_eq!(
             parse("<message><reply xmlns='urn:xmpp:reply:0' to='juliet@capulet.lit'/></message>"),
@@ -495,7 +498,7 @@ mod tests {
         assert_eq!(
             parse("<message><reply xmlns='urn:xmpp:reply:0' to='juliet@capulet.lit' id='m1'>  \n\t  </reply></message>"),
             Ok(Some(OwnedReply::Reply {
-                to: "juliet@capulet.lit".to_owned(),
+                to: Some("juliet@capulet.lit".to_owned()),
                 id: "m1".to_owned()
             }))
         );
@@ -527,7 +530,7 @@ mod tests {
         assert_eq!(
             parsed,
             OwnedReply::Reply {
-                to: to.to_owned(),
+                to: Some(to.to_owned()),
                 id: id.to_owned()
             }
         );
@@ -542,7 +545,7 @@ mod tests {
         assert_eq!(
             parsed,
             OwnedReply::Reply {
-                to: to.to_owned(),
+                to: Some(to.to_owned()),
                 id: id.to_owned(),
             }
         );
@@ -588,8 +591,8 @@ mod tests {
 
     #[test]
     fn message_reply_classification_and_routing_policy() {
-        let reply = MessageReply::new("juliet@capulet.lit", "msg-100");
-        assert_eq!(reply.to(), "juliet@capulet.lit");
+        let reply = MessageReply::new(Some("juliet@capulet.lit"), "msg-100");
+        assert_eq!(reply.to(), Some("juliet@capulet.lit"));
         assert_eq!(reply.id(), "msg-100");
         assert!(reply.is_advisory_reference());
         assert_eq!(reply.routing_policy(), RoutingPolicy::AdvisoryReference);
@@ -626,10 +629,6 @@ mod tests {
         assert_eq!(
             ValidationError::InvalidId.to_string(),
             "reply 'id' attribute is empty, oversized, or contains control characters"
-        );
-        assert_eq!(
-            ValidationError::MissingTo.to_string(),
-            "reply element is missing required 'to' attribute"
         );
         assert_eq!(
             ValidationError::InvalidTo.to_string(),

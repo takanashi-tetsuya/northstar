@@ -128,6 +128,14 @@ fn enabled_message_extensions_delegate_wire_validation_to_their_crates() {
         validate_routed_message(malformed.root_element(), &enabled),
         Err("bad-request")
     );
+    // XEP-0461 makes the reply 'to' attribute a SHOULD; a reply without it
+    // must still route instead of bouncing with bad-request.
+    let without_to =
+        Document::parse("<message><reply xmlns='urn:xmpp:reply:0' id='m1'/></message>").unwrap();
+    assert_eq!(
+        validate_routed_message(without_to.root_element(), &enabled),
+        Ok(())
+    );
 }
 
 #[test]

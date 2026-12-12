@@ -485,6 +485,9 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   projection plan, or bind a delivery the intent did not request. Upgrade
   every node together: an older node fails personal retractions once grants
   are reconciled.
+- Accept XEP-0461 message replies that omit the `to` attribute. The
+  specification only recommends it, and such replies were rejected with
+  `bad-request`. A `to` that is present is still checked as a JID.
 
 ## [0.2.0] - Release notes (publication date: GitHub Releases)
 

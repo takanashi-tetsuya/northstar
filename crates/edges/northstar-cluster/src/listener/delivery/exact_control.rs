@@ -137,7 +137,7 @@ impl<A: crate::ClusterAdapters> crate::listener_dispatch::ClusterListenerDispatc
 
         let ListenerStep::Next(ListenerCommand {
             target, mut turn, ..
-        }) = prepare_listener_command(admission, json, crate::DELIVERY_CONTRACT_PROTOCOL_VERSION)
+        }) = prepare_listener_command(admission, json)
         else {
             return None;
         };
@@ -171,7 +171,7 @@ impl<A: crate::ClusterAdapters> crate::listener_dispatch::ClusterListenerDispatc
         use super::super::{envelope::prepare_listener_command, ListenerCommand};
         let ListenerStep::Next(ListenerCommand {
             target, mut turn, ..
-        }) = prepare_listener_command(admission, json, crate::DELIVERY_CONTRACT_PROTOCOL_VERSION)
+        }) = prepare_listener_command(admission, json)
         else {
             return None;
         };

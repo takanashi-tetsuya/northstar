@@ -14,18 +14,6 @@ impl northstar_room_application::muc_service::MucWakePort for ClusterManager {
 }
 
 impl ClusterManager {
-    /// Reconcile disposable Redis room indexes without consulting them for
-    /// authority. Both the stable node lease and the exact process-instance
-    /// lease must be live. This lets a restarted process remove its own old
-    /// projection immediately instead of preserving ghosts behind a reused
-    /// node ID. The O(room-size) sweep is maintenance/read-only work; stanza
-    /// fan-out never invokes it.
-    pub(super) async fn reconcile_muc_soft_state(&self, room_jid: &str) -> Result<()> {
-        self.maintenance_redis()
-            .reconcile_muc_soft_state(room_jid)
-            .await
-    }
-
     pub async fn try_register_muc_occupant(
         &self,
         room_jid: &str,

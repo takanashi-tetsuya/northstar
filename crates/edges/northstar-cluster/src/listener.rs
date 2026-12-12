@@ -158,7 +158,6 @@ pub(super) async fn listen_once<A: ClusterAdapters>(
         let ListenerStep::Next(VerifiedListenerEnvelope {
             envelope,
             source_node,
-            protocol_version,
         }) = envelope::verify_listener_envelope(
             security,
             &admission,
@@ -175,17 +174,13 @@ pub(super) async fn listen_once<A: ClusterAdapters>(
             target,
             mut turn,
             flags,
-        }) = envelope::prepare_listener_command(&admission, json, protocol_version)
+        }) = envelope::prepare_listener_command(&admission, json)
         else {
             continue;
         };
         let ListenerCommandFlags {
             is_muc,
             is_muc_presence,
-            is_muc_nickname_change,
-            is_muc_role_change,
-            is_muc_evict,
-            is_muc_destroy,
             is_muc_operation_wake,
             is_muc_private,
             is_sm_muc_teardown,
@@ -232,23 +227,6 @@ pub(super) async fn listen_once<A: ClusterAdapters>(
                 .await;
         } else if is_sm_muc_teardown {
             session::teardown_sm_muc_session(sm_muc_teardown, json, target, &mut turn).await;
-        } else if is_muc_evict {
-            muc::evict_muc_occupant(
-                dispatch,
-                muc_endpoints,
-                muc_delivery,
-                json,
-                target,
-                &mut turn,
-            )
-            .await;
-        } else if is_muc_destroy {
-            muc::destroy_muc_room::<A>(muc_endpoints, muc_delivery, json, target, &mut turn).await;
-        } else if is_muc_role_change {
-            muc::change_muc_role::<A>(muc_endpoints, muc_delivery, json, target, &mut turn).await;
-        } else if is_muc_nickname_change {
-            muc::change_muc_nickname::<A>(muc_endpoints, muc_delivery, json, target, &mut turn)
-                .await;
         } else if is_muc_presence {
             muc::fan_out_muc_presence::<A>(muc_endpoints, muc_delivery, json, target, &mut turn)
                 .await;

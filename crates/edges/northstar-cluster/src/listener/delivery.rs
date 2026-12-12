@@ -796,11 +796,7 @@ impl<A: ClusterAdapters> ClusterListenerDispatch<A> {
     ) -> (usize, Option<String>, Option<NodeDeliveryContract>) {
         let ListenerStep::Next(ListenerCommand {
             target, mut turn, ..
-        }) = super::envelope::prepare_listener_command(
-            admission,
-            json,
-            DELIVERY_CONTRACT_PROTOCOL_VERSION,
-        )
+        }) = super::envelope::prepare_listener_command(admission, json)
         else {
             panic!("test command must be accepted for dispatch");
         };

@@ -516,28 +516,6 @@ pub(super) fn outbound_delivery_contract(
     Ok(Some(NodeDeliveryContract::Volatile {}))
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
-pub(super) struct MucOccupancyIdentity {
-    pub(super) nick: String,
-    pub(super) full_jid: String,
-    pub(super) cluster_epoch: uuid::Uuid,
-    pub(super) connection_id: uuid::Uuid,
-}
-
-impl MucOccupancyIdentity {
-    #[allow(dead_code)] // Legacy Redis destroy compatibility; decoded identities remain wire-compatible.
-    pub(super) fn from_occupant(
-        occupant: &northstar_room_application::muc_service::SerializableMucOccupant,
-    ) -> Option<Self> {
-        (!occupant.cluster_epoch.is_nil() && !occupant.connection_id.is_nil()).then(|| Self {
-            nick: occupant.nick.clone(),
-            full_jid: occupant.full_jid.clone(),
-            cluster_epoch: occupant.cluster_epoch,
-            connection_id: occupant.connection_id,
-        })
-    }
-}
-
 #[derive(Clone, Copy)]
 pub(super) struct DeliveryAckExpectation<'a> {
     pub(super) request_id: &'a str,

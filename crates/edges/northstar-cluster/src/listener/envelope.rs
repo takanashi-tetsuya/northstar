@@ -43,7 +43,6 @@ pub(super) fn decode_muc_broadcast_audience(
 pub(super) struct VerifiedListenerEnvelope {
     pub(super) envelope: SignedClusterEnvelope,
     pub(super) source_node: String,
-    pub(super) protocol_version: u16,
 }
 
 pub(super) async fn verify_listener_envelope(
@@ -63,7 +62,6 @@ pub(super) async fn verify_listener_envelope(
             return Ok(ListenerStep::Continue);
         }
     };
-    let protocol_version = envelope.version;
     let envelope_kind = envelope.kind;
     let source_node = envelope.source_node.clone();
     admission.validate_generation(candidate_generation, rotation_epoch)?;
@@ -78,17 +76,12 @@ pub(super) async fn verify_listener_envelope(
     Ok(ListenerStep::Next(VerifiedListenerEnvelope {
         envelope,
         source_node,
-        protocol_version,
     }))
 }
 
 pub(super) struct ListenerCommandFlags {
     pub(super) is_muc: bool,
     pub(super) is_muc_presence: bool,
-    pub(super) is_muc_nickname_change: bool,
-    pub(super) is_muc_role_change: bool,
-    pub(super) is_muc_evict: bool,
-    pub(super) is_muc_destroy: bool,
     pub(super) is_muc_operation_wake: bool,
     pub(super) is_muc_private: bool,
     pub(super) is_sm_muc_teardown: bool,
@@ -100,6 +93,15 @@ pub(super) struct ListenerCommandFlags {
     pub(super) is_presence_probe: bool,
 }
 
+/// Payload flags of the retired executable MUC control commands. Every
+/// accepted signed envelope must refuse them.
+const EXECUTABLE_MUC_CONTROL_FLAGS: [&str; 4] = [
+    "muc_nickname_change",
+    "muc_role_change",
+    "muc_evict",
+    "muc_destroy",
+];
+
 pub(super) struct ListenerCommand<'a> {
     pub(super) target: &'a str,
     pub(super) turn: ListenerTurn,
@@ -109,7 +111,6 @@ pub(super) struct ListenerCommand<'a> {
 pub(super) fn prepare_listener_command<'a>(
     admission: &ClusterListenerAdmission,
     json: &'a serde_json::Value,
-    protocol_version: u16,
 ) -> ListenerStep<ListenerCommand<'a>> {
     let Some(target) = json["target"].as_str() else {
         return ListenerStep::Continue;
@@ -126,10 +127,6 @@ pub(super) fn prepare_listener_command<'a>(
     let responses = ListenerResponses::default();
     let is_muc = json["muc_broadcast"].as_bool().unwrap_or(false);
     let is_muc_presence = json["muc_presence"].as_bool().unwrap_or(false);
-    let is_muc_nickname_change = json["muc_nickname_change"].as_bool().unwrap_or(false);
-    let is_muc_role_change = json["muc_role_change"].as_bool().unwrap_or(false);
-    let is_muc_evict = json["muc_evict"].as_bool().unwrap_or(false);
-    let is_muc_destroy = json["muc_destroy"].as_bool().unwrap_or(false);
     let is_muc_operation_wake = json["muc_operation_wake"].as_bool().unwrap_or(false);
     let is_muc_private = json["muc_private"].as_bool().unwrap_or(false);
     let is_sm_muc_teardown = json["sm_muc_teardown"].as_bool().unwrap_or(false);
@@ -142,12 +139,15 @@ pub(super) fn prepare_listener_command<'a>(
     let is_blocking_presence_change = json["blocking_presence_change"].as_bool().unwrap_or(false);
     let is_presence_probe = json["presence_probe"].as_bool().unwrap_or(false);
 
-    if protocol_version >= northstar_security::cluster_bus::SIGNED_PROTOCOL_VERSION
-        && (is_muc_nickname_change || is_muc_role_change || is_muc_evict || is_muc_destroy)
+    if EXECUTABLE_MUC_CONTROL_FLAGS
+        .iter()
+        .any(|flag| json[*flag].as_bool() == Some(true))
     {
-        // Protocol-v9 MUC controls are wake-only. A signed Redis payload
-        // is authenticated transport data, not authorization to execute
-        // a mutation; peers must commit/pull the PG operation instead.
+        // MUC controls are wake-only. A signed Redis payload is
+        // authenticated transport data, not authorization to execute a
+        // mutation; peers must commit/pull the PG operation instead. The
+        // listener has no handler for these commands, so refuse them
+        // explicitly rather than let them fall through to stanza delivery.
         admission.note_authentication_failure(&anyhow::anyhow!(
             "protocol-v9 executable MUC control rejected"
         ));
@@ -170,10 +170,6 @@ pub(super) fn prepare_listener_command<'a>(
         flags: ListenerCommandFlags {
             is_muc,
             is_muc_presence,
-            is_muc_nickname_change,
-            is_muc_role_change,
-            is_muc_evict,
-            is_muc_destroy,
             is_muc_operation_wake,
             is_muc_private,
             is_sm_muc_teardown,
@@ -185,4 +181,65 @@ pub(super) fn prepare_listener_command<'a>(
             is_presence_probe,
         },
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::Ordering;
+
+    fn admission() -> ClusterListenerAdmission {
+        ClusterListenerAdmission {
+            health: Arc::new(ClusterHealth::disabled()),
+            pending_acks: Arc::default(),
+        }
+    }
+
+    fn authentication_failures(admission: &ClusterListenerAdmission) -> u64 {
+        admission
+            .health
+            .authentication_failures
+            .load(Ordering::Relaxed)
+    }
+
+    #[test]
+    fn executable_muc_controls_are_refused_as_authentication_failures() {
+        let admission = admission();
+        for (index, flag) in EXECUTABLE_MUC_CONTROL_FLAGS.iter().enumerate() {
+            let json = serde_json::json!({
+                "target": "room@conference.example.test",
+                *flag: true,
+            });
+            assert!(
+                matches!(
+                    prepare_listener_command(&admission, &json),
+                    ListenerStep::Continue
+                ),
+                "{flag} must not reach a listener handler"
+            );
+            assert_eq!(authentication_failures(&admission), index as u64 + 1);
+        }
+    }
+
+    #[test]
+    fn other_commands_and_cleared_control_flags_pass_through() {
+        let admission = admission();
+        for json in [
+            serde_json::json!({
+                "target": "room@conference.example.test",
+                "muc_presence": true,
+            }),
+            serde_json::json!({
+                "target": "room@conference.example.test",
+                "muc_evict": false,
+                "muc_destroy": "true",
+            }),
+        ] {
+            assert!(matches!(
+                prepare_listener_command(&admission, &json),
+                ListenerStep::Next(_)
+            ));
+        }
+        assert_eq!(authentication_failures(&admission), 0);
+    }
 }

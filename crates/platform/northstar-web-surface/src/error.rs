@@ -1,10 +1,9 @@
 //! Typed error definitions for web surface capability resolution, listener
-//! configuration, upload safety validation, and asset ownership.
+//! configuration, and upload safety validation.
 
 use std::fmt;
 use std::net::SocketAddr;
 
-use crate::asset::AssetScope;
 use crate::capability::{CapabilityId, RegistrationDependencyLock, RegistrationMode};
 use crate::listener::ListenerRole;
 use crate::surface::SurfaceId;
@@ -47,24 +46,6 @@ pub enum ResolutionError {
         backlog: Option<u64>,
         /// Recommended remediation (e.g. use `UploadMode::DrainReadOnly`).
         recommendation: &'static str,
-    },
-    /// A private or admin-only asset was assigned to or requested on a public/client surface.
-    AssetOwnershipViolation {
-        /// Asset URI path.
-        path: String,
-        /// Declared asset scope.
-        scope: AssetScope,
-        /// Surface on which exposure was attempted.
-        attempted_surface: SurfaceId,
-        /// Detail explaining the ownership violation.
-        reason: &'static str,
-    },
-    /// Ambiguous route identity or duplicate asset path registered on the same surface.
-    AmbiguousAssetRoute {
-        /// The ambiguous asset path.
-        path: String,
-        /// The surface with duplicate registrations.
-        surface: SurfaceId,
     },
     /// Route identity conflict between two endpoints on the same surface.
     RouteCollision {
@@ -120,29 +101,6 @@ impl fmt::Display for ResolutionError {
                     f,
                     "Cannot disable upload subsystem with unproven or non-empty state (retained_objects={:?}, pending_jobs={:?}, backlog={:?}): {}",
                     retained_objects, pending_jobs, backlog, recommendation
-                )
-            }
-            Self::AssetOwnershipViolation {
-                path,
-                scope,
-                attempted_surface,
-                reason,
-            } => {
-                write!(
-                    f,
-                    "Asset ownership violation for '{}' ({:?}): cannot be exposed on {} ({})",
-                    path,
-                    scope,
-                    attempted_surface.as_str(),
-                    reason
-                )
-            }
-            Self::AmbiguousAssetRoute { path, surface } => {
-                write!(
-                    f,
-                    "Ambiguous asset route '{}' registered multiple times on surface {}",
-                    path,
-                    surface.as_str()
                 )
             }
             Self::RouteCollision {

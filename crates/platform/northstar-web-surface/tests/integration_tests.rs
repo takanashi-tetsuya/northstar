@@ -3,10 +3,10 @@
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 
 use northstar_web_surface::{
-    default_static_assets, resolve_web_surface, AdjustmentReason, AdminSecurityContext, AssetScope,
-    CapabilityId, DownloadCeiling, ListenerConfiguration, ListenerRole, RegistrationDependencyLock,
-    RegistrationMode, RegistrationTransitionError, RequestedWebCapabilities, ResolutionError,
-    StaticAsset, SurfaceId, UploadMode, UploadRuntimeFacts,
+    resolve_web_surface, AdjustmentReason, AdminSecurityContext, CapabilityId, DownloadCeiling,
+    ListenerConfiguration, ListenerRole, RegistrationDependencyLock, RegistrationMode,
+    RegistrationTransitionError, RequestedWebCapabilities, ResolutionError, SurfaceId, UploadMode,
+    UploadRuntimeFacts,
 };
 
 fn v4(a: u8, b: u8, c: u8, d: u8, port: u16) -> SocketAddr {
@@ -360,38 +360,4 @@ fn test_non_loopback_admin_requirements() {
     let req_v6 = RequestedWebCapabilities::default()
         .with_listeners(ListenerConfiguration::new(v4(0, 0, 0, 0, 5280), v6(8081)));
     assert!(req_v6.resolve().is_ok());
-}
-
-#[test]
-fn test_asset_scope_segregation_and_route_conflicts() {
-    let mut assets = default_static_assets();
-    assets.push(StaticAsset::new(
-        "/styles.css",
-        AssetScope::Shared,
-        "text/css",
-    ));
-    let req = RequestedWebCapabilities::default().with_assets(assets);
-    let err = req.resolve().unwrap_err();
-    assert_eq!(
-        err,
-        ResolutionError::AmbiguousAssetRoute {
-            path: "/styles.css".into(),
-            surface: SurfaceId::WebClientAssets,
-        }
-    );
-
-    let res = RequestedWebCapabilities::default().resolve().unwrap();
-    let client_paths = res.assets.client_visible_paths();
-    let admin_paths = res.assets.admin_visible_paths();
-
-    assert!(!client_paths.contains(&"/admin.css"));
-    assert!(!client_paths.contains(&"/admin/index.html"));
-    assert!(!client_paths.contains(&"/admin/admin.js"));
-
-    assert!(client_paths.contains(&"/client.js"));
-    assert!(client_paths.contains(&"/styles.css"));
-
-    assert!(admin_paths.contains(&"/admin.css"));
-    assert!(admin_paths.contains(&"/styles.css"));
-    assert!(!admin_paths.contains(&"/client.js"));
 }

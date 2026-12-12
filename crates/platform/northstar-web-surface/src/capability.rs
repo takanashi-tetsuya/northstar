@@ -3,7 +3,6 @@
 
 use std::fmt;
 
-use crate::asset::{default_static_assets, ResolvedAssets, StaticAsset};
 use crate::error::{RegistrationTransitionError, ResolutionError};
 use crate::listener::{ListenerConfiguration, ResolvedListeners};
 use crate::surface::SurfaceId;
@@ -515,8 +514,6 @@ pub struct RequestedWebCapabilities {
     pub registration: RegistrationMode,
     /// Listener configuration requested.
     pub listeners: ListenerConfiguration,
-    /// Static assets catalog requested.
-    pub assets: Vec<StaticAsset>,
 }
 
 impl Default for RequestedWebCapabilities {
@@ -525,7 +522,6 @@ impl Default for RequestedWebCapabilities {
     /// - Upload mode enabled with default ceiling
     /// - Closed registration
     /// - Default listeners (Admin on 127.0.0.1:8081)
-    /// - Default static asset catalog
     fn default() -> Self {
         Self {
             user_rest: true,
@@ -540,7 +536,6 @@ impl Default for RequestedWebCapabilities {
             observability: true,
             registration: RegistrationMode::Closed,
             listeners: ListenerConfiguration::default(),
-            assets: default_static_assets(),
         }
     }
 }
@@ -625,12 +620,6 @@ impl RequestedWebCapabilities {
     /// Builder-style method to set Listener Configuration.
     pub fn with_listeners(mut self, listeners: ListenerConfiguration) -> Self {
         self.listeners = listeners;
-        self
-    }
-
-    /// Builder-style method to set Static Assets.
-    pub fn with_assets(mut self, assets: Vec<StaticAsset>) -> Self {
-        self.assets = assets;
         self
     }
 }
@@ -719,12 +708,6 @@ impl RequestedWebCapabilitiesBuilder {
         self
     }
 
-    /// Set Static assets list.
-    pub fn assets(mut self, assets: Vec<StaticAsset>) -> Self {
-        self.capabilities.assets = assets;
-        self
-    }
-
     /// Build the final [`RequestedWebCapabilities`].
     pub fn build(self) -> RequestedWebCapabilities {
         self.capabilities
@@ -758,8 +741,6 @@ pub struct ResolvedWebCapabilities {
     pub registration: ResolvedRegistrationPolicy,
     /// Active resolved listeners.
     pub listeners: ResolvedListeners,
-    /// Partitioned and verified static assets.
-    pub assets: ResolvedAssets,
     /// Auditable list of automatic adjustments made during resolution.
     pub adjustments: Vec<EffectiveAdjustment>,
 }

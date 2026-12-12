@@ -1,8 +1,5 @@
 //! Deterministic web surface dependency resolution and capability validation engine.
 
-use std::collections::BTreeSet;
-
-use crate::asset::{AssetScope, ResolvedAssets};
 use crate::capability::{
     AdjustmentReason, CapabilityId, EffectiveAdjustment, RegistrationDependencyLock,
     RegistrationMode, RequestedWebCapabilities, ResolvedRegistrationPolicy,
@@ -13,8 +10,7 @@ use crate::listener::{ListenerRole, ResolvedListener, ResolvedListeners};
 use crate::surface::SurfaceId;
 
 /// Deterministically resolves requested web capabilities, validating dependencies,
-/// upload safety invariants, listener bind collisions, non-loopback security provenance,
-/// and asset boundaries.
+/// upload safety invariants, listener bind collisions, and non-loopback security provenance.
 pub fn resolve_web_surface(
     requested: &RequestedWebCapabilities,
 ) -> Result<ResolvedWebCapabilities, ResolutionError> {
@@ -163,53 +159,7 @@ pub fn resolve_web_surface(
         }
     }
 
-    // 5. Static asset ownership and route ambiguity validation.
-    let mut client_assets = Vec::new();
-    let mut admin_assets = Vec::new();
-    let mut shared_assets = Vec::new();
-
-    let mut client_paths = BTreeSet::new();
-    let mut admin_paths = BTreeSet::new();
-
-    for asset in &requested.assets {
-        match asset.scope {
-            AssetScope::ClientOnly => {
-                if !client_paths.insert(&asset.uri_path) {
-                    return Err(ResolutionError::AmbiguousAssetRoute {
-                        path: asset.uri_path.clone(),
-                        surface: SurfaceId::WebClientAssets,
-                    });
-                }
-                client_assets.push(asset.clone());
-            }
-            AssetScope::AdminOnly => {
-                if !admin_paths.insert(&asset.uri_path) {
-                    return Err(ResolutionError::AmbiguousAssetRoute {
-                        path: asset.uri_path.clone(),
-                        surface: SurfaceId::WebAdmin,
-                    });
-                }
-                admin_assets.push(asset.clone());
-            }
-            AssetScope::Shared => {
-                if !client_paths.insert(&asset.uri_path) {
-                    return Err(ResolutionError::AmbiguousAssetRoute {
-                        path: asset.uri_path.clone(),
-                        surface: SurfaceId::WebClientAssets,
-                    });
-                }
-                if !admin_paths.insert(&asset.uri_path) {
-                    return Err(ResolutionError::AmbiguousAssetRoute {
-                        path: asset.uri_path.clone(),
-                        surface: SurfaceId::WebAdmin,
-                    });
-                }
-                shared_assets.push(asset.clone());
-            }
-        }
-    }
-
-    // 6. Registration single authority resolution with immutable dependency lock.
+    // 5. Registration single authority resolution with immutable dependency lock.
     let registration_policy =
         if requested.registration == RegistrationMode::InvitationOnly && !requested.web_client {
             // IMPORTANT security rule: if invitation-only registration was requested
@@ -241,7 +191,7 @@ pub fn resolve_web_surface(
         ));
     }
 
-    // 7. Build resolved listeners.
+    // 6. Build resolved listeners.
     let mut resolved_public = None;
     if public_active {
         let mut public_surfaces = Vec::new();
@@ -297,12 +247,6 @@ pub fn resolve_web_surface(
         observability: resolved_obs,
     };
 
-    let resolved_assets = ResolvedAssets {
-        client_assets,
-        admin_assets,
-        shared_assets,
-    };
-
     Ok(ResolvedWebCapabilities {
         user_rest: requested.user_rest,
         websocket: requested.websocket,
@@ -315,7 +259,6 @@ pub fn resolve_web_surface(
         observability: requested.observability,
         registration: registration_policy,
         listeners: resolved_listeners,
-        assets: resolved_assets,
         adjustments,
     })
 }
@@ -353,7 +296,6 @@ fn socket_addresses_overlap(left: std::net::SocketAddr, right: std::net::SocketA
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::asset::{default_static_assets, StaticAsset};
     use crate::capability::{DownloadCeiling, UploadRuntimeFacts};
     use crate::listener::{AdminSecurityContext, ListenerConfiguration};
     use std::net::{IpAddr, Ipv4Addr, SocketAddr};
@@ -700,38 +642,6 @@ mod tests {
     }
 
     #[test]
-    fn test_asset_and_route_ownership_and_ambiguity() {
-        let mut assets = default_static_assets();
-        assets.push(StaticAsset::new(
-            "/client.js",
-            AssetScope::ClientOnly,
-            "application/javascript",
-        ));
-        let req_dup = RequestedWebCapabilities::default().with_assets(assets);
-        let err_dup = resolve_web_surface(&req_dup).unwrap_err();
-        assert_eq!(
-            err_dup,
-            ResolutionError::AmbiguousAssetRoute {
-                path: "/client.js".into(),
-                surface: SurfaceId::WebClientAssets,
-            }
-        );
-
-        let req_valid = RequestedWebCapabilities::default();
-        let res = resolve_web_surface(&req_valid).expect("default assets are valid");
-        let client_paths = res.assets.client_visible_paths();
-        let admin_paths = res.assets.admin_visible_paths();
-
-        assert!(client_paths.contains(&"/client.html"));
-        assert!(client_paths.contains(&"/styles.css"));
-        assert!(!client_paths.contains(&"/admin.css"));
-
-        assert!(admin_paths.contains(&"/admin.css"));
-        assert!(admin_paths.contains(&"/styles.css"));
-        assert!(!admin_paths.contains(&"/client.html"));
-    }
-
-    #[test]
     fn test_every_disable_combination() {
         for i in 0..7 {
             let mut req = RequestedWebCapabilities::default();
@@ -775,22 +685,5 @@ mod tests {
         let res1 = resolve_web_surface(&req1).unwrap();
         let res2 = resolve_web_surface(&req2).unwrap();
         assert_eq!(res1, res2);
-
-        let mut assets_reversed = default_static_assets();
-        assets_reversed.reverse();
-        let req_rev = RequestedWebCapabilities::default().with_assets(assets_reversed);
-        let res_rev = resolve_web_surface(&req_rev).unwrap();
-        assert_eq!(
-            res_rev.assets.client_assets.len(),
-            res1.assets.client_assets.len()
-        );
-        assert_eq!(
-            res_rev.assets.admin_assets.len(),
-            res1.assets.admin_assets.len()
-        );
-        assert_eq!(
-            res_rev.assets.shared_assets.len(),
-            res1.assets.shared_assets.len()
-        );
     }
 }

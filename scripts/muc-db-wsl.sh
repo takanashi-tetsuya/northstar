@@ -47,6 +47,10 @@ valid_internal_schema() {
      [[ "$candidate" =~ ^muc_history_test_[a-f0-9]{32}$ ]]; then
     return 0
   fi
+  if (( ${#candidate} == 46 )) &&
+     [[ "$candidate" =~ ^muc_nick_test_[a-f0-9]{32}$ ]]; then
+    return 0
+  fi
   return 1
 }
 
@@ -322,4 +326,10 @@ cargo test --locked --offline -p northstar-db-it \
   -- --ignored --exact --nocapture
 cargo test --locked --offline -p northstar-db-it \
   room::muc_time_sources::legacy_owner_configuration_checks_deadline_after_the_room_row_wait \
+  -- --ignored --exact --nocapture
+cargo test --locked --offline -p northstar-db-it \
+  room::muc_nickname_profile::reserved_nicknames_conflict_under_the_nickname_profile \
+  -- --ignored --exact --nocapture
+cargo test --locked --offline -p northstar-db-it \
+  room::muc_nickname_profile::cluster_occupancy_rejects_nickname_profile_duplicates \
   -- --ignored --exact --nocapture

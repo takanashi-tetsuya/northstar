@@ -3573,13 +3573,13 @@ INSERT INTO public.users(id,username,password_hash) VALUES
 PSQL
 offline_admission_capability_flow_ok=$(psql_as "$runtime_role" "$runtime_password" \
   --quiet --tuples-only --no-align <<'PSQL'
-INSERT INTO public.offline_messages(id,recipient_id,sender_jid,stanza)
+INSERT INTO public.offline_messages(id,recipient_id,sender_jid,stanza,encrypted)
 VALUES ('11111111-1111-4111-8111-111111118501',
         '11111111-1111-4111-8111-111111111185',
-        'ci@ci.northstar.invalid','<message/>'),
+        'ci@ci.northstar.invalid','<message/>',false),
        ('11111111-1111-4111-8111-111111118502',
         '11111111-1111-4111-8111-111111111185',
-        'ci@ci.northstar.invalid','<message/>');
+        'ci@ci.northstar.invalid','<message/>',false);
 SELECT public.northstar_offline_admission_reserve(
           pg_catalog.decode(pg_catalog.repeat('85',32),'hex'),'ci',
           '11111111-1111-4111-8111-111111111185',
@@ -3692,10 +3692,10 @@ INSERT INTO public.users(id,username,password_hash) VALUES
 PSQL
 personal_admission_capability_flow_ok=$(psql_as "$runtime_role" "$runtime_password" \
   --quiet --tuples-only --no-align <<'PSQL'
-INSERT INTO public.offline_messages(id,recipient_id,sender_jid,stanza)
+INSERT INTO public.offline_messages(id,recipient_id,sender_jid,stanza,encrypted)
 VALUES ('11111111-1111-4111-8111-111111118701',
         '11111111-1111-4111-8111-111111111187',
-        'ci@ci.northstar.invalid','<message/>');
+        'ci@ci.northstar.invalid','<message/>',false);
 SELECT (SELECT claim.admitted
           FROM public.northstar_personal_admission_claim(
                '11111111-1111-4111-8111-111111118711','local-origin',
@@ -3770,13 +3770,15 @@ personal_admission_release_ok=$(psql_as "$runtime_role" "$runtime_password" \
 SELECT public.northstar_personal_admissions_release_account(
          '11111111-1111-4111-8111-111111111187',
          'northstar_ci_personal_admission@ci.northstar.invalid',
-         NULL,NULL,NULL,NULL,NULL)
-   AND NOT EXISTS (
+         NULL,NULL,NULL,NULL,NULL);
+-- A separate statement: one statement's snapshot still sees the row that
+-- the definer function deleted.
+SELECT NOT EXISTS (
      SELECT 1 FROM public.personal_message_admissions
       WHERE id='11111111-1111-4111-8111-111111118711');
 PSQL
 )
-[[ "$personal_admission_release_ok" == 't' ]] \
+[[ "$personal_admission_release_ok" == $'t\nt' ]] \
   || fail '0187 personal admission release refused a quiesced account deletion'
 
 # Migration 0188: only runtime executes the two administrator service message
@@ -3878,6 +3880,14 @@ PSQL
 )
 [[ "$service_message_capability_flow_ok" == $'t\nt\nt\nt\nt\nt' ]] \
   || fail '0188 service message delivery capabilities misbehaved'
+# The bootstrap administrator probe below needs an empty users table, so
+# remove the accounts that the 0184, 0187 and 0188 probes created.
+control_psql --dbname="$database_name" --quiet <<'PSQL'
+DELETE FROM public.users
+ WHERE id IN ('11111111-1111-4111-8111-111111111185',
+              '11111111-1111-4111-8111-111111111187',
+              '11111111-1111-4111-8111-111111111188');
+PSQL
 
 users_acl_ok=$(control_psql --dbname="$database_name" --tuples-only --no-align <<'PSQL'
 SELECT pg_catalog.has_table_privilege('northstar_runtime','public.users','SELECT')

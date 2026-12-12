@@ -18,6 +18,7 @@ mod invitation_admin_repository;
 mod invitation_capabilities;
 mod operation_journal_worker_repository;
 mod operation_muc_destroy_repository;
+mod pep_subscriber_bare_index;
 mod read_conformance;
 mod redundant_indexes;
 mod report_moderation_repository;

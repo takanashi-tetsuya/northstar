@@ -365,9 +365,12 @@ and Docker artifacts and their provenance. They do not repeat source CI.
 - [ ] Apply [migration `0191`](../migrations/0191_drop_redundant_message_indexes.sql),
   which drops six redundant indexes on `message_archive`, `muc_messages` and
   `offline_messages`; each drop briefly locks its table.
+- [ ] Apply [migration `0192`](../migrations/0192_pep_subscriber_bare_index.sql),
+  which indexes the bare PEP subscriber JID; its build blocks writes to
+  `pep_subscriptions` while it runs.
 - [ ] Run `cargo run --release --locked -- migrate` using only the migrator
-  identity and verify all 190 migrations from `0001` through the current
-  repository maximum `0191`, with `0021` as the sole intentional gap.
+  identity and verify all 191 migrations from `0001` through the current
+  repository maximum `0192`, with `0021` as the sole intentional gap.
 - [ ] Start the final runtime identity and prove startup performs only ledger,
   checksum and authority verification.
 - [ ] Budget one additional PostgreSQL connection per process for the

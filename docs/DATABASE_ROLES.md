@@ -1069,3 +1069,5 @@ the cutoff once and uses a partial message-of-the-day index.
 adds indexes only and changes no grant.
 [Migration `0191`](../migrations/0191_drop_redundant_message_indexes.sql)
 drops indexes only and changes no grant.
+[Migration `0192`](../migrations/0192_pep_subscriber_bare_index.sql)
+adds an index only and changes no grant.

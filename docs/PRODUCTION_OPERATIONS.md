@@ -1444,6 +1444,10 @@ indexed table while its index builds.
 drops six indexes on `message_archive`, `muc_messages` and `offline_messages`
 that repeat the leading columns of another index. Each drop waits for running
 statements on its table and then returns at once.
+[Migration `0192`](../migrations/0192_pep_subscriber_bare_index.sql)
+indexes the bare subscriber JID of `pep_subscriptions`, which the PEP
+subscription quota counts by. Its build blocks writes to that table while it
+runs.
 On an existing volume, stop every old server process, generate the new storage
 password and URL secrets, reconcile the new role, run migrations and exact
 grants, then start the new binary. The older binary's exact role/ACL audit does

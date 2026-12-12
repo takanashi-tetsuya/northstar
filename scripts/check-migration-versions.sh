@@ -2514,6 +2514,15 @@ if [ "$redundant_index_statements" != "$expected_redundant_index_statements" ]; 
     exit 1
 fi
 echo "migration 0191 drops six message indexes that other indexes already serve"
+pep_bare_index_migration="migrations/0192_pep_subscriber_bare_index.sql"
+pep_bare_index_statements=$(grep -v '^[[:space:]]*--' "$pep_bare_index_migration" | grep -E '[^[:space:]]')
+expected_pep_bare_index_statements='CREATE INDEX IF NOT EXISTS pep_subscriptions_subscriber_bare_idx
+    ON pep_subscriptions (split_part(subscriber_jid, '"'"'/'"'"', 1));'
+if [ "$pep_bare_index_statements" != "$expected_pep_bare_index_statements" ]; then
+    echo "migration 0192 must only index the bare PEP subscriber JID" >&2
+    exit 1
+fi
+echo "migration 0192 indexes the bare PEP subscriber JID"
 
 # Versions 0001-0013 form the published 0.1.0 baseline that predates the 0.2.0
 # development line. They are immutable: SQLx will reject changed content in an

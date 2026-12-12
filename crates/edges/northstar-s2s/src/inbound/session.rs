@@ -680,7 +680,8 @@ pub fn reply_within_peer_limit(
 /// inbound stream carries only the peer's stanzas, and a peer (Northstar's
 /// own outbound among them) may close it on any stanza from us. A reply
 /// therefore leaves through the durable outbox, on our own outbound stream,
-/// and never gains an archive identity.
+/// and never gains an archive identity. Peers trigger these rows, so they use
+/// the smaller reply budget and short lifetime of `for_peer_replies`.
 async fn admit_unidirectional_reply<H: S2sHost>(
     state: &H,
     peer_domain: &str,
@@ -692,7 +693,7 @@ async fn admit_unidirectional_reply<H: S2sHost>(
     }
     let admission = northstar_federation_core::FederationAdmission::unstamped(peer_domain, reply);
     if let northstar_federation_core::FederationAdmissionOutcome::Rejected(rejection) =
-        state.federation_outbox().admit(admission).await
+        state.federation_outbox().admit_peer_reply(admission).await
     {
         tracing::debug!(%peer_domain, %rejection, "dropped an S2S reply the outbox refused");
     }

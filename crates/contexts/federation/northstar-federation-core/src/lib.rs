@@ -59,6 +59,10 @@ pub trait FederationRoute: FederationOutboxAdmission + 'static {
     fn wake_outbox(&self);
 }
 
+/// Lifetime of a queued reply to a peer's stanza; see
+/// [`S2sOutboxPolicy::for_peer_replies`].
+pub const PEER_REPLY_TTL_SECONDS: u64 = 600;
+
 /// Capacity and lifetime policy applied whenever a stanza crosses the durable
 /// federation-admission boundary.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -83,6 +87,23 @@ impl S2sOutboxPolicy {
     /// `max_per_domain` is of `max_rows`. Without it one peer could fill the
     /// global byte budget with a few large stanzas (for example reflected
     /// errors) and block federation to every other domain.
+    /// Policy for replies to a peer's stanzas on a unidirectional inbound
+    /// stream. Those rows exist because the peer asked for them, and nothing
+    /// limits how many remote domains can ask: ten domains at their own
+    /// per-domain share would otherwise fill the global budget and stop all
+    /// locally originated federation. Replies are therefore admitted only
+    /// while the outbox is below half of its global row and byte budgets,
+    /// which leaves the other half to local senders, and they expire after
+    /// ten minutes instead of the configured TTL.
+    pub fn for_peer_replies(&self) -> Self {
+        Self {
+            ttl_seconds: self.ttl_seconds.min(PEER_REPLY_TTL_SECONDS),
+            max_rows: self.max_rows / 2,
+            max_bytes: self.max_bytes / 2,
+            max_per_domain: self.max_per_domain.min(self.max_rows / 2),
+        }
+    }
+
     pub fn max_bytes_per_domain(&self) -> i64 {
         if self.max_rows <= 0 {
             return self.max_bytes;
@@ -273,6 +294,28 @@ pub fn validate_s2s_stanza_size(size: usize, max_allowed: usize) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn peer_replies_leave_half_of_the_outbox_to_local_senders() {
+        let policy = S2sOutboxPolicy::new(7 * 24 * 3600, 100_000, 1 << 30, 10_000);
+        let replies = policy.for_peer_replies();
+        assert_eq!(replies.ttl_seconds, PEER_REPLY_TTL_SECONDS);
+        assert_eq!(replies.max_rows, 50_000);
+        assert_eq!(replies.max_bytes, 1 << 29);
+        assert_eq!(replies.max_per_domain, 10_000);
+        // The per-domain byte share stays what it was for every sender.
+        assert_eq!(
+            replies.max_bytes_per_domain(),
+            policy.max_bytes_per_domain()
+        );
+        // However many peer domains reply, local senders keep half the rows.
+        assert_eq!(policy.max_rows - replies.max_rows, 50_000);
+
+        let short = S2sOutboxPolicy::new(60, 10, 1_000, 10);
+        let short_replies = short.for_peer_replies();
+        assert_eq!(short_replies.ttl_seconds, 60);
+        assert_eq!(short_replies.max_per_domain, 5);
+    }
 
     #[test]
     fn hosted_domains_have_distinct_stream_and_identity_boundaries() {

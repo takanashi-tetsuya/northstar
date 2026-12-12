@@ -57,7 +57,9 @@ pub(super) async fn dispatch_mam(
         .admit_federated_mix_mam(
             command,
             authenticated_domain,
-            outbox.outbox_policy(),
+            // A remote peer asked for these result pages, so they use the
+            // smaller reply budget that keeps capacity for local senders.
+            outbox.outbox_policy().for_peer_replies(),
             |outcome| reply.render(outcome),
         )
         .await?

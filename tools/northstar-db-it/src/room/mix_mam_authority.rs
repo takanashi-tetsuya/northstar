@@ -657,11 +657,17 @@ async fn mix_mam_ignores_the_reader_blocklist_where_real_jids_are_hidden() {
     let visible = insert_event(&fixture.pool, fixture.channel_id, PUBLISHER).await;
     let blocked = insert_event(&fixture.pool, fixture.channel_id, BLOCKED).await;
     let read = || {
-        fixture.repository.read_mix_mam(
-            fixture.command(local_actor(account_id, &username, generation), query()),
-        )
+        fixture
+            .repository
+            .read_mix_mam(fixture.command(local_actor(account_id, &username, generation), query()))
     };
-    let ids = |result: &MixMamPage| result.events.iter().map(|event| event.id).collect::<Vec<_>>();
+    let ids = |result: &MixMamPage| {
+        result
+            .events
+            .iter()
+            .map(|event| event.id)
+            .collect::<Vec<_>>()
+    };
 
     // Where real JIDs are visible, the reader's blocklist hides the blocked
     // publisher.

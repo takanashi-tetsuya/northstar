@@ -64,7 +64,25 @@ impl<R: FederationOutboxRepository> FederationOutboxService<R> {
     }
 
     pub async fn admit(&self, admission: FederationAdmission) -> FederationAdmissionOutcome {
-        match self.repository.enqueue(&admission, self.policy).await {
+        self.admit_under(admission, self.policy).await
+    }
+
+    /// Admit a reply to a peer's stanza under the smaller reply budget, so
+    /// remote peers cannot take the capacity that local senders need.
+    pub async fn admit_peer_reply(
+        &self,
+        admission: FederationAdmission,
+    ) -> FederationAdmissionOutcome {
+        self.admit_under(admission, self.policy.for_peer_replies())
+            .await
+    }
+
+    async fn admit_under(
+        &self,
+        admission: FederationAdmission,
+        policy: S2sOutboxPolicy,
+    ) -> FederationAdmissionOutcome {
+        match self.repository.enqueue(&admission, policy).await {
             Ok(()) => {
                 self.wake_admitted_route(&admission.target_domain);
                 FederationAdmissionOutcome::Admitted

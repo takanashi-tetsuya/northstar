@@ -337,7 +337,11 @@ impl ExtDiscoService {
             .ok_or(CredentialIssueError::NotConfigured)?;
         let limit = self.inner.requests_per_minute;
         if !self.rate_window_allows(&format!("account:{bare_jid}"), limit, now)
-            || !self.rate_window_allows(&format!("ip:{peer_ip}"), limit, now)
+            || !self.rate_window_allows(
+                &northstar_abuse_policy::client_ip::ip_actor(peer_ip),
+                limit,
+                now,
+            )
         {
             return Err(CredentialIssueError::RateLimited);
         }
@@ -582,6 +586,38 @@ mod tests {
                 ip,
                 start + Duration::from_secs(60),
                 61
+            )
+            .is_ok());
+    }
+
+    #[test]
+    fn the_ip_rate_window_counts_one_ipv6_prefix_as_one_client() {
+        let service = test_service(Some("a sufficiently long secret".to_owned()), 60, 2);
+        let start = Instant::now();
+        let addresses: [std::net::IpAddr; 3] = [
+            "2001:db8:1:2::5".parse().unwrap(),
+            "2001:db8:1:2::6".parse().unwrap(),
+            "2001:db8:1:2:ffff::1".parse().unwrap(),
+        ];
+        for (index, (account, ip)) in ["a@example.test", "b@example.test"]
+            .into_iter()
+            .zip(addresses)
+            .enumerate()
+        {
+            assert!(service
+                .issue_turn_credentials(account, ip, start, index as u64 + 1)
+                .is_ok());
+        }
+        assert_eq!(
+            service.issue_turn_credentials("c@example.test", addresses[2], start, 3),
+            Err(CredentialIssueError::RateLimited)
+        );
+        assert!(service
+            .issue_turn_credentials(
+                "c@example.test",
+                "2001:db8:1:3::1".parse().unwrap(),
+                start,
+                4
             )
             .is_ok());
     }

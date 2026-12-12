@@ -151,7 +151,7 @@ impl PasswordChangeRepository for PostgresPasswordChangeRepository {
         };
         let subject = format!("{}:{}", AbuseAction::PasswordChange.as_str(), user.id);
         let actors = vec![
-            format!("ip:{}", command.peer_ip),
+            northstar_auth_application::abuse_identity::ip_actor(command.peer_ip),
             format!("user:{}", user.id),
             format!("behavior:{}", user.id),
         ];

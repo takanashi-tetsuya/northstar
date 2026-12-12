@@ -4,6 +4,7 @@
 pub mod admission;
 pub mod admission_execution;
 pub mod admission_transaction;
+pub mod client_ip;
 pub mod config;
 pub mod content_identity;
 pub mod cooldown;

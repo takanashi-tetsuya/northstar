@@ -109,7 +109,7 @@ pub async fn message<S: MessageSession>(
             })
         });
     let actors = vec![
-        format!("ip:{}", session.peer_ip()),
+        northstar_abuse_policy::client_ip::ip_actor(session.peer_ip()),
         format!("user:{}", user_id),
         format!("behavior:{}", user_id),
     ];

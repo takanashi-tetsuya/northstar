@@ -558,9 +558,10 @@ crate 當成最新（S44 的教訓）。不要在 codex、驗證或 cargo 正在
 - 每個階段由最後一個 WP 記錄：工程結構藍圖（階段表、5.x、第 6 節教訓、第 8 節 WP 列）、目標架構第 4、5 節、執行計劃、
   已知問題、進度報告的階段範圍，以及本文件的狀態。
 - 不修改：`recovery/`、`scripts/fixtures`、`docs/evidence`、`docs/archive`、`docs/handoff`、有日期的審計文件、CHANGELOG 的歷史、
-  ADR、已記錄的階段小節（S45 之前的 5.x）、各 crate 的 `MIGRATION.md`，以及凍結的 Stage 4 Python 工具
-  （`scripts/lib/controlled_admission_supervision.py`、`direct_build_record.py`、`stage4_build_record.py`、`stage4_saved_case.py`、
-  `scripts/test-stage4-saved-profile.py`、`test-direct-case.py`、`test-stage4-saved-profile-historical.py`、`test-direct-build-record.py`）。
+  ADR、已記錄的階段小節（S45 之前的 5.x）與各 crate 的 `MIGRATION.md`。
+- 2026-12-12 起，凍結的 Stage 4 Python 工具、direct saved-case 工具、controlled admission 轉接器、
+  `scripts/fixtures/stage4-profile-binding-v1` 與 `docs/evidence/experimental-rebuild` 的階段證據已移出工作樹，
+  原樣保存在 git tag `archive/stage4-evidence-2026-12-12`。`tools/northstar-test-harness/tests/saved_replay` 的 Rust 測試保留。
 - 審計報告不入庫；結論寫進盤點小節與已知問題。
 
 ### 9.6 安全與操作

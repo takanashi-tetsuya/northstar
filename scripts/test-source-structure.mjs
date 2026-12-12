@@ -37,7 +37,7 @@ test('classify', () => {
   assert.equal(classify('tools/northstar-db-it/src/room/muc.rs'), 'test');
   assert.equal(classify('crates/edges/example/src/protocol_regression_tests/muc.rs'), 'test');
   assert.equal(classify('tools/example/protocol_regression_tests/nested/facade.rs'), 'test');
-  assert.equal(classify('tools/northstar-test-harness/src/controlled_admission/execution.rs'), 'production');
+  assert.equal(classify('tools/northstar-test-harness/src/process.rs'), 'production');
   assert.equal(classify('tools/northstar-test-harness/tests/saved_replay/stage4_replay.rs'), 'test');
   assert.equal(classify('tools/northstar-db-it/src_extra/lib.rs'), 'production');
   assert.equal(classify('tools/northstar-db-it-extra/src/lib.rs'), 'production');

@@ -14,11 +14,6 @@ tracing = "0.1"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 
-northstar-abuse-policy = { path = "../../crates/contexts/abuse/northstar-abuse-policy" }
-northstar-time = { path = "../../crates/kernel/northstar-time", features = ["serde"] }
-uuid = { version = "1.12", default-features = false, features = ["serde"] }
-sha2 = "0.10"
-
 # The saved_replay integration target (tests/saved_replay): Stage 4 and direct
 # saved-case replay, the capture adapters it drives and their controls.
 [dev-dependencies]
@@ -46,6 +41,8 @@ northstar-session-core = { path = "../../crates/contexts/session/northstar-sessi
 northstar-stream = { path = "../../crates/edges/northstar-stream", features = ["test-support"] }
 northstar-xml-builder = { path = "../../crates/kernel/northstar-xml-builder" }
 northstar-xmpp-types = { path = "../../crates/kernel/northstar-xmpp-types" }
+northstar-time = { path = "../../crates/kernel/northstar-time", features = ["serde"] }
+sha2 = "0.10"
 dashmap = "6.1"
 futures = "0.3"
 roxmltree = "0.20"

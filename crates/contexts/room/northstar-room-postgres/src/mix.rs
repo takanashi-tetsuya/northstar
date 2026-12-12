@@ -120,8 +120,10 @@ pub enum MixReadOutcome<T> {
 #[derive(Clone, Debug)]
 pub struct MixMamPage {
     pub events: Vec<MixEvent>,
-    pub total: i64,
-    pub first_index: i64,
+    /// The number of results, or `None` past `MAM_COUNT_LIMIT`.
+    pub total: Option<i64>,
+    /// The first event's index, or `None` past `MAM_COUNT_LIMIT`.
+    pub first_index: Option<i64>,
     pub complete: bool,
 }
 

@@ -152,11 +152,17 @@ async fn read_authorized_mix_mam_tx(
     if let Some(viewer_id) = viewer_id {
         test_pause::pause(viewer_id, false).await;
     }
+    // A reader's blocklist names real JIDs. Applying it in a channel that
+    // hides them would let the reader map pseudonyms to JIDs by watching
+    // which messages disappear, so, like the `with` filter, it applies only
+    // when real JIDs are visible.
+    let blocklist_viewer = mix_mam_blocklist_viewer(&channel.jid_visibility, viewer_id);
     let result = match operation {
         MixMamReadOperation::Form => MixMamReadResult::Form,
         MixMamReadOperation::Metadata => {
             let (first, last) =
-                crate::mix::mix_mam_boundaries_tx(transaction, channel.id, viewer_id).await?;
+                crate::mix::mix_mam_boundaries_tx(transaction, channel.id, blocklist_viewer)
+                    .await?;
             MixMamReadResult::Boundaries(first.map(boundary), last.map(boundary))
         }
         MixMamReadOperation::Query(query) => {
@@ -164,7 +170,9 @@ async fn read_authorized_mix_mam_tx(
                 return Ok(MixMamReadOutcome::NotAuthorized { channel_jid });
             }
             let query = mam_query_db(query);
-            match crate::mix::mix_mam_page_tx(transaction, channel.id, viewer_id, &query).await? {
+            match crate::mix::mix_mam_page_tx(transaction, channel.id, blocklist_viewer, &query)
+                .await?
+            {
                 Some(page) => MixMamReadResult::Page(mam_page(page)),
                 None => MixMamReadResult::MissingReference,
             }
@@ -174,6 +182,25 @@ async fn read_authorized_mix_mam_tx(
         channel_jid,
         result,
     })
+}
+
+fn mix_mam_blocklist_viewer(jid_visibility: &str, viewer_id: Option<Uuid>) -> Option<Uuid> {
+    viewer_id.filter(|_| jid_visibility == "visible")
+}
+
+#[cfg(test)]
+mod blocklist_viewer_tests {
+    use super::*;
+
+    #[test]
+    fn the_blocklist_applies_only_where_real_jids_are_visible() {
+        let viewer = Some(Uuid::from_u128(1));
+        assert_eq!(mix_mam_blocklist_viewer("visible", viewer), viewer);
+        for hidden in ["hidden", "maybe"] {
+            assert_eq!(mix_mam_blocklist_viewer(hidden, viewer), None);
+        }
+        assert_eq!(mix_mam_blocklist_viewer("visible", None), None);
+    }
 }
 
 #[cfg(any(test, feature = "test-support"))]

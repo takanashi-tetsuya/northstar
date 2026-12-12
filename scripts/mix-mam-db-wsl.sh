@@ -33,7 +33,8 @@ for test_name in \
   federated_mix_mam_revocation_after_channel_fence_sees_whole_batch \
   federated_mix_mam_quota_rejection_rolls_back_the_result_prefix \
   mix_mam_ids_resolve_in_visible_scope_before_filters \
-  mix_mam_keeps_the_stored_publisher_identity_after_visibility_changes; do
+  mix_mam_keeps_the_stored_publisher_identity_after_visibility_changes \
+  mix_mam_ignores_the_reader_blocklist_where_real_jids_are_hidden; do
   if ! output="$(TEST_DATABASE_URL="$(northstar_test_database_url_for_schema "$test_schema")" \
     cargo test --locked --offline -p northstar-db-it \
     "room::mix_mam_authority::$test_name" \

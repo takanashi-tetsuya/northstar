@@ -105,7 +105,7 @@ async fn mix_mam_paging_across_deletion_preserves_surviving_cursors() {
         assert_eq!(actual.as_slice(), ids, "{page:?}");
         assert_eq!(
             (result.total, result.first_index, result.complete),
-            (total, index, complete),
+            (Some(total), Some(index), complete),
             "{page:?}"
         );
     };
@@ -183,7 +183,7 @@ async fn mix_mam_count_pruning_uses_storage_uuid_for_timestamp_ties() {
         else {
             panic!("expected a MIX MAM page");
         };
-        assert_eq!(page.first_index, 0);
+        assert_eq!(page.first_index, Some(0));
         assert!(page.complete);
         assert!(page.events.windows(2).all(|events| {
             (events[0].created_at, events[0].id) < (events[1].created_at, events[1].id)
@@ -196,7 +196,10 @@ async fn mix_mam_count_pruning_uses_storage_uuid_for_timestamp_ties() {
             page.total,
         )
     };
-    assert_eq!(read().await, (vec![old, first, middle, last, newest], 5));
+    assert_eq!(
+        read().await,
+        (vec![old, first, middle, last, newest], Some(5))
+    );
 
     let mut tx = pool.begin().await.unwrap();
     prune_mix_events_tx(&mut tx, channel, 3).await.unwrap();
@@ -210,6 +213,6 @@ async fn mix_mam_count_pruning_uses_storage_uuid_for_timestamp_ties() {
             .await
             .unwrap();
     assert_eq!(survivors, [storage_ids[0], storage_ids[2], storage_ids[3]]);
-    assert_eq!(read().await, (vec![first, last, newest], 3));
+    assert_eq!(read().await, (vec![first, last, newest], Some(3)));
     delete_channel(&pool, channel).await;
 }

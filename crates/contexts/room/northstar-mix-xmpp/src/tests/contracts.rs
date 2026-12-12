@@ -973,8 +973,8 @@ async fn federated_mam_bypasses_a_recorded_mutation_iq_id() {
         channel_jid: "room@mix.local.test".into(),
         result: MixMamReadResult::Page(MixMamPage {
             events: vec![],
-            total: 0,
-            first_index: 0,
+            total: Some(0),
+            first_index: Some(0),
             complete: true,
         }),
     });

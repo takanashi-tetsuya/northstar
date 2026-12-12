@@ -98,8 +98,8 @@ async fn mix_mam_snapshot_filters_cursors_and_metadata_are_consistent() {
             .collect::<Vec<_>>(),
         vec![first, second]
     );
-    assert_eq!(first_page.total, 4);
-    assert_eq!(first_page.first_index, 0);
+    assert_eq!(first_page.total, Some(4));
+    assert_eq!(first_page.first_index, Some(0));
     assert!(!first_page.complete);
 
     let after = mix_mam_page(
@@ -118,7 +118,7 @@ async fn mix_mam_snapshot_filters_cursors_and_metadata_are_consistent() {
             .collect::<Vec<_>>(),
         vec![third, fourth]
     );
-    assert_eq!(after.first_index, 2);
+    assert_eq!(after.first_index, Some(2));
     assert!(after.complete);
 
     let before = mix_mam_page(
@@ -130,7 +130,7 @@ async fn mix_mam_snapshot_filters_cursors_and_metadata_are_consistent() {
     .unwrap()
     .unwrap();
     assert_eq!(before.events[0].id, second);
-    assert_eq!(before.first_index, 1);
+    assert_eq!(before.first_index, Some(1));
     assert!(!before.complete);
 
     let indexed = mix_mam_page(
@@ -149,7 +149,7 @@ async fn mix_mam_snapshot_filters_cursors_and_metadata_are_consistent() {
             .collect::<Vec<_>>(),
         vec![second, third]
     );
-    assert_eq!(indexed.first_index, 1);
+    assert_eq!(indexed.first_index, Some(1));
     assert!(!indexed.complete);
 
     let mut intersected = query(northstar_archive_core::MamRsmPage::Before(fourth), 10);
@@ -166,8 +166,8 @@ async fn mix_mam_snapshot_filters_cursors_and_metadata_are_consistent() {
             .collect::<Vec<_>>(),
         vec![second, third]
     );
-    assert_eq!(intersected.total, 3);
-    assert_eq!(intersected.first_index, 0);
+    assert_eq!(intersected.total, Some(3));
+    assert_eq!(intersected.first_index, Some(0));
     assert!(intersected.complete);
 
     let mut filtered = query(northstar_archive_core::MamRsmPage::Last, 1);
@@ -176,8 +176,8 @@ async fn mix_mam_snapshot_filters_cursors_and_metadata_are_consistent() {
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(filtered.total, 2);
-    assert_eq!(filtered.first_index, 1);
+    assert_eq!(filtered.total, Some(2));
+    assert_eq!(filtered.first_index, Some(1));
     assert_eq!(filtered.events[0].id, fourth);
 
     let mut filtered_cursor = query(northstar_archive_core::MamRsmPage::After(first), 10);
@@ -194,7 +194,7 @@ async fn mix_mam_snapshot_filters_cursors_and_metadata_are_consistent() {
             .collect::<Vec<_>>(),
         vec![second, fourth]
     );
-    assert_eq!(filtered_cursor.total, 2);
+    assert_eq!(filtered_cursor.total, Some(2));
     assert!(filtered_cursor.complete);
 
     let mut filtered_form_cursor = query(northstar_archive_core::MamRsmPage::First, 10);
@@ -221,14 +221,14 @@ async fn mix_mam_snapshot_filters_cursors_and_metadata_are_consistent() {
         .unwrap()
         .expect("a visible item ID need not match the publisher filter");
     assert!(visible_but_filtered.events.is_empty());
-    assert_eq!(visible_but_filtered.total, 0);
+    assert_eq!(visible_but_filtered.total, Some(0));
     assert!(visible_but_filtered.complete);
     filtered_item_id.ids = vec![second, second];
     let duplicate_item_id = mix_mam_page(&pool, channel_id, &filtered_item_id)
         .await
         .unwrap()
         .expect("duplicate visible item IDs denote one reference");
-    assert_eq!(duplicate_item_id.total, 1);
+    assert_eq!(duplicate_item_id.total, Some(1));
     assert_eq!(duplicate_item_id.events[0].id, second);
 
     let viewer_id = Uuid::new_v4();
@@ -256,7 +256,7 @@ async fn mix_mam_snapshot_filters_cursors_and_metadata_are_consistent() {
     .await
     .unwrap()
     .unwrap();
-    assert_eq!(visible.total, 2);
+    assert_eq!(visible.total, Some(2));
     assert_eq!(
         visible
             .events
@@ -311,7 +311,7 @@ async fn mix_mam_snapshot_filters_cursors_and_metadata_are_consistent() {
     .unwrap()
     .unwrap();
     assert!(zero.events.is_empty());
-    assert_eq!(zero.total, 4);
+    assert_eq!(zero.total, Some(4));
     assert!(!zero.complete);
 
     let missing = mix_mam_page(

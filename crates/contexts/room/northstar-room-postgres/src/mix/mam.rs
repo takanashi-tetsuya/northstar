@@ -105,6 +105,17 @@ fn push_mix_mam_reference_scope(
         .push(")");
 }
 
+/// Close a `SELECT COUNT(*) FROM (SELECT 1 FROM mix_events ...` count one row
+/// past `MAM_COUNT_LIMIT`, so a page of a large channel costs a bounded count.
+/// The count runs while the federated path holds the channel row `FOR SHARE`,
+/// which the channel's writers wait on.
+fn push_mix_mam_count_cap(query_builder: &mut QueryBuilder<Postgres>) {
+    query_builder
+        .push(" LIMIT ")
+        .push_bind(northstar_archive_core::MAM_COUNT_LIMIT + 1)
+        .push(") AS capped");
+}
+
 pub(crate) async fn mix_mam_page_tx(
     transaction: &mut Transaction<'_, Postgres>,
     channel_id: Uuid,
@@ -129,7 +140,8 @@ pub(crate) async fn mix_mam_page_tx(
     let form_after = resolved.plan.count_bounds.after;
     let form_before = resolved.plan.count_bounds.before;
 
-    let mut count_builder = QueryBuilder::<Postgres>::new("SELECT COUNT(*) FROM mix_events");
+    let mut count_builder =
+        QueryBuilder::<Postgres>::new("SELECT COUNT(*) FROM (SELECT 1 FROM mix_events");
     push_mix_mam_scope(
         &mut count_builder,
         channel_id,
@@ -138,10 +150,13 @@ pub(crate) async fn mix_mam_page_tx(
         form_after,
         form_before,
     );
-    let total: i64 = count_builder
-        .build_query_scalar()
-        .fetch_one(&mut **transaction)
-        .await?;
+    push_mix_mam_count_cap(&mut count_builder);
+    let total = northstar_archive_core::exact_mam_count(
+        count_builder
+            .build_query_scalar()
+            .fetch_one(&mut **transaction)
+            .await?,
+    );
 
     let max = query.max.clamp(0, MAX_MAM_PAGE_SIZE);
     let window = resolved.plan.page_window(resolved.page, max);
@@ -179,28 +194,39 @@ pub(crate) async fn mix_mam_page_tx(
         window.descending,
     );
 
-    let first_index = if let Some(first) = events.first() {
-        let mut index_builder = QueryBuilder::<Postgres>::new("SELECT COUNT(*) FROM mix_events");
-        push_mix_mam_scope(
-            &mut index_builder,
-            channel_id,
-            query,
-            &blocked_patterns,
-            form_after,
-            form_before,
-        );
-        index_builder
-            .push(" AND (created_at, authoritative_id) < (")
-            .push_bind(first.created_at)
-            .push(", ")
-            .push_bind(first.id)
-            .push(")");
-        index_builder
-            .build_query_scalar()
-            .fetch_one(&mut **transaction)
-            .await?
-    } else {
-        0
+    let first_index = match events.first() {
+        None => Some(0),
+        Some(first) => {
+            match northstar_archive_core::mam_first_index(resolved.page, total, events.len()) {
+                northstar_archive_core::MamFirstIndex::Known(index) => Some(index),
+                northstar_archive_core::MamFirstIndex::Count => {
+                    let mut index_builder = QueryBuilder::<Postgres>::new(
+                        "SELECT COUNT(*) FROM (SELECT 1 FROM mix_events",
+                    );
+                    push_mix_mam_scope(
+                        &mut index_builder,
+                        channel_id,
+                        query,
+                        &blocked_patterns,
+                        form_after,
+                        form_before,
+                    );
+                    index_builder
+                        .push(" AND (created_at, authoritative_id) < (")
+                        .push_bind(first.created_at)
+                        .push(", ")
+                        .push_bind(first.id)
+                        .push(")");
+                    push_mix_mam_count_cap(&mut index_builder);
+                    northstar_archive_core::exact_mam_count(
+                        index_builder
+                            .build_query_scalar()
+                            .fetch_one(&mut **transaction)
+                            .await?,
+                    )
+                }
+            }
+        }
     };
     Ok(Some(MixMamPage {
         events,

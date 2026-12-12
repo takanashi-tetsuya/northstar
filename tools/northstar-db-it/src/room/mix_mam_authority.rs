@@ -298,7 +298,7 @@ async fn local_mix_mam_uses_the_same_snapshot_after_disable_or_generation_change
         resume.send(()).unwrap();
 
         let old = page(reader.await.unwrap());
-        assert_eq!(old.total, 1);
+        assert_eq!(old.total, Some(1));
         assert_eq!(old.events[0].id, visible);
         for operation in [
             MixMamReadOperation::Query(query()),
@@ -592,20 +592,20 @@ async fn mix_mam_ids_resolve_in_visible_scope_before_filters() {
     filtered.with_jid = Some(PUBLISHER.to_owned());
     filtered.ids = vec![visible, visible];
     let matched = page(read(filtered.clone()).await.unwrap());
-    assert_eq!(matched.total, 1);
+    assert_eq!(matched.total, Some(1));
     assert_eq!(matched.events[0].id, visible);
 
     for with in ["other@example.test", "publisher@example.test/resource"] {
         filtered.with_jid = Some(with.to_owned());
         let empty = page(read(filtered.clone()).await.unwrap());
         assert!(empty.events.is_empty());
-        assert_eq!(empty.total, 0);
+        assert_eq!(empty.total, Some(0));
         assert!(empty.complete);
     }
     filtered.ids.clear();
     let full_jid_only = page(read(filtered).await.unwrap());
     assert!(full_jid_only.events.is_empty());
-    assert_eq!(full_jid_only.total, 0);
+    assert_eq!(full_jid_only.total, Some(0));
     assert!(full_jid_only.complete);
 
     for id in [blocked, other, deleted] {
@@ -641,9 +641,47 @@ async fn mix_mam_keeps_the_stored_publisher_identity_after_visibility_changes() 
 
     let command = fixture.command(local_actor(account_id, &username, generation), query());
     let result = page(fixture.repository.read_mix_mam(command).await.unwrap());
-    assert_eq!(result.total, 1);
+    assert_eq!(result.total, Some(1));
     assert_eq!(result.events[0].id, id);
     assert_eq!(result.events[0].payload, STORED_PAYLOAD);
+    delete_account(&fixture.pool, account_id).await;
+    fixture.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated TEST_DATABASE_URL PostgreSQL database"]
+async fn mix_mam_ignores_the_reader_blocklist_where_real_jids_are_hidden() {
+    let fixture = Fixture::new().await;
+    let (account_id, username, generation) = fixture.local_actor().await;
+    fixture.block_publisher(account_id).await;
+    let visible = insert_event(&fixture.pool, fixture.channel_id, PUBLISHER).await;
+    let blocked = insert_event(&fixture.pool, fixture.channel_id, BLOCKED).await;
+    let read = || {
+        fixture.repository.read_mix_mam(
+            fixture.command(local_actor(account_id, &username, generation), query()),
+        )
+    };
+    let ids = |result: &MixMamPage| result.events.iter().map(|event| event.id).collect::<Vec<_>>();
+
+    // Where real JIDs are visible, the reader's blocklist hides the blocked
+    // publisher.
+    let shown = page(read().await.unwrap());
+    assert_eq!(ids(&shown), vec![visible]);
+    assert_eq!(shown.total, Some(1));
+
+    // Where they are hidden, applying the blocklist would show which
+    // pseudonymous messages belong to the blocked JID, so it does not apply.
+    for hidden in ["hidden", "maybe"] {
+        sqlx::query("UPDATE mix_channels SET jid_visibility=$2 WHERE id=$1")
+            .bind(fixture.channel_id)
+            .bind(hidden)
+            .execute(&fixture.pool)
+            .await
+            .unwrap();
+        let unfiltered = page(read().await.unwrap());
+        assert_eq!(ids(&unfiltered), vec![visible, blocked], "{hidden}");
+        assert_eq!(unfiltered.total, Some(2), "{hidden}");
+    }
     delete_account(&fixture.pool, account_id).await;
     fixture.close().await;
 }

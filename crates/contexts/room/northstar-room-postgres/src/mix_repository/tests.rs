@@ -113,12 +113,12 @@ fn mam_page_and_boundary_maps_preserve_paging_metadata() {
     };
     let mapped_page = mam_page(crate::mix::MixMamPage {
         events: Vec::new(),
-        total: 42,
-        first_index: 7,
+        total: Some(42),
+        first_index: Some(7),
         complete: false,
     });
-    assert_eq!(mapped_page.total, 42);
-    assert_eq!(mapped_page.first_index, 7);
+    assert_eq!(mapped_page.total, Some(42));
+    assert_eq!(mapped_page.first_index, Some(7));
     assert!(!mapped_page.complete);
     assert!(mapped_page.events.is_empty());
 

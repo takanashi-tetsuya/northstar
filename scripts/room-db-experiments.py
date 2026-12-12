@@ -83,6 +83,8 @@ EXPECTED_TESTS = {
         'room::muc_time_sources::locked_room_join_uses_the_database_deadline_under_clock_skew',
         'room::muc_time_sources::owner_configuration_uses_the_database_deadline_under_clock_skew',
         'room::muc_time_sources::legacy_owner_configuration_checks_deadline_after_the_room_row_wait',
+        'room::muc_nickname_profile::reserved_nicknames_conflict_under_the_nickname_profile',
+        'room::muc_nickname_profile::cluster_occupancy_rejects_nickname_profile_duplicates',
     ),
     'mix': (
         'room::mix_pam_durability::pam_restart_and_result_claims_preserve_authority_and_token_fencing',

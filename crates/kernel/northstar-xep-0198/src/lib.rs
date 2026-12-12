@@ -1,10 +1,11 @@
 #![forbid(unsafe_code)]
 
-//! Capability-free XEP-0198 Stream Management wire protocol and state machine for Northstar.
+//! Capability-free XEP-0198 Stream Management wire protocol helpers for Northstar.
 //!
-//! This crate implements transport-neutral XEP-0198 parsing, building, 32-bit counter
-//! arithmetic, unacknowledged outbound queue accounting, negotiation policy decisions,
-//! and deterministic lifecycle state transitions.
+//! This crate implements transport-neutral XEP-0198 parsing and building, 32-bit
+//! counter arithmetic, and the pure resumption and offline-replay policy checks the
+//! server uses. Stream state, the unacknowledged queue and persistence are owned by
+//! the server.
 //!
 //! It deliberately has no dependencies on Tokio, PostgreSQL/SQLx, sockets, network I/O,
 //! or server ServerNode.
@@ -12,8 +13,6 @@
 pub mod counter;
 pub mod error;
 pub mod negotiation;
-pub mod queue;
-pub mod state;
 pub mod wire;
 
 // Re-export core XEP metadata types
@@ -21,15 +20,8 @@ pub use northstar_xep_core::{ExtensionDescriptor, StanzaKind, StanzaRoute, XepId
 
 // Re-export primary types and functions for ergonomic use
 pub use counter::{acknowledgement_delta, SmCounter};
-pub use error::{
-    AckError, FailedReason, NegotiationError, QueueError, SmError, StateError, WireError,
-};
-pub use negotiation::{
-    negotiate_enable, peer_ip_matches, resumability_allowed, resumed_offline_replay_eligible,
-    same_device_matches, EnableConfig, IpBindingPolicy, NegotiatedEnable,
-};
-pub use queue::{UnackedEntry, UnackedQueue};
-pub use state::{ActiveSession, ResumeSuccessOutcome, SmState, SmStateMachine, SuspendedSession};
+pub use error::{AckError, FailedReason, WireError};
+pub use negotiation::{resumability_allowed, resumed_offline_replay_eligible};
 pub use wire::{
     build_a, build_enable, build_enabled, build_failed, build_failed_str,
     build_handled_count_too_high_stream_error, build_r, build_resume, build_resumed,

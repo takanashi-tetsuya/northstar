@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2021"
 rust-version = "1.97"
 license = "AGPL-3.0-only"
-description = "Capability-free XEP-0198 Stream Management wire protocol and state machine for Northstar"
+description = "Capability-free XEP-0198 Stream Management wire protocol helpers for Northstar"
 publish = false
 
 [package.metadata.northstar-xep]

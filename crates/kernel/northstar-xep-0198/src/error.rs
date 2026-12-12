@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-//! Error and reason types for XEP-0198 Stream Management wire and state handling.
+//! Error and reason types for XEP-0198 Stream Management wire and acknowledgement handling.
 
 use std::fmt;
 use thiserror::Error;
@@ -170,73 +170,6 @@ pub enum AckError {
 
     #[error("invalid acknowledgement delta: {delta} exceeds outstanding queue size {outstanding}")]
     InvalidDelta { delta: usize, outstanding: usize },
-}
-
-/// Negotiation and eligibility errors.
-#[derive(Clone, Debug, Eq, PartialEq, Error)]
-pub enum NegotiationError {
-    #[error("stream management is already enabled on this stream")]
-    AlreadyEnabled,
-
-    #[error("resumption is not permitted under current server policy")]
-    ResumeNotAllowed,
-
-    #[error("strict device continuity policy requires a stable device/user-agent identifier")]
-    DeviceContinuityRequired,
-
-    #[error("invalid requested resume timeout: {0}")]
-    InvalidTimeout(String),
-}
-
-/// Outbound unacknowledged queue errors.
-#[derive(Clone, Debug, Eq, PartialEq, Error)]
-pub enum QueueError {
-    #[error("unacknowledged queue stanza limit exceeded: current {current} >= max {max}")]
-    MaxStanzasExceeded { current: usize, max: usize },
-
-    #[error("unacknowledged queue byte limit exceeded: current {current} >= max {max}")]
-    MaxBytesExceeded { current: usize, max: usize },
-
-    #[error("arithmetic overflow during queue byte size calculation")]
-    ByteSizeOverflow,
-}
-
-/// State machine lifecycle transition errors.
-#[derive(Clone, Debug, Eq, PartialEq, Error)]
-pub enum StateError {
-    #[error("invalid state transition from {from} on event {event}")]
-    InvalidStateTransition {
-        from: &'static str,
-        event: &'static str,
-    },
-
-    #[error("suspended stream session has expired at timestamp {expires_at} (current time {now})")]
-    SessionExpired { expires_at: u64, now: u64 },
-
-    #[error("stream management is not active")]
-    NotActive,
-
-    #[error("stream management session resumption failed: {0}")]
-    ResumeFailed(FailedReason),
-}
-
-/// Unified error type for the `northstar-xep-0198` crate.
-#[derive(Clone, Debug, Eq, PartialEq, Error)]
-pub enum SmError {
-    #[error(transparent)]
-    Wire(#[from] WireError),
-
-    #[error(transparent)]
-    Ack(#[from] AckError),
-
-    #[error(transparent)]
-    Negotiation(#[from] NegotiationError),
-
-    #[error(transparent)]
-    Queue(#[from] QueueError),
-
-    #[error(transparent)]
-    State(#[from] StateError),
 }
 
 #[cfg(test)]

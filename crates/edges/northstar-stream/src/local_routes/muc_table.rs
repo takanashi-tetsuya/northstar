@@ -417,15 +417,6 @@ pub fn federated_muc_occupants_for_closed_connection_in(
 pub struct LocalMucOccupantTable(Arc<DashMap<String, MucOccupant>>);
 
 impl LocalMucOccupantTable {
-    pub fn local_muc_occupant_by_nick(&self, room_jid: &str, nick: &str) -> Option<MucOccupant> {
-        let room_jid = northstar_xmpp_types::jid::canonicalize_bare(room_jid).ok()?;
-        let key = northstar_room_core::stanza::muc_occupant_key(&room_jid, nick);
-        self.0
-            .get(&key)
-            .filter(|occupant| occupant.room_jid == room_jid)
-            .map(|occupant| occupant.value().clone())
-    }
-
     pub fn local_muc_occupant_exact(
         &self,
         identity: LocalMucOccupantIdentity<'_>,
@@ -512,17 +503,6 @@ impl LocalMucOccupantTable {
         non_anonymous: Option<bool>,
     ) -> Option<MucOccupant> {
         set_local_muc_role_exact_in(&self.0, identity, expected_role, role, non_anonymous)
-    }
-
-    /// Recompute policy fields from the current affiliation, preserving
-    /// transport, presence payload and any other concurrently refreshed data.
-    pub fn refresh_local_muc_policy_exact(
-        &self,
-        identity: LocalMucOccupantIdentity<'_>,
-        moderated: Option<bool>,
-        non_anonymous: Option<bool>,
-    ) -> Option<(MucOccupant, bool)> {
-        refresh_local_muc_policy_exact_in(&self.0, identity, moderated, non_anonymous)
     }
 
     pub fn muc_occupants_for(&self, room_jid: &str) -> Vec<(String, MucOccupant)> {

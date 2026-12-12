@@ -17,10 +17,6 @@ impl<E: RoomEffects> MucLifecycleRepository for PostgresMucRepository<E> {
         crate::muc::cancel_locked_muc_room(&self.pool, room_id, actor_full_jid).await
     }
 
-    async fn retire_room(&self, room_id: Uuid) -> Result<Option<CommittedRoomRetirement>> {
-        crate::muc::delete_muc_room(&self.pool, room_id).await
-    }
-
     async fn retire_empty_temporary_room(
         &self,
         room: MucRoomIncarnation,

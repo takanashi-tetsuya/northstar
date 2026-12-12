@@ -12,7 +12,7 @@ impl MucRetirementIdentityRepository for Repository {
                 room_id,
                 actor_full_jid,
             } => self.cancel_locked_room_exact(room_id, actor_full_jid).await,
-            MucRetirement::Destroy(room_id) => self.retire_room(room_id).await,
+            MucRetirement::Destroy(_) => unreachable!("room destroy commits through PostgreSQL"),
             MucRetirement::Temporary {
                 room,
                 config_version,

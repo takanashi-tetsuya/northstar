@@ -176,29 +176,6 @@ impl MucHost for ServerNode {
         self.cluster.cached_muc_cluster_occupants(room).await
     }
 
-    async fn change_cluster_muc_affiliation_exact(
-        &self,
-        room: &str,
-        occupant: &SerializableMucOccupant,
-        affiliation: &str,
-        role: &str,
-    ) -> Result<MucRoleChange> {
-        self.cluster
-            .change_cluster_muc_affiliation_exact(room, occupant, affiliation, role)
-            .await
-    }
-
-    async fn change_cluster_muc_role_exact(
-        &self,
-        room: &str,
-        occupant: &SerializableMucOccupant,
-        role: &str,
-    ) -> Result<MucRoleChange> {
-        self.cluster
-            .change_cluster_muc_role_exact(room, occupant, role)
-            .await
-    }
-
     async fn deliver_muc_primary_to_remote_node(
         &self,
         target: &str,
@@ -224,18 +201,6 @@ impl MucHost for ServerNode {
         self.cluster.federated_muc_admit_mutation()
     }
 
-    async fn federated_muc_change_occupant_affiliation(
-        &self,
-        room_jid: &str,
-        occupant: &SerializableMucOccupant,
-        affiliation: &str,
-        role: &str,
-    ) -> Result<MucRoleChange> {
-        self.cluster
-            .federated_muc_change_occupant_affiliation(room_jid, occupant, affiliation, role)
-            .await
-    }
-
     async fn federated_muc_change_occupant_policy(
         &self,
         room_jid: &str,
@@ -245,17 +210,6 @@ impl MucHost for ServerNode {
     ) -> Result<MucRoleChange> {
         self.cluster
             .federated_muc_change_occupant_policy(room_jid, occupant, role, room_non_anonymous)
-            .await
-    }
-
-    async fn federated_muc_change_occupant_role(
-        &self,
-        room_jid: &str,
-        occupant: &SerializableMucOccupant,
-        role: &str,
-    ) -> Result<MucRoleChange> {
-        self.cluster
-            .federated_muc_change_occupant_role(room_jid, occupant, role)
             .await
     }
 
@@ -427,12 +381,6 @@ impl MucHost for ServerNode {
         &self.config.domain
     }
 
-    fn local_muc_occupant_by_nick(&self, room_jid: &str, nick: &str) -> Option<MucOccupant> {
-        self.room
-            .muc_occupants
-            .local_muc_occupant_by_nick(room_jid, nick)
-    }
-
     fn local_muc_occupant_exact(
         &self,
         identity: LocalMucOccupantIdentity<'_>,
@@ -578,17 +526,6 @@ impl MucHost for ServerNode {
         self.cluster.record_muc_cluster_control_plane_failure(error)
     }
 
-    fn refresh_local_muc_policy_exact(
-        &self,
-        identity: LocalMucOccupantIdentity<'_>,
-        moderated: Option<bool>,
-        non_anonymous: Option<bool>,
-    ) -> Option<(MucOccupant, bool)> {
-        self.room
-            .muc_occupants
-            .refresh_local_muc_policy_exact(identity, moderated, non_anonymous)
-    }
-
     fn refresh_local_muc_presence_exact(
         &self,
         prepared: &MucOccupant,
@@ -648,18 +585,6 @@ impl MucHost for ServerNode {
                 old_json,
                 new_json,
             )
-            .await
-    }
-
-    async fn revoke_cluster_muc_occupant_exact(
-        &self,
-        occupant: &SerializableMucOccupant,
-        status: u16,
-        actor_nick: Option<&str>,
-        reason: Option<&str>,
-    ) -> Result<bool> {
-        self.cluster
-            .revoke_cluster_muc_occupant_exact(occupant, status, actor_nick, reason)
             .await
     }
 

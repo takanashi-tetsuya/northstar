@@ -172,19 +172,6 @@ pub trait MucHost:
         &self,
         room: &str,
     ) -> impl Future<Output = Result<HashMap<String, String>>> + Send;
-    fn change_cluster_muc_affiliation_exact(
-        &self,
-        room: &str,
-        occupant: &SerializableMucOccupant,
-        affiliation: &str,
-        role: &str,
-    ) -> impl Future<Output = Result<MucRoleChange>> + Send;
-    fn change_cluster_muc_role_exact(
-        &self,
-        room: &str,
-        occupant: &SerializableMucOccupant,
-        role: &str,
-    ) -> impl Future<Output = Result<MucRoleChange>> + Send;
     fn deliver_muc_primary_to_remote_node(
         &self,
         target: &str,
@@ -201,25 +188,12 @@ pub trait MucHost:
         recipient_id: uuid::Uuid,
     ) -> impl Future<Output = Result<()>> + Send;
     fn federated_muc_admit_mutation(&self) -> Result<()>;
-    fn federated_muc_change_occupant_affiliation(
-        &self,
-        room_jid: &str,
-        occupant: &SerializableMucOccupant,
-        affiliation: &str,
-        role: &str,
-    ) -> impl Future<Output = Result<MucRoleChange>> + Send;
     fn federated_muc_change_occupant_policy(
         &self,
         room_jid: &str,
         occupant: &SerializableMucOccupant,
         role: &str,
         room_non_anonymous: bool,
-    ) -> impl Future<Output = Result<MucRoleChange>> + Send;
-    fn federated_muc_change_occupant_role(
-        &self,
-        room_jid: &str,
-        occupant: &SerializableMucOccupant,
-        role: &str,
     ) -> impl Future<Output = Result<MucRoleChange>> + Send;
     fn federated_muc_evict_occupant(
         &self,
@@ -297,7 +271,6 @@ pub trait MucHost:
     fn join_cluster_muc_room(&self, room: &str) -> impl Future<Output = Result<()>> + Send;
     fn leave_cluster_muc_room(&self, room: &str) -> impl Future<Output = Result<()>> + Send;
     fn local_domain(&self) -> &str;
-    fn local_muc_occupant_by_nick(&self, room_jid: &str, nick: &str) -> Option<Occupant<Self>>;
     fn local_muc_occupant_exact(
         &self,
         identity: LocalMucOccupantIdentity<'_>,
@@ -359,12 +332,6 @@ pub trait MucHost:
         new_connection_id: uuid::Uuid,
     ) -> Option<Occupant<Self>>;
     fn record_muc_cluster_control_plane_failure(&self, error: &anyhow::Error);
-    fn refresh_local_muc_policy_exact(
-        &self,
-        identity: LocalMucOccupantIdentity<'_>,
-        moderated: Option<bool>,
-        non_anonymous: Option<bool>,
-    ) -> Option<(Occupant<Self>, bool)>;
     fn refresh_local_muc_presence_exact(
         &self,
         prepared: &Occupant<Self>,
@@ -394,13 +361,6 @@ pub trait MucHost:
         old_json: &str,
         new_json: &str,
     ) -> impl Future<Output = Result<MucRename>> + Send;
-    fn revoke_cluster_muc_occupant_exact(
-        &self,
-        occupant: &SerializableMucOccupant,
-        status: u16,
-        actor_nick: Option<&str>,
-        reason: Option<&str>,
-    ) -> impl Future<Output = Result<bool>> + Send;
     fn route_federated_muc_account_message_remote(
         &self,
         target_jid: &str,

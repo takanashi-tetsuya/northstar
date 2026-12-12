@@ -4,7 +4,7 @@ use crate::{ClusterManager, ClusterOperation};
 use anyhow::Result;
 use northstar_delivery_core::node_delivery::NodeDeliveryReceipt;
 use northstar_room_application::muc_service::SerializableMucOccupant;
-use northstar_room_core::occupancy::{MucRename, MucRoleChange};
+use northstar_room_core::occupancy::MucRename;
 use northstar_stream::outbound::DurableDelivery;
 use std::collections::HashMap;
 
@@ -82,40 +82,6 @@ impl ClusterManager {
             return Ok(MucRename::Renamed);
         }
         self.rename_muc_occupant(room, old_nick, new_nick, expected_epoch, old_json, new_json)
-            .await
-    }
-
-    pub async fn change_cluster_muc_role_exact(
-        &self,
-        room: &str,
-        occupant: &SerializableMucOccupant,
-        role: &str,
-    ) -> Result<MucRoleChange> {
-        self.change_muc_occupant_role(room, occupant, role).await
-    }
-
-    pub async fn change_cluster_muc_affiliation_exact(
-        &self,
-        room: &str,
-        occupant: &SerializableMucOccupant,
-        affiliation: &str,
-        role: &str,
-    ) -> Result<MucRoleChange> {
-        self.change_muc_occupant_affiliation(room, occupant, affiliation, role)
-            .await
-    }
-
-    pub async fn revoke_cluster_muc_occupant_exact(
-        &self,
-        occupant: &SerializableMucOccupant,
-        status: u16,
-        actor_nick: Option<&str>,
-        reason: Option<&str>,
-    ) -> Result<bool> {
-        if !self.muc_redis_transport_enabled() {
-            return Ok(true);
-        }
-        self.evict_muc_occupant(occupant, status, actor_nick, reason)
             .await
     }
 

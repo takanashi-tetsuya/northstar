@@ -482,10 +482,6 @@ impl<E: RoomEffects> MucRepository for PostgresMucRepository<E> {
             .is_some())
     }
 
-    async fn delete_room(&self, room_id: Uuid) -> Result<()> {
-        self.retire_room(room_id).await.map(|_| ())
-    }
-
     async fn set_local_legacy_affiliations_batch(
         &self,
         room_id: Uuid,

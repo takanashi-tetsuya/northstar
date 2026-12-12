@@ -242,7 +242,6 @@ impl MucRepository for Repository {
         fn admit_federated_invite_command(&self, room_id: Uuid, invitee_bare_jid: &str, target_domain: &str, stanza: &str, bounce_to: Option<&str>, policy: FederatedInvitePolicy, cluster_authority: Option<&ClusterMucInviteAuthority>) -> Result<bool>;
         fn update_local_legacy_config(&self, room_id: Uuid, actor_full_jid: &str, config: MucConfigUpdate<'_>) -> Result<MucConfigurationOutcome>;
         fn cancel_locked_room(&self, room_id: Uuid, actor_full_jid: &str) -> Result<bool>;
-        fn delete_room(&self, room_id: Uuid) -> Result<()>;
         fn set_local_legacy_affiliations_batch(&self, room_id: Uuid, changes: &[MucAffiliationChange]) -> Result<MucAffiliationBatchOutcome>;
         fn local_affiliations(&self, room_id: Uuid, affiliation: &str) -> Result<Vec<String>>;
         fn federated_affiliations(&self, room_id: Uuid, affiliation: &str) -> Result<Vec<String>>;

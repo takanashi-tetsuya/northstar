@@ -638,7 +638,6 @@ pub trait MucRepository:
         room_id: Uuid,
         actor_full_jid: &str,
     ) -> impl std::future::Future<Output = Result<bool>> + Send;
-    fn delete_room(&self, room_id: Uuid) -> impl std::future::Future<Output = Result<()>> + Send;
     fn set_local_legacy_affiliations_batch(
         &self,
         room_id: Uuid,

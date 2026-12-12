@@ -261,14 +261,12 @@ impl MucHost for Host {
         fn federated_muc_occupants_for_closed_connection(&self, authenticated_domain: &str, connection_id: Uuid) -> Vec<Occupant<Self>>;
         fn federated_muc_owner_node_id(&self) -> &str;
         fn federated_muc_redis_transport_enabled(&self) -> bool;
-        fn local_muc_occupant_by_nick(&self, room_jid: &str, nick: &str) -> Option<Occupant<Self>>;
         fn mix_muc_mirror_enabled(&self) -> bool;
         fn move_local_muc_nickname_exact(&self, old: LocalMucOccupantIdentity<'_>, renamed: &Occupant<Self>, cluster_committed: bool) -> LocalMucNicknameMove;
         fn offline_delivery_limits(&self) -> OfflineDeliveryLimits;
         fn publish_local_muc_join_if_vacant(&self, joining: &Occupant<Self>) -> LocalMucJoinPublication;
         fn rebind_local_federated_muc_occupant_exact(&self, old: &Occupant<Self>, new_connection_id: Uuid) -> Option<Occupant<Self>>;
         fn record_muc_cluster_control_plane_failure(&self, error: &anyhow::Error);
-        fn refresh_local_muc_policy_exact(&self, identity: LocalMucOccupantIdentity<'_>, moderated: Option<bool>, non_anonymous: Option<bool>) -> Option<(Occupant<Self>, bool)>;
         fn refresh_local_muc_presence_exact(&self, prepared: &Occupant<Self>, apply_policy: bool) -> Option<Occupant<Self>>;
         fn remove_live_muc_membership(&self, occupant: &SerializableMucOccupant) -> bool;
         fn remove_local_muc_occupant_exact(&self, identity: LocalMucOccupantIdentity<'_>) -> Option<Occupant<Self>>;
@@ -287,14 +285,10 @@ impl MucHost for Host {
         fn execute_federated_mam_metadata(&self, command: FederatedMamMetadataCommand) -> Result<MamMetadataResult>;
         fn cache_committed_muc_join(&self, occupant: &SerializableMucOccupant, capacity: usize) -> Result<MucJoinCacheAttempt>;
         fn cached_muc_cluster_occupants(&self, room: &str) -> Result<HashMap<String, String>>;
-        fn change_cluster_muc_affiliation_exact(&self, room: &str, occupant: &SerializableMucOccupant, affiliation: &str, role: &str) -> Result<MucRoleChange>;
-        fn change_cluster_muc_role_exact(&self, room: &str, occupant: &SerializableMucOccupant, role: &str) -> Result<MucRoleChange>;
         fn deliver_muc_primary_to_remote_node(&self, target: &str, stanza: &str, durable: Option<DurableDelivery>) -> Option<NodeDeliveryReceipt>;
         fn deliver_to_muc_occupant(&self, occupant: &Occupant<Self>, stanza: String) -> bool;
         fn dispatch_push_notification(&self, recipient_id: Uuid) -> Result<()>;
-        fn federated_muc_change_occupant_affiliation(&self, room_jid: &str, occupant: &SerializableMucOccupant, affiliation: &str, role: &str) -> Result<MucRoleChange>;
         fn federated_muc_change_occupant_policy(&self, room_jid: &str, occupant: &SerializableMucOccupant, role: &str, room_non_anonymous: bool) -> Result<MucRoleChange>;
-        fn federated_muc_change_occupant_role(&self, room_jid: &str, occupant: &SerializableMucOccupant, role: &str) -> Result<MucRoleChange>;
         fn federated_muc_evict_occupant(&self, occupant: &SerializableMucOccupant, status: u16, actor_nick: Option<&str>, reason: Option<&str>) -> Result<bool>;
         fn federated_muc_global_occupants(&self, room_jid: &str) -> Result<HashMap<String, String>>;
         fn federated_muc_join_room(&self, room_jid: &str) -> Result<()>;
@@ -312,7 +306,6 @@ impl MucHost for Host {
         fn register_cluster_muc_occupant(&self, room: &str, nick: &str, json: &str) -> Result<bool>;
         fn remove_exact_muc_soft_state(&self, occupant: &Occupant<Self>) -> Result<bool>;
         fn rename_cluster_muc_occupant_exact(&self, room: &str, old_nick: &str, new_nick: &str, expected_epoch: Uuid, old_json: &str, new_json: &str) -> Result<MucRename>;
-        fn revoke_cluster_muc_occupant_exact(&self, occupant: &SerializableMucOccupant, status: u16, actor_nick: Option<&str>, reason: Option<&str>) -> Result<bool>;
         fn route_federated_muc_account_message_remote(&self, target_jid: &str, stanza: &str, delivery: Option<DurableDelivery>) -> Option<FederatedMucAccountRoute>;
     }
 }

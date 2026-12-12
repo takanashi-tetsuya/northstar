@@ -101,27 +101,6 @@ impl ClusterManager {
             .await
     }
 
-    pub async fn federated_muc_change_occupant_role(
-        &self,
-        room_jid: &str,
-        occupant: &SerializableMucOccupant,
-        role: &str,
-    ) -> Result<MucRoleChange> {
-        self.change_muc_occupant_role(room_jid, occupant, role)
-            .await
-    }
-
-    pub async fn federated_muc_change_occupant_affiliation(
-        &self,
-        room_jid: &str,
-        occupant: &SerializableMucOccupant,
-        affiliation: &str,
-        role: &str,
-    ) -> Result<MucRoleChange> {
-        self.change_muc_occupant_affiliation(room_jid, occupant, affiliation, role)
-            .await
-    }
-
     pub async fn federated_muc_change_occupant_policy(
         &self,
         room_jid: &str,

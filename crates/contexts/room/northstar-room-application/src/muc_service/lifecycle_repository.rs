@@ -35,11 +35,6 @@ pub trait MucLifecycleRepository: Send + Sync {
         actor_full_jid: &str,
     ) -> impl Future<Output = Result<Option<CommittedRoomRetirement>>> + Send;
 
-    fn retire_room(
-        &self,
-        room_id: Uuid,
-    ) -> impl Future<Output = Result<Option<CommittedRoomRetirement>>> + Send;
-
     fn retire_empty_temporary_room(
         &self,
         room: MucRoomIncarnation,

@@ -89,7 +89,6 @@ impl MucRepository for Repository {
         retract_local_message_and_archive_action(mutation: MucRetractionMutation<'_>) -> MucRetractionOutcome;
         update_local_legacy_config(room_id: Uuid, actor_full_jid: &str, config: MucConfigUpdate<'_>) -> MucConfigurationOutcome;
         cancel_locked_room(room_id: Uuid, actor_full_jid: &str) -> bool;
-        delete_room(room_id: Uuid) -> ();
         set_local_legacy_affiliations_batch(room_id: Uuid, changes: &[MucAffiliationChange]) -> MucAffiliationBatchOutcome;
         local_affiliations(room_id: Uuid, affiliation: &str) -> Vec<String>;
         federated_affiliations(room_id: Uuid, affiliation: &str) -> Vec<String>;

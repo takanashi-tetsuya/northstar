@@ -499,16 +499,6 @@ impl<R: MucRepository> MucService<R> {
             .await
     }
 
-    pub async fn delete_room(&self, room_id: Uuid) -> Result<()> {
-        self.repository
-            .commit_retirement(
-                self.time_sources().new_uuid(),
-                MucRetirement::Destroy(room_id),
-            )
-            .await
-            .map(|_| ())
-    }
-
     pub async fn set_local_legacy_affiliations_batch(
         &self,
         room_id: Uuid,

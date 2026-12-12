@@ -693,7 +693,7 @@ mod tests {
                 "bad-request",
             ),
             (
-                "<query xmlns='urn:xmpp:mam:2'><set xmlns='http://jabber.org/protocol/rsm'><index>1000001</index></set></query>",
+                "<query xmlns='urn:xmpp:mam:2'><set xmlns='http://jabber.org/protocol/rsm'><index>10001</index></set></query>",
                 "resource-constraint",
             ),
             (

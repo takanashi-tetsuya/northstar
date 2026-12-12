@@ -41,8 +41,10 @@ pub const MAX_MAM_RESULTS: u32 = 100;
 /// Maximum number of IDs permitted in the `ids` multi-item filter field.
 pub const MAX_MAM_IDS: usize = 100;
 
-/// Maximum zero-based item index allowed in an RSM query request.
-pub const MAX_MAM_RSM_INDEX: u64 = 1_000_000;
+/// Maximum zero-based item index allowed in an RSM query request. An index
+/// page is an `OFFSET`, so this bounds the rows a page may skip to the same
+/// 10,000 at which archive counts stop. Clients page past it by cursor.
+pub const MAX_MAM_RSM_INDEX: u64 = 10_000;
 
 /// Maximum total number of JIDs allowed across `always` and `never` preference lists.
 pub const MAX_PREFS_JIDS: usize = 500;

@@ -103,6 +103,12 @@ pub enum MamQueryValidationError {
 pub const MAX_MAM_PAGE_SIZE: i64 = northstar_xep_0313::MAX_MAM_RESULTS as i64;
 
 /// Pure validation of a MAM query command.
+// An RSM index is an OFFSET; it may skip no more rows than a capped count
+// reads, so index paging cannot undo the count bound.
+const _: () = assert!(
+    northstar_xep_0313::MAX_MAM_RSM_INDEX as i64 == northstar_archive_core::MAM_COUNT_LIMIT
+);
+
 pub fn validate_mam_query_command(cmd: &MamQueryCommand) -> Result<(), MamQueryValidationError> {
     if !validate_query_time_range(cmd.query.start, cmd.query.end) {
         return Err(MamQueryValidationError::InvalidTimeRange);

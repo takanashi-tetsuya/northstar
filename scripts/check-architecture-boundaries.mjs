@@ -2119,15 +2119,33 @@ const retractionProductionSource = productionWithoutCfgTestModules(
   retractionRepositorySource,
   'retractions repository production',
 );
-const retractionIntentInserts = [...retractionProductionSource.matchAll(
+// Migration 0194 moved every personal retraction write behind typed
+// capabilities: the repository records an intent only through the reviewed
+// record capability, and that capability's insert never writes legacy
+// semantic evidence columns.
+if (/\b(?:INSERT\s+INTO|UPDATE|DELETE\s+FROM)\s+personal_retraction_(?:intents|action_projections)\b/i.test(
+  retractionProductionSource,
+)) {
+  throw new Error('Retraction repository must write retraction evidence only through its 0194 capabilities');
+}
+const retractionIntentRecordCalls = [...retractionProductionSource.matchAll(
+  /\bnorthstar_personal_retraction_intent_record\s*\(/g,
+)];
+if (retractionIntentRecordCalls.length !== 1) {
+  throw new Error(`Retraction repository must have one reviewed intent record call, found ${retractionIntentRecordCalls.length}`);
+}
+const retractionCapabilityMigration = read('migrations/0194_personal_retraction_capabilities.sql');
+const retractionIntentInserts = [...retractionCapabilityMigration.matchAll(
   /INSERT\s+INTO\s+personal_retraction_intents\s*\(([^)]*)\)/gsi,
 )];
 if (retractionIntentInserts.length !== 1) {
-  throw new Error(`Retraction repository must have one reviewed intent insert, found ${retractionIntentInserts.length}`);
+  throw new Error(`Retraction capabilities must have one reviewed intent insert, found ${retractionIntentInserts.length}`);
 }
-const retractionIntentInsertColumns = retractionIntentInserts[0][1];
-if (/\b(?:semantic_sha256|semantic_sha512|semantic_length)\b/.test(retractionIntentInsertColumns)) {
+if (/\b(?:semantic_sha256|semantic_sha512|semantic_length)\b/.test(retractionIntentInserts[0][1])) {
   throw new Error('new retraction intent writes must never use legacy semantic evidence columns');
+}
+if (/\bpublic\s*\./i.test(retractionCapabilityMigration)) {
+  throw new Error('retraction capability migration must remain search_path/schema safe');
 }
 
 // ARCH-SVC runtime secret boundary. Protocol modules may request semantic

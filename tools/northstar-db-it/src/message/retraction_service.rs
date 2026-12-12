@@ -1711,3 +1711,258 @@ async fn personal_retraction_is_author_scoped_unambiguous_and_atomic() {
         .unwrap();
     admin.close().await;
 }
+
+async fn record_capability_intent(
+    pool: &PgPool,
+    id: Uuid,
+    action_id: &str,
+    digest: [u8; 32],
+    outbound: bool,
+    c2s: Option<(&str, &[u8])>,
+) -> Option<bool> {
+    sqlx::query_scalar(
+        "SELECT northstar_personal_retraction_intent_record(
+             $1,'alice@local.test',$2,$3,'capability-target',
+             'semantic_key_001',$4,'owner_key_000001',$5,$6,$7,$8,$9,NULL)",
+    )
+    .bind(id)
+    .bind(action_id)
+    .bind(digest.as_slice())
+    .bind([0x11_u8; 32].as_slice())
+    .bind([0x22_u8; 32].as_slice())
+    .bind(outbound)
+    .bind(c2s.is_some())
+    .bind(c2s.map(|(key_id, _)| key_id))
+    .bind(c2s.map(|(_, mac)| mac))
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+#[ignore = "requires TEST_DATABASE_URL; uses and removes a random isolated schema"]
+async fn personal_retraction_capabilities_refuse_every_unrequested_write() {
+    let (admin, pool, schema) = isolated_pool().await;
+
+    // Keyed C2S evidence is required exactly when a local delivery is requested.
+    assert_eq!(
+        record_capability_intent(&pool, Uuid::new_v4(), "a", [1; 32], false, None).await,
+        Some(true)
+    );
+    assert_eq!(
+        record_capability_intent(&pool, Uuid::new_v4(), "a", [1; 32], false, None).await,
+        Some(false),
+        "an existing unowned intent must not be recorded twice"
+    );
+    let incomplete: Option<bool> = sqlx::query_scalar(
+        "SELECT northstar_personal_retraction_intent_record(
+             $1,'alice@local.test','b',$2,'t','semantic_key_001',$3,
+             'owner_key_000001',$3,FALSE,TRUE,NULL,NULL,NULL)",
+    )
+    .bind(Uuid::new_v4())
+    .bind([2_u8; 32].as_slice())
+    .bind([0x33_u8; 32].as_slice())
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        incomplete, None,
+        "a C2S request without keyed evidence is refused"
+    );
+
+    let intent = Uuid::new_v4();
+    assert_eq!(
+        record_capability_intent(
+            &pool,
+            intent,
+            "c",
+            [3; 32],
+            true,
+            Some(("c2s_key_00000001", [0x44; 32].as_slice())),
+        )
+        .await,
+        Some(true)
+    );
+    let locked: Vec<(Uuid, String, bool, bool)> = sqlx::query_as(
+        "SELECT locked_id,locked_action_id,locked_outbound_requested,locked_c2s_requested
+           FROM northstar_personal_retraction_intent_lock('alice@local.test',$1,NULL)",
+    )
+    .bind([3_u8; 32].as_slice())
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(locked, vec![(intent, "c".to_owned(), true, true)]);
+
+    // The projection plan is written once, with one or two owners.
+    let owners = [Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4()];
+    let archives = [Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4()];
+    let record_projections = |owners: Vec<Uuid>, archives: Vec<Uuid>| {
+        let pool = pool.clone();
+        async move {
+            let mut transaction = pool.begin().await.unwrap();
+            sqlx::query("SET CONSTRAINTS ALL DEFERRED")
+                .execute(&mut *transaction)
+                .await
+                .unwrap();
+            let recorded: Option<bool> = sqlx::query_scalar(
+                "SELECT northstar_personal_retraction_projections_record($1,$2,$3)",
+            )
+            .bind(intent)
+            .bind(&owners)
+            .bind(&archives)
+            .fetch_one(&mut *transaction)
+            .await
+            .unwrap();
+            let planned: Vec<(Uuid, Option<Uuid>)> = sqlx::query_as(
+                "SELECT locked_owner_id,locked_archive_id
+                   FROM northstar_personal_retraction_projections_lock($1)",
+            )
+            .bind(intent)
+            .fetch_all(&mut *transaction)
+            .await
+            .unwrap();
+            transaction.rollback().await.unwrap();
+            (recorded, planned)
+        }
+    };
+    assert_eq!(
+        record_projections(owners.to_vec(), archives.to_vec())
+            .await
+            .0,
+        None,
+        "more than two owners is refused"
+    );
+    assert_eq!(
+        record_projections(owners[..2].to_vec(), archives[..1].to_vec())
+            .await
+            .0,
+        None,
+        "owners and archives must pair up"
+    );
+    let (recorded, planned) =
+        record_projections(owners[..2].to_vec(), archives[..2].to_vec()).await;
+    assert_eq!(recorded, Some(true));
+    assert_eq!(
+        planned,
+        vec![
+            (owners[0], Some(archives[0])),
+            (owners[1], Some(archives[1]))
+        ],
+        "the plan keeps the caller's owner order"
+    );
+    // Commit a plan whose archive rows were removed by retention (NULL), and
+    // prove a second plan for the same intent is refused.
+    let mut transaction = pool.begin().await.unwrap();
+    let first: Option<bool> = sqlx::query_scalar(
+        "SELECT northstar_personal_retraction_projections_record($1,ARRAY[$2]::UUID[],ARRAY[NULL]::UUID[])",
+    )
+    .bind(intent)
+    .bind(owners[0])
+    .fetch_one(&mut *transaction)
+    .await
+    .unwrap();
+    let second: Option<bool> = sqlx::query_scalar(
+        "SELECT northstar_personal_retraction_projections_record($1,ARRAY[$2]::UUID[],ARRAY[NULL]::UUID[])",
+    )
+    .bind(intent)
+    .bind(owners[1])
+    .fetch_one(&mut *transaction)
+    .await
+    .unwrap();
+    transaction.commit().await.unwrap();
+    assert_eq!((first, second), (Some(true), Some(false)));
+
+    // A delivery or outbox row is bound once, and only when requested.
+    let unrequested = Uuid::new_v4();
+    assert_eq!(
+        record_capability_intent(&pool, unrequested, "d", [4; 32], false, None).await,
+        Some(true)
+    );
+    let bind = |name: &'static str, intent: Uuid| {
+        let pool = pool.clone();
+        async move {
+            let mut transaction = pool.begin().await.unwrap();
+            let bound: Option<bool> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+                "SELECT northstar_personal_retraction_intent_bind_{name}($1,$2)"
+            )))
+            .bind(intent)
+            .bind(Uuid::new_v4())
+            .fetch_one(&mut *transaction)
+            .await
+            .unwrap();
+            let again: Option<bool> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+                "SELECT northstar_personal_retraction_intent_bind_{name}($1,$2)"
+            )))
+            .bind(intent)
+            .bind(Uuid::new_v4())
+            .fetch_one(&mut *transaction)
+            .await
+            .unwrap();
+            // Neither delivery row exists, so never commit the binding.
+            transaction.rollback().await.unwrap();
+            (bound, again)
+        }
+    };
+    assert_eq!(bind("c2s", intent).await, (Some(true), Some(false)));
+    assert_eq!(bind("s2s", intent).await, (Some(true), Some(false)));
+    assert_eq!(bind("c2s", unrequested).await, (Some(false), Some(false)));
+    assert_eq!(bind("s2s", unrequested).await, (Some(false), Some(false)));
+
+    // Keyed evidence is never replaced, and an empty upgrade is refused.
+    let upgraded: Option<bool> = sqlx::query_scalar(
+        "SELECT northstar_personal_retraction_intent_upgrade_legacy(
+             $1,'semantic_key_002',$2,NULL,NULL)",
+    )
+    .bind(intent)
+    .bind([0x55_u8; 32].as_slice())
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(upgraded, Some(false));
+    let empty: Option<bool> = sqlx::query_scalar(
+        "SELECT northstar_personal_retraction_intent_upgrade_legacy($1,NULL,NULL,NULL,NULL)",
+    )
+    .bind(intent)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(empty, None);
+
+    // Expiry is bounded and removes only intents past their replay window.
+    for refused in [0_i64, 10_001] {
+        let removed: Option<i64> =
+            sqlx::query_scalar("SELECT northstar_personal_retraction_intents_expire($1)")
+                .bind(refused)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(removed, None);
+    }
+    sqlx::query(
+        "UPDATE personal_retraction_intents SET expires_at=clock_timestamp()-INTERVAL '1 second'
+          WHERE id=$1",
+    )
+    .bind(unrequested)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let removed: Option<i64> =
+        sqlx::query_scalar("SELECT northstar_personal_retraction_intents_expire(10000)")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(removed, Some(1));
+    let remaining: Vec<String> =
+        sqlx::query_scalar("SELECT action_id FROM personal_retraction_intents ORDER BY action_id")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(remaining, vec!["a".to_owned(), "c".to_owned()]);
+
+    pool.close().await;
+    sqlx::query(sqlx::AssertSqlSafe(format!("DROP SCHEMA {schema} CASCADE")))
+        .execute(&admin)
+        .await
+        .unwrap();
+    admin.close().await;
+}

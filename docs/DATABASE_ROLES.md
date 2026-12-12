@@ -1077,3 +1077,18 @@ no privilege. The private definer trigger `record_s2s_outbox_usage()` appends
 usage deltas for every write to `s2s_outbox`, and runtime executes only
 `northstar_s2s_outbox_usage(text)`, which folds the deltas under the outbox
 advisory lock and returns the global and per-domain usage.
+[Migration `0194`](../migrations/0194_personal_retraction_capabilities.sql)
+moves the personal retraction replay evidence behind eight runtime
+capabilities, and runtime keeps only `SELECT` on `personal_retraction_intents`
+and `personal_retraction_action_projections`.
+`northstar_personal_retraction_intent_record` requires keyed semantic and owner
+evidence, and keyed C2S evidence exactly when a local delivery is requested.
+`northstar_personal_retraction_intent_lock` and
+`northstar_personal_retraction_projections_lock` are the locking reads of the
+exact replay comparison. `northstar_personal_retraction_intent_upgrade_legacy`
+replaces only the complete legacy digest shape with keyed evidence.
+`northstar_personal_retraction_projections_record` writes an intent's projection
+plan once, with one or two owners. The two bind capabilities set the C2S
+delivery or S2S outbox owner once, and only when the intent requested it, and
+`northstar_personal_retraction_intents_expire` removes at most 10,000 intents
+past their replay window that no delivery or outbox row still owns.

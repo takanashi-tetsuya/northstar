@@ -2554,6 +2554,37 @@ if grep -Eiq '^[[:space:]]*(GRANT|TRUNCATE|DROP)\b|ALTER[[:space:]]+TABLE\b' "$o
     exit 1
 fi
 echo "migration 0193 keeps S2S outbox usage in counters"
+retraction_capability_migration="migrations/0194_personal_retraction_capabilities.sql"
+retraction_capability_sql=$(tr -s '[:space:]' ' ' < "$retraction_capability_migration")
+for required_fragment in \
+    'CREATE FUNCTION northstar_personal_retraction_intent_record(' \
+    'CREATE FUNCTION northstar_personal_retraction_intent_lock(' \
+    'CREATE FUNCTION northstar_personal_retraction_projections_lock(' \
+    'CREATE FUNCTION northstar_personal_retraction_intent_upgrade_legacy(' \
+    'CREATE FUNCTION northstar_personal_retraction_projections_record(' \
+    'CREATE FUNCTION northstar_personal_retraction_intent_bind_c2s(' \
+    'CREATE FUNCTION northstar_personal_retraction_intent_bind_s2s(' \
+    'CREATE FUNCTION northstar_personal_retraction_intents_expire(' \
+    'OR pg_catalog.cardinality(requested_owners) NOT BETWEEN 1 AND 2' \
+    'AND intent.c2s_delivery_requested AND intent.c2s_delivery_id IS NULL;' \
+    'AND intent.outbound_requested AND intent.s2s_outbox_id IS NULL;' \
+    'IF requested_limit IS NULL OR requested_limit NOT BETWEEN 1 AND 10000 THEN' \
+    'ALTER FUNCTION %I.%s SECURITY DEFINER SET search_path TO pg_catalog, %I, pg_temp' \
+    'REVOKE ALL ON FUNCTION %I.%s FROM PUBLIC'
+do
+    if ! printf '%s\n' "$retraction_capability_sql" | grep -Fq "$required_fragment"; then
+        echo "migration 0194 personal retraction capability is missing: $required_fragment" >&2
+        exit 1
+    fi
+done
+# The migration only adds the eight capabilities; the runtime table grants
+# narrow through the grant script, never through the migration.
+if grep -Eiq '^[[:space:]]*(GRANT|TRUNCATE|DROP|CREATE[[:space:]]+(TABLE|TRIGGER|INDEX))\b|ALTER[[:space:]]+TABLE\b' "$retraction_capability_migration" \
+    || [ "$(grep -c '^CREATE FUNCTION ' "$retraction_capability_migration")" -ne 8 ]; then
+    echo "migration 0194 must only add the personal retraction capabilities" >&2
+    exit 1
+fi
+echo "migration 0194 moves personal retraction writes behind capabilities"
 
 # Versions 0001-0013 form the published 0.1.0 baseline that predates the 0.2.0
 # development line. They are immutable: SQLx will reject changed content in an

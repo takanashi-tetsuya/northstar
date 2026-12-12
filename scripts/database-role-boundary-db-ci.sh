@@ -4236,6 +4236,74 @@ PSQL
 [[ "$outbox_usage_flow_ok" == 't' ]] \
   || fail '0193 runtime could not read the S2S outbox usage'
 
+retraction_capability_acl_ok=$(control_psql --dbname="$database_name" --tuples-only --no-align <<'PSQL'
+SELECT pg_catalog.bool_and(
+         routine.prosecdef
+     AND routine.provolatile='v'
+     AND pg_catalog.pg_get_userbyid(routine.proowner)='northstar_migrator'
+     AND routine.proconfig=ARRAY['search_path=pg_catalog, public, pg_temp']::pg_catalog.text[]
+     AND pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
+     AND NOT EXISTS (
+       SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
+        WHERE acl.grantee=0 OR (acl.grantee<>routine.proowner AND NOT (
+          pg_catalog.pg_get_userbyid(acl.grantee)='northstar_runtime'
+          AND acl.privilege_type='EXECUTE' AND NOT acl.is_grantable
+        ))
+     ))
+   AND pg_catalog.has_table_privilege('northstar_runtime','public.personal_retraction_intents','SELECT')
+   AND pg_catalog.has_table_privilege('northstar_runtime','public.personal_retraction_action_projections','SELECT')
+   AND NOT pg_catalog.has_table_privilege('northstar_runtime','public.personal_retraction_intents','INSERT,UPDATE,DELETE,TRUNCATE')
+   AND NOT pg_catalog.has_table_privilege('northstar_runtime','public.personal_retraction_action_projections','INSERT,UPDATE,DELETE,TRUNCATE')
+  FROM pg_catalog.pg_proc routine
+ WHERE routine.oid IN (
+   'public.northstar_personal_retraction_intent_record(uuid,text,text,bytea,text,text,bytea,text,bytea,bool,bool,text,bytea,uuid)'::pg_catalog.regprocedure,
+   'public.northstar_personal_retraction_intent_lock(text,bytea,uuid)'::pg_catalog.regprocedure,
+   'public.northstar_personal_retraction_projections_lock(uuid)'::pg_catalog.regprocedure,
+   'public.northstar_personal_retraction_intent_upgrade_legacy(uuid,text,bytea,text,bytea)'::pg_catalog.regprocedure,
+   'public.northstar_personal_retraction_projections_record(uuid,uuid[],uuid[])'::pg_catalog.regprocedure,
+   'public.northstar_personal_retraction_intent_bind_c2s(uuid,uuid)'::pg_catalog.regprocedure,
+   'public.northstar_personal_retraction_intent_bind_s2s(uuid,uuid)'::pg_catalog.regprocedure,
+   'public.northstar_personal_retraction_intents_expire(int8)'::pg_catalog.regprocedure);
+PSQL
+)
+[[ "$retraction_capability_acl_ok" == 't' ]] \
+  || fail '0194 personal retraction capabilities or table grants are not runtime-only and read-only'
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime raw personal retraction intent insertion' \
+  "INSERT INTO public.personal_retraction_intents(id) SELECT '00000000-0000-4000-8000-000000000194'::uuid WHERE false"
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime raw personal retraction intent binding' \
+  'UPDATE public.personal_retraction_intents SET s2s_outbox_id=NULL WHERE false'
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime raw personal retraction intent lock' \
+  'SELECT id FROM public.personal_retraction_intents WHERE false FOR UPDATE'
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime raw personal retraction projection deletion' \
+  'DELETE FROM public.personal_retraction_action_projections WHERE false'
+retraction_capability_flow_ok=$(psql_as "$runtime_role" "$runtime_password" \
+  --quiet --tuples-only --no-align <<'PSQL'
+BEGIN;
+SELECT public.northstar_personal_retraction_intent_record(
+         '00000000-0000-4000-8000-000000000194','ci@northstar.invalid','ci-action',
+         pg_catalog.decode(pg_catalog.repeat('ab',32),'hex'),'ci-target',
+         'AAAAAAAAAAAAAAAA',pg_catalog.decode(pg_catalog.repeat('cd',32),'hex'),
+         'BBBBBBBBBBBBBBBB',pg_catalog.decode(pg_catalog.repeat('ef',32),'hex'),
+         TRUE,FALSE,NULL,NULL,NULL)
+   AND (SELECT pg_catalog.count(*)=1
+          FROM public.northstar_personal_retraction_intent_lock(
+                 'ci@northstar.invalid',pg_catalog.decode(pg_catalog.repeat('ab',32),'hex'),NULL))
+   AND NOT public.northstar_personal_retraction_intent_bind_c2s(
+             '00000000-0000-4000-8000-000000000194','00000000-0000-4000-8000-0000000001c2')
+   AND public.northstar_personal_retraction_intents_expire(1)=0;
+ROLLBACK;
+PSQL
+)
+[[ "$retraction_capability_flow_ok" == 't' ]] \
+  || fail '0194 runtime could not record and lock personal retraction evidence through its capabilities'
+
 xep0133_state_acl_ok=$(control_psql --dbname="$database_name" --tuples-only --no-align <<'PSQL'
 SELECT NOT EXISTS (
   SELECT 1

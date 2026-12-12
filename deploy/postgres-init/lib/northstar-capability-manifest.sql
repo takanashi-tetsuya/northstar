@@ -14,7 +14,7 @@ CREATE TEMPORARY TABLE northstar_capability_manifest (
   workload pg_catalog.text NOT NULL
     CHECK (workload IN ('runtime','storage','command','private')),
   origin pg_catalog.text NOT NULL
-    CHECK (origin IN ('baseline-0111','0112','0113','0114','0126','0127','0128','0131','0144','0145','0146','0149','0150','0151','0153','0154','0155','0156','0157','0161','0162','0170','0171','0173','0174','0175','0176','0177','0178','0179','0180','0181','0182','0183','0184','0185','0187','0188','0193'))
+    CHECK (origin IN ('baseline-0111','0112','0113','0114','0126','0127','0128','0131','0144','0145','0146','0149','0150','0151','0153','0154','0155','0156','0157','0161','0162','0170','0171','0173','0174','0175','0176','0177','0178','0179','0180','0181','0182','0183','0184','0185','0187','0188','0193','0194'))
 );
 
 INSERT INTO pg_temp.northstar_capability_manifest(signature,workload,origin)
@@ -269,7 +269,15 @@ VALUES
   ('northstar_admin_service_messages_claim(uuid,int8)','runtime','0188'),
   ('northstar_admin_service_message_complete(text,uuid,uuid,date,uuid)','runtime','0188'),
   ('record_s2s_outbox_usage()','private','0193'),
-  ('northstar_s2s_outbox_usage(text)','runtime','0193');
+  ('northstar_s2s_outbox_usage(text)','runtime','0193'),
+  ('northstar_personal_retraction_intent_record(uuid,text,text,bytea,text,text,bytea,text,bytea,bool,bool,text,bytea,uuid)','runtime','0194'),
+  ('northstar_personal_retraction_intent_lock(text,bytea,uuid)','runtime','0194'),
+  ('northstar_personal_retraction_projections_lock(uuid)','runtime','0194'),
+  ('northstar_personal_retraction_intent_upgrade_legacy(uuid,text,bytea,text,bytea)','runtime','0194'),
+  ('northstar_personal_retraction_projections_record(uuid,uuid[],uuid[])','runtime','0194'),
+  ('northstar_personal_retraction_intent_bind_c2s(uuid,uuid)','runtime','0194'),
+  ('northstar_personal_retraction_intent_bind_s2s(uuid,uuid)','runtime','0194'),
+  ('northstar_personal_retraction_intents_expire(int8)','runtime','0194');
 
 -- Complete, positive table-level privilege manifest for the runtime login.
 -- Every final public application table (plus sqlx's ledger) appears exactly
@@ -432,8 +440,8 @@ VALUES
   ('cluster_muc_delivery_handoffs',TRUE,FALSE,FALSE,FALSE,'0094'),
   ('cluster_signed_envelope_replays',FALSE,FALSE,FALSE,FALSE,'0095'),
   ('account_deletion_requests',TRUE,FALSE,FALSE,FALSE,'0101'),
-  ('personal_retraction_intents',TRUE,TRUE,TRUE,TRUE,'0102'),
-  ('personal_retraction_action_projections',TRUE,TRUE,TRUE,TRUE,'0102'),
+  ('personal_retraction_intents',TRUE,FALSE,FALSE,FALSE,'0102'),
+  ('personal_retraction_action_projections',TRUE,FALSE,FALSE,FALSE,'0102'),
   ('offline_replay_leases',FALSE,FALSE,FALSE,FALSE,'0103'),
   ('user_agent_login_epoch_sequences',FALSE,FALSE,FALSE,FALSE,'0106'),
   ('user_agent_login_epoch_stages',FALSE,FALSE,FALSE,FALSE,'0106'),

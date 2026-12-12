@@ -371,9 +371,12 @@ and Docker artifacts and their provenance. They do not repeat source CI.
 - [ ] Apply [migration `0193`](../migrations/0193_s2s_outbox_usage_counters.sql),
   which adds the S2S outbox usage counters; it blocks writes to `s2s_outbox`
   while it counts the stored rows.
+- [ ] Apply [migration `0194`](../migrations/0194_personal_retraction_capabilities.sql),
+  which moves personal retraction writes behind capabilities; reconcile exact
+  grants and upgrade every node together.
 - [ ] Run `cargo run --release --locked -- migrate` using only the migrator
-  identity and verify all 192 migrations from `0001` through the current
-  repository maximum `0193`, with `0021` as the sole intentional gap.
+  identity and verify all 193 migrations from `0001` through the current
+  repository maximum `0194`, with `0021` as the sole intentional gap.
 - [ ] Start the final runtime identity and prove startup performs only ledger,
   checksum and authority verification.
 - [ ] Budget one additional PostgreSQL connection per process for the

@@ -1454,6 +1454,10 @@ whole outbox. It locks `s2s_outbox` against writes while it counts the stored
 rows once. A new node needs exact grants reconciled after the migration so
 runtime can execute the usage function; an older node keeps counting the whole
 outbox under the same lock, so both can run during a rolling upgrade.
+[Migration `0194`](../migrations/0194_personal_retraction_capabilities.sql)
+adds functions only. Once exact grants are reconciled, runtime can no longer
+write the personal retraction tables directly, so an older node fails every
+personal retraction: upgrade every node together.
 On an existing volume, stop every old server process, generate the new storage
 password and URL secrets, reconcile the new role, run migrations and exact
 grants, then start the new binary. The older binary's exact role/ACL audit does

@@ -249,6 +249,22 @@ fn embedded_capability_manifest_is_complete_and_partitioned() {
             .unwrap_or_else(|| panic!("S2S outbox usage capability {signature} is absent"));
         assert_eq!(workloads[index], workload);
     }
+    for signature in [
+        "northstar_personal_retraction_intent_record(uuid,text,text,bytea,text,text,bytea,text,bytea,bool,bool,text,bytea,uuid)",
+        "northstar_personal_retraction_intent_lock(text,bytea,uuid)",
+        "northstar_personal_retraction_projections_lock(uuid)",
+        "northstar_personal_retraction_intent_upgrade_legacy(uuid,text,bytea,text,bytea)",
+        "northstar_personal_retraction_projections_record(uuid,uuid[],uuid[])",
+        "northstar_personal_retraction_intent_bind_c2s(uuid,uuid)",
+        "northstar_personal_retraction_intent_bind_s2s(uuid,uuid)",
+        "northstar_personal_retraction_intents_expire(int8)",
+    ] {
+        let index = signatures
+            .iter()
+            .position(|candidate| candidate == signature)
+            .unwrap_or_else(|| panic!("personal retraction capability {signature} is absent"));
+        assert_eq!(workloads[index], "runtime");
+    }
     assert!(signatures
         .iter()
         .all(|signature| signature.contains('(') && signature.ends_with(')')));
@@ -322,6 +338,16 @@ fn embedded_runtime_relation_manifest_is_complete_and_exact() {
             [false, false, false, false],
             "0193",
         ),
+        (
+            "personal_retraction_intents",
+            [true, false, false, false],
+            "0102",
+        ),
+        (
+            "personal_retraction_action_projections",
+            [true, false, false, false],
+            "0102",
+        ),
     ] {
         let index = manifest
             .relation_names
@@ -392,8 +418,8 @@ fn embedded_migration_ledger_is_complete_and_preserves_intentional_gaps() {
     // The ledger has one intentional historical gap (0021).  Keep this
     // assertion exact so adding a migration requires reviewing both the
     // embedded capability manifest and its attestation expectation.
-    assert_eq!(manifest.versions.last(), Some(&193));
-    assert_eq!(manifest.versions.len(), 192);
+    assert_eq!(manifest.versions.last(), Some(&194));
+    assert_eq!(manifest.versions.len(), 193);
     assert!(!manifest.versions.contains(&21));
     assert!(manifest
         .checksum_hex

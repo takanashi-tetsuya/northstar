@@ -478,6 +478,13 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   expired rows the sweep has not removed yet, so admission reads the exact
   live usage only when they reach a limit, and the limits mean what they did
   before. The runtime database login has no direct access to the counters.
+- Move the personal retraction replay evidence behind eight typed database
+  capabilities (migration 0194). The runtime login keeps only read access to
+  `personal_retraction_intents` and `personal_retraction_action_projections`,
+  so it cannot forge, rewrite or delete replay evidence, record a second
+  projection plan, or bind a delivery the intent did not request. Upgrade
+  every node together: an older node fails personal retractions once grants
+  are reconciled.
 
 ## [0.2.0] - Release notes (publication date: GitHub Releases)
 

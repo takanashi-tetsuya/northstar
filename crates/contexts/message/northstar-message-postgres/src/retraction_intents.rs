@@ -10,22 +10,13 @@ pub async fn purge_expired_retraction_intents(pool: &PgPool, batch_size: i64) ->
         (1..=10_000).contains(&batch_size),
         "retraction intent cleanup batch size must be between 1 and 10000"
     );
-    Ok(sqlx::query(
-        "WITH expired AS MATERIALIZED (
-             SELECT id FROM personal_retraction_intents
-              WHERE expires_at < clock_timestamp()
-                AND s2s_outbox_id IS NULL
-                AND c2s_delivery_id IS NULL
-              ORDER BY expires_at,id
-              LIMIT $1
-              FOR UPDATE SKIP LOCKED
-         )
-         DELETE FROM personal_retraction_intents intent
-         USING expired
-         WHERE intent.id=expired.id",
-    )
-    .bind(batch_size)
-    .execute(pool)
-    .await?
-    .rows_affected())
+    let removed: Option<i64> =
+        sqlx::query_scalar("SELECT northstar_personal_retraction_intents_expire($1)")
+            .bind(batch_size)
+            .fetch_one(pool)
+            .await?;
+    let Some(removed) = removed else {
+        anyhow::bail!("retraction intent cleanup batch was refused");
+    };
+    Ok(u64::try_from(removed)?)
 }

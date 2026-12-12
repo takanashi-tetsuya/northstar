@@ -219,19 +219,9 @@ impl PostgresRetractionRepository {
             .as_ref()
             .map(|authenticators| authenticators.primary());
         let primary_owner = owner_authenticators.primary();
-        let inserted_intent = sqlx::query(
-            "INSERT INTO personal_retraction_intents
-             (id,sender_bare_jid,action_id,action_digest,target_id,
-              semantic_key_id,semantic_mac,
-              owner_projection_key_id,owner_projection_mac,
-              outbound_requested,c2s_delivery_requested,
-              c2s_projection_key_id,c2s_projection_mac,sender_account_id)
-             SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14
-              WHERE NOT EXISTS (
-                  SELECT 1 FROM personal_retraction_intents
-                   WHERE sender_bare_jid=$2 AND action_digest=$4 AND sender_account_id IS NULL
-              )
-             ON CONFLICT DO NOTHING",
+        let inserted_intent: Option<bool> = sqlx::query_scalar(
+            "SELECT northstar_personal_retraction_intent_record(
+                 $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)",
         )
         .bind(intent_id)
         .bind(canonical_sender)
@@ -247,22 +237,33 @@ impl PostgresRetractionRepository {
         .bind(primary_delivery.map(|authenticator| authenticator.key_id()))
         .bind(primary_delivery.map(|authenticator| authenticator.mac().as_slice()))
         .bind(sender_account_id)
-        .execute(&mut *transaction)
-        .await?
-        .rows_affected()
-            == 1;
+        .fetch_one(&mut *transaction)
+        .await?;
+        let Some(inserted_intent) = inserted_intent else {
+            anyhow::bail!("retraction intent evidence was refused as incomplete");
+        };
         if !inserted_intent {
+            // Runtime holds only SELECT on the intent table, so the locking
+            // read goes through the definer capability; its output columns
+            // are aliased back to the stored column names.
             let row = sqlx::query(
-                "SELECT id,action_id,target_id,semantic_key_id,semantic_mac,
-                        semantic_sha256,semantic_sha512,semantic_length,
-                        owner_projection_key_id,owner_projection_mac,
-                        owner_projection_sha256,owner_projection_sha512,owner_projection_length,
-                        outbound_requested,c2s_delivery_requested,
-                        c2s_projection_key_id,c2s_projection_mac
-                   FROM personal_retraction_intents
-                  WHERE sender_bare_jid=$1 AND action_digest=$2
-                    AND (sender_account_id=$3 OR sender_account_id IS NULL)
-                  ORDER BY sender_account_id NULLS LAST LIMIT 1 FOR UPDATE",
+                "SELECT locked_id AS id,locked_action_id AS action_id,
+                        locked_target_id AS target_id,
+                        locked_semantic_key_id AS semantic_key_id,
+                        locked_semantic_mac AS semantic_mac,
+                        locked_semantic_sha256 AS semantic_sha256,
+                        locked_semantic_sha512 AS semantic_sha512,
+                        locked_semantic_length AS semantic_length,
+                        locked_owner_key_id AS owner_projection_key_id,
+                        locked_owner_mac AS owner_projection_mac,
+                        locked_owner_sha256 AS owner_projection_sha256,
+                        locked_owner_sha512 AS owner_projection_sha512,
+                        locked_owner_length AS owner_projection_length,
+                        locked_outbound_requested AS outbound_requested,
+                        locked_c2s_requested AS c2s_delivery_requested,
+                        locked_c2s_key_id AS c2s_projection_key_id,
+                        locked_c2s_mac AS c2s_projection_mac
+                   FROM northstar_personal_retraction_intent_lock($1,$2,$3)",
             )
             .bind(canonical_sender)
             .bind(action_digest.as_slice())
@@ -366,11 +367,8 @@ impl PostgresRetractionRepository {
             }
             let persisted_intent_id: Uuid = row.get("id");
             let projections = sqlx::query(
-                "SELECT owner_id,archive_id
-                   FROM personal_retraction_action_projections
-                  WHERE intent_id=$1
-                  ORDER BY ordinal
-                  FOR UPDATE",
+                "SELECT locked_owner_id AS owner_id,locked_archive_id AS archive_id
+                   FROM northstar_personal_retraction_projections_lock($1)",
             )
             .bind(persisted_intent_id)
             .fetch_all(&mut *transaction)
@@ -446,49 +444,23 @@ impl PostgresRetractionRepository {
                     return Ok(RetractionOutcome::Conflict);
                 }
             }
-            if legacy_semantic_exact {
-                let upgraded = sqlx::query(
-                    "UPDATE personal_retraction_intents
-                        SET semantic_key_id=$2,semantic_mac=$3,
-                            semantic_sha256=NULL,semantic_sha512=NULL,semantic_length=NULL
-                      WHERE id=$1 AND semantic_key_id IS NULL AND semantic_mac IS NULL
-                        AND semantic_sha256 IS NOT NULL AND semantic_sha512 IS NOT NULL
-                        AND semantic_length IS NOT NULL",
+            if legacy_semantic_exact || legacy_owner_exact {
+                let semantic_upgrade = legacy_semantic_exact.then_some(primary_semantic);
+                let owner_upgrade = legacy_owner_exact.then_some(primary_owner);
+                let upgraded: Option<bool> = sqlx::query_scalar(
+                    "SELECT northstar_personal_retraction_intent_upgrade_legacy($1,$2,$3,$4,$5)",
                 )
                 .bind(persisted_intent_id)
-                .bind(primary_semantic.key_id())
-                .bind(primary_semantic.mac().as_slice())
-                .execute(&mut *transaction)
+                .bind(semantic_upgrade.map(|authenticator| authenticator.key_id()))
+                .bind(semantic_upgrade.map(|authenticator| authenticator.mac().as_slice()))
+                .bind(owner_upgrade.map(|authenticator| authenticator.key_id()))
+                .bind(owner_upgrade.map(|authenticator| authenticator.mac().as_slice()))
+                .fetch_one(&mut *transaction)
                 .await?;
                 anyhow::ensure!(
-                    upgraded.rows_affected() == 1,
+                    upgraded == Some(true),
                     "legacy retraction commitment changed while locked"
                 );
-            }
-            if legacy_owner_exact {
-                let upgraded = sqlx::query(
-                    "UPDATE personal_retraction_intents
-                        SET owner_projection_key_id=$2,owner_projection_mac=$3,
-                            owner_projection_sha256=NULL,owner_projection_sha512=NULL,
-                            owner_projection_length=NULL
-                      WHERE id=$1
-                        AND owner_projection_key_id IS NULL
-                        AND owner_projection_mac IS NULL
-                        AND owner_projection_sha256 IS NOT NULL
-                        AND owner_projection_sha512 IS NOT NULL
-                        AND owner_projection_length IS NOT NULL",
-                )
-                .bind(persisted_intent_id)
-                .bind(primary_owner.key_id())
-                .bind(primary_owner.mac().as_slice())
-                .execute(&mut *transaction)
-                .await?;
-                anyhow::ensure!(
-                    upgraded.rows_affected() == 1,
-                    "legacy retraction owner commitment changed while locked"
-                );
-            }
-            if legacy_semantic_exact || legacy_owner_exact {
                 self.commit_live_retraction(transaction, None).await?;
             } else {
                 transaction.rollback().await?;
@@ -523,18 +495,27 @@ impl PostgresRetractionRepository {
                 return Ok(RetractionOutcome::Conflict);
             }
         }
-        for (ordinal, write) in normalized_writes.iter().enumerate() {
-            sqlx::query(
-                "INSERT INTO personal_retraction_action_projections
-                 (intent_id,ordinal,owner_id,archive_id)
-                 VALUES($1,$2,$3,$4)",
+        if !normalized_writes.is_empty() {
+            let owners: Vec<Uuid> = normalized_writes
+                .iter()
+                .map(|write| write.write.owner_id)
+                .collect();
+            let archives: Vec<Uuid> = normalized_writes
+                .iter()
+                .map(|write| write.write.id)
+                .collect();
+            let recorded: Option<bool> = sqlx::query_scalar(
+                "SELECT northstar_personal_retraction_projections_record($1,$2,$3)",
             )
             .bind(intent_id)
-            .bind(i16::try_from(ordinal)?)
-            .bind(write.write.owner_id)
-            .bind(write.write.id)
-            .execute(&mut **display_writes.transaction())
+            .bind(&owners)
+            .bind(&archives)
+            .fetch_one(&mut **display_writes.transaction())
             .await?;
+            anyhow::ensure!(
+                recorded == Some(true),
+                "retraction projection plan was refused"
+            );
         }
 
         let mut tombstones = Vec::new();
@@ -669,17 +650,14 @@ impl PostgresRetractionRepository {
         }
         if let Some(delivery) = normalized_delivery.as_ref() {
             let projection = delivery.projection;
-            let bound = sqlx::query(
-                "UPDATE personal_retraction_intents
-                    SET c2s_delivery_id=$2
-                  WHERE id=$1",
-            )
-            .bind(intent_id)
-            .bind(projection.id)
-            .execute(&mut *transaction)
-            .await?;
+            let bound: Option<bool> =
+                sqlx::query_scalar("SELECT northstar_personal_retraction_intent_bind_c2s($1,$2)")
+                    .bind(intent_id)
+                    .bind(projection.id)
+                    .fetch_one(&mut *transaction)
+                    .await?;
             anyhow::ensure!(
-                bound.rows_affected() == 1,
+                bound == Some(true),
                 "retraction intent disappeared before C2S delivery binding"
             );
             let db_delivery =
@@ -720,17 +698,14 @@ impl PostgresRetractionRepository {
         if let Some(outbound) = normalized_outbound.as_ref() {
             let projection = outbound.projection;
             let outbox_id = Uuid::new_v4();
-            let bound = sqlx::query(
-                "UPDATE personal_retraction_intents
-                    SET s2s_outbox_id=$2
-                  WHERE id=$1",
-            )
-            .bind(intent_id)
-            .bind(outbox_id)
-            .execute(&mut *transaction)
-            .await?;
+            let bound: Option<bool> =
+                sqlx::query_scalar("SELECT northstar_personal_retraction_intent_bind_s2s($1,$2)")
+                    .bind(intent_id)
+                    .bind(outbox_id)
+                    .fetch_one(&mut *transaction)
+                    .await?;
             anyhow::ensure!(
-                bound.rows_affected() == 1,
+                bound == Some(true),
                 "retraction intent disappeared before outbox binding"
             );
             northstar_federation_postgres::enqueue_s2s_outbox_with_id_in_transaction(

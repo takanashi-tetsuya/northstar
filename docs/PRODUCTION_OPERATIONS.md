@@ -76,8 +76,8 @@ the public Caddy virtual host.
 All ordinary `/api` and `/api/*` bodies are read before route extractors under
 an absolute 15-second deadline and a 256 KiB ceiling. This includes unauthenticated
 login, direct Axum JSON extractors such as Passkeys, empty-body commands, and
-requests with chunked transfer encoding. Sending occasional bytes does not
-extend the deadline, and after a 2-second grace period a body must keep up
+requests with chunked transfer encoding. Sending occasional bytes never
+extends the absolute deadline, and after a 2-second grace period a body must keep up
 with at least 1 KiB per second. Requests that declare no body (no or zero
 `Content-Length` and not chunked) are not read and take no slot. The public and
 administration listeners each have their own budget: at most 128 body reads and
@@ -120,8 +120,8 @@ probe verifies that an unfinished rejected stream closes and another request on
 the same TLS connection still succeeds. Slow-upload, BOSH long-poll and WebSocket
 fixtures outlive the ordinary body deadline. The protocol integration job also
 repeats the eight-connection unauthenticated slow-body regression through TLS
-Caddy against the real application, including the shared public/admin budget
-and capacity recovery; there too the client closes after each complete 408 or
+Caddy against the real application, including the separate public and admin
+budgets, the minimum-rate 408 and capacity recovery; there too the client closes after each complete 408 or
 429 and requires Caddy's prompt close. These are bounded fixture checks, not
 public deployment or HTTP/2/3 saturation qualification. Keep the backend private
 and validate the same policies at any additional ingress; body-read admission

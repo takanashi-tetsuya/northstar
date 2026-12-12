@@ -108,36 +108,40 @@ def main():
             pending.append(connect(args.port, method, path))
         # Let the fixture TCP relay deliver all eight complete header blocks.
         time.sleep(0.3)
-        for port in [args.port, args.admin_port]:
-            denied = connect(port, "POST", "/api/v1/login")
-            denied.settimeout(3)
-            if port == args.port:
-                diagnostic_case = "public_tls" if args.tls else "public"
-            else:
-                diagnostic_case = "admin"
-            reply = read_closed(denied, 429, diagnostic_case=diagnostic_case, unfinished_body=True)
-            assert b"retry-after: 1" in reply.lower(), reply
+        # The ninth public body is refused at once. The administration
+        # listener has its own budget, so its unfinished body is admitted and
+        # ends like the held ones, after the minimum-rate grace.
+        denied = connect(args.port, "POST", "/api/v1/login")
+        denied.settimeout(3)
+        reply = read_closed(denied, 429, diagnostic_case="public_tls" if args.tls else "public", unfinished_body=True)
+        assert b"retry-after: 1" in reply.lower(), reply
+        admitted = connect(args.admin_port, "POST", "/api/v1/login")
+        admitted.settimeout(5)
+        reply = read_closed(admitted, 408, diagnostic_case="admin", unfinished_body=True)
+        assert b'"code":"request_timeout"' in reply, reply
         for index, stream in enumerate(pending, start=1):
             method, path = routes[index - 1]
             diagnostic_case = f"{'public_tls' if args.tls else 'public'}_held_{index}_of_8"
             reply = read_closed(stream, 408, diagnostic_case=diagnostic_case, diagnostic_request=f"{method} {path}", unfinished_body=True)
             assert b'"code":"request_timeout"' in reply, reply
             assert b"connection: close" in reply.lower(), reply
+        # One byte of 128 falls below 1 KiB/s once the 2-second grace ends,
+        # long before the 15-second absolute deadline.
         elapsed = time.monotonic() - started
-        assert 14 <= elapsed < 23, elapsed
+        assert 1.8 <= elapsed < 9, elapsed
     finally:
         for stream in pending:
             stream.close()
     ordinary_json(args.port)
     # Cancellation also releases the production permit without waiting for
-    # its 15s expiry; the subsequent fragmented request has a 3s socket bound.
+    # the 2s grace; the subsequent fragmented request has a 3s socket bound.
     cancelled = [connect(args.port, "POST", "/api/v1/login") for _ in range(8)]
     time.sleep(0.1)
     for stream in cancelled:
         stream.close()
     time.sleep(0.3)
     ordinary_json(args.port)
-    print(json.dumps({"status": "passed", "incomplete_bodies": 8, "elapsed_seconds": round(elapsed, 2), "shared_public_admin_limit": "passed", "fragmented_json_and_reclaimed_capacity": "passed", "scope": "real application; private loopback fixture only"}))
+    print(json.dumps({"status": "passed", "incomplete_bodies": 8, "elapsed_seconds": round(elapsed, 2), "separate_admin_budget": "passed", "fragmented_json_and_reclaimed_capacity": "passed", "scope": "real application; private loopback fixture only"}))
 
 
 if __name__ == "__main__":

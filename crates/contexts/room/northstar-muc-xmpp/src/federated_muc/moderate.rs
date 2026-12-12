@@ -20,11 +20,6 @@ pub async fn federated_muc_moderate<H: MucHost>(
         } => authenticated_domain.clone(),
         _ => return Ok(federated_error(stanza, &stanza.from, "auth", "forbidden")),
     };
-    let local_authority_guard = if state.federated_muc_pg_authority_enabled() {
-        None
-    } else {
-        Some(state.muc_service().lock_local_room_mutation(room.id).await)
-    };
     let Some(refreshed_room) = state
         .muc_service()
         .federated_room_snapshot(localpart(&moderator.room_jid))
@@ -71,7 +66,7 @@ pub async fn federated_muc_moderate<H: MucHost>(
     if current_affiliation != moderator.affiliation || current_affiliation == "outcast" {
         return Ok(federated_error(stanza, &stanza.from, "auth", "forbidden"));
     }
-    let cluster_target = if state.federated_muc_pg_authority_enabled() {
+    let cluster_target = {
         let Some(target) = state
             .muc_service()
             .local_cluster_occupancy_target(
@@ -90,8 +85,6 @@ pub async fn federated_muc_moderate<H: MucHost>(
             return Ok(federated_error(stanza, &stanza.from, "auth", "forbidden"));
         };
         Some(target)
-    } else {
-        None
     };
     if moderator.role != "moderator" {
         return Ok(federated_error(stanza, &stanza.from, "auth", "forbidden"));
@@ -228,7 +221,7 @@ pub async fn federated_muc_moderate<H: MucHost>(
             reason,
             kind: MucRetractionKind::Moderator,
             authority: MucActorAuthority {
-                clustered: state.federated_muc_pg_authority_enabled(),
+                clustered: true,
                 expected_room_epoch: room.room_epoch,
                 principal: MucActorPrincipal::Federated {
                     bare_jid: actor_scope.clone(),
@@ -289,7 +282,6 @@ pub async fn federated_muc_moderate<H: MucHost>(
             );
         }
     }
-    drop(local_authority_guard);
     Ok(Some(federated_iq_result(
         stanza,
         &moderator.room_jid,

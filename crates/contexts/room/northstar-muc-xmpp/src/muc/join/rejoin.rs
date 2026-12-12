@@ -20,7 +20,7 @@ pub(super) async fn prepare_joined_presence<S: MucSession>(
 ) -> Result<JoinStep<JoinedPresence<S::Host>>> {
     let JoinRequest {
         root,
-        user,
+        user: _,
         full_jid,
         room_jid,
         nick,
@@ -77,160 +77,29 @@ pub(super) async fn prepare_joined_presence<S: MucSession>(
         };
         occupant.payload = muc_presence_payload(root, raw);
         if joined_nick == nick {
-            let local_refresh_guard = if session.host().muc_pg_authority_enabled() {
-                None
-            } else {
-                let Some(initial_room) = session
-                    .host()
-                    .muc_service()
-                    .local_room_snapshot(localpart(room_jid))
-                    .await?
-                else {
-                    return Ok(JoinStep::Done(MucAction::Send(muc_stanza_error(
-                        root,
-                        full_jid,
-                        "cancel",
-                        "item-not-found",
-                    ))));
-                };
-                let guard = session
-                    .host()
-                    .muc_service()
-                    .lock_local_room_mutation(initial_room.id)
-                    .await;
-                let Some(refreshed_room) = session
-                    .host()
-                    .muc_service()
-                    .local_room_snapshot(localpart(room_jid))
-                    .await?
-                else {
-                    return Ok(JoinStep::Done(MucAction::Send(muc_stanza_error(
-                        root,
-                        full_jid,
-                        "cancel",
-                        "item-not-found",
-                    ))));
-                };
-                if refreshed_room.room_epoch != initial_room.room_epoch {
-                    return Ok(JoinStep::Done(MucAction::Send(muc_stanza_error(
-                        root,
-                        full_jid,
-                        "cancel",
-                        "item-not-found",
-                    ))));
-                }
-                let Some(current) = session.host().local_muc_occupant_exact(
-                    northstar_room_application::muc_service::LocalMucOccupantIdentity {
-                        room_jid,
-                        nick: &joined_nick,
-                        full_jid,
-                        connection_id: session.connection_id(),
-                        cluster_epoch: joined.cluster_epoch,
-                    },
-                ) else {
-                    return Ok(JoinStep::Done(MucAction::Send(muc_stanza_error(
-                        root,
-                        full_jid,
-                        "cancel",
-                        "not-acceptable",
-                    ))));
-                };
-                let requested_payload = occupant.payload.clone();
-                occupant = current;
-                occupant.payload = requested_payload;
-                let affiliation = session
-                    .host()
-                    .muc_service()
-                    .local_affiliation(refreshed_room.id, user.id)
-                    .await?;
-                if affiliation.as_deref() == Some("outcast") {
-                    return Ok(JoinStep::Done(MucAction::Send(muc_stanza_error(
-                        root,
-                        full_jid,
-                        "auth",
-                        "forbidden",
-                    ))));
-                }
-                if refreshed_room.members_only && affiliation.is_none() {
-                    return Ok(JoinStep::Done(MucAction::Send(muc_stanza_error(
-                        root,
-                        full_jid,
-                        "auth",
-                        "registration-required",
-                    ))));
-                }
-                occupant.affiliation = affiliation.unwrap_or_else(|| "none".to_owned());
-                occupant.role = if matches!(occupant.affiliation.as_str(), "owner" | "admin") {
-                    "moderator"
-                } else if refreshed_room.moderated && occupant.affiliation == "none" {
-                    "visitor"
-                } else {
-                    "participant"
-                }
-                .to_owned();
-                occupant.room_non_anonymous = refreshed_room.non_anonymous;
-                Some(guard)
-            };
-            if session.host().muc_pg_authority_enabled() {
-                let Some(room) = session
-                    .host()
-                    .muc_service()
-                    .local_room_snapshot(localpart(room_jid))
-                    .await?
-                else {
-                    return Ok(JoinStep::Done(MucAction::Send(muc_stanza_error(
-                        root,
-                        full_jid,
-                        "cancel",
-                        "item-not-found",
-                    ))));
-                };
-                let Some(target) = session
-                    .host()
-                    .muc_service()
-                    .local_cluster_occupancy_target(
-                        room.id,
-                        occupant.cluster_epoch,
-                        occupant.connection_id,
-                    )
-                    .await?
-                else {
-                    return Ok(JoinStep::Done(MucAction::Send(muc_stanza_error(
-                        root,
-                        full_jid,
-                        "cancel",
-                        "not-acceptable",
-                    ))));
-                };
-                if !session
-                    .host()
-                    .muc_service()
-                    .refresh_local_cluster_presence(
-                        &target,
-                        session.host().muc_cluster_node_id(),
-                        &occupant.payload,
-                        std::time::Duration::from_secs(90),
-                    )
-                    .await?
-                {
-                    return Ok(JoinStep::Done(MucAction::Send(muc_stanza_error(
-                        root,
-                        full_jid,
-                        "cancel",
-                        "not-acceptable",
-                    ))));
-                }
-            }
-            occupant = if let Some(updated) = session
+            let Some(room) = session
                 .host()
-                .refresh_local_muc_presence_exact(&occupant, local_refresh_guard.is_some())
-            {
-                updated
-            } else if session.host().muc_pg_authority_enabled() {
-                tracing::warn!(room=%room_jid, %nick,
-                        "PG-authoritative MUC presence refresh lost its exact local incarnation; reconciliation will repair the cache");
-                return Ok(JoinStep::Done(MucAction::None));
-            } else {
+                .muc_service()
+                .local_room_snapshot(localpart(room_jid))
+                .await?
+            else {
+                return Ok(JoinStep::Done(MucAction::Send(muc_stanza_error(
+                    root,
+                    full_jid,
+                    "cancel",
+                    "item-not-found",
+                ))));
+            };
+            let Some(target) = session
+                .host()
+                .muc_service()
+                .local_cluster_occupancy_target(
+                    room.id,
+                    occupant.cluster_epoch,
+                    occupant.connection_id,
+                )
+                .await?
+            else {
                 return Ok(JoinStep::Done(MucAction::Send(muc_stanza_error(
                     root,
                     full_jid,
@@ -238,7 +107,34 @@ pub(super) async fn prepare_joined_presence<S: MucSession>(
                     "not-acceptable",
                 ))));
             };
-            drop(local_refresh_guard);
+            if !session
+                .host()
+                .muc_service()
+                .refresh_local_cluster_presence(
+                    &target,
+                    session.host().muc_cluster_node_id(),
+                    &occupant.payload,
+                    std::time::Duration::from_secs(90),
+                )
+                .await?
+            {
+                return Ok(JoinStep::Done(MucAction::Send(muc_stanza_error(
+                    root,
+                    full_jid,
+                    "cancel",
+                    "not-acceptable",
+                ))));
+            }
+            occupant = if let Some(updated) = session
+                .host()
+                .refresh_local_muc_presence_exact(&occupant, false)
+            {
+                updated
+            } else {
+                tracing::warn!(room=%room_jid, %nick,
+                        "PG-authoritative MUC presence refresh lost its exact local incarnation; reconciliation will repair the cache");
+                return Ok(JoinStep::Done(MucAction::None));
+            };
             return Ok(JoinStep::Next(JoinedPresence::Refreshed(
                 occupant,
                 history_request,
@@ -288,18 +184,9 @@ pub(super) async fn broadcast_presence_refresh<S: MucSession>(
                 .host()
                 .register_cluster_muc_occupant(room_jid, nick, &json)
                 .await;
-            if session.host().muc_pg_authority_enabled() {
-                if let Err(error) = cache_result {
-                    tracing::warn!(?error, room=%room_jid, nick=%nick,
-                        "could not refresh Redis MUC presence soft-state");
-                }
-            } else if !cache_result? {
-                return Ok(JoinStep::Done(MucAction::Send(muc_stanza_error(
-                    root,
-                    full_jid,
-                    "cancel",
-                    "not-acceptable",
-                ))));
+            if let Err(error) = cache_result {
+                tracing::warn!(?error, room=%room_jid, nick=%nick,
+                    "could not refresh Redis MUC presence soft-state");
             }
             session
                 .host()

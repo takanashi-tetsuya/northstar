@@ -167,18 +167,6 @@ pub async fn muc_message(
     // room mutation gate from the final incarnation/affiliation check
     // through database admission and live fan-out. Clustered rooms use
     // the exact PostgreSQL occupancy tuple in the admission transaction.
-    let local_authority_guard = if session.host().muc_pg_authority_enabled() {
-        None
-    } else {
-        session.enter_frame_stage(MucFrameStage::GateWait);
-        Some(
-            session
-                .host()
-                .muc_service()
-                .lock_local_room_mutation(initial_room.id)
-                .await,
-        )
-    };
     session.enter_frame_stage(MucFrameStage::Authority);
     let Some(room) = session
         .host()
@@ -226,7 +214,7 @@ pub async fn muc_message(
             "forbidden",
         )));
     }
-    let cluster_target = if session.host().muc_pg_authority_enabled() {
+    let cluster_target = {
         let target = session
             .host()
             .muc_service()
@@ -246,8 +234,6 @@ pub async fn muc_message(
             )));
         };
         Some(target)
-    } else {
-        None
     };
     if own.role == "visitor" {
         return Ok(MucAction::Send(muc_stanza_error(
@@ -326,7 +312,7 @@ pub async fn muc_message(
     let archive = archive_payload(&rewritten, eligible, encrypted);
     let actor_scope = canonical_bare_key(from)?;
     let actor_authority = MucActorAuthority {
-        clustered: session.host().muc_pg_authority_enabled(),
+        clustered: true,
         expected_room_epoch: room.room_epoch,
         principal: MucActorPrincipal::Local {
             user_id: user.id,
@@ -451,102 +437,58 @@ pub async fn muc_message(
         }
     } else if let Some(subject) = subject_command.as_deref() {
         let service = session.host().muc_service();
-        if session.host().muc_pg_authority_enabled() {
-            let Some(actor_target) = service
-                .local_cluster_occupancy_target_by_nick(room.id, room.room_epoch, &own.nick)
-                .await?
-            else {
-                return Ok(MucAction::Send(muc_stanza_error(
-                    root,
-                    from,
-                    "auth",
-                    "forbidden",
-                )));
-            };
-            if actor_target.full_jid != own.full_jid
-                || actor_target.connection_uuid != own.connection_id
-            {
-                return Ok(MucAction::Send(muc_stanza_error(
-                    root,
-                    from,
-                    "auth",
-                    "forbidden",
-                )));
-            }
-            let (subject_stanza, subject_archive) =
-                cluster_subject_archive(&rewritten, &archive, eligible, room.logging_enabled);
-            let operation_id = northstar_room_application::muc_service::operation_id(
-                &serde_json::json!({
-                    "kind":"subject","stream":session.connection_id(),"stanza_id":root.attribute("id"),
-                    "room":room_jid,"actor":actor_target,"subject":subject,"archive":subject_archive.digest_archive
-                }),
-            )?;
-            session.enter_frame_stage(MucFrameStage::Admission);
-            match service
-                .set_local_cluster_subject(
-                    operation_id,
-                    room.room_epoch,
-                    room.config_version,
-                    &actor_target,
-                    MucSubjectMutation {
-                        stanza_id: stable_id,
-                        room_id: room.id,
-                        actor_scope: &actor_scope,
-                        sender_jid: from,
-                        nick: &own.nick,
-                        subject,
-                        stanza: subject_stanza,
-                        encrypted,
-                    },
-                    subject_archive,
-                )
-                .await?
-            {
-                ClusterMucTransitionOutcome::Applied | ClusterMucTransitionOutcome::Replay => {}
-                ClusterMucTransitionOutcome::Unauthorized => {
-                    return Ok(MucAction::Send(muc_stanza_error(
-                        root,
-                        from,
-                        "auth",
-                        "forbidden",
-                    )));
-                }
-                _ => {
-                    return Ok(MucAction::Send(muc_stanza_error(
-                        root, from, "cancel", "conflict",
-                    )));
-                }
-            }
-            if let Err(error) = session
-                .host()
-                .wake_committed_muc_operation(operation_id)
-                .await
-            {
-                tracing::warn!(?error, %operation_id, "committed MUC subject wake failed; PostgreSQL outbox will catch up");
-            }
-            return Ok(MucAction::None);
+        let Some(actor_target) = service
+            .local_cluster_occupancy_target_by_nick(room.id, room.room_epoch, &own.nick)
+            .await?
+        else {
+            return Ok(MucAction::Send(muc_stanza_error(
+                root,
+                from,
+                "auth",
+                "forbidden",
+            )));
+        };
+        if actor_target.full_jid != own.full_jid
+            || actor_target.connection_uuid != own.connection_id
+        {
+            return Ok(MucAction::Send(muc_stanza_error(
+                root,
+                from,
+                "auth",
+                "forbidden",
+            )));
         }
+        let (subject_stanza, subject_archive) =
+            cluster_subject_archive(&rewritten, &archive, eligible, room.logging_enabled);
+        let operation_id = northstar_room_application::muc_service::operation_id(
+            &serde_json::json!({
+                "kind":"subject","stream":session.connection_id(),"stanza_id":root.attribute("id"),
+                "room":room_jid,"actor":actor_target,"subject":subject,"archive":subject_archive.digest_archive
+            }),
+        )?;
         session.enter_frame_stage(MucFrameStage::Admission);
         match service
-            .execute_muc_subject(MucSubjectCommand {
-                mutation: MucSubjectMutation {
+            .set_local_cluster_subject(
+                operation_id,
+                room.room_epoch,
+                room.config_version,
+                &actor_target,
+                MucSubjectMutation {
                     stanza_id: stable_id,
                     room_id: room.id,
                     actor_scope: &actor_scope,
                     sender_jid: from,
                     nick: &own.nick,
                     subject,
-                    stanza: &rewritten,
+                    stanza: subject_stanza,
                     encrypted,
                 },
-                archive_stanza: eligible.then_some(archive.as_str()),
-                authority: actor_authority,
-            })
+                subject_archive,
+            )
             .await?
-            .outcome
         {
-            MucSubjectOutcome::Applied => {}
-            MucSubjectOutcome::Unauthorized => {
+            ClusterMucTransitionOutcome::Applied | ClusterMucTransitionOutcome::Replay => {}
+            ClusterMucTransitionOutcome::Unauthorized => {
                 return Ok(MucAction::Send(muc_stanza_error(
                     root,
                     from,
@@ -554,12 +496,20 @@ pub async fn muc_message(
                     "forbidden",
                 )));
             }
-            MucSubjectOutcome::Stale => {
+            _ => {
                 return Ok(MucAction::Send(muc_stanza_error(
                     root, from, "cancel", "conflict",
                 )));
             }
         }
+        if let Err(error) = session
+            .host()
+            .wake_committed_muc_operation(operation_id)
+            .await
+        {
+            tracing::warn!(?error, %operation_id, "committed MUC subject wake failed; PostgreSQL outbox will catch up");
+        }
+        return Ok(MucAction::None);
     } else {
         let discussion = MucDiscussion {
             id: stable_id,
@@ -657,7 +607,6 @@ pub async fn muc_message(
     }
     // The single-node authority gate is intentionally released only after
     // the accepted incarnation's complete live fan-out has been queued.
-    drop(local_authority_guard);
     session.host().muc_telemetry().message_routed();
     Ok(MucAction::None)
 }

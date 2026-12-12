@@ -18,11 +18,10 @@ use northstar_session_application::sm_suspension::{
 use northstar_xmpp_types::jid_text::localpart;
 use std::{collections::HashSet, sync::Arc, time::Duration};
 
-/// The cluster calls SM suspension makes: whether PostgreSQL MUC authority is on, this node's id, the wake of a
+/// The cluster calls SM suspension makes: whether Redis clustering is on, this node's id, the wake of a
 /// committed MUC operation, and the Redis record of a suspended occupant.
 pub trait SmSuspensionCluster: MucWakePort + Send + Sync {
     fn is_enabled(&self) -> bool;
-    fn muc_pg_authority(&self) -> bool;
     fn node_id(&self) -> &str;
     fn register_suspended_muc_occupant(
         &self,
@@ -150,59 +149,57 @@ impl<R: SmSuspensionRepository, C: SmSuspensionCluster> SmSuspensionContext<R, C
                 })
                 .collect::<Vec<_>>();
             for mut occupant in occupants {
-                if self.cluster.muc_pg_authority() {
-                    let suspend = async {
-                        let operation_id = uuid::Uuid::new_v4();
-                        let route = MucOccupantRoute {
-                            nick: occupant.nick.clone(),
-                            full_jid: occupant.full_jid.clone(),
-                            connection_id: occupant.connection_id,
-                            cluster_epoch: occupant.cluster_epoch,
-                        };
-                        let committed = self
-                            .repository
-                            .suspend_muc_occupant(MucSuspensionRequest {
-                                operation_id,
-                                room_localpart: localpart(&occupant.room_jid),
-                                occupant: &route,
-                                sm_session_id: endpoint.sm_session_id,
-                                node_id: self.cluster.node_id(),
-                                lease: Duration::from_secs(90),
-                            })
-                            .await?
-                            .context("PG MUC suspension rejected stale occupancy")?;
-                        anyhow::ensure!(
-                            route.is_exact()
-                                && committed.full_jid == route.full_jid
-                                && committed.nick == route.nick
-                                && committed.occupant_incarnation == route.cluster_epoch
-                                && committed.connection_uuid == route.connection_id
-                                && committed.sm_session_id == Some(endpoint.sm_session_id)
-                                && committed.owner_node_id == self.cluster.node_id()
-                                && committed.state == "suspended",
-                            "PG MUC suspension returned a different occupant"
-                        );
-                        northstar_room_application::muc_service::notify_committed_operation(
-                            self.repository.committed_muc_wake(operation_id),
-                            &self.cluster,
+                let suspend = async {
+                    let operation_id = uuid::Uuid::new_v4();
+                    let route = MucOccupantRoute {
+                        nick: occupant.nick.clone(),
+                        full_jid: occupant.full_jid.clone(),
+                        connection_id: occupant.connection_id,
+                        cluster_epoch: occupant.cluster_epoch,
+                    };
+                    let committed = self
+                        .repository
+                        .suspend_muc_occupant(MucSuspensionRequest {
                             operation_id,
-                        )
-                        .await;
-                        Ok::<_, anyhow::Error>(committed)
-                    }
+                            room_localpart: localpart(&occupant.room_jid),
+                            occupant: &route,
+                            sm_session_id: endpoint.sm_session_id,
+                            node_id: self.cluster.node_id(),
+                            lease: Duration::from_secs(90),
+                        })
+                        .await?
+                        .context("PG MUC suspension rejected stale occupancy")?;
+                    anyhow::ensure!(
+                        route.is_exact()
+                            && committed.full_jid == route.full_jid
+                            && committed.nick == route.nick
+                            && committed.occupant_incarnation == route.cluster_epoch
+                            && committed.connection_uuid == route.connection_id
+                            && committed.sm_session_id == Some(endpoint.sm_session_id)
+                            && committed.owner_node_id == self.cluster.node_id()
+                            && committed.state == "suspended",
+                        "PG MUC suspension returned a different occupant"
+                    );
+                    northstar_room_application::muc_service::notify_committed_operation(
+                        self.repository.committed_muc_wake(operation_id),
+                        &self.cluster,
+                        operation_id,
+                    )
                     .await;
-                    match suspend {
-                        Ok(committed) => {
-                            occupant.role = committed.role;
-                            occupant.affiliation = committed.affiliation;
-                            occupant.payload = committed.presence_payload;
-                        }
-                        Err(error) => {
-                            complete = false;
-                            tracing::warn!(?error, room=%occupant.room_jid, nick=%occupant.nick,
-                                "could not commit PG-authoritative MUC suspension");
-                            continue;
-                        }
+                    Ok::<_, anyhow::Error>(committed)
+                }
+                .await;
+                match suspend {
+                    Ok(committed) => {
+                        occupant.role = committed.role;
+                        occupant.affiliation = committed.affiliation;
+                        occupant.payload = committed.presence_payload;
+                    }
+                    Err(error) => {
+                        complete = false;
+                        tracing::warn!(?error, room=%occupant.room_jid, nick=%occupant.nick,
+                            "could not commit PG-authoritative MUC suspension");
+                        continue;
                     }
                 }
                 if !self.cluster.is_enabled() {
@@ -317,10 +314,6 @@ mod tests {
 
     impl SmSuspensionCluster for DisabledCluster {
         fn is_enabled(&self) -> bool {
-            false
-        }
-
-        fn muc_pg_authority(&self) -> bool {
             false
         }
 

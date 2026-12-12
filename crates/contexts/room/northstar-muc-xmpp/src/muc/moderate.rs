@@ -117,17 +117,6 @@ pub async fn muc_moderate(
             "item-not-found",
         )));
     };
-    let local_authority_guard = if session.host().muc_pg_authority_enabled() {
-        None
-    } else {
-        Some(
-            session
-                .host()
-                .muc_service()
-                .lock_local_room_mutation(initial_room.id)
-                .await,
-        )
-    };
     let Some(room) = session
         .host()
         .muc_service()
@@ -162,7 +151,7 @@ pub async fn muc_moderate(
     if current_affiliation != moderator.affiliation || current_affiliation == "outcast" {
         return Ok(MucAction::Send(iq_error_from(id, &room_jid, "forbidden")));
     }
-    let cluster_target = if session.host().muc_pg_authority_enabled() {
+    let cluster_target = {
         let Some(target) = session
             .host()
             .muc_service()
@@ -182,8 +171,6 @@ pub async fn muc_moderate(
             return Ok(MucAction::Send(iq_error_from(id, &room_jid, "forbidden")));
         };
         Some(target)
-    } else {
-        None
     };
     let Some(original) = session
         .host()
@@ -284,7 +271,7 @@ pub async fn muc_moderate(
                 reason,
                 kind: MucRetractionKind::Moderator,
                 authority: MucActorAuthority {
-                    clustered: session.host().muc_pg_authority_enabled(),
+                    clustered: true,
                     expected_room_epoch: room.room_epoch,
                     principal: MucActorPrincipal::Local {
                         user_id: user.id,
@@ -341,6 +328,5 @@ pub async fn muc_moderate(
             );
         }
     }
-    drop(local_authority_guard);
     Ok(MucAction::Send(iq_result_from(id, &room_jid, "")))
 }

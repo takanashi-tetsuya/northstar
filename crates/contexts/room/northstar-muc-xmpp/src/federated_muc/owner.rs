@@ -264,59 +264,8 @@ pub async fn federated_muc_owner<H: MucHost>(
     stanza: &FederatedStanza,
     room: &MucRoom,
     requester: &Occupant<H>,
-    mut configuration_expired: bool,
+    configuration_expired: bool,
 ) -> Result<Option<String>> {
-    let mut guarded_room = None;
-    let mut guarded_requester = None;
-    let _local_room_guard = if !state.federated_muc_pg_authority_enabled() {
-        let guard = state.muc_service().lock_local_room_mutation(room.id).await;
-        let Some(refreshed) = state
-            .muc_service()
-            .room_for_command(&room.localpart)
-            .await?
-        else {
-            return Ok(federated_error(
-                stanza,
-                &stanza.from,
-                "cancel",
-                "item-not-found",
-            ));
-        };
-        configuration_expired = refreshed.configuration_expired;
-        let refreshed_room = refreshed.room;
-        if refreshed_room.room_epoch != room.room_epoch {
-            return Ok(federated_error(
-                stanza,
-                &stanza.from,
-                "cancel",
-                "item-not-found",
-            ));
-        }
-        let Some(mut current_requester) = state
-            .muc_occupants_for(&requester.room_jid)
-            .into_iter()
-            .map(|(_, occupant)| occupant)
-            .find(|occupant| {
-                occupant.full_jid == requester.full_jid
-                    && occupant.connection_id == requester.connection_id
-                    && occupant.cluster_epoch == requester.cluster_epoch
-            })
-        else {
-            return Ok(federated_error(stanza, &stanza.from, "auth", "forbidden"));
-        };
-        current_requester.affiliation = state
-            .muc_service()
-            .federated_affiliation(refreshed_room.id, bare_jid(&current_requester.full_jid))
-            .await?
-            .unwrap_or_else(|| "none".to_owned());
-        guarded_room = Some(refreshed_room);
-        guarded_requester = Some(current_requester);
-        Some(guard)
-    } else {
-        None
-    };
-    let room = guarded_room.as_ref().unwrap_or(room);
-    let requester = guarded_requester.as_ref().unwrap_or(requester);
     if requester.affiliation != "owner" {
         return Ok(federated_error(stanza, &stanza.from, "auth", "forbidden"));
     }
@@ -361,58 +310,49 @@ pub async fn federated_muc_owner<H: MucHost>(
                 ) {
                     let serializable = SerializableMucOccupant::from(&occupant);
                     state.remove_live_muc_membership(&serializable);
-                    if !state.federated_muc_pg_authority_enabled() {
-                        let unavailable = muc_destroy_presence(&serializable, None, None);
-                        let _ = state.deliver_to_muc_occupant(&occupant, unavailable).await;
-                    }
                 }
             }
         }
         FederatedOwnerAction::Destroy { alternate, reason } => {
-            let mut cluster_operation = None;
-            if state.federated_muc_pg_authority_enabled() {
-                state.federated_muc_admit_mutation()?;
-                let Some(actor_target) = state
-                    .muc_service()
-                    .local_cluster_occupancy_target(
-                        room.id,
-                        requester.cluster_epoch,
-                        requester.connection_id,
-                    )
-                    .await?
-                else {
-                    return Ok(federated_error(stanza, &stanza.from, "auth", "forbidden"));
-                };
-                let operation_id = state.muc_time_sources().new_uuid();
-                match state
-                    .muc_service()
-                    .destroy_local_cluster_room(
-                        operation_id,
-                        room.id,
-                        room.room_epoch,
-                        Some(&actor_target),
-                        "federated_verified",
-                        Some(&requester.full_jid),
-                        alternate.as_deref(),
-                        reason.as_deref(),
-                    )
-                    .await?
-                {
-                    ClusterMucTransitionOutcome::Applied | ClusterMucTransitionOutcome::Replay => {
-                        cluster_operation = Some(operation_id)
-                    }
-                    ClusterMucTransitionOutcome::Unauthorized => {
-                        return Ok(federated_error(stanza, &stanza.from, "auth", "forbidden"));
-                    }
-                    ClusterMucTransitionOutcome::Stale
-                    | ClusterMucTransitionOutcome::Destroyed
-                    | ClusterMucTransitionOutcome::Conflict => {
-                        return Ok(federated_error(stanza, &stanza.from, "cancel", "conflict"));
-                    }
+            state.federated_muc_admit_mutation()?;
+            let Some(actor_target) = state
+                .muc_service()
+                .local_cluster_occupancy_target(
+                    room.id,
+                    requester.cluster_epoch,
+                    requester.connection_id,
+                )
+                .await?
+            else {
+                return Ok(federated_error(stanza, &stanza.from, "auth", "forbidden"));
+            };
+            let operation_id = state.muc_time_sources().new_uuid();
+            let cluster_operation = match state
+                .muc_service()
+                .destroy_local_cluster_room(
+                    operation_id,
+                    room.id,
+                    room.room_epoch,
+                    Some(&actor_target),
+                    "federated_verified",
+                    Some(&requester.full_jid),
+                    alternate.as_deref(),
+                    reason.as_deref(),
+                )
+                .await?
+            {
+                ClusterMucTransitionOutcome::Applied | ClusterMucTransitionOutcome::Replay => {
+                    Some(operation_id)
                 }
-            } else {
-                state.muc_service().delete_room(room.id).await?;
-            }
+                ClusterMucTransitionOutcome::Unauthorized => {
+                    return Ok(federated_error(stanza, &stanza.from, "auth", "forbidden"));
+                }
+                ClusterMucTransitionOutcome::Stale
+                | ClusterMucTransitionOutcome::Destroyed
+                | ClusterMucTransitionOutcome::Conflict => {
+                    return Ok(federated_error(stanza, &stanza.from, "cancel", "conflict"));
+                }
+            };
             for (_, occupant) in state.muc_occupants_for(&requester.room_jid) {
                 let Some(occupant) = state.remove_local_muc_occupant_exact((&occupant).into())
                 else {
@@ -462,8 +402,8 @@ pub async fn federated_muc_owner<H: MucHost>(
             } else {
                 None
             };
-            let mut cluster_operation = None;
-            let outcome = if state.federated_muc_pg_authority_enabled() {
+            let cluster_operation;
+            let outcome = {
                 state.federated_muc_admit_mutation()?;
                 let authenticated_domain = match &requester.endpoint {
                     MucOccupantEndpoint::Federated {
@@ -528,30 +468,6 @@ pub async fn federated_muc_owner<H: MucHost>(
                     | ClusterMucConfigurationOutcome::Stale
                     | ClusterMucConfigurationOutcome::Destroyed => MucConfigurationOutcome::Missing,
                 }
-            } else {
-                state
-                    .muc_service()
-                    .update_local_legacy_config(
-                        room.id,
-                        &requester.full_jid,
-                        MucConfigUpdate {
-                            title: config.title.as_deref(),
-                            description: config.description.as_deref(),
-                            persistent: config.persistent,
-                            members_only: config.members_only,
-                            public: config.public,
-                            moderated: config.moderated,
-                            non_anonymous: config.non_anonymous,
-                            max_occupants: config.max_occupants,
-                            password_hash: replacement_password_hash.as_deref(),
-                            allow_subject_change: config.allow_subject_change,
-                            allow_invites: config.allow_invites,
-                            allow_private_messages: config.allow_private_messages,
-                            logging_enabled: config.logging_enabled,
-                            allow_registration: config.allow_registration,
-                        },
-                    )
-                    .await?
             };
             if outcome != MucConfigurationOutcome::Applied {
                 return Ok(federated_error(
@@ -586,10 +502,9 @@ pub async fn federated_muc_owner<H: MucHost>(
                 .federated_room_snapshot(&room.localpart)
                 .await?
                 .ok_or_else(|| anyhow::anyhow!("configured MUC room disappeared"))?;
-            if state.federated_muc_pg_authority_enabled()
-                && ((updated_room.members_only && !room.members_only)
-                    || updated_room.moderated != room.moderated
-                    || updated_room.non_anonymous != room.non_anonymous)
+            if (updated_room.members_only && !room.members_only)
+                || updated_room.moderated != room.moderated
+                || updated_room.non_anonymous != room.non_anonymous
             {
                 let global = state
                     .federated_muc_global_occupants(&requester.room_jid)

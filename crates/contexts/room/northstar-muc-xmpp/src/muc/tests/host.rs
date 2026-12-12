@@ -35,7 +35,6 @@ macro_rules! unused_async_ports {
 pub(super) struct Host {
     pub state: Arc<State>,
     pub service: MucService<repository::Repository>,
-    pub clustered: bool,
     pub federated: bool,
 }
 
@@ -61,9 +60,6 @@ impl MucHost for Host {
     }
     fn local_domain(&self) -> &str {
         "local.test"
-    }
-    fn muc_pg_authority_enabled(&self) -> bool {
-        self.clustered
     }
     fn muc_cluster_node_id(&self) -> &str {
         "node-original"
@@ -213,11 +209,6 @@ impl MucHost for Host {
         )
     }
 
-    fn federated_muc_pg_authority_enabled(&self) -> bool {
-        assert!(self.federated);
-        false
-    }
-
     fn federated_muc_telemetry(&self) -> FederatedMucTelemetry<'_> {
         assert!(self.federated);
         let counters = &self.state.counters;
@@ -301,7 +292,6 @@ impl MucHost for Host {
         fn deliver_muc_primary_to_remote_node(&self, target: &str, stanza: &str, durable: Option<DurableDelivery>) -> Option<NodeDeliveryReceipt>;
         fn deliver_to_muc_occupant(&self, occupant: &Occupant<Self>, stanza: String) -> bool;
         fn dispatch_push_notification(&self, recipient_id: Uuid) -> Result<()>;
-        fn evict_cluster_muc_occupant(&self, occupant: &SerializableMucOccupant, status: u16, actor_nick: Option<&str>, reason: Option<&str>) -> Result<()>;
         fn federated_muc_change_occupant_affiliation(&self, room_jid: &str, occupant: &SerializableMucOccupant, affiliation: &str, role: &str) -> Result<MucRoleChange>;
         fn federated_muc_change_occupant_policy(&self, room_jid: &str, occupant: &SerializableMucOccupant, role: &str, room_non_anonymous: bool) -> Result<MucRoleChange>;
         fn federated_muc_change_occupant_role(&self, room_jid: &str, occupant: &SerializableMucOccupant, role: &str) -> Result<MucRoleChange>;
@@ -318,7 +308,6 @@ impl MucHost for Host {
         fn join_cluster_muc_room(&self, room: &str) -> Result<()>;
         fn leave_cluster_muc_room(&self, room: &str) -> Result<()>;
         fn publish_muc_cluster_nickname_change(&self, room: &str, before: &SerializableMucOccupant, after: &SerializableMucOccupant, id: Option<&str>) -> Result<()>;
-        fn publish_muc_cluster_presence(&self, publication: MucPresencePublication<'_>) -> Result<()>;
         fn publish_muc_cluster_presence_with_id(&self, room: &str, occupant: &SerializableMucOccupant, unavailable: bool, created: bool, id: Option<&str>) -> Result<()>;
         fn register_cluster_muc_occupant(&self, room: &str, nick: &str, json: &str) -> Result<bool>;
         fn remove_exact_muc_soft_state(&self, occupant: &Occupant<Self>) -> Result<bool>;

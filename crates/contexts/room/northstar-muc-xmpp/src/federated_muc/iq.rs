@@ -1,9 +1,6 @@
 //! Federated MUC IQ handling for remote room actors.
 
-use super::admin::{
-    federated_muc_admin_get, federated_muc_admin_set, publish_occupant_change,
-    FederatedMucAdminActor, OccupantChange,
-};
+use super::admin::{federated_muc_admin_get, federated_muc_admin_set, FederatedMucAdminActor};
 use super::mam::render_federated_mam_stream;
 use super::moderate::federated_muc_moderate;
 use super::owner::{
@@ -573,231 +570,101 @@ async fn federated_muc_iq_owned(
                 return Ok(federated_error(&request.stanza, from, "modify", condition));
             }
         };
-        let local_registration_guard = if state.federated_muc_pg_authority_enabled() {
-            None
-        } else {
-            Some(state.muc_service().lock_local_room_mutation(room.id).await)
-        };
-        let room = if local_registration_guard.is_some() {
-            let Some(refreshed_room) = state
-                .muc_service()
-                .federated_room_snapshot(localpart(&room_jid))
-                .await?
-            else {
-                return Ok(federated_error(
-                    &request.stanza,
-                    from,
-                    "cancel",
-                    "item-not-found",
-                ));
-            };
-            if refreshed_room.room_epoch != room.room_epoch {
-                return Ok(federated_error(
-                    &request.stanza,
-                    from,
-                    "cancel",
-                    "item-not-found",
-                ));
-            }
-            if !refreshed_room.allow_registration {
-                return Ok(federated_error(
-                    &request.stanza,
-                    from,
-                    "cancel",
-                    "not-allowed",
-                ));
-            }
-            refreshed_room
-        } else {
-            room
-        };
-        let (affiliation_changed, previous_affiliation, affiliation, notice_nick) = match action {
+        let room = { room };
+        match action {
             FederatedRegistrationAction::Remove => {
-                if state.federated_muc_pg_authority_enabled() {
-                    state.federated_muc_admit_mutation()?;
-                    let operation_id = facts.id;
-                    let outcome = state
-                        .muc_service()
-                        .mutate_local_cluster_registration(
-                            operation_id,
-                            room.id,
-                            room.room_epoch,
-                            room.config_version,
-                            &ClusterMucPrincipal::Federated {
-                                bare_jid: actor_bare_jid.clone(),
-                                authenticated_domain: authenticated_domain.to_owned(),
-                            },
-                            &actor_full_jid,
-                            None,
-                        )
-                        .await?;
-                    return match outcome {
-                        ClusterMucRegistrationOutcome::Applied { .. }
-                        | ClusterMucRegistrationOutcome::Replay { .. } => {
-                            Ok(committed_registration_reply(
-                                state.wake_committed_muc_operation(operation_id),
-                                operation_id,
-                                &request.stanza,
-                                &room_jid,
-                                &actor_full_jid,
-                            )
-                            .await)
-                        }
-                        ClusterMucRegistrationOutcome::Conflict => {
-                            Ok(federated_error(&request.stanza, from, "cancel", "conflict"))
-                        }
-                        ClusterMucRegistrationOutcome::Outcast
-                        | ClusterMucRegistrationOutcome::NotAllowed => {
-                            Ok(federated_error(&request.stanza, from, "auth", "forbidden"))
-                        }
-                        ClusterMucRegistrationOutcome::Stale
-                        | ClusterMucRegistrationOutcome::Destroyed => Ok(federated_error(
-                            &request.stanza,
-                            from,
-                            "cancel",
-                            "item-not-found",
-                        )),
-                    };
-                }
-                let changed = state
+                state.federated_muc_admit_mutation()?;
+                let operation_id = facts.id;
+                let outcome = state
                     .muc_service()
-                    .unregister_federated_member(room.id, &actor_bare_jid)
+                    .mutate_local_cluster_registration(
+                        operation_id,
+                        room.id,
+                        room.room_epoch,
+                        room.config_version,
+                        &ClusterMucPrincipal::Federated {
+                            bare_jid: actor_bare_jid.clone(),
+                            authenticated_domain: authenticated_domain.to_owned(),
+                        },
+                        &actor_full_jid,
+                        None,
+                    )
                     .await?;
-                (changed, "member", "none", None)
+                return match outcome {
+                    ClusterMucRegistrationOutcome::Applied { .. }
+                    | ClusterMucRegistrationOutcome::Replay { .. } => {
+                        Ok(committed_registration_reply(
+                            state.wake_committed_muc_operation(operation_id),
+                            operation_id,
+                            &request.stanza,
+                            &room_jid,
+                            &actor_full_jid,
+                        )
+                        .await)
+                    }
+                    ClusterMucRegistrationOutcome::Conflict => {
+                        Ok(federated_error(&request.stanza, from, "cancel", "conflict"))
+                    }
+                    ClusterMucRegistrationOutcome::Outcast
+                    | ClusterMucRegistrationOutcome::NotAllowed => {
+                        Ok(federated_error(&request.stanza, from, "auth", "forbidden"))
+                    }
+                    ClusterMucRegistrationOutcome::Stale
+                    | ClusterMucRegistrationOutcome::Destroyed => Ok(federated_error(
+                        &request.stanza,
+                        from,
+                        "cancel",
+                        "item-not-found",
+                    )),
+                };
             }
             FederatedRegistrationAction::Register(nick) => {
-                if state.federated_muc_pg_authority_enabled() {
-                    state.federated_muc_admit_mutation()?;
-                    let operation_id = facts.id;
-                    let outcome = state
-                        .muc_service()
-                        .mutate_local_cluster_registration(
-                            operation_id,
-                            room.id,
-                            room.room_epoch,
-                            room.config_version,
-                            &ClusterMucPrincipal::Federated {
-                                bare_jid: actor_bare_jid.clone(),
-                                authenticated_domain: authenticated_domain.to_owned(),
-                            },
-                            &actor_full_jid,
-                            Some(&nick),
-                        )
-                        .await?;
-                    return match outcome {
-                        ClusterMucRegistrationOutcome::Applied { .. }
-                        | ClusterMucRegistrationOutcome::Replay { .. } => {
-                            Ok(committed_registration_reply(
-                                state.wake_committed_muc_operation(operation_id),
-                                operation_id,
-                                &request.stanza,
-                                &room_jid,
-                                &actor_full_jid,
-                            )
-                            .await)
-                        }
-                        ClusterMucRegistrationOutcome::Conflict => {
-                            Ok(federated_error(&request.stanza, from, "cancel", "conflict"))
-                        }
-                        ClusterMucRegistrationOutcome::Outcast
-                        | ClusterMucRegistrationOutcome::NotAllowed => {
-                            Ok(federated_error(&request.stanza, from, "auth", "forbidden"))
-                        }
-                        ClusterMucRegistrationOutcome::Stale
-                        | ClusterMucRegistrationOutcome::Destroyed => Ok(federated_error(
-                            &request.stanza,
-                            from,
-                            "cancel",
-                            "item-not-found",
-                        )),
-                    };
-                }
-                let mut occupants = state.federated_muc_global_occupants(&room_jid).await?;
-                for (_, occupant) in state.muc_occupants_for(&room_jid) {
-                    occupants.insert(
-                        occupant.nick.clone(),
-                        serde_json::to_string(&SerializableMucOccupant::from(&occupant))?,
-                    );
-                }
-                if occupants.get(&nick).is_some_and(|json| {
-                    serde_json::from_str::<SerializableMucOccupant>(json)
-                        .ok()
-                        .is_some_and(|occupant| {
-                            northstar_xmpp_types::jid::canonical_bare_key(&occupant.full_jid)
-                                .ok()
-                                .as_deref()
-                                != Some(actor_bare_jid.as_str())
-                        })
-                }) {
-                    return Ok(federated_error(&request.stanza, from, "cancel", "conflict"));
-                }
-                let changed = match state
+                state.federated_muc_admit_mutation()?;
+                let operation_id = facts.id;
+                let outcome = state
                     .muc_service()
-                    .register_federated_member(room.id, &actor_bare_jid, &nick)
-                    .await?
-                {
-                    MucRegistrationOutcome::Registered {
-                        affiliation_changed,
-                    } => affiliation_changed,
-                    MucRegistrationOutcome::Conflict => {
-                        return Ok(federated_error(&request.stanza, from, "cancel", "conflict"));
+                    .mutate_local_cluster_registration(
+                        operation_id,
+                        room.id,
+                        room.room_epoch,
+                        room.config_version,
+                        &ClusterMucPrincipal::Federated {
+                            bare_jid: actor_bare_jid.clone(),
+                            authenticated_domain: authenticated_domain.to_owned(),
+                        },
+                        &actor_full_jid,
+                        Some(&nick),
+                    )
+                    .await?;
+                return match outcome {
+                    ClusterMucRegistrationOutcome::Applied { .. }
+                    | ClusterMucRegistrationOutcome::Replay { .. } => {
+                        Ok(committed_registration_reply(
+                            state.wake_committed_muc_operation(operation_id),
+                            operation_id,
+                            &request.stanza,
+                            &room_jid,
+                            &actor_full_jid,
+                        )
+                        .await)
                     }
-                    MucRegistrationOutcome::Outcast => {
-                        return Ok(federated_error(&request.stanza, from, "auth", "forbidden"));
+                    ClusterMucRegistrationOutcome::Conflict => {
+                        Ok(federated_error(&request.stanza, from, "cancel", "conflict"))
                     }
+                    ClusterMucRegistrationOutcome::Outcast
+                    | ClusterMucRegistrationOutcome::NotAllowed => {
+                        Ok(federated_error(&request.stanza, from, "auth", "forbidden"))
+                    }
+                    ClusterMucRegistrationOutcome::Stale
+                    | ClusterMucRegistrationOutcome::Destroyed => Ok(federated_error(
+                        &request.stanza,
+                        from,
+                        "cancel",
+                        "item-not-found",
+                    )),
                 };
-                (changed, "none", "member", Some(nick))
             }
-        };
-        let joined = state
-            .muc_occupants_for(&room_jid)
-            .into_iter()
-            .find(|(_, occupant)| same_remote_actor(&occupant.full_jid, &actor_full_jid));
-        let target_is_occupant = joined.is_some();
-        if let Some((_, own)) = joined {
-            let affiliation = state
-                .muc_service()
-                .federated_affiliation(room.id, &actor_bare_jid)
-                .await?
-                .unwrap_or_else(|| "none".to_owned());
-            publish_occupant_change(
-                state,
-                &room,
-                &own,
-                own.clone(),
-                OccupantChange {
-                    affiliation: Some(&affiliation),
-                    role: None,
-                    reason: None,
-                },
-            )
-            .await?;
         }
-        drop(local_registration_guard);
-        if affiliation_changed
-            && super::super::muc::should_broadcast_offline_affiliation_change(
-                room.non_anonymous,
-                target_is_occupant,
-                previous_affiliation,
-                affiliation,
-            )
-        {
-            super::super::muc::deliver_muc_offline_affiliation_change_notice(
-                state,
-                &room_jid,
-                &actor_bare_jid,
-                affiliation,
-                notice_nick.as_deref(),
-                None,
-            )
-            .await;
-        }
-        return Ok(Some(federated_iq_result(
-            &request.stanza,
-            &room_jid,
-            &actor_full_jid,
-            "",
-        )));
     }
 
     let own = if view_kind == MucRoomViewKind::Items {
@@ -810,7 +677,6 @@ async fn federated_muc_iq_owned(
         match own {
             Some((_, own)) if federated_endpoint_matches(&own, authenticated_domain) => Some(own),
             None if !to.contains('/')
-                && state.federated_muc_pg_authority_enabled()
                 && matches!(&request.payload, FederatedIqPayload::AdminSet { .. }) =>
             {
                 let FederatedIqPayload::AdminSet { items } = request.payload else {

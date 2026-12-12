@@ -69,7 +69,7 @@ pub(super) async fn handle_voice_request(
 
 pub(super) async fn handle_voice_form<S: MucHost>(
     state: &S,
-    authenticated_domain: &str,
+    _authenticated_domain: &str,
     connection_id: &uuid::Uuid,
     request: &FederatedMessageRequest,
     address: &MessageAddress<'_>,
@@ -141,92 +141,6 @@ pub(super) async fn handle_voice_form<S: MucHost>(
                     )));
                 }
                 if !allow {
-                    return Ok(MessageStep::Done(None));
-                }
-                if !state.federated_muc_pg_authority_enabled() {
-                    // A single-node room deliberately keeps live occupancy
-                    // authority in this process. Cluster occupancy rows do
-                    // not exist in that deployment mode, so requiring one
-                    // would reject every otherwise valid federated voice
-                    // approval. Serialize the mutation with joins, leaves,
-                    // configuration changes and SM restoration, then re-check
-                    // both exact transport incarnations before granting the
-                    // role. This prevents a departed occupant from inheriting
-                    // an approval after reusing the same nickname.
-                    let service = state.muc_service();
-                    let _guard = service.lock_local_room_mutation(room.id).await;
-                    let Some(current_room) =
-                        service.federated_room_snapshot(localpart(room_jid)).await?
-                    else {
-                        return Ok(MessageStep::Done(federated_error(
-                            &request.stanza,
-                            from,
-                            "cancel",
-                            "item-not-found",
-                        )));
-                    };
-                    if current_room.id != room.id || current_room.room_epoch != room.room_epoch {
-                        return Ok(MessageStep::Done(federated_error(
-                            &request.stanza,
-                            from,
-                            "cancel",
-                            "item-not-found",
-                        )));
-                    }
-                    let Some(current_actor) = state.local_muc_occupant_exact(own.into()) else {
-                        return Ok(MessageStep::Done(federated_error(
-                            &request.stanza,
-                            from,
-                            "auth",
-                            "forbidden",
-                        )));
-                    };
-                    if current_actor.full_jid != own.full_jid
-                        || current_actor.connection_id != own.connection_id
-                        || current_actor.cluster_epoch != own.cluster_epoch
-                        || current_actor.role != "moderator"
-                        || !federated_endpoint_matches(&current_actor, authenticated_domain)
-                    {
-                        return Ok(MessageStep::Done(federated_error(
-                            &request.stanza,
-                            from,
-                            "auth",
-                            "forbidden",
-                        )));
-                    }
-                    let Some(updated_occupant) = state.set_local_muc_role_exact(
-                        northstar_room_application::muc_service::LocalMucOccupantIdentity::from(
-                            target,
-                        ),
-                        "visitor",
-                        "participant",
-                        None,
-                    ) else {
-                        return Ok(MessageStep::Done(federated_error(
-                            &request.stanza,
-                            from,
-                            "cancel",
-                            "item-not-found",
-                        )));
-                    };
-                    let updated = SerializableMucOccupant::from(&updated_occupant);
-                    for (_, recipient) in state.muc_occupants_for(room_jid) {
-                        let self_presence = recipient.full_jid == updated.full_jid
-                            && recipient.connection_id == updated.connection_id
-                            && recipient.cluster_epoch == updated.cluster_epoch;
-                        let presence = muc_presence_stanza(
-                            &updated,
-                            &recipient.full_jid,
-                            false,
-                            self_presence,
-                            false,
-                            request.stanza.id.as_deref(),
-                            updated.room_non_anonymous
-                                || self_presence
-                                || recipient.role == "moderator",
-                        );
-                        let _ = state.deliver_to_muc_occupant(&recipient, presence).await;
-                    }
                     return Ok(MessageStep::Done(None));
                 }
                 let service = state.muc_service();

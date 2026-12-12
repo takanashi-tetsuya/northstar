@@ -13,15 +13,13 @@ use northstar_room_application::muc_service::{
     ClusterMucAffiliationSubject, ClusterMucConfigurationOutcome, ClusterMucInviteAuthority,
     ClusterMucJoin, ClusterMucJoinOutcome, ClusterMucPrincipal, ClusterMucRegistrationOutcome,
     ClusterMucTransitionOutcome, DurableMucInviteOutcome, MucActorAuthority, MucActorPrincipal,
-    MucAffiliationBatchOutcome, MucAffiliationChange, MucAffiliationTarget, MucConfigUpdate,
-    MucConfigurationOutcome, MucDiscussion, MucDiscussionAdmission, MucRegistrationOutcome,
+    MucConfigUpdate, MucConfigurationOutcome, MucDiscussion, MucDiscussionAdmission,
     MucRetractionKind, MucRetractionMutation, MucRetractionOutcome, MucRoom, MucRoomIncarnation,
-    MucSubjectMutation, MucSubjectOutcome, OfflineStoreOutcome, SerializableMucOccupant,
+    MucSubjectMutation, OfflineStoreOutcome, SerializableMucOccupant,
 };
 use northstar_room_core::muc_authority::MucOccupancyTransition;
 use northstar_room_core::occupancy::{MucOccupant, MucOccupantEndpoint};
 use northstar_room_core::stanza::*;
-use northstar_room_core::MucJoinSnapshotError;
 use northstar_xep_0280::should_copy as should_carbon;
 use northstar_xep_0313::build_extended_form as mam_extended_form;
 use northstar_xep_0359::add_stanza_id;
@@ -638,16 +636,6 @@ fn federated_iq_result(stanza: &FederatedStanza, from: &str, to: &str, payload: 
     iq_result_to(stanza.id.as_deref().unwrap_or_default(), from, to, payload)
 }
 
-fn same_bare_jid(left: &str, right: &str) -> bool {
-    matches!(
-        (
-            northstar_xmpp_types::jid::canonical_bare_key(left),
-            northstar_xmpp_types::jid::canonical_bare_key(right)
-        ),
-        (Ok(left), Ok(right)) if left == right
-    )
-}
-
 pub fn can_retrieve_affiliations(
     requester: &str,
     requested: &str,
@@ -679,116 +667,64 @@ async fn unregister_remote_occupant<H: MucHost>(
     removal_status: Option<u16>,
 ) -> Result<()> {
     let room_jid = departed.room_jid.clone();
-    let mut local_departure_room = None;
-    let local_departure_guard = if state.federated_muc_pg_authority_enabled() {
-        None
-    } else {
-        let Some(initial_room) = state
-            .muc_service()
-            .federated_room_snapshot(localpart(&room_jid))
-            .await?
-        else {
-            state.remove_local_muc_occupant_exact((&departed).into());
-            return Ok(());
-        };
-        let guard = state
-            .muc_service()
-            .lock_local_room_mutation(initial_room.id)
-            .await;
-        let Some(refreshed_room) = state
-            .muc_service()
-            .federated_room_snapshot(localpart(&room_jid))
-            .await?
-        else {
-            state.remove_local_muc_occupant_exact((&departed).into());
-            return Ok(());
-        };
-        if refreshed_room.room_epoch != initial_room.room_epoch {
-            state.remove_local_muc_occupant_exact((&departed).into());
-            return Ok(());
-        }
-        let Some(current) = state.local_muc_occupant_exact((&departed).into()) else {
-            return Ok(());
-        };
-        departed = current;
-        local_departure_room = Some(refreshed_room);
-        Some(guard)
-    };
     departed.role = "none".to_owned();
-    let mut clustered_departure_room = None;
-    if state.federated_muc_pg_authority_enabled() {
-        state.federated_muc_admit_mutation()?;
-        let room = state
+
+    state.federated_muc_admit_mutation()?;
+    let room = state
+        .muc_service()
+        .federated_room_snapshot(localpart(&room_jid))
+        .await?
+        .context("federated MUC leave references a missing room")?;
+    let target = state
+        .muc_service()
+        .local_cluster_occupancy_target(room.id, departed.cluster_epoch, departed.connection_id)
+        .await?
+        .context("federated MUC leave lost its exact PG occupancy")?;
+    let operation_id = state.muc_time_sources().new_uuid();
+    let outcome = if removal_status == Some(333) {
+        state
             .muc_service()
-            .federated_room_snapshot(localpart(&room_jid))
+            .disconnect_local_cluster_occupancy(
+                operation_id,
+                &target,
+                state.federated_muc_owner_node_id(),
+            )
             .await?
-            .context("federated MUC leave references a missing room")?;
-        let target = state
+    } else {
+        state
             .muc_service()
-            .local_cluster_occupancy_target(room.id, departed.cluster_epoch, departed.connection_id)
+            .transition_local_cluster_occupancy(
+                operation_id,
+                &target,
+                MucOccupancyTransition::Leave,
+                state.federated_muc_owner_node_id(),
+                None,
+                None,
+                departed.sm_session_id,
+                std::time::Duration::from_secs(90),
+            )
             .await?
-            .context("federated MUC leave lost its exact PG occupancy")?;
-        let operation_id = state.muc_time_sources().new_uuid();
-        let outcome = if removal_status == Some(333) {
-            state
-                .muc_service()
-                .disconnect_local_cluster_occupancy(
-                    operation_id,
-                    &target,
-                    state.federated_muc_owner_node_id(),
-                )
-                .await?
-        } else {
-            state
-                .muc_service()
-                .transition_local_cluster_occupancy(
-                    operation_id,
-                    &target,
-                    MucOccupancyTransition::Leave,
-                    state.federated_muc_owner_node_id(),
-                    None,
-                    None,
-                    departed.sm_session_id,
-                    std::time::Duration::from_secs(90),
-                )
-                .await?
-        };
-        match outcome {
-            ClusterMucTransitionOutcome::Applied | ClusterMucTransitionOutcome::Replay => {}
-            other => anyhow::bail!("federated MUC leave was rejected by PG authority: {other:?}"),
-        }
-        clustered_departure_room = Some(MucRoomIncarnation {
-            room_id: target.room_id,
-            room_epoch: target.room_epoch,
-        });
-        if let Err(error) = state.wake_committed_muc_operation(operation_id).await {
-            tracing::warn!(?error, %operation_id, room=%room_jid,
-                "federated MUC leave committed; signed wake will be recovered by polling");
-        }
+    };
+    match outcome {
+        ClusterMucTransitionOutcome::Applied | ClusterMucTransitionOutcome::Replay => {}
+        other => anyhow::bail!("federated MUC leave was rejected by PG authority: {other:?}"),
+    }
+    let clustered_departure_room = Some(MucRoomIncarnation {
+        room_id: target.room_id,
+        room_epoch: target.room_epoch,
+    });
+    if let Err(error) = state.wake_committed_muc_operation(operation_id).await {
+        tracing::warn!(?error, %operation_id, room=%room_jid,
+            "federated MUC leave committed; signed wake will be recovered by polling");
     }
     let removed_locally = state.remove_local_muc_occupant_exact((&departed).into());
-    if removed_locally.is_none() && !state.federated_muc_pg_authority_enabled() {
-        return Ok(());
-    }
     if let Some(mut removed) = removed_locally {
         removed.role = "none".to_owned();
         departed = removed;
     }
     let serializable = SerializableMucOccupant::from(&departed);
     let locally_empty = state.muc_occupants_for(&room_jid).is_empty();
-    if locally_empty {
-        if let Some(room) = local_departure_room.as_ref() {
-            // Empty-room deletion is part of the same single-node writer
-            // critical section as occupant removal. Otherwise a concurrent
-            // join can publish between the empty check and the delete.
-            let retirement = state
-                .muc_service()
-                .delete_temporary_room(room.id, room.room_epoch, room.config_version)
-                .await?;
-            remove_retired_muc_memberships(state, &room_jid, retirement);
-        }
-    }
-    drop(local_departure_guard);
+
     let removed_globally = if clustered_departure_room.is_some() {
         state
             .remove_exact_muc_soft_state(&departed)

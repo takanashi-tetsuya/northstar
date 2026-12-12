@@ -3,8 +3,7 @@ use super::*;
 #[test]
 fn self_ping_uses_named_activity_command_only_for_own_nick() {
     futures::executor::block_on(async {
-        let mut session = Session::new(Admission::Stored, false);
-        session.host.clustered = true;
+        let session = Session::new(Admission::Stored, false);
         assert!(refresh_muc_occupant_activity(&session, ROOM_JID, "Alice")
             .await
             .unwrap());

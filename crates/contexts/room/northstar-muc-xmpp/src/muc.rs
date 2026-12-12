@@ -11,9 +11,7 @@ pub mod presence;
 pub mod register;
 pub(crate) mod request_facts;
 
-use self::admin_batch::{
-    classify_muc_admin_items, is_exact_muc_removal_target, parse_muc_admin_batch, MucAdminChange,
-};
+use self::admin_batch::parse_muc_admin_batch;
 pub use self::admin_batch::{
     muc_admin_batch_error, parse_muc_admin_raw_items, MucAdminParseError, MucAdminRawItem,
 };
@@ -37,17 +35,14 @@ use northstar_room_application::muc_service::{
     ClusterMucAffiliationSubject, ClusterMucConfigurationOutcome, ClusterMucInviteAuthority,
     ClusterMucJoin, ClusterMucJoinOutcome, ClusterMucPrincipal, ClusterMucRegistrationOutcome,
     ClusterMucTransitionOutcome, DurableMucInviteOutcome, MucActorAuthority, MucActorPrincipal,
-    MucAdminBatchChange, MucAdminBatchOutcome, MucAdminSnapshot, MucAffiliationBatchCommand,
-    MucAffiliationBatchOutcome, MucAffiliationBatchWrite, MucAffiliationChange,
-    MucAffiliationTarget, MucConfigUpdate, MucConfigurationCommand, MucConfigurationOutcome,
-    MucConfigurationWrite, MucDiscussion, MucDiscussionAdmission, MucRegistrationCommand,
-    MucRegistrationOutcome, MucRegistrationTarget, MucRegistrationWrite, MucRetractionCommand,
-    MucRetractionKind, MucRetractionMutation, MucRetractionOutcome, MucRoom, MucSubjectCommand,
-    MucSubjectMutation, MucSubjectOutcome, OfflineStoreOutcome, OfflineStorePolicy,
+    MucAdminBatchChange, MucAdminBatchOutcome, MucAdminSnapshot, MucAffiliationTarget,
+    MucConfigUpdate, MucConfigurationOutcome, MucDiscussion, MucDiscussionAdmission,
+    MucRetractionCommand, MucRetractionKind, MucRetractionMutation, MucRetractionOutcome, MucRoom,
+    MucSubjectMutation, OfflineStoreOutcome, OfflineStorePolicy,
 };
 use northstar_room_application::PostCommitPlan as MucPostCommitPlan;
 use northstar_room_core::muc_authority::MucOccupancyTransition;
-use northstar_room_core::occupancy::{MucOccupant, MucPresencePublication};
+use northstar_room_core::occupancy::MucOccupant;
 use northstar_room_core::stanza::*;
 use northstar_room_core::MucJoinSnapshotError;
 use northstar_xep_0045::MucRoomJid;
@@ -152,33 +147,6 @@ enum MucClusterEffect {
         real_sender: Option<String>,
         stage: &'static str,
     },
-    Evict {
-        occupant: northstar_room_application::muc_service::SerializableMucOccupant,
-        status: u16,
-        actor_nick: Option<String>,
-        reason: Option<String>,
-        stage: &'static str,
-    },
-    Leave {
-        room: String,
-        stage: &'static str,
-    },
-    Register {
-        room: String,
-        nick: String,
-        json: String,
-        stage: &'static str,
-    },
-    Presence {
-        room: String,
-        occupant: northstar_room_application::muc_service::SerializableMucOccupant,
-        unavailable: bool,
-        created: bool,
-        removal_status: Option<u16>,
-        actor_nick: Option<String>,
-        reason: Option<String>,
-        stage: &'static str,
-    },
 }
 
 impl MucClusterEffect {
@@ -196,59 +164,6 @@ impl MucClusterEffect {
                 stage,
                 state
                     .publish_muc_cluster_stanza(&room, &stanza, real_sender.as_deref())
-                    .await,
-            ),
-            Self::Evict {
-                occupant,
-                status,
-                actor_nick,
-                reason,
-                stage,
-            } => (
-                stage,
-                state
-                    .evict_cluster_muc_occupant(
-                        &occupant,
-                        status,
-                        actor_nick.as_deref(),
-                        reason.as_deref(),
-                    )
-                    .await,
-            ),
-            Self::Leave { room, stage } => (stage, state.leave_cluster_muc_room(&room).await),
-            Self::Register {
-                room,
-                nick,
-                json,
-                stage,
-            } => (
-                stage,
-                state
-                    .register_cluster_muc_occupant(&room, &nick, &json)
-                    .await
-                    .map(|_| ()),
-            ),
-            Self::Presence {
-                room,
-                occupant,
-                unavailable,
-                created,
-                removal_status,
-                actor_nick,
-                reason,
-                stage,
-            } => (
-                stage,
-                state
-                    .publish_muc_cluster_presence(MucPresencePublication {
-                        room: &room,
-                        occupant: &occupant,
-                        unavailable,
-                        created,
-                        removal_status,
-                        actor_nick: actor_nick.as_deref(),
-                        reason: reason.as_deref(),
-                    })
                     .await,
             ),
         };
@@ -292,74 +207,6 @@ async fn run_muc_cluster_fan_out(
         stage,
     })
     .expect("a one-effect MUC post-commit plan has capacity");
-    run_muc_cluster_effects(state, room, plan).await;
-}
-
-async fn run_muc_cluster_eviction(
-    state: &impl MucHost,
-    room: &str,
-    occupant: northstar_room_application::muc_service::SerializableMucOccupant,
-    status: u16,
-    actor_nick: Option<&str>,
-    reason: Option<&str>,
-    leave_if_empty: bool,
-) {
-    let mut plan = MucPostCommitPlan::<MucClusterEffect, 3>::new();
-    plan.try_push(MucClusterEffect::Evict {
-        occupant: occupant.clone(),
-        status,
-        actor_nick: actor_nick.map(str::to_owned),
-        reason: reason.map(str::to_owned),
-        stage: "cluster occupant eviction",
-    })
-    .expect("a three-effect MUC post-commit plan has eviction capacity");
-    if leave_if_empty {
-        plan.try_push(MucClusterEffect::Leave {
-            room: room.to_owned(),
-            stage: "cluster room departure",
-        })
-        .expect("a three-effect MUC post-commit plan has departure capacity");
-    }
-    plan.try_push(MucClusterEffect::Presence {
-        room: room.to_owned(),
-        occupant,
-        unavailable: true,
-        created: false,
-        removal_status: Some(status),
-        actor_nick: actor_nick.map(str::to_owned),
-        reason: reason.map(str::to_owned),
-        stage: "cluster eviction presence",
-    })
-    .expect("a three-effect MUC post-commit plan has presence capacity");
-    run_muc_cluster_effects(state, room, plan).await;
-}
-
-async fn run_muc_cluster_occupant_refresh(
-    state: &impl MucHost,
-    room: &str,
-    nick: &str,
-    json: String,
-    occupant: northstar_room_application::muc_service::SerializableMucOccupant,
-) {
-    let mut plan = MucPostCommitPlan::<MucClusterEffect, 2>::new();
-    plan.try_push(MucClusterEffect::Register {
-        room: room.to_owned(),
-        nick: nick.to_owned(),
-        json,
-        stage: "cluster occupant refresh",
-    })
-    .expect("a two-effect MUC post-commit plan has refresh capacity");
-    plan.try_push(MucClusterEffect::Presence {
-        room: room.to_owned(),
-        occupant,
-        unavailable: false,
-        created: false,
-        removal_status: None,
-        actor_nick: None,
-        reason: None,
-        stage: "cluster policy presence",
-    })
-    .expect("a two-effect MUC post-commit plan has presence capacity");
     run_muc_cluster_effects(state, room, plan).await;
 }
 
@@ -915,9 +762,6 @@ pub async fn authorized_muc_occupant<S: MucSession>(
     let Some(occupant) = validated_muc_occupant(session, room_jid) else {
         return Ok(None);
     };
-    if !session.host().muc_pg_authority_enabled() {
-        return Ok(Some(occupant));
-    }
     let Some((_, room_localpart)) = canonical_local_muc_room(room_jid, &muc_domain(session)) else {
         return Ok(None);
     };

@@ -36,21 +36,16 @@ pub(super) async fn publish_join<S: MucSession>(
         Vec::new()
     };
     let publication = session.host().publish_local_muc_join_if_vacant(occupant);
-    if publication != northstar_room_core::occupancy::LocalMucJoinPublication::Published {
-        if !session.host().muc_pg_authority_enabled() {
-            return Ok(JoinStep::Done(MucAction::Send(muc_stanza_error(
-                root, full_jid, "cancel", "conflict",
-            ))));
-        }
-        if publication == northstar_room_core::occupancy::LocalMucJoinPublication::Occupied {
-            tracing::error!(%room_jid, %nick,
+    if publication != northstar_room_core::occupancy::LocalMucJoinPublication::Published
+        && publication == northstar_room_core::occupancy::LocalMucJoinPublication::Occupied
+    {
+        tracing::error!(%room_jid, %nick,
                     "committed MUC join found another local incarnation; preserving it and compensating this claim");
-            drop(local_join_guard);
-            compensate_unpublished_cluster_muc_join(session.host(), room, occupant).await;
-            return Ok(JoinStep::Done(MucAction::Send(muc_stanza_error(
-                root, full_jid, "cancel", "conflict",
-            ))));
-        }
+        drop(local_join_guard);
+        compensate_unpublished_cluster_muc_join(session.host(), room, occupant).await;
+        return Ok(JoinStep::Done(MucAction::Send(muc_stanza_error(
+            root, full_jid, "cancel", "conflict",
+        ))));
     }
     session.joined_rooms().insert(
         room_jid.clone(),

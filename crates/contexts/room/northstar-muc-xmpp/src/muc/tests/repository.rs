@@ -184,7 +184,11 @@ impl MucRepository for Repository {
             (ROOM_ID, OCCUPANT_EPOCH, CONNECTION_ID)
         );
         self.0.record(Event::Target);
-        Ok(Some(cluster_target()))
+        let mut target = cluster_target();
+        if self.0.remote_actor.load(Ordering::Relaxed) {
+            target.full_jid = REMOTE_SENDER.to_owned();
+        }
+        Ok(Some(target))
     }
 
     async fn local_cluster_occupancy_target_by_nick(

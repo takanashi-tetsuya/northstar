@@ -4,43 +4,13 @@ use crate::{ClusterManager, ClusterOperation};
 use anyhow::Result;
 use northstar_delivery_core::node_delivery::NodeDeliveryReceipt;
 use northstar_room_application::muc_service::SerializableMucOccupant;
-use northstar_room_core::occupancy::MucPresencePublication;
 use northstar_room_core::occupancy::{MucRename, MucRoleChange};
 use northstar_stream::outbound::DurableDelivery;
 use std::collections::HashMap;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-struct MucRuntimeMode {
-    pg_authority: bool,
-    redis_transport: bool,
-}
-
-impl MucRuntimeMode {
-    fn current(redis_enabled: bool) -> Self {
-        // Room occupancy and admin mutations use PostgreSQL in both modes.
-        // Redis adds cross-node routing when it is configured.
-        Self {
-            pg_authority: true,
-            redis_transport: redis_enabled,
-        }
-    }
-}
-
 impl ClusterManager {
-    fn muc_runtime_mode(&self) -> MucRuntimeMode {
-        MucRuntimeMode::current(self.is_enabled())
-    }
-
-    pub fn muc_pg_authority_enabled(&self) -> bool {
-        self.muc_runtime_mode().pg_authority
-    }
-
-    pub fn standalone_pg_muc_authority(&self) -> bool {
-        self.muc_pg_authority_enabled() && !self.is_enabled()
-    }
-
     pub fn muc_redis_transport_enabled(&self) -> bool {
-        self.muc_runtime_mode().redis_transport
+        self.is_enabled()
     }
 
     pub fn muc_cluster_node_id(&self) -> &str {
@@ -218,21 +188,6 @@ impl ClusterManager {
         }
     }
 
-    pub async fn evict_cluster_muc_occupant(
-        &self,
-        occupant: &SerializableMucOccupant,
-        status: u16,
-        actor_nick: Option<&str>,
-        reason: Option<&str>,
-    ) -> Result<()> {
-        if !self.muc_redis_transport_enabled() {
-            return Ok(());
-        }
-        self.evict_muc_occupant(occupant, status, actor_nick, reason)
-            .await
-            .map(|_| ())
-    }
-
     pub async fn leave_cluster_muc_room(&self, room: &str) -> Result<()> {
         if !self.muc_redis_transport_enabled() {
             return Ok(());
@@ -250,48 +205,5 @@ impl ClusterManager {
             return Ok(true);
         }
         self.register_muc_occupant(room, nick, json).await
-    }
-
-    pub async fn publish_muc_cluster_presence(
-        &self,
-        publication: MucPresencePublication<'_>,
-    ) -> Result<()> {
-        if !self.muc_redis_transport_enabled() {
-            return Ok(());
-        }
-        self.send_muc_presence_with_status(
-            publication.room,
-            publication.occupant,
-            publication.unavailable,
-            publication.created,
-            None,
-            publication.removal_status,
-            publication.actor_nick,
-            publication.reason,
-        )
-        .await
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::MucRuntimeMode;
-
-    #[test]
-    fn current_muc_mode_keeps_pg_authority_without_redis() {
-        assert_eq!(
-            MucRuntimeMode::current(false),
-            MucRuntimeMode {
-                pg_authority: true,
-                redis_transport: false,
-            }
-        );
-        assert_eq!(
-            MucRuntimeMode::current(true),
-            MucRuntimeMode {
-                pg_authority: true,
-                redis_transport: true,
-            }
-        );
     }
 }

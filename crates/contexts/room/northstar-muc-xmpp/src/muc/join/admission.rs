@@ -41,16 +41,6 @@ pub(super) async fn check_join_admission<S: MucSession>(
             ))));
         }
     };
-    if !session.host().muc_pg_authority_enabled()
-        && session
-            .host()
-            .local_muc_occupant_by_nick(room_jid, nick)
-            .is_some()
-    {
-        return Ok(JoinStep::Done(MucAction::Send(muc_stanza_error(
-            root, full_jid, "cancel", "conflict",
-        ))));
-    }
     let (view, created) = match session
         .host()
         .muc_service()
@@ -202,17 +192,7 @@ pub(super) async fn recheck_join_admission<S: MucSession>(
         nick,
         ..
     } = *request;
-    let local_join_guard = if session.host().muc_pg_authority_enabled() {
-        None
-    } else {
-        Some(
-            session
-                .host()
-                .muc_service()
-                .lock_local_room_mutation(room.id)
-                .await,
-        )
-    };
+    let local_join_guard = { None };
     let Some(view) = session
         .host()
         .muc_service()
@@ -296,36 +276,6 @@ pub(super) async fn recheck_join_admission<S: MucSession>(
     {
         return Ok(JoinStep::Done(MucAction::Send(muc_stanza_error(
             root, full_jid, "cancel", "conflict",
-        ))));
-    }
-    // The early check above is only a fast path. In single-node mode the
-    // exact nickname and room capacity must be rechecked while holding the
-    // room gate because independent client sessions join concurrently.
-    if !session.host().muc_pg_authority_enabled()
-        && session
-            .host()
-            .local_muc_occupant_by_nick(room_jid, nick)
-            .is_some()
-    {
-        return Ok(JoinStep::Done(MucAction::Send(muc_stanza_error(
-            root, full_jid, "cancel", "conflict",
-        ))));
-    }
-    let local_occupant_count = if session.host().muc_pg_authority_enabled() {
-        0
-    } else {
-        session.host().muc_occupants_for(room_jid).len()
-    };
-    // XEP-0045 requires a reasonable administrative reserve so a room
-    // cannot be permanently locked by filling every public slot.
-    let privileged_join = matches!(affiliation.as_deref(), Some("owner" | "admin"));
-    let effective_capacity = room.max_occupants as usize + usize::from(privileged_join) * 10;
-    if !session.host().muc_pg_authority_enabled() && local_occupant_count >= effective_capacity {
-        return Ok(JoinStep::Done(MucAction::Send(muc_stanza_error(
-            root,
-            full_jid,
-            "wait",
-            "service-unavailable",
         ))));
     }
 

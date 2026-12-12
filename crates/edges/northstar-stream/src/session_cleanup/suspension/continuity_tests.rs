@@ -17,9 +17,6 @@ impl SmSuspensionCluster for Standalone {
     fn is_enabled(&self) -> bool {
         false
     }
-    fn muc_pg_authority(&self) -> bool {
-        true
-    }
     fn node_id(&self) -> &str {
         "standalone-node"
     }

@@ -90,7 +90,7 @@ pub(super) fn start(state: &Arc<ServerNode>, cancel: &CancellationToken) {
                 )
             },
         );
-    } else if state.cluster.muc_pg_authority_enabled() {
+    } else {
         let maintenance_context = Arc::new(standalone_muc_maintenance_context(state));
         let maintenance_cancel = cancel.clone();
         worker_registry.supervise(

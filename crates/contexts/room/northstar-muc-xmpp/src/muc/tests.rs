@@ -66,6 +66,7 @@ struct State {
     logging_enabled: AtomicBool,
     cluster_pending: AtomicBool,
     delivery_pending: AtomicBool,
+    remote_actor: AtomicBool,
     counters: [AtomicU64; 7],
 }
 
@@ -110,6 +111,7 @@ impl Session {
             logging_enabled: AtomicBool::new(true),
             cluster_pending: AtomicBool::new(false),
             delivery_pending: AtomicBool::new(false),
+            remote_actor: AtomicBool::new(false),
             counters: std::array::from_fn(|_| AtomicU64::new(0)),
         });
         let service = MucService::new_with_time_sources(
@@ -126,7 +128,6 @@ impl Session {
             host: Host {
                 state,
                 service,
-                clustered: false,
                 federated: false,
             },
             rooms,
@@ -613,6 +614,11 @@ fn federated_discussion_reflection_uses_committed_archive_outcome() {
         session
             .host
             .state
+            .remote_actor
+            .store(true, Ordering::Relaxed);
+        session
+            .host
+            .state
             .logging_enabled
             .store(!archived, Ordering::Relaxed);
         let reply = ready(crate::federated_muc::federated_muc_message(
@@ -623,7 +629,7 @@ fn federated_discussion_reflection_uses_committed_archive_outcome() {
             &raw,
         ))
         .unwrap();
-        assert!(reply.is_none());
+        assert!(reply.is_none(), "{reply:?}");
         let events = session.host.state.events();
         let command = events
             .iter()
@@ -680,27 +686,21 @@ fn message_stages_preserve_authority_through_fanout() {
         ("observed stale", Admission::Stale, true),
     ] {
         let session = Session::new(admission, active_frame);
-        let held = ready(session.host.service.lock_local_room_mutation(ROOM_ID));
         let mut message = Box::pin(groupchat::muc_message(&session, root, raw));
-        pending(message.as_mut());
         let before_authority = vec![
             Event::Stage(MucFrameStage::Policy),
             Event::Principal,
             Event::ProtocolPolicy,
             Event::Principal,
             Event::Validate,
+            Event::Room,
+            Event::Target,
+            Event::Renew,
             Event::User,
             Event::Room,
             Event::Affiliation,
             Event::Room,
-            Event::Stage(MucFrameStage::GateWait),
         ];
-        assert_eq!(
-            session.host.state.events(),
-            before_authority,
-            "{label}: gate wait precedes authority and admission"
-        );
-        drop(held);
         session
             .host
             .state
@@ -711,18 +711,24 @@ fn message_stages_preserve_authority_through_fanout() {
             .poll(&mut Context::from_waker(Waker::noop()));
         let events = session.host.state.events();
         assert_eq!(
-            &events[before_authority.len()..before_authority.len() + 6],
+            &events[..before_authority.len()],
+            before_authority,
+            "{label}: occupancy is renewed before authority"
+        );
+        assert_eq!(
+            &events[before_authority.len()..before_authority.len() + 7],
             [
                 Event::Stage(MucFrameStage::Authority),
                 Event::Room,
                 Event::Principal,
                 Event::Validate,
                 Event::Affiliation,
+                Event::Target,
                 Event::Operation,
             ],
             "{label}: authority precedes bound operation"
         );
-        let admission_index = before_authority.len() + 6;
+        let admission_index = before_authority.len() + 7;
         assert_eq!(
             events[admission_index],
             Event::Stage(MucFrameStage::Admission),
@@ -776,8 +782,6 @@ fn message_stages_preserve_authority_through_fanout() {
                 ],
                 "{label}: original live projection reaches cluster"
             );
-            let mut writer = Box::pin(session.host.service.lock_local_room_mutation(ROOM_ID));
-            pending(writer.as_mut());
             session
                 .host
                 .state
@@ -789,7 +793,6 @@ fn message_stages_preserve_authority_through_fanout() {
                 .cluster_pending
                 .store(false, Ordering::Relaxed);
             pending(message.as_mut());
-            pending(writer.as_mut());
             if active_frame {
                 let snapshot = session
                     .observation
@@ -826,7 +829,6 @@ fn message_stages_preserve_authority_through_fanout() {
                 matches!(ready(message).unwrap(), MucAction::None),
                 "{label}: stored action"
             );
-            drop(ready(writer));
             assert_eq!(
                 &session.host.state.events()[events.len()..],
                 [
@@ -931,25 +933,17 @@ fn message_stages_preserve_authority_through_fanout() {
         ));
     }
 
-    for (label, payload, clustered) in [
+    for (label, payload) in [
         (
             "subject admission",
             "<subject>new topic</subject>".to_owned(),
-            false,
-        ),
-        (
-            "cluster subject admission",
-            "<subject>new topic</subject>".to_owned(),
-            true,
         ),
         (
             "retraction admission",
             format!("<retract xmlns='urn:xmpp:message-retract:1' id='{MESSAGE_ID}'/>"),
-            false,
         ),
     ] {
-        let mut session = Session::new(Admission::Stored, true);
-        session.host.clustered = clustered;
+        let session = Session::new(Admission::Stored, true);
         let raw = format!("<message xmlns='jabber:client' to='{ROOM_JID}' type='groupchat' id='original'>{payload}</message>");
         let document = roxmltree::Document::parse(&raw).unwrap();
         let action = ready(groupchat::muc_message(
@@ -978,32 +972,22 @@ fn message_stages_preserve_authority_through_fanout() {
             !events.contains(&Event::Operation),
             "{label}: no discussion branch"
         );
-        if clustered {
-            assert!(
-                !events.contains(&Event::Stage(MucFrameStage::GateWait)),
-                "{label}: PostgreSQL authority bypasses standalone gate"
-            );
-            let Event::ClusterSubject(operation, _) = &events[index] else {
-                panic!("{label}: wrong mutation");
-            };
-            assert_eq!(
+        assert!(
+            !events.contains(&Event::Stage(MucFrameStage::GateWait)),
+            "{label}: PostgreSQL authority has no local gate"
+        );
+        match &events[index] {
+            Event::ClusterSubject(operation, _) => assert_eq!(
                 events[index + 1..],
                 [Event::Wake(*operation)],
                 "{label}: exact committed operation wake"
-            );
-        } else {
-            assert!(
-                events.contains(&Event::Stage(MucFrameStage::GateWait)),
-                "{label}: standalone authority"
-            );
-            assert_eq!(
+            ),
+            Event::Retraction(_) => assert_eq!(
                 events[index + 1],
                 Event::Stage(MucFrameStage::ClusterFanout),
                 "{label}: fanout follows admission"
-            );
-            drop(ready(
-                session.host.service.lock_local_room_mutation(ROOM_ID),
-            ));
+            ),
+            event => panic!("{label}: wrong mutation {event:?}"),
         }
     }
 
@@ -1016,14 +1000,11 @@ fn message_stages_preserve_authority_through_fanout() {
     let mut message = Box::pin(groupchat::muc_message(&session, root, raw));
     pending(message.as_mut());
     let before_cancel = session.host.state.events();
-    let mut writer = Box::pin(session.host.service.lock_local_room_mutation(ROOM_ID));
-    pending(writer.as_mut());
     drop(message);
-    drop(ready(writer));
     assert_eq!(
         session.host.state.events(),
         before_cancel,
-        "cancelled fanout releases authority without later local effects"
+        "cancelled fanout has no later local effects"
     );
 }
 

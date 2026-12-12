@@ -46,7 +46,6 @@ pub trait MucResumeHost:
     fn suspended_muc_sessions(&self) -> &DashMap<Uuid, Arc<SuspendedMucEndpoint>>;
     fn local_session_table(&self) -> &LocalSessionTable;
     fn muc_cluster_enabled(&self) -> bool;
-    fn muc_pg_authority(&self) -> bool;
     fn muc_wake(&self) -> &Self::MucWake;
     fn resume_cluster_muc_occupant(
         &self,
@@ -171,40 +170,38 @@ pub async fn associate_local_muc_sm_session<H: MucResumeHost>(
             occupant.sm_session_id = Some(sm_session_id);
             SerializableMucOccupant::from(&*occupant)
         };
-        if host.muc_pg_authority() {
-            let association = async {
-                let room = host
-                    .muc_service()
-                    .local_room_snapshot(localpart(&serializable.room_jid))
-                    .await?
-                    .context("SM association references a missing MUC room")?;
-                let target = host
-                    .muc_service()
-                    .local_cluster_occupancy_target(
-                        room.id,
-                        serializable.cluster_epoch,
-                        serializable.connection_id,
+        let association = async {
+            let room = host
+                .muc_service()
+                .local_room_snapshot(localpart(&serializable.room_jid))
+                .await?
+                .context("SM association references a missing MUC room")?;
+            let target = host
+                .muc_service()
+                .local_cluster_occupancy_target(
+                    room.id,
+                    serializable.cluster_epoch,
+                    serializable.connection_id,
+                )
+                .await?
+                .context("SM association lost its exact MUC occupancy")?;
+            anyhow::ensure!(
+                host.muc_service()
+                    .associate_local_cluster_sm_session(
+                        &target,
+                        host.muc_cluster_node_id(),
+                        sm_session_id,
                     )
-                    .await?
-                    .context("SM association lost its exact MUC occupancy")?;
-                anyhow::ensure!(
-                    host.muc_service()
-                        .associate_local_cluster_sm_session(
-                            &target,
-                            host.muc_cluster_node_id(),
-                            sm_session_id,
-                        )
-                        .await?,
-                    "SM association lost its PG occupancy fence"
-                );
-                Ok::<_, anyhow::Error>(())
-            }
-            .await;
-            if let Err(error) = association {
-                tracing::warn!(?error, room=%serializable.room_jid, nick=%serializable.nick,
-                    "failed to associate PG-authoritative MUC occupancy with SM epoch");
-                continue;
-            }
+                    .await?,
+                "SM association lost its PG occupancy fence"
+            );
+            Ok::<_, anyhow::Error>(())
+        }
+        .await;
+        if let Err(error) = association {
+            tracing::warn!(?error, room=%serializable.room_jid, nick=%serializable.nick,
+                "failed to associate PG-authoritative MUC occupancy with SM epoch");
+            continue;
         }
         if host.muc_cluster_enabled() {
             let encoded = serde_json::to_string(&serializable).unwrap_or_default();
@@ -264,7 +261,6 @@ pub async fn restore_local_muc_occupants<H: MucResumeHost>(
     ))
     .expect("configured XMPP domain must form a valid MUC domain");
     let mode = MucResumeMode {
-        postgres_authority: host.muc_pg_authority(),
         redis_transport: host.muc_cluster_enabled(),
     };
     let mut failures = Vec::new();
@@ -397,7 +393,7 @@ pub async fn restore_local_muc_occupants<H: MucResumeHost>(
             }
             resume_gate = Some(Arc::clone(&endpoint));
 
-            let committed_authority = if mode.postgres_authority {
+            let committed_authority = {
                 let resume = async {
                     let target = host
                         .muc_service()
@@ -436,8 +432,6 @@ pub async fn restore_local_muc_occupants<H: MucResumeHost>(
                         continue;
                     }
                 }
-            } else {
-                None
             };
             let resumed_cluster_target = committed_authority.as_ref().map(Into::into);
             let Some(mut occupant) = host.muc_occupant_table().get_mut(&key) else {
@@ -495,15 +489,6 @@ pub async fn restore_local_muc_occupants<H: MucResumeHost>(
                 resumed_cluster_target,
             });
             continue;
-        }
-
-        if !mode.postgres_authority {
-            let privileged = matches!(affiliation.as_str(), "owner" | "admin");
-            let effective_capacity = room.max_occupants as usize + usize::from(privileged) * 10;
-            if host.muc_occupants_for(&room_jid).len() >= effective_capacity {
-                failures.push(membership.clone());
-                continue;
-            }
         }
 
         let cluster_authority = match mode
@@ -760,7 +745,6 @@ fn require_resume_authority(authority: Option<ClusterMucOccupancy>) -> Result<Cl
 }
 
 struct MucResumeMode {
-    postgres_authority: bool,
     redis_transport: bool,
 }
 
@@ -769,11 +753,7 @@ impl MucResumeMode {
         &self,
         lookup: impl Future<Output = Result<Option<ClusterMucOccupancy>>>,
     ) -> Result<Option<ClusterMucOccupancy>> {
-        if self.postgres_authority {
-            require_resume_authority(lookup.await?).map(Some)
-        } else {
-            Ok(None)
-        }
+        require_resume_authority(lookup.await?).map(Some)
     }
 }
 
@@ -788,9 +768,6 @@ pub(crate) async fn compensate_resumed_muc_target<H: MucResumeHost>(
     target: &ClusterMucOccupancyTarget,
     sm_session_id: Uuid,
 ) {
-    if !host.muc_pg_authority() {
-        return;
-    }
     let operation_id = host.muc_time_sources().new_uuid();
     match host
         .muc_service()

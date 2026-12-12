@@ -1416,7 +1416,7 @@ S34 從兩份唯讀審計開始。狀態審計列出 `ServerNode` 的每個欄�
 - 審計 WP6（MIX outbox 排序與 host 分類）併入 WP-547；WP9 與 WP10 併為 WP-545；WP7 與 WP8 併為 WP-548；WP15 拆為
   叢集啟動權威（WP-552）與持久稽核（WP-553）。
 - F18 的路由綁定、F10 的選用 PG 離開、F13 的 PubSub 回覆型別轉接、F20–F23 的 worker 註冊選擇與順序留在根 crate：判斷
-  謂詞已由擁有者提供（`ClusterManager::is_enabled`、`muc_pg_authority_enabled`、`ProcessRole::embeds_retention`、HTTP
+  謂詞已由擁有者提供（`ClusterManager::is_enabled`、`ProcessRole::embeds_retention`、HTTP
   探索政策），根 crate 只把具體的處理器與 worker 綁上去。`northstar-http` 依層級規則不能依賴 C2S 與 BOSH，改以回呼
   交出路由安裝只多一層轉發。F19 的靜默上限計算由 WP-549 的 `RetentionPolicy::max_silence` 取代。
 - 門禁只改指向（3 個腳本 +82/−32 行），字面值、訊息與強度不變；WP-552、553 的啟動順序原本沒有門禁，由新測試守護。

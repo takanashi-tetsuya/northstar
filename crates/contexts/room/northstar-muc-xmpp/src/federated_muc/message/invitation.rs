@@ -38,10 +38,8 @@ pub(super) async fn handle_non_groupchat<S: MucHost>(
         ref room_jid,
         ..
     } = address;
-    let RoomOccupancy { own, room } = occupancy;
+    let RoomOccupancy { own, room: _ } = occupancy;
     if request.stanza.kind.as_deref() != Some("groupchat") {
-        let privileged_inviter = matches!(own.affiliation.as_str(), "owner" | "admin");
-        let cached_denial = !privileged_inviter && (own.role == "visitor" || !room.allow_invites);
         let mut delivered_invitation = false;
         for invite in &request.invites {
             let Some(invitee_raw) = invite.invitee.as_deref() else {
@@ -71,17 +69,6 @@ pub(super) async fn handle_non_groupchat<S: MucHost>(
             let invitee_jid = invitee.to_string();
             let invitee_bare = invitee.bare();
             let invitee_domain = invitee.domainpart();
-            if !state.federated_muc_pg_authority_enabled()
-                && invitee_domain != state.local_domain()
-                && cached_denial
-            {
-                return Ok(MessageStep::Done(federated_error(
-                    &request.stanza,
-                    from,
-                    "auth",
-                    "forbidden",
-                )));
-            }
             let reason = invite.reason.as_deref();
             let mut invite_out = XmlElement::new("invite").attr("from", from);
             if let Some(reason) = reason {
@@ -149,30 +136,18 @@ pub(super) async fn handle_non_groupchat<S: MucHost>(
                 {
                     return Ok(MessageStep::Done(value));
                 }
-            } else if state.federated_muc_pg_authority_enabled() || room.members_only {
-                if let MessageStep::Done(value) = admit_federated_invitation(
-                    state,
-                    authenticated_domain,
-                    connection_id,
-                    request,
-                    address,
-                    occupancy,
-                    &prepared,
-                )
-                .await?
-                {
-                    return Ok(MessageStep::Done(value));
-                }
-            } else if !state
-                .send_federated(invitee_domain, invitation, Some(room_jid.clone()))
-                .await
+            } else if let MessageStep::Done(value) = admit_federated_invitation(
+                state,
+                authenticated_domain,
+                connection_id,
+                request,
+                address,
+                occupancy,
+                &prepared,
+            )
+            .await?
             {
-                return Ok(MessageStep::Done(federated_error(
-                    &request.stanza,
-                    from,
-                    "wait",
-                    "remote-server-timeout",
-                )));
+                return Ok(MessageStep::Done(value));
             }
             delivered_invitation = true;
         }
@@ -386,10 +361,8 @@ pub(super) async fn deliver_local_invitation<S: MucHost>(
         });
     }
     if let Some(message_id) = durable_invite {
-        if state.federated_muc_pg_authority_enabled()
-            && (!northstar_message_core::live_reservation_valid(true, message_id, *live_claim_id)
-                || state.message_direct_mode()
-                    != northstar_message_core::DirectPostCommitMode::Live)
+        if !northstar_message_core::live_reservation_valid(true, message_id, *live_claim_id)
+            || state.message_direct_mode() != northstar_message_core::DirectPostCommitMode::Live
         {
             state
                 .rearm_unrouted_live_direct(local_user.id, message_id, live_claim_id)
@@ -424,9 +397,7 @@ pub(super) async fn deliver_local_invitation<S: MucHost>(
     }
     if !delivered {
         if let Some(message_id) = durable_invite {
-            if state.federated_muc_pg_authority_enabled()
-                && state.message_direct_mode() != northstar_message_core::DirectPostCommitMode::Live
-            {
+            if state.message_direct_mode() != northstar_message_core::DirectPostCommitMode::Live {
                 state
                     .rearm_unrouted_live_direct(local_user.id, message_id, live_claim_id)
                     .await;
@@ -523,7 +494,7 @@ pub(super) async fn admit_federated_invitation<S: MucHost>(
         "stanza_id":request.stanza.id,"room":room_jid,
         "actor":actor_full_jid,"invitee":invitee_bare,"reason":reason,
     }))?;
-    let cluster_authority = if state.federated_muc_pg_authority_enabled() {
+    let cluster_authority = {
         let Some(actor_target) = state
             .muc_service()
             .local_cluster_occupancy_target(room.id, own.cluster_epoch, own.connection_id)
@@ -551,8 +522,6 @@ pub(super) async fn admit_federated_invitation<S: MucHost>(
             },
             reason: reason.map(str::to_owned),
         })
-    } else {
-        None
     };
     let grant = state.federated_muc_admit_mutation();
     let outcome = if let Some(authority) = &cluster_authority {

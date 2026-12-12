@@ -195,17 +195,6 @@ pub async fn muc_owner_set(
     };
     let gated_room_id = room.id;
     let gated_room_epoch = room.room_epoch;
-    let mut local_room_guard = if session.host().muc_pg_authority_enabled() {
-        None
-    } else {
-        Some(
-            session
-                .host()
-                .muc_service()
-                .lock_local_room_mutation(room.id)
-                .await,
-        )
-    };
     let Some(view) = session
         .host()
         .muc_service()
@@ -279,51 +268,47 @@ pub async fn muc_owner_set(
             )));
         }
         let occupants = session.host().muc_occupants_for(room_jid);
-        let mut cluster_destroy_operation = None;
-        if session.host().muc_pg_authority_enabled() {
-            session.host().admit_muc_pg_mutation()?;
-            let Some(actor) = authorized_muc_occupant(session, room_jid).await? else {
-                return Ok(MucAction::Send(iq_error_from(id, room_jid, "forbidden")));
-            };
-            let Some(target) = session
-                .host()
-                .muc_service()
-                .local_cluster_occupancy_target(room.id, actor.cluster_epoch, actor.connection_id)
-                .await?
-            else {
-                return Ok(MucAction::Send(iq_error_from(id, room_jid, "forbidden")));
-            };
-            let operation_id = session.host().muc_time_sources().new_uuid();
-            match session
-                .host()
-                .muc_service()
-                .destroy_local_cluster_room(
-                    operation_id,
-                    room.id,
-                    room.room_epoch,
-                    Some(&target),
-                    "local_database",
-                    Some(full_jid),
-                    alternate.as_deref(),
-                    reason,
-                )
-                .await?
-            {
-                ClusterMucTransitionOutcome::Applied | ClusterMucTransitionOutcome::Replay => {
-                    cluster_destroy_operation = Some(operation_id)
-                }
-                ClusterMucTransitionOutcome::Unauthorized => {
-                    return Ok(MucAction::Send(iq_error_from(id, room_jid, "forbidden")));
-                }
-                ClusterMucTransitionOutcome::Stale
-                | ClusterMucTransitionOutcome::Destroyed
-                | ClusterMucTransitionOutcome::Conflict => {
-                    return Ok(MucAction::Send(iq_error_from(id, room_jid, "conflict")));
-                }
+
+        session.host().admit_muc_pg_mutation()?;
+        let Some(actor) = authorized_muc_occupant(session, room_jid).await? else {
+            return Ok(MucAction::Send(iq_error_from(id, room_jid, "forbidden")));
+        };
+        let Some(target) = session
+            .host()
+            .muc_service()
+            .local_cluster_occupancy_target(room.id, actor.cluster_epoch, actor.connection_id)
+            .await?
+        else {
+            return Ok(MucAction::Send(iq_error_from(id, room_jid, "forbidden")));
+        };
+        let operation_id = session.host().muc_time_sources().new_uuid();
+        let cluster_destroy_operation = match session
+            .host()
+            .muc_service()
+            .destroy_local_cluster_room(
+                operation_id,
+                room.id,
+                room.room_epoch,
+                Some(&target),
+                "local_database",
+                Some(full_jid),
+                alternate.as_deref(),
+                reason,
+            )
+            .await?
+        {
+            ClusterMucTransitionOutcome::Applied | ClusterMucTransitionOutcome::Replay => {
+                Some(operation_id)
             }
-        } else {
-            session.host().muc_service().delete_room(room.id).await?;
-        }
+            ClusterMucTransitionOutcome::Unauthorized => {
+                return Ok(MucAction::Send(iq_error_from(id, room_jid, "forbidden")));
+            }
+            ClusterMucTransitionOutcome::Stale
+            | ClusterMucTransitionOutcome::Destroyed
+            | ClusterMucTransitionOutcome::Conflict => {
+                return Ok(MucAction::Send(iq_error_from(id, room_jid, "conflict")));
+            }
+        };
         let mut direct_destroy_deliveries = Vec::new();
         for (_, occupant) in occupants {
             let Some(occupant) = session
@@ -340,7 +325,6 @@ pub async fn muc_owner_set(
                 direct_destroy_deliveries.push((occupant, unavailable));
             }
         }
-        drop(local_room_guard.take());
         for (occupant, unavailable) in direct_destroy_deliveries {
             let _ = session
                 .host()
@@ -376,7 +360,7 @@ pub async fn muc_owner_set(
             None
         };
         if let Some(retirement) = retirement {
-            let mut direct_cancel_deliveries = Vec::new();
+            let direct_cancel_deliveries = Vec::new();
             for occupant in crate::locked_room_expiry::take_retired_occupants(
                 &retirement,
                 room_jid,
@@ -390,12 +374,7 @@ pub async fn muc_owner_set(
                 session.joined_rooms().remove_if(room_jid, |_, membership| {
                     membership.cluster_epoch == occupant.cluster_epoch
                 });
-                if !session.host().muc_pg_authority_enabled() {
-                    let unavailable = muc_destroy_presence(&serializable, None, None);
-                    direct_cancel_deliveries.push((occupant, unavailable));
-                }
             }
-            drop(local_room_guard.take());
             for (occupant, unavailable) in direct_cancel_deliveries {
                 let _ = session
                     .host()
@@ -503,7 +482,6 @@ pub async fn muc_owner_set(
                 // Argon2 is intentionally outside the room writer gate.
                 // Reacquire and validate the exact room/config/owner
                 // snapshot before committing the prepared hash.
-                drop(local_room_guard.take());
                 let password_hash = match northstar_security::password_work::run(move || {
                     northstar_room_application::muc_service::hash_room_password(&secret)
                 })
@@ -530,42 +508,6 @@ pub async fn muc_owner_set(
                         ));
                     }
                 };
-                if !session.host().muc_pg_authority_enabled() {
-                    local_room_guard = Some(
-                        session
-                            .host()
-                            .muc_service()
-                            .lock_local_room_mutation(room.id)
-                            .await,
-                    );
-                    let Some(refreshed_room) = session
-                        .host()
-                        .muc_service()
-                        .local_room_snapshot(&room_localpart)
-                        .await?
-                    else {
-                        return Ok(MucAction::Send(iq_error_from(
-                            id,
-                            room_jid,
-                            "item-not-found",
-                        )));
-                    };
-                    if refreshed_room.room_epoch != room.room_epoch
-                        || refreshed_room.config_version != room.config_version
-                    {
-                        return Ok(MucAction::Send(iq_error_from(id, room_jid, "conflict")));
-                    }
-                    if session
-                        .host()
-                        .muc_service()
-                        .local_affiliation(room.id, user.id)
-                        .await?
-                        .as_deref()
-                        != Some("owner")
-                    {
-                        return Ok(MucAction::Send(iq_error_from(id, room_jid, "forbidden")));
-                    }
-                }
                 Some(password_hash)
             } else if let Some(existing) = room.password_hash.clone() {
                 Some(existing)
@@ -575,7 +517,7 @@ pub async fn muc_owner_set(
         } else {
             None
         };
-        let configuration_outcome = if session.host().muc_pg_authority_enabled() {
+        let configuration_outcome = {
             session.host().admit_muc_pg_mutation()?;
             let Some(actor) = authorized_muc_occupant(session, room_jid).await? else {
                 return Ok(MucAction::Send(iq_error_from(id, room_jid, "forbidden")));
@@ -643,32 +585,6 @@ pub async fn muc_owner_set(
                 | ClusterMucConfigurationOutcome::Stale
                 | ClusterMucConfigurationOutcome::Destroyed => MucConfigurationOutcome::Missing,
             }
-        } else {
-            session
-                .host()
-                .muc_service()
-                .execute_muc_configuration(MucConfigurationCommand::from(MucConfigurationWrite {
-                    room_id: room.id,
-                    actor_full_jid: full_jid,
-                    config: MucConfigUpdate {
-                        title: Some(title),
-                        description,
-                        persistent,
-                        members_only,
-                        public,
-                        moderated,
-                        non_anonymous,
-                        max_occupants,
-                        password_hash: replacement_password_hash.as_deref(),
-                        allow_subject_change,
-                        allow_invites,
-                        allow_private_messages,
-                        logging_enabled,
-                        allow_registration,
-                    },
-                }))
-                .await?
-                .outcome
         };
         match configuration_outcome {
             MucConfigurationOutcome::Applied => {}
@@ -688,187 +604,12 @@ pub async fn muc_owner_set(
                 )));
             }
         }
-        if session.host().muc_pg_authority_enabled() {
-            // The immutable PostgreSQL audience/outbox owns every
-            // clustered consequence, including members-only eviction and
-            // role/privacy refresh. Returning here prevents the legacy
-            // Redis mutation messages below from becoming a second,
-            // unauthorised control plane.
-            return Ok(MucAction::Send(iq_result_from(id, room_jid, "")));
-        }
-        // Complete every authoritative in-memory transition under the
-        // room writer gate, but execute Redis/network fan-out only after
-        // releasing it. This keeps policy and occupancy linearizable
-        // without allowing slow recipients to block unrelated commands
-        // which hash to the same fixed shard.
-        let actor_nick = session
-            .joined_rooms()
-            .get(room_jid)
-            .map(|membership| membership.nick.clone());
-        let mut evicted = Vec::new();
-        let mut refreshed = Vec::new();
-        for (_, occupant) in session.host().muc_occupants_for(room_jid) {
-            if members_only && !room.members_only && occupant.affiliation == "none" {
-                if let Some(mut departed) = session.host().remove_local_muc_occupant_exact(
-                    northstar_room_application::muc_service::LocalMucOccupantIdentity::from(
-                        &occupant,
-                    ),
-                ) {
-                    departed.role = "none".to_owned();
-                    let serializable =
-                        northstar_room_application::muc_service::SerializableMucOccupant::from(
-                            &departed,
-                        );
-                    session.host().remove_live_muc_membership(&serializable);
-                    evicted.push(departed);
-                }
-                continue;
-            }
-
-            let moderated_change = (moderated != room.moderated).then_some(moderated);
-            let visibility_change = (non_anonymous != room.non_anonymous).then_some(non_anonymous);
-            if moderated_change.is_some() || visibility_change.is_some() {
-                if let Some((updated, true)) = session.host().refresh_local_muc_policy_exact(
-                    northstar_room_application::muc_service::LocalMucOccupantIdentity::from(
-                        &occupant,
-                    ),
-                    moderated_change,
-                    visibility_change,
-                ) {
-                    refreshed.push(updated);
-                }
-            }
-        }
-        let room_empty_after_policy = session.host().muc_occupants_for(room_jid).is_empty();
-        drop(local_room_guard.take());
-
-        let eviction_count = evicted.len();
-        for (index, occupant) in evicted.into_iter().enumerate() {
-            let serializable =
-                northstar_room_application::muc_service::SerializableMucOccupant::from(&occupant);
-            run_muc_cluster_eviction(
-                session.host(),
-                room_jid,
-                serializable.clone(),
-                322,
-                actor_nick.as_deref(),
-                None,
-                room_empty_after_policy && index + 1 == eviction_count,
-            )
-            .await;
-            for (_, recipient) in session.host().muc_occupants_for(room_jid) {
-                let presence = muc_presence_stanza_with_status(
-                    &serializable,
-                    &recipient.full_jid,
-                    true,
-                    false,
-                    false,
-                    None,
-                    occupant.room_non_anonymous || recipient.role == "moderator",
-                    Some(322),
-                    actor_nick.as_deref(),
-                    None,
-                );
-                let _ = session
-                    .host()
-                    .deliver_to_muc_occupant(&recipient, presence)
-                    .await;
-            }
-            let self_presence = muc_presence_stanza_with_status(
-                &serializable,
-                &occupant.full_jid,
-                true,
-                true,
-                false,
-                None,
-                true,
-                Some(322),
-                actor_nick.as_deref(),
-                None,
-            );
-            let _ = session
-                .host()
-                .deliver_to_muc_occupant(&occupant, self_presence)
-                .await;
-        }
-        for occupant in refreshed {
-            let serializable =
-                northstar_room_application::muc_service::SerializableMucOccupant::from(&occupant);
-            if session.host().muc_redis_transport_enabled() {
-                if let Ok(json) = serde_json::to_string(&serializable) {
-                    run_muc_cluster_occupant_refresh(
-                        session.host(),
-                        room_jid,
-                        &occupant.nick,
-                        json,
-                        serializable.clone(),
-                    )
-                    .await;
-                }
-            }
-            for (_, recipient) in session.host().muc_occupants_for(room_jid) {
-                let self_presence = occupant.full_jid == recipient.full_jid;
-                let presence = muc_presence_stanza(
-                    &serializable,
-                    &recipient.full_jid,
-                    false,
-                    self_presence,
-                    false,
-                    None,
-                    non_anonymous || self_presence || recipient.role == "moderator",
-                );
-                let _ = session
-                    .host()
-                    .deliver_to_muc_occupant(&recipient, presence)
-                    .await;
-            }
-        }
-        if non_anonymous != room.non_anonymous {
-            let occupants = session.host().muc_occupants_for(room_jid);
-            for (_, subject) in &occupants {
-                for (_, recipient) in &occupants {
-                    let self_presence = subject.full_jid == recipient.full_jid;
-                    let presence = muc_presence_stanza(
-                        &northstar_room_application::muc_service::SerializableMucOccupant::from(
-                            subject,
-                        ),
-                        &recipient.full_jid,
-                        false,
-                        self_presence,
-                        false,
-                        None,
-                        non_anonymous || self_presence || recipient.role == "moderator",
-                    );
-                    let _ = session
-                        .host()
-                        .deliver_to_muc_occupant(recipient, presence)
-                        .await;
-                }
-            }
-        }
-        let mut config_statuses = vec!["104"];
-        if logging_enabled != room.logging_enabled {
-            config_statuses.push(if logging_enabled { "170" } else { "171" });
-        }
-        if non_anonymous != room.non_anonymous {
-            config_statuses.push(if non_anonymous { "172" } else { "173" });
-        }
-        for (_, recipient) in session.host().muc_occupants_for(room_jid) {
-            let mut extension = XmlElement::namespaced("x", "http://jabber.org/protocol/muc#user");
-            for code in &config_statuses {
-                extension.push_child(XmlElement::new("status").attr("code", code));
-            }
-            let notice = XmlElement::namespaced("message", "jabber:client")
-                .attr("from", room_jid)
-                .attr("to", &recipient.full_jid)
-                .attr("type", "groupchat")
-                .child(extension)
-                .finish();
-            let _ = session
-                .host()
-                .deliver_to_muc_occupant(&recipient, notice)
-                .await;
-        }
+        // The immutable PostgreSQL audience/outbox owns every
+        // clustered consequence, including members-only eviction and
+        // role/privacy refresh. Returning here prevents the legacy
+        // Redis mutation messages below from becoming a second,
+        // unauthorised control plane.
+        return Ok(MucAction::Send(iq_result_from(id, room_jid, "")));
     }
     Ok(MucAction::Send(iq_result_from(id, room_jid, "")))
 }

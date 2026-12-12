@@ -14,7 +14,7 @@ use northstar_room_application::mix_service::MixService;
 use northstar_room_application::muc_service::MucService;
 use northstar_room_core::occupancy::{
     FederatedMucAccountRoute, LocalMucJoinPublication, LocalMucNicknameMove, MucJoinCacheAttempt,
-    MucPresencePublication, MucRename, MucRoleChange,
+    MucRename, MucRoleChange,
 };
 use northstar_stream::outbound::{DurableDelivery, OutboundSender};
 use northstar_workflows::room_effects::{PostgresMixRepository, PostgresMucRepository};
@@ -220,18 +220,6 @@ impl MucHost for ServerNode {
         ServerNode::dispatch_push_notification(self, recipient_id).await
     }
 
-    async fn evict_cluster_muc_occupant(
-        &self,
-        occupant: &SerializableMucOccupant,
-        status: u16,
-        actor_nick: Option<&str>,
-        reason: Option<&str>,
-    ) -> Result<()> {
-        self.cluster
-            .evict_cluster_muc_occupant(occupant, status, actor_nick, reason)
-            .await
-    }
-
     fn federated_muc_admit_mutation(&self) -> Result<()> {
         self.cluster.federated_muc_admit_mutation()
     }
@@ -310,10 +298,6 @@ impl MucHost for ServerNode {
 
     fn federated_muc_owner_node_id(&self) -> &str {
         self.cluster.federated_muc_owner_node_id()
-    }
-
-    fn federated_muc_pg_authority_enabled(&self) -> bool {
-        self.cluster.federated_muc_pg_authority_enabled()
     }
 
     async fn federated_muc_publish_nickname_change(
@@ -483,10 +467,6 @@ impl MucHost for ServerNode {
         self.room.muc_occupants.muc_occupants_for(room_jid)
     }
 
-    fn muc_pg_authority_enabled(&self) -> bool {
-        self.cluster.muc_pg_authority_enabled()
-    }
-
     fn muc_redis_transport_enabled(&self) -> bool {
         self.cluster.muc_redis_transport_enabled()
     }
@@ -527,13 +507,6 @@ impl MucHost for ServerNode {
         self.cluster
             .publish_muc_cluster_nickname_change(room, before, after, id)
             .await
-    }
-
-    async fn publish_muc_cluster_presence(
-        &self,
-        publication: MucPresencePublication<'_>,
-    ) -> Result<()> {
-        self.cluster.publish_muc_cluster_presence(publication).await
     }
 
     async fn publish_muc_cluster_presence_with_id(

@@ -47,17 +47,7 @@ pub(super) async fn prepare_nickname_change<S: MucSession>(
         ))));
     }
 
-    let local_rename_guard = if session.host().muc_pg_authority_enabled() {
-        None
-    } else {
-        Some(
-            session
-                .host()
-                .muc_service()
-                .lock_local_room_mutation(room.id)
-                .await,
-        )
-    };
+    let local_rename_guard = { None };
 
     if local_rename_guard.is_some() {
         let requested_payload = occupant.payload.clone();
@@ -140,16 +130,6 @@ pub(super) async fn prepare_nickname_change<S: MucSession>(
 
     // Nicknames compare by their RFC 8266 key, so the occupant itself is
     // found when it only changes the case or spacing of its own nickname.
-    if !session.host().muc_pg_authority_enabled()
-        && session
-            .host()
-            .local_muc_occupant_by_nick(room_jid, nick)
-            .is_some_and(|other| other.full_jid != occupant.full_jid)
-    {
-        return Ok(JoinStep::Done(MucAction::Send(muc_stanza_error(
-            root, full_jid, "cancel", "conflict",
-        ))));
-    }
     Ok(JoinStep::Next(PreparedNicknameChange {
         room,
         local_rename_guard,
@@ -179,61 +159,59 @@ pub(super) async fn apply_nickname_change<S: MucSession>(
         northstar_room_application::muc_service::SerializableMucOccupant::from(&*occupant);
     let old_json = serde_json::to_string(&old_serializable)?;
     let new_json = serde_json::to_string(&new_serializable)?;
-    let mut cluster_operation = None;
-    if session.host().muc_pg_authority_enabled() {
-        session.host().admit_muc_pg_mutation()?;
-        let Some(target) = session
-            .host()
-            .muc_service()
-            .local_cluster_occupancy_target(room.id, occupant.cluster_epoch, occupant.connection_id)
-            .await?
-        else {
+
+    session.host().admit_muc_pg_mutation()?;
+    let Some(target) = session
+        .host()
+        .muc_service()
+        .local_cluster_occupancy_target(room.id, occupant.cluster_epoch, occupant.connection_id)
+        .await?
+    else {
+        return Ok(JoinStep::Done(MucAction::Send(muc_stanza_error(
+            root,
+            full_jid,
+            "cancel",
+            "not-acceptable",
+        ))));
+    };
+    let cluster_operation_id = request.facts.id;
+    let cluster_operation = match session
+        .host()
+        .muc_service()
+        .rename_local_cluster_occupancy(
+            cluster_operation_id,
+            &target,
+            session.host().muc_cluster_node_id(),
+            nick,
+        )
+        .await?
+    {
+        ClusterMucTransitionOutcome::Applied | ClusterMucTransitionOutcome::Replay => {
+            Some(cluster_operation_id)
+        }
+        ClusterMucTransitionOutcome::Conflict => {
+            return Ok(JoinStep::Done(MucAction::Send(muc_stanza_error(
+                root, full_jid, "cancel", "conflict",
+            ))));
+        }
+        ClusterMucTransitionOutcome::Stale
+        | ClusterMucTransitionOutcome::Destroyed
+        | ClusterMucTransitionOutcome::Unauthorized => {
             return Ok(JoinStep::Done(MucAction::Send(muc_stanza_error(
                 root,
                 full_jid,
                 "cancel",
                 "not-acceptable",
             ))));
-        };
-        let cluster_operation_id = request.facts.id;
-        match session
-            .host()
-            .muc_service()
-            .rename_local_cluster_occupancy(
-                cluster_operation_id,
-                &target,
-                session.host().muc_cluster_node_id(),
-                nick,
-            )
-            .await?
-        {
-            ClusterMucTransitionOutcome::Applied | ClusterMucTransitionOutcome::Replay => {
-                cluster_operation = Some(cluster_operation_id)
-            }
-            ClusterMucTransitionOutcome::Conflict => {
-                return Ok(JoinStep::Done(MucAction::Send(muc_stanza_error(
-                    root, full_jid, "cancel", "conflict",
-                ))));
-            }
-            ClusterMucTransitionOutcome::Stale
-            | ClusterMucTransitionOutcome::Destroyed
-            | ClusterMucTransitionOutcome::Unauthorized => {
-                return Ok(JoinStep::Done(MucAction::Send(muc_stanza_error(
-                    root,
-                    full_jid,
-                    "cancel",
-                    "not-acceptable",
-                ))));
-            }
         }
-        if let Err(error) = session
-            .host()
-            .wake_committed_muc_operation(cluster_operation_id)
-            .await
-        {
-            tracing::warn!(?error, %room_jid, operation_id=%cluster_operation_id,
-                    "MUC rename committed; signed wake failed and PostgreSQL polling will catch up");
-        }
+    };
+    if let Err(error) = session
+        .host()
+        .wake_committed_muc_operation(cluster_operation_id)
+        .await
+    {
+        tracing::warn!(?error, %room_jid, operation_id=%cluster_operation_id,
+                "MUC rename committed; signed wake failed and PostgreSQL polling will catch up");
     }
     let redis_renamed = match session
         .host()

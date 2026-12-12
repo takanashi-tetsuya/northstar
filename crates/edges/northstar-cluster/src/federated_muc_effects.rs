@@ -20,10 +20,6 @@ impl ClusterManager {
         self.admit_muc_pg_mutation()
     }
 
-    pub fn federated_muc_pg_authority_enabled(&self) -> bool {
-        self.muc_pg_authority_enabled()
-    }
-
     pub fn federated_muc_redis_transport_enabled(&self) -> bool {
         self.muc_redis_transport_enabled()
     }

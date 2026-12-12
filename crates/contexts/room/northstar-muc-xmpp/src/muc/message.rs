@@ -271,89 +271,6 @@ pub async fn handle_muc_voice_form<S: MucSession>(
             if !allow {
                 return Ok(MucAction::None);
             }
-            if !session.host().muc_pg_authority_enabled() {
-                // The legacy in-memory path still serializes with
-                // other room mutations when PostgreSQL occupancy is
-                // unavailable.
-                let service = session.host().muc_service();
-                let _guard = service.lock_local_room_mutation(room.id).await;
-                let Some(current_room) = service.local_room_snapshot(localpart(&room_jid)).await?
-                else {
-                    return Ok(MucAction::Send(muc_stanza_error(
-                        root,
-                        from,
-                        "cancel",
-                        "item-not-found",
-                    )));
-                };
-                if current_room.id != room.id || current_room.room_epoch != room.room_epoch {
-                    return Ok(MucAction::Send(muc_stanza_error(
-                        root,
-                        from,
-                        "cancel",
-                        "item-not-found",
-                    )));
-                }
-                let Some(current_actor) = authorized_muc_occupant(session, &room_jid).await? else {
-                    return Ok(MucAction::Send(muc_stanza_error(
-                        root,
-                        from,
-                        "auth",
-                        "forbidden",
-                    )));
-                };
-                if current_actor.full_jid != own.full_jid
-                    || current_actor.connection_id != own.connection_id
-                    || current_actor.cluster_epoch != own.cluster_epoch
-                    || current_actor.role != "moderator"
-                {
-                    return Ok(MucAction::Send(muc_stanza_error(
-                        root,
-                        from,
-                        "auth",
-                        "forbidden",
-                    )));
-                }
-                let Some(updated_occupant) = session.host().set_local_muc_role_exact(
-                    northstar_room_application::muc_service::LocalMucOccupantIdentity::from(target),
-                    "visitor",
-                    "participant",
-                    None,
-                ) else {
-                    return Ok(MucAction::Send(muc_stanza_error(
-                        root,
-                        from,
-                        "cancel",
-                        "item-not-found",
-                    )));
-                };
-                let updated =
-                    northstar_room_application::muc_service::SerializableMucOccupant::from(
-                        &updated_occupant,
-                    );
-                drop(_guard);
-                for (_, recipient) in session.host().muc_occupants_for(&room_jid) {
-                    let self_presence = recipient.full_jid == updated.full_jid
-                        && recipient.connection_id == updated.connection_id
-                        && recipient.cluster_epoch == updated.cluster_epoch;
-                    let presence = muc_presence_stanza(
-                        &updated,
-                        &recipient.full_jid,
-                        false,
-                        self_presence,
-                        false,
-                        root.attribute("id"),
-                        updated.room_non_anonymous
-                            || self_presence
-                            || recipient.role == "moderator",
-                    );
-                    let _ = session
-                        .host()
-                        .deliver_to_muc_occupant(&recipient, presence)
-                        .await;
-                }
-                return Ok(MucAction::None);
-            }
             let service = session.host().muc_service();
             let Some(actor_target) = service
                 .local_cluster_occupancy_target_by_nick(room.id, room.room_epoch, &own.nick)
@@ -630,17 +547,6 @@ pub async fn handle_muc_invitation<S: MucSession>(
                     let privileged_inviter = matches!(own.affiliation.as_str(), "owner" | "admin");
                     let cached_denial =
                         !privileged_inviter && (own.role == "visitor" || !room.allow_invites);
-                    if !session.host().muc_pg_authority_enabled()
-                        && invitee_domain != session.host().local_domain()
-                        && cached_denial
-                    {
-                        return Ok(MucAction::Send(muc_stanza_error(
-                            root,
-                            from,
-                            "auth",
-                            "forbidden",
-                        )));
-                    }
                     let reason = child_text(invite, "reason");
                     let mut invite_out = XmlElement::new("invite").attr("from", from);
                     if let Some(r) = reason {
@@ -706,7 +612,7 @@ pub async fn handle_muc_invitation<S: MucSession>(
                         // the explicit fence, so keeping both makes rolling
                         // upgrades fail safe without weakening identity.
                         let granted_forwarded = add_stanza_id(&forwarded, &invitee_bare, id);
-                        let (durable_invite, affiliation_changed) = {
+                        let (durable_invite, _affiliation_changed) = {
                             let delay = || offline_delay(&granted_forwarded, &room_jid, facts);
                             let cluster_authority = {
                                 let Some(actor_target) = session
@@ -841,60 +747,6 @@ pub async fn handle_muc_invitation<S: MucSession>(
                         } else {
                             forwarded
                         };
-                        if affiliation_changed && !session.host().muc_pg_authority_enabled() {
-                            let locally_present =
-                                session.host().muc_occupants_for(&room_jid).iter().any(
-                                    |(_, occupant)| {
-                                        canonical_bare_key(&occupant.full_jid).ok()
-                                            == Some(invitee_bare.clone())
-                                    },
-                                );
-                            let remotely_present = match session.host()
-                                    .cached_muc_cluster_occupants(&room_jid)
-                                    .await
-                                {
-                                    Ok(occupants) => occupants.into_values().any(|json| {
-                                        serde_json::from_str::<
-                                            northstar_room_application::muc_service::SerializableMucOccupant,
-                                        >(&json)
-                                        .ok()
-                                        .and_then(|occupant| {
-                                            canonical_bare_key(&occupant.full_jid).ok()
-                                        }) == Some(invitee_bare.clone())
-                                    }),
-                                    Err(error) => {
-                                        record_muc_post_commit_failure(
-                                            session.host(),
-                                            &room_jid,
-                                            &invitee_bare,
-                                            "invite-affiliation-presence-check",
-                                        );
-                                        tracing::warn!(
-                                            ?error,
-                                            room = %room_jid,
-                                            target = %invitee_bare,
-                                            "could not determine whether a newly invited member is already in the room"
-                                        );
-                                        true
-                                    }
-                                };
-                            if should_broadcast_offline_affiliation_change(
-                                room.non_anonymous,
-                                locally_present || remotely_present,
-                                "none",
-                                "member",
-                            ) {
-                                deliver_muc_offline_affiliation_change_notice(
-                                    session.host(),
-                                    &room_jid,
-                                    &invitee_bare,
-                                    "member",
-                                    None,
-                                    reason,
-                                )
-                                .await;
-                            }
-                        }
                         let mut targets = session.host().session_entries_for(&invitee_jid);
                         if invitee.resourcepart().is_none() {
                             targets.retain(|(_, session)| {
@@ -909,13 +761,12 @@ pub async fn handle_muc_invitation<S: MucSession>(
                         }
                         let carbon_eligible = should_carbon(root);
                         let unroutable_invite = durable_invite.filter(|message_id| {
-                            session.host().muc_pg_authority_enabled()
-                                && (!northstar_message_core::live_reservation_valid(
-                                    true,
-                                    *message_id,
-                                    live_claim_id,
-                                ) || session.host().message_direct_mode()
-                                    != northstar_message_core::DirectPostCommitMode::Live)
+                            !northstar_message_core::live_reservation_valid(
+                                true,
+                                *message_id,
+                                live_claim_id,
+                            ) || session.host().message_direct_mode()
+                                != northstar_message_core::DirectPostCommitMode::Live
                         });
                         if let Some(message_id) = unroutable_invite {
                             session
@@ -958,9 +809,8 @@ pub async fn handle_muc_invitation<S: MucSession>(
                         }
                         if !delivered {
                             let degraded_invite = durable_invite.filter(|_| {
-                                session.host().muc_pg_authority_enabled()
-                                    && session.host().message_direct_mode()
-                                        != northstar_message_core::DirectPostCommitMode::Live
+                                session.host().message_direct_mode()
+                                    != northstar_message_core::DirectPostCommitMode::Live
                             });
                             if let Some(message_id) = degraded_invite {
                                 session
@@ -1050,7 +900,7 @@ pub async fn handle_muc_invitation<S: MucSession>(
                                 tracing::warn!(?error, recipient_id = %recipient.id, %room_jid, "accepted offline mediated MUC invitation could not trigger push notification");
                             }
                         }
-                    } else if session.host().muc_pg_authority_enabled() {
+                    } else {
                         use northstar_room_application::muc_service::{
                             FederatedMediatedInvitation,
                             FederatedMediatedInvitationOutcome as Outcome,
@@ -1165,53 +1015,6 @@ pub async fn handle_muc_invitation<S: MucSession>(
                                     "resource-constraint",
                                 )));
                             }
-                        }
-                    } else if room.members_only {
-                        match session
-                            .host()
-                            .muc_service()
-                            .admit_federated_invite_command(
-                                room.id,
-                                &invitee_bare,
-                                invitee_domain,
-                                &forwarded,
-                                Some(&room_jid),
-                                session.host().federation_outbox_policy(),
-                                None,
-                            )
-                            .await
-                        {
-                            Ok(true) => session.host().wake_federation_outbox(),
-                            Ok(false) => {
-                                return Ok(MucAction::Send(muc_stanza_error(
-                                    root,
-                                    from,
-                                    "auth",
-                                    "forbidden",
-                                )))
-                            }
-                            Err(error) => {
-                                tracing::warn!(?error, %invitee_bare, %room_jid, "federated mediated MUC invite admission failed atomically");
-                                return Ok(MucAction::Send(muc_stanza_error(
-                                    root,
-                                    from,
-                                    "wait",
-                                    "resource-constraint",
-                                )));
-                            }
-                        }
-                    } else {
-                        if !session
-                            .host()
-                            .send_federated(invitee_domain, forwarded, Some(room_jid.clone()))
-                            .await
-                        {
-                            return Ok(MucAction::Send(muc_stanza_error(
-                                root,
-                                from,
-                                "wait",
-                                "remote-server-timeout",
-                            )));
                         }
                     }
                 }

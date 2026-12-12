@@ -21,8 +21,8 @@ use northstar_room_application::room_delivery_policy::{
 };
 use northstar_room_core::occupancy::{
     FederatedMucAccountRoute, LocalMucJoinPublication, LocalMucNicknameMove,
-    LocalMucOccupantIdentity, MucJoinCacheAttempt, MucOccupant, MucOccupantRoute,
-    MucPresencePublication, MucRename, MucRoleChange, SerializableMucOccupant,
+    LocalMucOccupantIdentity, MucJoinCacheAttempt, MucOccupant, MucOccupantRoute, MucRename,
+    MucRoleChange, SerializableMucOccupant,
 };
 use northstar_session_core::JoinedMucMembership;
 use northstar_stream::local_routes::session::OnlineSession;
@@ -200,13 +200,6 @@ pub trait MucHost:
         &self,
         recipient_id: uuid::Uuid,
     ) -> impl Future<Output = Result<()>> + Send;
-    fn evict_cluster_muc_occupant(
-        &self,
-        occupant: &SerializableMucOccupant,
-        status: u16,
-        actor_nick: Option<&str>,
-        reason: Option<&str>,
-    ) -> impl Future<Output = Result<()>> + Send;
     fn federated_muc_admit_mutation(&self) -> Result<()>;
     fn federated_muc_change_occupant_affiliation(
         &self,
@@ -247,7 +240,6 @@ pub trait MucHost:
         connection_id: uuid::Uuid,
     ) -> Vec<Occupant<Self>>;
     fn federated_muc_owner_node_id(&self) -> &str;
-    fn federated_muc_pg_authority_enabled(&self) -> bool;
     fn federated_muc_publish_nickname_change(
         &self,
         room_jid: &str,
@@ -320,7 +312,6 @@ pub trait MucHost:
     fn muc_cluster_node_id(&self) -> &str;
     fn muc_mam_retention_days(&self) -> i64;
     fn muc_occupants_for(&self, room_jid: &str) -> Vec<(String, Occupant<Self>)>;
-    fn muc_pg_authority_enabled(&self) -> bool;
     fn muc_redis_transport_enabled(&self) -> bool;
     fn muc_telemetry(&self) -> northstar_room_core::telemetry::MucTelemetry<'_>;
     fn offline_delivery_limits(&self) -> OfflineDeliveryLimits;
@@ -332,10 +323,6 @@ pub trait MucHost:
         before: &SerializableMucOccupant,
         after: &SerializableMucOccupant,
         id: Option<&str>,
-    ) -> impl Future<Output = Result<()>> + Send;
-    fn publish_muc_cluster_presence(
-        &self,
-        publication: MucPresencePublication<'_>,
     ) -> impl Future<Output = Result<()>> + Send;
     fn publish_muc_cluster_presence_with_id(
         &self,

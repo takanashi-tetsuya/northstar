@@ -88,17 +88,6 @@ async fn release_maps_committed_absent_and_error_outcomes() {
     }
 }
 
-#[tokio::test]
-async fn standalone_pg_muc_authority_requires_disabled_cluster() {
-    let disabled = ClusterManager::new(None, "example.test", None, None, None, None)
-        .await
-        .unwrap();
-    assert!(disabled.standalone_pg_muc_authority());
-
-    let enabled = listener_health_manager();
-    assert!(!enabled.standalone_pg_muc_authority());
-}
-
 struct RecordingStartupAuthority {
     events: Mutex<Vec<String>>,
     fail_at: Option<String>,

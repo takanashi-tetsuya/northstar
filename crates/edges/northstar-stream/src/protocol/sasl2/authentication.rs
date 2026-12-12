@@ -89,9 +89,10 @@ impl<H: SessionHost> ProtocolSession<H> {
         let Some(fast) = request.fast.clone() else {
             return Ok(Action::Send(failure_xml("malformed-request", None)));
         };
-        // A proof without a count verifies again for as long as its token
-        // lives, so a captured one could be replayed. Northstar requires the
-        // XEP-0484 count on every FAST authentication.
+        // Northstar requires the XEP-0484 count on every FAST authentication,
+        // so a client resending its own proof is refused. The count is not
+        // part of the proof, though: without tls-exporter binding, a proof
+        // captured off the wire still verifies with a higher count.
         if fast.count.is_none() {
             return Ok(Action::Send(failure_xml("malformed-request", None)));
         }

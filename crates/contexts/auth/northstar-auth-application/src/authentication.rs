@@ -422,10 +422,12 @@ impl<R: AuthenticationRepository> AuthenticationService<R> {
     }
 
     /// Verify one FAST proof. A proof without a XEP-0484 count is refused
-    /// before the repository is consulted: without a count the same proof
-    /// verifies again for as long as its token lives, so a captured proof
-    /// could be replayed. The protocol edge refuses it first; this keeps the
-    /// rule for every caller.
+    /// before the repository is consulted, and the repository accepts each
+    /// count once. The count is not covered by the proof, so this stops a
+    /// repeated count, not a captured proof resent with a higher one; only
+    /// tls-exporter binding ties a proof to its connection. The protocol
+    /// edge refuses a missing count first; this keeps the rule for every
+    /// caller.
     pub async fn authenticate_fast(
         &self,
         request: FastProofRequest<'_>,

@@ -500,6 +500,8 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   - On an open PubSub node, other publishers can no longer use up the
     creator's storage quota: the creator is charged only for their own
     items, and other publishers are refused once the total is full.
+- Delete a retracted message's offline copy when its delivery claim has
+  expired. The copy was kept and delivered again after the retraction.
 
 ## [0.2.0] - Release notes (publication date: GitHub Releases)
 

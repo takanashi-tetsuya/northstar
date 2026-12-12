@@ -563,6 +563,44 @@ async fn retraction_preserves_replay_socket_sm_and_bosh_ownership() -> Result<()
 
 #[tokio::test]
 #[ignore = "requires TEST_DATABASE_URL; uses and removes a random isolated schema"]
+async fn retraction_cancels_a_spool_copy_whose_delivery_claim_expired() -> Result<()> {
+    let fixture = Fixture::migrated().await?;
+    let pool = &fixture.pool;
+    let pair = accounts(pool).await?;
+    let expired = admit_original(pool, pair, "expired-claim", true).await?[1];
+    let live = admit_original(pool, pair, "live-claim", true).await?[1];
+    for (id, offset) in [(expired, "-1 second"), (live, "60 seconds")] {
+        sqlx::query(
+            "UPDATE offline_messages
+                SET delivery_claim_id=$2,
+                    delivery_claim_expires_at=clock_timestamp()+$3::INTERVAL
+              WHERE id=$1",
+        )
+        .bind(id)
+        .bind(Uuid::new_v4())
+        .bind(offset)
+        .execute(pool)
+        .await?;
+    }
+    for target in ["expired-claim", "live-claim"] {
+        let action = format!("retract-{target}");
+        assert!(matches!(
+            local_retract(pool, pair, target, &action, false, None, None).await?,
+            RetractionOutcome::Applied { tombstones: 2, .. }
+        ));
+    }
+    // The abandoned claim no longer protects the copy, so it is not
+    // redelivered after the retraction; a live claim still owns its copy.
+    assert_eq!(spool_payload(pool, expired).await?, None);
+    assert_eq!(
+        spool_payload(pool, live).await?,
+        Some(original_xml("live-claim"))
+    );
+    fixture.close().await
+}
+
+#[tokio::test]
+#[ignore = "requires TEST_DATABASE_URL; uses and removes a random isolated schema"]
 async fn retraction_leaves_held_archive_and_offline_evidence() -> Result<()> {
     let fixture = Fixture::migrated().await?;
     let pool = &fixture.pool;

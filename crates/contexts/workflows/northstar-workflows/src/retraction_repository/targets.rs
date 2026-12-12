@@ -138,7 +138,10 @@ pub(super) async fn cancel_unowned_original(
     sqlx::query(
         "DELETE FROM offline_messages message
           WHERE message.recipient_id=$1 AND message.id=$2
-            AND message.delivery_claim_id IS NULL
+            -- A delivery claim that has expired no longer owns the copy,
+            -- which would otherwise be redelivered after the retraction.
+            AND (message.delivery_claim_id IS NULL
+                 OR message.delivery_claim_expires_at<=clock_timestamp())
             AND NOT EXISTS (
                 SELECT 1 FROM sm_resume_stanzas sm WHERE sm.delivery_message_id=message.id
             )

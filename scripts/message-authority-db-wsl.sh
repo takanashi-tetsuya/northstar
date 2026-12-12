@@ -103,6 +103,9 @@ run_exact_ignored \
   message::retraction_lifecycle::retraction_preserves_replay_socket_sm_and_bosh_ownership
 
 run_exact_ignored \
+  message::retraction_lifecycle::retraction_cancels_a_spool_copy_whose_delivery_claim_expired
+
+run_exact_ignored \
   message::retraction_lifecycle::retraction_leaves_held_archive_and_offline_evidence
 
 run_exact_ignored \

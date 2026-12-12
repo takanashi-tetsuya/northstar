@@ -2211,7 +2211,8 @@ ran:
 
 A policy that always restarts (`Restart=always`, `unless-stopped`) restarts
 after `shutdown` too; use `on-failure` where `shutdown` must keep the node
-stopped.
+stopped. The bundled `docker-compose.yml` runs the `xmpp` service with
+`restart: on-failure` for this reason.
 
 Welcome/MOTD delivery uses a 30-second PostgreSQL lease. The ledger is marked
 delivered only after the stanza enters the connection queue. A crash before

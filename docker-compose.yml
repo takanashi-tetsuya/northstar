@@ -325,7 +325,7 @@ services:
       - abuse_state_hmac_key
       - api_control_secret
       - metrics_bearer_token
-    restart: unless-stopped
+    restart: on-failure
     stop_grace_period: 15s
     read_only: true
     tmpfs:

@@ -41,8 +41,8 @@ EXCEPTIONS = {
     # Diagnostic replay of a frozen evidence record, run by hand.
     "stage4_replay::diagnose_frozen_s06_serialization": "manual diagnostic",
     # Saved-case entry points that read one JSON case from fd0. Only the
-    # Stage 4 and direct saved-case tools fed them; those tools are kept at
-    # the tag archive/stage4-evidence-2026-12-12.
+    # Stage 4 and direct saved-case tools fed them; those tools were removed
+    # after commit d19a206.
     "stage4_replay::replay_saved_case": "fd0 saved-case entry, archived driver",
     "xmpp::protocol::messaging::saved_case::replay_saved_case": "fd0 saved-case entry, archived driver",
 }

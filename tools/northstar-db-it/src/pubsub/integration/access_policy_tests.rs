@@ -739,7 +739,7 @@ async fn closing_an_open_node_to_a_whitelist_ends_outside_subscriptions() {
             owner,
             &node.config(),
             &whitelist,
-            &NoopMutationOutboxRenderer,
+            &PubSubEventRenderer::new("example.test"),
         )
         .await
         .unwrap(),
@@ -753,4 +753,18 @@ async fn closing_an_open_node_to_a_whitelist_ends_outside_subscriptions() {
         live_subscription_count(&pool, node.id, "stranger@example.test").await,
         0
     );
+    // The ended subscriber is told, as an affiliation change would tell it;
+    // the whitelisted member is not.
+    let notices: Vec<(String, String)> = sqlx::query_as(
+        "SELECT recipient_jid, payload_xml FROM pubsub_event_outbox
+          WHERE source_node=$1 AND payload_xml LIKE '%subscription=_none_%'
+          ORDER BY recipient_jid",
+    )
+    .bind(&node.node)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(notices.len(), 1, "{notices:?}");
+    assert_eq!(notices[0].0, "stranger@example.test/pc");
+    assert!(notices[0].1.contains("stranger@example.test/pc"));
 }

@@ -729,7 +729,10 @@ pub async fn update_node_config_and_graph_with_outbox(
         .await?;
     // Switching to the whitelist model ends every subscription whose bare JID
     // is not on the whitelist; otherwise earlier subscribers of an open node
-    // kept receiving and reading items after the owner closed it.
+    // kept receiving and reading items after the owner closed it. Each ended
+    // subscription is told so with subscription='none' (XEP-0060 8.8.4), as
+    // an affiliation change does.
+    let mut revoked_subscriptions = Vec::new();
     if config.access_model == "whitelist" && node.access_model != "whitelist" {
         sqlx::query(
             "DELETE FROM pubsub_digest_queue
@@ -742,17 +745,31 @@ pub async fn update_node_config_and_graph_with_outbox(
         .bind(node.id)
         .execute(&mut *transaction)
         .await?;
-        sqlx::query(
-            "DELETE FROM pubsub_subscriptions
-              WHERE node_id = $1
-                AND split_part(jid, '/', 1) NOT IN (
+        let removed = sqlx::query(
+            "DELETE FROM pubsub_subscriptions s
+              USING pubsub_nodes n
+              WHERE s.node_id = $1 AND n.id = s.node_id
+                AND split_part(s.jid, '/', 1) NOT IN (
                     SELECT a.jid FROM pubsub_affiliations a
                      WHERE a.node_id = $1
-                       AND a.affiliation IN ('owner', 'publisher', 'member'))",
+                       AND a.affiliation IN ('owner', 'publisher', 'member'))
+             RETURNING n.node,s.jid,s.state,s.subid,s.deliver,s.digest,s.digest_frequency,
+                       s.expire,s.include_body,s.show_values,s.subscription_type,
+                       s.subscription_depth",
         )
         .bind(node.id)
-        .execute(&mut *transaction)
+        .fetch_all(&mut *transaction)
         .await?;
+        revoked_subscriptions = removed
+            .iter()
+            .map(|row| {
+                let mut subscription = row_to_subscription(row);
+                subscription.state = "none".to_owned();
+                subscription
+            })
+            .collect::<Vec<_>>();
+        revoked_subscriptions
+            .sort_by(|left, right| (&left.jid, &left.subid).cmp(&(&right.jid, &right.subid)));
     }
     for parent_id in parent_ids {
         let cycle: bool = sqlx::query_scalar("WITH RECURSIVE descendants(id) AS (
@@ -845,6 +862,17 @@ pub async fn update_node_config_and_graph_with_outbox(
             &updated,
             &updated_config,
             &audience,
+            renderer.new_event_id(),
+            event_time,
+        )?);
+    }
+    for subscription in &revoked_subscriptions {
+        outbox.extend(renderer.render_subscription_transition(
+            &updated,
+            subscription,
+            std::slice::from_ref(&subscription.jid),
+            &[],
+            None,
             renderer.new_event_id(),
             event_time,
         )?);

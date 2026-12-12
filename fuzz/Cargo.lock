@@ -628,6 +628,7 @@ dependencies = [
  "northstar-time",
  "northstar-xmpp-types",
  "pbkdf2",
+ "precis-profiles",
  "rand",
  "serde",
  "sha1",

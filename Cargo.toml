@@ -117,7 +117,6 @@ hickory-resolver = { version = "0.26.2", default-features = false, features = ["
 hmac = "0.12"
 idna = "1.1"
 libc = "0.2"
-libfuzzer-sys = "0.4.13"
 object_store = { version = "0.14.1", default-features = false, features = ["aws"] }
 openssl = { version = "0.10.81", features = ["vendored"] }
 pbkdf2 = { version = "0.12", features = ["hmac"] }

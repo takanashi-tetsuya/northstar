@@ -5,8 +5,11 @@ use northstar_roster_application::presence::{
 };
 
 /// Most pending inbound subscription requests one local account may hold.
-/// Requests over the cap are dropped silently, which RFC 6121 permits for
-/// subscription requests, and are not pushed to online resources.
+/// When the account is full, a request from a domain holding fewer pending
+/// requests evicts the oldest request of the domain holding the most, so a
+/// few remote domains cannot lock everyone else out. Otherwise the request
+/// is dropped silently, which RFC 6121 permits for subscription requests,
+/// and is not pushed to online resources.
 pub const MAX_PENDING_INBOUND_SUBSCRIPTIONS_PER_RECIPIENT: i64 = 500;
 /// Most pending inbound subscription requests one local account may hold
 /// from a single remote domain.
@@ -116,7 +119,7 @@ pub async fn transition_inbound_remote_presence_subscription<E: RosterTransactio
         inbound_subscription_transition(subscription_facts(existing.as_ref()), pending, action);
     let mut forward = decision.forward;
     let pending_created_at_micros = if decision.pending == PendingSubscriptionChange::Insert
-        && !pending_capacity_available(&mut transaction, recipient_id, &verified_peer).await?
+        && !make_pending_capacity(&mut transaction, recipient_id, &verified_peer).await?
     {
         // Over a cap: drop the new request silently. The recipient row is
         // locked above, so concurrent requests cannot overshoot the caps.
@@ -199,9 +202,10 @@ pub async fn transition_inbound_remote_presence_subscription<E: RosterTransactio
 }
 
 /// Whether `recipient_id` may hold one more pending inbound subscription
-/// request from `sender_domain`. The scan is bounded by the per-recipient
-/// cap and uses the (recipient_id, from_jid) primary key.
-async fn pending_capacity_available(
+/// request from `sender_domain`, evicting one request to make room when the
+/// recipient is full. The scans are bounded by the per-recipient cap and use
+/// the (recipient_id, from_jid) primary key.
+async fn make_pending_capacity(
     transaction: &mut Transaction<'_, Postgres>,
     recipient_id: Uuid,
     sender_domain: &str,
@@ -220,6 +224,42 @@ async fn pending_capacity_available(
     .await?;
     let total: i64 = row.try_get("total")?;
     let from_domain: i64 = row.try_get("from_domain")?;
-    Ok(total < MAX_PENDING_INBOUND_SUBSCRIPTIONS_PER_RECIPIENT
-        && from_domain < MAX_PENDING_INBOUND_SUBSCRIPTIONS_PER_SENDER_DOMAIN)
+    if from_domain >= MAX_PENDING_INBOUND_SUBSCRIPTIONS_PER_SENDER_DOMAIN {
+        return Ok(false);
+    }
+    if total < MAX_PENDING_INBOUND_SUBSCRIPTIONS_PER_RECIPIENT {
+        return Ok(true);
+    }
+    // Full: evict the oldest request of the domain holding the most, but only
+    // when that domain would still hold more than the sender's domain after
+    // the insert. Requests spread one per domain are therefore never evicted.
+    let evicted = sqlx::query_scalar::<_, String>(
+        "WITH pending AS (
+             SELECT from_jid, created_at,
+                    substring(from_jid FROM position('@' IN from_jid) + 1) AS domain
+               FROM federated_presence_pending
+              WHERE recipient_id=$1
+         ), heaviest AS (
+             SELECT domain
+               FROM pending
+              GROUP BY domain
+             HAVING count(*) > $2 + 1
+              ORDER BY count(*) DESC, domain
+              LIMIT 1
+         ), victim AS (
+             SELECT pending.from_jid
+               FROM pending JOIN heaviest USING (domain)
+              ORDER BY pending.created_at, pending.from_jid
+              LIMIT 1
+         )
+         DELETE FROM federated_presence_pending AS target
+          USING victim
+          WHERE target.recipient_id=$1 AND target.from_jid=victim.from_jid
+         RETURNING target.from_jid",
+    )
+    .bind(recipient_id)
+    .bind(from_domain)
+    .fetch_optional(&mut **transaction)
+    .await?;
+    Ok(evicted.is_some())
 }

@@ -448,19 +448,44 @@ async fn pending_inbound_subscriptions_are_capped_per_domain_and_recipient() {
     assert_eq!(admitted.effect, InboundRemotePresenceEffect::Forward);
     assert!(fixture.pending_stanza(other).await.is_some());
 
-    // Fill the recipient's total from many domains; then even a fresh
-    // domain is refused.
+    // Fill the recipient's total from many domains. A fresh domain still
+    // gets through by evicting the oldest request of the heaviest domain, so
+    // a few remote domains cannot lock out everyone else.
     let missing = per_recipient - fixture.pending_count().await;
     fixture
         .seed_pending((0..missing).map(|n| format!("user@d{n}.test")))
         .await;
     assert_eq!(fixture.pending_count().await, per_recipient);
     let fresh = "dave@fresh.test";
-    let dropped = fixture
+    let admitted = fixture
         .transition_from("subscribe", fresh, "fresh.test", &subscribe_from(fresh))
         .await;
+    assert_eq!(admitted.effect, InboundRemotePresenceEffect::Forward);
+    assert!(fixture.pending_stanza(fresh).await.is_some());
+    assert_eq!(fixture.pending_stanza(CONTACT).await, None);
+    assert_eq!(fixture.pending_count().await, per_recipient);
+
+    // The heaviest domain cannot evict others to win its slot back: it now
+    // holds no more than any other domain would after the insert.
+    let back = format!("back@{PEER}");
+    let dropped = fixture
+        .transition_from("subscribe", &back, PEER, &subscribe_from(&back))
+        .await;
     assert_eq!(dropped.effect, InboundRemotePresenceEffect::Suppressed);
-    assert_eq!(fixture.pending_stanza(fresh).await, None);
+    assert_eq!(fixture.pending_stanza(&back).await, None);
+
+    // A domain with a single request still gets a second one in, again at
+    // the heaviest domain's expense; the single requests of other domains
+    // are never the ones evicted.
+    let second = "erin@d0.test";
+    let admitted = fixture
+        .transition_from("subscribe", second, "d0.test", &subscribe_from(second))
+        .await;
+    assert_eq!(admitted.effect, InboundRemotePresenceEffect::Forward);
+    assert!(fixture.pending_stanza(second).await.is_some());
+    assert!(fixture.pending_stanza("user@d0.test").await.is_some());
+    assert!(fixture.pending_stanza("user@d1.test").await.is_some());
+    assert!(fixture.pending_stanza("carol@other.test").await.is_some());
     assert_eq!(fixture.pending_count().await, per_recipient);
     fixture.db.finish().await;
 }

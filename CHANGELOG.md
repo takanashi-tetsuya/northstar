@@ -488,6 +488,18 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
 - Accept XEP-0461 message replies that omit the `to` attribute. The
   specification only recommends it, and such replies were rejected with
   `bad-request`. A `to` that is present is still checked as a JID.
+- Close four quota gaps that let one party crowd out others:
+  - MIX IQ relays from requesters on one remote server now share a budget
+    of 64 pending relays, since a remote server can mint any number of
+    bare JIDs. Local requesters are not counted against it.
+  - S2S resumption slots and replay memory are also capped for all domains
+    under one registered name (twice one domain's share), so free
+    subdomains cannot take every resumable session.
+  - OMEMO recovery polling keeps at most 64 active /64 windows per IPv6 /48
+    and 1,024 per /32, so one network block cannot fill the table.
+  - On an open PubSub node, other publishers can no longer use up the
+    creator's storage quota: the creator is charged only for their own
+    items, and other publishers are refused once the total is full.
 
 ## [0.2.0] - Release notes (publication date: GitHub Releases)
 

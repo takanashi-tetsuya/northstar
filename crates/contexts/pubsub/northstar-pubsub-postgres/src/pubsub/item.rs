@@ -222,10 +222,17 @@ pub(super) async fn publish_items_in_transaction(
     .bind(fresh.max_items)
     .execute(&mut **transaction)
     .await?;
+    // The quota covers everything stored on the creator's nodes, under the
+    // creator lock taken before this transaction. Other publishers are
+    // refused once that total is full, but the creator is charged only for
+    // their own items, so publishers on an open node cannot lock the creator
+    // out of their own nodes. At most twice the quota is stored as a result.
+    let creator_publishes = publisher_jid == fresh.creator_jid;
     let stored_bytes: i64 = sqlx::query_scalar(
-        "SELECT COALESCE(SUM(octet_length(i.xml_payload)), 0)::BIGINT FROM pubsub_items i JOIN pubsub_nodes n ON n.id = i.node_id WHERE n.creator_jid = $1",
+        "SELECT COALESCE(SUM(octet_length(i.xml_payload)), 0)::BIGINT FROM pubsub_items i JOIN pubsub_nodes n ON n.id = i.node_id WHERE n.creator_jid = $1 AND (NOT $2 OR i.publisher_jid = $1)",
     )
     .bind(&fresh.creator_jid)
+    .bind(creator_publishes)
     .fetch_one(&mut **transaction)
     .await?;
     if stored_bytes > max_storage_bytes_per_owner {

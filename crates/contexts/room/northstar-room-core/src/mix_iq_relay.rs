@@ -19,6 +19,10 @@ pub const MIX_IQ_RELAY_PER_REQUESTER_LIMIT: usize = 32;
 /// Pending relays that may wait on one remote domain at once, so one
 /// unresponsive server cannot exhaust the shared pool.
 pub const MIX_IQ_RELAY_PER_REMOTE_DOMAIN_LIMIT: usize = 256;
+/// Pending relays that requesters from one remote server may hold at once.
+/// A remote server can mint any number of bare JIDs, so the per-requester
+/// budget alone does not bound it; local requesters are not counted here.
+pub const MIX_IQ_RELAY_PER_REMOTE_REQUESTER_DOMAIN_LIMIT: usize = 64;
 
 #[derive(Clone, Debug)]
 pub enum MixIqRelayStage {
@@ -73,12 +77,27 @@ impl MixIqRelayStage {
             } => target_real_jid,
         }
     }
+}
 
-    fn budget_keys(&self) -> (String, String) {
-        (
-            bare_jid_key(self.requester_full_jid()),
-            domain_key(self.remote_jid()),
-        )
+/// The sub-budget counters one pending relay holds.
+struct BudgetKeys {
+    requester: String,
+    remote_domain: String,
+    /// Set only when the requester reached us over federation.
+    remote_requester_domain: Option<String>,
+}
+
+impl BudgetKeys {
+    fn of(stage: &MixIqRelayStage, authority: Option<&RelayReturnAuthority>) -> Self {
+        let remote_requester_domain = match authority.map(|authority| &authority.exact_route) {
+            Some(RelayReturnRoute::Federated(jid)) => Some(domain_key(&jid.to_string())),
+            _ => None,
+        };
+        Self {
+            requester: bare_jid_key(stage.requester_full_jid()),
+            remote_domain: domain_key(stage.remote_jid()),
+            remote_requester_domain,
+        }
     }
 }
 
@@ -101,6 +120,7 @@ fn domain_key(jid: &str) -> String {
 struct RelayBudgets {
     per_requester: HashMap<String, usize>,
     per_domain: HashMap<String, usize>,
+    per_remote_requester_domain: HashMap<String, usize>,
 }
 
 impl RelayBudgets {
@@ -108,15 +128,21 @@ impl RelayBudgets {
         map.get(key).copied().unwrap_or(0)
     }
 
-    fn acquire(&mut self, keys: (String, String)) {
-        *self.per_requester.entry(keys.0).or_insert(0) += 1;
-        *self.per_domain.entry(keys.1).or_insert(0) += 1;
+    fn acquire(&mut self, keys: BudgetKeys) {
+        *self.per_requester.entry(keys.requester).or_insert(0) += 1;
+        *self.per_domain.entry(keys.remote_domain).or_insert(0) += 1;
+        if let Some(domain) = keys.remote_requester_domain {
+            *self.per_remote_requester_domain.entry(domain).or_insert(0) += 1;
+        }
     }
 
-    fn release(&mut self, stage: &MixIqRelayStage) {
-        let (requester, domain) = stage.budget_keys();
-        Self::decrement(&mut self.per_requester, &requester);
-        Self::decrement(&mut self.per_domain, &domain);
+    fn release(&mut self, pending: &PendingMixIqRelay) {
+        let keys = BudgetKeys::of(&pending.stage, pending.return_authority.as_ref());
+        Self::decrement(&mut self.per_requester, &keys.requester);
+        Self::decrement(&mut self.per_domain, &keys.remote_domain);
+        if let Some(domain) = keys.remote_requester_domain {
+            Self::decrement(&mut self.per_remote_requester_domain, &domain);
+        }
     }
 
     fn decrement(map: &mut HashMap<String, usize>, key: &str) {
@@ -136,7 +162,8 @@ pub enum ResponseTake {
 }
 
 /// One linearizable correlation budget for every MIX IQ relay, with
-/// per-requester and per-remote-domain sub-budgets inside it. Expiry is
+/// per-requester, per-remote-domain and per-remote-requester-domain
+/// sub-budgets inside it. Expiry is
 /// drained by a single supervised worker; admission never creates one timer
 /// task per untrusted request.
 pub struct MixIqRelayIndex {
@@ -145,6 +172,7 @@ pub struct MixIqRelayIndex {
     max_entries: usize,
     per_requester_limit: usize,
     per_domain_limit: usize,
+    per_remote_requester_domain_limit: usize,
     ttl: Duration,
     clock: Arc<dyn MixRelayMonotonic>,
 }
@@ -176,6 +204,7 @@ impl MixIqRelayIndex {
             max_entries,
             per_requester_limit: MIX_IQ_RELAY_PER_REQUESTER_LIMIT,
             per_domain_limit: MIX_IQ_RELAY_PER_REMOTE_DOMAIN_LIMIT,
+            per_remote_requester_domain_limit: MIX_IQ_RELAY_PER_REMOTE_REQUESTER_DOMAIN_LIMIT,
             ttl,
             clock,
         }
@@ -189,6 +218,13 @@ impl MixIqRelayIndex {
         );
         self.per_requester_limit = per_requester;
         self.per_domain_limit = per_domain;
+        self
+    }
+
+    /// Overrides the budget shared by requesters from one remote server.
+    pub fn with_remote_requester_domain_budget(mut self, limit: usize) -> Self {
+        assert!(limit > 0, "MIX relay sub-budgets must be positive");
+        self.per_remote_requester_domain_limit = limit;
         self
     }
 
@@ -223,9 +259,16 @@ impl MixIqRelayIndex {
         if self.entries.contains_key(&id) || self.entries.len() >= self.max_entries {
             return false;
         }
-        let keys = stage.budget_keys();
-        if RelayBudgets::count(&budgets.per_requester, &keys.0) >= self.per_requester_limit
-            || RelayBudgets::count(&budgets.per_domain, &keys.1) >= self.per_domain_limit
+        let keys = BudgetKeys::of(&stage, return_authority.as_ref());
+        let remote_requester_full = keys.remote_requester_domain.as_ref().is_some_and(|domain| {
+            RelayBudgets::count(&budgets.per_remote_requester_domain, domain)
+                >= self.per_remote_requester_domain_limit
+        });
+        if remote_requester_full
+            || RelayBudgets::count(&budgets.per_requester, &keys.requester)
+                >= self.per_requester_limit
+            || RelayBudgets::count(&budgets.per_domain, &keys.remote_domain)
+                >= self.per_domain_limit
         {
             return false;
         }
@@ -253,7 +296,7 @@ impl MixIqRelayIndex {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let (_, pending) = self.entries.remove(id)?;
-        budgets.release(&pending.stage);
+        budgets.release(&pending);
         Some(pending)
     }
 
@@ -271,7 +314,7 @@ impl MixIqRelayIndex {
         expired
             .into_iter()
             .filter_map(|id| self.entries.remove(&id).map(|(_, pending)| pending))
-            .inspect(|pending| budgets.release(&pending.stage))
+            .inspect(|pending| budgets.release(pending))
             .collect()
     }
 
@@ -289,7 +332,7 @@ impl MixIqRelayIndex {
             Arc::ptr_eq(&pending.token, &expected.token)
         });
         if let Some((_, pending)) = &removed {
-            budgets.release(&pending.stage);
+            budgets.release(pending);
         }
         match removed {
             Some((_, pending)) if pending.expires_at <= now => ResponseTake::Expired(pending),

@@ -16,7 +16,8 @@ use crate::node::{
 };
 use dashmap::DashMap;
 use northstar_http::contexts::omemo_poll::{
-    admit_bounded_omemo_poll_ip, admit_omemo_poll_ip_window, OMEMO_POLL_IP_REQUESTS_PER_MINUTE,
+    admit_bounded_omemo_poll_ip, admit_omemo_poll_ip_window, OmemoPollPrefixes,
+    OMEMO_POLL_IP_REQUESTS_PER_MINUTE,
 };
 use northstar_room_core::occupancy::muc_departure_identity_matches;
 use northstar_session_application::RouteIncarnationSignal;
@@ -102,7 +103,7 @@ fn route_removal_signal_retains_the_exact_terminal_state_for_late_subscribers() 
 #[test]
 fn omemo_poll_active_ip_cap_is_linearizable() {
     let windows = Arc::new(dashmap::DashMap::new());
-    let admission = Arc::new(std::sync::Mutex::new(()));
+    let admission = Arc::new(std::sync::Mutex::new(OmemoPollPrefixes::default()));
     let barrier = Arc::new(std::sync::Barrier::new(33));
     let now = Instant::now();
     let accepted = std::thread::scope(|scope| {

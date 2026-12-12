@@ -6,7 +6,7 @@ use northstar_auth_application::omemo_recovery::{
 use northstar_stream::client_admission::AdmissionKey;
 use northstar_telemetry::metrics::Metrics;
 use std::{
-    collections::VecDeque,
+    collections::{HashMap, VecDeque},
     net::IpAddr,
     sync::{
         atomic::{AtomicU64, Ordering},
@@ -20,6 +20,55 @@ use uuid::Uuid;
 pub const OMEMO_POLL_CONCURRENCY: usize = 4;
 pub const OMEMO_POLL_IP_REQUESTS_PER_MINUTE: usize = 30;
 pub const OMEMO_POLL_MAX_ACTIVE_IPS: usize = 65_536;
+/// Active /64 windows one IPv6 /48 may hold. A /48 alone contains 65,536
+/// /64s, as many as the whole table, so without this one site could fill it.
+pub const OMEMO_POLL_MAX_ACTIVE_PER_IPV6_48: usize = 64;
+/// Active /64 windows one IPv6 /32 may hold, so filling the table takes
+/// many unrelated allocations rather than one provider block.
+pub const OMEMO_POLL_MAX_ACTIVE_PER_IPV6_32: usize = 1_024;
+
+/// Counts of active windows per enclosing IPv6 prefix, kept under the
+/// admission lock together with every insert and sweep of the window table.
+#[derive(Default)]
+pub struct OmemoPollPrefixes {
+    per_48: HashMap<AdmissionKey, usize>,
+    per_32: HashMap<AdmissionKey, usize>,
+}
+
+impl OmemoPollPrefixes {
+    fn enclosing(key: AdmissionKey) -> Option<(AdmissionKey, AdmissionKey)> {
+        let addr = key.addr();
+        addr.is_ipv6()
+            .then(|| (AdmissionKey::new(addr, 48), AdmissionKey::new(addr, 32)))
+    }
+
+    fn has_room(&self, key: AdmissionKey) -> bool {
+        Self::enclosing(key).is_none_or(|(p48, p32)| {
+            self.per_48.get(&p48).copied().unwrap_or(0) < OMEMO_POLL_MAX_ACTIVE_PER_IPV6_48
+                && self.per_32.get(&p32).copied().unwrap_or(0) < OMEMO_POLL_MAX_ACTIVE_PER_IPV6_32
+        })
+    }
+
+    fn add(&mut self, key: AdmissionKey) {
+        if let Some((p48, p32)) = Self::enclosing(key) {
+            *self.per_48.entry(p48).or_default() += 1;
+            *self.per_32.entry(p32).or_default() += 1;
+        }
+    }
+
+    fn remove(&mut self, key: AdmissionKey) {
+        if let Some((p48, p32)) = Self::enclosing(key) {
+            for (map, prefix) in [(&mut self.per_48, p48), (&mut self.per_32, p32)] {
+                if let Some(count) = map.get_mut(&prefix) {
+                    *count -= 1;
+                    if *count == 0 {
+                        map.remove(&prefix);
+                    }
+                }
+            }
+        }
+    }
+}
 
 pub fn admit_omemo_poll_ip_window(window: &mut VecDeque<Instant>, now: Instant) -> bool {
     let cutoff = now.checked_sub(Duration::from_secs(60)).unwrap_or(now);
@@ -37,27 +86,33 @@ pub fn admit_omemo_poll_ip_window(window: &mut VecDeque<Instant>, now: Instant) 
 /// IPv6 /64 holds one table entry and IPv4-mapped addresses share the IPv4 one.
 pub fn admit_bounded_omemo_poll_ip(
     windows: &DashMap<AdmissionKey, VecDeque<Instant>>,
-    admission: &std::sync::Mutex<()>,
+    admission: &std::sync::Mutex<OmemoPollPrefixes>,
     ip: std::net::IpAddr,
     now: Instant,
     sweep: bool,
     max_active_ips: usize,
 ) -> bool {
-    let _admission = admission
+    let mut prefixes = admission
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     if sweep {
         let cutoff = now.checked_sub(Duration::from_secs(60)).unwrap_or(now);
-        windows.retain(|_, window| {
+        windows.retain(|key, window| {
             while window.front().is_some_and(|seen| *seen <= cutoff) {
                 window.pop_front();
+            }
+            if window.is_empty() {
+                prefixes.remove(*key);
             }
             !window.is_empty()
         });
     }
     let key = super::http_client_key(ip);
-    if !windows.contains_key(&key) && windows.len() >= max_active_ips {
-        return false;
+    if !windows.contains_key(&key) {
+        if windows.len() >= max_active_ips || !prefixes.has_room(key) {
+            return false;
+        }
+        prefixes.add(key);
     }
     let mut window = windows.entry(key).or_default();
     admit_omemo_poll_ip_window(&mut window, now)
@@ -75,7 +130,7 @@ struct OmemoRecoveryPollRuntime<R> {
     counters: OmemoRecoveryPollCounters,
     requests: Arc<Semaphore>,
     requests_by_ip: DashMap<AdmissionKey, VecDeque<Instant>>,
-    ip_admission: Mutex<()>,
+    ip_admission: Mutex<OmemoPollPrefixes>,
     request_checks: AtomicU64,
 }
 
@@ -115,7 +170,7 @@ impl<R: OmemoRecoveryPollRepository> OmemoRecoveryPollContext<R> {
                 counters,
                 requests: Arc::new(Semaphore::new(OMEMO_POLL_CONCURRENCY)),
                 requests_by_ip: DashMap::new(),
-                ip_admission: Mutex::new(()),
+                ip_admission: Mutex::new(OmemoPollPrefixes::default()),
                 request_checks: AtomicU64::new(0),
             }),
         }
@@ -192,7 +247,7 @@ mod tests {
     #[test]
     fn one_ipv6_prefix_holds_one_window_and_mapped_ipv4_shares_its_window() {
         let windows = DashMap::new();
-        let admission = Mutex::new(());
+        let admission = Mutex::new(OmemoPollPrefixes::default());
         let now = Instant::now();
         let admit = |ip: &str| {
             admit_bounded_omemo_poll_ip(&windows, &admission, ip.parse().unwrap(), now, false, 2)
@@ -212,6 +267,47 @@ mod tests {
         assert_eq!(windows.len(), 2);
         // The table is full, so another prefix is refused.
         assert!(!admit("2001:db8:0:1::1"));
+    }
+
+    #[test]
+    fn one_ipv6_site_cannot_fill_the_window_table() {
+        let windows = DashMap::new();
+        let admission = Mutex::new(OmemoPollPrefixes::default());
+        let now = Instant::now();
+        let admit = |ip: String, at: Instant, sweep: bool| {
+            admit_bounded_omemo_poll_ip(
+                &windows,
+                &admission,
+                ip.parse().unwrap(),
+                at,
+                sweep,
+                OMEMO_POLL_MAX_ACTIVE_IPS,
+            )
+        };
+        // One /48 has as many /64s as the table has rows.
+        let admitted = (0..OMEMO_POLL_MAX_ACTIVE_IPS)
+            .filter(|n| admit(format!("2001:db8:1:{n:x}::1"), now, false))
+            .count();
+        assert_eq!(admitted, OMEMO_POLL_MAX_ACTIVE_PER_IPV6_48);
+        // Many /48s of one /32 stop at the /32 share.
+        let admitted = (2..0x1000u32)
+            .flat_map(|site| (0..4u32).map(move |net| format!("2001:db8:{site:x}:{net:x}::1")))
+            .filter(|ip| admit(ip.clone(), now, false))
+            .count();
+        assert_eq!(
+            admitted + OMEMO_POLL_MAX_ACTIVE_PER_IPV6_48,
+            OMEMO_POLL_MAX_ACTIVE_PER_IPV6_32
+        );
+        // Other networks still get windows.
+        assert!(admit("2001:db9::1".into(), now, false));
+        assert!(admit("192.0.2.1".into(), now, false));
+        // A sweep frees the prefix shares with the windows.
+        let later = now + Duration::from_secs(61);
+        assert!(admit("2001:db8:1:ffff::1".into(), later, true));
+        let prefixes = admission.lock().unwrap();
+        assert_eq!(windows.len(), 1);
+        assert_eq!(prefixes.per_48.len(), 1);
+        assert_eq!(prefixes.per_32.len(), 1);
     }
 
     #[test]

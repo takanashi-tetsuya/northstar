@@ -25,11 +25,17 @@ const REPLAY_BYTES: usize = 64 * 1024 * 1024;
 /// One remote domain may retain only a share of the replay memory, so a peer
 /// that never acknowledges cannot take resumption away from other domains.
 const DOMAIN_REPLAY_BYTES: usize = 8 * 1024 * 1024;
+/// Subdomains cost nothing to mint, so every domain under one registered
+/// name (see [`site_key`]) shares twice one domain's share between them.
+const MAX_SITE_SESSIONS: usize = 2 * MAX_DOMAIN_SESSIONS;
+const SITE_REPLAY_BYTES: usize = 2 * DOMAIN_REPLAY_BYTES;
 
-/// A capacity shared by every remote domain, with a cap on each domain's share.
+/// A capacity shared by every remote domain, with a cap on each domain's
+/// share and on the share of every domain under one registered name.
 pub struct DomainQuota {
     total: usize,
     per_domain: usize,
+    per_site: usize,
     used: Mutex<QuotaUse>,
 }
 
@@ -37,13 +43,45 @@ pub struct DomainQuota {
 struct QuotaUse {
     total: usize,
     domains: HashMap<String, usize>,
+    sites: HashMap<String, usize>,
+}
+
+/// The registered name a remote domain sits under, approximated without a
+/// public-suffix list: the last two labels, or the last three when they end
+/// in a short second-level label under a country code (`example.co.uk`).
+/// Ambiguous names fall back to a longer key, which only groups less.
+fn site_key(domain: &str) -> String {
+    let domain = domain.trim_end_matches('.').to_ascii_lowercase();
+    if domain.starts_with('[') || domain.parse::<std::net::IpAddr>().is_ok() {
+        return domain;
+    }
+    let labels: Vec<&str> = domain.split('.').collect();
+    let keep = match labels.as_slice() {
+        [.., second, tld] if labels.len() >= 3 && tld.len() == 2 && second.len() <= 3 => 3,
+        _ => 2,
+    };
+    labels[labels.len().saturating_sub(keep)..].join(".")
+}
+
+fn release(map: &mut HashMap<String, usize>, key: &str, amount: usize) {
+    if let Some(used) = map.get_mut(key) {
+        *used -= amount;
+        if *used == 0 {
+            map.remove(key);
+        }
+    }
 }
 
 impl DomainQuota {
     pub fn new(total: usize, per_domain: usize) -> Arc<Self> {
+        Self::with_site_share(total, per_domain, total)
+    }
+
+    pub fn with_site_share(total: usize, per_domain: usize, per_site: usize) -> Arc<Self> {
         Arc::new(Self {
             total,
             per_domain,
+            per_site,
             used: Mutex::new(QuotaUse::default()),
         })
     }
@@ -55,19 +93,24 @@ impl DomainQuota {
             .used
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
+        let site = site_key(domain);
         let domain_used = used.domains.get(domain).copied().unwrap_or(0);
+        let site_used = used.sites.get(&site).copied().unwrap_or(0);
         if amount > self.total.saturating_sub(used.total)
             || amount > self.per_domain.saturating_sub(domain_used)
+            || amount > self.per_site.saturating_sub(site_used)
         {
             return None;
         }
         used.total += amount;
         if amount > 0 {
             *used.domains.entry(domain.to_owned()).or_default() += amount;
+            *used.sites.entry(site.clone()).or_default() += amount;
         }
         Some(QuotaPermit {
             quota: Arc::clone(self),
             domain: domain.to_owned(),
+            site,
             amount,
         })
     }
@@ -82,6 +125,7 @@ impl DomainQuota {
 pub struct QuotaPermit {
     quota: Arc<DomainQuota>,
     domain: String,
+    site: String,
     amount: usize,
 }
 
@@ -99,12 +143,8 @@ impl Drop for QuotaPermit {
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
         used.total -= self.amount;
-        if let Some(domain) = used.domains.get_mut(&self.domain) {
-            *domain -= self.amount;
-            if *domain == 0 {
-                used.domains.remove(&self.domain);
-            }
-        }
+        release(&mut used.domains, &self.domain, self.amount);
+        release(&mut used.sites, &self.site, self.amount);
     }
 }
 
@@ -170,8 +210,16 @@ impl Default for Registry {
     fn default() -> Self {
         Self {
             entries: Arc::new(DashMap::new()),
-            slots: DomainQuota::new(MAX_SESSIONS, MAX_DOMAIN_SESSIONS),
-            replay_bytes: DomainQuota::new(REPLAY_BYTES, DOMAIN_REPLAY_BYTES),
+            slots: DomainQuota::with_site_share(
+                MAX_SESSIONS,
+                MAX_DOMAIN_SESSIONS,
+                MAX_SITE_SESSIONS,
+            ),
+            replay_bytes: DomainQuota::with_site_share(
+                REPLAY_BYTES,
+                DOMAIN_REPLAY_BYTES,
+                SITE_REPLAY_BYTES,
+            ),
         }
     }
 }
@@ -381,6 +429,53 @@ mod tests {
             .unwrap()
             .domains
             .is_empty());
+    }
+
+    #[test]
+    fn site_key_groups_subdomains_under_one_registered_name() {
+        assert_eq!(site_key("evil1.attacker.example"), "attacker.example");
+        assert_eq!(site_key("XMPP.Attacker.Example."), "attacker.example");
+        assert_eq!(site_key("attacker.example"), "attacker.example");
+        assert_eq!(site_key("a.b.example.co.uk"), "example.co.uk");
+        assert_eq!(site_key("jabber.ne.jp"), "jabber.ne.jp");
+        assert_eq!(site_key("localhost"), "localhost");
+        assert_eq!(site_key("192.0.2.1"), "192.0.2.1");
+        assert_eq!(site_key("[2001:db8::1]"), "[2001:db8::1]");
+    }
+
+    #[test]
+    fn many_subdomains_of_one_name_cannot_take_every_replay_byte() {
+        let registry = Registry::default();
+        let mut permits = Vec::new();
+        // Eight free subdomains each fill their own share in full before
+        // this change, which used up all 64 MiB.
+        for n in 0..REPLAY_BYTES / DOMAIN_REPLAY_BYTES {
+            let budget = registry.replay_budget(&format!("evil{n}.attacker.example"));
+            while let Some(permit) = budget.try_acquire(1024 * 1024) {
+                permits.push(permit);
+            }
+        }
+        let held: usize = permits.iter().map(QuotaPermit::amount).sum();
+        assert_eq!(held, SITE_REPLAY_BYTES);
+        let other = registry.replay_budget("other.example");
+        assert!(other.try_acquire(DOMAIN_REPLAY_BYTES).is_some());
+        drop(permits);
+        let used = registry.replay_bytes.used.lock().unwrap();
+        assert_eq!(used.total, 0);
+        assert!(used.sites.is_empty() && used.domains.is_empty());
+    }
+
+    #[test]
+    fn many_subdomains_of_one_name_cannot_take_every_resumable_session() {
+        let registry = Registry::default();
+        let (sender, _receiver) = mpsc::channel(1);
+        let held: Vec<_> = (0..MAX_SESSIONS)
+            .filter_map(|n| {
+                registry.register(scope(&format!("evil{n}.attacker.example")), sender.clone())
+            })
+            .collect();
+        assert_eq!(held.len(), MAX_SITE_SESSIONS);
+        assert!(registry.register(scope("other.example"), sender).is_some());
     }
 
     #[test]

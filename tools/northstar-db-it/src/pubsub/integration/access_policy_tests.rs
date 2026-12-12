@@ -768,3 +768,79 @@ async fn closing_an_open_node_to_a_whitelist_ends_outside_subscriptions() {
     assert_eq!(notices[0].0, "stranger@example.test/pc");
     assert!(notices[0].1.contains("stranger@example.test/pc"));
 }
+
+#[tokio::test]
+#[ignore = "requires an isolated TEST_DATABASE_URL PostgreSQL database"]
+async fn open_node_publishers_cannot_use_up_the_creator_storage_quota() {
+    let (_, pool) = integration_pool(4).await;
+    let owner = format!("quota-owner-{}@example.test", Uuid::new_v4().simple());
+    let stranger = format!("quota-stranger-{}@example.test", Uuid::new_v4().simple());
+    let config = PubSubNodeConfig {
+        publish_model: "open".to_owned(),
+        ..Default::default()
+    };
+    let mut nodes = Vec::new();
+    for name in ["open", "own"] {
+        let node_name = format!("quota-{name}-{}", Uuid::new_v4().simple());
+        let node_id = match create_node(&pool, &node_name, &owner, &config, 10)
+            .await
+            .unwrap()
+        {
+            CreateNodeOutcome::Created(id) => id,
+            other => panic!("unexpected node create outcome: {other:?}"),
+        };
+        nodes.push(get_node_by_id(&pool, node_id).await.unwrap().unwrap());
+    }
+    let item = |id: &str| {
+        vec![(
+            id.to_owned(),
+            format!("<item id='{id}'>{}</item>", "x".repeat(200)),
+        )]
+    };
+    let quota = 600;
+    // A stranger fills the creator's quota through the open node.
+    for n in 0..2 {
+        assert_eq!(
+            publish_items(
+                &pool,
+                &nodes[0],
+                &stranger,
+                &item(&format!("s{n}")),
+                false,
+                quota
+            )
+            .await
+            .unwrap(),
+            PublishItemsOutcome::Published
+        );
+    }
+    assert_eq!(
+        publish_items(&pool, &nodes[0], &stranger, &item("s2"), false, quota)
+            .await
+            .unwrap(),
+        PublishItemsOutcome::QuotaExceeded
+    );
+    // The creator can still publish to either node, up to the quota for
+    // their own items.
+    for (node, id) in [(&nodes[1], "o0"), (&nodes[0], "o1")] {
+        assert_eq!(
+            publish_items(&pool, node, &owner, &item(id), false, quota)
+                .await
+                .unwrap(),
+            PublishItemsOutcome::Published
+        );
+    }
+    assert_eq!(
+        publish_items(&pool, &nodes[1], &owner, &item("o2"), false, quota)
+            .await
+            .unwrap(),
+        PublishItemsOutcome::QuotaExceeded
+    );
+    // The stranger stays refused while the total is over the quota.
+    assert_eq!(
+        publish_items(&pool, &nodes[1], &stranger, &item("s3"), false, quota)
+            .await
+            .unwrap(),
+        PublishItemsOutcome::QuotaExceeded
+    );
+}

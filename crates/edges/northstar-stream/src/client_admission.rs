@@ -25,6 +25,11 @@ impl AdmissionKey {
             }
         }
     }
+
+    /// The key as an address: the IPv4 address, or the masked IPv6 network.
+    pub fn addr(self) -> IpAddr {
+        self.0
+    }
 }
 
 /// Process-wide client connection admission: a global permit, then a count per

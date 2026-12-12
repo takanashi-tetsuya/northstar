@@ -88,6 +88,7 @@ MIGRATIONS = {
     "0186": ROOT / "migrations/0186_offline_replay_lease_renew_instant.sql",
     "0187": ROOT / "migrations/0187_personal_message_admission_capabilities.sql",
     "0188": ROOT / "migrations/0188_admin_service_message_delivery_capabilities.sql",
+    "0193": ROOT / "migrations/0193_s2s_outbox_usage_counters.sql",
     "0189": ROOT / "migrations/0189_admin_service_message_claim_purge_index.sql",
 }
 
@@ -163,7 +164,7 @@ REPLACEMENT_HARDENING_SUCCESSORS = {
 
 ROW = re.compile(
     r"^\s*\('([^']+\([^']*\))','(runtime|storage|command|private)',"
-    r"'(baseline-0111|0112|0113|0114|0126|0127|0128|0131|0144|0145|0146|0149|0150|0151|0153|0154|0155|0156|0157|0161|0162|0170|0171|0173|0174|0175|0176|0177|0178|0179|0180|0181|0182|0183|0184|0185|0187|0188)'\)[,;]\s*$",
+    r"'(baseline-0111|0112|0113|0114|0126|0127|0128|0131|0144|0145|0146|0149|0150|0151|0153|0154|0155|0156|0157|0161|0162|0170|0171|0173|0174|0175|0176|0177|0178|0179|0180|0181|0182|0183|0184|0185|0187|0188|0193)'\)[,;]\s*$",
     re.MULTILINE,
 )
 RELATION_ROW = re.compile(
@@ -981,7 +982,7 @@ if "ON COMMIT DROP" in generator_text:
     fail("migration ledger temp table would disappear in autocommit audit sessions")
 
 manifest_text = read(MANIFEST)
-if "'baseline-0111','0112','0113','0114','0126','0127','0128','0131','0144','0145','0146','0149','0150','0151','0153','0154','0155','0156','0157','0161','0162','0170','0171','0173','0174','0175','0176','0177','0178','0179','0180','0181','0182','0183','0184','0185','0187','0188'" not in manifest_text:
+if "'baseline-0111','0112','0113','0114','0126','0127','0128','0131','0144','0145','0146','0149','0150','0151','0153','0154','0155','0156','0157','0161','0162','0170','0171','0173','0174','0175','0176','0177','0178','0179','0180','0181','0182','0183','0184','0185','0187','0188','0193'" not in manifest_text:
     fail("canonical manifest origin constraint omits a reviewed capability migration")
 rows = ROW.findall(manifest_text)
 if not rows:
@@ -995,7 +996,7 @@ by_workload = {
 }
 by_origin = {
     origin: {signature for signature, _, row_origin in rows if row_origin == origin}
-    for origin in ("baseline-0111", "0112", "0113", "0114", "0126", "0127", "0128", "0131", "0144", "0145", "0146", "0149", "0150", "0151", "0153", "0154", "0155", "0156", "0157", "0161", "0162", "0170", "0171", "0173", "0174", "0175", "0176", "0177", "0178", "0179", "0180", "0181", "0182", "0183", "0184", "0185", "0187", "0188")
+    for origin in ("baseline-0111", "0112", "0113", "0114", "0126", "0127", "0128", "0131", "0144", "0145", "0146", "0149", "0150", "0151", "0153", "0154", "0155", "0156", "0157", "0161", "0162", "0170", "0171", "0173", "0174", "0175", "0176", "0177", "0178", "0179", "0180", "0181", "0182", "0183", "0184", "0185", "0187", "0188", "0193")
 }
 require_exact(
     "SM retention helper introduction",
@@ -1234,6 +1235,15 @@ require_exact(
 )
 if not ADMIN_SERVICE_MESSAGE_DELIVERY_CAPABILITIES <= by_workload["runtime"]:
     fail("administrator service message delivery capabilities must remain in the runtime capability partition")
+require_exact(
+    "S2S outbox usage capability introduction",
+    by_origin["0193"],
+    {"record_s2s_outbox_usage()", "northstar_s2s_outbox_usage(text)"},
+)
+if "record_s2s_outbox_usage()" not in by_workload["private"]:
+    fail("the S2S outbox usage trigger must remain in the private capability partition")
+if "northstar_s2s_outbox_usage(text)" not in by_workload["runtime"]:
+    fail("the S2S outbox usage fold must remain in the runtime capability partition")
 
 if "northstar_session_cleanup_live(int8)" not in by_origin["0114"]:
     fail("SM cleanup callable identity must retain its 0114 introduction origin")
@@ -1353,6 +1363,8 @@ for relation_name, expected_acl in {
     "sm_resume_sessions": (False, False, False, False),
     "mix_source_retractions": (True, True, False, False),
     "s2s_outbox_enqueue_generation": (True, False, True, False),
+    "s2s_outbox_usage": (False, False, False, False),
+    "s2s_outbox_usage_deltas": (False, False, False, False),
     "public_registration_admissions": (True, False, False, False),
 }.items():
     if relation_manifest.get(relation_name, ())[:4] != expected_acl:

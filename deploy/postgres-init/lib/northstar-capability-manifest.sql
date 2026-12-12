@@ -14,7 +14,7 @@ CREATE TEMPORARY TABLE northstar_capability_manifest (
   workload pg_catalog.text NOT NULL
     CHECK (workload IN ('runtime','storage','command','private')),
   origin pg_catalog.text NOT NULL
-    CHECK (origin IN ('baseline-0111','0112','0113','0114','0126','0127','0128','0131','0144','0145','0146','0149','0150','0151','0153','0154','0155','0156','0157','0161','0162','0170','0171','0173','0174','0175','0176','0177','0178','0179','0180','0181','0182','0183','0184','0185','0187','0188'))
+    CHECK (origin IN ('baseline-0111','0112','0113','0114','0126','0127','0128','0131','0144','0145','0146','0149','0150','0151','0153','0154','0155','0156','0157','0161','0162','0170','0171','0173','0174','0175','0176','0177','0178','0179','0180','0181','0182','0183','0184','0185','0187','0188','0193'))
 );
 
 INSERT INTO pg_temp.northstar_capability_manifest(signature,workload,origin)
@@ -267,7 +267,9 @@ VALUES
   ('northstar_personal_admissions_release_account(uuid,text,text,uuid,text,int8,bytea)','runtime','0187'),
   ('northstar_personal_admissions_expire(timestamptz,int8)','runtime','0187'),
   ('northstar_admin_service_messages_claim(uuid,int8)','runtime','0188'),
-  ('northstar_admin_service_message_complete(text,uuid,uuid,date,uuid)','runtime','0188');
+  ('northstar_admin_service_message_complete(text,uuid,uuid,date,uuid)','runtime','0188'),
+  ('record_s2s_outbox_usage()','private','0193'),
+  ('northstar_s2s_outbox_usage(text)','runtime','0193');
 
 -- Complete, positive table-level privilege manifest for the runtime login.
 -- Every final public application table (plus sqlx's ledger) appears exactly
@@ -461,4 +463,6 @@ VALUES
   ('personal_archive_display_changes',TRUE,TRUE,FALSE,FALSE,'0161'),
   ('muc_archive_display_changes',TRUE,TRUE,FALSE,FALSE,'0161'),
   ('legal_hold_export_display_cutoffs',TRUE,TRUE,FALSE,FALSE,'0161'),
-  ('public_registration_admissions',TRUE,FALSE,FALSE,FALSE,'0169');
+  ('public_registration_admissions',TRUE,FALSE,FALSE,FALSE,'0169'),
+  ('s2s_outbox_usage',FALSE,FALSE,FALSE,FALSE,'0193'),
+  ('s2s_outbox_usage_deltas',FALSE,FALSE,FALSE,FALSE,'0193');

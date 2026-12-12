@@ -471,6 +471,13 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   lease's delivery, or remove delivery records that ended less than 90 days
   ago. Upgrade every node together: an older node stops delivering service
   messages once grants are reconciled.
+- Keep S2S outbox usage in per-domain counters that triggers update, so an
+  enqueue no longer counts and sizes the whole outbox while it holds the
+  outbox lock (migration 0193). With 100,000 queued stanzas the admission
+  check took about 13 ms and now takes under 1 ms. The counters include
+  expired rows the sweep has not removed yet, so admission reads the exact
+  live usage only when they reach a limit, and the limits mean what they did
+  before. The runtime database login has no direct access to the counters.
 
 ## [0.2.0] - Release notes (publication date: GitHub Releases)
 

@@ -368,9 +368,12 @@ and Docker artifacts and their provenance. They do not repeat source CI.
 - [ ] Apply [migration `0192`](../migrations/0192_pep_subscriber_bare_index.sql),
   which indexes the bare PEP subscriber JID; its build blocks writes to
   `pep_subscriptions` while it runs.
+- [ ] Apply [migration `0193`](../migrations/0193_s2s_outbox_usage_counters.sql),
+  which adds the S2S outbox usage counters; it blocks writes to `s2s_outbox`
+  while it counts the stored rows.
 - [ ] Run `cargo run --release --locked -- migrate` using only the migrator
-  identity and verify all 191 migrations from `0001` through the current
-  repository maximum `0192`, with `0021` as the sole intentional gap.
+  identity and verify all 192 migrations from `0001` through the current
+  repository maximum `0193`, with `0021` as the sole intentional gap.
 - [ ] Start the final runtime identity and prove startup performs only ledger,
   checksum and authority verification.
 - [ ] Budget one additional PostgreSQL connection per process for the

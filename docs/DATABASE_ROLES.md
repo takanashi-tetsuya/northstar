@@ -1071,3 +1071,9 @@ adds indexes only and changes no grant.
 drops indexes only and changes no grant.
 [Migration `0192`](../migrations/0192_pep_subscriber_bare_index.sql)
 adds an index only and changes no grant.
+[Migration `0193`](../migrations/0193_s2s_outbox_usage_counters.sql)
+adds `s2s_outbox_usage` and `s2s_outbox_usage_deltas`, on which runtime has
+no privilege. The private definer trigger `record_s2s_outbox_usage()` appends
+usage deltas for every write to `s2s_outbox`, and runtime executes only
+`northstar_s2s_outbox_usage(text)`, which folds the deltas under the outbox
+advisory lock and returns the global and per-domain usage.

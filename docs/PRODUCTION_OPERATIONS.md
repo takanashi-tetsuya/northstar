@@ -1448,6 +1448,12 @@ statements on its table and then returns at once.
 indexes the bare subscriber JID of `pep_subscriptions`, which the PEP
 subscription quota counts by. Its build blocks writes to that table while it
 runs.
+[Migration `0193`](../migrations/0193_s2s_outbox_usage_counters.sql)
+keeps S2S outbox usage in counters that the enqueue path reads instead of the
+whole outbox. It locks `s2s_outbox` against writes while it counts the stored
+rows once. A new node needs exact grants reconciled after the migration so
+runtime can execute the usage function; an older node keeps counting the whole
+outbox under the same lock, so both can run during a rolling upgrade.
 On an existing volume, stop every old server process, generate the new storage
 password and URL secrets, reconcile the new role, run migrations and exact
 grants, then start the new binary. The older binary's exact role/ACL audit does

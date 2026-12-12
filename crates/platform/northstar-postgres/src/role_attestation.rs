@@ -303,6 +303,7 @@ pub async fn attest_runtime_role(pool: &PgPool) -> Result<()> {
                ('northstar_personal_admissions_expire(timestamptz,int8)'),
                ('northstar_admin_service_messages_claim(uuid,int8)'),
                ('northstar_admin_service_message_complete(text,uuid,uuid,date,uuid)'),
+               ('northstar_s2s_outbox_usage(text)'),
                ('northstar_session_extend_live(uuid,int8)'),
                ('northstar_sm_create(uuid,bytea,uuid,int8,text,text,text,uuid,int8,int8,int8,int8,bool,bool,int2,bool,bool,text,bool,inet,uuid,jsonb,jsonb,text,int8,int8)'),
                ('northstar_sm_update_snapshot(uuid,uuid,int8,int8,int8,bool,bool,int2,bool,bool,text,bool,inet,uuid,jsonb,jsonb,text,bool,int8,int8)'),

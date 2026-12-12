@@ -239,6 +239,16 @@ fn embedded_capability_manifest_is_complete_and_partitioned() {
             });
         assert_eq!(workloads[index], "runtime");
     }
+    for (signature, workload) in [
+        ("northstar_s2s_outbox_usage(text)", "runtime"),
+        ("record_s2s_outbox_usage()", "private"),
+    ] {
+        let index = signatures
+            .iter()
+            .position(|candidate| candidate == signature)
+            .unwrap_or_else(|| panic!("S2S outbox usage capability {signature} is absent"));
+        assert_eq!(workloads[index], workload);
+    }
     assert!(signatures
         .iter()
         .all(|signature| signature.contains('(') && signature.ends_with(')')));
@@ -305,6 +315,12 @@ fn embedded_runtime_relation_manifest_is_complete_and_exact() {
             "legal_hold_export_display_cutoffs",
             [true, true, false, false],
             "0161",
+        ),
+        ("s2s_outbox_usage", [false, false, false, false], "0193"),
+        (
+            "s2s_outbox_usage_deltas",
+            [false, false, false, false],
+            "0193",
         ),
     ] {
         let index = manifest
@@ -376,8 +392,8 @@ fn embedded_migration_ledger_is_complete_and_preserves_intentional_gaps() {
     // The ledger has one intentional historical gap (0021).  Keep this
     // assertion exact so adding a migration requires reviewing both the
     // embedded capability manifest and its attestation expectation.
-    assert_eq!(manifest.versions.last(), Some(&192));
-    assert_eq!(manifest.versions.len(), 191);
+    assert_eq!(manifest.versions.last(), Some(&193));
+    assert_eq!(manifest.versions.len(), 192);
     assert!(!manifest.versions.contains(&21));
     assert!(manifest
         .checksum_hex

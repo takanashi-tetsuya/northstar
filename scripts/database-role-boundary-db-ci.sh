@@ -4174,6 +4174,68 @@ for role_and_password in storage command; do
     'UPDATE public.s2s_outbox_enqueue_generation SET generation=generation WHERE false'
 done
 
+# Migration 0193: the S2S outbox usage tables are owner-only, the trigger
+# that records usage is a private definer, and only runtime executes the
+# fold that admission reads.
+outbox_usage_acl_ok=$(control_psql --dbname="$database_name" --tuples-only --no-align <<'PSQL'
+SELECT (SELECT pg_catalog.bool_and(
+           pg_catalog.pg_get_userbyid(relation.relowner)='northstar_migrator'
+       AND NOT EXISTS (
+         SELECT 1 FROM pg_catalog.aclexplode(relation.relacl) AS acl
+          WHERE acl.grantee=0 OR (acl.grantee<>relation.relowner AND NOT (
+            pg_catalog.pg_get_userbyid(acl.grantee)='northstar_backup'
+            AND acl.privilege_type='SELECT' AND NOT acl.is_grantable
+          ))
+       ))
+          FROM pg_catalog.pg_class AS relation
+         WHERE relation.oid IN ('public.s2s_outbox_usage'::pg_catalog.regclass,
+                                'public.s2s_outbox_usage_deltas'::pg_catalog.regclass))
+   AND (SELECT routine.prosecdef
+           AND routine.prorettype='pg_catalog.trigger'::pg_catalog.regtype
+           AND pg_catalog.pg_get_userbyid(routine.proowner)='northstar_migrator'
+           AND routine.proconfig=ARRAY['search_path=pg_catalog, public, pg_temp']::pg_catalog.text[]
+           AND NOT pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
+           AND NOT EXISTS (
+             SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
+              WHERE acl.grantee<>routine.proowner
+           )
+          FROM pg_catalog.pg_proc routine
+         WHERE routine.oid='public.record_s2s_outbox_usage()'::pg_catalog.regprocedure)
+   AND (SELECT routine.prosecdef
+           AND routine.provolatile='v'
+           AND pg_catalog.pg_get_userbyid(routine.proowner)='northstar_migrator'
+           AND routine.proconfig=ARRAY['search_path=pg_catalog, public, pg_temp']::pg_catalog.text[]
+           AND pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
+           AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
+           AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+           AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
+           AND NOT EXISTS (
+             SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
+              WHERE acl.grantee=0 OR (acl.grantee<>routine.proowner AND NOT (
+                pg_catalog.pg_get_userbyid(acl.grantee)='northstar_runtime'
+                AND acl.privilege_type='EXECUTE' AND NOT acl.is_grantable
+              ))
+           )
+          FROM pg_catalog.pg_proc routine
+         WHERE routine.oid='public.northstar_s2s_outbox_usage(text)'::pg_catalog.regprocedure);
+PSQL
+)
+[[ "$outbox_usage_acl_ok" == 't' ]] \
+  || fail '0193 S2S outbox usage tables or routines are not owner-only or runtime-only'
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime raw S2S outbox usage read' \
+  'SELECT row_count FROM public.s2s_outbox_usage WHERE false'
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime raw S2S outbox usage delta insertion' \
+  "INSERT INTO public.s2s_outbox_usage_deltas(target_domain,row_delta,byte_delta) SELECT 'ci.invalid',-1,-1 WHERE false"
+outbox_usage_flow_ok=$(psql_as "$runtime_role" "$runtime_password" \
+  --quiet --tuples-only --no-align <<'PSQL'
+SELECT pg_catalog.count(*)=1 FROM public.northstar_s2s_outbox_usage('ci.northstar.invalid');
+PSQL
+)
+[[ "$outbox_usage_flow_ok" == 't' ]] \
+  || fail '0193 runtime could not read the S2S outbox usage'
+
 xep0133_state_acl_ok=$(control_psql --dbname="$database_name" --tuples-only --no-align <<'PSQL'
 SELECT NOT EXISTS (
   SELECT 1

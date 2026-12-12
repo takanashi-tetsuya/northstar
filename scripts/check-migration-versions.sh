@@ -2523,6 +2523,37 @@ if [ "$pep_bare_index_statements" != "$expected_pep_bare_index_statements" ]; th
     exit 1
 fi
 echo "migration 0192 indexes the bare PEP subscriber JID"
+outbox_usage_migration="migrations/0193_s2s_outbox_usage_counters.sql"
+outbox_usage_sql=$(tr -s '[:space:]' ' ' < "$outbox_usage_migration")
+for required_fragment in \
+    'LOCK TABLE s2s_outbox IN SHARE ROW EXCLUSIVE MODE;' \
+    'REVOKE ALL ON TABLE s2s_outbox_usage FROM PUBLIC;' \
+    'REVOKE ALL ON TABLE s2s_outbox_usage_deltas FROM PUBLIC;' \
+    'CREATE FUNCTION record_s2s_outbox_usage() RETURNS TRIGGER LANGUAGE plpgsql VOLATILE SECURITY DEFINER' \
+    'AFTER INSERT ON s2s_outbox REFERENCING NEW TABLE AS s2s_outbox_added_rows FOR EACH STATEMENT' \
+    'AFTER DELETE ON s2s_outbox REFERENCING OLD TABLE AS s2s_outbox_removed_rows FOR EACH STATEMENT' \
+    'AFTER UPDATE OF target_domain, stanza ON s2s_outbox FOR EACH ROW' \
+    'AFTER TRUNCATE ON s2s_outbox FOR EACH STATEMENT' \
+    'CREATE FUNCTION northstar_s2s_outbox_usage( requested_domain TEXT ) RETURNS TABLE ( global_rows BIGINT, global_bytes BIGINT, domain_rows BIGINT, domain_bytes BIGINT ) LANGUAGE plpgsql VOLATILE SECURITY DEFINER' \
+    'PERFORM pg_catalog.pg_advisory_xact_lock(5643946233636541780); WITH folded AS ( DELETE FROM s2s_outbox_usage_deltas' \
+    "'record_s2s_outbox_usage()', 'northstar_s2s_outbox_usage(text)' ] LOOP" \
+    'ALTER FUNCTION %I.%s SECURITY DEFINER SET search_path TO pg_catalog, %I, pg_temp' \
+    'REVOKE ALL ON FUNCTION %I.%s FROM PUBLIC'
+do
+    if ! printf '%s\n' "$outbox_usage_sql" | grep -Fq "$required_fragment"; then
+        echo "migration 0193 S2S outbox usage counter is missing: $required_fragment" >&2
+        exit 1
+    fi
+done
+# The migration adds the two usage tables, their trigger and fold routines
+# and the backfill; it neither grants nor drops anything.
+if grep -Eiq '^[[:space:]]*(GRANT|TRUNCATE|DROP)\b|ALTER[[:space:]]+TABLE\b' "$outbox_usage_migration" \
+    || [ "$(grep -c '^CREATE TABLE ' "$outbox_usage_migration")" -ne 2 ] \
+    || [ "$(grep -c '^CREATE TRIGGER ' "$outbox_usage_migration")" -ne 4 ]; then
+    echo "migration 0193 must only add the S2S outbox usage counters" >&2
+    exit 1
+fi
+echo "migration 0193 keeps S2S outbox usage in counters"
 
 # Versions 0001-0013 form the published 0.1.0 baseline that predates the 0.2.0
 # development line. They are immutable: SQLx will reject changed content in an

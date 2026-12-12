@@ -206,6 +206,42 @@ pub async fn enqueue_s2s_outbox_in_transaction(
     Ok(id)
 }
 
+struct OutboxUsage {
+    row_count: i64,
+    byte_count: i64,
+    domain_count: i64,
+    domain_bytes: i64,
+}
+
+impl OutboxUsage {
+    fn from_row(row: &sqlx::postgres::PgRow) -> Result<Self> {
+        Ok(Self {
+            row_count: row.try_get("row_count")?,
+            byte_count: row.try_get("byte_count")?,
+            domain_count: row.try_get("domain_count")?,
+            domain_bytes: row.try_get("domain_bytes")?,
+        })
+    }
+
+    fn admits(
+        &self,
+        policy: &S2sOutboxPolicy,
+        stanza_bytes: i64,
+    ) -> std::result::Result<(), S2sOutboxCapacityExceeded> {
+        if self.row_count >= policy.max_rows
+            || self.byte_count.saturating_add(stanza_bytes) > policy.max_bytes
+        {
+            return Err(S2sOutboxCapacityExceeded::Global);
+        }
+        if self.domain_count >= policy.max_per_domain
+            || self.domain_bytes.saturating_add(stanza_bytes) > policy.max_bytes_per_domain()
+        {
+            return Err(S2sOutboxCapacityExceeded::PerDomain);
+        }
+        Ok(())
+    }
+}
+
 /// Insert a caller-allocated outbox identity. Personal-message admission uses
 /// this variant so its XEP-0359 identity row can reference the exact durable
 /// federation projection before the deferred foreign key is checked at
@@ -248,44 +284,45 @@ pub async fn enqueue_s2s_outbox_with_id_in_transaction(
         .execute(&mut **transaction)
         .await?;
 
-    let totals = sqlx::query(
+    let stanza_bytes = i64::try_from(stanza.len()).context("federation stanza is too large")?;
+    // Migration 0193 keeps the outbox usage per domain, so admission no
+    // longer reads the whole outbox. That usage also counts expired rows the
+    // sweep has not removed yet, so it is never below the live usage; only
+    // when it reaches a limit does admission read the exact live usage.
+    let stored = sqlx::query(
         "WITH locked_fence AS MATERIALIZED (
              SELECT singleton
              FROM s2s_outbox_enqueue_generation
              WHERE singleton
              FOR NO KEY UPDATE
          )
-         SELECT totals.row_count, totals.byte_count, totals.domain_count,
-                totals.domain_bytes
+         SELECT usage.global_rows AS row_count, usage.global_bytes AS byte_count,
+                usage.domain_rows AS domain_count, usage.domain_bytes
          FROM locked_fence
-         CROSS JOIN (
-             SELECT COUNT(*)::BIGINT AS row_count,
+         CROSS JOIN northstar_s2s_outbox_usage($1) AS usage",
+    )
+    .bind(&target_domain)
+    .fetch_one(&mut **transaction)
+    .await?;
+    let mut usage = OutboxUsage::from_row(&stored)?;
+    if usage.admits(&policy, stanza_bytes).is_err() {
+        let live = sqlx::query(
+            "SELECT COUNT(*)::BIGINT AS row_count,
                     COALESCE(SUM(octet_length(stanza)), 0)::BIGINT AS byte_count,
                     (COUNT(*) FILTER (WHERE target_domain = $1))::BIGINT AS domain_count,
                     COALESCE(SUM(octet_length(stanza)) FILTER (WHERE target_domain = $1), 0)::BIGINT
                         AS domain_bytes
              FROM s2s_outbox
-             WHERE expires_at > statement_timestamp()
-         ) AS totals",
-    )
-    .bind(&target_domain)
-    .fetch_one(&mut **transaction)
-    .await?;
-    let row_count: i64 = totals.try_get("row_count")?;
-    let byte_count: i64 = totals.try_get("byte_count")?;
-    let stanza_bytes = i64::try_from(stanza.len()).context("federation stanza is too large")?;
-    if row_count >= policy.max_rows || byte_count.saturating_add(stanza_bytes) > policy.max_bytes {
-        S2S_OUTBOX_CAPACITY_REJECTIONS_TOTAL.fetch_add(1, Ordering::Relaxed);
-        return Err(S2sOutboxCapacityExceeded::Global.into());
+             WHERE expires_at > statement_timestamp()",
+        )
+        .bind(&target_domain)
+        .fetch_one(&mut **transaction)
+        .await?;
+        usage = OutboxUsage::from_row(&live)?;
     }
-
-    let domain_count: i64 = totals.try_get("domain_count")?;
-    let domain_bytes: i64 = totals.try_get("domain_bytes")?;
-    if domain_count >= policy.max_per_domain
-        || domain_bytes.saturating_add(stanza_bytes) > policy.max_bytes_per_domain()
-    {
+    if let Err(exceeded) = usage.admits(&policy, stanza_bytes) {
         S2S_OUTBOX_CAPACITY_REJECTIONS_TOTAL.fetch_add(1, Ordering::Relaxed);
-        return Err(S2sOutboxCapacityExceeded::PerDomain.into());
+        return Err(exceeded.into());
     }
 
     let inserted = sqlx::query(

@@ -970,3 +970,156 @@ async fn expired_row_under_a_live_lease_blocks_its_route_and_is_not_swept() {
 
     close_route_recovery_test_pool(admin, pool, schema).await;
 }
+
+/// Fold the recorded usage and compare it with the stored outbox, per
+/// target domain.
+async fn assert_outbox_usage_is_exact(pool: &PgPool) {
+    let mut transaction = pool.begin().await.unwrap();
+    sqlx::query("SELECT * FROM northstar_s2s_outbox_usage('fold.remote.test')")
+        .fetch_all(&mut *transaction)
+        .await
+        .unwrap();
+    let recorded: Vec<(String, i64, i64)> = sqlx::query_as(
+        "SELECT target_domain::TEXT, row_count, byte_count
+         FROM s2s_outbox_usage ORDER BY target_domain",
+    )
+    .fetch_all(&mut *transaction)
+    .await
+    .unwrap();
+    let stored: Vec<(String, i64, i64)> = sqlx::query_as(
+        "SELECT target_domain::TEXT, COUNT(*)::BIGINT,
+                SUM(octet_length(stanza))::BIGINT
+         FROM s2s_outbox GROUP BY target_domain ORDER BY target_domain",
+    )
+    .fetch_all(&mut *transaction)
+    .await
+    .unwrap();
+    transaction.commit().await.unwrap();
+    assert_eq!(recorded, stored);
+}
+
+async fn enqueue_usage_probe(
+    pool: &PgPool,
+    domain: &str,
+    id: &str,
+    policy: S2sOutboxPolicy,
+) -> Result<()> {
+    let mut transaction = pool.begin().await.unwrap();
+    enqueue_s2s_outbox_in_transaction(
+        &mut transaction,
+        domain,
+        &format!("<message from='sender@local.test' id='{id}'/>"),
+        None,
+        FederationStanzaIdentity::ServerAssigned,
+        policy,
+    )
+    .await?;
+    transaction.commit().await.unwrap();
+    Ok(())
+}
+
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "requires TEST_DATABASE_URL; uses and removes a random isolated schema"]
+async fn outbox_usage_counters_follow_every_write_and_keep_the_live_quota() {
+    let (admin, pool, schema) = route_recovery_test_pool().await;
+    let policy = S2sOutboxPolicy::new(300, 4, 1_000_000, 2);
+
+    enqueue_usage_probe(&pool, "a.remote.test", "a1", policy)
+        .await
+        .unwrap();
+    enqueue_usage_probe(&pool, "a.remote.test", "a2", policy)
+        .await
+        .unwrap();
+    enqueue_usage_probe(&pool, "b.remote.test", "b1", policy)
+        .await
+        .unwrap();
+    assert_outbox_usage_is_exact(&pool).await;
+
+    let per_domain = enqueue_usage_probe(&pool, "a.remote.test", "a3", policy)
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        per_domain.downcast_ref::<S2sOutboxCapacityExceeded>(),
+        Some(S2sOutboxCapacityExceeded::PerDomain)
+    ));
+    enqueue_usage_probe(&pool, "c.remote.test", "c1", policy)
+        .await
+        .unwrap();
+    let global = enqueue_usage_probe(&pool, "d.remote.test", "d1", policy)
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        global.downcast_ref::<S2sOutboxCapacityExceeded>(),
+        Some(S2sOutboxCapacityExceeded::Global)
+    ));
+
+    // An expired row still counts in the recorded usage until the sweep
+    // removes it, but the limit is on live rows: admission rereads them.
+    sqlx::query(
+        "UPDATE s2s_outbox SET created_at = NOW() - INTERVAL '1 hour',
+                expires_at = NOW() - INTERVAL '1 second'
+         WHERE target_domain = 'b.remote.test'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    enqueue_usage_probe(&pool, "c.remote.test", "c2", policy)
+        .await
+        .unwrap();
+    assert_outbox_usage_is_exact(&pool).await;
+    assert_eq!(expire_s2s_outbox(&pool, 10).await.unwrap().len(), 1);
+    assert_outbox_usage_is_exact(&pool).await;
+
+    // Delivery, a moved target domain and a rewritten stanza.
+    let claimed = claim_due_s2s_outbox(&pool, 10, 60).await.unwrap();
+    let delivered = claimed
+        .iter()
+        .find(|item| item.target_domain == "c.remote.test")
+        .unwrap();
+    assert!(
+        complete_s2s_outbox(&pool, delivered.id, delivered.lock_token)
+            .await
+            .unwrap()
+    );
+    sqlx::query(
+        "UPDATE s2s_outbox SET target_domain = 'd.remote.test',
+                stanza = stanza || '<!-- moved -->'
+         WHERE stanza LIKE '%id=''a1''%'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert_outbox_usage_is_exact(&pool).await;
+
+    // A row inserted and removed in one transaction leaves no usage.
+    let mut transaction = pool.begin().await.unwrap();
+    let id = enqueue_s2s_outbox_in_transaction(
+        &mut transaction,
+        "e.remote.test",
+        "<message from='sender@local.test' id='e1'/>",
+        None,
+        FederationStanzaIdentity::ServerAssigned,
+        policy,
+    )
+    .await
+    .unwrap();
+    sqlx::query("DELETE FROM s2s_outbox WHERE id = $1")
+        .bind(id)
+        .execute(&mut *transaction)
+        .await
+        .unwrap();
+    transaction.commit().await.unwrap();
+    assert_outbox_usage_is_exact(&pool).await;
+
+    sqlx::query("TRUNCATE s2s_outbox CASCADE")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_outbox_usage_is_exact(&pool).await;
+    enqueue_usage_probe(&pool, "a.remote.test", "after-truncate", policy)
+        .await
+        .unwrap();
+    assert_outbox_usage_is_exact(&pool).await;
+
+    close_route_recovery_test_pool(admin, pool, schema).await;
+}

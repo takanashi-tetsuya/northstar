@@ -44,6 +44,7 @@ pub enum Call {
     Retract(Uuid, String, Uuid),
     MamBatch(String, Vec<String>),
     MutationReplay(String),
+    S2sResponses(String, Vec<String>),
 }
 
 pub struct DropFlag(pub Arc<AtomicBool>);
@@ -411,8 +412,20 @@ impl MixRepository for Repository {
         mix_muc_mirror_for_mix(mix_channel_id: Uuid) -> Option<MixMucMirror>;
         mix_muc_mirror_for_muc(muc_room_id: Uuid) -> Option<MixMucMirror>;
         mix_muc_mirror_service_complete(mix_domain: &str) -> bool;
-        enqueue_s2s_response_batch(target_domain: &str, responses: &[String], policy: S2sOutboxPolicy) -> ();
         admit_federated_mix_iq_result(authenticated_domain: &str, actor_jid: &str, request_id: &str, request_digest: &[u8; 32], response: &str, policy: S2sOutboxPolicy) -> FederatedMixIqReplay;
+    }
+
+    async fn enqueue_s2s_response_batch(
+        &self,
+        target_domain: &str,
+        responses: &[String],
+        _policy: S2sOutboxPolicy,
+    ) -> Result<()> {
+        self.0.record(Call::S2sResponses(
+            target_domain.to_owned(),
+            responses.to_vec(),
+        ));
+        Ok(())
     }
 
     async fn find_enabled_user_by_id(&self, user_id: Uuid) -> Result<Option<MixAccount>> {

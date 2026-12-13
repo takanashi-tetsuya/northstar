@@ -27,8 +27,17 @@ pub async fn try_mix_iq(session: &impl MixSession, raw: &str) -> Result<Option<M
     if !mix_iq_route_candidate(raw, &mix_domain(session)) {
         return Ok(None);
     }
-    let Some(request) = parse_iq(raw)? else {
-        return Ok(None);
+    let request = match parse_iq(raw) {
+        Ok(Some(request)) => request,
+        Ok(None) => return Ok(None),
+        Err(error) => {
+            tracing::debug!(?error, "refused a malformed MIX IQ from a client");
+            let reply_to = session.full_jid().unwrap_or_default();
+            return Ok(Some(
+                malformed_mix_iq_error(raw, &mix_domain(session), reply_to)
+                    .map_or(MixAction::None, MixAction::Send),
+            ));
+        }
     };
     let Some(user) = session.user() else {
         return Ok(Some(MixAction::Send(iq_error_to(

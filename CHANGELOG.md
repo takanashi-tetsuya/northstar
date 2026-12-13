@@ -548,6 +548,11 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   0198 were reconciled; the audit export lock on `audit_log` failed under
   production grants before that. The runtime lock gate now also checks
   `LOCK TABLE` modes against the runtime's privileges.
+- Answer a malformed MIX request with a `bad-request` error. A client's
+  malformed request used to close its own stream with an internal error, and
+  one from a remote server closed the whole inbound S2S stream from that
+  domain, which the peer then resent and lost again after resumption. An
+  invitation for a server or service JID is now refused the same way.
 
 ## [0.2.0] - Release notes (publication date: GitHub Releases)
 

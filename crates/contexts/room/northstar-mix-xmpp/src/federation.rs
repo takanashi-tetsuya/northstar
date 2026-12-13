@@ -110,15 +110,41 @@ pub async fn federated_mix_iq(
     if let Some(request) = parse_mix_disco_info(&raw)? {
         return iq_dispatch::dispatch_disco_info(&state, authenticated_domain, &request).await;
     }
-    let Some(request) = parse_iq(&raw)? else {
-        return Ok(false);
+    let local_mix = local_mix_domain(state.local_domain());
+    let request = match parse_iq(&raw) {
+        Ok(Some(request)) => request,
+        Ok(None) => return Ok(false),
+        Err(error) => {
+            tracing::debug!(
+                peer_domain = authenticated_domain,
+                ?error,
+                "refused a malformed federated MIX IQ"
+            );
+            return refuse_malformed_federated_iq(&state, authenticated_domain, &raw, &local_mix)
+                .await;
+        }
     };
     let from = request.from.as_deref().unwrap_or_default();
     let to = request.to.as_deref().unwrap_or_default();
-    let local_mix = local_mix_domain(state.local_domain());
     let to_jid = CanonicalJid::parse(to)?;
     if to_jid.domainpart() == local_mix {
-        let actor = authenticated_actor(from, authenticated_domain)?;
+        let actor = match authenticated_actor(from, authenticated_domain) {
+            Ok(actor) => actor,
+            Err(error) => {
+                tracing::debug!(
+                    peer_domain = authenticated_domain,
+                    ?error,
+                    "refused a federated MIX IQ from a non-user sender"
+                );
+                return refuse_malformed_federated_iq(
+                    &state,
+                    authenticated_domain,
+                    &raw,
+                    &local_mix,
+                )
+                .await;
+            }
+        };
         if is_mix_mam_request(&request) {
             return iq_dispatch::dispatch_mam(
                 &state,
@@ -154,6 +180,36 @@ pub async fn federated_mix_iq(
         .await;
     }
     Ok(false)
+}
+
+/// Answers a federated MIX IQ the parser or actor check refused with
+/// `bad-request`, through the same outbox as every other MIX reply. Failing
+/// the call instead would tear down the inbound S2S stream, and the peer
+/// would resend the unacknowledged stanza after resumption.
+async fn refuse_malformed_federated_iq(
+    state: &Arc<impl MixHost>,
+    authenticated_domain: &str,
+    raw: &str,
+    local_mix: &str,
+) -> Result<bool> {
+    let Some(reply_to) = Document::parse(raw)
+        .ok()
+        .and_then(|document| document.root_element().attribute("from").map(str::to_owned))
+    else {
+        return Ok(true);
+    };
+    if let Some(response) = malformed_mix_iq_error(raw, local_mix, &reply_to) {
+        state
+            .mix_service()
+            .enqueue_s2s_response_batch(
+                authenticated_domain,
+                &[response],
+                state.federation_outbox().outbox_policy(),
+            )
+            .await?;
+        state.federation_outbox().wake_outbox();
+    }
+    Ok(true)
 }
 
 pub async fn federated_mix_iq_relay(

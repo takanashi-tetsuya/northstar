@@ -1014,6 +1014,152 @@ async fn rejected_federated_mam_batch_does_not_wake_or_send_a_fallback() {
     assert_eq!(context.state.outbox_wakes.load(Ordering::SeqCst), 0);
 }
 
+/// A remote server relays whatever its users send, so a malformed MIX
+/// request must be answered with `bad-request`. Failing the call instead
+/// tore down the whole inbound S2S stream, and with stream management the
+/// unacknowledged stanza was resent on resumption and failed it again.
+#[tokio::test]
+async fn malformed_federated_mix_iq_gets_bad_request_instead_of_failing_the_stream() {
+    for (label, request, reply_to) in [
+        (
+            "empty nick",
+            "<iq type='set' id='bad' from='bob@remote.test/phone' to='room@mix.local.test'><setnick xmlns='urn:xmpp:mix:core:1'><nick/></setnick></iq>",
+            "bob@remote.test/phone",
+        ),
+        (
+            "create with a child",
+            "<iq type='set' id='bad' from='bob@remote.test/phone' to='mix.local.test'><create xmlns='urn:xmpp:mix:core:1'><unexpected/></create></iq>",
+            "bob@remote.test/phone",
+        ),
+        (
+            "server invitee",
+            "<iq type='get' id='bad' from='bob@remote.test/phone' to='room@mix.local.test'><invite xmlns='urn:xmpp:mix:misc:0'><invitee>remote.test</invitee></invite></iq>",
+            "bob@remote.test/phone",
+        ),
+        (
+            "server actor",
+            "<iq type='set' id='bad' from='remote.test' to='room@mix.local.test'><leave xmlns='urn:xmpp:mix:core:1'/></iq>",
+            "remote.test",
+        ),
+    ] {
+        let context = Context::new(1);
+        let host = Arc::new(Host {
+            context: context.clone(),
+            relay: MixIqRelayIndex::new(),
+        });
+        assert!(
+            federated_mix_iq(host, "remote.test", request.to_owned())
+                .await
+                .unwrap_or_else(|error| panic!("{label}: {error:#}")),
+            "{label}: consumed"
+        );
+        let calls = context.state.calls();
+        let [Call::S2sResponses(domain, responses)] = calls.as_slice() else {
+            panic!("{label}: expected one queued error, got {calls:?}");
+        };
+        assert_eq!(domain, "remote.test", "{label}");
+        let [response] = responses.as_slice() else {
+            panic!("{label}: expected one response, got {responses:?}");
+        };
+        let document = roxmltree::Document::parse(response).unwrap();
+        let root = document.root_element();
+        let expected_from = if label == "create with a child" {
+            "mix.local.test"
+        } else {
+            "room@mix.local.test"
+        };
+        assert_eq!(root.attribute("type"), Some("error"), "{label}");
+        assert_eq!(root.attribute("id"), Some("bad"), "{label}");
+        assert_eq!(root.attribute("from"), Some(expected_from), "{label}");
+        assert_eq!(root.attribute("to"), Some(reply_to), "{label}");
+        assert!(response.contains("<bad-request"), "{label}: {response}");
+        assert_eq!(
+            context.state.outbox_wakes.load(Ordering::SeqCst),
+            1,
+            "{label}"
+        );
+    }
+
+    // RFC 6120 section 8.2.3: a malformed result or error gets no answer.
+    let context = Context::new(1);
+    let host = Arc::new(Host {
+        context: context.clone(),
+        relay: MixIqRelayIndex::new(),
+    });
+    let malformed_result = "<iq type='result' id='r' from='bob@remote.test/phone' to='room@mix.local.test'><a/><b/></iq>";
+    assert!(
+        federated_mix_iq(host, "remote.test", malformed_result.to_owned())
+            .await
+            .unwrap()
+    );
+    assert!(context.state.calls().is_empty());
+    assert_eq!(context.state.outbox_wakes.load(Ordering::SeqCst), 0);
+}
+
+/// The client path answered a malformed MIX request by failing the frame,
+/// which closed the client's own stream with an internal error.
+#[tokio::test]
+async fn malformed_client_mix_iq_gets_bad_request_instead_of_closing_the_session() {
+    let context = Context::new(1);
+    let host = Arc::new(Host {
+        context: context.clone(),
+        relay: MixIqRelayIndex::new(),
+    });
+    let session = Session {
+        host,
+        observer: Observer {
+            state: context.state.clone(),
+            present: true,
+            reject: false,
+        },
+        gate: Arc::new(tokio::sync::Mutex::new(())),
+        suppressed: dashmap::DashSet::new(),
+    };
+    for (label, request, expected_from) in [
+        (
+            "empty nick",
+            "<iq type='set' id='bad' to='room@mix.local.test'><setnick xmlns='urn:xmpp:mix:core:1'><nick/></setnick></iq>",
+            "room@mix.local.test",
+        ),
+        (
+            "server invitee",
+            "<iq type='get' id='bad' to='room@mix.local.test'><invite xmlns='urn:xmpp:mix:misc:0'><invitee>remote.test</invitee></invite></iq>",
+            "room@mix.local.test",
+        ),
+        (
+            "PAM join without a join",
+            "<iq type='set' id='bad' to='bob@local.test'><client-join xmlns='urn:xmpp:mix:pam:2' channel='room@mix.local.test'/></iq>",
+            "bob@local.test",
+        ),
+    ] {
+        let action = crate::session::try_mix_iq(&session, request)
+            .await
+            .unwrap_or_else(|error| panic!("{label}: {error:#}"));
+        let Some(MixAction::Send(response)) = action else {
+            panic!("{label}: expected an error reply, got {action:?}");
+        };
+        let document = roxmltree::Document::parse(&response).unwrap();
+        let root = document.root_element();
+        assert_eq!(root.attribute("type"), Some("error"), "{label}");
+        assert_eq!(root.attribute("id"), Some("bad"), "{label}");
+        assert_eq!(root.attribute("from"), Some(expected_from), "{label}");
+        assert_eq!(
+            root.attribute("to"),
+            Some("bob@local.test/phone"),
+            "{label}"
+        );
+        assert!(response.contains("<bad-request"), "{label}: {response}");
+    }
+    let action = crate::session::try_mix_iq(
+        &session,
+        "<iq type='result' id='r' to='room@mix.local.test'><a/><b/></iq>",
+    )
+    .await
+    .unwrap();
+    assert!(matches!(action, Some(MixAction::None)), "{action:?}");
+    assert!(context.state.calls().is_empty());
+}
+
 pub async fn ingress_contracts() {
     for (label, shared, retract, federated) in [
         ("c2s_originating_observer", false, false, false),

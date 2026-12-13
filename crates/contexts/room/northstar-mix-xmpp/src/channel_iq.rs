@@ -245,20 +245,21 @@ pub async fn handle_channel_iq(
             )
             .await
         }
-        IqOperation::IssueMixInvitation { invitee } => {
+        IqOperation::IssueMixInvitation {
+            invitee: Some(invitee),
+        } => {
             invitation::invite(
-                state,
-                request,
-                &channel,
-                actor_bare,
-                reply_to,
-                invitee
-                    .as_ref()
-                    .context("MIX participants require a user bare JID")?,
-                federated,
+                state, request, &channel, actor_bare, reply_to, invitee, federated,
             )
             .await
         }
+        IqOperation::IssueMixInvitation { invitee: None } => Ok(iq_error_to(
+            &request.id,
+            &channel.jid(),
+            reply_to,
+            "modify",
+            "bad-request",
+        )),
         _ => Ok(iq_error_to(
             &request.id,
             &channel.jid(),

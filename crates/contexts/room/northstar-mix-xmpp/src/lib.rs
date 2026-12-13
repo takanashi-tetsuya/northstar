@@ -44,8 +44,8 @@ use self::claimed::{
 use self::federation::pam_membership_receives;
 pub use self::federation::{federated_mix_iq, federated_mix_message, federated_mix_presence};
 use self::iq_parse::{
-    mix_iq_route_candidate, parse_iq, parse_join, parse_mix_disco_info, IqOperation,
-    MixDiscoInfoRequest, OwnedIq,
+    malformed_mix_iq_error, mix_iq_route_candidate, parse_iq, parse_join, parse_mix_disco_info,
+    IqOperation, MixDiscoInfoRequest, OwnedIq,
 };
 use self::local_delivery::{
     classify_durable_mix_route, permanent_mix_delivery_error, try_send_local_durable_mix,

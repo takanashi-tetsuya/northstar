@@ -322,8 +322,9 @@ pub fn parse_iq(raw: &str) -> Result<Option<OwnedIq>> {
                 let invitee = northstar_xmpp_types::jid::canonicalize_bare(
                     invitees[0].text().unwrap_or_default(),
                 )?;
+                // XEP-0407 invites a user; a server or service JID is refused.
                 IqOperation::IssueMixInvitation {
-                    invitee: MixRealJid::parse(&invitee).ok(),
+                    invitee: Some(MixRealJid::parse(&invitee)?),
                 }
             }
             Some((child, "query", Some(MAM_NS))) if kind == "get" => {
@@ -368,6 +369,24 @@ pub fn parse_iq(raw: &str) -> Result<Option<OwnedIq>> {
         to: root.attribute("to").map(str::to_owned),
         operation,
     }))
+}
+
+/// The answer to a MIX IQ that [`parse_iq`] refused: `bad-request` from the
+/// addressed entity (or `fallback_from` when the IQ names none) to
+/// `reply_to`. A refused request is the sender's mistake, so it must not fail
+/// the caller's stream. A malformed result or error gets no answer (RFC 6120
+/// section 8.2.3), and neither does an IQ whose id cannot be echoed.
+pub fn malformed_mix_iq_error(raw: &str, fallback_from: &str, reply_to: &str) -> Option<String> {
+    let document = Document::parse(raw).ok()?;
+    let root = document.root_element();
+    if root.tag_name().name() != "iq" || !matches!(root.attribute("type"), Some("get" | "set")) {
+        return None;
+    }
+    let id = root
+        .attribute("id")
+        .filter(|id| !id.is_empty() && id.len() <= 1_024 && !id.chars().any(char::is_control))?;
+    let from = root.attribute("to").unwrap_or(fallback_from);
+    Some(iq_error_to(id, from, reply_to, "modify", "bad-request"))
 }
 
 pub fn mix_iq_route_candidate(raw: &str, mix_domain: &str) -> bool {

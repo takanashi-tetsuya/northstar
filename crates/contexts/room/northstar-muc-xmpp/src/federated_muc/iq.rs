@@ -16,6 +16,8 @@ use northstar_room_application::muc_service::{
 use northstar_room_core::MucRequestFacts;
 
 mod authorized;
+mod registration;
+mod service;
 use self::authorized::{
     committed_registration_reply, deliver_occupant_iq, federated_liveness_reply,
     federated_read_route, FederatedReadActor,
@@ -98,129 +100,8 @@ async fn federated_muc_iq_owned(
     }
 
     if service_request {
-        let payload = match request.payload {
-            FederatedIqPayload::Ping => {
-                return Ok(Some(federated_liveness_reply(
-                    &request.stanza,
-                    &conference_domain,
-                    &actor_full_jid,
-                )))
-            }
-            FederatedIqPayload::DiscoInfo { node: None } => {
-                let mut query =
-                    XmlElement::namespaced("query", "http://jabber.org/protocol/disco#info").child(
-                        XmlElement::new("identity")
-                            .attr("category", "conference")
-                            .attr("type", "text")
-                            .attr("name", format!("{} Group Chat", state.server_name())),
-                    );
-                for feature in [
-                    "http://jabber.org/protocol/disco#info",
-                    "http://jabber.org/protocol/disco#items",
-                    "http://jabber.org/protocol/muc",
-                    "http://jabber.org/protocol/muc#unique",
-                    "http://jabber.org/protocol/rsm",
-                    "urn:xmpp:occupant-id:0",
-                    "urn:xmpp:message-moderate:1",
-                    "urn:xmpp:message-retract:1",
-                    "urn:xmpp:message-retract:1#tombstone",
-                    "urn:xmpp:sid:0",
-                ] {
-                    query.push_child(XmlElement::new("feature").attr("var", feature));
-                }
-                if state.xmpp_extension_enabled(northstar_xep_0313::XEP_ID) {
-                    query.push_child(
-                        XmlElement::new("feature")
-                            .attr("var", northstar_xep_0313::DISCO_FEATURE_MAM),
-                    );
-                    query.push_child(
-                        XmlElement::new("feature")
-                            .attr("var", northstar_xep_0313::DISCO_FEATURE_MAM_EXTENDED),
-                    );
-                }
-                if state.xmpp_extension_enabled(northstar_xep_0199::XEP_ID) {
-                    query.push_child(
-                        XmlElement::new("feature").attr("var", northstar_xep_0199::NAMESPACE),
-                    );
-                }
-                query.finish()
-            }
-            FederatedIqPayload::DiscoInfo { node: Some(_) } => {
-                return Ok(federated_error(
-                    &request.stanza,
-                    from,
-                    "cancel",
-                    "item-not-found",
-                ));
-            }
-            FederatedIqPayload::DiscoInfoError => {
-                return Ok(federated_error(
-                    &request.stanza,
-                    from,
-                    "modify",
-                    "bad-request",
-                ));
-            }
-            FederatedIqPayload::DiscoItems(disco) if disco.node.is_none() => {
-                let page = match state
-                    .muc_service()
-                    .federated_public_room_page(
-                        disco.after.as_deref(),
-                        disco.before.as_ref().map(|value| value.as_deref()),
-                        disco.max,
-                    )
-                    .await?
-                {
-                    Some(page) => page,
-                    None => {
-                        return Ok(federated_error(
-                            &request.stanza,
-                            from,
-                            "cancel",
-                            "item-not-found",
-                        ));
-                    }
-                };
-                let mut query =
-                    XmlElement::namespaced("query", "http://jabber.org/protocol/disco#items");
-                for room in &page.rooms {
-                    query.push_child(
-                        XmlElement::new("item")
-                            .attr("jid", format!("{}@{}", room.localpart, conference_domain))
-                            .attr("name", room.title.as_deref().unwrap_or(&room.localpart)),
-                    );
-                }
-                query.push_validated_fragment(&northstar_xml_builder::disco::disco_rsm_result(
-                    page.rooms.first().map(|room| room.localpart.as_str()),
-                    page.rooms.last().map(|room| room.localpart.as_str()),
-                    page.first_index,
-                    page.total,
-                ))?;
-                query.finish()
-            }
-            FederatedIqPayload::DiscoItemsError(condition) => {
-                return Ok(federated_error(&request.stanza, from, "modify", condition));
-            }
-            FederatedIqPayload::Unique => {
-                XmlElement::namespaced("unique", "http://jabber.org/protocol/muc#unique")
-                    .text(facts.id.simple().to_string())
-                    .finish()
-            }
-            _ => {
-                return Ok(federated_error(
-                    &request.stanza,
-                    from,
-                    "cancel",
-                    "feature-not-implemented",
-                ));
-            }
-        };
-        return Ok(Some(federated_iq_result(
-            &request.stanza,
-            &conference_domain,
-            &actor_full_jid,
-            &payload,
-        )));
+        return service::service_iq(state, request, &facts, &conference_domain, &actor_full_jid)
+            .await;
     }
 
     if !valid_muc_room(localpart(&room_jid)) {
@@ -435,76 +316,7 @@ async fn federated_muc_iq_owned(
         &request.payload,
         FederatedIqPayload::DiscoInfo { node: None }
     ) {
-        let mut payload = XmlElement::namespaced("query", "http://jabber.org/protocol/disco#info")
-            .child(
-                XmlElement::new("identity")
-                    .attr("category", "conference")
-                    .attr("type", "text")
-                    .attr("name", room.title.as_deref().unwrap_or(&room.localpart)),
-            );
-        let mut features = vec![
-            "http://jabber.org/protocol/disco#info".to_owned(),
-            "http://jabber.org/protocol/disco#items".to_owned(),
-            "http://jabber.org/protocol/muc".to_owned(),
-            "http://jabber.org/protocol/rsm".to_owned(),
-            "urn:xmpp:sid:0".to_owned(),
-            "urn:xmpp:occupant-id:0".to_owned(),
-            "urn:xmpp:message-moderate:1".to_owned(),
-            "urn:xmpp:message-retract:1".to_owned(),
-            format!("muc_{}", if room.public { "public" } else { "hidden" }),
-            format!(
-                "muc_{}",
-                if room.persistent {
-                    "persistent"
-                } else {
-                    "temporary"
-                }
-            ),
-            format!(
-                "muc_{}",
-                if room.members_only {
-                    "membersonly"
-                } else {
-                    "open"
-                }
-            ),
-            format!(
-                "muc_{}",
-                if room.moderated {
-                    "moderated"
-                } else {
-                    "unmoderated"
-                }
-            ),
-            format!(
-                "muc_{}",
-                if room.non_anonymous {
-                    "nonanonymous"
-                } else {
-                    "semianonymous"
-                }
-            ),
-            format!(
-                "muc_{}",
-                if room.password_hash.is_some() {
-                    "passwordprotected"
-                } else {
-                    "unsecured"
-                }
-            ),
-        ];
-        if state.xmpp_extension_enabled(northstar_xep_0313::XEP_ID) {
-            features.push(northstar_xep_0313::DISCO_FEATURE_MAM.to_owned());
-            features.push(northstar_xep_0313::DISCO_FEATURE_MAM_EXTENDED.to_owned());
-        }
-        for feature in features {
-            payload.push_child(XmlElement::new("feature").attr("var", feature));
-        }
-        if state.xmpp_extension_enabled(northstar_xep_0199::XEP_ID) {
-            payload
-                .push_child(XmlElement::new("feature").attr("var", northstar_xep_0199::NAMESPACE));
-        }
-        let payload = payload.finish();
+        let payload = room_disco_info_payload(state, &room);
         return Ok(Some(federated_iq_result(
             &request.stanza,
             &room_jid,
@@ -516,155 +328,18 @@ async fn federated_muc_iq_owned(
         &request.payload,
         FederatedIqPayload::RegisterGet | FederatedIqPayload::RegisterSet
     ) {
-        if !room.allow_registration {
-            return Ok(federated_error(
-                &request.stanza,
-                from,
-                "cancel",
-                "not-allowed",
-            ));
-        }
-        if matches!(&request.payload, FederatedIqPayload::RegisterGet) {
-            let payload = if let Some(nick) = reserved_nick {
-                XmlElement::namespaced("query", "jabber:iq:register")
-                    .child(XmlElement::new("registered"))
-                    .child(XmlElement::new("username").text(nick))
-                    .finish()
-            } else {
-                XmlElement::namespaced("query", "jabber:iq:register")
-                    .child(
-                        XmlElement::namespaced("x", "jabber:x:data")
-                            .attr("type", "form")
-                            .child(XmlElement::new("title").text(format!(
-                                "{} Registration",
-                                room.title.as_deref().unwrap_or(&room.localpart)
-                            )))
-                            .child(
-                                XmlElement::new("instructions")
-                                    .text("Choose the nickname to reserve in this room."),
-                            )
-                            .child(xdata_value_field(
-                                "FORM_TYPE",
-                                "hidden",
-                                "http://jabber.org/protocol/muc#register",
-                            ))
-                            .child(
-                                XmlElement::new("field")
-                                    .attr("var", "muc#register_roomnick")
-                                    .attr("type", "text-single")
-                                    .child(XmlElement::new("required")),
-                            ),
-                    )
-                    .finish()
-            };
-            return Ok(Some(federated_iq_result(
-                &request.stanza,
-                &room_jid,
-                &actor_full_jid,
-                &payload,
-            )));
-        }
-        let action = match parse_federated_registration_action(&request.stanza.raw) {
-            Ok(action) => action,
-            Err(condition) => {
-                return Ok(federated_error(&request.stanza, from, "modify", condition));
-            }
-        };
-        let room = { room };
-        match action {
-            FederatedRegistrationAction::Remove => {
-                state.federated_muc_admit_mutation()?;
-                let operation_id = facts.id;
-                let outcome = state
-                    .muc_service()
-                    .mutate_local_cluster_registration(
-                        operation_id,
-                        room.id,
-                        room.room_epoch,
-                        room.config_version,
-                        &ClusterMucPrincipal::Federated {
-                            bare_jid: actor_bare_jid.clone(),
-                            authenticated_domain: authenticated_domain.to_owned(),
-                        },
-                        &actor_full_jid,
-                        None,
-                    )
-                    .await?;
-                return match outcome {
-                    ClusterMucRegistrationOutcome::Applied { .. }
-                    | ClusterMucRegistrationOutcome::Replay { .. } => {
-                        Ok(committed_registration_reply(
-                            state.wake_committed_muc_operation(operation_id),
-                            operation_id,
-                            &request.stanza,
-                            &room_jid,
-                            &actor_full_jid,
-                        )
-                        .await)
-                    }
-                    ClusterMucRegistrationOutcome::Conflict => {
-                        Ok(federated_error(&request.stanza, from, "cancel", "conflict"))
-                    }
-                    ClusterMucRegistrationOutcome::Outcast
-                    | ClusterMucRegistrationOutcome::NotAllowed => {
-                        Ok(federated_error(&request.stanza, from, "auth", "forbidden"))
-                    }
-                    ClusterMucRegistrationOutcome::Stale
-                    | ClusterMucRegistrationOutcome::Destroyed => Ok(federated_error(
-                        &request.stanza,
-                        from,
-                        "cancel",
-                        "item-not-found",
-                    )),
-                };
-            }
-            FederatedRegistrationAction::Register(nick) => {
-                state.federated_muc_admit_mutation()?;
-                let operation_id = facts.id;
-                let outcome = state
-                    .muc_service()
-                    .mutate_local_cluster_registration(
-                        operation_id,
-                        room.id,
-                        room.room_epoch,
-                        room.config_version,
-                        &ClusterMucPrincipal::Federated {
-                            bare_jid: actor_bare_jid.clone(),
-                            authenticated_domain: authenticated_domain.to_owned(),
-                        },
-                        &actor_full_jid,
-                        Some(&nick),
-                    )
-                    .await?;
-                return match outcome {
-                    ClusterMucRegistrationOutcome::Applied { .. }
-                    | ClusterMucRegistrationOutcome::Replay { .. } => {
-                        Ok(committed_registration_reply(
-                            state.wake_committed_muc_operation(operation_id),
-                            operation_id,
-                            &request.stanza,
-                            &room_jid,
-                            &actor_full_jid,
-                        )
-                        .await)
-                    }
-                    ClusterMucRegistrationOutcome::Conflict => {
-                        Ok(federated_error(&request.stanza, from, "cancel", "conflict"))
-                    }
-                    ClusterMucRegistrationOutcome::Outcast
-                    | ClusterMucRegistrationOutcome::NotAllowed => {
-                        Ok(federated_error(&request.stanza, from, "auth", "forbidden"))
-                    }
-                    ClusterMucRegistrationOutcome::Stale
-                    | ClusterMucRegistrationOutcome::Destroyed => Ok(federated_error(
-                        &request.stanza,
-                        from,
-                        "cancel",
-                        "item-not-found",
-                    )),
-                };
-            }
-        }
+        return registration::registration_iq(
+            state,
+            request,
+            &facts,
+            authenticated_domain,
+            &actor_full_jid,
+            &actor_bare_jid,
+            &room_jid,
+            room,
+            reserved_nick,
+        )
+        .await;
     }
 
     let own = if view_kind == MucRoomViewKind::Items {
@@ -821,6 +496,80 @@ async fn federated_muc_iq_owned(
             "feature-not-implemented",
         )),
     }
+}
+
+/// The disco#info answer for a room, from its configuration and the
+/// extensions this server enables.
+fn room_disco_info_payload(state: &impl MucHost, room: &MucRoom) -> String {
+    let mut payload = XmlElement::namespaced("query", "http://jabber.org/protocol/disco#info")
+        .child(
+            XmlElement::new("identity")
+                .attr("category", "conference")
+                .attr("type", "text")
+                .attr("name", room.title.as_deref().unwrap_or(&room.localpart)),
+        );
+    let mut features = vec![
+        "http://jabber.org/protocol/disco#info".to_owned(),
+        "http://jabber.org/protocol/disco#items".to_owned(),
+        "http://jabber.org/protocol/muc".to_owned(),
+        "http://jabber.org/protocol/rsm".to_owned(),
+        "urn:xmpp:sid:0".to_owned(),
+        "urn:xmpp:occupant-id:0".to_owned(),
+        "urn:xmpp:message-moderate:1".to_owned(),
+        "urn:xmpp:message-retract:1".to_owned(),
+        format!("muc_{}", if room.public { "public" } else { "hidden" }),
+        format!(
+            "muc_{}",
+            if room.persistent {
+                "persistent"
+            } else {
+                "temporary"
+            }
+        ),
+        format!(
+            "muc_{}",
+            if room.members_only {
+                "membersonly"
+            } else {
+                "open"
+            }
+        ),
+        format!(
+            "muc_{}",
+            if room.moderated {
+                "moderated"
+            } else {
+                "unmoderated"
+            }
+        ),
+        format!(
+            "muc_{}",
+            if room.non_anonymous {
+                "nonanonymous"
+            } else {
+                "semianonymous"
+            }
+        ),
+        format!(
+            "muc_{}",
+            if room.password_hash.is_some() {
+                "passwordprotected"
+            } else {
+                "unsecured"
+            }
+        ),
+    ];
+    if state.xmpp_extension_enabled(northstar_xep_0313::XEP_ID) {
+        features.push(northstar_xep_0313::DISCO_FEATURE_MAM.to_owned());
+        features.push(northstar_xep_0313::DISCO_FEATURE_MAM_EXTENDED.to_owned());
+    }
+    for feature in features {
+        payload.push_child(XmlElement::new("feature").attr("var", feature));
+    }
+    if state.xmpp_extension_enabled(northstar_xep_0199::XEP_ID) {
+        payload.push_child(XmlElement::new("feature").attr("var", northstar_xep_0199::NAMESPACE));
+    }
+    payload.finish()
 }
 
 fn federated_mam_occupancy_proof<L, S>(

@@ -6,6 +6,11 @@ use crate::federated_muc::message::archive_eligibility::{
 };
 use northstar_room_core::stanza::apply_muc_discussion_reflection;
 
+mod author_retraction;
+mod subject;
+
+use std::ops::ControlFlow;
+
 pub async fn muc_message(
     session: &impl MucSession,
     root: Node<'_, '_>,
@@ -330,185 +335,42 @@ pub async fn muc_message(
     let mut discussion_fanout = None;
     let mut live_audience = None;
     if let Some(target_id) = author_retraction {
-        let Some(original) = session
-            .host()
-            .muc_service()
-            .local_message_by_id(room.id, target_id)
-            .await?
-        else {
-            return Ok(MucAction::Send(muc_stanza_error(
-                root,
-                from,
-                "cancel",
-                "item-not-found",
-            )));
-        };
-        if canonical_bare_key(&original.sender_jid).ok().as_deref() != Some(actor_scope.as_str()) {
-            return Ok(MucAction::Send(muc_stanza_error(
-                root,
-                from,
-                "auth",
-                "forbidden",
-            )));
-        }
-        let Ok(original_document) = roxmltree::Document::parse(&original.stanza) else {
-            return Ok(MucAction::Send(muc_stanza_error(
-                root,
-                from,
-                "wait",
-                "internal-server-error",
-            )));
-        };
-        let original_root = original_document.root_element();
-        if original_root.tag_name().name() != "message"
-            || original_root.attribute("type") != Some("groupchat")
+        live_audience = match author_retraction::commit(
+            session,
+            root,
+            from,
+            &room,
+            &room_jid,
+            &own,
+            target_id,
+            &facts,
+            stable_id,
+            &actor_scope,
+            &rewritten,
+            actor_authority,
+        )
+        .await?
         {
-            return Ok(MucAction::Send(muc_stanza_error(
-                root,
-                from,
-                "modify",
-                "not-acceptable",
-            )));
-        }
-        let stamp = facts.at;
-        let retraction_message_id = root
-            .attribute("id")
-            .map(str::to_owned)
-            .unwrap_or_else(|| stable_id.to_string());
-        let tombstone = XmlElement::namespaced("message", "jabber:client")
-            .attr("from", original_root.attribute("from").unwrap_or(&room_jid))
-            .attr("to", &room_jid)
-            .attr("type", "groupchat")
-            .attr("id", original_root.attribute("id").unwrap_or_default())
-            .child(
-                XmlElement::namespaced("stanza-id", "urn:xmpp:sid:0")
-                    .attr("id", target_id)
-                    .attr("by", &room_jid),
-            )
-            .child(
-                XmlElement::namespaced("occupant-id", "urn:xmpp:occupant-id:0").attr(
-                    "id",
-                    muc_occupant_id(&room.occupant_id_secret, &original.sender_jid),
-                ),
-            )
-            .child(
-                XmlElement::namespaced("retracted", "urn:xmpp:message-retract:1")
-                    .attr("id", &retraction_message_id)
-                    .attr("stamp", stamp.format("%Y-%m-%dT%H:%M:%SZ")),
-            )
-            .finish();
-        session.enter_frame_stage(MucFrameStage::Admission);
-        let commit = session
-            .host()
-            .muc_service()
-            .execute_muc_live_retraction(MucRetractionCommand {
-                mutation: MucRetractionMutation {
-                    action_id: stable_id,
-                    room_id: room.id,
-                    target_id,
-                    expected_stanza: &original.stanza,
-                    actor_scope: &actor_scope,
-                    sender_jid: from,
-                    nick: &own.nick,
-                    tombstone: &tombstone,
-                    action_stanza: &rewritten,
-                    reason: None,
-                    kind: MucRetractionKind::Author,
-                    authority: actor_authority,
-                },
-            })
-            .await?;
-        match commit.outcome {
-            MucRetractionOutcome::Applied => live_audience = commit.audience,
-            MucRetractionOutcome::Unauthorized => {
-                return Ok(MucAction::Send(muc_stanza_error(
-                    root,
-                    from,
-                    "auth",
-                    "forbidden",
-                )));
-            }
-            MucRetractionOutcome::Conflict | MucRetractionOutcome::Stale => {
-                return Ok(MucAction::Send(muc_stanza_error(
-                    root, from, "cancel", "conflict",
-                )));
-            }
-        }
+            ControlFlow::Continue(audience) => audience,
+            ControlFlow::Break(action) => return Ok(action),
+        };
     } else if let Some(subject) = subject_command.as_deref() {
-        let service = session.host().muc_service();
-        let Some(actor_target) = service
-            .local_cluster_occupancy_target_by_nick(room.id, room.room_epoch, &own.nick)
-            .await?
-        else {
-            return Ok(MucAction::Send(muc_stanza_error(
-                root,
-                from,
-                "auth",
-                "forbidden",
-            )));
-        };
-        if actor_target.full_jid != own.full_jid
-            || actor_target.connection_uuid != own.connection_id
-        {
-            return Ok(MucAction::Send(muc_stanza_error(
-                root,
-                from,
-                "auth",
-                "forbidden",
-            )));
-        }
-        let (subject_stanza, subject_archive) =
-            cluster_subject_archive(&rewritten, &archive, eligible, room.logging_enabled);
-        let operation_id = northstar_room_application::muc_service::operation_id(
-            &serde_json::json!({
-                "kind":"subject","stream":session.connection_id(),"stanza_id":root.attribute("id"),
-                "room":room_jid,"actor":actor_target,"subject":subject,"archive":subject_archive.digest_archive
-            }),
-        )?;
-        session.enter_frame_stage(MucFrameStage::Admission);
-        match service
-            .set_local_cluster_subject(
-                operation_id,
-                room.room_epoch,
-                room.config_version,
-                &actor_target,
-                MucSubjectMutation {
-                    stanza_id: stable_id,
-                    room_id: room.id,
-                    actor_scope: &actor_scope,
-                    sender_jid: from,
-                    nick: &own.nick,
-                    subject,
-                    stanza: subject_stanza,
-                    encrypted,
-                },
-                subject_archive,
-            )
-            .await?
-        {
-            ClusterMucTransitionOutcome::Applied | ClusterMucTransitionOutcome::Replay => {}
-            ClusterMucTransitionOutcome::Unauthorized => {
-                return Ok(MucAction::Send(muc_stanza_error(
-                    root,
-                    from,
-                    "auth",
-                    "forbidden",
-                )));
-            }
-            _ => {
-                return Ok(MucAction::Send(muc_stanza_error(
-                    root, from, "cancel", "conflict",
-                )));
-            }
-        }
-        if let Err(error) = session
-            .host()
-            .wake_committed_muc_operation(operation_id)
-            .await
-        {
-            tracing::warn!(?error, %operation_id, "committed MUC subject wake failed; PostgreSQL outbox will catch up");
-        }
-        return Ok(MucAction::None);
+        return subject::change(
+            session,
+            root,
+            from,
+            &room,
+            &room_jid,
+            &own,
+            subject,
+            &rewritten,
+            &archive,
+            eligible,
+            stable_id,
+            &actor_scope,
+            encrypted,
+        )
+        .await;
     } else {
         let discussion = MucDiscussion {
             id: stable_id,

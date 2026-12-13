@@ -1503,7 +1503,8 @@ psql_as "$migrator_role" "$migrator_password" --command="
    );" >/dev/null
 
 # The MIX wake helper is also trigger-only.  Pre-account the disposable
-# recipient/event projection exactly, then let runtime insert and delete it.
+# recipient/event projection exactly, then let runtime insert, claim and delete
+# it through the 0196 capabilities.
 # Its two commit notifications prove both INSERT and DELETE DML paths execute
 # after direct EXECUTE has been removed; the reviewed drain returns the
 # authority ledger to its starting state.
@@ -1532,19 +1533,26 @@ INSERT INTO public.mix_delivery_events(
   '00000000-0000-0000-0000-00000000d134',
   'mix-trigger@ci.northstar.invalid','<message/>',NULL,FALSE,FALSE
 );
-INSERT INTO public.mix_delivery_recipients(
-  delivery_id,event_id,recipient_participant_id,recipient_jid,delivery_sequence
-) VALUES(
-  '00000000-0000-0000-0000-00000000d135',
+INSERT INTO public.mix_delivery_recipient_sequences(recipient_jid,next_sequence)
+VALUES('mix-trigger-runtime@ci.northstar.invalid',2);
+SELECT public.northstar_mix_delivery_recipients_insert(
   '00000000-0000-0000-0000-00000000d133',
-  '00000000-0000-0000-0000-00000000d136',
-  'mix-trigger-runtime@ci.northstar.invalid',1
+  ARRAY['00000000-0000-0000-0000-00000000d135']::uuid[],
+  ARRAY['00000000-0000-0000-0000-00000000d136']::uuid[],
+  ARRAY['mix-trigger-runtime@ci.northstar.invalid']::text[],
+  ARRAY[1]::int8[],ARRAY[NULL]::uuid[],NULL
 );
 COMMIT;
 SELECT 1;
 BEGIN;
-DELETE FROM public.mix_delivery_recipients
- WHERE delivery_id='00000000-0000-0000-0000-00000000d135';
+SELECT lease_token AS mix_trigger_lease
+  FROM public.northstar_mix_delivery_claim(128,65536,90)
+ WHERE delivery_id='00000000-0000-0000-0000-00000000d135' \gset
+SELECT pg_catalog.count(*) FROM public.northstar_mix_delivery_remove(
+  '00000000-0000-0000-0000-00000000d135',:'mix_trigger_lease'
+);
+DELETE FROM public.mix_delivery_recipient_sequences
+ WHERE recipient_jid='mix-trigger-runtime@ci.northstar.invalid';
 DELETE FROM public.mix_delivery_events
  WHERE event_id='00000000-0000-0000-0000-00000000d133';
 SELECT public.northstar_mix_delivery_capacity_drain();
@@ -4303,6 +4311,83 @@ PSQL
 )
 [[ "$retraction_capability_flow_ok" == 't' ]] \
   || fail '0194 runtime could not record and lock personal retraction evidence through its capabilities'
+
+mix_recipient_capability_acl_ok=$(control_psql --dbname="$database_name" --tuples-only --no-align <<'PSQL'
+SELECT pg_catalog.bool_and(
+         routine.prosecdef
+     AND routine.provolatile='v'
+     AND pg_catalog.pg_get_userbyid(routine.proowner)='northstar_migrator'
+     AND routine.proconfig=ARRAY['search_path=pg_catalog, public, pg_temp']::pg_catalog.text[]
+     AND pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
+     AND NOT EXISTS (
+       SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
+        WHERE acl.grantee=0 OR (acl.grantee<>routine.proowner AND NOT (
+          pg_catalog.pg_get_userbyid(acl.grantee)='northstar_runtime'
+          AND acl.privilege_type='EXECUTE' AND NOT acl.is_grantable
+        ))
+     ))
+   AND pg_catalog.has_table_privilege('northstar_runtime','public.mix_delivery_recipients','SELECT')
+   AND pg_catalog.has_table_privilege('northstar_runtime','public.mix_bosh_delivery_fences','SELECT')
+   AND NOT pg_catalog.has_table_privilege('northstar_runtime','public.mix_delivery_recipients','INSERT,UPDATE,DELETE,TRUNCATE')
+   AND NOT pg_catalog.has_table_privilege('northstar_runtime','public.mix_bosh_delivery_fences','INSERT,UPDATE,DELETE,TRUNCATE')
+  FROM pg_catalog.pg_proc routine
+ WHERE routine.oid IN (
+   'public.northstar_mix_delivery_recipients_insert(uuid,uuid[],uuid[],text[],int8[],uuid[],timestamptz[])'::pg_catalog.regprocedure,
+   'public.northstar_mix_delivery_lock(uuid,uuid)'::pg_catalog.regprocedure,
+   'public.northstar_mix_delivery_remove(uuid,uuid)'::pg_catalog.regprocedure,
+   'public.northstar_mix_delivery_renew(uuid,uuid,int8)'::pg_catalog.regprocedure,
+   'public.northstar_mix_delivery_rotate(uuid,uuid,uuid,int8)'::pg_catalog.regprocedure,
+   'public.northstar_mix_delivery_release(uuid,uuid,text)'::pg_catalog.regprocedure,
+   'public.northstar_mix_delivery_retry(uuid,uuid,int4,int8,int8,text)'::pg_catalog.regprocedure,
+   'public.northstar_mix_delivery_defer(uuid,uuid,int8,int8)'::pg_catalog.regprocedure,
+   'public.northstar_mix_delivery_wake(text)'::pg_catalog.regprocedure,
+   'public.northstar_mix_delivery_claim(int8,int8,int8)'::pg_catalog.regprocedure,
+   'public.northstar_mix_delivery_lease_expired(int8,int8)'::pg_catalog.regprocedure,
+   'public.northstar_mix_bosh_fence_lock(uuid,uuid,uuid,int8)'::pg_catalog.regprocedure,
+   'public.northstar_mix_bosh_fence_create(uuid,uuid,uuid,int8)'::pg_catalog.regprocedure,
+   'public.northstar_mix_bosh_fence_bind(uuid,uuid,int8,int8)'::pg_catalog.regprocedure,
+   'public.northstar_mix_bosh_fence_remove_expired(uuid)'::pg_catalog.regprocedure,
+   'public.northstar_mix_bosh_fence_release(uuid,uuid,uuid)'::pg_catalog.regprocedure,
+   'public.northstar_mix_bosh_fences_lock_session(uuid)'::pg_catalog.regprocedure,
+   'public.northstar_mix_bosh_fences_renew(uuid,int8)'::pg_catalog.regprocedure);
+PSQL
+)
+[[ "$mix_recipient_capability_acl_ok" == 't' ]] \
+  || fail '0196 MIX delivery capabilities or table grants are not runtime-only and read-only'
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime raw MIX recipient insertion' \
+  "INSERT INTO public.mix_delivery_recipients(delivery_id) SELECT '00000000-0000-4000-8000-000000000196'::uuid WHERE false"
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime raw MIX recipient lease update' \
+  'UPDATE public.mix_delivery_recipients SET lease_token=NULL WHERE false'
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime raw MIX recipient lock' \
+  'SELECT delivery_id FROM public.mix_delivery_recipients WHERE false FOR UPDATE'
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime raw MIX BOSH fence deletion' \
+  'DELETE FROM public.mix_bosh_delivery_fences WHERE false'
+mix_recipient_capability_flow_ok=$(psql_as "$runtime_role" "$runtime_password" \
+  --quiet --tuples-only --no-align <<'PSQL'
+BEGIN;
+SELECT public.northstar_mix_delivery_wake('nobody@ci.northstar.invalid')=0
+   AND NOT public.northstar_mix_delivery_renew(
+             '00000000-0000-4000-8000-000000000196','00000000-0000-4000-8000-0000000001a6',90)
+   AND (SELECT pg_catalog.count(*)=0
+          FROM public.northstar_mix_delivery_lock('00000000-0000-4000-8000-000000000196',NULL))
+   AND (SELECT pg_catalog.count(*)=0
+          FROM public.northstar_mix_bosh_fence_lock('00000000-0000-4000-8000-000000000196',NULL,NULL,NULL))
+   AND NOT public.northstar_mix_bosh_fence_create(
+             '00000000-0000-4000-8000-000000000196','00000000-0000-4000-8000-0000000001a6',
+             '00000000-0000-4000-8000-0000000001b6',30)
+   AND public.northstar_mix_bosh_fences_renew('00000000-0000-4000-8000-0000000001b6',30)=0;
+ROLLBACK;
+PSQL
+)
+[[ "$mix_recipient_capability_flow_ok" == 't' ]] \
+  || fail '0196 runtime could not use the MIX delivery capabilities'
 
 xep0133_state_acl_ok=$(control_psql --dbname="$database_name" --tuples-only --no-align <<'PSQL'
 SELECT NOT EXISTS (

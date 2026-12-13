@@ -47,6 +47,8 @@ run_exact_ignored \
 
 run_exact_ignored \
   room::mix_delivery_route_wake::an_expired_unowned_head_blocks_until_terminalized
+run_exact_ignored \
+  room::mix_delivery_capabilities::mix_delivery_capabilities_refuse_out_of_order_and_foreign_writes
 
 run_exact_ignored \
   room::mix_muc::mirror_link_is_common_owner_only_one_to_one_and_idempotent

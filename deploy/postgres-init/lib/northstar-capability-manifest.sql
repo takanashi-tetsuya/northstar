@@ -14,7 +14,7 @@ CREATE TEMPORARY TABLE northstar_capability_manifest (
   workload pg_catalog.text NOT NULL
     CHECK (workload IN ('runtime','storage','command','private')),
   origin pg_catalog.text NOT NULL
-    CHECK (origin IN ('baseline-0111','0112','0113','0114','0126','0127','0128','0131','0144','0145','0146','0149','0150','0151','0153','0154','0155','0156','0157','0161','0162','0170','0171','0173','0174','0175','0176','0177','0178','0179','0180','0181','0182','0183','0184','0185','0187','0188','0193','0194'))
+    CHECK (origin IN ('baseline-0111','0112','0113','0114','0126','0127','0128','0131','0144','0145','0146','0149','0150','0151','0153','0154','0155','0156','0157','0161','0162','0170','0171','0173','0174','0175','0176','0177','0178','0179','0180','0181','0182','0183','0184','0185','0187','0188','0193','0194','0196'))
 );
 
 INSERT INTO pg_temp.northstar_capability_manifest(signature,workload,origin)
@@ -277,7 +277,25 @@ VALUES
   ('northstar_personal_retraction_projections_record(uuid,uuid[],uuid[])','runtime','0194'),
   ('northstar_personal_retraction_intent_bind_c2s(uuid,uuid)','runtime','0194'),
   ('northstar_personal_retraction_intent_bind_s2s(uuid,uuid)','runtime','0194'),
-  ('northstar_personal_retraction_intents_expire(int8)','runtime','0194');
+  ('northstar_personal_retraction_intents_expire(int8)','runtime','0194'),
+  ('northstar_mix_delivery_recipients_insert(uuid,uuid[],uuid[],text[],int8[],uuid[],timestamptz[])','runtime','0196'),
+  ('northstar_mix_delivery_lock(uuid,uuid)','runtime','0196'),
+  ('northstar_mix_delivery_remove(uuid,uuid)','runtime','0196'),
+  ('northstar_mix_delivery_renew(uuid,uuid,int8)','runtime','0196'),
+  ('northstar_mix_delivery_rotate(uuid,uuid,uuid,int8)','runtime','0196'),
+  ('northstar_mix_delivery_release(uuid,uuid,text)','runtime','0196'),
+  ('northstar_mix_delivery_retry(uuid,uuid,int4,int8,int8,text)','runtime','0196'),
+  ('northstar_mix_delivery_defer(uuid,uuid,int8,int8)','runtime','0196'),
+  ('northstar_mix_delivery_wake(text)','runtime','0196'),
+  ('northstar_mix_delivery_claim(int8,int8,int8)','runtime','0196'),
+  ('northstar_mix_delivery_lease_expired(int8,int8)','runtime','0196'),
+  ('northstar_mix_bosh_fence_lock(uuid,uuid,uuid,int8)','runtime','0196'),
+  ('northstar_mix_bosh_fence_create(uuid,uuid,uuid,int8)','runtime','0196'),
+  ('northstar_mix_bosh_fence_bind(uuid,uuid,int8,int8)','runtime','0196'),
+  ('northstar_mix_bosh_fence_remove_expired(uuid)','runtime','0196'),
+  ('northstar_mix_bosh_fence_release(uuid,uuid,uuid)','runtime','0196'),
+  ('northstar_mix_bosh_fences_lock_session(uuid)','runtime','0196'),
+  ('northstar_mix_bosh_fences_renew(uuid,int8)','runtime','0196');
 
 -- Complete, positive table-level privilege manifest for the runtime login.
 -- Every final public application table (plus sqlx's ledger) appears exactly
@@ -396,7 +414,7 @@ VALUES
   -- MIX leases have a distinct primary-key and acknowledgement authority from
   -- C2S offline messages.  Its BOSH hand-off fence therefore remains a
   -- separate runtime relation rather than widening `bosh_delivery_fences`.
-  ('mix_bosh_delivery_fences',TRUE,TRUE,TRUE,TRUE,'0135'),
+  ('mix_bosh_delivery_fences',TRUE,FALSE,FALSE,FALSE,'0135'),
   ('mix_cluster_delivery_fences',TRUE,TRUE,TRUE,TRUE,'0137'),
   ('pubsub_event_streams',TRUE,TRUE,TRUE,TRUE,'0085'),
   ('pubsub_event_outbox_capacity',TRUE,TRUE,TRUE,TRUE,'0085'),
@@ -453,7 +471,7 @@ VALUES
   ('cluster_session_routes',FALSE,FALSE,FALSE,FALSE,'0112'),
   ('mix_business_intents',TRUE,TRUE,TRUE,TRUE,'0118'),
   ('mix_delivery_events',TRUE,TRUE,TRUE,TRUE,'0120'),
-  ('mix_delivery_recipients',TRUE,TRUE,TRUE,TRUE,'0120'),
+  ('mix_delivery_recipients',TRUE,FALSE,FALSE,FALSE,'0120'),
   ('mix_delivery_recipient_sequences',TRUE,TRUE,TRUE,TRUE,'0120'),
   ('mix_delivery_capacity',TRUE,TRUE,TRUE,TRUE,'0120'),
   ('mix_delivery_dead_letters',TRUE,TRUE,TRUE,TRUE,'0120'),

@@ -282,19 +282,15 @@ async fn empty_delivery_claim_preserves_database_authority_errors() -> Result<()
             .execute(&pool).await?;
         assert_claim_sqlstate(claim_as_monitor(&pool).await?, "42501")?;
 
-        sqlx::query("GRANT UPDATE(lease_token,lease_until) ON mix_delivery_recipients TO pg_monitor")
-            .execute(&pool).await?;
-        // FOR UPDATE also requires authority-table UPDATE permission.
-        assert_claim_sqlstate(claim_as_monitor(&pool).await?, "42501")?;
-        sqlx::query("GRANT UPDATE(next_sequence) ON mix_delivery_recipient_sequences TO pg_monitor")
-            .execute(&pool).await?;
-        // Legal column grants must still succeed through the original SQL.
-        anyhow::ensure!(claim_as_monitor(&pool).await??.is_empty());
-
+        // Since migration 0196 the claim runs through a capability, so the
+        // caller needs EXECUTE on it and no write grant on the queue tables.
         sqlx::query("GRANT UPDATE ON mix_delivery_recipients,mix_delivery_recipient_sequences TO pg_monitor")
             .execute(&pool).await?;
+        assert_claim_sqlstate(claim_as_monitor(&pool).await?, "42501")?;
+        sqlx::query("GRANT EXECUTE ON FUNCTION northstar_mix_delivery_claim(int8,int8,int8) TO pg_monitor")
+            .execute(&pool).await?;
         anyhow::ensure!(claim_as_monitor(&pool).await??.is_empty());
-        sqlx::query("REVOKE SELECT ON mix_delivery_events FROM pg_monitor")
+        sqlx::query("REVOKE EXECUTE ON FUNCTION northstar_mix_delivery_claim(int8,int8,int8) FROM pg_monitor")
             .execute(&pool).await?;
         assert_claim_sqlstate(claim_as_monitor(&pool).await?, "42501")?;
         Ok(())

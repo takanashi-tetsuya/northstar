@@ -28,18 +28,12 @@ pub async fn renew_mix_delivery_lease_inner(
     let entered = observation
         .map(|request| request.enter_statement())
         .transpose()?;
-    let renewed = sqlx::query(
-        "UPDATE mix_delivery_recipients
-            SET lease_until=clock_timestamp()+make_interval(secs=>$3)
-          WHERE delivery_id=$1 AND lease_token=$2 AND lease_until>clock_timestamp()",
-    )
-    .bind(delivery_id)
-    .bind(lease_token)
-    .bind(MIX_DELIVERY_LEASE_SECONDS)
-    .execute(pool)
-    .await?
-    .rows_affected()
-        == 1;
+    let renewed: bool = sqlx::query_scalar("SELECT northstar_mix_delivery_renew($1,$2,$3)")
+        .bind(delivery_id)
+        .bind(lease_token)
+        .bind(MIX_DELIVERY_LEASE_SECONDS)
+        .fetch_one(pool)
+        .await?;
     if let Some(request) = observation {
         request.received(
             entered.expect("observed renewal entered its statement"),
@@ -171,9 +165,7 @@ pub async fn retry_mix_delivery_inner(
     let mut transaction = pool.begin().await?;
     let row = sqlx::query(
         "SELECT attempt_count,route_wake_generation
-           FROM mix_delivery_recipients
-          WHERE delivery_id=$1 AND lease_token=$2
-          FOR UPDATE",
+           FROM northstar_mix_delivery_lock($1,$2)",
     )
     .bind(delivery_id)
     .bind(lease_token)
@@ -202,20 +194,15 @@ pub async fn retry_mix_delivery_inner(
             // grants the verified route exactly one new claimed delivery; a
             // subsequent failure without another wake follows the ordinary
             // terminal branch below.
-            let released = sqlx::query(
-                "UPDATE mix_delivery_recipients
-                    SET next_attempt_at=clock_timestamp(),
-                        lease_token=NULL,lease_until=NULL,last_error=left($3,2048)
-                  WHERE delivery_id=$1 AND lease_token=$2",
-            )
-            .bind(delivery_id)
-            .bind(lease_token)
-            .bind(error)
-            .execute(&mut *transaction)
-            .await?
-            .rows_affected();
+            let released: bool =
+                sqlx::query_scalar("SELECT northstar_mix_delivery_release($1,$2,$3)")
+                    .bind(delivery_id)
+                    .bind(lease_token)
+                    .bind(error)
+                    .fetch_one(&mut *transaction)
+                    .await?;
             anyhow::ensure!(
-                released == 1,
+                released,
                 "MIX route-woken retry lost its locked delivery fence"
             );
             MixDeliveryRetryOutcome::RouteWokenAtAttemptLimit
@@ -238,27 +225,18 @@ pub async fn retry_mix_delivery_inner(
         // A capacity/route wake can commit after this worker claimed the row
         // but before it releases the lease. The row lock above makes this
         // comparison the same durable observation used for terminal routing.
-        let released = sqlx::query(
-            "UPDATE mix_delivery_recipients
-                SET attempt_count=$3,
-                    next_attempt_at=CASE
-                        WHEN route_wake_generation<>$4 THEN clock_timestamp()
-                        ELSE clock_timestamp()+make_interval(secs=>$5)
-                    END,
-                    lease_token=NULL,lease_until=NULL,last_error=left($6,2048)
-              WHERE delivery_id=$1 AND lease_token=$2",
-        )
-        .bind(delivery_id)
-        .bind(lease_token)
-        .bind(next_attempt)
-        .bind(route_wake_generation)
-        .bind(delay)
-        .bind(error)
-        .execute(&mut *transaction)
-        .await?
-        .rows_affected();
+        let released: bool =
+            sqlx::query_scalar("SELECT northstar_mix_delivery_retry($1,$2,$3,$4,$5,$6)")
+                .bind(delivery_id)
+                .bind(lease_token)
+                .bind(next_attempt)
+                .bind(route_wake_generation)
+                .bind(delay)
+                .bind(error)
+                .fetch_one(&mut *transaction)
+                .await?;
         anyhow::ensure!(
-            released == 1,
+            released,
             "MIX non-terminal retry lost its locked delivery fence"
         );
         MixDeliveryRetryOutcome::Retried
@@ -337,23 +315,13 @@ pub async fn defer_mix_delivery_inner(
     let entered = observation
         .map(|request| request.enter_statement())
         .transpose()?;
-    let updated = sqlx::query(
-        "UPDATE mix_delivery_recipients
-            SET next_attempt_at=CASE
-                    WHEN route_wake_generation<>$3 THEN clock_timestamp()
-                    ELSE clock_timestamp()+make_interval(secs=>$4)
-                END,
-                lease_token=NULL,lease_until=NULL
-          WHERE delivery_id=$1 AND lease_token=$2",
-    )
-    .bind(delivery_id)
-    .bind(lease_token)
-    .bind(route_wake_generation)
-    .bind(delay_seconds.clamp(1, 30))
-    .execute(pool)
-    .await?
-    .rows_affected()
-        == 1;
+    let updated: bool = sqlx::query_scalar("SELECT northstar_mix_delivery_defer($1,$2,$3,$4)")
+        .bind(delivery_id)
+        .bind(lease_token)
+        .bind(route_wake_generation)
+        .bind(delay_seconds.clamp(1, 30))
+        .fetch_one(pool)
+        .await?;
     if let Some(request) = observation {
         request.received(
             entered.expect("observed defer entered its statement"),
@@ -390,27 +358,11 @@ pub async fn commit_mix_worker_settlement(
 /// Increment its wake epoch even while leased so the current owner cannot
 /// overwrite the wake with a recovery delay. Delivery still requires a fenced claim.
 pub async fn wake_mix_delivery_recipient(pool: &PgPool, recipient_jid: &str) -> Result<u64> {
-    let updated = sqlx::query(
-        "UPDATE mix_delivery_recipients AS recipient
-            SET route_wake_generation=route_wake_generation+1,
-                next_attempt_at=CASE
-                    WHEN recipient.lease_token IS NULL
-                        THEN clock_timestamp()
-                    ELSE recipient.next_attempt_at
-                END
-          WHERE recipient.recipient_jid=$1
-            AND NOT EXISTS(
-                SELECT 1
-                 FROM mix_delivery_recipients AS earlier
-                 WHERE earlier.recipient_jid=recipient.recipient_jid
-                   AND earlier.delivery_sequence < recipient.delivery_sequence
-            )",
-    )
-    .bind(recipient_jid)
-    .execute(pool)
-    .await?
-    .rows_affected();
-    Ok(updated)
+    let updated: i64 = sqlx::query_scalar("SELECT northstar_mix_delivery_wake($1)")
+        .bind(recipient_jid)
+        .fetch_one(pool)
+        .await?;
+    u64::try_from(updated).context("MIX recipient wake count is negative")
 }
 
 pub async fn mix_delivery_dead_letters(
@@ -590,21 +542,25 @@ pub async fn requeue_mix_delivery_dead_letter(pool: &PgPool, dead_letter_id: Uui
     .bind(&recipient_jid)
     .fetch_one(&mut *transaction)
     .await?;
-    sqlx::query(
-        "INSERT INTO mix_delivery_recipients(
-             delivery_id,event_id,recipient_participant_id,recipient_jid,
-             delivery_sequence,attempt_count,next_attempt_at,created_at,recipient_local_user_id
-         ) VALUES($1,$2,$3,$4,$5,0,clock_timestamp(),$6,$7)",
+    let inserted: i64 = sqlx::query_scalar(
+        "SELECT northstar_mix_delivery_recipients_insert(
+             $1,ARRAY[$2]::uuid[],ARRAY[$3]::uuid[],ARRAY[$4]::text[],
+             ARRAY[$5]::int8[],ARRAY[$6]::uuid[],ARRAY[$7]::timestamptz[]
+         )",
     )
-    .bind(delivery_id)
     .bind(event_id)
+    .bind(delivery_id)
     .bind(row.get::<Uuid, _>("recipient_participant_id"))
     .bind(&recipient_jid)
     .bind(delivery_sequence)
-    .bind(row.get::<DateTime<Utc>, _>("original_created_at"))
     .bind(row.get::<Option<Uuid>, _>("recipient_local_user_id"))
-    .execute(&mut *transaction)
+    .bind(row.get::<DateTime<Utc>, _>("original_created_at"))
+    .fetch_one(&mut *transaction)
     .await?;
+    anyhow::ensure!(
+        inserted == 1,
+        "MIX dead-letter requeue did not insert its recipient"
+    );
     // Capacity is reserved after the complete recoverable projection exists;
     // a rejection rolls the projection and sequence update back atomically.
     reserve_mix_delivery_capacity_tx(&mut transaction, &delivery_fence, &capacity_deltas).await?;

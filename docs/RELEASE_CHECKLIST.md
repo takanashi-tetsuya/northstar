@@ -374,13 +374,16 @@ and Docker artifacts and their provenance. They do not repeat source CI.
 - [ ] Apply [migration `0194`](../migrations/0194_personal_retraction_capabilities.sql),
   which moves personal retraction writes behind capabilities; reconcile exact
   grants and upgrade every node together.
+- [ ] Apply [migration `0196`](../migrations/0196_mix_delivery_recipient_capabilities.sql),
+  which moves MIX delivery recipient and BOSH fence writes behind runtime
+  capabilities; reconcile exact grants and upgrade every node together.
 - [ ] Apply [migration `0195`](../migrations/0195_muc_nick_comparison_keys.sql),
   which adds MUC nickname comparison keys; its index builds block writes to
   the MUC affiliation and occupancy tables while they run, and `migrate` then
   fills the keys of existing rows.
 - [ ] Run `cargo run --release --locked -- migrate` using only the migrator
-  identity and verify all 194 migrations from `0001` through the current
-  repository maximum `0195`, with `0021` as the sole intentional gap.
+  identity and verify all 195 migrations from `0001` through the current
+  repository maximum `0196`, with `0021` as the sole intentional gap.
 - [ ] Start the final runtime identity and prove startup performs only ledger,
   checksum and authority verification.
 - [ ] Budget one additional PostgreSQL connection per process for the

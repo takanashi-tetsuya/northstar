@@ -1094,3 +1094,22 @@ delivery or S2S outbox owner once, and only when the intent requested it, and
 past their replay window that no delivery or outbox row still owns.
 [Migration `0195`](../migrations/0195_muc_nick_comparison_keys.sql)
 adds columns and indexes only and changes no grant.
+[Migration `0196`](../migrations/0196_mix_delivery_recipient_capabilities.sql)
+moves the MIX delivery recipients and their BOSH response fences behind
+eighteen runtime capabilities, and runtime keeps only `SELECT` on
+`mix_delivery_recipients` and `mix_bosh_delivery_fences`. Both tables move
+together because every BOSH fence writer also rewrites the exact recipient
+lease in the same transaction. `northstar_mix_delivery_recipients_insert`
+accepts a recipient only at the newest sequence its ordering authority has
+allocated. Every lease change (`renew`, `rotate`, `release`, `retry`, `defer`,
+`remove`) needs the exact lease token; a lease lasts at most 300 seconds, a
+rotation always issues a new token, a retry advances the stored attempt count
+by exactly one below the limit of 20, and a deferral waits at most 30 seconds.
+`northstar_mix_delivery_claim` and `northstar_mix_delivery_lease_expired` are
+the worker claim and the retention lease, with their batch bounds, and
+`northstar_mix_delivery_lock` and the two BOSH fence lock functions are the
+locking reads. `northstar_mix_bosh_fence_create` fences only a recipient whose
+exact lease is live, `northstar_mix_bosh_fence_bind` keeps a fence's first
+response binding, and a fence is removed only by its owning session and token
+(`northstar_mix_bosh_fence_release`) or after it expired
+(`northstar_mix_bosh_fence_remove_expired`).

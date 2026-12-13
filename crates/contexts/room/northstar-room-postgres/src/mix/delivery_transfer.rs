@@ -63,16 +63,11 @@ pub async fn transfer_mix_delivery_to_cluster(
     let ttl_seconds = i64::try_from(ttl_seconds.clamp(1, 300))
         .context("MIX cluster hand-off TTL is too large")?;
     let mut transaction = pool.begin().await?;
-    let recipient = sqlx::query(
-        "SELECT lease_until>clock_timestamp() AS active
-           FROM mix_delivery_recipients
-          WHERE delivery_id=$1 AND lease_token=$2
-          FOR UPDATE",
-    )
-    .bind(source.delivery_id)
-    .bind(source.lease_token)
-    .fetch_optional(&mut *transaction)
-    .await?;
+    let recipient = sqlx::query("SELECT active FROM northstar_mix_delivery_lock($1,$2)")
+        .bind(source.delivery_id)
+        .bind(source.lease_token)
+        .fetch_optional(&mut *transaction)
+        .await?;
     let Some(recipient) = recipient else {
         anyhow::bail!("MIX lease changed before cluster hand-off");
     };
@@ -131,20 +126,14 @@ pub async fn transfer_mix_delivery_to_cluster(
         delivery_id: source.delivery_id,
         lease_token: Uuid::new_v4(),
     };
-    let updated = sqlx::query(
-        "UPDATE mix_delivery_recipients
-            SET lease_token=$3,
-                lease_until=clock_timestamp()+make_interval(secs=>$4)
-          WHERE delivery_id=$1 AND lease_token=$2",
-    )
-    .bind(source.delivery_id)
-    .bind(source.lease_token)
-    .bind(transferred.lease_token)
-    .bind(ttl_seconds)
-    .execute(&mut *transaction)
-    .await?
-    .rows_affected();
-    anyhow::ensure!(updated == 1, "MIX lease changed during cluster hand-off");
+    let updated: bool = sqlx::query_scalar("SELECT northstar_mix_delivery_rotate($1,$2,$3,$4)")
+        .bind(source.delivery_id)
+        .bind(source.lease_token)
+        .bind(transferred.lease_token)
+        .bind(ttl_seconds)
+        .fetch_one(&mut *transaction)
+        .await?;
+    anyhow::ensure!(updated, "MIX lease changed during cluster hand-off");
     let inserted = sqlx::query(
         "WITH owned(at) AS (SELECT clock_timestamp())
          INSERT INTO mix_cluster_delivery_fences(
@@ -177,13 +166,10 @@ pub async fn release_mix_cluster_delivery(
     request_id: Uuid,
 ) -> Result<bool> {
     let mut transaction = pool.begin().await?;
-    let recipient = sqlx::query(
-        "SELECT lease_token FROM mix_delivery_recipients
-          WHERE delivery_id=$1 FOR UPDATE",
-    )
-    .bind(source.delivery_id)
-    .fetch_optional(&mut *transaction)
-    .await?;
+    let recipient = sqlx::query("SELECT lease_token FROM northstar_mix_delivery_lock($1,NULL)")
+        .bind(source.delivery_id)
+        .fetch_optional(&mut *transaction)
+        .await?;
     let Some(recipient) = recipient else {
         transaction.commit().await?;
         return Ok(false);
@@ -209,18 +195,13 @@ pub async fn release_mix_cluster_delivery(
         transaction.commit().await?;
         return Ok(false);
     }
-    let released = sqlx::query(
-        "UPDATE mix_delivery_recipients
-            SET lease_token=NULL,lease_until=NULL,next_attempt_at=clock_timestamp(),
-                last_error='remote cluster transport did not establish ownership'
-          WHERE delivery_id=$1 AND lease_token=$2",
-    )
-    .bind(source.delivery_id)
-    .bind(source.lease_token)
-    .execute(&mut *transaction)
-    .await?
-    .rows_affected();
-    anyhow::ensure!(released == 1, "MIX cluster hand-off lost its recipient row");
+    let released: bool = sqlx::query_scalar("SELECT northstar_mix_delivery_release($1,$2,$3)")
+        .bind(source.delivery_id)
+        .bind(source.lease_token)
+        .bind("remote cluster transport did not establish ownership")
+        .fetch_one(&mut *transaction)
+        .await?;
+    anyhow::ensure!(released, "MIX cluster hand-off lost its recipient row");
     let deleted = sqlx::query(
         "DELETE FROM mix_cluster_delivery_fences
           WHERE delivery_id=$1 AND lease_token=$2 AND node_id=$3 AND request_id=$4",
@@ -250,16 +231,11 @@ pub async fn fence_mix_socket_write(
     source: northstar_delivery_core::MixDelivery,
 ) -> Result<northstar_delivery_core::MixDelivery> {
     let mut transaction = pool.begin().await?;
-    let recipient = sqlx::query(
-        "SELECT lease_until>clock_timestamp() AS active
-           FROM mix_delivery_recipients
-          WHERE delivery_id=$1 AND lease_token=$2
-          FOR UPDATE",
-    )
-    .bind(source.delivery_id)
-    .bind(source.lease_token)
-    .fetch_optional(&mut *transaction)
-    .await?;
+    let recipient = sqlx::query("SELECT active FROM northstar_mix_delivery_lock($1,$2)")
+        .bind(source.delivery_id)
+        .bind(source.lease_token)
+        .fetch_optional(&mut *transaction)
+        .await?;
     let Some(recipient) = recipient else {
         anyhow::bail!("MIX lease changed before direct socket fencing");
     };
@@ -301,21 +277,15 @@ pub async fn fence_mix_socket_write(
         delivery_id: source.delivery_id,
         lease_token: Uuid::new_v4(),
     };
-    let updated = sqlx::query(
-        "UPDATE mix_delivery_recipients
-            SET lease_token=$3,
-                lease_until=clock_timestamp()+make_interval(secs=>$4)
-          WHERE delivery_id=$1 AND lease_token=$2",
-    )
-    .bind(source.delivery_id)
-    .bind(source.lease_token)
-    .bind(fenced.lease_token)
-    .bind(MIX_SOCKET_WRITE_FENCE_SECONDS)
-    .execute(&mut *transaction)
-    .await?
-    .rows_affected();
+    let updated: bool = sqlx::query_scalar("SELECT northstar_mix_delivery_rotate($1,$2,$3,$4)")
+        .bind(source.delivery_id)
+        .bind(source.lease_token)
+        .bind(fenced.lease_token)
+        .bind(MIX_SOCKET_WRITE_FENCE_SECONDS)
+        .fetch_one(&mut *transaction)
+        .await?;
     anyhow::ensure!(
-        updated == 1,
+        updated,
         "MIX lease changed while direct socket fencing was committed"
     );
     transaction.commit().await?;
@@ -337,16 +307,11 @@ pub async fn transfer_mix_delivery_to_bosh(
     let ttl_seconds =
         i64::try_from(ttl_seconds.clamp(1, 300)).context("MIX BOSH hand-off TTL is too large")?;
     let mut transaction = pool.begin().await?;
-    let recipient = sqlx::query(
-        "SELECT lease_until>clock_timestamp() AS active
-           FROM mix_delivery_recipients
-          WHERE delivery_id=$1 AND lease_token=$2
-          FOR UPDATE",
-    )
-    .bind(source.delivery_id)
-    .bind(source.lease_token)
-    .fetch_optional(&mut *transaction)
-    .await?;
+    let recipient = sqlx::query("SELECT active FROM northstar_mix_delivery_lock($1,$2)")
+        .bind(source.delivery_id)
+        .bind(source.lease_token)
+        .fetch_optional(&mut *transaction)
+        .await?;
     let Some(recipient) = recipient else {
         anyhow::bail!("MIX lease changed before BOSH ownership transfer");
     };
@@ -372,10 +337,8 @@ pub async fn transfer_mix_delivery_to_bosh(
     );
     consume_mix_cluster_delivery_fence_tx(&mut transaction, source).await?;
     let existing = sqlx::query(
-        "SELECT session_id,expires_at>clock_timestamp() AS active
-           FROM mix_bosh_delivery_fences
-          WHERE delivery_id=$1
-          FOR UPDATE",
+        "SELECT session_id,active
+           FROM northstar_mix_bosh_fence_lock($1,NULL,NULL,NULL)",
     )
     .bind(source.delivery_id)
     .fetch_optional(&mut *transaction)
@@ -385,47 +348,40 @@ pub async fn transfer_mix_delivery_to_bosh(
             !existing.try_get::<bool, _>("active")?,
             "MIX delivery is already owned by an active BOSH response"
         );
-        sqlx::query("DELETE FROM mix_bosh_delivery_fences WHERE delivery_id=$1")
-            .bind(source.delivery_id)
-            .execute(&mut *transaction)
-            .await?;
+        let removed: bool =
+            sqlx::query_scalar("SELECT northstar_mix_bosh_fence_remove_expired($1)")
+                .bind(source.delivery_id)
+                .fetch_one(&mut *transaction)
+                .await?;
+        anyhow::ensure!(
+            removed,
+            "expired MIX BOSH fence changed during BOSH ownership transfer"
+        );
     }
     let transferred = northstar_delivery_core::MixDelivery {
         delivery_id: source.delivery_id,
         lease_token: Uuid::new_v4(),
     };
-    let updated = sqlx::query(
-        "UPDATE mix_delivery_recipients
-            SET lease_token=$3,
-                lease_until=clock_timestamp()+make_interval(secs=>$4)
-          WHERE delivery_id=$1 AND lease_token=$2",
-    )
-    .bind(source.delivery_id)
-    .bind(source.lease_token)
-    .bind(transferred.lease_token)
-    .bind(ttl_seconds)
-    .execute(&mut *transaction)
-    .await?
-    .rows_affected();
+    let updated: bool = sqlx::query_scalar("SELECT northstar_mix_delivery_rotate($1,$2,$3,$4)")
+        .bind(source.delivery_id)
+        .bind(source.lease_token)
+        .bind(transferred.lease_token)
+        .bind(ttl_seconds)
+        .fetch_one(&mut *transaction)
+        .await?;
     anyhow::ensure!(
-        updated == 1,
+        updated,
         "MIX lease changed while BOSH ownership was being transferred"
     );
-    let inserted = sqlx::query(
-        "WITH owned(at) AS (SELECT clock_timestamp())
-         INSERT INTO mix_bosh_delivery_fences(
-            delivery_id,lease_token,session_id,first_owned_at,expires_at
-         ) SELECT $1,$2,$3,owned.at,owned.at+make_interval(secs=>$4) FROM owned",
-    )
-    .bind(transferred.delivery_id)
-    .bind(transferred.lease_token)
-    .bind(session_id)
-    .bind(ttl_seconds)
-    .execute(&mut *transaction)
-    .await?
-    .rows_affected();
+    let inserted: bool = sqlx::query_scalar("SELECT northstar_mix_bosh_fence_create($1,$2,$3,$4)")
+        .bind(transferred.delivery_id)
+        .bind(transferred.lease_token)
+        .bind(session_id)
+        .bind(ttl_seconds)
+        .fetch_one(&mut *transaction)
+        .await?;
     anyhow::ensure!(
-        inserted == 1,
+        inserted,
         "MIX BOSH ownership transfer did not create its fence"
     );
     // A lost response after entering COMMIT leaves the whole transfer

@@ -156,25 +156,37 @@ pub async fn enqueue_mix_deliveries_tx_with_facts(
         "duplicate MIX delivery recipient"
     );
 
-    let mut builder = QueryBuilder::<Postgres>::new(
-        "INSERT INTO mix_delivery_recipients(delivery_id,event_id,recipient_participant_id,recipient_jid,delivery_sequence,recipient_local_user_id) ",
+    let mut delivery_ids = Vec::with_capacity(projected_recipients.len());
+    let mut participant_ids = Vec::with_capacity(projected_recipients.len());
+    let mut jids = Vec::with_capacity(projected_recipients.len());
+    let mut delivery_sequences = Vec::with_capacity(projected_recipients.len());
+    let mut local_accounts = Vec::with_capacity(projected_recipients.len());
+    for (delivery_id, recipient) in &projected_recipients {
+        delivery_ids.push(*delivery_id);
+        participant_ids.push(recipient.participant_id);
+        jids.push(recipient.jid.as_str());
+        delivery_sequences.push(
+            *sequences
+                .get(&recipient.jid)
+                .expect("every normalized MIX recipient has a sequence"),
+        );
+        local_accounts.push(accounts[&recipient.jid]);
+    }
+    let inserted: i64 = sqlx::query_scalar(
+        "SELECT northstar_mix_delivery_recipients_insert($1,$2,$3,$4,$5,$6,NULL)",
+    )
+    .bind(event_id)
+    .bind(&delivery_ids)
+    .bind(&participant_ids)
+    .bind(&jids)
+    .bind(&delivery_sequences)
+    .bind(&local_accounts)
+    .fetch_one(&mut **transaction)
+    .await?;
+    anyhow::ensure!(
+        usize::try_from(inserted).ok() == Some(projected_recipients.len()),
+        "MIX delivery recipients were not all inserted"
     );
-    builder.push_values(
-        &projected_recipients,
-        |mut row, (delivery_id, recipient)| {
-            row.push_bind(*delivery_id)
-                .push_bind(event_id)
-                .push_bind(recipient.participant_id)
-                .push_bind(&recipient.jid)
-                .push_bind(
-                    *sequences
-                        .get(&recipient.jid)
-                        .expect("every normalized MIX recipient has a sequence"),
-                )
-                .push_bind(accounts[&recipient.jid]);
-        },
-    );
-    builder.build().execute(&mut **transaction).await?;
     // Reserve after both projections exist. The admission fence has been held
     // since transaction start, before any channel/sequence/event lock, so
     // another process cannot observe an inverted lock order. Failure rolls
@@ -216,15 +228,12 @@ pub async fn remove_mix_delivery_tx(
     // recipient broadcast can acknowledge concurrently. Bounded background
     // GC removes an empty event and sequence after all recipient deletes have
     // committed; capacity remains conservatively over-accounted meanwhile.
-    let row = sqlx::query(
-        "DELETE FROM mix_delivery_recipients
-          WHERE delivery_id=$1 AND lease_token=$2
-          RETURNING event_id,recipient_jid",
-    )
-    .bind(delivery_id)
-    .bind(lease_token)
-    .fetch_optional(&mut **transaction)
-    .await?;
+    let row =
+        sqlx::query("SELECT event_id,recipient_jid FROM northstar_mix_delivery_remove($1,$2)")
+            .bind(delivery_id)
+            .bind(lease_token)
+            .fetch_optional(&mut **transaction)
+            .await?;
     let Some(row) = row else {
         return Ok(None);
     };
@@ -297,59 +306,26 @@ pub async fn move_mix_delivery_to_dead_letter_tx(
 pub async fn dead_letter_expired_mix_deliveries(pool: &PgPool, limit: i64) -> Result<()> {
     let mut transaction = pool.begin().await?;
     let mut moved = 0_u64;
+    // The capability locks each expired, transport-unowned recipient and
+    // leases it to this transaction before its dead-letter projection.
     let rows = sqlx::query(
-        "SELECT recipient.delivery_id
-           FROM mix_delivery_recipients recipient
-           JOIN mix_delivery_events event ON event.event_id=recipient.event_id
-          WHERE event.expires_at<=clock_timestamp()
-            AND (recipient.lease_until IS NULL OR recipient.lease_until<=clock_timestamp())
-            AND NOT EXISTS(
-                SELECT 1
-                  FROM sm_resume_stanzas stanza
-                  JOIN sm_resume_sessions session ON session.id=stanza.session_id
-                 WHERE stanza.mix_delivery_id=recipient.delivery_id
-                   AND session.expires_at>clock_timestamp()
-            )
-            AND NOT EXISTS(
-                SELECT 1 FROM mix_bosh_delivery_fences fence
-                 WHERE fence.delivery_id=recipient.delivery_id
-                   AND fence.expires_at>clock_timestamp()
-            )
-            AND NOT EXISTS(
-                SELECT 1 FROM mix_cluster_delivery_fences fence
-                 WHERE fence.delivery_id=recipient.delivery_id
-                   AND fence.expires_at>clock_timestamp()
-            )
-          ORDER BY event.expires_at,recipient.delivery_sequence
-          LIMIT $1 FOR UPDATE OF recipient SKIP LOCKED",
+        "SELECT delivery_id,lease_token FROM northstar_mix_delivery_lease_expired($1,$2)",
     )
     .bind(limit.clamp(1, 1_000))
+    .bind(MIX_DELIVERY_LEASE_SECONDS)
     .fetch_all(&mut *transaction)
     .await?;
     for row in rows {
         let delivery_id: Uuid = row.get("delivery_id");
-        let lease_token = Uuid::new_v4();
-        let claimed = sqlx::query(
-            "UPDATE mix_delivery_recipients
-                SET lease_token=$2,lease_until=clock_timestamp()+make_interval(secs=>$3)
-              WHERE delivery_id=$1
-                AND (lease_until IS NULL OR lease_until<=clock_timestamp())",
+        let lease_token: Uuid = row.get("lease_token");
+        if move_mix_delivery_to_dead_letter_tx(
+            &mut transaction,
+            delivery_id,
+            lease_token,
+            "expired",
+            "MIX delivery exceeded its durable retention window",
         )
-        .bind(delivery_id)
-        .bind(lease_token)
-        .bind(MIX_DELIVERY_LEASE_SECONDS)
-        .execute(&mut *transaction)
         .await?
-        .rows_affected();
-        if claimed == 1
-            && move_mix_delivery_to_dead_letter_tx(
-                &mut transaction,
-                delivery_id,
-                lease_token,
-                "expired",
-                "MIX delivery exceeded its durable retention window",
-            )
-            .await?
         {
             moved = moved.saturating_add(1);
         }
@@ -478,15 +454,15 @@ pub async fn claim_mix_deliveries_inner(
                 AND (SELECT bool_and(has_table_privilege(relation, privilege))
                        FROM (VALUES
                          ('mix_delivery_recipients', 'SELECT'),
-                         ('mix_delivery_recipients', 'UPDATE'),
                          ('mix_delivery_events', 'SELECT'),
                          ('mix_delivery_recipient_sequences', 'SELECT'),
-                         ('mix_delivery_recipient_sequences', 'UPDATE'),
                          ('sm_resume_stanzas', 'SELECT'),
                          ('sm_resume_sessions', 'SELECT'),
                          ('mix_bosh_delivery_fences', 'SELECT'),
                          ('mix_cluster_delivery_fences', 'SELECT')
-                       ) required(relation, privilege)),
+                       ) required(relation, privilege))
+                AND has_function_privilege(
+                      'northstar_mix_delivery_claim(int8,int8,int8)', 'EXECUTE'),
                 EXISTS(SELECT 1 FROM mix_delivery_recipients)",
     )
     .fetch_one(&mut *connection)
@@ -503,72 +479,10 @@ pub async fn claim_mix_deliveries_inner(
         .map(|request| request.enter_statement())
         .transpose()?;
     let rows = sqlx::query(
-        "WITH candidates AS (
-             SELECT recipient.delivery_id,
-                    octet_length(event.stanza_template)+octet_length(recipient.recipient_jid)+128 AS delivery_bytes,
-                    event.created_at,
-                    recipient.delivery_sequence
-               FROM mix_delivery_recipients recipient
-               JOIN mix_delivery_events event ON event.event_id=recipient.event_id
-               JOIN mix_delivery_recipient_sequences authority
-                 ON authority.recipient_jid=recipient.recipient_jid
-              WHERE event.expires_at>clock_timestamp()
-                AND (recipient.lease_until IS NULL OR recipient.lease_until<=clock_timestamp())
-                AND recipient.next_attempt_at<=clock_timestamp()
-                AND NOT EXISTS(
-                    SELECT 1
-                      FROM sm_resume_stanzas stanza
-                      JOIN sm_resume_sessions session ON session.id=stanza.session_id
-                     WHERE stanza.mix_delivery_id=recipient.delivery_id
-                       AND session.expires_at>clock_timestamp()
-                )
-                AND NOT EXISTS(
-                    SELECT 1 FROM mix_bosh_delivery_fences fence
-                     WHERE fence.delivery_id=recipient.delivery_id
-                       AND fence.expires_at>clock_timestamp()
-                )
-                AND NOT EXISTS(
-                    SELECT 1 FROM mix_cluster_delivery_fences fence
-                     WHERE fence.delivery_id=recipient.delivery_id
-                       AND fence.expires_at>clock_timestamp()
-                )
-                AND NOT EXISTS (
-                    SELECT 1 FROM mix_delivery_recipients earlier
-                     WHERE earlier.recipient_jid=recipient.recipient_jid
-                       -- The row remains the ordered head until a durable
-                       -- terminal transition removes it. In particular,
-                       -- expiry without a lease/SM/BOSH/cluster owner is not
-                       -- itself terminal: retention must first record the
-                       -- dead-letter projection. This does not put unrelated
-                       -- retention ahead of a first delivery.
-                       AND earlier.delivery_sequence < recipient.delivery_sequence
-                )
-              ORDER BY event.created_at,recipient.delivery_sequence,recipient.delivery_id
-              LIMIT 512 FOR UPDATE OF recipient,authority SKIP LOCKED
-         ), sized AS (
-             SELECT delivery_id,delivery_bytes,
-                    row_number() OVER (ORDER BY created_at,delivery_sequence,delivery_id) AS candidate_rank,
-                    SUM(delivery_bytes) OVER (ORDER BY created_at,delivery_sequence,delivery_id) AS running_bytes
-               FROM candidates
-         ), eligible AS (
-             SELECT delivery_id FROM sized
-              WHERE running_bytes<=$2 OR candidate_rank=1
-              ORDER BY running_bytes
-              LIMIT $1
-         ), claimed AS (
-             UPDATE mix_delivery_recipients recipient
-                SET lease_token=gen_random_uuid(),
-                    lease_until=clock_timestamp()+make_interval(secs=>$3)
-               FROM eligible WHERE recipient.delivery_id=eligible.delivery_id
-             RETURNING recipient.*
-         )
-         SELECT claimed.delivery_id,event.event_id,event.channel_id,event.channel_jid,
-                claimed.recipient_participant_id,claimed.recipient_jid,
-                event.stanza_template AS stanza,event.authoritative_stanza_id,
-                event.archive,event.encrypted,claimed.attempt_count,
-                claimed.lease_token,claimed.route_wake_generation
-           FROM claimed JOIN mix_delivery_events event ON event.event_id=claimed.event_id
-          ORDER BY event.created_at,claimed.delivery_sequence,claimed.delivery_id",
+        "SELECT delivery_id,event_id,channel_id,channel_jid,
+                recipient_participant_id,recipient_jid,stanza,authoritative_stanza_id,
+                archive,encrypted,attempt_count,lease_token,route_wake_generation
+           FROM northstar_mix_delivery_claim($1,$2,$3)",
     )
     .bind(limit.clamp(1, 128))
     .bind(max_bytes.clamp(65_536, 16_777_216))

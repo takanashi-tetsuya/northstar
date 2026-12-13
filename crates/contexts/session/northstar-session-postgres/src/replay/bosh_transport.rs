@@ -107,13 +107,10 @@ pub(super) async fn bind_bosh_transport_response_inner(
     for source in mix.values() {
         // The recipient row is the first lock in every MIX transfer path;
         // lock it before the BOSH fence to preserve that global order.
-        let recipient = sqlx::query(
-            "SELECT lease_token FROM mix_delivery_recipients
-              WHERE delivery_id=$1 FOR UPDATE",
-        )
-        .bind(source.delivery_id)
-        .fetch_optional(&mut *transaction)
-        .await?;
+        let recipient = sqlx::query("SELECT lease_token FROM northstar_mix_delivery_lock($1,NULL)")
+            .bind(source.delivery_id)
+            .fetch_optional(&mut *transaction)
+            .await?;
         let Some(recipient) = recipient else {
             anyhow::bail!("MIX delivery disappeared before BOSH response binding");
         };
@@ -122,10 +119,8 @@ pub(super) async fn bind_bosh_transport_response_inner(
             "MIX delivery lease changed before BOSH response binding"
         );
         let fence = sqlx::query(
-            "SELECT session_id,response_rid,lease_token,
-                    expires_at>clock_timestamp() AS active
-               FROM mix_bosh_delivery_fences
-              WHERE delivery_id=$1 FOR UPDATE",
+            "SELECT session_id,response_rid,lease_token,active
+               FROM northstar_mix_bosh_fence_lock($1,NULL,NULL,NULL)",
         )
         .bind(source.delivery_id)
         .fetch_optional(&mut *transaction)
@@ -147,22 +142,14 @@ pub(super) async fn bind_bosh_transport_response_inner(
             stored_rid.is_none() || stored_rid == Some(response_rid),
             "MIX BOSH source was bound to a different response"
         );
-        let bound = sqlx::query(
-            "UPDATE mix_bosh_delivery_fences
-                SET response_rid=$3,
-                    bound_at=COALESCE(bound_at,clock_timestamp()),
-                    expires_at=LEAST(clock_timestamp()+($4*INTERVAL '1 second'),
-                                     first_owned_at+INTERVAL '5 minutes')
-              WHERE delivery_id=$1 AND lease_token=$2",
-        )
-        .bind(source.delivery_id)
-        .bind(source.lease_token)
-        .bind(response_rid)
-        .bind(ttl_seconds)
-        .execute(&mut *transaction)
-        .await?
-        .rows_affected();
-        anyhow::ensure!(bound == 1, "MIX BOSH response fence lost ownership");
+        let bound: bool = sqlx::query_scalar("SELECT northstar_mix_bosh_fence_bind($1,$2,$3,$4)")
+            .bind(source.delivery_id)
+            .bind(source.lease_token)
+            .bind(response_rid)
+            .bind(ttl_seconds)
+            .fetch_one(&mut *transaction)
+            .await?;
+        anyhow::ensure!(bound, "MIX BOSH response fence lost ownership");
     }
     let ownership = northstar_session_application::outbound::BoshResponseOwnership {
         c2s_message_ids: c2s.into_keys().collect(),
@@ -206,10 +193,8 @@ pub async fn renew_bosh_transport_fences(
     .fetch_all(&mut *transaction)
     .await?;
     let mix = sqlx::query(
-        "SELECT delivery_id,response_rid,
-                expires_at>clock_timestamp() AND first_owned_at>clock_timestamp()-INTERVAL '5 minutes' AS active
-           FROM mix_bosh_delivery_fences
-          WHERE session_id=$1 ORDER BY delivery_id FOR UPDATE",
+        "SELECT delivery_id,response_rid,active
+           FROM northstar_mix_bosh_fences_lock_session($1)",
     )
     .bind(session_id)
     .fetch_all(&mut *transaction)
@@ -283,19 +268,14 @@ pub async fn renew_bosh_transport_fences(
             .fetch_one(&mut *transaction)
             .await?
             .context("BOSH fence capability refused the renewal")?;
-    let renewed_mix = sqlx::query(
-        "UPDATE mix_bosh_delivery_fences
-            SET expires_at=LEAST(clock_timestamp()+($2*INTERVAL '1 second'),
-                                 first_owned_at+INTERVAL '5 minutes')
-          WHERE session_id=$1 AND first_owned_at>clock_timestamp()-INTERVAL '5 minutes'",
-    )
-    .bind(session_id)
-    .bind(ttl_seconds)
-    .execute(&mut *transaction)
-    .await?
-    .rows_affected();
+    let renewed_mix: i64 = sqlx::query_scalar("SELECT northstar_mix_bosh_fences_renew($1,$2)")
+        .bind(session_id)
+        .bind(ttl_seconds)
+        .fetch_one(&mut *transaction)
+        .await?;
     anyhow::ensure!(
-        usize::try_from(renewed_c2s).ok() == Some(c2s.len()) && renewed_mix as usize == mix.len(),
+        usize::try_from(renewed_c2s).ok() == Some(c2s.len())
+            && usize::try_from(renewed_mix).ok() == Some(mix.len()),
         "BOSH acknowledgement-age fence was lost during renewal"
     );
     northstar_delivery_core::bosh_ownership::response::renew_commit_observed(
@@ -368,7 +348,7 @@ pub async fn acknowledge_bosh_transport_responses(
         let delivery_id: Uuid = fence.try_get("delivery_id")?;
         let lease_token: Uuid = fence.try_get("lease_token")?;
         let recipient = sqlx::query_scalar::<_, Uuid>(
-            "SELECT lease_token FROM mix_delivery_recipients WHERE delivery_id=$1 FOR UPDATE",
+            "SELECT lease_token FROM northstar_mix_delivery_lock($1,NULL)",
         )
         .bind(delivery_id)
         .fetch_optional(&mut *transaction)
@@ -378,14 +358,11 @@ pub async fn acknowledge_bosh_transport_responses(
             "MIX BOSH-owned delivery lease changed before acknowledgement"
         );
         let active = sqlx::query_scalar::<_, bool>(
-            "SELECT expires_at>clock_timestamp()
-               FROM mix_bosh_delivery_fences
-              WHERE delivery_id=$1 AND lease_token=$2 AND session_id=$3
-                AND response_rid<=$4 FOR UPDATE",
+            "SELECT active FROM northstar_mix_bosh_fence_lock($1,$2,$3,$4)",
         )
         .bind(delivery_id)
-        .bind(lease_token)
         .bind(session_id)
+        .bind(lease_token)
         .bind(acknowledged_rid)
         .fetch_optional(&mut *transaction)
         .await?;
@@ -393,15 +370,12 @@ pub async fn acknowledge_bosh_transport_responses(
             active == Some(true),
             "MIX BOSH delivery lease was lost before acknowledgement"
         );
-        let deleted = sqlx::query(
-            "DELETE FROM mix_delivery_recipients WHERE delivery_id=$1 AND lease_token=$2",
-        )
-        .bind(delivery_id)
-        .bind(lease_token)
-        .execute(&mut *transaction)
-        .await?
-        .rows_affected();
-        anyhow::ensure!(deleted == 1, "MIX BOSH-owned delivery disappeared");
+        let deleted = sqlx::query("SELECT event_id FROM northstar_mix_delivery_remove($1,$2)")
+            .bind(delivery_id)
+            .bind(lease_token)
+            .fetch_optional(&mut *transaction)
+            .await?;
+        anyhow::ensure!(deleted.is_some(), "MIX BOSH-owned delivery disappeared");
         deleted_sources.push(
             northstar_delivery_core::bosh_ownership::response::DeletedSource::Mix(
                 northstar_session_application::outbound::MixDelivery {
@@ -442,44 +416,33 @@ pub async fn release_bosh_transport_fences(pool: &PgPool, session_id: Uuid) -> R
         let delivery_id: Uuid = fence.try_get("delivery_id")?;
         let lease_token: Uuid = fence.try_get("lease_token")?;
         let recipient = sqlx::query_scalar::<_, Uuid>(
-            "SELECT lease_token FROM mix_delivery_recipients WHERE delivery_id=$1 FOR UPDATE",
+            "SELECT lease_token FROM northstar_mix_delivery_lock($1,NULL)",
         )
         .bind(delivery_id)
         .fetch_optional(&mut *transaction)
         .await?;
         let owned = sqlx::query_scalar::<_, Uuid>(
-            "SELECT lease_token FROM mix_bosh_delivery_fences
-              WHERE delivery_id=$1 AND session_id=$2 FOR UPDATE",
+            "SELECT lease_token FROM northstar_mix_bosh_fence_lock($1,$2,NULL,NULL)",
         )
         .bind(delivery_id)
         .bind(session_id)
         .fetch_optional(&mut *transaction)
         .await?;
         if recipient == Some(lease_token) && owned == Some(lease_token) {
-            let released = sqlx::query(
-                "UPDATE mix_delivery_recipients
-                    SET lease_token=NULL,lease_until=NULL,next_attempt_at=clock_timestamp()
-                  WHERE delivery_id=$1 AND lease_token=$2",
-            )
-            .bind(delivery_id)
-            .bind(lease_token)
-            .execute(&mut *transaction)
-            .await?
-            .rows_affected();
-            anyhow::ensure!(
-                released == 1,
-                "MIX BOSH lease release lost its recipient row"
-            );
+            let released: bool =
+                sqlx::query_scalar("SELECT northstar_mix_delivery_release($1,$2,NULL)")
+                    .bind(delivery_id)
+                    .bind(lease_token)
+                    .fetch_one(&mut *transaction)
+                    .await?;
+            anyhow::ensure!(released, "MIX BOSH lease release lost its recipient row");
         }
-        sqlx::query(
-            "DELETE FROM mix_bosh_delivery_fences
-              WHERE delivery_id=$1 AND session_id=$2 AND lease_token=$3",
-        )
-        .bind(delivery_id)
-        .bind(session_id)
-        .bind(lease_token)
-        .execute(&mut *transaction)
-        .await?;
+        sqlx::query_scalar::<_, bool>("SELECT northstar_mix_bosh_fence_release($1,$2,$3)")
+            .bind(delivery_id)
+            .bind(session_id)
+            .bind(lease_token)
+            .fetch_one(&mut *transaction)
+            .await?;
     }
     transaction.commit().await?;
     Ok(())

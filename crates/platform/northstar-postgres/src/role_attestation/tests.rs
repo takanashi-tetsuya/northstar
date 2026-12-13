@@ -265,6 +265,32 @@ fn embedded_capability_manifest_is_complete_and_partitioned() {
             .unwrap_or_else(|| panic!("personal retraction capability {signature} is absent"));
         assert_eq!(workloads[index], "runtime");
     }
+    for signature in [
+        "northstar_mix_delivery_recipients_insert(uuid,uuid[],uuid[],text[],int8[],uuid[],timestamptz[])",
+        "northstar_mix_delivery_lock(uuid,uuid)",
+        "northstar_mix_delivery_remove(uuid,uuid)",
+        "northstar_mix_delivery_renew(uuid,uuid,int8)",
+        "northstar_mix_delivery_rotate(uuid,uuid,uuid,int8)",
+        "northstar_mix_delivery_release(uuid,uuid,text)",
+        "northstar_mix_delivery_retry(uuid,uuid,int4,int8,int8,text)",
+        "northstar_mix_delivery_defer(uuid,uuid,int8,int8)",
+        "northstar_mix_delivery_wake(text)",
+        "northstar_mix_delivery_claim(int8,int8,int8)",
+        "northstar_mix_delivery_lease_expired(int8,int8)",
+        "northstar_mix_bosh_fence_lock(uuid,uuid,uuid,int8)",
+        "northstar_mix_bosh_fence_create(uuid,uuid,uuid,int8)",
+        "northstar_mix_bosh_fence_bind(uuid,uuid,int8,int8)",
+        "northstar_mix_bosh_fence_remove_expired(uuid)",
+        "northstar_mix_bosh_fence_release(uuid,uuid,uuid)",
+        "northstar_mix_bosh_fences_lock_session(uuid)",
+        "northstar_mix_bosh_fences_renew(uuid,int8)",
+    ] {
+        let index = signatures
+            .iter()
+            .position(|candidate| candidate == signature)
+            .unwrap_or_else(|| panic!("MIX delivery recipient capability {signature} is absent"));
+        assert_eq!(workloads[index], "runtime");
+    }
     assert!(signatures
         .iter()
         .all(|signature| signature.contains('(') && signature.ends_with(')')));
@@ -348,6 +374,16 @@ fn embedded_runtime_relation_manifest_is_complete_and_exact() {
             [true, false, false, false],
             "0102",
         ),
+        (
+            "mix_delivery_recipients",
+            [true, false, false, false],
+            "0120",
+        ),
+        (
+            "mix_bosh_delivery_fences",
+            [true, false, false, false],
+            "0135",
+        ),
     ] {
         let index = manifest
             .relation_names
@@ -418,8 +454,8 @@ fn embedded_migration_ledger_is_complete_and_preserves_intentional_gaps() {
     // The ledger has one intentional historical gap (0021).  Keep this
     // assertion exact so adding a migration requires reviewing both the
     // embedded capability manifest and its attestation expectation.
-    assert_eq!(manifest.versions.last(), Some(&195));
-    assert_eq!(manifest.versions.len(), 194);
+    assert_eq!(manifest.versions.last(), Some(&196));
+    assert_eq!(manifest.versions.len(), 195);
     assert!(!manifest.versions.contains(&21));
     assert!(manifest
         .checksum_hex

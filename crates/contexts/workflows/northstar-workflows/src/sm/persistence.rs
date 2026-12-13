@@ -279,9 +279,7 @@ pub(super) async fn lock_mix_bosh_fence_for_sm_transfer(
     delivery_id: Uuid,
 ) -> Result<()> {
     let fence = sqlx::query(
-        "SELECT lease_token,expires_at>clock_timestamp() AS active
-           FROM mix_bosh_delivery_fences
-          WHERE delivery_id=$1 FOR UPDATE",
+        "SELECT lease_token,active FROM northstar_mix_bosh_fence_lock($1,NULL,NULL,NULL)",
     )
     .bind(delivery_id)
     .fetch_optional(&mut **transaction)
@@ -294,18 +292,12 @@ pub(super) async fn lock_mix_bosh_fence_for_sm_transfer(
         !active,
         "MIX delivery is already owned by an active BOSH response"
     );
-    let lease_token: Uuid = fence.try_get("lease_token")?;
-    let removed = sqlx::query(
-        "DELETE FROM mix_bosh_delivery_fences
-          WHERE delivery_id=$1 AND lease_token=$2",
-    )
-    .bind(delivery_id)
-    .bind(lease_token)
-    .execute(&mut **transaction)
-    .await?
-    .rows_affected();
+    let removed: bool = sqlx::query_scalar("SELECT northstar_mix_bosh_fence_remove_expired($1)")
+        .bind(delivery_id)
+        .fetch_one(&mut **transaction)
+        .await?;
     anyhow::ensure!(
-        removed == 1,
+        removed,
         "expired MIX BOSH fence changed during SM ownership transfer"
     );
     Ok(())
@@ -315,13 +307,10 @@ pub(super) async fn delete_completed_mix_source_from_sm(
     transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     delivery: northstar_delivery_core::MixDelivery,
 ) -> Result<()> {
-    let row = sqlx::query(
-        "SELECT lease_token FROM mix_delivery_recipients
-          WHERE delivery_id=$1 FOR UPDATE",
-    )
-    .bind(delivery.delivery_id)
-    .fetch_optional(&mut **transaction)
-    .await?;
+    let row = sqlx::query("SELECT lease_token FROM northstar_mix_delivery_lock($1,NULL)")
+        .bind(delivery.delivery_id)
+        .fetch_optional(&mut **transaction)
+        .await?;
     let Some(row) = row else {
         anyhow::bail!("SM acknowledged MIX delivery row was not present");
     };
@@ -342,17 +331,13 @@ pub(super) async fn delete_completed_mix_source_from_sm(
         !sm_owned,
         "SM acknowledgement would consume a MIX source owned by another queue"
     );
-    let removed = sqlx::query(
-        "DELETE FROM mix_delivery_recipients
-          WHERE delivery_id=$1 AND lease_token=$2",
-    )
-    .bind(delivery.delivery_id)
-    .bind(delivery.lease_token)
-    .execute(&mut **transaction)
-    .await?
-    .rows_affected();
+    let removed = sqlx::query("SELECT event_id FROM northstar_mix_delivery_remove($1,$2)")
+        .bind(delivery.delivery_id)
+        .bind(delivery.lease_token)
+        .fetch_optional(&mut **transaction)
+        .await?;
     anyhow::ensure!(
-        removed == 1,
+        removed.is_some(),
         "SM acknowledged MIX delivery lease changed before deletion"
     );
     Ok(())

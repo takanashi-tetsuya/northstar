@@ -90,6 +90,7 @@ MIGRATIONS = {
     "0188": ROOT / "migrations/0188_admin_service_message_delivery_capabilities.sql",
     "0193": ROOT / "migrations/0193_s2s_outbox_usage_counters.sql",
     "0194": ROOT / "migrations/0194_personal_retraction_capabilities.sql",
+    "0196": ROOT / "migrations/0196_mix_delivery_recipient_capabilities.sql",
     "0189": ROOT / "migrations/0189_admin_service_message_claim_purge_index.sql",
 }
 
@@ -165,7 +166,7 @@ REPLACEMENT_HARDENING_SUCCESSORS = {
 
 ROW = re.compile(
     r"^\s*\('([^']+\([^']*\))','(runtime|storage|command|private)',"
-    r"'(baseline-0111|0112|0113|0114|0126|0127|0128|0131|0144|0145|0146|0149|0150|0151|0153|0154|0155|0156|0157|0161|0162|0170|0171|0173|0174|0175|0176|0177|0178|0179|0180|0181|0182|0183|0184|0185|0187|0188|0193|0194)'\)[,;]\s*$",
+    r"'(baseline-0111|0112|0113|0114|0126|0127|0128|0131|0144|0145|0146|0149|0150|0151|0153|0154|0155|0156|0157|0161|0162|0170|0171|0173|0174|0175|0176|0177|0178|0179|0180|0181|0182|0183|0184|0185|0187|0188|0193|0194|0196)'\)[,;]\s*$",
     re.MULTILINE,
 )
 RELATION_ROW = re.compile(
@@ -997,7 +998,7 @@ by_workload = {
 }
 by_origin = {
     origin: {signature for signature, _, row_origin in rows if row_origin == origin}
-    for origin in ("baseline-0111", "0112", "0113", "0114", "0126", "0127", "0128", "0131", "0144", "0145", "0146", "0149", "0150", "0151", "0153", "0154", "0155", "0156", "0157", "0161", "0162", "0170", "0171", "0173", "0174", "0175", "0176", "0177", "0178", "0179", "0180", "0181", "0182", "0183", "0184", "0185", "0187", "0188", "0193", "0194")
+    for origin in ("baseline-0111", "0112", "0113", "0114", "0126", "0127", "0128", "0131", "0144", "0145", "0146", "0149", "0150", "0151", "0153", "0154", "0155", "0156", "0157", "0161", "0162", "0170", "0171", "0173", "0174", "0175", "0176", "0177", "0178", "0179", "0180", "0181", "0182", "0183", "0184", "0185", "0187", "0188", "0193", "0194", "0196")
 }
 require_exact(
     "SM retention helper introduction",
@@ -1262,6 +1263,33 @@ require_exact(
 )
 if not PERSONAL_RETRACTION_CAPABILITIES <= by_workload["runtime"]:
     fail("personal retraction capabilities must remain in the runtime capability partition")
+MIX_DELIVERY_RECIPIENT_CAPABILITIES = {
+    "northstar_mix_delivery_recipients_insert(uuid,uuid[],uuid[],text[],int8[],uuid[],timestamptz[])",
+    "northstar_mix_delivery_lock(uuid,uuid)",
+    "northstar_mix_delivery_remove(uuid,uuid)",
+    "northstar_mix_delivery_renew(uuid,uuid,int8)",
+    "northstar_mix_delivery_rotate(uuid,uuid,uuid,int8)",
+    "northstar_mix_delivery_release(uuid,uuid,text)",
+    "northstar_mix_delivery_retry(uuid,uuid,int4,int8,int8,text)",
+    "northstar_mix_delivery_defer(uuid,uuid,int8,int8)",
+    "northstar_mix_delivery_wake(text)",
+    "northstar_mix_delivery_claim(int8,int8,int8)",
+    "northstar_mix_delivery_lease_expired(int8,int8)",
+    "northstar_mix_bosh_fence_lock(uuid,uuid,uuid,int8)",
+    "northstar_mix_bosh_fence_create(uuid,uuid,uuid,int8)",
+    "northstar_mix_bosh_fence_bind(uuid,uuid,int8,int8)",
+    "northstar_mix_bosh_fence_remove_expired(uuid)",
+    "northstar_mix_bosh_fence_release(uuid,uuid,uuid)",
+    "northstar_mix_bosh_fences_lock_session(uuid)",
+    "northstar_mix_bosh_fences_renew(uuid,int8)",
+}
+require_exact(
+    "MIX delivery recipient capability introduction",
+    by_origin["0196"],
+    MIX_DELIVERY_RECIPIENT_CAPABILITIES,
+)
+if not MIX_DELIVERY_RECIPIENT_CAPABILITIES <= by_workload["runtime"]:
+    fail("MIX delivery recipient capabilities must remain in the runtime capability partition")
 
 if "northstar_session_cleanup_live(int8)" not in by_origin["0114"]:
     fail("SM cleanup callable identity must retain its 0114 introduction origin")
@@ -1385,6 +1413,8 @@ for relation_name, expected_acl in {
     "s2s_outbox_usage_deltas": (False, False, False, False),
     "personal_retraction_intents": (True, False, False, False),
     "personal_retraction_action_projections": (True, False, False, False),
+    "mix_delivery_recipients": (True, False, False, False),
+    "mix_bosh_delivery_fences": (True, False, False, False),
     "public_registration_admissions": (True, False, False, False),
 }.items():
     if relation_manifest.get(relation_name, ())[:4] != expected_acl:

@@ -1241,13 +1241,22 @@ if grep -Fq 'SECURITY DEFINER' "$mix_delivery_route_epoch_migration"; then
 fi
 for required_source_fragment in \
     'route_wake_generation: i64' \
-    'WHEN route_wake_generation<>$3 THEN clock_timestamp()' \
-    'route_wake_generation=route_wake_generation+1' \
     'route_wake_generation: delivery.route_wake_generation' \
     'delivery.route_wake_generation,'
 do
     if ! printf '%s\n' "$mix_db_production_source" "$mix_protocol_production_source" "$mix_repository_production_source" "$mix_service_production_source" | grep -F "$required_source_fragment" >/dev/null; then
         echo "MIX route-wake epoch source invariant is missing: $required_source_fragment" >&2
+        exit 1
+    fi
+done
+# Since migration 0196 the defer, retry and wake statements run inside the
+# runtime MIX delivery capabilities.
+for required_fragment in \
+    'WHEN recipient.route_wake_generation <> observed_wake_generation' \
+    'SET route_wake_generation = recipient.route_wake_generation + 1,'
+do
+    if ! grep -Fq "$required_fragment" migrations/0196_mix_delivery_recipient_capabilities.sql; then
+        echo "MIX route-wake epoch capability invariant is missing: $required_fragment" >&2
         exit 1
     fi
 done
@@ -2597,6 +2606,48 @@ for required_fragment in \
 do
     if ! printf '%s\n' "$nick_key_sql" | grep -Fq "$required_fragment"; then
         echo "migration 0195 MUC nickname key is missing: $required_fragment" >&2
+mix_capability_migration="migrations/0196_mix_delivery_recipient_capabilities.sql"
+mix_capability_sql=$(tr -s '[:space:]' ' ' < "$mix_capability_migration")
+for required_fragment in \
+    'CREATE FUNCTION northstar_mix_delivery_recipients_insert(' \
+    'CREATE FUNCTION northstar_mix_delivery_lock(' \
+    'CREATE FUNCTION northstar_mix_delivery_remove(' \
+    'CREATE FUNCTION northstar_mix_delivery_renew(' \
+    'CREATE FUNCTION northstar_mix_delivery_rotate(' \
+    'CREATE FUNCTION northstar_mix_delivery_release(' \
+    'CREATE FUNCTION northstar_mix_delivery_retry(' \
+    'CREATE FUNCTION northstar_mix_delivery_defer(' \
+    'CREATE FUNCTION northstar_mix_delivery_wake(' \
+    'CREATE FUNCTION northstar_mix_delivery_claim(' \
+    'CREATE FUNCTION northstar_mix_delivery_lease_expired(' \
+    'CREATE FUNCTION northstar_mix_bosh_fence_lock(' \
+    'CREATE FUNCTION northstar_mix_bosh_fence_create(' \
+    'CREATE FUNCTION northstar_mix_bosh_fence_bind(' \
+    'CREATE FUNCTION northstar_mix_bosh_fence_remove_expired(' \
+    'CREATE FUNCTION northstar_mix_bosh_fence_release(' \
+    'CREATE FUNCTION northstar_mix_bosh_fences_lock_session(' \
+    'CREATE FUNCTION northstar_mix_bosh_fences_renew(' \
+    'OR authority.next_sequence IS DISTINCT FROM supplied.sequence + 1' \
+    'OR replacement_token IS NULL OR replacement_token = requested_token' \
+    'AND recipient.attempt_count = requested_attempt - 1;' \
+    'AND (fence.response_rid IS NULL OR fence.response_rid = requested_rid);' \
+    'AND fence.expires_at <= pg_catalog.clock_timestamp();' \
+    'ALTER FUNCTION %I.%s SECURITY DEFINER SET search_path TO pg_catalog, %I, pg_temp' \
+    'REVOKE ALL ON FUNCTION %I.%s FROM PUBLIC'
+do
+    if ! printf '%s\n' "$mix_capability_sql" | grep -Fq "$required_fragment"; then
+        echo "migration 0196 MIX delivery capability is missing: $required_fragment" >&2
+        exit 1
+    fi
+done
+# The migration only adds the eighteen capabilities; the runtime table grants
+# narrow through the grant script, never through the migration.
+if grep -Eiq '^[[:space:]]*(GRANT|TRUNCATE|DROP|CREATE[[:space:]]+(TABLE|TRIGGER|INDEX))\b|ALTER[[:space:]]+TABLE\b' "$mix_capability_migration" \
+    || [ "$(grep -c '^CREATE FUNCTION ' "$mix_capability_migration")" -ne 18 ]; then
+    echo "migration 0196 must only add the MIX delivery recipient capabilities" >&2
+    exit 1
+fi
+echo "migration 0196 moves MIX delivery recipient writes behind capabilities"
         exit 1
     fi
 done

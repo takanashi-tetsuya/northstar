@@ -512,6 +512,13 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   the room under the room lock, and the database stops two writers from taking
   nicknames such as `Alice` and `alice`. `migrate` fills the keys of existing
   rows; nicknames that already collide keep working for their holders.
+- Move MIX delivery recipients and their BOSH response fences behind eighteen
+  typed database capabilities (migration 0196). The runtime login keeps only
+  read access to `mix_delivery_recipients` and `mix_bosh_delivery_fences`, so
+  it cannot insert a recipient out of order, change a lease without its exact
+  token, skip retry attempts, or remove a live BOSH fence it does not own.
+  Upgrade every node together: an older node fails MIX deliveries once grants
+  are reconciled.
 
 ## [0.2.0] - Release notes (publication date: GitHub Releases)
 

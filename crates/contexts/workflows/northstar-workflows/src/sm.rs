@@ -761,14 +761,10 @@ async fn rotate_new_mix_source_for_sm_transfer(
     transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     previous: northstar_delivery_core::MixDelivery,
 ) -> Result<northstar_delivery_core::MixDelivery> {
-    let row = sqlx::query(
-        "SELECT lease_token,lease_until>clock_timestamp() AS active
-           FROM mix_delivery_recipients
-          WHERE delivery_id=$1 FOR UPDATE",
-    )
-    .bind(previous.delivery_id)
-    .fetch_optional(&mut **transaction)
-    .await?;
+    let row = sqlx::query("SELECT lease_token,active FROM northstar_mix_delivery_lock($1,NULL)")
+        .bind(previous.delivery_id)
+        .fetch_optional(&mut **transaction)
+        .await?;
     let Some(row) = row else {
         anyhow::bail!("MIX delivery disappeared before SM ownership transfer");
     };
@@ -804,19 +800,15 @@ async fn rotate_new_mix_source_for_sm_transfer(
         delivery_id: previous.delivery_id,
         lease_token: Uuid::new_v4(),
     };
-    let updated = sqlx::query(
-        "UPDATE mix_delivery_recipients
-            SET lease_token=$3
-          WHERE delivery_id=$1 AND lease_token=$2",
-    )
-    .bind(previous.delivery_id)
-    .bind(previous.lease_token)
-    .bind(current.lease_token)
-    .execute(&mut **transaction)
-    .await?
-    .rows_affected();
+    // A NULL TTL rotates only the token and keeps the worker's lease expiry.
+    let updated: bool = sqlx::query_scalar("SELECT northstar_mix_delivery_rotate($1,$2,$3,NULL)")
+        .bind(previous.delivery_id)
+        .bind(previous.lease_token)
+        .bind(current.lease_token)
+        .fetch_one(&mut **transaction)
+        .await?;
     anyhow::ensure!(
-        updated == 1,
+        updated,
         "MIX delivery lease changed during SM ownership transfer"
     );
     Ok(current)
@@ -922,13 +914,10 @@ pub async fn acknowledge_transport_sources_observed(
     }
 
     for delivery in &mix {
-        let row = sqlx::query(
-            "SELECT lease_token FROM mix_delivery_recipients
-              WHERE delivery_id=$1 FOR UPDATE",
-        )
-        .bind(delivery.delivery_id)
-        .fetch_optional(&mut *transaction)
-        .await?;
+        let row = sqlx::query("SELECT lease_token FROM northstar_mix_delivery_lock($1,NULL)")
+            .bind(delivery.delivery_id)
+            .fetch_optional(&mut *transaction)
+            .await?;
         let Some(row) = row else {
             anyhow::bail!("MIX delivery lease was lost before acknowledgement");
         };
@@ -983,17 +972,13 @@ pub async fn acknowledge_transport_sources_observed(
         }
     }
     for delivery in &mix {
-        let removed = sqlx::query(
-            "DELETE FROM mix_delivery_recipients
-              WHERE delivery_id=$1 AND lease_token=$2",
-        )
-        .bind(delivery.delivery_id)
-        .bind(delivery.lease_token)
-        .execute(&mut *transaction)
-        .await?
-        .rows_affected();
+        let removed = sqlx::query("SELECT event_id FROM northstar_mix_delivery_remove($1,$2)")
+            .bind(delivery.delivery_id)
+            .bind(delivery.lease_token)
+            .fetch_optional(&mut *transaction)
+            .await?;
         anyhow::ensure!(
-            removed == 1,
+            removed.is_some(),
             "MIX delivery lease changed during acknowledgement"
         );
         if let Some(deleted) = deleted.as_mut() {

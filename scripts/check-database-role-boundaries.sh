@@ -71,6 +71,17 @@ require_literal() {
 # Like require_literal, for the production files of a Rust module given by its
 # repository-relative path (the file plus its non-test child module files), so
 # the contract keeps holding after the module is split.
+# Grant reconciliation and startup attestation read each workload's EXECUTE
+# set from the canonical capability manifest, so a capability belongs to a
+# workload exactly when its manifest row says so.
+require_manifest_workload() {
+  local capability=$1
+  local workload=$2
+  local description=$3
+  grep -Eq "^[[:space:]]*\('${capability}\([^)]*\)','${workload}','" "$capability_manifest" \
+    || fail "$description"
+}
+
 require_module_literal() {
   local module_file=$1
   local literal=$2
@@ -254,10 +265,8 @@ for capability in northstar_admin_command_issue_delete_cleanup \
   northstar_admin_session_cleanup_snapshot; do
   require_literal "$admin_cleanup_migration" "CREATE FUNCTION $capability" \
     "migration 0111 is missing administrator cleanup capability: $capability"
-  require_literal "$grant_apply" "$capability" \
+  require_manifest_workload "$capability" runtime \
     "runtime SECURITY DEFINER allowlist is missing administrator cleanup capability: $capability"
-  require_module_literal crates/platform/northstar-postgres/src/role_attestation.rs "$capability" \
-    "runtime role attestation is missing administrator cleanup capability: $capability"
 done
 require_literal "$compose" 'NORTHSTAR_SECRET_DIR:-/etc/northstar/secrets' \
   'Compose secret defaults must live outside the source checkout'
@@ -640,11 +649,11 @@ require_module_literal crates/platform/northstar-postgres/src/role_attestation.r
 require_module_literal crates/platform/northstar-postgres/src/role_attestation.rs \
   'trigger-only runtime routine execution' \
   'startup role attestation must describe trigger-only invoker execution drift'
-require_literal "$grant_apply" \
-  'northstar_transfer_cluster_muc_outbox(uuid,uuid,uuid,uuid,int8,uuid,int8,text)' \
+require_literal "$capability_manifest" \
+  "('northstar_transfer_cluster_muc_outbox(uuid,uuid,uuid,uuid,int8,uuid,int8,text)','runtime'," \
   'runtime SECURITY DEFINER allowlist is missing its exact MUC handoff signature'
-require_literal "$grant_apply" \
-  'northstar_release_legal_hold(uuid,uuid,text,uuid)' \
+require_literal "$capability_manifest" \
+  "('northstar_release_legal_hold(uuid,uuid,text,uuid)','runtime'," \
   'runtime SECURITY DEFINER allowlist is missing the exact legal-hold release capability'
 require_literal "$capability_manifest" \
   "('users',TRUE,FALSE,FALSE,FALSE,'0001')" \
@@ -677,10 +686,8 @@ for capability in northstar_user_register northstar_user_create_bootstrap_admin 
   northstar_admin_service_control_poll; do
   require_literal "$user_capability_migration" "CREATE FUNCTION $capability" \
     "migration 0108 is missing typed capability: $capability"
-  require_literal "$grant_apply" "$capability" \
+  require_manifest_workload "$capability" runtime \
     "runtime SECURITY DEFINER allowlist is missing: $capability"
-  require_module_literal crates/platform/northstar-postgres/src/role_attestation.rs "$capability" \
-    "runtime role attestation is missing: $capability"
 done
 for capability in northstar_admin_command_create_session \
   northstar_admin_command_finish_session northstar_admin_command_complete_immediate_read \
@@ -689,43 +696,29 @@ for capability in northstar_admin_command_create_session \
   northstar_admin_command_cleanup; do
   require_literal "$user_capability_migration" "CREATE FUNCTION $capability" \
     "migration 0108 is missing command-issuer capability: $capability"
-  require_literal "$grant_apply" "$capability" \
+  require_manifest_workload "$capability" command \
     "command role allowlist is missing: $capability"
-  require_module_literal crates/platform/northstar-postgres/src/role_attestation.rs "$capability" \
-    "command role attestation is missing: $capability"
 done
 for capability in northstar_admin_tls_reload_admit \
   northstar_admin_tls_reload_rekey northstar_admin_tls_reload_commit; do
   require_literal "$admin_tls_reload_migration" "CREATE FUNCTION $capability" \
     "migration 0153 is missing TLS reload command capability: $capability"
-  require_literal "$grant_apply" "$capability" \
+  require_manifest_workload "$capability" command \
     "command role allowlist is missing TLS reload capability: $capability"
-  [[ "$(grep -Fc -- "$capability" "$grant_apply")" == "3" ]] ||
-    fail "TLS reload capability must appear in grant and both exact role audits: $capability"
-  require_module_literal crates/platform/northstar-postgres/src/role_attestation.rs "$capability" \
-    "command role attestation is missing TLS reload capability: $capability"
 done
 for capability in northstar_admin_panic_disconnect_admit \
   northstar_admin_panic_disconnect_rekey northstar_admin_panic_disconnect_commit; do
   require_literal "$admin_panic_disconnect_migration" "CREATE FUNCTION $capability" \
     "migration 0154 is missing panic-disconnect command capability: $capability"
-  require_literal "$grant_apply" "$capability" \
+  require_manifest_workload "$capability" command \
     "command role allowlist is missing panic-disconnect capability: $capability"
-  [[ "$(grep -Fc -- "$capability" "$grant_apply")" == "3" ]] ||
-    fail "panic-disconnect capability must appear in grant and both exact role audits: $capability"
-  require_module_literal crates/platform/northstar-postgres/src/role_attestation.rs "$capability" \
-    "command role attestation is missing panic-disconnect capability: $capability"
 done
 for capability in northstar_admin_registration_admit \
   northstar_admin_registration_rekey northstar_admin_registration_commit; do
   require_literal "$admin_registration_migration" "CREATE FUNCTION $capability" \
     "migration 0156 is missing registration command capability: $capability"
-  require_literal "$grant_apply" "$capability" \
+  require_manifest_workload "$capability" command \
     "command role allowlist is missing registration capability: $capability"
-  [[ "$(grep -Fc -- "$capability" "$grant_apply")" == "3" ]] ||
-    fail "registration capability must appear in grant and both exact role audits: $capability"
-  require_module_literal crates/platform/northstar-postgres/src/role_attestation.rs "$capability" \
-    "command role attestation is missing registration capability: $capability"
 done
 require_literal "$registration_repository" 'northstar_operations_postgres::api_control::AdminCommandRoute::Registration,' \
   'REST registration mutation must dispatch through the command store'

@@ -1908,46 +1908,54 @@ for origin, migration in MIGRATIONS.items():
             fail(f"{migration.name} is missing schema-local security invariant: {required}")
 
 grants_text = read(GRANTS)
-runtime_grant = signatures_between(
-    grants_text,
-    "JOIN (VALUES\n       ('northstar_transfer_cluster_muc_outbox",
-    ") AS allowed(signature)\n   ON routine.oid",
-)
-require_exact("runtime grant allowlist", runtime_grant, by_workload["runtime"])
+# Grant reconciliation reads every workload's EXECUTE set from the loaded
+# manifest. A hand-kept copy of a partition would have to be edited in step
+# with the manifest for every new capability, so none may come back.
+WORKLOAD_SIGNATURES = by_workload["runtime"] | by_workload["storage"] | by_workload["command"]
 
-storage_grant = signatures_between(
-    grants_text,
-    "JOIN (VALUES\n       ('northstar_upload_bootstrap_authority",
-    ") AS allowed(signature)\n   ON routine.oid",
-)
-require_exact("storage grant allowlist", storage_grant, by_workload["storage"])
 
-for label, start, end in (
+def require_no_partition_copy(label: str, text: str) -> None:
+    copied = sorted(set(QUOTED_SIGNATURE.findall(text)) & WORKLOAD_SIGNATURES)
+    if copied:
+        fail(
+            f"{label} keeps its own copy of manifest workload signatures; "
+            f"read pg_temp.northstar_capability_manifest instead: {', '.join(copied[:5])}"
+        )
+
+
+require_no_partition_copy("grant reconciliation", grants_text)
+for workload in ("runtime", "storage", "command"):
+    required = (
+        " JOIN pg_temp.northstar_capability_manifest AS allowed\n"
+        f"   ON allowed.workload='{workload}'\n"
+        "  AND routine.oid = pg_catalog.to_regprocedure('public.' || allowed.signature)"
+    )
+    if grants_text.count(required) != 1:
+        fail(f"{workload} grant is not read from the manifest partition")
+for label, required, count in (
     (
         "runtime unexpected-grant postcondition",
-        "FROM (VALUES\n                      ('northstar_transfer_cluster_muc_outbox",
-        ") AS allowed(signature)",
+        "FROM pg_temp.northstar_capability_manifest AS allowed\n"
+        "                   WHERE allowed.workload='runtime'\n"
+        "                     AND pg_catalog.to_regprocedure('public.' || allowed.signature)=routine.oid",
+        1,
     ),
     (
         "runtime missing-grant postcondition",
-        "SELECT 1 FROM (VALUES\n           ('northstar_transfer_cluster_muc_outbox",
-        ") AS allowed(signature)",
+        "SELECT 1 FROM pg_temp.northstar_capability_manifest AS allowed\n"
+        "         LEFT JOIN pg_catalog.pg_proc AS routine\n"
+        "           ON routine.oid=pg_catalog.to_regprocedure('public.' || allowed.signature)\n"
+        "        WHERE allowed.workload='runtime'\n",
+        1,
+    ),
+    (
+        "command grant postconditions",
+        "     FROM pg_temp.northstar_capability_manifest AS capability\n",
+        2,
     ),
 ):
-    require_exact(label, signatures_between(grants_text, start, end), by_workload["runtime"])
-
-command_grant_start = grants_text.find(
-    "JOIN (VALUES\n       ('northstar_admin_command_create_session",
-    grants_text.find(") AS allowed(signature)\n   ON routine.oid") + 1,
-)
-if command_grant_start < 0:
-    fail("command grant allowlist is missing")
-command_grant_end = grants_text.find(") AS allowed(signature)\n   ON routine.oid", command_grant_start)
-require_exact(
-    "command grant allowlist",
-    QUOTED_SIGNATURE.findall(grants_text[command_grant_start:command_grant_end]),
-    by_workload["command"],
-)
+    if grants_text.count(required) != count:
+        fail(f"{label} is not read from the manifest partition")
 
 for required in (
     "pg_temp.northstar_capability_manifest",
@@ -2000,23 +2008,19 @@ if "\\ir northstar-migration-ledger-manifest.sql" not in wrapper_text:
     fail("ordinary grant reconciliation does not load the canonical migration ledger")
 
 attestation_text = module_source(ROLE_ATTESTATION)
-runtime_attestation = signatures_between(
-    attestation_text,
-    "WITH expected_definer(signature) AS (",
-    "), resolved_definer AS (",
-)
-require_exact("runtime startup attestation", runtime_attestation, by_workload["runtime"])
-storage_attestation = module_source(
-    ROLE_ATTESTATION, "item", "pub async fn attest_storage_role("
-)
-if "workload == \"storage\"" not in storage_attestation:
-    fail("storage startup attestation is not driven by the storage manifest partition")
-command_attestation = signatures_between(
-    module_source(ROLE_ATTESTATION, "item", "pub async fn attest_admin_command_role("),
-    "WITH expected(signature) AS (",
-    "), resolved AS (",
-)
-require_exact("command startup attestation", command_attestation, by_workload["command"])
+require_no_partition_copy("startup role attestation", attestation_text)
+for workload, function in (
+    ("runtime", "pub async fn attest_runtime_role("),
+    ("storage", "pub async fn attest_storage_role("),
+    ("command", "pub async fn attest_admin_command_role("),
+):
+    attestation = module_source(ROLE_ATTESTATION, "item", function)
+    if (
+        f'security_definer_capability_partition("{workload}")' not in attestation
+        or "SELECT pg_catalog.unnest($1::pg_catalog.text[])" not in attestation
+        or ".bind(&expected)" not in attestation
+    ):
+        fail(f"{workload} startup attestation is not driven by its manifest partition")
 for required in (
     "CAPABILITY_MANIFEST_SQL",
     "attest_security_definer_capability_acls(pool).await?",

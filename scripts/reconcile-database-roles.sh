@@ -889,24 +889,9 @@ WITH expected_roles(role_name, must_be_superuser, must_inherit, connection_limit
      AND (
        EXISTS (
          SELECT 1
-           FROM (VALUES
-             ('northstar_admin_command_create_session(uuid,text,uuid,text,text,text,int8,text,text)'),
-             ('northstar_admin_command_finish_session(text,uuid,text,text,int8,text,text)'),
-             ('northstar_admin_command_complete_immediate_read(text,uuid,text,text,int8,text,text)'),
-             ('northstar_admin_command_begin_execution(text,text,uuid,uuid,text,text,int8,text,bytea)'),
-             ('northstar_admin_command_renew_claim(text,uuid,text,int8,text,bytea)'),
-             ('northstar_admin_command_release_claim(text,uuid,text,int8,text,bytea)'),
-             ('northstar_admin_command_complete_read_claim(text,uuid,text,int8,text,bytea,text)'),
-             ('northstar_admin_command_cleanup()'),
-             ('northstar_admin_tls_reload_admit(uuid,int8,bytea,bytea,bytea,bytea,bytea,bytea,bytea,text,uuid,int8,int8)'),
-             ('northstar_admin_tls_reload_rekey(uuid,uuid,int8,bytea,bytea,bytea,bytea,bytea,bytea,text,bytea,bytea)'),
-             ('northstar_admin_tls_reload_commit(uuid,uuid,uuid,int8,bytea,uuid,text,bytea,bytea,int8)'),
-             ('northstar_admin_panic_disconnect_admit(uuid,int8,bytea,bytea,bytea,bytea,bytea,bytea,bytea,text,uuid,int8,int8)'),
-             ('northstar_admin_panic_disconnect_rekey(uuid,uuid,int8,bytea,bytea,bytea,bytea,bytea,bytea,text,bytea,bytea)'),
-             ('northstar_admin_panic_disconnect_commit(uuid,uuid,uuid,int8,bytea,uuid,text,bytea,bytea,int8)'),
-             ('northstar_admin_registration_admit(uuid,int8,bytea,bytea,bytea,bytea,bytea,bytea,bytea,text,uuid,int8,int8)'),
-             ('northstar_admin_registration_rekey(uuid,uuid,int8,bytea,bytea,bytea,bytea,bytea,bytea,text,bytea,bytea)'),
-             ('northstar_admin_registration_commit(uuid,uuid,uuid,int8,bytea,bool,text,bytea,bytea,int8)')
+           FROM (SELECT capability.signature
+                FROM pg_temp.northstar_capability_manifest AS capability
+               WHERE capability.workload='command'
            ) AS required(signature)
           WHERE pg_catalog.to_regprocedure('public.' || required.signature) IS NULL
              OR NOT pg_catalog.has_function_privilege(

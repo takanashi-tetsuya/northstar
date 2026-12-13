@@ -117,6 +117,23 @@ pub fn security_definer_capability_manifest() -> Result<(Vec<String>, Vec<String
     parse_security_definer_capability_manifest(CAPABILITY_MANIFEST_SQL)
 }
 
+/// The exact signatures of one workload partition of the embedded capability
+/// manifest. Startup attestation binds this list instead of keeping its own
+/// copy, so a new capability is declared once, in the manifest.
+fn security_definer_capability_partition(workload: &str) -> Result<Vec<String>> {
+    let (signatures, workloads) = security_definer_capability_manifest()?;
+    let expected: Vec<_> = signatures
+        .into_iter()
+        .zip(workloads)
+        .filter_map(|(signature, candidate)| (candidate == workload).then_some(signature))
+        .collect();
+    anyhow::ensure!(
+        !expected.is_empty(),
+        "capability manifest has no {workload} partition"
+    );
+    Ok(expected)
+}
+
 /// Production database capabilities are defined only for the `public`
 /// application schema. Pin every physical pooled connection instead of
 /// trusting a caller-controlled DSN `options=-c search_path=...` value.
@@ -162,228 +179,10 @@ pub async fn attest_runtime_role(pool: &PgPool) -> Result<()> {
     attest_database_capability_catalog(pool).await?;
     attest_security_definer_capability_acls(pool).await?;
     attest_runtime_relation_capability_manifest(pool).await?;
+    let expected = security_definer_capability_partition("runtime")?;
     let accepted: bool = sqlx::query_scalar(
         r#"WITH expected_definer(signature) AS (
-             VALUES
-               ('northstar_transfer_cluster_muc_outbox(uuid,uuid,uuid,uuid,int8,uuid,int8,text)'),
-               ('northstar_purge_released_hold_offline_snapshots(int4,int4)'),
-               ('northstar_purge_audit_log(int4,int4)'),
-               ('northstar_purge_governance_export_leases(int4,int4)'),
-               ('northstar_purge_cluster_muc_history(int4,int4)'),
-               ('northstar_release_legal_hold(uuid,uuid,text,uuid)'),
-               ('northstar_user_register(uuid,text,text,bytea,int4,bytea,bytea,bytea,int4,bytea,bytea,bytea,bool,int4,uuid)'),
-               ('northstar_user_create_bootstrap_admin(uuid,text,text,bytea,int4,bytea,bytea,bytea,int4,bytea,bytea)'),
-               ('northstar_user_clear_scram_sha1()'),
-               ('northstar_user_apply_login(uuid,text,int8,bytea,int4,bytea,bytea,bytea,int4,bytea,bytea)'),
-               ('northstar_user_change_password_api(uuid,text,int8,bytea,text,bytea,int4,bytea,bytea,bytea,int4,bytea,bytea,uuid)'),
-               ('northstar_user_change_password_stream(uuid,int8,text,bytea,int4,bytea,bytea,bytea,int4,bytea,bytea)'),
-               ('northstar_user_set_status_api(uuid,int8,bytea,uuid,bool,bool)'),
-               ('northstar_user_bump_roster_version(uuid)'),
-               ('northstar_user_consume_recovery_generation(uuid,int8,bytea)'),
-               ('northstar_user_quiesce_deletion(uuid,int8)'),
-               ('northstar_user_delete_quiesced(uuid,text)'),
-               ('northstar_admin_command_authorize_claim(text,uuid,text,int8,text,bytea)'),
-               ('northstar_admin_command_create_user(text,uuid,text,int8,text,bytea,uuid,text,text,bytea,int4,bytea,bytea,bytea,int4,bytea,bytea,text)'),
-               ('northstar_admin_command_reset_user_password(text,uuid,text,int8,text,bytea,uuid,text,text,bytea,int4,bytea,bytea,bytea,int4,bytea,bytea,text,text)'),
-               ('northstar_admin_command_user_lifecycle(text,uuid,text,int8,text,bytea,uuid,text,text,text,text,bool,text)'),
-               ('northstar_admin_command_issue_delete_cleanup(text,uuid,text,int8,text,bytea,uuid,text,text)'),
-               ('northstar_claim_admin_session_cleanup(uuid,int4)'),
-               ('northstar_renew_admin_session_cleanup(uuid,uuid,uuid,int4)'),
-               ('northstar_retry_admin_session_cleanup(uuid,uuid,uuid,text)'),
-               ('northstar_complete_admin_session_cleanup(uuid,uuid,uuid)'),
-               ('northstar_admin_session_cleanup_target_current(uuid,uuid,uuid)'),
-               ('northstar_admin_session_cleanup_snapshot()'),
-               ('northstar_admin_command_delete_user(text,uuid,text,int8,text,bytea,uuid,text,bool,text)'),
-               ('northstar_admin_command_replace_users(text,uuid,text,int8,text,bytea,uuid[],text)'),
-               ('northstar_admin_command_record_announcement(text,uuid,text,int8,text,bytea,int4,int4,text)'),
-               ('northstar_admin_command_set_service_message(text,uuid,text,int8,text,bytea,text,text,text)'),
-               ('northstar_admin_command_replace_federation_rules(text,uuid,text,int8,text,bytea,text,text[],text)'),
-               ('northstar_admin_command_service_control(text,uuid,text,int8,text,bytea,text,int4,text,bool,text)'),
-               ('northstar_admin_service_control_poll()'),
-               ('northstar_admit_cluster_envelope_replay(text,text,uuid,int8,text,int8,text,uuid,int8,text,int8,uuid,bytea,text,timestamptz)'),
-               ('northstar_cleanup_cluster_envelope_replays(int4)'),
-               ('northstar_cluster_replay_capacity_healthy()'),
-               ('northstar_claim_cluster_session_route(text,text,text,text,uuid,int8,uuid,uuid,uuid,int4)'),
-               ('northstar_refresh_cluster_session_route(text,text,text,uuid,int8,uuid,int4)'),
-               ('northstar_release_cluster_session_route(text,text,text,uuid,int8,uuid)'),
-               ('northstar_cluster_session_route(text,text)'),
-               ('northstar_cluster_session_nodes_for_bare(text,text)'),
-               ('northstar_cleanup_cluster_session_routes(int4)'),
-               ('northstar_cluster_session_authority_healthy()'),
-               ('northstar_upload_durable_state_exists()'),
-               ('northstar_storage_migration_active()'),
-               ('northstar_upload_capacity_lock()'),
-               ('northstar_upload_public_slot_count()'),
-               ('northstar_upload_dead_letters_page(text,int8,uuid,int4)'),
-               ('northstar_upload_retry_dead_letter(uuid,int8,bytea,text,int8,uuid,uuid)'),
-       ('northstar_passkey_challenge(uuid,int8,text,bytea,jsonb)'),
-               ('northstar_lock_enabled_user_name(uuid,text)'),
-               ('northstar_lock_auth_generation(uuid,int8)'),
-       ('northstar_passkey_consume(uuid,text,bytea)'),
-       ('northstar_passkey_register(uuid,int8,bytea,bytea,jsonb,text)'),
-       ('northstar_passkey_accept(uuid,int8,uuid,uuid,jsonb,int8)'),
-       ('northstar_passkey_remove(uuid,int8,bytea,uuid)'),
-               ('northstar_pending_account_revocations(text,text,uuid,int8,int4)'),
-               ('northstar_ack_account_revocations(text,text,uuid,int8,uuid[])'),
-               ('northstar_cleanup_account_revocations(int4)'),
-               ('northstar_record_direct_spool_wake(text,uuid)'),
-               ('northstar_claim_direct_spool_wakes(text,text,uuid,int8,int4)'),
-               ('northstar_direct_spool_routes_page(text,text,uuid,int8,uuid,text,int4)'),
-               ('northstar_ack_direct_spool_wake_if_empty(text,text,uuid,int8,uuid,uuid,uuid)'),
-               ('northstar_defer_direct_spool_wake(text,text,uuid,int8,uuid,uuid,uuid,int4)'),
-               ('northstar_cleanup_direct_spool_wakes(int4)'),
-               ('northstar_session_delete_expired_live_leases()'),
-               ('northstar_session_capacity_reconcile_lock()'),
-               ('northstar_session_reserve_live(uuid,uuid,text,int8,bool)'),
-               ('northstar_session_finalize_binding(uuid,uuid,text)'),
-               ('northstar_session_publish_binding(uuid,uuid,text,int8)'),
-               ('northstar_session_check_live_binding(uuid,uuid,text)'),
-               ('northstar_session_transfer_sm(uuid,uuid,uuid,uuid,uuid,text,int8)'),
-               ('northstar_session_release_live(uuid)'),
-               ('northstar_session_refresh_live(uuid[],int8)'),
-               ('northstar_session_cleanup_live(int8)'),
-               ('northstar_session_recovery_retention(uuid,timestamptz)'),
-               ('northstar_lock_legal_hold_export(uuid,uuid,bool)'),
-               ('northstar_lock_user_rows_key_share(uuid[])'),
-               ('northstar_lock_user_rows_share(uuid[])'),
-               ('northstar_lock_user_rows_update(uuid[])'),
-               ('northstar_user_revoke_compromised_credentials_api(uuid,int8,bytea,uuid)'),
-               ('northstar_fast_issue(uuid,uuid,uuid,text,bytea,bytea,int8,int4,int4,timestamptz,timestamptz)'),
-               ('northstar_fast_candidates(uuid,uuid,text,int8,int4)'),
-               ('northstar_fast_advance(uuid,uuid,uuid,int8,int8)'),
-               ('northstar_fast_finalize(uuid,uuid,uuid,int8,bool)'),
-               ('northstar_fast_revoke_account(uuid)'),
-               ('northstar_fast_cleanup(int4)'),
-               ('northstar_api_session_create(uuid,uuid,int8,bytea,int4,uuid)'),
-               ('northstar_api_session_hold(uuid,bytea,bool)'),
-               ('northstar_api_session_logout(bytea,uuid)'),
-               ('northstar_api_session_revoke_account(uuid)'),
-               ('northstar_api_session_cleanup()'),
-               ('northstar_login_epoch_stage(uuid,uuid,int8,uuid,uuid,int4)'),
-               ('northstar_login_epoch_publish(uuid,uuid,uuid,uuid,int8,bool)'),
-               ('northstar_login_epoch_stage_cleanup(int4)'),
-               ('northstar_account_deletion_claim(uuid,uuid,int4)'),
-               ('northstar_account_deletion_renew(uuid,uuid,int4)'),
-               ('northstar_account_deletion_claim_due(int4,uuid,int4)'),
-               ('northstar_account_deletion_release(uuid,uuid,text)'),
-               ('northstar_account_deletion_hold(uuid,uuid)'),
-               ('northstar_invitation_create(uuid,uuid,bytea,text,int4,int4,uuid)'),
-               ('northstar_invitation_revoke(uuid,uuid,uuid)'),
-               ('northstar_invitation_hold_active(uuid)'),
-               ('northstar_omemo_recovery_prepare(uuid,int8,bytea,uuid,int8,bytea)'),
-               ('northstar_omemo_recovery_seal(uuid,int8,bytea,uuid,bytea)'),
-               ('northstar_omemo_recovery_consume(uuid,int8,bytea,uuid,bytea,bytea)'),
-               ('northstar_omemo_recovery_revoke(uuid,int8,bytea,uuid)'),
-               ('northstar_omemo_recovery_cleanup(int4)'),
-               ('northstar_push_enable(uuid,int8,text,text,text)'),
-               ('northstar_push_disable_owned(uuid,int8,text,text)'),
-               ('northstar_push_disable_for_account(uuid,text,text)'),
-               ('northstar_push_expire_attempts(int4)'),
-               ('northstar_push_claim(uuid)'),
-               ('northstar_push_mark_unroutable(uuid)'),
-               ('northstar_push_complete(uuid,text,bool)'),
-               ('northstar_mam_preferences_replace(uuid,text,int8,text,text[],text[])'),
-               ('northstar_offline_replay_lease_acquire(uuid,text,uuid,int8)'),
-               ('northstar_offline_replay_lease_renew(uuid,text,uuid,int8)'),
-               ('northstar_offline_replay_lease_release(uuid,text,uuid)'),
-               ('northstar_sm_queue_append_suspended(uuid,uuid,text,int8,int8)'),
-               ('northstar_sm_queue_replace(uuid,uuid,text[],uuid[],uuid[],uuid[],uuid[],uuid[])'),
-               ('northstar_bosh_fence_bind(uuid,int8,uuid,uuid,uuid,int8)'),
-               ('northstar_bosh_fences_lock_session(uuid)'),
-               ('northstar_bosh_fences_renew(uuid,int8)'),
-               ('northstar_bosh_fence_acknowledge(uuid,int8,uuid,uuid)'),
-               ('northstar_bosh_fences_release(uuid)'),
-               ('northstar_bosh_fences_expire(uuid)'),
-               ('northstar_offline_admission_lock(bytea)'),
-               ('northstar_offline_admission_reserve(bytea,text,uuid,uuid,bytea,int8)'),
-               ('northstar_offline_admissions_expire(int8)'),
-               ('northstar_personal_admission_claim(uuid,text,text,text,text,text,bytea,text,bytea,uuid,uuid,uuid,uuid)'),
-               ('northstar_personal_admission_upgrade_legacy(uuid,bytea,text,bytea)'),
-               ('northstar_personal_admissions_release_account(uuid,text,text,uuid,text,int8,bytea)'),
-               ('northstar_personal_admissions_expire(timestamptz,int8)'),
-               ('northstar_admin_service_messages_claim(uuid,int8)'),
-               ('northstar_admin_service_message_complete(text,uuid,uuid,date,uuid)'),
-               ('northstar_s2s_outbox_usage(text)'),
-               ('northstar_personal_retraction_intent_record(uuid,text,text,bytea,text,text,bytea,text,bytea,bool,bool,text,bytea,uuid)'),
-               ('northstar_personal_retraction_intent_lock(text,bytea,uuid)'),
-               ('northstar_personal_retraction_projections_lock(uuid)'),
-               ('northstar_personal_retraction_intent_upgrade_legacy(uuid,text,bytea,text,bytea)'),
-               ('northstar_personal_retraction_projections_record(uuid,uuid[],uuid[])'),
-               ('northstar_personal_retraction_intent_bind_c2s(uuid,uuid)'),
-               ('northstar_personal_retraction_intent_bind_s2s(uuid,uuid)'),
-               ('northstar_personal_retraction_intents_expire(int8)'),
-               ('northstar_mix_delivery_recipients_insert(uuid,uuid[],uuid[],text[],int8[],uuid[],timestamptz[])'),
-               ('northstar_mix_delivery_lock(uuid,uuid)'),
-               ('northstar_mix_delivery_remove(uuid,uuid)'),
-               ('northstar_mix_delivery_renew(uuid,uuid,int8)'),
-               ('northstar_mix_delivery_rotate(uuid,uuid,uuid,int8)'),
-               ('northstar_mix_delivery_release(uuid,uuid,text)'),
-               ('northstar_mix_delivery_retry(uuid,uuid,int4,int8,int8,text)'),
-               ('northstar_mix_delivery_defer(uuid,uuid,int8,int8)'),
-               ('northstar_mix_delivery_wake(text)'),
-               ('northstar_mix_delivery_claim(int8,int8,int8)'),
-               ('northstar_mix_delivery_lease_expired(int8,int8)'),
-               ('northstar_mix_bosh_fence_lock(uuid,uuid,uuid,int8)'),
-               ('northstar_mix_bosh_fence_create(uuid,uuid,uuid,int8)'),
-               ('northstar_mix_bosh_fence_bind(uuid,uuid,int8,int8)'),
-               ('northstar_mix_bosh_fence_remove_expired(uuid)'),
-               ('northstar_mix_bosh_fence_release(uuid,uuid,uuid)'),
-               ('northstar_mix_bosh_fences_lock_session(uuid)'),
-               ('northstar_mix_bosh_fences_renew(uuid,int8)'),
-               ('northstar_offline_message_store(uuid,uuid,text,text,text,bool,bool)'),
-               ('northstar_offline_message_expire_recipient(uuid,int8,int8)'),
-               ('northstar_offline_message_reserve_live(uuid,uuid)'),
-               ('northstar_offline_message_release(uuid,uuid,uuid)'),
-               ('northstar_offline_message_claim_page(uuid,uuid,int8,int8,timestamptz,text)'),
-               ('northstar_offline_message_renew_claims(uuid,uuid,uuid[],int8)'),
-               ('northstar_offline_message_release_claims(uuid,uuid,uuid[])'),
-               ('northstar_offline_message_lock(uuid,uuid)'),
-               ('northstar_offline_message_lock_nowait(uuid,uuid)'),
-               ('northstar_offline_message_lock_claimed(uuid,uuid,uuid)'),
-               ('northstar_offline_message_lock_record(uuid)'),
-               ('northstar_offline_message_acknowledge(uuid,uuid,uuid)'),
-               ('northstar_offline_message_complete(uuid,uuid)'),
-               ('northstar_offline_message_set_claim(uuid,uuid,uuid,int8)'),
-               ('northstar_offline_message_remove_claimed(uuid,uuid,uuid[])'),
-               ('northstar_offline_message_retract(uuid,uuid)'),
-               ('northstar_offline_messages_clear()'),
-               ('northstar_offline_messages_expire_before(timestamptz,int8)'),
-               ('northstar_offline_messages_expire_by_policy(timestamptz,int8,int8)'),
-               ('northstar_personal_archive_store(uuid,uuid,text,text,text,bool,text)'),
-               ('northstar_personal_archive_store_mix_source(uuid,uuid,text,text,bool,text,uuid,bytea)'),
-               ('northstar_personal_archive_lock_mix_source(uuid,text,uuid)'),
-               ('northstar_personal_archive_lock_original(uuid,uuid)'),
-               ('northstar_personal_archive_replace_display(uuid,uuid,text,text)'),
-               ('northstar_personal_archive_lock_record(uuid)'),
-               ('northstar_personal_archive_lock_report_evidence(uuid,uuid[])'),
-               ('northstar_personal_archive_mam_proofs(uuid,uuid[],bool[],uuid,bool)'),
-               ('northstar_personal_archive_lock_retraction_projection(uuid,uuid,text,text)'),
-               ('northstar_personal_archive_lock_retraction_originals(uuid[],text[],text)'),
-               ('northstar_personal_archive_expire_before(timestamptz,int8)'),
-               ('northstar_personal_archive_expire_by_policy(timestamptz,int8,int8)'),
-               ('northstar_session_extend_live(uuid,int8)'),
-               ('northstar_sm_create(uuid,bytea,uuid,int8,text,text,text,uuid,int8,int8,int8,int8,bool,bool,int2,bool,bool,text,bool,inet,uuid,jsonb,jsonb,text,int8,int8)'),
-               ('northstar_sm_update_snapshot(uuid,uuid,int8,int8,int8,bool,bool,int2,bool,bool,text,bool,inet,uuid,jsonb,jsonb,text,bool,int8,int8)'),
-               ('northstar_sm_remove_memberships(uuid,uuid,jsonb)'),
-               ('northstar_sm_exact_owner_state(uuid,uuid,uuid,int8)'),
-               ('northstar_sm_claim(bytea,uuid,inet,uuid,text,bool,uuid,int8)'),
-               ('northstar_sm_claim_authority(uuid,uuid)'),
-               ('northstar_sm_activate(uuid,uuid,uuid,int8,inet,uuid,int8,int8)'),
-               ('northstar_sm_release_claim(uuid,uuid)'),
-               ('northstar_sm_revoke(uuid)'),
-               ('northstar_sm_take_teardown(text,uuid,uuid,int8,text,uuid,int8)'),
-               ('northstar_sm_teardown_pending(text,uuid,uuid,int8,text,uuid)'),
-               ('northstar_sm_count(text,uuid,int8,text)'),
-               ('northstar_sm_finalize_teardown(uuid,uuid)'),
-               ('northstar_sm_privacy_list_in_use(uuid,text)'),
-               ('northstar_sm_privacy_state(uuid)'),
-               ('northstar_session_capability_catalog_healthy(text)'),
-               ('northstar_mix_delivery_capacity_drain()'),
-               ('northstar_mix_delivery_capacity_reconcile()'),
-               ('northstar_mix_pam_account_capacity_lock(uuid,text)'),
-               ('northstar_mix_pam_operation_insert(uuid,uuid,text,text,text,text,text,text,bytea,uuid,bool,text,text,text[],int8,text)'),
-               ('northstar_mix_pam_operation_prune(int8)'),
-               ('northstar_mix_pam_capacity_reconcile()')
+             SELECT pg_catalog.unnest($1::pg_catalog.text[])
             ), resolved_definer AS (
               SELECT signature,
                      pg_catalog.to_regprocedure('public.' || signature) AS oid
@@ -465,6 +264,7 @@ pub async fn attest_runtime_role(pool: &PgPool) -> Result<()> {
           JOIN pg_catalog.pg_namespace namespace ON namespace.nspname='public'
           WHERE role.rolname=current_user"#,
     )
+    .bind(&expected)
     .fetch_one(pool)
     .await
     .context("could not inspect runtime PostgreSQL role")?;
@@ -480,12 +280,7 @@ pub async fn attest_runtime_role(pool: &PgPool) -> Result<()> {
 pub async fn attest_storage_role(pool: &PgPool) -> Result<()> {
     attest_database_capability_catalog(pool).await?;
     attest_security_definer_capability_acls(pool).await?;
-    let (signatures, workloads) = security_definer_capability_manifest()?;
-    let expected: Vec<_> = signatures
-        .into_iter()
-        .zip(workloads)
-        .filter_map(|(signature, workload)| (workload == "storage").then_some(signature))
-        .collect();
+    let expected = security_definer_capability_partition("storage")?;
     anyhow::ensure!(
         expected.len() == 37
             && expected
@@ -566,26 +361,14 @@ pub async fn attest_storage_role(pool: &PgPool) -> Result<()> {
 pub async fn attest_admin_command_role(pool: &PgPool) -> Result<()> {
     attest_database_capability_catalog(pool).await?;
     attest_security_definer_capability_acls(pool).await?;
+    let expected = security_definer_capability_partition("command")?;
+    anyhow::ensure!(
+        expected.len() == 17,
+        "command capability manifest must contain only the exact command function set"
+    );
     let accepted: bool = sqlx::query_scalar(
         r#"WITH expected(signature) AS (
-             VALUES
-               ('northstar_admin_command_create_session(uuid,text,uuid,text,text,text,int8,text,text)'),
-               ('northstar_admin_command_finish_session(text,uuid,text,text,int8,text,text)'),
-               ('northstar_admin_command_complete_immediate_read(text,uuid,text,text,int8,text,text)'),
-               ('northstar_admin_command_begin_execution(text,text,uuid,uuid,text,text,int8,text,bytea)'),
-               ('northstar_admin_command_renew_claim(text,uuid,text,int8,text,bytea)'),
-               ('northstar_admin_command_release_claim(text,uuid,text,int8,text,bytea)'),
-               ('northstar_admin_command_complete_read_claim(text,uuid,text,int8,text,bytea,text)'),
-               ('northstar_admin_command_cleanup()'),
-               ('northstar_admin_tls_reload_admit(uuid,int8,bytea,bytea,bytea,bytea,bytea,bytea,bytea,text,uuid,int8,int8)'),
-               ('northstar_admin_tls_reload_rekey(uuid,uuid,int8,bytea,bytea,bytea,bytea,bytea,bytea,text,bytea,bytea)'),
-               ('northstar_admin_tls_reload_commit(uuid,uuid,uuid,int8,bytea,uuid,text,bytea,bytea,int8)'),
-               ('northstar_admin_panic_disconnect_admit(uuid,int8,bytea,bytea,bytea,bytea,bytea,bytea,bytea,text,uuid,int8,int8)'),
-               ('northstar_admin_panic_disconnect_rekey(uuid,uuid,int8,bytea,bytea,bytea,bytea,bytea,bytea,text,bytea,bytea)'),
-               ('northstar_admin_panic_disconnect_commit(uuid,uuid,uuid,int8,bytea,uuid,text,bytea,bytea,int8)'),
-               ('northstar_admin_registration_admit(uuid,int8,bytea,bytea,bytea,bytea,bytea,bytea,bytea,text,uuid,int8,int8)'),
-               ('northstar_admin_registration_rekey(uuid,uuid,int8,bytea,bytea,bytea,bytea,bytea,bytea,text,bytea,bytea)'),
-               ('northstar_admin_registration_commit(uuid,uuid,uuid,int8,bytea,bool,text,bytea,bytea,int8)')
+             SELECT pg_catalog.unnest($1::pg_catalog.text[])
            ), resolved AS (
              SELECT signature,
                     pg_catalog.to_regprocedure('public.' || signature) AS oid
@@ -655,6 +438,7 @@ pub async fn attest_admin_command_role(pool: &PgPool) -> Result<()> {
           JOIN pg_catalog.pg_namespace namespace ON namespace.nspname='public'
          WHERE role.rolname=current_user"#,
     )
+    .bind(&expected)
     .fetch_one(pool)
     .await
     .context("could not inspect XEP-0133 command PostgreSQL role")?;

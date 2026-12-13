@@ -416,7 +416,11 @@ routine authority. Private definers remain owner-only. Backup and `PUBLIC`
 receive no definer execution. Reconciliation removes every explicit stale
 grantee and grant option before rebuilding the exact owner-plus-workload ACL.
 Future functions receive no default runtime or `PUBLIC` `EXECUTE` and become available only
-after their complete normalized signature enters the reviewed manifest. The
+after their complete normalized signature enters the reviewed manifest.
+Grant reconciliation, the role audit's command set and startup attestation
+read each workload's signatures from that manifest instead of keeping their
+own copies, and the capability checker rejects a copied partition, so a new
+capability is declared in one place. The
 cluster MUC handoff-history table is explicitly
 reduced to runtime `SELECT`, so only the owner-executed transfer function can
 append a handoff. A migration that accidentally creates an object under another

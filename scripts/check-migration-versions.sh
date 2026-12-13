@@ -2774,6 +2774,36 @@ if grep -Eiq '^[[:space:]]*(GRANT|TRUNCATE|DROP|CREATE[[:space:]]+(TABLE|TRIGGER
     exit 1
 fi
 echo "migration 0199 makes the suspended-session helpers private"
+# Migration 0200 adds exactly six table-lock capabilities. Each body takes
+# one fixed lock on one table and does nothing else, so runtime gains a
+# barrier and no read or write.
+table_lock_migration="migrations/0200_table_lock_capabilities.sql"
+for required_lock in \
+    "northstar_personal_archive_lock_table_share|message_archive IN SHARE MODE" \
+    "northstar_personal_archive_lock_table_row_exclusive|message_archive IN ROW EXCLUSIVE MODE" \
+    "northstar_offline_messages_lock_table_share|offline_messages IN SHARE MODE" \
+    "northstar_offline_messages_lock_table_row_exclusive|offline_messages IN ROW EXCLUSIVE MODE" \
+    "northstar_offline_messages_lock_table_share_row_exclusive|offline_messages IN SHARE ROW EXCLUSIVE MODE" \
+    "northstar_audit_log_lock_table_share|audit_log IN SHARE MODE"
+do
+    lock_function="${required_lock%%|*}"
+    lock_statement="${required_lock#*|}"
+    lock_body=$(awk -v start="AS \$${lock_function}\$" -v end="\$${lock_function}\$;" \
+        '$0 == start { inside = 1; next } $0 == end { inside = 0 } inside' "$table_lock_migration")
+    expected_body=$(printf 'BEGIN\n    LOCK TABLE %s;\nEND;' "$lock_statement")
+    if ! grep -Fxq "CREATE FUNCTION ${lock_function}()" "$table_lock_migration" \
+        || [ "$lock_body" != "$expected_body" ]; then
+        echo "migration 0200 must define ${lock_function}() as exactly: LOCK TABLE ${lock_statement}" >&2
+        exit 1
+    fi
+done
+if [ "$(grep -c '^CREATE FUNCTION ' "$table_lock_migration")" -ne 6 ] \
+    || [ "$(grep -c '^    LOCK TABLE ' "$table_lock_migration")" -ne 6 ] \
+    || grep -Eiq '^[[:space:]]*(GRANT|TRUNCATE|DROP|INSERT|UPDATE|DELETE|CREATE[[:space:]]+(OR[[:space:]]+REPLACE|TABLE|TRIGGER|INDEX))\b|ALTER[[:space:]]+TABLE\b' "$table_lock_migration"; then
+    echo "migration 0200 must only add the six table-lock capabilities" >&2
+    exit 1
+fi
+echo "migration 0200 adds the six table-lock capabilities"
 
 # Versions 0001-0013 form the published 0.1.0 baseline that predates the 0.2.0
 # development line. They are immutable: SQLx will reject changed content in an

@@ -1154,3 +1154,15 @@ direct caller left: the resumption queue capabilities from migration `0182`
 and OMEMO recovery from migration `0178` call them as the migrator. The
 session capability catalog is republished unchanged apart from those three
 workloads, so a runtime grant on any of them now fails startup health.
+
+[Migration `0200`](../migrations/0200_table_lock_capabilities.sql) adds six
+runtime capabilities that each take one whole-table lock: `SHARE` and
+`ROW EXCLUSIVE` on `message_archive`, `SHARE`, `ROW EXCLUSIVE` and
+`SHARE ROW EXCLUSIVE` on `offline_messages`, and `SHARE` on `audit_log`.
+PostgreSQL only lets a role take `ROW EXCLUSIVE` with a write privilege and
+`SHARE` or stronger with `UPDATE`, `DELETE` or `TRUNCATE`, so after
+migrations `0197` and `0198` the runtime could no longer fence legal holds,
+held-record and audit exports, retraction, offline queue clearing or archive
+display changes. The lock taken inside a definer stays with the caller's
+transaction. `check-runtime-row-locks.py` now also rejects a direct
+`LOCK TABLE` whose mode needs a privilege the runtime lacks in the manifest.

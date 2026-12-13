@@ -57,8 +57,10 @@ pub async fn create_legal_hold_in_tx(
         .targets
         .iter()
         .any(|target| matches!(target, LegalHoldTarget::ReportEvidenceReport(_)));
+    // Migration 0200: runtime takes the SHARE barrier on the two tables it
+    // may only read through capabilities.
     if has_personal_scope {
-        sqlx::query("LOCK TABLE message_archive IN SHARE MODE")
+        sqlx::query("SELECT northstar_personal_archive_lock_table_share()")
             .execute(&mut **tx)
             .await
             .map_err(|error| LegalHoldError::Internal(error.into()))?;
@@ -70,7 +72,7 @@ pub async fn create_legal_hold_in_tx(
             .map_err(|error| LegalHoldError::Internal(error.into()))?;
     }
     if has_offline_scope {
-        sqlx::query("LOCK TABLE offline_messages IN SHARE MODE")
+        sqlx::query("SELECT northstar_offline_messages_lock_table_share()")
             .execute(&mut **tx)
             .await
             .map_err(|error| LegalHoldError::Internal(error.into()))?;

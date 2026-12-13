@@ -541,6 +541,13 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   outside those checks. Startup health now reports a leftover runtime grant
   on them. Upgrade every node together: an older node fails its role check
   once grants are reconciled.
+- Let the runtime login take the whole-table locks it still needs through six
+  typed capabilities (migration 0200). Without them, legal holds, held-record
+  and audit exports, retraction, offline queue clearing and archive display
+  changes failed with a permission error once grants from migrations 0197 and
+  0198 were reconciled; the audit export lock on `audit_log` failed under
+  production grants before that. The runtime lock gate now also checks
+  `LOCK TABLE` modes against the runtime's privileges.
 
 ## [0.2.0] - Release notes (publication date: GitHub Releases)
 

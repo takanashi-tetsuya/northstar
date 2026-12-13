@@ -14,7 +14,7 @@ CREATE TEMPORARY TABLE northstar_capability_manifest (
   workload pg_catalog.text NOT NULL
     CHECK (workload IN ('runtime','storage','command','private')),
   origin pg_catalog.text NOT NULL
-    CHECK (origin IN ('baseline-0111','0112','0113','0114','0126','0127','0128','0131','0144','0145','0146','0149','0150','0151','0153','0154','0155','0156','0157','0161','0162','0170','0171','0173','0174','0175','0176','0177','0178','0179','0180','0181','0182','0183','0184','0185','0187','0188','0193','0194','0196','0197','0198'))
+    CHECK (origin IN ('baseline-0111','0112','0113','0114','0126','0127','0128','0131','0144','0145','0146','0149','0150','0151','0153','0154','0155','0156','0157','0161','0162','0170','0171','0173','0174','0175','0176','0177','0178','0179','0180','0181','0182','0183','0184','0185','0187','0188','0193','0194','0196','0197','0198','0200'))
 );
 
 INSERT INTO pg_temp.northstar_capability_manifest(signature,workload,origin)
@@ -326,7 +326,13 @@ VALUES
   ('northstar_personal_archive_lock_retraction_projection(uuid,uuid,text,text)','runtime','0198'),
   ('northstar_personal_archive_lock_retraction_originals(uuid[],text[],text)','runtime','0198'),
   ('northstar_personal_archive_expire_before(timestamptz,int8)','runtime','0198'),
-  ('northstar_personal_archive_expire_by_policy(timestamptz,int8,int8)','runtime','0198');
+  ('northstar_personal_archive_expire_by_policy(timestamptz,int8,int8)','runtime','0198'),
+  ('northstar_personal_archive_lock_table_share()','runtime','0200'),
+  ('northstar_personal_archive_lock_table_row_exclusive()','runtime','0200'),
+  ('northstar_offline_messages_lock_table_share()','runtime','0200'),
+  ('northstar_offline_messages_lock_table_row_exclusive()','runtime','0200'),
+  ('northstar_offline_messages_lock_table_share_row_exclusive()','runtime','0200'),
+  ('northstar_audit_log_lock_table_share()','runtime','0200');
 
 -- Complete, positive table-level privilege manifest for the runtime login.
 -- Every final public application table (plus sqlx's ledger) appears exactly

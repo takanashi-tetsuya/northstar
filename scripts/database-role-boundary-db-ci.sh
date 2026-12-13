@@ -395,6 +395,10 @@ parse_sql_metadata() {
     schema="${BASH_REMATCH[1]}"
     object="${BASH_REMATCH[2]}"
     privilege="ROW_LOCK"
+  elif [[ "$sql" =~ LOCK[[:space:]]+TABLE[[:space:]]+([a-zA-Z0-9_]+)\.([a-zA-Z0-9_]+) ]]; then
+    schema="${BASH_REMATCH[1]}"
+    object="${BASH_REMATCH[2]}"
+    privilege="TABLE_LOCK"
   elif [[ "$sql" =~ ALTER[[:space:]]+TABLE[[:space:]]+([a-zA-Z0-9_]+)\.([a-zA-Z0-9_]+) ]]; then
     schema="${BASH_REMATCH[1]}"
     object="${BASH_REMATCH[2]}"
@@ -4580,6 +4584,78 @@ PSQL
 )
 [[ "$personal_archive_capability_flow_ok" == 't' ]] \
   || fail '0198 runtime could not use the personal archive capabilities'
+
+# Migration 0200: runtime cannot take these whole-table locks directly, since
+# PostgreSQL needs a write privilege for ROW EXCLUSIVE and UPDATE, DELETE or
+# TRUNCATE for SHARE and stronger. Only runtime executes the six definers
+# that take them, and each lock stays with the caller's transaction.
+table_lock_capability_acl_ok=$(control_psql --dbname="$database_name" \
+  --tuples-only --no-align <<'PSQL'
+SELECT pg_catalog.count(*)=6
+   AND pg_catalog.bool_and(
+     routine.prosecdef
+     AND routine.provolatile='v'
+     AND pg_catalog.pg_get_userbyid(routine.proowner)='northstar_migrator'
+     AND routine.proconfig=ARRAY['search_path=pg_catalog, public, pg_temp']::pg_catalog.text[]
+     AND pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
+     AND NOT EXISTS (
+       SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
+        WHERE acl.grantee=0 OR (acl.grantee<>routine.proowner AND NOT (
+          pg_catalog.pg_get_userbyid(acl.grantee)='northstar_runtime'
+          AND acl.privilege_type='EXECUTE' AND NOT acl.is_grantable
+        ))
+     ))
+   AND NOT pg_catalog.has_table_privilege('northstar_runtime','public.audit_log','UPDATE,DELETE,TRUNCATE')
+  FROM pg_catalog.pg_proc routine
+ WHERE routine.oid IN (
+   'public.northstar_personal_archive_lock_table_share()'::pg_catalog.regprocedure,
+   'public.northstar_personal_archive_lock_table_row_exclusive()'::pg_catalog.regprocedure,
+   'public.northstar_offline_messages_lock_table_share()'::pg_catalog.regprocedure,
+   'public.northstar_offline_messages_lock_table_row_exclusive()'::pg_catalog.regprocedure,
+   'public.northstar_offline_messages_lock_table_share_row_exclusive()'::pg_catalog.regprocedure,
+   'public.northstar_audit_log_lock_table_share()'::pg_catalog.regprocedure);
+PSQL
+)
+[[ "$table_lock_capability_acl_ok" == 't' ]] \
+  || fail '0200 table-lock capabilities are not runtime-only pinned definers'
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime raw personal archive table lock' \
+  'BEGIN; LOCK TABLE public.message_archive IN SHARE MODE; ROLLBACK'
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime raw offline queue table lock' \
+  'BEGIN; LOCK TABLE public.offline_messages IN ROW EXCLUSIVE MODE; ROLLBACK'
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime raw audit log table lock' \
+  'BEGIN; LOCK TABLE public.audit_log IN SHARE MODE; ROLLBACK'
+table_lock_capability_flow_ok=$(psql_as "$runtime_role" "$runtime_password" \
+  --quiet --tuples-only --no-align <<'PSQL'
+BEGIN;
+SELECT public.northstar_personal_archive_lock_table_share();
+SELECT public.northstar_personal_archive_lock_table_row_exclusive();
+SELECT public.northstar_offline_messages_lock_table_share();
+SELECT public.northstar_offline_messages_lock_table_row_exclusive();
+SELECT public.northstar_offline_messages_lock_table_share_row_exclusive();
+SELECT public.northstar_audit_log_lock_table_share();
+SELECT pg_catalog.count(DISTINCT (lock.relation, lock.mode))=6
+  FROM pg_catalog.pg_locks lock
+ WHERE lock.pid=pg_catalog.pg_backend_pid()
+   AND lock.locktype='relation'
+   AND lock.granted
+   AND (lock.relation, lock.mode) IN (
+     ('public.message_archive'::pg_catalog.regclass::pg_catalog.oid,'ShareLock'),
+     ('public.message_archive'::pg_catalog.regclass::pg_catalog.oid,'RowExclusiveLock'),
+     ('public.offline_messages'::pg_catalog.regclass::pg_catalog.oid,'ShareLock'),
+     ('public.offline_messages'::pg_catalog.regclass::pg_catalog.oid,'RowExclusiveLock'),
+     ('public.offline_messages'::pg_catalog.regclass::pg_catalog.oid,'ShareRowExclusiveLock'),
+     ('public.audit_log'::pg_catalog.regclass::pg_catalog.oid,'ShareLock'));
+ROLLBACK;
+PSQL
+)
+[[ "$(printf '%s\n' "$table_lock_capability_flow_ok" | grep -v '^$' | tail -n 1)" == 't' ]] \
+  || fail '0200 runtime could not hold the table locks through its capabilities'
 
 xep0133_state_acl_ok=$(control_psql --dbname="$database_name" --tuples-only --no-align <<'PSQL'
 SELECT NOT EXISTS (

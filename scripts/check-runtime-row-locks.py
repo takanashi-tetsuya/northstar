@@ -32,6 +32,13 @@ loses a privilege, a remaining direct write fails here instead of failing
 with SQLSTATE 42501 only under the reconciled production grants.  Writes
 into pg_temp are exempt; non-runtime modules list their writes exactly.
 
+The same scan also rejects every LOCK TABLE whose lock mode the runtime
+role is not privileged to take on a listed relation.  PostgreSQL grants
+ACCESS SHARE with SELECT, ROW EXCLUSIVE with INSERT, UPDATE or DELETE, and
+every stronger mode only with UPDATE or DELETE (TRUNCATE is never granted to
+runtime), so a table lock on a SELECT-only relation needs a reviewed
+SECURITY DEFINER capability as well.
+
 With --emit-runtime-capability-replay the script instead prints a psql script
 that PREPAREs and EXECUTEs (with NULL arguments, inside a rolled-back
 transaction) every production statement that calls a runtime account lock
@@ -79,6 +86,53 @@ NON_RUNTIME_LOCKS: dict[str, tuple[str, dict[str, int]]] = {
 # <relation>" findings ("dynamic" for a relation formatted at run time);
 # drift in either direction fails.
 IDENTITY_MIGRATION = "the RFC 7622 identity migration runs on the migrator pool"
+# Modules executed only by a non-runtime database identity that take table
+# locks the runtime login may not take.  Each entry counts "<MODE> <relation>"
+# findings; drift in either direction fails.
+NON_RUNTIME_TABLE_LOCKS: dict[str, tuple[str, dict[str, int]]] = {
+    "crates/contexts/upload/northstar-upload-postgres/src/migration.rs": (
+        "offline `storage migrate` connects with the migrator role",
+        {
+            "ACCESS EXCLUSIVE upload_cleanup_queue": 2,
+            "ACCESS EXCLUSIVE upload_slots": 2,
+            "ACCESS EXCLUSIVE upload_storage_authority": 2,
+            "ACCESS EXCLUSIVE upload_storage_jobs": 2,
+            "ACCESS EXCLUSIVE upload_storage_migration_attempts": 1,
+            "ACCESS EXCLUSIVE upload_storage_migration_items": 1,
+            "ACCESS EXCLUSIVE upload_storage_migration_runs": 1,
+        },
+    ),
+    "crates/contexts/workflows/northstar-workflows/src/identity_migration/authorization_identity.rs": (
+        IDENTITY_MIGRATION,
+        {
+            "ACCESS EXCLUSIVE federation_runtime_rules": 1,
+            "ACCESS EXCLUSIVE mam_preference_jids": 1,
+        },
+    ),
+    "crates/contexts/workflows/northstar-workflows/src/identity_migration/push_identity.rs": (
+        IDENTITY_MIGRATION,
+        {
+            "ACCESS EXCLUSIVE push_delivery_attempts": 1,
+            "ACCESS EXCLUSIVE push_subscriptions": 1,
+        },
+    ),
+    "crates/contexts/workflows/northstar-workflows/src/identity_migration/remaining_identity.rs": (
+        IDENTITY_MIGRATION,
+        {
+            "ACCESS EXCLUSIVE message_archive": 1,
+            "ACCESS EXCLUSIVE offline_messages": 1,
+            "ACCESS EXCLUSIVE personal_message_admissions": 1,
+        },
+    ),
+    "crates/contexts/workflows/northstar-workflows/src/identity_migration/session_identity.rs": (
+        IDENTITY_MIGRATION,
+        {
+            "ACCESS EXCLUSIVE admin_command_sessions": 1,
+            "ACCESS EXCLUSIVE sm_resume_sessions": 1,
+            "ACCESS EXCLUSIVE users": 1,
+        },
+    ),
+}
 NON_RUNTIME_WRITES: dict[str, tuple[str, dict[str, int]]] = {
     "crates/contexts/room/northstar-room-postgres/src/mix_identity.rs": (
         IDENTITY_MIGRATION,
@@ -209,6 +263,25 @@ WRITE_STATEMENTS = (
     ),
     ("MERGE", re.compile(r"\bMERGE\s+INTO\s+(?:ONLY\s+)?" + WRITE_TARGET, re.IGNORECASE)),
 )
+TABLE_LOCK_STATEMENT = re.compile(
+    r"\bLOCK\s+TABLE\s+(?:ONLY\s+)?"
+    r"(?P<relations>(?:\{[^{}]*\}|(?:[a-z_][a-z0-9_]*\s*\.\s*)?[a-z_][a-z0-9_]*)"
+    r"(?:\s*,\s*(?:\{[^{}]*\}|(?:[a-z_][a-z0-9_]*\s*\.\s*)?[a-z_][a-z0-9_]*))*)"
+    r"(?:\s+IN\s+(?P<mode>ACCESS\s+SHARE|ROW\s+SHARE|ROW\s+EXCLUSIVE|"
+    r"SHARE\s+UPDATE\s+EXCLUSIVE|SHARE\s+ROW\s+EXCLUSIVE|SHARE|EXCLUSIVE|"
+    r"ACCESS\s+EXCLUSIVE)\s+MODE)?",
+)
+# The runtime manifest privileges that let PostgreSQL grant each lock mode.
+TABLE_LOCK_PRIVILEGES = {
+    "ACCESS SHARE": ("SELECT",),
+    "ROW SHARE": ("UPDATE", "DELETE"),
+    "ROW EXCLUSIVE": ("INSERT", "UPDATE", "DELETE"),
+    "SHARE UPDATE EXCLUSIVE": ("UPDATE", "DELETE"),
+    "SHARE": ("UPDATE", "DELETE"),
+    "SHARE ROW EXCLUSIVE": ("UPDATE", "DELETE"),
+    "EXCLUSIVE": ("UPDATE", "DELETE"),
+    "ACCESS EXCLUSIVE": ("UPDATE", "DELETE"),
+}
 RUNTIME_LOCK_CAPABILITY_CALL = re.compile(
     r"\bnorthstar_lock_(?:user_rows_(?:key_share|share|update)|auth_generation|enabled_user_name)\s*\("
 )
@@ -648,6 +721,65 @@ def scan_writes(text: str, privileges: dict[str, dict[str, bool]]) -> list[tuple
     return findings
 
 
+def scan_table_locks(
+    text: str, privileges: dict[str, dict[str, bool]]
+) -> list[tuple[int, str, str]]:
+    """Return (line, mode, relation) for every table lock runtime may not take."""
+
+    findings: list[tuple[int, str, str]] = []
+    for line, body in production_literals(text):
+        for match in TABLE_LOCK_STATEMENT.finditer(body):
+            # LOCK TABLE without IN ... MODE takes ACCESS EXCLUSIVE.
+            mode = re.sub(r"\s+", " ", match.group("mode") or "ACCESS EXCLUSIVE").upper()
+            at = line + body.count("\n", 0, match.start())
+            for relation in match.group("relations").split(","):
+                relation = re.sub(r"\s+", "", relation).lower()
+                if relation.startswith("{"):
+                    findings.append((at, mode, f"dynamic relation {relation}"))
+                    continue
+                relation = relation.removeprefix("public.")
+                if "." in relation:
+                    findings.append((at, mode, f"foreign relation {relation}"))
+                elif relation not in privileges:
+                    findings.append((at, mode, f"unknown relation {relation}"))
+                elif not any(privileges[relation][kind] for kind in TABLE_LOCK_PRIVILEGES[mode]):
+                    findings.append((at, mode, relation))
+    return findings
+
+
+def self_test_table_locks() -> None:
+    privileges = {
+        **SELF_TEST_PRIVILEGES,
+        "message_archive": {"SELECT": True, "INSERT": False, "UPDATE": False, "DELETE": False},
+        "insert_only": {"SELECT": True, "INSERT": True, "UPDATE": False, "DELETE": False},
+    }
+    cases = {
+        'q("LOCK TABLE message_archive IN SHARE MODE")': ["SHARE message_archive"],
+        'q("LOCK TABLE message_archive IN ACCESS SHARE MODE")': [],
+        'q("LOCK TABLE private_xml, message_archive IN ROW EXCLUSIVE MODE")': [
+            "ROW EXCLUSIVE message_archive"
+        ],
+        'q("LOCK TABLE insert_only IN ROW EXCLUSIVE MODE")': [],
+        'q("LOCK TABLE insert_only IN SHARE ROW EXCLUSIVE MODE")': [
+            "SHARE ROW EXCLUSIVE insert_only"
+        ],
+        'q("LOCK TABLE public.message_archive")': ["ACCESS EXCLUSIVE message_archive"],
+        'q("LOCK TABLE private_xml,\n    message_archive IN SHARE MODE")': [
+            "SHARE message_archive"
+        ],
+        'q("LOCK TABLE no_such_relation IN SHARE MODE")': [
+            "SHARE unknown relation no_such_relation"
+        ],
+        'format!("LOCK TABLE {table} IN SHARE MODE")': ["SHARE dynamic relation {table}"],
+        'q("SELECT northstar_offline_messages_lock_share()")': [],
+        '#[cfg(test)]\nmod tests { fn f() { q("LOCK TABLE message_archive IN SHARE MODE"); } }': [],
+    }
+    for source, expected in cases.items():
+        actual = [f"{mode} {relation}" for _line, mode, relation in scan_table_locks(source, privileges)]
+        if actual != expected:
+            fail(f"table-lock self-test drifted for {source!r}: expected {expected}, got {actual}")
+
+
 def write_exemption_key(kind: str, relation: str) -> str | None:
     if relation.startswith("dynamic relation "):
         return f"{kind} dynamic"
@@ -842,6 +974,7 @@ def main() -> None:
     privileges = runtime_relation_privileges(manifest_text)
     self_test()
     self_test_writes()
+    self_test_table_locks()
     arguments = sys.argv[1:]
     if arguments == ["--emit-runtime-capability-replay"]:
         sys.stdout.write(emit_capability_replay(capability_replay_statements(production_files())))
@@ -877,6 +1010,32 @@ def main() -> None:
                 write_exempted[relative][key] += 1
                 continue
             write_violations.append(f"{relative}:{line} {kind} {relation}")
+    table_lock_violations: list[str] = []
+    table_lock_exempted: dict[str, Counter[str]] = {
+        path: Counter() for path in NON_RUNTIME_TABLE_LOCKS
+    }
+    for path in files:
+        relative = path.relative_to(ROOT).as_posix()
+        for line, mode, relation in scan_table_locks(path.read_text(encoding="utf-8"), privileges):
+            key = write_exemption_key(mode, relation)
+            if relative in NON_RUNTIME_TABLE_LOCKS and key is not None:
+                table_lock_exempted[relative][key] += 1
+                continue
+            table_lock_violations.append(f"{relative}:{line} LOCK {relation} IN {mode} MODE")
+    for relative, (reason, expected) in NON_RUNTIME_TABLE_LOCKS.items():
+        if (ROOT / relative) not in files:
+            fail(f"non-runtime table-lock exemption names a missing production module: {relative}")
+        if dict(table_lock_exempted[relative]) != expected:
+            fail(
+                f"non-runtime table-lock exemption drifted for {relative} ({reason}): "
+                f"expected {expected}, found {dict(table_lock_exempted[relative])}"
+            )
+    if table_lock_violations:
+        fail(
+            "runtime SQL takes table locks its runtime manifest privileges do not allow "
+            "(use a reviewed SECURITY DEFINER lock capability):\n  "
+            + "\n  ".join(table_lock_violations)
+        )
     for relative, (reason, expected) in NON_RUNTIME_WRITES.items():
         if (ROOT / relative) not in files:
             fail(f"non-runtime write exemption names a missing production module: {relative}")
@@ -916,7 +1075,8 @@ def main() -> None:
         f"{len(files)} production modules, {len(read_only)} runtime read-only relations, "
         f"{unwritable} withheld runtime write privileges, "
         f"{len(NON_RUNTIME_LOCKS)} non-runtime lock modules, "
-        f"{len(NON_RUNTIME_WRITES)} non-runtime write modules"
+        f"{len(NON_RUNTIME_WRITES)} non-runtime write modules, "
+        f"{len(NON_RUNTIME_TABLE_LOCKS)} non-runtime table-lock modules"
     )
 
 

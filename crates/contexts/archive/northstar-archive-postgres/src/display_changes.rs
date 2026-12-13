@@ -36,7 +36,8 @@ pub async fn begin_personal_display_writes<'tx, 'connection>(
         read_committed,
         "personal display writes require READ COMMITTED"
     );
-    sqlx::query("LOCK TABLE message_archive IN ROW EXCLUSIVE MODE")
+    // Migration 0200: runtime takes this barrier through its capability.
+    sqlx::query("SELECT northstar_personal_archive_lock_table_row_exclusive()")
         .execute(&mut **tx)
         .await?;
     Ok(PersonalDisplayWrites { tx })

@@ -152,7 +152,8 @@ pub async fn export_audit_log_page_in_tx(
                 .execute(&mut **transaction)
                 .await
                 .map_err(|error| LegalHoldError::Internal(error.into()))?;
-            sqlx::query("LOCK TABLE audit_log IN SHARE MODE")
+            // Migration 0200: runtime may only read and append audit_log.
+            sqlx::query("SELECT northstar_audit_log_lock_table_share()")
                 .execute(&mut **transaction)
                 .await
                 .map_err(|error| LegalHoldError::Internal(error.into()))?;

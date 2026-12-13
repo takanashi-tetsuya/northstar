@@ -1483,6 +1483,11 @@ changes no data. Run exact grant reconciliation right after it: until then
 the session catalog reports the runtime grants on the three suspended-session
 helpers as drift. An older node expects those grants and fails its role
 check afterwards, so upgrade every node together.
+[Migration `0200`](../migrations/0200_table_lock_capabilities.sql)
+adds functions only. Apply it together with `0197` and `0198` and reconcile
+exact grants: without it, legal holds, held-record and audit exports,
+retraction, offline queue clearing and archive display changes fail with
+`42501` under the runtime login. Upgrade every node together.
 On an existing volume, stop every old server process, generate the new storage
 password and URL secrets, reconcile the new role, run migrations and exact
 grants, then start the new binary. The older binary's exact role/ACL audit does

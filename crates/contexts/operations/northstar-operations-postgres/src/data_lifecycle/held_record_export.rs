@@ -352,14 +352,21 @@ pub async fn export_legal_hold_page_in_tx(
         let max_display_sequence = if active {
             // This barrier closes the "backdated uncommitted row" window:
             // every pre-cutoff writer commits before snapshot_at and later
-            // writers receive a later database timestamp.
-            sqlx::query(
-                "LOCK TABLE message_archive,muc_messages,offline_messages,
-                            abuse_report_evidence IN SHARE MODE",
-            )
-            .execute(&mut **transaction)
-            .await
-            .map_err(|error| LegalHoldError::Internal(error.into()))?;
+            // writers receive a later database timestamp. The tables are
+            // locked in the order one LOCK TABLE list would take them;
+            // runtime reaches the two it may only read through migration
+            // 0200's capabilities.
+            for barrier in [
+                "SELECT northstar_personal_archive_lock_table_share()",
+                "LOCK TABLE muc_messages IN SHARE MODE",
+                "SELECT northstar_offline_messages_lock_table_share()",
+                "LOCK TABLE abuse_report_evidence IN SHARE MODE",
+            ] {
+                sqlx::query(barrier)
+                    .execute(&mut **transaction)
+                    .await
+                    .map_err(|error| LegalHoldError::Internal(error.into()))?;
+            }
             Some(
                 sqlx::query_scalar::<_, i64>(
                     "SELECT CASE WHEN is_called THEN last_value ELSE 0 END

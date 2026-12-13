@@ -425,7 +425,7 @@ pub async fn clear_offline_messages_in_tx(
     // SM/BOSH binders, both of which update the offline row before publishing
     // their fence. Account deletion has its own session-quiesce workflow; a
     // generic queue clear must not silently revoke live delivery semantics.
-    sqlx::query("LOCK TABLE offline_messages IN SHARE ROW EXCLUSIVE MODE")
+    sqlx::query("SELECT northstar_offline_messages_lock_table_share_row_exclusive()")
         .execute(&mut **tx)
         .await?;
     let occupied: bool = sqlx::query_scalar(

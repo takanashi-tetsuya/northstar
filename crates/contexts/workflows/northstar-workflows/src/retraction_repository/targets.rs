@@ -29,7 +29,8 @@ pub(super) async fn fence_spool_cancellation(tx: &mut Transaction<'_, Postgres>)
     sqlx::query("SELECT pg_advisory_xact_lock_shared(5645368709120102)")
         .execute(&mut **tx)
         .await?;
-    sqlx::query("LOCK TABLE offline_messages IN ROW EXCLUSIVE MODE")
+    // Migration 0200: runtime takes this barrier through its capability.
+    sqlx::query("SELECT northstar_offline_messages_lock_table_row_exclusive()")
         .execute(&mut **tx)
         .await?;
     Ok(())

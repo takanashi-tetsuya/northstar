@@ -94,6 +94,7 @@ MIGRATIONS = {
     "0197": ROOT / "migrations/0197_offline_message_capabilities.sql",
     "0198": ROOT / "migrations/0198_personal_archive_capabilities.sql",
     "0199": ROOT / "migrations/0199_sm_suspended_helpers_private.sql",
+    "0200": ROOT / "migrations/0200_table_lock_capabilities.sql",
     "0189": ROOT / "migrations/0189_admin_service_message_claim_purge_index.sql",
 }
 
@@ -175,7 +176,7 @@ REPLACEMENT_HARDENING_SUCCESSORS = {
 
 ROW = re.compile(
     r"^\s*\('([^']+\([^']*\))','(runtime|storage|command|private)',"
-    r"'(baseline-0111|0112|0113|0114|0126|0127|0128|0131|0144|0145|0146|0149|0150|0151|0153|0154|0155|0156|0157|0161|0162|0170|0171|0173|0174|0175|0176|0177|0178|0179|0180|0181|0182|0183|0184|0185|0187|0188|0193|0194|0196|0197|0198)'\)[,;]\s*$",
+    r"'(baseline-0111|0112|0113|0114|0126|0127|0128|0131|0144|0145|0146|0149|0150|0151|0153|0154|0155|0156|0157|0161|0162|0170|0171|0173|0174|0175|0176|0177|0178|0179|0180|0181|0182|0183|0184|0185|0187|0188|0193|0194|0196|0197|0198|0200)'\)[,;]\s*$",
     re.MULTILINE,
 )
 RELATION_ROW = re.compile(
@@ -1007,8 +1008,20 @@ by_workload = {
 }
 by_origin = {
     origin: {signature for signature, _, row_origin in rows if row_origin == origin}
-    for origin in ("baseline-0111", "0112", "0113", "0114", "0126", "0127", "0128", "0131", "0144", "0145", "0146", "0149", "0150", "0151", "0153", "0154", "0155", "0156", "0157", "0161", "0162", "0170", "0171", "0173", "0174", "0175", "0176", "0177", "0178", "0179", "0180", "0181", "0182", "0183", "0184", "0185", "0187", "0188", "0193", "0194", "0196", "0197", "0198")
+    for origin in ("baseline-0111", "0112", "0113", "0114", "0126", "0127", "0128", "0131", "0144", "0145", "0146", "0149", "0150", "0151", "0153", "0154", "0155", "0156", "0157", "0161", "0162", "0170", "0171", "0173", "0174", "0175", "0176", "0177", "0178", "0179", "0180", "0181", "0182", "0183", "0184", "0185", "0187", "0188", "0193", "0194", "0196", "0197", "0198", "0200")
 }
+
+# The table's CHECK constraint is what a live database enforces, so it must
+# accept exactly the origins this gate knows; otherwise a new origin passes
+# here and fails when the manifest is loaded.
+origin_check = re.search(r"CHECK \(origin IN \(([^)]*)\)\)", manifest_text)
+if origin_check is None:
+    fail("canonical manifest has no origin CHECK constraint")
+require_exact(
+    "canonical manifest origin CHECK constraint",
+    re.findall(r"'([^']+)'", origin_check.group(1)),
+    set(by_origin),
+)
 require_exact(
     "SM retention helper introduction",
     by_origin["0157"],
@@ -1350,6 +1363,22 @@ require_exact(
 )
 if not PERSONAL_ARCHIVE_CAPABILITIES <= by_workload["runtime"]:
     fail("personal archive capabilities must remain in the runtime capability partition")
+
+TABLE_LOCK_CAPABILITIES = {
+    "northstar_personal_archive_lock_table_share()",
+    "northstar_personal_archive_lock_table_row_exclusive()",
+    "northstar_offline_messages_lock_table_share()",
+    "northstar_offline_messages_lock_table_row_exclusive()",
+    "northstar_offline_messages_lock_table_share_row_exclusive()",
+    "northstar_audit_log_lock_table_share()",
+}
+require_exact(
+    "table lock capability introduction",
+    by_origin["0200"],
+    TABLE_LOCK_CAPABILITIES,
+)
+if not TABLE_LOCK_CAPABILITIES <= by_workload["runtime"]:
+    fail("table lock capabilities must remain in the runtime capability partition")
 
 if "northstar_session_cleanup_live(int8)" not in by_origin["0114"]:
     fail("SM cleanup callable identity must retain its 0114 introduction origin")

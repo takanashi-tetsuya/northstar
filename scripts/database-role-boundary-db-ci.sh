@@ -1664,6 +1664,38 @@ REVOKE ALL PRIVILEGES ON FUNCTION public.northstar_sm_privacy_state(uuid)
   FROM northstar_ci_stale_grantee;
 PSQL
 
+# Migration 0199: the suspended-session helpers are private definers that only
+# other migrator-owned capabilities call. Runtime must not hold EXECUTE on any
+# of them, and a stale runtime grant must make startup health fail closed.
+private_sm_helpers_withheld=$(psql_as "$runtime_role" "$runtime_password" \
+  --tuples-only --no-align --command \
+  "SELECT NOT pg_catalog.has_function_privilege(
+            'public.northstar_sm_lock_suspended(uuid)'::pg_catalog.regprocedure,'EXECUTE')
+      AND NOT pg_catalog.has_function_privilege(
+            'public.northstar_sm_advance_suspended(uuid,int8,int8)'::pg_catalog.regprocedure,'EXECUTE')
+      AND NOT pg_catalog.has_function_privilege(
+            'public.northstar_sm_expire_before_generation(uuid,int8)'::pg_catalog.regprocedure,'EXECUTE')")
+[[ "$private_sm_helpers_withheld" == 't' ]] \
+  || fail 'runtime still holds EXECUTE on a private suspended-session helper'
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime calls a private suspended-session helper' \
+  "SELECT public.northstar_sm_lock_suspended('00000000-0000-0000-0000-000000000001')"
+psql_as "$migrator_role" "$migrator_password" \
+  --set=runtime_role="$runtime_role" <<'PSQL'
+GRANT EXECUTE ON FUNCTION public.northstar_sm_advance_suspended(uuid,int8,int8)
+  TO :"runtime_role";
+PSQL
+stale_private_helper_rejected=$(psql_as "$runtime_role" "$runtime_password" \
+  --tuples-only --no-align --command \
+  "SELECT NOT public.northstar_session_capability_catalog_healthy('public')")
+[[ "$stale_private_helper_rejected" == 't' ]] \
+  || fail 'a runtime grant on a private suspended-session helper passed startup health'
+psql_as "$migrator_role" "$migrator_password" \
+  --set=runtime_role="$runtime_role" <<'PSQL'
+REVOKE ALL PRIVILEGES ON FUNCTION public.northstar_sm_advance_suspended(uuid,int8,int8)
+  FROM :"runtime_role";
+PSQL
+
 # Trigger health is an exact manifest: preserving the name while substituting
 # another function must be rejected, just like a disabled/conditional/extra
 # trigger. Restore the canonical trigger before continuing the fixture.

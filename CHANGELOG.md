@@ -534,6 +534,13 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   MIX channel message twice, or expire held history. Upgrade every node
   together: an older node fails message archiving once grants are
   reconciled.
+- Withdraw the runtime login's direct access to the three suspended-session
+  helpers from migration 0114 (migration 0199). Only the resumption queue
+  and OMEMO recovery capabilities call them now, so the runtime can no longer
+  advance a suspended stream's counter or expire its resumption state
+  outside those checks. Startup health now reports a leftover runtime grant
+  on them. Upgrade every node together: an older node fails its role check
+  once grants are reconciled.
 
 ## [0.2.0] - Release notes (publication date: GitHub Releases)
 

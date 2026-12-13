@@ -344,11 +344,14 @@ fn embedded_capability_manifest_is_complete_and_partitioned() {
     for signature in [
         "northstar_sm_state_version()",
         "northstar_sm_state_notify()",
+        "northstar_sm_lock_suspended(uuid)",
+        "northstar_sm_advance_suspended(uuid,int8,int8)",
+        "northstar_sm_expire_before_generation(uuid,int8)",
     ] {
         let index = signatures
             .iter()
             .position(|candidate| candidate == signature)
-            .expect("SM event-authority capability is absent");
+            .unwrap_or_else(|| panic!("private SM capability {signature} is absent"));
         assert_eq!(workloads[index], "private");
     }
 }
@@ -503,8 +506,8 @@ fn embedded_migration_ledger_is_complete_and_preserves_intentional_gaps() {
     // The ledger has one intentional historical gap (0021).  Keep this
     // assertion exact so adding a migration requires reviewing both the
     // embedded capability manifest and its attestation expectation.
-    assert_eq!(manifest.versions.last(), Some(&198));
-    assert_eq!(manifest.versions.len(), 197);
+    assert_eq!(manifest.versions.last(), Some(&199));
+    assert_eq!(manifest.versions.len(), 198);
     assert!(!manifest.versions.contains(&21));
     assert!(manifest
         .checksum_hex

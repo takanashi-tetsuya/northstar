@@ -2744,6 +2744,36 @@ if grep -Eiq '^[[:space:]]*(GRANT|TRUNCATE|DROP|CREATE[[:space:]]+(TABLE|TRIGGER
     exit 1
 fi
 echo "migration 0198 moves personal archive writes behind capabilities"
+# Migration 0199 republishes the 0157 session catalog with the three
+# suspended-session helpers as private definers.  Every other byte of the
+# catalog body must stay identical to 0157, so the change cannot quietly loosen
+# any other session capability.
+private_helper_migration="migrations/0199_sm_suspended_helpers_private.sql"
+private_helper_catalog=$(awk '/^CREATE OR REPLACE FUNCTION northstar_session_capability_catalog_healthy\(/,/^\$\$;/' "$private_helper_migration")
+previous_session_catalog=$(awk '/^CREATE OR REPLACE FUNCTION northstar_session_capability_catalog_healthy\(/,/^\$\$;/' migrations/0157_sm_recovery_retention.sql \
+    | sed -e "s/('northstar_sm_lock_suspended(uuid)','runtime')/('northstar_sm_lock_suspended(uuid)','private')/" \
+          -e "s/('northstar_sm_advance_suspended(uuid,int8,int8)','runtime')/('northstar_sm_advance_suspended(uuid,int8,int8)','private')/" \
+          -e "s/('northstar_sm_expire_before_generation(uuid,int8)','runtime')/('northstar_sm_expire_before_generation(uuid,int8)','private')/")
+if [ -z "$private_helper_catalog" ] || [ "$private_helper_catalog" != "$previous_session_catalog" ]; then
+    echo "migration 0199 must republish the 0157 session catalog with only the three helpers made private" >&2
+    exit 1
+fi
+for required_fragment in \
+    "('northstar_sm_lock_suspended(uuid)','private')" \
+    "('northstar_sm_advance_suspended(uuid,int8,int8)','private')" \
+    "('northstar_sm_expire_before_generation(uuid,int8)','private')"
+do
+    if ! grep -Fq "$required_fragment" "$private_helper_migration"; then
+        echo "migration 0199 does not make a suspended-session helper private: $required_fragment" >&2
+        exit 1
+    fi
+done
+if grep -Eiq '^[[:space:]]*(GRANT|TRUNCATE|DROP|CREATE[[:space:]]+(TABLE|TRIGGER|INDEX|FUNCTION))\b|ALTER[[:space:]]+TABLE\b' "$private_helper_migration" \
+    || [ "$(grep -c '^CREATE OR REPLACE FUNCTION ' "$private_helper_migration")" -ne 1 ]; then
+    echo "migration 0199 must only republish the session capability catalog" >&2
+    exit 1
+fi
+echo "migration 0199 makes the suspended-session helpers private"
 
 # Versions 0001-0013 form the published 0.1.0 baseline that predates the 0.2.0
 # development line. They are immutable: SQLx will reject changed content in an

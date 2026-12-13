@@ -375,9 +375,6 @@ pub async fn attest_runtime_role(pool: &PgPool) -> Result<()> {
                ('northstar_sm_teardown_pending(text,uuid,uuid,int8,text,uuid)'),
                ('northstar_sm_count(text,uuid,int8,text)'),
                ('northstar_sm_finalize_teardown(uuid,uuid)'),
-               ('northstar_sm_lock_suspended(uuid)'),
-               ('northstar_sm_advance_suspended(uuid,int8,int8)'),
-               ('northstar_sm_expire_before_generation(uuid,int8)'),
                ('northstar_sm_privacy_list_in_use(uuid,text)'),
                ('northstar_sm_privacy_state(uuid)'),
                ('northstar_session_capability_catalog_healthy(text)'),
@@ -416,7 +413,10 @@ pub async fn attest_runtime_role(pool: &PgPool) -> Result<()> {
                    ('northstar_enqueue_admin_generation_cleanup(uuid,uuid,int8,text)'),
                    ('northstar_enqueue_admin_exact_session_cleanup(uuid,uuid,int8,text,uuid)'),
                    ('northstar_upload_require_capacity_lock()'),
-                   ('guard_upload_capacity_nowait()')
+                   ('guard_upload_capacity_nowait()'),
+                   ('northstar_sm_lock_suspended(uuid)'),
+                   ('northstar_sm_advance_suspended(uuid,int8,int8)'),
+                   ('northstar_sm_expire_before_generation(uuid,int8)')
                  ) private_helper(signature)
                  CROSS JOIN LATERAL (
                    SELECT pg_catalog.to_regprocedure(

@@ -1142,3 +1142,11 @@ bound every batch, and the remaining functions are the bounded locking reads
 for display changes, legal holds, report evidence, MAM proofs and
 retraction. PIE import and the identity migration still write the table as
 the migrator.
+
+[Migration `0199`](../migrations/0199_sm_suspended_helpers_private.sql)
+makes `northstar_sm_lock_suspended`, `northstar_sm_advance_suspended` and
+`northstar_sm_expire_before_generation` private definers. Runtime has no
+direct caller left: the resumption queue capabilities from migration `0182`
+and OMEMO recovery from migration `0178` call them as the migrator. The
+session capability catalog is republished unchanged apart from those three
+workloads, so a runtime grant on any of them now fails startup health.

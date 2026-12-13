@@ -1478,6 +1478,11 @@ delivery, replay, retraction and retention: upgrade every node together.
 adds functions only. Once exact grants are reconciled, runtime can no longer
 write or lock `message_archive` directly, so an older node fails message
 archiving, retraction, reports and retention: upgrade every node together.
+[Migration `0199`](../migrations/0199_sm_suspended_helpers_private.sql)
+changes no data. Run exact grant reconciliation right after it: until then
+the session catalog reports the runtime grants on the three suspended-session
+helpers as drift. An older node expects those grants and fails its role
+check afterwards, so upgrade every node together.
 On an existing volume, stop every old server process, generate the new storage
 password and URL secrets, reconcile the new role, run migrations and exact
 grants, then start the new binary. The older binary's exact role/ACL audit does

@@ -374,6 +374,9 @@ and Docker artifacts and their provenance. They do not repeat source CI.
 - [ ] Apply [migration `0194`](../migrations/0194_personal_retraction_capabilities.sql),
   which moves personal retraction writes behind capabilities; reconcile exact
   grants and upgrade every node together.
+- [ ] Apply [migration `0199`](../migrations/0199_sm_suspended_helpers_private.sql),
+  which makes the three suspended-session helpers private; reconcile exact
+  grants right after it and upgrade every node together.
 - [ ] Apply [migration `0198`](../migrations/0198_personal_archive_capabilities.sql),
   which moves personal archive writes and locks behind runtime capabilities;
   reconcile exact grants and upgrade every node together.
@@ -388,8 +391,8 @@ and Docker artifacts and their provenance. They do not repeat source CI.
   the MUC affiliation and occupancy tables while they run, and `migrate` then
   fills the keys of existing rows.
 - [ ] Run `cargo run --release --locked -- migrate` using only the migrator
-  identity and verify all 197 migrations from `0001` through the current
-  repository maximum `0198`, with `0021` as the sole intentional gap.
+  identity and verify all 198 migrations from `0001` through the current
+  repository maximum `0199`, with `0021` as the sole intentional gap.
 - [ ] Start the final runtime identity and prove startup performs only ledger,
   checksum and authority verification.
 - [ ] Budget one additional PostgreSQL connection per process for the

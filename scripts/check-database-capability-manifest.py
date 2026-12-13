@@ -93,6 +93,7 @@ MIGRATIONS = {
     "0196": ROOT / "migrations/0196_mix_delivery_recipient_capabilities.sql",
     "0197": ROOT / "migrations/0197_offline_message_capabilities.sql",
     "0198": ROOT / "migrations/0198_personal_archive_capabilities.sql",
+    "0199": ROOT / "migrations/0199_sm_suspended_helpers_private.sql",
     "0189": ROOT / "migrations/0189_admin_service_message_claim_purge_index.sql",
 }
 
@@ -153,6 +154,12 @@ RESECURED_BY_MIGRATION = {
     },
     "0186": {"northstar_offline_replay_lease_renew(uuid,text,uuid,int8)"},
     "0189": {"northstar_admin_service_messages_claim(uuid,int8)"},
+    "0199": {
+        "northstar_sm_lock_suspended(uuid)",
+        "northstar_sm_advance_suspended(uuid,int8,int8)",
+        "northstar_sm_expire_before_generation(uuid,int8)",
+        "northstar_session_capability_catalog_healthy(text)",
+    },
 }
 
 # A replacement migration may preserve a callable identity while changing its

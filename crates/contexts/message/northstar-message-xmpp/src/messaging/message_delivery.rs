@@ -12,11 +12,17 @@ use self::invitation_admission::GrantDelivery;
 mod carbons;
 mod durable_commit;
 mod invitation_admission;
+mod local_recipient;
 mod local_targets;
 mod offline_fallback;
 mod outbound_remote;
 mod rated_admission;
+mod request;
 mod retraction;
+mod room_handoff;
+mod route_outcome;
+
+use self::local_recipient::RecipientSource;
 
 pub async fn message<S: MessageSession>(
     session: &S,
@@ -28,70 +34,22 @@ pub async fn message<S: MessageSession>(
     session.enter_frame_stage(MessageFrameStage::Policy);
     let telemetry = state.personal_message_telemetry();
     let _routing_timer = telemetry.start_routing_timer();
-    let Some(user_id) = session.account_id() else {
-        return Ok(message_error(root, "auth", "not-authorized"));
-    };
-    let Some(from) = session.full_jid() else {
-        return Ok(message_error(root, "cancel", "not-authorized"));
-    };
-    let message_actor = session.message_actor();
-    let local_actor_fence = message_actor.as_ref().map(|actor| actor.fence());
-    if let Err(condition) = state.validate_routed_message(root) {
-        // RFC 6120 section 8.3.1: never answer an error stanza with a
-        // second stanza error. This validation boundary runs before every
-        // local archive, Carbon and offline side effect.
-        return Ok(if root.attribute("type") == Some("error") {
-            S::Action::none()
-        } else {
-            message_error(root, stanza_error_type(condition), condition)
-        });
-    }
-    // Defense in depth for a cross-feature mutation ambiguity. A direct
-    // MUC invitation can grant affiliation, so a stanza which also carries
-    // a personal retraction must be rejected before either operation is
-    // classified or any database-backed invitation lookup runs. The
-    // retraction parser independently rejects this shape for S2S and every
-    // other caller.
-    if mixes_personal_retraction_and_direct_invite(root) {
-        return Ok(message_error(root, "modify", "bad-request"));
-    }
-    let personal_retraction_target = match retraction_target(root) {
-        Ok(target) => target,
-        Err(InvalidPersonalRetraction::Malformed) => {
-            return Ok(message_error(root, "modify", "bad-request"));
-        }
-        Err(InvalidPersonalRetraction::NoStore) => {
-            return Ok(message_error(root, "wait", "service-unavailable"));
-        }
+    let request::MessageRequest {
+        user_id,
+        from,
+        message_actor,
+        local_actor_fence,
+        personal_retraction_target,
+        target_jid,
+        canonical_to,
+        local_direct,
+        degraded_spool_eligible,
+    } = match request::admit(session, root) {
+        ControlFlow::Continue(request) => request,
+        ControlFlow::Break(action) => return Ok(action),
     };
     let personal_retraction = personal_retraction_target.is_some();
-    // Read-only target parsing precedes PubSub authorization forms, PoW
-    // consumption and all other message side effects. During degradation,
-    // even a long-lived C2S stream cannot admit an unsupported direct.
-    let raw_to = root.attribute("to").unwrap_or_else(|| bare_jid(from));
-    let target_jid = match northstar_xmpp_types::jid::CanonicalJid::parse(raw_to) {
-        Ok(target) => target,
-        Err(_) => return Ok(message_error(root, "modify", "jid-malformed")),
-    };
-    let canonical_to = target_jid.to_string();
     let to = canonical_to.as_str();
-    let local_direct =
-        target_jid.domainpart() == state.local_domain() && target_jid.localpart().is_some();
-    let degraded_spool_eligible = degraded_local_direct_eligible(
-        root,
-        target_jid.resourcepart().is_none(),
-        personal_retraction,
-        state.archive_requires_encryption(),
-    );
-    if local_direct {
-        match state.message_service().direct_mode() {
-            DirectPostCommitMode::Live => {}
-            DirectPostCommitMode::SpoolOnly if degraded_spool_eligible => {}
-            DirectPostCommitMode::SpoolOnly | DirectPostCommitMode::Rejected => {
-                return Ok(message_error(root, "wait", "service-unavailable"));
-            }
-        }
-    }
     if session.pubsub_authorization_response(root).await? {
         return Ok(S::Action::none());
     }
@@ -187,42 +145,16 @@ pub async fn message<S: MessageSession>(
         ControlFlow::Break(action) => return Ok(action),
     };
     session.enter_frame_stage(MessageFrameStage::Handler);
-    if let Some(action) = session.try_mix_message(root, &routed_raw).await? {
-        if action.is_none() {
-            finalize_message_admission(session, &mut message_admission_lease, "mix").await;
-        }
-        return Ok(action);
-    }
-    if target_jid.domainpart() == session.muc_domain() {
-        let action = session.muc_message(root, &routed_raw).await?;
-        if action.is_none() {
-            finalize_message_admission(session, &mut message_admission_lease, "muc").await;
-        }
-        if action.is_none() && should_carbon(root) {
-            let origin = carbons::origin(session);
-            let room_jid = target_jid.bare();
-            let muc_scope = target_jid.resourcepart().and_then(|_| {
-                session
-                    .joined_room_nick(&room_jid)
-                    .map(|nick| (room_jid.clone(), nick))
-            });
-            let forwarded = set_from(&routed_raw, from);
-            if target_jid.resourcepart().is_none() {
-                // Mediated invitations are addressed to the room bare
-                // JID and are explicitly Carbon-eligible under rules:0.
-                send_sent_carbons_from(state, from, &forwarded, None, None, origin.as_ref()).await;
-            } else if let Some((room_jid, nick)) = muc_scope.as_ref() {
-                send_sent_carbons_from(
-                    state,
-                    from,
-                    &forwarded,
-                    None,
-                    Some((room_jid.as_str(), nick.as_str())),
-                    origin.as_ref(),
-                )
-                .await;
-            }
-        }
+    if let Some(action) = room_handoff::route(
+        session,
+        root,
+        &target_jid,
+        &routed_raw,
+        from,
+        &mut message_admission_lease,
+    )
+    .await?
+    {
         return Ok(action);
     }
 
@@ -254,55 +186,26 @@ pub async fn message<S: MessageSession>(
     {
         return Ok(action);
     }
-    let Some(recipient_local) = target_jid.localpart() else {
-        return Ok(message_error(root, "cancel", "service-unavailable"));
-    };
-    let recipient_decision = if invitation.is_some() {
-        invitation_recipient.map_or(
-            LocalRecipientDecision::Missing,
-            LocalRecipientDecision::Deliver,
-        )
+    let recipient_source = if invitation.is_some() {
+        RecipientSource::Invitation(invitation_recipient)
     } else {
-        state
-            .message_service()
-            .resolve_local_recipient(recipient_local, state.local_domain(), from)
-            .await?
+        RecipientSource::Lookup
     };
-    let recipient = match recipient_decision {
-        LocalRecipientDecision::Deliver(recipient) => recipient,
-        LocalRecipientDecision::Blocked => {
-            return Ok(message_error(root, "cancel", "service-unavailable"));
-        }
-        LocalRecipientDecision::Missing => {
-            if missing_user_message_should_error(root.attribute("type").unwrap_or("normal")) {
-                return Ok(message_error(root, "cancel", "service-unavailable"));
-            }
-            finalize_message_admission(session, &mut message_admission_lease, "missing-user-drop")
-                .await;
-            return Ok(S::Action::none());
-        }
+    let recipient = match local_recipient::resolve(
+        session,
+        root,
+        &target_jid,
+        recipient_source,
+        from,
+        &mut message_admission_lease,
+    )
+    .await?
+    {
+        ControlFlow::Continue(recipient) => recipient,
+        ControlFlow::Break(action) => return Ok(action),
     };
     let message_type = root.attribute("type").unwrap_or("normal");
     let bare_target = target_jid.resourcepart().is_none();
-    // RFC 6121 §8.5.2.1 gives bare-account message types deliberately
-    // different routing semantics.
-    if bare_target {
-        match bare_message_route(message_type) {
-            BareMessageRoute::Reject => {
-                return Ok(message_error(root, "cancel", "service-unavailable"));
-            }
-            BareMessageRoute::Ignore => {
-                finalize_message_admission(
-                    session,
-                    &mut message_admission_lease,
-                    "bare-target-drop",
-                )
-                .await;
-                return Ok(S::Action::none());
-            }
-            BareMessageRoute::Primary | BareMessageRoute::All => {}
-        }
-    }
     let sender_stable_id = state.message_events().new_stanza_id();
     let recipient_stable_id = if recipient.id == user_id {
         sender_stable_id
@@ -523,38 +426,12 @@ pub async fn message<S: MessageSession>(
         };
         DirectMessageRouter::route(state, route_request).await?
     };
-    let (delivered, delivered_key) = match outcome {
-        DirectRouteOutcome::Routed { accepted_full_jid } => (true, accepted_full_jid),
-        DirectRouteOutcome::Unrouted => (false, None),
-        DirectRouteOutcome::AcceptedForRecovery { stage, reason } => {
-            tracing::debug!(
-                ?stage,
-                ?reason,
-                "accepted direct message deferred to durable ownership/recovery"
-            );
-            return Ok(S::Action::none());
-        }
-        DirectRouteOutcome::AcceptedBeforeDegradation => {
-            finalize_message_admission(
-                session,
-                &mut message_admission_lease,
-                "online-before-degrade",
-            )
-            .await;
-            return Ok(S::Action::none());
-        }
-        DirectRouteOutcome::Dropped => {
-            finalize_message_admission(session, &mut message_admission_lease, "full-target-drop")
-                .await;
-            return Ok(S::Action::none());
-        }
-        DirectRouteOutcome::Rejected(reason) => {
-            let kind = match reason {
-                DirectRouteRejection::Unavailable => "wait",
-                DirectRouteRejection::NoMatchingResource => "cancel",
-            };
-            return Ok(message_error(root, kind, "service-unavailable"));
-        }
+    let route_outcome::LiveRoute {
+        delivered,
+        accepted_full_jid: delivered_key,
+    } = match route_outcome::settle(session, root, outcome, &mut message_admission_lease).await {
+        ControlFlow::Continue(route) => route,
+        ControlFlow::Break(action) => return Ok(action),
     };
 
     session.enter_frame_stage(MessageFrameStage::Followup);

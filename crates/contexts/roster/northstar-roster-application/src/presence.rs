@@ -120,6 +120,28 @@ pub struct InboundSubscriptionRequest<'a> {
 #[derive(Debug)]
 pub struct SubscriptionOutboxAdmissionError;
 
+/// The roster items one account may hold when the configuration sets none.
+pub const DEFAULT_ROSTER_ITEM_LIMIT: i64 = 1_000;
+
+/// A change would add an item to a roster that already holds `limit` items.
+/// The transaction that hit it is rolled back, so nothing was stored.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RosterItemLimitError {
+    pub limit: i64,
+}
+
+impl std::fmt::Display for RosterItemLimitError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "the roster already holds the maximum of {} items",
+            self.limit
+        )
+    }
+}
+
+impl std::error::Error for RosterItemLimitError {}
+
 impl std::fmt::Display for SubscriptionOutboxAdmissionError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str("could not admit subscription presence to the federation outbox")

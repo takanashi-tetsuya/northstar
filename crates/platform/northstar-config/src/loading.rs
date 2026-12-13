@@ -883,6 +883,9 @@ impl Config {
         {
             anyhow::bail!("PubSub and PEP storage quotas must be between 1 MiB and 100 GiB");
         }
+        if !(1..=100_000).contains(&raw.roster_max_items) {
+            anyhow::bail!("ROSTER_MAX_ITEMS must be between 1 and 100000");
+        }
         if raw.upload_mode.admits_new_uploads() {
             if raw.upload_max_bytes == 0 || raw.upload_max_bytes > i64::MAX as u64 {
                 anyhow::bail!("UPLOAD_MAX_BYTES must be between 1 and i64::MAX");

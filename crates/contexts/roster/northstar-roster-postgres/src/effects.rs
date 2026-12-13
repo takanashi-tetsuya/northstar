@@ -11,6 +11,13 @@ use uuid::Uuid;
 /// locks are taken in one order and a failure rolls back the roster change with it. The composition
 /// root implements this port over the contexts that own those tables.
 pub trait RosterTransactionEffects: Send + Sync {
+    /// The most items one roster may hold. A change that would add a new
+    /// item beyond it fails with
+    /// [`northstar_roster_application::presence::RosterItemLimitError`].
+    fn roster_item_limit(&self) -> i64 {
+        northstar_roster_application::presence::DEFAULT_ROSTER_ITEM_LIMIT
+    }
+
     /// Cancels the owner's PEP subscriptions held by `contact_jid` that the owner's roster no
     /// longer allows.
     ///

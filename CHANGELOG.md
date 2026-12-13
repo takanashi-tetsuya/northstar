@@ -502,6 +502,10 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
     items, and other publishers are refused once the total is full.
 - Delete a retracted message's offline copy when its delivery claim has
   expired. The copy was kept and delivered again after the retraction.
+- Limit each roster to 1,000 contacts by default (`ROSTER_MAX_ITEMS`,
+  1 to 100000). Adding a contact past the limit, by roster set or by a
+  subscription, is refused with `policy-violation`; updating existing contacts
+  still works, and lowering the limit keeps the contacts already stored.
 
 ## [0.2.0] - Release notes (publication date: GitHub Releases)
 

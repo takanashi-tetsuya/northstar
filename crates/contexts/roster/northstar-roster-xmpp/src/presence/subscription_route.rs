@@ -4,7 +4,7 @@ use super::subscriptions::{
 use super::PresenceSession;
 use anyhow::Result;
 use northstar_roster_application::presence::{
-    PresencePolicyDenial, SubscriptionOutboxAdmissionError, SubscriptionRoute,
+    PresencePolicyDenial, RosterItemLimitError, SubscriptionOutboxAdmissionError, SubscriptionRoute,
 };
 use northstar_roster_application::privacy::PrivacyStanzaKind;
 use northstar_roster_application::{
@@ -100,6 +100,13 @@ pub(super) async fn route_remote_subscription<S: PresenceSession>(
             ))));
         }
         Ok(SubscriptionMutationDisposition::Missing) => return Ok(ControlFlow::Break(None)),
+        Err(error) if error.is::<RosterItemLimitError>() => {
+            return Ok(ControlFlow::Break(Some(stanza_error(
+                root,
+                "modify",
+                "policy-violation",
+            ))));
+        }
         Err(error)
             if route == SubscriptionRoute::Component
                 && !error.is::<SubscriptionOutboxAdmissionError>() =>
@@ -151,6 +158,9 @@ pub(super) async fn route_local_subscription<S: PresenceSession>(
                 ControlFlow::Break(Some(subscription_policy_error(root, reason)))
             }
             Ok(SubscriptionMutationDisposition::Missing) => ControlFlow::Continue(false),
+            Err(error) if error.is::<RosterItemLimitError>() => {
+                ControlFlow::Break(Some(stanza_error(root, "modify", "policy-violation")))
+            }
             Err(error) => {
                 tracing::warn!(?error, actor_id = %user.id, %to, %kind, "presence subscription mutation failed before acceptance");
                 ControlFlow::Break(Some(stanza_error(root, "wait", "internal-server-error")))

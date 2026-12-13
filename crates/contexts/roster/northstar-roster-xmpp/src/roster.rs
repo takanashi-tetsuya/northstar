@@ -1,6 +1,7 @@
 //! The RFC 6121 roster: get and set, and the stanzas of roster pushes.
 
 use anyhow::Result;
+use northstar_roster_application::presence::RosterItemLimitError;
 use northstar_roster_application::{
     BeginRosterSyncError, RosterGetCommand, RosterRemovalRoute, RosterRemoveCommand,
     RosterRepository, RosterService, RosterSyncPermit, RosterUpsertCommand, S2sOutboxPolicy,
@@ -326,13 +327,17 @@ pub async fn roster_set<S: RosterSession>(
                 name: parsed.name,
                 groups: parsed.groups,
             })
-            .await?
+            .await
         {
-            RosterAuthorization::Authorized(change) => change,
-            RosterAuthorization::Unauthorized => {
+            Ok(RosterAuthorization::Authorized(change)) => change,
+            Ok(RosterAuthorization::Unauthorized) => {
                 session.roster_disconnect();
                 return Ok(iq_error(id, "not-authorized"));
             }
+            Err(error) if error.is::<RosterItemLimitError>() => {
+                return Ok(iq_error(id, "policy-violation"));
+            }
+            Err(error) => return Err(error),
         };
         session
             .roster_push_change(user.id, &user.username, &change)

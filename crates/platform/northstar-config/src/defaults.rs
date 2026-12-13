@@ -271,6 +271,9 @@ pub(super) fn default_pubsub_max_storage_per_owner() -> i64 {
 pub(super) fn default_pep_max_storage_per_account() -> i64 {
     100 * 1024 * 1024
 }
+pub(super) fn default_roster_max_items() -> i64 {
+    1_000
+}
 pub(super) fn default_upload_dir() -> PathBuf {
     PathBuf::from("data/uploads")
 }

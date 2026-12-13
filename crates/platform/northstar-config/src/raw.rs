@@ -436,6 +436,11 @@ pub struct RawConfig {
     #[serde(default = "default_pep_max_storage_per_account")]
     pub pep_max_storage_bytes_per_account: i64,
 
+    /// The most items one account's roster may hold. Adding a contact past
+    /// it is refused; existing items are kept when it is lowered.
+    #[serde(default = "default_roster_max_items")]
+    pub roster_max_items: i64,
+
     /// Enables the Deferred XEP-0408 partial-mirror discovery model. The
     /// default remains false: MUC and MIX are independent services unless an
     /// operator deliberately opts into linking same-owner entities.

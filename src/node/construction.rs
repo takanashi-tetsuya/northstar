@@ -339,6 +339,9 @@ impl ServerNode {
             .context("failed to load dummy SCRAM iteration profiles")?;
         let pubsub = PubSubModule::new(&config, &pool, &durable_outbox_database_admission);
         let archive = ArchiveModule::new(&config, &pool, &federation_outbox);
+        northstar_workflows::roster::WorkflowRosterEffects::configure_roster_item_limit(
+            config.roster_max_items,
+        );
         let roster = RosterModule::new(&pool);
         let auxiliary_pool_deadline = tokio::time::Instant::now() + AUXILIARY_POOL_STARTUP_BUDGET;
         let command_pool = match config.admin_command_pool_mode {

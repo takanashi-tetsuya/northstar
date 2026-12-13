@@ -11,12 +11,15 @@ use sqlx::{PgPool, Postgres, Row, Transaction};
 use std::collections::HashMap;
 #[cfg(test)]
 use std::collections::HashSet;
+use std::sync::atomic::{AtomicI64, Ordering};
 use uuid::Uuid;
 
 mod gap_annotations;
 
 #[cfg(test)]
 mod blocking_match_tests;
+#[cfg(test)]
+mod item_limit_tests;
 
 /// The roster adapter with the workflows' transaction steps.
 pub type PostgresRosterRepository =
@@ -26,7 +29,24 @@ pub type PostgresRosterRepository =
 #[derive(Clone, Copy, Debug)]
 pub struct WorkflowRosterEffects;
 
+/// The configured roster item limit. It is process-wide because every roster
+/// path binds the unit effects value; the server sets it once at start-up.
+static ROSTER_ITEM_LIMIT: AtomicI64 =
+    AtomicI64::new(northstar_roster_application::presence::DEFAULT_ROSTER_ITEM_LIMIT);
+
+impl WorkflowRosterEffects {
+    /// Sets the most items one roster may hold, from the configuration.
+    pub fn configure_roster_item_limit(limit: i64) {
+        assert!(limit > 0, "the roster item limit must be positive");
+        ROSTER_ITEM_LIMIT.store(limit, Ordering::Relaxed);
+    }
+}
+
 impl RosterTransactionEffects for WorkflowRosterEffects {
+    fn roster_item_limit(&self) -> i64 {
+        ROSTER_ITEM_LIMIT.load(Ordering::Relaxed)
+    }
+
     async fn cancel_inaccessible_pep_subscriptions(
         &self,
         transaction: &mut Transaction<'_, Postgres>,

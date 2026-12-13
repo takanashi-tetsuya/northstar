@@ -129,8 +129,8 @@ pub async fn upsert_roster_in_transaction<E: RosterTransactionEffects>(
     groups: &[String],
 ) -> Result<RosterChange> {
     let jid = northstar_xmpp_types::jid::canonicalize_bare(jid)?;
-    sqlx::query("INSERT INTO roster_items (owner_id, contact_jid, display_name, groups) VALUES ($1, $2, $3, $4) ON CONFLICT (owner_id, contact_jid) DO UPDATE SET display_name = EXCLUDED.display_name, groups = EXCLUDED.groups, updated_at = NOW()")
-        .bind(owner_id).bind(&jid).bind(name).bind(serde_json::to_value(groups)?).execute(&mut **transaction).await?;
+    let inserted: bool = sqlx::query_scalar("INSERT INTO roster_items (owner_id, contact_jid, display_name, groups) VALUES ($1, $2, $3, $4) ON CONFLICT (owner_id, contact_jid) DO UPDATE SET display_name = EXCLUDED.display_name, groups = EXCLUDED.groups, updated_at = NOW() RETURNING xmax = 0")
+        .bind(owner_id).bind(&jid).bind(name).bind(serde_json::to_value(groups)?).fetch_one(&mut **transaction).await?;
     effects
         .cancel_inaccessible_pep_subscriptions(transaction, owner_id, &jid)
         .await?;
@@ -138,7 +138,32 @@ pub async fn upsert_roster_in_transaction<E: RosterTransactionEffects>(
         .bind(owner_id)
         .fetch_one(&mut **transaction)
         .await?;
+    ensure_roster_item_limit(effects, transaction, owner_id, inserted).await?;
     record_roster_change(transaction, owner_id, version, &jid, false).await
+}
+
+/// Fails a change that added a new item past the owner's roster limit. It
+/// runs after the version bump, whose update of the owner's row serializes
+/// every roster change of that owner, so the count includes every committed
+/// concurrent addition and the limit cannot be overshot.
+async fn ensure_roster_item_limit<E: RosterTransactionEffects>(
+    effects: &E,
+    transaction: &mut Transaction<'_, Postgres>,
+    owner_id: Uuid,
+    inserted: bool,
+) -> Result<()> {
+    if !inserted {
+        return Ok(());
+    }
+    let limit = effects.roster_item_limit();
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM roster_items WHERE owner_id=$1")
+        .bind(owner_id)
+        .fetch_one(&mut **transaction)
+        .await?;
+    if count > limit {
+        return Err(northstar_roster_application::presence::RosterItemLimitError { limit }.into());
+    }
+    Ok(())
 }
 
 pub async fn update_subscription_in_transaction<E: RosterTransactionEffects>(
@@ -151,13 +176,13 @@ pub async fn update_subscription_in_transaction<E: RosterTransactionEffects>(
     approved: Option<bool>,
 ) -> Result<RosterChange> {
     let jid = northstar_xmpp_types::jid::canonicalize_bare(jid)?;
-    sqlx::query("INSERT INTO roster_items (owner_id, contact_jid, subscription, ask, approved) VALUES ($1, $2, $3, $4, COALESCE($5, FALSE)) ON CONFLICT (owner_id, contact_jid) DO UPDATE SET subscription = $3, ask = $4, approved = COALESCE($5, roster_items.approved), updated_at = NOW()")
+    let inserted: bool = sqlx::query_scalar("INSERT INTO roster_items (owner_id, contact_jid, subscription, ask, approved) VALUES ($1, $2, $3, $4, COALESCE($5, FALSE)) ON CONFLICT (owner_id, contact_jid) DO UPDATE SET subscription = $3, ask = $4, approved = COALESCE($5, roster_items.approved), updated_at = NOW() RETURNING xmax = 0")
         .bind(owner_id)
         .bind(&jid)
         .bind(subscription)
         .bind(ask)
         .bind(approved)
-        .execute(&mut **transaction)
+        .fetch_one(&mut **transaction)
         .await?;
     effects
         .cancel_inaccessible_pep_subscriptions(transaction, owner_id, &jid)
@@ -166,5 +191,6 @@ pub async fn update_subscription_in_transaction<E: RosterTransactionEffects>(
         .bind(owner_id)
         .fetch_one(&mut **transaction)
         .await?;
+    ensure_roster_item_limit(effects, transaction, owner_id, inserted).await?;
     record_roster_change(transaction, owner_id, version, &jid, false).await
 }

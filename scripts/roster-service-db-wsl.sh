@@ -60,6 +60,9 @@ cargo test --locked --offline -p northstar-workflows \
 cargo test --locked --offline -p northstar-workflows \
   roster::blocking_match_tests::roster_versions_and_committed_snapshots_survive_concurrent_writes \
   -- --ignored --exact --nocapture --test-threads=1
+cargo test --locked --offline -p northstar-workflows \
+  roster::item_limit_tests::roster_item_limit_refuses_new_items_exactly_and_keeps_updates \
+  -- --ignored --exact --nocapture --test-threads=1
 cargo test --locked --offline -p northstar-db-it \
   roster::presence_service:: \
   -- --ignored --nocapture --test-threads=1

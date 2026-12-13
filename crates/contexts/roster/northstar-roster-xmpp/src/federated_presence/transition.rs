@@ -9,7 +9,7 @@ use northstar_federation_core::wire::s2s_stanza_error;
 use northstar_federation_core::FederationRoute;
 use northstar_roster_application::presence::{
     InboundRemotePresenceEffect, InboundSubscriptionRequest, InboundSubscriptionTransition,
-    PresenceAccount, PresenceMutation, SubscriptionOutboxAdmissionError,
+    PresenceAccount, PresenceMutation, RosterItemLimitError, SubscriptionOutboxAdmissionError,
 };
 use northstar_roster_application::probe_decision::PresenceRoute;
 use northstar_roster_core::{SubscriptionAction, SubscriptionReply};
@@ -55,6 +55,12 @@ pub(super) async fn transition_inbound_subscription(
             // account-wide inbound policy denied the authenticated remote
             // stanza. Inbound federation intentionally has no C2S
             // generation authority of its own.
+            return Ok(ControlFlow::Break(None));
+        }
+        Err(error) if error.is::<RosterItemLimitError>() => {
+            // The recipient's roster is full; the change is rolled back and
+            // the remote stanza is dropped, as for a policy denial.
+            tracing::debug!(%contact, %kind, "federated subscription would exceed the roster limit");
             return Ok(ControlFlow::Break(None));
         }
         Err(error) if error.is::<SubscriptionOutboxAdmissionError>() => {

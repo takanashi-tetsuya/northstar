@@ -91,6 +91,7 @@ MIGRATIONS = {
     "0193": ROOT / "migrations/0193_s2s_outbox_usage_counters.sql",
     "0194": ROOT / "migrations/0194_personal_retraction_capabilities.sql",
     "0196": ROOT / "migrations/0196_mix_delivery_recipient_capabilities.sql",
+    "0197": ROOT / "migrations/0197_offline_message_capabilities.sql",
     "0189": ROOT / "migrations/0189_admin_service_message_claim_purge_index.sql",
 }
 
@@ -166,7 +167,7 @@ REPLACEMENT_HARDENING_SUCCESSORS = {
 
 ROW = re.compile(
     r"^\s*\('([^']+\([^']*\))','(runtime|storage|command|private)',"
-    r"'(baseline-0111|0112|0113|0114|0126|0127|0128|0131|0144|0145|0146|0149|0150|0151|0153|0154|0155|0156|0157|0161|0162|0170|0171|0173|0174|0175|0176|0177|0178|0179|0180|0181|0182|0183|0184|0185|0187|0188|0193|0194|0196)'\)[,;]\s*$",
+    r"'(baseline-0111|0112|0113|0114|0126|0127|0128|0131|0144|0145|0146|0149|0150|0151|0153|0154|0155|0156|0157|0161|0162|0170|0171|0173|0174|0175|0176|0177|0178|0179|0180|0181|0182|0183|0184|0185|0187|0188|0193|0194|0196|0197)'\)[,;]\s*$",
     re.MULTILINE,
 )
 RELATION_ROW = re.compile(
@@ -998,7 +999,7 @@ by_workload = {
 }
 by_origin = {
     origin: {signature for signature, _, row_origin in rows if row_origin == origin}
-    for origin in ("baseline-0111", "0112", "0113", "0114", "0126", "0127", "0128", "0131", "0144", "0145", "0146", "0149", "0150", "0151", "0153", "0154", "0155", "0156", "0157", "0161", "0162", "0170", "0171", "0173", "0174", "0175", "0176", "0177", "0178", "0179", "0180", "0181", "0182", "0183", "0184", "0185", "0187", "0188", "0193", "0194", "0196")
+    for origin in ("baseline-0111", "0112", "0113", "0114", "0126", "0127", "0128", "0131", "0144", "0145", "0146", "0149", "0150", "0151", "0153", "0154", "0155", "0156", "0157", "0161", "0162", "0170", "0171", "0173", "0174", "0175", "0176", "0177", "0178", "0179", "0180", "0181", "0182", "0183", "0184", "0185", "0187", "0188", "0193", "0194", "0196", "0197")
 }
 require_exact(
     "SM retention helper introduction",
@@ -1291,6 +1292,35 @@ require_exact(
 if not MIX_DELIVERY_RECIPIENT_CAPABILITIES <= by_workload["runtime"]:
     fail("MIX delivery recipient capabilities must remain in the runtime capability partition")
 
+OFFLINE_MESSAGE_CAPABILITIES = {
+    "northstar_offline_message_store(uuid,uuid,text,text,text,bool,bool)",
+    "northstar_offline_message_expire_recipient(uuid,int8,int8)",
+    "northstar_offline_message_reserve_live(uuid,uuid)",
+    "northstar_offline_message_release(uuid,uuid,uuid)",
+    "northstar_offline_message_claim_page(uuid,uuid,int8,int8,timestamptz,text)",
+    "northstar_offline_message_renew_claims(uuid,uuid,uuid[],int8)",
+    "northstar_offline_message_release_claims(uuid,uuid,uuid[])",
+    "northstar_offline_message_lock(uuid,uuid)",
+    "northstar_offline_message_lock_nowait(uuid,uuid)",
+    "northstar_offline_message_lock_claimed(uuid,uuid,uuid)",
+    "northstar_offline_message_lock_record(uuid)",
+    "northstar_offline_message_acknowledge(uuid,uuid,uuid)",
+    "northstar_offline_message_complete(uuid,uuid)",
+    "northstar_offline_message_set_claim(uuid,uuid,uuid,int8)",
+    "northstar_offline_message_remove_claimed(uuid,uuid,uuid[])",
+    "northstar_offline_message_retract(uuid,uuid)",
+    "northstar_offline_messages_clear()",
+    "northstar_offline_messages_expire_before(timestamptz,int8)",
+    "northstar_offline_messages_expire_by_policy(timestamptz,int8,int8)",
+}
+require_exact(
+    "offline message capability introduction",
+    by_origin["0197"],
+    OFFLINE_MESSAGE_CAPABILITIES,
+)
+if not OFFLINE_MESSAGE_CAPABILITIES <= by_workload["runtime"]:
+    fail("offline message capabilities must remain in the runtime capability partition")
+
 if "northstar_session_cleanup_live(int8)" not in by_origin["0114"]:
     fail("SM cleanup callable identity must retain its 0114 introduction origin")
 if "northstar_session_cleanup_live(int8)" not in by_workload["runtime"]:
@@ -1415,6 +1445,7 @@ for relation_name, expected_acl in {
     "personal_retraction_action_projections": (True, False, False, False),
     "mix_delivery_recipients": (True, False, False, False),
     "mix_bosh_delivery_fences": (True, False, False, False),
+    "offline_messages": (True, False, False, False),
     "public_registration_admissions": (True, False, False, False),
 }.items():
     if relation_manifest.get(relation_name, ())[:4] != expected_acl:

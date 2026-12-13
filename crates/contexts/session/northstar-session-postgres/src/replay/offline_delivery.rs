@@ -409,52 +409,11 @@ async fn claim_offline_replay_page_once(
     // Retention runs before an expired BOSH response is handed off. Thus an
     // old row remains protected by any response fence until this transaction
     // atomically takes responsibility for retrying it.
-    sqlx::query(
-        "WITH expired AS MATERIALIZED (
-             SELECT message.id FROM offline_messages message
-              WHERE message.recipient_id=$1
-                AND COALESCE(
-                    (SELECT retention.offline_message_days
-                       FROM user_retention_policies retention
-                      WHERE retention.user_id=$1),NULLIF($2::BIGINT,0)
-                ) IS NOT NULL
-                AND message.created_at < clock_timestamp()-(
-                    COALESCE(
-                        (SELECT retention.offline_message_days
-                           FROM user_retention_policies retention
-                          WHERE retention.user_id=$1),NULLIF($2::BIGINT,0)
-                    )::BIGINT*INTERVAL '1 day')
-                AND (message.delivery_claim_id IS NULL
-                     OR message.delivery_claim_expires_at<=clock_timestamp())
-                AND NOT EXISTS (
-                    SELECT 1 FROM sm_resume_stanzas sm
-                     WHERE sm.delivery_message_id=message.id
-                )
-                AND NOT EXISTS (
-                    SELECT 1 FROM bosh_delivery_fences bosh
-                     WHERE bosh.message_id=message.id
-                )
-                AND NOT EXISTS (
-                    SELECT 1 FROM legal_holds hold
-                     WHERE hold.released_at IS NULL AND (
-                         EXISTS (SELECT 1 FROM legal_hold_offline_messages link
-                                  WHERE link.hold_id=hold.id AND link.message_id=message.id)
-                         OR EXISTS (SELECT 1 FROM legal_hold_scopes scope_link
-                                    WHERE scope_link.hold_id=hold.id
-                                      AND scope_link.scope_type='offline_message_recipient'
-                                      AND scope_link.subject_id=message.recipient_id)
-                     )
-                )
-              ORDER BY message.created_at,message.id
-              FOR UPDATE OF message SKIP LOCKED LIMIT 256
-         )
-         DELETE FROM offline_messages message USING expired
-          WHERE message.id=expired.id",
-    )
-    .bind(lease.recipient_id)
-    .bind(ttl_days)
-    .execute(&mut *transaction)
-    .await?;
+    sqlx::query("SELECT northstar_offline_message_expire_recipient($1,$2,256)")
+        .bind(lease.recipient_id)
+        .bind(ttl_days)
+        .execute(&mut *transaction)
+        .await?;
 
     // Expiry is a lease hand-off, not merely a timestamp predicate. The
     // capability takes each spooled row before its expired response fence,
@@ -466,29 +425,7 @@ async fn claim_offline_replay_page_once(
         .context("BOSH fence capability refused the expiry")?;
 
     let rows = sqlx::query(
-        "WITH candidates AS (
-             SELECT id FROM offline_messages
-              WHERE recipient_id=$1
-                AND created_at <= $5
-                AND (target_resource IS NULL OR target_resource=$6)
-                AND NOT EXISTS (
-                    SELECT 1 FROM sm_resume_stanzas sm
-                     WHERE sm.delivery_message_id=offline_messages.id
-                )
-                AND NOT EXISTS (
-                    SELECT 1 FROM bosh_delivery_fences bosh
-                     WHERE bosh.message_id=offline_messages.id
-                )
-                AND (delivery_claim_id IS NULL
-                     OR delivery_claim_expires_at<=clock_timestamp())
-              ORDER BY created_at,id FOR UPDATE SKIP LOCKED LIMIT $3
-         )
-         UPDATE offline_messages AS message
-            SET delivery_claim_id=$2,
-                delivery_claim_expires_at=clock_timestamp()+($4*INTERVAL '1 second')
-           FROM candidates WHERE message.id=candidates.id
-         RETURNING message.id,message.sender_jid,message.stanza,message.mam_backed,
-                   message.created_at",
+        "SELECT id,sender_jid,stanza,mam_backed,created_at FROM northstar_offline_message_claim_page($1,$2,$3,$4,$5,$6)",
     )
     .bind(lease.recipient_id)
     .bind(claim_token)
@@ -664,19 +601,15 @@ pub async fn renew_offline_replay_before_send(
         transaction.rollback().await?;
         return Ok(false);
     }
-    let rows = sqlx::query(
-        "UPDATE offline_messages
-            SET delivery_claim_expires_at=clock_timestamp()+($4*INTERVAL '1 second')
-          WHERE recipient_id=$1 AND delivery_claim_id=$2 AND id=ANY($3::UUID[])",
-    )
-    .bind(lease.recipient_id)
-    .bind(page_claim_token)
-    .bind(&unique)
-    .bind(CLAIM_LEASE_SECONDS)
-    .execute(&mut *transaction)
-    .await?
-    .rows_affected();
-    if rows != unique.len() as u64 {
+    let rows =
+        sqlx::query_scalar::<_, i64>("SELECT northstar_offline_message_renew_claims($1,$2,$3,$4)")
+            .bind(lease.recipient_id)
+            .bind(page_claim_token)
+            .bind(&unique)
+            .bind(CLAIM_LEASE_SECONDS)
+            .fetch_one(&mut *transaction)
+            .await?;
+    if u64::try_from(rows)? != unique.len() as u64 {
         transaction.rollback().await?;
         return Ok(false);
     }
@@ -720,17 +653,14 @@ pub async fn release_untransferred_offline_claims(
         unique.len() == message_ids.len(),
         "offline replay release suffix contains duplicates"
     );
-    let released = sqlx::query(
-        "UPDATE offline_messages
-            SET delivery_claim_id=NULL,delivery_claim_expires_at=NULL
-          WHERE recipient_id=$1 AND delivery_claim_id=$2 AND id=ANY($3::UUID[])",
-    )
-    .bind(recipient_id)
-    .bind(page_claim_token)
-    .bind(&unique)
-    .execute(pool)
-    .await?
-    .rows_affected();
+    let released =
+        sqlx::query_scalar::<_, i64>("SELECT northstar_offline_message_release_claims($1,$2,$3)")
+            .bind(recipient_id)
+            .bind(page_claim_token)
+            .bind(&unique)
+            .fetch_one(pool)
+            .await?;
+    let released = u64::try_from(released)?;
     anyhow::ensure!(
         released == unique.len() as u64,
         "offline replay unsent suffix lost its exact page claim"
@@ -789,14 +719,12 @@ pub async fn acknowledge_durable_deliveries_observed(
     let mut transaction = pool.begin().await?;
     let mut present = Vec::with_capacity(deliveries.len());
     for delivery in &deliveries {
-        let row = sqlx::query(
-            "SELECT delivery_claim_id FROM offline_messages
-              WHERE recipient_id=$1 AND id=$2 FOR UPDATE",
-        )
-        .bind(delivery.recipient_id)
-        .bind(delivery.message_id)
-        .fetch_optional(&mut *transaction)
-        .await?;
+        let row =
+            sqlx::query("SELECT delivery_claim_id FROM northstar_offline_message_lock($1,$2)")
+                .bind(delivery.recipient_id)
+                .bind(delivery.message_id)
+                .fetch_optional(&mut *transaction)
+                .await?;
         match (row, delivery.claim_id) {
             (None, None) => present.push(false),
             (None, Some(_)) => {
@@ -847,18 +775,15 @@ pub async fn acknowledge_durable_deliveries_observed(
         if !present {
             continue;
         }
-        let removed = sqlx::query(
-            "DELETE FROM offline_messages
-              WHERE recipient_id=$1 AND id=$2 AND delivery_claim_id IS NOT DISTINCT FROM $3",
-        )
-        .bind(delivery.recipient_id)
-        .bind(delivery.message_id)
-        .bind(delivery.claim_id)
-        .execute(&mut *transaction)
-        .await?
-        .rows_affected();
+        let removed =
+            sqlx::query_scalar::<_, bool>("SELECT northstar_offline_message_acknowledge($1,$2,$3)")
+                .bind(delivery.recipient_id)
+                .bind(delivery.message_id)
+                .bind(delivery.claim_id)
+                .fetch_one(&mut *transaction)
+                .await?;
         anyhow::ensure!(
-            removed == 1,
+            removed,
             "durable delivery disappeared during acknowledgement"
         );
     }
@@ -900,14 +825,11 @@ pub async fn fence_durable_socket_write(
         delivery.claim_id.unwrap_or_else(Uuid::new_v4)
     };
     let mut transaction = pool.begin().await?;
-    let row = sqlx::query(
-        "SELECT delivery_claim_id FROM offline_messages
-          WHERE recipient_id=$1 AND id=$2 FOR UPDATE",
-    )
-    .bind(delivery.recipient_id)
-    .bind(delivery.message_id)
-    .fetch_optional(&mut *transaction)
-    .await?;
+    let row = sqlx::query("SELECT delivery_claim_id FROM northstar_offline_message_lock($1,$2)")
+        .bind(delivery.recipient_id)
+        .bind(delivery.message_id)
+        .fetch_optional(&mut *transaction)
+        .await?;
     let Some(row) = row else {
         return Err(
             northstar_session_application::outbound::DurableDeliverySuperseded {
@@ -943,21 +865,16 @@ pub async fn fence_durable_socket_write(
             .into(),
         );
     }
-    let updated = sqlx::query(
-        "UPDATE offline_messages
-            SET delivery_claim_id=$3,
-                delivery_claim_expires_at=clock_timestamp()+($4*INTERVAL '1 second')
-          WHERE recipient_id=$1 AND id=$2",
-    )
-    .bind(delivery.recipient_id)
-    .bind(delivery.message_id)
-    .bind(claim_id)
-    .bind(CLAIM_LEASE_SECONDS)
-    .execute(&mut *transaction)
-    .await?
-    .rows_affected();
+    let updated =
+        sqlx::query_scalar::<_, bool>("SELECT northstar_offline_message_set_claim($1,$2,$3,$4)")
+            .bind(delivery.recipient_id)
+            .bind(delivery.message_id)
+            .bind(claim_id)
+            .bind(CLAIM_LEASE_SECONDS)
+            .fetch_one(&mut *transaction)
+            .await?;
     anyhow::ensure!(
-        updated == 1,
+        updated,
         "durable delivery disappeared during socket write fencing"
     );
     transaction.commit().await?;

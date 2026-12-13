@@ -213,14 +213,11 @@ pub(super) async fn lock_new_c2s_source_for_sm_transfer(
     transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     delivery: northstar_delivery_core::DurableDelivery,
 ) -> Result<()> {
-    let row = sqlx::query(
-        "SELECT delivery_claim_id FROM offline_messages
-          WHERE recipient_id=$1 AND id=$2 FOR UPDATE",
-    )
-    .bind(delivery.recipient_id)
-    .bind(delivery.message_id)
-    .fetch_optional(&mut **transaction)
-    .await?;
+    let row = sqlx::query("SELECT delivery_claim_id FROM northstar_offline_message_lock($1,$2)")
+        .bind(delivery.recipient_id)
+        .bind(delivery.message_id)
+        .fetch_optional(&mut **transaction)
+        .await?;
     let Some(row) = row else {
         return Err(northstar_delivery_core::DurableDeliverySuperseded {
             message_id: delivery.message_id,
@@ -262,15 +259,11 @@ pub(super) async fn lock_new_c2s_source_for_sm_transfer(
         }
         .into());
     }
-    sqlx::query(
-        "UPDATE offline_messages
-            SET delivery_claim_id=NULL,delivery_claim_expires_at=NULL
-          WHERE recipient_id=$1 AND id=$2",
-    )
-    .bind(delivery.recipient_id)
-    .bind(delivery.message_id)
-    .execute(&mut **transaction)
-    .await?;
+    sqlx::query("SELECT northstar_offline_message_release($1,$2,NULL)")
+        .bind(delivery.recipient_id)
+        .bind(delivery.message_id)
+        .execute(&mut **transaction)
+        .await?;
     Ok(())
 }
 
@@ -536,14 +529,14 @@ pub(super) async fn replace_queue_inner(
         .collect::<Vec<_>>();
     completed_c2s.sort_unstable_by_key(|delivery| (delivery.recipient_id, delivery.message_id));
     for delivery in completed_c2s {
-        let deleted = sqlx::query("DELETE FROM offline_messages WHERE recipient_id=$1 AND id=$2")
-            .bind(delivery.recipient_id)
-            .bind(delivery.message_id)
-            .execute(&mut **transaction)
-            .await?
-            .rows_affected();
+        let deleted =
+            sqlx::query_scalar::<_, bool>("SELECT northstar_offline_message_complete($1,$2)")
+                .bind(delivery.recipient_id)
+                .bind(delivery.message_id)
+                .fetch_one(&mut **transaction)
+                .await?;
         anyhow::ensure!(
-            deleted == 1,
+            deleted,
             "SM acknowledged durable delivery row was not present"
         );
         if let Some(settled) = settled.as_deref_mut() {

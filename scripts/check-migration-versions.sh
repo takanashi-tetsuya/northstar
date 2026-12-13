@@ -2648,6 +2648,52 @@ if grep -Eiq '^[[:space:]]*(GRANT|TRUNCATE|DROP|CREATE[[:space:]]+(TABLE|TRIGGER
     exit 1
 fi
 echo "migration 0196 moves MIX delivery recipient writes behind capabilities"
+offline_capability_migration="migrations/0197_offline_message_capabilities.sql"
+offline_capability_sql=$(tr -s '[:space:]' ' ' < "$offline_capability_migration")
+for required_fragment in \
+    'CREATE FUNCTION northstar_offline_message_store(' \
+    'CREATE FUNCTION northstar_offline_message_expire_recipient(' \
+    'CREATE FUNCTION northstar_offline_message_reserve_live(' \
+    'CREATE FUNCTION northstar_offline_message_release(' \
+    'CREATE FUNCTION northstar_offline_message_claim_page(' \
+    'CREATE FUNCTION northstar_offline_message_renew_claims(' \
+    'CREATE FUNCTION northstar_offline_message_release_claims(' \
+    'CREATE FUNCTION northstar_offline_message_lock(' \
+    'CREATE FUNCTION northstar_offline_message_lock_nowait(' \
+    'CREATE FUNCTION northstar_offline_message_lock_claimed(' \
+    'CREATE FUNCTION northstar_offline_message_lock_record(' \
+    'CREATE FUNCTION northstar_offline_message_acknowledge(' \
+    'CREATE FUNCTION northstar_offline_message_complete(' \
+    'CREATE FUNCTION northstar_offline_message_set_claim(' \
+    'CREATE FUNCTION northstar_offline_message_remove_claimed(' \
+    'CREATE FUNCTION northstar_offline_message_retract(' \
+    'CREATE FUNCTION northstar_offline_messages_clear(' \
+    'CREATE FUNCTION northstar_offline_messages_expire_before(' \
+    'CREATE FUNCTION northstar_offline_messages_expire_by_policy(' \
+    'OR message.delivery_claim_expires_at<=pg_catalog.clock_timestamp())' \
+    'SELECT 1 FROM sm_resume_stanzas sm' \
+    'SELECT 1 FROM bosh_delivery_fences bosh' \
+    'AND scope_link.scope_type='offline_message_recipient'' \
+    'OR page_limit IS NULL OR page_limit NOT BETWEEN 1 AND 256' \
+    'OR ttl_seconds IS NULL OR ttl_seconds NOT BETWEEN 1 AND 300' \
+    'AND message.delivery_claim_id IS NOT DISTINCT FROM requested_claim;' \
+    'FOR UPDATE OF message SKIP LOCKED' \
+    'ALTER FUNCTION %I.%s SECURITY DEFINER SET search_path TO pg_catalog, %I, pg_temp' \
+    'REVOKE ALL ON FUNCTION %I.%s FROM PUBLIC'
+do
+    if ! printf '%s\n' "$offline_capability_sql" | grep -Fq "$required_fragment"; then
+        echo "migration 0197 offline message capability is missing: $required_fragment" >&2
+        exit 1
+    fi
+done
+# The migration only adds the nineteen capabilities; the runtime table grants
+# narrow through the grant script, never through the migration.
+if grep -Eiq '^[[:space:]]*(GRANT|TRUNCATE|DROP|CREATE[[:space:]]+(TABLE|TRIGGER|INDEX))\b|ALTER[[:space:]]+TABLE\b' "$offline_capability_migration" \
+    || [ "$(grep -c '^CREATE FUNCTION ' "$offline_capability_migration")" -ne 19 ]; then
+    echo "migration 0197 must only add the offline message capabilities" >&2
+    exit 1
+fi
+echo "migration 0197 moves offline message writes behind capabilities"
         exit 1
     fi
 done

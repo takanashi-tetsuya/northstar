@@ -447,10 +447,11 @@ pub async fn clear_offline_messages_in_tx(
     if occupied {
         return Err(OfflineMessagesTransportOwned.into());
     }
-    let removed = sqlx::query("DELETE FROM offline_messages")
-        .execute(&mut **tx)
-        .await?
-        .rows_affected();
+    let removed = u64::try_from(
+        sqlx::query_scalar::<_, i64>("SELECT northstar_offline_messages_clear()")
+            .fetch_one(&mut **tx)
+            .await?,
+    )?;
     sqlx::query(
         "INSERT INTO audit_log(actor_id,action,target,details,request_id)
          VALUES($1,'admin.offline_messages.clear',NULL,$2,$3)",

@@ -1113,3 +1113,18 @@ exact lease is live, `northstar_mix_bosh_fence_bind` keeps a fence's first
 response binding, and a fence is removed only by its owning session and token
 (`northstar_mix_bosh_fence_release`) or after it expired
 (`northstar_mix_bosh_fence_remove_expired`).
+
+[Migration `0197`](../migrations/0197_offline_message_capabilities.sql)
+moves every runtime write and lock on spooled offline messages behind
+nineteen runtime capabilities, and runtime keeps only `SELECT` on
+`offline_messages`. `northstar_offline_message_store` spools one copy;
+`reserve_live`, `claim_page`, `renew_claims`, `set_claim`, `release` and
+`release_claims` move a delivery claim, which lasts at most 300 seconds and
+changes only under its exact owner and claim. `acknowledge`,
+`remove_claimed` and `complete` delete delivered copies (`acknowledge` and
+`remove_claimed` only under the exact claim), and `retract` and the three
+expiry functions delete only copies that no live claim, Stream Management
+queue, BOSH response or active legal hold owns. The four `lock` functions are
+the locking reads, and `northstar_offline_messages_clear` is the
+administrator's clear command. PIE import and the identity migration still
+write the table as the migrator.

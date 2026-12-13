@@ -16,7 +16,7 @@ pub(super) struct BusySpoolOriginal {
 
 impl BusySpoolOriginal {
     pub(super) async fn wait(&self, pool: &PgPool) -> Result<()> {
-        sqlx::query("SELECT id FROM offline_messages WHERE recipient_id=$1 AND id=$2 FOR UPDATE")
+        sqlx::query("SELECT delivery_claim_id FROM northstar_offline_message_lock($1,$2)")
             .bind(self.recipient_id)
             .bind(self.message_id)
             .fetch_optional(pool)
@@ -112,7 +112,7 @@ pub(super) async fn cancel_unowned_original(
         *message_id
     };
     let sender = sqlx::query_scalar::<_, String>(
-        "SELECT sender_jid FROM offline_messages WHERE recipient_id=$1 AND id=$2 FOR UPDATE NOWAIT",
+        "SELECT sender_jid FROM northstar_offline_message_lock_nowait($1,$2)",
     )
     .bind(recipient_id)
     .bind(message_id)
@@ -135,34 +135,10 @@ pub(super) async fn cancel_unowned_original(
     {
         return Ok(());
     }
-    sqlx::query(
-        "DELETE FROM offline_messages message
-          WHERE message.recipient_id=$1 AND message.id=$2
-            -- A delivery claim that has expired no longer owns the copy,
-            -- which would otherwise be redelivered after the retraction.
-            AND (message.delivery_claim_id IS NULL
-                 OR message.delivery_claim_expires_at<=clock_timestamp())
-            AND NOT EXISTS (
-                SELECT 1 FROM sm_resume_stanzas sm WHERE sm.delivery_message_id=message.id
-            )
-            AND NOT EXISTS (
-                SELECT 1 FROM bosh_delivery_fences bosh WHERE bosh.message_id=message.id
-            )
-            AND NOT EXISTS (
-                SELECT 1 FROM legal_holds hold
-                 WHERE hold.released_at IS NULL AND (
-                     EXISTS (SELECT 1 FROM legal_hold_offline_messages link
-                              WHERE link.hold_id=hold.id AND link.message_id=message.id)
-                     OR EXISTS (SELECT 1 FROM legal_hold_scopes scope_link
-                                WHERE scope_link.hold_id=hold.id
-                                  AND scope_link.scope_type='offline_message_recipient'
-                                  AND scope_link.subject_id=message.recipient_id)
-                 )
-            )",
-    )
-    .bind(recipient_id)
-    .bind(message_id)
-    .execute(&mut **tx)
-    .await?;
+    sqlx::query("SELECT northstar_offline_message_retract($1,$2)")
+        .bind(recipient_id)
+        .bind(message_id)
+        .execute(&mut **tx)
+        .await?;
     Ok(())
 }

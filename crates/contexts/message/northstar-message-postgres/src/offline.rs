@@ -272,51 +272,11 @@ async fn store_offline_idempotent_inner(
         }
     }
     {
-        sqlx::query(
-            "WITH expired AS MATERIALIZED (
-                 SELECT message.id FROM offline_messages message
-                  WHERE message.recipient_id=$1
-                    AND COALESCE(
-                        (SELECT retention.offline_message_days
-                           FROM user_retention_policies retention
-                          WHERE retention.user_id=$1),NULLIF($2::BIGINT,0)
-                    ) IS NOT NULL
-                    AND message.created_at < clock_timestamp()-(
-                        COALESCE(
-                            (SELECT retention.offline_message_days
-                               FROM user_retention_policies retention
-                              WHERE retention.user_id=$1),NULLIF($2::BIGINT,0)
-                        )::BIGINT*INTERVAL '1 day')
-                    AND (message.delivery_claim_id IS NULL
-                         OR message.delivery_claim_expires_at<=clock_timestamp())
-                    AND NOT EXISTS (
-                        SELECT 1 FROM sm_resume_stanzas sm
-                         WHERE sm.delivery_message_id=message.id
-                    )
-                    AND NOT EXISTS (
-                        SELECT 1 FROM bosh_delivery_fences bosh
-                         WHERE bosh.message_id=message.id
-                    )
-                    AND NOT EXISTS (
-                        SELECT 1 FROM legal_holds hold
-                         WHERE hold.released_at IS NULL AND (
-                             EXISTS (SELECT 1 FROM legal_hold_offline_messages link
-                                      WHERE link.hold_id=hold.id AND link.message_id=message.id)
-                             OR EXISTS (SELECT 1 FROM legal_hold_scopes scope_link
-                                        WHERE scope_link.hold_id=hold.id
-                                          AND scope_link.scope_type='offline_message_recipient'
-                                          AND scope_link.subject_id=message.recipient_id)
-                         )
-                    )
-                  FOR UPDATE OF message SKIP LOCKED
-             )
-             DELETE FROM offline_messages message USING expired
-              WHERE message.id=expired.id",
-        )
-        .bind(recipient_id)
-        .bind(policy.ttl_days)
-        .execute(&mut *transaction)
-        .await?;
+        sqlx::query("SELECT northstar_offline_message_expire_recipient($1,$2,NULL)")
+            .bind(recipient_id)
+            .bind(policy.ttl_days)
+            .execute(&mut *transaction)
+            .await?;
     }
     let (current_messages, current_bytes): (i64, i64) = sqlx::query_as(
         "SELECT COUNT(*)::BIGINT, COALESCE(SUM(octet_length(stanza)), 0)::BIGINT
@@ -334,9 +294,16 @@ async fn store_offline_idempotent_inner(
         return Ok(OfflineStoreOutcome::QuotaExceeded);
     }
     let offline_message_id = Uuid::new_v4();
-    sqlx::query("INSERT INTO offline_messages (id, recipient_id, sender_jid, stanza, target_resource, encrypted, mam_backed) VALUES ($1, $2, $3, $4, $5, $6, $7)")
-        .bind(offline_message_id).bind(recipient_id).bind(sender_jid).bind(stanza).bind(target_resource).bind(encrypted).bind(policy.mam_backed)
-        .execute(&mut *transaction).await?;
+    sqlx::query("SELECT northstar_offline_message_store($1,$2,$3,$4,$5,$6,$7)")
+        .bind(offline_message_id)
+        .bind(recipient_id)
+        .bind(sender_jid)
+        .bind(stanza)
+        .bind(target_resource)
+        .bind(encrypted)
+        .bind(policy.mam_backed)
+        .execute(&mut *transaction)
+        .await?;
     if let Some(identity) = identity {
         let current = identity
             .candidates

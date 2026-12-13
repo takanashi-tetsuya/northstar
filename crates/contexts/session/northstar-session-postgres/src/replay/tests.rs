@@ -150,7 +150,7 @@ async fn replay_claim_wins_queued_live_socket_and_bosh_fences_without_stealing()
     .unwrap();
     assert_eq!(partial_fence, 0);
 
-    // Missing relation is a real SQL failure, never the ownership marker.
+    // A missing capability is a real SQL failure, never the ownership marker.
     let bad_pool = sqlx::postgres::PgPoolOptions::new()
         .max_connections(1)
         .after_connect(|connection, _| {
@@ -176,7 +176,7 @@ async fn replay_claim_wins_queued_live_socket_and_bosh_fences_without_stealing()
             .and_then(sqlx::Error::as_database_error)
             .and_then(|database| database.code())
             .as_deref(),
-        Some("42P01")
+        Some("42883")
     );
 }
 

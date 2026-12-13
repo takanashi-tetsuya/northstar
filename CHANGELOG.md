@@ -519,6 +519,14 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   token, skip retry attempts, or remove a live BOSH fence it does not own.
   Upgrade every node together: an older node fails MIX deliveries once grants
   are reconciled.
+- Move every runtime write and lock on spooled offline messages behind
+  nineteen typed database capabilities (migration 0197). The runtime login
+  keeps only read access to `offline_messages`, so it cannot release or
+  acknowledge a copy under another delivery's claim, hold a claim longer than
+  300 seconds, or retract or expire a copy that a live claim, a Stream
+  Management queue, a BOSH response or a legal hold still owns. Upgrade every
+  node together: an older node fails offline delivery once grants are
+  reconciled.
 
 ## [0.2.0] - Release notes (publication date: GitHub Releases)
 

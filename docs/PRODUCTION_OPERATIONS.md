@@ -1470,6 +1470,10 @@ together.
 adds functions only. Once exact grants are reconciled, runtime can no longer
 write `mix_delivery_recipients` or `mix_bosh_delivery_fences` directly, so an
 older node fails every MIX delivery: upgrade every node together.
+[Migration `0197`](../migrations/0197_offline_message_capabilities.sql)
+adds functions only. Once exact grants are reconciled, runtime can no longer
+write or lock `offline_messages` directly, so an older node fails offline
+delivery, replay, retraction and retention: upgrade every node together.
 On an existing volume, stop every old server process, generate the new storage
 password and URL secrets, reconcile the new role, run migrations and exact
 grants, then start the new binary. The older binary's exact role/ACL audit does

@@ -25,6 +25,18 @@ fn personal_identity<'a>(
     }
 }
 
+fn offline_retention_capability(name: &str) -> &'static str {
+    let migration = include_str!("../../../../migrations/0197_offline_message_capabilities.sql");
+    let start = migration
+        .find(&format!("CREATE FUNCTION {name}("))
+        .expect("offline retention capability");
+    let tail = &migration[start..];
+    let end = tail
+        .find(&format!("${name}$;"))
+        .expect("offline retention capability end");
+    &tail[..end]
+}
+
 #[test]
 fn zero_disables_cleanup_and_the_cutoff_is_strictly_age_based() {
     let now = Utc::now();
@@ -60,11 +72,29 @@ fn every_cleanup_statement_is_bounded_lock_skipping_and_evidence_safe() {
             "admission expiry must keep {evidence}"
         );
     }
-    for store in [
-        RetentionStore::PersonalMam,
-        RetentionStore::MucMam,
-        RetentionStore::OfflineMessages,
+    assert_eq!(
+        retention_delete_sql(RetentionStore::OfflineMessages),
+        "SELECT northstar_offline_messages_expire_before($1,$2)"
+    );
+    let offline = offline_retention_capability("northstar_offline_messages_expire_before");
+    for evidence in [
+        "ORDER BY message.created_at, message.id",
+        "LIMIT batch_limit",
+        "FOR UPDATE OF message SKIP LOCKED",
+        "sm_resume_stanzas",
+        "bosh_delivery_fences",
+        "delivery_claim_expires_at",
+        "legal_holds",
+        "released_at IS NULL",
+        "batch_limit NOT BETWEEN 1 AND 10000",
     ] {
+        assert!(
+            offline.contains(evidence),
+            "offline expiry must keep {evidence}"
+        );
+    }
+    assert!(!offline.contains("OFFSET"));
+    for store in [RetentionStore::PersonalMam, RetentionStore::MucMam] {
         let sql = retention_delete_sql(store);
         assert!(
             sql.contains("ORDER BY archive.created_at, archive.id")
@@ -86,12 +116,6 @@ fn every_cleanup_statement_is_bounded_lock_skipping_and_evidence_safe() {
         ] {
             assert!(!sql.contains(protected));
         }
-        if store == RetentionStore::OfflineMessages {
-            assert!(sql.contains("sm_resume_stanzas"));
-            assert!(sql.contains("bosh_delivery_fences"));
-            assert!(sql.contains("delivery_claim_expires_at"));
-            assert!(sql.contains("FOR UPDATE OF message SKIP LOCKED"));
-        }
         assert!(sql.contains("legal_holds"));
         assert!(sql.contains("released_at IS NULL"));
     }
@@ -99,11 +123,24 @@ fn every_cleanup_statement_is_bounded_lock_skipping_and_evidence_safe() {
 
 #[test]
 fn resolved_cleanup_uses_subject_policy_and_active_hold_in_one_statement() {
-    for store in [
-        RetentionStore::PersonalMam,
-        RetentionStore::MucMam,
-        RetentionStore::OfflineMessages,
+    assert_eq!(
+        resolved_retention_delete_sql(RetentionStore::OfflineMessages).unwrap(),
+        "SELECT northstar_offline_messages_expire_by_policy($1,$2,$3)"
+    );
+    let offline = offline_retention_capability("northstar_offline_messages_expire_by_policy");
+    for evidence in [
+        "COALESCE(policy.offline_message_days,NULLIF(default_days,0))",
+        "legal_holds",
+        "released_at IS NULL",
+        "FOR UPDATE OF message SKIP LOCKED",
+        "LIMIT batch_limit",
     ] {
+        assert!(
+            offline.contains(evidence),
+            "offline policy expiry must keep {evidence}"
+        );
+    }
+    for store in [RetentionStore::PersonalMam, RetentionStore::MucMam] {
         let sql = resolved_retention_delete_sql(store).unwrap();
         assert!(sql.contains("COALESCE("));
         assert!(sql.contains("NULLIF($2::BIGINT,0)"));

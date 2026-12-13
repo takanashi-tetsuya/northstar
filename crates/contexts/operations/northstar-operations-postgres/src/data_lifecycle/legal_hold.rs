@@ -163,10 +163,7 @@ async fn insert_hold_target(
         }
         LegalHoldTarget::OfflineMessage(id) => {
             sqlx::query(
-                "INSERT INTO legal_hold_offline_messages(
-                 hold_id,message_id,recipient_id,encrypted,record_created_at)
-             SELECT $1,id,recipient_id,encrypted,created_at FROM offline_messages
-              WHERE id=$2 FOR UPDATE",
+                "INSERT INTO legal_hold_offline_messages(hold_id,message_id,recipient_id,encrypted,record_created_at) SELECT $1,locked.id,locked.recipient_id,locked.encrypted,locked.created_at FROM northstar_offline_message_lock_record($2) locked",
             )
             .bind(hold_id)
             .bind(id)

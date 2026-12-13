@@ -59,39 +59,7 @@ pub fn retention_delete_sql(store: RetentionStore) -> &'static str {
              USING expired
              WHERE archive.id = expired.id"
         }
-        RetentionStore::OfflineMessages => {
-            "WITH expired AS MATERIALIZED (
-                 SELECT message.id FROM offline_messages message
-                 WHERE message.created_at < $1
-                   AND (message.delivery_claim_id IS NULL
-                        OR message.delivery_claim_expires_at<=clock_timestamp())
-                   AND NOT EXISTS (
-                       SELECT 1 FROM sm_resume_stanzas sm
-                        WHERE sm.delivery_message_id=message.id
-                   )
-                   AND NOT EXISTS (
-                       SELECT 1 FROM bosh_delivery_fences bosh
-                        WHERE bosh.message_id=message.id
-                   )
-                   AND NOT EXISTS (
-                       SELECT 1 FROM legal_holds hold
-                        WHERE hold.released_at IS NULL AND (
-                            EXISTS (SELECT 1 FROM legal_hold_offline_messages link
-                                     WHERE link.hold_id=hold.id AND link.message_id=message.id)
-                            OR EXISTS (SELECT 1 FROM legal_hold_scopes scope_link
-                                       WHERE scope_link.hold_id=hold.id
-                                         AND scope_link.scope_type='offline_message_recipient'
-                                         AND scope_link.subject_id=message.recipient_id)
-                        )
-                   )
-                 ORDER BY message.created_at, message.id
-                 LIMIT $2
-                 FOR UPDATE OF message SKIP LOCKED
-             )
-             DELETE FROM offline_messages AS message
-             USING expired
-             WHERE message.id = expired.id"
-        }
+        RetentionStore::OfflineMessages => "SELECT northstar_offline_messages_expire_before($1,$2)",
         // Migration 0187: the capability waits for every projection to end
         // and never shortens the fixed 720-hour replay grace.
         RetentionStore::PersonalDeliveryAdmissions => {
@@ -156,39 +124,9 @@ pub fn resolved_retention_delete_sql(store: RetentionStore) -> Option<&'static s
              DELETE FROM muc_messages archive USING expired
               WHERE archive.id=expired.id",
         ),
-        RetentionStore::OfflineMessages => Some(
-            "WITH expired AS MATERIALIZED (
-                 SELECT message.id
-                   FROM offline_messages message
-                   LEFT JOIN user_retention_policies policy
-                     ON policy.user_id=message.recipient_id
-                  WHERE COALESCE(policy.offline_message_days,NULLIF($2::BIGINT,0)) IS NOT NULL
-                    AND message.created_at < $1-(
-                        COALESCE(policy.offline_message_days,NULLIF($2::BIGINT,0))::BIGINT
-                        * INTERVAL '1 day')
-                    AND (message.delivery_claim_id IS NULL
-                         OR message.delivery_claim_expires_at<=clock_timestamp())
-                    AND NOT EXISTS (SELECT 1 FROM sm_resume_stanzas sm
-                                     WHERE sm.delivery_message_id=message.id)
-                    AND NOT EXISTS (SELECT 1 FROM bosh_delivery_fences bosh
-                                     WHERE bosh.message_id=message.id)
-                    AND NOT EXISTS (
-                        SELECT 1 FROM legal_holds hold
-                         WHERE hold.released_at IS NULL AND (
-                             EXISTS (SELECT 1 FROM legal_hold_offline_messages link
-                                      WHERE link.hold_id=hold.id AND link.message_id=message.id)
-                             OR EXISTS (SELECT 1 FROM legal_hold_scopes scope_link
-                                        WHERE scope_link.hold_id=hold.id
-                                          AND scope_link.scope_type='offline_message_recipient'
-                                          AND scope_link.subject_id=message.recipient_id)
-                         )
-                    )
-                  ORDER BY message.created_at,message.id LIMIT $3
-                  FOR UPDATE OF message SKIP LOCKED
-             )
-             DELETE FROM offline_messages message USING expired
-              WHERE message.id=expired.id",
-        ),
+        RetentionStore::OfflineMessages => {
+            Some("SELECT northstar_offline_messages_expire_by_policy($1,$2,$3)")
+        }
         RetentionStore::PersonalDeliveryAdmissions => None,
     }
 }
@@ -205,6 +143,16 @@ pub async fn purge_retention_batch(
     batch_size: i64,
 ) -> Result<u64> {
     let batch_size = batch_size.clamp(1, 10_000);
+    if store == RetentionStore::OfflineMessages {
+        // Migration 0197: the capability keeps every claim, transport and
+        // legal-hold guard and is bounded the same way.
+        let expired: i64 = sqlx::query_scalar(retention_delete_sql(store))
+            .bind(cutoff)
+            .bind(batch_size)
+            .fetch_one(pool)
+            .await?;
+        return Ok(u64::try_from(expired)?);
+    }
     if store == RetentionStore::PersonalDeliveryAdmissions {
         let expired: Option<i64> = sqlx::query_scalar(retention_delete_sql(store))
             .bind(cutoff)
@@ -236,6 +184,16 @@ pub async fn purge_resolved_retention_batch(
         (0..=36_500).contains(&global_days),
         "invalid retention ceiling"
     );
+    if store == RetentionStore::OfflineMessages {
+        let sql = resolved_retention_delete_sql(store).context("offline retention capability")?;
+        let expired: i64 = sqlx::query_scalar(sql)
+            .bind(now)
+            .bind(global_days)
+            .bind(batch_size.clamp(1, 10_000))
+            .fetch_one(pool)
+            .await?;
+        return Ok(u64::try_from(expired)?);
+    }
     if let Some(sql) = resolved_retention_delete_sql(store) {
         return Ok(sqlx::query(sql)
             .bind(now)

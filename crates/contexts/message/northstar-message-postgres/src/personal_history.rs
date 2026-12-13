@@ -89,19 +89,14 @@ pub async fn reserve_cluster_live_delivery_in_transaction(
     recipient_id: Uuid,
     message_id: Uuid,
 ) -> Result<()> {
-    let updated = sqlx::query(
-        "UPDATE offline_messages
-            SET delivery_claim_id=$2,
-                delivery_claim_expires_at=clock_timestamp()+INTERVAL '60 seconds'
-          WHERE recipient_id=$1 AND id=$2 AND delivery_claim_id IS NULL",
-    )
-    .bind(recipient_id)
-    .bind(message_id)
-    .execute(&mut **transaction)
-    .await?
-    .rows_affected();
+    let updated =
+        sqlx::query_scalar::<_, bool>("SELECT northstar_offline_message_reserve_live($1,$2)")
+            .bind(recipient_id)
+            .bind(message_id)
+            .fetch_one(&mut **transaction)
+            .await?;
     anyhow::ensure!(
-        updated == 1,
+        updated,
         "new direct delivery lost its live reservation before commit"
     );
     Ok(())
@@ -123,22 +118,18 @@ pub async fn release_cluster_live_delivery_reservation_and_rearm(
     );
     let mut transaction = pool.begin().await?;
     lock_direct_spool_instance_claims_in_transaction(&mut transaction).await?;
-    let released = sqlx::query(
-        "UPDATE offline_messages
-            SET delivery_claim_id=NULL,delivery_claim_expires_at=NULL
-          WHERE recipient_id=$1 AND id=$2 AND delivery_claim_id=$3",
-    )
-    .bind(recipient_id)
-    .bind(message_id)
-    .bind(claim_id)
-    .execute(&mut *transaction)
-    .await?
-    .rows_affected();
-    if released == 1 {
+    let released =
+        sqlx::query_scalar::<_, bool>("SELECT northstar_offline_message_release($1,$2,$3)")
+            .bind(recipient_id)
+            .bind(message_id)
+            .bind(claim_id)
+            .fetch_one(&mut *transaction)
+            .await?;
+    if released {
         record_direct_spool_wake_in_transaction(&mut transaction, domain, recipient_id).await?;
     }
     transaction.commit().await?;
-    Ok(released == 1)
+    Ok(released)
 }
 
 pub async fn insert_c2s_delivery_in_transaction(
@@ -180,51 +171,11 @@ pub async fn insert_c2s_delivery_in_transaction(
         .execute(&mut **transaction)
         .await?;
     {
-        sqlx::query(
-            "WITH expired AS MATERIALIZED (
-                 SELECT message.id FROM offline_messages message
-                  WHERE message.recipient_id=$1
-                    AND COALESCE(
-                        (SELECT retention.offline_message_days
-                           FROM user_retention_policies retention
-                          WHERE retention.user_id=$1),NULLIF($2::BIGINT,0)
-                    ) IS NOT NULL
-                    AND message.created_at < clock_timestamp()-(
-                        COALESCE(
-                            (SELECT retention.offline_message_days
-                               FROM user_retention_policies retention
-                              WHERE retention.user_id=$1),NULLIF($2::BIGINT,0)
-                        )::BIGINT*INTERVAL '1 day')
-                    AND (message.delivery_claim_id IS NULL
-                         OR message.delivery_claim_expires_at<=clock_timestamp())
-                    AND NOT EXISTS (
-                        SELECT 1 FROM sm_resume_stanzas sm
-                         WHERE sm.delivery_message_id=message.id
-                    )
-                    AND NOT EXISTS (
-                        SELECT 1 FROM bosh_delivery_fences bosh
-                         WHERE bosh.message_id=message.id
-                    )
-                    AND NOT EXISTS (
-                        SELECT 1 FROM legal_holds hold
-                         WHERE hold.released_at IS NULL AND (
-                             EXISTS (SELECT 1 FROM legal_hold_offline_messages link
-                                      WHERE link.hold_id=hold.id AND link.message_id=message.id)
-                             OR EXISTS (SELECT 1 FROM legal_hold_scopes scope_link
-                                        WHERE scope_link.hold_id=hold.id
-                                          AND scope_link.scope_type='offline_message_recipient'
-                                          AND scope_link.subject_id=message.recipient_id)
-                         )
-                    )
-                  FOR UPDATE OF message SKIP LOCKED
-             )
-             DELETE FROM offline_messages message USING expired
-              WHERE message.id=expired.id",
-        )
-        .bind(delivery.recipient_id)
-        .bind(delivery.policy.ttl_days)
-        .execute(&mut **transaction)
-        .await?;
+        sqlx::query("SELECT northstar_offline_message_expire_recipient($1,$2,NULL)")
+            .bind(delivery.recipient_id)
+            .bind(delivery.policy.ttl_days)
+            .execute(&mut **transaction)
+            .await?;
     }
     let (current_messages, current_bytes): (i64, i64) = sqlx::query_as(
         "SELECT COUNT(*)::BIGINT,COALESCE(SUM(octet_length(stanza)),0)::BIGINT
@@ -241,20 +192,16 @@ pub async fn insert_c2s_delivery_in_transaction(
     {
         return Err(C2sDeliveryCapacityExceeded.into());
     }
-    sqlx::query(
-        "INSERT INTO offline_messages
-         (id,recipient_id,sender_jid,stanza,target_resource,encrypted,mam_backed)
-         VALUES($1,$2,$3,$4,$5,$6,$7)",
-    )
-    .bind(delivery.id)
-    .bind(delivery.recipient_id)
-    .bind(sender_jid)
-    .bind(delivery.stanza)
-    .bind(target_resource)
-    .bind(delivery.encrypted)
-    .bind(delivery.policy.mam_backed)
-    .execute(&mut **transaction)
-    .await?;
+    sqlx::query("SELECT northstar_offline_message_store($1,$2,$3,$4,$5,$6,$7)")
+        .bind(delivery.id)
+        .bind(delivery.recipient_id)
+        .bind(sender_jid)
+        .bind(delivery.stanza)
+        .bind(target_resource)
+        .bind(delivery.encrypted)
+        .bind(delivery.policy.mam_backed)
+        .execute(&mut **transaction)
+        .await?;
     Ok(())
 }
 

@@ -3581,13 +3581,12 @@ INSERT INTO public.users(id,username,password_hash) VALUES
 PSQL
 offline_admission_capability_flow_ok=$(psql_as "$runtime_role" "$runtime_password" \
   --quiet --tuples-only --no-align <<'PSQL'
-INSERT INTO public.offline_messages(id,recipient_id,sender_jid,stanza,encrypted)
-VALUES ('11111111-1111-4111-8111-111111118501',
-        '11111111-1111-4111-8111-111111111185',
-        'ci@ci.northstar.invalid','<message/>',false),
-       ('11111111-1111-4111-8111-111111118502',
-        '11111111-1111-4111-8111-111111111185',
-        'ci@ci.northstar.invalid','<message/>',false);
+SELECT public.northstar_offline_message_store(
+          '11111111-1111-4111-8111-111111118501','11111111-1111-4111-8111-111111111185',
+          'ci@ci.northstar.invalid','<message/>',NULL,false,false)
+   AND public.northstar_offline_message_store(
+          '11111111-1111-4111-8111-111111118502','11111111-1111-4111-8111-111111111185',
+          'ci@ci.northstar.invalid','<message/>',NULL,false,false) AS offline_stored \gset
 SELECT public.northstar_offline_admission_reserve(
           pg_catalog.decode(pg_catalog.repeat('85',32),'hex'),'ci',
           '11111111-1111-4111-8111-111111111185',
@@ -3622,8 +3621,11 @@ SELECT public.northstar_offline_admission_reserve(
    AND public.northstar_offline_admissions_expire(0) IS NULL
    AND public.northstar_offline_admissions_expire(1001) IS NULL
    AND public.northstar_offline_admissions_expire(1000)>=0;
-DELETE FROM public.offline_messages
- WHERE recipient_id='11111111-1111-4111-8111-111111111185';
+SELECT public.northstar_offline_message_complete(
+          '11111111-1111-4111-8111-111111111185','11111111-1111-4111-8111-111111118501')
+   AND public.northstar_offline_message_complete(
+          '11111111-1111-4111-8111-111111111185','11111111-1111-4111-8111-111111118502')
+       AS offline_completed \gset
 SELECT admission.offline_message_id IS NULL
    AND admission.expires_at>pg_catalog.clock_timestamp()+INTERVAL '29 days'
    AND admission.expires_at<=pg_catalog.clock_timestamp()+INTERVAL '30 days'
@@ -3700,10 +3702,9 @@ INSERT INTO public.users(id,username,password_hash) VALUES
 PSQL
 personal_admission_capability_flow_ok=$(psql_as "$runtime_role" "$runtime_password" \
   --quiet --tuples-only --no-align <<'PSQL'
-INSERT INTO public.offline_messages(id,recipient_id,sender_jid,stanza,encrypted)
-VALUES ('11111111-1111-4111-8111-111111118701',
-        '11111111-1111-4111-8111-111111111187',
-        'ci@ci.northstar.invalid','<message/>',false);
+SELECT public.northstar_offline_message_store(
+          '11111111-1111-4111-8111-111111118701','11111111-1111-4111-8111-111111111187',
+          'ci@ci.northstar.invalid','<message/>',NULL,false,false) AS offline_stored \gset
 SELECT (SELECT claim.admitted
           FROM public.northstar_personal_admission_claim(
                '11111111-1111-4111-8111-111111118711','local-origin',
@@ -3755,8 +3756,9 @@ SELECT (SELECT claim.admitted
                NULL,NULL,NULL,NULL,NULL) IS NULL
    AND public.northstar_personal_admissions_expire(pg_catalog.clock_timestamp(),0) IS NULL
    AND public.northstar_personal_admissions_expire(pg_catalog.clock_timestamp(),10001) IS NULL;
-DELETE FROM public.offline_messages
- WHERE recipient_id='11111111-1111-4111-8111-111111111187';
+SELECT public.northstar_offline_message_complete(
+          '11111111-1111-4111-8111-111111111187','11111111-1111-4111-8111-111111118701')
+       AS offline_completed \gset
 SELECT public.northstar_personal_admissions_expire(pg_catalog.clock_timestamp(),10000)=0
    AND (SELECT admission.offline_message_id IS NULL
                AND admission.delivery_completed_at IS NOT NULL
@@ -4388,6 +4390,87 @@ PSQL
 )
 [[ "$mix_recipient_capability_flow_ok" == 't' ]] \
   || fail '0196 runtime could not use the MIX delivery capabilities'
+
+# Migration 0197: only runtime executes the nineteen offline message
+# capabilities, pinned to the installation schema, and runtime keeps only
+# SELECT on offline_messages.
+offline_message_capability_acl_ok=$(control_psql --dbname="$database_name" \
+  --tuples-only --no-align <<'PSQL'
+SELECT pg_catalog.count(*)=19
+   AND pg_catalog.bool_and(
+     routine.prosecdef
+     AND routine.provolatile='v'
+     AND pg_catalog.pg_get_userbyid(routine.proowner)='northstar_migrator'
+     AND routine.proconfig=ARRAY['search_path=pg_catalog, public, pg_temp']::pg_catalog.text[]
+     AND pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
+     AND NOT EXISTS (
+       SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
+        WHERE acl.grantee=0 OR (acl.grantee<>routine.proowner AND NOT (
+          pg_catalog.pg_get_userbyid(acl.grantee)='northstar_runtime'
+          AND acl.privilege_type='EXECUTE' AND NOT acl.is_grantable
+        ))
+     ))
+   AND pg_catalog.has_table_privilege('northstar_runtime','public.offline_messages','SELECT')
+   AND NOT pg_catalog.has_table_privilege('northstar_runtime','public.offline_messages','INSERT,UPDATE,DELETE,TRUNCATE')
+  FROM pg_catalog.pg_proc routine
+ WHERE routine.oid IN (
+   'public.northstar_offline_message_store(uuid,uuid,text,text,text,bool,bool)'::pg_catalog.regprocedure,
+   'public.northstar_offline_message_expire_recipient(uuid,int8,int8)'::pg_catalog.regprocedure,
+   'public.northstar_offline_message_reserve_live(uuid,uuid)'::pg_catalog.regprocedure,
+   'public.northstar_offline_message_release(uuid,uuid,uuid)'::pg_catalog.regprocedure,
+   'public.northstar_offline_message_claim_page(uuid,uuid,int8,int8,timestamptz,text)'::pg_catalog.regprocedure,
+   'public.northstar_offline_message_renew_claims(uuid,uuid,uuid[],int8)'::pg_catalog.regprocedure,
+   'public.northstar_offline_message_release_claims(uuid,uuid,uuid[])'::pg_catalog.regprocedure,
+   'public.northstar_offline_message_lock(uuid,uuid)'::pg_catalog.regprocedure,
+   'public.northstar_offline_message_lock_nowait(uuid,uuid)'::pg_catalog.regprocedure,
+   'public.northstar_offline_message_lock_claimed(uuid,uuid,uuid)'::pg_catalog.regprocedure,
+   'public.northstar_offline_message_lock_record(uuid)'::pg_catalog.regprocedure,
+   'public.northstar_offline_message_acknowledge(uuid,uuid,uuid)'::pg_catalog.regprocedure,
+   'public.northstar_offline_message_complete(uuid,uuid)'::pg_catalog.regprocedure,
+   'public.northstar_offline_message_set_claim(uuid,uuid,uuid,int8)'::pg_catalog.regprocedure,
+   'public.northstar_offline_message_remove_claimed(uuid,uuid,uuid[])'::pg_catalog.regprocedure,
+   'public.northstar_offline_message_retract(uuid,uuid)'::pg_catalog.regprocedure,
+   'public.northstar_offline_messages_clear()'::pg_catalog.regprocedure,
+   'public.northstar_offline_messages_expire_before(timestamptz,int8)'::pg_catalog.regprocedure,
+   'public.northstar_offline_messages_expire_by_policy(timestamptz,int8,int8)'::pg_catalog.regprocedure);
+PSQL
+)
+[[ "$offline_message_capability_acl_ok" == 't' ]] \
+  || fail '0197 offline message capabilities or table grants are not runtime-only and read-only'
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime raw offline message insertion' \
+  "INSERT INTO public.offline_messages(id) SELECT '00000000-0000-4000-8000-000000000197'::uuid WHERE false"
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime raw offline claim update' \
+  'UPDATE public.offline_messages SET delivery_claim_id=NULL WHERE false'
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime raw offline message lock' \
+  'SELECT id FROM public.offline_messages WHERE false FOR UPDATE'
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime raw offline message deletion' \
+  'DELETE FROM public.offline_messages WHERE false'
+offline_message_capability_flow_ok=$(psql_as "$runtime_role" "$runtime_password" \
+  --quiet --tuples-only --no-align <<'PSQL'
+BEGIN;
+SELECT NOT public.northstar_offline_message_reserve_live(
+             '00000000-0000-4000-8000-000000000197','00000000-0000-4000-8000-0000000001a7')
+   AND (SELECT pg_catalog.count(*)=0
+          FROM public.northstar_offline_message_lock(
+               '00000000-0000-4000-8000-000000000197','00000000-0000-4000-8000-0000000001a7'))
+   AND public.northstar_offline_message_expire_recipient(
+             '00000000-0000-4000-8000-000000000197',30,NULL)=0
+   AND public.northstar_offline_messages_expire_before(
+             pg_catalog.clock_timestamp()-INTERVAL '36500 days',1)=0
+   AND NOT public.northstar_offline_message_retract(
+             '00000000-0000-4000-8000-000000000197','00000000-0000-4000-8000-0000000001a7');
+ROLLBACK;
+PSQL
+)
+[[ "$offline_message_capability_flow_ok" == 't' ]] \
+  || fail '0197 runtime could not use the offline message capabilities'
 
 xep0133_state_acl_ok=$(control_psql --dbname="$database_name" --tuples-only --no-align <<'PSQL'
 SELECT NOT EXISTS (

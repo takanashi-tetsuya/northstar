@@ -136,18 +136,15 @@ pub(super) async fn delete_exact_claims(
     claim_token: Uuid,
     message_ids: &[Uuid],
 ) -> Result<()> {
-    let removed = sqlx::query(
-        "DELETE FROM offline_messages
-          WHERE recipient_id=$1 AND delivery_claim_id=$2 AND id=ANY($3::UUID[])",
-    )
-    .bind(recipient_id)
-    .bind(claim_token)
-    .bind(message_ids)
-    .execute(&mut **transaction)
-    .await?
-    .rows_affected();
+    let removed =
+        sqlx::query_scalar::<_, i64>("SELECT northstar_offline_message_remove_claimed($1,$2,$3)")
+            .bind(recipient_id)
+            .bind(claim_token)
+            .bind(message_ids)
+            .fetch_one(&mut **transaction)
+            .await?;
     anyhow::ensure!(
-        removed == message_ids.len() as u64,
+        u64::try_from(removed)? == message_ids.len() as u64,
         "offline suppression lost its exact page claim"
     );
     Ok(())
@@ -197,17 +194,13 @@ pub(crate) async fn prepare_current_message(
             return Ok(ReplayPreparation::RetryPage);
         }
     }
-    let exact: Option<String> = sqlx::query_scalar(
-        "SELECT stanza FROM offline_messages
-          WHERE recipient_id=$1 AND delivery_claim_id=$2 AND id=$3
-            AND delivery_claim_expires_at>clock_timestamp()
-          FOR UPDATE",
-    )
-    .bind(route.recipient_id)
-    .bind(message.claim_token)
-    .bind(message.message_id)
-    .fetch_optional(&mut *transaction)
-    .await?;
+    let exact: Option<String> =
+        sqlx::query_scalar("SELECT stanza FROM northstar_offline_message_lock_claimed($1,$2,$3)")
+            .bind(route.recipient_id)
+            .bind(message.claim_token)
+            .bind(message.message_id)
+            .fetch_optional(&mut *transaction)
+            .await?;
     let stanza = exact.context("offline replay lost its renewed message claim")?;
     let version =
         policy_version(&mut transaction, route, message.route.active_privacy_list).await?;

@@ -865,14 +865,12 @@ pub async fn acknowledge_transport_sources_observed(
     let mut transaction = pool.begin().await?;
     let mut present_c2s = Vec::with_capacity(c2s.len());
     for delivery in &c2s {
-        let row = sqlx::query(
-            "SELECT delivery_claim_id FROM offline_messages
-              WHERE recipient_id=$1 AND id=$2 FOR UPDATE",
-        )
-        .bind(delivery.recipient_id)
-        .bind(delivery.message_id)
-        .fetch_optional(&mut *transaction)
-        .await?;
+        let row =
+            sqlx::query("SELECT delivery_claim_id FROM northstar_offline_message_lock($1,$2)")
+                .bind(delivery.recipient_id)
+                .bind(delivery.message_id)
+                .fetch_optional(&mut *transaction)
+                .await?;
         match (row, delivery.claim_id) {
             // The legacy live C2S path treats a missing unclaimed row as an
             // idempotent completion.  Preserve that established behaviour;
@@ -950,19 +948,15 @@ pub async fn acknowledge_transport_sources_observed(
             }
             continue;
         }
-        let removed = sqlx::query(
-            "DELETE FROM offline_messages
-              WHERE recipient_id=$1 AND id=$2
-                AND delivery_claim_id IS NOT DISTINCT FROM $3",
-        )
-        .bind(delivery.recipient_id)
-        .bind(delivery.message_id)
-        .bind(delivery.claim_id)
-        .execute(&mut *transaction)
-        .await?
-        .rows_affected();
+        let removed =
+            sqlx::query_scalar::<_, bool>("SELECT northstar_offline_message_acknowledge($1,$2,$3)")
+                .bind(delivery.recipient_id)
+                .bind(delivery.message_id)
+                .bind(delivery.claim_id)
+                .fetch_one(&mut *transaction)
+                .await?;
         anyhow::ensure!(
-            removed == 1,
+            removed,
             "durable C2S delivery disappeared during acknowledgement"
         );
         if let Some(deleted) = deleted.as_mut() {

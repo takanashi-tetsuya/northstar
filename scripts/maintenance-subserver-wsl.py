@@ -21,6 +21,7 @@ from urllib.request import ProxyHandler, build_opener
 
 ROOT = Path(__file__).resolve().parent.parent
 HTTP = build_opener(ProxyHandler({}))
+ARCHIVE_EXPIRY_CAPABILITY = "public.northstar_personal_archive_expire_by_policy(timestamptz,int8,int8)"
 
 
 def main() -> None:
@@ -249,8 +250,10 @@ WHERE id='20000000-0000-4000-8000-000000000004';
             # Alter only this disposable cluster after role attestation. A
             # real failed cleanup must affect readiness on its first pass,
             # while the independently locked database session stays healthy.
-            query("REVOKE DELETE ON message_archive FROM northstar_runtime;")
-            print("maintenance fixture: waiting for the next 60-second pass after revoking archive DELETE", flush=True)
+            # Migration 0198 moved personal archive expiry behind a runtime
+            # capability, so revoking table DELETE no longer reaches cleanup.
+            query(f"REVOKE EXECUTE ON FUNCTION {ARCHIVE_EXPIRY_CAPABILITY} FROM northstar_runtime;")
+            print("maintenance fixture: waiting for the next 60-second pass after revoking archive expiry EXECUTE", flush=True)
             failure_deadline = time.monotonic() + 65
             while True:
                 if first.poll() is not None:
@@ -259,7 +262,7 @@ WHERE id='20000000-0000-4000-8000-000000000004';
                     if "xmpp_retention_cleanup_failures_total 1\n" in response.read().decode():
                         break
                 if time.monotonic() > failure_deadline:
-                    raise RuntimeError("the revoked DELETE privilege did not cause the first cleanup failure")
+                    raise RuntimeError("the revoked archive expiry EXECUTE did not cause the first cleanup failure")
                 time.sleep(0.1)
             try:
                 HTTP.open(f"http://127.0.0.1:{port}/readyz", timeout=2).close()
@@ -271,7 +274,7 @@ WHERE id='20000000-0000-4000-8000-000000000004';
                 assert response.status == 200, "the readiness failure must not fabricate a liveness failure"
             assert query("SELECT count(*) FROM pg_locks lock JOIN pg_stat_activity activity ON activity.pid=lock.pid WHERE activity.application_name='northstar-maintenance' AND lock.locktype='advisory' AND lock.granted;") == "1", "the failed pass must be observed while the ownership connection is still healthy"
             assert query("SELECT count(*) FROM message_archive;") == "3", "the failed cleanup altered protected archive state"
-            query("GRANT DELETE ON message_archive TO northstar_runtime;")
+            query(f"GRANT EXECUTE ON FUNCTION {ARCHIVE_EXPIRY_CAPABILITY} TO northstar_runtime;")
             stop(first)
             restarted = start("restarted", port)
             ready(restarted, port)

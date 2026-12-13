@@ -553,6 +553,9 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   one from a remote server closed the whole inbound S2S stream from that
   domain, which the peer then resent and lost again after resumption. An
   invitation for a server or service JID is now refused the same way.
+- Report the first failed listener-stress worker as a CI error annotation.
+  A pair that failed before a parent barrier used to leave only the barrier's
+  exit status in the job log; its redacted failing check now appears too.
 
 ## [0.2.0] - Release notes (publication date: GitHub Releases)
 

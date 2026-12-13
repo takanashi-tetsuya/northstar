@@ -648,6 +648,30 @@ capture_failure_log_priority() {
   done
 }
 
+annotate_first_worker_failure() {
+  # The uploaded artifact holds the full redacted evidence, but a pair that
+  # fails before a parent barrier otherwise leaves only "status=2" in the job
+  # log.  Promote the first failed worker's bounded, redacted summary into the
+  # check-run annotations so an intermittent failure names its failing check.
+  [[ "${GITHUB_ACTIONS:-false}" == true ]] || return 0
+  capture_failure_log_priority
+  local log="${failure_log_priority[0]:-}"
+  [[ -n "$log" && -f "$log" && ! -L "$log" ]] || return 0
+  [[ "$log" == "$runtime_dir/"* && "${log#"$runtime_dir/"}" != */* ]] || return 0
+  # Summarize only the fixture's own output.  The worker appends server and
+  # relay log dumps (whose headers say "WARN/ERROR") and its own annotation
+  # after it; those would otherwise outrank the failing check itself.
+  local fixture_output="$runtime_dir/first-failed-worker-output.raw.log"
+  # awk stops at the first dump header; head may then see SIGPIPE, which is
+  # not a summary failure under pipefail.
+  if ! { head -c 262144 -- "$log" || true; } | awk '/^--- .* ---$/ { exit } { print }' >"$fixture_output" \
+    || ! timeout --kill-after=3 30 python3 "$project_dir/scripts/github_ci_summary.py" \
+      --title "Listener readiness stress first failed worker ${log##*/}" -- "$fixture_output"; then
+    echo "::error title=Listener readiness stress worker failed::The worker summary could not be built. Inspect the uploaded diagnostic artifact."
+  fi
+  rm -f -- "$fixture_output"
+}
+
 append_runtime_log_tails() {
   # Prefer the failed workers and current round, rather than spending the
   # bounded artifact on lexically early logs from already successful rounds.
@@ -1652,6 +1676,7 @@ cleanup() {
       echo "listener stress failed to retain its sanitized parent diagnostic artifact" >&2
       status=1
     fi
+    annotate_first_worker_failure || true
   fi
   case "$runtime_dir" in
     /tmp/northstar-listener-stress.*)

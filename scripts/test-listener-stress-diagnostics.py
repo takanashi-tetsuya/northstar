@@ -29,7 +29,7 @@ def function(name: str) -> str:
 
 FUNCTIONS = "\n".join(function(name) for name in (
     "record_parent_diagnostic", "record_parent_phase_failure", "capture_failure_log_priority",
-    "append_runtime_log_tails", "retain_parent_diagnostic_artifact",
+    "append_runtime_log_tails", "retain_parent_diagnostic_artifact", "annotate_first_worker_failure",
 ))
 
 
@@ -50,7 +50,7 @@ class DiagnosticsTests(unittest.TestCase):
         return path
 
     def invoke(self, body: str, *, expected_status: int = 0,
-               cancel: signal.Signals | None = None) -> tuple[str, str]:
+               cancel: signal.Signals | None = None, github_actions: str = "false") -> tuple[str, str]:
         script = "\n".join((
             "set -euo pipefail", "umask 077",
             f"project_dir={shlex.quote(str(PROJECT))}",
@@ -70,7 +70,7 @@ class DiagnosticsTests(unittest.TestCase):
         ))
         process = subprocess.Popen(
             ["bash", "-c", script], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-            env={**os.environ, "LC_ALL": "C", "GITHUB_STEP_SUMMARY": ""},
+            env={**os.environ, "LC_ALL": "C", "GITHUB_STEP_SUMMARY": "", "GITHUB_ACTIONS": github_actions},
         )
         try:
             if cancel is not None:
@@ -237,6 +237,59 @@ retain_parent_diagnostic_artifact 2
         # The original cap bounds the transcript suffix; fixed metadata is additional.
         self.assertLessEqual(len(text.encode("utf-8")), 524288 + 1024)
 
+    def test_first_failed_worker_reaches_check_annotations_without_secrets(self):
+        for pair in range(1, 51):
+            self.log(f"federation.round-3.pair-{pair}.log", f"CURRENT_PAIR_{pair}\n")
+        self.log("federation.round-3.pair-49.log",
+                 "Traceback (most recent call last):\n"
+                 "AssertionError: S2S Direct TLS did not reject a missing SNI with host-unknown\n"
+                 "Authorization: Bearer ANNOTATION_SECRET_SENTINEL\n"
+                 "--- federation-a.log (bounded WARN/ERROR excerpt) ---\n"
+                 + "ERROR SERVER_DUMP_SENTINEL\n" * 20000 +
+                 "::error title=Nested worker annotation::NESTED_ANNOTATION_SENTINEL\n")
+        self.log("phase.raw.log", "listener_stress_failed_pair=49\n")
+        body = r"""
+for ((pair=1;pair<=50;pair++)); do
+  round_logs+=("$runtime_dir/federation.round-3.pair-$pair.log")
+  workers+=("$$")
+done
+record_parent_phase_failure federation-transport-release-r3 2 "$runtime_dir/phase.raw.log"
+append_runtime_log_tails
+retain_parent_diagnostic_artifact 2
+annotate_first_worker_failure
+"""
+        _, output = self.invoke(body, github_actions="true")
+        commands = [line for line in output.splitlines() if line.startswith("::error ")]
+        self.assertEqual(len(commands), 1, output)
+        self.assertIn("title=Listener readiness stress first failed worker federation.round-3.pair-49.log::",
+                      commands[0])
+        self.assertIn("did not reject a missing SNI with host-unknown", commands[0])
+        self.assertNotIn("ANNOTATION_SECRET_SENTINEL", output)
+        self.assertNotIn("CURRENT_PAIR_", output)
+        self.assertNotIn("SERVER_DUMP_SENTINEL", output)
+        self.assertNotIn("NESTED_ANNOTATION_SENTINEL", output)
+        self.assertFalse((self.runtime / "first-failed-worker-output.raw.log").exists())
+        # Outside GitHub Actions the same failure emits no workflow command.
+        for artifact in self.output.glob("*.redacted.log"):
+            artifact.unlink()
+        _, local = self.invoke(body.replace("federation-transport-release-r3", "federation-transport-release-r4"))
+        self.assertNotIn("::error", local)
+
+    def test_annotation_rejects_symlink_and_external_first_failure(self):
+        outside = self.base / "outside.log"
+        outside.write_text("AssertionError: OUTSIDE_ANNOTATION_SECRET\n", encoding="utf-8")
+        (self.runtime / "link.log").symlink_to(outside)
+        for candidate in ("$runtime_dir/link.log", "$runtime_dir/../outside.log"):
+            for artifact in self.output.glob("*.redacted.log"):
+                artifact.unlink()
+            _, output = self.invoke(f"""
+failed_worker_logs=("{candidate}")
+retain_parent_diagnostic_artifact 2
+annotate_first_worker_failure
+""", github_actions="true")
+            self.assertNotIn("::error", output)
+            self.assertNotIn("OUTSIDE_ANNOTATION_SECRET", output)
+
     def test_selection_rejects_symlink_nested_and_external_candidates(self):
         outside = self.base / "outside.log"
         outside.write_text("OUTSIDE_SECRET\n", encoding="utf-8")
@@ -282,6 +335,11 @@ retain_parent_diagnostic_artifact 2
         cleanup = function("cleanup")
         self.assertLess(cleanup.index("capture_failure_log_priority"),
                         cleanup.index("signal_worker_groups TERM"))
+        # The annotation reads the final worker log only after every worker stopped.
+        self.assertLess(cleanup.index("reap_workers"), cleanup.index("annotate_first_worker_failure"))
+        self.assertLess(cleanup.index("append_runtime_log_tails"),
+                        cleanup.index("annotate_first_worker_failure"))
+        self.assertLess(cleanup.index("annotate_first_worker_failure"), cleanup.index('rm -rf -- "$runtime_dir"'))
         selection = function("append_runtime_log_tails")
         self.assertNotRegex(selection, r"\b(?:find|sort)\b.*\|")
         self.assertIn(">= 12", selection)

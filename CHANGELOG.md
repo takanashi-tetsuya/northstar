@@ -506,6 +506,12 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   1 to 100000). Adding a contact past the limit, by roster set or by a
   subscription, is refused with `policy-violation`; updating existing contacts
   still works, and lowering the limit keeps the contacts already stored.
+- Store an RFC 8266 comparison key with each MUC nickname reservation and
+  live occupancy (migration `0195`) and make it unique per room. Nickname
+  conflict checks now look up the key instead of normalizing every nickname in
+  the room under the room lock, and the database stops two writers from taking
+  nicknames such as `Alice` and `alice`. `migrate` fills the keys of existing
+  rows; nicknames that already collide keep working for their holders.
 
 ## [0.2.0] - Release notes (publication date: GitHub Releases)
 

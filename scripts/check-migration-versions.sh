@@ -2585,6 +2585,28 @@ if grep -Eiq '^[[:space:]]*(GRANT|TRUNCATE|DROP|CREATE[[:space:]]+(TABLE|TRIGGER
     exit 1
 fi
 echo "migration 0194 moves personal retraction writes behind capabilities"
+nick_key_migration="migrations/0195_muc_nick_comparison_keys.sql"
+nick_key_sql=$(grep -v '^[[:space:]]*--' "$nick_key_migration" | tr -s '[:space:]' ' ')
+for required_fragment in \
+    'ALTER TABLE muc_affiliations ADD COLUMN reserved_nick_key BYTEA,' \
+    'ALTER TABLE muc_external_affiliations ADD COLUMN reserved_nick_key BYTEA,' \
+    'ALTER TABLE cluster_muc_occupancies ADD COLUMN nick_key BYTEA,' \
+    'CREATE UNIQUE INDEX muc_affiliations_reserved_nick_key_idx ON muc_affiliations (room_id, reserved_nick_key) WHERE reserved_nick IS NOT NULL;' \
+    'CREATE UNIQUE INDEX muc_external_affiliations_reserved_nick_key_idx ON muc_external_affiliations (room_id, reserved_nick_key) WHERE reserved_nick IS NOT NULL;' \
+    "CREATE UNIQUE INDEX cluster_muc_live_nick_key_unique ON cluster_muc_occupancies (room_id, nick_key) WHERE state IN ('active', 'suspended');"
+do
+    if ! printf '%s\n' "$nick_key_sql" | grep -Fq "$required_fragment"; then
+        echo "migration 0195 MUC nickname key is missing: $required_fragment" >&2
+        exit 1
+    fi
+done
+# Keys are computed by the server, never by a SQL function or trigger, and the
+# migration changes no grant.
+if grep -Eiq '^[[:space:]]*(GRANT|REVOKE|TRUNCATE|DROP|UPDATE|INSERT|DELETE|CREATE[[:space:]]+(TABLE|TRIGGER|FUNCTION))\b' "$nick_key_migration"; then
+    echo "migration 0195 must only add MUC nickname comparison keys" >&2
+    exit 1
+fi
+echo "migration 0195 adds MUC nickname comparison keys"
 
 # Versions 0001-0013 form the published 0.1.0 baseline that predates the 0.2.0
 # development line. They are immutable: SQLx will reject changed content in an

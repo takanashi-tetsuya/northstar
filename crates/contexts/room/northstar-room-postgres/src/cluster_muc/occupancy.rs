@@ -222,9 +222,9 @@ pub(crate) async fn commit_cluster_muc_join(
              room_id,room_epoch,occupant_incarnation,occupancy_epoch,config_version,
              identity_kind,local_user_id,bare_jid,full_jid,nick,authenticated_domain,
              owner_node_id,connection_uuid,connection_epoch,sm_session_id,state,role,
-             affiliation,presence_payload,lease_until)
+             affiliation,presence_payload,lease_until,nick_key)
          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,
-                'active',$16,$17,$18,clock_timestamp()+make_interval(secs=>$19))
+                'active',$16,$17,$18,clock_timestamp()+make_interval(secs=>$19),$20)
          RETURNING *",
     )
     .bind(request.room_id)
@@ -246,6 +246,7 @@ pub(crate) async fn commit_cluster_muc_join(
     .bind(&affiliation)
     .bind(request.presence_payload)
     .bind(lease_seconds as f64)
+    .bind(crate::muc::nick_storage_key(request.nick))
     .fetch_one(&mut *tx)
     .await?;
     let occupancy = occupancy_from_row(&row);
@@ -1039,7 +1040,7 @@ pub async fn rename_cluster_muc_occupancy(
     }
     let (_unused, event_sequence) = allocate_room_epochs(&mut tx, target.room_id, false).await?;
     sqlx::query(
-        "UPDATE cluster_muc_occupancies SET nick=$10,updated_at=clock_timestamp()
+        "UPDATE cluster_muc_occupancies SET nick=$10,nick_key=$11,updated_at=clock_timestamp()
           WHERE room_id=$1 AND room_epoch=$2 AND occupant_incarnation=$3
             AND occupancy_epoch=$4 AND full_jid=$5 AND nick=$6
             AND connection_uuid=$7 AND connection_epoch=$8 AND owner_node_id=$9",
@@ -1054,6 +1055,7 @@ pub async fn rename_cluster_muc_occupancy(
     .bind(target.connection_epoch)
     .bind(owner_node_id)
     .bind(new_nick)
+    .bind(crate::muc::nick_storage_key(new_nick))
     .execute(&mut *tx)
     .await?;
     let audience = active_audience(&mut tx, target.room_id).await?;

@@ -54,7 +54,14 @@ pub async fn migrate_for_domain(pool: &PgPool, domain: &str) -> Result<()> {
         }
         canonicalize_all_identity_storage(pool, domain)
             .await
-            .context("atomic RFC 7622 A-label to U-label identity migration failed")
+            .context("atomic RFC 7622 A-label to U-label identity migration failed")?;
+        // Migration 0195 adds MUC nickname comparison keys that only Rust can
+        // compute. Rows without one are still compared in Rust, so this fill
+        // is idempotent and safe to repeat on every migration run.
+        northstar_room_postgres::muc::backfill_muc_nick_keys(pool)
+            .await
+            .context("MUC nickname comparison key backfill failed")?;
+        Ok(())
     }
     .await;
     let unlock_result = sqlx::query_scalar::<_, bool>(

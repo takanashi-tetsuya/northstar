@@ -462,16 +462,24 @@ async fn mutate_cluster_muc_affiliation_in_tx(
             ClusterMucAffiliationMutation::SelfRegister { reserved_nick },
         ) => {
             sqlx::query(
-                "INSERT INTO muc_affiliations(room_id,user_id,affiliation,reserved_nick,updated_at)
-                 VALUES($1,$2,'member',$3,clock_timestamp())
+                "INSERT INTO muc_affiliations(room_id,user_id,affiliation,reserved_nick,reserved_nick_key,updated_at)
+                 VALUES($1,$2,'member',$3,
+                        CASE WHEN EXISTS (
+                          SELECT 1 FROM muc_affiliations AS other
+                           WHERE other.room_id=$1 AND other.user_id<>$2
+                             AND other.reserved_nick IS NOT NULL AND other.reserved_nick_key=$4)
+                        THEN NULL ELSE $4 END,
+                        clock_timestamp())
                  ON CONFLICT(room_id,user_id) DO UPDATE SET
                    affiliation=CASE WHEN muc_affiliations.affiliation IN ('owner','admin')
                                     THEN muc_affiliations.affiliation ELSE 'member' END,
-                   reserved_nick=EXCLUDED.reserved_nick,updated_at=clock_timestamp()",
+                   reserved_nick=EXCLUDED.reserved_nick,
+                   reserved_nick_key=EXCLUDED.reserved_nick_key,updated_at=clock_timestamp()",
             )
             .bind(room_id)
             .bind(user_id)
             .bind(reserved_nick)
+            .bind(crate::muc::nick_storage_key(reserved_nick))
             .execute(&mut **tx)
             .await?;
         }
@@ -480,20 +488,33 @@ async fn mutate_cluster_muc_affiliation_in_tx(
             ClusterMucAffiliationMutation::SelfRegister { reserved_nick },
         ) => {
             sqlx::query(
-                "INSERT INTO muc_external_affiliations(room_id,jid,affiliation,reserved_nick,updated_at)
-                 VALUES($1,$2,'member',$3,clock_timestamp())
+                "INSERT INTO muc_external_affiliations(room_id,jid,affiliation,reserved_nick,reserved_nick_key,updated_at)
+                 VALUES($1,$2,'member',$3,
+                        CASE WHEN EXISTS (
+                          SELECT 1 FROM muc_external_affiliations AS other
+                           WHERE other.room_id=$1 AND other.jid<>$2
+                             AND other.reserved_nick IS NOT NULL AND other.reserved_nick_key=$4)
+                        THEN NULL ELSE $4 END,
+                        clock_timestamp())
                  ON CONFLICT(room_id,jid) DO UPDATE SET
                    affiliation=CASE WHEN muc_external_affiliations.affiliation IN ('owner','admin')
                                     THEN muc_external_affiliations.affiliation ELSE 'member' END,
-                   reserved_nick=EXCLUDED.reserved_nick,updated_at=clock_timestamp()",
-            ).bind(room_id).bind(bare_jid).bind(reserved_nick).execute(&mut **tx).await?;
+                   reserved_nick=EXCLUDED.reserved_nick,
+                   reserved_nick_key=EXCLUDED.reserved_nick_key,updated_at=clock_timestamp()",
+            )
+            .bind(room_id)
+            .bind(bare_jid)
+            .bind(reserved_nick)
+            .bind(crate::muc::nick_storage_key(reserved_nick))
+            .execute(&mut **tx)
+            .await?;
         }
         (
             ClusterMucAffiliationSubject::Local { user_id, .. },
             ClusterMucAffiliationMutation::SelfUnregister,
         ) => {
             if matches!(previous_affiliation, "owner" | "admin" | "outcast") {
-                sqlx::query("UPDATE muc_affiliations SET reserved_nick=NULL,updated_at=clock_timestamp() WHERE room_id=$1 AND user_id=$2")
+                sqlx::query("UPDATE muc_affiliations SET reserved_nick=NULL,reserved_nick_key=NULL,updated_at=clock_timestamp() WHERE room_id=$1 AND user_id=$2")
                     .bind(room_id).bind(user_id).execute(&mut **tx).await?;
             } else {
                 sqlx::query("DELETE FROM muc_affiliations WHERE room_id=$1 AND user_id=$2")
@@ -508,7 +529,7 @@ async fn mutate_cluster_muc_affiliation_in_tx(
             ClusterMucAffiliationMutation::SelfUnregister,
         ) => {
             if matches!(previous_affiliation, "owner" | "admin" | "outcast") {
-                sqlx::query("UPDATE muc_external_affiliations SET reserved_nick=NULL,updated_at=clock_timestamp() WHERE room_id=$1 AND jid=$2")
+                sqlx::query("UPDATE muc_external_affiliations SET reserved_nick=NULL,reserved_nick_key=NULL,updated_at=clock_timestamp() WHERE room_id=$1 AND jid=$2")
                     .bind(room_id).bind(bare_jid).execute(&mut **tx).await?;
             } else {
                 sqlx::query("DELETE FROM muc_external_affiliations WHERE room_id=$1 AND jid=$2")

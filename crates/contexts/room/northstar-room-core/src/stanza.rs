@@ -34,6 +34,13 @@ pub fn muc_nicks_conflict(left: &str, right: &str) -> bool {
     northstar_xep_0045::nicks_conflict(left, right)
 }
 
+/// The RFC 8266 Nickname-profile comparison key of a MUC nickname, or `None`
+/// when the nickname has none. [`muc_nicks_conflict`] compares two nicknames
+/// by this key, and compares them exactly when either has none.
+pub fn muc_nick_comparison_key(nick: &str) -> Option<String> {
+    northstar_xep_0045::nick_comparison_key(nick).ok()
+}
+
 /// The live occupancy key of a nickname in a room. Nicknames that compare
 /// equal under the RFC 8266 PRECIS Nickname profile (case, width and
 /// spacing variants) share one key, so they cannot be occupied twice. The

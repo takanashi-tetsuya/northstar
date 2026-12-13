@@ -79,8 +79,14 @@ pub async fn register_local_muc_member(
         return Ok(MucRegistrationOutcome::Conflict);
     }
     sqlx::query(
-        "INSERT INTO muc_affiliations(room_id,user_id,affiliation,reserved_nick,updated_at)
-         VALUES($1,$2,'member',$3,NOW())
+        "INSERT INTO muc_affiliations(room_id,user_id,affiliation,reserved_nick,reserved_nick_key,updated_at)
+         VALUES($1,$2,'member',$3,
+                CASE WHEN EXISTS (
+                  SELECT 1 FROM muc_affiliations AS other
+                   WHERE other.room_id=$1 AND other.user_id<>$2
+                     AND other.reserved_nick IS NOT NULL AND other.reserved_nick_key=$4)
+                THEN NULL ELSE $4 END,
+                NOW())
          ON CONFLICT(room_id,user_id) DO UPDATE SET
            affiliation=CASE
              WHEN muc_affiliations.affiliation IN ('owner','admin')
@@ -88,11 +94,13 @@ pub async fn register_local_muc_member(
              ELSE 'member'
            END,
            reserved_nick=EXCLUDED.reserved_nick,
+           reserved_nick_key=EXCLUDED.reserved_nick_key,
            updated_at=NOW()",
     )
     .bind(room_id)
     .bind(user_id)
     .bind(nick)
+    .bind(super::nick_storage_key(nick))
     .execute(&mut *transaction)
     .await?;
     transaction.commit().await?;
@@ -121,7 +129,7 @@ pub async fn unregister_local_muc_member(
     .await?;
     if matches!(affiliation.as_deref(), Some("owner" | "admin" | "outcast")) {
         sqlx::query(
-            "UPDATE muc_affiliations SET reserved_nick=NULL,updated_at=NOW()
+            "UPDATE muc_affiliations SET reserved_nick=NULL,reserved_nick_key=NULL,updated_at=NOW()
               WHERE room_id=$1 AND user_id=$2",
         )
         .bind(room_id)
@@ -186,8 +194,14 @@ pub async fn register_federated_muc_member(
         return Ok(MucRegistrationOutcome::Conflict);
     }
     sqlx::query(
-        "INSERT INTO muc_external_affiliations(room_id,jid,affiliation,reserved_nick,updated_at)
-         VALUES($1,$2,'member',$3,NOW())
+        "INSERT INTO muc_external_affiliations(room_id,jid,affiliation,reserved_nick,reserved_nick_key,updated_at)
+         VALUES($1,$2,'member',$3,
+                CASE WHEN EXISTS (
+                  SELECT 1 FROM muc_external_affiliations AS other
+                   WHERE other.room_id=$1 AND other.jid<>$2
+                     AND other.reserved_nick IS NOT NULL AND other.reserved_nick_key=$4)
+                THEN NULL ELSE $4 END,
+                NOW())
          ON CONFLICT(room_id,jid) DO UPDATE SET
            affiliation=CASE
              WHEN muc_external_affiliations.affiliation IN ('owner','admin')
@@ -195,11 +209,13 @@ pub async fn register_federated_muc_member(
              ELSE 'member'
            END,
            reserved_nick=EXCLUDED.reserved_nick,
+           reserved_nick_key=EXCLUDED.reserved_nick_key,
            updated_at=NOW()",
     )
     .bind(room_id)
     .bind(actor)
     .bind(nick)
+    .bind(super::nick_storage_key(nick))
     .execute(&mut *transaction)
     .await?;
     transaction.commit().await?;

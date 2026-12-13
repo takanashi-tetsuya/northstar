@@ -149,6 +149,8 @@ pub async fn set_muc_affiliations_batch(
                            affiliation = EXCLUDED.affiliation,
                            reserved_nick = CASE WHEN EXCLUDED.affiliation='outcast'
                                                 THEN NULL ELSE muc_affiliations.reserved_nick END,
+                           reserved_nick_key = CASE WHEN EXCLUDED.affiliation='outcast'
+                                                    THEN NULL ELSE muc_affiliations.reserved_nick_key END,
                            updated_at = NOW()",
                     )
                     .bind(room_id)
@@ -176,6 +178,8 @@ pub async fn set_muc_affiliations_batch(
                            affiliation = EXCLUDED.affiliation,
                            reserved_nick = CASE WHEN EXCLUDED.affiliation='outcast'
                                                 THEN NULL ELSE muc_external_affiliations.reserved_nick END,
+                           reserved_nick_key = CASE WHEN EXCLUDED.affiliation='outcast'
+                                                    THEN NULL ELSE muc_external_affiliations.reserved_nick_key END,
                            updated_at = NOW()",
                     )
                     .bind(room_id)

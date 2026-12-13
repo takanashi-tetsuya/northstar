@@ -19,8 +19,9 @@ pub use self::admin::*;
 pub use self::history::*;
 pub use self::lifecycle_effects::{muc_departed_room, sm_teardown_muc_observers};
 pub use self::membership::*;
+pub use self::nick_conflict::backfill_muc_nick_keys;
 pub(crate) use self::nick_conflict::{
-    live_nick_conflicts, reserved_nick_conflicts, LiveNickScope, NickHolder,
+    live_nick_conflicts, nick_storage_key, reserved_nick_conflicts, LiveNickScope, NickHolder,
 };
 
 const MAX_HISTORY_STANZA_BYTES: usize = 1_048_576;
@@ -1101,6 +1102,8 @@ pub async fn set_muc_affiliation(
                affiliation = EXCLUDED.affiliation,
                reserved_nick = CASE WHEN EXCLUDED.affiliation='outcast'
                                     THEN NULL ELSE muc_affiliations.reserved_nick END,
+               reserved_nick_key = CASE WHEN EXCLUDED.affiliation='outcast'
+                                        THEN NULL ELSE muc_affiliations.reserved_nick_key END,
                updated_at = NOW()",
         )
         .bind(room_id)
@@ -1176,6 +1179,8 @@ pub async fn set_federated_muc_affiliation(
                affiliation = EXCLUDED.affiliation,
                reserved_nick = CASE WHEN EXCLUDED.affiliation='outcast'
                                     THEN NULL ELSE muc_external_affiliations.reserved_nick END,
+               reserved_nick_key = CASE WHEN EXCLUDED.affiliation='outcast'
+                                        THEN NULL ELSE muc_external_affiliations.reserved_nick_key END,
                updated_at = NOW()",
         )
         .bind(room_id)

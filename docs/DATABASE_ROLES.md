@@ -1092,3 +1092,5 @@ plan once, with one or two owners. The two bind capabilities set the C2S
 delivery or S2S outbox owner once, and only when the intent requested it, and
 `northstar_personal_retraction_intents_expire` removes at most 10,000 intents
 past their replay window that no delivery or outbox row still owns.
+[Migration `0195`](../migrations/0195_muc_nick_comparison_keys.sql)
+adds columns and indexes only and changes no grant.

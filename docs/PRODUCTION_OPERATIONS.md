@@ -1458,6 +1458,14 @@ outbox under the same lock, so both can run during a rolling upgrade.
 adds functions only. Once exact grants are reconciled, runtime can no longer
 write the personal retraction tables directly, so an older node fails every
 personal retraction: upgrade every node together.
+[Migration `0195`](../migrations/0195_muc_nick_comparison_keys.sql)
+adds a nickname comparison key to `muc_affiliations`,
+`muc_external_affiliations` and `cluster_muc_occupancies`, with a unique index
+per room on each. Its index builds block writes to those tables while they
+run. After the SQL migrations, `migrate` fills the key of existing rows; a row
+whose nickname already collides with a keyed row stays unkeyed and is still
+compared by the server. An older node writes no key, so upgrade every node
+together.
 On an existing volume, stop every old server process, generate the new storage
 password and URL secrets, reconcile the new role, run migrations and exact
 grants, then start the new binary. The older binary's exact role/ACL audit does

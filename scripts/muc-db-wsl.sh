@@ -333,3 +333,9 @@ cargo test --locked --offline -p northstar-db-it \
 cargo test --locked --offline -p northstar-db-it \
   room::muc_nickname_profile::cluster_occupancy_rejects_nickname_profile_duplicates \
   -- --ignored --exact --nocapture
+cargo test --locked --offline -p northstar-db-it \
+  room::muc_nickname_profile::nickname_keys_are_unique_per_room_in_the_database \
+  -- --ignored --exact --nocapture
+cargo test --locked --offline -p northstar-db-it \
+  room::muc_nickname_profile::backfill_keys_legacy_nicknames_and_leaves_collisions_unkeyed \
+  -- --ignored --exact --nocapture

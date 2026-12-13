@@ -409,4 +409,52 @@ async fn exercise_governance_ports(pool: PgPool) {
         &audit_page,
         audit.request_id,
     );
+
+    // A client filter with sub-microsecond digits must still page: the
+    // export lease stores PostgreSQL microseconds, and every continuation
+    // repeats the filter exactly as the client first sent it.
+    let precise_start = northstar_time::DateTime::from_timestamp_nanos(1_000_000_000_000_000_123);
+    let first = Request::new(
+        admin,
+        &session,
+        "/api/v1/admin/audit/export",
+        b"audit:export",
+        serde_json::json!({"max_rows":1,"precise":true}),
+    );
+    let first_page = committed(
+        service
+            .export_audit(AuditExportCommand {
+                admission: first.admission(),
+                start: Some(precise_start),
+                end: None,
+                max_rows: 1,
+                cursor: None,
+            })
+            .await
+            .unwrap(),
+    );
+    let cursor = body(&first_page)["next_cursor"]
+        .as_str()
+        .expect("a filtered audit export with more rows returns a cursor")
+        .to_owned();
+    let next = Request::new(
+        admin,
+        &session,
+        "/api/v1/admin/audit/export",
+        b"audit:export",
+        serde_json::json!({"max_rows":1,"precise":true,"cursor":cursor}),
+    );
+    let next_page = committed(
+        service
+            .export_audit(AuditExportCommand {
+                admission: next.admission(),
+                start: Some(precise_start),
+                end: None,
+                max_rows: 1,
+                cursor: Some(&cursor),
+            })
+            .await
+            .expect("the same sub-microsecond filter must continue its export"),
+    );
+    assert_eq!(body(&next_page)["entries"].as_array().unwrap().len(), 1);
 }

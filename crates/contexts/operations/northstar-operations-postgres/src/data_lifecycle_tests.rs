@@ -34,6 +34,23 @@ fn users_can_only_move_effective_cutoffs_earlier() {
 }
 
 #[test]
+fn audit_filters_use_the_stored_microsecond_precision() {
+    let precise = DateTime::from_timestamp_nanos(1_000_000_000_000_000_123);
+    let stored = DateTime::from_timestamp_micros(1_000_000_000_000_000).unwrap();
+    assert_eq!(postgres_precision(precise), stored);
+    assert_eq!(postgres_precision(stored), stored);
+    let before_epoch = DateTime::from_timestamp_nanos(-1_000_000_000_000_000_123);
+    assert_eq!(
+        postgres_precision(before_epoch).timestamp_micros(),
+        before_epoch.timestamp_micros()
+    );
+    assert_eq!(
+        postgres_precision(before_epoch).timestamp_subsec_nanos() % 1_000,
+        0
+    );
+}
+
+#[test]
 fn audit_chain_is_length_delimited_and_domain_separated() {
     let genesis = audit_chain_genesis(
         Uuid::from_u128(1),

@@ -22,7 +22,7 @@ pub use self::legal_hold::{
 };
 
 #[cfg(test)]
-use self::audit_export::{audit_chain_genesis, AUDIT_EXPORT_PAGE_SQL};
+use self::audit_export::{audit_chain_genesis, postgres_precision, AUDIT_EXPORT_PAGE_SQL};
 #[cfg(test)]
 use self::held_record_export::HELD_RECORD_PAGE_SQL;
 

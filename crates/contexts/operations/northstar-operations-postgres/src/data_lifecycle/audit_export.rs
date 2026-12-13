@@ -43,6 +43,11 @@ struct AuditHashPayload<'a> {
     created_at: DateTime<Utc>,
 }
 
+/// Truncate to the microsecond precision PostgreSQL stores.
+pub(super) fn postgres_precision(value: DateTime<Utc>) -> DateTime<Utc> {
+    DateTime::from_timestamp_micros(value.timestamp_micros()).unwrap_or(value)
+}
+
 pub(super) const AUDIT_EXPORT_PAGE_SQL: &str = r#"
 SELECT id,actor_id,action,target,details,ip_address::TEXT AS ip_address,
        request_id,operation_id,created_at
@@ -86,6 +91,11 @@ pub async fn export_audit_log_page_in_tx(
         access_request_id,
     } = request;
     let max_rows = max_rows.clamp(1, MAX_GOVERNANCE_EXPORT_ROWS);
+    // The lease stores PostgreSQL microseconds, and the cursor binds the same
+    // precision. Compare and bind the client filter at it too, or a filter
+    // with sub-microsecond digits can never continue its own export.
+    let start = start.map(postgres_precision);
+    let end = end.map(postgres_precision);
     require_admin(transaction, actor_id).await?;
     if start.zip(end).is_some_and(|(start, end)| start >= end) {
         return Err(LegalHoldError::Invalid);

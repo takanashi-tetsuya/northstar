@@ -346,6 +346,11 @@ pub async fn create_report_in_tx(
     evidence: &[ReportEvidenceInput],
     request_id: Option<Uuid>,
 ) -> std::result::Result<Uuid, ReportCreateError> {
+    if evidence.is_empty() || evidence.len() > 20 {
+        return Err(ReportCreateError::InvalidEvidence(
+            "a report carries between 1 and 20 pieces of evidence",
+        ));
+    }
     let mut unique = HashSet::with_capacity(evidence.len());
     if evidence.iter().any(|item| !unique.insert(item.archive_id)) {
         return Err(ReportCreateError::InvalidEvidence(
@@ -366,13 +371,15 @@ pub async fn create_report_in_tx(
             "report evidence intake requires READ COMMITTED"
         )));
     }
-    let lock_sql = format!("SELECT ma.id {VISIBLE_REPORT_EVIDENCE} FOR SHARE OF ma");
-    let locked = sqlx::query_scalar::<_, Uuid>(sqlx::AssertSqlSafe(lock_sql.as_str()))
-        .bind(reporter_id)
-        .bind(&archive_ids)
-        .fetch_all(&mut **tx)
-        .await
-        .map_err(|error| ReportCreateError::Internal(error.into()))?;
+    // Migration 0198: the capability applies the same visibility filter.
+    let locked = sqlx::query_scalar::<_, Uuid>(
+        "SELECT id FROM northstar_personal_archive_lock_report_evidence($1,$2)",
+    )
+    .bind(reporter_id)
+    .bind(&archive_ids)
+    .fetch_all(&mut **tx)
+    .await
+    .map_err(|error| ReportCreateError::Internal(error.into()))?;
     if locked.len() != evidence.len() {
         return Err(ReportCreateError::InvalidEvidence(
             "archive_id is not owned by the reporter",

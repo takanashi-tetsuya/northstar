@@ -576,7 +576,13 @@ async fn source_fence_serializes_original_admission_in_both_orders() {
         };
         let (admitting, retracting) = if original_first {
             let admitting = admit();
-            let locked = wait_on(pool, blocker, BEFORE, "INSERT INTO message_archive").await;
+            let locked = wait_on(
+                pool,
+                blocker,
+                BEFORE,
+                "northstar_personal_archive_store_mix_source(",
+            )
+            .await;
             let retracting = retract();
             wait_on(pool, locked, "waiting-retraction", "pg_advisory_xact_lock(").await;
             (admitting, retracting)

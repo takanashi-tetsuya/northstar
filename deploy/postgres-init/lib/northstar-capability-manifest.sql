@@ -14,7 +14,7 @@ CREATE TEMPORARY TABLE northstar_capability_manifest (
   workload pg_catalog.text NOT NULL
     CHECK (workload IN ('runtime','storage','command','private')),
   origin pg_catalog.text NOT NULL
-    CHECK (origin IN ('baseline-0111','0112','0113','0114','0126','0127','0128','0131','0144','0145','0146','0149','0150','0151','0153','0154','0155','0156','0157','0161','0162','0170','0171','0173','0174','0175','0176','0177','0178','0179','0180','0181','0182','0183','0184','0185','0187','0188','0193','0194','0196','0197'))
+    CHECK (origin IN ('baseline-0111','0112','0113','0114','0126','0127','0128','0131','0144','0145','0146','0149','0150','0151','0153','0154','0155','0156','0157','0161','0162','0170','0171','0173','0174','0175','0176','0177','0178','0179','0180','0181','0182','0183','0184','0185','0187','0188','0193','0194','0196','0197','0198'))
 );
 
 INSERT INTO pg_temp.northstar_capability_manifest(signature,workload,origin)
@@ -314,7 +314,19 @@ VALUES
   ('northstar_offline_message_retract(uuid,uuid)','runtime','0197'),
   ('northstar_offline_messages_clear()','runtime','0197'),
   ('northstar_offline_messages_expire_before(timestamptz,int8)','runtime','0197'),
-  ('northstar_offline_messages_expire_by_policy(timestamptz,int8,int8)','runtime','0197');
+  ('northstar_offline_messages_expire_by_policy(timestamptz,int8,int8)','runtime','0197'),
+  ('northstar_personal_archive_store(uuid,uuid,text,text,text,bool,text)','runtime','0198'),
+  ('northstar_personal_archive_store_mix_source(uuid,uuid,text,text,bool,text,uuid,bytea)','runtime','0198'),
+  ('northstar_personal_archive_lock_mix_source(uuid,text,uuid)','runtime','0198'),
+  ('northstar_personal_archive_lock_original(uuid,uuid)','runtime','0198'),
+  ('northstar_personal_archive_replace_display(uuid,uuid,text,text)','runtime','0198'),
+  ('northstar_personal_archive_lock_record(uuid)','runtime','0198'),
+  ('northstar_personal_archive_lock_report_evidence(uuid,uuid[])','runtime','0198'),
+  ('northstar_personal_archive_mam_proofs(uuid,uuid[],bool[],uuid,bool)','runtime','0198'),
+  ('northstar_personal_archive_lock_retraction_projection(uuid,uuid,text,text)','runtime','0198'),
+  ('northstar_personal_archive_lock_retraction_originals(uuid[],text[],text)','runtime','0198'),
+  ('northstar_personal_archive_expire_before(timestamptz,int8)','runtime','0198'),
+  ('northstar_personal_archive_expire_by_policy(timestamptz,int8,int8)','runtime','0198');
 
 -- Complete, positive table-level privilege manifest for the runtime login.
 -- Every final public application table (plus sqlx's ledger) appears exactly
@@ -348,7 +360,7 @@ VALUES
   ('api_sessions',TRUE,FALSE,FALSE,FALSE,'0001'),
   ('roster_items',TRUE,TRUE,TRUE,TRUE,'0001'),
   ('offline_messages',TRUE,FALSE,FALSE,FALSE,'0001'),
-  ('message_archive',TRUE,TRUE,TRUE,TRUE,'0001'),
+  ('message_archive',TRUE,FALSE,FALSE,FALSE,'0001'),
   ('pep_items',TRUE,TRUE,TRUE,TRUE,'0001'),
   ('muc_rooms',TRUE,TRUE,TRUE,TRUE,'0001'),
   ('audit_log',TRUE,TRUE,FALSE,FALSE,'0001'),

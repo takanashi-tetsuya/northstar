@@ -318,6 +318,26 @@ fn embedded_capability_manifest_is_complete_and_partitioned() {
             .unwrap_or_else(|| panic!("offline message capability {signature} is absent"));
         assert_eq!(workloads[index], "runtime");
     }
+    for signature in [
+        "northstar_personal_archive_store(uuid,uuid,text,text,text,bool,text)",
+        "northstar_personal_archive_store_mix_source(uuid,uuid,text,text,bool,text,uuid,bytea)",
+        "northstar_personal_archive_lock_mix_source(uuid,text,uuid)",
+        "northstar_personal_archive_lock_original(uuid,uuid)",
+        "northstar_personal_archive_replace_display(uuid,uuid,text,text)",
+        "northstar_personal_archive_lock_record(uuid)",
+        "northstar_personal_archive_lock_report_evidence(uuid,uuid[])",
+        "northstar_personal_archive_mam_proofs(uuid,uuid[],bool[],uuid,bool)",
+        "northstar_personal_archive_lock_retraction_projection(uuid,uuid,text,text)",
+        "northstar_personal_archive_lock_retraction_originals(uuid[],text[],text)",
+        "northstar_personal_archive_expire_before(timestamptz,int8)",
+        "northstar_personal_archive_expire_by_policy(timestamptz,int8,int8)",
+    ] {
+        let index = signatures
+            .iter()
+            .position(|candidate| candidate == signature)
+            .unwrap_or_else(|| panic!("personal archive capability {signature} is absent"));
+        assert_eq!(workloads[index], "runtime");
+    }
     assert!(signatures
         .iter()
         .all(|signature| signature.contains('(') && signature.ends_with(')')));
@@ -412,6 +432,7 @@ fn embedded_runtime_relation_manifest_is_complete_and_exact() {
             "0135",
         ),
         ("offline_messages", [true, false, false, false], "0001"),
+        ("message_archive", [true, false, false, false], "0001"),
     ] {
         let index = manifest
             .relation_names
@@ -482,8 +503,8 @@ fn embedded_migration_ledger_is_complete_and_preserves_intentional_gaps() {
     // The ledger has one intentional historical gap (0021).  Keep this
     // assertion exact so adding a migration requires reviewing both the
     // embedded capability manifest and its attestation expectation.
-    assert_eq!(manifest.versions.last(), Some(&197));
-    assert_eq!(manifest.versions.len(), 196);
+    assert_eq!(manifest.versions.last(), Some(&198));
+    assert_eq!(manifest.versions.len(), 197);
     assert!(!manifest.versions.contains(&21));
     assert!(manifest
         .checksum_hex

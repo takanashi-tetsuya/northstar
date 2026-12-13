@@ -9,6 +9,7 @@ mod message_repository;
 mod offline_admission_capabilities;
 mod offline_message_capabilities;
 mod personal_admission_capabilities;
+mod personal_archive_capabilities;
 mod processing_policy;
 mod push;
 mod push_authority;

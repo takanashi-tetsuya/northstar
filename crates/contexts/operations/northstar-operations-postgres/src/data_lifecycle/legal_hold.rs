@@ -141,8 +141,8 @@ async fn insert_hold_target(
             sqlx::query(
                 "INSERT INTO legal_hold_personal_archives(
                  hold_id,archive_id,owner_id,encrypted,record_created_at)
-             SELECT $1,id,owner_id,encrypted,created_at FROM message_archive
-              WHERE id=$2 FOR UPDATE",
+             SELECT $1,locked.id,locked.owner_id,locked.encrypted,locked.created_at
+               FROM northstar_personal_archive_lock_record($2) locked",
             )
             .bind(hold_id)
             .bind(id)

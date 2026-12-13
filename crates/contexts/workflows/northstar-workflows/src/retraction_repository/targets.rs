@@ -44,23 +44,12 @@ pub(super) async fn lock_originals(
         .iter()
         .map(|owner| (owner.owner_id, owner.peer_bare_jid.clone()))
         .unzip();
+    if owner_ids.is_empty() {
+        return Ok(Vec::new());
+    }
     Ok(sqlx::query_as(
-        "WITH candidates AS MATERIALIZED (
-             SELECT candidate.id
-               FROM unnest($1::UUID[], $2::TEXT[]) AS owner(owner_id, peer)
-               CROSS JOIN LATERAL (
-                   SELECT original.id FROM message_archive original
-                    WHERE original.owner_id=owner.owner_id
-                      AND pg_catalog.md5(original.peer_jid)=pg_catalog.md5(owner.peer)
-                      AND pg_catalog.md5(original.stanza_id)=pg_catalog.md5($3::TEXT)
-                      AND original.peer_jid=owner.peer AND original.stanza_id=$3
-                      AND original.source_stanza_id IS NULL
-                    ORDER BY original.created_at DESC,original.id DESC LIMIT 3
-               ) candidate
-         )
-         SELECT archive.owner_id,archive.id FROM candidates
-           JOIN message_archive archive ON archive.id=candidates.id
-          ORDER BY archive.owner_id,archive.id FOR UPDATE OF archive",
+        "SELECT owner_id,archive_id
+           FROM northstar_personal_archive_lock_retraction_originals($1,$2,$3)",
     )
     .bind(&owner_ids)
     .bind(&peers)

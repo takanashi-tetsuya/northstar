@@ -92,6 +92,7 @@ MIGRATIONS = {
     "0194": ROOT / "migrations/0194_personal_retraction_capabilities.sql",
     "0196": ROOT / "migrations/0196_mix_delivery_recipient_capabilities.sql",
     "0197": ROOT / "migrations/0197_offline_message_capabilities.sql",
+    "0198": ROOT / "migrations/0198_personal_archive_capabilities.sql",
     "0189": ROOT / "migrations/0189_admin_service_message_claim_purge_index.sql",
 }
 
@@ -167,7 +168,7 @@ REPLACEMENT_HARDENING_SUCCESSORS = {
 
 ROW = re.compile(
     r"^\s*\('([^']+\([^']*\))','(runtime|storage|command|private)',"
-    r"'(baseline-0111|0112|0113|0114|0126|0127|0128|0131|0144|0145|0146|0149|0150|0151|0153|0154|0155|0156|0157|0161|0162|0170|0171|0173|0174|0175|0176|0177|0178|0179|0180|0181|0182|0183|0184|0185|0187|0188|0193|0194|0196|0197)'\)[,;]\s*$",
+    r"'(baseline-0111|0112|0113|0114|0126|0127|0128|0131|0144|0145|0146|0149|0150|0151|0153|0154|0155|0156|0157|0161|0162|0170|0171|0173|0174|0175|0176|0177|0178|0179|0180|0181|0182|0183|0184|0185|0187|0188|0193|0194|0196|0197|0198)'\)[,;]\s*$",
     re.MULTILINE,
 )
 RELATION_ROW = re.compile(
@@ -999,7 +1000,7 @@ by_workload = {
 }
 by_origin = {
     origin: {signature for signature, _, row_origin in rows if row_origin == origin}
-    for origin in ("baseline-0111", "0112", "0113", "0114", "0126", "0127", "0128", "0131", "0144", "0145", "0146", "0149", "0150", "0151", "0153", "0154", "0155", "0156", "0157", "0161", "0162", "0170", "0171", "0173", "0174", "0175", "0176", "0177", "0178", "0179", "0180", "0181", "0182", "0183", "0184", "0185", "0187", "0188", "0193", "0194", "0196", "0197")
+    for origin in ("baseline-0111", "0112", "0113", "0114", "0126", "0127", "0128", "0131", "0144", "0145", "0146", "0149", "0150", "0151", "0153", "0154", "0155", "0156", "0157", "0161", "0162", "0170", "0171", "0173", "0174", "0175", "0176", "0177", "0178", "0179", "0180", "0181", "0182", "0183", "0184", "0185", "0187", "0188", "0193", "0194", "0196", "0197", "0198")
 }
 require_exact(
     "SM retention helper introduction",
@@ -1321,6 +1322,28 @@ require_exact(
 if not OFFLINE_MESSAGE_CAPABILITIES <= by_workload["runtime"]:
     fail("offline message capabilities must remain in the runtime capability partition")
 
+PERSONAL_ARCHIVE_CAPABILITIES = {
+    "northstar_personal_archive_store(uuid,uuid,text,text,text,bool,text)",
+    "northstar_personal_archive_store_mix_source(uuid,uuid,text,text,bool,text,uuid,bytea)",
+    "northstar_personal_archive_lock_mix_source(uuid,text,uuid)",
+    "northstar_personal_archive_lock_original(uuid,uuid)",
+    "northstar_personal_archive_replace_display(uuid,uuid,text,text)",
+    "northstar_personal_archive_lock_record(uuid)",
+    "northstar_personal_archive_lock_report_evidence(uuid,uuid[])",
+    "northstar_personal_archive_mam_proofs(uuid,uuid[],bool[],uuid,bool)",
+    "northstar_personal_archive_lock_retraction_projection(uuid,uuid,text,text)",
+    "northstar_personal_archive_lock_retraction_originals(uuid[],text[],text)",
+    "northstar_personal_archive_expire_before(timestamptz,int8)",
+    "northstar_personal_archive_expire_by_policy(timestamptz,int8,int8)",
+}
+require_exact(
+    "personal archive capability introduction",
+    by_origin["0198"],
+    PERSONAL_ARCHIVE_CAPABILITIES,
+)
+if not PERSONAL_ARCHIVE_CAPABILITIES <= by_workload["runtime"]:
+    fail("personal archive capabilities must remain in the runtime capability partition")
+
 if "northstar_session_cleanup_live(int8)" not in by_origin["0114"]:
     fail("SM cleanup callable identity must retain its 0114 introduction origin")
 if "northstar_session_cleanup_live(int8)" not in by_workload["runtime"]:
@@ -1446,6 +1469,7 @@ for relation_name, expected_acl in {
     "mix_delivery_recipients": (True, False, False, False),
     "mix_bosh_delivery_fences": (True, False, False, False),
     "offline_messages": (True, False, False, False),
+    "message_archive": (True, False, False, False),
     "public_registration_admissions": (True, False, False, False),
 }.items():
     if relation_manifest.get(relation_name, ())[:4] != expected_acl:

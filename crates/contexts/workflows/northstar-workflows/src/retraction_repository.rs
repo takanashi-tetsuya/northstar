@@ -389,9 +389,8 @@ impl PostgresRetractionRepository {
                     continue;
                 };
                 let existing = sqlx::query(
-                    "SELECT stanza,encrypted FROM message_archive
-                      WHERE id=$1 AND owner_id=$2 AND peer_jid=$3 AND stanza_id=$4
-                      FOR UPDATE",
+                    "SELECT stanza,encrypted
+                       FROM northstar_personal_archive_lock_retraction_projection($1,$2,$3,$4)",
                 )
                 .bind(archive_id)
                 .bind(owner_id)
@@ -632,21 +631,17 @@ impl PostgresRetractionRepository {
             }
         }
         for write in normalized_writes {
-            sqlx::query(
-                // Stamp after the locks; see personal_history.
-                "INSERT INTO message_archive
-                 (id,owner_id,peer_jid,peer_full_jid,stanza,encrypted,stanza_id,created_at)
-                 VALUES($1,$2,$3,$4,$5,$6,$7,clock_timestamp())",
-            )
-            .bind(write.write.id)
-            .bind(write.write.owner_id)
-            .bind(&write.peer_bare_jid)
-            .bind(&write.peer_full_jid)
-            .bind(write.write.stanza)
-            .bind(write.write.encrypted)
-            .bind(write.write.stanza_id)
-            .execute(&mut *transaction)
-            .await?;
+            // Stamp after the locks; see personal_history.
+            sqlx::query("SELECT northstar_personal_archive_store($1,$2,$3,$4,$5,$6,$7)")
+                .bind(write.write.id)
+                .bind(write.write.owner_id)
+                .bind(&write.peer_bare_jid)
+                .bind(&write.peer_full_jid)
+                .bind(write.write.stanza)
+                .bind(write.write.encrypted)
+                .bind(write.write.stanza_id)
+                .execute(&mut *transaction)
+                .await?;
         }
         if let Some(delivery) = normalized_delivery.as_ref() {
             let projection = delivery.projection;

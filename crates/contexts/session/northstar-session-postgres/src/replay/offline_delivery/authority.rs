@@ -52,24 +52,10 @@ pub(super) async fn policy_version(
     Ok(version.map(ReplayPolicyVersion))
 }
 
-const MAM_PROOF_SQL: &str = "SELECT message.id,archive.id
-       FROM unnest($2::UUID[],$3::BOOLEAN[]) AS candidate(message_id,wire_proven)
-       JOIN offline_messages message ON message.id=candidate.message_id
-       LEFT JOIN personal_message_admissions admission ON admission.offline_message_id=message.id
-       JOIN message_archive archive ON archive.owner_id=message.recipient_id
-        AND ((candidate.wire_proven AND archive.id=message.id)
-             OR archive.id=admission.recipient_archive_id)
-      WHERE message.recipient_id=$1 AND message.mam_backed
-        AND ($4::UUID IS NULL OR archive.id=$4)
-        AND NOT EXISTS (SELECT 1 FROM personal_retraction_action_projections action
-                         WHERE action.archive_id=archive.id)
-        AND NOT EXISTS (
-            SELECT 1 FROM blocked_jids block WHERE block.owner_id=archive.owner_id
-              AND block.blocked_jid IN (archive.peer_full_jid,archive.peer_jid,
-                  CASE WHEN position('@' in archive.peer_jid)>0
-                       THEN split_part(archive.peer_jid,'@',2) ELSE archive.peer_jid END)
-        )
-      ORDER BY archive.id";
+// Migration 0198: the capability holds the proof query and its optional
+// share lock on the archive rows.
+const MAM_PROOF_SQL: &str = "SELECT message_id,archive_id
+       FROM northstar_personal_archive_mam_proofs($1,$2,$3,$4,$5)";
 
 pub(super) async fn mam_proofs(
     transaction: &mut Transaction<'_, Postgres>,
@@ -116,16 +102,12 @@ async fn read_mam_proofs(
     exact_archive: Option<Uuid>,
     lock_projection: bool,
 ) -> Result<Vec<(Uuid, Uuid)>> {
-    let sql = if lock_projection {
-        format!("{MAM_PROOF_SQL} FOR SHARE OF archive SKIP LOCKED")
-    } else {
-        MAM_PROOF_SQL.to_owned()
-    };
-    Ok(sqlx::query_as(sqlx::AssertSqlSafe(sql.as_str()))
+    Ok(sqlx::query_as(MAM_PROOF_SQL)
         .bind(recipient_id)
         .bind(messages)
         .bind(wire_projections)
         .bind(exact_archive)
+        .bind(lock_projection)
         .fetch_all(&mut **transaction)
         .await?)
 }

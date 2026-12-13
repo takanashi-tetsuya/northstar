@@ -4472,6 +4472,83 @@ PSQL
 [[ "$offline_message_capability_flow_ok" == 't' ]] \
   || fail '0197 runtime could not use the offline message capabilities'
 
+# Migration 0198: only runtime executes the twelve personal archive
+# capabilities, pinned to the installation schema, and runtime keeps only
+# SELECT on message_archive.
+personal_archive_capability_acl_ok=$(control_psql --dbname="$database_name" \
+  --tuples-only --no-align <<'PSQL'
+SELECT pg_catalog.count(*)=12
+   AND pg_catalog.bool_and(
+     routine.prosecdef
+     AND routine.provolatile='v'
+     AND pg_catalog.pg_get_userbyid(routine.proowner)='northstar_migrator'
+     AND routine.proconfig=ARRAY['search_path=pg_catalog, public, pg_temp']::pg_catalog.text[]
+     AND pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
+     AND NOT EXISTS (
+       SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
+        WHERE acl.grantee=0 OR (acl.grantee<>routine.proowner AND NOT (
+          pg_catalog.pg_get_userbyid(acl.grantee)='northstar_runtime'
+          AND acl.privilege_type='EXECUTE' AND NOT acl.is_grantable
+        ))
+     ))
+   AND pg_catalog.has_table_privilege('northstar_runtime','public.message_archive','SELECT')
+   AND NOT pg_catalog.has_table_privilege('northstar_runtime','public.message_archive','INSERT,UPDATE,DELETE,TRUNCATE')
+  FROM pg_catalog.pg_proc routine
+ WHERE routine.oid IN (
+   'public.northstar_personal_archive_store(uuid,uuid,text,text,text,bool,text)'::pg_catalog.regprocedure,
+   'public.northstar_personal_archive_store_mix_source(uuid,uuid,text,text,bool,text,uuid,bytea)'::pg_catalog.regprocedure,
+   'public.northstar_personal_archive_lock_mix_source(uuid,text,uuid)'::pg_catalog.regprocedure,
+   'public.northstar_personal_archive_lock_original(uuid,uuid)'::pg_catalog.regprocedure,
+   'public.northstar_personal_archive_replace_display(uuid,uuid,text,text)'::pg_catalog.regprocedure,
+   'public.northstar_personal_archive_lock_record(uuid)'::pg_catalog.regprocedure,
+   'public.northstar_personal_archive_lock_report_evidence(uuid,uuid[])'::pg_catalog.regprocedure,
+   'public.northstar_personal_archive_mam_proofs(uuid,uuid[],bool[],uuid,bool)'::pg_catalog.regprocedure,
+   'public.northstar_personal_archive_lock_retraction_projection(uuid,uuid,text,text)'::pg_catalog.regprocedure,
+   'public.northstar_personal_archive_lock_retraction_originals(uuid[],text[],text)'::pg_catalog.regprocedure,
+   'public.northstar_personal_archive_expire_before(timestamptz,int8)'::pg_catalog.regprocedure,
+   'public.northstar_personal_archive_expire_by_policy(timestamptz,int8,int8)'::pg_catalog.regprocedure);
+PSQL
+)
+[[ "$personal_archive_capability_acl_ok" == 't' ]] \
+  || fail '0198 personal archive capabilities or table grants are not runtime-only and read-only'
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime raw personal archive insertion' \
+  "INSERT INTO public.message_archive(id) SELECT '00000000-0000-4000-8000-000000000198'::uuid WHERE false"
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime raw personal archive rewrite' \
+  "UPDATE public.message_archive SET stanza='' WHERE false"
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime raw personal archive lock' \
+  'SELECT id FROM public.message_archive WHERE false FOR SHARE'
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime raw personal archive deletion' \
+  'DELETE FROM public.message_archive WHERE false'
+personal_archive_capability_flow_ok=$(psql_as "$runtime_role" "$runtime_password" \
+  --quiet --tuples-only --no-align <<'PSQL'
+BEGIN;
+SELECT NOT public.northstar_personal_archive_lock_original(
+             '00000000-0000-4000-8000-000000000198','00000000-0000-4000-8000-0000000001a8')
+   AND (SELECT pg_catalog.count(*)=0
+          FROM public.northstar_personal_archive_lock_record('00000000-0000-4000-8000-0000000001a8'))
+   AND (SELECT pg_catalog.count(*)=0
+          FROM public.northstar_personal_archive_mam_proofs(
+               '00000000-0000-4000-8000-000000000198',
+               ARRAY['00000000-0000-4000-8000-0000000001a8']::uuid[],ARRAY[true],NULL,true))
+   AND (SELECT pg_catalog.count(*)=0
+          FROM public.northstar_personal_archive_lock_retraction_originals(
+               ARRAY['00000000-0000-4000-8000-000000000198']::uuid[],
+               ARRAY['peer@ci.northstar.invalid'],'ci-target'))
+   AND public.northstar_personal_archive_expire_before(
+             pg_catalog.clock_timestamp()-INTERVAL '36500 days',1)=0;
+ROLLBACK;
+PSQL
+)
+[[ "$personal_archive_capability_flow_ok" == 't' ]] \
+  || fail '0198 runtime could not use the personal archive capabilities'
+
 xep0133_state_acl_ok=$(control_psql --dbname="$database_name" --tuples-only --no-align <<'PSQL'
 SELECT NOT EXISTS (
   SELECT 1

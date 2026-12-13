@@ -2606,6 +2606,16 @@ for required_fragment in \
 do
     if ! printf '%s\n' "$nick_key_sql" | grep -Fq "$required_fragment"; then
         echo "migration 0195 MUC nickname key is missing: $required_fragment" >&2
+        exit 1
+    fi
+done
+# Keys are computed by the server, never by a SQL function or trigger, and the
+# migration changes no grant.
+if grep -Eiq '^[[:space:]]*(GRANT|REVOKE|TRUNCATE|DROP|UPDATE|INSERT|DELETE|CREATE[[:space:]]+(TABLE|TRIGGER|FUNCTION))\b' "$nick_key_migration"; then
+    echo "migration 0195 must only add MUC nickname comparison keys" >&2
+    exit 1
+fi
+echo "migration 0195 adds MUC nickname comparison keys"
 mix_capability_migration="migrations/0196_mix_delivery_recipient_capabilities.sql"
 mix_capability_sql=$(tr -s '[:space:]' ' ' < "$mix_capability_migration")
 for required_fragment in \
@@ -2673,7 +2683,7 @@ for required_fragment in \
     'OR message.delivery_claim_expires_at<=pg_catalog.clock_timestamp())' \
     'SELECT 1 FROM sm_resume_stanzas sm' \
     'SELECT 1 FROM bosh_delivery_fences bosh' \
-    'AND scope_link.scope_type='offline_message_recipient'' \
+    "AND scope_link.scope_type='offline_message_recipient'" \
     'OR page_limit IS NULL OR page_limit NOT BETWEEN 1 AND 256' \
     'OR ttl_seconds IS NULL OR ttl_seconds NOT BETWEEN 1 AND 300' \
     'AND message.delivery_claim_id IS NOT DISTINCT FROM requested_claim;' \
@@ -2694,16 +2704,46 @@ if grep -Eiq '^[[:space:]]*(GRANT|TRUNCATE|DROP|CREATE[[:space:]]+(TABLE|TRIGGER
     exit 1
 fi
 echo "migration 0197 moves offline message writes behind capabilities"
+archive_capability_migration="migrations/0198_personal_archive_capabilities.sql"
+archive_capability_sql=$(tr -s '[:space:]' ' ' < "$archive_capability_migration")
+for required_fragment in \
+    'CREATE FUNCTION northstar_personal_archive_store(' \
+    'CREATE FUNCTION northstar_personal_archive_store_mix_source(' \
+    'CREATE FUNCTION northstar_personal_archive_lock_mix_source(' \
+    'CREATE FUNCTION northstar_personal_archive_lock_original(' \
+    'CREATE FUNCTION northstar_personal_archive_replace_display(' \
+    'CREATE FUNCTION northstar_personal_archive_lock_record(' \
+    'CREATE FUNCTION northstar_personal_archive_lock_report_evidence(' \
+    'CREATE FUNCTION northstar_personal_archive_mam_proofs(' \
+    'CREATE FUNCTION northstar_personal_archive_lock_retraction_projection(' \
+    'CREATE FUNCTION northstar_personal_archive_lock_retraction_originals(' \
+    'CREATE FUNCTION northstar_personal_archive_expire_before(' \
+    'CREATE FUNCTION northstar_personal_archive_expire_by_policy(' \
+    "AND scope_link.scope_type='personal_archive_owner'" \
+    'AND archive.source_stanza_id IS NULL' \
+    'SELECT 1 FROM personal_archive_display_changes display' \
+    'ON CONFLICT (owner_id,source_by,source_stanza_id)' \
+    'OR pg_catalog.cardinality(requested_archives) NOT BETWEEN 1 AND 20' \
+    'OR pg_catalog.cardinality(requested_messages) NOT BETWEEN 1 AND 256' \
+    'OR batch_limit IS NULL OR batch_limit NOT BETWEEN 1 AND 10000' \
+    'FOR UPDATE OF archive SKIP LOCKED' \
+    'FOR SHARE OF archive SKIP LOCKED' \
+    'ALTER FUNCTION %I.%s SECURITY DEFINER SET search_path TO pg_catalog, %I, pg_temp' \
+    'REVOKE ALL ON FUNCTION %I.%s FROM PUBLIC'
+do
+    if ! printf '%s\n' "$archive_capability_sql" | grep -Fq "$required_fragment"; then
+        echo "migration 0198 personal archive capability is missing: $required_fragment" >&2
         exit 1
     fi
 done
-# Keys are computed by the server, never by a SQL function or trigger, and the
-# migration changes no grant.
-if grep -Eiq '^[[:space:]]*(GRANT|REVOKE|TRUNCATE|DROP|UPDATE|INSERT|DELETE|CREATE[[:space:]]+(TABLE|TRIGGER|FUNCTION))\b' "$nick_key_migration"; then
-    echo "migration 0195 must only add MUC nickname comparison keys" >&2
+# The migration only adds the twelve capabilities; the runtime table grants
+# narrow through the grant script, never through the migration.
+if grep -Eiq '^[[:space:]]*(GRANT|TRUNCATE|DROP|CREATE[[:space:]]+(TABLE|TRIGGER|INDEX))\b|ALTER[[:space:]]+TABLE\b' "$archive_capability_migration" \
+    || [ "$(grep -c '^CREATE FUNCTION ' "$archive_capability_migration")" -ne 12 ]; then
+    echo "migration 0198 must only add the personal archive capabilities" >&2
     exit 1
 fi
-echo "migration 0195 adds MUC nickname comparison keys"
+echo "migration 0198 moves personal archive writes behind capabilities"
 
 # Versions 0001-0013 form the published 0.1.0 baseline that predates the 0.2.0
 # development line. They are immutable: SQLx will reject changed content in an

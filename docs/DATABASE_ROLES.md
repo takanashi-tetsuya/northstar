@@ -1128,3 +1128,17 @@ queue, BOSH response or active legal hold owns. The four `lock` functions are
 the locking reads, and `northstar_offline_messages_clear` is the
 administrator's clear command. PIE import and the identity migration still
 write the table as the migrator.
+
+[Migration `0198`](../migrations/0198_personal_archive_capabilities.sql)
+moves every runtime write and lock on the personal message archive behind
+twelve runtime capabilities, and runtime keeps only `SELECT` on
+`message_archive`. `northstar_personal_archive_store` stamps a direct
+message after the caller's locks, and
+`northstar_personal_archive_store_mix_source` stores a MIX channel message
+at most once per source identity. `replace_display` rewrites only an
+unheld original without a display overlay that still holds the exact stanza
+the caller read. The two retention functions keep the legal-hold guard and
+bound every batch, and the remaining functions are the bounded locking reads
+for display changes, legal holds, report evidence, MAM proofs and
+retraction. PIE import and the identity migration still write the table as
+the migrator.

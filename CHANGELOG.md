@@ -527,6 +527,13 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   Management queue, a BOSH response or a legal hold still owns. Upgrade every
   node together: an older node fails offline delivery once grants are
   reconciled.
+- Move every runtime write and lock on the personal message archive behind
+  twelve typed database capabilities (migration 0198). The runtime login
+  keeps only read access to `message_archive`, so it cannot rewrite an
+  archived message that a legal hold or a display overlay protects, store a
+  MIX channel message twice, or expire held history. Upgrade every node
+  together: an older node fails message archiving once grants are
+  reconciled.
 
 ## [0.2.0] - Release notes (publication date: GitHub Releases)
 

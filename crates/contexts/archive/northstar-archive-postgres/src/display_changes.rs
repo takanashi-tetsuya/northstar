@@ -58,15 +58,13 @@ impl<'connection> PersonalDisplayWrites<'_, 'connection> {
             actor.to_string() == change.actor_bare_jid,
             "display change actor must be a canonical bare JID"
         );
-        let locked: Option<Uuid> = sqlx::query_scalar(
-            "SELECT id FROM message_archive
-             WHERE owner_id=$1 AND id=$2 AND source_stanza_id IS NULL FOR UPDATE",
-        )
-        .bind(change.owner_id)
-        .bind(change.archive_id)
-        .fetch_optional(&mut **self.tx)
-        .await?;
-        if locked.is_none() {
+        let locked: bool =
+            sqlx::query_scalar("SELECT northstar_personal_archive_lock_original($1,$2)")
+                .bind(change.owner_id)
+                .bind(change.archive_id)
+                .fetch_one(&mut **self.tx)
+                .await?;
+        if !locked {
             return Ok(MissingOrChanged);
         }
 
@@ -110,20 +108,14 @@ impl<'connection> PersonalDisplayWrites<'_, 'connection> {
             .await?;
             return Ok(OverlayInserted);
         }
-        let updated = sqlx::query(
-            "UPDATE message_archive SET stanza=$3,encrypted=FALSE
-             WHERE owner_id=$1 AND id=$2 AND stanza=$4",
-        )
-        .bind(change.owner_id)
-        .bind(change.archive_id)
-        .bind(change.display_stanza)
-        .bind(change.expected_stanza)
-        .execute(&mut **self.tx)
-        .await?;
-        Ok(if updated.rows_affected() == 1 {
-            Replaced
-        } else {
-            MissingOrChanged
-        })
+        let replaced: bool =
+            sqlx::query_scalar("SELECT northstar_personal_archive_replace_display($1,$2,$3,$4)")
+                .bind(change.owner_id)
+                .bind(change.archive_id)
+                .bind(change.display_stanza)
+                .bind(change.expected_stanza)
+                .fetch_one(&mut **self.tx)
+                .await?;
+        Ok(if replaced { Replaced } else { MissingOrChanged })
     }
 }

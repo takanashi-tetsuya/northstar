@@ -26,14 +26,27 @@ fn personal_identity<'a>(
 }
 
 fn offline_retention_capability(name: &str) -> &'static str {
-    let migration = include_str!("../../../../migrations/0197_offline_message_capabilities.sql");
+    capability_body(
+        include_str!("../../../../migrations/0197_offline_message_capabilities.sql"),
+        name,
+    )
+}
+
+fn personal_archive_retention_capability(name: &str) -> &'static str {
+    capability_body(
+        include_str!("../../../../migrations/0198_personal_archive_capabilities.sql"),
+        name,
+    )
+}
+
+fn capability_body(migration: &'static str, name: &str) -> &'static str {
     let start = migration
         .find(&format!("CREATE FUNCTION {name}("))
-        .expect("offline retention capability");
+        .expect("retention capability");
     let tail = &migration[start..];
     let end = tail
         .find(&format!("${name}$;"))
-        .expect("offline retention capability end");
+        .expect("retention capability end");
     &tail[..end]
 }
 
@@ -94,7 +107,38 @@ fn every_cleanup_statement_is_bounded_lock_skipping_and_evidence_safe() {
         );
     }
     assert!(!offline.contains("OFFSET"));
-    for store in [RetentionStore::PersonalMam, RetentionStore::MucMam] {
+    assert_eq!(
+        retention_delete_sql(RetentionStore::PersonalMam),
+        "SELECT northstar_personal_archive_expire_before($1,$2)"
+    );
+    let personal =
+        personal_archive_retention_capability("northstar_personal_archive_expire_before");
+    for evidence in [
+        "ORDER BY archive.created_at, archive.id",
+        "LIMIT batch_limit",
+        "FOR UPDATE OF archive SKIP LOCKED",
+        "legal_holds",
+        "released_at IS NULL",
+        "scope_link.scope_type='personal_archive_owner'",
+        "batch_limit NOT BETWEEN 1 AND 10000",
+    ] {
+        assert!(
+            personal.contains(evidence),
+            "personal archive expiry must keep {evidence}"
+        );
+    }
+    for protected in [
+        "OFFSET",
+        "abuse_reports",
+        "abuse_report_evidence",
+        "abuse_appeals",
+        "audit_log",
+        "mam_preferences",
+    ] {
+        assert!(!personal.contains(protected));
+    }
+    {
+        let store = RetentionStore::MucMam;
         let sql = retention_delete_sql(store);
         assert!(
             sql.contains("ORDER BY archive.created_at, archive.id")
@@ -140,7 +184,26 @@ fn resolved_cleanup_uses_subject_policy_and_active_hold_in_one_statement() {
             "offline policy expiry must keep {evidence}"
         );
     }
-    for store in [RetentionStore::PersonalMam, RetentionStore::MucMam] {
+    assert_eq!(
+        resolved_retention_delete_sql(RetentionStore::PersonalMam).unwrap(),
+        "SELECT northstar_personal_archive_expire_by_policy($1,$2,$3)"
+    );
+    let personal =
+        personal_archive_retention_capability("northstar_personal_archive_expire_by_policy");
+    for evidence in [
+        "COALESCE(policy.personal_mam_days,NULLIF(default_days,0))",
+        "legal_holds",
+        "released_at IS NULL",
+        "FOR UPDATE OF archive SKIP LOCKED",
+        "LIMIT batch_limit",
+    ] {
+        assert!(
+            personal.contains(evidence),
+            "personal archive policy expiry must keep {evidence}"
+        );
+    }
+    {
+        let store = RetentionStore::MucMam;
         let sql = resolved_retention_delete_sql(store).unwrap();
         assert!(sql.contains("COALESCE("));
         assert!(sql.contains("NULLIF($2::BIGINT,0)"));

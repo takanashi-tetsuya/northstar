@@ -284,14 +284,8 @@ async fn archive_mix_message_once_in_tx(
     } = prepared.input;
     let tombstone = primary
         .map(|fact| render_mix_source_tombstone(stanza, channel, authoritative_stanza_id, fact));
-    let inserted = sqlx::query(
-        "INSERT INTO message_archive
-         (id, owner_id, peer_jid, peer_full_jid, stanza, encrypted, stanza_id,
-          source_by, source_stanza_id, source_payload_digest, created_at)
-         VALUES ($1, $2, $3, $3, $4, $5, $6, $3, $7, $8, clock_timestamp())
-         ON CONFLICT (owner_id, source_by, source_stanza_id)
-         WHERE source_stanza_id IS NOT NULL
-         DO NOTHING",
+    let inserted: bool = sqlx::query_scalar(
+        "SELECT northstar_personal_archive_store_mix_source($1,$2,$3,$4,$5,$6,$7,$8)",
     )
     .bind(personal_archive_id)
     .bind(owner_id)
@@ -301,10 +295,8 @@ async fn archive_mix_message_once_in_tx(
     .bind(client_stanza_id)
     .bind(authoritative_stanza_id)
     .bind(&prepared.payload_digest)
-    .execute(&mut **transaction)
-    .await?
-    .rows_affected()
-        == 1;
+    .fetch_one(&mut **transaction)
+    .await?;
     if inserted {
         return Ok(SourceArchiveAdmission::Stored(personal_archive_id));
     }
@@ -312,9 +304,7 @@ async fn archive_mix_message_once_in_tx(
     let row = sqlx::query(
         "SELECT id, peer_jid, peer_full_jid, stanza, encrypted, stanza_id,
                 source_by, source_stanza_id, source_payload_digest
-         FROM message_archive
-         WHERE owner_id=$1 AND source_by=$2 AND source_stanza_id=$3
-         FOR SHARE",
+         FROM northstar_personal_archive_lock_mix_source($1,$2,$3)",
     )
     .bind(owner_id)
     .bind(channel)

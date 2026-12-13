@@ -519,20 +519,16 @@ async fn admit_history_in_transaction(
     // locks, rather than the transaction start: a row stamped before a lock
     // wait could commit behind rows a client has already paged past.
     for (write, peer_bare_jid, peer_full_jid) in normalized {
-        sqlx::query(
-            "INSERT INTO message_archive
-             (id,owner_id,peer_jid,peer_full_jid,stanza,encrypted,stanza_id,created_at)
-             VALUES($1,$2,$3,$4,$5,$6,$7,clock_timestamp())",
-        )
-        .bind(write.id)
-        .bind(write.owner_id)
-        .bind(peer_bare_jid)
-        .bind(peer_full_jid)
-        .bind(write.stanza)
-        .bind(write.encrypted)
-        .bind(write.stanza_id)
-        .execute(&mut **transaction)
-        .await?;
+        sqlx::query("SELECT northstar_personal_archive_store($1,$2,$3,$4,$5,$6,$7)")
+            .bind(write.id)
+            .bind(write.owner_id)
+            .bind(peer_bare_jid)
+            .bind(peer_full_jid)
+            .bind(write.stanza)
+            .bind(write.encrypted)
+            .bind(write.stanza_id)
+            .execute(&mut **transaction)
+            .await?;
     }
     if let Some(outbox) = outbox {
         northstar_federation_postgres::enqueue_s2s_outbox_with_id_in_transaction(

@@ -391,8 +391,8 @@ and Docker artifacts and their provenance. They do not repeat source CI.
   the MUC affiliation and occupancy tables while they run, and `migrate` then
   fills the keys of existing rows.
 - [ ] Run `cargo run --release --locked -- migrate` using only the migrator
-  identity and verify all 198 migrations from `0001` through the current
-  repository maximum `0199`, with `0021` as the sole intentional gap.
+  identity and verify every migration from `0001` through the current
+  repository maximum, with `0021` as the sole intentional gap.
 - [ ] Start the final runtime identity and prove startup performs only ledger,
   checksum and authority verification.
 - [ ] Budget one additional PostgreSQL connection per process for the

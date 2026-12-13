@@ -355,18 +355,25 @@ fn session_authorities_are_capability_only_and_secret_columns_stay_private() {
     );
     assert!(grants.contains("'token_hash','SELECT'"));
     assert!(grants.contains("'claim_token','SELECT'"));
-    assert_eq!(
-        grants
-            .matches("northstar_sm_claim(bytea,uuid,inet,uuid,text,bool,uuid,int8)")
-            .count(),
-        3
+    // Grants read the runtime partition from the capability manifest, so
+    // the session capabilities are runtime rows there, never copies here.
+    let manifest = include_str!(
+        "../../../../../../deploy/postgres-init/lib/northstar-capability-manifest.sql"
     );
-    assert_eq!(
-        grants
-            .matches("northstar_session_reserve_live(uuid,uuid,text,int8,bool)")
-            .count(),
-        3
-    );
+    assert!(grants.contains("allowed.workload='runtime'"));
+    for signature in [
+        "northstar_sm_claim(bytea,uuid,inet,uuid,text,bool,uuid,int8)",
+        "northstar_session_reserve_live(uuid,uuid,text,int8,bool)",
+    ] {
+        assert!(
+            manifest.contains(&format!("('{signature}','runtime','0114')")),
+            "{signature} is not a runtime capability"
+        );
+        assert!(
+            !grants.contains(signature),
+            "{signature} is copied into the grant script"
+        );
+    }
 }
 
 #[tokio::test]

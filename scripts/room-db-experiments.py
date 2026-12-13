@@ -85,6 +85,8 @@ EXPECTED_TESTS = {
         'room::muc_time_sources::legacy_owner_configuration_checks_deadline_after_the_room_row_wait',
         'room::muc_nickname_profile::reserved_nicknames_conflict_under_the_nickname_profile',
         'room::muc_nickname_profile::cluster_occupancy_rejects_nickname_profile_duplicates',
+        'room::muc_nickname_profile::nickname_keys_are_unique_per_room_in_the_database',
+        'room::muc_nickname_profile::backfill_keys_legacy_nicknames_and_leaves_collisions_unkeyed',
     ),
     'mix': (
         'room::mix_pam_durability::pam_restart_and_result_claims_preserve_authority_and_token_fencing',
@@ -95,6 +97,7 @@ EXPECTED_TESTS = {
         'room::mix_sequence_retention::empty_delivery_claim_avoids_the_event_lock_and_recovers_after_insert',
         'room::mix_sequence_retention::empty_delivery_claim_preserves_database_authority_errors',
         'room::mix_delivery_route_wake::an_expired_unowned_head_blocks_until_terminalized',
+        'room::mix_delivery_capabilities::mix_delivery_capabilities_refuse_out_of_order_and_foreign_writes',
         'room::mix_muc::mirror_link_is_common_owner_only_one_to_one_and_idempotent',
         'room::relay_profile_snapshot::local_channel_block_does_not_relay_a_new_vcard',
         'room::relay_profile_snapshot::local_requester_block_does_not_relay_a_new_vcard',

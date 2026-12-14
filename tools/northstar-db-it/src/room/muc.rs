@@ -507,6 +507,13 @@ pub(crate) async fn durable_invitation_admission_is_atomic_under_injected_failur
     .execute(&pool)
     .await
     .unwrap();
+    // The member affiliation is written through the 0202 MUC capabilities.
+    sqlx::raw_sql(include_str!(
+        "../../../../migrations/0202_muc_capabilities.sql"
+    ))
+    .execute(&pool)
+    .await
+    .unwrap();
     let room_id = uuid::Uuid::new_v4();
     let recipient_id = uuid::Uuid::new_v4();
     sqlx::query("INSERT INTO users(id,username) VALUES($1,'invitee')")

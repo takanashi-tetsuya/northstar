@@ -671,8 +671,9 @@ legal-hold display overlay: `personal_archive_display_changes`,
 `mix_source_retractions`. A retraction or moderation of a held row inserts an
 overlay instead of replacing the stored stanza, and the first page of a hold
 export records its sequence cutoff, so runtime holds exactly `SELECT, INSERT`
-on the three tables (migration `0201` reduces `personal_archive_display_changes`
-to `SELECT`) and `USAGE, SELECT` on the sequence; backup reads all four;
+on the three tables (migrations `0201` and `0202` reduce
+`personal_archive_display_changes` and `muc_archive_display_changes` to
+`SELECT`) and `USAGE, SELECT` on the sequence; backup reads all four;
 storage, command and `PUBLIC` have no access. Runtime never updates or deletes
 an overlay or cutoff: they disappear only through the cascade from their base
 archive row or export lease. The runtime may also execute the admin-checked
@@ -1186,3 +1187,26 @@ in a new statement, and either rewrites the stanza (`replaced`), inserts one
 display overlay for a held row (`overlay`) or changes nothing (`missing`).
 Runtime therefore keeps only `SELECT` on `personal_archive_display_changes`;
 the MUC overlay table keeps its `0161` grants until the MUC slice.
+
+[Migration `0202`](../migrations/0202_muc_capabilities.sql) moves every
+runtime write and locking read on `muc_rooms`, `muc_affiliations`,
+`muc_external_affiliations`, `muc_messages`, `muc_origin_admissions`,
+`muc_retention_policies`, `muc_archive_display_changes` and
+`api_muc_destroy_intents` behind forty capabilities. Runtime executes
+thirty-nine of them and keeps only `SELECT` on the eight tables;
+`northstar_muc_origin_digest` is a private helper. A room reservation inserts
+the room and its single owner together and refuses a second live room with the
+same name. Affiliation changes take exactly one principal, and an outcast
+cannot register a nickname. The two MUC archive retention functions clamp the
+cutoff like migration `0201`. `northstar_muc_archive_lock_table_share` and the
+room retention policy act only for an enabled administrator (the policy also
+for the room owner, who may only shorten it). A destroy intent is recorded
+only for a pending `admin.muc_destroy` operation of an enabled administrator
+and a live room. `northstar_muc_archive_apply_retraction` locks the original
+and, in a new statement, rewrites it or writes the legal-hold overlay. The
+identity migration and the nickname key backfill still write these tables as
+the migrator.
+
+The administrator checks of migrations `0201` and `0202` compare the actor the
+caller passes. Runtime can read administrator ids from `users`, so the checks
+stop caller mistakes but not a compromised runtime.

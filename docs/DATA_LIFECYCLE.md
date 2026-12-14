@@ -44,7 +44,10 @@ retryable batches. Offline cleanup also excludes every XEP-0198 and BOSH
 delivery fence and active delivery claim.
 Since migration 0201 the personal and offline sweeps never remove a row from
 the last day: the database clamps a caller's cutoff to one day before its own
-clock and a policy sweep's clock to its own clock.
+clock and a policy sweep's clock to its own clock. Migration 0202 does the
+same for the MUC archive sweeps, and its room policy capability checks the
+owner or enabled administrator in the database. A disabled administrator is
+now treated as an ordinary account.
 
 ## Typed legal holds
 
@@ -117,7 +120,9 @@ Overlays and cutoffs are insert-only for the runtime role and disappear only
 with their base archive row or export lease. Since migration 0201 the runtime
 writes a personal overlay only through
 `northstar_personal_archive_apply_display`, which decides between rewriting
-the stanza and writing the overlay after it has locked the original.
+the stanza and writing the overlay after it has locked the original. Since
+migration 0202 a MUC retraction or moderation goes through
+`northstar_muc_archive_apply_retraction` in the same way.
 
 Account deletion fails closed while that account has an active personal,
 offline, or report-evidence hold. Room destruction fails closed while its MUC

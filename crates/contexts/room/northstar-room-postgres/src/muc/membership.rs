@@ -55,12 +55,12 @@ pub async fn register_local_muc_member(
         .bind(room_id.to_string())
         .execute(&mut *transaction)
         .await?;
-    let existing: Option<String> = sqlx::query_scalar(
-        "SELECT affiliation FROM muc_affiliations WHERE room_id=$1 AND user_id=$2 FOR UPDATE",
+    let existing = super::lock_affiliation(
+        &mut transaction,
+        room_id,
+        super::AffiliationPrincipal::Local(user_id),
+        super::AffiliationLock::Exclusive,
     )
-    .bind(room_id)
-    .bind(user_id)
-    .fetch_optional(&mut *transaction)
     .await?;
     if existing.as_deref() == Some("outcast") {
         transaction.rollback().await?;
@@ -78,31 +78,15 @@ pub async fn register_local_muc_member(
         transaction.rollback().await?;
         return Ok(MucRegistrationOutcome::Conflict);
     }
-    sqlx::query(
-        "INSERT INTO muc_affiliations(room_id,user_id,affiliation,reserved_nick,reserved_nick_key,updated_at)
-         VALUES($1,$2,'member',$3,
-                CASE WHEN EXISTS (
-                  SELECT 1 FROM muc_affiliations AS other
-                   WHERE other.room_id=$1 AND other.user_id<>$2
-                     AND other.reserved_nick IS NOT NULL AND other.reserved_nick_key=$4)
-                THEN NULL ELSE $4 END,
-                NOW())
-         ON CONFLICT(room_id,user_id) DO UPDATE SET
-           affiliation=CASE
-             WHEN muc_affiliations.affiliation IN ('owner','admin')
-               THEN muc_affiliations.affiliation
-             ELSE 'member'
-           END,
-           reserved_nick=EXCLUDED.reserved_nick,
-           reserved_nick_key=EXCLUDED.reserved_nick_key,
-           updated_at=NOW()",
+    let registered = super::register_reserved_nick(
+        &mut transaction,
+        room_id,
+        super::AffiliationPrincipal::Local(user_id),
+        nick,
+        &super::nick_storage_key(nick),
     )
-    .bind(room_id)
-    .bind(user_id)
-    .bind(nick)
-    .bind(super::nick_storage_key(nick))
-    .execute(&mut *transaction)
     .await?;
+    anyhow::ensure!(registered, "MUC registration lost its locked affiliation");
     transaction.commit().await?;
     Ok(MucRegistrationOutcome::Registered {
         affiliation_changed,
@@ -120,28 +104,27 @@ pub async fn unregister_local_muc_member(
         .bind(room_id.to_string())
         .execute(&mut *transaction)
         .await?;
-    let affiliation: Option<String> = sqlx::query_scalar(
-        "SELECT affiliation FROM muc_affiliations WHERE room_id=$1 AND user_id=$2 FOR UPDATE",
+    let affiliation = super::lock_affiliation(
+        &mut transaction,
+        room_id,
+        super::AffiliationPrincipal::Local(user_id),
+        super::AffiliationLock::Exclusive,
     )
-    .bind(room_id)
-    .bind(user_id)
-    .fetch_optional(&mut *transaction)
     .await?;
     if matches!(affiliation.as_deref(), Some("owner" | "admin" | "outcast")) {
-        sqlx::query(
-            "UPDATE muc_affiliations SET reserved_nick=NULL,reserved_nick_key=NULL,updated_at=NOW()
-              WHERE room_id=$1 AND user_id=$2",
+        super::clear_reserved_nick(
+            &mut transaction,
+            room_id,
+            super::AffiliationPrincipal::Local(user_id),
         )
-        .bind(room_id)
-        .bind(user_id)
-        .execute(&mut *transaction)
         .await?;
     } else if affiliation.is_some() {
-        sqlx::query("DELETE FROM muc_affiliations WHERE room_id=$1 AND user_id=$2")
-            .bind(room_id)
-            .bind(user_id)
-            .execute(&mut *transaction)
-            .await?;
+        super::remove_affiliation(
+            &mut transaction,
+            room_id,
+            super::AffiliationPrincipal::Local(user_id),
+        )
+        .await?;
     }
     let affiliation_changed = affiliation.as_deref() == Some("member");
     transaction.commit().await?;
@@ -169,13 +152,12 @@ pub async fn register_federated_muc_member(
         .bind(room_id.to_string())
         .execute(&mut *transaction)
         .await?;
-    let existing: Option<String> = sqlx::query_scalar(
-        "SELECT affiliation FROM muc_external_affiliations
-          WHERE room_id=$1 AND jid=$2 FOR UPDATE",
+    let existing = super::lock_affiliation(
+        &mut transaction,
+        room_id,
+        super::AffiliationPrincipal::Federated(&actor),
+        super::AffiliationLock::Exclusive,
     )
-    .bind(room_id)
-    .bind(&actor)
-    .fetch_optional(&mut *transaction)
     .await?;
     if existing.as_deref() == Some("outcast") {
         transaction.rollback().await?;
@@ -193,31 +175,15 @@ pub async fn register_federated_muc_member(
         transaction.rollback().await?;
         return Ok(MucRegistrationOutcome::Conflict);
     }
-    sqlx::query(
-        "INSERT INTO muc_external_affiliations(room_id,jid,affiliation,reserved_nick,reserved_nick_key,updated_at)
-         VALUES($1,$2,'member',$3,
-                CASE WHEN EXISTS (
-                  SELECT 1 FROM muc_external_affiliations AS other
-                   WHERE other.room_id=$1 AND other.jid<>$2
-                     AND other.reserved_nick IS NOT NULL AND other.reserved_nick_key=$4)
-                THEN NULL ELSE $4 END,
-                NOW())
-         ON CONFLICT(room_id,jid) DO UPDATE SET
-           affiliation=CASE
-             WHEN muc_external_affiliations.affiliation IN ('owner','admin')
-               THEN muc_external_affiliations.affiliation
-             ELSE 'member'
-           END,
-           reserved_nick=EXCLUDED.reserved_nick,
-           reserved_nick_key=EXCLUDED.reserved_nick_key,
-           updated_at=NOW()",
+    let registered = super::register_reserved_nick(
+        &mut transaction,
+        room_id,
+        super::AffiliationPrincipal::Federated(&actor),
+        nick,
+        &super::nick_storage_key(nick),
     )
-    .bind(room_id)
-    .bind(actor)
-    .bind(nick)
-    .bind(super::nick_storage_key(nick))
-    .execute(&mut *transaction)
     .await?;
+    anyhow::ensure!(registered, "MUC registration lost its locked affiliation");
     transaction.commit().await?;
     Ok(MucRegistrationOutcome::Registered {
         affiliation_changed,
@@ -304,23 +270,22 @@ pub async fn grant_local_muc_invite_affiliation_in_transaction(
             }
         }
     } else {
-        let existing: Option<String> = sqlx::query_scalar(
-            "SELECT affiliation FROM muc_affiliations WHERE room_id=$1 AND user_id=$2 FOR UPDATE",
+        let existing = super::lock_affiliation(
+            transaction,
+            room_id,
+            super::AffiliationPrincipal::Local(recipient_id),
+            super::AffiliationLock::Exclusive,
         )
-        .bind(room_id)
-        .bind(recipient_id)
-        .fetch_optional(&mut **transaction)
         .await?;
         if existing.as_deref() == Some("outcast") {
             return Ok(DurableMucInviteOutcome::Outcast);
         }
         let affiliation_changed = existing.is_none();
-        sqlx::query(
-            "INSERT INTO muc_affiliations(room_id,user_id,affiliation,updated_at) VALUES($1,$2,'member',NOW()) ON CONFLICT(room_id,user_id) DO NOTHING",
+        super::admit_member(
+            transaction,
+            room_id,
+            super::AffiliationPrincipal::Local(recipient_id),
         )
-        .bind(room_id)
-        .bind(recipient_id)
-        .execute(&mut **transaction)
         .await?;
         affiliation_changed
     };
@@ -859,22 +824,21 @@ pub async fn grant_federated_muc_invite_affiliation_in_transaction(
             }
         }
     } else {
-        let existing: Option<String> = sqlx::query_scalar(
-            "SELECT affiliation FROM muc_external_affiliations WHERE room_id=$1 AND jid=$2 FOR UPDATE",
+        let existing = super::lock_affiliation(
+            transaction,
+            room_id,
+            super::AffiliationPrincipal::Federated(&invitee),
+            super::AffiliationLock::Exclusive,
         )
-        .bind(room_id)
-        .bind(&invitee)
-        .fetch_optional(&mut **transaction)
         .await?;
         if existing.as_deref() == Some("outcast") {
             return Ok(FederatedMucInviteAffiliationOutcome::Rejected);
         }
-        sqlx::query(
-            "INSERT INTO muc_external_affiliations(room_id,jid,affiliation,updated_at) VALUES($1,$2,'member',NOW()) ON CONFLICT(room_id,jid) DO NOTHING",
+        super::admit_member(
+            transaction,
+            room_id,
+            super::AffiliationPrincipal::Federated(&invitee),
         )
-        .bind(room_id)
-        .bind(&invitee)
-        .execute(&mut **transaction)
         .await?;
     }
     Ok(FederatedMucInviteAffiliationOutcome::Stored)

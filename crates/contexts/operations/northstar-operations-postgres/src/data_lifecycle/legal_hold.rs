@@ -60,16 +60,13 @@ pub async fn create_legal_hold_in_tx(
         .targets
         .iter()
         .any(|target| matches!(target, LegalHoldTarget::ReportEvidenceReport(_)));
-    // Migration 0201: runtime takes the SHARE barrier on the two tables it
-    // may only read through administrator-only capabilities.
+    // Migrations 0201 and 0202: runtime takes the SHARE barrier on the
+    // archives it may only read through administrator-only capabilities.
     if has_personal_scope {
         admin_share_barrier(tx, AdminShareBarrier::PersonalArchive, actor_id).await?;
     }
     if has_muc_scope {
-        sqlx::query("LOCK TABLE muc_messages IN SHARE MODE")
-            .execute(&mut **tx)
-            .await
-            .map_err(|error| LegalHoldError::Internal(error.into()))?;
+        admin_share_barrier(tx, AdminShareBarrier::MucArchive, actor_id).await?;
     }
     if has_offline_scope {
         admin_share_barrier(tx, AdminShareBarrier::OfflineMessages, actor_id).await?;
@@ -152,8 +149,8 @@ async fn insert_hold_target(
             sqlx::query(
                 "INSERT INTO legal_hold_muc_archives(
                  hold_id,message_id,room_id,encrypted,record_created_at)
-             SELECT $1,id,room_id,encrypted,created_at FROM muc_messages
-              WHERE id=$2 FOR UPDATE",
+             SELECT $1,locked.id,locked.room_id,locked.encrypted,locked.created_at
+               FROM northstar_muc_archive_lock_record($2) locked",
             )
             .bind(hold_id)
             .bind(id)
@@ -249,7 +246,7 @@ async fn insert_scope(
         }
         ScopeSubject::Room => {
             "INSERT INTO legal_hold_scopes(hold_id,scope_type,subject_id)
-             SELECT $1,$2,id FROM muc_rooms WHERE id=$3 FOR KEY SHARE"
+             SELECT $1,$2,locked.id FROM northstar_muc_room_key_share($3) locked"
         }
         ScopeSubject::Report => {
             "INSERT INTO legal_hold_scopes(hold_id,scope_type,subject_id)

@@ -107,6 +107,7 @@ NON_RUNTIME_TABLE_LOCKS: dict[str, tuple[str, dict[str, int]]] = {
         {
             "ACCESS EXCLUSIVE federation_runtime_rules": 1,
             "ACCESS EXCLUSIVE mam_preference_jids": 1,
+            "ACCESS EXCLUSIVE muc_external_affiliations": 1,
         },
     ),
     "crates/contexts/workflows/northstar-workflows/src/identity_migration/push_identity.rs": (
@@ -120,6 +121,9 @@ NON_RUNTIME_TABLE_LOCKS: dict[str, tuple[str, dict[str, int]]] = {
         IDENTITY_MIGRATION,
         {
             "ACCESS EXCLUSIVE message_archive": 1,
+            "ACCESS EXCLUSIVE muc_messages": 1,
+            "ACCESS EXCLUSIVE muc_origin_admissions": 1,
+            "ACCESS EXCLUSIVE muc_rooms": 1,
             "ACCESS EXCLUSIVE offline_messages": 1,
             "ACCESS EXCLUSIVE personal_message_admissions": 1,
         },
@@ -128,12 +132,17 @@ NON_RUNTIME_TABLE_LOCKS: dict[str, tuple[str, dict[str, int]]] = {
         IDENTITY_MIGRATION,
         {
             "ACCESS EXCLUSIVE admin_command_sessions": 1,
+            "ACCESS EXCLUSIVE api_muc_destroy_intents": 1,
             "ACCESS EXCLUSIVE sm_resume_sessions": 1,
             "ACCESS EXCLUSIVE users": 1,
         },
     ),
 }
 NON_RUNTIME_WRITES: dict[str, tuple[str, dict[str, int]]] = {
+    "crates/contexts/room/northstar-room-postgres/src/muc/nick_conflict.rs": (
+        IDENTITY_MIGRATION,
+        {"UPDATE muc_affiliations": 1, "UPDATE muc_external_affiliations": 1},
+    ),
     "crates/contexts/room/northstar-room-postgres/src/mix_identity.rs": (
         IDENTITY_MIGRATION,
         {"INSERT jid_identity_migrations": 1, "UPDATE dynamic": 1},
@@ -199,6 +208,9 @@ NON_RUNTIME_WRITES: dict[str, tuple[str, dict[str, int]]] = {
         {
             "INSERT jid_identity_migrations": 1,
             "UPDATE message_archive": 1,
+            "UPDATE muc_messages": 1,
+            "UPDATE muc_origin_admissions": 1,
+            "UPDATE muc_rooms": 1,
             "UPDATE offline_messages": 1,
             "UPDATE personal_message_admissions": 1,
         },
@@ -208,6 +220,7 @@ NON_RUNTIME_WRITES: dict[str, tuple[str, dict[str, int]]] = {
         {
             "INSERT jid_identity_migrations": 1,
             "UPDATE admin_command_sessions": 1,
+            "UPDATE api_muc_destroy_intents": 1,
             "UPDATE sm_resume_sessions": 1,
         },
     ),

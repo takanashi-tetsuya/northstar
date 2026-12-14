@@ -39,6 +39,13 @@ fn personal_archive_retention_capability(name: &str) -> &'static str {
     )
 }
 
+fn muc_archive_retention_capability(name: &str) -> &'static str {
+    capability_body(
+        include_str!("../../../../migrations/0202_muc_capabilities.sql"),
+        name,
+    )
+}
+
 fn capability_body(migration: &'static str, name: &str) -> &'static str {
     let start = migration
         .find(&format!("CREATE FUNCTION {name}("))
@@ -137,31 +144,32 @@ fn every_cleanup_statement_is_bounded_lock_skipping_and_evidence_safe() {
     ] {
         assert!(!personal.contains(protected));
     }
-    {
-        let store = RetentionStore::MucMam;
-        let sql = retention_delete_sql(store);
+    assert_eq!(
+        retention_delete_sql(RetentionStore::MucMam),
+        "SELECT northstar_muc_archive_expire_before($1,$2)"
+    );
+    let muc = muc_archive_retention_capability("northstar_muc_archive_expire_before");
+    for evidence in [
+        "ORDER BY archive.created_at, archive.id",
+        "LIMIT batch_limit",
+        "FOR UPDATE OF archive SKIP LOCKED",
+        "legal_holds",
+        "released_at IS NULL",
+    ] {
         assert!(
-            sql.contains("ORDER BY archive.created_at, archive.id")
-                || sql.contains("ORDER BY message.created_at, message.id")
+            muc.contains(evidence),
+            "MUC archive expiry must keep {evidence}"
         );
-        assert!(sql.contains("LIMIT $2"));
-        assert!(
-            sql.contains("FOR UPDATE SKIP LOCKED")
-                || sql.contains("FOR UPDATE OF archive SKIP LOCKED")
-                || sql.contains("FOR UPDATE OF message SKIP LOCKED")
-        );
-        assert!(!sql.contains("OFFSET"));
-        for protected in [
-            "abuse_reports",
-            "abuse_report_evidence",
-            "abuse_appeals",
-            "audit_log",
-            "mam_preferences",
-        ] {
-            assert!(!sql.contains(protected));
-        }
-        assert!(sql.contains("legal_holds"));
-        assert!(sql.contains("released_at IS NULL"));
+    }
+    for protected in [
+        "OFFSET",
+        "abuse_reports",
+        "abuse_report_evidence",
+        "abuse_appeals",
+        "audit_log",
+        "mam_preferences",
+    ] {
+        assert!(!muc.contains(protected));
     }
 }
 
@@ -202,16 +210,22 @@ fn resolved_cleanup_uses_subject_policy_and_active_hold_in_one_statement() {
             "personal archive policy expiry must keep {evidence}"
         );
     }
-    {
-        let store = RetentionStore::MucMam;
-        let sql = resolved_retention_delete_sql(store).unwrap();
-        assert!(sql.contains("COALESCE("));
-        assert!(sql.contains("NULLIF($2::BIGINT,0)"));
-        assert!(sql.contains("legal_holds"));
-        assert!(sql.contains("released_at IS NULL"));
-        assert!(sql.contains("FOR UPDATE OF"));
-        assert!(sql.contains("SKIP LOCKED"));
-        assert!(sql.contains("LIMIT $3"));
+    assert_eq!(
+        resolved_retention_delete_sql(RetentionStore::MucMam).unwrap(),
+        "SELECT northstar_muc_archive_expire_by_policy($1,$2,$3)"
+    );
+    let muc = muc_archive_retention_capability("northstar_muc_archive_expire_by_policy");
+    for evidence in [
+        "COALESCE(policy.retention_days,NULLIF(default_days,0))",
+        "legal_holds",
+        "released_at IS NULL",
+        "FOR UPDATE OF archive SKIP LOCKED",
+        "LIMIT batch_limit",
+    ] {
+        assert!(
+            muc.contains(evidence),
+            "MUC archive policy expiry must keep {evidence}"
+        );
     }
 }
 

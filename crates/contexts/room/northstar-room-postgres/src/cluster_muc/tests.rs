@@ -192,7 +192,10 @@ fn destroyed_room_recreation_and_retention_are_epoch_fenced() {
     let source = crate::muc::module_source();
     assert!(authority.contains("DROP CONSTRAINT IF EXISTS muc_rooms_localpart_key"));
     assert!(authority.contains("muc_rooms_live_localpart_unique"));
-    assert!(source.contains("ON CONFLICT (localpart) WHERE destroyed_at IS NULL DO NOTHING"));
+    // Since 0202 the live-localpart reservation runs inside its capability.
+    let muc = include_str!("../../../../../../migrations/0202_muc_capabilities.sql");
+    assert!(muc.contains("ON CONFLICT (localpart) WHERE destroyed_at IS NULL DO NOTHING"));
+    assert!(source.contains("northstar_muc_room_reserve("));
     assert!(authority.contains("CHECK (event_id = operation_id)"));
     assert!(authority.contains("northstar_purge_cluster_muc_history"));
     assert!(authority.contains("northstar.cluster_muc_retention_cleanup"));

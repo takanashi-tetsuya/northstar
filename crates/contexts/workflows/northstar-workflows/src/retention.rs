@@ -15,29 +15,9 @@ pub fn retention_delete_sql(store: RetentionStore) -> &'static str {
     match store {
         // Migration 0198: the capability keeps the legal-hold guard.
         RetentionStore::PersonalMam => "SELECT northstar_personal_archive_expire_before($1,$2)",
-        RetentionStore::MucMam => {
-            "WITH expired AS MATERIALIZED (
-                 SELECT archive.id FROM muc_messages archive
-                 WHERE archive.created_at < $1
-                   AND NOT EXISTS (
-                       SELECT 1 FROM legal_holds hold
-                        WHERE hold.released_at IS NULL AND (
-                            EXISTS (SELECT 1 FROM legal_hold_muc_archives link
-                                     WHERE link.hold_id=hold.id AND link.message_id=archive.id)
-                            OR EXISTS (SELECT 1 FROM legal_hold_scopes scope_link
-                                       WHERE scope_link.hold_id=hold.id
-                                         AND scope_link.scope_type='muc_archive_room'
-                                         AND scope_link.subject_id=archive.room_id)
-                        )
-                   )
-                 ORDER BY archive.created_at, archive.id
-                 LIMIT $2
-                 FOR UPDATE OF archive SKIP LOCKED
-             )
-             DELETE FROM muc_messages AS archive
-             USING expired
-             WHERE archive.id = expired.id"
-        }
+        // Migration 0202: the capability keeps the legal-hold guard and the
+        // one-day floor.
+        RetentionStore::MucMam => "SELECT northstar_muc_archive_expire_before($1,$2)",
         RetentionStore::OfflineMessages => "SELECT northstar_offline_messages_expire_before($1,$2)",
         // Migration 0187: the capability waits for every projection to end
         // and never shortens the fixed 720-hour replay grace.
@@ -52,33 +32,7 @@ pub fn resolved_retention_delete_sql(store: RetentionStore) -> Option<&'static s
         RetentionStore::PersonalMam => {
             Some("SELECT northstar_personal_archive_expire_by_policy($1,$2,$3)")
         }
-        RetentionStore::MucMam => Some(
-            "WITH expired AS MATERIALIZED (
-                 SELECT archive.id
-                   FROM muc_messages archive
-                   LEFT JOIN muc_retention_policies policy
-                     ON policy.room_id=archive.room_id
-                  WHERE COALESCE(policy.retention_days,NULLIF($2::BIGINT,0)) IS NOT NULL
-                    AND archive.created_at < $1-(
-                        COALESCE(policy.retention_days,NULLIF($2::BIGINT,0))::BIGINT
-                        * INTERVAL '1 day')
-                    AND NOT EXISTS (
-                        SELECT 1 FROM legal_holds hold
-                         WHERE hold.released_at IS NULL AND (
-                             EXISTS (SELECT 1 FROM legal_hold_muc_archives link
-                                      WHERE link.hold_id=hold.id AND link.message_id=archive.id)
-                             OR EXISTS (SELECT 1 FROM legal_hold_scopes scope_link
-                                        WHERE scope_link.hold_id=hold.id
-                                          AND scope_link.scope_type='muc_archive_room'
-                                          AND scope_link.subject_id=archive.room_id)
-                         )
-                    )
-                  ORDER BY archive.created_at,archive.id LIMIT $3
-                  FOR UPDATE OF archive SKIP LOCKED
-             )
-             DELETE FROM muc_messages archive USING expired
-              WHERE archive.id=expired.id",
-        ),
+        RetentionStore::MucMam => Some("SELECT northstar_muc_archive_expire_by_policy($1,$2,$3)"),
         RetentionStore::OfflineMessages => {
             Some("SELECT northstar_offline_messages_expire_by_policy($1,$2,$3)")
         }
@@ -100,9 +54,9 @@ pub async fn purge_retention_batch(
     let batch_size = batch_size.clamp(1, 10_000);
     if matches!(
         store,
-        RetentionStore::OfflineMessages | RetentionStore::PersonalMam
+        RetentionStore::OfflineMessages | RetentionStore::PersonalMam | RetentionStore::MucMam
     ) {
-        // Migrations 0197 and 0198: the capability keeps every claim,
+        // Migrations 0197, 0198 and 0202: the capability keeps every claim,
         // transport and legal-hold guard and is bounded the same way.
         let expired: i64 = sqlx::query_scalar(retention_delete_sql(store))
             .bind(cutoff)
@@ -142,11 +96,9 @@ pub async fn purge_resolved_retention_batch(
         (0..=36_500).contains(&global_days),
         "invalid retention ceiling"
     );
-    if matches!(
-        store,
-        RetentionStore::OfflineMessages | RetentionStore::PersonalMam
-    ) {
-        let sql = resolved_retention_delete_sql(store).context("retention capability")?;
+    // Migrations 0197, 0198 and 0202: every resolved policy runs through a
+    // capability that keeps the legal-hold and claim guards.
+    if let Some(sql) = resolved_retention_delete_sql(store) {
         let expired: i64 = sqlx::query_scalar(sql)
             .bind(now)
             .bind(global_days)
@@ -154,15 +106,6 @@ pub async fn purge_resolved_retention_batch(
             .fetch_one(pool)
             .await?;
         return Ok(u64::try_from(expired)?);
-    }
-    if let Some(sql) = resolved_retention_delete_sql(store) {
-        return Ok(sqlx::query(sql)
-            .bind(now)
-            .bind(global_days)
-            .bind(batch_size.clamp(1, 10_000))
-            .execute(pool)
-            .await?
-            .rows_affected());
     }
     let Some(cutoff) = retention_cutoff(now, global_days) else {
         return Ok(0);

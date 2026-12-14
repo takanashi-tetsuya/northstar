@@ -131,15 +131,9 @@ pub async fn update_cluster_muc_config(
         }
     }
     let audience = active_audience(&mut tx, room_id).await?;
-    let updated_version: i64 = sqlx::query_scalar(
-        "UPDATE muc_rooms SET
-             title=$2,persistent=$3,members_only=$4,public=$5,moderated=$6,
-             non_anonymous=$7,max_occupants=$8,password_hash=$9,description=$10,
-             allow_subject_change=$11,allow_invites=$12,allow_private_messages=$13,
-             logging_enabled=$14,allow_registration=$15,configuration_state='active',
-             configuration_owner_jid=NULL,configuration_expires_at=NULL
-          WHERE id=$1 AND room_epoch=$16 AND config_version=$17 AND destroyed_at IS NULL
-          RETURNING config_version",
+    let updated_version: Option<i64> = sqlx::query_scalar(
+        "SELECT config_version FROM northstar_muc_room_configure_incarnation(
+             $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)",
     )
     .bind(room_id)
     .bind(config.title)
@@ -158,10 +152,10 @@ pub async fn update_cluster_muc_config(
     .bind(config.allow_registration)
     .bind(expected_room_epoch)
     .bind(expected_config_version)
-    .fetch_one(&mut *tx)
+    .fetch_optional(&mut *tx)
     .await?;
     anyhow::ensure!(
-        updated_version == expected_config_version + 1,
+        updated_version == Some(expected_config_version + 1),
         "MUC config version did not advance exactly once"
     );
 
@@ -279,7 +273,7 @@ pub async fn update_cluster_muc_config(
             authorization_snapshot: &authorization,
             target: None,
             config_version_before: room.config_version,
-            config_version_after: updated_version,
+            config_version_after: expected_config_version + 1,
             event_sequence,
             event_id: operation_id,
             audience: &audience,
@@ -376,40 +370,34 @@ pub async fn set_cluster_muc_subject(
         return Ok(ClusterMucTransitionOutcome::Unauthorized);
     }
     let audience = active_audience(&mut tx, mutation.room_id).await?;
-    sqlx::query(
-        "UPDATE muc_rooms SET subject=$2,subject_set_by=$3,subject_stanza_id=$4,
-             subject_changed_at=clock_timestamp() WHERE id=$1 AND room_epoch=$5
-             AND config_version=$6 AND destroyed_at IS NULL",
-    )
-    .bind(mutation.room_id)
-    .bind(mutation.subject)
-    .bind(&actor_scope)
-    .bind(mutation.stanza_id)
-    .bind(expected_room_epoch)
-    .bind(expected_config_version)
-    .execute(&mut *tx)
-    .await?;
+    let subject_set: Option<bool> =
+        sqlx::query_scalar("SELECT northstar_muc_room_set_subject($1,$2,$3,$4,$5,$6)")
+            .bind(mutation.room_id)
+            .bind(mutation.subject)
+            .bind(&actor_scope)
+            .bind(mutation.stanza_id)
+            .bind(expected_room_epoch)
+            .bind(expected_config_version)
+            .fetch_one(&mut *tx)
+            .await?;
+    subject_set.context("MUC subject arguments were rejected")?;
     let archived = if let Some(stanza) = archive.eligible_stanza.filter(|_| room.logging_enabled) {
         anyhow::ensure!(
             stanza.len() <= MAX_PAYLOAD_BYTES,
             "MUC subject is oversized"
         );
-        sqlx::query(
-            "INSERT INTO muc_messages(id,room_id,sender_jid,nick,stanza,encrypted,message_kind,actor_scope,created_at)
-             VALUES($1,$2,$3,$4,$5,$6,'subject',$7,clock_timestamp())
-             ON CONFLICT(id) DO NOTHING",
-        )
-        .bind(mutation.stanza_id)
-        .bind(mutation.room_id)
-        .bind(&sender_jid)
-        .bind(mutation.nick)
-        .bind(stanza)
-        .bind(mutation.encrypted)
-        .bind(&actor_scope)
-        .execute(&mut *tx)
-        .await?
-        .rows_affected()
-            == 1
+        let stored: Option<bool> =
+            sqlx::query_scalar("SELECT northstar_muc_message_store_subject($1,$2,$3,$4,$5,$6,$7)")
+                .bind(mutation.stanza_id)
+                .bind(mutation.room_id)
+                .bind(&sender_jid)
+                .bind(mutation.nick)
+                .bind(stanza)
+                .bind(mutation.encrypted)
+                .bind(&actor_scope)
+                .fetch_one(&mut *tx)
+                .await?;
+        stored.context("MUC subject archive arguments were rejected")?
     } else {
         false
     };
@@ -539,25 +527,24 @@ pub async fn destroy_cluster_muc_room(
             tx.rollback().await?;
             return Ok(ClusterMucTransitionOutcome::Unauthorized);
         }
-        let durable_affiliation: Option<String> = if let Some(user_id) =
-            row.get::<Option<Uuid>, _>("local_user_id")
-        {
-            sqlx::query_scalar(
-                "SELECT affiliation FROM muc_affiliations WHERE room_id=$1 AND user_id=$2 FOR SHARE",
-            )
-            .bind(room_id)
-            .bind(user_id)
-            .fetch_optional(&mut *tx)
-            .await?
-        } else {
-            sqlx::query_scalar(
-                "SELECT affiliation FROM muc_external_affiliations WHERE room_id=$1 AND jid=$2 FOR SHARE",
-            )
-            .bind(room_id)
-            .bind(&current.bare_jid)
-            .fetch_optional(&mut *tx)
-            .await?
-        };
+        let durable_affiliation: Option<String> =
+            if let Some(user_id) = row.get::<Option<Uuid>, _>("local_user_id") {
+                crate::muc::lock_affiliation(
+                    &mut tx,
+                    room_id,
+                    crate::muc::AffiliationPrincipal::Local(user_id),
+                    crate::muc::AffiliationLock::Shared,
+                )
+                .await?
+            } else {
+                crate::muc::lock_affiliation(
+                    &mut tx,
+                    room_id,
+                    crate::muc::AffiliationPrincipal::Federated(&current.bare_jid),
+                    crate::muc::AffiliationLock::Shared,
+                )
+                .await?
+            };
         if !matches!(durable_affiliation.as_deref(), Some("owner")) {
             tx.rollback().await?;
             return Ok(ClusterMucTransitionOutcome::Unauthorized);
@@ -611,19 +598,15 @@ pub async fn destroy_cluster_muc_room(
     .bind(room_id)
     .execute(&mut *tx)
     .await?;
-    sqlx::query(
-        "UPDATE muc_rooms SET destroyed_at=clock_timestamp(),destroyed_operation_id=$2,
-                destroyed_by=$3,destroy_reason=$4,destroy_alternate_jid=$5
-          WHERE id=$1 AND room_epoch=$6 AND destroyed_at IS NULL",
-    )
-    .bind(room_id)
-    .bind(operation_id)
-    .bind(actor_jid.or(canonical_actor_full.as_deref()))
-    .bind(reason)
-    .bind(alternate_jid)
-    .bind(expected_room_epoch)
-    .execute(&mut *tx)
-    .await?;
+    sqlx::query("SELECT localpart FROM northstar_muc_room_destroy($1,$2,$3,$4,$5,$6)")
+        .bind(room_id)
+        .bind(operation_id)
+        .bind(actor_jid.or(canonical_actor_full.as_deref()))
+        .bind(reason)
+        .bind(alternate_jid)
+        .bind(expected_room_epoch)
+        .fetch_optional(&mut *tx)
+        .await?;
     tx.commit().await?;
     Ok(ClusterMucTransitionOutcome::Applied)
 }
@@ -702,21 +685,17 @@ pub async fn admin_destroy_cluster_muc_room_in_tx(
     .bind(room_id)
     .execute(&mut **tx)
     .await?;
-    let updated = sqlx::query(
-        "UPDATE muc_rooms SET destroyed_at=clock_timestamp(),destroyed_operation_id=$2,
-                destroyed_by=$3,destroy_reason=$4,destroy_alternate_jid=$5
-          WHERE id=$1 AND room_epoch=$6 AND destroyed_at IS NULL",
-    )
-    .bind(room_id)
-    .bind(operation_id)
-    .bind(actor_label)
-    .bind(reason)
-    .bind(alternate_jid)
-    .bind(room.room_epoch)
-    .execute(&mut **tx)
-    .await?
-    .rows_affected()
-        == 1;
+    let updated =
+        sqlx::query("SELECT localpart FROM northstar_muc_room_destroy($1,$2,$3,$4,$5,$6)")
+            .bind(room_id)
+            .bind(operation_id)
+            .bind(actor_label)
+            .bind(reason)
+            .bind(alternate_jid)
+            .bind(room.room_epoch)
+            .fetch_optional(&mut **tx)
+            .await?
+            .is_some();
     anyhow::ensure!(updated, "MUC room tombstone fence changed concurrently");
     Ok(Some(audience))
 }
@@ -799,10 +778,7 @@ pub async fn system_tombstone_cluster_muc_room_in_tx(
     .fetch_all(&mut **tx)
     .await?;
     let localpart = sqlx::query_scalar::<_, String>(
-        "UPDATE muc_rooms SET destroyed_at=clock_timestamp(),destroyed_operation_id=$2,
-                destroyed_by='system',destroy_reason=$3
-          WHERE id=$1 AND room_epoch=$4 AND destroyed_at IS NULL
-      RETURNING localpart",
+        "SELECT localpart FROM northstar_muc_room_destroy($1,$2,'system',$3,NULL,$4)",
     )
     .bind(room_id)
     .bind(operation_id)

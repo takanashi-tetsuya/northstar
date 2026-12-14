@@ -360,8 +360,7 @@ impl AdminDispatchRepository for PostgresAdminDispatchRepository {
                 .execute(&mut *tx)
                 .await?;
             let room_exists = sqlx::query_scalar::<_, String>(
-                "SELECT localpart FROM muc_rooms
-              WHERE localpart=$1 AND destroyed_at IS NULL FOR UPDATE",
+                "SELECT localpart FROM northstar_muc_room_lock_live_localpart($1)",
             )
             .bind(localpart)
             .fetch_optional(&mut *tx)
@@ -385,14 +384,17 @@ impl AdminDispatchRepository for PostgresAdminDispatchRepository {
                 },
             )
             .await?;
-            sqlx::query(
-                "INSERT INTO api_muc_destroy_intents(room_jid,localpart,operation_id) VALUES($1,$2,$3)",
-            )
-            .bind(room.room_jid())
-            .bind(localpart)
-            .bind(operation_id)
-            .execute(&mut *tx)
-            .await?;
+            let recorded: Option<bool> =
+                sqlx::query_scalar("SELECT northstar_muc_destroy_intent_record($1,$2,$3)")
+                    .bind(room.room_jid())
+                    .bind(localpart)
+                    .bind(operation_id)
+                    .fetch_one(&mut *tx)
+                    .await?;
+            anyhow::ensure!(
+                recorded == Some(true),
+                "MUC destroy intent did not match its pending operation"
+            );
             self.mutations.finish(tx, &lease, response).await
         }
         .await;

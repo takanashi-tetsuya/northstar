@@ -818,13 +818,12 @@ async fn transition_cluster_muc_occupancy_with_status(
             tx.rollback().await?;
             return Ok((ClusterMucTransitionOutcome::Unauthorized, None));
         }
-        let affiliation: Option<String> = sqlx::query_scalar(
-            "SELECT affiliation FROM muc_external_affiliations
-              WHERE room_id=$1 AND jid=$2 FOR SHARE",
+        let affiliation: Option<String> = crate::muc::lock_affiliation(
+            &mut tx,
+            target.room_id,
+            crate::muc::AffiliationPrincipal::Federated(&current.bare_jid),
+            crate::muc::AffiliationLock::Shared,
         )
-        .bind(target.room_id)
-        .bind(&current.bare_jid)
-        .fetch_optional(&mut *tx)
         .await?;
         if affiliation.as_deref() == Some("outcast") || (room.members_only && affiliation.is_none())
         {

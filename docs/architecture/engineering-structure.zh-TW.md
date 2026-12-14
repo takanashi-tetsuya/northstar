@@ -3466,6 +3466,14 @@ S67 依架構負責人的指示，以一個往前修的 migration 收緊 S65 留
 | --- | --- |
 | WP-912 | migration 0201：個人封存與離線佇列的 4 個保存函式把呼叫者的截止時間夾在資料庫時鐘前一天、把政策時鐘夾在資料庫時鐘，無限大或未來的截止時間不再刪除一天內的列；`northstar_offline_message_expire_recipient` 只接受 0–36500 天的預設值，原本負值會把截止時間推到未來而清空收件者的佇列。`northstar_offline_messages_clear` 與 3 個 `SHARE` 屏障改為接受行為者，在函式內確認是啟用中的管理員，否則回 `FALSE` 且不加鎖、不刪除；舊的無參數簽章 DROP，3 個 `ROW EXCLUSIVE` 屏障不變。`northstar_personal_archive_apply_display` 取代 `lock_original` 與 `replace_display`：鎖住原始列後在新的陳述式重新檢查 stanza、既有覆蓋層與法律保全，保全中寫入覆蓋層（`overlay`），否則改寫 stanza（`replaced`），不符回 `missing`，無效輸入回 NULL；runtime 對 `personal_archive_display_changes` 只保留 `SELECT`，MUC 覆蓋層隨 MUC 切片處理。Rust 呼叫端改傳管理員 ID，非管理員清空離線佇列回 403。角色 CI 驗證無限大截止時間不刪除一小時前的列、非管理員回 `FALSE` 且沒有鎖、runtime 直接插入覆蓋層得 `insufficient_privilege`；db-it 新增 3 個測試並登記到 repository conformance suite，保存測試改以管理員清空 |
 
+### 5.64 S68 盤點：MUC 第一片（migration 0202）
+
+S68 依架構負責人的順序做 G 的 MUC 第一片：8 張表、一個 migration。使用者授權由 Claude（雲端工作階段）實作並直接推送 dev。
+
+| WP | 內容 |
+| --- | --- |
+| WP-913 | migration 0202：`muc_rooms`、`muc_affiliations`、`muc_external_affiliations`、`muc_messages`、`muc_origin_admissions`、`muc_retention_policies`、`muc_archive_display_changes` 與 `api_muc_destroy_intents` 的寫入與加鎖讀取改經 40 個 capability，其中 `northstar_muc_origin_digest` 是私有輔助函式，其餘 39 個只授予 runtime；runtime 對 8 張表只保留 `SELECT`。房間保留同一個陳述式寫入房間與唯一的擁有者列，同名的存活房間回 `FALSE`，聯邦建立者的設定租約必須屬於同一個 bare JID；affiliation 的設定、移除、暱稱登記與邀請只接受一種主體，outcast 不能登記暱稱；MUC 封存的兩個保存函式比照 0201 把截止時間夾在資料庫時鐘；MUC 封存的 `SHARE` 屏障只對啟用中的管理員生效，保存政策只接受啟用中的管理員或房間擁有者，擁有者只能縮短；API 銷毀意圖只能為同一交易中 pending 的 `admin.muc_destroy` 操作與存活房間寫入；撤回與管理員刪訊改由 `northstar_muc_archive_apply_retraction` 鎖住原始列後在新的陳述式決定改寫或寫入覆蓋層。叢集的管理員批次仍保留 outcast 的保留暱稱（`OutcastNick::Keep`），單節點路徑清除。角色 CI 驗證 40 個函式的 ACL、8 張表的直接寫入、列鎖與 `ROW EXCLUSIVE` 表鎖都得 `insufficient_privilege`，並在 `BEGIN … ROLLBACK` 內走過房間、affiliation、封存、屏障、保存政策、銷毀意圖與銷毀；db-it 新增 6 個測試並登記到 repository conformance suite；`check-runtime-row-locks.py` 登記身分遷移的豁免 |
+
 ## 6. 委派與驗收協議
 
 角色：**架構負責人**撰寫 WP 規格、執行全部驗證並審閱差異；**程式修改**由 Antigravity CLI（`agy`）執行，S8–S13 改由 Codex CLI 執行（第 8 點），S14 起回到 agy（第 9 點），S31 的 WP-483 起 agy 額度用盡，再改由 Codex CLI 執行（第 10 點）。
@@ -4657,3 +4665,4 @@ Stage 證據仍綁定其原提交。
 | WP-910 | 完成：刪除沒有生產呼叫者的程式與 Stage 4 工具 | 見 5.62 |
 | WP-911 | 完成：CI 與測試門禁 | 見 5.62 |
 | WP-912 | 完成：訊息能力收緊（migration 0201） | 見 5.63 |
+| WP-913 | 完成：MUC 第一片（migration 0202） | 見 5.64 |

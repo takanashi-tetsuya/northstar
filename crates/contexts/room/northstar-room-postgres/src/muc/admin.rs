@@ -66,13 +66,12 @@ pub async fn set_muc_affiliations_batch(
                     transaction.rollback().await?;
                     return Ok(MucAffiliationBatchOutcome::MissingTarget);
                 }
-                let current: Option<String> = sqlx::query_scalar(
-                    "SELECT affiliation FROM muc_affiliations
-                      WHERE room_id=$1 AND user_id=$2 FOR UPDATE",
+                let current = crate::muc::lock_affiliation(
+                    &mut transaction,
+                    room_id,
+                    crate::muc::AffiliationPrincipal::Local(user_id),
+                    crate::muc::AffiliationLock::Exclusive,
                 )
-                .bind(room_id)
-                .bind(user_id)
-                .fetch_optional(&mut *transaction)
                 .await?;
                 (
                     format!("local:{user_id}"),
@@ -87,13 +86,12 @@ pub async fn set_muc_affiliations_batch(
                     "a federated MUC affiliation requires a user bare JID"
                 );
                 let jid = jid.to_string();
-                let current: Option<String> = sqlx::query_scalar(
-                    "SELECT affiliation FROM muc_external_affiliations
-                      WHERE room_id=$1 AND jid=$2 FOR UPDATE",
+                let current = crate::muc::lock_affiliation(
+                    &mut transaction,
+                    room_id,
+                    crate::muc::AffiliationPrincipal::Federated(&jid),
+                    crate::muc::AffiliationLock::Exclusive,
                 )
-                .bind(room_id)
-                .bind(&jid)
-                .fetch_optional(&mut *transaction)
                 .await?;
                 (
                     format!("federated:{jid}"),
@@ -132,63 +130,21 @@ pub async fn set_muc_affiliations_batch(
     }
 
     for change in resolved {
-        match change.target {
-            ResolvedTarget::Local(user_id) => {
-                if change.affiliation == "none" {
-                    sqlx::query("DELETE FROM muc_affiliations WHERE room_id=$1 AND user_id=$2")
-                        .bind(room_id)
-                        .bind(user_id)
-                        .execute(&mut *transaction)
-                        .await?;
-                } else {
-                    sqlx::query(
-                        "INSERT INTO muc_affiliations
-                           (room_id, user_id, affiliation, updated_at)
-                         VALUES ($1, $2, $3, NOW())
-                         ON CONFLICT (room_id, user_id) DO UPDATE SET
-                           affiliation = EXCLUDED.affiliation,
-                           reserved_nick = CASE WHEN EXCLUDED.affiliation='outcast'
-                                                THEN NULL ELSE muc_affiliations.reserved_nick END,
-                           reserved_nick_key = CASE WHEN EXCLUDED.affiliation='outcast'
-                                                    THEN NULL ELSE muc_affiliations.reserved_nick_key END,
-                           updated_at = NOW()",
-                    )
-                    .bind(room_id)
-                    .bind(user_id)
-                    .bind(&change.affiliation)
-                    .execute(&mut *transaction)
-                    .await?;
-                }
-            }
-            ResolvedTarget::Federated(jid) => {
-                if change.affiliation == "none" {
-                    sqlx::query(
-                        "DELETE FROM muc_external_affiliations WHERE room_id=$1 AND jid=$2",
-                    )
-                    .bind(room_id)
-                    .bind(&jid)
-                    .execute(&mut *transaction)
-                    .await?;
-                } else {
-                    sqlx::query(
-                        "INSERT INTO muc_external_affiliations
-                           (room_id, jid, affiliation, updated_at)
-                         VALUES ($1, $2, $3, NOW())
-                         ON CONFLICT (room_id, jid) DO UPDATE SET
-                           affiliation = EXCLUDED.affiliation,
-                           reserved_nick = CASE WHEN EXCLUDED.affiliation='outcast'
-                                                THEN NULL ELSE muc_external_affiliations.reserved_nick END,
-                           reserved_nick_key = CASE WHEN EXCLUDED.affiliation='outcast'
-                                                    THEN NULL ELSE muc_external_affiliations.reserved_nick_key END,
-                           updated_at = NOW()",
-                    )
-                    .bind(room_id)
-                    .bind(&jid)
-                    .bind(&change.affiliation)
-                    .execute(&mut *transaction)
-                    .await?;
-                }
-            }
+        let principal = match &change.target {
+            ResolvedTarget::Local(user_id) => crate::muc::AffiliationPrincipal::Local(*user_id),
+            ResolvedTarget::Federated(jid) => crate::muc::AffiliationPrincipal::Federated(jid),
+        };
+        if change.affiliation == "none" {
+            crate::muc::remove_affiliation(&mut transaction, room_id, principal).await?;
+        } else {
+            crate::muc::set_affiliation(
+                &mut transaction,
+                room_id,
+                principal,
+                &change.affiliation,
+                crate::muc::OutcastNick::Clear,
+            )
+            .await?;
         }
     }
     transaction.commit().await?;

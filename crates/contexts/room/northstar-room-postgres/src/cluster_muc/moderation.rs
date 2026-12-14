@@ -61,25 +61,24 @@ pub async fn kick_cluster_muc_occupancy(
         return Ok(ClusterMucTransitionOutcome::Unauthorized);
     };
     let actor_current = occupancy_from_row(&actor_row);
-    let current_affiliation: Option<String> = if let Some(user_id) =
-        actor_row.get::<Option<Uuid>, _>("local_user_id")
-    {
-        sqlx::query_scalar(
-            "SELECT affiliation FROM muc_affiliations WHERE room_id=$1 AND user_id=$2 FOR SHARE",
-        )
-        .bind(actor.room_id)
-        .bind(user_id)
-        .fetch_optional(&mut *tx)
-        .await?
-    } else {
-        sqlx::query_scalar(
-            "SELECT affiliation FROM muc_external_affiliations WHERE room_id=$1 AND jid=$2 FOR SHARE",
-        )
-        .bind(actor.room_id)
-        .bind(&actor_current.bare_jid)
-        .fetch_optional(&mut *tx)
-        .await?
-    };
+    let current_affiliation: Option<String> =
+        if let Some(user_id) = actor_row.get::<Option<Uuid>, _>("local_user_id") {
+            crate::muc::lock_affiliation(
+                &mut tx,
+                actor.room_id,
+                crate::muc::AffiliationPrincipal::Local(user_id),
+                crate::muc::AffiliationLock::Shared,
+            )
+            .await?
+        } else {
+            crate::muc::lock_affiliation(
+                &mut tx,
+                actor.room_id,
+                crate::muc::AffiliationPrincipal::Federated(&actor_current.bare_jid),
+                crate::muc::AffiliationLock::Shared,
+            )
+            .await?
+        };
     if current_affiliation.as_deref() == Some("outcast")
         || !(matches!(current_affiliation.as_deref(), Some("owner" | "admin"))
             || actor_current.role == "moderator")
@@ -114,25 +113,24 @@ pub async fn kick_cluster_muc_occupancy(
         tx.rollback().await?;
         return Ok(ClusterMucTransitionOutcome::Stale);
     }
-    let target_durable_affiliation: Option<String> = if let Some(user_id) =
-        target_row.get::<Option<Uuid>, _>("local_user_id")
-    {
-        sqlx::query_scalar(
-            "SELECT affiliation FROM muc_affiliations WHERE room_id=$1 AND user_id=$2 FOR SHARE",
-        )
-        .bind(target.room_id)
-        .bind(user_id)
-        .fetch_optional(&mut *tx)
-        .await?
-    } else {
-        sqlx::query_scalar(
-                "SELECT affiliation FROM muc_external_affiliations WHERE room_id=$1 AND jid=$2 FOR SHARE",
+    let target_durable_affiliation: Option<String> =
+        if let Some(user_id) = target_row.get::<Option<Uuid>, _>("local_user_id") {
+            crate::muc::lock_affiliation(
+                &mut tx,
+                target.room_id,
+                crate::muc::AffiliationPrincipal::Local(user_id),
+                crate::muc::AffiliationLock::Shared,
             )
-            .bind(target.room_id)
-            .bind(&target_current.bare_jid)
-            .fetch_optional(&mut *tx)
             .await?
-    };
+        } else {
+            crate::muc::lock_affiliation(
+                &mut tx,
+                target.room_id,
+                crate::muc::AffiliationPrincipal::Federated(&target_current.bare_jid),
+                crate::muc::AffiliationLock::Shared,
+            )
+            .await?
+        };
     if (current_affiliation.as_deref() == Some("admin")
         && matches!(
             target_durable_affiliation.as_deref(),
@@ -269,21 +267,24 @@ pub async fn change_cluster_muc_role(
         return Ok(ClusterMucTransitionOutcome::Unauthorized);
     };
     let actor_current = occupancy_from_row(&actor_row);
-    let actor_affiliation: Option<String> = if let Some(user_id) =
-        actor_row.get::<Option<Uuid>, _>("local_user_id")
-    {
-        sqlx::query_scalar(
-            "SELECT affiliation FROM muc_affiliations WHERE room_id=$1 AND user_id=$2 FOR SHARE",
-        )
-        .bind(actor.room_id)
-        .bind(user_id)
-        .fetch_optional(&mut *tx)
-        .await?
-    } else {
-        sqlx::query_scalar(
-                "SELECT affiliation FROM muc_external_affiliations WHERE room_id=$1 AND jid=$2 FOR SHARE",
-            ).bind(actor.room_id).bind(&actor_current.bare_jid).fetch_optional(&mut *tx).await?
-    };
+    let actor_affiliation: Option<String> =
+        if let Some(user_id) = actor_row.get::<Option<Uuid>, _>("local_user_id") {
+            crate::muc::lock_affiliation(
+                &mut tx,
+                actor.room_id,
+                crate::muc::AffiliationPrincipal::Local(user_id),
+                crate::muc::AffiliationLock::Shared,
+            )
+            .await?
+        } else {
+            crate::muc::lock_affiliation(
+                &mut tx,
+                actor.room_id,
+                crate::muc::AffiliationPrincipal::Federated(&actor_current.bare_jid),
+                crate::muc::AffiliationLock::Shared,
+            )
+            .await?
+        };
     if actor_affiliation.as_deref() == Some("outcast")
         || !(matches!(actor_affiliation.as_deref(), Some("owner" | "admin"))
             || actor_current.role == "moderator")
@@ -317,21 +318,24 @@ pub async fn change_cluster_muc_role(
         tx.rollback().await?;
         return Ok(ClusterMucTransitionOutcome::Stale);
     }
-    let target_affiliation: Option<String> = if let Some(user_id) =
-        target_row.get::<Option<Uuid>, _>("local_user_id")
-    {
-        sqlx::query_scalar(
-            "SELECT affiliation FROM muc_affiliations WHERE room_id=$1 AND user_id=$2 FOR SHARE",
-        )
-        .bind(target.room_id)
-        .bind(user_id)
-        .fetch_optional(&mut *tx)
-        .await?
-    } else {
-        sqlx::query_scalar(
-                "SELECT affiliation FROM muc_external_affiliations WHERE room_id=$1 AND jid=$2 FOR SHARE",
-            ).bind(target.room_id).bind(&target_current.bare_jid).fetch_optional(&mut *tx).await?
-    };
+    let target_affiliation: Option<String> =
+        if let Some(user_id) = target_row.get::<Option<Uuid>, _>("local_user_id") {
+            crate::muc::lock_affiliation(
+                &mut tx,
+                target.room_id,
+                crate::muc::AffiliationPrincipal::Local(user_id),
+                crate::muc::AffiliationLock::Shared,
+            )
+            .await?
+        } else {
+            crate::muc::lock_affiliation(
+                &mut tx,
+                target.room_id,
+                crate::muc::AffiliationPrincipal::Federated(&target_current.bare_jid),
+                crate::muc::AffiliationLock::Shared,
+            )
+            .await?
+        };
     if (actor_affiliation.as_deref() == Some("admin")
         && matches!(target_affiliation.as_deref(), Some("owner" | "admin")))
         || (!matches!(actor_affiliation.as_deref(), Some("owner" | "admin"))

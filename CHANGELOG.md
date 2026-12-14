@@ -557,6 +557,15 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   now goes through one capability that rewrites the stanza or writes the
   legal-hold overlay itself, so the runtime keeps only read access to
   `personal_archive_display_changes`. Upgrade every node together.
+- Move the first eight MUC tables behind database capabilities (migration
+  0202). Room reservation, configuration, affiliations, MUC message storage,
+  origin admissions, retention policies, display overlays and API destroy
+  intents now go through functions that enforce one live room and owner, keep
+  outcasts from registering a nickname, clamp MUC archive retention like the
+  personal archive, and limit the archive `SHARE` barrier to an enabled
+  administrator. The runtime keeps only read access to these tables. A
+  disabled administrator can no longer change a room's retention policy.
+  Upgrade every node together.
 - Answer a malformed MIX request with a `bad-request` error. A client's
   malformed request used to close its own stream with an internal error, and
   one from a remote server closed the whole inbound S2S stream from that

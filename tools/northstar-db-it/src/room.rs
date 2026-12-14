@@ -28,6 +28,7 @@ mod mix_sequence_retention;
 mod mix_source_retractions;
 mod muc;
 mod muc_addressed_delivery;
+mod muc_capabilities;
 mod muc_join_continuity;
 mod muc_lifecycle_effects;
 mod muc_live_audience;

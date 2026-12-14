@@ -1497,6 +1497,12 @@ functions and fails offline queue clearing, legal holds, exports and display
 changes, so upgrade every node together. Offline queue clearing now needs an
 enabled administrator; a retention sweep never removes rows from the last day,
 whatever cutoff it is given.
+[Migration `0202`](../migrations/0202_muc_capabilities.sql)
+changes no data and adds functions only. Run exact grant reconciliation right
+after it: it removes the runtime's writes on the eight MUC tables it covers, so
+an older node fails room creation, configuration, affiliation changes, MUC
+message storage and room destruction with `42501`. Upgrade every node together.
+A disabled administrator can no longer change a room's retention policy.
 On an existing volume, stop every old server process, generate the new storage
 password and URL secrets, reconcile the new role, run migrations and exact
 grants, then start the new binary. The older binary's exact role/ACL audit does

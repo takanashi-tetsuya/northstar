@@ -173,14 +173,7 @@ async fn link_mix_muc_pair(
 
     let mut transaction = pool.begin().await?;
     let pair = sqlx::query(
-        "SELECT c.id AS mix_channel_id, r.id AS muc_room_id
-         FROM mix_channels c
-         JOIN muc_rooms r ON r.localpart = c.localpart
-         WHERE c.service_domain = $1
-           AND ($2::text IS NULL OR c.localpart = $2)
-           AND ($3::uuid IS NULL OR c.id = $3)
-           AND r.destroyed_at IS NULL
-         FOR UPDATE OF c, r",
+        "SELECT mix_channel_id, muc_room_id FROM northstar_mix_muc_lock_link($1,$2,$3)",
     )
     .bind(mix_domain)
     .bind(localpart)

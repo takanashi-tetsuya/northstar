@@ -359,25 +359,23 @@ async fn apply_cluster_muc_admin_batch_once(
     }
     for (key, previous) in &mut affiliations {
         let value = if let Some(user_id) = key.strip_prefix("local:") {
-            sqlx::query_scalar::<_, String>(
-                "SELECT affiliation FROM muc_affiliations
-                  WHERE room_id=$1 AND user_id=$2 FOR SHARE",
+            crate::muc::lock_affiliation(
+                &mut tx,
+                batch.room_id,
+                crate::muc::AffiliationPrincipal::Local(Uuid::parse_str(user_id)?),
+                crate::muc::AffiliationLock::Shared,
             )
-            .bind(batch.room_id)
-            .bind(Uuid::parse_str(user_id)?)
-            .fetch_optional(&mut *tx)
             .await?
         } else {
-            sqlx::query_scalar::<_, String>(
-                "SELECT affiliation FROM muc_external_affiliations
-                  WHERE room_id=$1 AND jid=$2 FOR SHARE",
+            crate::muc::lock_affiliation(
+                &mut tx,
+                batch.room_id,
+                crate::muc::AffiliationPrincipal::Federated(
+                    key.strip_prefix("federated:")
+                        .context("invalid MUC target key")?,
+                ),
+                crate::muc::AffiliationLock::Shared,
             )
-            .bind(batch.room_id)
-            .bind(
-                key.strip_prefix("federated:")
-                    .context("invalid MUC target key")?,
-            )
-            .fetch_optional(&mut *tx)
             .await?
         };
         *previous = value;
@@ -477,51 +475,23 @@ async fn apply_cluster_muc_admin_batch_once(
                 affected,
                 ..
             } => {
-                match subject {
-                    Subject::Local(user_id) => {
-                        if affiliation == "none" {
-                            sqlx::query(
-                                "DELETE FROM muc_affiliations WHERE room_id=$1 AND user_id=$2",
-                            )
-                            .bind(batch.room_id)
-                            .bind(user_id)
-                            .execute(&mut *tx)
-                            .await?;
-                        } else {
-                            sqlx::query(
-                                "INSERT INTO muc_affiliations(room_id,user_id,affiliation)
-                                 VALUES($1,$2,$3) ON CONFLICT(room_id,user_id)
-                                 DO UPDATE SET affiliation=EXCLUDED.affiliation",
-                            )
-                            .bind(batch.room_id)
-                            .bind(user_id)
-                            .bind(affiliation)
-                            .execute(&mut *tx)
-                            .await?;
-                        }
-                    }
-                    Subject::Federated(jid) => {
-                        if affiliation == "none" {
-                            sqlx::query(
-                                "DELETE FROM muc_external_affiliations WHERE room_id=$1 AND jid=$2",
-                            )
-                            .bind(batch.room_id)
-                            .bind(jid)
-                            .execute(&mut *tx)
-                            .await?;
-                        } else {
-                            sqlx::query(
-                                "INSERT INTO muc_external_affiliations(room_id,jid,affiliation)
-                                 VALUES($1,$2,$3) ON CONFLICT(room_id,jid)
-                                 DO UPDATE SET affiliation=EXCLUDED.affiliation",
-                            )
-                            .bind(batch.room_id)
-                            .bind(jid)
-                            .bind(affiliation)
-                            .execute(&mut *tx)
-                            .await?;
-                        }
-                    }
+                let principal = match subject {
+                    Subject::Local(user_id) => crate::muc::AffiliationPrincipal::Local(*user_id),
+                    Subject::Federated(jid) => crate::muc::AffiliationPrincipal::Federated(jid),
+                };
+                if affiliation == "none" {
+                    crate::muc::remove_affiliation(&mut tx, batch.room_id, principal).await?;
+                } else {
+                    // The clustered batch keeps an outcast's reserved nickname,
+                    // as it always has.
+                    crate::muc::set_affiliation(
+                        &mut tx,
+                        batch.room_id,
+                        principal,
+                        affiliation,
+                        crate::muc::OutcastNick::Keep,
+                    )
+                    .await?;
                 }
                 if affected.is_empty() && room.non_anonymous {
                     effects.push(json!({

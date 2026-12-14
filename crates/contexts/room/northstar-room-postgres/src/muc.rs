@@ -10,12 +10,17 @@ use sqlx::{PgPool, Postgres, Row, Transaction};
 use uuid::Uuid;
 
 mod admin;
+mod affiliation_capabilities;
 mod history;
 mod lifecycle_effects;
 mod membership;
 mod nick_conflict;
 
 pub use self::admin::*;
+pub(crate) use self::affiliation_capabilities::{
+    admit_member, clear_reserved_nick, lock_affiliation, register_reserved_nick,
+    remove_affiliation, set_affiliation, AffiliationLock, AffiliationPrincipal, OutcastNick,
+};
 pub use self::history::*;
 pub use self::lifecycle_effects::{muc_departed_room, sm_teardown_muc_observers};
 pub use self::membership::*;
@@ -28,8 +33,10 @@ const MAX_HISTORY_STANZA_BYTES: usize = 1_048_576;
 const MAX_MUC_NICK_BYTES: usize = 128;
 const MAX_ORIGIN_ID_BYTES: usize = 128;
 const MAX_RETRACTION_REASON_BYTES: usize = 4096;
-const MUC_CONFIGURATION_WINDOW_SECONDS: i64 = 300;
-pub(super) const LOCK_MUC_ARCHIVE_WRITER: &str = "LOCK TABLE muc_messages IN ROW EXCLUSIVE MODE";
+/// Ordinary room archive writers take ROW EXCLUSIVE on the archive so that
+/// they wait for legal-hold SHARE barriers.
+pub(super) const LOCK_MUC_ARCHIVE_WRITER: &str =
+    "SELECT northstar_muc_archive_lock_table_row_exclusive()";
 
 #[derive(Clone, Debug)]
 pub struct MucRoom {
@@ -279,50 +286,16 @@ pub(crate) async fn reserve_local_muc_room(
     let mut transaction = pool.begin().await?;
     let mut room_secret = vec![0_u8; 32];
     rand::rngs::OsRng.fill_bytes(&mut room_secret);
-    let inserted = sqlx::query(
-        "INSERT INTO muc_rooms (
-             id, localpart, owner_id, occupant_id_secret,
-             configuration_state, configuration_owner_jid, configuration_expires_at
-         ) VALUES ($1, $2, $3, $4, 'locked', $5, NOW() + make_interval(secs => $6))
-         ON CONFLICT (localpart) WHERE destroyed_at IS NULL DO NOTHING",
+    let inserted = reserve_room(
+        &mut transaction,
+        room_id,
+        localpart,
+        MucRoomCreator::Local(creator_id),
+        &room_secret,
+        &creator_full_jid,
     )
-    .bind(room_id)
-    .bind(localpart)
-    .bind(creator_id)
-    .bind(&room_secret)
-    .bind(&creator_full_jid)
-    .bind(MUC_CONFIGURATION_WINDOW_SECONDS as f64)
-    .execute(&mut *transaction)
-    .await?
-    .rows_affected()
-        == 1;
-    if inserted {
-        sqlx::query(
-            "INSERT INTO muc_affiliations (room_id, user_id, affiliation) VALUES ($1, $2, 'owner')",
-        )
-        .bind(room_id)
-        .bind(creator_id)
-        .execute(&mut *transaction)
-        .await?;
-    }
-    let mut row = sqlx::query(LIVE_MUC_ROOM)
-        .bind(localpart)
-        .fetch_one(&mut *transaction)
-        .await?;
-    if row
-        .get::<Option<Vec<u8>>, _>("occupant_id_secret")
-        .is_none()
-    {
-        sqlx::query("UPDATE muc_rooms SET occupant_id_secret = $2 WHERE id = $1 AND occupant_id_secret IS NULL")
-            .bind(row.get::<Uuid, _>("id"))
-            .bind(&room_secret)
-            .execute(&mut *transaction)
-            .await?;
-        row = sqlx::query(LIVE_MUC_ROOM)
-            .bind(localpart)
-            .fetch_one(&mut *transaction)
-            .await?;
-    }
+    .await?;
+    let row = live_room_with_occupant_secret(&mut transaction, localpart, &room_secret).await?;
     transaction.commit().await?;
     Ok((row, inserted))
 }
@@ -358,51 +331,90 @@ pub(crate) async fn reserve_federated_muc_room(
     let mut transaction = pool.begin().await?;
     let mut room_secret = vec![0_u8; 32];
     rand::rngs::OsRng.fill_bytes(&mut room_secret);
-    let inserted = sqlx::query(
-        "INSERT INTO muc_rooms (
-             id, localpart, owner_id, occupant_id_secret,
-             configuration_state, configuration_owner_jid, configuration_expires_at
-         ) VALUES ($1, $2, NULL, $3, 'locked', $4, NOW() + make_interval(secs => $5))
-         ON CONFLICT (localpart) WHERE destroyed_at IS NULL DO NOTHING",
+    let inserted = reserve_room(
+        &mut transaction,
+        room_id,
+        localpart,
+        MucRoomCreator::Federated(&creator_bare_jid),
+        &room_secret,
+        &creator_full_jid,
     )
-    .bind(room_id)
-    .bind(localpart)
-    .bind(&room_secret)
-    .bind(&creator_full_jid)
-    .bind(MUC_CONFIGURATION_WINDOW_SECONDS as f64)
-    .execute(&mut *transaction)
-    .await?
-    .rows_affected()
-        == 1;
-    if inserted {
-        sqlx::query(
-            "INSERT INTO muc_external_affiliations (room_id, jid, affiliation) VALUES ($1, $2, 'owner')",
-        )
-        .bind(room_id)
-        .bind(&creator_bare_jid)
-        .execute(&mut *transaction)
-        .await?;
-    }
-    let mut row = sqlx::query(LIVE_MUC_ROOM)
+    .await?;
+    let row = live_room_with_occupant_secret(&mut transaction, localpart, &room_secret).await?;
+    transaction.commit().await?;
+    Ok((row, inserted))
+}
+
+enum MucRoomCreator<'a> {
+    Local(Uuid),
+    Federated(&'a str),
+}
+
+/// Reserve a room and its creator's owner affiliation through the room
+/// reservation capability. The configuration lease is the server's fixed
+/// window, applied by the database.
+async fn reserve_room(
+    transaction: &mut Transaction<'_, Postgres>,
+    room_id: Uuid,
+    localpart: &str,
+    creator: MucRoomCreator<'_>,
+    room_secret: &[u8],
+    configuration_owner_full_jid: &str,
+) -> Result<bool> {
+    let (owner_id, owner_jid) = match creator {
+        MucRoomCreator::Local(user_id) => (Some(user_id), None),
+        MucRoomCreator::Federated(bare_jid) => (None, Some(bare_jid)),
+    };
+    let reserved: Option<bool> =
+        sqlx::query_scalar("SELECT northstar_muc_room_reserve($1,$2,$3,$4,$5,$6)")
+            .bind(room_id)
+            .bind(localpart)
+            .bind(owner_id)
+            .bind(owner_jid)
+            .bind(room_secret)
+            .bind(configuration_owner_full_jid)
+            .fetch_one(&mut **transaction)
+            .await?;
+    reserved.context("MUC room reservation arguments were rejected")
+}
+
+/// Read the live room, giving a legacy room without an occupant-id secret
+/// the one generated for this request.
+async fn live_room_with_occupant_secret(
+    transaction: &mut Transaction<'_, Postgres>,
+    localpart: &str,
+    room_secret: &[u8],
+) -> Result<sqlx::postgres::PgRow> {
+    let row = sqlx::query(LIVE_MUC_ROOM)
         .bind(localpart)
-        .fetch_one(&mut *transaction)
+        .fetch_one(&mut **transaction)
         .await?;
     if row
         .get::<Option<Vec<u8>>, _>("occupant_id_secret")
-        .is_none()
+        .is_some()
     {
-        sqlx::query("UPDATE muc_rooms SET occupant_id_secret = $2 WHERE id = $1 AND occupant_id_secret IS NULL")
-            .bind(row.get::<Uuid, _>("id"))
-            .bind(&room_secret)
-            .execute(&mut *transaction)
-            .await?;
-        row = sqlx::query(LIVE_MUC_ROOM)
-            .bind(localpart)
-            .fetch_one(&mut *transaction)
-            .await?;
+        return Ok(row);
     }
-    transaction.commit().await?;
-    Ok((row, inserted))
+    set_legacy_occupant_secret(&mut **transaction, row.get::<Uuid, _>("id"), room_secret).await?;
+    Ok(sqlx::query(LIVE_MUC_ROOM)
+        .bind(localpart)
+        .fetch_one(&mut **transaction)
+        .await?)
+}
+
+async fn set_legacy_occupant_secret<'connection>(
+    executor: impl sqlx::PgExecutor<'connection>,
+    room_id: Uuid,
+    room_secret: &[u8],
+) -> Result<()> {
+    let applied: Option<bool> =
+        sqlx::query_scalar("SELECT northstar_muc_room_set_occupant_secret($1,$2)")
+            .bind(room_id)
+            .bind(room_secret)
+            .fetch_one(executor)
+            .await?;
+    applied.context("MUC occupant-id secret arguments were rejected")?;
+    Ok(())
 }
 
 pub(crate) const LIVE_MUC_ROOM: &str = "SELECT *, coalesce(configuration_expires_at <= clock_timestamp(), false) AS configuration_expired
@@ -457,11 +469,7 @@ pub(crate) async fn load_muc_room_for_command(
         {
             let mut room_secret = vec![0_u8; 32];
             rand::rngs::OsRng.fill_bytes(&mut room_secret);
-            sqlx::query("UPDATE muc_rooms SET occupant_id_secret = $2 WHERE id = $1 AND occupant_id_secret IS NULL")
-                .bind(existing.get::<Uuid, _>("id"))
-                .bind(room_secret)
-                .execute(pool)
-                .await?;
+            set_legacy_occupant_secret(pool, existing.get::<Uuid, _>("id"), &room_secret).await?;
             row = sqlx::query(LIVE_MUC_ROOM)
                 .bind(localpart)
                 .fetch_optional(pool)
@@ -655,30 +663,8 @@ pub async fn update_muc_config(
     config: MucConfigUpdate<'_>,
 ) -> Result<MucConfigurationOutcome> {
     let actor_full_jid = northstar_xmpp_types::jid::canonicalize(actor_full_jid)?;
-    let updated = sqlx::query(
-        "WITH locked_room AS MATERIALIZED (
-             SELECT id, configuration_state, configuration_expires_at
-               FROM muc_rooms
-              WHERE id = $1 AND destroyed_at IS NULL
-                AND (configuration_state = 'active'
-                     OR (configuration_state = 'locked'
-                         AND configuration_owner_jid = $16
-                         AND configuration_expires_at > clock_timestamp()))
-              FOR UPDATE
-         )
-         UPDATE muc_rooms SET
-             title = $2, persistent = $3, members_only = $4, public = $5,
-             moderated = $6, non_anonymous = $7, max_occupants = $8,
-             password_hash = $9, description = $10, allow_subject_change = $11,
-             allow_invites = $12, allow_private_messages = $13,
-             logging_enabled = $14, allow_registration = $15,
-             configuration_state = 'active', configuration_owner_jid = NULL,
-             configuration_expires_at = NULL
-         WHERE id = (
-             SELECT id FROM locked_room
-              WHERE configuration_state = 'active'
-                 OR configuration_expires_at > clock_timestamp()
-         )",
+    let updated: Option<bool> = sqlx::query_scalar(
+        "SELECT northstar_muc_room_configure($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)",
     )
     .bind(room_id)
     .bind(config.title)
@@ -696,10 +682,9 @@ pub async fn update_muc_config(
     .bind(config.logging_enabled)
     .bind(config.allow_registration)
     .bind(&actor_full_jid)
-    .execute(pool)
-    .await?
-    .rows_affected();
-    if updated == 1 {
+    .fetch_one(pool)
+    .await?;
+    if updated == Some(true) {
         return Ok(MucConfigurationOutcome::Applied);
     }
     let state = sqlx::query(
@@ -749,17 +734,12 @@ pub(crate) async fn cancel_locked_muc_room_with_id(
 ) -> Result<Option<CommittedRoomRetirement>> {
     let actor_full_jid = northstar_xmpp_types::jid::canonicalize(actor_full_jid)?;
     let mut tx = pool.begin().await?;
-    let matched = sqlx::query(
-        "SELECT id FROM muc_rooms
-          WHERE id=$1 AND destroyed_at IS NULL
-            AND configuration_state='locked' AND configuration_owner_jid=$2
-          FOR UPDATE",
-    )
-    .bind(room_id)
-    .bind(&actor_full_jid)
-    .fetch_optional(&mut *tx)
-    .await?
-    .is_some();
+    let matched = sqlx::query("SELECT id FROM northstar_muc_room_lock_configuration_owner($1,$2)")
+        .bind(room_id)
+        .bind(&actor_full_jid)
+        .fetch_optional(&mut *tx)
+        .await?
+        .is_some();
     if !matched {
         tx.rollback().await?;
         return Ok(None);
@@ -795,17 +775,11 @@ pub(crate) async fn expire_locked_muc_room_with_id(
     operation_id: Uuid,
 ) -> Result<Option<CommittedRoomRetirement>> {
     let mut tx = pool.begin().await?;
-    let matched = sqlx::query(
-        "SELECT id FROM muc_rooms
-          WHERE id=$1 AND destroyed_at IS NULL
-            AND configuration_state='locked'
-            AND configuration_expires_at<=clock_timestamp()
-          FOR UPDATE",
-    )
-    .bind(room_id)
-    .fetch_optional(&mut *tx)
-    .await?
-    .is_some();
+    let matched = sqlx::query("SELECT id FROM northstar_muc_room_lock_expired_configuration($1)")
+        .bind(room_id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .is_some();
     if !matched {
         tx.rollback().await?;
         return Ok(None);
@@ -839,16 +813,10 @@ pub(crate) async fn expire_locked_muc_rooms_with_ids(
     time_sources: &MucTimeSources,
 ) -> Result<Vec<CommittedRoomRetirement>> {
     let mut tx = pool.begin().await?;
-    let rows = sqlx::query(
-        "SELECT id FROM muc_rooms
-          WHERE destroyed_at IS NULL AND configuration_state='locked'
-            AND configuration_expires_at<=clock_timestamp()
-          ORDER BY configuration_expires_at,id
-          FOR UPDATE SKIP LOCKED LIMIT $1",
-    )
-    .bind(limit.clamp(1, 100))
-    .fetch_all(&mut *tx)
-    .await?;
+    let rows = sqlx::query("SELECT id FROM northstar_muc_room_lock_expired_configurations($1)")
+        .bind(limit.clamp(1, 100))
+        .fetch_all(&mut *tx)
+        .await?;
     let mut destroyed = Vec::with_capacity(rows.len());
     super::cluster_muc::lock_room_event_capacity(
         &mut tx,
@@ -888,12 +856,11 @@ pub(crate) async fn delete_muc_room_with_id(
     operation_id: Uuid,
 ) -> Result<Option<CommittedRoomRetirement>> {
     let mut tx = pool.begin().await?;
-    let locked =
-        sqlx::query("SELECT id FROM muc_rooms WHERE id=$1 AND destroyed_at IS NULL FOR UPDATE")
-            .bind(room_id)
-            .fetch_optional(&mut *tx)
-            .await?
-            .is_some();
+    let locked = sqlx::query("SELECT id FROM northstar_muc_room_lock_live($1)")
+        .bind(room_id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .is_some();
     let retirement = if locked {
         super::cluster_muc::system_tombstone_cluster_muc_room_in_tx(
             &mut tx,
@@ -927,17 +894,13 @@ pub(crate) async fn delete_temporary_muc_room_with_id(
     operation_id: Uuid,
 ) -> Result<Option<CommittedRoomRetirement>> {
     let mut tx = pool.begin().await?;
-    let locked = sqlx::query(
-        "SELECT id FROM muc_rooms
-          WHERE id=$1 AND room_epoch=$2 AND ($3::bigint IS NULL OR config_version=$3)
-            AND NOT persistent AND destroyed_at IS NULL FOR UPDATE",
-    )
-    .bind(room.room_id)
-    .bind(room.room_epoch)
-    .bind(expected_config_version)
-    .fetch_optional(&mut *tx)
-    .await?
-    .is_some();
+    let locked = sqlx::query("SELECT id FROM northstar_muc_room_lock_temporary($1,$2,$3)")
+        .bind(room.room_id)
+        .bind(room.room_epoch)
+        .bind(expected_config_version)
+        .fetch_optional(&mut *tx)
+        .await?
+        .is_some();
     if !locked {
         tx.rollback().await?;
         return Ok(None);
@@ -1241,6 +1204,10 @@ pub const MODULE_SOURCE: &[(&str, &str)] = &[
         include_str!("muc/lifecycle_effects.rs"),
     ),
     ("nick_conflict", include_str!("muc/nick_conflict.rs")),
+    (
+        "affiliation_capabilities",
+        include_str!("muc/affiliation_capabilities.rs"),
+    ),
 ];
 
 #[cfg(any(test, feature = "test-support"))]

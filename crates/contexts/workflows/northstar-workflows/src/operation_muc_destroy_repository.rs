@@ -26,7 +26,7 @@ impl MucDestroyRepository for PostgresMucDestroyRepository {
             .execute(&mut *tx)
             .await?;
         let intent_matches = sqlx::query_scalar::<_, Uuid>(
-            "SELECT operation_id FROM api_muc_destroy_intents WHERE room_jid=$1 AND localpart=$2 AND operation_id=$3 FOR UPDATE",
+            "SELECT operation_id FROM northstar_muc_destroy_intent_lock($1,$2,$3)",
         )
         .bind(command.room_jid)
         .bind(command.localpart)
@@ -35,13 +35,11 @@ impl MucDestroyRepository for PostgresMucDestroyRepository {
         .await?
         .is_some();
         anyhow::ensure!(intent_matches, "durable MUC destroy intent is absent");
-        let room_id: Option<Uuid> = sqlx::query_scalar(
-            "SELECT id FROM muc_rooms
-              WHERE localpart=$1 AND destroyed_at IS NULL FOR UPDATE",
-        )
-        .bind(command.localpart)
-        .fetch_optional(&mut *tx)
-        .await?;
+        let room_id: Option<Uuid> =
+            sqlx::query_scalar("SELECT id FROM northstar_muc_room_lock_live_localpart($1)")
+                .bind(command.localpart)
+                .fetch_optional(&mut *tx)
+                .await?;
         let actor_label = command.actor_id.to_string();
         let committed_audience = if let Some(room_id) = room_id {
             northstar_room_postgres::cluster_muc::admin_destroy_cluster_muc_room_in_tx(
@@ -68,7 +66,7 @@ impl MucDestroyRepository for PostgresMucDestroyRepository {
                 connection_id: occupant.connection_uuid,
             })
             .collect();
-        sqlx::query("DELETE FROM api_muc_destroy_intents WHERE operation_id=$1")
+        sqlx::query("SELECT northstar_muc_destroy_intent_remove($1)")
             .bind(command.operation_id)
             .execute(&mut *tx)
             .await?;

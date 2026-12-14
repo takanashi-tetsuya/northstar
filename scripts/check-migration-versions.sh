@@ -2835,6 +2835,28 @@ if [ "$(grep -c "effective_cutoff := LEAST(cutoff, pg_catalog.clock_timestamp() 
     exit 1
 fi
 echo "migration 0201 tightens the retention, administrator and display capabilities"
+# Migration 0202 moves every runtime write and lock on the first eight MUC
+# relations behind SECURITY DEFINER capabilities.  It only adds functions; the
+# grant reconciler withdraws the table privileges from the manifest.
+muc_migration="migrations/0202_muc_capabilities.sql"
+for required_fragment in \
+    "effective_cutoff := LEAST(cutoff, pg_catalog.clock_timestamp() - INTERVAL '1 day');" \
+    "effective_now := LEAST(policy_now, pg_catalog.clock_timestamp());" \
+    'CREATE FUNCTION northstar_muc_archive_apply_retraction(' \
+    'CREATE FUNCTION northstar_muc_destroy_intent_record(' \
+    "'ALTER FUNCTION %I.%s SECURITY DEFINER SET search_path TO pg_catalog, %I, pg_temp'"
+do
+    if ! grep -Fq -- "$required_fragment" "$muc_migration"; then
+        echo "migration 0202 is missing: $required_fragment" >&2
+        exit 1
+    fi
+done
+if [ "$(grep -c '^CREATE FUNCTION ' "$muc_migration")" -ne 40 ] \
+    || grep -Eiq '^[[:space:]]*(GRANT|TRUNCATE|DROP|CREATE[[:space:]]+(OR[[:space:]]+REPLACE|TABLE|TRIGGER|INDEX))\b|ALTER[[:space:]]+TABLE\b' "$muc_migration"; then
+    echo "migration 0202 must only add the forty MUC capabilities" >&2
+    exit 1
+fi
+echo "migration 0202 adds the forty MUC capabilities"
 
 # Versions 0001-0013 form the published 0.1.0 baseline that predates the 0.2.0
 # development line. They are immutable: SQLx will reject changed content in an

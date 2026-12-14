@@ -34,7 +34,7 @@ pub const GOVERNANCE_SNAPSHOT_ISOLATION_SQL: &str =
     "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ";
 
 use northstar_operations_application::retention_policy::{
-    effective_days, policy_does_not_extend, valid_requested_days,
+    policy_does_not_extend, valid_requested_days,
 };
 pub use northstar_operations_application::retention_policy::{
     RetentionPolicyError, RetentionPolicyLimits, UserRetentionPolicy,
@@ -211,71 +211,30 @@ pub async fn set_muc_retention_policy_in_tx(
     if !valid_requested_days(requested_days, global_days, 1) {
         return Err(RetentionPolicyError::Forbidden);
     }
-    let actor_is_admin: Option<bool> = sqlx::query_scalar(ACTOR_IS_ADMIN_KEY_SHARE_SQL)
-        .bind(actor_id)
-        .fetch_optional(&mut **tx)
-        .await
-        .map_err(|error| RetentionPolicyError::Internal(error.into()))?;
-    let Some(actor_is_admin) = actor_is_admin else {
-        return Err(RetentionPolicyError::Forbidden);
-    };
-    // Keep room and secondary-owner authority stable until the policy and its
-    // replay response commit. Cluster mutations lock the room first; legacy
-    // affiliation writers conflict with the exact affiliation lock below.
-    let room_owner: Option<Option<Uuid>> =
-        sqlx::query_scalar("SELECT owner_id FROM muc_rooms WHERE id=$1 FOR SHARE")
-            .bind(room_id)
-            .fetch_optional(&mut **tx)
-            .await
-            .map_err(|error| RetentionPolicyError::Internal(error.into()))?;
-    let Some(room_owner) = room_owner else {
-        return Err(RetentionPolicyError::NotFound);
-    };
-    if !actor_is_admin && room_owner != Some(actor_id) {
-        let affiliation: Option<String> = sqlx::query_scalar(
-            "SELECT affiliation FROM muc_affiliations
-             WHERE room_id=$1 AND user_id=$2 FOR SHARE",
-        )
-        .bind(room_id)
-        .bind(actor_id)
-        .fetch_optional(&mut **tx)
-        .await
-        .map_err(|error| RetentionPolicyError::Internal(error.into()))?;
-        if affiliation.as_deref() != Some("owner") {
-            return Err(RetentionPolicyError::Forbidden);
-        }
-    }
-    let old: Option<i32> = sqlx::query_scalar(
-        "SELECT retention_days FROM muc_retention_policies WHERE room_id=$1 FOR UPDATE",
+    // Migration 0202: the capability locks the actor (KEY SHARE), the room
+    // and a secondary owner affiliation (SHARE) and the policy (UPDATE), in
+    // that order, keeps that authority stable until the policy and its replay
+    // response commit, and lets only an administrator lengthen the period.
+    let applied = sqlx::query(
+        "SELECT outcome,previous_days FROM northstar_muc_retention_policy_apply($1,$2,$3,$4)",
     )
+    .bind(actor_id)
     .bind(room_id)
+    .bind(requested_days)
+    .bind(global_days)
     .fetch_optional(&mut **tx)
     .await
-    .map_err(|error| RetentionPolicyError::Internal(error.into()))?;
-    if !actor_is_admin
-        && effective_days(requested_days, global_days) > effective_days(old, global_days)
-    {
-        return Err(RetentionPolicyError::Forbidden);
-    }
-    if let Some(days) = requested_days {
-        sqlx::query(
-            "INSERT INTO muc_retention_policies(room_id,retention_days,updated_by,updated_at)
-             VALUES($1,$2,$3,clock_timestamp())
-             ON CONFLICT(room_id) DO UPDATE SET retention_days=EXCLUDED.retention_days,
-                 updated_by=EXCLUDED.updated_by,updated_at=clock_timestamp()",
-        )
-        .bind(room_id)
-        .bind(days)
-        .bind(actor_id)
-        .execute(&mut **tx)
-        .await
-        .map_err(|error| RetentionPolicyError::Internal(error.into()))?;
-    } else {
-        sqlx::query("DELETE FROM muc_retention_policies WHERE room_id=$1")
-            .bind(room_id)
-            .execute(&mut **tx)
-            .await
-            .map_err(|error| RetentionPolicyError::Internal(error.into()))?;
+    .map_err(|error| RetentionPolicyError::Internal(error.into()))?
+    .ok_or_else(|| {
+        RetentionPolicyError::Internal(anyhow::anyhow!(
+            "MUC retention policy arguments were rejected"
+        ))
+    })?;
+    let old: Option<i32> = applied.get("previous_days");
+    match applied.get::<String, _>("outcome").as_str() {
+        "applied" => {}
+        "missing" => return Err(RetentionPolicyError::NotFound),
+        _ => return Err(RetentionPolicyError::Forbidden),
     }
     sqlx::query(
         "INSERT INTO audit_log(actor_id,action,target,details,request_id)
@@ -308,7 +267,8 @@ pub(super) async fn require_admin(
     Ok(())
 }
 
-/// Take one of migration 0201's administrator-only SHARE barriers. The
+/// Take one of the administrator-only SHARE barriers (migrations 0201 and
+/// 0202). The
 /// capability itself checks that the actor is an enabled administrator, so a
 /// caller that skipped `require_admin` still takes no lock.
 pub(super) async fn admin_share_barrier(
@@ -323,6 +283,7 @@ pub(super) async fn admin_share_barrier(
         AdminShareBarrier::OfflineMessages => {
             "SELECT northstar_offline_messages_lock_table_share($1)"
         }
+        AdminShareBarrier::MucArchive => "SELECT northstar_muc_archive_lock_table_share($1)",
         AdminShareBarrier::AuditLog => "SELECT northstar_audit_log_lock_table_share($1)",
     };
     let locked: Option<bool> = sqlx::query_scalar(statement)
@@ -339,6 +300,7 @@ pub(super) async fn admin_share_barrier(
 #[derive(Clone, Copy, Debug)]
 pub(super) enum AdminShareBarrier {
     PersonalArchive,
+    MucArchive,
     OfflineMessages,
     AuditLog,
 }

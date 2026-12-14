@@ -1055,12 +1055,13 @@ BEGIN
   IF pg_catalog.has_table_privilege('northstar_runtime', 'users', 'UPDATE') THEN
     RAISE EXCEPTION 'runtime acquired direct account mutation rights';
   END IF;
-  -- Room admin lists lock affiliations, while the immutable account name is
-  -- read through the runtime role's SELECT grant.
+  -- Room admin lists read affiliations and the immutable account name through
+  -- the runtime role's SELECT grants; migration 0202 withdrew the direct
+  -- affiliation row lock.
   PERFORM users.username FROM muc_affiliations AS affiliation
     JOIN users ON users.id=affiliation.user_id
    WHERE affiliation.room_id='00000000-0000-0000-0000-000000000000'
-   ORDER BY users.username FOR SHARE OF affiliation;
+   ORDER BY users.username;
 END;
 $check_generation_lock$;
 RESET ROLE;
@@ -5514,8 +5515,10 @@ PSQL
 [[ "$immutable_history_acl_ok" == 't' ]] \
   || fail 'runtime immutable-history mutation privilege drifted'
 
+# Migration 0202 withdrew runtime INSERT on muc_archive_display_changes; its
+# SELECT-only ACL is checked with the other MUC relations below.
 display_overlay_acl_ok=$(control_psql --dbname="$database_name" --tuples-only --no-align <<'PSQL'
-SELECT pg_catalog.count(*)=2 AND pg_catalog.bool_and(
+SELECT pg_catalog.count(*)=1 AND pg_catalog.bool_and(
          pg_catalog.pg_get_userbyid(relowner)='northstar_migrator'
          AND pg_catalog.has_table_privilege('northstar_runtime',oid,'SELECT')
          AND pg_catalog.has_table_privilege('northstar_runtime',oid,'INSERT')
@@ -5531,7 +5534,7 @@ SELECT pg_catalog.count(*)=2 AND pg_catalog.bool_and(
          ))
   FROM pg_catalog.pg_class
  WHERE relnamespace='public'::pg_catalog.regnamespace AND relkind='r'
-   AND relname IN ('muc_archive_display_changes','legal_hold_export_display_cutoffs');
+   AND relname='legal_hold_export_display_cutoffs';
 PSQL
 )
 [[ "$display_overlay_acl_ok" == 't' ]] || fail '0161 display overlay relation ACL drifted'
@@ -5720,6 +5723,171 @@ control_psql --dbname="$database_name" --quiet <<'PSQL'
 DELETE FROM public.message_archive WHERE id='00000000-0000-4000-8000-00000000201a';
 DELETE FROM public.offline_messages WHERE id='00000000-0000-4000-8000-00000000201b';
 PSQL
+
+# Migration 0202: runtime keeps SELECT on the first eight MUC relations and
+# writes or locks them only through forty pinned capabilities; the origin
+# digest helper is private.  Every probe runs as runtime inside
+# BEGIN ... ROLLBACK and checks each effect in a later statement.
+muc_capability_acl_ok=$(control_psql --dbname="$database_name" \
+  --tuples-only --no-align <<'PSQL'
+SELECT pg_catalog.count(*)=40
+   AND pg_catalog.bool_and(
+     routine.prosecdef
+     AND pg_catalog.pg_get_userbyid(routine.proowner)='northstar_migrator'
+     AND routine.proconfig=ARRAY['search_path=pg_catalog, public, pg_temp']::pg_catalog.text[]
+     AND (routine.provolatile='v')=(routine.proname<>'northstar_muc_origin_digest')
+     AND pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
+         =(routine.proname<>'northstar_muc_origin_digest')
+     AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
+     AND NOT EXISTS (
+       SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
+        WHERE acl.grantee=0 OR (acl.grantee<>routine.proowner AND NOT (
+          pg_catalog.pg_get_userbyid(acl.grantee)='northstar_runtime'
+          AND acl.privilege_type='EXECUTE' AND NOT acl.is_grantable
+          AND routine.proname<>'northstar_muc_origin_digest'
+        ))
+     ))
+   AND (SELECT pg_catalog.bool_and(
+          pg_catalog.has_table_privilege('northstar_runtime',relation,'SELECT')
+          AND NOT pg_catalog.has_table_privilege('northstar_runtime',relation,'INSERT,UPDATE,DELETE,TRUNCATE'))
+          FROM pg_catalog.unnest(ARRAY[
+            'public.muc_rooms','public.muc_affiliations','public.muc_external_affiliations',
+            'public.muc_messages','public.muc_origin_admissions','public.muc_retention_policies',
+            'public.muc_archive_display_changes','public.api_muc_destroy_intents'
+          ]::pg_catalog.text[]) relation)
+  FROM pg_catalog.pg_proc routine
+ WHERE routine.oid IN (
+   'public.northstar_muc_room_reserve(uuid,text,uuid,text,bytea,text)'::pg_catalog.regprocedure,
+   'public.northstar_muc_room_set_occupant_secret(uuid,bytea)'::pg_catalog.regprocedure,
+   'public.northstar_muc_room_configure(uuid,text,bool,bool,bool,bool,bool,int4,text,text,bool,bool,bool,bool,bool,text)'::pg_catalog.regprocedure,
+   'public.northstar_muc_room_configure_incarnation(uuid,text,bool,bool,bool,bool,bool,int4,text,text,bool,bool,bool,bool,bool,uuid,int8)'::pg_catalog.regprocedure,
+   'public.northstar_muc_room_lock_configuration_owner(uuid,text)'::pg_catalog.regprocedure,
+   'public.northstar_muc_room_lock_expired_configuration(uuid)'::pg_catalog.regprocedure,
+   'public.northstar_muc_room_lock_expired_configurations(int8)'::pg_catalog.regprocedure,
+   'public.northstar_muc_room_lock_live(uuid)'::pg_catalog.regprocedure,
+   'public.northstar_muc_room_lock_temporary(uuid,uuid,int8)'::pg_catalog.regprocedure,
+   'public.northstar_muc_room_lock_live_localpart(text)'::pg_catalog.regprocedure,
+   'public.northstar_muc_room_lock_authority(uuid)'::pg_catalog.regprocedure,
+   'public.northstar_muc_room_share_archive_view(text,text,uuid)'::pg_catalog.regprocedure,
+   'public.northstar_muc_room_key_share(uuid)'::pg_catalog.regprocedure,
+   'public.northstar_mix_muc_lock_link(text,text,uuid)'::pg_catalog.regprocedure,
+   'public.northstar_muc_room_advance_sequences(uuid,bool)'::pg_catalog.regprocedure,
+   'public.northstar_muc_room_set_subject(uuid,text,text,uuid,uuid,int8)'::pg_catalog.regprocedure,
+   'public.northstar_muc_room_destroy(uuid,uuid,text,text,text,uuid)'::pg_catalog.regprocedure,
+   'public.northstar_muc_affiliation_lock(uuid,uuid,text,bool)'::pg_catalog.regprocedure,
+   'public.northstar_muc_affiliation_set(uuid,uuid,text,text,bool)'::pg_catalog.regprocedure,
+   'public.northstar_muc_affiliation_remove(uuid,uuid,text)'::pg_catalog.regprocedure,
+   'public.northstar_muc_affiliation_clear_nick(uuid,uuid,text)'::pg_catalog.regprocedure,
+   'public.northstar_muc_affiliation_register_nick(uuid,uuid,text,text,bytea)'::pg_catalog.regprocedure,
+   'public.northstar_muc_affiliation_admit_member(uuid,uuid,text)'::pg_catalog.regprocedure,
+   'public.northstar_muc_origin_digest(text,text)'::pg_catalog.regprocedure,
+   'public.northstar_muc_message_store_discussion(uuid,uuid,text,text,text,bool,text)'::pg_catalog.regprocedure,
+   'public.northstar_muc_origin_admit(uuid,text,text,uuid)'::pg_catalog.regprocedure,
+   'public.northstar_muc_message_store_origin_discussion(uuid,uuid,text,text,text,bool,text,text)'::pg_catalog.regprocedure,
+   'public.northstar_muc_origin_expire(uuid,int8)'::pg_catalog.regprocedure,
+   'public.northstar_muc_origin_share(uuid,text,text)'::pg_catalog.regprocedure,
+   'public.northstar_muc_message_store_subject(uuid,uuid,text,text,text,bool,text)'::pg_catalog.regprocedure,
+   'public.northstar_muc_archive_apply_retraction(uuid,uuid,text,text,text,text,text,uuid,text,text,text)'::pg_catalog.regprocedure,
+   'public.northstar_muc_archive_expire_before(timestamptz,int8)'::pg_catalog.regprocedure,
+   'public.northstar_muc_archive_expire_by_policy(timestamptz,int8,int8)'::pg_catalog.regprocedure,
+   'public.northstar_muc_archive_lock_record(uuid)'::pg_catalog.regprocedure,
+   'public.northstar_muc_archive_lock_table_row_exclusive()'::pg_catalog.regprocedure,
+   'public.northstar_muc_archive_lock_table_share(uuid)'::pg_catalog.regprocedure,
+   'public.northstar_muc_retention_policy_apply(uuid,uuid,int4,int8)'::pg_catalog.regprocedure,
+   'public.northstar_muc_destroy_intent_record(text,text,uuid)'::pg_catalog.regprocedure,
+   'public.northstar_muc_destroy_intent_lock(text,text,uuid)'::pg_catalog.regprocedure,
+   'public.northstar_muc_destroy_intent_remove(uuid)'::pg_catalog.regprocedure);
+PSQL
+)
+[[ "$muc_capability_acl_ok" == 't' ]] \
+  || fail '0202 MUC capabilities are not pinned runtime-only definers, or a MUC table is still writable'
+for muc_relation_column in muc_rooms:localpart muc_affiliations:affiliation \
+  muc_external_affiliations:affiliation muc_messages:nick muc_origin_admissions:room_id \
+  muc_retention_policies:room_id muc_archive_display_changes:message_id \
+  api_muc_destroy_intents:room_jid; do
+  muc_relation=${muc_relation_column%%:*}
+  muc_column=${muc_relation_column#*:}
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime raw $muc_relation insertion" \
+    "INSERT INTO public.$muc_relation DEFAULT VALUES"
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime raw $muc_relation update" \
+    "UPDATE public.$muc_relation SET $muc_column=$muc_column WHERE false"
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime raw $muc_relation deletion" \
+    "DELETE FROM public.$muc_relation WHERE false"
+  for muc_row_lock_strength in 'KEY SHARE' 'SHARE' 'UPDATE'; do
+    expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+      "runtime direct $muc_relation FOR $muc_row_lock_strength" \
+      "SELECT 1 FROM public.$muc_relation WHERE false FOR $muc_row_lock_strength"
+  done
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime $muc_relation table lock" \
+    "BEGIN; LOCK TABLE public.$muc_relation IN ROW EXCLUSIVE MODE; ROLLBACK"
+done
+muc_capability_walk_ok=$(psql_as "$runtime_role" "$runtime_password" \
+  --quiet --tuples-only --no-align <<'PSQL'
+BEGIN;
+SELECT public.northstar_muc_room_reserve(
+         '00000000-0000-4000-8000-00000000202a','ci-0202-room',
+         '00000000-0000-0000-0000-000000000012',NULL,
+         pg_catalog.decode(pg_catalog.repeat('ab',32),'hex'),'admin@ci.northstar.invalid/ci');
+SELECT public.northstar_muc_room_reserve(
+         '00000000-0000-4000-8000-00000000202b','ci-0202-room',
+         '00000000-0000-0000-0000-000000000012',NULL,
+         pg_catalog.decode(pg_catalog.repeat('ab',32),'hex'),'admin@ci.northstar.invalid/ci') IS FALSE;
+SELECT public.northstar_muc_room_reserve(
+         '00000000-0000-4000-8000-00000000202c','ci-0202-remote',NULL,'a@remote.invalid',
+         pg_catalog.decode(pg_catalog.repeat('ab',32),'hex'),'b@remote.invalid/x') IS FALSE;
+SELECT public.northstar_muc_room_reserve(
+         '00000000-0000-4000-8000-00000000202c','ci-0202-short',
+         '00000000-0000-0000-0000-000000000012',NULL,'\x00'::bytea,'admin@ci.northstar.invalid/ci') IS NULL;
+SELECT pg_catalog.count(*)=1 FROM public.muc_affiliations
+ WHERE room_id='00000000-0000-4000-8000-00000000202a' AND affiliation='owner';
+SELECT public.northstar_muc_affiliation_set('00000000-0000-4000-8000-00000000202a',
+         '00000000-0000-0000-0000-000000000013',NULL,'member',TRUE);
+SELECT public.northstar_muc_affiliation_set('00000000-0000-4000-8000-00000000202a',
+         '00000000-0000-0000-0000-000000000013','x@remote.invalid','member',TRUE) IS NULL;
+SELECT affiliation='member' FROM public.northstar_muc_affiliation_lock(
+         '00000000-0000-4000-8000-00000000202a','00000000-0000-0000-0000-000000000013',NULL,TRUE);
+SELECT public.northstar_muc_message_store_discussion('00000000-0000-4000-8000-00000000202d',
+         '00000000-0000-4000-8000-00000000202a','ci-0202-room@conference.ci.northstar.invalid/ci',
+         'ci','<message/>',FALSE,'admin@ci.northstar.invalid');
+SELECT public.northstar_muc_archive_expire_before('infinity',10000) IS NOT NULL;
+SELECT EXISTS (SELECT 1 FROM public.muc_messages WHERE id='00000000-0000-4000-8000-00000000202d');
+SELECT public.northstar_muc_archive_lock_table_share('00000000-0000-0000-0000-000000000013') IS FALSE
+   AND public.northstar_muc_archive_lock_table_share(NULL) IS NULL;
+SELECT NOT EXISTS (
+         SELECT 1 FROM pg_catalog.pg_locks lock
+          WHERE lock.pid=pg_catalog.pg_backend_pid() AND lock.locktype='relation'
+            AND lock.mode='ShareLock'
+            AND lock.relation='public.muc_messages'::pg_catalog.regclass);
+SELECT outcome='forbidden' FROM public.northstar_muc_retention_policy_apply(
+         '00000000-0000-0000-0000-000000000013','00000000-0000-4000-8000-00000000202a',30,0);
+SELECT public.northstar_muc_destroy_intent_record(
+         'ci-0202-room@conference.ci.northstar.invalid','ci-0202-room',
+         '00000000-0000-4000-8000-00000000202e') IS FALSE;
+SELECT localpart='ci-0202-room' FROM public.northstar_muc_room_destroy(
+         '00000000-0000-4000-8000-00000000202a','00000000-0000-4000-8000-00000000202e',
+         'admin@ci.northstar.invalid',NULL,NULL,
+         (SELECT room_epoch FROM public.muc_rooms WHERE id='00000000-0000-4000-8000-00000000202a'));
+SELECT destroyed_at IS NOT NULL FROM public.muc_rooms
+ WHERE id='00000000-0000-4000-8000-00000000202a';
+ROLLBACK;
+BEGIN;
+SELECT public.northstar_muc_archive_lock_table_share('00000000-0000-0000-0000-000000000012');
+SELECT EXISTS (
+         SELECT 1 FROM pg_catalog.pg_locks lock
+          WHERE lock.pid=pg_catalog.pg_backend_pid() AND lock.locktype='relation'
+            AND lock.mode='ShareLock' AND lock.granted
+            AND lock.relation='public.muc_messages'::pg_catalog.regclass);
+ROLLBACK;
+PSQL
+)
+[[ "$muc_capability_walk_ok" == $'t\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt' ]] \
+  || fail "0202 runtime MUC capabilities misbehaved: $muc_capability_walk_ok"
 
 # Migration 0162: PostgreSQL demands UPDATE for every row-locking clause, so
 # the runtime login must still be denied each direct account lock while the

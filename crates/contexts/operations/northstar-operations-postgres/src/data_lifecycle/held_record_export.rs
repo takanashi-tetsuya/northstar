@@ -354,13 +354,10 @@ pub async fn export_legal_hold_page_in_tx(
             // every pre-cutoff writer commits before snapshot_at and later
             // writers receive a later database timestamp. The tables are
             // locked in the order one LOCK TABLE list would take them;
-            // runtime reaches the two it may only read through migration
-            // 0201's administrator-only capabilities.
+            // runtime reaches the three it may only read through the
+            // administrator-only capabilities of migrations 0201 and 0202.
             admin_share_barrier(transaction, AdminShareBarrier::PersonalArchive, actor_id).await?;
-            sqlx::query("LOCK TABLE muc_messages IN SHARE MODE")
-                .execute(&mut **transaction)
-                .await
-                .map_err(|error| LegalHoldError::Internal(error.into()))?;
+            admin_share_barrier(transaction, AdminShareBarrier::MucArchive, actor_id).await?;
             admin_share_barrier(transaction, AdminShareBarrier::OfflineMessages, actor_id).await?;
             sqlx::query("LOCK TABLE abuse_report_evidence IN SHARE MODE")
                 .execute(&mut **transaction)

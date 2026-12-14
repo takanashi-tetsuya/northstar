@@ -96,6 +96,7 @@ MIGRATIONS = {
     "0199": ROOT / "migrations/0199_sm_suspended_helpers_private.sql",
     "0200": ROOT / "migrations/0200_table_lock_capabilities.sql",
     "0201": ROOT / "migrations/0201_message_capability_tightening.sql",
+    "0202": ROOT / "migrations/0202_muc_capabilities.sql",
     "0189": ROOT / "migrations/0189_admin_service_message_claim_purge_index.sql",
 }
 
@@ -206,7 +207,7 @@ REPLACEMENT_HARDENING_SUCCESSORS = {
 
 ROW = re.compile(
     r"^\s*\('([^']+\([^']*\))','(runtime|storage|command|private)',"
-    r"'(baseline-0111|0112|0113|0114|0126|0127|0128|0131|0144|0145|0146|0149|0150|0151|0153|0154|0155|0156|0157|0161|0162|0170|0171|0173|0174|0175|0176|0177|0178|0179|0180|0181|0182|0183|0184|0185|0187|0188|0193|0194|0196|0197|0198|0200|0201)'\)[,;]\s*$",
+    r"'(baseline-0111|0112|0113|0114|0126|0127|0128|0131|0144|0145|0146|0149|0150|0151|0153|0154|0155|0156|0157|0161|0162|0170|0171|0173|0174|0175|0176|0177|0178|0179|0180|0181|0182|0183|0184|0185|0187|0188|0193|0194|0196|0197|0198|0200|0201|0202)'\)[,;]\s*$",
     re.MULTILINE,
 )
 RELATION_ROW = re.compile(
@@ -1038,7 +1039,7 @@ by_workload = {
 }
 by_origin = {
     origin: {signature for signature, _, row_origin in rows if row_origin == origin}
-    for origin in ("baseline-0111", "0112", "0113", "0114", "0126", "0127", "0128", "0131", "0144", "0145", "0146", "0149", "0150", "0151", "0153", "0154", "0155", "0156", "0157", "0161", "0162", "0170", "0171", "0173", "0174", "0175", "0176", "0177", "0178", "0179", "0180", "0181", "0182", "0183", "0184", "0185", "0187", "0188", "0193", "0194", "0196", "0197", "0198", "0200", "0201")
+    for origin in ("baseline-0111", "0112", "0113", "0114", "0126", "0127", "0128", "0131", "0144", "0145", "0146", "0149", "0150", "0151", "0153", "0154", "0155", "0156", "0157", "0161", "0162", "0170", "0171", "0173", "0174", "0175", "0176", "0177", "0178", "0179", "0180", "0181", "0182", "0183", "0184", "0185", "0187", "0188", "0193", "0194", "0196", "0197", "0198", "0200", "0201", "0202")
 }
 
 # The table's CHECK constraint is what a live database enforces, so it must
@@ -1432,6 +1433,57 @@ for retired in (
     if retired in manifest_signatures:
         fail(f"migration 0201 dropped {retired}; it must leave the manifest")
 
+# Migration 0202: MUC slice one.  Runtime keeps SELECT on the eight MUC
+# relations and writes or locks them only through these capabilities.
+MUC_CAPABILITIES = {
+    "northstar_muc_room_reserve(uuid,text,uuid,text,bytea,text)",
+    "northstar_muc_room_set_occupant_secret(uuid,bytea)",
+    "northstar_muc_room_configure(uuid,text,bool,bool,bool,bool,bool,int4,text,text,bool,bool,bool,bool,bool,text)",
+    "northstar_muc_room_configure_incarnation(uuid,text,bool,bool,bool,bool,bool,int4,text,text,bool,bool,bool,bool,bool,uuid,int8)",
+    "northstar_muc_room_lock_configuration_owner(uuid,text)",
+    "northstar_muc_room_lock_expired_configuration(uuid)",
+    "northstar_muc_room_lock_expired_configurations(int8)",
+    "northstar_muc_room_lock_live(uuid)",
+    "northstar_muc_room_lock_temporary(uuid,uuid,int8)",
+    "northstar_muc_room_lock_live_localpart(text)",
+    "northstar_muc_room_lock_authority(uuid)",
+    "northstar_muc_room_share_archive_view(text,text,uuid)",
+    "northstar_muc_room_key_share(uuid)",
+    "northstar_mix_muc_lock_link(text,text,uuid)",
+    "northstar_muc_room_advance_sequences(uuid,bool)",
+    "northstar_muc_room_set_subject(uuid,text,text,uuid,uuid,int8)",
+    "northstar_muc_room_destroy(uuid,uuid,text,text,text,uuid)",
+    "northstar_muc_affiliation_lock(uuid,uuid,text,bool)",
+    "northstar_muc_affiliation_set(uuid,uuid,text,text,bool)",
+    "northstar_muc_affiliation_remove(uuid,uuid,text)",
+    "northstar_muc_affiliation_clear_nick(uuid,uuid,text)",
+    "northstar_muc_affiliation_register_nick(uuid,uuid,text,text,bytea)",
+    "northstar_muc_affiliation_admit_member(uuid,uuid,text)",
+    "northstar_muc_origin_digest(text,text)",
+    "northstar_muc_message_store_discussion(uuid,uuid,text,text,text,bool,text)",
+    "northstar_muc_origin_admit(uuid,text,text,uuid)",
+    "northstar_muc_message_store_origin_discussion(uuid,uuid,text,text,text,bool,text,text)",
+    "northstar_muc_origin_expire(uuid,int8)",
+    "northstar_muc_origin_share(uuid,text,text)",
+    "northstar_muc_message_store_subject(uuid,uuid,text,text,text,bool,text)",
+    "northstar_muc_archive_apply_retraction(uuid,uuid,text,text,text,text,text,uuid,text,text,text)",
+    "northstar_muc_archive_expire_before(timestamptz,int8)",
+    "northstar_muc_archive_expire_by_policy(timestamptz,int8,int8)",
+    "northstar_muc_archive_lock_record(uuid)",
+    "northstar_muc_archive_lock_table_row_exclusive()",
+    "northstar_muc_archive_lock_table_share(uuid)",
+    "northstar_muc_retention_policy_apply(uuid,uuid,int4,int8)",
+    "northstar_muc_destroy_intent_record(text,text,uuid)",
+    "northstar_muc_destroy_intent_lock(text,text,uuid)",
+    "northstar_muc_destroy_intent_remove(uuid)",
+}
+require_exact("MUC capability introduction", by_origin["0202"], MUC_CAPABILITIES)
+MUC_PRIVATE_CAPABILITIES = {"northstar_muc_origin_digest(text,text)"}
+if not MUC_PRIVATE_CAPABILITIES <= by_workload["private"]:
+    fail("the MUC origin digest helper must stay private")
+if not MUC_CAPABILITIES - MUC_PRIVATE_CAPABILITIES <= by_workload["runtime"]:
+    fail("MUC capabilities must remain in the runtime capability partition")
+
 if "northstar_session_cleanup_live(int8)" not in by_origin["0114"]:
     fail("SM cleanup callable identity must retain its 0114 introduction origin")
 if "northstar_session_cleanup_live(int8)" not in by_workload["runtime"]:
@@ -1562,16 +1614,23 @@ for relation_name, expected_acl in {
     # northstar_personal_archive_apply_display.
     "personal_archive_display_changes": (True, False, False, False),
     "public_registration_admissions": (True, False, False, False),
+    # Migration 0202: MUC slice one is SELECT-only for runtime.
+    "muc_rooms": (True, False, False, False),
+    "muc_affiliations": (True, False, False, False),
+    "muc_external_affiliations": (True, False, False, False),
+    "muc_messages": (True, False, False, False),
+    "muc_origin_admissions": (True, False, False, False),
+    "muc_retention_policies": (True, False, False, False),
+    "muc_archive_display_changes": (True, False, False, False),
+    "api_muc_destroy_intents": (True, False, False, False),
 }.items():
     if relation_manifest.get(relation_name, ())[:4] != expected_acl:
         fail(f"least-privilege runtime ACL drifted for {relation_name}")
 
-for relation_name in (
-    "muc_archive_display_changes",
-    "legal_hold_export_display_cutoffs",
-):
-    if relation_manifest.get(relation_name) != (True, True, False, False, "0161"):
-        fail(f"0161 runtime ACL or origin drifted for {relation_name}")
+if relation_manifest.get("legal_hold_export_display_cutoffs") != (True, True, False, False, "0161"):
+    fail("0161 runtime ACL or origin drifted for legal_hold_export_display_cutoffs")
+if relation_manifest.get("muc_archive_display_changes") != (True, False, False, False, "0161"):
+    fail("0202 runtime ACL or origin drifted for muc_archive_display_changes")
 if relation_manifest.get("personal_archive_display_changes") != (True, False, False, False, "0161"):
     fail("0201 runtime ACL or origin drifted for personal_archive_display_changes")
 

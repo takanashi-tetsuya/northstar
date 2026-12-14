@@ -358,22 +358,10 @@ async fn lock_room(
     room_id: Uuid,
 ) -> Result<Option<RoomAuthority>> {
     // Evaluate the volatile deadline after any wait for the room row.
-    let row = sqlx::query(
-        "WITH locked_room AS MATERIALIZED (
-             SELECT room_epoch,config_version,configuration_state,configuration_owner_jid,
-                    configuration_expires_at,destroyed_at,members_only,moderated,
-                    non_anonymous,allow_registration,allow_invites,allow_subject_change,
-                    logging_enabled,max_occupants
-               FROM muc_rooms WHERE id=$1 FOR UPDATE
-         )
-         SELECT *, destroyed_at IS NOT NULL AS destroyed,
-                COALESCE(configuration_expires_at<=clock_timestamp(),FALSE)
-                    AS configuration_expired
-           FROM locked_room",
-    )
-    .bind(room_id)
-    .fetch_optional(&mut **tx)
-    .await?;
+    let row = sqlx::query("SELECT * FROM northstar_muc_room_lock_authority($1)")
+        .bind(room_id)
+        .fetch_optional(&mut **tx)
+        .await?;
     Ok(row.map(|row| RoomAuthority {
         room_epoch: row.get("room_epoch"),
         config_version: row.get("config_version"),
@@ -733,12 +721,8 @@ async fn allocate_room_epochs(
     occupancy: bool,
 ) -> Result<(Option<i64>, i64)> {
     let row = sqlx::query(
-        "UPDATE muc_rooms SET
-             next_occupancy_epoch=next_occupancy_epoch + CASE WHEN $2 THEN 1 ELSE 0 END,
-             next_event_sequence=next_event_sequence+1
-          WHERE id=$1 AND destroyed_at IS NULL
-          RETURNING CASE WHEN $2 THEN next_occupancy_epoch-1 ELSE NULL END AS occupancy_epoch,
-                    next_event_sequence-1 AS event_sequence",
+        "SELECT occupancy_epoch,event_sequence
+           FROM northstar_muc_room_advance_sequences($1,$2)",
     )
     .bind(room_id)
     .bind(occupancy)
@@ -753,24 +737,24 @@ async fn affiliation_in_tx(
     principal: &ClusterMucPrincipal,
 ) -> Result<Option<String>> {
     match principal {
-        ClusterMucPrincipal::Local { user_id, .. } => sqlx::query_scalar(
-            "SELECT affiliation FROM muc_affiliations
-              WHERE room_id=$1 AND user_id=$2 FOR SHARE",
-        )
-        .bind(room_id)
-        .bind(user_id)
-        .fetch_optional(&mut **tx)
-        .await
-        .map_err(Into::into),
-        ClusterMucPrincipal::Federated { bare_jid, .. } => sqlx::query_scalar(
-            "SELECT affiliation FROM muc_external_affiliations
-              WHERE room_id=$1 AND jid=$2 FOR SHARE",
-        )
-        .bind(room_id)
-        .bind(bare_jid)
-        .fetch_optional(&mut **tx)
-        .await
-        .map_err(Into::into),
+        ClusterMucPrincipal::Local { user_id, .. } => {
+            crate::muc::lock_affiliation(
+                tx,
+                room_id,
+                crate::muc::AffiliationPrincipal::Local(*user_id),
+                crate::muc::AffiliationLock::Shared,
+            )
+            .await
+        }
+        ClusterMucPrincipal::Federated { bare_jid, .. } => {
+            crate::muc::lock_affiliation(
+                tx,
+                room_id,
+                crate::muc::AffiliationPrincipal::Federated(bare_jid),
+                crate::muc::AffiliationLock::Shared,
+            )
+            .await
+        }
     }
 }
 

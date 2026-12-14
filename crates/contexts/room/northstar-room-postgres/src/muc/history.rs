@@ -172,7 +172,7 @@ async fn lock_muc_actor_authority_with_addresses(
     let room = sqlx::query(
         "SELECT room_epoch,members_only,destroyed_at,configuration_state,
                 logging_enabled,allow_subject_change
-           FROM muc_rooms WHERE id=$1 FOR UPDATE",
+           FROM northstar_muc_room_lock_authority($1)",
     )
     .bind(room_id)
     .fetch_optional(&mut **transaction)
@@ -223,13 +223,12 @@ async fn lock_muc_actor_authority_with_addresses(
 
     let (current_affiliation, principal_matches) = match &authority.principal {
         MucActorPrincipal::Local { user_id, .. } => {
-            let affiliation: Option<String> = sqlx::query_scalar(
-                "SELECT affiliation FROM muc_affiliations
-                  WHERE room_id=$1 AND user_id=$2 FOR UPDATE",
+            let affiliation: Option<String> = crate::muc::lock_affiliation(
+                transaction,
+                room_id,
+                crate::muc::AffiliationPrincipal::Local(*user_id),
+                crate::muc::AffiliationLock::Exclusive,
             )
-            .bind(room_id)
-            .bind(user_id)
-            .fetch_optional(&mut **transaction)
             .await?;
             (affiliation.unwrap_or_else(|| "none".to_owned()), true)
         }
@@ -246,13 +245,13 @@ async fn lock_muc_actor_authority_with_addresses(
             let authenticated_domain = prepare_domainpart(authenticated_domain)?;
             let principal_matches = *bare_jid == authority.actor_scope
                 && principal.domainpart() == authenticated_domain;
-            let affiliation: Option<String> = sqlx::query_scalar(
-                "SELECT affiliation FROM muc_external_affiliations
-                  WHERE room_id=$1 AND jid=$2 FOR UPDATE",
+            let principal = principal.to_string();
+            let affiliation = crate::muc::lock_affiliation(
+                transaction,
+                room_id,
+                crate::muc::AffiliationPrincipal::Federated(&principal),
+                crate::muc::AffiliationLock::Exclusive,
             )
-            .bind(room_id)
-            .bind(principal.to_string())
-            .fetch_optional(&mut **transaction)
             .await?;
             (
                 affiliation.unwrap_or_else(|| "none".to_owned()),
@@ -411,11 +410,8 @@ pub(crate) async fn admit_muc_discussion_live(
 
     let Some(origin_id) = message.origin_id else {
         if archived {
-            sqlx::query(
-                "INSERT INTO muc_messages
-                 (id, room_id, sender_jid, nick, stanza, encrypted, message_kind, actor_scope,
-                  created_at)
-                 VALUES ($1, $2, $3, $4, $5, $6, 'discussion', $7, clock_timestamp())",
+            let stored: Option<bool> = sqlx::query_scalar(
+                "SELECT northstar_muc_message_store_discussion($1,$2,$3,$4,$5,$6,$7)",
             )
             .bind(message.id)
             .bind(message.room_id)
@@ -424,37 +420,28 @@ pub(crate) async fn admit_muc_discussion_live(
             .bind(message.stanza)
             .bind(message.encrypted)
             .bind(&actor_scope)
-            .execute(&mut *transaction)
+            .fetch_one(&mut *transaction)
             .await?;
+            stored.context("MUC discussion archive arguments were rejected")?;
         }
         let audience =
             live_audience::capture(&mut transaction, message.room_id, &message.authority).await?;
         return commit_muc_discussion(transaction, request, fresh, audience).await;
     };
     validate_origin_id(origin_id)?;
-    let digest = muc_origin_digest(&actor_scope, origin_id);
-    let inserted = sqlx::query(
-        "INSERT INTO muc_origin_admissions
-         (room_id, origin_digest, actor_scope, origin_id, stanza_id)
-         VALUES ($1, $2, $3, $4, $5)
-         ON CONFLICT (room_id, origin_digest) DO NOTHING",
-    )
-    .bind(message.room_id)
-    .bind(&digest)
-    .bind(&actor_scope)
-    .bind(origin_id)
-    .bind(message.id)
-    .execute(&mut *transaction)
-    .await?
-    .rows_affected()
-        == 1;
+    let inserted: Option<bool> =
+        sqlx::query_scalar("SELECT northstar_muc_origin_admit($1,$2,$3,$4)")
+            .bind(message.room_id)
+            .bind(&actor_scope)
+            .bind(origin_id)
+            .bind(message.id)
+            .fetch_one(&mut *transaction)
+            .await?;
+    let inserted = inserted.context("MUC origin-id admission arguments were rejected")?;
     if inserted {
         if archived {
-            sqlx::query(
-                "INSERT INTO muc_messages
-                 (id, room_id, sender_jid, nick, stanza, encrypted, message_kind,
-                  actor_scope, origin_id, origin_digest, created_at)
-                 VALUES ($1, $2, $3, $4, $5, $6, 'discussion', $7, $8, $9, clock_timestamp())",
+            let stored: Option<bool> = sqlx::query_scalar(
+                "SELECT northstar_muc_message_store_origin_discussion($1,$2,$3,$4,$5,$6,$7,$8)",
             )
             .bind(message.id)
             .bind(message.room_id)
@@ -464,28 +451,21 @@ pub(crate) async fn admit_muc_discussion_live(
             .bind(message.encrypted)
             .bind(&actor_scope)
             .bind(origin_id)
-            .bind(&digest)
-            .execute(&mut *transaction)
+            .fetch_one(&mut *transaction)
             .await?;
+            anyhow::ensure!(
+                stored == Some(true),
+                "MUC origin-id discussion did not match its admission"
+            );
         }
         if message.retention_days > 0 {
-            sqlx::query(
-                "WITH expired AS MATERIALIZED (
-                     SELECT origin_digest FROM muc_origin_admissions
-                     WHERE room_id=$1
-                       AND created_at < NOW() - ($2 * INTERVAL '1 day')
-                     ORDER BY created_at, origin_digest
-                     LIMIT 1000 FOR UPDATE SKIP LOCKED
-                 )
-                 DELETE FROM muc_origin_admissions admission
-                 USING expired
-                 WHERE admission.room_id=$1
-                   AND admission.origin_digest=expired.origin_digest",
-            )
-            .bind(message.room_id)
-            .bind(message.retention_days)
-            .execute(&mut *transaction)
-            .await?;
+            // Admissions keep at least a day; longer periods than the
+            // database bound expire nothing that could exist.
+            sqlx::query("SELECT northstar_muc_origin_expire($1,$2)")
+                .bind(message.room_id)
+                .bind(message.retention_days.min(36_500))
+                .execute(&mut *transaction)
+                .await?;
         }
         let audience =
             live_audience::capture(&mut transaction, message.room_id, &message.authority).await?;
@@ -493,12 +473,11 @@ pub(crate) async fn admit_muc_discussion_live(
     }
 
     let existing = sqlx::query(
-        "SELECT stanza_id, actor_scope, origin_id FROM muc_origin_admissions
-         WHERE room_id=$1 AND origin_digest=$2
-         FOR SHARE",
+        "SELECT stanza_id, actor_scope, origin_id FROM northstar_muc_origin_share($1,$2,$3)",
     )
     .bind(message.room_id)
-    .bind(&digest)
+    .bind(&actor_scope)
+    .bind(origin_id)
     .fetch_optional(&mut *transaction)
     .await?;
     let Some(existing) = existing else {
@@ -588,41 +567,36 @@ pub async fn set_local_muc_subject(
         transaction.rollback().await?;
         return Ok(MucSubjectOutcome::Unauthorized);
     }
-    let changed = sqlx::query(
-        "UPDATE muc_rooms
-         SET subject=$2, subject_set_by=$3, subject_stanza_id=$4,
-             subject_changed_at=clock_timestamp()
-         WHERE id=$1 AND room_epoch=$5 AND destroyed_at IS NULL",
-    )
-    .bind(mutation.room_id)
-    .bind(mutation.subject)
-    .bind(&actor_scope)
-    .bind(mutation.stanza_id)
-    .bind(authority.expected_room_epoch)
-    .execute(&mut *transaction)
-    .await?
-    .rows_affected()
-        == 1;
+    let changed: Option<bool> =
+        sqlx::query_scalar("SELECT northstar_muc_room_set_subject($1,$2,$3,$4,$5,NULL)")
+            .bind(mutation.room_id)
+            .bind(mutation.subject)
+            .bind(&actor_scope)
+            .bind(mutation.stanza_id)
+            .bind(authority.expected_room_epoch)
+            .fetch_one(&mut *transaction)
+            .await?;
+    let changed = changed.context("MUC subject arguments were rejected")?;
     if !changed {
         transaction.rollback().await?;
         return Ok(MucSubjectOutcome::Stale);
     }
     if let Some(stanza) = archive_stanza {
-        sqlx::query(
-            "INSERT INTO muc_messages
-             (id, room_id, sender_jid, nick, stanza, encrypted, message_kind, actor_scope,
-              created_at)
-             VALUES ($1, $2, $3, $4, $5, $6, 'subject', $7, clock_timestamp())",
-        )
-        .bind(mutation.stanza_id)
-        .bind(mutation.room_id)
-        .bind(sender_jid)
-        .bind(mutation.nick)
-        .bind(stanza)
-        .bind(mutation.encrypted)
-        .bind(actor_scope)
-        .execute(&mut *transaction)
-        .await?;
+        let stored: Option<bool> =
+            sqlx::query_scalar("SELECT northstar_muc_message_store_subject($1,$2,$3,$4,$5,$6,$7)")
+                .bind(mutation.stanza_id)
+                .bind(mutation.room_id)
+                .bind(sender_jid)
+                .bind(mutation.nick)
+                .bind(stanza)
+                .bind(mutation.encrypted)
+                .bind(actor_scope)
+                .fetch_one(&mut *transaction)
+                .await?;
+        anyhow::ensure!(
+            stored == Some(true),
+            "MUC subject archive row already exists or is not the current subject"
+        );
     }
     transaction.commit().await?;
     Ok(MucSubjectOutcome::Applied)
@@ -671,10 +645,6 @@ async fn retract_muc_message_once(
             "MUC retraction reason exceeds 4096 bytes"
         );
     }
-    let action_kind = match mutation.kind {
-        MucRetractionKind::Author => "retraction",
-        MucRetractionKind::Moderator => "moderation",
-    };
 
     let mut transaction = pool.begin().await?;
     sqlx::query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
@@ -724,114 +694,45 @@ async fn retract_muc_message_once(
         return Ok((MucRetractionOutcome::Unauthorized, None));
     }
 
-    let target = sqlx::query_scalar::<_, Uuid>(
-        "SELECT id FROM muc_messages
-          WHERE room_id=$1 AND id=$2 AND message_kind='discussion'
-            AND retracted_at IS NULL FOR UPDATE",
+    // The capability locks the original, re-reads it in a new statement,
+    // rewrites it (or, when held, writes a display overlay) and archives the
+    // action in one call.
+    let applied: Option<String> = sqlx::query_scalar(
+        "SELECT northstar_muc_archive_apply_retraction($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)",
     )
     .bind(mutation.room_id)
     .bind(mutation.target_id)
-    .fetch_optional(&mut *transaction)
+    .bind(mutation.expected_stanza)
+    .bind(mutation.tombstone)
+    .bind(match mutation.kind {
+        MucRetractionKind::Author => "author",
+        MucRetractionKind::Moderator => "moderator",
+    })
+    .bind(&actor_scope)
+    .bind(mutation.reason)
+    .bind(mutation.action_id)
+    .bind(&sender_jid)
+    .bind(mutation.nick)
+    .bind(mutation.action_stanza)
+    .fetch_one(&mut *transaction)
     .await?;
-    if target.is_none() {
-        transaction.rollback().await?;
-        return Ok((MucRetractionOutcome::Conflict, None));
-    }
-    let target = sqlx::query(
-        "SELECT a.stanza,a.actor_scope,
-                (EXISTS (
-                    SELECT 1 FROM legal_hold_muc_archives l
-                    JOIN legal_holds h ON h.id=l.hold_id
-                    WHERE l.message_id=a.id AND h.released_at IS NULL
-                ) OR EXISTS (
-                    SELECT 1 FROM legal_hold_scopes s
-                    JOIN legal_holds h ON h.id=s.hold_id
-                    WHERE s.scope_type='muc_archive_room'
-                      AND s.subject_id=a.room_id AND h.released_at IS NULL
-                )) AS held
-         FROM muc_messages a
-         WHERE a.room_id=$1 AND a.id=$2
-           AND NOT EXISTS (SELECT 1 FROM muc_archive_display_changes d WHERE d.message_id=a.id)",
-    )
-    .bind(mutation.room_id)
-    .bind(mutation.target_id)
-    .fetch_optional(&mut *transaction)
-    .await?;
-    let Some(target) = target else {
-        transaction.rollback().await?;
-        return Ok((MucRetractionOutcome::Conflict, None));
-    };
-    if target.get::<String, _>("stanza") != mutation.expected_stanza
-        || (mutation.kind == MucRetractionKind::Author
-            && target.get::<Option<String>, _>("actor_scope").as_deref()
-                != Some(actor_scope.as_str()))
-    {
-        transaction.rollback().await?;
-        let outcome = if mutation.kind == MucRetractionKind::Author {
-            MucRetractionOutcome::Unauthorized
-        } else {
-            MucRetractionOutcome::Conflict
-        };
-        return Ok((outcome, None));
-    }
-
-    if target.get::<bool, _>("held") {
-        let change_kind = match mutation.kind {
-            MucRetractionKind::Author => "muc_retraction",
-            MucRetractionKind::Moderator => "muc_moderation",
-        };
-        sqlx::query(
-            "INSERT INTO muc_archive_display_changes
-                (message_id,display_stanza,change_kind,actor_bare_jid,action_id,reason)
-             VALUES ($1,$2,$3,$4,$5,$6)",
-        )
-        .bind(mutation.target_id)
-        .bind(mutation.tombstone)
-        .bind(change_kind)
-        .bind(&actor_scope)
-        .bind(mutation.action_id)
-        .bind(mutation.reason)
-        .execute(&mut *transaction)
-        .await?;
-    } else {
-        let changed = sqlx::query(
-            "UPDATE muc_messages
-             SET stanza=$4, encrypted=FALSE, retracted_at=NOW(), retracted_by=$5,
-                 retraction_reason=$6, retraction_action_id=$7
-             WHERE room_id=$1 AND id=$2 AND stanza=$3
-               AND message_kind='discussion' AND retracted_at IS NULL",
-        )
-        .bind(mutation.room_id)
-        .bind(mutation.target_id)
-        .bind(mutation.expected_stanza)
-        .bind(mutation.tombstone)
-        .bind(&actor_scope)
-        .bind(mutation.reason)
-        .bind(mutation.action_id)
-        .execute(&mut *transaction)
-        .await?
-        .rows_affected()
-            == 1;
-        if !changed {
+    match applied.as_deref() {
+        Some("replaced" | "overlay") => {}
+        Some("mismatch") => {
+            transaction.rollback().await?;
+            let outcome = if mutation.kind == MucRetractionKind::Author {
+                MucRetractionOutcome::Unauthorized
+            } else {
+                MucRetractionOutcome::Conflict
+            };
+            return Ok((outcome, None));
+        }
+        Some("missing") => {
             transaction.rollback().await?;
             return Ok((MucRetractionOutcome::Conflict, None));
         }
+        _ => anyhow::bail!("MUC retraction arguments were rejected"),
     }
-    sqlx::query(
-        "INSERT INTO muc_messages
-         (id, room_id, sender_jid, nick, stanza, encrypted, message_kind, actor_scope,
-          created_at)
-         VALUES ($1, $2, $3, $4, $5, FALSE, $6, $7, clock_timestamp())",
-    )
-    .bind(mutation.action_id)
-    .bind(mutation.room_id)
-    .bind(sender_jid)
-    .bind(mutation.nick)
-    .bind(mutation.action_stanza)
-    .bind(action_kind)
-    .bind(actor_scope)
-    .execute(&mut *transaction)
-    .await?;
     let audience =
         live_audience::capture(&mut transaction, mutation.room_id, &mutation.authority).await?;
     transaction.commit().await?;

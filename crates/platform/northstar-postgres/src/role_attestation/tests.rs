@@ -359,6 +359,59 @@ fn embedded_capability_manifest_is_complete_and_partitioned() {
             .unwrap_or_else(|| panic!("tightened message capability {signature} is absent"));
         assert_eq!(workloads[index], "runtime");
     }
+    for signature in [
+        "northstar_muc_room_reserve(uuid,text,uuid,text,bytea,text)",
+        "northstar_muc_room_set_occupant_secret(uuid,bytea)",
+        "northstar_muc_room_configure(uuid,text,bool,bool,bool,bool,bool,int4,text,text,bool,bool,bool,bool,bool,text)",
+        "northstar_muc_room_configure_incarnation(uuid,text,bool,bool,bool,bool,bool,int4,text,text,bool,bool,bool,bool,bool,uuid,int8)",
+        "northstar_muc_room_lock_configuration_owner(uuid,text)",
+        "northstar_muc_room_lock_expired_configuration(uuid)",
+        "northstar_muc_room_lock_expired_configurations(int8)",
+        "northstar_muc_room_lock_live(uuid)",
+        "northstar_muc_room_lock_temporary(uuid,uuid,int8)",
+        "northstar_muc_room_lock_live_localpart(text)",
+        "northstar_muc_room_lock_authority(uuid)",
+        "northstar_muc_room_share_archive_view(text,text,uuid)",
+        "northstar_muc_room_key_share(uuid)",
+        "northstar_mix_muc_lock_link(text,text,uuid)",
+        "northstar_muc_room_advance_sequences(uuid,bool)",
+        "northstar_muc_room_set_subject(uuid,text,text,uuid,uuid,int8)",
+        "northstar_muc_room_destroy(uuid,uuid,text,text,text,uuid)",
+        "northstar_muc_affiliation_lock(uuid,uuid,text,bool)",
+        "northstar_muc_affiliation_set(uuid,uuid,text,text,bool)",
+        "northstar_muc_affiliation_remove(uuid,uuid,text)",
+        "northstar_muc_affiliation_clear_nick(uuid,uuid,text)",
+        "northstar_muc_affiliation_register_nick(uuid,uuid,text,text,bytea)",
+        "northstar_muc_affiliation_admit_member(uuid,uuid,text)",
+        "northstar_muc_origin_digest(text,text)",
+        "northstar_muc_message_store_discussion(uuid,uuid,text,text,text,bool,text)",
+        "northstar_muc_origin_admit(uuid,text,text,uuid)",
+        "northstar_muc_message_store_origin_discussion(uuid,uuid,text,text,text,bool,text,text)",
+        "northstar_muc_origin_expire(uuid,int8)",
+        "northstar_muc_origin_share(uuid,text,text)",
+        "northstar_muc_message_store_subject(uuid,uuid,text,text,text,bool,text)",
+        "northstar_muc_archive_apply_retraction(uuid,uuid,text,text,text,text,text,uuid,text,text,text)",
+        "northstar_muc_archive_expire_before(timestamptz,int8)",
+        "northstar_muc_archive_expire_by_policy(timestamptz,int8,int8)",
+        "northstar_muc_archive_lock_record(uuid)",
+        "northstar_muc_archive_lock_table_row_exclusive()",
+        "northstar_muc_archive_lock_table_share(uuid)",
+        "northstar_muc_retention_policy_apply(uuid,uuid,int4,int8)",
+        "northstar_muc_destroy_intent_record(text,text,uuid)",
+        "northstar_muc_destroy_intent_lock(text,text,uuid)",
+        "northstar_muc_destroy_intent_remove(uuid)",
+    ] {
+        let index = signatures
+            .iter()
+            .position(|candidate| candidate == signature)
+            .unwrap_or_else(|| panic!("MUC capability {signature} is absent"));
+        let expected = if signature == "northstar_muc_origin_digest(text,text)" {
+            "private"
+        } else {
+            "runtime"
+        };
+        assert_eq!(workloads[index], expected);
+    }
     for retired in [
         "northstar_offline_messages_clear()",
         "northstar_personal_archive_lock_table_share()",
@@ -433,11 +486,6 @@ fn embedded_runtime_relation_manifest_is_complete_and_exact() {
             "0161",
         ),
         (
-            "muc_archive_display_changes",
-            [true, true, false, false],
-            "0161",
-        ),
-        (
             "legal_hold_export_display_cutoffs",
             [true, true, false, false],
             "0161",
@@ -470,6 +518,31 @@ fn embedded_runtime_relation_manifest_is_complete_and_exact() {
         ),
         ("offline_messages", [true, false, false, false], "0001"),
         ("message_archive", [true, false, false, false], "0001"),
+        // Migration 0202: MUC slice one is SELECT-only for runtime.
+        ("muc_rooms", [true, false, false, false], "0001"),
+        ("muc_affiliations", [true, false, false, false], "0004"),
+        ("muc_messages", [true, false, false, false], "0004"),
+        (
+            "muc_external_affiliations",
+            [true, false, false, false],
+            "0027",
+        ),
+        ("muc_origin_admissions", [true, false, false, false], "0049"),
+        (
+            "api_muc_destroy_intents",
+            [true, false, false, false],
+            "0062",
+        ),
+        (
+            "muc_retention_policies",
+            [true, false, false, false],
+            "0087",
+        ),
+        (
+            "muc_archive_display_changes",
+            [true, false, false, false],
+            "0161",
+        ),
     ] {
         let index = manifest
             .relation_names
@@ -540,8 +613,8 @@ fn embedded_migration_ledger_is_complete_and_preserves_intentional_gaps() {
     // The ledger has one intentional historical gap (0021).  Keep this
     // assertion exact so adding a migration requires reviewing both the
     // embedded capability manifest and its attestation expectation.
-    assert_eq!(manifest.versions.last(), Some(&201));
-    assert_eq!(manifest.versions.len(), 200);
+    assert_eq!(manifest.versions.last(), Some(&202));
+    assert_eq!(manifest.versions.len(), 201);
     assert!(!manifest.versions.contains(&21));
     assert!(manifest
         .checksum_hex

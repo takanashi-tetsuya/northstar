@@ -98,16 +98,14 @@ pub async fn mam_room_occupant_id_secret_in_transaction(
     // same snapshot that produces the authorized archive capability.
     let mut secret = vec![0_u8; 32];
     rand::thread_rng().fill_bytes(&mut secret);
-    let updated = sqlx::query(
-        "UPDATE muc_rooms SET occupant_id_secret=$2
-          WHERE id=$1 AND occupant_id_secret IS NULL",
-    )
-    .bind(room_id)
-    .bind(&secret)
-    .execute(&mut **transaction)
-    .await?;
+    let updated: Option<bool> =
+        sqlx::query_scalar("SELECT northstar_muc_room_set_occupant_secret($1,$2)")
+            .bind(room_id)
+            .bind(&secret)
+            .fetch_one(&mut **transaction)
+            .await?;
     anyhow::ensure!(
-        updated.rows_affected() == 1,
+        updated == Some(true),
         "MAM room occupant-id secret changed during snapshot authorization"
     );
     Ok(secret)
@@ -264,20 +262,18 @@ pub async fn authorize_federated_mam_room_in_transaction(
         viewer.localpart().is_some() && viewer.resourcepart().is_some(),
         "federated MAM viewer must be a user full JID"
     );
-    let statement = format!(
-        "SELECT r.id,r.room_epoch,r.localpart,r.members_only,r.non_anonymous,r.password_hash,
-                r.occupant_id_secret
-           FROM muc_rooms r
-          WHERE r.localpart=$1 AND r.id=$3 AND r.destroyed_at IS NULL
-            AND {MAM_CONFIGURATION_VISIBLE}
-          FOR SHARE"
-    );
-    let row = sqlx::query(sqlx::AssertSqlSafe(statement.as_str()))
-        .bind(localpart)
-        .bind(&authority.full_jid)
-        .bind(expected_room_id)
-        .fetch_optional(&mut **transaction)
-        .await?;
+    // The capability applies the same configuration visibility rule as
+    // MAM_CONFIGURATION_VISIBLE before taking the shared lock.
+    let row = sqlx::query(
+        "SELECT id,room_epoch,localpart,members_only,non_anonymous,password_hash,
+                occupant_id_secret
+           FROM northstar_muc_room_share_archive_view($1,$2,$3)",
+    )
+    .bind(localpart)
+    .bind(&authority.full_jid)
+    .bind(expected_room_id)
+    .fetch_optional(&mut **transaction)
+    .await?;
     let Some(row) = row else {
         return Ok(MamRoomReadOutcome::Missing);
     };
@@ -285,13 +281,13 @@ pub async fn authorize_federated_mam_room_in_transaction(
 
     // The caller already holds namespace 29 on this same session. Its fresh
     // transaction snapshot sees affiliation changes committed while it waited.
-    let affiliation: Option<String> = sqlx::query_scalar(
-        "SELECT affiliation FROM muc_external_affiliations
-          WHERE room_id=$1 AND jid=$2 FOR SHARE",
+    let viewer_bare = viewer.bare();
+    let affiliation = crate::muc::lock_affiliation(
+        transaction,
+        room_id,
+        crate::muc::AffiliationPrincipal::Federated(&viewer_bare),
+        crate::muc::AffiliationLock::Shared,
     )
-    .bind(room_id)
-    .bind(viewer.bare())
-    .fetch_optional(&mut **transaction)
     .await?;
     let currently_joined = mam_occupancy_matches(transaction, &row, authority, true).await?;
     // The old federated room lookup repaired visible legacy rooms even if

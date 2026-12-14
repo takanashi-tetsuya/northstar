@@ -161,26 +161,21 @@ async fn subject_affiliation_for_update(
     room_id: Uuid,
     subject: &ClusterMucAffiliationSubject,
 ) -> Result<Option<String>> {
-    match subject {
-        ClusterMucAffiliationSubject::Local { user_id, .. } => sqlx::query_scalar(
-            "SELECT affiliation FROM muc_affiliations
-              WHERE room_id=$1 AND user_id=$2 FOR UPDATE",
-        )
-        .bind(room_id)
-        .bind(user_id)
-        .fetch_optional(&mut **tx)
-        .await
-        .map_err(Into::into),
-        ClusterMucAffiliationSubject::Federated { bare_jid } => sqlx::query_scalar(
-            "SELECT affiliation FROM muc_external_affiliations
-              WHERE room_id=$1 AND jid=$2 FOR UPDATE",
-        )
-        .bind(room_id)
-        .bind(bare_jid)
-        .fetch_optional(&mut **tx)
-        .await
-        .map_err(Into::into),
-    }
+    let principal = match subject {
+        ClusterMucAffiliationSubject::Local { user_id, .. } => {
+            crate::muc::AffiliationPrincipal::Local(*user_id)
+        }
+        ClusterMucAffiliationSubject::Federated { bare_jid } => {
+            crate::muc::AffiliationPrincipal::Federated(bare_jid)
+        }
+    };
+    crate::muc::lock_affiliation(
+        tx,
+        room_id,
+        principal,
+        crate::muc::AffiliationLock::Exclusive,
+    )
+    .await
 }
 
 async fn subject_occupancies_for_update(
@@ -456,102 +451,35 @@ async fn mutate_cluster_muc_affiliation_in_tx(
     } else {
         Vec::new()
     };
-    match (subject, &mutation) {
-        (
-            ClusterMucAffiliationSubject::Local { user_id, .. },
-            ClusterMucAffiliationMutation::SelfRegister { reserved_nick },
-        ) => {
-            sqlx::query(
-                "INSERT INTO muc_affiliations(room_id,user_id,affiliation,reserved_nick,reserved_nick_key,updated_at)
-                 VALUES($1,$2,'member',$3,
-                        CASE WHEN EXISTS (
-                          SELECT 1 FROM muc_affiliations AS other
-                           WHERE other.room_id=$1 AND other.user_id<>$2
-                             AND other.reserved_nick IS NOT NULL AND other.reserved_nick_key=$4)
-                        THEN NULL ELSE $4 END,
-                        clock_timestamp())
-                 ON CONFLICT(room_id,user_id) DO UPDATE SET
-                   affiliation=CASE WHEN muc_affiliations.affiliation IN ('owner','admin')
-                                    THEN muc_affiliations.affiliation ELSE 'member' END,
-                   reserved_nick=EXCLUDED.reserved_nick,
-                   reserved_nick_key=EXCLUDED.reserved_nick_key,updated_at=clock_timestamp()",
-            )
-            .bind(room_id)
-            .bind(user_id)
-            .bind(reserved_nick)
-            .bind(crate::muc::nick_storage_key(reserved_nick))
-            .execute(&mut **tx)
-            .await?;
+    let principal = match subject {
+        ClusterMucAffiliationSubject::Local { user_id, .. } => {
+            crate::muc::AffiliationPrincipal::Local(*user_id)
         }
-        (
-            ClusterMucAffiliationSubject::Federated { bare_jid },
-            ClusterMucAffiliationMutation::SelfRegister { reserved_nick },
-        ) => {
-            sqlx::query(
-                "INSERT INTO muc_external_affiliations(room_id,jid,affiliation,reserved_nick,reserved_nick_key,updated_at)
-                 VALUES($1,$2,'member',$3,
-                        CASE WHEN EXISTS (
-                          SELECT 1 FROM muc_external_affiliations AS other
-                           WHERE other.room_id=$1 AND other.jid<>$2
-                             AND other.reserved_nick IS NOT NULL AND other.reserved_nick_key=$4)
-                        THEN NULL ELSE $4 END,
-                        clock_timestamp())
-                 ON CONFLICT(room_id,jid) DO UPDATE SET
-                   affiliation=CASE WHEN muc_external_affiliations.affiliation IN ('owner','admin')
-                                    THEN muc_external_affiliations.affiliation ELSE 'member' END,
-                   reserved_nick=EXCLUDED.reserved_nick,
-                   reserved_nick_key=EXCLUDED.reserved_nick_key,updated_at=clock_timestamp()",
-            )
-            .bind(room_id)
-            .bind(bare_jid)
-            .bind(reserved_nick)
-            .bind(crate::muc::nick_storage_key(reserved_nick))
-            .execute(&mut **tx)
-            .await?;
+        ClusterMucAffiliationSubject::Federated { bare_jid } => {
+            crate::muc::AffiliationPrincipal::Federated(bare_jid)
         }
-        (
-            ClusterMucAffiliationSubject::Local { user_id, .. },
-            ClusterMucAffiliationMutation::SelfUnregister,
-        ) => {
+    };
+    match &mutation {
+        ClusterMucAffiliationMutation::SelfRegister { reserved_nick } => {
+            let registered = crate::muc::register_reserved_nick(
+                tx,
+                room_id,
+                principal,
+                reserved_nick,
+                &crate::muc::nick_storage_key(reserved_nick),
+            )
+            .await?;
+            anyhow::ensure!(registered, "MUC registration lost its locked affiliation");
+        }
+        ClusterMucAffiliationMutation::SelfUnregister => {
             if matches!(previous_affiliation, "owner" | "admin" | "outcast") {
-                sqlx::query("UPDATE muc_affiliations SET reserved_nick=NULL,reserved_nick_key=NULL,updated_at=clock_timestamp() WHERE room_id=$1 AND user_id=$2")
-                    .bind(room_id).bind(user_id).execute(&mut **tx).await?;
+                crate::muc::clear_reserved_nick(tx, room_id, principal).await?;
             } else {
-                sqlx::query("DELETE FROM muc_affiliations WHERE room_id=$1 AND user_id=$2")
-                    .bind(room_id)
-                    .bind(user_id)
-                    .execute(&mut **tx)
-                    .await?;
+                crate::muc::remove_affiliation(tx, room_id, principal).await?;
             }
         }
-        (
-            ClusterMucAffiliationSubject::Federated { bare_jid },
-            ClusterMucAffiliationMutation::SelfUnregister,
-        ) => {
-            if matches!(previous_affiliation, "owner" | "admin" | "outcast") {
-                sqlx::query("UPDATE muc_external_affiliations SET reserved_nick=NULL,reserved_nick_key=NULL,updated_at=clock_timestamp() WHERE room_id=$1 AND jid=$2")
-                    .bind(room_id).bind(bare_jid).execute(&mut **tx).await?;
-            } else {
-                sqlx::query("DELETE FROM muc_external_affiliations WHERE room_id=$1 AND jid=$2")
-                    .bind(room_id)
-                    .bind(bare_jid)
-                    .execute(&mut **tx)
-                    .await?;
-            }
-        }
-        (
-            ClusterMucAffiliationSubject::Local { user_id, .. },
-            ClusterMucAffiliationMutation::Invitation,
-        ) => {
-            sqlx::query("INSERT INTO muc_affiliations(room_id,user_id,affiliation,updated_at) VALUES($1,$2,'member',clock_timestamp()) ON CONFLICT(room_id,user_id) DO NOTHING")
-                .bind(room_id).bind(user_id).execute(&mut **tx).await?;
-        }
-        (
-            ClusterMucAffiliationSubject::Federated { bare_jid },
-            ClusterMucAffiliationMutation::Invitation,
-        ) => {
-            sqlx::query("INSERT INTO muc_external_affiliations(room_id,jid,affiliation,updated_at) VALUES($1,$2,'member',clock_timestamp()) ON CONFLICT(room_id,jid) DO NOTHING")
-                .bind(room_id).bind(bare_jid).execute(&mut **tx).await?;
+        ClusterMucAffiliationMutation::Invitation => {
+            crate::muc::admit_member(tx, room_id, principal).await?;
         }
     }
     if affiliation_changed {

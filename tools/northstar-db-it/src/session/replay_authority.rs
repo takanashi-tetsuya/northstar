@@ -182,8 +182,18 @@ impl Fixture {
         .unwrap());
     }
 
-    async fn expire_archive(&self) {
-        let cutoff = sqlx::query_scalar("SELECT clock_timestamp() + INTERVAL '1 second'")
+    async fn expire_archive(&self, id: Uuid) {
+        // The retention sweep never reaches the last day, so age the row
+        // past it instead of passing a future cutoff.
+        sqlx::query(
+            "UPDATE message_archive SET created_at=clock_timestamp()-INTERVAL '2 days'
+              WHERE id=$1",
+        )
+        .bind(id)
+        .execute(&self.pool)
+        .await
+        .unwrap();
+        let cutoff = sqlx::query_scalar("SELECT clock_timestamp() - INTERVAL '1 day'")
             .fetch_one(&self.pool)
             .await
             .unwrap();
@@ -314,7 +324,7 @@ async fn bind2_delivers_when_retention_wins_before_claim_or_suppression() {
             .await;
         fixture.refresh_cutoff().await;
         if before_claim {
-            fixture.expire_archive().await;
+            fixture.expire_archive(id).await;
         }
         let page = fixture.claim(None, true).await;
         let token = page.claim_token;
@@ -332,7 +342,7 @@ async fn bind2_delivers_when_retention_wins_before_claim_or_suppression() {
         let prepare = prepare_one(&fixture, page, None, || true);
         crate::support::blocked_backend(&fixture.pool, blocker).await;
         if !before_claim {
-            fixture.expire_archive().await;
+            fixture.expire_archive(id).await;
         }
         lock.commit().await.unwrap();
         assert_delivery(&fixture, token, message, prepare.await.unwrap()).await;

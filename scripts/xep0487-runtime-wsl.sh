@@ -25,6 +25,8 @@ s2s_tls_b=""
 s2s_port_file=""
 if ss -H -ltn 'sport = :443' 2>/dev/null | grep -q .; then
   echo "XEP-0487 fixture requires an unused local TCP port 443" >&2
+  # Name the listener that holds it; the hosted runner occasionally has one.
+  ss -H -ltnp 'sport = :443' >&2 2>/dev/null || true
   exit 2
 fi
 

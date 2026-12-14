@@ -113,7 +113,7 @@ import sys
 sys.path.insert(0, str(Path(sys.argv[1]) / "scripts"))
 from github_ci_summary import redact_diagnostic_log
 mode = sys.argv[3] if len(sys.argv) > 3 else "warnings"
-if mode not in ("head", "tail", "warnings"):
+if mode not in ("head", "tail", "exit", "warnings"):
     raise ValueError("unsupported log excerpt mode")
 scan_limit = 8 * 1024 * 1024
 flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
@@ -121,21 +121,39 @@ with os.fdopen(os.open(sys.argv[2], flags), "rb") as source:
     metadata = os.fstat(source.fileno())
     if not stat.S_ISREG(metadata.st_mode):
         raise ValueError("excerpt requires a regular log file")
-    if mode == "tail" and metadata.st_size > scan_limit:
+    if mode in ("tail", "exit") and metadata.st_size > scan_limit:
         # Seeking into a PEM block loses its BEGIN marker. Fail closed rather
         # than echo a suffix whose preceding redaction context is unknown.
-        print("tail_excerpt omitted=redaction_context_exceeds_scan_limit scan_truncated=true max_rows=120 max_payload_bytes=131072")
+        print(f"{mode}_excerpt omitted=redaction_context_exceeds_scan_limit scan_truncated=true")
         sys.exit(0)
     data = source.read(min(metadata.st_size, scan_limit))
 truncated = metadata.st_size > len(data)
 if truncated and not data.endswith(b"\n"):
     data = data.rsplit(b"\n", 1)[0] if b"\n" in data else b""
-if mode in ("head", "tail"):
-    max_rows, byte_limit = (60, 65536) if mode == "head" else (120, 131072)
+if mode in ("head", "tail", "exit"):
+    max_rows, byte_limit = {"head": (60, 65536), "tail": (120, 131072), "exit": (20, 8192)}[mode]
     # Redact the complete bounded context before selecting physical rows.
     # Per-line redaction would erase BEGIN while exposing later PEM contents.
     redacted = redact_diagnostic_log(data.decode("utf-8", errors="replace"))
     raw_lines = redacted.splitlines()
+    if mode == "exit":
+        # CI summaries skip JSON records as noise. Keep the final WARN/ERROR
+        # records and plain lines (a panic) of a process that died during the
+        # workload, rendered as plain level/message text.
+        def plain(line):
+            try:
+                record = json.loads(line)
+            except ValueError:
+                return line
+            if not isinstance(record, dict):
+                return line
+            if record.get("level") not in ("WARN", "ERROR"):
+                return None
+            fields = record.get("fields") if isinstance(record.get("fields"), dict) else {}
+            message = fields.get("message", "")
+            details = " ".join(f"{key}={value}" for key, value in fields.items() if key != "message")
+            return f"{record['level']} {record.get('target', '?')}: {message} {details}".rstrip()
+        raw_lines = [line for line in map(plain, raw_lines) if line is not None and line.strip()]
     raw_lines = raw_lines[:max_rows] if mode == "head" else raw_lines[-max_rows:]
     lines, oversized = [], 0
     for line in raw_lines:
@@ -176,9 +194,35 @@ for line in lines:
 PY_WARNING_EXCERPT
 }
 
+fixture_process_exited() {
+  # A missing or zombie process stopped on its own; cleanup has not signalled it yet.
+  local state
+  [[ -r "/proc/$1/stat" ]] || return 0
+  state="$(sed -E 's/^.*\) ([A-Za-z]) .*$/\1/' "/proc/$1/stat" 2>/dev/null)" || return 0
+  [[ "$state" == Z || "$state" == X ]]
+}
+
 cleanup() {
   exit_code=$?
   trap - EXIT INT TERM
+  local index status
+  local -a owned_names=(server-a server-b relay-a-s2s relay-b-s2s-tls relay-a-http relay-b-http)
+  local -a owned_pids=("$pid_a" "$pid_b" "$relay_a_s2s_pid" "$relay_b_s2s_tls_pid" "$relay_a_http_pid" "$relay_b_http_pid")
+  local -a owned_logs=("$log_a" "$log_b" "$runtime_dir/relay-a-s2s.log" "$runtime_dir/relay-b-s2s-tls.log" "$runtime_dir/relay-a-http.log" "$runtime_dir/relay-b-http.log")
+  # Report a process that died during the workload first: a failed pair makes
+  # the parent cancel every worker, which can interrupt the slower cleanup
+  # below. Waiting for an exited child returns at once with its status, which
+  # separates a panic or error return from a signal.
+  for index in "${!owned_pids[@]}"; do
+    if [[ -n "${owned_pids[$index]}" ]] && fixture_process_exited "${owned_pids[$index]}"; then
+      if wait "${owned_pids[$index]}" 2>/dev/null; then status=0; else status=$?; fi
+      echo "federation fixture failure: ${owned_names[$index]} exited before cleanup with status $status" >&2
+      if [[ -f "${owned_logs[$index]}" ]]; then
+        fixture_print_log_excerpt "${owned_logs[$index]}" exit >&2 || true
+      fi
+      exit_code=1
+    fi
+  done
   listener_ledger_ready=false
   if listener_ledger_nonce="$(openssl rand -hex 32)" \
     && fixture_record_listener_ledger "$project_dir" "$runtime_dir/listener-cleanup" "$listener_ledger_nonce"; then

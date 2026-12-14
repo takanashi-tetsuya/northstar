@@ -559,7 +559,9 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   used to close the whole inbound S2S stream from that domain.
 - Report the first failed listener-stress worker as a CI error annotation.
   A pair that failed before a parent barrier used to leave only the barrier's
-  exit status in the job log; its redacted failing check now appears too.
+  exit status in the job log; its redacted failing check now appears too. A
+  federation server or relay that exits during the workload is reported with
+  its exit status and final warnings before the slower fixture cleanup.
 
 ## [0.2.0] - Release notes (publication date: GitHub Releases)
 

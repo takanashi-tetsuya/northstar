@@ -862,6 +862,57 @@ class FederationWarningExcerptTests(unittest.TestCase):
         self.assertIn("[REDACTED PRIVATE KEY]", output)
         self.assertNotIn("SENTINEL", output)
 
+    def test_exit_excerpt_renders_final_records_as_redacted_plain_text(self):
+        records = [json.dumps({"level": "WARN", "target": "northstar", "fields": {"message": f"early-{index}"}})
+                   for index in range(40)]
+        records += [json.dumps({"level": "DEBUG", "target": "northstar", "fields": {"message": "chatty"}})] * 30
+        records.append(json.dumps({"level": "ERROR", "target": "northstar_server", "fields": {
+            "message": "service task failed", "authorization": "Bearer private-exit-token",
+        }}))
+        records.append("thread 'tokio-runtime-worker' panicked at src/example.rs:1:1:")
+        output = self.excerpt(("\n".join(records) + "\n").encode(), "exit")
+        header, payload = output.split("\n", 1)
+        self.assertIn("exit_excerpt", header)
+        self.assertIn("ERROR northstar_server: service task failed", payload)
+        self.assertIn("panicked at src/example.rs", payload)
+        self.assertNotIn("private-exit-token", payload)
+        self.assertNotIn("early-21", payload)
+        self.assertIn("early-22", payload)
+        self.assertNotIn('{"level"', payload)
+        self.assertNotIn("chatty", payload)
+        self.assertEqual(len(payload.splitlines()), 20)
+        self.assertLessEqual(len(payload.encode()), 8192)
+
+    def test_cleanup_reports_owned_processes_that_exited_during_the_workload(self):
+        source = (ROOT / "federation-wsl.sh").read_text()
+        function = source.split("fixture_process_exited() {", 1)[1].split("\n}\n", 1)[0]
+        program = "fixture_process_exited() {" + function + "\n}\n" + """
+set -euo pipefail
+sleep 30 & live=$!
+true & done=$!
+sleep 0.3
+fixture_process_exited "$live" && echo live-exited || echo live-running
+fixture_process_exited "$done" && echo done-exited || echo done-running
+fixture_process_exited 2147483646 && echo missing-exited || echo missing-running
+kill "$live"
+"""
+        result = subprocess.run(["bash", "-c", program], capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.split(), ["live-running", "done-exited", "missing-exited"])
+        cleanup = source.split("\ncleanup() {", 1)[1].split("\ntrap cleanup EXIT", 1)[0]
+        # The parent cancels every worker once a pair fails, so the report
+        # precedes the slower ledger, signals and database cleanup.
+        detected = cleanup.index('fixture_process_exited "${owned_pids[$index]}"')
+        reaped = cleanup.index('wait "${owned_pids[$index]}"')
+        reported = cleanup.index("exited before cleanup with status")
+        ledger = cleanup.index("fixture_record_listener_ledger")
+        signalled = cleanup.index('kill "$pid"')
+        self.assertLess(detected, reaped)
+        self.assertLess(reaped, reported)
+        self.assertLess(reported, ledger)
+        self.assertLess(ledger, signalled)
+        self.assertIn('fixture_print_log_excerpt "${owned_logs[$index]}" exit', cleanup)
+
     def test_warning_excerpt_limits_scan_record_size_and_utf8_output_bytes(self):
         long_record = json.dumps({"level": "ERROR", "fields": {"message": "诊断" * 1000}}, ensure_ascii=False)
         huge_record = json.dumps({"level": "ERROR", "fields": {"message": "oversized-secret" * 1000}})

@@ -24,10 +24,15 @@ pub(super) async fn handle_relay_result(
                     return Ok(true);
                 }
                 let source = CanonicalJid::parse(&request.from)?;
-                anyhow::ensure!(
-                    authenticated_mix_service(source.domainpart(), authenticated_domain),
-                    "forged MIX IQ participant response"
-                );
+                // RFC 6120 section 8.2.3: a result or error is never answered,
+                // and a forged one must not tear down the peer's whole stream.
+                if !authenticated_mix_service(source.domainpart(), authenticated_domain) {
+                    tracing::debug!(
+                        peer_domain = authenticated_domain,
+                        "dropped a forged MIX IQ participant response"
+                    );
+                    return Ok(true);
+                }
                 relay_iq_xml(request, original_id, expected_from, requester_full_jid)
             }
             MixIqRelayStage::Channel {
@@ -42,10 +47,15 @@ pub(super) async fn handle_relay_result(
                     return Ok(true);
                 }
                 let source = CanonicalJid::parse(&request.from)?;
-                anyhow::ensure!(
-                    same_jid_domain(source.domainpart(), authenticated_domain),
-                    "forged MIX IQ target response"
-                );
+                // RFC 6120 section 8.2.3: a result or error is never answered,
+                // and a forged one must not tear down the peer's whole stream.
+                if !same_jid_domain(source.domainpart(), authenticated_domain) {
+                    tracing::debug!(
+                        peer_domain = authenticated_domain,
+                        "dropped a forged MIX IQ target response"
+                    );
+                    return Ok(true);
+                }
                 relay_iq_xml(request, original_id, target_encoded_jid, requester_full_jid)
             }
         })

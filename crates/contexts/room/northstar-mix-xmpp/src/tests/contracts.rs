@@ -1096,6 +1096,105 @@ async fn malformed_federated_mix_iq_gets_bad_request_instead_of_failing_the_stre
     assert_eq!(context.state.outbox_wakes.load(Ordering::SeqCst), 0);
 }
 
+/// A profile relay request that fails its sender checks is a peer's mistake,
+/// not a local failure. Failing the call tore down the inbound S2S stream,
+/// and the unacknowledged stanza was resent on resumption and failed again.
+#[tokio::test]
+async fn refused_federated_mix_relay_request_gets_bad_request_instead_of_failing_the_stream() {
+    let participant = encoded_participant_jid(
+        "room@mix.local.test",
+        "00000000-0000-0000-0000-000000000007",
+    )
+    .unwrap();
+    for (label, domain, request, from, reply_to) in [
+        (
+            "bare requester to a participant",
+            "remote.test",
+            format!("<iq type='get' id='bad' from='bob@remote.test' to='{participant}'><vCard xmlns='vcard-temp'/></iq>"),
+            participant.clone(),
+            "bob@remote.test",
+        ),
+        (
+            "channel JID instead of a participant",
+            "mix.remote.test",
+            "<iq type='get' id='bad' from='room@mix.remote.test' to='alice@local.test'><vCard xmlns='vcard-temp'/></iq>".to_owned(),
+            "alice@local.test".to_owned(),
+            "room@mix.remote.test",
+        ),
+    ] {
+        let context = Context::new(1);
+        let host = Arc::new(Host {
+            context: context.clone(),
+            relay: MixIqRelayIndex::new(),
+        });
+        assert!(
+            federated_mix_iq(host, domain, request)
+                .await
+                .unwrap_or_else(|error| panic!("{label}: {error:#}")),
+            "{label}: consumed"
+        );
+        let calls = context.state.calls();
+        let [Call::S2sResponses(queued_domain, responses)] = calls.as_slice() else {
+            panic!("{label}: expected one queued error, got {calls:?}");
+        };
+        assert_eq!(queued_domain, domain, "{label}");
+        let [response] = responses.as_slice() else {
+            panic!("{label}: expected one response, got {responses:?}");
+        };
+        let document = roxmltree::Document::parse(response).unwrap();
+        let root = document.root_element();
+        assert_eq!(root.attribute("type"), Some("error"), "{label}");
+        assert_eq!(root.attribute("id"), Some("bad"), "{label}");
+        assert_eq!(root.attribute("from"), Some(from.as_str()), "{label}");
+        assert_eq!(root.attribute("to"), Some(reply_to), "{label}");
+        assert!(response.contains("<bad-request"), "{label}: {response}");
+        assert_eq!(
+            context.state.outbox_wakes.load(Ordering::SeqCst),
+            1,
+            "{label}"
+        );
+    }
+}
+
+/// A relay result from a domain that does not own its sender is dropped
+/// without an answer (RFC 6120 section 8.2.3) and leaves the pending relay
+/// for the real response, instead of failing the call and the S2S stream.
+#[tokio::test]
+async fn forged_federated_mix_relay_result_is_dropped_without_failing_the_stream() {
+    use northstar_room_core::mix_iq_relay::MixIqRelayStage;
+
+    let participant = encoded_participant_jid(
+        "room@mix.remote.test",
+        "00000000-0000-0000-0000-000000000007",
+    )
+    .unwrap();
+    let context = Context::new(1);
+    let relay = MixIqRelayIndex::new();
+    assert!(relay.admit(
+        "relay-1".into(),
+        MixIqRelayStage::Participant {
+            requester_full_jid: "alice@local.test/phone".into(),
+            original_id: "original".into(),
+            expected_from: participant.clone(),
+            channel_jid: "room@mix.remote.test".into(),
+        },
+        relay.now(),
+    ));
+    let host = Arc::new(Host {
+        context: context.clone(),
+        relay,
+    });
+    let forged = format!(
+        "<iq type='result' id='relay-1' from='{participant}' to='alice@local.test/phone'><vCard xmlns='vcard-temp'/></iq>"
+    );
+    assert!(federated_mix_iq(Arc::clone(&host), "evil.test", forged)
+        .await
+        .unwrap());
+    assert!(host.relay.get("relay-1").is_some());
+    assert!(context.state.calls().is_empty());
+    assert_eq!(context.state.outbox_wakes.load(Ordering::SeqCst), 0);
+}
+
 /// The client path answered a malformed MIX request by failing the frame,
 /// which closed the client's own stream with an internal error.
 #[tokio::test]

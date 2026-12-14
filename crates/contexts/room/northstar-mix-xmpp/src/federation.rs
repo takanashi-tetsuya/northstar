@@ -103,7 +103,7 @@ pub async fn federated_mix_iq(
     raw: String,
 ) -> Result<bool> {
     if let Some(request) = parse_relay_iq(&raw)? {
-        if federated_mix_iq_relay(&state, authenticated_domain, request).await? {
+        if federated_mix_iq_relay(&state, authenticated_domain, &raw, request).await? {
             return Ok(true);
         }
     }
@@ -215,6 +215,7 @@ async fn refuse_malformed_federated_iq(
 pub async fn federated_mix_iq_relay(
     state: &Arc<impl MixHost>,
     authenticated_domain: &str,
+    raw: &str,
     request: RelayIq,
 ) -> Result<bool> {
     if request.from.is_empty() {
@@ -231,11 +232,16 @@ pub async fn federated_mix_iq_relay(
     let to = northstar_xmpp_types::jid::CanonicalJid::parse(&request.to)?;
     if to.domainpart() == local_mix && decode_participant_jid(&to.bare()).is_ok() {
         let actor = northstar_xmpp_types::jid::CanonicalJid::parse(&request.from)?;
-        anyhow::ensure!(
-            actor.resourcepart().is_some()
-                && same_jid_domain(actor.domainpart(), authenticated_domain),
-            "federated MIX IQ requester is not an authenticated full JID"
-        );
+        if actor.resourcepart().is_none()
+            || !same_jid_domain(actor.domainpart(), authenticated_domain)
+        {
+            tracing::debug!(
+                peer_domain = authenticated_domain,
+                "refused a federated MIX IQ relay from a requester that is not an authenticated full JID"
+            );
+            return refuse_malformed_federated_iq(state, authenticated_domain, raw, &local_mix)
+                .await;
+        }
         let response = handle_channel_relay_request(state, &request, &request.from).await?;
         if !response.is_empty() {
             let _ = state
@@ -251,11 +257,22 @@ pub async fn federated_mix_iq_relay(
 
     if same_jid_domain(to.domainpart(), state.local_domain()) {
         let source = northstar_xmpp_types::jid::CanonicalJid::parse(&request.from)?;
-        let (_source_id, channel_jid) = decode_participant_jid(&source.bare())?;
-        anyhow::ensure!(
-            authenticated_mix_service(source.domainpart(), authenticated_domain),
-            "federated MIX IQ source service is not authenticated"
-        );
+        let channel_jid = match decode_participant_jid(&source.bare()) {
+            Ok((_source_id, channel_jid))
+                if authenticated_mix_service(source.domainpart(), authenticated_domain) =>
+            {
+                channel_jid
+            }
+            outcome => {
+                tracing::debug!(
+                    peer_domain = authenticated_domain,
+                    error = ?outcome.err(),
+                    "refused a federated MIX IQ relay whose source is not an authenticated participant"
+                );
+                return refuse_malformed_federated_iq(state, authenticated_domain, raw, &local_mix)
+                    .await;
+            }
+        };
         if to.localpart().is_none() {
             return Ok(false);
         }

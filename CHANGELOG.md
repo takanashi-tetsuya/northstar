@@ -553,6 +553,10 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   one from a remote server closed the whole inbound S2S stream from that
   domain, which the peer then resent and lost again after resumption. An
   invitation for a server or service JID is now refused the same way.
+- Answer a federated MIX profile relay request from a bare JID, or from a
+  remote MIX service address that is not a participant, with `bad-request`,
+  and drop a relay result from a domain that does not own its sender. Both
+  used to close the whole inbound S2S stream from that domain.
 - Report the first failed listener-stress worker as a CI error annotation.
   A pair that failed before a parent barrier used to leave only the barrier's
   exit status in the job log; its redacted failing check now appears too.

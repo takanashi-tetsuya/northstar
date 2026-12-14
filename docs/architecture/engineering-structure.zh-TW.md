@@ -3387,6 +3387,76 @@ S64 在 `src`、`crates` 與 `tools` 新增 1,668 行、刪除 384 行，新增 
 `capacity.rs`（1,391 行）。workspace 測試 4,351 個（ignored 692 個，其中 555 個在 `northstar-db-it`），新增 11 個
 資料庫測試，其餘名稱保留。Cargo.lock 仍是 485 個套件，migration 到 `0188`，共 187 項。
 
+### 5.61 S65 盤點：資料庫角色分權，訊息第四片（`ac9c79d2`）
+
+S65 依 5.7 的順序完成訊息領域：個人撤回的重播證據、MIX 遞送收件與其 BOSH 回應圍欄、離線佇列與個人封存本身。S64 已把
+准入帳本的觸發器改為私有 definer，這些表的刪除不再需要 runtime 擁有帳本的寫入權。MIX 收件表與 MIX 回應圍欄一起移，
+因為每個圍欄寫入者都在同一交易內鎖住並改寫確切的收件租約。同一階段收回 migration 0114 已無呼叫端的 runtime
+`EXECUTE`，並補回 runtime 失去表寫入權後無法再取得的整表鎖。規則同 5.55。使用者授權由 Claude（雲端工作階段）實作，
+直接推送 dev，沒有 WP 標記；WP-897–903 是事後歸屬的實作 WP，WP-904 記錄階段（S65、S66 一起記錄）。
+
+| WP | 內容 |
+| --- | --- |
+| WP-897 | migration 0194 的 8 個函式（`eeafbfd`）：`northstar_personal_retraction_intent_record` 要求 keyed 語義與擁有者證據，只有要求本地遞送時才要求 keyed C2S 證據，並保留表預設的 30 天重播期；`_intent_lock` 與 `_projections_lock` 是確切重播比對的加鎖讀取；`_intent_upgrade_legacy` 只取代完整的舊摘要形狀；`_projections_record` 為一個 intent 寫入一次投影計畫（最多兩個擁有者），C2S 遞送與 S2S 投影各只綁定一次且只在 intent 要求時；`_intents_expire` 一次最多移除 10,000 個重播期已過、沒有遞送或 outbox 列仍擁有的 intent。runtime 對 `personal_retraction_intents`、`personal_retraction_action_projections` 只保留 `SELECT` |
+| WP-898 | migration 0196 的 18 個函式（`ec2f5ba`）：收件列只能以收件者排序權威最新配發的序號建立；租約只由持有確切 token 的呼叫端變更、最長 300 秒，輪替一定換新 token；重試只把已存的嘗試次數加一、低於終止上限 20 並有界退避，延後最多 30 秒；BOSH 圍欄只為租約有效的收件建立、保留第一個回應綁定，只由擁有的 session 與 token 或過期後移除。每個函式就是原本的一個陳述式，收件列仍先於圍欄加鎖。runtime 對 `mix_delivery_recipients`、`mix_bosh_delivery_fences` 只保留 `SELECT` |
+| WP-899 | migration 0197 的 19 個函式（`41e1625`）：儲存、收件者過期、live 預留、claim 分頁（每頁最多 256 列）、claim 續期與釋放、4 個加鎖讀取、確認、完成、設定 claim、移除已 claim 的列、撤回、管理員清空與兩個保留期清理。claim 最長 300 秒，只在確切的擁有者與 claim 下移動；撤回與過期不移除 live claim、XEP-0198 佇列、BOSH 圍欄或有效 legal hold 仍擁有的列；批次有界並跳過其他 worker 持有的列，錯誤參數以 `22023` 拒絕。runtime 對 `offline_messages` 只保留 `SELECT`；PIE 匯入與 RFC 7622 身分遷移仍以 migrator 寫入 |
+| WP-900 | migration 0198 的 12 個函式（`8d329c2`）：儲存個人訊息與 MIX 來源副本（每個來源身分最多一次）、撤回顯示的取代（只取代沒有顯示覆蓋層、未被持有且仍是呼叫端讀到之 stanza 的原文）、legal hold 與舉報證據的加鎖讀取（舉報證據限 1–20 項，先驗證再加鎖）、MAM 證明、撤回的加鎖讀取與保留期清理（不移除有效 legal hold 擁有的列）。runtime 對 `message_archive` 只保留 `SELECT`；同一提交修正 `check-migration-versions.sh` 裡 0196、0197 的檢查被放進 0195 迴圈而從未執行 |
+| WP-901 | migration 0199（`1e88f2e`）以私有 definer 重新發佈 0157 的 session capability catalog：`northstar_sm_lock_suspended`、`northstar_sm_advance_suspended`、`northstar_sm_expire_before_generation` 只由 0182 的恢復佇列與 0178 的 OMEMO 復原以 migrator 呼叫，grant reconciliation 不再授予 runtime `EXECUTE`，殘留的 grant 讓啟動健康檢查失敗；catalog 的其餘位元組不變，由 `check-migration-versions.sh` 檢查 |
+| WP-902 | migration 0200 的 6 個函式（`ac9c79d`）：PostgreSQL 的 `LOCK TABLE ... ROW EXCLUSIVE` 需要寫入權，`SHARE` 以上需要 `UPDATE`、`DELETE` 或 `TRUNCATE`，0197、0198 之後 legal hold 建立、持有紀錄匯出、撤回圍欄、管理員清空離線佇列與封存顯示變更在 reconciled grants 下以 `42501` 失敗（稽核匯出對 `audit_log` 的 `SHARE` 更早就失敗）。每個函式只取一張表的一種鎖，鎖屬於呼叫端的交易，呼叫端維持原本的鎖順序 |
+| WP-903 | 門禁：grant reconciliation、角色稽核的 command 集合與啟動角色認證改從 canonical manifest 讀取 runtime、storage 與 command 分區，刪除約 1,100 行手寫副本（`c281daf`、`6d7993c`）；角色邊界 CI 修正三個探測（離線訊息 fixture 缺 `encrypted` 欄、同一陳述式的快照看不到函式的刪除、fixture 帳號殘留讓 bootstrap admin 探測拒絕，`55b9062`）；維護就緒 fixture 改為收回清理函式的 `EXECUTE`（`5e23652`）；新的資料庫回歸測試登記到 CI suite（`6d91ab2`） |
+| WP-904 | 記錄 S65、S66 的盤點；路線圖的現況、已完成任務、待辦總表與 G 的狀態；記錄階段 |
+
+盤點（訊息領域）：
+
+- `personal_retraction_intents`、`personal_retraction_action_projections`：重播比對、離線重播授權與防濫用圍欄讀取，
+  保留 `SELECT`（WP-897）。
+- `mix_delivery_recipients`、`mix_bosh_delivery_fences`：佇列、傳輸所有權與投影讀取，保留 `SELECT`（WP-898）。
+- `offline_messages`：配額、重播探測與投影讀取，保留 `SELECT`（WP-899）。
+- `message_archive`：MAM 查詢、配額與投影讀取，保留 `SELECT`（WP-900）。
+- migration 0114 的 3 個暫停 session 輔助函式：私有 definer，runtime 沒有 `EXECUTE`（WP-901）。
+- 訊息領域的可變表都只經 typed capability 寫入與加鎖。
+
+讀寫規則（補充 5.60）：
+
+- 收回表的寫入權也收回 `ROW EXCLUSIVE` 以上的整表鎖；需要整表鎖的呼叫端改呼叫只取那一個鎖的 definer 函式。
+- 驗證 volatile 函式的效果要另起一個陳述式，同一陳述式的快照早於函式造成的變更。
+- 角色邊界 CI 建立的 fixture 帳號要在 bootstrap admin 探測前刪除（該探測要求 `users` 為空）。
+- workload 的 `EXECUTE` 集合只從 canonical manifest 讀取，不再手寫副本。
+
+部署：0194、0196–0198、0200 只新增函式，grant reconciliation 收回 runtime 的表權限；0199 只改 catalog。舊節點直接寫入
+這些表，在 grant reconciliation 後無法撤回、遞送 MIX、排入或重播離線訊息、封存個人訊息（`insufficient_privilege`），
+因此全部節點一起升級。
+
+尚未處理：架構負責人審查 0194–0200 後指出三處仍等於直接 DML：保留期清理採用呼叫端的 cutoff（傳 `infinity` 可刪光未被
+持有的列）、`northstar_offline_messages_clear()` 與 0200 的三個 `*_lock_table_share()` 沒有管理員權威檢查、runtime 仍能直接
+插入 `personal_archive_display_changes`；下一階段以一個往前修的 migration 收緊。之後依 5.7 的順序處理 MUC、PubSub／PEP、
+其餘 MIX 表、名冊／presence／隱私。
+
+S65 在 `src`、`crates` 與 `tools` 新增 1,879 行、刪除 1,603 行（`c281daf` 刪除約 1,100 行手寫的權限副本），新增
+`northstar-db-it` 的 `room/mix_delivery_capabilities.rs`、`message/offline_message_capabilities.rs` 與
+`message/personal_archive_capabilities.rs`；migration 共 2,712 行。
+
+### 5.62 S66 盤點：審計修正（`c08e7eb3`）
+
+S66 記錄 2026-12-11 到 12-14 使用者委託的全面審計中，S65 以外推送到 dev 的修正：資源配額與公平性、認證、協定正確性、
+資料庫的索引與熱路徑、營運、刪除沒有生產呼叫者的程式與 Stage 4 工具，以及 CI 與測試門禁。每項修正各自帶回歸測試並在
+CI 全綠後才推下一項；migration 0189–0193、0195 屬於這一階段，0190–0192 只新增或刪除索引。使用者授權由 Claude（雲端
+工作階段）實作並直接推送 dev，沒有 WP 標記；WP-905–911 是事後歸屬的 WP。
+
+| WP | 內容 |
+| --- | --- |
+| WP-905 | 資源配額與公平性：上傳、OMEMO 輪詢、認證與其餘的每 IP 限額改以用戶端網段計算（`c143acf`、`382605e`）；管理 REST 的 body 池獨立並以網段計算（`b26acd4`）；每個收件者的待處理訂閱請求設上限，滿時從最重的網域淘汰（`5454316`、`dcbe753`）；名冊預設上限 1,000 個聯絡人（`5bfed09`）；S2S outbox 依網域限制位元組與反射錯誤的大小，並保留一半給本地寄件者（`12c8085`、`f9deaca`）；每個遠端網域各自的重播與恢復份額（`ab3279c`）；MIX IQ relay 的每請求者、每網域與每遠端伺服器預算，S2S 恢復依註冊名稱、OMEMO 輪詢依 IPv6 /48 與 /32 設限（`8c1c48f`、`5ae3b60`）；PubSub 項目序列化大小上限（`108a453`）；MAM 分頁筆數上限，已知時略過索引計數（`0719892`、`2159f8c`） |
+| WP-906 | 認證：FAST 拒絕與帳號是否存在無關、資料庫往返次數相同，要求 replay count，要求密碼的拒絕不計入限額（`ac3f288`、`824d312`、`a8c27d9`、`ccd0856`）；SASL2 的每個失敗都以 SASL2 命名空間回答（`107d979`）；密碼以 PRECIS OpaqueString 準備，舊帳號的 PLAIN 登入不再每次改寫 SCRAM（`b9b3d2d`、`6ad96b1`） |
+| WP-907 | 協定正確性：MUC 暱稱以 PRECIS Nickname 比較，並以 RFC 8266 比較鍵建立唯一性（`e6917c2`；migration 0195 為 `muc_affiliations`、`muc_external_affiliations`、`cluster_muc_occupancies` 加 SHA-256 比較鍵，`4db1e57`）；接受沒有 `to` 的 XEP-0461 回覆（`84289b6`）；附件無效時保留 OMEMO 訊息本文（`d1b048c`）；改為白名單存取模型時結束並通知失去存取的訂閱（`b4cf9be`、`6d038e2`）；房間與 MIX 的 MAM 封鎖清單只在看得到真實 JID 時套用並限制計數，關閉 MIX 封存的封鎖清單 oracle（`4b65e28`、`e64dc6b`）；實體參照以線性時間掃描（`c1a1a4e`）；用戶端離開後停止讀取下載（`9da5471`）；刪除遞送 claim 已過期的撤回離線副本（`4ec6a3d`）；格式錯誤的 MIX 請求與聯邦 MIX relay 請求回答 `bad-request`，不再讓串流失敗（`5185cc8`、`a74493c`）；稽核匯出的接續支援次微秒的過濾條件（`32a4e4e`） |
+| WP-908 | 資料庫索引與熱路徑：服務訊息的 claim 經部分索引清除舊遞送紀錄（migration 0189，`8c26925`）；為缺少參照端索引的外鍵加索引（migration 0190，`9160d6a`）；刪除重複其他訊息表索引的 6 個索引（migration 0191，`d19a206`）；為 PEP 配額計數的 bare 訂閱者 JID 加索引（migration 0192，`248fc7c`）；S2S outbox 用量改由觸發器維護的計數器，不再在全域鎖下掃描 outbox（migration 0193，`94492d5`）；封存列在取得鎖之後與寫入時才蓋時間戳（`0124d3d`、`c22973c`）；遞送完成時喚醒 S2S outbox dispatcher（`90a5a9c`） |
+| WP-909 | 營運：XEP-0133 的重新啟動與關閉走優雅關閉路徑並以不同結束碼區分，console 擁有者對應重新啟動的結束碼，內建 Compose 改用 `restart: on-failure`（`4869925`、`bb30ac0`、`a363ede`）；行程被搶佔的時間不再算進 worker 的靜默看門狗，修正壓力測試中 critical worker 被誤判為卡住而結束行程（`84f8f53`） |
+| WP-910 | 刪除沒有生產呼叫者的程式：未使用的 XEP-0198 狀態機與佇列（`180357e`）、web surface 計劃中未讀取的靜態資產目錄（`46d7f42`）、listener 中永遠無法到達的可執行 MUC 控制處理器（`2473641`）、寫死的記憶體 MUC 權威模式（`03b21c3`，刪除約 5,000 行）、沒有呼叫者的 MUC port 方法與服務路徑（`3298714`、`5f7cdfb`）；退役 Stage 4 的已存設定檔與受控准入工具（約 64,000 行，標籤 `archive/stage4-evidence-2026-12-12` 保留原狀，`b74904f`、`616105b`）；用戶端訊息遞送與聯邦 MUC 的 IQ、群聊、邀請與 presence 處理器拆成階段（`ead8162`、`a4064bc`） |
+| WP-911 | CI 與測試：沒有 suite 腳本執行的 ignored 測試讓 CI 失敗（`3477478`），新測試登記到所屬 suite 與房間實驗清單（`b654940`、`8d31894`、`ad8dc1d`、`8b6ee0d`）；serde 升到 1.0.230 取代被撤回的 1.0.229，外部依賴版本取自 workspace，fuzz workspace 保留自己的版本（`a5c3ce2`、`08813d5`、`5d9453e`）；文件不再手寫 migration 數量（`4405c59`），記錄 0189、0190（`f80a994`、`b52d85d`）；聯邦壓力測試標註第一個失敗的 worker、最先列出結束的 fixture 行程並記錄 critical worker 的監督警告（`981d9fa`、`35c9cff`、`6510080`、`c08e7eb`），XEP-0487 fixture 無法啟動時列出占用 443 埠的 listener（`558aa97`） |
+
+S66 在 `src`、`crates` 與 `tools` 新增 11,530 行、刪除 16,225 行（全部檔案刪除 76,998 行，主要是 Stage 4 工具）；
+migration 共 444 行。最大的生產檔仍是 `northstar-session-postgres` 的 `capacity.rs`（1,391 行）。workspace 測試 4,400 個
+（ignored 718 個，其中 579 個在 `northstar-db-it`）。Cargo.lock 仍是 485 個套件，migration 到 `0200`。
+
 ## 6. 委派與驗收協議
 
 角色：**架構負責人**撰寫 WP 規格、執行全部驗證並審閱差異；**程式修改**由 Antigravity CLI（`agy`）執行，S8–S13 改由 Codex CLI 執行（第 8 點），S14 起回到 agy（第 9 點），S31 的 WP-483 起 agy 額度用盡，再改由 Codex CLI 執行（第 10 點）。
@@ -4562,3 +4632,18 @@ Stage 證據仍綁定其原提交。
 | WP-894 | 完成：個人訊息的身分准入、舊證據升級、帳號刪除釋放與過期改經 migration 0187 的 4 個 capability，runtime 對 `personal_message_admissions` 只保留 `SELECT` | 見 `git log --grep '\[WP-894\]'` |
 | WP-895 | 完成：歡迎訊息與每日訊息的遞送租約與完成改經 migration 0188 的 2 個 capability，runtime 對 `admin_service_message_deliveries` 只保留 `SELECT` | 見 `git log --grep '\[WP-895\]'` |
 | WP-896 | 完成：記錄 S64 的盤點（5.60）、`ARCH-DB-ROLE` 的進度，更新目標架構、執行計劃與路線圖的狀態。WP-891–895 驗證：fmt、clippy、受影響 crate 的單獨建置與測試、workspace 測試與名稱比對、全部門禁與 Python 腳本測試等於基準、Stage 4 lanes、fuzz 的 `--locked` 檢查、node 腳本測試、離線 CI、本機 PostgreSQL 上的資料庫 runner、5 個 PostgreSQL protocol integration 腳本，以及聯邦與 MIX 聯邦壓力測試；角色邊界 CI 只在 CI 執行 | 見 `git log --grep '\[WP-896\]'` |
+| WP-897 | 完成：個人撤回的重播證據改經 migration 0194 的 8 個 capability，runtime 對兩張撤回表只保留 `SELECT` | `eeafbfd` |
+| WP-898 | 完成：MIX 遞送收件與 BOSH 回應圍欄改經 migration 0196 的 18 個 capability，runtime 對兩張表只保留 `SELECT` | `ec2f5ba` |
+| WP-899 | 完成：離線佇列改經 migration 0197 的 19 個 capability，runtime 對 `offline_messages` 只保留 `SELECT` | `41e1625` |
+| WP-900 | 完成：個人封存改經 migration 0198 的 12 個 capability，runtime 對 `message_archive` 只保留 `SELECT` | `8d329c2` |
+| WP-901 | 完成：migration 0199 把 0114 的 3 個暫停 session 輔助函式改為私有 definer，runtime 失去 `EXECUTE` | `1e88f2e` |
+| WP-902 | 完成：migration 0200 的 6 個整表鎖 capability，恢復 reconciled grants 下的 legal hold、匯出、撤回圍欄、清空與顯示變更 | `ac9c79d` |
+| WP-903 | 完成：workload 的 `EXECUTE` 集合改從 canonical manifest 讀取，修正角色邊界 CI 的三個探測與維護就緒 fixture，登記新的資料庫測試 | `c281daf`、`6d7993c`、`55b9062`、`5e23652`、`6d91ab2` |
+| WP-904 | 完成：記錄 S65 的盤點（5.61）與 S66 的盤點（5.62），更新路線圖的現況、已完成任務、待辦總表與 G 的狀態 | 見本提交 |
+| WP-905 | 完成：資源配額與公平性的 14 項修正 | 見 5.62 |
+| WP-906 | 完成：認證的 7 項修正 | 見 5.62 |
+| WP-907 | 完成：協定正確性的 14 項修正，含 migration 0195 的 MUC 暱稱比較鍵 | 見 5.62 |
+| WP-908 | 完成：migration 0189–0193 的索引與熱路徑修正 | 見 5.62 |
+| WP-909 | 完成：XEP-0133 的優雅關閉與 worker 看門狗的搶佔補償 | 見 5.62 |
+| WP-910 | 完成：刪除沒有生產呼叫者的程式與 Stage 4 工具 | 見 5.62 |
+| WP-911 | 完成：CI 與測試門禁 | 見 5.62 |

@@ -1,9 +1,9 @@
 //! Paginated export of records subject to a legal hold.
 
 use super::{
-    chain_next, hex, require_admin, HeldRecordExport, LegalHoldError, LegalHoldExport,
-    LegalHoldExportCursor, LegalHoldSummary, GOVERNANCE_EXPORT_LEASE_SECONDS,
-    MAX_GOVERNANCE_EXPORT_ROWS,
+    admin_share_barrier, chain_next, hex, require_admin, AdminShareBarrier, HeldRecordExport,
+    LegalHoldError, LegalHoldExport, LegalHoldExportCursor, LegalHoldSummary,
+    GOVERNANCE_EXPORT_LEASE_SECONDS, MAX_GOVERNANCE_EXPORT_ROWS,
 };
 use anyhow::{Context, Result};
 use northstar_operations_application::governance::{
@@ -355,18 +355,17 @@ pub async fn export_legal_hold_page_in_tx(
             // writers receive a later database timestamp. The tables are
             // locked in the order one LOCK TABLE list would take them;
             // runtime reaches the two it may only read through migration
-            // 0200's capabilities.
-            for barrier in [
-                "SELECT northstar_personal_archive_lock_table_share()",
-                "LOCK TABLE muc_messages IN SHARE MODE",
-                "SELECT northstar_offline_messages_lock_table_share()",
-                "LOCK TABLE abuse_report_evidence IN SHARE MODE",
-            ] {
-                sqlx::query(barrier)
-                    .execute(&mut **transaction)
-                    .await
-                    .map_err(|error| LegalHoldError::Internal(error.into()))?;
-            }
+            // 0201's administrator-only capabilities.
+            admin_share_barrier(transaction, AdminShareBarrier::PersonalArchive, actor_id).await?;
+            sqlx::query("LOCK TABLE muc_messages IN SHARE MODE")
+                .execute(&mut **transaction)
+                .await
+                .map_err(|error| LegalHoldError::Internal(error.into()))?;
+            admin_share_barrier(transaction, AdminShareBarrier::OfflineMessages, actor_id).await?;
+            sqlx::query("LOCK TABLE abuse_report_evidence IN SHARE MODE")
+                .execute(&mut **transaction)
+                .await
+                .map_err(|error| LegalHoldError::Internal(error.into()))?;
             Some(
                 sqlx::query_scalar::<_, i64>(
                     "SELECT CASE WHEN is_called THEN last_value ELSE 0 END

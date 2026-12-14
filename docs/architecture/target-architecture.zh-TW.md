@@ -299,6 +299,7 @@ S34 後（[工程結構藍圖](engineering-structure.zh-TW.md) 5.30）：`Server
 - S63 後（5.59）：離線重播租約、XEP-0198 恢復佇列與 BOSH 回應圍欄也只經 typed capability 寫入；訊息領域剩下帶有刪除觸發器的離線佇列、個人封存與遞送准入。
 - S64 後（5.60）：離線與個人訊息的身分准入及管理服務訊息的遞送也只經 typed capability 寫入，准入帳本的觸發器是私有 definer；訊息領域剩下離線佇列、個人封存與個人撤回。
 - S65 後（5.61）：個人撤回、MIX 遞送收件者、離線佇列與個人封存也只經 typed capability 寫入與加鎖，訊息領域完成；下一個領域是 MUC。
+- S67 後（5.63）：保留期清理不再刪除一天內的列，清空離線佇列與 `SHARE` 屏障只對管理員生效，runtime 對個人顯示覆蓋層只能讀；下一個領域是 MUC。
 
 ## 5. 遷移順序
 
@@ -349,6 +350,7 @@ S34 後（[工程結構藍圖](engineering-structure.zh-TW.md) 5.30）：`Server
 | S63 資料庫角色分權：訊息第二片（G） | 把離線重播租約、XEP-0198 恢復佇列的寫入與 BOSH 回應圍欄移到 typed capability，由函式在任意 runtime SQL 下強制資料庫時鐘上的租約接手、確切擁有者、擁有連線的佇列取代、有界的佇列、確切的重播 claim 與 5 分鐘的圍欄上限 | migration 0181–0183 只新增函式，grant reconciliation 收回 runtime 的表權限，全部節點一起升級；每個函式都有資料庫測試，角色 CI 驗證權限；全部門禁與完整 CI 通過。已完成（WP-887–890，見[工程結構藍圖](engineering-structure.zh-TW.md) 5.59） |
 | S64 資料庫角色分權：訊息第三片（G） | 先把准入帳本的觸發器改為私有 definer，再把離線與個人訊息的身分准入及管理服務訊息的遞送移到 typed capability，由函式在任意 runtime SQL 下強制確實排給收件者的離線訊息、每個收件者與分片的准入上限、keyed 證據與持久投影、只在帳號的刪除授權內釋放、不短於 720 小時的重播保留、啟用且世代相符的帳號與確切的遞送租約 | migration 0184、0186 不改權限；0185、0187、0188 只新增函式，grant reconciliation 收回 runtime 的表權限，全部節點一起升級；每個函式都有資料庫測試，角色 CI 驗證權限；全部門禁與完整 CI 通過。已完成（WP-891–896，見[工程結構藍圖](engineering-structure.zh-TW.md) 5.60） |
 | S65 資料庫角色分權：訊息第四片（G） | 把個人撤回、MIX 遞送收件者與其 BOSH 回應圍欄、離線佇列與個人封存的寫入與加鎖讀取移到 typed capability，並以整表鎖 capability 恢復 legal hold、匯出與清空 | migration 0194、0196–0200 只新增或改寫函式，grant reconciliation 收回 runtime 的表權限，全部節點一起升級；每個函式都有資料庫測試，角色 CI 驗證權限；全部門禁與完整 CI 通過。已完成（WP-897–904，見[工程結構藍圖](engineering-structure.zh-TW.md) 5.61） |
+| S67 資料庫角色分權：訊息能力收緊（G） | 保留期清理的截止時間夾在資料庫時鐘，清空離線佇列與 `SHARE` 屏障只對啟用中的管理員生效，個人顯示覆蓋層併入單一 capability | migration 0201 往前修、DROP 舊簽章，grant reconciliation 收回 runtime 對 `personal_archive_display_changes` 的 `INSERT`，全部節點一起升級；角色 CI 與 db-it 有負向測試；全部門禁與完整 CI 通過。已完成（WP-912，見[工程結構藍圖](engineering-structure.zh-TW.md) 5.63） |
 
 與其他計劃的關係：模組化執行計劃的 C1（PubSub）與 C2（MAM）是語義上的重構，在對應上下文搬進新 crate 後於新
 結構中進行；D1 由 S18 與 S30 吸收；R1–R3 不受影響。

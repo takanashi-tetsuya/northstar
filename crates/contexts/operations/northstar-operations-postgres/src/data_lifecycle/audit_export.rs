@@ -1,8 +1,9 @@
 //! Paginated export of an audit log snapshot.
 
 use super::{
-    chain_next, hash_optional_timestamp, hex, require_admin, AuditExport, AuditExportCursor,
-    AuditExportEntry, LegalHoldError, GOVERNANCE_EXPORT_LEASE_SECONDS, MAX_GOVERNANCE_EXPORT_ROWS,
+    admin_share_barrier, chain_next, hash_optional_timestamp, hex, require_admin,
+    AdminShareBarrier, AuditExport, AuditExportCursor, AuditExportEntry, LegalHoldError,
+    GOVERNANCE_EXPORT_LEASE_SECONDS, MAX_GOVERNANCE_EXPORT_ROWS,
 };
 use anyhow::Context;
 use northstar_time::{DateTime, Duration, Utc};
@@ -152,11 +153,9 @@ pub async fn export_audit_log_page_in_tx(
                 .execute(&mut **transaction)
                 .await
                 .map_err(|error| LegalHoldError::Internal(error.into()))?;
-            // Migration 0200: runtime may only read and append audit_log.
-            sqlx::query("SELECT northstar_audit_log_lock_table_share()")
-                .execute(&mut **transaction)
-                .await
-                .map_err(|error| LegalHoldError::Internal(error.into()))?;
+            // Migration 0201: runtime may only read and append audit_log, and
+            // only an administrator takes this barrier.
+            admin_share_barrier(transaction, AdminShareBarrier::AuditLog, actor_id).await?;
             let snapshot_at: DateTime<Utc> = sqlx::query_scalar("SELECT clock_timestamp()")
                 .fetch_one(&mut **transaction)
                 .await

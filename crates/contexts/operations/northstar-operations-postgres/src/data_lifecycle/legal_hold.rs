@@ -1,6 +1,9 @@
 //! Legal hold creation, release, and audited listing.
 
-use super::{require_admin, LegalHoldError, LegalHoldSummary, LegalHoldTarget, MAX_HOLD_TARGETS};
+use super::{
+    admin_share_barrier, require_admin, AdminShareBarrier, LegalHoldError, LegalHoldSummary,
+    LegalHoldTarget, MAX_HOLD_TARGETS,
+};
 use sqlx::{Postgres, Row, Transaction};
 use std::collections::HashSet;
 use uuid::Uuid;
@@ -57,13 +60,10 @@ pub async fn create_legal_hold_in_tx(
         .targets
         .iter()
         .any(|target| matches!(target, LegalHoldTarget::ReportEvidenceReport(_)));
-    // Migration 0200: runtime takes the SHARE barrier on the two tables it
-    // may only read through capabilities.
+    // Migration 0201: runtime takes the SHARE barrier on the two tables it
+    // may only read through administrator-only capabilities.
     if has_personal_scope {
-        sqlx::query("SELECT northstar_personal_archive_lock_table_share()")
-            .execute(&mut **tx)
-            .await
-            .map_err(|error| LegalHoldError::Internal(error.into()))?;
+        admin_share_barrier(tx, AdminShareBarrier::PersonalArchive, actor_id).await?;
     }
     if has_muc_scope {
         sqlx::query("LOCK TABLE muc_messages IN SHARE MODE")
@@ -72,10 +72,7 @@ pub async fn create_legal_hold_in_tx(
             .map_err(|error| LegalHoldError::Internal(error.into()))?;
     }
     if has_offline_scope {
-        sqlx::query("SELECT northstar_offline_messages_lock_table_share()")
-            .execute(&mut **tx)
-            .await
-            .map_err(|error| LegalHoldError::Internal(error.into()))?;
+        admin_share_barrier(tx, AdminShareBarrier::OfflineMessages, actor_id).await?;
     }
     if has_report_scope {
         sqlx::query("LOCK TABLE abuse_report_evidence IN SHARE MODE")

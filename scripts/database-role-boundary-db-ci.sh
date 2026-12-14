@@ -4469,7 +4469,7 @@ SELECT pg_catalog.count(*)=19
    'public.northstar_offline_message_set_claim(uuid,uuid,uuid,int8)'::pg_catalog.regprocedure,
    'public.northstar_offline_message_remove_claimed(uuid,uuid,uuid[])'::pg_catalog.regprocedure,
    'public.northstar_offline_message_retract(uuid,uuid)'::pg_catalog.regprocedure,
-   'public.northstar_offline_messages_clear()'::pg_catalog.regprocedure,
+   'public.northstar_offline_messages_clear(uuid)'::pg_catalog.regprocedure,
    'public.northstar_offline_messages_expire_before(timestamptz,int8)'::pg_catalog.regprocedure,
    'public.northstar_offline_messages_expire_by_policy(timestamptz,int8,int8)'::pg_catalog.regprocedure);
 PSQL
@@ -4508,12 +4508,12 @@ PSQL
 [[ "$offline_message_capability_flow_ok" == 't' ]] \
   || fail '0197 runtime could not use the offline message capabilities'
 
-# Migration 0198: only runtime executes the twelve personal archive
+# Migration 0198: only runtime executes the ten remaining personal archive
 # capabilities, pinned to the installation schema, and runtime keeps only
 # SELECT on message_archive.
 personal_archive_capability_acl_ok=$(control_psql --dbname="$database_name" \
   --tuples-only --no-align <<'PSQL'
-SELECT pg_catalog.count(*)=12
+SELECT pg_catalog.count(*)=10
    AND pg_catalog.bool_and(
      routine.prosecdef
      AND routine.provolatile='v'
@@ -4537,8 +4537,6 @@ SELECT pg_catalog.count(*)=12
    'public.northstar_personal_archive_store(uuid,uuid,text,text,text,bool,text)'::pg_catalog.regprocedure,
    'public.northstar_personal_archive_store_mix_source(uuid,uuid,text,text,bool,text,uuid,bytea)'::pg_catalog.regprocedure,
    'public.northstar_personal_archive_lock_mix_source(uuid,text,uuid)'::pg_catalog.regprocedure,
-   'public.northstar_personal_archive_lock_original(uuid,uuid)'::pg_catalog.regprocedure,
-   'public.northstar_personal_archive_replace_display(uuid,uuid,text,text)'::pg_catalog.regprocedure,
    'public.northstar_personal_archive_lock_record(uuid)'::pg_catalog.regprocedure,
    'public.northstar_personal_archive_lock_report_evidence(uuid,uuid[])'::pg_catalog.regprocedure,
    'public.northstar_personal_archive_mam_proofs(uuid,uuid[],bool[],uuid,bool)'::pg_catalog.regprocedure,
@@ -4565,8 +4563,9 @@ expect_insufficient_privilege "$runtime_role" "$runtime_password" \
 personal_archive_capability_flow_ok=$(psql_as "$runtime_role" "$runtime_password" \
   --quiet --tuples-only --no-align <<'PSQL'
 BEGIN;
-SELECT NOT public.northstar_personal_archive_lock_original(
-             '00000000-0000-4000-8000-000000000198','00000000-0000-4000-8000-0000000001a8')
+SELECT public.northstar_personal_archive_apply_display(
+             '00000000-0000-4000-8000-000000000198','00000000-0000-4000-8000-0000000001a8',
+             '<message/>','<retracted/>','peer@ci.northstar.invalid','ci-action')='missing'
    AND (SELECT pg_catalog.count(*)=0
           FROM public.northstar_personal_archive_lock_record('00000000-0000-4000-8000-0000000001a8'))
    AND (SELECT pg_catalog.count(*)=0
@@ -4587,11 +4586,13 @@ PSQL
 
 # Migration 0200: runtime cannot take these whole-table locks directly, since
 # PostgreSQL needs a write privilege for ROW EXCLUSIVE and UPDATE, DELETE or
-# TRUNCATE for SHARE and stronger. Only runtime executes the six definers
-# that take them, and each lock stays with the caller's transaction.
+# TRUNCATE for SHARE and stronger. Only runtime executes the three remaining
+# definers that take them, and each lock stays with the caller's transaction.
+# Migration 0201 replaced the three SHARE barriers with administrator-only
+# identities; they are checked after the role CI administrator exists.
 table_lock_capability_acl_ok=$(control_psql --dbname="$database_name" \
   --tuples-only --no-align <<'PSQL'
-SELECT pg_catalog.count(*)=6
+SELECT pg_catalog.count(*)=3
    AND pg_catalog.bool_and(
      routine.prosecdef
      AND routine.provolatile='v'
@@ -4611,12 +4612,9 @@ SELECT pg_catalog.count(*)=6
    AND NOT pg_catalog.has_table_privilege('northstar_runtime','public.audit_log','UPDATE,DELETE,TRUNCATE')
   FROM pg_catalog.pg_proc routine
  WHERE routine.oid IN (
-   'public.northstar_personal_archive_lock_table_share()'::pg_catalog.regprocedure,
    'public.northstar_personal_archive_lock_table_row_exclusive()'::pg_catalog.regprocedure,
-   'public.northstar_offline_messages_lock_table_share()'::pg_catalog.regprocedure,
    'public.northstar_offline_messages_lock_table_row_exclusive()'::pg_catalog.regprocedure,
-   'public.northstar_offline_messages_lock_table_share_row_exclusive()'::pg_catalog.regprocedure,
-   'public.northstar_audit_log_lock_table_share()'::pg_catalog.regprocedure);
+   'public.northstar_offline_messages_lock_table_share_row_exclusive()'::pg_catalog.regprocedure);
 PSQL
 )
 [[ "$table_lock_capability_acl_ok" == 't' ]] \
@@ -4633,24 +4631,18 @@ expect_insufficient_privilege "$runtime_role" "$runtime_password" \
 table_lock_capability_flow_ok=$(psql_as "$runtime_role" "$runtime_password" \
   --quiet --tuples-only --no-align <<'PSQL'
 BEGIN;
-SELECT public.northstar_personal_archive_lock_table_share();
 SELECT public.northstar_personal_archive_lock_table_row_exclusive();
-SELECT public.northstar_offline_messages_lock_table_share();
 SELECT public.northstar_offline_messages_lock_table_row_exclusive();
 SELECT public.northstar_offline_messages_lock_table_share_row_exclusive();
-SELECT public.northstar_audit_log_lock_table_share();
-SELECT pg_catalog.count(DISTINCT (lock.relation, lock.mode))=6
+SELECT pg_catalog.count(DISTINCT (lock.relation, lock.mode))=3
   FROM pg_catalog.pg_locks lock
  WHERE lock.pid=pg_catalog.pg_backend_pid()
    AND lock.locktype='relation'
    AND lock.granted
    AND (lock.relation, lock.mode) IN (
-     ('public.message_archive'::pg_catalog.regclass::pg_catalog.oid,'ShareLock'),
      ('public.message_archive'::pg_catalog.regclass::pg_catalog.oid,'RowExclusiveLock'),
-     ('public.offline_messages'::pg_catalog.regclass::pg_catalog.oid,'ShareLock'),
      ('public.offline_messages'::pg_catalog.regclass::pg_catalog.oid,'RowExclusiveLock'),
-     ('public.offline_messages'::pg_catalog.regclass::pg_catalog.oid,'ShareRowExclusiveLock'),
-     ('public.audit_log'::pg_catalog.regclass::pg_catalog.oid,'ShareLock'));
+     ('public.offline_messages'::pg_catalog.regclass::pg_catalog.oid,'ShareRowExclusiveLock'));
 ROLLBACK;
 PSQL
 )
@@ -5523,7 +5515,7 @@ PSQL
   || fail 'runtime immutable-history mutation privilege drifted'
 
 display_overlay_acl_ok=$(control_psql --dbname="$database_name" --tuples-only --no-align <<'PSQL'
-SELECT pg_catalog.count(*)=3 AND pg_catalog.bool_and(
+SELECT pg_catalog.count(*)=2 AND pg_catalog.bool_and(
          pg_catalog.pg_get_userbyid(relowner)='northstar_migrator'
          AND pg_catalog.has_table_privilege('northstar_runtime',oid,'SELECT')
          AND pg_catalog.has_table_privilege('northstar_runtime',oid,'INSERT')
@@ -5539,8 +5531,7 @@ SELECT pg_catalog.count(*)=3 AND pg_catalog.bool_and(
          ))
   FROM pg_catalog.pg_class
  WHERE relnamespace='public'::pg_catalog.regnamespace AND relkind='r'
-   AND relname IN ('personal_archive_display_changes','muc_archive_display_changes',
-                   'legal_hold_export_display_cutoffs');
+   AND relname IN ('muc_archive_display_changes','legal_hold_export_display_cutoffs');
 PSQL
 )
 [[ "$display_overlay_acl_ok" == 't' ]] || fail '0161 display overlay relation ACL drifted'
@@ -5577,6 +5568,158 @@ ROLLBACK;
 PSQL
 )
 [[ "$display_fact_lock_ok" == $'t\nt' ]] || fail '0161 runtime cannot fence MIX display facts'
+
+# Migration 0201: the clear command and the three SHARE barriers act only for
+# an enabled administrator, the retention cutoffs are clamped to the database
+# clock, and runtime writes personal display overlays only through one
+# capability. Every probe runs as runtime inside BEGIN ... ROLLBACK and checks
+# each effect in a later statement, since a statement's snapshot predates what
+# the volatile functions inside it changed.
+message_tightening_acl_ok=$(control_psql --dbname="$database_name" \
+  --tuples-only --no-align <<'PSQL'
+SELECT pg_catalog.count(*)=5
+   AND pg_catalog.bool_and(
+     routine.prosecdef
+     AND routine.provolatile='v'
+     AND pg_catalog.pg_get_userbyid(routine.proowner)='northstar_migrator'
+     AND routine.proconfig=ARRAY['search_path=pg_catalog, public, pg_temp']::pg_catalog.text[]
+     AND pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
+     AND NOT EXISTS (
+       SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
+        WHERE acl.grantee=0 OR (acl.grantee<>routine.proowner AND NOT (
+          pg_catalog.pg_get_userbyid(acl.grantee)='northstar_runtime'
+          AND acl.privilege_type='EXECUTE' AND NOT acl.is_grantable
+        ))
+     ))
+   AND pg_catalog.to_regprocedure('public.northstar_offline_messages_clear()') IS NULL
+   AND pg_catalog.to_regprocedure('public.northstar_personal_archive_lock_table_share()') IS NULL
+   AND pg_catalog.to_regprocedure('public.northstar_offline_messages_lock_table_share()') IS NULL
+   AND pg_catalog.to_regprocedure('public.northstar_audit_log_lock_table_share()') IS NULL
+   AND pg_catalog.to_regprocedure('public.northstar_personal_archive_lock_original(uuid,uuid)') IS NULL
+   AND pg_catalog.to_regprocedure('public.northstar_personal_archive_replace_display(uuid,uuid,text,text)') IS NULL
+   AND pg_catalog.has_table_privilege('northstar_runtime','public.personal_archive_display_changes','SELECT')
+   AND NOT pg_catalog.has_table_privilege('northstar_runtime','public.personal_archive_display_changes','INSERT,UPDATE,DELETE,TRUNCATE')
+  FROM pg_catalog.pg_proc routine
+ WHERE routine.oid IN (
+   'public.northstar_offline_messages_clear(uuid)'::pg_catalog.regprocedure,
+   'public.northstar_personal_archive_lock_table_share(uuid)'::pg_catalog.regprocedure,
+   'public.northstar_offline_messages_lock_table_share(uuid)'::pg_catalog.regprocedure,
+   'public.northstar_audit_log_lock_table_share(uuid)'::pg_catalog.regprocedure,
+   'public.northstar_personal_archive_apply_display(uuid,uuid,text,text,text,text)'::pg_catalog.regprocedure);
+PSQL
+)
+[[ "$message_tightening_acl_ok" == 't' ]] \
+  || fail '0201 capabilities are not runtime-only pinned definers, or the old identities survive'
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime raw personal display overlay insertion' \
+  "INSERT INTO public.personal_archive_display_changes(archive_id) SELECT '00000000-0000-4000-8000-000000000201'::uuid WHERE false"
+expect_sqlstate "$runtime_role" "$runtime_password" 22023 \
+  'runtime negative offline recipient default' \
+  "SELECT public.northstar_offline_message_expire_recipient('00000000-0000-0000-0000-000000000012',-1,NULL)"
+
+# One personal archive row and one offline row from an hour ago, owned by the
+# role CI administrator; both are removed again at the end of this block.
+control_psql --dbname="$database_name" --quiet <<'PSQL'
+INSERT INTO public.message_archive(id,owner_id,peer_jid,peer_full_jid,stanza,encrypted,created_at)
+VALUES ('00000000-0000-4000-8000-00000000201a','00000000-0000-0000-0000-000000000012',
+        'peer@ci.northstar.invalid','peer@ci.northstar.invalid/ci','<message/>',FALSE,
+        pg_catalog.clock_timestamp()-INTERVAL '1 hour');
+INSERT INTO public.offline_messages(id,recipient_id,sender_jid,stanza,encrypted,created_at)
+VALUES ('00000000-0000-4000-8000-00000000201b','00000000-0000-0000-0000-000000000012',
+        'peer@ci.northstar.invalid/ci','<message/>',FALSE,
+        pg_catalog.clock_timestamp()-INTERVAL '1 hour');
+PSQL
+retention_clamp_ok=$(psql_as "$runtime_role" "$runtime_password" \
+  --quiet --tuples-only --no-align <<'PSQL'
+BEGIN;
+SELECT public.northstar_personal_archive_expire_before('infinity',10000) IS NOT NULL;
+SELECT public.northstar_personal_archive_expire_by_policy('infinity',1,10000) IS NOT NULL;
+SELECT public.northstar_offline_messages_expire_before('infinity',10000) IS NOT NULL;
+SELECT public.northstar_offline_messages_expire_by_policy('infinity',1,10000) IS NOT NULL;
+SELECT EXISTS (SELECT 1 FROM public.message_archive
+                WHERE id='00000000-0000-4000-8000-00000000201a')
+   AND EXISTS (SELECT 1 FROM public.offline_messages
+                WHERE id='00000000-0000-4000-8000-00000000201b');
+ROLLBACK;
+PSQL
+)
+[[ "$retention_clamp_ok" == $'t\nt\nt\nt\nt' ]] \
+  || fail '0201 an infinite retention cutoff deleted rows from the last day'
+admin_only_denied_ok=$(psql_as "$runtime_role" "$runtime_password" \
+  --quiet --tuples-only --no-align <<'PSQL'
+BEGIN;
+SELECT public.northstar_personal_archive_lock_table_share('00000000-0000-0000-0000-000000000013') IS FALSE;
+SELECT public.northstar_offline_messages_lock_table_share('00000000-0000-0000-0000-000000000013') IS FALSE;
+SELECT public.northstar_audit_log_lock_table_share('00000000-0000-0000-0000-000000000013') IS FALSE;
+SELECT authorized IS FALSE AND removed=0
+  FROM public.northstar_offline_messages_clear('00000000-0000-0000-0000-000000000013');
+SELECT public.northstar_audit_log_lock_table_share(NULL) IS NULL
+   AND (SELECT authorized IS NULL AND removed IS NULL
+          FROM public.northstar_offline_messages_clear(NULL));
+SELECT NOT EXISTS (
+         SELECT 1 FROM pg_catalog.pg_locks lock
+          WHERE lock.pid=pg_catalog.pg_backend_pid() AND lock.locktype='relation'
+            AND lock.mode='ShareLock'
+            AND lock.relation IN ('public.message_archive'::pg_catalog.regclass,
+                                  'public.offline_messages'::pg_catalog.regclass,
+                                  'public.audit_log'::pg_catalog.regclass))
+   AND EXISTS (SELECT 1 FROM public.offline_messages
+                WHERE id='00000000-0000-4000-8000-00000000201b');
+ROLLBACK;
+PSQL
+)
+[[ "$admin_only_denied_ok" == $'t\nt\nt\nt\nt\nt' ]] \
+  || fail '0201 a non-administrator took an administrator-only barrier or cleared the queue'
+admin_only_allowed_ok=$(psql_as "$runtime_role" "$runtime_password" \
+  --quiet --tuples-only --no-align <<'PSQL'
+BEGIN;
+SELECT public.northstar_personal_archive_lock_table_share('00000000-0000-0000-0000-000000000012');
+SELECT public.northstar_offline_messages_lock_table_share('00000000-0000-0000-0000-000000000012');
+SELECT public.northstar_audit_log_lock_table_share('00000000-0000-0000-0000-000000000012');
+SELECT pg_catalog.count(DISTINCT lock.relation)=3
+  FROM pg_catalog.pg_locks lock
+ WHERE lock.pid=pg_catalog.pg_backend_pid() AND lock.locktype='relation'
+   AND lock.mode='ShareLock' AND lock.granted
+   AND lock.relation IN ('public.message_archive'::pg_catalog.regclass,
+                         'public.offline_messages'::pg_catalog.regclass,
+                         'public.audit_log'::pg_catalog.regclass);
+ROLLBACK;
+BEGIN;
+SELECT authorized AND removed>=1
+  FROM public.northstar_offline_messages_clear('00000000-0000-0000-0000-000000000012');
+SELECT NOT EXISTS (SELECT 1 FROM public.offline_messages
+                    WHERE id='00000000-0000-4000-8000-00000000201b');
+ROLLBACK;
+PSQL
+)
+[[ "$admin_only_allowed_ok" == $'t\nt\nt\nt\nt\nt' ]] \
+  || fail '0201 an enabled administrator could not take the barriers or clear the queue'
+display_capability_ok=$(psql_as "$runtime_role" "$runtime_password" \
+  --quiet --tuples-only --no-align <<'PSQL'
+BEGIN;
+SELECT public.northstar_personal_archive_apply_display(
+         '00000000-0000-0000-0000-000000000012','00000000-0000-4000-8000-00000000201a',
+         '<message/>','',' peer@ci.northstar.invalid','ci-action') IS NULL;
+SELECT public.northstar_personal_archive_apply_display(
+         '00000000-0000-0000-0000-000000000012','00000000-0000-4000-8000-00000000201a',
+         '<other/>','<retracted/>','peer@ci.northstar.invalid','ci-action')='missing';
+SELECT public.northstar_personal_archive_apply_display(
+         '00000000-0000-0000-0000-000000000012','00000000-0000-4000-8000-00000000201a',
+         '<message/>','<retracted/>','peer@ci.northstar.invalid','ci-action')='replaced';
+SELECT stanza='<retracted/>' FROM public.message_archive
+ WHERE id='00000000-0000-4000-8000-00000000201a';
+ROLLBACK;
+PSQL
+)
+[[ "$display_capability_ok" == $'t\nt\nt\nt' ]] \
+  || fail '0201 runtime personal display capability misbehaved'
+control_psql --dbname="$database_name" --quiet <<'PSQL'
+DELETE FROM public.message_archive WHERE id='00000000-0000-4000-8000-00000000201a';
+DELETE FROM public.offline_messages WHERE id='00000000-0000-4000-8000-00000000201b';
+PSQL
 
 # Migration 0162: PostgreSQL demands UPDATE for every row-locking clause, so
 # the runtime login must still be denied each direct account lock while the

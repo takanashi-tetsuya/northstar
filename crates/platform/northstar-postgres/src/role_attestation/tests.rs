@@ -308,7 +308,6 @@ fn embedded_capability_manifest_is_complete_and_partitioned() {
         "northstar_offline_message_set_claim(uuid,uuid,uuid,int8)",
         "northstar_offline_message_remove_claimed(uuid,uuid,uuid[])",
         "northstar_offline_message_retract(uuid,uuid)",
-        "northstar_offline_messages_clear()",
         "northstar_offline_messages_expire_before(timestamptz,int8)",
         "northstar_offline_messages_expire_by_policy(timestamptz,int8,int8)",
     ] {
@@ -322,8 +321,6 @@ fn embedded_capability_manifest_is_complete_and_partitioned() {
         "northstar_personal_archive_store(uuid,uuid,text,text,text,bool,text)",
         "northstar_personal_archive_store_mix_source(uuid,uuid,text,text,bool,text,uuid,bytea)",
         "northstar_personal_archive_lock_mix_source(uuid,text,uuid)",
-        "northstar_personal_archive_lock_original(uuid,uuid)",
-        "northstar_personal_archive_replace_display(uuid,uuid,text,text)",
         "northstar_personal_archive_lock_record(uuid)",
         "northstar_personal_archive_lock_report_evidence(uuid,uuid[])",
         "northstar_personal_archive_mam_proofs(uuid,uuid[],bool[],uuid,bool)",
@@ -339,18 +336,41 @@ fn embedded_capability_manifest_is_complete_and_partitioned() {
         assert_eq!(workloads[index], "runtime");
     }
     for signature in [
-        "northstar_personal_archive_lock_table_share()",
         "northstar_personal_archive_lock_table_row_exclusive()",
-        "northstar_offline_messages_lock_table_share()",
         "northstar_offline_messages_lock_table_row_exclusive()",
         "northstar_offline_messages_lock_table_share_row_exclusive()",
-        "northstar_audit_log_lock_table_share()",
     ] {
         let index = signatures
             .iter()
             .position(|candidate| candidate == signature)
             .unwrap_or_else(|| panic!("table lock capability {signature} is absent"));
         assert_eq!(workloads[index], "runtime");
+    }
+    for signature in [
+        "northstar_offline_messages_clear(uuid)",
+        "northstar_personal_archive_lock_table_share(uuid)",
+        "northstar_offline_messages_lock_table_share(uuid)",
+        "northstar_audit_log_lock_table_share(uuid)",
+        "northstar_personal_archive_apply_display(uuid,uuid,text,text,text,text)",
+    ] {
+        let index = signatures
+            .iter()
+            .position(|candidate| candidate == signature)
+            .unwrap_or_else(|| panic!("tightened message capability {signature} is absent"));
+        assert_eq!(workloads[index], "runtime");
+    }
+    for retired in [
+        "northstar_offline_messages_clear()",
+        "northstar_personal_archive_lock_table_share()",
+        "northstar_offline_messages_lock_table_share()",
+        "northstar_audit_log_lock_table_share()",
+        "northstar_personal_archive_lock_original(uuid,uuid)",
+        "northstar_personal_archive_replace_display(uuid,uuid,text,text)",
+    ] {
+        assert!(
+            !signatures.iter().any(|candidate| candidate == retired),
+            "migration 0201 dropped {retired}"
+        );
     }
     assert!(signatures
         .iter()
@@ -409,7 +429,7 @@ fn embedded_runtime_relation_manifest_is_complete_and_exact() {
         ),
         (
             "personal_archive_display_changes",
-            [true, true, false, false],
+            [true, false, false, false],
             "0161",
         ),
         (
@@ -520,8 +540,8 @@ fn embedded_migration_ledger_is_complete_and_preserves_intentional_gaps() {
     // The ledger has one intentional historical gap (0021).  Keep this
     // assertion exact so adding a migration requires reviewing both the
     // embedded capability manifest and its attestation expectation.
-    assert_eq!(manifest.versions.last(), Some(&200));
-    assert_eq!(manifest.versions.len(), 199);
+    assert_eq!(manifest.versions.last(), Some(&201));
+    assert_eq!(manifest.versions.len(), 200);
     assert!(!manifest.versions.contains(&21));
     assert!(manifest
         .checksum_hex

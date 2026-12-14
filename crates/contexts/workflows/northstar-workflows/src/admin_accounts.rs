@@ -409,6 +409,12 @@ async fn mutate_admin_accounts_authorized_inner<
 #[error("offline queue contains transport-owned deliveries; end those sessions before clearing")]
 pub struct OfflineMessagesTransportOwned;
 
+/// The offline-queue clear is reserved for an enabled administrator; the
+/// database capability enforces it even for a caller that skipped the check.
+#[derive(Debug, thiserror::Error)]
+#[error("only an enabled administrator may clear the offline queue")]
+pub struct OfflineMessagesClearForbidden;
+
 pub async fn clear_offline_messages_in_tx(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     actor_id: Uuid,
@@ -447,11 +453,17 @@ pub async fn clear_offline_messages_in_tx(
     if occupied {
         return Err(OfflineMessagesTransportOwned.into());
     }
-    let removed = u64::try_from(
-        sqlx::query_scalar::<_, i64>("SELECT northstar_offline_messages_clear()")
+    // Migration 0201: the capability deletes only for an enabled
+    // administrator, whatever the caller checked before.
+    let (authorized, removed): (Option<bool>, Option<i64>) =
+        sqlx::query_as("SELECT authorized,removed FROM northstar_offline_messages_clear($1)")
+            .bind(actor_id)
             .fetch_one(&mut **tx)
-            .await?,
-    )?;
+            .await?;
+    if authorized != Some(true) {
+        return Err(OfflineMessagesClearForbidden.into());
+    }
+    let removed = u64::try_from(removed.unwrap_or(0))?;
     sqlx::query(
         "INSERT INTO audit_log(actor_id,action,target,details,request_id)
          VALUES($1,'admin.offline_messages.clear',NULL,$2,$3)",

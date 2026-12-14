@@ -548,6 +548,15 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   0198 were reconciled; the audit export lock on `audit_log` failed under
   production grants before that. The runtime lock gate now also checks
   `LOCK TABLE` modes against the runtime's privileges.
+- Tighten the message capabilities (migration 0201). The retention sweeps
+  clamp their cutoff to the database clock, so a runtime caller can no longer
+  delete messages from the last day by passing a future cutoff, and a
+  recipient's offline expiry refuses a negative default that used to empty
+  the queue. Offline queue clearing and the archive and audit `SHARE`
+  barriers act only for an enabled administrator. A personal display change
+  now goes through one capability that rewrites the stanza or writes the
+  legal-hold overlay itself, so the runtime keeps only read access to
+  `personal_archive_display_changes`. Upgrade every node together.
 - Answer a malformed MIX request with a `bad-request` error. A client's
   malformed request used to close its own stream with an internal error, and
   one from a remote server closed the whole inbound S2S stream from that

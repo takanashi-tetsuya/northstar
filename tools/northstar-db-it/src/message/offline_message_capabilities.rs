@@ -2,7 +2,9 @@
 //! behind capability functions. Runtime keeps only SELECT on the table, so
 //! these tests call the routines directly with the arguments a compromised
 //! runtime could choose, and pin the invariants the routines now own. Each
-//! test runs in one transaction it rolls back.
+//! test runs in one transaction it rolls back. Migration 0201 makes the
+//! clear command and the SHARE barriers act only for an enabled
+//! administrator, and clamps the retention cutoffs to the database clock.
 
 use sqlx::{Connection, PgConnection};
 use uuid::Uuid;
@@ -173,8 +175,99 @@ async fn offline_message_capabilities_refuse_malformed_requests() {
         "SELECT northstar_offline_messages_expire_before(NULL,10)",
         "SELECT northstar_offline_messages_expire_by_policy(clock_timestamp(),-1,10)",
         "SELECT northstar_offline_messages_expire_by_policy(clock_timestamp(),30,10001)",
+        "SELECT northstar_offline_message_expire_recipient(gen_random_uuid(),-1,10)",
+        "SELECT northstar_offline_message_expire_recipient(gen_random_uuid(),NULL,10)",
     ] {
         assert_eq!(refusal(tx, sql).await, "22023", "{sql}");
+    }
+    transaction.rollback().await.unwrap();
+}
+
+async fn administrator(connection: &mut PgConnection, prefix: &str, disabled: bool) -> Uuid {
+    let user = account(connection, prefix).await;
+    sqlx::query("UPDATE users SET is_admin=TRUE,is_disabled=$2 WHERE id=$1")
+        .bind(user)
+        .bind(disabled)
+        .execute(&mut *connection)
+        .await
+        .unwrap();
+    user
+}
+
+#[tokio::test]
+#[ignore = "requires TEST_DATABASE_URL pointing to an isolated PostgreSQL database"]
+async fn offline_clear_and_share_barriers_act_only_for_an_enabled_administrator() {
+    let pool = crate::support::operation_mutation_pool().await;
+    let mut transaction = pool.begin().await.unwrap();
+    let tx = &mut *transaction;
+    let user = account(tx, "offline-clear-user").await;
+    let disabled = administrator(tx, "offline-clear-disabled", true).await;
+    let admin = administrator(tx, "offline-clear-admin", false).await;
+    let message = store(tx, user).await;
+    let clear = "SELECT authorized,removed FROM northstar_offline_messages_clear($1)";
+    let barriers = [
+        "SELECT northstar_personal_archive_lock_table_share($1)",
+        "SELECT northstar_offline_messages_lock_table_share($1)",
+        "SELECT northstar_audit_log_lock_table_share($1)",
+    ];
+    for actor in [None, Some(Uuid::new_v4()), Some(user), Some(disabled)] {
+        let (authorized, removed): (Option<bool>, Option<i64>) = sqlx::query_as(clear)
+            .bind(actor)
+            .fetch_one(&mut *tx)
+            .await
+            .unwrap();
+        let expected = actor.map(|_| false);
+        assert_eq!(authorized, expected, "{actor:?}");
+        assert_eq!(removed, actor.map(|_| 0), "{actor:?}");
+        assert!(present(tx, message).await);
+        for barrier in barriers {
+            let locked: Option<bool> = sqlx::query_scalar(barrier)
+                .bind(actor)
+                .fetch_one(&mut *tx)
+                .await
+                .unwrap();
+            assert_eq!(locked, expected, "{barrier} {actor:?}");
+        }
+    }
+    let share_locks: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM pg_locks WHERE pid=pg_backend_pid() AND locktype='relation' AND mode='ShareLock'
+            AND relation IN ('message_archive'::regclass,'offline_messages'::regclass,'audit_log'::regclass)",
+    )
+    .fetch_one(&mut *tx)
+    .await
+    .unwrap();
+    assert_eq!(share_locks, 0);
+    for barrier in barriers {
+        assert!(decide(tx, barrier, &[Some(admin)]).await, "{barrier}");
+    }
+    let (authorized, removed): (Option<bool>, Option<i64>) = sqlx::query_as(clear)
+        .bind(admin)
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+    assert_eq!(authorized, Some(true));
+    assert!(removed.unwrap() >= 1);
+    assert!(!present(tx, message).await);
+    transaction.rollback().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires TEST_DATABASE_URL pointing to an isolated PostgreSQL database"]
+async fn offline_retention_never_deletes_rows_from_the_last_day() {
+    let pool = crate::support::operation_mutation_pool().await;
+    let mut transaction = pool.begin().await.unwrap();
+    let tx = &mut *transaction;
+    let user = account(tx, "offline-clamp-user").await;
+    let message = store(tx, user).await;
+    // A caller-chosen cutoff or policy clock in the future is clamped to the
+    // database clock, so a recent row survives either sweep.
+    for sql in [
+        "SELECT northstar_offline_messages_expire_before('infinity',10000)",
+        "SELECT northstar_offline_messages_expire_by_policy('infinity',1,10000)",
+        "SELECT northstar_offline_messages_expire_by_policy(clock_timestamp()+interval '400 days',1,10000)",
+    ] {
+        sqlx::query(sql).execute(&mut *tx).await.unwrap();
+        assert!(present(tx, message).await, "{sql}");
     }
     transaction.rollback().await.unwrap();
 }

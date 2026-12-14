@@ -42,6 +42,9 @@ Cleanup is chronological, bounded to `RETENTION_CLEANUP_BATCH_SIZE`, and uses
 moderation cases, released-hold snapshots, and the audit log have separate
 retryable batches. Offline cleanup also excludes every XEP-0198 and BOSH
 delivery fence and active delivery claim.
+Since migration 0201 the personal and offline sweeps never remove a row from
+the last day: the database clamps a caller's cutoff to one day before its own
+clock and a policy sweep's clock to its own clock.
 
 ## Typed legal holds
 
@@ -111,7 +114,10 @@ ordinary retention later deletes the original and its overlay together through
 the foreign-key cascade. If the applicable retention policy is disabled, the
 released original can therefore remain stored indefinitely behind its overlay.
 Overlays and cutoffs are insert-only for the runtime role and disappear only
-with their base archive row or export lease.
+with their base archive row or export lease. Since migration 0201 the runtime
+writes a personal overlay only through
+`northstar_personal_archive_apply_display`, which decides between rewriting
+the stanza and writing the overlay after it has locked the original.
 
 Account deletion fails closed while that account has an active personal,
 offline, or report-evidence hold. Room destruction fails closed while its MUC

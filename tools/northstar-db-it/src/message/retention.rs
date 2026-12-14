@@ -859,6 +859,19 @@ async fn offline_retention_and_admin_clear_respect_sm_and_bosh_owners() {
         .unwrap(),
         0
     );
+    // Only an enabled administrator may clear the queue.
+    let mut refused = pool.begin().await.unwrap();
+    let error =
+        northstar_workflows::admin_accounts::clear_offline_messages_in_tx(&mut refused, user, None)
+            .await
+            .expect_err("a non-administrator must not clear the queue");
+    assert!(error.is::<northstar_workflows::admin_accounts::OfflineMessagesClearForbidden>());
+    refused.rollback().await.unwrap();
+    sqlx::query("UPDATE users SET is_admin=TRUE WHERE id=$1")
+        .bind(user)
+        .execute(&pool)
+        .await
+        .unwrap();
     let mut clear = pool.begin().await.unwrap();
     assert_eq!(
         northstar_workflows::admin_accounts::clear_offline_messages_in_tx(&mut clear, user, None)

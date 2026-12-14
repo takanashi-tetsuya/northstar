@@ -671,7 +671,8 @@ legal-hold display overlay: `personal_archive_display_changes`,
 `mix_source_retractions`. A retraction or moderation of a held row inserts an
 overlay instead of replacing the stored stanza, and the first page of a hold
 export records its sequence cutoff, so runtime holds exactly `SELECT, INSERT`
-on the three tables and `USAGE, SELECT` on the sequence; backup reads all four;
+on the three tables (migration `0201` reduces `personal_archive_display_changes`
+to `SELECT`) and `USAGE, SELECT` on the sequence; backup reads all four;
 storage, command and `PUBLIC` have no access. Runtime never updates or deletes
 an overlay or cutoff: they disappear only through the cascade from their base
 archive row or export lease. The runtime may also execute the admin-checked
@@ -1130,7 +1131,7 @@ changes only under its exact owner and claim. `acknowledge`,
 expiry functions delete only copies that no live claim, Stream Management
 queue, BOSH response or active legal hold owns. The four `lock` functions are
 the locking reads, and `northstar_offline_messages_clear` is the
-administrator's clear command. PIE import and the identity migration still
+administrator's clear command (migration `0201` adds its administrator check). PIE import and the identity migration still
 write the table as the migrator.
 
 [Migration `0198`](../migrations/0198_personal_archive_capabilities.sql)
@@ -1139,9 +1140,10 @@ twelve runtime capabilities, and runtime keeps only `SELECT` on
 `message_archive`. `northstar_personal_archive_store` stamps a direct
 message after the caller's locks, and
 `northstar_personal_archive_store_mix_source` stores a MIX channel message
-at most once per source identity. `replace_display` rewrites only an
+at most once per source identity. `replace_display` rewrote only an
 unheld original without a display overlay that still holds the exact stanza
-the caller read. The two retention functions keep the legal-hold guard and
+the caller read; migration `0201` replaces it and `lock_original` with
+`apply_display`. The two retention functions keep the legal-hold guard and
 bound every batch, and the remaining functions are the bounded locking reads
 for display changes, legal holds, report evidence, MAM proofs and
 retraction. PIE import and the identity migration still write the table as
@@ -1166,3 +1168,21 @@ held-record and audit exports, retraction, offline queue clearing or archive
 display changes. The lock taken inside a definer stays with the caller's
 transaction. `check-runtime-row-locks.py` now also rejects a direct
 `LOCK TABLE` whose mode needs a privilege the runtime lacks in the manifest.
+
+[Migration `0201`](../migrations/0201_message_capability_tightening.sql)
+tightens the message capabilities of migrations `0197`, `0198` and `0200`.
+The four retention functions clamp a caller's cutoff to one day before the
+database clock and a caller's policy clock to the database clock, so a runtime
+cannot pass a future or infinite cutoff to delete recent rows, and
+`northstar_offline_message_expire_recipient` accepts only a default of 0 to
+36500 days. `northstar_offline_messages_clear` and the three `SHARE` barriers
+now take the acting account and act only for an enabled administrator: another
+caller gets `FALSE` and no lock or deletion, and the old signatures without an
+actor are dropped. The three `ROW EXCLUSIVE` barriers are unchanged.
+`northstar_personal_archive_apply_display` replaces
+`northstar_personal_archive_lock_original` and `replace_display`: it locks the
+unchanged original, checks the stanza, existing overlays and legal holds again
+in a new statement, and either rewrites the stanza (`replaced`), inserts one
+display overlay for a held row (`overlay`) or changes nothing (`missing`).
+Runtime therefore keeps only `SELECT` on `personal_archive_display_changes`;
+the MUC overlay table keeps its `0161` grants until the MUC slice.

@@ -2804,6 +2804,37 @@ if [ "$(grep -c '^CREATE FUNCTION ' "$table_lock_migration")" -ne 6 ] \
     exit 1
 fi
 echo "migration 0200 adds the six table-lock capabilities"
+# Migration 0201 clamps retention cutoffs to the database clock, makes the
+# offline clear and the three SHARE barriers administrator-only under new
+# identities, and merges the personal display lock, overlay and rewrite.
+tightening_migration="migrations/0201_message_capability_tightening.sql"
+for required_fragment in \
+    "effective_cutoff := LEAST(cutoff, pg_catalog.clock_timestamp() - INTERVAL '1 day');" \
+    "effective_now := LEAST(policy_now, pg_catalog.clock_timestamp());" \
+    "       OR default_days IS NULL OR default_days NOT BETWEEN 0 AND 36500" \
+    'DROP FUNCTION northstar_offline_messages_clear();' \
+    'DROP FUNCTION northstar_personal_archive_lock_table_share();' \
+    'DROP FUNCTION northstar_offline_messages_lock_table_share();' \
+    'DROP FUNCTION northstar_audit_log_lock_table_share();' \
+    'DROP FUNCTION northstar_personal_archive_lock_original(UUID, UUID);' \
+    'DROP FUNCTION northstar_personal_archive_replace_display(UUID, UUID, TEXT, TEXT);' \
+    'CREATE FUNCTION northstar_personal_archive_apply_display('
+do
+    if ! grep -Fq -- "$required_fragment" "$tightening_migration"; then
+        echo "migration 0201 is missing: $required_fragment" >&2
+        exit 1
+    fi
+done
+if [ "$(grep -c "effective_cutoff := LEAST(cutoff, pg_catalog.clock_timestamp() - INTERVAL '1 day');" "$tightening_migration")" -ne 2 ] \
+    || [ "$(grep -c 'effective_now := LEAST(policy_now, pg_catalog.clock_timestamp());' "$tightening_migration")" -ne 2 ] \
+    || [ "$(grep -c 'WHERE actor.id=requested_actor AND actor.is_admin AND NOT actor.is_disabled' "$tightening_migration")" -ne 4 ] \
+    || [ "$(grep -c '^CREATE FUNCTION ' "$tightening_migration")" -ne 5 ] \
+    || [ "$(grep -c '^CREATE OR REPLACE FUNCTION ' "$tightening_migration")" -ne 5 ] \
+    || grep -Eiq '^[[:space:]]*(GRANT|TRUNCATE|CREATE[[:space:]]+(TABLE|TRIGGER|INDEX))\b|ALTER[[:space:]]+TABLE\b' "$tightening_migration"; then
+    echo "migration 0201 must only clamp retention, add the administrator checks and merge the display capability" >&2
+    exit 1
+fi
+echo "migration 0201 tightens the retention, administrator and display capabilities"
 
 # Versions 0001-0013 form the published 0.1.0 baseline that predates the 0.2.0
 # development line. They are immutable: SQLx will reject changed content in an

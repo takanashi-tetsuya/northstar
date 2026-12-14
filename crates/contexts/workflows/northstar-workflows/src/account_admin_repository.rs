@@ -177,6 +177,16 @@ impl AccountAdminRepository for PostgresAccountAdminRepository {
                         ApiMutationRejection::Conflict(error.to_string()),
                     ));
                 }
+                Err(error)
+                    if error
+                        .downcast_ref::<db::OfflineMessagesClearForbidden>()
+                        .is_some() =>
+                {
+                    tx.rollback().await?;
+                    return Ok(ApiMutationOutcome::Rejected(
+                        ApiMutationRejection::Forbidden,
+                    ));
+                }
                 Err(error) => return Err(error),
             };
             let response = StoredApiResponse::json(200, json!({"cleared":true,"removed":removed}))?;

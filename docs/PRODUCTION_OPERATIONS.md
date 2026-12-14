@@ -1488,6 +1488,15 @@ adds functions only. Apply it together with `0197` and `0198` and reconcile
 exact grants: without it, legal holds, held-record and audit exports,
 retraction, offline queue clearing and archive display changes fail with
 `42501` under the runtime login. Upgrade every node together.
+[Migration `0201`](../migrations/0201_message_capability_tightening.sql)
+changes no data. It drops the offline clear and `SHARE` barrier functions
+without an acting account and the two personal display write functions, and
+removes the runtime's `INSERT` on `personal_archive_display_changes`. Run
+exact grant reconciliation right after it. An older node calls the dropped
+functions and fails offline queue clearing, legal holds, exports and display
+changes, so upgrade every node together. Offline queue clearing now needs an
+enabled administrator; a retention sweep never removes rows from the last day,
+whatever cutoff it is given.
 On an existing volume, stop every old server process, generate the new storage
 password and URL secrets, reconcile the new role, run migrations and exact
 grants, then start the new binary. The older binary's exact role/ACL audit does

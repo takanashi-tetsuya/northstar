@@ -374,6 +374,10 @@ and Docker artifacts and their provenance. They do not repeat source CI.
 - [ ] Apply [migration `0194`](../migrations/0194_personal_retraction_capabilities.sql),
   which moves personal retraction writes behind capabilities; reconcile exact
   grants and upgrade every node together.
+- [ ] Apply [migration `0201`](../migrations/0201_message_capability_tightening.sql),
+  which drops the actorless offline clear and `SHARE` barrier functions and
+  the personal display write functions; reconcile exact grants right after it
+  and upgrade every node together.
 - [ ] Apply [migration `0200`](../migrations/0200_table_lock_capabilities.sql),
   which adds the six runtime table-lock capabilities; reconcile exact grants
   and upgrade every node together.

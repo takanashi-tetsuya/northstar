@@ -59,64 +59,25 @@ impl<'connection> PersonalDisplayWrites<'_, 'connection> {
             actor.to_string() == change.actor_bare_jid,
             "display change actor must be a canonical bare JID"
         );
-        let locked: bool =
-            sqlx::query_scalar("SELECT northstar_personal_archive_lock_original($1,$2)")
-                .bind(change.owner_id)
-                .bind(change.archive_id)
-                .fetch_one(&mut **self.tx)
-                .await?;
-        if !locked {
-            return Ok(MissingOrChanged);
-        }
-
-        // A waiter on the original tuple must see holds and overlays
-        // committed while it was waiting for the row lock.
-        let (matches_original, held): (bool, bool) = sqlx::query_as(
-            "SELECT a.stanza=$3 AND NOT EXISTS (
-                        SELECT 1 FROM personal_archive_display_changes d WHERE d.archive_id=a.id
-                    ),
-                    (EXISTS (
-                        SELECT 1 FROM legal_hold_personal_archives l
-                        JOIN legal_holds h ON h.id=l.hold_id
-                        WHERE l.archive_id=a.id AND h.released_at IS NULL
-                    ) OR EXISTS (
-                        SELECT 1 FROM legal_hold_scopes s
-                        JOIN legal_holds h ON h.id=s.hold_id
-                        WHERE s.scope_type='personal_archive_owner'
-                          AND s.subject_id=a.owner_id AND h.released_at IS NULL
-                    ))
-             FROM message_archive a WHERE a.owner_id=$1 AND a.id=$2",
+        // Migration 0201: one capability locks the original, re-reads it in a
+        // new snapshot, and writes the overlay for a held row or rewrites
+        // the stanza of an unheld one.
+        let outcome: Option<String> = sqlx::query_scalar(
+            "SELECT northstar_personal_archive_apply_display($1,$2,$3,$4,$5,$6)",
         )
         .bind(change.owner_id)
         .bind(change.archive_id)
         .bind(change.expected_stanza)
+        .bind(change.display_stanza)
+        .bind(change.actor_bare_jid)
+        .bind(change.action_id)
         .fetch_one(&mut **self.tx)
         .await?;
-        if !matches_original {
-            return Ok(MissingOrChanged);
+        match outcome.as_deref() {
+            Some("replaced") => Ok(Replaced),
+            Some("overlay") => Ok(OverlayInserted),
+            Some("missing") => Ok(MissingOrChanged),
+            other => anyhow::bail!("personal display change was rejected: {other:?}"),
         }
-        if held {
-            sqlx::query(
-                "INSERT INTO personal_archive_display_changes
-                    (archive_id,display_stanza,change_kind,actor_bare_jid,action_id)
-                 VALUES ($1,$2,'personal_retraction',$3,$4)",
-            )
-            .bind(change.archive_id)
-            .bind(change.display_stanza)
-            .bind(change.actor_bare_jid)
-            .bind(change.action_id)
-            .execute(&mut **self.tx)
-            .await?;
-            return Ok(OverlayInserted);
-        }
-        let replaced: bool =
-            sqlx::query_scalar("SELECT northstar_personal_archive_replace_display($1,$2,$3,$4)")
-                .bind(change.owner_id)
-                .bind(change.archive_id)
-                .bind(change.display_stanza)
-                .bind(change.expected_stanza)
-                .fetch_one(&mut **self.tx)
-                .await?;
-        Ok(if replaced { Replaced } else { MissingOrChanged })
     }
 }

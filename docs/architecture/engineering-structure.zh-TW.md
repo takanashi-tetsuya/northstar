@@ -3457,6 +3457,15 @@ S66 在 `src`、`crates` 與 `tools` 新增 11,530 行、刪除 16,225 行（全
 migration 共 444 行。最大的生產檔仍是 `northstar-session-postgres` 的 `capacity.rs`（1,391 行）。workspace 測試 4,400 個
 （ignored 718 個，其中 579 個在 `northstar-db-it`）。Cargo.lock 仍是 485 個套件，migration 到 `0200`。
 
+### 5.63 S67 盤點：訊息能力收緊（migration 0201）
+
+S67 依架構負責人的指示，以一個往前修的 migration 收緊 S65 留下的三處寬鬆能力，不改已推送的 migration 0197、0198 與 0200。
+使用者授權由 Claude（雲端工作階段）實作並直接推送 dev。
+
+| WP | 內容 |
+| --- | --- |
+| WP-912 | migration 0201：個人封存與離線佇列的 4 個保存函式把呼叫者的截止時間夾在資料庫時鐘前一天、把政策時鐘夾在資料庫時鐘，無限大或未來的截止時間不再刪除一天內的列；`northstar_offline_message_expire_recipient` 只接受 0–36500 天的預設值，原本負值會把截止時間推到未來而清空收件者的佇列。`northstar_offline_messages_clear` 與 3 個 `SHARE` 屏障改為接受行為者，在函式內確認是啟用中的管理員，否則回 `FALSE` 且不加鎖、不刪除；舊的無參數簽章 DROP，3 個 `ROW EXCLUSIVE` 屏障不變。`northstar_personal_archive_apply_display` 取代 `lock_original` 與 `replace_display`：鎖住原始列後在新的陳述式重新檢查 stanza、既有覆蓋層與法律保全，保全中寫入覆蓋層（`overlay`），否則改寫 stanza（`replaced`），不符回 `missing`，無效輸入回 NULL；runtime 對 `personal_archive_display_changes` 只保留 `SELECT`，MUC 覆蓋層隨 MUC 切片處理。Rust 呼叫端改傳管理員 ID，非管理員清空離線佇列回 403。角色 CI 驗證無限大截止時間不刪除一小時前的列、非管理員回 `FALSE` 且沒有鎖、runtime 直接插入覆蓋層得 `insufficient_privilege`；db-it 新增 3 個測試並登記到 repository conformance suite，保存測試改以管理員清空 |
+
 ## 6. 委派與驗收協議
 
 角色：**架構負責人**撰寫 WP 規格、執行全部驗證並審閱差異；**程式修改**由 Antigravity CLI（`agy`）執行，S8–S13 改由 Codex CLI 執行（第 8 點），S14 起回到 agy（第 9 點），S31 的 WP-483 起 agy 額度用盡，再改由 Codex CLI 執行（第 10 點）。
@@ -4647,3 +4656,4 @@ Stage 證據仍綁定其原提交。
 | WP-909 | 完成：XEP-0133 的優雅關閉與 worker 看門狗的搶佔補償 | 見 5.62 |
 | WP-910 | 完成：刪除沒有生產呼叫者的程式與 Stage 4 工具 | 見 5.62 |
 | WP-911 | 完成：CI 與測試門禁 | 見 5.62 |
+| WP-912 | 完成：訊息能力收緊（migration 0201） | 見 5.63 |

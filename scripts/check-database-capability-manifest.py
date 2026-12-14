@@ -95,6 +95,7 @@ MIGRATIONS = {
     "0198": ROOT / "migrations/0198_personal_archive_capabilities.sql",
     "0199": ROOT / "migrations/0199_sm_suspended_helpers_private.sql",
     "0200": ROOT / "migrations/0200_table_lock_capabilities.sql",
+    "0201": ROOT / "migrations/0201_message_capability_tightening.sql",
     "0189": ROOT / "migrations/0189_admin_service_message_claim_purge_index.sql",
 }
 
@@ -155,12 +156,41 @@ RESECURED_BY_MIGRATION = {
     },
     "0186": {"northstar_offline_replay_lease_renew(uuid,text,uuid,int8)"},
     "0189": {"northstar_admin_service_messages_claim(uuid,int8)"},
+    "0201": {
+        "northstar_personal_archive_expire_before(timestamptz,int8)",
+        "northstar_personal_archive_expire_by_policy(timestamptz,int8,int8)",
+        "northstar_offline_messages_expire_before(timestamptz,int8)",
+        "northstar_offline_messages_expire_by_policy(timestamptz,int8,int8)",
+        "northstar_offline_message_expire_recipient(uuid,int8,int8)",
+    },
     "0199": {
         "northstar_sm_lock_suspended(uuid)",
         "northstar_sm_advance_suspended(uuid,int8,int8)",
         "northstar_sm_expire_before_generation(uuid,int8)",
         "northstar_session_capability_catalog_healthy(text)",
     },
+}
+
+# A later migration may DROP an identity a migration introduced. Its loop
+# still pins the original identity; the canonical manifest no longer lists it.
+# Each entry names the dropping migration, which must contain the exact DROP.
+RETIRED_BY_LATER_MIGRATION = {
+    "0197": ("0201", {"northstar_offline_messages_clear()"}),
+    "0198": (
+        "0201",
+        {
+            "northstar_personal_archive_lock_original(uuid,uuid)",
+            "northstar_personal_archive_replace_display(uuid,uuid,text,text)",
+        },
+    ),
+    "0200": (
+        "0201",
+        {
+            "northstar_personal_archive_lock_table_share()",
+            "northstar_offline_messages_lock_table_share()",
+            "northstar_audit_log_lock_table_share()",
+        },
+    ),
 }
 
 # A replacement migration may preserve a callable identity while changing its
@@ -176,7 +206,7 @@ REPLACEMENT_HARDENING_SUCCESSORS = {
 
 ROW = re.compile(
     r"^\s*\('([^']+\([^']*\))','(runtime|storage|command|private)',"
-    r"'(baseline-0111|0112|0113|0114|0126|0127|0128|0131|0144|0145|0146|0149|0150|0151|0153|0154|0155|0156|0157|0161|0162|0170|0171|0173|0174|0175|0176|0177|0178|0179|0180|0181|0182|0183|0184|0185|0187|0188|0193|0194|0196|0197|0198|0200)'\)[,;]\s*$",
+    r"'(baseline-0111|0112|0113|0114|0126|0127|0128|0131|0144|0145|0146|0149|0150|0151|0153|0154|0155|0156|0157|0161|0162|0170|0171|0173|0174|0175|0176|0177|0178|0179|0180|0181|0182|0183|0184|0185|0187|0188|0193|0194|0196|0197|0198|0200|0201)'\)[,;]\s*$",
     re.MULTILINE,
 )
 RELATION_ROW = re.compile(
@@ -1008,7 +1038,7 @@ by_workload = {
 }
 by_origin = {
     origin: {signature for signature, _, row_origin in rows if row_origin == origin}
-    for origin in ("baseline-0111", "0112", "0113", "0114", "0126", "0127", "0128", "0131", "0144", "0145", "0146", "0149", "0150", "0151", "0153", "0154", "0155", "0156", "0157", "0161", "0162", "0170", "0171", "0173", "0174", "0175", "0176", "0177", "0178", "0179", "0180", "0181", "0182", "0183", "0184", "0185", "0187", "0188", "0193", "0194", "0196", "0197", "0198", "0200")
+    for origin in ("baseline-0111", "0112", "0113", "0114", "0126", "0127", "0128", "0131", "0144", "0145", "0146", "0149", "0150", "0151", "0153", "0154", "0155", "0156", "0157", "0161", "0162", "0170", "0171", "0173", "0174", "0175", "0176", "0177", "0178", "0179", "0180", "0181", "0182", "0183", "0184", "0185", "0187", "0188", "0193", "0194", "0196", "0197", "0198", "0200", "0201")
 }
 
 # The table's CHECK constraint is what a live database enforces, so it must
@@ -1330,7 +1360,6 @@ OFFLINE_MESSAGE_CAPABILITIES = {
     "northstar_offline_message_set_claim(uuid,uuid,uuid,int8)",
     "northstar_offline_message_remove_claimed(uuid,uuid,uuid[])",
     "northstar_offline_message_retract(uuid,uuid)",
-    "northstar_offline_messages_clear()",
     "northstar_offline_messages_expire_before(timestamptz,int8)",
     "northstar_offline_messages_expire_by_policy(timestamptz,int8,int8)",
 }
@@ -1346,8 +1375,6 @@ PERSONAL_ARCHIVE_CAPABILITIES = {
     "northstar_personal_archive_store(uuid,uuid,text,text,text,bool,text)",
     "northstar_personal_archive_store_mix_source(uuid,uuid,text,text,bool,text,uuid,bytea)",
     "northstar_personal_archive_lock_mix_source(uuid,text,uuid)",
-    "northstar_personal_archive_lock_original(uuid,uuid)",
-    "northstar_personal_archive_replace_display(uuid,uuid,text,text)",
     "northstar_personal_archive_lock_record(uuid)",
     "northstar_personal_archive_lock_report_evidence(uuid,uuid[])",
     "northstar_personal_archive_mam_proofs(uuid,uuid[],bool[],uuid,bool)",
@@ -1365,12 +1392,9 @@ if not PERSONAL_ARCHIVE_CAPABILITIES <= by_workload["runtime"]:
     fail("personal archive capabilities must remain in the runtime capability partition")
 
 TABLE_LOCK_CAPABILITIES = {
-    "northstar_personal_archive_lock_table_share()",
     "northstar_personal_archive_lock_table_row_exclusive()",
-    "northstar_offline_messages_lock_table_share()",
     "northstar_offline_messages_lock_table_row_exclusive()",
     "northstar_offline_messages_lock_table_share_row_exclusive()",
-    "northstar_audit_log_lock_table_share()",
 }
 require_exact(
     "table lock capability introduction",
@@ -1379,6 +1403,34 @@ require_exact(
 )
 if not TABLE_LOCK_CAPABILITIES <= by_workload["runtime"]:
     fail("table lock capabilities must remain in the runtime capability partition")
+
+# Migration 0201 replaces the clear command and the three SHARE barriers with
+# administrator-checked identities, and merges the archive display lock,
+# overlay and rewrite into one capability.
+MESSAGE_TIGHTENING_CAPABILITIES = {
+    "northstar_offline_messages_clear(uuid)",
+    "northstar_personal_archive_lock_table_share(uuid)",
+    "northstar_offline_messages_lock_table_share(uuid)",
+    "northstar_audit_log_lock_table_share(uuid)",
+    "northstar_personal_archive_apply_display(uuid,uuid,text,text,text,text)",
+}
+require_exact(
+    "message capability tightening introduction",
+    by_origin["0201"],
+    MESSAGE_TIGHTENING_CAPABILITIES,
+)
+if not MESSAGE_TIGHTENING_CAPABILITIES <= by_workload["runtime"]:
+    fail("message capability tightening must remain in the runtime capability partition")
+for retired in (
+    "northstar_offline_messages_clear()",
+    "northstar_personal_archive_lock_table_share()",
+    "northstar_offline_messages_lock_table_share()",
+    "northstar_audit_log_lock_table_share()",
+    "northstar_personal_archive_lock_original(uuid,uuid)",
+    "northstar_personal_archive_replace_display(uuid,uuid,text,text)",
+):
+    if retired in manifest_signatures:
+        fail(f"migration 0201 dropped {retired}; it must leave the manifest")
 
 if "northstar_session_cleanup_live(int8)" not in by_origin["0114"]:
     fail("SM cleanup callable identity must retain its 0114 introduction origin")
@@ -1506,18 +1558,22 @@ for relation_name, expected_acl in {
     "mix_bosh_delivery_fences": (True, False, False, False),
     "offline_messages": (True, False, False, False),
     "message_archive": (True, False, False, False),
+    # Migration 0201: runtime writes personal overlays only through
+    # northstar_personal_archive_apply_display.
+    "personal_archive_display_changes": (True, False, False, False),
     "public_registration_admissions": (True, False, False, False),
 }.items():
     if relation_manifest.get(relation_name, ())[:4] != expected_acl:
         fail(f"least-privilege runtime ACL drifted for {relation_name}")
 
 for relation_name in (
-    "personal_archive_display_changes",
     "muc_archive_display_changes",
     "legal_hold_export_display_cutoffs",
 ):
     if relation_manifest.get(relation_name) != (True, True, False, False, "0161"):
         fail(f"0161 runtime ACL or origin drifted for {relation_name}")
+if relation_manifest.get("personal_archive_display_changes") != (True, False, False, False, "0161"):
+    fail("0201 runtime ACL or origin drifted for personal_archive_display_changes")
 
 # These checks cover the exact SQL surfaces that enforce the database role
 # boundary.  Migration bodies are included because their SECURITY DEFINER
@@ -1911,10 +1967,30 @@ for origin, migration in MIGRATIONS.items():
             f"{migration.name} resecures identities outside the canonical manifest: "
             f"{sorted(resecured-manifest_signature_set)}"
         )
+    retired: set[str] = set()
+    if origin in RETIRED_BY_LATER_MIGRATION:
+        dropping_origin, retired = RETIRED_BY_LATER_MIGRATION[origin]
+        if int(dropping_origin) <= int(origin) or dropping_origin not in MIGRATIONS:
+            fail(f"{migration.name} retirement names an invalid migration {dropping_origin}")
+        dropped_there = {
+            signature
+            for signature, kind, _ in normalized_dropped_routines(read(MIGRATIONS[dropping_origin]))
+            if kind == "function"
+        }
+        if not retired <= dropped_there:
+            fail(
+                f"{migration.name} retired identities lack an exact DROP in "
+                f"{dropping_origin}: {sorted(retired - dropped_there)}"
+            )
+        if retired & manifest_signature_set:
+            fail(
+                f"{migration.name} retired identities remain in the manifest: "
+                f"{sorted(retired & manifest_signature_set)}"
+            )
     require_exact(
         f"{migration.name} security loop",
         migration_signatures,
-        by_origin.get(origin, set()) | resecured,
+        by_origin.get(origin, set()) | resecured | retired,
     )
 
     created_names = set(CREATE_ROUTINE.findall(text))

@@ -7,6 +7,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 from pathlib import Path
 import signal
 import subprocess
@@ -912,6 +913,19 @@ kill "$live"
         self.assertLess(reported, ledger)
         self.assertLess(ledger, signalled)
         self.assertIn('fixture_print_log_excerpt "${owned_logs[$index]}" exit', cleanup)
+
+    def test_fixture_servers_log_critical_worker_supervision_warnings(self):
+        # A critical worker that stops ends the server. Its watchdog delay and
+        # stalled phase are warnings from crates outside northstar_server.
+        federation = (ROOT / "federation-wsl.sh").read_text()
+        mix = (ROOT / "mix-federation-runtime-wsl.sh").read_text()
+        filters = re.findall(r"RUST_LOG=(\S+) ", federation)
+        filters.append(re.search(r'NORTHSTAR_MIX_FEDERATION_RUST_LOG:-([^}]+)\}', mix).group(1))
+        self.assertEqual(len(filters), 3)
+        for value in filters:
+            directives = value.split(",")
+            self.assertIn("northstar_runtime=warn", directives)
+            self.assertIn("northstar_operations_application=warn", directives)
 
     def test_warning_excerpt_limits_scan_record_size_and_utf8_output_bytes(self):
         long_record = json.dumps({"level": "ERROR", "fields": {"message": "诊断" * 1000}}, ensure_ascii=False)

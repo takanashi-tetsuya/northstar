@@ -562,6 +562,11 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   exit status in the job log; its redacted failing check now appears too. A
   federation server or relay that exits during the workload is reported with
   its exit status and final warnings before the slower fixture cleanup.
+- Stop treating time in which the whole server process did not run as a hung
+  critical worker. A worker's silence watchdog now credits its own late ticks
+  against the silence, up to one more limit, so a CPU-starved server no longer
+  stops itself while its worker waits on a timer. A worker that stays silent
+  on a running process still stops the server, after at most twice its limit.
 
 ## [0.2.0] - Release notes (publication date: GitHub Releases)
 

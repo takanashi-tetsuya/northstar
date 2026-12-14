@@ -524,17 +524,108 @@ async fn delayed_watchdog_observation_preserves_expiry_and_shutdown_semantics() 
             let fields = &observations[0]["fields"];
             assert_eq!(fields["worker"], name);
             assert_eq!(fields["heartbeat_limit_ms"], 30);
-            assert!(fields["watchdog_tick_delay_ms"].as_u64().unwrap() >= 20);
-            assert_eq!(
-                fields["max_attempt_watchdog_tick_delay_ms"],
-                fields["watchdog_tick_delay_ms"]
-            );
+            // The late first tick is credited, at most one limit, so expiry
+            // is observed by a later tick of the still-silent worker.
+            let max_delay = fields["max_attempt_watchdog_tick_delay_ms"]
+                .as_u64()
+                .unwrap();
+            assert!(max_delay >= 20);
+            assert!(fields["watchdog_tick_delay_ms"].as_u64().unwrap() <= max_delay);
+            let credit = fields["starvation_credit_ms"].as_u64().unwrap();
+            assert!((20..=30).contains(&credit), "credit {credit} ms");
             assert_eq!(
                 registry.critical_failure().as_deref(),
                 Some("critical worker test-delayed-watchdog failed: worker heartbeat exceeded the 30 ms silence limit")
             );
         }
     }
+}
+
+/// Withholds every poll of a supervised critical worker for `starved`, like a
+/// process the OS does not schedule, then observes it for `observe`. The
+/// worker heartbeats every 5 ms, but each report needs one more poll after its
+/// timer, as a database round trip does.
+async fn run_after_process_starvation(
+    limit: Duration,
+    starved: Duration,
+    observe: Duration,
+) -> (Option<SupervisorExit>, Arc<WorkerRegistry>, u32, u32) {
+    let registry = WorkerRegistry::new();
+    let cancel = CancellationToken::new();
+    let name = "test-starved-worker";
+    registry.register_observer(name, WorkerCriticality::Critical);
+    let beats = Arc::new(AtomicU32::new(0));
+    let factory: WorkerFactory = Arc::new({
+        let beats = Arc::clone(&beats);
+        move |heartbeat| {
+            let beats = Arc::clone(&beats);
+            Box::pin(async move {
+                let mut interval = tokio::time::interval(Duration::from_millis(5));
+                loop {
+                    interval.tick().await;
+                    tokio::task::yield_now().await;
+                    heartbeat.ok();
+                    beats.fetch_add(1, Ordering::SeqCst);
+                }
+            })
+        }
+    });
+    let supervisor = Arc::clone(&registry).run_supervisor(
+        name,
+        WorkerCriticality::Critical,
+        WorkerMode::Continuous,
+        Some(limit),
+        WorkerShutdown::Immediate,
+        cancel.clone(),
+        factory,
+    );
+    tokio::pin!(supervisor);
+    assert!(futures::poll!(&mut supervisor).is_pending());
+    tokio::time::sleep(starved).await;
+    let beats_before = beats.load(Ordering::SeqCst);
+    let exit = tokio::time::timeout(observe, &mut supervisor).await.ok();
+    let beats_after = beats.load(Ordering::SeqCst);
+    if exit.is_none() {
+        cancel.cancel();
+        assert_eq!(supervisor.await, SupervisorExit::Cancelled);
+    }
+    (exit, registry, beats_before, beats_after)
+}
+
+#[tokio::test]
+async fn process_starvation_is_not_mistaken_for_a_hung_critical_worker() {
+    // Before the starvation credit, the late watchdog tick counted the whole
+    // 300 ms in which nothing ran against the idle worker and stopped it.
+    let (exit, registry, beats_before, beats_after) = run_after_process_starvation(
+        Duration::from_millis(200),
+        Duration::from_millis(300),
+        Duration::from_millis(600),
+    )
+    .await;
+    assert_eq!(
+        exit, None,
+        "a worker that resumes heartbeating must keep running"
+    );
+    assert!(registry.critical_failure().is_none());
+    assert!(
+        beats_after > beats_before,
+        "the worker resumed after starvation"
+    );
+}
+
+#[tokio::test]
+async fn process_starvation_credit_is_capped_at_one_silence_limit() {
+    let (exit, registry, _, _) = run_after_process_starvation(
+        Duration::from_millis(50),
+        Duration::from_millis(250),
+        Duration::from_secs(1),
+    )
+    .await;
+    assert_eq!(exit, Some(SupervisorExit::TerminalFailure));
+    assert_eq!(
+        registry.critical_failure().as_deref(),
+        Some("critical worker test-starved-worker failed: worker heartbeat exceeded the 50 ms silence limit")
+    );
 }
 
 #[tokio::test]

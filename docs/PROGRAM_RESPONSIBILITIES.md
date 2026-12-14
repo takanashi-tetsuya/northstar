@@ -243,6 +243,11 @@ Criticality is a semantic declaration, not a performance tuning knob. A worker
 is critical only when continuing without it would violate an authority or
 security invariant. A critical attempt error, panic, configured-watchdog expiry
 or unexpected return is terminal; it does not wait for a second failure.
+Watchdog expiry measures silence while the process runs: the lateness of each
+watchdog tick since the latest heartbeat, during which the runtime polled no
+task, is credited against the silence, capped at one more limit. A starved
+process therefore gets at most twice the listed limit of wall-clock silence,
+and a worker that stays silent on a running process still expires at its limit.
 Restartable workers degrade readiness and rebuild with backoff because their
 durable claims make repetition safe. `None` disables only the silence watchdog,
 not error/return supervision. An observer has health state but no spawned
@@ -571,7 +576,7 @@ delivery, rotate a lease, bypass federation policy or change the configured
 The runtime control coordinator records its fixed in-flight phase and monotonic
 elapsed time when a stalled attempt is dropped before process cancellation.
 This observation neither reports a heartbeat nor changes the five-second
-fail-closed supervision boundary.
+fail-closed supervision boundary, apart from the starvation credit above.
 Its reserved PostgreSQL connection uses the fixed application name
 `northstar-runtime-control`, preserving the original connection options and
 connection budget. On heartbeat expiry, the existing watchdog also records
@@ -582,6 +587,8 @@ delay policy can schedule a fresh deadline after a late tick, so a zero delay
 on the final tick alone does not exclude earlier scheduling delays. The maximum
 is an observation across the whole attempt, not a measurement of the current
 query or proof of its cause; it neither changes nor resets the heartbeat limit.
+`starvation_credit_ms` records the late-tick time credited since the latest
+heartbeat.
 The phase duration includes client polling and network waits; it does not
 measure PostgreSQL execution time. Normal shutdown suppresses both warnings.
 An unchanged federation setting does not wait for socket writes; a real policy

@@ -68,6 +68,7 @@ enum AttemptExit {
         limit: Duration,
         watchdog_delay: Duration,
         max_attempt_watchdog_delay: Duration,
+        starvation_credit: Duration,
     },
     ConsecutiveErrors {
         count: u32,
@@ -610,6 +611,14 @@ impl WorkerRegistry {
                 // earlier observations so a timely terminal tick cannot hide
                 // a previous scheduling delay in this attempt.
                 let mut max_attempt_watchdog_delay = Duration::ZERO;
+                // A late watchdog tick measures time in which this runtime
+                // polled none of its tasks, the worker included. That time is
+                // credited against the worker's silence since its latest
+                // heartbeat, at most one extra limit, so a starved process is
+                // not mistaken for a hung worker while a worker that stays
+                // silent on a running process still fails within 2 x limit.
+                let mut starvation_credit = Duration::ZERO;
+                let mut credited_heartbeat: Option<Instant> = None;
                 loop {
                     tokio::select! {
                         _ = cancel.cancelled() => {
@@ -655,12 +664,24 @@ impl WorkerRegistry {
                             ) {
                                 break AttemptExit::ConsecutiveErrors { count, error };
                             }
-                            if let Some(limit) = max_silence {
-                                if self.heartbeat_expired(name, attempt_generation, limit) {
+                            if let (Some(limit), Some(last_heartbeat)) = (
+                                max_silence,
+                                self.attempt_last_heartbeat(name, attempt_generation),
+                            ) {
+                                if credited_heartbeat != Some(last_heartbeat) {
+                                    credited_heartbeat = Some(last_heartbeat);
+                                    starvation_credit = Duration::ZERO;
+                                }
+                                let silence = Instant::now().saturating_duration_since(last_heartbeat);
+                                starvation_credit = starvation_credit
+                                    .saturating_add(watchdog_delay.min(silence))
+                                    .min(limit);
+                                if silence > limit.saturating_add(starvation_credit) {
                                     break AttemptExit::HeartbeatExpired {
                                         limit,
                                         watchdog_delay,
                                         max_attempt_watchdog_delay,
+                                        starvation_credit,
                                     };
                                 }
                             }
@@ -696,6 +717,7 @@ impl WorkerRegistry {
                     limit,
                     watchdog_delay,
                     max_attempt_watchdog_delay,
+                    starvation_credit,
                 } => {
                     tracing::warn!(
                         worker = name,
@@ -703,6 +725,7 @@ impl WorkerRegistry {
                         watchdog_tick_delay_ms = watchdog_delay.as_millis() as u64,
                         max_attempt_watchdog_tick_delay_ms =
                             max_attempt_watchdog_delay.as_millis() as u64,
+                        starvation_credit_ms = starvation_credit.as_millis() as u64,
                         "worker heartbeat expired at watchdog observation"
                     );
                     format!(
@@ -946,21 +969,23 @@ impl WorkerRegistry {
         })
     }
 
-    fn heartbeat_expired(
+    /// The latest liveness of one running attempt, or `None` once it is no
+    /// longer the running attempt.
+    fn attempt_last_heartbeat(
         &self,
         name: &'static str,
         attempt_generation: u64,
-        limit: Duration,
-    ) -> bool {
+    ) -> Option<Instant> {
         let workers = self
             .workers
             .read()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        workers.get(name).is_some_and(|health| {
-            health.state == RunState::Running
-                && health.attempt_generation == attempt_generation
-                && Instant::now().saturating_duration_since(health.last_heartbeat) > limit
-        })
+        workers
+            .get(name)
+            .filter(|health| {
+                health.state == RunState::Running && health.attempt_generation == attempt_generation
+            })
+            .map(|health| health.last_heartbeat)
     }
 
     fn successful_heartbeat_count(&self, name: &'static str) -> u64 {

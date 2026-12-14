@@ -206,6 +206,8 @@ cleanup() {
   exit_code=$?
   trap - EXIT INT TERM
   local index status
+  local report
+  local -a exited_reports=()
   local -a owned_names=(server-a server-b relay-a-s2s relay-b-s2s-tls relay-a-http relay-b-http)
   local -a owned_pids=("$pid_a" "$pid_b" "$relay_a_s2s_pid" "$relay_b_s2s_tls_pid" "$relay_a_http_pid" "$relay_b_http_pid")
   local -a owned_logs=("$log_a" "$log_b" "$runtime_dir/relay-a-s2s.log" "$runtime_dir/relay-b-s2s-tls.log" "$runtime_dir/relay-a-http.log" "$runtime_dir/relay-b-http.log")
@@ -216,7 +218,8 @@ cleanup() {
   for index in "${!owned_pids[@]}"; do
     if [[ -n "${owned_pids[$index]}" ]] && fixture_process_exited "${owned_pids[$index]}"; then
       if wait "${owned_pids[$index]}" 2>/dev/null; then status=0; else status=$?; fi
-      echo "federation fixture failure: ${owned_names[$index]} exited before cleanup with status $status" >&2
+      exited_reports+=("federation fixture failure: ${owned_names[$index]} exited before cleanup with status $status")
+      echo "${exited_reports[-1]}" >&2
       if [[ -f "${owned_logs[$index]}" ]]; then
         fixture_print_log_excerpt "${owned_logs[$index]}" exit >&2 || true
       fi
@@ -231,6 +234,12 @@ cleanup() {
     echo "federation cleanup could not capture owned listener identities" >&2
     exit_code=1
   fi
+  # An exited process also fails the ledger above with a traceback. Repeat
+  # the cause after it, so the CI summary, which prefers later errors, leads
+  # with the process that exited instead of its consequence.
+  for report in "${exited_reports[@]}"; do
+    echo "$report" >&2
+  done
   for pid in "$pid_a" "$pid_b" "$relay_a_s2s_pid" "$relay_b_s2s_tls_pid" "$relay_a_http_pid" "$relay_b_http_pid"; do
     if [[ -n "$pid" ]]; then kill "$pid" 2>/dev/null || true; fi
   done

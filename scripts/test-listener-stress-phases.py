@@ -913,6 +913,27 @@ kill "$live"
         self.assertLess(reported, ledger)
         self.assertLess(ledger, signalled)
         self.assertIn('fixture_print_log_excerpt "${owned_logs[$index]}" exit', cleanup)
+        repeated = cleanup.index('echo "$report" >&2')
+        self.assertLess(ledger, repeated)
+        self.assertLess(repeated, signalled)
+
+    def test_ci_summary_leads_with_the_exited_process_not_its_ledger_traceback(self):
+        summary = load_module("github_ci_summary", ROOT / "github_ci_summary.py")
+        exit_line = "federation fixture failure: server-b exited before cleanup with status 1"
+        log = "\n".join([
+            exit_line,
+            "exit_excerpt scanned_bytes=1419 scan_truncated=false",
+            "Error: critical worker runtime-control-refresh failed: worker heartbeat exceeded the 5000 ms silence limit",
+            "Traceback (most recent call last):",
+            '  File "scripts/mix-federation-runtime-wsl.py", line 497, in _process_start_time',
+            "FileNotFoundError: [Errno 2] No such file or directory: '/proc/24926/stat'",
+            "RuntimeError: MIX federation process identity is no longer inspectable",
+            "federation cleanup could not capture owned listener identities",
+            exit_line,
+        ])
+        message = summary.summarize_log(log)
+        first_anchor = message.split("Failure context near log line", 2)[1].split("\n", 2)[1]
+        self.assertEqual(first_anchor, exit_line)
 
     def test_fixture_servers_log_critical_worker_supervision_warnings(self):
         # A critical worker that stops ends the server. Its watchdog delay and

@@ -77,8 +77,11 @@ require_literal "$project_dir/migrations/0095_cluster_replay_fence.sql" \
   "northstar_admit_cluster_envelope_replay" "cluster replay admission fence"
 require_literal "$project_dir/migrations/0095_cluster_replay_fence.sql" \
   "existing.destination_instance_uuid<>p_destination_uuid" "destination instance replay fence"
+# Since migration 0202 the live-room insert runs inside its capability.
+require_literal "$project_dir/migrations/0202_muc_capabilities.sql" \
+  "ON CONFLICT (localpart) WHERE destroyed_at IS NULL DO NOTHING" "live-room create idempotency"
 require_module_literal "crates/contexts/room/northstar-room-postgres/src/muc.rs" \
-  "ON CONFLICT (localpart) WHERE destroyed_at IS NULL DO NOTHING" "live-room create idempotency" \
+  "northstar_muc_room_reserve(" "live-room create capability" \
   "$project_dir/crates/contexts/room/northstar-room-postgres/src/muc.rs"
 require_module_literal "crates/edges/northstar-cluster/src/listener.rs" \
   "executable MUC control rejected" "untrusted executable MUC control rejection" \

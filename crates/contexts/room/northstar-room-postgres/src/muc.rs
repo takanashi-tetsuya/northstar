@@ -19,7 +19,7 @@ mod nick_conflict;
 pub use self::admin::*;
 pub(crate) use self::affiliation_capabilities::{
     admit_member, clear_reserved_nick, lock_affiliation, register_reserved_nick,
-    remove_affiliation, set_affiliation, AffiliationLock, AffiliationPrincipal, OutcastNick,
+    remove_affiliation, set_affiliation, AffiliationLock, AffiliationPrincipal,
 };
 pub use self::history::*;
 pub use self::lifecycle_effects::{muc_departed_room, sm_teardown_muc_observers};

@@ -27,13 +27,6 @@ pub(crate) enum AffiliationLock {
     Shared,
 }
 
-/// Whether an outcast grant also drops the principal's reserved nickname.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum OutcastNick {
-    Clear,
-    Keep,
-}
-
 /// Lock one affiliation row (FOR UPDATE or FOR SHARE) and return it.
 pub(crate) async fn lock_affiliation(
     connection: &mut PgConnection,
@@ -53,12 +46,13 @@ pub(crate) async fn lock_affiliation(
     )
 }
 
+/// Grant an affiliation. An outcast grant always drops the principal's
+/// reserved nickname, on a single node and in a clustered batch alike.
 pub(crate) async fn set_affiliation(
     connection: &mut PgConnection,
     room_id: Uuid,
     principal: AffiliationPrincipal<'_>,
     affiliation: &str,
-    outcast_nick: OutcastNick,
 ) -> Result<()> {
     let (user_id, jid) = principal.parts();
     let applied: Option<bool> =
@@ -67,7 +61,7 @@ pub(crate) async fn set_affiliation(
             .bind(user_id)
             .bind(jid)
             .bind(affiliation)
-            .bind(outcast_nick == OutcastNick::Clear)
+            .bind(true)
             .fetch_one(connection)
             .await?;
     applied.context("MUC affiliation arguments were rejected")?;

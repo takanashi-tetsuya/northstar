@@ -482,16 +482,8 @@ async fn apply_cluster_muc_admin_batch_once(
                 if affiliation == "none" {
                     crate::muc::remove_affiliation(&mut tx, batch.room_id, principal).await?;
                 } else {
-                    // The clustered batch keeps an outcast's reserved nickname,
-                    // as it always has.
-                    crate::muc::set_affiliation(
-                        &mut tx,
-                        batch.room_id,
-                        principal,
-                        affiliation,
-                        crate::muc::OutcastNick::Keep,
-                    )
-                    .await?;
+                    crate::muc::set_affiliation(&mut tx, batch.room_id, principal, affiliation)
+                        .await?;
                 }
                 if affected.is_empty() && room.non_anonymous {
                     effects.push(json!({

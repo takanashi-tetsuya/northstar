@@ -566,6 +566,8 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   administrator. The runtime keeps only read access to these tables. A
   disabled administrator can no longer change a room's retention policy.
   Upgrade every node together.
+- Clear a banned user's reserved room nickname when a clustered admin batch
+  makes them an outcast, as a single-node ban already did.
 - Answer a malformed MIX request with a `bad-request` error. A client's
   malformed request used to close its own stream with an internal error, and
   one from a remote server closed the whole inbound S2S stream from that

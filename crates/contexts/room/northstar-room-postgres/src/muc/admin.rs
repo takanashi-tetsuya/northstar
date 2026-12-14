@@ -137,14 +137,8 @@ pub async fn set_muc_affiliations_batch(
         if change.affiliation == "none" {
             crate::muc::remove_affiliation(&mut transaction, room_id, principal).await?;
         } else {
-            crate::muc::set_affiliation(
-                &mut transaction,
-                room_id,
-                principal,
-                &change.affiliation,
-                crate::muc::OutcastNick::Clear,
-            )
-            .await?;
+            crate::muc::set_affiliation(&mut transaction, room_id, principal, &change.affiliation)
+                .await?;
         }
     }
     transaction.commit().await?;

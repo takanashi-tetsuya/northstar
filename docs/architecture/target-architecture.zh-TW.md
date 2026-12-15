@@ -301,6 +301,7 @@ S34 後（[工程結構藍圖](engineering-structure.zh-TW.md) 5.30）：`Server
 - S65 後（5.61）：個人撤回、MIX 遞送收件者、離線佇列與個人封存也只經 typed capability 寫入與加鎖，訊息領域完成；下一個領域是 MUC。
 - S67 後（5.63）：保留期清理不再刪除一天內的列，清空離線佇列與 `SHARE` 屏障只對管理員生效，runtime 對個人顯示覆蓋層只能讀；下一個領域是 MUC。
 - S68 後（5.64）：MUC 第一片的 8 張表只經 typed capability 寫入與加鎖，MUC 封存的保存不再刪除一天內的列；MUC 剩下 7 張 `cluster_muc_*`。
+- S69 後（5.65）：叢集 MUC 的操作日誌、outbox、遞送項目、死信與三張容量表只經 typed capability 寫入與加鎖；MUC 剩下 `cluster_muc_occupancies`（0204）。
 
 ## 5. 遷移順序
 
@@ -353,6 +354,7 @@ S34 後（[工程結構藍圖](engineering-structure.zh-TW.md) 5.30）：`Server
 | S65 資料庫角色分權：訊息第四片（G） | 把個人撤回、MIX 遞送收件者與其 BOSH 回應圍欄、離線佇列與個人封存的寫入與加鎖讀取移到 typed capability，並以整表鎖 capability 恢復 legal hold、匯出與清空 | migration 0194、0196–0200 只新增或改寫函式，grant reconciliation 收回 runtime 的表權限，全部節點一起升級；每個函式都有資料庫測試，角色 CI 驗證權限；全部門禁與完整 CI 通過。已完成（WP-897–904，見[工程結構藍圖](engineering-structure.zh-TW.md) 5.61） |
 | S67 資料庫角色分權：訊息能力收緊（G） | 保留期清理的截止時間夾在資料庫時鐘，清空離線佇列與 `SHARE` 屏障只對啟用中的管理員生效，個人顯示覆蓋層併入單一 capability | migration 0201 往前修、DROP 舊簽章，grant reconciliation 收回 runtime 對 `personal_archive_display_changes` 的 `INSERT`，全部節點一起升級；角色 CI 與 db-it 有負向測試；全部門禁與完整 CI 通過。已完成（WP-912，見[工程結構藍圖](engineering-structure.zh-TW.md) 5.63） |
 | S68 資料庫角色分權：MUC 第一片（G） | 把房間、本地與外部 affiliation、MUC 封存、origin 准入、保存政策、MUC 顯示覆蓋層與 API 銷毀意圖的寫入與加鎖讀取移到 typed capability，由函式強制唯一的存活房間與擁有者、單一主體、outcast 不能登記暱稱、夾在資料庫時鐘的保存、只對管理員生效的 `SHARE` 屏障、擁有者只能縮短的保存政策與只為 pending 管理員操作寫入的銷毀意圖 | migration 0202 只新增函式，grant reconciliation 收回 runtime 對 8 張表的寫入權限，全部節點一起升級；角色 CI 與 db-it 有負向測試；全部門禁與完整 CI 通過。已完成（WP-913，見[工程結構藍圖](engineering-structure.zh-TW.md) 5.64） |
+| S69 資料庫角色分權：叢集 MUC 第二片之一（G） | 把叢集 MUC 的操作日誌、outbox、遞送項目、死信與三張容量表的寫入與加鎖讀取移到 typed capability，由函式強制已配置的事件序號、摘要與分片、有效的 claim token 與租約，以及移入死信的加鎖順序 | migration 0203 只新增函式，grant reconciliation 收回 runtime 對 7 張表的寫入權限，全部節點一起升級；角色 CI 與 db-it 有負向測試；全部門禁與完整 CI 通過。已完成（WP-914，見[工程結構藍圖](engineering-structure.zh-TW.md) 5.65） |
 
 與其他計劃的關係：模組化執行計劃的 C1（PubSub）與 C2（MAM）是語義上的重構，在對應上下文搬進新 crate 後於新
 結構中進行；D1 由 S18 與 S30 吸收；R1–R3 不受影響。

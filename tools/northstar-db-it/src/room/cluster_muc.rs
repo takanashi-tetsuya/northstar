@@ -5,81 +5,100 @@ use std::time::Duration;
 use uuid::Uuid;
 
 #[tokio::test(flavor = "current_thread")]
-#[ignore = "requires TEST_DATABASE_URL; uses connection-local temporary tables"]
+#[ignore = "requires the disposable schema created by scripts/muc-db-wsl.sh"]
 async fn postgres_outbox_maintenance_is_atomic_and_snapshot_is_complete() {
     let url = std::env::var("TEST_DATABASE_URL")
-        .expect("set TEST_DATABASE_URL to an isolated PostgreSQL database");
+        .expect("run this ignored test through scripts/muc-db-wsl.sh");
+    assert!(std::env::var_os("XMPP_TEST_CREATED_SCHEMA_LOG").is_some());
     let pool = sqlx::postgres::PgPoolOptions::new()
         .max_connections(1)
-        .max_lifetime(None)
-        .idle_timeout(None)
-        .after_connect(|connection, _| {
-            Box::pin(async move {
-                // A replacement connection must fail on absent temporary
-                // tables, never resolve an application's persistent tables.
-                sqlx::query("SET search_path TO pg_temp, pg_catalog")
-                    .execute(connection)
-                    .await?;
-                Ok(())
-            })
-        })
         .connect(&url)
         .await
         .unwrap();
-    // Exercise the production queries and PostgreSQL statement rollback.
-    // Full deployment capacity/authority triggers remain covered by the
-    // migrated-schema cluster fixture, not these minimal temporary tables.
-    sqlx::raw_sql(
-        "CREATE TEMP TABLE cluster_muc_event_outbox (
-             delivery_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-             operation_id UUID NOT NULL DEFAULT gen_random_uuid(),
-             room_id UUID NOT NULL DEFAULT gen_random_uuid(),
-             room_epoch UUID NOT NULL DEFAULT gen_random_uuid(),
-             event_sequence BIGINT NOT NULL DEFAULT 1,
-             event_id UUID NOT NULL DEFAULT gen_random_uuid(),
-             target_node_id TEXT NOT NULL DEFAULT 'test-node',
-             recipient_occupant_incarnation UUID NOT NULL DEFAULT gen_random_uuid(),
-             payload_digest BYTEA NOT NULL DEFAULT decode(repeat('00',32),'hex'),
-             capacity_shard INTEGER NOT NULL DEFAULT 0,
-             attempt_count INTEGER NOT NULL DEFAULT 0,
-             created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()-INTERVAL '1 minute',
-             expires_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()+INTERVAL '1 hour',
-             claim_token UUID,
-             lease_until TIMESTAMPTZ
-         );
-         CREATE TEMP TABLE cluster_muc_event_dead_letters AS
-             SELECT delivery_id,operation_id,room_id,room_epoch,event_sequence,event_id,
-                    target_node_id,recipient_occupant_incarnation,payload_digest,
-                    capacity_shard,attempt_count,''::TEXT AS terminal_reason,created_at
-               FROM cluster_muc_event_outbox WITH NO DATA;
-         ALTER TABLE cluster_muc_event_dead_letters ADD PRIMARY KEY(delivery_id);
-         ALTER TABLE cluster_muc_event_dead_letters ADD CONSTRAINT reject_expired
-             CHECK (terminal_reason <> 'expired');",
-    )
-    .execute(&pool)
-    .await
-    .unwrap();
-
-    let empty = cluster_muc_outbox_snapshot(&pool).await.unwrap();
-    assert_eq!(empty.queued_rows, 0);
-    assert_eq!(empty.expired_rows, 0);
-    assert_eq!(empty.claimed_rows, 0);
-    assert_eq!(empty.dead_letter_rows, 0);
-    assert_eq!(empty.oldest_age_seconds, 0);
+    crate::support::migrate(&pool).await.unwrap();
+    // Since migration 0203 the maintenance runs inside its capabilities, so
+    // this exercises them against the migrated schema with its capacity
+    // triggers. The fixture seeds rows directly as the schema owner.
     assert_eq!(
         dead_letter_expired_cluster_muc_outbox(&pool, 10)
             .await
             .unwrap(),
         0
     );
+    let before = cluster_muc_outbox_snapshot(&pool).await.unwrap();
+    let owner = Uuid::new_v4();
+    let room = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO users(id,username,password_hash) VALUES($1,'outbox-maintenance','test')",
+    )
+    .bind(owner)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let epoch: Uuid = sqlx::query_scalar(
+        "INSERT INTO muc_rooms(id,localpart,owner_id,occupant_id_secret)
+         VALUES($1,'outbox-maintenance',$2,$3) RETURNING room_epoch",
+    )
+    .bind(room)
+    .bind(owner)
+    .bind(vec![9_u8; 32])
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let operation = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO cluster_muc_operations(operation_id,room_id,room_epoch,operation_kind,
+             request_digest,authorization_source,actor_authorization_snapshot,
+             config_version_before,config_version_after,event_sequence,event_id,audience_snapshot)
+         VALUES($1,$2,$3,'expire',$4,'system','{}',1,1,1,$1,'[]')",
+    )
+    .bind(operation)
+    .bind(room)
+    .bind(epoch)
+    .bind(vec![7_u8; 32])
+    .execute(&pool)
+    .await
+    .unwrap();
+    let mut deliveries = Vec::new();
+    for (node, expires, attempts, claimed) in [
+        ("maintenance-node-a", "-1 minute", 0, false),
+        ("maintenance-node-b", "1 hour", 16, false),
+        ("maintenance-node-c", "1 hour", 0, true),
+        ("maintenance-node-d", "1 hour", 0, false),
+    ] {
+        let delivery = Uuid::new_v4();
+        sqlx::query(
+            "INSERT INTO cluster_muc_event_outbox(delivery_id,operation_id,room_id,room_epoch,
+                 event_sequence,event_id,audience_kind,target_node_id,payload,payload_digest,
+                 capacity_shard,attempt_count,claim_token,lease_until,created_at,expires_at)
+             VALUES($1,$2,$3,$4,1,$2,'node_pull',$9,'<presence/>',$5,0,$6,
+                    CASE WHEN $7 THEN gen_random_uuid() END,
+                    CASE WHEN $7 THEN clock_timestamp()+INTERVAL '1 hour' END,
+                    clock_timestamp()-INTERVAL '2 minutes',clock_timestamp()+$8::interval)",
+        )
+        .bind(delivery)
+        .bind(operation)
+        .bind(room)
+        .bind(epoch)
+        .bind(vec![8_u8; 32])
+        .bind(attempts)
+        .bind(claimed)
+        .bind(expires)
+        .bind(node)
+        .execute(&pool)
+        .await
+        .unwrap();
+        deliveries.push(delivery);
+    }
+    let seeded = cluster_muc_outbox_snapshot(&pool).await.unwrap();
+    assert_eq!(seeded.queued_rows, before.queued_rows + 4);
+    assert_eq!(seeded.expired_rows, before.expired_rows + 1);
+    assert_eq!(seeded.claimed_rows, before.claimed_rows + 1);
+    assert!(seeded.oldest_age_seconds >= 60);
 
     sqlx::query(
-        "INSERT INTO cluster_muc_event_outbox(expires_at,attempt_count,claim_token,lease_until)
-         VALUES (clock_timestamp()-INTERVAL '1 minute',0,NULL,NULL),
-                (clock_timestamp()+INTERVAL '1 hour',16,NULL,NULL),
-                (clock_timestamp()+INTERVAL '1 hour',0,gen_random_uuid(),
-                 clock_timestamp()+INTERVAL '1 hour'),
-                (clock_timestamp()+INTERVAL '1 hour',0,NULL,NULL)",
+        "ALTER TABLE cluster_muc_event_dead_letters ADD CONSTRAINT reject_expired
+             CHECK (terminal_reason <> 'expired') NOT VALID",
     )
     .execute(&pool)
     .await
@@ -87,21 +106,18 @@ async fn postgres_outbox_maintenance_is_atomic_and_snapshot_is_complete() {
     let error = dead_letter_expired_cluster_muc_outbox(&pool, 10)
         .await
         .unwrap_err();
-    assert!(error.to_string().contains("reject_expired"));
-    let unchanged = cluster_muc_outbox_snapshot(&pool).await.unwrap();
-    assert_eq!(
-        unchanged.queued_rows, 4,
-        "failed INSERT must roll back all removals"
-    );
-    assert_eq!(unchanged.expired_rows, 1);
-    assert_eq!(unchanged.claimed_rows, 1);
-    assert_eq!(unchanged.dead_letter_rows, 0);
-    assert!(unchanged.oldest_age_seconds >= 60);
-
     sqlx::query("ALTER TABLE cluster_muc_event_dead_letters DROP CONSTRAINT reject_expired")
         .execute(&pool)
         .await
         .unwrap();
+    assert!(format!("{error:#}").contains("reject_expired"));
+    let unchanged = cluster_muc_outbox_snapshot(&pool).await.unwrap();
+    assert_eq!(
+        (unchanged.queued_rows, unchanged.dead_letter_rows),
+        (seeded.queued_rows, seeded.dead_letter_rows),
+        "a failed dead-letter insert must roll back every removal"
+    );
+
     assert_eq!(
         dead_letter_expired_cluster_muc_outbox(&pool, 0)
             .await
@@ -109,10 +125,9 @@ async fn postgres_outbox_maintenance_is_atomic_and_snapshot_is_complete() {
         1
     );
     let limited = cluster_muc_outbox_snapshot(&pool).await.unwrap();
-    assert_eq!(limited.queued_rows, 3);
-    assert_eq!(limited.expired_rows, 0);
-    assert_eq!(limited.claimed_rows, 1);
-    assert_eq!(limited.dead_letter_rows, 1);
+    assert_eq!(limited.queued_rows, seeded.queued_rows - 1);
+    assert_eq!(limited.expired_rows, before.expired_rows);
+    assert_eq!(limited.dead_letter_rows, seeded.dead_letter_rows + 1);
     assert_eq!(
         dead_letter_expired_cluster_muc_outbox(&pool, 10)
             .await
@@ -126,16 +141,44 @@ async fn postgres_outbox_maintenance_is_atomic_and_snapshot_is_complete() {
         0
     );
     let complete = cluster_muc_outbox_snapshot(&pool).await.unwrap();
-    assert_eq!(complete.queued_rows, 2);
-    assert_eq!(complete.claimed_rows, 1);
-    assert_eq!(complete.dead_letter_rows, 2);
+    assert_eq!(complete.queued_rows, seeded.queued_rows - 2);
+    assert_eq!(complete.claimed_rows, seeded.claimed_rows);
+    assert_eq!(complete.dead_letter_rows, seeded.dead_letter_rows + 2);
     let reasons: Vec<String> = sqlx::query_scalar(
-        "SELECT terminal_reason FROM cluster_muc_event_dead_letters ORDER BY terminal_reason",
+        "SELECT terminal_reason FROM cluster_muc_event_dead_letters
+          WHERE delivery_id=ANY($1) ORDER BY terminal_reason",
     )
+    .bind(&deliveries)
     .fetch_all(&pool)
     .await
     .unwrap();
     assert_eq!(reasons, ["attempt_limit", "expired"]);
+
+    // Dead letters stay for their retention window; only due rows go.
+    assert_eq!(
+        cleanup_cluster_muc_dead_letters(&pool, 10).await.unwrap(),
+        0
+    );
+    sqlx::query(
+        "UPDATE cluster_muc_event_dead_letters SET purge_after=clock_timestamp()-INTERVAL '1 second'
+          WHERE delivery_id=$1",
+    )
+    .bind(deliveries[0])
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        cleanup_cluster_muc_dead_letters(&pool, 10).await.unwrap(),
+        1
+    );
+    let remaining: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM cluster_muc_event_dead_letters WHERE delivery_id=ANY($1)",
+    )
+    .bind(&deliveries)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(remaining, 1);
     pool.close().await;
 }
 
@@ -965,5 +1008,169 @@ async fn postgres_admin_batch_is_atomic_under_replay_and_failure() {
     assert!(terminal.contains(&lookups[0]));
     assert!(terminal.contains(&lookups[1]));
     let _ = bob_target;
+    pool.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires the disposable schema created by scripts/muc-db-wsl.sh"]
+async fn clustered_admin_batch_outcast_clears_reserved_nicknames() {
+    use northstar_room_postgres::muc::{get_or_create_muc_room, MucAffiliationTarget};
+
+    let url = std::env::var("TEST_DATABASE_URL")
+        .expect("run this ignored test through scripts/muc-db-wsl.sh");
+    assert!(std::env::var_os("XMPP_TEST_CREATED_SCHEMA_LOG").is_some());
+    let pool = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(4)
+        .connect(&url)
+        .await
+        .unwrap();
+    crate::support::migrate(&pool).await.unwrap();
+    let owner_id = Uuid::new_v4();
+    let member_id = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO users(id,username,password_hash) VALUES
+          ($1,'outcast-owner','test'),($2,'outcast-member','test')",
+    )
+    .bind(owner_id)
+    .bind(member_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let (room, created) = get_or_create_muc_room(
+        &pool,
+        "outcast-nick",
+        owner_id,
+        "outcast-owner@local.test/Phone",
+    )
+    .await
+    .unwrap();
+    assert!(created);
+    sqlx::query(
+        "UPDATE muc_rooms SET configuration_state='active',
+                configuration_owner_jid=NULL,configuration_expires_at=NULL
+          WHERE id=$1",
+    )
+    .bind(room.id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    // One local and one federated member, each holding a reserved nickname.
+    sqlx::query(
+        "INSERT INTO muc_affiliations(room_id,user_id,affiliation,reserved_nick,reserved_nick_key)
+         VALUES($1,$2,'member','Dave',decode(repeat('d1',32),'hex'))",
+    )
+    .bind(room.id)
+    .bind(member_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO muc_external_affiliations(room_id,jid,affiliation,reserved_nick,reserved_nick_key)
+         VALUES($1,'erin@remote.test','member','Erin',decode(repeat('e1',32),'hex'))",
+    )
+    .bind(room.id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let config_version: i64 =
+        sqlx::query_scalar("SELECT config_version FROM muc_rooms WHERE id=$1")
+            .bind(room.id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let owner = ClusterMucPrincipal::Local {
+        user_id: owner_id,
+        bare_jid: "outcast-owner@local.test".to_owned(),
+    };
+    let owner_target = match claim_cluster_muc_occupancy(
+        &pool,
+        ClusterMucJoin {
+            operation_id: Uuid::new_v4(),
+            room_id: room.id,
+            expected_room_epoch: room.room_epoch,
+            expected_config_version: config_version,
+            principal: owner.clone(),
+            full_jid: "outcast-owner@local.test/Phone",
+            nick: "Owner",
+            owner_node_id: "outcast-node",
+            connection_uuid: Uuid::new_v4(),
+            connection_epoch: 1,
+            sm_session_id: None,
+            occupant_incarnation: Uuid::new_v4(),
+            presence_payload: "<presence/>",
+            lease: Duration::from_secs(90),
+        },
+    )
+    .await
+    .unwrap()
+    {
+        ClusterMucJoinOutcome::Joined(occupancy) => ClusterMucOccupancyTarget::from(&occupancy),
+        other => panic!("unexpected cluster MUC join outcome: {other:?}"),
+    };
+    let config_version: i64 =
+        sqlx::query_scalar("SELECT config_version FROM muc_rooms WHERE id=$1")
+            .bind(room.id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let ban = [
+        ClusterMucAdminChange::Affiliation {
+            target: MucAffiliationTarget::LocalUsername("outcast-member".to_owned()),
+            affiliation: "outcast".to_owned(),
+            reason: Some("banned".to_owned()),
+        },
+        ClusterMucAdminChange::Affiliation {
+            target: MucAffiliationTarget::FederatedBareJid("erin@remote.test".to_owned()),
+            affiliation: "outcast".to_owned(),
+            reason: Some("banned".to_owned()),
+        },
+    ];
+    assert_eq!(
+        apply_cluster_muc_admin_batch(
+            &pool,
+            ClusterMucAdminBatch {
+                operation_id: Uuid::new_v4(),
+                room_id: room.id,
+                expected_room_epoch: room.room_epoch,
+                expected_config_version: config_version,
+                actor_target: Some(&owner_target),
+                actor: &owner,
+                actor_full_jid: "outcast-owner@local.test/Phone",
+                local_domain: "local.test",
+                changes: &ban,
+            },
+        )
+        .await
+        .unwrap(),
+        ClusterMucAdminBatchOutcome::Applied
+    );
+    // Read the result in a separate statement from the batch's own writes.
+    let local: (String, Option<String>, Option<Vec<u8>>) = sqlx::query_as(
+        "SELECT affiliation,reserved_nick,reserved_nick_key
+           FROM muc_affiliations WHERE room_id=$1 AND user_id=$2",
+    )
+    .bind(room.id)
+    .bind(member_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        local,
+        ("outcast".to_owned(), None, None),
+        "a clustered ban must drop the local member's reserved nickname"
+    );
+    let federated: (String, Option<String>, Option<Vec<u8>>) = sqlx::query_as(
+        "SELECT affiliation,reserved_nick,reserved_nick_key
+           FROM muc_external_affiliations WHERE room_id=$1 AND jid='erin@remote.test'",
+    )
+    .bind(room.id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        federated,
+        ("outcast".to_owned(), None, None),
+        "a clustered ban must drop the federated member's reserved nickname"
+    );
     pool.close().await;
 }

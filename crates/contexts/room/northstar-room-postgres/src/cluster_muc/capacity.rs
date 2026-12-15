@@ -25,29 +25,10 @@ impl CapacityPlan {
     }
 
     pub(super) async fn lock_outbox(&self, tx: &mut Transaction<'_, Postgres>) -> Result<()> {
-        sqlx::query(
-            "SELECT shard FROM cluster_muc_outbox_capacity
-              WHERE shard=ANY($1) ORDER BY shard FOR UPDATE",
-        )
-        .bind(&self.0)
-        .fetch_all(&mut **tx)
-        .await?;
-        Ok(())
-    }
-
-    pub(super) async fn lock_dead_letters_if_multiple(
-        &self,
-        tx: &mut Transaction<'_, Postgres>,
-    ) -> Result<()> {
-        if self.0.len() > 1 {
-            sqlx::query(
-                "SELECT shard FROM cluster_muc_dead_letter_capacity
-                  WHERE shard=ANY($1) ORDER BY shard FOR UPDATE",
-            )
+        sqlx::query("SELECT northstar_cluster_muc_outbox_capacity_lock($1)")
             .bind(&self.0)
-            .fetch_all(&mut **tx)
+            .fetch_one(&mut **tx)
             .await?;
-        }
         Ok(())
     }
 }

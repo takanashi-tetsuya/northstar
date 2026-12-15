@@ -1503,6 +1503,12 @@ after it: it removes the runtime's writes on the eight MUC tables it covers, so
 an older node fails room creation, configuration, affiliation changes, MUC
 message storage and room destruction with `42501`. Upgrade every node together.
 A disabled administrator can no longer change a room's retention policy.
+[Migration `0203`](../migrations/0203_cluster_muc_outbox_capabilities.sql)
+changes no data and adds functions only. Run exact grant reconciliation right
+after it: it removes the runtime's writes on the cluster MUC operation journal,
+outbox, delivery items, dead letters and their three capacity ledgers, so an
+older node fails clustered room operations, outbox claims and settlement, and
+dead-letter maintenance with `42501`. Upgrade every node together.
 On an existing volume, stop every old server process, generate the new storage
 password and URL secrets, reconcile the new role, run migrations and exact
 grants, then start the new binary. The older binary's exact role/ACL audit does

@@ -607,17 +607,10 @@ async fn insert_operation_and_outbox(
     } else {
         None
     };
-    sqlx::query(
-        "INSERT INTO cluster_muc_operations(
-             operation_id,room_id,room_epoch,operation_kind,request_digest,
-             actor_bare_jid,actor_full_jid,actor_affiliation,authorization_source,
-             actor_authorization_snapshot,target_occupant_incarnation,
-             target_occupancy_epoch,target_full_jid,target_nick,
-             target_connection_uuid,target_connection_epoch,target_snapshot,
-             config_version_before,config_version_after,event_sequence,event_id,
-             audience_snapshot,details)
-         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,
-                $17,$18,$19,$20,$21,$22,$23)",
+    let recorded: Option<bool> = sqlx::query_scalar(
+        "SELECT northstar_cluster_muc_operation_record(
+             $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,
+             $17,$18,$19,$20,$21,$22,$23)",
     )
     .bind(record.operation_id)
     .bind(record.room_id)
@@ -642,8 +635,12 @@ async fn insert_operation_and_outbox(
     .bind(record.event_id)
     .bind(&audience_json)
     .bind(details.as_ref())
-    .execute(&mut **tx)
+    .fetch_one(&mut **tx)
     .await?;
+    anyhow::ensure!(
+        recorded.context("MUC operation arguments were rejected")?,
+        "MUC operation does not match an allocated room event"
+    );
 
     // Keep the per-delivery payload O(1). The immutable authorization,
     // target and audience/result snapshots live once in the operation row
@@ -684,14 +681,9 @@ async fn insert_operation_and_outbox(
             "MUC outbox payload is oversized"
         );
         let digest = payload_digest(&payload);
-        sqlx::query(
-            "INSERT INTO cluster_muc_event_outbox(
-                 delivery_id,operation_id,room_id,room_epoch,event_sequence,event_id,
-                 audience_kind,target_node_id,recipient_full_jid,recipient_nick,
-                 recipient_occupant_incarnation,recipient_occupancy_epoch,
-                 recipient_connection_uuid,recipient_connection_epoch,payload,payload_digest,
-                 capacity_shard)
-             VALUES($1,$2,$3,$4,$5,$6,'occupant',$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)",
+        let queued: Option<bool> = sqlx::query_scalar(
+            "SELECT northstar_cluster_muc_outbox_enqueue(
+                 $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)",
         )
         .bind(delivery_id)
         .bind(record.operation_id)
@@ -709,8 +701,12 @@ async fn insert_operation_and_outbox(
         .bind(&payload)
         .bind(&digest)
         .bind(shard)
-        .execute(&mut **tx)
+        .fetch_one(&mut **tx)
         .await?;
+        anyhow::ensure!(
+            queued.context("MUC outbox arguments were rejected")?,
+            "MUC outbox delivery does not match its operation"
+        );
     }
     Ok(())
 }
@@ -861,21 +857,50 @@ mod delivery_handoff_schema_tests {
             !migration.to_ascii_lowercase().contains("public."),
             "isolated migration must not resolve through shared public relations"
         );
-        assert!(source.contains(
-            "earlier.recipient_occupant_incarnation=current.recipient_occupant_incarnation"
-        ));
+        // Since migration 0203 the claim, renewal, acknowledgement and item
+        // fences run inside the outbox capabilities.
+        let outbox =
+            include_str!("../../../../../migrations/0203_cluster_muc_outbox_capabilities.sql");
         for claim_fence in [
-            "FROM cluster_muc_event_outbox WHERE delivery_id=$1 FOR UPDATE",
-            "WHERE parent.claim_token=$2",
-            "parent.lease_until>clock_timestamp()",
-            "parent.recipient_connection_uuid IS NOT DISTINCT FROM $7",
-            "MAX(handoff_version)",
-            "AND lease_until>clock_timestamp() AND expires_at>clock_timestamp()",
+            "earlier.recipient_occupant_incarnation = current.recipient_occupant_incarnation",
+            "WHERE outbox.delivery_id = requested_delivery FOR UPDATE;",
+            "RETURN parent.claim_token = requested_token",
+            "AND parent.lease_until > pg_catalog.clock_timestamp()",
+            "parent.recipient_connection_uuid IS NOT DISTINCT FROM requested_connection",
+            "pg_catalog.max(handoff.handoff_version)",
+            "AND outbox.lease_until > pg_catalog.clock_timestamp();",
         ] {
             assert!(
-                source.contains(claim_fence),
+                outbox.contains(claim_fence),
                 "missing exact receipt fence {claim_fence}"
             );
+        }
+        for capability in [
+            "northstar_cluster_muc_outbox_claim(",
+            "northstar_cluster_muc_outbox_ack(",
+            "northstar_cluster_muc_outbox_renew(",
+            "northstar_cluster_muc_delivery_item_reserve(",
+            "northstar_cluster_muc_delivery_item_complete(",
+        ] {
+            assert!(
+                source.contains(&format!("SELECT {capability}"))
+                    || source.contains(&format!("FROM {capability}")),
+                "Rust runtime must call {capability}"
+            );
+        }
+        for verb in ["insert into", "update", "delete from"] {
+            for table in [
+                "cluster_muc_operations",
+                "cluster_muc_event_outbox",
+                "cluster_muc_event_delivery_items",
+                "cluster_muc_event_dead_letters",
+            ] {
+                let forbidden = format!("{verb} {table}");
+                assert!(
+                    !normalized_source.contains(&forbidden),
+                    "Rust runtime must not bypass the 0203 capabilities with {forbidden}"
+                );
+            }
         }
     }
 }

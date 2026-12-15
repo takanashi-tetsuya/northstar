@@ -1207,6 +1207,26 @@ and, in a new statement, rewrites it or writes the legal-hold overlay. The
 identity migration and the nickname key backfill still write these tables as
 the migrator.
 
+[Migration `0203`](../migrations/0203_cluster_muc_outbox_capabilities.sql)
+moves every runtime write and locking read on `cluster_muc_operations`,
+`cluster_muc_event_outbox`, `cluster_muc_event_delivery_items`,
+`cluster_muc_event_dead_letters`, `cluster_muc_outbox_capacity`,
+`cluster_muc_room_outbox_capacity` and `cluster_muc_dead_letter_capacity`
+behind fifteen capabilities. Runtime executes twelve of them and keeps only
+`SELECT` on the seven tables; `northstar_cluster_muc_dead_letter_capacity_lock`,
+`northstar_cluster_muc_outbox_lock_claim` and
+`northstar_cluster_muc_outbox_move_to_dead_letters` are private helpers. The
+journal accepts only an event the live room incarnation has allocated, with
+the event id equal to the operation id. The outbox accepts a delivery only
+when its digest is the payload's SHA-256, its capacity shard is the low six
+bits of the delivery id's first byte, and it matches the same operation and
+event. Acknowledgement, renewal, retry, item reservation, item completion and
+dead-lettering require the live claim token and lease; renewal and items also
+check the recipient incarnation, connection and handoff version. Moving rows
+to dead letters locks outbox shards, then rooms, then dead-letter shards. The
+capacity ledgers are still maintained by the `0089` definer triggers, and
+`cluster_muc_occupancies` keeps its grants until migration `0204`.
+
 The administrator checks of migrations `0201` and `0202` compare the actor the
 caller passes. Runtime can read administrator ids from `users`, so the checks
 stop caller mistakes but not a compromised runtime.

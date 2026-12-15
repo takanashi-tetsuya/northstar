@@ -14,7 +14,7 @@ CREATE TEMPORARY TABLE northstar_capability_manifest (
   workload pg_catalog.text NOT NULL
     CHECK (workload IN ('runtime','storage','command','private')),
   origin pg_catalog.text NOT NULL
-    CHECK (origin IN ('baseline-0111','0112','0113','0114','0126','0127','0128','0131','0144','0145','0146','0149','0150','0151','0153','0154','0155','0156','0157','0161','0162','0170','0171','0173','0174','0175','0176','0177','0178','0179','0180','0181','0182','0183','0184','0185','0187','0188','0193','0194','0196','0197','0198','0200','0201','0202'))
+    CHECK (origin IN ('baseline-0111','0112','0113','0114','0126','0127','0128','0131','0144','0145','0146','0149','0150','0151','0153','0154','0155','0156','0157','0161','0162','0170','0171','0173','0174','0175','0176','0177','0178','0179','0180','0181','0182','0183','0184','0185','0187','0188','0193','0194','0196','0197','0198','0200','0201','0202','0203'))
 );
 
 INSERT INTO pg_temp.northstar_capability_manifest(signature,workload,origin)
@@ -371,7 +371,22 @@ VALUES
   ('northstar_muc_retention_policy_apply(uuid,uuid,int4,int8)','runtime','0202'),
   ('northstar_muc_destroy_intent_record(text,text,uuid)','runtime','0202'),
   ('northstar_muc_destroy_intent_lock(text,text,uuid)','runtime','0202'),
-  ('northstar_muc_destroy_intent_remove(uuid)','runtime','0202');
+  ('northstar_muc_destroy_intent_remove(uuid)','runtime','0202'),
+  ('northstar_cluster_muc_operation_record(uuid,uuid,uuid,text,bytea,text,text,text,text,jsonb,uuid,int8,text,text,uuid,int8,jsonb,int8,int8,int8,uuid,jsonb,jsonb)','runtime','0203'),
+  ('northstar_cluster_muc_outbox_enqueue(uuid,uuid,uuid,uuid,int8,uuid,text,text,text,uuid,int8,uuid,int8,text,bytea,int2)','runtime','0203'),
+  ('northstar_cluster_muc_outbox_capacity_lock(int2[])','runtime','0203'),
+  ('northstar_cluster_muc_dead_letter_capacity_lock(int2[])','private','0203'),
+  ('northstar_cluster_muc_outbox_claim(text,int8,uuid,int4)','runtime','0203'),
+  ('northstar_cluster_muc_outbox_ack(uuid,uuid)','runtime','0203'),
+  ('northstar_cluster_muc_outbox_lock_claim(uuid,uuid,uuid,uuid,text,uuid,uuid,int8,int8)','private','0203'),
+  ('northstar_cluster_muc_outbox_renew(uuid,uuid,int4,uuid,uuid,text,uuid,uuid,int8,int8)','runtime','0203'),
+  ('northstar_cluster_muc_delivery_item_reserve(uuid,uuid,uuid,uuid,text,uuid,uuid,int8,int8,int4,text)','runtime','0203'),
+  ('northstar_cluster_muc_delivery_item_complete(uuid,uuid,uuid,uuid,text,uuid,uuid,int8,int8,int4,text)','runtime','0203'),
+  ('northstar_cluster_muc_outbox_retry(uuid,uuid,text,int4)','runtime','0203'),
+  ('northstar_cluster_muc_outbox_move_to_dead_letters(uuid[],uuid,text)','private','0203'),
+  ('northstar_cluster_muc_outbox_dead_letter(uuid,uuid,text)','runtime','0203'),
+  ('northstar_cluster_muc_outbox_dead_letter_expired(int8)','runtime','0203'),
+  ('northstar_cluster_muc_dead_letters_cleanup(int8)','runtime','0203');
 
 -- Complete, positive table-level privilege manifest for the runtime login.
 -- Every final public application table (plus sqlx's ledger) appears exactly
@@ -512,12 +527,12 @@ VALUES
   ('cluster_node_instances',TRUE,TRUE,TRUE,TRUE,'0088'),
   ('cluster_node_instance_history',TRUE,TRUE,TRUE,TRUE,'0088'),
   ('cluster_muc_occupancies',TRUE,TRUE,TRUE,TRUE,'0089'),
-  ('cluster_muc_operations',TRUE,TRUE,FALSE,FALSE,'0089'),
-  ('cluster_muc_outbox_capacity',TRUE,TRUE,TRUE,TRUE,'0089'),
-  ('cluster_muc_room_outbox_capacity',TRUE,TRUE,TRUE,TRUE,'0089'),
-  ('cluster_muc_event_outbox',TRUE,TRUE,TRUE,TRUE,'0089'),
-  ('cluster_muc_event_dead_letters',TRUE,TRUE,TRUE,TRUE,'0089'),
-  ('cluster_muc_dead_letter_capacity',TRUE,TRUE,TRUE,TRUE,'0089'),
+  ('cluster_muc_operations',TRUE,FALSE,FALSE,FALSE,'0089'),
+  ('cluster_muc_outbox_capacity',TRUE,FALSE,FALSE,FALSE,'0089'),
+  ('cluster_muc_room_outbox_capacity',TRUE,FALSE,FALSE,FALSE,'0089'),
+  ('cluster_muc_event_outbox',TRUE,FALSE,FALSE,FALSE,'0089'),
+  ('cluster_muc_event_dead_letters',TRUE,FALSE,FALSE,FALSE,'0089'),
+  ('cluster_muc_dead_letter_capacity',TRUE,FALSE,FALSE,FALSE,'0089'),
   ('deployment_capacity_limits',TRUE,TRUE,TRUE,TRUE,'0090'),
   ('deployment_capacity_shards',TRUE,TRUE,TRUE,TRUE,'0090'),
   ('deployment_capacity_allocations',TRUE,TRUE,TRUE,TRUE,'0090'),
@@ -530,7 +545,7 @@ VALUES
   ('omemo_recovery_counters',TRUE,FALSE,FALSE,FALSE,'0093'),
   ('omemo_recovery_transfers',TRUE,FALSE,FALSE,FALSE,'0093'),
   ('omemo_recovery_poll_capabilities',TRUE,FALSE,FALSE,FALSE,'0093'),
-  ('cluster_muc_event_delivery_items',TRUE,TRUE,TRUE,TRUE,'0094'),
+  ('cluster_muc_event_delivery_items',TRUE,FALSE,FALSE,FALSE,'0094'),
   ('cluster_muc_delivery_handoffs',TRUE,FALSE,FALSE,FALSE,'0094'),
   ('cluster_signed_envelope_replays',FALSE,FALSE,FALSE,FALSE,'0095'),
   ('account_deletion_requests',TRUE,FALSE,FALSE,FALSE,'0101'),

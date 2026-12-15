@@ -65,12 +65,15 @@ if grep -Fq -- "northstar.cluster_muc_resume_handoff" \
   echo "cluster MUC handoff must not trust a caller-controlled GUC" >&2
   exit 1
 fi
+# Since migration 0203 the claim fences run inside the outbox capabilities.
+require_literal "$project_dir/migrations/0203_cluster_muc_outbox_capabilities.sql" \
+  'RETURN parent.claim_token = requested_token' "locked parent claim-token fence"
+require_literal "$project_dir/migrations/0203_cluster_muc_outbox_capabilities.sql" \
+  'WHERE outbox.delivery_id = requested_delivery FOR UPDATE;' "parent claim lock before ordinal mutation"
+require_literal "$project_dir/migrations/0203_cluster_muc_outbox_capabilities.sql" \
+  'AND parent.lease_until > pg_catalog.clock_timestamp()' "lease ownership predicate"
 require_module_literal "crates/contexts/room/northstar-room-postgres/src/cluster_muc.rs" \
-  'WHERE parent.claim_token=$2' "locked parent claim-token fence"
-require_module_literal "crates/contexts/room/northstar-room-postgres/src/cluster_muc.rs" \
-  'FROM cluster_muc_event_outbox WHERE delivery_id=$1 FOR UPDATE' "parent claim lock before ordinal mutation"
-require_module_literal "crates/contexts/room/northstar-room-postgres/src/cluster_muc.rs" \
-  'lease_until>clock_timestamp()' "lease ownership predicate"
+  'northstar_cluster_muc_delivery_item_reserve(' "exact item claim capability"
 require_literal "$project_dir/migrations/0096_bosh_ack_ownership_bounds.sql" \
   "first_owned_at+INTERVAL '5 minutes'" "bounded first-owner interval"
 require_literal "$project_dir/migrations/0095_cluster_replay_fence.sql" \

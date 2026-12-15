@@ -5889,6 +5889,208 @@ PSQL
 [[ "$muc_capability_walk_ok" == $'t\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt' ]] \
   || fail "0202 runtime MUC capabilities misbehaved: $muc_capability_walk_ok"
 
+# Migration 0203: runtime keeps SELECT on the cluster MUC operation journal,
+# audience outbox, delivery items, dead letters and capacity ledgers, and
+# writes or locks them only through twelve pinned capabilities; the claim,
+# move and dead-letter capacity helpers are private.  Every probe runs as
+# runtime inside BEGIN ... ROLLBACK and checks each effect in a later
+# statement.
+cluster_muc_outbox_acl_ok=$(control_psql --dbname="$database_name" \
+  --tuples-only --no-align <<'PSQL'
+SELECT pg_catalog.count(*)=15
+   AND pg_catalog.bool_and(
+     routine.prosecdef
+     AND pg_catalog.pg_get_userbyid(routine.proowner)='northstar_migrator'
+     AND routine.proconfig=ARRAY['search_path=pg_catalog, public, pg_temp']::pg_catalog.text[]
+     AND routine.provolatile='v'
+     AND pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
+         =(routine.proname NOT IN ('northstar_cluster_muc_dead_letter_capacity_lock',
+                                   'northstar_cluster_muc_outbox_lock_claim',
+                                   'northstar_cluster_muc_outbox_move_to_dead_letters'))
+     AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
+     AND NOT EXISTS (
+       SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
+        WHERE acl.grantee=0 OR (acl.grantee<>routine.proowner AND NOT (
+          pg_catalog.pg_get_userbyid(acl.grantee)='northstar_runtime'
+          AND acl.privilege_type='EXECUTE' AND NOT acl.is_grantable
+          AND routine.proname NOT IN ('northstar_cluster_muc_dead_letter_capacity_lock',
+                                      'northstar_cluster_muc_outbox_lock_claim',
+                                      'northstar_cluster_muc_outbox_move_to_dead_letters')
+        ))
+     ))
+   AND (SELECT pg_catalog.bool_and(
+          pg_catalog.has_table_privilege('northstar_runtime',relation,'SELECT')
+          AND NOT pg_catalog.has_table_privilege('northstar_runtime',relation,'INSERT,UPDATE,DELETE,TRUNCATE'))
+          FROM pg_catalog.unnest(ARRAY[
+            'public.cluster_muc_operations','public.cluster_muc_event_outbox',
+            'public.cluster_muc_event_delivery_items','public.cluster_muc_event_dead_letters',
+            'public.cluster_muc_outbox_capacity','public.cluster_muc_room_outbox_capacity',
+            'public.cluster_muc_dead_letter_capacity'
+          ]::pg_catalog.text[]) relation)
+  FROM pg_catalog.pg_proc routine
+ WHERE routine.oid IN (
+   'public.northstar_cluster_muc_operation_record(uuid,uuid,uuid,text,bytea,text,text,text,text,jsonb,uuid,int8,text,text,uuid,int8,jsonb,int8,int8,int8,uuid,jsonb,jsonb)'::pg_catalog.regprocedure,
+   'public.northstar_cluster_muc_outbox_enqueue(uuid,uuid,uuid,uuid,int8,uuid,text,text,text,uuid,int8,uuid,int8,text,bytea,int2)'::pg_catalog.regprocedure,
+   'public.northstar_cluster_muc_outbox_capacity_lock(int2[])'::pg_catalog.regprocedure,
+   'public.northstar_cluster_muc_dead_letter_capacity_lock(int2[])'::pg_catalog.regprocedure,
+   'public.northstar_cluster_muc_outbox_claim(text,int8,uuid,int4)'::pg_catalog.regprocedure,
+   'public.northstar_cluster_muc_outbox_ack(uuid,uuid)'::pg_catalog.regprocedure,
+   'public.northstar_cluster_muc_outbox_lock_claim(uuid,uuid,uuid,uuid,text,uuid,uuid,int8,int8)'::pg_catalog.regprocedure,
+   'public.northstar_cluster_muc_outbox_renew(uuid,uuid,int4,uuid,uuid,text,uuid,uuid,int8,int8)'::pg_catalog.regprocedure,
+   'public.northstar_cluster_muc_delivery_item_reserve(uuid,uuid,uuid,uuid,text,uuid,uuid,int8,int8,int4,text)'::pg_catalog.regprocedure,
+   'public.northstar_cluster_muc_delivery_item_complete(uuid,uuid,uuid,uuid,text,uuid,uuid,int8,int8,int4,text)'::pg_catalog.regprocedure,
+   'public.northstar_cluster_muc_outbox_retry(uuid,uuid,text,int4)'::pg_catalog.regprocedure,
+   'public.northstar_cluster_muc_outbox_move_to_dead_letters(uuid[],uuid,text)'::pg_catalog.regprocedure,
+   'public.northstar_cluster_muc_outbox_dead_letter(uuid,uuid,text)'::pg_catalog.regprocedure,
+   'public.northstar_cluster_muc_outbox_dead_letter_expired(int8)'::pg_catalog.regprocedure,
+   'public.northstar_cluster_muc_dead_letters_cleanup(int8)'::pg_catalog.regprocedure);
+PSQL
+)
+[[ "$cluster_muc_outbox_acl_ok" == 't' ]] \
+  || fail '0203 cluster MUC outbox capabilities are not pinned definers, or an outbox table is still writable'
+for cluster_relation_column in cluster_muc_operations:operation_kind \
+  cluster_muc_event_outbox:payload cluster_muc_event_delivery_items:stable_id \
+  cluster_muc_event_dead_letters:terminal_reason cluster_muc_outbox_capacity:queued_rows \
+  cluster_muc_room_outbox_capacity:queued_rows cluster_muc_dead_letter_capacity:retained_rows; do
+  cluster_relation=${cluster_relation_column%%:*}
+  cluster_column=${cluster_relation_column#*:}
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime raw $cluster_relation insertion" \
+    "INSERT INTO public.$cluster_relation DEFAULT VALUES"
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime raw $cluster_relation update" \
+    "UPDATE public.$cluster_relation SET $cluster_column=$cluster_column WHERE false"
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime raw $cluster_relation deletion" \
+    "DELETE FROM public.$cluster_relation WHERE false"
+  for cluster_row_lock_strength in 'KEY SHARE' 'SHARE' 'UPDATE'; do
+    expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+      "runtime direct $cluster_relation FOR $cluster_row_lock_strength" \
+      "SELECT 1 FROM public.$cluster_relation WHERE false FOR $cluster_row_lock_strength"
+  done
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime $cluster_relation table lock" \
+    "BEGIN; LOCK TABLE public.$cluster_relation IN ROW EXCLUSIVE MODE; ROLLBACK"
+done
+cluster_muc_outbox_walk_ok=$(psql_as "$runtime_role" "$runtime_password" \
+  --quiet --tuples-only --no-align <<'PSQL'
+BEGIN;
+SELECT public.northstar_muc_room_reserve(
+         '00000000-0000-4000-8000-00000000203a','ci-0203-room',
+         '00000000-0000-0000-0000-000000000012',NULL,
+         pg_catalog.decode(pg_catalog.repeat('ab',32),'hex'),'admin@ci.northstar.invalid/ci');
+SELECT event_sequence>=1 FROM public.northstar_muc_room_advance_sequences(
+         '00000000-0000-4000-8000-00000000203a',FALSE);
+SELECT public.northstar_cluster_muc_operation_record(
+         '00000000-0000-4000-8000-00000000203b','00000000-0000-4000-8000-00000000203a',
+         (SELECT room_epoch FROM public.muc_rooms WHERE id='00000000-0000-4000-8000-00000000203a'),
+         'subject',pg_catalog.decode(pg_catalog.repeat('cd',32),'hex'),NULL,NULL,NULL,'system',
+         '{}',NULL,NULL,NULL,NULL,NULL,NULL,NULL,1,1,
+         (SELECT next_event_sequence FROM public.muc_rooms WHERE id='00000000-0000-4000-8000-00000000203a'),
+         '00000000-0000-4000-8000-00000000203b','[]','{}') IS FALSE;
+SELECT public.northstar_cluster_muc_operation_record(
+         '00000000-0000-4000-8000-00000000203b','00000000-0000-4000-8000-00000000203a',
+         '00000000-0000-4000-8000-0000000020ff',
+         'subject',pg_catalog.decode(pg_catalog.repeat('cd',32),'hex'),NULL,NULL,NULL,'system',
+         '{}',NULL,NULL,NULL,NULL,NULL,NULL,NULL,1,1,
+         (SELECT next_event_sequence-1 FROM public.muc_rooms WHERE id='00000000-0000-4000-8000-00000000203a'),
+         '00000000-0000-4000-8000-00000000203b','[]','{}') IS FALSE;
+SELECT public.northstar_cluster_muc_operation_record(
+         '00000000-0000-4000-8000-00000000203b','00000000-0000-4000-8000-00000000203a',
+         (SELECT room_epoch FROM public.muc_rooms WHERE id='00000000-0000-4000-8000-00000000203a'),
+         'subject',pg_catalog.decode(pg_catalog.repeat('cd',32),'hex'),NULL,NULL,NULL,'system',
+         '{}',NULL,NULL,NULL,NULL,NULL,NULL,NULL,1,1,
+         (SELECT next_event_sequence-1 FROM public.muc_rooms WHERE id='00000000-0000-4000-8000-00000000203a'),
+         '00000000-0000-4000-8000-0000000020fe','[]','{}') IS NULL;
+SELECT public.northstar_cluster_muc_operation_record(
+         '00000000-0000-4000-8000-00000000203b','00000000-0000-4000-8000-00000000203a',
+         (SELECT room_epoch FROM public.muc_rooms WHERE id='00000000-0000-4000-8000-00000000203a'),
+         'subject',pg_catalog.decode(pg_catalog.repeat('cd',32),'hex'),NULL,NULL,NULL,'system',
+         '{}',NULL,NULL,NULL,NULL,NULL,NULL,NULL,1,1,
+         (SELECT next_event_sequence-1 FROM public.muc_rooms WHERE id='00000000-0000-4000-8000-00000000203a'),
+         '00000000-0000-4000-8000-00000000203b','[]','{}');
+SELECT public.northstar_cluster_muc_outbox_enqueue(
+         '00000000-0000-4000-8000-00000000203c','00000000-0000-4000-8000-00000000203b',
+         '00000000-0000-4000-8000-00000000203a',
+         (SELECT room_epoch FROM public.muc_rooms WHERE id='00000000-0000-4000-8000-00000000203a'),
+         (SELECT event_sequence FROM public.cluster_muc_operations WHERE operation_id='00000000-0000-4000-8000-00000000203b'),
+         '00000000-0000-4000-8000-00000000203b','ci-node','a@ci.northstar.invalid/ci','ci',
+         '00000000-0000-4000-8000-00000000203e',1,'00000000-0000-4000-8000-00000000203f',1,
+         '<presence/>',pg_catalog.decode(pg_catalog.repeat('00',32),'hex'),0::int2) IS FALSE;
+SELECT public.northstar_cluster_muc_outbox_enqueue(
+         '00000000-0000-4000-8000-00000000203c','00000000-0000-4000-8000-00000000203b',
+         '00000000-0000-4000-8000-00000000203a',
+         (SELECT room_epoch FROM public.muc_rooms WHERE id='00000000-0000-4000-8000-00000000203a'),
+         (SELECT event_sequence FROM public.cluster_muc_operations WHERE operation_id='00000000-0000-4000-8000-00000000203b'),
+         '00000000-0000-4000-8000-00000000203b','ci-node','a@ci.northstar.invalid/ci','ci',
+         '00000000-0000-4000-8000-00000000203e',1,'00000000-0000-4000-8000-00000000203f',1,
+         '<presence/>',pg_catalog.sha256(pg_catalog.convert_to('<presence/>','UTF8')),1::int2) IS FALSE;
+SELECT public.northstar_cluster_muc_outbox_enqueue(
+         '00000000-0000-4000-8000-00000000203c','00000000-0000-4000-8000-00000000203b',
+         '00000000-0000-4000-8000-00000000203a',
+         (SELECT room_epoch FROM public.muc_rooms WHERE id='00000000-0000-4000-8000-00000000203a'),
+         (SELECT event_sequence FROM public.cluster_muc_operations WHERE operation_id='00000000-0000-4000-8000-00000000203b'),
+         '00000000-0000-4000-8000-00000000203b','ci-node','a@ci.northstar.invalid/ci','ci',
+         '00000000-0000-4000-8000-00000000203e',1,'00000000-0000-4000-8000-00000000203f',1,
+         '<presence/>',pg_catalog.sha256(pg_catalog.convert_to('<presence/>','UTF8')),0::int2);
+SELECT queued_rows>=1 FROM public.cluster_muc_outbox_capacity WHERE shard=0;
+SELECT pg_catalog.count(*)=0 FROM public.northstar_cluster_muc_outbox_claim(
+         'ci-node',10,'00000000-0000-4000-8000-00000000203d',1);
+SELECT pg_catalog.count(*)=1 FROM public.northstar_cluster_muc_outbox_claim(
+         'ci-node',10,'00000000-0000-4000-8000-00000000203d',30);
+SELECT public.northstar_cluster_muc_outbox_ack(
+         '00000000-0000-4000-8000-00000000203c','00000000-0000-4000-8000-0000000020fd') IS FALSE;
+SELECT public.northstar_cluster_muc_outbox_renew(
+         '00000000-0000-4000-8000-00000000203c','00000000-0000-4000-8000-0000000020fd',30,
+         '00000000-0000-4000-8000-00000000203a',
+         (SELECT room_epoch FROM public.muc_rooms WHERE id='00000000-0000-4000-8000-00000000203a'),
+         'ci-node','00000000-0000-4000-8000-00000000203e','00000000-0000-4000-8000-00000000203f',1,0) IS FALSE;
+SELECT public.northstar_cluster_muc_outbox_renew(
+         '00000000-0000-4000-8000-00000000203c','00000000-0000-4000-8000-00000000203d',30,
+         '00000000-0000-4000-8000-00000000203a',
+         (SELECT room_epoch FROM public.muc_rooms WHERE id='00000000-0000-4000-8000-00000000203a'),
+         'ci-node','00000000-0000-4000-8000-00000000203e','00000000-0000-4000-8000-00000000203f',1,0);
+SELECT pg_catalog.count(*)=0 FROM public.northstar_cluster_muc_delivery_item_reserve(
+         '00000000-0000-4000-8000-00000000203c','00000000-0000-4000-8000-0000000020fd',
+         '00000000-0000-4000-8000-00000000203a',
+         (SELECT room_epoch FROM public.muc_rooms WHERE id='00000000-0000-4000-8000-00000000203a'),
+         'ci-node','00000000-0000-4000-8000-00000000203e','00000000-0000-4000-8000-00000000203f',1,0,
+         0,'ci-item');
+SELECT NOT completed FROM public.northstar_cluster_muc_delivery_item_reserve(
+         '00000000-0000-4000-8000-00000000203c','00000000-0000-4000-8000-00000000203d',
+         '00000000-0000-4000-8000-00000000203a',
+         (SELECT room_epoch FROM public.muc_rooms WHERE id='00000000-0000-4000-8000-00000000203a'),
+         'ci-node','00000000-0000-4000-8000-00000000203e','00000000-0000-4000-8000-00000000203f',1,0,
+         0,'ci-item');
+SELECT public.northstar_cluster_muc_delivery_item_complete(
+         '00000000-0000-4000-8000-00000000203c','00000000-0000-4000-8000-00000000203d',
+         '00000000-0000-4000-8000-00000000203a',
+         (SELECT room_epoch FROM public.muc_rooms WHERE id='00000000-0000-4000-8000-00000000203a'),
+         'ci-node','00000000-0000-4000-8000-00000000203e','00000000-0000-4000-8000-00000000203f',1,0,
+         0,'ci-item');
+SELECT public.northstar_cluster_muc_outbox_retry(
+         '00000000-0000-4000-8000-00000000203c','00000000-0000-4000-8000-0000000020fd','ci',2) IS FALSE;
+SELECT public.northstar_cluster_muc_outbox_dead_letter(
+         '00000000-0000-4000-8000-00000000203c','00000000-0000-4000-8000-0000000020fd','ci') IS FALSE;
+SELECT public.northstar_cluster_muc_outbox_dead_letter(
+         '00000000-0000-4000-8000-00000000203c','00000000-0000-4000-8000-00000000203d','ci');
+SELECT EXISTS (SELECT 1 FROM public.cluster_muc_event_dead_letters
+                WHERE delivery_id='00000000-0000-4000-8000-00000000203c' AND terminal_reason='ci')
+   AND NOT EXISTS (SELECT 1 FROM public.cluster_muc_event_outbox
+                    WHERE delivery_id='00000000-0000-4000-8000-00000000203c');
+SELECT public.northstar_cluster_muc_dead_letters_cleanup(10) IS NOT NULL
+   AND EXISTS (SELECT 1 FROM public.cluster_muc_event_dead_letters
+                WHERE delivery_id='00000000-0000-4000-8000-00000000203c');
+SELECT public.northstar_cluster_muc_outbox_capacity_lock(ARRAY[0,1]::int2[])=2
+   AND public.northstar_cluster_muc_outbox_dead_letter_expired(0) IS NULL;
+ROLLBACK;
+PSQL
+)
+[[ "$cluster_muc_outbox_walk_ok" == $'t\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt' ]] \
+  || fail "0203 runtime cluster MUC outbox capabilities misbehaved: $cluster_muc_outbox_walk_ok"
+
 # Migration 0162: PostgreSQL demands UPDATE for every row-locking clause, so
 # the runtime login must still be denied each direct account lock while the
 # three fixed-strength capabilities take exactly that lock on exactly the

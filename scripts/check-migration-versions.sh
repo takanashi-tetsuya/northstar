@@ -2857,6 +2857,29 @@ if [ "$(grep -c '^CREATE FUNCTION ' "$muc_migration")" -ne 40 ] \
     exit 1
 fi
 echo "migration 0202 adds the forty MUC capabilities"
+# Migration 0203 moves every runtime write and lock on the cluster MUC
+# operation journal, audience outbox and capacity ledgers behind SECURITY
+# DEFINER capabilities.  It only adds functions.
+cluster_muc_outbox_migration="migrations/0203_cluster_muc_outbox_capabilities.sql"
+for required_fragment in \
+    "IF requested_digest <> pg_catalog.sha256(pg_catalog.convert_to(requested_payload, 'UTF8'))" \
+    "OR requested_shard <> (pg_catalog.get_byte(pg_catalog.uuid_send(requested_delivery), 0) & 63)" \
+    'AND room.next_event_sequence > requested_event_sequence' \
+    'RETURN parent.claim_token = requested_token' \
+    'WHERE dead.purge_after <= pg_catalog.clock_timestamp()' \
+    "'ALTER FUNCTION %I.%s SECURITY DEFINER SET search_path TO pg_catalog, %I, pg_temp'"
+do
+    if ! grep -Fq -- "$required_fragment" "$cluster_muc_outbox_migration"; then
+        echo "migration 0203 is missing: $required_fragment" >&2
+        exit 1
+    fi
+done
+if [ "$(grep -c '^CREATE FUNCTION ' "$cluster_muc_outbox_migration")" -ne 15 ] \
+    || grep -Eiq '^[[:space:]]*(GRANT|TRUNCATE|DROP|CREATE[[:space:]]+(OR[[:space:]]+REPLACE|TABLE|TRIGGER|INDEX))\b|ALTER[[:space:]]+TABLE\b' "$cluster_muc_outbox_migration"; then
+    echo "migration 0203 must only add the fifteen cluster MUC outbox capabilities" >&2
+    exit 1
+fi
+echo "migration 0203 adds the fifteen cluster MUC outbox capabilities"
 
 # Versions 0001-0013 form the published 0.1.0 baseline that predates the 0.2.0
 # development line. They are immutable: SQLx will reject changed content in an

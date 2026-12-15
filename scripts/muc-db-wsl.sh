@@ -211,6 +211,9 @@ cargo test --locked --offline -p northstar-db-it \
   room::cluster_muc::federated_rebind_is_atomic_and_fences_the_old_connection \
   -- --ignored --exact --nocapture
 cargo test --locked --offline -p northstar-db-it \
+  room::cluster_muc::clustered_admin_batch_outcast_clears_reserved_nicknames \
+  -- --ignored --exact --nocapture
+cargo test --locked --offline -p northstar-db-it \
   room::cluster_muc::postgres_failure_fixture_covers_cluster_muc_authority \
   -- --ignored --exact --nocapture
 cargo test --locked --offline -p northstar-db-it \

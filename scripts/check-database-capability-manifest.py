@@ -97,6 +97,7 @@ MIGRATIONS = {
     "0200": ROOT / "migrations/0200_table_lock_capabilities.sql",
     "0201": ROOT / "migrations/0201_message_capability_tightening.sql",
     "0202": ROOT / "migrations/0202_muc_capabilities.sql",
+    "0203": ROOT / "migrations/0203_cluster_muc_outbox_capabilities.sql",
     "0189": ROOT / "migrations/0189_admin_service_message_claim_purge_index.sql",
 }
 
@@ -207,7 +208,7 @@ REPLACEMENT_HARDENING_SUCCESSORS = {
 
 ROW = re.compile(
     r"^\s*\('([^']+\([^']*\))','(runtime|storage|command|private)',"
-    r"'(baseline-0111|0112|0113|0114|0126|0127|0128|0131|0144|0145|0146|0149|0150|0151|0153|0154|0155|0156|0157|0161|0162|0170|0171|0173|0174|0175|0176|0177|0178|0179|0180|0181|0182|0183|0184|0185|0187|0188|0193|0194|0196|0197|0198|0200|0201|0202)'\)[,;]\s*$",
+    r"'(baseline-0111|0112|0113|0114|0126|0127|0128|0131|0144|0145|0146|0149|0150|0151|0153|0154|0155|0156|0157|0161|0162|0170|0171|0173|0174|0175|0176|0177|0178|0179|0180|0181|0182|0183|0184|0185|0187|0188|0193|0194|0196|0197|0198|0200|0201|0202|0203)'\)[,;]\s*$",
     re.MULTILINE,
 )
 RELATION_ROW = re.compile(
@@ -1039,7 +1040,7 @@ by_workload = {
 }
 by_origin = {
     origin: {signature for signature, _, row_origin in rows if row_origin == origin}
-    for origin in ("baseline-0111", "0112", "0113", "0114", "0126", "0127", "0128", "0131", "0144", "0145", "0146", "0149", "0150", "0151", "0153", "0154", "0155", "0156", "0157", "0161", "0162", "0170", "0171", "0173", "0174", "0175", "0176", "0177", "0178", "0179", "0180", "0181", "0182", "0183", "0184", "0185", "0187", "0188", "0193", "0194", "0196", "0197", "0198", "0200", "0201", "0202")
+    for origin in ("baseline-0111", "0112", "0113", "0114", "0126", "0127", "0128", "0131", "0144", "0145", "0146", "0149", "0150", "0151", "0153", "0154", "0155", "0156", "0157", "0161", "0162", "0170", "0171", "0173", "0174", "0175", "0176", "0177", "0178", "0179", "0180", "0181", "0182", "0183", "0184", "0185", "0187", "0188", "0193", "0194", "0196", "0197", "0198", "0200", "0201", "0202", "0203")
 }
 
 # The table's CHECK constraint is what a live database enforces, so it must
@@ -1484,6 +1485,39 @@ if not MUC_PRIVATE_CAPABILITIES <= by_workload["private"]:
 if not MUC_CAPABILITIES - MUC_PRIVATE_CAPABILITIES <= by_workload["runtime"]:
     fail("MUC capabilities must remain in the runtime capability partition")
 
+# Migration 0203: cluster MUC slice two, first part.  Runtime keeps SELECT on
+# the operation journal, the audience outbox and its capacity ledgers, and
+# writes or locks them only through these capabilities.
+CLUSTER_MUC_OUTBOX_CAPABILITIES = {
+    "northstar_cluster_muc_operation_record(uuid,uuid,uuid,text,bytea,text,text,text,text,jsonb,uuid,int8,text,text,uuid,int8,jsonb,int8,int8,int8,uuid,jsonb,jsonb)",
+    "northstar_cluster_muc_outbox_enqueue(uuid,uuid,uuid,uuid,int8,uuid,text,text,text,uuid,int8,uuid,int8,text,bytea,int2)",
+    "northstar_cluster_muc_outbox_capacity_lock(int2[])",
+    "northstar_cluster_muc_dead_letter_capacity_lock(int2[])",
+    "northstar_cluster_muc_outbox_claim(text,int8,uuid,int4)",
+    "northstar_cluster_muc_outbox_ack(uuid,uuid)",
+    "northstar_cluster_muc_outbox_lock_claim(uuid,uuid,uuid,uuid,text,uuid,uuid,int8,int8)",
+    "northstar_cluster_muc_outbox_renew(uuid,uuid,int4,uuid,uuid,text,uuid,uuid,int8,int8)",
+    "northstar_cluster_muc_delivery_item_reserve(uuid,uuid,uuid,uuid,text,uuid,uuid,int8,int8,int4,text)",
+    "northstar_cluster_muc_delivery_item_complete(uuid,uuid,uuid,uuid,text,uuid,uuid,int8,int8,int4,text)",
+    "northstar_cluster_muc_outbox_retry(uuid,uuid,text,int4)",
+    "northstar_cluster_muc_outbox_move_to_dead_letters(uuid[],uuid,text)",
+    "northstar_cluster_muc_outbox_dead_letter(uuid,uuid,text)",
+    "northstar_cluster_muc_outbox_dead_letter_expired(int8)",
+    "northstar_cluster_muc_dead_letters_cleanup(int8)",
+}
+require_exact(
+    "cluster MUC outbox capability introduction", by_origin["0203"], CLUSTER_MUC_OUTBOX_CAPABILITIES
+)
+CLUSTER_MUC_OUTBOX_PRIVATE = {
+    "northstar_cluster_muc_dead_letter_capacity_lock(int2[])",
+    "northstar_cluster_muc_outbox_lock_claim(uuid,uuid,uuid,uuid,text,uuid,uuid,int8,int8)",
+    "northstar_cluster_muc_outbox_move_to_dead_letters(uuid[],uuid,text)",
+}
+if not CLUSTER_MUC_OUTBOX_PRIVATE <= by_workload["private"]:
+    fail("the cluster MUC claim, move and dead-letter lock helpers must stay private")
+if not CLUSTER_MUC_OUTBOX_CAPABILITIES - CLUSTER_MUC_OUTBOX_PRIVATE <= by_workload["runtime"]:
+    fail("cluster MUC outbox capabilities must remain in the runtime capability partition")
+
 if "northstar_session_cleanup_live(int8)" not in by_origin["0114"]:
     fail("SM cleanup callable identity must retain its 0114 introduction origin")
 if "northstar_session_cleanup_live(int8)" not in by_workload["runtime"]:
@@ -1623,6 +1657,14 @@ for relation_name, expected_acl in {
     "muc_retention_policies": (True, False, False, False),
     "muc_archive_display_changes": (True, False, False, False),
     "api_muc_destroy_intents": (True, False, False, False),
+    # Migration 0203: the cluster MUC journal and outbox are SELECT-only.
+    "cluster_muc_operations": (True, False, False, False),
+    "cluster_muc_event_outbox": (True, False, False, False),
+    "cluster_muc_event_delivery_items": (True, False, False, False),
+    "cluster_muc_event_dead_letters": (True, False, False, False),
+    "cluster_muc_outbox_capacity": (True, False, False, False),
+    "cluster_muc_room_outbox_capacity": (True, False, False, False),
+    "cluster_muc_dead_letter_capacity": (True, False, False, False),
 }.items():
     if relation_manifest.get(relation_name, ())[:4] != expected_acl:
         fail(f"least-privilege runtime ACL drifted for {relation_name}")

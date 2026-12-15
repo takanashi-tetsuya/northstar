@@ -44,6 +44,7 @@ EXPECTED_TESTS = {
         'room::cluster_muc::postgres_outbox_maintenance_is_atomic_and_snapshot_is_complete',
         'room::cluster_muc::postgres_admin_batch_is_atomic_under_replay_and_failure',
         'room::cluster_muc::federated_rebind_is_atomic_and_fences_the_old_connection',
+        'room::cluster_muc::clustered_admin_batch_outcast_clears_reserved_nicknames',
         'room::cluster_muc::postgres_failure_fixture_covers_cluster_muc_authority',
         'operations::operation_muc_destroy_repository::missing_exact_destroy_intent_rolls_back_without_audit_or_room_mutation',
         'room::muc_live_audience::discussion_audience_is_the_occupancy_at_admission',

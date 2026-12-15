@@ -566,6 +566,12 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   administrator. The runtime keeps only read access to these tables. A
   disabled administrator can no longer change a room's retention policy.
   Upgrade every node together.
+- Move the cluster MUC operation journal, outbox, delivery items, dead
+  letters and their capacity ledgers behind database capabilities (migration
+  0203). The functions accept only an operation for an event the room has
+  allocated, a delivery whose digest and shard match its payload and id, and
+  settlement by the live claim. The runtime keeps only read access to these
+  seven tables. Upgrade every node together.
 - Clear a banned user's reserved room nickname when a clustered admin batch
   makes them an outcast, as a single-node ban already did.
 - Answer a malformed MIX request with a `bad-request` error. A client's

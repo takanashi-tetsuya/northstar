@@ -412,6 +412,30 @@ fn embedded_capability_manifest_is_complete_and_partitioned() {
         };
         assert_eq!(workloads[index], expected);
     }
+    // Migration 0203: the cluster MUC journal and outbox capabilities.
+    for (signature, expected) in [
+        ("northstar_cluster_muc_operation_record(uuid,uuid,uuid,text,bytea,text,text,text,text,jsonb,uuid,int8,text,text,uuid,int8,jsonb,int8,int8,int8,uuid,jsonb,jsonb)", "runtime"),
+        ("northstar_cluster_muc_outbox_enqueue(uuid,uuid,uuid,uuid,int8,uuid,text,text,text,uuid,int8,uuid,int8,text,bytea,int2)", "runtime"),
+        ("northstar_cluster_muc_outbox_capacity_lock(int2[])", "runtime"),
+        ("northstar_cluster_muc_dead_letter_capacity_lock(int2[])", "private"),
+        ("northstar_cluster_muc_outbox_claim(text,int8,uuid,int4)", "runtime"),
+        ("northstar_cluster_muc_outbox_ack(uuid,uuid)", "runtime"),
+        ("northstar_cluster_muc_outbox_lock_claim(uuid,uuid,uuid,uuid,text,uuid,uuid,int8,int8)", "private"),
+        ("northstar_cluster_muc_outbox_renew(uuid,uuid,int4,uuid,uuid,text,uuid,uuid,int8,int8)", "runtime"),
+        ("northstar_cluster_muc_delivery_item_reserve(uuid,uuid,uuid,uuid,text,uuid,uuid,int8,int8,int4,text)", "runtime"),
+        ("northstar_cluster_muc_delivery_item_complete(uuid,uuid,uuid,uuid,text,uuid,uuid,int8,int8,int4,text)", "runtime"),
+        ("northstar_cluster_muc_outbox_retry(uuid,uuid,text,int4)", "runtime"),
+        ("northstar_cluster_muc_outbox_move_to_dead_letters(uuid[],uuid,text)", "private"),
+        ("northstar_cluster_muc_outbox_dead_letter(uuid,uuid,text)", "runtime"),
+        ("northstar_cluster_muc_outbox_dead_letter_expired(int8)", "runtime"),
+        ("northstar_cluster_muc_dead_letters_cleanup(int8)", "runtime"),
+    ] {
+        let index = signatures
+            .iter()
+            .position(|candidate| candidate == signature)
+            .unwrap_or_else(|| panic!("cluster MUC capability {signature} is absent"));
+        assert_eq!(workloads[index], expected);
+    }
     for retired in [
         "northstar_offline_messages_clear()",
         "northstar_personal_archive_lock_table_share()",
@@ -543,6 +567,42 @@ fn embedded_runtime_relation_manifest_is_complete_and_exact() {
             [true, false, false, false],
             "0161",
         ),
+        // Migration 0203: the cluster MUC journal and outbox are SELECT-only.
+        (
+            "cluster_muc_operations",
+            [true, false, false, false],
+            "0089",
+        ),
+        (
+            "cluster_muc_event_outbox",
+            [true, false, false, false],
+            "0089",
+        ),
+        (
+            "cluster_muc_event_dead_letters",
+            [true, false, false, false],
+            "0089",
+        ),
+        (
+            "cluster_muc_outbox_capacity",
+            [true, false, false, false],
+            "0089",
+        ),
+        (
+            "cluster_muc_room_outbox_capacity",
+            [true, false, false, false],
+            "0089",
+        ),
+        (
+            "cluster_muc_dead_letter_capacity",
+            [true, false, false, false],
+            "0089",
+        ),
+        (
+            "cluster_muc_event_delivery_items",
+            [true, false, false, false],
+            "0094",
+        ),
     ] {
         let index = manifest
             .relation_names
@@ -613,8 +673,8 @@ fn embedded_migration_ledger_is_complete_and_preserves_intentional_gaps() {
     // The ledger has one intentional historical gap (0021).  Keep this
     // assertion exact so adding a migration requires reviewing both the
     // embedded capability manifest and its attestation expectation.
-    assert_eq!(manifest.versions.last(), Some(&202));
-    assert_eq!(manifest.versions.len(), 201);
+    assert_eq!(manifest.versions.last(), Some(&203));
+    assert_eq!(manifest.versions.len(), 202);
     assert!(!manifest.versions.contains(&21));
     assert!(manifest
         .checksum_hex

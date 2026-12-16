@@ -500,10 +500,12 @@ async fn federated_mix_mam_revocation_after_channel_fence_sees_whole_batch() {
             .unwrap();
             (writer, queued)
         });
+        // The runtime reader holds the channel share lock taken through
+        // northstar_mix_channel_lock; the waiter is this test's own writer.
         wait_for_blocked_statement(
             &fixture.pool,
             reader,
-            "northstar_mix_channel_lock($1, TRUE)",
+            "FROM mix_channels WHERE id=$1 FOR UPDATE",
             &["transactionid", "tuple"],
         )
         .await;

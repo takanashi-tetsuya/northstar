@@ -1080,15 +1080,50 @@ if (
     'production MIX-PAM code must use blocking owner-held insert/prune capabilities instead of try-lock, COUNT, or direct journal DML',
   );
 }
-// C9-03: a local MIX role binds the account holding its address, so every
-// grant goes through the one role-authority insert.
-const mixRoleAuthority = read('crates/contexts/room/northstar-room-postgres/src/mix/role_authority.rs');
+// C9-03: a local MIX role binds the account holding its address. Since
+// migration 0211 the runtime only reads mix_channel_roles: no production MIX
+// module writes it, and every grant goes through the private
+// northstar_mix_channel_role_grant capability, which only the channel creation
+// and configuration definers call.
+if (/\b(?:INSERT\s+INTO|UPDATE|DELETE\s+FROM)\s+mix_channel_roles\b/i.test(mixRepositoryProduction)) {
+  throw new Error('runtime MIX code must not write mix_channel_roles; roles are granted by northstar_mix_channel_role_grant');
+}
+if (mixRepositoryProduction.includes('northstar_mix_channel_role_grant')) {
+  throw new Error('runtime MIX code must grant roles through the channel creation and configuration capabilities');
+}
 if (
-  countMatches(mixRepositoryProduction, /INSERT INTO mix_channel_roles\b/g) !== 1 ||
-  !mixRoleAuthority.includes('INSERT INTO mix_channel_roles (channel_id, jid, role, local_user_id)') ||
-  countMatches(mixRepositoryProduction, /UPDATE mix_channel_roles\b/g) !== 0
+  !/\('northstar_mix_channel_role_grant\(uuid,text,text\)','private','0211'\)/.test(
+    read('deploy/postgres-init/lib/northstar-capability-manifest.sql'),
+  )
 ) {
-  throw new Error('hosted MIX roles must be granted only through grant_mix_channel_role_tx');
+  throw new Error('northstar_mix_channel_role_grant must stay a private 0211 capability');
+}
+const mixRoleGrantCallers = new Set(['northstar_mix_channel_create', 'northstar_mix_channel_configure']);
+let mixRoleGrantDefinitions = 0;
+for (const migration of fs.readdirSync(path.join(root, 'migrations')).filter((name) => /^\d{4}_.*\.sql$/.test(name)).sort()) {
+  if (Number(migration.slice(0, 4)) < 211) continue;
+  const sql = read(`migrations/${migration}`);
+  const functionPattern =
+    /CREATE\s+(?:OR\s+REPLACE\s+)?FUNCTION\s+(?:public\.)?(\w+)\s*\([\s\S]*?\bAS\s+\$(\w*)\$([\s\S]*?)\$\2\$/gi;
+  let outside = sql;
+  for (const [whole, name, , body] of sql.matchAll(functionPattern)) {
+    outside = outside.replace(whole, '');
+    if (/\bINSERT\s+INTO\s+mix_channel_roles\b/i.test(body)) {
+      if (name !== 'northstar_mix_channel_role_grant') {
+        throw new Error(`${migration}: ${name} must grant MIX roles through northstar_mix_channel_role_grant`);
+      }
+      mixRoleGrantDefinitions += 1;
+    }
+    if (body.includes('northstar_mix_channel_role_grant(') && !mixRoleGrantCallers.has(name)) {
+      throw new Error(`${migration}: ${name} must not call northstar_mix_channel_role_grant`);
+    }
+  }
+  if (/\bINSERT\s+INTO\s+mix_channel_roles\b/i.test(outside)) {
+    throw new Error(`${migration}: MIX roles may be inserted only inside northstar_mix_channel_role_grant`);
+  }
+}
+if (mixRoleGrantDefinitions !== 1) {
+  throw new Error('northstar_mix_channel_role_grant must be the one definer that inserts mix_channel_roles');
 }
 
 // ARCH-SVC PubSub/PEP vertical slice (2026-08-29): the protocol layer now

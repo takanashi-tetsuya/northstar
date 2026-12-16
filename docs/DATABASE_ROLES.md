@@ -1449,6 +1449,24 @@ route, principal kind and actor, the invitation and login replay checks and
 the password-change replay lookup stay in the runtime. The command
 capabilities of `0153`, `0154` and `0156` keep their own admission.
 
+[Migration `0215`](../migrations/0215_pubsub_node_capabilities.sql) moves `pubsub_nodes`,
+`pubsub_items`, `pubsub_collection_members` and `pubsub_node_redirects` behind
+fifteen capabilities, and the runtime keeps only `SELECT` on the four tables.
+`northstar_pubsub_account_deletion_authorized` is a private helper; the other
+fourteen are granted to the runtime. Creating a node takes the creator's
+node-quota lock (`hashtextextended(<creator>, 0)`), refuses a taken name or a
+full quota and adds the creator as owner. Publishing takes the creator's
+storage-quota lock (`hashtextextended(<creator>, 1)`), the collection-graph
+lock and the node row, checks the publish model, the payload size and the
+storage quota, and trims the node to `max_items`. Associating a child requires
+an owner of the child and the collection's association policy, and the edge
+trigger enforces `children_max`, cycles and depth under the graph lock.
+Configuring, purging, deleting and retracting require an owner (retracting
+another publisher's item) or the publish authority (one's own item). Releasing
+a deleted account's nodes requires the deletion precondition or a valid
+administrator claim. The node and storage quotas are passed by the caller, so
+the runtime still chooses them.
+
 The administrator checks of migrations `0201`, `0202`, `0209` and `0210` compare the
 actor the caller passes. Runtime can read administrator ids from `users`, so the checks
 stop caller mistakes but not a compromised runtime.

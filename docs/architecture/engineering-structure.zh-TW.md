@@ -3533,6 +3533,14 @@ S75 接續 G 的 MIX：0214 是參與者一族 5 張表（參與者身分、參�
 | --- | --- |
 | WP-931 | migration 0214：`mix_participant_identities`、`mix_participants`、`mix_subscriptions`、`mix_participant_preferences`、`mix_registered_nicks` 的寫入與加鎖讀取改經 9 個 runtime capability（`northstar_mix_participant_join`、`northstar_mix_participant_lock`、`northstar_mix_participants_lock`、`northstar_mix_participant_set_nick`、`northstar_mix_registered_nick_put`、`northstar_mix_participant_preferences_put`、`northstar_mix_subscriptions_change`、`northstar_mix_participant_leave`、`northstar_mix_banned_participants_remove`）與 2 個私有輔助函式（`northstar_mix_participant_preference_valid`、`northstar_mix_subscription_nodes_valid`）；runtime 對這 5 張表只保留 `SELECT`。加入頻道在計算 `max_participants` 之前取與 runtime 相同的頻道 advisory lock（`hashtextextended(<channel id>, 0)`）並以 `FOR UPDATE` 鎖住頻道列，在鎖內重驗 JID 可見度、必填與已登記暱稱、暱稱衝突、地址或網域封鎖、白名單或角色與凍結狀態，新參與者的角色由 `mix_channel_roles` 推導；改暱稱與登記暱稱取與 runtime 相同的 `mix-actor:`、`mix-nick:` advisory lock 並在鎖內檢查衝突；偏好要符合頻道的 JID 可見度，訂閱只接受 MIX 節點且不得同時訂閱與退訂同一節點；封鎖時移除參與者要求已存在的封鎖條目，只刪它涵蓋的地址。0214 也以 `CREATE OR REPLACE` 取代 0211 的 `northstar_mix_channel_configure`：新的本地擁有者或管理員帳號在檢查後被刪除、角色授予回傳 FALSE 時以 `40001` 失敗（0211 審查第 1 點）；`requested_max_channels` 由呼叫端傳入的 residual 併入 `KNOWN_ISSUES` 的部署上限一句（審查第 2 點）。欄位格式、聯邦守衛、PAM 帳號與邀請的處理，以及加入與離開後的事件、名冊與投遞仍在 runtime。Rust 的加入、離開、改暱稱、登記暱稱、偏好、訂閱、封鎖移除與發佈者投影的參與者鎖改經這些函式（`membership.rs`、`participant/membership.rs`、`nick_preference.rs`、`admin/access.rs`、`projection.rs`）。`check-runtime-row-locks.py` 為 migrator 專用的 `mix_identity.rs` 精確加入這三張表各 1 句表鎖與改寫。角色 CI 驗證 12 個函式與 5 張表的 ACL，直接寫入得 `insufficient_privilege`，並在 `BEGIN … ROLLBACK` 內以 runtime 走過每個函式。db-it 4 個測試，含並行加入在計數前等到 `lock_timeout`、之後頻道已滿，改暱稱與登記暱稱等待頻道鎖與暱稱鎖，以及設定在授予前帳號消失時以 `40001` 失敗。 |
 
+### 5.72 S76 盤點：PubSub 核心第一片（migration 0215）
+
+S76 依使用者 2026-12-16 的分工更新調整範圍：本任務只負責 PubSub 核心 7 張表、事件 outbox 5 張表，以及叢集金鑰部署、節點實例、容量、執行期設定與 S2S outbox；MIX、名冊／presence／封鎖／隱私、abuse／稽核與治理／法律保全／保留／API 冪等由並行任務處理。migration 編號改為先到先得，所以本片在 0210（治理匯出租約）、0211（MIX 第一片）、0212（名冊與 presence）、0213（API 冪等）與 0214（MIX 第二片）之後取得 0215。PubSub 核心超過約 40 個函式，拆成兩片：本片是節點、項目、collection 邊與重新導向，下一片是 affiliations、subscriptions 與 digest queue，事件 outbox 順延。使用者授權由 Claude（雲端工作階段）實作並直接推送 dev。
+
+| WP | 內容 |
+| --- | --- |
+| WP-919 | migration 0215：`pubsub_nodes`、`pubsub_items`、`pubsub_collection_members` 與 `pubsub_node_redirects` 的寫入與加鎖讀取改經 15 個 capability，其中 `northstar_pubsub_account_deletion_authorized` 是私有輔助函式，其餘 14 個只授予 runtime；runtime 對這四張表只保留 `SELECT`。以 count 或上限判斷的檢查都在 capability 內取得與 runtime 相同的鎖：建立節點取建立者的節點配額 advisory lock（`hashtextextended(<creator>, 0)`），名稱已存在或配額已滿得 `FALSE`，並寫入建立者的 owner affiliation；發佈依 runtime 的順序取儲存配額 advisory lock（`hashtextextended(<creator>, 1)`）、collection graph lock 與節點的 `FOR UPDATE`，檢查發佈模型、payload 大小與儲存配額，並裁到 `max_items`；關聯子節點要求子節點的擁有者與 collection 的關聯政策，`children_max`、循環與深度由邊的觸發器在 graph lock 與父節點 `FOR UPDATE` 下強制。設定、清空、刪除與撤回要求擁有者（撤回自己的項目只要求發佈權限）；釋放已刪除帳號的節點要求刪除前置條件或有效的管理員 claim。沒有新增 row-lock 門禁豁免：`FOR KEY SHARE` 只留在 `northstar_pubsub_node_key_share_lock`，pin block 涵蓋全部 15 個簽名；身分遷移既有的 migrator 條目多記三個語句。Rust 的節點、項目與 collection 寫入改經這些函式（`node.rs`、`item.rs`、`collection.rs`、`locked.rs` 與帳號刪除的 `delete_projection.rs`），訂閱與 affiliation 的 `FOR UPDATE` 改為 `FOR UPDATE OF s`，不再鎖住節點列。節點數量與儲存配額的上限由呼叫端傳入（`KNOWN_ISSUES` 的 `ARCH-DB-ROLE`）。角色 CI 驗證 15 個函式的 ACL，四張表的直接寫入、列鎖與表鎖都得 `insufficient_privilege`，在 `BEGIN … ROLLBACK` 內走過全部函式，原本以 runtime DML 驗證的 collection 子節點上限改經 capability；db-it 新增 7 個測試並登記到 repository conformance suite（任意呼叫端的輸入、權限與上限，以及節點配額、儲存配額與 graph lock 的 `lock_timeout`） |
+
 ## 6. 委派與驗收協議
 
 角色：**架構負責人**撰寫 WP 規格、執行全部驗證並審閱差異；**程式修改**由 Antigravity CLI（`agy`）執行，S8–S13 改由 Codex CLI 執行（第 8 點），S14 起回到 agy（第 9 點），S31 的 WP-483 起 agy 額度用盡，再改由 Codex CLI 執行（第 10 點）。
@@ -4736,3 +4744,4 @@ Stage 證據仍綁定其原提交。
 | WP-930 | 完成：MIX 第一片（migration 0211） | 見 5.70 |
 | WP-931 | 完成：MIX 第二片（migration 0214） | 見 5.71 |
 | WP-962 | 完成：API 冪等紀錄與准入容量（migration 0213） | 見 5.69 |
+| WP-919 | 完成：PubSub 核心第一片（migration 0215） | 見 5.72 |

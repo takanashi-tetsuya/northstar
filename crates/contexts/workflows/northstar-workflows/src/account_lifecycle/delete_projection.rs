@@ -314,23 +314,37 @@ pub async fn delete_user_with_roster_locked_in_transaction<E: RosterTransactionE
     // federated, so these rows cannot use a direct users(id) foreign key.
     // Account deletion is therefore the ownership boundary for local JIDs.
     // Delete creator-owned and otherwise-ownerless nodes first so all node
-    // items, edges and node-scoped rows disappear through their FKs.
-    sqlx::query(
-        "DELETE FROM pubsub_nodes n
-          WHERE n.creator_jid = $1
-             OR (EXISTS (
-                    SELECT 1 FROM pubsub_affiliations mine
-                     WHERE mine.node_id = n.id AND mine.jid = $1
-                       AND mine.affiliation = 'owner'
-                 ) AND NOT EXISTS (
-                    SELECT 1 FROM pubsub_affiliations other
-                     WHERE other.node_id = n.id AND other.jid <> $1
-                       AND other.affiliation = 'owner'
-                 ))",
-    )
-    .bind(&account)
-    .execute(&mut **transaction)
-    .await?;
+    // items, edges and node-scoped rows disappear through their FKs, and
+    // drop the account from every association whitelist. The PubSub
+    // capability does both after proving this deletion's authority, as the
+    // personal-admission release below does.
+    #[cfg(any(test, feature = "test-support"))]
+    let release_by_capability = !unaudited_test_delete;
+    #[cfg(not(any(test, feature = "test-support")))]
+    let release_by_capability = true;
+    if release_by_capability {
+        let fence = admin_fence.as_ref();
+        let released: Option<bool> = sqlx::query_scalar(
+            "SELECT northstar_pubsub_account_nodes_release($1,$2,$3,$4,$5,$6,$7)",
+        )
+        .bind(user_id)
+        .bind(&account)
+        .bind(fence.map(|fence| fence.claim_token))
+        .bind(fence.map(|fence| fence.actor_id))
+        .bind(fence.map(|fence| fence.actor_username))
+        .bind(fence.map(|fence| fence.actor_generation))
+        .bind(fence.map(|fence| fence.target_digest))
+        .fetch_one(&mut **transaction)
+        .await?;
+        anyhow::ensure!(
+            released == Some(true),
+            "account deletion authority refused the PubSub node release"
+        );
+    }
+    #[cfg(any(test, feature = "test-support"))]
+    if !release_by_capability {
+        release_unaudited_test_pubsub_nodes(transaction, &account).await?;
+    }
     // Digest rows deliberately are not coupled to a subscription FK because
     // they are a durable delivery queue. Remove them explicitly before the
     // subscription identity is removed, including resource subscriptions.
@@ -346,15 +360,6 @@ pub async fn delete_user_with_roster_locked_in_transaction<E: RosterTransactionE
         .bind(&account)
         .execute(&mut **transaction)
         .await?;
-    sqlx::query(
-        "UPDATE pubsub_nodes
-            SET children_association_whitelist = array_remove(children_association_whitelist, $1),
-                updated_at = NOW()
-          WHERE $1 = ANY(children_association_whitelist)",
-    )
-    .bind(&account)
-    .execute(&mut **transaction)
-    .await?;
     // Admission rows deliberately do not have a users FK: their canonical
     // actor/target scopes may name a remote principal, while their durable
     // archive, C2S, and S2S projections must survive ordinary retention.
@@ -370,10 +375,6 @@ pub async fn delete_user_with_roster_locked_in_transaction<E: RosterTransactionE
     // proving this deletion's authority: the account is quiesced for
     // self-service deletion, or the administrator's live delete-user claim
     // issued this exact account's cleanup earlier in this transaction.
-    #[cfg(any(test, feature = "test-support"))]
-    let release_by_capability = !unaudited_test_delete;
-    #[cfg(not(any(test, feature = "test-support")))]
-    let release_by_capability = true;
     if release_by_capability {
         let fence = admin_fence.as_ref();
         let released: Option<bool> = sqlx::query_scalar(
@@ -495,6 +496,42 @@ async fn release_unaudited_test_admissions(
     sqlx::query(
         "DELETE FROM personal_message_admissions
           WHERE actor_scope=$1 OR target_scope=$1",
+    )
+    .bind(account)
+    .execute(&mut **transaction)
+    .await?;
+    Ok(())
+}
+
+/// An unaudited test deletion has no deletion authority for the PubSub
+/// capability to prove; its privileged fixture role releases the nodes and
+/// whitelist entries directly.
+#[cfg(any(test, feature = "test-support"))]
+async fn release_unaudited_test_pubsub_nodes(
+    transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    account: &str,
+) -> Result<()> {
+    sqlx::query(
+        "DELETE FROM pubsub_nodes n
+          WHERE n.creator_jid = $1
+             OR (EXISTS (
+                    SELECT 1 FROM pubsub_affiliations mine
+                     WHERE mine.node_id = n.id AND mine.jid = $1
+                       AND mine.affiliation = 'owner'
+                 ) AND NOT EXISTS (
+                    SELECT 1 FROM pubsub_affiliations other
+                     WHERE other.node_id = n.id AND other.jid <> $1
+                       AND other.affiliation = 'owner'
+                 ))",
+    )
+    .bind(account)
+    .execute(&mut **transaction)
+    .await?;
+    sqlx::query(
+        "UPDATE pubsub_nodes
+            SET children_association_whitelist = array_remove(children_association_whitelist, $1),
+                updated_at = NOW()
+          WHERE $1 = ANY(children_association_whitelist)",
     )
     .bind(account)
     .execute(&mut **transaction)

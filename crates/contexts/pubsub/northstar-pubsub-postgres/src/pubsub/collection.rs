@@ -205,17 +205,15 @@ pub async fn associate_collection_child_with_renderer(
     let mut transaction = begin_bounded_pubsub_mutation(pool).await?;
     // Serialize all graph changes so two valid-looking concurrent inserts
     // cannot jointly violate the child quota or create a cycle.
-    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('pubsub-collection-graph', 0))")
-        .execute(&mut *transaction)
-        .await?;
-    let Some(fresh) = sqlx::query("SELECT node_type, children_max, children_association_policy, children_association_whitelist FROM pubsub_nodes WHERE id = $1 FOR UPDATE")
-        .bind(collection.id)
-        .fetch_optional(&mut *transaction)
-        .await?
-    else {
+    super::node::lock_collection_graph(&mut transaction).await?;
+    if lock_node(&mut transaction, collection.id).await?.is_none() {
         transaction.rollback().await?;
         return Ok(CollectionUpdateOutcome::NotFound);
-    };
+    }
+    let fresh = sqlx::query("SELECT node_type, children_max, children_association_policy, children_association_whitelist FROM pubsub_nodes WHERE id = $1")
+        .bind(collection.id)
+        .fetch_one(&mut *transaction)
+        .await?;
     // XEP-0248 association is performed by an owner of the child node. The
     // collection's policy decides whether that child owner may attach to this
     // parent; it must never let an arbitrary third party attach someone
@@ -257,7 +255,7 @@ pub async fn associate_collection_child_with_renderer(
         _ => false,
     } || sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT 1 FROM pubsub_affiliations WHERE node_id = $1 AND jid = $2 AND affiliation = 'owner')")
             .bind(collection.id)
-            .bind(requester)
+            .bind(&requester)
             .fetch_one(&mut *transaction)
             .await?;
     if !allowed {
@@ -293,22 +291,22 @@ pub async fn associate_collection_child_with_renderer(
         transaction.rollback().await?;
         return Ok(CollectionUpdateOutcome::DepthExceeded);
     }
-    sqlx::query("INSERT INTO pubsub_collection_members (collection_node_id, child_node_id) VALUES ($1, $2) ON CONFLICT DO NOTHING")
-        .bind(collection.id)
-        .bind(child.id)
-        .execute(&mut *transaction)
-        .await?;
+    // The new edge does not change the collection's ancestors, so the
+    // authority snapshot can be locked before the edge is written.
     lock_notification_authority(&mut transaction, &[collection.id]).await?;
     let event_time = locked_event_time(&mut transaction).await?;
-    sqlx::query(
-        "UPDATE pubsub_collection_members SET created_at=$3
-          WHERE collection_node_id=$1 AND child_node_id=$2",
-    )
-    .bind(collection.id)
-    .bind(child.id)
-    .bind(event_time)
-    .execute(&mut *transaction)
-    .await?;
+    let inserted: Option<bool> =
+        sqlx::query_scalar("SELECT northstar_pubsub_collection_edge_insert($1, $2, $3, $4)")
+            .bind(collection.id)
+            .bind(child.id)
+            .bind(&requester)
+            .bind(event_time)
+            .fetch_one(&mut *transaction)
+            .await?;
+    anyhow::ensure!(
+        inserted == Some(true),
+        "PubSub collection edge was refused after its prechecks passed"
+    );
     let Some(fresh_collection) =
         get_node_by_id_in_transaction(&mut transaction, collection.id).await?
     else {
@@ -365,35 +363,35 @@ pub async fn dissociate_collection_child_with_renderer(
 ) -> Result<CollectionUpdateOutcome> {
     let requester = northstar_xmpp_types::jid::canonical_bare_key(requester)?;
     let mut transaction = begin_bounded_pubsub_mutation(pool).await?;
-    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('pubsub-collection-graph', 0))")
-        .execute(&mut *transaction)
-        .await?;
+    super::node::lock_collection_graph(&mut transaction).await?;
     let nodes = vec![collection.id, child.id];
-    let existing = sqlx::query_scalar::<_, Uuid>(
-        "SELECT id FROM pubsub_nodes WHERE id = ANY($1) ORDER BY id FOR UPDATE",
-    )
-    .bind(&nodes)
-    .fetch_all(&mut *transaction)
-    .await?;
+    let existing = sqlx::query_scalar::<_, Uuid>("SELECT northstar_pubsub_nodes_lock($1)")
+        .bind(&nodes)
+        .fetch_all(&mut *transaction)
+        .await?;
     if existing.len() != 2 {
         transaction.rollback().await?;
         return Ok(CollectionUpdateOutcome::NotFound);
     }
     let owner: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pubsub_affiliations WHERE node_id = ANY($1) AND jid = $2 AND affiliation = 'owner')")
         .bind(&nodes)
-        .bind(requester)
+        .bind(&requester)
         .fetch_one(&mut *transaction)
         .await?;
     if !owner {
         transaction.rollback().await?;
         return Ok(CollectionUpdateOutcome::Forbidden);
     }
-    let deleted = sqlx::query("DELETE FROM pubsub_collection_members WHERE collection_node_id = $1 AND child_node_id = $2")
-        .bind(collection.id)
-        .bind(child.id)
-        .execute(&mut *transaction)
-        .await?;
-    let outcome = if deleted.rows_affected() == 1 {
+    let deleted: Option<bool> =
+        sqlx::query_scalar("SELECT northstar_pubsub_collection_edge_delete($1, $2, $3)")
+            .bind(collection.id)
+            .bind(child.id)
+            .bind(&requester)
+            .fetch_one(&mut *transaction)
+            .await?;
+    // Ownership was checked above under the same locks, so a refusal means
+    // the edge does not exist.
+    let outcome = if deleted == Some(true) {
         lock_notification_authority(&mut transaction, &[collection.id]).await?;
         let event_time = locked_event_time(&mut transaction).await?;
         let Some(fresh_collection) =

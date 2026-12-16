@@ -109,6 +109,7 @@ MIGRATIONS = {
     "0212": ROOT / "migrations/0212_roster_presence_capabilities.sql",
     "0213": ROOT / "migrations/0213_api_idempotency_capabilities.sql",
     "0214": ROOT / "migrations/0214_mix_participant_capabilities.sql",
+    "0215": ROOT / "migrations/0215_pubsub_node_capabilities.sql",
     "0189": ROOT / "migrations/0189_admin_service_message_claim_purge_index.sql",
 }
 
@@ -232,7 +233,7 @@ REPLACEMENT_HARDENING_SUCCESSORS = {
 
 ROW = re.compile(
     r"^\s*\('([^']+\([^']*\))','(runtime|storage|command|private)',"
-    r"'(baseline-0111|0112|0113|0114|0126|0127|0128|0131|0144|0145|0146|0149|0150|0151|0153|0154|0155|0156|0157|0161|0162|0170|0171|0173|0174|0175|0176|0177|0178|0179|0180|0181|0182|0183|0184|0185|0187|0188|0193|0194|0196|0197|0198|0200|0201|0202|0203|0204|0206|0208|0209|0210|0211|0212|0213|0214)'\)[,;]\s*$",
+    r"'(baseline-0111|0112|0113|0114|0126|0127|0128|0131|0144|0145|0146|0149|0150|0151|0153|0154|0155|0156|0157|0161|0162|0170|0171|0173|0174|0175|0176|0177|0178|0179|0180|0181|0182|0183|0184|0185|0187|0188|0193|0194|0196|0197|0198|0200|0201|0202|0203|0204|0206|0208|0209|0210|0211|0212|0213|0214|0215)'\)[,;]\s*$",
     re.MULTILINE,
 )
 RELATION_ROW = re.compile(
@@ -1064,7 +1065,7 @@ by_workload = {
 }
 by_origin = {
     origin: {signature for signature, _, row_origin in rows if row_origin == origin}
-    for origin in ("baseline-0111", "0112", "0113", "0114", "0126", "0127", "0128", "0131", "0144", "0145", "0146", "0149", "0150", "0151", "0153", "0154", "0155", "0156", "0157", "0161", "0162", "0170", "0171", "0173", "0174", "0175", "0176", "0177", "0178", "0179", "0180", "0181", "0182", "0183", "0184", "0185", "0187", "0188", "0193", "0194", "0196", "0197", "0198", "0200", "0201", "0202", "0203", "0204", "0206", "0208", "0209", "0210", "0211", "0212", "0213", "0214")
+    for origin in ("baseline-0111", "0112", "0113", "0114", "0126", "0127", "0128", "0131", "0144", "0145", "0146", "0149", "0150", "0151", "0153", "0154", "0155", "0156", "0157", "0161", "0162", "0170", "0171", "0173", "0174", "0175", "0176", "0177", "0178", "0179", "0180", "0181", "0182", "0183", "0184", "0185", "0187", "0188", "0193", "0194", "0196", "0197", "0198", "0200", "0201", "0202", "0203", "0204", "0206", "0208", "0209", "0210", "0211", "0212", "0213", "0214", "0215")
 }
 
 # The table's CHECK constraint is what a live database enforces, so it must
@@ -1738,6 +1739,35 @@ require_exact(
 )
 if not API_IDEMPOTENCY_CAPABILITIES <= by_workload["runtime"]:
     fail("API idempotency capabilities must remain in the runtime capability partition")
+# Migration 0215: PubSub core slice one.  Runtime keeps SELECT on pubsub_nodes,
+# pubsub_items, pubsub_collection_members and pubsub_node_redirects and writes
+# or row-locks them only through these capabilities.  The account-deletion
+# authority proof is private to the release capability.
+PUBSUB_NODE_CAPABILITIES = {
+    "northstar_pubsub_node_lock(uuid)",
+    "northstar_pubsub_node_lock_by_name(text)",
+    "northstar_pubsub_nodes_lock(uuid[])",
+    "northstar_pubsub_notification_authority_lock(uuid[])",
+    "northstar_pubsub_node_key_share_lock(uuid)",
+    "northstar_pubsub_node_create(uuid,text,text,text,text,int4,text,text,bool,bool,bool,bool,text,text,bool,bool,bool,text,text,int4,int4,text,text[],int8,timestamptz)",
+    "northstar_pubsub_collection_edge_insert(uuid,uuid,text,timestamptz)",
+    "northstar_pubsub_collection_edge_delete(uuid,uuid,text)",
+    "northstar_pubsub_node_configure(uuid,text,text,text,int4,text,text,bool,bool,bool,bool,text,text,bool,bool,bool,text,text,int4,int4,text,text[],uuid[],uuid[],timestamptz)",
+    "northstar_pubsub_node_purge(uuid,text)",
+    "northstar_pubsub_node_delete(uuid,text,text,timestamptz)",
+    "northstar_pubsub_items_publish(uuid,text,text[],text[],int8,timestamptz)",
+    "northstar_pubsub_items_retract(uuid,text,text[],timestamptz)",
+    "northstar_pubsub_account_deletion_authorized(uuid,text,text,uuid,text,int8,bytea)",
+    "northstar_pubsub_account_nodes_release(uuid,text,text,uuid,text,int8,bytea)",
+}
+PUBSUB_NODE_PRIVATE = {
+    "northstar_pubsub_account_deletion_authorized(uuid,text,text,uuid,text,int8,bytea)",
+}
+require_exact("PubSub node capability introduction", by_origin["0215"], PUBSUB_NODE_CAPABILITIES)
+if not PUBSUB_NODE_PRIVATE <= by_workload["private"]:
+    fail("the PubSub account-deletion authority proof must remain private")
+if not PUBSUB_NODE_CAPABILITIES - PUBSUB_NODE_PRIVATE <= by_workload["runtime"]:
+    fail("PubSub node capabilities must remain in the runtime capability partition")
 
 # Migration 0212: roster and presence.  Runtime keeps SELECT on roster_items,
 # roster_change_log, pending_presence_subscriptions and
@@ -1969,6 +1999,12 @@ for relation_name, expected_acl in {
     "mix_subscriptions": (True, False, False, False),
     "mix_participant_preferences": (True, False, False, False),
     "mix_registered_nicks": (True, False, False, False),
+    # Migration 0215: PubSub nodes, items, collection edges and redirects
+    # are SELECT-only.
+    "pubsub_nodes": (True, False, False, False),
+    "pubsub_items": (True, False, False, False),
+    "pubsub_collection_members": (True, False, False, False),
+    "pubsub_node_redirects": (True, False, False, False),
 }.items():
     if relation_manifest.get(relation_name, ())[:4] != expected_acl:
         fail(f"least-privilege runtime ACL drifted for {relation_name}")

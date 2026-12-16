@@ -128,6 +128,8 @@ NON_RUNTIME_TABLE_LOCKS: dict[str, tuple[str, dict[str, int]]] = {
         {
             "ACCESS EXCLUSIVE pep_nodes": 1,
             "ACCESS EXCLUSIVE pep_subscriptions": 1,
+            "ACCESS EXCLUSIVE pubsub_items": 1,
+            "ACCESS EXCLUSIVE pubsub_nodes": 1,
         },
     ),
     "crates/contexts/workflows/northstar-workflows/src/identity_migration/profile_identity.rs": (
@@ -233,6 +235,7 @@ NON_RUNTIME_WRITES: dict[str, tuple[str, dict[str, int]]] = {
             "UPDATE dynamic": 2,
             "UPDATE pep_nodes": 1,
             "UPDATE pep_subscriptions": 1,
+            "UPDATE pubsub_nodes": 1,
         }
     ),
     "crates/contexts/workflows/northstar-workflows/src/identity_migration/profile_identity.rs": (

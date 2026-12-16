@@ -1461,10 +1461,11 @@ PSQL
 [[ "$trigger_only_invoker_execute_policy" == t ]] \
   || fail 'runtime direct EXECUTE was not denied for trigger-only invoker helpers'
 
-# Exercise the real PubSub graph guard through runtime DML.  The first edge is
-# valid, while the second exceeds the collection's database-enforced limit;
-# the 23514 result proves that the owner-only trigger helper still fires under
-# the runtime role rather than merely having a hardened ACL.
+# Exercise the real PubSub graph guard through the runtime's edge capability
+# (migration 0215).  The first edge is valid, while the second exceeds the
+# collection's database-enforced limit; the capability's FALSE and the edge
+# count read in a later statement prove that the owner-only trigger helper
+# still fires on that path rather than merely having a hardened ACL.
 psql_as "$migrator_role" "$migrator_password" >/dev/null <<'PSQL'
 INSERT INTO public.pubsub_nodes(
   id,node,creator_jid,node_type,children_max
@@ -1478,27 +1479,25 @@ INSERT INTO public.pubsub_nodes(
   ('00000000-0000-0000-0000-00000000d203',
    'role-ci-trigger-child-d203','trigger-owner@ci.northstar.invalid',
    'leaf',1000);
+INSERT INTO public.pubsub_affiliations(node_id,jid,affiliation) VALUES
+  ('00000000-0000-0000-0000-00000000d201','trigger-owner@ci.northstar.invalid','owner'),
+  ('00000000-0000-0000-0000-00000000d202','trigger-owner@ci.northstar.invalid','owner'),
+  ('00000000-0000-0000-0000-00000000d203','trigger-owner@ci.northstar.invalid','owner');
 PSQL
-pubsub_trigger_first_edge=$(psql_as "$runtime_role" "$runtime_password" \
-  --tuples-only --no-align --command="
-    WITH inserted AS (
-      INSERT INTO public.pubsub_collection_members(collection_node_id,child_node_id)
-      VALUES(
-        '00000000-0000-0000-0000-00000000d201',
-        '00000000-0000-0000-0000-00000000d202'
-      )
-      RETURNING 1
-    )
-    SELECT EXISTS (SELECT 1 FROM inserted);")
-[[ "$pubsub_trigger_first_edge" == t ]] \
-  || fail 'runtime DML could not execute the installed PubSub invoker trigger'
-expect_sqlstate "$runtime_role" "$runtime_password" '23514' \
-  'runtime PubSub invoker trigger enforces the collection child limit' \
-  "INSERT INTO public.pubsub_collection_members(collection_node_id,child_node_id)
-   VALUES(
-     '00000000-0000-0000-0000-00000000d201',
-     '00000000-0000-0000-0000-00000000d203'
-   );"
+pubsub_trigger_edges=$(psql_as "$runtime_role" "$runtime_password" \
+  --quiet --tuples-only --no-align <<'PSQL'
+SELECT public.northstar_pubsub_collection_edge_insert(
+  '00000000-0000-0000-0000-00000000d201','00000000-0000-0000-0000-00000000d202',
+  'trigger-owner@ci.northstar.invalid',pg_catalog.clock_timestamp());
+SELECT public.northstar_pubsub_collection_edge_insert(
+  '00000000-0000-0000-0000-00000000d201','00000000-0000-0000-0000-00000000d203',
+  'trigger-owner@ci.northstar.invalid',pg_catalog.clock_timestamp()) IS FALSE;
+SELECT pg_catalog.count(*)=1 FROM public.pubsub_collection_members
+ WHERE collection_node_id='00000000-0000-0000-0000-00000000d201';
+PSQL
+)
+[[ "$pubsub_trigger_edges" == $'t\nt\nt' ]] \
+  || fail "runtime PubSub invoker trigger enforces the collection child limit: the edge capability returned $pubsub_trigger_edges"
 psql_as "$migrator_role" "$migrator_password" --command="
   DELETE FROM public.pubsub_nodes
    WHERE id IN (
@@ -7261,6 +7260,136 @@ PSQL
 )
 [[ "$mix_participant_walk_ok" == $'t\nt\nt\nt\nt\nt\nt\nt\nt\nt' ]] \
   || fail "0214 runtime MIX participant capabilities misbehaved: $mix_participant_walk_ok"
+
+# Migration 0215: runtime keeps SELECT on pubsub_nodes, pubsub_items,
+# pubsub_collection_members and pubsub_node_redirects and writes or locks them
+# only through fourteen pinned capabilities; the account-deletion authority
+# proof they share is private.  Every probe runs as runtime inside BEGIN ...
+# ROLLBACK and checks each effect in a later statement.
+pubsub_node_acl_ok=$(control_psql --dbname="$database_name" \
+  --tuples-only --no-align <<'PSQL'
+SELECT pg_catalog.count(*)=15
+   AND pg_catalog.bool_and(
+     routine.prosecdef
+     AND pg_catalog.pg_get_userbyid(routine.proowner)='northstar_migrator'
+     AND routine.proconfig=ARRAY['search_path=pg_catalog, public, pg_temp']::pg_catalog.text[]
+     AND routine.provolatile='v'
+     AND pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
+         = (routine.oid <> 'public.northstar_pubsub_account_deletion_authorized(uuid,text,text,uuid,text,int8,bytea)'::pg_catalog.regprocedure)
+     AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
+     AND NOT EXISTS (
+       SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
+        WHERE acl.grantee=0 OR (acl.grantee<>routine.proowner AND NOT (
+          pg_catalog.pg_get_userbyid(acl.grantee)='northstar_runtime'
+          AND acl.privilege_type='EXECUTE' AND NOT acl.is_grantable
+        ))
+     ))
+   AND (SELECT pg_catalog.bool_and(
+          pg_catalog.has_table_privilege('northstar_runtime',relation,'SELECT')
+          AND NOT pg_catalog.has_table_privilege('northstar_runtime',relation,
+                                                 'INSERT,UPDATE,DELETE,TRUNCATE'))
+          FROM pg_catalog.unnest(ARRAY['public.pubsub_nodes','public.pubsub_items',
+                                       'public.pubsub_collection_members',
+                                       'public.pubsub_node_redirects']) relation)
+  FROM pg_catalog.pg_proc routine
+ WHERE routine.oid IN (
+   'public.northstar_pubsub_node_lock(uuid)'::pg_catalog.regprocedure,
+   'public.northstar_pubsub_node_lock_by_name(text)'::pg_catalog.regprocedure,
+   'public.northstar_pubsub_nodes_lock(uuid[])'::pg_catalog.regprocedure,
+   'public.northstar_pubsub_notification_authority_lock(uuid[])'::pg_catalog.regprocedure,
+   'public.northstar_pubsub_node_key_share_lock(uuid)'::pg_catalog.regprocedure,
+   'public.northstar_pubsub_node_create(uuid,text,text,text,text,int4,text,text,bool,bool,bool,bool,text,text,bool,bool,bool,text,text,int4,int4,text,text[],int8,timestamptz)'::pg_catalog.regprocedure,
+   'public.northstar_pubsub_collection_edge_insert(uuid,uuid,text,timestamptz)'::pg_catalog.regprocedure,
+   'public.northstar_pubsub_collection_edge_delete(uuid,uuid,text)'::pg_catalog.regprocedure,
+   'public.northstar_pubsub_node_configure(uuid,text,text,text,int4,text,text,bool,bool,bool,bool,text,text,bool,bool,bool,text,text,int4,int4,text,text[],uuid[],uuid[],timestamptz)'::pg_catalog.regprocedure,
+   'public.northstar_pubsub_node_purge(uuid,text)'::pg_catalog.regprocedure,
+   'public.northstar_pubsub_node_delete(uuid,text,text,timestamptz)'::pg_catalog.regprocedure,
+   'public.northstar_pubsub_items_publish(uuid,text,text[],text[],int8,timestamptz)'::pg_catalog.regprocedure,
+   'public.northstar_pubsub_items_retract(uuid,text,text[],timestamptz)'::pg_catalog.regprocedure,
+   'public.northstar_pubsub_account_nodes_release(uuid,text,text,uuid,text,int8,bytea)'::pg_catalog.regprocedure,
+   'public.northstar_pubsub_account_deletion_authorized(uuid,text,text,uuid,text,int8,bytea)'::pg_catalog.regprocedure);
+PSQL
+)
+[[ "$pubsub_node_acl_ok" == 't' ]] \
+  || fail '0215 PubSub node capabilities are not pinned definers, or a PubSub node table is still writable'
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime direct PubSub account-deletion authority proof' \
+  "SELECT public.northstar_pubsub_account_deletion_authorized('00000000-0000-0000-0000-000000000012','role-ci-admin@ci.northstar.invalid',NULL,NULL,NULL,NULL,NULL)"
+for pubsub_node_relation in pubsub_nodes pubsub_items pubsub_collection_members pubsub_node_redirects; do
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime raw $pubsub_node_relation insertion" \
+    "INSERT INTO public.$pubsub_node_relation DEFAULT VALUES"
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime raw $pubsub_node_relation update" \
+    "UPDATE public.$pubsub_node_relation SET created_at=created_at WHERE false"
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime raw $pubsub_node_relation deletion" \
+    "DELETE FROM public.$pubsub_node_relation WHERE false"
+  for pubsub_node_row_lock_strength in 'KEY SHARE' 'SHARE' 'NO KEY UPDATE' 'UPDATE'; do
+    expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+      "runtime direct $pubsub_node_relation FOR $pubsub_node_row_lock_strength" \
+      "SELECT 1 FROM public.$pubsub_node_relation WHERE false FOR $pubsub_node_row_lock_strength"
+  done
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime $pubsub_node_relation table lock" \
+    "BEGIN; LOCK TABLE public.$pubsub_node_relation IN ROW EXCLUSIVE MODE; ROLLBACK"
+done
+pubsub_node_walk_ok=$(psql_as "$runtime_role" "$runtime_password" \
+  --quiet --tuples-only --no-align <<'PSQL'
+BEGIN;
+SELECT public.northstar_pubsub_node_create('00000000-0000-0000-0000-00000000e201','ci-0215-collection','ci-0215@ci.northstar.invalid','open','publishers',2,NULL,NULL,TRUE,TRUE,TRUE,TRUE,'never','collection',TRUE,FALSE,FALSE,NULL,NULL,1024,1,'owner','{}',10,pg_catalog.clock_timestamp());
+SELECT public.northstar_pubsub_node_create('00000000-0000-0000-0000-00000000e202','ci-0215-leaf','ci-0215@ci.northstar.invalid','open','publishers',2,NULL,NULL,TRUE,TRUE,TRUE,TRUE,'never','leaf',TRUE,FALSE,FALSE,NULL,NULL,1024,0,'owner','{}',10,pg_catalog.clock_timestamp());
+SELECT public.northstar_pubsub_node_create('00000000-0000-0000-0000-00000000e203','ci-0215-leaf-2','ci-0215@ci.northstar.invalid','open','publishers',2,NULL,NULL,TRUE,TRUE,TRUE,TRUE,'never','leaf',TRUE,FALSE,FALSE,NULL,NULL,1024,0,'owner','{}',10,pg_catalog.clock_timestamp());
+SELECT public.northstar_pubsub_node_create('00000000-0000-0000-0000-00000000e204','ci-0215-leaf','ci-0215@ci.northstar.invalid','open','publishers',2,NULL,NULL,TRUE,TRUE,TRUE,TRUE,'never','leaf',TRUE,FALSE,FALSE,NULL,NULL,1024,0,'owner','{}',10,pg_catalog.clock_timestamp()) IS FALSE;
+SELECT public.northstar_pubsub_node_create('00000000-0000-0000-0000-00000000e205','ci-0215-over-quota','ci-0215@ci.northstar.invalid','open','publishers',2,NULL,NULL,TRUE,TRUE,TRUE,TRUE,'never','leaf',TRUE,FALSE,FALSE,NULL,NULL,1024,0,'owner','{}',3,pg_catalog.clock_timestamp()) IS FALSE;
+SELECT public.northstar_pubsub_node_create('00000000-0000-0000-0000-00000000e206','ci-0215-bad','ci-0215@ci.northstar.invalid','bogus','publishers',2,NULL,NULL,TRUE,TRUE,TRUE,TRUE,'never','leaf',TRUE,FALSE,FALSE,NULL,NULL,1024,0,'owner','{}',10,pg_catalog.clock_timestamp()) IS NULL;
+SELECT pg_catalog.count(*)=3 FROM public.pubsub_affiliations WHERE jid='ci-0215@ci.northstar.invalid' AND affiliation='owner';
+SELECT public.northstar_pubsub_collection_edge_insert('00000000-0000-0000-0000-00000000e201','00000000-0000-0000-0000-00000000e202','ci-0215@ci.northstar.invalid',pg_catalog.clock_timestamp());
+SELECT public.northstar_pubsub_collection_edge_insert('00000000-0000-0000-0000-00000000e201','00000000-0000-0000-0000-00000000e203','ci-0215@ci.northstar.invalid',pg_catalog.clock_timestamp()) IS FALSE;
+SELECT public.northstar_pubsub_collection_edge_insert('00000000-0000-0000-0000-00000000e201','00000000-0000-0000-0000-00000000e202','stranger-0215@ci.northstar.invalid',pg_catalog.clock_timestamp()) IS FALSE;
+SELECT pg_catalog.count(*)=1 FROM public.pubsub_collection_members WHERE collection_node_id='00000000-0000-0000-0000-00000000e201';
+SELECT public.northstar_pubsub_node_lock('00000000-0000-0000-0000-00000000e202')='00000000-0000-0000-0000-00000000e202'
+   AND public.northstar_pubsub_node_lock_by_name('ci-0215-leaf')='00000000-0000-0000-0000-00000000e202'
+   AND public.northstar_pubsub_node_lock('00000000-0000-0000-0000-00000000e2ff') IS NULL
+   AND (SELECT pg_catalog.count(*) FROM public.northstar_pubsub_nodes_lock(ARRAY['00000000-0000-0000-0000-00000000e201','00000000-0000-0000-0000-00000000e202']::uuid[]))=2
+   AND (SELECT pg_catalog.count(*) FROM public.northstar_pubsub_notification_authority_lock(ARRAY['00000000-0000-0000-0000-00000000e202']::uuid[]))=2
+   AND public.northstar_pubsub_node_key_share_lock('00000000-0000-0000-0000-00000000e202')='00000000-0000-0000-0000-00000000e202';
+SELECT public.northstar_pubsub_items_publish('00000000-0000-0000-0000-00000000e202','ci-0215@ci.northstar.invalid',ARRAY['a','b','c'],ARRAY['<a/>','<b/>','<c/>'],1000000,pg_catalog.clock_timestamp());
+SELECT pg_catalog.string_agg(item_id,',' ORDER BY item_id)='b,c' FROM public.pubsub_items WHERE node_id='00000000-0000-0000-0000-00000000e202';
+SELECT public.northstar_pubsub_items_publish('00000000-0000-0000-0000-00000000e202','stranger-0215@ci.northstar.invalid',ARRAY['d'],ARRAY['<d/>'],1000000,pg_catalog.clock_timestamp()) IS FALSE;
+SELECT public.northstar_pubsub_items_publish('00000000-0000-0000-0000-00000000e202','ci-0215@ci.northstar.invalid',ARRAY['e'],ARRAY['<e/>'],1,pg_catalog.clock_timestamp()) IS FALSE;
+SELECT public.northstar_pubsub_items_publish('00000000-0000-0000-0000-00000000e202','ci-0215@ci.northstar.invalid',ARRAY['f'],ARRAY[pg_catalog.repeat('x',2000)],1000000,pg_catalog.clock_timestamp()) IS FALSE;
+SELECT public.northstar_pubsub_items_publish('00000000-0000-0000-0000-00000000e202','ci-0215@ci.northstar.invalid',ARRAY['g','h'],ARRAY['<g/>'],1000000,pg_catalog.clock_timestamp()) IS NULL;
+SELECT pg_catalog.string_agg(item_id,',' ORDER BY item_id)='b,c' FROM public.pubsub_items WHERE node_id='00000000-0000-0000-0000-00000000e202';
+SELECT public.northstar_pubsub_items_retract('00000000-0000-0000-0000-00000000e202','stranger-0215@ci.northstar.invalid',ARRAY['b'],pg_catalog.clock_timestamp()) IS FALSE;
+SELECT public.northstar_pubsub_items_retract('00000000-0000-0000-0000-00000000e202','ci-0215@ci.northstar.invalid',ARRAY['b'],pg_catalog.clock_timestamp());
+SELECT public.northstar_pubsub_items_retract('00000000-0000-0000-0000-00000000e202','ci-0215@ci.northstar.invalid',ARRAY['missing'],pg_catalog.clock_timestamp()) IS FALSE;
+SELECT pg_catalog.count(*)=1 FROM public.pubsub_items WHERE node_id='00000000-0000-0000-0000-00000000e202';
+SELECT public.northstar_pubsub_node_purge('00000000-0000-0000-0000-00000000e201','ci-0215@ci.northstar.invalid') IS FALSE;
+SELECT public.northstar_pubsub_node_purge('00000000-0000-0000-0000-00000000e202','ci-0215@ci.northstar.invalid');
+SELECT pg_catalog.count(*)=0 FROM public.pubsub_items WHERE node_id='00000000-0000-0000-0000-00000000e202';
+SELECT public.northstar_pubsub_node_configure('00000000-0000-0000-0000-00000000e202','stranger-0215@ci.northstar.invalid','open','publishers',5,NULL,NULL,TRUE,TRUE,TRUE,TRUE,'never','leaf',TRUE,FALSE,FALSE,NULL,NULL,1024,0,'owner','{}','{}'::uuid[],'{}'::uuid[],pg_catalog.clock_timestamp()) IS FALSE;
+SELECT public.northstar_pubsub_node_configure('00000000-0000-0000-0000-00000000e202','ci-0215@ci.northstar.invalid','open','publishers',5,NULL,NULL,TRUE,TRUE,TRUE,TRUE,'never','leaf',TRUE,FALSE,FALSE,NULL,NULL,1024,0,'owner','{}',ARRAY['00000000-0000-0000-0000-00000000e202']::uuid[],'{}'::uuid[],pg_catalog.clock_timestamp()) IS NULL;
+SELECT public.northstar_pubsub_node_configure('00000000-0000-0000-0000-00000000e202','ci-0215@ci.northstar.invalid','open','publishers',5,NULL,NULL,TRUE,TRUE,TRUE,TRUE,'never','leaf',TRUE,FALSE,FALSE,NULL,NULL,1024,0,'owner','{}','{}'::uuid[],'{}'::uuid[],pg_catalog.clock_timestamp());
+SELECT max_items=5 AND NOT EXISTS (SELECT 1 FROM public.pubsub_collection_members WHERE collection_node_id='00000000-0000-0000-0000-00000000e201')
+  FROM public.pubsub_nodes WHERE id='00000000-0000-0000-0000-00000000e202';
+SELECT public.northstar_pubsub_collection_edge_insert('00000000-0000-0000-0000-00000000e201','00000000-0000-0000-0000-00000000e203','ci-0215@ci.northstar.invalid',pg_catalog.clock_timestamp());
+SELECT public.northstar_pubsub_collection_edge_delete('00000000-0000-0000-0000-00000000e201','00000000-0000-0000-0000-00000000e203','stranger-0215@ci.northstar.invalid') IS FALSE;
+SELECT public.northstar_pubsub_collection_edge_delete('00000000-0000-0000-0000-00000000e201','00000000-0000-0000-0000-00000000e203','ci-0215@ci.northstar.invalid');
+SELECT public.northstar_pubsub_collection_edge_delete('00000000-0000-0000-0000-00000000e201','00000000-0000-0000-0000-00000000e203','ci-0215@ci.northstar.invalid') IS FALSE;
+SELECT public.northstar_pubsub_node_delete('00000000-0000-0000-0000-00000000e203','stranger-0215@ci.northstar.invalid',NULL,pg_catalog.clock_timestamp()) IS FALSE;
+SELECT public.northstar_pubsub_node_delete('00000000-0000-0000-0000-00000000e202','ci-0215@ci.northstar.invalid','xmpp:ci.northstar.invalid?;node=ci-0215-moved',pg_catalog.clock_timestamp());
+SELECT NOT EXISTS (SELECT 1 FROM public.pubsub_nodes WHERE id='00000000-0000-0000-0000-00000000e202')
+   AND EXISTS (SELECT 1 FROM public.pubsub_node_redirects WHERE node='ci-0215-leaf');
+SELECT public.northstar_pubsub_account_nodes_release('00000000-0000-0000-0000-000000000012','role-ci-admin@ci.northstar.invalid',NULL,NULL,NULL,NULL,NULL) IS FALSE
+   AND public.northstar_pubsub_account_nodes_release('00000000-0000-0000-0000-000000000012','role-ci-admin',NULL,NULL,NULL,NULL,NULL) IS NULL;
+ROLLBACK;
+PSQL
+)
+[[ "$pubsub_node_walk_ok" == $'t\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt' ]] \
+  || fail "0215 runtime PubSub node capabilities misbehaved: $pubsub_node_walk_ok"
 
 # Migration 0162: PostgreSQL demands UPDATE for every row-locking clause, so
 # the runtime login must still be denied each direct account lock while the

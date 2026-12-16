@@ -26,10 +26,11 @@ mod types;
 
 use self::locked::{
     canonical_bare_jids, edge_exceeds_max_depth, enqueue_locked_mutation_outbox,
-    get_node_by_id_in_transaction, latest_item_in_transaction, lock_notification_authority,
-    locked_event_time, locked_publish_authorization, notification_audience_in_transaction,
-    owner_jids_in_transaction, publish_identity_matches, requester_is_owner,
-    requester_owns_locked_collection_child, row_to_node, row_to_subscription,
+    get_node_by_id_in_transaction, latest_item_in_transaction, lock_node, lock_node_by_name,
+    lock_notification_authority, locked_event_time, locked_publish_authorization,
+    notification_audience_in_transaction, owner_jids_in_transaction, publish_identity_matches,
+    replacement_edges_exceed_max_depth, requester_is_owner, requester_owns_locked_collection_child,
+    row_to_node, row_to_subscription,
 };
 #[cfg(any(test, feature = "test-support"))]
 use self::renderer::FixedMutationOutboxRenderer;

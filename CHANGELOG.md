@@ -649,6 +649,13 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   cluster-wide limits fixed there. Every later write to a record checks the
   request's lease token in the database. The runtime keeps only read access
   to `api_idempotency_records` and `api_idempotency_capacity`.
+- Move PubSub node, item and collection writes and locked reads behind
+  database capabilities (migration 0215). The functions enforce the creator's
+  node and storage quotas under the same locks as the server, the node's item
+  limit, payload size and publish model, collection ownership, the
+  association policy and the child limit, and give every new node its owner.
+  The runtime keeps only read access to the node, item, collection-edge and
+  redirect tables. Upgrade every node together.
 - Clear a banned user's reserved room nickname when a clustered admin batch
   makes them an outcast, as a single-node ban already did.
 - Answer a malformed MIX request with a `bad-request` error. A client's

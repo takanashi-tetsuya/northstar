@@ -182,61 +182,42 @@ pub(super) async fn publish_items_in_transaction(
         enqueue_locked_mutation_outbox(transaction, &outbox, event_time).await?;
         return Ok(PublishItemsOutcome::Published);
     }
-    // `clock_timestamp()` is shared by the whole locked mutation so that the
-    // outbox and authorization snapshot have one event instant. Item history
-    // additionally needs a stable per-node order when one publish contains
-    // several items. Advance from the newest retained timestamp while the
-    // node lock is held; UUID tie-breakers alone would make retention and
-    // disco#items order arbitrary for same-batch publications.
-    let first_item_time: DateTime<Utc> = sqlx::query_scalar(
-        "SELECT GREATEST($2, COALESCE(MAX(created_at) + INTERVAL '1 microsecond', $2))
-           FROM pubsub_items WHERE node_id=$1",
-    )
-    .bind(fresh.id)
-    .bind(event_time)
-    .fetch_one(&mut **transaction)
-    .await?;
-    for (ordinal, (item_id, xml_payload)) in items.iter().enumerate() {
-        let item_time = first_item_time + northstar_time::Duration::microseconds(ordinal as i64);
-        // XEP-0060 section 12.9 requires an authorized publisher to overwrite
-        // an existing NodeID+ItemID rather than rejecting the publication.
-        // Node-level authorization has already happened at the protocol
-        // boundary; item authorship only constrains retraction.
-        let result = sqlx::query("INSERT INTO pubsub_items (id, node_id, item_id, publisher_jid, xml_payload, created_at) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (node_id, item_id) DO UPDATE SET publisher_jid = EXCLUDED.publisher_jid, xml_payload = EXCLUDED.xml_payload, created_at = EXCLUDED.created_at")
-            .bind(Uuid::new_v4())
-            .bind(fresh.id)
-            .bind(item_id)
-            .bind(publisher_jid)
-            .bind(xml_payload)
-            .bind(item_time)
-            .execute(&mut **transaction)
-            .await?;
-        if result.rows_affected() == 0 {
-            return Ok(PublishItemsOutcome::Conflict);
-        }
+    if items.is_empty() {
+        enqueue_locked_mutation_outbox(transaction, &outbox, event_time).await?;
+        return Ok(PublishItemsOutcome::Published);
     }
-    sqlx::query(
-        "DELETE FROM pubsub_items WHERE node_id = $1 AND id NOT IN (SELECT id FROM pubsub_items WHERE node_id = $1 ORDER BY created_at DESC, id DESC LIMIT $2)",
-    )
-    .bind(fresh.id)
-    .bind(fresh.max_items)
-    .execute(&mut **transaction)
-    .await?;
-    // The quota covers everything stored on the creator's nodes, under the
-    // creator lock taken before this transaction. Other publishers are
-    // refused once that total is full, but the creator is charged only for
-    // their own items, so publishers on an open node cannot lock the creator
-    // out of their own nodes. At most twice the quota is stored as a result.
-    let creator_publishes = publisher_jid == fresh.creator_jid;
-    let stored_bytes: i64 = sqlx::query_scalar(
-        "SELECT COALESCE(SUM(octet_length(i.xml_payload)), 0)::BIGINT FROM pubsub_items i JOIN pubsub_nodes n ON n.id = i.node_id WHERE n.creator_jid = $1 AND (NOT $2 OR i.publisher_jid = $1)",
-    )
-    .bind(&fresh.creator_jid)
-    .bind(creator_publishes)
-    .fetch_one(&mut **transaction)
-    .await?;
-    if stored_bytes > max_storage_bytes_per_owner {
-        return Ok(PublishItemsOutcome::QuotaExceeded);
+    // XEP-0060 section 12.9 requires an authorized publisher to overwrite an
+    // existing NodeID+ItemID rather than rejecting the publication. The
+    // capability stores one row per ItemID, so a repeated ItemID in one
+    // publication keeps its last payload at its last position, as the
+    // previous one-statement-per-item upsert did.
+    let mut stored = Vec::<(&str, &str)>::with_capacity(items.len());
+    for (item_id, xml_payload) in items {
+        stored.retain(|(kept, _)| *kept != item_id.as_str());
+        stored.push((item_id, xml_payload));
+    }
+    let (item_ids, payloads): (Vec<&str>, Vec<&str>) = stored.into_iter().unzip();
+    // The capability orders the publication after the newest retained item,
+    // trims to max_items and checks the creator's storage quota under the
+    // creator quota, collection-graph and node locks this transaction holds.
+    // The creator is charged only for their own items, so publishers on an
+    // open node cannot lock the creator out of their own nodes.
+    let published: Option<bool> =
+        sqlx::query_scalar("SELECT northstar_pubsub_items_publish($1, $2, $3, $4, $5, $6)")
+            .bind(fresh.id)
+            .bind(publisher_jid)
+            .bind(&item_ids)
+            .bind(&payloads)
+            .bind(max_storage_bytes_per_owner)
+            .bind(event_time)
+            .fetch_one(&mut **transaction)
+            .await?;
+    match published {
+        Some(true) => {}
+        // Authorization and the node's publish policy were rechecked above
+        // under the same locks, so the remaining refusal is the quota.
+        Some(false) => return Ok(PublishItemsOutcome::QuotaExceeded),
+        None => anyhow::bail!("PubSub publication was refused as invalid input"),
     }
     enqueue_locked_mutation_outbox(transaction, &outbox, event_time).await?;
     Ok(PublishItemsOutcome::Published)
@@ -312,9 +293,7 @@ pub async fn retract_items_with_renderer(
 ) -> Result<RetractItemsOutcome> {
     let publisher_jid = northstar_xmpp_types::jid::canonical_bare_key(publisher_jid)?;
     let mut transaction = begin_bounded_pubsub_mutation(pool).await?;
-    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('pubsub-collection-graph', 0))")
-        .execute(&mut *transaction)
-        .await?;
+    super::node::lock_collection_graph(&mut transaction).await?;
     lock_notification_authority(&mut transaction, &[node_id]).await?;
     let event_time = locked_event_time(&mut transaction).await?;
     let Some(node) = get_node_by_id_in_transaction(&mut transaction, node_id).await? else {
@@ -340,7 +319,7 @@ pub async fn retract_items_with_renderer(
     )
     .bind(node_id)
     .bind(item_ids)
-    .bind(publisher_jid)
+    .bind(&publisher_jid)
     .bind(can_retract_other_publishers)
     .fetch_one(&mut *transaction)
     .await?;
@@ -366,11 +345,20 @@ pub async fn retract_items_with_renderer(
     } else {
         Vec::new()
     };
-    sqlx::query("DELETE FROM pubsub_items WHERE node_id = $1 AND item_id = ANY($2)")
-        .bind(node_id)
-        .bind(item_ids)
-        .execute(&mut *transaction)
-        .await?;
+    if !item_ids.is_empty() {
+        let retracted: Option<bool> =
+            sqlx::query_scalar("SELECT northstar_pubsub_items_retract($1, $2, $3, $4)")
+                .bind(node_id)
+                .bind(&publisher_jid)
+                .bind(item_ids)
+                .bind(event_time)
+                .fetch_one(&mut *transaction)
+                .await?;
+        anyhow::ensure!(
+            retracted == Some(true),
+            "PubSub retraction was refused after its prechecks passed"
+        );
+    }
     enqueue_locked_mutation_outbox(&mut transaction, &outbox, event_time).await?;
     transaction.commit().await?;
     Ok(RetractItemsOutcome::Retracted)

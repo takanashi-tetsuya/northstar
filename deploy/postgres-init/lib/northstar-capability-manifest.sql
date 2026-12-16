@@ -14,7 +14,7 @@ CREATE TEMPORARY TABLE northstar_capability_manifest (
   workload pg_catalog.text NOT NULL
     CHECK (workload IN ('runtime','storage','command','private')),
   origin pg_catalog.text NOT NULL
-    CHECK (origin IN ('baseline-0111','0112','0113','0114','0126','0127','0128','0131','0144','0145','0146','0149','0150','0151','0153','0154','0155','0156','0157','0161','0162','0170','0171','0173','0174','0175','0176','0177','0178','0179','0180','0181','0182','0183','0184','0185','0187','0188','0193','0194','0196','0197','0198','0200','0201','0202','0203','0204','0206','0208','0209','0210','0211','0212','0213','0214'))
+    CHECK (origin IN ('baseline-0111','0112','0113','0114','0126','0127','0128','0131','0144','0145','0146','0149','0150','0151','0153','0154','0155','0156','0157','0161','0162','0170','0171','0173','0174','0175','0176','0177','0178','0179','0180','0181','0182','0183','0184','0185','0187','0188','0193','0194','0196','0197','0198','0200','0201','0202','0203','0204','0206','0208','0209','0210','0211','0212','0213','0214','0215'))
 );
 
 INSERT INTO pg_temp.northstar_capability_manifest(signature,workload,origin)
@@ -494,7 +494,22 @@ VALUES
   ('northstar_mix_participant_preferences_put(uuid,uuid,text,text,text,bool)','runtime','0214'),
   ('northstar_mix_subscriptions_change(uuid,uuid,text[],text[])','runtime','0214'),
   ('northstar_mix_participant_leave(uuid,text)','runtime','0214'),
-  ('northstar_mix_banned_participants_remove(uuid,text)','runtime','0214');
+  ('northstar_mix_banned_participants_remove(uuid,text)','runtime','0214'),
+  ('northstar_pubsub_node_lock(uuid)','runtime','0215'),
+  ('northstar_pubsub_node_lock_by_name(text)','runtime','0215'),
+  ('northstar_pubsub_nodes_lock(uuid[])','runtime','0215'),
+  ('northstar_pubsub_notification_authority_lock(uuid[])','runtime','0215'),
+  ('northstar_pubsub_node_key_share_lock(uuid)','runtime','0215'),
+  ('northstar_pubsub_node_create(uuid,text,text,text,text,int4,text,text,bool,bool,bool,bool,text,text,bool,bool,bool,text,text,int4,int4,text,text[],int8,timestamptz)','runtime','0215'),
+  ('northstar_pubsub_collection_edge_insert(uuid,uuid,text,timestamptz)','runtime','0215'),
+  ('northstar_pubsub_collection_edge_delete(uuid,uuid,text)','runtime','0215'),
+  ('northstar_pubsub_node_configure(uuid,text,text,text,int4,text,text,bool,bool,bool,bool,text,text,bool,bool,bool,text,text,int4,int4,text,text[],uuid[],uuid[],timestamptz)','runtime','0215'),
+  ('northstar_pubsub_node_purge(uuid,text)','runtime','0215'),
+  ('northstar_pubsub_node_delete(uuid,text,text,timestamptz)','runtime','0215'),
+  ('northstar_pubsub_items_publish(uuid,text,text[],text[],int8,timestamptz)','runtime','0215'),
+  ('northstar_pubsub_items_retract(uuid,text,text[],timestamptz)','runtime','0215'),
+  ('northstar_pubsub_account_deletion_authorized(uuid,text,text,uuid,text,int8,bytea)','private','0215'),
+  ('northstar_pubsub_account_nodes_release(uuid,text,text,uuid,text,int8,bytea)','runtime','0215');
 
 -- Complete, positive table-level privilege manifest for the runtime login.
 -- Every final public application table (plus sqlx's ledger) appears exactly
@@ -546,8 +561,8 @@ VALUES
   ('abuse_appeals',TRUE,FALSE,FALSE,FALSE,'0009'),
   ('private_xml',TRUE,TRUE,TRUE,TRUE,'0012'),
   ('pep_nodes',TRUE,FALSE,FALSE,FALSE,'0013'),
-  ('pubsub_nodes',TRUE,TRUE,TRUE,TRUE,'0014'),
-  ('pubsub_items',TRUE,TRUE,TRUE,TRUE,'0014'),
+  ('pubsub_nodes',TRUE,FALSE,FALSE,FALSE,'0014'),
+  ('pubsub_items',TRUE,FALSE,FALSE,FALSE,'0014'),
   ('pubsub_affiliations',TRUE,TRUE,TRUE,TRUE,'0014'),
   ('pubsub_subscriptions',TRUE,TRUE,TRUE,TRUE,'0014'),
   ('roster_change_log',TRUE,FALSE,FALSE,FALSE,'0018'),
@@ -571,8 +586,8 @@ VALUES
   ('mix_pam_memberships',TRUE,TRUE,TRUE,TRUE,'0030'),
   ('mix_pam_subscriptions',TRUE,TRUE,TRUE,TRUE,'0030'),
   ('mix_muc_mirrors',TRUE,FALSE,FALSE,FALSE,'0032'),
-  ('pubsub_collection_members',TRUE,TRUE,TRUE,TRUE,'0038'),
-  ('pubsub_node_redirects',TRUE,TRUE,TRUE,TRUE,'0038'),
+  ('pubsub_collection_members',TRUE,FALSE,FALSE,FALSE,'0038'),
+  ('pubsub_node_redirects',TRUE,FALSE,FALSE,FALSE,'0038'),
   ('pubsub_digest_queue',TRUE,TRUE,TRUE,TRUE,'0038'),
   ('pep_subscriptions',TRUE,FALSE,FALSE,FALSE,'0039'),
   ('push_enable_rate_limits',FALSE,FALSE,FALSE,FALSE,'0043'),

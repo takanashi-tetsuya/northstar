@@ -14,12 +14,7 @@ async fn lock_subscription_node(
     transaction: &mut Transaction<'_, Postgres>,
     node_id: Uuid,
 ) -> Result<Option<PubSubNode>> {
-    let locked =
-        sqlx::query_scalar::<_, Uuid>("SELECT id FROM pubsub_nodes WHERE id=$1 FOR UPDATE")
-            .bind(node_id)
-            .fetch_optional(&mut **transaction)
-            .await?;
-    if locked.is_none() {
+    if lock_node(transaction, node_id).await?.is_none() {
         return Ok(None);
     }
     get_node_by_id_in_transaction(transaction, node_id).await

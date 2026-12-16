@@ -149,12 +149,7 @@ pub async fn resolve_pending_subscription_with_renderer(
     let requester = northstar_xmpp_types::jid::canonical_bare_key(requester)?;
     let subscriber_jid = northstar_xmpp_types::jid::canonicalize(subscriber_jid)?;
     let mut transaction = begin_bounded_pubsub_mutation(pool).await?;
-    if sqlx::query_scalar::<_, Uuid>("SELECT id FROM pubsub_nodes WHERE id = $1 FOR UPDATE")
-        .bind(node_id)
-        .fetch_optional(&mut *transaction)
-        .await?
-        .is_none()
-    {
+    if lock_node(&mut transaction, node_id).await?.is_none() {
         transaction.rollback().await?;
         return Ok(SubscriptionAuthorizationOutcome::NotFound);
     }
@@ -170,7 +165,7 @@ pub async fn resolve_pending_subscription_with_renderer(
            JOIN pubsub_nodes n ON n.id=s.node_id
           WHERE s.node_id = $1 AND s.jid = $2
             AND (s.expire IS NULL OR s.expire > $3)
-          FOR UPDATE",
+          FOR UPDATE OF s",
     )
     .bind(node_id)
     .bind(&subscriber_jid)
@@ -282,11 +277,7 @@ pub async fn set_subscriptions_with_renderer(
         })
         .collect::<Result<Vec<_>>>()?;
     let mut transaction = begin_bounded_pubsub_mutation(pool).await?;
-    let node_exists =
-        sqlx::query_scalar::<_, Uuid>("SELECT id FROM pubsub_nodes WHERE id = $1 FOR UPDATE")
-            .bind(node_id)
-            .fetch_optional(&mut *transaction)
-            .await?;
+    let node_exists = lock_node(&mut transaction, node_id).await?;
     if node_exists.is_none() {
         transaction.rollback().await?;
         return Ok(SetSubscriptionsOutcome::NotFound);
@@ -375,7 +366,7 @@ pub async fn set_subscriptions_with_renderer(
     let mut rendered_transitions = Vec::with_capacity(changes.len());
     for (jid, state, _) in &changes {
         if *state == "none" {
-            let previous = sqlx::query("SELECT n.node,s.jid,s.state,s.subid,s.deliver,s.digest,s.digest_frequency,s.expire,s.include_body,s.show_values,s.subscription_type,s.subscription_depth FROM pubsub_subscriptions s JOIN pubsub_nodes n ON n.id=s.node_id WHERE s.node_id=$1 AND s.jid=$2 FOR UPDATE")
+            let previous = sqlx::query("SELECT n.node,s.jid,s.state,s.subid,s.deliver,s.digest,s.digest_frequency,s.expire,s.include_body,s.show_values,s.subscription_type,s.subscription_depth FROM pubsub_subscriptions s JOIN pubsub_nodes n ON n.id=s.node_id WHERE s.node_id=$1 AND s.jid=$2 FOR UPDATE OF s")
                 .bind(node_id)
                 .bind(jid)
                 .fetch_optional(&mut *transaction)
@@ -401,7 +392,7 @@ pub async fn set_subscriptions_with_renderer(
                 }
             }
         } else {
-            let previous = sqlx::query("SELECT n.node,s.jid,s.state,s.subid,s.deliver,s.digest,s.digest_frequency,s.expire,s.include_body,s.show_values,s.subscription_type,s.subscription_depth FROM pubsub_subscriptions s JOIN pubsub_nodes n ON n.id=s.node_id WHERE s.node_id=$1 AND s.jid=$2 FOR UPDATE")
+            let previous = sqlx::query("SELECT n.node,s.jid,s.state,s.subid,s.deliver,s.digest,s.digest_frequency,s.expire,s.include_body,s.show_values,s.subscription_type,s.subscription_depth FROM pubsub_subscriptions s JOIN pubsub_nodes n ON n.id=s.node_id WHERE s.node_id=$1 AND s.jid=$2 FOR UPDATE OF s")
                 .bind(node_id)
                 .bind(jid)
                 .fetch_optional(&mut *transaction)

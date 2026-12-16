@@ -168,9 +168,9 @@ pub async fn enqueue_replay_digest(
     // Item mutations lock the node FOR UPDATE. Key share also allows account
     // teardown to prune the node's whitelist after it deletes subscriptions.
     let node =
-        sqlx::query_scalar::<_, Uuid>("SELECT id FROM pubsub_nodes WHERE id=$1 FOR KEY SHARE")
+        sqlx::query_scalar::<_, Option<Uuid>>("SELECT northstar_pubsub_node_key_share_lock($1)")
             .bind(intent.node_id)
-            .fetch_optional(&mut *transaction)
+            .fetch_one(&mut *transaction)
             .await?;
     if node.is_none() {
         transaction.commit().await?;

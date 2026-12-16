@@ -87,11 +87,7 @@ pub async fn set_affiliations_with_renderer(
         })
         .collect::<Result<Vec<_>>>()?;
     let mut transaction = begin_bounded_pubsub_mutation(pool).await?;
-    let node_exists =
-        sqlx::query_scalar::<_, Uuid>("SELECT id FROM pubsub_nodes WHERE id = $1 FOR UPDATE")
-            .bind(node_id)
-            .fetch_optional(&mut *transaction)
-            .await?;
+    let node_exists = lock_node(&mut transaction, node_id).await?;
     if node_exists.is_none() {
         transaction.rollback().await?;
         return Ok(SetAffiliationsOutcome::NotFound);
@@ -117,7 +113,7 @@ pub async fn set_affiliations_with_renderer(
         .bind(jid)
         .fetch_optional(&mut *transaction)
         .await?;
-        let affected = sqlx::query("SELECT n.node,s.jid,s.state,s.subid,s.deliver,s.digest,s.digest_frequency,s.expire,s.include_body,s.show_values,s.subscription_type,s.subscription_depth FROM pubsub_subscriptions s JOIN pubsub_nodes n ON n.id=s.node_id WHERE s.node_id=$1 AND split_part(s.jid, '/', 1)=$2 ORDER BY s.jid FOR UPDATE")
+        let affected = sqlx::query("SELECT n.node,s.jid,s.state,s.subid,s.deliver,s.digest,s.digest_frequency,s.expire,s.include_body,s.show_values,s.subscription_type,s.subscription_depth FROM pubsub_subscriptions s JOIN pubsub_nodes n ON n.id=s.node_id WHERE s.node_id=$1 AND split_part(s.jid, '/', 1)=$2 ORDER BY s.jid FOR UPDATE OF s")
             .bind(node_id)
             .bind(jid)
             .fetch_all(&mut *transaction)

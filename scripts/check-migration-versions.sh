@@ -3168,6 +3168,36 @@ if [ "$(grep -c '^CREATE FUNCTION ' "$mix_participant_migration")" -ne 11 ] \
 fi
 echo "migration 0214 adds the eleven MIX participant routines and checks configuration role grants"
 
+# Migration 0215 moves every runtime write and row lock on PubSub nodes,
+# items, collection edges and node redirects behind SECURITY DEFINER
+# capabilities.  Each count or quota check takes the runtime's own lock: the
+# creator's node-quota and storage-quota advisory locks, the collection-graph
+# lock with the node rows FOR UPDATE, and the edge trigger's child limit.
+pubsub_node_migration="migrations/0215_pubsub_node_capabilities.sql"
+for required_fragment in \
+    'pg_catalog.hashtextextended(requested_creator, 0));' \
+    'PERFORM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(creator, 1));' \
+    "pg_catalog.hashtextextended('pubsub-collection-graph', 0));" \
+    'IF stored_bytes > requested_max_storage_bytes THEN' \
+    'LIMIT current_row.max_items);' \
+    'EXCEPTION WHEN check_violation THEN' \
+    'northstar_pubsub_account_deletion_authorized(' \
+    "'ALTER FUNCTION %I.%s SECURITY DEFINER SET search_path TO pg_catalog, %I, pg_temp'" \
+    "'REVOKE ALL ON FUNCTION %I.%s FROM PUBLIC'"
+do
+    if ! grep -Fq -- "$required_fragment" "$pubsub_node_migration"; then
+        echo "migration 0215 is missing: $required_fragment" >&2
+        exit 1
+    fi
+done
+if [ "$(grep -c '^CREATE FUNCTION ' "$pubsub_node_migration")" -ne 15 ] \
+    || [ "$(grep -v '^[[:space:]]*--' "$pubsub_node_migration" | grep -Ec 'FOR (SHARE|KEY SHARE|NO KEY UPDATE)')" -ne 1 ] \
+    || grep -Eiq '^[[:space:]]*(GRANT|TRUNCATE|DROP|CREATE[[:space:]]+(OR[[:space:]]+REPLACE|TABLE|TRIGGER|INDEX))\b|ALTER[[:space:]]+TABLE\b' "$pubsub_node_migration"; then
+    echo "migration 0215 must only add the fifteen PubSub node capabilities" >&2
+    exit 1
+fi
+echo "migration 0215 adds the fifteen PubSub node capabilities"
+
 # Versions 0001-0013 form the published 0.1.0 baseline that predates the 0.2.0
 # development line. They are immutable: SQLx will reject changed content in an
 # existing database, and this repository-side manifest catches the same mistake

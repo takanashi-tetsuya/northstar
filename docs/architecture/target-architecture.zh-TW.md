@@ -308,6 +308,7 @@ S34 後（[工程結構藍圖](engineering-structure.zh-TW.md) 5.30）：`Server
 - S73 後（5.69）：帳號保存政策、legal hold 與六張目標表，治理匯出租約與匯出顯示截止點，以及 API 冪等紀錄與准入容量，只經 typed capability 寫入；API 操作日誌接著分片。
 - S74 後（5.70）：MIX 頻道一族 6 張表（頻道、角色、允許與封鎖清單、邀請、MUC 鏡像）只經 typed capability 寫入與加鎖；MIX 剩下參與者與身分、`mix_events`、投遞與 PAM。
 - S75 後（5.71）：MIX 參與者一族 5 張表（參與者身分、參與者、訂閱、偏好、已登記暱稱）只經 typed capability 寫入與加鎖；MIX 剩下 `mix_events`、投遞與 PAM。
+- S76 後（5.72）：PubSub 的節點、項目、collection 邊與重新導向只經 typed capability 寫入與加鎖，節點配額、儲存配額與子節點上限在 capability 內取得與 runtime 相同的鎖；下一片是 affiliations、subscriptions 與 digest queue，之後是事件 outbox。
 
 ## 5. 遷移順序
 
@@ -367,6 +368,7 @@ S34 後（[工程結構藍圖](engineering-structure.zh-TW.md) 5.30）：`Server
 | S73 資料庫角色分權：保存政策與 legal hold 第一片（G） | 把帳號保存政策、legal hold 與其六張目標表的寫入移到 typed capability，由函式強制本人或管理員才能修改保存政策、非管理員不能延長、啟用中的管理員才能建立 legal hold、對被保全列與範圍主體的加鎖，以及全部目標一次寫入 | migration 0209 只新增函式，grant reconciliation 收回 runtime 對這八張表的寫入權限，全部節點一起升級；天數上下限、文字與目標格式與稽核紀錄仍在 runtime；角色 CI 與 db-it 有負向、鎖等待與單一贏家測試；治理匯出租約與顯示截止點由 0210 移入（WP-961），API 冪等紀錄與准入容量由 0213 移入（WP-962）；全部門禁與完整 CI 通過。已完成（WP-960，見[工程結構藍圖](engineering-structure.zh-TW.md) 5.69） |
 | S74 資料庫角色分權：MIX 第一片（G） | 把 MIX 頻道、角色、允許與封鎖清單、邀請與 MUC 鏡像的寫入與加鎖讀取移到 typed capability，由函式在頻道鎖內強制 revision、凍結狀態與角色、建立者配額、至少一位擁有者、一次性邀請與雙邊擁有者的鏡像 | migration 0211 只新增函式，grant reconciliation 收回 runtime 對這 6 張表的寫入權限，全部節點一起升級；actor 由呼叫端傳入，欄位驗證與聯邦守衛仍在 runtime；角色 CI 與 db-it 有負向與並行測試；全部門禁與完整 CI 通過。已完成（WP-930，見[工程結構藍圖](engineering-structure.zh-TW.md) 5.70） |
 | S75 資料庫角色分權：MIX 第二片（G） | 把 MIX 參與者、訂閱、偏好與已登記暱稱的寫入與加鎖讀取移到 typed capability，由函式在頻道鎖內強制人數上限、可見度、暱稱、封鎖、白名單與凍結狀態，並在暱稱鎖內檢查暱稱衝突 | migration 0214 新增函式並取代頻道設定函式，grant reconciliation 收回 runtime 對這 5 張表的寫入權限，全部節點一起升級；參與者 JID 由呼叫端傳入，欄位驗證與聯邦守衛仍在 runtime；角色 CI 與 db-it 有負向與並行測試；全部門禁與完整 CI 通過。已完成（WP-931，見[工程結構藍圖](engineering-structure.zh-TW.md) 5.71） |
+| S76 資料庫角色分權：PubSub 核心第一片（G） | 把 PubSub 節點、項目、collection 邊與重新導向的寫入與加鎖讀取移到 typed capability，由函式在 runtime 相同的鎖下強制節點與儲存配額、collection 子節點上限，以及發佈模型、payload 大小、`max_items` 裁剪、collection 擁有者與關聯政策 | migration 0215 只新增函式，grant reconciliation 收回 runtime 對這四張表的寫入權限，全部節點一起升級；配額上限仍由呼叫端傳入；角色 CI 與 db-it 有負向與 `lock_timeout` 測試；全部門禁與完整 CI 通過。已完成（WP-919，見[工程結構藍圖](engineering-structure.zh-TW.md) 5.72） |
 
 與其他計劃的關係：模組化執行計劃的 C1（PubSub）與 C2（MAM）是語義上的重構，在對應上下文搬進新 crate 後於新
 結構中進行；D1 由 S18 與 S30 吸收；R1–R3 不受影響。

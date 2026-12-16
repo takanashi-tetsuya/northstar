@@ -29,6 +29,26 @@ const EDGE_EXCEEDS_MAX_DEPTH_SQL: &str = "WITH RECURSIVE
          + 1
          + COALESCE((SELECT MAX(depth) FROM descendants), 0) > 64";
 
+const REPLACEMENT_EDGES_EXCEED_MAX_DEPTH_SQL: &str = "WITH RECURSIVE
+    ancestors(id, depth) AS (
+        SELECT parent.id, 1 FROM unnest($1::UUID[]) AS parent(id)
+        UNION
+        SELECT e.collection_node_id, a.depth + 1
+          FROM ancestors a
+          JOIN pubsub_collection_members e ON e.child_node_id = a.id
+         WHERE a.depth < 65 AND e.collection_node_id <> $3 AND e.child_node_id <> $3
+    ),
+    descendants(id, depth) AS (
+        SELECT child.id, 1 FROM unnest($2::UUID[]) AS child(id)
+        UNION
+        SELECT e.child_node_id, d.depth + 1
+          FROM descendants d
+          JOIN pubsub_collection_members e ON e.collection_node_id = d.id
+         WHERE d.depth < 65 AND e.collection_node_id <> $3 AND e.child_node_id <> $3
+    )
+    SELECT COALESCE((SELECT MAX(depth) FROM ancestors), 0)
+         + COALESCE((SELECT MAX(depth) FROM descendants), 0) > 64";
+
 pub(super) fn canonical_bare_jids(values: &[String]) -> Result<Vec<String>> {
     let mut seen = std::collections::BTreeSet::new();
     let mut canonical = Vec::with_capacity(values.len());
@@ -71,12 +91,7 @@ pub(super) async fn requester_owns_locked_collection_child(
     child_node_id: Uuid,
     requester: &str,
 ) -> Result<Option<bool>> {
-    if sqlx::query_scalar::<_, Uuid>("SELECT id FROM pubsub_nodes WHERE id=$1 FOR UPDATE")
-        .bind(child_node_id)
-        .fetch_optional(&mut **transaction)
-        .await?
-        .is_none()
-    {
+    if lock_node(transaction, child_node_id).await?.is_none() {
         return Ok(None);
     }
     Ok(Some(
@@ -102,26 +117,36 @@ pub(super) async fn lock_notification_authority(
     transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     source_node_ids: &[Uuid],
 ) -> Result<Vec<Uuid>> {
-    let ids = sqlx::query_scalar::<_, Uuid>(
-        "WITH RECURSIVE authority(id) AS (
-             SELECT unnest($1::UUID[])
-             UNION
-             SELECT e.collection_node_id
-               FROM authority a
-               JOIN pubsub_collection_members e ON e.child_node_id=a.id
-         )
-         SELECT DISTINCT id FROM authority ORDER BY id",
-    )
-    .bind(source_node_ids)
-    .fetch_all(&mut **transaction)
-    .await?;
-    for id in &ids {
-        sqlx::query("SELECT id FROM pubsub_nodes WHERE id=$1 FOR UPDATE")
-            .bind(id)
-            .execute(&mut **transaction)
-            .await?;
-    }
-    Ok(ids)
+    sqlx::query_scalar::<_, Uuid>("SELECT northstar_pubsub_notification_authority_lock($1)")
+        .bind(source_node_ids)
+        .fetch_all(&mut **transaction)
+        .await
+        .map_err(Into::into)
+}
+
+/// Lock one node row FOR UPDATE through its capability. `None` means the
+/// node does not exist.
+pub(super) async fn lock_node(
+    transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    node_id: Uuid,
+) -> Result<Option<Uuid>> {
+    sqlx::query_scalar::<_, Option<Uuid>>("SELECT northstar_pubsub_node_lock($1)")
+        .bind(node_id)
+        .fetch_one(&mut **transaction)
+        .await
+        .map_err(Into::into)
+}
+
+/// Lock one node row FOR UPDATE by name through its capability.
+pub(super) async fn lock_node_by_name(
+    transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    node: &str,
+) -> Result<Option<Uuid>> {
+    sqlx::query_scalar::<_, Option<Uuid>>("SELECT northstar_pubsub_node_lock_by_name($1)")
+        .bind(node)
+        .fetch_one(&mut **transaction)
+        .await
+        .map_err(Into::into)
 }
 
 /// Capture one wall-clock instant only after the mutation's authority locks
@@ -412,6 +437,24 @@ pub(super) async fn edge_exceeds_max_depth(
     sqlx::query_scalar(EDGE_EXCEEDS_MAX_DEPTH_SQL)
         .bind(parent_id)
         .bind(child_id)
+        .fetch_one(&mut **transaction)
+        .await
+        .map_err(Into::into)
+}
+
+/// Whether giving `node_id` exactly these direct parents and children, in
+/// place of its current edges, would make a collection path longer than 64
+/// edges. The node's own edges are left out of both walks.
+pub(super) async fn replacement_edges_exceed_max_depth(
+    transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    node_id: Uuid,
+    parent_ids: &[Uuid],
+    child_ids: &[Uuid],
+) -> Result<bool> {
+    sqlx::query_scalar(REPLACEMENT_EDGES_EXCEED_MAX_DEPTH_SQL)
+        .bind(parent_ids)
+        .bind(child_ids)
+        .bind(node_id)
         .fetch_one(&mut **transaction)
         .await
         .map_err(Into::into)

@@ -1577,6 +1577,13 @@ changes no data and adds functions. Run exact grant reconciliation right after
 it: it removes the runtime's writes on `api_idempotency_records` and
 `api_idempotency_capacity`, so an older node fails every idempotent REST
 mutation with `42501`. Upgrade every node together.
+
+[Migration `0215`](../migrations/0215_pubsub_node_capabilities.sql)
+changes no data and adds functions only. Run exact grant reconciliation right
+after it: it removes the runtime's writes on `pubsub_nodes`, `pubsub_items`,
+`pubsub_collection_members` and `pubsub_node_redirects`, so an older node
+fails PubSub node creation, configuration, publishing, retraction, purge,
+deletion and collection changes with `42501`. Upgrade every node together.
 On an existing volume, stop every old server process, generate the new storage
 password and URL secrets, reconcile the new role, run migrations and exact
 grants, then start the new binary. The older binary's exact role/ACL audit does

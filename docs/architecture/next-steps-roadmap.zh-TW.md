@@ -61,7 +61,7 @@
   以 migration 0202 把 MUC 第一片的 8 張表移到 40 個 capability，runtime 對這些表只保留 `SELECT`（5.64）。S69
   以 migration 0203 把叢集 MUC 的操作日誌與 outbox 一族 7 張表移到 15 個 capability，runtime 只保留 `SELECT`（5.65）。S70
   以 migration 0204 把 `cluster_muc_occupancies` 移到 21 個 capability，runtime 只保留 `SELECT`，MUC 的表全部完成；0205 依審查修正加入的容量鎖與設定套用時的 outcast 撤銷（5.66）。S71
-  以 migration 0206 把 `pep_nodes`、`pep_items` 與 `pep_subscriptions` 移到 16 個 capability，runtime 只保留 `SELECT`（5.67）。
+  以 migration 0206 把 `pep_nodes`、`pep_items` 與 `pep_subscriptions` 移到 16 個 capability，runtime 只保留 `SELECT`；0207 依審查讓插入訂閱與 runtime 取同一把節點鎖（5.67）。
 - 語義退出：C1（PubSub/PEP）16 項發現全部關閉（S44 的 8 項、S46 的 8 項），C2（Archive/MAM）15 項
   全部關閉：S45 修正 10 項、C2-12（良性競態）以測試固定並維持現狀，S47 依使用者的產品決策實作其餘 4 項（C2-08、09、10、
   13）。聯邦 MUC MAM 統一格式的對端互通證據留在 K 的 `EXT-FEDERATION`。D 從 room 開始：S48 審計 C3（MUC）與 C4
@@ -73,9 +73,9 @@
   （C13，5 項）並關閉（5.50），federation 完成。S55 審計 upload 的寫入權威（C14，7 項）與清理（C15，3 項）並關閉
   （5.51），upload 完成。S56 審計 abuse（C16，4 項）與 operations（C17，5 項）並關閉（5.52；C16-03、C16-04、C17-05
   只寫入文件），abuse 與 operations 完成，5.4 的上下文審計全部完成。
-- workspace 測試 4,421 個（S71），其中 739 個是 ignored 測試，需要 PostgreSQL、Redis 或其他專用環境，
-  由 CI 的專用腳本執行（其中 600 個在 `northstar-db-it`，包括 6 個不在 CI 執行的按需量測情境）。
-- Cargo.lock 485 個套件；migration 到 `0206`；`cargo audit` 忽略 RUSTSEC-2026-0459（SQLx 的 `libsqlite3-sys` 升到 ≥ 0.39
+- workspace 測試 4,422 個（S71），其中 740 個是 ignored 測試，需要 PostgreSQL、Redis 或其他專用環境，
+  由 CI 的專用腳本執行（其中 601 個在 `northstar-db-it`，包括 6 個不在 CI 執行的按需量測情境）。
+- Cargo.lock 485 個套件；migration 到 `0207`；`cargo audit` 忽略 RUSTSEC-2026-0459（SQLx 的 `libsqlite3-sys` 升到 ≥ 0.39
   前保留）、RUSTSEC-2026-0543 與 RUSTSEC-2026-0542（`object_store` 經 chrono／humantime 引入，`cargo deny` 有相同例外）。
 
 ## 3. 已完成的任務（S0–S71）
@@ -118,7 +118,7 @@
 | S68 | G 的 MUC 第一片（migration 0202）：房間、本地與外部 affiliation、MUC 封存、origin 准入、保存政策、MUC 顯示覆蓋層與 API 銷毀意圖改經 40 個 capability，runtime 對這 8 張表只保留 `SELECT`；MUC 封存的保存比照 0201 夾在資料庫時鐘，`SHARE` 屏障只對啟用中的管理員生效 |
 | S69 | G 的叢集 MUC 第二片之一（migration 0203）：`cluster_muc_operations`、`cluster_muc_event_outbox`、`cluster_muc_event_delivery_items`、`cluster_muc_event_dead_letters`、`cluster_muc_outbox_capacity`、`cluster_muc_room_outbox_capacity` 與 `cluster_muc_dead_letter_capacity` 改經 15 個 capability（3 個私有），runtime 對這 7 張表只保留 `SELECT`；操作日誌只接受已配置的事件，outbox 核對摘要、分片與操作，結算要求有效的 claim token 與租約；新增叢集管理員批次清除 outcast 保留暱稱的回歸測試 |
 | S70 | G 的叢集 MUC 第二片之二（migration 0204）：`cluster_muc_occupancies` 改經 21 個 capability（1 個私有），runtime 只保留 `SELECT`；加入房間以持久 affiliation、房間設定與容量、已配置的 occupancy epoch 為準，續約、轉移、改暱稱與過期只作用於擁有節點的那一列，整房撤銷要求操作紀錄；migration 0205 依審查讓加入以 `FOR UPDATE` 鎖住房間再計算容量，設定套用時撤銷 outcast |
-| S71 | G 的 PubSub／PEP 第一片（migration 0206）：`pep_nodes`、`pep_items` 與 `pep_subscriptions` 改經 16 個 capability，runtime 只保留 `SELECT`；建立、設定、發佈與訂閱要求擁有者是啟用中的帳號，發佈只在節點設定保存項目時寫入並裁到 `max_items`，綁定只接受與 JID localpart 相符且啟用中的本地帳號，每個節點最多 10,000 個訂閱，名冊撤銷由 `roster_items` 推導；節點與儲存配額、存取判定仍在 runtime |
+| S71 | G 的 PubSub／PEP 第一片（migration 0206、0207）：`pep_nodes`、`pep_items` 與 `pep_subscriptions` 改經 16 個 capability，runtime 只保留 `SELECT`；建立、設定、發佈與訂閱要求擁有者是啟用中的帳號，發佈只在節點設定保存項目時寫入並裁到 `max_items`，綁定只接受與 JID localpart 相符且啟用中的本地帳號，每個節點最多 10,000 個訂閱，名冊撤銷由 `roster_items` 推導；節點與儲存配額、存取判定仍在 runtime；0207 依審查讓插入訂閱自己取節點的 audience advisory lock |
 
 ## 4. 待辦總表
 
@@ -133,7 +133,7 @@
 | D | 其他上下文的語義退出審計與修正 | 審計＋程式 | P1 | A 的做法定型 | 5.4 | 完成（S48–S56）：room 完成（S48 的 C3 MUC、S49 的 C4 MIX，工程結構藍圖 5.44、5.45），message 完成（S50 的 C5，5.46），roster／presence／privacy 完成（S51 的 C6、C7，5.47），auth 完成（S52 的 C8、C9，5.48），session／傳輸完成（S53 的 C10、C11，5.49），federation 完成（S54 的 C12、C13，5.50），upload 完成（S55 的 C14、C15，5.51），abuse 與 operations 完成（S56 的 C16、C17，5.52）；5.4 的上下文全部完成 |
 | E | `northstar-workflows` 的範圍審查 | 結構 | P0 | D 的審計結果 | 5.5 | 完成（S57，工程結構藍圖 5.53） |
 | F | 服務能力收斂（`ARCH-SVC`） | 程式 | P0 | 無 | 5.6 | 完成（S58，工程結構藍圖 5.54） |
-| G | 資料庫角色分權（`ARCH-DB-ROLE`） | 程式＋migration | P2 | F | 5.7 | 進行中：S59 完成認證的 bearer 憑證表（工程結構藍圖 5.55），S60 完成登入 epoch、帳號刪除租約與邀請（5.56），S61 完成 OMEMO 復原（5.57），認證領域完成；S62 完成推播註冊與封存偏好（5.58）；S63 完成遞送所有權的三張表（5.59）；S64 完成身分准入與服務訊息遞送（5.60）；S65 完成個人撤回、MIX 遞送收件者、離線佇列與個人封存，訊息領域完成（5.61）；S67 完成保留期清理時間、管理員限定 capability 與個人顯示覆蓋層的收緊（5.63）；S68 完成 MUC 第一片（5.64）；S69 完成叢集 MUC 的操作日誌與 outbox 一族（5.65）；S70 完成 `cluster_muc_occupancies`，MUC 完成（5.66）；S71 完成 PubSub／PEP 第一片的 PEP 三張表（5.67）；下一階段是 PubSub 核心 7 張表（0207）與事件 outbox 5 張表（0208） |
+| G | 資料庫角色分權（`ARCH-DB-ROLE`） | 程式＋migration | P2 | F | 5.7 | 進行中：S59 完成認證的 bearer 憑證表（工程結構藍圖 5.55），S60 完成登入 epoch、帳號刪除租約與邀請（5.56），S61 完成 OMEMO 復原（5.57），認證領域完成；S62 完成推播註冊與封存偏好（5.58）；S63 完成遞送所有權的三張表（5.59）；S64 完成身分准入與服務訊息遞送（5.60）；S65 完成個人撤回、MIX 遞送收件者、離線佇列與個人封存，訊息領域完成（5.61）；S67 完成保留期清理時間、管理員限定 capability 與個人顯示覆蓋層的收緊（5.63）；S68 完成 MUC 第一片（5.64）；S69 完成叢集 MUC 的操作日誌與 outbox 一族（5.65）；S70 完成 `cluster_muc_occupancies`，MUC 完成（5.66）；S71 完成 PubSub／PEP 第一片的 PEP 三張表（5.67）；下一階段是 PubSub 核心 7 張表（0208）與事件 outbox 5 張表（0209） |
 | H | 叢集與投影的故障證據（`ARCH-CLU*`） | 測試＋環境 | P3 | 隔離 VM | 5.8 | 未開始 |
 | I | XML 構造的審計範圍（`ARCH-XML`） | 測試 | P2 | 無 | 5.9 | 未開始 |
 | J | 依賴、供應鏈與安全例外 | 維護 | 持續 | 上游版本 | 5.10 | 持續進行 |
@@ -326,9 +326,9 @@ BOSH 回應圍欄（WP-898）、離線佇列（WP-899）與個人封存（WP-900
 0201 與 0202 的管理員檢查只比對呼叫端傳入的 actor，擋不住被入侵的 runtime（`KNOWN_ISSUES` 的 `ARCH-DB-ROLE`）。S69（5.65）完成叢集 MUC
 第二片之一（WP-914）：`cluster_muc_operations`、`cluster_muc_event_outbox`、`cluster_muc_event_delivery_items`、`cluster_muc_event_dead_letters`、`cluster_muc_outbox_capacity`、`cluster_muc_room_outbox_capacity` 與 `cluster_muc_dead_letter_capacity` 改經 migration 0203 的 15 個 capability，runtime 只保留 `SELECT`。
 S70（5.66）完成叢集 MUC 第二片之二（WP-915）：`cluster_muc_occupancies` 改經 migration 0204 的 21 個 capability，runtime 只保留 `SELECT`；0205（WP-916）修正加入的容量鎖與設定套用時的 outcast 撤銷。
-S71（5.67）完成 PubSub／PEP 第一片（WP-917）：`pep_nodes`、`pep_items` 與 `pep_subscriptions` 改經 migration 0206 的 16 個 capability，runtime 只保留 `SELECT`；節點與儲存配額、存取判定仍在 runtime。
+S71（5.67）完成 PubSub／PEP 第一片（WP-917）：`pep_nodes`、`pep_items` 與 `pep_subscriptions` 改經 migration 0206 的 16 個 capability，runtime 只保留 `SELECT`；節點與儲存配額、存取判定仍在 runtime；0207（WP-918）讓插入訂閱自己取節點的 audience advisory lock，訂閱上限不再能並行超過。
 
-下一步依序：PubSub 核心 7 張表（0207）與事件 outbox 5 張表（0208）；之後是 MIX 其餘約 25
+下一步依序：PubSub 核心 7 張表（0208）與事件 outbox 5 張表（0209）；之後是 MIX 其餘約 25
 張表（兩到三片）、名冊／presence／隱私，最後評估 abuse、API 冪等與操作、叢集、容量、S2S outbox 與執行期設定。評估時列入候選工作：管理員專屬 capability 綁定 REST 管理員的 API session bearer（比照 0174 的 digest 驗證），並以 FOR KEY SHARE 鎖住 actor 列。每片最多約
 10 張表、一個 migration，CI 全綠後才開始下一片。
 
@@ -401,7 +401,7 @@ S67  G 收緊（已完成）：WP-912
 S68  G MUC 第一片（已完成）：WP-913
 S69  G MUC 第二片之一（已完成）：WP-914
 S70  G MUC 第二片之二（已完成）：WP-915、WP-916
-S71  G PubSub／PEP 第一片（已完成）：WP-917
+S71  G PubSub／PEP 第一片（已完成）：WP-917、WP-918
      G PubSub 核心與事件 outbox；之後 MIX、名冊／presence／隱私
      I：隨時可做的小 WP
 K、L：凍結候選版本後

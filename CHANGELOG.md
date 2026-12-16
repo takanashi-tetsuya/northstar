@@ -590,6 +590,9 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   matches the subscriber JID, cap each node at 10,000 subscriptions and derive
   roster cancellation from the stored roster. The runtime keeps only read
   access to the three tables. Upgrade every node together.
+- Serialize inserts of PEP subscriptions into one node, so two concurrent
+  inserts can no longer both pass the 10,000-subscription limit
+  (migration 0207).
 - Clear a banned user's reserved room nickname when a clustered admin batch
   makes them an outcast, as a single-node ban already did.
 - Answer a malformed MIX request with a `bad-request` error. A client's

@@ -2951,6 +2951,30 @@ if [ "$(grep -c '^CREATE FUNCTION ' "$pep_migration")" -ne 16 ] \
     exit 1
 fi
 echo "migration 0206 adds the sixteen PEP capabilities"
+# Migration 0207 fixes one 0206 capability forward: inserting a PEP
+# subscription takes the node's audience advisory lock before any row lock,
+# so the 10,000-subscription count cannot race.  It only replaces that
+# function and does not lock the node FOR UPDATE.
+pep_subscription_fix_migration="migrations/0207_pep_subscription_fixes.sql"
+for required_fragment in \
+    'CREATE OR REPLACE FUNCTION northstar_pep_subscription_insert(' \
+    "PERFORM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(" \
+    "requested_owner::pg_catalog.text || ':' || requested_node, 5));" \
+    "'ALTER FUNCTION %I.%s SECURITY DEFINER SET search_path TO pg_catalog, %I, pg_temp'" \
+    "'REVOKE ALL ON FUNCTION %I.%s FROM PUBLIC'"
+do
+    if ! grep -Fq -- "$required_fragment" "$pep_subscription_fix_migration"; then
+        echo "migration 0207 is missing: $required_fragment" >&2
+        exit 1
+    fi
+done
+if [ "$(grep -c '^CREATE OR REPLACE FUNCTION ' "$pep_subscription_fix_migration")" -ne 1 ] \
+    || [ "$(grep -v '^[[:space:]]*--' "$pep_subscription_fix_migration" | grep -c 'FOR UPDATE')" -ne 0 ] \
+    || grep -Eiq '^[[:space:]]*(GRANT|TRUNCATE|DROP|CREATE[[:space:]]+(FUNCTION|TABLE|TRIGGER|INDEX))\b|ALTER[[:space:]]+TABLE\b' "$pep_subscription_fix_migration"; then
+    echo "migration 0207 must only replace the PEP subscription insert capability" >&2
+    exit 1
+fi
+echo "migration 0207 serializes PEP subscription inserts on the node's audience lock"
 
 # Versions 0001-0013 form the published 0.1.0 baseline that predates the 0.2.0
 # development line. They are immutable: SQLx will reject changed content in an

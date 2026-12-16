@@ -74,6 +74,7 @@ conformance_tests=(
   pubsub::pep_capabilities::pep_items_follow_the_node_configuration_of_an_enabled_owner
   pubsub::pep_capabilities::pep_subscriptions_bind_only_the_matching_enabled_account
   pubsub::pep_capabilities::pep_roster_cancellation_removes_only_subscriptions_the_roster_no_longer_grants
+  pubsub::pep_capabilities::pep_subscription_insert_waits_for_a_concurrent_insert_into_the_same_node
   room::muc_capabilities::muc_affiliation_capabilities_keep_outcasts_out_and_refuse_malformed_requests
   room::muc_capabilities::muc_archive_retention_never_deletes_rows_from_the_last_day
   room::muc_capabilities::muc_archive_share_barrier_acts_only_for_an_enabled_administrator

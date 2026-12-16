@@ -401,3 +401,70 @@ async fn pep_roster_cancellation_removes_only_subscriptions_the_roster_no_longer
     assert_eq!(removed, None);
     transaction.rollback().await.unwrap();
 }
+
+/// Migration 0207: inserting a subscription takes the node's audience
+/// advisory lock itself, so a second insert into the same node that skipped
+/// the runtime's lock waits for the first instead of counting the same free
+/// slot under the 10,000-subscription limit.
+#[tokio::test]
+#[ignore = "requires TEST_DATABASE_URL pointing to an isolated PostgreSQL database"]
+async fn pep_subscription_insert_waits_for_a_concurrent_insert_into_the_same_node() {
+    let pool = crate::support::operation_mutation_pool().await;
+    let mut setup = pool.acquire().await.unwrap();
+    let (owner, _) = account(&mut setup, "pep-race", false).await;
+    assert_eq!(
+        create_node(&mut setup, owner, "urn:race", "presence", 10, true).await,
+        Some(true)
+    );
+    drop(setup);
+    // The first insert stays uncommitted and keeps the node's advisory lock.
+    let mut first = pool.begin().await.unwrap();
+    assert_eq!(
+        subscribe(
+            &mut first,
+            owner,
+            "urn:race",
+            &format!("a@{DOMAIN}/r"),
+            "sub-a",
+            None
+        )
+        .await,
+        Some(true)
+    );
+    let mut second = pool.begin().await.unwrap();
+    sqlx::query("SET LOCAL lock_timeout = '300ms'")
+        .execute(&mut *second)
+        .await
+        .unwrap();
+    let error = sqlx::query_scalar::<_, Option<bool>>(
+        "SELECT northstar_pep_subscription_insert($1,$2,$3,$4,NULL)",
+    )
+    .bind(owner)
+    .bind("urn:race")
+    .bind(format!("b@{DOMAIN}/r"))
+    .bind("sub-b")
+    .fetch_one(&mut *second)
+    .await
+    .expect_err("a concurrent insert into the same node must wait for its lock");
+    assert_eq!(
+        error
+            .as_database_error()
+            .and_then(|database| database.code())
+            .as_deref(),
+        Some("55P03"),
+        "{error}"
+    );
+    second.rollback().await.unwrap();
+    first.rollback().await.unwrap();
+    let mut cleanup = pool.acquire().await.unwrap();
+    sqlx::query("DELETE FROM pep_nodes WHERE owner_id=$1")
+        .bind(owner)
+        .execute(&mut *cleanup)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM users WHERE id=$1")
+        .bind(owner)
+        .execute(&mut *cleanup)
+        .await
+        .unwrap();
+}

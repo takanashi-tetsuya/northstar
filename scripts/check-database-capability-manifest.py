@@ -101,6 +101,7 @@ MIGRATIONS = {
     "0204": ROOT / "migrations/0204_cluster_muc_occupancy_capabilities.sql",
     "0205": ROOT / "migrations/0205_cluster_muc_occupancy_fixes.sql",
     "0206": ROOT / "migrations/0206_pep_capabilities.sql",
+    "0207": ROOT / "migrations/0207_pep_subscription_fixes.sql",
     "0189": ROOT / "migrations/0189_admin_service_message_claim_purge_index.sql",
 }
 
@@ -164,6 +165,7 @@ RESECURED_BY_MIGRATION = {
         "northstar_cluster_muc_occupancy_join(uuid,uuid,uuid,int8,int8,text,uuid,text,text,text,bytea,text,text,uuid,int8,uuid,text,text,text,int4)",
         "northstar_cluster_muc_occupancy_apply_configuration(uuid,int8)",
     },
+    "0207": {"northstar_pep_subscription_insert(uuid,text,text,text,uuid)"},
     "0189": {"northstar_admin_service_messages_claim(uuid,int8)"},
     "0201": {
         "northstar_personal_archive_expire_before(timestamptz,int8)",

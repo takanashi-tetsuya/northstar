@@ -1277,6 +1277,15 @@ from `roster_items`. Locked reads (`northstar_pep_node_lock`,
 the runtime's `FOR UPDATE` and `FOR SHARE` queries. The node quota, the storage
 quota and the access decision stay in the runtime.
 
+[Migration `0207`](../migrations/0207_pep_subscription_fixes.sql) replaces
+`northstar_pep_subscription_insert` without changing its identity or grant.
+After validating its input and before any row lock, it takes the node's
+audience advisory lock (`hashtextextended('<owner>:<node>', 5)`), which the
+runtime's subscription path already holds, so two inserts into one node
+serialize and cannot both pass the 10,000-subscription limit. Binding a local
+account compares only the JID's localpart with `users.username`: the database
+does not know the local domain, so the domain check stays in the runtime.
+
 The administrator checks of migrations `0201` and `0202` compare the actor the
 caller passes. Runtime can read administrator ids from `users`, so the checks
 stop caller mistakes but not a compromised runtime.

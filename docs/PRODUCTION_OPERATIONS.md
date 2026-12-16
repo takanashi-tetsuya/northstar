@@ -1524,6 +1524,9 @@ after it: it removes the runtime's writes on `pep_nodes`, `pep_items` and
 `pep_subscriptions`, so an older node fails PEP publishing, node
 configuration, purge, retraction, subscriptions and roster-driven
 cancellation with `42501`. Upgrade every node together.
+[Migration `0207`](../migrations/0207_pep_subscription_fixes.sql)
+changes no data and replaces one of those functions with the same identity
+and grant; exact grant reconciliation needs no change.
 On an existing volume, stop every old server process, generate the new storage
 password and URL secrets, reconcile the new role, run migrations and exact
 grants, then start the new binary. The older binary's exact role/ACL audit does

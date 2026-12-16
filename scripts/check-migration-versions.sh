@@ -3115,6 +3115,32 @@ if [ "$(grep -c '^CREATE FUNCTION ' "$abuse_admission_migration")" -ne 7 ] \
     echo "migration 0222 must only add the seven abuse message admission capabilities and must not use shared row locks" >&2
     exit 1
 fi
+
+# Migration 0223 moves every runtime write and row lock on the anti-abuse key
+# deployment authority behind capabilities.  Each one takes the deployment
+# advisory lock the runtime took, and retirement re-counts the previous key's
+# live references under it.
+abuse_key_migration="migrations/0223_abuse_key_deployment_capabilities.sql"
+for required_fragment in \
+    'PERFORM pg_catalog.pg_advisory_xact_lock(4741070036074865761);' \
+    'OR retiring.retire_not_before > database_now THEN' \
+    'IF references_left <> 0 THEN' \
+    'AND deployment.epoch = requested_epoch - 1' \
+    "'ALTER FUNCTION %I.%s SECURITY DEFINER SET search_path TO pg_catalog, %I, pg_temp'" \
+    "'REVOKE ALL ON FUNCTION %I.%s FROM PUBLIC'"
+do
+    if ! grep -Fq -- "$required_fragment" "$abuse_key_migration"; then
+        echo "migration 0223 is missing: $required_fragment" >&2
+        exit 1
+    fi
+done
+if [ "$(grep -c '^CREATE FUNCTION ' "$abuse_key_migration")" -ne 5 ] \
+    || [ "$(grep -c 'PERFORM pg_catalog.pg_advisory_xact_lock(4741070036074865761);' "$abuse_key_migration")" -ne 5 ] \
+    || grep -Eiq 'FOR (NO KEY UPDATE|SHARE|KEY SHARE)\b' "$abuse_key_migration" \
+    || grep -Eiq '^[[:space:]]*(GRANT|TRUNCATE|DROP|CREATE[[:space:]]+(OR[[:space:]]+REPLACE|TABLE|TRIGGER|INDEX))\b|ALTER[[:space:]]+TABLE\b' "$abuse_key_migration"; then
+    echo "migration 0223 must only add the five abuse key deployment capabilities, each under the deployment lock" >&2
+    exit 1
+fi
 echo "migration 0218 adds the nine abuse challenge capabilities"
 
 # Migration 0211 moves every runtime write and lock on MIX channels, their

@@ -5,10 +5,10 @@ use northstar_time::{DateTime, Utc};
 use sqlx::{PgPool, Postgres, Transaction};
 use std::time::Duration;
 
-// Serializes the rare bootstrap/rotation state transition without holding a
-// row lock across an absent-row race.  The table remains partitioned by domain;
-// this process-wide lock is held for one short startup transaction only.
-const ABUSE_KEY_DEPLOYMENT_ADVISORY_LOCK: i64 = 4_741_070_036_074_865_761;
+// Migration 0223: every reconciliation write and row lock goes through the
+// key deployment capabilities, which take the deployment-wide transaction
+// advisory lock (4741070036074865761) this module used to take itself, so the
+// rare bootstrap and rotation transitions stay serialized.
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum DeploymentPhase {
@@ -24,14 +24,6 @@ impl DeploymentPhase {
             "overlap" => Ok(Self::Overlap),
             "retiring" => Ok(Self::Retiring),
             _ => anyhow::bail!("database contains an invalid anti-abuse key deployment phase"),
-        }
-    }
-
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::Stable => "stable",
-            Self::Overlap => "overlap",
-            Self::Retiring => "retiring",
         }
     }
 }
@@ -86,18 +78,16 @@ pub async fn reconcile_abuse_key_deployment(
         .begin()
         .await
         .context("could not begin anti-abuse key deployment transaction")?;
-    sqlx::query("SELECT pg_advisory_xact_lock($1)")
-        .bind(ABUSE_KEY_DEPLOYMENT_ADVISORY_LOCK)
-        .execute(&mut *tx)
-        .await
-        .context("could not lock anti-abuse key deployment authority")?;
+    // Migration 0223: the lock capability takes the deployment advisory lock
+    // and row-locks the domain's authority row, as this transaction did.
+    let record = lock_record(&mut tx, &identity.xmpp_domain).await?;
     let now: DateTime<Utc> = sqlx::query_scalar("SELECT clock_timestamp()")
         .fetch_one(&mut *tx)
         .await
         .context("could not read the database clock for anti-abuse key deployment")?;
 
-    let Some(record) = load_record(&mut tx, &identity.xmpp_domain, true).await? else {
-        insert_initial_record(&mut tx, identity, now).await?;
+    let Some(record) = record else {
+        insert_initial_record(&mut tx, identity).await?;
         tx.commit().await?;
         tracing::info!(
             domain = %identity.xmpp_domain,
@@ -112,22 +102,20 @@ pub async fn reconcile_abuse_key_deployment(
     match decide_reconciliation(&record, identity, now)? {
         Reconciliation::Compatible => {}
         Reconciliation::BeginOverlap => {
-            sqlx::query(
-                "UPDATE abuse_key_deployments
-                 SET epoch=$2,phase='overlap',current_key_id=$3,
-                     previous_key_id=$4,transition_started_at=$5,
-                     retirement_started_at=NULL,retire_not_before=NULL,
-                     updated_at=$5
-                 WHERE xmpp_domain=$1",
+            let began: Option<bool> = sqlx::query_scalar(
+                "SELECT northstar_abuse_key_deployment_begin_overlap($1,$2,$3,$4)",
             )
             .bind(&identity.xmpp_domain)
             .bind(identity.epoch)
             .bind(&identity.current_key_id)
             .bind(&identity.previous_key_id)
-            .bind(now)
-            .execute(&mut *tx)
+            .fetch_one(&mut *tx)
             .await
             .context("could not begin anti-abuse key overlap")?;
+            anyhow::ensure!(
+                began == Some(true),
+                "PostgreSQL refused to begin the anti-abuse key overlap"
+            );
             tracing::info!(
                 domain = %identity.xmpp_domain,
                 epoch = identity.epoch,
@@ -137,19 +125,21 @@ pub async fn reconcile_abuse_key_deployment(
         }
         Reconciliation::BeginRetirement => {
             let overlap_seconds = overlap_seconds(identity.minimum_overlap)?;
-            sqlx::query(
-                "UPDATE abuse_key_deployments
-                 SET phase='retiring',retirement_started_at=$2,
-                     retire_not_before=$2 + ($3::bigint * INTERVAL '1 second'),
-                     updated_at=$2
-                 WHERE xmpp_domain=$1",
+            let sealed: Option<bool> = sqlx::query_scalar(
+                "SELECT northstar_abuse_key_deployment_begin_retirement($1,$2,$3,$4,$5)",
             )
             .bind(&identity.xmpp_domain)
-            .bind(now)
+            .bind(identity.epoch)
+            .bind(&identity.current_key_id)
+            .bind(&identity.previous_key_id)
             .bind(overlap_seconds)
-            .execute(&mut *tx)
+            .fetch_one(&mut *tx)
             .await
             .context("could not seal the anti-abuse key overlap")?;
+            anyhow::ensure!(
+                sealed == Some(true),
+                "PostgreSQL refused to seal the anti-abuse key overlap"
+            );
             tracing::info!(
                 domain = %identity.xmpp_domain,
                 epoch = identity.epoch,
@@ -175,19 +165,21 @@ pub async fn reconcile_abuse_key_deployment(
                 references.retraction_identities,
                 references.mix_business_identities,
             );
-            sqlx::query(
-                "UPDATE abuse_key_deployments
-                 SET phase='stable',previous_key_id=NULL,
-                     transition_started_at=NULL,retirement_started_at=NULL,
-                     retire_not_before=NULL,
-                     updated_at=$2
-                 WHERE xmpp_domain=$1",
+            // The capability re-checks the deadline and the same reference
+            // counts under the deployment lock before it clears the key.
+            let finished: Option<bool> = sqlx::query_scalar(
+                "SELECT northstar_abuse_key_deployment_finish_overlap($1,$2,$3)",
             )
             .bind(&identity.xmpp_domain)
-            .bind(now)
-            .execute(&mut *tx)
+            .bind(identity.epoch)
+            .bind(&identity.current_key_id)
+            .fetch_one(&mut *tx)
             .await
             .context("could not finish anti-abuse key overlap")?;
+            anyhow::ensure!(
+                finished == Some(true),
+                "PostgreSQL refused to retire the previous anti-abuse key"
+            );
             tracing::info!(
                 domain = %identity.xmpp_domain,
                 epoch = identity.epoch,
@@ -249,7 +241,7 @@ pub async fn validate_abuse_key_deployment(
     let now: DateTime<Utc> = sqlx::query_scalar("SELECT clock_timestamp()")
         .fetch_one(&mut *tx)
         .await?;
-    let record = load_record(&mut tx, &identity.xmpp_domain, false)
+    let record = load_record(&mut tx, &identity.xmpp_domain)
         .await?
         .context("anti-abuse key deployment authority is missing")?;
     match decide_reconciliation(&record, identity, now)? {
@@ -273,17 +265,32 @@ const DEPLOYMENT_RECORD: &str =
 async fn load_record(
     tx: &mut Transaction<'_, Postgres>,
     domain: &str,
-    for_update: bool,
 ) -> Result<Option<DeploymentRecord>> {
-    let query = if for_update {
-        format!("{DEPLOYMENT_RECORD} FOR UPDATE")
-    } else {
-        DEPLOYMENT_RECORD.to_owned()
-    };
-    let row: Option<DeploymentRecordRow> = sqlx::query_as(sqlx::AssertSqlSafe(query.as_str()))
+    let row: Option<DeploymentRecordRow> = sqlx::query_as(DEPLOYMENT_RECORD)
         .bind(domain)
         .fetch_optional(&mut **tx)
         .await?;
+    parse_record(row)
+}
+
+/// Lock the deployment authority and the domain's row through the 0223
+/// capability; no row means the domain has no authority yet.
+async fn lock_record(
+    tx: &mut Transaction<'_, Postgres>,
+    domain: &str,
+) -> Result<Option<DeploymentRecord>> {
+    let row: Option<DeploymentRecordRow> = sqlx::query_as(
+        "SELECT epoch,phase,current_key_id,previous_key_id,retire_not_before
+         FROM northstar_abuse_key_deployment_lock($1)",
+    )
+    .bind(domain)
+    .fetch_optional(&mut **tx)
+    .await
+    .context("could not lock anti-abuse key deployment authority")?;
+    parse_record(row)
+}
+
+fn parse_record(row: Option<DeploymentRecordRow>) -> Result<Option<DeploymentRecord>> {
     row.map(
         |(epoch, phase, current_key_id, previous_key_id, retire_not_before)| {
             Ok(DeploymentRecord {
@@ -301,38 +308,25 @@ async fn load_record(
 async fn insert_initial_record(
     tx: &mut Transaction<'_, Postgres>,
     identity: &AbuseKeyDeploymentIdentity,
-    now: DateTime<Utc>,
 ) -> Result<()> {
-    let phase = if identity.retire_previous {
-        DeploymentPhase::Retiring
-    } else if identity.previous_key_id.is_some() {
-        DeploymentPhase::Overlap
-    } else {
-        DeploymentPhase::Stable
-    };
+    // The capability derives the initial phase and its timestamps from the
+    // configured keys and the database clock, as this function did.
     let overlap_seconds = overlap_seconds(identity.minimum_overlap)?;
-    let transition_started_at = (phase != DeploymentPhase::Stable).then_some(now);
-    let retirement_started_at = (phase == DeploymentPhase::Retiring).then_some(now);
-    let retire_not_before = retirement_started_at
-        .map(|started| started + northstar_time::Duration::seconds(overlap_seconds));
-    sqlx::query(
-        "INSERT INTO abuse_key_deployments
-         (xmpp_domain,epoch,phase,current_key_id,previous_key_id,
-          transition_started_at,retirement_started_at,retire_not_before,updated_at)
-         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)",
-    )
-    .bind(&identity.xmpp_domain)
-    .bind(identity.epoch)
-    .bind(phase.as_str())
-    .bind(&identity.current_key_id)
-    .bind(&identity.previous_key_id)
-    .bind(transition_started_at)
-    .bind(retirement_started_at)
-    .bind(retire_not_before)
-    .bind(now)
-    .execute(&mut **tx)
-    .await
-    .context("could not initialize anti-abuse key deployment authority")?;
+    let initialized: Option<bool> =
+        sqlx::query_scalar("SELECT northstar_abuse_key_deployment_initialize($1,$2,$3,$4,$5,$6)")
+            .bind(&identity.xmpp_domain)
+            .bind(identity.epoch)
+            .bind(&identity.current_key_id)
+            .bind(&identity.previous_key_id)
+            .bind(identity.retire_previous)
+            .bind(overlap_seconds)
+            .fetch_one(&mut **tx)
+            .await
+            .context("could not initialize anti-abuse key deployment authority")?;
+    anyhow::ensure!(
+        initialized == Some(true),
+        "PostgreSQL refused to initialize the anti-abuse key deployment authority"
+    );
     Ok(())
 }
 

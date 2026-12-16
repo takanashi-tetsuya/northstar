@@ -8139,6 +8139,92 @@ PSQL
 )
 [[ "$abuse_admission_walk_ok" == $'t\nt\nt\nt\nt' ]] \
   || fail "0222 runtime abuse admission capabilities misbehaved: $abuse_admission_walk_ok"
+# Migration 0223: runtime keeps SELECT on abuse_key_deployments and
+# abuse_key_deployment_history and changes the key deployment authority only
+# through five pinned capabilities.  The history trigger now runs as the
+# migration role.  Every probe runs as runtime inside BEGIN ... ROLLBACK.
+abuse_key_acl_ok=$(control_psql --dbname="$database_name" \
+  --tuples-only --no-align <<'PSQL'
+SELECT pg_catalog.count(*)=5
+   AND pg_catalog.bool_and(
+     routine.prosecdef
+     AND pg_catalog.pg_get_userbyid(routine.proowner)='northstar_migrator'
+     AND routine.proconfig=ARRAY['search_path=pg_catalog, public, pg_temp']::pg_catalog.text[]
+     AND routine.provolatile='v'
+     AND pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
+     AND NOT EXISTS (
+       SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
+        WHERE acl.grantee=0 OR (acl.grantee<>routine.proowner AND NOT (
+          pg_catalog.pg_get_userbyid(acl.grantee)='northstar_runtime'
+          AND acl.privilege_type='EXECUTE' AND NOT acl.is_grantable
+        ))
+     ))
+   AND (SELECT pg_catalog.bool_and(
+          pg_catalog.has_table_privilege('northstar_runtime',relation,'SELECT')
+          AND NOT pg_catalog.has_table_privilege('northstar_runtime',relation,
+                                                 'INSERT,UPDATE,DELETE,TRUNCATE'))
+          FROM pg_catalog.unnest(ARRAY['public.abuse_key_deployments',
+                                       'public.abuse_key_deployment_history']) relation)
+  FROM pg_catalog.pg_proc routine
+ WHERE routine.oid IN (
+   'public.northstar_abuse_key_deployment_lock(text)'::pg_catalog.regprocedure,
+   'public.northstar_abuse_key_deployment_initialize(text,int8,text,text,bool,int8)'::pg_catalog.regprocedure,
+   'public.northstar_abuse_key_deployment_begin_overlap(text,int8,text,text)'::pg_catalog.regprocedure,
+   'public.northstar_abuse_key_deployment_begin_retirement(text,int8,text,text,int8)'::pg_catalog.regprocedure,
+   'public.northstar_abuse_key_deployment_finish_overlap(text,int8,text)'::pg_catalog.regprocedure);
+PSQL
+)
+[[ "$abuse_key_acl_ok" == 't' ]] \
+  || fail '0223 abuse key deployment capabilities are not pinned definers, or the key authority is still writable'
+for abuse_key_relation_and_key in abuse_key_deployments:xmpp_domain \
+                                  abuse_key_deployment_history:xmpp_domain; do
+  abuse_key_relation=${abuse_key_relation_and_key%%:*}
+  abuse_key_relation_key=${abuse_key_relation_and_key#*:}
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime raw $abuse_key_relation insertion" \
+    "INSERT INTO public.$abuse_key_relation DEFAULT VALUES"
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime raw $abuse_key_relation update" \
+    "UPDATE public.$abuse_key_relation SET $abuse_key_relation_key=$abuse_key_relation_key WHERE false"
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime raw $abuse_key_relation deletion" \
+    "DELETE FROM public.$abuse_key_relation WHERE false"
+  for abuse_key_row_lock_strength in 'KEY SHARE' 'SHARE' 'UPDATE'; do
+    expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+      "runtime direct $abuse_key_relation FOR $abuse_key_row_lock_strength" \
+      "SELECT 1 FROM public.$abuse_key_relation WHERE false FOR $abuse_key_row_lock_strength"
+  done
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime $abuse_key_relation table lock" \
+    "BEGIN; LOCK TABLE public.$abuse_key_relation IN SHARE MODE; ROLLBACK"
+done
+abuse_key_walk_ok=$(psql_as "$runtime_role" "$runtime_password" \
+  --quiet --tuples-only --no-align <<'PSQL'
+BEGIN;
+SELECT (SELECT pg_catalog.count(*) FROM public.northstar_abuse_key_deployment_lock('keys.ci.northstar.invalid'))=0
+   AND public.northstar_abuse_key_deployment_initialize('keys.ci.northstar.invalid',1,'ci-key-0223-aaaa',NULL,FALSE,30)
+   AND public.northstar_abuse_key_deployment_initialize('keys.ci.northstar.invalid',1,'ci-key-0223-aaaa',NULL,FALSE,30) IS FALSE
+   AND public.northstar_abuse_key_deployment_initialize('keys.ci.northstar.invalid',1,'short',NULL,FALSE,30) IS NULL;
+SELECT public.northstar_abuse_key_deployment_begin_overlap('keys.ci.northstar.invalid',3,'ci-key-0223-bbbb','ci-key-0223-aaaa') IS FALSE
+   AND public.northstar_abuse_key_deployment_begin_overlap('keys.ci.northstar.invalid',2,'ci-key-0223-bbbb','ci-key-0223-aaaa')
+   AND public.northstar_abuse_key_deployment_finish_overlap('keys.ci.northstar.invalid',2,'ci-key-0223-bbbb') IS FALSE
+   AND public.northstar_abuse_key_deployment_begin_retirement('keys.ci.northstar.invalid',2,'ci-key-0223-bbbb','ci-key-0223-aaaa',1)
+   AND public.northstar_abuse_key_deployment_finish_overlap('keys.ci.northstar.invalid',2,'ci-key-0223-bbbb') IS FALSE;
+SELECT (SELECT TRUE FROM pg_catalog.pg_sleep(1.2))
+   AND public.northstar_abuse_key_deployment_finish_overlap('keys.ci.northstar.invalid',2,'ci-key-0223-bbbb');
+SELECT (SELECT phase='stable' AND previous_key_id IS NULL AND epoch=2
+          FROM public.northstar_abuse_key_deployment_lock('keys.ci.northstar.invalid'))
+   AND (SELECT pg_catalog.array_agg(phase ORDER BY sequence)
+          FROM public.abuse_key_deployment_history
+         WHERE xmpp_domain='keys.ci.northstar.invalid')=ARRAY['stable','overlap','retiring','stable']::pg_catalog.text[];
+ROLLBACK;
+PSQL
+)
+[[ "$abuse_key_walk_ok" == $'t\nt\nt\nt' ]] \
+  || fail "0223 runtime abuse key deployment capabilities misbehaved: $abuse_key_walk_ok"
 
 # Migration 0162: PostgreSQL demands UPDATE for every row-locking clause, so
 # the runtime login must still be denied each direct account lock while the

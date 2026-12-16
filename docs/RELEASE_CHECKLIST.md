@@ -382,6 +382,10 @@ and Docker artifacts and their provenance. They do not repeat source CI.
   which moves rated-message proof admissions and their shard capacity
   behind capabilities; reconcile exact grants right after it and upgrade
   every node together.
+- [ ] Apply [migration `0223`](../migrations/0223_abuse_key_deployment_capabilities.sql),
+  which moves the anti-abuse key deployment authority and its history behind
+  capabilities; reconcile exact grants right after it and upgrade every node
+  together.
 - [ ] Apply [migration `0215`](../migrations/0215_pubsub_node_capabilities.sql),
   which moves PubSub nodes, items, collection edges and redirects behind
   capabilities; reconcile exact grants right after it and upgrade every node

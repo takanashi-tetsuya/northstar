@@ -1361,6 +1361,26 @@ seconds, 30 minutes, 6 hours) are set by the database.
 bounded batches, and the existing delete trigger returns each shard slot.
 Proof-of-work verification, actor-state decisions and the choice of
 candidate keys, payload digests and lease tokens stay in the runtime.
+[Migration `0223`](../migrations/0223_abuse_key_deployment_capabilities.sql)
+moves `abuse_key_deployments` and `abuse_key_deployment_history` behind five
+capabilities, and the runtime keeps only `SELECT` on the two tables. Each
+capability first takes the deployment-wide transaction advisory lock the
+runtime took for the whole reconciliation (`4741070036074865761`).
+`northstar_abuse_key_deployment_lock` returns the domain's row locked
+`FOR UPDATE`; `northstar_abuse_key_deployment_initialize` records the first
+row only when none exists, deriving the phase and its timestamps from the
+configured keys and the database clock;
+`northstar_abuse_key_deployment_begin_overlap` needs a stable row of the
+previous epoch whose current key is the new previous key;
+`northstar_abuse_key_deployment_begin_retirement` needs the overlap row of
+this epoch and these keys; and `northstar_abuse_key_deployment_finish_overlap`
+needs the retiring row of this epoch and current key, its deadline to have
+passed and the same six live-reference counts on the previous key that the
+runtime takes, counted under the same lock. The history trigger and the
+delete guard now run as the migration role. The runtime still decides which
+transition the configured keys call for, still reports the reference counts
+in its error, and still passes the minimum overlap, which is derived from
+configuration; the database accepts 1 second to 100 years.
 [Migration `0209`](../migrations/0209_legal_hold_retention_capabilities.sql)
 moves `user_retention_policies`, `legal_holds`, `legal_hold_personal_archives`,
 `legal_hold_muc_archives`, `legal_hold_offline_messages`,

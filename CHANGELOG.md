@@ -617,6 +617,13 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   per-shard limit of 32,768 live admissions are now checked by the database
   under locks it takes itself. The runtime keeps only read access to the two
   tables. Upgrade every node together.
+- Move the anti-abuse key deployment authority and its history behind
+  database capabilities (migration 0223). Bootstrap, the start of a key
+  overlap, its sealing and the retirement of the previous key are each
+  checked by the database under the same deployment lock as before, and the
+  previous key is still retired only after its deadline and once no live
+  durable row still needs it. The runtime keeps only read access to the two
+  tables. Upgrade every node together.
 - Move account retention policy changes and legal hold creation behind
   database capabilities (migration 0209). A policy changes only for the
   account itself or an administrator, and an account that is not an

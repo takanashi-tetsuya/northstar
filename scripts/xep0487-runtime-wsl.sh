@@ -23,9 +23,21 @@ http_b=""
 s2s_tls_a=""
 s2s_tls_b=""
 s2s_port_file=""
-if ss -H -ltn 'sport = :443' 2>/dev/null | grep -q .; then
+# A listener conflicts with the fixture only when it holds the port on
+# 127.0.0.1 or on a wildcard address.  The hosted runner sometimes keeps its
+# own outbound proxy on another loopback address such as 127.0.0.2:443, which
+# neither blocks the fixture's bind nor belongs to it.
+port_is_listening() {
+  local port="$1"
+  ss -H -ltn "sport = :$port" 2>/dev/null \
+    | awk -v port="$port" '
+        $4 == "127.0.0.1:" port || $4 == "0.0.0.0:" port || $4 == "*:" port \
+          || $4 == "[::]:" port || $4 == "[::ffff:127.0.0.1]:" port { found = 1 }
+        END { exit !found }'
+}
+if port_is_listening 443; then
   echo "XEP-0487 fixture requires an unused local TCP port 443" >&2
-  # Name the listener that holds it; the hosted runner occasionally has one.
+  # Name the listener that holds it.
   ss -H -ltnp 'sport = :443' >&2 2>/dev/null || true
   exit 2
 fi
@@ -37,10 +49,6 @@ pid_a=""
 pid_b=""
 https_pid=""
 residual_probe_pid=""
-port_is_listening() {
-  local port="$1"
-  ss -H -ltn "sport = :$port" 2>/dev/null | grep -q .
-}
 readiness_port() {
   local record="$1" purpose="$2" address
   address="$(awk -F= -v purpose="$purpose" '$1 == purpose { print $2; exit }' <<<"$record")"

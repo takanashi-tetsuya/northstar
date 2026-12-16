@@ -480,8 +480,8 @@ require_literal "$role_runner" \
   'existing-volume ownership transfer must move tables before owned sequences'
 for immutable_relation in \
   "('audit_log',TRUE,TRUE,FALSE,FALSE,'0001')" \
-  "('legal_holds',TRUE,TRUE,FALSE,FALSE,'0087')" \
-  "('legal_hold_personal_archives',TRUE,TRUE,FALSE,FALSE,'0087')"; do
+  "('legal_holds',TRUE,FALSE,FALSE,FALSE,'0087')" \
+  "('legal_hold_personal_archives',TRUE,FALSE,FALSE,FALSE,'0087')"; do
   require_literal "$capability_manifest" "$immutable_relation" \
     'canonical runtime relation manifest must preserve immutable-history privileges'
 done

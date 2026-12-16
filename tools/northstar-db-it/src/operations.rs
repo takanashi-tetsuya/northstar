@@ -16,6 +16,7 @@ mod governance_repository;
 mod hold_display_races;
 mod invitation_admin_repository;
 mod invitation_capabilities;
+mod legal_hold_retention_capabilities;
 mod operation_journal_worker_repository;
 mod operation_muc_destroy_repository;
 mod pep_subscriber_bare_index;

@@ -1311,7 +1311,28 @@ JID rewrite (`northstar_abuse_report_identity_lock`,
 predicate are private to the migrator. Parsing the archived stanza, matching
 the evidence to the reported JID and checking the client message id stay in
 the runtime.
+[Migration `0209`](../migrations/0209_legal_hold_retention_capabilities.sql)
+moves `user_retention_policies`, `legal_holds`, `legal_hold_personal_archives`,
+`legal_hold_muc_archives`, `legal_hold_offline_messages`,
+`legal_hold_report_evidence`, `legal_hold_scopes` and
+`legal_hold_offline_snapshots` behind two runtime capabilities, and the runtime
+keeps only `SELECT` on the eight tables.
+`northstar_user_retention_policy_apply` locks both accounts with `FOR KEY
+SHARE` and the existing policy with `FOR UPDATE`; it changes a policy only for
+the account itself or an administrator, refuses a non-administrator any longer
+retention, and returns the previous values for the runtime's audit record.
+`northstar_legal_hold_create` takes the `SHARE` barrier for each scope kind it
+holds and locks every held row and scope subject through the capabilities the
+runtime called before (`northstar_personal_archive_lock_table_share`,
+`northstar_abuse_report_evidence_lock_table_share`,
+`northstar_abuse_report_evidence_lock_record`,
+`northstar_abuse_report_key_share` and their peers), in the same order,
+rechecks the enabled administrator with `FOR SHARE`, and writes every target
+or none. A repeated request id returns `conflict`. The floors and ceiling of retention days, the hold's text and
+target validation and the audit records stay in the runtime as well; the
+capabilities check them again. Releasing a hold, offline snapshots and
+display cutoffs keep their existing functions.
 
-The administrator checks of migrations `0201`, `0202` and `0208` compare the
+The administrator checks of migrations `0201`, `0202` and `0209` compare the
 actor the caller passes. Runtime can read administrator ids from `users`, so the checks
 stop caller mistakes but not a compromised runtime.

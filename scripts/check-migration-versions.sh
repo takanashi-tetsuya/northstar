@@ -3001,6 +3001,32 @@ if [ "$(grep -c '^CREATE FUNCTION ' "$abuse_report_migration")" -ne 11 ] \
     exit 1
 fi
 echo "migration 0208 adds the eleven abuse report capabilities"
+# Migration 0209 moves every runtime write and lock on account retention
+# policies, legal holds and their targets behind SECURITY DEFINER
+# capabilities.  It only adds functions.
+legal_hold_retention_migration="migrations/0209_legal_hold_retention_capabilities.sql"
+for required_fragment in \
+    'FROM user_retention_policies policy' \
+    'IF requested_user <> requested_actor AND NOT actor_is_admin THEN' \
+    'ON CONFLICT (created_request_id) DO NOTHING;' \
+    'AND northstar_abuse_report_evidence_lock_table_share(requested_actor) IS NOT TRUE THEN' \
+    'FROM northstar_abuse_report_evidence_lock_record(target_id) locked;' \
+    'FROM northstar_abuse_report_key_share(target_id) locked;' \
+    "RAISE EXCEPTION USING ERRCODE = 'P0002';" \
+    "'ALTER FUNCTION %I.%s SECURITY DEFINER SET search_path TO pg_catalog, %I, pg_temp'" \
+    "'REVOKE ALL ON FUNCTION %I.%s FROM PUBLIC'"
+do
+    if ! grep -Fq -- "$required_fragment" "$legal_hold_retention_migration"; then
+        echo "migration 0209 is missing: $required_fragment" >&2
+        exit 1
+    fi
+done
+if [ "$(grep -c '^CREATE FUNCTION ' "$legal_hold_retention_migration")" -ne 2 ] \
+    || grep -Eiq '^[[:space:]]*(GRANT|TRUNCATE|DROP|CREATE[[:space:]]+(OR[[:space:]]+REPLACE|TABLE|TRIGGER|INDEX))\b|ALTER[[:space:]]+TABLE\b' "$legal_hold_retention_migration"; then
+    echo "migration 0209 must only add the two legal hold and retention capabilities" >&2
+    exit 1
+fi
+echo "migration 0209 adds the legal hold and account retention capabilities"
 
 # Versions 0001-0013 form the published 0.1.0 baseline that predates the 0.2.0
 # development line. They are immutable: SQLx will reject changed content in an

@@ -14,7 +14,7 @@ CREATE TEMPORARY TABLE northstar_capability_manifest (
   workload pg_catalog.text NOT NULL
     CHECK (workload IN ('runtime','storage','command','private')),
   origin pg_catalog.text NOT NULL
-    CHECK (origin IN ('baseline-0111','0112','0113','0114','0126','0127','0128','0131','0144','0145','0146','0149','0150','0151','0153','0154','0155','0156','0157','0161','0162','0170','0171','0173','0174','0175','0176','0177','0178','0179','0180','0181','0182','0183','0184','0185','0187','0188','0193','0194','0196','0197','0198','0200','0201','0202','0203','0204','0206','0208'))
+    CHECK (origin IN ('baseline-0111','0112','0113','0114','0126','0127','0128','0131','0144','0145','0146','0149','0150','0151','0153','0154','0155','0156','0157','0161','0162','0170','0171','0173','0174','0175','0176','0177','0178','0179','0180','0181','0182','0183','0184','0185','0187','0188','0193','0194','0196','0197','0198','0200','0201','0202','0203','0204','0206','0208','0209'))
 );
 
 INSERT INTO pg_temp.northstar_capability_manifest(signature,workload,origin)
@@ -434,7 +434,9 @@ VALUES
   ('northstar_abuse_report_evidence_lock_record(uuid)','runtime','0208'),
   ('northstar_abuse_report_key_share(uuid)','runtime','0208'),
   ('northstar_abuse_report_identity_lock()','private','0208'),
-  ('northstar_abuse_report_identity_rewrite(uuid[],text[],uuid[],text[])','private','0208');
+  ('northstar_abuse_report_identity_rewrite(uuid[],text[],uuid[],text[])','private','0208'),
+  ('northstar_user_retention_policy_apply(uuid,uuid,int4,int4,int4,int8,int8,int8)','runtime','0209'),
+  ('northstar_legal_hold_create(uuid,uuid,text,text,text,uuid,text[],uuid[])','runtime','0209');
 
 -- Complete, positive table-level privilege manifest for the runtime login.
 -- Every final public application table (plus sqlx's ledger) appears exactly
@@ -561,15 +563,15 @@ VALUES
   ('pubsub_event_outbox',TRUE,TRUE,TRUE,TRUE,'0085'),
   ('pubsub_event_dead_letters',TRUE,TRUE,TRUE,TRUE,'0085'),
   ('abuse_key_deployment_history',TRUE,TRUE,TRUE,TRUE,'0086'),
-  ('user_retention_policies',TRUE,TRUE,TRUE,TRUE,'0087'),
+  ('user_retention_policies',TRUE,FALSE,FALSE,FALSE,'0087'),
   ('muc_retention_policies',TRUE,FALSE,FALSE,FALSE,'0087'),
-  ('legal_holds',TRUE,TRUE,FALSE,FALSE,'0087'),
-  ('legal_hold_personal_archives',TRUE,TRUE,FALSE,FALSE,'0087'),
-  ('legal_hold_muc_archives',TRUE,TRUE,FALSE,FALSE,'0087'),
-  ('legal_hold_offline_messages',TRUE,TRUE,FALSE,FALSE,'0087'),
-  ('legal_hold_report_evidence',TRUE,TRUE,FALSE,FALSE,'0087'),
-  ('legal_hold_scopes',TRUE,TRUE,FALSE,FALSE,'0087'),
-  ('legal_hold_offline_snapshots',TRUE,TRUE,FALSE,FALSE,'0087'),
+  ('legal_holds',TRUE,FALSE,FALSE,FALSE,'0087'),
+  ('legal_hold_personal_archives',TRUE,FALSE,FALSE,FALSE,'0087'),
+  ('legal_hold_muc_archives',TRUE,FALSE,FALSE,FALSE,'0087'),
+  ('legal_hold_offline_messages',TRUE,FALSE,FALSE,FALSE,'0087'),
+  ('legal_hold_report_evidence',TRUE,FALSE,FALSE,FALSE,'0087'),
+  ('legal_hold_scopes',TRUE,FALSE,FALSE,FALSE,'0087'),
+  ('legal_hold_offline_snapshots',TRUE,FALSE,FALSE,FALSE,'0087'),
   ('cluster_key_deployments',TRUE,TRUE,TRUE,TRUE,'0088'),
   ('cluster_key_deployment_history',TRUE,TRUE,TRUE,TRUE,'0088'),
   ('cluster_node_instances',TRUE,TRUE,TRUE,TRUE,'0088'),

@@ -599,6 +599,14 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   archived message, requires an enabled reporter or appellant, applies the
   moderation state rules and audits every moderation attempt. The runtime
   keeps only read access to the three tables. Upgrade every node together.
+- Move account retention policy changes and legal hold creation behind
+  database capabilities (migration 0209). A policy changes only for the
+  account itself or an administrator, and an account that is not an
+  administrator can only shorten its own retention. A legal hold is created
+  only by an enabled administrator and records all its targets or none. The
+  runtime keeps only read access to `user_retention_policies`, `legal_holds`
+  and the six legal hold target tables. A hold title longer than 256
+  characters is now rejected as invalid input. Upgrade every node together.
 - Clear a banned user's reserved room nickname when a clustered admin batch
   makes them an outcast, as a single-node ban already did.
 - Answer a malformed MIX request with a `bad-request` error. A client's

@@ -1,9 +1,6 @@
 //! Legal hold creation, release, and audited listing.
 
-use super::{
-    admin_share_barrier, require_admin, AdminShareBarrier, LegalHoldError, LegalHoldSummary,
-    LegalHoldTarget, MAX_HOLD_TARGETS,
-};
+use super::{require_admin, LegalHoldError, LegalHoldSummary, LegalHoldTarget, MAX_HOLD_TARGETS};
 use sqlx::{Postgres, Row, Transaction};
 use std::collections::HashSet;
 use uuid::Uuid;
@@ -29,10 +26,14 @@ fn valid_hold_text(input: &CreateLegalHold<'_>) -> bool {
         && input.targets.len() <= MAX_HOLD_TARGETS
 }
 
-/// Create a typed hold. Exact targets are row-locked. Controlled scopes take
-/// a rare SHARE table lock, so a concurrent cleanup either finishes before
-/// the hold begins or observes the committed scope; it cannot delete a row in
-/// the middle of establishing the hold.
+/// Create a typed hold with all of its targets through the reviewed
+/// capability (migration 0209). The capability takes the SHARE barrier for
+/// every controlled scope, row-locks each exact target FOR UPDATE and each
+/// scope subject FOR KEY SHARE, and writes the hold and its targets in one
+/// call, so a concurrent cleanup either finishes before the hold begins or
+/// observes the committed scope. Runtime keeps the administrator and input
+/// checks so it still answers before taking any lock; the capability checks
+/// both again.
 pub async fn create_legal_hold_in_tx(
     tx: &mut Transaction<'_, Postgres>,
     actor_id: Uuid,
@@ -44,72 +45,36 @@ pub async fn create_legal_hold_in_tx(
     {
         return Err(LegalHoldError::Invalid);
     }
-    let has_personal_scope = input
+    let (target_kinds, target_ids): (Vec<&'static str>, Vec<Uuid>) = input
         .targets
         .iter()
-        .any(|target| matches!(target, LegalHoldTarget::PersonalArchiveOwner(_)));
-    let has_muc_scope = input
-        .targets
-        .iter()
-        .any(|target| matches!(target, LegalHoldTarget::MucArchiveRoom(_)));
-    let has_offline_scope = input
-        .targets
-        .iter()
-        .any(|target| matches!(target, LegalHoldTarget::OfflineMessageRecipient(_)));
-    let has_report_scope = input
-        .targets
-        .iter()
-        .any(|target| matches!(target, LegalHoldTarget::ReportEvidenceReport(_)));
-    // Migrations 0201 and 0202: runtime takes the SHARE barrier on the
-    // archives it may only read through administrator-only capabilities.
-    if has_personal_scope {
-        admin_share_barrier(tx, AdminShareBarrier::PersonalArchive, actor_id).await?;
+        .map(|target| target_parts(*target))
+        .unzip();
+    let outcome: Option<String> =
+        sqlx::query_scalar("SELECT northstar_legal_hold_create($1,$2,$3,$4,$5,$6,$7,$8)")
+            .bind(actor_id)
+            .bind(input.id)
+            .bind(input.title.trim())
+            .bind(input.authority_reference.trim())
+            .bind(input.reason.trim())
+            .bind(input.request_id)
+            .bind(&target_kinds)
+            .bind(&target_ids)
+            .fetch_one(&mut **tx)
+            .await
+            .map_err(|error| LegalHoldError::Internal(error.into()))?;
+    match outcome.as_deref() {
+        Some("created") => {}
+        Some("forbidden") => return Err(LegalHoldError::Forbidden),
+        Some("conflict") => return Err(LegalHoldError::Conflict),
+        Some("not_found") => return Err(LegalHoldError::NotFound),
+        None => return Err(LegalHoldError::Invalid),
+        Some(other) => {
+            return Err(LegalHoldError::Internal(anyhow::anyhow!(
+                "unexpected legal hold create outcome {other}"
+            )))
+        }
     }
-    if has_muc_scope {
-        admin_share_barrier(tx, AdminShareBarrier::MucArchive, actor_id).await?;
-    }
-    if has_offline_scope {
-        admin_share_barrier(tx, AdminShareBarrier::OfflineMessages, actor_id).await?;
-    }
-    if has_report_scope {
-        admin_share_barrier(tx, AdminShareBarrier::ReportEvidence, actor_id).await?;
-    }
-    let inserted = sqlx::query(
-        "INSERT INTO legal_holds(
-             id,title,authority_reference,reason,created_by,created_request_id
-         ) VALUES($1,$2,$3,$4,$5,$6)
-         ON CONFLICT(created_request_id) DO NOTHING",
-    )
-    .bind(input.id)
-    .bind(input.title.trim())
-    .bind(input.authority_reference.trim())
-    .bind(input.reason.trim())
-    .bind(actor_id)
-    .bind(input.request_id)
-    .execute(&mut **tx)
-    .await
-    .map_err(|error| LegalHoldError::Internal(error.into()))?
-    .rows_affected();
-    if inserted != 1 {
-        return Err(LegalHoldError::Conflict);
-    }
-    for target in input.targets {
-        insert_hold_target(tx, input.id, *target).await?;
-    }
-    let target_kinds: Vec<&'static str> = input
-        .targets
-        .iter()
-        .map(|target| match target {
-            LegalHoldTarget::PersonalArchive(_) => "personal_archive",
-            LegalHoldTarget::MucArchive(_) => "muc_archive",
-            LegalHoldTarget::OfflineMessage(_) => "offline_message",
-            LegalHoldTarget::ReportEvidence(_) => "report_evidence",
-            LegalHoldTarget::PersonalArchiveOwner(_) => "personal_archive_owner",
-            LegalHoldTarget::MucArchiveRoom(_) => "muc_archive_room",
-            LegalHoldTarget::OfflineMessageRecipient(_) => "offline_message_recipient",
-            LegalHoldTarget::ReportEvidenceReport(_) => "report_evidence_report",
-        })
-        .collect();
     sqlx::query(
         "INSERT INTO audit_log(actor_id,action,target,details,request_id)
          VALUES($1,'data.legal_hold.create',$2,$3,$4)",
@@ -124,138 +89,18 @@ pub async fn create_legal_hold_in_tx(
     Ok(())
 }
 
-async fn insert_hold_target(
-    tx: &mut Transaction<'_, Postgres>,
-    hold_id: Uuid,
-    target: LegalHoldTarget,
-) -> std::result::Result<(), LegalHoldError> {
-    let affected = match target {
-        LegalHoldTarget::PersonalArchive(id) => {
-            sqlx::query(
-                "INSERT INTO legal_hold_personal_archives(
-                 hold_id,archive_id,owner_id,encrypted,record_created_at)
-             SELECT $1,locked.id,locked.owner_id,locked.encrypted,locked.created_at
-               FROM northstar_personal_archive_lock_record($2) locked",
-            )
-            .bind(hold_id)
-            .bind(id)
-            .execute(&mut **tx)
-            .await
-        }
-        LegalHoldTarget::MucArchive(id) => {
-            sqlx::query(
-                "INSERT INTO legal_hold_muc_archives(
-                 hold_id,message_id,room_id,encrypted,record_created_at)
-             SELECT $1,locked.id,locked.room_id,locked.encrypted,locked.created_at
-               FROM northstar_muc_archive_lock_record($2) locked",
-            )
-            .bind(hold_id)
-            .bind(id)
-            .execute(&mut **tx)
-            .await
-        }
-        LegalHoldTarget::OfflineMessage(id) => {
-            sqlx::query(
-                "INSERT INTO legal_hold_offline_messages(hold_id,message_id,recipient_id,encrypted,record_created_at) SELECT $1,locked.id,locked.recipient_id,locked.encrypted,locked.created_at FROM northstar_offline_message_lock_record($2) locked",
-            )
-            .bind(hold_id)
-            .bind(id)
-            .execute(&mut **tx)
-            .await
-        }
-        LegalHoldTarget::ReportEvidence(id) => {
-            sqlx::query(
-                "INSERT INTO legal_hold_report_evidence(
-                 hold_id,evidence_id,report_id,encrypted,record_created_at)
-             SELECT $1,locked.id,locked.report_id,locked.encrypted,locked.created_at
-               FROM northstar_abuse_report_evidence_lock_record($2) locked",
-            )
-            .bind(hold_id)
-            .bind(id)
-            .execute(&mut **tx)
-            .await
-        }
-        LegalHoldTarget::PersonalArchiveOwner(id) => {
-            insert_scope(
-                tx,
-                hold_id,
-                "personal_archive_owner",
-                id,
-                ScopeSubject::Account,
-            )
-            .await
-        }
-        LegalHoldTarget::MucArchiveRoom(id) => {
-            insert_scope(tx, hold_id, "muc_archive_room", id, ScopeSubject::Room).await
-        }
-        LegalHoldTarget::OfflineMessageRecipient(id) => {
-            insert_scope(
-                tx,
-                hold_id,
-                "offline_message_recipient",
-                id,
-                ScopeSubject::Account,
-            )
-            .await
-        }
-        LegalHoldTarget::ReportEvidenceReport(id) => {
-            insert_scope(
-                tx,
-                hold_id,
-                "report_evidence_report",
-                id,
-                ScopeSubject::Report,
-            )
-            .await
-        }
+/// The capability's kind name and the id of one hold target.
+fn target_parts(target: LegalHoldTarget) -> (&'static str, Uuid) {
+    match target {
+        LegalHoldTarget::PersonalArchive(id) => ("personal_archive", id),
+        LegalHoldTarget::MucArchive(id) => ("muc_archive", id),
+        LegalHoldTarget::OfflineMessage(id) => ("offline_message", id),
+        LegalHoldTarget::ReportEvidence(id) => ("report_evidence", id),
+        LegalHoldTarget::PersonalArchiveOwner(id) => ("personal_archive_owner", id),
+        LegalHoldTarget::MucArchiveRoom(id) => ("muc_archive_room", id),
+        LegalHoldTarget::OfflineMessageRecipient(id) => ("offline_message_recipient", id),
+        LegalHoldTarget::ReportEvidenceReport(id) => ("report_evidence_report", id),
     }
-    .map_err(|error| LegalHoldError::Internal(error.into()))?;
-    if affected.rows_affected() != 1 {
-        return Err(LegalHoldError::NotFound);
-    }
-    Ok(())
-}
-
-/// The relation that owns a legal-hold scope subject.
-#[derive(Clone, Copy)]
-enum ScopeSubject {
-    Account,
-    Room,
-    Report,
-}
-
-/// Insert one scope while its subject row is held FOR KEY SHARE, so the
-/// subject cannot be deleted or re-keyed before the hold commits. The runtime
-/// role cannot row-lock users, rooms or reports, so every subject is locked
-/// through its reviewed key-share capability (migrations 0162, 0202, 0208).
-async fn insert_scope(
-    tx: &mut Transaction<'_, Postgres>,
-    hold_id: Uuid,
-    scope_type: &'static str,
-    subject_id: Uuid,
-    subject: ScopeSubject,
-) -> std::result::Result<sqlx::postgres::PgQueryResult, sqlx::Error> {
-    let query = match subject {
-        ScopeSubject::Account => {
-            "INSERT INTO legal_hold_scopes(hold_id,scope_type,subject_id)
-             SELECT $1,$2,locked.id
-               FROM northstar_lock_user_rows_key_share(ARRAY[$3::uuid]) locked"
-        }
-        ScopeSubject::Room => {
-            "INSERT INTO legal_hold_scopes(hold_id,scope_type,subject_id)
-             SELECT $1,$2,locked.id FROM northstar_muc_room_key_share($3) locked"
-        }
-        ScopeSubject::Report => {
-            "INSERT INTO legal_hold_scopes(hold_id,scope_type,subject_id)
-             SELECT $1,$2,locked.id FROM northstar_abuse_report_key_share($3) locked"
-        }
-    };
-    sqlx::query(query)
-        .bind(hold_id)
-        .bind(scope_type)
-        .bind(subject_id)
-        .execute(&mut **tx)
-        .await
 }
 
 pub async fn release_legal_hold_in_tx(

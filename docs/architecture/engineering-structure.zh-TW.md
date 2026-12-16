@@ -3507,6 +3507,13 @@ S72 把 G 的反濫用與稽核表分片：0208 是檢舉、證據與申訴三�
 | WP | 內容 |
 | --- | --- |
 | WP-950 | migration 0208：`abuse_reports`、`abuse_report_evidence`、`abuse_appeals` 的寫入與加鎖讀取改經 11 個 capability，其中 8 個授予 runtime，資格判斷、身分遷移的整表鎖與 JID 改寫 3 個是私有函式；runtime 對這三張表只保留 `SELECT`。建立檢舉要求啟用中的檢舉者，以 `FOR SHARE` 鎖住檢舉者仍看得到（未撤回、未被個人顯示覆蓋層隱藏）的封存列，證據的 SHA-256、來源、client message id 與時間由封存列推導；申訴要求啟用中的原檢舉者、已決定的檢舉且尚無申訴；審核要求啟用中的管理員，依原有的狀態轉移規則並為 `updated`、`not_found`、`invalid_transition` 都寫稽核列；清除保留兩個陳述式；法律保留與保留記錄匯出改用證據的 `SHARE` 屏障、列鎖與 key share capability。解析 stanza、證據與被檢舉 JID 的關聯與 client message id 的比對仍在 runtime。db-it 新增 4 個測試（含清除與申訴互等鎖的測試）。 |
+### 5.69 S73 盤點：保存政策與 legal hold 第一片（migration 0209）
+
+S73 與其他領域平行進行 G 的治理、legal hold、保存政策與 API 冪等表，分片進行：0209 是帳號保存政策、legal hold 與六張目標表，之後是治理匯出租約與 legal hold 匯出顯示截止點、API 冪等兩張表、API 操作日誌三張表。使用者授權由 Claude（雲端工作階段）實作並直接推送 dev。
+
+| WP | 內容 |
+| --- | --- |
+| WP-960 | migration 0209：`user_retention_policies`、`legal_holds`、`legal_hold_personal_archives`、`legal_hold_muc_archives`、`legal_hold_offline_messages`、`legal_hold_report_evidence`、`legal_hold_scopes` 與 `legal_hold_offline_snapshots` 的寫入改經 2 個 capability，只授予 runtime；runtime 對這八張表只保留 `SELECT`。`northstar_user_retention_policy_apply` 以 `FOR KEY SHARE` 依 id 順序鎖住兩個帳號、以 `FOR UPDATE` 鎖住既有政策，只允許本人或管理員修改，非管理員不能延長，回傳舊值供 runtime 的稽核紀錄使用。`northstar_legal_hold_create` 依目標種類取 `SHARE` 屏障，並以 runtime 原本呼叫的屏障、列鎖與 key share capability（含 0208 的 `northstar_abuse_report_evidence_lock_table_share`、`_lock_record` 與 `northstar_abuse_report_key_share`）依相同順序加鎖，以 `FOR SHARE` 重查啟用中的管理員，所有目標一次寫入或全部不寫；同一 request id 回 `conflict`。無效輸入回 `NULL` 或空集合，權限與前置條件失敗回具名結果。天數上下限、hold 文字與目標格式檢查與 `audit_log` 稽核紀錄留在 runtime（capability 會再檢查一次）；標題超過 256 字元現在回無效輸入。角色 CI 檢查精確 ACL、拒絕直接寫入、列鎖與 `LOCK TABLE`，並以 runtime 身分走過兩個 capability；5 個 db-it 測試涵蓋權限、全有或全無、鎖等待與單一贏家。 |
 
 ## 6. 委派與驗收協議
 
@@ -4706,3 +4713,4 @@ Stage 證據仍綁定其原提交。
 | WP-917 | 完成：PubSub／PEP 第一片（migration 0206） | 見 5.67 |
 | WP-918 | 完成：0206 審查修正（migration 0207） | 見 5.67 |
 | WP-950 | 完成：反濫用第一片（migration 0208） | 見 5.68 |
+| WP-960 | 完成：保存政策與 legal hold 第一片（migration 0209） | 見 5.69 |

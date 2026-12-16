@@ -5559,9 +5559,10 @@ PSQL
 [[ "$display_sequence_acl_ok" == 't' ]] || fail '0161 display sequence ACL drifted'
 display_fact_lock_ok=$(psql_as "$runtime_role" "$runtime_password" --quiet --tuples-only --no-align <<'PSQL'
 BEGIN;
-INSERT INTO public.legal_holds(id,title,authority_reference,reason,created_by,created_request_id)
-VALUES('00000000-0000-0000-0000-000000000161','Display export','role CI','lock fixture',
-       '00000000-0000-0000-0000-000000000012','00000000-0000-0000-0000-000000000162');
+SELECT public.northstar_legal_hold_create(
+  '00000000-0000-0000-0000-000000000012','00000000-0000-0000-0000-000000000161',
+  'Display export','role CI','lock fixture','00000000-0000-0000-0000-000000000162',
+  ARRAY['personal_archive_owner'],ARRAY['00000000-0000-0000-0000-000000000012'::uuid])='created';
 SELECT public.northstar_lock_legal_hold_export(
   '00000000-0000-0000-0000-000000000012','00000000-0000-0000-0000-000000000161',TRUE);
 SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_locks
@@ -5570,7 +5571,7 @@ SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_locks
 ROLLBACK;
 PSQL
 )
-[[ "$display_fact_lock_ok" == $'t\nt' ]] || fail '0161 runtime cannot fence MIX display facts'
+[[ "$display_fact_lock_ok" == $'t\nt\nt' ]] || fail '0161 runtime cannot fence MIX display facts'
 
 # Migration 0201: the clear command and the three SHARE barriers act only for
 # an enabled administrator, the retention cutoffs are clamped to the database
@@ -6468,6 +6469,136 @@ PSQL
 )
 [[ "$abuse_report_walk_ok" == $'t\nt\nt\nt\nt\nt\nt\nt\nt' ]] \
   || fail "0208 runtime abuse report capabilities misbehaved: $abuse_report_walk_ok"
+# Migration 0209: runtime keeps SELECT on user_retention_policies, legal_holds
+# and the six legal hold target tables and writes them only through two
+# pinned capabilities.  Every probe runs as runtime inside BEGIN ... ROLLBACK.
+legal_hold_retention_acl_ok=$(control_psql --dbname="$database_name" \
+  --tuples-only --no-align <<'PSQL'
+SELECT pg_catalog.count(*)=2
+   AND pg_catalog.bool_and(
+     routine.prosecdef
+     AND pg_catalog.pg_get_userbyid(routine.proowner)='northstar_migrator'
+     AND routine.proconfig=ARRAY['search_path=pg_catalog, public, pg_temp']::pg_catalog.text[]
+     AND routine.provolatile='v'
+     AND pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
+     AND NOT EXISTS (
+       SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
+        WHERE acl.grantee=0 OR (acl.grantee<>routine.proowner AND NOT (
+          pg_catalog.pg_get_userbyid(acl.grantee)='northstar_runtime'
+          AND acl.privilege_type='EXECUTE' AND NOT acl.is_grantable
+        ))
+     ))
+   AND (SELECT pg_catalog.bool_and(
+          pg_catalog.has_table_privilege('northstar_runtime',relation,'SELECT')
+          AND NOT pg_catalog.has_table_privilege('northstar_runtime',relation,
+                                                 'INSERT,UPDATE,DELETE,TRUNCATE'))
+          FROM pg_catalog.unnest(ARRAY[
+            'public.user_retention_policies','public.legal_holds',
+            'public.legal_hold_personal_archives','public.legal_hold_muc_archives',
+            'public.legal_hold_offline_messages','public.legal_hold_report_evidence',
+            'public.legal_hold_scopes','public.legal_hold_offline_snapshots']) relation)
+  FROM pg_catalog.pg_proc routine
+ WHERE routine.oid IN (
+   'public.northstar_user_retention_policy_apply(uuid,uuid,int4,int4,int4,int8,int8,int8)'::pg_catalog.regprocedure,
+   'public.northstar_legal_hold_create(uuid,uuid,text,text,text,uuid,text[],uuid[])'::pg_catalog.regprocedure);
+PSQL
+)
+[[ "$legal_hold_retention_acl_ok" == 't' ]] \
+  || fail '0209 legal hold capabilities are not pinned definers, or a governance table is still writable'
+for legal_hold_relation in user_retention_policies:user_id legal_holds:id \
+  legal_hold_personal_archives:hold_id legal_hold_muc_archives:hold_id \
+  legal_hold_offline_messages:hold_id legal_hold_report_evidence:hold_id \
+  legal_hold_scopes:hold_id legal_hold_offline_snapshots:hold_id; do
+  legal_hold_column=${legal_hold_relation#*:}
+  legal_hold_relation=${legal_hold_relation%%:*}
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime raw $legal_hold_relation insertion" \
+    "INSERT INTO public.$legal_hold_relation DEFAULT VALUES"
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime raw $legal_hold_relation update" \
+    "UPDATE public.$legal_hold_relation SET $legal_hold_column=$legal_hold_column WHERE false"
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime raw $legal_hold_relation deletion" \
+    "DELETE FROM public.$legal_hold_relation WHERE false"
+  for legal_hold_row_lock_strength in 'KEY SHARE' 'SHARE' 'UPDATE'; do
+    expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+      "runtime direct $legal_hold_relation FOR $legal_hold_row_lock_strength" \
+      "SELECT 1 FROM public.$legal_hold_relation WHERE false FOR $legal_hold_row_lock_strength"
+  done
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime $legal_hold_relation table lock" \
+    "BEGIN; LOCK TABLE public.$legal_hold_relation IN ROW EXCLUSIVE MODE; ROLLBACK"
+done
+legal_hold_retention_walk_ok=$(psql_as "$runtime_role" "$runtime_password" \
+  --quiet --tuples-only --no-align <<'PSQL'
+BEGIN;
+SELECT outcome='applied' AND previous_personal_mam_days IS NULL
+  FROM public.northstar_user_retention_policy_apply(
+    '00000000-0000-0000-0000-000000000012','00000000-0000-0000-0000-000000000012',
+    30,7,90,0,0,0);
+SELECT personal_mam_days=30 AND updated_by='00000000-0000-0000-0000-000000000012'
+  FROM public.user_retention_policies
+ WHERE user_id='00000000-0000-0000-0000-000000000012';
+SELECT NOT EXISTS (SELECT 1 FROM public.northstar_user_retention_policy_apply(
+         '00000000-0000-0000-0000-000000000012','00000000-0000-0000-0000-000000000012',
+         30,7,90,-1,0,0))
+   AND (SELECT outcome='forbidden' FROM public.northstar_user_retention_policy_apply(
+         '00000000-0000-0000-0000-000000000012','00000000-0000-0000-0000-000000000012',
+         30,7,29,0,0,0))
+   AND (SELECT outcome='missing' FROM public.northstar_user_retention_policy_apply(
+         '00000000-0000-0000-0000-000000000012','00000000-0000-0000-0000-000000000209',
+         30,7,90,0,0,0))
+   AND (SELECT outcome='forbidden' FROM public.northstar_user_retention_policy_apply(
+         '00000000-0000-0000-0000-000000000209','00000000-0000-0000-0000-000000000012',
+         30,7,90,0,0,0));
+SELECT outcome='applied' AND previous_personal_mam_days=30
+  FROM public.northstar_user_retention_policy_apply(
+    '00000000-0000-0000-0000-000000000012','00000000-0000-0000-0000-000000000012',
+    NULL,NULL,NULL,0,0,0);
+SELECT NOT EXISTS (SELECT 1 FROM public.user_retention_policies
+                    WHERE user_id='00000000-0000-0000-0000-000000000012');
+SELECT public.northstar_legal_hold_create(
+         '00000000-0000-0000-0000-000000000012','00000000-0000-0000-0000-000000000209',
+         'Role CI hold','role CI','capability walk','00000000-0000-0000-0000-000000000209',
+         ARRAY['personal_archive_owner','offline_message_recipient'],
+         ARRAY['00000000-0000-0000-0000-000000000012'::uuid,
+               '00000000-0000-0000-0000-000000000012'::uuid])='created';
+SELECT (SELECT pg_catalog.count(*)=2 FROM public.legal_hold_scopes
+         WHERE hold_id='00000000-0000-0000-0000-000000000209')
+   AND public.northstar_legal_hold_create(
+         '00000000-0000-0000-0000-000000000012','00000000-0000-0000-0000-000000000210',
+         'Role CI hold','role CI','capability walk','00000000-0000-0000-0000-000000000209',
+         ARRAY['personal_archive_owner'],
+         ARRAY['00000000-0000-0000-0000-000000000012'::uuid])='conflict'
+   AND public.northstar_legal_hold_create(
+         '00000000-0000-0000-0000-000000000209','00000000-0000-0000-0000-000000000211',
+         'Role CI hold','role CI','capability walk','00000000-0000-0000-0000-000000000211',
+         ARRAY['personal_archive_owner'],
+         ARRAY['00000000-0000-0000-0000-000000000012'::uuid])='forbidden'
+   AND public.northstar_legal_hold_create(
+         '00000000-0000-0000-0000-000000000012','00000000-0000-0000-0000-000000000212',
+         'Role CI hold','role CI','capability walk','00000000-0000-0000-0000-000000000212',
+         ARRAY['personal_archive'],
+         ARRAY['00000000-0000-0000-0000-000000000212'::uuid])='not_found'
+   AND public.northstar_legal_hold_create(
+         '00000000-0000-0000-0000-000000000012','00000000-0000-0000-0000-000000000213',
+         ' ','role CI','capability walk','00000000-0000-0000-0000-000000000213',
+         ARRAY['personal_archive_owner'],
+         ARRAY['00000000-0000-0000-0000-000000000012'::uuid]) IS NULL;
+SELECT NOT EXISTS (SELECT 1 FROM public.legal_holds
+                    WHERE id IN ('00000000-0000-0000-0000-000000000210',
+                                 '00000000-0000-0000-0000-000000000211',
+                                 '00000000-0000-0000-0000-000000000212',
+                                 '00000000-0000-0000-0000-000000000213'));
+ROLLBACK;
+PSQL
+)
+[[ "$legal_hold_retention_walk_ok" == $'t\nt\nt\nt\nt\nt\nt\nt' ]] \
+  || fail "0209 runtime legal hold and retention capabilities misbehaved: $legal_hold_retention_walk_ok"
+
 
 # Migration 0162: PostgreSQL demands UPDATE for every row-locking clause, so
 # the runtime login must still be denied each direct account lock while the

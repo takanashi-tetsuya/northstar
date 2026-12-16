@@ -538,6 +538,17 @@ fn embedded_capability_manifest_is_complete_and_partitioned() {
             .unwrap_or_else(|| panic!("abuse report capability {signature} is absent"));
         assert_eq!(workloads[index], expected);
     }
+    // Migration 0209: the legal hold and account retention capabilities.
+    for signature in [
+        "northstar_user_retention_policy_apply(uuid,uuid,int4,int4,int4,int8,int8,int8)",
+        "northstar_legal_hold_create(uuid,uuid,text,text,text,uuid,text[],uuid[])",
+    ] {
+        let index = signatures
+            .iter()
+            .position(|candidate| candidate == signature)
+            .unwrap_or_else(|| panic!("legal hold capability {signature} is absent"));
+        assert_eq!(workloads[index], "runtime");
+    }
     for retired in [
         "northstar_offline_messages_clear()",
         "northstar_personal_archive_lock_table_share()",
@@ -673,6 +684,40 @@ fn embedded_runtime_relation_manifest_is_complete_and_exact() {
         ("abuse_reports", [true, false, false, false], "0009"),
         ("abuse_report_evidence", [true, false, false, false], "0009"),
         ("abuse_appeals", [true, false, false, false], "0009"),
+        // Migration 0209: account retention policies, legal holds and their
+        // targets are SELECT-only.
+        (
+            "user_retention_policies",
+            [true, false, false, false],
+            "0087",
+        ),
+        ("legal_holds", [true, false, false, false], "0087"),
+        (
+            "legal_hold_personal_archives",
+            [true, false, false, false],
+            "0087",
+        ),
+        (
+            "legal_hold_muc_archives",
+            [true, false, false, false],
+            "0087",
+        ),
+        (
+            "legal_hold_offline_messages",
+            [true, false, false, false],
+            "0087",
+        ),
+        (
+            "legal_hold_report_evidence",
+            [true, false, false, false],
+            "0087",
+        ),
+        ("legal_hold_scopes", [true, false, false, false], "0087"),
+        (
+            "legal_hold_offline_snapshots",
+            [true, false, false, false],
+            "0087",
+        ),
         // Migration 0206: PEP nodes, items and subscriptions are SELECT-only.
         ("pep_nodes", [true, false, false, false], "0013"),
         ("pep_items", [true, false, false, false], "0001"),
@@ -789,8 +834,8 @@ fn embedded_migration_ledger_is_complete_and_preserves_intentional_gaps() {
     // The ledger has one intentional historical gap (0021).  Keep this
     // assertion exact so adding a migration requires reviewing both the
     // embedded capability manifest and its attestation expectation.
-    assert_eq!(manifest.versions.last(), Some(&208));
-    assert_eq!(manifest.versions.len(), 207);
+    assert_eq!(manifest.versions.last(), Some(&209));
+    assert_eq!(manifest.versions.len(), 208);
     assert!(!manifest.versions.contains(&21));
     assert!(manifest
         .checksum_hex

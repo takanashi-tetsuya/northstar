@@ -1533,6 +1533,12 @@ after it: it removes the runtime's writes on `abuse_reports`,
 `abuse_report_evidence` and `abuse_appeals`, so an older node fails abuse
 reports, appeals, moderation, moderation purge, legal holds on reports and
 held-record exports with `42501`. Upgrade every node together.
+[Migration `0209`](../migrations/0209_legal_hold_retention_capabilities.sql)
+changes no data and adds functions only. Run exact grant reconciliation right
+after it: it removes the runtime's writes on `user_retention_policies`,
+`legal_holds` and the six legal hold target tables, so an older node fails
+legal hold creation and account retention policy changes with `42501`.
+Upgrade every node together.
 On an existing volume, stop every old server process, generate the new storage
 password and URL secrets, reconcile the new role, run migrations and exact
 grants, then start the new binary. The older binary's exact role/ACL audit does

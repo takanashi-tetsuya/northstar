@@ -374,6 +374,10 @@ and Docker artifacts and their provenance. They do not repeat source CI.
 - [ ] Apply [migration `0194`](../migrations/0194_personal_retraction_capabilities.sql),
   which moves personal retraction writes behind capabilities; reconcile exact
   grants and upgrade every node together.
+- [ ] Apply [migration `0209`](../migrations/0209_legal_hold_retention_capabilities.sql),
+  which moves account retention policies and legal hold creation behind
+  capabilities; reconcile exact grants right after it and upgrade every node
+  together.
 - [ ] Apply [migration `0207`](../migrations/0207_pep_subscription_fixes.sql),
   which makes a PEP subscription insert take its node's lock; grants are
   unchanged.

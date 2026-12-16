@@ -33,18 +33,12 @@ pub const GOVERNANCE_EXPORT_LEASE_SECONDS: i64 =
 pub const GOVERNANCE_SNAPSHOT_ISOLATION_SQL: &str =
     "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ";
 
-use northstar_operations_application::retention_policy::{
-    policy_does_not_extend, valid_requested_days,
-};
+#[cfg(test)]
+use northstar_operations_application::retention_policy::policy_does_not_extend;
+use northstar_operations_application::retention_policy::valid_requested_days;
 pub use northstar_operations_application::retention_policy::{
     RetentionPolicyError, RetentionPolicyLimits, UserRetentionPolicy,
 };
-
-/// Hold the actor's account key stable until the policy commits. The runtime
-/// role has no UPDATE on users, so the FOR KEY SHARE lock goes through the
-/// reviewed row-lock capability.
-const ACTOR_IS_ADMIN_KEY_SHARE_SQL: &str =
-    "SELECT locked.is_admin FROM northstar_lock_user_rows_key_share(ARRAY[$1::uuid]) locked";
 
 /// Set the three account-owned retention policies in the caller's existing
 /// authorization/idempotency transaction.  A normal user can only move an
@@ -72,69 +66,45 @@ pub async fn set_user_retention_policy_in_tx(
     {
         return Err(RetentionPolicyError::Forbidden);
     }
-    let actor_is_admin: Option<bool> = sqlx::query_scalar(ACTOR_IS_ADMIN_KEY_SHARE_SQL)
-        .bind(actor_id)
-        .fetch_optional(&mut **tx)
-        .await
-        .map_err(|error| RetentionPolicyError::Internal(error.into()))?;
-    let Some(actor_is_admin) = actor_is_admin else {
-        return Err(RetentionPolicyError::Forbidden);
-    };
-    let subject_exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM users WHERE id=$1)")
-        .bind(user_id)
-        .fetch_one(&mut **tx)
-        .await
-        .map_err(|error| RetentionPolicyError::Internal(error.into()))?;
-    if !subject_exists {
-        return Err(RetentionPolicyError::NotFound);
-    }
-    if actor_id != user_id && !actor_is_admin {
-        return Err(RetentionPolicyError::Forbidden);
-    }
-    let old = sqlx::query(
-        "SELECT personal_mam_days,offline_message_days,moderation_evidence_days
-           FROM user_retention_policies WHERE user_id=$1 FOR UPDATE",
+    // Migration 0209: the capability locks both accounts FOR KEY SHARE and
+    // the old policy FOR UPDATE, rechecks the floors, the ceiling and the
+    // administrator rule, and writes or clears the policy.
+    let row = sqlx::query(
+        "SELECT outcome,previous_personal_mam_days,previous_offline_message_days,
+                previous_moderation_evidence_days
+           FROM northstar_user_retention_policy_apply($1,$2,$3,$4,$5,$6,$7,$8)",
     )
+    .bind(actor_id)
     .bind(user_id)
+    .bind(requested.personal_mam_days)
+    .bind(requested.offline_message_days)
+    .bind(requested.moderation_evidence_days)
+    .bind(limits.personal_mam_days)
+    .bind(limits.offline_message_days)
+    .bind(limits.moderation_evidence_days)
     .fetch_optional(&mut **tx)
     .await
     .map_err(|error| RetentionPolicyError::Internal(error.into()))?
-    .map(|row| UserRetentionPolicy {
-        personal_mam_days: row.get("personal_mam_days"),
-        offline_message_days: row.get("offline_message_days"),
-        moderation_evidence_days: row.get("moderation_evidence_days"),
-    })
-    .unwrap_or_default();
-    if !actor_is_admin && !policy_does_not_extend(old, requested, limits) {
-        return Err(RetentionPolicyError::Forbidden);
+    .ok_or_else(|| {
+        RetentionPolicyError::Internal(anyhow::anyhow!(
+            "user retention policy capability rejected its input"
+        ))
+    })?;
+    match row.get::<&str, _>("outcome") {
+        "applied" => {}
+        "forbidden" => return Err(RetentionPolicyError::Forbidden),
+        "missing" => return Err(RetentionPolicyError::NotFound),
+        other => {
+            return Err(RetentionPolicyError::Internal(anyhow::anyhow!(
+                "unexpected user retention policy outcome {other}"
+            )))
+        }
     }
-    if requested == UserRetentionPolicy::default() {
-        sqlx::query("DELETE FROM user_retention_policies WHERE user_id=$1")
-            .bind(user_id)
-            .execute(&mut **tx)
-            .await
-            .map_err(|error| RetentionPolicyError::Internal(error.into()))?;
-    } else {
-        sqlx::query(
-            "INSERT INTO user_retention_policies(
-                 user_id,personal_mam_days,offline_message_days,
-                 moderation_evidence_days,updated_by,updated_at
-             ) VALUES($1,$2,$3,$4,$5,clock_timestamp())
-             ON CONFLICT(user_id) DO UPDATE SET
-                 personal_mam_days=EXCLUDED.personal_mam_days,
-                 offline_message_days=EXCLUDED.offline_message_days,
-                 moderation_evidence_days=EXCLUDED.moderation_evidence_days,
-                 updated_by=EXCLUDED.updated_by,updated_at=clock_timestamp()",
-        )
-        .bind(user_id)
-        .bind(requested.personal_mam_days)
-        .bind(requested.offline_message_days)
-        .bind(requested.moderation_evidence_days)
-        .bind(actor_id)
-        .execute(&mut **tx)
-        .await
-        .map_err(|error| RetentionPolicyError::Internal(error.into()))?;
-    }
+    let old = UserRetentionPolicy {
+        personal_mam_days: row.get("previous_personal_mam_days"),
+        offline_message_days: row.get("previous_offline_message_days"),
+        moderation_evidence_days: row.get("previous_moderation_evidence_days"),
+    };
     sqlx::query(
         "INSERT INTO audit_log(actor_id,action,target,details,request_id)
          VALUES($1,'data.retention.user.update',$2,$3,$4)",

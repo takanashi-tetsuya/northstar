@@ -401,6 +401,10 @@ and Docker artifacts and their provenance. They do not repeat source CI.
 - [ ] Apply [migration `0212`](../migrations/0212_roster_presence_capabilities.sql),
   which moves rosters and pending presence subscriptions behind capabilities;
   reconcile exact grants right after it and upgrade every node together.
+- [ ] Apply [migration `0217`](../migrations/0217_blocklist_capabilities.sql),
+  which moves XEP-0191 blocklists and their revision journal behind
+  capabilities; reconcile exact grants right after it and upgrade every node
+  together.
 - [ ] Apply [migration `0214`](../migrations/0214_mix_participant_capabilities.sql),
   which moves MIX participants, subscriptions, preferences and registered
   nicknames behind capabilities; reconcile exact grants right after it and

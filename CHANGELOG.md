@@ -631,6 +631,13 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   owner's account lock, and subscription requests need enabled accounts.
   The runtime keeps only read access to the four tables. Upgrade every node
   together.
+- Move XEP-0191 blocklists and their revision journal behind database
+  capabilities (migration 0217). A block or unblock that changes the list
+  advances the revision and journals the change in the same call, and the
+  1,024-pattern limit is counted under the same account and block policy
+  locks the server already takes, so concurrent blocks cannot pass it. The
+  runtime keeps only read access to the three tables. Upgrade every node
+  together.
 - Move MIX participant, subscription, preference and registered nickname
   writes and locked reads behind database capabilities (migration 0214). A
   join counts the channel's participants under the same channel locks the

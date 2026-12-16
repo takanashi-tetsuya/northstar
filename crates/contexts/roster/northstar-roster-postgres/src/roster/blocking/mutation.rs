@@ -1,6 +1,4 @@
-use super::{
-    blocked_jids, lock_block_policy_in_transaction, HashSet, MAX_BLOCKED_JIDS_PER_ACCOUNT,
-};
+use super::{blocked_jids, lock_block_policy_in_transaction, HashSet};
 use anyhow::Result;
 use northstar_roster_application::blocking_mutation::{
     BlockingMutation, BlockingMutationOutcome, BlockingRouteCandidate, CommittedBlockingChange,
@@ -64,45 +62,34 @@ pub async fn block_jids(pool: &PgPool, owner_id: Uuid, jids: &[String]) -> Resul
         return Ok(BlockJidsUpdate::Unavailable);
     }
     lock_block_policy_in_transaction(&mut transaction, owner_id).await?;
-    let update = insert_blocks(&mut transaction, owner_id, &jids).await?;
+    let update = block_patterns(&mut transaction, owner_id, &jids).await?;
     match &update {
-        BlockJidsUpdate::Changed(changed) => {
-            super::journal::append(&mut transaction, owner_id, "block", changed).await?;
-            transaction.commit().await?;
-        }
+        BlockJidsUpdate::Changed(_) => transaction.commit().await?,
         _ => transaction.rollback().await?,
     }
     Ok(update)
 }
 
-async fn insert_blocks(
+/// Blocks the patterns through the capability, which locks the owner row
+/// and the block policy again (the caller already holds both), counts the
+/// list under those locks against the 1,024-pattern quota, and journals the
+/// change with its revision in the same call (migration 0217).
+async fn block_patterns(
     transaction: &mut Transaction<'_, Postgres>,
     owner_id: Uuid,
     jids: &[String],
 ) -> Result<BlockJidsUpdate> {
-    let existing: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM blocked_jids WHERE owner_id = $1")
-        .bind(owner_id)
-        .fetch_one(&mut **transaction)
-        .await?;
-    let mut changed: Vec<String> = sqlx::query_scalar(
-        "INSERT INTO blocked_jids (owner_id, blocked_jid) \
-         SELECT $1, requested.jid FROM UNNEST($2::text[]) AS requested(jid) \
-         ON CONFLICT DO NOTHING RETURNING blocked_jid",
-    )
-    .bind(owner_id)
-    .bind(jids)
-    .fetch_all(&mut **transaction)
-    .await?;
-    if !changed.is_empty()
-        && usize::try_from(existing)
-            .unwrap_or(usize::MAX)
-            .saturating_add(changed.len())
-            > MAX_BLOCKED_JIDS_PER_ACCOUNT
-    {
-        return Ok(BlockJidsUpdate::QuotaExceeded);
+    if jids.is_empty() {
+        return Ok(BlockJidsUpdate::Changed(Vec::new()));
     }
-    changed.sort_unstable();
-    Ok(BlockJidsUpdate::Changed(changed))
+    let changed: Option<Vec<String>> =
+        sqlx::query_scalar("SELECT changed FROM northstar_blocklist_block($1,$2)")
+            .bind(owner_id)
+            .bind(jids)
+            .fetch_optional(&mut **transaction)
+            .await?;
+    // The owner is locked and enabled, so an empty result is the quota.
+    Ok(changed.map_or(BlockJidsUpdate::QuotaExceeded, BlockJidsUpdate::Changed))
 }
 
 pub async fn unblock_jids(
@@ -117,38 +104,36 @@ pub async fn unblock_jids(
         return Ok(UnblockJidsUpdate::Unavailable);
     }
     lock_block_policy_in_transaction(&mut transaction, owner_id).await?;
-    let changed = delete_blocks(&mut transaction, owner_id, canonical_jids.as_deref()).await?;
-    let action = if jids.is_some() {
-        "unblock"
-    } else {
-        "unblock-all"
-    };
-    super::journal::append(&mut transaction, owner_id, action, &changed).await?;
+    let changed = unblock_patterns(&mut transaction, owner_id, canonical_jids.as_deref()).await?;
     transaction.commit().await?;
     Ok(UnblockJidsUpdate::Changed(changed))
 }
 
-async fn delete_blocks(
+/// Unblocks the patterns, or every pattern when `jids` is `None`, through
+/// the capability, which journals the change with its revision in the same
+/// call (migration 0217).
+async fn unblock_patterns(
     transaction: &mut Transaction<'_, Postgres>,
     owner_id: Uuid,
     jids: Option<&[String]>,
 ) -> Result<Vec<String>> {
-    let mut changed: Vec<String> = if let Some(jids) = jids {
-        sqlx::query_scalar(
-            "DELETE FROM blocked_jids WHERE owner_id = $1 AND blocked_jid = ANY($2) RETURNING blocked_jid",
-        )
-            .bind(owner_id)
-            .bind(jids)
-            .fetch_all(&mut **transaction)
-            .await?
-    } else {
-        sqlx::query_scalar("DELETE FROM blocked_jids WHERE owner_id = $1 RETURNING blocked_jid")
-            .bind(owner_id)
-            .fetch_all(&mut **transaction)
-            .await?
+    let changed: Option<Vec<String>> = match jids {
+        Some([]) => return Ok(Vec::new()),
+        Some(jids) => {
+            sqlx::query_scalar("SELECT changed FROM northstar_blocklist_unblock($1,$2)")
+                .bind(owner_id)
+                .bind(jids)
+                .fetch_optional(&mut **transaction)
+                .await?
+        }
+        None => {
+            sqlx::query_scalar("SELECT changed FROM northstar_blocklist_unblock_all($1)")
+                .bind(owner_id)
+                .fetch_optional(&mut **transaction)
+                .await?
+        }
     };
-    changed.sort_unstable();
-    Ok(changed)
+    changed.ok_or_else(|| anyhow::anyhow!("blocklist owner {owner_id} is no longer enabled"))
 }
 
 pub(in super::super) async fn apply_blocking(
@@ -195,7 +180,7 @@ pub(in super::super) async fn apply_blocking(
     let delta = if !changes {
         Vec::new()
     } else if let BlockingMutation::Block(_) = mutation {
-        match insert_blocks(
+        match block_patterns(
             &mut transaction,
             actor.account_id,
             requested.as_deref().unwrap_or_default(),
@@ -210,20 +195,15 @@ pub(in super::super) async fn apply_blocking(
             BlockJidsUpdate::Unavailable => unreachable!("owner already locked"),
         }
     } else {
-        delete_blocks(&mut transaction, actor.account_id, requested.as_deref()).await?
+        unblock_patterns(&mut transaction, actor.account_id, requested.as_deref()).await?
     };
     let contacts = if delta.is_empty() || route_candidates.is_empty() {
         Vec::new()
     } else {
         presence_facts::capture(&mut transaction, actor, route_candidates, &before, &delta).await?
     };
-    // The revision journal commits with the delta, under the same locks.
-    let action = match mutation {
-        BlockingMutation::Block(_) => "block",
-        BlockingMutation::Unblock(_) => "unblock",
-        BlockingMutation::UnblockAll => "unblock-all",
-    };
-    super::journal::append(&mut transaction, actor.account_id, action, &delta).await?;
+    // The capability journalled the delta with its revision, under the same
+    // locks, before the presence facts were captured.
     let change = CommittedBlockingChange { delta, contacts };
     transaction.commit().await?;
     Ok(Committed(change))

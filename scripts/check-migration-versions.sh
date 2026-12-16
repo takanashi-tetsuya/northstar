@@ -3226,6 +3226,35 @@ if [ "$(grep -c '^CREATE FUNCTION ' "$api_operation_migration")" -ne 27 ] \
 fi
 echo "migration 0216 adds the API operation capabilities"
 
+# Migration 0217 moves every runtime write and lock on XEP-0191 blocklists and
+# their revision journal behind SECURITY DEFINER capabilities.  It only adds
+# functions; the 1,024-pattern quota is counted under the owner's users row
+# FOR UPDATE and the same block policy advisory lock the runtime takes.
+blocklist_migration="migrations/0217_blocklist_capabilities.sql"
+for required_fragment in \
+    'FOR UPDATE OF owner;' \
+    'pg_catalog.hashtextextended(requested_owner::pg_catalog.text, 0));' \
+    'IF NOT northstar_blocklist_lock_owner(requested_owner) THEN' \
+    'IF added_count > 0 AND stored_count + added_count > 1024 THEN' \
+    'entry.revision <= next_revision - 10000;' \
+    "'ALTER FUNCTION %I.%s SECURITY DEFINER SET search_path TO pg_catalog, %I, pg_temp'" \
+    "'REVOKE ALL ON FUNCTION %I.%s FROM PUBLIC'"
+do
+    if ! grep -Fq -- "$required_fragment" "$blocklist_migration"; then
+        echo "migration 0217 is missing: $required_fragment" >&2
+        exit 1
+    fi
+done
+if [ "$(grep -c '^CREATE FUNCTION ' "$blocklist_migration")" -ne 7 ] \
+    || [ "$(grep -v '^[[:space:]]*--' "$blocklist_migration" | grep -c 'FOR KEY SHARE')" -ne 0 ] \
+    || grep -Eiq '^[[:space:]]*(GRANT|TRUNCATE|DROP|CREATE[[:space:]]+(OR[[:space:]]+REPLACE|TABLE|TRIGGER|INDEX))\b|ALTER[[:space:]]+TABLE\b' "$blocklist_migration"; then
+    echo "migration 0217 must only add the seven blocklist capabilities" >&2
+    exit 1
+fi
+echo "migration 0217 adds the seven blocklist capabilities"
+
+
+
 # Versions 0001-0013 form the published 0.1.0 baseline that predates the 0.2.0
 # development line. They are immutable: SQLx will reject changed content in an
 # existing database, and this repository-side manifest catches the same mistake

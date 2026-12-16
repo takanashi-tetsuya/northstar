@@ -194,11 +194,13 @@ async fn import_user_data(
             .await?;
     }
     for blocked in std::mem::take(&mut user.data.blocked) {
-        sqlx::query("INSERT INTO blocked_jids(owner_id,blocked_jid) VALUES($1,$2)")
-            .bind(user_id)
-            .bind(blocked)
-            .execute(&mut **tx)
-            .await?;
+        let imported: Option<bool> =
+            sqlx::query_scalar("SELECT northstar_pie_import_blocked_jid($1,$2)")
+                .bind(user_id)
+                .bind(blocked)
+                .fetch_one(&mut **tx)
+                .await?;
+        ensure_imported(imported, "blocked JID")?;
     }
     for pending in std::mem::take(&mut user.data.pending) {
         let parsed = jid::CanonicalJid::parse(&pending.from)?;

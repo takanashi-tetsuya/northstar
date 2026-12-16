@@ -1563,6 +1563,13 @@ after it: it removes the runtime's writes on `roster_items`,
 subscription requests and their answers, MIX channel roster entries and
 account deletion with `42501`. Upgrade every node together.
 
+[Migration `0217`](../migrations/0217_blocklist_capabilities.sql) changes no
+data and adds functions only. Run exact grant reconciliation right after it:
+it removes the runtime's writes on `blocked_jids`, `blocklist_revisions` and
+`blocklist_change_log`, so an older node fails XEP-0191 block and unblock
+requests and the PEP and PubSub notification paths that lock blocklists with
+`42501`. Upgrade every node together.
+
 [Migration `0214`](../migrations/0214_mix_participant_capabilities.sql)
 changes no data, adds functions and replaces
 `northstar_mix_channel_configure`. Run exact grant reconciliation right after

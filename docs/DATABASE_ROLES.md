@@ -1492,6 +1492,28 @@ The RFC 7622 identity migration keeps its `ACCESS EXCLUSIVE` lock on
 `api_operation_journal` on the migrator pool, counted exactly in
 `scripts/check-runtime-row-locks.py`.
 
+[Migration `0217`](../migrations/0217_blocklist_capabilities.sql) moves the
+XEP-0191 tables `blocked_jids`, `blocklist_revisions` and
+`blocklist_change_log` behind four runtime capabilities, and the runtime keeps
+only `SELECT` on the three tables. `northstar_blocklist_block`,
+`northstar_blocklist_unblock` and `northstar_blocklist_unblock_all` each take
+the runtime's two blocklist locks in the runtime's order (the owner's `users`
+row `FOR UPDATE`, refused for a disabled account, then the block policy
+advisory lock on the owner id), change the list, and when the list changed
+advance the owner's revision by one, journal exactly the changed patterns with
+their action and trim the journal to its last 10,000 revisions, all in the same
+call; a call that changes nothing journals nothing. A block counts the stored
+patterns and the new ones under those locks and refuses, changing nothing, when
+the list would pass 1,024 patterns, so a block that skipped the runtime's own
+locks still waits for a concurrent one and counts it.
+`northstar_blocked_jids_lock` replaces the runtime's `FOR SHARE` reads. The
+journal writer and the owner lock are `private` helpers, and the XEP-0227 import
+stores blocked patterns through the `private`
+`northstar_pie_import_blocked_jid`. The runtime still decides whether a
+stanza or a presence is blocked, the privacy and presence effects of a change
+and the order it pushes them in, and it passes the patterns, which the
+capabilities only check for length.
+
 The administrator checks of migrations `0201`, `0202`, `0209` and `0210` compare the
 actor the caller passes. Runtime can read administrator ids from `users`, so the checks
 stop caller mistakes but not a compromised runtime.

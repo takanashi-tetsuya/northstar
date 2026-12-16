@@ -4,44 +4,9 @@ use northstar_roster_application::blocklist_revisions::{
     BlocklistSnapshot,
 };
 use northstar_roster_core::RosterActor;
-use sqlx::{Postgres, Row, Transaction};
-use uuid::Uuid;
+use sqlx::Row;
 
 use super::super::PostgresBlockingRepository;
-
-pub(super) async fn append(
-    transaction: &mut Transaction<'_, Postgres>,
-    owner_id: Uuid,
-    action: &str,
-    changed: &[String],
-) -> Result<()> {
-    if changed.is_empty() {
-        return Ok(());
-    }
-    let revision: i64 = sqlx::query_scalar(
-        "INSERT INTO blocklist_revisions AS counter (owner_id, revision) VALUES ($1, 1)
-         ON CONFLICT (owner_id) DO UPDATE SET revision = counter.revision + 1
-         RETURNING revision",
-    )
-    .bind(owner_id)
-    .fetch_one(&mut **transaction)
-    .await?;
-    sqlx::query(
-        "INSERT INTO blocklist_change_log (owner_id, revision, action, patterns) VALUES ($1, $2, $3, $4)",
-    )
-    .bind(owner_id)
-    .bind(revision)
-    .bind(action)
-    .bind(changed)
-    .execute(&mut **transaction)
-    .await?;
-    sqlx::query("DELETE FROM blocklist_change_log WHERE owner_id = $1 AND revision <= $2 - 10000")
-        .bind(owner_id)
-        .bind(revision)
-        .execute(&mut **transaction)
-        .await?;
-    Ok(())
-}
 
 impl BlocklistRevisionRepository for PostgresBlockingRepository {
     async fn blocklist_snapshot(&self, actor: &RosterActor) -> Result<Option<BlocklistSnapshot>> {

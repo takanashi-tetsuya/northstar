@@ -195,15 +195,11 @@ impl PubSubOutboxRepository for PostgresPubSubRepository {
             for owner_id in &account_ids {
                 lock_pep_block_policy(&mut transaction, *owner_id).await?;
             }
-            let block_rows = sqlx::query(
-                "SELECT owner_id,blocked_jid FROM blocked_jids
-              WHERE owner_id=ANY($1)
-              ORDER BY owner_id,blocked_jid
-              FOR SHARE",
-            )
-            .bind(&account_ids)
-            .fetch_all(&mut *transaction)
-            .await?;
+            let block_rows =
+                sqlx::query("SELECT owner_id,blocked_jid FROM northstar_blocked_jids_lock($1)")
+                    .bind(&account_ids)
+                    .fetch_all(&mut *transaction)
+                    .await?;
             let mut blocks: HashMap<Uuid, Vec<String>> = HashMap::new();
             for row in block_rows {
                 blocks

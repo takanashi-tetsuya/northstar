@@ -672,10 +672,7 @@ impl PepSubscriptionMutationRepository for PostgresPubSubRepository {
             lock_pep_block_policy(&mut transaction, *block_owner).await?;
         }
         let block_rows = sqlx::query(
-            "SELECT owner_id,blocked_jid FROM blocked_jids
-              WHERE owner_id=ANY($1)
-              ORDER BY owner_id,blocked_jid
-              FOR SHARE",
+            "SELECT owner_id,blocked_jid FROM northstar_blocked_jids_lock($1)",
         )
         .bind(&block_owners)
         .fetch_all(&mut *transaction)

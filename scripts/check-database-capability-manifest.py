@@ -111,6 +111,7 @@ MIGRATIONS = {
     "0214": ROOT / "migrations/0214_mix_participant_capabilities.sql",
     "0215": ROOT / "migrations/0215_pubsub_node_capabilities.sql",
     "0216": ROOT / "migrations/0216_api_operation_capabilities.sql",
+    "0217": ROOT / "migrations/0217_blocklist_capabilities.sql",
     "0189": ROOT / "migrations/0189_admin_service_message_claim_purge_index.sql",
 }
 
@@ -234,7 +235,7 @@ REPLACEMENT_HARDENING_SUCCESSORS = {
 
 ROW = re.compile(
     r"^\s*\('([^']+\([^']*\))','(runtime|storage|command|private)',"
-    r"'(baseline-0111|0112|0113|0114|0126|0127|0128|0131|0144|0145|0146|0149|0150|0151|0153|0154|0155|0156|0157|0161|0162|0170|0171|0173|0174|0175|0176|0177|0178|0179|0180|0181|0182|0183|0184|0185|0187|0188|0193|0194|0196|0197|0198|0200|0201|0202|0203|0204|0206|0208|0209|0210|0211|0212|0213|0214|0215|0216)'\)[,;]\s*$",
+    r"'(baseline-0111|0112|0113|0114|0126|0127|0128|0131|0144|0145|0146|0149|0150|0151|0153|0154|0155|0156|0157|0161|0162|0170|0171|0173|0174|0175|0176|0177|0178|0179|0180|0181|0182|0183|0184|0185|0187|0188|0193|0194|0196|0197|0198|0200|0201|0202|0203|0204|0206|0208|0209|0210|0211|0212|0213|0214|0215|0216|0217)'\)[,;]\s*$",
     re.MULTILINE,
 )
 RELATION_ROW = re.compile(
@@ -1066,7 +1067,7 @@ by_workload = {
 }
 by_origin = {
     origin: {signature for signature, _, row_origin in rows if row_origin == origin}
-    for origin in ("baseline-0111", "0112", "0113", "0114", "0126", "0127", "0128", "0131", "0144", "0145", "0146", "0149", "0150", "0151", "0153", "0154", "0155", "0156", "0157", "0161", "0162", "0170", "0171", "0173", "0174", "0175", "0176", "0177", "0178", "0179", "0180", "0181", "0182", "0183", "0184", "0185", "0187", "0188", "0193", "0194", "0196", "0197", "0198", "0200", "0201", "0202", "0203", "0204", "0206", "0208", "0209", "0210", "0211", "0212", "0213", "0214", "0215", "0216")
+    for origin in ("baseline-0111", "0112", "0113", "0114", "0126", "0127", "0128", "0131", "0144", "0145", "0146", "0149", "0150", "0151", "0153", "0154", "0155", "0156", "0157", "0161", "0162", "0170", "0171", "0173", "0174", "0175", "0176", "0177", "0178", "0179", "0180", "0181", "0182", "0183", "0184", "0185", "0187", "0188", "0193", "0194", "0196", "0197", "0198", "0200", "0201", "0202", "0203", "0204", "0206", "0208", "0209", "0210", "0211", "0212", "0213", "0214", "0215", "0216", "0217")
 }
 
 # The table's CHECK constraint is what a live database enforces, so it must
@@ -1846,6 +1847,31 @@ if not ROSTER_PRESENCE_RUNTIME <= by_workload["runtime"]:
 if not ROSTER_PRESENCE_PRIVATE <= by_workload["private"]:
     fail("roster and presence import and identity capabilities must remain private")
 
+# Migration 0217: XEP-0191 blocklists.  Runtime keeps SELECT on blocked_jids,
+# blocklist_revisions and blocklist_change_log.  The journal and owner-lock
+# helpers are called only from the definer capabilities; the XEP-0227 import
+# runs as the migrator.
+BLOCKLIST_RUNTIME = {
+    "northstar_blocklist_block(uuid,text[])",
+    "northstar_blocklist_unblock(uuid,text[])",
+    "northstar_blocklist_unblock_all(uuid)",
+    "northstar_blocked_jids_lock(uuid[])",
+}
+BLOCKLIST_PRIVATE = {
+    "northstar_blocklist_journal_change(uuid,text,text[])",
+    "northstar_blocklist_lock_owner(uuid)",
+    "northstar_pie_import_blocked_jid(uuid,text)",
+}
+require_exact(
+    "blocklist capability introduction",
+    by_origin["0217"],
+    BLOCKLIST_RUNTIME | BLOCKLIST_PRIVATE,
+)
+if not BLOCKLIST_RUNTIME <= by_workload["runtime"]:
+    fail("blocklist capabilities must remain in the runtime capability partition")
+if not BLOCKLIST_PRIVATE <= by_workload["private"]:
+    fail("blocklist journal, lock and import capabilities must remain private")
+
 if "northstar_session_cleanup_live(int8)" not in by_origin["0114"]:
     fail("SM cleanup callable identity must retain its 0114 introduction origin")
 if "northstar_session_cleanup_live(int8)" not in by_workload["runtime"]:
@@ -2030,6 +2056,10 @@ for relation_name, expected_acl in {
     "roster_change_log": (True, False, False, False),
     "pending_presence_subscriptions": (True, False, False, False),
     "federated_presence_pending": (True, False, False, False),
+    # Migration 0217: blocklists and their journal are SELECT-only.
+    "blocked_jids": (True, False, False, False),
+    "blocklist_revisions": (True, False, False, False),
+    "blocklist_change_log": (True, False, False, False),
     # Migration 0213: API idempotency records and the admission capacity row
     # are SELECT-only.
     "api_idempotency_records": (True, False, False, False),

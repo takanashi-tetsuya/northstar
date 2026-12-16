@@ -1,4 +1,4 @@
-use super::MAX_BLOCKED_JIDS_PER_ACCOUNT;
+use super::super::MAX_BLOCKED_JIDS_PER_ACCOUNT;
 use crate::{
     privacy::read_communication_policies,
     roster::{blocking_match_candidates, roster_page_after},

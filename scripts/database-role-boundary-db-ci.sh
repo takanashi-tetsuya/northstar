@@ -7264,6 +7264,124 @@ PSQL
 [[ "$roster_presence_walk_ok" == $'t\nt\nt\nt\nt\nt\nt\nt\nt' ]] \
   || fail "0212 runtime roster and presence capabilities misbehaved: $roster_presence_walk_ok"
 
+# Migration 0217: runtime keeps SELECT on blocked_jids, blocklist_revisions
+# and blocklist_change_log and writes or locks them only through four pinned
+# capabilities.  The journal and owner-lock helpers are reachable only from
+# the definers, and the XEP-0227 import runs as the migrator.  Every probe
+# runs as runtime inside BEGIN ... ROLLBACK.
+blocklist_acl_ok=$(control_psql --dbname="$database_name" \
+  --tuples-only --no-align <<'PSQL'
+SELECT pg_catalog.count(*)=7
+   AND pg_catalog.bool_and(
+     routine.prosecdef
+     AND pg_catalog.pg_get_userbyid(routine.proowner)='northstar_migrator'
+     AND routine.proconfig=ARRAY['search_path=pg_catalog, public, pg_temp']::pg_catalog.text[]
+     AND routine.provolatile='v'
+     AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
+     AND pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
+         = (routine.oid IN (
+   'public.northstar_blocklist_block(uuid,text[])'::pg_catalog.regprocedure,
+   'public.northstar_blocklist_unblock(uuid,text[])'::pg_catalog.regprocedure,
+   'public.northstar_blocklist_unblock_all(uuid)'::pg_catalog.regprocedure,
+   'public.northstar_blocked_jids_lock(uuid[])'::pg_catalog.regprocedure))
+     AND NOT EXISTS (
+       SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
+        WHERE acl.grantee=0 OR (acl.grantee<>routine.proowner AND NOT (
+          pg_catalog.pg_get_userbyid(acl.grantee)='northstar_runtime'
+          AND acl.privilege_type='EXECUTE' AND NOT acl.is_grantable
+        ))
+     ))
+   AND (SELECT pg_catalog.bool_and(
+          pg_catalog.has_table_privilege('northstar_runtime',relation,'SELECT')
+          AND NOT pg_catalog.has_table_privilege('northstar_runtime',relation,
+                                                 'INSERT,UPDATE,DELETE,TRUNCATE'))
+          FROM pg_catalog.unnest(ARRAY['public.blocked_jids','public.blocklist_revisions',
+                                       'public.blocklist_change_log']) relation)
+  FROM pg_catalog.pg_proc routine
+ WHERE routine.oid IN (
+   'public.northstar_blocklist_block(uuid,text[])'::pg_catalog.regprocedure,
+   'public.northstar_blocklist_unblock(uuid,text[])'::pg_catalog.regprocedure,
+   'public.northstar_blocklist_unblock_all(uuid)'::pg_catalog.regprocedure,
+   'public.northstar_blocked_jids_lock(uuid[])'::pg_catalog.regprocedure,
+   'public.northstar_blocklist_journal_change(uuid,text,text[])'::pg_catalog.regprocedure,
+   'public.northstar_blocklist_lock_owner(uuid)'::pg_catalog.regprocedure,
+   'public.northstar_pie_import_blocked_jid(uuid,text)'::pg_catalog.regprocedure);
+PSQL
+)
+[[ "$blocklist_acl_ok" == 't' ]] \
+  || fail '0217 blocklist capabilities are not pinned definers, or a blocklist table is still writable'
+for blocklist_target in blocked_jids:owner_id blocklist_revisions:owner_id \
+    blocklist_change_log:owner_id; do
+  blocklist_relation=${blocklist_target%%:*}
+  blocklist_column=${blocklist_target#*:}
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime raw $blocklist_relation insertion" \
+    "INSERT INTO public.$blocklist_relation DEFAULT VALUES"
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime raw $blocklist_relation update" \
+    "UPDATE public.$blocklist_relation SET $blocklist_column=$blocklist_column WHERE false"
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime raw $blocklist_relation deletion" \
+    "DELETE FROM public.$blocklist_relation WHERE false"
+  for blocklist_lock_strength in 'KEY SHARE' 'SHARE' 'UPDATE'; do
+    expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+      "runtime direct $blocklist_relation FOR $blocklist_lock_strength" \
+      "SELECT 1 FROM public.$blocklist_relation WHERE false FOR $blocklist_lock_strength"
+  done
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime $blocklist_relation table lock" \
+    "BEGIN; LOCK TABLE public.$blocklist_relation IN ROW EXCLUSIVE MODE; ROLLBACK"
+done
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  "runtime private northstar_blocklist_journal_change" \
+  "SELECT public.northstar_blocklist_journal_change('11111111-1111-4111-8111-111111112091','block',ARRAY['x@ci.northstar.invalid'])"
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  "runtime private northstar_blocklist_lock_owner" \
+  "SELECT public.northstar_blocklist_lock_owner('11111111-1111-4111-8111-111111112091')"
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  "runtime private northstar_pie_import_blocked_jid" \
+  "SELECT public.northstar_pie_import_blocked_jid('11111111-1111-4111-8111-111111112091','x@ci.northstar.invalid')"
+control_psql --dbname="$database_name" --quiet <<'PSQL'
+INSERT INTO public.users(id,username,password_hash) VALUES
+  ('11111111-1111-4111-8111-111111112091','northstar_ci_blocklist_a','ci-only-placeholder'),
+  ('11111111-1111-4111-8111-111111112092','northstar_ci_blocklist_b','ci-only-placeholder');
+UPDATE public.users SET is_disabled=TRUE WHERE id='11111111-1111-4111-8111-111111112092';
+PSQL
+blocklist_walk_ok=$(psql_as "$runtime_role" "$runtime_password" \
+  --quiet --tuples-only --no-align <<'PSQL'
+BEGIN;
+SELECT (SELECT revision=1 AND changed=ARRAY['a@ci.northstar.invalid','b@ci.northstar.invalid'] FROM public.northstar_blocklist_block('11111111-1111-4111-8111-111111112091',ARRAY['b@ci.northstar.invalid','a@ci.northstar.invalid','a@ci.northstar.invalid']))
+   AND (SELECT revision=1 AND changed=ARRAY[]::text[] FROM public.northstar_blocklist_block('11111111-1111-4111-8111-111111112091',ARRAY['a@ci.northstar.invalid']))
+   AND (SELECT pg_catalog.count(*) FROM public.northstar_blocklist_block('11111111-1111-4111-8111-111111112091',ARRAY[]::text[]))=0
+   AND (SELECT pg_catalog.count(*) FROM public.northstar_blocklist_block('11111111-1111-4111-8111-111111112091',ARRAY[NULL]::text[]))=0
+   AND (SELECT pg_catalog.count(*) FROM public.northstar_blocklist_block('11111111-1111-4111-8111-111111112092',ARRAY['a@ci.northstar.invalid']))=0
+   AND (SELECT pg_catalog.count(*) FROM public.northstar_blocklist_block('00000000-0000-0000-0000-000000002090',ARRAY['a@ci.northstar.invalid']))=0;
+SELECT (SELECT pg_catalog.count(*) FROM public.northstar_blocklist_block('11111111-1111-4111-8111-111111112091',
+          (SELECT pg_catalog.array_agg('q' || n || '@ci.northstar.invalid') FROM pg_catalog.generate_series(1,1023) n)))=0;
+SELECT (SELECT revision=2 AND pg_catalog.cardinality(changed)=1022 FROM public.northstar_blocklist_block('11111111-1111-4111-8111-111111112091',
+          (SELECT pg_catalog.array_agg('q' || n || '@ci.northstar.invalid') FROM pg_catalog.generate_series(1,1022) n)))
+;
+SELECT pg_catalog.count(*)=1024 FROM public.blocked_jids WHERE owner_id='11111111-1111-4111-8111-111111112091';
+SELECT (SELECT pg_catalog.count(*) FROM public.northstar_blocked_jids_lock(ARRAY['11111111-1111-4111-8111-111111112091']::uuid[]))=1024
+   AND (SELECT pg_catalog.count(*) FROM public.northstar_blocked_jids_lock(ARRAY[NULL]::uuid[]))=0;
+SELECT (SELECT revision=3 AND changed=ARRAY['a@ci.northstar.invalid'] FROM public.northstar_blocklist_unblock('11111111-1111-4111-8111-111111112091',ARRAY['a@ci.northstar.invalid','zz@ci.northstar.invalid']))
+   AND (SELECT revision=3 AND changed=ARRAY[]::text[] FROM public.northstar_blocklist_unblock('11111111-1111-4111-8111-111111112091',ARRAY['a@ci.northstar.invalid']))
+   AND (SELECT revision=4 AND pg_catalog.cardinality(changed)=1023 FROM public.northstar_blocklist_unblock_all('11111111-1111-4111-8111-111111112091'))
+   AND (SELECT revision=4 AND changed=ARRAY[]::text[] FROM public.northstar_blocklist_unblock_all('11111111-1111-4111-8111-111111112091'))
+   AND (SELECT pg_catalog.count(*) FROM public.northstar_blocklist_unblock_all('11111111-1111-4111-8111-111111112092'))=0;
+SELECT pg_catalog.array_agg(action ORDER BY revision)=ARRAY['block','block','unblock','unblock-all']
+   AND pg_catalog.max(revision)=(SELECT revision FROM public.blocklist_revisions WHERE owner_id='11111111-1111-4111-8111-111111112091')
+  FROM public.blocklist_change_log WHERE owner_id='11111111-1111-4111-8111-111111112091';
+ROLLBACK;
+PSQL
+)
+[[ "$blocklist_walk_ok" == $'t\nt\nt\nt\nt\nt\nt' ]] \
+  || fail "0217 runtime blocklist capabilities misbehaved: $blocklist_walk_ok"
+
+
+
 # Migration 0214: runtime keeps SELECT on mix_participant_identities,
 # mix_participants, mix_subscriptions, mix_participant_preferences and
 # mix_registered_nicks and writes or locks them only through nine pinned

@@ -756,6 +756,14 @@ for roster_capability in 'FROM northstar_roster_item_set_mix($1,$2,$3,$4)' \
   require_module_literal crates/contexts/room/northstar-room-postgres/src/mix.rs "$roster_capability" \
     'MIX roster mutation does not use the roster item capability'
 done
+# Migration 0217: blocklists change only through the capabilities that count
+# the quota under the block locks and journal the change in one call.
+for blocklist_capability in 'FROM northstar_blocklist_block($1,$2)' \
+    'FROM northstar_blocklist_unblock($1,$2)' \
+    'FROM northstar_blocklist_unblock_all($1)'; do
+  require_module_literal crates/contexts/roster/northstar-roster-postgres/src/roster/blocking/mutation.rs "$blocklist_capability" \
+    'blocklist mutation does not use the blocklist capability'
+done
 require_module_literal crates/contexts/auth/northstar-auth-postgres/src/omemo_recovery.rs 'SELECT northstar_omemo_recovery_consume($1,$2,$3,$4,$5,$6)' \
   'OMEMO recovery consume does not use its typed capability'
 require_literal "$project_dir/migrations/0178_omemo_recovery_capabilities.sql" \

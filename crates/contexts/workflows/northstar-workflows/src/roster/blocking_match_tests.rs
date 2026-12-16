@@ -138,6 +138,13 @@ async fn blocking_is_atomic_bounded_and_indexed_in_postgresql() {
     .execute(&pool)
     .await
     .unwrap();
+    // Blocklist changes go through the migration 0217 capabilities.
+    sqlx::raw_sql(include_str!(
+        "../../../../../../migrations/0217_blocklist_capabilities.sql"
+    ))
+    .execute(&pool)
+    .await
+    .unwrap();
     let owner_id = Uuid::new_v4();
     sqlx::query("INSERT INTO users(id, username) VALUES($1, 'alice')")
         .bind(owner_id)

@@ -14,7 +14,7 @@ CREATE TEMPORARY TABLE northstar_capability_manifest (
   workload pg_catalog.text NOT NULL
     CHECK (workload IN ('runtime','storage','command','private')),
   origin pg_catalog.text NOT NULL
-    CHECK (origin IN ('baseline-0111','0112','0113','0114','0126','0127','0128','0131','0144','0145','0146','0149','0150','0151','0153','0154','0155','0156','0157','0161','0162','0170','0171','0173','0174','0175','0176','0177','0178','0179','0180','0181','0182','0183','0184','0185','0187','0188','0193','0194','0196','0197','0198','0200','0201','0202','0203','0204','0206','0208','0209','0210','0211','0212','0213','0214','0215','0216'))
+    CHECK (origin IN ('baseline-0111','0112','0113','0114','0126','0127','0128','0131','0144','0145','0146','0149','0150','0151','0153','0154','0155','0156','0157','0161','0162','0170','0171','0173','0174','0175','0176','0177','0178','0179','0180','0181','0182','0183','0184','0185','0187','0188','0193','0194','0196','0197','0198','0200','0201','0202','0203','0204','0206','0208','0209','0210','0211','0212','0213','0214','0215','0216','0217'))
 );
 
 INSERT INTO pg_temp.northstar_capability_manifest(signature,workload,origin)
@@ -536,7 +536,14 @@ VALUES
   ('northstar_api_operation_target_succeed(uuid,uuid,uuid,jsonb)','runtime','0216'),
   ('northstar_api_operation_target_mark_indeterminate(uuid,uuid,uuid,uuid,uuid,uuid,text,jsonb)','runtime','0216'),
   ('northstar_api_operation_target_cancel_acknowledge(uuid,uuid,uuid)','runtime','0216'),
-  ('northstar_api_operation_target_reconcile(uuid,uuid,int8,bool,jsonb,text)','runtime','0216');
+  ('northstar_api_operation_target_reconcile(uuid,uuid,int8,bool,jsonb,text)','runtime','0216'),
+  ('northstar_blocklist_block(uuid,text[])','runtime','0217'),
+  ('northstar_blocklist_unblock(uuid,text[])','runtime','0217'),
+  ('northstar_blocklist_unblock_all(uuid)','runtime','0217'),
+  ('northstar_blocked_jids_lock(uuid[])','runtime','0217'),
+  ('northstar_blocklist_journal_change(uuid,text,text[])','private','0217'),
+  ('northstar_blocklist_lock_owner(uuid)','private','0217'),
+  ('northstar_pie_import_blocked_jid(uuid,text)','private','0217');
 
 -- Complete, positive table-level privilege manifest for the runtime login.
 -- Every final public application table (plus sqlx's ledger) appears exactly
@@ -575,7 +582,7 @@ VALUES
   ('muc_rooms',TRUE,FALSE,FALSE,FALSE,'0001'),
   ('audit_log',TRUE,TRUE,FALSE,FALSE,'0001'),
   ('pending_presence_subscriptions',TRUE,FALSE,FALSE,FALSE,'0002'),
-  ('blocked_jids',TRUE,TRUE,TRUE,TRUE,'0003'),
+  ('blocked_jids',TRUE,FALSE,FALSE,FALSE,'0003'),
   ('muc_affiliations',TRUE,FALSE,FALSE,FALSE,'0004'),
   ('muc_messages',TRUE,FALSE,FALSE,FALSE,'0004'),
   ('upload_slots',FALSE,FALSE,FALSE,FALSE,'0005'),
@@ -593,8 +600,8 @@ VALUES
   ('pubsub_affiliations',TRUE,TRUE,TRUE,TRUE,'0014'),
   ('pubsub_subscriptions',TRUE,TRUE,TRUE,TRUE,'0014'),
   ('roster_change_log',TRUE,FALSE,FALSE,FALSE,'0018'),
-  ('blocklist_revisions',TRUE,TRUE,TRUE,FALSE,'0165'),
-  ('blocklist_change_log',TRUE,TRUE,FALSE,TRUE,'0165'),
+  ('blocklist_revisions',TRUE,FALSE,FALSE,FALSE,'0165'),
+  ('blocklist_change_log',TRUE,FALSE,FALSE,FALSE,'0165'),
   ('s2s_outbox',TRUE,TRUE,TRUE,TRUE,'0019'),
   ('mam_preferences',TRUE,FALSE,FALSE,FALSE,'0025'),
   ('mam_preference_jids',TRUE,FALSE,FALSE,FALSE,'0025'),

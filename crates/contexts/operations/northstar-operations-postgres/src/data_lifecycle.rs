@@ -267,8 +267,8 @@ pub(super) async fn require_admin(
     Ok(())
 }
 
-/// Take one of the administrator-only SHARE barriers (migrations 0201 and
-/// 0202). The
+/// Take one of the administrator-only SHARE barriers (migrations 0201, 0202
+/// and 0208). The
 /// capability itself checks that the actor is an enabled administrator, so a
 /// caller that skipped `require_admin` still takes no lock.
 pub(super) async fn admin_share_barrier(
@@ -285,6 +285,9 @@ pub(super) async fn admin_share_barrier(
         }
         AdminShareBarrier::MucArchive => "SELECT northstar_muc_archive_lock_table_share($1)",
         AdminShareBarrier::AuditLog => "SELECT northstar_audit_log_lock_table_share($1)",
+        AdminShareBarrier::ReportEvidence => {
+            "SELECT northstar_abuse_report_evidence_lock_table_share($1)"
+        }
     };
     let locked: Option<bool> = sqlx::query_scalar(statement)
         .bind(actor_id)
@@ -303,6 +306,7 @@ pub(super) enum AdminShareBarrier {
     MucArchive,
     OfflineMessages,
     AuditLog,
+    ReportEvidence,
 }
 
 pub(super) fn hex(bytes: &[u8]) -> String {

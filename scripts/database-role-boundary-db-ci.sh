@@ -6360,6 +6360,115 @@ PSQL
 [[ "$pep_walk_ok" == $'t\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt' ]] \
   || fail "0206 runtime PEP capabilities misbehaved: $pep_walk_ok"
 
+# Migration 0208: runtime keeps SELECT on abuse_reports, abuse_report_evidence
+# and abuse_appeals and writes or locks them only through eight pinned
+# capabilities; three more (the purge predicate and the RFC 7622 identity
+# lock and rewrite) are private to the migration role.  Every probe runs as
+# runtime inside BEGIN ... ROLLBACK.
+abuse_report_acl_ok=$(control_psql --dbname="$database_name" \
+  --tuples-only --no-align <<'PSQL'
+SELECT pg_catalog.count(*)=11
+   AND pg_catalog.bool_and(
+     routine.prosecdef
+     AND pg_catalog.pg_get_userbyid(routine.proowner)='northstar_migrator'
+     AND routine.proconfig=ARRAY['search_path=pg_catalog, public, pg_temp']::pg_catalog.text[]
+     AND routine.provolatile=CASE WHEN routine.proname='northstar_abuse_moderation_purge_eligible'
+                                  THEN 's' ELSE 'v' END
+     AND pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
+         = (routine.proname NOT IN ('northstar_abuse_moderation_purge_eligible',
+                                    'northstar_abuse_report_identity_lock',
+                                    'northstar_abuse_report_identity_rewrite'))
+     AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
+     AND NOT EXISTS (
+       SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
+        WHERE acl.grantee=0 OR (acl.grantee<>routine.proowner AND NOT (
+          pg_catalog.pg_get_userbyid(acl.grantee)='northstar_runtime'
+          AND acl.privilege_type='EXECUTE' AND NOT acl.is_grantable
+        ))
+     ))
+   AND (SELECT pg_catalog.bool_and(
+          pg_catalog.has_table_privilege('northstar_runtime',relation,'SELECT')
+          AND NOT pg_catalog.has_table_privilege('northstar_runtime',relation,
+                                                 'INSERT,UPDATE,DELETE,TRUNCATE'))
+          FROM pg_catalog.unnest(ARRAY['public.abuse_reports','public.abuse_report_evidence',
+                                       'public.abuse_appeals']) relation)
+  FROM pg_catalog.pg_proc routine
+ WHERE routine.oid IN (
+   'public.northstar_abuse_report_create(uuid,uuid,text,text,text,uuid[],text[],text[],uuid)'::pg_catalog.regprocedure,
+   'public.northstar_abuse_appeal_create(uuid,uuid,uuid,text,uuid)'::pg_catalog.regprocedure,
+   'public.northstar_abuse_moderation_update(text,uuid,uuid,text,text,uuid)'::pg_catalog.regprocedure,
+   'public.northstar_abuse_moderation_purge_eligible(uuid,int8)'::pg_catalog.regprocedure,
+   'public.northstar_abuse_moderation_purge_candidates(int8,int8)'::pg_catalog.regprocedure,
+   'public.northstar_abuse_moderation_purge_delete(int8,uuid[])'::pg_catalog.regprocedure,
+   'public.northstar_abuse_report_evidence_lock_table_share(uuid)'::pg_catalog.regprocedure,
+   'public.northstar_abuse_report_evidence_lock_record(uuid)'::pg_catalog.regprocedure,
+   'public.northstar_abuse_report_key_share(uuid)'::pg_catalog.regprocedure,
+   'public.northstar_abuse_report_identity_lock()'::pg_catalog.regprocedure,
+   'public.northstar_abuse_report_identity_rewrite(uuid[],text[],uuid[],text[])'::pg_catalog.regprocedure);
+PSQL
+)
+[[ "$abuse_report_acl_ok" == 't' ]] \
+  || fail '0208 abuse report capabilities are not pinned definers, or a report table is still writable'
+for abuse_relation in abuse_reports abuse_report_evidence abuse_appeals; do
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime raw $abuse_relation insertion" \
+    "INSERT INTO public.$abuse_relation DEFAULT VALUES"
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime raw $abuse_relation update" \
+    "UPDATE public.$abuse_relation SET id=id WHERE false"
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime raw $abuse_relation deletion" \
+    "DELETE FROM public.$abuse_relation WHERE false"
+  for abuse_row_lock_strength in 'KEY SHARE' 'SHARE' 'UPDATE'; do
+    expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+      "runtime direct $abuse_relation FOR $abuse_row_lock_strength" \
+      "SELECT 1 FROM public.$abuse_relation WHERE false FOR $abuse_row_lock_strength"
+  done
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime $abuse_relation table lock" \
+    "BEGIN; LOCK TABLE public.$abuse_relation IN SHARE MODE; ROLLBACK"
+done
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime abuse report identity lock' \
+  'BEGIN; SELECT public.northstar_abuse_report_identity_lock(); ROLLBACK'
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime abuse report identity rewrite' \
+  "SELECT public.northstar_abuse_report_identity_rewrite('{}','{}','{}','{}')"
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime abuse moderation purge predicate' \
+  "SELECT public.northstar_abuse_moderation_purge_eligible('00000000-0000-0000-0000-000000000208',0)"
+abuse_report_walk_ok=$(psql_as "$runtime_role" "$runtime_password" \
+  --quiet --tuples-only --no-align <<'PSQL'
+BEGIN;
+SELECT public.northstar_abuse_report_create('00000000-0000-0000-0000-000000000012','00000000-0000-0000-0000-000000000208','peer@ci.northstar.invalid','spam','',ARRAY['00000000-0000-0000-0000-000000000209']::uuid[],ARRAY['peer@ci.northstar.invalid/ci'],ARRAY['body'],NULL) IS FALSE
+   AND public.northstar_abuse_report_create('00000000-0000-0000-0000-000000000012','00000000-0000-0000-0000-000000000208','peer@ci.northstar.invalid','bogus','',ARRAY['00000000-0000-0000-0000-000000000209']::uuid[],ARRAY['peer@ci.northstar.invalid/ci'],ARRAY['body'],NULL) IS NULL;
+SELECT public.northstar_abuse_appeal_create('00000000-0000-0000-0000-000000000208','00000000-0000-0000-0000-000000000012','00000000-0000-0000-0000-000000000210','A reason that is long enough.',NULL) IS FALSE
+   AND public.northstar_abuse_appeal_create('00000000-0000-0000-0000-000000000208','00000000-0000-0000-0000-000000000012','00000000-0000-0000-0000-000000000210','short',NULL) IS NULL;
+SELECT (SELECT outcome FROM public.northstar_abuse_moderation_update('report','00000000-0000-0000-0000-000000000208','00000000-0000-0000-0000-000000000012','reviewing','',NULL))='not_found'
+   AND NOT EXISTS (SELECT 1 FROM public.northstar_abuse_moderation_update('report','00000000-0000-0000-0000-000000000208','00000000-0000-0000-0000-000000000211','reviewing','',NULL));
+SELECT pg_catalog.count(*)=1 FROM public.audit_log
+ WHERE action='admin.report.update' AND target='00000000-0000-0000-0000-000000000208'
+   AND details->>'outcome'='not_found';
+SELECT public.northstar_abuse_moderation_purge_delete(0,ARRAY[]::uuid[])=0
+   AND public.northstar_abuse_moderation_purge_delete(0,ARRAY[NULL]::uuid[]) IS NULL
+   AND (SELECT pg_catalog.count(*) FROM public.northstar_abuse_moderation_purge_candidates(-1,1))=0;
+SELECT pg_catalog.count(*)>=0 FROM public.northstar_abuse_moderation_purge_candidates(0,1);
+SELECT (SELECT pg_catalog.count(*) FROM public.northstar_abuse_report_evidence_lock_record('00000000-0000-0000-0000-000000000209'))=0
+   AND (SELECT pg_catalog.count(*) FROM public.northstar_abuse_report_key_share('00000000-0000-0000-0000-000000000208'))=0
+   AND public.northstar_abuse_report_evidence_lock_table_share('00000000-0000-0000-0000-000000000211') IS FALSE
+   AND public.northstar_abuse_report_evidence_lock_table_share(NULL) IS NULL;
+SELECT public.northstar_abuse_report_evidence_lock_table_share('00000000-0000-0000-0000-000000000012');
+SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_locks
+                WHERE pid=pg_catalog.pg_backend_pid() AND mode='ShareLock' AND granted
+                  AND relation='public.abuse_report_evidence'::pg_catalog.regclass);
+ROLLBACK;
+PSQL
+)
+[[ "$abuse_report_walk_ok" == $'t\nt\nt\nt\nt\nt\nt\nt\nt' ]] \
+  || fail "0208 runtime abuse report capabilities misbehaved: $abuse_report_walk_ok"
+
 # Migration 0162: PostgreSQL demands UPDATE for every row-locking clause, so
 # the runtime login must still be denied each direct account lock while the
 # three fixed-strength capabilities take exactly that lock on exactly the

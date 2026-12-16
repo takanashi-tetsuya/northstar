@@ -61,7 +61,8 @@
   以 migration 0202 把 MUC 第一片的 8 張表移到 40 個 capability，runtime 對這些表只保留 `SELECT`（5.64）。S69
   以 migration 0203 把叢集 MUC 的操作日誌與 outbox 一族 7 張表移到 15 個 capability，runtime 只保留 `SELECT`（5.65）。S70
   以 migration 0204 把 `cluster_muc_occupancies` 移到 21 個 capability，runtime 只保留 `SELECT`，MUC 的表全部完成；0205 依審查修正加入的容量鎖與設定套用時的 outcast 撤銷（5.66）。S71
-  以 migration 0206 把 `pep_nodes`、`pep_items` 與 `pep_subscriptions` 移到 16 個 capability，runtime 只保留 `SELECT`；0207 依審查讓插入訂閱與 runtime 取同一把節點鎖（5.67）。
+  以 migration 0206 把 `pep_nodes`、`pep_items` 與 `pep_subscriptions` 移到 16 個 capability，runtime 只保留 `SELECT`；0207 依審查讓插入訂閱與 runtime 取同一把節點鎖（5.67）。S72
+  以 migration 0208 把 `abuse_reports`、`abuse_report_evidence` 與 `abuse_appeals` 移到 11 個 capability，runtime 只保留 `SELECT`（5.68）。
 - 語義退出：C1（PubSub/PEP）16 項發現全部關閉（S44 的 8 項、S46 的 8 項），C2（Archive/MAM）15 項
   全部關閉：S45 修正 10 項、C2-12（良性競態）以測試固定並維持現狀，S47 依使用者的產品決策實作其餘 4 項（C2-08、09、10、
   13）。聯邦 MUC MAM 統一格式的對端互通證據留在 K 的 `EXT-FEDERATION`。D 從 room 開始：S48 審計 C3（MUC）與 C4
@@ -119,6 +120,7 @@
 | S69 | G 的叢集 MUC 第二片之一（migration 0203）：`cluster_muc_operations`、`cluster_muc_event_outbox`、`cluster_muc_event_delivery_items`、`cluster_muc_event_dead_letters`、`cluster_muc_outbox_capacity`、`cluster_muc_room_outbox_capacity` 與 `cluster_muc_dead_letter_capacity` 改經 15 個 capability（3 個私有），runtime 對這 7 張表只保留 `SELECT`；操作日誌只接受已配置的事件，outbox 核對摘要、分片與操作，結算要求有效的 claim token 與租約；新增叢集管理員批次清除 outcast 保留暱稱的回歸測試 |
 | S70 | G 的叢集 MUC 第二片之二（migration 0204）：`cluster_muc_occupancies` 改經 21 個 capability（1 個私有），runtime 只保留 `SELECT`；加入房間以持久 affiliation、房間設定與容量、已配置的 occupancy epoch 為準，續約、轉移、改暱稱與過期只作用於擁有節點的那一列，整房撤銷要求操作紀錄；migration 0205 依審查讓加入以 `FOR UPDATE` 鎖住房間再計算容量，設定套用時撤銷 outcast |
 | S71 | G 的 PubSub／PEP 第一片（migration 0206、0207）：`pep_nodes`、`pep_items` 與 `pep_subscriptions` 改經 16 個 capability，runtime 只保留 `SELECT`；建立、設定、發佈與訂閱要求擁有者是啟用中的帳號，發佈只在節點設定保存項目時寫入並裁到 `max_items`，綁定只接受與 JID localpart 相符且啟用中的本地帳號，每個節點最多 10,000 個訂閱，名冊撤銷由 `roster_items` 推導；節點與儲存配額、存取判定仍在 runtime；0207 依審查讓插入訂閱自己取節點的 audience advisory lock |
+| S72 | G 的反濫用第一片（migration 0208）：`abuse_reports`、`abuse_report_evidence` 與 `abuse_appeals` 改經 11 個 capability（3 個私有），runtime 只保留 `SELECT`；檢舉要求啟用中的檢舉者，證據的雜湊、來源與時間由檢舉者看得到的封存列推導，申訴要求啟用中的原檢舉者，審核依狀態轉移並稽核每次嘗試，清除保留兩個陳述式；解析 stanza 與證據和被檢舉 JID 的關聯仍在 runtime |
 
 ## 4. 待辦總表
 
@@ -327,6 +329,7 @@ BOSH 回應圍欄（WP-898）、離線佇列（WP-899）與個人封存（WP-900
 第二片之一（WP-914）：`cluster_muc_operations`、`cluster_muc_event_outbox`、`cluster_muc_event_delivery_items`、`cluster_muc_event_dead_letters`、`cluster_muc_outbox_capacity`、`cluster_muc_room_outbox_capacity` 與 `cluster_muc_dead_letter_capacity` 改經 migration 0203 的 15 個 capability，runtime 只保留 `SELECT`。
 S70（5.66）完成叢集 MUC 第二片之二（WP-915）：`cluster_muc_occupancies` 改經 migration 0204 的 21 個 capability，runtime 只保留 `SELECT`；0205（WP-916）修正加入的容量鎖與設定套用時的 outcast 撤銷。
 S71（5.67）完成 PubSub／PEP 第一片（WP-917）：`pep_nodes`、`pep_items` 與 `pep_subscriptions` 改經 migration 0206 的 16 個 capability，runtime 只保留 `SELECT`；節點與儲存配額、存取判定仍在 runtime；0207（WP-918）讓插入訂閱自己取節點的 audience advisory lock，訂閱上限不再能並行超過。
+S72（5.68）完成反濫用第一片（WP-950）：`abuse_reports`、`abuse_report_evidence` 與 `abuse_appeals` 改經 migration 0208 的 11 個 capability，runtime 只保留 `SELECT`；解析 stanza、證據與被檢舉 JID 的關聯及 client message id 的比對仍在 runtime。
 
 下一步依序：PubSub 核心 7 張表（0208）與事件 outbox 5 張表（0209）；之後是 MIX 其餘約 25
 張表（兩到三片）、名冊／presence／隱私，最後評估 abuse、API 冪等與操作、叢集、容量、S2S outbox 與執行期設定。評估時列入候選工作：管理員專屬 capability 綁定 REST 管理員的 API session bearer（比照 0174 的 digest 驗證），並以 FOR KEY SHARE 鎖住 actor 列。每片最多約

@@ -1,35 +1,6 @@
 use super::*;
 
 #[test]
-fn terminal_moderation_states_cannot_be_silently_reopened() {
-    assert!(valid_moderation_transition(
-        ModerationKind::Report,
-        "submitted",
-        "reviewing"
-    ));
-    assert!(valid_moderation_transition(
-        ModerationKind::Appeal,
-        "reviewing",
-        "upheld"
-    ));
-    assert!(!valid_moderation_transition(
-        ModerationKind::Report,
-        "closed",
-        "submitted"
-    ));
-    assert!(!valid_moderation_transition(
-        ModerationKind::Appeal,
-        "denied",
-        "reviewing"
-    ));
-    assert!(!valid_moderation_transition(
-        ModerationKind::Report,
-        "closed",
-        "closed"
-    ));
-}
-
-#[test]
 fn plaintext_evidence_uses_archive_body_and_omemo_is_explicitly_unverified() {
     let plaintext = "<message xmlns='jabber:client' from='peer@example.test/phone'><body>server copy</body></message>";
     let (_, body, source) = evidence_from_archive(plaintext, false, "forged copy").unwrap();

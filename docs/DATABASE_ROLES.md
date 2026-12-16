@@ -1286,6 +1286,32 @@ serialize and cannot both pass the 10,000-subscription limit. Binding a local
 account compares only the JID's localpart with `users.username`: the database
 does not know the local domain, so the domain check stays in the runtime.
 
-The administrator checks of migrations `0201` and `0202` compare the actor the
-caller passes. Runtime can read administrator ids from `users`, so the checks
+[Migration `0208`](../migrations/0208_abuse_report_capabilities.sql) moves
+`abuse_reports`, `abuse_report_evidence` and `abuse_appeals` behind eleven
+capabilities, eight granted to the runtime and three private, and the runtime
+keeps only `SELECT` on the three tables. `northstar_abuse_report_create`
+requires an enabled reporter, locks every archived message the reporter still
+sees (not retracted, not hidden by a personal display change) and derives each
+evidence row's hash, source, client message id and time from that row, so the
+runtime supplies only the parsed sender and body snapshots. Appeals require an
+enabled appellant who filed the report, a decided report and no earlier
+appeal. `northstar_abuse_moderation_update` returns an empty set unless the
+actor is an enabled administrator, applies the report and appeal state rules
+and writes an audit row for every attempt, including `not_found` and
+`invalid_transition`. Purge keeps its two statements:
+`northstar_abuse_moderation_purge_candidates` locks candidates with
+`SKIP LOCKED`, and `northstar_abuse_moderation_purge_delete` locks them again
+and deletes only the rows that are still eligible. The legal-hold and
+held-record export paths lock evidence through
+`northstar_abuse_report_evidence_lock_table_share`,
+`northstar_abuse_report_evidence_lock_record` and
+`northstar_abuse_report_key_share`. The identity migration's table lock and
+JID rewrite (`northstar_abuse_report_identity_lock`,
+`northstar_abuse_report_identity_rewrite`) and the shared eligibility
+predicate are private to the migrator. Parsing the archived stanza, matching
+the evidence to the reported JID and checking the client message id stay in
+the runtime.
+
+The administrator checks of migrations `0201`, `0202` and `0208` compare the
+actor the caller passes. Runtime can read administrator ids from `users`, so the checks
 stop caller mistakes but not a compromised runtime.

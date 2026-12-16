@@ -2975,6 +2975,32 @@ if [ "$(grep -c '^CREATE OR REPLACE FUNCTION ' "$pep_subscription_fix_migration"
     exit 1
 fi
 echo "migration 0207 serializes PEP subscription inserts on the node's audience lock"
+# Migration 0208 moves every runtime write and lock on abuse reports, report
+# evidence and appeals behind SECURITY DEFINER capabilities.  It only adds
+# functions.
+abuse_report_migration="migrations/0208_abuse_report_capabilities.sql"
+for required_fragment in \
+    'WHERE account.id = requested_reporter AND NOT account.is_disabled' \
+    "pg_catalog.sha256(pg_catalog.convert_to(ma.stanza, 'UTF8'))," \
+    "AND report.status IN ('actioned', 'rejected', 'closed')" \
+    'WHERE actor.id = requested_actor AND actor.is_admin AND NOT actor.is_disabled' \
+    'FOR UPDATE OF report SKIP LOCKED;' \
+    'AND northstar_abuse_moderation_purge_eligible(report.id, retention_days)' \
+    'LOCK TABLE abuse_report_evidence IN SHARE MODE;' \
+    "'ALTER FUNCTION %I.%s SECURITY DEFINER SET search_path TO pg_catalog, %I, pg_temp'" \
+    "'REVOKE ALL ON FUNCTION %I.%s FROM PUBLIC'"
+do
+    if ! grep -Fq -- "$required_fragment" "$abuse_report_migration"; then
+        echo "migration 0208 is missing: $required_fragment" >&2
+        exit 1
+    fi
+done
+if [ "$(grep -c '^CREATE FUNCTION ' "$abuse_report_migration")" -ne 11 ] \
+    || grep -Eiq '^[[:space:]]*(GRANT|TRUNCATE|DROP|CREATE[[:space:]]+(OR[[:space:]]+REPLACE|TABLE|TRIGGER|INDEX))\b|ALTER[[:space:]]+TABLE\b' "$abuse_report_migration"; then
+    echo "migration 0208 must only add the eleven abuse report capabilities" >&2
+    exit 1
+fi
+echo "migration 0208 adds the eleven abuse report capabilities"
 
 # Versions 0001-0013 form the published 0.1.0 baseline that predates the 0.2.0
 # development line. They are immutable: SQLx will reject changed content in an

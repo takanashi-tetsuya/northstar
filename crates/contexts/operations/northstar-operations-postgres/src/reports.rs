@@ -1,8 +1,6 @@
-use anyhow::Result;
+use anyhow::{Context, Result};
 use northstar_auth_core as auth;
 pub use northstar_operations_application::reports::ReportEvidenceInput;
-use northstar_time::{DateTime, Utc};
-use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 use sqlx::Row;
 use std::collections::{HashMap, HashSet};
@@ -57,55 +55,6 @@ pub async fn moderation_counts_in_tx(
     Ok((pending_reports, pending_appeals, active_invitations))
 }
 
-/// The eligibility of a completed moderation case for purge, over
-/// `abuse_reports AS report` left-joined to the reporter's
-/// `user_retention_policies AS policy`, with `$1` the deployment retention
-/// ceiling in days. A literal macro keeps both purge statements on one
-/// predicate and visible to the SQL literal gates.
-macro_rules! moderation_purge_eligible {
-    () => {
-        "report.status IN ('actioned','rejected','closed')
-          AND report.resolved_at IS NOT NULL
-          AND COALESCE(
-                policy.moderation_evidence_days,NULLIF($1::BIGINT,0)
-              ) IS NOT NULL
-          AND report.resolved_at < clock_timestamp() - (
-                COALESCE(
-                    policy.moderation_evidence_days,NULLIF($1::BIGINT,0)
-                )::BIGINT * INTERVAL '1 day')
-          AND NOT EXISTS (
-              SELECT 1 FROM abuse_appeals AS appeal
-              WHERE appeal.report_id=report.id
-                AND (
-                    appeal.status IN ('submitted','reviewing')
-                    OR appeal.resolved_at IS NULL
-                    OR appeal.resolved_at >= clock_timestamp() - (
-                        COALESCE(
-                            policy.moderation_evidence_days,NULLIF($1::BIGINT,0)
-                        )::BIGINT * INTERVAL '1 day')
-                )
-          )
-          AND NOT EXISTS (
-              SELECT 1 FROM legal_holds hold
-               WHERE hold.released_at IS NULL AND (
-                   EXISTS (
-                       SELECT 1 FROM legal_hold_scopes scope_link
-                        WHERE scope_link.hold_id=hold.id
-                          AND scope_link.scope_type='report_evidence_report'
-                          AND scope_link.subject_id=report.id
-                   )
-                   OR EXISTS (
-                       SELECT 1 FROM abuse_report_evidence evidence
-                       JOIN legal_hold_report_evidence exact_link
-                         ON exact_link.evidence_id=evidence.id
-                        AND exact_link.hold_id=hold.id
-                        WHERE evidence.report_id=report.id
-                   )
-               )
-          )"
-    };
-}
-
 /// Purge a bounded batch of completed moderation cases. Evidence and appeals
 /// cascade with the report; pending reports and pending/reviewing appeals are
 /// never eligible. Audit rows intentionally remain as a content-free action
@@ -114,9 +63,11 @@ macro_rules! moderation_purge_eligible {
 /// Appeal creation and report-scope legal holds lock the report row without
 /// changing it, so a single locking statement could delete a report whose
 /// appeal or hold committed after that statement's snapshot but before the
-/// row lock: PostgreSQL re-checks only an updated row. The first statement
-/// therefore only locks candidates, and a second statement, with a newer
-/// snapshot, re-checks eligibility before it deletes.
+/// row lock: PostgreSQL re-checks only an updated row. The first capability
+/// therefore only locks candidates (migration 0208,
+/// `northstar_abuse_moderation_purge_candidates`), and the second locks them
+/// again and re-checks eligibility in a later statement, with a newer
+/// snapshot, before it deletes (`northstar_abuse_moderation_purge_delete`).
 pub async fn purge_resolved_moderation_batch(
     pool: &PgPool,
     retention_days: i64,
@@ -130,18 +81,9 @@ pub async fn purge_resolved_moderation_batch(
         "invalid moderation retention ceiling"
     );
     let mut tx = pool.begin().await?;
-    let candidates = sqlx::query_scalar::<_, Uuid>(concat!(
-        "SELECT report.id
-         FROM abuse_reports AS report
-         LEFT JOIN user_retention_policies AS policy
-           ON policy.user_id=report.reporter_id
-         WHERE ",
-        moderation_purge_eligible!(),
-        "
-         ORDER BY report.resolved_at, report.id
-         LIMIT $2
-         FOR UPDATE OF report SKIP LOCKED"
-    ))
+    let candidates = sqlx::query_scalar::<_, Uuid>(
+        "SELECT id FROM northstar_abuse_moderation_purge_candidates($1,$2)",
+    )
     .bind(retention_days)
     .bind(batch_size.min(10_000))
     .fetch_all(&mut *tx)
@@ -151,10 +93,10 @@ pub async fn purge_resolved_moderation_batch(
     Ok(deleted)
 }
 
-/// Delete the locked purge candidates that are still eligible in this
-/// statement's snapshot. Every appeal or report-scope hold that raced the
-/// candidate snapshot committed before the candidate row lock was granted,
-/// and later ones wait for this transaction.
+/// Delete the locked purge candidates that are still eligible in a snapshot
+/// taken after their row locks. Every appeal or report-scope hold that raced
+/// the candidate snapshot committed before the candidate row lock was
+/// granted, and later ones wait for this transaction.
 async fn delete_locked_moderation_candidates(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     retention_days: i64,
@@ -163,25 +105,14 @@ async fn delete_locked_moderation_candidates(
     if candidates.is_empty() {
         return Ok(0);
     }
-    let deleted = sqlx::query_scalar::<_, Uuid>(concat!(
-        "WITH eligible AS (
-            SELECT report.id
-            FROM abuse_reports AS report
-            LEFT JOIN user_retention_policies AS policy
-              ON policy.user_id=report.reporter_id
-            WHERE report.id=ANY($2::uuid[]) AND ",
-        moderation_purge_eligible!(),
-        "
-         )
-         DELETE FROM abuse_reports AS report
-         USING eligible WHERE report.id=eligible.id
-         RETURNING report.id"
-    ))
-    .bind(retention_days)
-    .bind(candidates)
-    .fetch_all(&mut **tx)
-    .await?;
-    Ok(deleted.len() as u64)
+    let deleted: Option<i64> =
+        sqlx::query_scalar("SELECT northstar_abuse_moderation_purge_delete($1,$2)")
+            .bind(retention_days)
+            .bind(candidates)
+            .fetch_one(&mut **tx)
+            .await?;
+    let deleted = deleted.context("moderation purge rejected its candidate batch")?;
+    Ok(u64::try_from(deleted).unwrap_or_default())
 }
 
 /// Re-check and delete moderation purge candidates chosen from an older
@@ -193,10 +124,6 @@ pub async fn delete_moderation_purge_candidates_for_test(
     candidates: &[Uuid],
 ) -> Result<u64> {
     let mut tx = pool.begin().await?;
-    sqlx::query("SELECT id FROM abuse_reports WHERE id=ANY($1::uuid[]) FOR UPDATE")
-        .bind(candidates)
-        .fetch_all(&mut *tx)
-        .await?;
     let deleted = delete_locked_moderation_candidates(&mut tx, retention_days, candidates).await?;
     tx.commit().await?;
     Ok(deleted)
@@ -324,7 +251,6 @@ struct ArchivedEvidence {
     stanza: String,
     encrypted: bool,
     stanza_id: Option<String>,
-    created_at: DateTime<Utc>,
 }
 
 const VISIBLE_REPORT_EVIDENCE: &str =
@@ -389,7 +315,7 @@ pub async fn create_report_in_tx(
     // tuple that the locking statement waited for. Check visibility again
     // in the fresh READ COMMITTED snapshot before fetching any payload.
     let payload_sql = format!(
-        "SELECT ma.id,ma.peer_jid,ma.stanza,ma.encrypted,ma.stanza_id,ma.created_at {VISIBLE_REPORT_EVIDENCE}"
+        "SELECT ma.id,ma.peer_jid,ma.stanza,ma.encrypted,ma.stanza_id {VISIBLE_REPORT_EVIDENCE}"
     );
     let rows = sqlx::query(sqlx::AssertSqlSafe(payload_sql.as_str()))
         .bind(reporter_id)
@@ -412,7 +338,6 @@ pub async fn create_report_in_tx(
                     stanza: archive.get("stanza"),
                     encrypted: archive.get("encrypted"),
                     stanza_id: archive.get("stanza_id"),
-                    created_at: archive.get("created_at"),
                 },
             )
         })
@@ -445,38 +370,47 @@ pub async fn create_report_in_tx(
                 "client_message_id does not match the archive",
             ));
         }
-        let (sender_jid, body_text, source) =
+        let (sender_jid, body_text, _source) =
             evidence_from_archive(&archive.stanza, archive.encrypted, &item.body_text)?;
-        let hash = Sha256::digest(archive.stanza.as_bytes()).to_vec();
-        snapshots.push((
-            item.archive_id,
-            hash,
-            source,
-            archive_client_id,
-            sender_jid,
-            archive.created_at,
-            body_text,
-            archive.encrypted,
-        ));
+        snapshots.push((item.archive_id, sender_jid, body_text));
     }
+    // Migration 0208: the capability re-checks the bounds, that the reporter
+    // is enabled, and that every archive row is still the reporter's own
+    // visible message (share-locking it again in a newer snapshot), then
+    // derives the digest, client message id, timestamp, encryption flag and
+    // evidence source from that row and writes the report, its evidence in
+    // this order and the audit row. The sender and body come from the stanza
+    // parsed above.
     let id = Uuid::new_v4();
-    sqlx::query("INSERT INTO abuse_reports (id, reporter_id, reported_jid, category, description) VALUES ($1, $2, $3, $4, $5)")
-        .bind(id).bind(reporter_id).bind(reported_jid).bind(category).bind(description)
-        .execute(&mut **tx).await.map_err(|error| ReportCreateError::Internal(error.into()))?;
-    for (position, snapshot) in snapshots.into_iter().enumerate() {
-        sqlx::query("INSERT INTO abuse_report_evidence (id, report_id, archive_id, archive_stanza_hash, evidence_source, client_message_id, sender_jid, sent_at, body_text, encrypted, position) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)")
-            .bind(Uuid::new_v4()).bind(id).bind(snapshot.0).bind(snapshot.1).bind(snapshot.2)
-            .bind(snapshot.3).bind(snapshot.4).bind(snapshot.5).bind(snapshot.6).bind(snapshot.7)
-            .bind(i32::try_from(position).expect("report evidence is bounded to 20"))
-            .execute(&mut **tx).await.map_err(|error| ReportCreateError::Internal(error.into()))?;
+    let archive_ids = snapshots.iter().map(|item| item.0).collect::<Vec<_>>();
+    let sender_jids = snapshots
+        .iter()
+        .map(|item| item.1.clone())
+        .collect::<Vec<_>>();
+    let bodies = snapshots.into_iter().map(|item| item.2).collect::<Vec<_>>();
+    let created: Option<bool> =
+        sqlx::query_scalar("SELECT northstar_abuse_report_create($1,$2,$3,$4,$5,$6,$7,$8,$9)")
+            .bind(reporter_id)
+            .bind(id)
+            .bind(reported_jid)
+            .bind(category)
+            .bind(description)
+            .bind(&archive_ids)
+            .bind(&sender_jids)
+            .bind(&bodies)
+            .bind(request_id)
+            .fetch_one(&mut **tx)
+            .await
+            .map_err(|error| ReportCreateError::Internal(error.into()))?;
+    match created {
+        Some(true) => Ok(id),
+        Some(false) => Err(ReportCreateError::InvalidEvidence(
+            "archive_id is not owned by the reporter",
+        )),
+        None => Err(ReportCreateError::InvalidEvidence(
+            "report or evidence is outside the stored bounds",
+        )),
     }
-    sqlx::query("INSERT INTO audit_log (actor_id,action,target,details,request_id) VALUES ($1,'abuse.report.create',$2,$3,$4)")
-        .bind(reporter_id)
-        .bind(id.to_string())
-        .bind(serde_json::json!({"reported_jid":reported_jid,"evidence_count":evidence.len()}))
-        .bind(request_id)
-        .execute(&mut **tx).await.map_err(|error| ReportCreateError::Internal(error.into()))?;
-    Ok(id)
 }
 
 fn evidence_from_archive(
@@ -546,41 +480,27 @@ pub async fn create_appeal_in_tx(
     reason: &str,
     request_id: Option<Uuid>,
 ) -> std::result::Result<Uuid, AppealCreateError> {
-    let eligible: Option<bool> = sqlx::query_scalar(
-        "SELECT reporter_id=$2 AND status IN ('actioned','rejected','closed')
-         FROM abuse_reports WHERE id=$1 FOR UPDATE",
-    )
-    .bind(report_id)
-    .bind(appellant_id)
-    .fetch_optional(&mut **tx)
-    .await
-    .map_err(|error| AppealCreateError::Internal(error.into()))?;
-    if eligible != Some(true) {
-        return Err(AppealCreateError::Conflict);
-    }
-    let exists: bool =
-        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM abuse_appeals WHERE report_id=$1)")
+    // Migration 0208: the capability checks the enabled appellant, locks the
+    // report, requires a resolved report filed by the appellant with no
+    // appeal yet, and writes the appeal with its audit row.
+    let id = Uuid::new_v4();
+    let created: Option<bool> =
+        sqlx::query_scalar("SELECT northstar_abuse_appeal_create($1,$2,$3,$4,$5)")
             .bind(report_id)
+            .bind(appellant_id)
+            .bind(id)
+            .bind(reason)
+            .bind(request_id)
             .fetch_one(&mut **tx)
             .await
             .map_err(|error| AppealCreateError::Internal(error.into()))?;
-    if exists {
-        return Err(AppealCreateError::Conflict);
+    match created {
+        Some(true) => Ok(id),
+        Some(false) => Err(AppealCreateError::Conflict),
+        None => Err(AppealCreateError::Internal(anyhow::anyhow!(
+            "appeal reason is outside the stored bounds"
+        ))),
     }
-    let id = Uuid::new_v4();
-    sqlx::query("INSERT INTO abuse_appeals(id,report_id,appellant_id,reason) VALUES($1,$2,$3,$4)")
-        .bind(id)
-        .bind(report_id)
-        .bind(appellant_id)
-        .bind(reason)
-        .execute(&mut **tx)
-        .await
-        .map_err(|error| AppealCreateError::Internal(error.into()))?;
-    sqlx::query("INSERT INTO audit_log(actor_id,action,target,details,request_id) VALUES($1,'abuse.appeal.create',$2,$3,$4)")
-        .bind(appellant_id).bind(id.to_string()).bind(serde_json::json!({"report_id":report_id}))
-        .bind(request_id)
-        .execute(&mut **tx).await.map_err(|error| AppealCreateError::Internal(error.into()))?;
-    Ok(id)
 }
 
 pub async fn admin_update_report_in_tx(
@@ -639,97 +559,36 @@ pub async fn update_moderation_record_in_tx(
     resolution: &str,
     request_id: Option<Uuid>,
 ) -> std::result::Result<(), ModerationUpdateError> {
-    let select = match kind {
-        ModerationKind::Report => "SELECT status FROM abuse_reports WHERE id=$1 FOR UPDATE",
-        ModerationKind::Appeal => "SELECT status FROM abuse_appeals WHERE id=$1 FOR UPDATE",
-    };
-    let current: Option<String> = sqlx::query_scalar(select)
-        .bind(id)
-        .fetch_optional(&mut **tx)
-        .await
-        .map_err(|error| ModerationUpdateError::Internal(error.into()))?;
-    let Some(current) = current else {
-        sqlx::query(
-            "INSERT INTO audit_log (actor_id, action, target, details, request_id)
-             VALUES ($1, $2, $3, $4, $5)",
-        )
-        .bind(actor_id)
-        .bind(match kind {
-            ModerationKind::Report => "admin.report.update",
-            ModerationKind::Appeal => "admin.appeal.update",
-        })
-        .bind(id.to_string())
-        .bind(serde_json::json!({"status":status,"outcome":"not_found"}))
-        .bind(request_id)
-        .execute(&mut **tx)
-        .await
-        .map_err(|error| ModerationUpdateError::Internal(error.into()))?;
-        return Err(ModerationUpdateError::NotFound);
-    };
-    if !valid_moderation_transition(kind, &current, status) {
-        sqlx::query(
-            "INSERT INTO audit_log (actor_id, action, target, details, request_id)
-             VALUES ($1, $2, $3, $4, $5)",
-        )
-        .bind(actor_id)
-        .bind(match kind {
-            ModerationKind::Report => "admin.report.update",
-            ModerationKind::Appeal => "admin.appeal.update",
-        })
-        .bind(id.to_string())
-        .bind(serde_json::json!({
-            "status":status,
-            "previous_status":current,
-            "outcome":"invalid_transition"
-        }))
-        .bind(request_id)
-        .execute(&mut **tx)
-        .await
-        .map_err(|error| ModerationUpdateError::Internal(error.into()))?;
-        return Err(ModerationUpdateError::InvalidTransition);
-    }
-    let update = match kind {
-        ModerationKind::Report => "UPDATE abuse_reports SET status=$3, resolution=$4, assigned_admin_id=$2, resolved_at=CASE WHEN $3 IN ('actioned','rejected','closed') THEN COALESCE(resolved_at, clock_timestamp()) ELSE NULL END, updated_at=clock_timestamp() WHERE id=$1",
-        ModerationKind::Appeal => "UPDATE abuse_appeals SET status=$3, resolution=$4, assigned_admin_id=$2, resolved_at=CASE WHEN $3 IN ('upheld','denied') THEN COALESCE(resolved_at, clock_timestamp()) ELSE NULL END, updated_at=clock_timestamp() WHERE id=$1",
-    };
-    sqlx::query(update)
-        .bind(id)
-        .bind(actor_id)
-        .bind(status)
-        .bind(resolution)
-        .execute(&mut **tx)
-        .await
-        .map_err(|error| ModerationUpdateError::Internal(error.into()))?;
-    sqlx::query(
-        "INSERT INTO audit_log (actor_id, action, target, details, request_id) VALUES ($1, $2, $3, $4, $5)",
+    // Migration 0208: the capability checks that the actor is an enabled
+    // administrator, locks the record, applies the moderation state rules
+    // and writes the change and its audit row; a missing record or a refused
+    // transition is audited too. An empty result means the actor is not an
+    // enabled administrator (or the input is outside the stored bounds).
+    let outcome = sqlx::query_as::<_, (String, Option<String>)>(
+        "SELECT outcome,previous_status FROM northstar_abuse_moderation_update($1,$2,$3,$4,$5,$6)",
     )
-    .bind(actor_id)
     .bind(match kind {
-        ModerationKind::Report => "admin.report.update",
-        ModerationKind::Appeal => "admin.appeal.update",
+        ModerationKind::Report => "report",
+        ModerationKind::Appeal => "appeal",
     })
-    .bind(id.to_string())
-    .bind(serde_json::json!({"status":status,"outcome":"updated"}))
+    .bind(id)
+    .bind(actor_id)
+    .bind(status)
+    .bind(resolution)
     .bind(request_id)
-    .execute(&mut **tx)
+    .fetch_optional(&mut **tx)
     .await
     .map_err(|error| ModerationUpdateError::Internal(error.into()))?;
-    Ok(())
-}
-
-fn valid_moderation_transition(kind: ModerationKind, current: &str, next: &str) -> bool {
-    if current == next {
-        return matches!(current, "submitted" | "reviewing");
-    }
-    match kind {
-        ModerationKind::Report => {
-            matches!(current, "submitted" | "reviewing")
-                && matches!(next, "reviewing" | "actioned" | "rejected" | "closed")
-        }
-        ModerationKind::Appeal => {
-            matches!(current, "submitted" | "reviewing")
-                && matches!(next, "reviewing" | "upheld" | "denied")
-        }
+    match outcome {
+        None => Err(ModerationUpdateError::Unauthorized),
+        Some((outcome, _)) => match outcome.as_str() {
+            "updated" => Ok(()),
+            "not_found" => Err(ModerationUpdateError::NotFound),
+            "invalid_transition" => Err(ModerationUpdateError::InvalidTransition),
+            other => Err(ModerationUpdateError::Internal(anyhow::anyhow!(
+                "moderation update returned unknown outcome {other}"
+            ))),
+        },
     }
 }
 

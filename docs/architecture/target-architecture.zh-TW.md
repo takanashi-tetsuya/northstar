@@ -304,6 +304,7 @@ S34 後（[工程結構藍圖](engineering-structure.zh-TW.md) 5.30）：`Server
 - S69 後（5.65）：叢集 MUC 的操作日誌、outbox、遞送項目、死信與三張容量表只經 typed capability 寫入與加鎖；MUC 剩下 `cluster_muc_occupancies`（0204）。
 - S70 後（5.66）：`cluster_muc_occupancies` 只經 typed capability 寫入與加鎖，MUC 的表全部完成。
 - S71 後（5.67）：`pep_nodes`、`pep_items` 與 `pep_subscriptions` 只經 typed capability 寫入與加鎖；0207 依審查讓插入訂閱自己取節點的 audience advisory lock；下一片是 PubSub 核心 7 張表（0208），之後是事件 outbox 5 張表（0209）。
+- S72 後（5.68）：`abuse_reports`、`abuse_report_evidence` 與 `abuse_appeals` 只經 typed capability 寫入與加鎖；反濫用剩下 actor 狀態與 PoW 挑戰、訊息准入、金鑰部署與 `audit_log`。
 
 ## 5. 遷移順序
 
@@ -359,6 +360,7 @@ S34 後（[工程結構藍圖](engineering-structure.zh-TW.md) 5.30）：`Server
 | S69 資料庫角色分權：叢集 MUC 第二片之一（G） | 把叢集 MUC 的操作日誌、outbox、遞送項目、死信與三張容量表的寫入與加鎖讀取移到 typed capability，由函式強制已配置的事件序號、摘要與分片、有效的 claim token 與租約，以及移入死信的加鎖順序 | migration 0203 只新增函式，grant reconciliation 收回 runtime 對 7 張表的寫入權限，全部節點一起升級；角色 CI 與 db-it 有負向測試；全部門禁與完整 CI 通過。已完成（WP-914，見[工程結構藍圖](engineering-structure.zh-TW.md) 5.65） |
 | S70 資料庫角色分權：叢集 MUC 第二片之二（G） | 把叢集 MUC occupancy 的寫入與加鎖讀取移到 typed capability，由函式強制持久 affiliation、房間設定與容量、已配置的 occupancy epoch、精確列與擁有節點，以及整房撤銷所需的操作紀錄 | migration 0204 只新增函式，grant reconciliation 收回 runtime 對這張表的寫入權限，全部節點一起升級；0205 依審查讓加入鎖住房間再計算容量、設定套用撤銷 outcast；角色 CI 與 db-it 有負向測試；全部門禁與完整 CI 通過。已完成（WP-915、WP-916，見[工程結構藍圖](engineering-structure.zh-TW.md) 5.66） |
 | S71 資料庫角色分權：PubSub／PEP 第一片（G） | 把 PEP 節點、項目與訂閱的寫入與加鎖讀取移到 typed capability，由函式強制啟用中的擁有者、節點設定的保存與 `max_items` 裁剪、與 JID localpart 相符的綁定帳號、每個節點的訂閱上限，以及由名冊推導的訂閱撤銷 | migration 0206 只新增函式，0207 依審查讓插入訂閱自己取節點的 audience advisory lock，grant reconciliation 收回 runtime 對這三張表的寫入權限，全部節點一起升級；節點與儲存配額、存取判定仍在 runtime；角色 CI 與 db-it 有負向測試；全部門禁與完整 CI 通過。已完成（WP-917、WP-918，見[工程結構藍圖](engineering-structure.zh-TW.md) 5.67） |
+| S72 資料庫角色分權：反濫用第一片（G） | 把檢舉、證據與申訴的寫入與加鎖讀取移到 typed capability，由函式強制啟用中的檢舉者與申訴者、從檢舉者看得到的封存列推導證據、審核的狀態轉移與每次嘗試的稽核，以及兩個陳述式的清除 | migration 0208 只新增函式，grant reconciliation 收回 runtime 對這三張表的寫入權限，全部節點一起升級；解析 stanza 與證據和被檢舉 JID 的關聯仍在 runtime；角色 CI 與 db-it 有負向與鎖等待測試；全部門禁與資料庫測試通過 |
 
 與其他計劃的關係：模組化執行計劃的 C1（PubSub）與 C2（MAM）是語義上的重構，在對應上下文搬進新 crate 後於新
 結構中進行；D1 由 S18 與 S30 吸收；R1–R3 不受影響。

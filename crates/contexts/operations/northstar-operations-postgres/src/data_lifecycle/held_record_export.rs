@@ -359,10 +359,7 @@ pub async fn export_legal_hold_page_in_tx(
             admin_share_barrier(transaction, AdminShareBarrier::PersonalArchive, actor_id).await?;
             admin_share_barrier(transaction, AdminShareBarrier::MucArchive, actor_id).await?;
             admin_share_barrier(transaction, AdminShareBarrier::OfflineMessages, actor_id).await?;
-            sqlx::query("LOCK TABLE abuse_report_evidence IN SHARE MODE")
-                .execute(&mut **transaction)
-                .await
-                .map_err(|error| LegalHoldError::Internal(error.into()))?;
+            admin_share_barrier(transaction, AdminShareBarrier::ReportEvidence, actor_id).await?;
             Some(
                 sqlx::query_scalar::<_, i64>(
                     "SELECT CASE WHEN is_called THEN last_value ELSE 0 END

@@ -593,6 +593,12 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
 - Serialize inserts of PEP subscriptions into one node, so two concurrent
   inserts can no longer both pass the 10,000-subscription limit
   (migration 0207).
+- Move abuse report, report evidence and appeal writes and locked reads
+  behind database capabilities (migration 0208). The database now derives
+  each evidence item's hash, source and time from the reporter's own visible
+  archived message, requires an enabled reporter or appellant, applies the
+  moderation state rules and audits every moderation attempt. The runtime
+  keeps only read access to the three tables. Upgrade every node together.
 - Clear a banned user's reserved room nickname when a clustered admin batch
   makes them an outcast, as a single-node ban already did.
 - Answer a malformed MIX request with a `bad-request` error. A client's

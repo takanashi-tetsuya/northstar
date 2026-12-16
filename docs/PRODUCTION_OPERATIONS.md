@@ -1527,6 +1527,12 @@ cancellation with `42501`. Upgrade every node together.
 [Migration `0207`](../migrations/0207_pep_subscription_fixes.sql)
 changes no data and replaces one of those functions with the same identity
 and grant; exact grant reconciliation needs no change.
+[Migration `0208`](../migrations/0208_abuse_report_capabilities.sql)
+changes no data and adds functions only. Run exact grant reconciliation right
+after it: it removes the runtime's writes on `abuse_reports`,
+`abuse_report_evidence` and `abuse_appeals`, so an older node fails abuse
+reports, appeals, moderation, moderation purge, legal holds on reports and
+held-record exports with `42501`. Upgrade every node together.
 On an existing volume, stop every old server process, generate the new storage
 password and URL secrets, reconcile the new role, run migrations and exact
 grants, then start the new binary. The older binary's exact role/ACL audit does

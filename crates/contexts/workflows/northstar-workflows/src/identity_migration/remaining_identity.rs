@@ -64,15 +64,22 @@ pub(crate) async fn canonicalize_remaining_identity_storage_in_transaction(
         .await?;
     sqlx::query(
         "LOCK TABLE offline_messages, message_archive, personal_message_admissions,
-         muc_rooms, muc_messages, muc_origin_admissions, abuse_reports,
-         abuse_report_evidence, s2s_outbox, privacy_list_items,
-         mix_events, mix_muc_mirrors IN ACCESS EXCLUSIVE MODE",
+         muc_rooms, muc_messages, muc_origin_admissions, s2s_outbox,
+         privacy_list_items, mix_events, mix_muc_mirrors IN ACCESS EXCLUSIVE MODE",
     )
     .execute(&mut **transaction)
     .await
     .context(
         "timed out waiting to lock remaining RFC 7622 identity metadata; stop other Northstar nodes using this database, then restart",
     )?;
+    // Migration 0208: the abuse report tables are locked and rewritten
+    // through private capabilities that only the migration role can run.
+    sqlx::query("SELECT northstar_abuse_report_identity_lock()")
+        .execute(&mut **transaction)
+        .await
+        .context(
+            "timed out waiting to lock abuse report identity metadata; stop other Northstar nodes using this database, then restart",
+        )?;
 
     let mut transformed = 0_i64;
     transformed += canonicalize_offline(transaction).await?;
@@ -373,34 +380,40 @@ async fn canonicalize_reports(transaction: &mut Transaction<'_, Postgres>) -> Re
     let evidence = sqlx::query("SELECT id,sender_jid FROM abuse_report_evidence ORDER BY id")
         .fetch_all(&mut **transaction)
         .await?;
-    let mut changed = 0_i64;
+    let mut report_ids = Vec::new();
+    let mut reported_jids = Vec::new();
     for row in reports {
         let id: Uuid = row.get("id");
         let original: String = row.get("reported_jid");
         let canonical = northstar_xmpp_types::jid::canonical_bare_key(&original)?;
         if original != canonical {
-            changed += sqlx::query("UPDATE abuse_reports SET reported_jid=$2 WHERE id=$1")
-                .bind(id)
-                .bind(canonical)
-                .execute(&mut **transaction)
-                .await?
-                .rows_affected() as i64;
+            report_ids.push(id);
+            reported_jids.push(canonical);
         }
     }
+    let mut evidence_ids = Vec::new();
+    let mut sender_jids = Vec::new();
     for row in evidence {
         let id: Uuid = row.get("id");
         let original: String = row.get("sender_jid");
         let canonical = full(&original, "abuse_report_evidence.sender_jid", id)?;
         if original != canonical {
-            changed += sqlx::query("UPDATE abuse_report_evidence SET sender_jid=$2 WHERE id=$1")
-                .bind(id)
-                .bind(canonical)
-                .execute(&mut **transaction)
-                .await?
-                .rows_affected() as i64;
+            evidence_ids.push(id);
+            sender_jids.push(canonical);
         }
     }
-    Ok(changed)
+    if report_ids.is_empty() && evidence_ids.is_empty() {
+        return Ok(0);
+    }
+    let changed: Option<i64> =
+        sqlx::query_scalar("SELECT northstar_abuse_report_identity_rewrite($1,$2,$3,$4)")
+            .bind(&report_ids)
+            .bind(&reported_jids)
+            .bind(&evidence_ids)
+            .bind(&sender_jids)
+            .fetch_one(&mut **transaction)
+            .await?;
+    changed.context("abuse report identity rewrite rejected its input")
 }
 
 async fn canonicalize_s2s_outbox(transaction: &mut Transaction<'_, Postgres>) -> Result<i64> {

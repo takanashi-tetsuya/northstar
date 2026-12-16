@@ -72,10 +72,7 @@ pub async fn create_legal_hold_in_tx(
         admin_share_barrier(tx, AdminShareBarrier::OfflineMessages, actor_id).await?;
     }
     if has_report_scope {
-        sqlx::query("LOCK TABLE abuse_report_evidence IN SHARE MODE")
-            .execute(&mut **tx)
-            .await
-            .map_err(|error| LegalHoldError::Internal(error.into()))?;
+        admin_share_barrier(tx, AdminShareBarrier::ReportEvidence, actor_id).await?;
     }
     let inserted = sqlx::query(
         "INSERT INTO legal_holds(
@@ -170,8 +167,8 @@ async fn insert_hold_target(
             sqlx::query(
                 "INSERT INTO legal_hold_report_evidence(
                  hold_id,evidence_id,report_id,encrypted,record_created_at)
-             SELECT $1,id,report_id,encrypted,created_at FROM abuse_report_evidence
-              WHERE id=$2 FOR UPDATE",
+             SELECT $1,locked.id,locked.report_id,locked.encrypted,locked.created_at
+               FROM northstar_abuse_report_evidence_lock_record($2) locked",
             )
             .bind(hold_id)
             .bind(id)
@@ -229,8 +226,8 @@ enum ScopeSubject {
 
 /// Insert one scope while its subject row is held FOR KEY SHARE, so the
 /// subject cannot be deleted or re-keyed before the hold commits. The runtime
-/// role has no UPDATE on users, so account subjects are locked through the
-/// reviewed row-lock capability; rooms and reports are runtime-writable.
+/// role cannot row-lock users, rooms or reports, so every subject is locked
+/// through its reviewed key-share capability (migrations 0162, 0202, 0208).
 async fn insert_scope(
     tx: &mut Transaction<'_, Postgres>,
     hold_id: Uuid,
@@ -250,7 +247,7 @@ async fn insert_scope(
         }
         ScopeSubject::Report => {
             "INSERT INTO legal_hold_scopes(hold_id,scope_type,subject_id)
-             SELECT $1,$2,id FROM abuse_reports WHERE id=$3 FOR KEY SHARE"
+             SELECT $1,$2,locked.id FROM northstar_abuse_report_key_share($3) locked"
         }
     };
     sqlx::query(query)

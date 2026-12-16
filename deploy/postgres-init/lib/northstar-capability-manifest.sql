@@ -14,7 +14,7 @@ CREATE TEMPORARY TABLE northstar_capability_manifest (
   workload pg_catalog.text NOT NULL
     CHECK (workload IN ('runtime','storage','command','private')),
   origin pg_catalog.text NOT NULL
-    CHECK (origin IN ('baseline-0111','0112','0113','0114','0126','0127','0128','0131','0144','0145','0146','0149','0150','0151','0153','0154','0155','0156','0157','0161','0162','0170','0171','0173','0174','0175','0176','0177','0178','0179','0180','0181','0182','0183','0184','0185','0187','0188','0193','0194','0196','0197','0198','0200','0201','0202','0203','0204','0206'))
+    CHECK (origin IN ('baseline-0111','0112','0113','0114','0126','0127','0128','0131','0144','0145','0146','0149','0150','0151','0153','0154','0155','0156','0157','0161','0162','0170','0171','0173','0174','0175','0176','0177','0178','0179','0180','0181','0182','0183','0184','0185','0187','0188','0193','0194','0196','0197','0198','0200','0201','0202','0203','0204','0206','0208'))
 );
 
 INSERT INTO pg_temp.northstar_capability_manifest(signature,workload,origin)
@@ -423,7 +423,18 @@ VALUES
   ('northstar_pep_items_lock(uuid,text,text[])','runtime','0206'),
   ('northstar_pep_item_lock_latest(uuid,text)','runtime','0206'),
   ('northstar_pep_subscription_lock(uuid,text,text,text)','runtime','0206'),
-  ('northstar_pep_audience_lock(uuid,text,text)','runtime','0206');
+  ('northstar_pep_audience_lock(uuid,text,text)','runtime','0206'),
+  ('northstar_abuse_report_create(uuid,uuid,text,text,text,uuid[],text[],text[],uuid)','runtime','0208'),
+  ('northstar_abuse_appeal_create(uuid,uuid,uuid,text,uuid)','runtime','0208'),
+  ('northstar_abuse_moderation_update(text,uuid,uuid,text,text,uuid)','runtime','0208'),
+  ('northstar_abuse_moderation_purge_eligible(uuid,int8)','private','0208'),
+  ('northstar_abuse_moderation_purge_candidates(int8,int8)','runtime','0208'),
+  ('northstar_abuse_moderation_purge_delete(int8,uuid[])','runtime','0208'),
+  ('northstar_abuse_report_evidence_lock_table_share(uuid)','runtime','0208'),
+  ('northstar_abuse_report_evidence_lock_record(uuid)','runtime','0208'),
+  ('northstar_abuse_report_key_share(uuid)','runtime','0208'),
+  ('northstar_abuse_report_identity_lock()','private','0208'),
+  ('northstar_abuse_report_identity_rewrite(uuid[],text[],uuid[],text[])','private','0208');
 
 -- Complete, positive table-level privilege manifest for the runtime login.
 -- Every final public application table (plus sqlx's ledger) appears exactly
@@ -470,9 +481,9 @@ VALUES
   ('push_subscriptions',TRUE,FALSE,FALSE,FALSE,'0007'),
   ('federated_presence_pending',TRUE,TRUE,TRUE,TRUE,'0008'),
   ('invitation_tokens',TRUE,FALSE,FALSE,FALSE,'0009'),
-  ('abuse_reports',TRUE,TRUE,TRUE,TRUE,'0009'),
-  ('abuse_report_evidence',TRUE,TRUE,TRUE,TRUE,'0009'),
-  ('abuse_appeals',TRUE,TRUE,TRUE,TRUE,'0009'),
+  ('abuse_reports',TRUE,FALSE,FALSE,FALSE,'0009'),
+  ('abuse_report_evidence',TRUE,FALSE,FALSE,FALSE,'0009'),
+  ('abuse_appeals',TRUE,FALSE,FALSE,FALSE,'0009'),
   ('private_xml',TRUE,TRUE,TRUE,TRUE,'0012'),
   ('pep_nodes',TRUE,FALSE,FALSE,FALSE,'0013'),
   ('pubsub_nodes',TRUE,TRUE,TRUE,TRUE,'0014'),

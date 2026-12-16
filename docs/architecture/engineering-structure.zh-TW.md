@@ -3500,6 +3500,14 @@ S71 開始 G 的 PubSub／PEP，分三片：0206 是 PEP 的三張表，0208 是
 | WP-917 | migration 0206：`pep_nodes`、`pep_items`、`pep_subscriptions` 的寫入與加鎖讀取改經 16 個 capability，全部只授予 runtime；runtime 對這三張表只保留 `SELECT`。建立、重新設定節點、發布或取代項目與建立、綁定訂閱都要求擁有者帳號存在且未停用；重新設定後的項目只保留新設定允許的數量（不保存項目時全部刪除）；發布只在保存項目的節點寫入，並修剪到節點的項目上限；訂閱只能綁定到 localpart 等於帳號名稱且未停用的本地帳號，且只綁定尚未綁定的列；每個節點最多 10,000 個訂閱；依名冊取消訂閱只刪名冊已不再允許的訂閱。每個帳號的節點配額、儲存配額與節點的存取判斷仍在 runtime 檢查（`KNOWN_ISSUES` 的 `ARCH-DB-ROLE`）。身分遷移與 PIE 匯入維持 migrator 角色的語句。Rust 的 19 處寫入與 20 處鎖改經這些函式（`pep.rs`、`pep_ports.rs`、`pubsub_repository.rs`、`pubsub_outbox.rs`、`profile.rs`、`roster.rs`）。角色 CI 驗證 16 個函式的 ACL，三張表的直接寫入、列鎖與表鎖都得 `insufficient_privilege`，並在 `BEGIN … ROLLBACK` 內走過節點、項目、訂閱與刪除；db-it 新增 3 個任意 runtime 呼叫端測試並登記到 repository conformance suite |
 | WP-918 | migration 0207（審查後往前修）：`northstar_pep_subscription_insert` 驗證輸入後、取任何列鎖之前，自己取節點的 audience advisory lock（`hashtextextended('<owner>:<node>', 5)`），兩個未經 runtime 加鎖的並行插入不再都數到 9,999 後一起插入；runtime 的正常路徑已持有同一把鎖（可重入），鎖順序不變；不改成節點的 `FOR UPDATE`，因為發布路徑先持節點 `FOR SHARE` 再取 audience 鎖，升級會造成死結。綁定本地帳號只比對 localpart、不比對網域，記入 `KNOWN_ISSUES` 的 `ARCH-DB-ROLE`。db-it 測試：連線 A 插入未提交時，連線 B 對同節點插入會等到 `lock_timeout`。 |
 
+### 5.68 S72 盤點：反濫用第一片（migration 0208）
+
+S72 把 G 的反濫用與稽核表分片：0208 是檢舉、證據與申訴三張表，之後依序是 actor 狀態與 PoW 挑戰、訊息准入、金鑰部署與 `audit_log`。使用者授權由 Claude（雲端工作階段）實作並直接推送 dev；migration 編號在推送時取下一個連號。
+
+| WP | 內容 |
+| --- | --- |
+| WP-950 | migration 0208：`abuse_reports`、`abuse_report_evidence`、`abuse_appeals` 的寫入與加鎖讀取改經 11 個 capability，其中 8 個授予 runtime，資格判斷、身分遷移的整表鎖與 JID 改寫 3 個是私有函式；runtime 對這三張表只保留 `SELECT`。建立檢舉要求啟用中的檢舉者，以 `FOR SHARE` 鎖住檢舉者仍看得到（未撤回、未被個人顯示覆蓋層隱藏）的封存列，證據的 SHA-256、來源、client message id 與時間由封存列推導；申訴要求啟用中的原檢舉者、已決定的檢舉且尚無申訴；審核要求啟用中的管理員，依原有的狀態轉移規則並為 `updated`、`not_found`、`invalid_transition` 都寫稽核列；清除保留兩個陳述式；法律保留與保留記錄匯出改用證據的 `SHARE` 屏障、列鎖與 key share capability。解析 stanza、證據與被檢舉 JID 的關聯與 client message id 的比對仍在 runtime。db-it 新增 4 個測試（含清除與申訴互等鎖的測試）。 |
+
 ## 6. 委派與驗收協議
 
 角色：**架構負責人**撰寫 WP 規格、執行全部驗證並審閱差異；**程式修改**由 Antigravity CLI（`agy`）執行，S8–S13 改由 Codex CLI 執行（第 8 點），S14 起回到 agy（第 9 點），S31 的 WP-483 起 agy 額度用盡，再改由 Codex CLI 執行（第 10 點）。
@@ -4697,3 +4705,4 @@ Stage 證據仍綁定其原提交。
 | WP-916 | 完成：0204 審查修正（migration 0205） | 見 5.66 |
 | WP-917 | 完成：PubSub／PEP 第一片（migration 0206） | 見 5.67 |
 | WP-918 | 完成：0206 審查修正（migration 0207） | 見 5.67 |
+| WP-950 | 完成：反濫用第一片（migration 0208） | 見 5.68 |

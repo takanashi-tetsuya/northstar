@@ -491,6 +491,53 @@ fn embedded_capability_manifest_is_complete_and_partitioned() {
             .unwrap_or_else(|| panic!("PEP capability {signature} is absent"));
         assert_eq!(workloads[index], "runtime");
     }
+    // Migration 0208: the abuse report, evidence and appeal capabilities.
+    for (signature, expected) in [
+        (
+            "northstar_abuse_report_create(uuid,uuid,text,text,text,uuid[],text[],text[],uuid)",
+            "runtime",
+        ),
+        (
+            "northstar_abuse_appeal_create(uuid,uuid,uuid,text,uuid)",
+            "runtime",
+        ),
+        (
+            "northstar_abuse_moderation_update(text,uuid,uuid,text,text,uuid)",
+            "runtime",
+        ),
+        (
+            "northstar_abuse_moderation_purge_eligible(uuid,int8)",
+            "private",
+        ),
+        (
+            "northstar_abuse_moderation_purge_candidates(int8,int8)",
+            "runtime",
+        ),
+        (
+            "northstar_abuse_moderation_purge_delete(int8,uuid[])",
+            "runtime",
+        ),
+        (
+            "northstar_abuse_report_evidence_lock_table_share(uuid)",
+            "runtime",
+        ),
+        (
+            "northstar_abuse_report_evidence_lock_record(uuid)",
+            "runtime",
+        ),
+        ("northstar_abuse_report_key_share(uuid)", "runtime"),
+        ("northstar_abuse_report_identity_lock()", "private"),
+        (
+            "northstar_abuse_report_identity_rewrite(uuid[],text[],uuid[],text[])",
+            "private",
+        ),
+    ] {
+        let index = signatures
+            .iter()
+            .position(|candidate| candidate == signature)
+            .unwrap_or_else(|| panic!("abuse report capability {signature} is absent"));
+        assert_eq!(workloads[index], expected);
+    }
     for retired in [
         "northstar_offline_messages_clear()",
         "northstar_personal_archive_lock_table_share()",
@@ -622,6 +669,10 @@ fn embedded_runtime_relation_manifest_is_complete_and_exact() {
             [true, false, false, false],
             "0161",
         ),
+        // Migration 0208: abuse reports, evidence and appeals are SELECT-only.
+        ("abuse_reports", [true, false, false, false], "0009"),
+        ("abuse_report_evidence", [true, false, false, false], "0009"),
+        ("abuse_appeals", [true, false, false, false], "0009"),
         // Migration 0206: PEP nodes, items and subscriptions are SELECT-only.
         ("pep_nodes", [true, false, false, false], "0013"),
         ("pep_items", [true, false, false, false], "0001"),
@@ -738,8 +789,8 @@ fn embedded_migration_ledger_is_complete_and_preserves_intentional_gaps() {
     // The ledger has one intentional historical gap (0021).  Keep this
     // assertion exact so adding a migration requires reviewing both the
     // embedded capability manifest and its attestation expectation.
-    assert_eq!(manifest.versions.last(), Some(&207));
-    assert_eq!(manifest.versions.len(), 206);
+    assert_eq!(manifest.versions.last(), Some(&208));
+    assert_eq!(manifest.versions.len(), 207);
     assert!(!manifest.versions.contains(&21));
     assert!(manifest
         .checksum_hex

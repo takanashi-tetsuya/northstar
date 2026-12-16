@@ -377,6 +377,9 @@ and Docker artifacts and their provenance. They do not repeat source CI.
 - [ ] Apply [migration `0207`](../migrations/0207_pep_subscription_fixes.sql),
   which makes a PEP subscription insert take its node's lock; grants are
   unchanged.
+- [ ] Apply [migration `0208`](../migrations/0208_abuse_report_capabilities.sql),
+  which moves abuse reports, evidence and appeals behind capabilities;
+  reconcile exact grants right after it and upgrade every node together.
 - [ ] Apply [migration `0206`](../migrations/0206_pep_capabilities.sql),
   which moves PEP nodes, items and subscriptions behind capabilities; reconcile
   exact grants right after it and upgrade every node together.

@@ -101,6 +101,7 @@ MIGRATIONS = {
     "0204": ROOT / "migrations/0204_cluster_muc_occupancy_capabilities.sql",
     "0205": ROOT / "migrations/0205_cluster_muc_occupancy_fixes.sql",
     "0206": ROOT / "migrations/0206_pep_capabilities.sql",
+    "0208": ROOT / "migrations/0208_abuse_report_capabilities.sql",
     "0207": ROOT / "migrations/0207_pep_subscription_fixes.sql",
     "0189": ROOT / "migrations/0189_admin_service_message_claim_purge_index.sql",
 }
@@ -217,7 +218,7 @@ REPLACEMENT_HARDENING_SUCCESSORS = {
 
 ROW = re.compile(
     r"^\s*\('([^']+\([^']*\))','(runtime|storage|command|private)',"
-    r"'(baseline-0111|0112|0113|0114|0126|0127|0128|0131|0144|0145|0146|0149|0150|0151|0153|0154|0155|0156|0157|0161|0162|0170|0171|0173|0174|0175|0176|0177|0178|0179|0180|0181|0182|0183|0184|0185|0187|0188|0193|0194|0196|0197|0198|0200|0201|0202|0203|0204|0206)'\)[,;]\s*$",
+    r"'(baseline-0111|0112|0113|0114|0126|0127|0128|0131|0144|0145|0146|0149|0150|0151|0153|0154|0155|0156|0157|0161|0162|0170|0171|0173|0174|0175|0176|0177|0178|0179|0180|0181|0182|0183|0184|0185|0187|0188|0193|0194|0196|0197|0198|0200|0201|0202|0203|0204|0206|0208)'\)[,;]\s*$",
     re.MULTILINE,
 )
 RELATION_ROW = re.compile(
@@ -1049,7 +1050,7 @@ by_workload = {
 }
 by_origin = {
     origin: {signature for signature, _, row_origin in rows if row_origin == origin}
-    for origin in ("baseline-0111", "0112", "0113", "0114", "0126", "0127", "0128", "0131", "0144", "0145", "0146", "0149", "0150", "0151", "0153", "0154", "0155", "0156", "0157", "0161", "0162", "0170", "0171", "0173", "0174", "0175", "0176", "0177", "0178", "0179", "0180", "0181", "0182", "0183", "0184", "0185", "0187", "0188", "0193", "0194", "0196", "0197", "0198", "0200", "0201", "0202", "0203", "0204", "0206")
+    for origin in ("baseline-0111", "0112", "0113", "0114", "0126", "0127", "0128", "0131", "0144", "0145", "0146", "0149", "0150", "0151", "0153", "0154", "0155", "0156", "0157", "0161", "0162", "0170", "0171", "0173", "0174", "0175", "0176", "0177", "0178", "0179", "0180", "0181", "0182", "0183", "0184", "0185", "0187", "0188", "0193", "0194", "0196", "0197", "0198", "0200", "0201", "0202", "0203", "0204", "0206", "0208")
 }
 
 # The table's CHECK constraint is what a live database enforces, so it must
@@ -1591,6 +1592,31 @@ require_exact("PEP capability introduction", by_origin["0206"], PEP_CAPABILITIES
 if not PEP_CAPABILITIES <= by_workload["runtime"]:
     fail("PEP capabilities must remain in the runtime capability partition")
 
+# Migration 0208: anti-abuse and moderation slice one.  Runtime keeps SELECT
+# on abuse_reports, abuse_report_evidence and abuse_appeals and writes or
+# locks them only through these capabilities.  The purge predicate and the
+# RFC 7622 identity rewrite are private to the migration role.
+ABUSE_REPORT_PRIVATE = {
+    "northstar_abuse_moderation_purge_eligible(uuid,int8)",
+    "northstar_abuse_report_identity_lock()",
+    "northstar_abuse_report_identity_rewrite(uuid[],text[],uuid[],text[])",
+}
+ABUSE_REPORT_CAPABILITIES = ABUSE_REPORT_PRIVATE | {
+    "northstar_abuse_report_create(uuid,uuid,text,text,text,uuid[],text[],text[],uuid)",
+    "northstar_abuse_appeal_create(uuid,uuid,uuid,text,uuid)",
+    "northstar_abuse_moderation_update(text,uuid,uuid,text,text,uuid)",
+    "northstar_abuse_moderation_purge_candidates(int8,int8)",
+    "northstar_abuse_moderation_purge_delete(int8,uuid[])",
+    "northstar_abuse_report_evidence_lock_table_share(uuid)",
+    "northstar_abuse_report_evidence_lock_record(uuid)",
+    "northstar_abuse_report_key_share(uuid)",
+}
+require_exact("abuse report capability introduction", by_origin["0208"], ABUSE_REPORT_CAPABILITIES)
+if not ABUSE_REPORT_PRIVATE <= by_workload["private"]:
+    fail("abuse report identity and purge-predicate helpers must remain private")
+if not ABUSE_REPORT_CAPABILITIES - ABUSE_REPORT_PRIVATE <= by_workload["runtime"]:
+    fail("abuse report capabilities must remain in the runtime capability partition")
+
 if "northstar_session_cleanup_live(int8)" not in by_origin["0114"]:
     fail("SM cleanup callable identity must retain its 0114 introduction origin")
 if "northstar_session_cleanup_live(int8)" not in by_workload["runtime"]:
@@ -1744,6 +1770,10 @@ for relation_name, expected_acl in {
     "pep_nodes": (True, False, False, False),
     "pep_items": (True, False, False, False),
     "pep_subscriptions": (True, False, False, False),
+    # Migration 0208: abuse reports, evidence and appeals are SELECT-only.
+    "abuse_reports": (True, False, False, False),
+    "abuse_report_evidence": (True, False, False, False),
+    "abuse_appeals": (True, False, False, False),
 }.items():
     if relation_manifest.get(relation_name, ())[:4] != expected_acl:
         fail(f"least-privilege runtime ACL drifted for {relation_name}")

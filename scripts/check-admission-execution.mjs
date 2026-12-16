@@ -142,8 +142,10 @@ export function verifyAdmissionBoundaries(sources) {
   'the test-only frame constructor must use the same initializer and supplied identity');
   verifyDirectContinuation(sources);
   const begin = compact(body(sources.repository, 'pub\\(crate\\)\\s+async\\s+fn\\s+begin_message_admission\\b'));
-  requireAdmission(count(begin, 'tx.rollback().await?') === 3,
-    'identity conflict and both capacity refusals retain explicit rollback');
+  // Migration 0222 checks the account and shard limits in one reservation
+  // capability, so both capacity refusals share one explicit rollback.
+  requireAdmission(count(begin, 'tx.rollback().await?') === 2,
+    'identity conflict and the capacity refusal retain explicit rollback');
   requireAdmission(!codeOnly(sources.repository).includes('.commit('),
     'rated admission commits must all pass through the scoped witness');
   return { scope: 'source-shape drift detector only', shared_cores: 3, service_commands: 5,

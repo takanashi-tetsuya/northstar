@@ -1336,6 +1336,31 @@ filters on status and resolution first, marks the eligibility predicate
 `VOLATILE`, and makes `northstar_abuse_moderation_purge_candidates` and
 `northstar_abuse_moderation_purge_delete` accept a retention ceiling of 0 or
 30 to 36500 days only, the floor of a per-account `moderation_evidence_days`.
+[Migration `0222`](../migrations/0222_abuse_message_admission_capabilities.sql)
+moves `abuse_message_admissions` and `abuse_message_admission_capacity`
+behind seven capabilities, and the runtime keeps only `SELECT` on the two
+tables. `northstar_abuse_message_admissions_begin_lock` takes each candidate
+key's transaction advisory lock (the same lock id the runtime took: the
+first eight key bytes as a big-endian `bigint`), drops expired candidate rows
+and locks the rest `FOR UPDATE`; `northstar_abuse_message_admission_lock`
+does the same for one key without dropping it, for finalization and
+reconciliation. `northstar_abuse_message_admission_reclaim`,
+`northstar_abuse_message_admission_reserve` and
+`northstar_abuse_message_admission_accept` refuse unless this transaction
+holds that key lock (checked by the private
+`northstar_abuse_message_admission_lock_held`): reclaim needs a pending row
+of the same account and payload whose lease has expired, accept needs the
+same payload and lease token, and reserve needs no row for the key. Reserve
+takes a per-account transaction advisory lock before it counts the account's
+live admissions against 4,096, because the account's anti-abuse state lock
+that used to serialize that count is keyed by a digest the database cannot
+compute, and moves the shard counter with the same conditional `UPDATE` as
+before against 32,768. The lease, pending and accepted lifetimes (60
+seconds, 30 minutes, 6 hours) are set by the database.
+`northstar_abuse_message_admissions_delete_expired` removes expired rows in
+bounded batches, and the existing delete trigger returns each shard slot.
+Proof-of-work verification, actor-state decisions and the choice of
+candidate keys, payload digests and lease tokens stay in the runtime.
 [Migration `0209`](../migrations/0209_legal_hold_retention_capabilities.sql)
 moves `user_retention_policies`, `legal_holds`, `legal_hold_personal_archives`,
 `legal_hold_muc_archives`, `legal_hold_offline_messages`,

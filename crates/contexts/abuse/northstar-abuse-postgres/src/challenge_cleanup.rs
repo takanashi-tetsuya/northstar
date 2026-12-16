@@ -27,18 +27,11 @@ pub(crate) async fn cleanup(
         .bind(i64::try_from(actor_stale_seconds).unwrap_or(i64::MAX))
         .execute(pool)
         .await?;
-    sqlx::query(
-        "WITH doomed AS (
-            SELECT admission_key FROM abuse_message_admissions
-            WHERE expires_at <= clock_timestamp()
-            ORDER BY expires_at,admission_key
-            LIMIT $1 FOR UPDATE SKIP LOCKED
-         )
-         DELETE FROM abuse_message_admissions AS target
-         USING doomed WHERE target.admission_key=doomed.admission_key",
-    )
-    .bind(northstar_abuse_policy::MESSAGE_ADMISSION_CLEANUP_BATCH)
-    .execute(pool)
-    .await?;
+    // Migration 0222: expired admissions are deleted by a capability; the
+    // delete trigger still releases each row's shard slot.
+    sqlx::query("SELECT northstar_abuse_message_admissions_delete_expired($1)")
+        .bind(northstar_abuse_policy::MESSAGE_ADMISSION_CLEANUP_BATCH)
+        .fetch_one(pool)
+        .await?;
     effects.delete_expired_offline_admissions(pool).await
 }

@@ -610,6 +610,13 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   30 to 36,500 days; `MODERATION_RETENTION_DAYS` between 1 and 29 makes the
   purge job fail with an error instead of deleting anything. Upgrade every
   node together.
+- Move rated-message proof admissions and their shard capacity counters
+  behind database capabilities (migration 0222). A message admission is still
+  reserved, reclaimed and accepted only under its key lock, with the same
+  lease and payload checks, and the per-account limit of 4,096 and the
+  per-shard limit of 32,768 live admissions are now checked by the database
+  under locks it takes itself. The runtime keeps only read access to the two
+  tables. Upgrade every node together.
 - Move account retention policy changes and legal hold creation behind
   database capabilities (migration 0209). A policy changes only for the
   account itself or an administrator, and an account that is not an

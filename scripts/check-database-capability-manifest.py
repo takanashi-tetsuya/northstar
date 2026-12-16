@@ -116,6 +116,7 @@ MIGRATIONS = {
     "0219": ROOT / "migrations/0219_privacy_capabilities.sql",
     "0220": ROOT / "migrations/0220_mix_event_capabilities.sql",
     "0221": ROOT / "migrations/0221_profile_storage_capabilities.sql",
+    "0222": ROOT / "migrations/0222_abuse_message_admission_capabilities.sql",
     "0189": ROOT / "migrations/0189_admin_service_message_claim_purge_index.sql",
 }
 
@@ -248,7 +249,7 @@ REPLACEMENT_HARDENING_SUCCESSORS = {
 
 ROW = re.compile(
     r"^\s*\('([^']+\([^']*\))','(runtime|storage|command|private)',"
-    r"'(baseline-0111|0112|0113|0114|0126|0127|0128|0131|0144|0145|0146|0149|0150|0151|0153|0154|0155|0156|0157|0161|0162|0170|0171|0173|0174|0175|0176|0177|0178|0179|0180|0181|0182|0183|0184|0185|0187|0188|0193|0194|0196|0197|0198|0200|0201|0202|0203|0204|0206|0208|0209|0210|0211|0212|0213|0214|0215|0216|0217|0218|0219|0220|0221)'\)[,;]\s*$",
+    r"'(baseline-0111|0112|0113|0114|0126|0127|0128|0131|0144|0145|0146|0149|0150|0151|0153|0154|0155|0156|0157|0161|0162|0170|0171|0173|0174|0175|0176|0177|0178|0179|0180|0181|0182|0183|0184|0185|0187|0188|0193|0194|0196|0197|0198|0200|0201|0202|0203|0204|0206|0208|0209|0210|0211|0212|0213|0214|0215|0216|0217|0218|0219|0220|0221|0222)'\)[,;]\s*$",
     re.MULTILINE,
 )
 RELATION_ROW = re.compile(
@@ -1080,7 +1081,7 @@ by_workload = {
 }
 by_origin = {
     origin: {signature for signature, _, row_origin in rows if row_origin == origin}
-    for origin in ("baseline-0111", "0112", "0113", "0114", "0126", "0127", "0128", "0131", "0144", "0145", "0146", "0149", "0150", "0151", "0153", "0154", "0155", "0156", "0157", "0161", "0162", "0170", "0171", "0173", "0174", "0175", "0176", "0177", "0178", "0179", "0180", "0181", "0182", "0183", "0184", "0185", "0187", "0188", "0193", "0194", "0196", "0197", "0198", "0200", "0201", "0202", "0203", "0204", "0206", "0208", "0209", "0210", "0211", "0212", "0213", "0214", "0215", "0216", "0217", "0218", "0219", "0220", "0221")
+    for origin in ("baseline-0111", "0112", "0113", "0114", "0126", "0127", "0128", "0131", "0144", "0145", "0146", "0149", "0150", "0151", "0153", "0154", "0155", "0156", "0157", "0161", "0162", "0170", "0171", "0173", "0174", "0175", "0176", "0177", "0178", "0179", "0180", "0181", "0182", "0183", "0184", "0185", "0187", "0188", "0193", "0194", "0196", "0197", "0198", "0200", "0201", "0202", "0203", "0204", "0206", "0208", "0209", "0210", "0211", "0212", "0213", "0214", "0215", "0216", "0217", "0218", "0219", "0220", "0221", "0222")
 }
 
 # The table's CHECK constraint is what a live database enforces, so it must
@@ -1900,6 +1901,26 @@ if not ABUSE_CHALLENGE_PRIVATE <= by_workload["private"]:
     fail("abuse actor-state lock probe must remain private")
 if not ABUSE_CHALLENGE_CAPABILITIES - ABUSE_CHALLENGE_PRIVATE <= by_workload["runtime"]:
     fail("abuse challenge capabilities must remain in the runtime capability partition")
+# Migration 0222: anti-abuse slice three.  Runtime keeps SELECT on
+# abuse_message_admissions and abuse_message_admission_capacity and writes or
+# locks them only through these capabilities.  The admission advisory lock
+# probe is private to the migration role.
+ABUSE_ADMISSION_PRIVATE = {
+    "northstar_abuse_message_admission_lock_held(bytea)",
+}
+ABUSE_ADMISSION_CAPABILITIES = ABUSE_ADMISSION_PRIVATE | {
+    "northstar_abuse_message_admissions_begin_lock(bytea[])",
+    "northstar_abuse_message_admission_lock(bytea)",
+    "northstar_abuse_message_admission_reclaim(bytea,uuid,bytea,uuid,timestamptz)",
+    "northstar_abuse_message_admission_reserve(bytea,text,uuid,bytea,uuid,uuid,timestamptz)",
+    "northstar_abuse_message_admission_accept(bytea,bytea,uuid)",
+    "northstar_abuse_message_admissions_delete_expired(int8)",
+}
+require_exact("abuse message admission capability introduction", by_origin["0222"], ABUSE_ADMISSION_CAPABILITIES)
+if not ABUSE_ADMISSION_PRIVATE <= by_workload["private"]:
+    fail("abuse message admission lock probe must remain private")
+if not ABUSE_ADMISSION_CAPABILITIES - ABUSE_ADMISSION_PRIVATE <= by_workload["runtime"]:
+    fail("abuse message admission capabilities must remain in the runtime capability partition")
 
 # Migration 0217: XEP-0191 blocklists.  Runtime keeps SELECT on blocked_jids,
 # blocklist_revisions and blocklist_change_log.  The journal and owner-lock
@@ -2182,6 +2203,9 @@ for relation_name, expected_acl in {
     "abuse_actor_states": (True, False, False, False),
     "abuse_pow_challenges": (True, False, False, False),
     "abuse_challenge_issue_windows": (True, False, False, False),
+    # Migration 0222: message admissions and shard capacity are SELECT-only.
+    "abuse_message_admissions": (True, False, False, False),
+    "abuse_message_admission_capacity": (True, False, False, False),
 }.items():
     if relation_manifest.get(relation_name, ())[:4] != expected_acl:
         fail(f"least-privilege runtime ACL drifted for {relation_name}")

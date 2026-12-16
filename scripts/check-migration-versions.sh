@@ -3089,6 +3089,32 @@ if [ "$(grep -c '^CREATE FUNCTION ' "$abuse_challenge_migration")" -ne 9 ] \
     echo "migration 0218 must only add the nine abuse challenge capabilities and replace the 0208 purge candidates and delete" >&2
     exit 1
 fi
+
+# Migration 0222 moves every runtime write and row lock on rated-message
+# proof admissions and their shard capacity counters behind capabilities.
+# The per-account count must be serialized by its own advisory lock and the
+# shard limit by the conditional counter UPDATE, never by a shared lock.
+abuse_admission_migration="migrations/0222_abuse_message_admission_capabilities.sql"
+for required_fragment in \
+    'PERFORM pg_catalog.pg_advisory_xact_lock(lock_id);' \
+    'pg_catalog.hashtextextended(requested_actor::pg_catalog.text, 6418170372940258117));' \
+    'IF active_for_actor >= 4096 THEN' \
+    'AND capacity.active_records < 32768' \
+    'IF NOT northstar_abuse_message_admission_lock_held(requested_key) THEN' \
+    "'ALTER FUNCTION %I.%s SECURITY DEFINER SET search_path TO pg_catalog, %I, pg_temp'" \
+    "'REVOKE ALL ON FUNCTION %I.%s FROM PUBLIC'"
+do
+    if ! grep -Fq -- "$required_fragment" "$abuse_admission_migration"; then
+        echo "migration 0222 is missing: $required_fragment" >&2
+        exit 1
+    fi
+done
+if [ "$(grep -c '^CREATE FUNCTION ' "$abuse_admission_migration")" -ne 7 ] \
+    || grep -Eiq 'FOR (NO KEY UPDATE|SHARE|KEY SHARE)\b' "$abuse_admission_migration" \
+    || grep -Eiq '^[[:space:]]*(GRANT|TRUNCATE|DROP|CREATE[[:space:]]+(OR[[:space:]]+REPLACE|TABLE|TRIGGER|INDEX))\b|ALTER[[:space:]]+TABLE\b' "$abuse_admission_migration"; then
+    echo "migration 0222 must only add the seven abuse message admission capabilities and must not use shared row locks" >&2
+    exit 1
+fi
 echo "migration 0218 adds the nine abuse challenge capabilities"
 
 # Migration 0211 moves every runtime write and lock on MIX channels, their

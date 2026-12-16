@@ -8049,6 +8049,96 @@ PSQL
 )
 [[ "$mix_event_walk_ok" == $'t\nt\nt\nt\nt\nt' ]] \
   || fail "0220 runtime MIX event capabilities misbehaved: $mix_event_walk_ok"
+# Migration 0222: runtime keeps SELECT on abuse_message_admissions and
+# abuse_message_admission_capacity and writes or locks them only through six
+# pinned capabilities; the admission advisory-lock probe is private to the
+# migration role.  Every probe runs as runtime inside BEGIN ... ROLLBACK.
+abuse_admission_acl_ok=$(control_psql --dbname="$database_name" \
+  --tuples-only --no-align <<'PSQL'
+SELECT pg_catalog.count(*)=7
+   AND pg_catalog.bool_and(
+     routine.prosecdef
+     AND pg_catalog.pg_get_userbyid(routine.proowner)='northstar_migrator'
+     AND routine.proconfig=ARRAY['search_path=pg_catalog, public, pg_temp']::pg_catalog.text[]
+     AND routine.provolatile='v'
+     AND pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
+         = (routine.proname<>'northstar_abuse_message_admission_lock_held')
+     AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
+     AND NOT EXISTS (
+       SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
+        WHERE acl.grantee=0 OR (acl.grantee<>routine.proowner AND NOT (
+          pg_catalog.pg_get_userbyid(acl.grantee)='northstar_runtime'
+          AND acl.privilege_type='EXECUTE' AND NOT acl.is_grantable
+        ))
+     ))
+   AND (SELECT pg_catalog.bool_and(
+          pg_catalog.has_table_privilege('northstar_runtime',relation,'SELECT')
+          AND NOT pg_catalog.has_table_privilege('northstar_runtime',relation,
+                                                 'INSERT,UPDATE,DELETE,TRUNCATE'))
+          FROM pg_catalog.unnest(ARRAY['public.abuse_message_admissions',
+                                       'public.abuse_message_admission_capacity']) relation)
+  FROM pg_catalog.pg_proc routine
+ WHERE routine.oid IN (
+   'public.northstar_abuse_message_admission_lock_held(bytea)'::pg_catalog.regprocedure,
+   'public.northstar_abuse_message_admissions_begin_lock(bytea[])'::pg_catalog.regprocedure,
+   'public.northstar_abuse_message_admission_lock(bytea)'::pg_catalog.regprocedure,
+   'public.northstar_abuse_message_admission_reclaim(bytea,uuid,bytea,uuid,timestamptz)'::pg_catalog.regprocedure,
+   'public.northstar_abuse_message_admission_reserve(bytea,text,uuid,bytea,uuid,uuid,timestamptz)'::pg_catalog.regprocedure,
+   'public.northstar_abuse_message_admission_accept(bytea,bytea,uuid)'::pg_catalog.regprocedure,
+   'public.northstar_abuse_message_admissions_delete_expired(int8)'::pg_catalog.regprocedure);
+PSQL
+)
+[[ "$abuse_admission_acl_ok" == 't' ]] \
+  || fail '0222 abuse admission capabilities are not pinned definers, or an admission table is still writable'
+for abuse_relation_and_key in abuse_message_admissions:admission_key \
+                              abuse_message_admission_capacity:shard; do
+  abuse_relation=${abuse_relation_and_key%%:*}
+  abuse_relation_key=${abuse_relation_and_key#*:}
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime raw $abuse_relation insertion" \
+    "INSERT INTO public.$abuse_relation DEFAULT VALUES"
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime raw $abuse_relation update" \
+    "UPDATE public.$abuse_relation SET $abuse_relation_key=$abuse_relation_key WHERE false"
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime raw $abuse_relation deletion" \
+    "DELETE FROM public.$abuse_relation WHERE false"
+  for abuse_row_lock_strength in 'KEY SHARE' 'SHARE' 'UPDATE' 'UPDATE NOWAIT'; do
+    expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+      "runtime direct $abuse_relation FOR $abuse_row_lock_strength" \
+      "SELECT 1 FROM public.$abuse_relation WHERE false FOR $abuse_row_lock_strength"
+  done
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime $abuse_relation table lock" \
+    "BEGIN; LOCK TABLE public.$abuse_relation IN SHARE MODE; ROLLBACK"
+done
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime abuse admission lock probe' \
+  "SELECT public.northstar_abuse_message_admission_lock_held(pg_catalog.decode(pg_catalog.repeat('11',32),'hex'))"
+abuse_admission_walk_ok=$(psql_as "$runtime_role" "$runtime_password" \
+  --quiet --tuples-only --no-align <<'PSQL'
+BEGIN;
+SELECT public.northstar_abuse_message_admission_reserve(pg_catalog.decode(pg_catalog.repeat('22',32),'hex'),'ci-key-0222','00000000-0000-0000-0000-000000000222',pg_catalog.decode(pg_catalog.repeat('33',32),'hex'),NULL,'00000000-0000-0000-0000-000000000222',pg_catalog.clock_timestamp()) IS FALSE
+   AND public.northstar_abuse_message_admission_accept(pg_catalog.decode(pg_catalog.repeat('22',32),'hex'),pg_catalog.decode(pg_catalog.repeat('33',32),'hex'),'00000000-0000-0000-0000-000000000222') IS FALSE;
+SELECT public.northstar_abuse_message_admissions_begin_lock(ARRAY[pg_catalog.decode(pg_catalog.repeat('11',32),'hex')]) IS NOT NULL
+   AND public.northstar_abuse_message_admissions_begin_lock(ARRAY[]::bytea[]) IS NULL
+   AND public.northstar_abuse_message_admissions_begin_lock(ARRAY['\x00'::bytea]) IS NULL;
+SELECT public.northstar_abuse_message_admission_lock(pg_catalog.decode(pg_catalog.repeat('22',32),'hex')) IS TRUE
+   AND public.northstar_abuse_message_admission_lock('\x00'::bytea) IS NULL;
+SELECT public.northstar_abuse_message_admission_reclaim(pg_catalog.decode(pg_catalog.repeat('11',32),'hex'),'00000000-0000-0000-0000-000000000222',pg_catalog.decode(pg_catalog.repeat('33',32),'hex'),'00000000-0000-0000-0000-000000000222',pg_catalog.clock_timestamp()) IS FALSE
+   AND public.northstar_abuse_message_admission_accept(pg_catalog.decode(pg_catalog.repeat('22',32),'hex'),pg_catalog.decode(pg_catalog.repeat('33',32),'hex'),'00000000-0000-0000-0000-000000000222') IS FALSE
+   AND public.northstar_abuse_message_admission_reserve(pg_catalog.decode(pg_catalog.repeat('22',32),'hex'),'','00000000-0000-0000-0000-000000000222',pg_catalog.decode(pg_catalog.repeat('33',32),'hex'),NULL,'00000000-0000-0000-0000-000000000222',pg_catalog.clock_timestamp()) IS NULL
+   AND public.northstar_abuse_message_admission_reserve(pg_catalog.decode(pg_catalog.repeat('22',32),'hex'),'ci-key-0222','00000000-0000-0000-0000-000000000222',pg_catalog.decode(pg_catalog.repeat('33',32),'hex'),NULL,'00000000-0000-0000-0000-000000000222',pg_catalog.clock_timestamp()+INTERVAL '1 minute') IS NULL;
+SELECT public.northstar_abuse_message_admissions_delete_expired(1000)>=0
+   AND public.northstar_abuse_message_admissions_delete_expired(0) IS NULL
+   AND public.northstar_abuse_message_admissions_delete_expired(10001) IS NULL;
+ROLLBACK;
+PSQL
+)
+[[ "$abuse_admission_walk_ok" == $'t\nt\nt\nt\nt' ]] \
+  || fail "0222 runtime abuse admission capabilities misbehaved: $abuse_admission_walk_ok"
 
 # Migration 0162: PostgreSQL demands UPDATE for every row-locking clause, so
 # the runtime login must still be denied each direct account lock while the

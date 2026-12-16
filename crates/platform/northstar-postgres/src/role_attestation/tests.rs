@@ -866,6 +866,37 @@ fn embedded_capability_manifest_is_complete_and_partitioned() {
             .unwrap_or_else(|| panic!("MIX event capability {signature} is absent"));
         assert_eq!(workloads[index], "runtime");
     }
+    // Migration 0222: the rated-message admission capabilities.
+    for (signature, expected) in [
+        ("northstar_abuse_message_admission_lock_held(bytea)", "private"),
+        (
+            "northstar_abuse_message_admissions_begin_lock(bytea[])",
+            "runtime",
+        ),
+        ("northstar_abuse_message_admission_lock(bytea)", "runtime"),
+        (
+            "northstar_abuse_message_admission_reclaim(bytea,uuid,bytea,uuid,timestamptz)",
+            "runtime",
+        ),
+        (
+            "northstar_abuse_message_admission_reserve(bytea,text,uuid,bytea,uuid,uuid,timestamptz)",
+            "runtime",
+        ),
+        (
+            "northstar_abuse_message_admission_accept(bytea,bytea,uuid)",
+            "runtime",
+        ),
+        (
+            "northstar_abuse_message_admissions_delete_expired(int8)",
+            "runtime",
+        ),
+    ] {
+        let index = signatures
+            .iter()
+            .position(|candidate| candidate == signature)
+            .unwrap_or_else(|| panic!("abuse admission capability {signature} is absent"));
+        assert_eq!(workloads[index], expected);
+    }
     for retired in [
         "northstar_offline_messages_clear()",
         "northstar_personal_archive_lock_table_share()",
@@ -991,6 +1022,17 @@ fn embedded_runtime_relation_manifest_is_complete_and_exact() {
             "muc_archive_display_changes",
             [true, false, false, false],
             "0161",
+        ),
+        // Migration 0222: message admissions and shard capacity are SELECT-only.
+        (
+            "abuse_message_admissions",
+            [true, false, false, false],
+            "0078",
+        ),
+        (
+            "abuse_message_admission_capacity",
+            [true, false, false, false],
+            "0078",
         ),
         // Migration 0218: actor states, challenges and issue windows are SELECT-only.
         ("abuse_actor_states", [true, false, false, false], "0047"),
@@ -1245,8 +1287,8 @@ fn embedded_migration_ledger_is_complete_and_preserves_intentional_gaps() {
     // The ledger has one intentional historical gap (0021).  Keep this
     // assertion exact so adding a migration requires reviewing both the
     // embedded capability manifest and its attestation expectation.
-    assert_eq!(manifest.versions.last(), Some(&221));
-    assert_eq!(manifest.versions.len(), 220);
+    assert_eq!(manifest.versions.last(), Some(&222));
+    assert_eq!(manifest.versions.len(), 221);
     assert!(!manifest.versions.contains(&21));
     assert!(manifest
         .checksum_hex

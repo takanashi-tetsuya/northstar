@@ -1542,6 +1542,11 @@ fails proof-of-work challenges, anti-abuse decisions and their cleanup with
 `42501`. Upgrade every node together. Set `MODERATION_RETENTION_DAYS` to 0 or
 at least 30 before upgrading: a value from 1 to 29 makes the moderation purge
 fail with an error.
+[Migration `0222`](../migrations/0222_abuse_message_admission_capabilities.sql)
+changes no data and adds functions only. Run exact grant reconciliation right
+after it: it removes the runtime's writes on `abuse_message_admissions` and
+`abuse_message_admission_capacity`, so an older node fails rated message
+admission and its cleanup with `42501`. Upgrade every node together.
 [Migration `0209`](../migrations/0209_legal_hold_retention_capabilities.sql)
 changes no data and adds functions only. Run exact grant reconciliation right
 after it: it removes the runtime's writes on `user_retention_policies`,

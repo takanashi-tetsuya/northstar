@@ -160,6 +160,9 @@ NON_RUNTIME_TABLE_LOCKS: dict[str, tuple[str, dict[str, int]]] = {
         {
             "ACCESS EXCLUSIVE admin_command_sessions": 1,
             "ACCESS EXCLUSIVE api_muc_destroy_intents": 1,
+            # Migration 0216 makes the operation journal SELECT-only for
+            # runtime; the migrator-pool identity migration keeps its lock.
+            "ACCESS EXCLUSIVE api_operation_journal": 1,
             "ACCESS EXCLUSIVE sm_resume_sessions": 1,
             "ACCESS EXCLUSIVE users": 1,
         },

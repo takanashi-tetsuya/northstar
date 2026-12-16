@@ -6732,6 +6732,137 @@ PSQL
 [[ "$governance_export_lease_walk_ok" == $'t\nt\nt\nt\nt\nt\nt' ]] \
   || fail "0210 runtime export lease capabilities misbehaved: $governance_export_lease_walk_ok"
 
+# Migration 0216: runtime keeps SELECT on api_operation_journal,
+# api_operation_kinds and api_operation_targets and enqueues, claims, leases,
+# finishes, cancels, expires and reconciles operations only through
+# twenty-seven pinned capabilities.  Every probe runs as runtime inside
+# BEGIN ... ROLLBACK.
+api_operation_acl_ok=$(control_psql --dbname="$database_name" \
+  --tuples-only --no-align <<'PSQL'
+SELECT pg_catalog.count(*)=27
+   AND pg_catalog.bool_and(
+     routine.prosecdef
+     AND pg_catalog.pg_get_userbyid(routine.proowner)='northstar_migrator'
+     AND routine.proconfig=ARRAY['search_path=pg_catalog, public, pg_temp']::pg_catalog.text[]
+     AND routine.provolatile='v'
+     AND pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
+     AND NOT EXISTS (
+       SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
+        WHERE acl.grantee=0 OR (acl.grantee<>routine.proowner AND NOT (
+          pg_catalog.pg_get_userbyid(acl.grantee)='northstar_runtime'
+          AND acl.privilege_type='EXECUTE' AND NOT acl.is_grantable
+        ))
+     ))
+   AND (SELECT pg_catalog.bool_and(
+          pg_catalog.has_table_privilege('northstar_runtime',relation,'SELECT')
+          AND NOT pg_catalog.has_table_privilege('northstar_runtime',relation,
+                                                 'INSERT,UPDATE,DELETE,TRUNCATE'))
+          FROM pg_catalog.unnest(ARRAY[
+            'public.api_operation_journal',
+            'public.api_operation_kinds',
+            'public.api_operation_targets']) relation)
+  FROM pg_catalog.pg_proc routine
+ WHERE routine.oid IN (
+   'public.northstar_api_operation_lock(uuid)'::pg_catalog.regprocedure,
+   'public.northstar_api_operation_lease_lock(uuid,uuid,uuid)'::pg_catalog.regprocedure,
+   'public.northstar_api_operation_enqueue(uuid,uuid,uuid,int8,text,text,text,int2,jsonb,int4,int8,uuid)'::pg_catalog.regprocedure,
+   'public.northstar_api_operation_claim(uuid,int8)'::pg_catalog.regprocedure,
+   'public.northstar_api_operation_lease_renew(uuid,uuid,uuid,int8)'::pg_catalog.regprocedure,
+   'public.northstar_api_operation_point_of_no_return_mark(uuid,uuid,uuid)'::pg_catalog.regprocedure,
+   'public.northstar_api_operation_succeed(uuid,uuid,uuid,jsonb)'::pg_catalog.regprocedure,
+   'public.northstar_api_operation_fail(uuid,uuid,uuid,text,jsonb)'::pg_catalog.regprocedure,
+   'public.northstar_api_operation_retry_schedule(uuid,uuid,uuid,text,timestamptz)'::pg_catalog.regprocedure,
+   'public.northstar_api_operation_cancel_pending(uuid,uuid)'::pg_catalog.regprocedure,
+   'public.northstar_api_operation_cancel_request(uuid,uuid)'::pg_catalog.regprocedure,
+   'public.northstar_api_operation_cancel_acknowledge(uuid,uuid,uuid)'::pg_catalog.regprocedure,
+   'public.northstar_api_operation_cancel_finalize(uuid)'::pg_catalog.regprocedure,
+   'public.northstar_api_operation_authorization_revoke(uuid)'::pg_catalog.regprocedure,
+   'public.northstar_api_operations_reject_revoked(int8)'::pg_catalog.regprocedure,
+   'public.northstar_api_operations_expire_exhausted(int8)'::pg_catalog.regprocedure,
+   'public.northstar_api_operation_reconcile(uuid,uuid,int8,bool,jsonb,text)'::pg_catalog.regprocedure,
+   'public.northstar_api_operation_target_enqueue(uuid,text,int8,jsonb,int4,int8)'::pg_catalog.regprocedure,
+   'public.northstar_api_operation_target_claim(uuid,uuid,int8)'::pg_catalog.regprocedure,
+   'public.northstar_api_operation_target_parent_lock(uuid)'::pg_catalog.regprocedure,
+   'public.northstar_api_operation_target_lease_lock(uuid,uuid,uuid,uuid)'::pg_catalog.regprocedure,
+   'public.northstar_api_operation_target_lease_renew(uuid,uuid,uuid,int8)'::pg_catalog.regprocedure,
+   'public.northstar_api_operation_target_point_of_no_return_mark(uuid,uuid,uuid)'::pg_catalog.regprocedure,
+   'public.northstar_api_operation_target_succeed(uuid,uuid,uuid,jsonb)'::pg_catalog.regprocedure,
+   'public.northstar_api_operation_target_mark_indeterminate(uuid,uuid,uuid,uuid,uuid,uuid,text,jsonb)'::pg_catalog.regprocedure,
+   'public.northstar_api_operation_target_cancel_acknowledge(uuid,uuid,uuid)'::pg_catalog.regprocedure,
+   'public.northstar_api_operation_target_reconcile(uuid,uuid,int8,bool,jsonb,text)'::pg_catalog.regprocedure);
+PSQL
+)
+[[ "$api_operation_acl_ok" == 't' ]] \
+  || fail '0216 operation capabilities are not pinned definers, or an operation table is still writable'
+for api_operation_relation in api_operation_journal:status \
+  api_operation_kinds:kind api_operation_targets:status; do
+  api_operation_column=${api_operation_relation#*:}
+  api_operation_relation=${api_operation_relation%%:*}
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime raw $api_operation_relation insertion" \
+    "INSERT INTO public.$api_operation_relation DEFAULT VALUES"
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime raw $api_operation_relation update" \
+    "UPDATE public.$api_operation_relation SET $api_operation_column=$api_operation_column WHERE false"
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime raw $api_operation_relation deletion" \
+    "DELETE FROM public.$api_operation_relation WHERE false"
+  for api_operation_row_lock_strength in 'KEY SHARE' 'SHARE' 'UPDATE'; do
+    expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+      "runtime direct $api_operation_relation FOR $api_operation_row_lock_strength" \
+      "SELECT 1 FROM public.$api_operation_relation WHERE false FOR $api_operation_row_lock_strength"
+  done
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime $api_operation_relation table lock" \
+    "BEGIN; LOCK TABLE public.$api_operation_relation IN ROW EXCLUSIVE MODE; ROLLBACK"
+done
+api_operation_walk_ok=$(psql_as "$runtime_role" "$runtime_password" \
+  --quiet --tuples-only --no-align <<'PSQL'
+BEGIN;
+SELECT NOT EXISTS (SELECT 1 FROM public.northstar_api_operation_enqueue(
+         gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),0,
+         'reauthorize_until_effect','admin.broadcast',NULL,1::int2,'{}'::jsonb,
+         0,3600,gen_random_uuid()))
+   AND NOT EXISTS (SELECT 1 FROM public.northstar_api_operation_enqueue(
+         gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),0,
+         'reauthorize_until_effect','admin.broadcast',NULL,1::int2,'{}'::jsonb,
+         3,3600,gen_random_uuid()));
+SELECT NOT EXISTS (SELECT 1 FROM public.northstar_api_operation_claim(gen_random_uuid(),4))
+   AND NOT EXISTS (SELECT 1 FROM public.northstar_api_operation_claim(gen_random_uuid(),30))
+   AND NOT EXISTS (SELECT 1 FROM public.northstar_api_operation_target_claim(
+         gen_random_uuid(),gen_random_uuid(),30));
+SELECT public.northstar_api_operation_lease_renew(
+         gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),301) IS NULL
+   AND public.northstar_api_operation_lease_renew(
+         gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),30) IS FALSE
+   AND public.northstar_api_operation_point_of_no_return_mark(
+         gen_random_uuid(),gen_random_uuid(),gen_random_uuid()) IS FALSE
+   AND public.northstar_api_operation_cancel_request(gen_random_uuid(),gen_random_uuid()) IS FALSE
+   AND public.northstar_api_operation_target_succeed(
+         gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),'{}'::jsonb) IS FALSE;
+SELECT NOT EXISTS (SELECT 1 FROM public.northstar_api_operation_succeed(
+         gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),'{}'::jsonb))
+   AND NOT EXISTS (SELECT 1 FROM public.northstar_api_operation_fail(
+         gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),'Bad Code',NULL))
+   AND NOT EXISTS (SELECT 1 FROM public.northstar_api_operation_lock(gen_random_uuid()))
+   AND NOT EXISTS (SELECT 1 FROM public.northstar_api_operation_cancel_pending(
+         gen_random_uuid(),gen_random_uuid()));
+SELECT public.northstar_api_operation_reconcile(
+         gen_random_uuid(),gen_random_uuid(),0,FALSE,NULL,NULL) IS NULL
+   AND public.northstar_api_operation_reconcile(
+         gen_random_uuid(),gen_random_uuid(),0,TRUE,NULL,NULL)='not_found'
+   AND NOT EXISTS (SELECT 1 FROM public.northstar_api_operations_reject_revoked(0))
+   AND NOT EXISTS (SELECT 1 FROM public.northstar_api_operations_expire_exhausted(1001))
+   AND (SELECT pg_catalog.count(*) FROM public.northstar_api_operations_expire_exhausted(10)) >= 0;
+ROLLBACK;
+PSQL
+)
+[[ "$api_operation_walk_ok" == $'t\nt\nt\nt\nt' ]] \
+  || fail "0216 runtime operation capabilities misbehaved: $api_operation_walk_ok"
+
 # Migration 0213: runtime keeps SELECT on api_idempotency_records and
 # api_idempotency_capacity and admits, leases, completes and purges records
 # only through twelve pinned capabilities.  Every probe runs as runtime inside

@@ -110,6 +110,7 @@ MIGRATIONS = {
     "0213": ROOT / "migrations/0213_api_idempotency_capabilities.sql",
     "0214": ROOT / "migrations/0214_mix_participant_capabilities.sql",
     "0215": ROOT / "migrations/0215_pubsub_node_capabilities.sql",
+    "0216": ROOT / "migrations/0216_api_operation_capabilities.sql",
     "0189": ROOT / "migrations/0189_admin_service_message_claim_purge_index.sql",
 }
 
@@ -233,7 +234,7 @@ REPLACEMENT_HARDENING_SUCCESSORS = {
 
 ROW = re.compile(
     r"^\s*\('([^']+\([^']*\))','(runtime|storage|command|private)',"
-    r"'(baseline-0111|0112|0113|0114|0126|0127|0128|0131|0144|0145|0146|0149|0150|0151|0153|0154|0155|0156|0157|0161|0162|0170|0171|0173|0174|0175|0176|0177|0178|0179|0180|0181|0182|0183|0184|0185|0187|0188|0193|0194|0196|0197|0198|0200|0201|0202|0203|0204|0206|0208|0209|0210|0211|0212|0213|0214|0215)'\)[,;]\s*$",
+    r"'(baseline-0111|0112|0113|0114|0126|0127|0128|0131|0144|0145|0146|0149|0150|0151|0153|0154|0155|0156|0157|0161|0162|0170|0171|0173|0174|0175|0176|0177|0178|0179|0180|0181|0182|0183|0184|0185|0187|0188|0193|0194|0196|0197|0198|0200|0201|0202|0203|0204|0206|0208|0209|0210|0211|0212|0213|0214|0215|0216)'\)[,;]\s*$",
     re.MULTILINE,
 )
 RELATION_ROW = re.compile(
@@ -1065,7 +1066,7 @@ by_workload = {
 }
 by_origin = {
     origin: {signature for signature, _, row_origin in rows if row_origin == origin}
-    for origin in ("baseline-0111", "0112", "0113", "0114", "0126", "0127", "0128", "0131", "0144", "0145", "0146", "0149", "0150", "0151", "0153", "0154", "0155", "0156", "0157", "0161", "0162", "0170", "0171", "0173", "0174", "0175", "0176", "0177", "0178", "0179", "0180", "0181", "0182", "0183", "0184", "0185", "0187", "0188", "0193", "0194", "0196", "0197", "0198", "0200", "0201", "0202", "0203", "0204", "0206", "0208", "0209", "0210", "0211", "0212", "0213", "0214", "0215")
+    for origin in ("baseline-0111", "0112", "0113", "0114", "0126", "0127", "0128", "0131", "0144", "0145", "0146", "0149", "0150", "0151", "0153", "0154", "0155", "0156", "0157", "0161", "0162", "0170", "0171", "0173", "0174", "0175", "0176", "0177", "0178", "0179", "0180", "0181", "0182", "0183", "0184", "0185", "0187", "0188", "0193", "0194", "0196", "0197", "0198", "0200", "0201", "0202", "0203", "0204", "0206", "0208", "0209", "0210", "0211", "0212", "0213", "0214", "0215", "0216")
 }
 
 # The table's CHECK constraint is what a live database enforces, so it must
@@ -1769,6 +1770,47 @@ if not PUBSUB_NODE_PRIVATE <= by_workload["private"]:
 if not PUBSUB_NODE_CAPABILITIES - PUBSUB_NODE_PRIVATE <= by_workload["runtime"]:
     fail("PubSub node capabilities must remain in the runtime capability partition")
 
+# Migration 0216: API control slice two.  Runtime keeps SELECT on
+# api_operation_journal, api_operation_kinds and api_operation_targets and
+# enqueues, claims, leases, finishes, cancels, expires and reconciles
+# operations and their targets only through these capabilities.
+API_OPERATION_CAPABILITIES = {
+    "northstar_api_operation_lock(uuid)",
+    "northstar_api_operation_lease_lock(uuid,uuid,uuid)",
+    "northstar_api_operation_enqueue(uuid,uuid,uuid,int8,text,text,text,int2,jsonb,int4,int8,uuid)",
+    "northstar_api_operation_claim(uuid,int8)",
+    "northstar_api_operation_lease_renew(uuid,uuid,uuid,int8)",
+    "northstar_api_operation_point_of_no_return_mark(uuid,uuid,uuid)",
+    "northstar_api_operation_succeed(uuid,uuid,uuid,jsonb)",
+    "northstar_api_operation_fail(uuid,uuid,uuid,text,jsonb)",
+    "northstar_api_operation_retry_schedule(uuid,uuid,uuid,text,timestamptz)",
+    "northstar_api_operation_cancel_pending(uuid,uuid)",
+    "northstar_api_operation_cancel_request(uuid,uuid)",
+    "northstar_api_operation_cancel_acknowledge(uuid,uuid,uuid)",
+    "northstar_api_operation_cancel_finalize(uuid)",
+    "northstar_api_operation_authorization_revoke(uuid)",
+    "northstar_api_operations_reject_revoked(int8)",
+    "northstar_api_operations_expire_exhausted(int8)",
+    "northstar_api_operation_reconcile(uuid,uuid,int8,bool,jsonb,text)",
+    "northstar_api_operation_target_enqueue(uuid,text,int8,jsonb,int4,int8)",
+    "northstar_api_operation_target_claim(uuid,uuid,int8)",
+    "northstar_api_operation_target_parent_lock(uuid)",
+    "northstar_api_operation_target_lease_lock(uuid,uuid,uuid,uuid)",
+    "northstar_api_operation_target_lease_renew(uuid,uuid,uuid,int8)",
+    "northstar_api_operation_target_point_of_no_return_mark(uuid,uuid,uuid)",
+    "northstar_api_operation_target_succeed(uuid,uuid,uuid,jsonb)",
+    "northstar_api_operation_target_mark_indeterminate(uuid,uuid,uuid,uuid,uuid,uuid,text,jsonb)",
+    "northstar_api_operation_target_cancel_acknowledge(uuid,uuid,uuid)",
+    "northstar_api_operation_target_reconcile(uuid,uuid,int8,bool,jsonb,text)",
+}
+require_exact(
+    "API operation capability introduction",
+    by_origin["0216"],
+    API_OPERATION_CAPABILITIES,
+)
+if not API_OPERATION_CAPABILITIES <= by_workload["runtime"]:
+    fail("API operation capabilities must remain in the runtime capability partition")
+
 # Migration 0212: roster and presence.  Runtime keeps SELECT on roster_items,
 # roster_change_log, pending_presence_subscriptions and
 # federated_presence_pending.  The XEP-0227 import and the authorization
@@ -1992,6 +2034,11 @@ for relation_name, expected_acl in {
     # are SELECT-only.
     "api_idempotency_records": (True, False, False, False),
     "api_idempotency_capacity": (True, False, False, False),
+    # Migration 0216: the API operation journal, its kind registry and its
+    # targets are SELECT-only.
+    "api_operation_journal": (True, False, False, False),
+    "api_operation_kinds": (True, False, False, False),
+    "api_operation_targets": (True, False, False, False),
     # Migration 0214: MIX participants, their identities, subscriptions,
     # preferences and registered nicks are SELECT-only.
     "mix_participant_identities": (True, False, False, False),

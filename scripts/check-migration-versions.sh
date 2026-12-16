@@ -3198,6 +3198,34 @@ if [ "$(grep -c '^CREATE FUNCTION ' "$pubsub_node_migration")" -ne 15 ] \
 fi
 echo "migration 0215 adds the fifteen PubSub node capabilities"
 
+# Migration 0216 moves every runtime write and row lock on the API operation
+# journal, its kind registry and its targets behind capabilities. Claims keep
+# their non-waiting single-winner lock, and every write checks the lease token.
+api_operation_migration="migrations/0216_api_operation_capabilities.sql"
+for required_fragment in \
+    'FOR UPDATE SKIP LOCKED' \
+    'FOR UPDATE OF operation SKIP LOCKED' \
+    'lease_token = pg_catalog.gen_random_uuid()' \
+    'requested_lease_seconds NOT BETWEEN 5 AND 300' \
+    'ON CONFLICT (operation_id, target_key) DO UPDATE' \
+    "'^[a-z0-9_-]{1,128}$'" \
+    "RAISE EXCEPTION 'parent operation lease changed while recording indeterminate effect'" \
+    "'ALTER FUNCTION %I.%s SECURITY DEFINER SET search_path TO pg_catalog, %I, pg_temp'" \
+    "'REVOKE ALL ON FUNCTION %I.%s FROM PUBLIC'"
+do
+    if ! grep -Fq -- "$required_fragment" "$api_operation_migration"; then
+        echo "migration 0216 is missing: $required_fragment" >&2
+        exit 1
+    fi
+done
+if [ "$(grep -c '^CREATE FUNCTION ' "$api_operation_migration")" -ne 27 ] \
+    || grep -q '^CREATE OR REPLACE FUNCTION ' "$api_operation_migration" \
+    || grep -Eiq '^[[:space:]]*(GRANT|TRUNCATE|DROP|CREATE[[:space:]]+(TABLE|TRIGGER|INDEX))\b|ALTER[[:space:]]+TABLE\b' "$api_operation_migration"; then
+    echo "migration 0216 must only add the twenty-seven API operation capabilities" >&2
+    exit 1
+fi
+echo "migration 0216 adds the API operation capabilities"
+
 # Versions 0001-0013 form the published 0.1.0 baseline that predates the 0.2.0
 # development line. They are immutable: SQLx will reject changed content in an
 # existing database, and this repository-side manifest catches the same mistake

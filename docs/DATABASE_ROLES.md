@@ -1467,6 +1467,31 @@ a deleted account's nodes requires the deletion precondition or a valid
 administrator claim. The node and storage quotas are passed by the caller, so
 the runtime still chooses them.
 
+[Migration `0216`](../migrations/0216_api_operation_capabilities.sql) moves
+`api_operation_journal`, `api_operation_kinds` and `api_operation_targets`
+behind twenty-seven runtime capabilities, and the runtime keeps only `SELECT`
+on the three. `northstar_api_operation_enqueue` inserts an operation only for a
+started idempotency reservation whose lease token, request id and actor match,
+with the authorization policy the kind registry gives. `northstar_api_operation_claim`
+and `northstar_api_operation_target_claim` pick one due row `FOR UPDATE SKIP
+LOCKED` and choose the lease token in the database, so a claim has one winner
+and never waits on a row another worker holds; lease windows are bounded to
+5..300 seconds. Renewal, the point of no return, success, failure, retry,
+cancellation and their target counterparts check the worker and the lease token
+on the row they lock. `northstar_api_operations_expire_exhausted` and
+`northstar_api_operations_reject_revoked` select `FOR UPDATE SKIP LOCKED` and
+re-check each row under its lock, and revocation re-reads the actor `FOR
+SHARE`. `northstar_api_operation_reconcile` and
+`northstar_api_operation_target_reconcile` lock the operation `FOR UPDATE`,
+require an enabled administrator reconciler `FOR SHARE`, and resolve an
+indeterminate operation once. The payload schema of each kind, the target
+identity keys, the credential scan of payloads and results, the evidence note
+checks, the retry backoff (the capability only requires the retry time to fall
+before the deadline), the batch sizes and the audit rows stay in the runtime.
+The RFC 7622 identity migration keeps its `ACCESS EXCLUSIVE` lock on
+`api_operation_journal` on the migrator pool, counted exactly in
+`scripts/check-runtime-row-locks.py`.
+
 The administrator checks of migrations `0201`, `0202`, `0209` and `0210` compare the
 actor the caller passes. Runtime can read administrator ids from `users`, so the checks
 stop caller mistakes but not a compromised runtime.

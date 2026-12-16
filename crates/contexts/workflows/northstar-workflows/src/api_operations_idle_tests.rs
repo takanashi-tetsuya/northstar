@@ -303,7 +303,8 @@ mod idle_regressions {
         for mutation in [
             "REVOKE SELECT (payload) ON api_operation_journal FROM CURRENT_USER".to_owned(),
             "REVOKE SELECT (status) ON api_operation_journal FROM CURRENT_USER".to_owned(),
-            "REVOKE UPDATE (updated_at) ON api_operation_journal FROM CURRENT_USER".to_owned(),
+            "REVOKE EXECUTE ON FUNCTION northstar_api_operation_claim(uuid,bigint) FROM CURRENT_USER".to_owned(),
+            "REVOKE EXECUTE ON FUNCTION northstar_api_operations_reject_revoked(bigint) FROM CURRENT_USER".to_owned(),
             "REVOKE SELECT (auth_generation) ON users FROM CURRENT_USER".to_owned(),
             "REVOKE SELECT (deadline_at) ON api_operation_targets FROM CURRENT_USER".to_owned(),
             format!("REVOKE USAGE ON SCHEMA \"{schema}\" FROM CURRENT_USER"),

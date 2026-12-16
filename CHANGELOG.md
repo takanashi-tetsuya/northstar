@@ -649,6 +649,14 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   cluster-wide limits fixed there. Every later write to a record checks the
   request's lease token in the database. The runtime keeps only read access
   to `api_idempotency_records` and `api_idempotency_capacity`.
+- Move the API operation journal, the operation kind registry and operation
+  targets behind database capabilities (migration 0216). A worker still claims
+  one operation or target without waiting on one another worker holds, and
+  every later write checks the worker's lease token in the database.
+  Cancellation, expiry, revocation and manual reconciliation each lock the
+  operation before they change it, so a racing reconciliation waits and then
+  finds the operation already resolved. The runtime keeps only read access to
+  the three tables. Upgrade every node together.
 - Move PubSub node, item and collection writes and locked reads behind
   database capabilities (migration 0215). The functions enforce the creator's
   node and storage quotas under the same locks as the server, the node's item

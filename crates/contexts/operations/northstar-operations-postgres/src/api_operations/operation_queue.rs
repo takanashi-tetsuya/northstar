@@ -47,26 +47,12 @@ pub async fn enqueue_operation_in_tx(
         "operation kind requires a different authorization policy"
     );
 
-    let id = Uuid::new_v4();
+    // Migration 0216: the capability re-checks the idempotency lease and the
+    // operation kind's policy, and inserts the journal row itself.
     let row = sqlx::query(
-        "INSERT INTO api_operation_journal
-         (id,request_id,idempotency_id,actor_id,actor_subject_id,actor_auth_generation,
-          authorization_policy,kind,target,payload_version,payload,max_attempts,deadline_at)
-         SELECT $1,reservation.request_id,reservation.id,$4,$4,$5,kind.authorization_policy,
-                kind.kind,$8,$9,$10,$11,
-                clock_timestamp()+($12*INTERVAL '1 second')
-         FROM api_idempotency_records AS reservation
-         JOIN api_operation_kinds AS kind
-           ON kind.kind=$7 AND kind.authorization_policy=$6
-         WHERE reservation.id=$2 AND reservation.request_id=$3
-           AND reservation.request_actor_id=$4
-           AND reservation.state='started'
-           AND reservation.lease_token=$13
-           AND reservation.lease_expires_at > clock_timestamp()
-           AND reservation.expires_at > clock_timestamp()
-         RETURNING api_operation_journal.*",
+        "SELECT * FROM northstar_api_operation_enqueue(
+             $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)",
     )
-    .bind(id)
     .bind(input.idempotency_id)
     .bind(input.request_id)
     .bind(input.actor_id)
@@ -219,47 +205,35 @@ pub async fn list_operation_targets(
     })
 }
 
+/// Fail an operation whose actor lost authorization before its point of no
+/// return. Migration 0216: the capability locks the operation, re-checks the
+/// actor under `FOR SHARE` and that no target is running, and fails it.
 pub(super) async fn terminalize_authorization_revoked(
     tx: &mut Transaction<'_, Postgres>,
     operation: &OperationRecord,
 ) -> Result<bool> {
-    if !no_live_targets(tx, operation.id).await? {
-        return Ok(false);
-    }
-    sqlx::query(
-        "UPDATE api_operation_targets
-         SET status='failed',error_code='authorization_revoked',
-             last_error_at=clock_timestamp(),completed_at=clock_timestamp(),
-             updated_at=clock_timestamp()
-         WHERE operation_id=$1 AND status='pending'",
-    )
-    .bind(operation.id)
-    .execute(&mut **tx)
-    .await?;
-    let row = sqlx::query(
-        "UPDATE api_operation_journal
-         SET status='failed',error_code='authorization_revoked',
-             last_error_at=clock_timestamp(),worker_id=NULL,lease_token=NULL,
-             lease_expires_at=NULL,completed_at=clock_timestamp(),updated_at=clock_timestamp()
-         WHERE id=$1 AND status IN ('pending','running')
-           AND point_of_no_return_at IS NULL
-         RETURNING *",
-    )
-    .bind(operation.id)
-    .fetch_optional(&mut **tx)
-    .await?;
+    let row = sqlx::query("SELECT * FROM northstar_api_operation_authorization_revoke($1)")
+        .bind(operation.id)
+        .fetch_optional(&mut **tx)
+        .await?;
     let Some(row) = row else {
         return Ok(false);
     };
-    let failed = operation_from_row(&row)?;
+    audit_authorization_revoked(tx, &operation_from_row(&row)?).await?;
+    Ok(true)
+}
+
+async fn audit_authorization_revoked(
+    tx: &mut Transaction<'_, Postgres>,
+    failed: &OperationRecord,
+) -> Result<()> {
     audit_operation_transition(
         tx,
-        &failed,
+        failed,
         "authorization_revoked",
         json!({"actor_subject_id": failed.actor_subject_id}),
     )
-    .await?;
-    Ok(true)
+    .await
 }
 
 pub async fn reject_revoked_operations_in_tx(
@@ -267,35 +241,16 @@ pub async fn reject_revoked_operations_in_tx(
     limit: i64,
 ) -> Result<u64> {
     anyhow::ensure!((1..=1000).contains(&limit), "invalid rejection batch size");
-    let rows = sqlx::query(
-        "SELECT operation.* FROM api_operation_journal AS operation
-         WHERE operation.authorization_policy='reauthorize_until_effect'
-           AND operation.status IN ('pending','running')
-           AND operation.point_of_no_return_at IS NULL
-           AND (operation.status='pending' OR operation.lease_expires_at <= clock_timestamp())
-           AND NOT EXISTS (
-               SELECT 1 FROM users AS actor
-               WHERE actor.id=operation.actor_subject_id
-                 AND actor.auth_generation=operation.actor_auth_generation
-                 AND actor.is_admin AND NOT actor.is_disabled
-           )
-           AND NOT EXISTS (
-               SELECT 1 FROM api_operation_targets AS target
-               WHERE target.operation_id=operation.id AND target.status='running'
-                 AND target.lease_expires_at > clock_timestamp()
-           )
-         ORDER BY operation.created_at,operation.id
-         FOR UPDATE OF operation SKIP LOCKED LIMIT $1",
-    )
-    .bind(limit)
-    .fetch_all(&mut **tx)
-    .await?;
+    // Migration 0216: the capability selects revoked operations with
+    // `FOR UPDATE SKIP LOCKED` and fails each one it can still revoke.
+    let rows = sqlx::query("SELECT * FROM northstar_api_operations_reject_revoked($1)")
+        .bind(limit)
+        .fetch_all(&mut **tx)
+        .await?;
     let mut rejected = 0;
     for row in rows {
-        let operation = operation_from_row(&row)?;
-        if terminalize_authorization_revoked(tx, &operation).await? {
-            rejected += 1;
-        }
+        audit_authorization_revoked(tx, &operation_from_row(&row)?).await?;
+        rejected += 1;
     }
     Ok(rejected)
 }

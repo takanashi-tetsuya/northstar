@@ -382,6 +382,10 @@ and Docker artifacts and their provenance. They do not repeat source CI.
   which moves API idempotency records and the admission capacity row behind
   capabilities; reconcile exact grants right after it and upgrade every node
   together.
+- [ ] Apply [migration `0216`](../migrations/0216_api_operation_capabilities.sql),
+  which moves the API operation journal, kinds and targets behind
+  capabilities; reconcile exact grants right after it and upgrade every node
+  together.
 - [ ] Apply [migration `0210`](../migrations/0210_governance_export_lease_capabilities.sql),
   which moves governance export leases and legal hold export display cutoffs
   behind capabilities and serializes account retention policy changes;

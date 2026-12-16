@@ -28,52 +28,29 @@ pub async fn enqueue_operation_target_in_tx(
         !contains_secret_key(input.payload),
         "operation target payload must not contain credentials or private keys"
     );
-    let parent = sqlx::query(
-        "SELECT operation.*,kind.supports_targets,
-                operation.deadline_at > clock_timestamp() AS within_deadline
-         FROM api_operation_journal AS operation
-         JOIN api_operation_kinds AS kind ON kind.kind=operation.kind
-         WHERE operation.id=$1 FOR UPDATE OF operation",
+    // Migration 0216: the capability locks the parent, checks that it still
+    // accepts targets and inserts or returns the identical target.
+    let row =
+        sqlx::query("SELECT * FROM northstar_api_operation_target_enqueue($1,$2,$3,$4,$5,$6)")
+            .bind(input.operation_id)
+            .bind(input.target_key)
+            .bind(input.ordinal)
+            .bind(input.payload)
+            .bind(input.max_attempts)
+            .bind(input.deadline_seconds)
+            .fetch_optional(&mut **tx)
+            .await?;
+    if let Some(row) = row {
+        return target_from_row(&row);
+    }
+    let exists = sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS(SELECT 1 FROM api_operation_journal WHERE id=$1)",
     )
     .bind(input.operation_id)
-    .fetch_optional(&mut **tx)
-    .await?
-    .context("operation does not exist")?;
-    let operation = operation_from_row(&parent)?;
-    anyhow::ensure!(
-        matches!(
-            operation.status,
-            OperationStatus::Pending | OperationStatus::Running
-        ) && operation.cancel_requested_at.is_none()
-            && operation.point_of_no_return_at.is_none()
-            && parent.get::<bool, _>("within_deadline")
-            && parent.get::<bool, _>("supports_targets"),
-        "operation cannot accept targets"
-    );
-    let row = sqlx::query(
-        "INSERT INTO api_operation_targets
-         (id,operation_id,target_key,ordinal,payload,max_attempts,deadline_at)
-         VALUES($1,$2,$3,$4,$5,$6,
-                LEAST($7,clock_timestamp()+($8*INTERVAL '1 second')))
-         ON CONFLICT(operation_id,target_key) DO UPDATE
-           SET target_key=EXCLUDED.target_key
-           WHERE api_operation_targets.ordinal=EXCLUDED.ordinal
-             AND api_operation_targets.payload=EXCLUDED.payload
-             AND api_operation_targets.max_attempts=EXCLUDED.max_attempts
-         RETURNING api_operation_targets.*",
-    )
-    .bind(Uuid::new_v4())
-    .bind(input.operation_id)
-    .bind(input.target_key)
-    .bind(input.ordinal)
-    .bind(input.payload)
-    .bind(input.max_attempts)
-    .bind(operation.deadline_at)
-    .bind(input.deadline_seconds)
-    .fetch_optional(&mut **tx)
-    .await?
-    .context("operation cannot accept targets")?;
-    target_from_row(&row)
+    .fetch_one(&mut **tx)
+    .await?;
+    anyhow::ensure!(exists, "operation does not exist");
+    anyhow::bail!("operation cannot accept targets")
 }
 
 pub async fn claim_operation_target_in_tx(
@@ -85,69 +62,22 @@ pub async fn claim_operation_target_in_tx(
     anyhow::ensure!(!worker_id.is_nil(), "worker id must not be nil");
     anyhow::ensure!((5..=300).contains(&lease_seconds), "invalid target lease");
     expire_exhausted_operations_in_tx(tx, 64).await?;
-    let parent = sqlx::query(
-        "SELECT operation.*,
-                (operation.authorization_policy='committed_consequence'
-                 OR operation.point_of_no_return_at IS NOT NULL OR EXISTS (
-                    SELECT 1 FROM users AS actor
-                    WHERE actor.id=operation.actor_subject_id
-                      AND actor.auth_generation=operation.actor_auth_generation
-                      AND actor.is_admin AND NOT actor.is_disabled
-                )) AS effect_authorized
-         FROM api_operation_journal AS operation
-         WHERE operation.id=$1 AND operation.status='running'
-           AND operation.cancel_requested_at IS NULL
-           AND operation.lease_expires_at > clock_timestamp()
-           AND operation.deadline_at > clock_timestamp()
-         FOR UPDATE OF operation",
-    )
-    .bind(operation_id)
-    .fetch_optional(&mut **tx)
-    .await?;
-    let Some(parent) = parent else {
-        return Ok(None);
-    };
-    if !parent.get::<bool, _>("effect_authorized") {
-        return Ok(None);
-    }
-    let lease_token = Uuid::new_v4();
-    let row = sqlx::query(
-        "WITH candidate AS (
-             SELECT target.id
-             FROM api_operation_targets AS target
-             WHERE target.operation_id=$1
-               AND target.cancel_requested_at IS NULL
-               AND target.point_of_no_return_at IS NULL
-               AND target.attempts < target.max_attempts
-               AND target.deadline_at > clock_timestamp()
-               AND (
-                    (target.status='pending' AND target.next_attempt_at <= clock_timestamp())
-                 OR (target.status='running' AND target.lease_expires_at <= clock_timestamp())
-               )
-             ORDER BY target.next_attempt_at,target.ordinal,target.id
-             FOR UPDATE OF target SKIP LOCKED LIMIT 1
-         )
-         UPDATE api_operation_targets AS target
-         SET status='running',worker_id=$2,lease_token=$3,
-             lease_expires_at=LEAST(target.deadline_at,
-                 clock_timestamp()+($4*INTERVAL '1 second')),
-             attempts=attempts+1,updated_at=clock_timestamp()
-         FROM candidate WHERE target.id=candidate.id
-         RETURNING target.*",
-    )
-    .bind(operation_id)
-    .bind(worker_id)
-    .bind(lease_token)
-    .bind(lease_seconds)
-    .fetch_optional(&mut **tx)
-    .await?;
+    // Migration 0216: the capability locks the running parent, checks that
+    // its effect is authorized and leases one due target with
+    // `FOR UPDATE SKIP LOCKED` and a token it chooses.
+    let row = sqlx::query("SELECT * FROM northstar_api_operation_target_claim($1,$2,$3)")
+        .bind(operation_id)
+        .bind(worker_id)
+        .bind(lease_seconds)
+        .fetch_optional(&mut **tx)
+        .await?;
     let Some(row) = row else {
         return Ok(None);
     };
     Ok(Some(OperationTargetLease {
+        lease_token: row.try_get("lease_token")?,
         target: target_from_row(&row)?,
         worker_id,
-        lease_token,
     }))
 }
 
@@ -157,62 +87,31 @@ pub async fn renew_operation_target_lease_in_tx(
     lease_seconds: i64,
 ) -> Result<bool> {
     anyhow::ensure!((5..=300).contains(&lease_seconds), "invalid target lease");
-    if lock_parent_and_current_target_lease(tx, lease)
-        .await?
-        .is_none()
-    {
-        return Ok(false);
-    }
-    Ok(sqlx::query(
-        "UPDATE api_operation_targets
-         SET lease_expires_at=LEAST(deadline_at,
-                 clock_timestamp()+($4*INTERVAL '1 second')),
-             updated_at=clock_timestamp()
-         WHERE id=$1 AND status='running' AND worker_id=$2 AND lease_token=$3
-           AND lease_expires_at > clock_timestamp()
-           AND deadline_at > clock_timestamp()",
+    Ok(sqlx::query_scalar::<_, Option<bool>>(
+        "SELECT northstar_api_operation_target_lease_renew($1,$2,$3,$4)",
     )
     .bind(lease.target.id)
     .bind(lease.worker_id)
     .bind(lease.lease_token)
     .bind(lease_seconds)
-    .execute(&mut **tx)
+    .fetch_one(&mut **tx)
     .await?
-    .rows_affected()
-        == 1)
+        == Some(true))
 }
 
 pub async fn mark_operation_target_point_of_no_return_in_tx(
     tx: &mut Transaction<'_, Postgres>,
     lease: &OperationTargetLease,
 ) -> Result<bool> {
-    let Some((parent, target)) = lock_parent_and_current_target_lease(tx, lease).await? else {
-        return Ok(false);
-    };
-    if parent.cancel_requested_at.is_some()
-        || target.cancel_requested_at.is_some()
-        || target.point_of_no_return_at.is_some()
-        || !parent_effect_is_authorized(tx, &parent).await?
-    {
-        return Ok(false);
-    }
-    Ok(sqlx::query(
-        "UPDATE api_operation_targets
-         SET point_of_no_return_at=COALESCE(point_of_no_return_at,clock_timestamp()),
-             updated_at=clock_timestamp()
-         WHERE id=$1 AND status='running' AND worker_id=$2 AND lease_token=$3
-           AND lease_expires_at > clock_timestamp()
-           AND deadline_at > clock_timestamp()
-           AND cancel_requested_at IS NULL
-           AND point_of_no_return_at IS NULL",
+    Ok(sqlx::query_scalar::<_, Option<bool>>(
+        "SELECT northstar_api_operation_target_point_of_no_return_mark($1,$2,$3)",
     )
     .bind(lease.target.id)
     .bind(lease.worker_id)
     .bind(lease.lease_token)
-    .execute(&mut **tx)
+    .fetch_one(&mut **tx)
     .await?
-    .rows_affected()
-        == 1)
+        == Some(true))
 }
 
 pub async fn succeed_operation_target_in_tx(
@@ -221,31 +120,16 @@ pub async fn succeed_operation_target_in_tx(
     result: &Value,
 ) -> Result<bool> {
     validate_json(result, MAX_RESULT_BYTES, "operation target result")?;
-    let Some((parent, target)) = lock_parent_and_current_target_lease(tx, lease).await? else {
-        return Ok(false);
-    };
-    if target.point_of_no_return_at.is_none() || !parent_effect_is_authorized(tx, &parent).await? {
-        return Ok(false);
-    }
-    Ok(sqlx::query(
-        "UPDATE api_operation_targets
-         SET status='succeeded',result=$4,error_code=NULL,worker_id=NULL,
-             lease_token=NULL,lease_expires_at=NULL,completed_at=clock_timestamp(),
-             updated_at=clock_timestamp()
-         WHERE id=$1 AND status='running' AND worker_id=$2 AND lease_token=$3
-           AND lease_expires_at > clock_timestamp()
-           AND deadline_at > clock_timestamp()
-           AND point_of_no_return_at IS NOT NULL
-           AND (cancel_requested_at IS NULL OR point_of_no_return_at IS NOT NULL)",
+    Ok(sqlx::query_scalar::<_, Option<bool>>(
+        "SELECT northstar_api_operation_target_succeed($1,$2,$3,$4)",
     )
     .bind(lease.target.id)
     .bind(lease.worker_id)
     .bind(lease.lease_token)
     .bind(result)
-    .execute(&mut **tx)
+    .fetch_one(&mut **tx)
     .await?
-    .rows_affected()
-        == 1)
+        == Some(true))
 }
 
 /// Record an effect whose outcome cannot be proved after the target crossed
@@ -266,98 +150,26 @@ pub async fn mark_operation_target_indeterminate_in_tx(
     if let Some(result) = result {
         validate_json(result, MAX_RESULT_BYTES, "operation target result")?;
     }
-    let Some(current_parent) = lock_current_operation_lease(tx, parent_lease).await? else {
-        return Ok(false);
-    };
-    let Some((parent, target)) = lock_parent_and_current_target_lease(tx, target_lease).await?
-    else {
-        return Ok(false);
-    };
-    // A target lease has its own fencing token. Never reuse it as the
-    // parent's token when terminalizing the journal row: the two leases are
-    // intentionally claimed independently. Requiring both current leases
-    // also prevents a stale target worker from making the parent terminal.
-    if parent.id != current_parent.id {
-        return Ok(false);
-    }
-    let Some(target_point_of_no_return) = target.point_of_no_return_at else {
-        return Ok(false);
-    };
-
-    // The production worker executes one target at a time for a parent. Keep
-    // that invariant explicit here so a future concurrent caller cannot
-    // terminalize the parent while another fenced effect is still running.
-    let another_target_is_running = sqlx::query_scalar::<_, bool>(
-        "SELECT EXISTS(
-             SELECT 1 FROM api_operation_targets
-             WHERE operation_id=$1 AND id<>$2 AND status='running'
-         )",
-    )
-    .bind(parent.id)
-    .bind(target.id)
-    .fetch_one(&mut **tx)
-    .await?;
-    if another_target_is_running {
-        return Ok(false);
-    }
-
-    let target_changed = sqlx::query(
-        "UPDATE api_operation_targets
-         SET status='indeterminate',result=$4,error_code=$5,
-             last_error_at=clock_timestamp(),worker_id=NULL,lease_token=NULL,
-             lease_expires_at=NULL,completed_at=clock_timestamp(),
-             updated_at=clock_timestamp()
-         WHERE id=$1 AND status='running' AND worker_id=$2 AND lease_token=$3
-           AND lease_expires_at > clock_timestamp()
-           AND deadline_at > clock_timestamp()
-           AND point_of_no_return_at IS NOT NULL",
-    )
-    .bind(target.id)
-    .bind(target_lease.worker_id)
-    .bind(target_lease.lease_token)
-    .bind(result)
-    .bind(error_code)
-    .execute(&mut **tx)
-    .await?
-    .rows_affected()
-        == 1;
-    if !target_changed {
-        return Ok(false);
-    }
-
-    sqlx::query(
-        "UPDATE api_operation_targets
-         SET status='failed',error_code='parent_outcome_indeterminate',
-             last_error_at=clock_timestamp(),worker_id=NULL,lease_token=NULL,
-             lease_expires_at=NULL,completed_at=clock_timestamp(),
-             updated_at=clock_timestamp()
-         WHERE operation_id=$1 AND status='pending'",
-    )
-    .bind(parent.id)
-    .execute(&mut **tx)
-    .await?;
-
+    // Migration 0216: the capability needs both current leases (the parent's
+    // own token fences the journal row, never the target's), refuses while
+    // another target runs, and records the target, the pending targets and
+    // the parent in one call.
     let row = sqlx::query(
-        "UPDATE api_operation_journal
-         SET status='indeterminate',result=$4,error_code=$5,
-             last_error_at=clock_timestamp(),worker_id=NULL,lease_token=NULL,
-             lease_expires_at=NULL,
-             point_of_no_return_at=COALESCE(point_of_no_return_at,$6),
-             completed_at=clock_timestamp(),updated_at=clock_timestamp()
-         WHERE id=$1 AND status='running' AND worker_id=$2 AND lease_token=$3
-           AND lease_expires_at > clock_timestamp()
-         RETURNING *",
+        "SELECT * FROM northstar_api_operation_target_mark_indeterminate(
+             $1,$2,$3,$4,$5,$6,$7,$8)",
     )
-    .bind(parent.id)
+    .bind(parent_lease.operation.id)
     .bind(parent_lease.worker_id)
     .bind(parent_lease.lease_token)
-    .bind(result)
+    .bind(target_lease.target.id)
+    .bind(target_lease.worker_id)
+    .bind(target_lease.lease_token)
     .bind(error_code)
-    .bind(target_point_of_no_return)
+    .bind(result)
     .fetch_optional(&mut **tx)
     .await?;
     let Some(row) = row else {
-        anyhow::bail!("parent operation lease changed while recording indeterminate effect");
+        return Ok(false);
     };
     let operation = operation_from_row(&row)?;
     audit_operation_transition(
@@ -374,26 +186,17 @@ pub async fn acknowledge_operation_target_cancel_in_tx(
     tx: &mut Transaction<'_, Postgres>,
     lease: &OperationTargetLease,
 ) -> Result<bool> {
-    let Some((parent, _)) = lock_parent_and_current_target_lease(tx, lease).await? else {
-        return Ok(false);
-    };
-    let changed = sqlx::query(
-        "UPDATE api_operation_targets
-         SET status='canceled',worker_id=NULL,lease_token=NULL,lease_expires_at=NULL,
-             completed_at=clock_timestamp(),updated_at=clock_timestamp()
-         WHERE id=$1 AND status='running' AND worker_id=$2 AND lease_token=$3
-           AND lease_expires_at > clock_timestamp()
-           AND cancel_requested_at IS NOT NULL AND point_of_no_return_at IS NULL",
+    let changed = sqlx::query_scalar::<_, Option<bool>>(
+        "SELECT northstar_api_operation_target_cancel_acknowledge($1,$2,$3)",
     )
     .bind(lease.target.id)
     .bind(lease.worker_id)
     .bind(lease.lease_token)
-    .execute(&mut **tx)
+    .fetch_one(&mut **tx)
     .await?
-    .rows_affected()
-        == 1;
+        == Some(true);
     if changed {
-        finalize_parent_cancel_if_targets_acked(tx, &parent).await?;
+        finalize_parent_cancel_if_targets_acked(tx, lease.target.operation_id).await?;
     }
     Ok(changed)
 }

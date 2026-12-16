@@ -14,7 +14,7 @@ CREATE TEMPORARY TABLE northstar_capability_manifest (
   workload pg_catalog.text NOT NULL
     CHECK (workload IN ('runtime','storage','command','private')),
   origin pg_catalog.text NOT NULL
-    CHECK (origin IN ('baseline-0111','0112','0113','0114','0126','0127','0128','0131','0144','0145','0146','0149','0150','0151','0153','0154','0155','0156','0157','0161','0162','0170','0171','0173','0174','0175','0176','0177','0178','0179','0180','0181','0182','0183','0184','0185','0187','0188','0193','0194','0196','0197','0198','0200','0201','0202','0203','0204','0206','0208','0209','0210','0211','0212','0213','0214','0215'))
+    CHECK (origin IN ('baseline-0111','0112','0113','0114','0126','0127','0128','0131','0144','0145','0146','0149','0150','0151','0153','0154','0155','0156','0157','0161','0162','0170','0171','0173','0174','0175','0176','0177','0178','0179','0180','0181','0182','0183','0184','0185','0187','0188','0193','0194','0196','0197','0198','0200','0201','0202','0203','0204','0206','0208','0209','0210','0211','0212','0213','0214','0215','0216'))
 );
 
 INSERT INTO pg_temp.northstar_capability_manifest(signature,workload,origin)
@@ -509,7 +509,34 @@ VALUES
   ('northstar_pubsub_items_publish(uuid,text,text[],text[],int8,timestamptz)','runtime','0215'),
   ('northstar_pubsub_items_retract(uuid,text,text[],timestamptz)','runtime','0215'),
   ('northstar_pubsub_account_deletion_authorized(uuid,text,text,uuid,text,int8,bytea)','private','0215'),
-  ('northstar_pubsub_account_nodes_release(uuid,text,text,uuid,text,int8,bytea)','runtime','0215');
+  ('northstar_pubsub_account_nodes_release(uuid,text,text,uuid,text,int8,bytea)','runtime','0215'),
+  ('northstar_api_operation_lock(uuid)','runtime','0216'),
+  ('northstar_api_operation_lease_lock(uuid,uuid,uuid)','runtime','0216'),
+  ('northstar_api_operation_enqueue(uuid,uuid,uuid,int8,text,text,text,int2,jsonb,int4,int8,uuid)','runtime','0216'),
+  ('northstar_api_operation_claim(uuid,int8)','runtime','0216'),
+  ('northstar_api_operation_lease_renew(uuid,uuid,uuid,int8)','runtime','0216'),
+  ('northstar_api_operation_point_of_no_return_mark(uuid,uuid,uuid)','runtime','0216'),
+  ('northstar_api_operation_succeed(uuid,uuid,uuid,jsonb)','runtime','0216'),
+  ('northstar_api_operation_fail(uuid,uuid,uuid,text,jsonb)','runtime','0216'),
+  ('northstar_api_operation_retry_schedule(uuid,uuid,uuid,text,timestamptz)','runtime','0216'),
+  ('northstar_api_operation_cancel_pending(uuid,uuid)','runtime','0216'),
+  ('northstar_api_operation_cancel_request(uuid,uuid)','runtime','0216'),
+  ('northstar_api_operation_cancel_acknowledge(uuid,uuid,uuid)','runtime','0216'),
+  ('northstar_api_operation_cancel_finalize(uuid)','runtime','0216'),
+  ('northstar_api_operation_authorization_revoke(uuid)','runtime','0216'),
+  ('northstar_api_operations_reject_revoked(int8)','runtime','0216'),
+  ('northstar_api_operations_expire_exhausted(int8)','runtime','0216'),
+  ('northstar_api_operation_reconcile(uuid,uuid,int8,bool,jsonb,text)','runtime','0216'),
+  ('northstar_api_operation_target_enqueue(uuid,text,int8,jsonb,int4,int8)','runtime','0216'),
+  ('northstar_api_operation_target_claim(uuid,uuid,int8)','runtime','0216'),
+  ('northstar_api_operation_target_parent_lock(uuid)','runtime','0216'),
+  ('northstar_api_operation_target_lease_lock(uuid,uuid,uuid,uuid)','runtime','0216'),
+  ('northstar_api_operation_target_lease_renew(uuid,uuid,uuid,int8)','runtime','0216'),
+  ('northstar_api_operation_target_point_of_no_return_mark(uuid,uuid,uuid)','runtime','0216'),
+  ('northstar_api_operation_target_succeed(uuid,uuid,uuid,jsonb)','runtime','0216'),
+  ('northstar_api_operation_target_mark_indeterminate(uuid,uuid,uuid,uuid,uuid,uuid,text,jsonb)','runtime','0216'),
+  ('northstar_api_operation_target_cancel_acknowledge(uuid,uuid,uuid)','runtime','0216'),
+  ('northstar_api_operation_target_reconcile(uuid,uuid,int8,bool,jsonb,text)','runtime','0216');
 
 -- Complete, positive table-level privilege manifest for the runtime login.
 -- Every final public application table (plus sqlx's ledger) appears exactly
@@ -610,9 +637,9 @@ VALUES
   ('mix_invitations',TRUE,FALSE,FALSE,FALSE,'0055'),
   ('api_idempotency_records',TRUE,FALSE,FALSE,FALSE,'0057'),
   ('api_idempotency_capacity',TRUE,FALSE,FALSE,FALSE,'0057'),
-  ('api_operation_journal',TRUE,TRUE,TRUE,TRUE,'0057'),
-  ('api_operation_kinds',TRUE,TRUE,TRUE,TRUE,'0058'),
-  ('api_operation_targets',TRUE,TRUE,TRUE,TRUE,'0058'),
+  ('api_operation_journal',TRUE,FALSE,FALSE,FALSE,'0057'),
+  ('api_operation_kinds',TRUE,FALSE,FALSE,FALSE,'0058'),
+  ('api_operation_targets',TRUE,FALSE,FALSE,FALSE,'0058'),
   ('api_muc_destroy_intents',TRUE,FALSE,FALSE,FALSE,'0062'),
   ('jid_identity_migrations',TRUE,FALSE,FALSE,FALSE,'0063'),
   ('privacy_lists',TRUE,TRUE,TRUE,TRUE,'0064'),

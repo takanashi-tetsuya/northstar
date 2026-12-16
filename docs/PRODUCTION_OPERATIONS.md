@@ -1578,6 +1578,13 @@ it: it removes the runtime's writes on `api_idempotency_records` and
 `api_idempotency_capacity`, so an older node fails every idempotent REST
 mutation with `42501`. Upgrade every node together.
 
+[Migration `0216`](../migrations/0216_api_operation_capabilities.sql)
+changes no data and adds functions. Run exact grant reconciliation right after
+it: it removes the runtime's writes on `api_operation_journal`,
+`api_operation_kinds` and `api_operation_targets`, so an older node fails to
+enqueue, claim, cancel or reconcile API operations with `42501`. Upgrade every
+node together.
+
 [Migration `0215`](../migrations/0215_pubsub_node_capabilities.sql)
 changes no data and adds functions only. Run exact grant reconciliation right
 after it: it removes the runtime's writes on `pubsub_nodes`, `pubsub_items`,

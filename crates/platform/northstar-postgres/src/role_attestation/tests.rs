@@ -659,6 +659,42 @@ fn embedded_capability_manifest_is_complete_and_partitioned() {
             .unwrap_or_else(|| panic!("API idempotency capability {signature} is absent"));
         assert_eq!(workloads[index], "runtime");
     }
+    // Migration 0216: the API operation capabilities.
+    for signature in [
+        "northstar_api_operation_lock(uuid)",
+        "northstar_api_operation_lease_lock(uuid,uuid,uuid)",
+        "northstar_api_operation_enqueue(uuid,uuid,uuid,int8,text,text,text,int2,jsonb,int4,int8,uuid)",
+        "northstar_api_operation_claim(uuid,int8)",
+        "northstar_api_operation_lease_renew(uuid,uuid,uuid,int8)",
+        "northstar_api_operation_point_of_no_return_mark(uuid,uuid,uuid)",
+        "northstar_api_operation_succeed(uuid,uuid,uuid,jsonb)",
+        "northstar_api_operation_fail(uuid,uuid,uuid,text,jsonb)",
+        "northstar_api_operation_retry_schedule(uuid,uuid,uuid,text,timestamptz)",
+        "northstar_api_operation_cancel_pending(uuid,uuid)",
+        "northstar_api_operation_cancel_request(uuid,uuid)",
+        "northstar_api_operation_cancel_acknowledge(uuid,uuid,uuid)",
+        "northstar_api_operation_cancel_finalize(uuid)",
+        "northstar_api_operation_authorization_revoke(uuid)",
+        "northstar_api_operations_reject_revoked(int8)",
+        "northstar_api_operations_expire_exhausted(int8)",
+        "northstar_api_operation_reconcile(uuid,uuid,int8,bool,jsonb,text)",
+        "northstar_api_operation_target_enqueue(uuid,text,int8,jsonb,int4,int8)",
+        "northstar_api_operation_target_claim(uuid,uuid,int8)",
+        "northstar_api_operation_target_parent_lock(uuid)",
+        "northstar_api_operation_target_lease_lock(uuid,uuid,uuid,uuid)",
+        "northstar_api_operation_target_lease_renew(uuid,uuid,uuid,int8)",
+        "northstar_api_operation_target_point_of_no_return_mark(uuid,uuid,uuid)",
+        "northstar_api_operation_target_succeed(uuid,uuid,uuid,jsonb)",
+        "northstar_api_operation_target_mark_indeterminate(uuid,uuid,uuid,uuid,uuid,uuid,text,jsonb)",
+        "northstar_api_operation_target_cancel_acknowledge(uuid,uuid,uuid)",
+        "northstar_api_operation_target_reconcile(uuid,uuid,int8,bool,jsonb,text)",
+    ] {
+        let index = signatures
+            .iter()
+            .position(|candidate| candidate == signature)
+            .unwrap_or_else(|| panic!("API operation capability {signature} is absent"));
+        assert_eq!(workloads[index], "runtime");
+    }
 
     // Migration 0214: the MIX participant capabilities.
     for (signature, expected) in [
@@ -855,6 +891,11 @@ fn embedded_runtime_relation_manifest_is_complete_and_exact() {
         ("abuse_reports", [true, false, false, false], "0009"),
         ("abuse_report_evidence", [true, false, false, false], "0009"),
         ("abuse_appeals", [true, false, false, false], "0009"),
+        // Migration 0216: the API operation journal, its kind registry and
+        // its targets are SELECT-only.
+        ("api_operation_journal", [true, false, false, false], "0057"),
+        ("api_operation_kinds", [true, false, false, false], "0058"),
+        ("api_operation_targets", [true, false, false, false], "0058"),
         // Migration 0213: API idempotency records and the admission
         // capacity row are SELECT-only.
         (
@@ -1073,8 +1114,8 @@ fn embedded_migration_ledger_is_complete_and_preserves_intentional_gaps() {
     // The ledger has one intentional historical gap (0021).  Keep this
     // assertion exact so adding a migration requires reviewing both the
     // embedded capability manifest and its attestation expectation.
-    assert_eq!(manifest.versions.last(), Some(&215));
-    assert_eq!(manifest.versions.len(), 214);
+    assert_eq!(manifest.versions.last(), Some(&216));
+    assert_eq!(manifest.versions.len(), 215);
     assert!(!manifest.versions.contains(&21));
     assert!(manifest
         .checksum_hex

@@ -3139,6 +3139,35 @@ if [ "$(grep -c '^CREATE FUNCTION ' "$api_idempotency_migration")" -ne 12 ] \
 fi
 echo "migration 0213 adds the API idempotency capabilities"
 
+# Migration 0214 moves every runtime write and lock on MIX participants, their
+# identities, subscriptions, preferences and registered nicks behind SECURITY
+# DEFINER capabilities, and replaces the 0211 configuration capability so a
+# role grant that lost its account fails the transaction.  It adds eleven
+# functions and replaces exactly that one.
+mix_participant_migration="migrations/0214_mix_participant_capabilities.sql"
+for required_fragment in \
+    'pg_catalog.hashtextextended(requested_channel::TEXT, 0));' \
+    'IF participant_count >= locked.max_participants THEN' \
+    "'mix-nick:' || requested_service || ':' || requested_nick, 0));" \
+    'FOR UPDATE OF participant, stored;' \
+    "RAISE EXCEPTION 'MIX channel owner lost its account during configuration'" \
+    "'ALTER FUNCTION %I.%s SECURITY DEFINER SET search_path TO pg_catalog, %I, pg_temp'" \
+    "'REVOKE ALL ON FUNCTION %I.%s FROM PUBLIC'"
+do
+    if ! grep -Fq -- "$required_fragment" "$mix_participant_migration"; then
+        echo "migration 0214 is missing: $required_fragment" >&2
+        exit 1
+    fi
+done
+if [ "$(grep -c '^CREATE FUNCTION ' "$mix_participant_migration")" -ne 11 ] \
+    || [ "$(grep -c '^CREATE OR REPLACE FUNCTION northstar_mix_channel_configure($' "$mix_participant_migration")" -ne 1 ] \
+    || [ "$(grep -c '^CREATE OR REPLACE FUNCTION ' "$mix_participant_migration")" -ne 1 ] \
+    || grep -Eiq '^[[:space:]]*(GRANT|TRUNCATE|DROP|CREATE[[:space:]]+(TABLE|TRIGGER|INDEX))\b|ALTER[[:space:]]+TABLE\b' "$mix_participant_migration"; then
+    echo "migration 0214 must only add the eleven MIX participant routines and replace the configuration capability" >&2
+    exit 1
+fi
+echo "migration 0214 adds the eleven MIX participant routines and checks configuration role grants"
+
 # Versions 0001-0013 form the published 0.1.0 baseline that predates the 0.2.0
 # development line. They are immutable: SQLx will reject changed content in an
 # existing database, and this repository-side manifest catches the same mistake

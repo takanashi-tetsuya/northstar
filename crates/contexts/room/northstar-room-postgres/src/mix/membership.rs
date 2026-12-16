@@ -291,141 +291,50 @@ pub async fn join_mix_channel(
         }
     }
 
-    let existing = sqlx::query(
-        "SELECT channel_id, participant_id, jid, nick, role, joined_at FROM mix_participants WHERE channel_id = $1 AND jid = $2",
-    )
-    .bind(channel_id)
-    .bind(&actor_jid)
-    .fetch_optional(&mut *transaction)
-    .await?;
-    let newly_joined = existing.is_none();
-    let nick_changed = existing
-        .as_ref()
-        .is_some_and(|row| nick.is_some() && row.get::<Option<String>, _>("nick") != nick);
-    let participant = if let Some(row) = existing {
-        if nick.is_some() && row.get::<Option<String>, _>("nick") != nick {
-            sqlx::query(
-                "UPDATE mix_participants SET nick = $3, updated_at = NOW() WHERE channel_id = $1 AND jid = $2",
-            )
+    // Migration 0214: the capability repeats the checks above under the
+    // same channel locks, counts participants against the channel limit,
+    // and writes the participant, its preferences and its subscriptions.
+    let joined =
+        sqlx::query("SELECT * FROM northstar_mix_participant_join($1,$2,$3,$4,$5,$6,$7,$8,$9)")
             .bind(channel_id)
             .bind(&actor_jid)
             .bind(&nick)
-            .execute(&mut *transaction)
-            .await?;
-        }
-        let mut participant = participant_from_row(&row);
-        if nick.is_some() {
-            participant.nick = nick.clone();
-        }
-        participant
-    } else {
-        // A channel frozen awaiting owners keeps its participants but admits
-        // no new ones.
-        if mix_channel_owner_frozen(&row) {
-            transaction.rollback().await?;
-            return Ok(JoinChannelOutcome::NotAllowed);
-        }
-        let count: i64 =
-            sqlx::query_scalar("SELECT COUNT(*) FROM mix_participants WHERE channel_id = $1")
-                .bind(channel_id)
-                .fetch_one(&mut *transaction)
-                .await?;
-        if count >= i64::from(channel.max_participants) {
-            transaction.rollback().await?;
-            return Ok(JoinChannelOutcome::Full);
-        }
-        let candidate = Uuid::new_v4();
-        sqlx::query(
-            "INSERT INTO mix_participant_identities (channel_id, jid, participant_id) VALUES ($1, $2, $3) ON CONFLICT (channel_id, jid) DO NOTHING",
-        )
-        .bind(channel_id)
-        .bind(&actor_jid)
-        .bind(candidate)
-        .execute(&mut *transaction)
-        .await?;
-        let participant_id: Uuid = sqlx::query_scalar(
-            "SELECT participant_id FROM mix_participant_identities WHERE channel_id = $1 AND jid = $2",
-        )
-        .bind(channel_id)
-        .bind(&actor_jid)
-        .fetch_one(&mut *transaction)
-        .await?;
-        let role = sqlx::query_scalar::<_, String>(
-            "SELECT role FROM mix_channel_roles WHERE channel_id = $1 AND jid = $2",
-        )
-        .bind(channel_id)
-        .bind(&actor_jid)
-        .fetch_optional(&mut *transaction)
-        .await?
-        .unwrap_or_else(|| "participant".to_owned());
-        let role = if role == "administrator" {
-            "administrator".to_owned()
-        } else if role == "owner" {
-            "owner".to_owned()
-        } else {
-            "participant".to_owned()
-        };
-        let row = sqlx::query(
-            "INSERT INTO mix_participants (channel_id, participant_id, jid, nick, role) VALUES ($1, $2, $3, $4, $5) RETURNING channel_id, participant_id, jid, nick, role, joined_at",
-        )
-        .bind(channel_id)
-        .bind(participant_id)
-        .bind(&actor_jid)
-        .bind(&nick)
-        .bind(role)
-        .fetch_one(&mut *transaction)
-        .await?;
-        let participant = participant_from_row(&row);
-        sqlx::query(
-            "INSERT INTO mix_participant_preferences (channel_id, participant_id, jid_visibility, private_messages, vcard, share_presence) VALUES ($1, $2, $3, $4, $5, $6)",
-        )
-        .bind(channel_id)
-        .bind(participant.participant_id)
-        .bind(&preference.jid_visibility)
-        .bind(&preference.private_messages)
-        .bind(&preference.vcard)
-        .bind(preference.share_presence)
-        .execute(&mut *transaction)
-        .await?;
-        participant
+            .bind(&preference.jid_visibility)
+            .bind(&preference.private_messages)
+            .bind(&preference.vcard)
+            .bind(preference.share_presence)
+            .bind(request.preference.is_some())
+            .bind(&nodes)
+            .fetch_optional(&mut *transaction)
+            .await?
+            .context("MIX join capability refused its input")?;
+    let refusal = match joined.get::<String, _>("outcome").as_str() {
+        "joined" => None,
+        "missing" => return Err(HostedMixRefusal::MissingChannel.into()),
+        "not_allowed" => Some(JoinChannelOutcome::NotAllowed),
+        "missing_nick" => Some(JoinChannelOutcome::MissingNick),
+        "nick_conflict" => Some(JoinChannelOutcome::NickConflict),
+        "banned" => Some(JoinChannelOutcome::Banned),
+        "full" => Some(JoinChannelOutcome::Full),
+        other => anyhow::bail!("unknown MIX join outcome {other}"),
     };
-    if !newly_joined && request.preference.is_some() {
-        sqlx::query(
-            "INSERT INTO mix_participant_preferences (channel_id, participant_id, jid_visibility, private_messages, vcard, share_presence) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (channel_id, participant_id) DO UPDATE SET jid_visibility = EXCLUDED.jid_visibility, private_messages = EXCLUDED.private_messages, vcard = EXCLUDED.vcard, share_presence = EXCLUDED.share_presence, updated_at = NOW()",
-        )
-        .bind(channel_id)
-        .bind(participant.participant_id)
-        .bind(&preference.jid_visibility)
-        .bind(&preference.private_messages)
-        .bind(&preference.vcard)
-        .bind(preference.share_presence)
-        .execute(&mut *transaction)
-        .await?;
-    } else if !newly_joined {
-        let row = sqlx::query(
-            "SELECT jid_visibility, private_messages, vcard, share_presence FROM mix_participant_preferences WHERE channel_id = $1 AND participant_id = $2",
-        )
-        .bind(channel_id)
-        .bind(participant.participant_id)
-        .fetch_one(&mut *transaction)
-        .await?;
-        preference = MixParticipantPreference {
-            jid_visibility: row.get("jid_visibility"),
-            private_messages: row.get("private_messages"),
-            vcard: row.get("vcard"),
-            share_presence: row.get("share_presence"),
-        };
+    if let Some(refusal) = refusal {
+        transaction.rollback().await?;
+        return Ok(refusal);
     }
-    for node in &nodes {
-        sqlx::query(
-            "INSERT INTO mix_subscriptions (channel_id, participant_id, node) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING",
-        )
-        .bind(channel_id)
-        .bind(participant.participant_id)
-        .bind(node)
-        .execute(&mut *transaction)
-        .await?;
-    }
+    let newly_joined: bool = joined.get("newly_joined");
+    let nick_changed: bool = joined.get("nick_changed");
+    let participant = MixParticipant {
+        participant_id: joined.get("participant_id"),
+        jid: actor_jid.clone(),
+        nick: joined.get("nick"),
+    };
+    preference = MixParticipantPreference {
+        jid_visibility: joined.get("jid_visibility"),
+        private_messages: joined.get("private_messages"),
+        vcard: joined.get("vcard"),
+        share_presence: joined.get("share_presence"),
+    };
     if newly_joined || nick_changed {
         let payload = payloads.participant_payload(&channel, &participant, &preference);
         let event_id = store_mix_event_tx(

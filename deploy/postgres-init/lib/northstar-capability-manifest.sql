@@ -14,7 +14,7 @@ CREATE TEMPORARY TABLE northstar_capability_manifest (
   workload pg_catalog.text NOT NULL
     CHECK (workload IN ('runtime','storage','command','private')),
   origin pg_catalog.text NOT NULL
-    CHECK (origin IN ('baseline-0111','0112','0113','0114','0126','0127','0128','0131','0144','0145','0146','0149','0150','0151','0153','0154','0155','0156','0157','0161','0162','0170','0171','0173','0174','0175','0176','0177','0178','0179','0180','0181','0182','0183','0184','0185','0187','0188','0193','0194','0196','0197','0198','0200','0201','0202','0203','0204','0206','0208','0209','0210','0211','0212','0213'))
+    CHECK (origin IN ('baseline-0111','0112','0113','0114','0126','0127','0128','0131','0144','0145','0146','0149','0150','0151','0153','0154','0155','0156','0157','0161','0162','0170','0171','0173','0174','0175','0176','0177','0178','0179','0180','0181','0182','0183','0184','0185','0187','0188','0193','0194','0196','0197','0198','0200','0201','0202','0203','0204','0206','0208','0209','0210','0211','0212','0213','0214'))
 );
 
 INSERT INTO pg_temp.northstar_capability_manifest(signature,workload,origin)
@@ -483,7 +483,18 @@ VALUES
   ('northstar_api_idempotency_session_bind(uuid,uuid,uuid,bytea,int8,timestamptz)','runtime','0213'),
   ('northstar_api_idempotency_actor_bind(uuid,uuid,uuid)','runtime','0213'),
   ('northstar_api_idempotency_complete(uuid,uuid,int2,text,bytea,bytea,int8,uuid)','runtime','0213'),
-  ('northstar_api_idempotency_purge_expired(int8)','runtime','0213');
+  ('northstar_api_idempotency_purge_expired(int8)','runtime','0213'),
+  ('northstar_mix_participant_preference_valid(text,text,text,bool)','private','0214'),
+  ('northstar_mix_subscription_nodes_valid(text[])','private','0214'),
+  ('northstar_mix_participant_join(uuid,text,text,text,text,text,bool,bool,text[])','runtime','0214'),
+  ('northstar_mix_participant_lock(uuid,text)','runtime','0214'),
+  ('northstar_mix_participants_lock(uuid,uuid[])','runtime','0214'),
+  ('northstar_mix_participant_set_nick(uuid,text,text)','runtime','0214'),
+  ('northstar_mix_registered_nick_put(text,text,text)','runtime','0214'),
+  ('northstar_mix_participant_preferences_put(uuid,uuid,text,text,text,bool)','runtime','0214'),
+  ('northstar_mix_subscriptions_change(uuid,uuid,text[],text[])','runtime','0214'),
+  ('northstar_mix_participant_leave(uuid,text)','runtime','0214'),
+  ('northstar_mix_banned_participants_remove(uuid,text)','runtime','0214');
 
 -- Complete, positive table-level privilege manifest for the runtime login.
 -- Every final public application table (plus sqlx's ledger) appears exactly
@@ -550,10 +561,10 @@ VALUES
   ('sm_resume_sessions',FALSE,FALSE,FALSE,FALSE,'0028'),
   ('sm_resume_stanzas',TRUE,FALSE,FALSE,FALSE,'0028'),
   ('mix_channels',TRUE,FALSE,FALSE,FALSE,'0030'),
-  ('mix_participant_identities',TRUE,TRUE,TRUE,TRUE,'0030'),
-  ('mix_participants',TRUE,TRUE,TRUE,TRUE,'0030'),
+  ('mix_participant_identities',TRUE,FALSE,FALSE,FALSE,'0030'),
+  ('mix_participants',TRUE,FALSE,FALSE,FALSE,'0030'),
   ('mix_channel_roles',TRUE,FALSE,FALSE,FALSE,'0030'),
-  ('mix_subscriptions',TRUE,TRUE,TRUE,TRUE,'0030'),
+  ('mix_subscriptions',TRUE,FALSE,FALSE,FALSE,'0030'),
   ('mix_allowed',TRUE,FALSE,FALSE,FALSE,'0030'),
   ('mix_banned',TRUE,FALSE,FALSE,FALSE,'0030'),
   ('mix_events',TRUE,TRUE,TRUE,TRUE,'0030'),
@@ -579,8 +590,8 @@ VALUES
   ('personal_message_admissions',TRUE,FALSE,FALSE,FALSE,'0051'),
   ('admin_runtime_settings',TRUE,TRUE,TRUE,TRUE,'0052'),
   ('admin_service_control',TRUE,FALSE,FALSE,FALSE,'0052'),
-  ('mix_participant_preferences',TRUE,TRUE,TRUE,TRUE,'0055'),
-  ('mix_registered_nicks',TRUE,TRUE,TRUE,TRUE,'0055'),
+  ('mix_participant_preferences',TRUE,FALSE,FALSE,FALSE,'0055'),
+  ('mix_registered_nicks',TRUE,FALSE,FALSE,FALSE,'0055'),
   ('mix_invitations',TRUE,FALSE,FALSE,FALSE,'0055'),
   ('api_idempotency_records',TRUE,FALSE,FALSE,FALSE,'0057'),
   ('api_idempotency_capacity',TRUE,FALSE,FALSE,FALSE,'0057'),

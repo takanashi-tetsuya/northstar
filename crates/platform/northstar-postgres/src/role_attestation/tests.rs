@@ -659,6 +659,48 @@ fn embedded_capability_manifest_is_complete_and_partitioned() {
             .unwrap_or_else(|| panic!("API idempotency capability {signature} is absent"));
         assert_eq!(workloads[index], "runtime");
     }
+
+    // Migration 0214: the MIX participant capabilities.
+    for (signature, expected) in [
+        (
+            "northstar_mix_participant_preference_valid(text,text,text,bool)",
+            "private",
+        ),
+        ("northstar_mix_subscription_nodes_valid(text[])", "private"),
+        (
+            "northstar_mix_participant_join(uuid,text,text,text,text,text,bool,bool,text[])",
+            "runtime",
+        ),
+        ("northstar_mix_participant_lock(uuid,text)", "runtime"),
+        ("northstar_mix_participants_lock(uuid,uuid[])", "runtime"),
+        (
+            "northstar_mix_participant_set_nick(uuid,text,text)",
+            "runtime",
+        ),
+        (
+            "northstar_mix_registered_nick_put(text,text,text)",
+            "runtime",
+        ),
+        (
+            "northstar_mix_participant_preferences_put(uuid,uuid,text,text,text,bool)",
+            "runtime",
+        ),
+        (
+            "northstar_mix_subscriptions_change(uuid,uuid,text[],text[])",
+            "runtime",
+        ),
+        ("northstar_mix_participant_leave(uuid,text)", "runtime"),
+        (
+            "northstar_mix_banned_participants_remove(uuid,text)",
+            "runtime",
+        ),
+    ] {
+        let index = signatures
+            .iter()
+            .position(|candidate| candidate == signature)
+            .unwrap_or_else(|| panic!("MIX participant capability {signature} is absent"));
+        assert_eq!(workloads[index], expected);
+    }
     for retired in [
         "northstar_offline_messages_clear()",
         "northstar_personal_archive_lock_table_share()",
@@ -867,6 +909,20 @@ fn embedded_runtime_relation_manifest_is_complete_and_exact() {
             "0008",
         ),
         ("roster_change_log", [true, false, false, false], "0018"),
+        // Migration 0214: the MIX participant tables are SELECT-only.
+        (
+            "mix_participant_identities",
+            [true, false, false, false],
+            "0030",
+        ),
+        ("mix_participants", [true, false, false, false], "0030"),
+        ("mix_subscriptions", [true, false, false, false], "0030"),
+        (
+            "mix_participant_preferences",
+            [true, false, false, false],
+            "0055",
+        ),
+        ("mix_registered_nicks", [true, false, false, false], "0055"),
         // Migration 0206: PEP nodes, items and subscriptions are SELECT-only.
         ("pep_nodes", [true, false, false, false], "0013"),
         ("pep_items", [true, false, false, false], "0001"),
@@ -983,8 +1039,8 @@ fn embedded_migration_ledger_is_complete_and_preserves_intentional_gaps() {
     // The ledger has one intentional historical gap (0021).  Keep this
     // assertion exact so adding a migration requires reviewing both the
     // embedded capability manifest and its attestation expectation.
-    assert_eq!(manifest.versions.last(), Some(&213));
-    assert_eq!(manifest.versions.len(), 212);
+    assert_eq!(manifest.versions.last(), Some(&214));
+    assert_eq!(manifest.versions.len(), 213);
     assert!(!manifest.versions.contains(&21));
     assert!(manifest
         .checksum_hex

@@ -7134,6 +7134,134 @@ PSQL
 [[ "$roster_presence_walk_ok" == $'t\nt\nt\nt\nt\nt\nt\nt\nt' ]] \
   || fail "0212 runtime roster and presence capabilities misbehaved: $roster_presence_walk_ok"
 
+# Migration 0214: runtime keeps SELECT on mix_participant_identities,
+# mix_participants, mix_subscriptions, mix_participant_preferences and
+# mix_registered_nicks and writes or locks them only through nine pinned
+# capabilities; two helpers stay private to the migrator.  The 0211
+# configuration capability stays pinned after its replacement.
+mix_participant_acl_ok=$(control_psql --dbname="$database_name" \
+  --tuples-only --no-align <<'PSQL'
+SELECT pg_catalog.count(*)=10
+   AND pg_catalog.bool_and(
+     routine.prosecdef
+     AND pg_catalog.pg_get_userbyid(routine.proowner)='northstar_migrator'
+     AND routine.proconfig=ARRAY['search_path=pg_catalog, public, pg_temp']::pg_catalog.text[]
+     AND routine.provolatile='v'
+     AND pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
+     AND NOT EXISTS (
+       SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
+        WHERE acl.grantee=0 OR (acl.grantee<>routine.proowner AND NOT (
+          pg_catalog.pg_get_userbyid(acl.grantee)='northstar_runtime'
+          AND acl.privilege_type='EXECUTE' AND NOT acl.is_grantable
+        ))
+     ))
+   AND (SELECT pg_catalog.count(*)=2 AND pg_catalog.bool_and(
+          helper.prosecdef
+          AND pg_catalog.pg_get_userbyid(helper.proowner)='northstar_migrator'
+          AND helper.proconfig=ARRAY['search_path=pg_catalog, public, pg_temp']::pg_catalog.text[]
+          AND NOT pg_catalog.has_function_privilege('northstar_runtime',helper.oid,'EXECUTE')
+          AND NOT EXISTS (SELECT 1 FROM pg_catalog.aclexplode(helper.proacl) acl
+                           WHERE acl.grantee<>helper.proowner))
+          FROM pg_catalog.pg_proc helper
+         WHERE helper.oid IN (
+   'public.northstar_mix_participant_preference_valid(text,text,text,bool)'::pg_catalog.regprocedure,
+   'public.northstar_mix_subscription_nodes_valid(text[])'::pg_catalog.regprocedure))
+   AND (SELECT pg_catalog.bool_and(
+          pg_catalog.has_table_privilege('northstar_runtime',relation,'SELECT')
+          AND NOT pg_catalog.has_table_privilege('northstar_runtime',relation,
+                                                 'INSERT,UPDATE,DELETE,TRUNCATE'))
+          FROM pg_catalog.unnest(ARRAY['public.mix_participant_identities',
+                                       'public.mix_participants','public.mix_subscriptions',
+                                       'public.mix_participant_preferences',
+                                       'public.mix_registered_nicks']) relation)
+  FROM pg_catalog.pg_proc routine
+ WHERE routine.oid IN (
+   'public.northstar_mix_participant_join(uuid,text,text,text,text,text,bool,bool,text[])'::pg_catalog.regprocedure,
+   'public.northstar_mix_participant_lock(uuid,text)'::pg_catalog.regprocedure,
+   'public.northstar_mix_participants_lock(uuid,uuid[])'::pg_catalog.regprocedure,
+   'public.northstar_mix_participant_set_nick(uuid,text,text)'::pg_catalog.regprocedure,
+   'public.northstar_mix_registered_nick_put(text,text,text)'::pg_catalog.regprocedure,
+   'public.northstar_mix_participant_preferences_put(uuid,uuid,text,text,text,bool)'::pg_catalog.regprocedure,
+   'public.northstar_mix_subscriptions_change(uuid,uuid,text[],text[])'::pg_catalog.regprocedure,
+   'public.northstar_mix_participant_leave(uuid,text)'::pg_catalog.regprocedure,
+   'public.northstar_mix_banned_participants_remove(uuid,text)'::pg_catalog.regprocedure,
+   'public.northstar_mix_channel_configure(uuid,text,text,text,bool,int4,int4,bool,bool,bool,text,bool,int8,text[],text[],bool)'::pg_catalog.regprocedure);
+PSQL
+)
+[[ "$mix_participant_acl_ok" == 't' ]] \
+  || fail '0214 MIX participant capabilities are not pinned definers, or a MIX participant table is still writable'
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime calls the private MIX subscription node helper' \
+  "SELECT public.northstar_mix_subscription_nodes_valid(ARRAY['urn:xmpp:mix:nodes:messages'])"
+for mix_participant_relation in mix_participant_identities mix_participants mix_subscriptions \
+                                mix_participant_preferences mix_registered_nicks; do
+  case "$mix_participant_relation" in
+    mix_registered_nicks) mix_participant_column=service_domain ;;
+    *) mix_participant_column=channel_id ;;
+  esac
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime raw $mix_participant_relation insertion" \
+    "INSERT INTO public.$mix_participant_relation DEFAULT VALUES"
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime raw $mix_participant_relation update" \
+    "UPDATE public.$mix_participant_relation SET $mix_participant_column=$mix_participant_column WHERE false"
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime raw $mix_participant_relation deletion" \
+    "DELETE FROM public.$mix_participant_relation WHERE false"
+  for mix_participant_row_lock_strength in 'KEY SHARE' 'SHARE' 'UPDATE'; do
+    expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+      "runtime direct $mix_participant_relation FOR $mix_participant_row_lock_strength" \
+      "SELECT 1 FROM public.$mix_participant_relation WHERE false FOR $mix_participant_row_lock_strength"
+  done
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime $mix_participant_relation table lock" \
+    "BEGIN; LOCK TABLE public.$mix_participant_relation IN ROW EXCLUSIVE MODE; ROLLBACK"
+done
+mix_participant_walk_ok=$(psql_as "$runtime_role" "$runtime_password" \
+  --quiet --tuples-only --no-align <<'PSQL'
+BEGIN;
+SELECT public.northstar_mix_channel_create('00000000-0000-0000-0000-000000000220','mix.ci.northstar.invalid','ci-0214','role-ci-admin@ci.northstar.invalid',TRUE,1)='created'
+   AND public.northstar_mix_channel_configure('00000000-0000-0000-0000-000000000220','role-ci-admin@ci.northstar.invalid','open','visible',FALSE,2,100,TRUE,TRUE,FALSE,'owners',FALSE,0,NULL,NULL,FALSE)='applied';
+SELECT (SELECT outcome||role FROM public.northstar_mix_participant_join('00000000-0000-0000-0000-000000000220','role-ci-admin@ci.northstar.invalid','admin','default','allow','block',TRUE,FALSE,ARRAY['urn:xmpp:mix:nodes:messages']))='joinedowner'
+   AND (SELECT outcome FROM public.northstar_mix_participant_join('00000000-0000-0000-0000-000000000220','peer@remote.invalid','admin','default','allow','block',TRUE,FALSE,ARRAY[]::text[]))='nick_conflict'
+   AND (SELECT outcome FROM public.northstar_mix_participant_join('00000000-0000-0000-0000-000000000220','peer@remote.invalid','peer','default','allow','block',TRUE,FALSE,ARRAY[]::text[]))='joined'
+   AND (SELECT outcome FROM public.northstar_mix_participant_join('00000000-0000-0000-0000-000000000220','third@remote.invalid','third','default','allow','block',TRUE,FALSE,ARRAY[]::text[]))='full'
+   AND (SELECT pg_catalog.count(*) FROM public.northstar_mix_participant_join('00000000-0000-0000-0000-000000000220','third@remote.invalid','third','default','allow','block',TRUE,FALSE,ARRAY['urn:xmpp:mix:nodes:nope']))=0;
+SELECT (SELECT pg_catalog.count(*) FROM public.mix_participants WHERE channel_id='00000000-0000-0000-0000-000000000220')=2
+   AND (SELECT pg_catalog.count(*) FROM public.northstar_mix_participant_lock('00000000-0000-0000-0000-000000000220','peer@remote.invalid'))=1
+   AND (SELECT pg_catalog.count(*) FROM public.northstar_mix_participants_lock('00000000-0000-0000-0000-000000000220',ARRAY(SELECT participant_id FROM public.mix_participants WHERE channel_id='00000000-0000-0000-0000-000000000220')))=2;
+SELECT (SELECT outcome FROM public.northstar_mix_participant_set_nick('00000000-0000-0000-0000-000000000220','peer@remote.invalid','admin'))='conflict'
+   AND (SELECT outcome||nick FROM public.northstar_mix_participant_set_nick('00000000-0000-0000-0000-000000000220','peer@remote.invalid','peer2'))='setpeer2'
+   AND (SELECT outcome FROM public.northstar_mix_participant_set_nick('00000000-0000-0000-0000-000000000220','third@remote.invalid','third'))='not_participant'
+   AND public.northstar_mix_registered_nick_put('mix.ci.northstar.invalid','peer@remote.invalid','admin')='conflict'
+   AND public.northstar_mix_registered_nick_put('mix.ci.northstar.invalid','peer@remote.invalid','peer2')='registered'
+   AND public.northstar_mix_registered_nick_put('Mix.ci.northstar.invalid','peer@remote.invalid','peer2') IS NULL;
+SELECT public.northstar_mix_participant_preferences_put('00000000-0000-0000-0000-000000000220',(SELECT participant_id FROM public.mix_participants WHERE jid='peer@remote.invalid' AND channel_id='00000000-0000-0000-0000-000000000220'),'never','allow','block',TRUE) IS FALSE
+   AND public.northstar_mix_participant_preferences_put('00000000-0000-0000-0000-000000000220',(SELECT participant_id FROM public.mix_participants WHERE jid='peer@remote.invalid' AND channel_id='00000000-0000-0000-0000-000000000220'),'always','block','allow',FALSE)
+   AND public.northstar_mix_participant_preferences_put('00000000-0000-0000-0000-000000000220','00000000-0000-0000-0000-000000000221','always','block','allow',FALSE) IS FALSE
+   AND public.northstar_mix_subscriptions_change('00000000-0000-0000-0000-000000000220',(SELECT participant_id FROM public.mix_participants WHERE jid='peer@remote.invalid' AND channel_id='00000000-0000-0000-0000-000000000220'),ARRAY['urn:xmpp:mix:nodes:info'],ARRAY[]::text[])
+   AND public.northstar_mix_subscriptions_change('00000000-0000-0000-0000-000000000220','00000000-0000-0000-0000-000000000221',ARRAY['urn:xmpp:mix:nodes:info'],ARRAY['urn:xmpp:mix:nodes:info']) IS NULL;
+SELECT (SELECT share_presence FROM public.mix_participant_preferences pref JOIN public.mix_participants p USING (channel_id,participant_id) WHERE p.jid='peer@remote.invalid' AND p.channel_id='00000000-0000-0000-0000-000000000220') IS FALSE
+   AND EXISTS (SELECT 1 FROM public.mix_subscriptions s JOIN public.mix_participants p USING (channel_id,participant_id) WHERE p.jid='peer@remote.invalid' AND s.node='urn:xmpp:mix:nodes:info')
+   AND (SELECT nick FROM public.mix_registered_nicks WHERE service_domain='mix.ci.northstar.invalid' AND jid='peer@remote.invalid')='peer2';
+SELECT (SELECT pg_catalog.count(*) FROM public.northstar_mix_banned_participants_remove('00000000-0000-0000-0000-000000000220','remote.invalid'))=0
+   AND public.northstar_mix_access_entry_put('00000000-0000-0000-0000-000000000220',TRUE,'remote.invalid','role-ci-admin@ci.northstar.invalid',NULL)='stored'
+   AND (SELECT pg_catalog.array_agg(jid) FROM public.northstar_mix_banned_participants_remove('00000000-0000-0000-0000-000000000220','remote.invalid'))=ARRAY['peer@remote.invalid'];
+SELECT (SELECT pg_catalog.count(*) FROM public.mix_participants WHERE channel_id='00000000-0000-0000-0000-000000000220')=1
+   AND EXISTS (SELECT 1 FROM public.mix_participant_identities WHERE channel_id='00000000-0000-0000-0000-000000000220' AND jid='peer@remote.invalid');
+SELECT public.northstar_mix_participant_leave('00000000-0000-0000-0000-000000000220','role-ci-admin@ci.northstar.invalid')
+   AND public.northstar_mix_participant_leave('00000000-0000-0000-0000-000000000220','role-ci-admin@ci.northstar.invalid') IS FALSE
+   AND public.northstar_mix_participant_leave('00000000-0000-0000-0000-000000000220','Bad@remote.invalid') IS NULL;
+SELECT NOT EXISTS (SELECT 1 FROM public.mix_participants WHERE channel_id='00000000-0000-0000-0000-000000000220');
+ROLLBACK;
+PSQL
+)
+[[ "$mix_participant_walk_ok" == $'t\nt\nt\nt\nt\nt\nt\nt\nt\nt' ]] \
+  || fail "0214 runtime MIX participant capabilities misbehaved: $mix_participant_walk_ok"
+
 # Migration 0162: PostgreSQL demands UPDATE for every row-locking clause, so
 # the runtime login must still be denied each direct account lock while the
 # three fixed-strength capabilities take exactly that lock on exactly the

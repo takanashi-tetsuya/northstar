@@ -1563,6 +1563,15 @@ after it: it removes the runtime's writes on `roster_items`,
 subscription requests and their answers, MIX channel roster entries and
 account deletion with `42501`. Upgrade every node together.
 
+[Migration `0214`](../migrations/0214_mix_participant_capabilities.sql)
+changes no data, adds functions and replaces
+`northstar_mix_channel_configure`. Run exact grant reconciliation right after
+it: it removes the runtime's writes on `mix_participant_identities`,
+`mix_participants`, `mix_subscriptions`, `mix_participant_preferences` and
+`mix_registered_nicks`, so an older node fails MIX joins, leaves, nickname and
+preference changes, subscription changes, nickname registration and ban
+removal with `42501`. Upgrade every node together.
+
 [Migration `0213`](../migrations/0213_api_idempotency_capabilities.sql)
 changes no data and adds functions. Run exact grant reconciliation right after
 it: it removes the runtime's writes on `api_idempotency_records` and

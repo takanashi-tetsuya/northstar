@@ -1405,6 +1405,31 @@ still decides the roster limit it passes, the RFC 6121 subscription state
 machine, the presence envelopes it stores, blocking and privacy decisions,
 MIX membership, and whether a federated sender's domain is the authenticated
 peer's.
+[Migration `0214`](../migrations/0214_mix_participant_capabilities.sql) moves
+`mix_participant_identities`, `mix_participants`, `mix_subscriptions`,
+`mix_participant_preferences` and `mix_registered_nicks` behind nine runtime
+capabilities and two private helpers
+(`northstar_mix_participant_preference_valid` and
+`northstar_mix_subscription_nodes_valid`), and the runtime keeps only `SELECT`
+on the five tables. `northstar_mix_participant_join` takes the channel's
+advisory lock (`hashtextextended(<channel id>, 0)`) and the channel row
+`FOR UPDATE`, the locks the runtime holds, before it counts the participants
+against `max_participants`, and repeats under them the address visibility,
+required and registered nickname, nickname collision, address or domain ban,
+allow list or role and frozen-state checks; a new participant's role comes
+from `mix_channel_roles`. `northstar_mix_participant_set_nick` and
+`northstar_mix_registered_nick_put` take the runtime's `mix-actor:` and
+`mix-nick:` advisory locks and check collisions under them. Preferences must
+fit the channel's address visibility, and a subscription change names only
+MIX nodes and never one node on both lists. Removing banned participants
+needs a stored ban entry and removes only the addresses it matches.
+`northstar_mix_participant_lock` and `northstar_mix_participants_lock`
+replace the runtime's `FOR UPDATE` reads of participants and preferences.
+Migration `0214` also replaces `northstar_mix_channel_configure` from `0211`:
+a role grant that finds the new local owner's or administrator's account gone
+now fails the transaction with `40001` instead of leaving the channel without
+that owner. The participant is the JID the caller passes, so these checks stop
+caller mistakes but not a compromised runtime choosing another address.
 
 [Migration `0213`](../migrations/0213_api_idempotency_capabilities.sql) moves
 `api_idempotency_records` and `api_idempotency_capacity` behind twelve runtime

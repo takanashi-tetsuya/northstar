@@ -132,7 +132,6 @@ pub async fn set_mix_access_entry(
         if present {
             put_mix_access_entry_tx(&mut transaction, channel_id, true, &pattern, &actor, reason)
                 .await?;
-            let domain_pattern = !pattern.contains('@');
             access_event_id = Some(
                 store_mix_event_tx(
                     &mut transaction,
@@ -145,21 +144,14 @@ pub async fn set_mix_access_entry(
                 .await?
                 .context("MIX access event unexpectedly conflicted")?,
             );
-            let removed = sqlx::query(
-                "SELECT p.channel_id,p.participant_id,p.jid,p.nick,p.role,p.joined_at,
-                        pref.jid_visibility,pref.private_messages,pref.vcard,pref.share_presence
-                   FROM mix_participants p
-                   JOIN mix_participant_preferences pref
-                     ON pref.channel_id=p.channel_id AND pref.participant_id=p.participant_id
-                  WHERE p.channel_id=$1
-                    AND (p.jid=$2 OR ($3 AND split_part(p.jid,'@',2)=$2))
-                  ORDER BY p.participant_id FOR UPDATE OF p,pref",
-            )
-            .bind(channel_id)
-            .bind(&pattern)
-            .bind(domain_pattern)
-            .fetch_all(&mut *transaction)
-            .await?;
+            // Migration 0214: the capability locks and removes the
+            // participants the stored ban entry matches.
+            let removed =
+                sqlx::query("SELECT * FROM northstar_mix_banned_participants_remove($1, $2)")
+                    .bind(channel_id)
+                    .bind(&pattern)
+                    .fetch_all(&mut *transaction)
+                    .await?;
             for row in removed {
                 let participant_id: Uuid = row.get("participant_id");
                 let participant = participant_from_row(&row);
@@ -169,13 +161,6 @@ pub async fn set_mix_access_entry(
                     vcard: row.get("vcard"),
                     share_presence: row.get("share_presence"),
                 };
-                sqlx::query(
-                    "DELETE FROM mix_participants WHERE channel_id=$1 AND participant_id=$2",
-                )
-                .bind(channel_id)
-                .bind(participant_id)
-                .execute(&mut *transaction)
-                .await?;
                 outcome.removed_participants.push(participant_id);
                 let presence_items = sqlx::query(
                     "DELETE FROM mix_events WHERE channel_id = $1 AND node = $2 AND publisher_id = $3 RETURNING item_id, payload, source_full_jid",

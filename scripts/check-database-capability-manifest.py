@@ -108,6 +108,7 @@ MIGRATIONS = {
     "0211": ROOT / "migrations/0211_mix_channel_capabilities.sql",
     "0212": ROOT / "migrations/0212_roster_presence_capabilities.sql",
     "0213": ROOT / "migrations/0213_api_idempotency_capabilities.sql",
+    "0214": ROOT / "migrations/0214_mix_participant_capabilities.sql",
     "0189": ROOT / "migrations/0189_admin_service_message_claim_purge_index.sql",
 }
 
@@ -190,6 +191,10 @@ RESECURED_BY_MIGRATION = {
     "0210": {
         "northstar_user_retention_policy_apply(uuid,uuid,int4,int4,int4,int8,int8,int8)",
     },
+    # Migration 0214 fails a configuration whose role grant lost its account.
+    "0214": {
+        "northstar_mix_channel_configure(uuid,text,text,text,bool,int4,int4,bool,bool,bool,text,bool,int8,text[],text[],bool)",
+    },
 }
 
 # A later migration may DROP an identity a migration introduced. Its loop
@@ -227,7 +232,7 @@ REPLACEMENT_HARDENING_SUCCESSORS = {
 
 ROW = re.compile(
     r"^\s*\('([^']+\([^']*\))','(runtime|storage|command|private)',"
-    r"'(baseline-0111|0112|0113|0114|0126|0127|0128|0131|0144|0145|0146|0149|0150|0151|0153|0154|0155|0156|0157|0161|0162|0170|0171|0173|0174|0175|0176|0177|0178|0179|0180|0181|0182|0183|0184|0185|0187|0188|0193|0194|0196|0197|0198|0200|0201|0202|0203|0204|0206|0208|0209|0210|0211|0212|0213)'\)[,;]\s*$",
+    r"'(baseline-0111|0112|0113|0114|0126|0127|0128|0131|0144|0145|0146|0149|0150|0151|0153|0154|0155|0156|0157|0161|0162|0170|0171|0173|0174|0175|0176|0177|0178|0179|0180|0181|0182|0183|0184|0185|0187|0188|0193|0194|0196|0197|0198|0200|0201|0202|0203|0204|0206|0208|0209|0210|0211|0212|0213|0214)'\)[,;]\s*$",
     re.MULTILINE,
 )
 RELATION_ROW = re.compile(
@@ -1059,7 +1064,7 @@ by_workload = {
 }
 by_origin = {
     origin: {signature for signature, _, row_origin in rows if row_origin == origin}
-    for origin in ("baseline-0111", "0112", "0113", "0114", "0126", "0127", "0128", "0131", "0144", "0145", "0146", "0149", "0150", "0151", "0153", "0154", "0155", "0156", "0157", "0161", "0162", "0170", "0171", "0173", "0174", "0175", "0176", "0177", "0178", "0179", "0180", "0181", "0182", "0183", "0184", "0185", "0187", "0188", "0193", "0194", "0196", "0197", "0198", "0200", "0201", "0202", "0203", "0204", "0206", "0208", "0209", "0210", "0211", "0212", "0213")
+    for origin in ("baseline-0111", "0112", "0113", "0114", "0126", "0127", "0128", "0131", "0144", "0145", "0146", "0149", "0150", "0151", "0153", "0154", "0155", "0156", "0157", "0161", "0162", "0170", "0171", "0173", "0174", "0175", "0176", "0177", "0178", "0179", "0180", "0181", "0182", "0183", "0184", "0185", "0187", "0188", "0193", "0194", "0196", "0197", "0198", "0200", "0201", "0202", "0203", "0204", "0206", "0208", "0209", "0210", "0211", "0212", "0213", "0214")
 }
 
 # The table's CHECK constraint is what a live database enforces, so it must
@@ -1681,6 +1686,34 @@ if not MIX_CHANNEL_PRIVATE <= by_workload["private"]:
     fail("MIX channel helper routines must remain private")
 if not MIX_CHANNEL_CAPABILITIES - MIX_CHANNEL_PRIVATE <= by_workload["runtime"]:
     fail("MIX channel capabilities must remain in the runtime capability partition")
+
+# Migration 0214: MIX slice two.  Runtime keeps SELECT on
+# mix_participant_identities, mix_participants, mix_subscriptions,
+# mix_participant_preferences and mix_registered_nicks and writes or locks
+# them only through these capabilities.
+MIX_PARTICIPANT_PRIVATE = {
+    "northstar_mix_participant_preference_valid(text,text,text,bool)",
+    "northstar_mix_subscription_nodes_valid(text[])",
+}
+MIX_PARTICIPANT_CAPABILITIES = MIX_PARTICIPANT_PRIVATE | {
+    "northstar_mix_participant_join(uuid,text,text,text,text,text,bool,bool,text[])",
+    "northstar_mix_participant_lock(uuid,text)",
+    "northstar_mix_participants_lock(uuid,uuid[])",
+    "northstar_mix_participant_set_nick(uuid,text,text)",
+    "northstar_mix_registered_nick_put(text,text,text)",
+    "northstar_mix_participant_preferences_put(uuid,uuid,text,text,text,bool)",
+    "northstar_mix_subscriptions_change(uuid,uuid,text[],text[])",
+    "northstar_mix_participant_leave(uuid,text)",
+    "northstar_mix_banned_participants_remove(uuid,text)",
+}
+require_exact(
+    "MIX participant capability introduction", by_origin["0214"], MIX_PARTICIPANT_CAPABILITIES
+)
+if not MIX_PARTICIPANT_PRIVATE <= by_workload["private"]:
+    fail("MIX participant helper routines must remain private")
+if not MIX_PARTICIPANT_CAPABILITIES - MIX_PARTICIPANT_PRIVATE <= by_workload["runtime"]:
+    fail("MIX participant capabilities must remain in the runtime capability partition")
+
 # Migration 0213: API control slice one.  Runtime keeps SELECT on
 # api_idempotency_records and api_idempotency_capacity and admits, leases,
 # completes and purges records only through these capabilities.
@@ -1929,6 +1962,13 @@ for relation_name, expected_acl in {
     # are SELECT-only.
     "api_idempotency_records": (True, False, False, False),
     "api_idempotency_capacity": (True, False, False, False),
+    # Migration 0214: MIX participants, their identities, subscriptions,
+    # preferences and registered nicks are SELECT-only.
+    "mix_participant_identities": (True, False, False, False),
+    "mix_participants": (True, False, False, False),
+    "mix_subscriptions": (True, False, False, False),
+    "mix_participant_preferences": (True, False, False, False),
+    "mix_registered_nicks": (True, False, False, False),
 }.items():
     if relation_manifest.get(relation_name, ())[:4] != expected_acl:
         fail(f"least-privilege runtime ACL drifted for {relation_name}")

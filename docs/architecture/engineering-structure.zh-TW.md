@@ -3525,6 +3525,14 @@ S74 開始 G 的 MIX，分多片：0211 是頻道一族 6 張表（頻道、角�
 | --- | --- |
 | WP-930 | migration 0211：`mix_channels`、`mix_channel_roles`、`mix_allowed`、`mix_banned`、`mix_invitations`、`mix_muc_mirrors` 的寫入與加鎖讀取改經 12 個 runtime capability（`northstar_mix_channel_lock`、`northstar_mix_channel_create`、`northstar_mix_channel_set_info`、`northstar_mix_channel_configure`、`northstar_mix_channel_destroy`、`northstar_mix_channels_freeze_for_account_deletion`、`northstar_mix_access_entry_put`、`northstar_mix_access_entry_remove`、`northstar_mix_invitation_issue`、`northstar_mix_invitation_consume`、`northstar_mix_muc_mirror_link`、`northstar_mix_muc_mirrors_reconcile`）與 2 個私有輔助函式（`northstar_mix_bare_jid_valid`、`northstar_mix_channel_role_grant`）；runtime 對這 6 張表只保留 `SELECT`。每個變更都以 `FOR UPDATE` 鎖住頻道列，在鎖內重驗 runtime 先做的 revision、凍結狀態與擁有者／管理員角色；建立頻道在計數之前取與 runtime 相同的建立者 advisory lock（`hashtextextended(<creator>, 0)`），本地建立者與本地角色地址只綁到存在的帳號；設定至少保留一位擁有者、同一地址不得兼任兩種角色，只有擁有者、或為凍結頻道指派擁有者的啟用中本地伺服器管理員能改；凍結的頻道只能封鎖，不能允許、解封、消費邀請或改資訊；邀請只能由其邀請者與受邀者在白名單頻道消費一次，受邀者（或其網域）被封鎖時拒絕；凍結已刪除帳號的頻道沿用 0187 `northstar_personal_admissions_release_account` 的刪除授權；MUC 鏡像要求 actor 同時擁有兩邊。資訊與設定欄位的格式驗證、邀請 JID 與加入者的比對、聯邦變更守衛、JID 可見度與偏好判斷，以及 0202 的 MUC 配對選擇仍在 runtime（`KNOWN_ISSUES` 的 `ARCH-DB-ROLE`）。身分遷移維持 migrator 角色的語句。Rust 的 18 處頻道鎖與全部寫入改經這些函式（`access.rs`、`forms.rs`、`create.rs`、`destroy.rs`、`role_authority.rs`、`invitation.rs`、`membership.rs`、`mix_muc.rs` 等），帳號刪除投影改用新的凍結函式。角色 CI 驗證 14 個函式的 ACL，6 張表的直接寫入、列鎖與表鎖都得 `insufficient_privilege`，並在 `BEGIN … ROLLBACK` 內以 runtime 走過每個函式。db-it 5 個測試，含同一建立者並行建立會等到 `lock_timeout`，以及設定會等待未提交的清單變更與共享頻道鎖。 |
 
+### 5.71 S75 盤點：MIX 第二片（migration 0214）
+
+S75 接續 G 的 MIX：0214 是參與者一族 5 張表（參與者身分、參與者、訂閱、偏好、已登記暱稱），並依 0211 的審查以 fix-forward 取代頻道設定函式。使用者授權由 Claude（雲端工作階段）實作並直接推送 dev。
+
+| WP | 內容 |
+| --- | --- |
+| WP-931 | migration 0214：`mix_participant_identities`、`mix_participants`、`mix_subscriptions`、`mix_participant_preferences`、`mix_registered_nicks` 的寫入與加鎖讀取改經 9 個 runtime capability（`northstar_mix_participant_join`、`northstar_mix_participant_lock`、`northstar_mix_participants_lock`、`northstar_mix_participant_set_nick`、`northstar_mix_registered_nick_put`、`northstar_mix_participant_preferences_put`、`northstar_mix_subscriptions_change`、`northstar_mix_participant_leave`、`northstar_mix_banned_participants_remove`）與 2 個私有輔助函式（`northstar_mix_participant_preference_valid`、`northstar_mix_subscription_nodes_valid`）；runtime 對這 5 張表只保留 `SELECT`。加入頻道在計算 `max_participants` 之前取與 runtime 相同的頻道 advisory lock（`hashtextextended(<channel id>, 0)`）並以 `FOR UPDATE` 鎖住頻道列，在鎖內重驗 JID 可見度、必填與已登記暱稱、暱稱衝突、地址或網域封鎖、白名單或角色與凍結狀態，新參與者的角色由 `mix_channel_roles` 推導；改暱稱與登記暱稱取與 runtime 相同的 `mix-actor:`、`mix-nick:` advisory lock 並在鎖內檢查衝突；偏好要符合頻道的 JID 可見度，訂閱只接受 MIX 節點且不得同時訂閱與退訂同一節點；封鎖時移除參與者要求已存在的封鎖條目，只刪它涵蓋的地址。0214 也以 `CREATE OR REPLACE` 取代 0211 的 `northstar_mix_channel_configure`：新的本地擁有者或管理員帳號在檢查後被刪除、角色授予回傳 FALSE 時以 `40001` 失敗（0211 審查第 1 點）；`requested_max_channels` 由呼叫端傳入的 residual 併入 `KNOWN_ISSUES` 的部署上限一句（審查第 2 點）。欄位格式、聯邦守衛、PAM 帳號與邀請的處理，以及加入與離開後的事件、名冊與投遞仍在 runtime。Rust 的加入、離開、改暱稱、登記暱稱、偏好、訂閱、封鎖移除與發佈者投影的參與者鎖改經這些函式（`membership.rs`、`participant/membership.rs`、`nick_preference.rs`、`admin/access.rs`、`projection.rs`）。`check-runtime-row-locks.py` 為 migrator 專用的 `mix_identity.rs` 精確加入這三張表各 1 句表鎖與改寫。角色 CI 驗證 12 個函式與 5 張表的 ACL，直接寫入得 `insufficient_privilege`，並在 `BEGIN … ROLLBACK` 內以 runtime 走過每個函式。db-it 4 個測試，含並行加入在計數前等到 `lock_timeout`、之後頻道已滿，改暱稱與登記暱稱等待頻道鎖與暱稱鎖，以及設定在授予前帳號消失時以 `40001` 失敗。 |
+
 ## 6. 委派與驗收協議
 
 角色：**架構負責人**撰寫 WP 規格、執行全部驗證並審閱差異；**程式修改**由 Antigravity CLI（`agy`）執行，S8–S13 改由 Codex CLI 執行（第 8 點），S14 起回到 agy（第 9 點），S31 的 WP-483 起 agy 額度用盡，再改由 Codex CLI 執行（第 10 點）。
@@ -4726,4 +4734,5 @@ Stage 證據仍綁定其原提交。
 | WP-960 | 完成：保存政策與 legal hold 第一片（migration 0209） | 見 5.69 |
 | WP-961 | 完成：治理匯出租約與顯示截止點，保存政策寫入序列化（migration 0210） | 見 5.69 |
 | WP-930 | 完成：MIX 第一片（migration 0211） | 見 5.70 |
+| WP-931 | 完成：MIX 第二片（migration 0214） | 見 5.71 |
 | WP-962 | 完成：API 冪等紀錄與准入容量（migration 0213） | 見 5.69 |

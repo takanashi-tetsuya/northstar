@@ -98,6 +98,9 @@ NON_RUNTIME_TABLE_LOCKS: dict[str, tuple[str, dict[str, int]]] = {
             "ACCESS EXCLUSIVE mix_channel_roles": 1,
             "ACCESS EXCLUSIVE mix_channels": 1,
             "ACCESS EXCLUSIVE mix_invitations": 1,
+            "ACCESS EXCLUSIVE mix_participant_identities": 1,
+            "ACCESS EXCLUSIVE mix_participants": 1,
+            "ACCESS EXCLUSIVE mix_registered_nicks": 1,
         },
     ),
     "crates/contexts/upload/northstar-upload-postgres/src/migration.rs": (
@@ -176,6 +179,9 @@ NON_RUNTIME_WRITES: dict[str, tuple[str, dict[str, int]]] = {
             "UPDATE dynamic": 1,
             "UPDATE mix_channels": 1,
             "UPDATE mix_invitations": 1,
+            "UPDATE mix_participant_identities": 1,
+            "UPDATE mix_participants": 1,
+            "UPDATE mix_registered_nicks": 1,
         },
     ),
     "crates/contexts/upload/northstar-upload-postgres/src/migration.rs": (

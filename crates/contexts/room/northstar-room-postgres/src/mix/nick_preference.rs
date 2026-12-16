@@ -87,31 +87,38 @@ pub async fn register_mix_nick(
             channels.push(channel);
         }
     }
-    sqlx::query(
-        "INSERT INTO mix_registered_nicks (service_domain, jid, nick) VALUES ($1, $2, $3) ON CONFLICT (service_domain, jid) DO UPDATE SET nick = EXCLUDED.nick, updated_at = NOW()",
-    )
-    .bind(&service_domain)
-    .bind(&actor)
-    .bind(&nick)
-    .execute(&mut *transaction)
-    .await?;
+    // Migration 0214: the capability repeats both conflict checks under the
+    // same actor, nick and channel locks.
+    let registered: Option<String> =
+        sqlx::query_scalar("SELECT northstar_mix_registered_nick_put($1,$2,$3)")
+            .bind(&service_domain)
+            .bind(&actor)
+            .bind(&nick)
+            .fetch_one(&mut *transaction)
+            .await?;
+    match registered.as_deref() {
+        Some("registered") => {}
+        Some("conflict") => {
+            transaction.rollback().await?;
+            return Ok(RegisterMixNickOutcome::Conflict);
+        }
+        other => anyhow::bail!("MIX nick registration capability returned {other:?}"),
+    }
     for channel in channels {
-        let Some(row) = sqlx::query(
-            "UPDATE mix_participants
-                SET nick=$3, updated_at=NOW()
-              WHERE channel_id=$1 AND jid=$2
-          RETURNING channel_id,participant_id,jid,nick,role,joined_at",
-        )
-        .bind(channel.id)
-        .bind(&actor)
-        .bind(&nick)
-        .fetch_optional(&mut *transaction)
-        .await?
-        else {
+        let row = sqlx::query("SELECT * FROM northstar_mix_participant_set_nick($1,$2,$3)")
+            .bind(channel.id)
+            .bind(&actor)
+            .bind(&nick)
+            .fetch_optional(&mut *transaction)
+            .await?
+            .context("MIX nick capability refused its input")?;
+        match row.get::<String, _>("outcome").as_str() {
+            "set" => {}
             // A leave which committed before this channel lock won the serial
             // order; it has no remaining projection to update.
-            continue;
-        };
+            "not_participant" => continue,
+            other => anyhow::bail!("MIX nick capability returned {other} under the channel lock"),
+        }
         let participant = participant_from_row(&row);
         let preference_row = sqlx::query(
             "SELECT jid_visibility,private_messages,vcard,share_presence
@@ -338,27 +345,16 @@ async fn apply_preference_update(
         transaction.rollback().await?;
         return Ok(None);
     }
-    let participant_row = sqlx::query(
-        "SELECT channel_id, participant_id, jid, nick, role, joined_at FROM mix_participants WHERE channel_id = $1 AND jid = $2 FOR UPDATE",
-    )
-    .bind(channel_id)
-    .bind(actor.as_str())
-    .fetch_optional(&mut *transaction)
-    .await?;
-    let Some(participant_row) = participant_row else {
+    let participant_row = sqlx::query("SELECT * FROM northstar_mix_participant_lock($1, $2)")
+        .bind(channel_id)
+        .bind(actor.as_str())
+        .fetch_optional(&mut *transaction)
+        .await?;
+    let Some(old_row) = participant_row else {
         transaction.rollback().await?;
         return Ok(None);
     };
-    let participant = participant_from_row(&participant_row);
-    let old_row = sqlx::query(
-        "SELECT jid_visibility,private_messages,vcard,share_presence
-           FROM mix_participant_preferences
-          WHERE channel_id=$1 AND participant_id=$2 FOR UPDATE",
-    )
-    .bind(channel_id)
-    .bind(participant.participant_id)
-    .fetch_one(&mut *transaction)
-    .await?;
+    let participant = participant_from_row(&old_row);
     let old_preference = MixParticipantPreference {
         jid_visibility: old_row.get("jid_visibility"),
         private_messages: old_row.get("private_messages"),
@@ -388,17 +384,20 @@ async fn apply_preference_update(
     } else {
         Vec::new()
     };
-    sqlx::query(
-        "INSERT INTO mix_participant_preferences (channel_id, participant_id, jid_visibility, private_messages, vcard, share_presence) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (channel_id, participant_id) DO UPDATE SET jid_visibility = EXCLUDED.jid_visibility, private_messages = EXCLUDED.private_messages, vcard = EXCLUDED.vcard, share_presence = EXCLUDED.share_presence, updated_at = NOW()",
-    )
-    .bind(channel_id)
-    .bind(participant.participant_id)
-    .bind(&preference.jid_visibility)
-    .bind(&preference.private_messages)
-    .bind(&preference.vcard)
-    .bind(preference.share_presence)
-    .execute(&mut *transaction)
-    .await?;
+    let stored: Option<bool> =
+        sqlx::query_scalar("SELECT northstar_mix_participant_preferences_put($1,$2,$3,$4,$5,$6)")
+            .bind(channel_id)
+            .bind(participant.participant_id)
+            .bind(&preference.jid_visibility)
+            .bind(&preference.private_messages)
+            .bind(&preference.vcard)
+            .bind(preference.share_presence)
+            .fetch_one(&mut *transaction)
+            .await?;
+    anyhow::ensure!(
+        stored == Some(true),
+        "MIX preference capability refused a checked preference"
+    );
     let old_visible = participant_jid_visible(&channel, &old_preference);
     let new_visible = participant_jid_visible(&channel, &preference);
     if old_preference.share_presence != preference.share_presence || old_visible != new_visible {

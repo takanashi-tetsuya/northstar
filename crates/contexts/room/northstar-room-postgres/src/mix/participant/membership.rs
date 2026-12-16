@@ -45,55 +45,36 @@ pub async fn update_mix_subscriptions(
         return Err(HostedMixRefusal::MissingChannel.into());
     };
     let channel = channel_from_row(&channel_row);
-    let participant_row = sqlx::query(
-        "SELECT channel_id, participant_id, jid, nick, role, joined_at FROM mix_participants WHERE channel_id = $1 AND jid = $2 FOR UPDATE",
-    )
-    .bind(channel_id)
-    .bind(actor)
-    .fetch_optional(&mut *transaction)
-    .await?;
-    let Some(participant_row) = participant_row else {
+    let participant_row = sqlx::query("SELECT * FROM northstar_mix_participant_lock($1, $2)")
+        .bind(channel_id)
+        .bind(&actor)
+        .fetch_optional(&mut *transaction)
+        .await?;
+    let Some(preference_row) = participant_row else {
         transaction.rollback().await?;
         return Ok(None);
     };
-    let participant = participant_from_row(&participant_row);
+    let participant = participant_from_row(&preference_row);
     let participant_id = participant.participant_id;
     let users = hosted_pam_users(&accounts, &actor_jid, None)?;
-    let preference_row = sqlx::query(
-        "SELECT jid_visibility,private_messages,vcard,share_presence
-           FROM mix_participant_preferences
-          WHERE channel_id=$1 AND participant_id=$2",
-    )
-    .bind(channel_id)
-    .bind(participant_id)
-    .fetch_one(&mut *transaction)
-    .await?;
     let preference = MixParticipantPreference {
         jid_visibility: preference_row.get("jid_visibility"),
         private_messages: preference_row.get("private_messages"),
         vcard: preference_row.get("vcard"),
         share_presence: preference_row.get("share_presence"),
     };
-    for node in subscribe {
-        sqlx::query(
-            "INSERT INTO mix_subscriptions (channel_id, participant_id, node) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING",
-        )
-        .bind(channel_id)
-        .bind(participant_id)
-        .bind(node)
-        .execute(&mut *transaction)
-        .await?;
-    }
-    for node in &unsubscribe {
-        sqlx::query(
-            "DELETE FROM mix_subscriptions WHERE channel_id = $1 AND participant_id = $2 AND node = $3",
-        )
-        .bind(channel_id)
-        .bind(participant_id)
-        .bind(node)
-        .execute(&mut *transaction)
-        .await?;
-    }
+    let changed: Option<bool> =
+        sqlx::query_scalar("SELECT northstar_mix_subscriptions_change($1,$2,$3,$4)")
+            .bind(channel_id)
+            .bind(participant_id)
+            .bind(&subscribe)
+            .bind(&unsubscribe)
+            .fetch_one(&mut *transaction)
+            .await?;
+    anyhow::ensure!(
+        changed == Some(true),
+        "MIX subscription capability refused a locked participant"
+    );
     let removed_presence = if unsubscribe.iter().any(|node| node == NODE_PRESENCE) {
         sqlx::query(
             "DELETE FROM mix_events WHERE channel_id = $1 AND node = $2 AND publisher_id = $3 RETURNING item_id, payload, source_full_jid",
@@ -191,30 +172,26 @@ pub async fn set_mix_nick(
         .await?
         .ok_or(HostedMixRefusal::MissingChannel)?;
     let channel = channel_from_row(&channel_row);
-    let collision: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM mix_participants WHERE channel_id = $1 AND nick = $2 AND jid <> $3)",
-    )
-    .bind(channel_id)
-    .bind(&nick)
-    .bind(&actor)
-    .fetch_one(&mut *transaction)
-    .await?;
-    if collision {
-        transaction.rollback().await?;
-        return Ok(Err(SetNickError::Conflict));
+    let row = sqlx::query("SELECT * FROM northstar_mix_participant_set_nick($1,$2,$3)")
+        .bind(channel_id)
+        .bind(&actor)
+        .bind(&nick)
+        .fetch_optional(&mut *transaction)
+        .await?
+        .context("MIX nick capability refused its input")?;
+    match row.get::<String, _>("outcome").as_str() {
+        "set" => {}
+        "conflict" => {
+            transaction.rollback().await?;
+            return Ok(Err(SetNickError::Conflict));
+        }
+        "not_participant" => {
+            transaction.rollback().await?;
+            return Ok(Err(SetNickError::NotParticipant));
+        }
+        "missing" => return Err(HostedMixRefusal::MissingChannel.into()),
+        other => anyhow::bail!("unknown MIX nick outcome {other}"),
     }
-    let row = sqlx::query(
-        "UPDATE mix_participants SET nick = $3, updated_at = NOW() WHERE channel_id = $1 AND jid = $2 RETURNING channel_id, participant_id, jid, nick, role, joined_at",
-    )
-    .bind(channel_id)
-    .bind(actor)
-    .bind(&nick)
-    .fetch_optional(&mut *transaction)
-    .await?;
-    let Some(row) = row else {
-        transaction.rollback().await?;
-        return Ok(Err(SetNickError::NotParticipant));
-    };
     let users = hosted_pam_users(&accounts, &actor_jid, None)?;
     let participant = participant_from_row(&row);
     let preference_row = sqlx::query(
@@ -312,13 +289,11 @@ pub async fn leave_mix_channel(
     let channel = channel_from_row(&channel_row);
     let channel_address = MixChannelAddress::parse(&channel.jid())?;
     let users = hosted_pam_users(&accounts, &actor, pam_user_id)?;
-    let participant_row = sqlx::query(
-        "SELECT channel_id, participant_id, jid, nick, role, joined_at FROM mix_participants WHERE channel_id = $1 AND jid = $2 FOR UPDATE",
-    )
-    .bind(channel_id)
-    .bind(actor.as_str())
-    .fetch_optional(&mut *transaction)
-    .await?;
+    let participant_row = sqlx::query("SELECT * FROM northstar_mix_participant_lock($1, $2)")
+        .bind(channel_id)
+        .bind(actor.as_str())
+        .fetch_optional(&mut *transaction)
+        .await?;
     let Some(participant_row) = participant_row else {
         if let Some(user_id) = pam_user_id {
             let removed =
@@ -346,20 +321,11 @@ pub async fn leave_mix_channel(
     };
     let participant = participant_from_row(&participant_row);
     let participant_id = participant.participant_id;
-    let preference_row = sqlx::query(
-        "SELECT jid_visibility,private_messages,vcard,share_presence
-           FROM mix_participant_preferences
-          WHERE channel_id=$1 AND participant_id=$2",
-    )
-    .bind(channel_id)
-    .bind(participant_id)
-    .fetch_one(&mut *transaction)
-    .await?;
     let preference = MixParticipantPreference {
-        jid_visibility: preference_row.get("jid_visibility"),
-        private_messages: preference_row.get("private_messages"),
-        vcard: preference_row.get("vcard"),
-        share_presence: preference_row.get("share_presence"),
+        jid_visibility: participant_row.get("jid_visibility"),
+        private_messages: participant_row.get("private_messages"),
+        vcard: participant_row.get("vcard"),
+        share_presence: participant_row.get("share_presence"),
     };
     let presence_items = sqlx::query(
         "DELETE FROM mix_events WHERE channel_id = $1 AND node = $2 AND publisher_id = $3 RETURNING item_id, payload, source_full_jid",
@@ -376,11 +342,15 @@ pub async fn leave_mix_channel(
         source_full_jid: row.get("source_full_jid"),
     })
     .collect::<Vec<_>>();
-    sqlx::query("DELETE FROM mix_participants WHERE channel_id = $1 AND participant_id = $2")
+    let left: Option<bool> = sqlx::query_scalar("SELECT northstar_mix_participant_leave($1, $2)")
         .bind(channel_id)
-        .bind(participant_id)
-        .execute(&mut *transaction)
+        .bind(actor.as_str())
+        .fetch_one(&mut *transaction)
         .await?;
+    anyhow::ensure!(
+        left == Some(true),
+        "MIX leave capability found no locked participant"
+    );
     sqlx::query("DELETE FROM mix_events WHERE channel_id = $1 AND node = $2 AND item_id = $3")
         .bind(channel_id)
         .bind(NODE_PARTICIPANTS)

@@ -631,6 +631,17 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   owner's account lock, and subscription requests need enabled accounts.
   The runtime keeps only read access to the four tables. Upgrade every node
   together.
+- Move MIX participant, subscription, preference and registered nickname
+  writes and locked reads behind database capabilities (migration 0214). A
+  join counts the channel's participants under the same channel locks the
+  runtime takes and repeats the visibility, nickname, ban, allow list and
+  frozen-state checks under them; nickname changes and registrations check
+  for collisions under the runtime's nickname locks. The runtime keeps only
+  read access to the five tables. Upgrade every node together.
+- Fix a race where deleting a newly named MIX channel owner's or
+  administrator's account during a configuration change could leave the
+  channel without that owner. The configuration now fails and is retried
+  (migration 0214).
 - Move API idempotency records and the admission capacity row behind
   database capabilities (migration 0213). Admission still answers busy at once
   when another request holds the capacity row, and it now counts and inserts

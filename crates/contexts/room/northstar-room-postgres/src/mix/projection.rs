@@ -144,12 +144,24 @@ pub async fn reproject_mix_presence_visibility_tx(
            JOIN mix_participant_preferences pref
              ON pref.channel_id=p.channel_id AND pref.participant_id=p.participant_id
           WHERE e.channel_id=$1 AND e.node=$2
-          ORDER BY e.created_at,e.id FOR UPDATE OF e,p,pref",
+          ORDER BY e.created_at,e.id FOR UPDATE OF e",
     )
     .bind(new_channel.id)
     .bind(NODE_PRESENCE)
     .fetch_all(&mut **transaction)
     .await?;
+    // Migration 0214: participants and their preferences are locked through
+    // the capability. The caller holds the channel lock, which every
+    // participant change takes first, so the rows read above stay current.
+    let publishers = rows
+        .iter()
+        .map(|row| row.get::<Uuid, _>("participant_id"))
+        .collect::<Vec<_>>();
+    sqlx::query("SELECT count(*) FROM northstar_mix_participants_lock($1, $2)")
+        .bind(new_channel.id)
+        .bind(&publishers)
+        .fetch_one(&mut **transaction)
+        .await?;
     for row in rows {
         let participant = MixParticipant {
             participant_id: row.get("participant_id"),

@@ -1227,6 +1227,26 @@ to dead letters locks outbox shards, then rooms, then dead-letter shards. The
 capacity ledgers are still maintained by the `0089` definer triggers, and
 `cluster_muc_occupancies` keeps its grants until migration `0204`.
 
+[Migration `0204`](../migrations/0204_cluster_muc_occupancy_capabilities.sql)
+moves every runtime write and locking read on `cluster_muc_occupancies` behind
+twenty-one capabilities. Runtime executes twenty of them and keeps only
+`SELECT` on the table; `northstar_cluster_muc_occupancy_durable_affiliation`
+is a private helper. A join is admitted only for a live room of the same
+incarnation and configuration version, an occupancy epoch below the room's
+next allocated epoch, an affiliation equal to the stored local or federated
+affiliation (never an outcast, never `none` in a members-only room), the role
+the room's flags allow, an active configuration (or a locked one joined by its
+owner), free capacity and no live occupancy of the same full JID. Renewal,
+presence refresh, stream management association, suspend, resume, rebind,
+leave and nickname changes require the exact occupancy and its owner node;
+expiry requires a lapsed lease. Affiliation and configuration updates read the
+role flags and affiliation from the durable rows, so a caller cannot grant an
+affiliation the room does not record. Revoking a room's occupancies requires a
+recorded `destroy` or `locked_expiry` operation of the live room incarnation.
+Two checks stay in the runtime: reserved-nickname conflicts (the live nickname
+key index still rejects two live occupants with one nickname) and, for a local
+occupant, that the bare JID belongs to the account.
+
 The administrator checks of migrations `0201` and `0202` compare the actor the
 caller passes. Runtime can read administrator ids from `users`, so the checks
 stop caller mistakes but not a compromised runtime.

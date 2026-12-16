@@ -141,7 +141,11 @@ NON_RUNTIME_TABLE_LOCKS: dict[str, tuple[str, dict[str, int]]] = {
 NON_RUNTIME_WRITES: dict[str, tuple[str, dict[str, int]]] = {
     "crates/contexts/room/northstar-room-postgres/src/muc/nick_conflict.rs": (
         IDENTITY_MIGRATION,
-        {"UPDATE muc_affiliations": 1, "UPDATE muc_external_affiliations": 1},
+        {
+            "UPDATE muc_affiliations": 1,
+            "UPDATE muc_external_affiliations": 1,
+            "UPDATE cluster_muc_occupancies": 1,
+        },
     ),
     "crates/contexts/room/northstar-room-postgres/src/mix_identity.rs": (
         IDENTITY_MIGRATION,

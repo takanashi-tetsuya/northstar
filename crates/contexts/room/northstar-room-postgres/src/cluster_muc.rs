@@ -20,6 +20,8 @@ mod affiliation;
 mod capacity;
 mod moderation;
 mod occupancy;
+pub(crate) mod occupancy_authority;
+use self::occupancy_authority::*;
 mod outbox;
 mod query;
 mod render_facts;
@@ -393,16 +395,10 @@ pub async fn expire_due_in_room(tx: &mut Transaction<'_, Postgres>, room_id: Uui
     };
     let room_epoch: Uuid = room.get("room_epoch");
     let config_version: i64 = room.get("config_version");
-    let rows = sqlx::query(
-        "SELECT * FROM cluster_muc_occupancies
-          WHERE room_id=$1 AND state IN ('active','suspended')
-            AND lease_until<=clock_timestamp()
-          ORDER BY lease_until,occupancy_epoch
-          FOR UPDATE LIMIT 1000",
-    )
-    .bind(room_id)
-    .fetch_all(&mut **tx)
-    .await?;
+    let rows = sqlx::query("SELECT * FROM northstar_cluster_muc_occupancy_lock_expired($1)")
+        .bind(room_id)
+        .fetch_all(&mut **tx)
+        .await?;
     if rows.is_empty() {
         return Ok(0);
     }
@@ -422,24 +418,17 @@ pub async fn expire_due_in_room(tx: &mut Transaction<'_, Postgres>, room_id: Uui
             "transition":"expire","clock":"postgresql",
         }))?;
         let (_unused, event_sequence) = allocate_room_epochs(tx, room_id, false).await?;
-        let changed = sqlx::query(
-            "UPDATE cluster_muc_occupancies
-                SET state='expired',role='none',ended_at=clock_timestamp(),
-                    lease_until=clock_timestamp(),updated_at=clock_timestamp()
-              WHERE room_id=$1 AND occupant_incarnation=$2 AND occupancy_epoch=$3
-                AND connection_uuid=$4 AND connection_epoch=$5
-                AND state IN ('active','suspended') AND lease_until<=clock_timestamp()",
-        )
-        .bind(room_id)
-        .bind(occupancy.occupant_incarnation)
-        .bind(occupancy.occupancy_epoch)
-        .bind(occupancy.connection_uuid)
-        .bind(occupancy.connection_epoch)
-        .execute(&mut **tx)
-        .await?
-        .rows_affected();
+        let changed: Option<bool> =
+            sqlx::query_scalar("SELECT northstar_cluster_muc_occupancy_expire($1,$2,$3,$4,$5)")
+                .bind(room_id)
+                .bind(occupancy.occupant_incarnation)
+                .bind(occupancy.occupancy_epoch)
+                .bind(occupancy.connection_uuid)
+                .bind(occupancy.connection_epoch)
+                .fetch_one(&mut **tx)
+                .await?;
         anyhow::ensure!(
-            changed == 1,
+            changed == Some(true),
             "expired MUC lease changed under its room lock"
         );
         let authorization = json!({

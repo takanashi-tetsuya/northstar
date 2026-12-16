@@ -41,20 +41,14 @@ pub async fn kick_cluster_muc_occupancy(
         return Ok(ClusterMucTransitionOutcome::Stale);
     }
     expire_due_in_room(&mut tx, actor.room_id).await?;
-    let actor_row = sqlx::query(
-        "SELECT * FROM cluster_muc_occupancies
-          WHERE room_id=$1 AND occupant_incarnation=$2 AND occupancy_epoch=$3
-            AND full_jid=$4 AND nick=$5 AND connection_uuid=$6 AND connection_epoch=$7
-            AND state='active' AND lease_until>clock_timestamp() FOR UPDATE",
+    let actor_row = lock_exact_occupancy(
+        &mut tx,
+        actor,
+        ExactLock {
+            match_room_epoch: false,
+            ..ExactLock::ACTIVE
+        },
     )
-    .bind(actor.room_id)
-    .bind(actor.occupant_incarnation)
-    .bind(actor.occupancy_epoch)
-    .bind(&actor.full_jid)
-    .bind(&actor.nick)
-    .bind(actor.connection_uuid)
-    .bind(actor.connection_epoch)
-    .fetch_optional(&mut *tx)
     .await?;
     let Some(actor_row) = actor_row else {
         tx.rollback().await?;
@@ -86,24 +80,7 @@ pub async fn kick_cluster_muc_occupancy(
         tx.rollback().await?;
         return Ok(ClusterMucTransitionOutcome::Unauthorized);
     }
-    let target_row = sqlx::query(
-        "SELECT * FROM cluster_muc_occupancies
-          WHERE room_id=$1 AND room_epoch=$2 AND occupant_incarnation=$3
-            AND occupancy_epoch=$4 AND full_jid=$5 AND nick=$6
-            AND connection_uuid=$7 AND connection_epoch=$8
-            AND state IN ('active','suspended') AND lease_until>clock_timestamp()
-          FOR UPDATE",
-    )
-    .bind(target.room_id)
-    .bind(target.room_epoch)
-    .bind(target.occupant_incarnation)
-    .bind(target.occupancy_epoch)
-    .bind(&target.full_jid)
-    .bind(&target.nick)
-    .bind(target.connection_uuid)
-    .bind(target.connection_epoch)
-    .fetch_optional(&mut *tx)
-    .await?;
+    let target_row = lock_exact_occupancy(&mut tx, target, ExactLock::PRESENT).await?;
     let Some(target_row) = target_row else {
         tx.rollback().await?;
         return Ok(ClusterMucTransitionOutcome::Stale);
@@ -148,20 +125,8 @@ pub async fn kick_cluster_muc_occupancy(
     }
     let audience = active_audience(&mut tx, actor.room_id).await?;
     let (_unused, event_sequence) = allocate_room_epochs(&mut tx, actor.room_id, false).await?;
-    sqlx::query(
-        "UPDATE cluster_muc_occupancies
-            SET state='revoked',ended_at=clock_timestamp(),lease_until=clock_timestamp(),
-                updated_at=clock_timestamp()
-          WHERE room_id=$1 AND occupant_incarnation=$2 AND occupancy_epoch=$3
-            AND connection_uuid=$4 AND connection_epoch=$5",
-    )
-    .bind(target.room_id)
-    .bind(target.occupant_incarnation)
-    .bind(target.occupancy_epoch)
-    .bind(target.connection_uuid)
-    .bind(target.connection_epoch)
-    .execute(&mut *tx)
-    .await?;
+    let revoked = revoke_occupancy(&mut tx, target, false).await?;
+    anyhow::ensure!(revoked, "exact MUC kick target changed under its room lock");
     let authorization = json!({
         "actor_incarnation":actor.occupant_incarnation,
         "actor_occupancy_epoch":actor.occupancy_epoch,
@@ -245,23 +210,7 @@ pub async fn change_cluster_muc_role(
         return Ok(ClusterMucTransitionOutcome::Destroyed);
     }
     expire_due_in_room(&mut tx, actor.room_id).await?;
-    let actor_row = sqlx::query(
-        "SELECT * FROM cluster_muc_occupancies
-          WHERE room_id=$1 AND room_epoch=$2 AND occupant_incarnation=$3
-            AND occupancy_epoch=$4 AND full_jid=$5 AND nick=$6
-            AND connection_uuid=$7 AND connection_epoch=$8
-            AND state='active' AND lease_until>clock_timestamp() FOR UPDATE",
-    )
-    .bind(actor.room_id)
-    .bind(actor.room_epoch)
-    .bind(actor.occupant_incarnation)
-    .bind(actor.occupancy_epoch)
-    .bind(&actor.full_jid)
-    .bind(&actor.nick)
-    .bind(actor.connection_uuid)
-    .bind(actor.connection_epoch)
-    .fetch_optional(&mut *tx)
-    .await?;
+    let actor_row = lock_exact_occupancy(&mut tx, actor, ExactLock::ACTIVE).await?;
     let Some(actor_row) = actor_row else {
         tx.rollback().await?;
         return Ok(ClusterMucTransitionOutcome::Unauthorized);
@@ -292,23 +241,7 @@ pub async fn change_cluster_muc_role(
         tx.rollback().await?;
         return Ok(ClusterMucTransitionOutcome::Unauthorized);
     }
-    let target_row = sqlx::query(
-        "SELECT * FROM cluster_muc_occupancies
-          WHERE room_id=$1 AND room_epoch=$2 AND occupant_incarnation=$3
-            AND occupancy_epoch=$4 AND full_jid=$5 AND nick=$6
-            AND connection_uuid=$7 AND connection_epoch=$8
-            AND state IN ('active','suspended') AND lease_until>clock_timestamp() FOR UPDATE",
-    )
-    .bind(target.room_id)
-    .bind(target.room_epoch)
-    .bind(target.occupant_incarnation)
-    .bind(target.occupancy_epoch)
-    .bind(&target.full_jid)
-    .bind(&target.nick)
-    .bind(target.connection_uuid)
-    .bind(target.connection_epoch)
-    .fetch_optional(&mut *tx)
-    .await?;
+    let target_row = lock_exact_occupancy(&mut tx, target, ExactLock::PRESENT).await?;
     let Some(target_row) = target_row else {
         tx.rollback().await?;
         return Ok(ClusterMucTransitionOutcome::Stale);
@@ -348,26 +281,8 @@ pub async fn change_cluster_muc_role(
     }
     let audience = active_audience(&mut tx, actor.room_id).await?;
     let (_unused, event_sequence) = allocate_room_epochs(&mut tx, actor.room_id, false).await?;
-    let changed = sqlx::query(
-        "UPDATE cluster_muc_occupancies SET role=$9,updated_at=clock_timestamp()
-          WHERE room_id=$1 AND room_epoch=$2 AND occupant_incarnation=$3
-            AND occupancy_epoch=$4 AND full_jid=$5 AND nick=$6
-            AND connection_uuid=$7 AND connection_epoch=$8
-            AND state IN ('active','suspended')",
-    )
-    .bind(target.room_id)
-    .bind(target.room_epoch)
-    .bind(target.occupant_incarnation)
-    .bind(target.occupancy_epoch)
-    .bind(&target.full_jid)
-    .bind(&target.nick)
-    .bind(target.connection_uuid)
-    .bind(target.connection_epoch)
-    .bind(new_role)
-    .execute(&mut *tx)
-    .await?
-    .rows_affected();
-    anyhow::ensure!(changed == 1, "exact MUC role target changed concurrently");
+    let changed = set_occupancy_role(&mut tx, target, new_role).await?;
+    anyhow::ensure!(changed, "exact MUC role target changed concurrently");
     let authorization = json!({
         "actor_incarnation":actor.occupant_incarnation,
         "actor_occupancy_epoch":actor.occupancy_epoch,

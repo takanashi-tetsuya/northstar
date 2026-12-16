@@ -46,14 +46,13 @@ pub(super) async fn lock_temporary_room_occupancies(
     tx: &mut Transaction<'_, Postgres>,
     room: MucRoomIncarnation,
 ) -> Result<()> {
-    sqlx::query(
-        "SELECT occupant_incarnation FROM cluster_muc_occupancies
-          WHERE room_id=$1 AND room_epoch=$2 AND state IN ('active','suspended')
-          ORDER BY occupant_incarnation FOR UPDATE",
+    crate::cluster_muc::occupancy_authority::lock_room_occupancies(
+        tx,
+        room.room_id,
+        Some(room.room_epoch),
+        false,
+        None,
     )
-    .bind(room.room_id)
-    .bind(room.room_epoch)
-    .fetch_all(&mut **tx)
     .await?;
     Ok(())
 }

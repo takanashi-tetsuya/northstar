@@ -374,6 +374,9 @@ and Docker artifacts and their provenance. They do not repeat source CI.
 - [ ] Apply [migration `0194`](../migrations/0194_personal_retraction_capabilities.sql),
   which moves personal retraction writes behind capabilities; reconcile exact
   grants and upgrade every node together.
+- [ ] Apply [migration `0204`](../migrations/0204_cluster_muc_occupancy_capabilities.sql),
+  which moves cluster MUC occupancies behind capabilities; reconcile exact
+  grants right after it and upgrade every node together.
 - [ ] Apply [migration `0203`](../migrations/0203_cluster_muc_outbox_capabilities.sql),
   which moves the cluster MUC operation journal, outbox, delivery items, dead
   letters and their capacity ledgers behind capabilities; reconcile exact

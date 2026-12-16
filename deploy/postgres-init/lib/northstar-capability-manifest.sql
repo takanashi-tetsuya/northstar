@@ -14,7 +14,7 @@ CREATE TEMPORARY TABLE northstar_capability_manifest (
   workload pg_catalog.text NOT NULL
     CHECK (workload IN ('runtime','storage','command','private')),
   origin pg_catalog.text NOT NULL
-    CHECK (origin IN ('baseline-0111','0112','0113','0114','0126','0127','0128','0131','0144','0145','0146','0149','0150','0151','0153','0154','0155','0156','0157','0161','0162','0170','0171','0173','0174','0175','0176','0177','0178','0179','0180','0181','0182','0183','0184','0185','0187','0188','0193','0194','0196','0197','0198','0200','0201','0202','0203'))
+    CHECK (origin IN ('baseline-0111','0112','0113','0114','0126','0127','0128','0131','0144','0145','0146','0149','0150','0151','0153','0154','0155','0156','0157','0161','0162','0170','0171','0173','0174','0175','0176','0177','0178','0179','0180','0181','0182','0183','0184','0185','0187','0188','0193','0194','0196','0197','0198','0200','0201','0202','0203','0204'))
 );
 
 INSERT INTO pg_temp.northstar_capability_manifest(signature,workload,origin)
@@ -386,7 +386,28 @@ VALUES
   ('northstar_cluster_muc_outbox_move_to_dead_letters(uuid[],uuid,text)','private','0203'),
   ('northstar_cluster_muc_outbox_dead_letter(uuid,uuid,text)','runtime','0203'),
   ('northstar_cluster_muc_outbox_dead_letter_expired(int8)','runtime','0203'),
-  ('northstar_cluster_muc_dead_letters_cleanup(int8)','runtime','0203');
+  ('northstar_cluster_muc_dead_letters_cleanup(int8)','runtime','0203'),
+  ('northstar_cluster_muc_occupancy_durable_affiliation(uuid,uuid,text)','private','0204'),
+  ('northstar_cluster_muc_occupancy_lock_exact(uuid,uuid,uuid,int8,text,text,uuid,int8,text,bool,bool)','runtime','0204'),
+  ('northstar_cluster_muc_occupancy_lock_principal(uuid,uuid,text,bool)','runtime','0204'),
+  ('northstar_cluster_muc_occupancy_lock_room(uuid,uuid,bool,int8)','runtime','0204'),
+  ('northstar_cluster_muc_occupancy_lock_expired(uuid)','runtime','0204'),
+  ('northstar_cluster_muc_occupancy_lock_rooms(uuid[],uuid)','runtime','0204'),
+  ('northstar_cluster_muc_occupancy_join(uuid,uuid,uuid,int8,int8,text,uuid,text,text,text,bytea,text,text,uuid,int8,uuid,text,text,text,int4)','runtime','0204'),
+  ('northstar_cluster_muc_occupancy_renew(uuid,uuid,uuid,int8,text,text,uuid,int8,text,int4)','runtime','0204'),
+  ('northstar_cluster_muc_occupancy_renew_batch(jsonb,text,int4)','runtime','0204'),
+  ('northstar_cluster_muc_occupancy_refresh_presence(uuid,uuid,uuid,int8,text,text,uuid,int8,text,text,int4)','runtime','0204'),
+  ('northstar_cluster_muc_occupancy_associate_sm(uuid,uuid,uuid,int8,text,text,uuid,int8,text,uuid)','runtime','0204'),
+  ('northstar_cluster_muc_occupancy_transition(uuid,uuid,uuid,int8,text,text,uuid,int8,text,text,uuid,int8,uuid,int4)','runtime','0204'),
+  ('northstar_cluster_muc_occupancy_rename(uuid,uuid,uuid,int8,text,text,uuid,int8,text,text,bytea)','runtime','0204'),
+  ('northstar_cluster_muc_occupancy_expire(uuid,uuid,int8,uuid,int8)','runtime','0204'),
+  ('northstar_cluster_muc_occupancy_revoke(uuid,uuid,int8,uuid,int8,bool)','runtime','0204'),
+  ('northstar_cluster_muc_occupancy_set_affiliation(uuid,uuid,text,text)','runtime','0204'),
+  ('northstar_cluster_muc_occupancy_set_target_affiliation(uuid,uuid,uuid,int8,text,text,uuid,int8,text)','runtime','0204'),
+  ('northstar_cluster_muc_occupancy_set_role(uuid,uuid,uuid,int8,text,text,uuid,int8,text)','runtime','0204'),
+  ('northstar_cluster_muc_occupancy_apply_configuration(uuid,int8)','runtime','0204'),
+  ('northstar_cluster_muc_occupancy_refresh_activity(text,uuid,uuid,text,text,text,text)','runtime','0204'),
+  ('northstar_cluster_muc_occupancy_revoke_room(uuid,uuid)','runtime','0204');
 
 -- Complete, positive table-level privilege manifest for the runtime login.
 -- Every final public application table (plus sqlx's ledger) appears exactly
@@ -526,7 +547,7 @@ VALUES
   ('cluster_key_deployment_history',TRUE,TRUE,TRUE,TRUE,'0088'),
   ('cluster_node_instances',TRUE,TRUE,TRUE,TRUE,'0088'),
   ('cluster_node_instance_history',TRUE,TRUE,TRUE,TRUE,'0088'),
-  ('cluster_muc_occupancies',TRUE,TRUE,TRUE,TRUE,'0089'),
+  ('cluster_muc_occupancies',TRUE,FALSE,FALSE,FALSE,'0089'),
   ('cluster_muc_operations',TRUE,FALSE,FALSE,FALSE,'0089'),
   ('cluster_muc_outbox_capacity',TRUE,FALSE,FALSE,FALSE,'0089'),
   ('cluster_muc_room_outbox_capacity',TRUE,FALSE,FALSE,FALSE,'0089'),

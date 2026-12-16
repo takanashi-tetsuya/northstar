@@ -2,6 +2,7 @@
 
 mod cluster_conformance;
 mod cluster_muc;
+mod cluster_muc_occupancy_capabilities;
 mod cluster_muc_outbox_capabilities;
 mod cluster_muc_render_capacity;
 mod discussion_conformance;

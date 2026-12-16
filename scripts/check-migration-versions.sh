@@ -2880,6 +2880,28 @@ if [ "$(grep -c '^CREATE FUNCTION ' "$cluster_muc_outbox_migration")" -ne 15 ] \
     exit 1
 fi
 echo "migration 0203 adds the fifteen cluster MUC outbox capabilities"
+# Migration 0204 moves every runtime write and lock on cluster MUC occupancies
+# behind SECURITY DEFINER capabilities.  It only adds functions.
+cluster_muc_occupancy_migration="migrations/0204_cluster_muc_occupancy_capabilities.sql"
+for required_fragment in \
+    'OR requested_occupancy_epoch >= room.next_occupancy_epoch THEN' \
+    "IF durable IS DISTINCT FROM requested_affiliation OR durable = 'outcast'" \
+    'AND occupancy.lease_until <= pg_catalog.clock_timestamp();' \
+    "AND operation.operation_kind IN ('destroy', 'locked_expiry')) THEN" \
+    'OR pg_catalog.jsonb_array_length(requested_targets) > 128' \
+    "'ALTER FUNCTION %I.%s SECURITY DEFINER SET search_path TO pg_catalog, %I, pg_temp'"
+do
+    if ! grep -Fq -- "$required_fragment" "$cluster_muc_occupancy_migration"; then
+        echo "migration 0204 is missing: $required_fragment" >&2
+        exit 1
+    fi
+done
+if [ "$(grep -c '^CREATE FUNCTION ' "$cluster_muc_occupancy_migration")" -ne 21 ] \
+    || grep -Eiq '^[[:space:]]*(GRANT|TRUNCATE|DROP|CREATE[[:space:]]+(OR[[:space:]]+REPLACE|TABLE|TRIGGER|INDEX))\b|ALTER[[:space:]]+TABLE\b' "$cluster_muc_occupancy_migration"; then
+    echo "migration 0204 must only add the twenty-one cluster MUC occupancy capabilities" >&2
+    exit 1
+fi
+echo "migration 0204 adds the twenty-one cluster MUC occupancy capabilities"
 
 # Versions 0001-0013 form the published 0.1.0 baseline that predates the 0.2.0
 # development line. They are immutable: SQLx will reject changed content in an

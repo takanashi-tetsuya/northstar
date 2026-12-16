@@ -191,16 +191,13 @@ async fn apply_cluster_muc_admin_batch_once(
     // The room lock serializes all conforming room mutations. Lock the exact
     // occupancies in a stable order before reading affiliation rows, so a
     // mixed request cannot reverse the lock order of its individual items.
-    let rows = sqlx::query(
-        "SELECT * FROM cluster_muc_occupancies
-          WHERE room_id=$1 AND room_epoch=$2
-            AND state IN ('active','suspended') AND lease_until>clock_timestamp()
-          ORDER BY occupant_incarnation LIMIT $3 FOR UPDATE",
+    let rows = lock_room_occupancies(
+        &mut tx,
+        batch.room_id,
+        Some(room.room_epoch),
+        true,
+        Some(i64::try_from(MAX_OPERATION_AUDIENCE + 1).unwrap_or(10_001)),
     )
-    .bind(batch.room_id)
-    .bind(room.room_epoch)
-    .bind(i64::try_from(MAX_OPERATION_AUDIENCE + 1).unwrap_or(10_001))
-    .fetch_all(&mut *tx)
     .await?;
     anyhow::ensure!(
         rows.len() <= MAX_OPERATION_AUDIENCE,
@@ -501,28 +498,18 @@ async fn apply_cluster_muc_admin_batch_once(
                     } else {
                         None
                     };
-                    let changed = sqlx::query(
-                        "UPDATE cluster_muc_occupancies SET affiliation=$9,
-                           role=CASE WHEN $9='outcast' OR ($10 AND $9='none') THEN 'none'
-                                     WHEN $9 IN ('owner','admin') THEN 'moderator'
-                                     WHEN $11 AND $9='none' THEN 'visitor' ELSE 'participant' END,
-                           state=CASE WHEN $9='outcast' OR ($10 AND $9='none') THEN 'revoked' ELSE state END,
-                           lease_until=CASE WHEN $9='outcast' OR ($10 AND $9='none') THEN clock_timestamp() ELSE lease_until END,
-                           ended_at=CASE WHEN $9='outcast' OR ($10 AND $9='none') THEN clock_timestamp() ELSE ended_at END,
-                           updated_at=clock_timestamp()
-                          WHERE room_id=$1 AND room_epoch=$2 AND occupant_incarnation=$3
-                            AND occupancy_epoch=$4 AND full_jid=$5 AND nick=$6
-                            AND connection_uuid=$7 AND connection_epoch=$8
-                            AND state IN ('active','suspended')",
+                    let changed: Option<bool> = bind_target!(
+                        sqlx::query_scalar(
+                            "SELECT northstar_cluster_muc_occupancy_set_target_affiliation(
+                                 $1,$2,$3,$4,$5,$6,$7,$8,$9)"
+                        ),
+                        target
                     )
-                    .bind(target.room_id).bind(target.room_epoch)
-                    .bind(target.occupant_incarnation).bind(target.occupancy_epoch)
-                    .bind(&target.full_jid).bind(&target.nick)
-                    .bind(target.connection_uuid).bind(target.connection_epoch)
-                    .bind(affiliation).bind(room.members_only).bind(room.moderated)
-                    .execute(&mut *tx).await?.rows_affected();
+                    .bind(affiliation)
+                    .fetch_one(&mut *tx)
+                    .await?;
                     anyhow::ensure!(
-                        changed == 1,
+                        changed == Some(true),
                         "exact MUC affiliation target changed concurrently"
                     );
                     let row = sqlx::query(
@@ -547,30 +534,8 @@ async fn apply_cluster_muc_admin_batch_once(
                 reason,
             } => {
                 let terminal = role == "none";
-                let changed = sqlx::query(
-                    "UPDATE cluster_muc_occupancies SET role=$9,
-                       state=CASE WHEN $9='none' THEN 'revoked' ELSE state END,
-                       lease_until=CASE WHEN $9='none' THEN clock_timestamp() ELSE lease_until END,
-                       ended_at=CASE WHEN $9='none' THEN clock_timestamp() ELSE ended_at END,
-                       updated_at=clock_timestamp()
-                      WHERE room_id=$1 AND room_epoch=$2 AND occupant_incarnation=$3
-                        AND occupancy_epoch=$4 AND full_jid=$5 AND nick=$6
-                        AND connection_uuid=$7 AND connection_epoch=$8
-                        AND state IN ('active','suspended')",
-                )
-                .bind(target.room_id)
-                .bind(target.room_epoch)
-                .bind(target.occupant_incarnation)
-                .bind(target.occupancy_epoch)
-                .bind(&target.full_jid)
-                .bind(&target.nick)
-                .bind(target.connection_uuid)
-                .bind(target.connection_epoch)
-                .bind(role)
-                .execute(&mut *tx)
-                .await?
-                .rows_affected();
-                anyhow::ensure!(changed == 1, "exact MUC role target changed concurrently");
+                let changed = set_occupancy_role(&mut tx, target, role).await?;
+                anyhow::ensure!(changed, "exact MUC role target changed concurrently");
                 let row = sqlx::query(
                     "SELECT * FROM cluster_muc_occupancies
                       WHERE room_id=$1 AND occupant_incarnation=$2 AND occupancy_epoch=$3",

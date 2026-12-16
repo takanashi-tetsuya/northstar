@@ -71,23 +71,7 @@ pub async fn update_cluster_muc_config(
         tx.rollback().await?;
         return Ok(ClusterMucConfigurationOutcome::Stale);
     }
-    let actor_row = sqlx::query(
-        "SELECT * FROM cluster_muc_occupancies
-          WHERE room_id=$1 AND room_epoch=$2 AND occupant_incarnation=$3
-            AND occupancy_epoch=$4 AND full_jid=$5 AND nick=$6
-            AND connection_uuid=$7 AND connection_epoch=$8
-            AND state='active' AND lease_until>clock_timestamp() FOR UPDATE",
-    )
-    .bind(actor_target.room_id)
-    .bind(actor_target.room_epoch)
-    .bind(actor_target.occupant_incarnation)
-    .bind(actor_target.occupancy_epoch)
-    .bind(&actor_target.full_jid)
-    .bind(&actor_target.nick)
-    .bind(actor_target.connection_uuid)
-    .bind(actor_target.connection_epoch)
-    .fetch_optional(&mut *tx)
-    .await?;
+    let actor_row = lock_exact_occupancy(&mut tx, actor_target, ExactLock::ACTIVE).await?;
     let Some(actor_row) = actor_row else {
         tx.rollback().await?;
         return Ok(ClusterMucConfigurationOutcome::Unauthorized);
@@ -162,60 +146,16 @@ pub async fn update_cluster_muc_config(
     // Refresh role/affiliation snapshots from durable rows. Guests made
     // invalid by members-only are fenced immediately; the exact audience
     // snapshot still lets the committed operation notify their old routes.
-    sqlx::query(
-        "UPDATE cluster_muc_occupancies o SET
-             config_version=$2,
-             affiliation=COALESCE(a.affiliation,'none'),
-             role=CASE WHEN COALESCE(a.affiliation,'none') IN ('owner','admin') THEN 'moderator'
-                       WHEN $3 AND COALESCE(a.affiliation,'none')='none' THEN 'visitor'
-                       ELSE 'participant' END,
-             state=CASE WHEN $4 AND a.affiliation IS NULL THEN 'revoked' ELSE o.state END,
-             lease_until=CASE WHEN $4 AND a.affiliation IS NULL THEN clock_timestamp()
-                              ELSE o.lease_until END,
-             ended_at=CASE WHEN $4 AND a.affiliation IS NULL THEN clock_timestamp()
-                           ELSE o.ended_at END,
-             updated_at=clock_timestamp()
-          FROM (SELECT u.occupant_incarnation,m.affiliation
-                  FROM cluster_muc_occupancies u
-                  LEFT JOIN muc_affiliations m
-                    ON m.room_id=u.room_id AND m.user_id=u.local_user_id
-                 WHERE u.room_id=$1 AND u.identity_kind='local'
-                   AND u.state IN ('active','suspended')) a
-         WHERE o.room_id=$1 AND o.occupant_incarnation=a.occupant_incarnation",
-    )
-    .bind(room_id)
-    .bind(updated_version)
-    .bind(config.moderated)
-    .bind(config.members_only)
-    .execute(&mut *tx)
-    .await?;
-    sqlx::query(
-        "UPDATE cluster_muc_occupancies o SET
-             config_version=$2,
-             affiliation=COALESCE(a.affiliation,'none'),
-             role=CASE WHEN COALESCE(a.affiliation,'none') IN ('owner','admin') THEN 'moderator'
-                       WHEN $3 AND COALESCE(a.affiliation,'none')='none' THEN 'visitor'
-                       ELSE 'participant' END,
-             state=CASE WHEN $4 AND a.affiliation IS NULL THEN 'revoked' ELSE o.state END,
-             lease_until=CASE WHEN $4 AND a.affiliation IS NULL THEN clock_timestamp()
-                              ELSE o.lease_until END,
-             ended_at=CASE WHEN $4 AND a.affiliation IS NULL THEN clock_timestamp()
-                           ELSE o.ended_at END,
-             updated_at=clock_timestamp()
-          FROM (SELECT u.occupant_incarnation,m.affiliation
-                  FROM cluster_muc_occupancies u
-                  LEFT JOIN muc_external_affiliations m
-                    ON m.room_id=u.room_id AND m.jid=u.bare_jid
-                 WHERE u.room_id=$1 AND u.identity_kind='federated'
-                   AND u.state IN ('active','suspended')) a
-         WHERE o.room_id=$1 AND o.occupant_incarnation=a.occupant_incarnation",
-    )
-    .bind(room_id)
-    .bind(updated_version)
-    .bind(config.moderated)
-    .bind(config.members_only)
-    .execute(&mut *tx)
-    .await?;
+    let applied: Option<bool> =
+        sqlx::query_scalar("SELECT northstar_cluster_muc_occupancy_apply_configuration($1,$2)")
+            .bind(room_id)
+            .bind(updated_version)
+            .fetch_one(&mut *tx)
+            .await?;
+    anyhow::ensure!(
+        applied == Some(true),
+        "MUC occupancy configuration projection lost its room lock"
+    );
     let mut affected = Vec::with_capacity(audience.len());
     for identity in &audience {
         let row = sqlx::query(
@@ -338,23 +278,7 @@ pub async fn set_cluster_muc_subject(
         return Ok(ClusterMucTransitionOutcome::Stale);
     }
     expire_due_in_room(&mut tx, mutation.room_id).await?;
-    let actor_row = sqlx::query(
-        "SELECT * FROM cluster_muc_occupancies
-          WHERE room_id=$1 AND room_epoch=$2 AND occupant_incarnation=$3
-            AND occupancy_epoch=$4 AND full_jid=$5 AND nick=$6
-            AND connection_uuid=$7 AND connection_epoch=$8
-            AND state='active' AND lease_until>clock_timestamp() FOR UPDATE",
-    )
-    .bind(actor.room_id)
-    .bind(actor.room_epoch)
-    .bind(actor.occupant_incarnation)
-    .bind(actor.occupancy_epoch)
-    .bind(&actor.full_jid)
-    .bind(&actor.nick)
-    .bind(actor.connection_uuid)
-    .bind(actor.connection_epoch)
-    .fetch_optional(&mut *tx)
-    .await?;
+    let actor_row = lock_exact_occupancy(&mut tx, actor, ExactLock::ACTIVE).await?;
     let Some(actor_row) = actor_row else {
         tx.rollback().await?;
         return Ok(ClusterMucTransitionOutcome::Unauthorized);
@@ -494,23 +418,7 @@ pub async fn destroy_cluster_muc_room(
     let mut canonical_actor_bare = None;
     let mut canonical_actor_full = None;
     if let Some(actor) = actor {
-        let row = sqlx::query(
-            "SELECT * FROM cluster_muc_occupancies
-              WHERE room_id=$1 AND room_epoch=$2 AND occupant_incarnation=$3
-                AND occupancy_epoch=$4 AND full_jid=$5 AND nick=$6
-                AND connection_uuid=$7 AND connection_epoch=$8
-                AND state='active' AND lease_until>clock_timestamp() FOR UPDATE",
-        )
-        .bind(actor.room_id)
-        .bind(actor.room_epoch)
-        .bind(actor.occupant_incarnation)
-        .bind(actor.occupancy_epoch)
-        .bind(&actor.full_jid)
-        .bind(&actor.nick)
-        .bind(actor.connection_uuid)
-        .bind(actor.connection_epoch)
-        .fetch_optional(&mut *tx)
-        .await?;
+        let row = lock_exact_occupancy(&mut tx, actor, ExactLock::ACTIVE).await?;
         let Some(row) = row else {
             tx.rollback().await?;
             return Ok(ClusterMucTransitionOutcome::Unauthorized);
@@ -589,15 +497,7 @@ pub async fn destroy_cluster_muc_room(
         },
     )
     .await?;
-    sqlx::query(
-        "UPDATE cluster_muc_occupancies
-            SET state='revoked',ended_at=clock_timestamp(),lease_until=clock_timestamp(),
-                updated_at=clock_timestamp()
-          WHERE room_id=$1 AND state IN ('active','suspended')",
-    )
-    .bind(room_id)
-    .execute(&mut *tx)
-    .await?;
+    revoke_room_occupancies(&mut tx, room_id, operation_id).await?;
     sqlx::query("SELECT localpart FROM northstar_muc_room_destroy($1,$2,$3,$4,$5,$6)")
         .bind(room_id)
         .bind(operation_id)
@@ -676,15 +576,7 @@ pub async fn admin_destroy_cluster_muc_room_in_tx(
         },
     )
     .await?;
-    sqlx::query(
-        "UPDATE cluster_muc_occupancies
-            SET state='revoked',ended_at=clock_timestamp(),lease_until=clock_timestamp(),
-                updated_at=clock_timestamp()
-          WHERE room_id=$1 AND state IN ('active','suspended')",
-    )
-    .bind(room_id)
-    .execute(&mut **tx)
-    .await?;
+    revoke_room_occupancies(tx, room_id, operation_id).await?;
     let updated =
         sqlx::query("SELECT localpart FROM northstar_muc_room_destroy($1,$2,$3,$4,$5,$6)")
             .bind(room_id)
@@ -767,16 +659,7 @@ pub async fn system_tombstone_cluster_muc_room_in_tx(
         },
     )
     .await?;
-    let revoked = sqlx::query(
-        "UPDATE cluster_muc_occupancies
-            SET state='revoked',ended_at=clock_timestamp(),lease_until=clock_timestamp(),
-                updated_at=clock_timestamp()
-          WHERE room_id=$1 AND state IN ('active','suspended')
-      RETURNING nick,full_jid,connection_uuid,occupant_incarnation",
-    )
-    .bind(room_id)
-    .fetch_all(&mut **tx)
-    .await?;
+    let revoked = revoke_room_occupancies(tx, room_id, operation_id).await?;
     let localpart = sqlx::query_scalar::<_, String>(
         "SELECT localpart FROM northstar_muc_room_destroy($1,$2,'system',$3,NULL,$4)",
     )
@@ -834,15 +717,7 @@ pub async fn revoke_cluster_muc_account_in_tx(
         if room.destroyed {
             continue;
         }
-        let rows = sqlx::query(
-            "SELECT * FROM cluster_muc_occupancies
-              WHERE room_id=$1 AND local_user_id=$2
-                AND state IN ('active','suspended') FOR UPDATE",
-        )
-        .bind(room_id)
-        .bind(user_id)
-        .fetch_all(&mut **tx)
-        .await?;
+        let rows = lock_principal_occupancies(tx, room_id, Some(user_id), None, false).await?;
         for row in rows {
             let occupancy = occupancy_from_row(&row);
             let target = ClusterMucOccupancyTarget::from(&occupancy);
@@ -853,23 +728,9 @@ pub async fn revoke_cluster_muc_account_in_tx(
                 "target":&target,"transition":"account_delete",
             }))?;
             let (_unused, event_sequence) = allocate_room_epochs(tx, room_id, false).await?;
-            let changed = sqlx::query(
-                "UPDATE cluster_muc_occupancies SET state='revoked',role='none',
-                     lease_until=clock_timestamp(),ended_at=clock_timestamp(),updated_at=clock_timestamp()
-                  WHERE room_id=$1 AND occupant_incarnation=$2 AND occupancy_epoch=$3
-                    AND connection_uuid=$4 AND connection_epoch=$5
-                    AND state IN ('active','suspended')",
-            )
-            .bind(room_id)
-            .bind(occupancy.occupant_incarnation)
-            .bind(occupancy.occupancy_epoch)
-            .bind(occupancy.connection_uuid)
-            .bind(occupancy.connection_epoch)
-            .execute(&mut **tx)
-            .await?
-            .rows_affected();
+            let changed = revoke_occupancy(tx, &target, true).await?;
             anyhow::ensure!(
-                changed == 1,
+                changed,
                 "account deletion lost an exact MUC occupancy fence"
             );
             let authorization = json!({

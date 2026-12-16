@@ -572,6 +572,13 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   allocated, a delivery whose digest and shard match its payload and id, and
   settlement by the live claim. The runtime keeps only read access to these
   seven tables. Upgrade every node together.
+- Move cluster MUC occupancies behind database capabilities (migration
+  0204). Joining checks the occupant's stored affiliation, the room's
+  configuration and capacity, and the occupancy epoch the room allocated.
+  Renewal, transitions, nickname changes and expiry act only on the exact
+  occupancy owned by the calling node, and a room's occupancies are revoked
+  only for a recorded destroy or locked-room expiry. The runtime keeps only
+  read access to the table. Upgrade every node together.
 - Clear a banned user's reserved room nickname when a clustered admin batch
   makes them an outcast, as a single-node ban already did.
 - Answer a malformed MIX request with a `bad-request` error. A client's

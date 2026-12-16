@@ -46,16 +46,14 @@ pub(crate) async fn lock_room_event_capacity(
             lock_room(tx, *room_id).await?;
         }
     }
-    sqlx::query(
-        "SELECT room_id FROM cluster_muc_occupancies
-          WHERE room_id=ANY($1) AND ($2::uuid IS NULL OR local_user_id=$2)
-            AND state IN ('active','suspended')
-          ORDER BY room_id,occupancy_epoch FOR UPDATE",
+    sqlx::query_scalar::<_, Option<i64>>(
+        "SELECT northstar_cluster_muc_occupancy_lock_rooms($1,$2)",
     )
     .bind(room_ids)
     .bind(local_user_id)
-    .fetch_all(&mut **tx)
-    .await?;
+    .fetch_one(&mut **tx)
+    .await?
+    .ok_or_else(|| anyhow::anyhow!("MUC occupancy lock rejected its room list"))?;
     CapacityPlan::all().lock_outbox(tx).await
 }
 

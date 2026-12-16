@@ -218,14 +218,8 @@ pub(crate) async fn commit_cluster_muc_join(
         } => ("federated", None, Some(authenticated_domain.as_str())),
     };
     let row = sqlx::query(
-        "INSERT INTO cluster_muc_occupancies(
-             room_id,room_epoch,occupant_incarnation,occupancy_epoch,config_version,
-             identity_kind,local_user_id,bare_jid,full_jid,nick,authenticated_domain,
-             owner_node_id,connection_uuid,connection_epoch,sm_session_id,state,role,
-             affiliation,presence_payload,lease_until,nick_key)
-         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,
-                'active',$16,$17,$18,clock_timestamp()+make_interval(secs=>$19),$20)
-         RETURNING *",
+        "SELECT * FROM northstar_cluster_muc_occupancy_join(
+             $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)",
     )
     .bind(request.room_id)
     .bind(room.room_epoch)
@@ -237,6 +231,7 @@ pub(crate) async fn commit_cluster_muc_join(
     .bind(request.principal.bare_jid())
     .bind(request.full_jid)
     .bind(request.nick)
+    .bind(crate::muc::nick_storage_key(request.nick))
     .bind(authenticated_domain)
     .bind(request.owner_node_id)
     .bind(request.connection_uuid)
@@ -245,10 +240,10 @@ pub(crate) async fn commit_cluster_muc_join(
     .bind(role)
     .bind(&affiliation)
     .bind(request.presence_payload)
-    .bind(lease_seconds as f64)
-    .bind(crate::muc::nick_storage_key(request.nick))
-    .fetch_one(&mut *tx)
-    .await?;
+    .bind(i32::try_from(lease_seconds)?)
+    .fetch_optional(&mut *tx)
+    .await?
+    .context("MUC occupancy join capability refused an admitted occupant")?;
     let occupancy = occupancy_from_row(&row);
     let target = ClusterMucOccupancyTarget::from(&occupancy);
     let audience = active_audience(&mut tx, request.room_id).await?;
@@ -317,30 +312,17 @@ pub async fn renew_cluster_muc_occupancy(
 ) -> Result<bool> {
     validate_node_id(owner_node_id)?;
     let seconds = validate_lease(lease)?;
-    Ok(sqlx::query(
-        "UPDATE cluster_muc_occupancies
-            SET lease_until=clock_timestamp()+make_interval(secs=>$10),
-                updated_at=clock_timestamp()
-          WHERE room_id=$1 AND room_epoch=$2 AND occupant_incarnation=$3
-            AND occupancy_epoch=$4 AND full_jid=$5 AND nick=$6
-            AND connection_uuid=$7 AND connection_epoch=$8
-            AND owner_node_id=$9 AND state IN ('active','suspended')
-            AND lease_until > clock_timestamp()",
+    let renewed: Option<bool> = bind_target!(
+        sqlx::query_scalar(
+            "SELECT northstar_cluster_muc_occupancy_renew($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)"
+        ),
+        target
     )
-    .bind(target.room_id)
-    .bind(target.room_epoch)
-    .bind(target.occupant_incarnation)
-    .bind(target.occupancy_epoch)
-    .bind(&target.full_jid)
-    .bind(&target.nick)
-    .bind(target.connection_uuid)
-    .bind(target.connection_epoch)
     .bind(owner_node_id)
-    .bind(seconds as f64)
-    .execute(pool)
-    .await?
-    .rows_affected()
-        == 1)
+    .bind(i32::try_from(seconds)?)
+    .fetch_one(pool)
+    .await?;
+    Ok(renewed == Some(true))
 }
 
 /// Refresh a bounded set of exact leases in one database round trip. Only
@@ -369,42 +351,12 @@ pub async fn renew_cluster_muc_occupancies_batch(
         "MUC occupancy renewal batch contains a duplicate incarnation"
     );
     let input = serde_json::to_value(targets)?;
-    let rows = sqlx::query(
-        "WITH input AS MATERIALIZED (
-             SELECT * FROM jsonb_to_recordset($1::jsonb) AS item(
-                 room_id uuid,room_epoch uuid,occupant_incarnation uuid,
-                 occupancy_epoch bigint,full_jid text,nick text,
-                 connection_uuid uuid,connection_epoch bigint)
-         ), locked AS MATERIALIZED (
-             SELECT o.room_id,o.occupant_incarnation
-               FROM cluster_muc_occupancies o
-               JOIN input ON o.room_id=input.room_id
-                    AND o.room_epoch=input.room_epoch
-                    AND o.occupant_incarnation=input.occupant_incarnation
-                    AND o.occupancy_epoch=input.occupancy_epoch
-                    AND o.full_jid=input.full_jid AND o.nick=input.nick
-                    AND o.connection_uuid=input.connection_uuid
-                    AND o.connection_epoch=input.connection_epoch
-              WHERE o.owner_node_id=$2 AND o.state IN ('active','suspended')
-                AND o.lease_until>clock_timestamp()
-              ORDER BY o.room_id,o.occupant_incarnation
-              FOR UPDATE OF o
-         )
-         UPDATE cluster_muc_occupancies AS o
-            SET lease_until=clock_timestamp()+make_interval(secs=>$3),
-                updated_at=clock_timestamp()
-           FROM locked
-          WHERE o.room_id=locked.room_id
-            AND o.occupant_incarnation=locked.occupant_incarnation
-      RETURNING o.room_id,o.room_epoch,o.occupant_incarnation,
-                o.occupancy_epoch,o.full_jid,o.nick,
-                o.connection_uuid,o.connection_epoch",
-    )
-    .bind(input)
-    .bind(owner_node_id)
-    .bind(seconds as f64)
-    .fetch_all(pool)
-    .await?;
+    let rows = sqlx::query("SELECT * FROM northstar_cluster_muc_occupancy_renew_batch($1,$2,$3)")
+        .bind(input)
+        .bind(owner_node_id)
+        .bind(i32::try_from(seconds)?)
+        .fetch_all(pool)
+        .await?;
     Ok(rows
         .into_iter()
         .map(|row| ClusterMucOccupancyTarget {
@@ -436,29 +388,19 @@ pub async fn refresh_cluster_muc_presence(
         "MUC presence payload is oversized"
     );
     let seconds = validate_lease(lease)?;
-    Ok(sqlx::query(
-        "UPDATE cluster_muc_occupancies SET presence_payload=$10,
-             lease_until=clock_timestamp()+make_interval(secs=>$11),updated_at=clock_timestamp()
-          WHERE room_id=$1 AND room_epoch=$2 AND occupant_incarnation=$3
-            AND occupancy_epoch=$4 AND full_jid=$5 AND nick=$6
-            AND connection_uuid=$7 AND connection_epoch=$8 AND owner_node_id=$9
-            AND state='active' AND lease_until>clock_timestamp()",
+    let refreshed: Option<bool> = bind_target!(
+        sqlx::query_scalar(
+            "SELECT northstar_cluster_muc_occupancy_refresh_presence(
+                 $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)"
+        ),
+        target
     )
-    .bind(target.room_id)
-    .bind(target.room_epoch)
-    .bind(target.occupant_incarnation)
-    .bind(target.occupancy_epoch)
-    .bind(&target.full_jid)
-    .bind(&target.nick)
-    .bind(target.connection_uuid)
-    .bind(target.connection_epoch)
     .bind(owner_node_id)
     .bind(presence_payload)
-    .bind(seconds as f64)
-    .execute(pool)
-    .await?
-    .rows_affected()
-        == 1)
+    .bind(i32::try_from(seconds)?)
+    .fetch_one(pool)
+    .await?;
+    Ok(refreshed == Some(true))
 }
 
 pub async fn associate_cluster_muc_sm_session(
@@ -468,27 +410,17 @@ pub async fn associate_cluster_muc_sm_session(
     sm_session_id: Uuid,
 ) -> Result<bool> {
     validate_node_id(owner_node_id)?;
-    Ok(sqlx::query(
-        "UPDATE cluster_muc_occupancies SET sm_session_id=$10,updated_at=clock_timestamp()
-          WHERE room_id=$1 AND room_epoch=$2 AND occupant_incarnation=$3
-            AND occupancy_epoch=$4 AND full_jid=$5 AND nick=$6
-            AND connection_uuid=$7 AND connection_epoch=$8 AND owner_node_id=$9
-            AND state='active' AND lease_until>clock_timestamp()",
+    let associated: Option<bool> = bind_target!(
+        sqlx::query_scalar(
+            "SELECT northstar_cluster_muc_occupancy_associate_sm($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)"
+        ),
+        target
     )
-    .bind(target.room_id)
-    .bind(target.room_epoch)
-    .bind(target.occupant_incarnation)
-    .bind(target.occupancy_epoch)
-    .bind(&target.full_jid)
-    .bind(&target.nick)
-    .bind(target.connection_uuid)
-    .bind(target.connection_epoch)
     .bind(owner_node_id)
     .bind(sm_session_id)
-    .execute(pool)
-    .await?
-    .rows_affected()
-        == 1)
+    .fetch_one(pool)
+    .await?;
+    Ok(associated == Some(true))
 }
 
 pub async fn suspended_cluster_muc_occupancy(
@@ -767,26 +699,16 @@ async fn transition_cluster_muc_occupancy_with_status(
         tx.rollback().await?;
         return Ok((ClusterMucTransitionOutcome::Stale, None));
     }
-    let current = sqlx::query(
-        "SELECT * FROM cluster_muc_occupancies
-          WHERE room_id=$1 AND room_epoch=$2 AND occupant_incarnation=$3
-            AND occupancy_epoch=$4 AND full_jid=$5 AND nick=$6
-            AND connection_uuid=$7 AND connection_epoch=$8
-            AND (owner_node_id=$9 OR $10='resume') AND state IN ('active','suspended')
-            AND ($10<>'rebind' OR lease_until>clock_timestamp())
-          FOR UPDATE",
+    let current = lock_exact_occupancy(
+        &mut tx,
+        target,
+        ExactLock {
+            match_room_epoch: true,
+            owner_node_id: (transition != Resume).then_some(owner_node_id),
+            include_suspended: true,
+            require_live_lease: transition == Rebind,
+        },
     )
-    .bind(target.room_id)
-    .bind(target.room_epoch)
-    .bind(target.occupant_incarnation)
-    .bind(target.occupancy_epoch)
-    .bind(&target.full_jid)
-    .bind(&target.nick)
-    .bind(target.connection_uuid)
-    .bind(target.connection_epoch)
-    .bind(owner_node_id)
-    .bind(transition.as_str())
-    .fetch_optional(&mut *tx)
     .await?;
     let Some(current) = current else {
         tx.rollback().await?;
@@ -846,41 +768,19 @@ async fn transition_cluster_muc_occupancy_with_status(
         Resume | Rebind => "active",
         Leave => "left",
     };
-    let updated = sqlx::query(
-        "UPDATE cluster_muc_occupancies SET
-             state=$10,
-             owner_node_id=CASE WHEN $15 THEN $9 ELSE owner_node_id END,
-             connection_uuid=COALESCE($11,connection_uuid),
-             connection_epoch=COALESCE($12,connection_epoch),
-             sm_session_id=$13,
-             lease_until=CASE WHEN $10='left' THEN clock_timestamp()
-                              ELSE clock_timestamp()+make_interval(secs=>$14) END,
-             ended_at=CASE WHEN $10='left' THEN clock_timestamp() ELSE NULL END,
-             updated_at=clock_timestamp()
-          WHERE room_id=$1 AND room_epoch=$2 AND occupant_incarnation=$3
-            AND occupancy_epoch=$4 AND full_jid=$5 AND nick=$6
-            AND connection_uuid=$7 AND connection_epoch=$8
-            AND (owner_node_id=$9 OR $15) AND state=$16
-            AND ($10='left' OR lease_until>clock_timestamp())
-            AND (NOT ($15 OR $10='suspended') OR sm_session_id=$13)
-          RETURNING *",
+    let updated = bind_target!(
+        sqlx::query(
+            "SELECT * FROM northstar_cluster_muc_occupancy_transition(
+                 $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)",
+        ),
+        target
     )
-    .bind(target.room_id)
-    .bind(target.room_epoch)
-    .bind(target.occupant_incarnation)
-    .bind(target.occupancy_epoch)
-    .bind(&target.full_jid)
-    .bind(&target.nick)
-    .bind(target.connection_uuid)
-    .bind(target.connection_epoch)
     .bind(owner_node_id)
-    .bind(new_state)
+    .bind(transition.as_str())
     .bind(new_connection_uuid)
     .bind(new_connection_epoch)
     .bind(sm_session_id)
-    .bind(lease_seconds as f64)
-    .bind(transition == Resume)
-    .bind(expected_state)
+    .bind(i32::try_from(lease_seconds)?)
     .fetch_optional(&mut *tx)
     .await?;
     let Some(updated) = updated else {
@@ -984,24 +884,14 @@ pub async fn rename_cluster_muc_occupancy(
         return Ok(ClusterMucTransitionOutcome::Destroyed);
     }
     expire_due_in_room(&mut tx, target.room_id).await?;
-    let current = sqlx::query(
-        "SELECT * FROM cluster_muc_occupancies
-          WHERE room_id=$1 AND room_epoch=$2 AND occupant_incarnation=$3
-            AND occupancy_epoch=$4 AND full_jid=$5 AND nick=$6
-            AND connection_uuid=$7 AND connection_epoch=$8 AND owner_node_id=$9
-            AND state IN ('active','suspended') AND lease_until>clock_timestamp()
-          FOR UPDATE",
+    let current = lock_exact_occupancy(
+        &mut tx,
+        target,
+        ExactLock {
+            owner_node_id: Some(owner_node_id),
+            ..ExactLock::PRESENT
+        },
     )
-    .bind(target.room_id)
-    .bind(target.room_epoch)
-    .bind(target.occupant_incarnation)
-    .bind(target.occupancy_epoch)
-    .bind(&target.full_jid)
-    .bind(&target.nick)
-    .bind(target.connection_uuid)
-    .bind(target.connection_epoch)
-    .bind(owner_node_id)
-    .fetch_optional(&mut *tx)
     .await?;
     let Some(current) = current else {
         tx.rollback().await?;
@@ -1038,25 +928,21 @@ pub async fn rename_cluster_muc_occupancy(
         return Ok(ClusterMucTransitionOutcome::Conflict);
     }
     let (_unused, event_sequence) = allocate_room_epochs(&mut tx, target.room_id, false).await?;
-    sqlx::query(
-        "UPDATE cluster_muc_occupancies SET nick=$10,nick_key=$11,updated_at=clock_timestamp()
-          WHERE room_id=$1 AND room_epoch=$2 AND occupant_incarnation=$3
-            AND occupancy_epoch=$4 AND full_jid=$5 AND nick=$6
-            AND connection_uuid=$7 AND connection_epoch=$8 AND owner_node_id=$9",
+    let renamed: Option<bool> = bind_target!(
+        sqlx::query_scalar(
+            "SELECT northstar_cluster_muc_occupancy_rename($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)"
+        ),
+        target
     )
-    .bind(target.room_id)
-    .bind(target.room_epoch)
-    .bind(target.occupant_incarnation)
-    .bind(target.occupancy_epoch)
-    .bind(&target.full_jid)
-    .bind(&target.nick)
-    .bind(target.connection_uuid)
-    .bind(target.connection_epoch)
     .bind(owner_node_id)
     .bind(new_nick)
     .bind(crate::muc::nick_storage_key(new_nick))
-    .execute(&mut *tx)
+    .fetch_one(&mut *tx)
     .await?;
+    anyhow::ensure!(
+        renamed == Some(true),
+        "exact MUC rename target changed under its room lock"
+    );
     let audience = active_audience(&mut tx, target.room_id).await?;
     let authorization = json!({"source":"exact_occupancy","owner_node_id":owner_node_id});
     let details = json!({"old_nick":target.nick,"new_nick":new_nick});

@@ -6091,6 +6091,167 @@ PSQL
 [[ "$cluster_muc_outbox_walk_ok" == $'t\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt' ]] \
   || fail "0203 runtime cluster MUC outbox capabilities misbehaved: $cluster_muc_outbox_walk_ok"
 
+# Migration 0204: runtime keeps SELECT on cluster_muc_occupancies and writes
+# or locks it only through twenty pinned capabilities; the durable
+# affiliation helper is private.  Every probe runs as runtime inside
+# BEGIN ... ROLLBACK and checks each effect in a later statement.
+cluster_muc_occupancy_acl_ok=$(control_psql --dbname="$database_name" \
+  --tuples-only --no-align <<'PSQL'
+SELECT pg_catalog.count(*)=21
+   AND pg_catalog.bool_and(
+     routine.prosecdef
+     AND pg_catalog.pg_get_userbyid(routine.proowner)='northstar_migrator'
+     AND routine.proconfig=ARRAY['search_path=pg_catalog, public, pg_temp']::pg_catalog.text[]
+     AND routine.provolatile='v'
+     AND pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
+         =(routine.proname<>'northstar_cluster_muc_occupancy_durable_affiliation')
+     AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
+     AND NOT EXISTS (
+       SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
+        WHERE acl.grantee=0 OR (acl.grantee<>routine.proowner AND NOT (
+          pg_catalog.pg_get_userbyid(acl.grantee)='northstar_runtime'
+          AND acl.privilege_type='EXECUTE' AND NOT acl.is_grantable
+          AND routine.proname<>'northstar_cluster_muc_occupancy_durable_affiliation'
+        ))
+     ))
+   AND pg_catalog.has_table_privilege('northstar_runtime','public.cluster_muc_occupancies','SELECT')
+   AND NOT pg_catalog.has_table_privilege('northstar_runtime','public.cluster_muc_occupancies',
+                                          'INSERT,UPDATE,DELETE,TRUNCATE')
+  FROM pg_catalog.pg_proc routine
+ WHERE routine.oid IN (
+   'public.northstar_cluster_muc_occupancy_durable_affiliation(uuid,uuid,text)'::pg_catalog.regprocedure,
+   'public.northstar_cluster_muc_occupancy_lock_exact(uuid,uuid,uuid,int8,text,text,uuid,int8,text,bool,bool)'::pg_catalog.regprocedure,
+   'public.northstar_cluster_muc_occupancy_lock_principal(uuid,uuid,text,bool)'::pg_catalog.regprocedure,
+   'public.northstar_cluster_muc_occupancy_lock_room(uuid,uuid,bool,int8)'::pg_catalog.regprocedure,
+   'public.northstar_cluster_muc_occupancy_lock_expired(uuid)'::pg_catalog.regprocedure,
+   'public.northstar_cluster_muc_occupancy_lock_rooms(uuid[],uuid)'::pg_catalog.regprocedure,
+   'public.northstar_cluster_muc_occupancy_join(uuid,uuid,uuid,int8,int8,text,uuid,text,text,text,bytea,text,text,uuid,int8,uuid,text,text,text,int4)'::pg_catalog.regprocedure,
+   'public.northstar_cluster_muc_occupancy_renew(uuid,uuid,uuid,int8,text,text,uuid,int8,text,int4)'::pg_catalog.regprocedure,
+   'public.northstar_cluster_muc_occupancy_renew_batch(jsonb,text,int4)'::pg_catalog.regprocedure,
+   'public.northstar_cluster_muc_occupancy_refresh_presence(uuid,uuid,uuid,int8,text,text,uuid,int8,text,text,int4)'::pg_catalog.regprocedure,
+   'public.northstar_cluster_muc_occupancy_associate_sm(uuid,uuid,uuid,int8,text,text,uuid,int8,text,uuid)'::pg_catalog.regprocedure,
+   'public.northstar_cluster_muc_occupancy_transition(uuid,uuid,uuid,int8,text,text,uuid,int8,text,text,uuid,int8,uuid,int4)'::pg_catalog.regprocedure,
+   'public.northstar_cluster_muc_occupancy_rename(uuid,uuid,uuid,int8,text,text,uuid,int8,text,text,bytea)'::pg_catalog.regprocedure,
+   'public.northstar_cluster_muc_occupancy_expire(uuid,uuid,int8,uuid,int8)'::pg_catalog.regprocedure,
+   'public.northstar_cluster_muc_occupancy_revoke(uuid,uuid,int8,uuid,int8,bool)'::pg_catalog.regprocedure,
+   'public.northstar_cluster_muc_occupancy_set_affiliation(uuid,uuid,text,text)'::pg_catalog.regprocedure,
+   'public.northstar_cluster_muc_occupancy_set_target_affiliation(uuid,uuid,uuid,int8,text,text,uuid,int8,text)'::pg_catalog.regprocedure,
+   'public.northstar_cluster_muc_occupancy_set_role(uuid,uuid,uuid,int8,text,text,uuid,int8,text)'::pg_catalog.regprocedure,
+   'public.northstar_cluster_muc_occupancy_apply_configuration(uuid,int8)'::pg_catalog.regprocedure,
+   'public.northstar_cluster_muc_occupancy_refresh_activity(text,uuid,uuid,text,text,text,text)'::pg_catalog.regprocedure,
+   'public.northstar_cluster_muc_occupancy_revoke_room(uuid,uuid)'::pg_catalog.regprocedure);
+PSQL
+)
+[[ "$cluster_muc_occupancy_acl_ok" == 't' ]] \
+  || fail '0204 cluster MUC occupancy capabilities are not pinned definers, or cluster_muc_occupancies is still writable'
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  "runtime raw cluster_muc_occupancies insertion" \
+  "INSERT INTO public.cluster_muc_occupancies DEFAULT VALUES"
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  "runtime raw cluster_muc_occupancies update" \
+  "UPDATE public.cluster_muc_occupancies SET lease_until=lease_until WHERE false"
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  "runtime raw cluster_muc_occupancies deletion" \
+  "DELETE FROM public.cluster_muc_occupancies WHERE false"
+for occupancy_row_lock_strength in 'KEY SHARE' 'SHARE' 'UPDATE'; do
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime direct cluster_muc_occupancies FOR $occupancy_row_lock_strength" \
+    "SELECT 1 FROM public.cluster_muc_occupancies WHERE false FOR $occupancy_row_lock_strength"
+done
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  "runtime cluster_muc_occupancies table lock" \
+  "BEGIN; LOCK TABLE public.cluster_muc_occupancies IN ROW EXCLUSIVE MODE; ROLLBACK"
+cluster_muc_occupancy_walk_ok=$(psql_as "$runtime_role" "$runtime_password" \
+  --quiet --tuples-only --no-align <<'PSQL'
+BEGIN;
+SELECT public.northstar_muc_room_reserve(
+         '00000000-0000-4000-8000-00000000204a','ci-0204-room',
+         '00000000-0000-0000-0000-000000000012',NULL,
+         pg_catalog.decode(pg_catalog.repeat('ab',32),'hex'),'admin@ci.northstar.invalid/ci');
+SELECT occupancy_epoch>=1 FROM public.northstar_muc_room_advance_sequences(
+         '00000000-0000-4000-8000-00000000204a',TRUE);
+SELECT pg_catalog.count(occupancy.room_id)=0
+  FROM public.muc_rooms room
+  LEFT JOIN LATERAL public.northstar_cluster_muc_occupancy_join(
+         room.id,room.room_epoch,'00000000-0000-4000-8000-00000000204b',
+         room.next_occupancy_epoch-1,room.config_version,'local',
+         '00000000-0000-0000-0000-000000000012','admin@ci.northstar.invalid',
+         'admin@ci.northstar.invalid/ci','ci',pg_catalog.decode(pg_catalog.repeat('ef',32),'hex'),
+         NULL,'ci-node','00000000-0000-4000-8000-00000000204c',1,NULL,
+         'participant','owner','<presence/>',60) occupancy ON TRUE
+ WHERE room.id='00000000-0000-4000-8000-00000000204a';
+SELECT pg_catalog.count(occupancy.room_id)=0
+  FROM public.muc_rooms room
+  LEFT JOIN LATERAL public.northstar_cluster_muc_occupancy_join(
+         room.id,room.room_epoch,'00000000-0000-4000-8000-00000000204b',
+         room.next_occupancy_epoch,room.config_version,'local',
+         '00000000-0000-0000-0000-000000000012','admin@ci.northstar.invalid',
+         'admin@ci.northstar.invalid/ci','ci',pg_catalog.decode(pg_catalog.repeat('ef',32),'hex'),
+         NULL,'ci-node','00000000-0000-4000-8000-00000000204c',1,NULL,
+         'moderator','owner','<presence/>',60) occupancy ON TRUE
+ WHERE room.id='00000000-0000-4000-8000-00000000204a';
+SELECT pg_catalog.count(occupancy.room_id)=1
+  FROM public.muc_rooms room
+  LEFT JOIN LATERAL public.northstar_cluster_muc_occupancy_join(
+         room.id,room.room_epoch,'00000000-0000-4000-8000-00000000204b',
+         room.next_occupancy_epoch-1,room.config_version,'local',
+         '00000000-0000-0000-0000-000000000012','admin@ci.northstar.invalid',
+         'admin@ci.northstar.invalid/ci','ci',pg_catalog.decode(pg_catalog.repeat('ef',32),'hex'),
+         NULL,'ci-node','00000000-0000-4000-8000-00000000204c',1,NULL,
+         'moderator','owner','<presence/>',60) occupancy ON TRUE
+ WHERE room.id='00000000-0000-4000-8000-00000000204a';
+SELECT state='active' AND affiliation='owner' AND role='moderator'
+  FROM public.cluster_muc_occupancies
+ WHERE room_id='00000000-0000-4000-8000-00000000204a'
+   AND occupant_incarnation='00000000-0000-4000-8000-00000000204b';
+SELECT public.northstar_cluster_muc_occupancy_renew(
+         room_id,room_epoch,occupant_incarnation,occupancy_epoch,full_jid,nick,
+         connection_uuid,connection_epoch,'ci-other-node',60) IS FALSE
+   AND public.northstar_cluster_muc_occupancy_renew(
+         room_id,room_epoch,occupant_incarnation,occupancy_epoch,full_jid,nick,
+         connection_uuid,connection_epoch,'ci-node',5) IS NULL
+   AND public.northstar_cluster_muc_occupancy_renew(
+         room_id,room_epoch,occupant_incarnation,occupancy_epoch,full_jid,nick,
+         connection_uuid,connection_epoch,'ci-node',60)
+  FROM public.cluster_muc_occupancies
+ WHERE room_id='00000000-0000-4000-8000-00000000204a';
+SELECT pg_catalog.count(*)=1 FROM public.northstar_cluster_muc_occupancy_lock_exact(
+         '00000000-0000-4000-8000-00000000204a',NULL,'00000000-0000-4000-8000-00000000204b',
+         (SELECT occupancy_epoch FROM public.cluster_muc_occupancies
+           WHERE room_id='00000000-0000-4000-8000-00000000204a'),
+         'admin@ci.northstar.invalid/ci','ci','00000000-0000-4000-8000-00000000204c',1,
+         'ci-node',FALSE,TRUE);
+SELECT public.northstar_cluster_muc_occupancy_set_target_affiliation(
+         room_id,room_epoch,occupant_incarnation,occupancy_epoch,full_jid,nick,
+         connection_uuid,connection_epoch,'member') IS FALSE
+   AND public.northstar_cluster_muc_occupancy_expire(
+         room_id,occupant_incarnation,occupancy_epoch,connection_uuid,connection_epoch) IS FALSE
+  FROM public.cluster_muc_occupancies
+ WHERE room_id='00000000-0000-4000-8000-00000000204a';
+SELECT pg_catalog.count(*)=0 FROM public.northstar_cluster_muc_occupancy_revoke_room(
+         '00000000-0000-4000-8000-00000000204a','00000000-0000-4000-8000-0000000020fc');
+SELECT (SELECT pg_catalog.count(*) FROM public.northstar_cluster_muc_occupancy_renew_batch(
+         '{}'::jsonb,'ci-node',60))=0
+   AND public.northstar_cluster_muc_occupancy_lock_rooms(ARRAY[NULL]::uuid[],NULL) IS NULL;
+SELECT state='active' AND affiliation='owner'
+  FROM public.cluster_muc_occupancies
+ WHERE room_id='00000000-0000-4000-8000-00000000204a';
+SELECT public.northstar_cluster_muc_occupancy_set_role(
+         room_id,room_epoch,occupant_incarnation,occupancy_epoch,full_jid,nick,
+         connection_uuid,connection_epoch,'none')
+  FROM public.cluster_muc_occupancies
+ WHERE room_id='00000000-0000-4000-8000-00000000204a';
+SELECT state='revoked' AND role='none' AND ended_at IS NOT NULL
+  FROM public.cluster_muc_occupancies
+ WHERE room_id='00000000-0000-4000-8000-00000000204a';
+ROLLBACK;
+PSQL
+)
+[[ "$cluster_muc_occupancy_walk_ok" == $'t\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt' ]] \
+  || fail "0204 runtime cluster MUC occupancy capabilities misbehaved: $cluster_muc_occupancy_walk_ok"
+
 # Migration 0162: PostgreSQL demands UPDATE for every row-locking clause, so
 # the runtime login must still be denied each direct account lock while the
 # three fixed-strength capabilities take exactly that lock on exactly the

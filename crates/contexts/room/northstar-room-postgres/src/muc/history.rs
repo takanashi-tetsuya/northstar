@@ -193,25 +193,11 @@ async fn lock_muc_actor_authority_with_addresses(
     // that order here as well; otherwise a demotion could hold the occupancy
     // row while waiting for the affiliation row that admission already held.
     let cluster_occupancy = if let Some(target) = authority.cluster_target.as_ref() {
-        let row = sqlx::query(
-            "SELECT identity_kind,local_user_id,bare_jid,full_jid,nick,
-                    authenticated_domain,role,affiliation
-               FROM cluster_muc_occupancies
-              WHERE room_id=$1 AND room_epoch=$2 AND occupant_incarnation=$3
-                AND occupancy_epoch=$4 AND full_jid=$5 AND nick=$6
-                AND connection_uuid=$7 AND connection_epoch=$8
-                AND state='active' AND lease_until>clock_timestamp()
-              FOR UPDATE",
+        let row = crate::cluster_muc::occupancy_authority::lock_exact_occupancy(
+            transaction,
+            target,
+            crate::cluster_muc::occupancy_authority::ExactLock::ACTIVE,
         )
-        .bind(target.room_id)
-        .bind(target.room_epoch)
-        .bind(target.occupant_incarnation)
-        .bind(target.occupancy_epoch)
-        .bind(&target.full_jid)
-        .bind(&target.nick)
-        .bind(target.connection_uuid)
-        .bind(target.connection_epoch)
-        .fetch_optional(&mut **transaction)
         .await?;
         let Some(row) = row else {
             return Ok(MucAuthorityCheck::Unauthorized);

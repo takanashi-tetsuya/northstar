@@ -8,23 +8,7 @@ async fn invite_actor_role(
     actor: &ClusterMucPrincipal,
     actor_full_jid: &str,
 ) -> Result<Option<String>> {
-    let row = sqlx::query(
-        "SELECT * FROM cluster_muc_occupancies
-          WHERE room_id=$1 AND room_epoch=$2 AND occupant_incarnation=$3
-            AND occupancy_epoch=$4 AND full_jid=$5 AND nick=$6
-            AND connection_uuid=$7 AND connection_epoch=$8
-            AND state='active' AND lease_until>clock_timestamp() FOR UPDATE",
-    )
-    .bind(target.room_id)
-    .bind(target.room_epoch)
-    .bind(target.occupant_incarnation)
-    .bind(target.occupancy_epoch)
-    .bind(&target.full_jid)
-    .bind(&target.nick)
-    .bind(target.connection_uuid)
-    .bind(target.connection_epoch)
-    .fetch_optional(&mut **tx)
-    .await?;
+    let row = lock_exact_occupancy(tx, target, ExactLock::ACTIVE).await?;
     Ok(row
         .map(|row| occupancy_from_row(&row))
         .filter(|occupancy| {
@@ -183,95 +167,27 @@ async fn subject_occupancies_for_update(
     room_id: Uuid,
     subject: &ClusterMucAffiliationSubject,
 ) -> Result<Vec<ClusterMucOccupancy>> {
-    let rows = match subject {
-        ClusterMucAffiliationSubject::Local { user_id, .. } => {
-            sqlx::query(
-                "SELECT * FROM cluster_muc_occupancies
-              WHERE room_id=$1 AND local_user_id=$2
-                AND state IN ('active','suspended')
-                AND lease_until>clock_timestamp() FOR UPDATE",
-            )
-            .bind(room_id)
-            .bind(user_id)
-            .fetch_all(&mut **tx)
-            .await?
-        }
-        ClusterMucAffiliationSubject::Federated { bare_jid } => {
-            sqlx::query(
-                "SELECT * FROM cluster_muc_occupancies
-              WHERE room_id=$1 AND identity_kind='federated' AND bare_jid=$2
-                AND state IN ('active','suspended')
-                AND lease_until>clock_timestamp() FOR UPDATE",
-            )
-            .bind(room_id)
-            .bind(bare_jid)
-            .fetch_all(&mut **tx)
-            .await?
-        }
-    };
+    let (local_user_id, federated_bare_jid) = subject_identity(subject);
+    let rows =
+        lock_principal_occupancies(tx, room_id, local_user_id, federated_bare_jid, true).await?;
     Ok(rows.iter().map(occupancy_from_row).collect())
+}
+
+fn subject_identity(subject: &ClusterMucAffiliationSubject) -> (Option<Uuid>, Option<&str>) {
+    match subject {
+        ClusterMucAffiliationSubject::Local { user_id, .. } => (Some(*user_id), None),
+        ClusterMucAffiliationSubject::Federated { bare_jid } => (None, Some(bare_jid.as_str())),
+    }
 }
 
 async fn update_subject_occupancies(
     tx: &mut Transaction<'_, Postgres>,
-    room: &RoomAuthority,
     room_id: Uuid,
     subject: &ClusterMucAffiliationSubject,
     affiliation: &str,
 ) -> Result<()> {
-    match subject {
-        ClusterMucAffiliationSubject::Local { user_id, .. } => {
-            sqlx::query(
-                "UPDATE cluster_muc_occupancies SET affiliation=$3,
-                 role=CASE WHEN $3='outcast' OR ($5 AND $3='none') THEN 'none'
-                           WHEN $3 IN ('owner','admin') THEN 'moderator'
-                           WHEN $4 AND $3='none' THEN 'visitor' ELSE 'participant' END,
-                 state=CASE WHEN $3='outcast' OR ($5 AND $3='none')
-                            THEN 'revoked' ELSE state END,
-                 lease_until=CASE WHEN $3='outcast' OR ($5 AND $3='none')
-                                  THEN clock_timestamp() ELSE lease_until END,
-                 ended_at=CASE WHEN $3='outcast' OR ($5 AND $3='none')
-                               THEN clock_timestamp() ELSE ended_at END,
-                 updated_at=clock_timestamp()
-                 WHERE room_id=$1 AND local_user_id=$2
-                   AND state IN ('active','suspended')
-                   AND lease_until>clock_timestamp()",
-            )
-            .bind(room_id)
-            .bind(user_id)
-            .bind(affiliation)
-            .bind(room.moderated)
-            .bind(room.members_only)
-            .execute(&mut **tx)
-            .await?;
-        }
-        ClusterMucAffiliationSubject::Federated { bare_jid } => {
-            sqlx::query(
-                "UPDATE cluster_muc_occupancies SET affiliation=$3,
-                 role=CASE WHEN $3='outcast' OR ($5 AND $3='none') THEN 'none'
-                           WHEN $3 IN ('owner','admin') THEN 'moderator'
-                           WHEN $4 AND $3='none' THEN 'visitor' ELSE 'participant' END,
-                 state=CASE WHEN $3='outcast' OR ($5 AND $3='none')
-                            THEN 'revoked' ELSE state END,
-                 lease_until=CASE WHEN $3='outcast' OR ($5 AND $3='none')
-                                  THEN clock_timestamp() ELSE lease_until END,
-                 ended_at=CASE WHEN $3='outcast' OR ($5 AND $3='none')
-                               THEN clock_timestamp() ELSE ended_at END,
-                 updated_at=clock_timestamp()
-                 WHERE room_id=$1 AND identity_kind='federated' AND bare_jid=$2
-                   AND state IN ('active','suspended')
-                   AND lease_until>clock_timestamp()",
-            )
-            .bind(room_id)
-            .bind(bare_jid)
-            .bind(affiliation)
-            .bind(room.moderated)
-            .bind(room.members_only)
-            .execute(&mut **tx)
-            .await?;
-        }
-    }
-    Ok(())
+    let (local_user_id, federated_bare_jid) = subject_identity(subject);
+    set_principal_affiliation(tx, room_id, local_user_id, federated_bare_jid, affiliation).await
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -483,7 +399,7 @@ async fn mutate_cluster_muc_affiliation_in_tx(
         }
     }
     if affiliation_changed {
-        update_subject_occupancies(tx, &room, room_id, subject, resulting_affiliation).await?;
+        update_subject_occupancies(tx, room_id, subject, resulting_affiliation).await?;
     }
     let mut changes = Vec::with_capacity(targets.len());
     for target in targets {

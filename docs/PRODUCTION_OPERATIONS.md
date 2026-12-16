@@ -1509,6 +1509,12 @@ after it: it removes the runtime's writes on the cluster MUC operation journal,
 outbox, delivery items, dead letters and their three capacity ledgers, so an
 older node fails clustered room operations, outbox claims and settlement, and
 dead-letter maintenance with `42501`. Upgrade every node together.
+[Migration `0204`](../migrations/0204_cluster_muc_occupancy_capabilities.sql)
+changes no data and adds functions only. Run exact grant reconciliation right
+after it: it removes the runtime's writes on `cluster_muc_occupancies`, so an
+older node fails clustered room joins, lease renewal, session transitions,
+nickname changes, moderation and occupancy expiry with `42501`. Upgrade every
+node together.
 On an existing volume, stop every old server process, generate the new storage
 password and URL secrets, reconcile the new role, run migrations and exact
 grants, then start the new binary. The older binary's exact role/ACL audit does

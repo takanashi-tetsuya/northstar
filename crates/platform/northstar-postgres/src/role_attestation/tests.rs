@@ -436,6 +436,36 @@ fn embedded_capability_manifest_is_complete_and_partitioned() {
             .unwrap_or_else(|| panic!("cluster MUC capability {signature} is absent"));
         assert_eq!(workloads[index], expected);
     }
+    // Migration 0204: the cluster MUC occupancy capabilities.
+    for (signature, expected) in [
+        ("northstar_cluster_muc_occupancy_durable_affiliation(uuid,uuid,text)", "private"),
+        ("northstar_cluster_muc_occupancy_lock_exact(uuid,uuid,uuid,int8,text,text,uuid,int8,text,bool,bool)", "runtime"),
+        ("northstar_cluster_muc_occupancy_lock_principal(uuid,uuid,text,bool)", "runtime"),
+        ("northstar_cluster_muc_occupancy_lock_room(uuid,uuid,bool,int8)", "runtime"),
+        ("northstar_cluster_muc_occupancy_lock_expired(uuid)", "runtime"),
+        ("northstar_cluster_muc_occupancy_lock_rooms(uuid[],uuid)", "runtime"),
+        ("northstar_cluster_muc_occupancy_join(uuid,uuid,uuid,int8,int8,text,uuid,text,text,text,bytea,text,text,uuid,int8,uuid,text,text,text,int4)", "runtime"),
+        ("northstar_cluster_muc_occupancy_renew(uuid,uuid,uuid,int8,text,text,uuid,int8,text,int4)", "runtime"),
+        ("northstar_cluster_muc_occupancy_renew_batch(jsonb,text,int4)", "runtime"),
+        ("northstar_cluster_muc_occupancy_refresh_presence(uuid,uuid,uuid,int8,text,text,uuid,int8,text,text,int4)", "runtime"),
+        ("northstar_cluster_muc_occupancy_associate_sm(uuid,uuid,uuid,int8,text,text,uuid,int8,text,uuid)", "runtime"),
+        ("northstar_cluster_muc_occupancy_transition(uuid,uuid,uuid,int8,text,text,uuid,int8,text,text,uuid,int8,uuid,int4)", "runtime"),
+        ("northstar_cluster_muc_occupancy_rename(uuid,uuid,uuid,int8,text,text,uuid,int8,text,text,bytea)", "runtime"),
+        ("northstar_cluster_muc_occupancy_expire(uuid,uuid,int8,uuid,int8)", "runtime"),
+        ("northstar_cluster_muc_occupancy_revoke(uuid,uuid,int8,uuid,int8,bool)", "runtime"),
+        ("northstar_cluster_muc_occupancy_set_affiliation(uuid,uuid,text,text)", "runtime"),
+        ("northstar_cluster_muc_occupancy_set_target_affiliation(uuid,uuid,uuid,int8,text,text,uuid,int8,text)", "runtime"),
+        ("northstar_cluster_muc_occupancy_set_role(uuid,uuid,uuid,int8,text,text,uuid,int8,text)", "runtime"),
+        ("northstar_cluster_muc_occupancy_apply_configuration(uuid,int8)", "runtime"),
+        ("northstar_cluster_muc_occupancy_refresh_activity(text,uuid,uuid,text,text,text,text)", "runtime"),
+        ("northstar_cluster_muc_occupancy_revoke_room(uuid,uuid)", "runtime"),
+    ] {
+        let index = signatures
+            .iter()
+            .position(|candidate| candidate == signature)
+            .unwrap_or_else(|| panic!("cluster MUC occupancy capability {signature} is absent"));
+        assert_eq!(workloads[index], expected);
+    }
     for retired in [
         "northstar_offline_messages_clear()",
         "northstar_personal_archive_lock_table_share()",
@@ -567,6 +597,12 @@ fn embedded_runtime_relation_manifest_is_complete_and_exact() {
             [true, false, false, false],
             "0161",
         ),
+        // Migration 0204: cluster MUC occupancies are SELECT-only.
+        (
+            "cluster_muc_occupancies",
+            [true, false, false, false],
+            "0089",
+        ),
         // Migration 0203: the cluster MUC journal and outbox are SELECT-only.
         (
             "cluster_muc_operations",
@@ -673,8 +709,8 @@ fn embedded_migration_ledger_is_complete_and_preserves_intentional_gaps() {
     // The ledger has one intentional historical gap (0021).  Keep this
     // assertion exact so adding a migration requires reviewing both the
     // embedded capability manifest and its attestation expectation.
-    assert_eq!(manifest.versions.last(), Some(&203));
-    assert_eq!(manifest.versions.len(), 202);
+    assert_eq!(manifest.versions.last(), Some(&204));
+    assert_eq!(manifest.versions.len(), 203);
     assert!(!manifest.versions.contains(&21));
     assert!(manifest
         .checksum_hex

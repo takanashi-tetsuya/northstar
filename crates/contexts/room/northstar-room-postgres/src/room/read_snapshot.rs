@@ -482,18 +482,7 @@ impl<E: RoomEffects> MucReadRepository for PostgresMucRepository<E> {
             return Ok(None);
         }
         let refreshed: Option<bool> = sqlx::query_scalar(
-            "UPDATE cluster_muc_occupancies AS occupant
-                SET lease_until=clock_timestamp() + interval '90 seconds', updated_at=clock_timestamp()
-               FROM muc_rooms AS room
-              WHERE room.localpart=$1 AND room.destroyed_at IS NULL
-                AND room.id=occupant.room_id AND room.room_epoch=occupant.room_epoch
-                AND occupant.occupant_incarnation=$2 AND occupant.connection_uuid=$3
-                AND occupant.full_jid=$4 AND occupant.nick=$5 AND occupant.owner_node_id=$6
-                AND occupant.authenticated_domain IS NOT DISTINCT FROM $7::text
-                AND occupant.state='active' AND occupant.lease_until > clock_timestamp()
-                AND ($7::text IS NULL OR room.configuration_state='active'
-                    OR (room.configuration_owner_jid=$4 AND room.configuration_expires_at > clock_timestamp()))
-              RETURNING true",
+            "SELECT northstar_cluster_muc_occupancy_refresh_activity($1,$2,$3,$4,$5,$6,$7)",
         )
         .bind(localpart)
         .bind(proof.route.cluster_epoch)
@@ -502,8 +491,8 @@ impl<E: RoomEffects> MucReadRepository for PostgresMucRepository<E> {
         .bind(&proof.route.nick)
         .bind(proof.node_id)
         .bind(proof.authenticated_domain)
-        .fetch_optional(&self.pool)
+        .fetch_one(&self.pool)
         .await?;
-        Ok(refreshed.map(|_| proof.route.clone()))
+        Ok((refreshed == Some(true)).then(|| proof.route.clone()))
     }
 }

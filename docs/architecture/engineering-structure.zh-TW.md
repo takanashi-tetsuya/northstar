@@ -3482,6 +3482,14 @@ S69 依架構負責人的順序做 G 的叢集 MUC 第二片。`cluster_muc_*` �
 | --- | --- |
 | WP-914 | migration 0203：`cluster_muc_operations`、`cluster_muc_event_outbox`、`cluster_muc_event_delivery_items`、`cluster_muc_event_dead_letters`、`cluster_muc_outbox_capacity`、`cluster_muc_room_outbox_capacity` 與 `cluster_muc_dead_letter_capacity` 的寫入與加鎖讀取改經 15 個 capability，其中 `northstar_cluster_muc_dead_letter_capacity_lock`、`northstar_cluster_muc_outbox_lock_claim` 與 `northstar_cluster_muc_outbox_move_to_dead_letters` 是私有輔助函式，其餘 12 個只授予 runtime；runtime 對 7 張表只保留 `SELECT`。操作日誌只接受房間目前化身已配置的事件序號，且 event id 必須等於 operation id；outbox 只接受摘要等於 payload 的 SHA-256、分片等於遞送 id 首位元組的低 6 位元、並對得上同一個操作與事件的列；ack、續約、重試、項目保留與完成都要求目前有效的 claim token 與租約，續約與項目也核對收件者的化身、連線與交接版本；移入死信依 outbox 分片、房間、死信分片的順序加鎖；過期移轉與死信清理的批次夾在 1–1000。容量表仍由 0089 的 definer 觸發器維護。角色 CI 驗證 15 個函式的 ACL、7 張表的直接寫入、列鎖與表鎖都得 `insufficient_privilege`，並在 `BEGIN … ROLLBACK` 內走過記錄、入列、claim、續約、項目、重試、ack、死信與清理；db-it 新增 3 個任意 runtime 呼叫端測試並登記到 repository conformance suite，MUC suite 新增叢集管理員批次把有保留暱稱的本地與聯邦成員設為 outcast 後兩張 affiliation 表都清掉暱稱的回歸測試（77d74f2 之前會失敗） |
 
+### 5.66 S70 盤點：叢集 MUC 第二片之二（migration 0204）
+
+S70 完成 G 的叢集 MUC 第二片，MUC 的表全部改經 capability。使用者授權由 Claude（雲端工作階段）實作並直接推送 dev。
+
+| WP | 內容 |
+| --- | --- |
+| WP-915 | migration 0204：`cluster_muc_occupancies` 的寫入與加鎖讀取改經 21 個 capability，其中 `northstar_cluster_muc_occupancy_durable_affiliation` 是私有輔助函式，其餘 20 個只授予 runtime；runtime 對這張表只保留 `SELECT`。加入房間只接受存活且同化身、同設定版本的房間、小於房間下一個已配置 epoch 的 occupancy epoch、等於本地或聯邦持久 affiliation 的 affiliation（不得是 outcast，members-only 房間不得是 `none`）、房間旗標允許的角色、啟用中的設定（鎖定中的設定只限擁有者）、尚有容量且同一 full JID 沒有存活列；續約、presence 更新、SM 關聯、suspend、resume、rebind、leave 與改暱稱都要求精確的那一列與擁有節點，過期要求租約已過；affiliation 與設定的更新從持久列讀取旗標與 affiliation；整房撤銷要求存活化身的 `destroy` 或 `locked_expiry` 操作紀錄。保留暱稱衝突與本地 bare JID 是否屬於帳號仍在 runtime 檢查（`KNOWN_ISSUES` 的 `ARCH-DB-ROLE`）。Rust 的 22 處寫入與 19 處鎖改經 `cluster_muc/occupancy_authority.rs`。角色 CI 驗證 21 個函式的 ACL、直接寫入、列鎖與表鎖都得 `insufficient_privilege`，並在 `BEGIN … ROLLBACK` 內走過加入、續約、鎖定、affiliation、整房撤銷與角色；db-it 新增 3 個任意 runtime 呼叫端測試並登記到 repository conformance suite |
+
 ## 6. 委派與驗收協議
 
 角色：**架構負責人**撰寫 WP 規格、執行全部驗證並審閱差異；**程式修改**由 Antigravity CLI（`agy`）執行，S8–S13 改由 Codex CLI 執行（第 8 點），S14 起回到 agy（第 9 點），S31 的 WP-483 起 agy 額度用盡，再改由 Codex CLI 執行（第 10 點）。
@@ -4675,3 +4683,4 @@ Stage 證據仍綁定其原提交。
 | WP-912 | 完成：訊息能力收緊（migration 0201） | 見 5.63 |
 | WP-913 | 完成：MUC 第一片（migration 0202） | 見 5.64 |
 | WP-914 | 完成：叢集 MUC 第二片之一（migration 0203） | 見 5.65 |
+| WP-915 | 完成：叢集 MUC 第二片之二（migration 0204） | 見 5.66 |

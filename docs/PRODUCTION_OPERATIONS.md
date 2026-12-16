@@ -1555,6 +1555,13 @@ after it: it removes the runtime's writes on `mix_channels`,
 and configuration changes, destruction, access lists, invitations, MUC
 mirroring and account-deletion freezing with `42501`. Upgrade every node
 together.
+[Migration `0212`](../migrations/0212_roster_presence_capabilities.sql)
+changes no data and adds functions only. Run exact grant reconciliation right
+after it: it removes the runtime's writes on `roster_items`,
+`roster_change_log`, `pending_presence_subscriptions` and
+`federated_presence_pending`, so an older node fails roster changes,
+subscription requests and their answers, MIX channel roster entries and
+account deletion with `42501`. Upgrade every node together.
 On an existing volume, stop every old server process, generate the new storage
 password and URL secrets, reconcile the new role, run migrations and exact
 grants, then start the new binary. The older binary's exact role/ACL audit does

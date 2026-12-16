@@ -78,7 +78,7 @@
   只寫入文件），abuse 與 operations 完成，5.4 的上下文審計全部完成。
 - workspace 測試 4,435 個（S73），其中 753 個是 ignored 測試，需要 PostgreSQL、Redis 或其他專用環境，
   由 CI 的專用腳本執行（其中 614 個在 `northstar-db-it`，包括 6 個不在 CI 執行的按需量測情境）。
-- Cargo.lock 485 個套件；migration 到 `0211`；`cargo audit` 忽略 RUSTSEC-2026-0459（SQLx 的 `libsqlite3-sys` 升到 ≥ 0.39
+- Cargo.lock 485 個套件；migration 到 `0212`；`cargo audit` 忽略 RUSTSEC-2026-0459（SQLx 的 `libsqlite3-sys` 升到 ≥ 0.39
   前保留）、RUSTSEC-2026-0543 與 RUSTSEC-2026-0542（`object_store` 經 chrono／humantime 引入，`cargo deny` 有相同例外）。
 
 ## 3. 已完成的任務（S0–S73）

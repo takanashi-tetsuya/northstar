@@ -87,7 +87,6 @@ pub async fn store_mix_event_tx(
 }
 
 pub async fn upsert_mix_roster_tx(
-    effects: &impl crate::effects::RoomEffects,
     transaction: &mut Transaction<'_, Postgres>,
     user_id: Uuid,
     channel_jid: &str,
@@ -95,43 +94,69 @@ pub async fn upsert_mix_roster_tx(
     share_presence: bool,
 ) -> Result<northstar_roster_core::RosterChange> {
     let channel_jid = northstar_xmpp_types::jid::canonicalize_bare(channel_jid)?;
-    sqlx::query(
-        "INSERT INTO roster_items (owner_id, contact_jid, display_name, subscription, ask) VALUES ($1, $2, $3, $4, NULL) ON CONFLICT (owner_id, contact_jid) DO UPDATE SET display_name = EXCLUDED.display_name, subscription = EXCLUDED.subscription, ask = NULL, updated_at = NOW()",
+    // The capability stores the channel item, bumps the roster version and
+    // journals the change under the owner's row lock.
+    let row = sqlx::query(
+        "SELECT version, contact_jid, display_name, subscription, ask, groups, approved,
+                removed, auth_generation
+           FROM northstar_roster_item_set_mix($1,$2,$3,$4)",
     )
     .bind(user_id)
     .bind(&channel_jid)
     .bind(display_name)
-    .bind(if share_presence { "to" } else { "none" })
-    .execute(&mut **transaction)
-    .await?;
-    let version: i64 = sqlx::query_scalar("SELECT northstar_user_bump_roster_version($1)")
-        .bind(user_id)
-        .fetch_one(&mut **transaction)
-        .await?;
-    effects
-        .record_roster_change(transaction, user_id, version, &channel_jid, false)
-        .await
+    .bind(share_presence)
+    .fetch_optional(&mut **transaction)
+    .await?
+    .context("the MIX roster capability refused the channel item")?;
+    mix_roster_change(user_id, &row)
 }
 
 pub async fn delete_mix_roster_tx(
-    effects: &impl crate::effects::RoomEffects,
     transaction: &mut Transaction<'_, Postgres>,
     user_id: Uuid,
     channel_jid: &str,
 ) -> Result<Option<northstar_roster_core::RosterChange>> {
     let channel = MixChannelAddress::parse(channel_jid)?;
-    let deleted = sqlx::query("DELETE FROM roster_items WHERE owner_id = $1 AND contact_jid = $2")
-        .bind(user_id)
-        .bind(channel.as_str())
-        .execute(&mut **transaction)
-        .await?
-        .rows_affected();
-    if deleted == 0 {
-        return Ok(None);
-    }
-    record_mix_roster_removal_tx(effects, transaction, user_id, &channel)
-        .await
-        .map(Some)
+    remove_mix_roster_tx(transaction, user_id, &channel, false).await
+}
+
+/// Removes the channel item and journals the removal. With
+/// `record_absent`, a removal is journalled even when no item was stored.
+pub(super) async fn remove_mix_roster_tx(
+    transaction: &mut Transaction<'_, Postgres>,
+    user_id: Uuid,
+    channel: &MixChannelAddress,
+    record_absent: bool,
+) -> Result<Option<northstar_roster_core::RosterChange>> {
+    let row = sqlx::query(
+        "SELECT version, contact_jid, display_name, subscription, ask, groups, approved,
+                removed, auth_generation
+           FROM northstar_roster_item_remove($1,$2,$3)",
+    )
+    .bind(user_id)
+    .bind(channel.as_str())
+    .bind(record_absent)
+    .fetch_optional(&mut **transaction)
+    .await?;
+    row.map(|row| mix_roster_change(user_id, &row)).transpose()
+}
+
+/// The journal entry a roster item capability returned for a channel item.
+fn mix_roster_change(
+    user_id: Uuid,
+    row: &sqlx::postgres::PgRow,
+) -> Result<northstar_roster_core::RosterChange> {
+    Ok(northstar_roster_core::RosterChange {
+        version: row.try_get("version")?,
+        contact_jid: row.try_get("contact_jid")?,
+        display_name: row.try_get("display_name")?,
+        subscription: row.try_get("subscription")?,
+        ask: row.try_get("ask")?,
+        groups: serde_json::from_value(row.try_get("groups")?)?,
+        approved: row.try_get("approved")?,
+        removed: row.try_get("removed")?,
+        owner_authority: Some((user_id, row.try_get("auth_generation")?)),
+    })
 }
 
 pub async fn join_mix_channel(
@@ -446,7 +471,6 @@ pub async fn join_mix_channel(
         .await?;
         roster_change = Some(Box::new(
             upsert_mix_roster_tx(
-                effects,
                 &mut transaction,
                 user_id,
                 &channel.jid(),

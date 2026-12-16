@@ -585,6 +585,59 @@ fn embedded_capability_manifest_is_complete_and_partitioned() {
             .unwrap_or_else(|| panic!("MIX channel capability {signature} is absent"));
         assert_eq!(workloads[index], expected);
     }
+    // Migration 0212: the roster and presence capabilities.
+    for (signature, expected) in [
+        (
+            "northstar_roster_item_set_client(uuid,text,text,jsonb,int8)",
+            "runtime",
+        ),
+        (
+            "northstar_roster_item_set_subscription(uuid,text,text,text,bool,int8)",
+            "runtime",
+        ),
+        (
+            "northstar_roster_item_set_mix(uuid,text,text,bool)",
+            "runtime",
+        ),
+        ("northstar_roster_item_remove(uuid,text,bool)", "runtime"),
+        ("northstar_roster_items_lock(uuid[],text[],bool)", "runtime"),
+        ("northstar_roster_owner_items_lock(uuid,bool)", "runtime"),
+        (
+            "northstar_pending_presence_request(uuid,uuid,text)",
+            "runtime",
+        ),
+        ("northstar_pending_presence_lock(uuid,uuid)", "runtime"),
+        ("northstar_pending_presence_delete(uuid,uuid)", "runtime"),
+        (
+            "northstar_federated_presence_admit(uuid,text,text)",
+            "runtime",
+        ),
+        ("northstar_federated_presence_lock(uuid,text)", "runtime"),
+        ("northstar_federated_presence_delete(uuid,text)", "runtime"),
+        (
+            "northstar_pie_import_roster_item(uuid,text,text,text,text,jsonb,bool)",
+            "private",
+        ),
+        (
+            "northstar_pie_import_pending_presence(uuid,uuid,text)",
+            "private",
+        ),
+        (
+            "northstar_pie_import_federated_presence(uuid,text,text)",
+            "private",
+        ),
+        ("northstar_identity_lock_authorization_tables()", "private"),
+        (
+            "northstar_identity_rewrite_roster_change(uuid,int8,text,text)",
+            "private",
+        ),
+    ] {
+        let index = signatures
+            .iter()
+            .position(|candidate| candidate == signature)
+            .unwrap_or_else(|| panic!("roster and presence capability {signature} is absent"));
+        assert_eq!(workloads[index], expected);
+    }
     for retired in [
         "northstar_offline_messages_clear()",
         "northstar_personal_archive_lock_table_share()",
@@ -768,6 +821,19 @@ fn embedded_runtime_relation_manifest_is_complete_and_exact() {
         ("mix_banned", [true, false, false, false], "0030"),
         ("mix_muc_mirrors", [true, false, false, false], "0032"),
         ("mix_invitations", [true, false, false, false], "0055"),
+        // Migration 0212: rosters and pending presence are SELECT-only.
+        ("roster_items", [true, false, false, false], "0001"),
+        (
+            "pending_presence_subscriptions",
+            [true, false, false, false],
+            "0002",
+        ),
+        (
+            "federated_presence_pending",
+            [true, false, false, false],
+            "0008",
+        ),
+        ("roster_change_log", [true, false, false, false], "0018"),
         // Migration 0206: PEP nodes, items and subscriptions are SELECT-only.
         ("pep_nodes", [true, false, false, false], "0013"),
         ("pep_items", [true, false, false, false], "0001"),
@@ -884,8 +950,8 @@ fn embedded_migration_ledger_is_complete_and_preserves_intentional_gaps() {
     // The ledger has one intentional historical gap (0021).  Keep this
     // assertion exact so adding a migration requires reviewing both the
     // embedded capability manifest and its attestation expectation.
-    assert_eq!(manifest.versions.last(), Some(&211));
-    assert_eq!(manifest.versions.len(), 210);
+    assert_eq!(manifest.versions.last(), Some(&212));
+    assert_eq!(manifest.versions.len(), 211);
     assert!(!manifest.versions.contains(&21));
     assert!(manifest
         .checksum_hex

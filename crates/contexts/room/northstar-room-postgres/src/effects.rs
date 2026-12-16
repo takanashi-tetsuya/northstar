@@ -83,16 +83,6 @@ pub trait RoomEffects: Clone + Default + Send + Sync + 'static {
         policy: S2sOutboxPolicy,
     ) -> impl Future<Output = Result<()>> + Send;
 
-    /// Records a roster change that a channel membership made.
-    fn record_roster_change(
-        &self,
-        transaction: &mut Transaction<'_, Postgres>,
-        owner_id: Uuid,
-        version: i64,
-        jid: &str,
-        removed: bool,
-    ) -> impl Future<Output = Result<RosterChange>> + Send;
-
     /// Whether the account blocks `candidate`, matched against the stored JIDs.
     fn is_blocked(
         &self,

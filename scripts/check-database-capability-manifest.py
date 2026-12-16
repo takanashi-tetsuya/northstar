@@ -106,6 +106,7 @@ MIGRATIONS = {
     "0209": ROOT / "migrations/0209_legal_hold_retention_capabilities.sql",
     "0210": ROOT / "migrations/0210_governance_export_lease_capabilities.sql",
     "0211": ROOT / "migrations/0211_mix_channel_capabilities.sql",
+    "0212": ROOT / "migrations/0212_roster_presence_capabilities.sql",
     "0189": ROOT / "migrations/0189_admin_service_message_claim_purge_index.sql",
 }
 
@@ -225,7 +226,7 @@ REPLACEMENT_HARDENING_SUCCESSORS = {
 
 ROW = re.compile(
     r"^\s*\('([^']+\([^']*\))','(runtime|storage|command|private)',"
-    r"'(baseline-0111|0112|0113|0114|0126|0127|0128|0131|0144|0145|0146|0149|0150|0151|0153|0154|0155|0156|0157|0161|0162|0170|0171|0173|0174|0175|0176|0177|0178|0179|0180|0181|0182|0183|0184|0185|0187|0188|0193|0194|0196|0197|0198|0200|0201|0202|0203|0204|0206|0208|0209|0210|0211)'\)[,;]\s*$",
+    r"'(baseline-0111|0112|0113|0114|0126|0127|0128|0131|0144|0145|0146|0149|0150|0151|0153|0154|0155|0156|0157|0161|0162|0170|0171|0173|0174|0175|0176|0177|0178|0179|0180|0181|0182|0183|0184|0185|0187|0188|0193|0194|0196|0197|0198|0200|0201|0202|0203|0204|0206|0208|0209|0210|0211|0212)'\)[,;]\s*$",
     re.MULTILINE,
 )
 RELATION_ROW = re.compile(
@@ -1057,7 +1058,7 @@ by_workload = {
 }
 by_origin = {
     origin: {signature for signature, _, row_origin in rows if row_origin == origin}
-    for origin in ("baseline-0111", "0112", "0113", "0114", "0126", "0127", "0128", "0131", "0144", "0145", "0146", "0149", "0150", "0151", "0153", "0154", "0155", "0156", "0157", "0161", "0162", "0170", "0171", "0173", "0174", "0175", "0176", "0177", "0178", "0179", "0180", "0181", "0182", "0183", "0184", "0185", "0187", "0188", "0193", "0194", "0196", "0197", "0198", "0200", "0201", "0202", "0203", "0204", "0206", "0208", "0209", "0210", "0211")
+    for origin in ("baseline-0111", "0112", "0113", "0114", "0126", "0127", "0128", "0131", "0144", "0145", "0146", "0149", "0150", "0151", "0153", "0154", "0155", "0156", "0157", "0161", "0162", "0170", "0171", "0173", "0174", "0175", "0176", "0177", "0178", "0179", "0180", "0181", "0182", "0183", "0184", "0185", "0187", "0188", "0193", "0194", "0196", "0197", "0198", "0200", "0201", "0202", "0203", "0204", "0206", "0208", "0209", "0210", "0211", "0212")
 }
 
 # The table's CHECK constraint is what a live database enforces, so it must
@@ -1680,6 +1681,41 @@ if not MIX_CHANNEL_PRIVATE <= by_workload["private"]:
 if not MIX_CHANNEL_CAPABILITIES - MIX_CHANNEL_PRIVATE <= by_workload["runtime"]:
     fail("MIX channel capabilities must remain in the runtime capability partition")
 
+# Migration 0212: roster and presence.  Runtime keeps SELECT on roster_items,
+# roster_change_log, pending_presence_subscriptions and
+# federated_presence_pending.  The XEP-0227 import and the authorization
+# identity migration run as the migrator and use private capabilities.
+ROSTER_PRESENCE_RUNTIME = {
+    "northstar_roster_item_set_client(uuid,text,text,jsonb,int8)",
+    "northstar_roster_item_set_subscription(uuid,text,text,text,bool,int8)",
+    "northstar_roster_item_set_mix(uuid,text,text,bool)",
+    "northstar_roster_item_remove(uuid,text,bool)",
+    "northstar_roster_items_lock(uuid[],text[],bool)",
+    "northstar_roster_owner_items_lock(uuid,bool)",
+    "northstar_pending_presence_request(uuid,uuid,text)",
+    "northstar_pending_presence_lock(uuid,uuid)",
+    "northstar_pending_presence_delete(uuid,uuid)",
+    "northstar_federated_presence_admit(uuid,text,text)",
+    "northstar_federated_presence_lock(uuid,text)",
+    "northstar_federated_presence_delete(uuid,text)",
+}
+ROSTER_PRESENCE_PRIVATE = {
+    "northstar_pie_import_roster_item(uuid,text,text,text,text,jsonb,bool)",
+    "northstar_pie_import_pending_presence(uuid,uuid,text)",
+    "northstar_pie_import_federated_presence(uuid,text,text)",
+    "northstar_identity_lock_authorization_tables()",
+    "northstar_identity_rewrite_roster_change(uuid,int8,text,text)",
+}
+require_exact(
+    "roster and presence capability introduction",
+    by_origin["0212"],
+    ROSTER_PRESENCE_RUNTIME | ROSTER_PRESENCE_PRIVATE,
+)
+if not ROSTER_PRESENCE_RUNTIME <= by_workload["runtime"]:
+    fail("roster and presence capabilities must remain in the runtime capability partition")
+if not ROSTER_PRESENCE_PRIVATE <= by_workload["private"]:
+    fail("roster and presence import and identity capabilities must remain private")
+
 if "northstar_session_cleanup_live(int8)" not in by_origin["0114"]:
     fail("SM cleanup callable identity must retain its 0114 introduction origin")
 if "northstar_session_cleanup_live(int8)" not in by_workload["runtime"]:
@@ -1859,6 +1895,11 @@ for relation_name, expected_acl in {
     "mix_banned": (True, False, False, False),
     "mix_invitations": (True, False, False, False),
     "mix_muc_mirrors": (True, False, False, False),
+    # Migration 0212: rosters and pending presence are SELECT-only.
+    "roster_items": (True, False, False, False),
+    "roster_change_log": (True, False, False, False),
+    "pending_presence_subscriptions": (True, False, False, False),
+    "federated_presence_pending": (True, False, False, False),
 }.items():
     if relation_manifest.get(relation_name, ())[:4] != expected_acl:
         fail(f"least-privilege runtime ACL drifted for {relation_name}")

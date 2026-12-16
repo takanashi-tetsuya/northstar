@@ -247,9 +247,8 @@ pub async fn privacy_denies_in_transaction(
     }
     let candidate = northstar_xmpp_types::jid::CanonicalJid::parse(candidate)?;
     let roster = sqlx::query(
-        "SELECT subscription,groups FROM roster_items
-          WHERE owner_id=$1 AND contact_jid=$2
-          FOR SHARE",
+        "SELECT subscription,groups
+           FROM northstar_roster_items_lock(ARRAY[$1::uuid],ARRAY[$2::text],FALSE)",
     )
     .bind(owner_id)
     .bind(candidate.bare())

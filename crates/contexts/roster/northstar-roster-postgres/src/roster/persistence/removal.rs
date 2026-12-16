@@ -113,7 +113,7 @@ pub async fn remove_roster_item_in_transaction<E: RosterTransactionEffects>(
     let durable_contact = locked_contact.as_ref().map(|(contact, _)| contact);
 
     let owner_row = sqlx::query(
-        "SELECT subscription,ask FROM roster_items WHERE owner_id=$1 AND contact_jid=$2 FOR UPDATE",
+        "SELECT subscription,ask FROM northstar_roster_items_lock(ARRAY[$1::uuid],ARRAY[$2::text],TRUE)",
     )
     .bind(owner_id)
     .bind(&jid)
@@ -128,33 +128,14 @@ pub async fn remove_roster_item_in_transaction<E: RosterTransactionEffects>(
 
     let (pending_outbound, pending_inbound) = match (&route, durable_contact) {
         (RosterRemovalRoute::Local { .. }, Some(contact)) if contact.id != owner_id => {
-            let pending_outbound = sqlx::query_scalar::<_, i32>(
-                "SELECT 1 FROM pending_presence_subscriptions WHERE requester_id=$1 AND recipient_id=$2 FOR UPDATE",
-            )
-            .bind(owner_id)
-            .bind(contact.id)
-            .fetch_optional(&mut *transaction)
-            .await?
-            .is_some();
-            let pending_inbound = sqlx::query_scalar::<_, i32>(
-                "SELECT 1 FROM pending_presence_subscriptions WHERE requester_id=$1 AND recipient_id=$2 FOR UPDATE",
-            )
-            .bind(contact.id)
-            .bind(owner_id)
-            .fetch_optional(&mut *transaction)
-            .await?
-            .is_some();
+            let pending_outbound =
+                lock_pending_presence(&mut transaction, owner_id, contact.id).await?;
+            let pending_inbound =
+                lock_pending_presence(&mut transaction, contact.id, owner_id).await?;
             (pending_outbound, pending_inbound)
         }
         (RosterRemovalRoute::Remote { .. }, _) => {
-            let pending_inbound = sqlx::query_scalar::<_, i32>(
-                "SELECT 1 FROM federated_presence_pending WHERE recipient_id=$1 AND from_jid=$2 FOR UPDATE",
-            )
-            .bind(owner_id)
-            .bind(&jid)
-            .fetch_optional(&mut *transaction)
-            .await?
-            .is_some();
+            let pending_inbound = lock_federated_presence(&mut transaction, owner_id, &jid).await?;
             (owner_ask.as_deref() == Some("subscribe"), pending_inbound)
         }
         _ => (owner_ask.as_deref() == Some("subscribe"), false),
@@ -171,7 +152,8 @@ pub async fn remove_roster_item_in_transaction<E: RosterTransactionEffects>(
         if contact_id != owner_id && locked.contains(&contact_id) {
             let owner_jid = northstar_xmpp_types::jid::canonicalize_bare(owner_jid)?;
             let contact_row = sqlx::query(
-                "SELECT subscription,ask,approved FROM roster_items WHERE owner_id=$1 AND contact_jid=$2 FOR UPDATE",
+                "SELECT subscription,ask,approved
+                   FROM northstar_roster_items_lock(ARRAY[$1::uuid],ARRAY[$2::text],TRUE)",
             )
             .bind(contact_id)
             .bind(&owner_jid)
@@ -221,22 +203,10 @@ pub async fn remove_roster_item_in_transaction<E: RosterTransactionEffects>(
                 );
             }
             if send_unsubscribe {
-                sqlx::query(
-                    "DELETE FROM pending_presence_subscriptions WHERE requester_id=$1 AND recipient_id=$2",
-                )
-                .bind(owner_id)
-                .bind(contact_id)
-                .execute(&mut *transaction)
-                .await?;
+                delete_pending_presence(&mut transaction, owner_id, contact_id).await?;
             }
             if send_unsubscribed {
-                sqlx::query(
-                    "DELETE FROM pending_presence_subscriptions WHERE requester_id=$1 AND recipient_id=$2",
-                )
-                .bind(contact_id)
-                .bind(owner_id)
-                .execute(&mut *transaction)
-                .await?;
+                delete_pending_presence(&mut transaction, contact_id, owner_id).await?;
             }
         }
     }
@@ -270,30 +240,26 @@ pub async fn remove_roster_item_in_transaction<E: RosterTransactionEffects>(
                     policy,
                 )
                 .await?;
-            sqlx::query(
-                "DELETE FROM federated_presence_pending WHERE recipient_id=$1 AND from_jid=$2",
-            )
-            .bind(owner_id)
-            .bind(&jid)
-            .execute(&mut *transaction)
-            .await?;
+            delete_federated_presence(&mut transaction, owner_id, &jid).await?;
         }
     }
 
-    sqlx::query("DELETE FROM roster_items WHERE owner_id=$1 AND contact_jid=$2")
-        .bind(owner_id)
-        .bind(&jid)
-        .execute(&mut *transaction)
-        .await?;
+    // The item is locked above, so the capability removes it, bumps the
+    // roster version and journals the removal.
+    let removal = sqlx::query(
+        "SELECT version, contact_jid, display_name, subscription, ask, groups, approved,
+                removed, auth_generation
+           FROM northstar_roster_item_remove($1,$2,FALSE)",
+    )
+    .bind(owner_id)
+    .bind(&jid)
+    .fetch_optional(&mut *transaction)
+    .await?
+    .ok_or_else(|| anyhow::anyhow!("the locked roster item was not removed"))?;
+    let mut owner_change = roster_change_from_capability(owner_id, &removal)?;
     effects
         .cancel_inaccessible_pep_subscriptions(&mut transaction, owner_id, &jid)
         .await?;
-    let version: i64 = sqlx::query_scalar("SELECT northstar_user_bump_roster_version($1)")
-        .bind(owner_id)
-        .fetch_one(&mut *transaction)
-        .await?;
-    let mut owner_change =
-        record_roster_change(&mut transaction, owner_id, version, &jid, true).await?;
     if let Some(generation) = expected_auth_generation {
         owner_change.owner_authority = Some((owner_id, generation));
     }

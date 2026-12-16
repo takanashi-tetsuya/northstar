@@ -103,14 +103,7 @@ pub async fn transition_remote_presence_subscription_authorized_inner<
     // See the local path for the shared lock order. A block committed after
     // the protocol's preliminary policy check must still suppress both the
     // roster mutation and durable federation admission.
-    sqlx::query(
-        "SELECT owner_id FROM roster_items
-          WHERE owner_id=$1 AND contact_jid=$2 FOR UPDATE",
-    )
-    .bind(actor.id)
-    .bind(&contact)
-    .fetch_all(&mut *transaction)
-    .await?;
+    lock_roster_items(&mut transaction, &[(actor.id, contact.as_str())]).await?;
     lock_block_policy_in_transaction(&mut transaction, actor.id).await?;
     let actor_bare = format!("{}@{actor_domain}", actor.username);
     if is_blocked_for_account_in_transaction(&mut transaction, actor.id, &actor_bare, &contact)
@@ -160,21 +153,8 @@ pub async fn transition_remote_presence_subscription_in_transaction<E: RosterTra
     outbox: Option<(&str, &str, Option<&str>, S2sOutboxPolicy)>,
 ) -> Result<Option<RemotePresenceTransition>> {
     let from_jid = northstar_xmpp_types::jid::canonicalize_bare(from_jid)?;
-    let existing = sqlx::query(
-        "SELECT subscription, ask, approved FROM roster_items WHERE owner_id=$1 AND contact_jid=$2 FOR UPDATE",
-    )
-    .bind(recipient_id)
-    .bind(&from_jid)
-    .fetch_optional(&mut **transaction)
-    .await?;
-    let pending = sqlx::query_scalar::<_, i32>(
-        "SELECT 1 FROM federated_presence_pending WHERE recipient_id=$1 AND from_jid=$2 FOR UPDATE",
-    )
-    .bind(recipient_id)
-    .bind(&from_jid)
-    .fetch_optional(&mut **transaction)
-    .await?
-    .is_some();
+    let existing = lock_roster_item(transaction, recipient_id, &from_jid).await?;
+    let pending = lock_federated_presence(transaction, recipient_id, &from_jid).await?;
     let Some(action) = SubscriptionAction::parse(kind) else {
         return Ok(None);
     };
@@ -197,11 +177,7 @@ pub async fn transition_remote_presence_subscription_in_transaction<E: RosterTra
         None
     };
     if decision.pending == PendingSubscriptionChange::Delete {
-        sqlx::query("DELETE FROM federated_presence_pending WHERE recipient_id=$1 AND from_jid=$2")
-            .bind(recipient_id)
-            .bind(&from_jid)
-            .execute(&mut **transaction)
-            .await?;
+        delete_federated_presence(transaction, recipient_id, &from_jid).await?;
     }
     if decision.forward {
         if let Some((target_domain, stanza, bounce_to, policy)) = outbox {

@@ -624,6 +624,13 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   one owner, spend an invitation once and only on an allowlist channel, and
   admit nobody new to a frozen channel. The runtime keeps only read access to
   the six tables. Upgrade every node together.
+- Move roster items, the roster change journal and pending presence
+  subscriptions behind database capabilities (migration 0212). Each roster
+  change bumps the roster version and journals itself in one call, the
+  roster item limit and the federated pending caps are counted under the
+  owner's account lock, and subscription requests need enabled accounts.
+  The runtime keeps only read access to the four tables. Upgrade every node
+  together.
 - Clear a banned user's reserved room nickname when a clustered admin batch
   makes them an outcast, as a single-node ban already did.
 - Answer a malformed MIX request with a `bad-request` error. A client's

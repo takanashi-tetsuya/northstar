@@ -14,7 +14,7 @@ CREATE TEMPORARY TABLE northstar_capability_manifest (
   workload pg_catalog.text NOT NULL
     CHECK (workload IN ('runtime','storage','command','private')),
   origin pg_catalog.text NOT NULL
-    CHECK (origin IN ('baseline-0111','0112','0113','0114','0126','0127','0128','0131','0144','0145','0146','0149','0150','0151','0153','0154','0155','0156','0157','0161','0162','0170','0171','0173','0174','0175','0176','0177','0178','0179','0180','0181','0182','0183','0184','0185','0187','0188','0193','0194','0196','0197','0198','0200','0201','0202','0203','0204','0206','0208','0209','0210','0211'))
+    CHECK (origin IN ('baseline-0111','0112','0113','0114','0126','0127','0128','0131','0144','0145','0146','0149','0150','0151','0153','0154','0155','0156','0157','0161','0162','0170','0171','0173','0174','0175','0176','0177','0178','0179','0180','0181','0182','0183','0184','0185','0187','0188','0193','0194','0196','0197','0198','0200','0201','0202','0203','0204','0206','0208','0209','0210','0211','0212'))
 );
 
 INSERT INTO pg_temp.northstar_capability_manifest(signature,workload,origin)
@@ -454,7 +454,24 @@ VALUES
   ('northstar_mix_invitation_issue(uuid,uuid,text,text,bytea,int8)','runtime','0211'),
   ('northstar_mix_invitation_consume(uuid,text,text,bytea)','runtime','0211'),
   ('northstar_mix_muc_mirror_link(uuid,uuid,text,text)','runtime','0211'),
-  ('northstar_mix_muc_mirrors_reconcile(text,text)','runtime','0211');
+  ('northstar_mix_muc_mirrors_reconcile(text,text)','runtime','0211'),
+  ('northstar_roster_item_set_client(uuid,text,text,jsonb,int8)','runtime','0212'),
+  ('northstar_roster_item_set_subscription(uuid,text,text,text,bool,int8)','runtime','0212'),
+  ('northstar_roster_item_set_mix(uuid,text,text,bool)','runtime','0212'),
+  ('northstar_roster_item_remove(uuid,text,bool)','runtime','0212'),
+  ('northstar_roster_items_lock(uuid[],text[],bool)','runtime','0212'),
+  ('northstar_roster_owner_items_lock(uuid,bool)','runtime','0212'),
+  ('northstar_pending_presence_request(uuid,uuid,text)','runtime','0212'),
+  ('northstar_pending_presence_lock(uuid,uuid)','runtime','0212'),
+  ('northstar_pending_presence_delete(uuid,uuid)','runtime','0212'),
+  ('northstar_federated_presence_admit(uuid,text,text)','runtime','0212'),
+  ('northstar_federated_presence_lock(uuid,text)','runtime','0212'),
+  ('northstar_federated_presence_delete(uuid,text)','runtime','0212'),
+  ('northstar_pie_import_roster_item(uuid,text,text,text,text,jsonb,bool)','private','0212'),
+  ('northstar_pie_import_pending_presence(uuid,uuid,text)','private','0212'),
+  ('northstar_pie_import_federated_presence(uuid,text,text)','private','0212'),
+  ('northstar_identity_lock_authorization_tables()','private','0212'),
+  ('northstar_identity_rewrite_roster_change(uuid,int8,text,text)','private','0212');
 
 -- Complete, positive table-level privilege manifest for the runtime login.
 -- Every final public application table (plus sqlx's ledger) appears exactly
@@ -486,20 +503,20 @@ VALUES
   ('direct_spool_wake_outbox',FALSE,FALSE,FALSE,FALSE,'0155'),
   ('users',TRUE,FALSE,FALSE,FALSE,'0001'),
   ('api_sessions',TRUE,FALSE,FALSE,FALSE,'0001'),
-  ('roster_items',TRUE,TRUE,TRUE,TRUE,'0001'),
+  ('roster_items',TRUE,FALSE,FALSE,FALSE,'0001'),
   ('offline_messages',TRUE,FALSE,FALSE,FALSE,'0001'),
   ('message_archive',TRUE,FALSE,FALSE,FALSE,'0001'),
   ('pep_items',TRUE,FALSE,FALSE,FALSE,'0001'),
   ('muc_rooms',TRUE,FALSE,FALSE,FALSE,'0001'),
   ('audit_log',TRUE,TRUE,FALSE,FALSE,'0001'),
-  ('pending_presence_subscriptions',TRUE,TRUE,TRUE,TRUE,'0002'),
+  ('pending_presence_subscriptions',TRUE,FALSE,FALSE,FALSE,'0002'),
   ('blocked_jids',TRUE,TRUE,TRUE,TRUE,'0003'),
   ('muc_affiliations',TRUE,FALSE,FALSE,FALSE,'0004'),
   ('muc_messages',TRUE,FALSE,FALSE,FALSE,'0004'),
   ('upload_slots',FALSE,FALSE,FALSE,FALSE,'0005'),
   ('vcards',TRUE,TRUE,TRUE,TRUE,'0006'),
   ('push_subscriptions',TRUE,FALSE,FALSE,FALSE,'0007'),
-  ('federated_presence_pending',TRUE,TRUE,TRUE,TRUE,'0008'),
+  ('federated_presence_pending',TRUE,FALSE,FALSE,FALSE,'0008'),
   ('invitation_tokens',TRUE,FALSE,FALSE,FALSE,'0009'),
   ('abuse_reports',TRUE,FALSE,FALSE,FALSE,'0009'),
   ('abuse_report_evidence',TRUE,FALSE,FALSE,FALSE,'0009'),
@@ -510,7 +527,7 @@ VALUES
   ('pubsub_items',TRUE,TRUE,TRUE,TRUE,'0014'),
   ('pubsub_affiliations',TRUE,TRUE,TRUE,TRUE,'0014'),
   ('pubsub_subscriptions',TRUE,TRUE,TRUE,TRUE,'0014'),
-  ('roster_change_log',TRUE,TRUE,TRUE,TRUE,'0018'),
+  ('roster_change_log',TRUE,FALSE,FALSE,FALSE,'0018'),
   ('blocklist_revisions',TRUE,TRUE,TRUE,FALSE,'0165'),
   ('blocklist_change_log',TRUE,TRUE,FALSE,TRUE,'0165'),
   ('s2s_outbox',TRUE,TRUE,TRUE,TRUE,'0019'),

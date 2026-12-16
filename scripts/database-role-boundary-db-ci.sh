@@ -6876,6 +6876,151 @@ PSQL
 [[ "$mix_channel_walk_ok" == $'t\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt' ]] \
   || fail "0211 runtime MIX channel capabilities misbehaved: $mix_channel_walk_ok"
 
+# Migration 0212: runtime keeps SELECT on roster_items, roster_change_log,
+# pending_presence_subscriptions and federated_presence_pending and writes or
+# locks them only through twelve pinned capabilities.  Five private
+# capabilities serve the XEP-0227 import and the identity migration, which run
+# as the migrator.  Every probe runs as runtime inside BEGIN ... ROLLBACK.
+roster_presence_acl_ok=$(control_psql --dbname="$database_name" \
+  --tuples-only --no-align <<'PSQL'
+SELECT pg_catalog.count(*)=17
+   AND pg_catalog.bool_and(
+     routine.prosecdef
+     AND pg_catalog.pg_get_userbyid(routine.proowner)='northstar_migrator'
+     AND routine.proconfig=ARRAY['search_path=pg_catalog, public, pg_temp']::pg_catalog.text[]
+     AND routine.provolatile='v'
+     AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
+     AND pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
+         = (routine.oid IN (
+   'public.northstar_roster_item_set_client(uuid,text,text,jsonb,int8)'::pg_catalog.regprocedure,
+   'public.northstar_roster_item_set_subscription(uuid,text,text,text,bool,int8)'::pg_catalog.regprocedure,
+   'public.northstar_roster_item_set_mix(uuid,text,text,bool)'::pg_catalog.regprocedure,
+   'public.northstar_roster_item_remove(uuid,text,bool)'::pg_catalog.regprocedure,
+   'public.northstar_roster_items_lock(uuid[],text[],bool)'::pg_catalog.regprocedure,
+   'public.northstar_roster_owner_items_lock(uuid,bool)'::pg_catalog.regprocedure,
+   'public.northstar_pending_presence_request(uuid,uuid,text)'::pg_catalog.regprocedure,
+   'public.northstar_pending_presence_lock(uuid,uuid)'::pg_catalog.regprocedure,
+   'public.northstar_pending_presence_delete(uuid,uuid)'::pg_catalog.regprocedure,
+   'public.northstar_federated_presence_admit(uuid,text,text)'::pg_catalog.regprocedure,
+   'public.northstar_federated_presence_lock(uuid,text)'::pg_catalog.regprocedure,
+   'public.northstar_federated_presence_delete(uuid,text)'::pg_catalog.regprocedure))
+     AND NOT EXISTS (
+       SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
+        WHERE acl.grantee=0 OR (acl.grantee<>routine.proowner AND NOT (
+          pg_catalog.pg_get_userbyid(acl.grantee)='northstar_runtime'
+          AND acl.privilege_type='EXECUTE' AND NOT acl.is_grantable
+        ))
+     ))
+   AND (SELECT pg_catalog.bool_and(
+          pg_catalog.has_table_privilege('northstar_runtime',relation,'SELECT')
+          AND NOT pg_catalog.has_table_privilege('northstar_runtime',relation,
+                                                 'INSERT,UPDATE,DELETE,TRUNCATE'))
+          FROM pg_catalog.unnest(ARRAY['public.roster_items','public.roster_change_log',
+                                       'public.pending_presence_subscriptions',
+                                       'public.federated_presence_pending']) relation)
+  FROM pg_catalog.pg_proc routine
+ WHERE routine.oid IN (
+   'public.northstar_roster_item_set_client(uuid,text,text,jsonb,int8)'::pg_catalog.regprocedure,
+   'public.northstar_roster_item_set_subscription(uuid,text,text,text,bool,int8)'::pg_catalog.regprocedure,
+   'public.northstar_roster_item_set_mix(uuid,text,text,bool)'::pg_catalog.regprocedure,
+   'public.northstar_roster_item_remove(uuid,text,bool)'::pg_catalog.regprocedure,
+   'public.northstar_roster_items_lock(uuid[],text[],bool)'::pg_catalog.regprocedure,
+   'public.northstar_roster_owner_items_lock(uuid,bool)'::pg_catalog.regprocedure,
+   'public.northstar_pending_presence_request(uuid,uuid,text)'::pg_catalog.regprocedure,
+   'public.northstar_pending_presence_lock(uuid,uuid)'::pg_catalog.regprocedure,
+   'public.northstar_pending_presence_delete(uuid,uuid)'::pg_catalog.regprocedure,
+   'public.northstar_federated_presence_admit(uuid,text,text)'::pg_catalog.regprocedure,
+   'public.northstar_federated_presence_lock(uuid,text)'::pg_catalog.regprocedure,
+   'public.northstar_federated_presence_delete(uuid,text)'::pg_catalog.regprocedure,
+   'public.northstar_pie_import_roster_item(uuid,text,text,text,text,jsonb,bool)'::pg_catalog.regprocedure,
+   'public.northstar_pie_import_pending_presence(uuid,uuid,text)'::pg_catalog.regprocedure,
+   'public.northstar_pie_import_federated_presence(uuid,text,text)'::pg_catalog.regprocedure,
+   'public.northstar_identity_lock_authorization_tables()'::pg_catalog.regprocedure,
+   'public.northstar_identity_rewrite_roster_change(uuid,int8,text,text)'::pg_catalog.regprocedure);
+PSQL
+)
+[[ "$roster_presence_acl_ok" == 't' ]] \
+  || fail '0212 roster and presence capabilities are not pinned definers, or a roster table is still writable'
+for roster_presence_target in roster_items:owner_id roster_change_log:owner_id \
+    pending_presence_subscriptions:requester_id federated_presence_pending:recipient_id; do
+  roster_presence_relation=${roster_presence_target%%:*}
+  roster_presence_column=${roster_presence_target#*:}
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime raw $roster_presence_relation insertion" \
+    "INSERT INTO public.$roster_presence_relation DEFAULT VALUES"
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime raw $roster_presence_relation update" \
+    "UPDATE public.$roster_presence_relation SET $roster_presence_column=$roster_presence_column WHERE false"
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime raw $roster_presence_relation deletion" \
+    "DELETE FROM public.$roster_presence_relation WHERE false"
+  for roster_presence_lock_strength in 'KEY SHARE' 'SHARE' 'UPDATE'; do
+    expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+      "runtime direct $roster_presence_relation FOR $roster_presence_lock_strength" \
+      "SELECT 1 FROM public.$roster_presence_relation WHERE false FOR $roster_presence_lock_strength"
+  done
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime $roster_presence_relation table lock" \
+    "BEGIN; LOCK TABLE public.$roster_presence_relation IN ROW EXCLUSIVE MODE; ROLLBACK"
+done
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  "runtime private northstar_pie_import_roster_item" \
+  "SELECT public.northstar_pie_import_roster_item('11111111-1111-4111-8111-111111112081','ci@ci.northstar.invalid',NULL,'none',NULL,'[]'::jsonb,FALSE)"
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  "runtime private northstar_pie_import_pending_presence" \
+  "SELECT public.northstar_pie_import_pending_presence('11111111-1111-4111-8111-111111112082','11111111-1111-4111-8111-111111112081','<presence/>')"
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  "runtime private northstar_pie_import_federated_presence" \
+  "SELECT public.northstar_pie_import_federated_presence('11111111-1111-4111-8111-111111112081','ci@remote.invalid','<presence/>')"
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  "runtime private northstar_identity_lock_authorization_tables" \
+  "SELECT public.northstar_identity_lock_authorization_tables()"
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  "runtime private northstar_identity_rewrite_roster_change" \
+  "SELECT public.northstar_identity_rewrite_roster_change('11111111-1111-4111-8111-111111112081',1,'a@ci.northstar.invalid','b@ci.northstar.invalid')"
+control_psql --dbname="$database_name" --quiet <<'PSQL'
+INSERT INTO public.users(id,username,password_hash) VALUES
+  ('11111111-1111-4111-8111-111111112081','northstar_ci_roster_a','ci-only-placeholder'),
+  ('11111111-1111-4111-8111-111111112082','northstar_ci_roster_b','ci-only-placeholder');
+PSQL
+roster_presence_walk_ok=$(psql_as "$runtime_role" "$runtime_password" \
+  --quiet --tuples-only --no-align <<'PSQL'
+BEGIN;
+SELECT (SELECT pg_catalog.count(*) FROM public.northstar_roster_item_set_client('11111111-1111-4111-8111-111111112081','a@ci.northstar.invalid','A','[]'::jsonb,2))=1
+   AND (SELECT pg_catalog.count(*) FROM public.northstar_roster_item_set_client('11111111-1111-4111-8111-111111112081','x@ci.northstar.invalid','X','{}'::jsonb,2))=0
+   AND (SELECT pg_catalog.count(*) FROM public.northstar_roster_item_set_client('00000000-0000-0000-0000-000000002080','a@ci.northstar.invalid','A','[]'::jsonb,2))=0;
+SELECT (SELECT pg_catalog.count(*) FROM public.northstar_roster_item_set_client('11111111-1111-4111-8111-111111112081','b@ci.northstar.invalid',NULL,'[]'::jsonb,2))=1
+   AND (SELECT pg_catalog.count(*) FROM public.northstar_roster_item_set_client('11111111-1111-4111-8111-111111112081','c@ci.northstar.invalid',NULL,'[]'::jsonb,2))=0
+   AND (SELECT pg_catalog.count(*) FROM public.northstar_roster_item_set_client('11111111-1111-4111-8111-111111112081','b@ci.northstar.invalid','B','[]'::jsonb,2))=1;
+SELECT pg_catalog.count(*)=3 AND pg_catalog.max(version)=(SELECT roster_version FROM public.users WHERE id='11111111-1111-4111-8111-111111112081')
+  FROM public.roster_change_log WHERE owner_id='11111111-1111-4111-8111-111111112081';
+SELECT (SELECT subscription='to' AND approved FROM public.northstar_roster_item_set_subscription('11111111-1111-4111-8111-111111112081','a@ci.northstar.invalid','to',NULL,TRUE,2))
+   AND (SELECT pg_catalog.count(*) FROM public.northstar_roster_item_set_subscription('11111111-1111-4111-8111-111111112081','a@ci.northstar.invalid','bogus',NULL,TRUE,2))=0
+   AND (SELECT subscription='to' FROM public.northstar_roster_item_set_mix('11111111-1111-4111-8111-111111112081','mix@ci.northstar.invalid','Chan',TRUE));
+SELECT (SELECT pg_catalog.count(*) FROM public.northstar_roster_items_lock(ARRAY['11111111-1111-4111-8111-111111112081','11111111-1111-4111-8111-111111112081']::uuid[],ARRAY['a@ci.northstar.invalid','b@ci.northstar.invalid'],TRUE))=2
+   AND (SELECT pg_catalog.count(*) FROM public.northstar_roster_owner_items_lock('11111111-1111-4111-8111-111111112081',FALSE))=3;
+SELECT (SELECT removed FROM public.northstar_roster_item_remove('11111111-1111-4111-8111-111111112081','b@ci.northstar.invalid',FALSE))
+   AND (SELECT pg_catalog.count(*) FROM public.northstar_roster_item_remove('11111111-1111-4111-8111-111111112081','nobody@ci.northstar.invalid',FALSE))=0
+   AND (SELECT removed FROM public.northstar_roster_item_remove('11111111-1111-4111-8111-111111112081','nobody@ci.northstar.invalid',TRUE));
+SELECT (SELECT pg_catalog.count(*) FROM public.northstar_pending_presence_request('11111111-1111-4111-8111-111111112082','11111111-1111-4111-8111-111111112081','<presence type=''subscribe''/>'))=1
+   AND (SELECT pg_catalog.count(*) FROM public.northstar_pending_presence_request('11111111-1111-4111-8111-111111112082','11111111-1111-4111-8111-111111112081','<presence type=''subscribe''/>'))=0
+   AND (SELECT pg_catalog.count(*) FROM public.northstar_pending_presence_request('11111111-1111-4111-8111-111111112081','11111111-1111-4111-8111-111111112081','<presence/>'))=0;
+SELECT public.northstar_pending_presence_lock('11111111-1111-4111-8111-111111112082','11111111-1111-4111-8111-111111112081')
+   AND public.northstar_pending_presence_delete('11111111-1111-4111-8111-111111112082','11111111-1111-4111-8111-111111112081')
+   AND NOT public.northstar_pending_presence_delete('11111111-1111-4111-8111-111111112082','11111111-1111-4111-8111-111111112081');
+SELECT (SELECT pg_catalog.count(*) FROM public.northstar_federated_presence_admit('11111111-1111-4111-8111-111111112081','remote@remote.invalid','<presence/>'))=1
+   AND (SELECT pg_catalog.count(*) FROM public.northstar_federated_presence_admit('11111111-1111-4111-8111-111111112081','remote@remote.invalid','<presence/>'))=0
+   AND public.northstar_federated_presence_lock('11111111-1111-4111-8111-111111112081','remote@remote.invalid')
+   AND public.northstar_federated_presence_delete('11111111-1111-4111-8111-111111112081','remote@remote.invalid')
+   AND NOT public.northstar_federated_presence_delete('11111111-1111-4111-8111-111111112081','remote@remote.invalid');
+ROLLBACK;
+PSQL
+)
+[[ "$roster_presence_walk_ok" == $'t\nt\nt\nt\nt\nt\nt\nt\nt' ]] \
+  || fail "0212 runtime roster and presence capabilities misbehaved: $roster_presence_walk_ok"
+
 # Migration 0162: PostgreSQL demands UPDATE for every row-locking clause, so
 # the runtime login must still be denied each direct account lock while the
 # three fixed-strength capabilities take exactly that lock on exactly the

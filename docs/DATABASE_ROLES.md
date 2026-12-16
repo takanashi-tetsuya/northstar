@@ -1375,6 +1375,37 @@ actor is the JID the caller passes, and the runtime can read every role, so
 these checks stop caller mistakes but not a compromised runtime choosing an
 owner's JID; the runtime can also read invitation token hashes.
 
+[Migration `0212`](../migrations/0212_roster_presence_capabilities.sql) moves
+`roster_items`, `roster_change_log`, `pending_presence_subscriptions` and
+`federated_presence_pending` behind twelve runtime capabilities, and the
+runtime keeps only `SELECT` on the four tables. Every roster change
+(`northstar_roster_item_set_client`, `northstar_roster_item_set_subscription`,
+`northstar_roster_item_set_mix` and `northstar_roster_item_remove`) locks the
+owner's `users` row `FOR UPDATE`, bumps the roster version, journals the change
+and trims the journal to its last 10,000 versions in the same call; a removal
+of an absent item is journalled only when the caller asks for a MIX-PAM
+tombstone. A new client item is refused when the owner already holds the
+limit the caller passes, counted under that row lock, which is the lock the
+version bump takes, so concurrent additions cannot overshoot it. A local
+subscription request needs two distinct enabled accounts. An inbound federated
+request needs an enabled recipient, whose `users` row is locked `FOR UPDATE`
+while the caps are counted: at most 50 pending requests per remote domain and
+500 per recipient, where a full recipient evicts the oldest request of the
+heaviest domain only when that domain would still hold more than the sender's.
+Locked reads (`northstar_roster_items_lock`, `northstar_roster_owner_items_lock`,
+`northstar_pending_presence_lock` and `northstar_federated_presence_lock`)
+replace the runtime's `FOR UPDATE` and `FOR SHARE` queries. The XEP-0227
+import and the authorization identity migration connect as the migrator and use
+five `private` capabilities (`northstar_pie_import_roster_item`,
+`northstar_pie_import_pending_presence`,
+`northstar_pie_import_federated_presence`,
+`northstar_identity_lock_authorization_tables` and
+`northstar_identity_rewrite_roster_change`) instead of direct SQL. The runtime
+still decides the roster limit it passes, the RFC 6121 subscription state
+machine, the presence envelopes it stores, blocking and privacy decisions,
+MIX membership, and whether a federated sender's domain is the authenticated
+peer's.
+
 The administrator checks of migrations `0201`, `0202`, `0209` and `0210` compare the
 actor the caller passes. Runtime can read administrator ids from `users`, so the checks
 stop caller mistakes but not a compromised runtime.

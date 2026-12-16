@@ -325,7 +325,6 @@ pub async fn leave_mix_channel(
                 delete_hosted_pam_tx(&mut transaction, &channel_address, None, Some(&[user_id]))
                     .await?;
             let roster = committed_pam_removals_tx(
-                effects,
                 &mut transaction,
                 &channel_address,
                 &accounts,
@@ -428,7 +427,6 @@ pub async fn leave_mix_channel(
     )
     .await?;
     let roster = committed_pam_removals_tx(
-        effects,
         &mut transaction,
         &channel_address,
         &accounts,

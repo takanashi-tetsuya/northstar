@@ -49,10 +49,7 @@ pub(super) use notification_admission::active_notification_selection;
 
 const BOOKMARKS2: &str = "urn:xmpp:bookmarks:1";
 pub(super) const PEP_AUDIENCE_ROSTER_SQL: &str = "SELECT contact_jid,subscription,groups
-               FROM roster_items
-              WHERE owner_id=$1
-              ORDER BY contact_jid
-              FOR SHARE";
+               FROM northstar_roster_owner_items_lock($1,FALSE)";
 
 struct PepBookmarkReplacementOutbox<'a> {
     factory: &'a dyn PepOutboxFactory,

@@ -210,7 +210,6 @@ pub async fn set_mix_access_entry(
                 outcome.removed_local_users.extend(&local_users);
                 roster.extend(
                     committed_pam_removals_tx(
-                        effects,
                         &mut transaction,
                         &address,
                         &accounts,

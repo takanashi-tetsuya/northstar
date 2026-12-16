@@ -133,17 +133,13 @@ where
     // Match ProfileService's roster-row -> seed-0 block-policy order. This
     // prevents both an authorization race with XEP-0191 and a lock inversion
     // with profile audience snapshots.
-    sqlx::query(
-        "SELECT owner_id FROM roster_items
-          WHERE (owner_id=$1 AND contact_jid=$2)
-             OR (owner_id=$3 AND contact_jid=$4)
-          ORDER BY owner_id FOR UPDATE",
+    lock_roster_items(
+        &mut transaction,
+        &[
+            (actor.id, target_jid.as_str()),
+            (target.id, actor_jid.as_str()),
+        ],
     )
-    .bind(actor.id)
-    .bind(&target_jid)
-    .bind(target.id)
-    .bind(&actor_jid)
-    .fetch_all(&mut *transaction)
     .await?;
     let mut block_owners = vec![actor.id, target.id];
     block_owners.sort_unstable();
@@ -228,38 +224,12 @@ pub async fn transition_local_presence_subscription_in_transaction<E: RosterTran
     kind: &str,
     stamped_stanza: &str,
 ) -> Result<LocalPresenceTransition> {
-    let actor_row = sqlx::query(
-        "SELECT subscription,ask,approved FROM roster_items WHERE owner_id=$1 AND contact_jid=$2 FOR UPDATE",
-    )
-    .bind(actor_id)
-    .bind(target_jid)
-    .fetch_optional(&mut **transaction)
-    .await?;
-    let target_row = sqlx::query(
-        "SELECT subscription,ask,approved FROM roster_items WHERE owner_id=$1 AND contact_jid=$2 FOR UPDATE",
-    )
-    .bind(target_id)
-    .bind(actor_jid)
-    .fetch_optional(&mut **transaction)
-    .await?;
+    let actor_row = lock_roster_item(transaction, actor_id, target_jid).await?;
+    let target_row = lock_roster_item(transaction, target_id, actor_jid).await?;
     let actor_facts = subscription_facts(actor_row.as_ref());
     let target_facts = subscription_facts(target_row.as_ref());
-    let pending_inbound = sqlx::query_scalar::<_, i32>(
-        "SELECT 1 FROM pending_presence_subscriptions WHERE requester_id=$1 AND recipient_id=$2 FOR UPDATE",
-    )
-    .bind(target_id)
-    .bind(actor_id)
-    .fetch_optional(&mut **transaction)
-    .await?
-    .is_some();
-    let pending_outbound = sqlx::query_scalar::<_, i32>(
-        "SELECT 1 FROM pending_presence_subscriptions WHERE requester_id=$1 AND recipient_id=$2 FOR UPDATE",
-    )
-    .bind(actor_id)
-    .bind(target_id)
-    .fetch_optional(&mut **transaction)
-    .await?
-    .is_some();
+    let pending_inbound = lock_pending_presence(transaction, target_id, actor_id).await?;
+    let pending_outbound = lock_pending_presence(transaction, actor_id, target_id).await?;
 
     let decision = local_subscription_transition(
         actor_facts,
@@ -268,38 +238,29 @@ pub async fn transition_local_presence_subscription_in_transaction<E: RosterTran
         pending_inbound,
         SubscriptionAction::parse(kind).expect("presence kind validated before transaction"),
     );
-    let pending_created_at_micros = if decision.pending_outbound
-        == PendingSubscriptionChange::Insert
-    {
-        if stamped_stanza.is_empty() || stamped_stanza.len() > 65_536 {
-            anyhow::bail!("presence subscription stanza exceeds the persistence limit");
-        }
-        sqlx::query_scalar("INSERT INTO pending_presence_subscriptions(requester_id,recipient_id,stanza) VALUES($1,$2,$3) ON CONFLICT(requester_id,recipient_id) DO NOTHING RETURNING (EXTRACT(EPOCH FROM created_at) * 1000000)::bigint")
+    let pending_created_at_micros =
+        if decision.pending_outbound == PendingSubscriptionChange::Insert {
+            if stamped_stanza.is_empty() || stamped_stanza.len() > 65_536 {
+                anyhow::bail!("presence subscription stanza exceeds the persistence limit");
+            }
+            // The capability keeps the stamped envelope and stores the request
+            // only between two enabled accounts.
+            sqlx::query_scalar(
+                "SELECT created_at_micros FROM northstar_pending_presence_request($1,$2,$3)",
+            )
             .bind(actor_id)
             .bind(target_id)
             .bind(stamped_stanza)
             .fetch_optional(&mut **transaction)
             .await?
-    } else {
-        None
-    };
+        } else {
+            None
+        };
     if decision.pending_outbound == PendingSubscriptionChange::Delete {
-        sqlx::query(
-            "DELETE FROM pending_presence_subscriptions WHERE requester_id=$1 AND recipient_id=$2",
-        )
-        .bind(actor_id)
-        .bind(target_id)
-        .execute(&mut **transaction)
-        .await?;
+        delete_pending_presence(transaction, actor_id, target_id).await?;
     }
     if decision.pending_inbound == PendingSubscriptionChange::Delete {
-        sqlx::query(
-            "DELETE FROM pending_presence_subscriptions WHERE requester_id=$1 AND recipient_id=$2",
-        )
-        .bind(target_id)
-        .bind(actor_id)
-        .execute(&mut **transaction)
-        .await?;
+        delete_pending_presence(transaction, target_id, actor_id).await?;
     }
 
     let actor_change = if decision.journal_actor {

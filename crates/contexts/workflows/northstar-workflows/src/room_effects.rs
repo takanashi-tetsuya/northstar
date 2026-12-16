@@ -138,24 +138,6 @@ impl RoomEffects for WorkflowRoomEffects {
         .await
     }
 
-    async fn record_roster_change(
-        &self,
-        transaction: &mut Transaction<'_, Postgres>,
-        owner_id: Uuid,
-        version: i64,
-        jid: &str,
-        removed: bool,
-    ) -> Result<RosterChange> {
-        northstar_roster_postgres::roster::record_roster_change(
-            transaction,
-            owner_id,
-            version,
-            jid,
-            removed,
-        )
-        .await
-    }
-
     async fn is_blocked(&self, pool: &PgPool, owner_id: Uuid, candidate: &str) -> Result<bool> {
         northstar_roster_postgres::roster::is_blocked(pool, owner_id, candidate).await
     }

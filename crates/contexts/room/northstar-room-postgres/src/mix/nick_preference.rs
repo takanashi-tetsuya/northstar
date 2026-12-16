@@ -527,7 +527,6 @@ async fn apply_preference_update(
     for user_id in local_users {
         let (account, disabled, auth_generation) = &accounts[&user_id];
         let change = upsert_mix_roster_tx(
-            effects,
             &mut transaction,
             user_id,
             &channel_jid,

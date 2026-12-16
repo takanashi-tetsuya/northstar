@@ -244,7 +244,7 @@ pub async fn delete_user_with_roster_locked_in_transaction<E: RosterTransactionE
             .await?;
     let rows = sqlx::query(
         "SELECT contact_jid, display_name, subscription, ask
-           FROM roster_items WHERE owner_id = $1 ORDER BY contact_jid FOR UPDATE",
+           FROM northstar_roster_owner_items_lock($1,TRUE)",
     )
     .bind(user_id)
     .fetch_all(&mut **transaction)
@@ -513,7 +513,8 @@ async fn cancel_reverse_subscription<E: RosterTransactionEffects>(
     subscription: &str,
 ) -> Result<Option<northstar_roster_core::RosterChange>> {
     let existing = sqlx::query_scalar::<_, String>(
-        "SELECT subscription FROM roster_items WHERE owner_id=$1 AND contact_jid=$2 FOR UPDATE",
+        "SELECT subscription
+           FROM northstar_roster_items_lock(ARRAY[$1::uuid],ARRAY[$2::text],TRUE)",
     )
     .bind(contact.id)
     .bind(account)

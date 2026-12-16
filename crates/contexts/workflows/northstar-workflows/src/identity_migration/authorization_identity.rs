@@ -14,6 +14,7 @@ use uuid::Uuid;
 
 const MIGRATION: &str = "authorization-keys-rfc7622-ulabel-v2";
 const CANONICALIZER_VERSION: i32 = 2;
+const AUTHORIZATION_LOCK_TIMEOUT: &str = "timed out after 30 seconds waiting to lock authorization JID tables; stop other Northstar nodes using this database, then restart the migration";
 
 #[derive(Debug)]
 struct ScopedIdentity {
@@ -103,14 +104,21 @@ pub(crate) async fn canonicalize_authorization_identity_storage_in_transaction(
     sqlx::query("SET LOCAL lock_timeout = '30s'")
         .execute(&mut **transaction)
         .await?;
+    let locked: Option<bool> =
+        sqlx::query_scalar("SELECT northstar_identity_lock_authorization_tables()")
+            .fetch_one(&mut **transaction)
+            .await
+            .context(AUTHORIZATION_LOCK_TIMEOUT)?;
+    anyhow::ensure!(
+        locked == Some(true),
+        "the authorization identity lock capability refused"
+    );
     sqlx::query(
-        "LOCK TABLE roster_items, roster_change_log, blocked_jids, federated_presence_pending, mam_preference_jids, muc_external_affiliations, federation_runtime_rules IN ACCESS EXCLUSIVE MODE",
+        "LOCK TABLE mam_preference_jids, muc_external_affiliations, federation_runtime_rules IN ACCESS EXCLUSIVE MODE",
     )
     .execute(&mut **transaction)
     .await
-    .context(
-        "timed out after 30 seconds waiting to lock authorization JID tables; stop other Northstar nodes using this database, then restart the migration",
-    )?;
+    .context(AUTHORIZATION_LOCK_TIMEOUT)?;
 
     let roster = load_uuid_scoped(
         transaction,
@@ -313,16 +321,17 @@ async fn update_roster_log(
 ) -> Result<i64> {
     let mut transformed = 0_i64;
     for (owner_id, version, original, canonical) in rows {
-        transformed += sqlx::query(
-            "UPDATE roster_change_log SET contact_jid=$3 WHERE owner_id=$1 AND version=$2 AND contact_jid=$4 AND contact_jid IS DISTINCT FROM $3",
-        )
-        .bind(owner_id)
-        .bind(version)
-        .bind(canonical)
-        .bind(original)
-        .execute(&mut **transaction)
-        .await?
-        .rows_affected() as i64;
+        let rewritten: Option<bool> =
+            sqlx::query_scalar("SELECT northstar_identity_rewrite_roster_change($1,$2,$3,$4)")
+                .bind(owner_id)
+                .bind(version)
+                .bind(original)
+                .bind(canonical)
+                .fetch_one(&mut **transaction)
+                .await?;
+        if rewritten == Some(true) {
+            transformed += 1;
+        }
     }
     Ok(transformed)
 }

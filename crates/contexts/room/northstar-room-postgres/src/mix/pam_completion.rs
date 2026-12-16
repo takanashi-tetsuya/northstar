@@ -16,7 +16,7 @@ pub use self::read::{
 };
 
 pub async fn complete_remote_pam_success(
-    effects: &impl crate::effects::RoomEffects,
+    _effects: &impl crate::effects::RoomEffects,
     pool: &PgPool,
     addressed: RemotePamResponse<'_>,
     join: Option<RemotePamJoinEvidence<'_>>,
@@ -147,15 +147,9 @@ pub async fn complete_remote_pam_success(
                 .filter(|profile| *profile != "anon")
                 .and(join.preference)
                 .is_none_or(|preference| preference.share_presence);
-            let change = upsert_mix_roster_tx(
-                effects,
-                &mut transaction,
-                user_id,
-                channel_jid,
-                None,
-                share_presence,
-            )
-            .await?;
+            let change =
+                upsert_mix_roster_tx(&mut transaction, user_id, channel_jid, None, share_presence)
+                    .await?;
             roster.push(CommittedMixRosterDelta::new(
                 account.clone(),
                 change,
@@ -195,7 +189,7 @@ pub async fn complete_remote_pam_success(
                 )?,
             };
             if let Some(change) =
-                delete_mix_roster_tx(effects, &mut transaction, user_id, channel_jid).await?
+                delete_mix_roster_tx(&mut transaction, user_id, channel_jid).await?
             {
                 roster.push(CommittedMixRosterDelta::new(account.clone(), change, None));
             }

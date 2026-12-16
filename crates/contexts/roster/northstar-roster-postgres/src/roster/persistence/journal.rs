@@ -5,37 +5,14 @@ mod annotation_proof;
 
 pub use self::annotation_proof::RosterGapAnnotationProof;
 
-pub async fn record_roster_change(
-    transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+/// The committed change a roster item capability returns: the journal entry
+/// it wrote at the bumped roster version, with the owner's credential
+/// generation read under the owner-row lock the capability holds.
+pub fn roster_change_from_capability(
     owner_id: Uuid,
-    version: i64,
-    jid: &str,
-    removed: bool,
+    row: &sqlx::postgres::PgRow,
 ) -> Result<RosterChange> {
-    let jid = northstar_xmpp_types::jid::canonicalize_bare(jid)?;
-    if removed {
-        sqlx::query("INSERT INTO roster_change_log (owner_id, version, contact_jid, removed) VALUES ($1, $2, $3, TRUE)")
-            .bind(owner_id).bind(version).bind(&jid).execute(&mut **transaction).await?;
-    } else {
-        sqlx::query("INSERT INTO roster_change_log (owner_id, version, contact_jid, display_name, subscription, ask, groups, approved, removed) SELECT owner_id, $3, contact_jid, display_name, subscription, ask, groups, approved, FALSE FROM roster_items WHERE owner_id = $1 AND contact_jid = $2")
-            .bind(owner_id).bind(&jid).bind(version).execute(&mut **transaction).await?;
-    }
-    sqlx::query("DELETE FROM roster_change_log WHERE owner_id = $1 AND version <= $2 - 10000")
-        .bind(owner_id)
-        .bind(version)
-        .execute(&mut **transaction)
-        .await?;
-    let row = sqlx::query(
-        "SELECT log.version, log.contact_jid, log.display_name, log.subscription, log.ask,
-                log.groups, log.approved, log.removed, owner.auth_generation
-           FROM roster_change_log log JOIN users owner ON owner.id=log.owner_id
-          WHERE log.owner_id=$1 AND log.version=$2",
-    )
-    .bind(owner_id)
-    .bind(version)
-    .fetch_one(&mut **transaction)
-    .await?;
-    let mut change = roster_change_from_row(&row)?;
+    let mut change = roster_change_from_row(row)?;
     change.owner_authority = Some((owner_id, row.try_get("auth_generation")?));
     Ok(change)
 }

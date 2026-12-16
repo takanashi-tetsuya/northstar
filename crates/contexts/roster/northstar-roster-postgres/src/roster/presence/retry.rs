@@ -97,14 +97,7 @@ pub async fn retry_outbound_subscription<E: RosterTransactionEffects>(
     {
         return Ok(SubscriptionRetryAdmission::Stale);
     }
-    sqlx::query(
-        "SELECT owner_id FROM roster_items
-          WHERE owner_id=$1 AND contact_jid=$2 FOR UPDATE",
-    )
-    .bind(actor.account_id)
-    .bind(request.contact)
-    .fetch_all(&mut *transaction)
-    .await?;
+    lock_roster_items(&mut transaction, &[(actor.account_id, request.contact)]).await?;
     if pending_identity_on(&mut *transaction, request).await? != Some(expected) {
         return Ok(SubscriptionRetryAdmission::Stale);
     }

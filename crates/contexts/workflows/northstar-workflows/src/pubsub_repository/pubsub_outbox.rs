@@ -287,9 +287,8 @@ impl PubSubOutboxRepository for PostgresPubSubRepository {
                 let recipient_bare = recipient.bare();
                 if recipient_bare != subject.sender_bare_jid {
                     let roster = sqlx::query(
-                        "SELECT subscription,groups FROM roster_items
-                      WHERE owner_id=$1 AND contact_jid=$2
-                      FOR SHARE",
+                        "SELECT subscription,groups
+                           FROM northstar_roster_items_lock(ARRAY[$1::uuid],ARRAY[$2::text],FALSE)",
                     )
                     .bind(subject.sender_account_id)
                     .bind(&recipient_bare)

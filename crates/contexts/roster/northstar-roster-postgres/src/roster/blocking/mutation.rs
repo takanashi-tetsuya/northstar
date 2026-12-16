@@ -186,13 +186,10 @@ pub(in super::super) async fn apply_blocking(
         BlockingMutation::UnblockAll => !before.is_empty(),
     };
     if changes && !route_candidates.is_empty() {
-        sqlx::query(
-            "SELECT contact_jid FROM roster_items WHERE owner_id = $1
-             ORDER BY contact_jid FOR UPDATE",
-        )
-        .bind(actor.account_id)
-        .execute(&mut *transaction)
-        .await?;
+        sqlx::query("SELECT contact_jid FROM northstar_roster_owner_items_lock($1,TRUE)")
+            .bind(actor.account_id)
+            .execute(&mut *transaction)
+            .await?;
     }
     lock_block_policy_in_transaction(&mut transaction, actor.account_id).await?;
     let delta = if !changes {

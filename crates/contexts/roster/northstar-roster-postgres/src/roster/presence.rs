@@ -10,6 +10,7 @@ use northstar_roster_core::{
 mod inbound;
 mod local;
 mod outbound;
+mod pending;
 mod retry;
 
 pub use self::inbound::{
@@ -27,6 +28,10 @@ pub use self::outbound::{
     transition_remote_presence_subscription_authorized_inner,
     transition_remote_presence_subscription_in_transaction,
     transition_remote_presence_subscription_with_outbox_authorized,
+};
+pub(crate) use self::pending::{
+    delete_federated_presence, delete_pending_presence, lock_federated_presence,
+    lock_pending_presence, lock_roster_item, lock_roster_items,
 };
 pub use self::retry::{pending_retry_identity, retry_outbound_subscription};
 

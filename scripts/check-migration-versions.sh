@@ -3084,6 +3084,32 @@ if [ "$(grep -c '^CREATE FUNCTION ' "$mix_channel_migration")" -ne 14 ] \
     exit 1
 fi
 echo "migration 0211 adds the fourteen MIX channel routines"
+# Migration 0212 moves every runtime write and lock on rosters and pending
+# presence behind SECURITY DEFINER capabilities.  It only adds functions; the
+# roster limit and the pending caps are counted under the users row lock.
+roster_presence_migration="migrations/0212_roster_presence_capabilities.sql"
+for required_fragment in \
+    'PERFORM 1 FROM users owner WHERE owner.id = requested_owner FOR UPDATE OF owner;' \
+    'next_version := northstar_user_bump_roster_version(requested_owner);' \
+    'entry.version <= next_version - 10000;' \
+    'FOR UPDATE OF recipient;' \
+    'IF pending_from_domain >= 50 THEN' \
+    'IF pending_total >= 500 THEN' \
+    "'ALTER FUNCTION %I.%s SECURITY DEFINER SET search_path TO pg_catalog, %I, pg_temp'" \
+    "'REVOKE ALL ON FUNCTION %I.%s FROM PUBLIC'"
+do
+    if ! grep -Fq -- "$required_fragment" "$roster_presence_migration"; then
+        echo "migration 0212 is missing: $required_fragment" >&2
+        exit 1
+    fi
+done
+if [ "$(grep -c '^CREATE FUNCTION ' "$roster_presence_migration")" -ne 17 ] \
+    || [ "$(grep -v '^[[:space:]]*--' "$roster_presence_migration" | grep -c 'FOR KEY SHARE')" -ne 0 ] \
+    || grep -Eiq '^[[:space:]]*(GRANT|TRUNCATE|DROP|CREATE[[:space:]]+(OR[[:space:]]+REPLACE|TABLE|TRIGGER|INDEX))\b|ALTER[[:space:]]+TABLE\b' "$roster_presence_migration"; then
+    echo "migration 0212 must only add the seventeen roster and presence capabilities" >&2
+    exit 1
+fi
+echo "migration 0212 adds the seventeen roster and presence capabilities"
 
 # Versions 0001-0013 form the published 0.1.0 baseline that predates the 0.2.0
 # development line. They are immutable: SQLx will reject changed content in an

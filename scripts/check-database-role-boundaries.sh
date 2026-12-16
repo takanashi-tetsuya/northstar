@@ -743,10 +743,19 @@ require_module_literal crates/contexts/auth/northstar-auth-postgres/src/users.rs
   'XMPP password rotation does not use the generation-fenced database capability'
 require_module_literal crates/contexts/workflows/northstar-workflows/src/admin_accounts.rs 'SELECT northstar_admin_command_user_lifecycle(' \
   'XEP-0133 lifecycle mutation does not consume an execution claim'
-require_module_literal crates/contexts/roster/northstar-roster-postgres/src/roster.rs 'SELECT northstar_user_bump_roster_version($1)' \
-  'roster mutation still writes users directly'
-require_module_literal crates/contexts/room/northstar-room-postgres/src/mix.rs 'SELECT northstar_user_bump_roster_version($1)' \
-  'MIX roster mutation still writes users directly'
+# Migration 0212: roster items change only through the capabilities that
+# bump the roster version and journal the change in one call.
+for roster_capability in 'FROM northstar_roster_item_set_client($1,$2,$3,$4,$5)' \
+    'FROM northstar_roster_item_set_subscription($1,$2,$3,$4,$5,$6)' \
+    'FROM northstar_roster_item_remove($1,$2,FALSE)'; do
+  require_module_literal crates/contexts/roster/northstar-roster-postgres/src/roster.rs "$roster_capability" \
+    'roster mutation does not use the roster item capability'
+done
+for roster_capability in 'FROM northstar_roster_item_set_mix($1,$2,$3,$4)' \
+    'FROM northstar_roster_item_remove($1,$2,$3)'; do
+  require_module_literal crates/contexts/room/northstar-room-postgres/src/mix.rs "$roster_capability" \
+    'MIX roster mutation does not use the roster item capability'
+done
 require_module_literal crates/contexts/auth/northstar-auth-postgres/src/omemo_recovery.rs 'SELECT northstar_omemo_recovery_consume($1,$2,$3,$4,$5,$6)' \
   'OMEMO recovery consume does not use its typed capability'
 require_literal "$project_dir/migrations/0178_omemo_recovery_capabilities.sql" \

@@ -386,6 +386,9 @@ and Docker artifacts and their provenance. They do not repeat source CI.
   which moves MIX channels, roles, access lists, invitations and MUC mirrors
   behind capabilities; reconcile exact grants right after it and upgrade every
   node together.
+- [ ] Apply [migration `0212`](../migrations/0212_roster_presence_capabilities.sql),
+  which moves rosters and pending presence subscriptions behind capabilities;
+  reconcile exact grants right after it and upgrade every node together.
 - [ ] Apply [migration `0207`](../migrations/0207_pep_subscription_fixes.sql),
   which makes a PEP subscription insert take its node's lock; grants are
   unchanged.

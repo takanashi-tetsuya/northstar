@@ -190,7 +190,6 @@ pub(super) async fn delete_hosted_pam_tx(
 }
 
 pub(super) async fn committed_pam_removals_tx(
-    effects: &impl crate::effects::RoomEffects,
     transaction: &mut Transaction<'_, Postgres>,
     channel: &MixChannelAddress,
     accounts: &BTreeMap<Uuid, (MixAccount, bool)>,
@@ -203,31 +202,11 @@ pub(super) async fn committed_pam_removals_tx(
         let (account, _) = accounts
             .get(&user)
             .context("removed MIX-PAM account was not locked")?;
-        let change =
-            match delete_mix_roster_tx(effects, transaction, user, channel.as_str()).await? {
-                None if ensure_tombstone => {
-                    Some(record_mix_roster_removal_tx(effects, transaction, user, channel).await?)
-                }
-                change => change,
-            };
+        // A tombstone journals the removal even when no item was stored.
+        let change = remove_mix_roster_tx(transaction, user, channel, ensure_tombstone).await?;
         if let Some(change) = change {
             roster.push(CommittedMixRosterDelta::new(account.clone(), change, None));
         }
     }
     Ok(roster)
-}
-
-pub(super) async fn record_mix_roster_removal_tx(
-    effects: &impl crate::effects::RoomEffects,
-    transaction: &mut Transaction<'_, Postgres>,
-    user_id: Uuid,
-    contact: &MixChannelAddress,
-) -> Result<northstar_roster_core::RosterChange> {
-    let version: i64 = sqlx::query_scalar("SELECT northstar_user_bump_roster_version($1)")
-        .bind(user_id)
-        .fetch_one(&mut **transaction)
-        .await?;
-    effects
-        .record_roster_change(transaction, user_id, version, contact.as_str(), true)
-        .await
 }

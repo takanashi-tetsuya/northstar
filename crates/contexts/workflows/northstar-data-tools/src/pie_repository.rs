@@ -117,6 +117,30 @@ async fn stage_user_identity(
     }))
 }
 
+fn ensure_imported(imported: Option<bool>, what: &str) -> Result<()> {
+    anyhow::ensure!(
+        imported == Some(true),
+        "the import capability refused the {what}"
+    );
+    Ok(())
+}
+
+async fn import_federated_presence(
+    tx: &mut Transaction<'_, Postgres>,
+    recipient_id: Uuid,
+    from_jid: String,
+    stanza: String,
+) -> Result<()> {
+    let imported: Option<bool> =
+        sqlx::query_scalar("SELECT northstar_pie_import_federated_presence($1,$2,$3)")
+            .bind(recipient_id)
+            .bind(from_jid)
+            .bind(stanza)
+            .fetch_one(&mut **tx)
+            .await?;
+    ensure_imported(imported, "federated presence subscription")
+}
+
 async fn import_user_data(
     tx: &mut Transaction<'_, Postgres>,
     domain: &str,
@@ -124,9 +148,18 @@ async fn import_user_data(
 ) -> Result<()> {
     let user_id = user.id;
     for item in std::mem::take(&mut user.data.roster) {
-        sqlx::query("INSERT INTO roster_items(owner_id,contact_jid,display_name,subscription,ask,groups,approved) VALUES($1,$2,$3,$4,$5,$6,$7)")
-            .bind(user_id).bind(item.jid).bind(item.name).bind(item.subscription).bind(item.ask)
-            .bind(serde_json::to_value(item.groups)?).bind(item.approved).execute(&mut **tx).await?;
+        let imported: Option<bool> =
+            sqlx::query_scalar("SELECT northstar_pie_import_roster_item($1,$2,$3,$4,$5,$6,$7)")
+                .bind(user_id)
+                .bind(item.jid)
+                .bind(item.name)
+                .bind(item.subscription)
+                .bind(item.ask)
+                .bind(serde_json::to_value(item.groups)?)
+                .bind(item.approved)
+                .fetch_one(&mut **tx)
+                .await?;
+        ensure_imported(imported, "roster item")?;
     }
     if !user.data.offline.is_empty() {
         // Share the same queue-snapshot gate as live C2S/MUC delivery. The
@@ -180,16 +213,21 @@ async fn import_user_data(
                     .await?;
             if let Some(requester_id) = requester_id {
                 if requester_id != user_id {
-                    sqlx::query("INSERT INTO pending_presence_subscriptions(requester_id,recipient_id,stanza) VALUES($1,$2,$3) ON CONFLICT(requester_id,recipient_id) DO UPDATE SET stanza=EXCLUDED.stanza")
-                        .bind(requester_id).bind(user_id).bind(pending.stanza).execute(&mut **tx).await?;
+                    let imported: Option<bool> = sqlx::query_scalar(
+                        "SELECT northstar_pie_import_pending_presence($1,$2,$3)",
+                    )
+                    .bind(requester_id)
+                    .bind(user_id)
+                    .bind(pending.stanza)
+                    .fetch_one(&mut **tx)
+                    .await?;
+                    ensure_imported(imported, "pending presence subscription")?;
                 }
             } else {
-                sqlx::query("INSERT INTO federated_presence_pending(recipient_id,from_jid,stanza) VALUES($1,$2,$3) ON CONFLICT(recipient_id,from_jid) DO UPDATE SET stanza=EXCLUDED.stanza")
-                    .bind(user_id).bind(pending.from).bind(pending.stanza).execute(&mut **tx).await?;
+                import_federated_presence(tx, user_id, pending.from, pending.stanza).await?;
             }
         } else {
-            sqlx::query("INSERT INTO federated_presence_pending(recipient_id,from_jid,stanza) VALUES($1,$2,$3) ON CONFLICT(recipient_id,from_jid) DO UPDATE SET stanza=EXCLUDED.stanza")
-                .bind(user_id).bind(pending.from).bind(pending.stanza).execute(&mut **tx).await?;
+            import_federated_presence(tx, user_id, pending.from, pending.stanza).await?;
         }
     }
     for (node_name, node) in std::mem::take(&mut user.data.pep_nodes) {

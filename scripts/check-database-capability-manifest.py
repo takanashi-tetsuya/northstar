@@ -112,6 +112,7 @@ MIGRATIONS = {
     "0215": ROOT / "migrations/0215_pubsub_node_capabilities.sql",
     "0216": ROOT / "migrations/0216_api_operation_capabilities.sql",
     "0217": ROOT / "migrations/0217_blocklist_capabilities.sql",
+    "0218": ROOT / "migrations/0218_abuse_challenge_capabilities.sql",
     "0189": ROOT / "migrations/0189_admin_service_message_claim_purge_index.sql",
 }
 
@@ -176,6 +177,11 @@ RESECURED_BY_MIGRATION = {
         "northstar_cluster_muc_occupancy_apply_configuration(uuid,int8)",
     },
     "0207": {"northstar_pep_subscription_insert(uuid,text,text,text,uuid)"},
+    "0218": {
+        "northstar_abuse_moderation_purge_eligible(uuid,int8)",
+        "northstar_abuse_moderation_purge_candidates(int8,int8)",
+        "northstar_abuse_moderation_purge_delete(int8,uuid[])",
+    },
     "0189": {"northstar_admin_service_messages_claim(uuid,int8)"},
     "0201": {
         "northstar_personal_archive_expire_before(timestamptz,int8)",
@@ -235,7 +241,7 @@ REPLACEMENT_HARDENING_SUCCESSORS = {
 
 ROW = re.compile(
     r"^\s*\('([^']+\([^']*\))','(runtime|storage|command|private)',"
-    r"'(baseline-0111|0112|0113|0114|0126|0127|0128|0131|0144|0145|0146|0149|0150|0151|0153|0154|0155|0156|0157|0161|0162|0170|0171|0173|0174|0175|0176|0177|0178|0179|0180|0181|0182|0183|0184|0185|0187|0188|0193|0194|0196|0197|0198|0200|0201|0202|0203|0204|0206|0208|0209|0210|0211|0212|0213|0214|0215|0216|0217)'\)[,;]\s*$",
+    r"'(baseline-0111|0112|0113|0114|0126|0127|0128|0131|0144|0145|0146|0149|0150|0151|0153|0154|0155|0156|0157|0161|0162|0170|0171|0173|0174|0175|0176|0177|0178|0179|0180|0181|0182|0183|0184|0185|0187|0188|0193|0194|0196|0197|0198|0200|0201|0202|0203|0204|0206|0208|0209|0210|0211|0212|0213|0214|0215|0216|0217|0218)'\)[,;]\s*$",
     re.MULTILINE,
 )
 RELATION_ROW = re.compile(
@@ -1067,7 +1073,7 @@ by_workload = {
 }
 by_origin = {
     origin: {signature for signature, _, row_origin in rows if row_origin == origin}
-    for origin in ("baseline-0111", "0112", "0113", "0114", "0126", "0127", "0128", "0131", "0144", "0145", "0146", "0149", "0150", "0151", "0153", "0154", "0155", "0156", "0157", "0161", "0162", "0170", "0171", "0173", "0174", "0175", "0176", "0177", "0178", "0179", "0180", "0181", "0182", "0183", "0184", "0185", "0187", "0188", "0193", "0194", "0196", "0197", "0198", "0200", "0201", "0202", "0203", "0204", "0206", "0208", "0209", "0210", "0211", "0212", "0213", "0214", "0215", "0216", "0217")
+    for origin in ("baseline-0111", "0112", "0113", "0114", "0126", "0127", "0128", "0131", "0144", "0145", "0146", "0149", "0150", "0151", "0153", "0154", "0155", "0156", "0157", "0161", "0162", "0170", "0171", "0173", "0174", "0175", "0176", "0177", "0178", "0179", "0180", "0181", "0182", "0183", "0184", "0185", "0187", "0188", "0193", "0194", "0196", "0197", "0198", "0200", "0201", "0202", "0203", "0204", "0206", "0208", "0209", "0210", "0211", "0212", "0213", "0214", "0215", "0216", "0217", "0218")
 }
 
 # The table's CHECK constraint is what a live database enforces, so it must
@@ -1846,6 +1852,28 @@ if not ROSTER_PRESENCE_RUNTIME <= by_workload["runtime"]:
     fail("roster and presence capabilities must remain in the runtime capability partition")
 if not ROSTER_PRESENCE_PRIVATE <= by_workload["private"]:
     fail("roster and presence import and identity capabilities must remain private")
+# Migration 0218: anti-abuse and moderation slice two.  Runtime keeps SELECT
+# on abuse_actor_states, abuse_pow_challenges and abuse_challenge_issue_windows
+# and writes or locks them only through these capabilities.  The advisory
+# lock probe is private to the migration role.
+ABUSE_CHALLENGE_PRIVATE = {
+    "northstar_abuse_actor_state_lock_held(text)",
+}
+ABUSE_CHALLENGE_CAPABILITIES = ABUSE_CHALLENGE_PRIVATE | {
+    "northstar_abuse_actor_states_lock(text[],timestamptz)",
+    "northstar_abuse_actor_states_persist(text[],timestamptz[],int4[],int4[],timestamptz[],timestamptz[],int8[])",
+    "northstar_abuse_challenge_issue_reserve(timestamptz,int8,text[],int4[],int4[],text[],int4[],int4[])",
+    "northstar_abuse_pow_challenge_insert(uuid,text,bytea,text,text,int8,timestamptz,timestamptz,jsonb,jsonb,text[],int2,text,text,bytea,text,timestamptz)",
+    "northstar_abuse_pow_challenge_consume(uuid)",
+    "northstar_abuse_pow_challenges_delete_expired()",
+    "northstar_abuse_challenge_issue_windows_delete_stale(int8)",
+    "northstar_abuse_actor_states_delete_stale(int8)",
+}
+require_exact("abuse challenge capability introduction", by_origin["0218"], ABUSE_CHALLENGE_CAPABILITIES)
+if not ABUSE_CHALLENGE_PRIVATE <= by_workload["private"]:
+    fail("abuse actor-state lock probe must remain private")
+if not ABUSE_CHALLENGE_CAPABILITIES - ABUSE_CHALLENGE_PRIVATE <= by_workload["runtime"]:
+    fail("abuse challenge capabilities must remain in the runtime capability partition")
 
 # Migration 0217: XEP-0191 blocklists.  Runtime keeps SELECT on blocked_jids,
 # blocklist_revisions and blocklist_change_log.  The journal and owner-lock
@@ -2082,6 +2110,10 @@ for relation_name, expected_acl in {
     "pubsub_items": (True, False, False, False),
     "pubsub_collection_members": (True, False, False, False),
     "pubsub_node_redirects": (True, False, False, False),
+    # Migration 0218: actor states, challenges and issue windows are SELECT-only.
+    "abuse_actor_states": (True, False, False, False),
+    "abuse_pow_challenges": (True, False, False, False),
+    "abuse_challenge_issue_windows": (True, False, False, False),
 }.items():
     if relation_manifest.get(relation_name, ())[:4] != expected_acl:
         fail(f"least-privilege runtime ACL drifted for {relation_name}")

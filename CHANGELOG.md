@@ -599,6 +599,17 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   archived message, requires an enabled reporter or appellant, applies the
   moderation state rules and audits every moderation attempt. The runtime
   keeps only read access to the three tables. Upgrade every node together.
+- Move anti-abuse actor states, proof-of-work challenges and challenge issue
+  windows behind database capabilities (migration 0218). Actor-state
+  contention is still a retryable busy outcome, a first-use state removed by
+  cleanup is recreated and locked again, and a stored state is only written
+  under its lock and never moves back to an older sequence. Issue limits and
+  the global active-challenge limit are checked under the same capacity lock
+  the runtime takes. The runtime keeps only read access to the three tables.
+  The moderation purge now accepts a retention ceiling of 0 (no ceiling) or
+  30 to 36,500 days; `MODERATION_RETENTION_DAYS` between 1 and 29 makes the
+  purge job fail with an error instead of deleting anything. Upgrade every
+  node together.
 - Move account retention policy changes and legal hold creation behind
   database capabilities (migration 0209). A policy changes only for the
   account itself or an administrator, and an account that is not an

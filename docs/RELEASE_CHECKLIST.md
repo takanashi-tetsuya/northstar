@@ -374,6 +374,10 @@ and Docker artifacts and their provenance. They do not repeat source CI.
 - [ ] Apply [migration `0194`](../migrations/0194_personal_retraction_capabilities.sql),
   which moves personal retraction writes behind capabilities; reconcile exact
   grants and upgrade every node together.
+- [ ] Apply [migration `0218`](../migrations/0218_abuse_challenge_capabilities.sql),
+  which moves anti-abuse actor states, challenges and issue windows behind
+  capabilities; check that `MODERATION_RETENTION_DAYS` is 0 or at least 30,
+  reconcile exact grants right after it and upgrade every node together.
 - [ ] Apply [migration `0215`](../migrations/0215_pubsub_node_capabilities.sql),
   which moves PubSub nodes, items, collection edges and redirects behind
   capabilities; reconcile exact grants right after it and upgrade every node

@@ -14,7 +14,7 @@ CREATE TEMPORARY TABLE northstar_capability_manifest (
   workload pg_catalog.text NOT NULL
     CHECK (workload IN ('runtime','storage','command','private')),
   origin pg_catalog.text NOT NULL
-    CHECK (origin IN ('baseline-0111','0112','0113','0114','0126','0127','0128','0131','0144','0145','0146','0149','0150','0151','0153','0154','0155','0156','0157','0161','0162','0170','0171','0173','0174','0175','0176','0177','0178','0179','0180','0181','0182','0183','0184','0185','0187','0188','0193','0194','0196','0197','0198','0200','0201','0202','0203','0204','0206','0208','0209','0210','0211','0212','0213','0214','0215','0216','0217'))
+    CHECK (origin IN ('baseline-0111','0112','0113','0114','0126','0127','0128','0131','0144','0145','0146','0149','0150','0151','0153','0154','0155','0156','0157','0161','0162','0170','0171','0173','0174','0175','0176','0177','0178','0179','0180','0181','0182','0183','0184','0185','0187','0188','0193','0194','0196','0197','0198','0200','0201','0202','0203','0204','0206','0208','0209','0210','0211','0212','0213','0214','0215','0216','0217','0218'))
 );
 
 INSERT INTO pg_temp.northstar_capability_manifest(signature,workload,origin)
@@ -543,7 +543,16 @@ VALUES
   ('northstar_blocked_jids_lock(uuid[])','runtime','0217'),
   ('northstar_blocklist_journal_change(uuid,text,text[])','private','0217'),
   ('northstar_blocklist_lock_owner(uuid)','private','0217'),
-  ('northstar_pie_import_blocked_jid(uuid,text)','private','0217');
+  ('northstar_pie_import_blocked_jid(uuid,text)','private','0217'),
+  ('northstar_abuse_actor_state_lock_held(text)','private','0218'),
+  ('northstar_abuse_actor_states_lock(text[],timestamptz)','runtime','0218'),
+  ('northstar_abuse_actor_states_persist(text[],timestamptz[],int4[],int4[],timestamptz[],timestamptz[],int8[])','runtime','0218'),
+  ('northstar_abuse_challenge_issue_reserve(timestamptz,int8,text[],int4[],int4[],text[],int4[],int4[])','runtime','0218'),
+  ('northstar_abuse_pow_challenge_insert(uuid,text,bytea,text,text,int8,timestamptz,timestamptz,jsonb,jsonb,text[],int2,text,text,bytea,text,timestamptz)','runtime','0218'),
+  ('northstar_abuse_pow_challenge_consume(uuid)','runtime','0218'),
+  ('northstar_abuse_pow_challenges_delete_expired()','runtime','0218'),
+  ('northstar_abuse_challenge_issue_windows_delete_stale(int8)','runtime','0218'),
+  ('northstar_abuse_actor_states_delete_stale(int8)','runtime','0218');
 
 -- Complete, positive table-level privilege manifest for the runtime login.
 -- Every final public application table (plus sqlx's ledger) appears exactly
@@ -626,9 +635,9 @@ VALUES
   ('pep_subscriptions',TRUE,FALSE,FALSE,FALSE,'0039'),
   ('push_enable_rate_limits',FALSE,FALSE,FALSE,FALSE,'0043'),
   ('push_delivery_attempts',TRUE,FALSE,FALSE,FALSE,'0043'),
-  ('abuse_actor_states',TRUE,TRUE,TRUE,TRUE,'0047'),
-  ('abuse_pow_challenges',TRUE,TRUE,TRUE,TRUE,'0047'),
-  ('abuse_challenge_issue_windows',TRUE,TRUE,TRUE,TRUE,'0047'),
+  ('abuse_actor_states',TRUE,FALSE,FALSE,FALSE,'0047'),
+  ('abuse_pow_challenges',TRUE,FALSE,FALSE,FALSE,'0047'),
+  ('abuse_challenge_issue_windows',TRUE,FALSE,FALSE,FALSE,'0047'),
   ('user_agent_login_epochs',TRUE,FALSE,FALSE,FALSE,'0048'),
   ('admin_command_sessions',FALSE,FALSE,FALSE,FALSE,'0048'),
   ('admin_service_messages',TRUE,FALSE,FALSE,FALSE,'0048'),

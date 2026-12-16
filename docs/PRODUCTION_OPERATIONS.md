@@ -1533,6 +1533,15 @@ after it: it removes the runtime's writes on `abuse_reports`,
 `abuse_report_evidence` and `abuse_appeals`, so an older node fails abuse
 reports, appeals, moderation, moderation purge, legal holds on reports and
 held-record exports with `42501`. Upgrade every node together.
+[Migration `0218`](../migrations/0218_abuse_challenge_capabilities.sql)
+changes no data, adds functions and replaces two `0208` purge functions with
+the same identities and grants. Run exact grant reconciliation right after
+it: it removes the runtime's writes on `abuse_actor_states`,
+`abuse_pow_challenges` and `abuse_challenge_issue_windows`, so an older node
+fails proof-of-work challenges, anti-abuse decisions and their cleanup with
+`42501`. Upgrade every node together. Set `MODERATION_RETENTION_DAYS` to 0 or
+at least 30 before upgrading: a value from 1 to 29 makes the moderation purge
+fail with an error.
 [Migration `0209`](../migrations/0209_legal_hold_retention_capabilities.sql)
 changes no data and adds functions only. Run exact grant reconciliation right
 after it: it removes the runtime's writes on `user_retention_policies`,

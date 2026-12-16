@@ -14,41 +14,19 @@ pub(crate) async fn cleanup(
 ) -> Result<()> {
     // A flood must not turn one maintenance tick into an unbounded delete or
     // lock spike on the same database that serves live sessions.
-    sqlx::query(
-        "WITH doomed AS (
-            SELECT ctid FROM abuse_pow_challenges
-            WHERE expires_at <= clock_timestamp()
-            ORDER BY expires_at LIMIT 1000
-         )
-         DELETE FROM abuse_pow_challenges AS target
-         USING doomed WHERE target.ctid=doomed.ctid",
-    )
-    .execute(pool)
-    .await?;
-    sqlx::query(
-        "WITH doomed AS (
-            SELECT ctid FROM abuse_challenge_issue_windows
-            WHERE updated_at < clock_timestamp() - ($1::bigint * INTERVAL '1 second')
-            ORDER BY updated_at LIMIT 1000
-         )
-         DELETE FROM abuse_challenge_issue_windows AS target
-         USING doomed WHERE target.ctid=doomed.ctid",
-    )
-    .bind(i64::try_from(issue_window_seconds).unwrap_or(i64::MAX))
-    .execute(pool)
-    .await?;
-    sqlx::query(
-        "WITH doomed AS (
-            SELECT ctid FROM abuse_actor_states
-            WHERE GREATEST(last_activity, blocked_until) < clock_timestamp() - ($1::bigint * INTERVAL '1 second')
-            ORDER BY GREATEST(last_activity, blocked_until) LIMIT 1000
-         )
-         DELETE FROM abuse_actor_states AS target
-         USING doomed WHERE target.ctid=doomed.ctid",
-    )
-    .bind(i64::try_from(actor_stale_seconds).unwrap_or(i64::MAX))
-    .execute(pool)
-    .await?;
+    // Migration 0218: the three bounded deletions are capabilities with the
+    // same predicates and batch size.
+    sqlx::query("SELECT northstar_abuse_pow_challenges_delete_expired()")
+        .execute(pool)
+        .await?;
+    sqlx::query("SELECT northstar_abuse_challenge_issue_windows_delete_stale($1)")
+        .bind(i64::try_from(issue_window_seconds).unwrap_or(i64::MAX))
+        .execute(pool)
+        .await?;
+    sqlx::query("SELECT northstar_abuse_actor_states_delete_stale($1)")
+        .bind(i64::try_from(actor_stale_seconds).unwrap_or(i64::MAX))
+        .execute(pool)
+        .await?;
     sqlx::query(
         "WITH doomed AS (
             SELECT admission_key FROM abuse_message_admissions

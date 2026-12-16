@@ -6374,8 +6374,9 @@ SELECT pg_catalog.count(*)=11
      routine.prosecdef
      AND pg_catalog.pg_get_userbyid(routine.proowner)='northstar_migrator'
      AND routine.proconfig=ARRAY['search_path=pg_catalog, public, pg_temp']::pg_catalog.text[]
-     AND routine.provolatile=CASE WHEN routine.proname='northstar_abuse_moderation_purge_eligible'
-                                  THEN 's' ELSE 'v' END
+     -- Migration 0218 marked the purge predicate VOLATILE (it reads
+     -- clock_timestamp()); every abuse report capability is volatile.
+     AND routine.provolatile='v'
      AND pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
          = (routine.proname NOT IN ('northstar_abuse_moderation_purge_eligible',
                                     'northstar_abuse_report_identity_lock',
@@ -7639,6 +7640,113 @@ PSQL
 )
 [[ "$pubsub_node_walk_ok" == $'t\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt' ]] \
   || fail "0215 runtime PubSub node capabilities misbehaved: $pubsub_node_walk_ok"
+
+# Migration 0218: runtime keeps SELECT on abuse_actor_states,
+# abuse_pow_challenges and abuse_challenge_issue_windows and writes or locks
+# them only through eight pinned capabilities; the advisory-lock probe is
+# private to the migration role.  Every probe runs as runtime inside
+# BEGIN ... ROLLBACK.
+abuse_challenge_acl_ok=$(control_psql --dbname="$database_name" \
+  --tuples-only --no-align <<'PSQL'
+SELECT pg_catalog.count(*)=9
+   AND pg_catalog.bool_and(
+     routine.prosecdef
+     AND pg_catalog.pg_get_userbyid(routine.proowner)='northstar_migrator'
+     AND routine.proconfig=ARRAY['search_path=pg_catalog, public, pg_temp']::pg_catalog.text[]
+     AND routine.provolatile='v'
+     AND pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
+         = (routine.proname<>'northstar_abuse_actor_state_lock_held')
+     AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
+     AND NOT EXISTS (
+       SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
+        WHERE acl.grantee=0 OR (acl.grantee<>routine.proowner AND NOT (
+          pg_catalog.pg_get_userbyid(acl.grantee)='northstar_runtime'
+          AND acl.privilege_type='EXECUTE' AND NOT acl.is_grantable
+        ))
+     ))
+   AND (SELECT pg_catalog.bool_and(
+          pg_catalog.has_table_privilege('northstar_runtime',relation,'SELECT')
+          AND NOT pg_catalog.has_table_privilege('northstar_runtime',relation,
+                                                 'INSERT,UPDATE,DELETE,TRUNCATE'))
+          FROM pg_catalog.unnest(ARRAY['public.abuse_actor_states','public.abuse_pow_challenges',
+                                       'public.abuse_challenge_issue_windows']) relation)
+  FROM pg_catalog.pg_proc routine
+ WHERE routine.oid IN (
+   'public.northstar_abuse_actor_state_lock_held(text)'::pg_catalog.regprocedure,
+   'public.northstar_abuse_actor_states_lock(text[],timestamptz)'::pg_catalog.regprocedure,
+   'public.northstar_abuse_actor_states_persist(text[],timestamptz[],int4[],int4[],timestamptz[],timestamptz[],int8[])'::pg_catalog.regprocedure,
+   'public.northstar_abuse_challenge_issue_reserve(timestamptz,int8,text[],int4[],int4[],text[],int4[],int4[])'::pg_catalog.regprocedure,
+   'public.northstar_abuse_pow_challenge_insert(uuid,text,bytea,text,text,int8,timestamptz,timestamptz,jsonb,jsonb,text[],int2,text,text,bytea,text,timestamptz)'::pg_catalog.regprocedure,
+   'public.northstar_abuse_pow_challenge_consume(uuid)'::pg_catalog.regprocedure,
+   'public.northstar_abuse_pow_challenges_delete_expired()'::pg_catalog.regprocedure,
+   'public.northstar_abuse_challenge_issue_windows_delete_stale(int8)'::pg_catalog.regprocedure,
+   'public.northstar_abuse_actor_states_delete_stale(int8)'::pg_catalog.regprocedure);
+PSQL
+)
+[[ "$abuse_challenge_acl_ok" == 't' ]] \
+  || fail '0218 abuse challenge capabilities are not pinned definers, or a challenge table is still writable'
+for abuse_relation_and_key in abuse_actor_states:state_key abuse_pow_challenges:id \
+                              abuse_challenge_issue_windows:actor_key; do
+  abuse_relation=${abuse_relation_and_key%%:*}
+  abuse_relation_key=${abuse_relation_and_key#*:}
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime raw $abuse_relation insertion" \
+    "INSERT INTO public.$abuse_relation DEFAULT VALUES"
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime raw $abuse_relation update" \
+    "UPDATE public.$abuse_relation SET $abuse_relation_key=$abuse_relation_key WHERE false"
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime raw $abuse_relation deletion" \
+    "DELETE FROM public.$abuse_relation WHERE false"
+  for abuse_row_lock_strength in 'KEY SHARE' 'SHARE' 'UPDATE' 'UPDATE NOWAIT'; do
+    expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+      "runtime direct $abuse_relation FOR $abuse_row_lock_strength" \
+      "SELECT 1 FROM public.$abuse_relation WHERE false FOR $abuse_row_lock_strength"
+  done
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime $abuse_relation table lock" \
+    "BEGIN; LOCK TABLE public.$abuse_relation IN SHARE MODE; ROLLBACK"
+done
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime abuse actor-state lock probe' \
+  "SELECT public.northstar_abuse_actor_state_lock_held('ci:probe')"
+abuse_challenge_walk_ok=$(psql_as "$runtime_role" "$runtime_password" \
+  --quiet --tuples-only --no-align <<'PSQL'
+BEGIN;
+SELECT (SELECT pg_catalog.count(*) FROM public.northstar_abuse_actor_states_lock(ARRAY['ci:abuse:a','ci:abuse:b'],pg_catalog.clock_timestamp()))=2
+   AND (SELECT pg_catalog.count(*) FROM public.northstar_abuse_actor_states_lock(ARRAY['ci:abuse:a'],pg_catalog.clock_timestamp()+INTERVAL '1 hour'))=0
+   AND (SELECT pg_catalog.count(*) FROM public.northstar_abuse_actor_states_lock(ARRAY['']::text[],pg_catalog.clock_timestamp()))=0;
+SELECT public.northstar_abuse_actor_states_persist(ARRAY['ci:abuse:a'],ARRAY[pg_catalog.clock_timestamp()],ARRAY[1],ARRAY[1],ARRAY[pg_catalog.clock_timestamp()],ARRAY[pg_catalog.clock_timestamp()],ARRAY[2]::int8[]) IS TRUE;
+SELECT (SELECT state.sequence=2 AND state.penalty_level=1 AND pg_catalog.cardinality(state.event_times)=1
+          FROM public.abuse_actor_states state WHERE state.state_key='ci:abuse:a');
+SELECT public.northstar_abuse_actor_states_persist(ARRAY['ci:abuse:a'],ARRAY[]::timestamptz[],ARRAY[0],ARRAY[0],ARRAY[pg_catalog.clock_timestamp()],ARRAY[pg_catalog.clock_timestamp()],ARRAY[1]::int8[]) IS FALSE
+   AND public.northstar_abuse_actor_states_persist(ARRAY['ci:abuse:unlocked'],ARRAY[]::timestamptz[],ARRAY[0],ARRAY[0],ARRAY[pg_catalog.clock_timestamp()],ARRAY[pg_catalog.clock_timestamp()],ARRAY[1]::int8[]) IS FALSE
+   AND public.northstar_abuse_actor_states_persist(ARRAY['ci:abuse:a'],ARRAY[]::timestamptz[],ARRAY[1],ARRAY[0],ARRAY[pg_catalog.clock_timestamp()],ARRAY[pg_catalog.clock_timestamp()],ARRAY[3]::int8[]) IS NULL
+   AND public.northstar_abuse_actor_states_persist(ARRAY['ci:abuse:a'],ARRAY[]::timestamptz[],ARRAY[0],ARRAY[11],ARRAY[pg_catalog.clock_timestamp()],ARRAY[pg_catalog.clock_timestamp()],ARRAY[3]::int8[]) IS NULL;
+SELECT public.northstar_abuse_challenge_issue_reserve(pg_catalog.clock_timestamp(),60,ARRAY['ci:abuse:issue'],ARRAY[1],ARRAY[1],ARRAY['ci:abuse:capacity'],ARRAY[1],ARRAY[1])=0
+   AND public.northstar_abuse_challenge_issue_reserve(pg_catalog.clock_timestamp(),60,ARRAY['ci:abuse:issue'],ARRAY[1],ARRAY[1],ARRAY[]::text[],ARRAY[]::int4[],ARRAY[]::int4[])>0
+   AND public.northstar_abuse_challenge_issue_reserve(pg_catalog.clock_timestamp(),0,ARRAY['ci:abuse:issue'],ARRAY[1],ARRAY[1],ARRAY[]::text[],ARRAY[]::int4[],ARRAY[]::int4[]) IS NULL;
+SELECT public.northstar_abuse_pow_challenge_insert('00000000-0000-0000-0000-000000000209','message',pg_catalog.decode(pg_catalog.repeat('00',32),'hex'),'ci-key-0218','ci-prefix',1,pg_catalog.now(),pg_catalog.now()+INTERVAL '2 minutes','{}'::jsonb,'{}'::jsonb,ARRAY['ci:abuse:capacity'],1::int2,NULL,NULL,NULL,'AAAAAAAAAAAAAAAAAAAAAA',pg_catalog.now()) IS TRUE
+   AND public.northstar_abuse_pow_challenge_insert('00000000-0000-0000-0000-000000000210','message',pg_catalog.decode(pg_catalog.repeat('00',32),'hex'),'short','ci-prefix',1,pg_catalog.now(),pg_catalog.now()+INTERVAL '2 minutes','{}'::jsonb,'{}'::jsonb,ARRAY[]::text[],1::int2,NULL,NULL,NULL,NULL,pg_catalog.now()) IS NULL;
+SELECT public.northstar_abuse_challenge_issue_reserve(pg_catalog.clock_timestamp(),60,ARRAY['ci:abuse:issue:other'],ARRAY[1],ARRAY[5],ARRAY['ci:abuse:capacity'],ARRAY[1],ARRAY[1])>0;
+SELECT (SELECT pg_catalog.count(*) FROM public.northstar_abuse_pow_challenge_consume('00000000-0000-0000-0000-000000000209'))=1
+   AND (SELECT pg_catalog.count(*) FROM public.northstar_abuse_pow_challenge_consume('00000000-0000-0000-0000-000000000209'))=0;
+SELECT public.northstar_abuse_pow_challenges_delete_expired()>=0
+   AND public.northstar_abuse_challenge_issue_windows_delete_stale(60)>=0
+   AND public.northstar_abuse_actor_states_delete_stale(60)>=0
+   AND public.northstar_abuse_challenge_issue_windows_delete_stale(0) IS NULL
+   AND public.northstar_abuse_actor_states_delete_stale(0) IS NULL;
+SELECT public.northstar_abuse_moderation_purge_delete(29,ARRAY[]::uuid[]) IS NULL
+   AND public.northstar_abuse_moderation_purge_delete(1,ARRAY[]::uuid[]) IS NULL
+   AND public.northstar_abuse_moderation_purge_delete(30,ARRAY[]::uuid[])=0
+   AND (SELECT pg_catalog.count(*) FROM public.northstar_abuse_moderation_purge_candidates(29,1))=0;
+ROLLBACK;
+PSQL
+)
+[[ "$abuse_challenge_walk_ok" == $'t\nt\nt\nt\nt\nt\nt\nt\nt\nt' ]] \
+  || fail "0218 runtime abuse challenge capabilities misbehaved: $abuse_challenge_walk_ok"
 
 # Migration 0162: PostgreSQL demands UPDATE for every row-locking clause, so
 # the runtime login must still be denied each direct account lock while the

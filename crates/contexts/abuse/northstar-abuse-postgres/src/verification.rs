@@ -61,11 +61,13 @@ pub(crate) async fn verify_in_tx(
         .await?;
     let mut states = lock_db_states(tx, state_keys, now).await?;
     let challenge = match challenge_id {
+        // Migration 0218: the capability deletes the challenge and returns
+        // it, so a challenge is consumed at most once.
         Some(id) => sqlx::query(
-            "DELETE FROM abuse_pow_challenges WHERE id=$1
-             RETURNING action,subject_hash,key_id,prefix,work_factor,not_before,
-                       expires_at,actor_sequences,requirement,protocol_version,
-                       intent_method,intent_path,body_sha256,server_nonce,issued_at",
+            "SELECT action,subject_hash,key_id,prefix,work_factor,not_before,
+                    expires_at,actor_sequences,requirement,protocol_version,
+                    intent_method,intent_path,body_sha256,server_nonce,issued_at
+             FROM northstar_abuse_pow_challenge_consume($1)",
         )
         .bind(id)
         .fetch_optional(&mut **tx)

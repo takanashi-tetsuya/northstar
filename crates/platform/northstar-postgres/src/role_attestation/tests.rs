@@ -780,6 +780,39 @@ fn embedded_capability_manifest_is_complete_and_partitioned() {
             .unwrap_or_else(|| panic!("PubSub node capability {signature} is absent"));
         assert_eq!(workloads[index], expected);
     }
+    // Migration 0218: the actor-state, challenge and issue-window capabilities.
+    for (signature, expected) in [
+        ("northstar_abuse_actor_state_lock_held(text)", "private"),
+        (
+            "northstar_abuse_actor_states_lock(text[],timestamptz)",
+            "runtime",
+        ),
+        (
+            "northstar_abuse_actor_states_persist(text[],timestamptz[],int4[],int4[],timestamptz[],timestamptz[],int8[])",
+            "runtime",
+        ),
+        (
+            "northstar_abuse_challenge_issue_reserve(timestamptz,int8,text[],int4[],int4[],text[],int4[],int4[])",
+            "runtime",
+        ),
+        (
+            "northstar_abuse_pow_challenge_insert(uuid,text,bytea,text,text,int8,timestamptz,timestamptz,jsonb,jsonb,text[],int2,text,text,bytea,text,timestamptz)",
+            "runtime",
+        ),
+        ("northstar_abuse_pow_challenge_consume(uuid)", "runtime"),
+        ("northstar_abuse_pow_challenges_delete_expired()", "runtime"),
+        (
+            "northstar_abuse_challenge_issue_windows_delete_stale(int8)",
+            "runtime",
+        ),
+        ("northstar_abuse_actor_states_delete_stale(int8)", "runtime"),
+    ] {
+        let index = signatures
+            .iter()
+            .position(|candidate| candidate == signature)
+            .unwrap_or_else(|| panic!("abuse challenge capability {signature} is absent"));
+        assert_eq!(workloads[index], expected);
+    }
     for retired in [
         "northstar_offline_messages_clear()",
         "northstar_personal_archive_lock_table_share()",
@@ -905,6 +938,14 @@ fn embedded_runtime_relation_manifest_is_complete_and_exact() {
             "muc_archive_display_changes",
             [true, false, false, false],
             "0161",
+        ),
+        // Migration 0218: actor states, challenges and issue windows are SELECT-only.
+        ("abuse_actor_states", [true, false, false, false], "0047"),
+        ("abuse_pow_challenges", [true, false, false, false], "0047"),
+        (
+            "abuse_challenge_issue_windows",
+            [true, false, false, false],
+            "0047",
         ),
         // Migration 0208: abuse reports, evidence and appeals are SELECT-only.
         ("abuse_reports", [true, false, false, false], "0009"),
@@ -1137,8 +1178,8 @@ fn embedded_migration_ledger_is_complete_and_preserves_intentional_gaps() {
     // The ledger has one intentional historical gap (0021).  Keep this
     // assertion exact so adding a migration requires reviewing both the
     // embedded capability manifest and its attestation expectation.
-    assert_eq!(manifest.versions.last(), Some(&217));
-    assert_eq!(manifest.versions.len(), 216);
+    assert_eq!(manifest.versions.last(), Some(&218));
+    assert_eq!(manifest.versions.len(), 217);
     assert!(!manifest.versions.contains(&21));
     assert!(manifest
         .checksum_hex

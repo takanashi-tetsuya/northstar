@@ -3057,6 +3057,39 @@ if [ "$(grep -c '^CREATE FUNCTION ' "$governance_export_lease_migration")" -ne 4
     exit 1
 fi
 echo "migration 0210 adds the governance export lease capabilities and serializes retention policy writers"
+# Migration 0218 moves every runtime write and lock on anti-abuse actor
+# states, proof-of-work challenges and challenge issue windows behind
+# SECURITY DEFINER capabilities, and replaces the 0208 purge candidate
+# selection with one that filters on status and resolution first.
+abuse_challenge_migration="migrations/0218_abuse_challenge_capabilities.sql"
+for required_fragment in \
+    'IF NOT pg_catalog.pg_try_advisory_xact_lock(' \
+    "USING ERRCODE = '55P03';" \
+    'FOR UPDATE NOWAIT' \
+    'WHERE NOT northstar_abuse_actor_state_lock_held(candidate)) THEN' \
+    'PERFORM pg_catalog.pg_advisory_xact_lock(5640963765310692929);' \
+    'IF active_count >= 50000 THEN' \
+    "WHERE report.status IN ('actioned', 'rejected', 'closed')" \
+    'AND report.resolved_at IS NOT NULL' \
+    'OR retention_days BETWEEN 1 AND 29' \
+    'ALTER FUNCTION northstar_abuse_moderation_purge_eligible(uuid, int8) VOLATILE;' \
+    "'ALTER FUNCTION %I.%s SECURITY DEFINER SET search_path TO pg_catalog, %I, pg_temp'" \
+    "'REVOKE ALL ON FUNCTION %I.%s FROM PUBLIC'"
+do
+    if ! grep -Fq -- "$required_fragment" "$abuse_challenge_migration"; then
+        echo "migration 0218 is missing: $required_fragment" >&2
+        exit 1
+    fi
+done
+if [ "$(grep -c '^CREATE FUNCTION ' "$abuse_challenge_migration")" -ne 9 ] \
+    || [ "$(grep -c '^CREATE OR REPLACE FUNCTION ' "$abuse_challenge_migration")" -ne 2 ] \
+    || ! grep -Fq 'CREATE OR REPLACE FUNCTION northstar_abuse_moderation_purge_candidates(' "$abuse_challenge_migration" \
+    || ! grep -Fq 'CREATE OR REPLACE FUNCTION northstar_abuse_moderation_purge_delete(' "$abuse_challenge_migration" \
+    || grep -Eiq '^[[:space:]]*(GRANT|TRUNCATE|DROP|CREATE[[:space:]]+(TABLE|TRIGGER|INDEX))\b|ALTER[[:space:]]+TABLE\b' "$abuse_challenge_migration"; then
+    echo "migration 0218 must only add the nine abuse challenge capabilities and replace the 0208 purge candidates and delete" >&2
+    exit 1
+fi
+echo "migration 0218 adds the nine abuse challenge capabilities"
 
 # Migration 0211 moves every runtime write and lock on MIX channels, their
 # roles, access lists, invitations and MUC mirrors behind SECURITY DEFINER

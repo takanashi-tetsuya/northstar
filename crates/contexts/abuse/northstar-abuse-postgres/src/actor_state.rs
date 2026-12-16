@@ -4,7 +4,7 @@ use anyhow::Result;
 use northstar_abuse_application::guard::records::DbActorState;
 use northstar_abuse_policy::message_admission::AbuseStateBusy;
 use northstar_time::{DateTime, Utc};
-use sqlx::{PgPool, Postgres, QueryBuilder, Row, Transaction};
+use sqlx::{PgPool, Postgres, Row, Transaction};
 
 pub(crate) async fn lock_db_states(
     tx: &mut Transaction<'_, Postgres>,
@@ -18,83 +18,32 @@ pub(crate) async fn lock_db_states(
     keys.sort();
     keys.dedup();
 
-    // Fixed in-process stripes protect the current node. Try-locks also
-    // protect first-use rows across nodes without exhausting the pool while
-    // waiting for a hot account or NAT address.
-    for key in &keys {
-        let acquired: bool = sqlx::query_scalar(
-            "SELECT pg_try_advisory_xact_lock(hashtextextended($1::text, $2::bigint))",
-        )
-        .bind(key)
-        .bind(northstar_abuse_policy::ABUSE_STATE_ADVISORY_HASH_SEED)
-        .fetch_one(&mut **tx)
-        .await?;
-        if !acquired {
-            return Err(AbuseStateBusy.into());
-        }
-    }
-    insert_db_states(tx, &keys, now).await?;
-    let mut states = select_locked_db_states(tx, &keys).await?;
-    if states.len() < keys.len() {
-        // The bounded cleanup deletes stale rows without these advisory
-        // locks. One that committed between the first-use insert and the
-        // locking read removed a row; without it the decision would run on
-        // an empty state and the final UPDATE would drop this event. A
-        // recreated row is fresh, so the cleanup cannot select it again.
-        let missing = keys
-            .iter()
-            .filter(|key| !states.iter().any(|state| &state.key == *key))
-            .cloned()
-            .collect::<Vec<_>>();
-        insert_db_states(tx, &missing, now).await?;
-        states.extend(select_locked_db_states(tx, &missing).await?);
-        states.sort_by(|left, right| left.key.cmp(&right.key));
-        anyhow::ensure!(
-            states.len() == keys.len(),
-            "anti-abuse actor state rows disappeared while they were being locked"
-        );
-    }
-    Ok(states)
-}
-
-async fn insert_db_states(
-    tx: &mut Transaction<'_, Postgres>,
-    keys: &[String],
-    now: DateTime<Utc>,
-) -> Result<()> {
-    sqlx::query(
-        "INSERT INTO abuse_actor_states (state_key, last_activity, blocked_until)
-         SELECT key, $2, $2 FROM UNNEST($1::text[]) AS key
-         ON CONFLICT (state_key) DO NOTHING",
+    // Migration 0218: the capability try-locks every key's advisory gate (a
+    // hot account or NAT address is busy, not a reason to wait), creates
+    // first-use rows, and locks them with NOWAIT, recreating one that the
+    // bounded cleanup removed in between. Both kinds of contention surface
+    // as SQLSTATE 55P03, a retryable busy outcome.
+    let rows = sqlx::query(
+        "SELECT state_key, event_times, penalty_level, last_activity, blocked_until, sequence
+         FROM northstar_abuse_actor_states_lock($1, $2)",
     )
-    .bind(keys)
+    .bind(&keys)
     .bind(now)
-    .execute(&mut **tx)
-    .await?;
-    Ok(())
-}
-
-async fn select_locked_db_states(
-    tx: &mut Transaction<'_, Postgres>,
-    keys: &[String],
-) -> Result<Vec<DbActorState>> {
-    let rows = sqlx::query("SELECT state_key, event_times, penalty_level, last_activity, blocked_until, sequence FROM abuse_actor_states WHERE state_key = ANY($1) ORDER BY state_key FOR UPDATE NOWAIT")
-        .bind(keys)
-        .fetch_all(&mut **tx)
-        .await
-        .map_err(|error| {
-            if error
-                .as_database_error()
-                .and_then(|database| database.code())
-                .as_deref()
-                == Some("55P03")
-            {
-                anyhow::Error::new(AbuseStateBusy)
-            } else {
-                anyhow::Error::new(error)
-            }
-        })?;
-    Ok(rows
+    .fetch_all(&mut **tx)
+    .await
+    .map_err(|error| {
+        if error
+            .as_database_error()
+            .and_then(|database| database.code())
+            .as_deref()
+            == Some("55P03")
+        {
+            anyhow::Error::new(AbuseStateBusy)
+        } else {
+            anyhow::Error::new(error)
+        }
+    })?;
+    let states = rows
         .into_iter()
         .map(|row| DbActorState {
             key: row.get("state_key"),
@@ -104,7 +53,12 @@ async fn select_locked_db_states(
             blocked_until: row.get("blocked_until"),
             sequence: row.get("sequence"),
         })
-        .collect())
+        .collect::<Vec<_>>();
+    anyhow::ensure!(
+        states.len() == keys.len(),
+        "anti-abuse actor state rows disappeared while they were being locked"
+    );
+    Ok(states)
 }
 
 pub(crate) async fn persist_db_states(
@@ -114,20 +68,52 @@ pub(crate) async fn persist_db_states(
     if states.is_empty() {
         return Ok(());
     }
-    let mut query = QueryBuilder::<Postgres>::new(
-        "UPDATE abuse_actor_states AS target SET event_times=incoming.event_times, penalty_level=incoming.penalty_level, last_activity=incoming.last_activity, blocked_until=incoming.blocked_until, sequence=incoming.sequence FROM (",
-    );
-    query.push_values(states, |mut row, state| {
-        row.push_bind(&state.key)
-            .push_bind(&state.events)
-            .push_bind(i32::try_from(state.penalty_level).unwrap_or(10))
-            .push_bind(state.last_activity)
-            .push_bind(state.blocked_until)
-            .push_bind(state.sequence);
-    });
-    query.push(") AS incoming(state_key,event_times,penalty_level,last_activity,blocked_until,sequence) WHERE target.state_key=incoming.state_key");
-    query.build().execute(&mut **tx).await?;
-    Ok(())
+    let keys = states
+        .iter()
+        .map(|state| state.key.clone())
+        .collect::<Vec<_>>();
+    let events = states
+        .iter()
+        .flat_map(|state| state.events.iter().copied())
+        .collect::<Vec<DateTime<Utc>>>();
+    let event_counts = states
+        .iter()
+        .map(|state| i32::try_from(state.events.len()).unwrap_or(i32::MAX))
+        .collect::<Vec<_>>();
+    let penalty_levels = states
+        .iter()
+        .map(|state| i32::try_from(state.penalty_level).unwrap_or(10))
+        .collect::<Vec<_>>();
+    let last_activity = states
+        .iter()
+        .map(|state| state.last_activity)
+        .collect::<Vec<_>>();
+    let blocked_until = states
+        .iter()
+        .map(|state| state.blocked_until)
+        .collect::<Vec<_>>();
+    let sequences = states
+        .iter()
+        .map(|state| state.sequence)
+        .collect::<Vec<_>>();
+    // Migration 0218 writes only keys whose gate this transaction holds,
+    // never winds a sequence back, and bounds every field.
+    let persisted: Option<bool> =
+        sqlx::query_scalar("SELECT northstar_abuse_actor_states_persist($1,$2,$3,$4,$5,$6,$7)")
+            .bind(&keys)
+            .bind(&events)
+            .bind(&event_counts)
+            .bind(&penalty_levels)
+            .bind(&last_activity)
+            .bind(&blocked_until)
+            .bind(&sequences)
+            .fetch_one(&mut **tx)
+            .await?;
+    match persisted {
+        Some(true) => Ok(()),
+        Some(false) => anyhow::bail!("anti-abuse actor states were not held by this transaction"),
+        None => anyhow::bail!("anti-abuse actor states are outside the stored bounds"),
+    }
 }
 
 /// Lock, apply an application decision, persist, and commit one failure as a

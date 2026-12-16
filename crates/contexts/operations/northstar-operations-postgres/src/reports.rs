@@ -76,9 +76,12 @@ pub async fn purge_resolved_moderation_batch(
     if batch_size <= 0 {
         return Ok(0);
     }
+    // Migration 0218 accepts 0 (no ceiling) or 30..=36500 days, the floor
+    // of a per-user moderation_evidence_days policy; fail loudly here rather
+    // than let the capabilities return an empty batch.
     anyhow::ensure!(
-        (0..=36_500).contains(&retention_days),
-        "invalid moderation retention ceiling"
+        retention_days == 0 || (30..=36_500).contains(&retention_days),
+        "moderation retention ceiling must be 0 or between 30 and 36500 days"
     );
     let mut tx = pool.begin().await?;
     let candidates = sqlx::query_scalar::<_, Uuid>(

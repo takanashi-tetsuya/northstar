@@ -1311,6 +1311,31 @@ JID rewrite (`northstar_abuse_report_identity_lock`,
 predicate are private to the migrator. Parsing the archived stanza, matching
 the evidence to the reported JID and checking the client message id stay in
 the runtime.
+[Migration `0218`](../migrations/0218_abuse_challenge_capabilities.sql)
+moves `abuse_actor_states`, `abuse_pow_challenges` and
+`abuse_challenge_issue_windows` behind nine capabilities, and the runtime
+keeps only `SELECT` on the three tables.
+`northstar_abuse_actor_states_lock` takes each actor's transaction advisory
+lock with a try-lock, in key order, and raises `55P03` when another
+transaction holds it, so contention stays a retryable busy outcome; a
+first-use row that cleanup removed between the insert and the row lock is
+inserted and locked again. `northstar_abuse_actor_states_persist` writes only
+rows whose advisory lock this transaction holds (checked by the private
+`northstar_abuse_actor_state_lock_held`) and never moves a row back to an
+older sequence. `northstar_abuse_challenge_issue_reserve` and
+`northstar_abuse_pow_challenge_insert` take the same capacity advisory lock as
+the runtime did, lock the issue windows `FOR UPDATE` and check the per-window
+limits and the global limit of 50,000 active challenges under that lock.
+`northstar_abuse_pow_challenge_consume` deletes and returns a challenge once,
+and the three cleanup capabilities delete expired challenges, stale issue
+windows and stale actor states. The requirement, decay, penalty and key
+rotation decisions, the per-actor issue and capacity limits and the cleanup
+horizons stay in the runtime, which passes them in.
+Migration `0218` also replaces the `0208` purge candidate selection so it
+filters on status and resolution first, marks the eligibility predicate
+`VOLATILE`, and makes `northstar_abuse_moderation_purge_candidates` and
+`northstar_abuse_moderation_purge_delete` accept a retention ceiling of 0 or
+30 to 36500 days only, the floor of a per-account `moderation_evidence_days`.
 [Migration `0209`](../migrations/0209_legal_hold_retention_capabilities.sql)
 moves `user_retention_policies`, `legal_holds`, `legal_hold_personal_archives`,
 `legal_hold_muc_archives`, `legal_hold_offline_messages`,

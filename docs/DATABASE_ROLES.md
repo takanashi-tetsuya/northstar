@@ -1247,6 +1247,20 @@ Two checks stay in the runtime: reserved-nickname conflicts (the live nickname
 key index still rejects two live occupants with one nickname) and, for a local
 occupant, that the bare JID belongs to the account.
 
+[Migration `0205`](../migrations/0205_cluster_muc_occupancy_fixes.sql)
+replaces two of those capabilities without changing their identities or
+grants. `northstar_cluster_muc_occupancy_join` locks the room row `FOR UPDATE`
+before it counts capacity, so two joins of one room serialize even when a
+caller skips `northstar_muc_room_lock_authority`.
+`northstar_cluster_muc_occupancy_apply_configuration` revokes an occupancy
+whose durable affiliation is `outcast`, or which has none in a members-only
+room, with role `none` and its lease and end time set to now, as
+`northstar_cluster_muc_occupancy_set_affiliation` does. Revoking or changing
+the role of a single occupancy (`northstar_cluster_muc_occupancy_revoke` and
+`northstar_cluster_muc_occupancy_set_role`) still needs no recorded
+operation; the moderator's authority over that occupant is checked in the
+runtime.
+
 The administrator checks of migrations `0201` and `0202` compare the actor the
 caller passes. Runtime can read administrator ids from `users`, so the checks
 stop caller mistakes but not a compromised runtime.

@@ -579,6 +579,10 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   occupancy owned by the calling node, and a room's occupancies are revoked
   only for a recorded destroy or locked-room expiry. The runtime keeps only
   read access to the table. Upgrade every node together.
+- Hold a clustered room's lock while a join checks its capacity, so two
+  joins can no longer both take the last seat (migration 0205). Applying a
+  room configuration now removes an occupant who has become an outcast, as
+  changing their affiliation already did.
 - Clear a banned user's reserved room nickname when a clustered admin batch
   makes them an outcast, as a single-node ban already did.
 - Answer a malformed MIX request with a `bad-request` error. A client's

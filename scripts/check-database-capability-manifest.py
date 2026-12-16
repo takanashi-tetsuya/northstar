@@ -99,6 +99,7 @@ MIGRATIONS = {
     "0202": ROOT / "migrations/0202_muc_capabilities.sql",
     "0203": ROOT / "migrations/0203_cluster_muc_outbox_capabilities.sql",
     "0204": ROOT / "migrations/0204_cluster_muc_occupancy_capabilities.sql",
+    "0205": ROOT / "migrations/0205_cluster_muc_occupancy_fixes.sql",
     "0189": ROOT / "migrations/0189_admin_service_message_claim_purge_index.sql",
 }
 
@@ -158,6 +159,10 @@ RESECURED_BY_MIGRATION = {
         "northstar_user_register(uuid,text,text,bytea,int4,bytea,bytea,bytea,int4,bytea,bytea,bytea,bool,int4,uuid)",
     },
     "0186": {"northstar_offline_replay_lease_renew(uuid,text,uuid,int8)"},
+    "0205": {
+        "northstar_cluster_muc_occupancy_join(uuid,uuid,uuid,int8,int8,text,uuid,text,text,text,bytea,text,text,uuid,int8,uuid,text,text,text,int4)",
+        "northstar_cluster_muc_occupancy_apply_configuration(uuid,int8)",
+    },
     "0189": {"northstar_admin_service_messages_claim(uuid,int8)"},
     "0201": {
         "northstar_personal_archive_expire_before(timestamptz,int8)",

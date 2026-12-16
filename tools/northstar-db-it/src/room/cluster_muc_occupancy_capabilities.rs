@@ -2,7 +2,8 @@
 //! `cluster_muc_occupancies` behind capability functions. Runtime keeps only
 //! SELECT on the table, so these tests call the routines directly with the
 //! arguments a compromised runtime could choose, and pin the invariants the
-//! routines now own. Each test runs in one transaction it rolls back.
+//! routines now own. Each test runs in one transaction it rolls back, except
+//! the lock-wait test, which needs a committed room for two transactions.
 
 use sqlx::{PgConnection, Row};
 use uuid::Uuid;
@@ -481,4 +482,140 @@ async fn cluster_muc_occupancy_authority_follows_durable_rows_and_the_journal() 
     assert_eq!(revoked.len(), 1);
     assert_eq!(occupancy_state(tx, &room).await.0, "revoked");
     transaction.rollback().await.unwrap();
+}
+
+/// Migration 0205: join counts the room's capacity under an exclusive room
+/// lock, so a second join that skipped `northstar_muc_room_lock_authority`
+/// waits for the first instead of counting the same free seat.
+#[tokio::test]
+#[ignore = "requires TEST_DATABASE_URL pointing to an isolated PostgreSQL database"]
+async fn cluster_muc_join_waits_for_a_concurrent_join_of_the_same_room() {
+    let pool = crate::support::operation_mutation_pool().await;
+    let mut setup = pool.begin().await.unwrap();
+    let room = live_room(&mut setup).await;
+    let first_epoch = allocate_occupancy(&mut setup, &room).await;
+    let second_epoch = allocate_occupancy(&mut setup, &room).await;
+    let version = config_version(&mut setup, &room).await;
+    setup.commit().await.unwrap();
+    let request = |occupancy_epoch: i64, resource: &str| Join {
+        room_epoch: room.epoch,
+        incarnation: Uuid::new_v4(),
+        occupancy_epoch,
+        config_version: version,
+        full_jid: format!("{OWNER_BARE_JID}/{resource}"),
+        nick: format!("Owner-{resource}"),
+        connection: Uuid::new_v4(),
+        role: "moderator",
+        affiliation: "owner",
+        lease: 60,
+    };
+    // The first join stays uncommitted and keeps its room lock.
+    let mut first = pool.begin().await.unwrap();
+    assert_eq!(join(&mut first, &room, &request(first_epoch, "a")).await, 1);
+    let mut second = pool.begin().await.unwrap();
+    sqlx::query("SET LOCAL lock_timeout = '300ms'")
+        .execute(&mut *second)
+        .await
+        .unwrap();
+    let error = sqlx::query(
+        "SELECT * FROM northstar_cluster_muc_occupancy_join(
+             $1,$2,$3,$4,$5,'local',$6,$7,$8,$9,$10,NULL,$11,$12,1,NULL,'moderator','owner',
+             '<presence/>',60)",
+    )
+    .bind(room.id)
+    .bind(room.epoch)
+    .bind(Uuid::new_v4())
+    .bind(second_epoch)
+    .bind(version)
+    .bind(room.owner)
+    .bind(OWNER_BARE_JID)
+    .bind(format!("{OWNER_BARE_JID}/b"))
+    .bind("Owner-b")
+    .bind(nick_key("Owner-b"))
+    .bind(NODE)
+    .bind(Uuid::new_v4())
+    .fetch_all(&mut *second)
+    .await
+    .expect_err("a concurrent join must wait for the room lock");
+    assert_eq!(
+        error
+            .as_database_error()
+            .and_then(|database| database.code())
+            .as_deref(),
+        Some("55P03"),
+        "{error}"
+    );
+    second.rollback().await.unwrap();
+    first.rollback().await.unwrap();
+}
+
+/// Migration 0205: projecting a configuration removes an occupant whose
+/// durable affiliation became outcast, or who has none in a members-only
+/// room, exactly as an affiliation change does.
+#[tokio::test]
+#[ignore = "requires TEST_DATABASE_URL pointing to an isolated PostgreSQL database"]
+async fn cluster_muc_configuration_revokes_an_outcast_or_unaffiliated_occupant() {
+    let pool = crate::support::operation_mutation_pool().await;
+    for members_only_without_affiliation in [false, true] {
+        let mut transaction = pool.begin().await.unwrap();
+        let tx = &mut *transaction;
+        let room = live_room(tx).await;
+        seated_owner(tx, &room).await;
+        // The durable row changes behind the occupancy, as the fixture owner.
+        if members_only_without_affiliation {
+            sqlx::query("DELETE FROM muc_affiliations WHERE room_id=$1 AND user_id=$2")
+                .bind(room.id)
+                .bind(room.owner)
+                .execute(&mut *tx)
+                .await
+                .unwrap();
+            sqlx::query("UPDATE muc_rooms SET members_only=TRUE WHERE id=$1")
+                .bind(room.id)
+                .execute(&mut *tx)
+                .await
+                .unwrap();
+        } else {
+            sqlx::query(
+                "UPDATE muc_affiliations
+                    SET affiliation='outcast',reserved_nick=NULL,reserved_nick_key=NULL
+                  WHERE room_id=$1 AND user_id=$2",
+            )
+            .bind(room.id)
+            .bind(room.owner)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        }
+        // An affiliation change advances the room's configuration version.
+        let current = config_version(tx, &room).await;
+        let applied: Option<bool> =
+            sqlx::query_scalar("SELECT northstar_cluster_muc_occupancy_apply_configuration($1,$2)")
+                .bind(room.id)
+                .bind(current)
+                .fetch_one(&mut *tx)
+                .await
+                .unwrap();
+        assert_eq!(applied, Some(true));
+        let (state, role, affiliation) = occupancy_state(tx, &room).await;
+        assert_eq!(state, "revoked");
+        assert_eq!(role, "none");
+        assert_eq!(
+            affiliation,
+            if members_only_without_affiliation {
+                "none"
+            } else {
+                "outcast"
+            }
+        );
+        let ended: bool = sqlx::query_scalar(
+            "SELECT ended_at IS NOT NULL AND lease_until <= pg_catalog.clock_timestamp()
+               FROM cluster_muc_occupancies WHERE room_id=$1",
+        )
+        .bind(room.id)
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+        assert!(ended);
+        transaction.rollback().await.unwrap();
+    }
 }

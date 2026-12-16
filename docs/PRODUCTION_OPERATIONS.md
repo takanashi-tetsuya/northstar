@@ -1515,6 +1515,9 @@ after it: it removes the runtime's writes on `cluster_muc_occupancies`, so an
 older node fails clustered room joins, lease renewal, session transitions,
 nickname changes, moderation and occupancy expiry with `42501`. Upgrade every
 node together.
+[Migration `0205`](../migrations/0205_cluster_muc_occupancy_fixes.sql)
+changes no data and replaces two of those functions with the same identities
+and grants; exact grant reconciliation needs no change.
 On an existing volume, stop every old server process, generate the new storage
 password and URL secrets, reconcile the new role, run migrations and exact
 grants, then start the new binary. The older binary's exact role/ACL audit does

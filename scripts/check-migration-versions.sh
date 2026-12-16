@@ -2902,6 +2902,31 @@ if [ "$(grep -c '^CREATE FUNCTION ' "$cluster_muc_occupancy_migration")" -ne 21 
     exit 1
 fi
 echo "migration 0204 adds the twenty-one cluster MUC occupancy capabilities"
+# Migration 0205 fixes two 0204 capabilities forward: join locks the room row
+# FOR UPDATE before it counts capacity, and applying a configuration revokes
+# an outcast's occupancy.  It only replaces those two functions.
+cluster_muc_occupancy_fix_migration="migrations/0205_cluster_muc_occupancy_fixes.sql"
+for required_fragment in \
+    'CREATE OR REPLACE FUNCTION northstar_cluster_muc_occupancy_join(' \
+    'CREATE OR REPLACE FUNCTION northstar_cluster_muc_occupancy_apply_configuration(' \
+    "OR (room.members_only AND COALESCE(durable.affiliation, 'none') = 'none'))" \
+    "'ALTER FUNCTION %I.%s SECURITY DEFINER SET search_path TO pg_catalog, %I, pg_temp'" \
+    "'REVOKE ALL ON FUNCTION %I.%s FROM PUBLIC'"
+do
+    if ! grep -Fq -- "$required_fragment" "$cluster_muc_occupancy_fix_migration"; then
+        echo "migration 0205 is missing: $required_fragment" >&2
+        exit 1
+    fi
+done
+if [ "$(grep -c '^CREATE OR REPLACE FUNCTION ' "$cluster_muc_occupancy_fix_migration")" -ne 2 ] \
+    || [ "$(grep -v '^[[:space:]]*--' "$cluster_muc_occupancy_fix_migration" | grep -c 'FOR SHARE')" -ne 1 ] \
+    || [ "$(grep -Pzo "FROM muc_rooms\n     WHERE id = requested_room AND destroyed_at IS NULL\n       FOR UPDATE;" "$cluster_muc_occupancy_fix_migration" | tr -d '\0' | grep -c 'FOR UPDATE')" -ne 1 ] \
+    || [ "$(grep -c "THEN 'revoked' ELSE occupancy.state END" "$cluster_muc_occupancy_fix_migration")" -ne 2 ] \
+    || grep -Eiq '^[[:space:]]*(GRANT|TRUNCATE|DROP|CREATE[[:space:]]+(FUNCTION|TABLE|TRIGGER|INDEX))\b|ALTER[[:space:]]+TABLE\b' "$cluster_muc_occupancy_fix_migration"; then
+    echo "migration 0205 must only replace the cluster MUC occupancy join and configuration capabilities" >&2
+    exit 1
+fi
+echo "migration 0205 locks the room for a cluster MUC join and revokes outcasts on configuration"
 
 # Versions 0001-0013 form the published 0.1.0 baseline that predates the 0.2.0
 # development line. They are immutable: SQLx will reject changed content in an

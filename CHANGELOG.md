@@ -607,6 +607,16 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   runtime keeps only read access to `user_retention_policies`, `legal_holds`
   and the six legal hold target tables. A hold title longer than 256
   characters is now rejected as invalid input. Upgrade every node together.
+- Move the snapshot leases of paginated audit and legal hold exports, and the
+  display cutoff of a legal hold export, behind database capabilities
+  (migration 0210). Only an enabled administrator opens a lease, the database
+  chooses its snapshot time, high-water mark, cutoff and expiry after the same
+  writer barriers as before, and only the administrator who opened it
+  continues or completes it. The runtime keeps only read access to
+  `governance_export_leases` and `legal_hold_export_display_cutoffs`.
+- Fix a race where an account with no retention policy yet could lengthen its
+  own retention past a value an administrator was setting at the same time.
+  Changes to one account's policy now wait for each other (migration 0210).
 - Clear a banned user's reserved room nickname when a clustered admin batch
   makes them an outcast, as a single-node ban already did.
 - Answer a malformed MIX request with a `bad-request` error. A client's

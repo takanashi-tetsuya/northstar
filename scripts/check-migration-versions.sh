@@ -3027,6 +3027,36 @@ if [ "$(grep -c '^CREATE FUNCTION ' "$legal_hold_retention_migration")" -ne 2 ] 
     exit 1
 fi
 echo "migration 0209 adds the legal hold and account retention capabilities"
+# Migration 0210 moves every runtime write and row lock on governance export
+# leases and legal hold export display cutoffs behind SECURITY DEFINER
+# capabilities, and replaces the 0209 retention capability so writers of one
+# account's policy serialize before reading it.  It adds four functions and
+# replaces exactly that one.
+governance_export_lease_migration="migrations/0210_governance_export_lease_capabilities.sql"
+for required_fragment in \
+    'PERFORM pg_catalog.pg_advisory_xact_lock(1314079572, 2);' \
+    'IF northstar_audit_log_lock_table_share(requested_actor) IS NOT TRUE THEN' \
+    'IF northstar_personal_archive_lock_table_share(requested_actor) IS NOT TRUE' \
+    'OR northstar_abuse_report_evidence_lock_table_share(requested_actor) IS NOT TRUE THEN' \
+    'INSERT INTO legal_hold_export_display_cutoffs(export_id, max_display_sequence)' \
+    'FOR UPDATE OF lease;' \
+    "pg_catalog.hashtextextended('user_retention_policy:' || requested_user::TEXT, 0)" \
+    "'ALTER FUNCTION %I.%s SECURITY DEFINER SET search_path TO pg_catalog, %I, pg_temp'" \
+    "'REVOKE ALL ON FUNCTION %I.%s FROM PUBLIC'"
+do
+    if ! grep -Fq -- "$required_fragment" "$governance_export_lease_migration"; then
+        echo "migration 0210 is missing: $required_fragment" >&2
+        exit 1
+    fi
+done
+if [ "$(grep -c '^CREATE FUNCTION ' "$governance_export_lease_migration")" -ne 4 ] \
+    || [ "$(grep -c '^CREATE OR REPLACE FUNCTION northstar_user_retention_policy_apply($' "$governance_export_lease_migration")" -ne 1 ] \
+    || [ "$(grep -c '^CREATE OR REPLACE FUNCTION ' "$governance_export_lease_migration")" -ne 1 ] \
+    || grep -Eiq '^[[:space:]]*(GRANT|TRUNCATE|DROP|CREATE[[:space:]]+(TABLE|TRIGGER|INDEX))\b|ALTER[[:space:]]+TABLE\b' "$governance_export_lease_migration"; then
+    echo "migration 0210 must only add the four export lease capabilities and replace the retention capability" >&2
+    exit 1
+fi
+echo "migration 0210 adds the governance export lease capabilities and serializes retention policy writers"
 
 # Versions 0001-0013 form the published 0.1.0 baseline that predates the 0.2.0
 # development line. They are immutable: SQLx will reject changed content in an

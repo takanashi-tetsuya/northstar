@@ -63,7 +63,7 @@
   以 migration 0204 把 `cluster_muc_occupancies` 移到 21 個 capability，runtime 只保留 `SELECT`，MUC 的表全部完成；0205 依審查修正加入的容量鎖與設定套用時的 outcast 撤銷（5.66）。S71
   以 migration 0206 把 `pep_nodes`、`pep_items` 與 `pep_subscriptions` 移到 16 個 capability，runtime 只保留 `SELECT`；0207 依審查讓插入訂閱與 runtime 取同一把節點鎖（5.67）。S72
   以 migration 0208 把 `abuse_reports`、`abuse_report_evidence` 與 `abuse_appeals` 移到 11 個 capability，runtime 只保留 `SELECT`（5.68）。S73
-  以 migration 0209 把帳號保存政策、legal hold 與六張目標表移到 2 個 capability，runtime 只保留 `SELECT`（5.69）。
+  以 migration 0209 把帳號保存政策、legal hold 與六張目標表移到 2 個 capability，0210 把治理匯出租約與顯示截止點移到 4 個 capability，runtime 只保留 `SELECT`（5.69）。
 - 語義退出：C1（PubSub/PEP）16 項發現全部關閉（S44 的 8 項、S46 的 8 項），C2（Archive/MAM）15 項
   全部關閉：S45 修正 10 項、C2-12（良性競態）以測試固定並維持現狀，S47 依使用者的產品決策實作其餘 4 項（C2-08、09、10、
   13）。聯邦 MUC MAM 統一格式的對端互通證據留在 K 的 `EXT-FEDERATION`。D 從 room 開始：S48 審計 C3（MUC）與 C4
@@ -75,9 +75,9 @@
   （C13，5 項）並關閉（5.50），federation 完成。S55 審計 upload 的寫入權威（C14，7 項）與清理（C15，3 項）並關閉
   （5.51），upload 完成。S56 審計 abuse（C16，4 項）與 operations（C17，5 項）並關閉（5.52；C16-03、C16-04、C17-05
   只寫入文件），abuse 與 operations 完成，5.4 的上下文審計全部完成。
-- workspace 測試 4,431 個（S73），其中 749 個是 ignored 測試，需要 PostgreSQL、Redis 或其他專用環境，
-  由 CI 的專用腳本執行（其中 610 個在 `northstar-db-it`，包括 6 個不在 CI 執行的按需量測情境）。
-- Cargo.lock 485 個套件；migration 到 `0209`；`cargo audit` 忽略 RUSTSEC-2026-0459（SQLx 的 `libsqlite3-sys` 升到 ≥ 0.39
+- workspace 測試 4,435 個（S73），其中 753 個是 ignored 測試，需要 PostgreSQL、Redis 或其他專用環境，
+  由 CI 的專用腳本執行（其中 614 個在 `northstar-db-it`，包括 6 個不在 CI 執行的按需量測情境）。
+- Cargo.lock 485 個套件；migration 到 `0210`；`cargo audit` 忽略 RUSTSEC-2026-0459（SQLx 的 `libsqlite3-sys` 升到 ≥ 0.39
   前保留）、RUSTSEC-2026-0543 與 RUSTSEC-2026-0542（`object_store` 經 chrono／humantime 引入，`cargo deny` 有相同例外）。
 
 ## 3. 已完成的任務（S0–S73）
@@ -122,7 +122,7 @@
 | S70 | G 的叢集 MUC 第二片之二（migration 0204）：`cluster_muc_occupancies` 改經 21 個 capability（1 個私有），runtime 只保留 `SELECT`；加入房間以持久 affiliation、房間設定與容量、已配置的 occupancy epoch 為準，續約、轉移、改暱稱與過期只作用於擁有節點的那一列，整房撤銷要求操作紀錄；migration 0205 依審查讓加入以 `FOR UPDATE` 鎖住房間再計算容量，設定套用時撤銷 outcast |
 | S71 | G 的 PubSub／PEP 第一片（migration 0206、0207）：`pep_nodes`、`pep_items` 與 `pep_subscriptions` 改經 16 個 capability，runtime 只保留 `SELECT`；建立、設定、發佈與訂閱要求擁有者是啟用中的帳號，發佈只在節點設定保存項目時寫入並裁到 `max_items`，綁定只接受與 JID localpart 相符且啟用中的本地帳號，每個節點最多 10,000 個訂閱，名冊撤銷由 `roster_items` 推導；節點與儲存配額、存取判定仍在 runtime；0207 依審查讓插入訂閱自己取節點的 audience advisory lock |
 | S72 | G 的反濫用第一片（migration 0208）：`abuse_reports`、`abuse_report_evidence` 與 `abuse_appeals` 改經 11 個 capability（3 個私有），runtime 只保留 `SELECT`；檢舉要求啟用中的檢舉者，證據的雜湊、來源與時間由檢舉者看得到的封存列推導，申訴要求啟用中的原檢舉者，審核依狀態轉移並稽核每次嘗試，清除保留兩個陳述式；解析 stanza 與證據和被檢舉 JID 的關聯仍在 runtime |
-| S73 | G 的保存政策與 legal hold 第一片（migration 0209）：`user_retention_policies`、`legal_holds` 與六張 legal hold 目標表改經 2 個 capability，runtime 只保留 `SELECT`；保存政策只能由本人或管理員修改，非管理員只能縮短，建立 legal hold 要求啟用中的管理員並一次寫入全部目標或全部不寫，同一 request id 只有一個贏家；天數上下限、文字與目標格式檢查與稽核紀錄仍在 runtime |
+| S73 | G 的保存政策與 legal hold 第一片（migration 0209）：`user_retention_policies`、`legal_holds` 與六張 legal hold 目標表改經 2 個 capability，runtime 只保留 `SELECT`；保存政策只能由本人或管理員修改，非管理員只能縮短，建立 legal hold 要求啟用中的管理員並一次寫入全部目標或全部不寫，同一 request id 只有一個贏家；天數上下限、文字與目標格式檢查與稽核紀錄仍在 runtime；0210 把 `governance_export_leases` 與 `legal_hold_export_display_cutoffs` 改經 4 個 capability，只有啟用中的管理員能開啟租約、只有開啟者能延續或完成，並讓同一帳號的保存政策寫入互相等待 |
 
 ## 4. 待辦總表
 
@@ -332,7 +332,7 @@ BOSH 回應圍欄（WP-898）、離線佇列（WP-899）與個人封存（WP-900
 S70（5.66）完成叢集 MUC 第二片之二（WP-915）：`cluster_muc_occupancies` 改經 migration 0204 的 21 個 capability，runtime 只保留 `SELECT`；0205（WP-916）修正加入的容量鎖與設定套用時的 outcast 撤銷。
 S71（5.67）完成 PubSub／PEP 第一片（WP-917）：`pep_nodes`、`pep_items` 與 `pep_subscriptions` 改經 migration 0206 的 16 個 capability，runtime 只保留 `SELECT`；節點與儲存配額、存取判定仍在 runtime；0207（WP-918）讓插入訂閱自己取節點的 audience advisory lock，訂閱上限不再能並行超過。
 S72（5.68）完成反濫用第一片（WP-950）：`abuse_reports`、`abuse_report_evidence` 與 `abuse_appeals` 改經 migration 0208 的 11 個 capability，runtime 只保留 `SELECT`；解析 stanza、證據與被檢舉 JID 的關聯及 client message id 的比對仍在 runtime。
-S73（5.69）完成保存政策與 legal hold 第一片（WP-960）：`user_retention_policies`、`legal_holds` 與六張 legal hold 目標表改經 migration 0209 的 2 個 capability，runtime 只保留 `SELECT`；治理匯出租約與顯示截止點、API 冪等與操作日誌各為下一片。
+S73（5.69）完成保存政策與 legal hold 第一片（WP-960）：`user_retention_policies`、`legal_holds` 與六張 legal hold 目標表改經 migration 0209 的 2 個 capability，runtime 只保留 `SELECT`；WP-961 以 migration 0210 把治理匯出租約與顯示截止點改經 4 個 capability，並讓同一帳號的保存政策寫入序列化；API 冪等與操作日誌各為下一片。
 
 下一步依序：PubSub 核心 7 張表（0208）與事件 outbox 5 張表（0209）；之後是 MIX 其餘約 25
 張表（兩到三片）、名冊／presence／隱私，最後評估 abuse、API 冪等與操作、叢集、容量、S2S outbox 與執行期設定。評估時列入候選工作：管理員專屬 capability 綁定 REST 管理員的 API session bearer（比照 0174 的 digest 驗證），並以 FOR KEY SHARE 鎖住 actor 列。每片最多約

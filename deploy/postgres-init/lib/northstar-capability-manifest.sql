@@ -14,7 +14,7 @@ CREATE TEMPORARY TABLE northstar_capability_manifest (
   workload pg_catalog.text NOT NULL
     CHECK (workload IN ('runtime','storage','command','private')),
   origin pg_catalog.text NOT NULL
-    CHECK (origin IN ('baseline-0111','0112','0113','0114','0126','0127','0128','0131','0144','0145','0146','0149','0150','0151','0153','0154','0155','0156','0157','0161','0162','0170','0171','0173','0174','0175','0176','0177','0178','0179','0180','0181','0182','0183','0184','0185','0187','0188','0193','0194','0196','0197','0198','0200','0201','0202','0203','0204','0206','0208','0209'))
+    CHECK (origin IN ('baseline-0111','0112','0113','0114','0126','0127','0128','0131','0144','0145','0146','0149','0150','0151','0153','0154','0155','0156','0157','0161','0162','0170','0171','0173','0174','0175','0176','0177','0178','0179','0180','0181','0182','0183','0184','0185','0187','0188','0193','0194','0196','0197','0198','0200','0201','0202','0203','0204','0206','0208','0209','0210'))
 );
 
 INSERT INTO pg_temp.northstar_capability_manifest(signature,workload,origin)
@@ -436,7 +436,11 @@ VALUES
   ('northstar_abuse_report_identity_lock()','private','0208'),
   ('northstar_abuse_report_identity_rewrite(uuid[],text[],uuid[],text[])','private','0208'),
   ('northstar_user_retention_policy_apply(uuid,uuid,int4,int4,int4,int8,int8,int8)','runtime','0209'),
-  ('northstar_legal_hold_create(uuid,uuid,text,text,text,uuid,text[],uuid[])','runtime','0209');
+  ('northstar_legal_hold_create(uuid,uuid,text,text,text,uuid,text[],uuid[])','runtime','0209'),
+  ('northstar_governance_export_lease_lock(uuid,uuid,text)','runtime','0210'),
+  ('northstar_audit_export_lease_open(uuid,uuid,timestamptz,timestamptz,int4)','runtime','0210'),
+  ('northstar_legal_hold_export_lease_open(uuid,uuid,uuid,int4)','runtime','0210'),
+  ('northstar_governance_export_lease_complete(uuid,uuid,text)','runtime','0210');
 
 -- Complete, positive table-level privilege manifest for the runtime login.
 -- Every final public application table (plus sqlx's ledger) appears exactly
@@ -591,7 +595,7 @@ VALUES
   ('upload_storage_authority',FALSE,FALSE,FALSE,FALSE,'0091'),
   ('upload_storage_jobs',FALSE,FALSE,FALSE,FALSE,'0091'),
   ('upload_storage_capacity_ledger',FALSE,FALSE,FALSE,FALSE,'0091'),
-  ('governance_export_leases',TRUE,TRUE,TRUE,FALSE,'0092'),
+  ('governance_export_leases',TRUE,FALSE,FALSE,FALSE,'0092'),
   ('omemo_recovery_counters',TRUE,FALSE,FALSE,FALSE,'0093'),
   ('omemo_recovery_transfers',TRUE,FALSE,FALSE,FALSE,'0093'),
   ('omemo_recovery_poll_capabilities',TRUE,FALSE,FALSE,FALSE,'0093'),
@@ -629,7 +633,7 @@ VALUES
   ('s2s_outbox_enqueue_generation',TRUE,FALSE,TRUE,FALSE,'0160'),
   ('personal_archive_display_changes',TRUE,FALSE,FALSE,FALSE,'0161'),
   ('muc_archive_display_changes',TRUE,FALSE,FALSE,FALSE,'0161'),
-  ('legal_hold_export_display_cutoffs',TRUE,TRUE,FALSE,FALSE,'0161'),
+  ('legal_hold_export_display_cutoffs',TRUE,FALSE,FALSE,FALSE,'0161'),
   ('public_registration_admissions',TRUE,FALSE,FALSE,FALSE,'0169'),
   ('s2s_outbox_usage',FALSE,FALSE,FALSE,FALSE,'0193'),
   ('s2s_outbox_usage_deltas',FALSE,FALSE,FALSE,FALSE,'0193');

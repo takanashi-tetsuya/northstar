@@ -237,48 +237,6 @@ pub(super) async fn require_admin(
     Ok(())
 }
 
-/// Take one of the administrator-only SHARE barriers (migrations 0201, 0202
-/// and 0208). The
-/// capability itself checks that the actor is an enabled administrator, so a
-/// caller that skipped `require_admin` still takes no lock.
-pub(super) async fn admin_share_barrier(
-    tx: &mut Transaction<'_, Postgres>,
-    capability: AdminShareBarrier,
-    actor_id: Uuid,
-) -> std::result::Result<(), LegalHoldError> {
-    let statement = match capability {
-        AdminShareBarrier::PersonalArchive => {
-            "SELECT northstar_personal_archive_lock_table_share($1)"
-        }
-        AdminShareBarrier::OfflineMessages => {
-            "SELECT northstar_offline_messages_lock_table_share($1)"
-        }
-        AdminShareBarrier::MucArchive => "SELECT northstar_muc_archive_lock_table_share($1)",
-        AdminShareBarrier::AuditLog => "SELECT northstar_audit_log_lock_table_share($1)",
-        AdminShareBarrier::ReportEvidence => {
-            "SELECT northstar_abuse_report_evidence_lock_table_share($1)"
-        }
-    };
-    let locked: Option<bool> = sqlx::query_scalar(statement)
-        .bind(actor_id)
-        .fetch_one(&mut **tx)
-        .await
-        .map_err(|error| LegalHoldError::Internal(error.into()))?;
-    if locked != Some(true) {
-        return Err(LegalHoldError::Forbidden);
-    }
-    Ok(())
-}
-
-#[derive(Clone, Copy, Debug)]
-pub(super) enum AdminShareBarrier {
-    PersonalArchive,
-    MucArchive,
-    OfflineMessages,
-    AuditLog,
-    ReportEvidence,
-}
-
 pub(super) fn hex(bytes: &[u8]) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut output = String::with_capacity(bytes.len() * 2);

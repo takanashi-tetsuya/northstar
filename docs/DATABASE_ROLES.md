@@ -1330,9 +1330,27 @@ runtime called before (`northstar_personal_archive_lock_table_share`,
 rechecks the enabled administrator with `FOR SHARE`, and writes every target
 or none. A repeated request id returns `conflict`. The floors and ceiling of retention days, the hold's text and
 target validation and the audit records stay in the runtime as well; the
-capabilities check them again. Releasing a hold, offline snapshots and
-display cutoffs keep their existing functions.
+capabilities check them again. Releasing a hold and offline snapshots keep
+their existing functions.
+[Migration `0210`](../migrations/0210_governance_export_lease_capabilities.sql)
+moves `governance_export_leases` and `legal_hold_export_display_cutoffs` behind
+four runtime capabilities, and the runtime keeps only `SELECT` on both.
+`northstar_audit_export_lease_open` takes the initial-exporter advisory lock
+and then `northstar_audit_log_lock_table_share`, and
+`northstar_legal_hold_export_lease_open` takes the archive, offline and report
+evidence barriers of `0201`, `0202` and `0208` in the same order as before and
+writes the lease with its display cutoff, for an active hold only; both choose
+the snapshot time, high-water mark or cutoff and expiry in the database.
+`northstar_governance_export_lease_lock` takes the lease row `FOR UPDATE` and
+`northstar_governance_export_lease_complete` completes it, each only for the
+enabled administrator who opened the lease. Matching the cursor and the
+filter, and the audit records, stay in the runtime. Bounded lease cleanup
+keeps `northstar_purge_governance_export_leases`. `0210` also replaces
+`northstar_user_retention_policy_apply` so it takes a transaction advisory
+lock keyed on the account before reading the old policy: `FOR UPDATE` locks
+nothing while an account has no policy row, so two changes could both compare
+against "no policy" and the later one would win.
 
-The administrator checks of migrations `0201`, `0202` and `0209` compare the
+The administrator checks of migrations `0201`, `0202`, `0209` and `0210` compare the
 actor the caller passes. Runtime can read administrator ids from `users`, so the checks
 stop caller mistakes but not a compromised runtime.

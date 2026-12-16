@@ -1,15 +1,15 @@
 //! Paginated export of records subject to a legal hold.
 
 use super::{
-    admin_share_barrier, chain_next, hex, require_admin, AdminShareBarrier, HeldRecordExport,
-    LegalHoldError, LegalHoldExport, LegalHoldExportCursor, LegalHoldSummary,
-    GOVERNANCE_EXPORT_LEASE_SECONDS, MAX_GOVERNANCE_EXPORT_ROWS,
+    chain_next, hex, require_admin, HeldRecordExport, LegalHoldError, LegalHoldExport,
+    LegalHoldExportCursor, LegalHoldSummary, GOVERNANCE_EXPORT_LEASE_SECONDS,
+    MAX_GOVERNANCE_EXPORT_ROWS,
 };
 use anyhow::{Context, Result};
 use northstar_operations_application::governance::{
     HeldArchiveDisplayChange, HeldArchiveDisplayChangeKind,
 };
-use northstar_time::{DateTime, Duration, Utc};
+use northstar_time::{DateTime, Utc};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use sqlx::{postgres::PgRow, Postgres, Row, Transaction};
@@ -306,32 +306,32 @@ pub async fn export_legal_hold_page_in_tx(
             .fetch_one(&mut **transaction)
             .await
             .map_err(|error| LegalHoldError::Internal(error.into()))?;
+        // Migration 0210: the capability locks the lease FOR UPDATE only for
+        // the enabled administrator who opened it.
         let lease = sqlx::query(
-            "SELECT l.actor_id,l.hold_id,l.snapshot_at,l.expires_at,l.completed_at,
-                    (SELECT c.max_display_sequence FROM legal_hold_export_display_cutoffs c
-                     WHERE c.export_id=l.id) AS max_display_sequence
-               FROM governance_export_leases l
-              WHERE l.id=$1 AND l.export_kind='legal_hold' FOR UPDATE OF l",
+            "SELECT lease_hold_id,lease_snapshot_at,lease_expires_at,lease_completed_at,
+                    lease_max_display_sequence
+               FROM northstar_governance_export_lease_lock($1,$2,'legal_hold')",
         )
+        .bind(actor_id)
         .bind(cursor.export_id)
         .fetch_optional(&mut **transaction)
         .await
         .map_err(|error| LegalHoldError::Internal(error.into()))?
         .ok_or(LegalHoldError::InvalidCursor)?;
-        let lease_snapshot: DateTime<Utc> = lease.get("snapshot_at");
-        let expires_at: DateTime<Utc> = lease.get("expires_at");
-        if lease.get::<Uuid, _>("actor_id") != actor_id
-            || lease.get::<Option<Uuid>, _>("hold_id") != Some(hold_id)
+        let lease_snapshot: DateTime<Utc> = lease.get("lease_snapshot_at");
+        let expires_at: DateTime<Utc> = lease.get("lease_expires_at");
+        if lease.get::<Option<Uuid>, _>("lease_hold_id") != Some(hold_id)
             || lease_snapshot != cursor.snapshot_at
             || lease
-                .get::<Option<DateTime<Utc>>, _>("completed_at")
+                .get::<Option<DateTime<Utc>>, _>("lease_completed_at")
                 .is_some()
             || database_now >= expires_at
             || !(1..=4).contains(&cursor.after_resource_order)
         {
             return Err(LegalHoldError::InvalidCursor);
         }
-        let max_display_sequence = lease.get::<Option<i64>, _>("max_display_sequence");
+        let max_display_sequence = lease.get::<Option<i64>, _>("lease_max_display_sequence");
         let mode = match max_display_sequence {
             Some(_) => ExportMode::V3 {
                 max_display_sequence,
@@ -349,62 +349,41 @@ pub async fn export_legal_hold_page_in_tx(
             cursor.chain_root,
         )
     } else {
-        let max_display_sequence = if active {
-            // This barrier closes the "backdated uncommitted row" window:
-            // every pre-cutoff writer commits before snapshot_at and later
-            // writers receive a later database timestamp. The tables are
-            // locked in the order one LOCK TABLE list would take them;
-            // runtime reaches the three it may only read through the
-            // administrator-only capabilities of migrations 0201 and 0202.
-            admin_share_barrier(transaction, AdminShareBarrier::PersonalArchive, actor_id).await?;
-            admin_share_barrier(transaction, AdminShareBarrier::MucArchive, actor_id).await?;
-            admin_share_barrier(transaction, AdminShareBarrier::OfflineMessages, actor_id).await?;
-            admin_share_barrier(transaction, AdminShareBarrier::ReportEvidence, actor_id).await?;
-            Some(
-                sqlx::query_scalar::<_, i64>(
-                    "SELECT CASE WHEN is_called THEN last_value ELSE 0 END
-                     FROM archive_display_change_seq",
-                )
-                .fetch_one(&mut **transaction)
-                .await
-                .map_err(|error| LegalHoldError::Internal(error.into()))?,
+        let (snapshot_at, expires_at, max_display_sequence) = if active {
+            // Migration 0210: the capability takes the SHARE barriers of
+            // 0201, 0202 and 0208 in the order one LOCK TABLE list would
+            // take them, which closes the "backdated uncommitted row" window
+            // (every pre-cutoff writer commits before snapshot_at and later
+            // writers receive a later database timestamp), then chooses the
+            // display cutoff, the snapshot time and the expiry and opens the
+            // non-renewable lease with its cutoff.
+            let lease = sqlx::query(
+                "SELECT lease_snapshot_at,lease_expires_at,lease_max_display_sequence
+                   FROM northstar_legal_hold_export_lease_open($1,$2,$3,$4)",
+            )
+            .bind(actor_id)
+            .bind(hold_id)
+            .bind(initial_export_id)
+            .bind(GOVERNANCE_EXPORT_LEASE_SECONDS as i32)
+            .fetch_optional(&mut **transaction)
+            .await
+            .map_err(|error| LegalHoldError::Internal(error.into()))?
+            .ok_or(LegalHoldError::Forbidden)?;
+            (
+                lease.get::<DateTime<Utc>, _>("lease_snapshot_at"),
+                Some(lease.get::<DateTime<Utc>, _>("lease_expires_at")),
+                Some(lease.get::<i64, _>("lease_max_display_sequence")),
             )
         } else {
-            None
+            let snapshot_at: DateTime<Utc> = sqlx::query_scalar("SELECT clock_timestamp()")
+                .fetch_one(&mut **transaction)
+                .await
+                .map_err(|error| LegalHoldError::Internal(error.into()))?;
+            (snapshot_at, None, None)
         };
         let mode = ExportMode::V3 {
             max_display_sequence,
         };
-        let snapshot_at: DateTime<Utc> = sqlx::query_scalar("SELECT clock_timestamp()")
-            .fetch_one(&mut **transaction)
-            .await
-            .map_err(|error| LegalHoldError::Internal(error.into()))?;
-        let expires_at =
-            active.then(|| snapshot_at + Duration::seconds(GOVERNANCE_EXPORT_LEASE_SECONDS));
-        if let (Some(expires_at), Some(sequence)) = (expires_at, max_display_sequence) {
-            sqlx::query(
-                "INSERT INTO governance_export_leases(
-                     id,export_kind,actor_id,hold_id,snapshot_at,expires_at
-                 ) VALUES($1,'legal_hold',$2,$3,$4,$5)",
-            )
-            .bind(initial_export_id)
-            .bind(actor_id)
-            .bind(hold_id)
-            .bind(snapshot_at)
-            .bind(expires_at)
-            .execute(&mut **transaction)
-            .await
-            .map_err(|error| LegalHoldError::Internal(error.into()))?;
-            sqlx::query(
-                "INSERT INTO legal_hold_export_display_cutoffs (export_id,max_display_sequence)
-                 VALUES($1,$2)",
-            )
-            .bind(initial_export_id)
-            .bind(sequence)
-            .execute(&mut **transaction)
-            .await
-            .map_err(|error| LegalHoldError::Internal(error.into()))?;
-        }
         (
             initial_export_id,
             snapshot_at,
@@ -497,16 +476,15 @@ pub async fn export_legal_hold_page_in_tx(
     .await
     .map_err(|error| LegalHoldError::Internal(error.into()))?;
     if active && !has_more {
-        let completed = sqlx::query(
-            "UPDATE governance_export_leases SET completed_at=clock_timestamp()
-              WHERE id=$1 AND completed_at IS NULL AND expires_at > clock_timestamp()",
+        let completed: Option<bool> = sqlx::query_scalar(
+            "SELECT northstar_governance_export_lease_complete($1,$2,'legal_hold')",
         )
+        .bind(actor_id)
         .bind(export_id)
-        .execute(&mut **transaction)
+        .fetch_one(&mut **transaction)
         .await
-        .map_err(|error| LegalHoldError::Internal(error.into()))?
-        .rows_affected();
-        if completed != 1 {
+        .map_err(|error| LegalHoldError::Internal(error.into()))?;
+        if completed != Some(true) {
             return Err(LegalHoldError::InvalidCursor);
         }
     }

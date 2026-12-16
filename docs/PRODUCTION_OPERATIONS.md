@@ -1539,6 +1539,13 @@ after it: it removes the runtime's writes on `user_retention_policies`,
 `legal_holds` and the six legal hold target tables, so an older node fails
 legal hold creation and account retention policy changes with `42501`.
 Upgrade every node together.
+[Migration `0210`](../migrations/0210_governance_export_lease_capabilities.sql)
+changes no data, adds functions and replaces
+`northstar_user_retention_policy_apply` in place. Run exact grant
+reconciliation right after it: it removes the runtime's writes on
+`governance_export_leases` and `legal_hold_export_display_cutoffs`, so an
+older node fails paginated audit and legal hold exports with `42501`. Upgrade
+every node together.
 On an existing volume, stop every old server process, generate the new storage
 password and URL secrets, reconcile the new role, run migrations and exact
 grants, then start the new binary. The older binary's exact role/ACL audit does

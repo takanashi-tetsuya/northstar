@@ -5516,18 +5516,20 @@ PSQL
   || fail 'runtime immutable-history mutation privilege drifted'
 
 # Migration 0202 withdrew runtime INSERT on muc_archive_display_changes; its
-# SELECT-only ACL is checked with the other MUC relations below.
+# SELECT-only ACL is checked with the other MUC relations below. Migration
+# 0210 withdrew runtime INSERT on legal_hold_export_display_cutoffs, so the
+# 0161 relation is now SELECT-only for runtime too.
 display_overlay_acl_ok=$(control_psql --dbname="$database_name" --tuples-only --no-align <<'PSQL'
 SELECT pg_catalog.count(*)=1 AND pg_catalog.bool_and(
          pg_catalog.pg_get_userbyid(relowner)='northstar_migrator'
          AND pg_catalog.has_table_privilege('northstar_runtime',oid,'SELECT')
-         AND pg_catalog.has_table_privilege('northstar_runtime',oid,'INSERT')
+         AND NOT pg_catalog.has_table_privilege('northstar_runtime',oid,'INSERT')
          AND pg_catalog.has_table_privilege('northstar_backup',oid,'SELECT')
          AND NOT EXISTS (
            SELECT 1 FROM pg_catalog.aclexplode(relacl) acl
             WHERE acl.grantee=0 OR (acl.grantee<>relowner AND NOT (
               (pg_catalog.pg_get_userbyid(acl.grantee)='northstar_runtime'
-                AND acl.privilege_type IN ('SELECT','INSERT') AND NOT acl.is_grantable)
+                AND acl.privilege_type='SELECT' AND NOT acl.is_grantable)
               OR (pg_catalog.pg_get_userbyid(acl.grantee)='northstar_backup'
                 AND acl.privilege_type='SELECT' AND NOT acl.is_grantable)
             ))
@@ -6598,6 +6600,138 @@ PSQL
 )
 [[ "$legal_hold_retention_walk_ok" == $'t\nt\nt\nt\nt\nt\nt\nt' ]] \
   || fail "0209 runtime legal hold and retention capabilities misbehaved: $legal_hold_retention_walk_ok"
+
+# Migration 0210: runtime keeps SELECT on governance_export_leases and
+# legal_hold_export_display_cutoffs and opens, locks and completes export
+# leases only through four pinned capabilities.  Every probe runs as runtime
+# inside BEGIN ... ROLLBACK.
+governance_export_lease_acl_ok=$(control_psql --dbname="$database_name" \
+  --tuples-only --no-align <<'PSQL'
+SELECT pg_catalog.count(*)=4
+   AND pg_catalog.bool_and(
+     routine.prosecdef
+     AND pg_catalog.pg_get_userbyid(routine.proowner)='northstar_migrator'
+     AND routine.proconfig=ARRAY['search_path=pg_catalog, public, pg_temp']::pg_catalog.text[]
+     AND routine.provolatile='v'
+     AND pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
+     AND NOT EXISTS (
+       SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
+        WHERE acl.grantee=0 OR (acl.grantee<>routine.proowner AND NOT (
+          pg_catalog.pg_get_userbyid(acl.grantee)='northstar_runtime'
+          AND acl.privilege_type='EXECUTE' AND NOT acl.is_grantable
+        ))
+     ))
+   AND (SELECT pg_catalog.bool_and(
+          pg_catalog.has_table_privilege('northstar_runtime',relation,'SELECT')
+          AND NOT pg_catalog.has_table_privilege('northstar_runtime',relation,
+                                                 'INSERT,UPDATE,DELETE,TRUNCATE'))
+          FROM pg_catalog.unnest(ARRAY[
+            'public.governance_export_leases',
+            'public.legal_hold_export_display_cutoffs']) relation)
+  FROM pg_catalog.pg_proc routine
+ WHERE routine.oid IN (
+   'public.northstar_governance_export_lease_lock(uuid,uuid,text)'::pg_catalog.regprocedure,
+   'public.northstar_audit_export_lease_open(uuid,uuid,timestamptz,timestamptz,int4)'::pg_catalog.regprocedure,
+   'public.northstar_legal_hold_export_lease_open(uuid,uuid,uuid,int4)'::pg_catalog.regprocedure,
+   'public.northstar_governance_export_lease_complete(uuid,uuid,text)'::pg_catalog.regprocedure);
+PSQL
+)
+[[ "$governance_export_lease_acl_ok" == 't' ]] \
+  || fail '0210 export lease capabilities are not pinned definers, or a lease table is still writable'
+for export_lease_relation in governance_export_leases:id \
+  legal_hold_export_display_cutoffs:export_id; do
+  export_lease_column=${export_lease_relation#*:}
+  export_lease_relation=${export_lease_relation%%:*}
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime raw $export_lease_relation insertion" \
+    "INSERT INTO public.$export_lease_relation DEFAULT VALUES"
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime raw $export_lease_relation update" \
+    "UPDATE public.$export_lease_relation SET $export_lease_column=$export_lease_column WHERE false"
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime raw $export_lease_relation deletion" \
+    "DELETE FROM public.$export_lease_relation WHERE false"
+  for export_lease_row_lock_strength in 'KEY SHARE' 'SHARE' 'UPDATE'; do
+    expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+      "runtime direct $export_lease_relation FOR $export_lease_row_lock_strength" \
+      "SELECT 1 FROM public.$export_lease_relation WHERE false FOR $export_lease_row_lock_strength"
+  done
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime $export_lease_relation table lock" \
+    "BEGIN; LOCK TABLE public.$export_lease_relation IN ROW EXCLUSIVE MODE; ROLLBACK"
+done
+governance_export_lease_walk_ok=$(psql_as "$runtime_role" "$runtime_password" \
+  --quiet --tuples-only --no-align <<'PSQL'
+BEGIN;
+SELECT public.northstar_legal_hold_create(
+         '00000000-0000-0000-0000-000000000012','00000000-0000-0000-0000-000000000220',
+         'Role CI export hold','role CI','lease walk','00000000-0000-0000-0000-000000000220',
+         ARRAY['personal_archive_owner'],
+         ARRAY['00000000-0000-0000-0000-000000000012'::uuid])='created';
+SELECT lease_expires_at=lease_snapshot_at+INTERVAL '900 seconds'
+   AND lease_max_display_sequence>=0
+  FROM public.northstar_legal_hold_export_lease_open(
+    '00000000-0000-0000-0000-000000000012','00000000-0000-0000-0000-000000000220',
+    '00000000-0000-0000-0000-000000000221',900);
+SELECT NOT EXISTS (SELECT 1 FROM public.northstar_legal_hold_export_lease_open(
+         '00000000-0000-0000-0000-000000000012','00000000-0000-0000-0000-000000000229',
+         '00000000-0000-0000-0000-000000000223',900))
+   AND NOT EXISTS (SELECT 1 FROM public.northstar_legal_hold_export_lease_open(
+         '00000000-0000-0000-0000-000000000209','00000000-0000-0000-0000-000000000220',
+         '00000000-0000-0000-0000-000000000223',900))
+   AND NOT EXISTS (SELECT 1 FROM public.northstar_legal_hold_export_lease_open(
+         '00000000-0000-0000-0000-000000000012','00000000-0000-0000-0000-000000000220',
+         '00000000-0000-0000-0000-000000000223',901));
+SELECT (SELECT lease_hold_id='00000000-0000-0000-0000-000000000220'
+               AND lease_max_display_sequence IS NOT NULL AND lease_completed_at IS NULL
+          FROM public.northstar_governance_export_lease_lock(
+            '00000000-0000-0000-0000-000000000012','00000000-0000-0000-0000-000000000221',
+            'legal_hold'))
+   AND NOT EXISTS (SELECT 1 FROM public.northstar_governance_export_lease_lock(
+         '00000000-0000-0000-0000-000000000012','00000000-0000-0000-0000-000000000221','audit'))
+   AND NOT EXISTS (SELECT 1 FROM public.northstar_governance_export_lease_lock(
+         '00000000-0000-0000-0000-000000000209','00000000-0000-0000-0000-000000000221',
+         'legal_hold'))
+   AND NOT EXISTS (SELECT 1 FROM public.northstar_governance_export_lease_lock(
+         '00000000-0000-0000-0000-000000000012','00000000-0000-0000-0000-000000000221','bogus'));
+SELECT public.northstar_governance_export_lease_complete(
+         '00000000-0000-0000-0000-000000000209','00000000-0000-0000-0000-000000000221',
+         'legal_hold') IS FALSE
+   AND public.northstar_governance_export_lease_complete(
+         '00000000-0000-0000-0000-000000000012','00000000-0000-0000-0000-000000000221',
+         'bogus') IS NULL
+   AND public.northstar_governance_export_lease_complete(
+         '00000000-0000-0000-0000-000000000012','00000000-0000-0000-0000-000000000221',
+         'legal_hold') IS TRUE
+   AND public.northstar_governance_export_lease_complete(
+         '00000000-0000-0000-0000-000000000012','00000000-0000-0000-0000-000000000221',
+         'legal_hold') IS FALSE;
+SELECT lease_snapshot_max_id>=0
+   AND lease_expires_at=lease_snapshot_at+INTERVAL '900 seconds'
+  FROM public.northstar_audit_export_lease_open(
+    '00000000-0000-0000-0000-000000000012','00000000-0000-0000-0000-000000000222',
+    NULL,NULL,900);
+SELECT NOT EXISTS (SELECT 1 FROM public.northstar_audit_export_lease_open(
+         '00000000-0000-0000-0000-000000000012','00000000-0000-0000-0000-000000000224',
+         '2026-01-02','2026-01-01',900))
+   AND NOT EXISTS (SELECT 1 FROM public.northstar_audit_export_lease_open(
+         '00000000-0000-0000-0000-000000000209','00000000-0000-0000-0000-000000000224',
+         NULL,NULL,900))
+   AND (SELECT pg_catalog.count(*)=2 FROM public.governance_export_leases
+         WHERE id IN ('00000000-0000-0000-0000-000000000221',
+                      '00000000-0000-0000-0000-000000000222',
+                      '00000000-0000-0000-0000-000000000223',
+                      '00000000-0000-0000-0000-000000000224'))
+   AND (SELECT pg_catalog.count(*)=1 FROM public.legal_hold_export_display_cutoffs
+         WHERE export_id='00000000-0000-0000-0000-000000000221');
+ROLLBACK;
+PSQL
+)
+[[ "$governance_export_lease_walk_ok" == $'t\nt\nt\nt\nt\nt\nt' ]] \
+  || fail "0210 runtime export lease capabilities misbehaved: $governance_export_lease_walk_ok"
 
 
 # Migration 0162: PostgreSQL demands UPDATE for every row-locking clause, so

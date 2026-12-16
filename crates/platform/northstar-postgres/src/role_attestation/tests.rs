@@ -549,6 +549,19 @@ fn embedded_capability_manifest_is_complete_and_partitioned() {
             .unwrap_or_else(|| panic!("legal hold capability {signature} is absent"));
         assert_eq!(workloads[index], "runtime");
     }
+    // Migration 0210: the governance export lease capabilities.
+    for signature in [
+        "northstar_governance_export_lease_lock(uuid,uuid,text)",
+        "northstar_audit_export_lease_open(uuid,uuid,timestamptz,timestamptz,int4)",
+        "northstar_legal_hold_export_lease_open(uuid,uuid,uuid,int4)",
+        "northstar_governance_export_lease_complete(uuid,uuid,text)",
+    ] {
+        let index = signatures
+            .iter()
+            .position(|candidate| candidate == signature)
+            .unwrap_or_else(|| panic!("export lease capability {signature} is absent"));
+        assert_eq!(workloads[index], "runtime");
+    }
     for retired in [
         "northstar_offline_messages_clear()",
         "northstar_personal_archive_lock_table_share()",
@@ -622,11 +635,6 @@ fn embedded_runtime_relation_manifest_is_complete_and_exact() {
             [true, false, false, false],
             "0161",
         ),
-        (
-            "legal_hold_export_display_cutoffs",
-            [true, true, false, false],
-            "0161",
-        ),
         ("s2s_outbox_usage", [false, false, false, false], "0193"),
         (
             "s2s_outbox_usage_deltas",
@@ -684,6 +692,18 @@ fn embedded_runtime_relation_manifest_is_complete_and_exact() {
         ("abuse_reports", [true, false, false, false], "0009"),
         ("abuse_report_evidence", [true, false, false, false], "0009"),
         ("abuse_appeals", [true, false, false, false], "0009"),
+        // Migration 0210: governance export leases and legal hold export
+        // display cutoffs are SELECT-only.
+        (
+            "governance_export_leases",
+            [true, false, false, false],
+            "0092",
+        ),
+        (
+            "legal_hold_export_display_cutoffs",
+            [true, false, false, false],
+            "0161",
+        ),
         // Migration 0209: account retention policies, legal holds and their
         // targets are SELECT-only.
         (
@@ -834,8 +854,8 @@ fn embedded_migration_ledger_is_complete_and_preserves_intentional_gaps() {
     // The ledger has one intentional historical gap (0021).  Keep this
     // assertion exact so adding a migration requires reviewing both the
     // embedded capability manifest and its attestation expectation.
-    assert_eq!(manifest.versions.last(), Some(&209));
-    assert_eq!(manifest.versions.len(), 208);
+    assert_eq!(manifest.versions.last(), Some(&210));
+    assert_eq!(manifest.versions.len(), 209);
     assert!(!manifest.versions.contains(&21));
     assert!(manifest
         .checksum_hex

@@ -7862,6 +7862,104 @@ PSQL
 [[ "$abuse_challenge_walk_ok" == $'t\nt\nt\nt\nt\nt\nt\nt\nt\nt' ]] \
   || fail "0218 runtime abuse challenge capabilities misbehaved: $abuse_challenge_walk_ok"
 
+# Migration 0220: runtime keeps SELECT on mix_events and stores, prunes,
+# removes, refreshes, expires and locks events only through ten pinned
+# capabilities.  The replaced 0214 nick change stays pinned and now refuses a
+# nick another address registered.
+mix_event_acl_ok=$(control_psql --dbname="$database_name" \
+  --tuples-only --no-align <<'PSQL'
+SELECT pg_catalog.count(*)=11
+   AND pg_catalog.bool_and(
+     routine.prosecdef
+     AND pg_catalog.pg_get_userbyid(routine.proowner)='northstar_migrator'
+     AND routine.proconfig=ARRAY['search_path=pg_catalog, public, pg_temp']::pg_catalog.text[]
+     AND routine.provolatile='v'
+     AND pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
+     AND NOT EXISTS (
+       SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
+        WHERE acl.grantee=0 OR (acl.grantee<>routine.proowner AND NOT (
+          pg_catalog.pg_get_userbyid(acl.grantee)='northstar_runtime'
+          AND acl.privilege_type='EXECUTE' AND NOT acl.is_grantable
+        ))
+     ))
+   AND pg_catalog.has_table_privilege('northstar_runtime','public.mix_events','SELECT')
+   AND NOT pg_catalog.has_table_privilege('northstar_runtime','public.mix_events',
+                                          'INSERT,UPDATE,DELETE,TRUNCATE')
+  FROM pg_catalog.pg_proc routine
+ WHERE routine.oid IN (
+   'public.northstar_mix_event_store(uuid,text,text,uuid,text,text)'::pg_catalog.regprocedure,
+   'public.northstar_mix_event_remove(uuid,text,text)'::pg_catalog.regprocedure,
+   'public.northstar_mix_presence_remove(uuid,uuid)'::pg_catalog.regprocedure,
+   'public.northstar_mix_presence_item_remove(uuid,uuid,text)'::pg_catalog.regprocedure,
+   'public.northstar_mix_presence_retract(uuid,uuid,text)'::pg_catalog.regprocedure,
+   'public.northstar_mix_presence_touch(uuid,uuid,text,timestamptz)'::pg_catalog.regprocedure,
+   'public.northstar_mix_presence_lock(uuid)'::pg_catalog.regprocedure,
+   'public.northstar_mix_presence_expire(timestamptz,int4)'::pg_catalog.regprocedure,
+   'public.northstar_mix_message_lock(uuid,text)'::pg_catalog.regprocedure,
+   'public.northstar_mix_message_tombstone(uuid,text,text,text)'::pg_catalog.regprocedure,
+   'public.northstar_mix_participant_set_nick(uuid,text,text)'::pg_catalog.regprocedure);
+PSQL
+)
+[[ "$mix_event_acl_ok" == 't' ]] \
+  || fail '0220 MIX event capabilities are not pinned definers, or mix_events is still writable'
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime raw mix_events insertion' \
+  "INSERT INTO public.mix_events DEFAULT VALUES"
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime raw mix_events update' \
+  "UPDATE public.mix_events SET payload=payload WHERE false"
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime raw mix_events deletion' \
+  "DELETE FROM public.mix_events WHERE false"
+for mix_event_row_lock_strength in 'KEY SHARE' 'SHARE' 'UPDATE'; do
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime direct mix_events FOR $mix_event_row_lock_strength" \
+    "SELECT 1 FROM public.mix_events WHERE false FOR $mix_event_row_lock_strength"
+done
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime mix_events table lock' \
+  "BEGIN; LOCK TABLE public.mix_events IN ROW EXCLUSIVE MODE; ROLLBACK"
+mix_event_walk_ok=$(psql_as "$runtime_role" "$runtime_password" \
+  --quiet --tuples-only --no-align <<'PSQL'
+BEGIN;
+SELECT public.northstar_mix_channel_create('00000000-0000-0000-0000-000000000230','mix.ci.northstar.invalid','ci-0220','role-ci-admin@ci.northstar.invalid',TRUE,1)='created'
+   AND public.northstar_mix_channel_configure('00000000-0000-0000-0000-000000000230','role-ci-admin@ci.northstar.invalid','open','visible',FALSE,10,100,TRUE,TRUE,TRUE,'owners',FALSE,0,NULL,NULL,FALSE)='applied'
+   AND (SELECT outcome FROM public.northstar_mix_participant_join('00000000-0000-0000-0000-000000000230','role-ci-admin@ci.northstar.invalid','admin','default','allow','block',TRUE,FALSE,ARRAY['urn:xmpp:mix:nodes:messages']))='joined'
+   AND (SELECT outcome FROM public.northstar_mix_participant_join('00000000-0000-0000-0000-000000000230','peer@remote.invalid','peer','default','allow','block',TRUE,FALSE,ARRAY['urn:xmpp:mix:nodes:messages']))='joined';
+SELECT (SELECT stored FROM public.northstar_mix_event_store('00000000-0000-0000-0000-000000000230','urn:xmpp:mix:nodes:messages','m1',(SELECT participant_id FROM public.mix_participants WHERE channel_id='00000000-0000-0000-0000-000000000230' AND jid='peer@remote.invalid'),'<body/>',NULL))
+   AND (SELECT stored FROM public.northstar_mix_event_store('00000000-0000-0000-0000-000000000230','urn:xmpp:mix:nodes:messages','m1',(SELECT participant_id FROM public.mix_participants WHERE channel_id='00000000-0000-0000-0000-000000000230' AND jid='peer@remote.invalid'),'<body/>',NULL)) IS FALSE
+   AND (SELECT pg_catalog.count(*) FROM public.northstar_mix_event_store('00000000-0000-0000-0000-000000000230','urn:xmpp:mix:nodes:messages','m2',NULL,'<body/>',NULL))=0
+   AND (SELECT pg_catalog.count(*) FROM public.northstar_mix_event_store('00000000-0000-0000-0000-000000000230','urn:xmpp:mix:nodes:messages','m3','00000000-0000-0000-0000-000000000231','<body/>',NULL))=0
+   AND (SELECT pg_catalog.count(*) FROM public.northstar_mix_event_store('00000000-0000-0000-0000-000000000230','urn:example:nope','x',NULL,'<x/>',NULL))=0
+   AND (SELECT stored FROM public.northstar_mix_event_store('00000000-0000-0000-0000-000000000230','urn:xmpp:mix:nodes:info','i1',NULL,'<info/>',NULL))
+   AND (SELECT stored FROM public.northstar_mix_event_store('00000000-0000-0000-0000-000000000230','urn:xmpp:mix:nodes:info','i2',NULL,'<info/>',NULL));
+SELECT (SELECT publisher_jid FROM public.mix_events WHERE channel_id='00000000-0000-0000-0000-000000000230' AND item_id='m1')='peer@remote.invalid'
+   AND (SELECT pg_catalog.array_agg(item_id::pg_catalog.text) FROM public.mix_events WHERE channel_id='00000000-0000-0000-0000-000000000230' AND node='urn:xmpp:mix:nodes:info')=ARRAY['i2']::pg_catalog.text[];
+SELECT (SELECT pg_catalog.count(*) FROM public.northstar_mix_event_store('00000000-0000-0000-0000-000000000230','urn:xmpp:mix:nodes:presence','p1',(SELECT participant_id FROM public.mix_participants WHERE channel_id='00000000-0000-0000-0000-000000000230' AND jid='peer@remote.invalid'),'<presence/>','other@remote.invalid/r'))=0
+   AND (SELECT stored FROM public.northstar_mix_event_store('00000000-0000-0000-0000-000000000230','urn:xmpp:mix:nodes:presence','p1',(SELECT participant_id FROM public.mix_participants WHERE channel_id='00000000-0000-0000-0000-000000000230' AND jid='peer@remote.invalid'),'<presence/>','peer@remote.invalid/r'))
+   AND public.northstar_mix_presence_touch('00000000-0000-0000-0000-000000000230',(SELECT participant_id FROM public.mix_participants WHERE channel_id='00000000-0000-0000-0000-000000000230' AND jid='peer@remote.invalid'),'peer@remote.invalid/r','infinity')
+   AND public.northstar_mix_presence_retract('00000000-0000-0000-0000-000000000230',(SELECT participant_id FROM public.mix_participants WHERE channel_id='00000000-0000-0000-0000-000000000230' AND jid='role-ci-admin@ci.northstar.invalid'),'peer@remote.invalid/r') IS FALSE
+   AND (SELECT pg_catalog.count(*) FROM public.northstar_mix_presence_lock('00000000-0000-0000-0000-000000000230'))=1
+   AND (SELECT pg_catalog.count(*) FROM public.northstar_mix_presence_expire(pg_catalog.now(),0))=0;
+SELECT (SELECT created_at FROM public.mix_events WHERE channel_id='00000000-0000-0000-0000-000000000230' AND item_id='p1')<=pg_catalog.clock_timestamp()
+   AND public.northstar_mix_presence_retract('00000000-0000-0000-0000-000000000230',(SELECT participant_id FROM public.mix_participants WHERE channel_id='00000000-0000-0000-0000-000000000230' AND jid='peer@remote.invalid'),'peer@remote.invalid/r')
+   AND public.northstar_mix_event_remove('00000000-0000-0000-0000-000000000230','urn:xmpp:mix:nodes:participants',(SELECT participant_id FROM public.mix_participants WHERE channel_id='00000000-0000-0000-0000-000000000230' AND jid='peer@remote.invalid')::text) IS FALSE
+   AND public.northstar_mix_event_remove('00000000-0000-0000-0000-000000000230','urn:xmpp:mix:nodes:messages','m1') IS NULL
+   AND (SELECT publisher_jid FROM public.northstar_mix_message_lock('00000000-0000-0000-0000-000000000230','m1'))='peer@remote.invalid'
+   AND public.northstar_mix_message_tombstone('00000000-0000-0000-0000-000000000230','m1','stranger@remote.invalid','<retracted/>') IS FALSE
+   AND public.northstar_mix_message_tombstone('00000000-0000-0000-0000-000000000230','m1','peer@remote.invalid','<retracted/>');
+SELECT (SELECT payload FROM public.mix_events WHERE channel_id='00000000-0000-0000-0000-000000000230' AND item_id='m1')='<retracted/>'
+   AND public.northstar_mix_registered_nick_put('mix.ci.northstar.invalid','other@remote.invalid','taken')='registered'
+   AND (SELECT outcome FROM public.northstar_mix_participant_set_nick('00000000-0000-0000-0000-000000000230','peer@remote.invalid','taken'))='conflict';
+ROLLBACK;
+PSQL
+)
+[[ "$mix_event_walk_ok" == $'t\nt\nt\nt\nt\nt' ]] \
+  || fail "0220 runtime MIX event capabilities misbehaved: $mix_event_walk_ok"
+
 # Migration 0162: PostgreSQL demands UPDATE for every row-locking clause, so
 # the runtime login must still be denied each direct account lock while the
 # three fixed-strength capabilities take exactly that lock on exactly the

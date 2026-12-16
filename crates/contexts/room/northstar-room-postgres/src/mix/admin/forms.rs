@@ -186,6 +186,7 @@ async fn apply_info_update(
         item_id,
         None,
         &payload,
+        None,
     )
     .await?
     .context("MIX information event unexpectedly conflicted")?;
@@ -524,10 +525,10 @@ async fn apply_config_update(
         update.item_id,
         None,
         &payload,
+        None,
     )
     .await?
     .context("MIX configuration event unexpectedly conflicted")?;
-    prune_mix_events_tx(&mut transaction, channel_id, update.max_events).await?;
     let recipients = mix_node_audience_tx(&mut transaction, channel_id, NODE_CONFIG).await?;
     let stanza_template = recipients
         .first()

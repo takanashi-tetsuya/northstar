@@ -834,6 +834,26 @@ fn embedded_capability_manifest_is_complete_and_partitioned() {
             .unwrap_or_else(|| panic!("abuse challenge capability {signature} is absent"));
         assert_eq!(workloads[index], expected);
     }
+
+    // Migration 0220: the MIX event capabilities.
+    for signature in [
+        "northstar_mix_event_store(uuid,text,text,uuid,text,text)",
+        "northstar_mix_event_remove(uuid,text,text)",
+        "northstar_mix_presence_remove(uuid,uuid)",
+        "northstar_mix_presence_item_remove(uuid,uuid,text)",
+        "northstar_mix_presence_retract(uuid,uuid,text)",
+        "northstar_mix_presence_touch(uuid,uuid,text,timestamptz)",
+        "northstar_mix_presence_lock(uuid)",
+        "northstar_mix_presence_expire(timestamptz,int4)",
+        "northstar_mix_message_lock(uuid,text)",
+        "northstar_mix_message_tombstone(uuid,text,text,text)",
+    ] {
+        let index = signatures
+            .iter()
+            .position(|candidate| candidate == signature)
+            .unwrap_or_else(|| panic!("MIX event capability {signature} is absent"));
+        assert_eq!(workloads[index], "runtime");
+    }
     for retired in [
         "northstar_offline_messages_clear()",
         "northstar_personal_archive_lock_table_share()",
@@ -1082,6 +1102,8 @@ fn embedded_runtime_relation_manifest_is_complete_and_exact() {
             "0055",
         ),
         ("mix_registered_nicks", [true, false, false, false], "0055"),
+        // Migration 0220: MIX channel events are SELECT-only.
+        ("mix_events", [true, false, false, false], "0030"),
         // Migration 0206: PEP nodes, items and subscriptions are SELECT-only.
         ("pep_nodes", [true, false, false, false], "0013"),
         ("pep_items", [true, false, false, false], "0001"),
@@ -1208,8 +1230,8 @@ fn embedded_migration_ledger_is_complete_and_preserves_intentional_gaps() {
     // The ledger has one intentional historical gap (0021).  Keep this
     // assertion exact so adding a migration requires reviewing both the
     // embedded capability manifest and its attestation expectation.
-    assert_eq!(manifest.versions.last(), Some(&219));
-    assert_eq!(manifest.versions.len(), 218);
+    assert_eq!(manifest.versions.last(), Some(&220));
+    assert_eq!(manifest.versions.len(), 219);
     assert!(!manifest.versions.contains(&21));
     assert!(manifest
         .checksum_hex

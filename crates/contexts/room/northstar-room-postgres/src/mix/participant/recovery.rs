@@ -77,23 +77,14 @@ async fn expire_presence_page(
         "MIX presence recovery requires a positive page budget"
     );
     let (mut transaction, delivery_fence) = begin_mix_delivery_admission(pool).await?;
+    // Migration 0220: the capability expires one page of presence older than
+    // the cutoff, skipping items another transaction holds.
     let rows = sqlx::query(
-        "WITH stale AS (
-             SELECT e.id FROM mix_events e WHERE e.node = $1 AND e.created_at < $2
-              ORDER BY e.created_at, e.id LIMIT $3 FOR UPDATE SKIP LOCKED
-         ), deleted AS (
-             DELETE FROM mix_events e USING stale WHERE e.id = stale.id
-             RETURNING e.channel_id, e.publisher_id, e.item_id, e.payload, e.source_full_jid
-         )
-         SELECT d.channel_id, d.publisher_id AS participant_id, p.jid, p.nick,
-                d.item_id, d.payload, d.source_full_jid
-           FROM deleted d LEFT JOIN mix_participants p
-             ON p.channel_id = d.channel_id AND p.participant_id = d.publisher_id
-          ORDER BY d.channel_id, d.publisher_id, d.item_id",
+        "SELECT channel_id, participant_id, jid, nick, item_id, payload, source_full_jid
+           FROM northstar_mix_presence_expire($1, $2)",
     )
-    .bind(NODE_PRESENCE)
     .bind(epoch.cutoff)
-    .bind(i64::from(budget.min(RECOVERY_PRESENCE_PAGE_CAP)))
+    .bind(i32::try_from(budget.min(RECOVERY_PRESENCE_PAGE_CAP))?)
     .fetch_all(&mut *transaction)
     .await?;
     let expired_count = rows.len();

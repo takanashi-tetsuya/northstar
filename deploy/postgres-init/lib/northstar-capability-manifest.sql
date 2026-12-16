@@ -14,7 +14,7 @@ CREATE TEMPORARY TABLE northstar_capability_manifest (
   workload pg_catalog.text NOT NULL
     CHECK (workload IN ('runtime','storage','command','private')),
   origin pg_catalog.text NOT NULL
-    CHECK (origin IN ('baseline-0111','0112','0113','0114','0126','0127','0128','0131','0144','0145','0146','0149','0150','0151','0153','0154','0155','0156','0157','0161','0162','0170','0171','0173','0174','0175','0176','0177','0178','0179','0180','0181','0182','0183','0184','0185','0187','0188','0193','0194','0196','0197','0198','0200','0201','0202','0203','0204','0206','0208','0209','0210','0211','0212','0213','0214','0215','0216','0217','0218','0219'))
+    CHECK (origin IN ('baseline-0111','0112','0113','0114','0126','0127','0128','0131','0144','0145','0146','0149','0150','0151','0153','0154','0155','0156','0157','0161','0162','0170','0171','0173','0174','0175','0176','0177','0178','0179','0180','0181','0182','0183','0184','0185','0187','0188','0193','0194','0196','0197','0198','0200','0201','0202','0203','0204','0206','0208','0209','0210','0211','0212','0213','0214','0215','0216','0217','0218','0219','0220'))
 );
 
 INSERT INTO pg_temp.northstar_capability_manifest(signature,workload,origin)
@@ -564,7 +564,17 @@ VALUES
   ('northstar_privacy_active_session_lock(uuid,uuid,timestamptz,text)','runtime','0219'),
   ('northstar_privacy_default_list_lock(uuid)','runtime','0219'),
   ('northstar_privacy_list_lock(uuid,text)','runtime','0219'),
-  ('northstar_privacy_list_items_lock(uuid,text)','runtime','0219');
+  ('northstar_privacy_list_items_lock(uuid,text)','runtime','0219'),
+  ('northstar_mix_event_store(uuid,text,text,uuid,text,text)','runtime','0220'),
+  ('northstar_mix_event_remove(uuid,text,text)','runtime','0220'),
+  ('northstar_mix_presence_remove(uuid,uuid)','runtime','0220'),
+  ('northstar_mix_presence_item_remove(uuid,uuid,text)','runtime','0220'),
+  ('northstar_mix_presence_retract(uuid,uuid,text)','runtime','0220'),
+  ('northstar_mix_presence_touch(uuid,uuid,text,timestamptz)','runtime','0220'),
+  ('northstar_mix_presence_lock(uuid)','runtime','0220'),
+  ('northstar_mix_presence_expire(timestamptz,int4)','runtime','0220'),
+  ('northstar_mix_message_lock(uuid,text)','runtime','0220'),
+  ('northstar_mix_message_tombstone(uuid,text,text,text)','runtime','0220');
 
 -- Complete, positive table-level privilege manifest for the runtime login.
 -- Every final public application table (plus sqlx's ledger) appears exactly
@@ -637,7 +647,7 @@ VALUES
   ('mix_subscriptions',TRUE,FALSE,FALSE,FALSE,'0030'),
   ('mix_allowed',TRUE,FALSE,FALSE,FALSE,'0030'),
   ('mix_banned',TRUE,FALSE,FALSE,FALSE,'0030'),
-  ('mix_events',TRUE,TRUE,TRUE,TRUE,'0030'),
+  ('mix_events',TRUE,FALSE,FALSE,FALSE,'0030'),
   ('mix_pam_memberships',TRUE,TRUE,TRUE,TRUE,'0030'),
   ('mix_pam_subscriptions',TRUE,TRUE,TRUE,TRUE,'0030'),
   ('mix_muc_mirrors',TRUE,FALSE,FALSE,FALSE,'0032'),

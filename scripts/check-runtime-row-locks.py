@@ -97,6 +97,7 @@ NON_RUNTIME_TABLE_LOCKS: dict[str, tuple[str, dict[str, int]]] = {
             "ACCESS EXCLUSIVE mix_banned": 1,
             "ACCESS EXCLUSIVE mix_channel_roles": 1,
             "ACCESS EXCLUSIVE mix_channels": 1,
+            "ACCESS EXCLUSIVE mix_events": 1,
             "ACCESS EXCLUSIVE mix_invitations": 1,
             "ACCESS EXCLUSIVE mix_participant_identities": 1,
             "ACCESS EXCLUSIVE mix_participants": 1,
@@ -147,6 +148,7 @@ NON_RUNTIME_TABLE_LOCKS: dict[str, tuple[str, dict[str, int]]] = {
         IDENTITY_MIGRATION,
         {
             "ACCESS EXCLUSIVE message_archive": 1,
+            "ACCESS EXCLUSIVE mix_events": 1,
             "ACCESS EXCLUSIVE mix_muc_mirrors": 1,
             "ACCESS EXCLUSIVE muc_messages": 1,
             "ACCESS EXCLUSIVE muc_origin_admissions": 1,
@@ -186,6 +188,7 @@ NON_RUNTIME_WRITES: dict[str, tuple[str, dict[str, int]]] = {
             "INSERT jid_identity_migrations": 1,
             "UPDATE dynamic": 1,
             "UPDATE mix_channels": 1,
+            "UPDATE mix_events": 1,
             "UPDATE mix_invitations": 1,
             "UPDATE mix_participant_identities": 1,
             "UPDATE mix_participants": 1,
@@ -265,6 +268,7 @@ NON_RUNTIME_WRITES: dict[str, tuple[str, dict[str, int]]] = {
         {
             "INSERT jid_identity_migrations": 1,
             "UPDATE message_archive": 1,
+            "UPDATE mix_events": 1,
             "UPDATE mix_muc_mirrors": 1,
             "UPDATE muc_messages": 1,
             "UPDATE muc_origin_admissions": 1,

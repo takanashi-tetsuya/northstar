@@ -655,6 +655,17 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   locks the server already takes, so concurrent blocks cannot pass it. The
   runtime keeps only read access to the three tables. Upgrade every node
   together.
+- Move MIX channel event writes and locked reads behind database
+  capabilities (migration 0220). Storing an event derives the publisher's
+  address from the participant row and applies the channel's message history
+  limit and the current-state retention under the channel row lock the
+  runtime takes; presence refreshes, retractions and expiry act only on the
+  publisher's own presence items, and message retraction repeats the channel's
+  retraction rules. The runtime keeps only read access to `mix_events`.
+  Upgrade every node together.
+- Fix MIX nickname changes so they cannot get around a channel that requires
+  registered nicknames, or take a nickname another address registered on the
+  same service (migration 0220).
 - Move MIX participant, subscription, preference and registered nickname
   writes and locked reads behind database capabilities (migration 0214). A
   join counts the channel's participants under the same channel locks the

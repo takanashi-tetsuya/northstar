@@ -3318,6 +3318,36 @@ if [ "$(grep -c '^CREATE FUNCTION ' "$privacy_migration")" -ne 12 ] \
 fi
 echo "migration 0219 adds the twelve privacy-list capabilities"
 
+# Migration 0220 moves every runtime write and row lock on MIX channel events
+# behind SECURITY DEFINER capabilities, and replaces the 0214 nick change so it
+# takes the nick lock and checks registered nicks.  It adds ten functions and
+# replaces exactly that one.
+mix_event_migration="migrations/0220_mix_event_capabilities.sql"
+for required_fragment in \
+    'LIMIT locked_max_events);' \
+    'FOR UPDATE SKIP LOCKED' \
+    'LIMIT LEAST(requested_budget, 128)' \
+    'LEAST(requested_cutoff, pg_catalog.clock_timestamp())' \
+    'FOR UPDATE OF item;' \
+    "'mix-nick:' || channel_service || ':' || requested_nick, 0));" \
+    "outcome := 'registered_nick_required';" \
+    "'ALTER FUNCTION %I.%s SECURITY DEFINER SET search_path TO pg_catalog, %I, pg_temp'" \
+    "'REVOKE ALL ON FUNCTION %I.%s FROM PUBLIC'"
+do
+    if ! grep -Fq -- "$required_fragment" "$mix_event_migration"; then
+        echo "migration 0220 is missing: $required_fragment" >&2
+        exit 1
+    fi
+done
+if [ "$(grep -c '^CREATE FUNCTION ' "$mix_event_migration")" -ne 10 ] \
+    || [ "$(grep -c '^CREATE OR REPLACE FUNCTION northstar_mix_participant_set_nick($' "$mix_event_migration")" -ne 1 ] \
+    || [ "$(grep -c '^CREATE OR REPLACE FUNCTION ' "$mix_event_migration")" -ne 1 ] \
+    || grep -Eiq '^[[:space:]]*(GRANT|TRUNCATE|DROP|CREATE[[:space:]]+(TABLE|TRIGGER|INDEX))\b|ALTER[[:space:]]+TABLE\b' "$mix_event_migration"; then
+    echo "migration 0220 must only add the ten MIX event capabilities and replace the nick change" >&2
+    exit 1
+fi
+echo "migration 0220 adds the ten MIX event capabilities and checks registered nicks on nick changes"
+
 # Versions 0001-0013 form the published 0.1.0 baseline that predates the 0.2.0
 # development line. They are immutable: SQLx will reject changed content in an
 # existing database, and this repository-side manifest catches the same mistake

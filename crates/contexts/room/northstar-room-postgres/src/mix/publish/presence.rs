@@ -206,19 +206,15 @@ async fn write_mix_presence(
             PresenceWrite::Ensure { epoch, .. } => epoch.map(|epoch| epoch.cutoff),
             _ => None,
         };
-        let existing = sqlx::query(
-            "UPDATE mix_events SET created_at = GREATEST(created_at, clock_timestamp(), $5)
-              WHERE channel_id = $1 AND node = $2 AND source_full_jid = $3 AND publisher_id = $4",
-        )
-        .bind(channel_id)
-        .bind(NODE_PRESENCE)
-        .bind(actor_full)
-        .bind(participant.participant_id)
-        .bind(cutoff)
-        .execute(&mut *transaction)
-        .await?
-        .rows_affected();
-        if existing != 0 {
+        let existing: Option<bool> =
+            sqlx::query_scalar("SELECT northstar_mix_presence_touch($1, $2, $3, $4)")
+                .bind(channel_id)
+                .bind(participant.participant_id)
+                .bind(actor_full)
+                .bind(cutoff)
+                .fetch_one(&mut *transaction)
+                .await?;
+        if existing == Some(true) {
             transaction.commit().await?;
             return Ok(PresenceOutcome::Unchanged);
         }
@@ -261,16 +257,14 @@ async fn write_mix_presence(
                 ..
             }
     ) {
-        let deleted = sqlx::query(
-            "DELETE FROM mix_events WHERE channel_id = $1 AND node = $2 AND source_full_jid = $3",
-        )
-        .bind(channel_id)
-        .bind(NODE_PRESENCE)
-        .bind(actor_full)
-        .execute(&mut *transaction)
-        .await?
-        .rows_affected();
-        if deleted == 0 {
+        let deleted: Option<bool> =
+            sqlx::query_scalar("SELECT northstar_mix_presence_retract($1, $2, $3)")
+                .bind(channel_id)
+                .bind(participant.participant_id)
+                .bind(actor_full)
+                .fetch_one(&mut *transaction)
+                .await?;
+        if deleted != Some(true) {
             transaction.commit().await?;
             Ok(PresenceOutcome::Unchanged)
         } else {
@@ -305,19 +299,10 @@ async fn write_mix_presence(
             &item_id,
             Some(&participant),
             payload,
+            Some(actor_full),
         )
         .await?
         .context("MIX presence event unexpectedly conflicted")?;
-        sqlx::query(
-            "UPDATE mix_events SET source_full_jid = $4, created_at = clock_timestamp()
-              WHERE channel_id = $1 AND node = $2 AND item_id = $3",
-        )
-        .bind(channel_id)
-        .bind(NODE_PRESENCE)
-        .bind(&item_id)
-        .bind(actor_full)
-        .execute(&mut *transaction)
-        .await?;
         let item = MixPresenceItem {
             item_id: item_id.clone(),
             payload: payload.to_owned(),

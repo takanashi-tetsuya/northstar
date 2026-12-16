@@ -153,6 +153,7 @@ pub async fn register_mix_nick(
             &participant.participant_id.to_string(),
             Some(&participant),
             &payload,
+            None,
         )
         .await?
         .context("MIX participant event unexpectedly conflicted")?;
@@ -401,23 +402,9 @@ async fn apply_preference_update(
     let old_visible = participant_jid_visible(&channel, &old_preference);
     let new_visible = participant_jid_visible(&channel, &preference);
     if old_preference.share_presence != preference.share_presence || old_visible != new_visible {
-        let old_presence = sqlx::query(
-            "DELETE FROM mix_events
-              WHERE channel_id=$1 AND node=$2 AND publisher_id=$3
-          RETURNING item_id,payload,source_full_jid",
-        )
-        .bind(channel_id)
-        .bind(NODE_PRESENCE)
-        .bind(participant.participant_id)
-        .fetch_all(&mut *transaction)
-        .await?
-        .into_iter()
-        .map(|row| MixPresenceItem {
-            item_id: row.get("item_id"),
-            payload: row.get("payload"),
-            source_full_jid: row.get("source_full_jid"),
-        })
-        .collect::<Vec<_>>();
+        let old_presence =
+            remove_mix_presence_tx(&mut transaction, channel_id, participant.participant_id)
+                .await?;
         for item in old_presence {
             enqueue_mix_presence_event_tx(
                 &mut transaction,
@@ -458,19 +445,10 @@ async fn apply_preference_update(
                     &new_item_id,
                     Some(&participant),
                     &item.payload,
+                    Some(source_full_jid),
                 )
                 .await?
                 .context("MIX preference presence event unexpectedly conflicted")?;
-                sqlx::query(
-                    "UPDATE mix_events SET source_full_jid=$4
-                      WHERE channel_id=$1 AND node=$2 AND item_id=$3",
-                )
-                .bind(channel_id)
-                .bind(NODE_PRESENCE)
-                .bind(&new_item_id)
-                .bind(source_full_jid)
-                .execute(&mut *transaction)
-                .await?;
                 let new_item = MixPresenceItem {
                     item_id: new_item_id,
                     payload: item.payload,
@@ -502,6 +480,7 @@ async fn apply_preference_update(
         &participant.participant_id.to_string(),
         Some(&participant),
         &rendered,
+        None,
     )
     .await?
     .context("MIX preference participant event unexpectedly conflicted")?;

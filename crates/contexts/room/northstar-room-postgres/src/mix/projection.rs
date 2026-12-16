@@ -135,19 +135,11 @@ pub async fn reproject_mix_presence_visibility_tx(
         return Ok(());
     }
     let rows = sqlx::query(
-        "SELECT e.id,e.item_id,e.payload,e.source_full_jid,
-                p.participant_id,p.jid,p.nick,
-                pref.jid_visibility,pref.private_messages,pref.vcard,pref.share_presence
-           FROM mix_events e
-           JOIN mix_participants p
-             ON p.channel_id=e.channel_id AND p.participant_id=e.publisher_id
-           JOIN mix_participant_preferences pref
-             ON pref.channel_id=p.channel_id AND pref.participant_id=p.participant_id
-          WHERE e.channel_id=$1 AND e.node=$2
-          ORDER BY e.created_at,e.id FOR UPDATE OF e",
+        "SELECT item_id,payload,source_full_jid,participant_id,jid,nick,
+                jid_visibility,private_messages,vcard,share_presence
+           FROM northstar_mix_presence_lock($1)",
     )
     .bind(new_channel.id)
-    .bind(NODE_PRESENCE)
     .fetch_all(&mut **transaction)
     .await?;
     // Migration 0214: participants and their preferences are locked through
@@ -184,10 +176,17 @@ pub async fn reproject_mix_presence_visibility_tx(
             payload: row.get("payload"),
             source_full_jid: row.get("source_full_jid"),
         };
-        sqlx::query("DELETE FROM mix_events WHERE id=$1")
-            .bind(row.get::<Uuid, _>("id"))
-            .execute(&mut **transaction)
-            .await?;
+        let removed: Option<bool> =
+            sqlx::query_scalar("SELECT northstar_mix_presence_item_remove($1,$2,$3)")
+                .bind(new_channel.id)
+                .bind(participant.participant_id)
+                .bind(&old_item.item_id)
+                .fetch_one(&mut **transaction)
+                .await?;
+        anyhow::ensure!(
+            removed == Some(true),
+            "MIX presence capability lost a locked presence item"
+        );
         enqueue_mix_presence_event_tx(
             transaction,
             fence,
@@ -224,19 +223,10 @@ pub async fn reproject_mix_presence_visibility_tx(
             &item_id,
             Some(&participant),
             &old_item.payload,
+            Some(source_full_jid),
         )
         .await?
         .context("MIX configuration presence event unexpectedly conflicted")?;
-        sqlx::query(
-            "UPDATE mix_events SET source_full_jid=$4
-              WHERE channel_id=$1 AND node=$2 AND item_id=$3",
-        )
-        .bind(new_channel.id)
-        .bind(NODE_PRESENCE)
-        .bind(&item_id)
-        .bind(source_full_jid)
-        .execute(&mut **transaction)
-        .await?;
         let new_item = MixPresenceItem {
             item_id,
             payload: old_item.payload,

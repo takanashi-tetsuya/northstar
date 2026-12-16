@@ -14,6 +14,7 @@ mod mix_delivery_capacity;
 mod mix_delivery_identity;
 mod mix_delivery_route_wake;
 mod mix_discovery;
+mod mix_event_capabilities;
 mod mix_federated_result;
 mod mix_identity;
 mod mix_mam;

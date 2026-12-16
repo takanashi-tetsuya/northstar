@@ -1430,6 +1430,35 @@ still decides the roster limit it passes, the RFC 6121 subscription state
 machine, the presence envelopes it stores, blocking and privacy decisions,
 MIX membership, and whether a federated sender's domain is the authenticated
 peer's.
+[Migration `0220`](../migrations/0220_mix_event_capabilities.sql) moves
+`mix_events` behind ten runtime capabilities, and the runtime keeps only
+`SELECT` on it. Every capability that changes events locks the channel row
+`FOR UPDATE`, the lock the runtime holds, before it reads the limits it
+enforces. `northstar_mix_event_store` accepts only MIX and avatar nodes,
+derives `publisher_jid` from the participant row, requires a presence item's
+source to be one of the publisher's own resources, keeps the first copy of a
+message, keeps one information, configuration and avatar metadata item, prunes
+message history to the locked `max_events` and avatar data to 64 items.
+`northstar_mix_event_remove` removes a participants or access list item only
+after its participant or entry is gone, and avatar items.
+`northstar_mix_presence_remove`, `northstar_mix_presence_item_remove`,
+`northstar_mix_presence_retract` and `northstar_mix_presence_touch` act only on
+the named participant's presence items, and a refresh never moves an item past
+the database clock. `northstar_mix_presence_lock` replaces the runtime's
+`FOR UPDATE` read of presence with participants and preferences, and
+`northstar_mix_presence_expire` removes at most 128 stale items with
+`FOR UPDATE SKIP LOCKED`. `northstar_mix_message_lock` and
+`northstar_mix_message_tombstone` replace the retraction's locked read and
+update; the tombstone repeats the channel's own and administrator retraction
+rules. Migration `0220` also replaces `northstar_mix_participant_set_nick` from
+`0214`: it takes the `mix-actor:`, then `mix-nick:` advisory lock, then the
+channel row, refuses a nickname another address registered on the service, and
+in a channel that enforces registered nicknames refuses any nickname other
+than the address's own registration. Who may publish information,
+configuration, access list and avatar items, which presence item to keep, the
+JID map and business intents and the payloads themselves stay in the runtime,
+and the actor is the JID the caller passes.
+
 [Migration `0214`](../migrations/0214_mix_participant_capabilities.sql) moves
 `mix_participant_identities`, `mix_participants`, `mix_subscriptions`,
 `mix_participant_preferences` and `mix_registered_nicks` behind nine runtime

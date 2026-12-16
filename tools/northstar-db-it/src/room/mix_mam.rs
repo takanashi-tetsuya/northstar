@@ -808,6 +808,7 @@ async fn mix_anon_misc_permissions_are_atomic_and_private() {
         &concurrent_message_id.to_string(),
         Some(&owner_participant),
         "<message><body>before unsubscribe</body></message>",
+        None,
     )
     .await
     .unwrap()

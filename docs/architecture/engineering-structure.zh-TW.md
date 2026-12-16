@@ -3543,6 +3543,14 @@ S76 依使用者 2026-12-16 的分工更新調整範圍：本任務只負責 Pub
 | --- | --- |
 | WP-919 | migration 0215：`pubsub_nodes`、`pubsub_items`、`pubsub_collection_members` 與 `pubsub_node_redirects` 的寫入與加鎖讀取改經 15 個 capability，其中 `northstar_pubsub_account_deletion_authorized` 是私有輔助函式，其餘 14 個只授予 runtime；runtime 對這四張表只保留 `SELECT`。以 count 或上限判斷的檢查都在 capability 內取得與 runtime 相同的鎖：建立節點取建立者的節點配額 advisory lock（`hashtextextended(<creator>, 0)`），名稱已存在或配額已滿得 `FALSE`，並寫入建立者的 owner affiliation；發佈依 runtime 的順序取儲存配額 advisory lock（`hashtextextended(<creator>, 1)`）、collection graph lock 與節點的 `FOR UPDATE`，檢查發佈模型、payload 大小與儲存配額，並裁到 `max_items`；關聯子節點要求子節點的擁有者與 collection 的關聯政策，`children_max`、循環與深度由邊的觸發器在 graph lock 與父節點 `FOR UPDATE` 下強制。設定、清空、刪除與撤回要求擁有者（撤回自己的項目只要求發佈權限）；釋放已刪除帳號的節點要求刪除前置條件或有效的管理員 claim。沒有新增 row-lock 門禁豁免：`FOR KEY SHARE` 只留在 `northstar_pubsub_node_key_share_lock`，pin block 涵蓋全部 15 個簽名；身分遷移既有的 migrator 條目多記三個語句。Rust 的節點、項目與 collection 寫入改經這些函式（`node.rs`、`item.rs`、`collection.rs`、`locked.rs` 與帳號刪除的 `delete_projection.rs`），訂閱與 affiliation 的 `FOR UPDATE` 改為 `FOR UPDATE OF s`，不再鎖住節點列。節點數量與儲存配額的上限由呼叫端傳入（`KNOWN_ISSUES` 的 `ARCH-DB-ROLE`）。角色 CI 驗證 15 個函式的 ACL，四張表的直接寫入、列鎖與表鎖都得 `insufficient_privilege`，在 `BEGIN … ROLLBACK` 內走過全部函式，原本以 runtime DML 驗證的 collection 子節點上限改經 capability；db-it 新增 7 個測試並登記到 repository conformance suite（任意呼叫端的輸入、權限與上限，以及節點配額、儲存配額與 graph lock 的 `lock_timeout`） |
 
+### 5.73 S77 盤點：MIX 第三片（migration 0220）
+
+S77 接續 G 的 MIX：0220 是頻道事件 `mix_events`，並依 0214 的審查以 fix-forward 取代改暱稱函式。使用者授權由 Claude（雲端工作階段）實作並直接推送 dev。
+
+| WP | 內容 |
+| --- | --- |
+| WP-932 | migration 0220：`mix_events` 的寫入與加鎖讀取改經 10 個 runtime capability（`northstar_mix_event_store`、`northstar_mix_event_remove`、`northstar_mix_presence_remove`、`northstar_mix_presence_item_remove`、`northstar_mix_presence_retract`、`northstar_mix_presence_touch`、`northstar_mix_presence_lock`、`northstar_mix_presence_expire`、`northstar_mix_message_lock`、`northstar_mix_message_tombstone`），runtime 只保留 `SELECT`；每個改動事件的函式先以 `FOR UPDATE` 鎖住頻道列再修剪或檢查，presence 只作用於該參與者自己的項目，訊息撤回在鎖內重驗撤回規則；取代 `northstar_mix_participant_set_nick`，依 mix-actor → mix-nick → 頻道的順序取鎖，拒絕他人已登記的暱稱並在頻道要求時只接受自己的登記暱稱；`mix_identity.rs` 與 `remaining_identity.rs` 的 migrator 專用計數各加 `mix_events` 的表鎖與改寫各 1 句；角色 CI 與 db-it 有負向、鎖等待與 SKIP LOCKED 測試 |
+
 ## 6. 委派與驗收協議
 
 角色：**架構負責人**撰寫 WP 規格、執行全部驗證並審閱差異；**程式修改**由 Antigravity CLI（`agy`）執行，S8–S13 改由 Codex CLI 執行（第 8 點），S14 起回到 agy（第 9 點），S31 的 WP-483 起 agy 額度用盡，再改由 Codex CLI 執行（第 10 點）。
@@ -4749,3 +4757,4 @@ Stage 證據仍綁定其原提交。
 | WP-962 | 完成：API 冪等紀錄與准入容量（migration 0213） | 見 5.69 |
 | WP-963 | 完成：API 操作日誌、種類與目標（migration 0216） | 見 5.69 |
 | WP-919 | 完成：PubSub 核心第一片（migration 0215） | 見 5.72 |
+| WP-932 | 完成：MIX 第三片（migration 0220） | 見 5.73 |

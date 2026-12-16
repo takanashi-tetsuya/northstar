@@ -1587,6 +1587,13 @@ XEP-0016 list, default and active changes, active selection renewal and the
 privacy, notification and replay paths that lock those tables with `42501`.
 Upgrade every node together.
 
+[Migration `0220`](../migrations/0220_mix_event_capabilities.sql)
+changes no data, adds functions and replaces
+`northstar_mix_participant_set_nick`. Run exact grant reconciliation right
+after it: it removes the runtime's writes on `mix_events`, so an older node
+fails MIX publishing, presence, retraction, participant and access list item
+changes and presence expiry with `42501`. Upgrade every node together.
+
 [Migration `0214`](../migrations/0214_mix_participant_capabilities.sql)
 changes no data, adds functions and replaces
 `northstar_mix_channel_configure`. Run exact grant reconciliation right after

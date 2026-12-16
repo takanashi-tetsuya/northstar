@@ -239,14 +239,11 @@ pub async fn retract_mix_message(
             });
         }
     }
-    let target = sqlx::query(
-        "SELECT publisher_jid FROM mix_events WHERE channel_id = $1 AND node = $2 AND item_id = $3 FOR UPDATE",
-    )
-    .bind(channel_id)
-    .bind(NODE_MESSAGES)
-    .bind(target_id.to_string())
-    .fetch_optional(&mut *transaction)
-    .await?;
+    let target = sqlx::query("SELECT publisher_jid FROM northstar_mix_message_lock($1, $2)")
+        .bind(channel_id)
+        .bind(target_id.to_string())
+        .fetch_optional(&mut *transaction)
+        .await?;
     let Some(target) = target else {
         transaction.rollback().await?;
         return Ok(RetractMixMessageAdmission {
@@ -315,15 +312,20 @@ pub async fn retract_mix_message(
             });
         }
     }
-    sqlx::query(
-        "UPDATE mix_events SET payload = $4 WHERE channel_id = $1 AND node = $2 AND item_id = $3",
-    )
-    .bind(channel_id)
-    .bind(NODE_MESSAGES)
-    .bind(target_id.to_string())
-    .bind(tombstone_payload)
-    .execute(&mut *transaction)
-    .await?;
+    // Migration 0220: the capability repeats the retraction authority check
+    // under the channel and message row locks.
+    let tombstoned: Option<bool> =
+        sqlx::query_scalar("SELECT northstar_mix_message_tombstone($1, $2, $3, $4)")
+            .bind(channel_id)
+            .bind(target_id.to_string())
+            .bind(&actor)
+            .bind(tombstone_payload)
+            .fetch_one(&mut *transaction)
+            .await?;
+    anyhow::ensure!(
+        tombstoned == Some(true),
+        "MIX retraction capability refused a checked retraction"
+    );
     let stored = store_mix_event_tx(
         &mut transaction,
         &channel,
@@ -331,6 +333,7 @@ pub async fn retract_mix_message(
         &retraction_id.to_string(),
         Some(&sender),
         retraction_payload,
+        None,
     )
     .await?;
     anyhow::ensure!(stored.is_some(), "MIX retraction action identity collided");

@@ -417,6 +417,10 @@ and Docker artifacts and their provenance. They do not repeat source CI.
   which moves MIX participants, subscriptions, preferences and registered
   nicknames behind capabilities; reconcile exact grants right after it and
   upgrade every node together.
+- [ ] Apply [migration `0220`](../migrations/0220_mix_event_capabilities.sql),
+  which moves MIX channel events behind capabilities and makes nickname
+  changes honour registered nicknames; reconcile exact grants right after it
+  and upgrade every node together.
 - [ ] Apply [migration `0207`](../migrations/0207_pep_subscription_fixes.sql),
   which makes a PEP subscription insert take its node's lock; grants are
   unchanged.

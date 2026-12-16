@@ -1,6 +1,6 @@
 use northstar_archive_core::{MamArchiveQuery, MamRsmPage};
 use northstar_room_postgres::mix::{
-    create_mix_channel, mix_mam_page, prune_mix_events_tx, CreateChannelOutcome, NODE_MESSAGES,
+    create_mix_channel, mix_mam_page, CreateChannelOutcome, NODE_MESSAGES,
 };
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -201,18 +201,75 @@ async fn mix_mam_count_pruning_uses_storage_uuid_for_timestamp_ties() {
         (vec![old, first, middle, last, newest], Some(5))
     );
 
+    // Migration 0220: the store capability prunes message history to the
+    // channel's stored limit, which is at least 100. With the limit at 100,
+    // fill the history with newer events so one more message drops exactly
+    // two of the events above, and the tie at the second second is broken
+    // by storage id.
+    sqlx::query(
+        "INSERT INTO mix_events(id,channel_id,node,item_id,publisher_jid,payload,created_at)
+         SELECT gen_random_uuid(),$1,$2,gen_random_uuid()::text,'publisher@example.test',
+                '<message/>',TIMESTAMPTZ '2026-01-01 00:00:00Z' + second * INTERVAL '1 second'
+           FROM generate_series(3,98) AS second",
+    )
+    .bind(channel)
+    .bind(NODE_MESSAGES)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let owner: String = sqlx::query_scalar(
+        "UPDATE mix_channels SET max_events=100 WHERE id=$1 RETURNING creator_jid",
+    )
+    .bind(channel)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
     let mut tx = pool.begin().await.unwrap();
-    prune_mix_events_tx(&mut tx, channel, 3).await.unwrap();
+    sqlx::query(
+        "SELECT outcome FROM northstar_mix_participant_join($1,$2,'pruner','default','allow','block',TRUE,FALSE,ARRAY[]::text[])",
+    )
+    .bind(channel)
+    .bind(&owner)
+    .fetch_optional(&mut *tx)
+    .await
+    .unwrap();
+    let stored: Option<bool> = sqlx::query_scalar(
+        "SELECT stored FROM northstar_mix_event_store($1,$2,'pruning-trigger',
+                (SELECT participant_id FROM mix_participants WHERE channel_id=$1 AND jid=$3),
+                '<message/>',NULL)",
+    )
+    .bind(channel)
+    .bind(NODE_MESSAGES)
+    .bind(&owner)
+    .fetch_optional(&mut *tx)
+    .await
+    .unwrap();
+    assert_eq!(stored, Some(true));
     tx.commit().await.unwrap();
 
-    let survivors: Vec<Uuid> =
-        sqlx::query_scalar("SELECT id FROM mix_events WHERE channel_id=$1 AND node=$2 ORDER BY id")
-            .bind(channel)
-            .bind(NODE_MESSAGES)
-            .fetch_all(&pool)
-            .await
-            .unwrap();
+    let survivors: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM mix_events WHERE channel_id=$1 AND node=$2 AND id = ANY($3) ORDER BY id",
+    )
+    .bind(channel)
+    .bind(NODE_MESSAGES)
+    .bind(&storage_ids[..])
+    .fetch_all(&pool)
+    .await
+    .unwrap();
     assert_eq!(survivors, [storage_ids[0], storage_ids[2], storage_ids[3]]);
-    assert_eq!(read().await, (vec![first, last, newest], Some(3)));
+    let Some(page) = mix_mam_page(&pool, channel, &query(MamRsmPage::First, 3))
+        .await
+        .unwrap()
+    else {
+        panic!("expected a MIX MAM page");
+    };
+    assert_eq!(
+        page.events
+            .into_iter()
+            .map(|event| event.id)
+            .collect::<Vec<_>>(),
+        [first, last, newest]
+    );
+    assert_eq!(page.total, Some(100));
     delete_channel(&pool, channel).await;
 }

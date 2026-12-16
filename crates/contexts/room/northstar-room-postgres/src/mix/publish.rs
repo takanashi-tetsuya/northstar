@@ -163,25 +163,19 @@ pub async fn publish_mix_avatar(
         return Ok(false);
     }
     let channel = channel_from_row(&channel_row);
-    if node == NODE_AVATAR_METADATA {
-        sqlx::query("DELETE FROM mix_events WHERE channel_id = $1 AND node = $2")
-            .bind(channel_id)
-            .bind(NODE_AVATAR_METADATA)
-            .execute(&mut *transaction)
-            .await?;
-    }
-    let event_id = store_mix_event_tx(&mut transaction, &channel, node, item_id, None, payload)
-        .await?
-        .context("MIX avatar event unexpectedly conflicted")?;
-    if node == NODE_AVATAR_DATA {
-        sqlx::query(
-            "DELETE FROM mix_events WHERE channel_id = $1 AND node = $2 AND id NOT IN (SELECT id FROM mix_events WHERE channel_id = $1 AND node = $2 ORDER BY created_at DESC, id DESC LIMIT 64)",
-        )
-        .bind(channel_id)
-        .bind(NODE_AVATAR_DATA)
-        .execute(&mut *transaction)
-        .await?;
-    }
+    // Migration 0220: the event capability keeps one avatar metadata item and
+    // the 64 newest avatar data items under the channel row lock.
+    let event_id = store_mix_event_tx(
+        &mut transaction,
+        &channel,
+        node,
+        item_id,
+        None,
+        payload,
+        None,
+    )
+    .await?
+    .context("MIX avatar event unexpectedly conflicted")?;
     enqueue_mix_node_event_tx(
         &mut transaction,
         &delivery_fence,
@@ -250,15 +244,8 @@ pub async fn retract_mix_avatar(
         transaction.rollback().await?;
         return Ok(false);
     }
-    let deleted =
-        sqlx::query("DELETE FROM mix_events WHERE channel_id = $1 AND node = $2 AND item_id = $3")
-            .bind(channel_id)
-            .bind(node)
-            .bind(item_id)
-            .execute(&mut *transaction)
-            .await?
-            .rows_affected();
-    if deleted == 1 {
+    let deleted = remove_mix_event_tx(&mut transaction, channel_id, node, item_id).await?;
+    if deleted {
         enqueue_mix_node_event_tx(
             &mut transaction,
             &delivery_fence,

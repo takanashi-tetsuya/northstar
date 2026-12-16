@@ -248,6 +248,7 @@ async fn admit_message(
         &authoritative_id.to_string(),
         Some(&participant),
         &payload,
+        None,
     )
     .await;
     match stored {

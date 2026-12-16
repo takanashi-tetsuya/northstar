@@ -89,6 +89,7 @@ pub async fn create_mix_channel_at(
         &item_id,
         None,
         &payloads.info_payload(&channel),
+        None,
     )
     .await?;
     let _ = store_mix_event_tx(
@@ -103,6 +104,7 @@ pub async fn create_mix_channel_at(
             &BTreeSet::from([creator_jid.to_owned()]),
             &BTreeSet::new(),
         ),
+        None,
     )
     .await?;
     finalize_federated_mix_mutation_tx(

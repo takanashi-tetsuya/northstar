@@ -136,7 +136,8 @@ impl Fixture {
             NODE_MESSAGES,
             &target.to_string(),
             Some(&participant),
-            "<message><body>channel original</body></message>"
+            "<message><body>channel original</body></message>",
+            None
         )
         .await
         .unwrap()

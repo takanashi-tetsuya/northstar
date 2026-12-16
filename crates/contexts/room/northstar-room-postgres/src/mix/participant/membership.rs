@@ -76,21 +76,7 @@ pub async fn update_mix_subscriptions(
         "MIX subscription capability refused a locked participant"
     );
     let removed_presence = if unsubscribe.iter().any(|node| node == NODE_PRESENCE) {
-        sqlx::query(
-            "DELETE FROM mix_events WHERE channel_id = $1 AND node = $2 AND publisher_id = $3 RETURNING item_id, payload, source_full_jid",
-        )
-        .bind(channel_id)
-        .bind(NODE_PRESENCE)
-        .bind(participant_id)
-        .fetch_all(&mut *transaction)
-        .await?
-        .into_iter()
-        .map(|row| MixPresenceItem {
-            item_id: row.get("item_id"),
-            payload: row.get("payload"),
-            source_full_jid: row.get("source_full_jid"),
-        })
-        .collect()
+        remove_mix_presence_tx(&mut transaction, channel_id, participant_id).await?
     } else {
         Vec::new()
     };
@@ -159,6 +145,20 @@ pub async fn set_mix_nick(
         .bind(format!("mix-actor:{actor}"))
         .execute(&mut *transaction)
         .await?;
+    // Nick registration takes the actor lock, then the nick lock, then each
+    // channel lock; a nick change takes the same locks in the same order so
+    // the two cannot deadlock and the registration checks below stay current.
+    // A channel's service never changes, so it names the lock unlocked.
+    let service_domain: Option<String> =
+        sqlx::query_scalar("SELECT service_domain FROM mix_channels WHERE id=$1")
+            .bind(channel_id)
+            .fetch_optional(&mut *transaction)
+            .await?;
+    let service_domain = service_domain.ok_or(HostedMixRefusal::MissingChannel)?;
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+        .bind(format!("mix-nick:{service_domain}:{nick}"))
+        .execute(&mut *transaction)
+        .await?;
     let accounts = lock_hosted_pam_accounts_tx(
         &mut transaction,
         &MixChannelId::new(channel_id),
@@ -181,7 +181,10 @@ pub async fn set_mix_nick(
         .context("MIX nick capability refused its input")?;
     match row.get::<String, _>("outcome").as_str() {
         "set" => {}
-        "conflict" => {
+        // Migration 0220: another participant holds the nick, another
+        // address registered it on the service, or the channel enforces
+        // registered nicks and this is not the actor's registered nick.
+        "conflict" | "registered_nick_required" => {
             transaction.rollback().await?;
             return Ok(Err(SetNickError::Conflict));
         }
@@ -217,6 +220,7 @@ pub async fn set_mix_nick(
         &participant.participant_id.to_string(),
         Some(&participant),
         &payload,
+        None,
     )
     .await?
     .context("MIX participant event unexpectedly conflicted")?;
@@ -327,21 +331,8 @@ pub async fn leave_mix_channel(
         vcard: participant_row.get("vcard"),
         share_presence: participant_row.get("share_presence"),
     };
-    let presence_items = sqlx::query(
-        "DELETE FROM mix_events WHERE channel_id = $1 AND node = $2 AND publisher_id = $3 RETURNING item_id, payload, source_full_jid",
-    )
-    .bind(channel_id)
-    .bind(NODE_PRESENCE)
-    .bind(participant_id)
-    .fetch_all(&mut *transaction)
-    .await?
-    .into_iter()
-    .map(|row| MixPresenceItem {
-        item_id: row.get("item_id"),
-        payload: row.get("payload"),
-        source_full_jid: row.get("source_full_jid"),
-    })
-    .collect::<Vec<_>>();
+    let presence_items =
+        remove_mix_presence_tx(&mut transaction, channel_id, participant_id).await?;
     let left: Option<bool> = sqlx::query_scalar("SELECT northstar_mix_participant_leave($1, $2)")
         .bind(channel_id)
         .bind(actor.as_str())
@@ -351,12 +342,13 @@ pub async fn leave_mix_channel(
         left == Some(true),
         "MIX leave capability found no locked participant"
     );
-    sqlx::query("DELETE FROM mix_events WHERE channel_id = $1 AND node = $2 AND item_id = $3")
-        .bind(channel_id)
-        .bind(NODE_PARTICIPANTS)
-        .bind(participant_id.to_string())
-        .execute(&mut *transaction)
-        .await?;
+    remove_mix_event_tx(
+        &mut transaction,
+        channel_id,
+        NODE_PARTICIPANTS,
+        &participant_id.to_string(),
+    )
+    .await?;
     for item in &presence_items {
         enqueue_mix_presence_event_tx(
             &mut transaction,

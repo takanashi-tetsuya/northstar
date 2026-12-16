@@ -6,49 +6,6 @@ use northstar_room_core::mix::{
     MixChannelAddress, MixChannelId, MixLocalParticipantId, MixRealJid,
 };
 
-pub async fn prune_mix_events_tx(
-    transaction: &mut Transaction<'_, Postgres>,
-    channel_id: Uuid,
-    max_events: i32,
-) -> Result<()> {
-    // `max_events` is the channel message/MAM retention limit.  Current-state
-    // nodes are independent authorities: message traffic must never evict the
-    // singleton info/config item, participants, avatar or live presence.
-    sqlx::query(
-        "DELETE FROM mix_events
-          WHERE channel_id=$1 AND node=$3
-            AND id NOT IN (
-                SELECT id FROM mix_events
-                 WHERE channel_id=$1 AND node=$3
-                 ORDER BY created_at DESC,id DESC LIMIT $2
-            )",
-    )
-    .bind(channel_id)
-    .bind(max_events)
-    .bind(NODE_MESSAGES)
-    .execute(&mut **transaction)
-    .await?;
-    // Information and configuration are singleton current-state nodes. Their
-    // committed notification history lives in the normalized delivery
-    // outbox; retaining superseded authority rows here is both misleading
-    // and unbounded.
-    sqlx::query(
-        "DELETE FROM mix_events
-          WHERE channel_id=$1 AND node IN ($2,$3)
-            AND id NOT IN (
-                SELECT DISTINCT ON (node) id FROM mix_events
-                 WHERE channel_id=$1 AND node IN ($2,$3)
-                 ORDER BY node,created_at DESC,id DESC
-            )",
-    )
-    .bind(channel_id)
-    .bind(NODE_INFO)
-    .bind(NODE_CONFIG)
-    .execute(&mut **transaction)
-    .await?;
-    Ok(())
-}
-
 pub async fn store_mix_event_tx(
     transaction: &mut Transaction<'_, Postgres>,
     channel: &MixChannel,
@@ -56,6 +13,7 @@ pub async fn store_mix_event_tx(
     item_id: &str,
     publisher: Option<&MixParticipant>,
     payload: &str,
+    source_full_jid: Option<&str>,
 ) -> Result<Option<Uuid>> {
     anyhow::ensure!(ALL_NODES.contains(&node), "unknown MIX node");
     anyhow::ensure!(
@@ -63,27 +21,64 @@ pub async fn store_mix_event_tx(
         "invalid MIX item id"
     );
     anyhow::ensure!(payload.len() <= 1_048_576, "MIX event payload too large");
-    let id = Uuid::new_v4();
-    let replace_existing = node != NODE_MESSAGES;
-    let affected = sqlx::query(
-        "INSERT INTO mix_events (id, channel_id, node, item_id, publisher_id, publisher_jid, payload, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, clock_timestamp()) ON CONFLICT (channel_id, node, item_id) DO UPDATE SET publisher_id = EXCLUDED.publisher_id, publisher_jid = EXCLUDED.publisher_jid, payload = EXCLUDED.payload, created_at = EXCLUDED.created_at WHERE $8",
-    )
-    .bind(id)
-    .bind(channel.id)
-    .bind(node)
-    .bind(item_id)
-    .bind(publisher.map(|participant| participant.participant_id))
-    .bind(publisher.map(|participant| participant.jid.as_str()))
-    .bind(payload)
-    .bind(replace_existing)
-    .execute(&mut **transaction)
-    .await?
-    .rows_affected();
-    if affected == 0 {
+    // Migration 0220: the capability derives the publisher address from the
+    // stored participant, stores the item and applies the channel's message
+    // limit and the current-state retention under the channel row lock the
+    // caller already holds.
+    let row =
+        sqlx::query("SELECT stored, event_id FROM northstar_mix_event_store($1,$2,$3,$4,$5,$6)")
+            .bind(channel.id)
+            .bind(node)
+            .bind(item_id)
+            .bind(publisher.map(|participant| participant.participant_id))
+            .bind(payload)
+            .bind(source_full_jid)
+            .fetch_optional(&mut **transaction)
+            .await?
+            .context("the MIX event capability refused the event")?;
+    if !row.get::<bool, _>("stored") {
         return Ok(None);
     }
-    prune_mix_events_tx(transaction, channel.id, channel.max_events).await?;
-    Ok(Some(id))
+    Ok(Some(row.get("event_id")))
+}
+
+/// Removes one current-state item: a participants item whose participant has
+/// left, an access list item whose entry is gone, or an avatar item.
+pub(super) async fn remove_mix_event_tx(
+    transaction: &mut Transaction<'_, Postgres>,
+    channel_id: Uuid,
+    node: &str,
+    item_id: &str,
+) -> Result<bool> {
+    let removed: Option<bool> = sqlx::query_scalar("SELECT northstar_mix_event_remove($1,$2,$3)")
+        .bind(channel_id)
+        .bind(node)
+        .bind(item_id)
+        .fetch_one(&mut **transaction)
+        .await?;
+    Ok(removed == Some(true))
+}
+
+/// Removes every presence item of one participant and returns them.
+pub(super) async fn remove_mix_presence_tx(
+    transaction: &mut Transaction<'_, Postgres>,
+    channel_id: Uuid,
+    participant_id: Uuid,
+) -> Result<Vec<MixPresenceItem>> {
+    Ok(sqlx::query(
+        "SELECT item_id, payload, source_full_jid FROM northstar_mix_presence_remove($1,$2)",
+    )
+    .bind(channel_id)
+    .bind(participant_id)
+    .fetch_all(&mut **transaction)
+    .await?
+    .into_iter()
+    .map(|row| MixPresenceItem {
+        item_id: row.get("item_id"),
+        payload: row.get("payload"),
+        source_full_jid: row.get("source_full_jid"),
+    })
+    .collect())
 }
 
 pub async fn upsert_mix_roster_tx(
@@ -344,6 +339,7 @@ pub async fn join_mix_channel(
             &participant.participant_id.to_string(),
             Some(&participant),
             &payload,
+            None,
         )
         .await?
         .context("MIX participant event unexpectedly conflicted")?;

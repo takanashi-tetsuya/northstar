@@ -140,6 +140,7 @@ pub async fn set_mix_access_entry(
                     &item_id,
                     None,
                     &access_payload,
+                    None,
                 )
                 .await?
                 .context("MIX access event unexpectedly conflicted")?,
@@ -162,28 +163,14 @@ pub async fn set_mix_access_entry(
                     share_presence: row.get("share_presence"),
                 };
                 outcome.removed_participants.push(participant_id);
-                let presence_items = sqlx::query(
-                    "DELETE FROM mix_events WHERE channel_id = $1 AND node = $2 AND publisher_id = $3 RETURNING item_id, payload, source_full_jid",
+                let presence_items =
+                    remove_mix_presence_tx(&mut transaction, channel_id, participant_id).await?;
+                remove_mix_event_tx(
+                    &mut transaction,
+                    channel_id,
+                    NODE_PARTICIPANTS,
+                    &participant_id.to_string(),
                 )
-                .bind(channel_id)
-                .bind(NODE_PRESENCE)
-                .bind(participant_id)
-                .fetch_all(&mut *transaction)
-                .await?
-                .into_iter()
-                .map(|row| MixPresenceItem {
-                    item_id: row.get("item_id"),
-                    payload: row.get("payload"),
-                    source_full_jid: row.get("source_full_jid"),
-                })
-                .collect::<Vec<_>>();
-                sqlx::query(
-                    "DELETE FROM mix_events WHERE channel_id = $1 AND node = $2 AND item_id = $3",
-                )
-                .bind(channel_id)
-                .bind(NODE_PARTICIPANTS)
-                .bind(participant_id.to_string())
-                .execute(&mut *transaction)
                 .await?;
                 let local_users = delete_hosted_pam_tx(
                     &mut transaction,
@@ -214,14 +201,7 @@ pub async fn set_mix_access_entry(
             let changed =
                 remove_mix_access_entry_tx(&mut transaction, channel_id, true, &pattern, &actor)
                     .await?;
-            sqlx::query(
-                "DELETE FROM mix_events WHERE channel_id = $1 AND node = $2 AND item_id = $3",
-            )
-            .bind(channel_id)
-            .bind(node)
-            .bind(&item_id)
-            .execute(&mut *transaction)
-            .await?;
+            remove_mix_event_tx(&mut transaction, channel_id, node, &item_id).await?;
             if changed {
                 access_event_id = Some(Uuid::new_v4());
                 access_retract = true;
@@ -238,6 +218,7 @@ pub async fn set_mix_access_entry(
                 &item_id,
                 None,
                 &access_payload,
+                None,
             )
             .await?
             .context("MIX access event unexpectedly conflicted")?,
@@ -246,12 +227,7 @@ pub async fn set_mix_access_entry(
         let changed =
             remove_mix_access_entry_tx(&mut transaction, channel_id, false, &pattern, &actor)
                 .await?;
-        sqlx::query("DELETE FROM mix_events WHERE channel_id = $1 AND node = $2 AND item_id = $3")
-            .bind(channel_id)
-            .bind(node)
-            .bind(&item_id)
-            .execute(&mut *transaction)
-            .await?;
+        remove_mix_event_tx(&mut transaction, channel_id, node, &item_id).await?;
         if changed {
             access_event_id = Some(Uuid::new_v4());
             access_retract = true;

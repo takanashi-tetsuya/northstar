@@ -7495,6 +7495,96 @@ PSQL
 [[ "$privacy_walk_ok" == $'t\nt\nt\nt\nt\nt\nt\nt\nt\nt' ]] \
   || fail "0219 runtime privacy-list capabilities misbehaved: $privacy_walk_ok"
 
+# Migration 0221: runtime keeps SELECT on vcards and private_xml and writes or
+# locks them only through three pinned capabilities.  Every probe runs as
+# runtime inside BEGIN ... ROLLBACK.
+profile_storage_acl_ok=$(control_psql --dbname="$database_name" \
+  --tuples-only --no-align <<'PSQL'
+SELECT pg_catalog.count(*)=3
+   AND pg_catalog.bool_and(
+     routine.prosecdef
+     AND pg_catalog.pg_get_userbyid(routine.proowner)='northstar_migrator'
+     AND routine.proconfig=ARRAY['search_path=pg_catalog, public, pg_temp']::pg_catalog.text[]
+     AND routine.provolatile='v'
+     AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
+     AND pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
+     AND NOT EXISTS (
+       SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
+        WHERE acl.grantee=0 OR (acl.grantee<>routine.proowner AND NOT (
+          pg_catalog.pg_get_userbyid(acl.grantee)='northstar_runtime'
+          AND acl.privilege_type='EXECUTE' AND NOT acl.is_grantable
+        ))
+     ))
+   AND (SELECT pg_catalog.bool_and(
+          pg_catalog.has_table_privilege('northstar_runtime',relation,'SELECT')
+          AND NOT pg_catalog.has_table_privilege('northstar_runtime',relation,
+                                                 'INSERT,UPDATE,DELETE,TRUNCATE'))
+          FROM pg_catalog.unnest(ARRAY['public.vcards','public.private_xml']) relation)
+  FROM pg_catalog.pg_proc routine
+ WHERE routine.oid IN (
+   'public.northstar_private_xml_store(uuid,text[],text[],text[],bigint)'::pg_catalog.regprocedure,
+   'public.northstar_vcard_store(uuid,text,text)'::pg_catalog.regprocedure,
+   'public.northstar_vcard_lock(uuid)'::pg_catalog.regprocedure);
+PSQL
+)
+[[ "$profile_storage_acl_ok" == 't' ]] \
+  || fail '0221 vCard and private XML capabilities are not pinned definers, or a profile storage table is still writable'
+for profile_storage_relation in vcards private_xml; do
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime raw $profile_storage_relation insertion" \
+    "INSERT INTO public.$profile_storage_relation DEFAULT VALUES"
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime raw $profile_storage_relation update" \
+    "UPDATE public.$profile_storage_relation SET user_id=user_id WHERE false"
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime raw $profile_storage_relation deletion" \
+    "DELETE FROM public.$profile_storage_relation WHERE false"
+  for profile_storage_lock_strength in 'KEY SHARE' 'SHARE' 'UPDATE'; do
+    expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+      "runtime direct $profile_storage_relation FOR $profile_storage_lock_strength" \
+      "SELECT 1 FROM public.$profile_storage_relation WHERE false FOR $profile_storage_lock_strength"
+  done
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime $profile_storage_relation table lock" \
+    "BEGIN; LOCK TABLE public.$profile_storage_relation IN ROW EXCLUSIVE MODE; ROLLBACK"
+done
+control_psql --dbname="$database_name" --quiet <<'PSQL'
+INSERT INTO public.users(id,username,password_hash,is_disabled) VALUES
+  ('11111111-1111-4111-8111-111111112201','northstar_ci_profile_storage_a','ci-only-placeholder',false),
+  ('11111111-1111-4111-8111-111111112202','northstar_ci_profile_storage_d','ci-only-placeholder',true);
+PSQL
+profile_storage_walk_ok=$(psql_as "$runtime_role" "$runtime_password" \
+  --quiet --tuples-only --no-align <<'PSQL'
+BEGIN;
+SELECT public.northstar_private_xml_store('11111111-1111-4111-8111-111111112201',ARRAY['a','b']::text[],ARRAY['x:a','x:a']::text[],ARRAY['<a xmlns=''x:a''>1</a>','<b xmlns=''x:a''>22</b>']::text[],64) IS TRUE
+   AND public.northstar_private_xml_store('11111111-1111-4111-8111-111111112201',ARRAY['a','a']::text[],ARRAY['x:a','x:a']::text[],ARRAY['<a xmlns=''x:a''>1</a>','<a xmlns=''x:a''>1</a>']::text[],64) IS NULL
+   AND public.northstar_private_xml_store('11111111-1111-4111-8111-111111112201',ARRAY[]::text[],ARRAY[]::text[],ARRAY[]::text[],64) IS NULL
+   AND public.northstar_private_xml_store('11111111-1111-4111-8111-111111112201',ARRAY['a']::text[],ARRAY['jabber:iq:private']::text[],ARRAY['<a xmlns=''x:a''>1</a>']::text[],64) IS NULL
+   AND public.northstar_private_xml_store('11111111-1111-4111-8111-111111112201',ARRAY['a']::text[],ARRAY['x:a']::text[],ARRAY[NULL]::text[],64) IS NULL
+   AND public.northstar_private_xml_store('11111111-1111-4111-8111-111111112201',ARRAY['a']::text[],ARRAY['x:a']::text[],ARRAY['<a xmlns=''x:a''>1</a>']::text[],8388609) IS NULL
+   AND public.northstar_private_xml_store('00000000-0000-0000-0000-000000002200',ARRAY['a']::text[],ARRAY['x:a']::text[],ARRAY['<a xmlns=''x:a''>1</a>']::text[],64) IS FALSE
+   AND public.northstar_private_xml_store('11111111-1111-4111-8111-111111112202',ARRAY['a']::text[],ARRAY['x:a']::text[],ARRAY['<a xmlns=''x:a''>1</a>']::text[],64) IS FALSE;
+SELECT pg_catalog.count(*)=2 FROM public.private_xml WHERE user_id='11111111-1111-4111-8111-111111112201';
+SELECT public.northstar_private_xml_store('11111111-1111-4111-8111-111111112201',ARRAY['c']::text[],ARRAY['x:a']::text[],ARRAY['<c xmlns=''x:a''>333333333333333333</c>']::text[],64) IS FALSE
+   AND public.northstar_private_xml_store('11111111-1111-4111-8111-111111112201',ARRAY['a']::text[],ARRAY['x:a']::text[],ARRAY['<a xmlns=''x:a''>4</a>']::text[],64) IS TRUE;
+SELECT public.northstar_vcard_store('11111111-1111-4111-8111-111111112201','<vCard xmlns=''vcard-temp''/>','0123456789abcdef0123456789abcdef01234567') IS TRUE
+   AND public.northstar_vcard_store('11111111-1111-4111-8111-111111112201','<vCard xmlns=''vcard-temp''/>',NULL) IS TRUE
+   AND public.northstar_vcard_store('11111111-1111-4111-8111-111111112201','<vCard xmlns=''vcard-temp''/>','0123456789ABCDEF0123456789ABCDEF01234567') IS NULL
+   AND public.northstar_vcard_store('11111111-1111-4111-8111-111111112201',NULL,NULL) IS NULL
+   AND public.northstar_vcard_store('00000000-0000-0000-0000-000000002200','<vCard xmlns=''vcard-temp''/>',NULL) IS FALSE
+   AND public.northstar_vcard_store('11111111-1111-4111-8111-111111112202','<vCard xmlns=''vcard-temp''/>',NULL) IS FALSE;
+SELECT (SELECT pg_catalog.count(*) FROM public.northstar_vcard_lock('11111111-1111-4111-8111-111111112201'))=1
+   AND (SELECT avatar_hash FROM public.northstar_vcard_lock('11111111-1111-4111-8111-111111112201')) IS NULL
+   AND (SELECT pg_catalog.count(*) FROM public.northstar_vcard_lock('00000000-0000-0000-0000-000000002200'))=0
+   AND (SELECT pg_catalog.count(*) FROM public.northstar_vcard_lock(NULL))=0;
+ROLLBACK;
+PSQL
+)
+[[ "$profile_storage_walk_ok" == $'t\nt\nt\nt\nt' ]] \
+  || fail "0221 runtime vCard and private XML capabilities misbehaved: $profile_storage_walk_ok"
+
 
 
 # Migration 0214: runtime keeps SELECT on mix_participant_identities,

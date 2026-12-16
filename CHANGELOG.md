@@ -642,6 +642,11 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   owner's account lock, and subscription requests need enabled accounts.
   The runtime keeps only read access to the four tables. Upgrade every node
   together.
+- Move XEP-0054 vCards and XEP-0049 private XML storage behind database
+  capabilities (migration 0221). The 8 MiB private storage budget is counted
+  under the same account lock the server already takes, so concurrent writes
+  cannot pass it, and a disabled account's vCard can no longer change. The
+  runtime keeps only read access to both tables. Upgrade every node together.
 - Move XEP-0016 privacy lists, default lists and active selections behind
   database capabilities (migration 0219). The 64-list limit is counted under
   the same account lock the server already takes, so concurrent list

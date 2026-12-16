@@ -3348,6 +3348,33 @@ if [ "$(grep -c '^CREATE FUNCTION ' "$mix_event_migration")" -ne 10 ] \
 fi
 echo "migration 0220 adds the ten MIX event capabilities and checks registered nicks on nick changes"
 
+# Migration 0221 moves every runtime write and lock on XEP-0054 vCards and
+# XEP-0049 private XML behind SECURITY DEFINER capabilities.  It only adds
+# functions; the private XML budget is summed under the owner's users row FOR
+# UPDATE, the lock the runtime takes for it, and may not exceed 8 MiB.
+profile_storage_migration="migrations/0221_profile_storage_capabilities.sql"
+for required_fragment in \
+    'FOR UPDATE OF account;' \
+    'FOR SHARE OF account;' \
+    'OR requested_max_bytes NOT BETWEEN 0 AND 8388608 THEN' \
+    'IF existing_bytes - replaced_bytes + added_bytes > requested_max_bytes THEN' \
+    'FOR UPDATE OF stored;' \
+    "'ALTER FUNCTION %I.%s SECURITY DEFINER SET search_path TO pg_catalog, %I, pg_temp'" \
+    "'REVOKE ALL ON FUNCTION %I.%s FROM PUBLIC'"
+do
+    if ! grep -Fq -- "$required_fragment" "$profile_storage_migration"; then
+        echo "migration 0221 is missing: $required_fragment" >&2
+        exit 1
+    fi
+done
+if [ "$(grep -c '^CREATE FUNCTION ' "$profile_storage_migration")" -ne 3 ] \
+    || [ "$(grep -v '^[[:space:]]*--' "$profile_storage_migration" | grep -c 'FOR KEY SHARE')" -ne 0 ] \
+    || grep -Eiq '^[[:space:]]*(GRANT|TRUNCATE|DROP|CREATE[[:space:]]+(OR[[:space:]]+REPLACE|TABLE|TRIGGER|INDEX))\b|ALTER[[:space:]]+TABLE\b' "$profile_storage_migration"; then
+    echo "migration 0221 must only add the three vCard and private XML capabilities" >&2
+    exit 1
+fi
+echo "migration 0221 adds the three vCard and private XML capabilities"
+
 # Versions 0001-0013 form the published 0.1.0 baseline that predates the 0.2.0
 # development line. They are immutable: SQLx will reject changed content in an
 # existing database, and this repository-side manifest catches the same mistake

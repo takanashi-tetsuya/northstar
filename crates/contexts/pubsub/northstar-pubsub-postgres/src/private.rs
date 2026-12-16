@@ -183,65 +183,41 @@ pub async fn set_private_xml_batch_in_transaction(
     entries: &[PrivateXmlEntry<'_>],
     max_account_bytes: i64,
 ) -> Result<PrivateXmlWriteOutcome> {
-    let existing_bytes: i64 = sqlx::query_scalar(
-        "SELECT COALESCE(SUM(octet_length(xml_data)), 0)::BIGINT FROM private_xml WHERE user_id = $1",
-    )
-    .bind(user_id)
-    .fetch_one(&mut **transaction)
-    .await?;
-    let replaced_bytes: i64 = sqlx::query_scalar(
-        "SELECT COALESCE(SUM(octet_length(xml_data)), 0)::BIGINT
-           FROM private_xml
-          WHERE user_id = $1
-            AND (element_name, element_ns) IN (SELECT * FROM UNNEST($2::TEXT[], $3::TEXT[]))",
-    )
-    .bind(user_id)
-    .bind(
-        entries
-            .iter()
-            .map(|entry| entry.element_name)
-            .collect::<Vec<_>>(),
-    )
-    .bind(
-        entries
-            .iter()
-            .map(|entry| entry.element_ns)
-            .collect::<Vec<_>>(),
-    )
-    .fetch_one(&mut **transaction)
-    .await?;
-    let new_bytes = entries.iter().try_fold(0_i64, |total, entry| {
-        i64::try_from(entry.xml_data.len())
-            .ok()
-            .and_then(|bytes| total.checked_add(bytes))
-    });
-    let Some(projected_bytes) = new_bytes.and_then(|bytes| {
-        existing_bytes
-            .checked_sub(replaced_bytes)
-            .and_then(|remaining| remaining.checked_add(bytes))
-    }) else {
-        return Ok(PrivateXmlWriteOutcome::QuotaExceeded);
-    };
-    if projected_bytes > max_account_bytes {
-        return Ok(PrivateXmlWriteOutcome::QuotaExceeded);
+    // Migration 0221: runtime has no write on private_xml. The capability
+    // retakes the owner's users row FOR UPDATE, the account-wide quota lock
+    // the callers already hold, sums the stored bytes under it and writes
+    // the whole batch or nothing.
+    let stored: Option<bool> =
+        sqlx::query_scalar("SELECT northstar_private_xml_store($1,$2,$3,$4,$5)")
+            .bind(user_id)
+            .bind(
+                entries
+                    .iter()
+                    .map(|entry| entry.element_name)
+                    .collect::<Vec<_>>(),
+            )
+            .bind(
+                entries
+                    .iter()
+                    .map(|entry| entry.element_ns)
+                    .collect::<Vec<_>>(),
+            )
+            .bind(
+                entries
+                    .iter()
+                    .map(|entry| entry.xml_data)
+                    .collect::<Vec<_>>(),
+            )
+            .bind(max_account_bytes)
+            .fetch_one(&mut **transaction)
+            .await?;
+    match stored {
+        Some(true) => Ok(PrivateXmlWriteOutcome::Stored),
+        // The callers verified the owner under the same lock, so FALSE is
+        // the quota.
+        Some(false) => Ok(PrivateXmlWriteOutcome::QuotaExceeded),
+        None => anyhow::bail!("private XML store rejected the batch as invalid"),
     }
-
-    for entry in entries {
-        sqlx::query(
-            "INSERT INTO private_xml (user_id, element_name, element_ns, xml_data)
-             VALUES ($1, $2, $3, $4)
-             ON CONFLICT (user_id, element_name, element_ns)
-             DO UPDATE SET xml_data = EXCLUDED.xml_data",
-        )
-        .bind(user_id)
-        .bind(entry.element_name)
-        .bind(entry.element_ns)
-        .bind(entry.xml_data)
-        .execute(&mut **transaction)
-        .await?;
-    }
-
-    Ok(PrivateXmlWriteOutcome::Stored)
 }
 
 /// Atomically makes a legacy XEP-0048/XEP-0049 bookmark document and its

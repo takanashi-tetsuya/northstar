@@ -1593,6 +1593,25 @@ that one migrator-only module exactly. The runtime still parses and evaluates
 the lists and decides which resources a default change or removal conflicts
 with.
 
+[Migration `0221`](../migrations/0221_profile_storage_capabilities.sql) moves the XEP-0054
+`vcards` table and the XEP-0049 `private_xml` table behind three runtime
+capabilities, and the runtime keeps only `SELECT` on both.
+`northstar_private_xml_store` checks the batch (1 to 65,536 distinct elements,
+names up to 255 bytes, namespaces up to 1,024 bytes and never
+`jabber:iq:private`), takes the owner's `users` row `FOR UPDATE`, the
+account-wide lock the runtime already takes for the same budget, sums the
+stored bytes under it and writes the whole batch or nothing; the budget the
+runtime passes may not exceed 8 MiB, so a store that skipped the runtime's
+lock still waits for a concurrent one and counts its bytes.
+`northstar_vcard_store` takes the owner's row `FOR SHARE`, as the authorized
+profile mutation does, needs an enabled account and stores only a missing or
+40-digit lowercase hex avatar hash; `northstar_vcard_lock` replaces the
+runtime's `FOR UPDATE` read of the stored vCard. The XEP-0227 import connects
+with the migration role, which owns the tables, and keeps its two inserts; the
+row-lock gate lists them exactly for that migrator-only module. The runtime
+still validates the XML, renders the vCard and its avatar projection, and
+orders the PEP avatar publication around the vCard write.
+
 The administrator checks of migrations `0201`, `0202`, `0209` and `0210` compare the
 actor the caller passes. Runtime can read administrator ids from `users`, so the checks
 stop caller mistakes but not a compromised runtime.

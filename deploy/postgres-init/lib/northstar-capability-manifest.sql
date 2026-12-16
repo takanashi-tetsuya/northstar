@@ -14,7 +14,7 @@ CREATE TEMPORARY TABLE northstar_capability_manifest (
   workload pg_catalog.text NOT NULL
     CHECK (workload IN ('runtime','storage','command','private')),
   origin pg_catalog.text NOT NULL
-    CHECK (origin IN ('baseline-0111','0112','0113','0114','0126','0127','0128','0131','0144','0145','0146','0149','0150','0151','0153','0154','0155','0156','0157','0161','0162','0170','0171','0173','0174','0175','0176','0177','0178','0179','0180','0181','0182','0183','0184','0185','0187','0188','0193','0194','0196','0197','0198','0200','0201','0202','0203','0204','0206','0208','0209','0210','0211','0212','0213','0214','0215','0216','0217','0218','0219','0220'))
+    CHECK (origin IN ('baseline-0111','0112','0113','0114','0126','0127','0128','0131','0144','0145','0146','0149','0150','0151','0153','0154','0155','0156','0157','0161','0162','0170','0171','0173','0174','0175','0176','0177','0178','0179','0180','0181','0182','0183','0184','0185','0187','0188','0193','0194','0196','0197','0198','0200','0201','0202','0203','0204','0206','0208','0209','0210','0211','0212','0213','0214','0215','0216','0217','0218','0219','0220','0221'))
 );
 
 INSERT INTO pg_temp.northstar_capability_manifest(signature,workload,origin)
@@ -574,7 +574,10 @@ VALUES
   ('northstar_mix_presence_lock(uuid)','runtime','0220'),
   ('northstar_mix_presence_expire(timestamptz,int4)','runtime','0220'),
   ('northstar_mix_message_lock(uuid,text)','runtime','0220'),
-  ('northstar_mix_message_tombstone(uuid,text,text,text)','runtime','0220');
+  ('northstar_mix_message_tombstone(uuid,text,text,text)','runtime','0220'),
+  ('northstar_private_xml_store(uuid,text[],text[],text[],int8)','runtime','0221'),
+  ('northstar_vcard_store(uuid,text,text)','runtime','0221'),
+  ('northstar_vcard_lock(uuid)','runtime','0221');
 
 -- Complete, positive table-level privilege manifest for the runtime login.
 -- Every final public application table (plus sqlx's ledger) appears exactly
@@ -617,14 +620,14 @@ VALUES
   ('muc_affiliations',TRUE,FALSE,FALSE,FALSE,'0004'),
   ('muc_messages',TRUE,FALSE,FALSE,FALSE,'0004'),
   ('upload_slots',FALSE,FALSE,FALSE,FALSE,'0005'),
-  ('vcards',TRUE,TRUE,TRUE,TRUE,'0006'),
+  ('vcards',TRUE,FALSE,FALSE,FALSE,'0006'),
   ('push_subscriptions',TRUE,FALSE,FALSE,FALSE,'0007'),
   ('federated_presence_pending',TRUE,FALSE,FALSE,FALSE,'0008'),
   ('invitation_tokens',TRUE,FALSE,FALSE,FALSE,'0009'),
   ('abuse_reports',TRUE,FALSE,FALSE,FALSE,'0009'),
   ('abuse_report_evidence',TRUE,FALSE,FALSE,FALSE,'0009'),
   ('abuse_appeals',TRUE,FALSE,FALSE,FALSE,'0009'),
-  ('private_xml',TRUE,TRUE,TRUE,TRUE,'0012'),
+  ('private_xml',TRUE,FALSE,FALSE,FALSE,'0012'),
   ('pep_nodes',TRUE,FALSE,FALSE,FALSE,'0013'),
   ('pubsub_nodes',TRUE,FALSE,FALSE,FALSE,'0014'),
   ('pubsub_items',TRUE,FALSE,FALSE,FALSE,'0014'),

@@ -217,7 +217,9 @@ NON_RUNTIME_WRITES: dict[str, tuple[str, dict[str, int]]] = {
             "INSERT pep_items": 1,
             "INSERT pep_nodes": 1,
             "INSERT pep_subscriptions": 1,
+            "INSERT private_xml": 1,
             "INSERT users": 1,
+            "INSERT vcards": 1,
         },
     ),
     "crates/contexts/workflows/northstar-workflows/src/account_lifecycle/break_glass.rs": (

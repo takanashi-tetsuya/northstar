@@ -779,6 +779,14 @@ for privacy_capability in 'SELECT northstar_privacy_active_session_select($1,$2,
   require_module_literal crates/contexts/roster/northstar-roster-postgres/src/privacy/active_selection.rs "$privacy_capability" \
     'active privacy selection does not use the selection capability'
 done
+# Migration 0221: vCards and private XML change only through the capabilities
+# that check the owner and sum the private XML budget under the owner lock.
+require_module_literal crates/contexts/pubsub/northstar-pubsub-postgres/src/private.rs 'SELECT northstar_private_xml_store($1,$2,$3,$4,$5)' \
+  'private XML storage does not use the private XML capability'
+require_module_literal crates/contexts/workflows/northstar-workflows/src/profile.rs 'SELECT northstar_vcard_store($1,$2,$3)' \
+  'vCard storage does not use the vCard capability'
+require_module_literal crates/contexts/workflows/northstar-workflows/src/profile.rs 'SELECT payload,avatar_hash FROM northstar_vcard_lock($1)' \
+  'locked vCard read does not use the vCard lock capability'
 require_module_literal crates/contexts/auth/northstar-auth-postgres/src/omemo_recovery.rs 'SELECT northstar_omemo_recovery_consume($1,$2,$3,$4,$5,$6)' \
   'OMEMO recovery consume does not use its typed capability'
 require_literal "$project_dir/migrations/0178_omemo_recovery_capabilities.sql" \

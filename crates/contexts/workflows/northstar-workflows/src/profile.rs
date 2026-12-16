@@ -649,8 +649,10 @@ async fn vcard_in_transaction(
     user_id: Uuid,
     lock: bool,
 ) -> Result<StoredVCard> {
+    // Migration 0221: runtime has no UPDATE on vcards; the locked read goes
+    // through the capability.
     let sql = if lock {
-        "SELECT payload,avatar_hash FROM vcards WHERE user_id=$1 FOR UPDATE"
+        "SELECT payload,avatar_hash FROM northstar_vcard_lock($1)"
     } else {
         "SELECT payload,avatar_hash FROM vcards WHERE user_id=$1"
     };
@@ -676,19 +678,20 @@ async fn upsert_vcard_in_transaction(
     payload: &str,
     avatar_hash: Option<&str>,
 ) -> Result<()> {
-    sqlx::query(
-        "INSERT INTO vcards(user_id,payload,avatar_hash) VALUES($1,$2,$3)
-         ON CONFLICT(user_id) DO UPDATE
-            SET payload=EXCLUDED.payload,
-                avatar_hash=EXCLUDED.avatar_hash,
-                updated_at=clock_timestamp()",
-    )
-    .bind(user_id)
-    .bind(payload)
-    .bind(avatar_hash)
-    .execute(&mut **transaction)
-    .await?;
-    Ok(())
+    // Migration 0221: the capability retakes the owner's users row FOR SHARE,
+    // which the authorized profile mutation already holds, and refuses a
+    // disabled owner or a malformed avatar hash.
+    let stored: Option<bool> = sqlx::query_scalar("SELECT northstar_vcard_store($1,$2,$3)")
+        .bind(user_id)
+        .bind(payload)
+        .bind(avatar_hash)
+        .fetch_one(&mut **transaction)
+        .await?;
+    match stored {
+        Some(true) => Ok(()),
+        Some(false) => anyhow::bail!("vCard owner is no longer an enabled account"),
+        None => anyhow::bail!("vCard store rejected the payload or avatar hash"),
+    }
 }
 
 async fn avatar_node_compatible(

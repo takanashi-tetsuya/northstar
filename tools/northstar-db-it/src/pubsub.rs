@@ -4,3 +4,4 @@ mod integration;
 mod node_capabilities;
 mod notification_admission;
 mod pep_capabilities;
+mod profile_storage_capabilities;

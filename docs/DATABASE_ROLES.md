@@ -1406,6 +1406,24 @@ machine, the presence envelopes it stores, blocking and privacy decisions,
 MIX membership, and whether a federated sender's domain is the authenticated
 peer's.
 
+[Migration `0213`](../migrations/0213_api_idempotency_capabilities.sql) moves
+`api_idempotency_records` and `api_idempotency_capacity` behind twelve runtime
+capabilities, and the runtime keeps only `SELECT` on both.
+`northstar_api_idempotency_admit` takes the capacity row `FOR UPDATE SKIP
+LOCKED` and answers `busy` without waiting, purges the scope's and principal's
+expired records, locks the scope's records `FOR UPDATE SKIP LOCKED` and
+answers `in_progress` for one another transaction holds, and counts and
+inserts under the capacity lock it keeps until commit; the limits of 32
+started and 128 live records per principal and 100000 records in the cluster
+are fixed in the function. Lease recovery, replay re-keying, renewal, the
+anti-abuse marker, yield, abandon, session and actor binding, completion and
+bounded cleanup each have their own capability, and every write after
+admission checks the lease token. The keyed hashes, the encryption of
+replays, the constant-time comparison of the stored fingerprint, method,
+route, principal kind and actor, the invitation and login replay checks and
+the password-change replay lookup stay in the runtime. The command
+capabilities of `0153`, `0154` and `0156` keep their own admission.
+
 The administrator checks of migrations `0201`, `0202`, `0209` and `0210` compare the
 actor the caller passes. Runtime can read administrator ids from `users`, so the checks
 stop caller mistakes but not a compromised runtime.

@@ -3111,6 +3111,34 @@ if [ "$(grep -c '^CREATE FUNCTION ' "$roster_presence_migration")" -ne 17 ] \
 fi
 echo "migration 0212 adds the seventeen roster and presence capabilities"
 
+# Migration 0213 moves every runtime write and row lock on API idempotency
+# records and the admission capacity row behind capabilities. Admission keeps
+# the non-waiting capacity lock, and its limits are fixed in the migration.
+api_idempotency_migration="migrations/0213_api_idempotency_capabilities.sql"
+for required_fragment in \
+    'FROM api_idempotency_capacity capacity' \
+    'FOR UPDATE SKIP LOCKED;' \
+    'IF active_count >= 32 THEN' \
+    'IF active_count >= 128 OR capacity_count >= 100000 THEN' \
+    'ON CONFLICT (scope_hash) DO NOTHING' \
+    'AND reservation.attempts < 1000' \
+    'EXCEPTION WHEN unique_violation THEN' \
+    "'ALTER FUNCTION %I.%s SECURITY DEFINER SET search_path TO pg_catalog, %I, pg_temp'" \
+    "'REVOKE ALL ON FUNCTION %I.%s FROM PUBLIC'"
+do
+    if ! grep -Fq -- "$required_fragment" "$api_idempotency_migration"; then
+        echo "migration 0213 is missing: $required_fragment" >&2
+        exit 1
+    fi
+done
+if [ "$(grep -c '^CREATE FUNCTION ' "$api_idempotency_migration")" -ne 12 ] \
+    || grep -q '^CREATE OR REPLACE FUNCTION ' "$api_idempotency_migration" \
+    || grep -Eiq '^[[:space:]]*(GRANT|TRUNCATE|DROP|CREATE[[:space:]]+(TABLE|TRIGGER|INDEX))\b|ALTER[[:space:]]+TABLE\b' "$api_idempotency_migration"; then
+    echo "migration 0213 must only add the twelve API idempotency capabilities" >&2
+    exit 1
+fi
+echo "migration 0213 adds the API idempotency capabilities"
+
 # Versions 0001-0013 form the published 0.1.0 baseline that predates the 0.2.0
 # development line. They are immutable: SQLx will reject changed content in an
 # existing database, and this repository-side manifest catches the same mistake

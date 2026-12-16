@@ -6733,6 +6733,119 @@ PSQL
 [[ "$governance_export_lease_walk_ok" == $'t\nt\nt\nt\nt\nt\nt' ]] \
   || fail "0210 runtime export lease capabilities misbehaved: $governance_export_lease_walk_ok"
 
+# Migration 0213: runtime keeps SELECT on api_idempotency_records and
+# api_idempotency_capacity and admits, leases, completes and purges records
+# only through twelve pinned capabilities.  Every probe runs as runtime inside
+# BEGIN ... ROLLBACK.
+api_idempotency_acl_ok=$(control_psql --dbname="$database_name" \
+  --tuples-only --no-align <<'PSQL'
+SELECT pg_catalog.count(*)=12
+   AND pg_catalog.bool_and(
+     routine.prosecdef
+     AND pg_catalog.pg_get_userbyid(routine.proowner)='northstar_migrator'
+     AND routine.proconfig=ARRAY['search_path=pg_catalog, public, pg_temp']::pg_catalog.text[]
+     AND routine.provolatile='v'
+     AND pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
+     AND NOT EXISTS (
+       SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
+        WHERE acl.grantee=0 OR (acl.grantee<>routine.proowner AND NOT (
+          pg_catalog.pg_get_userbyid(acl.grantee)='northstar_runtime'
+          AND acl.privilege_type='EXECUTE' AND NOT acl.is_grantable
+        ))
+     ))
+   AND (SELECT pg_catalog.bool_and(
+          pg_catalog.has_table_privilege('northstar_runtime',relation,'SELECT')
+          AND NOT pg_catalog.has_table_privilege('northstar_runtime',relation,
+                                                 'INSERT,UPDATE,DELETE,TRUNCATE'))
+          FROM pg_catalog.unnest(ARRAY[
+            'public.api_idempotency_records',
+            'public.api_idempotency_capacity']) relation)
+  FROM pg_catalog.pg_proc routine
+ WHERE routine.oid IN (
+   'public.northstar_api_idempotency_admit(bytea,bytea,bytea,bytea,bytea,text,uuid,text,text,text,uuid,int8,int8)'::pg_catalog.regprocedure,
+   'public.northstar_api_idempotency_lease_recover(uuid,int8,bytea,bytea,bytea,text)'::pg_catalog.regprocedure,
+   'public.northstar_api_idempotency_replay_rekey(uuid,bytea,bytea,bytea,bytea,bytea,text,bytea,bytea)'::pg_catalog.regprocedure,
+   'public.northstar_api_idempotency_lease_renew(uuid,uuid,int8)'::pg_catalog.regprocedure,
+   'public.northstar_api_idempotency_reservation_resume(uuid,uuid,int8)'::pg_catalog.regprocedure,
+   'public.northstar_api_idempotency_guard_mark(uuid,uuid)'::pg_catalog.regprocedure,
+   'public.northstar_api_idempotency_lease_yield(uuid,uuid)'::pg_catalog.regprocedure,
+   'public.northstar_api_idempotency_lease_abandon(uuid,uuid)'::pg_catalog.regprocedure,
+   'public.northstar_api_idempotency_session_bind(uuid,uuid,uuid,bytea,int8,timestamptz)'::pg_catalog.regprocedure,
+   'public.northstar_api_idempotency_actor_bind(uuid,uuid,uuid)'::pg_catalog.regprocedure,
+   'public.northstar_api_idempotency_complete(uuid,uuid,int2,text,bytea,bytea,int8,uuid)'::pg_catalog.regprocedure,
+   'public.northstar_api_idempotency_purge_expired(int8)'::pg_catalog.regprocedure);
+PSQL
+)
+[[ "$api_idempotency_acl_ok" == 't' ]] \
+  || fail '0213 idempotency capabilities are not pinned definers, or an idempotency table is still writable'
+for api_idempotency_relation in api_idempotency_records:id \
+  api_idempotency_capacity:active_records; do
+  api_idempotency_column=${api_idempotency_relation#*:}
+  api_idempotency_relation=${api_idempotency_relation%%:*}
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime raw $api_idempotency_relation insertion" \
+    "INSERT INTO public.$api_idempotency_relation DEFAULT VALUES"
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime raw $api_idempotency_relation update" \
+    "UPDATE public.$api_idempotency_relation SET $api_idempotency_column=$api_idempotency_column WHERE false"
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime raw $api_idempotency_relation deletion" \
+    "DELETE FROM public.$api_idempotency_relation WHERE false"
+  for api_idempotency_row_lock_strength in 'KEY SHARE' 'SHARE' 'UPDATE'; do
+    expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+      "runtime direct $api_idempotency_relation FOR $api_idempotency_row_lock_strength" \
+      "SELECT 1 FROM public.$api_idempotency_relation WHERE false FOR $api_idempotency_row_lock_strength"
+  done
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime $api_idempotency_relation table lock" \
+    "BEGIN; LOCK TABLE public.$api_idempotency_relation IN ROW EXCLUSIVE MODE; ROLLBACK"
+done
+api_idempotency_walk_ok=$(psql_as "$runtime_role" "$runtime_password" \
+  --quiet --tuples-only --no-align <<'PSQL'
+BEGIN;
+SELECT outcome='acquired'
+   AND pg_catalog.set_config('northstar_role_ci.record',record_id::text,true) IS NOT NULL
+   AND pg_catalog.set_config('northstar_role_ci.token',lease_token::text,true) IS NOT NULL
+  FROM public.northstar_api_idempotency_admit(
+    decode(repeat('e1',32),'hex'),NULL,decode(repeat('e2',32),'hex'),NULL,
+    decode(repeat('e3',32),'hex'),'0123456789abcdef',NULL,'anonymous','POST',
+    '/api/v1/role-ci',gen_random_uuid(),60,3600);
+SELECT NOT EXISTS (SELECT 1 FROM public.northstar_api_idempotency_admit(
+         decode(repeat('e1',31),'hex'),NULL,decode(repeat('e2',32),'hex'),NULL,
+         decode(repeat('e3',32),'hex'),'0123456789abcdef',NULL,'anonymous','POST',
+         '/api/v1/role-ci',gen_random_uuid(),60,3600))
+   AND NOT EXISTS (SELECT 1 FROM public.northstar_api_idempotency_admit(
+         decode(repeat('e1',32),'hex'),NULL,decode(repeat('e2',32),'hex'),NULL,
+         decode(repeat('e3',32),'hex'),'0123456789abcdef',NULL,'anonymous','POST',
+         '/api/v1/role-ci',gen_random_uuid(),301,3600));
+SELECT public.northstar_api_idempotency_lease_renew(record_id,gen_random_uuid(),60) IS FALSE
+   AND public.northstar_api_idempotency_lease_renew(record_id,lease_token,60) IS TRUE
+   AND public.northstar_api_idempotency_guard_mark(record_id,lease_token) IS TRUE
+   AND public.northstar_api_idempotency_reservation_resume(record_id,lease_token,301) IS NULL
+  FROM (SELECT pg_catalog.current_setting('northstar_role_ci.record')::uuid AS record_id,
+               pg_catalog.current_setting('northstar_role_ci.token')::uuid AS lease_token) walk;
+SELECT public.northstar_api_idempotency_complete(
+         record_id,lease_token,200::int2,'0123456789abcdef',decode(repeat('00',12),'hex'),
+         '\x00'::bytea,3600,NULL) IS TRUE
+   AND public.northstar_api_idempotency_lease_abandon(record_id,lease_token) IS FALSE
+  FROM (SELECT pg_catalog.current_setting('northstar_role_ci.record')::uuid AS record_id,
+               pg_catalog.current_setting('northstar_role_ci.token')::uuid AS lease_token) walk;
+SELECT (SELECT outcome='existing' AND record_id=pg_catalog.current_setting('northstar_role_ci.record')::uuid
+          FROM public.northstar_api_idempotency_admit(
+            decode(repeat('e1',32),'hex'),NULL,decode(repeat('e2',32),'hex'),NULL,
+            decode(repeat('e3',32),'hex'),'0123456789abcdef',NULL,'anonymous','POST',
+            '/api/v1/role-ci',gen_random_uuid(),60,3600))
+   AND public.northstar_api_idempotency_purge_expired(0) IS NULL
+   AND public.northstar_api_idempotency_purge_expired(10) >= 0;
+ROLLBACK;
+PSQL
+)
+[[ "$api_idempotency_walk_ok" == $'t\nt\nt\nt\nt' ]] \
+  || fail "0213 runtime idempotency capabilities misbehaved: $api_idempotency_walk_ok"
+
 
 # Migration 0211: runtime keeps SELECT on mix_channels, mix_channel_roles,
 # mix_allowed, mix_banned, mix_invitations and mix_muc_mirrors and writes or

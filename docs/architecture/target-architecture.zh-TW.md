@@ -305,7 +305,7 @@ S34 後（[工程結構藍圖](engineering-structure.zh-TW.md) 5.30）：`Server
 - S70 後（5.66）：`cluster_muc_occupancies` 只經 typed capability 寫入與加鎖，MUC 的表全部完成。
 - S71 後（5.67）：`pep_nodes`、`pep_items` 與 `pep_subscriptions` 只經 typed capability 寫入與加鎖；0207 依審查讓插入訂閱自己取節點的 audience advisory lock；下一片是 PubSub 核心 7 張表（0208），之後是事件 outbox 5 張表（0209）。
 - S72 後（5.68）：`abuse_reports`、`abuse_report_evidence` 與 `abuse_appeals` 只經 typed capability 寫入與加鎖；反濫用剩下 actor 狀態與 PoW 挑戰、訊息准入、金鑰部署與 `audit_log`。
-- S73 後（5.69）：帳號保存政策、legal hold 與六張目標表，以及治理匯出租約與匯出顯示截止點，只經 typed capability 寫入；API 冪等與操作日誌接著分片。
+- S73 後（5.69）：帳號保存政策、legal hold 與六張目標表，治理匯出租約與匯出顯示截止點，以及 API 冪等紀錄與准入容量，只經 typed capability 寫入；API 操作日誌接著分片。
 - S74 後（5.70）：MIX 頻道一族 6 張表（頻道、角色、允許與封鎖清單、邀請、MUC 鏡像）只經 typed capability 寫入與加鎖；MIX 剩下參與者與身分、`mix_events`、投遞與 PAM。
 
 ## 5. 遷移順序
@@ -363,7 +363,7 @@ S34 後（[工程結構藍圖](engineering-structure.zh-TW.md) 5.30）：`Server
 | S70 資料庫角色分權：叢集 MUC 第二片之二（G） | 把叢集 MUC occupancy 的寫入與加鎖讀取移到 typed capability，由函式強制持久 affiliation、房間設定與容量、已配置的 occupancy epoch、精確列與擁有節點，以及整房撤銷所需的操作紀錄 | migration 0204 只新增函式，grant reconciliation 收回 runtime 對這張表的寫入權限，全部節點一起升級；0205 依審查讓加入鎖住房間再計算容量、設定套用撤銷 outcast；角色 CI 與 db-it 有負向測試；全部門禁與完整 CI 通過。已完成（WP-915、WP-916，見[工程結構藍圖](engineering-structure.zh-TW.md) 5.66） |
 | S71 資料庫角色分權：PubSub／PEP 第一片（G） | 把 PEP 節點、項目與訂閱的寫入與加鎖讀取移到 typed capability，由函式強制啟用中的擁有者、節點設定的保存與 `max_items` 裁剪、與 JID localpart 相符的綁定帳號、每個節點的訂閱上限，以及由名冊推導的訂閱撤銷 | migration 0206 只新增函式，0207 依審查讓插入訂閱自己取節點的 audience advisory lock，grant reconciliation 收回 runtime 對這三張表的寫入權限，全部節點一起升級；節點與儲存配額、存取判定仍在 runtime；角色 CI 與 db-it 有負向測試；全部門禁與完整 CI 通過。已完成（WP-917、WP-918，見[工程結構藍圖](engineering-structure.zh-TW.md) 5.67） |
 | S72 資料庫角色分權：反濫用第一片（G） | 把檢舉、證據與申訴的寫入與加鎖讀取移到 typed capability，由函式強制啟用中的檢舉者與申訴者、從檢舉者看得到的封存列推導證據、審核的狀態轉移與每次嘗試的稽核，以及兩個陳述式的清除 | migration 0208 只新增函式，grant reconciliation 收回 runtime 對這三張表的寫入權限，全部節點一起升級；解析 stanza 與證據和被檢舉 JID 的關聯仍在 runtime；角色 CI 與 db-it 有負向與鎖等待測試；全部門禁與資料庫測試通過 |
-| S73 資料庫角色分權：保存政策與 legal hold 第一片（G） | 把帳號保存政策、legal hold 與其六張目標表的寫入移到 typed capability，由函式強制本人或管理員才能修改保存政策、非管理員不能延長、啟用中的管理員才能建立 legal hold、對被保全列與範圍主體的加鎖，以及全部目標一次寫入 | migration 0209 只新增函式，grant reconciliation 收回 runtime 對這八張表的寫入權限，全部節點一起升級；天數上下限、文字與目標格式與稽核紀錄仍在 runtime；角色 CI 與 db-it 有負向、鎖等待與單一贏家測試；治理匯出租約與顯示截止點由 0210 移入（WP-961）；全部門禁與完整 CI 通過。已完成（WP-960，見[工程結構藍圖](engineering-structure.zh-TW.md) 5.69） |
+| S73 資料庫角色分權：保存政策與 legal hold 第一片（G） | 把帳號保存政策、legal hold 與其六張目標表的寫入移到 typed capability，由函式強制本人或管理員才能修改保存政策、非管理員不能延長、啟用中的管理員才能建立 legal hold、對被保全列與範圍主體的加鎖，以及全部目標一次寫入 | migration 0209 只新增函式，grant reconciliation 收回 runtime 對這八張表的寫入權限，全部節點一起升級；天數上下限、文字與目標格式與稽核紀錄仍在 runtime；角色 CI 與 db-it 有負向、鎖等待與單一贏家測試；治理匯出租約與顯示截止點由 0210 移入（WP-961），API 冪等紀錄與准入容量由 0213 移入（WP-962）；全部門禁與完整 CI 通過。已完成（WP-960，見[工程結構藍圖](engineering-structure.zh-TW.md) 5.69） |
 | S74 資料庫角色分權：MIX 第一片（G） | 把 MIX 頻道、角色、允許與封鎖清單、邀請與 MUC 鏡像的寫入與加鎖讀取移到 typed capability，由函式在頻道鎖內強制 revision、凍結狀態與角色、建立者配額、至少一位擁有者、一次性邀請與雙邊擁有者的鏡像 | migration 0211 只新增函式，grant reconciliation 收回 runtime 對這 6 張表的寫入權限，全部節點一起升級；actor 由呼叫端傳入，欄位驗證與聯邦守衛仍在 runtime；角色 CI 與 db-it 有負向與並行測試；全部門禁與完整 CI 通過。已完成（WP-930，見[工程結構藍圖](engineering-structure.zh-TW.md) 5.70） |
 
 與其他計劃的關係：模組化執行計劃的 C1（PubSub）與 C2（MAM）是語義上的重構，在對應上下文搬進新 crate 後於新

@@ -14,7 +14,7 @@ CREATE TEMPORARY TABLE northstar_capability_manifest (
   workload pg_catalog.text NOT NULL
     CHECK (workload IN ('runtime','storage','command','private')),
   origin pg_catalog.text NOT NULL
-    CHECK (origin IN ('baseline-0111','0112','0113','0114','0126','0127','0128','0131','0144','0145','0146','0149','0150','0151','0153','0154','0155','0156','0157','0161','0162','0170','0171','0173','0174','0175','0176','0177','0178','0179','0180','0181','0182','0183','0184','0185','0187','0188','0193','0194','0196','0197','0198','0200','0201','0202','0203','0204','0206','0208','0209','0210','0211','0212'))
+    CHECK (origin IN ('baseline-0111','0112','0113','0114','0126','0127','0128','0131','0144','0145','0146','0149','0150','0151','0153','0154','0155','0156','0157','0161','0162','0170','0171','0173','0174','0175','0176','0177','0178','0179','0180','0181','0182','0183','0184','0185','0187','0188','0193','0194','0196','0197','0198','0200','0201','0202','0203','0204','0206','0208','0209','0210','0211','0212','0213'))
 );
 
 INSERT INTO pg_temp.northstar_capability_manifest(signature,workload,origin)
@@ -471,7 +471,19 @@ VALUES
   ('northstar_pie_import_pending_presence(uuid,uuid,text)','private','0212'),
   ('northstar_pie_import_federated_presence(uuid,text,text)','private','0212'),
   ('northstar_identity_lock_authorization_tables()','private','0212'),
-  ('northstar_identity_rewrite_roster_change(uuid,int8,text,text)','private','0212');
+  ('northstar_identity_rewrite_roster_change(uuid,int8,text,text)','private','0212'),
+  ('northstar_api_idempotency_admit(bytea,bytea,bytea,bytea,bytea,text,uuid,text,text,text,uuid,int8,int8)','runtime','0213'),
+  ('northstar_api_idempotency_lease_recover(uuid,int8,bytea,bytea,bytea,text)','runtime','0213'),
+  ('northstar_api_idempotency_replay_rekey(uuid,bytea,bytea,bytea,bytea,bytea,text,bytea,bytea)','runtime','0213'),
+  ('northstar_api_idempotency_lease_renew(uuid,uuid,int8)','runtime','0213'),
+  ('northstar_api_idempotency_reservation_resume(uuid,uuid,int8)','runtime','0213'),
+  ('northstar_api_idempotency_guard_mark(uuid,uuid)','runtime','0213'),
+  ('northstar_api_idempotency_lease_yield(uuid,uuid)','runtime','0213'),
+  ('northstar_api_idempotency_lease_abandon(uuid,uuid)','runtime','0213'),
+  ('northstar_api_idempotency_session_bind(uuid,uuid,uuid,bytea,int8,timestamptz)','runtime','0213'),
+  ('northstar_api_idempotency_actor_bind(uuid,uuid,uuid)','runtime','0213'),
+  ('northstar_api_idempotency_complete(uuid,uuid,int2,text,bytea,bytea,int8,uuid)','runtime','0213'),
+  ('northstar_api_idempotency_purge_expired(int8)','runtime','0213');
 
 -- Complete, positive table-level privilege manifest for the runtime login.
 -- Every final public application table (plus sqlx's ledger) appears exactly
@@ -570,8 +582,8 @@ VALUES
   ('mix_participant_preferences',TRUE,TRUE,TRUE,TRUE,'0055'),
   ('mix_registered_nicks',TRUE,TRUE,TRUE,TRUE,'0055'),
   ('mix_invitations',TRUE,FALSE,FALSE,FALSE,'0055'),
-  ('api_idempotency_records',TRUE,TRUE,TRUE,TRUE,'0057'),
-  ('api_idempotency_capacity',TRUE,TRUE,TRUE,TRUE,'0057'),
+  ('api_idempotency_records',TRUE,FALSE,FALSE,FALSE,'0057'),
+  ('api_idempotency_capacity',TRUE,FALSE,FALSE,FALSE,'0057'),
   ('api_operation_journal',TRUE,TRUE,TRUE,TRUE,'0057'),
   ('api_operation_kinds',TRUE,TRUE,TRUE,TRUE,'0058'),
   ('api_operation_targets',TRUE,TRUE,TRUE,TRUE,'0058'),

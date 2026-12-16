@@ -147,138 +147,65 @@ async fn acquire_idempotency_with_lease_in_tx(
     let current_principal_hash = current_principal_hash_array.to_vec();
     let previous_principal_hash = previous_principal_hash.map(|hash| hash.to_vec());
 
-    // This singleton row is the cross-process admission lock. Never wait for
-    // it while holding a pooled connection: a burst of idempotent requests
-    // must not fill the pool with lock waiters and starve unrelated work.
-    // The caller rolls its reservation transaction back immediately on Busy.
-    let capacity_lock: Option<i64> = sqlx::query_scalar(
-        "SELECT active_records FROM api_idempotency_capacity
-         WHERE singleton=TRUE FOR UPDATE SKIP LOCKED",
-    )
-    .fetch_optional(&mut **tx)
-    .await?;
-    if capacity_lock.is_none() {
-        // A skipped row is ordinary contention, while a missing singleton is
-        // loss of the trigger-maintained authority boundary and must fail
-        // hard. This MVCC visibility probe does not wait for a row lock.
-        let authority_exists: bool = sqlx::query_scalar(
-            "SELECT EXISTS(
-                 SELECT 1 FROM api_idempotency_capacity WHERE singleton=TRUE
-             )",
-        )
-        .fetch_one(&mut **tx)
-        .await?;
-        anyhow::ensure!(
-            authority_exists,
-            "API idempotency capacity authority row is missing"
-        );
-        return Ok(IdempotencyAcquire::Busy {
-            retry_after_seconds: 1,
-        });
-    }
-
-    sqlx::query(
-        "DELETE FROM api_idempotency_records
-         WHERE expires_at <= clock_timestamp()
-           AND (scope_hash=$1 OR ($2::bytea IS NOT NULL AND scope_hash=$2))",
+    // Migration 0213: admission runs in one capability. It takes the
+    // cluster-wide capacity row FOR UPDATE SKIP LOCKED (never waiting while
+    // this transaction holds a pooled connection), purges this scope's and
+    // principal's expired records, locks the scope's records without
+    // waiting, and counts and inserts under that same capacity lock. The
+    // caller rolls its reservation transaction back immediately on Busy.
+    let admission = sqlx::query(
+        "SELECT outcome,record_id,lease_token,retry_after
+         FROM northstar_api_idempotency_admit($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)",
     )
     .bind(&current_scope_hash)
     .bind(previous_scope_hash.as_deref())
-    .execute(&mut **tx)
-    .await?;
-    sqlx::query(
-        "DELETE FROM api_idempotency_records
-         WHERE state='started' AND expires_at <= clock_timestamp()
-           AND (principal_hash=$1 OR ($2::bytea IS NOT NULL AND principal_hash=$2))",
-    )
     .bind(&current_principal_hash)
     .bind(previous_principal_hash.as_deref())
-    .execute(&mut **tx)
-    .await?;
-
-    let Some(mut rows) =
-        lock_existing_records(tx, &current_scope_hash, previous_scope_hash.as_deref()).await?
-    else {
-        return Ok(IdempotencyAcquire::InProgress {
-            retry_after_seconds: 1,
-        });
+    .bind(current_request_fingerprint.as_slice())
+    .bind(&keyring.current.id)
+    .bind(request.actor_id)
+    .bind(request.principal_kind.as_str())
+    .bind(request.method)
+    .bind(request.route)
+    .bind(request.request_id)
+    .bind(lease_seconds)
+    .bind(request.ttl_seconds)
+    .fetch_optional(&mut **tx)
+    .await?
+    .context("idempotency admission rejected its parameters")?;
+    let retry_after = || {
+        admission
+            .get::<Option<i64>, _>("retry_after")
+            .and_then(|seconds| u64::try_from(seconds).ok())
+            .unwrap_or(1)
     };
-    if rows.len() > 1 {
-        return Ok(IdempotencyAcquire::RotationConflict);
-    }
-    let row = if let Some(row) = rows.pop() {
-        row
-    } else {
-        let unfinished: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM api_idempotency_records
-             WHERE state='started' AND expires_at > clock_timestamp()
-               AND (principal_hash=$1 OR ($2::bytea IS NOT NULL AND principal_hash=$2))
-               AND ($3::uuid IS NOT NULL OR ownership_actor_id IS NULL)",
-        )
-        .bind(&current_principal_hash)
-        .bind(previous_principal_hash.as_deref())
-        .bind(request.actor_id)
-        .fetch_one(&mut **tx)
-        .await?;
-        if unfinished >= MAX_STARTED_PER_PRINCIPAL {
-            return Ok(IdempotencyAcquire::CapacityLimited {
-                retry_after_seconds: 30,
-            });
+    let record_id: Option<Uuid> = admission.get("record_id");
+    let row = match admission.get::<String, _>("outcome").as_str() {
+        "busy" => {
+            return Ok(IdempotencyAcquire::Busy {
+                retry_after_seconds: retry_after(),
+            })
         }
-        let principal_records: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM api_idempotency_records
-             WHERE expires_at > clock_timestamp()
-               AND (principal_hash=$1 OR ($2::bytea IS NOT NULL AND principal_hash=$2))
-               AND ($3::uuid IS NOT NULL OR ownership_actor_id IS NULL)",
-        )
-        .bind(&current_principal_hash)
-        .bind(previous_principal_hash.as_deref())
-        .bind(request.actor_id)
-        .fetch_one(&mut **tx)
-        .await?;
-        let global_records: i64 = sqlx::query_scalar(
-            "SELECT active_records FROM api_idempotency_capacity WHERE singleton=TRUE",
-        )
-        .fetch_one(&mut **tx)
-        .await?;
-        if principal_records >= MAX_RECORDS_PER_PRINCIPAL || global_records >= MAX_GLOBAL_RECORDS {
-            return Ok(IdempotencyAcquire::CapacityLimited {
-                retry_after_seconds: 60,
-            });
+        "authority_missing" => anyhow::bail!("API idempotency capacity authority row is missing"),
+        "in_progress" => {
+            return Ok(IdempotencyAcquire::InProgress {
+                retry_after_seconds: retry_after(),
+            })
         }
-        let id = Uuid::new_v4();
-        let request_id = request.request_id;
-        let lease_token = Uuid::new_v4();
-        let inserted = sqlx::query(
-            "INSERT INTO api_idempotency_records
-             (id,scope_hash,principal_hash,scope_key_id,request_actor_id,ownership_actor_id,principal_kind,method,route,
-              request_fingerprint,request_id,state,lease_token,lease_expires_at,expires_at)
-             VALUES($1,$2,$3,$4,$5,$5,$6,$7,$8,$9,$10,'started',$11,
-                    clock_timestamp()+($12*INTERVAL '1 second'),
-                    clock_timestamp()+(LEAST($13,$14)*INTERVAL '1 second'))
-             ON CONFLICT(scope_hash) DO NOTHING
-             RETURNING *",
-        )
-        .bind(id)
-        .bind(&current_scope_hash)
-        .bind(&current_principal_hash)
-        .bind(&keyring.current.id)
-        .bind(request.actor_id)
-        .bind(request.principal_kind.as_str())
-        .bind(request.method)
-        .bind(request.route)
-        .bind(current_request_fingerprint.as_slice())
-        .bind(request_id)
-        .bind(lease_token)
-        .bind(lease_seconds)
-        .bind(request.ttl_seconds)
-        .bind(STARTED_TTL_SECONDS)
-        .fetch_optional(&mut **tx)
-        .await?;
-        if inserted.is_some() {
+        "rotation_conflict" => return Ok(IdempotencyAcquire::RotationConflict),
+        "capacity_limited" => {
+            return Ok(IdempotencyAcquire::CapacityLimited {
+                retry_after_seconds: retry_after(),
+            })
+        }
+        "conflict_vanished" => anyhow::bail!("idempotency conflict row disappeared"),
+        "acquired" => {
+            let lease_token: Uuid = admission
+                .get::<Option<Uuid>, _>("lease_token")
+                .context("acquired idempotency record has no lease token")?;
             return Ok(IdempotencyAcquire::Acquired(IdempotencyLease {
-                record_id: id,
-                request_id,
+                record_id: record_id.context("acquired idempotency record has no id")?,
+                request_id: request.request_id,
                 guard_verified: false,
                 completion_ttl_seconds: request.ttl_seconds,
                 lease_token,
@@ -286,13 +213,15 @@ async fn acquire_idempotency_with_lease_in_tx(
                 request_fingerprint: current_request_fingerprint,
             }));
         }
-        let Some(mut rows) = lock_existing_records(tx, &current_scope_hash, None).await? else {
-            return Ok(IdempotencyAcquire::InProgress {
-                retry_after_seconds: 1,
-            });
-        };
-        anyhow::ensure!(rows.len() == 1, "idempotency conflict row disappeared");
-        rows.pop().expect("length checked")
+        "existing" => {
+            // The capability locked this record for the transaction, so the
+            // plain read sees exactly the row it locked.
+            sqlx::query("SELECT * FROM api_idempotency_records WHERE id=$1")
+                .bind(record_id.context("locked idempotency record has no id")?)
+                .fetch_one(&mut **tx)
+                .await?
+        }
+        other => anyhow::bail!("unknown idempotency admission outcome {other}"),
     };
 
     existing_record_result(
@@ -309,41 +238,6 @@ async fn acquire_idempotency_with_lease_in_tx(
         lease_seconds,
     )
     .await
-}
-
-/// Lock the records of an idempotency scope without waiting, or `None` when
-/// another transaction holds one. A held record belongs to a request whose
-/// mutation transaction is running, so the caller answers in progress; this
-/// caller holds the cluster-wide capacity row, and waiting here would stall
-/// every reservation for that whole transaction. The count is an MVCC probe
-/// that takes no lock.
-async fn lock_existing_records(
-    tx: &mut Transaction<'_, Postgres>,
-    current_scope_hash: &[u8],
-    previous_scope_hash: Option<&[u8]>,
-) -> Result<Option<Vec<sqlx::postgres::PgRow>>> {
-    let rows = sqlx::query(
-        "SELECT * FROM api_idempotency_records
-         WHERE scope_hash=$1 OR ($2::bytea IS NOT NULL AND scope_hash=$2)
-         ORDER BY created_at,id
-         FOR UPDATE SKIP LOCKED",
-    )
-    .bind(current_scope_hash)
-    .bind(previous_scope_hash)
-    .fetch_all(&mut **tx)
-    .await?;
-    let visible: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM api_idempotency_records
-         WHERE scope_hash=$1 OR ($2::bytea IS NOT NULL AND scope_hash=$2)",
-    )
-    .bind(current_scope_hash)
-    .bind(previous_scope_hash)
-    .fetch_one(&mut **tx)
-    .await?;
-    if usize::try_from(visible).unwrap_or(usize::MAX) > rows.len() {
-        return Ok(None);
-    }
-    Ok(Some(rows))
 }
 
 struct ExistingRecordHashes<'a> {
@@ -482,36 +376,24 @@ async fn existing_record_result(
                 replay_aad(id, hashes.current_scope, hashes.current_fingerprint, status),
                 &mut replacement_ciphertext,
             )?;
-            let updated = sqlx::query(
-                "UPDATE api_idempotency_records
-                 SET scope_hash=$2,principal_hash=$3,request_fingerprint=$4,
-                     scope_key_id=$5,response_key_id=$5,
-                     response_nonce=$6,response_ciphertext=$7,updated_at=clock_timestamp()
-                 WHERE id=$1 AND scope_hash=$8 AND request_fingerprint=$9
-                   AND state='completed'",
+            // Migration 0213: the capability answers FALSE when the record
+            // changed since it was read or the new scope is already taken.
+            let rekeyed: Option<bool> = sqlx::query_scalar(
+                "SELECT northstar_api_idempotency_replay_rekey($1,$2,$3,$4,$5,$6,$7,$8,$9)",
             )
             .bind(id)
+            .bind(scope_hash.as_slice())
+            .bind(stored_fingerprint.as_slice())
             .bind(hashes.current_scope.as_slice())
             .bind(hashes.current_principal.as_slice())
             .bind(hashes.current_fingerprint.as_slice())
             .bind(&keyring.current.id)
             .bind(replacement_nonce.as_slice())
             .bind(replacement_ciphertext)
-            .bind(scope_hash.as_slice())
-            .bind(stored_fingerprint.as_slice())
-            .execute(&mut **tx)
-            .await;
-            match updated {
-                Ok(result) if result.rows_affected() == 1 => {}
-                Ok(_) => return Ok(IdempotencyAcquire::RotationConflict),
-                Err(error)
-                    if error
-                        .as_database_error()
-                        .is_some_and(|error| error.code().as_deref() == Some("23505")) =>
-                {
-                    return Ok(IdempotencyAcquire::RotationConflict)
-                }
-                Err(error) => return Err(error.into()),
+            .fetch_one(&mut **tx)
+            .await?;
+            if rekeyed != Some(true) {
+                return Ok(IdempotencyAcquire::RotationConflict);
             }
         }
         return Ok(IdempotencyAcquire::Replay(IdempotentResponse {
@@ -532,26 +414,20 @@ async fn existing_record_result(
                 .unwrap_or(1),
         });
     }
-    let lease_token = Uuid::new_v4();
-    let changed = sqlx::query(
-        "UPDATE api_idempotency_records
-         SET lease_token=$2,lease_expires_at=clock_timestamp()+($3*INTERVAL '1 second'),
-             scope_hash=$4,principal_hash=$5,request_fingerprint=$6,scope_key_id=$7,
-             attempts=attempts+1,updated_at=clock_timestamp()
-         WHERE id=$1 AND state='started' AND lease_expires_at <= clock_timestamp()
-           AND attempts < 1000",
+    // Migration 0213: the capability re-checks state, expiry and the attempt
+    // ceiling under the row lock and chooses the fresh lease token.
+    let lease_token: Uuid = sqlx::query_scalar::<_, Option<Uuid>>(
+        "SELECT northstar_api_idempotency_lease_recover($1,$2,$3,$4,$5,$6)",
     )
     .bind(id)
-    .bind(lease_token)
     .bind(lease_seconds)
     .bind(hashes.current_scope.as_slice())
     .bind(hashes.current_principal.as_slice())
     .bind(hashes.current_fingerprint.as_slice())
     .bind(&keyring.current.id)
-    .execute(&mut **tx)
+    .fetch_one(&mut **tx)
     .await?
-    .rows_affected();
-    anyhow::ensure!(changed == 1, "idempotency lease could not be recovered");
+    .context("idempotency lease could not be recovered")?;
     Ok(IdempotencyAcquire::Acquired(IdempotencyLease {
         record_id: id,
         request_id,

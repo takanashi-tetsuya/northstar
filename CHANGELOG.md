@@ -631,6 +631,13 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   owner's account lock, and subscription requests need enabled accounts.
   The runtime keeps only read access to the four tables. Upgrade every node
   together.
+- Move API idempotency records and the admission capacity row behind
+  database capabilities (migration 0213). Admission still answers busy at once
+  when another request holds the capacity row, and it now counts and inserts
+  under that same lock inside the database, with the per-account and
+  cluster-wide limits fixed there. Every later write to a record checks the
+  request's lease token in the database. The runtime keeps only read access
+  to `api_idempotency_records` and `api_idempotency_capacity`.
 - Clear a banned user's reserved room nickname when a clustered admin batch
   makes them an outcast, as a single-node ban already did.
 - Answer a malformed MIX request with a `bad-request` error. A client's

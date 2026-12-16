@@ -638,6 +638,27 @@ fn embedded_capability_manifest_is_complete_and_partitioned() {
             .unwrap_or_else(|| panic!("roster and presence capability {signature} is absent"));
         assert_eq!(workloads[index], expected);
     }
+    // Migration 0213: the API idempotency capabilities.
+    for signature in [
+        "northstar_api_idempotency_admit(bytea,bytea,bytea,bytea,bytea,text,uuid,text,text,text,uuid,int8,int8)",
+        "northstar_api_idempotency_lease_recover(uuid,int8,bytea,bytea,bytea,text)",
+        "northstar_api_idempotency_replay_rekey(uuid,bytea,bytea,bytea,bytea,bytea,text,bytea,bytea)",
+        "northstar_api_idempotency_lease_renew(uuid,uuid,int8)",
+        "northstar_api_idempotency_reservation_resume(uuid,uuid,int8)",
+        "northstar_api_idempotency_guard_mark(uuid,uuid)",
+        "northstar_api_idempotency_lease_yield(uuid,uuid)",
+        "northstar_api_idempotency_lease_abandon(uuid,uuid)",
+        "northstar_api_idempotency_session_bind(uuid,uuid,uuid,bytea,int8,timestamptz)",
+        "northstar_api_idempotency_actor_bind(uuid,uuid,uuid)",
+        "northstar_api_idempotency_complete(uuid,uuid,int2,text,bytea,bytea,int8,uuid)",
+        "northstar_api_idempotency_purge_expired(int8)",
+    ] {
+        let index = signatures
+            .iter()
+            .position(|candidate| candidate == signature)
+            .unwrap_or_else(|| panic!("API idempotency capability {signature} is absent"));
+        assert_eq!(workloads[index], "runtime");
+    }
     for retired in [
         "northstar_offline_messages_clear()",
         "northstar_personal_archive_lock_table_share()",
@@ -768,6 +789,18 @@ fn embedded_runtime_relation_manifest_is_complete_and_exact() {
         ("abuse_reports", [true, false, false, false], "0009"),
         ("abuse_report_evidence", [true, false, false, false], "0009"),
         ("abuse_appeals", [true, false, false, false], "0009"),
+        // Migration 0213: API idempotency records and the admission
+        // capacity row are SELECT-only.
+        (
+            "api_idempotency_records",
+            [true, false, false, false],
+            "0057",
+        ),
+        (
+            "api_idempotency_capacity",
+            [true, false, false, false],
+            "0057",
+        ),
         // Migration 0210: governance export leases and legal hold export
         // display cutoffs are SELECT-only.
         (
@@ -950,8 +983,8 @@ fn embedded_migration_ledger_is_complete_and_preserves_intentional_gaps() {
     // The ledger has one intentional historical gap (0021).  Keep this
     // assertion exact so adding a migration requires reviewing both the
     // embedded capability manifest and its attestation expectation.
-    assert_eq!(manifest.versions.last(), Some(&212));
-    assert_eq!(manifest.versions.len(), 211);
+    assert_eq!(manifest.versions.last(), Some(&213));
+    assert_eq!(manifest.versions.len(), 212);
     assert!(!manifest.versions.contains(&21));
     assert!(manifest
         .checksum_hex

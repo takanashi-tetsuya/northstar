@@ -107,6 +107,7 @@ MIGRATIONS = {
     "0210": ROOT / "migrations/0210_governance_export_lease_capabilities.sql",
     "0211": ROOT / "migrations/0211_mix_channel_capabilities.sql",
     "0212": ROOT / "migrations/0212_roster_presence_capabilities.sql",
+    "0213": ROOT / "migrations/0213_api_idempotency_capabilities.sql",
     "0189": ROOT / "migrations/0189_admin_service_message_claim_purge_index.sql",
 }
 
@@ -226,7 +227,7 @@ REPLACEMENT_HARDENING_SUCCESSORS = {
 
 ROW = re.compile(
     r"^\s*\('([^']+\([^']*\))','(runtime|storage|command|private)',"
-    r"'(baseline-0111|0112|0113|0114|0126|0127|0128|0131|0144|0145|0146|0149|0150|0151|0153|0154|0155|0156|0157|0161|0162|0170|0171|0173|0174|0175|0176|0177|0178|0179|0180|0181|0182|0183|0184|0185|0187|0188|0193|0194|0196|0197|0198|0200|0201|0202|0203|0204|0206|0208|0209|0210|0211|0212)'\)[,;]\s*$",
+    r"'(baseline-0111|0112|0113|0114|0126|0127|0128|0131|0144|0145|0146|0149|0150|0151|0153|0154|0155|0156|0157|0161|0162|0170|0171|0173|0174|0175|0176|0177|0178|0179|0180|0181|0182|0183|0184|0185|0187|0188|0193|0194|0196|0197|0198|0200|0201|0202|0203|0204|0206|0208|0209|0210|0211|0212|0213)'\)[,;]\s*$",
     re.MULTILINE,
 )
 RELATION_ROW = re.compile(
@@ -1058,7 +1059,7 @@ by_workload = {
 }
 by_origin = {
     origin: {signature for signature, _, row_origin in rows if row_origin == origin}
-    for origin in ("baseline-0111", "0112", "0113", "0114", "0126", "0127", "0128", "0131", "0144", "0145", "0146", "0149", "0150", "0151", "0153", "0154", "0155", "0156", "0157", "0161", "0162", "0170", "0171", "0173", "0174", "0175", "0176", "0177", "0178", "0179", "0180", "0181", "0182", "0183", "0184", "0185", "0187", "0188", "0193", "0194", "0196", "0197", "0198", "0200", "0201", "0202", "0203", "0204", "0206", "0208", "0209", "0210", "0211", "0212")
+    for origin in ("baseline-0111", "0112", "0113", "0114", "0126", "0127", "0128", "0131", "0144", "0145", "0146", "0149", "0150", "0151", "0153", "0154", "0155", "0156", "0157", "0161", "0162", "0170", "0171", "0173", "0174", "0175", "0176", "0177", "0178", "0179", "0180", "0181", "0182", "0183", "0184", "0185", "0187", "0188", "0193", "0194", "0196", "0197", "0198", "0200", "0201", "0202", "0203", "0204", "0206", "0208", "0209", "0210", "0211", "0212", "0213")
 }
 
 # The table's CHECK constraint is what a live database enforces, so it must
@@ -1680,6 +1681,30 @@ if not MIX_CHANNEL_PRIVATE <= by_workload["private"]:
     fail("MIX channel helper routines must remain private")
 if not MIX_CHANNEL_CAPABILITIES - MIX_CHANNEL_PRIVATE <= by_workload["runtime"]:
     fail("MIX channel capabilities must remain in the runtime capability partition")
+# Migration 0213: API control slice one.  Runtime keeps SELECT on
+# api_idempotency_records and api_idempotency_capacity and admits, leases,
+# completes and purges records only through these capabilities.
+API_IDEMPOTENCY_CAPABILITIES = {
+    "northstar_api_idempotency_admit(bytea,bytea,bytea,bytea,bytea,text,uuid,text,text,text,uuid,int8,int8)",
+    "northstar_api_idempotency_lease_recover(uuid,int8,bytea,bytea,bytea,text)",
+    "northstar_api_idempotency_replay_rekey(uuid,bytea,bytea,bytea,bytea,bytea,text,bytea,bytea)",
+    "northstar_api_idempotency_lease_renew(uuid,uuid,int8)",
+    "northstar_api_idempotency_reservation_resume(uuid,uuid,int8)",
+    "northstar_api_idempotency_guard_mark(uuid,uuid)",
+    "northstar_api_idempotency_lease_yield(uuid,uuid)",
+    "northstar_api_idempotency_lease_abandon(uuid,uuid)",
+    "northstar_api_idempotency_session_bind(uuid,uuid,uuid,bytea,int8,timestamptz)",
+    "northstar_api_idempotency_actor_bind(uuid,uuid,uuid)",
+    "northstar_api_idempotency_complete(uuid,uuid,int2,text,bytea,bytea,int8,uuid)",
+    "northstar_api_idempotency_purge_expired(int8)",
+}
+require_exact(
+    "API idempotency capability introduction",
+    by_origin["0213"],
+    API_IDEMPOTENCY_CAPABILITIES,
+)
+if not API_IDEMPOTENCY_CAPABILITIES <= by_workload["runtime"]:
+    fail("API idempotency capabilities must remain in the runtime capability partition")
 
 # Migration 0212: roster and presence.  Runtime keeps SELECT on roster_items,
 # roster_change_log, pending_presence_subscriptions and
@@ -1900,6 +1925,10 @@ for relation_name, expected_acl in {
     "roster_change_log": (True, False, False, False),
     "pending_presence_subscriptions": (True, False, False, False),
     "federated_presence_pending": (True, False, False, False),
+    # Migration 0213: API idempotency records and the admission capacity row
+    # are SELECT-only.
+    "api_idempotency_records": (True, False, False, False),
+    "api_idempotency_capacity": (True, False, False, False),
 }.items():
     if relation_manifest.get(relation_name, ())[:4] != expected_acl:
         fail(f"least-privilege runtime ACL drifted for {relation_name}")

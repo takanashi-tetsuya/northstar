@@ -7,6 +7,7 @@ mod admin_dispatch_repository;
 mod admin_gate_order;
 mod admin_read_authorization;
 mod api_control;
+mod api_idempotency_capabilities;
 mod api_pages;
 mod api_queries;
 mod control_conformance;

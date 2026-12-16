@@ -23,20 +23,14 @@ pub async fn resume_idempotency_lease_fence_in_tx(
     lease_seconds: i64,
 ) -> Result<bool> {
     anyhow::ensure!((5..=300).contains(&lease_seconds), "invalid lease duration");
-    Ok(sqlx::query(
-        "UPDATE api_idempotency_records
-         SET lease_expires_at=clock_timestamp()+($3*INTERVAL '1 second'),
-             updated_at=clock_timestamp()
-         WHERE id=$1 AND state='started' AND lease_token=$2
-           AND lease_expires_at > clock_timestamp()",
+    capability(
+        tx,
+        sqlx::query_scalar("SELECT northstar_api_idempotency_lease_renew($1,$2,$3)")
+            .bind(record_id)
+            .bind(lease_token)
+            .bind(lease_seconds),
     )
-    .bind(record_id)
-    .bind(lease_token)
-    .bind(lease_seconds)
-    .execute(&mut **tx)
-    .await?
-    .rows_affected()
-        == 1)
+    .await
 }
 
 /// Renew a lease that [`reserve_idempotency_in_tx`] committed, as the first
@@ -52,19 +46,14 @@ pub async fn resume_reserved_idempotency_lease_in_tx(
     lease_seconds: i64,
 ) -> Result<bool> {
     anyhow::ensure!((5..=300).contains(&lease_seconds), "invalid lease duration");
-    Ok(sqlx::query(
-        "UPDATE api_idempotency_records
-         SET lease_expires_at=clock_timestamp()+($3*INTERVAL '1 second'),
-             updated_at=clock_timestamp()
-         WHERE id=$1 AND state='started' AND lease_token=$2",
+    capability(
+        tx,
+        sqlx::query_scalar("SELECT northstar_api_idempotency_reservation_resume($1,$2,$3)")
+            .bind(lease.record_id)
+            .bind(lease.lease_token)
+            .bind(lease_seconds),
     )
-    .bind(lease.record_id)
-    .bind(lease.lease_token)
-    .bind(lease_seconds)
-    .execute(&mut **tx)
-    .await?
-    .rows_affected()
-        == 1)
+    .await
 }
 
 /// Persist that the exact request body passed its anti-abuse gate. Persistent
@@ -82,19 +71,13 @@ pub async fn mark_idempotency_guard_verified_fence_in_tx(
     record_id: Uuid,
     lease_token: Uuid,
 ) -> Result<bool> {
-    Ok(sqlx::query(
-        "UPDATE api_idempotency_records
-         SET guard_verified_at=COALESCE(guard_verified_at,clock_timestamp()),
-             updated_at=clock_timestamp()
-         WHERE id=$1 AND state='started' AND lease_token=$2
-           AND lease_expires_at > clock_timestamp()",
+    capability(
+        tx,
+        sqlx::query_scalar("SELECT northstar_api_idempotency_guard_mark($1,$2)")
+            .bind(record_id)
+            .bind(lease_token),
     )
-    .bind(record_id)
-    .bind(lease_token)
-    .execute(&mut **tx)
-    .await?
-    .rows_affected()
-        == 1)
+    .await
 }
 
 /// Release an uncommitted reservation after a deterministic rejection. The
@@ -103,16 +86,12 @@ pub async fn abandon_idempotency_lease(
     pool: &sqlx::PgPool,
     lease: &IdempotencyLease,
 ) -> Result<bool> {
-    Ok(sqlx::query(
-        "DELETE FROM api_idempotency_records
-         WHERE id=$1 AND state='started' AND lease_token=$2",
-    )
-    .bind(lease.record_id)
-    .bind(lease.lease_token)
-    .execute(pool)
-    .await?
-    .rows_affected()
-        == 1)
+    let abandoned: Option<bool> = sqlx::query_scalar(ABANDON_IDEMPOTENCY_LEASE)
+        .bind(lease.record_id)
+        .bind(lease.lease_token)
+        .fetch_one(pool)
+        .await?;
+    Ok(abandoned == Some(true))
 }
 
 /// Yield an unfinished request lease without erasing a committed anti-abuse
@@ -124,13 +103,12 @@ pub async fn yield_idempotency_lease(
     pool: &sqlx::PgPool,
     lease: &IdempotencyLease,
 ) -> Result<bool> {
-    Ok(sqlx::query(YIELD_IDEMPOTENCY_LEASE)
+    let yielded: Option<bool> = sqlx::query_scalar(YIELD_IDEMPOTENCY_LEASE)
         .bind(lease.record_id)
         .bind(lease.lease_token)
-        .execute(pool)
-        .await?
-        .rows_affected()
-        == 1)
+        .fetch_one(pool)
+        .await?;
+    Ok(yielded == Some(true))
 }
 
 /// Transactional counterpart of [`yield_idempotency_lease`], used when the
@@ -140,19 +118,27 @@ pub async fn yield_idempotency_lease_in_tx(
     tx: &mut Transaction<'_, Postgres>,
     lease: &IdempotencyLease,
 ) -> Result<bool> {
-    Ok(sqlx::query(YIELD_IDEMPOTENCY_LEASE)
-        .bind(lease.record_id)
-        .bind(lease.lease_token)
-        .execute(&mut **tx)
-        .await?
-        .rows_affected()
-        == 1)
+    capability(
+        tx,
+        sqlx::query_scalar(YIELD_IDEMPOTENCY_LEASE)
+            .bind(lease.record_id)
+            .bind(lease.lease_token),
+    )
+    .await
 }
 
-const YIELD_IDEMPOTENCY_LEASE: &str = "UPDATE api_idempotency_records
-     SET lease_expires_at=clock_timestamp(),updated_at=clock_timestamp()
-     WHERE id=$1 AND state='started' AND lease_token=$2
-       AND lease_expires_at > clock_timestamp()";
+const YIELD_IDEMPOTENCY_LEASE: &str = "SELECT northstar_api_idempotency_lease_yield($1,$2)";
+const ABANDON_IDEMPOTENCY_LEASE: &str = "SELECT northstar_api_idempotency_lease_abandon($1,$2)";
+
+/// Run one migration 0213 lease capability: TRUE when it changed the record
+/// holding the lease, FALSE when the lease no longer matches, NULL for
+/// parameters the capability rejects.
+async fn capability(
+    tx: &mut Transaction<'_, Postgres>,
+    query: sqlx::query::QueryScalar<'_, Postgres, Option<bool>, sqlx::postgres::PgArguments>,
+) -> Result<bool> {
+    Ok(query.fetch_one(&mut **tx).await? == Some(true))
+}
 
 /// Transactional counterpart used when a deterministic anti-abuse denial has
 /// already changed one-use challenge or penalty state. Deleting the lease and
@@ -170,16 +156,13 @@ pub async fn abandon_idempotency_lease_fence_in_tx(
     record_id: Uuid,
     lease_token: Uuid,
 ) -> Result<bool> {
-    Ok(sqlx::query(
-        "DELETE FROM api_idempotency_records
-         WHERE id=$1 AND state='started' AND lease_token=$2",
+    capability(
+        tx,
+        sqlx::query_scalar(ABANDON_IDEMPOTENCY_LEASE)
+            .bind(record_id)
+            .bind(lease_token),
     )
-    .bind(record_id)
-    .bind(lease_token)
-    .execute(&mut **tx)
-    .await?
-    .rows_affected()
-        == 1)
+    .await
 }
 
 pub async fn bind_idempotency_session_in_tx(
@@ -192,25 +175,17 @@ pub async fn bind_idempotency_session_in_tx(
 ) -> Result<bool> {
     anyhow::ensure!(token_hash.len() == 32, "invalid session token digest");
     anyhow::ensure!(auth_generation >= 0, "invalid authentication generation");
-    Ok(sqlx::query(
-        "UPDATE api_idempotency_records
-         SET replay_session_id=$3,replay_session_token_hash=$4,
-             replay_auth_generation=$5,replay_session_expires_at=$6,
-             expires_at=LEAST(expires_at,$6),updated_at=clock_timestamp()
-         WHERE id=$1 AND state='started' AND lease_token=$2
-           AND ownership_actor_id IS NOT NULL
-           AND replay_session_id IS NULL",
+    capability(
+        tx,
+        sqlx::query_scalar("SELECT northstar_api_idempotency_session_bind($1,$2,$3,$4,$5,$6)")
+            .bind(lease.record_id)
+            .bind(lease.lease_token)
+            .bind(session_id)
+            .bind(token_hash)
+            .bind(auth_generation)
+            .bind(session_expires_at),
     )
-    .bind(lease.record_id)
-    .bind(lease.lease_token)
-    .bind(session_id)
-    .bind(token_hash)
-    .bind(auth_generation)
-    .bind(session_expires_at)
-    .execute(&mut **tx)
-    .await?
-    .rows_affected()
-        == 1)
+    .await
 }
 
 pub async fn complete_idempotency_in_tx(
@@ -261,35 +236,19 @@ pub async fn complete_idempotency_with_resource_in_tx(
     } else {
         lease.completion_ttl_seconds
     };
-    let completed = sqlx::query(
-        "UPDATE api_idempotency_records
-         SET state='completed',lease_token=NULL,lease_expires_at=NULL,
-             response_status=$3,response_key_id=$4,
-             response_nonce=$5,response_ciphertext=$6,
-             replay_resource_id=$8,
-             expires_at=LEAST(
-                 clock_timestamp()+($7*INTERVAL '1 second'),
-                 COALESCE(replay_session_expires_at,'infinity'::timestamptz),
-                 COALESCE(
-                     (SELECT expires_at FROM invitation_tokens WHERE id=$8),
-                     'infinity'::timestamptz
-                 )
-             ),
-             completed_at=clock_timestamp(),updated_at=clock_timestamp()
-         WHERE id=$1 AND state='started' AND lease_token=$2",
+    let completed = capability(
+        tx,
+        sqlx::query_scalar("SELECT northstar_api_idempotency_complete($1,$2,$3,$4,$5,$6,$7,$8)")
+            .bind(lease.record_id)
+            .bind(lease.lease_token)
+            .bind(i16::try_from(status).expect("HTTP status fits i16"))
+            .bind(&keyring.current.id)
+            .bind(nonce.as_slice())
+            .bind(ciphertext)
+            .bind(replay_ttl_seconds)
+            .bind(replay_resource_id),
     )
-    .bind(lease.record_id)
-    .bind(lease.lease_token)
-    .bind(i16::try_from(status).expect("HTTP status fits i16"))
-    .bind(&keyring.current.id)
-    .bind(nonce.as_slice())
-    .bind(ciphertext)
-    .bind(replay_ttl_seconds)
-    .bind(replay_resource_id)
-    .execute(&mut **tx)
-    .await?
-    .rows_affected()
-        == 1;
+    .await?;
     Ok(completed)
 }
 
@@ -298,30 +257,25 @@ pub async fn bind_idempotency_actor_in_tx(
     lease: &IdempotencyLease,
     actor_id: Uuid,
 ) -> Result<bool> {
-    Ok(sqlx::query(
-        "UPDATE api_idempotency_records SET ownership_actor_id=$3,updated_at=clock_timestamp()
-         WHERE id=$1 AND state='started' AND lease_token=$2 AND ownership_actor_id IS NULL",
+    capability(
+        tx,
+        sqlx::query_scalar("SELECT northstar_api_idempotency_actor_bind($1,$2,$3)")
+            .bind(lease.record_id)
+            .bind(lease.lease_token)
+            .bind(actor_id),
     )
-    .bind(lease.record_id)
-    .bind(lease.lease_token)
-    .bind(actor_id)
-    .execute(&mut **tx)
-    .await?
-    .rows_affected()
-        == 1)
+    .await
 }
 
 pub async fn cleanup_expired_idempotency(pool: &sqlx::PgPool, limit: i64) -> Result<u64> {
     anyhow::ensure!((1..=10_000).contains(&limit), "cleanup limit is invalid");
-    let result = sqlx::query(
-        "DELETE FROM api_idempotency_records WHERE id IN (
-            SELECT id FROM api_idempotency_records
-            WHERE expires_at <= clock_timestamp()
-            ORDER BY expires_at,id LIMIT $1 FOR UPDATE SKIP LOCKED
-         )",
-    )
-    .bind(limit)
-    .execute(pool)
-    .await?;
-    Ok(result.rows_affected())
+    // Migration 0213: the capability deletes expired records it can lock
+    // without waiting and returns how many it deleted.
+    let deleted: Option<i64> =
+        sqlx::query_scalar("SELECT northstar_api_idempotency_purge_expired($1)")
+            .bind(limit)
+            .fetch_one(pool)
+            .await?;
+    let deleted = deleted.context("idempotency cleanup rejected its limit")?;
+    u64::try_from(deleted).context("idempotency cleanup count is negative")
 }

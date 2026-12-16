@@ -374,6 +374,10 @@ and Docker artifacts and their provenance. They do not repeat source CI.
 - [ ] Apply [migration `0194`](../migrations/0194_personal_retraction_capabilities.sql),
   which moves personal retraction writes behind capabilities; reconcile exact
   grants and upgrade every node together.
+- [ ] Apply [migration `0213`](../migrations/0213_api_idempotency_capabilities.sql),
+  which moves API idempotency records and the admission capacity row behind
+  capabilities; reconcile exact grants right after it and upgrade every node
+  together.
 - [ ] Apply [migration `0210`](../migrations/0210_governance_export_lease_capabilities.sql),
   which moves governance export leases and legal hold export display cutoffs
   behind capabilities and serializes account retention policy changes;

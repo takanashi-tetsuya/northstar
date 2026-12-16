@@ -1562,6 +1562,12 @@ after it: it removes the runtime's writes on `roster_items`,
 `federated_presence_pending`, so an older node fails roster changes,
 subscription requests and their answers, MIX channel roster entries and
 account deletion with `42501`. Upgrade every node together.
+
+[Migration `0213`](../migrations/0213_api_idempotency_capabilities.sql)
+changes no data and adds functions. Run exact grant reconciliation right after
+it: it removes the runtime's writes on `api_idempotency_records` and
+`api_idempotency_capacity`, so an older node fails every idempotent REST
+mutation with `42501`. Upgrade every node together.
 On an existing volume, stop every old server process, generate the new storage
 password and URL secrets, reconcile the new role, run migrations and exact
 grants, then start the new binary. The older binary's exact role/ACL audit does

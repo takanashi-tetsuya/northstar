@@ -69,7 +69,7 @@ pub async fn set_mix_access_entry(
     // role. Checking first allowed a concurrent config transaction to revoke
     // the actor while this transaction waited for the channel lock, then
     // continue with stale authority.
-    let channel_row = sqlx::query("SELECT * FROM mix_channels WHERE id = $1 FOR UPDATE")
+    let channel_row = sqlx::query("SELECT * FROM northstar_mix_channel_lock($1, TRUE)")
         .bind(channel_id)
         .fetch_optional(&mut *transaction)
         .await?;
@@ -130,15 +130,8 @@ pub async fn set_mix_access_entry(
     )>::new();
     if banned {
         if present {
-            sqlx::query(
-                "INSERT INTO mix_banned (channel_id, jid_pattern, added_by, reason) VALUES ($1, $2, $3, $4) ON CONFLICT (channel_id, jid_pattern) DO UPDATE SET added_by = EXCLUDED.added_by, reason = EXCLUDED.reason, created_at = NOW()",
-            )
-            .bind(channel_id)
-            .bind(&pattern)
-            .bind(&actor)
-            .bind(reason)
-            .execute(&mut *transaction)
-            .await?;
+            put_mix_access_entry_tx(&mut transaction, channel_id, true, &pattern, &actor, reason)
+                .await?;
             let domain_pattern = !pattern.contains('@');
             access_event_id = Some(
                 store_mix_event_tx(
@@ -235,12 +228,8 @@ pub async fn set_mix_access_entry(
             }
         } else {
             let changed =
-                sqlx::query("DELETE FROM mix_banned WHERE channel_id = $1 AND jid_pattern = $2")
-                    .bind(channel_id)
-                    .bind(&pattern)
-                    .execute(&mut *transaction)
-                    .await?
-                    .rows_affected();
+                remove_mix_access_entry_tx(&mut transaction, channel_id, true, &pattern, &actor)
+                    .await?;
             sqlx::query(
                 "DELETE FROM mix_events WHERE channel_id = $1 AND node = $2 AND item_id = $3",
             )
@@ -249,20 +238,14 @@ pub async fn set_mix_access_entry(
             .bind(&item_id)
             .execute(&mut *transaction)
             .await?;
-            if changed == 1 {
+            if changed {
                 access_event_id = Some(Uuid::new_v4());
                 access_retract = true;
             }
         }
     } else if present {
-        sqlx::query(
-            "INSERT INTO mix_allowed (channel_id, jid_pattern, added_by) VALUES ($1, $2, $3) ON CONFLICT (channel_id, jid_pattern) DO UPDATE SET added_by = EXCLUDED.added_by, created_at = NOW()",
-        )
-        .bind(channel_id)
-        .bind(&pattern)
-        .bind(&actor)
-        .execute(&mut *transaction)
-        .await?;
+        put_mix_access_entry_tx(&mut transaction, channel_id, false, &pattern, &actor, None)
+            .await?;
         access_event_id = Some(
             store_mix_event_tx(
                 &mut transaction,
@@ -277,19 +260,15 @@ pub async fn set_mix_access_entry(
         );
     } else {
         let changed =
-            sqlx::query("DELETE FROM mix_allowed WHERE channel_id = $1 AND jid_pattern = $2")
-                .bind(channel_id)
-                .bind(&pattern)
-                .execute(&mut *transaction)
-                .await?
-                .rows_affected();
+            remove_mix_access_entry_tx(&mut transaction, channel_id, false, &pattern, &actor)
+                .await?;
         sqlx::query("DELETE FROM mix_events WHERE channel_id = $1 AND node = $2 AND item_id = $3")
             .bind(channel_id)
             .bind(node)
             .bind(&item_id)
             .execute(&mut *transaction)
             .await?;
-        if changed == 1 {
+        if changed {
             access_event_id = Some(Uuid::new_v4());
             access_retract = true;
         }
@@ -357,4 +336,55 @@ pub async fn set_mix_access_entry(
     outcome.removed_local_users.sort_unstable();
     outcome.removed_local_users.dedup();
     Ok(Some(CommittedMixChange { outcome, roster }))
+}
+
+/// Store an access list entry through migration 0211's capability. The caller
+/// has already checked the actor's role, the frozen state and the opposite
+/// list under the channel lock, so any refusal here is an invariant breach.
+async fn put_mix_access_entry_tx(
+    transaction: &mut Transaction<'_, Postgres>,
+    channel_id: Uuid,
+    banned: bool,
+    pattern: &str,
+    actor: &str,
+    reason: Option<&str>,
+) -> Result<()> {
+    let outcome: Option<String> =
+        sqlx::query_scalar("SELECT northstar_mix_access_entry_put($1,$2,$3,$4,$5)")
+            .bind(channel_id)
+            .bind(banned)
+            .bind(pattern)
+            .bind(actor)
+            .bind(reason)
+            .fetch_one(&mut **transaction)
+            .await?;
+    anyhow::ensure!(
+        outcome.as_deref() == Some("stored"),
+        "MIX access entry capability returned {outcome:?}"
+    );
+    Ok(())
+}
+
+/// Remove an access list entry through migration 0211's capability; `true`
+/// when an entry was removed.
+async fn remove_mix_access_entry_tx(
+    transaction: &mut Transaction<'_, Postgres>,
+    channel_id: Uuid,
+    banned: bool,
+    pattern: &str,
+    actor: &str,
+) -> Result<bool> {
+    let outcome: Option<String> =
+        sqlx::query_scalar("SELECT northstar_mix_access_entry_remove($1,$2,$3,$4)")
+            .bind(channel_id)
+            .bind(banned)
+            .bind(pattern)
+            .bind(actor)
+            .fetch_one(&mut **transaction)
+            .await?;
+    match outcome.as_deref() {
+        Some("removed") => Ok(true),
+        Some("absent") => Ok(false),
+        _ => anyhow::bail!("MIX access entry capability returned {outcome:?}"),
+    }
 }

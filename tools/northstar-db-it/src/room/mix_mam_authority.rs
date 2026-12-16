@@ -425,7 +425,7 @@ async fn federated_mix_mam_denies_revocation_committed_while_waiting_for_channel
         wait_for_blocked_statement(
             &fixture.pool,
             blocker,
-            "FROM mix_channels WHERE id = $1 FOR SHARE",
+            "northstar_mix_channel_lock($1, FALSE)",
             &["transactionid", "tuple"],
         )
         .await;
@@ -503,7 +503,7 @@ async fn federated_mix_mam_revocation_after_channel_fence_sees_whole_batch() {
         wait_for_blocked_statement(
             &fixture.pool,
             reader,
-            "FROM mix_channels WHERE id=$1 FOR UPDATE",
+            "northstar_mix_channel_lock($1, TRUE)",
             &["transactionid", "tuple"],
         )
         .await;

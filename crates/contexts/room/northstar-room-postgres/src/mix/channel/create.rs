@@ -50,40 +50,33 @@ pub async fn create_mix_channel_at(
     };
     let mut transaction = pool.begin().await?;
     guard_federated_mix_mutation_tx(&mut transaction, federated).await?;
-    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
-        .bind(creator_jid)
-        .execute(&mut *transaction)
-        .await?;
-    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM mix_channels WHERE creator_jid = $1")
-        .bind(creator_jid)
-        .fetch_one(&mut *transaction)
-        .await?;
-    if count >= max_channels_per_owner.max(1) {
-        transaction.rollback().await?;
-        return Ok((CreateChannelOutcome::QuotaExceeded, localpart));
-    }
+    // Migration 0211's capability counts the creator's channels under the
+    // same per-creator advisory lock the runtime used to take, then inserts
+    // the channel and its owner role.
     let id = Uuid::new_v4();
-    let inserted = sqlx::query(
-        "INSERT INTO mix_channels (id, service_domain, localpart, creator_jid, discoverable) VALUES ($1, $2, $3, $4, $5) ON CONFLICT (service_domain, localpart) DO NOTHING",
-    )
-    .bind(id)
-    .bind(&service_domain)
-    .bind(&localpart)
-    .bind(creator_jid)
-    .bind(discoverable)
-    .execute(&mut *transaction)
-    .await?
-    .rows_affected();
-    if inserted == 0 {
-        transaction.rollback().await?;
-        return Ok((CreateChannelOutcome::Conflict, localpart));
+    let created: Option<String> =
+        sqlx::query_scalar("SELECT northstar_mix_channel_create($1,$2,$3,$4,$5,$6)")
+            .bind(id)
+            .bind(&service_domain)
+            .bind(&localpart)
+            .bind(creator_jid)
+            .bind(discoverable)
+            .bind(max_channels_per_owner.max(1))
+            .fetch_one(&mut *transaction)
+            .await?;
+    match created.as_deref() {
+        Some("created") => {}
+        Some("quota") => {
+            transaction.rollback().await?;
+            return Ok((CreateChannelOutcome::QuotaExceeded, localpart));
+        }
+        Some("conflict") => {
+            transaction.rollback().await?;
+            return Ok((CreateChannelOutcome::Conflict, localpart));
+        }
+        Some("no_account") => anyhow::bail!("MIX channel creator has no local account"),
+        _ => anyhow::bail!("MIX channel creation capability returned {created:?}"),
     }
-    // A local creator's ownership belongs to its current account; a creator
-    // whose account vanished before this transaction cannot own the channel.
-    anyhow::ensure!(
-        grant_mix_channel_role_tx(&mut transaction, id, creator_jid, "owner").await?,
-        "MIX channel creator has no local account"
-    );
     let channel_row = sqlx::query("SELECT * FROM mix_channels WHERE id = $1")
         .bind(id)
         .fetch_one(&mut *transaction)

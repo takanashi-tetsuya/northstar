@@ -141,7 +141,7 @@ pub async fn publish_mix_avatar(
     let actor = canonical_user_bare(actor)?;
     let (mut transaction, delivery_fence) = begin_mix_delivery_admission(pool).await?;
     guard_federated_mix_mutation_tx(&mut transaction, federated).await?;
-    let channel_row = sqlx::query("SELECT * FROM mix_channels WHERE id = $1 FOR UPDATE")
+    let channel_row = sqlx::query("SELECT * FROM northstar_mix_channel_lock($1, TRUE)")
         .bind(channel_id)
         .fetch_optional(&mut *transaction)
         .await?;
@@ -230,7 +230,7 @@ pub async fn retract_mix_avatar(
     let actor = canonical_user_bare(actor)?;
     let (mut transaction, delivery_fence) = begin_mix_delivery_admission(pool).await?;
     guard_federated_mix_mutation_tx(&mut transaction, federated).await?;
-    let channel_row = sqlx::query("SELECT * FROM mix_channels WHERE id = $1 FOR UPDATE")
+    let channel_row = sqlx::query("SELECT * FROM northstar_mix_channel_lock($1, TRUE)")
         .bind(channel_id)
         .fetch_optional(&mut *transaction)
         .await?;

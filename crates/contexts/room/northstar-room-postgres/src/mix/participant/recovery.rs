@@ -115,7 +115,7 @@ async fn expire_presence_page(
         })
         .collect::<Vec<_>>();
     for item in &expired {
-        let channel_row = sqlx::query("SELECT * FROM mix_channels WHERE id=$1 FOR SHARE")
+        let channel_row = sqlx::query("SELECT * FROM northstar_mix_channel_lock($1, FALSE)")
             .bind(item.channel_id)
             .fetch_one(&mut *transaction)
             .await?;

@@ -51,7 +51,7 @@ pub(super) async fn store_mix_invitation(
 ) -> Result<bool> {
     let mut transaction = pool.begin().await?;
     guard_federated_mix_mutation_tx(&mut transaction, federated).await?;
-    let channel = sqlx::query("SELECT * FROM mix_channels WHERE id = $1 FOR UPDATE")
+    let channel = sqlx::query("SELECT * FROM northstar_mix_channel_lock($1, TRUE)")
         .bind(write.channel_id.as_uuid())
         .fetch_optional(&mut *transaction)
         .await?
@@ -89,20 +89,20 @@ pub(super) async fn store_mix_invitation(
         transaction.commit().await?;
         return Ok(false);
     };
-    sqlx::query("DELETE FROM mix_invitations WHERE expires_at <= NOW() OR consumed_at IS NOT NULL")
-        .execute(&mut *transaction)
-        .await?;
-    sqlx::query(
-        "INSERT INTO mix_invitations (id, channel_id, inviter_jid, invitee_jid, token_hash, expires_at) VALUES ($1, $2, $3, $4, $5, NOW() + $6::interval)",
-    )
-    .bind(write.token_id)
-    .bind(write.channel_id.as_uuid())
-    .bind(write.inviter.as_str())
-    .bind(write.invitee.as_str())
-    .bind(write.token_hash.as_slice())
-    .bind(format!("{} seconds", write.lifetime.num_seconds().clamp(60, 86400)))
-    .execute(&mut *transaction)
-    .await?;
+    let issued: Option<bool> =
+        sqlx::query_scalar("SELECT northstar_mix_invitation_issue($1,$2,$3,$4,$5,$6)")
+            .bind(write.token_id)
+            .bind(write.channel_id.as_uuid())
+            .bind(write.inviter.as_str())
+            .bind(write.invitee.as_str())
+            .bind(write.token_hash.as_slice())
+            .bind(write.lifetime.num_seconds())
+            .fetch_one(&mut *transaction)
+            .await?;
+    anyhow::ensure!(
+        issued == Some(true),
+        "MIX invitation capability returned {issued:?}"
+    );
     finalize_federated_mix_mutation_tx(
         effects,
         &mut transaction,

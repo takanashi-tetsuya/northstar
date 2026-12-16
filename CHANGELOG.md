@@ -617,6 +617,13 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
 - Fix a race where an account with no retention policy yet could lengthen its
   own retention past a value an administrator was setting at the same time.
   Changes to one account's policy now wait for each other (migration 0210).
+- Move MIX channel, role, access list, invitation and MUC mirror writes and
+  locked reads behind database capabilities (migration 0211). The functions
+  lock the channel and repeat the revision, frozen-state and role checks,
+  keep the per-creator channel quota under the creator's lock, keep at least
+  one owner, spend an invitation once and only on an allowlist channel, and
+  admit nobody new to a frozen channel. The runtime keeps only read access to
+  the six tables. Upgrade every node together.
 - Clear a banned user's reserved room nickname when a clustered admin batch
   makes them an outcast, as a single-node ban already did.
 - Answer a malformed MIX request with a `bad-request` error. A client's

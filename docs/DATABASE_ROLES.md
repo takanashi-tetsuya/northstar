@@ -1351,6 +1351,30 @@ lock keyed on the account before reading the old policy: `FOR UPDATE` locks
 nothing while an account has no policy row, so two changes could both compare
 against "no policy" and the later one would win.
 
+[Migration `0211`](../migrations/0211_mix_channel_capabilities.sql) moves `mix_channels`,
+`mix_channel_roles`, `mix_allowed`, `mix_banned`, `mix_invitations` and
+`mix_muc_mirrors` behind twelve runtime capabilities and two private helpers
+(`northstar_mix_bare_jid_valid` and `northstar_mix_channel_role_grant`), and
+the runtime keeps only `SELECT` on the six tables. Every mutation locks the
+channel row `FOR UPDATE` and repeats, under that lock, the checks the runtime
+makes first: the revision, the frozen state and the actor's owner or
+administrator role. Creating a channel takes the creator's advisory lock
+(`hashtextextended(<creator>, 0)`), the lock the runtime held, before counting
+the creator's channels against the quota, and binds a local creator or role
+address only to an existing account. A configuration keeps at least one owner
+and no address with two roles; only an owner, or an enabled local server
+administrator assigning owners to a frozen channel, may change it. A frozen
+channel takes bans but no allow, unban, spent invitation or information
+change. An invitation is spent once, only by its inviter and invitee, only on
+an allowlist channel and never for a banned invitee. Freezing the channels of
+a deleted account uses the deletion authority of
+`northstar_personal_admissions_release_account` (`0187`). Mirroring a MUC room
+requires an actor that owns both sides. `northstar_mix_channel_lock` replaces
+the runtime's `FOR UPDATE` and `FOR SHARE` queries on `mix_channels`. The
+actor is the JID the caller passes, and the runtime can read every role, so
+these checks stop caller mistakes but not a compromised runtime choosing an
+owner's JID; the runtime can also read invitation token hashes.
+
 The administrator checks of migrations `0201`, `0202`, `0209` and `0210` compare the
 actor the caller passes. Runtime can read administrator ids from `users`, so the checks
 stop caller mistakes but not a compromised runtime.

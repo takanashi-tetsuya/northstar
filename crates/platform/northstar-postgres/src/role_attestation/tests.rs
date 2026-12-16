@@ -562,6 +562,29 @@ fn embedded_capability_manifest_is_complete_and_partitioned() {
             .unwrap_or_else(|| panic!("export lease capability {signature} is absent"));
         assert_eq!(workloads[index], "runtime");
     }
+    // Migration 0211: the MIX channel capabilities.
+    for (signature, expected) in [
+        ("northstar_mix_bare_jid_valid(text)", "private"),
+        ("northstar_mix_channel_role_grant(uuid,text,text)", "private"),
+        ("northstar_mix_channel_lock(uuid,bool)", "runtime"),
+        ("northstar_mix_channel_create(uuid,text,text,text,bool,int8)", "runtime"),
+        ("northstar_mix_channel_set_info(uuid,text,text,text,jsonb,int8)", "runtime"),
+        ("northstar_mix_channel_configure(uuid,text,text,text,bool,int4,int4,bool,bool,bool,text,bool,int8,text[],text[],bool)", "runtime"),
+        ("northstar_mix_channel_destroy(uuid,text)", "runtime"),
+        ("northstar_mix_channels_freeze_for_account_deletion(uuid,text,text,uuid,text,int8,bytea)", "runtime"),
+        ("northstar_mix_access_entry_put(uuid,bool,text,text,text)", "runtime"),
+        ("northstar_mix_access_entry_remove(uuid,bool,text,text)", "runtime"),
+        ("northstar_mix_invitation_issue(uuid,uuid,text,text,bytea,int8)", "runtime"),
+        ("northstar_mix_invitation_consume(uuid,text,text,bytea)", "runtime"),
+        ("northstar_mix_muc_mirror_link(uuid,uuid,text,text)", "runtime"),
+        ("northstar_mix_muc_mirrors_reconcile(text,text)", "runtime"),
+    ] {
+        let index = signatures
+            .iter()
+            .position(|candidate| candidate == signature)
+            .unwrap_or_else(|| panic!("MIX channel capability {signature} is absent"));
+        assert_eq!(workloads[index], expected);
+    }
     for retired in [
         "northstar_offline_messages_clear()",
         "northstar_personal_archive_lock_table_share()",
@@ -738,6 +761,13 @@ fn embedded_runtime_relation_manifest_is_complete_and_exact() {
             [true, false, false, false],
             "0087",
         ),
+        // Migration 0211: the MIX channel tables are SELECT-only.
+        ("mix_channels", [true, false, false, false], "0030"),
+        ("mix_channel_roles", [true, false, false, false], "0030"),
+        ("mix_allowed", [true, false, false, false], "0030"),
+        ("mix_banned", [true, false, false, false], "0030"),
+        ("mix_muc_mirrors", [true, false, false, false], "0032"),
+        ("mix_invitations", [true, false, false, false], "0055"),
         // Migration 0206: PEP nodes, items and subscriptions are SELECT-only.
         ("pep_nodes", [true, false, false, false], "0013"),
         ("pep_items", [true, false, false, false], "0001"),
@@ -854,8 +884,8 @@ fn embedded_migration_ledger_is_complete_and_preserves_intentional_gaps() {
     // The ledger has one intentional historical gap (0021).  Keep this
     // assertion exact so adding a migration requires reviewing both the
     // embedded capability manifest and its attestation expectation.
-    assert_eq!(manifest.versions.last(), Some(&210));
-    assert_eq!(manifest.versions.len(), 209);
+    assert_eq!(manifest.versions.last(), Some(&211));
+    assert_eq!(manifest.versions.len(), 210);
     assert!(!manifest.versions.contains(&21));
     assert!(manifest
         .checksum_hex

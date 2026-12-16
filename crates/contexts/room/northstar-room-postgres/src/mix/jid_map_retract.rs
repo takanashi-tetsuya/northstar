@@ -19,7 +19,7 @@ pub async fn mix_jid_map_entries(
 ) -> Result<Option<Vec<(String, String)>>> {
     let actor = canonical_user_bare(actor)?;
     let mut transaction = pool.begin().await?;
-    let exists = sqlx::query("SELECT id FROM mix_channels WHERE id = $1 FOR SHARE")
+    let exists = sqlx::query("SELECT id FROM northstar_mix_channel_lock($1, FALSE)")
         .bind(channel_id)
         .fetch_optional(&mut *transaction)
         .await?;
@@ -210,7 +210,7 @@ pub async fn retract_mix_message(
 ) -> Result<RetractMixMessageAdmission> {
     let actor = canonical_user_bare(actor)?;
     let (mut transaction, delivery_fence) = begin_mix_delivery_admission(pool).await?;
-    let channel_row = sqlx::query("SELECT * FROM mix_channels WHERE id = $1 FOR UPDATE")
+    let channel_row = sqlx::query("SELECT * FROM northstar_mix_channel_lock($1, TRUE)")
         .bind(channel_id)
         .fetch_optional(&mut *transaction)
         .await?;

@@ -1546,6 +1546,15 @@ reconciliation right after it: it removes the runtime's writes on
 `governance_export_leases` and `legal_hold_export_display_cutoffs`, so an
 older node fails paginated audit and legal hold exports with `42501`. Upgrade
 every node together.
+
+[Migration `0211`](../migrations/0211_mix_channel_capabilities.sql)
+changes no data and adds functions only. Run exact grant reconciliation right
+after it: it removes the runtime's writes on `mix_channels`,
+`mix_channel_roles`, `mix_allowed`, `mix_banned`, `mix_invitations` and
+`mix_muc_mirrors`, so an older node fails MIX channel creation, information
+and configuration changes, destruction, access lists, invitations, MUC
+mirroring and account-deletion freezing with `42501`. Upgrade every node
+together.
 On an existing volume, stop every old server process, generate the new storage
 password and URL secrets, reconcile the new role, run migrations and exact
 grants, then start the new binary. The older binary's exact role/ACL audit does

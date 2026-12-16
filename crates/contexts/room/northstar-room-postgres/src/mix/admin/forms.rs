@@ -4,7 +4,7 @@ use northstar_room_core::mix::{MixChannelId, MixJidVisibility, MixRealJid};
 
 mod config_patch;
 
-const LOCK_FORM_CHANNEL: &str = "SELECT * FROM mix_channels WHERE id = $1 FOR UPDATE";
+const LOCK_FORM_CHANNEL: &str = "SELECT * FROM northstar_mix_channel_lock($1, TRUE)";
 
 enum InfoInput<'a> {
     Replacement(MixInfoUpdate<'a>, serde_json::Value),
@@ -155,22 +155,28 @@ async fn apply_info_update(
         transaction.rollback().await?;
         return Ok(MixMutationOutcome::Forbidden);
     }
-    let row = sqlx::query(
-        "UPDATE mix_channels SET name=$2,description=$3,contacts=$4,
-                revision=revision+1,updated_at=NOW()
-          WHERE id=$1 AND revision=$5 RETURNING *",
-    )
-    .bind(channel_id)
-    .bind(name)
-    .bind(description)
-    .bind(contacts)
-    .bind(expected_revision)
-    .fetch_optional(&mut *transaction)
-    .await?;
-    let Some(row) = row else {
-        transaction.rollback().await?;
-        return Ok(MixMutationOutcome::Conflict);
-    };
+    let applied: Option<String> =
+        sqlx::query_scalar("SELECT northstar_mix_channel_set_info($1,$2,$3,$4,$5,$6)")
+            .bind(channel_id)
+            .bind(actor.as_str())
+            .bind(name)
+            .bind(description)
+            .bind(contacts)
+            .bind(expected_revision)
+            .fetch_one(&mut *transaction)
+            .await?;
+    match applied.as_deref() {
+        Some("applied") => {}
+        Some("conflict") => {
+            transaction.rollback().await?;
+            return Ok(MixMutationOutcome::Conflict);
+        }
+        _ => anyhow::bail!("MIX information capability returned {applied:?}"),
+    }
+    let row = sqlx::query("SELECT * FROM mix_channels WHERE id=$1")
+        .bind(channel_id)
+        .fetch_one(&mut *transaction)
+        .await?;
     let channel = channel_from_row(&row);
     let payload = payloads.info_payload(&channel);
     let event_id = store_mix_event_tx(
@@ -456,16 +462,9 @@ async fn apply_config_update(
         "a MIX JID cannot have two roles"
     );
     anyhow::ensure!(!owners.is_empty(), "a MIX channel needs owners");
-    let row = sqlx::query(
-        "UPDATE mix_channels SET access_model=$3,jid_visibility=$4,nick_required=$5,
-                max_participants=$6,max_events=$7,allow_private_messages=$8,
-                allow_participant_invites=$9,allow_user_message_retraction=$10,
-                administrator_retraction_rights=$11,enforce_registered_nick=$12,
-                owner_frozen_at=NULL,revision=revision+1,updated_at=NOW()
-          WHERE id=$1 AND revision=$13
-            AND ($14 OR EXISTS (SELECT 1 FROM mix_channel_roles
-                                 WHERE channel_id=$1 AND jid=$2 AND role='owner'))
-        RETURNING *",
+    let configured: Option<String> = sqlx::query_scalar(
+        "SELECT northstar_mix_channel_configure(
+             $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)",
     )
     .bind(channel_id)
     .bind(actor.as_str())
@@ -480,52 +479,35 @@ async fn apply_config_update(
     .bind(update.administrator_retraction_rights)
     .bind(update.enforce_registered_nick)
     .bind(update.expected_revision)
-    .bind(assigns_frozen_channel)
-    .fetch_optional(&mut *transaction)
-    .await?;
-    let Some(row) = row else {
-        transaction.rollback().await?;
-        return Ok(MixMutationOutcome::Conflict);
-    };
-    let channel = channel_from_row(&row);
-    if requested_owners.is_some() {
-        sqlx::query("DELETE FROM mix_channel_roles WHERE channel_id = $1 AND role = 'owner'")
-            .bind(channel_id)
-            .execute(&mut *transaction)
-            .await?;
-        for owner in owners {
-            anyhow::ensure!(
-                grant_mix_channel_role_tx(&mut transaction, channel_id, owner, "owner").await?,
-                "MIX owner list names a local address without an account"
-            );
-        }
-    }
-    if requested_administrators.is_some() {
-        sqlx::query(
-            "DELETE FROM mix_channel_roles WHERE channel_id = $1 AND role = 'administrator'",
-        )
-        .bind(channel_id)
-        .execute(&mut *transaction)
-        .await?;
-        for administrator in administrators {
-            anyhow::ensure!(
-                grant_mix_channel_role_tx(
-                    &mut transaction,
-                    channel_id,
-                    administrator,
-                    "administrator"
-                )
-                .await?,
-                "MIX administrator list names a local address without an account"
-            );
-        }
-    }
-    sqlx::query(
-        "UPDATE mix_participants p SET role = COALESCE((SELECT r.role FROM mix_channel_roles r WHERE r.channel_id = p.channel_id AND r.jid = p.jid), 'participant'), updated_at = NOW() WHERE p.channel_id = $1",
+    .bind(
+        requested_owners
+            .as_ref()
+            .map(|owners| owners.iter().cloned().collect::<Vec<String>>()),
     )
-    .bind(channel_id)
-    .execute(&mut *transaction)
+    .bind(
+        requested_administrators
+            .as_ref()
+            .map(|administrators| administrators.iter().cloned().collect::<Vec<String>>()),
+    )
+    .bind(federated.is_none())
+    .fetch_one(&mut *transaction)
     .await?;
+    match configured.as_deref() {
+        Some("applied") => {}
+        Some("conflict") => {
+            transaction.rollback().await?;
+            return Ok(MixMutationOutcome::Conflict);
+        }
+        Some("no_account") => {
+            anyhow::bail!("MIX role list names a local address without an account")
+        }
+        _ => anyhow::bail!("MIX configuration capability returned {configured:?}"),
+    }
+    let row = sqlx::query("SELECT * FROM mix_channels WHERE id=$1")
+        .bind(channel_id)
+        .fetch_one(&mut *transaction)
+        .await?;
+    let channel = channel_from_row(&row);
     reproject_mix_presence_visibility_tx(
         &mut transaction,
         &delivery_fence,

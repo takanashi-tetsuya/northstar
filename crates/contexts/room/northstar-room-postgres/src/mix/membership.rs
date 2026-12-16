@@ -166,7 +166,7 @@ pub async fn join_mix_channel(
         .bind(channel_id.to_string())
         .execute(&mut *transaction)
         .await?;
-    let row = sqlx::query("SELECT * FROM mix_channels WHERE id = $1 FOR UPDATE")
+    let row = sqlx::query("SELECT * FROM northstar_mix_channel_lock($1, TRUE)")
         .bind(channel_id)
         .fetch_optional(&mut *transaction)
         .await?
@@ -247,25 +247,15 @@ pub async fn join_mix_channel(
                     "MIX invitation identity mismatch"
                 );
                 let digest = Sha256::digest(invitation.token.as_bytes()).to_vec();
-                let consumed = sqlx::query(
-                    "UPDATE mix_invitations SET consumed_at = NOW() WHERE channel_id = $1 AND inviter_jid = $2 AND invitee_jid = $3 AND token_hash = $4 AND consumed_at IS NULL AND expires_at > NOW() RETURNING id",
-                )
-                .bind(channel_id)
-                .bind(&inviter_jid)
-                .bind(&invitee_jid)
-                .bind(digest)
-                .fetch_optional(&mut *transaction)
-                .await?
-                .is_some();
-                if consumed {
-                    sqlx::query(
-                        "INSERT INTO mix_allowed (channel_id, jid_pattern, added_by) VALUES ($1, $2, $3) ON CONFLICT (channel_id, jid_pattern) DO NOTHING",
-                    )
-                    .bind(channel_id)
-                    .bind(&actor_jid)
-                    .bind(&inviter_jid)
-                    .execute(&mut *transaction)
-                    .await?;
+                let consumed: Option<bool> =
+                    sqlx::query_scalar("SELECT northstar_mix_invitation_consume($1,$2,$3,$4)")
+                        .bind(channel_id)
+                        .bind(&inviter_jid)
+                        .bind(&invitee_jid)
+                        .bind(digest)
+                        .fetch_one(&mut *transaction)
+                        .await?;
+                if consumed == Some(true) {
                     allowed = true;
                 }
             }

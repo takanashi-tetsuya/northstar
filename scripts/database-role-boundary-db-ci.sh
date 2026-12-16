@@ -6734,6 +6734,148 @@ PSQL
   || fail "0210 runtime export lease capabilities misbehaved: $governance_export_lease_walk_ok"
 
 
+# Migration 0211: runtime keeps SELECT on mix_channels, mix_channel_roles,
+# mix_allowed, mix_banned, mix_invitations and mix_muc_mirrors and writes or
+# locks them only through twelve pinned capabilities; two helpers stay
+# private to the migrator.  Every probe runs as runtime inside
+# BEGIN ... ROLLBACK and checks each effect in a later statement.
+mix_channel_acl_ok=$(control_psql --dbname="$database_name" \
+  --tuples-only --no-align <<'PSQL'
+SELECT pg_catalog.count(*)=12
+   AND pg_catalog.bool_and(
+     routine.prosecdef
+     AND pg_catalog.pg_get_userbyid(routine.proowner)='northstar_migrator'
+     AND routine.proconfig=ARRAY['search_path=pg_catalog, public, pg_temp']::pg_catalog.text[]
+     AND routine.provolatile='v'
+     AND pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
+     AND NOT EXISTS (
+       SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
+        WHERE acl.grantee=0 OR (acl.grantee<>routine.proowner AND NOT (
+          pg_catalog.pg_get_userbyid(acl.grantee)='northstar_runtime'
+          AND acl.privilege_type='EXECUTE' AND NOT acl.is_grantable
+        ))
+     ))
+   AND (SELECT pg_catalog.count(*)=2 AND pg_catalog.bool_and(
+          helper.prosecdef
+          AND pg_catalog.pg_get_userbyid(helper.proowner)='northstar_migrator'
+          AND helper.proconfig=ARRAY['search_path=pg_catalog, public, pg_temp']::pg_catalog.text[]
+          AND NOT pg_catalog.has_function_privilege('northstar_runtime',helper.oid,'EXECUTE')
+          AND NOT EXISTS (SELECT 1 FROM pg_catalog.aclexplode(helper.proacl) acl
+                           WHERE acl.grantee<>helper.proowner))
+          FROM pg_catalog.pg_proc helper
+         WHERE helper.oid IN (
+   'public.northstar_mix_bare_jid_valid(text)'::pg_catalog.regprocedure,
+   'public.northstar_mix_channel_role_grant(uuid,text,text)'::pg_catalog.regprocedure))
+   AND (SELECT pg_catalog.bool_and(
+          pg_catalog.has_table_privilege('northstar_runtime',relation,'SELECT')
+          AND NOT pg_catalog.has_table_privilege('northstar_runtime',relation,
+                                                 'INSERT,UPDATE,DELETE,TRUNCATE'))
+          FROM pg_catalog.unnest(ARRAY['public.mix_channels','public.mix_channel_roles',
+                                       'public.mix_allowed','public.mix_banned',
+                                       'public.mix_invitations','public.mix_muc_mirrors']) relation)
+  FROM pg_catalog.pg_proc routine
+ WHERE routine.oid IN (
+   'public.northstar_mix_channel_lock(uuid,bool)'::pg_catalog.regprocedure,
+   'public.northstar_mix_channel_create(uuid,text,text,text,bool,int8)'::pg_catalog.regprocedure,
+   'public.northstar_mix_channel_set_info(uuid,text,text,text,jsonb,int8)'::pg_catalog.regprocedure,
+   'public.northstar_mix_channel_configure(uuid,text,text,text,bool,int4,int4,bool,bool,bool,text,bool,int8,text[],text[],bool)'::pg_catalog.regprocedure,
+   'public.northstar_mix_channel_destroy(uuid,text)'::pg_catalog.regprocedure,
+   'public.northstar_mix_channels_freeze_for_account_deletion(uuid,text,text,uuid,text,int8,bytea)'::pg_catalog.regprocedure,
+   'public.northstar_mix_access_entry_put(uuid,bool,text,text,text)'::pg_catalog.regprocedure,
+   'public.northstar_mix_access_entry_remove(uuid,bool,text,text)'::pg_catalog.regprocedure,
+   'public.northstar_mix_invitation_issue(uuid,uuid,text,text,bytea,int8)'::pg_catalog.regprocedure,
+   'public.northstar_mix_invitation_consume(uuid,text,text,bytea)'::pg_catalog.regprocedure,
+   'public.northstar_mix_muc_mirror_link(uuid,uuid,text,text)'::pg_catalog.regprocedure,
+   'public.northstar_mix_muc_mirrors_reconcile(text,text)'::pg_catalog.regprocedure);
+PSQL
+)
+[[ "$mix_channel_acl_ok" == 't' ]] \
+  || fail '0211 MIX channel capabilities are not pinned definers, or a MIX channel table is still writable'
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime calls the private MIX role grant helper' \
+  "SELECT public.northstar_mix_channel_role_grant('00000000-0000-0000-0000-000000000208','role-ci-admin@ci.northstar.invalid','owner')"
+for mix_channel_relation in mix_channels mix_channel_roles mix_allowed mix_banned \
+                            mix_invitations mix_muc_mirrors; do
+  case "$mix_channel_relation" in
+    mix_channels) mix_channel_column=id ;;
+    mix_muc_mirrors) mix_channel_column=mix_channel_id ;;
+    *) mix_channel_column=channel_id ;;
+  esac
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime raw $mix_channel_relation insertion" \
+    "INSERT INTO public.$mix_channel_relation DEFAULT VALUES"
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime raw $mix_channel_relation update" \
+    "UPDATE public.$mix_channel_relation SET $mix_channel_column=$mix_channel_column WHERE false"
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime raw $mix_channel_relation deletion" \
+    "DELETE FROM public.$mix_channel_relation WHERE false"
+  for mix_channel_row_lock_strength in 'KEY SHARE' 'SHARE' 'UPDATE'; do
+    expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+      "runtime direct $mix_channel_relation FOR $mix_channel_row_lock_strength" \
+      "SELECT 1 FROM public.$mix_channel_relation WHERE false FOR $mix_channel_row_lock_strength"
+  done
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime $mix_channel_relation table lock" \
+    "BEGIN; LOCK TABLE public.$mix_channel_relation IN ROW EXCLUSIVE MODE; ROLLBACK"
+done
+mix_channel_walk_ok=$(psql_as "$runtime_role" "$runtime_password" \
+  --quiet --tuples-only --no-align <<'PSQL'
+BEGIN;
+SELECT public.northstar_mix_channel_create('00000000-0000-0000-0000-000000000208','mix.ci.northstar.invalid','ci-0208','role-ci-admin@ci.northstar.invalid',TRUE,1)='created'
+   AND public.northstar_mix_channel_create('00000000-0000-0000-0000-000000000209','mix.ci.northstar.invalid','ci-0208-b','role-ci-admin@ci.northstar.invalid',TRUE,1)='quota'
+   AND public.northstar_mix_channel_create('00000000-0000-0000-0000-000000000209','mix.ci.northstar.invalid','ci-0208','role-ci-admin@ci.northstar.invalid',TRUE,5)='conflict'
+   AND public.northstar_mix_channel_create('00000000-0000-0000-0000-000000000209','mix.ci.northstar.invalid','ci-0208-c','ghost@ci.northstar.invalid',TRUE,5)='no_account'
+   AND public.northstar_mix_channel_create('00000000-0000-0000-0000-000000000209','mix.ci.northstar.invalid','Bad','role-ci-admin@ci.northstar.invalid',TRUE,5) IS NULL;
+SELECT role='owner' AND local_user_id='00000000-0000-0000-0000-000000000012'
+  FROM public.mix_channel_roles WHERE channel_id='00000000-0000-0000-0000-000000000208' AND jid='role-ci-admin@ci.northstar.invalid';
+SELECT (SELECT pg_catalog.count(*) FROM public.northstar_mix_channel_lock('00000000-0000-0000-0000-000000000208',TRUE))=1
+   AND (SELECT pg_catalog.count(*) FROM public.northstar_mix_channel_lock('00000000-0000-0000-0000-000000000208',FALSE))=1
+   AND (SELECT pg_catalog.count(*) FROM public.northstar_mix_channel_lock('00000000-0000-0000-0000-000000000208',NULL))=0;
+SELECT public.northstar_mix_channel_set_info('00000000-0000-0000-0000-000000000208','role-ci-admin@ci.northstar.invalid','ci','0208','[]',0)='applied'
+   AND public.northstar_mix_channel_set_info('00000000-0000-0000-0000-000000000208','role-ci-admin@ci.northstar.invalid','ci','0208','[]',0)='conflict'
+   AND public.northstar_mix_channel_set_info('00000000-0000-0000-0000-000000000208','stranger@remote.invalid','ci','0208','[]',1)='forbidden'
+   AND public.northstar_mix_channel_set_info('00000000-0000-0000-0000-000000000208','role-ci-admin@ci.northstar.invalid','ci','0208','{}',1) IS NULL;
+SELECT public.northstar_mix_channel_configure('00000000-0000-0000-0000-000000000208','role-ci-admin@ci.northstar.invalid','allowlist','visible',FALSE,10,100,TRUE,TRUE,FALSE,'owners',FALSE,1,ARRAY['role-ci-admin@ci.northstar.invalid','peer@remote.invalid'],ARRAY[]::text[],TRUE)='applied'
+   AND public.northstar_mix_channel_configure('00000000-0000-0000-0000-000000000208','role-ci-admin@ci.northstar.invalid','allowlist','visible',FALSE,10,100,TRUE,TRUE,FALSE,'owners',FALSE,2,ARRAY[]::text[],NULL,TRUE)='invalid_roles'
+   AND public.northstar_mix_channel_configure('00000000-0000-0000-0000-000000000208','role-ci-admin@ci.northstar.invalid','allowlist','visible',FALSE,10,100,TRUE,TRUE,FALSE,'owners',FALSE,2,ARRAY['ghost@ci.northstar.invalid'],NULL,TRUE)='no_account'
+   AND public.northstar_mix_channel_configure('00000000-0000-0000-0000-000000000208','stranger@remote.invalid','allowlist','visible',FALSE,10,100,TRUE,TRUE,FALSE,'owners',FALSE,2,NULL,NULL,TRUE)='forbidden'
+   AND public.northstar_mix_channel_configure('00000000-0000-0000-0000-000000000208','role-ci-admin@ci.northstar.invalid','allowlist','hidden',FALSE,10,100,TRUE,TRUE,FALSE,'owners',FALSE,2,NULL,NULL,TRUE) IS NULL;
+SELECT (SELECT pg_catalog.count(*) FROM public.mix_channel_roles WHERE channel_id='00000000-0000-0000-0000-000000000208' AND role='owner')=2
+   AND (SELECT access_model FROM public.mix_channels WHERE id='00000000-0000-0000-0000-000000000208')='allowlist';
+SELECT public.northstar_mix_access_entry_put('00000000-0000-0000-0000-000000000208',TRUE,'evil.invalid','role-ci-admin@ci.northstar.invalid','spam')='stored'
+   AND public.northstar_mix_access_entry_put('00000000-0000-0000-0000-000000000208',FALSE,'evil.invalid','role-ci-admin@ci.northstar.invalid',NULL)='conflict'
+   AND public.northstar_mix_access_entry_put('00000000-0000-0000-0000-000000000208',FALSE,'friend@remote.invalid','role-ci-admin@ci.northstar.invalid',NULL)='stored'
+   AND public.northstar_mix_access_entry_put('00000000-0000-0000-0000-000000000208',FALSE,'other@remote.invalid','stranger@remote.invalid',NULL)='forbidden'
+   AND public.northstar_mix_access_entry_put('00000000-0000-0000-0000-000000000208',FALSE,'Upper@remote.invalid','role-ci-admin@ci.northstar.invalid',NULL) IS NULL
+   AND public.northstar_mix_access_entry_remove('00000000-0000-0000-0000-000000000208',TRUE,'evil.invalid','role-ci-admin@ci.northstar.invalid')='removed'
+   AND public.northstar_mix_access_entry_remove('00000000-0000-0000-0000-000000000208',TRUE,'evil.invalid','role-ci-admin@ci.northstar.invalid')='absent'
+   AND public.northstar_mix_access_entry_remove('00000000-0000-0000-0000-000000000208',FALSE,'friend@remote.invalid','stranger@remote.invalid')='forbidden';
+SELECT public.northstar_mix_invitation_issue('00000000-0000-0000-0000-000000000210','00000000-0000-0000-0000-000000000208','role-ci-admin@ci.northstar.invalid','guest@remote.invalid',decode(repeat('ab',32),'hex'),10)
+   AND public.northstar_mix_invitation_issue('00000000-0000-0000-0000-000000000211','00000000-0000-0000-0000-000000000208','stranger@remote.invalid','guest2@remote.invalid',decode(repeat('cd',32),'hex'),10) IS FALSE
+   AND public.northstar_mix_invitation_issue('00000000-0000-0000-0000-000000000211','00000000-0000-0000-0000-000000000208','role-ci-admin@ci.northstar.invalid','guest2@remote.invalid',decode('ab','hex'),10) IS NULL;
+SELECT expires_at-created_at=interval '60 seconds'
+  FROM public.mix_invitations WHERE id='00000000-0000-0000-0000-000000000210';
+SELECT public.northstar_mix_invitation_consume('00000000-0000-0000-0000-000000000208','role-ci-admin@ci.northstar.invalid','guest@remote.invalid',decode(repeat('ab',32),'hex'))
+   AND public.northstar_mix_invitation_consume('00000000-0000-0000-0000-000000000208','role-ci-admin@ci.northstar.invalid','guest@remote.invalid',decode(repeat('ab',32),'hex')) IS FALSE;
+SELECT EXISTS (SELECT 1 FROM public.mix_allowed WHERE channel_id='00000000-0000-0000-0000-000000000208' AND jid_pattern='guest@remote.invalid');
+SELECT public.northstar_mix_muc_mirror_link('00000000-0000-0000-0000-000000000208','00000000-0000-0000-0000-000000000212','role-ci-admin@ci.northstar.invalid','ci.northstar.invalid')='missing'
+   AND public.northstar_mix_muc_mirrors_reconcile('mix.ci.northstar.invalid','ci.northstar.invalid')=0
+   AND public.northstar_mix_muc_mirrors_reconcile(NULL,'ci.northstar.invalid') IS NULL;
+SELECT public.northstar_mix_channels_freeze_for_account_deletion('00000000-0000-0000-0000-000000000012','role-ci-admin@ci.northstar.invalid',NULL,NULL,NULL,NULL,NULL) IS NULL
+   AND (SELECT owner_frozen_at IS NULL FROM public.mix_channels WHERE id='00000000-0000-0000-0000-000000000208');
+SELECT public.northstar_mix_channel_destroy('00000000-0000-0000-0000-000000000208','stranger@remote.invalid') IS FALSE
+   AND public.northstar_mix_channel_destroy('00000000-0000-0000-0000-000000000208','role-ci-admin@ci.northstar.invalid');
+SELECT NOT EXISTS (SELECT 1 FROM public.mix_channels WHERE id='00000000-0000-0000-0000-000000000208');
+ROLLBACK;
+PSQL
+)
+[[ "$mix_channel_walk_ok" == $'t\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt' ]] \
+  || fail "0211 runtime MIX channel capabilities misbehaved: $mix_channel_walk_ok"
+
 # Migration 0162: PostgreSQL demands UPDATE for every row-locking clause, so
 # the runtime login must still be denied each direct account lock while the
 # three fixed-strength capabilities take exactly that lock on exactly the

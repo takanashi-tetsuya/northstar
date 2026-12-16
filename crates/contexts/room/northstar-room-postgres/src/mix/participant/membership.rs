@@ -36,7 +36,7 @@ pub async fn update_mix_subscriptions(
     // committed, causing a delivery to a participant who had already left the
     // node by commit time. Keep the global lock order channel -> participant,
     // which also matches join/leave and avoids an inversion deadlock.
-    let channel_row = sqlx::query("SELECT * FROM mix_channels WHERE id = $1 FOR UPDATE")
+    let channel_row = sqlx::query("SELECT * FROM northstar_mix_channel_lock($1, TRUE)")
         .bind(channel_id)
         .fetch_optional(&mut *transaction)
         .await?;
@@ -185,7 +185,7 @@ pub async fn set_mix_nick(
         None,
     )
     .await?;
-    let channel_row = sqlx::query("SELECT * FROM mix_channels WHERE id = $1 FOR UPDATE")
+    let channel_row = sqlx::query("SELECT * FROM northstar_mix_channel_lock($1, TRUE)")
         .bind(channel_id)
         .fetch_optional(&mut *transaction)
         .await?
@@ -304,7 +304,7 @@ pub async fn leave_mix_channel(
         .bind(channel_id.to_string())
         .execute(&mut *transaction)
         .await?;
-    let channel_row = sqlx::query("SELECT * FROM mix_channels WHERE id = $1 FOR UPDATE")
+    let channel_row = sqlx::query("SELECT * FROM northstar_mix_channel_lock($1, TRUE)")
         .bind(channel_id)
         .fetch_optional(&mut *transaction)
         .await?

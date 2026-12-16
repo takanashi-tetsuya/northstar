@@ -63,7 +63,7 @@ pub async fn register_mix_nick(
     .await?;
     let mut channels = Vec::with_capacity(channel_ids.len());
     for channel_id in channel_ids {
-        let row = sqlx::query("SELECT * FROM mix_channels WHERE id=$1 FOR UPDATE")
+        let row = sqlx::query("SELECT * FROM northstar_mix_channel_lock($1, TRUE)")
             .bind(channel_id)
             .fetch_optional(&mut *transaction)
             .await?;
@@ -323,7 +323,7 @@ async fn apply_preference_update(
         lock_pam_accounts_with_generation_tx(&mut transaction, &candidates).await?
     };
     let channel_id = channel_key.as_uuid();
-    let channel = sqlx::query("SELECT * FROM mix_channels WHERE id = $1 FOR UPDATE")
+    let channel = sqlx::query("SELECT * FROM northstar_mix_channel_lock($1, TRUE)")
         .bind(channel_id)
         .fetch_optional(&mut *transaction)
         .await?

@@ -60,9 +60,13 @@ use self::pam_projection::*;
 pub use self::participant::*;
 pub use self::projection::*;
 pub use self::publish::*;
-pub use self::role_authority::freeze_mix_channels_owned_by_account_in_tx;
+#[cfg(any(test, feature = "test-support"))]
+pub use self::role_authority::freeze_mix_channels_owned_by_account_unaudited_in_tx;
+pub use self::role_authority::{
+    freeze_mix_channels_owned_by_account_in_tx, MixAccountDeletionClaim,
+};
 pub(crate) use self::role_authority::{
-    grant_mix_channel_role_tx, mix_actor_is_server_administrator_tx, mix_channel_owner_frozen,
+    mix_actor_is_server_administrator_tx, mix_channel_owner_frozen,
 };
 
 pub const NODE_MESSAGES: &str = "urn:xmpp:mix:nodes:messages";

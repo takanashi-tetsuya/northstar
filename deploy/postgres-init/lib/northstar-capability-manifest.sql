@@ -14,7 +14,7 @@ CREATE TEMPORARY TABLE northstar_capability_manifest (
   workload pg_catalog.text NOT NULL
     CHECK (workload IN ('runtime','storage','command','private')),
   origin pg_catalog.text NOT NULL
-    CHECK (origin IN ('baseline-0111','0112','0113','0114','0126','0127','0128','0131','0144','0145','0146','0149','0150','0151','0153','0154','0155','0156','0157','0161','0162','0170','0171','0173','0174','0175','0176','0177','0178','0179','0180','0181','0182','0183','0184','0185','0187','0188','0193','0194','0196','0197','0198','0200','0201','0202','0203','0204','0206','0208','0209','0210'))
+    CHECK (origin IN ('baseline-0111','0112','0113','0114','0126','0127','0128','0131','0144','0145','0146','0149','0150','0151','0153','0154','0155','0156','0157','0161','0162','0170','0171','0173','0174','0175','0176','0177','0178','0179','0180','0181','0182','0183','0184','0185','0187','0188','0193','0194','0196','0197','0198','0200','0201','0202','0203','0204','0206','0208','0209','0210','0211'))
 );
 
 INSERT INTO pg_temp.northstar_capability_manifest(signature,workload,origin)
@@ -440,7 +440,21 @@ VALUES
   ('northstar_governance_export_lease_lock(uuid,uuid,text)','runtime','0210'),
   ('northstar_audit_export_lease_open(uuid,uuid,timestamptz,timestamptz,int4)','runtime','0210'),
   ('northstar_legal_hold_export_lease_open(uuid,uuid,uuid,int4)','runtime','0210'),
-  ('northstar_governance_export_lease_complete(uuid,uuid,text)','runtime','0210');
+  ('northstar_governance_export_lease_complete(uuid,uuid,text)','runtime','0210'),
+  ('northstar_mix_bare_jid_valid(text)','private','0211'),
+  ('northstar_mix_channel_role_grant(uuid,text,text)','private','0211'),
+  ('northstar_mix_channel_lock(uuid,bool)','runtime','0211'),
+  ('northstar_mix_channel_create(uuid,text,text,text,bool,int8)','runtime','0211'),
+  ('northstar_mix_channel_set_info(uuid,text,text,text,jsonb,int8)','runtime','0211'),
+  ('northstar_mix_channel_configure(uuid,text,text,text,bool,int4,int4,bool,bool,bool,text,bool,int8,text[],text[],bool)','runtime','0211'),
+  ('northstar_mix_channel_destroy(uuid,text)','runtime','0211'),
+  ('northstar_mix_channels_freeze_for_account_deletion(uuid,text,text,uuid,text,int8,bytea)','runtime','0211'),
+  ('northstar_mix_access_entry_put(uuid,bool,text,text,text)','runtime','0211'),
+  ('northstar_mix_access_entry_remove(uuid,bool,text,text)','runtime','0211'),
+  ('northstar_mix_invitation_issue(uuid,uuid,text,text,bytea,int8)','runtime','0211'),
+  ('northstar_mix_invitation_consume(uuid,text,text,bytea)','runtime','0211'),
+  ('northstar_mix_muc_mirror_link(uuid,uuid,text,text)','runtime','0211'),
+  ('northstar_mix_muc_mirrors_reconcile(text,text)','runtime','0211');
 
 -- Complete, positive table-level privilege manifest for the runtime login.
 -- Every final public application table (plus sqlx's ledger) appears exactly
@@ -506,17 +520,17 @@ VALUES
   ('muc_external_affiliations',TRUE,FALSE,FALSE,FALSE,'0027'),
   ('sm_resume_sessions',FALSE,FALSE,FALSE,FALSE,'0028'),
   ('sm_resume_stanzas',TRUE,FALSE,FALSE,FALSE,'0028'),
-  ('mix_channels',TRUE,TRUE,TRUE,TRUE,'0030'),
+  ('mix_channels',TRUE,FALSE,FALSE,FALSE,'0030'),
   ('mix_participant_identities',TRUE,TRUE,TRUE,TRUE,'0030'),
   ('mix_participants',TRUE,TRUE,TRUE,TRUE,'0030'),
-  ('mix_channel_roles',TRUE,TRUE,TRUE,TRUE,'0030'),
+  ('mix_channel_roles',TRUE,FALSE,FALSE,FALSE,'0030'),
   ('mix_subscriptions',TRUE,TRUE,TRUE,TRUE,'0030'),
-  ('mix_allowed',TRUE,TRUE,TRUE,TRUE,'0030'),
-  ('mix_banned',TRUE,TRUE,TRUE,TRUE,'0030'),
+  ('mix_allowed',TRUE,FALSE,FALSE,FALSE,'0030'),
+  ('mix_banned',TRUE,FALSE,FALSE,FALSE,'0030'),
   ('mix_events',TRUE,TRUE,TRUE,TRUE,'0030'),
   ('mix_pam_memberships',TRUE,TRUE,TRUE,TRUE,'0030'),
   ('mix_pam_subscriptions',TRUE,TRUE,TRUE,TRUE,'0030'),
-  ('mix_muc_mirrors',TRUE,TRUE,TRUE,TRUE,'0032'),
+  ('mix_muc_mirrors',TRUE,FALSE,FALSE,FALSE,'0032'),
   ('pubsub_collection_members',TRUE,TRUE,TRUE,TRUE,'0038'),
   ('pubsub_node_redirects',TRUE,TRUE,TRUE,TRUE,'0038'),
   ('pubsub_digest_queue',TRUE,TRUE,TRUE,TRUE,'0038'),
@@ -538,7 +552,7 @@ VALUES
   ('admin_service_control',TRUE,FALSE,FALSE,FALSE,'0052'),
   ('mix_participant_preferences',TRUE,TRUE,TRUE,TRUE,'0055'),
   ('mix_registered_nicks',TRUE,TRUE,TRUE,TRUE,'0055'),
-  ('mix_invitations',TRUE,TRUE,TRUE,TRUE,'0055'),
+  ('mix_invitations',TRUE,FALSE,FALSE,FALSE,'0055'),
   ('api_idempotency_records',TRUE,TRUE,TRUE,TRUE,'0057'),
   ('api_idempotency_capacity',TRUE,TRUE,TRUE,TRUE,'0057'),
   ('api_operation_journal',TRUE,TRUE,TRUE,TRUE,'0057'),

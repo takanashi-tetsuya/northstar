@@ -3058,6 +3058,33 @@ if [ "$(grep -c '^CREATE FUNCTION ' "$governance_export_lease_migration")" -ne 4
 fi
 echo "migration 0210 adds the governance export lease capabilities and serializes retention policy writers"
 
+# Migration 0211 moves every runtime write and lock on MIX channels, their
+# roles, access lists, invitations and MUC mirrors behind SECURITY DEFINER
+# capabilities.  It only adds functions.
+mix_channel_migration="migrations/0211_mix_channel_capabilities.sql"
+for required_fragment in \
+    'pg_catalog.hashtextextended(requested_creator, 0));' \
+    'IF created_count >= requested_max_channels THEN' \
+    "OR resolved_owners && resolved_administrators THEN" \
+    "'http://jabber.org/protocol/admin#delete-user', admin_target_digest);" \
+    'IF NOT FOUND OR (NOT requested_banned AND locked_frozen) OR NOT EXISTS (' \
+    'GREATEST(60, LEAST(86400, requested_lifetime_seconds))' \
+    'FOR UPDATE OF c, r;' \
+    "'ALTER FUNCTION %I.%s SECURITY DEFINER SET search_path TO pg_catalog, %I, pg_temp'" \
+    "'REVOKE ALL ON FUNCTION %I.%s FROM PUBLIC'"
+do
+    if ! grep -Fq -- "$required_fragment" "$mix_channel_migration"; then
+        echo "migration 0211 is missing: $required_fragment" >&2
+        exit 1
+    fi
+done
+if [ "$(grep -c '^CREATE FUNCTION ' "$mix_channel_migration")" -ne 14 ] \
+    || grep -Eiq '^[[:space:]]*(GRANT|TRUNCATE|DROP|CREATE[[:space:]]+(OR[[:space:]]+REPLACE|TABLE|TRIGGER|INDEX))\b|ALTER[[:space:]]+TABLE\b' "$mix_channel_migration"; then
+    echo "migration 0211 must only add the fourteen MIX channel routines" >&2
+    exit 1
+fi
+echo "migration 0211 adds the fourteen MIX channel routines"
+
 # Versions 0001-0013 form the published 0.1.0 baseline that predates the 0.2.0
 # development line. They are immutable: SQLx will reject changed content in an
 # existing database, and this repository-side manifest catches the same mistake

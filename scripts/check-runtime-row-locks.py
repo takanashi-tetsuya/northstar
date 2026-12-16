@@ -90,6 +90,16 @@ IDENTITY_MIGRATION = "the RFC 7622 identity migration runs on the migrator pool"
 # locks the runtime login may not take.  Each entry counts "<MODE> <relation>"
 # findings; drift in either direction fails.
 NON_RUNTIME_TABLE_LOCKS: dict[str, tuple[str, dict[str, int]]] = {
+    "crates/contexts/room/northstar-room-postgres/src/mix_identity.rs": (
+        IDENTITY_MIGRATION,
+        {
+            "ACCESS EXCLUSIVE mix_allowed": 1,
+            "ACCESS EXCLUSIVE mix_banned": 1,
+            "ACCESS EXCLUSIVE mix_channel_roles": 1,
+            "ACCESS EXCLUSIVE mix_channels": 1,
+            "ACCESS EXCLUSIVE mix_invitations": 1,
+        },
+    ),
     "crates/contexts/upload/northstar-upload-postgres/src/migration.rs": (
         "offline `storage migrate` connects with the migrator role",
         {
@@ -132,6 +142,7 @@ NON_RUNTIME_TABLE_LOCKS: dict[str, tuple[str, dict[str, int]]] = {
         IDENTITY_MIGRATION,
         {
             "ACCESS EXCLUSIVE message_archive": 1,
+            "ACCESS EXCLUSIVE mix_muc_mirrors": 1,
             "ACCESS EXCLUSIVE muc_messages": 1,
             "ACCESS EXCLUSIVE muc_origin_admissions": 1,
             "ACCESS EXCLUSIVE muc_rooms": 1,
@@ -160,7 +171,12 @@ NON_RUNTIME_WRITES: dict[str, tuple[str, dict[str, int]]] = {
     ),
     "crates/contexts/room/northstar-room-postgres/src/mix_identity.rs": (
         IDENTITY_MIGRATION,
-        {"INSERT jid_identity_migrations": 1, "UPDATE dynamic": 1},
+        {
+            "INSERT jid_identity_migrations": 1,
+            "UPDATE dynamic": 1,
+            "UPDATE mix_channels": 1,
+            "UPDATE mix_invitations": 1,
+        },
     ),
     "crates/contexts/upload/northstar-upload-postgres/src/migration.rs": (
         "offline `storage migrate` connects with the migrator role",
@@ -234,6 +250,7 @@ NON_RUNTIME_WRITES: dict[str, tuple[str, dict[str, int]]] = {
         {
             "INSERT jid_identity_migrations": 1,
             "UPDATE message_archive": 1,
+            "UPDATE mix_muc_mirrors": 1,
             "UPDATE muc_messages": 1,
             "UPDATE muc_origin_admissions": 1,
             "UPDATE muc_rooms": 1,

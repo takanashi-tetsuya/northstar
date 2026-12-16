@@ -148,7 +148,7 @@ async fn write_mix_presence(
     } else {
         begin_mix_delivery_admission(pool).await?
     };
-    let channel_row = sqlx::query("SELECT * FROM mix_channels WHERE id = $1 FOR UPDATE")
+    let channel_row = sqlx::query("SELECT * FROM northstar_mix_channel_lock($1, TRUE)")
         .bind(channel_id)
         .fetch_optional(&mut *transaction)
         .await?;

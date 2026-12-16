@@ -105,6 +105,7 @@ MIGRATIONS = {
     "0207": ROOT / "migrations/0207_pep_subscription_fixes.sql",
     "0209": ROOT / "migrations/0209_legal_hold_retention_capabilities.sql",
     "0210": ROOT / "migrations/0210_governance_export_lease_capabilities.sql",
+    "0211": ROOT / "migrations/0211_mix_channel_capabilities.sql",
     "0189": ROOT / "migrations/0189_admin_service_message_claim_purge_index.sql",
 }
 
@@ -224,7 +225,7 @@ REPLACEMENT_HARDENING_SUCCESSORS = {
 
 ROW = re.compile(
     r"^\s*\('([^']+\([^']*\))','(runtime|storage|command|private)',"
-    r"'(baseline-0111|0112|0113|0114|0126|0127|0128|0131|0144|0145|0146|0149|0150|0151|0153|0154|0155|0156|0157|0161|0162|0170|0171|0173|0174|0175|0176|0177|0178|0179|0180|0181|0182|0183|0184|0185|0187|0188|0193|0194|0196|0197|0198|0200|0201|0202|0203|0204|0206|0208|0209|0210)'\)[,;]\s*$",
+    r"'(baseline-0111|0112|0113|0114|0126|0127|0128|0131|0144|0145|0146|0149|0150|0151|0153|0154|0155|0156|0157|0161|0162|0170|0171|0173|0174|0175|0176|0177|0178|0179|0180|0181|0182|0183|0184|0185|0187|0188|0193|0194|0196|0197|0198|0200|0201|0202|0203|0204|0206|0208|0209|0210|0211)'\)[,;]\s*$",
     re.MULTILINE,
 )
 RELATION_ROW = re.compile(
@@ -1056,7 +1057,7 @@ by_workload = {
 }
 by_origin = {
     origin: {signature for signature, _, row_origin in rows if row_origin == origin}
-    for origin in ("baseline-0111", "0112", "0113", "0114", "0126", "0127", "0128", "0131", "0144", "0145", "0146", "0149", "0150", "0151", "0153", "0154", "0155", "0156", "0157", "0161", "0162", "0170", "0171", "0173", "0174", "0175", "0176", "0177", "0178", "0179", "0180", "0181", "0182", "0183", "0184", "0185", "0187", "0188", "0193", "0194", "0196", "0197", "0198", "0200", "0201", "0202", "0203", "0204", "0206", "0208", "0209", "0210")
+    for origin in ("baseline-0111", "0112", "0113", "0114", "0126", "0127", "0128", "0131", "0144", "0145", "0146", "0149", "0150", "0151", "0153", "0154", "0155", "0156", "0157", "0161", "0162", "0170", "0171", "0173", "0174", "0175", "0176", "0177", "0178", "0179", "0180", "0181", "0182", "0183", "0184", "0185", "0187", "0188", "0193", "0194", "0196", "0197", "0198", "0200", "0201", "0202", "0203", "0204", "0206", "0208", "0209", "0210", "0211")
 }
 
 # The table's CHECK constraint is what a live database enforces, so it must
@@ -1652,6 +1653,32 @@ require_exact(
 )
 if not GOVERNANCE_EXPORT_LEASE_CAPABILITIES <= by_workload["runtime"]:
     fail("governance export lease capabilities must remain in the runtime capability partition")
+# Migration 0211: MIX slice one.  Runtime keeps SELECT on mix_channels,
+# mix_channel_roles, mix_allowed, mix_banned, mix_invitations and
+# mix_muc_mirrors and writes or locks them only through these capabilities.
+MIX_CHANNEL_PRIVATE = {
+    "northstar_mix_bare_jid_valid(text)",
+    "northstar_mix_channel_role_grant(uuid,text,text)",
+}
+MIX_CHANNEL_CAPABILITIES = MIX_CHANNEL_PRIVATE | {
+    "northstar_mix_channel_lock(uuid,bool)",
+    "northstar_mix_channel_create(uuid,text,text,text,bool,int8)",
+    "northstar_mix_channel_set_info(uuid,text,text,text,jsonb,int8)",
+    "northstar_mix_channel_configure(uuid,text,text,text,bool,int4,int4,bool,bool,bool,text,bool,int8,text[],text[],bool)",
+    "northstar_mix_channel_destroy(uuid,text)",
+    "northstar_mix_channels_freeze_for_account_deletion(uuid,text,text,uuid,text,int8,bytea)",
+    "northstar_mix_access_entry_put(uuid,bool,text,text,text)",
+    "northstar_mix_access_entry_remove(uuid,bool,text,text)",
+    "northstar_mix_invitation_issue(uuid,uuid,text,text,bytea,int8)",
+    "northstar_mix_invitation_consume(uuid,text,text,bytea)",
+    "northstar_mix_muc_mirror_link(uuid,uuid,text,text)",
+    "northstar_mix_muc_mirrors_reconcile(text,text)",
+}
+require_exact("MIX channel capability introduction", by_origin["0211"], MIX_CHANNEL_CAPABILITIES)
+if not MIX_CHANNEL_PRIVATE <= by_workload["private"]:
+    fail("MIX channel helper routines must remain private")
+if not MIX_CHANNEL_CAPABILITIES - MIX_CHANNEL_PRIVATE <= by_workload["runtime"]:
+    fail("MIX channel capabilities must remain in the runtime capability partition")
 
 if "northstar_session_cleanup_live(int8)" not in by_origin["0114"]:
     fail("SM cleanup callable identity must retain its 0114 introduction origin")
@@ -1824,6 +1851,14 @@ for relation_name, expected_acl in {
     # cutoffs are SELECT-only.
     "governance_export_leases": (True, False, False, False),
     "legal_hold_export_display_cutoffs": (True, False, False, False),
+    # Migration 0211: MIX channels, roles, access lists, invitations and MUC
+    # mirrors are SELECT-only.
+    "mix_channels": (True, False, False, False),
+    "mix_channel_roles": (True, False, False, False),
+    "mix_allowed": (True, False, False, False),
+    "mix_banned": (True, False, False, False),
+    "mix_invitations": (True, False, False, False),
+    "mix_muc_mirrors": (True, False, False, False),
 }.items():
     if relation_manifest.get(relation_name, ())[:4] != expected_acl:
         fail(f"least-privilege runtime ACL drifted for {relation_name}")

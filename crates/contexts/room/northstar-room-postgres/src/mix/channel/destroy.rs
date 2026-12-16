@@ -16,7 +16,7 @@ pub async fn destroy_mix_channel(
     let accounts =
         lock_hosted_pam_accounts_tx(&mut transaction, &MixChannelId::new(channel_id), None, None)
             .await?;
-    let channel_row = sqlx::query("SELECT * FROM mix_channels WHERE id=$1 FOR UPDATE")
+    let channel_row = sqlx::query("SELECT * FROM northstar_mix_channel_lock($1, TRUE)")
         .bind(channel_id)
         .fetch_optional(&mut *transaction)
         .await?;
@@ -90,10 +90,15 @@ pub async fn destroy_mix_channel(
         true,
     )
     .await?;
-    sqlx::query("DELETE FROM mix_channels WHERE id = $1")
+    let destroyed: Option<bool> = sqlx::query_scalar("SELECT northstar_mix_channel_destroy($1,$2)")
         .bind(channel_id)
-        .execute(&mut *transaction)
+        .bind(&actor)
+        .fetch_one(&mut *transaction)
         .await?;
+    anyhow::ensure!(
+        destroyed == Some(true),
+        "MIX channel destruction capability returned {destroyed:?}"
+    );
     finalize_federated_mix_mutation_tx(
         effects,
         &mut transaction,

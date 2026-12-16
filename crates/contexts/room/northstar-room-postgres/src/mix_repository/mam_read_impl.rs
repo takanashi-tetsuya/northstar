@@ -82,7 +82,7 @@ impl<E: RoomEffects> MixMamReadRepository for PostgresMixRepository<E> {
         // Subsequent statements see changes committed while this lock was
         // waiting. Quota reads likewise see commits before their advisory
         // lock was granted.
-        let row = sqlx::query("SELECT * FROM mix_channels WHERE id = $1 FOR SHARE")
+        let row = sqlx::query("SELECT * FROM northstar_mix_channel_lock($1, FALSE)")
             .bind(target.as_ref().map(|channel| channel.id))
             .fetch_optional(&mut *transaction)
             .await?;

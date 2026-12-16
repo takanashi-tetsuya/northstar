@@ -406,8 +406,33 @@ pub async fn delete_user_with_roster_locked_in_transaction<E: RosterTransactionE
     .await?;
     // The account's hosted MIX roles cascade with its row; a channel it alone
     // owned is frozen awaiting a server administrator's owner assignment.
-    northstar_room_postgres::mix::freeze_mix_channels_owned_by_account_in_tx(transaction, user_id)
+    // Migration 0211's capability checks the same deletion authority as the
+    // personal admission release above.
+    if release_by_capability {
+        northstar_room_postgres::mix::freeze_mix_channels_owned_by_account_in_tx(
+            transaction,
+            user_id,
+            &account,
+            admin_fence.as_ref().map(|fence| {
+                northstar_room_postgres::mix::MixAccountDeletionClaim {
+                    claim_token: fence.claim_token,
+                    actor_id: fence.actor_id,
+                    actor_username: fence.actor_username,
+                    actor_generation: fence.actor_generation,
+                    target_digest: fence.target_digest,
+                }
+            }),
+        )
         .await?;
+    }
+    #[cfg(any(test, feature = "test-support"))]
+    if !release_by_capability {
+        northstar_room_postgres::mix::freeze_mix_channels_owned_by_account_unaudited_in_tx(
+            transaction,
+            user_id,
+        )
+        .await?;
+    }
     let deletion: Result<()> = if let Some(fence) = admin_fence {
         let outcome: String = sqlx::query_scalar(
             "SELECT northstar_admin_command_delete_user(

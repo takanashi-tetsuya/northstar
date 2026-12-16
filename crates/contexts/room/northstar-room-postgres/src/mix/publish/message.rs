@@ -131,7 +131,7 @@ async fn admit_message(
     let actor = actor.as_str();
     let channel_id = channel_id.as_uuid();
     let (mut transaction, delivery_fence) = begin_mix_delivery_admission(pool).await?;
-    let channel_row = sqlx::query("SELECT * FROM mix_channels WHERE id = $1 FOR UPDATE")
+    let channel_row = sqlx::query("SELECT * FROM northstar_mix_channel_lock($1, TRUE)")
         .bind(channel_id)
         .fetch_optional(&mut *transaction)
         .await?;

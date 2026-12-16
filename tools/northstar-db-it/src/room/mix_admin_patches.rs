@@ -122,8 +122,10 @@ impl Fixture {
             .bind(waiter)
             .fetch_one(&self.pool)
             .await?;
+        // Migration 0211: the runtime takes the exclusive channel lock through
+        // its capability.
         assert!(
-            query.contains("FROM mix_channels") && query.contains("FOR UPDATE"),
+            query.contains("northstar_mix_channel_lock($1, TRUE)"),
             "{query}"
         );
         Ok(waiter)

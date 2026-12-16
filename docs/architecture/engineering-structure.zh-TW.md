@@ -3491,6 +3491,14 @@ S70 完成 G 的叢集 MUC 第二片，MUC 的表全部改經 capability。使�
 | WP-915 | migration 0204：`cluster_muc_occupancies` 的寫入與加鎖讀取改經 21 個 capability，其中 `northstar_cluster_muc_occupancy_durable_affiliation` 是私有輔助函式，其餘 20 個只授予 runtime；runtime 對這張表只保留 `SELECT`。加入房間只接受存活且同化身、同設定版本的房間、小於房間下一個已配置 epoch 的 occupancy epoch、等於本地或聯邦持久 affiliation 的 affiliation（不得是 outcast，members-only 房間不得是 `none`）、房間旗標允許的角色、啟用中的設定（鎖定中的設定只限擁有者）、尚有容量且同一 full JID 沒有存活列；續約、presence 更新、SM 關聯、suspend、resume、rebind、leave 與改暱稱都要求精確的那一列與擁有節點，過期要求租約已過；affiliation 與設定的更新從持久列讀取旗標與 affiliation；整房撤銷要求存活化身的 `destroy` 或 `locked_expiry` 操作紀錄。保留暱稱衝突與本地 bare JID 是否屬於帳號仍在 runtime 檢查（`KNOWN_ISSUES` 的 `ARCH-DB-ROLE`）。Rust 的 22 處寫入與 19 處鎖改經 `cluster_muc/occupancy_authority.rs`。角色 CI 驗證 21 個函式的 ACL、直接寫入、列鎖與表鎖都得 `insufficient_privilege`，並在 `BEGIN … ROLLBACK` 內走過加入、續約、鎖定、affiliation、整房撤銷與角色；db-it 新增 3 個任意 runtime 呼叫端測試並登記到 repository conformance suite |
 | WP-916 | migration 0205（審查後往前修）：`northstar_cluster_muc_occupancy_join` 改以 `FOR UPDATE` 鎖住 `muc_rooms` 再計算容量，兩個未經 `northstar_muc_room_lock_authority` 的並行加入不再都能佔到最後一個位置；`northstar_cluster_muc_occupancy_apply_configuration` 比照 `set_affiliation`，把持久 affiliation 為 outcast、或 members-only 房間中沒有 affiliation 的房客改為 `revoked`、角色 `none`，租約與結束時間設為現在。兩個函式以 `CREATE OR REPLACE` 取代並重新 pin。db-it 新增 2 個測試（未提交的加入持有房間鎖時第二個加入等到 `lock_timeout`；設定套用撤銷 outcast 與沒有 affiliation 的房客），修正前都會失敗 |
 
+### 5.67 S71 盤點：PubSub／PEP 第一片（migration 0206）
+
+S71 開始 G 的 PubSub／PEP，分三片：0206 是 PEP 的三張表，0207 是 PubSub 核心 7 張表，0208 是 PubSub 事件 outbox 一族 5 張表。使用者授權由 Claude（雲端工作階段）實作並直接推送 dev。
+
+| WP | 內容 |
+| --- | --- |
+| WP-917 | migration 0206：`pep_nodes`、`pep_items`、`pep_subscriptions` 的寫入與加鎖讀取改經 16 個 capability，全部只授予 runtime；runtime 對這三張表只保留 `SELECT`。建立、重新設定節點、發布或取代項目與建立、綁定訂閱都要求擁有者帳號存在且未停用；重新設定後的項目只保留新設定允許的數量（不保存項目時全部刪除）；發布只在保存項目的節點寫入，並修剪到節點的項目上限；訂閱只能綁定到 localpart 等於帳號名稱且未停用的本地帳號，且只綁定尚未綁定的列；每個節點最多 10,000 個訂閱；依名冊取消訂閱只刪名冊已不再允許的訂閱。每個帳號的節點配額、儲存配額與節點的存取判斷仍在 runtime 檢查（`KNOWN_ISSUES` 的 `ARCH-DB-ROLE`）。身分遷移與 PIE 匯入維持 migrator 角色的語句。Rust 的 19 處寫入與 20 處鎖改經這些函式（`pep.rs`、`pep_ports.rs`、`pubsub_repository.rs`、`pubsub_outbox.rs`、`profile.rs`、`roster.rs`）。角色 CI 驗證 16 個函式的 ACL，三張表的直接寫入、列鎖與表鎖都得 `insufficient_privilege`，並在 `BEGIN … ROLLBACK` 內走過節點、項目、訂閱與刪除；db-it 新增 3 個任意 runtime 呼叫端測試並登記到 repository conformance suite |
+
 ## 6. 委派與驗收協議
 
 角色：**架構負責人**撰寫 WP 規格、執行全部驗證並審閱差異；**程式修改**由 Antigravity CLI（`agy`）執行，S8–S13 改由 Codex CLI 執行（第 8 點），S14 起回到 agy（第 9 點），S31 的 WP-483 起 agy 額度用盡，再改由 Codex CLI 執行（第 10 點）。
@@ -4686,3 +4694,4 @@ Stage 證據仍綁定其原提交。
 | WP-914 | 完成：叢集 MUC 第二片之一（migration 0203） | 見 5.65 |
 | WP-915 | 完成：叢集 MUC 第二片之二（migration 0204） | 見 5.66 |
 | WP-916 | 完成：0204 審查修正（migration 0205） | 見 5.66 |
+| WP-917 | 完成：PubSub／PEP 第一片（migration 0206） | 見 5.67 |

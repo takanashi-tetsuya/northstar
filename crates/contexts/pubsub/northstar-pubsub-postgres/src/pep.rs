@@ -1,4 +1,4 @@
-use anyhow::Result;
+use anyhow::{Context, Result};
 use northstar_pubsub_core::{
     pep_publish_config_decision, PepPublishConfigRejection, PubSubAccount,
 };
@@ -81,6 +81,82 @@ pub async fn lock_pep_owner_account(
     .await?)
 }
 
+/// Create the node through the reviewed capability. `false` means the node
+/// already exists or the owner is not an enabled account.
+async fn create_pep_node_row(
+    transaction: &mut Transaction<'_, Postgres>,
+    owner_id: Uuid,
+    node: &str,
+    config: &PepNodeConfig,
+) -> Result<bool> {
+    let created = sqlx::query_scalar::<_, Option<bool>>(
+        "SELECT northstar_pep_node_create($1,$2,$3,$4,$5,$6,$7,$8,$9)",
+    )
+    .bind(owner_id)
+    .bind(node)
+    .bind(&config.access_model)
+    .bind(config.max_items)
+    .bind(config.persist_items)
+    .bind(&config.send_last_published_item)
+    .bind(config.deliver_notifications)
+    .bind(&config.roster_groups_allowed)
+    .bind(&config.access_whitelist)
+    .fetch_one(&mut **transaction)
+    .await?;
+    created.context("PEP node configuration was rejected as invalid")
+}
+
+/// Lock one PEP node row through the reviewed capability and return its
+/// configuration.
+pub async fn lock_pep_node_config(
+    transaction: &mut Transaction<'_, Postgres>,
+    owner_id: Uuid,
+    node: &str,
+    exclusive: bool,
+) -> Result<Option<PepNodeConfig>> {
+    let row = sqlx::query(
+        "SELECT access_model,max_items,persist_items,send_last_published_item,
+                deliver_notifications,roster_groups_allowed,access_whitelist
+           FROM northstar_pep_node_lock($1,$2,$3)",
+    )
+    .bind(owner_id)
+    .bind(node)
+    .bind(exclusive)
+    .fetch_optional(&mut **transaction)
+    .await?;
+    row.map(|row| {
+        Ok(PepNodeConfig {
+            access_model: row.try_get("access_model")?,
+            max_items: row.try_get("max_items")?,
+            persist_items: row.try_get("persist_items")?,
+            send_last_published_item: row.try_get("send_last_published_item")?,
+            deliver_notifications: row.try_get("deliver_notifications")?,
+            roster_groups_allowed: row.try_get("roster_groups_allowed")?,
+            access_whitelist: row.try_get("access_whitelist")?,
+        })
+    })
+    .transpose()
+}
+
+/// Lock PEP items through the reviewed capability, in item id order. `None`
+/// locks every item of the node.
+pub async fn lock_pep_items(
+    transaction: &mut Transaction<'_, Postgres>,
+    owner_id: Uuid,
+    node: &str,
+    item_ids: Option<&[&str]>,
+) -> Result<Vec<(String, String)>> {
+    sqlx::query("SELECT item_id,payload FROM northstar_pep_items_lock($1,$2,$3)")
+        .bind(owner_id)
+        .bind(node)
+        .bind(item_ids)
+        .fetch_all(&mut **transaction)
+        .await?
+        .into_iter()
+        .map(|row| Ok((row.try_get("item_id")?, row.try_get("payload")?)))
+        .collect()
+}
+
 pub async fn create_pep_node(
     pool: &PgPool,
     owner: &PubSubAccount,
@@ -109,20 +185,9 @@ pub async fn create_pep_node(
         transaction.rollback().await?;
         return Ok(PepCreateOutcome::QuotaExceeded);
     }
-    let inserted = sqlx::query("INSERT INTO pep_nodes (owner_id, node, access_model, max_items, persist_items, send_last_published_item, deliver_notifications, roster_groups_allowed, access_whitelist) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT DO NOTHING")
-        .bind(owner_id)
-        .bind(node)
-        .bind(&config.access_model)
-        .bind(config.max_items)
-        .bind(config.persist_items)
-        .bind(&config.send_last_published_item)
-        .bind(config.deliver_notifications)
-        .bind(&config.roster_groups_allowed)
-        .bind(&config.access_whitelist)
-        .execute(&mut *transaction)
-        .await?;
+    let inserted = create_pep_node_row(&mut transaction, owner_id, node, config).await?;
     transaction.commit().await?;
-    Ok(if inserted.rows_affected() == 1 {
+    Ok(if inserted {
         PepCreateOutcome::Created
     } else {
         PepCreateOutcome::Conflict
@@ -652,36 +717,10 @@ pub async fn publish_pep_items_in_transaction(
             return Ok(PepPublishOutcome::QuotaExceeded);
         }
     }
-    sqlx::query(
-        "INSERT INTO pep_nodes (owner_id, node, access_model, max_items, persist_items, send_last_published_item, deliver_notifications, roster_groups_allowed, access_whitelist) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) ON CONFLICT (owner_id, node) DO NOTHING",
-    )
-    .bind(owner_id)
-    .bind(node)
-    .bind(&requested.access_model)
-    .bind(requested.max_items)
-    .bind(requested.persist_items)
-    .bind(&requested.send_last_published_item)
-    .bind(requested.deliver_notifications)
-    .bind(&requested.roster_groups_allowed)
-    .bind(&requested.access_whitelist)
-    .execute(&mut **transaction)
-    .await?;
-    let actual = sqlx::query(
-        "SELECT access_model, max_items, persist_items, send_last_published_item, deliver_notifications, roster_groups_allowed, access_whitelist FROM pep_nodes WHERE owner_id = $1 AND node = $2 FOR UPDATE",
-    )
-    .bind(owner_id)
-    .bind(node)
-    .fetch_one(&mut **transaction)
-    .await?;
-    let actual = PepNodeConfig {
-        access_model: actual.get("access_model"),
-        max_items: actual.get("max_items"),
-        persist_items: actual.get("persist_items"),
-        send_last_published_item: actual.get("send_last_published_item"),
-        deliver_notifications: actual.get("deliver_notifications"),
-        roster_groups_allowed: actual.get("roster_groups_allowed"),
-        access_whitelist: actual.get("access_whitelist"),
-    };
+    create_pep_node_row(transaction, owner_id, node, requested).await?;
+    let actual = lock_pep_node_config(transaction, owner_id, node, true)
+        .await?
+        .context("PEP node owner is not an enabled account")?;
     let requested = northstar_pubsub_core::PepNodeConfig::from(requested.clone());
     let actual = northstar_pubsub_core::PepNodeConfig::from(actual);
     if let Some(rejection) = pep_publish_config_decision(
@@ -696,18 +735,20 @@ pub async fn publish_pep_items_in_transaction(
         });
     }
     if actual.persist_items {
-        for (item_id, payload) in items {
-            sqlx::query("INSERT INTO pep_items (owner_id, node, item_id, payload) VALUES ($1, $2, $3, $4) ON CONFLICT (owner_id, node, item_id) DO UPDATE SET payload = EXCLUDED.payload, updated_at = NOW()")
-                .bind(owner_id).bind(node).bind(item_id).bind(payload).execute(&mut **transaction).await?;
-        }
-        sqlx::query(
-            "DELETE FROM pep_items WHERE owner_id = $1 AND node = $2 AND item_id NOT IN (SELECT item_id FROM pep_items WHERE owner_id = $1 AND node = $2 ORDER BY updated_at DESC, item_id DESC LIMIT $3)",
+        let (item_ids, payloads): (Vec<&str>, Vec<&str>) = items.iter().copied().unzip();
+        let published = sqlx::query_scalar::<_, Option<bool>>(
+            "SELECT northstar_pep_items_publish($1,$2,$3,$4)",
         )
         .bind(owner_id)
         .bind(node)
-        .bind(actual.max_items)
-        .execute(&mut **transaction)
+        .bind(&item_ids)
+        .bind(&payloads)
+        .fetch_one(&mut **transaction)
         .await?;
+        anyhow::ensure!(
+            published == Some(true),
+            "PEP items were not published to a locked node"
+        );
     }
     let stored_bytes: i64 = sqlx::query_scalar(
         "SELECT COALESCE(SUM(octet_length(payload)), 0)::BIGINT FROM pep_items WHERE owner_id = $1",
@@ -746,8 +787,9 @@ pub async fn replace_pep_items_in_transaction(
     if !exists && node_count >= quotas.max_nodes {
         return Ok(PepPublishOutcome::QuotaExceeded);
     }
-    sqlx::query(
-        "INSERT INTO pep_nodes (owner_id, node, access_model, max_items, persist_items, send_last_published_item, deliver_notifications, roster_groups_allowed, access_whitelist) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) ON CONFLICT (owner_id, node) DO UPDATE SET access_model = EXCLUDED.access_model, max_items = EXCLUDED.max_items, persist_items = EXCLUDED.persist_items, send_last_published_item = EXCLUDED.send_last_published_item, deliver_notifications = EXCLUDED.deliver_notifications, roster_groups_allowed = EXCLUDED.roster_groups_allowed, access_whitelist = EXCLUDED.access_whitelist, updated_at = NOW()",
+    let (item_ids, payloads): (Vec<&str>, Vec<&str>) = items.iter().copied().unzip();
+    let replaced = sqlx::query_scalar::<_, Option<bool>>(
+        "SELECT northstar_pep_items_replace($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)",
     )
     .bind(owner_id)
     .bind(node)
@@ -758,26 +800,14 @@ pub async fn replace_pep_items_in_transaction(
     .bind(config.deliver_notifications)
     .bind(&config.roster_groups_allowed)
     .bind(&config.access_whitelist)
-    .execute(&mut **transaction)
+    .bind(&item_ids)
+    .bind(&payloads)
+    .fetch_one(&mut **transaction)
     .await?;
-    sqlx::query("DELETE FROM pep_items WHERE owner_id = $1 AND node = $2")
-        .bind(owner_id)
-        .bind(node)
-        .execute(&mut **transaction)
-        .await?;
-    if config.persist_items {
-        for (item_id, payload) in items {
-            sqlx::query(
-                "INSERT INTO pep_items (owner_id, node, item_id, payload) VALUES ($1, $2, $3, $4)",
-            )
-            .bind(owner_id)
-            .bind(node)
-            .bind(item_id)
-            .bind(payload)
-            .execute(&mut **transaction)
-            .await?;
-        }
-    }
+    anyhow::ensure!(
+        replaced == Some(true),
+        "PEP node items were not replaced for an enabled owner"
+    );
     let stored_bytes: i64 = sqlx::query_scalar(
         "SELECT COALESCE(SUM(octet_length(payload)), 0)::BIGINT FROM pep_items WHERE owner_id = $1",
     )

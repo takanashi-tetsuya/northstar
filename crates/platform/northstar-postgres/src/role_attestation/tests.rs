@@ -466,6 +466,31 @@ fn embedded_capability_manifest_is_complete_and_partitioned() {
             .unwrap_or_else(|| panic!("cluster MUC occupancy capability {signature} is absent"));
         assert_eq!(workloads[index], expected);
     }
+    // Migration 0206: the PEP capabilities.
+    for signature in [
+        "northstar_pep_node_create(uuid,text,text,int4,bool,text,bool,text[],text[])",
+        "northstar_pep_node_configure(uuid,text,text,int4,bool,text,bool,text[],text[])",
+        "northstar_pep_node_delete(uuid,text)",
+        "northstar_pep_items_publish(uuid,text,text[],text[])",
+        "northstar_pep_items_replace(uuid,text,text,int4,bool,text,bool,text[],text[],text[],text[])",
+        "northstar_pep_items_purge(uuid,text)",
+        "northstar_pep_items_retract(uuid,text,text[])",
+        "northstar_pep_subscription_insert(uuid,text,text,text,uuid)",
+        "northstar_pep_subscription_bind(uuid,text,text,uuid)",
+        "northstar_pep_subscription_delete(uuid,text,text,text)",
+        "northstar_pep_subscriptions_cancel_inaccessible(uuid,text)",
+        "northstar_pep_node_lock(uuid,text,bool)",
+        "northstar_pep_items_lock(uuid,text,text[])",
+        "northstar_pep_item_lock_latest(uuid,text)",
+        "northstar_pep_subscription_lock(uuid,text,text,text)",
+        "northstar_pep_audience_lock(uuid,text,text)",
+    ] {
+        let index = signatures
+            .iter()
+            .position(|candidate| candidate == signature)
+            .unwrap_or_else(|| panic!("PEP capability {signature} is absent"));
+        assert_eq!(workloads[index], "runtime");
+    }
     for retired in [
         "northstar_offline_messages_clear()",
         "northstar_personal_archive_lock_table_share()",
@@ -597,6 +622,10 @@ fn embedded_runtime_relation_manifest_is_complete_and_exact() {
             [true, false, false, false],
             "0161",
         ),
+        // Migration 0206: PEP nodes, items and subscriptions are SELECT-only.
+        ("pep_nodes", [true, false, false, false], "0013"),
+        ("pep_items", [true, false, false, false], "0001"),
+        ("pep_subscriptions", [true, false, false, false], "0039"),
         // Migration 0204: cluster MUC occupancies are SELECT-only.
         (
             "cluster_muc_occupancies",
@@ -709,8 +738,8 @@ fn embedded_migration_ledger_is_complete_and_preserves_intentional_gaps() {
     // The ledger has one intentional historical gap (0021).  Keep this
     // assertion exact so adding a migration requires reviewing both the
     // embedded capability manifest and its attestation expectation.
-    assert_eq!(manifest.versions.last(), Some(&205));
-    assert_eq!(manifest.versions.len(), 204);
+    assert_eq!(manifest.versions.last(), Some(&206));
+    assert_eq!(manifest.versions.len(), 205);
     assert!(!manifest.versions.contains(&21));
     assert!(manifest
         .checksum_hex

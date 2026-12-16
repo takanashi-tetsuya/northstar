@@ -100,6 +100,7 @@ MIGRATIONS = {
     "0203": ROOT / "migrations/0203_cluster_muc_outbox_capabilities.sql",
     "0204": ROOT / "migrations/0204_cluster_muc_occupancy_capabilities.sql",
     "0205": ROOT / "migrations/0205_cluster_muc_occupancy_fixes.sql",
+    "0206": ROOT / "migrations/0206_pep_capabilities.sql",
     "0189": ROOT / "migrations/0189_admin_service_message_claim_purge_index.sql",
 }
 
@@ -214,7 +215,7 @@ REPLACEMENT_HARDENING_SUCCESSORS = {
 
 ROW = re.compile(
     r"^\s*\('([^']+\([^']*\))','(runtime|storage|command|private)',"
-    r"'(baseline-0111|0112|0113|0114|0126|0127|0128|0131|0144|0145|0146|0149|0150|0151|0153|0154|0155|0156|0157|0161|0162|0170|0171|0173|0174|0175|0176|0177|0178|0179|0180|0181|0182|0183|0184|0185|0187|0188|0193|0194|0196|0197|0198|0200|0201|0202|0203|0204)'\)[,;]\s*$",
+    r"'(baseline-0111|0112|0113|0114|0126|0127|0128|0131|0144|0145|0146|0149|0150|0151|0153|0154|0155|0156|0157|0161|0162|0170|0171|0173|0174|0175|0176|0177|0178|0179|0180|0181|0182|0183|0184|0185|0187|0188|0193|0194|0196|0197|0198|0200|0201|0202|0203|0204|0206)'\)[,;]\s*$",
     re.MULTILINE,
 )
 RELATION_ROW = re.compile(
@@ -1046,7 +1047,7 @@ by_workload = {
 }
 by_origin = {
     origin: {signature for signature, _, row_origin in rows if row_origin == origin}
-    for origin in ("baseline-0111", "0112", "0113", "0114", "0126", "0127", "0128", "0131", "0144", "0145", "0146", "0149", "0150", "0151", "0153", "0154", "0155", "0156", "0157", "0161", "0162", "0170", "0171", "0173", "0174", "0175", "0176", "0177", "0178", "0179", "0180", "0181", "0182", "0183", "0184", "0185", "0187", "0188", "0193", "0194", "0196", "0197", "0198", "0200", "0201", "0202", "0203", "0204")
+    for origin in ("baseline-0111", "0112", "0113", "0114", "0126", "0127", "0128", "0131", "0144", "0145", "0146", "0149", "0150", "0151", "0153", "0154", "0155", "0156", "0157", "0161", "0162", "0170", "0171", "0173", "0174", "0175", "0176", "0177", "0178", "0179", "0180", "0181", "0182", "0183", "0184", "0185", "0187", "0188", "0193", "0194", "0196", "0197", "0198", "0200", "0201", "0202", "0203", "0204", "0206")
 }
 
 # The table's CHECK constraint is what a live database enforces, so it must
@@ -1563,6 +1564,31 @@ if not CLUSTER_MUC_OCCUPANCY_PRIVATE <= by_workload["private"]:
 if not CLUSTER_MUC_OCCUPANCY_CAPABILITIES - CLUSTER_MUC_OCCUPANCY_PRIVATE <= by_workload["runtime"]:
     fail("cluster MUC occupancy capabilities must remain in the runtime capability partition")
 
+# Migration 0206: PubSub/PEP slice one.  Runtime keeps SELECT on pep_nodes,
+# pep_items and pep_subscriptions and writes or locks them only through these
+# capabilities.
+PEP_CAPABILITIES = {
+    "northstar_pep_node_create(uuid,text,text,int4,bool,text,bool,text[],text[])",
+    "northstar_pep_node_configure(uuid,text,text,int4,bool,text,bool,text[],text[])",
+    "northstar_pep_node_delete(uuid,text)",
+    "northstar_pep_items_publish(uuid,text,text[],text[])",
+    "northstar_pep_items_replace(uuid,text,text,int4,bool,text,bool,text[],text[],text[],text[])",
+    "northstar_pep_items_purge(uuid,text)",
+    "northstar_pep_items_retract(uuid,text,text[])",
+    "northstar_pep_subscription_insert(uuid,text,text,text,uuid)",
+    "northstar_pep_subscription_bind(uuid,text,text,uuid)",
+    "northstar_pep_subscription_delete(uuid,text,text,text)",
+    "northstar_pep_subscriptions_cancel_inaccessible(uuid,text)",
+    "northstar_pep_node_lock(uuid,text,bool)",
+    "northstar_pep_items_lock(uuid,text,text[])",
+    "northstar_pep_item_lock_latest(uuid,text)",
+    "northstar_pep_subscription_lock(uuid,text,text,text)",
+    "northstar_pep_audience_lock(uuid,text,text)",
+}
+require_exact("PEP capability introduction", by_origin["0206"], PEP_CAPABILITIES)
+if not PEP_CAPABILITIES <= by_workload["runtime"]:
+    fail("PEP capabilities must remain in the runtime capability partition")
+
 if "northstar_session_cleanup_live(int8)" not in by_origin["0114"]:
     fail("SM cleanup callable identity must retain its 0114 introduction origin")
 if "northstar_session_cleanup_live(int8)" not in by_workload["runtime"]:
@@ -1712,6 +1738,10 @@ for relation_name, expected_acl in {
     "cluster_muc_dead_letter_capacity": (True, False, False, False),
     # Migration 0204: cluster MUC occupancies are SELECT-only.
     "cluster_muc_occupancies": (True, False, False, False),
+    # Migration 0206: PEP nodes, items and subscriptions are SELECT-only.
+    "pep_nodes": (True, False, False, False),
+    "pep_items": (True, False, False, False),
+    "pep_subscriptions": (True, False, False, False),
 }.items():
     if relation_manifest.get(relation_name, ())[:4] != expected_acl:
         fail(f"least-privilege runtime ACL drifted for {relation_name}")

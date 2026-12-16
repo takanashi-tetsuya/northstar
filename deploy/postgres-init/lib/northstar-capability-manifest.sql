@@ -14,7 +14,7 @@ CREATE TEMPORARY TABLE northstar_capability_manifest (
   workload pg_catalog.text NOT NULL
     CHECK (workload IN ('runtime','storage','command','private')),
   origin pg_catalog.text NOT NULL
-    CHECK (origin IN ('baseline-0111','0112','0113','0114','0126','0127','0128','0131','0144','0145','0146','0149','0150','0151','0153','0154','0155','0156','0157','0161','0162','0170','0171','0173','0174','0175','0176','0177','0178','0179','0180','0181','0182','0183','0184','0185','0187','0188','0193','0194','0196','0197','0198','0200','0201','0202','0203','0204'))
+    CHECK (origin IN ('baseline-0111','0112','0113','0114','0126','0127','0128','0131','0144','0145','0146','0149','0150','0151','0153','0154','0155','0156','0157','0161','0162','0170','0171','0173','0174','0175','0176','0177','0178','0179','0180','0181','0182','0183','0184','0185','0187','0188','0193','0194','0196','0197','0198','0200','0201','0202','0203','0204','0206'))
 );
 
 INSERT INTO pg_temp.northstar_capability_manifest(signature,workload,origin)
@@ -407,7 +407,23 @@ VALUES
   ('northstar_cluster_muc_occupancy_set_role(uuid,uuid,uuid,int8,text,text,uuid,int8,text)','runtime','0204'),
   ('northstar_cluster_muc_occupancy_apply_configuration(uuid,int8)','runtime','0204'),
   ('northstar_cluster_muc_occupancy_refresh_activity(text,uuid,uuid,text,text,text,text)','runtime','0204'),
-  ('northstar_cluster_muc_occupancy_revoke_room(uuid,uuid)','runtime','0204');
+  ('northstar_cluster_muc_occupancy_revoke_room(uuid,uuid)','runtime','0204'),
+  ('northstar_pep_node_create(uuid,text,text,int4,bool,text,bool,text[],text[])','runtime','0206'),
+  ('northstar_pep_node_configure(uuid,text,text,int4,bool,text,bool,text[],text[])','runtime','0206'),
+  ('northstar_pep_node_delete(uuid,text)','runtime','0206'),
+  ('northstar_pep_items_publish(uuid,text,text[],text[])','runtime','0206'),
+  ('northstar_pep_items_replace(uuid,text,text,int4,bool,text,bool,text[],text[],text[],text[])','runtime','0206'),
+  ('northstar_pep_items_purge(uuid,text)','runtime','0206'),
+  ('northstar_pep_items_retract(uuid,text,text[])','runtime','0206'),
+  ('northstar_pep_subscription_insert(uuid,text,text,text,uuid)','runtime','0206'),
+  ('northstar_pep_subscription_bind(uuid,text,text,uuid)','runtime','0206'),
+  ('northstar_pep_subscription_delete(uuid,text,text,text)','runtime','0206'),
+  ('northstar_pep_subscriptions_cancel_inaccessible(uuid,text)','runtime','0206'),
+  ('northstar_pep_node_lock(uuid,text,bool)','runtime','0206'),
+  ('northstar_pep_items_lock(uuid,text,text[])','runtime','0206'),
+  ('northstar_pep_item_lock_latest(uuid,text)','runtime','0206'),
+  ('northstar_pep_subscription_lock(uuid,text,text,text)','runtime','0206'),
+  ('northstar_pep_audience_lock(uuid,text,text)','runtime','0206');
 
 -- Complete, positive table-level privilege manifest for the runtime login.
 -- Every final public application table (plus sqlx's ledger) appears exactly
@@ -442,7 +458,7 @@ VALUES
   ('roster_items',TRUE,TRUE,TRUE,TRUE,'0001'),
   ('offline_messages',TRUE,FALSE,FALSE,FALSE,'0001'),
   ('message_archive',TRUE,FALSE,FALSE,FALSE,'0001'),
-  ('pep_items',TRUE,TRUE,TRUE,TRUE,'0001'),
+  ('pep_items',TRUE,FALSE,FALSE,FALSE,'0001'),
   ('muc_rooms',TRUE,FALSE,FALSE,FALSE,'0001'),
   ('audit_log',TRUE,TRUE,FALSE,FALSE,'0001'),
   ('pending_presence_subscriptions',TRUE,TRUE,TRUE,TRUE,'0002'),
@@ -458,7 +474,7 @@ VALUES
   ('abuse_report_evidence',TRUE,TRUE,TRUE,TRUE,'0009'),
   ('abuse_appeals',TRUE,TRUE,TRUE,TRUE,'0009'),
   ('private_xml',TRUE,TRUE,TRUE,TRUE,'0012'),
-  ('pep_nodes',TRUE,TRUE,TRUE,TRUE,'0013'),
+  ('pep_nodes',TRUE,FALSE,FALSE,FALSE,'0013'),
   ('pubsub_nodes',TRUE,TRUE,TRUE,TRUE,'0014'),
   ('pubsub_items',TRUE,TRUE,TRUE,TRUE,'0014'),
   ('pubsub_affiliations',TRUE,TRUE,TRUE,TRUE,'0014'),
@@ -487,7 +503,7 @@ VALUES
   ('pubsub_collection_members',TRUE,TRUE,TRUE,TRUE,'0038'),
   ('pubsub_node_redirects',TRUE,TRUE,TRUE,TRUE,'0038'),
   ('pubsub_digest_queue',TRUE,TRUE,TRUE,TRUE,'0038'),
-  ('pep_subscriptions',TRUE,TRUE,TRUE,TRUE,'0039'),
+  ('pep_subscriptions',TRUE,FALSE,FALSE,FALSE,'0039'),
   ('push_enable_rate_limits',FALSE,FALSE,FALSE,FALSE,'0043'),
   ('push_delivery_attempts',TRUE,FALSE,FALSE,FALSE,'0043'),
   ('abuse_actor_states',TRUE,TRUE,TRUE,TRUE,'0047'),

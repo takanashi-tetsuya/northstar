@@ -266,9 +266,7 @@ impl PubSubOutboxRepository for PostgresPubSubRepository {
             if lock_plan == PepOutboxAuthorizationLockPlan::AudienceThenBlockPolicy {
                 let policy = sqlx::query(
                 "SELECT access_model,deliver_notifications,roster_groups_allowed,access_whitelist
-                   FROM pep_nodes
-                  WHERE owner_id=$1 AND node=$2
-                  FOR SHARE",
+                   FROM northstar_pep_node_lock($1,$2,FALSE)",
             )
             .bind(subject.sender_account_id)
             .bind(&item.source_node)

@@ -1261,6 +1261,22 @@ the role of a single occupancy (`northstar_cluster_muc_occupancy_revoke` and
 operation; the moderator's authority over that occupant is checked in the
 runtime.
 
+[Migration `0206`](../migrations/0206_pep_capabilities.sql) moves
+`pep_nodes`, `pep_items` and `pep_subscriptions` behind sixteen runtime
+capabilities, and the runtime keeps only `SELECT` on the three tables. Creating,
+configuring, publishing, replacing and subscribing require an owner account
+that exists and is not disabled. Configuring a node trims its items to the new
+configuration; publishing stores items only when the node persists items and
+trims them to `max_items`. Binding a subscription accepts only the enabled
+local account whose username equals the subscriber JID's localpart, and only
+while the subscription is unbound. A node holds at most 10,000 subscriptions.
+Cancelling subscriptions that the roster no longer grants derives the audience
+from `roster_items`. Locked reads (`northstar_pep_node_lock`,
+`northstar_pep_items_lock`, `northstar_pep_item_lock_latest`,
+`northstar_pep_subscription_lock` and `northstar_pep_audience_lock`) replace
+the runtime's `FOR UPDATE` and `FOR SHARE` queries. The node quota, the storage
+quota and the access decision stay in the runtime.
+
 The administrator checks of migrations `0201` and `0202` compare the actor the
 caller passes. Runtime can read administrator ids from `users`, so the checks
 stop caller mistakes but not a compromised runtime.

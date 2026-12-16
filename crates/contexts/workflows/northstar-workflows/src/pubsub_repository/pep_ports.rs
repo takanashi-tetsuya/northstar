@@ -173,11 +173,12 @@ impl PepNodeMutationRepository for PostgresPubSubRepository {
                     None,
                 )
                 .await?;
-            sqlx::query("DELETE FROM pep_items WHERE owner_id=$1 AND node=$2")
+            sqlx::query_scalar::<_, Option<i64>>("SELECT northstar_pep_items_purge($1,$2)")
                 .bind(owner.id)
                 .bind(node)
-                .execute(&mut *transaction)
-                .await?;
+                .fetch_one(&mut *transaction)
+                .await?
+                .context("PEP purge was rejected as invalid")?;
             northstar_pubsub_postgres::enqueue_pubsub_outbox_in_transaction(
                 &mut transaction,
                 &outbox,
@@ -223,11 +224,12 @@ impl PepNodeMutationRepository for PostgresPubSubRepository {
                     None,
                 )
                 .await?;
-            sqlx::query("DELETE FROM pep_nodes WHERE owner_id=$1 AND node=$2")
+            sqlx::query_scalar::<_, Option<bool>>("SELECT northstar_pep_node_delete($1,$2)")
                 .bind(owner.id)
                 .bind(node)
-                .execute(&mut *transaction)
-                .await?;
+                .fetch_one(&mut *transaction)
+                .await?
+                .context("PEP node deletion was rejected as invalid")?;
             northstar_pubsub_postgres::enqueue_pubsub_outbox_in_transaction(
                 &mut transaction,
                 &outbox,
@@ -326,15 +328,16 @@ impl PepItemMutationRepository for PostgresPubSubRepository {
             } else {
                 Vec::new()
             };
-            let removed = sqlx::query(
-                "DELETE FROM pep_items WHERE owner_id=$1 AND node=$2 AND item_id=ANY($3)",
+            let removed = sqlx::query_scalar::<_, Option<i64>>(
+                "SELECT northstar_pep_items_retract($1,$2,$3)",
             )
             .bind(owner.id)
             .bind(node)
             .bind(item_ids)
-            .execute(&mut *transaction)
+            .fetch_one(&mut *transaction)
             .await?
-            .rows_affected();
+            .context("PEP retraction was rejected as invalid")?;
+            let removed = u64::try_from(removed)?;
             northstar_pubsub_postgres::enqueue_pubsub_outbox_in_transaction(
                 &mut transaction,
                 &outbox,
@@ -369,19 +372,13 @@ impl PepItemMutationRepository for PostgresPubSubRepository {
                 return Ok(PepBookmarkMutationOutcome::Forbidden);
             };
             northstar_pubsub_postgres::lock_private_xml_owner(&mut transaction, owner.id).await?;
-            let previous_items = sqlx::query(
-                "SELECT item_id,payload FROM pep_items
-              WHERE owner_id=$1 AND node=$2
-              ORDER BY item_id
-              FOR UPDATE",
+            let previous_items = northstar_pubsub_postgres::lock_pep_items(
+                &mut transaction,
+                owner.id,
+                BOOKMARKS2,
+                None,
             )
-            .bind(owner.id)
-            .bind(BOOKMARKS2)
-            .fetch_all(&mut *transaction)
-            .await?
-            .into_iter()
-            .map(|row| Ok::<_, sqlx::Error>((row.try_get("item_id")?, row.try_get("payload")?)))
-            .collect::<std::result::Result<Vec<(String, String)>, _>>()?;
+            .await?;
             if previous_items != expected_previous_items {
                 transaction.rollback().await?;
                 return Ok(PepBookmarkMutationOutcome::ConcurrentChange);
@@ -493,24 +490,15 @@ impl PepItemMutationRepository for PostgresPubSubRepository {
                 .iter()
                 .map(|(item_id, _)| *item_id)
                 .collect::<Vec<_>>();
-            let previous = sqlx::query(
-                "SELECT item_id,payload FROM pep_items
-              WHERE owner_id=$1 AND node=$2 AND item_id=ANY($3)
-              FOR UPDATE",
+            let previous = northstar_pubsub_postgres::lock_pep_items(
+                &mut transaction,
+                write.user_id,
+                write.node,
+                Some(&item_ids),
             )
-            .bind(write.user_id)
-            .bind(write.node)
-            .bind(&item_ids)
-            .fetch_all(&mut *transaction)
             .await?
             .into_iter()
-            .map(|row| {
-                Ok::<_, sqlx::Error>((
-                    row.try_get::<String, _>("item_id")?,
-                    row.try_get::<String, _>("payload")?,
-                ))
-            })
-            .collect::<std::result::Result<HashMap<_, _>, _>>()?;
+            .collect::<HashMap<_, _>>();
             let changed = previous.len() != write.items.len()
                 || write.items.iter().any(|(item_id, payload)| {
                     previous.get(*item_id).map(String::as_str) != Some(*payload)
@@ -663,9 +651,7 @@ impl PepSubscriptionMutationRepository for PostgresPubSubRepository {
         let policy = sqlx::query(
             "SELECT access_model,send_last_published_item,deliver_notifications,
                     roster_groups_allowed,access_whitelist
-               FROM pep_nodes
-              WHERE owner_id=$1 AND node=$2
-              FOR SHARE",
+               FROM northstar_pep_node_lock($1,$2,FALSE)",
         )
         .bind(write.owner.id)
         .bind(write.node)
@@ -766,16 +752,13 @@ impl PepSubscriptionMutationRepository for PostgresPubSubRepository {
         // incarnation. A row of an earlier account at this local address
         // (C9-06) is replaced, so its subid never reaches the new account; a
         // current unbound row from before migration 0168 is bound on reuse.
-        let existing = sqlx::query(concat!(
-            "SELECT p.subid, p.subscriber_user_id IS NULL AS unbound,
-                    COALESCE(p.subscriber_user_id = $4, FALSE)
-                    OR (p.subscriber_user_id IS NULL AND ",
-            northstar_pubsub_postgres::pep_subscription_is_current!("p", "$5"),
-            ") AS current
-               FROM pep_subscriptions p
-              WHERE p.owner_id=$1 AND p.node=$2 AND p.subscriber_jid=$3
-              FOR UPDATE",
-        ))
+        let existing = sqlx::query(
+            "SELECT locked.subid, locked.subscriber_user_id IS NULL AS unbound,
+                    COALESCE(locked.subscriber_user_id = $4, FALSE)
+                    OR (locked.subscriber_user_id IS NULL AND locked.incarnation_current)
+                    AS current
+               FROM northstar_pep_subscription_lock($1,$2,$3,$5) locked",
+        )
         .bind(write.owner.id)
         .bind(write.node)
         .bind(&principal.subscriber_jid)
@@ -789,16 +772,19 @@ impl PepSubscriptionMutationRepository for PostgresPubSubRepository {
                     principal.local_subscriber_id,
                     row.try_get::<bool, _>("unbound")?,
                 ) {
-                    sqlx::query(
-                        "UPDATE pep_subscriptions SET subscriber_user_id=$4
-                          WHERE owner_id=$1 AND node=$2 AND subscriber_jid=$3",
+                    let bound = sqlx::query_scalar::<_, Option<bool>>(
+                        "SELECT northstar_pep_subscription_bind($1,$2,$3,$4)",
                     )
                     .bind(write.owner.id)
                     .bind(write.node)
                     .bind(&principal.subscriber_jid)
                     .bind(subscriber_id)
-                    .execute(&mut *transaction)
+                    .fetch_one(&mut *transaction)
                     .await?;
+                    anyhow::ensure!(
+                        bound == Some(true),
+                        "an unbound PEP subscription was not bound to its account"
+                    );
                 }
                 transaction.commit().await?;
                 return Ok(PepSubscribeResult::from(PepSubscribeOutcome::Subscribed(
@@ -809,14 +795,13 @@ impl PepSubscriptionMutationRepository for PostgresPubSubRepository {
                 )));
             }
             Some(_) => {
-                sqlx::query(
-                    "DELETE FROM pep_subscriptions
-                      WHERE owner_id=$1 AND node=$2 AND subscriber_jid=$3",
+                sqlx::query_scalar::<_, Option<bool>>(
+                    "SELECT northstar_pep_subscription_delete($1,$2,$3,NULL)",
                 )
                 .bind(write.owner.id)
                 .bind(write.node)
                 .bind(&principal.subscriber_jid)
-                .execute(&mut *transaction)
+                .fetch_one(&mut *transaction)
                 .await?;
             }
             None => {}
@@ -850,10 +835,7 @@ impl PepSubscriptionMutationRepository for PostgresPubSubRepository {
             && policy.try_get::<String, _>("send_last_published_item")? != "never"
         {
             sqlx::query(
-                "SELECT item_id,payload,updated_at FROM pep_items
-                  WHERE owner_id=$1 AND node=$2
-                  ORDER BY updated_at DESC,item_id DESC LIMIT 1
-                  FOR SHARE",
+                "SELECT item_id,payload,updated_at FROM northstar_pep_item_lock_latest($1,$2)",
             )
             .bind(write.owner.id)
             .bind(write.node)
@@ -870,17 +852,20 @@ impl PepSubscriptionMutationRepository for PostgresPubSubRepository {
         } else {
             None
         };
-        sqlx::query(
-            "INSERT INTO pep_subscriptions(owner_id,node,subscriber_jid,subid,subscriber_user_id)
-             VALUES($1,$2,$3,$4,$5)",
+        let inserted = sqlx::query_scalar::<_, Option<bool>>(
+            "SELECT northstar_pep_subscription_insert($1,$2,$3,$4,$5)",
         )
         .bind(write.owner.id)
         .bind(write.node)
         .bind(&principal.subscriber_jid)
         .bind(write.requested_subid)
         .bind(principal.local_subscriber_id)
-        .execute(&mut *transaction)
+        .fetch_one(&mut *transaction)
         .await?;
+        if inserted != Some(true) {
+            transaction.rollback().await?;
+            return Ok(PepSubscribeResult::from(PepSubscribeOutcome::LimitExceeded));
+        }
         let snapshot = PepSubscribeSnapshot {
             owner_id: write.owner.id,
             owner_bare_jid: principal.owner_bare,
@@ -937,7 +922,7 @@ impl PepSubscriptionMutationRepository for PostgresPubSubRepository {
                 .await?;
             lock_pep_audience(&mut transaction, write.owner.id, write.node).await?;
             let exists = sqlx::query_scalar::<_, bool>(
-                "SELECT TRUE FROM pep_nodes WHERE owner_id=$1 AND node=$2 FOR SHARE",
+                "SELECT TRUE FROM northstar_pep_node_lock($1,$2,FALSE)",
             )
             .bind(write.owner.id)
             .bind(write.node)
@@ -948,13 +933,12 @@ impl PepSubscriptionMutationRepository for PostgresPubSubRepository {
                 return Ok(PepUnsubscribeResult::from(PepUnsubscribeOutcome::NotFound));
             }
             let existing = sqlx::query_scalar::<_, String>(
-                "SELECT subid FROM pep_subscriptions
-              WHERE owner_id=$1 AND node=$2 AND subscriber_jid=$3
-              FOR UPDATE",
+                "SELECT subid FROM northstar_pep_subscription_lock($1,$2,$3,$4)",
             )
             .bind(write.owner.id)
             .bind(write.node)
             .bind(&principal.subscriber_jid)
+            .bind(&self.domain)
             .fetch_optional(&mut *transaction)
             .await?;
             let Some(existing) = existing else {
@@ -969,15 +953,14 @@ impl PepSubscriptionMutationRepository for PostgresPubSubRepository {
                     PepUnsubscribeOutcome::InvalidSubid,
                 ));
             }
-            sqlx::query(
-                "DELETE FROM pep_subscriptions
-              WHERE owner_id=$1 AND node=$2 AND subscriber_jid=$3 AND subid=$4",
+            sqlx::query_scalar::<_, Option<bool>>(
+                "SELECT northstar_pep_subscription_delete($1,$2,$3,$4)",
             )
             .bind(write.owner.id)
             .bind(write.node)
             .bind(&principal.subscriber_jid)
             .bind(&existing)
-            .execute(&mut *transaction)
+            .fetch_one(&mut *transaction)
             .await?;
             transaction.commit().await?;
             Ok(PepUnsubscribeResult::from(
@@ -1018,13 +1001,12 @@ impl PepSubscriptionMutationRepository for PostgresPubSubRepository {
                     return Ok(PepOwnerMutationOutcome::NotSubscribed);
                 }
                 let stored = sqlx::query_scalar::<_, String>(
-                    "SELECT subid FROM pep_subscriptions
-                  WHERE owner_id=$1 AND node=$2 AND subscriber_jid=$3
-                  FOR UPDATE",
+                    "SELECT subid FROM northstar_pep_subscription_lock($1,$2,$3,$4)",
                 )
                 .bind(owner.id)
                 .bind(node)
                 .bind(&jid)
+                .bind(&self.domain)
                 .fetch_optional(&mut *transaction)
                 .await?;
                 let Some(stored) = stored.filter(|stored| {
@@ -1066,15 +1048,14 @@ impl PepSubscriptionMutationRepository for PostgresPubSubRepository {
                 )
                 .await?;
             for (jid, subid) in &canonical {
-                sqlx::query(
-                    "DELETE FROM pep_subscriptions
-                  WHERE owner_id=$1 AND node=$2 AND subscriber_jid=$3 AND subid=$4",
+                sqlx::query_scalar::<_, Option<bool>>(
+                    "SELECT northstar_pep_subscription_delete($1,$2,$3,$4)",
                 )
                 .bind(owner.id)
                 .bind(node)
                 .bind(jid)
                 .bind(subid)
-                .execute(&mut *transaction)
+                .fetch_one(&mut *transaction)
                 .await?;
             }
             northstar_pubsub_postgres::enqueue_pubsub_outbox_in_transaction(

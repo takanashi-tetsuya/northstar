@@ -6252,6 +6252,114 @@ PSQL
 [[ "$cluster_muc_occupancy_walk_ok" == $'t\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt' ]] \
   || fail "0204 runtime cluster MUC occupancy capabilities misbehaved: $cluster_muc_occupancy_walk_ok"
 
+# Migration 0206: runtime keeps SELECT on pep_nodes, pep_items and
+# pep_subscriptions and writes or locks them only through sixteen pinned
+# capabilities.  Every probe runs as runtime inside BEGIN ... ROLLBACK and
+# checks each effect in a later statement.
+pep_acl_ok=$(control_psql --dbname="$database_name" \
+  --tuples-only --no-align <<'PSQL'
+SELECT pg_catalog.count(*)=16
+   AND pg_catalog.bool_and(
+     routine.prosecdef
+     AND pg_catalog.pg_get_userbyid(routine.proowner)='northstar_migrator'
+     AND routine.proconfig=ARRAY['search_path=pg_catalog, public, pg_temp']::pg_catalog.text[]
+     AND routine.provolatile='v'
+     AND pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
+     AND NOT EXISTS (
+       SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
+        WHERE acl.grantee=0 OR (acl.grantee<>routine.proowner AND NOT (
+          pg_catalog.pg_get_userbyid(acl.grantee)='northstar_runtime'
+          AND acl.privilege_type='EXECUTE' AND NOT acl.is_grantable
+        ))
+     ))
+   AND (SELECT pg_catalog.bool_and(
+          pg_catalog.has_table_privilege('northstar_runtime',relation,'SELECT')
+          AND NOT pg_catalog.has_table_privilege('northstar_runtime',relation,
+                                                 'INSERT,UPDATE,DELETE,TRUNCATE'))
+          FROM pg_catalog.unnest(ARRAY['public.pep_nodes','public.pep_items',
+                                       'public.pep_subscriptions']) relation)
+  FROM pg_catalog.pg_proc routine
+ WHERE routine.oid IN (
+   'public.northstar_pep_node_create(uuid,text,text,int4,bool,text,bool,text[],text[])'::pg_catalog.regprocedure,
+   'public.northstar_pep_node_configure(uuid,text,text,int4,bool,text,bool,text[],text[])'::pg_catalog.regprocedure,
+   'public.northstar_pep_node_delete(uuid,text)'::pg_catalog.regprocedure,
+   'public.northstar_pep_items_publish(uuid,text,text[],text[])'::pg_catalog.regprocedure,
+   'public.northstar_pep_items_replace(uuid,text,text,int4,bool,text,bool,text[],text[],text[],text[])'::pg_catalog.regprocedure,
+   'public.northstar_pep_items_purge(uuid,text)'::pg_catalog.regprocedure,
+   'public.northstar_pep_items_retract(uuid,text,text[])'::pg_catalog.regprocedure,
+   'public.northstar_pep_subscription_insert(uuid,text,text,text,uuid)'::pg_catalog.regprocedure,
+   'public.northstar_pep_subscription_bind(uuid,text,text,uuid)'::pg_catalog.regprocedure,
+   'public.northstar_pep_subscription_delete(uuid,text,text,text)'::pg_catalog.regprocedure,
+   'public.northstar_pep_subscriptions_cancel_inaccessible(uuid,text)'::pg_catalog.regprocedure,
+   'public.northstar_pep_node_lock(uuid,text,bool)'::pg_catalog.regprocedure,
+   'public.northstar_pep_items_lock(uuid,text,text[])'::pg_catalog.regprocedure,
+   'public.northstar_pep_item_lock_latest(uuid,text)'::pg_catalog.regprocedure,
+   'public.northstar_pep_subscription_lock(uuid,text,text,text)'::pg_catalog.regprocedure,
+   'public.northstar_pep_audience_lock(uuid,text,text)'::pg_catalog.regprocedure);
+PSQL
+)
+[[ "$pep_acl_ok" == 't' ]] \
+  || fail '0206 PEP capabilities are not pinned definers, or a PEP table is still writable'
+for pep_relation in pep_nodes pep_items pep_subscriptions; do
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime raw $pep_relation insertion" \
+    "INSERT INTO public.$pep_relation DEFAULT VALUES"
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime raw $pep_relation update" \
+    "UPDATE public.$pep_relation SET owner_id=owner_id WHERE false"
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime raw $pep_relation deletion" \
+    "DELETE FROM public.$pep_relation WHERE false"
+  for pep_row_lock_strength in 'KEY SHARE' 'SHARE' 'UPDATE'; do
+    expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+      "runtime direct $pep_relation FOR $pep_row_lock_strength" \
+      "SELECT 1 FROM public.$pep_relation WHERE false FOR $pep_row_lock_strength"
+  done
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime $pep_relation table lock" \
+    "BEGIN; LOCK TABLE public.$pep_relation IN ROW EXCLUSIVE MODE; ROLLBACK"
+done
+pep_walk_ok=$(psql_as "$runtime_role" "$runtime_password" \
+  --quiet --tuples-only --no-align <<'PSQL'
+BEGIN;
+SELECT public.northstar_pep_node_create('00000000-0000-0000-0000-000000000012','ci-0206','open',2,TRUE,'on_sub',TRUE,'{}','{}')
+   AND NOT public.northstar_pep_node_create('00000000-0000-0000-0000-000000000012','ci-0206','open',2,TRUE,'on_sub',TRUE,'{}','{}')
+   AND public.northstar_pep_node_create('00000000-0000-0000-0000-000000000012','ci-0206-bad','bogus',2,TRUE,'on_sub',TRUE,'{}','{}') IS NULL;
+SELECT public.northstar_pep_items_publish('00000000-0000-0000-0000-000000000012','ci-0206',ARRAY['a','b','c'],ARRAY['1','2','3'])
+   AND public.northstar_pep_items_publish('00000000-0000-0000-0000-000000000012','ci-0206-none',ARRAY['a'],ARRAY['1']) IS FALSE
+   AND public.northstar_pep_items_publish('00000000-0000-0000-0000-000000000012','ci-0206',ARRAY['a'],ARRAY[]::text[]) IS NULL;
+SELECT pg_catalog.string_agg(item_id,',' ORDER BY item_id)='b,c'
+  FROM public.pep_items WHERE owner_id='00000000-0000-0000-0000-000000000012' AND node='ci-0206';
+SELECT (SELECT pg_catalog.count(*) FROM public.northstar_pep_node_lock('00000000-0000-0000-0000-000000000012','ci-0206',TRUE) WHERE max_items=2)=1
+   AND (SELECT pg_catalog.count(*) FROM public.northstar_pep_node_lock('00000000-0000-0000-0000-000000000012','ci-0206',FALSE))=1
+   AND (SELECT pg_catalog.count(*) FROM public.northstar_pep_items_lock('00000000-0000-0000-0000-000000000012','ci-0206',NULL))=2
+   AND (SELECT pg_catalog.count(*) FROM public.northstar_pep_items_lock('00000000-0000-0000-0000-000000000012','ci-0206',ARRAY['c']))=1
+   AND (SELECT item_id FROM public.northstar_pep_item_lock_latest('00000000-0000-0000-0000-000000000012','ci-0206'))='c';
+SELECT public.northstar_pep_node_configure('00000000-0000-0000-0000-000000000012','ci-0206','open',2,FALSE,'on_sub',TRUE,'{}','{}');
+SELECT pg_catalog.count(*)=0 FROM public.pep_items WHERE owner_id='00000000-0000-0000-0000-000000000012' AND node='ci-0206';
+SELECT public.northstar_pep_items_replace('00000000-0000-0000-0000-000000000012','ci-0206','open',2,TRUE,'on_sub',TRUE,'{}','{}',ARRAY['x','y'],ARRAY['p','q'])
+   AND public.northstar_pep_items_replace('00000000-0000-0000-0000-000000000012','ci-0206','open',2,TRUE,'on_sub',TRUE,'{}','{}',ARRAY['x','y','z'],ARRAY['p','q','r']) IS FALSE;
+SELECT public.northstar_pep_items_retract('00000000-0000-0000-0000-000000000012','ci-0206',ARRAY['x'])=1;
+SELECT public.northstar_pep_items_purge('00000000-0000-0000-0000-000000000012','ci-0206')=1;
+SELECT public.northstar_pep_subscription_insert('00000000-0000-0000-0000-000000000012','ci-0206','role-ci-admin@ci.northstar.invalid/ci','ci-0206-sub','00000000-0000-0000-0000-000000000012')
+   AND public.northstar_pep_subscription_insert('00000000-0000-0000-0000-000000000012','ci-0206','other@ci.northstar.invalid','ci-0206-other','00000000-0000-0000-0000-000000000012') IS FALSE;
+SELECT (SELECT subid FROM public.northstar_pep_subscription_lock('00000000-0000-0000-0000-000000000012','ci-0206','role-ci-admin@ci.northstar.invalid/ci','ci.northstar.invalid'))='ci-0206-sub'
+   AND (SELECT pg_catalog.count(*) FROM public.northstar_pep_audience_lock('00000000-0000-0000-0000-000000000012','ci-0206','ci.northstar.invalid'))=1
+   AND public.northstar_pep_subscription_bind('00000000-0000-0000-0000-000000000012','ci-0206','role-ci-admin@ci.northstar.invalid/ci','00000000-0000-0000-0000-000000000012') IS FALSE
+   AND public.northstar_pep_subscriptions_cancel_inaccessible('00000000-0000-0000-0000-000000000012','role-ci-admin@ci.northstar.invalid')=0;
+SELECT public.northstar_pep_subscription_delete('00000000-0000-0000-0000-000000000012','ci-0206','role-ci-admin@ci.northstar.invalid/ci','ci-0206-wrong') IS FALSE
+   AND public.northstar_pep_subscription_delete('00000000-0000-0000-0000-000000000012','ci-0206','role-ci-admin@ci.northstar.invalid/ci',NULL);
+SELECT public.northstar_pep_node_delete('00000000-0000-0000-0000-000000000012','ci-0206');
+SELECT NOT EXISTS (SELECT 1 FROM public.pep_nodes WHERE owner_id='00000000-0000-0000-0000-000000000012' AND node='ci-0206');
+ROLLBACK;
+PSQL
+)
+[[ "$pep_walk_ok" == $'t\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt' ]] \
+  || fail "0206 runtime PEP capabilities misbehaved: $pep_walk_ok"
+
 # Migration 0162: PostgreSQL demands UPDATE for every row-locking clause, so
 # the runtime login must still be denied each direct account lock while the
 # three fixed-strength capabilities take exactly that lock on exactly the

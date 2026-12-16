@@ -53,31 +53,14 @@ impl RosterTransactionEffects for WorkflowRosterEffects {
         owner_id: Uuid,
         contact_jid: &str,
     ) -> Result<()> {
-        sqlx::query(
-            "DELETE FROM pep_subscriptions ps USING pep_nodes pn
-             WHERE ps.owner_id=$1
-               AND split_part(ps.subscriber_jid, '/', 1)=$2
-               AND pn.owner_id=ps.owner_id
-               AND pn.node=ps.node
-               AND (
-                 (pn.access_model='presence' AND NOT EXISTS (
-                    SELECT 1 FROM roster_items r
-                     WHERE r.owner_id=$1 AND r.contact_jid=$2
-                       AND r.subscription IN ('from','both')
-                 ))
-                 OR
-                 (pn.access_model='roster' AND NOT EXISTS (
-                    SELECT 1 FROM roster_items r,
-                         jsonb_array_elements_text(r.groups) AS g(name)
-                     WHERE r.owner_id=$1 AND r.contact_jid=$2
-                       AND r.subscription IN ('from','both')
-                       AND g.name=ANY(pn.roster_groups_allowed)
-                 ))
-               )",
+        // The capability removes only subscriptions the owner's roster no
+        // longer grants.
+        sqlx::query_scalar::<_, Option<i64>>(
+            "SELECT northstar_pep_subscriptions_cancel_inaccessible($1,$2)",
         )
         .bind(owner_id)
         .bind(contact_jid)
-        .execute(&mut **transaction)
+        .fetch_one(&mut **transaction)
         .await?;
         Ok(())
     }

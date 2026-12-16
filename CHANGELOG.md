@@ -583,6 +583,13 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   joins can no longer both take the last seat (migration 0205). Applying a
   room configuration now removes an occupant who has become an outcast, as
   changing their affiliation already did.
+- Move PEP node, item and subscription writes and locked reads behind
+  database capabilities (migration 0206). The functions require an enabled
+  owner account, store items only when the node persists them and trim them
+  to the node's maximum, bind a subscription only to the enabled account that
+  matches the subscriber JID, cap each node at 10,000 subscriptions and derive
+  roster cancellation from the stored roster. The runtime keeps only read
+  access to the three tables. Upgrade every node together.
 - Clear a banned user's reserved room nickname when a clustered admin batch
   makes them an outcast, as a single-node ban already did.
 - Answer a malformed MIX request with a `bad-request` error. A client's

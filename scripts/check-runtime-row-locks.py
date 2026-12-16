@@ -110,6 +110,17 @@ NON_RUNTIME_TABLE_LOCKS: dict[str, tuple[str, dict[str, int]]] = {
             "ACCESS EXCLUSIVE muc_external_affiliations": 1,
         },
     ),
+    "crates/contexts/workflows/northstar-workflows/src/identity_migration/jid_identity.rs": (
+        IDENTITY_MIGRATION,
+        {
+            "ACCESS EXCLUSIVE pep_nodes": 1,
+            "ACCESS EXCLUSIVE pep_subscriptions": 1,
+        },
+    ),
+    "crates/contexts/workflows/northstar-workflows/src/identity_migration/profile_identity.rs": (
+        IDENTITY_MIGRATION,
+        {"ACCESS EXCLUSIVE pep_items": 1},
+    ),
     "crates/contexts/workflows/northstar-workflows/src/identity_migration/push_identity.rs": (
         IDENTITY_MIGRATION,
         {
@@ -170,6 +181,9 @@ NON_RUNTIME_WRITES: dict[str, tuple[str, dict[str, int]]] = {
             "DELETE users": 1,
             "INSERT message_archive": 1,
             "INSERT offline_messages": 1,
+            "INSERT pep_items": 1,
+            "INSERT pep_nodes": 1,
+            "INSERT pep_subscriptions": 1,
             "INSERT users": 1,
         },
     ),
@@ -192,11 +206,19 @@ NON_RUNTIME_WRITES: dict[str, tuple[str, dict[str, int]]] = {
     ),
     "crates/contexts/workflows/northstar-workflows/src/identity_migration/jid_identity.rs": (
         IDENTITY_MIGRATION,
-        {"INSERT jid_identity_migrations": 1, "UPDATE dynamic": 2},
+        {
+            "INSERT jid_identity_migrations": 1,
+            "UPDATE dynamic": 2,
+            "UPDATE pep_nodes": 1,
+            "UPDATE pep_subscriptions": 1,
+        }
     ),
     "crates/contexts/workflows/northstar-workflows/src/identity_migration/profile_identity.rs": (
         IDENTITY_MIGRATION,
-        {"INSERT jid_identity_migrations": 1},
+        {
+            "INSERT jid_identity_migrations": 1,
+            "UPDATE pep_items": 1,
+        }
     ),
     "crates/contexts/workflows/northstar-workflows/src/identity_migration/push_identity.rs": (
         IDENTITY_MIGRATION,

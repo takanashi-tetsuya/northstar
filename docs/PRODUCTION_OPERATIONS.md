@@ -1518,6 +1518,12 @@ node together.
 [Migration `0205`](../migrations/0205_cluster_muc_occupancy_fixes.sql)
 changes no data and replaces two of those functions with the same identities
 and grants; exact grant reconciliation needs no change.
+[Migration `0206`](../migrations/0206_pep_capabilities.sql)
+changes no data and adds functions only. Run exact grant reconciliation right
+after it: it removes the runtime's writes on `pep_nodes`, `pep_items` and
+`pep_subscriptions`, so an older node fails PEP publishing, node
+configuration, purge, retraction, subscriptions and roster-driven
+cancellation with `42501`. Upgrade every node together.
 On an existing volume, stop every old server process, generate the new storage
 password and URL secrets, reconcile the new role, run migrations and exact
 grants, then start the new binary. The older binary's exact role/ACL audit does

@@ -290,13 +290,10 @@ impl PostgresPubSubRepository {
         node: &str,
         config: &PepNodeConfig,
     ) -> Result<()> {
-        sqlx::query(
-            "UPDATE pep_nodes
-                SET access_model=$3,max_items=$4,persist_items=$5,
-                    send_last_published_item=$6,deliver_notifications=$7,
-                    roster_groups_allowed=$8,access_whitelist=$9,
-                    updated_at=clock_timestamp()
-              WHERE owner_id=$1 AND node=$2",
+        // The capability also trims the stored items to the new
+        // configuration.
+        let configured = sqlx::query_scalar::<_, Option<bool>>(
+            "SELECT northstar_pep_node_configure($1,$2,$3,$4,$5,$6,$7,$8,$9)",
         )
         .bind(owner_id)
         .bind(node)
@@ -307,30 +304,12 @@ impl PostgresPubSubRepository {
         .bind(config.deliver_notifications)
         .bind(&config.roster_groups_allowed)
         .bind(&config.access_whitelist)
-        .execute(&mut **transaction)
+        .fetch_one(&mut **transaction)
         .await?;
-        if config.persist_items {
-            sqlx::query(
-                "DELETE FROM pep_items
-                  WHERE owner_id=$1 AND node=$2
-                    AND item_id NOT IN (
-                        SELECT item_id FROM pep_items
-                         WHERE owner_id=$1 AND node=$2
-                         ORDER BY updated_at DESC,item_id DESC LIMIT $3
-                    )",
-            )
-            .bind(owner_id)
-            .bind(node)
-            .bind(config.max_items)
-            .execute(&mut **transaction)
-            .await?;
-        } else {
-            sqlx::query("DELETE FROM pep_items WHERE owner_id=$1 AND node=$2")
-                .bind(owner_id)
-                .bind(node)
-                .execute(&mut **transaction)
-                .await?;
-        }
+        anyhow::ensure!(
+            configured == Some(true),
+            "a locked PEP node was not reconfigured for an enabled owner"
+        );
         Ok(())
     }
     async fn begin_mutation(&self) -> Result<Transaction<'_, Postgres>> {
@@ -356,9 +335,7 @@ impl PostgresPubSubRepository {
         .to_string();
         let policy = sqlx::query(
             "SELECT access_model,deliver_notifications,roster_groups_allowed,access_whitelist
-               FROM pep_nodes
-              WHERE owner_id=$1 AND node=$2
-              FOR SHARE",
+               FROM northstar_pep_node_lock($1,$2,FALSE)",
         )
         .bind(owner_id)
         .bind(node)
@@ -401,13 +378,9 @@ impl PostgresPubSubRepository {
         // Subscribe/unsubscribe and roster-driven cancellation serialize on
         // this node advisory. FOR SHARE also protects direct legacy cleanup.
         // An earlier local incarnation's subscription is not an audience.
-        let explicit = sqlx::query_scalar::<_, String>(concat!(
-            "SELECT p.subscriber_jid FROM pep_subscriptions p
-              WHERE p.owner_id=$1 AND p.node=$2 AND p.state='subscribed' AND ",
-            northstar_pubsub_postgres::pep_subscription_is_current!("p", "$3"),
-            " ORDER BY p.subscriber_jid
-              FOR SHARE OF p",
-        ))
+        let explicit = sqlx::query_scalar::<_, String>(
+            "SELECT subscriber_jid FROM northstar_pep_audience_lock($1,$2,$3)",
+        )
         .bind(owner_id)
         .bind(node)
         .bind(&self.domain)
@@ -607,29 +580,11 @@ impl PostgresPubSubRepository {
         owner_id: Uuid,
         node: &str,
     ) -> Result<Option<PepNodeConfig>> {
-        let row = sqlx::query(
-            "SELECT access_model,max_items,persist_items,send_last_published_item,
-                    deliver_notifications,roster_groups_allowed,access_whitelist
-               FROM pep_nodes
-              WHERE owner_id=$1 AND node=$2
-              FOR UPDATE",
+        Ok(
+            northstar_pubsub_postgres::lock_pep_node_config(transaction, owner_id, node, true)
+                .await?
+                .map(Into::into),
         )
-        .bind(owner_id)
-        .bind(node)
-        .fetch_optional(&mut **transaction)
-        .await?;
-        row.map(|row| {
-            Ok(PepNodeConfig {
-                access_model: row.try_get("access_model")?,
-                max_items: row.try_get("max_items")?,
-                persist_items: row.try_get("persist_items")?,
-                send_last_published_item: row.try_get("send_last_published_item")?,
-                deliver_notifications: row.try_get("deliver_notifications")?,
-                roster_groups_allowed: row.try_get("roster_groups_allowed")?,
-                access_whitelist: row.try_get("access_whitelist")?,
-            })
-        })
-        .transpose()
     }
 }
 

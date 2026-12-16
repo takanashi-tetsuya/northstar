@@ -86,13 +86,9 @@ impl PostgresProfileRepository {
         // roster-driven cancellation code which deletes rows without taking
         // that advisory lock.
         // An earlier local incarnation's subscription is not an audience.
-        let explicit_rows = sqlx::query_scalar::<_, String>(concat!(
-            "SELECT p.subscriber_jid FROM pep_subscriptions p
-              WHERE p.owner_id=$1 AND p.node=$2 AND p.state='subscribed' AND ",
-            northstar_pubsub_postgres::pep_subscription_is_current!("p", "$3"),
-            " ORDER BY p.subscriber_jid
-              FOR SHARE OF p",
-        ))
+        let explicit_rows = sqlx::query_scalar::<_, String>(
+            "SELECT subscriber_jid FROM northstar_pep_audience_lock($1,$2,$3)",
+        )
         .bind(user_id)
         .bind(node)
         .bind(&self.domain)
@@ -703,9 +699,7 @@ async fn avatar_node_compatible(
 ) -> Result<bool> {
     let row = sqlx::query(
         "SELECT access_model,persist_items,max_items
-           FROM pep_nodes
-          WHERE owner_id=$1 AND node=$2
-          FOR UPDATE",
+           FROM northstar_pep_node_lock($1,$2,TRUE)",
     )
     .bind(user_id)
     .bind(node)
@@ -727,26 +721,18 @@ async fn requested_items_changed(
 ) -> Result<bool> {
     let item_ids = items.iter().map(|(id, _)| *id).collect::<Vec<_>>();
     let rows = if compare_whole_node {
-        sqlx::query(
-            "SELECT item_id,payload FROM pep_items
-              WHERE owner_id=$1 AND node=$2
-              FOR UPDATE",
-        )
-        .bind(user_id)
-        .bind(node)
-        .fetch_all(&mut **transaction)
-        .await?
+        sqlx::query("SELECT item_id,payload FROM northstar_pep_items_lock($1,$2,NULL)")
+            .bind(user_id)
+            .bind(node)
+            .fetch_all(&mut **transaction)
+            .await?
     } else {
-        sqlx::query(
-            "SELECT item_id,payload FROM pep_items
-              WHERE owner_id=$1 AND node=$2 AND item_id=ANY($3)
-              FOR UPDATE",
-        )
-        .bind(user_id)
-        .bind(node)
-        .bind(&item_ids)
-        .fetch_all(&mut **transaction)
-        .await?
+        sqlx::query("SELECT item_id,payload FROM northstar_pep_items_lock($1,$2,$3)")
+            .bind(user_id)
+            .bind(node)
+            .bind(&item_ids)
+            .fetch_all(&mut **transaction)
+            .await?
     };
     let previous = rows
         .into_iter()
@@ -819,9 +805,7 @@ async fn stored_profile_node_policy(
 ) -> Result<StoredProfileNodePolicy> {
     let row = sqlx::query(
         "SELECT access_model,roster_groups_allowed,access_whitelist,deliver_notifications
-           FROM pep_nodes
-          WHERE owner_id=$1 AND node=$2
-          FOR SHARE",
+           FROM northstar_pep_node_lock($1,$2,FALSE)",
     )
     .bind(user_id)
     .bind(node)
@@ -1016,15 +1000,12 @@ async fn avatar_projection_in_transaction(
         // URL-only representations have no non-external legacy projection.
         return Ok(None);
     };
-    let data_node = sqlx::query(
-        "SELECT access_model,persist_items FROM pep_nodes
-          WHERE owner_id=$1 AND node=$2
-          FOR UPDATE",
-    )
-    .bind(user_id)
-    .bind(AVATAR_DATA)
-    .fetch_optional(&mut **transaction)
-    .await?;
+    let data_node =
+        sqlx::query("SELECT access_model,persist_items FROM northstar_pep_node_lock($1,$2,TRUE)")
+            .bind(user_id)
+            .bind(AVATAR_DATA)
+            .fetch_optional(&mut **transaction)
+            .await?;
     if data_node.as_ref().is_none_or(|node| {
         node.get::<String, _>("access_model") != "open" || !node.get::<bool, _>("persist_items")
     }) {
@@ -1041,9 +1022,7 @@ async fn avatar_projection_in_transaction(
         .and_then(|value| value.parse::<usize>().ok())
         .context("avatar metadata has no valid byte length")?;
     let item_xml = sqlx::query_scalar::<_, String>(
-        "SELECT payload FROM pep_items
-          WHERE owner_id=$1 AND node=$2 AND item_id=$3
-          FOR UPDATE",
+        "SELECT payload FROM northstar_pep_items_lock($1,$2,ARRAY[$3::TEXT])",
     )
     .bind(user_id)
     .bind(AVATAR_DATA)

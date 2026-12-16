@@ -2927,6 +2927,30 @@ if [ "$(grep -c '^CREATE OR REPLACE FUNCTION ' "$cluster_muc_occupancy_fix_migra
     exit 1
 fi
 echo "migration 0205 locks the room for a cluster MUC join and revokes outcasts on configuration"
+# Migration 0206 moves every runtime write and lock on PEP nodes, items and
+# subscriptions behind SECURITY DEFINER capabilities.  It only adds functions.
+pep_migration="migrations/0206_pep_capabilities.sql"
+for required_fragment in \
+    'WHERE account.id = requested_owner AND NOT account.is_disabled' \
+    'IF stored_node.persist_items THEN' \
+    'LIMIT stored_node.max_items)' \
+    'AND sub.subscriber_user_id IS NULL;' \
+    'IF node_subscriptions >= 10000 THEN' \
+    "(pep_node.access_model = 'presence' AND NOT EXISTS (" \
+    "'ALTER FUNCTION %I.%s SECURITY DEFINER SET search_path TO pg_catalog, %I, pg_temp'" \
+    "'REVOKE ALL ON FUNCTION %I.%s FROM PUBLIC'"
+do
+    if ! grep -Fq -- "$required_fragment" "$pep_migration"; then
+        echo "migration 0206 is missing: $required_fragment" >&2
+        exit 1
+    fi
+done
+if [ "$(grep -c '^CREATE FUNCTION ' "$pep_migration")" -ne 16 ] \
+    || grep -Eiq '^[[:space:]]*(GRANT|TRUNCATE|DROP|CREATE[[:space:]]+(OR[[:space:]]+REPLACE|TABLE|TRIGGER|INDEX))\b|ALTER[[:space:]]+TABLE\b' "$pep_migration"; then
+    echo "migration 0206 must only add the sixteen PEP capabilities" >&2
+    exit 1
+fi
+echo "migration 0206 adds the sixteen PEP capabilities"
 
 # Versions 0001-0013 form the published 0.1.0 baseline that predates the 0.2.0
 # development line. They are immutable: SQLx will reject changed content in an

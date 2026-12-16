@@ -1,6 +1,5 @@
 use super::{
     PrivacyItem, PrivacyList, PrivacyMatchType, LOCK_OWNER_FOR_UPDATE_SQL, MAX_PRIVACY_ITEMS,
-    MAX_PRIVACY_LISTS,
 };
 use anyhow::Result;
 use sqlx::{PgPool, Postgres, Transaction};
@@ -70,49 +69,53 @@ pub(super) async fn replace_list_in_transaction(
     name: &str,
     items: &[PrivacyItem],
 ) -> Result<ReplacePrivacyListOutcome> {
-    let already_exists = privacy_list_exists_in_tx(tx, owner_id, name).await?;
-    if !already_exists {
-        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM privacy_lists WHERE owner_id=$1")
+    // Migration 0219: the capability counts the stored lists under the
+    // owner's users row lock, which the caller already holds FOR UPDATE.
+    let orders = items
+        .iter()
+        .map(|item| i64::from(item.order))
+        .collect::<Vec<_>>();
+    let actions = items
+        .iter()
+        .map(|item| item.action.as_str())
+        .collect::<Vec<_>>();
+    let match_types = items
+        .iter()
+        .map(|item| item.match_type.map(PrivacyMatchType::as_str))
+        .collect::<Vec<_>>();
+    let match_values = items
+        .iter()
+        .map(|item| item.match_value.as_deref())
+        .collect::<Vec<_>>();
+    let messages = items.iter().map(|item| item.message).collect::<Vec<_>>();
+    let iqs = items.iter().map(|item| item.iq).collect::<Vec<_>>();
+    let presence_in = items
+        .iter()
+        .map(|item| item.presence_in)
+        .collect::<Vec<_>>();
+    let presence_out = items
+        .iter()
+        .map(|item| item.presence_out)
+        .collect::<Vec<_>>();
+    let stored: Option<bool> =
+        sqlx::query_scalar("SELECT northstar_privacy_list_replace($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)")
             .bind(owner_id)
+            .bind(name)
+            .bind(&orders)
+            .bind(&actions)
+            .bind(&match_types)
+            .bind(&match_values)
+            .bind(&messages)
+            .bind(&iqs)
+            .bind(&presence_in)
+            .bind(&presence_out)
             .fetch_one(&mut **tx)
             .await?;
-        if count >= MAX_PRIVACY_LISTS as i64 {
-            return Ok(ReplacePrivacyListOutcome::TooManyLists);
-        }
+    match stored {
+        Some(true) => Ok(ReplacePrivacyListOutcome::Stored),
+        Some(false) => Ok(ReplacePrivacyListOutcome::TooManyLists),
+        None => anyhow::bail!("privacy-list replacement was rejected as invalid"),
     }
-    sqlx::query(
-        "INSERT INTO privacy_lists(owner_id,name) VALUES($1,$2) \
-         ON CONFLICT(owner_id,name) DO UPDATE SET updated_at=NOW()",
-    )
-    .bind(owner_id)
-    .bind(name)
-    .execute(&mut **tx)
-    .await?;
-    sqlx::query("DELETE FROM privacy_list_items WHERE owner_id=$1 AND list_name=$2")
-        .bind(owner_id)
-        .bind(name)
-        .execute(&mut **tx)
-        .await?;
-    for item in items {
-        sqlx::query(
-            "INSERT INTO privacy_list_items \
-             (owner_id,list_name,item_order,action,match_type,match_value,filter_message,filter_iq,filter_presence_in,filter_presence_out) \
-             VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",
-        )
-        .bind(owner_id)
-        .bind(name)
-        .bind(i64::from(item.order))
-        .bind(item.action.as_str())
-        .bind(item.match_type.map(PrivacyMatchType::as_str))
-        .bind(&item.match_value)
-        .bind(item.message)
-        .bind(item.iq)
-        .bind(item.presence_in)
-        .bind(item.presence_out)
-        .execute(&mut **tx)
-        .await?;
-    }
-    Ok(ReplacePrivacyListOutcome::Stored)
 }
 
 pub async fn remove_privacy_list(
@@ -163,41 +166,22 @@ pub(super) async fn remove_list_in_transaction(
     owner_id: Uuid,
     name: &str,
 ) -> Result<RemovePrivacyListOutcome> {
-    sqlx::query(
-        "WITH expired AS MATERIALIZED (
-             SELECT connection_id FROM privacy_active_sessions
-              WHERE owner_id=$1 AND expires_at<=clock_timestamp()
-              ORDER BY connection_id FOR UPDATE
-         )
-         DELETE FROM privacy_active_sessions AS active USING expired
-          WHERE active.owner_id=$1 AND active.connection_id=expired.connection_id
-            AND active.expires_at<=clock_timestamp()",
-    )
-    .bind(owner_id)
-    .execute(&mut **tx)
-    .await?;
-    let conflict: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM privacy_default_lists WHERE owner_id=$1 AND list_name=$2) \
-         OR EXISTS(SELECT 1 FROM privacy_active_sessions WHERE owner_id=$1 AND list_name=$2) \
-         OR northstar_sm_privacy_list_in_use($1,$2)",
-    )
-    .bind(owner_id)
-    .bind(name)
-    .fetch_one(&mut **tx)
-    .await?;
-    if conflict {
-        return Ok(RemovePrivacyListOutcome::Conflict);
-    }
-    let result = sqlx::query("DELETE FROM privacy_lists WHERE owner_id=$1 AND name=$2")
+    // Migration 0219: the capability drops expired selections and refuses a
+    // list that is still the default or selected, under the owner lock.
+    let removed: Option<bool> = sqlx::query_scalar("SELECT northstar_privacy_list_remove($1,$2)")
         .bind(owner_id)
         .bind(name)
-        .execute(&mut **tx)
+        .fetch_one(&mut **tx)
         .await?;
-    Ok(if result.rows_affected() == 1 {
-        RemovePrivacyListOutcome::Removed
-    } else {
-        RemovePrivacyListOutcome::Missing
-    })
+    match removed {
+        Some(true) => Ok(RemovePrivacyListOutcome::Removed),
+        Some(false) => Ok(if privacy_list_exists_in_tx(tx, owner_id, name).await? {
+            RemovePrivacyListOutcome::Conflict
+        } else {
+            RemovePrivacyListOutcome::Missing
+        }),
+        None => anyhow::bail!("privacy-list removal was rejected as invalid"),
+    }
 }
 
 pub async fn set_default_privacy_list(
@@ -228,33 +212,22 @@ pub(super) async fn set_default_in_transaction(
     owner_id: Uuid,
     name: Option<&str>,
 ) -> Result<bool> {
-    let exists = if let Some(name) = name {
-        privacy_list_exists_in_tx(tx, owner_id, name).await?
-    } else {
-        true
-    };
-    if !exists {
-        return Ok(false);
-    }
-    match name {
+    let updated: Option<bool> = match name {
         Some(name) => {
-            sqlx::query(
-                "INSERT INTO privacy_default_lists(owner_id,list_name) VALUES($1,$2) \
-                 ON CONFLICT(owner_id) DO UPDATE SET list_name=EXCLUDED.list_name",
-            )
-            .bind(owner_id)
-            .bind(name)
-            .execute(&mut **tx)
-            .await?;
+            sqlx::query_scalar("SELECT northstar_privacy_default_select($1,$2)")
+                .bind(owner_id)
+                .bind(name)
+                .fetch_one(&mut **tx)
+                .await?
         }
         None => {
-            sqlx::query("DELETE FROM privacy_default_lists WHERE owner_id=$1")
+            sqlx::query_scalar("SELECT northstar_privacy_default_clear($1)")
                 .bind(owner_id)
-                .execute(&mut **tx)
-                .await?;
+                .fetch_one(&mut **tx)
+                .await?
         }
-    }
-    Ok(true)
+    };
+    Ok(updated == Some(true))
 }
 
 pub(super) async fn privacy_list_exists_in_tx(

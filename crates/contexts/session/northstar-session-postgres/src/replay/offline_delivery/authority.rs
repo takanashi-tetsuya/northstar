@@ -161,10 +161,7 @@ pub(crate) async fn prepare_current_message(
     }
     if let Some(selected) = message.route.active_privacy_list {
         let selection: Option<bool> = sqlx::query_scalar(
-            "SELECT TRUE FROM privacy_active_sessions
-              WHERE owner_id=$1 AND connection_id=$2 AND list_name=$3
-                AND expires_at>clock_timestamp()
-              FOR SHARE",
+            "SELECT TRUE FROM northstar_privacy_active_session_lock($1,$2,clock_timestamp(),$3)",
         )
         .bind(route.recipient_id)
         .bind(route.connection_id)

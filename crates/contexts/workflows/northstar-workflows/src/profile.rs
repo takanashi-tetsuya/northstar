@@ -829,13 +829,11 @@ async fn owner_privacy_policy(
             Some((_, false)) => return Ok(OwnerPrivacyPolicy::Unavailable),
             Some((active, true)) => Some(active),
             None => {
-                sqlx::query_scalar::<_, String>(
-                    "SELECT list_name FROM privacy_default_lists
-                  WHERE owner_id=$1
-                  FOR SHARE",
+                sqlx::query_scalar::<_, Option<String>>(
+                    "SELECT northstar_privacy_default_list_lock($1)",
                 )
                 .bind(owner_id)
-                .fetch_optional(&mut **transaction)
+                .fetch_one(&mut **transaction)
                 .await?
             }
         };
@@ -855,10 +853,7 @@ async fn owner_privacy_policy(
     let rows = sqlx::query(
         "SELECT item_order,action,match_type,match_value,filter_message,filter_iq,
                 filter_presence_in,filter_presence_out
-           FROM privacy_list_items
-          WHERE owner_id=$1 AND list_name=$2
-          ORDER BY item_order
-          FOR SHARE",
+           FROM northstar_privacy_list_items_lock($1,$2)",
     )
     .bind(owner_id)
     .bind(&selected)

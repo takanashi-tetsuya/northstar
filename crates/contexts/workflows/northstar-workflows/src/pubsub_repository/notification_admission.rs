@@ -17,9 +17,8 @@ pub(crate) async fn active_notification_selection(
         return Ok(None);
     };
     Ok(sqlx::query_as(
-        "SELECT list_name,expires_at>statement_timestamp() FROM privacy_active_sessions
-          WHERE owner_id=$1 AND connection_id=$2
-          FOR SHARE",
+        "SELECT list_name,expires_at>statement_timestamp()
+           FROM northstar_privacy_active_session_lock($1,$2,NULL,NULL)",
     )
     .bind(owner_id)
     .bind(connection_id)

@@ -7381,6 +7381,120 @@ PSQL
 [[ "$blocklist_walk_ok" == $'t\nt\nt\nt\nt\nt\nt' ]] \
   || fail "0217 runtime blocklist capabilities misbehaved: $blocklist_walk_ok"
 
+# Migration 0219: runtime keeps SELECT on privacy_lists, privacy_list_items,
+# privacy_default_lists and privacy_active_sessions and writes or locks them
+# only through twelve pinned capabilities.  Every probe runs as runtime inside
+# BEGIN ... ROLLBACK.
+privacy_acl_ok=$(control_psql --dbname="$database_name" \
+  --tuples-only --no-align <<'PSQL'
+SELECT pg_catalog.count(*)=12
+   AND pg_catalog.bool_and(
+     routine.prosecdef
+     AND pg_catalog.pg_get_userbyid(routine.proowner)='northstar_migrator'
+     AND routine.proconfig=ARRAY['search_path=pg_catalog, public, pg_temp']::pg_catalog.text[]
+     AND routine.provolatile='v'
+     AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
+     AND pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
+     AND NOT EXISTS (
+       SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
+        WHERE acl.grantee=0 OR (acl.grantee<>routine.proowner AND NOT (
+          pg_catalog.pg_get_userbyid(acl.grantee)='northstar_runtime'
+          AND acl.privilege_type='EXECUTE' AND NOT acl.is_grantable
+        ))
+     ))
+   AND (SELECT pg_catalog.bool_and(
+          pg_catalog.has_table_privilege('northstar_runtime',relation,'SELECT')
+          AND NOT pg_catalog.has_table_privilege('northstar_runtime',relation,
+                                                 'INSERT,UPDATE,DELETE,TRUNCATE'))
+          FROM pg_catalog.unnest(ARRAY['public.privacy_lists','public.privacy_list_items',
+                                       'public.privacy_default_lists',
+                                       'public.privacy_active_sessions']) relation)
+  FROM pg_catalog.pg_proc routine
+ WHERE routine.oid IN (
+   'public.northstar_privacy_list_replace(uuid,text,bigint[],text[],text[],text[],boolean[],boolean[],boolean[],boolean[])'::pg_catalog.regprocedure,
+   'public.northstar_privacy_list_remove(uuid,text)'::pg_catalog.regprocedure,
+   'public.northstar_privacy_default_select(uuid,text)'::pg_catalog.regprocedure,
+   'public.northstar_privacy_default_clear(uuid)'::pg_catalog.regprocedure,
+   'public.northstar_privacy_active_session_select(uuid,uuid,text)'::pg_catalog.regprocedure,
+   'public.northstar_privacy_active_session_clear(uuid,uuid)'::pg_catalog.regprocedure,
+   'public.northstar_privacy_active_sessions_renew(uuid[])'::pg_catalog.regprocedure,
+   'public.northstar_privacy_active_sessions_reap(bigint)'::pg_catalog.regprocedure,
+   'public.northstar_privacy_active_session_lock(uuid,uuid,timestamp with time zone,text)'::pg_catalog.regprocedure,
+   'public.northstar_privacy_default_list_lock(uuid)'::pg_catalog.regprocedure,
+   'public.northstar_privacy_list_lock(uuid,text)'::pg_catalog.regprocedure,
+   'public.northstar_privacy_list_items_lock(uuid,text)'::pg_catalog.regprocedure);
+PSQL
+)
+[[ "$privacy_acl_ok" == 't' ]] \
+  || fail '0219 privacy-list capabilities are not pinned definers, or a privacy table is still writable'
+for privacy_relation in privacy_lists privacy_list_items privacy_default_lists \
+    privacy_active_sessions; do
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime raw $privacy_relation insertion" \
+    "INSERT INTO public.$privacy_relation DEFAULT VALUES"
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime raw $privacy_relation update" \
+    "UPDATE public.$privacy_relation SET owner_id=owner_id WHERE false"
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime raw $privacy_relation deletion" \
+    "DELETE FROM public.$privacy_relation WHERE false"
+  for privacy_lock_strength in 'KEY SHARE' 'SHARE' 'UPDATE'; do
+    expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+      "runtime direct $privacy_relation FOR $privacy_lock_strength" \
+      "SELECT 1 FROM public.$privacy_relation WHERE false FOR $privacy_lock_strength"
+  done
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime $privacy_relation table lock" \
+    "BEGIN; LOCK TABLE public.$privacy_relation IN ROW EXCLUSIVE MODE; ROLLBACK"
+done
+control_psql --dbname="$database_name" --quiet <<'PSQL'
+INSERT INTO public.users(id,username,password_hash) VALUES
+  ('11111111-1111-4111-8111-111111112181','northstar_ci_privacy_a','ci-only-placeholder');
+PSQL
+privacy_walk_ok=$(psql_as "$runtime_role" "$runtime_password" \
+  --quiet --tuples-only --no-align <<'PSQL'
+BEGIN;
+SELECT public.northstar_privacy_list_replace('11111111-1111-4111-8111-111111112181','main',ARRAY[2,1]::int8[],ARRAY['allow','allow'],ARRAY[NULL,NULL]::text[],ARRAY[NULL,NULL]::text[],ARRAY[false,false],ARRAY[false,false],ARRAY[false,false],ARRAY[false,false]) IS TRUE
+   AND public.northstar_privacy_list_replace('11111111-1111-4111-8111-111111112181','dup',ARRAY[1,1]::int8[],ARRAY['allow','allow'],ARRAY[NULL,NULL]::text[],ARRAY[NULL,NULL]::text[],ARRAY[false,false],ARRAY[false,false],ARRAY[false,false],ARRAY[false,false]) IS NULL
+   AND public.northstar_privacy_list_replace('11111111-1111-4111-8111-111111112181','empty',ARRAY[]::int8[],ARRAY[]::text[],ARRAY[]::text[],ARRAY[]::text[],ARRAY[]::bool[],ARRAY[]::bool[],ARRAY[]::bool[],ARRAY[]::bool[]) IS NULL
+   AND public.northstar_privacy_list_replace('00000000-0000-0000-0000-000000002180','main',ARRAY[1]::int8[],ARRAY['allow'],ARRAY[NULL]::text[],ARRAY[NULL]::text[],ARRAY[false],ARRAY[false],ARRAY[false],ARRAY[false]) IS FALSE;
+SELECT pg_catalog.count(*)=2 FROM public.privacy_list_items WHERE owner_id='11111111-1111-4111-8111-111111112181' AND list_name='main';
+SELECT pg_catalog.bool_and(public.northstar_privacy_list_replace('11111111-1111-4111-8111-111111112181','l'||n,ARRAY[1]::int8[],ARRAY['allow'],ARRAY[NULL]::text[],ARRAY[NULL]::text[],ARRAY[false],ARRAY[false],ARRAY[false],ARRAY[false])) FROM pg_catalog.generate_series(1,63) n;
+SELECT public.northstar_privacy_list_replace('11111111-1111-4111-8111-111111112181','l64',ARRAY[1]::int8[],ARRAY['allow'],ARRAY[NULL]::text[],ARRAY[NULL]::text[],ARRAY[false],ARRAY[false],ARRAY[false],ARRAY[false]) IS FALSE
+   AND public.northstar_privacy_list_replace('11111111-1111-4111-8111-111111112181','main',ARRAY[3]::int8[],ARRAY['allow'],ARRAY[NULL]::text[],ARRAY[NULL]::text[],ARRAY[false],ARRAY[false],ARRAY[false],ARRAY[false]) IS TRUE;
+SELECT public.northstar_privacy_default_select('11111111-1111-4111-8111-111111112181','main') IS TRUE
+   AND public.northstar_privacy_default_select('11111111-1111-4111-8111-111111112181','absent') IS FALSE
+   AND public.northstar_privacy_active_session_select('11111111-1111-4111-8111-111111112181','22222222-2222-4222-8222-222222222181','l1') IS TRUE
+   AND public.northstar_privacy_active_session_select('11111111-1111-4111-8111-111111112181','22222222-2222-4222-8222-222222222181','absent') IS FALSE;
+SELECT public.northstar_privacy_list_remove('11111111-1111-4111-8111-111111112181','main') IS FALSE
+   AND public.northstar_privacy_list_remove('11111111-1111-4111-8111-111111112181','l1') IS FALSE
+   AND public.northstar_privacy_list_remove('11111111-1111-4111-8111-111111112181','l2') IS TRUE
+   AND public.northstar_privacy_list_remove('11111111-1111-4111-8111-111111112181',NULL) IS NULL;
+SELECT (SELECT pg_catalog.count(*) FROM public.northstar_privacy_active_session_lock('11111111-1111-4111-8111-111111112181','22222222-2222-4222-8222-222222222181',NULL,NULL))=1
+   AND (SELECT list_name FROM public.northstar_privacy_active_session_lock('11111111-1111-4111-8111-111111112181','22222222-2222-4222-8222-222222222181',pg_catalog.clock_timestamp(),'l1'))='l1'
+   AND (SELECT pg_catalog.count(*) FROM public.northstar_privacy_active_session_lock('11111111-1111-4111-8111-111111112181','22222222-2222-4222-8222-222222222181',NULL,'l3'))=0
+   AND public.northstar_privacy_default_list_lock('11111111-1111-4111-8111-111111112181')='main'
+   AND public.northstar_privacy_list_lock('11111111-1111-4111-8111-111111112181','main') IS TRUE
+   AND public.northstar_privacy_list_lock('11111111-1111-4111-8111-111111112181','l2') IS FALSE
+   AND (SELECT pg_catalog.count(*) FROM public.northstar_privacy_list_items_lock('11111111-1111-4111-8111-111111112181','main'))=1;
+SELECT public.northstar_privacy_active_sessions_renew(ARRAY['22222222-2222-4222-8222-222222222181']::uuid[])=1
+   AND public.northstar_privacy_active_sessions_renew(ARRAY[NULL]::uuid[]) IS NULL
+   AND public.northstar_privacy_active_sessions_reap(0) IS NULL
+   AND public.northstar_privacy_active_sessions_reap(10)=0;
+SELECT public.northstar_privacy_active_session_clear('11111111-1111-4111-8111-111111112181','22222222-2222-4222-8222-222222222181') IS TRUE
+   AND public.northstar_privacy_active_session_clear('11111111-1111-4111-8111-111111112181','22222222-2222-4222-8222-222222222181') IS FALSE
+   AND public.northstar_privacy_default_clear('11111111-1111-4111-8111-111111112181') IS TRUE
+   AND public.northstar_privacy_default_clear('00000000-0000-0000-0000-000000002180') IS FALSE;
+SELECT public.northstar_privacy_list_remove('11111111-1111-4111-8111-111111112181','main') IS TRUE
+   AND public.northstar_privacy_list_remove('11111111-1111-4111-8111-111111112181','l1') IS TRUE;
+ROLLBACK;
+PSQL
+)
+[[ "$privacy_walk_ok" == $'t\nt\nt\nt\nt\nt\nt\nt\nt\nt' ]] \
+  || fail "0219 runtime privacy-list capabilities misbehaved: $privacy_walk_ok"
+
 
 
 # Migration 0214: runtime keeps SELECT on mix_participant_identities,

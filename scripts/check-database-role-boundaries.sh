@@ -764,6 +764,21 @@ for blocklist_capability in 'FROM northstar_blocklist_block($1,$2)' \
   require_module_literal crates/contexts/roster/northstar-roster-postgres/src/roster/blocking/mutation.rs "$blocklist_capability" \
     'blocklist mutation does not use the blocklist capability'
 done
+# Migration 0219: privacy lists change only through the capabilities that count
+# the list quota under the owner lock and keep selected lists.
+for privacy_capability in 'SELECT northstar_privacy_list_replace($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)' \
+    'SELECT northstar_privacy_list_remove($1,$2)' \
+    'SELECT northstar_privacy_default_select($1,$2)' \
+    'SELECT northstar_privacy_default_clear($1)'; do
+  require_module_literal crates/contexts/roster/northstar-roster-postgres/src/privacy/list_commands.rs "$privacy_capability" \
+    'privacy-list mutation does not use the privacy-list capability'
+done
+for privacy_capability in 'SELECT northstar_privacy_active_session_select($1,$2,$3)' \
+    'SELECT northstar_privacy_active_session_clear($1,$2)' \
+    'SELECT northstar_privacy_active_sessions_renew($1)'; do
+  require_module_literal crates/contexts/roster/northstar-roster-postgres/src/privacy/active_selection.rs "$privacy_capability" \
+    'active privacy selection does not use the selection capability'
+done
 require_module_literal crates/contexts/auth/northstar-auth-postgres/src/omemo_recovery.rs 'SELECT northstar_omemo_recovery_consume($1,$2,$3,$4,$5,$6)' \
   'OMEMO recovery consume does not use its typed capability'
 require_literal "$project_dir/migrations/0178_omemo_recovery_capabilities.sql" \

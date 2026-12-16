@@ -113,6 +113,7 @@ MIGRATIONS = {
     "0216": ROOT / "migrations/0216_api_operation_capabilities.sql",
     "0217": ROOT / "migrations/0217_blocklist_capabilities.sql",
     "0218": ROOT / "migrations/0218_abuse_challenge_capabilities.sql",
+    "0219": ROOT / "migrations/0219_privacy_capabilities.sql",
     "0189": ROOT / "migrations/0189_admin_service_message_claim_purge_index.sql",
 }
 
@@ -241,7 +242,7 @@ REPLACEMENT_HARDENING_SUCCESSORS = {
 
 ROW = re.compile(
     r"^\s*\('([^']+\([^']*\))','(runtime|storage|command|private)',"
-    r"'(baseline-0111|0112|0113|0114|0126|0127|0128|0131|0144|0145|0146|0149|0150|0151|0153|0154|0155|0156|0157|0161|0162|0170|0171|0173|0174|0175|0176|0177|0178|0179|0180|0181|0182|0183|0184|0185|0187|0188|0193|0194|0196|0197|0198|0200|0201|0202|0203|0204|0206|0208|0209|0210|0211|0212|0213|0214|0215|0216|0217|0218)'\)[,;]\s*$",
+    r"'(baseline-0111|0112|0113|0114|0126|0127|0128|0131|0144|0145|0146|0149|0150|0151|0153|0154|0155|0156|0157|0161|0162|0170|0171|0173|0174|0175|0176|0177|0178|0179|0180|0181|0182|0183|0184|0185|0187|0188|0193|0194|0196|0197|0198|0200|0201|0202|0203|0204|0206|0208|0209|0210|0211|0212|0213|0214|0215|0216|0217|0218|0219)'\)[,;]\s*$",
     re.MULTILINE,
 )
 RELATION_ROW = re.compile(
@@ -1073,7 +1074,7 @@ by_workload = {
 }
 by_origin = {
     origin: {signature for signature, _, row_origin in rows if row_origin == origin}
-    for origin in ("baseline-0111", "0112", "0113", "0114", "0126", "0127", "0128", "0131", "0144", "0145", "0146", "0149", "0150", "0151", "0153", "0154", "0155", "0156", "0157", "0161", "0162", "0170", "0171", "0173", "0174", "0175", "0176", "0177", "0178", "0179", "0180", "0181", "0182", "0183", "0184", "0185", "0187", "0188", "0193", "0194", "0196", "0197", "0198", "0200", "0201", "0202", "0203", "0204", "0206", "0208", "0209", "0210", "0211", "0212", "0213", "0214", "0215", "0216", "0217", "0218")
+    for origin in ("baseline-0111", "0112", "0113", "0114", "0126", "0127", "0128", "0131", "0144", "0145", "0146", "0149", "0150", "0151", "0153", "0154", "0155", "0156", "0157", "0161", "0162", "0170", "0171", "0173", "0174", "0175", "0176", "0177", "0178", "0179", "0180", "0181", "0182", "0183", "0184", "0185", "0187", "0188", "0193", "0194", "0196", "0197", "0198", "0200", "0201", "0202", "0203", "0204", "0206", "0208", "0209", "0210", "0211", "0212", "0213", "0214", "0215", "0216", "0217", "0218", "0219")
 }
 
 # The table's CHECK constraint is what a live database enforces, so it must
@@ -1900,6 +1901,27 @@ if not BLOCKLIST_RUNTIME <= by_workload["runtime"]:
 if not BLOCKLIST_PRIVATE <= by_workload["private"]:
     fail("blocklist journal, lock and import capabilities must remain private")
 
+# Migration 0219: XEP-0016 privacy lists, default lists and active selections.
+# Runtime keeps SELECT on the four tables; the RFC 7622 identity migration
+# runs as the migrator and keeps its own lock and rewrite.
+PRIVACY_RUNTIME = {
+    "northstar_privacy_list_replace(uuid,text,int8[],text[],text[],text[],bool[],bool[],bool[],bool[])",
+    "northstar_privacy_list_remove(uuid,text)",
+    "northstar_privacy_default_select(uuid,text)",
+    "northstar_privacy_default_clear(uuid)",
+    "northstar_privacy_active_session_select(uuid,uuid,text)",
+    "northstar_privacy_active_session_clear(uuid,uuid)",
+    "northstar_privacy_active_sessions_renew(uuid[])",
+    "northstar_privacy_active_sessions_reap(int8)",
+    "northstar_privacy_active_session_lock(uuid,uuid,timestamptz,text)",
+    "northstar_privacy_default_list_lock(uuid)",
+    "northstar_privacy_list_lock(uuid,text)",
+    "northstar_privacy_list_items_lock(uuid,text)",
+}
+require_exact("privacy-list capability introduction", by_origin["0219"], PRIVACY_RUNTIME)
+if not PRIVACY_RUNTIME <= by_workload["runtime"]:
+    fail("privacy-list capabilities must remain in the runtime capability partition")
+
 if "northstar_session_cleanup_live(int8)" not in by_origin["0114"]:
     fail("SM cleanup callable identity must retain its 0114 introduction origin")
 if "northstar_session_cleanup_live(int8)" not in by_workload["runtime"]:
@@ -2088,6 +2110,11 @@ for relation_name, expected_acl in {
     "blocked_jids": (True, False, False, False),
     "blocklist_revisions": (True, False, False, False),
     "blocklist_change_log": (True, False, False, False),
+    # Migration 0219: privacy lists and selections are SELECT-only.
+    "privacy_lists": (True, False, False, False),
+    "privacy_list_items": (True, False, False, False),
+    "privacy_default_lists": (True, False, False, False),
+    "privacy_active_sessions": (True, False, False, False),
     # Migration 0213: API idempotency records and the admission capacity row
     # are SELECT-only.
     "api_idempotency_records": (True, False, False, False),

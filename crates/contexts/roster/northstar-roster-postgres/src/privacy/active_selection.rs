@@ -1,4 +1,3 @@
-use super::list_commands::privacy_list_exists_in_tx;
 use super::LOCK_OWNER_FOR_SHARE_SQL;
 use anyhow::Result;
 use sqlx::{PgExecutor, PgPool, Postgres, Transaction};
@@ -42,29 +41,18 @@ pub async fn set_active_privacy_list_in_transaction(
         return Ok(false);
     }
     if let Some(name) = name {
-        if !privacy_list_exists_in_tx(tx, owner_id, name).await? {
+        // Migration 0219: the capability retakes the owner's users row FOR
+        // SHARE, checks the list and writes the 24-hour selection.
+        let selected: Option<bool> =
+            sqlx::query_scalar("SELECT northstar_privacy_active_session_select($1,$2,$3)")
+                .bind(owner_id)
+                .bind(connection_id)
+                .bind(name)
+                .fetch_one(&mut **tx)
+                .await?;
+        if selected != Some(true) {
             return Ok(false);
         }
-        let _ = sqlx::query(
-            "SELECT connection_id FROM privacy_active_sessions
-              WHERE owner_id=$1 AND connection_id=$2 FOR UPDATE",
-        )
-        .bind(owner_id)
-        .bind(connection_id)
-        .fetch_optional(&mut **tx)
-        .await?;
-        sqlx::query(
-            "WITH observed AS MATERIALIZED (SELECT clock_timestamp() AS at)
-             INSERT INTO privacy_active_sessions(owner_id,connection_id,list_name,updated_at,expires_at)
-             SELECT $1,$2,$3,at,at+INTERVAL '24 hours' FROM observed
-             ON CONFLICT(owner_id,connection_id) DO UPDATE
-             SET list_name=EXCLUDED.list_name,updated_at=EXCLUDED.updated_at,expires_at=EXCLUDED.expires_at",
-        )
-        .bind(owner_id)
-        .bind(connection_id)
-        .bind(name)
-        .execute(&mut **tx)
-        .await?;
     } else {
         clear_active_privacy_session(&mut **tx, owner_id, connection_id).await?;
     }
@@ -76,7 +64,7 @@ pub async fn clear_active_privacy_session<'e>(
     owner_id: Uuid,
     connection_id: Uuid,
 ) -> Result<()> {
-    sqlx::query("DELETE FROM privacy_active_sessions WHERE owner_id=$1 AND connection_id=$2")
+    sqlx::query("SELECT northstar_privacy_active_session_clear($1,$2)")
         .bind(owner_id)
         .bind(connection_id)
         .execute(executor)
@@ -94,40 +82,20 @@ pub async fn renew_active_privacy_selection<'e>(
     executor: impl PgExecutor<'e>,
     connection_ids: &[Uuid],
 ) -> Result<()> {
-    sqlx::query(
-        "WITH locked AS MATERIALIZED (
-             SELECT owner_id,connection_id,expires_at FROM privacy_active_sessions
-              WHERE connection_id=ANY($1) AND expires_at>statement_timestamp()
-              ORDER BY owner_id,connection_id FOR UPDATE
-         ), observed AS MATERIALIZED (
-             SELECT clock_timestamp() AS at FROM locked HAVING count(*)>0
-         )
-         UPDATE privacy_active_sessions AS active
-            SET updated_at=observed.at,expires_at=observed.at+INTERVAL '24 hours'
-           FROM locked CROSS JOIN observed
-          WHERE active.owner_id=locked.owner_id AND active.connection_id=locked.connection_id
-            AND locked.expires_at>observed.at",
-    )
-    .bind(connection_ids)
-    .execute(executor)
-    .await?;
+    // Migration 0219: only unexpired selections are renewed.
+    sqlx::query("SELECT northstar_privacy_active_sessions_renew($1)")
+        .bind(connection_ids)
+        .execute(executor)
+        .await?;
     Ok(())
 }
 
 /// Expired rows confer no authority, even if their connection is still live.
 pub async fn reap_expired_active_privacy_selections(pool: &PgPool, limit: i64) -> Result<u64> {
-    let removed = sqlx::query(
-        "WITH expired AS MATERIALIZED (
-             SELECT owner_id,connection_id FROM privacy_active_sessions
-              WHERE expires_at<=statement_timestamp()
-              ORDER BY expires_at,owner_id,connection_id LIMIT $1 FOR UPDATE SKIP LOCKED
-         )
-         DELETE FROM privacy_active_sessions AS active USING expired
-          WHERE active.owner_id=expired.owner_id AND active.connection_id=expired.connection_id
-            AND active.expires_at<=statement_timestamp()",
-    )
-    .bind(limit.clamp(1, 10_000))
-    .execute(pool)
-    .await?;
-    Ok(removed.rows_affected())
+    let removed: Option<i64> =
+        sqlx::query_scalar("SELECT northstar_privacy_active_sessions_reap($1)")
+            .bind(limit.clamp(1, 10_000))
+            .fetch_one(pool)
+            .await?;
+    Ok(u64::try_from(removed.unwrap_or(0)).unwrap_or(0))
 }

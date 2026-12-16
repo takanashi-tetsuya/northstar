@@ -1579,6 +1579,14 @@ it removes the runtime's writes on `blocked_jids`, `blocklist_revisions` and
 requests and the PEP and PubSub notification paths that lock blocklists with
 `42501`. Upgrade every node together.
 
+[Migration `0219`](../migrations/0219_privacy_capabilities.sql) changes no
+data and adds functions only. Run exact grant reconciliation right after it:
+it removes the runtime's writes on `privacy_lists`, `privacy_list_items`,
+`privacy_default_lists` and `privacy_active_sessions`, so an older node fails
+XEP-0016 list, default and active changes, active selection renewal and the
+privacy, notification and replay paths that lock those tables with `42501`.
+Upgrade every node together.
+
 [Migration `0214`](../migrations/0214_mix_participant_capabilities.sql)
 changes no data, adds functions and replaces
 `northstar_mix_channel_configure`. Run exact grant reconciliation right after

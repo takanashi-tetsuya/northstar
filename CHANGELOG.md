@@ -642,6 +642,12 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   owner's account lock, and subscription requests need enabled accounts.
   The runtime keeps only read access to the four tables. Upgrade every node
   together.
+- Move XEP-0016 privacy lists, default lists and active selections behind
+  database capabilities (migration 0219). The 64-list limit is counted under
+  the same account lock the server already takes, so concurrent list
+  creations cannot pass it; a list that is the default or selected cannot be
+  removed; and an expired active selection is never renewed. The runtime
+  keeps only read access to the four tables. Upgrade every node together.
 - Move XEP-0191 blocklists and their revision journal behind database
   capabilities (migration 0217). A block or unblock that changes the list
   advances the revision and journals the change in the same call, and the

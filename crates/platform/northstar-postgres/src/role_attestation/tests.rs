@@ -657,6 +657,27 @@ fn embedded_capability_manifest_is_complete_and_partitioned() {
             .unwrap_or_else(|| panic!("blocklist capability {signature} is absent"));
         assert_eq!(workloads[index], expected);
     }
+    // Migration 0219: the privacy-list capabilities.
+    for signature in [
+        "northstar_privacy_list_replace(uuid,text,int8[],text[],text[],text[],bool[],bool[],bool[],bool[])",
+        "northstar_privacy_list_remove(uuid,text)",
+        "northstar_privacy_default_select(uuid,text)",
+        "northstar_privacy_default_clear(uuid)",
+        "northstar_privacy_active_session_select(uuid,uuid,text)",
+        "northstar_privacy_active_session_clear(uuid,uuid)",
+        "northstar_privacy_active_sessions_renew(uuid[])",
+        "northstar_privacy_active_sessions_reap(int8)",
+        "northstar_privacy_active_session_lock(uuid,uuid,timestamptz,text)",
+        "northstar_privacy_default_list_lock(uuid)",
+        "northstar_privacy_list_lock(uuid,text)",
+        "northstar_privacy_list_items_lock(uuid,text)",
+    ] {
+        let index = signatures
+            .iter()
+            .position(|candidate| candidate == signature)
+            .unwrap_or_else(|| panic!("privacy-list capability {signature} is absent"));
+        assert_eq!(workloads[index], "runtime");
+    }
     // Migration 0213: the API idempotency capabilities.
     for signature in [
         "northstar_api_idempotency_admit(bytea,bytea,bytea,bytea,bytea,text,uuid,text,text,text,uuid,int8,int8)",
@@ -1038,6 +1059,15 @@ fn embedded_runtime_relation_manifest_is_complete_and_exact() {
         ("blocked_jids", [true, false, false, false], "0003"),
         ("blocklist_revisions", [true, false, false, false], "0165"),
         ("blocklist_change_log", [true, false, false, false], "0165"),
+        // Migration 0219: privacy lists and selections are SELECT-only.
+        ("privacy_lists", [true, false, false, false], "0064"),
+        ("privacy_list_items", [true, false, false, false], "0064"),
+        ("privacy_default_lists", [true, false, false, false], "0064"),
+        (
+            "privacy_active_sessions",
+            [true, false, false, false],
+            "0064",
+        ),
         // Migration 0214: the MIX participant tables are SELECT-only.
         (
             "mix_participant_identities",
@@ -1178,8 +1208,8 @@ fn embedded_migration_ledger_is_complete_and_preserves_intentional_gaps() {
     // The ledger has one intentional historical gap (0021).  Keep this
     // assertion exact so adding a migration requires reviewing both the
     // embedded capability manifest and its attestation expectation.
-    assert_eq!(manifest.versions.last(), Some(&218));
-    assert_eq!(manifest.versions.len(), 217);
+    assert_eq!(manifest.versions.last(), Some(&219));
+    assert_eq!(manifest.versions.len(), 218);
     assert!(!manifest.versions.contains(&21));
     assert!(manifest
         .checksum_hex

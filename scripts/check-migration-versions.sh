@@ -3288,6 +3288,36 @@ echo "migration 0217 adds the seven blocklist capabilities"
 
 
 
+# Migration 0219 moves every runtime write and lock on XEP-0016 privacy lists,
+# default lists and active selections behind SECURITY DEFINER capabilities.  It
+# only adds functions; the 64-list quota is counted under the owner's users row
+# FOR UPDATE, the lock the runtime list commands take, and a renewal extends only
+# unexpired selections.
+privacy_migration="migrations/0219_privacy_capabilities.sql"
+for required_fragment in \
+    'FOR UPDATE OF account;' \
+    'FOR SHARE OF account;' \
+    'IF stored_lists >= 64 THEN' \
+    'IF item_count NOT BETWEEN 1 AND 256' \
+    'OR northstar_sm_privacy_list_in_use(requested_owner, requested_name) THEN' \
+    'AND live.expires_at > pg_catalog.statement_timestamp()' \
+    'AND locked.expires_at > observed.at;' \
+    "'ALTER FUNCTION %I.%s SECURITY DEFINER SET search_path TO pg_catalog, %I, pg_temp'" \
+    "'REVOKE ALL ON FUNCTION %I.%s FROM PUBLIC'"
+do
+    if ! grep -Fq -- "$required_fragment" "$privacy_migration"; then
+        echo "migration 0219 is missing: $required_fragment" >&2
+        exit 1
+    fi
+done
+if [ "$(grep -c '^CREATE FUNCTION ' "$privacy_migration")" -ne 12 ] \
+    || [ "$(grep -v '^[[:space:]]*--' "$privacy_migration" | grep -c 'FOR KEY SHARE')" -ne 0 ] \
+    || grep -Eiq '^[[:space:]]*(GRANT|TRUNCATE|DROP|CREATE[[:space:]]+(OR[[:space:]]+REPLACE|TABLE|TRIGGER|INDEX))\b|ALTER[[:space:]]+TABLE\b' "$privacy_migration"; then
+    echo "migration 0219 must only add the twelve privacy-list capabilities" >&2
+    exit 1
+fi
+echo "migration 0219 adds the twelve privacy-list capabilities"
+
 # Versions 0001-0013 form the published 0.1.0 baseline that predates the 0.2.0
 # development line. They are immutable: SQLx will reject changed content in an
 # existing database, and this repository-side manifest catches the same mistake

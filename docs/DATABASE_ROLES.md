@@ -1539,6 +1539,31 @@ stanza or a presence is blocked, the privacy and presence effects of a change
 and the order it pushes them in, and it passes the patterns, which the
 capabilities only check for length.
 
+[Migration `0219`](../migrations/0219_privacy_capabilities.sql) moves the XEP-0016
+tables `privacy_lists`, `privacy_list_items`, `privacy_default_lists` and
+`privacy_active_sessions` behind twelve runtime capabilities, and the runtime
+keeps only `SELECT` on the four tables. `northstar_privacy_list_replace`
+checks the items (1 to 256, unique orders in range, valid actions and match
+types), takes the owner's `users` row `FOR UPDATE`, the lock the runtime list
+commands take, and refuses a 65th list under it, so a replacement that skipped
+the runtime's lock still waits for a concurrent one and counts its list.
+`northstar_privacy_list_remove` takes the same lock, drops the owner's expired
+active selections and refuses a list that is the default, a live active
+selection or a suspended stream management session's selection; the default
+list is set and cleared under the same lock.
+`northstar_privacy_active_session_select` takes the owner's row `FOR SHARE`,
+as stream management finalization does, and selects an existing list for 24
+hours; `northstar_privacy_active_sessions_renew` extends only selections that
+have not expired, so an expired selection is never brought back, and
+`northstar_privacy_active_sessions_reap` deletes expired ones. Four lock
+capabilities replace the runtime's `FOR SHARE` reads in privacy decisions,
+PubSub and vCard notification admission and offline replay. The RFC 7622
+identity migration connects with the migration role, which owns the tables, and
+keeps its own lock and rewrite of `privacy_list_items`; the row-lock gate lists
+that one migrator-only module exactly. The runtime still parses and evaluates
+the lists and decides which resources a default change or removal conflicts
+with.
+
 The administrator checks of migrations `0201`, `0202`, `0209` and `0210` compare the
 actor the caller passes. Runtime can read administrator ids from `users`, so the checks
 stop caller mistakes but not a compromised runtime.

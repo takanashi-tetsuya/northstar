@@ -9,6 +9,7 @@ mod presence_decisions;
 mod presence_projection;
 mod presence_service;
 mod privacy;
+mod privacy_capabilities;
 mod privacy_commands;
 mod privacy_decision;
 mod privacy_lease;

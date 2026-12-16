@@ -164,9 +164,7 @@ pub async fn privacy_denies_in_transaction(
     let active = match connection_id {
         Some(connection_id) => {
             sqlx::query_scalar::<_, String>(
-                "SELECT list_name FROM privacy_active_sessions
-                  WHERE owner_id=$1 AND connection_id=$2 AND expires_at>NOW()
-                  FOR SHARE",
+                "SELECT list_name FROM northstar_privacy_active_session_lock($1,$2,NOW(),NULL)",
             )
             .bind(owner_id)
             .bind(connection_id)
@@ -178,40 +176,31 @@ pub async fn privacy_denies_in_transaction(
     let selected = match active {
         Some(active) => Some(active),
         None => {
-            sqlx::query_scalar::<_, String>(
-                "SELECT list_name FROM privacy_default_lists
-                  WHERE owner_id=$1
-                  FOR SHARE",
+            sqlx::query_scalar::<_, Option<String>>(
+                "SELECT northstar_privacy_default_list_lock($1)",
             )
             .bind(owner_id)
-            .fetch_optional(&mut **transaction)
+            .fetch_one(&mut **transaction)
             .await?
         }
     };
     let Some(selected) = selected else {
         return Ok(false);
     };
-    let list_row = sqlx::query(
-        "SELECT name FROM privacy_lists
-          WHERE owner_id=$1 AND name=$2
-          FOR SHARE",
-    )
-    .bind(owner_id)
-    .bind(&selected)
-    .fetch_optional(&mut **transaction)
-    .await?;
+    let list_locked: Option<bool> = sqlx::query_scalar("SELECT northstar_privacy_list_lock($1,$2)")
+        .bind(owner_id)
+        .bind(&selected)
+        .fetch_one(&mut **transaction)
+        .await?;
     // Selected lists are FK protected. Treat corrupted/missing authority as
     // deny instead of silently weakening policy.
-    if list_row.is_none() {
+    if list_locked != Some(true) {
         return Ok(true);
     }
     let rows = sqlx::query(
         "SELECT item_order,action,match_type,match_value,filter_message,filter_iq,
                 filter_presence_in,filter_presence_out
-           FROM privacy_list_items
-          WHERE owner_id=$1 AND list_name=$2
-          ORDER BY item_order
-          FOR SHARE",
+           FROM northstar_privacy_list_items_lock($1,$2)",
     )
     .bind(owner_id)
     .bind(&selected)

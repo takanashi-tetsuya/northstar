@@ -153,6 +153,9 @@ NON_RUNTIME_TABLE_LOCKS: dict[str, tuple[str, dict[str, int]]] = {
             "ACCESS EXCLUSIVE muc_rooms": 1,
             "ACCESS EXCLUSIVE offline_messages": 1,
             "ACCESS EXCLUSIVE personal_message_admissions": 1,
+            # Migration 0219 makes privacy_list_items SELECT-only for runtime;
+            # the migrator-pool identity migration keeps its lock and rewrite.
+            "ACCESS EXCLUSIVE privacy_list_items": 1,
         },
     ),
     "crates/contexts/workflows/northstar-workflows/src/identity_migration/session_identity.rs": (
@@ -268,6 +271,7 @@ NON_RUNTIME_WRITES: dict[str, tuple[str, dict[str, int]]] = {
             "UPDATE muc_rooms": 1,
             "UPDATE offline_messages": 1,
             "UPDATE personal_message_admissions": 1,
+            "UPDATE privacy_list_items": 1,
         },
     ),
     "crates/contexts/workflows/northstar-workflows/src/identity_migration/session_identity.rs": (

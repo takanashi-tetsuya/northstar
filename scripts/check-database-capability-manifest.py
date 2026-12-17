@@ -126,6 +126,7 @@ MIGRATIONS = {
     "0229": ROOT / "migrations/0229_cluster_authority_capabilities.sql",
     "0230": ROOT / "migrations/0230_mix_delivery_capabilities.sql",
     "0231": ROOT / "migrations/0231_mix_replay_capabilities.sql",
+    "0232": ROOT / "migrations/0232_deployment_capacity_capabilities.sql",
     "0189": ROOT / "migrations/0189_admin_service_message_claim_purge_index.sql",
 }
 
@@ -258,7 +259,7 @@ REPLACEMENT_HARDENING_SUCCESSORS = {
 
 ROW = re.compile(
     r"^\s*\('([^']+\([^']*\))','(runtime|storage|command|private)',"
-    r"'(baseline-0111|0112|0113|0114|0126|0127|0128|0131|0144|0145|0146|0149|0150|0151|0153|0154|0155|0156|0157|0161|0162|0170|0171|0173|0174|0175|0176|0177|0178|0179|0180|0181|0182|0183|0184|0185|0187|0188|0193|0194|0196|0197|0198|0200|0201|0202|0203|0204|0206|0208|0209|0210|0211|0212|0213|0214|0215|0216|0217|0218|0219|0220|0221|0222|0223|0224|0225|0226|0227|0228|0229|0230|0231)'\)[,;]\s*$",
+    r"'(baseline-0111|0112|0113|0114|0126|0127|0128|0131|0144|0145|0146|0149|0150|0151|0153|0154|0155|0156|0157|0161|0162|0170|0171|0173|0174|0175|0176|0177|0178|0179|0180|0181|0182|0183|0184|0185|0187|0188|0193|0194|0196|0197|0198|0200|0201|0202|0203|0204|0206|0208|0209|0210|0211|0212|0213|0214|0215|0216|0217|0218|0219|0220|0221|0222|0223|0224|0225|0226|0227|0228|0229|0230|0231|0232)'\)[,;]\s*$",
     re.MULTILINE,
 )
 RELATION_ROW = re.compile(
@@ -1090,7 +1091,7 @@ by_workload = {
 }
 by_origin = {
     origin: {signature for signature, _, row_origin in rows if row_origin == origin}
-    for origin in ("baseline-0111", "0112", "0113", "0114", "0126", "0127", "0128", "0131", "0144", "0145", "0146", "0149", "0150", "0151", "0153", "0154", "0155", "0156", "0157", "0161", "0162", "0170", "0171", "0173", "0174", "0175", "0176", "0177", "0178", "0179", "0180", "0181", "0182", "0183", "0184", "0185", "0187", "0188", "0193", "0194", "0196", "0197", "0198", "0200", "0201", "0202", "0203", "0204", "0206", "0208", "0209", "0210", "0211", "0212", "0213", "0214", "0215", "0216", "0217", "0218", "0219", "0220", "0221", "0222", "0223", "0224", "0225", "0226", "0227", "0228", "0229", "0230", "0231")
+    for origin in ("baseline-0111", "0112", "0113", "0114", "0126", "0127", "0128", "0131", "0144", "0145", "0146", "0149", "0150", "0151", "0153", "0154", "0155", "0156", "0157", "0161", "0162", "0170", "0171", "0173", "0174", "0175", "0176", "0177", "0178", "0179", "0180", "0181", "0182", "0183", "0184", "0185", "0187", "0188", "0193", "0194", "0196", "0197", "0198", "0200", "0201", "0202", "0203", "0204", "0206", "0208", "0209", "0210", "0211", "0212", "0213", "0214", "0215", "0216", "0217", "0218", "0219", "0220", "0221", "0222", "0223", "0224", "0225", "0226", "0227", "0228", "0229", "0230", "0231", "0232")
 }
 
 # The table's CHECK constraint is what a live database enforces, so it must
@@ -2048,6 +2049,16 @@ require_exact("cluster authority capability introduction", by_origin["0229"], CL
 if not CLUSTER_AUTHORITY_CAPABILITIES <= by_workload["runtime"]:
     fail("cluster authority capabilities must remain in the runtime capability partition")
 
+# Migration 0232: deployment control slice three.  Runtime keeps SELECT on the
+# deployment capacity limits, shards, allocations and account counters; the
+# startup reconciliation runs inside this capability.
+DEPLOYMENT_CAPACITY_CAPABILITIES = {
+    "northstar_deployment_capacity_reconcile(int8,int8,int8,int8,int8,int8,int8)",
+}
+require_exact("deployment capacity capability introduction", by_origin["0232"], DEPLOYMENT_CAPACITY_CAPABILITIES)
+if not DEPLOYMENT_CAPACITY_CAPABILITIES <= by_workload["runtime"]:
+    fail("deployment capacity capabilities must remain in the runtime capability partition")
+
 # Migration 0217: XEP-0191 blocklists.  Runtime keeps SELECT on blocked_jids,
 # blocklist_revisions and blocklist_change_log.  The journal and owner-lock
 # helpers are called only from the definer capabilities; the XEP-0227 import
@@ -2400,6 +2411,12 @@ for relation_name, expected_acl in {
     "cluster_key_deployment_history": (True, False, False, False),
     "cluster_node_instances": (True, False, False, False),
     "cluster_node_instance_history": (True, False, False, False),
+    # Migration 0232: deployment capacity limits, shards, allocations and
+    # account counters are SELECT-only.
+    "deployment_capacity_limits": (True, False, False, False),
+    "deployment_capacity_shards": (True, False, False, False),
+    "deployment_capacity_allocations": (True, False, False, False),
+    "deployment_account_capacity": (True, False, False, False),
 }.items():
     if relation_manifest.get(relation_name, ())[:4] != expected_acl:
         fail(f"least-privilege runtime ACL drifted for {relation_name}")

@@ -30,15 +30,6 @@ impl DeploymentCapacityConfiguration {
                 .context("SM_MAX_RESUMABLE_SESSIONS is too large")?,
         })
     }
-
-    fn values(self) -> [(&'static str, i64); 4] {
-        [
-            ("account", self.accounts),
-            ("muc_room", self.muc_rooms),
-            ("live_session", self.live_sessions),
-            ("sm_session", self.resumable_sessions),
-        ]
-    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -123,118 +114,39 @@ pub async fn reconcile_deployment_capacity(
     .fetch_all(&mut *tx)
     .await?;
     let protected = read_retention_projection(&mut tx, &protected_ids).await?;
-    let mut retention_delta = RetentionRepairDelta::default();
-    prepare_expired_live_lease_cleanup(&mut tx, &protected, &mut retention_delta).await?;
-    delete_doomed_live_leases(&mut tx, &protected, &mut retention_delta).await?;
 
+    // Report a bad epoch transition with its own message before any write.
+    // The reconcile capability applies the same rules under the same locks.
     let current = sqlx::query(
         "SELECT configuration_epoch,account_limit,muc_room_limit,
                 muc_rooms_per_owner_limit,live_session_limit,
                 sessions_per_account_limit,resumable_session_limit
-           FROM deployment_capacity_limits WHERE singleton FOR UPDATE",
+           FROM deployment_capacity_limits WHERE singleton",
     )
     .fetch_one(&mut *tx)
     .await?;
-    let current_configuration = DeploymentCapacityConfiguration {
-        epoch: current.try_get("configuration_epoch")?,
-        accounts: current.try_get("account_limit")?,
-        muc_rooms: current.try_get("muc_room_limit")?,
-        muc_rooms_per_owner: current.try_get("muc_rooms_per_owner_limit")?,
-        live_sessions: current.try_get("live_session_limit")?,
-        sessions_per_account: current.try_get("sessions_per_account_limit")?,
-        resumable_sessions: current.try_get("resumable_session_limit")?,
-    };
-    let reconciliation_required =
-        authority_reconciliation_required(current_configuration, configured)?;
-    if !reconciliation_required
-        && deployment_capacity_authority_is_consistent(&mut tx, configured).await?
-    {
-        // A peer has already committed this exact authority epoch and its
-        // immutable ledgers still agree with the live entities. Do not turn
-        // every process start into a global repair write: runtime mutations
-        // maintain these ledgers atomically, while any detected divergence
-        // below deliberately takes the slower recovery path.
-        let final_projection = read_retention_projection(&mut tx, &protected_ids).await?;
-        protected.validate_final(
-            &final_projection,
-            &retention_delta,
-            configured.live_sessions,
-        )?;
-        tx.commit().await?;
-        return Ok(());
-    }
+    validate_authority_transition(
+        DeploymentCapacityConfiguration {
+            epoch: current.try_get("configuration_epoch")?,
+            accounts: current.try_get("account_limit")?,
+            muc_rooms: current.try_get("muc_room_limit")?,
+            muc_rooms_per_owner: current.try_get("muc_rooms_per_owner_limit")?,
+            live_sessions: current.try_get("live_session_limit")?,
+            sessions_per_account: current.try_get("sessions_per_account_limit")?,
+            resumable_sessions: current.try_get("resumable_session_limit")?,
+        },
+        configured,
+    )?;
 
-    // Only bootstrap, a deliberate epoch transition, or an audited divergence
-    // reaches the repair-only lock. This preserves the recovery authority
-    // without making ordinary peer startup serialize the full deployment.
-
-    let counts: (i64, i64, i64, i64) = sqlx::query_as(
-        "SELECT (SELECT COUNT(*) FROM users),
-                (SELECT COUNT(*) FROM muc_rooms WHERE destroyed_at IS NULL),
-                (SELECT COUNT(*) FROM deployment_session_leases),
-                (SELECT COUNT(*) FROM sm_resume_sessions)",
-    )
-    .fetch_one(&mut *tx)
-    .await?;
-    anyhow::ensure!(
-        counts.0 <= configured.accounts
-            && counts.1 <= configured.muc_rooms
-            && counts.2 <= configured.live_sessions
-            && counts.3 <= configured.resumable_sessions,
-        "configured deployment capacity is below authoritative usage (accounts {}/{}, rooms {}/{}, live sessions {}/{}, SM sessions {}/{})",
-        counts.0,
-        configured.accounts,
-        counts.1,
-        configured.muc_rooms,
-        counts.2,
-        configured.live_sessions,
-        counts.3,
-        configured.resumable_sessions
-    );
-    let owner_max: i64 = sqlx::query_scalar(
-        "SELECT COALESCE(MAX(n),0) FROM (
-             SELECT COUNT(*) n FROM muc_rooms
-              WHERE destroyed_at IS NULL AND owner_id IS NOT NULL GROUP BY owner_id
-         ) q",
-    )
-    .fetch_one(&mut *tx)
-    .await?;
-    let live_account_max: i64 = sqlx::query_scalar(
-        "SELECT COALESCE(MAX(n),0) FROM (
-             SELECT COUNT(*) n FROM deployment_session_leases GROUP BY user_id
-         ) q",
-    )
-    .fetch_one(&mut *tx)
-    .await?;
-    let sm_account_max: i64 = sqlx::query_scalar(
-        "SELECT COALESCE(MAX(n),0) FROM (
-             SELECT COUNT(*) n FROM sm_resume_sessions GROUP BY user_id
-         ) q",
-    )
-    .fetch_one(&mut *tx)
-    .await?;
-    anyhow::ensure!(
-        owner_max <= configured.muc_rooms_per_owner
-            && live_account_max <= configured.sessions_per_account
-            && sm_account_max <= configured.sessions_per_account,
-        "configured per-account capacity is below authoritative usage (rooms {}/{}, live sessions {}/{}, SM sessions {}/{})",
-        owner_max,
-        configured.muc_rooms_per_owner,
-        live_account_max,
-        configured.sessions_per_account,
-        sm_account_max,
-        configured.sessions_per_account
-    );
-
-    reconcile_allocations(&mut tx, configured, &protected, &mut retention_delta).await?;
-    rebuild_account_counters(&mut tx, &protected).await?;
-    sqlx::query(
-        "UPDATE deployment_capacity_limits SET
-            configuration_epoch=$1,account_limit=$2,muc_room_limit=$3,
-            muc_rooms_per_owner_limit=$4,live_session_limit=$5,
-            sessions_per_account_limit=$6,resumable_session_limit=$7,
-            configured_at=clock_timestamp()
-          WHERE singleton",
+    // Migration 0232: the expired-lease cleanup, the usage and per-account
+    // checks, the allocation and counter repair and the limits update all run
+    // in one capability. It reports the live-session allocations it added and
+    // removed and the leases it deleted, so the protected SM retention
+    // projection is still checked here against exact deltas.
+    let rows = sqlx::query(
+        "SELECT change_kind,change_entity,change_owner,change_shard,
+                change_allocated_at,change_detail
+           FROM northstar_deployment_capacity_reconcile($1,$2,$3,$4,$5,$6,$7)",
     )
     .bind(configured.epoch)
     .bind(configured.accounts)
@@ -243,8 +155,17 @@ pub async fn reconcile_deployment_capacity(
     .bind(configured.live_sessions)
     .bind(configured.sessions_per_account)
     .bind(configured.resumable_sessions)
-    .execute(&mut *tx)
-    .await?;
+    .fetch_all(&mut *tx)
+    .await
+    .context("could not reconcile deployment capacity authority")?;
+    let retention_delta = reconciliation_delta(&rows)?;
+
+    // Every successful reconciliation, including a healthy peer's no-op,
+    // must leave ledgers that agree with the authoritative entities.
+    anyhow::ensure!(
+        deployment_capacity_authority_is_consistent(&mut tx, configured).await?,
+        "deployment capacity ledgers disagree with authoritative usage after reconciliation"
+    );
     let final_projection = read_retention_projection(&mut tx, &protected_ids).await?;
     protected.validate_final(
         &final_projection,
@@ -255,88 +176,68 @@ pub async fn reconcile_deployment_capacity(
     Ok(())
 }
 
-async fn prepare_expired_live_lease_cleanup(
-    tx: &mut Transaction<'_, Postgres>,
-    protected: &ProtectedRetentionProjection,
-    delta: &mut RetentionRepairDelta,
-) -> Result<()> {
-    // Only expired, unprotected D rows may be removed. Their DELETE trigger
-    // still requires an exact allocation and owner counter. Repair only that
-    // doomed subset first so a crash-corrupted/missing ledger row cannot make
-    // startup cleanup impossible. Temporary headroom is transaction-local;
-    // the configured hard budgets are installed later in the same transaction
-    // and nothing is committed if surviving authoritative usage does not fit.
-    sqlx::query(
-        "UPDATE deployment_capacity_shards s
-            SET used=q.used,capacity=GREATEST(s.capacity,q.used)
-           FROM (
-              SELECT s2.shard,COUNT(a.entity_id)::BIGINT used
-                FROM deployment_capacity_shards s2
-                LEFT JOIN deployment_capacity_allocations a
-                  ON a.resource_kind='live_session' AND a.shard=s2.shard
-               WHERE s2.resource_kind='live_session'
-               GROUP BY s2.shard
-           ) q
-          WHERE s.resource_kind='live_session' AND s.shard=q.shard
-            AND NOT (s.shard=ANY($1))",
-    )
-    .bind(protected.shard_ids())
-    .execute(&mut **tx)
-    .await?;
-    let missing = sqlx::query_scalar::<_, Uuid>(
-        "SELECT s.lease_id FROM deployment_session_leases s
-          WHERE s.lease_until<=transaction_timestamp()
-            AND northstar_session_recovery_retention(s.lease_id,transaction_timestamp())='none'
-            AND NOT EXISTS(
-                SELECT 1 FROM deployment_capacity_allocations a
-                 WHERE a.resource_kind='live_session' AND a.entity_id=s.lease_id
-            )
-          ORDER BY s.lease_id",
-    )
-    .fetch_all(&mut **tx)
-    .await?;
-    if !missing.is_empty() {
-        let temporary_headroom = i64::try_from(missing.len())
-            .context("too many expired live-session leases to reconcile")?;
-        sqlx::query(
-            "UPDATE deployment_capacity_shards
-                SET capacity=used+$1
-              WHERE resource_kind='live_session'",
-        )
-        .bind(temporary_headroom)
-        .execute(&mut **tx)
-        .await?;
-        for lease_id in missing {
-            anyhow::ensure!(
-                !protected.bindings.contains_key(&lease_id),
-                "protected SM allocation cannot be repaired before cleanup"
-            );
-            let allocation = sqlx::query_scalar::<_, Option<i16>>(
-                "SELECT northstar_capacity_acquire('live_session',$1)",
-            )
-            .bind(lease_id)
-            .fetch_one(&mut **tx)
-            .await?;
-            anyhow::ensure!(
-                allocation.is_some(),
-                "could not restore expired live-session allocation {lease_id} before cleanup"
-            );
-            record_retention_allocation_addition(tx, lease_id, delta).await?;
+/// Read the capability's change rows. A refusal carries its reason; every
+/// write the capability made was already undone before it returned.
+fn reconciliation_delta(rows: &[sqlx::postgres::PgRow]) -> Result<RetentionRepairDelta> {
+    let mut delta = RetentionRepairDelta::default();
+    let mut finished = false;
+    for row in rows {
+        let kind: String = row.try_get("change_kind")?;
+        let entity: Option<Uuid> = row.try_get("change_entity")?;
+        let shard: Option<i16> = row.try_get("change_shard")?;
+        let allocated_at: Option<northstar_time::DateTime<northstar_time::Utc>> =
+            row.try_get("change_allocated_at")?;
+        let allocation = || -> Result<(Uuid, RetentionAllocation)> {
+            Ok((
+                entity.context("capacity change is missing its entity")?,
+                RetentionAllocation {
+                    shard: shard.context("capacity change is missing its shard")?,
+                    created_at: allocated_at
+                        .context("capacity change is missing its allocation identity")?,
+                },
+            ))
+        };
+        match kind.as_str() {
+            "added" => {
+                let (id, added) = allocation()?;
+                anyhow::ensure!(
+                    delta.added_allocations.insert(id, added).is_none(),
+                    "live-session allocation was acquired twice during startup"
+                );
+            }
+            "removed" => {
+                let (id, removed) = allocation()?;
+                anyhow::ensure!(
+                    delta.removed_allocations.insert(id, removed).is_none(),
+                    "live-session allocation was removed twice during startup"
+                );
+            }
+            "deleted" => {
+                let id = entity.context("deleted lease is missing its identity")?;
+                let owner: Option<Uuid> = row.try_get("change_owner")?;
+                anyhow::ensure!(
+                    delta
+                        .deleted_leases
+                        .insert(id, owner.context("deleted lease is missing its owner")?)
+                        .is_none(),
+                    "expired live-session lease was deleted twice during startup"
+                );
+            }
+            "consistent" | "reconciled" => finished = true,
+            "refused" => {
+                let detail: Option<String> = row.try_get("change_detail")?;
+                anyhow::bail!(
+                    "{}",
+                    detail.unwrap_or_else(
+                        || "deployment capacity reconciliation was refused".to_owned()
+                    )
+                );
+            }
+            other => anyhow::bail!("unknown deployment capacity reconciliation change: {other}"),
         }
     }
-    sqlx::query("DELETE FROM deployment_account_capacity WHERE resource_kind='live_session' AND NOT (owner_id=ANY($1))")
-        .bind(protected.owner_ids())
-        .execute(&mut **tx)
-        .await?;
-    sqlx::query(
-        "INSERT INTO deployment_account_capacity(resource_kind,owner_id,used)
-         SELECT 'live_session',user_id,COUNT(*)
-           FROM deployment_session_leases WHERE NOT (user_id=ANY($1)) GROUP BY user_id",
-    )
-    .bind(protected.owner_ids())
-    .execute(&mut **tx)
-    .await?;
-    Ok(())
+    anyhow::ensure!(finished, "deployment capacity configuration is invalid");
+    Ok(delta)
 }
 
 // This is a startup integrity projection, not a second SM eligibility model.
@@ -383,14 +284,6 @@ struct RetentionRepairDelta {
 }
 
 impl ProtectedRetentionProjection {
-    fn shard_ids(&self) -> Vec<i16> {
-        self.shards.keys().copied().collect()
-    }
-
-    fn owner_ids(&self) -> Vec<Uuid> {
-        self.owners.keys().copied().collect()
-    }
-
     fn validate_integrity(&self) -> Result<()> {
         for (id, binding) in &self.bindings {
             anyhow::ensure!(
@@ -655,93 +548,6 @@ async fn read_retention_projection(
     Ok(projection)
 }
 
-async fn record_retention_allocation_addition(
-    tx: &mut Transaction<'_, Postgres>,
-    entity: Uuid,
-    delta: &mut RetentionRepairDelta,
-) -> Result<()> {
-    let row = sqlx::query(
-        "SELECT shard,created_at FROM deployment_capacity_allocations
-          WHERE resource_kind='live_session' AND entity_id=$1",
-    )
-    .bind(entity)
-    .fetch_one(&mut **tx)
-    .await?;
-    anyhow::ensure!(
-        delta
-            .added_allocations
-            .insert(
-                entity,
-                RetentionAllocation {
-                    shard: row.try_get("shard")?,
-                    created_at: row.try_get("created_at")?,
-                }
-            )
-            .is_none(),
-        "live-session allocation was acquired twice during startup"
-    );
-    Ok(())
-}
-
-async fn delete_doomed_live_leases(
-    tx: &mut Transaction<'_, Postgres>,
-    protected: &ProtectedRetentionProjection,
-    delta: &mut RetentionRepairDelta,
-) -> Result<()> {
-    // Table locks and the one trusted startup time make this the same D as
-    // the no-argument mutation capability. Record actual pre-delete identities
-    // after temporary missing-allocation repair, including its net-zero rows.
-    let rows = sqlx::query(
-        "SELECT lease.lease_id,lease.user_id,allocation.shard,allocation.created_at
-           FROM deployment_session_leases lease
-           JOIN deployment_capacity_allocations allocation
-             ON allocation.resource_kind='live_session' AND allocation.entity_id=lease.lease_id
-          WHERE lease.lease_until<=transaction_timestamp()
-            AND northstar_session_recovery_retention(lease.lease_id,transaction_timestamp())='none'
-          ORDER BY lease.lease_id",
-    )
-    .fetch_all(&mut **tx)
-    .await?;
-    let mut deleted = BTreeMap::new();
-    let mut removed = BTreeMap::new();
-    for row in rows {
-        let id: Uuid = row.try_get("lease_id")?;
-        anyhow::ensure!(
-            !protected.bindings.contains_key(&id),
-            "protected SM lease entered D"
-        );
-        deleted.insert(id, row.try_get::<Uuid, _>("user_id")?);
-        removed.insert(
-            id,
-            RetentionAllocation {
-                shard: row.try_get("shard")?,
-                created_at: row.try_get("created_at")?,
-            },
-        );
-    }
-    let count =
-        sqlx::query_scalar::<_, i64>("SELECT northstar_session_delete_expired_live_leases()")
-            .fetch_one(&mut **tx)
-            .await?;
-    anyhow::ensure!(
-        count == i64::try_from(deleted.len())?,
-        "startup reaper deleted a different exact doomed set"
-    );
-    let remaining: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM deployment_session_leases WHERE lease_id=ANY($1))",
-    )
-    .bind(deleted.keys().copied().collect::<Vec<_>>())
-    .fetch_one(&mut **tx)
-    .await?;
-    anyhow::ensure!(
-        !remaining,
-        "startup reaper retained a recorded doomed lease"
-    );
-    delta.deleted_leases.extend(deleted);
-    delta.removed_allocations.extend(removed);
-    Ok(())
-}
-
 fn validate_authority_transition(
     current: DeploymentCapacityConfiguration,
     configured: DeploymentCapacityConfiguration,
@@ -781,19 +587,10 @@ fn validate_authority_transition(
     Ok(())
 }
 
-fn authority_reconciliation_required(
-    current: DeploymentCapacityConfiguration,
-    configured: DeploymentCapacityConfiguration,
-) -> Result<bool> {
-    validate_authority_transition(current, configured)?;
-    Ok(current != configured)
-}
-
 /// Check the durable projections that ordinary runtime mutations keep atomic.
-/// The caller already owns the deployment advisory gate, so a false result is
-/// safe to hand to the repair-only path below. This query intentionally has no
-/// side effects: healthy peers may verify a committed epoch without rewriting
-/// allocation placement, counters, or the capacity-limit timestamp.
+/// The reconcile capability runs the same audit to decide whether a healthy
+/// peer may skip the repair; the caller reruns it read-only afterwards, under
+/// the same table lock, as the post-condition of every reconciliation.
 async fn deployment_capacity_authority_is_consistent(
     tx: &mut Transaction<'_, Postgres>,
     configured: DeploymentCapacityConfiguration,
@@ -880,269 +677,6 @@ async fn deployment_capacity_authority_is_consistent(
     .fetch_one(&mut **tx)
     .await
     .context("could not audit deployment capacity authority")
-}
-
-async fn reconcile_allocations(
-    tx: &mut Transaction<'_, Postgres>,
-    configured: DeploymentCapacityConfiguration,
-    protected: &ProtectedRetentionProjection,
-    delta: &mut RetentionRepairDelta,
-) -> Result<()> {
-    // Allocation rows are the persisted shard authority. Never re-hash an
-    // existing entity during startup: this keeps placement stable across
-    // PostgreSQL upgrades. Remove only allocations whose authoritative object
-    // is absent, recompute counters, then backfill only missing mappings.
-    let removed = sqlx::query(
-        "DELETE FROM deployment_capacity_allocations a WHERE
-             (a.resource_kind='account' AND NOT EXISTS(SELECT 1 FROM users u WHERE u.id=a.entity_id))
-          OR (a.resource_kind='muc_room' AND NOT EXISTS(
-                SELECT 1 FROM muc_rooms r
-                 WHERE r.id=a.entity_id AND r.destroyed_at IS NULL))
-          OR (a.resource_kind='live_session' AND NOT EXISTS(SELECT 1 FROM deployment_session_leases s WHERE s.lease_id=a.entity_id))
-          OR (a.resource_kind='sm_session' AND NOT EXISTS(SELECT 1 FROM sm_resume_sessions s WHERE s.id=a.entity_id))
-          RETURNING a.resource_kind,a.entity_id,a.shard,a.created_at",
-    )
-        .fetch_all(&mut **tx)
-        .await?;
-    let mut protected_shard_removals = BTreeMap::<i16, i64>::new();
-    for row in removed {
-        if row.try_get::<String, _>("resource_kind")? == "live_session" {
-            let id: Uuid = row.try_get("entity_id")?;
-            let allocation = RetentionAllocation {
-                shard: row.try_get("shard")?,
-                created_at: row.try_get("created_at")?,
-            };
-            anyhow::ensure!(
-                !protected.bindings.contains_key(&id)
-                    && !delta.removed_allocations.contains_key(&id),
-                "protected or already removed SM allocation entered orphan cleanup"
-            );
-            if protected.shards.contains_key(&allocation.shard) {
-                *protected_shard_removals
-                    .entry(allocation.shard)
-                    .or_default() += 1;
-            }
-            delta.removed_allocations.insert(id, allocation);
-        }
-    }
-    // Raw orphan allocation DELETE has no release trigger. Apply only the
-    // exact known removals to a prevalidated protected shard; never recompute
-    // or repair that counter from a potentially corrupt aggregate.
-    for (shard, removed) in protected_shard_removals {
-        let changed = sqlx::query(
-            "UPDATE deployment_capacity_shards SET used=used-$2
-              WHERE resource_kind='live_session' AND shard=$1 AND used>=$2",
-        )
-        .bind(shard)
-        .bind(removed)
-        .execute(&mut **tx)
-        .await?
-        .rows_affected();
-        anyhow::ensure!(
-            changed == 1,
-            "protected SM orphan-release charge is corrupt"
-        );
-    }
-    sqlx::query(
-        "UPDATE deployment_capacity_shards s
-            SET used=COALESCE(q.used,0),capacity=GREATEST(s.capacity,COALESCE(q.used,0))
-           FROM (
-              SELECT kinds.resource_kind,kinds.shard,COUNT(a.entity_id)::BIGINT used
-                FROM deployment_capacity_shards kinds
-                LEFT JOIN deployment_capacity_allocations a
-                  ON a.resource_kind=kinds.resource_kind AND a.shard=kinds.shard
-               GROUP BY kinds.resource_kind,kinds.shard
-           ) q
-          WHERE s.resource_kind=q.resource_kind AND s.shard=q.shard
-            AND NOT (s.resource_kind='live_session' AND s.shard=ANY($1))",
-    )
-    .bind(protected.shard_ids())
-    .execute(&mut **tx)
-    .await?;
-
-    // Install the requested exact hard budgets before backfilling missing
-    // allocations. The enclosing reconciliation capability already holds a
-    // table-level authority lock, so 256 sequential SELECT/UPDATE round trips
-    // add latency but no isolation. Derive the complete requested matrix once,
-    // reject the first unrepresentable persisted placement, then replace every
-    // shard budget in one statement. This preserves the exact shard placement
-    // contract while keeping cold starts bounded under parallel deployment.
-    let unrepresentable = sqlx::query(
-        "WITH requested_limits(resource_kind,requested_limit) AS (
-             VALUES
-               ('account'::text,$1::bigint),
-               ('muc_room'::text,$2::bigint),
-               ('live_session'::text,$3::bigint),
-               ('sm_session'::text,$4::bigint)
-         ),
-         desired AS (
-             SELECT requested_limits.resource_kind,
-                    shards.shard::smallint AS shard,
-                    (requested_limits.requested_limit / 64)
-                      + CASE
-                          WHEN shards.shard < (requested_limits.requested_limit % 64)
-                            THEN 1
-                          ELSE 0
-                        END AS hard_budget
-               FROM requested_limits
-               CROSS JOIN generate_series(0,63) AS shards(shard)
-         )
-         SELECT existing.resource_kind,existing.shard,existing.used,desired.hard_budget
-           FROM deployment_capacity_shards existing
-           JOIN desired
-             ON desired.resource_kind=existing.resource_kind
-            AND desired.shard=existing.shard
-          WHERE existing.used > desired.hard_budget
-          ORDER BY existing.resource_kind,existing.shard
-          LIMIT 1",
-    )
-    .bind(configured.accounts)
-    .bind(configured.muc_rooms)
-    .bind(configured.live_sessions)
-    .bind(configured.resumable_sessions)
-    .fetch_optional(&mut **tx)
-    .await?;
-    if let Some(row) = unrepresentable {
-        let kind: String = row.try_get("resource_kind")?;
-        let shard: i16 = row.try_get("shard")?;
-        let used: i64 = row.try_get("used")?;
-        let hard_budget: i64 = row.try_get("hard_budget")?;
-        anyhow::bail!(
-            "configured {kind} capacity cannot represent persisted shard {shard}: usage {used}, hard budget {hard_budget}; raise the limit/epoch or perform a staged offline rebalance"
-        );
-    }
-    let expected_shards = i64::try_from(configured.values().len())
-        .expect("deployment capacity resource-kind count fits i64")
-        * CAPACITY_SHARDS;
-    let updated_shards = sqlx::query(
-        "WITH requested_limits(resource_kind,requested_limit) AS (
-             VALUES
-               ('account'::text,$1::bigint),
-               ('muc_room'::text,$2::bigint),
-               ('live_session'::text,$3::bigint),
-               ('sm_session'::text,$4::bigint)
-         ),
-         desired AS (
-             SELECT requested_limits.resource_kind,
-                    shards.shard::smallint AS shard,
-                    (requested_limits.requested_limit / 64)
-                      + CASE
-                          WHEN shards.shard < (requested_limits.requested_limit % 64)
-                            THEN 1
-                          ELSE 0
-                        END AS hard_budget
-               FROM requested_limits
-               CROSS JOIN generate_series(0,63) AS shards(shard)
-         )
-         UPDATE deployment_capacity_shards existing
-            SET capacity=desired.hard_budget
-           FROM desired
-          WHERE existing.resource_kind=desired.resource_kind
-            AND existing.shard=desired.shard",
-    )
-    .bind(configured.accounts)
-    .bind(configured.muc_rooms)
-    .bind(configured.live_sessions)
-    .bind(configured.resumable_sessions)
-    .execute(&mut **tx)
-    .await?
-    .rows_affected();
-    anyhow::ensure!(
-        updated_shards == u64::try_from(expected_shards).expect("expected shard count is positive"),
-        "deployment capacity shard matrix is incomplete during reconciliation (updated={updated_shards}, expected={expected_shards})"
-    );
-
-    let missing_protected: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM deployment_session_leases lease
-          WHERE lease.lease_until<=transaction_timestamp()
-            AND northstar_session_recovery_retention(lease.lease_id,transaction_timestamp())<>'none'
-            AND NOT EXISTS(SELECT 1 FROM deployment_capacity_allocations allocation
-                WHERE allocation.resource_kind='live_session' AND allocation.entity_id=lease.lease_id))",
-    )
-    .fetch_one(&mut **tx).await?;
-    anyhow::ensure!(
-        !missing_protected,
-        "protected SM allocation cannot enter general backfill"
-    );
-
-    for (kind, statement) in [
-        ("account", "SELECT u.id FROM users u WHERE NOT EXISTS(SELECT 1 FROM deployment_capacity_allocations a WHERE a.resource_kind='account' AND a.entity_id=u.id) ORDER BY u.id"),
-        ("muc_room", "SELECT r.id FROM muc_rooms r WHERE r.destroyed_at IS NULL AND NOT EXISTS(SELECT 1 FROM deployment_capacity_allocations a WHERE a.resource_kind='muc_room' AND a.entity_id=r.id) ORDER BY r.id"),
-        ("live_session", "SELECT s.lease_id FROM deployment_session_leases s WHERE NOT EXISTS(SELECT 1 FROM deployment_capacity_allocations a WHERE a.resource_kind='live_session' AND a.entity_id=s.lease_id) ORDER BY s.lease_id"),
-        ("sm_session", "SELECT s.id FROM sm_resume_sessions s WHERE NOT EXISTS(SELECT 1 FROM deployment_capacity_allocations a WHERE a.resource_kind='sm_session' AND a.entity_id=s.id) ORDER BY s.id"),
-    ] {
-        let missing = sqlx::query_scalar::<_, Uuid>(statement)
-            .fetch_all(&mut **tx)
-            .await?;
-        for entity in missing {
-            anyhow::ensure!(
-                kind != "live_session" || !protected.bindings.contains_key(&entity),
-                "protected SM allocation cannot be reacquired"
-            );
-            let allocation = sqlx::query_scalar::<_, Option<i16>>(
-                "SELECT northstar_capacity_acquire($1,$2)",
-            )
-                .bind(kind)
-                .bind(entity)
-                .fetch_one(&mut **tx)
-                .await?;
-            anyhow::ensure!(
-                allocation.is_some(),
-                "deployment {kind} capacity is full while backfilling authoritative entity {entity}"
-            );
-            if kind == "live_session" {
-                record_retention_allocation_addition(tx, entity, delta).await?;
-            }
-        }
-    }
-    let accounting_matches: bool = sqlx::query_scalar(
-        "SELECT NOT EXISTS(
-             SELECT 1 FROM deployment_capacity_shards s
-             WHERE s.used <> (
-                 SELECT COUNT(*) FROM deployment_capacity_allocations a
-                  WHERE a.resource_kind=s.resource_kind AND a.shard=s.shard
-             )
-         )",
-    )
-    .fetch_one(&mut **tx)
-    .await?;
-    anyhow::ensure!(
-        accounting_matches,
-        "deployment capacity shard accounting diverged during reconciliation"
-    );
-    Ok(())
-}
-
-async fn rebuild_account_counters(
-    tx: &mut Transaction<'_, Postgres>,
-    protected: &ProtectedRetentionProjection,
-) -> Result<()> {
-    sqlx::query("DELETE FROM deployment_account_capacity WHERE NOT (resource_kind='live_session' AND owner_id=ANY($1))")
-        .bind(protected.owner_ids())
-        .execute(&mut **tx)
-        .await?;
-    sqlx::query(
-        "INSERT INTO deployment_account_capacity(resource_kind,owner_id,used)
-         SELECT 'muc_room',owner_id,COUNT(*) FROM muc_rooms
-          WHERE destroyed_at IS NULL AND owner_id IS NOT NULL GROUP BY owner_id",
-    )
-    .execute(&mut **tx)
-    .await?;
-    sqlx::query(
-        "INSERT INTO deployment_account_capacity(resource_kind,owner_id,used)
-         SELECT 'live_session',user_id,COUNT(*) FROM deployment_session_leases
-          WHERE NOT (user_id=ANY($1)) GROUP BY user_id",
-    )
-    .bind(protected.owner_ids())
-    .execute(&mut **tx)
-    .await?;
-    sqlx::query(
-        "INSERT INTO deployment_account_capacity(resource_kind,owner_id,used)
-         SELECT 'sm_session',user_id,COUNT(*) FROM sm_resume_sessions GROUP BY user_id",
-    )
-    .execute(&mut **tx)
-    .await?;
-    Ok(())
 }
 
 fn shard_budget(limit: i64, shard: i64) -> i64 {

@@ -744,6 +744,13 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   operation before they change it, so a racing reconciliation waits and then
   finds the operation already resolved. The runtime keeps only read access to
   the three tables. Upgrade every node together.
+- Move startup deployment capacity reconciliation behind a database capability
+  (migration 0232). Expired-lease cleanup, the configuration epoch rules, the
+  usage and per-account checks, allocation repair, shard budgets and account
+  counters now run in one typed function that counts under the same table lock
+  that blocks every account, room and session create, and rolls back every
+  write when it refuses. The runtime keeps only read access to the four
+  deployment capacity tables. Upgrade every node together.
 - Move cluster signing-key authority and node-instance leases behind database
   capabilities (migration 0229). Key reconciliation, instance claims,
   heartbeats, releases and the direct-commit fences now run in typed functions

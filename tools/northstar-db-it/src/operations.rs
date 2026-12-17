@@ -16,6 +16,7 @@ mod audit_log_capabilities;
 mod cluster_authority_capabilities;
 mod control_conformance;
 mod data_lifecycle;
+mod deployment_capacity_capabilities;
 mod foreign_key_indexes;
 mod governance_export_lease_capabilities;
 mod governance_repository;

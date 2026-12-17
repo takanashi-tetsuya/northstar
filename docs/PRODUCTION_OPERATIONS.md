@@ -1685,6 +1685,11 @@ it: it removes the runtime's writes and row locks on the cluster key authority
 and node-instance tables, so an older cluster node fails to reconcile its key,
 claim or renew its instance lease, and commit direct messages with `42501`.
 Upgrade every node together.
+[Migration `0232`](../migrations/0232_deployment_capacity_capabilities.sql)
+changes no data and adds a function. Run exact grant reconciliation right after
+it: it removes the runtime's writes on the four deployment capacity tables, so
+an older node fails startup capacity reconciliation with `42501`. Upgrade every
+node together.
 
 [Migration `0215`](../migrations/0215_pubsub_node_capabilities.sql)
 changes no data and adds functions only. Run exact grant reconciliation right

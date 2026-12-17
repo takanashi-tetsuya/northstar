@@ -3672,6 +3672,34 @@ if [ "$(grep -c '^CREATE FUNCTION ' "$mix_replay_migration")" -ne 7 ] \
 fi
 echo "migration 0231 adds the seven MIX replay capabilities"
 
+# Migration 0232 moves startup deployment capacity reconciliation behind one
+# capability. Every usage count and per-account maximum runs under the startup
+# advisory lock and the 0114 reconcile table lock, the epoch rules run in the
+# database, and a refusal rolls back every write before it is reported.
+deployment_capacity_migration="migrations/0232_deployment_capacity_capabilities.sql"
+for required_fragment in \
+    'PERFORM pg_catalog.pg_advisory_xact_lock(1314079572,3);' \
+    'PERFORM northstar_session_capacity_reconcile_lock();' \
+    'deleted_count := northstar_session_delete_expired_live_leases();' \
+    'FROM deployment_capacity_limits limits WHERE limits.singleton FOR UPDATE;' \
+    "EXCEPTION WHEN SQLSTATE 'NSC01' THEN" \
+    "'ALTER FUNCTION %I.%s SECURITY DEFINER SET search_path TO pg_catalog, %I, pg_temp'" \
+    "'REVOKE ALL ON FUNCTION %I.%s FROM PUBLIC'"
+do
+    if ! grep -Fq -- "$required_fragment" "$deployment_capacity_migration"; then
+        echo "migration 0232 is missing: $required_fragment" >&2
+        exit 1
+    fi
+done
+if [ "$(grep -c '^CREATE FUNCTION ' "$deployment_capacity_migration")" -ne 1 ] \
+    || [ "$(grep -v '^[[:space:]]*--' "$deployment_capacity_migration" | grep -Ec 'FOR (KEY )?SHARE|SKIP LOCKED|NOWAIT')" -ne 0 ] \
+    || grep -q '^CREATE OR REPLACE FUNCTION ' "$deployment_capacity_migration" \
+    || grep -Eiq '^[[:space:]]*(GRANT|TRUNCATE|DROP|CREATE[[:space:]]+(TABLE|TRIGGER|INDEX))\b|ALTER[[:space:]]+TABLE\b' "$deployment_capacity_migration"; then
+    echo "migration 0232 must only add the deployment capacity reconcile capability" >&2
+    exit 1
+fi
+echo "migration 0232 adds the deployment capacity reconcile capability"
+
 # Versions 0001-0013 form the published 0.1.0 baseline that predates the 0.2.0
 # development line. They are immutable: SQLx will reject changed content in an
 # existing database, and this repository-side manifest catches the same mistake

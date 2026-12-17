@@ -412,6 +412,9 @@ and Docker artifacts and their provenance. They do not repeat source CI.
   which moves cluster key authority and node-instance leases behind
   capabilities; reconcile exact grants right after it and upgrade every node
   together.
+- [ ] Apply [migration `0232`](../migrations/0232_deployment_capacity_capabilities.sql),
+  which moves startup deployment capacity reconciliation behind a capability;
+  reconcile exact grants right after it and upgrade every node together.
 - [ ] Apply [migration `0210`](../migrations/0210_governance_export_lease_capabilities.sql),
   which moves governance export leases and legal hold export display cutoffs
   behind capabilities and serializes account retention policy changes;

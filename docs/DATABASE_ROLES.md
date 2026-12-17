@@ -1735,6 +1735,31 @@ SHARE`) and the recovery barrier (`FOR UPDATE`) and lock exactly the rows the
 runtime locked. Key IDs and fingerprints still come from the deployment
 configuration the runtime passes, and the process UUID is chosen by the caller.
 
+[Migration `0232`](../migrations/0232_deployment_capacity_capabilities.sql)
+moves `deployment_capacity_limits`, `deployment_capacity_shards`,
+`deployment_capacity_allocations` and `deployment_account_capacity` behind one
+runtime capability, and the runtime keeps only `SELECT` on the four tables.
+`northstar_deployment_capacity_reconcile` runs the whole startup
+reconciliation: it takes the startup advisory lock and the 0114 reconcile table
+lock (`SHARE ROW EXCLUSIVE` on `users`, `muc_rooms`, `sm_resume_sessions`,
+`deployment_session_leases` and the four ledgers) before it reads or counts
+anything, so every usage count and per-account maximum is checked under the
+same lock that blocks the runtime's creates and deletes. It deletes the
+expired live leases that are not held for resume, locks the limits row `FOR
+UPDATE` and enforces the epoch rules (bootstrap adopts epoch 1, an epoch never
+moves backwards, the same epoch must carry the same limits, and a change
+advances it by exactly one), refuses a limit below authoritative usage or a
+shard budget that cannot hold the persisted usage, removes orphan allocations,
+backfills missing ones without re-hashing existing placement, and rebuilds the
+shard budgets and per-account counters. Shards and owners charged by a protected
+SM binding are only adjusted by exact known removals. A refusal rolls back
+every write the call made and returns the reason; a peer that finds the
+committed epoch and consistent ledgers writes nothing beyond its expired-lease
+cleanup. The 0090 triggers and the 0114 session capabilities, which already run
+as the table owner, keep charging and releasing capacity for ordinary creates
+and deletes. The requested epoch and limits still come from the runtime
+configuration.
+
 [Migration `0217`](../migrations/0217_blocklist_capabilities.sql) moves the
 XEP-0191 tables `blocked_jids`, `blocklist_revisions` and
 `blocklist_change_log` behind four runtime capabilities, and the runtime keeps

@@ -7026,6 +7026,81 @@ PSQL
 )
 [[ "$cluster_authority_walk_ok" == $'t\nt\nt' ]] \
   || fail "0229 runtime cluster authority capabilities misbehaved: $cluster_authority_walk_ok"
+# Migration 0232: runtime keeps SELECT on the deployment capacity limits,
+# shards, allocations and account counters, and rewrites them only through the
+# pinned reconcile capability.
+# Every probe runs as runtime inside BEGIN ... ROLLBACK.
+deployment_capacity_acl_ok=$(control_psql --dbname="$database_name" \
+  --tuples-only --no-align <<'PSQL'
+SELECT pg_catalog.count(*)=1
+   AND pg_catalog.bool_and(
+     routine.prosecdef
+     AND pg_catalog.pg_get_userbyid(routine.proowner)='northstar_migrator'
+     AND routine.proconfig=ARRAY['search_path=pg_catalog, public, pg_temp']::pg_catalog.text[]
+     AND routine.provolatile='v'
+     AND pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
+     AND NOT EXISTS (
+       SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
+        WHERE acl.grantee=0 OR (acl.grantee<>routine.proowner AND NOT (
+          pg_catalog.pg_get_userbyid(acl.grantee)='northstar_runtime'
+          AND acl.privilege_type='EXECUTE' AND NOT acl.is_grantable
+        ))
+     ))
+   AND (SELECT pg_catalog.bool_and(
+          pg_catalog.has_table_privilege('northstar_runtime',relation,'SELECT')
+          AND NOT pg_catalog.has_table_privilege('northstar_runtime',relation,
+                                                 'INSERT,UPDATE,DELETE,TRUNCATE'))
+          FROM pg_catalog.unnest(ARRAY[
+            'public.deployment_capacity_limits',
+            'public.deployment_capacity_shards',
+            'public.deployment_capacity_allocations',
+            'public.deployment_account_capacity']) relation)
+  FROM pg_catalog.pg_proc routine
+ WHERE routine.oid IN (
+   'public.northstar_deployment_capacity_reconcile(int8,int8,int8,int8,int8,int8,int8)'::pg_catalog.regprocedure);
+PSQL
+)
+[[ "$deployment_capacity_acl_ok" == 't' ]] \
+  || fail '0232 deployment capacity capabilities are not pinned definers, or a deployment capacity table is still writable'
+for deployment_capacity_relation in deployment_capacity_limits:configured_at \
+  deployment_capacity_shards:used \
+  deployment_capacity_allocations:shard \
+  deployment_account_capacity:used; do
+  deployment_capacity_column=${deployment_capacity_relation#*:}
+  deployment_capacity_relation=${deployment_capacity_relation%%:*}
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime raw $deployment_capacity_relation insertion" \
+    "INSERT INTO public.$deployment_capacity_relation DEFAULT VALUES"
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime raw $deployment_capacity_relation update" \
+    "UPDATE public.$deployment_capacity_relation SET $deployment_capacity_column=$deployment_capacity_column WHERE false"
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime raw $deployment_capacity_relation deletion" \
+    "DELETE FROM public.$deployment_capacity_relation WHERE false"
+  for deployment_capacity_row_lock_strength in 'KEY SHARE' 'SHARE' 'UPDATE'; do
+    expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+      "runtime direct $deployment_capacity_relation FOR $deployment_capacity_row_lock_strength" \
+      "SELECT 1 FROM public.$deployment_capacity_relation WHERE false FOR $deployment_capacity_row_lock_strength"
+  done
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime $deployment_capacity_relation table lock" \
+    "BEGIN; LOCK TABLE public.$deployment_capacity_relation IN ROW EXCLUSIVE MODE; ROLLBACK"
+done
+deployment_capacity_walk_ok=$(psql_as "$runtime_role" "$runtime_password" \
+  --quiet --tuples-only --no-align <<'PSQL'
+BEGIN;
+SELECT NOT EXISTS (SELECT 1 FROM public.northstar_deployment_capacity_reconcile(NULL,1,1,1,1,1,1))
+   AND NOT EXISTS (SELECT 1 FROM public.northstar_deployment_capacity_reconcile(0,1,1,1,1,1,1))
+   AND NOT EXISTS (SELECT 1 FROM public.northstar_deployment_capacity_reconcile(1,1,0,1,1,1,1))
+   AND EXISTS (SELECT 1 FROM public.northstar_deployment_capacity_reconcile(9223372036854775807,1,1,1,1,1,1) WHERE change_kind='refused');
+ROLLBACK;
+PSQL
+)
+[[ "$deployment_capacity_walk_ok" == $'t' ]] \
+  || fail "0232 runtime deployment capacity capabilities misbehaved: $deployment_capacity_walk_ok"
 # Migration 0213: runtime keeps SELECT on api_idempotency_records and
 # api_idempotency_capacity and admits, leases, completes and purges records
 # only through twelve pinned capabilities.  Every probe runs as runtime inside

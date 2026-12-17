@@ -14,7 +14,7 @@ CREATE TEMPORARY TABLE northstar_capability_manifest (
   workload pg_catalog.text NOT NULL
     CHECK (workload IN ('runtime','storage','command','private')),
   origin pg_catalog.text NOT NULL
-    CHECK (origin IN ('baseline-0111','0112','0113','0114','0126','0127','0128','0131','0144','0145','0146','0149','0150','0151','0153','0154','0155','0156','0157','0161','0162','0170','0171','0173','0174','0175','0176','0177','0178','0179','0180','0181','0182','0183','0184','0185','0187','0188','0193','0194','0196','0197','0198','0200','0201','0202','0203','0204','0206','0208','0209','0210','0211','0212','0213','0214','0215','0216','0217','0218','0219','0220','0221','0222','0223','0224','0225','0226','0227','0228','0229','0230','0231'))
+    CHECK (origin IN ('baseline-0111','0112','0113','0114','0126','0127','0128','0131','0144','0145','0146','0149','0150','0151','0153','0154','0155','0156','0157','0161','0162','0170','0171','0173','0174','0175','0176','0177','0178','0179','0180','0181','0182','0183','0184','0185','0187','0188','0193','0194','0196','0197','0198','0200','0201','0202','0203','0204','0206','0208','0209','0210','0211','0212','0213','0214','0215','0216','0217','0218','0219','0220','0221','0222','0223','0224','0225','0226','0227','0228','0229','0230','0231','0232'))
 );
 
 INSERT INTO pg_temp.northstar_capability_manifest(signature,workload,origin)
@@ -652,7 +652,8 @@ VALUES
   ('northstar_mix_federated_iq_result_lock(text,text,text)','runtime','0231'),
   ('northstar_mix_federated_iq_result_insert(text,text,text,bytea,text)','runtime','0231'),
   ('northstar_mix_federated_iq_results_prune(int8)','runtime','0231'),
-  ('northstar_mix_source_retraction_record(text,uuid,uuid,text)','runtime','0231');
+  ('northstar_mix_source_retraction_record(text,uuid,uuid,text)','runtime','0231'),
+  ('northstar_deployment_capacity_reconcile(int8,int8,int8,int8,int8,int8,int8)','runtime','0232');
 
 -- Complete, positive table-level privilege manifest for the runtime login.
 -- Every final public application table (plus sqlx's ledger) appears exactly
@@ -799,10 +800,10 @@ VALUES
   ('cluster_muc_event_outbox',TRUE,FALSE,FALSE,FALSE,'0089'),
   ('cluster_muc_event_dead_letters',TRUE,FALSE,FALSE,FALSE,'0089'),
   ('cluster_muc_dead_letter_capacity',TRUE,FALSE,FALSE,FALSE,'0089'),
-  ('deployment_capacity_limits',TRUE,TRUE,TRUE,TRUE,'0090'),
-  ('deployment_capacity_shards',TRUE,TRUE,TRUE,TRUE,'0090'),
-  ('deployment_capacity_allocations',TRUE,TRUE,TRUE,TRUE,'0090'),
-  ('deployment_account_capacity',TRUE,TRUE,TRUE,TRUE,'0090'),
+  ('deployment_capacity_limits',TRUE,FALSE,FALSE,FALSE,'0090'),
+  ('deployment_capacity_shards',TRUE,FALSE,FALSE,FALSE,'0090'),
+  ('deployment_capacity_allocations',TRUE,FALSE,FALSE,FALSE,'0090'),
+  ('deployment_account_capacity',TRUE,FALSE,FALSE,FALSE,'0090'),
   ('deployment_session_leases',TRUE,FALSE,FALSE,FALSE,'0090'),
   ('upload_storage_authority',FALSE,FALSE,FALSE,FALSE,'0091'),
   ('upload_storage_jobs',FALSE,FALSE,FALSE,FALSE,'0091'),

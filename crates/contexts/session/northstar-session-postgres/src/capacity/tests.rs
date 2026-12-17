@@ -243,8 +243,6 @@ fn authority_epoch_is_monotonic_and_snapshot_fenced() {
         resumable_sessions: 200,
     };
     assert!(validate_authority_transition(current, current).is_ok());
-    assert!(!authority_reconciliation_required(current, current)
-        .expect("an unchanged committed epoch must take the audit path"));
     assert!(validate_authority_transition(
         current,
         DeploymentCapacityConfiguration {
@@ -254,15 +252,6 @@ fn authority_epoch_is_monotonic_and_snapshot_fenced() {
         }
     )
     .is_ok());
-    assert!(authority_reconciliation_required(
-        current,
-        DeploymentCapacityConfiguration {
-            epoch: 8,
-            accounts: 101,
-            ..current
-        }
-    )
-    .expect("the next epoch is a recovery transition"));
     assert!(validate_authority_transition(
         current,
         DeploymentCapacityConfiguration {
@@ -300,14 +289,6 @@ fn authority_epoch_is_monotonic_and_snapshot_fenced() {
     )
     .is_ok());
     assert!(validate_authority_transition(bootstrap, current).is_err());
-    assert!(authority_reconciliation_required(
-        bootstrap,
-        DeploymentCapacityConfiguration {
-            epoch: 1,
-            ..current
-        }
-    )
-    .expect("bootstrap must reconcile its first committed epoch"));
 }
 
 #[test]

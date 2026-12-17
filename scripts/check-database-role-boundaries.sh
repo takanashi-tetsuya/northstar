@@ -787,6 +787,20 @@ require_module_literal crates/contexts/workflows/northstar-workflows/src/profile
   'vCard storage does not use the vCard capability'
 require_module_literal crates/contexts/workflows/northstar-workflows/src/profile.rs 'SELECT payload,avatar_hash FROM northstar_vcard_lock($1)' \
   'locked vCard read does not use the vCard lock capability'
+# Migration 0225: the PubSub event outbox changes only through its capabilities,
+# which count capacity under the trigger's row locks and own the lease token.
+require_module_literal crates/contexts/pubsub/northstar-pubsub-postgres/src/outbox.rs 'SELECT stored,event_sequence FROM northstar_pubsub_outbox_enqueue(' \
+  'PubSub outbox enqueue does not use the outbox capability'
+require_module_literal crates/contexts/pubsub/northstar-pubsub-postgres/src/outbox.rs 'FROM northstar_pubsub_outbox_claim($1,$2)' \
+  'PubSub outbox claim does not use the claim capability'
+require_module_literal crates/contexts/pubsub/northstar-pubsub-postgres/src/outbox.rs 'SELECT northstar_pubsub_outbox_acknowledge($1,$2)' \
+  'PubSub outbox acknowledgement does not use its capability'
+require_module_literal crates/contexts/pubsub/northstar-pubsub-postgres/src/outbox.rs 'SELECT northstar_pubsub_outbox_renew($1,$2,$3)' \
+  'PubSub outbox lease renewal does not use its capability'
+require_module_literal crates/contexts/pubsub/northstar-pubsub-postgres/src/outbox.rs 'SELECT northstar_pubsub_outbox_dead_letter($1,$2,$3,$4)' \
+  'PubSub outbox dead letters do not use their capability'
+require_module_literal crates/contexts/pubsub/northstar-pubsub-postgres/src/pubsub/locked.rs 'crate::outbox::enqueue_pubsub_outbox_at(transaction, deliveries, Some(event_time))' \
+  'locked PubSub mutations do not enqueue through the outbox capability'
 require_module_literal crates/contexts/auth/northstar-auth-postgres/src/omemo_recovery.rs 'SELECT northstar_omemo_recovery_consume($1,$2,$3,$4,$5,$6)' \
   'OMEMO recovery consume does not use its typed capability'
 require_literal "$project_dir/migrations/0178_omemo_recovery_capabilities.sql" \

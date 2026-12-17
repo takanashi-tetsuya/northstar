@@ -1608,6 +1608,13 @@ it removes the runtime's writes on `vcards` and `private_xml`, so an older node
 fails vCard updates, avatar publication with its vCard projection and XEP-0049
 private storage and bookmark writes with `42501`. Upgrade every node together.
 
+[Migration `0225`](../migrations/0225_pubsub_outbox_capabilities.sql) changes no
+data and adds functions only. Run exact grant reconciliation right after it:
+it removes the runtime's writes on the PubSub event outbox, its streams,
+capacity counters and dead letters, so an older node fails every PubSub and
+PEP mutation that notifies and its outbox worker with `42501`. Upgrade every
+node together.
+
 [Migration `0220`](../migrations/0220_mix_event_capabilities.sql)
 changes no data, adds functions and replaces
 `northstar_mix_participant_set_nick`. Run exact grant reconciliation right

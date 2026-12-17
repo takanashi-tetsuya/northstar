@@ -54,8 +54,11 @@ Unrelated nodes have no shared user-visible total order.
 Workers claim bounded batches using `FOR UPDATE SKIP LOCKED`. Only the head of
 a source/recipient ordering stream is eligible, and candidates are interleaved by target domain
 to prevent a large domain from monopolizing a batch. Claims have fenced UUID
-leases. An expired lease can be taken over by another process; an obsolete
-worker cannot acknowledge it. Routing failures use bounded exponential backoff.
+leases that the database draws. An expired lease can be taken over by another
+process; an obsolete worker cannot acknowledge, retry or dead-letter it, and a
+lapsed lease is never renewed. Since migration `0225` the runtime role
+reaches these tables only through the capabilities described in
+[database roles](DATABASE_ROLES.md). Routing failures use bounded exponential backoff.
 Expired rows and rows reaching the attempt limit move to dead-letter metadata.
 Payload-binding failures are terminal immediately.
 

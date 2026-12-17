@@ -416,6 +416,9 @@ and Docker artifacts and their provenance. They do not repeat source CI.
 - [ ] Apply [migration `0212`](../migrations/0212_roster_presence_capabilities.sql),
   which moves rosters and pending presence subscriptions behind capabilities;
   reconcile exact grants right after it and upgrade every node together.
+- [ ] Apply [migration `0225`](../migrations/0225_pubsub_outbox_capabilities.sql),
+  which moves the PubSub event outbox behind capabilities; reconcile exact
+  grants right after it and upgrade every node together.
 - [ ] Apply [migration `0221`](../migrations/0221_profile_storage_capabilities.sql),
   which moves vCards and private XML storage behind capabilities; reconcile
   exact grants right after it and upgrade every node together.

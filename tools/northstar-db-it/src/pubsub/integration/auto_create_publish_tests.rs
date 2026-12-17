@@ -262,15 +262,11 @@ async fn auto_create_publish_outbox_capacity_rolls_back_creation() {
         .execute(&pool)
         .await
         .unwrap();
-    let error = outcome.unwrap_err();
-    let database_error = error
-        .downcast_ref::<sqlx::Error>()
-        .and_then(sqlx::Error::as_database_error)
-        .unwrap();
-    assert_eq!(database_error.code().as_deref(), Some("23514"));
-    assert!(database_error
-        .constraint()
-        .is_some_and(|name| name.starts_with("pubsub_event_outbox_domain_capacity")));
+    // Migration 0225: the enqueue capability counts the domain under its
+    // capacity row lock and refuses with FALSE instead of tripping the
+    // counter's CHECK constraint.
+    let error = format!("{:#}", outcome.unwrap_err());
+    assert!(error.contains("pubsub_event_outbox_capacity"), "{error}");
     fixture.assert_rolled_back(&pool).await;
 }
 

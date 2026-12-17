@@ -3451,6 +3451,36 @@ if [ "$(grep -c '^CREATE FUNCTION ' "$profile_storage_migration")" -ne 3 ] \
 fi
 echo "migration 0221 adds the three vCard and private XML capabilities"
 
+# Migration 0225 moves every runtime write and lock on the PubSub event outbox,
+# its ordering streams, capacity counters and dead letters behind SECURITY
+# DEFINER capabilities.  It only adds functions; an enqueue counts the shard
+# and the target domain under the capacity rows FOR UPDATE that the 0085
+# trigger locks, and a claim draws its lease token in the database.
+pubsub_outbox_migration="migrations/0225_pubsub_outbox_capabilities.sql"
+for required_fragment in \
+    'FOR UPDATE OF capacity;' \
+    'FOR UPDATE OF domain_capacity;' \
+    'IF NOT FOUND OR shard_rows + 1 > 10000 OR shard_bytes + payload_bytes > 67108864 THEN' \
+    'IF NOT FOUND OR domain_rows + 1 > 781 THEN' \
+    'SELECT pg_catalog.gen_random_uuid() AS value' \
+    'FOR UPDATE OF current SKIP LOCKED' \
+    'AND queued.lease_until > pg_catalog.clock_timestamp()' \
+    "'ALTER FUNCTION %I.%s SECURITY DEFINER SET search_path TO pg_catalog, %I, pg_temp'" \
+    "'REVOKE ALL ON FUNCTION %I.%s FROM PUBLIC'"
+do
+    if ! grep -Fq -- "$required_fragment" "$pubsub_outbox_migration"; then
+        echo "migration 0225 is missing: $required_fragment" >&2
+        exit 1
+    fi
+done
+if [ "$(grep -c '^CREATE FUNCTION ' "$pubsub_outbox_migration")" -ne 9 ] \
+    || [ "$(grep -v '^[[:space:]]*--' "$pubsub_outbox_migration" | grep -Ec 'FOR (KEY )?SHARE')" -ne 0 ] \
+    || grep -Eiq '^[[:space:]]*(GRANT|TRUNCATE|DROP|CREATE[[:space:]]+(OR[[:space:]]+REPLACE|TABLE|TRIGGER|INDEX))\b|ALTER[[:space:]]+TABLE\b' "$pubsub_outbox_migration"; then
+    echo "migration 0225 must only add the nine PubSub outbox capabilities" >&2
+    exit 1
+fi
+echo "migration 0225 adds the nine PubSub outbox capabilities"
+
 # Versions 0001-0013 form the published 0.1.0 baseline that predates the 0.2.0
 # development line. They are immutable: SQLx will reject changed content in an
 # existing database, and this repository-side manifest catches the same mistake

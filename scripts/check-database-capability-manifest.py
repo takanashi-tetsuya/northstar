@@ -119,6 +119,7 @@ MIGRATIONS = {
     "0222": ROOT / "migrations/0222_abuse_message_admission_capabilities.sql",
     "0223": ROOT / "migrations/0223_abuse_key_deployment_capabilities.sql",
     "0224": ROOT / "migrations/0224_audit_log_capabilities.sql",
+    "0225": ROOT / "migrations/0225_pubsub_outbox_capabilities.sql",
     "0189": ROOT / "migrations/0189_admin_service_message_claim_purge_index.sql",
 }
 
@@ -251,7 +252,7 @@ REPLACEMENT_HARDENING_SUCCESSORS = {
 
 ROW = re.compile(
     r"^\s*\('([^']+\([^']*\))','(runtime|storage|command|private)',"
-    r"'(baseline-0111|0112|0113|0114|0126|0127|0128|0131|0144|0145|0146|0149|0150|0151|0153|0154|0155|0156|0157|0161|0162|0170|0171|0173|0174|0175|0176|0177|0178|0179|0180|0181|0182|0183|0184|0185|0187|0188|0193|0194|0196|0197|0198|0200|0201|0202|0203|0204|0206|0208|0209|0210|0211|0212|0213|0214|0215|0216|0217|0218|0219|0220|0221|0222|0223|0224)'\)[,;]\s*$",
+    r"'(baseline-0111|0112|0113|0114|0126|0127|0128|0131|0144|0145|0146|0149|0150|0151|0153|0154|0155|0156|0157|0161|0162|0170|0171|0173|0174|0175|0176|0177|0178|0179|0180|0181|0182|0183|0184|0185|0187|0188|0193|0194|0196|0197|0198|0200|0201|0202|0203|0204|0206|0208|0209|0210|0211|0212|0213|0214|0215|0216|0217|0218|0219|0220|0221|0222|0223|0224|0225)'\)[,;]\s*$",
     re.MULTILINE,
 )
 RELATION_ROW = re.compile(
@@ -1083,7 +1084,7 @@ by_workload = {
 }
 by_origin = {
     origin: {signature for signature, _, row_origin in rows if row_origin == origin}
-    for origin in ("baseline-0111", "0112", "0113", "0114", "0126", "0127", "0128", "0131", "0144", "0145", "0146", "0149", "0150", "0151", "0153", "0154", "0155", "0156", "0157", "0161", "0162", "0170", "0171", "0173", "0174", "0175", "0176", "0177", "0178", "0179", "0180", "0181", "0182", "0183", "0184", "0185", "0187", "0188", "0193", "0194", "0196", "0197", "0198", "0200", "0201", "0202", "0203", "0204", "0206", "0208", "0209", "0210", "0211", "0212", "0213", "0214", "0215", "0216", "0217", "0218", "0219", "0220", "0221", "0222", "0223", "0224")
+    for origin in ("baseline-0111", "0112", "0113", "0114", "0126", "0127", "0128", "0131", "0144", "0145", "0146", "0149", "0150", "0151", "0153", "0154", "0155", "0156", "0157", "0161", "0162", "0170", "0171", "0173", "0174", "0175", "0176", "0177", "0178", "0179", "0180", "0181", "0182", "0183", "0184", "0185", "0187", "0188", "0193", "0194", "0196", "0197", "0198", "0200", "0201", "0202", "0203", "0204", "0206", "0208", "0209", "0210", "0211", "0212", "0213", "0214", "0215", "0216", "0217", "0218", "0219", "0220", "0221", "0222", "0223", "0224", "0225")
 }
 
 # The table's CHECK constraint is what a live database enforces, so it must
@@ -2004,6 +2005,23 @@ require_exact("profile storage capability introduction", by_origin["0221"], PROF
 if not PROFILE_STORAGE_RUNTIME <= by_workload["runtime"]:
     fail("profile storage capabilities must remain in the runtime capability partition")
 
+# Migration 0225: the XEP-0060/XEP-0163 event outbox, its ordering streams,
+# capacity counters and dead letters. Runtime keeps SELECT on all five.
+PUBSUB_OUTBOX_RUNTIME = {
+    "northstar_pubsub_outbox_enqueue(uuid,uuid,text,int8,text,text,text,text,text,text,bytea,text[],uuid,int4,bool,text,timestamptz,timestamptz,uuid,text,uuid,uuid,bool,text,text)",
+    "northstar_pubsub_outbox_claim(int4,int4)",
+    "northstar_pubsub_outbox_acknowledge(uuid,uuid)",
+    "northstar_pubsub_outbox_renew(uuid,uuid,int4)",
+    "northstar_pubsub_outbox_retry(uuid,uuid,int4,text)",
+    "northstar_pubsub_outbox_dead_letter(uuid,uuid,text,text)",
+    "northstar_pubsub_outbox_expire(int4)",
+    "northstar_pubsub_dead_letters_purge(int4)",
+    "northstar_pubsub_event_streams_cleanup(int4)",
+}
+require_exact("PubSub outbox capability introduction", by_origin["0225"], PUBSUB_OUTBOX_RUNTIME)
+if not PUBSUB_OUTBOX_RUNTIME <= by_workload["runtime"]:
+    fail("PubSub outbox capabilities must remain in the runtime capability partition")
+
 if "northstar_session_cleanup_live(int8)" not in by_origin["0114"]:
     fail("SM cleanup callable identity must retain its 0114 introduction origin")
 if "northstar_session_cleanup_live(int8)" not in by_workload["runtime"]:
@@ -2202,6 +2220,12 @@ for relation_name, expected_acl in {
     # Migration 0221: vCards and private XML are SELECT-only.
     "vcards": (True, False, False, False),
     "private_xml": (True, False, False, False),
+    # Migration 0225: the PubSub event outbox tables are SELECT-only.
+    "pubsub_event_streams": (True, False, False, False),
+    "pubsub_event_outbox": (True, False, False, False),
+    "pubsub_event_outbox_capacity": (True, False, False, False),
+    "pubsub_event_outbox_domain_capacity": (True, False, False, False),
+    "pubsub_event_dead_letters": (True, False, False, False),
     # Migration 0213: API idempotency records and the admission capacity row
     # are SELECT-only.
     "api_idempotency_records": (True, False, False, False),

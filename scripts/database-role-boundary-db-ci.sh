@@ -7585,6 +7585,98 @@ PSQL
 [[ "$profile_storage_walk_ok" == $'t\nt\nt\nt\nt' ]] \
   || fail "0221 runtime vCard and private XML capabilities misbehaved: $profile_storage_walk_ok"
 
+# Migration 0225: runtime keeps SELECT on the PubSub event outbox tables and
+# writes or locks them only through nine pinned capabilities.  Every probe
+# runs as runtime inside BEGIN ... ROLLBACK.
+pubsub_outbox_acl_ok=$(control_psql --dbname="$database_name" \
+  --tuples-only --no-align <<'PSQL'
+SELECT pg_catalog.count(*)=9
+   AND pg_catalog.bool_and(
+     routine.prosecdef
+     AND pg_catalog.pg_get_userbyid(routine.proowner)='northstar_migrator'
+     AND routine.proconfig=ARRAY['search_path=pg_catalog, public, pg_temp']::pg_catalog.text[]
+     AND routine.provolatile='v'
+     AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
+     AND pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
+     AND NOT EXISTS (
+       SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
+        WHERE acl.grantee=0 OR (acl.grantee<>routine.proowner AND NOT (
+          pg_catalog.pg_get_userbyid(acl.grantee)='northstar_runtime'
+          AND acl.privilege_type='EXECUTE' AND NOT acl.is_grantable
+        ))
+     ))
+   AND (SELECT pg_catalog.bool_and(
+          pg_catalog.has_table_privilege('northstar_runtime',relation,'SELECT')
+          AND NOT pg_catalog.has_table_privilege('northstar_runtime',relation,
+                                                 'INSERT,UPDATE,DELETE,TRUNCATE'))
+          FROM pg_catalog.unnest(ARRAY['public.pubsub_event_streams','public.pubsub_event_outbox','public.pubsub_event_outbox_capacity','public.pubsub_event_outbox_domain_capacity','public.pubsub_event_dead_letters']) relation)
+  FROM pg_catalog.pg_proc routine
+ WHERE routine.oid IN (
+   'public.northstar_pubsub_outbox_enqueue(uuid,uuid,text,int8,text,text,text,text,text,text,bytea,text[],uuid,int4,bool,text,timestamptz,timestamptz,uuid,text,uuid,uuid,bool,text,text)'::pg_catalog.regprocedure,
+   'public.northstar_pubsub_outbox_claim(int4,int4)'::pg_catalog.regprocedure,
+   'public.northstar_pubsub_outbox_acknowledge(uuid,uuid)'::pg_catalog.regprocedure,
+   'public.northstar_pubsub_outbox_renew(uuid,uuid,int4)'::pg_catalog.regprocedure,
+   'public.northstar_pubsub_outbox_retry(uuid,uuid,int4,text)'::pg_catalog.regprocedure,
+   'public.northstar_pubsub_outbox_dead_letter(uuid,uuid,text,text)'::pg_catalog.regprocedure,
+   'public.northstar_pubsub_outbox_expire(int4)'::pg_catalog.regprocedure,
+   'public.northstar_pubsub_dead_letters_purge(int4)'::pg_catalog.regprocedure,
+   'public.northstar_pubsub_event_streams_cleanup(int4)'::pg_catalog.regprocedure);
+PSQL
+)
+[[ "$pubsub_outbox_acl_ok" == 't' ]] \
+  || fail '0225 PubSub outbox capabilities are not pinned definers, or an outbox table is still writable'
+for pubsub_outbox_entry in pubsub_event_streams:ordering_key pubsub_event_outbox:delivery_id pubsub_event_outbox_capacity:shard pubsub_event_outbox_domain_capacity:target_domain pubsub_event_dead_letters:delivery_id; do
+  pubsub_outbox_relation=${pubsub_outbox_entry%%:*}
+  pubsub_outbox_column=${pubsub_outbox_entry##*:}
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime raw $pubsub_outbox_relation insertion" \
+    "INSERT INTO public.$pubsub_outbox_relation DEFAULT VALUES"
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime raw $pubsub_outbox_relation update" \
+    "UPDATE public.$pubsub_outbox_relation SET $pubsub_outbox_column=$pubsub_outbox_column WHERE false"
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime raw $pubsub_outbox_relation deletion" \
+    "DELETE FROM public.$pubsub_outbox_relation WHERE false"
+  for pubsub_outbox_lock_strength in 'KEY SHARE' 'SHARE' 'UPDATE'; do
+    expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+      "runtime direct $pubsub_outbox_relation FOR $pubsub_outbox_lock_strength" \
+      "SELECT 1 FROM public.$pubsub_outbox_relation WHERE false FOR $pubsub_outbox_lock_strength"
+  done
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime $pubsub_outbox_relation table lock" \
+    "BEGIN; LOCK TABLE public.$pubsub_outbox_relation IN ROW EXCLUSIVE MODE; ROLLBACK"
+done
+pubsub_outbox_walk_ok=$(psql_as "$runtime_role" "$runtime_password" \
+  --quiet --tuples-only --no-align <<'PSQL'
+BEGIN;
+SELECT stored IS TRUE AND event_sequence=1 FROM public.northstar_pubsub_outbox_enqueue('00000000-0000-0000-0000-000000002201',pg_catalog.gen_random_uuid(),'ci:pubsub:00000000-0000-0000-0000-000000002201',NULL,'pubsub','urn:example:ci','pubsub-direct','ci@outbox.example','outbox.example','<message/>',pg_catalog.decode(pg_catalog.repeat('07',32),'hex'),NULL,NULL,NULL,FALSE,NULL,NULL,pg_catalog.clock_timestamp()+INTERVAL '1 hour',NULL,NULL,NULL,NULL,NULL,NULL,NULL);
+SELECT (SELECT stored IS NULL FROM public.northstar_pubsub_outbox_enqueue('00000000-0000-0000-0000-000000002202',pg_catalog.gen_random_uuid(),'ci:pubsub:00000000-0000-0000-0000-000000002202',NULL,'pep','urn:example:ci','pubsub-direct','ci@outbox.example','outbox.example','<message/>',pg_catalog.decode(pg_catalog.repeat('07',32),'hex'),NULL,NULL,NULL,FALSE,NULL,NULL,pg_catalog.clock_timestamp()+INTERVAL '1 hour',NULL,NULL,NULL,NULL,NULL,NULL,NULL))
+   AND (SELECT stored IS NULL FROM public.northstar_pubsub_outbox_enqueue('00000000-0000-0000-0000-000000002202',pg_catalog.gen_random_uuid(),'ci:pubsub:00000000-0000-0000-0000-000000002202',0,'pubsub','urn:example:ci','pubsub-direct','ci@outbox.example','outbox.example','<message/>',pg_catalog.decode(pg_catalog.repeat('07',32),'hex'),NULL,NULL,NULL,FALSE,NULL,NULL,pg_catalog.clock_timestamp()+INTERVAL '1 hour',NULL,NULL,NULL,NULL,NULL,NULL,NULL))
+   AND (SELECT stored IS FALSE FROM public.northstar_pubsub_outbox_enqueue('00000000-0000-0000-0000-000000002201',pg_catalog.gen_random_uuid(),'ci:pubsub:00000000-0000-0000-0000-000000002201',NULL,'pubsub','urn:example:ci','pubsub-direct','ci@outbox.example','outbox.example','<message/>',pg_catalog.decode(pg_catalog.repeat('07',32),'hex'),NULL,NULL,NULL,FALSE,NULL,NULL,pg_catalog.clock_timestamp()+INTERVAL '1 hour',NULL,NULL,NULL,NULL,NULL,NULL,NULL))
+   AND (SELECT stored IS TRUE FROM public.northstar_pubsub_outbox_enqueue('00000000-0000-0000-0000-000000002203',pg_catalog.gen_random_uuid(),'ci:pubsub:00000000-0000-0000-0000-000000002203',NULL,'pubsub','urn:example:ci','pubsub-direct','ci@outbox.example','outbox.example','<message/>',pg_catalog.decode(pg_catalog.repeat('07',32),'hex'),NULL,NULL,NULL,FALSE,NULL,pg_catalog.clock_timestamp()-INTERVAL '10 seconds',pg_catalog.clock_timestamp()-INTERVAL '1 second',NULL,NULL,NULL,NULL,NULL,NULL,NULL));
+SELECT (SELECT pg_catalog.count(*) FROM public.northstar_pubsub_outbox_claim(0,30))=0;
+SELECT pg_catalog.count(*)=1 FROM public.northstar_pubsub_outbox_claim(1000,30)
+ WHERE delivery_id='00000000-0000-0000-0000-000000002201' AND lease_token IS NOT NULL;
+SELECT public.northstar_pubsub_outbox_acknowledge('00000000-0000-0000-0000-000000002201',pg_catalog.gen_random_uuid()) IS FALSE
+   AND public.northstar_pubsub_outbox_renew('00000000-0000-0000-0000-000000002201',pg_catalog.gen_random_uuid(),30) IS FALSE
+   AND public.northstar_pubsub_outbox_dead_letter('00000000-0000-0000-0000-000000002201',(SELECT lease_token FROM public.pubsub_event_outbox WHERE delivery_id='00000000-0000-0000-0000-000000002201'),'operator','x') IS NULL
+   AND public.northstar_pubsub_outbox_renew('00000000-0000-0000-0000-000000002201',(SELECT lease_token FROM public.pubsub_event_outbox WHERE delivery_id='00000000-0000-0000-0000-000000002201'),30) IS TRUE;
+SELECT public.northstar_pubsub_outbox_retry('00000000-0000-0000-0000-000000002201',(SELECT lease_token FROM public.pubsub_event_outbox WHERE delivery_id='00000000-0000-0000-0000-000000002201'),5,'route failed') IS TRUE;
+SELECT lease_token IS NULL FROM public.pubsub_event_outbox WHERE delivery_id='00000000-0000-0000-0000-000000002201';
+SELECT public.northstar_pubsub_outbox_expire(0) IS NULL
+   AND public.northstar_pubsub_dead_letters_purge(10001) IS NULL
+   AND public.northstar_pubsub_event_streams_cleanup(100) IS NOT NULL;
+SELECT public.northstar_pubsub_outbox_expire(10000)>=1;
+SELECT EXISTS (SELECT 1 FROM public.pubsub_event_dead_letters
+                WHERE delivery_id='00000000-0000-0000-0000-000000002203' AND terminal_reason='expired');
+ROLLBACK;
+PSQL
+)
+[[ "$pubsub_outbox_walk_ok" == $'t\nt\nt\nt\nt\nt\nt\nt\nt\nt' ]] \
+  || fail "0225 runtime PubSub outbox capabilities misbehaved: $pubsub_outbox_walk_ok"
+
 
 
 # Migration 0214: runtime keeps SELECT on mix_participant_identities,

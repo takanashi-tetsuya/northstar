@@ -3,7 +3,6 @@
 use anyhow::Result;
 use northstar_time::{DateTime, Utc};
 use sqlx::{Postgres, Row, Transaction};
-use std::collections::HashMap;
 use uuid::Uuid;
 
 use super::{PubSubItem, PubSubNode, PubSubNotificationDelivery, PubSubSubscription};
@@ -165,73 +164,14 @@ pub(super) async fn locked_event_time(
 /// authorization, lease and audience snapshot. The generic outbox repository
 /// intentionally defaults `created_at` to insertion time; PubSub mutations
 /// need the stronger invariant that state and durable projection share one
-/// timestamp even after a lock wait.
+/// timestamp even after a lock wait. Migration 0225: both paths go through
+/// the outbox enqueue capability, which takes this instant as `created_at`.
 pub(super) async fn enqueue_locked_mutation_outbox(
     transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     deliveries: &[super::super::PubSubOutboxInsert],
     event_time: DateTime<Utc>,
 ) -> Result<()> {
-    if deliveries.is_empty() {
-        return Ok(());
-    }
-    let mut sequences = HashMap::<(String, Uuid), i64>::new();
-    for delivery in deliveries {
-        let key = (delivery.ordering_key.clone(), delivery.event_id);
-        if !sequences.contains_key(&key) {
-            let sequence: i64 = sqlx::query_scalar(
-                "INSERT INTO pubsub_event_streams(ordering_key,next_sequence) VALUES($1,2)
-                 ON CONFLICT(ordering_key) DO UPDATE
-                    SET next_sequence=pubsub_event_streams.next_sequence+1,
-                        updated_at=clock_timestamp()
-                 RETURNING next_sequence-1",
-            )
-            .bind(&delivery.ordering_key)
-            .fetch_one(&mut **transaction)
-            .await?;
-            sequences.insert(key.clone(), sequence);
-        }
-        let source = match delivery.source {
-            super::super::PubSubOutboxSource::PubSub => "pubsub",
-            super::super::PubSubOutboxSource::Pep => "pep",
-        };
-        let delivery_kind = match delivery.delivery_kind {
-            super::super::PubSubOutboxDeliveryKind::PubSubChildren => "pubsub-children",
-            super::super::PubSubOutboxDeliveryKind::PubSubDigest => "pubsub-digest",
-            super::super::PubSubOutboxDeliveryKind::PubSubDirect => "pubsub-direct",
-            super::super::PubSubOutboxDeliveryKind::PepStanza => "pep-stanza",
-        };
-        let capacity_shard = i16::from(delivery.delivery_id.as_bytes()[0] & 63);
-        sqlx::query(
-            "INSERT INTO pubsub_event_outbox(
-                 delivery_id,event_id,ordering_key,event_sequence,source_kind,source_node,delivery_kind,
-                 recipient_jid,target_domain,payload_xml,payload_digest,show_values,
-                 subscription_node_id,digest_frequency_ms,
-                 security_sensitive,coalesce_key,capacity_shard,created_at,expires_at)
-             VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)",
-        )
-        .bind(delivery.delivery_id)
-        .bind(delivery.event_id)
-        .bind(&delivery.ordering_key)
-        .bind(sequences[&key])
-        .bind(source)
-        .bind(&delivery.source_node)
-        .bind(delivery_kind)
-        .bind(&delivery.recipient_jid)
-        .bind(&delivery.target_domain)
-        .bind(&delivery.payload_xml)
-        .bind(delivery.payload_digest.as_slice())
-        .bind(&delivery.show_values)
-        .bind(delivery.subscription_node_id)
-        .bind(delivery.digest_frequency_ms)
-        .bind(delivery.security_sensitive)
-        .bind(&delivery.coalesce_key)
-        .bind(capacity_shard)
-        .bind(event_time)
-        .bind(delivery.expires_at)
-        .execute(&mut **transaction)
-        .await?;
-    }
-    Ok(())
+    crate::outbox::enqueue_pubsub_outbox_at(transaction, deliveries, Some(event_time)).await
 }
 
 pub(super) async fn notification_audience_in_transaction(

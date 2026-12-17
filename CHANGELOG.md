@@ -661,6 +661,13 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   owner's account lock, and subscription requests need enabled accounts.
   The runtime keeps only read access to the four tables. Upgrade every node
   together.
+- Move the PubSub and PEP event outbox, its ordering streams, capacity
+  counters and dead letters behind database capabilities (migration 0225).
+  Shard and per-domain capacity are counted under the same rows the capacity
+  trigger locks, and a full queue now refuses the mutation cleanly; the
+  database draws every claim's lease token, and a lapsed lease can no longer
+  be renewed. The runtime keeps only read access to the five tables. Upgrade
+  every node together.
 - Move XEP-0054 vCards and XEP-0049 private XML storage behind database
   capabilities (migration 0221). The 8 MiB private storage budget is counted
   under the same account lock the server already takes, so concurrent writes

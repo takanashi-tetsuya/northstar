@@ -5,3 +5,4 @@ mod node_capabilities;
 mod notification_admission;
 mod pep_capabilities;
 mod profile_storage_capabilities;
+mod pubsub_outbox_capabilities;

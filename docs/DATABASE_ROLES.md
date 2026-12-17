@@ -1671,6 +1671,26 @@ row-lock gate lists them exactly for that migrator-only module. The runtime
 still validates the XML, renders the vCard and its avatar projection, and
 orders the PEP avatar publication around the vCard write.
 
+[Migration `0225`](../migrations/0225_pubsub_outbox_capabilities.sql) moves the XEP-0060 and
+XEP-0163 event outbox, its ordering streams, its capacity counters and its
+dead letters behind nine runtime capabilities, and the runtime keeps only
+`SELECT` on the five tables. `northstar_pubsub_outbox_enqueue` checks the
+delivery's structured identity (source and delivery kind, the PEP subject and
+its accounts, the coalescing rules and the size limits of migration `0085`)
+before it writes, draws the stream sequence or accepts a reused one only for
+an earlier delivery of the same event, derives the capacity shard from the
+delivery id, and counts the shard (10,000 rows, 64 MiB) and the target
+domain (781 rows per shard) under the capacity rows `FOR UPDATE`, the rows and
+the order the `0085` trigger already locks; a full shard or domain returns
+`FALSE`. `northstar_pubsub_outbox_claim` takes due stream heads `FOR UPDATE
+SKIP LOCKED` and draws the lease token in the database; acknowledge, renew,
+retry and dead-letter match that token, renewal also needs an unexpired lease
+and delivery, and a dead letter records only `expired`, `attempt-limit` or
+`payload-integrity`. Expiry, dead-letter purge and idle stream cleanup take a
+batch of 1 to 10,000. The runtime still builds the audience snapshot and the
+payload, decides the retry delay and the attempt limit, and checks the payload
+binding before routing.
+
 The administrator checks of migrations `0201`, `0202`, `0209` and `0210` compare the
 actor the caller passes. Runtime can read administrator ids from `users`, so the checks
 stop caller mistakes but not a compromised runtime.

@@ -8,13 +8,13 @@ use northstar_telemetry::delivery_counters::PUBSUB_OUTBOX_CAPACITY_REJECTIONS_TO
 use northstar_telemetry::delivery_counters::PUBSUB_OUTBOX_DEAD_LETTERS_TOTAL;
 use northstar_telemetry::delivery_counters::PUBSUB_OUTBOX_LEASE_LOST_TOTAL;
 use northstar_telemetry::delivery_counters::PUBSUB_OUTBOX_RETRIES_TOTAL;
-use northstar_time::Utc;
+use northstar_time::{DateTime, Utc};
 use sqlx::{PgPool, Postgres, Row, Transaction};
 use std::{collections::HashMap, sync::atomic::Ordering};
 use uuid::Uuid;
 
 pub const PUBSUB_OUTBOX_MAX_ATTEMPTS: i32 = 20;
-const PUBSUB_OUTBOX_LEASE_SECONDS: i64 = 30;
+const PUBSUB_OUTBOX_LEASE_SECONDS: i32 = 30;
 
 /// Insert an immutable audience snapshot inside the caller's mutation
 /// transaction. A capacity error aborts the mutation: accepting a state change
@@ -22,6 +22,19 @@ const PUBSUB_OUTBOX_LEASE_SECONDS: i64 = 30;
 pub async fn enqueue_pubsub_outbox_in_transaction(
     transaction: &mut Transaction<'_, Postgres>,
     deliveries: &[PubSubOutboxInsert],
+) -> Result<()> {
+    enqueue_pubsub_outbox_at(transaction, deliveries, None).await
+}
+
+/// Enqueue every delivery through the outbox capability. The first delivery
+/// of an event on an ordering key draws the next stream sequence; the others
+/// reuse it, and the capability checks that the reused sequence names an
+/// earlier delivery of the same event on the same key. `created_at` is the
+/// locked event instant of a PubSub mutation, or `None` for insertion time.
+pub(crate) async fn enqueue_pubsub_outbox_at(
+    transaction: &mut Transaction<'_, Postgres>,
+    deliveries: &[PubSubOutboxInsert],
+    created_at: Option<DateTime<Utc>>,
 ) -> Result<()> {
     if deliveries.is_empty() {
         return Ok(());
@@ -43,37 +56,20 @@ pub async fn enqueue_pubsub_outbox_in_transaction(
             "PubSub outbox delivery lacks its required structured identity"
         );
         let key = (delivery.ordering_key.clone(), delivery.event_id);
-        if !sequences.contains_key(&key) {
-            let sequence: i64 = sqlx::query_scalar(
-                "INSERT INTO pubsub_event_streams(ordering_key,next_sequence) VALUES($1,2)
-                 ON CONFLICT(ordering_key) DO UPDATE
-                    SET next_sequence=pubsub_event_streams.next_sequence+1,
-                        updated_at=clock_timestamp()
-                 RETURNING next_sequence-1",
-            )
-            .bind(&delivery.ordering_key)
-            .fetch_one(&mut **transaction)
-            .await?;
-            sequences.insert(key.clone(), sequence);
-        }
-        let sequence = sequences[&key];
-        let shard = i16::from(delivery.delivery_id.as_bytes()[0] & 63);
-        let result = sqlx::query(
-            "INSERT INTO pubsub_event_outbox(
-                 delivery_id,event_id,ordering_key,event_sequence,source_kind,source_node,delivery_kind,
-                 recipient_jid,target_domain,payload_xml,payload_digest,show_values,
-                 subscription_node_id,digest_frequency_ms,
-                 security_sensitive,coalesce_key,capacity_shard,expires_at,
-                 pep_sender_account_id,pep_sender_bare_jid,pep_sender_connection_id,
-                 pep_recipient_account_id,pep_recipient_is_local,pep_event_kind,pep_authorization_mode,
-                 pep_legacy_unverifiable)
-             VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,
-                    $19,$20,$21,$22,$23,$24,$25,$26)",
+        let subject = delivery.pep_subject.as_ref();
+        // Migration 0225: runtime has no write on the outbox, its streams or
+        // its capacity counters. The capability takes the stream row, then
+        // the shard and target-domain capacity rows FOR UPDATE, and answers
+        // FALSE when either is full.
+        let (stored, sequence) = sqlx::query_as::<_, (Option<bool>, Option<i64>)>(
+            "SELECT stored,event_sequence FROM northstar_pubsub_outbox_enqueue(
+                 $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,
+                 $19,$20,$21,$22,$23,$24,$25)",
         )
         .bind(delivery.delivery_id)
         .bind(delivery.event_id)
         .bind(&delivery.ordering_key)
-        .bind(sequence)
+        .bind(sequences.get(&key).copied())
         .bind(delivery.source.as_str())
         .bind(&delivery.source_node)
         .bind(delivery.delivery_kind.as_str())
@@ -86,61 +82,33 @@ pub async fn enqueue_pubsub_outbox_in_transaction(
         .bind(delivery.digest_frequency_ms)
         .bind(delivery.security_sensitive)
         .bind(&delivery.coalesce_key)
-        .bind(shard)
+        .bind(created_at)
         .bind(delivery.expires_at)
-        .bind(
-            delivery
-                .pep_subject
-                .as_ref()
-                .map(|subject| subject.sender_account_id),
-        )
-        .bind(
-            delivery
-                .pep_subject
-                .as_ref()
-                .map(|subject| subject.sender_bare_jid.as_str()),
-        )
-        .bind(
-            delivery
-                .pep_subject
-                .as_ref()
-                .and_then(|subject| subject.sender_connection_id),
-        )
-        .bind(
-            delivery
-                .pep_subject
-                .as_ref()
-                .and_then(|subject| subject.recipient_account_id),
-        )
-        .bind(
-            delivery
-                .pep_subject
-                .as_ref()
-                .map(|subject| subject.recipient_is_local),
-        )
-        .bind(
-            delivery
-                .pep_subject
-                .as_ref()
-                .map(|subject| subject.event_kind.as_str()),
-        )
-        .bind(
-            delivery
-                .pep_subject
-                .as_ref()
-                .map(|subject| subject.authorization_mode.as_str()),
-        )
-        .bind(delivery.legacy_unverifiable)
-        .execute(&mut **transaction)
-        .await;
-        if let Err(error) = result {
-            if error.to_string().contains("pubsub_event_outbox_capacity")
-                || error.to_string().contains("queued_rows")
-                || error.to_string().contains("queued_bytes")
-            {
-                PUBSUB_OUTBOX_CAPACITY_REJECTIONS_TOTAL.fetch_add(1, Ordering::Relaxed);
+        .bind(subject.map(|subject| subject.sender_account_id))
+        .bind(subject.map(|subject| subject.sender_bare_jid.as_str()))
+        .bind(subject.and_then(|subject| subject.sender_connection_id))
+        .bind(subject.and_then(|subject| subject.recipient_account_id))
+        .bind(subject.map(|subject| subject.recipient_is_local))
+        .bind(subject.map(|subject| subject.event_kind.as_str()))
+        .bind(subject.map(|subject| subject.authorization_mode.as_str()))
+        .fetch_one(&mut **transaction)
+        .await
+        .context("failed to atomically project PubSub notification outbox")?;
+        match (stored, sequence) {
+            (Some(true), Some(sequence)) => {
+                sequences.entry(key).or_insert(sequence);
             }
-            return Err(error).context("failed to atomically project PubSub notification outbox");
+            (Some(false), _) => {
+                PUBSUB_OUTBOX_CAPACITY_REJECTIONS_TOTAL.fetch_add(1, Ordering::Relaxed);
+                anyhow::bail!(
+                    "failed to atomically project PubSub notification outbox: \
+                     pubsub_event_outbox_capacity is exhausted or the delivery is not admissible"
+                );
+            }
+            _ => anyhow::bail!(
+                "failed to atomically project PubSub notification outbox: \
+                 the outbox capability rejected the delivery"
+            ),
         }
     }
     Ok(())
@@ -154,51 +122,19 @@ pub async fn claim_pubsub_outbox(
         (1..=1_000).contains(&limit),
         "invalid PubSub outbox claim limit"
     );
-    let lease_token = Uuid::new_v4();
+    // Migration 0225: the capability claims due rows FOR UPDATE SKIP LOCKED
+    // and draws the lease token itself.
     let rows = sqlx::query(
-        "WITH eligible AS (
-             SELECT current.delivery_id,
-                    row_number() OVER (
-                        PARTITION BY current.target_domain
-                        ORDER BY current.next_attempt_at,current.created_at,current.delivery_id
-                    ) AS domain_rank
-               FROM pubsub_event_outbox current
-              WHERE current.expires_at > clock_timestamp()
-                AND current.next_attempt_at <= clock_timestamp()
-                AND (current.lease_until IS NULL OR current.lease_until <= clock_timestamp())
-                AND NOT EXISTS (
-                    SELECT 1 FROM pubsub_event_outbox earlier
-                     WHERE earlier.ordering_key=current.ordering_key
-                       AND earlier.event_sequence < current.event_sequence
-                )
-         ), candidates AS (
-             SELECT current.delivery_id
-               FROM pubsub_event_outbox current
-               JOIN eligible ON eligible.delivery_id=current.delivery_id
-              ORDER BY eligible.domain_rank,current.next_attempt_at,current.created_at,current.delivery_id
-              FOR UPDATE OF current SKIP LOCKED
-              LIMIT $1
-         ), claimed AS (
-             UPDATE pubsub_event_outbox current
-                SET lease_token=$2,
-                    lease_until=clock_timestamp()+($3*INTERVAL '1 second'),
-                    attempt_count=current.attempt_count+1
-               FROM candidates
-              WHERE current.delivery_id=candidates.delivery_id
-          RETURNING current.*
-         )
-         SELECT delivery_id,event_id,ordering_key,event_sequence,source_kind,source_node,delivery_kind,
+        "SELECT delivery_id,event_id,ordering_key,event_sequence,source_kind,source_node,delivery_kind,
                 recipient_jid,target_domain,payload_xml,payload_digest,show_values,
                 subscription_node_id,digest_frequency_ms,
                 attempt_count,lease_token,expires_at,security_sensitive,
                 pep_sender_account_id,pep_sender_bare_jid,pep_sender_connection_id,
                 pep_recipient_account_id,pep_recipient_is_local,pep_event_kind,pep_authorization_mode,
                 pep_legacy_unverifiable
-           FROM claimed
-          ORDER BY event_sequence,delivery_id",
+           FROM northstar_pubsub_outbox_claim($1,$2)",
     )
-    .bind(limit)
-    .bind(lease_token)
+    .bind(i32::try_from(limit)?)
     .bind(PUBSUB_OUTBOX_LEASE_SECONDS)
     .fetch_all(pool)
     .await?;
@@ -278,33 +214,31 @@ pub async fn acknowledge_pubsub_outbox(
     lease_token: Uuid,
 ) -> Result<bool> {
     Ok(
-        sqlx::query("DELETE FROM pubsub_event_outbox WHERE delivery_id=$1 AND lease_token=$2")
+        sqlx::query_scalar::<_, Option<bool>>("SELECT northstar_pubsub_outbox_acknowledge($1,$2)")
             .bind(delivery_id)
             .bind(lease_token)
-            .execute(pool)
+            .fetch_one(pool)
             .await?
-            .rows_affected()
-            == 1,
+            == Some(true),
     )
 }
 
+/// Extend a lease that is still held. Migration 0225: a lapsed lease or an
+/// expired delivery is never renewed.
 pub async fn renew_pubsub_outbox_lease(
     pool: &PgPool,
     delivery_id: Uuid,
     lease_token: Uuid,
 ) -> Result<bool> {
-    Ok(sqlx::query(
-        "UPDATE pubsub_event_outbox
-            SET lease_until=clock_timestamp()+($3*INTERVAL '1 second')
-          WHERE delivery_id=$1 AND lease_token=$2 AND expires_at>clock_timestamp()",
+    Ok(
+        sqlx::query_scalar::<_, Option<bool>>("SELECT northstar_pubsub_outbox_renew($1,$2,$3)")
+            .bind(delivery_id)
+            .bind(lease_token)
+            .bind(PUBSUB_OUTBOX_LEASE_SECONDS)
+            .fetch_one(pool)
+            .await?
+            == Some(true),
     )
-    .bind(delivery_id)
-    .bind(lease_token)
-    .bind(PUBSUB_OUTBOX_LEASE_SECONDS)
-    .execute(pool)
-    .await?
-    .rows_affected()
-        == 1)
 }
 
 pub async fn retry_pubsub_outbox(
@@ -328,32 +262,30 @@ pub async fn retry_pubsub_outbox(
         .await;
     }
     let delay = retry_delay_seconds(item.attempt_count);
-    let updated = sqlx::query(
-        "UPDATE pubsub_event_outbox
-            SET lease_token=NULL,lease_until=NULL,
-                next_attempt_at=clock_timestamp()+($3*INTERVAL '1 second'),
-                last_error=left($4,1024)
-          WHERE delivery_id=$1 AND lease_token=$2",
-    )
-    .bind(item.delivery_id)
-    .bind(item.lease_token)
-    .bind(delay)
-    .bind(error)
-    .execute(pool)
-    .await?
-    .rows_affected();
-    if updated == 1 {
-        PUBSUB_OUTBOX_RETRIES_TOTAL.fetch_add(1, Ordering::Relaxed);
-        Ok(PubSubOutboxFailureDisposition::Retry)
-    } else {
-        PUBSUB_OUTBOX_LEASE_LOST_TOTAL.fetch_add(1, Ordering::Relaxed);
-        Ok(PubSubOutboxFailureDisposition::LeaseLost)
+    let updated =
+        sqlx::query_scalar::<_, Option<bool>>("SELECT northstar_pubsub_outbox_retry($1,$2,$3,$4)")
+            .bind(item.delivery_id)
+            .bind(item.lease_token)
+            .bind(delay)
+            .bind(error)
+            .fetch_one(pool)
+            .await?;
+    match updated {
+        Some(true) => {
+            PUBSUB_OUTBOX_RETRIES_TOTAL.fetch_add(1, Ordering::Relaxed);
+            Ok(PubSubOutboxFailureDisposition::Retry)
+        }
+        Some(false) => {
+            PUBSUB_OUTBOX_LEASE_LOST_TOTAL.fetch_add(1, Ordering::Relaxed);
+            Ok(PubSubOutboxFailureDisposition::LeaseLost)
+        }
+        None => anyhow::bail!("PubSub outbox retry capability rejected its input"),
     }
 }
 
-fn retry_delay_seconds(attempt_count: i32) -> i64 {
+fn retry_delay_seconds(attempt_count: i32) -> i32 {
     let exponent = attempt_count.clamp(0, 8) as u32;
-    2_i64.saturating_pow(exponent).min(300)
+    2_i32.saturating_pow(exponent).min(300)
 }
 
 pub async fn dead_letter_pubsub_outbox(
@@ -363,125 +295,70 @@ pub async fn dead_letter_pubsub_outbox(
     reason: &str,
     error: &str,
 ) -> Result<PubSubOutboxFailureDisposition> {
-    let mut transaction = pool.begin().await?;
-    let inserted = sqlx::query(
-        "WITH moved AS (
-             DELETE FROM pubsub_event_outbox
-              WHERE delivery_id=$1 AND lease_token=$2
-          RETURNING delivery_id,event_id,ordering_key,event_sequence,source_kind,
-                    source_node,delivery_kind,recipient_jid,target_domain,payload_digest,
-                    attempt_count,created_at,pep_sender_account_id,pep_sender_bare_jid,
-                    pep_sender_connection_id,pep_recipient_account_id,pep_recipient_is_local,pep_event_kind,
-                    pep_authorization_mode,pep_legacy_unverifiable
-         )
-         INSERT INTO pubsub_event_dead_letters(
-             delivery_id,event_id,ordering_key,event_sequence,source_kind,source_node,delivery_kind,
-             recipient_jid,target_domain,payload_digest,attempt_count,terminal_reason,
-             last_error,created_at,pep_sender_account_id,pep_sender_bare_jid,
-             pep_sender_connection_id,pep_recipient_account_id,pep_recipient_is_local,pep_event_kind,
-             pep_authorization_mode,pep_legacy_unverifiable)
-         SELECT delivery_id,event_id,ordering_key,event_sequence,source_kind,source_node,delivery_kind,
-                recipient_jid,target_domain,payload_digest,attempt_count,$3,left($4,1024),created_at,
-                pep_sender_account_id,pep_sender_bare_jid,pep_sender_connection_id,
-                pep_recipient_account_id,pep_recipient_is_local,pep_event_kind,pep_authorization_mode,
-                pep_legacy_unverifiable
-           FROM moved
-         ON CONFLICT(delivery_id) DO NOTHING",
+    let moved = sqlx::query_scalar::<_, Option<bool>>(
+        "SELECT northstar_pubsub_outbox_dead_letter($1,$2,$3,$4)",
     )
     .bind(delivery_id)
     .bind(lease_token)
     .bind(reason)
     .bind(error)
-    .execute(&mut *transaction)
-    .await?
-    .rows_affected();
-    transaction.commit().await?;
-    if inserted == 1 {
-        PUBSUB_OUTBOX_DEAD_LETTERS_TOTAL.fetch_add(1, Ordering::Relaxed);
-        Ok(PubSubOutboxFailureDisposition::DeadLettered)
-    } else {
-        PUBSUB_OUTBOX_LEASE_LOST_TOTAL.fetch_add(1, Ordering::Relaxed);
-        Ok(PubSubOutboxFailureDisposition::LeaseLost)
+    .fetch_one(pool)
+    .await?;
+    match moved {
+        Some(true) => {
+            PUBSUB_OUTBOX_DEAD_LETTERS_TOTAL.fetch_add(1, Ordering::Relaxed);
+            Ok(PubSubOutboxFailureDisposition::DeadLettered)
+        }
+        Some(false) => {
+            PUBSUB_OUTBOX_LEASE_LOST_TOTAL.fetch_add(1, Ordering::Relaxed);
+            Ok(PubSubOutboxFailureDisposition::LeaseLost)
+        }
+        None => anyhow::bail!("PubSub outbox dead-letter capability rejected its input"),
     }
 }
 
+fn maintenance_limit(limit: i64) -> Result<i32> {
+    anyhow::ensure!(
+        (1..=10_000).contains(&limit),
+        "invalid PubSub outbox maintenance limit"
+    );
+    Ok(i32::try_from(limit)?)
+}
+
+async fn run_maintenance(pool: &PgPool, statement: &'static str, limit: i64) -> Result<u64> {
+    let affected = sqlx::query_scalar::<_, Option<i64>>(statement)
+        .bind(maintenance_limit(limit)?)
+        .fetch_one(pool)
+        .await?
+        .ok_or_else(|| {
+            anyhow::anyhow!("PubSub outbox maintenance capability rejected its input")
+        })?;
+    Ok(u64::try_from(affected)?)
+}
+
 pub async fn expire_pubsub_outbox(pool: &PgPool, limit: i64) -> Result<u64> {
-    let result = sqlx::query(
-        "WITH victims AS (
-             SELECT delivery_id FROM pubsub_event_outbox
-              WHERE expires_at<=clock_timestamp()
-              ORDER BY expires_at,delivery_id
-              FOR UPDATE SKIP LOCKED LIMIT $1
-         ), moved AS (
-             DELETE FROM pubsub_event_outbox current USING victims
-              WHERE current.delivery_id=victims.delivery_id
-           RETURNING current.delivery_id,current.event_id,current.ordering_key,
-                     current.event_sequence,current.source_kind,current.source_node,current.delivery_kind,
-                     current.recipient_jid,current.target_domain,current.payload_digest,
-                     current.attempt_count,current.created_at,current.last_error,
-                     current.pep_sender_account_id,current.pep_sender_bare_jid,
-                     current.pep_sender_connection_id,current.pep_recipient_account_id,
-                     current.pep_recipient_is_local,
-                     current.pep_event_kind,current.pep_authorization_mode,
-                     current.pep_legacy_unverifiable
-         )
-         INSERT INTO pubsub_event_dead_letters(
-             delivery_id,event_id,ordering_key,event_sequence,source_kind,source_node,delivery_kind,
-             recipient_jid,target_domain,payload_digest,attempt_count,terminal_reason,
-             last_error,created_at,pep_sender_account_id,pep_sender_bare_jid,
-             pep_sender_connection_id,pep_recipient_account_id,pep_recipient_is_local,pep_event_kind,
-             pep_authorization_mode,pep_legacy_unverifiable)
-         SELECT delivery_id,event_id,ordering_key,event_sequence,source_kind,source_node,delivery_kind,
-                recipient_jid,target_domain,payload_digest,attempt_count,'expired',
-                last_error,created_at,pep_sender_account_id,pep_sender_bare_jid,
-                pep_sender_connection_id,pep_recipient_account_id,pep_recipient_is_local,pep_event_kind,
-                pep_authorization_mode,pep_legacy_unverifiable FROM moved
-         ON CONFLICT(delivery_id) DO NOTHING",
-    )
-    .bind(limit)
-    .execute(pool)
-    .await?;
-    PUBSUB_OUTBOX_DEAD_LETTERS_TOTAL.fetch_add(result.rows_affected(), Ordering::Relaxed);
-    Ok(result.rows_affected())
+    let moved = run_maintenance(pool, "SELECT northstar_pubsub_outbox_expire($1)", limit).await?;
+    PUBSUB_OUTBOX_DEAD_LETTERS_TOTAL.fetch_add(moved, Ordering::Relaxed);
+    Ok(moved)
 }
 
 pub async fn cleanup_pubsub_dead_letters(pool: &PgPool, limit: i64) -> Result<u64> {
-    Ok(sqlx::query(
-        "DELETE FROM pubsub_event_dead_letters WHERE delivery_id IN (
-             SELECT delivery_id FROM pubsub_event_dead_letters
-              WHERE purge_after<=clock_timestamp()
-              ORDER BY purge_after,delivery_id LIMIT $1
-         )",
+    run_maintenance(
+        pool,
+        "SELECT northstar_pubsub_dead_letters_purge($1)",
+        limit,
     )
-    .bind(limit)
-    .execute(pool)
-    .await?
-    .rows_affected())
+    .await
 }
 
 pub async fn cleanup_idle_pubsub_event_streams(pool: &PgPool, limit: i64) -> Result<u64> {
-    Ok(sqlx::query(
-        "WITH candidates AS (
-             SELECT candidate.ordering_key
-               FROM pubsub_event_streams candidate
-              WHERE candidate.updated_at<=clock_timestamp()-INTERVAL '30 days'
-                AND NOT EXISTS (
-                    SELECT 1 FROM pubsub_event_outbox queued
-                     WHERE queued.ordering_key=candidate.ordering_key
-                )
-              ORDER BY candidate.updated_at,candidate.ordering_key
-              FOR UPDATE SKIP LOCKED
-              LIMIT $1
-         )
-         DELETE FROM pubsub_event_streams streams USING candidates
-          WHERE streams.ordering_key=candidates.ordering_key",
+    run_maintenance(
+        pool,
+        "SELECT northstar_pubsub_event_streams_cleanup($1)",
+        limit.clamp(1, 10_000),
     )
-    .bind(limit.clamp(1, 10_000))
-    .execute(pool)
-    .await?
-    .rows_affected())
+    .await
 }
-
 pub async fn pubsub_outbox_snapshot(pool: &PgPool) -> Result<PubSubOutboxSnapshot> {
     let row = sqlx::query(
         "SELECT COUNT(*)::BIGINT AS pending_rows,

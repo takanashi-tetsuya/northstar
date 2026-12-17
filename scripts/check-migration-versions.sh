@@ -3167,6 +3167,37 @@ if [ "$(grep -c '^CREATE FUNCTION ' "$audit_log_migration")" -ne 1 ] \
 fi
 echo "migration 0218 adds the nine abuse challenge capabilities"
 
+# Migration 0228 moves every runtime write and row lock on PubSub
+# affiliations, subscriptions and the digest queue behind SECURITY DEFINER
+# capabilities.  The per-account subscription limit is counted under the
+# runtime's bare-JID subscribe lock, a node's subscription limit and its last
+# owner under FOR UPDATE on the node row, and the digest queue limits under
+# the digest recipient lock.  The definer routines use no temporary tables.
+pubsub_subscription_migration="migrations/0228_pubsub_subscription_capabilities.sql"
+for required_fragment in \
+    'pg_catalog.hashtextextended(requested_requester, 2));' \
+    'pg_catalog.hashtextextended(requested_subscriber, 3));' \
+    "pg_catalog.hashtextextended('pubsub-collection-graph', 0));" \
+    'IF live_count + additions - live_changed > 10000 THEN' \
+    'IF queued_rows >= 10000 OR queued_bytes + event_bytes > 64 * 1048576 THEN' \
+    'northstar_pubsub_account_deletion_authorized(' \
+    "'ALTER FUNCTION %I.%s SECURITY DEFINER SET search_path TO pg_catalog, %I, pg_temp'" \
+    "'REVOKE ALL ON FUNCTION %I.%s FROM PUBLIC'"
+do
+    if ! grep -Fq -- "$required_fragment" "$pubsub_subscription_migration"; then
+        echo "migration 0228 is missing: $required_fragment" >&2
+        exit 1
+    fi
+done
+if [ "$(grep -c '^CREATE FUNCTION ' "$pubsub_subscription_migration")" -ne 18 ] \
+    || [ "$(grep -v '^[[:space:]]*--' "$pubsub_subscription_migration" | grep -Ec 'FOR (SHARE|KEY SHARE|NO KEY UPDATE)')" -ne 3 ] \
+    || grep -Eiq '\bTEMP(ORARY)?[[:space:]]+TABLE\b' "$pubsub_subscription_migration" \
+    || grep -Eiq '^[[:space:]]*(GRANT|TRUNCATE|DROP|CREATE[[:space:]]+(OR[[:space:]]+REPLACE|TABLE|TRIGGER|INDEX))\b|ALTER[[:space:]]+TABLE\b' "$pubsub_subscription_migration"; then
+    echo "migration 0228 must only add the eighteen PubSub subscription capabilities" >&2
+    exit 1
+fi
+echo "migration 0228 adds the eighteen PubSub subscription capabilities"
+
 # Migration 0211 moves every runtime write and lock on MIX channels, their
 # roles, access lists, invitations and MUC mirrors behind SECURITY DEFINER
 # capabilities.  It only adds functions.

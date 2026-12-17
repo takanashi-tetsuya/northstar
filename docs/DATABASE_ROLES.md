@@ -1563,6 +1563,33 @@ route, principal kind and actor, the invitation and login replay checks and
 the password-change replay lookup stay in the runtime. The command
 capabilities of `0153`, `0154` and `0156` keep their own admission.
 
+[Migration `0228`](../migrations/0228_pubsub_subscription_capabilities.sql) moves
+`pubsub_affiliations`, `pubsub_subscriptions` and `pubsub_digest_queue` behind
+eighteen capabilities, and the runtime keeps only `SELECT` on the three
+tables. `northstar_pubsub_digest_within_limits` is a private helper; the other
+seventeen are granted to the runtime. Subscribing takes the node row
+`FOR UPDATE`, checks the access model, the affiliation and the requested
+options, then takes the subscribe lock on the requester's bare JID
+(`hashtextextended(<bare JID>, 2)`) and counts every live subscription of that
+account against the limit. The runtime used to key this lock on the full JID,
+so two resources could pass the limit together; both now key it on the bare
+JID. A subscriber subscribes, reconfigures and unsubscribes only its own JID.
+Affiliation changes, owner subscription changes, approving or denying a
+pending subscription and narrowing a node to its whitelist require an owner
+and take the node row `FOR UPDATE`, which also serializes the last-owner rule
+and the node's limit of 10,000 subscriptions. Making an entity an outcast or
+publish-only, or removing a whitelist member, deletes its subscriptions and
+queued digests. All three digest enqueue paths take the recipient lock
+(`hashtextextended(<subscriber JID>, 3)`) before checking the limits of
+10,000 rows and 64 MiB per subscriber and 1,000 rows and 16 MiB per subscriber
+and node. Release and acknowledgement act only on claimed digests. Releasing
+a deleted account's subscriptions and affiliations requires the deletion
+precondition or a valid administrator claim, and locks the account's nodes
+before it deletes the ones left without an owner. The per-account
+subscription limit, the server's own domain and the recipient and content of
+a digest snapshot are passed by the caller, so the runtime still chooses
+them.
+
 [Migration `0215`](../migrations/0215_pubsub_node_capabilities.sql) moves `pubsub_nodes`,
 `pubsub_items`, `pubsub_collection_members` and `pubsub_node_redirects` behind
 fifteen capabilities, and the runtime keeps only `SELECT` on the four tables.

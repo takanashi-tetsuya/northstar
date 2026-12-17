@@ -113,7 +113,14 @@ pub async fn set_affiliations_with_renderer(
         .bind(jid)
         .fetch_optional(&mut *transaction)
         .await?;
-        let affected = sqlx::query("SELECT n.node,s.jid,s.state,s.subid,s.deliver,s.digest,s.digest_frequency,s.expire,s.include_body,s.show_values,s.subscription_type,s.subscription_depth FROM pubsub_subscriptions s JOIN pubsub_nodes n ON n.id=s.node_id WHERE s.node_id=$1 AND split_part(s.jid, '/', 1)=$2 ORDER BY s.jid FOR UPDATE OF s")
+        sqlx::query_scalar::<_, Option<i64>>(
+            "SELECT northstar_pubsub_subscriptions_lock_bare($1,$2)",
+        )
+        .bind(node_id)
+        .bind(jid)
+        .fetch_one(&mut *transaction)
+        .await?;
+        let affected = sqlx::query("SELECT n.node,s.jid,s.state,s.subid,s.deliver,s.digest,s.digest_frequency,s.expire,s.include_body,s.show_values,s.subscription_type,s.subscription_depth FROM pubsub_subscriptions s JOIN pubsub_nodes n ON n.id=s.node_id WHERE s.node_id=$1 AND split_part(s.jid, '/', 1)=$2 ORDER BY s.jid")
             .bind(node_id)
             .bind(jid)
             .fetch_all(&mut *transaction)
@@ -124,20 +131,6 @@ pub async fn set_affiliations_with_renderer(
             previous.as_deref() != Some(*affiliation)
         };
         if affiliation_changed {
-            if *affiliation == "none" {
-                sqlx::query("DELETE FROM pubsub_affiliations WHERE node_id = $1 AND jid = $2")
-                    .bind(node_id)
-                    .bind(jid)
-                    .execute(&mut *transaction)
-                    .await?;
-            } else {
-                sqlx::query("INSERT INTO pubsub_affiliations (node_id, jid, affiliation) VALUES ($1, $2, $3) ON CONFLICT (node_id, jid) DO UPDATE SET affiliation = EXCLUDED.affiliation")
-                    .bind(node_id)
-                    .bind(jid)
-                    .bind(affiliation)
-                    .execute(&mut *transaction)
-                    .await?;
-            }
             affiliation_transitions.push((jid.clone(), (*affiliation).to_owned()));
         }
         // XEP-0060 section 8.9: an entity removed from the whitelist loses its
@@ -155,55 +148,39 @@ pub async fn set_affiliations_with_renderer(
                 subscription.state = "none".to_owned();
                 revoked_details.push(subscription);
             }
-            sqlx::query("DELETE FROM pubsub_digest_queue WHERE subscription_node_id = $1 AND split_part(subscriber_jid, '/', 1) = $2")
-                .bind(node_id)
-                .bind(jid)
-                .execute(&mut *transaction)
-                .await?;
-            sqlx::query("DELETE FROM pubsub_subscriptions WHERE node_id = $1 AND split_part(jid, '/', 1) = $2")
-                .bind(node_id)
-                .bind(jid)
-                .execute(&mut *transaction)
-                .await?;
         } else if matches!(*affiliation, "owner" | "publisher") {
-            let subscriptions = sqlx::query(
-                "UPDATE pubsub_subscriptions
-                    SET state='subscribed', updated_at=$3
-                  WHERE node_id=$1 AND split_part(jid, '/', 1)=$2 AND state='pending'
-                    AND (expire IS NULL OR expire>$3)
-                  RETURNING jid, subid",
-            )
-            .bind(node_id)
-            .bind(jid)
-            .bind(event_time)
-            .fetch_all(&mut *transaction)
-            .await?;
-            approved_subscriptions.extend(
-                subscriptions
-                    .iter()
-                    .map(|row| (row.get("jid"), row.get("subid"))),
-            );
-            approved_details.extend(affected.iter().filter_map(|row| {
+            for row in &affected {
                 let mut subscription = row_to_subscription(row);
                 if subscription.state != "pending"
                     || subscription
                         .expire
                         .is_some_and(|expire| expire <= event_time)
                 {
-                    return None;
+                    continue;
                 }
+                approved_subscriptions.push((subscription.jid.clone(), subscription.subid.clone()));
                 subscription.state = "subscribed".to_owned();
-                Some(subscription)
-            }));
+                approved_details.push(subscription);
+            }
         }
     }
-    let owner_count: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM pubsub_affiliations WHERE node_id = $1 AND affiliation = 'owner'",
+    let changed_jids = changes
+        .iter()
+        .map(|(jid, _)| jid.clone())
+        .collect::<Vec<_>>();
+    let remaining_owners: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM pubsub_affiliations
+          WHERE node_id = $1 AND affiliation = 'owner' AND jid <> ALL($2)",
     )
     .bind(node_id)
+    .bind(&changed_jids)
     .fetch_one(&mut *transaction)
     .await?;
-    if owner_count == 0 {
+    let added_owners = changes
+        .iter()
+        .filter(|(_, affiliation)| *affiliation == "owner")
+        .count() as i64;
+    if remaining_owners + added_owners == 0 {
         transaction.rollback().await?;
         return Ok(SetAffiliationsOutcome::LastOwner);
     }
@@ -212,6 +189,24 @@ pub async fn set_affiliations_with_renderer(
     {
         transaction.rollback().await?;
         anyhow::bail!("PubSub affiliation notification snapshot changed concurrently");
+    }
+    let affiliations = changes
+        .iter()
+        .map(|(_, affiliation)| (*affiliation).to_owned())
+        .collect::<Vec<_>>();
+    let applied: Option<bool> =
+        sqlx::query_scalar("SELECT northstar_pubsub_affiliations_apply($1,$2,$3,$4,$5)")
+            .bind(node_id)
+            .bind(&requester)
+            .bind(&changed_jids)
+            .bind(&affiliations)
+            .bind(event_time)
+            .fetch_one(&mut *transaction)
+            .await?;
+    if applied != Some(true) {
+        // Owner authority, the batch and the last-owner rule were checked
+        // above under the same node lock; a refusal is a precheck bug.
+        anyhow::bail!("PubSub affiliation change was refused after its prechecks passed");
     }
     let last_item = if !approved_details.is_empty() && node.send_last_published_item != "never" {
         latest_item_in_transaction(&mut transaction, node.id).await?

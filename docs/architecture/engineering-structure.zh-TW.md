@@ -3555,6 +3555,14 @@ S77 接續 G 的 MIX：0220 是頻道事件 `mix_events`，並依 0214 的審查
 | --- | --- |
 | WP-932 | migration 0220：`mix_events` 的寫入與加鎖讀取改經 10 個 runtime capability（`northstar_mix_event_store`、`northstar_mix_event_remove`、`northstar_mix_presence_remove`、`northstar_mix_presence_item_remove`、`northstar_mix_presence_retract`、`northstar_mix_presence_touch`、`northstar_mix_presence_lock`、`northstar_mix_presence_expire`、`northstar_mix_message_lock`、`northstar_mix_message_tombstone`），runtime 只保留 `SELECT`；每個改動事件的函式先以 `FOR UPDATE` 鎖住頻道列再修剪或檢查，presence 只作用於該參與者自己的項目，訊息撤回在鎖內重驗撤回規則；取代 `northstar_mix_participant_set_nick`，依 mix-actor → mix-nick → 頻道的順序取鎖，拒絕他人已登記的暱稱並在頻道要求時只接受自己的登記暱稱；`mix_identity.rs` 與 `remaining_identity.rs` 的 migrator 專用計數各加 `mix_events` 的表鎖與改寫各 1 句；角色 CI 與 db-it 有負向、鎖等待與 SKIP LOCKED 測試 |
 
+### 5.74 S78 盤點：PubSub 核心第二片（migration 0228）
+
+S78 依使用者 2026-12-16 的範圍調整完成本任務的 PubSub 核心：本片是 `pubsub_affiliations`、`pubsub_subscriptions` 與 `pubsub_digest_queue`，完成後停下；事件 outbox 5 張表、`s2s_outbox` 與 `s2s_outbox_enqueue_generation` 改由名冊任務處理，叢集金鑰部署、節點實例、容量與執行期設定改由治理任務處理。編號先到先得，0221（名冊）、0222–0224（abuse）與 0225（事件 outbox）、0226（S2S outbox）與 0227（執行期設定）之後取得 0228。使用者授權由 Claude（雲端工作階段）實作並直接推送 dev。
+
+| WP | 內容 |
+| --- | --- |
+| WP-920 | migration 0228：`pubsub_affiliations`、`pubsub_subscriptions` 與 `pubsub_digest_queue` 的寫入與加鎖讀取改經 18 個 capability，其中 `northstar_pubsub_digest_within_limits` 是私有輔助函式，其餘 17 個只授予 runtime；runtime 對這三張表只保留 `SELECT`。以 count 或上限判斷的檢查都在 capability 內取得與 runtime 相同的鎖：訂閱取訂閱 advisory lock（`hashtextextended(<bare JID>, 2)`）後計算該帳號所有資源的有效訂閱，runtime 原本以完整 JID 為鍵，同一帳號的兩個資源可同時通過上限，現在兩邊都以 bare JID 為鍵；擁有者變更訂閱的節點 10,000 個上限、最後一位擁有者規則與所有 affiliation 與訂閱變更都在節點列 `FOR UPDATE` 下檢查；三條 digest 入列路徑都取收件者 advisory lock（`hashtextextended(<subscriber JID>, 3)`）再檢查每收件者 10,000 列與 64 MiB、每節點 1,000 列與 16 MiB 的上限。訂閱、修改選項與取消訂閱只能作用於請求者自己的 JID，並在資料庫內重驗存取模型與選項政策；待審訂閱只有擁有者能核准或拒絕，outcast 與 publish-only 不能被訂閱，降為 outcast、publish-only 或失去白名單資格時一併刪除其訂閱與 digest；claim、釋放與確認只作用於已被 claim 的 digest。帳號刪除的訂閱釋放要求刪除前置條件或有效的管理員 claim，並先鎖住該帳號擁有的節點，再刪除沒有擁有者的節點。定義者函式不使用暫存表。沒有新增 row-lock 門禁豁免：共享鎖只留在 digest 入列的資格檢查與節點的 `FOR KEY SHARE`，pin block 涵蓋全部 18 個簽名；身分遷移既有的 migrator 條目多記三個表鎖語句。Rust 的 affiliation、訂閱、選項、白名單收緊、過期清理、digest 與帳號刪除改經這些函式（`affiliation.rs`、`subscription.rs`、`subscription_patch.rs`、`node.rs`、`digest.rs`、`locked.rs`、`subscription_cleanup.rs` 與 `delete_projection.rs`）。每帳號訂閱上限、本機網域與 digest 快照的收件者與內容由呼叫端傳入（`KNOWN_ISSUES` 的 `ARCH-DB-ROLE`）。角色 CI 驗證 18 個函式的 ACL，三張表的直接寫入、列鎖與表鎖都得 `insufficient_privilege`，在 `BEGIN … ROLLBACK` 內走過全部函式；db-it 新增 8 個測試並登記到 repository conformance suite（任意呼叫端的輸入、權限與上限，以及 bare JID 訂閱鎖、節點列鎖與收件者鎖的 `lock_timeout`），兩個以影子暫存表測試的案例改用真實資料表 |
+
 ## 6. 委派與驗收協議
 
 角色：**架構負責人**撰寫 WP 規格、執行全部驗證並審閱差異；**程式修改**由 Antigravity CLI（`agy`）執行，S8–S13 改由 Codex CLI 執行（第 8 點），S14 起回到 agy（第 9 點），S31 的 WP-483 起 agy 額度用盡，再改由 Codex CLI 執行（第 10 點）。
@@ -4766,3 +4774,4 @@ Stage 證據仍綁定其原提交。
 | WP-964 | 完成：管理執行設定（migration 0227） | 見 5.69 |
 | WP-919 | 完成：PubSub 核心第一片（migration 0215） | 見 5.72 |
 | WP-932 | 完成：MIX 第三片（migration 0220） | 見 5.73 |
+| WP-920 | 完成：PubSub 核心第二片（migration 0228） | 見 5.74 |

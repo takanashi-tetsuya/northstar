@@ -715,32 +715,30 @@ pub async fn update_node_config_and_graph_with_outbox(
     // an affiliation change does.
     let mut revoked_subscriptions = Vec::new();
     if config.access_model == "whitelist" && node.access_model != "whitelist" {
-        sqlx::query(
-            "DELETE FROM pubsub_digest_queue
-              WHERE subscription_node_id = $1
-                AND split_part(subscriber_jid, '/', 1) NOT IN (
+        let removed = sqlx::query(
+            "SELECT n.node,s.jid,s.state,s.subid,s.deliver,s.digest,s.digest_frequency,
+                    s.expire,s.include_body,s.show_values,s.subscription_type,
+                    s.subscription_depth
+               FROM pubsub_subscriptions s
+               JOIN pubsub_nodes n ON n.id = s.node_id
+              WHERE s.node_id = $1
+                AND split_part(s.jid, '/', 1) NOT IN (
                     SELECT a.jid FROM pubsub_affiliations a
                      WHERE a.node_id = $1
                        AND a.affiliation IN ('owner', 'publisher', 'member'))",
         )
         .bind(node.id)
-        .execute(&mut *transaction)
-        .await?;
-        let removed = sqlx::query(
-            "DELETE FROM pubsub_subscriptions s
-              USING pubsub_nodes n
-              WHERE s.node_id = $1 AND n.id = s.node_id
-                AND split_part(s.jid, '/', 1) NOT IN (
-                    SELECT a.jid FROM pubsub_affiliations a
-                     WHERE a.node_id = $1
-                       AND a.affiliation IN ('owner', 'publisher', 'member'))
-             RETURNING n.node,s.jid,s.state,s.subid,s.deliver,s.digest,s.digest_frequency,
-                       s.expire,s.include_body,s.show_values,s.subscription_type,
-                       s.subscription_depth",
-        )
-        .bind(node.id)
         .fetch_all(&mut *transaction)
         .await?;
+        let revoked: Option<bool> =
+            sqlx::query_scalar("SELECT northstar_pubsub_whitelist_subscriptions_revoke($1,$2)")
+                .bind(node.id)
+                .bind(&requester)
+                .fetch_one(&mut *transaction)
+                .await?;
+        if revoked != Some(true) {
+            anyhow::bail!("PubSub whitelist revocation was refused after its prechecks passed");
+        }
         revoked_subscriptions = removed
             .iter()
             .map(|row| {

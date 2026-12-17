@@ -36,41 +36,35 @@ mod tests {
     async fn postgres_cleanup_preserves_live_subscriptions_and_event_snapshots_and_is_bounded() {
         let url = std::env::var("TEST_DATABASE_URL")
             .expect("set TEST_DATABASE_URL to an isolated PostgreSQL database");
-        // A single ordinary connection owns all temporary fixtures. Any
-        // replacement connection is pinned away from persistent relations.
+        // Cleanup now runs through the migrated capability, so the fixture
+        // uses the real tables of this isolated schema on one connection.
         let pool = sqlx::postgres::PgPoolOptions::new()
             .max_connections(1)
-            .after_connect(|connection, _| {
-                Box::pin(async move {
-                    sqlx::query("SET search_path TO pg_temp, pg_catalog")
-                        .execute(connection)
-                        .await?;
-                    Ok(())
-                })
-            })
             .connect(&url)
             .await
             .unwrap();
+        northstar_postgres::MIGRATOR.run(&pool).await.unwrap();
         sqlx::raw_sql(
-            "CREATE TEMP TABLE pubsub_subscriptions (
-                node_id UUID NOT NULL, jid TEXT NOT NULL, expire TIMESTAMPTZ,
-                PRIMARY KEY(node_id,jid));
-             CREATE TEMP TABLE pubsub_digest_queue (
-                id UUID PRIMARY KEY, subscription_node_id UUID NOT NULL,
-                subscriber_jid TEXT NOT NULL, source_delivery_id UUID);
-             INSERT INTO pubsub_subscriptions(node_id,jid,expire)
-                SELECT md5(sequence::text)::uuid, 'expired@example.test',
-                       NOW()-INTERVAL '1 hour'
+            "DELETE FROM pubsub_subscriptions;
+             DELETE FROM pubsub_digest_queue;
+             INSERT INTO pubsub_nodes(id,node,creator_jid)
+                VALUES (md5('cleanup-node')::uuid,'cleanup-node','owner@example.test')
+                ON CONFLICT DO NOTHING;
+             INSERT INTO pubsub_subscriptions(node_id,jid,subid,expire)
+                SELECT md5('cleanup-node')::uuid, 'expired-' || sequence || '@example.test',
+                       md5('expired-' || sequence), NOW()-INTERVAL '1 hour'
                   FROM generate_series(1,1001) sequence;
-             INSERT INTO pubsub_subscriptions(node_id,jid,expire) VALUES
-                (md5('future')::uuid,'future@example.test',NOW()+INTERVAL '1 hour'),
-                (md5('permanent')::uuid,'permanent@example.test',NULL);
-             INSERT INTO pubsub_digest_queue(id,subscription_node_id,subscriber_jid,source_delivery_id)
-                SELECT md5('legacy')::uuid,node_id,jid,NULL
+             INSERT INTO pubsub_subscriptions(node_id,jid,subid,expire) VALUES
+                (md5('cleanup-node')::uuid,'future@example.test',md5('future'),NOW()+INTERVAL '1 hour'),
+                (md5('cleanup-node')::uuid,'permanent@example.test',md5('permanent'),NULL);
+             INSERT INTO pubsub_digest_queue(id,subscription_node_id,subscriber_jid,event_xml,deliver_after)
+                SELECT md5('legacy')::uuid,node_id,jid,'<legacy/>',NOW()
                   FROM pubsub_subscriptions WHERE expire<NOW()
                  ORDER BY expire,node_id,jid LIMIT 1;
-             INSERT INTO pubsub_digest_queue(id,subscription_node_id,subscriber_jid,source_delivery_id)
-                SELECT md5('snapshot')::uuid,node_id,jid,md5('delivery')::uuid
+             INSERT INTO pubsub_digest_queue(id,subscription_node_id,subscriber_jid,event_xml,
+                                             deliver_after,source_delivery_id,show_values)
+                SELECT md5('snapshot')::uuid,node_id,jid,'<snapshot/>',NOW(),
+                       md5('delivery')::uuid,ARRAY['online']
                   FROM pubsub_subscriptions WHERE expire<NOW()
                  ORDER BY expire,node_id,jid LIMIT 1;"
         ).execute(&pool).await.unwrap();
@@ -131,14 +125,16 @@ mod tests {
             .unwrap();
         assert_eq!(second, Some(1));
         assert_eq!(metrics.deleted_total.load(Ordering::Relaxed), 1_001);
-        // A prior successful cleanup cannot conceal a later repository error.
-        sqlx::query("DROP TABLE pubsub_digest_queue")
+        // A prior successful cleanup cannot conceal a later repository error:
+        // a role without EXECUTE on the capability makes the next run fail.
+        sqlx::query("SET ROLE pg_read_all_data")
             .execute(&pool)
             .await
             .unwrap();
         let failure = context
             .run_once(&cancel, Instant::now() + CLEANUP_BUDGET)
             .await;
+        sqlx::query("RESET ROLE").execute(&pool).await.unwrap();
         assert!(failure.is_err());
         assert!(!readiness.is_ready());
         assert_eq!(

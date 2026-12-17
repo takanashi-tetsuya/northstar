@@ -646,9 +646,11 @@ async fn mutation_audiences_are_serialized_with_subscribe_and_unsubscribe() {
         &format!("old-{suffix}"),
     )
     .await;
+    // The per-account subscription lock is keyed on the bare JID, because
+    // the account limit counts every resource of it.
     let mut subscriber_actor_blocker = pool.begin().await.unwrap();
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 2))")
-        .bind(&new_purge_subscriber)
+        .bind(northstar_xmpp_types::jid::canonical_bare_key(&new_purge_subscriber).unwrap())
         .execute(&mut *subscriber_actor_blocker)
         .await
         .unwrap();

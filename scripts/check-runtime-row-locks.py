@@ -129,8 +129,11 @@ NON_RUNTIME_TABLE_LOCKS: dict[str, tuple[str, dict[str, int]]] = {
         {
             "ACCESS EXCLUSIVE pep_nodes": 1,
             "ACCESS EXCLUSIVE pep_subscriptions": 1,
+            "ACCESS EXCLUSIVE pubsub_affiliations": 1,
+            "ACCESS EXCLUSIVE pubsub_digest_queue": 1,
             "ACCESS EXCLUSIVE pubsub_items": 1,
             "ACCESS EXCLUSIVE pubsub_nodes": 1,
+            "ACCESS EXCLUSIVE pubsub_subscriptions": 1,
         },
     ),
     "crates/contexts/workflows/northstar-workflows/src/identity_migration/profile_identity.rs": (

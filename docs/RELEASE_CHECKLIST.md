@@ -389,6 +389,10 @@ and Docker artifacts and their provenance. They do not repeat source CI.
 - [ ] Apply [migration `0224`](../migrations/0224_audit_log_capabilities.sql),
   which moves the runtime's audit log writes behind a capability; reconcile
   exact grants right after it and upgrade every node together.
+- [ ] Apply [migration `0228`](../migrations/0228_pubsub_subscription_capabilities.sql),
+  which moves PubSub affiliations, subscriptions and the digest queue behind
+  capabilities; reconcile exact grants right after it and upgrade every node
+  together.
 - [ ] Apply [migration `0215`](../migrations/0215_pubsub_node_capabilities.sql),
   which moves PubSub nodes, items, collection edges and redirects behind
   capabilities; reconcile exact grants right after it and upgrade every node

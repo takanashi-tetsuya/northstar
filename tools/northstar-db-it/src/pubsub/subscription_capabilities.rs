@@ -1,0 +1,784 @@
+//! Migration 0228 moves every runtime write and row lock on
+//! `pubsub_affiliations`, `pubsub_subscriptions` and `pubsub_digest_queue`
+//! behind capability functions. Runtime keeps only SELECT on the tables, so
+//! these tests call the routines with the arguments a compromised runtime
+//! could choose and pin the invariants the routines now own. Effects are
+//! checked in a later statement, and the lock tests show that every count or
+//! limit check waits for the same lock the runtime holds.
+
+use sqlx::{PgConnection, PgPool};
+use uuid::Uuid;
+
+const DOMAIN: &str = "local.test";
+
+fn bare(prefix: &str) -> String {
+    format!(
+        "{prefix}-{}@{DOMAIN}",
+        &Uuid::new_v4().simple().to_string()[..12]
+    )
+}
+
+fn subid(prefix: &str) -> String {
+    format!("{prefix}-{}", Uuid::new_v4().simple())
+}
+
+async fn create_node(connection: &mut PgConnection, id: Uuid, creator: &str, access_model: &str) {
+    let created: Option<bool> = sqlx::query_scalar(
+        "SELECT northstar_pubsub_node_create($1,$2,$3,$4,'publishers',10,NULL,NULL,\
+         TRUE,TRUE,TRUE,TRUE,'never','leaf',TRUE,FALSE,FALSE,NULL,NULL,1024,0,'owner','{}',\
+         100,pg_catalog.clock_timestamp())",
+    )
+    .bind(id)
+    .bind(format!("subscription-{}", id.simple()))
+    .bind(creator)
+    .bind(access_model)
+    .fetch_one(&mut *connection)
+    .await
+    .unwrap();
+    assert_eq!(created, Some(true));
+}
+
+async fn committed_node(pool: &PgPool, creator: &str, access_model: &str) -> Uuid {
+    let id = Uuid::new_v4();
+    let mut connection = pool.acquire().await.unwrap();
+    create_node(&mut connection, id, creator, access_model).await;
+    id
+}
+
+async fn delete_node(pool: &PgPool, id: Uuid) {
+    let mut cleanup = pool.acquire().await.unwrap();
+    sqlx::query("DELETE FROM pubsub_digest_queue WHERE subscription_node_id=$1")
+        .bind(id)
+        .execute(&mut *cleanup)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM pubsub_nodes WHERE id=$1")
+        .bind(id)
+        .execute(&mut *cleanup)
+        .await
+        .unwrap();
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn subscribe(
+    connection: &mut PgConnection,
+    node: Uuid,
+    requester: &str,
+    subscriber: &str,
+    state: &str,
+    subid: &str,
+    max_subscriptions: i64,
+) -> Result<Option<bool>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT northstar_pubsub_subscribe($1,$2,$3,$4,$5,$6,$7,FALSE,NULL,NULL,NULL,NULL,\
+         NULL,NULL,NULL,NULL,pg_catalog.clock_timestamp())",
+    )
+    .bind(node)
+    .bind(requester)
+    .bind(subscriber)
+    .bind(state)
+    .bind(subid)
+    .bind(max_subscriptions)
+    .bind(DOMAIN)
+    .fetch_one(&mut *connection)
+    .await
+}
+
+async fn owner_set(
+    connection: &mut PgConnection,
+    node: Uuid,
+    requester: &str,
+    changes: &[(&str, &str, Option<&str>)],
+) -> Result<Option<bool>, sqlx::Error> {
+    let jids: Vec<&str> = changes.iter().map(|change| change.0).collect();
+    let states: Vec<&str> = changes.iter().map(|change| change.1).collect();
+    let subids: Vec<Option<&str>> = changes.iter().map(|change| change.2).collect();
+    sqlx::query_scalar(
+        "SELECT northstar_pubsub_subscriptions_owner_set($1,$2,$3,$4,$5,\
+         pg_catalog.clock_timestamp())",
+    )
+    .bind(node)
+    .bind(requester)
+    .bind(&jids)
+    .bind(&states)
+    .bind(&subids)
+    .fetch_one(&mut *connection)
+    .await
+}
+
+async fn affiliations_apply(
+    connection: &mut PgConnection,
+    node: Uuid,
+    requester: &str,
+    changes: &[(&str, &str)],
+) -> Option<bool> {
+    let (jids, affiliations): (Vec<&str>, Vec<&str>) = changes.iter().copied().unzip();
+    sqlx::query_scalar(
+        "SELECT northstar_pubsub_affiliations_apply($1,$2,$3,$4,pg_catalog.clock_timestamp())",
+    )
+    .bind(node)
+    .bind(requester)
+    .bind(&jids)
+    .bind(&affiliations)
+    .fetch_one(&mut *connection)
+    .await
+    .unwrap()
+}
+
+async fn subscription_state(
+    connection: &mut PgConnection,
+    node: Uuid,
+    subscriber: &str,
+) -> Option<String> {
+    sqlx::query_scalar("SELECT state::text FROM pubsub_subscriptions WHERE node_id=$1 AND jid=$2")
+        .bind(node)
+        .bind(subscriber)
+        .fetch_optional(&mut *connection)
+        .await
+        .unwrap()
+}
+
+async fn queued_digests(connection: &mut PgConnection, node: Uuid) -> i64 {
+    sqlx::query_scalar(
+        "SELECT pg_catalog.count(*) FROM pubsub_digest_queue WHERE subscription_node_id=$1",
+    )
+    .bind(node)
+    .fetch_one(&mut *connection)
+    .await
+    .unwrap()
+}
+
+fn assert_lock_timeout(error: sqlx::Error) {
+    assert_eq!(
+        error
+            .as_database_error()
+            .and_then(|database| database.code())
+            .as_deref(),
+        Some("55P03"),
+        "{error}"
+    );
+}
+
+async fn waiting_transaction(pool: &PgPool) -> sqlx::Transaction<'static, sqlx::Postgres> {
+    let mut transaction = pool.begin().await.unwrap();
+    sqlx::query("SET LOCAL lock_timeout = '300ms'")
+        .execute(&mut *transaction)
+        .await
+        .unwrap();
+    transaction
+}
+
+#[tokio::test]
+#[ignore = "requires TEST_DATABASE_URL pointing to an isolated PostgreSQL database"]
+async fn pubsub_subscribe_counts_every_resource_and_subscribes_only_the_requester() {
+    let pool = crate::support::operation_mutation_pool().await;
+    let mut transaction = pool.begin().await.unwrap();
+    let owner = bare("owner");
+    let subscriber = bare("subscriber");
+    let first = Uuid::new_v4();
+    let second = Uuid::new_v4();
+    create_node(&mut transaction, first, &owner, "open").await;
+    create_node(&mut transaction, second, &owner, "open").await;
+
+    // Malformed input is refused before anything is read.
+    for (requester, state) in [
+        (format!("{subscriber}/resource"), "subscribed"),
+        (subscriber.clone(), "unconfigured"),
+    ] {
+        assert_eq!(
+            subscribe(
+                &mut transaction,
+                first,
+                &requester,
+                &format!("{subscriber}/a"),
+                state,
+                &subid("bad"),
+                10,
+            )
+            .await
+            .unwrap(),
+            None
+        );
+    }
+    // A requester cannot subscribe somebody else.
+    let victim = bare("victim");
+    assert_eq!(
+        subscribe(
+            &mut transaction,
+            first,
+            &subscriber,
+            &format!("{victim}/a"),
+            "subscribed",
+            &subid("victim"),
+            10,
+        )
+        .await
+        .unwrap(),
+        Some(false)
+    );
+    // The account limit counts every resource of the bare JID on every node.
+    assert_eq!(
+        subscribe(
+            &mut transaction,
+            first,
+            &subscriber,
+            &format!("{subscriber}/a"),
+            "subscribed",
+            &subid("a"),
+            1,
+        )
+        .await
+        .unwrap(),
+        Some(true)
+    );
+    for (node, resource) in [(first, "b"), (second, "a"), (second, "b")] {
+        assert_eq!(
+            subscribe(
+                &mut transaction,
+                node,
+                &subscriber,
+                &format!("{subscriber}/{resource}"),
+                "subscribed",
+                &subid(resource),
+                1,
+            )
+            .await
+            .unwrap(),
+            Some(false),
+            "{resource} on {node} passed a full account limit"
+        );
+    }
+    let live: i64 = sqlx::query_scalar(
+        "SELECT pg_catalog.count(*) FROM pubsub_subscriptions \
+         WHERE pg_catalog.split_part(jid,'/',1)=$1",
+    )
+    .bind(&subscriber)
+    .fetch_one(&mut *transaction)
+    .await
+    .unwrap();
+    assert_eq!(live, 1);
+    assert_eq!(
+        subscription_state(&mut transaction, first, &format!("{victim}/a")).await,
+        None
+    );
+    transaction.rollback().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires TEST_DATABASE_URL pointing to an isolated PostgreSQL database"]
+async fn pubsub_subscribe_waits_for_the_bare_jid_subscription_lock() {
+    let pool = crate::support::operation_mutation_pool().await;
+    let owner = bare("lock-owner");
+    let subscriber = bare("lock-subscriber");
+    let node = committed_node(&pool, &owner, "open").await;
+
+    // Another resource of the same account holds the subscribe lock, so the
+    // limit check must wait for it rather than count beside it.
+    let mut first = pool.begin().await.unwrap();
+    sqlx::query("SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended($1, 2))")
+        .bind(&subscriber)
+        .execute(&mut *first)
+        .await
+        .unwrap();
+    let mut second = waiting_transaction(&pool).await;
+    let error = subscribe(
+        &mut second,
+        node,
+        &subscriber,
+        &format!("{subscriber}/b"),
+        "subscribed",
+        &subid("lock"),
+        1,
+    )
+    .await
+    .expect_err("subscription must wait for the bare JID's subscribe lock");
+    assert_lock_timeout(error);
+    second.rollback().await.unwrap();
+    first.rollback().await.unwrap();
+    delete_node(&pool, node).await;
+}
+
+#[tokio::test]
+#[ignore = "requires TEST_DATABASE_URL pointing to an isolated PostgreSQL database"]
+async fn pubsub_pending_subscriptions_are_approved_only_by_an_owner() {
+    let pool = crate::support::operation_mutation_pool().await;
+    let mut transaction = pool.begin().await.unwrap();
+    let owner = bare("owner");
+    let subscriber = bare("subscriber");
+    let node = Uuid::new_v4();
+    create_node(&mut transaction, node, &owner, "authorize").await;
+    let full = format!("{subscriber}/a");
+    let pending_subid = subid("pending");
+
+    // An unaffiliated subscriber of an authorize node may only ask.
+    assert_eq!(
+        subscribe(
+            &mut transaction,
+            node,
+            &subscriber,
+            &full,
+            "subscribed",
+            &pending_subid,
+            10
+        )
+        .await
+        .unwrap(),
+        Some(false)
+    );
+    assert_eq!(
+        subscribe(
+            &mut transaction,
+            node,
+            &subscriber,
+            &full,
+            "pending",
+            &pending_subid,
+            10
+        )
+        .await
+        .unwrap(),
+        Some(true)
+    );
+    // Neither the subscriber nor a stranger can approve the request, and
+    // the owner path cannot be used to subscribe either.
+    for requester in [subscriber.as_str(), "stranger@local.test"] {
+        let resolved: Option<bool> = sqlx::query_scalar(
+            "SELECT northstar_pubsub_subscription_resolve($1,$2,$3,$4,TRUE,\
+             pg_catalog.clock_timestamp())",
+        )
+        .bind(node)
+        .bind(requester)
+        .bind(&full)
+        .bind(&pending_subid)
+        .fetch_one(&mut *transaction)
+        .await
+        .unwrap();
+        assert_eq!(resolved, Some(false));
+        assert_eq!(
+            owner_set(
+                &mut transaction,
+                node,
+                requester,
+                &[(&full, "subscribed", Some(&pending_subid))],
+            )
+            .await
+            .unwrap(),
+            Some(false)
+        );
+    }
+    assert_eq!(
+        subscription_state(&mut transaction, node, &full)
+            .await
+            .as_deref(),
+        Some("pending")
+    );
+    // Granting the subscriber publisher approves its pending request.
+    assert_eq!(
+        affiliations_apply(
+            &mut transaction,
+            node,
+            &owner,
+            &[(&subscriber, "publisher")]
+        )
+        .await,
+        Some(true)
+    );
+    assert_eq!(
+        subscription_state(&mut transaction, node, &full)
+            .await
+            .as_deref(),
+        Some("subscribed")
+    );
+    transaction.rollback().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires TEST_DATABASE_URL pointing to an isolated PostgreSQL database"]
+async fn pubsub_affiliations_keep_an_owner_and_purge_outcasts() {
+    let pool = crate::support::operation_mutation_pool().await;
+    let mut transaction = pool.begin().await.unwrap();
+    let owner = bare("owner");
+    let subscriber = bare("subscriber");
+    let node = Uuid::new_v4();
+    create_node(&mut transaction, node, &owner, "open").await;
+    let full = format!("{subscriber}/a");
+    assert_eq!(
+        subscribe(
+            &mut transaction,
+            node,
+            &subscriber,
+            &full,
+            "subscribed",
+            &subid("a"),
+            10
+        )
+        .await
+        .unwrap(),
+        Some(true)
+    );
+    let enqueued: Option<bool> = sqlx::query_scalar(
+        "SELECT northstar_pubsub_digest_snapshot_enqueue($1,$2,$3,'<event/>',1000,ARRAY['online'])",
+    )
+    .bind(Uuid::new_v4())
+    .bind(node)
+    .bind(&full)
+    .fetch_one(&mut *transaction)
+    .await
+    .unwrap();
+    assert_eq!(enqueued, Some(true));
+
+    // Malformed lists, a non-owner and the removal of the last owner write
+    // nothing.
+    assert_eq!(
+        affiliations_apply(
+            &mut transaction,
+            node,
+            &owner,
+            &[(&subscriber, "member"), (&subscriber, "member")]
+        )
+        .await,
+        None
+    );
+    assert_eq!(
+        affiliations_apply(&mut transaction, node, &owner, &[(&full, "member")]).await,
+        None
+    );
+    assert_eq!(
+        affiliations_apply(
+            &mut transaction,
+            node,
+            &subscriber,
+            &[(&subscriber, "owner")]
+        )
+        .await,
+        Some(false)
+    );
+    assert_eq!(
+        affiliations_apply(&mut transaction, node, &owner, &[(&owner, "member")]).await,
+        Some(false)
+    );
+    // Handing ownership over in the same request keeps an owner.
+    assert_eq!(
+        affiliations_apply(
+            &mut transaction,
+            node,
+            &owner,
+            &[(&owner, "none"), (&subscriber, "owner")]
+        )
+        .await,
+        Some(true)
+    );
+    let owners: Vec<String> = sqlx::query_scalar(
+        "SELECT jid FROM pubsub_affiliations WHERE node_id=$1 AND affiliation='owner'",
+    )
+    .bind(node)
+    .fetch_all(&mut *transaction)
+    .await
+    .unwrap();
+    assert_eq!(owners, vec![subscriber.clone()]);
+    // An outcast loses its subscriptions and queued digests.
+    assert_eq!(
+        affiliations_apply(
+            &mut transaction,
+            node,
+            &subscriber,
+            &[(&owner, "owner"), (&subscriber, "outcast")]
+        )
+        .await,
+        Some(true)
+    );
+    assert_eq!(
+        subscription_state(&mut transaction, node, &full).await,
+        None
+    );
+    assert_eq!(queued_digests(&mut transaction, node).await, 0);
+    assert_eq!(
+        subscribe(
+            &mut transaction,
+            node,
+            &subscriber,
+            &full,
+            "subscribed",
+            &subid("b"),
+            10
+        )
+        .await
+        .unwrap(),
+        Some(false)
+    );
+    transaction.rollback().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires TEST_DATABASE_URL pointing to an isolated PostgreSQL database"]
+async fn pubsub_owner_subscription_changes_keep_the_node_limit() {
+    let pool = crate::support::operation_mutation_pool().await;
+    let mut transaction = pool.begin().await.unwrap();
+    let owner = bare("owner");
+    let node = Uuid::new_v4();
+    create_node(&mut transaction, node, &owner, "open").await;
+    sqlx::query(
+        "INSERT INTO pubsub_subscriptions(node_id,jid,state,subid) \
+         SELECT $1,'member-'||n||'@local.test/a','subscribed',$2||'-'||n \
+           FROM pg_catalog.generate_series(1,10000) n",
+    )
+    .bind(node)
+    .bind(subid("fill"))
+    .execute(&mut *transaction)
+    .await
+    .unwrap();
+    let newcomer = format!("{}/a", bare("newcomer"));
+    let newcomer_subid = subid("newcomer");
+
+    assert_eq!(
+        owner_set(
+            &mut transaction,
+            node,
+            &owner,
+            &[(&newcomer, "subscribed", Some(&newcomer_subid))]
+        )
+        .await
+        .unwrap(),
+        Some(false)
+    );
+    assert_eq!(
+        subscription_state(&mut transaction, node, &newcomer).await,
+        None
+    );
+    // Removing one subscription in the same request makes room.
+    assert_eq!(
+        owner_set(
+            &mut transaction,
+            node,
+            &owner,
+            &[
+                ("member-1@local.test/a", "none", None),
+                (&newcomer, "subscribed", Some(&newcomer_subid)),
+            ]
+        )
+        .await
+        .unwrap(),
+        Some(true)
+    );
+    let live: i64 =
+        sqlx::query_scalar("SELECT pg_catalog.count(*) FROM pubsub_subscriptions WHERE node_id=$1")
+            .bind(node)
+            .fetch_one(&mut *transaction)
+            .await
+            .unwrap();
+    assert_eq!(live, 10_000);
+    assert_eq!(
+        subscription_state(&mut transaction, node, &newcomer)
+            .await
+            .as_deref(),
+        Some("subscribed")
+    );
+    transaction.rollback().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires TEST_DATABASE_URL pointing to an isolated PostgreSQL database"]
+async fn pubsub_owner_subscription_changes_wait_for_the_node_row_lock() {
+    let pool = crate::support::operation_mutation_pool().await;
+    let owner = bare("node-lock-owner");
+    let node = committed_node(&pool, &owner, "open").await;
+
+    let mut first = pool.begin().await.unwrap();
+    let locked: Option<Uuid> = sqlx::query_scalar("SELECT northstar_pubsub_node_lock($1)")
+        .bind(node)
+        .fetch_one(&mut *first)
+        .await
+        .unwrap();
+    assert_eq!(locked, Some(node));
+    let mut second = waiting_transaction(&pool).await;
+    let newcomer = format!("{}/a", bare("newcomer"));
+    let error = owner_set(
+        &mut second,
+        node,
+        &owner,
+        &[(&newcomer, "subscribed", Some(&subid("node-lock")))],
+    )
+    .await
+    .expect_err("the node subscription limit must be counted under the node row lock");
+    assert_lock_timeout(error);
+    second.rollback().await.unwrap();
+    first.rollback().await.unwrap();
+    delete_node(&pool, node).await;
+}
+
+#[tokio::test]
+#[ignore = "requires TEST_DATABASE_URL pointing to an isolated PostgreSQL database"]
+async fn pubsub_digest_queue_keeps_its_limits_under_the_recipient_lock() {
+    let pool = crate::support::operation_mutation_pool().await;
+    let owner = bare("digest-owner");
+    let subscriber = format!("{}/a", bare("digest-subscriber"));
+
+    // The recipient lock serializes every enqueue path.
+    let mut first = pool.begin().await.unwrap();
+    sqlx::query("SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended($1, 3))")
+        .bind(&subscriber)
+        .execute(&mut *first)
+        .await
+        .unwrap();
+    let mut second = waiting_transaction(&pool).await;
+    let error = sqlx::query_scalar::<_, Option<bool>>(
+        "SELECT northstar_pubsub_digest_snapshot_enqueue($1,$2,$3,'<event/>',1000,ARRAY['online'])",
+    )
+    .bind(Uuid::new_v4())
+    .bind(Uuid::new_v4())
+    .bind(&subscriber)
+    .fetch_one(&mut *second)
+    .await
+    .expect_err("a digest enqueue must wait for the recipient lock");
+    assert_lock_timeout(error);
+    second.rollback().await.unwrap();
+    first.rollback().await.unwrap();
+
+    let mut transaction = pool.begin().await.unwrap();
+    let node = Uuid::new_v4();
+    create_node(&mut transaction, node, &owner, "open").await;
+    let bare_subscriber = subscriber.split('/').next().unwrap().to_owned();
+    assert_eq!(
+        subscribe(
+            &mut transaction,
+            node,
+            &bare_subscriber,
+            &subscriber,
+            "subscribed",
+            &subid("digest"),
+            10,
+        )
+        .await
+        .unwrap(),
+        Some(true)
+    );
+    sqlx::query(
+        "UPDATE pubsub_subscriptions SET digest=TRUE, digest_frequency=1000 WHERE node_id=$1",
+    )
+    .bind(node)
+    .execute(&mut *transaction)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO pubsub_digest_queue(id,subscription_node_id,subscriber_jid,event_xml,deliver_after) \
+         SELECT gen_random_uuid(),$1,$2,'<event/>',now()+interval '1 hour' \
+           FROM pg_catalog.generate_series(1,999)",
+    )
+    .bind(node)
+    .bind(&subscriber)
+    .execute(&mut *transaction)
+    .await
+    .unwrap();
+    // The thousandth row fits; the next one, on every path, does not.
+    let legacy = "SELECT northstar_pubsub_digest_enqueue($1,$2,'<event/>',1000)";
+    for expected in [Some(true), Some(false)] {
+        let enqueued: Option<bool> = sqlx::query_scalar(legacy)
+            .bind(node)
+            .bind(&subscriber)
+            .fetch_one(&mut *transaction)
+            .await
+            .unwrap();
+        assert_eq!(enqueued, expected);
+    }
+    let snapshot: Option<bool> = sqlx::query_scalar(
+        "SELECT northstar_pubsub_digest_snapshot_enqueue($1,$2,$3,'<event/>',1000,ARRAY['online'])",
+    )
+    .bind(Uuid::new_v4())
+    .bind(node)
+    .bind(&subscriber)
+    .fetch_one(&mut *transaction)
+    .await
+    .unwrap();
+    assert_eq!(snapshot, Some(false));
+    assert_eq!(queued_digests(&mut transaction, node).await, 1000);
+    // Malformed input is refused.
+    let empty: Option<bool> =
+        sqlx::query_scalar("SELECT northstar_pubsub_digest_enqueue($1,$2,'',1000)")
+            .bind(node)
+            .bind(&subscriber)
+            .fetch_one(&mut *transaction)
+            .await
+            .unwrap();
+    assert_eq!(empty, None);
+    transaction.rollback().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires TEST_DATABASE_URL pointing to an isolated PostgreSQL database"]
+async fn pubsub_digest_release_and_acknowledge_touch_only_claimed_rows() {
+    let pool = crate::support::operation_mutation_pool().await;
+    let mut transaction = pool.begin().await.unwrap();
+    sqlx::query("DELETE FROM pubsub_digest_queue")
+        .execute(&mut *transaction)
+        .await
+        .unwrap();
+    let node = Uuid::new_v4();
+    create_node(&mut transaction, node, &bare("claim-owner"), "open").await;
+    let subscriber = format!("{}/a", bare("claim-subscriber"));
+    let ids: Vec<Uuid> = sqlx::query_scalar(
+        "INSERT INTO pubsub_digest_queue(id,subscription_node_id,subscriber_jid,event_xml,deliver_after) \
+         SELECT gen_random_uuid(),$1,$2,'<event/>',now()-interval '1 minute' \
+           FROM pg_catalog.generate_series(1,3) RETURNING id",
+    )
+    .bind(node)
+    .bind(&subscriber)
+    .fetch_all(&mut *transaction)
+    .await
+    .unwrap();
+
+    for (sql, expected) in [
+        (
+            "SELECT northstar_pubsub_digests_acknowledge($1)",
+            Some(0_i64),
+        ),
+        ("SELECT northstar_pubsub_digests_release($1)", Some(0)),
+    ] {
+        let touched: Option<i64> = sqlx::query_scalar(sql)
+            .bind(&ids)
+            .fetch_one(&mut *transaction)
+            .await
+            .unwrap();
+        assert_eq!(touched, expected, "{sql} acted on unclaimed digests");
+    }
+    let empty: Option<i64> =
+        sqlx::query_scalar("SELECT northstar_pubsub_digests_acknowledge('{}')")
+            .fetch_one(&mut *transaction)
+            .await
+            .unwrap();
+    assert_eq!(empty, None);
+    let refused: i64 =
+        sqlx::query_scalar("SELECT pg_catalog.count(*) FROM northstar_pubsub_digests_claim(0)")
+            .fetch_one(&mut *transaction)
+            .await
+            .unwrap();
+    assert_eq!(refused, 0);
+    assert_eq!(queued_digests(&mut transaction, node).await, 3);
+
+    let claimed: Vec<Uuid> =
+        sqlx::query_scalar("SELECT digest_id FROM northstar_pubsub_digests_claim(2)")
+            .fetch_all(&mut *transaction)
+            .await
+            .unwrap();
+    assert_eq!(claimed.len(), 2);
+    let released: Option<i64> = sqlx::query_scalar("SELECT northstar_pubsub_digests_release($1)")
+        .bind(&ids)
+        .fetch_one(&mut *transaction)
+        .await
+        .unwrap();
+    assert_eq!(released, Some(2));
+    let claimed: Vec<Uuid> =
+        sqlx::query_scalar("SELECT digest_id FROM northstar_pubsub_digests_claim(1)")
+            .fetch_all(&mut *transaction)
+            .await
+            .unwrap();
+    assert_eq!(claimed.len(), 1);
+    let acknowledged: Option<i64> =
+        sqlx::query_scalar("SELECT northstar_pubsub_digests_acknowledge($1)")
+            .bind(&ids)
+            .fetch_one(&mut *transaction)
+            .await
+            .unwrap();
+    assert_eq!(acknowledged, Some(1));
+    assert_eq!(queued_digests(&mut transaction, node).await, 2);
+    transaction.rollback().await.unwrap();
+}

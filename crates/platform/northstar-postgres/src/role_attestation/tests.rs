@@ -971,6 +971,34 @@ fn embedded_capability_manifest_is_complete_and_partitioned() {
         })
         .expect("audit log append capability is absent");
     assert_eq!(workloads[index], "runtime");
+    // Migration 0228: the PubSub affiliation, subscription and digest queue
+    // capabilities.
+    for (signature, expected) in [
+        ("northstar_pubsub_subscription_lock(uuid,text)", "runtime"),
+        ("northstar_pubsub_subscriptions_lock_bare(uuid,text)", "runtime"),
+        ("northstar_pubsub_affiliations_apply(uuid,text,text[],text[],timestamptz)", "runtime"),
+        ("northstar_pubsub_subscription_resolve(uuid,text,text,text,bool,timestamptz)", "runtime"),
+        ("northstar_pubsub_subscriptions_owner_set(uuid,text,text[],text[],text[],timestamptz)", "runtime"),
+        ("northstar_pubsub_subscribe(uuid,text,text,text,text,int8,text,bool,bool,bool,int4,timestamptz,bool,text[],text,int4,timestamptz)", "runtime"),
+        ("northstar_pubsub_subscription_options_set(uuid,text,text,text,text,bool,bool,int4,timestamptz,bool,text[],text,int4,timestamptz)", "runtime"),
+        ("northstar_pubsub_unsubscribe(uuid,text,text,text,timestamptz)", "runtime"),
+        ("northstar_pubsub_subscriptions_cleanup_expired(int4)", "runtime"),
+        ("northstar_pubsub_whitelist_subscriptions_revoke(uuid,text)", "runtime"),
+        ("northstar_pubsub_account_subscriptions_release(uuid,text,text,uuid,text,int8,bytea)", "runtime"),
+        ("northstar_pubsub_digest_within_limits(uuid,text,int8)", "private"),
+        ("northstar_pubsub_digest_snapshot_enqueue(uuid,uuid,text,text,int4,text[])", "runtime"),
+        ("northstar_pubsub_digest_enqueue(uuid,text,text,int4)", "runtime"),
+        ("northstar_pubsub_digest_replay_enqueue(uuid,text,text,int4,text,text)", "runtime"),
+        ("northstar_pubsub_digests_claim(int4)", "runtime"),
+        ("northstar_pubsub_digests_release(uuid[])", "runtime"),
+        ("northstar_pubsub_digests_acknowledge(uuid[])", "runtime"),
+    ] {
+        let index = signatures
+            .iter()
+            .position(|candidate| candidate == signature)
+            .unwrap_or_else(|| panic!("PubSub subscription capability {signature} is absent"));
+        assert_eq!(workloads[index], expected);
+    }
     for retired in [
         "northstar_offline_messages_clear()",
         "northstar_personal_archive_lock_table_share()",
@@ -1119,6 +1147,11 @@ fn embedded_runtime_relation_manifest_is_complete_and_exact() {
             [true, false, false, false],
             "0078",
         ),
+        // Migration 0228: PubSub affiliations, subscriptions and the digest
+        // queue are SELECT-only.
+        ("pubsub_affiliations", [true, false, false, false], "0014"),
+        ("pubsub_subscriptions", [true, false, false, false], "0014"),
+        ("pubsub_digest_queue", [true, false, false, false], "0038"),
         // Migration 0218: actor states, challenges and issue windows are SELECT-only.
         ("abuse_actor_states", [true, false, false, false], "0047"),
         ("abuse_pow_challenges", [true, false, false, false], "0047"),
@@ -1396,8 +1429,8 @@ fn embedded_migration_ledger_is_complete_and_preserves_intentional_gaps() {
     // The ledger has one intentional historical gap (0021).  Keep this
     // assertion exact so adding a migration requires reviewing both the
     // embedded capability manifest and its attestation expectation.
-    assert_eq!(manifest.versions.last(), Some(&227));
-    assert_eq!(manifest.versions.len(), 226);
+    assert_eq!(manifest.versions.last(), Some(&228));
+    assert_eq!(manifest.versions.len(), 227);
     assert!(!manifest.versions.contains(&21));
     assert!(manifest
         .checksum_hex

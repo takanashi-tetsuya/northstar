@@ -314,6 +314,7 @@ S34 後（[工程結構藍圖](engineering-structure.zh-TW.md) 5.30）：`Server
 - S75 後（5.71）：MIX 參與者一族 5 張表（參與者身分、參與者、訂閱、偏好、已登記暱稱）只經 typed capability 寫入與加鎖；MIX 剩下 `mix_events`、投遞與 PAM。
 - S76 後（5.72）：PubSub 的節點、項目、collection 邊與重新導向只經 typed capability 寫入與加鎖，節點配額、儲存配額與子節點上限在 capability 內取得與 runtime 相同的鎖；下一片是 affiliations、subscriptions 與 digest queue，之後是事件 outbox。
 - S77 後（5.73）：`mix_events` 只經 typed capability 寫入與加鎖，改暱稱遵守已登記暱稱；MIX 剩下投遞與 PAM。
+- S78 後（5.74）：PubSub 的 affiliations、subscriptions 與 digest queue 只經 typed capability 寫入與加鎖，每帳號訂閱上限改以 bare JID 為鍵計數，節點訂閱上限、最後一位擁有者與 digest queue 上限在 capability 內取得與 runtime 相同的鎖；本任務的 PubSub 核心完成，事件 outbox 由並行任務處理。
 
 ## 5. 遷移順序
 
@@ -379,6 +380,7 @@ S34 後（[工程結構藍圖](engineering-structure.zh-TW.md) 5.30）：`Server
 | S75 資料庫角色分權：MIX 第二片（G） | 把 MIX 參與者、訂閱、偏好與已登記暱稱的寫入與加鎖讀取移到 typed capability，由函式在頻道鎖內強制人數上限、可見度、暱稱、封鎖、白名單與凍結狀態，並在暱稱鎖內檢查暱稱衝突 | migration 0214 新增函式並取代頻道設定函式，grant reconciliation 收回 runtime 對這 5 張表的寫入權限，全部節點一起升級；參與者 JID 由呼叫端傳入，欄位驗證與聯邦守衛仍在 runtime；角色 CI 與 db-it 有負向與並行測試；全部門禁與完整 CI 通過。已完成（WP-931，見[工程結構藍圖](engineering-structure.zh-TW.md) 5.71） |
 | S76 資料庫角色分權：PubSub 核心第一片（G） | 把 PubSub 節點、項目、collection 邊與重新導向的寫入與加鎖讀取移到 typed capability，由函式在 runtime 相同的鎖下強制節點與儲存配額、collection 子節點上限，以及發佈模型、payload 大小、`max_items` 裁剪、collection 擁有者與關聯政策 | migration 0215 只新增函式，grant reconciliation 收回 runtime 對這四張表的寫入權限，全部節點一起升級；配額上限仍由呼叫端傳入；角色 CI 與 db-it 有負向與 `lock_timeout` 測試；全部門禁與完整 CI 通過。已完成（WP-919，見[工程結構藍圖](engineering-structure.zh-TW.md) 5.72） |
 | S77 資料庫角色分權：MIX 第三片（G） | 把 MIX 頻道事件的寫入與加鎖讀取移到 typed capability，由函式在頻道列鎖內推導發布者、修剪訊息歷史與目前狀態項目、限制 presence 只作用於參與者自己的項目並重驗訊息撤回規則；改暱稱遵守已登記暱稱 | migration 0220 新增函式並取代改暱稱函式，grant reconciliation 收回 runtime 對 `mix_events` 的寫入權限，全部節點一起升級；發布的角色檢查、presence 取捨與 payload 仍在 runtime；角色 CI 與 db-it 有負向、鎖等待與 SKIP LOCKED 測試；全部門禁與完整 CI 通過 |
+| S78 資料庫角色分權：PubSub 核心第二片（G） | 把 PubSub affiliations、subscriptions 與 digest queue 的寫入與加鎖讀取移到 typed capability，由函式只讓訂閱者替自己訂閱、只讓擁有者核准待審訂閱與變更 affiliation，並在 runtime 相同的鎖下強制每帳號與每節點訂閱上限、最後一位擁有者與 digest queue 上限 | migration 0228 只新增函式，grant reconciliation 收回 runtime 對這三張表的寫入權限，全部節點一起升級；每帳號訂閱上限、本機網域與 digest 快照的收件者與內容仍由呼叫端傳入；角色 CI 與 db-it 有負向與 `lock_timeout` 測試；全部門禁與 PubSub federation shard 在本機通過 |
 
 與其他計劃的關係：模組化執行計劃的 C1（PubSub）與 C2（MAM）是語義上的重構，在對應上下文搬進新 crate 後於新
 結構中進行；D1 由 S18 與 S30 吸收；R1–R3 不受影響。

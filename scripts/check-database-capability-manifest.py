@@ -122,6 +122,7 @@ MIGRATIONS = {
     "0225": ROOT / "migrations/0225_pubsub_outbox_capabilities.sql",
     "0226": ROOT / "migrations/0226_s2s_outbox_capabilities.sql",
     "0227": ROOT / "migrations/0227_admin_runtime_setting_capabilities.sql",
+    "0228": ROOT / "migrations/0228_pubsub_subscription_capabilities.sql",
     "0189": ROOT / "migrations/0189_admin_service_message_claim_purge_index.sql",
 }
 
@@ -254,7 +255,7 @@ REPLACEMENT_HARDENING_SUCCESSORS = {
 
 ROW = re.compile(
     r"^\s*\('([^']+\([^']*\))','(runtime|storage|command|private)',"
-    r"'(baseline-0111|0112|0113|0114|0126|0127|0128|0131|0144|0145|0146|0149|0150|0151|0153|0154|0155|0156|0157|0161|0162|0170|0171|0173|0174|0175|0176|0177|0178|0179|0180|0181|0182|0183|0184|0185|0187|0188|0193|0194|0196|0197|0198|0200|0201|0202|0203|0204|0206|0208|0209|0210|0211|0212|0213|0214|0215|0216|0217|0218|0219|0220|0221|0222|0223|0224|0225|0226|0227)'\)[,;]\s*$",
+    r"'(baseline-0111|0112|0113|0114|0126|0127|0128|0131|0144|0145|0146|0149|0150|0151|0153|0154|0155|0156|0157|0161|0162|0170|0171|0173|0174|0175|0176|0177|0178|0179|0180|0181|0182|0183|0184|0185|0187|0188|0193|0194|0196|0197|0198|0200|0201|0202|0203|0204|0206|0208|0209|0210|0211|0212|0213|0214|0215|0216|0217|0218|0219|0220|0221|0222|0223|0224|0225|0226|0227|0228)'\)[,;]\s*$",
     re.MULTILINE,
 )
 RELATION_ROW = re.compile(
@@ -1086,7 +1087,7 @@ by_workload = {
 }
 by_origin = {
     origin: {signature for signature, _, row_origin in rows if row_origin == origin}
-    for origin in ("baseline-0111", "0112", "0113", "0114", "0126", "0127", "0128", "0131", "0144", "0145", "0146", "0149", "0150", "0151", "0153", "0154", "0155", "0156", "0157", "0161", "0162", "0170", "0171", "0173", "0174", "0175", "0176", "0177", "0178", "0179", "0180", "0181", "0182", "0183", "0184", "0185", "0187", "0188", "0193", "0194", "0196", "0197", "0198", "0200", "0201", "0202", "0203", "0204", "0206", "0208", "0209", "0210", "0211", "0212", "0213", "0214", "0215", "0216", "0217", "0218", "0219", "0220", "0221", "0222", "0223", "0224", "0225", "0226", "0227")
+    for origin in ("baseline-0111", "0112", "0113", "0114", "0126", "0127", "0128", "0131", "0144", "0145", "0146", "0149", "0150", "0151", "0153", "0154", "0155", "0156", "0157", "0161", "0162", "0170", "0171", "0173", "0174", "0175", "0176", "0177", "0178", "0179", "0180", "0181", "0182", "0183", "0184", "0185", "0187", "0188", "0193", "0194", "0196", "0197", "0198", "0200", "0201", "0202", "0203", "0204", "0206", "0208", "0209", "0210", "0211", "0212", "0213", "0214", "0215", "0216", "0217", "0218", "0219", "0220", "0221", "0222", "0223", "0224", "0225", "0226", "0227", "0228")
 }
 
 # The table's CHECK constraint is what a live database enforces, so it must
@@ -1949,6 +1950,37 @@ AUDIT_LOG_CAPABILITIES = {
 require_exact("audit log capability introduction", by_origin["0224"], AUDIT_LOG_CAPABILITIES)
 if not AUDIT_LOG_CAPABILITIES <= by_workload["runtime"]:
     fail("audit log capabilities must remain in the runtime capability partition")
+# Migration 0228: PubSub core slice two.  Runtime keeps SELECT on
+# pubsub_affiliations, pubsub_subscriptions and pubsub_digest_queue and writes
+# or row-locks them only through these capabilities.  The digest queue limit
+# check is private to the enqueue capabilities.
+PUBSUB_SUBSCRIPTION_PRIVATE = {
+    "northstar_pubsub_digest_within_limits(uuid,text,int8)",
+}
+PUBSUB_SUBSCRIPTION_CAPABILITIES = PUBSUB_SUBSCRIPTION_PRIVATE | {
+    "northstar_pubsub_subscription_lock(uuid,text)",
+    "northstar_pubsub_subscriptions_lock_bare(uuid,text)",
+    "northstar_pubsub_affiliations_apply(uuid,text,text[],text[],timestamptz)",
+    "northstar_pubsub_subscription_resolve(uuid,text,text,text,bool,timestamptz)",
+    "northstar_pubsub_subscriptions_owner_set(uuid,text,text[],text[],text[],timestamptz)",
+    "northstar_pubsub_subscribe(uuid,text,text,text,text,int8,text,bool,bool,bool,int4,timestamptz,bool,text[],text,int4,timestamptz)",
+    "northstar_pubsub_subscription_options_set(uuid,text,text,text,text,bool,bool,int4,timestamptz,bool,text[],text,int4,timestamptz)",
+    "northstar_pubsub_unsubscribe(uuid,text,text,text,timestamptz)",
+    "northstar_pubsub_subscriptions_cleanup_expired(int4)",
+    "northstar_pubsub_whitelist_subscriptions_revoke(uuid,text)",
+    "northstar_pubsub_account_subscriptions_release(uuid,text,text,uuid,text,int8,bytea)",
+    "northstar_pubsub_digest_snapshot_enqueue(uuid,uuid,text,text,int4,text[])",
+    "northstar_pubsub_digest_enqueue(uuid,text,text,int4)",
+    "northstar_pubsub_digest_replay_enqueue(uuid,text,text,int4,text,text)",
+    "northstar_pubsub_digests_claim(int4)",
+    "northstar_pubsub_digests_release(uuid[])",
+    "northstar_pubsub_digests_acknowledge(uuid[])",
+}
+require_exact("PubSub subscription capability introduction", by_origin["0228"], PUBSUB_SUBSCRIPTION_CAPABILITIES)
+if not PUBSUB_SUBSCRIPTION_PRIVATE <= by_workload["private"]:
+    fail("the PubSub digest queue limit check must remain private")
+if not PUBSUB_SUBSCRIPTION_CAPABILITIES - PUBSUB_SUBSCRIPTION_PRIVATE <= by_workload["runtime"]:
+    fail("PubSub subscription capabilities must remain in the runtime capability partition")
 
 # Migration 0227: deployment control slice one.  Runtime keeps SELECT on
 # admin_runtime_settings; startup seeding and the REST island-mode route
@@ -2293,6 +2325,11 @@ for relation_name, expected_acl in {
     "audit_log": (True, False, False, False),
     # Migration 0227: administrator runtime settings are SELECT-only.
     "admin_runtime_settings": (True, False, False, False),
+    # Migration 0228: PubSub affiliations, subscriptions and the digest
+    # queue are SELECT-only.
+    "pubsub_affiliations": (True, False, False, False),
+    "pubsub_subscriptions": (True, False, False, False),
+    "pubsub_digest_queue": (True, False, False, False),
 }.items():
     if relation_manifest.get(relation_name, ())[:4] != expected_acl:
         fail(f"least-privilege runtime ACL drifted for {relation_name}")

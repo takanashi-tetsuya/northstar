@@ -7,33 +7,18 @@ use super::*;
 async fn digest_idle_preflight_preserves_leases_and_authority_errors() {
     let url = std::env::var("TEST_DATABASE_URL")
         .expect("set TEST_DATABASE_URL to an isolated PostgreSQL database");
-    // One connection owns this entire temporary namespace. Pin every
-    // replacement connection too: losing the temporary table must fail
-    // instead of falling back to a persistent application relation.
+    // Claims run through the migrated capability, so the fixture uses the
+    // real queue of this isolated schema on one connection.
     let pool = sqlx::postgres::PgPoolOptions::new()
         .max_connections(1)
-        .after_connect(|connection, _| {
-            Box::pin(async move {
-                sqlx::query("SET search_path TO pg_temp, pg_catalog")
-                    .execute(connection)
-                    .await?;
-                Ok(())
-            })
-        })
         .connect(&url)
         .await
         .unwrap();
-    sqlx::query(
-        "CREATE TEMP TABLE pubsub_digest_queue (
-            id UUID PRIMARY KEY, subscription_node_id UUID NOT NULL,
-            subscriber_jid TEXT NOT NULL, event_xml TEXT NOT NULL,
-            show_values TEXT[], deliver_after TIMESTAMPTZ NOT NULL,
-            claimed_until TIMESTAMPTZ
-        )",
-    )
-    .execute(&pool)
-    .await
-    .unwrap();
+    crate::support::migrate(&pool).await.unwrap();
+    sqlx::query("DELETE FROM pubsub_digest_queue")
+        .execute(&pool)
+        .await
+        .unwrap();
     assert!(claim_due_pubsub_digests(&pool, 10)
         .await
         .unwrap()
@@ -91,16 +76,14 @@ async fn digest_idle_preflight_preserves_leases_and_authority_errors() {
     assert_eq!(newly_due.len(), 1);
     assert_eq!(newly_due[0].ids, vec![future]);
 
-    // Use a built-in read-only role on this temporary relation. Empty
-    // queues must still reject lost UPDATE authority. RESET precedes
-    // assertions so the connection never retains the borrowed role.
-    sqlx::query("TRUNCATE pubsub_digest_queue")
+    // Use a built-in read-only role without EXECUTE on the claim
+    // capability. Empty queues must still reject lost claim authority.
+    // RESET precedes assertions so the connection never retains the
+    // borrowed role.
+    sqlx::query("DELETE FROM pubsub_digest_queue")
         .execute(&pool)
         .await
         .unwrap();
-    // Production uses a persistent table. This temporary-only fixture
-    // checks the explicit mode guard, not PostgreSQL's separate allowance
-    // for writes to temporary tables in read-only transactions.
     sqlx::query("SET default_transaction_read_only = on")
         .execute(&pool)
         .await
@@ -118,23 +101,14 @@ async fn digest_idle_preflight_preserves_leases_and_authority_errors() {
         .await
         .unwrap()
         .is_empty());
-    sqlx::query("GRANT SELECT ON pubsub_digest_queue TO pg_read_all_data")
-        .execute(&pool)
-        .await
-        .unwrap();
     sqlx::query("SET ROLE pg_read_all_data")
         .execute(&pool)
         .await
         .unwrap();
     let denied = claim_due_pubsub_digests(&pool, 10).await;
     sqlx::query("RESET ROLE").execute(&pool).await.unwrap();
-    assert!(denied.unwrap_err().to_string().contains("UPDATE authority"));
+    assert!(denied.unwrap_err().to_string().contains("claim authority"));
 
-    sqlx::query("DROP TABLE pubsub_digest_queue")
-        .execute(&pool)
-        .await
-        .unwrap();
-    assert!(claim_due_pubsub_digests(&pool, 10).await.is_err());
     let held = pool.acquire().await.unwrap();
     let busy = tokio::time::timeout(Duration::from_secs(4), claim_due_pubsub_digests(&pool, 10))
         .await

@@ -136,6 +136,21 @@ pub(super) async fn lock_node(
         .map_err(Into::into)
 }
 
+/// Lock one subscription row FOR UPDATE through its capability. Every
+/// subscription writer also holds the node row lock first.
+pub(super) async fn lock_subscription(
+    transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    node_id: Uuid,
+    jid: &str,
+) -> Result<Option<String>> {
+    sqlx::query_scalar::<_, Option<String>>("SELECT northstar_pubsub_subscription_lock($1,$2)")
+        .bind(node_id)
+        .bind(jid)
+        .fetch_one(&mut **transaction)
+        .await
+        .map_err(Into::into)
+}
+
 /// Lock one node row FOR UPDATE by name through its capability.
 pub(super) async fn lock_node_by_name(
     transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,

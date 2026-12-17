@@ -1657,6 +1657,13 @@ it: it removes the runtime's writes on `admin_runtime_settings`, so an older
 node fails to start (it seeds the settings at startup) and fails runtime
 setting changes with `42501`. Upgrade every node together.
 
+[Migration `0228`](../migrations/0228_pubsub_subscription_capabilities.sql)
+changes no data and adds functions only. Run exact grant reconciliation right
+after it: it removes the runtime's writes on `pubsub_affiliations`,
+`pubsub_subscriptions` and `pubsub_digest_queue`, so an older node fails
+PubSub subscriptions, affiliation changes, digest delivery and expired
+subscription cleanup with `42501`. Upgrade every node together.
+
 [Migration `0215`](../migrations/0215_pubsub_node_capabilities.sql)
 changes no data and adds functions only. Run exact grant reconciliation right
 after it: it removes the runtime's writes on `pubsub_nodes`, `pubsub_items`,

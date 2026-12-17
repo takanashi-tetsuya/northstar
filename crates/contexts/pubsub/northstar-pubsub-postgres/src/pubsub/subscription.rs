@@ -157,6 +157,7 @@ pub async fn resolve_pending_subscription_with_renderer(
         transaction.rollback().await?;
         return Ok(SubscriptionAuthorizationOutcome::Forbidden);
     }
+    lock_subscription(&mut transaction, node_id, &subscriber_jid).await?;
     let event_time = locked_event_time(&mut transaction).await?;
     let current = sqlx::query(
         "SELECT n.node,s.jid,s.state,s.subid,s.deliver,s.digest,s.digest_frequency,
@@ -164,8 +165,7 @@ pub async fn resolve_pending_subscription_with_renderer(
            FROM pubsub_subscriptions s
            JOIN pubsub_nodes n ON n.id=s.node_id
           WHERE s.node_id = $1 AND s.jid = $2
-            AND (s.expire IS NULL OR s.expire > $3)
-          FOR UPDATE OF s",
+            AND (s.expire IS NULL OR s.expire > $3)",
     )
     .bind(node_id)
     .bind(&subscriber_jid)
@@ -198,39 +198,22 @@ pub async fn resolve_pending_subscription_with_renderer(
             transaction.rollback().await?;
             return Ok(SubscriptionAuthorizationOutcome::Forbidden);
         }
-        sqlx::query(
-            "UPDATE pubsub_subscriptions
-                SET state = 'subscribed', updated_at = $4
-              WHERE node_id = $1 AND jid = $2 AND state = 'pending' AND subid = $3",
-        )
-        .bind(node_id)
-        .bind(&subscriber_jid)
-        .bind(expected_subid)
-        .bind(event_time)
-        .execute(&mut *transaction)
-        .await?;
         subscription.state = "subscribed".to_owned();
     } else {
-        sqlx::query(
-            "DELETE FROM pubsub_digest_queue
-              WHERE subscription_node_id = $1
-                AND subscriber_jid = $2
-                AND source_delivery_id IS NULL",
-        )
-        .bind(node_id)
-        .bind(&subscriber_jid)
-        .execute(&mut *transaction)
-        .await?;
-        sqlx::query(
-            "DELETE FROM pubsub_subscriptions
-              WHERE node_id = $1 AND jid = $2 AND state = 'pending' AND subid = $3",
-        )
-        .bind(node_id)
-        .bind(&subscriber_jid)
-        .bind(expected_subid)
-        .execute(&mut *transaction)
-        .await?;
         subscription.state = "none".to_owned();
+    }
+    let resolved: Option<bool> =
+        sqlx::query_scalar("SELECT northstar_pubsub_subscription_resolve($1,$2,$3,$4,$5,$6)")
+            .bind(node_id)
+            .bind(&requester)
+            .bind(&subscriber_jid)
+            .bind(expected_subid)
+            .bind(allow)
+            .bind(event_time)
+            .fetch_one(&mut *transaction)
+            .await?;
+    if resolved != Some(true) {
+        anyhow::bail!("PubSub subscription authorization was refused after its prechecks passed");
     }
     let node = get_node_by_id_in_transaction(&mut transaction, node_id)
         .await?
@@ -290,18 +273,6 @@ pub async fn set_subscriptions_with_renderer(
         .await?
         .expect("locked PubSub node disappeared during owner subscription update");
     let event_time = locked_event_time(&mut transaction).await?;
-    sqlx::query(
-        "DELETE FROM pubsub_digest_queue q USING pubsub_subscriptions s WHERE s.node_id = $1 AND s.expire <= $2 AND q.subscription_node_id = s.node_id AND q.subscriber_jid = s.jid AND q.source_delivery_id IS NULL",
-    )
-    .bind(node_id)
-    .bind(event_time)
-    .execute(&mut *transaction)
-    .await?;
-    sqlx::query("DELETE FROM pubsub_subscriptions WHERE node_id = $1 AND expire <= $2")
-        .bind(node_id)
-        .bind(event_time)
-        .execute(&mut *transaction)
-        .await?;
     for (jid, state, _) in &changes {
         if *state == "none" {
             continue;
@@ -323,11 +294,16 @@ pub async fn set_subscriptions_with_renderer(
             return Ok(SetSubscriptionsOutcome::Forbidden);
         }
     }
-    let current_count: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM pubsub_subscriptions WHERE node_id = $1")
-            .bind(node_id)
-            .fetch_one(&mut *transaction)
-            .await?;
+    // Expired leases are dropped by the capability before it applies the
+    // batch, so they count toward neither limit nor transition.
+    let current_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM pubsub_subscriptions
+          WHERE node_id = $1 AND (expire IS NULL OR expire > $2)",
+    )
+    .bind(node_id)
+    .bind(event_time)
+    .fetch_one(&mut *transaction)
+    .await?;
     let additions = changes
         .iter()
         .filter(|(_, state, _)| *state != "none")
@@ -337,10 +313,12 @@ pub async fn set_subscriptions_with_renderer(
         .map(|(jid, _, _)| jid.clone())
         .collect::<Vec<_>>();
     let existing_changed: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM pubsub_subscriptions WHERE node_id = $1 AND jid = ANY($2)",
+        "SELECT COUNT(*) FROM pubsub_subscriptions
+          WHERE node_id = $1 AND jid = ANY($2) AND (expire IS NULL OR expire > $3)",
     )
     .bind(node_id)
     .bind(&changed_jids)
+    .bind(event_time)
     .fetch_one(&mut *transaction)
     .await?;
     if current_count + additions - existing_changed > 10_000 {
@@ -350,10 +328,12 @@ pub async fn set_subscriptions_with_renderer(
     for (jid, _, expected_subid) in &changes {
         if let Some(expected_subid) = expected_subid {
             let actual: Option<String> = sqlx::query_scalar(
-                "SELECT subid FROM pubsub_subscriptions WHERE node_id = $1 AND jid = $2",
+                "SELECT subid FROM pubsub_subscriptions
+                  WHERE node_id = $1 AND jid = $2 AND (expire IS NULL OR expire > $3)",
             )
             .bind(node_id)
             .bind(jid)
+            .bind(event_time)
             .fetch_optional(&mut *transaction)
             .await?;
             if actual.as_deref() != Some(*expected_subid) {
@@ -363,59 +343,67 @@ pub async fn set_subscriptions_with_renderer(
         }
     }
     let mut transitions = Vec::with_capacity(changes.len());
-    let mut rendered_transitions = Vec::with_capacity(changes.len());
+    // Per change: the SubID passed to the capability, and either the removed
+    // subscription to render or whether the written row is rendered.
+    let mut subids = Vec::with_capacity(changes.len());
+    let mut removed = Vec::with_capacity(changes.len());
+    let mut written = Vec::with_capacity(changes.len());
     for (jid, state, _) in &changes {
-        if *state == "none" {
-            let previous = sqlx::query("SELECT n.node,s.jid,s.state,s.subid,s.deliver,s.digest,s.digest_frequency,s.expire,s.include_body,s.show_values,s.subscription_type,s.subscription_depth FROM pubsub_subscriptions s JOIN pubsub_nodes n ON n.id=s.node_id WHERE s.node_id=$1 AND s.jid=$2 FOR UPDATE OF s")
-                .bind(node_id)
-                .bind(jid)
-                .fetch_optional(&mut *transaction)
-                .await?;
-            let removed: Option<String> = sqlx::query_scalar(
-                "DELETE FROM pubsub_subscriptions WHERE node_id = $1 AND jid = $2 RETURNING subid",
-            )
+        lock_subscription(&mut transaction, node_id, jid).await?;
+        let previous = sqlx::query("SELECT n.node,s.jid,s.state,s.subid,s.deliver,s.digest,s.digest_frequency,s.expire,s.include_body,s.show_values,s.subscription_type,s.subscription_depth FROM pubsub_subscriptions s JOIN pubsub_nodes n ON n.id=s.node_id WHERE s.node_id=$1 AND s.jid=$2 AND (s.expire IS NULL OR s.expire > $3)")
             .bind(node_id)
             .bind(jid)
+            .bind(event_time)
             .fetch_optional(&mut *transaction)
+            .await?
+            .map(|row| row_to_subscription(&row));
+        if *state == "none" {
+            subids.push(None);
+            written.push(false);
+            removed.push(previous.map(|mut subscription| {
+                transitions.push((jid.clone(), (*state).to_owned(), subscription.subid.clone()));
+                subscription.state = "none".to_owned();
+                subscription
+            }));
+            continue;
+        }
+        removed.push(None);
+        if let Some(previous) = previous.as_ref().filter(|row| row.state == *state) {
+            subids.push(Some(previous.subid.clone()));
+            written.push(false);
+            continue;
+        }
+        let planned_subid = expected_transitions
+            .and_then(|expected| expected.iter().find(|(candidate, _, _)| candidate == jid))
+            .map(|(_, _, subid)| subid.clone())
+            .unwrap_or_else(|| renderer.new_event_id().to_string());
+        let subid = previous.map_or(planned_subid.clone(), |row| row.subid);
+        transitions.push((jid.clone(), (*state).to_owned(), subid));
+        subids.push(Some(planned_subid));
+        written.push(true);
+    }
+    let states = changes
+        .iter()
+        .map(|(_, state, _)| (*state).to_owned())
+        .collect::<Vec<_>>();
+    let applied: Option<bool> =
+        sqlx::query_scalar("SELECT northstar_pubsub_subscriptions_owner_set($1,$2,$3,$4,$5,$6)")
+            .bind(node_id)
+            .bind(&requester)
+            .bind(&changed_jids)
+            .bind(&states)
+            .bind(&subids)
+            .bind(event_time)
+            .fetch_one(&mut *transaction)
             .await?;
-            if let Some(subid) = removed {
-                sqlx::query("DELETE FROM pubsub_digest_queue WHERE subscription_node_id = $1 AND subscriber_jid = $2 AND source_delivery_id IS NULL")
-                    .bind(node_id)
-                    .bind(jid)
-                    .execute(&mut *transaction)
-                    .await?;
-                transitions.push((jid.clone(), (*state).to_owned(), subid));
-                if let Some(previous) = previous {
-                    let mut subscription = row_to_subscription(&previous);
-                    subscription.state = "none".to_owned();
-                    rendered_transitions.push(subscription);
-                }
-            }
-        } else {
-            let previous = sqlx::query("SELECT n.node,s.jid,s.state,s.subid,s.deliver,s.digest,s.digest_frequency,s.expire,s.include_body,s.show_values,s.subscription_type,s.subscription_depth FROM pubsub_subscriptions s JOIN pubsub_nodes n ON n.id=s.node_id WHERE s.node_id=$1 AND s.jid=$2 FOR UPDATE OF s")
-                .bind(node_id)
-                .bind(jid)
-                .fetch_optional(&mut *transaction)
-                .await?;
-            if previous
-                .as_ref()
-                .is_some_and(|row| row.get::<String, _>("state") == *state)
-            {
-                continue;
-            }
-            let planned_subid = expected_transitions
-                .and_then(|expected| expected.iter().find(|(candidate, _, _)| candidate == jid))
-                .map(|(_, _, subid)| subid.clone())
-                .unwrap_or_else(|| renderer.new_event_id().to_string());
-            let subid: String = sqlx::query_scalar("INSERT INTO pubsub_subscriptions (node_id, jid, state, subid, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $5) ON CONFLICT (node_id, jid) DO UPDATE SET state = EXCLUDED.state, updated_at = EXCLUDED.updated_at RETURNING subid")
-                .bind(node_id)
-                .bind(jid)
-                .bind(state)
-                .bind(planned_subid)
-                .bind(event_time)
-                .fetch_one(&mut *transaction)
-                .await?;
-            transitions.push((jid.clone(), (*state).to_owned(), subid));
+    if applied != Some(true) {
+        anyhow::bail!("PubSub owner subscription change was refused after its prechecks passed");
+    }
+    let mut rendered_transitions = Vec::with_capacity(changes.len());
+    for (((jid, _, _), removed), written) in changes.iter().zip(removed).zip(written) {
+        if let Some(subscription) = removed {
+            rendered_transitions.push(subscription);
+        } else if written {
             let row = sqlx::query("SELECT n.node,s.jid,s.state,s.subid,s.deliver,s.digest,s.digest_frequency,s.expire,s.include_body,s.show_values,s.subscription_type,s.subscription_depth FROM pubsub_subscriptions s JOIN pubsub_nodes n ON n.id=s.node_id WHERE s.node_id=$1 AND s.jid=$2")
                 .bind(node_id)
                 .bind(jid)
@@ -583,35 +571,12 @@ pub async fn set_subscription_limited_with_options(
 /// grow the database forever across restarts.
 pub async fn cleanup_expired_subscriptions(pool: &PgPool, limit: i64) -> Result<u64> {
     let mut transaction = begin_bounded_pubsub_mutation(pool).await?;
-    let limit = limit.clamp(1, 10_000);
-    sqlx::query(
-        "WITH expired AS (
-             SELECT node_id, jid FROM pubsub_subscriptions
-              WHERE expire <= NOW()
-              ORDER BY expire, node_id, jid
-              LIMIT $1 FOR UPDATE SKIP LOCKED
-         )
-         DELETE FROM pubsub_digest_queue q USING expired e
-          WHERE q.subscription_node_id = e.node_id AND q.subscriber_jid = e.jid
-            AND q.source_delivery_id IS NULL",
-    )
-    .bind(limit)
-    .execute(&mut *transaction)
-    .await?;
-    let deleted = sqlx::query(
-        "WITH expired AS (
-             SELECT node_id, jid FROM pubsub_subscriptions
-              WHERE expire <= NOW()
-              ORDER BY expire, node_id, jid
-              LIMIT $1 FOR UPDATE SKIP LOCKED
-         )
-         DELETE FROM pubsub_subscriptions s USING expired e
-          WHERE s.node_id = e.node_id AND s.jid = e.jid",
-    )
-    .bind(limit)
-    .execute(&mut *transaction)
-    .await?
-    .rows_affected();
+    let limit = limit.clamp(1, 10_000) as i32;
+    let deleted: Option<i64> =
+        sqlx::query_scalar("SELECT northstar_pubsub_subscriptions_cleanup_expired($1)")
+            .bind(limit)
+            .fetch_one(&mut *transaction)
+            .await?;
     transaction.commit().await?;
-    Ok(deleted)
+    Ok(deleted.unwrap_or(0).max(0) as u64)
 }

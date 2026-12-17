@@ -736,6 +736,17 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   audit row in the same call. Startup seeding can only insert missing settings
   or close registration. The runtime keeps only read access to the settings
   table. Upgrade every node together.
+- Move PubSub affiliations, subscriptions and the digest queue behind
+  database capabilities (migration 0228). A subscriber can subscribe,
+  reconfigure and unsubscribe only itself, only a node owner can approve a
+  pending subscription or change affiliations and other subscriptions, and a
+  node always keeps an owner. The per-account subscription limit is now
+  counted under a lock on the bare JID, so two resources of one account can
+  no longer pass the limit together. The node subscription limit and the
+  digest queue limits are checked under the same locks as the server, and
+  digests can be released or acknowledged only after they are claimed. The
+  runtime keeps only read access to the three tables. Upgrade every node
+  together.
 - Move PubSub node, item and collection writes and locked reads behind
   database capabilities (migration 0215). The functions enforce the creator's
   node and storage quotas under the same locks as the server, the node's item

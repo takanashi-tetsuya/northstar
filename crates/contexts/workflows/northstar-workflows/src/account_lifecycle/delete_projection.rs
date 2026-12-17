@@ -347,20 +347,33 @@ pub async fn delete_user_with_roster_locked_in_transaction<E: RosterTransactionE
         release_unaudited_test_pubsub_nodes(transaction, &account).await?;
     }
     // Digest rows deliberately are not coupled to a subscription FK because
-    // they are a durable delivery queue. Remove them explicitly before the
-    // subscription identity is removed, including resource subscriptions.
-    sqlx::query("DELETE FROM pubsub_digest_queue WHERE split_part(subscriber_jid, '/', 1) = $1")
+    // they are a durable delivery queue. The capability removes them before
+    // the subscription identity (resource subscriptions included), then the
+    // affiliations, under the same deletion authority; a node that loses its
+    // last owner there goes with the account.
+    if release_by_capability {
+        let fence = admin_fence.as_ref();
+        let released: Option<bool> = sqlx::query_scalar(
+            "SELECT northstar_pubsub_account_subscriptions_release($1,$2,$3,$4,$5,$6,$7)",
+        )
+        .bind(user_id)
         .bind(&account)
-        .execute(&mut **transaction)
+        .bind(fence.map(|fence| fence.claim_token))
+        .bind(fence.map(|fence| fence.actor_id))
+        .bind(fence.map(|fence| fence.actor_username))
+        .bind(fence.map(|fence| fence.actor_generation))
+        .bind(fence.map(|fence| fence.target_digest))
+        .fetch_one(&mut **transaction)
         .await?;
-    sqlx::query("DELETE FROM pubsub_subscriptions WHERE split_part(jid, '/', 1) = $1")
-        .bind(&account)
-        .execute(&mut **transaction)
-        .await?;
-    sqlx::query("DELETE FROM pubsub_affiliations WHERE jid = $1")
-        .bind(&account)
-        .execute(&mut **transaction)
-        .await?;
+        anyhow::ensure!(
+            released == Some(true),
+            "account deletion authority refused the PubSub subscription release"
+        );
+    }
+    #[cfg(any(test, feature = "test-support"))]
+    if !release_by_capability {
+        release_unaudited_test_pubsub_subscriptions(transaction, &account).await?;
+    }
     // Admission rows deliberately do not have a users FK: their canonical
     // actor/target scopes may name a remote principal, while their durable
     // archive, C2S, and S2S projections must survive ordinary retention.
@@ -537,6 +550,26 @@ async fn release_unaudited_test_pubsub_nodes(
     .bind(account)
     .execute(&mut **transaction)
     .await?;
+    Ok(())
+}
+
+#[cfg(any(test, feature = "test-support"))]
+async fn release_unaudited_test_pubsub_subscriptions(
+    transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    account: &str,
+) -> Result<()> {
+    sqlx::query("DELETE FROM pubsub_digest_queue WHERE split_part(subscriber_jid, '/', 1) = $1")
+        .bind(account)
+        .execute(&mut **transaction)
+        .await?;
+    sqlx::query("DELETE FROM pubsub_subscriptions WHERE split_part(jid, '/', 1) = $1")
+        .bind(account)
+        .execute(&mut **transaction)
+        .await?;
+    sqlx::query("DELETE FROM pubsub_affiliations WHERE jid = $1")
+        .bind(account)
+        .execute(&mut **transaction)
+        .await?;
     Ok(())
 }
 

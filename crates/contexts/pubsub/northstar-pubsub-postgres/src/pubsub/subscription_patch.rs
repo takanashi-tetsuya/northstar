@@ -25,8 +25,8 @@ async fn lock_subscription_row(
     node_id: Uuid,
     jid: &str,
 ) -> Result<Option<PubSubSubscription>> {
-    let sql = format!("{SUBSCRIPTION_ROW_SQL} FOR UPDATE OF s");
-    let row = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
+    lock_subscription(transaction, node_id, jid).await?;
+    let row = sqlx::query(SUBSCRIPTION_ROW_SQL)
         .bind(node_id)
         .bind(jid)
         .fetch_optional(&mut **transaction)
@@ -34,30 +34,37 @@ async fn lock_subscription_row(
     Ok(row.as_ref().map(row_to_subscription))
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn write_subscription_options(
     transaction: &mut Transaction<'_, Postgres>,
+    local_domain: &str,
     node_id: Uuid,
+    requester: &str,
     jid: &str,
     subid: &str,
     options: &CoreOptions,
     event_time: DateTime<Utc>,
 ) -> Result<bool> {
-    let result = sqlx::query("UPDATE pubsub_subscriptions SET deliver = $3, digest = $4, digest_frequency = $5, expire = $6, include_body = $7, show_values = $8, subscription_type = $9, subscription_depth = $10, updated_at = $12 WHERE node_id = $1 AND jid = $2 AND subid = $11")
-        .bind(node_id)
-        .bind(jid)
-        .bind(options.deliver)
-        .bind(options.digest)
-        .bind(options.digest_frequency)
-        .bind(options.expire)
-        .bind(options.include_body)
-        .bind(&options.show_values)
-        .bind(&options.subscription_type)
-        .bind(options.subscription_depth)
-        .bind(subid)
-        .bind(event_time)
-        .execute(&mut **transaction)
-        .await?;
-    Ok(result.rows_affected() == 1)
+    let written: Option<bool> = sqlx::query_scalar(
+        "SELECT northstar_pubsub_subscription_options_set($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)",
+    )
+    .bind(node_id)
+    .bind(requester)
+    .bind(jid)
+    .bind(subid)
+    .bind(local_domain)
+    .bind(options.deliver)
+    .bind(options.digest)
+    .bind(options.digest_frequency)
+    .bind(options.expire)
+    .bind(options.include_body)
+    .bind(&options.show_values)
+    .bind(&options.subscription_type)
+    .bind(options.subscription_depth)
+    .bind(event_time)
+    .fetch_one(&mut **transaction)
+    .await?;
+    Ok(written == Some(true))
 }
 
 /// Merge the submitted fields into the options of the locked subscription.
@@ -118,7 +125,9 @@ pub async fn patch_subscription_options_checked(
     if !patch.is_empty()
         && !write_subscription_options(
             &mut transaction,
+            local_domain,
             node_id,
+            &requester.to_string(),
             &jid,
             &current.subid,
             &merged,
@@ -313,8 +322,10 @@ async fn subscribe_locked(
             return Ok(PubSubSubscribeOutcome::PreconditionFailed);
         }
     }
+    // The per-account limit counts every resource of the bare JID, so the
+    // lock that serializes it is keyed on the bare JID, as the capability's.
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 2))")
-        .bind(&jid)
+        .bind(&bare)
         .execute(&mut *transaction)
         .await?;
     let existing: Option<CoreSubscription> = lock_subscription_row(&mut transaction, node_id, &jid)
@@ -378,14 +389,6 @@ async fn subscribe_locked(
             return Ok(PubSubSubscribeOutcome::InvalidOptions);
         }
     }
-    if expired {
-        delete_legacy_subscription_digests(&mut transaction, node_id, &jid).await?;
-        sqlx::query("DELETE FROM pubsub_subscriptions WHERE node_id = $1 AND jid = $2")
-            .bind(node_id)
-            .bind(&jid)
-            .execute(&mut *transaction)
-            .await?;
-    }
     let state_changed = live.is_none_or(|row| row.state != state);
     if live.is_none() {
         let count: i64 = sqlx::query_scalar(
@@ -400,21 +403,32 @@ async fn subscribe_locked(
             return Ok(PubSubSubscribeOutcome::LimitExceeded);
         }
     }
-    sqlx::query("INSERT INTO pubsub_subscriptions (node_id, jid, state, subid, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $5) ON CONFLICT (node_id, jid) DO UPDATE SET state = EXCLUDED.state, updated_at = EXCLUDED.updated_at")
-        .bind(node_id)
-        .bind(&jid)
-        .bind(state)
-        .bind(subid)
-        .bind(event_time)
-        .execute(&mut *transaction)
-        .await?;
-    if let Some(options) = &options {
-        anyhow::ensure!(
-            write_subscription_options(&mut transaction, node_id, &jid, subid, options, event_time)
-                .await?,
-            "PubSub subscription identity changed during atomic notification projection"
-        );
-    }
+    let subscribed: Option<bool> = sqlx::query_scalar(
+        "SELECT northstar_pubsub_subscribe($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)",
+    )
+    .bind(node_id)
+    .bind(&bare)
+    .bind(&jid)
+    .bind(state)
+    .bind(subid)
+    .bind(max_subscriptions)
+    .bind(local_domain)
+    .bind(options.is_some())
+    .bind(options.as_ref().map(|options| options.deliver))
+    .bind(options.as_ref().map(|options| options.digest))
+    .bind(options.as_ref().map(|options| options.digest_frequency))
+    .bind(options.as_ref().and_then(|options| options.expire))
+    .bind(options.as_ref().map(|options| options.include_body))
+    .bind(options.as_ref().map(|options| options.show_values.clone()))
+    .bind(options.as_ref().map(|options| options.subscription_type.clone()))
+    .bind(options.as_ref().and_then(|options| options.subscription_depth))
+    .bind(event_time)
+    .fetch_one(&mut *transaction)
+    .await?;
+    anyhow::ensure!(
+        subscribed == Some(true),
+        "PubSub subscription was refused after its prechecks passed"
+    );
     let row = sqlx::query(SUBSCRIPTION_ROW_SQL)
         .bind(node_id)
         .bind(&jid)
@@ -462,24 +476,6 @@ async fn subscribe_locked(
     Ok(PubSubSubscribeOutcome::Subscribed(subscription.into()))
 }
 
-async fn delete_legacy_subscription_digests(
-    transaction: &mut Transaction<'_, Postgres>,
-    node_id: Uuid,
-    jid: &str,
-) -> Result<()> {
-    sqlx::query(
-        "DELETE FROM pubsub_digest_queue
-          WHERE subscription_node_id = $1
-            AND subscriber_jid = $2
-            AND source_delivery_id IS NULL",
-    )
-    .bind(node_id)
-    .bind(jid)
-    .execute(&mut **transaction)
-    .await?;
-    Ok(())
-}
-
 /// Remove the locked current subscription, fenced by the echo when supplied.
 pub async fn unsubscribe_current_with_renderer(
     pool: &PgPool,
@@ -512,16 +508,19 @@ pub async fn unsubscribe_current_with_renderer(
         transaction.rollback().await?;
         return Ok(PubSubUnsubscribeOutcome::InvalidSubid);
     }
-    delete_legacy_subscription_digests(&mut transaction, node_id, &jid).await?;
-    sqlx::query(
-        "DELETE FROM pubsub_subscriptions
-          WHERE node_id = $1 AND jid = $2 AND subid = $3",
-    )
-    .bind(node_id)
-    .bind(&jid)
-    .bind(&subscription.subid)
-    .execute(&mut *transaction)
-    .await?;
+    let removed: Option<bool> =
+        sqlx::query_scalar("SELECT northstar_pubsub_unsubscribe($1,$2,$3,$4,$5)")
+            .bind(node_id)
+            .bind(requester.to_string())
+            .bind(&jid)
+            .bind(&subscription.subid)
+            .bind(event_time)
+            .fetch_one(&mut *transaction)
+            .await?;
+    anyhow::ensure!(
+        removed == Some(true),
+        "PubSub unsubscribe was refused after its prechecks passed"
+    );
     subscription.state = "none".to_owned();
     let owners = if node.notify_sub {
         owner_jids_in_transaction(&mut transaction, node.id).await?

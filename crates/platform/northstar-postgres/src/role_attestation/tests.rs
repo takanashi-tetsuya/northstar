@@ -1080,6 +1080,27 @@ fn embedded_capability_manifest_is_complete_and_partitioned() {
             .unwrap_or_else(|| panic!("MIX PAM membership capability {signature} is absent"));
         assert_eq!(workloads[index], "runtime");
     }
+
+    // Migration 0234: the MIX PAM operation journal capabilities.
+    for signature in [
+        "northstar_mix_pam_operation_replay_lock(uuid,text,text)",
+        "northstar_mix_pam_operation_lock(text)",
+        "northstar_mix_pam_operation_finish(uuid,bytea,text)",
+        "northstar_mix_pam_operations_lock_expired(int4)",
+        "northstar_mix_pam_operation_mark_reconciliation(uuid,text)",
+        "northstar_mix_pam_results_expire()",
+        "northstar_mix_pam_results_claim(int4)",
+        "northstar_mix_pam_result_renew(uuid,uuid)",
+        "northstar_mix_pam_result_acknowledge(uuid,uuid)",
+        "northstar_mix_pam_result_defer(uuid,uuid,int4)",
+        "northstar_mix_pam_result_retry(uuid,uuid,text)",
+    ] {
+        let index = signatures
+            .iter()
+            .position(|candidate| candidate == signature)
+            .unwrap_or_else(|| panic!("MIX PAM operation capability {signature} is absent"));
+        assert_eq!(workloads[index], "runtime");
+    }
     for retired in [
         "northstar_offline_messages_clear()",
         "northstar_personal_archive_lock_table_share()",
@@ -1131,7 +1152,8 @@ fn embedded_runtime_relation_manifest_is_complete_and_exact() {
     for (relation_name, expected, origin) in [
         ("_sqlx_migrations", [true, false, false, false], "sqlx"),
         ("sm_resume_sessions", [false, false, false, false], "0028"),
-        ("mix_pam_operations", [true, false, true, false], "0123"),
+        // Migration 0234: the MIX-PAM operation journal is SELECT-only.
+        ("mix_pam_operations", [true, false, false, false], "0123"),
         (
             "mix_delivery_capacity_releases",
             [true, false, false, false],
@@ -1584,8 +1606,8 @@ fn embedded_migration_ledger_is_complete_and_preserves_intentional_gaps() {
     // The ledger has one intentional historical gap (0021).  Keep this
     // assertion exact so adding a migration requires reviewing both the
     // embedded capability manifest and its attestation expectation.
-    assert_eq!(manifest.versions.last(), Some(&233));
-    assert_eq!(manifest.versions.len(), 232);
+    assert_eq!(manifest.versions.last(), Some(&234));
+    assert_eq!(manifest.versions.len(), 233);
     assert!(!manifest.versions.contains(&21));
     assert!(manifest
         .checksum_hex

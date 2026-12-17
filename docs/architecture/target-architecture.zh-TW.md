@@ -317,7 +317,8 @@ S34 後（[工程結構藍圖](engineering-structure.zh-TW.md) 5.30）：`Server
 - S78 後（5.74）：PubSub 的 affiliations、subscriptions 與 digest queue 只經 typed capability 寫入與加鎖，每帳號訂閱上限改以 bare JID 為鍵計數，節點訂閱上限、最後一位擁有者與 digest queue 上限在 capability 內取得與 runtime 相同的鎖；本任務的 PubSub 核心完成，事件 outbox 由並行任務處理。
 - S79 後（5.75）：MIX 投遞佇列（事件、收件者序號、容量帳本、死信與遠端節點交接圍欄）只經 typed capability 寫入與加鎖，容量上限在 admission advisory lock 下由資料庫判斷。
 - S80 後（5.76）：MIX 的 business intent 重放日誌、聯邦 IQ 結果日誌與來源撤回事實只經 typed capability 寫入與加鎖，聯邦結果在每鍵 advisory lock 下查詢與寫入，來源撤回要求兩把排他來源鎖。
-- S81 後（5.77）：MIX PAM 成員投影與其訂閱列只經 typed capability 寫入與加鎖，加入與離開在帳號容量鎖與每成員 advisory lock 下開始，完成與回滾只經帶有請求 id 的待處理 PAM 操作；MIX 剩下 PAM 操作日誌。
+- S81 後（5.77）：MIX PAM 成員投影與其訂閱列只經 typed capability 寫入與加鎖，加入與離開在帳號容量鎖與每成員 advisory lock 下開始，完成與回滾只經帶有請求 id 的待處理 PAM 操作。
+- S82 後（5.78）：MIX PAM 操作日誌只經 typed capability 更新與加鎖，操作只在成員已解決後轉為 terminal，結果租約固定 90 秒，重試以已儲存次數計數；MIX 的表全部改經 capability。
 
 ## 5. 遷移順序
 
@@ -387,6 +388,7 @@ S34 後（[工程結構藍圖](engineering-structure.zh-TW.md) 5.30）：`Server
 | S79 資料庫角色分權：MIX 第四片（G） | 把 MIX 投遞佇列的寫入與加鎖讀取移到 typed capability，由函式在與 runtime 相同的 admission advisory lock 下加總容量並判斷上限、在寫入前為死信重新排入預留容量、以兩段式 SKIP LOCKED 清理事件與序號，並要求交接圍欄的建立與消費持有收件者租約 | migration 0230 只新增函式，grant reconciliation 收回 runtime 對五張投遞表的寫入權限，全部節點一起升級；容量增量、頻道位址、stanza 範本與 SM/BOSH 擁有權檢查仍在 runtime；角色 CI 與 db-it 有負向、advisory lock 等待、圍欄列鎖等待與快照競爭測試 |
 | S80 資料庫角色分權：MIX 第四片之二（G） | 把 MIX business intent、聯邦 IQ 結果與來源撤回事實的寫入與加鎖讀取移到 typed capability，由函式要求頻道存在並以 `FOR SHARE` 回傳既有承諾、在 runtime 原本的每鍵 advisory lock 下查詢與寫入聯邦結果、只在持有兩把排他來源鎖時記錄撤回事實 | migration 0231 只新增函式，grant reconciliation 收回 runtime 對三張表的寫入權限（含 `mix_source_retractions` 原有的 `INSERT`），全部節點一起升級；actor、請求摘要、回應內容與來源鎖的取得仍在 runtime |
 | S81 資料庫角色分權：MIX 第五片之一（G） | 把 MIX PAM 成員投影與其訂閱列的寫入與加鎖讀取移到 typed capability，由函式檢查請求者就是帳號本身、在帳號容量鎖與每成員 advisory lock 下開始加入或離開、只經帶有請求 id 的待處理 PAM 操作完成或回滾、本機頻道成員複製參與者的暱稱與節點 | migration 0233 只新增函式，grant reconciliation 收回 runtime 對兩張表的寫入權限，全部節點一起升級；操作日誌的先前狀態、節點驗證與暱稱準備仍在 runtime |
+| S82 資料庫角色分權：MIX 第五片之二（G） | 把 MIX PAM 操作日誌的更新與加鎖讀取移到 typed capability，由函式要求成員已解決才轉為 terminal、過期限才進入對帳、固定 90 秒結果租約、以已儲存的重試次數計數並在第 20 次轉入死信 | migration 0234 只新增函式，grant reconciliation 收回 runtime 對此表的更新權限，全部節點一起升級；回應 XML 與摘要仍在 runtime |
 
 與其他計劃的關係：模組化執行計劃的 C1（PubSub）與 C2（MAM）是語義上的重構，在對應上下文搬進新 crate 後於新
 結構中進行；D1 由 S18 與 S30 吸收；R1–R3 不受影響。

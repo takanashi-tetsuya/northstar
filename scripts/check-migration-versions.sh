@@ -3726,6 +3726,34 @@ if [ "$(grep -c '^CREATE FUNCTION ' "$mix_pam_membership_migration")" -ne 10 ] \
 fi
 echo "migration 0233 adds the ten MIX PAM membership capabilities"
 
+# Migration 0234 moves every runtime write and row lock on the MIX-PAM
+# operation journal behind SECURITY DEFINER capabilities.  An operation
+# becomes terminal only while its membership is resolved, the result lease is
+# fixed at 90 seconds and a retry counts from the stored attempt count.  It
+# adds eleven functions and replaces none.
+mix_pam_operation_migration="migrations/0234_mix_pam_operation_capabilities.sql"
+for required_fragment in \
+    "AND membership.state IN ('pending_join', 'pending_leave')" \
+    'AND journal.deadline_at <= pg_catalog.clock_timestamp()' \
+    'lease_until = pg_catalog.clock_timestamp() + pg_catalog.make_interval(secs => 90)' \
+    'SELECT journal.delivery_attempt_count + 1 INTO next_attempt' \
+    'IF next_attempt >= 20 THEN' \
+    "'ALTER FUNCTION %I.%s SECURITY DEFINER SET search_path TO pg_catalog, %I, pg_temp'" \
+    "'REVOKE ALL ON FUNCTION %I.%s FROM PUBLIC'"
+do
+    if ! grep -Fq -- "$required_fragment" "$mix_pam_operation_migration"; then
+        echo "migration 0234 is missing: $required_fragment" >&2
+        exit 1
+    fi
+done
+if [ "$(grep -c '^CREATE FUNCTION ' "$mix_pam_operation_migration")" -ne 11 ] \
+    || grep -q '^CREATE OR REPLACE FUNCTION ' "$mix_pam_operation_migration" \
+    || grep -Eiq '^[[:space:]]*(GRANT|TRUNCATE|DROP|CREATE[[:space:]]+(TABLE|TRIGGER|INDEX))\b|ALTER[[:space:]]+TABLE\b' "$mix_pam_operation_migration"; then
+    echo "migration 0234 must only add the eleven MIX PAM operation capabilities" >&2
+    exit 1
+fi
+echo "migration 0234 adds the eleven MIX PAM operation capabilities"
+
 # Versions 0001-0013 form the published 0.1.0 baseline that predates the 0.2.0
 # development line. They are immutable: SQLx will reject changed content in an
 # existing database, and this repository-side manifest catches the same mistake

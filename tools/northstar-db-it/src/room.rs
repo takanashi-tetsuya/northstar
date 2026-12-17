@@ -25,6 +25,7 @@ mod mix_muc;
 mod mix_pam_durability;
 mod mix_pam_ingress;
 mod mix_pam_membership_capabilities;
+mod mix_pam_operation_capabilities;
 mod mix_pam_projection;
 mod mix_participant_capabilities;
 mod mix_preference_roster_lock;

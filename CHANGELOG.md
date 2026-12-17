@@ -707,6 +707,12 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   requested; hosted memberships copy the channel participant's nick and nodes.
   The runtime keeps only read access to the two tables. Upgrade every node
   together.
+- Move the MIX PAM operation journal behind database capabilities (migration
+  0234). An operation becomes terminal only once its membership is resolved,
+  enters reconciliation only after its deadline, keeps the fixed 90-second
+  result lease, and counts delivery retries from the stored attempt count,
+  dead-lettering the result at 20 attempts. The runtime keeps only read access
+  to the journal. Upgrade every node together.
 - Move the MIX delivery queue (events, recipient sequences, the capacity
   ledger, dead letters and remote-node hand-off fences) behind database
   capabilities (migration 0230). The outbox limits are checked under the same

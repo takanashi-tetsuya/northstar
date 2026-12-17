@@ -45,7 +45,11 @@ pub enum RemotePamCompletionOutcome {
     Missing,
 }
 
+/// Result lease length; migration 0234 fixes it inside the claim and renew
+/// capabilities.
 pub const MIX_PAM_RESULT_LEASE_SECONDS: i64 = 90;
+/// Delivery attempts before a result is dead-lettered; migration 0234 fixes
+/// it inside the retry capability.
 pub const MIX_PAM_RESULT_MAX_ATTEMPTS: i32 = 20;
 
 pub struct MixPamCapacityReconciliationCommitted(pub ());
@@ -180,16 +184,13 @@ pub async fn existing_pam_operation_tx(
     client_request_id: &str,
     request_digest: &[u8; 32],
 ) -> Result<Option<PamOperationReplay>> {
-    let row = sqlx::query(
-        "SELECT request_digest,response_xml FROM mix_pam_operations
-          WHERE user_id=$1 AND requester_full_jid=$2 AND client_request_id=$3
-          FOR SHARE",
-    )
-    .bind(user_id)
-    .bind(requester_full_jid)
-    .bind(client_request_id)
-    .fetch_optional(&mut **transaction)
-    .await?;
+    // Migration 0234: the replay row is share-locked through its capability.
+    let row = sqlx::query("SELECT * FROM northstar_mix_pam_operation_replay_lock($1,$2,$3)")
+        .bind(user_id)
+        .bind(requester_full_jid)
+        .bind(client_request_id)
+        .fetch_optional(&mut **transaction)
+        .await?;
     Ok(row
         .as_ref()
         .map(|row| pam_operation_replay(row, request_digest)))

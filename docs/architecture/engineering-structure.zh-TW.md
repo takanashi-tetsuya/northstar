@@ -3589,6 +3589,14 @@ S81 接續 S80：0233 是 MIX PAM 的成員投影與訂閱兩張表。使用者�
 | --- | --- |
 | WP-936 | migration 0233：`mix_pam_memberships` 與 `mix_pam_subscriptions` 的寫入與加鎖讀取改經 10 個 runtime capability（`northstar_mix_pam_membership_lock`、`northstar_mix_pam_membership_begin_join`、`northstar_mix_pam_membership_begin_leave`、`northstar_mix_pam_membership_complete`、`northstar_mix_pam_membership_rollback`、`northstar_mix_pam_membership_join_local`、`northstar_mix_pam_memberships_set_nick`、`northstar_mix_pam_subscriptions_mirror`、`northstar_mix_pam_memberships_remove_departed`、`northstar_mix_pam_memberships_remove_for_destroy`）；加入與離開在帳號容量鎖與每成員 advisory lock 下開始，完成與回滾只經帶有請求 id 的待處理 PAM 操作；同步更新 manifest、ledger、role CI、db-it（含並行加入與列鎖等待）與 ARCH-DB-ROLE 列 |
 
+### 5.78 S82 盤點：MIX 第五片之二（migration 0234）
+
+S82 接續 S81：0234 是 MIX PAM 操作日誌，之後本任務列出的 MIX 表全部改經 capability。使用者授權由 Claude（雲端工作階段）實作並直接推送 dev。
+
+| WP | 內容 |
+| --- | --- |
+| WP-937 | migration 0234：`mix_pam_operations` 的更新與加鎖讀取改經 11 個 runtime capability（`northstar_mix_pam_operation_replay_lock`、`northstar_mix_pam_operation_lock`、`northstar_mix_pam_operation_finish`、`northstar_mix_pam_operations_lock_expired`、`northstar_mix_pam_operation_mark_reconciliation`、`northstar_mix_pam_results_expire`、`northstar_mix_pam_results_claim`、`northstar_mix_pam_result_renew`、`northstar_mix_pam_result_acknowledge`、`northstar_mix_pam_result_defer`、`northstar_mix_pam_result_retry`）；操作只在成員已解決後轉為 terminal，過期限才進入對帳，結果租約固定 90 秒，重試以已儲存次數計數並在第 20 次轉入死信；同步更新 manifest、ledger、role CI、db-it（含並行認領與列鎖等待）與 ARCH-DB-ROLE 列 |
+
 ## 6. 委派與驗收協議
 
 角色：**架構負責人**撰寫 WP 規格、執行全部驗證並審閱差異；**程式修改**由 Antigravity CLI（`agy`）執行，S8–S13 改由 Codex CLI 執行（第 8 點），S14 起回到 agy（第 9 點），S31 的 WP-483 起 agy 額度用盡，再改由 Codex CLI 執行（第 10 點）。
@@ -4806,3 +4814,4 @@ Stage 證據仍綁定其原提交。
 | WP-934 | 完成：MIX 第四片（migration 0230） | 見 5.75 |
 | WP-935 | 完成：MIX 第四片之二（migration 0231） | 見 5.76 |
 | WP-936 | 完成：MIX 第五片之一（migration 0233） | 見 5.77 |
+| WP-937 | 完成：MIX 第五片之二（migration 0234） | 見 5.78 |

@@ -42,16 +42,11 @@ pub async fn complete_remote_pam_success(
         return Ok(empty(RemotePamCompletionOutcome::Missing));
     };
     let accounts = lock_pam_accounts_tx(&mut transaction, &[candidate]).await?;
-    let row = sqlx::query(
-        "SELECT operation_id,user_id,channel_jid,remote_domain,operation,
-                request_outbox_id,
-                client_request_id,requester_full_jid,state,
-                remote_response_digest,response_xml
-           FROM mix_pam_operations WHERE remote_request_id=$1 FOR UPDATE",
-    )
-    .bind(request_id)
-    .fetch_optional(&mut *transaction)
-    .await?;
+    // Migration 0234: the journal row is locked through its capability.
+    let row = sqlx::query("SELECT * FROM northstar_mix_pam_operation_lock($1)")
+        .bind(request_id)
+        .fetch_optional(&mut *transaction)
+        .await?;
     let Some(row) = row else {
         transaction.rollback().await?;
         return Ok(empty(RemotePamCompletionOutcome::Missing));
@@ -193,16 +188,12 @@ pub async fn complete_remote_pam_success(
     // operation that is still pending or in reconciliation. The row may
     // already be gone after delivery, so FALSE is not an error here.
     withdraw_pam_request_outbox(&mut transaction, row.get::<Uuid, _>("request_outbox_id")).await?;
-    sqlx::query(
-        "UPDATE mix_pam_operations
-            SET state='terminal',remote_response_digest=$2,response_xml=$3,
-                next_delivery_at=clock_timestamp(),updated_at=clock_timestamp()
-          WHERE operation_id=$1 AND state IN ('pending','reconciliation')",
+    finish_pam_operation_tx(
+        &mut transaction,
+        row.get::<Uuid, _>("operation_id"),
+        response_digest,
+        &response,
     )
-    .bind(row.get::<Uuid, _>("operation_id"))
-    .bind(response_digest.as_slice())
-    .bind(&response)
-    .execute(&mut *transaction)
     .await?;
     transaction.commit().await?;
     Ok(CommittedMixChange {
@@ -332,17 +323,11 @@ pub async fn complete_remote_pam_error(
     let channel_jid = northstar_xmpp_types::jid::canonicalize_bare(channel_jid)?;
     let recipient_bare = northstar_xmpp_types::jid::canonicalize_bare(recipient_bare)?;
     let mut transaction = pool.begin().await?;
-    let row = sqlx::query(
-        "SELECT operation_id,user_id,channel_jid,remote_domain,operation,
-                request_outbox_id,prior_joined,prior_participant_id,
-                prior_nick,prior_subscriptions,
-                client_request_id,requester_full_jid,state,
-                remote_response_digest,response_xml
-           FROM mix_pam_operations WHERE remote_request_id=$1 FOR UPDATE",
-    )
-    .bind(request_id)
-    .fetch_optional(&mut *transaction)
-    .await?;
+    // Migration 0234: the journal row is locked through its capability.
+    let row = sqlx::query("SELECT * FROM northstar_mix_pam_operation_lock($1)")
+        .bind(request_id)
+        .fetch_optional(&mut *transaction)
+        .await?;
     let Some(row) = row else {
         transaction.rollback().await?;
         return Ok(RemotePamCompletionOutcome::Missing);
@@ -415,16 +400,12 @@ pub async fn complete_remote_pam_error(
     // operation that is still pending or in reconciliation. The row may
     // already be gone after delivery, so FALSE is not an error here.
     withdraw_pam_request_outbox(&mut transaction, row.get::<Uuid, _>("request_outbox_id")).await?;
-    sqlx::query(
-        "UPDATE mix_pam_operations
-            SET state='terminal',remote_response_digest=$2,response_xml=$3,
-                next_delivery_at=clock_timestamp(),updated_at=clock_timestamp()
-          WHERE operation_id=$1 AND state IN ('pending','reconciliation')",
+    finish_pam_operation_tx(
+        &mut transaction,
+        row.get::<Uuid, _>("operation_id"),
+        response_digest,
+        &response,
     )
-    .bind(row.get::<Uuid, _>("operation_id"))
-    .bind(response_digest.as_slice())
-    .bind(&response)
-    .execute(&mut *transaction)
     .await?;
     transaction.commit().await?;
     Ok(RemotePamCompletionOutcome::Applied(RemotePamCompletion {
@@ -441,15 +422,12 @@ pub async fn reconcile_expired_remote_pam(
     payloads: &dyn MixEventPayloadRenderer,
 ) -> Result<u64> {
     let mut transaction = pool.begin().await?;
-    let rows = sqlx::query(
-        "SELECT operation_id,user_id,channel_jid,client_request_id,requester_full_jid
-           FROM mix_pam_operations
-          WHERE state='pending' AND deadline_at<=clock_timestamp()
-          ORDER BY deadline_at,operation_id LIMIT $1 FOR UPDATE SKIP LOCKED",
-    )
-    .bind(limit.clamp(1, 256))
-    .fetch_all(&mut *transaction)
-    .await?;
+    // Migration 0234: the capability locks only pending operations whose
+    // deadline passed, skipping rows another worker holds.
+    let rows = sqlx::query("SELECT * FROM northstar_mix_pam_operations_lock_expired($1)")
+        .bind(i32::try_from(limit.clamp(1, 256)).unwrap_or(256))
+        .fetch_all(&mut *transaction)
+        .await?;
     for row in &rows {
         let requester: String = row.get("requester_full_jid");
         let actor = northstar_xmpp_types::jid::canonical_bare_key(&requester)?;
@@ -462,16 +440,16 @@ pub async fn reconcile_expired_remote_pam(
         )?;
         // Reconciliation deliberately leaves the membership pending. The
         // server reports uncertainty; it never invents a remote rollback.
-        sqlx::query(
-            "UPDATE mix_pam_operations
-                SET state='reconciliation',response_xml=$2,
-                    next_delivery_at=clock_timestamp(),updated_at=clock_timestamp()
-              WHERE operation_id=$1 AND state='pending'",
-        )
-        .bind(row.get::<Uuid, _>("operation_id"))
-        .bind(response)
-        .execute(&mut *transaction)
-        .await?;
+        let marked: Option<bool> =
+            sqlx::query_scalar("SELECT northstar_mix_pam_operation_mark_reconciliation($1,$2)")
+                .bind(row.get::<Uuid, _>("operation_id"))
+                .bind(response)
+                .fetch_one(&mut *transaction)
+                .await?;
+        anyhow::ensure!(
+            marked == Some(true),
+            "MIX-PAM reconciliation capability returned {marked:?} for a locked expired operation"
+        );
     }
     transaction.commit().await?;
     Ok(u64::try_from(rows.len()).unwrap_or(u64::MAX))
@@ -481,59 +459,15 @@ pub async fn claim_pam_results(pool: &PgPool, limit: i64) -> Result<Vec<ClaimedP
     // Keep the ordered statements in separate autocommit transactions while
     // avoiding a second pool checkout between expiry cleanup and claiming.
     let mut connection = pool.acquire().await?;
-    sqlx::query(
-        "WITH expired AS (
-             SELECT operation_id FROM mix_pam_operations
-              WHERE state IN ('terminal','reconciliation') AND response_xml IS NOT NULL
-                AND delivered_at IS NULL AND dead_lettered_at IS NULL
-                AND expires_at<=clock_timestamp()
-                AND (lease_until IS NULL OR lease_until<=clock_timestamp())
-              ORDER BY expires_at,operation_id
-              LIMIT 256 FOR UPDATE SKIP LOCKED
-         )
-         UPDATE mix_pam_operations operation
-            SET dead_lettered_at=clock_timestamp(),last_error='result retention expired',
-                lease_token=NULL,lease_until=NULL,updated_at=clock_timestamp()
-           FROM expired WHERE operation.operation_id=expired.operation_id",
-    )
-    .execute(&mut *connection)
-    .await?;
-    let rows = sqlx::query(
-        "WITH candidates AS (
-             SELECT operation_id FROM mix_pam_operations
-              WHERE state IN ('terminal','reconciliation')
-                AND response_xml IS NOT NULL
-                AND delivered_at IS NULL AND dead_lettered_at IS NULL
-                AND (state='reconciliation' OR expires_at>clock_timestamp())
-                AND next_delivery_at<=clock_timestamp()
-                AND (lease_until IS NULL OR lease_until<=clock_timestamp())
-                AND NOT EXISTS(
-                    SELECT 1 FROM mix_pam_operations earlier
-                     WHERE earlier.requester_full_jid=mix_pam_operations.requester_full_jid
-                       AND earlier.response_xml IS NOT NULL
-                       AND earlier.delivered_at IS NULL
-                       AND earlier.dead_lettered_at IS NULL
-                       AND (earlier.created_at,earlier.operation_id)
-                           < (mix_pam_operations.created_at,mix_pam_operations.operation_id)
-                )
-              ORDER BY next_delivery_at,created_at,operation_id
-              LIMIT $1 FOR UPDATE SKIP LOCKED
-         ), claimed AS (
-             UPDATE mix_pam_operations operation
-                SET lease_token=gen_random_uuid(),
-                    lease_until=clock_timestamp()+make_interval(secs=>$2)
-               FROM candidates
-              WHERE operation.operation_id=candidates.operation_id
-             RETURNING operation.*
-         )
-         SELECT operation_id,user_id,requester_full_jid,response_xml,
-                delivery_attempt_count,lease_token FROM claimed
-          ORDER BY next_delivery_at,created_at,operation_id",
-    )
-    .bind(limit.clamp(1, 64))
-    .bind(MIX_PAM_RESULT_LEASE_SECONDS)
-    .fetch_all(&mut *connection)
-    .await?;
+    // Migration 0234: expiry and the claim run in their capabilities, which
+    // fix the 90 second lease and the batch limits.
+    sqlx::query_scalar::<_, i64>("SELECT northstar_mix_pam_results_expire()")
+        .fetch_one(&mut *connection)
+        .await?;
+    let rows = sqlx::query("SELECT * FROM northstar_mix_pam_results_claim($1)")
+        .bind(i32::try_from(limit.clamp(1, 64)).unwrap_or(64))
+        .fetch_all(&mut *connection)
+        .await?;
     drop(connection);
     Ok(rows
         .into_iter()
@@ -553,19 +487,12 @@ pub async fn renew_pam_result_lease(
     operation_id: Uuid,
     lease_token: Uuid,
 ) -> Result<bool> {
-    Ok(sqlx::query(
-        "UPDATE mix_pam_operations
-            SET lease_until=clock_timestamp()+make_interval(secs=>$3),updated_at=clock_timestamp()
-          WHERE operation_id=$1 AND lease_token=$2 AND lease_until>clock_timestamp()
-            AND delivered_at IS NULL AND dead_lettered_at IS NULL",
-    )
-    .bind(operation_id)
-    .bind(lease_token)
-    .bind(MIX_PAM_RESULT_LEASE_SECONDS)
-    .execute(pool)
-    .await?
-    .rows_affected()
-        == 1)
+    let renewed: Option<bool> = sqlx::query_scalar("SELECT northstar_mix_pam_result_renew($1,$2)")
+        .bind(operation_id)
+        .bind(lease_token)
+        .fetch_one(pool)
+        .await?;
+    Ok(renewed == Some(true))
 }
 
 pub async fn acknowledge_pam_result(
@@ -573,19 +500,13 @@ pub async fn acknowledge_pam_result(
     operation_id: Uuid,
     lease_token: Uuid,
 ) -> Result<bool> {
-    Ok(sqlx::query(
-        "UPDATE mix_pam_operations
-            SET delivered_at=clock_timestamp(),lease_token=NULL,lease_until=NULL,
-                updated_at=clock_timestamp()
-          WHERE operation_id=$1 AND lease_token=$2 AND delivered_at IS NULL
-            AND dead_lettered_at IS NULL",
-    )
-    .bind(operation_id)
-    .bind(lease_token)
-    .execute(pool)
-    .await?
-    .rows_affected()
-        == 1)
+    let acknowledged: Option<bool> =
+        sqlx::query_scalar("SELECT northstar_mix_pam_result_acknowledge($1,$2)")
+            .bind(operation_id)
+            .bind(lease_token)
+            .fetch_one(pool)
+            .await?;
+    Ok(acknowledged == Some(true))
 }
 
 pub async fn defer_pam_result(
@@ -594,67 +515,34 @@ pub async fn defer_pam_result(
     lease_token: Uuid,
     delay_seconds: i64,
 ) -> Result<bool> {
-    Ok(sqlx::query(
-        "UPDATE mix_pam_operations
-            SET next_delivery_at=clock_timestamp()+make_interval(secs=>$3),
-                lease_token=NULL,lease_until=NULL,updated_at=clock_timestamp()
-          WHERE operation_id=$1 AND lease_token=$2 AND delivered_at IS NULL
-            AND dead_lettered_at IS NULL",
-    )
-    .bind(operation_id)
-    .bind(lease_token)
-    .bind(delay_seconds.clamp(1, 300))
-    .execute(pool)
-    .await?
-    .rows_affected()
-        == 1)
+    let deferred: Option<bool> =
+        sqlx::query_scalar("SELECT northstar_mix_pam_result_defer($1,$2,$3)")
+            .bind(operation_id)
+            .bind(lease_token)
+            .bind(i32::try_from(delay_seconds.clamp(1, 300)).unwrap_or(300))
+            .fetch_one(pool)
+            .await?;
+    Ok(deferred == Some(true))
 }
 
+/// Migration 0234: the capability counts the attempt from the stored count
+/// and dead-letters the result at the 20th attempt, so the claimed count is
+/// not trusted.
 pub async fn retry_pam_result(
     pool: &PgPool,
     operation_id: Uuid,
     lease_token: Uuid,
-    attempt_count: i32,
+    _claimed_attempt_count: i32,
     error: &str,
 ) -> Result<bool> {
-    let next = attempt_count.saturating_add(1);
-    if next >= MIX_PAM_RESULT_MAX_ATTEMPTS {
-        return Ok(sqlx::query(
-            "UPDATE mix_pam_operations
-                SET delivery_attempt_count=$3,dead_lettered_at=clock_timestamp(),
-                    lease_token=NULL,lease_until=NULL,last_error=left($4,2048),
-                    updated_at=clock_timestamp()
-              WHERE operation_id=$1 AND lease_token=$2 AND delivered_at IS NULL
-                AND dead_lettered_at IS NULL",
-        )
-        .bind(operation_id)
-        .bind(lease_token)
-        .bind(next)
-        .bind(error)
-        .execute(pool)
-        .await?
-        .rows_affected()
-            == 1);
-    }
-    let delay = 1_i64 << u32::try_from(next.clamp(0, 8)).unwrap_or(8);
-    Ok(sqlx::query(
-        "UPDATE mix_pam_operations
-            SET delivery_attempt_count=$3,
-                next_delivery_at=clock_timestamp()+make_interval(secs=>$4),
-                lease_token=NULL,lease_until=NULL,last_error=left($5,2048),
-                updated_at=clock_timestamp()
-          WHERE operation_id=$1 AND lease_token=$2 AND delivered_at IS NULL
-            AND dead_lettered_at IS NULL",
-    )
-    .bind(operation_id)
-    .bind(lease_token)
-    .bind(next)
-    .bind(delay)
-    .bind(error)
-    .execute(pool)
-    .await?
-    .rows_affected()
-        == 1)
+    let retried: Option<bool> =
+        sqlx::query_scalar("SELECT northstar_mix_pam_result_retry($1,$2,$3)")
+            .bind(operation_id)
+            .bind(lease_token)
+            .bind(error)
+            .fetch_one(pool)
+            .await?;
+    Ok(retried == Some(true))
 }
 
 pub async fn prune_expired_pam_results(pool: &PgPool, limit: i64) -> Result<u64> {
@@ -724,4 +612,26 @@ async fn withdraw_pam_request_outbox(
     .await?
     .map(|_| ())
     .ok_or_else(|| anyhow::anyhow!("MIX-PAM outbox withdrawal capability rejected its input"))
+}
+
+async fn finish_pam_operation_tx(
+    transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    operation_id: Uuid,
+    response_digest: &[u8; 32],
+    response_xml: &str,
+) -> Result<()> {
+    // Migration 0234: the capability makes the operation terminal only while
+    // it is pending or in reconciliation and its membership is resolved.
+    let finished: Option<bool> =
+        sqlx::query_scalar("SELECT northstar_mix_pam_operation_finish($1,$2,$3)")
+            .bind(operation_id)
+            .bind(response_digest.as_slice())
+            .bind(response_xml)
+            .fetch_one(&mut **transaction)
+            .await?;
+    anyhow::ensure!(
+        finished == Some(true),
+        "MIX-PAM finish capability returned {finished:?} for a locked open operation"
+    );
+    Ok(())
 }

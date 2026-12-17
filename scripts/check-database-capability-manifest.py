@@ -128,6 +128,7 @@ MIGRATIONS = {
     "0231": ROOT / "migrations/0231_mix_replay_capabilities.sql",
     "0232": ROOT / "migrations/0232_deployment_capacity_capabilities.sql",
     "0233": ROOT / "migrations/0233_mix_pam_membership_capabilities.sql",
+    "0234": ROOT / "migrations/0234_mix_pam_operation_capabilities.sql",
     "0189": ROOT / "migrations/0189_admin_service_message_claim_purge_index.sql",
 }
 
@@ -260,7 +261,7 @@ REPLACEMENT_HARDENING_SUCCESSORS = {
 
 ROW = re.compile(
     r"^\s*\('([^']+\([^']*\))','(runtime|storage|command|private)',"
-    r"'(baseline-0111|0112|0113|0114|0126|0127|0128|0131|0144|0145|0146|0149|0150|0151|0153|0154|0155|0156|0157|0161|0162|0170|0171|0173|0174|0175|0176|0177|0178|0179|0180|0181|0182|0183|0184|0185|0187|0188|0193|0194|0196|0197|0198|0200|0201|0202|0203|0204|0206|0208|0209|0210|0211|0212|0213|0214|0215|0216|0217|0218|0219|0220|0221|0222|0223|0224|0225|0226|0227|0228|0229|0230|0231|0232|0233)'\)[,;]\s*$",
+    r"'(baseline-0111|0112|0113|0114|0126|0127|0128|0131|0144|0145|0146|0149|0150|0151|0153|0154|0155|0156|0157|0161|0162|0170|0171|0173|0174|0175|0176|0177|0178|0179|0180|0181|0182|0183|0184|0185|0187|0188|0193|0194|0196|0197|0198|0200|0201|0202|0203|0204|0206|0208|0209|0210|0211|0212|0213|0214|0215|0216|0217|0218|0219|0220|0221|0222|0223|0224|0225|0226|0227|0228|0229|0230|0231|0232|0233|0234)'\)[,;]\s*$",
     re.MULTILINE,
 )
 RELATION_ROW = re.compile(
@@ -1092,7 +1093,7 @@ by_workload = {
 }
 by_origin = {
     origin: {signature for signature, _, row_origin in rows if row_origin == origin}
-    for origin in ("baseline-0111", "0112", "0113", "0114", "0126", "0127", "0128", "0131", "0144", "0145", "0146", "0149", "0150", "0151", "0153", "0154", "0155", "0156", "0157", "0161", "0162", "0170", "0171", "0173", "0174", "0175", "0176", "0177", "0178", "0179", "0180", "0181", "0182", "0183", "0184", "0185", "0187", "0188", "0193", "0194", "0196", "0197", "0198", "0200", "0201", "0202", "0203", "0204", "0206", "0208", "0209", "0210", "0211", "0212", "0213", "0214", "0215", "0216", "0217", "0218", "0219", "0220", "0221", "0222", "0223", "0224", "0225", "0226", "0227", "0228", "0229", "0230", "0231", "0232", "0233")
+    for origin in ("baseline-0111", "0112", "0113", "0114", "0126", "0127", "0128", "0131", "0144", "0145", "0146", "0149", "0150", "0151", "0153", "0154", "0155", "0156", "0157", "0161", "0162", "0170", "0171", "0173", "0174", "0175", "0176", "0177", "0178", "0179", "0180", "0181", "0182", "0183", "0184", "0185", "0187", "0188", "0193", "0194", "0196", "0197", "0198", "0200", "0201", "0202", "0203", "0204", "0206", "0208", "0209", "0210", "0211", "0212", "0213", "0214", "0215", "0216", "0217", "0218", "0219", "0220", "0221", "0222", "0223", "0224", "0225", "0226", "0227", "0228", "0229", "0230", "0231", "0232", "0233", "0234")
 }
 
 # The table's CHECK constraint is what a live database enforces, so it must
@@ -1817,6 +1818,26 @@ require_exact("MIX PAM membership capability introduction", by_origin["0233"], M
 if not MIX_PAM_MEMBERSHIP_CAPABILITIES <= by_workload["runtime"]:
     fail("MIX PAM membership capabilities must remain in the runtime capability partition")
 
+# Migration 0234: MIX slice five, second part.  Runtime keeps SELECT on
+# mix_pam_operations and finishes, reconciles, leases and settles journal
+# rows only through these capabilities (0128 still admits and prunes them).
+MIX_PAM_OPERATION_CAPABILITIES = {
+    "northstar_mix_pam_operation_replay_lock(uuid,text,text)",
+    "northstar_mix_pam_operation_lock(text)",
+    "northstar_mix_pam_operation_finish(uuid,bytea,text)",
+    "northstar_mix_pam_operations_lock_expired(int4)",
+    "northstar_mix_pam_operation_mark_reconciliation(uuid,text)",
+    "northstar_mix_pam_results_expire()",
+    "northstar_mix_pam_results_claim(int4)",
+    "northstar_mix_pam_result_renew(uuid,uuid)",
+    "northstar_mix_pam_result_acknowledge(uuid,uuid)",
+    "northstar_mix_pam_result_defer(uuid,uuid,int4)",
+    "northstar_mix_pam_result_retry(uuid,uuid,text)",
+}
+require_exact("MIX PAM operation capability introduction", by_origin["0234"], MIX_PAM_OPERATION_CAPABILITIES)
+if not MIX_PAM_OPERATION_CAPABILITIES <= by_workload["runtime"]:
+    fail("MIX PAM operation capabilities must remain in the runtime capability partition")
+
 # Migration 0213: API control slice one.  Runtime keeps SELECT on
 # api_idempotency_records and api_idempotency_capacity and admits, leases,
 # completes and purges records only through these capabilities.
@@ -2283,7 +2304,8 @@ for relation_name, expected_acl in {
     "mix_delivery_capacity_releases": (True, False, False, False),
     "mix_pam_operation_capacity": (True, False, False, False),
     "mix_pam_operation_user_capacity": (True, False, False, False),
-    "mix_pam_operations": (True, False, True, False),
+    # Migration 0234: the MIX-PAM operation journal is SELECT-only.
+    "mix_pam_operations": (True, False, False, False),
     "sm_resume_sessions": (False, False, False, False),
     "mix_source_retractions": (True, False, False, False),
     # Migration 0226: the S2S outbox and its generation row are SELECT-only.

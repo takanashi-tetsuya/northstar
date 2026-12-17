@@ -9194,6 +9194,107 @@ PSQL
 [[ "$mix_pam_membership_walk_ok" == $'t\nt\nt\nt' ]] \
   || fail "0233 runtime MIX PAM membership capabilities misbehaved: $mix_pam_membership_walk_ok"
 
+# Migration 0234: runtime keeps SELECT on the MIX-PAM operation journal and
+# updates or row-locks it only through eleven pinned capabilities.
+mix_pam_operation_acl_ok=$(control_psql --dbname="$database_name" \
+  --tuples-only --no-align <<'PSQL'
+SELECT pg_catalog.count(*)=11
+   AND pg_catalog.bool_and(
+     routine.prosecdef
+     AND pg_catalog.pg_get_userbyid(routine.proowner)='northstar_migrator'
+     AND routine.proconfig=ARRAY['search_path=pg_catalog, public, pg_temp']::pg_catalog.text[]
+     AND routine.provolatile='v'
+     AND pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
+     AND NOT EXISTS (
+       SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
+        WHERE acl.grantee=0 OR (acl.grantee<>routine.proowner AND NOT (
+          pg_catalog.pg_get_userbyid(acl.grantee)='northstar_runtime'
+          AND acl.privilege_type='EXECUTE' AND NOT acl.is_grantable
+        ))
+     ))
+   AND pg_catalog.has_table_privilege('northstar_runtime','public.mix_pam_operations','SELECT')
+   AND NOT pg_catalog.has_table_privilege('northstar_runtime','public.mix_pam_operations',
+                                          'INSERT,UPDATE,DELETE,TRUNCATE')
+  FROM pg_catalog.pg_proc routine
+ WHERE routine.oid IN (
+   'public.northstar_mix_pam_operation_replay_lock(uuid,text,text)'::pg_catalog.regprocedure,
+   'public.northstar_mix_pam_operation_lock(text)'::pg_catalog.regprocedure,
+   'public.northstar_mix_pam_operation_finish(uuid,bytea,text)'::pg_catalog.regprocedure,
+   'public.northstar_mix_pam_operations_lock_expired(integer)'::pg_catalog.regprocedure,
+   'public.northstar_mix_pam_operation_mark_reconciliation(uuid,text)'::pg_catalog.regprocedure,
+   'public.northstar_mix_pam_results_expire()'::pg_catalog.regprocedure,
+   'public.northstar_mix_pam_results_claim(integer)'::pg_catalog.regprocedure,
+   'public.northstar_mix_pam_result_renew(uuid,uuid)'::pg_catalog.regprocedure,
+   'public.northstar_mix_pam_result_acknowledge(uuid,uuid)'::pg_catalog.regprocedure,
+   'public.northstar_mix_pam_result_defer(uuid,uuid,integer)'::pg_catalog.regprocedure,
+   'public.northstar_mix_pam_result_retry(uuid,uuid,text)'::pg_catalog.regprocedure);
+PSQL
+)
+[[ "$mix_pam_operation_acl_ok" == 't' ]] \
+  || fail '0234 MIX PAM operation capabilities are not pinned definers, or the PAM operation journal is still writable'
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime raw mix_pam_operations insertion' \
+  'INSERT INTO public.mix_pam_operations DEFAULT VALUES'
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime raw mix_pam_operations update' \
+  'UPDATE public.mix_pam_operations SET state=state WHERE false'
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime raw mix_pam_operations deletion' \
+  'DELETE FROM public.mix_pam_operations WHERE false'
+for mix_pam_operation_lock_strength in 'KEY SHARE' 'SHARE' 'UPDATE'; do
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime direct mix_pam_operations FOR $mix_pam_operation_lock_strength" \
+    "SELECT 1 FROM public.mix_pam_operations WHERE false FOR $mix_pam_operation_lock_strength"
+done
+control_psql --dbname="$database_name" --quiet <<'PSQL'
+INSERT INTO public.mix_pam_operations(
+  operation_id,user_id,channel_jid,remote_domain,operation,remote_request_id,
+  client_request_id,requester_full_jid,request_digest,request_outbox_id,
+  deadline_at,expires_at)
+VALUES (
+  '00000000-0000-0000-0000-000000002330','11111111-1111-4111-8111-111111112301',
+  'chan@remote.ci.northstar.invalid','remote.ci.northstar.invalid','join','remote-0234',
+  'client-0234','northstar_ci_pam_a@ci.northstar.invalid/r',
+  pg_catalog.decode(pg_catalog.repeat('11',32),'hex'),'00000000-0000-0000-0000-000000002331',
+  pg_catalog.clock_timestamp()+interval '1 hour',pg_catalog.clock_timestamp()+interval '1 day');
+PSQL
+mix_pam_operation_walk_ok=$(psql_as "$runtime_role" "$runtime_password" \
+  --quiet --tuples-only --no-align <<'PSQL'
+BEGIN;
+SELECT (SELECT pg_catalog.count(*) FROM public.northstar_mix_pam_operation_replay_lock(NULL,'a@b/c','x'))=0
+   AND (SELECT pg_catalog.count(*) FROM public.northstar_mix_pam_operation_replay_lock('11111111-1111-4111-8111-111111112301','northstar_ci_pam_a@ci.northstar.invalid/r','client-0234'))=1
+   AND (SELECT pg_catalog.count(*) FROM public.northstar_mix_pam_operation_lock(''))=0
+   AND (SELECT state='pending' FROM public.northstar_mix_pam_operation_lock('remote-0234'))
+   AND (SELECT pg_catalog.count(*) FROM public.northstar_mix_pam_operations_lock_expired(0))=0
+   AND (SELECT pg_catalog.count(*) FROM public.northstar_mix_pam_operations_lock_expired(256))=0
+   AND public.northstar_mix_pam_operation_mark_reconciliation('00000000-0000-0000-0000-000000002330','<iq/>') IS FALSE
+   AND public.northstar_mix_pam_operation_mark_reconciliation('00000000-0000-0000-0000-000000002330','') IS NULL
+   AND public.northstar_mix_pam_operation_finish('00000000-0000-0000-0000-000000002330','\x00'::pg_catalog.bytea,'<iq/>') IS NULL
+   AND (SELECT pg_catalog.count(*) FROM public.northstar_mix_pam_results_claim(65))=0
+   AND public.northstar_mix_pam_result_defer('00000000-0000-0000-0000-000000002330','00000000-0000-0000-0000-000000002331',0) IS NULL
+   AND public.northstar_mix_pam_result_retry('00000000-0000-0000-0000-000000002330',NULL,'e') IS NULL;
+SELECT public.northstar_mix_pam_operation_finish('00000000-0000-0000-0000-000000002330',pg_catalog.decode(pg_catalog.repeat('22',32),'hex'),'<iq type="result"/>') IS TRUE;
+SELECT public.northstar_mix_pam_operation_finish('00000000-0000-0000-0000-000000002330',pg_catalog.decode(pg_catalog.repeat('22',32),'hex'),'<iq type="result"/>') IS FALSE
+   AND public.northstar_mix_pam_results_expire()=0;
+SELECT (SELECT pg_catalog.count(*) FROM public.northstar_mix_pam_results_claim(64))=1;
+SELECT public.northstar_mix_pam_result_renew('00000000-0000-0000-0000-000000002330','00000000-0000-0000-0000-000000002331') IS FALSE
+   AND public.northstar_mix_pam_result_acknowledge('00000000-0000-0000-0000-000000002330','00000000-0000-0000-0000-000000002331') IS FALSE
+   AND public.northstar_mix_pam_result_retry('00000000-0000-0000-0000-000000002330',
+         (SELECT lease_token FROM public.mix_pam_operations WHERE operation_id='00000000-0000-0000-0000-000000002330'),'ci failure') IS TRUE;
+SELECT (SELECT delivery_attempt_count=1 AND lease_token IS NULL AND last_error='ci failure'
+          FROM public.mix_pam_operations WHERE operation_id='00000000-0000-0000-0000-000000002330');
+ROLLBACK;
+PSQL
+)
+control_psql --dbname="$database_name" --quiet <<'PSQL'
+DELETE FROM public.mix_pam_operations WHERE operation_id='00000000-0000-0000-0000-000000002330';
+PSQL
+[[ "$mix_pam_operation_walk_ok" == $'t\nt\nt\nt\nt\nt' ]] \
+  || fail "0234 runtime MIX PAM operation capabilities misbehaved: $mix_pam_operation_walk_ok"
+
 # Migration 0162: PostgreSQL demands UPDATE for every row-locking clause, so
 # the runtime login must still be denied each direct account lock while the
 # three fixed-strength capabilities take exactly that lock on exactly the

@@ -1653,6 +1653,12 @@ completion and rollback, hosted nick and subscription mirrors and the PAM
 cleanup of departed participants and destroyed channels with `42501`.
 Upgrade every node together.
 
+[Migration `0234`](../migrations/0234_mix_pam_operation_capabilities.sql)
+changes no data and adds functions only. Run exact grant reconciliation right
+after it: it removes the runtime's `UPDATE` on `mix_pam_operations`, so an
+older node fails MIX PAM completion, timeout reconciliation and result
+delivery with `42501`. Upgrade every node together.
+
 [Migration `0214`](../migrations/0214_mix_participant_capabilities.sql)
 changes no data, adds functions and replaces
 `northstar_mix_channel_configure`. Run exact grant reconciliation right after

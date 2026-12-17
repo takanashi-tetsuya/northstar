@@ -1604,6 +1604,27 @@ memberships whose participant has left, and
 as `northstar_mix_channel_destroy` does. The operation journal's prior state,
 node validation and nick preparation are still the caller's.
 
+[Migration `0234`](../migrations/0234_mix_pam_operation_capabilities.sql)
+moves the MIX PAM operation journal (`mix_pam_operations`) behind eleven
+runtime capabilities; together with the 0128 insert and prune capabilities,
+the runtime keeps only `SELECT` on it. `northstar_mix_pam_operation_replay_lock`
+share-locks a client request's row for replay and
+`northstar_mix_pam_operation_lock` locks a remote request's row `FOR UPDATE`.
+`northstar_mix_pam_operation_finish` makes a pending or reconciling operation
+terminal only while no membership is still pending under its request id, so
+the membership capability resolves first.
+`northstar_mix_pam_operations_lock_expired` locks at most 256 pending
+operations past their deadline with `SKIP LOCKED`, and
+`northstar_mix_pam_operation_mark_reconciliation` moves only such an
+operation. `northstar_mix_pam_results_expire` dead-letters at most 256 expired
+results; `northstar_mix_pam_results_claim` leases at most 64 due results, the
+oldest of each requester first, for a fixed 90 seconds;
+`northstar_mix_pam_result_renew`, `northstar_mix_pam_result_acknowledge` and
+`northstar_mix_pam_result_defer` (1 to 300 seconds) act only with the live
+lease token; and `northstar_mix_pam_result_retry` counts from the stored
+attempt count under `FOR UPDATE` and dead-letters the result at 20 attempts.
+The rendered responses and their digests are still the caller's.
+
 [Migration `0214`](../migrations/0214_mix_participant_capabilities.sql) moves
 `mix_participant_identities`, `mix_participants`, `mix_subscriptions`,
 `mix_participant_preferences` and `mix_registered_nicks` behind nine runtime

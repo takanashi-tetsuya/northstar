@@ -1076,13 +1076,14 @@ SELECT NOT EXISTS (
 
 SELECT relation.oid IS NOT NULL
        AND pg_catalog.has_table_privilege(:'runtime_role',relation.oid,'SELECT')
-       AND pg_catalog.has_table_privilege(:'runtime_role',relation.oid,'UPDATE')
+       AND NOT pg_catalog.has_table_privilege(:'runtime_role',relation.oid,'UPDATE')
        AND NOT pg_catalog.has_table_privilege(:'runtime_role',relation.oid,'INSERT')
        AND NOT pg_catalog.has_table_privilege(:'runtime_role',relation.oid,'DELETE')
        AND NOT pg_catalog.has_table_privilege(:'runtime_role',relation.oid,'TRUNCATE')
        AND NOT pg_catalog.has_table_privilege(:'runtime_role',relation.oid,'REFERENCES')
        AND NOT pg_catalog.has_table_privilege(:'runtime_role',relation.oid,'TRIGGER')
        AND NOT pg_catalog.has_any_column_privilege(:'runtime_role',relation.oid,'INSERT')
+       AND NOT pg_catalog.has_any_column_privilege(:'runtime_role',relation.oid,'UPDATE')
        AND NOT pg_catalog.has_any_column_privilege(:'runtime_role',relation.oid,'REFERENCES')
        AS northstar_runtime_mix_pam_operations_are_capability_owned
   FROM (
@@ -1091,7 +1092,7 @@ SELECT relation.oid IS NOT NULL
 \gset
 \if :northstar_runtime_mix_pam_operations_are_capability_owned
 \else
-  \echo 'runtime MIX-PAM operation insert/delete privileges must be capability-only'
+  \echo 'runtime MIX-PAM operation privileges must be read-only (0234 capabilities)'
   \quit 46
 \endif
 

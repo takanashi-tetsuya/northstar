@@ -81,9 +81,28 @@ pub(super) async fn insert_delivery(
         i64::try_from(recipient.len() + MIX_DELIVERY_RECIPIENT_OVERHEAD as usize).unwrap(),
     )
     .unwrap();
-    reserve_mix_delivery_capacity_tx(&mut transaction, &fence, &deltas)
-        .await
-        .unwrap();
+    // Charge the ledger directly under the admission fence: the identity
+    // backfill test calls this helper on a pre-0163 schema, before the 0230
+    // reserve capability exists.
+    let _fence = fence;
+    let buckets = deltas.keys().copied().collect::<Vec<_>>();
+    let rows = deltas.values().map(|delta| delta.0).collect::<Vec<_>>();
+    let bytes = deltas.values().map(|delta| delta.1).collect::<Vec<_>>();
+    sqlx::query(
+        "UPDATE mix_delivery_capacity capacity
+            SET queued_rows=capacity.queued_rows+delta.rows,
+                queued_bytes=capacity.queued_bytes+delta.bytes,
+                updated_at=clock_timestamp()
+           FROM unnest($1::smallint[],$2::bigint[],$3::bigint[])
+                AS delta(bucket,rows,bytes)
+          WHERE capacity.bucket=delta.bucket",
+    )
+    .bind(&buckets)
+    .bind(&rows)
+    .bind(&bytes)
+    .execute(&mut *transaction)
+    .await
+    .unwrap();
     transaction.commit().await.unwrap();
     (event_id, delivery_id)
 }

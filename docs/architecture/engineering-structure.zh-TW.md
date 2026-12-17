@@ -3564,6 +3564,14 @@ S78 依使用者 2026-12-16 的範圍調整完成本任務的 PubSub 核心：�
 | --- | --- |
 | WP-920 | migration 0228：`pubsub_affiliations`、`pubsub_subscriptions` 與 `pubsub_digest_queue` 的寫入與加鎖讀取改經 18 個 capability，其中 `northstar_pubsub_digest_within_limits` 是私有輔助函式，其餘 17 個只授予 runtime；runtime 對這三張表只保留 `SELECT`。以 count 或上限判斷的檢查都在 capability 內取得與 runtime 相同的鎖：訂閱取訂閱 advisory lock（`hashtextextended(<bare JID>, 2)`）後計算該帳號所有資源的有效訂閱，runtime 原本以完整 JID 為鍵，同一帳號的兩個資源可同時通過上限，現在兩邊都以 bare JID 為鍵；擁有者變更訂閱的節點 10,000 個上限、最後一位擁有者規則與所有 affiliation 與訂閱變更都在節點列 `FOR UPDATE` 下檢查；三條 digest 入列路徑都取收件者 advisory lock（`hashtextextended(<subscriber JID>, 3)`）再檢查每收件者 10,000 列與 64 MiB、每節點 1,000 列與 16 MiB 的上限。訂閱、修改選項與取消訂閱只能作用於請求者自己的 JID，並在資料庫內重驗存取模型與選項政策；待審訂閱只有擁有者能核准或拒絕，outcast 與 publish-only 不能被訂閱，降為 outcast、publish-only 或失去白名單資格時一併刪除其訂閱與 digest；claim、釋放與確認只作用於已被 claim 的 digest。帳號刪除的訂閱釋放要求刪除前置條件或有效的管理員 claim，並先鎖住該帳號擁有的節點，再刪除沒有擁有者的節點。定義者函式不使用暫存表。沒有新增 row-lock 門禁豁免：共享鎖只留在 digest 入列的資格檢查與節點的 `FOR KEY SHARE`，pin block 涵蓋全部 18 個簽名；身分遷移既有的 migrator 條目多記三個表鎖語句。Rust 的 affiliation、訂閱、選項、白名單收緊、過期清理、digest 與帳號刪除改經這些函式（`affiliation.rs`、`subscription.rs`、`subscription_patch.rs`、`node.rs`、`digest.rs`、`locked.rs`、`subscription_cleanup.rs` 與 `delete_projection.rs`）。每帳號訂閱上限、本機網域與 digest 快照的收件者與內容由呼叫端傳入（`KNOWN_ISSUES` 的 `ARCH-DB-ROLE`）。角色 CI 驗證 18 個函式的 ACL，三張表的直接寫入、列鎖與表鎖都得 `insufficient_privilege`，在 `BEGIN … ROLLBACK` 內走過全部函式；db-it 新增 8 個測試並登記到 repository conformance suite（任意呼叫端的輸入、權限與上限，以及 bare JID 訂閱鎖、節點列鎖與收件者鎖的 `lock_timeout`），兩個以影子暫存表測試的案例改用真實資料表 |
 
+### 5.75 S79 盤點：MIX 第四片（migration 0230）
+
+S79 接續 G 的 MIX：0230 是投遞佇列的五張表。使用者授權由 Claude（雲端工作階段）實作並直接推送 dev。
+
+| WP | 內容 |
+| --- | --- |
+| WP-934 | migration 0230：`mix_delivery_events`、`mix_delivery_recipient_sequences`、`mix_delivery_capacity`、`mix_delivery_dead_letters` 與 `mix_cluster_delivery_fences` 的寫入與加鎖讀取改經 12 個 runtime capability（`northstar_mix_delivery_event_insert`、`northstar_mix_delivery_sequences_allocate`、`northstar_mix_delivery_capacity_reserve`、`northstar_mix_delivery_dead_letter_move`、`northstar_mix_delivery_dead_letter_requeue`、`northstar_mix_delivery_events_prune`、`northstar_mix_delivery_sequences_prune`、`northstar_mix_cluster_fence_lock`、`northstar_mix_cluster_fence_consume`、`northstar_mix_cluster_fence_remove_expired`、`northstar_mix_cluster_fence_create`、`northstar_mix_cluster_fence_release`），runtime 只保留 `SELECT`；事件插入、序號配發與容量預留先取得與 runtime 相同的 producer admission advisory lock，容量預留在鎖內折算釋放日誌、加總帳本並判斷 100,000 列與 268,435,456 位元組的上限；死信重新排入在寫入前預留容量，容量不足時不寫入任何東西；事件與序號清理只在 READ COMMITTED 執行，以 SKIP LOCKED 鎖候選、再以新快照重驗後刪除；交接圍欄的建立與消費要求收件者仍持有的租約 token；`check-migration-versions.sh` 的 0126 不變量改為要求 Rust 呼叫這些 capability，並在 0230 內檢查原本的 SKIP LOCKED、`ON CONFLICT` 與排序片段；兩個 GC 快照競爭測試改為把 migration 後的 capability 本體複製到測試 schema 後經 view 的閘門執行；角色 CI 與 db-it 有負向、advisory lock 等待、圍欄列鎖等待與容量拒絕不寫入測試 |
+
 ## 6. 委派與驗收協議
 
 角色：**架構負責人**撰寫 WP 規格、執行全部驗證並審閱差異；**程式修改**由 Antigravity CLI（`agy`）執行，S8–S13 改由 Codex CLI 執行（第 8 點），S14 起回到 agy（第 9 點），S31 的 WP-483 起 agy 額度用盡，再改由 Codex CLI 執行（第 10 點）。
@@ -4777,3 +4785,4 @@ Stage 證據仍綁定其原提交。
 | WP-919 | 完成：PubSub 核心第一片（migration 0215） | 見 5.72 |
 | WP-932 | 完成：MIX 第三片（migration 0220） | 見 5.73 |
 | WP-920 | 完成：PubSub 核心第二片（migration 0228） | 見 5.74 |
+| WP-934 | 完成：MIX 第四片（migration 0230） | 見 5.75 |

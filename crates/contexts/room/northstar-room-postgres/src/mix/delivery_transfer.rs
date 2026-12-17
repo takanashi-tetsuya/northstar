@@ -13,34 +13,17 @@ pub async fn consume_mix_cluster_delivery_fence_tx(
     transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     source: northstar_delivery_core::MixDelivery,
 ) -> Result<()> {
-    let fence = sqlx::query(
-        "SELECT lease_token,expires_at>clock_timestamp() AS active
-           FROM mix_cluster_delivery_fences
-          WHERE delivery_id=$1 FOR UPDATE",
-    )
-    .bind(source.delivery_id)
-    .fetch_optional(&mut **transaction)
-    .await?;
-    let Some(fence) = fence else {
-        return Ok(());
-    };
-    let fence_token: Uuid = fence.try_get("lease_token")?;
+    // The capability checks that the source still leases the recipient,
+    // then removes a fence that carries the same token. No fence is a no-op.
+    let consumed: Option<bool> =
+        sqlx::query_scalar("SELECT northstar_mix_cluster_fence_consume($1,$2)")
+            .bind(source.delivery_id)
+            .bind(source.lease_token)
+            .fetch_one(&mut **transaction)
+            .await?;
     anyhow::ensure!(
-        fence_token == source.lease_token,
+        consumed == Some(true),
         "MIX cluster hand-off fence is owned by a different source lease"
-    );
-    let removed = sqlx::query(
-        "DELETE FROM mix_cluster_delivery_fences
-          WHERE delivery_id=$1 AND lease_token=$2",
-    )
-    .bind(source.delivery_id)
-    .bind(source.lease_token)
-    .execute(&mut **transaction)
-    .await?
-    .rows_affected();
-    anyhow::ensure!(
-        removed == 1,
-        "MIX cluster hand-off fence changed during local transport transfer"
     );
     Ok(())
 }
@@ -104,23 +87,24 @@ pub async fn transfer_mix_delivery_to_cluster(
         !bosh_owned,
         "MIX delivery is already owned by an active BOSH response"
     );
-    let existing = sqlx::query(
-        "SELECT expires_at>clock_timestamp() AS active
-           FROM mix_cluster_delivery_fences
-          WHERE delivery_id=$1 FOR UPDATE",
-    )
-    .bind(source.delivery_id)
-    .fetch_optional(&mut *transaction)
-    .await?;
+    let existing = sqlx::query("SELECT active FROM northstar_mix_cluster_fence_lock($1)")
+        .bind(source.delivery_id)
+        .fetch_optional(&mut *transaction)
+        .await?;
     if let Some(existing) = existing {
         anyhow::ensure!(
             !existing.try_get::<bool, _>("active")?,
             "MIX delivery is already owned by an active remote node"
         );
-        sqlx::query("DELETE FROM mix_cluster_delivery_fences WHERE delivery_id=$1")
-            .bind(source.delivery_id)
-            .execute(&mut *transaction)
-            .await?;
+        let removed: Option<bool> =
+            sqlx::query_scalar("SELECT northstar_mix_cluster_fence_remove_expired($1)")
+                .bind(source.delivery_id)
+                .fetch_one(&mut *transaction)
+                .await?;
+        anyhow::ensure!(
+            removed == Some(true),
+            "expired MIX cluster hand-off fence changed during transfer"
+        );
     }
     let transferred = northstar_delivery_core::MixDelivery {
         delivery_id: source.delivery_id,
@@ -134,22 +118,17 @@ pub async fn transfer_mix_delivery_to_cluster(
         .fetch_one(&mut *transaction)
         .await?;
     anyhow::ensure!(updated, "MIX lease changed during cluster hand-off");
-    let inserted = sqlx::query(
-        "WITH owned(at) AS (SELECT clock_timestamp())
-         INSERT INTO mix_cluster_delivery_fences(
-            delivery_id,lease_token,node_id,request_id,first_owned_at,expires_at
-         ) SELECT $1,$2,$3,$4,owned.at,owned.at+make_interval(secs=>$5) FROM owned",
-    )
-    .bind(transferred.delivery_id)
-    .bind(transferred.lease_token)
-    .bind(node_id)
-    .bind(request_id)
-    .bind(ttl_seconds)
-    .execute(&mut *transaction)
-    .await?
-    .rows_affected();
+    let inserted: Option<bool> =
+        sqlx::query_scalar("SELECT northstar_mix_cluster_fence_create($1,$2,$3,$4,$5)")
+            .bind(transferred.delivery_id)
+            .bind(transferred.lease_token)
+            .bind(node_id)
+            .bind(request_id)
+            .bind(ttl_seconds)
+            .fetch_one(&mut *transaction)
+            .await?;
     anyhow::ensure!(
-        inserted == 1,
+        inserted == Some(true),
         "MIX cluster hand-off did not create its fence"
     );
     transaction.commit().await?;
@@ -179,19 +158,19 @@ pub async fn release_mix_cluster_delivery(
         return Ok(false);
     }
     let fence = sqlx::query(
-        "SELECT lease_token FROM mix_cluster_delivery_fences
-          WHERE delivery_id=$1 AND node_id=$2 AND request_id=$3 FOR UPDATE",
+        "SELECT lease_token,node_id,request_id FROM northstar_mix_cluster_fence_lock($1)",
     )
     .bind(source.delivery_id)
-    .bind(node_id)
-    .bind(request_id)
     .fetch_optional(&mut *transaction)
     .await?;
     let Some(fence) = fence else {
         transaction.commit().await?;
         return Ok(false);
     };
-    if fence.try_get::<Uuid, _>("lease_token")? != source.lease_token {
+    if fence.try_get::<String, _>("node_id")? != node_id
+        || fence.try_get::<Uuid, _>("request_id")? != request_id
+        || fence.try_get::<Uuid, _>("lease_token")? != source.lease_token
+    {
         transaction.commit().await?;
         return Ok(false);
     }
@@ -202,19 +181,16 @@ pub async fn release_mix_cluster_delivery(
         .fetch_one(&mut *transaction)
         .await?;
     anyhow::ensure!(released, "MIX cluster hand-off lost its recipient row");
-    let deleted = sqlx::query(
-        "DELETE FROM mix_cluster_delivery_fences
-          WHERE delivery_id=$1 AND lease_token=$2 AND node_id=$3 AND request_id=$4",
-    )
-    .bind(source.delivery_id)
-    .bind(source.lease_token)
-    .bind(node_id)
-    .bind(request_id)
-    .execute(&mut *transaction)
-    .await?
-    .rows_affected();
+    let deleted: Option<bool> =
+        sqlx::query_scalar("SELECT northstar_mix_cluster_fence_release($1,$2,$3,$4)")
+            .bind(source.delivery_id)
+            .bind(source.lease_token)
+            .bind(node_id)
+            .bind(request_id)
+            .fetch_one(&mut *transaction)
+            .await?;
     anyhow::ensure!(
-        deleted == 1,
+        deleted == Some(true),
         "MIX cluster hand-off fence changed during release"
     );
     transaction.commit().await?;

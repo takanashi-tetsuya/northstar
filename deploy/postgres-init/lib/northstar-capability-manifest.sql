@@ -14,7 +14,7 @@ CREATE TEMPORARY TABLE northstar_capability_manifest (
   workload pg_catalog.text NOT NULL
     CHECK (workload IN ('runtime','storage','command','private')),
   origin pg_catalog.text NOT NULL
-    CHECK (origin IN ('baseline-0111','0112','0113','0114','0126','0127','0128','0131','0144','0145','0146','0149','0150','0151','0153','0154','0155','0156','0157','0161','0162','0170','0171','0173','0174','0175','0176','0177','0178','0179','0180','0181','0182','0183','0184','0185','0187','0188','0193','0194','0196','0197','0198','0200','0201','0202','0203','0204','0206','0208','0209','0210','0211','0212','0213','0214','0215','0216','0217','0218','0219','0220','0221','0222','0223','0224','0225','0226','0227','0228','0229'))
+    CHECK (origin IN ('baseline-0111','0112','0113','0114','0126','0127','0128','0131','0144','0145','0146','0149','0150','0151','0153','0154','0155','0156','0157','0161','0162','0170','0171','0173','0174','0175','0176','0177','0178','0179','0180','0181','0182','0183','0184','0185','0187','0188','0193','0194','0196','0197','0198','0200','0201','0202','0203','0204','0206','0208','0209','0210','0211','0212','0213','0214','0215','0216','0217','0218','0219','0220','0221','0222','0223','0224','0225','0226','0227','0228','0229','0230'))
 );
 
 INSERT INTO pg_temp.northstar_capability_manifest(signature,workload,origin)
@@ -633,7 +633,19 @@ VALUES
   ('northstar_cluster_key_deployment_reconcile(text,text,int8,text,text,text,text,text,text,bool,bool)','runtime','0229'),
   ('northstar_cluster_node_instance_claim(text,text,uuid,text,int8,int8)','runtime','0229'),
   ('northstar_cluster_node_instance_heartbeat(text,text,uuid,int8,text,int8,int8)','runtime','0229'),
-  ('northstar_cluster_node_instance_release(text,text,uuid,int8,text,int8)','runtime','0229');
+  ('northstar_cluster_node_instance_release(text,text,uuid,int8,text,int8)','runtime','0229'),
+  ('northstar_mix_delivery_event_insert(uuid,uuid,text,text,uuid,bool,bool)','runtime','0230'),
+  ('northstar_mix_delivery_sequences_allocate(text[])','runtime','0230'),
+  ('northstar_mix_delivery_capacity_reserve(int2[],int8[],int8[])','runtime','0230'),
+  ('northstar_mix_delivery_dead_letter_move(uuid,uuid,text,text)','runtime','0230'),
+  ('northstar_mix_delivery_dead_letter_requeue(uuid)','runtime','0230'),
+  ('northstar_mix_delivery_events_prune(int8)','runtime','0230'),
+  ('northstar_mix_delivery_sequences_prune(int8)','runtime','0230'),
+  ('northstar_mix_cluster_fence_lock(uuid)','runtime','0230'),
+  ('northstar_mix_cluster_fence_consume(uuid,uuid)','runtime','0230'),
+  ('northstar_mix_cluster_fence_remove_expired(uuid)','runtime','0230'),
+  ('northstar_mix_cluster_fence_create(uuid,uuid,text,uuid,int8)','runtime','0230'),
+  ('northstar_mix_cluster_fence_release(uuid,uuid,text,uuid)','runtime','0230');
 
 -- Complete, positive table-level privilege manifest for the runtime login.
 -- Every final public application table (plus sqlx's ledger) appears exactly
@@ -753,7 +765,7 @@ VALUES
   -- C2S offline messages.  Its BOSH hand-off fence therefore remains a
   -- separate runtime relation rather than widening `bosh_delivery_fences`.
   ('mix_bosh_delivery_fences',TRUE,FALSE,FALSE,FALSE,'0135'),
-  ('mix_cluster_delivery_fences',TRUE,TRUE,TRUE,TRUE,'0137'),
+  ('mix_cluster_delivery_fences',TRUE,FALSE,FALSE,FALSE,'0137'),
   ('pubsub_event_streams',TRUE,FALSE,FALSE,FALSE,'0085'),
   ('pubsub_event_outbox_capacity',TRUE,FALSE,FALSE,FALSE,'0085'),
   ('pubsub_event_outbox_domain_capacity',TRUE,FALSE,FALSE,FALSE,'0085'),
@@ -808,11 +820,11 @@ VALUES
   ('cluster_signed_envelope_replay_capacity',FALSE,FALSE,FALSE,FALSE,'0112'),
   ('cluster_session_routes',FALSE,FALSE,FALSE,FALSE,'0112'),
   ('mix_business_intents',TRUE,TRUE,TRUE,TRUE,'0118'),
-  ('mix_delivery_events',TRUE,TRUE,TRUE,TRUE,'0120'),
+  ('mix_delivery_events',TRUE,FALSE,FALSE,FALSE,'0120'),
   ('mix_delivery_recipients',TRUE,FALSE,FALSE,FALSE,'0120'),
-  ('mix_delivery_recipient_sequences',TRUE,TRUE,TRUE,TRUE,'0120'),
-  ('mix_delivery_capacity',TRUE,TRUE,TRUE,TRUE,'0120'),
-  ('mix_delivery_dead_letters',TRUE,TRUE,TRUE,TRUE,'0120'),
+  ('mix_delivery_recipient_sequences',TRUE,FALSE,FALSE,FALSE,'0120'),
+  ('mix_delivery_capacity',TRUE,FALSE,FALSE,FALSE,'0120'),
+  ('mix_delivery_dead_letters',TRUE,FALSE,FALSE,FALSE,'0120'),
   ('mix_federated_iq_results',TRUE,TRUE,TRUE,TRUE,'0120'),
   ('mix_pam_operations',TRUE,FALSE,TRUE,FALSE,'0123'),
   ('mix_delivery_capacity_releases',TRUE,FALSE,FALSE,FALSE,'0126'),

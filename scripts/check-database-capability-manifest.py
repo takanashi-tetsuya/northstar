@@ -124,6 +124,7 @@ MIGRATIONS = {
     "0227": ROOT / "migrations/0227_admin_runtime_setting_capabilities.sql",
     "0228": ROOT / "migrations/0228_pubsub_subscription_capabilities.sql",
     "0229": ROOT / "migrations/0229_cluster_authority_capabilities.sql",
+    "0230": ROOT / "migrations/0230_mix_delivery_capabilities.sql",
     "0189": ROOT / "migrations/0189_admin_service_message_claim_purge_index.sql",
 }
 
@@ -256,7 +257,7 @@ REPLACEMENT_HARDENING_SUCCESSORS = {
 
 ROW = re.compile(
     r"^\s*\('([^']+\([^']*\))','(runtime|storage|command|private)',"
-    r"'(baseline-0111|0112|0113|0114|0126|0127|0128|0131|0144|0145|0146|0149|0150|0151|0153|0154|0155|0156|0157|0161|0162|0170|0171|0173|0174|0175|0176|0177|0178|0179|0180|0181|0182|0183|0184|0185|0187|0188|0193|0194|0196|0197|0198|0200|0201|0202|0203|0204|0206|0208|0209|0210|0211|0212|0213|0214|0215|0216|0217|0218|0219|0220|0221|0222|0223|0224|0225|0226|0227|0228|0229)'\)[,;]\s*$",
+    r"'(baseline-0111|0112|0113|0114|0126|0127|0128|0131|0144|0145|0146|0149|0150|0151|0153|0154|0155|0156|0157|0161|0162|0170|0171|0173|0174|0175|0176|0177|0178|0179|0180|0181|0182|0183|0184|0185|0187|0188|0193|0194|0196|0197|0198|0200|0201|0202|0203|0204|0206|0208|0209|0210|0211|0212|0213|0214|0215|0216|0217|0218|0219|0220|0221|0222|0223|0224|0225|0226|0227|0228|0229|0230)'\)[,;]\s*$",
     re.MULTILINE,
 )
 RELATION_ROW = re.compile(
@@ -1088,7 +1089,7 @@ by_workload = {
 }
 by_origin = {
     origin: {signature for signature, _, row_origin in rows if row_origin == origin}
-    for origin in ("baseline-0111", "0112", "0113", "0114", "0126", "0127", "0128", "0131", "0144", "0145", "0146", "0149", "0150", "0151", "0153", "0154", "0155", "0156", "0157", "0161", "0162", "0170", "0171", "0173", "0174", "0175", "0176", "0177", "0178", "0179", "0180", "0181", "0182", "0183", "0184", "0185", "0187", "0188", "0193", "0194", "0196", "0197", "0198", "0200", "0201", "0202", "0203", "0204", "0206", "0208", "0209", "0210", "0211", "0212", "0213", "0214", "0215", "0216", "0217", "0218", "0219", "0220", "0221", "0222", "0223", "0224", "0225", "0226", "0227", "0228", "0229")
+    for origin in ("baseline-0111", "0112", "0113", "0114", "0126", "0127", "0128", "0131", "0144", "0145", "0146", "0149", "0150", "0151", "0153", "0154", "0155", "0156", "0157", "0161", "0162", "0170", "0171", "0173", "0174", "0175", "0176", "0177", "0178", "0179", "0180", "0181", "0182", "0183", "0184", "0185", "0187", "0188", "0193", "0194", "0196", "0197", "0198", "0200", "0201", "0202", "0203", "0204", "0206", "0208", "0209", "0210", "0211", "0212", "0213", "0214", "0215", "0216", "0217", "0218", "0219", "0220", "0221", "0222", "0223", "0224", "0225", "0226", "0227", "0228", "0229", "0230")
 }
 
 # The table's CHECK constraint is what a live database enforces, so it must
@@ -1757,6 +1758,27 @@ require_exact("MIX event capability introduction", by_origin["0220"], MIX_EVENT_
 if not MIX_EVENT_CAPABILITIES <= by_workload["runtime"]:
     fail("MIX event capabilities must remain in the runtime capability partition")
 
+# Migration 0230: MIX slice four.  Runtime keeps SELECT on the delivery
+# events, recipient sequences, capacity ledger, dead letters and remote-node
+# hand-off fences and writes or locks them only through these capabilities.
+MIX_DELIVERY_CAPABILITIES = {
+    "northstar_mix_delivery_event_insert(uuid,uuid,text,text,uuid,bool,bool)",
+    "northstar_mix_delivery_sequences_allocate(text[])",
+    "northstar_mix_delivery_capacity_reserve(int2[],int8[],int8[])",
+    "northstar_mix_delivery_dead_letter_move(uuid,uuid,text,text)",
+    "northstar_mix_delivery_dead_letter_requeue(uuid)",
+    "northstar_mix_delivery_events_prune(int8)",
+    "northstar_mix_delivery_sequences_prune(int8)",
+    "northstar_mix_cluster_fence_lock(uuid)",
+    "northstar_mix_cluster_fence_consume(uuid,uuid)",
+    "northstar_mix_cluster_fence_remove_expired(uuid)",
+    "northstar_mix_cluster_fence_create(uuid,uuid,text,uuid,int8)",
+    "northstar_mix_cluster_fence_release(uuid,uuid,text,uuid)",
+}
+require_exact("MIX delivery capability introduction", by_origin["0230"], MIX_DELIVERY_CAPABILITIES)
+if not MIX_DELIVERY_CAPABILITIES <= by_workload["runtime"]:
+    fail("MIX delivery capabilities must remain in the runtime capability partition")
+
 # Migration 0213: API control slice one.  Runtime keeps SELECT on
 # api_idempotency_records and api_idempotency_capacity and admits, leases,
 # completes and purges records only through these capabilities.
@@ -2268,6 +2290,12 @@ for relation_name, expected_acl in {
     "legal_hold_report_evidence": (True, False, False, False),
     "legal_hold_scopes": (True, False, False, False),
     "legal_hold_offline_snapshots": (True, False, False, False),
+    # Migration 0230: the MIX delivery queue is SELECT-only.
+    "mix_cluster_delivery_fences": (True, False, False, False),
+    "mix_delivery_events": (True, False, False, False),
+    "mix_delivery_recipient_sequences": (True, False, False, False),
+    "mix_delivery_capacity": (True, False, False, False),
+    "mix_delivery_dead_letters": (True, False, False, False),
     # Migration 0220: MIX channel events are SELECT-only.
     "mix_events": (True, False, False, False),
     # Migration 0210: governance export leases and legal hold export display

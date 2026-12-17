@@ -693,6 +693,13 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   locks the server already takes, so concurrent blocks cannot pass it. The
   runtime keeps only read access to the three tables. Upgrade every node
   together.
+- Move the MIX delivery queue (events, recipient sequences, the capacity
+  ledger, dead letters and remote-node hand-off fences) behind database
+  capabilities (migration 0230). The outbox limits are checked under the same
+  admission lock every producer already takes, so a producer cannot pass them
+  by skipping the lock, and a full outbox refuses a dead-letter requeue before
+  anything is written. The runtime keeps only read access to the five tables.
+  Upgrade every node together.
 - Move MIX channel event writes and locked reads behind database
   capabilities (migration 0220). Storing an event derives the publisher's
   address from the participant row and applies the channel's message history

@@ -239,6 +239,7 @@ INSERT INTO pg_temp.northstar_migration_ledger_manifest(
   (226,'s2s outbox capabilities',pg_catalog.decode('732de0121b817fb46a4d863e3e1dc8f5485da80c19245807415673c443df43d2b6613d19658e2a941d32873ddcd2cb90','hex')),
   (227,'admin runtime setting capabilities',pg_catalog.decode('7c4eae2577821d77ae9ab9053a641c076bb50da631854485f41a13403a7fc8b0c039e24c5e1cee12550f655aa1aef4b8','hex')),
   (228,'pubsub subscription capabilities',pg_catalog.decode('8d0d0455ddff132fbddff2055c1f9aa867242a1c836a747750f5f43f98a3cc27dc713cf919c85c67024f33df3d8727fb','hex')),
-  (229,'cluster authority capabilities',pg_catalog.decode('1ef860ce408ab2f16515383553d5b2f1fc0a4fbbea2caf8ddea69e3461394d33ff28422ea3e590c6afbb8185c73d726c','hex'));
+  (229,'cluster authority capabilities',pg_catalog.decode('1ef860ce408ab2f16515383553d5b2f1fc0a4fbbea2caf8ddea69e3461394d33ff28422ea3e590c6afbb8185c73d726c','hex')),
+  (230,'mix delivery capabilities',pg_catalog.decode('f42fa8a17fa52d289e5c65429d66592a6daa09b6b72b131019780ce4a2351f725ebdfee456f04c59fe307e12f584acd7','hex'));
 
 \set northstar_migration_ledger_manifest_is_loaded true

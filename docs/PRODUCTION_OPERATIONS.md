@@ -1629,6 +1629,14 @@ it removes the runtime's writes on `s2s_outbox` and
 component send and its outbox worker with `42501`. Upgrade every node
 together.
 
+[Migration `0230`](../migrations/0230_mix_delivery_capabilities.sql) changes no
+data and adds functions only. Run exact grant reconciliation right after it:
+it removes the runtime's writes on `mix_delivery_events`,
+`mix_delivery_recipient_sequences`, `mix_delivery_capacity`,
+`mix_delivery_dead_letters` and `mix_cluster_delivery_fences`, so an older
+node fails MIX fan-out, dead-letter moves and requeues, delivery and sequence
+retention and remote-node hand-off with `42501`. Upgrade every node together.
+
 [Migration `0214`](../migrations/0214_mix_participant_capabilities.sql)
 changes no data, adds functions and replaces
 `northstar_mix_channel_configure`. Run exact grant reconciliation right after

@@ -406,168 +406,33 @@ pub async fn mix_delivery_dead_letters(
 /// operator action is all-or-nothing with capacity accounting, so a recovery
 /// cannot silently bypass the same queue limits as normal traffic.
 pub async fn requeue_mix_delivery_dead_letter(pool: &PgPool, dead_letter_id: Uuid) -> Result<bool> {
-    let (mut transaction, delivery_fence) = begin_mix_delivery_admission(pool).await?;
-    let row = sqlx::query(
-        "SELECT * FROM mix_delivery_dead_letters
-          WHERE dead_letter_id=$1 FOR UPDATE",
-    )
-    .bind(dead_letter_id)
-    .fetch_optional(&mut *transaction)
-    .await?;
-    let Some(row) = row else {
-        transaction.rollback().await?;
-        return Ok(false);
-    };
-
-    let event_id: Uuid = row.get("event_id");
-    let delivery_id: Uuid = row.get("delivery_id");
-    let channel_id: Uuid = row.get("channel_id");
-    let channel_jid: String = row.get("channel_jid");
-    let stanza_template: String = row.get("stanza_template");
-    let authoritative_stanza_id: Option<Uuid> = row.get("authoritative_stanza_id");
-    let archive: bool = row.get("archive");
-    let encrypted: bool = row.get("encrypted");
-    let recipient_jid: String = row.get("recipient_jid");
-    let matches_event = |existing: &sqlx::postgres::PgRow| {
-        existing.get::<Uuid, _>("channel_id") == channel_id
-            && existing.get::<String, _>("channel_jid") == channel_jid
-            && existing.get::<String, _>("stanza_template") == stanza_template
-            && existing.get::<Option<Uuid>, _>("authoritative_stanza_id") == authoritative_stanza_id
-            && existing.get::<bool, _>("archive") == archive
-            && existing.get::<bool, _>("encrypted") == encrypted
-    };
-    let mut existing = sqlx::query(
-        "SELECT channel_id,channel_jid,stanza_template,authoritative_stanza_id,archive,encrypted
-           FROM mix_delivery_events WHERE event_id=$1 FOR UPDATE",
-    )
-    .bind(event_id)
-    .fetch_optional(&mut *transaction)
-    .await?;
-    if let Some(existing) = existing.as_ref() {
-        anyhow::ensure!(
-            matches_event(existing),
-            "MIX dead-letter event identity conflicts with queued event"
-        );
-    }
-    // A missing row has no lockable gap. Exactly one concurrent requeue may
-    // create the shared event; only that INSERT's RETURNING result owns the
-    // template capacity charge. A loser locks and verifies the winning row
-    // before adding its independent recipient, preventing double accounting.
-    let event_created = if existing.is_some() {
-        false
-    } else {
-        let inserted = sqlx::query_scalar::<_, Uuid>(
-            "INSERT INTO mix_delivery_events(
-                 event_id,channel_id,channel_jid,stanza_template,authoritative_stanza_id,
-                 archive,encrypted,created_at,expires_at
-             ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,GREATEST($9,clock_timestamp()+INTERVAL '7 days'))
-             ON CONFLICT(event_id) DO NOTHING
-             RETURNING event_id",
-        )
-        .bind(event_id)
-        .bind(channel_id)
-        .bind(&channel_jid)
-        .bind(&stanza_template)
-        .bind(authoritative_stanza_id)
-        .bind(archive)
-        .bind(encrypted)
-        .bind(row.get::<DateTime<Utc>, _>("original_created_at"))
-        .bind(row.get::<DateTime<Utc>, _>("original_expires_at"))
-        .fetch_optional(&mut *transaction)
-        .await?;
-        if inserted.is_some() {
-            true
-        } else {
-            let winner = sqlx::query(
-                "SELECT channel_id,channel_jid,stanza_template,authoritative_stanza_id,archive,encrypted
-                   FROM mix_delivery_events WHERE event_id=$1 FOR UPDATE",
-            )
-            .bind(event_id)
+    let (mut transaction, _delivery_fence) = begin_mix_delivery_admission(pool).await?;
+    // The capability locks the dead letter and the event it names, checks
+    // that a queued event with the same id has the same identity, charges
+    // capacity before it writes anything, restores or renews the event,
+    // allocates a fresh tail sequence, inserts the recipient and only then
+    // removes the dead letter.
+    let outcome: Option<String> =
+        sqlx::query_scalar("SELECT northstar_mix_delivery_dead_letter_requeue($1)")
+            .bind(dead_letter_id)
             .fetch_one(&mut *transaction)
             .await?;
-            anyhow::ensure!(
-                matches_event(&winner),
-                "MIX dead-letter event identity conflicts with concurrent requeue"
-            );
-            existing = Some(winner);
-            false
+    match outcome.as_deref() {
+        Some("requeued") => {
+            transaction.commit().await?;
+            Ok(true)
         }
-    };
-    if existing.is_some() {
-        sqlx::query(
-            "UPDATE mix_delivery_events
-                SET expires_at=GREATEST(expires_at,clock_timestamp()+INTERVAL '7 days')
-              WHERE event_id=$1",
-        )
-        .bind(event_id)
-        .execute(&mut *transaction)
-        .await?;
+        Some("missing") => {
+            transaction.rollback().await?;
+            Ok(false)
+        }
+        Some("conflict") => {
+            anyhow::bail!("MIX dead-letter event identity conflicts with queued event")
+        }
+        Some("capacity") => {
+            MIX_DELIVERY_CAPACITY_REJECTIONS_TOTAL.fetch_add(1, Ordering::Relaxed);
+            anyhow::bail!("MIX delivery outbox capacity exceeded")
+        }
+        _ => anyhow::bail!("invalid MIX dead-letter requeue"),
     }
-    let template_bytes = if event_created {
-        i64::try_from(stanza_template.len()).context("MIX dead-letter template overflow")?
-    } else {
-        0
-    };
-    let recipient_bytes = i64::try_from(recipient_jid.len())
-        .context("MIX dead-letter recipient overflow")?
-        .checked_add(MIX_DELIVERY_RECIPIENT_OVERHEAD)
-        .context("MIX dead-letter capacity overflow")?;
-    let mut capacity_deltas = BTreeMap::new();
-    add_mix_delivery_capacity_delta(
-        &mut capacity_deltas,
-        mix_delivery_capacity_bucket(delivery_id),
-        1,
-        recipient_bytes,
-    )?;
-    if template_bytes > 0 {
-        add_mix_delivery_capacity_delta(
-            &mut capacity_deltas,
-            mix_delivery_capacity_bucket(event_id),
-            0,
-            template_bytes,
-        )?;
-    }
-    // Preserve in-order delivery for the live queue. A historical sequence
-    // can be lower than an already-finalized successor; restoring it would
-    // both reorder messages and let a head-local route-wake epoch disappear
-    // when the old row is acknowledged. Allocate one fresh tail sequence
-    // under the existing recipient-sequence authority instead.
-    let delivery_sequence: i64 = sqlx::query_scalar(
-        "INSERT INTO mix_delivery_recipient_sequences(recipient_jid,next_sequence)
-         VALUES($1,2)
-         ON CONFLICT(recipient_jid) DO UPDATE
-             SET next_sequence=mix_delivery_recipient_sequences.next_sequence+1
-         RETURNING next_sequence-1",
-    )
-    .bind(&recipient_jid)
-    .fetch_one(&mut *transaction)
-    .await?;
-    let inserted: i64 = sqlx::query_scalar(
-        "SELECT northstar_mix_delivery_recipients_insert(
-             $1,ARRAY[$2]::uuid[],ARRAY[$3]::uuid[],ARRAY[$4]::text[],
-             ARRAY[$5]::int8[],ARRAY[$6]::uuid[],ARRAY[$7]::timestamptz[]
-         )",
-    )
-    .bind(event_id)
-    .bind(delivery_id)
-    .bind(row.get::<Uuid, _>("recipient_participant_id"))
-    .bind(&recipient_jid)
-    .bind(delivery_sequence)
-    .bind(row.get::<Option<Uuid>, _>("recipient_local_user_id"))
-    .bind(row.get::<DateTime<Utc>, _>("original_created_at"))
-    .fetch_one(&mut *transaction)
-    .await?;
-    anyhow::ensure!(
-        inserted == 1,
-        "MIX dead-letter requeue did not insert its recipient"
-    );
-    // Capacity is reserved after the complete recoverable projection exists;
-    // a rejection rolls the projection and sequence update back atomically.
-    reserve_mix_delivery_capacity_tx(&mut transaction, &delivery_fence, &capacity_deltas).await?;
-    sqlx::query("DELETE FROM mix_delivery_dead_letters WHERE dead_letter_id=$1")
-        .bind(dead_letter_id)
-        .execute(&mut *transaction)
-        .await?;
-    transaction.commit().await?;
-    Ok(true)
 }

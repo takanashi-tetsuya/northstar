@@ -248,10 +248,12 @@ pub struct MixDeliveryDeadLetter {
     pub failed_at: DateTime<Utc>,
 }
 
+// The ledger audit checks these limits; migration 0221's capacity
+// capability enforces the same values when it charges the ledger, and its
+// dead-letter capability keeps the journal at 10,000 entries.
 const MIX_DELIVERY_MAX_ROWS: i64 = 100_000;
 const MIX_DELIVERY_MAX_BYTES: i64 = 268_435_456;
 pub const MIX_DELIVERY_RECIPIENT_OVERHEAD: i64 = 128;
-const MIX_DELIVERY_DEAD_LETTER_LIMIT: i64 = 10_000;
 const MIX_DELIVERY_LEASE_SECONDS: i64 = 90;
 // Direct sockets have no peer acknowledgement below XEP-0198. Keep a
 // separate bounded lease for the interval after the writer has fenced the

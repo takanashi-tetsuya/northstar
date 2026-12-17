@@ -1519,6 +1519,39 @@ configuration, access list and avatar items, which presence item to keep, the
 JID map and business intents and the payloads themselves stay in the runtime,
 and the actor is the JID the caller passes.
 
+[Migration `0230`](../migrations/0230_mix_delivery_capabilities.sql) moves the
+MIX delivery queue behind twelve runtime capabilities: `mix_delivery_events`,
+`mix_delivery_recipient_sequences`, `mix_delivery_capacity`,
+`mix_delivery_dead_letters` and `mix_cluster_delivery_fences`, on which the
+runtime keeps only `SELECT`. `northstar_mix_delivery_event_insert`,
+`northstar_mix_delivery_sequences_allocate` and
+`northstar_mix_delivery_capacity_reserve` take the producer admission fence,
+the same transaction advisory lock the runtime takes first in every producer
+transaction and that the `0126` drain and `0128` reconcile retake, before they
+write. `northstar_mix_delivery_capacity_reserve` then folds the release
+journal, sums the ledger and charges it only while the outbox stays within
+100,000 rows and 268,435,456 bytes, so a reservation that skipped the
+runtime's fence still waits and counts the other producer's charge.
+`northstar_mix_delivery_dead_letter_move` copies a recipient into the dead
+letter journal only with its live lease, removes it and keeps the newest
+10,000 dead letters. `northstar_mix_delivery_dead_letter_requeue` takes the
+fence, locks the dead letter and its event, charges capacity before it writes
+anything and requeues the recipient at the tail of its sequence; it answers
+`requeued`, `missing`, `conflict` or `capacity`.
+`northstar_mix_delivery_events_prune` and
+`northstar_mix_delivery_sequences_prune` run only in `READ COMMITTED`, lock
+their candidates with `SKIP LOCKED` and delete them in a second statement that
+rechecks them with a fresh snapshot. `northstar_mix_cluster_fence_lock`,
+`northstar_mix_cluster_fence_consume`,
+`northstar_mix_cluster_fence_remove_expired`,
+`northstar_mix_cluster_fence_create` and
+`northstar_mix_cluster_fence_release` replace the runtime's writes and
+`FOR UPDATE` reads of remote-node hand-off fences; creating or consuming a
+fence needs the recipient's live lease token. The capacity deltas, the
+channel address and the stanza template are still the caller's, and the
+recipient count, template size, reason, node id and fence lifetime are also
+checked in the runtime, as are the session ownership checks of a transfer.
+
 [Migration `0214`](../migrations/0214_mix_participant_capabilities.sql) moves
 `mix_participant_identities`, `mix_participants`, `mix_subscriptions`,
 `mix_participant_preferences` and `mix_registered_nicks` behind nine runtime

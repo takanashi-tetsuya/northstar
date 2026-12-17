@@ -815,14 +815,29 @@ for required_source_fragment in \
     "('mix_delivery_capacity'::regclass)::oid::text" \
     'SELECT pg_advisory_xact_lock(' \
     'begin_mix_delivery_admission(pool).await?' \
-    'FOR UPDATE OF event SKIP LOCKED' \
-    'FROM mix_delivery_events WHERE event_id=$1 FOR UPDATE' \
-    'ON CONFLICT(event_id) DO NOTHING' \
-    'RETURNING event_id' \
-    'SELECT jid,2 FROM input ORDER BY jid'
+    'SELECT northstar_mix_delivery_event_insert($1,$2,$3,$4,$5,$6,$7)' \
+    'FROM northstar_mix_delivery_sequences_allocate($1)' \
+    'SELECT northstar_mix_delivery_capacity_reserve($1,$2,$3)' \
+    'SELECT northstar_mix_delivery_events_prune($1)' \
+    'SELECT northstar_mix_delivery_dead_letter_requeue($1)'
 do
     if ! printf '%s\n' "$mix_db_production_source" | grep -Fq "$required_source_fragment"; then
         echo "MIX capacity implementation is missing concurrency invariant: $required_source_fragment" >&2
+        exit 1
+    fi
+done
+# Since migration 0230 the event, sequence, capacity, requeue and event
+# garbage-collection statements run inside capabilities; the same
+# concurrency invariants must hold there.
+for required_capability_fragment in \
+    'FOR UPDATE OF event SKIP LOCKED' \
+    'ON CONFLICT (event_id) DO NOTHING' \
+    'ORDER BY supplied.jid' \
+    'WHERE event.event_id = letter.event_id' \
+    'PERFORM northstar_mix_delivery_capacity_drain();'
+do
+    if ! grep -Fq -- "$required_capability_fragment" migrations/0230_mix_delivery_capabilities.sql; then
+        echo "MIX capacity capabilities are missing concurrency invariant: $required_capability_fragment" >&2
         exit 1
     fi
 done
@@ -3597,6 +3612,35 @@ if [ "$(grep -c '^CREATE FUNCTION ' "$cluster_authority_migration")" -ne 6 ] \
     exit 1
 fi
 echo "migration 0229 adds the six cluster authority capabilities"
+# Migration 0230 moves every runtime write and row lock on the MIX delivery
+# queue (events, recipient sequences, the capacity ledger, dead letters and
+# remote-node hand-off fences) behind SECURITY DEFINER capabilities.  The
+# capacity check takes the producer admission fence in the same call that
+# charges the ledger.  It adds twelve functions and replaces none.
+mix_delivery_migration="migrations/0230_mix_delivery_capabilities.sql"
+for required_fragment in \
+    "'mix-delivery-capacity-v3:' ||" \
+    'PERFORM northstar_mix_delivery_capacity_drain();' \
+    'OR queued_bytes + added_bytes > 268435456 THEN' \
+    "pg_catalog.current_setting('transaction_isolation') <> 'read committed'" \
+    'FOR UPDATE OF event SKIP LOCKED' \
+    'OFFSET 10000' \
+    "'ALTER FUNCTION %I.%s SECURITY DEFINER SET search_path TO pg_catalog, %I, pg_temp'" \
+    "'REVOKE ALL ON FUNCTION %I.%s FROM PUBLIC'"
+do
+    if ! grep -Fq -- "$required_fragment" "$mix_delivery_migration"; then
+        echo "migration 0230 is missing: $required_fragment" >&2
+        exit 1
+    fi
+done
+if [ "$(grep -c '^CREATE FUNCTION ' "$mix_delivery_migration")" -ne 12 ] \
+    || [ "$(grep -c "PERFORM pg_catalog.pg_advisory_xact_lock(" "$mix_delivery_migration")" -ne 4 ] \
+    || grep -q '^CREATE OR REPLACE FUNCTION ' "$mix_delivery_migration" \
+    || grep -Eiq '^[[:space:]]*(GRANT|TRUNCATE|DROP|CREATE[[:space:]]+(TABLE|TRIGGER|INDEX))\b|ALTER[[:space:]]+TABLE\b' "$mix_delivery_migration"; then
+    echo "migration 0230 must only add the twelve MIX delivery capabilities" >&2
+    exit 1
+fi
+echo "migration 0230 adds the twelve MIX delivery capabilities"
 
 # Versions 0001-0013 form the published 0.1.0 baseline that predates the 0.2.0
 # development line. They are immutable: SQLx will reject changed content in an

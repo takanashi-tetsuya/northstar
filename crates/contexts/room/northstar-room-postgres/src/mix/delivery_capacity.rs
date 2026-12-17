@@ -227,51 +227,15 @@ pub async fn prune_empty_mix_delivery_events_tx(
     // recipient delete always leaves one. Avoid scanning/sorting the complete
     // event table on every worker tick. A skipped locked orphan keeps its
     // recipient fact during the subsequent drain and is retried later.
-    let candidates: Vec<Uuid> = sqlx::query_scalar(
-        "WITH candidates AS (
-             SELECT DISTINCT event.event_id
-               FROM mix_delivery_capacity_releases release
-               JOIN mix_delivery_events event
-                 ON event.event_id=release.parent_event_id
-              WHERE release.release_kind=1
-                AND release.parent_event_id IS NOT NULL
-                AND NOT EXISTS(
-                    SELECT 1 FROM mix_delivery_recipients recipient
-                     WHERE recipient.event_id=event.event_id
-                )
-              ORDER BY event.event_id
-              LIMIT $1
-         )
-         SELECT event.event_id
-               FROM mix_delivery_events event
-               JOIN candidates candidate USING(event_id)
-              WHERE NOT EXISTS(
-                        SELECT 1 FROM mix_delivery_recipients recipient
-                         WHERE recipient.event_id=event.event_id
-                    )
-              ORDER BY event.event_id
-              FOR UPDATE OF event SKIP LOCKED",
-    )
-    .bind(limit.clamp(1, 4_096))
-    .fetch_all(&mut **transaction)
-    .await?;
     // Requeue can renew an existing orphan event and append a recipient
-    // after our candidate snapshot. Recheck only after holding its row lock
-    // with a fresh statement snapshot, or ON DELETE CASCADE could discard
-    // that newly committed recipient along with the formerly empty event.
-    if !candidates.is_empty() {
-        sqlx::query(
-            "DELETE FROM mix_delivery_events event
-          WHERE event.event_id=ANY($1::uuid[])
-            AND NOT EXISTS(
-                SELECT 1 FROM mix_delivery_recipients recipient
-                 WHERE recipient.event_id=event.event_id
-            )",
-        )
-        .bind(&candidates)
-        .execute(&mut **transaction)
+    // after the candidate snapshot, so the capability rechecks each locked
+    // candidate with a fresh statement snapshot before deleting it, or ON
+    // DELETE CASCADE could discard that newly committed recipient along with
+    // the formerly empty event.
+    let _pruned: Vec<Uuid> = sqlx::query_scalar("SELECT northstar_mix_delivery_events_prune($1)")
+        .bind(limit.clamp(1, 4_096))
+        .fetch_all(&mut **transaction)
         .await?;
-    }
     Ok(())
 }
 
@@ -296,58 +260,26 @@ pub async fn reserve_mix_delivery_capacity_tx(
     // Orphan reclamation was committed before this producer transaction began.
     // The typed fence guarantees the blocking database authority was then
     // acquired before this transaction took any business lock. ACKs never take
-    // it and continue to append authentic release facts concurrently.
-    drain_mix_delivery_capacity_releases_tx(transaction).await?;
+    // it and continue to append authentic release facts concurrently. The
+    // capability takes the same fence again, folds the release journal and
+    // checks the outbox limits before it charges the ledger.
     let buckets = deltas.keys().copied().collect::<Vec<_>>();
-    let added_rows = deltas.values().try_fold(0_i64, |total, delta| {
-        total
-            .checked_add(delta.0)
-            .context("MIX delivery row accounting overflow")
-    })?;
-    let added_bytes = deltas.values().try_fold(0_i64, |total, delta| {
-        total
-            .checked_add(delta.1)
-            .context("MIX delivery byte accounting overflow")
-    })?;
-    let totals = sqlx::query(
-        "SELECT COALESCE(SUM(queued_rows),0)::bigint AS queued_rows,
-                COALESCE(SUM(queued_bytes),0)::bigint AS queued_bytes
-           FROM mix_delivery_capacity",
-    )
-    .fetch_one(&mut **transaction)
-    .await?;
-    let queued_rows: i64 = totals.get("queued_rows");
-    let queued_bytes: i64 = totals.get("queued_bytes");
-    if queued_rows
-        .checked_add(added_rows)
-        .is_none_or(|rows| rows > MIX_DELIVERY_MAX_ROWS)
-        || queued_bytes
-            .checked_add(added_bytes)
-            .is_none_or(|bytes| bytes > MIX_DELIVERY_MAX_BYTES)
-    {
-        MIX_DELIVERY_CAPACITY_REJECTIONS_TOTAL.fetch_add(1, Ordering::Relaxed);
-        anyhow::bail!("MIX delivery outbox capacity exceeded");
-    }
     let row_deltas = deltas.values().map(|delta| delta.0).collect::<Vec<_>>();
     let byte_deltas = deltas.values().map(|delta| delta.1).collect::<Vec<_>>();
-    let updated = sqlx::query(
-        "UPDATE mix_delivery_capacity capacity
-            SET queued_rows=capacity.queued_rows+delta.rows,
-                queued_bytes=capacity.queued_bytes+delta.bytes,
-                updated_at=clock_timestamp()
-           FROM unnest($1::smallint[],$2::bigint[],$3::bigint[])
-                AS delta(bucket,rows,bytes)
-          WHERE capacity.bucket=delta.bucket",
-    )
-    .bind(&buckets)
-    .bind(&row_deltas)
-    .bind(&byte_deltas)
-    .execute(&mut **transaction)
-    .await?
-    .rows_affected();
-    anyhow::ensure!(
-        updated == u64::try_from(deltas.len()).unwrap_or(u64::MAX),
-        "MIX delivery capacity ledger is incomplete"
-    );
+    let charged: Option<bool> =
+        sqlx::query_scalar("SELECT northstar_mix_delivery_capacity_reserve($1,$2,$3)")
+            .bind(&buckets)
+            .bind(&row_deltas)
+            .bind(&byte_deltas)
+            .fetch_one(&mut **transaction)
+            .await?;
+    match charged {
+        Some(true) => {}
+        Some(false) => {
+            MIX_DELIVERY_CAPACITY_REJECTIONS_TOTAL.fetch_add(1, Ordering::Relaxed);
+            anyhow::bail!("MIX delivery outbox capacity exceeded");
+        }
+        None => anyhow::bail!("invalid MIX delivery capacity reservation"),
+    }
     Ok(())
 }

@@ -1508,7 +1508,7 @@ psql_as "$migrator_role" "$migrator_password" --command="
 
 # The MIX wake helper is also trigger-only.  Pre-account the disposable
 # recipient/event projection exactly, then let runtime insert, claim and delete
-# it through the 0196 capabilities.
+# it through the 0196 and 0230 capabilities.
 # Its two commit notifications prove both INSERT and DELETE DML paths execute
 # after direct EXECUTE has been removed; the reviewed drain returns the
 # authority ledger to its starting state.
@@ -1529,16 +1529,14 @@ BEGIN;
 LISTEN northstar_mix_delivery_v1;
 COMMIT;
 BEGIN;
-INSERT INTO public.mix_delivery_events(
-  event_id,channel_id,channel_jid,stanza_template,authoritative_stanza_id,
-  archive,encrypted
-) VALUES(
+SELECT public.northstar_mix_delivery_event_insert(
   '00000000-0000-0000-0000-00000000d133',
   '00000000-0000-0000-0000-00000000d134',
   'mix-trigger@ci.northstar.invalid','<message/>',NULL,FALSE,FALSE
 );
-INSERT INTO public.mix_delivery_recipient_sequences(recipient_jid,next_sequence)
-VALUES('mix-trigger-runtime@ci.northstar.invalid',2);
+SELECT pg_catalog.count(*) FROM public.northstar_mix_delivery_sequences_allocate(
+  ARRAY['mix-trigger-runtime@ci.northstar.invalid']::text[]
+);
 SELECT public.northstar_mix_delivery_recipients_insert(
   '00000000-0000-0000-0000-00000000d133',
   ARRAY['00000000-0000-0000-0000-00000000d135']::uuid[],
@@ -1555,10 +1553,8 @@ SELECT lease_token AS mix_trigger_lease
 SELECT pg_catalog.count(*) FROM public.northstar_mix_delivery_remove(
   '00000000-0000-0000-0000-00000000d135',:'mix_trigger_lease'
 );
-DELETE FROM public.mix_delivery_recipient_sequences
- WHERE recipient_jid='mix-trigger-runtime@ci.northstar.invalid';
-DELETE FROM public.mix_delivery_events
- WHERE event_id='00000000-0000-0000-0000-00000000d133';
+SELECT pg_catalog.count(*) FROM public.northstar_mix_delivery_sequences_prune(1024);
+SELECT pg_catalog.count(*) FROM public.northstar_mix_delivery_events_prune(4096);
 SELECT public.northstar_mix_delivery_capacity_drain();
 COMMIT;
 SELECT 1;
@@ -1573,6 +1569,10 @@ mix_trigger_fixture_cleaned=$(psql_as "$migrator_role" "$migrator_password" \
 SELECT NOT EXISTS (
          SELECT 1 FROM public.mix_delivery_events
           WHERE event_id='00000000-0000-0000-0000-00000000d133'
+       )
+   AND NOT EXISTS (
+         SELECT 1 FROM public.mix_delivery_recipient_sequences
+          WHERE recipient_jid='mix-trigger-runtime@ci.northstar.invalid'
        )
    AND NOT EXISTS (
          SELECT 1 FROM public.mix_delivery_recipients
@@ -8810,6 +8810,114 @@ PSQL
 )
 [[ "$audit_log_walk_ok" == $'t\nt\nt' ]] \
   || fail "0224 runtime audit log append capability misbehaved: $audit_log_walk_ok"
+
+# Migration 0230: runtime keeps SELECT on the MIX delivery events, recipient
+# sequences, capacity ledger, dead letters and remote-node hand-off fences and
+# writes or locks them only through twelve pinned capabilities.
+mix_delivery_acl_ok=$(control_psql --dbname="$database_name" \
+  --tuples-only --no-align <<'PSQL'
+SELECT pg_catalog.count(*)=12
+   AND pg_catalog.bool_and(
+     routine.prosecdef
+     AND pg_catalog.pg_get_userbyid(routine.proowner)='northstar_migrator'
+     AND routine.proconfig=ARRAY['search_path=pg_catalog, public, pg_temp']::pg_catalog.text[]
+     AND routine.provolatile='v'
+     AND pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
+     AND NOT EXISTS (
+       SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
+        WHERE acl.grantee=0 OR (acl.grantee<>routine.proowner AND NOT (
+          pg_catalog.pg_get_userbyid(acl.grantee)='northstar_runtime'
+          AND acl.privilege_type='EXECUTE' AND NOT acl.is_grantable
+        ))
+     ))
+   AND (SELECT pg_catalog.bool_and(
+          pg_catalog.has_table_privilege('northstar_runtime',relation,'SELECT')
+          AND NOT pg_catalog.has_table_privilege('northstar_runtime',relation,
+                                                 'INSERT,UPDATE,DELETE,TRUNCATE'))
+          FROM pg_catalog.unnest(ARRAY[
+            'public.mix_delivery_events','public.mix_delivery_recipient_sequences',
+            'public.mix_delivery_capacity','public.mix_delivery_dead_letters',
+            'public.mix_cluster_delivery_fences']::pg_catalog.text[]) AS relation)
+  FROM pg_catalog.pg_proc routine
+ WHERE routine.oid IN (
+   'public.northstar_mix_delivery_event_insert(uuid,uuid,text,text,uuid,boolean,boolean)'::pg_catalog.regprocedure,
+   'public.northstar_mix_delivery_sequences_allocate(text[])'::pg_catalog.regprocedure,
+   'public.northstar_mix_delivery_capacity_reserve(smallint[],bigint[],bigint[])'::pg_catalog.regprocedure,
+   'public.northstar_mix_delivery_dead_letter_move(uuid,uuid,text,text)'::pg_catalog.regprocedure,
+   'public.northstar_mix_delivery_dead_letter_requeue(uuid)'::pg_catalog.regprocedure,
+   'public.northstar_mix_delivery_events_prune(bigint)'::pg_catalog.regprocedure,
+   'public.northstar_mix_delivery_sequences_prune(bigint)'::pg_catalog.regprocedure,
+   'public.northstar_mix_cluster_fence_lock(uuid)'::pg_catalog.regprocedure,
+   'public.northstar_mix_cluster_fence_consume(uuid,uuid)'::pg_catalog.regprocedure,
+   'public.northstar_mix_cluster_fence_remove_expired(uuid)'::pg_catalog.regprocedure,
+   'public.northstar_mix_cluster_fence_create(uuid,uuid,text,uuid,bigint)'::pg_catalog.regprocedure,
+   'public.northstar_mix_cluster_fence_release(uuid,uuid,text,uuid)'::pg_catalog.regprocedure);
+PSQL
+)
+[[ "$mix_delivery_acl_ok" == 't' ]] \
+  || fail '0230 MIX delivery capabilities are not pinned definers, or a MIX delivery table is still writable'
+for mix_delivery_relation_column in mix_delivery_events:event_id \
+    mix_delivery_recipient_sequences:recipient_jid mix_delivery_capacity:bucket \
+    mix_delivery_dead_letters:delivery_id mix_cluster_delivery_fences:delivery_id; do
+  mix_delivery_relation=${mix_delivery_relation_column%%:*}
+  mix_delivery_column=${mix_delivery_relation_column#*:}
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime raw $mix_delivery_relation insertion" \
+    "INSERT INTO public.$mix_delivery_relation DEFAULT VALUES"
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime raw $mix_delivery_relation update" \
+    "UPDATE public.$mix_delivery_relation SET $mix_delivery_column=$mix_delivery_column WHERE false"
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime raw $mix_delivery_relation deletion" \
+    "DELETE FROM public.$mix_delivery_relation WHERE false"
+  for mix_delivery_row_lock_strength in 'KEY SHARE' 'SHARE' 'UPDATE'; do
+    expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+      "runtime direct $mix_delivery_relation FOR $mix_delivery_row_lock_strength" \
+      "SELECT 1 FROM public.$mix_delivery_relation WHERE false FOR $mix_delivery_row_lock_strength"
+  done
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime $mix_delivery_relation table lock" \
+    "BEGIN; LOCK TABLE public.$mix_delivery_relation IN ROW EXCLUSIVE MODE; ROLLBACK"
+done
+mix_delivery_walk_ok=$(psql_as "$runtime_role" "$runtime_password" \
+  --quiet --tuples-only --no-align <<'PSQL'
+BEGIN;
+SELECT public.northstar_mix_delivery_event_insert('00000000-0000-0000-0000-000000002220','00000000-0000-0000-0000-000000002221','mix.ci.northstar.invalid','<message/>',NULL,FALSE,FALSE) IS TRUE;
+SELECT public.northstar_mix_delivery_event_insert('00000000-0000-0000-0000-000000002220','00000000-0000-0000-0000-000000002221','mix.ci.northstar.invalid','<message/>',NULL,FALSE,FALSE) IS FALSE
+   AND public.northstar_mix_delivery_event_insert('00000000-0000-0000-0000-000000002222','00000000-0000-0000-0000-000000002221','mix.ci.northstar.invalid','<message/>',NULL,TRUE,FALSE) IS NULL
+   AND public.northstar_mix_delivery_event_insert('00000000-0000-0000-0000-000000002222','00000000-0000-0000-0000-000000002221','mix.ci.northstar.invalid','',NULL,FALSE,FALSE) IS NULL
+   AND (SELECT pg_catalog.count(*) FROM public.northstar_mix_delivery_sequences_allocate(ARRAY['b@ci.northstar.invalid','a@ci.northstar.invalid']))=2;
+SELECT (SELECT delivery_sequence FROM public.northstar_mix_delivery_sequences_allocate(ARRAY['a@ci.northstar.invalid']))=2
+   AND (SELECT pg_catalog.count(*) FROM public.northstar_mix_delivery_sequences_allocate(ARRAY['a@ci.northstar.invalid','a@ci.northstar.invalid']))=0
+   AND (SELECT pg_catalog.count(*) FROM public.northstar_mix_delivery_sequences_allocate(ARRAY[]::pg_catalog.text[]))=0;
+SELECT public.northstar_mix_delivery_capacity_reserve(ARRAY[0]::smallint[],ARRAY[1]::bigint[],ARRAY[128]::bigint[]) IS TRUE
+   AND public.northstar_mix_delivery_capacity_reserve(ARRAY[1]::smallint[],ARRAY[100000]::bigint[],ARRAY[0]::bigint[]) IS FALSE
+   AND public.northstar_mix_delivery_capacity_reserve(ARRAY[64]::smallint[],ARRAY[1]::bigint[],ARRAY[1]::bigint[]) IS NULL
+   AND public.northstar_mix_delivery_capacity_reserve(ARRAY[2,2]::smallint[],ARRAY[1,1]::bigint[],ARRAY[1,1]::bigint[]) IS NULL
+   AND public.northstar_mix_delivery_capacity_reserve(ARRAY[2]::smallint[],ARRAY[-1]::bigint[],ARRAY[1]::bigint[]) IS NULL;
+SELECT (SELECT queued_rows FROM public.mix_delivery_capacity WHERE bucket=0)>=1
+   AND (SELECT queued_rows FROM public.mix_delivery_capacity WHERE bucket=1)=0
+   AND public.northstar_mix_delivery_dead_letter_move('00000000-0000-0000-0000-000000002223','00000000-0000-0000-0000-000000002224','expired','') IS FALSE
+   AND public.northstar_mix_delivery_dead_letter_move('00000000-0000-0000-0000-000000002223','00000000-0000-0000-0000-000000002224','','') IS NULL
+   AND public.northstar_mix_delivery_dead_letter_requeue('00000000-0000-0000-0000-000000002223')='missing'
+   AND public.northstar_mix_delivery_dead_letter_requeue(NULL) IS NULL
+   AND (SELECT pg_catalog.count(*) FROM public.northstar_mix_delivery_events_prune(0))=0
+   AND (SELECT pg_catalog.count(*) FROM public.northstar_mix_delivery_sequences_prune(0))=0
+   AND (SELECT pg_catalog.count(*) FROM public.northstar_mix_cluster_fence_lock('00000000-0000-0000-0000-000000002223'))=0
+   AND public.northstar_mix_cluster_fence_consume('00000000-0000-0000-0000-000000002223','00000000-0000-0000-0000-000000002224') IS FALSE
+   AND public.northstar_mix_cluster_fence_remove_expired('00000000-0000-0000-0000-000000002223') IS FALSE
+   AND public.northstar_mix_cluster_fence_create('00000000-0000-0000-0000-000000002223','00000000-0000-0000-0000-000000002224','node-a','00000000-0000-0000-0000-000000002225',60) IS FALSE
+   AND public.northstar_mix_cluster_fence_create('00000000-0000-0000-0000-000000002223','00000000-0000-0000-0000-000000002224','','00000000-0000-0000-0000-000000002225',60) IS NULL
+   AND public.northstar_mix_cluster_fence_create('00000000-0000-0000-0000-000000002223','00000000-0000-0000-0000-000000002224','node-a','00000000-0000-0000-0000-000000002225',301) IS NULL
+   AND public.northstar_mix_cluster_fence_release('00000000-0000-0000-0000-000000002223','00000000-0000-0000-0000-000000002224','node-a','00000000-0000-0000-0000-000000002225') IS FALSE;
+ROLLBACK;
+PSQL
+)
+[[ "$mix_delivery_walk_ok" == $'t\nt\nt\nt\nt' ]] \
+  || fail "0230 runtime MIX delivery capabilities misbehaved: $mix_delivery_walk_ok"
 
 # Migration 0162: PostgreSQL demands UPDATE for every row-locking clause, so
 # the runtime login must still be denied each direct account lock while the

@@ -16,6 +16,49 @@ async fn fixture_pool(url: &str, schema: &str, application: &str) -> Result<PgPo
         .await?)
 }
 
+/// Copy one migrated capability into the fixture schema. The migrated
+/// capability pins `search_path` to its own schema, so the copy keeps the
+/// migrated body unchanged and only resolves its tables in the fixture
+/// schema, where an updatable view adds a scheduling barrier. The production
+/// Rust caller names the capability unqualified and so reaches the copy
+/// through the fixture connection's `search_path`.
+async fn install_capability_copy(
+    owner: &PgPool,
+    writer: &PgPool,
+    schema: &str,
+    signature: &str,
+) -> Result<()> {
+    crate::support::migrate(owner).await?;
+    let (definition, home): (String, String) = sqlx::query_as(
+        "SELECT pg_get_functiondef(format('%I.%s',current_schema(),$1)::regprocedure),
+                quote_ident(current_schema())",
+    )
+    .bind(signature)
+    .fetch_one(owner)
+    .await?;
+    let pinned = format!("SET search_path TO 'pg_catalog', '{home}', 'pg_temp'");
+    let header = format!("CREATE OR REPLACE FUNCTION {home}.");
+    anyhow::ensure!(
+        definition.matches(&pinned).count() == 1,
+        "{signature} is not pinned to {home}"
+    );
+    anyhow::ensure!(
+        definition.starts_with(&header),
+        "{signature} is not in {home}"
+    );
+    let copy = definition
+        .replacen(&header, &format!("CREATE FUNCTION {schema}."), 1)
+        .replacen(
+            &pinned,
+            &format!("SET search_path TO 'pg_catalog', '{schema}', 'pg_temp'"),
+            1,
+        );
+    sqlx::raw_sql(sqlx::AssertSqlSafe(copy))
+        .execute(writer)
+        .await?;
+    Ok(())
+}
+
 #[tokio::test]
 #[ignore = "requires an isolated TEST_DATABASE_URL PostgreSQL database"]
 async fn sequence_gc_preserves_a_producer_committed_after_its_snapshot() -> Result<()> {
@@ -29,8 +72,8 @@ async fn sequence_gc_preserves_a_producer_committed_after_its_snapshot() -> Resu
     let collector = fixture_pool(&url, &schema, "northstar-sequence-gc-test").await?;
     let result: Result<()> = async {
         // The updatable view adds only an explicit scheduling barrier before
-        // the authority row lock. Both versions of the production collector
-        // operate unchanged; the writer updates the same underlying row.
+        // the authority row lock. The migrated capability body runs unchanged
+        // against it; the writer updates the same underlying row.
         // This does not depend on sleeps winning a race or on superuser/RLS.
         sqlx::raw_sql(
             "CREATE TABLE authority_rows(recipient_jid text PRIMARY KEY,next_sequence bigint NOT NULL);
@@ -48,6 +91,7 @@ async fn sequence_gc_preserves_a_producer_committed_after_its_snapshot() -> Resu
         )
         .execute(&writer)
         .await?;
+        install_capability_copy(&owner, &writer, &schema, "northstar_mix_delivery_sequences_prune(bigint)").await?;
 
         for destination in ["mix_delivery_recipients", "mix_delivery_dead_letters"] {
             sqlx::query("INSERT INTO authority_rows VALUES('recipient@example.test',2)")
@@ -156,6 +200,7 @@ async fn event_gc_preserves_a_requeue_committed_after_its_snapshot() -> Result<(
              CREATE VIEW mix_delivery_events AS
                  SELECT event_id FROM event_rows WHERE gc_snapshot_gate();",
         ).execute(&writer).await?;
+        install_capability_copy(&owner, &writer, &schema, "northstar_mix_delivery_events_prune(bigint)").await?;
         let event_id = Uuid::new_v4();
         sqlx::query("INSERT INTO event_rows(event_id) VALUES($1)").bind(event_id).execute(&writer).await?;
         sqlx::query("INSERT INTO mix_delivery_capacity_releases VALUES(1,$1)").bind(event_id).execute(&writer).await?;

@@ -115,29 +115,24 @@ pub async fn enqueue_mix_deliveries_tx_with_facts(
             recipient_bytes,
         )?;
     }
-    sqlx::query(
-        "INSERT INTO mix_delivery_events(event_id,channel_id,channel_jid,stanza_template,authoritative_stanza_id,archive,encrypted)
-         VALUES($1,$2,$3,$4,$5,$6,$7)",
-    )
-    .bind(event_id)
-    .bind(channel.id)
-    .bind(channel.jid())
-    .bind(stanza_template)
-    .bind(authoritative_stanza_id)
-    .bind(archive)
-    .bind(encrypted)
-    .execute(&mut **transaction)
-    .await?;
+    // The capability takes the admission fence again (a no-op here: every
+    // producer holds it from transaction start) before it stores the event.
+    let stored: Option<bool> =
+        sqlx::query_scalar("SELECT northstar_mix_delivery_event_insert($1,$2,$3,$4,$5,$6,$7)")
+            .bind(event_id)
+            .bind(channel.id)
+            .bind(channel.jid())
+            .bind(stanza_template)
+            .bind(authoritative_stanza_id)
+            .bind(archive)
+            .bind(encrypted)
+            .fetch_one(&mut **transaction)
+            .await?;
+    anyhow::ensure!(stored == Some(true), "MIX delivery event was not stored");
 
     let sequence_rows = sqlx::query(
-        "WITH input AS (
-             SELECT jid FROM unnest($1::text[]) AS supplied(jid)
-         )
-         INSERT INTO mix_delivery_recipient_sequences(recipient_jid,next_sequence)
-         SELECT jid,2 FROM input ORDER BY jid
-         ON CONFLICT(recipient_jid) DO UPDATE
-             SET next_sequence=mix_delivery_recipient_sequences.next_sequence+1
-         RETURNING recipient_jid,next_sequence-1 AS delivery_sequence",
+        "SELECT recipient_jid,delivery_sequence
+           FROM northstar_mix_delivery_sequences_allocate($1)",
     )
     .bind(&recipient_jids)
     .fetch_all(&mut **transaction)
@@ -253,54 +248,17 @@ pub async fn move_mix_delivery_to_dead_letter_tx(
         !terminal_reason.is_empty() && terminal_reason.len() <= 64,
         "invalid MIX dead-letter reason"
     );
-    let inserted = sqlx::query(
-        "INSERT INTO mix_delivery_dead_letters(
-             dead_letter_id,delivery_id,event_id,channel_id,channel_jid,
-             recipient_participant_id,recipient_jid,delivery_sequence,recipient_local_user_id,
-             stanza_template,authoritative_stanza_id,archive,encrypted,
-             attempt_count,terminal_reason,last_error,
-             original_created_at,original_expires_at
-         )
-         SELECT $5,recipient.delivery_id,event.event_id,event.channel_id,event.channel_jid,
-                recipient.recipient_participant_id,recipient.recipient_jid,
-                recipient.delivery_sequence,recipient.recipient_local_user_id,event.stanza_template,
-                event.authoritative_stanza_id,event.archive,event.encrypted,
-                recipient.attempt_count,$3,left($4,2048),
-                recipient.created_at,event.expires_at
-           FROM mix_delivery_recipients recipient
-           JOIN mix_delivery_events event ON event.event_id=recipient.event_id
-          WHERE recipient.delivery_id=$1 AND recipient.lease_token=$2
-         ON CONFLICT(delivery_id) DO NOTHING",
-    )
-    .bind(delivery_id)
-    .bind(lease_token)
-    .bind(terminal_reason)
-    .bind(error)
-    .bind(Uuid::new_v4())
-    .execute(&mut **transaction)
-    .await?
-    .rows_affected();
-    if inserted != 1 {
-        return Ok(false);
-    }
-    anyhow::ensure!(
-        remove_mix_delivery_tx(transaction, delivery_id, lease_token)
-            .await?
-            .is_some(),
-        "MIX dead-letter projection lost its delivery fence"
-    );
-    sqlx::query(
-        "DELETE FROM mix_delivery_dead_letters dead
-          WHERE dead.dead_letter_id IN (
-              SELECT dead_letter_id FROM mix_delivery_dead_letters
-               ORDER BY failed_at DESC,dead_letter_id DESC
-              OFFSET $1
-          )",
-    )
-    .bind(MIX_DELIVERY_DEAD_LETTER_LIMIT)
-    .execute(&mut **transaction)
-    .await?;
-    Ok(true)
+    // The capability records the exact leased recipient, removes it and
+    // trims the journal to its newest 10,000 entries in one call.
+    let moved: Option<bool> =
+        sqlx::query_scalar("SELECT northstar_mix_delivery_dead_letter_move($1,$2,$3,$4)")
+            .bind(delivery_id)
+            .bind(lease_token)
+            .bind(terminal_reason)
+            .bind(error)
+            .fetch_one(&mut **transaction)
+            .await?;
+    moved.context("invalid MIX dead-letter projection")
 }
 
 pub async fn dead_letter_expired_mix_deliveries(pool: &PgPool, limit: i64) -> Result<()> {
@@ -346,40 +304,13 @@ pub async fn prune_empty_mix_delivery_sequences(pool: &PgPool, limit: i64) -> Re
     sqlx::query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
         .execute(&mut *transaction)
         .await?;
-    let candidates: Vec<String> = sqlx::query_scalar(
-        "SELECT authority.recipient_jid
-               FROM mix_delivery_recipient_sequences authority
-              WHERE NOT EXISTS(
-                        SELECT 1 FROM mix_delivery_recipients live
-                         WHERE live.recipient_jid=authority.recipient_jid
-                    )
-                AND NOT EXISTS(
-                        SELECT 1 FROM mix_delivery_dead_letters dead
-                         WHERE dead.recipient_jid=authority.recipient_jid
-                    )
-              ORDER BY authority.recipient_jid
-              LIMIT $1 FOR UPDATE SKIP LOCKED",
-    )
-    .bind(limit.clamp(1, 1_024))
-    .fetch_all(&mut *transaction)
-    .await?;
-    if !candidates.is_empty() {
-        sqlx::query(
-            "DELETE FROM mix_delivery_recipient_sequences authority
-              WHERE authority.recipient_jid=ANY($1::text[])
-                AND NOT EXISTS(
-                    SELECT 1 FROM mix_delivery_recipients live
-                     WHERE live.recipient_jid=authority.recipient_jid
-                )
-                AND NOT EXISTS(
-                    SELECT 1 FROM mix_delivery_dead_letters dead
-                     WHERE dead.recipient_jid=authority.recipient_jid
-                )",
-        )
-        .bind(&candidates)
-        .execute(&mut *transaction)
-        .await?;
-    }
+    // The capability locks empty candidates with SKIP LOCKED and deletes
+    // them only after a second statement rechecks them.
+    let _pruned: Vec<String> =
+        sqlx::query_scalar("SELECT northstar_mix_delivery_sequences_prune($1)")
+            .bind(limit.clamp(1, 1_024))
+            .fetch_all(&mut *transaction)
+            .await?;
     transaction.commit().await?;
     Ok(())
 }

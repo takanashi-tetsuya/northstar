@@ -29,7 +29,7 @@
 9. **每個語義修正都有證據。** 單元測試證明純決策；資料庫測試以暫停點在讀取或寫入中途提交競爭的變更，證明快照與 fence；
    在唯讀連線上執行查詢，證明查詢不寫入。穩定狀態下的 XML、錯誤條件、順序與 RSM 游標不變，除非該變更是記錄在案的決定。
 
-## 2. S78 後的現況
+## 2. S79 後的現況
 
 - 工作區 95 個 package（94 個 member 加根 crate）：`kernel`（XEP 線格式、XML、時間型別）、`platform`（設定、PostgreSQL、runtime、安全、遙測、web
   surface）、`contexts`（abuse、archive、auth、federation、message、operations、pubsub、room、roster、session、upload，
@@ -68,7 +68,8 @@
   以 migration 0214 把 MIX 參與者一族 5 張表移到 11 個 capability（2 個私有），runtime 只保留 `SELECT`（5.71）。S76
   以 migration 0215 把 PubSub 的節點、項目、collection 邊與重新導向移到 15 個 capability，runtime 只保留 `SELECT`（5.72）。S77
   以 migration 0220 把 `mix_events` 移到 10 個 capability，runtime 只保留 `SELECT`，並修正改暱稱可繞過已登記暱稱（5.73）。S78
-  以 migration 0228 把 PubSub 的 affiliations、subscriptions 與 digest queue 移到 18 個 capability（1 個私有），runtime 只保留 `SELECT`（5.74）。
+  以 migration 0228 把 PubSub 的 affiliations、subscriptions 與 digest queue 移到 18 個 capability（1 個私有），runtime 只保留 `SELECT`（5.74）。S79
+  以 migration 0230 把 MIX 投遞佇列的五張表移到 12 個 capability，runtime 只保留 `SELECT`（5.75）。
 - 語義退出：C1（PubSub/PEP）16 項發現全部關閉（S44 的 8 項、S46 的 8 項），C2（Archive/MAM）15 項
   全部關閉：S45 修正 10 項、C2-12（良性競態）以測試固定並維持現狀，S47 依使用者的產品決策實作其餘 4 項（C2-08、09、10、
   13）。聯邦 MUC MAM 統一格式的對端互通證據留在 K 的 `EXT-FEDERATION`。D 從 room 開始：S48 審計 C3（MUC）與 C4
@@ -80,12 +81,12 @@
   （C13，5 項）並關閉（5.50），federation 完成。S55 審計 upload 的寫入權威（C14，7 項）與清理（C15，3 項）並關閉
   （5.51），upload 完成。S56 審計 abuse（C16，4 項）與 operations（C17，5 項）並關閉（5.52；C16-03、C16-04、C17-05
   只寫入文件），abuse 與 operations 完成，5.4 的上下文審計全部完成。
-- workspace 測試 4,511 個（WP-965），其中 829 個是 ignored 測試，需要 PostgreSQL、Redis 或其他專用環境，
+- workspace 測試 4,511 個（S79），其中 829 個是 ignored 測試，需要 PostgreSQL、Redis 或其他專用環境，
   由 CI 的專用腳本執行（其中 690 個在 `northstar-db-it`，包括 6 個不在 CI 執行的按需量測情境）。
-- Cargo.lock 485 個套件；migration 到 `0229`；`cargo audit` 忽略 RUSTSEC-2026-0459（SQLx 的 `libsqlite3-sys` 升到 ≥ 0.39
+- Cargo.lock 485 個套件；migration 到 `0230`；`cargo audit` 忽略 RUSTSEC-2026-0459（SQLx 的 `libsqlite3-sys` 升到 ≥ 0.39
   前保留）、RUSTSEC-2026-0543 與 RUSTSEC-2026-0542（`object_store` 經 chrono／humantime 引入，`cargo deny` 有相同例外）。
 
-## 3. 已完成的任務（S0–S78）
+## 3. 已完成的任務（S0–S79）
 
 細節見工程結構藍圖第 5 節的階段表與各盤點小節。
 
@@ -133,6 +134,7 @@
 | S76 | G 的 PubSub 核心第一片（migration 0215）：`pubsub_nodes`、`pubsub_items`、`pubsub_collection_members` 與 `pubsub_node_redirects` 改經 15 個 capability（1 個私有），runtime 只保留 `SELECT`；節點配額、儲存配額與 collection 子節點上限在 capability 內取得與 runtime 相同的鎖，發佈模型、payload 大小、`max_items` 裁剪、collection 擁有者與關聯政策由資料庫強制 |
 | S77 | G 的 MIX 第三片（migration 0220）：`mix_events` 改經 10 個 capability，runtime 只保留 `SELECT`；儲存事件在頻道列鎖內推導發布者並依 `max_events` 修剪，presence 只作用於該參與者自己的項目，訊息撤回在鎖內重驗撤回規則；改暱稱依 mix-actor → mix-nick → 頻道取鎖並拒絕他人已登記的暱稱與頻道要求時的非登記暱稱；發布資訊、設定、存取清單與 avatar 的角色檢查與 payload 仍在 runtime |
 | S78 | G 的 PubSub 核心第二片（migration 0228）：`pubsub_affiliations`、`pubsub_subscriptions` 與 `pubsub_digest_queue` 改經 18 個 capability（1 個私有），runtime 只保留 `SELECT`；每帳號訂閱上限在以 bare JID 為鍵的訂閱 advisory lock 下計數（修正 runtime 以完整 JID 為鍵、兩個資源可同時通過上限的競態），節點 10,000 個訂閱上限與最後一位擁有者在節點列 `FOR UPDATE` 下檢查，digest queue 上限在收件者 advisory lock 下檢查；訂閱只能替自己訂閱，待審訂閱只有擁有者能核准，claim 之外的 digest 不能被釋放或確認；每帳號訂閱上限、本機網域與 digest 快照的收件者與內容由呼叫端傳入 |
+| S79 | G 的 MIX 第四片（migration 0230）：MIX 投遞佇列（`mix_delivery_events`、`mix_delivery_recipient_sequences`、`mix_delivery_capacity`、`mix_delivery_dead_letters`、`mix_cluster_delivery_fences`）改經 12 個 capability，runtime 只保留 `SELECT`；容量預留在 capability 內取得與 runtime 相同的 producer admission advisory lock 後才加總並判斷 100,000 列與 268,435,456 位元組的上限，死信重新排入在寫入前先預留容量；事件與序號的清理只在 READ COMMITTED 以 SKIP LOCKED 鎖候選、再以新快照重驗後刪除；遠端節點交接圍欄的建立與消費要求收件者仍持有的租約；容量增量、頻道位址與 stanza 範本仍由呼叫端傳入 |
 
 ## 4. 待辦總表
 
@@ -348,6 +350,7 @@ S75（5.71）完成 MIX 第二片（WP-931）：參與者、訂閱、偏好與�
 S76（5.72）完成 PubSub 核心第一片（WP-919）：`pubsub_nodes`、`pubsub_items`、`pubsub_collection_members` 與 `pubsub_node_redirects` 改經 migration 0215 的 15 個 capability，runtime 只保留 `SELECT`；節點配額、儲存配額與子節點上限在 capability 內取得與 runtime 相同的鎖；配額上限仍由呼叫端傳入。
 S77（5.73）完成 MIX 第三片（WP-932）：`mix_events` 改經 migration 0220 的 10 個 capability，runtime 只保留 `SELECT`，並修正改暱稱可繞過頻道的已登記暱稱規則或搶走他人的登記暱稱；actor 由呼叫端傳入，發布的角色檢查與 payload 仍在 runtime。
 S78（5.74）完成 PubSub 核心第二片（WP-920）：`pubsub_affiliations`、`pubsub_subscriptions` 與 `pubsub_digest_queue` 改經 migration 0228 的 18 個 capability，runtime 只保留 `SELECT`；每帳號訂閱上限改在以 bare JID 為鍵的鎖下計數，節點訂閱上限、最後一位擁有者與 digest queue 上限在 capability 內取得與 runtime 相同的鎖；每帳號訂閱上限、本機網域與 digest 快照的收件者與內容由呼叫端傳入（`KNOWN_ISSUES` 的 `ARCH-DB-ROLE`）。
+S79（5.75）完成 MIX 第四片（WP-934）：MIX 投遞佇列的五張表改經 migration 0230 的 12 個 capability，runtime 只保留 `SELECT`；容量上限在同一把 admission advisory lock 下計數，略過 runtime 加鎖的生產者也會等待並計入；容量增量、頻道位址與 stanza 範本仍由呼叫端傳入。
 
 下一步（2026-12-16 範圍調整）：PubSub 核心兩片已完成；事件 outbox 5 張表、`s2s_outbox` 與 `s2s_outbox_enqueue_generation` 由名冊任務處理，
 叢集金鑰部署與節點實例（含歷史表）、`deployment_capacity_*` 4 張與 `admin_runtime_settings` 由治理任務處理；MIX 其餘的表、名冊／presence／封鎖／隱私、abuse／稽核與治理／API 冪等由並行任務處理。評估時列入候選工作：管理員專屬 capability 綁定 REST 管理員的 API session bearer（比照 0174 的 digest 驗證），並以 FOR KEY SHARE 鎖住 actor 列。每片最多約
@@ -430,6 +433,7 @@ S75  G MIX 第二片（已完成）：WP-931
 S76  G PubSub 核心第一片（已完成）：WP-919
 S77  G MIX 第三片（已完成）：WP-932
 S78  G PubSub 核心第二片（已完成）：WP-920
+S79  G MIX 第四片（已完成）：WP-934
      G 事件 outbox 與 S2S outbox（名冊任務）、叢集、容量與執行期設定（治理任務）；MIX、abuse 並行
      I：隨時可做的小 WP
 K、L：凍結候選版本後

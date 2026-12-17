@@ -12,6 +12,7 @@ mod mix_channel_capabilities;
 mod mix_delivery_capabilities;
 mod mix_delivery_capacity;
 mod mix_delivery_identity;
+mod mix_delivery_queue_capabilities;
 mod mix_delivery_route_wake;
 mod mix_discovery;
 mod mix_event_capabilities;

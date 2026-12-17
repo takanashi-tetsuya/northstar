@@ -1244,7 +1244,6 @@ digraph compile_time {
   "northstar-federation-postgres" -> "northstar-xep-0359";
   "northstar-federation-postgres" -> "northstar-xmpp-types";
   "northstar-federation-postgres" -> "roxmltree";
-  "northstar-federation-postgres" -> "sha2";
   "northstar-federation-postgres" -> "sqlx";
   "northstar-federation-postgres" -> "tokio";
   "northstar-federation-postgres" -> "uuid";

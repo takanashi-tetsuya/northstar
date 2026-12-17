@@ -514,6 +514,14 @@ pub(crate) async fn durable_invitation_admission_is_atomic_under_injected_failur
     .execute(&pool)
     .await
     .unwrap();
+    // The federated invitation is queued through the 0226 S2S outbox
+    // capabilities.
+    sqlx::raw_sql(include_str!(
+        "../../../../migrations/0226_s2s_outbox_capabilities.sql"
+    ))
+    .execute(&pool)
+    .await
+    .unwrap();
     let room_id = uuid::Uuid::new_v4();
     let recipient_id = uuid::Uuid::new_v4();
     sqlx::query("INSERT INTO users(id,username) VALUES($1,'invitee')")

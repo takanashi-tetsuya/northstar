@@ -1095,11 +1095,14 @@ async fn mam_policy_and_room_reads_keep_one_authorization_snapshot() {
     assert!(before[0]["retracted_at"].is_null());
     assert_eq!(before[0]["message_kind"], "discussion");
     let mut terminal_gate = pool.begin().await.unwrap();
+    // The insert runs inside the 0226 enqueue capability, whose pinned
+    // search_path starts with pg_catalog, so current_schema() there is not
+    // the test schema; key the gate on the outbox table's own schema.
     sqlx::query(
         "CREATE FUNCTION pause_mam_fin() RETURNS trigger LANGUAGE plpgsql AS $$
          BEGIN
             IF left(NEW.stanza, 4) = '<iq ' AND position('<fin ' IN NEW.stanza) > 0 THEN
-                PERFORM pg_advisory_xact_lock(hashtext(current_schema()), 689);
+                PERFORM pg_advisory_xact_lock(hashtext(TG_TABLE_SCHEMA), 689);
             END IF;
             RETURN NEW;
          END; $$",

@@ -3626,10 +3626,6 @@
     ],
     [
       "northstar-federation-postgres",
-      "sha2"
-    ],
-    [
-      "northstar-federation-postgres",
       "sqlx"
     ],
     [

@@ -205,10 +205,10 @@ pub async fn complete_remote_pam_success(
     // accepted remotely. Remove any crash-recovered request row in the same
     // transaction so the ordinary S2S worker cannot retransmit it after the
     // business operation has become terminal.
-    sqlx::query("DELETE FROM s2s_outbox WHERE id=$1")
-        .bind(row.get::<Uuid, _>("request_outbox_id"))
-        .execute(&mut *transaction)
-        .await?;
+    // Migration 0226: the capability withdraws only the request row of an
+    // operation that is still pending or in reconciliation. The row may
+    // already be gone after delivery, so FALSE is not an error here.
+    withdraw_pam_request_outbox(&mut transaction, row.get::<Uuid, _>("request_outbox_id")).await?;
     sqlx::query(
         "UPDATE mix_pam_operations
             SET state='terminal',remote_response_digest=$2,response_xml=$3,
@@ -461,10 +461,10 @@ pub async fn complete_remote_pam_error(
         }
         _ => anyhow::bail!("remote PAM error does not match the pending membership"),
     }
-    sqlx::query("DELETE FROM s2s_outbox WHERE id=$1")
-        .bind(row.get::<Uuid, _>("request_outbox_id"))
-        .execute(&mut *transaction)
-        .await?;
+    // Migration 0226: the capability withdraws only the request row of an
+    // operation that is still pending or in reconciliation. The row may
+    // already be gone after delivery, so FALSE is not an error here.
+    withdraw_pam_request_outbox(&mut transaction, row.get::<Uuid, _>("request_outbox_id")).await?;
     sqlx::query(
         "UPDATE mix_pam_operations
             SET state='terminal',remote_response_digest=$2,response_xml=$3,
@@ -722,4 +722,18 @@ pub async fn prune_expired_pam_results(pool: &PgPool, limit: i64) -> Result<u64>
         .await?;
     transaction.commit().await?;
     u64::try_from(removed).context("negative MIX-PAM prune count")
+}
+
+async fn withdraw_pam_request_outbox(
+    transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    request_outbox_id: Uuid,
+) -> Result<()> {
+    sqlx::query_scalar::<_, Option<bool>>(
+        "SELECT northstar_s2s_outbox_withdraw_mix_pam_request($1)",
+    )
+    .bind(request_outbox_id)
+    .fetch_one(&mut **transaction)
+    .await?
+    .map(|_| ())
+    .ok_or_else(|| anyhow::anyhow!("MIX-PAM outbox withdrawal capability rejected its input"))
 }

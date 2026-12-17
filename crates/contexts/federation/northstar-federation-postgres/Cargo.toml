@@ -19,7 +19,6 @@ northstar-telemetry = { path = "../../../platform/northstar-telemetry" }
 northstar-xep-0359 = { path = "../../../kernel/northstar-xep-0359" }
 northstar-xmpp-types = { path = "../../../kernel/northstar-xmpp-types" }
 roxmltree = { workspace = true }
-sha2 = { workspace = true }
 sqlx = { workspace = true, features = ["runtime-tokio", "uuid"] }
 uuid = { workspace = true, features = ["v4", "serde"] }
 

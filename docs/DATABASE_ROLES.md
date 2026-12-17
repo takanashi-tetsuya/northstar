@@ -662,8 +662,9 @@ a fact, and retention does not remove it. The migrator owns the table.
 the singleton `s2s_outbox_enqueue_generation` row that fences S2S outbox quota
 admission. Every successful enqueue locks the row `FOR NO KEY UPDATE` in the
 statement that counts the outbox and advances the generation in the statement
-that inserts the row, so runtime holds exactly `SELECT, UPDATE`; backup reads
-it; storage, command and `PUBLIC` have no access. The migrator owns the table.
+that inserts the row, so runtime holds exactly `SELECT, UPDATE` (migration
+`0226` reduces it to `SELECT`); backup reads it; storage, command and `PUBLIC`
+have no access. The migrator owns the table.
 [Migration `0161`](../migrations/0161_archive_display_overlays.sql) adds the
 legal-hold display overlay: `personal_archive_display_changes`,
 `muc_archive_display_changes`, `legal_hold_export_display_cutoffs`, the shared
@@ -1690,6 +1691,29 @@ and delivery, and a dead letter records only `expired`, `attempt-limit` or
 batch of 1 to 10,000. The runtime still builds the audience snapshot and the
 payload, decides the retry delay and the attempt limit, and checks the payload
 binding before routing.
+
+[Migration `0226`](../migrations/0226_s2s_outbox_capabilities.sql) moves the durable S2S and
+component outbox and its enqueue generation row behind eight runtime
+capabilities, and the runtime keeps only `SELECT` on `s2s_outbox` and
+`s2s_outbox_enqueue_generation`. `northstar_s2s_outbox_enqueue` takes the
+outbox advisory lock and then the generation row `FOR NO KEY UPDATE`, the
+locks and order the runtime statement took, reads the folded usage of
+migration `0193` and counts the live rows exactly only when that usage reaches
+a limit; a full outbox or domain returns `FALSE` with `global` or `domain`,
+and only an admitted row advances the generation. The database derives the
+admission key from the row id. `northstar_s2s_outbox_claim` keeps the
+per-domain FIFO (an earlier row blocks while it is unexpired or still
+leased), takes due rows `FOR UPDATE SKIP LOCKED` and draws the lease token;
+complete, renew and retry match that token, and renewal also needs a live
+lease and an unexpired row. Expiry removes only rows without a live lease and
+returns them for the router bounce; the lease owner of an expired row removes
+it with its token. The route-recovery wake moves only the observed, unleased
+FIFO head, and a MIX-PAM terminal response withdraws only the request of an
+operation that is still pending or in reconciliation. The runtime still
+canonicalizes the target domain and the bounce address, stamps the XEP-0359
+identity, sets the byte budget of one domain, and decides the retry delay and
+when a row has used its attempts. The RFC 7622 identity migration keeps its
+table lock and rewrite of `s2s_outbox` on the migrator pool.
 
 The administrator checks of migrations `0201`, `0202`, `0209` and `0210` compare the
 actor the caller passes. Runtime can read administrator ids from `users`, so the checks

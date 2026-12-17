@@ -120,6 +120,7 @@ MIGRATIONS = {
     "0223": ROOT / "migrations/0223_abuse_key_deployment_capabilities.sql",
     "0224": ROOT / "migrations/0224_audit_log_capabilities.sql",
     "0225": ROOT / "migrations/0225_pubsub_outbox_capabilities.sql",
+    "0226": ROOT / "migrations/0226_s2s_outbox_capabilities.sql",
     "0189": ROOT / "migrations/0189_admin_service_message_claim_purge_index.sql",
 }
 
@@ -252,7 +253,7 @@ REPLACEMENT_HARDENING_SUCCESSORS = {
 
 ROW = re.compile(
     r"^\s*\('([^']+\([^']*\))','(runtime|storage|command|private)',"
-    r"'(baseline-0111|0112|0113|0114|0126|0127|0128|0131|0144|0145|0146|0149|0150|0151|0153|0154|0155|0156|0157|0161|0162|0170|0171|0173|0174|0175|0176|0177|0178|0179|0180|0181|0182|0183|0184|0185|0187|0188|0193|0194|0196|0197|0198|0200|0201|0202|0203|0204|0206|0208|0209|0210|0211|0212|0213|0214|0215|0216|0217|0218|0219|0220|0221|0222|0223|0224|0225)'\)[,;]\s*$",
+    r"'(baseline-0111|0112|0113|0114|0126|0127|0128|0131|0144|0145|0146|0149|0150|0151|0153|0154|0155|0156|0157|0161|0162|0170|0171|0173|0174|0175|0176|0177|0178|0179|0180|0181|0182|0183|0184|0185|0187|0188|0193|0194|0196|0197|0198|0200|0201|0202|0203|0204|0206|0208|0209|0210|0211|0212|0213|0214|0215|0216|0217|0218|0219|0220|0221|0222|0223|0224|0225|0226)'\)[,;]\s*$",
     re.MULTILINE,
 )
 RELATION_ROW = re.compile(
@@ -1084,7 +1085,7 @@ by_workload = {
 }
 by_origin = {
     origin: {signature for signature, _, row_origin in rows if row_origin == origin}
-    for origin in ("baseline-0111", "0112", "0113", "0114", "0126", "0127", "0128", "0131", "0144", "0145", "0146", "0149", "0150", "0151", "0153", "0154", "0155", "0156", "0157", "0161", "0162", "0170", "0171", "0173", "0174", "0175", "0176", "0177", "0178", "0179", "0180", "0181", "0182", "0183", "0184", "0185", "0187", "0188", "0193", "0194", "0196", "0197", "0198", "0200", "0201", "0202", "0203", "0204", "0206", "0208", "0209", "0210", "0211", "0212", "0213", "0214", "0215", "0216", "0217", "0218", "0219", "0220", "0221", "0222", "0223", "0224", "0225")
+    for origin in ("baseline-0111", "0112", "0113", "0114", "0126", "0127", "0128", "0131", "0144", "0145", "0146", "0149", "0150", "0151", "0153", "0154", "0155", "0156", "0157", "0161", "0162", "0170", "0171", "0173", "0174", "0175", "0176", "0177", "0178", "0179", "0180", "0181", "0182", "0183", "0184", "0185", "0187", "0188", "0193", "0194", "0196", "0197", "0198", "0200", "0201", "0202", "0203", "0204", "0206", "0208", "0209", "0210", "0211", "0212", "0213", "0214", "0215", "0216", "0217", "0218", "0219", "0220", "0221", "0222", "0223", "0224", "0225", "0226")
 }
 
 # The table's CHECK constraint is what a live database enforces, so it must
@@ -2022,6 +2023,22 @@ require_exact("PubSub outbox capability introduction", by_origin["0225"], PUBSUB
 if not PUBSUB_OUTBOX_RUNTIME <= by_workload["runtime"]:
     fail("PubSub outbox capabilities must remain in the runtime capability partition")
 
+# Migration 0226: the S2S and component outbox and its enqueue generation row.
+# Runtime keeps SELECT on both tables.
+S2S_OUTBOX_RUNTIME = {
+    "northstar_s2s_outbox_enqueue(uuid,text,text,text,int8,int8,int8,int8,int8)",
+    "northstar_s2s_outbox_claim(int4,int4,text[],text[])",
+    "northstar_s2s_outbox_complete(uuid,uuid)",
+    "northstar_s2s_outbox_renew(uuid,uuid,int4)",
+    "northstar_s2s_outbox_retry(uuid,uuid,int4,text)",
+    "northstar_s2s_outbox_expire(int4)",
+    "northstar_s2s_outbox_wake_route_recovery_head(uuid,text,int4)",
+    "northstar_s2s_outbox_withdraw_mix_pam_request(uuid)",
+}
+require_exact("S2S outbox capability introduction", by_origin["0226"], S2S_OUTBOX_RUNTIME)
+if not S2S_OUTBOX_RUNTIME <= by_workload["runtime"]:
+    fail("S2S outbox capabilities must remain in the runtime capability partition")
+
 if "northstar_session_cleanup_live(int8)" not in by_origin["0114"]:
     fail("SM cleanup callable identity must retain its 0114 introduction origin")
 if "northstar_session_cleanup_live(int8)" not in by_workload["runtime"]:
@@ -2139,7 +2156,9 @@ for relation_name, expected_acl in {
     "mix_pam_operations": (True, False, True, False),
     "sm_resume_sessions": (False, False, False, False),
     "mix_source_retractions": (True, True, False, False),
-    "s2s_outbox_enqueue_generation": (True, False, True, False),
+    # Migration 0226: the S2S outbox and its generation row are SELECT-only.
+    "s2s_outbox": (True, False, False, False),
+    "s2s_outbox_enqueue_generation": (True, False, False, False),
     "s2s_outbox_usage": (False, False, False, False),
     "s2s_outbox_usage_deltas": (False, False, False, False),
     "personal_retraction_intents": (True, False, False, False),

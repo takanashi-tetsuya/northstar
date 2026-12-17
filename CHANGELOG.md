@@ -661,6 +661,13 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   owner's account lock, and subscription requests need enabled accounts.
   The runtime keeps only read access to the four tables. Upgrade every node
   together.
+- Move the S2S and component outbox and its enqueue generation row behind
+  database capabilities (migration 0226). Admission still counts under the
+  outbox advisory lock and the generation row, and only an admitted row
+  advances the generation; the database derives the admission key and draws
+  every claim's lease token, a lapsed lease can no longer be renewed, and
+  expiry still leaves a row with a live lease to its owner. The runtime keeps
+  only read access to both tables. Upgrade every node together.
 - Move the PubSub and PEP event outbox, its ordering streams, capacity
   counters and dead letters behind database capabilities (migration 0225).
   Shard and per-domain capacity are counted under the same rows the capacity

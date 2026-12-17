@@ -4188,13 +4188,15 @@ expect_insufficient_privilege "$storage_role" "$storage_password" \
 outbox_generation_acl_ok=$(control_psql --dbname="$database_name" --tuples-only --no-align <<'PSQL'
 SELECT pg_catalog.pg_get_userbyid(relation.relowner) = 'northstar_migrator'
    AND pg_catalog.has_table_privilege('northstar_runtime',relation.oid,'SELECT')
-   AND pg_catalog.has_table_privilege('northstar_runtime',relation.oid,'UPDATE')
+   -- Migration 0226: runtime advances the generation only through the
+   -- enqueue capability.
+   AND NOT pg_catalog.has_table_privilege('northstar_runtime',relation.oid,'UPDATE')
    AND pg_catalog.has_table_privilege('northstar_backup',relation.oid,'SELECT')
    AND NOT EXISTS (
      SELECT 1 FROM pg_catalog.aclexplode(relation.relacl) AS acl
       WHERE acl.grantee=0 OR (acl.grantee<>relation.relowner AND NOT (
         (pg_catalog.pg_get_userbyid(acl.grantee)='northstar_runtime'
-          AND acl.privilege_type IN ('SELECT','UPDATE') AND NOT acl.is_grantable)
+          AND acl.privilege_type='SELECT' AND NOT acl.is_grantable)
         OR (pg_catalog.pg_get_userbyid(acl.grantee)='northstar_backup'
           AND acl.privilege_type='SELECT' AND NOT acl.is_grantable)
       ))
@@ -7676,6 +7678,110 @@ PSQL
 )
 [[ "$pubsub_outbox_walk_ok" == $'t\nt\nt\nt\nt\nt\nt\nt\nt\nt' ]] \
   || fail "0225 runtime PubSub outbox capabilities misbehaved: $pubsub_outbox_walk_ok"
+
+# Migration 0226: runtime keeps SELECT on the S2S outbox and its generation row
+# and writes or locks them only through eight pinned capabilities.  Every
+# probe runs as runtime inside BEGIN ... ROLLBACK.
+s2s_outbox_acl_ok=$(control_psql --dbname="$database_name" \
+  --tuples-only --no-align <<'PSQL'
+SELECT pg_catalog.count(*)=pg_catalog.cardinality(ARRAY[
+   'public.northstar_s2s_outbox_enqueue(uuid,text,text,text,int8,int8,int8,int8,int8)'::pg_catalog.regprocedure,
+   'public.northstar_s2s_outbox_claim(int4,int4,text[],text[])'::pg_catalog.regprocedure,
+   'public.northstar_s2s_outbox_complete(uuid,uuid)'::pg_catalog.regprocedure,
+   'public.northstar_s2s_outbox_renew(uuid,uuid,int4)'::pg_catalog.regprocedure,
+   'public.northstar_s2s_outbox_retry(uuid,uuid,int4,text)'::pg_catalog.regprocedure,
+   'public.northstar_s2s_outbox_expire(int4)'::pg_catalog.regprocedure,
+   'public.northstar_s2s_outbox_wake_route_recovery_head(uuid,text,int4)'::pg_catalog.regprocedure,
+   'public.northstar_s2s_outbox_withdraw_mix_pam_request(uuid)'::pg_catalog.regprocedure])
+   AND pg_catalog.bool_and(
+     routine.prosecdef
+     AND pg_catalog.pg_get_userbyid(routine.proowner)='northstar_migrator'
+     AND routine.proconfig=ARRAY['search_path=pg_catalog, public, pg_temp']::pg_catalog.text[]
+     AND routine.provolatile='v'
+     AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
+     AND pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
+     AND NOT EXISTS (
+       SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
+        WHERE acl.grantee=0 OR (acl.grantee<>routine.proowner AND NOT (
+          pg_catalog.pg_get_userbyid(acl.grantee)='northstar_runtime'
+          AND acl.privilege_type='EXECUTE' AND NOT acl.is_grantable
+        ))
+     ))
+   AND (SELECT pg_catalog.bool_and(
+          pg_catalog.has_table_privilege('northstar_runtime',relation,'SELECT')
+          AND NOT pg_catalog.has_table_privilege('northstar_runtime',relation,
+                                                 'INSERT,UPDATE,DELETE,TRUNCATE'))
+          FROM pg_catalog.unnest(ARRAY['public.s2s_outbox','public.s2s_outbox_enqueue_generation']) relation)
+  FROM pg_catalog.pg_proc routine
+ WHERE routine.oid IN (
+   'public.northstar_s2s_outbox_enqueue(uuid,text,text,text,int8,int8,int8,int8,int8)'::pg_catalog.regprocedure,
+   'public.northstar_s2s_outbox_claim(int4,int4,text[],text[])'::pg_catalog.regprocedure,
+   'public.northstar_s2s_outbox_complete(uuid,uuid)'::pg_catalog.regprocedure,
+   'public.northstar_s2s_outbox_renew(uuid,uuid,int4)'::pg_catalog.regprocedure,
+   'public.northstar_s2s_outbox_retry(uuid,uuid,int4,text)'::pg_catalog.regprocedure,
+   'public.northstar_s2s_outbox_expire(int4)'::pg_catalog.regprocedure,
+   'public.northstar_s2s_outbox_wake_route_recovery_head(uuid,text,int4)'::pg_catalog.regprocedure,
+   'public.northstar_s2s_outbox_withdraw_mix_pam_request(uuid)'::pg_catalog.regprocedure);
+PSQL
+)
+[[ "$s2s_outbox_acl_ok" == 't' ]] \
+  || fail '0226 S2S outbox capabilities are not pinned definers, or an outbox table is still writable'
+for s2s_outbox_entry in s2s_outbox:target_domain s2s_outbox_enqueue_generation:generation; do
+  s2s_outbox_relation=${s2s_outbox_entry%%:*}
+  s2s_outbox_column=${s2s_outbox_entry##*:}
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime raw $s2s_outbox_relation insertion" \
+    "INSERT INTO public.$s2s_outbox_relation DEFAULT VALUES"
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime raw $s2s_outbox_relation update" \
+    "UPDATE public.$s2s_outbox_relation SET $s2s_outbox_column=$s2s_outbox_column WHERE false"
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime raw $s2s_outbox_relation deletion" \
+    "DELETE FROM public.$s2s_outbox_relation WHERE false"
+  for s2s_outbox_lock_strength in 'KEY SHARE' 'SHARE' 'NO KEY UPDATE' 'UPDATE'; do
+    expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+      "runtime direct $s2s_outbox_relation FOR $s2s_outbox_lock_strength" \
+      "SELECT 1 FROM public.$s2s_outbox_relation WHERE false FOR $s2s_outbox_lock_strength"
+  done
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime $s2s_outbox_relation table lock" \
+    "BEGIN; LOCK TABLE public.$s2s_outbox_relation IN ROW EXCLUSIVE MODE; ROLLBACK"
+done
+s2s_outbox_walk_ok=$(psql_as "$runtime_role" "$runtime_password" \
+  --quiet --tuples-only --no-align <<'PSQL'
+BEGIN;
+SELECT generation AS s2s_outbox_generation FROM public.s2s_outbox_enqueue_generation WHERE singleton \gset
+SELECT (SELECT pg_catalog.count(*) FROM public.northstar_s2s_outbox_enqueue('00000000-0000-0000-0000-000000002402','bad domain.invalid',NULL,'<message/>',300,1000000,1073741824,1000000,1073741824))=0
+   AND (SELECT pg_catalog.count(*) FROM public.northstar_s2s_outbox_enqueue('00000000-0000-0000-0000-000000002402','s2s-ci.northstar.invalid',NULL,'<message/>',0,1,1,1,1))=0;
+SELECT admitted IS TRUE AND exceeded IS NULL FROM public.northstar_s2s_outbox_enqueue('00000000-0000-0000-0000-000000002401','s2s-ci.northstar.invalid',NULL,'<message/>',300,1000000,1073741824,1000000,1073741824);
+SELECT (SELECT admitted IS FALSE AND exceeded='domain' FROM public.northstar_s2s_outbox_enqueue('00000000-0000-0000-0000-000000002402','s2s-ci.northstar.invalid',NULL,'<message/>',300,1000000,1073741824,1,1073741824))
+   AND (SELECT admitted IS FALSE AND exceeded='global' FROM public.northstar_s2s_outbox_enqueue('00000000-0000-0000-0000-000000002402','s2s-ci.northstar.invalid',NULL,'<message/>',300,1,1073741824,1000000,1073741824))
+   AND (SELECT admitted IS FALSE AND exceeded IS NULL FROM public.northstar_s2s_outbox_enqueue('00000000-0000-0000-0000-000000002401','s2s-ci.northstar.invalid',NULL,'<message/>',300,1000000,1073741824,1000000,1073741824));
+SELECT generation=:s2s_outbox_generation+1 FROM public.s2s_outbox_enqueue_generation WHERE singleton;
+SELECT pg_catalog.count(*)=0 FROM public.northstar_s2s_outbox_claim(0,30,ARRAY['s2s-ci.northstar.invalid'],'{}'::pg_catalog.text[]);
+SELECT pg_catalog.count(*)=1 FROM public.northstar_s2s_outbox_claim(10,30,ARRAY['s2s-ci.northstar.invalid'],'{}'::pg_catalog.text[])
+ WHERE id='00000000-0000-0000-0000-000000002401' AND lock_token IS NOT NULL;
+SELECT public.northstar_s2s_outbox_complete('00000000-0000-0000-0000-000000002401',pg_catalog.gen_random_uuid()) IS FALSE
+   AND public.northstar_s2s_outbox_renew('00000000-0000-0000-0000-000000002401',pg_catalog.gen_random_uuid(),30) IS FALSE
+   AND public.northstar_s2s_outbox_retry('00000000-0000-0000-0000-000000002401',pg_catalog.gen_random_uuid(),0,'x') IS FALSE
+   AND public.northstar_s2s_outbox_renew('00000000-0000-0000-0000-000000002401',(SELECT lock_token FROM public.s2s_outbox WHERE id='00000000-0000-0000-0000-000000002401'),0) IS NULL
+   AND public.northstar_s2s_outbox_renew('00000000-0000-0000-0000-000000002401',(SELECT lock_token FROM public.s2s_outbox WHERE id='00000000-0000-0000-0000-000000002401'),30) IS TRUE;
+SELECT public.northstar_s2s_outbox_retry('00000000-0000-0000-0000-000000002401',(SELECT lock_token FROM public.s2s_outbox WHERE id='00000000-0000-0000-0000-000000002401'),0,'route failed') IS TRUE;
+SELECT lock_token IS NULL FROM public.s2s_outbox WHERE id='00000000-0000-0000-0000-000000002401';
+SELECT public.northstar_s2s_outbox_withdraw_mix_pam_request('00000000-0000-0000-0000-000000002401') IS FALSE
+   AND public.northstar_s2s_outbox_wake_route_recovery_head('00000000-0000-0000-0000-000000002401','s2s-ci.northstar.invalid',-1) IS NULL
+   AND (SELECT pg_catalog.count(*) FROM public.northstar_s2s_outbox_expire(0))=0
+   AND NOT EXISTS (SELECT 1 FROM public.northstar_s2s_outbox_expire(10000) WHERE id='00000000-0000-0000-0000-000000002401');
+SELECT public.northstar_s2s_outbox_complete(id,lock_token) IS TRUE
+  FROM public.northstar_s2s_outbox_claim(10,30,ARRAY['s2s-ci.northstar.invalid'],'{}'::pg_catalog.text[]);
+SELECT NOT EXISTS (SELECT 1 FROM public.s2s_outbox WHERE id='00000000-0000-0000-0000-000000002401');
+ROLLBACK;
+PSQL
+)
+[[ "$s2s_outbox_walk_ok" == $'t\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt' ]] \
+  || fail "0226 runtime S2S outbox capabilities misbehaved: $s2s_outbox_walk_ok"
 
 
 

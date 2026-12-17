@@ -471,7 +471,9 @@ async fn federated_mix_mam_revocation_after_channel_fence_sees_whole_batch() {
         let reader = wait_for_blocked_statement(
             &fixture.pool,
             blocker,
-            "pg_advisory_xact_lock",
+            // Migration 0226: the outbox advisory lock is taken inside the
+            // enqueue capability.
+            "northstar_s2s_outbox_enqueue(",
             &["advisory"],
         )
         .await;
@@ -553,7 +555,7 @@ async fn federated_mix_mam_quota_rejection_rolls_back_the_result_prefix() {
     wait_for_blocked_statement(
         &fixture.pool,
         blocker,
-        "pg_advisory_xact_lock",
+        "northstar_s2s_outbox_enqueue(",
         &["advisory"],
     )
     .await;

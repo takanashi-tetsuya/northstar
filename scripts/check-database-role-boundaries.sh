@@ -801,6 +801,24 @@ require_module_literal crates/contexts/pubsub/northstar-pubsub-postgres/src/outb
   'PubSub outbox dead letters do not use their capability'
 require_module_literal crates/contexts/pubsub/northstar-pubsub-postgres/src/pubsub/locked.rs 'crate::outbox::enqueue_pubsub_outbox_at(transaction, deliveries, Some(event_time))' \
   'locked PubSub mutations do not enqueue through the outbox capability'
+# Migration 0226: the S2S outbox and its generation row change only through
+# their capabilities, which serialize admission and own the lease token.
+require_module_literal crates/contexts/federation/northstar-federation-postgres/src/lib.rs 'FROM northstar_s2s_outbox_enqueue($1, $2, $3, $4, $5, $6, $7, $8, $9)' \
+  'S2S outbox admission does not use the enqueue capability'
+require_module_literal crates/contexts/federation/northstar-federation-postgres/src/lib.rs 'FROM northstar_s2s_outbox_claim($1, $2, $3, $4)' \
+  'S2S outbox claim does not use the claim capability'
+require_module_literal crates/contexts/federation/northstar-federation-postgres/src/lib.rs 'SELECT northstar_s2s_outbox_complete($1, $2)' \
+  'S2S outbox completion does not use its capability'
+require_module_literal crates/contexts/federation/northstar-federation-postgres/src/lib.rs 'SELECT northstar_s2s_outbox_renew($1, $2, $3)' \
+  'S2S outbox lease renewal does not use its capability'
+require_module_literal crates/contexts/federation/northstar-federation-postgres/src/lib.rs 'SELECT northstar_s2s_outbox_retry($1, $2, $3, $4)' \
+  'S2S outbox retry does not use its capability'
+require_module_literal crates/contexts/federation/northstar-federation-postgres/src/lib.rs 'FROM northstar_s2s_outbox_expire($1)' \
+  'S2S outbox expiry does not use its capability'
+require_module_literal crates/contexts/federation/northstar-federation-postgres/src/lib.rs 'SELECT northstar_s2s_outbox_wake_route_recovery_head($1, $2, $3)' \
+  'S2S outbox route recovery does not use its capability'
+require_module_literal crates/contexts/room/northstar-room-postgres/src/mix/pam_completion.rs 'SELECT northstar_s2s_outbox_withdraw_mix_pam_request($1)' \
+  'MIX-PAM completion does not withdraw its request through the outbox capability'
 require_module_literal crates/contexts/auth/northstar-auth-postgres/src/omemo_recovery.rs 'SELECT northstar_omemo_recovery_consume($1,$2,$3,$4,$5,$6)' \
   'OMEMO recovery consume does not use its typed capability'
 require_literal "$project_dir/migrations/0178_omemo_recovery_capabilities.sql" \

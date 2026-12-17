@@ -14,7 +14,7 @@ CREATE TEMPORARY TABLE northstar_capability_manifest (
   workload pg_catalog.text NOT NULL
     CHECK (workload IN ('runtime','storage','command','private')),
   origin pg_catalog.text NOT NULL
-    CHECK (origin IN ('baseline-0111','0112','0113','0114','0126','0127','0128','0131','0144','0145','0146','0149','0150','0151','0153','0154','0155','0156','0157','0161','0162','0170','0171','0173','0174','0175','0176','0177','0178','0179','0180','0181','0182','0183','0184','0185','0187','0188','0193','0194','0196','0197','0198','0200','0201','0202','0203','0204','0206','0208','0209','0210','0211','0212','0213','0214','0215','0216','0217','0218','0219','0220','0221','0222','0223','0224','0225'))
+    CHECK (origin IN ('baseline-0111','0112','0113','0114','0126','0127','0128','0131','0144','0145','0146','0149','0150','0151','0153','0154','0155','0156','0157','0161','0162','0170','0171','0173','0174','0175','0176','0177','0178','0179','0180','0181','0182','0183','0184','0185','0187','0188','0193','0194','0196','0197','0198','0200','0201','0202','0203','0204','0206','0208','0209','0210','0211','0212','0213','0214','0215','0216','0217','0218','0219','0220','0221','0222','0223','0224','0225','0226'))
 );
 
 INSERT INTO pg_temp.northstar_capability_manifest(signature,workload,origin)
@@ -599,7 +599,15 @@ VALUES
   ('northstar_pubsub_outbox_dead_letter(uuid,uuid,text,text)','runtime','0225'),
   ('northstar_pubsub_outbox_expire(int4)','runtime','0225'),
   ('northstar_pubsub_dead_letters_purge(int4)','runtime','0225'),
-  ('northstar_pubsub_event_streams_cleanup(int4)','runtime','0225');
+  ('northstar_pubsub_event_streams_cleanup(int4)','runtime','0225'),
+  ('northstar_s2s_outbox_enqueue(uuid,text,text,text,int8,int8,int8,int8,int8)','runtime','0226'),
+  ('northstar_s2s_outbox_claim(int4,int4,text[],text[])','runtime','0226'),
+  ('northstar_s2s_outbox_complete(uuid,uuid)','runtime','0226'),
+  ('northstar_s2s_outbox_renew(uuid,uuid,int4)','runtime','0226'),
+  ('northstar_s2s_outbox_retry(uuid,uuid,int4,text)','runtime','0226'),
+  ('northstar_s2s_outbox_expire(int4)','runtime','0226'),
+  ('northstar_s2s_outbox_wake_route_recovery_head(uuid,text,int4)','runtime','0226'),
+  ('northstar_s2s_outbox_withdraw_mix_pam_request(uuid)','runtime','0226');
 
 -- Complete, positive table-level privilege manifest for the runtime login.
 -- Every final public application table (plus sqlx's ledger) appears exactly
@@ -658,7 +666,7 @@ VALUES
   ('roster_change_log',TRUE,FALSE,FALSE,FALSE,'0018'),
   ('blocklist_revisions',TRUE,FALSE,FALSE,FALSE,'0165'),
   ('blocklist_change_log',TRUE,FALSE,FALSE,FALSE,'0165'),
-  ('s2s_outbox',TRUE,TRUE,TRUE,TRUE,'0019'),
+  ('s2s_outbox',TRUE,FALSE,FALSE,FALSE,'0019'),
   ('mam_preferences',TRUE,FALSE,FALSE,FALSE,'0025'),
   ('mam_preference_jids',TRUE,FALSE,FALSE,FALSE,'0025'),
   ('fast_tokens',FALSE,FALSE,FALSE,FALSE,'0026'),
@@ -789,7 +797,7 @@ VALUES
   ('upload_storage_migration_attempts',FALSE,FALSE,FALSE,FALSE,'0149'),
   ('northstar_restore_outcome_markers',FALSE,FALSE,FALSE,FALSE,'0149'),
   ('mix_source_retractions',TRUE,TRUE,FALSE,FALSE,'0159'),
-  ('s2s_outbox_enqueue_generation',TRUE,FALSE,TRUE,FALSE,'0160'),
+  ('s2s_outbox_enqueue_generation',TRUE,FALSE,FALSE,FALSE,'0160'),
   ('personal_archive_display_changes',TRUE,FALSE,FALSE,FALSE,'0161'),
   ('muc_archive_display_changes',TRUE,FALSE,FALSE,FALSE,'0161'),
   ('legal_hold_export_display_cutoffs',TRUE,FALSE,FALSE,FALSE,'0161'),

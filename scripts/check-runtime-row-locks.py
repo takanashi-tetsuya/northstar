@@ -158,6 +158,9 @@ NON_RUNTIME_TABLE_LOCKS: dict[str, tuple[str, dict[str, int]]] = {
             # Migration 0219 makes privacy_list_items SELECT-only for runtime;
             # the migrator-pool identity migration keeps its lock and rewrite.
             "ACCESS EXCLUSIVE privacy_list_items": 1,
+            # Migration 0226 makes s2s_outbox SELECT-only for runtime; the
+            # migrator-pool identity migration keeps its lock and rewrite.
+            "ACCESS EXCLUSIVE s2s_outbox": 1,
         },
     ),
     "crates/contexts/workflows/northstar-workflows/src/identity_migration/session_identity.rs": (
@@ -278,6 +281,7 @@ NON_RUNTIME_WRITES: dict[str, tuple[str, dict[str, int]]] = {
             "UPDATE offline_messages": 1,
             "UPDATE personal_message_admissions": 1,
             "UPDATE privacy_list_items": 1,
+            "UPDATE s2s_outbox": 1,
         },
     ),
     "crates/contexts/workflows/northstar-workflows/src/identity_migration/session_identity.rs": (

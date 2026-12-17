@@ -7,13 +7,11 @@ pub mod sm_outbox_repository;
 use anyhow::{Context, Result};
 use northstar_telemetry::delivery_counters::S2S_OUTBOX_CAPACITY_REJECTIONS_TOTAL;
 
-use sha2::{Digest, Sha256};
 use sqlx::{PgPool, Row};
 use sqlx::{Postgres, Transaction};
 use std::sync::atomic::Ordering;
 use uuid::Uuid;
 
-const OUTBOX_ADVISORY_LOCK: i64 = 0x4e53_5332_534f_5554;
 use northstar_federation_core::{
     ExpiredS2sOutboxItem, FederationAdmission, FederationStanzaIdentity, OutboxFailureDisposition,
     S2sOutboxCapacityExceeded, S2sOutboxInvalidAdmission, S2sOutboxItem, S2sOutboxPolicy,
@@ -135,29 +133,17 @@ pub async fn wake_s2s_route_recovery_head(
     target_domain: &str,
     expected_attempt: i32,
 ) -> Result<bool> {
-    Ok(sqlx::query(
-        "UPDATE s2s_outbox AS current
-         SET next_attempt_at = NOW()
-         WHERE current.id = $1 AND current.target_domain = $2
-           AND current.attempt_count = $3
-           AND current.expires_at > NOW()
-           AND current.lock_token IS NULL
-           AND (current.locked_until IS NULL OR current.locked_until <= NOW())
-           AND current.next_attempt_at > NOW()
-           AND NOT EXISTS (
-               SELECT 1 FROM s2s_outbox AS earlier
-               WHERE earlier.target_domain = current.target_domain
-                 AND (earlier.expires_at > NOW() OR earlier.locked_until > NOW())
-                 AND earlier.enqueue_sequence < current.enqueue_sequence
-           )",
+    // Migration 0226: the capability moves only the observed, unleased FIFO
+    // head at the observed attempt; runtime has no UPDATE on the outbox.
+    sqlx::query_scalar::<_, Option<bool>>(
+        "SELECT northstar_s2s_outbox_wake_route_recovery_head($1, $2, $3)",
     )
     .bind(id)
     .bind(target_domain)
     .bind(expected_attempt)
-    .execute(pool)
+    .fetch_one(pool)
     .await?
-    .rows_affected()
-        == 1)
+    .ok_or_else(|| anyhow::anyhow!("S2S route recovery wake capability rejected its input"))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -206,42 +192,6 @@ pub async fn enqueue_s2s_outbox_in_transaction(
     Ok(id)
 }
 
-struct OutboxUsage {
-    row_count: i64,
-    byte_count: i64,
-    domain_count: i64,
-    domain_bytes: i64,
-}
-
-impl OutboxUsage {
-    fn from_row(row: &sqlx::postgres::PgRow) -> Result<Self> {
-        Ok(Self {
-            row_count: row.try_get("row_count")?,
-            byte_count: row.try_get("byte_count")?,
-            domain_count: row.try_get("domain_count")?,
-            domain_bytes: row.try_get("domain_bytes")?,
-        })
-    }
-
-    fn admits(
-        &self,
-        policy: &S2sOutboxPolicy,
-        stanza_bytes: i64,
-    ) -> std::result::Result<(), S2sOutboxCapacityExceeded> {
-        if self.row_count >= policy.max_rows
-            || self.byte_count.saturating_add(stanza_bytes) > policy.max_bytes
-        {
-            return Err(S2sOutboxCapacityExceeded::Global);
-        }
-        if self.domain_count >= policy.max_per_domain
-            || self.domain_bytes.saturating_add(stanza_bytes) > policy.max_bytes_per_domain()
-        {
-            return Err(S2sOutboxCapacityExceeded::PerDomain);
-        }
-        Ok(())
-    }
-}
-
 /// Insert a caller-allocated outbox identity. Personal-message admission uses
 /// this variant so its XEP-0359 identity row can reference the exact durable
 /// federation projection before the deferred foreign key is checked at
@@ -278,76 +228,40 @@ pub async fn enqueue_s2s_outbox_with_id_in_transaction(
         )
         .into());
     }
-    let admission_key = Sha256::digest(id.as_bytes());
-    sqlx::query("SELECT pg_advisory_xact_lock($1)")
-        .bind(OUTBOX_ADVISORY_LOCK)
-        .execute(&mut **transaction)
-        .await?;
-
-    let stanza_bytes = i64::try_from(stanza.len()).context("federation stanza is too large")?;
-    // Migration 0193 keeps the outbox usage per domain, so admission no
-    // longer reads the whole outbox. That usage also counts expired rows the
-    // sweep has not removed yet, so it is never below the live usage; only
-    // when it reaches a limit does admission read the exact live usage.
-    let stored = sqlx::query(
-        "WITH locked_fence AS MATERIALIZED (
-             SELECT singleton
-             FROM s2s_outbox_enqueue_generation
-             WHERE singleton
-             FOR NO KEY UPDATE
-         )
-         SELECT usage.global_rows AS row_count, usage.global_bytes AS byte_count,
-                usage.domain_rows AS domain_count, usage.domain_bytes
-         FROM locked_fence
-         CROSS JOIN northstar_s2s_outbox_usage($1) AS usage",
-    )
-    .bind(&target_domain)
-    .fetch_one(&mut **transaction)
-    .await?;
-    let mut usage = OutboxUsage::from_row(&stored)?;
-    if usage.admits(&policy, stanza_bytes).is_err() {
-        let live = sqlx::query(
-            "SELECT COUNT(*)::BIGINT AS row_count,
-                    COALESCE(SUM(octet_length(stanza)), 0)::BIGINT AS byte_count,
-                    (COUNT(*) FILTER (WHERE target_domain = $1))::BIGINT AS domain_count,
-                    COALESCE(SUM(octet_length(stanza)) FILTER (WHERE target_domain = $1), 0)::BIGINT
-                        AS domain_bytes
-             FROM s2s_outbox
-             WHERE expires_at > statement_timestamp()",
-        )
-        .bind(&target_domain)
-        .fetch_one(&mut **transaction)
-        .await?;
-        usage = OutboxUsage::from_row(&live)?;
-    }
-    if let Err(exceeded) = usage.admits(&policy, stanza_bytes) {
-        S2S_OUTBOX_CAPACITY_REJECTIONS_TOTAL.fetch_add(1, Ordering::Relaxed);
-        return Err(exceeded.into());
-    }
-
-    let inserted = sqlx::query(
-        "WITH advanced_fence AS (
-             UPDATE s2s_outbox_enqueue_generation
-             SET generation = generation + 1
-             WHERE singleton
-             RETURNING singleton
-         )
-         INSERT INTO s2s_outbox (id, target_domain, bounce_to, stanza, dedupe_hash, expires_at)
-         SELECT $1, $2, $3, $4, $5, NOW() + ($6 * INTERVAL '1 second')
-         FROM advanced_fence",
+    // Migration 0226: the enqueue capability takes the outbox advisory lock
+    // and the generation row FOR NO KEY UPDATE, the same locks this
+    // statement used to take, folds and reads the usage of migration 0193,
+    // counts the live rows exactly only when that usage reaches a limit,
+    // derives the admission key from the row id, and advances the
+    // generation in the statement that inserts the row.
+    let (admitted, exceeded): (Option<bool>, Option<String>) = sqlx::query_as(
+        "SELECT admitted, exceeded
+         FROM northstar_s2s_outbox_enqueue($1, $2, $3, $4, $5, $6, $7, $8, $9)",
     )
     .bind(id)
     .bind(&target_domain)
     .bind(bounce_to)
     .bind(&stanza)
-    .bind(admission_key.as_slice())
     .bind(i64::try_from(policy.ttl_seconds).context("S2S outbox TTL is too large")?)
-    .execute(&mut **transaction)
-    .await?;
-    anyhow::ensure!(
-        inserted.rows_affected() == 1,
-        "S2S outbox generation row is missing"
-    );
+    .bind(policy.max_rows)
+    .bind(policy.max_bytes)
+    .bind(policy.max_per_domain)
+    .bind(policy.max_bytes_per_domain())
+    .fetch_optional(&mut **transaction)
+    .await?
+    .context("S2S outbox enqueue capability rejected its input")?;
+    match (admitted, exceeded.as_deref()) {
+        (Some(true), _) => {}
+        (Some(false), Some(scope)) => {
+            S2S_OUTBOX_CAPACITY_REJECTIONS_TOTAL.fetch_add(1, Ordering::Relaxed);
+            return Err(match scope {
+                "domain" => S2sOutboxCapacityExceeded::PerDomain,
+                _ => S2sOutboxCapacityExceeded::Global,
+            }
+            .into());
+        }
+        _ => anyhow::bail!("S2S outbox row already exists or its generation row is missing"),
+    }
     Ok(())
 }
 
@@ -440,48 +354,16 @@ async fn claim_due_s2s_outbox_scoped(
     included_domains: &[String],
     excluded_domains: &[String],
 ) -> Result<Vec<S2sOutboxItem>> {
-    let lock_token = Uuid::new_v4();
+    // Migration 0226: the capability takes due FIFO heads FOR UPDATE SKIP
+    // LOCKED and draws the lease token; an earlier row still blocks its
+    // successor while it is unexpired or leased.
     let rows = sqlx::query(
-        "WITH candidates AS (
-            SELECT current.id
-            FROM s2s_outbox AS current
-            WHERE current.expires_at > NOW()
-              AND current.next_attempt_at <= NOW()
-              AND (current.locked_until IS NULL OR current.locked_until <= NOW())
-              AND ($4::BOOLEAN OR current.target_domain = ANY($5::TEXT[]))
-              AND ($6::BOOLEAN OR NOT (current.target_domain = ANY($7::TEXT[])))
-              AND NOT EXISTS (
-                  SELECT 1
-                  FROM s2s_outbox AS earlier
-                  WHERE earlier.target_domain = current.target_domain
-                    -- An expired row still blocks while its lease is live:
-                    -- its owner may be writing it right now.
-                    AND (earlier.expires_at > NOW() OR earlier.locked_until > NOW())
-                    AND earlier.enqueue_sequence < current.enqueue_sequence
-              )
-            ORDER BY current.next_attempt_at, current.enqueue_sequence
-            FOR UPDATE OF current SKIP LOCKED
-            LIMIT $1
-        ), claimed AS (
-            UPDATE s2s_outbox AS outbox
-            SET locked_until = NOW() + ($2 * INTERVAL '1 second'),
-                lock_token = $3,
-                attempt_count = outbox.attempt_count + 1
-            FROM candidates
-            WHERE outbox.id = candidates.id
-            RETURNING outbox.id, outbox.target_domain, outbox.bounce_to, outbox.stanza,
-                      outbox.attempt_count, outbox.lock_token, outbox.enqueue_sequence
-        )
-        SELECT id, target_domain, bounce_to, stanza, attempt_count, lock_token
-        FROM claimed
-        ORDER BY enqueue_sequence",
+        "SELECT id, target_domain, bounce_to, stanza, attempt_count, lock_token
+         FROM northstar_s2s_outbox_claim($1, $2, $3, $4)",
     )
-    .bind(batch_size)
-    .bind(i64::try_from(lease_seconds).context("S2S outbox lease is too large")?)
-    .bind(lock_token)
-    .bind(included_domains.is_empty())
+    .bind(i32::try_from(batch_size).context("S2S outbox claim batch is too large")?)
+    .bind(i32::try_from(lease_seconds).context("S2S outbox lease is too large")?)
     .bind(included_domains)
-    .bind(excluded_domains.is_empty())
     .bind(excluded_domains)
     .fetch_all(pool)
     .await?;
@@ -501,15 +383,18 @@ async fn claim_due_s2s_outbox_scoped(
 }
 
 pub async fn complete_s2s_outbox(pool: &PgPool, id: Uuid, lock_token: Uuid) -> Result<bool> {
-    Ok(
-        sqlx::query("DELETE FROM s2s_outbox WHERE id = $1 AND lock_token = $2")
-            .bind(id)
-            .bind(lock_token)
-            .execute(pool)
-            .await?
-            .rows_affected()
-            == 1,
-    )
+    remove_claimed_s2s_outbox(pool, id, lock_token).await
+}
+
+/// Migration 0226: remove a row through the capability that matches its
+/// lease token. A late acknowledgement still applies; a lost token does not.
+async fn remove_claimed_s2s_outbox(pool: &PgPool, id: Uuid, lock_token: Uuid) -> Result<bool> {
+    sqlx::query_scalar::<_, Option<bool>>("SELECT northstar_s2s_outbox_complete($1, $2)")
+        .bind(id)
+        .bind(lock_token)
+        .fetch_one(pool)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("S2S outbox completion capability rejected its input"))
 }
 
 /// A terminal MIX-PAM response may remove its request before the peer's SM
@@ -544,20 +429,13 @@ pub async fn renew_s2s_outbox_lease(
     lock_token: Uuid,
     lease_seconds: u64,
 ) -> Result<bool> {
-    Ok(sqlx::query(
-        "UPDATE s2s_outbox
-         SET locked_until = NOW() + ($3 * INTERVAL '1 second')
-         WHERE id = $1 AND lock_token = $2
-           AND locked_until > NOW()
-           AND expires_at > NOW()",
-    )
-    .bind(id)
-    .bind(lock_token)
-    .bind(i64::try_from(lease_seconds).context("S2S outbox lease is too large")?)
-    .execute(pool)
-    .await?
-    .rows_affected()
-        == 1)
+    sqlx::query_scalar::<_, Option<bool>>("SELECT northstar_s2s_outbox_renew($1, $2, $3)")
+        .bind(id)
+        .bind(lock_token)
+        .bind(i32::try_from(lease_seconds).context("S2S outbox lease is too large")?)
+        .fetch_one(pool)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("S2S outbox renewal capability rejected its input"))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -572,13 +450,8 @@ pub async fn fail_s2s_outbox(
 ) -> Result<OutboxFailureDisposition> {
     let error = truncate_utf8(error, 2048);
     if permanent || item.attempt_count >= max_attempts {
-        let deleted = sqlx::query("DELETE FROM s2s_outbox WHERE id = $1 AND lock_token = $2")
-            .bind(item.id)
-            .bind(item.lock_token)
-            .execute(pool)
-            .await?
-            .rows_affected();
-        return Ok(if deleted == 1 {
+        let deleted = remove_claimed_s2s_outbox(pool, item.id, item.lock_token).await?;
+        return Ok(if deleted {
             OutboxFailureDisposition::Dropped
         } else {
             OutboxFailureDisposition::LeaseLost
@@ -591,30 +464,23 @@ pub async fn fail_s2s_outbox(
         retry_max_seconds,
         item.id,
     );
-    let updated = sqlx::query(
-        "UPDATE s2s_outbox
-         SET locked_until = NULL, lock_token = NULL,
-             next_attempt_at = NOW() + ($3 * INTERVAL '1 second'), last_error = $4
-         WHERE id = $1 AND lock_token = $2 AND expires_at > NOW()",
-    )
-    .bind(item.id)
-    .bind(item.lock_token)
-    .bind(i64::try_from(delay).context("S2S retry delay is too large")?)
-    .bind(error)
-    .execute(pool)
-    .await?
-    .rows_affected();
-    if updated == 1 {
+    let updated =
+        sqlx::query_scalar::<_, Option<bool>>("SELECT northstar_s2s_outbox_retry($1, $2, $3, $4)")
+            .bind(item.id)
+            .bind(item.lock_token)
+            .bind(i32::try_from(delay).context("S2S retry delay is too large")?)
+            .bind(error)
+            .fetch_one(pool)
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("S2S outbox retry capability rejected its input"))?;
+    if updated {
         return Ok(OutboxFailureDisposition::RetryScheduled);
     }
 
-    let deleted = sqlx::query("DELETE FROM s2s_outbox WHERE id = $1 AND lock_token = $2")
-        .bind(item.id)
-        .bind(item.lock_token)
-        .execute(pool)
-        .await?
-        .rows_affected();
-    Ok(if deleted == 1 {
+    // The row expired while this worker held it: the lease owner removes it
+    // with its token and bounces it once (WP-834).
+    let deleted = remove_claimed_s2s_outbox(pool, item.id, item.lock_token).await?;
+    Ok(if deleted {
         OutboxFailureDisposition::Expired
     } else {
         OutboxFailureDisposition::LeaseLost
@@ -622,24 +488,13 @@ pub async fn fail_s2s_outbox(
 }
 
 pub async fn expire_s2s_outbox(pool: &PgPool, limit: i64) -> Result<Vec<ExpiredS2sOutboxItem>> {
+    // Migration 0226: the capability deletes only expired rows without a live
+    // lease, FOR UPDATE SKIP LOCKED, and returns them for the router bounce.
     let rows = sqlx::query(
-        "WITH expired AS (
-            SELECT id FROM s2s_outbox
-            WHERE expires_at <= NOW()
-              -- A live lease owner finishes the row itself: completion, or
-              -- fail_s2s_outbox's Expired disposition, which bounces once.
-              AND (locked_until IS NULL OR locked_until <= NOW())
-            ORDER BY expires_at, id
-            FOR UPDATE SKIP LOCKED
-            LIMIT $1
-        )
-        DELETE FROM s2s_outbox AS outbox
-        USING expired
-        WHERE outbox.id = expired.id
-        RETURNING outbox.id, outbox.target_domain, outbox.bounce_to, outbox.stanza,
-                  outbox.attempt_count, outbox.created_at",
+        "SELECT id, target_domain, bounce_to, stanza, attempt_count, created_at
+         FROM northstar_s2s_outbox_expire($1)",
     )
-    .bind(limit)
+    .bind(i32::try_from(limit.clamp(1, 10_000)).expect("clamped limit fits in i32"))
     .fetch_all(pool)
     .await?;
     rows.into_iter()

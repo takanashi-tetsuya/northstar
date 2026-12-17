@@ -81,7 +81,7 @@
   只寫入文件），abuse 與 operations 完成，5.4 的上下文審計全部完成。
 - workspace 測試 4,491 個（S72 第五片），其中 810 個是 ignored 測試，需要 PostgreSQL、Redis 或其他專用環境，
   由 CI 的專用腳本執行（其中 671 個在 `northstar-db-it`，包括 6 個不在 CI 執行的按需量測情境）。
-- Cargo.lock 485 個套件；migration 到 `0225`；`cargo audit` 忽略 RUSTSEC-2026-0459（SQLx 的 `libsqlite3-sys` 升到 ≥ 0.39
+- Cargo.lock 485 個套件；migration 到 `0226`；`cargo audit` 忽略 RUSTSEC-2026-0459（SQLx 的 `libsqlite3-sys` 升到 ≥ 0.39
   前保留）、RUSTSEC-2026-0543 與 RUSTSEC-2026-0542（`object_store` 經 chrono／humantime 引入，`cargo deny` 有相同例外）。
 
 ## 3. 已完成的任務（S0–S77）
@@ -346,8 +346,8 @@ S75（5.71）完成 MIX 第二片（WP-931）：參與者、訂閱、偏好與�
 S76（5.72）完成 PubSub 核心第一片（WP-919）：`pubsub_nodes`、`pubsub_items`、`pubsub_collection_members` 與 `pubsub_node_redirects` 改經 migration 0215 的 15 個 capability，runtime 只保留 `SELECT`；節點配額、儲存配額與子節點上限在 capability 內取得與 runtime 相同的鎖；配額上限仍由呼叫端傳入。
 S77（5.73）完成 MIX 第三片（WP-932）：`mix_events` 改經 migration 0220 的 10 個 capability，runtime 只保留 `SELECT`，並修正改暱稱可繞過頻道的已登記暱稱規則或搶走他人的登記暱稱；actor 由呼叫端傳入，發布的角色檢查與 payload 仍在 runtime。
 
-下一步依序（2026-12-16 分工更新）：PubSub 核心第二片（affiliations、subscriptions、digest queue）與事件 outbox 5 張表（編號在推送時取下一個連號），
-之後是叢集金鑰部署與節點實例（含歷史表）、`deployment_capacity_*` 4 張、`admin_runtime_settings`、`s2s_outbox` 與 `s2s_outbox_enqueue_generation`；MIX 其餘的表、名冊／presence／封鎖／隱私、abuse／稽核與治理／API 冪等由並行任務處理。評估時列入候選工作：管理員專屬 capability 綁定 REST 管理員的 API session bearer（比照 0174 的 digest 驗證），並以 FOR KEY SHARE 鎖住 actor 列。每片最多約
+下一步依序（2026-12-16 分工更新）：PubSub 核心第二片（affiliations、subscriptions、digest queue），
+之後是叢集金鑰部署與節點實例（含歷史表）、`deployment_capacity_*` 4 張、`admin_runtime_settings`；MIX 其餘的表、名冊／presence／封鎖／隱私、abuse／稽核與治理／API 冪等由並行任務處理。評估時列入候選工作：管理員專屬 capability 綁定 REST 管理員的 API session bearer（比照 0174 的 digest 驗證），並以 FOR KEY SHARE 鎖住 actor 列。每片最多約
 10 張表、一個 migration，CI 全綠後才開始下一片。
 
 ### 5.8 H：叢集與投影（`ARCH-CLU`、`ARCH-CLU-DEGRADE`、`ARCH-CLU-VOLATILE`）

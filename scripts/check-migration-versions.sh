@@ -3481,6 +3481,38 @@ if [ "$(grep -c '^CREATE FUNCTION ' "$pubsub_outbox_migration")" -ne 9 ] \
 fi
 echo "migration 0225 adds the nine PubSub outbox capabilities"
 
+# Migration 0226 moves every runtime write and row lock on the S2S and component
+# outbox and its enqueue generation row behind SECURITY DEFINER capabilities.
+# It only adds functions; admission takes the outbox advisory lock, then the
+# generation row, counts under both, advances the generation in the inserting
+# statement, and a claim draws its lease token in the database.
+s2s_outbox_migration="migrations/0226_s2s_outbox_capabilities.sql"
+for required_fragment in \
+    'PERFORM pg_catalog.pg_advisory_xact_lock(5643946233636541780);' \
+    'FOR NO KEY UPDATE OF fence;' \
+    'SET generation = fence.generation + 1' \
+    'pg_catalog.sha256(pg_catalog.uuid_send(requested_id))' \
+    'SELECT pg_catalog.gen_random_uuid() AS value' \
+    'FOR UPDATE OF current SKIP LOCKED' \
+    'FOR UPDATE OF queued SKIP LOCKED' \
+    'AND (queued.locked_until IS NULL OR queued.locked_until <= pg_catalog.now())' \
+    "AND operation.state IN ('pending', 'reconciliation')" \
+    "'ALTER FUNCTION %I.%s SECURITY DEFINER SET search_path TO pg_catalog, %I, pg_temp'" \
+    "'REVOKE ALL ON FUNCTION %I.%s FROM PUBLIC'"
+do
+    if ! grep -Fq -- "$required_fragment" "$s2s_outbox_migration"; then
+        echo "migration 0226 is missing: $required_fragment" >&2
+        exit 1
+    fi
+done
+if [ "$(grep -c '^CREATE FUNCTION ' "$s2s_outbox_migration")" -ne 8 ] \
+    || [ "$(grep -v '^[[:space:]]*--' "$s2s_outbox_migration" | grep -Ec 'FOR (KEY )?SHARE')" -ne 0 ] \
+    || grep -Eiq '^[[:space:]]*(GRANT|TRUNCATE|DROP|CREATE[[:space:]]+(OR[[:space:]]+REPLACE|TABLE|TRIGGER|INDEX))\b|ALTER[[:space:]]+TABLE\b' "$s2s_outbox_migration"; then
+    echo "migration 0226 must only add the eight S2S outbox capabilities" >&2
+    exit 1
+fi
+echo "migration 0226 adds the eight S2S outbox capabilities"
+
 # Versions 0001-0013 form the published 0.1.0 baseline that predates the 0.2.0
 # development line. They are immutable: SQLx will reject changed content in an
 # existing database, and this repository-side manifest catches the same mistake

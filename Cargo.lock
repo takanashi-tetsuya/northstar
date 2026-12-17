@@ -2209,7 +2209,6 @@ dependencies = [
  "northstar-xep-0359",
  "northstar-xmpp-types",
  "roxmltree",
- "sha2 0.10.9",
  "sqlx",
  "tokio",
  "uuid",

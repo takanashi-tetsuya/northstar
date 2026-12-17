@@ -1622,6 +1622,13 @@ after it: it removes the runtime's writes on `mix_events`, so an older node
 fails MIX publishing, presence, retraction, participant and access list item
 changes and presence expiry with `42501`. Upgrade every node together.
 
+[Migration `0226`](../migrations/0226_s2s_outbox_capabilities.sql) changes no
+data and adds functions only. Run exact grant reconciliation right after it:
+it removes the runtime's writes on `s2s_outbox` and
+`s2s_outbox_enqueue_generation`, so an older node fails every federated or
+component send and its outbox worker with `42501`. Upgrade every node
+together.
+
 [Migration `0214`](../migrations/0214_mix_participant_capabilities.sql)
 changes no data, adds functions and replaces
 `northstar_mix_channel_configure`. Run exact grant reconciliation right after

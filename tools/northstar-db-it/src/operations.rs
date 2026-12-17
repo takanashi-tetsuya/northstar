@@ -28,5 +28,6 @@ mod read_conformance;
 mod redundant_indexes;
 mod report_moderation_repository;
 mod retention_policy_repository;
+mod s2s_outbox_capabilities;
 mod service_message_capabilities;
 mod service_message_claim;

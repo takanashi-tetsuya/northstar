@@ -51,7 +51,7 @@ pub async fn existing_mix_business_intent_tx(
         !client_id.is_empty() && client_id.len() <= 1_024,
         "invalid MIX client replay id"
     );
-    // Migration 0231: runtime keeps SELECT only, so the share lock that keeps
+    // Migration 0230: runtime keeps SELECT only, so the share lock that keeps
     // the commitment stable for this transaction is taken by the capability.
     let row = sqlx::query(
         "SELECT authoritative_id,semantic_key_id,semantic_mac,target_id
@@ -128,7 +128,7 @@ pub async fn admit_mix_business_intent_tx(
                 .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-')),
         "invalid MIX semantic key id"
     );
-    // Migration 0231: the capability removes the expired intent of the same
+    // Migration 0230: the capability removes the expired intent of the same
     // key, inserts the new one, and otherwise returns the live intent
     // share-locked; it refuses an unknown channel with an empty set.
     let row = sqlx::query(

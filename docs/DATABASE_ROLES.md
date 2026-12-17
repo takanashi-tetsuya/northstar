@@ -1579,6 +1579,31 @@ the primary one and reports whether the action is bound to this target and
 participant. The actor, the request digest, the rendered response, the
 semantic MAC and the source locks themselves are still the caller's.
 
+[Migration `0233`](../migrations/0233_mix_pam_membership_capabilities.sql)
+moves the hosted MIX PAM membership projection (`mix_pam_memberships`) and its
+subscription rows (`mix_pam_subscriptions`) behind ten runtime capabilities;
+the runtime keeps only `SELECT` on both tables.
+`northstar_mix_pam_membership_lock` locks one membership `FOR UPDATE` and
+returns it with its nodes. `northstar_mix_pam_membership_begin_join` and
+`northstar_mix_pam_membership_begin_leave` check that the requester is the
+account itself, take the account capacity lock of migration `0128` and the
+per-membership transaction advisory lock the runtime took before, and only
+then lock the row, so a concurrent join or leave of the same channel waits
+and then sees the pending state. `northstar_mix_pam_membership_complete` and
+`northstar_mix_pam_membership_rollback` act only through the pending or
+reconciling `mix_pam_operations` row that carries the request id: a completed
+join keeps only requested nodes, and a rollback restores exactly the prior
+participant, nick and nodes that row recorded.
+`northstar_mix_pam_membership_join_local` binds a hosted-channel membership
+to the channel's own participant, only for the account whose username is that
+participant's localpart; `northstar_mix_pam_memberships_set_nick` and
+`northstar_mix_pam_subscriptions_mirror` copy the participant's committed nick
+and nodes. `northstar_mix_pam_memberships_remove_departed` removes only
+memberships whose participant has left, and
+`northstar_mix_pam_memberships_remove_for_destroy` requires the channel owner,
+as `northstar_mix_channel_destroy` does. The operation journal's prior state,
+node validation and nick preparation are still the caller's.
+
 [Migration `0214`](../migrations/0214_mix_participant_capabilities.sql) moves
 `mix_participant_identities`, `mix_participants`, `mix_subscriptions`,
 `mix_participant_preferences` and `mix_registered_nicks` behind nine runtime

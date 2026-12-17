@@ -1,5 +1,5 @@
 //! Transaction-scoped, append-only MIX source authority.  Runtime records
-//! facts only through the migration 0231 capability.
+//! facts only through the migration 0230 capability.
 
 use anyhow::{ensure, Result};
 use northstar_time::{DateTime, Utc};
@@ -51,7 +51,7 @@ pub async fn record_locked_in_tx(
     action: Uuid,
     participant: &str,
 ) -> Result<bool> {
-    // Migration 0231: runtime keeps SELECT only. The capability checks that
+    // Migration 0230: runtime keeps SELECT only. The capability checks that
     // this transaction holds both exclusive source locks, records the fact
     // and reports whether the action is bound to this target and participant.
     let bound: Option<bool> =

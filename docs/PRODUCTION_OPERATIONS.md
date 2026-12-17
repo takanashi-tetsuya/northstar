@@ -1645,6 +1645,14 @@ fails MIX message and retraction replay admission, federated MIX mutation
 replay and result journaling, MIX source retractions and the cleanup of
 expired replay rows with `42501`. Upgrade every node together.
 
+[Migration `0233`](../migrations/0233_mix_pam_membership_capabilities.sql)
+changes no data and adds functions only. Run exact grant reconciliation right
+after it: it removes the runtime's writes on `mix_pam_memberships` and
+`mix_pam_subscriptions`, so an older node fails MIX PAM joins, leaves, their
+completion and rollback, hosted nick and subscription mirrors and the PAM
+cleanup of departed participants and destroyed channels with `42501`.
+Upgrade every node together.
+
 [Migration `0214`](../migrations/0214_mix_participant_capabilities.sql)
 changes no data, adds functions and replaces
 `northstar_mix_channel_configure`. Run exact grant reconciliation right after

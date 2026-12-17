@@ -114,29 +114,16 @@ pub async fn complete_remote_pam_success(
                 "remote MIX service returned unrequested subscriptions"
             );
             let nick = join.nick.map(|nick| nick.as_str());
-            sqlx::query(
-                "UPDATE mix_pam_memberships
-                    SET participant_id=$2,nick=COALESCE($3,nick),state='joined',
-                        request_id=NULL,client_request_id=NULL,requester_full_jid=NULL,
-                        updated_at=clock_timestamp()
-                  WHERE id=$1",
+            // Migration 0233: the capability completes only the membership
+            // that this pending operation names, and repeats the subset check.
+            complete_pam_membership_tx(
+                &mut transaction,
+                request_id,
+                Some(join.participant.as_str()),
+                nick,
+                Some(&subscriptions),
             )
-            .bind(membership.id)
-            .bind(join.participant.as_str())
-            .bind(nick)
-            .execute(&mut *transaction)
             .await?;
-            sqlx::query("DELETE FROM mix_pam_subscriptions WHERE membership_id=$1")
-                .bind(membership.id)
-                .execute(&mut *transaction)
-                .await?;
-            for node in &subscriptions {
-                sqlx::query("INSERT INTO mix_pam_subscriptions(membership_id,node) VALUES($1,$2)")
-                    .bind(membership.id)
-                    .bind(node)
-                    .execute(&mut *transaction)
-                    .await?;
-            }
             membership.participant_id = Some(join.participant.as_str().to_owned());
             membership.state = "joined".to_owned();
             membership.request_id = None;
@@ -193,10 +180,7 @@ pub async fn complete_remote_pam_success(
             {
                 roster.push(CommittedMixRosterDelta::new(account.clone(), change, None));
             }
-            sqlx::query("DELETE FROM mix_pam_memberships WHERE id=$1")
-                .bind(membership.id)
-                .execute(&mut *transaction)
-                .await?;
+            complete_pam_membership_tx(&mut transaction, request_id, None, None, None).await?;
             response
         }
         _ => anyhow::bail!("remote PAM result does not match the pending operation"),
@@ -291,18 +275,21 @@ pub async fn begin_remote_pam_leave(
         transaction.rollback().await?;
         return Ok(replay);
     }
-    let updated = sqlx::query(
-        "UPDATE mix_pam_memberships SET state = 'pending_leave', request_id = $3, client_request_id = $4, requester_full_jid = $5, updated_at = NOW() WHERE user_id = $1 AND channel_jid = $2 AND state = 'joined'",
-    )
-    .bind(request.user_id)
-    .bind(&channel_jid)
-    .bind(request.request_id)
-    .bind(request.client_request_id)
-    .bind(&requester_full_jid)
-    .execute(&mut *transaction)
-    .await?
-    .rows_affected()
-        == 1;
+    // Migration 0233: the capability repeats the account and membership
+    // locks and moves only a joined membership to pending_leave.
+    let updated: Option<bool> =
+        sqlx::query_scalar("SELECT northstar_mix_pam_membership_begin_leave($1,$2,$3,$4,$5,$6)")
+            .bind(request.user_id)
+            .bind(pam_actor_username(&actor_jid)?)
+            .bind(&channel_jid)
+            .bind(request.request_id)
+            .bind(request.client_request_id)
+            .bind(&requester_full_jid)
+            .fetch_one(&mut *transaction)
+            .await?;
+    let Some(updated) = updated else {
+        anyhow::bail!("MIX-PAM leave capability refused its input");
+    };
     if !updated {
         transaction.rollback().await?;
         return Ok(PamOperationReplay::Miss);
@@ -402,58 +389,21 @@ pub async fn complete_remote_pam_error(
         membership.state.as_str(),
     ) {
         ("join", "pending_join") => {
+            // Migration 0233: the capability restores exactly the prior
+            // state that the operation journal recorded, or removes a
+            // membership that did not exist before.
+            rollback_pam_membership_tx(&mut transaction, request_id).await?;
             if row.get::<bool, _>("prior_joined") {
-                let prior_participant_id: String = row.get("prior_participant_id");
-                let prior_nick: Option<String> = row.get("prior_nick");
-                let prior_subscriptions: Vec<String> = row.get("prior_subscriptions");
-                sqlx::query(
-                    "UPDATE mix_pam_memberships
-                        SET participant_id=$2,nick=$3,state='joined',request_id=NULL,
-                            client_request_id=NULL,requester_full_jid=NULL,
-                            updated_at=clock_timestamp()
-                      WHERE id=$1",
-                )
-                .bind(membership.id)
-                .bind(&prior_participant_id)
-                .bind(prior_nick.as_deref())
-                .execute(&mut *transaction)
-                .await?;
-                sqlx::query("DELETE FROM mix_pam_subscriptions WHERE membership_id=$1")
-                    .bind(membership.id)
-                    .execute(&mut *transaction)
-                    .await?;
-                for node in &prior_subscriptions {
-                    sqlx::query(
-                        "INSERT INTO mix_pam_subscriptions(membership_id,node) VALUES($1,$2)",
-                    )
-                    .bind(membership.id)
-                    .bind(node)
-                    .execute(&mut *transaction)
-                    .await?;
-                }
-                membership.participant_id = Some(prior_participant_id);
+                membership.participant_id = Some(row.get("prior_participant_id"));
                 membership.state = "joined".to_owned();
                 membership.request_id = None;
                 membership.client_request_id = None;
                 membership.requester_full_jid = None;
-                membership.subscriptions = prior_subscriptions;
-            } else {
-                sqlx::query("DELETE FROM mix_pam_memberships WHERE id=$1")
-                    .bind(membership.id)
-                    .execute(&mut *transaction)
-                    .await?;
+                membership.subscriptions = row.get("prior_subscriptions");
             }
         }
         ("leave", "pending_leave") => {
-            sqlx::query(
-                "UPDATE mix_pam_memberships
-                    SET state='joined',request_id=NULL,client_request_id=NULL,
-                        requester_full_jid=NULL,updated_at=clock_timestamp()
-                  WHERE id=$1",
-            )
-            .bind(membership.id)
-            .execute(&mut *transaction)
-            .await?;
+            rollback_pam_membership_tx(&mut transaction, request_id).await?;
             membership.state = "joined".to_owned();
             membership.request_id = None;
             membership.client_request_id = None;
@@ -722,6 +672,44 @@ pub async fn prune_expired_pam_results(pool: &PgPool, limit: i64) -> Result<u64>
         .await?;
     transaction.commit().await?;
     u64::try_from(removed).context("negative MIX-PAM prune count")
+}
+
+async fn complete_pam_membership_tx(
+    transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    remote_request_id: &str,
+    participant_id: Option<&str>,
+    nick: Option<&str>,
+    subscriptions: Option<&[String]>,
+) -> Result<()> {
+    let completed: Option<bool> =
+        sqlx::query_scalar("SELECT northstar_mix_pam_membership_complete($1,$2,$3,$4)")
+            .bind(remote_request_id)
+            .bind(participant_id)
+            .bind(nick)
+            .bind(subscriptions)
+            .fetch_one(&mut **transaction)
+            .await?;
+    anyhow::ensure!(
+        completed == Some(true),
+        "MIX-PAM completion capability returned {completed:?} for a locked pending membership"
+    );
+    Ok(())
+}
+
+async fn rollback_pam_membership_tx(
+    transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    remote_request_id: &str,
+) -> Result<()> {
+    let restored: Option<bool> =
+        sqlx::query_scalar("SELECT northstar_mix_pam_membership_rollback($1)")
+            .bind(remote_request_id)
+            .fetch_one(&mut **transaction)
+            .await?;
+    anyhow::ensure!(
+        restored == Some(true),
+        "MIX-PAM rollback capability returned {restored:?} for a locked pending membership"
+    );
+    Ok(())
 }
 
 async fn withdraw_pam_request_outbox(

@@ -1,4 +1,4 @@
-//! Migration 0230 moves every runtime write and row lock on the MIX delivery
+//! Migration 0228 moves every runtime write and row lock on the MIX delivery
 //! queue (events, recipient sequences, the capacity ledger, dead letters and
 //! remote-node hand-off fences) behind capability functions. Runtime keeps
 //! only SELECT on those tables, so these tests call the routines directly with

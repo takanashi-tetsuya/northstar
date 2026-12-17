@@ -700,6 +700,13 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   retraction fact is recorded only while both source locks are held. The
   runtime keeps only read access to the three tables. Upgrade every node
   together.
+- Move the hosted MIX PAM membership projection and its subscription rows
+  behind database capabilities (migration 0233). Remote joins and leaves take
+  the same account and per-membership locks as before, complete or roll back
+  only through their pending PAM request, and keep only the nodes that were
+  requested; hosted memberships copy the channel participant's nick and nodes.
+  The runtime keeps only read access to the two tables. Upgrade every node
+  together.
 - Move the MIX delivery queue (events, recipient sequences, the capacity
   ledger, dead letters and remote-node hand-off fences) behind database
   capabilities (migration 0230). The outbox limits are checked under the same

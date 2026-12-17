@@ -126,67 +126,66 @@ pub(super) async fn hosted_subscription_nodes_tx(
     .map_err(Into::into)
 }
 
+/// Migration 0233: the capability copies the participant's committed
+/// subscriptions onto the listed accounts' joined memberships under the
+/// same membership row locks.
 pub(super) async fn mirror_hosted_pam_subscriptions_tx(
     transaction: &mut Transaction<'_, Postgres>,
-    channel: &MixChannelAddress,
+    channel: &MixChannelId,
     participant: &MixLocalParticipantId,
     users: &[Uuid],
-    nodes: &[String],
 ) -> Result<()> {
     if users.is_empty() {
         return Ok(());
     }
-    let memberships: Vec<Uuid> = sqlx::query_scalar(
-        "SELECT id FROM mix_pam_memberships WHERE channel_jid=$1 AND participant_id=$2
-           AND user_id=ANY($3) AND state='joined' ORDER BY id FOR UPDATE",
-    )
-    .bind(channel.as_str())
-    .bind(participant.to_string())
-    .bind(users)
-    .fetch_all(&mut **transaction)
-    .await?;
-    if memberships.is_empty() {
-        return Ok(());
-    }
-    sqlx::query(
-        "DELETE FROM mix_pam_subscriptions WHERE membership_id=ANY($1) AND NOT (node=ANY($2))",
-    )
-    .bind(&memberships)
-    .bind(nodes)
-    .execute(&mut **transaction)
-    .await?;
-    sqlx::query(
-        "INSERT INTO mix_pam_subscriptions (membership_id,node)
-         SELECT membership_id,node FROM unnest($1::uuid[]) AS membership(membership_id)
-          CROSS JOIN unnest($2::text[]) AS subscription(node) ON CONFLICT DO NOTHING",
-    )
-    .bind(&memberships)
-    .bind(nodes)
-    .execute(&mut **transaction)
-    .await?;
+    let mirrored: Option<bool> =
+        sqlx::query_scalar("SELECT northstar_mix_pam_subscriptions_mirror($1,$2,$3)")
+            .bind(channel.as_uuid())
+            .bind(participant.as_uuid())
+            .bind(users)
+            .fetch_one(&mut **transaction)
+            .await?;
+    anyhow::ensure!(
+        mirrored == Some(true),
+        "MIX-PAM subscription mirror capability returned {mirrored:?}"
+    );
     Ok(())
 }
 
-pub(super) async fn delete_hosted_pam_tx(
+/// Migration 0233: removes the channel's PAM memberships of a participant
+/// that has left (or of the listed accounts); memberships whose participant
+/// is still in the channel are kept.
+pub(super) async fn delete_departed_pam_tx(
     transaction: &mut Transaction<'_, Postgres>,
-    channel: &MixChannelAddress,
+    channel: Uuid,
     participant: Option<&MixLocalParticipantId>,
     users: Option<&[Uuid]>,
 ) -> Result<Vec<Uuid>> {
     if users.is_some_and(<[Uuid]>::is_empty) {
         return Ok(Vec::new());
     }
-    sqlx::query_scalar(
-        "DELETE FROM mix_pam_memberships WHERE channel_jid=$1
-           AND ($2::text IS NULL OR participant_id=$2)
-           AND ($3::uuid[] IS NULL OR user_id=ANY($3)) RETURNING user_id",
-    )
-    .bind(channel.as_str())
-    .bind(participant.map(ToString::to_string))
-    .bind(users)
-    .fetch_all(&mut **transaction)
-    .await
-    .map_err(Into::into)
+    sqlx::query_scalar("SELECT * FROM northstar_mix_pam_memberships_remove_departed($1,$2,$3)")
+        .bind(channel)
+        .bind(participant.map(MixLocalParticipantId::as_uuid))
+        .bind(users)
+        .fetch_all(&mut **transaction)
+        .await
+        .map_err(Into::into)
+}
+
+/// Migration 0233: removes every PAM membership of a channel the actor owns,
+/// immediately before the same actor destroys it.
+pub(super) async fn delete_destroyed_channel_pam_tx(
+    transaction: &mut Transaction<'_, Postgres>,
+    channel: Uuid,
+    actor: &str,
+) -> Result<Vec<Uuid>> {
+    sqlx::query_scalar("SELECT * FROM northstar_mix_pam_memberships_remove_for_destroy($1,$2)")
+        .bind(channel)
+        .bind(actor)
+        .fetch_all(&mut **transaction)
+        .await
+        .map_err(Into::into)
 }
 
 pub(super) async fn committed_pam_removals_tx(

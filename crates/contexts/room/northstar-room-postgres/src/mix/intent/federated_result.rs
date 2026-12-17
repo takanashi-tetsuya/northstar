@@ -7,7 +7,7 @@ pub(super) async fn lock_federated_result_key(
     request_id: &str,
     request_digest: &[u8; 32],
 ) -> Result<FederatedMixIqReplay> {
-    // Migration 0231: the capability takes the per-key transaction advisory
+    // Migration 0230: the capability takes the per-key transaction advisory
     // lock, removes an expired result of the key and returns the journaled
     // result, so runtime needs no write on the journal for a lookup.
     let row = sqlx::query(

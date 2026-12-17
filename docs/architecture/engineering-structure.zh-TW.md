@@ -3581,6 +3581,14 @@ S80 接續 S79：0231 是 MIX 的重放與來源撤回三張表。使用者授�
 | --- | --- |
 | WP-935 | migration 0231：`mix_business_intents`、`mix_federated_iq_results` 與 `mix_source_retractions` 的寫入與加鎖讀取改經 7 個 runtime capability（`northstar_mix_business_intent_lock`、`northstar_mix_business_intent_admit`、`northstar_mix_business_intents_prune`、`northstar_mix_federated_iq_result_lock`、`northstar_mix_federated_iq_result_insert`、`northstar_mix_federated_iq_results_prune`、`northstar_mix_source_retraction_record`），runtime 只保留 `SELECT`；business intent 的准入要求頻道存在、先刪除同鍵已過期的承諾，衝突時回傳以 `FOR SHARE` 鎖住的既有承諾；聯邦 IQ 結果的查詢與寫入都取得 runtime 原本的每鍵交易 advisory lock；來源撤回事實只在本交易持有目標與動作兩把排他來源鎖時寫入；兩個清理函式每次最多 2,048 列並以 SKIP LOCKED 跳過被鎖住的列；角色 CI 把 `mix_source_retractions` 的 runtime 權限從可附加改為唯讀，db-it 有負向、准入等待、聯邦結果鍵鎖等待與來源鎖要求的測試 |
 
+### 5.77 S81 盤點：MIX 第五片之一（migration 0233）
+
+S81 接續 S80：0233 是 MIX PAM 的成員投影與訂閱兩張表。使用者授權由 Claude（雲端工作階段）實作並直接推送 dev。
+
+| WP | 內容 |
+| --- | --- |
+| WP-936 | migration 0233：`mix_pam_memberships` 與 `mix_pam_subscriptions` 的寫入與加鎖讀取改經 10 個 runtime capability（`northstar_mix_pam_membership_lock`、`northstar_mix_pam_membership_begin_join`、`northstar_mix_pam_membership_begin_leave`、`northstar_mix_pam_membership_complete`、`northstar_mix_pam_membership_rollback`、`northstar_mix_pam_membership_join_local`、`northstar_mix_pam_memberships_set_nick`、`northstar_mix_pam_subscriptions_mirror`、`northstar_mix_pam_memberships_remove_departed`、`northstar_mix_pam_memberships_remove_for_destroy`）；加入與離開在帳號容量鎖與每成員 advisory lock 下開始，完成與回滾只經帶有請求 id 的待處理 PAM 操作；同步更新 manifest、ledger、role CI、db-it（含並行加入與列鎖等待）與 ARCH-DB-ROLE 列 |
+
 ## 6. 委派與驗收協議
 
 角色：**架構負責人**撰寫 WP 規格、執行全部驗證並審閱差異；**程式修改**由 Antigravity CLI（`agy`）執行，S8–S13 改由 Codex CLI 執行（第 8 點），S14 起回到 agy（第 9 點），S31 的 WP-483 起 agy 額度用盡，再改由 Codex CLI 執行（第 10 點）。
@@ -4797,3 +4805,4 @@ Stage 證據仍綁定其原提交。
 | WP-920 | 完成：PubSub 核心第二片（migration 0228） | 見 5.74 |
 | WP-934 | 完成：MIX 第四片（migration 0230） | 見 5.75 |
 | WP-935 | 完成：MIX 第四片之二（migration 0231） | 見 5.76 |
+| WP-936 | 完成：MIX 第五片之一（migration 0233） | 見 5.77 |

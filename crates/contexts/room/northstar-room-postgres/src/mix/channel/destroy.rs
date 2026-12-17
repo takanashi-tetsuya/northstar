@@ -80,7 +80,7 @@ pub async fn destroy_mix_channel(
     )
     .await?;
     let address = MixChannelAddress::parse(&channel_jid)?;
-    let removed = delete_hosted_pam_tx(&mut transaction, &address, None, None).await?;
+    let removed = delete_destroyed_channel_pam_tx(&mut transaction, channel_id, &actor).await?;
     let roster =
         committed_pam_removals_tx(&mut transaction, &address, &accounts, removed, true).await?;
     let destroyed: Option<bool> = sqlx::query_scalar("SELECT northstar_mix_channel_destroy($1,$2)")

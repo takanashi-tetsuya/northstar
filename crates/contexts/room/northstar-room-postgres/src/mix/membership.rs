@@ -359,21 +359,23 @@ pub async fn join_mix_channel(
         )
         .await?;
     }
-    let channel_address = MixChannelAddress::parse(&channel.jid())?;
     let participant_uuid = MixLocalParticipantId::new(participant.participant_id);
     let mut roster_change = None;
     if let Some(user_id) = request.pam_user_id {
-        let membership_id = Uuid::new_v4();
-        sqlx::query(
-        "INSERT INTO mix_pam_memberships (id, user_id, channel_jid, participant_id, nick, state) VALUES ($1, $2, $3, $4, $5, 'joined') ON CONFLICT (user_id, channel_jid) DO UPDATE SET participant_id = EXCLUDED.participant_id, nick = EXCLUDED.nick, state = 'joined', request_id = NULL, client_request_id = NULL, requester_full_jid = NULL, updated_at = NOW()",
-        )
-        .bind(membership_id)
-        .bind(user_id)
-        .bind(channel.jid())
-        .bind(participant.participant_id.to_string())
-        .bind(&participant.nick)
-        .execute(&mut *transaction)
-        .await?;
+        // Migration 0233: the capability takes the channel address,
+        // participant id and nick from the participant row it locks, and
+        // binds them only to the account that is that participant.
+        let joined: Option<bool> =
+            sqlx::query_scalar("SELECT northstar_mix_pam_membership_join_local($1,$2,$3)")
+                .bind(user_id)
+                .bind(channel_id)
+                .bind(participant.participant_id)
+                .fetch_one(&mut *transaction)
+                .await?;
+        anyhow::ensure!(
+            joined == Some(true),
+            "MIX-PAM local join capability returned {joined:?}"
+        );
         roster_change = Some(Box::new(
             upsert_mix_roster_tx(
                 &mut transaction,
@@ -386,15 +388,11 @@ pub async fn join_mix_channel(
         ));
     }
     if !users.is_empty() {
-        let committed_nodes =
-            hosted_subscription_nodes_tx(&mut transaction, &channel_id_typed, &participant_uuid)
-                .await?;
         mirror_hosted_pam_subscriptions_tx(
             &mut transaction,
-            &channel_address,
+            &channel_id_typed,
             &participant_uuid,
             &users,
-            &committed_nodes,
         )
         .await?;
     }

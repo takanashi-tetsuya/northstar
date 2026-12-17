@@ -3699,6 +3699,32 @@ if [ "$(grep -c '^CREATE FUNCTION ' "$deployment_capacity_migration")" -ne 1 ] \
     exit 1
 fi
 echo "migration 0232 adds the deployment capacity reconcile capability"
+# Migration 0233 moves every runtime write and row lock on the hosted PAM
+# membership projection and its subscription rows behind SECURITY DEFINER
+# capabilities.  Join and leave take the account capacity lock and the same
+# per-membership advisory lock the runtime took before it locks the row.  It
+# adds ten functions and replaces none.
+mix_pam_membership_migration="migrations/0233_mix_pam_membership_capabilities.sql"
+for required_fragment in \
+    'IF northstar_mix_pam_account_capacity_lock(requested_user, expected_username)' \
+    "'pam-membership:' || requested_user::pg_catalog.text || ':'" \
+    "AND role.role = 'owner'" \
+    "'ALTER FUNCTION %I.%s SECURITY DEFINER SET search_path TO pg_catalog, %I, pg_temp'" \
+    "'REVOKE ALL ON FUNCTION %I.%s FROM PUBLIC'"
+do
+    if ! grep -Fq -- "$required_fragment" "$mix_pam_membership_migration"; then
+        echo "migration 0233 is missing: $required_fragment" >&2
+        exit 1
+    fi
+done
+if [ "$(grep -c '^CREATE FUNCTION ' "$mix_pam_membership_migration")" -ne 10 ] \
+    || [ "$(grep -c "PERFORM pg_catalog.pg_advisory_xact_lock(" "$mix_pam_membership_migration")" -ne 3 ] \
+    || grep -q '^CREATE OR REPLACE FUNCTION ' "$mix_pam_membership_migration" \
+    || grep -Eiq '^[[:space:]]*(GRANT|TRUNCATE|DROP|CREATE[[:space:]]+(TABLE|TRIGGER|INDEX))\b|ALTER[[:space:]]+TABLE\b' "$mix_pam_membership_migration"; then
+    echo "migration 0233 must only add the ten MIX PAM membership capabilities" >&2
+    exit 1
+fi
+echo "migration 0233 adds the ten MIX PAM membership capabilities"
 
 # Versions 0001-0013 form the published 0.1.0 baseline that predates the 0.2.0
 # development line. They are immutable: SQLx will reject changed content in an

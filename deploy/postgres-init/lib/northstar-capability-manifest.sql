@@ -14,7 +14,7 @@ CREATE TEMPORARY TABLE northstar_capability_manifest (
   workload pg_catalog.text NOT NULL
     CHECK (workload IN ('runtime','storage','command','private')),
   origin pg_catalog.text NOT NULL
-    CHECK (origin IN ('baseline-0111','0112','0113','0114','0126','0127','0128','0131','0144','0145','0146','0149','0150','0151','0153','0154','0155','0156','0157','0161','0162','0170','0171','0173','0174','0175','0176','0177','0178','0179','0180','0181','0182','0183','0184','0185','0187','0188','0193','0194','0196','0197','0198','0200','0201','0202','0203','0204','0206','0208','0209','0210','0211','0212','0213','0214','0215','0216','0217','0218','0219','0220','0221','0222','0223','0224','0225','0226','0227','0228','0229','0230','0231','0232'))
+    CHECK (origin IN ('baseline-0111','0112','0113','0114','0126','0127','0128','0131','0144','0145','0146','0149','0150','0151','0153','0154','0155','0156','0157','0161','0162','0170','0171','0173','0174','0175','0176','0177','0178','0179','0180','0181','0182','0183','0184','0185','0187','0188','0193','0194','0196','0197','0198','0200','0201','0202','0203','0204','0206','0208','0209','0210','0211','0212','0213','0214','0215','0216','0217','0218','0219','0220','0221','0222','0223','0224','0225','0226','0227','0228','0229','0230','0231','0232','0233'))
 );
 
 INSERT INTO pg_temp.northstar_capability_manifest(signature,workload,origin)
@@ -653,7 +653,17 @@ VALUES
   ('northstar_mix_federated_iq_result_insert(text,text,text,bytea,text)','runtime','0231'),
   ('northstar_mix_federated_iq_results_prune(int8)','runtime','0231'),
   ('northstar_mix_source_retraction_record(text,uuid,uuid,text)','runtime','0231'),
-  ('northstar_deployment_capacity_reconcile(int8,int8,int8,int8,int8,int8,int8)','runtime','0232');
+  ('northstar_deployment_capacity_reconcile(int8,int8,int8,int8,int8,int8,int8)','runtime','0232'),
+  ('northstar_mix_pam_membership_lock(uuid,text)','runtime','0233'),
+  ('northstar_mix_pam_membership_begin_join(uuid,text,text,text,text,text,text,text[])','runtime','0233'),
+  ('northstar_mix_pam_membership_begin_leave(uuid,text,text,text,text,text)','runtime','0233'),
+  ('northstar_mix_pam_membership_complete(text,text,text,text[])','runtime','0233'),
+  ('northstar_mix_pam_membership_rollback(text)','runtime','0233'),
+  ('northstar_mix_pam_membership_join_local(uuid,uuid,uuid)','runtime','0233'),
+  ('northstar_mix_pam_memberships_set_nick(uuid,uuid,uuid[])','runtime','0233'),
+  ('northstar_mix_pam_subscriptions_mirror(uuid,uuid,uuid[])','runtime','0233'),
+  ('northstar_mix_pam_memberships_remove_departed(uuid,uuid,uuid[])','runtime','0233'),
+  ('northstar_mix_pam_memberships_remove_for_destroy(uuid,text)','runtime','0233');
 
 -- Complete, positive table-level privilege manifest for the runtime login.
 -- Every final public application table (plus sqlx's ledger) appears exactly
@@ -727,8 +737,8 @@ VALUES
   ('mix_allowed',TRUE,FALSE,FALSE,FALSE,'0030'),
   ('mix_banned',TRUE,FALSE,FALSE,FALSE,'0030'),
   ('mix_events',TRUE,FALSE,FALSE,FALSE,'0030'),
-  ('mix_pam_memberships',TRUE,TRUE,TRUE,TRUE,'0030'),
-  ('mix_pam_subscriptions',TRUE,TRUE,TRUE,TRUE,'0030'),
+  ('mix_pam_memberships',TRUE,FALSE,FALSE,FALSE,'0030'),
+  ('mix_pam_subscriptions',TRUE,FALSE,FALSE,FALSE,'0030'),
   ('mix_muc_mirrors',TRUE,FALSE,FALSE,FALSE,'0032'),
   ('pubsub_collection_members',TRUE,FALSE,FALSE,FALSE,'0038'),
   ('pubsub_node_redirects',TRUE,FALSE,FALSE,FALSE,'0038'),

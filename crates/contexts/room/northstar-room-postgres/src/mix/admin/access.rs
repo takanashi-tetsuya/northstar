@@ -172,9 +172,9 @@ pub async fn set_mix_access_entry(
                     &participant_id.to_string(),
                 )
                 .await?;
-                let local_users = delete_hosted_pam_tx(
+                let local_users = delete_departed_pam_tx(
                     &mut transaction,
-                    &address,
+                    channel_id,
                     Some(&MixLocalParticipantId::new(participant_id)),
                     None,
                 )

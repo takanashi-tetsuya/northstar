@@ -135,16 +135,18 @@ pub async fn register_mix_nick(
             vcard: preference_row.get("vcard"),
             share_presence: preference_row.get("share_presence"),
         };
-        sqlx::query(
-            "UPDATE mix_pam_memberships
-                SET nick=$3, updated_at=NOW()
-              WHERE channel_jid=$1 AND participant_id=$2",
-        )
-        .bind(channel.jid())
-        .bind(participant.participant_id.to_string())
-        .bind(&nick)
-        .execute(&mut *transaction)
-        .await?;
+        // Migration 0233: the capability copies the participant's committed
+        // nick onto every membership that mirrors it.
+        let mirrored: Option<bool> =
+            sqlx::query_scalar("SELECT northstar_mix_pam_memberships_set_nick($1,$2,NULL)")
+                .bind(channel.id)
+                .bind(participant.participant_id)
+                .fetch_one(&mut *transaction)
+                .await?;
+        anyhow::ensure!(
+            mirrored == Some(true),
+            "MIX-PAM nick mirror capability returned {mirrored:?}"
+        );
         let payload = payloads.participant_payload(&channel, &participant, &preference);
         let event_id = store_mix_event_tx(
             &mut transaction,

@@ -1,4 +1,4 @@
-//! Migration 0231 moves every runtime write and row lock on the hosted MIX
+//! Migration 0230 moves every runtime write and row lock on the hosted MIX
 //! business-intent replay journal, the federated MIX IQ result journal and the
 //! MIX source retraction facts behind capability functions. Runtime keeps only
 //! SELECT on those tables, so these tests call the routines directly with the

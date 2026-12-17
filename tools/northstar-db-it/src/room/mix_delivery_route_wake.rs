@@ -82,7 +82,7 @@ pub(super) async fn insert_delivery(
     )
     .unwrap();
     // Charge the ledger directly under the admission fence: the identity
-    // backfill test calls this helper on a pre-0163 schema, before the 0230
+    // backfill test calls this helper on a pre-0163 schema, before the 0228
     // reserve capability exists.
     let _fence = fence;
     let buckets = deltas.keys().copied().collect::<Vec<_>>();

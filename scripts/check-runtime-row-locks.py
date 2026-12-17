@@ -101,6 +101,9 @@ NON_RUNTIME_TABLE_LOCKS: dict[str, tuple[str, dict[str, int]]] = {
             "ACCESS EXCLUSIVE mix_invitations": 1,
             "ACCESS EXCLUSIVE mix_participant_identities": 1,
             "ACCESS EXCLUSIVE mix_participants": 1,
+            # Migration 0233 makes mix_pam_memberships SELECT-only for
+            # runtime; the migrator-pool identity migration keeps its lock.
+            "ACCESS EXCLUSIVE mix_pam_memberships": 1,
             "ACCESS EXCLUSIVE mix_registered_nicks": 1,
         },
     ),
@@ -198,6 +201,9 @@ NON_RUNTIME_WRITES: dict[str, tuple[str, dict[str, int]]] = {
             "UPDATE mix_invitations": 1,
             "UPDATE mix_participant_identities": 1,
             "UPDATE mix_participants": 1,
+            # Migration 0233: the migrator-pool identity migration keeps its
+            # mix_pam_memberships rewrite.
+            "UPDATE mix_pam_memberships": 1,
             "UPDATE mix_registered_nicks": 1,
         },
     ),

@@ -133,16 +133,21 @@ pub async fn remote_pam_account_matches_actor_tx(
     user_id: Uuid,
     actor_jid: &str,
 ) -> Result<bool> {
-    let actor_username = northstar_xmpp_types::jid::CanonicalJid::parse_bare(actor_jid)?
-        .localpart()
-        .context("MIX-PAM actor requires a localpart")?
-        .to_owned();
     sqlx::query_scalar("SELECT northstar_mix_pam_account_capacity_lock($1,$2)")
         .bind(user_id)
-        .bind(actor_username)
+        .bind(pam_actor_username(actor_jid)?)
         .fetch_one(&mut **transaction)
         .await
         .map_err(Into::into)
+}
+
+pub fn pam_actor_username(actor_jid: &str) -> Result<String> {
+    Ok(
+        northstar_xmpp_types::jid::CanonicalJid::parse_bare(actor_jid)?
+            .localpart()
+            .context("MIX-PAM actor requires a localpart")?
+            .to_owned(),
+    )
 }
 
 pub fn validate_pam_outbound(
@@ -345,37 +350,26 @@ pub async fn begin_remote_pam_join(
         .as_ref()
         .map(|membership| membership.subscriptions.clone())
         .unwrap_or_default();
-    let id = Uuid::new_v4();
-    sqlx::query(
-        "INSERT INTO mix_pam_memberships (id, user_id, channel_jid, nick, state, request_id, client_request_id, requester_full_jid) VALUES ($1, $2, $3, $4, 'pending_join', $5, $6, $7) ON CONFLICT (user_id, channel_jid) DO UPDATE SET nick = EXCLUDED.nick, state = 'pending_join', request_id = EXCLUDED.request_id, client_request_id = EXCLUDED.client_request_id, requester_full_jid = EXCLUDED.requester_full_jid, updated_at = NOW()",
+    // Migration 0233: the capability repeats the account and membership
+    // locks, refuses a membership that is already pending, and replaces the
+    // subscriptions in the same call.
+    let begun: Option<bool> = sqlx::query_scalar(
+        "SELECT northstar_mix_pam_membership_begin_join($1,$2,$3,$4,$5,$6,$7,$8)",
     )
-    .bind(id)
     .bind(request.user_id)
+    .bind(pam_actor_username(&actor_jid)?)
     .bind(&channel_jid)
     .bind(nick.as_deref())
     .bind(request.request_id)
     .bind(request.client_request_id)
     .bind(&requester_full_jid)
-    .execute(&mut *transaction)
-    .await?;
-    let membership_id: Uuid = sqlx::query_scalar(
-        "SELECT id FROM mix_pam_memberships WHERE user_id = $1 AND channel_jid = $2",
-    )
-    .bind(request.user_id)
-    .bind(&channel_jid)
+    .bind(&nodes)
     .fetch_one(&mut *transaction)
     .await?;
-    sqlx::query("DELETE FROM mix_pam_subscriptions WHERE membership_id = $1")
-        .bind(membership_id)
-        .execute(&mut *transaction)
-        .await?;
-    for node in nodes {
-        sqlx::query("INSERT INTO mix_pam_subscriptions (membership_id, node) VALUES ($1, $2)")
-            .bind(membership_id)
-            .bind(node)
-            .execute(&mut *transaction)
-            .await?;
-    }
+    anyhow::ensure!(
+        begun == Some(true),
+        "MIX-PAM join capability returned {begun:?} for a locked joinable membership"
+    );
     insert_pam_operation_and_outbox_tx(
         effects,
         &mut transaction,
@@ -411,26 +405,16 @@ pub async fn locked_pam_membership_tx(
     user_id: Uuid,
     channel_jid: &str,
 ) -> Result<Option<PamMembership>> {
-    let row = sqlx::query(
-        "SELECT id,user_id,channel_jid,participant_id,state,request_id,
-                client_request_id,requester_full_jid
-           FROM mix_pam_memberships
-          WHERE user_id=$1 AND channel_jid=$2 FOR UPDATE",
-    )
-    .bind(user_id)
-    .bind(channel_jid)
-    .fetch_optional(&mut **transaction)
-    .await?;
+    // Migration 0233: the capability takes the membership row lock and
+    // returns the row with its subscriptions.
+    let row = sqlx::query("SELECT * FROM northstar_mix_pam_membership_lock($1,$2)")
+        .bind(user_id)
+        .bind(channel_jid)
+        .fetch_optional(&mut **transaction)
+        .await?;
     let Some(row) = row else { return Ok(None) };
-    let id: Uuid = row.get("id");
-    let subscriptions = sqlx::query_scalar(
-        "SELECT node FROM mix_pam_subscriptions WHERE membership_id=$1 ORDER BY node",
-    )
-    .bind(id)
-    .fetch_all(&mut **transaction)
-    .await?;
     Ok(Some(PamMembership {
-        id,
+        id: row.get("id"),
         user_id: row.get("user_id"),
         channel_jid: row.get("channel_jid"),
         participant_id: row.get("participant_id"),
@@ -438,7 +422,7 @@ pub async fn locked_pam_membership_tx(
         request_id: row.get("request_id"),
         client_request_id: row.get("client_request_id"),
         requester_full_jid: row.get("requester_full_jid"),
-        subscriptions,
+        subscriptions: row.get("subscriptions"),
     }))
 }
 

@@ -86,10 +86,9 @@ pub async fn update_mix_subscriptions(
             .await?;
     mirror_hosted_pam_subscriptions_tx(
         &mut transaction,
-        &MixChannelAddress::parse(&channel.jid())?,
+        &channel_id_typed,
         &participant_uuid,
         &users,
-        &current,
     )
     .await?;
     for item in &removed_presence {
@@ -240,15 +239,19 @@ pub async fn set_mix_nick(
     )
     .await?;
     if !users.is_empty() {
-        sqlx::query(
-            "UPDATE mix_pam_memberships SET nick = $3, updated_at = NOW() WHERE channel_jid = $1 AND participant_id = $2 AND user_id=ANY($4)",
-        )
-        .bind(channel.jid())
-        .bind(participant.participant_id.to_string())
-        .bind(&nick)
-        .bind(&users)
-        .execute(&mut *transaction)
-        .await?;
+        // Migration 0233: the capability copies the participant's committed
+        // nick onto the listed accounts' memberships.
+        let mirrored: Option<bool> =
+            sqlx::query_scalar("SELECT northstar_mix_pam_memberships_set_nick($1,$2,$3)")
+                .bind(channel_id)
+                .bind(participant.participant_id)
+                .bind(&users)
+                .fetch_one(&mut *transaction)
+                .await?;
+        anyhow::ensure!(
+            mirrored == Some(true),
+            "MIX-PAM nick mirror capability returned {mirrored:?}"
+        );
     }
     finalize_federated_mix_mutation_tx(
         effects,
@@ -301,7 +304,7 @@ pub async fn leave_mix_channel(
     let Some(participant_row) = participant_row else {
         if let Some(user_id) = pam_user_id {
             let removed =
-                delete_hosted_pam_tx(&mut transaction, &channel_address, None, Some(&[user_id]))
+                delete_departed_pam_tx(&mut transaction, channel_id, None, Some(&[user_id]))
                     .await?;
             let roster = committed_pam_removals_tx(
                 &mut transaction,
@@ -381,9 +384,9 @@ pub async fn leave_mix_channel(
         payloads,
     )
     .await?;
-    let removed = delete_hosted_pam_tx(
+    let removed = delete_departed_pam_tx(
         &mut transaction,
-        &channel_address,
+        channel_id,
         Some(&MixLocalParticipantId::new(participant_id)),
         Some(&users),
     )

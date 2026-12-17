@@ -1663,6 +1663,12 @@ after it: it removes the runtime's writes on `pubsub_affiliations`,
 `pubsub_subscriptions` and `pubsub_digest_queue`, so an older node fails
 PubSub subscriptions, affiliation changes, digest delivery and expired
 subscription cleanup with `42501`. Upgrade every node together.
+[Migration `0229`](../migrations/0229_cluster_authority_capabilities.sql)
+changes no data and adds functions. Run exact grant reconciliation right after
+it: it removes the runtime's writes and row locks on the cluster key authority
+and node-instance tables, so an older cluster node fails to reconcile its key,
+claim or renew its instance lease, and commit direct messages with `42501`.
+Upgrade every node together.
 
 [Migration `0215`](../migrations/0215_pubsub_node_capabilities.sql)
 changes no data and adds functions only. Run exact grant reconciliation right

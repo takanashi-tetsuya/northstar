@@ -123,6 +123,7 @@ MIGRATIONS = {
     "0226": ROOT / "migrations/0226_s2s_outbox_capabilities.sql",
     "0227": ROOT / "migrations/0227_admin_runtime_setting_capabilities.sql",
     "0228": ROOT / "migrations/0228_pubsub_subscription_capabilities.sql",
+    "0229": ROOT / "migrations/0229_cluster_authority_capabilities.sql",
     "0189": ROOT / "migrations/0189_admin_service_message_claim_purge_index.sql",
 }
 
@@ -255,7 +256,7 @@ REPLACEMENT_HARDENING_SUCCESSORS = {
 
 ROW = re.compile(
     r"^\s*\('([^']+\([^']*\))','(runtime|storage|command|private)',"
-    r"'(baseline-0111|0112|0113|0114|0126|0127|0128|0131|0144|0145|0146|0149|0150|0151|0153|0154|0155|0156|0157|0161|0162|0170|0171|0173|0174|0175|0176|0177|0178|0179|0180|0181|0182|0183|0184|0185|0187|0188|0193|0194|0196|0197|0198|0200|0201|0202|0203|0204|0206|0208|0209|0210|0211|0212|0213|0214|0215|0216|0217|0218|0219|0220|0221|0222|0223|0224|0225|0226|0227|0228)'\)[,;]\s*$",
+    r"'(baseline-0111|0112|0113|0114|0126|0127|0128|0131|0144|0145|0146|0149|0150|0151|0153|0154|0155|0156|0157|0161|0162|0170|0171|0173|0174|0175|0176|0177|0178|0179|0180|0181|0182|0183|0184|0185|0187|0188|0193|0194|0196|0197|0198|0200|0201|0202|0203|0204|0206|0208|0209|0210|0211|0212|0213|0214|0215|0216|0217|0218|0219|0220|0221|0222|0223|0224|0225|0226|0227|0228|0229)'\)[,;]\s*$",
     re.MULTILINE,
 )
 RELATION_ROW = re.compile(
@@ -1087,7 +1088,7 @@ by_workload = {
 }
 by_origin = {
     origin: {signature for signature, _, row_origin in rows if row_origin == origin}
-    for origin in ("baseline-0111", "0112", "0113", "0114", "0126", "0127", "0128", "0131", "0144", "0145", "0146", "0149", "0150", "0151", "0153", "0154", "0155", "0156", "0157", "0161", "0162", "0170", "0171", "0173", "0174", "0175", "0176", "0177", "0178", "0179", "0180", "0181", "0182", "0183", "0184", "0185", "0187", "0188", "0193", "0194", "0196", "0197", "0198", "0200", "0201", "0202", "0203", "0204", "0206", "0208", "0209", "0210", "0211", "0212", "0213", "0214", "0215", "0216", "0217", "0218", "0219", "0220", "0221", "0222", "0223", "0224", "0225", "0226", "0227", "0228")
+    for origin in ("baseline-0111", "0112", "0113", "0114", "0126", "0127", "0128", "0131", "0144", "0145", "0146", "0149", "0150", "0151", "0153", "0154", "0155", "0156", "0157", "0161", "0162", "0170", "0171", "0173", "0174", "0175", "0176", "0177", "0178", "0179", "0180", "0181", "0182", "0183", "0184", "0185", "0187", "0188", "0193", "0194", "0196", "0197", "0198", "0200", "0201", "0202", "0203", "0204", "0206", "0208", "0209", "0210", "0211", "0212", "0213", "0214", "0215", "0216", "0217", "0218", "0219", "0220", "0221", "0222", "0223", "0224", "0225", "0226", "0227", "0228", "0229")
 }
 
 # The table's CHECK constraint is what a live database enforces, so it must
@@ -1993,6 +1994,21 @@ require_exact("admin runtime setting capability introduction", by_origin["0227"]
 if not ADMIN_RUNTIME_SETTING_CAPABILITIES <= by_workload["runtime"]:
     fail("admin runtime setting capabilities must remain in the runtime capability partition")
 
+# Migration 0229: deployment control slice two.  Runtime keeps SELECT on the
+# cluster key and node-instance tables; key reconciliation, instance leases,
+# their history rows and the direct-commit fences go through these capabilities.
+CLUSTER_AUTHORITY_CAPABILITIES = {
+    "northstar_cluster_key_authority_lock(text,text,int8,text,text,bool)",
+    "northstar_cluster_node_instance_lock(text,text,uuid,int8,text,int8,bool)",
+    "northstar_cluster_key_deployment_reconcile(text,text,int8,text,text,text,text,text,text,bool,bool)",
+    "northstar_cluster_node_instance_claim(text,text,uuid,text,int8,int8)",
+    "northstar_cluster_node_instance_heartbeat(text,text,uuid,int8,text,int8,int8)",
+    "northstar_cluster_node_instance_release(text,text,uuid,int8,text,int8)",
+}
+require_exact("cluster authority capability introduction", by_origin["0229"], CLUSTER_AUTHORITY_CAPABILITIES)
+if not CLUSTER_AUTHORITY_CAPABILITIES <= by_workload["runtime"]:
+    fail("cluster authority capabilities must remain in the runtime capability partition")
+
 # Migration 0217: XEP-0191 blocklists.  Runtime keeps SELECT on blocked_jids,
 # blocklist_revisions and blocklist_change_log.  The journal and owner-lock
 # helpers are called only from the definer capabilities; the XEP-0227 import
@@ -2330,6 +2346,12 @@ for relation_name, expected_acl in {
     "pubsub_affiliations": (True, False, False, False),
     "pubsub_subscriptions": (True, False, False, False),
     "pubsub_digest_queue": (True, False, False, False),
+    # Migration 0229: cluster key authority, node instances and their
+    # append-only history are SELECT-only.
+    "cluster_key_deployments": (True, False, False, False),
+    "cluster_key_deployment_history": (True, False, False, False),
+    "cluster_node_instances": (True, False, False, False),
+    "cluster_node_instance_history": (True, False, False, False),
 }.items():
     if relation_manifest.get(relation_name, ())[:4] != expected_acl:
         fail(f"least-privilege runtime ACL drifted for {relation_name}")

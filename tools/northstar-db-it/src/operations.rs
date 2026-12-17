@@ -13,6 +13,7 @@ mod api_operation_capabilities;
 mod api_pages;
 mod api_queries;
 mod audit_log_capabilities;
+mod cluster_authority_capabilities;
 mod control_conformance;
 mod data_lifecycle;
 mod foreign_key_indexes;

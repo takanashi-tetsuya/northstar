@@ -14,7 +14,7 @@ CREATE TEMPORARY TABLE northstar_capability_manifest (
   workload pg_catalog.text NOT NULL
     CHECK (workload IN ('runtime','storage','command','private')),
   origin pg_catalog.text NOT NULL
-    CHECK (origin IN ('baseline-0111','0112','0113','0114','0126','0127','0128','0131','0144','0145','0146','0149','0150','0151','0153','0154','0155','0156','0157','0161','0162','0170','0171','0173','0174','0175','0176','0177','0178','0179','0180','0181','0182','0183','0184','0185','0187','0188','0193','0194','0196','0197','0198','0200','0201','0202','0203','0204','0206','0208','0209','0210','0211','0212','0213','0214','0215','0216','0217','0218','0219','0220','0221','0222','0223','0224','0225','0226','0227','0228'))
+    CHECK (origin IN ('baseline-0111','0112','0113','0114','0126','0127','0128','0131','0144','0145','0146','0149','0150','0151','0153','0154','0155','0156','0157','0161','0162','0170','0171','0173','0174','0175','0176','0177','0178','0179','0180','0181','0182','0183','0184','0185','0187','0188','0193','0194','0196','0197','0198','0200','0201','0202','0203','0204','0206','0208','0209','0210','0211','0212','0213','0214','0215','0216','0217','0218','0219','0220','0221','0222','0223','0224','0225','0226','0227','0228','0229'))
 );
 
 INSERT INTO pg_temp.northstar_capability_manifest(signature,workload,origin)
@@ -627,7 +627,13 @@ VALUES
   ('northstar_pubsub_digest_replay_enqueue(uuid,text,text,int4,text,text)','runtime','0228'),
   ('northstar_pubsub_digests_claim(int4)','runtime','0228'),
   ('northstar_pubsub_digests_release(uuid[])','runtime','0228'),
-  ('northstar_pubsub_digests_acknowledge(uuid[])','runtime','0228');
+  ('northstar_pubsub_digests_acknowledge(uuid[])','runtime','0228'),
+  ('northstar_cluster_key_authority_lock(text,text,int8,text,text,bool)','runtime','0229'),
+  ('northstar_cluster_node_instance_lock(text,text,uuid,int8,text,int8,bool)','runtime','0229'),
+  ('northstar_cluster_key_deployment_reconcile(text,text,int8,text,text,text,text,text,text,bool,bool)','runtime','0229'),
+  ('northstar_cluster_node_instance_claim(text,text,uuid,text,int8,int8)','runtime','0229'),
+  ('northstar_cluster_node_instance_heartbeat(text,text,uuid,int8,text,int8,int8)','runtime','0229'),
+  ('northstar_cluster_node_instance_release(text,text,uuid,int8,text,int8)','runtime','0229');
 
 -- Complete, positive table-level privilege manifest for the runtime login.
 -- Every final public application table (plus sqlx's ledger) appears exactly
@@ -763,10 +769,10 @@ VALUES
   ('legal_hold_report_evidence',TRUE,FALSE,FALSE,FALSE,'0087'),
   ('legal_hold_scopes',TRUE,FALSE,FALSE,FALSE,'0087'),
   ('legal_hold_offline_snapshots',TRUE,FALSE,FALSE,FALSE,'0087'),
-  ('cluster_key_deployments',TRUE,TRUE,TRUE,TRUE,'0088'),
-  ('cluster_key_deployment_history',TRUE,TRUE,TRUE,TRUE,'0088'),
-  ('cluster_node_instances',TRUE,TRUE,TRUE,TRUE,'0088'),
-  ('cluster_node_instance_history',TRUE,TRUE,TRUE,TRUE,'0088'),
+  ('cluster_key_deployments',TRUE,FALSE,FALSE,FALSE,'0088'),
+  ('cluster_key_deployment_history',TRUE,FALSE,FALSE,FALSE,'0088'),
+  ('cluster_node_instances',TRUE,FALSE,FALSE,FALSE,'0088'),
+  ('cluster_node_instance_history',TRUE,FALSE,FALSE,FALSE,'0088'),
   ('cluster_muc_occupancies',TRUE,FALSE,FALSE,FALSE,'0089'),
   ('cluster_muc_operations',TRUE,FALSE,FALSE,FALSE,'0089'),
   ('cluster_muc_outbox_capacity',TRUE,FALSE,FALSE,FALSE,'0089'),

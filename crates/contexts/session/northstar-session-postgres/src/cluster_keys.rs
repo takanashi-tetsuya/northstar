@@ -1,5 +1,4 @@
 use anyhow::{Context, Result};
-use northstar_postgres::cluster_lock::CLUSTER_KEY_AUTHORITY_LOCK;
 use northstar_security::cluster_keys::ClusterKeyDeploymentIdentity;
 use northstar_security::cluster_keys::ClusterNodeInstance;
 use northstar_security::cluster_keys::ClusterPeerKeyAuthority;
@@ -42,41 +41,33 @@ pub async fn fence_direct_message_authority_in_transaction(
     authority: &northstar_security::cluster_keys::ClusterReadinessAuthority,
 ) -> Result<()> {
     let key: Option<bool> = sqlx::query_scalar(
-        "SELECT TRUE FROM cluster_key_deployments
-         WHERE xmpp_domain=$1 AND node_id=$2 AND epoch=$3
-           AND current_key_id=$4 AND current_public_key_sha256=$5
-         FOR SHARE",
+        // Migration 0229: the key row is locked by its capability.
+        "SELECT northstar_cluster_key_authority_lock($1,$2,$3,$4,$5,FALSE)",
     )
     .bind(&authority.key_identity.xmpp_domain)
     .bind(&authority.key_identity.node_id)
     .bind(authority.key_identity.epoch)
     .bind(&authority.key_identity.current_key_id)
     .bind(&authority.key_identity.current_public_key_sha256)
-    .fetch_optional(&mut **tx)
+    .fetch_one(&mut **tx)
     .await?;
     anyhow::ensure!(
-        key.is_some(),
+        key == Some(true),
         "cluster signing-key authority changed before direct-message commit"
     );
 
-    let instance: Option<bool> = sqlx::query_scalar(
-        "SELECT TRUE FROM cluster_node_instances
-         WHERE xmpp_domain=$1 AND node_id=$2
-           AND instance_uuid=$3 AND instance_epoch=$4
-           AND signing_key_id=$5 AND signing_key_epoch=$6
-           AND lease_until > clock_timestamp()
-         FOR SHARE",
-    )
-    .bind(&authority.key_identity.xmpp_domain)
-    .bind(&authority.instance_node_id)
-    .bind(authority.instance_uuid)
-    .bind(authority.instance_epoch)
-    .bind(&authority.signing_key_id)
-    .bind(authority.signing_key_epoch)
-    .fetch_optional(&mut **tx)
-    .await?;
+    let instance: Option<bool> =
+        sqlx::query_scalar("SELECT northstar_cluster_node_instance_lock($1,$2,$3,$4,$5,$6,FALSE)")
+            .bind(&authority.key_identity.xmpp_domain)
+            .bind(&authority.instance_node_id)
+            .bind(authority.instance_uuid)
+            .bind(authority.instance_epoch)
+            .bind(&authority.signing_key_id)
+            .bind(authority.signing_key_epoch)
+            .fetch_one(&mut **tx)
+            .await?;
     anyhow::ensure!(
-        instance.is_some(),
+        instance == Some(true),
         "cluster process instance lease was lost before direct-message commit"
     );
     Ok(())
@@ -98,29 +89,22 @@ pub async fn recovery_replay_cutoff_after_direct_commits(
             .execute(&mut *tx)
             .await?;
         let key: Option<bool> = sqlx::query_scalar(
-            "SELECT TRUE FROM cluster_key_deployments
-             WHERE xmpp_domain=$1 AND node_id=$2 AND epoch=$3
-               AND current_key_id=$4 AND current_public_key_sha256=$5
-             FOR UPDATE",
+            // Migration 0229: the key row is locked by its capability.
+            "SELECT northstar_cluster_key_authority_lock($1,$2,$3,$4,$5,TRUE)",
         )
         .bind(&authority.key_identity.xmpp_domain)
         .bind(&authority.key_identity.node_id)
         .bind(authority.key_identity.epoch)
         .bind(&authority.key_identity.current_key_id)
         .bind(&authority.key_identity.current_public_key_sha256)
-        .fetch_optional(&mut *tx)
+        .fetch_one(&mut *tx)
         .await?;
         anyhow::ensure!(
-            key.is_some(),
+            key == Some(true),
             "cluster recovery signing-key authority changed"
         );
         let instance: Option<bool> = sqlx::query_scalar(
-            "SELECT TRUE FROM cluster_node_instances
-             WHERE xmpp_domain=$1 AND node_id=$2
-               AND instance_uuid=$3 AND instance_epoch=$4
-               AND signing_key_id=$5 AND signing_key_epoch=$6
-               AND lease_until > clock_timestamp()
-             FOR UPDATE",
+            "SELECT northstar_cluster_node_instance_lock($1,$2,$3,$4,$5,$6,TRUE)",
         )
         .bind(&authority.key_identity.xmpp_domain)
         .bind(&authority.instance_node_id)
@@ -128,10 +112,10 @@ pub async fn recovery_replay_cutoff_after_direct_commits(
         .bind(authority.instance_epoch)
         .bind(&authority.signing_key_id)
         .bind(authority.signing_key_epoch)
-        .fetch_optional(&mut *tx)
+        .fetch_one(&mut *tx)
         .await?;
         anyhow::ensure!(
-            instance.is_some(),
+            instance == Some(true),
             "cluster recovery process instance lease was lost"
         );
         let cutoff: DateTime<Utc> = sqlx::query_scalar("SELECT clock_timestamp()")
@@ -176,8 +160,6 @@ pub async fn cleanup_cluster_envelope_replays(pool: &PgPool, limit: i32) -> Resu
 
 #[cfg(test)]
 mod replay_schema_tests;
-
-const KEY_ROTATION_GRACE_SECONDS: i64 = 20;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct ClusterKeyRecord {
@@ -310,121 +292,69 @@ async fn reconcile_cluster_key_deployment_inner(
     permit_retire: bool,
 ) -> Result<()> {
     validate_identity(identity)?;
-    let mut tx = pool.begin().await?;
-    sqlx::query("SELECT pg_advisory_xact_lock($1)")
-        .bind(CLUSTER_KEY_AUTHORITY_LOCK)
-        .execute(&mut *tx)
-        .await
-        .context("could not lock cluster key authority")?;
-    let record = sqlx::query_as::<_, ClusterKeyRow>(
-        "SELECT epoch,current_key_id,current_public_key_sha256,
-                previous_key_id,previous_public_key_sha256,
-                staged_next_key_id,staged_next_public_key_sha256
-         FROM cluster_key_deployments
-         WHERE xmpp_domain=$1 AND node_id=$2 FOR UPDATE",
+    // Migration 0229: the capability takes CLUSTER_KEY_AUTHORITY_LOCK and the
+    // key row FOR UPDATE, then applies the same transition rules in the
+    // database. The Rust decision below only explains a rejection.
+    let reconciled: Option<bool> = sqlx::query_scalar(
+        "SELECT northstar_cluster_key_deployment_reconcile($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)",
     )
     .bind(&identity.xmpp_domain)
     .bind(&identity.node_id)
-    .fetch_optional(&mut *tx)
-    .await?
-    .map(ClusterKeyRecord::from);
-    match record {
-        None => {
-            sqlx::query(
-                "INSERT INTO cluster_key_deployments
-                 (xmpp_domain,node_id,epoch,current_key_id,current_public_key_sha256,
-                  previous_key_id,previous_public_key_sha256,
-                  staged_next_key_id,staged_next_public_key_sha256)
-                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)",
+    .bind(identity.epoch)
+    .bind(&identity.current_key_id)
+    .bind(&identity.current_public_key_sha256)
+    .bind(&identity.previous_key_id)
+    .bind(&identity.previous_public_key_sha256)
+    .bind(&identity.staged_next_key_id)
+    .bind(&identity.staged_next_public_key_sha256)
+    .bind(owns_node)
+    .bind(permit_retire)
+    .fetch_one(pool)
+    .await
+    .context("could not reconcile cluster key authority")?;
+    match reconciled {
+        Some(true) => Ok(()),
+        None => anyhow::bail!("cluster key authority identity is invalid"),
+        Some(false) => {
+            let record = sqlx::query_as::<_, ClusterKeyRow>(
+                "SELECT epoch,current_key_id,current_public_key_sha256,
+                        previous_key_id,previous_public_key_sha256,
+                        staged_next_key_id,staged_next_public_key_sha256
+                 FROM cluster_key_deployments
+                 WHERE xmpp_domain=$1 AND node_id=$2",
             )
             .bind(&identity.xmpp_domain)
             .bind(&identity.node_id)
-            .bind(identity.epoch)
-            .bind(&identity.current_key_id)
-            .bind(&identity.current_public_key_sha256)
-            .bind(&identity.previous_key_id)
-            .bind(&identity.previous_public_key_sha256)
-            .bind(&identity.staged_next_key_id)
-            .bind(&identity.staged_next_public_key_sha256)
-            .execute(&mut *tx)
-            .await?;
+            .fetch_optional(pool)
+            .await?
+            .map(ClusterKeyRecord::from);
+            Err(reconciliation_rejection(
+                record.as_ref(),
+                identity,
+                owns_node,
+            ))
         }
-        Some(record) => match if owns_node {
-            decide_reconciliation(&record, identity)?
-        } else {
-            match decide_reconciliation(&record, identity) {
-                Ok(Reconciliation::Prepare) => Reconciliation::Prepare,
-                Ok(Reconciliation::Compatible) => Reconciliation::Compatible,
-                Ok(other) if authority_configuration_compatible(&record, identity) => {
-                    let _ = other;
-                    Reconciliation::Compatible
-                }
-                Err(_) if authority_configuration_compatible(&record, identity) => {
-                    Reconciliation::Compatible
-                }
-                Ok(other) => other,
-                Err(error) => return Err(error),
-            }
-        } {
-            Reconciliation::Compatible => {}
-            Reconciliation::Retire if owns_node && !permit_retire => {}
-            transition @ (Reconciliation::Prepare
-            | Reconciliation::Activate
-            | Reconciliation::Retire) => {
-                anyhow::ensure!(
-                    owns_node || transition == Reconciliation::Prepare,
-                    "a peer allowlist cannot activate or retire another node's signing key"
-                );
-                if transition == Reconciliation::Retire {
-                    let safely_activated: bool = sqlx::query_scalar(
-                        "SELECT EXISTS(
-                           SELECT 1
-                           FROM cluster_node_instances AS instance
-                           JOIN cluster_key_deployments AS authority
-                             ON authority.xmpp_domain=instance.xmpp_domain
-                            AND authority.node_id=instance.node_id
-                           WHERE instance.xmpp_domain=$1 AND instance.node_id=$2
-                             AND instance.lease_until > clock_timestamp()
-                             AND instance.signing_key_id=authority.current_key_id
-                             AND instance.signing_key_epoch=authority.epoch
-                             AND authority.updated_at <= clock_timestamp()
-                                 - ($3::bigint * INTERVAL '1 second')
-                         )",
-                    )
-                    .bind(&identity.xmpp_domain)
-                    .bind(&identity.node_id)
-                    .bind(KEY_ROTATION_GRACE_SECONDS)
-                    .fetch_one(&mut *tx)
-                    .await?;
-                    anyhow::ensure!(
-                        safely_activated,
-                        "cluster previous key cannot retire until the current key owns an active fenced instance beyond the rotation grace"
-                    );
-                }
-                sqlx::query(
-                    "UPDATE cluster_key_deployments
-                     SET epoch=$3,current_key_id=$4,current_public_key_sha256=$5,
-                         previous_key_id=$6,previous_public_key_sha256=$7,
-                         staged_next_key_id=$8,staged_next_public_key_sha256=$9,
-                         updated_at=clock_timestamp()
-                     WHERE xmpp_domain=$1 AND node_id=$2",
-                )
-                .bind(&identity.xmpp_domain)
-                .bind(&identity.node_id)
-                .bind(identity.epoch)
-                .bind(&identity.current_key_id)
-                .bind(&identity.current_public_key_sha256)
-                .bind(&identity.previous_key_id)
-                .bind(&identity.previous_public_key_sha256)
-                .bind(&identity.staged_next_key_id)
-                .bind(&identity.staged_next_public_key_sha256)
-                .execute(&mut *tx)
-                .await?;
-            }
-        },
     }
-    tx.commit().await?;
-    Ok(())
+}
+
+fn reconciliation_rejection(
+    record: Option<&ClusterKeyRecord>,
+    identity: &ClusterKeyDeploymentIdentity,
+    owns_node: bool,
+) -> anyhow::Error {
+    let Some(record) = record else {
+        return anyhow::anyhow!("cluster key authority changed during reconciliation");
+    };
+    match decide_reconciliation(record, identity) {
+        Err(error) => error,
+        Ok(Reconciliation::Activate | Reconciliation::Retire) if !owns_node => anyhow::anyhow!(
+            "a peer allowlist cannot activate or retire another node's signing key"
+        ),
+        Ok(Reconciliation::Retire) => anyhow::anyhow!(
+            "cluster previous key cannot retire until the current key owns an active fenced instance beyond the rotation grace"
+        ),
+        Ok(_) => anyhow::anyhow!("cluster key authority changed during reconciliation"),
+    }
 }
 
 pub async fn validate_cluster_key_deployment(
@@ -469,81 +399,31 @@ pub async fn claim_cluster_node_instance(
         "cluster instance UUID must be non-nil"
     );
     let lease_seconds = bounded_lease_seconds(lease)?;
-    let mut tx = pool.begin().await?;
-    sqlx::query("SELECT pg_advisory_xact_lock($1)")
-        .bind(CLUSTER_KEY_AUTHORITY_LOCK)
-        .execute(&mut *tx)
-        .await?;
-    let now: northstar_time::DateTime<northstar_time::Utc> =
-        sqlx::query_scalar("SELECT clock_timestamp()")
-            .fetch_one(&mut *tx)
-            .await?;
-    let current_key: Option<(i64, String)> = sqlx::query_as(
-        "SELECT epoch,current_key_id FROM cluster_key_deployments
-         WHERE xmpp_domain=$1 AND node_id=$2 FOR UPDATE",
-    )
-    .bind(xmpp_domain)
-    .bind(node_id)
-    .fetch_optional(&mut *tx)
-    .await?;
-    let (current_key_epoch, current_key_id) =
-        current_key.context("cluster signing-key authority is missing for this node")?;
-    anyhow::ensure!(
-        current_key_epoch == signing_key_epoch && current_key_id == signing_key_id,
-        "cluster process may claim an instance lease only with the active current signing key"
-    );
-    let existing: Option<ClusterInstanceLeaseRow> = sqlx::query_as(
-        "SELECT instance_uuid,instance_epoch,signing_key_id,signing_key_epoch,lease_until
-         FROM cluster_node_instances
-         WHERE xmpp_domain=$1 AND node_id=$2 FOR UPDATE",
-    )
-    .bind(xmpp_domain)
-    .bind(node_id)
-    .fetch_optional(&mut *tx)
-    .await?;
-    let instance_epoch = next_instance_epoch(
-        existing,
-        instance_uuid,
-        signing_key_id,
-        signing_key_epoch,
-        now,
-    )?;
-    let lease_until = now + northstar_time::Duration::seconds(lease_seconds);
-    sqlx::query(
-        "INSERT INTO cluster_node_instances
-         (xmpp_domain,node_id,instance_uuid,instance_epoch,
-          signing_key_id,signing_key_epoch,lease_until,updated_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
-         ON CONFLICT (xmpp_domain,node_id) DO UPDATE
-         SET instance_uuid=EXCLUDED.instance_uuid,
-             instance_epoch=EXCLUDED.instance_epoch,
-             signing_key_id=EXCLUDED.signing_key_id,
-             signing_key_epoch=EXCLUDED.signing_key_epoch,
-             lease_until=EXCLUDED.lease_until,updated_at=EXCLUDED.updated_at",
+    // Migration 0229: the capability takes CLUSTER_KEY_AUTHORITY_LOCK, then
+    // the key row and the instance row FOR UPDATE, and appends the claim to
+    // cluster_node_instance_history in the same call.
+    let claimed: Option<i64> = sqlx::query_scalar(
+        "SELECT instance_epoch FROM northstar_cluster_node_instance_claim($1,$2,$3,$4,$5,$6)",
     )
     .bind(xmpp_domain)
     .bind(node_id)
     .bind(instance_uuid)
-    .bind(instance_epoch)
     .bind(signing_key_id)
     .bind(signing_key_epoch)
-    .bind(lease_until)
-    .bind(now)
-    .execute(&mut *tx)
+    .bind(lease_seconds)
+    .fetch_optional(pool)
     .await?;
-    record_instance_history(
-        &mut tx,
-        xmpp_domain,
-        node_id,
-        instance_uuid,
-        instance_epoch,
-        signing_key_id,
-        signing_key_epoch,
-        lease_until,
-        "claim",
-    )
-    .await?;
-    tx.commit().await?;
+    let Some(instance_epoch) = claimed else {
+        return Err(claim_rejection(
+            pool,
+            xmpp_domain,
+            node_id,
+            instance_uuid,
+            signing_key_id,
+            signing_key_epoch,
+        )
+        .await);
+    };
     Ok(ClusterNodeInstance {
         node_id: node_id.to_owned(),
         instance_uuid,
@@ -552,6 +432,59 @@ pub async fn claim_cluster_node_instance(
         signing_key_epoch,
         lease_remaining: Duration::from_secs(lease_seconds as u64),
     })
+}
+
+/// Explain a refused claim from the rows as they are now. The capability
+/// decided under its locks; this read only chooses the message.
+async fn claim_rejection(
+    pool: &PgPool,
+    xmpp_domain: &str,
+    node_id: &str,
+    instance_uuid: uuid::Uuid,
+    signing_key_id: &str,
+    signing_key_epoch: i64,
+) -> anyhow::Error {
+    let explained = async {
+        let current_key: Option<(i64, String)> = sqlx::query_as(
+            "SELECT epoch,current_key_id FROM cluster_key_deployments
+             WHERE xmpp_domain=$1 AND node_id=$2",
+        )
+        .bind(xmpp_domain)
+        .bind(node_id)
+        .fetch_optional(pool)
+        .await?;
+        let (current_key_epoch, current_key_id) =
+            current_key.context("cluster signing-key authority is missing for this node")?;
+        anyhow::ensure!(
+            current_key_epoch == signing_key_epoch && current_key_id == signing_key_id,
+            "cluster process may claim an instance lease only with the active current signing key"
+        );
+        let existing: Option<ClusterInstanceLeaseRow> = sqlx::query_as(
+            "SELECT instance_uuid,instance_epoch,signing_key_id,signing_key_epoch,lease_until
+             FROM cluster_node_instances
+             WHERE xmpp_domain=$1 AND node_id=$2",
+        )
+        .bind(xmpp_domain)
+        .bind(node_id)
+        .fetch_optional(pool)
+        .await?;
+        let now: northstar_time::DateTime<northstar_time::Utc> =
+            sqlx::query_scalar("SELECT clock_timestamp()")
+                .fetch_one(pool)
+                .await?;
+        next_instance_epoch(
+            existing,
+            instance_uuid,
+            signing_key_id,
+            signing_key_epoch,
+            now,
+        )?;
+        Ok::<(), anyhow::Error>(())
+    };
+    match explained.await {
+        Ok(()) => anyhow::anyhow!("cluster node instance authority changed during the claim"),
+        Err(error) => error,
+    }
 }
 
 pub struct ClusterNodeHeartbeat<'a> {
@@ -578,16 +511,9 @@ pub async fn heartbeat_cluster_node_instance(
         lease,
     } = heartbeat;
     let lease_seconds = bounded_lease_seconds(lease)?;
-    let mut tx = pool.begin().await?;
-    let row: Option<(northstar_time::DateTime<northstar_time::Utc>,)> = sqlx::query_as(
-        "UPDATE cluster_node_instances
-         SET lease_until=clock_timestamp() + ($7::bigint * INTERVAL '1 second'),
-             updated_at=clock_timestamp()
-         WHERE xmpp_domain=$1 AND node_id=$2
-           AND instance_uuid=$3 AND instance_epoch=$4
-           AND signing_key_id=$5 AND signing_key_epoch=$6
-           AND lease_until > clock_timestamp()
-         RETURNING lease_until",
+    // Migration 0229: only the live lease of this exact process is renewed.
+    let renewed: Option<bool> = sqlx::query_scalar(
+        "SELECT northstar_cluster_node_instance_heartbeat($1,$2,$3,$4,$5,$6,$7)",
     )
     .bind(xmpp_domain)
     .bind(node_id)
@@ -596,10 +522,12 @@ pub async fn heartbeat_cluster_node_instance(
     .bind(signing_key_id)
     .bind(signing_key_epoch)
     .bind(lease_seconds)
-    .fetch_optional(&mut *tx)
+    .fetch_one(pool)
     .await?;
-    let (_lease_until,) = row.context("cluster node instance lease was lost or expired")?;
-    tx.commit().await?;
+    anyhow::ensure!(
+        renewed == Some(true),
+        "cluster node instance lease was lost or expired"
+    );
     Ok(ClusterNodeInstance {
         node_id: node_id.to_owned(),
         instance_uuid,
@@ -622,40 +550,19 @@ pub async fn release_cluster_node_instance(
     signing_key_id: &str,
     signing_key_epoch: i64,
 ) -> Result<bool> {
-    let mut tx = pool.begin().await?;
-    let row: Option<(northstar_time::DateTime<northstar_time::Utc>,)> = sqlx::query_as(
-        "UPDATE cluster_node_instances
-         SET lease_until=clock_timestamp(),updated_at=clock_timestamp()
-         WHERE xmpp_domain=$1 AND node_id=$2
-           AND instance_uuid=$3 AND instance_epoch=$4
-           AND signing_key_id=$5 AND signing_key_epoch=$6
-         RETURNING lease_until",
-    )
-    .bind(xmpp_domain)
-    .bind(node_id)
-    .bind(instance_uuid)
-    .bind(instance_epoch)
-    .bind(signing_key_id)
-    .bind(signing_key_epoch)
-    .fetch_optional(&mut *tx)
-    .await?;
-    let Some((lease_until,)) = row else {
-        return Ok(false);
-    };
-    record_instance_history(
-        &mut tx,
-        xmpp_domain,
-        node_id,
-        instance_uuid,
-        instance_epoch,
-        signing_key_id,
-        signing_key_epoch,
-        lease_until,
-        "release",
-    )
-    .await?;
-    tx.commit().await?;
-    Ok(true)
+    // Migration 0229: the capability expires the lease and appends the
+    // release to cluster_node_instance_history in the same call.
+    let released: Option<bool> =
+        sqlx::query_scalar("SELECT northstar_cluster_node_instance_release($1,$2,$3,$4,$5,$6)")
+            .bind(xmpp_domain)
+            .bind(node_id)
+            .bind(instance_uuid)
+            .bind(instance_epoch)
+            .bind(signing_key_id)
+            .bind(signing_key_epoch)
+            .fetch_one(pool)
+            .await?;
+    Ok(released == Some(true))
 }
 
 pub async fn active_cluster_node_instances(
@@ -804,37 +711,6 @@ fn bounded_lease_seconds(lease: Duration) -> Result<i64> {
         "cluster node instance lease must be between 90 and {MAX_INSTANCE_LEASE_SECONDS} seconds"
     );
     i64::try_from(lease.as_secs()).context("cluster instance lease is too large")
-}
-
-#[allow(clippy::too_many_arguments)]
-async fn record_instance_history(
-    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
-    xmpp_domain: &str,
-    node_id: &str,
-    instance_uuid: uuid::Uuid,
-    instance_epoch: i64,
-    signing_key_id: &str,
-    signing_key_epoch: i64,
-    lease_until: northstar_time::DateTime<northstar_time::Utc>,
-    operation: &str,
-) -> Result<()> {
-    sqlx::query(
-        "INSERT INTO cluster_node_instance_history
-         (xmpp_domain,node_id,instance_uuid,instance_epoch,
-          signing_key_id,signing_key_epoch,lease_until,operation)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8)",
-    )
-    .bind(xmpp_domain)
-    .bind(node_id)
-    .bind(instance_uuid)
-    .bind(instance_epoch)
-    .bind(signing_key_id)
-    .bind(signing_key_epoch)
-    .bind(lease_until)
-    .bind(operation)
-    .execute(&mut **tx)
-    .await?;
-    Ok(())
 }
 
 fn decide_reconciliation(

@@ -742,6 +742,21 @@ fn embedded_capability_manifest_is_complete_and_partitioned() {
             .unwrap_or_else(|| panic!("admin runtime setting capability {signature} is absent"));
         assert_eq!(workloads[index], expected);
     }
+    // Migration 0229: the cluster key and node-instance capabilities.
+    for (signature, expected) in [
+        ("northstar_cluster_key_authority_lock(text,text,int8,text,text,bool)", "runtime"),
+        ("northstar_cluster_node_instance_lock(text,text,uuid,int8,text,int8,bool)", "runtime"),
+        ("northstar_cluster_key_deployment_reconcile(text,text,int8,text,text,text,text,text,text,bool,bool)", "runtime"),
+        ("northstar_cluster_node_instance_claim(text,text,uuid,text,int8,int8)", "runtime"),
+        ("northstar_cluster_node_instance_heartbeat(text,text,uuid,int8,text,int8,int8)", "runtime"),
+        ("northstar_cluster_node_instance_release(text,text,uuid,int8,text,int8)", "runtime"),
+    ] {
+        let index = signatures
+            .iter()
+            .position(|candidate| candidate == signature)
+            .unwrap_or_else(|| panic!("cluster authority capability {signature} is absent"));
+        assert_eq!(workloads[index], expected);
+    }
     // Migration 0213: the API idempotency capabilities.
     for signature in [
         "northstar_api_idempotency_admit(bytea,bytea,bytea,bytea,bytea,text,uuid,text,text,text,uuid,int8,int8)",
@@ -1175,6 +1190,27 @@ fn embedded_runtime_relation_manifest_is_complete_and_exact() {
             [true, false, false, false],
             "0052",
         ),
+        // Migration 0229: cluster key authority, node instances and history are SELECT-only.
+        (
+            "cluster_key_deployments",
+            [true, false, false, false],
+            "0088",
+        ),
+        (
+            "cluster_key_deployment_history",
+            [true, false, false, false],
+            "0088",
+        ),
+        (
+            "cluster_node_instances",
+            [true, false, false, false],
+            "0088",
+        ),
+        (
+            "cluster_node_instance_history",
+            [true, false, false, false],
+            "0088",
+        ),
         // Migration 0213: API idempotency records and the admission
         // capacity row are SELECT-only.
         (
@@ -1429,8 +1465,8 @@ fn embedded_migration_ledger_is_complete_and_preserves_intentional_gaps() {
     // The ledger has one intentional historical gap (0021).  Keep this
     // assertion exact so adding a migration requires reviewing both the
     // embedded capability manifest and its attestation expectation.
-    assert_eq!(manifest.versions.last(), Some(&228));
-    assert_eq!(manifest.versions.len(), 227);
+    assert_eq!(manifest.versions.last(), Some(&229));
+    assert_eq!(manifest.versions.len(), 228);
     assert!(!manifest.versions.contains(&21));
     assert!(manifest
         .checksum_hex

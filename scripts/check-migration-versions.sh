@@ -3570,6 +3570,34 @@ if [ "$(grep -c '^CREATE FUNCTION ' "$admin_runtime_setting_migration")" -ne 2 ]
 fi
 echo "migration 0227 adds the admin runtime setting capabilities"
 
+# Migration 0229 moves cluster signing-key authority and node-instance leases
+# behind capabilities. Reconciliation and claims keep the cluster key authority
+# advisory lock, the history tables stay append-only, and the only shared row
+# locks are the direct-commit fences the runtime took before.
+cluster_authority_migration="migrations/0229_cluster_authority_capabilities.sql"
+for required_fragment in \
+    'PERFORM pg_catalog.pg_advisory_xact_lock(4741070036074865762);' \
+    'requested_lease_seconds NOT BETWEEN 90 AND 3600' \
+    "INTERVAL '20 seconds'" \
+    "'claim');" \
+    "'release');" \
+    "'ALTER FUNCTION %I.%s SECURITY DEFINER SET search_path TO pg_catalog, %I, pg_temp'" \
+    "'REVOKE ALL ON FUNCTION %I.%s FROM PUBLIC'"
+do
+    if ! grep -Fq -- "$required_fragment" "$cluster_authority_migration"; then
+        echo "migration 0229 is missing: $required_fragment" >&2
+        exit 1
+    fi
+done
+if [ "$(grep -c '^CREATE FUNCTION ' "$cluster_authority_migration")" -ne 6 ] \
+    || [ "$(grep -v '^[[:space:]]*--' "$cluster_authority_migration" | grep -Ec 'FOR (KEY )?SHARE')" -ne 2 ] \
+    || grep -q '^CREATE OR REPLACE FUNCTION ' "$cluster_authority_migration" \
+    || grep -Eiq '^[[:space:]]*(GRANT|TRUNCATE|DROP|DELETE|CREATE[[:space:]]+(TABLE|TRIGGER|INDEX))\b|ALTER[[:space:]]+TABLE\b|UPDATE[[:space:]]+cluster_(key_deployment|node_instance)_history\b' "$cluster_authority_migration"; then
+    echo "migration 0229 must only add the six cluster authority capabilities" >&2
+    exit 1
+fi
+echo "migration 0229 adds the six cluster authority capabilities"
+
 # Versions 0001-0013 form the published 0.1.0 baseline that predates the 0.2.0
 # development line. They are immutable: SQLx will reject changed content in an
 # existing database, and this repository-side manifest catches the same mistake

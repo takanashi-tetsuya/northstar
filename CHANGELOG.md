@@ -730,6 +730,14 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   operation before they change it, so a racing reconciliation waits and then
   finds the operation already resolved. The runtime keeps only read access to
   the three tables. Upgrade every node together.
+- Move cluster signing-key authority and node-instance leases behind database
+  capabilities (migration 0229). Key reconciliation, instance claims,
+  heartbeats, releases and the direct-commit fences now run in typed functions
+  that keep the cluster key authority lock, enforce the key generation and
+  single-live-process rules in the database, and append the instance history in
+  the same call. The runtime keeps only read access to the four cluster
+  authority tables, and the two history tables stay append-only. Upgrade every
+  node together.
 - Move admin runtime settings behind database capabilities (migration 0227).
   A runtime setting change now requires an enabled administrator whose
   authority generation is current, waits on a per-setting lock, and writes its

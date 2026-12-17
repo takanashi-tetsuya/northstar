@@ -1648,6 +1648,33 @@ As with 0201 and 0202, the actor is passed by the caller, so the check stops a
 caller mistake but not a compromised runtime that can read an administrator's
 id and generation.
 
+[Migration `0229`](../migrations/0229_cluster_authority_capabilities.sql)
+moves `cluster_key_deployments`, `cluster_key_deployment_history`,
+`cluster_node_instances` and `cluster_node_instance_history` behind six
+runtime capabilities, and the runtime keeps only `SELECT` on the four tables.
+`northstar_cluster_key_deployment_reconcile` and
+`northstar_cluster_node_instance_claim` take the cluster key authority advisory
+lock (direct commits hold it shared), then the key row `FOR UPDATE`, and the
+claim then the instance row `FOR UPDATE`, as the runtime did. Reconciliation
+enforces the key generation rules in the database: an unknown node is
+bootstrapped, the recorded epoch may only stage a next key, activate it by
+advancing the epoch by exactly one with the old current key kept as previous,
+or retire the previous key once the current key owns a live instance and the
+20 second rotation grace has passed; a peer allowlist may only bootstrap or
+prepare, and otherwise only accepts a generation one step ahead or behind.
+Claims take a 90 to 3600 second lease by the database clock, keep the epoch for
+the same process, advance it only over an expired lease, never take over a live
+lease of another process, and append the `claim` history row in the same call;
+`northstar_cluster_node_instance_heartbeat` renews only the exact live lease,
+and `northstar_cluster_node_instance_release` expires it and appends the
+`release` row. The history tables stay append-only: the runtime cannot
+`UPDATE` or `DELETE` them, and the 0088 guards reject both for every role.
+`northstar_cluster_key_authority_lock` and
+`northstar_cluster_node_instance_lock` replace the direct-commit fence (`FOR
+SHARE`) and the recovery barrier (`FOR UPDATE`) and lock exactly the rows the
+runtime locked. Key IDs and fingerprints still come from the deployment
+configuration the runtime passes, and the process UUID is chosen by the caller.
+
 [Migration `0217`](../migrations/0217_blocklist_capabilities.sql) moves the
 XEP-0191 tables `blocked_jids`, `blocklist_revisions` and
 `blocklist_change_log` behind four runtime capabilities, and the runtime keeps

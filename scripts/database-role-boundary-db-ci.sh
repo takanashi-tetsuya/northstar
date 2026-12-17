@@ -6938,6 +6938,93 @@ PSQL
 [[ "$admin_runtime_setting_walk_ok" == $'t\nt\nt' ]] \
   || fail "0227 runtime admin runtime setting capabilities misbehaved: $admin_runtime_setting_walk_ok"
 
+# Migration 0229: runtime keeps SELECT on the cluster key and node-instance
+# tables and their history, and writes or locks them only through six pinned
+# capabilities.
+# Every probe runs as runtime inside BEGIN ... ROLLBACK.
+cluster_authority_acl_ok=$(control_psql --dbname="$database_name" \
+  --tuples-only --no-align <<'PSQL'
+SELECT pg_catalog.count(*)=6
+   AND pg_catalog.bool_and(
+     routine.prosecdef
+     AND pg_catalog.pg_get_userbyid(routine.proowner)='northstar_migrator'
+     AND routine.proconfig=ARRAY['search_path=pg_catalog, public, pg_temp']::pg_catalog.text[]
+     AND routine.provolatile='v'
+     AND pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
+     AND NOT EXISTS (
+       SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
+        WHERE acl.grantee=0 OR (acl.grantee<>routine.proowner AND NOT (
+          pg_catalog.pg_get_userbyid(acl.grantee)='northstar_runtime'
+          AND acl.privilege_type='EXECUTE' AND NOT acl.is_grantable
+        ))
+     ))
+   AND (SELECT pg_catalog.bool_and(
+          pg_catalog.has_table_privilege('northstar_runtime',relation,'SELECT')
+          AND NOT pg_catalog.has_table_privilege('northstar_runtime',relation,
+                                                 'INSERT,UPDATE,DELETE,TRUNCATE'))
+          FROM pg_catalog.unnest(ARRAY[
+            'public.cluster_key_deployments',
+            'public.cluster_key_deployment_history',
+            'public.cluster_node_instances',
+            'public.cluster_node_instance_history']) relation)
+  FROM pg_catalog.pg_proc routine
+ WHERE routine.oid IN (
+   'public.northstar_cluster_key_authority_lock(text,text,int8,text,text,bool)'::pg_catalog.regprocedure,
+   'public.northstar_cluster_node_instance_lock(text,text,uuid,int8,text,int8,bool)'::pg_catalog.regprocedure,
+   'public.northstar_cluster_key_deployment_reconcile(text,text,int8,text,text,text,text,text,text,bool,bool)'::pg_catalog.regprocedure,
+   'public.northstar_cluster_node_instance_claim(text,text,uuid,text,int8,int8)'::pg_catalog.regprocedure,
+   'public.northstar_cluster_node_instance_heartbeat(text,text,uuid,int8,text,int8,int8)'::pg_catalog.regprocedure,
+   'public.northstar_cluster_node_instance_release(text,text,uuid,int8,text,int8)'::pg_catalog.regprocedure);
+PSQL
+)
+[[ "$cluster_authority_acl_ok" == 't' ]] \
+  || fail '0229 cluster authority capabilities are not pinned definers, or a cluster authority table is still writable'
+for cluster_authority_relation in cluster_key_deployments:epoch \
+  cluster_key_deployment_history:epoch \
+  cluster_node_instances:lease_until \
+  cluster_node_instance_history:lease_until; do
+  cluster_authority_column=${cluster_authority_relation#*:}
+  cluster_authority_relation=${cluster_authority_relation%%:*}
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime raw $cluster_authority_relation insertion" \
+    "INSERT INTO public.$cluster_authority_relation DEFAULT VALUES"
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime raw $cluster_authority_relation update" \
+    "UPDATE public.$cluster_authority_relation SET $cluster_authority_column=$cluster_authority_column WHERE false"
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime raw $cluster_authority_relation deletion" \
+    "DELETE FROM public.$cluster_authority_relation WHERE false"
+  for cluster_authority_row_lock_strength in 'KEY SHARE' 'SHARE' 'UPDATE'; do
+    expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+      "runtime direct $cluster_authority_relation FOR $cluster_authority_row_lock_strength" \
+      "SELECT 1 FROM public.$cluster_authority_relation WHERE false FOR $cluster_authority_row_lock_strength"
+  done
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime $cluster_authority_relation table lock" \
+    "BEGIN; LOCK TABLE public.$cluster_authority_relation IN ROW EXCLUSIVE MODE; ROLLBACK"
+done
+cluster_authority_walk_ok=$(psql_as "$runtime_role" "$runtime_password" \
+  --quiet --tuples-only --no-align <<'PSQL'
+BEGIN;
+SELECT public.northstar_cluster_key_deployment_reconcile(NULL,'node-a',1,'AAAAAAAAAAAAAAAA','AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',NULL,NULL,NULL,NULL,TRUE,TRUE) IS NULL
+   AND public.northstar_cluster_key_deployment_reconcile('role-ci.invalid','node a',1,'AAAAAAAAAAAAAAAA','AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',NULL,NULL,NULL,NULL,TRUE,TRUE) IS NULL
+   AND public.northstar_cluster_key_deployment_reconcile('role-ci.invalid','node-a',1,'short','AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',NULL,NULL,NULL,NULL,TRUE,TRUE) IS NULL;
+SELECT public.northstar_cluster_key_authority_lock('role-ci.invalid','node-a',1,'AAAAAAAAAAAAAAAA','AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',FALSE) IS FALSE
+   AND public.northstar_cluster_node_instance_lock('role-ci.invalid','node-a',gen_random_uuid(),1,'AAAAAAAAAAAAAAAA',1,TRUE) IS FALSE
+   AND NOT EXISTS (SELECT 1 FROM public.northstar_cluster_node_instance_claim('role-ci.invalid','node-a',gen_random_uuid(),'AAAAAAAAAAAAAAAA',1,90))
+   AND NOT EXISTS (SELECT 1 FROM public.northstar_cluster_node_instance_claim('role-ci.invalid','node-a',gen_random_uuid(),'AAAAAAAAAAAAAAAA',1,89))
+   AND public.northstar_cluster_node_instance_heartbeat('role-ci.invalid','node-a',gen_random_uuid(),1,'AAAAAAAAAAAAAAAA',1,90) IS FALSE
+   AND public.northstar_cluster_node_instance_release('role-ci.invalid','node-a',gen_random_uuid(),1,'AAAAAAAAAAAAAAAA',1) IS FALSE;
+SELECT public.northstar_cluster_key_deployment_reconcile('role-ci.invalid','node-a',1,'AAAAAAAAAAAAAAAA','AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',NULL,NULL,NULL,NULL,TRUE,TRUE)
+   AND public.northstar_cluster_key_deployment_reconcile('role-ci.invalid','node-a',1,'BBBBBBBBBBBBBBBB','AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',NULL,NULL,NULL,NULL,TRUE,TRUE) IS FALSE;
+ROLLBACK;
+PSQL
+)
+[[ "$cluster_authority_walk_ok" == $'t\nt\nt' ]] \
+  || fail "0229 runtime cluster authority capabilities misbehaved: $cluster_authority_walk_ok"
 # Migration 0213: runtime keeps SELECT on api_idempotency_records and
 # api_idempotency_capacity and admits, leases, completes and purges records
 # only through twelve pinned capabilities.  Every probe runs as runtime inside

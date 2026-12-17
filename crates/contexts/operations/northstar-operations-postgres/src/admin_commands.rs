@@ -312,46 +312,16 @@ pub async fn set_admin_runtime_setting(
         matches!(key, "island_mode" | "registration_closed"),
         "invalid runtime setting"
     );
-    let mut tx = pool.begin().await?;
-    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))")
-        .bind(format!("northstar:admin-runtime-setting:{key}"))
-        .execute(&mut *tx)
-        .await?;
-    let authorized = sqlx::query_scalar::<_, bool>(
-        "SELECT TRUE FROM users
-         WHERE id=$1 AND auth_generation=$2 AND is_admin AND NOT is_disabled FOR SHARE",
+    let changed = sqlx::query_scalar::<_, Option<bool>>(
+        "SELECT northstar_admin_runtime_setting_set($1,$2,$3,$4,NULL,NULL)",
     )
     .bind(actor_id)
     .bind(actor_generation)
-    .fetch_optional(&mut *tx)
-    .await?;
-    if authorized.is_none() {
-        tx.rollback().await?;
-        return Ok(false);
-    }
-    sqlx::query(
-        "INSERT INTO admin_runtime_settings(key,enabled,updated_by)
-         VALUES($1,$2,$3)
-         ON CONFLICT(key) DO UPDATE SET enabled=EXCLUDED.enabled,
-             revision=admin_runtime_settings.revision+1,
-             updated_by=EXCLUDED.updated_by,updated_at=clock_timestamp()",
-    )
     .bind(key)
     .bind(enabled)
-    .bind(actor_id)
-    .execute(&mut *tx)
+    .fetch_one(pool)
     .await?;
-    sqlx::query_scalar::<_, Option<bool>>(
-        "SELECT northstar_audit_log_append($1,'admin.runtime_setting.set',$2,$3,NULL,NULL)",
-    )
-    .bind(actor_id)
-    .bind(key)
-    .bind(serde_json::json!({"enabled":enabled}))
-    .fetch_one(&mut *tx)
-    .await
-    .and_then(northstar_postgres::audit_log_appended)?;
-    tx.commit().await?;
-    Ok(true)
+    Ok(changed == Some(true))
 }
 
 #[cfg(any(test, feature = "test-support"))]

@@ -725,6 +725,23 @@ fn embedded_capability_manifest_is_complete_and_partitioned() {
             .unwrap_or_else(|| panic!("S2S outbox capability {signature} is absent"));
         assert_eq!(workloads[index], "runtime");
     }
+    // Migration 0227: the admin runtime setting capabilities.
+    for (signature, expected) in [
+        (
+            "northstar_admin_runtime_settings_initialize(bool,bool,bool)",
+            "runtime",
+        ),
+        (
+            "northstar_admin_runtime_setting_set(uuid,int8,text,bool,uuid,text)",
+            "runtime",
+        ),
+    ] {
+        let index = signatures
+            .iter()
+            .position(|candidate| candidate == signature)
+            .unwrap_or_else(|| panic!("admin runtime setting capability {signature} is absent"));
+        assert_eq!(workloads[index], expected);
+    }
     // Migration 0213: the API idempotency capabilities.
     for signature in [
         "northstar_api_idempotency_admit(bytea,bytea,bytea,bytea,bytea,text,uuid,text,text,text,uuid,int8,int8)",
@@ -1119,6 +1136,12 @@ fn embedded_runtime_relation_manifest_is_complete_and_exact() {
         ("api_operation_journal", [true, false, false, false], "0057"),
         ("api_operation_kinds", [true, false, false, false], "0058"),
         ("api_operation_targets", [true, false, false, false], "0058"),
+        // Migration 0227: administrator runtime settings are SELECT-only.
+        (
+            "admin_runtime_settings",
+            [true, false, false, false],
+            "0052",
+        ),
         // Migration 0213: API idempotency records and the admission
         // capacity row are SELECT-only.
         (
@@ -1373,8 +1396,8 @@ fn embedded_migration_ledger_is_complete_and_preserves_intentional_gaps() {
     // The ledger has one intentional historical gap (0021).  Keep this
     // assertion exact so adding a migration requires reviewing both the
     // embedded capability manifest and its attestation expectation.
-    assert_eq!(manifest.versions.last(), Some(&226));
-    assert_eq!(manifest.versions.len(), 225);
+    assert_eq!(manifest.versions.last(), Some(&227));
+    assert_eq!(manifest.versions.len(), 226);
     assert!(!manifest.versions.contains(&21));
     assert!(manifest
         .checksum_hex

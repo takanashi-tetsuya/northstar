@@ -730,6 +730,12 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   operation before they change it, so a racing reconciliation waits and then
   finds the operation already resolved. The runtime keeps only read access to
   the three tables. Upgrade every node together.
+- Move admin runtime settings behind database capabilities (migration 0227).
+  A runtime setting change now requires an enabled administrator whose
+  authority generation is current, waits on a per-setting lock, and writes its
+  audit row in the same call. Startup seeding can only insert missing settings
+  or close registration. The runtime keeps only read access to the settings
+  table. Upgrade every node together.
 - Move PubSub node, item and collection writes and locked reads behind
   database capabilities (migration 0215). The functions enforce the creator's
   node and storage quotas under the same locks as the server, the node's item

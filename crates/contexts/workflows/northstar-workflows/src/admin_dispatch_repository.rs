@@ -321,6 +321,7 @@ impl AdminDispatchRepository for PostgresAdminDispatchRepository {
             northstar_operations_postgres::admin_commands::set_admin_runtime_setting_in_tx(
                 &mut tx,
                 admission.authority.user_id,
+                admission.authority.auth_generation,
                 "island_mode",
                 enabled,
                 Some(lease.request_id),

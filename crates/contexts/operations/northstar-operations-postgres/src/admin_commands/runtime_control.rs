@@ -242,24 +242,20 @@ pub async fn initialize_admin_runtime_settings(
     registration_closed: bool,
     registration_must_remain_closed: bool,
 ) -> Result<()> {
-    let mut tx = pool.begin().await?;
-    sqlx::query(
-        "INSERT INTO admin_runtime_settings(key,enabled)
-         VALUES('island_mode',$1),('registration_closed',$2)
-         ON CONFLICT(key) DO UPDATE
-            SET enabled=TRUE,
-                revision=admin_runtime_settings.revision+1,
-                updated_at=clock_timestamp()
-          WHERE $3
-            AND EXCLUDED.key='registration_closed'
-            AND NOT admin_runtime_settings.enabled",
+    // Migration 0227: the capability inserts only missing settings and can
+    // only close registration.
+    let seeded = sqlx::query_scalar::<_, Option<bool>>(
+        "SELECT northstar_admin_runtime_settings_initialize($1,$2,$3)",
     )
     .bind(island_mode)
     .bind(registration_closed)
     .bind(registration_must_remain_closed)
-    .execute(&mut *tx)
+    .fetch_one(pool)
     .await?;
-    tx.commit().await?;
+    anyhow::ensure!(
+        seeded == Some(true),
+        "admin runtime settings could not be initialized"
+    );
     Ok(())
 }
 
@@ -319,6 +315,7 @@ pub async fn runtime_control_snapshot(
 pub async fn set_admin_runtime_setting_in_tx(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     actor_id: Uuid,
+    actor_generation: i64,
     key: &str,
     enabled: bool,
     request_id: Option<Uuid>,
@@ -327,33 +324,23 @@ pub async fn set_admin_runtime_setting_in_tx(
         matches!(key, "island_mode" | "registration_closed"),
         "invalid runtime setting"
     );
-    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))")
-        .bind(format!("northstar:admin-runtime-setting:{key}"))
-        .execute(&mut **tx)
-        .await?;
-    sqlx::query(
-        "INSERT INTO admin_runtime_settings(key,enabled,updated_by)
-         VALUES($1,$2,$3)
-         ON CONFLICT(key) DO UPDATE SET enabled=EXCLUDED.enabled,
-             revision=admin_runtime_settings.revision+1,
-             updated_by=EXCLUDED.updated_by,updated_at=clock_timestamp()",
+    // Migration 0227: the capability takes the per-setting lock, re-checks
+    // the enabled administrator and writes the setting and its audit row.
+    let changed = sqlx::query_scalar::<_, Option<bool>>(
+        "SELECT northstar_admin_runtime_setting_set($1,$2,$3,$4,$5,'rest')",
     )
+    .bind(actor_id)
+    .bind(actor_generation)
     .bind(key)
     .bind(enabled)
-    .bind(actor_id)
-    .execute(&mut **tx)
-    .await?;
-    sqlx::query_scalar::<_, Option<bool>>(
-        "SELECT northstar_audit_log_append($1,'admin.runtime_setting.set',$2,$3,$4,NULL)",
-    )
-    .bind(actor_id)
-    .bind(key)
-    .bind(serde_json::json!({"enabled":enabled,"source":"rest"}))
     .bind(request_id)
     .fetch_one(&mut **tx)
-    .await
-    .and_then(northstar_postgres::audit_log_appended)?;
-    Ok(())
+    .await?;
+    match changed {
+        Some(true) => Ok(()),
+        Some(false) => anyhow::bail!("administrator authority changed before the runtime setting"),
+        None => anyhow::bail!("invalid runtime setting"),
+    }
 }
 
 #[allow(clippy::too_many_arguments)]

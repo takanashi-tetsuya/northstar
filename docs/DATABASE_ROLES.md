@@ -1606,6 +1606,21 @@ The RFC 7622 identity migration keeps its `ACCESS EXCLUSIVE` lock on
 `api_operation_journal` on the migrator pool, counted exactly in
 `scripts/check-runtime-row-locks.py`.
 
+[Migration `0227`](../migrations/0227_admin_runtime_setting_capabilities.sql)
+moves `admin_runtime_settings` behind two runtime capabilities, and the runtime
+keeps only `SELECT` on it. `northstar_admin_runtime_settings_initialize` seeds
+`island_mode` and `registration_closed` at startup; it inserts only missing
+rows and can only change an existing row by closing registration when the
+deployment requires registration to stay closed, so it needs no administrator.
+`northstar_admin_runtime_setting_set` accepts only those two keys and the
+`rest` source, takes a per-setting advisory lock, re-reads the actor `FOR
+SHARE` and requires an enabled administrator whose authority generation still
+matches, then updates the setting and writes the `admin.runtime_setting.set`
+audit row in the same call; otherwise it returns `FALSE` and changes nothing.
+As with 0201 and 0202, the actor is passed by the caller, so the check stops a
+caller mistake but not a compromised runtime that can read an administrator's
+id and generation.
+
 [Migration `0217`](../migrations/0217_blocklist_capabilities.sql) moves the
 XEP-0191 tables `blocked_jids`, `blocklist_revisions` and
 `blocklist_change_log` behind four runtime capabilities, and the runtime keeps

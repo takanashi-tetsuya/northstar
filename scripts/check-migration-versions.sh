@@ -3513,6 +3513,32 @@ if [ "$(grep -c '^CREATE FUNCTION ' "$s2s_outbox_migration")" -ne 8 ] \
 fi
 echo "migration 0226 adds the eight S2S outbox capabilities"
 
+# Migration 0227 moves administrator runtime settings behind capabilities. A
+# setting changes only for an enabled administrator under the per-setting lock,
+# together with its audit row.
+admin_runtime_setting_migration="migrations/0227_admin_runtime_setting_capabilities.sql"
+for required_fragment in \
+    "'northstar:admin-runtime-setting:' || requested_key" \
+    'AND actor.is_admin AND NOT actor.is_disabled' \
+    "requested_key NOT IN ('island_mode', 'registration_closed')" \
+    "'admin.runtime_setting.set'" \
+    'WHERE requested_registration_must_remain_closed' \
+    "'ALTER FUNCTION %I.%s SECURITY DEFINER SET search_path TO pg_catalog, %I, pg_temp'" \
+    "'REVOKE ALL ON FUNCTION %I.%s FROM PUBLIC'"
+do
+    if ! grep -Fq -- "$required_fragment" "$admin_runtime_setting_migration"; then
+        echo "migration 0227 is missing: $required_fragment" >&2
+        exit 1
+    fi
+done
+if [ "$(grep -c '^CREATE FUNCTION ' "$admin_runtime_setting_migration")" -ne 2 ] \
+    || grep -q '^CREATE OR REPLACE FUNCTION ' "$admin_runtime_setting_migration" \
+    || grep -Eiq '^[[:space:]]*(GRANT|TRUNCATE|DROP|CREATE[[:space:]]+(TABLE|TRIGGER|INDEX))\b|ALTER[[:space:]]+TABLE\b' "$admin_runtime_setting_migration"; then
+    echo "migration 0227 must only add the two admin runtime setting capabilities" >&2
+    exit 1
+fi
+echo "migration 0227 adds the admin runtime setting capabilities"
+
 # Versions 0001-0013 form the published 0.1.0 baseline that predates the 0.2.0
 # development line. They are immutable: SQLx will reject changed content in an
 # existing database, and this repository-side manifest catches the same mistake

@@ -693,6 +693,13 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   locks the server already takes, so concurrent blocks cannot pass it. The
   runtime keeps only read access to the three tables. Upgrade every node
   together.
+- Move MIX business-intent replay, federated MIX IQ results and MIX source
+  retraction facts behind database capabilities (migration 0231). A
+  federated result is read and journaled under the same per-request lock the
+  server already takes, so a writer that skips the lookup still waits, and a
+  retraction fact is recorded only while both source locks are held. The
+  runtime keeps only read access to the three tables. Upgrade every node
+  together.
 - Move the MIX delivery queue (events, recipient sequences, the capacity
   ledger, dead letters and remote-node hand-off fences) behind database
   capabilities (migration 0230). The outbox limits are checked under the same

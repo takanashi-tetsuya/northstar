@@ -3572,6 +3572,14 @@ S79 接續 G 的 MIX：0230 是投遞佇列的五張表。使用者授權由 Cla
 | --- | --- |
 | WP-934 | migration 0230：`mix_delivery_events`、`mix_delivery_recipient_sequences`、`mix_delivery_capacity`、`mix_delivery_dead_letters` 與 `mix_cluster_delivery_fences` 的寫入與加鎖讀取改經 12 個 runtime capability（`northstar_mix_delivery_event_insert`、`northstar_mix_delivery_sequences_allocate`、`northstar_mix_delivery_capacity_reserve`、`northstar_mix_delivery_dead_letter_move`、`northstar_mix_delivery_dead_letter_requeue`、`northstar_mix_delivery_events_prune`、`northstar_mix_delivery_sequences_prune`、`northstar_mix_cluster_fence_lock`、`northstar_mix_cluster_fence_consume`、`northstar_mix_cluster_fence_remove_expired`、`northstar_mix_cluster_fence_create`、`northstar_mix_cluster_fence_release`），runtime 只保留 `SELECT`；事件插入、序號配發與容量預留先取得與 runtime 相同的 producer admission advisory lock，容量預留在鎖內折算釋放日誌、加總帳本並判斷 100,000 列與 268,435,456 位元組的上限；死信重新排入在寫入前預留容量，容量不足時不寫入任何東西；事件與序號清理只在 READ COMMITTED 執行，以 SKIP LOCKED 鎖候選、再以新快照重驗後刪除；交接圍欄的建立與消費要求收件者仍持有的租約 token；`check-migration-versions.sh` 的 0126 不變量改為要求 Rust 呼叫這些 capability，並在 0230 內檢查原本的 SKIP LOCKED、`ON CONFLICT` 與排序片段；兩個 GC 快照競爭測試改為把 migration 後的 capability 本體複製到測試 schema 後經 view 的閘門執行；角色 CI 與 db-it 有負向、advisory lock 等待、圍欄列鎖等待與容量拒絕不寫入測試 |
 
+### 5.76 S80 盤點：MIX 第四片之二（migration 0231）
+
+S80 接續 S79：0231 是 MIX 的重放與來源撤回三張表。使用者授權由 Claude（雲端工作階段）實作並直接推送 dev。
+
+| WP | 內容 |
+| --- | --- |
+| WP-935 | migration 0231：`mix_business_intents`、`mix_federated_iq_results` 與 `mix_source_retractions` 的寫入與加鎖讀取改經 7 個 runtime capability（`northstar_mix_business_intent_lock`、`northstar_mix_business_intent_admit`、`northstar_mix_business_intents_prune`、`northstar_mix_federated_iq_result_lock`、`northstar_mix_federated_iq_result_insert`、`northstar_mix_federated_iq_results_prune`、`northstar_mix_source_retraction_record`），runtime 只保留 `SELECT`；business intent 的准入要求頻道存在、先刪除同鍵已過期的承諾，衝突時回傳以 `FOR SHARE` 鎖住的既有承諾；聯邦 IQ 結果的查詢與寫入都取得 runtime 原本的每鍵交易 advisory lock；來源撤回事實只在本交易持有目標與動作兩把排他來源鎖時寫入；兩個清理函式每次最多 2,048 列並以 SKIP LOCKED 跳過被鎖住的列；角色 CI 把 `mix_source_retractions` 的 runtime 權限從可附加改為唯讀，db-it 有負向、准入等待、聯邦結果鍵鎖等待與來源鎖要求的測試 |
+
 ## 6. 委派與驗收協議
 
 角色：**架構負責人**撰寫 WP 規格、執行全部驗證並審閱差異；**程式修改**由 Antigravity CLI（`agy`）執行，S8–S13 改由 Codex CLI 執行（第 8 點），S14 起回到 agy（第 9 點），S31 的 WP-483 起 agy 額度用盡，再改由 Codex CLI 執行（第 10 點）。
@@ -4786,3 +4794,4 @@ Stage 證據仍綁定其原提交。
 | WP-932 | 完成：MIX 第三片（migration 0220） | 見 5.73 |
 | WP-920 | 完成：PubSub 核心第二片（migration 0228） | 見 5.74 |
 | WP-934 | 完成：MIX 第四片（migration 0230） | 見 5.75 |
+| WP-935 | 完成：MIX 第四片之二（migration 0231） | 見 5.76 |

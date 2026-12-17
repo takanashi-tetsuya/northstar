@@ -7,35 +7,27 @@ pub(super) async fn lock_federated_result_key(
     request_id: &str,
     request_digest: &[u8; 32],
 ) -> Result<FederatedMixIqReplay> {
-    sqlx::query(
-        "SELECT pg_advisory_xact_lock(
-             hashtextextended($1 || E'\\n' || $2 || E'\\n' || $3, 0)
-         )",
+    // Migration 0231: the capability takes the per-key transaction advisory
+    // lock, removes an expired result of the key and returns the journaled
+    // result, so runtime needs no write on the journal for a lookup.
+    let row = sqlx::query(
+        "SELECT found,request_digest,response
+           FROM northstar_mix_federated_iq_result_lock($1,$2,$3)",
     )
     .bind(authenticated_domain)
     .bind(actor_jid)
     .bind(request_id)
-    .execute(&mut **transaction)
-    .await?;
-    sqlx::query(
-        "DELETE FROM mix_federated_iq_results
-          WHERE authenticated_domain=$1 AND actor_jid=$2 AND request_id=$3
-            AND expires_at<=clock_timestamp()",
-    )
-    .bind(authenticated_domain)
-    .bind(actor_jid)
-    .bind(request_id)
-    .execute(&mut **transaction)
-    .await?;
-    read_federated_result(
-        &mut **transaction,
-        authenticated_domain,
-        actor_jid,
-        request_id,
-        request_digest,
-        true,
-    )
-    .await
+    .fetch_optional(&mut **transaction)
+    .await?
+    .ok_or_else(|| anyhow::anyhow!("invalid federated MIX IQ result key"))?;
+    if !row.get::<bool, _>("found") {
+        return Ok(FederatedMixIqReplay::Miss);
+    }
+    if row.get::<Vec<u8>, _>("request_digest").as_slice() == request_digest {
+        Ok(FederatedMixIqReplay::Replay(row.get("response")))
+    } else {
+        Ok(FederatedMixIqReplay::Conflict)
+    }
 }
 
 /// Journal while holding the admission fence acquired by `guard_federated_mix_mutation_tx`.
@@ -83,22 +75,18 @@ pub(super) async fn insert_federated_result(
         !response.is_empty() && response.len() <= 2_097_152,
         "invalid federated MIX IQ result"
     );
-    let inserted = sqlx::query(
-        "INSERT INTO mix_federated_iq_results(
-             authenticated_domain,actor_jid,request_id,request_digest,response
-         ) VALUES($1,$2,$3,$4,$5)
-         ON CONFLICT(authenticated_domain,actor_jid,request_id) DO NOTHING",
-    )
-    .bind(authenticated_domain)
-    .bind(actor_jid)
-    .bind(request_id)
-    .bind(request_digest.as_slice())
-    .bind(response)
-    .execute(&mut **transaction)
-    .await?
-    .rows_affected();
+    let inserted: Option<bool> =
+        sqlx::query_scalar("SELECT northstar_mix_federated_iq_result_insert($1,$2,$3,$4,$5)")
+            .bind(authenticated_domain)
+            .bind(actor_jid)
+            .bind(request_id)
+            .bind(request_digest.as_slice())
+            .bind(response)
+            .fetch_one(&mut **transaction)
+            .await?;
+    let inserted = inserted.ok_or_else(|| anyhow::anyhow!("invalid federated MIX IQ result"))?;
     anyhow::ensure!(
-        inserted == 1,
+        inserted,
         "federated MIX result fence changed inside one transaction"
     );
     Ok(())

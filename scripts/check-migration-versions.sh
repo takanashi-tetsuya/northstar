@@ -3642,6 +3642,36 @@ if [ "$(grep -c '^CREATE FUNCTION ' "$mix_delivery_migration")" -ne 12 ] \
 fi
 echo "migration 0230 adds the twelve MIX delivery capabilities"
 
+# Migration 0231 moves every runtime write and row lock on the MIX business
+# intent replay journal, the federated IQ result journal and the source
+# retraction facts behind SECURITY DEFINER capabilities.  The federated result
+# key keeps the runtime's transaction advisory lock, and a retraction fact is
+# recorded only while both exclusive source locks are held.  It adds seven
+# functions and replaces none.
+mix_replay_migration="migrations/0231_mix_replay_capabilities.sql"
+for required_fragment in \
+    "requested_domain || E'\n' || requested_actor || E'\n' || requested_id, 0));" \
+    'ON CONFLICT (channel_id, actor_jid, client_id, operation) DO NOTHING;' \
+    'FOR SHARE OF intent;' \
+    "AND held.mode = 'ExclusiveLock'" \
+    'ON CONFLICT (source_by, action_stanza_id) DO NOTHING;' \
+    "'ALTER FUNCTION %I.%s SECURITY DEFINER SET search_path TO pg_catalog, %I, pg_temp'" \
+    "'REVOKE ALL ON FUNCTION %I.%s FROM PUBLIC'"
+do
+    if ! grep -Fq -- "$required_fragment" "$mix_replay_migration"; then
+        echo "migration 0231 is missing: $required_fragment" >&2
+        exit 1
+    fi
+done
+if [ "$(grep -c '^CREATE FUNCTION ' "$mix_replay_migration")" -ne 7 ] \
+    || [ "$(grep -c "PERFORM pg_catalog.pg_advisory_xact_lock(" "$mix_replay_migration")" -ne 2 ] \
+    || grep -q '^CREATE OR REPLACE FUNCTION ' "$mix_replay_migration" \
+    || grep -Eiq '^[[:space:]]*(GRANT|TRUNCATE|DROP|CREATE[[:space:]]+(TABLE|TRIGGER|INDEX))\b|ALTER[[:space:]]+TABLE\b' "$mix_replay_migration"; then
+    echo "migration 0231 must only add the seven MIX replay capabilities" >&2
+    exit 1
+fi
+echo "migration 0231 adds the seven MIX replay capabilities"
+
 # Versions 0001-0013 form the published 0.1.0 baseline that predates the 0.2.0
 # development line. They are immutable: SQLx will reject changed content in an
 # existing database, and this repository-side manifest catches the same mistake

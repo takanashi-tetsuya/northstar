@@ -2287,17 +2287,18 @@ PSQL
 [[ "$handoff_history_acl_ok" == 't' ]] \
   || fail 'cluster MUC handoff history is not runtime read-only'
 
+# Migration 0231 removed the runtime INSERT: facts are recorded only through
+# northstar_mix_source_retraction_record.
 mix_source_retraction_acl_ok=$(control_psql --dbname="$database_name" \
   --tuples-only --no-align <<'PSQL'
 SELECT pg_catalog.has_table_privilege('northstar_runtime','public.mix_source_retractions','SELECT')
-   AND pg_catalog.has_table_privilege('northstar_runtime','public.mix_source_retractions','INSERT')
    AND pg_catalog.has_table_privilege('northstar_backup','public.mix_source_retractions','SELECT')
    AND NOT pg_catalog.has_table_privilege('northstar_runtime','public.mix_source_retractions',
-                                         'UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+                                         'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
    AND NOT pg_catalog.has_table_privilege('northstar_backup','public.mix_source_retractions',
                                          'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
    AND NOT pg_catalog.has_any_column_privilege('northstar_runtime','public.mix_source_retractions',
-                                              'UPDATE,REFERENCES')
+                                              'INSERT,UPDATE,REFERENCES')
    AND NOT pg_catalog.has_any_column_privilege('northstar_backup','public.mix_source_retractions',
                                               'INSERT,UPDATE,REFERENCES')
    AND NOT EXISTS (
@@ -2315,7 +2316,7 @@ SELECT pg_catalog.has_table_privilege('northstar_runtime','public.mix_source_ret
 PSQL
 )
 [[ "$mix_source_retraction_acl_ok" == 't' ]] \
-  || fail 'MIX source retractions are not runtime append-only and backup read-only'
+  || fail 'MIX source retractions are not runtime and backup read-only (0231 records them through a capability)'
 
 # Only northstar_user_register writes the public registration ledger; runtime
 # reads it for the HTTP pre-check (migration 0169).
@@ -8918,6 +8919,110 @@ PSQL
 )
 [[ "$mix_delivery_walk_ok" == $'t\nt\nt\nt\nt' ]] \
   || fail "0230 runtime MIX delivery capabilities misbehaved: $mix_delivery_walk_ok"
+
+# Migration 0231: runtime keeps SELECT on the MIX business-intent replay
+# journal, the federated IQ result journal and the source retraction facts and
+# writes or locks them only through seven pinned capabilities.
+mix_replay_acl_ok=$(control_psql --dbname="$database_name" \
+  --tuples-only --no-align <<'PSQL'
+SELECT pg_catalog.count(*)=7
+   AND pg_catalog.bool_and(
+     routine.prosecdef
+     AND pg_catalog.pg_get_userbyid(routine.proowner)='northstar_migrator'
+     AND routine.proconfig=ARRAY['search_path=pg_catalog, public, pg_temp']::pg_catalog.text[]
+     AND routine.provolatile='v'
+     AND pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
+     AND NOT EXISTS (
+       SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
+        WHERE acl.grantee=0 OR (acl.grantee<>routine.proowner AND NOT (
+          pg_catalog.pg_get_userbyid(acl.grantee)='northstar_runtime'
+          AND acl.privilege_type='EXECUTE' AND NOT acl.is_grantable
+        ))
+     ))
+   AND (SELECT pg_catalog.bool_and(
+          pg_catalog.has_table_privilege('northstar_runtime',relation,'SELECT')
+          AND NOT pg_catalog.has_table_privilege('northstar_runtime',relation,
+                                                 'INSERT,UPDATE,DELETE,TRUNCATE'))
+          FROM pg_catalog.unnest(ARRAY[
+            'public.mix_business_intents','public.mix_federated_iq_results',
+            'public.mix_source_retractions']::pg_catalog.text[]) AS relation)
+  FROM pg_catalog.pg_proc routine
+ WHERE routine.oid IN (
+   'public.northstar_mix_business_intent_lock(uuid,text,text,text)'::pg_catalog.regprocedure,
+   'public.northstar_mix_business_intent_admit(uuid,text,text,text,text,bytea,uuid,uuid)'::pg_catalog.regprocedure,
+   'public.northstar_mix_business_intents_prune(bigint)'::pg_catalog.regprocedure,
+   'public.northstar_mix_federated_iq_result_lock(text,text,text)'::pg_catalog.regprocedure,
+   'public.northstar_mix_federated_iq_result_insert(text,text,text,bytea,text)'::pg_catalog.regprocedure,
+   'public.northstar_mix_federated_iq_results_prune(bigint)'::pg_catalog.regprocedure,
+   'public.northstar_mix_source_retraction_record(text,uuid,uuid,text)'::pg_catalog.regprocedure);
+PSQL
+)
+[[ "$mix_replay_acl_ok" == 't' ]] \
+  || fail '0231 MIX replay capabilities are not pinned definers, or a MIX replay table is still writable'
+for mix_replay_relation_column in mix_business_intents:client_id \
+    mix_federated_iq_results:request_id mix_source_retractions:source_participant; do
+  mix_replay_relation=${mix_replay_relation_column%%:*}
+  mix_replay_column=${mix_replay_relation_column#*:}
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime raw $mix_replay_relation insertion" \
+    "INSERT INTO public.$mix_replay_relation DEFAULT VALUES"
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime raw $mix_replay_relation update" \
+    "UPDATE public.$mix_replay_relation SET $mix_replay_column=$mix_replay_column WHERE false"
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime raw $mix_replay_relation deletion" \
+    "DELETE FROM public.$mix_replay_relation WHERE false"
+  for mix_replay_row_lock_strength in 'KEY SHARE' 'SHARE' 'UPDATE'; do
+    expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+      "runtime direct $mix_replay_relation FOR $mix_replay_row_lock_strength" \
+      "SELECT 1 FROM public.$mix_replay_relation WHERE false FOR $mix_replay_row_lock_strength"
+  done
+done
+mix_replay_walk_ok=$(psql_as "$runtime_role" "$runtime_password" \
+  --quiet --tuples-only --no-align <<'PSQL'
+BEGIN;
+SELECT public.northstar_mix_channel_create('00000000-0000-0000-0000-000000002250','mix.ci.northstar.invalid','ci-0225','role-ci-admin@ci.northstar.invalid',TRUE,5)='created';
+SELECT (SELECT pg_catalog.count(*) FROM public.northstar_mix_business_intent_lock('00000000-0000-0000-0000-000000002250','a@ci.northstar.invalid','message','c1'))=0
+   AND (SELECT admitted FROM public.northstar_mix_business_intent_admit('00000000-0000-0000-0000-000000002250','a@ci.northstar.invalid','message','c1','AAAAAAAAAAAAAAAA',pg_catalog.decode(pg_catalog.repeat('00',32),'hex'),'00000000-0000-0000-0000-000000002251',NULL)) IS TRUE;
+SELECT (SELECT NOT admitted AND authoritative_id='00000000-0000-0000-0000-000000002251'
+          FROM public.northstar_mix_business_intent_admit('00000000-0000-0000-0000-000000002250','a@ci.northstar.invalid','message','c1','BBBBBBBBBBBBBBBB',pg_catalog.decode(pg_catalog.repeat('11',32),'hex'),'00000000-0000-0000-0000-000000002252',NULL))
+   AND (SELECT authoritative_id FROM public.northstar_mix_business_intent_lock('00000000-0000-0000-0000-000000002250','a@ci.northstar.invalid','message','c1'))='00000000-0000-0000-0000-000000002251'
+   AND (SELECT pg_catalog.count(*) FROM public.northstar_mix_business_intent_admit('00000000-0000-0000-0000-000000002253','a@ci.northstar.invalid','message','c2','AAAAAAAAAAAAAAAA',pg_catalog.decode(pg_catalog.repeat('00',32),'hex'),'00000000-0000-0000-0000-000000002254',NULL))=0
+   AND (SELECT pg_catalog.count(*) FROM public.northstar_mix_business_intent_admit('00000000-0000-0000-0000-000000002250','A@ci.northstar.invalid','message','c2','AAAAAAAAAAAAAAAA',pg_catalog.decode(pg_catalog.repeat('00',32),'hex'),'00000000-0000-0000-0000-000000002254',NULL))=0
+   AND (SELECT pg_catalog.count(*) FROM public.northstar_mix_business_intent_admit('00000000-0000-0000-0000-000000002250','a@ci.northstar.invalid','retraction','c2','AAAAAAAAAAAAAAAA',pg_catalog.decode(pg_catalog.repeat('00',32),'hex'),'00000000-0000-0000-0000-000000002254',NULL))=0
+   AND public.northstar_mix_business_intents_prune(0) IS NULL
+   AND public.northstar_mix_business_intents_prune(2048)>=0;
+SELECT (SELECT NOT found FROM public.northstar_mix_federated_iq_result_lock('remote.ci.northstar.invalid','b@remote.ci.northstar.invalid','iq-1'))
+   AND public.northstar_mix_federated_iq_result_insert('remote.ci.northstar.invalid','b@remote.ci.northstar.invalid','iq-1',pg_catalog.decode(pg_catalog.repeat('22',32),'hex'),'<iq/>') IS TRUE
+   AND public.northstar_mix_federated_iq_result_insert('remote.ci.northstar.invalid','b@remote.ci.northstar.invalid','iq-1',pg_catalog.decode(pg_catalog.repeat('22',32),'hex'),'<iq/>') IS FALSE
+   AND public.northstar_mix_federated_iq_result_insert('Remote.ci.northstar.invalid','b@remote.ci.northstar.invalid','iq-2',pg_catalog.decode(pg_catalog.repeat('22',32),'hex'),'<iq/>') IS NULL
+   AND public.northstar_mix_federated_iq_result_insert('remote.ci.northstar.invalid','b@remote.ci.northstar.invalid','iq-2',pg_catalog.decode('22','hex'),'<iq/>') IS NULL
+   AND (SELECT pg_catalog.count(*) FROM public.northstar_mix_federated_iq_result_lock('remote.ci.northstar.invalid','b@remote.ci.northstar.invalid',''))=0
+   AND public.northstar_mix_federated_iq_results_prune(0) IS NULL;
+SELECT (SELECT found AND response='<iq/>' FROM public.northstar_mix_federated_iq_result_lock('remote.ci.northstar.invalid','b@remote.ci.northstar.invalid','iq-1'))
+   AND public.northstar_mix_federated_iq_results_prune(2048)>=0
+   AND public.northstar_mix_source_retraction_record('ci-0225@mix.ci.northstar.invalid','00000000-0000-0000-0000-000000002255','00000000-0000-0000-0000-000000002256','p1') IS FALSE
+   AND public.northstar_mix_source_retraction_record('ci-0225@mix.ci.northstar.invalid','00000000-0000-0000-0000-000000002255','00000000-0000-0000-0000-000000002255','p1') IS NULL
+   AND public.northstar_mix_source_retraction_record('ci-0225@mix.ci.northstar.invalid','00000000-0000-0000-0000-000000002255','00000000-0000-0000-0000-000000002256','p@1') IS NULL;
+SELECT pg_catalog.count(pg_catalog.pg_advisory_xact_lock(('public.mix_source_retractions'::pg_catalog.regclass)::pg_catalog.oid::pg_catalog.int4,
+         pg_catalog.hashtext('ci-0225@mix.ci.northstar.invalid:' || id)))=2
+  FROM pg_catalog.unnest(ARRAY['00000000-0000-0000-0000-000000002255','00000000-0000-0000-0000-000000002256']) AS ids(id);
+SELECT public.northstar_mix_source_retraction_record('ci-0225@mix.ci.northstar.invalid','00000000-0000-0000-0000-000000002255','00000000-0000-0000-0000-000000002256','p1') IS TRUE
+   AND public.northstar_mix_source_retraction_record('ci-0225@mix.ci.northstar.invalid','00000000-0000-0000-0000-000000002255','00000000-0000-0000-0000-000000002256','p1') IS TRUE
+   AND public.northstar_mix_source_retraction_record('ci-0225@mix.ci.northstar.invalid','00000000-0000-0000-0000-000000002255','00000000-0000-0000-0000-000000002256','p2') IS FALSE;
+-- A separate statement: the fact the capability inserted is not visible to
+-- the snapshot of the statement that called it.
+SELECT (SELECT first_for_target FROM public.mix_source_retractions
+         WHERE source_by='ci-0225@mix.ci.northstar.invalid'
+           AND action_stanza_id='00000000-0000-0000-0000-000000002256');
+ROLLBACK;
+PSQL
+)
+[[ "$mix_replay_walk_ok" == $'t\nt\nt\nt\nt\nt\nt\nt' ]] \
+  || fail "0231 runtime MIX replay capabilities misbehaved: $mix_replay_walk_ok"
 
 # Migration 0162: PostgreSQL demands UPDATE for every row-locking clause, so
 # the runtime login must still be denied each direct account lock while the

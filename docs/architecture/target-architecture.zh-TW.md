@@ -315,7 +315,8 @@ S34 後（[工程結構藍圖](engineering-structure.zh-TW.md) 5.30）：`Server
 - S76 後（5.72）：PubSub 的節點、項目、collection 邊與重新導向只經 typed capability 寫入與加鎖，節點配額、儲存配額與子節點上限在 capability 內取得與 runtime 相同的鎖；下一片是 affiliations、subscriptions 與 digest queue，之後是事件 outbox。
 - S77 後（5.73）：`mix_events` 只經 typed capability 寫入與加鎖，改暱稱遵守已登記暱稱；MIX 剩下投遞與 PAM。
 - S78 後（5.74）：PubSub 的 affiliations、subscriptions 與 digest queue 只經 typed capability 寫入與加鎖，每帳號訂閱上限改以 bare JID 為鍵計數，節點訂閱上限、最後一位擁有者與 digest queue 上限在 capability 內取得與 runtime 相同的鎖；本任務的 PubSub 核心完成，事件 outbox 由並行任務處理。
-- S79 後（5.75）：MIX 投遞佇列（事件、收件者序號、容量帳本、死信與遠端節點交接圍欄）只經 typed capability 寫入與加鎖，容量上限在 admission advisory lock 下由資料庫判斷；MIX 剩下 business intent、聯邦 IQ 結果、來源撤回與 PAM。
+- S79 後（5.75）：MIX 投遞佇列（事件、收件者序號、容量帳本、死信與遠端節點交接圍欄）只經 typed capability 寫入與加鎖，容量上限在 admission advisory lock 下由資料庫判斷。
+- S80 後（5.76）：MIX 的 business intent 重放日誌、聯邦 IQ 結果日誌與來源撤回事實只經 typed capability 寫入與加鎖，聯邦結果在每鍵 advisory lock 下查詢與寫入，來源撤回要求兩把排他來源鎖；MIX 剩下 PAM。
 
 ## 5. 遷移順序
 
@@ -383,6 +384,7 @@ S34 後（[工程結構藍圖](engineering-structure.zh-TW.md) 5.30）：`Server
 | S77 資料庫角色分權：MIX 第三片（G） | 把 MIX 頻道事件的寫入與加鎖讀取移到 typed capability，由函式在頻道列鎖內推導發布者、修剪訊息歷史與目前狀態項目、限制 presence 只作用於參與者自己的項目並重驗訊息撤回規則；改暱稱遵守已登記暱稱 | migration 0220 新增函式並取代改暱稱函式，grant reconciliation 收回 runtime 對 `mix_events` 的寫入權限，全部節點一起升級；發布的角色檢查、presence 取捨與 payload 仍在 runtime；角色 CI 與 db-it 有負向、鎖等待與 SKIP LOCKED 測試；全部門禁與完整 CI 通過 |
 | S78 資料庫角色分權：PubSub 核心第二片（G） | 把 PubSub affiliations、subscriptions 與 digest queue 的寫入與加鎖讀取移到 typed capability，由函式只讓訂閱者替自己訂閱、只讓擁有者核准待審訂閱與變更 affiliation，並在 runtime 相同的鎖下強制每帳號與每節點訂閱上限、最後一位擁有者與 digest queue 上限 | migration 0228 只新增函式，grant reconciliation 收回 runtime 對這三張表的寫入權限，全部節點一起升級；每帳號訂閱上限、本機網域與 digest 快照的收件者與內容仍由呼叫端傳入；角色 CI 與 db-it 有負向與 `lock_timeout` 測試；全部門禁與 PubSub federation shard 在本機通過 |
 | S79 資料庫角色分權：MIX 第四片（G） | 把 MIX 投遞佇列的寫入與加鎖讀取移到 typed capability，由函式在與 runtime 相同的 admission advisory lock 下加總容量並判斷上限、在寫入前為死信重新排入預留容量、以兩段式 SKIP LOCKED 清理事件與序號，並要求交接圍欄的建立與消費持有收件者租約 | migration 0230 只新增函式，grant reconciliation 收回 runtime 對五張投遞表的寫入權限，全部節點一起升級；容量增量、頻道位址、stanza 範本與 SM/BOSH 擁有權檢查仍在 runtime；角色 CI 與 db-it 有負向、advisory lock 等待、圍欄列鎖等待與快照競爭測試 |
+| S80 資料庫角色分權：MIX 第四片之二（G） | 把 MIX business intent、聯邦 IQ 結果與來源撤回事實的寫入與加鎖讀取移到 typed capability，由函式要求頻道存在並以 `FOR SHARE` 回傳既有承諾、在 runtime 原本的每鍵 advisory lock 下查詢與寫入聯邦結果、只在持有兩把排他來源鎖時記錄撤回事實 | migration 0231 只新增函式，grant reconciliation 收回 runtime 對三張表的寫入權限（含 `mix_source_retractions` 原有的 `INSERT`），全部節點一起升級；actor、請求摘要、回應內容與來源鎖的取得仍在 runtime |
 
 與其他計劃的關係：模組化執行計劃的 C1（PubSub）與 C2（MAM）是語義上的重構，在對應上下文搬進新 crate 後於新
 結構中進行；D1 由 S18 與 S30 吸收；R1–R3 不受影響。

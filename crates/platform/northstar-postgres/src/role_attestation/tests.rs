@@ -1036,6 +1036,23 @@ fn embedded_capability_manifest_is_complete_and_partitioned() {
             .unwrap_or_else(|| panic!("MIX delivery capability {signature} is absent"));
         assert_eq!(workloads[index], "runtime");
     }
+
+    // Migration 0231: the MIX replay capabilities.
+    for signature in [
+        "northstar_mix_business_intent_lock(uuid,text,text,text)",
+        "northstar_mix_business_intent_admit(uuid,text,text,text,text,bytea,uuid,uuid)",
+        "northstar_mix_business_intents_prune(int8)",
+        "northstar_mix_federated_iq_result_lock(text,text,text)",
+        "northstar_mix_federated_iq_result_insert(text,text,text,bytea,text)",
+        "northstar_mix_federated_iq_results_prune(int8)",
+        "northstar_mix_source_retraction_record(text,uuid,uuid,text)",
+    ] {
+        let index = signatures
+            .iter()
+            .position(|candidate| candidate == signature)
+            .unwrap_or_else(|| panic!("MIX replay capability {signature} is absent"));
+        assert_eq!(workloads[index], "runtime");
+    }
     for retired in [
         "northstar_offline_messages_clear()",
         "northstar_personal_archive_lock_table_share()",
@@ -1098,7 +1115,11 @@ fn embedded_runtime_relation_manifest_is_complete_and_exact() {
             [true, false, false, false],
             "0128",
         ),
-        ("mix_source_retractions", [true, true, false, false], "0159"),
+        (
+            "mix_source_retractions",
+            [true, false, false, false],
+            "0159",
+        ),
         // Migration 0226: the S2S outbox and its generation row are SELECT-only.
         ("s2s_outbox", [true, false, false, false], "0019"),
         (
@@ -1377,6 +1398,13 @@ fn embedded_runtime_relation_manifest_is_complete_and_exact() {
             [true, false, false, false],
             "0120",
         ),
+        // Migration 0231: MIX replay intents and federated IQ results are SELECT-only.
+        ("mix_business_intents", [true, false, false, false], "0118"),
+        (
+            "mix_federated_iq_results",
+            [true, false, false, false],
+            "0120",
+        ),
         // Migration 0220: MIX channel events are SELECT-only.
         ("mix_events", [true, false, false, false], "0030"),
         // Migration 0206: PEP nodes, items and subscriptions are SELECT-only.
@@ -1505,8 +1533,8 @@ fn embedded_migration_ledger_is_complete_and_preserves_intentional_gaps() {
     // The ledger has one intentional historical gap (0021).  Keep this
     // assertion exact so adding a migration requires reviewing both the
     // embedded capability manifest and its attestation expectation.
-    assert_eq!(manifest.versions.last(), Some(&230));
-    assert_eq!(manifest.versions.len(), 229);
+    assert_eq!(manifest.versions.last(), Some(&231));
+    assert_eq!(manifest.versions.len(), 230);
     assert!(!manifest.versions.contains(&21));
     assert!(manifest
         .checksum_hex

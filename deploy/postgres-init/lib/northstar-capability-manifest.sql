@@ -14,7 +14,7 @@ CREATE TEMPORARY TABLE northstar_capability_manifest (
   workload pg_catalog.text NOT NULL
     CHECK (workload IN ('runtime','storage','command','private')),
   origin pg_catalog.text NOT NULL
-    CHECK (origin IN ('baseline-0111','0112','0113','0114','0126','0127','0128','0131','0144','0145','0146','0149','0150','0151','0153','0154','0155','0156','0157','0161','0162','0170','0171','0173','0174','0175','0176','0177','0178','0179','0180','0181','0182','0183','0184','0185','0187','0188','0193','0194','0196','0197','0198','0200','0201','0202','0203','0204','0206','0208','0209','0210','0211','0212','0213','0214','0215','0216','0217','0218','0219','0220','0221','0222','0223','0224','0225','0226','0227','0228','0229','0230'))
+    CHECK (origin IN ('baseline-0111','0112','0113','0114','0126','0127','0128','0131','0144','0145','0146','0149','0150','0151','0153','0154','0155','0156','0157','0161','0162','0170','0171','0173','0174','0175','0176','0177','0178','0179','0180','0181','0182','0183','0184','0185','0187','0188','0193','0194','0196','0197','0198','0200','0201','0202','0203','0204','0206','0208','0209','0210','0211','0212','0213','0214','0215','0216','0217','0218','0219','0220','0221','0222','0223','0224','0225','0226','0227','0228','0229','0230','0231'))
 );
 
 INSERT INTO pg_temp.northstar_capability_manifest(signature,workload,origin)
@@ -645,7 +645,14 @@ VALUES
   ('northstar_mix_cluster_fence_consume(uuid,uuid)','runtime','0230'),
   ('northstar_mix_cluster_fence_remove_expired(uuid)','runtime','0230'),
   ('northstar_mix_cluster_fence_create(uuid,uuid,text,uuid,int8)','runtime','0230'),
-  ('northstar_mix_cluster_fence_release(uuid,uuid,text,uuid)','runtime','0230');
+  ('northstar_mix_cluster_fence_release(uuid,uuid,text,uuid)','runtime','0230'),
+  ('northstar_mix_business_intent_lock(uuid,text,text,text)','runtime','0231'),
+  ('northstar_mix_business_intent_admit(uuid,text,text,text,text,bytea,uuid,uuid)','runtime','0231'),
+  ('northstar_mix_business_intents_prune(int8)','runtime','0231'),
+  ('northstar_mix_federated_iq_result_lock(text,text,text)','runtime','0231'),
+  ('northstar_mix_federated_iq_result_insert(text,text,text,bytea,text)','runtime','0231'),
+  ('northstar_mix_federated_iq_results_prune(int8)','runtime','0231'),
+  ('northstar_mix_source_retraction_record(text,uuid,uuid,text)','runtime','0231');
 
 -- Complete, positive table-level privilege manifest for the runtime login.
 -- Every final public application table (plus sqlx's ledger) appears exactly
@@ -819,13 +826,13 @@ VALUES
   ('admin_session_cleanup_effects',FALSE,FALSE,FALSE,FALSE,'0111'),
   ('cluster_signed_envelope_replay_capacity',FALSE,FALSE,FALSE,FALSE,'0112'),
   ('cluster_session_routes',FALSE,FALSE,FALSE,FALSE,'0112'),
-  ('mix_business_intents',TRUE,TRUE,TRUE,TRUE,'0118'),
+  ('mix_business_intents',TRUE,FALSE,FALSE,FALSE,'0118'),
   ('mix_delivery_events',TRUE,FALSE,FALSE,FALSE,'0120'),
   ('mix_delivery_recipients',TRUE,FALSE,FALSE,FALSE,'0120'),
   ('mix_delivery_recipient_sequences',TRUE,FALSE,FALSE,FALSE,'0120'),
   ('mix_delivery_capacity',TRUE,FALSE,FALSE,FALSE,'0120'),
   ('mix_delivery_dead_letters',TRUE,FALSE,FALSE,FALSE,'0120'),
-  ('mix_federated_iq_results',TRUE,TRUE,TRUE,TRUE,'0120'),
+  ('mix_federated_iq_results',TRUE,FALSE,FALSE,FALSE,'0120'),
   ('mix_pam_operations',TRUE,FALSE,TRUE,FALSE,'0123'),
   ('mix_delivery_capacity_releases',TRUE,FALSE,FALSE,FALSE,'0126'),
   ('mix_pam_operation_capacity',TRUE,FALSE,FALSE,FALSE,'0128'),
@@ -834,7 +841,7 @@ VALUES
   ('upload_storage_migration_items',FALSE,FALSE,FALSE,FALSE,'0149'),
   ('upload_storage_migration_attempts',FALSE,FALSE,FALSE,FALSE,'0149'),
   ('northstar_restore_outcome_markers',FALSE,FALSE,FALSE,FALSE,'0149'),
-  ('mix_source_retractions',TRUE,TRUE,FALSE,FALSE,'0159'),
+  ('mix_source_retractions',TRUE,FALSE,FALSE,FALSE,'0159'),
   ('s2s_outbox_enqueue_generation',TRUE,FALSE,FALSE,FALSE,'0160'),
   ('personal_archive_display_changes',TRUE,FALSE,FALSE,FALSE,'0161'),
   ('muc_archive_display_changes',TRUE,FALSE,FALSE,FALSE,'0161'),

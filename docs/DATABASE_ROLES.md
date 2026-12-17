@@ -657,7 +657,9 @@ retracted one of its source messages. Local channel retraction and verified
 remote reflection insert it; personal MAM, HTTP history, PIE and report
 evidence read it, so runtime holds exactly `SELECT, INSERT`; backup reads it;
 storage, command and `PUBLIC` have no access. Runtime never updates or deletes
-a fact, and retention does not remove it. The migrator owns the table.
+a fact, and retention does not remove it. The migrator owns the table. Since
+migration `0231` runtime holds only `SELECT` and records facts through
+`northstar_mix_source_retraction_record`.
 [Migration `0160`](../migrations/0160_s2s_outbox_enqueue_generation.sql) adds
 the singleton `s2s_outbox_enqueue_generation` row that fences S2S outbox quota
 admission. Every successful enqueue locks the row `FOR NO KEY UPDATE` in the
@@ -1551,6 +1553,31 @@ fence needs the recipient's live lease token. The capacity deltas, the
 channel address and the stanza template are still the caller's, and the
 recipient count, template size, reason, node id and fence lifetime are also
 checked in the runtime, as are the session ownership checks of a transfer.
+
+[Migration `0231`](../migrations/0231_mix_replay_capabilities.sql) moves the
+hosted MIX business-intent replay journal (`mix_business_intents`), the
+federated MIX IQ result journal (`mix_federated_iq_results`) and the MIX
+source retraction facts (`mix_source_retractions`) behind seven runtime
+capabilities; the runtime keeps only `SELECT` on the three tables and loses
+the `INSERT` it had on `mix_source_retractions`.
+`northstar_mix_business_intent_lock` share-locks a live replay commitment for
+the transaction. `northstar_mix_business_intent_admit` requires an existing
+channel, removes the expired commitment of the same key, inserts the new one
+and otherwise returns the live commitment share-locked, so a concurrent
+admission of the same key waits for the first and replays it.
+`northstar_mix_federated_iq_result_lock` takes the per-key transaction
+advisory lock the runtime took before, removes an expired result of the key
+and returns the journaled digest and response;
+`northstar_mix_federated_iq_result_insert` takes the same lock again, so a
+caller that skipped the lookup still waits for the transaction that holds the
+key. `northstar_mix_business_intents_prune` and
+`northstar_mix_federated_iq_results_prune` remove at most 2,048 expired rows
+with `SKIP LOCKED`. `northstar_mix_source_retraction_record` records a fact
+only while the transaction holds the exclusive source lock of both the target
+and the action (it reads `pg_locks`), keeps the first fact for a target as
+the primary one and reports whether the action is bound to this target and
+participant. The actor, the request digest, the rendered response, the
+semantic MAC and the source locks themselves are still the caller's.
 
 [Migration `0214`](../migrations/0214_mix_participant_capabilities.sql) moves
 `mix_participant_identities`, `mix_participants`, `mix_subscriptions`,

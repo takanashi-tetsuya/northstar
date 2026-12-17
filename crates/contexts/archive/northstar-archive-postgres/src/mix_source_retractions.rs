@@ -1,4 +1,5 @@
-//! Transaction-scoped, append-only MIX source authority.
+//! Transaction-scoped, append-only MIX source authority.  Runtime records
+//! facts only through the migration 0231 capability.
 
 use anyhow::{ensure, Result};
 use northstar_time::{DateTime, Utc};
@@ -50,27 +51,18 @@ pub async fn record_locked_in_tx(
     action: Uuid,
     participant: &str,
 ) -> Result<bool> {
-    let inserted = sqlx::query_as::<_, (Uuid, String)>(
-        "INSERT INTO mix_source_retractions
-             (source_by, target_stanza_id, action_stanza_id, source_participant, first_for_target)
-         SELECT $1, $2, $3, $4, NOT EXISTS (
-             SELECT 1 FROM mix_source_retractions
-             WHERE source_by=$1 AND target_stanza_id=$2 AND first_for_target
-         )
-         ON CONFLICT (source_by, action_stanza_id) DO NOTHING
-         RETURNING target_stanza_id, source_participant",
-    )
-    .bind(source_by)
-    .bind(target)
-    .bind(action)
-    .bind(participant)
-    .fetch_optional(&mut **tx)
-    .await?;
-    let binding = match inserted {
-        Some(binding) => Some(binding),
-        None => action_binding_in_tx(tx, source_by, action).await?,
-    };
-    Ok(binding.is_some_and(|(bound_target, actor)| bound_target == target && actor == participant))
+    // Migration 0231: runtime keeps SELECT only. The capability checks that
+    // this transaction holds both exclusive source locks, records the fact
+    // and reports whether the action is bound to this target and participant.
+    let bound: Option<bool> =
+        sqlx::query_scalar("SELECT northstar_mix_source_retraction_record($1,$2,$3,$4)")
+            .bind(source_by)
+            .bind(target)
+            .bind(action)
+            .bind(participant)
+            .fetch_one(&mut **tx)
+            .await?;
+    bound.ok_or_else(|| anyhow::anyhow!("invalid MIX source retraction fact"))
 }
 
 pub async fn action_binding_in_tx(

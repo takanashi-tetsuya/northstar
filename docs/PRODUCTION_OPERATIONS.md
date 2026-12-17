@@ -1637,6 +1637,14 @@ it removes the runtime's writes on `mix_delivery_events`,
 node fails MIX fan-out, dead-letter moves and requeues, delivery and sequence
 retention and remote-node hand-off with `42501`. Upgrade every node together.
 
+[Migration `0231`](../migrations/0231_mix_replay_capabilities.sql) changes no
+data and adds functions only. Run exact grant reconciliation right after it:
+it removes the runtime's writes on `mix_business_intents`,
+`mix_federated_iq_results` and `mix_source_retractions`, so an older node
+fails MIX message and retraction replay admission, federated MIX mutation
+replay and result journaling, MIX source retractions and the cleanup of
+expired replay rows with `42501`. Upgrade every node together.
+
 [Migration `0214`](../migrations/0214_mix_participant_capabilities.sql)
 changes no data, adds functions and replaces
 `northstar_mix_channel_configure`. Run exact grant reconciliation right after

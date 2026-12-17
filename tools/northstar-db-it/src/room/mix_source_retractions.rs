@@ -589,7 +589,13 @@ async fn source_fence_serializes_original_admission_in_both_orders() {
             (admitting, retracting)
         } else {
             let retracting = retract();
-            let locked = wait_on(pool, blocker, AFTER, "INSERT INTO mix_source_retractions").await;
+            let locked = wait_on(
+                pool,
+                blocker,
+                AFTER,
+                "northstar_mix_source_retraction_record(",
+            )
+            .await;
             let admitting = admit();
             wait_on(
                 pool,
@@ -987,7 +993,7 @@ async fn verified_reflection_converges_action_before_original_and_rejects_rebind
         let statement = if reverse {
             "pg_advisory_xact_lock("
         } else {
-            "INSERT INTO mix_source_retractions"
+            "northstar_mix_source_retraction_record("
         };
         let holding = wait_on(pool, blocker, first_tag, statement).await;
         let second_pool = fixture.tagged_pool("source-fence-second-action").await;

@@ -51,17 +51,16 @@ pub async fn existing_mix_business_intent_tx(
         !client_id.is_empty() && client_id.len() <= 1_024,
         "invalid MIX client replay id"
     );
+    // Migration 0231: runtime keeps SELECT only, so the share lock that keeps
+    // the commitment stable for this transaction is taken by the capability.
     let row = sqlx::query(
         "SELECT authoritative_id,semantic_key_id,semantic_mac,target_id
-           FROM mix_business_intents
-          WHERE channel_id=$1 AND actor_jid=$2 AND client_id=$3 AND operation=$4
-            AND expires_at>clock_timestamp()
-          FOR SHARE",
+           FROM northstar_mix_business_intent_lock($1,$2,$3,$4)",
     )
     .bind(channel_id)
     .bind(actor)
-    .bind(client_id)
     .bind(operation)
+    .bind(client_id)
     .fetch_optional(&mut **transaction)
     .await?;
     Ok(row.map(|row| MixIntentEvidence {
@@ -129,43 +128,27 @@ pub async fn admit_mix_business_intent_tx(
                 .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-')),
         "invalid MIX semantic key id"
     );
-    sqlx::query(
-        "DELETE FROM mix_business_intents
-          WHERE channel_id=$1 AND actor_jid=$2 AND client_id=$3
-            AND operation=$4 AND expires_at<=clock_timestamp()",
+    // Migration 0231: the capability removes the expired intent of the same
+    // key, inserts the new one, and otherwise returns the live intent
+    // share-locked; it refuses an unknown channel with an empty set.
+    let row = sqlx::query(
+        "SELECT admitted,authoritative_id,semantic_key_id,semantic_mac,target_id
+           FROM northstar_mix_business_intent_admit($1,$2,$3,$4,$5,$6,$7,$8)",
     )
     .bind(channel_id)
     .bind(actor)
-    .bind(identity.client_id)
     .bind(operation)
-    .execute(&mut **transaction)
-    .await?;
-    let inserted = sqlx::query(
-        "INSERT INTO mix_business_intents(channel_id,actor_jid,client_id,operation,semantic_key_id,semantic_mac,authoritative_id,target_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT(channel_id,actor_jid,client_id,operation) DO NOTHING",
-    )
-    .bind(channel_id)
-    .bind(actor)
     .bind(identity.client_id)
-    .bind(operation)
     .bind(identity.semantic_key_id)
     .bind(identity.semantic_mac.as_slice())
     .bind(authoritative_id)
     .bind(target_id)
-    .execute(&mut **transaction)
+    .fetch_optional(&mut **transaction)
     .await?
-    .rows_affected();
-    if inserted == 1 {
+    .ok_or_else(|| anyhow::anyhow!("MIX business intent admission was refused"))?;
+    if row.get::<bool, _>("admitted") {
         return Ok(None);
     }
-    let row = sqlx::query(
-        "SELECT authoritative_id,semantic_key_id,semantic_mac,target_id FROM mix_business_intents WHERE channel_id=$1 AND actor_jid=$2 AND client_id=$3 AND operation=$4 FOR SHARE",
-    )
-    .bind(channel_id)
-    .bind(actor)
-    .bind(identity.client_id)
-    .bind(operation)
-    .fetch_one(&mut **transaction)
-    .await?;
     Ok(Some(MixIntentEvidence {
         authoritative_id: row.get("authoritative_id"),
         semantic_key_id: row.get("semantic_key_id"),
@@ -179,25 +162,14 @@ pub async fn admit_mix_business_intent_tx(
 /// admissions, while deleting by the complete primary key prevents a row
 /// renewed by another transaction from being removed accidentally.
 pub async fn prune_expired_mix_business_intents(pool: &PgPool, limit: i64) -> Result<u64> {
-    let removed = sqlx::query(
-        "WITH expired AS (
-             SELECT channel_id,actor_jid,client_id,operation
-               FROM mix_business_intents
-              WHERE expires_at<=clock_timestamp()
-              ORDER BY expires_at,channel_id,actor_jid,client_id,operation
-              LIMIT $1 FOR UPDATE SKIP LOCKED
-         )
-         DELETE FROM mix_business_intents intent
-          USING expired
-          WHERE intent.channel_id=expired.channel_id
-            AND intent.actor_jid=expired.actor_jid
-            AND intent.client_id=expired.client_id
-            AND intent.operation=expired.operation",
-    )
-    .bind(limit.clamp(1, 2_048))
-    .execute(pool)
-    .await?
-    .rows_affected();
+    let removed: Option<i64> =
+        sqlx::query_scalar("SELECT northstar_mix_business_intents_prune($1)")
+            .bind(limit.clamp(1, 2_048))
+            .fetch_one(pool)
+            .await?;
+    let removed = removed
+        .and_then(|removed| u64::try_from(removed).ok())
+        .ok_or_else(|| anyhow::anyhow!("MIX business intent prune limit was refused"))?;
     Ok(removed)
 }
 
@@ -375,23 +347,13 @@ pub async fn admit_federated_mix_iq_result(
 }
 
 pub async fn prune_expired_federated_mix_iq_results(pool: &PgPool, limit: i64) -> Result<u64> {
-    let removed = sqlx::query(
-        "WITH expired AS (
-             SELECT authenticated_domain,actor_jid,request_id
-               FROM mix_federated_iq_results
-              WHERE expires_at<=clock_timestamp()
-              ORDER BY expires_at,authenticated_domain,actor_jid,request_id
-              LIMIT $1 FOR UPDATE SKIP LOCKED
-         )
-         DELETE FROM mix_federated_iq_results result
-          USING expired
-          WHERE result.authenticated_domain=expired.authenticated_domain
-            AND result.actor_jid=expired.actor_jid
-            AND result.request_id=expired.request_id",
-    )
-    .bind(limit.clamp(1, 2_048))
-    .execute(pool)
-    .await?
-    .rows_affected();
+    let removed: Option<i64> =
+        sqlx::query_scalar("SELECT northstar_mix_federated_iq_results_prune($1)")
+            .bind(limit.clamp(1, 2_048))
+            .fetch_one(pool)
+            .await?;
+    let removed = removed
+        .and_then(|removed| u64::try_from(removed).ok())
+        .ok_or_else(|| anyhow::anyhow!("federated MIX IQ result prune limit was refused"))?;
     Ok(removed)
 }

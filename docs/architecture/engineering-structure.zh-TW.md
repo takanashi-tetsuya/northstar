@@ -3510,6 +3510,7 @@ S72 把 G 的反濫用與稽核表分片：0208 是檢舉、證據與申訴三�
 | WP-951 | migration 0218：`abuse_actor_states`、`abuse_pow_challenges`、`abuse_challenge_issue_windows` 的寫入與加鎖讀取改經 9 個 capability，其中 8 個授予 runtime，檢查本交易是否持有 actor 鎖的 `northstar_abuse_actor_state_lock_held` 是私有函式；runtime 對這三張表只保留 `SELECT`。鎖定 actor 狀態依鍵的順序以 advisory try-lock 取得，爭用時拋出 `55P03`，runtime 對應為可重試的忙碌；首次使用的列在插入與列鎖之間被清理刪除時重建並重新上鎖；持久化只寫入本交易持有鎖的列且序號不倒退。發放預留與挑戰插入都在 capability 內取得與 runtime 相同的容量 advisory lock，以 `FOR UPDATE` 鎖住發放視窗後判斷每個視窗與全域 50,000 個挑戰的上限；消費一次刪除並回傳挑戰；三個清理 capability 刪除過期挑戰、過期視窗與過期狀態。0218 也依 0208 審查讓清除候選先以狀態與結案時間過濾、資格判斷改為 `VOLATILE`，兩個清除 capability 只接受 0 或 30–36500 天的保存上限。要求、衰減、懲罰與金鑰輪替、每個 actor 與 IP 的發放上限與清理時間範圍仍在 runtime。db-it 新增 6 個測試（含爭用為可重試忙碌、首次使用的重新上鎖、容量鎖等待與 50,000 個挑戰上限）。 |
 | WP-952 | migration 0222：`abuse_message_admissions` 與 `abuse_message_admission_capacity` 的寫入與加鎖讀取改經 7 個 capability，其中 6 個授予 runtime，檢查本交易是否持有准入鍵鎖的 `northstar_abuse_message_admission_lock_held` 是私有函式；runtime 對這兩張表只保留 `SELECT`。開始准入依候選鍵取與 runtime 相同的 advisory lock（鍵的前 8 個位元組），刪除過期候選列並以 `FOR UPDATE` 鎖住其餘列；回收要求同帳號、同 payload 且租約已過期的待處理列，接受要求同 payload 與租約 token，預留要求該鍵沒有列。預留在計數前取每個帳號的 advisory lock，再以 4,096 個上限判斷，並以與 runtime 相同的條件 `UPDATE` 移動分片計數（上限 32,768）；租約 60 秒、待處理 30 分鐘與接受後 6 小時由資料庫設定；清理 capability 分批刪除過期列，刪除 trigger 歸還分片名額。驗證工作量證明、actor 狀態與候選鍵、payload 摘要、租約 token 的選擇仍在 runtime。db-it 新增 5 個測試（含准入鍵鎖等待、每帳號計數的並行序列化與兩個上限）。 |
 | WP-953 | migration 0223：`abuse_key_deployments` 與 `abuse_key_deployment_history` 的寫入與加鎖讀取改經 5 個 capability，全部授予 runtime；runtime 對這兩張表只保留 `SELECT`。每個 capability 先取 runtime 原本為整個 reconciliation 取的部署 advisory lock（4741070036074865761）：鎖定 capability 以 `FOR UPDATE` 回傳該網域的列；初始化只在沒有列時寫入，階段與時間由設定的金鑰與資料庫時鐘推導；開始重疊要求前一 epoch 的穩定列且其目前金鑰即新的前一金鑰；封存要求本 epoch 與這組金鑰的重疊列；結束要求退役列、期限已過，且在同一把鎖下前一金鑰在挑戰、訊息准入、離線准入、個人訊息、撤回意圖與 MIX 業務意圖中的有效參照都為 0。歷史 trigger 與刪除防護改以 migrator 身分執行。選擇哪個轉換、回報參照數與傳入最小重疊秒數仍在 runtime。db-it 新增 3 個測試（含部署鎖等待與並行初始化只有一個成功）。 |
+| WP-954 | migration 0224：runtime 對 `audit_log` 的 25 處直接 `INSERT` 改經 `northstar_audit_log_append(uuid,text,text,jsonb,uuid,uuid)`，授予 runtime；runtime 對 `audit_log` 只保留 `SELECT`。無效動作名稱（非小寫點分、超過 128 字元）或 details 不是 JSON 物件時回 NULL，否則寫入一列並回 TRUE；id、`created_at`（交易開始時間）與 `ip_address` 由欄位預設值決定。`INSERT` 取與原本相同的 `ROW EXCLUSIVE` 表鎖，與 0201 稽核匯出 `SHARE` 屏障的互相等待不變。Rust 呼叫端以 `northstar_postgres::audit_log_appended` 把 NULL 轉成錯誤，交易不會在缺少稽核列時提交。事件內容仍由 runtime 決定。角色 CI 證明 runtime 不能直接 `INSERT`、`UPDATE`、`DELETE` 或鎖定 `audit_log`；db-it 新增 3 個測試（含與匯出屏障雙向的鎖等待與並行寫入）。 |
 ### 5.69 S73 盤點：保存政策、legal hold、治理匯出租約、API 冪等與操作日誌（migration 0209、0210、0213、0216）
 
 S73 與其他領域平行進行 G 的治理、legal hold、保存政策與 API 冪等表，分片進行：0209 是帳號保存政策、legal hold 與六張目標表，之後是治理匯出租約與 legal hold 匯出顯示截止點、API 冪等兩張表、API 操作日誌三張表。使用者授權由 Claude（雲端工作階段）實作並直接推送 dev。
@@ -4754,6 +4755,7 @@ Stage 證據仍綁定其原提交。
 | WP-951 | 完成：反濫用第二片（migration 0218） | 見 5.68 |
 | WP-952 | 完成：反濫用第三片（migration 0222） | 見 5.68 |
 | WP-953 | 完成：反濫用第四片（migration 0223） | 見 5.68 |
+| WP-954 | 完成：反濫用第五片（migration 0224，`audit_log`） | 見 5.68 |
 | WP-960 | 完成：保存政策與 legal hold 第一片（migration 0209） | 見 5.69 |
 | WP-961 | 完成：治理匯出租約與顯示截止點，保存政策寫入序列化（migration 0210） | 見 5.69 |
 | WP-930 | 完成：MIX 第一片（migration 0211） | 見 5.70 |

@@ -75,16 +75,16 @@ pub async fn create_legal_hold_in_tx(
             )))
         }
     }
-    sqlx::query(
-        "INSERT INTO audit_log(actor_id,action,target,details,request_id)
-         VALUES($1,'data.legal_hold.create',$2,$3,$4)",
+    sqlx::query_scalar::<_, Option<bool>>(
+        "SELECT northstar_audit_log_append($1,'data.legal_hold.create',$2,$3,$4,NULL)",
     )
     .bind(actor_id)
     .bind(input.id.to_string())
     .bind(serde_json::json!({"target_count":input.targets.len(),"target_kinds":target_kinds}))
     .bind(input.request_id)
-    .execute(&mut **tx)
+    .fetch_one(&mut **tx)
     .await
+    .and_then(northstar_postgres::audit_log_appended)
     .map_err(|error| LegalHoldError::Internal(error.into()))?;
     Ok(())
 }
@@ -157,9 +157,8 @@ pub async fn list_legal_holds_audited_in_tx(
     limit: i64,
     access_key_sha256: &str,
 ) -> std::result::Result<Vec<LegalHoldSummary>, LegalHoldError> {
-    sqlx::query(
-        "INSERT INTO audit_log(actor_id,action,target,details)
-         VALUES($1,'data.legal_hold.view',NULL,$2)",
+    sqlx::query_scalar::<_, Option<bool>>(
+        "SELECT northstar_audit_log_append($1,'data.legal_hold.view',NULL,$2,NULL,NULL)",
     )
     .bind(actor_id)
     .bind(serde_json::json!({
@@ -167,8 +166,9 @@ pub async fn list_legal_holds_audited_in_tx(
         "limit":limit,
         "access_key_sha256":access_key_sha256
     }))
-    .execute(&mut **tx)
+    .fetch_one(&mut **tx)
     .await
+    .and_then(northstar_postgres::audit_log_appended)
     .map_err(|error| LegalHoldError::Internal(error.into()))?;
     let rows = sqlx::query(
         "SELECT hold.id,hold.title,hold.authority_reference,hold.reason,

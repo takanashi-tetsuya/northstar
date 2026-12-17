@@ -1381,6 +1381,20 @@ delete guard now run as the migration role. The runtime still decides which
 transition the configured keys call for, still reports the reference counts
 in its error, and still passes the minimum overlap, which is derived from
 configuration; the database accepts 1 second to 100 years.
+[Migration `0224`](../migrations/0224_audit_log_capabilities.sql)
+moves the runtime's `audit_log` writes behind
+`northstar_audit_log_append(actor, action, target, details, request_id, operation_id)`,
+and the runtime keeps only `SELECT` on the table. The capability returns
+`NULL` unless the action is a lowercase dotted name of at most 128 characters
+and the details are a JSON object, and otherwise writes exactly one row and
+returns `TRUE`. The row id, `created_at` (the transaction start time, as
+before) and the empty `ip_address` come from the column defaults, so runtime
+SQL can no longer back-date a row or name a source address. The `INSERT`
+takes the same `ROW EXCLUSIVE` lock as the former direct insert, so it still
+waits behind, and still blocks, the `SHARE` barrier the first audit export
+page takes. Capabilities that already appended audit rows are owned by the
+migration role and are unchanged. The runtime still decides which actor,
+action, target and details an event records.
 [Migration `0209`](../migrations/0209_legal_hold_retention_capabilities.sql)
 moves `user_retention_policies`, `legal_holds`, `legal_hold_personal_archives`,
 `legal_hold_muc_archives`, `legal_hold_offline_messages`,

@@ -105,16 +105,16 @@ pub async fn set_user_retention_policy_in_tx(
         offline_message_days: row.get("previous_offline_message_days"),
         moderation_evidence_days: row.get("previous_moderation_evidence_days"),
     };
-    sqlx::query(
-        "INSERT INTO audit_log(actor_id,action,target,details,request_id)
-         VALUES($1,'data.retention.user.update',$2,$3,$4)",
+    sqlx::query_scalar::<_, Option<bool>>(
+        "SELECT northstar_audit_log_append($1,'data.retention.user.update',$2,$3,$4,NULL)",
     )
     .bind(actor_id)
     .bind(user_id.to_string())
     .bind(serde_json::json!({"previous":old,"current":requested}))
     .bind(request_id)
-    .execute(&mut **tx)
+    .fetch_one(&mut **tx)
     .await
+    .and_then(northstar_postgres::audit_log_appended)
     .map_err(|error| RetentionPolicyError::Internal(error.into()))?;
     Ok(())
 }
@@ -206,16 +206,16 @@ pub async fn set_muc_retention_policy_in_tx(
         "missing" => return Err(RetentionPolicyError::NotFound),
         _ => return Err(RetentionPolicyError::Forbidden),
     }
-    sqlx::query(
-        "INSERT INTO audit_log(actor_id,action,target,details,request_id)
-         VALUES($1,'data.retention.muc.update',$2,$3,$4)",
+    sqlx::query_scalar::<_, Option<bool>>(
+        "SELECT northstar_audit_log_append($1,'data.retention.muc.update',$2,$3,$4,NULL)",
     )
     .bind(actor_id)
     .bind(room_id.to_string())
     .bind(serde_json::json!({"previous_days":old,"current_days":requested_days}))
     .bind(request_id)
-    .execute(&mut **tx)
+    .fetch_one(&mut **tx)
     .await
+    .and_then(northstar_postgres::audit_log_appended)
     .map_err(|error| RetentionPolicyError::Internal(error.into()))?;
     Ok(())
 }

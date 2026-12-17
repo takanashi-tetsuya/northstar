@@ -144,9 +144,8 @@ pub(super) async fn queue_user_upload_delete_in_tx(
             == 1;
         anyhow::ensure!(hidden, "locked upload row disappeared before deletion");
     }
-    sqlx::query(
-        "INSERT INTO audit_log(actor_id,action,target,details,request_id)
-         VALUES($1,'user.upload.delete',$2,$3,$4)",
+    sqlx::query_scalar::<_, Option<bool>>(
+        "SELECT northstar_audit_log_append($1,'user.upload.delete',$2,$3,$4,NULL)",
     )
     .bind(user_id)
     .bind(id.to_string())
@@ -157,8 +156,9 @@ pub(super) async fn queue_user_upload_delete_in_tx(
         "cleanup_queued": cleanup_queued,
     }))
     .bind(request_id)
-    .execute(&mut **tx)
-    .await?;
+    .fetch_one(&mut **tx)
+    .await
+    .and_then(northstar_postgres::audit_log_appended)?;
     Ok(true)
 }
 

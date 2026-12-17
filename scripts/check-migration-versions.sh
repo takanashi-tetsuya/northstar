@@ -3141,6 +3141,30 @@ if [ "$(grep -c '^CREATE FUNCTION ' "$abuse_key_migration")" -ne 5 ] \
     echo "migration 0223 must only add the five abuse key deployment capabilities, each under the deployment lock" >&2
     exit 1
 fi
+
+# Migration 0224 moves the runtime audit_log append behind one capability.
+# It validates the action name and the details object, lets the column
+# defaults set id and created_at, and takes no lock of its own.
+audit_log_migration="migrations/0224_audit_log_capabilities.sql"
+for required_fragment in \
+    "OR requested_action !~ '^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+\$'" \
+    "OR pg_catalog.jsonb_typeof(requested_details) <> 'object' THEN" \
+    'INSERT INTO audit_log(actor_id, action, target, details, request_id, operation_id)' \
+    "'ALTER FUNCTION %I.%s SECURITY DEFINER SET search_path TO pg_catalog, %I, pg_temp'" \
+    "'REVOKE ALL ON FUNCTION %I.%s FROM PUBLIC'"
+do
+    if ! grep -Fq -- "$required_fragment" "$audit_log_migration"; then
+        echo "migration 0224 is missing: $required_fragment" >&2
+        exit 1
+    fi
+done
+if [ "$(grep -c '^CREATE FUNCTION ' "$audit_log_migration")" -ne 1 ] \
+    || grep -v '^[[:space:]]*--' "$audit_log_migration" \
+        | grep -Eiq 'FOR (UPDATE|NO KEY UPDATE|SHARE|KEY SHARE)\b|LOCK TABLE|pg_advisory|created_at|ip_address' \
+    || grep -Eiq '^[[:space:]]*(GRANT|TRUNCATE|DROP|CREATE[[:space:]]+(OR[[:space:]]+REPLACE|TABLE|TRIGGER|INDEX))\b|ALTER[[:space:]]+TABLE\b' "$audit_log_migration"; then
+    echo "migration 0224 must only add the audit log append capability" >&2
+    exit 1
+fi
 echo "migration 0218 adds the nine abuse challenge capabilities"
 
 # Migration 0211 moves every runtime write and lock on MIX channels, their

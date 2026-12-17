@@ -86,9 +86,8 @@ pub(super) async fn export(
     xml.push_str("  </host>\n</server-data>\n");
     validate_xml_document(&xml, "generated PIE export")?;
     write_secret_file(output, xml.as_bytes())?;
-    sqlx::query(
-        "INSERT INTO audit_log(actor_id,action,target,details)
-         VALUES(NULL,'operator.pie.export',$1,$2)",
+    sqlx::query_scalar::<_, Option<bool>>(
+        "SELECT northstar_audit_log_append(NULL,'operator.pie.export',$1,$2,NULL,NULL)",
     )
     .bind(
         output
@@ -103,8 +102,9 @@ pub(super) async fn export(
         "mam_included":include_mam,
         "credential_omissions":auth_omissions.len()
     }))
-    .execute(pool)
+    .fetch_one(pool)
     .await
+    .and_then(northstar_postgres::audit_log_appended)
     .context("PIE export file was written, but its database audit record failed")?;
     for username in auth_omissions {
         eprintln!(

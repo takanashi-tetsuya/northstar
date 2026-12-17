@@ -1552,6 +1552,11 @@ changes no data and adds functions only. Run exact grant reconciliation right
 after it: it removes the runtime's writes on `abuse_key_deployments` and
 `abuse_key_deployment_history`, so an older node fails its anti-abuse key
 reconciliation at startup with `42501`. Upgrade every node together.
+[Migration `0224`](../migrations/0224_audit_log_capabilities.sql)
+changes no data and adds one function only. Run exact grant reconciliation
+right after it: it removes the runtime's `INSERT` on `audit_log`, so an older
+node fails every administrative or account action that writes an audit row
+with `42501`. Upgrade every node together.
 [Migration `0209`](../migrations/0209_legal_hold_retention_capabilities.sql)
 changes no data and adds functions only. Run exact grant reconciliation right
 after it: it removes the runtime's writes on `user_retention_policies`,

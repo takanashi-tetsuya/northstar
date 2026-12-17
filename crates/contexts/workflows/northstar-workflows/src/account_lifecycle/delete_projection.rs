@@ -300,15 +300,16 @@ pub async fn delete_user_with_roster_locked_in_transaction<E: RosterTransactionE
     #[cfg(any(test, feature = "test-support"))]
     let unaudited_test_delete = audit.is_none();
     if let Some((actor_id, action, details)) = audit {
-        sqlx::query(
-            "INSERT INTO audit_log (actor_id, action, target, details) VALUES ($1,$2,$3,$4)",
+        sqlx::query_scalar::<_, Option<bool>>(
+            "SELECT northstar_audit_log_append($1,$2,$3,$4,NULL,NULL)",
         )
         .bind(actor_id)
         .bind(action)
         .bind(&account)
         .bind(details)
-        .execute(&mut **transaction)
-        .await?;
+        .fetch_one(&mut **transaction)
+        .await
+        .and_then(northstar_postgres::audit_log_appended)?;
     }
     // Generic PubSub stores JIDs because subscribers and co-owners may be
     // federated, so these rows cannot use a direct users(id) foreign key.

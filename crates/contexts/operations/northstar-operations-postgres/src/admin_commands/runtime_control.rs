@@ -343,16 +343,16 @@ pub async fn set_admin_runtime_setting_in_tx(
     .bind(actor_id)
     .execute(&mut **tx)
     .await?;
-    sqlx::query(
-        "INSERT INTO audit_log(actor_id,action,target,details,request_id)
-         VALUES($1,'admin.runtime_setting.set',$2,$3,$4)",
+    sqlx::query_scalar::<_, Option<bool>>(
+        "SELECT northstar_audit_log_append($1,'admin.runtime_setting.set',$2,$3,$4,NULL)",
     )
     .bind(actor_id)
     .bind(key)
     .bind(serde_json::json!({"enabled":enabled,"source":"rest"}))
     .bind(request_id)
-    .execute(&mut **tx)
-    .await?;
+    .fetch_one(&mut **tx)
+    .await
+    .and_then(northstar_postgres::audit_log_appended)?;
     Ok(())
 }
 

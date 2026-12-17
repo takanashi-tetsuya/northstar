@@ -58,17 +58,21 @@ pub(crate) async fn persist_import(
         import_user_data(&mut tx, domain, user).await?;
     }
     let imported = staged.len() as u64;
-    sqlx::query("INSERT INTO audit_log(actor_id,action,target,details) VALUES(NULL,'operator.pie.import',$1,$2)")
-        .bind(domain)
-        .bind(serde_json::json!({
-            "source":source,
-            "dry_run":dry_run,
-            "conflict":format!("{:?}", conflict).to_ascii_lowercase(),
-            "imported":imported,
-            "skipped":skipped,
-            "warnings":warning_count
-        }))
-        .execute(&mut *tx).await?;
+    sqlx::query_scalar::<_, Option<bool>>(
+        "SELECT northstar_audit_log_append(NULL,'operator.pie.import',$1,$2,NULL,NULL)",
+    )
+    .bind(domain)
+    .bind(serde_json::json!({
+        "source":source,
+        "dry_run":dry_run,
+        "conflict":format!("{:?}", conflict).to_ascii_lowercase(),
+        "imported":imported,
+        "skipped":skipped,
+        "warnings":warning_count
+    }))
+    .fetch_one(&mut *tx)
+    .await
+    .and_then(northstar_postgres::audit_log_appended)?;
     if dry_run {
         tx.rollback().await?;
     } else {

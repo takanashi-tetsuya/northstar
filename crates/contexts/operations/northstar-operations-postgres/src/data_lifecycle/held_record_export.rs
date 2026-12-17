@@ -460,9 +460,8 @@ pub async fn export_legal_hold_page_in_tx(
         previous = next_hash;
         last_key = Some((resource_order, record_created_at, record_id));
     }
-    sqlx::query(
-        "INSERT INTO audit_log(actor_id,action,target,details,request_id)
-         VALUES($1,'data.legal_hold.export',$2,$3,$4)",
+    sqlx::query_scalar::<_, Option<bool>>(
+        "SELECT northstar_audit_log_append($1,'data.legal_hold.export',$2,$3,$4,NULL)",
     )
     .bind(actor_id)
     .bind(hold_id.to_string())
@@ -472,8 +471,9 @@ pub async fn export_legal_hold_page_in_tx(
         "after_record_id":after_record_id,"complete":!has_more
     }))
     .bind(access_request_id)
-    .execute(&mut **transaction)
+    .fetch_one(&mut **transaction)
     .await
+    .and_then(northstar_postgres::audit_log_appended)
     .map_err(|error| LegalHoldError::Internal(error.into()))?;
     if active && !has_more {
         let completed: Option<bool> = sqlx::query_scalar(

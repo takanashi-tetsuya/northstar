@@ -911,6 +911,14 @@ fn embedded_capability_manifest_is_complete_and_partitioned() {
             .unwrap_or_else(|| panic!("abuse key deployment capability {signature} is absent"));
         assert_eq!(workloads[index], "runtime");
     }
+    // Migration 0224: the audit log append capability.
+    let index = signatures
+        .iter()
+        .position(|candidate| {
+            candidate == "northstar_audit_log_append(uuid,text,text,jsonb,uuid,uuid)"
+        })
+        .expect("audit log append capability is absent");
+    assert_eq!(workloads[index], "runtime");
     for retired in [
         "northstar_offline_messages_clear()",
         "northstar_personal_archive_lock_table_share()",
@@ -1037,6 +1045,8 @@ fn embedded_runtime_relation_manifest_is_complete_and_exact() {
             [true, false, false, false],
             "0161",
         ),
+        // Migration 0224: audit_log is SELECT-only; rows are appended by capability.
+        ("audit_log", [true, false, false, false], "0001"),
         // Migration 0223: the key deployment authority and its history are SELECT-only.
         ("abuse_key_deployments", [true, false, false, false], "0082"),
         (
@@ -1308,8 +1318,8 @@ fn embedded_migration_ledger_is_complete_and_preserves_intentional_gaps() {
     // The ledger has one intentional historical gap (0021).  Keep this
     // assertion exact so adding a migration requires reviewing both the
     // embedded capability manifest and its attestation expectation.
-    assert_eq!(manifest.versions.last(), Some(&223));
-    assert_eq!(manifest.versions.len(), 222);
+    assert_eq!(manifest.versions.last(), Some(&224));
+    assert_eq!(manifest.versions.len(), 223);
     assert!(!manifest.versions.contains(&21));
     assert!(manifest
         .checksum_hex

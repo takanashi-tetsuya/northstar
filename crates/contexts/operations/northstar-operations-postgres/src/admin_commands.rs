@@ -173,9 +173,8 @@ pub async fn set_admin_service_message(
                 .await?;
         }
     }
-    sqlx::query(
-        "INSERT INTO audit_log(actor_id,action,target,details)
-         VALUES($1,$2,$3,$4)",
+    sqlx::query_scalar::<_, Option<bool>>(
+        "SELECT northstar_audit_log_append($1,$2,$3,$4,NULL,NULL)",
     )
     .bind(actor_id)
     .bind(if body.is_some() {
@@ -185,8 +184,9 @@ pub async fn set_admin_service_message(
     })
     .bind(kind)
     .bind(serde_json::json!({"bytes":body.map(str::len)}))
-    .execute(&mut *tx)
-    .await?;
+    .fetch_one(&mut *tx)
+    .await
+    .and_then(northstar_postgres::audit_log_appended)?;
     tx.commit().await?;
     Ok(true)
 }
@@ -267,15 +267,15 @@ pub async fn replace_federation_runtime_rules_and_snapshot(
         .execute(&mut *tx)
         .await?;
     }
-    sqlx::query(
-        "INSERT INTO audit_log(actor_id,action,target,details)
-         VALUES($1,'admin.federation_rules.replace',$2,$3)",
+    sqlx::query_scalar::<_, Option<bool>>(
+        "SELECT northstar_audit_log_append($1,'admin.federation_rules.replace',$2,$3,NULL,NULL)",
     )
     .bind(actor_id)
     .bind(kind)
     .bind(serde_json::json!({"count":canonical_domains.len()}))
-    .execute(&mut *tx)
-    .await?;
+    .fetch_one(&mut *tx)
+    .await
+    .and_then(northstar_postgres::audit_log_appended)?;
     let rows = sqlx::query(
         "SELECT kind,domain FROM federation_runtime_rules ORDER BY kind,domain LIMIT 2001",
     )
@@ -341,15 +341,15 @@ pub async fn set_admin_runtime_setting(
     .bind(actor_id)
     .execute(&mut *tx)
     .await?;
-    sqlx::query(
-        "INSERT INTO audit_log(actor_id,action,target,details)
-         VALUES($1,'admin.runtime_setting.set',$2,$3)",
+    sqlx::query_scalar::<_, Option<bool>>(
+        "SELECT northstar_audit_log_append($1,'admin.runtime_setting.set',$2,$3,NULL,NULL)",
     )
     .bind(actor_id)
     .bind(key)
     .bind(serde_json::json!({"enabled":enabled}))
-    .execute(&mut *tx)
-    .await?;
+    .fetch_one(&mut *tx)
+    .await
+    .and_then(northstar_postgres::audit_log_appended)?;
     tx.commit().await?;
     Ok(true)
 }
@@ -421,15 +421,15 @@ pub async fn schedule_admin_service_control(
     .bind(actor_generation)
     .fetch_one(&mut *tx)
     .await?;
-    sqlx::query(
-        "INSERT INTO audit_log(actor_id,action,target,details)
-         VALUES($1,'admin.service_control.request',$2,$3)",
+    sqlx::query_scalar::<_, Option<bool>>(
+        "SELECT northstar_audit_log_append($1,'admin.service_control.request',$2,$3,NULL,NULL)",
     )
     .bind(actor_id)
     .bind(action)
     .bind(serde_json::json!({"generation":generation,"delay_seconds":delay_seconds,"announcement_bytes":announcement.map(str::len)}))
-    .execute(&mut *tx)
-    .await?;
+    .fetch_one(&mut *tx)
+    .await
+        .and_then(northstar_postgres::audit_log_appended)?;
     tx.commit().await?;
     Ok(Some(service_control_from_row(&row)))
 }
@@ -463,14 +463,14 @@ pub async fn cancel_admin_service_control(
     )
     .fetch_optional(&mut *tx)
     .await?;
-    sqlx::query(
-        "INSERT INTO audit_log(actor_id,action,target,details)
-         VALUES($1,'admin.service_control.cancel',NULL,$2)",
+    sqlx::query_scalar::<_, Option<bool>>(
+        "SELECT northstar_audit_log_append($1,'admin.service_control.cancel',NULL,$2,NULL,NULL)",
     )
     .bind(actor_id)
     .bind(serde_json::json!({"generation":generation}))
-    .execute(&mut *tx)
-    .await?;
+    .fetch_one(&mut *tx)
+    .await
+    .and_then(northstar_postgres::audit_log_appended)?;
     tx.commit().await?;
     Ok(generation)
 }

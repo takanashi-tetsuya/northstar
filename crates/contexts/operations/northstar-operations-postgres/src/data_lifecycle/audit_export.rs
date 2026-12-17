@@ -183,9 +183,8 @@ pub async fn export_audit_log_page_in_tx(
             )
         };
     let chain_start = previous;
-    sqlx::query(
-        "INSERT INTO audit_log(actor_id,action,target,details,request_id)
-         VALUES($1,'data.audit.export',$2,$3,$4)",
+    sqlx::query_scalar::<_, Option<bool>>(
+        "SELECT northstar_audit_log_append($1,'data.audit.export',$2,$3,$4,NULL)",
     )
     .bind(actor_id)
     .bind(export_id.to_string())
@@ -195,8 +194,9 @@ pub async fn export_audit_log_page_in_tx(
         "snapshot_max_id":snapshot_max_id
     }))
     .bind(access_request_id)
-    .execute(&mut **transaction)
+    .fetch_one(&mut **transaction)
     .await
+    .and_then(northstar_postgres::audit_log_appended)
     .map_err(|error| LegalHoldError::Internal(error.into()))?;
     let rows = sqlx::query(AUDIT_EXPORT_PAGE_SQL)
         .bind(start)

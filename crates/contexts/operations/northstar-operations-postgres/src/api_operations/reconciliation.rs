@@ -81,9 +81,8 @@ pub async fn reconcile_indeterminate_target_in_tx(
     };
     let parent_id: Uuid = row.try_get("parent_id")?;
     let parent_request_id: Uuid = row.try_get("parent_request_id")?;
-    sqlx::query(
-        "INSERT INTO audit_log(actor_id,action,target,details,request_id,operation_id)
-         VALUES($1,'api.operation.target_reconciled',$2,$3,$4,$5)",
+    sqlx::query_scalar::<_, Option<bool>>(
+        "SELECT northstar_audit_log_append($1,'api.operation.target_reconciled',$2,$3,$4,$5)",
     )
     .bind(input.reconciled_by)
     .bind(target_id.to_string())
@@ -94,8 +93,9 @@ pub async fn reconcile_indeterminate_target_in_tx(
     }))
     .bind(input.request_id)
     .bind(parent_id)
-    .execute(&mut **tx)
-    .await?;
+    .fetch_one(&mut **tx)
+    .await
+    .and_then(northstar_postgres::audit_log_appended)?;
     Ok(if input.succeeded {
         ManualReconcileOutcome::Succeeded
     } else {

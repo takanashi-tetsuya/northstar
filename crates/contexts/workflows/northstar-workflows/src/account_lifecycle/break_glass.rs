@@ -81,14 +81,14 @@ pub async fn promote_administrator_break_glass(
     .bind(user_id)
     .execute(&mut *transaction)
     .await?;
-    sqlx::query(
-        "INSERT INTO audit_log(actor_id, action, target, details)
-         VALUES(NULL, 'operator.user.promote', $1, $2)",
+    sqlx::query_scalar::<_, Option<bool>>(
+        "SELECT northstar_audit_log_append(NULL,'operator.user.promote',$1,$2,NULL,NULL)",
     )
     .bind(user_id.to_string())
     .bind(serde_json::json!({"username": username, "source": "break-glass"}))
-    .execute(&mut *transaction)
-    .await?;
+    .fetch_one(&mut *transaction)
+    .await
+    .and_then(northstar_postgres::audit_log_appended)?;
     transaction.commit().await?;
     Ok(BreakGlassPromotion::Promoted)
 }

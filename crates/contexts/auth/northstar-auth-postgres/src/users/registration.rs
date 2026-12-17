@@ -250,14 +250,14 @@ pub async fn audit_registration_rejection_in_tx(
         matches!(reason, "username_unavailable" | "invitation_rejected"),
         "invalid registration rejection reason"
     );
-    sqlx::query(
-        "INSERT INTO audit_log(actor_id,action,target,details,request_id)
-         VALUES(NULL,'user.register.reject',NULL,$1,$2)",
+    sqlx::query_scalar::<_, Option<bool>>(
+        "SELECT northstar_audit_log_append(NULL,'user.register.reject',NULL,$1,$2,NULL)",
     )
     .bind(serde_json::json!({"reason":reason}))
     .bind(request_id)
-    .execute(&mut **tx)
-    .await?;
+    .fetch_one(&mut **tx)
+    .await
+    .and_then(audit_log_appended)?;
     Ok(())
 }
 
@@ -375,3 +375,16 @@ pub async fn registration_closed_in_tx(
 
 #[cfg(test)]
 mod tests;
+
+/// `northstar_audit_log_append` (migration 0224) returns TRUE once the row is written and NULL
+/// when PostgreSQL refused the action or details as invalid; the rejection must not commit
+/// without its audit row.
+fn audit_log_appended(appended: Option<bool>) -> Result<(), sqlx::Error> {
+    if appended == Some(true) {
+        Ok(())
+    } else {
+        Err(sqlx::Error::Protocol(
+            "PostgreSQL refused an invalid audit log entry".to_owned(),
+        ))
+    }
+}

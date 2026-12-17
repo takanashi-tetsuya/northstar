@@ -464,14 +464,14 @@ pub async fn clear_offline_messages_in_tx(
         return Err(OfflineMessagesClearForbidden.into());
     }
     let removed = u64::try_from(removed.unwrap_or(0))?;
-    sqlx::query(
-        "INSERT INTO audit_log(actor_id,action,target,details,request_id)
-         VALUES($1,'admin.offline_messages.clear',NULL,$2,$3)",
+    sqlx::query_scalar::<_, Option<bool>>(
+        "SELECT northstar_audit_log_append($1,'admin.offline_messages.clear',NULL,$2,$3,NULL)",
     )
     .bind(actor_id)
     .bind(serde_json::json!({"removed":removed}))
     .bind(request_id)
-    .execute(&mut **tx)
-    .await?;
+    .fetch_one(&mut **tx)
+    .await
+    .and_then(northstar_postgres::audit_log_appended)?;
     Ok(removed)
 }

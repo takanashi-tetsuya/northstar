@@ -624,6 +624,11 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   previous key is still retired only after its deadline and once no live
   durable row still needs it. The runtime keeps only read access to the two
   tables. Upgrade every node together.
+- Move audit log writes behind a database capability (migration 0224). The
+  server now records every audit event through one function that checks the
+  action name and the details shape and lets the database choose the row's
+  id and time; the runtime keeps only read access to the audit log. Upgrade
+  every node together.
 - Move account retention policy changes and legal hold creation behind
   database capabilities (migration 0209). A policy changes only for the
   account itself or an administrator, and an account that is not an

@@ -202,14 +202,15 @@ async fn set_user_status_in_tx(
     if result.rows_affected() != 1 {
         return Err(UserStatusError::NotFound);
     }
-    sqlx::query(
-        "INSERT INTO audit_log (actor_id, action, target, details) VALUES ($1, 'admin.user.update', $2, $3)",
+    sqlx::query_scalar::<_, Option<bool>>(
+        "SELECT northstar_audit_log_append($1,'admin.user.update',$2,$3,NULL,NULL)",
     )
     .bind(actor_id)
     .bind(id.to_string())
     .bind(serde_json::json!({"disabled": disabled, "admin": admin}))
-    .execute(&mut **tx)
+    .fetch_one(&mut **tx)
     .await
+    .and_then(northstar_postgres::audit_log_appended)
     .map_err(|error| UserStatusError::Internal(error.into()))?;
     Ok(())
 }
@@ -276,14 +277,14 @@ pub async fn replace_admins(pool: &PgPool, actor_id: Uuid, admin_ids: &[Uuid]) -
         .execute(&mut *tx)
         .await?;
     }
-    sqlx::query(
-        "INSERT INTO audit_log(actor_id,action,target,details)
-         VALUES($1,'admin.list.replace',NULL,$2)",
+    sqlx::query_scalar::<_, Option<bool>>(
+        "SELECT northstar_audit_log_append($1,'admin.list.replace',NULL,$2,NULL,NULL)",
     )
     .bind(actor_id)
     .bind(serde_json::json!({"admin_ids":ids,"changed_ids":changed}))
-    .execute(&mut *tx)
-    .await?;
+    .fetch_one(&mut *tx)
+    .await
+    .and_then(northstar_postgres::audit_log_appended)?;
     tx.commit().await?;
     Ok(())
 }
@@ -310,14 +311,14 @@ pub async fn end_user_sessions(pool: &PgPool, actor_id: Uuid, user_id: Uuid) -> 
         .bind(user_id)
         .execute(&mut *tx)
         .await?;
-    sqlx::query(
-        "INSERT INTO audit_log(actor_id,action,target,details)
-         VALUES($1,'admin.user.sessions.end',$2,'{}'::jsonb)",
+    sqlx::query_scalar::<_, Option<bool>>(
+        "SELECT northstar_audit_log_append($1,'admin.user.sessions.end',$2,'{}'::jsonb,NULL,NULL)",
     )
     .bind(actor_id)
     .bind(user_id.to_string())
-    .execute(&mut *tx)
-    .await?;
+    .fetch_one(&mut *tx)
+    .await
+    .and_then(northstar_postgres::audit_log_appended)?;
     tx.commit().await?;
     Ok(true)
 }

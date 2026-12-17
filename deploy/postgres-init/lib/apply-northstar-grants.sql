@@ -942,7 +942,7 @@ SELECT NOT EXISTS (
                   'cluster_muc_delivery_handoffs'
                 )
             AND (
-              (relation.relname='cluster_muc_delivery_handoffs'
+              (relation.relname IN ('cluster_muc_delivery_handoffs','audit_log')
                 AND pg_catalog.has_table_privilege(:'runtime_role', relation.oid, 'INSERT'))
               OR pg_catalog.has_table_privilege(:'runtime_role', relation.oid, 'UPDATE')
               OR pg_catalog.has_table_privilege(:'runtime_role', relation.oid, 'DELETE')

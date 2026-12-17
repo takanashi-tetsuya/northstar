@@ -70,14 +70,17 @@ impl MucDestroyRepository for PostgresMucDestroyRepository {
             .bind(command.operation_id)
             .execute(&mut *tx)
             .await?;
-        sqlx::query("INSERT INTO audit_log(actor_id,action,target,details,request_id,operation_id) VALUES($1,'admin.muc_room.destroy',$2,$3,$4,$5)")
-            .bind(Some(command.actor_id))
-            .bind(command.room_jid)
-            .bind(serde_json::json!({"destroyed":destroyed}))
-            .bind(command.request_id)
-            .bind(command.operation_id)
-            .execute(&mut *tx)
-            .await?;
+        sqlx::query_scalar::<_, Option<bool>>(
+            "SELECT northstar_audit_log_append($1,'admin.muc_room.destroy',$2,$3,$4,$5)",
+        )
+        .bind(Some(command.actor_id))
+        .bind(command.room_jid)
+        .bind(serde_json::json!({"destroyed":destroyed}))
+        .bind(command.request_id)
+        .bind(command.operation_id)
+        .fetch_one(&mut *tx)
+        .await
+        .and_then(northstar_postgres::audit_log_appended)?;
         tx.commit()
             .await
             .context("could not commit administrator MUC destroy effect")?;

@@ -5476,7 +5476,7 @@ PSQL
 immutable_history_acl_ok=$(control_psql --dbname="$database_name" --tuples-only --no-align <<'PSQL'
 SELECT NOT EXISTS (
   SELECT 1 FROM (VALUES
-    ('audit_log',FALSE),('legal_holds',FALSE),('legal_hold_personal_archives',FALSE),
+    ('audit_log',TRUE),('legal_holds',FALSE),('legal_hold_personal_archives',FALSE),
     ('legal_hold_muc_archives',FALSE),('legal_hold_offline_messages',FALSE),
     ('legal_hold_report_evidence',FALSE),('legal_hold_scopes',FALSE),
     ('legal_hold_offline_snapshots',FALSE),('cluster_muc_operations',FALSE),
@@ -8225,6 +8225,89 @@ PSQL
 )
 [[ "$abuse_key_walk_ok" == $'t\nt\nt\nt' ]] \
   || fail "0223 runtime abuse key deployment capabilities misbehaved: $abuse_key_walk_ok"
+
+# Migration 0224: runtime keeps SELECT on audit_log and appends audit rows
+# only through one pinned capability, so runtime SQL can no longer write an
+# audit row directly or choose its id, creation time or source address.
+# Every probe runs as runtime inside BEGIN ... ROLLBACK.
+audit_log_acl_ok=$(control_psql --dbname="$database_name" \
+  --tuples-only --no-align <<'PSQL'
+SELECT pg_catalog.count(*)=1
+   AND pg_catalog.bool_and(
+     routine.prosecdef
+     AND pg_catalog.pg_get_userbyid(routine.proowner)='northstar_migrator'
+     AND routine.proconfig=ARRAY['search_path=pg_catalog, public, pg_temp']::pg_catalog.text[]
+     AND routine.provolatile='v'
+     AND pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
+     AND NOT EXISTS (
+       SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
+        WHERE acl.grantee=0 OR (acl.grantee<>routine.proowner AND NOT (
+          pg_catalog.pg_get_userbyid(acl.grantee)='northstar_runtime'
+          AND acl.privilege_type='EXECUTE' AND NOT acl.is_grantable
+        ))
+     ))
+   AND pg_catalog.has_table_privilege('northstar_runtime','public.audit_log','SELECT')
+   AND NOT pg_catalog.has_table_privilege('northstar_runtime','public.audit_log',
+                                          'INSERT,UPDATE,DELETE,TRUNCATE')
+   AND NOT pg_catalog.has_table_privilege('northstar_storage','public.audit_log','INSERT')
+   AND NOT pg_catalog.has_table_privilege('northstar_commands','public.audit_log','INSERT')
+   AND NOT pg_catalog.has_table_privilege('northstar_backup','public.audit_log','INSERT')
+  FROM pg_catalog.pg_proc routine
+ WHERE routine.oid IN (
+   'public.northstar_audit_log_append(uuid,text,text,jsonb,uuid,uuid)'::pg_catalog.regprocedure);
+PSQL
+)
+[[ "$audit_log_acl_ok" == 't' ]] \
+  || fail '0224 audit log append capability is not a pinned runtime-only definer, or audit_log is still writable'
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime raw audit_log insertion' \
+  "INSERT INTO public.audit_log(actor_id,action,target,details) VALUES(NULL,'ci.audit.forged','acl','{}'::jsonb)"
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime raw audit_log insertion with a forged time and address' \
+  "INSERT INTO public.audit_log(action,details,created_at,ip_address) VALUES('ci.audit.forged','{}'::jsonb,'2000-01-01T00:00:00Z','192.0.2.1')"
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime raw audit_log update' \
+  "UPDATE public.audit_log SET action=action WHERE false"
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime raw audit_log deletion' \
+  "DELETE FROM public.audit_log WHERE false"
+for audit_log_row_lock_strength in 'KEY SHARE' 'SHARE' 'UPDATE'; do
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime direct audit_log FOR $audit_log_row_lock_strength" \
+    "SELECT 1 FROM public.audit_log WHERE false FOR $audit_log_row_lock_strength"
+done
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime raw audit_log row-exclusive table lock' \
+  'BEGIN; LOCK TABLE public.audit_log IN ROW EXCLUSIVE MODE; ROLLBACK'
+audit_log_walk_ok=$(psql_as "$runtime_role" "$runtime_password" \
+  --quiet --tuples-only --no-align <<'PSQL'
+BEGIN;
+SELECT public.northstar_audit_log_append('00000000-0000-0000-0000-000000000012','ci.audit.append','target-0224','{"step":1}'::jsonb,'00000000-0000-0000-0000-000000000224',NULL)
+   AND public.northstar_audit_log_append(NULL,'ci.audit.append',NULL,'{}'::jsonb,NULL,'00000000-0000-0000-0000-000000000225');
+SELECT public.northstar_audit_log_append(NULL,NULL,'target-0224','{}'::jsonb,NULL,NULL) IS NULL
+   AND public.northstar_audit_log_append(NULL,'ci',NULL,'{}'::jsonb,NULL,NULL) IS NULL
+   AND public.northstar_audit_log_append(NULL,'CI.Audit.Append',NULL,'{}'::jsonb,NULL,NULL) IS NULL
+   AND public.northstar_audit_log_append(NULL,'ci.audit.'||pg_catalog.repeat('a',120),NULL,'{}'::jsonb,NULL,NULL) IS NULL
+   AND public.northstar_audit_log_append(NULL,'ci.audit.append',NULL,'[]'::jsonb,NULL,NULL) IS NULL
+   AND public.northstar_audit_log_append(NULL,'ci.audit.append',NULL,NULL,NULL,NULL) IS NULL;
+SELECT pg_catalog.count(*)=2
+   AND pg_catalog.bool_and(entry.ip_address IS NULL
+                           AND entry.created_at=pg_catalog.transaction_timestamp())
+   AND pg_catalog.count(*) FILTER (
+         WHERE entry.actor_id='00000000-0000-0000-0000-000000000012'
+           AND entry.target='target-0224' AND entry.details='{"step":1}'::jsonb
+           AND entry.request_id='00000000-0000-0000-0000-000000000224'
+           AND entry.operation_id IS NULL)=1
+  FROM public.audit_log entry
+ WHERE entry.action='ci.audit.append';
+ROLLBACK;
+PSQL
+)
+[[ "$audit_log_walk_ok" == $'t\nt\nt' ]] \
+  || fail "0224 runtime audit log append capability misbehaved: $audit_log_walk_ok"
 
 # Migration 0162: PostgreSQL demands UPDATE for every row-locking clause, so
 # the runtime login must still be denied each direct account lock while the

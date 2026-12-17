@@ -17,6 +17,20 @@ pub async fn database_cursor_clock_in_tx(
         .await?)
 }
 
+/// Checks the result of `northstar_audit_log_append` (migration 0224), the only way the runtime
+/// role writes `audit_log`: it returns TRUE once the row is written and NULL when PostgreSQL
+/// refused the action name or the details as invalid, which this reports as an error so the
+/// caller's transaction does not commit without its audit row.
+pub fn audit_log_appended(appended: Option<bool>) -> Result<(), sqlx::Error> {
+    if appended == Some(true) {
+        Ok(())
+    } else {
+        Err(sqlx::Error::Protocol(
+            "PostgreSQL refused an invalid audit log entry".to_owned(),
+        ))
+    }
+}
+
 /// Whether an error comes from a capacity trigger's rejection, however many contexts wrap it.
 pub fn is_capacity_exhausted(error: &anyhow::Error) -> bool {
     error.chain().any(|cause| {

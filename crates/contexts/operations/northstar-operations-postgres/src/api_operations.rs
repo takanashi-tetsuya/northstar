@@ -357,9 +357,8 @@ async fn audit_operation_transition_for_request(
     actor_id: Option<Uuid>,
 ) -> Result<()> {
     anyhow::ensure!(!request_id.is_nil(), "audit request id must not be nil");
-    sqlx::query(
-        "INSERT INTO audit_log(actor_id,action,target,details,request_id,operation_id)
-         VALUES($1,'api.operation.transition',$2,$3,$4,$5)",
+    sqlx::query_scalar::<_, Option<bool>>(
+        "SELECT northstar_audit_log_append($1,'api.operation.transition',$2,$3,$4,$5)",
     )
     .bind(actor_id)
     .bind(&operation.target)
@@ -371,8 +370,9 @@ async fn audit_operation_transition_for_request(
     }))
     .bind(request_id)
     .bind(operation.id)
-    .execute(&mut **tx)
-    .await?;
+    .fetch_one(&mut **tx)
+    .await
+    .and_then(northstar_postgres::audit_log_appended)?;
     Ok(())
 }
 

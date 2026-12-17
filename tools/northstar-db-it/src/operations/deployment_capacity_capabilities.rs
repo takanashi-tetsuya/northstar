@@ -307,10 +307,13 @@ async fn capacity_reconcile_owns_the_epoch_rules_usage_checks_and_repair() {
     pool.close().await;
 }
 
+/// Under repository conformance every connection runs as an isolated NOLOGIN
+/// role, which cannot read the wait event of a session that logged in as
+/// another role, so ask the lock manager instead of pg_stat_activity.
 async fn waiting_on_a_lock(pool: &PgPool, pid: i32) -> bool {
     for _ in 0..100 {
         let waiting: bool = sqlx::query_scalar(
-            "SELECT COALESCE((SELECT wait_event_type='Lock' FROM pg_stat_activity WHERE pid=$1),FALSE)",
+            "SELECT pg_catalog.cardinality(pg_catalog.pg_blocking_pids($1)) > 0",
         )
         .bind(pid)
         .fetch_one(pool)

@@ -3774,12 +3774,12 @@ do
     fi
 done
 pubsub_node_subscription_limit_code=$(grep -v '^[[:space:]]*--' "$pubsub_node_subscription_limit_migration")
-node_lock_line=$(grep -n 'FROM pubsub_nodes node WHERE node.id = requested_node FOR UPDATE;' <<<"$pubsub_node_subscription_limit_code" | cut -d: -f1)
-advisory_lock_line=$(grep -n 'pg_catalog.pg_advisory_xact_lock(' <<<"$pubsub_node_subscription_limit_code" | cut -d: -f1)
-node_limit_line=$(grep -n 'IF live_count >= 10000 THEN' <<<"$pubsub_node_subscription_limit_code" | cut -d: -f1)
+node_lock_line=$(printf "%s\n" "$pubsub_node_subscription_limit_code" | grep -n 'FROM pubsub_nodes node WHERE node.id = requested_node FOR UPDATE;' | cut -d: -f1)
+advisory_lock_line=$(printf "%s\n" "$pubsub_node_subscription_limit_code" | grep -n 'pg_catalog.pg_advisory_xact_lock(' | cut -d: -f1)
+node_limit_line=$(printf "%s\n" "$pubsub_node_subscription_limit_code" | grep -n 'IF live_count >= 10000 THEN' | cut -d: -f1)
 if [ "$(grep -c '^CREATE OR REPLACE FUNCTION ' "$pubsub_node_subscription_limit_migration")" -ne 1 ] \
-    || [ "$(grep -c 'FOR UPDATE' <<<"$pubsub_node_subscription_limit_code")" -ne 2 ] \
-    || [ "$(grep -c 'pg_advisory' <<<"$pubsub_node_subscription_limit_code")" -ne 1 ] \
+    || [ "$(printf "%s\n" "$pubsub_node_subscription_limit_code" | grep -c 'FOR UPDATE')" -ne 2 ] \
+    || [ "$(printf "%s\n" "$pubsub_node_subscription_limit_code" | grep -c 'pg_advisory')" -ne 1 ] \
     || [ -z "$node_lock_line" ] || [ -z "$advisory_lock_line" ] || [ -z "$node_limit_line" ] \
     || [ "$node_lock_line" -ge "$advisory_lock_line" ] \
     || [ "$advisory_lock_line" -ge "$node_limit_line" ] \

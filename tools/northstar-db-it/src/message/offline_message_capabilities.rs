@@ -17,6 +17,9 @@ async fn account(connection: &mut PgConnection, prefix: &str) -> Uuid {
         .execute(&mut *connection)
         .await
         .unwrap();
+    // Migration 0236: the REST capabilities also need one of the account's
+    // own live API sessions; every fixture account gets one.
+    crate::support::issue_fixture_session(&mut *connection, user).await;
     user
 }
 
@@ -204,7 +207,8 @@ async fn offline_clear_and_share_barriers_act_only_for_an_enabled_administrator(
     let disabled = administrator(tx, "offline-clear-disabled", true).await;
     let admin = administrator(tx, "offline-clear-admin", false).await;
     let message = store(tx, user).await;
-    let clear = "SELECT authorized,removed FROM northstar_offline_messages_clear($1)";
+    let clear = "SELECT authorized,removed FROM northstar_offline_messages_clear($1,
+         repeat(replace($1::text,'-',''),2))";
     let barriers = [
         "SELECT northstar_personal_archive_lock_table_share($1)",
         "SELECT northstar_offline_messages_lock_table_share($1)",

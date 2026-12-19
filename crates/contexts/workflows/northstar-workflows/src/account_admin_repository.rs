@@ -162,6 +162,7 @@ impl AccountAdminRepository for PostgresAccountAdminRepository {
             let removed = match db::clear_offline_messages_in_tx(
                 &mut tx,
                 admission.authority.user_id,
+                admission.authority.session_token,
                 Some(lease.request_id),
             )
             .await

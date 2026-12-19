@@ -418,6 +418,7 @@ pub struct OfflineMessagesClearForbidden;
 pub async fn clear_offline_messages_in_tx(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     actor_id: Uuid,
+    session_token: &str,
     request_id: Option<Uuid>,
 ) -> Result<u64> {
     // Exclusive against the shared gate held by every production enqueue.
@@ -454,10 +455,12 @@ pub async fn clear_offline_messages_in_tx(
         return Err(OfflineMessagesTransportOwned.into());
     }
     // Migration 0201: the capability deletes only for an enabled
-    // administrator, whatever the caller checked before.
+    // administrator, whatever the caller checked before; since migration
+    // 0236 only for one presenting their own live API session bearer.
     let (authorized, removed): (Option<bool>, Option<i64>) =
-        sqlx::query_as("SELECT authorized,removed FROM northstar_offline_messages_clear($1)")
+        sqlx::query_as("SELECT authorized,removed FROM northstar_offline_messages_clear($1,$2)")
             .bind(actor_id)
+            .bind(session_token)
             .fetch_one(&mut **tx)
             .await?;
     if authorized != Some(true) {

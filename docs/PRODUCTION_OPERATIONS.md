@@ -1659,6 +1659,14 @@ after it: it removes the runtime's `UPDATE` on `mix_pam_operations`, so an
 older node fails MIX PAM completion, timeout reconciliation and result
 delivery with `42501`. Upgrade every node together.
 
+[Migration `0236`](../migrations/0236_admin_session_bearer_binding.sql)
+changes no data. It drops the actor-only signatures of ten REST administrator
+and owner capabilities and recreates each with a trailing bearer argument.
+Run exact grant reconciliation right after it so the runtime can execute the
+new signatures. An older node calls the dropped signatures and fails legal
+hold creation and release, governance exports, offline queue clearing and
+retention policy changes with `42883`. Upgrade every node together.
+
 [Migration `0214`](../migrations/0214_mix_participant_capabilities.sql)
 changes no data, adds functions and replaces
 `northstar_mix_channel_configure`. Run exact grant reconciliation right after

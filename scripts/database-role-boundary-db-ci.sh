@@ -4472,7 +4472,7 @@ SELECT pg_catalog.count(*)=19
    'public.northstar_offline_message_set_claim(uuid,uuid,uuid,int8)'::pg_catalog.regprocedure,
    'public.northstar_offline_message_remove_claimed(uuid,uuid,uuid[])'::pg_catalog.regprocedure,
    'public.northstar_offline_message_retract(uuid,uuid)'::pg_catalog.regprocedure,
-   'public.northstar_offline_messages_clear(uuid)'::pg_catalog.regprocedure,
+   'public.northstar_offline_messages_clear(uuid,text)'::pg_catalog.regprocedure,
    'public.northstar_offline_messages_expire_before(timestamptz,int8)'::pg_catalog.regprocedure,
    'public.northstar_offline_messages_expire_by_policy(timestamptz,int8,int8)'::pg_catalog.regprocedure);
 PSQL
@@ -5424,6 +5424,17 @@ generation_b_result=$(<"$generation_b")
 [[ "$(control_psql --dbname="$database_name" --tuples-only --no-align \
   --command="SELECT auth_generation=1 FROM public.users WHERE id='00000000-0000-0000-0000-000000000012'")" == 't' ]] \
   || fail 'concurrent auth-generation command lost or duplicated an update'
+# Migration 0236: the role CI administrator's REST bearer is 64 'R'
+# characters; the REST administrator capabilities find its session by the
+# SHA-256 digest the runtime stores. The password changes above ended the
+# administrator's earlier sessions.
+psql_as "$migrator_role" "$migrator_password" >/dev/null <<'PSQL'
+INSERT INTO public.api_sessions(id,user_id,token_hash,expires_at)
+VALUES ('00000000-0000-0000-0000-000000000236',
+        '00000000-0000-0000-0000-000000000012',
+        pg_catalog.sha256(pg_catalog.convert_to(repeat('R',64),'UTF8')),
+        clock_timestamp()+INTERVAL '1 day');
+PSQL
 [[ "$(psql_as "$command_role" "$command_password" --tuples-only --no-align \
   --command="SELECT outcome FROM public.northstar_admin_command_begin_execution('${command_bearer}','JJJJJJJJJJJJJJJJJJJJJJJJJJJJJJJJJJJJJJJJJJJJJJJJJJJJJJJJJJJJJJJJ','00000000-0000-0000-0000-000000000032','00000000-0000-0000-0000-000000000012','role-ci-admin','role-ci-admin@ci.northstar.invalid/console',0,'http://jabber.org/protocol/admin#add-user',decode(repeat('ab',32),'hex'))")" == 'invalid' ]] \
   || fail 'old-generation completed command bearer replayed a cached result'
@@ -5566,9 +5577,9 @@ BEGIN;
 SELECT public.northstar_legal_hold_create(
   '00000000-0000-0000-0000-000000000012','00000000-0000-0000-0000-000000000161',
   'Display export','role CI','lock fixture','00000000-0000-0000-0000-000000000162',
-  ARRAY['personal_archive_owner'],ARRAY['00000000-0000-0000-0000-000000000012'::uuid])='created';
+  ARRAY['personal_archive_owner'],ARRAY['00000000-0000-0000-0000-000000000012'::uuid],repeat('R',64))='created';
 SELECT public.northstar_lock_legal_hold_export(
-  '00000000-0000-0000-0000-000000000012','00000000-0000-0000-0000-000000000161',TRUE);
+  '00000000-0000-0000-0000-000000000012','00000000-0000-0000-0000-000000000161',TRUE,repeat('R',64));
 SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_locks
  WHERE pid=pg_catalog.pg_backend_pid() AND relation='public.mix_source_retractions'::pg_catalog.regclass
    AND mode='ShareLock' AND granted);
@@ -5612,7 +5623,7 @@ SELECT pg_catalog.count(*)=5
    AND NOT pg_catalog.has_table_privilege('northstar_runtime','public.personal_archive_display_changes','INSERT,UPDATE,DELETE,TRUNCATE')
   FROM pg_catalog.pg_proc routine
  WHERE routine.oid IN (
-   'public.northstar_offline_messages_clear(uuid)'::pg_catalog.regprocedure,
+   'public.northstar_offline_messages_clear(uuid,text)'::pg_catalog.regprocedure,
    'public.northstar_personal_archive_lock_table_share(uuid)'::pg_catalog.regprocedure,
    'public.northstar_offline_messages_lock_table_share(uuid)'::pg_catalog.regprocedure,
    'public.northstar_audit_log_lock_table_share(uuid)'::pg_catalog.regprocedure,
@@ -5663,10 +5674,10 @@ SELECT public.northstar_personal_archive_lock_table_share('00000000-0000-0000-00
 SELECT public.northstar_offline_messages_lock_table_share('00000000-0000-0000-0000-000000000013') IS FALSE;
 SELECT public.northstar_audit_log_lock_table_share('00000000-0000-0000-0000-000000000013') IS FALSE;
 SELECT authorized IS FALSE AND removed=0
-  FROM public.northstar_offline_messages_clear('00000000-0000-0000-0000-000000000013');
+  FROM public.northstar_offline_messages_clear('00000000-0000-0000-0000-000000000013',repeat('R',64));
 SELECT public.northstar_audit_log_lock_table_share(NULL) IS NULL
    AND (SELECT authorized IS NULL AND removed IS NULL
-          FROM public.northstar_offline_messages_clear(NULL));
+          FROM public.northstar_offline_messages_clear(NULL,repeat('R',64)));
 SELECT NOT EXISTS (
          SELECT 1 FROM pg_catalog.pg_locks lock
           WHERE lock.pid=pg_catalog.pg_backend_pid() AND lock.locktype='relation'
@@ -5697,7 +5708,7 @@ SELECT pg_catalog.count(DISTINCT lock.relation)=3
 ROLLBACK;
 BEGIN;
 SELECT authorized AND removed>=1
-  FROM public.northstar_offline_messages_clear('00000000-0000-0000-0000-000000000012');
+  FROM public.northstar_offline_messages_clear('00000000-0000-0000-0000-000000000012',repeat('R',64));
 SELECT NOT EXISTS (SELECT 1 FROM public.offline_messages
                     WHERE id='00000000-0000-4000-8000-00000000201b');
 ROLLBACK;
@@ -5800,7 +5811,7 @@ SELECT pg_catalog.count(*)=40
    'public.northstar_muc_archive_lock_record(uuid)'::pg_catalog.regprocedure,
    'public.northstar_muc_archive_lock_table_row_exclusive()'::pg_catalog.regprocedure,
    'public.northstar_muc_archive_lock_table_share(uuid)'::pg_catalog.regprocedure,
-   'public.northstar_muc_retention_policy_apply(uuid,uuid,int4,int8)'::pg_catalog.regprocedure,
+   'public.northstar_muc_retention_policy_apply(uuid,uuid,int4,int8,text)'::pg_catalog.regprocedure,
    'public.northstar_muc_destroy_intent_record(text,text,uuid)'::pg_catalog.regprocedure,
    'public.northstar_muc_destroy_intent_lock(text,text,uuid)'::pg_catalog.regprocedure,
    'public.northstar_muc_destroy_intent_remove(uuid)'::pg_catalog.regprocedure);
@@ -5870,7 +5881,7 @@ SELECT NOT EXISTS (
             AND lock.mode='ShareLock'
             AND lock.relation='public.muc_messages'::pg_catalog.regclass);
 SELECT outcome='forbidden' FROM public.northstar_muc_retention_policy_apply(
-         '00000000-0000-0000-0000-000000000013','00000000-0000-4000-8000-00000000202a',30,0);
+         '00000000-0000-0000-0000-000000000013','00000000-0000-4000-8000-00000000202a',30,0,repeat('R',64));
 SELECT public.northstar_muc_destroy_intent_record(
          'ci-0202-room@conference.ci.northstar.invalid','ci-0202-room',
          '00000000-0000-4000-8000-00000000202e') IS FALSE;
@@ -6507,8 +6518,8 @@ SELECT pg_catalog.count(*)=2
             'public.legal_hold_scopes','public.legal_hold_offline_snapshots']) relation)
   FROM pg_catalog.pg_proc routine
  WHERE routine.oid IN (
-   'public.northstar_user_retention_policy_apply(uuid,uuid,int4,int4,int4,int8,int8,int8)'::pg_catalog.regprocedure,
-   'public.northstar_legal_hold_create(uuid,uuid,text,text,text,uuid,text[],uuid[])'::pg_catalog.regprocedure);
+   'public.northstar_user_retention_policy_apply(uuid,uuid,int4,int4,int4,int8,int8,int8,text)'::pg_catalog.regprocedure,
+   'public.northstar_legal_hold_create(uuid,uuid,text,text,text,uuid,text[],uuid[],text)'::pg_catalog.regprocedure);
 PSQL
 )
 [[ "$legal_hold_retention_acl_ok" == 't' ]] \
@@ -6543,26 +6554,26 @@ BEGIN;
 SELECT outcome='applied' AND previous_personal_mam_days IS NULL
   FROM public.northstar_user_retention_policy_apply(
     '00000000-0000-0000-0000-000000000012','00000000-0000-0000-0000-000000000012',
-    30,7,90,0,0,0);
+    30,7,90,0,0,0,repeat('R',64));
 SELECT personal_mam_days=30 AND updated_by='00000000-0000-0000-0000-000000000012'
   FROM public.user_retention_policies
  WHERE user_id='00000000-0000-0000-0000-000000000012';
 SELECT NOT EXISTS (SELECT 1 FROM public.northstar_user_retention_policy_apply(
          '00000000-0000-0000-0000-000000000012','00000000-0000-0000-0000-000000000012',
-         30,7,90,-1,0,0))
+         30,7,90,-1,0,0,repeat('R',64)))
    AND (SELECT outcome='forbidden' FROM public.northstar_user_retention_policy_apply(
          '00000000-0000-0000-0000-000000000012','00000000-0000-0000-0000-000000000012',
-         30,7,29,0,0,0))
+         30,7,29,0,0,0,repeat('R',64)))
    AND (SELECT outcome='missing' FROM public.northstar_user_retention_policy_apply(
          '00000000-0000-0000-0000-000000000012','00000000-0000-0000-0000-000000000209',
-         30,7,90,0,0,0))
+         30,7,90,0,0,0,repeat('R',64)))
    AND (SELECT outcome='forbidden' FROM public.northstar_user_retention_policy_apply(
          '00000000-0000-0000-0000-000000000209','00000000-0000-0000-0000-000000000012',
-         30,7,90,0,0,0));
+         30,7,90,0,0,0,repeat('R',64)));
 SELECT outcome='applied' AND previous_personal_mam_days=30
   FROM public.northstar_user_retention_policy_apply(
     '00000000-0000-0000-0000-000000000012','00000000-0000-0000-0000-000000000012',
-    NULL,NULL,NULL,0,0,0);
+    NULL,NULL,NULL,0,0,0,repeat('R',64));
 SELECT NOT EXISTS (SELECT 1 FROM public.user_retention_policies
                     WHERE user_id='00000000-0000-0000-0000-000000000012');
 SELECT public.northstar_legal_hold_create(
@@ -6570,29 +6581,29 @@ SELECT public.northstar_legal_hold_create(
          'Role CI hold','role CI','capability walk','00000000-0000-0000-0000-000000000209',
          ARRAY['personal_archive_owner','offline_message_recipient'],
          ARRAY['00000000-0000-0000-0000-000000000012'::uuid,
-               '00000000-0000-0000-0000-000000000012'::uuid])='created';
+               '00000000-0000-0000-0000-000000000012'::uuid],repeat('R',64))='created';
 SELECT (SELECT pg_catalog.count(*)=2 FROM public.legal_hold_scopes
          WHERE hold_id='00000000-0000-0000-0000-000000000209')
    AND public.northstar_legal_hold_create(
          '00000000-0000-0000-0000-000000000012','00000000-0000-0000-0000-000000000210',
          'Role CI hold','role CI','capability walk','00000000-0000-0000-0000-000000000209',
          ARRAY['personal_archive_owner'],
-         ARRAY['00000000-0000-0000-0000-000000000012'::uuid])='conflict'
+         ARRAY['00000000-0000-0000-0000-000000000012'::uuid],repeat('R',64))='conflict'
    AND public.northstar_legal_hold_create(
          '00000000-0000-0000-0000-000000000209','00000000-0000-0000-0000-000000000211',
          'Role CI hold','role CI','capability walk','00000000-0000-0000-0000-000000000211',
          ARRAY['personal_archive_owner'],
-         ARRAY['00000000-0000-0000-0000-000000000012'::uuid])='forbidden'
+         ARRAY['00000000-0000-0000-0000-000000000012'::uuid],repeat('R',64))='forbidden'
    AND public.northstar_legal_hold_create(
          '00000000-0000-0000-0000-000000000012','00000000-0000-0000-0000-000000000212',
          'Role CI hold','role CI','capability walk','00000000-0000-0000-0000-000000000212',
          ARRAY['personal_archive'],
-         ARRAY['00000000-0000-0000-0000-000000000212'::uuid])='not_found'
+         ARRAY['00000000-0000-0000-0000-000000000212'::uuid],repeat('R',64))='not_found'
    AND public.northstar_legal_hold_create(
          '00000000-0000-0000-0000-000000000012','00000000-0000-0000-0000-000000000213',
          ' ','role CI','capability walk','00000000-0000-0000-0000-000000000213',
          ARRAY['personal_archive_owner'],
-         ARRAY['00000000-0000-0000-0000-000000000012'::uuid]) IS NULL;
+         ARRAY['00000000-0000-0000-0000-000000000012'::uuid],repeat('R',64)) IS NULL;
 SELECT NOT EXISTS (SELECT 1 FROM public.legal_holds
                     WHERE id IN ('00000000-0000-0000-0000-000000000210',
                                  '00000000-0000-0000-0000-000000000211',
@@ -6636,10 +6647,10 @@ SELECT pg_catalog.count(*)=4
             'public.legal_hold_export_display_cutoffs']) relation)
   FROM pg_catalog.pg_proc routine
  WHERE routine.oid IN (
-   'public.northstar_governance_export_lease_lock(uuid,uuid,text)'::pg_catalog.regprocedure,
-   'public.northstar_audit_export_lease_open(uuid,uuid,timestamptz,timestamptz,int4)'::pg_catalog.regprocedure,
-   'public.northstar_legal_hold_export_lease_open(uuid,uuid,uuid,int4)'::pg_catalog.regprocedure,
-   'public.northstar_governance_export_lease_complete(uuid,uuid,text)'::pg_catalog.regprocedure);
+   'public.northstar_governance_export_lease_lock(uuid,uuid,text,text)'::pg_catalog.regprocedure,
+   'public.northstar_audit_export_lease_open(uuid,uuid,timestamptz,timestamptz,int4,text)'::pg_catalog.regprocedure,
+   'public.northstar_legal_hold_export_lease_open(uuid,uuid,uuid,int4,text)'::pg_catalog.regprocedure,
+   'public.northstar_governance_export_lease_complete(uuid,uuid,text,text)'::pg_catalog.regprocedure);
 PSQL
 )
 [[ "$governance_export_lease_acl_ok" == 't' ]] \
@@ -6673,56 +6684,56 @@ SELECT public.northstar_legal_hold_create(
          '00000000-0000-0000-0000-000000000012','00000000-0000-0000-0000-000000000220',
          'Role CI export hold','role CI','lease walk','00000000-0000-0000-0000-000000000220',
          ARRAY['personal_archive_owner'],
-         ARRAY['00000000-0000-0000-0000-000000000012'::uuid])='created';
+         ARRAY['00000000-0000-0000-0000-000000000012'::uuid],repeat('R',64))='created';
 SELECT lease_expires_at=lease_snapshot_at+INTERVAL '900 seconds'
    AND lease_max_display_sequence>=0
   FROM public.northstar_legal_hold_export_lease_open(
     '00000000-0000-0000-0000-000000000012','00000000-0000-0000-0000-000000000220',
-    '00000000-0000-0000-0000-000000000221',900);
+    '00000000-0000-0000-0000-000000000221',900,repeat('R',64));
 SELECT NOT EXISTS (SELECT 1 FROM public.northstar_legal_hold_export_lease_open(
          '00000000-0000-0000-0000-000000000012','00000000-0000-0000-0000-000000000229',
-         '00000000-0000-0000-0000-000000000223',900))
+         '00000000-0000-0000-0000-000000000223',900,repeat('R',64)))
    AND NOT EXISTS (SELECT 1 FROM public.northstar_legal_hold_export_lease_open(
          '00000000-0000-0000-0000-000000000209','00000000-0000-0000-0000-000000000220',
-         '00000000-0000-0000-0000-000000000223',900))
+         '00000000-0000-0000-0000-000000000223',900,repeat('R',64)))
    AND NOT EXISTS (SELECT 1 FROM public.northstar_legal_hold_export_lease_open(
          '00000000-0000-0000-0000-000000000012','00000000-0000-0000-0000-000000000220',
-         '00000000-0000-0000-0000-000000000223',901));
+         '00000000-0000-0000-0000-000000000223',901,repeat('R',64)));
 SELECT (SELECT lease_hold_id='00000000-0000-0000-0000-000000000220'
                AND lease_max_display_sequence IS NOT NULL AND lease_completed_at IS NULL
           FROM public.northstar_governance_export_lease_lock(
             '00000000-0000-0000-0000-000000000012','00000000-0000-0000-0000-000000000221',
-            'legal_hold'))
+            'legal_hold',repeat('R',64)))
    AND NOT EXISTS (SELECT 1 FROM public.northstar_governance_export_lease_lock(
-         '00000000-0000-0000-0000-000000000012','00000000-0000-0000-0000-000000000221','audit'))
+         '00000000-0000-0000-0000-000000000012','00000000-0000-0000-0000-000000000221','audit',repeat('R',64)))
    AND NOT EXISTS (SELECT 1 FROM public.northstar_governance_export_lease_lock(
          '00000000-0000-0000-0000-000000000209','00000000-0000-0000-0000-000000000221',
-         'legal_hold'))
+         'legal_hold',repeat('R',64)))
    AND NOT EXISTS (SELECT 1 FROM public.northstar_governance_export_lease_lock(
-         '00000000-0000-0000-0000-000000000012','00000000-0000-0000-0000-000000000221','bogus'));
+         '00000000-0000-0000-0000-000000000012','00000000-0000-0000-0000-000000000221','bogus',repeat('R',64)));
 SELECT public.northstar_governance_export_lease_complete(
          '00000000-0000-0000-0000-000000000209','00000000-0000-0000-0000-000000000221',
-         'legal_hold') IS FALSE
+         'legal_hold',repeat('R',64)) IS FALSE
    AND public.northstar_governance_export_lease_complete(
          '00000000-0000-0000-0000-000000000012','00000000-0000-0000-0000-000000000221',
-         'bogus') IS NULL
+         'bogus',repeat('R',64)) IS NULL
    AND public.northstar_governance_export_lease_complete(
          '00000000-0000-0000-0000-000000000012','00000000-0000-0000-0000-000000000221',
-         'legal_hold') IS TRUE
+         'legal_hold',repeat('R',64)) IS TRUE
    AND public.northstar_governance_export_lease_complete(
          '00000000-0000-0000-0000-000000000012','00000000-0000-0000-0000-000000000221',
-         'legal_hold') IS FALSE;
+         'legal_hold',repeat('R',64)) IS FALSE;
 SELECT lease_snapshot_max_id>=0
    AND lease_expires_at=lease_snapshot_at+INTERVAL '900 seconds'
   FROM public.northstar_audit_export_lease_open(
     '00000000-0000-0000-0000-000000000012','00000000-0000-0000-0000-000000000222',
-    NULL,NULL,900);
+    NULL,NULL,900,repeat('R',64));
 SELECT NOT EXISTS (SELECT 1 FROM public.northstar_audit_export_lease_open(
          '00000000-0000-0000-0000-000000000012','00000000-0000-0000-0000-000000000224',
-         '2026-01-02','2026-01-01',900))
+         '2026-01-02','2026-01-01',900,repeat('R',64)))
    AND NOT EXISTS (SELECT 1 FROM public.northstar_audit_export_lease_open(
          '00000000-0000-0000-0000-000000000209','00000000-0000-0000-0000-000000000224',
-         NULL,NULL,900))
+         NULL,NULL,900,repeat('R',64)))
    AND (SELECT pg_catalog.count(*)=2 FROM public.governance_export_leases
          WHERE id IN ('00000000-0000-0000-0000-000000000221',
                       '00000000-0000-0000-0000-000000000222',
@@ -6735,6 +6746,89 @@ PSQL
 )
 [[ "$governance_export_lease_walk_ok" == $'t\nt\nt\nt\nt\nt\nt' ]] \
   || fail "0210 runtime export lease capabilities misbehaved: $governance_export_lease_walk_ok"
+
+# Migration 0236: the REST administrator and owner capabilities take the
+# caller's API session bearer. Runtime can execute the ten new identities but
+# not the private binding helper; the actor-only identities are gone. Every
+# probe runs as runtime inside BEGIN ... ROLLBACK.
+admin_session_binding_acl_ok=$(control_psql --dbname="$database_name" \
+  --tuples-only --no-align <<'PSQL'
+SELECT pg_catalog.count(*)=11
+   AND pg_catalog.bool_and(
+     routine.prosecdef
+     AND pg_catalog.pg_get_userbyid(routine.proowner)='northstar_migrator'
+     AND routine.proconfig=ARRAY['search_path=pg_catalog, public, pg_temp']::pg_catalog.text[]
+     AND routine.provolatile='v'
+     AND pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
+         =(routine.proname<>'northstar_api_session_bind_actor')
+     AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
+     AND NOT EXISTS (
+       SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
+        WHERE acl.grantee=0 OR (acl.grantee<>routine.proowner AND NOT (
+          pg_catalog.pg_get_userbyid(acl.grantee)='northstar_runtime'
+          AND routine.proname<>'northstar_api_session_bind_actor'
+          AND acl.privilege_type='EXECUTE' AND NOT acl.is_grantable
+        ))
+     ))
+   AND pg_catalog.to_regprocedure('public.northstar_legal_hold_create(uuid,uuid,text,text,text,uuid,text[],uuid[])') IS NULL
+   AND pg_catalog.to_regprocedure('public.northstar_release_legal_hold(uuid,uuid,text,uuid)') IS NULL
+   AND pg_catalog.to_regprocedure('public.northstar_lock_legal_hold_export(uuid,uuid,bool)') IS NULL
+   AND pg_catalog.to_regprocedure('public.northstar_governance_export_lease_lock(uuid,uuid,text)') IS NULL
+   AND pg_catalog.to_regprocedure('public.northstar_audit_export_lease_open(uuid,uuid,timestamptz,timestamptz,int4)') IS NULL
+   AND pg_catalog.to_regprocedure('public.northstar_legal_hold_export_lease_open(uuid,uuid,uuid,int4)') IS NULL
+   AND pg_catalog.to_regprocedure('public.northstar_governance_export_lease_complete(uuid,uuid,text)') IS NULL
+   AND pg_catalog.to_regprocedure('public.northstar_offline_messages_clear(uuid)') IS NULL
+   AND pg_catalog.to_regprocedure('public.northstar_muc_retention_policy_apply(uuid,uuid,int4,int8)') IS NULL
+   AND pg_catalog.to_regprocedure('public.northstar_user_retention_policy_apply(uuid,uuid,int4,int4,int4,int8,int8,int8)') IS NULL
+  FROM pg_catalog.pg_proc routine
+ WHERE routine.oid IN (
+   'public.northstar_api_session_bind_actor(uuid,text,bool)'::pg_catalog.regprocedure,
+   'public.northstar_legal_hold_create(uuid,uuid,text,text,text,uuid,text[],uuid[],text)'::pg_catalog.regprocedure,
+   'public.northstar_release_legal_hold(uuid,uuid,text,uuid,text)'::pg_catalog.regprocedure,
+   'public.northstar_lock_legal_hold_export(uuid,uuid,bool,text)'::pg_catalog.regprocedure,
+   'public.northstar_governance_export_lease_lock(uuid,uuid,text,text)'::pg_catalog.regprocedure,
+   'public.northstar_audit_export_lease_open(uuid,uuid,timestamptz,timestamptz,int4,text)'::pg_catalog.regprocedure,
+   'public.northstar_legal_hold_export_lease_open(uuid,uuid,uuid,int4,text)'::pg_catalog.regprocedure,
+   'public.northstar_governance_export_lease_complete(uuid,uuid,text,text)'::pg_catalog.regprocedure,
+   'public.northstar_offline_messages_clear(uuid,text)'::pg_catalog.regprocedure,
+   'public.northstar_muc_retention_policy_apply(uuid,uuid,int4,int8,text)'::pg_catalog.regprocedure,
+   'public.northstar_user_retention_policy_apply(uuid,uuid,int4,int4,int4,int8,int8,int8,text)'::pg_catalog.regprocedure);
+PSQL
+)
+[[ "$admin_session_binding_acl_ok" == 't' ]] \
+  || fail '0236 bearer-bound capabilities are not pinned definers, the helper is not private, or an actor-only identity survives'
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime direct API session binding helper' \
+  "SELECT public.northstar_api_session_bind_actor('00000000-0000-0000-0000-000000000012',repeat('R',64),TRUE)"
+# The administrator's id with a made-up bearer, with the digest the runtime
+# can read, or with no bearer acts for no one; the real bearer does.
+admin_session_binding_walk_ok=$(psql_as "$runtime_role" "$runtime_password" \
+  --quiet --tuples-only --no-align <<'PSQL'
+BEGIN;
+SELECT authorized IS FALSE AND removed=0
+  FROM public.northstar_offline_messages_clear(
+    '00000000-0000-0000-0000-000000000012',repeat('A',64));
+SELECT authorized IS FALSE
+  FROM public.northstar_offline_messages_clear(
+    '00000000-0000-0000-0000-000000000012',
+    (SELECT pg_catalog.encode(session.token_hash,'hex') FROM public.api_sessions session
+      WHERE session.id='00000000-0000-0000-0000-000000000236'));
+SELECT authorized IS FALSE
+  FROM public.northstar_offline_messages_clear('00000000-0000-0000-0000-000000000012',NULL);
+SELECT outcome='forbidden' FROM public.northstar_user_retention_policy_apply(
+         '00000000-0000-0000-0000-000000000012','00000000-0000-0000-0000-000000000012',
+         30,NULL,NULL,0,0,0,repeat('A',64));
+SELECT authorized
+  FROM public.northstar_offline_messages_clear(
+    '00000000-0000-0000-0000-000000000012',repeat('R',64));
+SELECT NOT EXISTS (SELECT 1 FROM public.offline_messages);
+ROLLBACK;
+PSQL
+)
+[[ "$admin_session_binding_walk_ok" == $'t\nt\nt\nt\nt\nt' ]] \
+  || fail '0236 a capability acted without the administrator'"'"'s own live API session bearer'
 
 # Migration 0216: runtime keeps SELECT on api_operation_journal,
 # api_operation_kinds and api_operation_targets and enqueues, claims, leases,

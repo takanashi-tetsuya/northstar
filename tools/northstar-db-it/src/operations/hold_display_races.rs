@@ -150,6 +150,7 @@ impl Archive {
 struct Fixture {
     pool: PgPool,
     admin: Uuid,
+    admin_bearer: String,
     user: Uuid,
     room: Uuid,
     room_epoch: Uuid,
@@ -218,9 +219,13 @@ impl Fixture {
         )
         .bind(muc).bind(room).bind(&full).bind(ROOM_ORIGINAL).bind(&bare)
         .execute(&pool).await.unwrap();
+        let admin_bearer = northstar_auth_postgres::users::create_api_session(&pool, admin, 1)
+            .await
+            .unwrap();
         Self {
             pool,
             admin,
+            admin_bearer,
             user,
             room,
             room_epoch,
@@ -252,6 +257,7 @@ impl Fixture {
         create_legal_hold_in_tx(
             tx,
             self.admin,
+            &self.admin_bearer,
             &CreateLegalHold {
                 id,
                 title: "display fixture",
@@ -278,6 +284,7 @@ impl Fixture {
         release_legal_hold_in_tx(
             &mut tx,
             self.admin,
+            &self.admin_bearer,
             hold,
             "fixture complete",
             Uuid::new_v4(),
@@ -297,6 +304,7 @@ impl Fixture {
         let export = export_legal_hold_page_in_tx(
             &mut tx,
             self.admin,
+            &self.admin_bearer,
             hold,
             max,
             Uuid::new_v4(),

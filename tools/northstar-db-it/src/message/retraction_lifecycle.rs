@@ -606,6 +606,7 @@ async fn retraction_leaves_held_archive_and_offline_evidence() -> Result<()> {
     let pool = &fixture.pool;
     let pair = accounts(pool).await?;
     let admin = account(pool, "admin", true).await?;
+    let admin_bearer = northstar_auth_postgres::users::create_api_session(pool, admin, 1).await?;
     let held_archive = admit_original(pool, pair, "held-archive", true).await?[1];
     let held_spool = admit_original(pool, pair, "held-spool", true).await?[1];
     let unheld = admit_original(pool, pair, "unheld", true).await?[1];
@@ -613,6 +614,7 @@ async fn retraction_leaves_held_archive_and_offline_evidence() -> Result<()> {
     create_legal_hold_in_tx(
         &mut tx,
         admin,
+        &admin_bearer,
         &CreateLegalHold {
             id: Uuid::new_v4(),
             title: "Preserve originals",

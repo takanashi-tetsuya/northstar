@@ -841,11 +841,15 @@ async fn offline_retention_and_admin_clear_respect_sm_and_bosh_owners() {
         2
     );
 
+    let bearer = northstar_auth_postgres::users::create_api_session(&pool, user, 1)
+        .await
+        .unwrap();
     let mut clear = pool.begin().await.unwrap();
-    let error =
-        northstar_workflows::admin_accounts::clear_offline_messages_in_tx(&mut clear, user, None)
-            .await
-            .unwrap_err();
+    let error = northstar_workflows::admin_accounts::clear_offline_messages_in_tx(
+        &mut clear, user, &bearer, None,
+    )
+    .await
+    .unwrap_err();
     assert!(error
         .downcast_ref::<northstar_workflows::admin_accounts::OfflineMessagesTransportOwned>()
         .is_some());
@@ -875,10 +879,14 @@ async fn offline_retention_and_admin_clear_respect_sm_and_bosh_owners() {
     );
     // Only an enabled administrator may clear the queue.
     let mut refused = pool.begin().await.unwrap();
-    let error =
-        northstar_workflows::admin_accounts::clear_offline_messages_in_tx(&mut refused, user, None)
-            .await
-            .expect_err("a non-administrator must not clear the queue");
+    let error = northstar_workflows::admin_accounts::clear_offline_messages_in_tx(
+        &mut refused,
+        user,
+        &bearer,
+        None,
+    )
+    .await
+    .expect_err("a non-administrator must not clear the queue");
     assert!(error.is::<northstar_workflows::admin_accounts::OfflineMessagesClearForbidden>());
     refused.rollback().await.unwrap();
     sqlx::query("UPDATE users SET is_admin=TRUE WHERE id=$1")
@@ -888,9 +896,11 @@ async fn offline_retention_and_admin_clear_respect_sm_and_bosh_owners() {
         .unwrap();
     let mut clear = pool.begin().await.unwrap();
     assert_eq!(
-        northstar_workflows::admin_accounts::clear_offline_messages_in_tx(&mut clear, user, None)
-            .await
-            .unwrap(),
+        northstar_workflows::admin_accounts::clear_offline_messages_in_tx(
+            &mut clear, user, &bearer, None
+        )
+        .await
+        .unwrap(),
         1
     );
     clear.commit().await.unwrap();

@@ -130,6 +130,7 @@ MIGRATIONS = {
     "0233": ROOT / "migrations/0233_mix_pam_membership_capabilities.sql",
     "0234": ROOT / "migrations/0234_mix_pam_operation_capabilities.sql",
     "0235": ROOT / "migrations/0235_pubsub_node_subscription_limit.sql",
+    "0236": ROOT / "migrations/0236_admin_session_bearer_binding.sql",
     "0189": ROOT / "migrations/0189_admin_service_message_claim_purge_index.sql",
 }
 
@@ -230,26 +231,49 @@ RESECURED_BY_MIGRATION = {
     },
 }
 
-# A later migration may DROP an identity a migration introduced. Its loop
-# still pins the original identity; the canonical manifest no longer lists it.
-# Each entry names the dropping migration, which must contain the exact DROP.
+# A later migration may DROP an identity a migration introduced (or
+# re-pinned). Its loop still pins the original identity; the canonical
+# manifest no longer lists it. Each entry names the dropping migration, which
+# must contain the exact DROP.
 RETIRED_BY_LATER_MIGRATION = {
-    "0197": ("0201", {"northstar_offline_messages_clear()"}),
-    "0198": (
+    "0197": [("0201", {"northstar_offline_messages_clear()"})],
+    "0198": [(
         "0201",
         {
             "northstar_personal_archive_lock_original(uuid,uuid)",
             "northstar_personal_archive_replace_display(uuid,uuid,text,text)",
         },
-    ),
-    "0200": (
+    )],
+    "0200": [(
         "0201",
         {
             "northstar_personal_archive_lock_table_share()",
             "northstar_offline_messages_lock_table_share()",
             "northstar_audit_log_lock_table_share()",
         },
-    ),
+    )],
+    # Migration 0236 binds the REST administrator and owner capabilities to
+    # the caller's API session bearer and drops the actor-only identities.
+    "0161": [("0236", {"northstar_lock_legal_hold_export(uuid,uuid,bool)"})],
+    "0201": [("0236", {"northstar_offline_messages_clear(uuid)"})],
+    "0202": [("0236", {"northstar_muc_retention_policy_apply(uuid,uuid,int4,int8)"})],
+    "0209": [(
+        "0236",
+        {
+            "northstar_user_retention_policy_apply(uuid,uuid,int4,int4,int4,int8,int8,int8)",
+            "northstar_legal_hold_create(uuid,uuid,text,text,text,uuid,text[],uuid[])",
+        },
+    )],
+    "0210": [(
+        "0236",
+        {
+            "northstar_user_retention_policy_apply(uuid,uuid,int4,int4,int4,int8,int8,int8)",
+            "northstar_governance_export_lease_lock(uuid,uuid,text)",
+            "northstar_audit_export_lease_open(uuid,uuid,timestamptz,timestamptz,int4)",
+            "northstar_legal_hold_export_lease_open(uuid,uuid,uuid,int4)",
+            "northstar_governance_export_lease_complete(uuid,uuid,text)",
+        },
+    )],
 }
 
 # A replacement migration may preserve a callable identity while changing its
@@ -265,7 +289,7 @@ REPLACEMENT_HARDENING_SUCCESSORS = {
 
 ROW = re.compile(
     r"^\s*\('([^']+\([^']*\))','(runtime|storage|command|private)',"
-    r"'(baseline-0111|0112|0113|0114|0126|0127|0128|0131|0144|0145|0146|0149|0150|0151|0153|0154|0155|0156|0157|0161|0162|0170|0171|0173|0174|0175|0176|0177|0178|0179|0180|0181|0182|0183|0184|0185|0187|0188|0193|0194|0196|0197|0198|0200|0201|0202|0203|0204|0206|0208|0209|0210|0211|0212|0213|0214|0215|0216|0217|0218|0219|0220|0221|0222|0223|0224|0225|0226|0227|0228|0229|0230|0231|0232|0233|0234)'\)[,;]\s*$",
+    r"'(baseline-0111|0112|0113|0114|0126|0127|0128|0131|0144|0145|0146|0149|0150|0151|0153|0154|0155|0156|0157|0161|0162|0170|0171|0173|0174|0175|0176|0177|0178|0179|0180|0181|0182|0183|0184|0185|0187|0188|0193|0194|0196|0197|0198|0200|0201|0202|0203|0204|0206|0208|0209|0210|0211|0212|0213|0214|0215|0216|0217|0218|0219|0220|0221|0222|0223|0224|0225|0226|0227|0228|0229|0230|0231|0232|0233|0234|0236)'\)[,;]\s*$",
     re.MULTILINE,
 )
 RELATION_ROW = re.compile(
@@ -1097,7 +1121,7 @@ by_workload = {
 }
 by_origin = {
     origin: {signature for signature, _, row_origin in rows if row_origin == origin}
-    for origin in ("baseline-0111", "0112", "0113", "0114", "0126", "0127", "0128", "0131", "0144", "0145", "0146", "0149", "0150", "0151", "0153", "0154", "0155", "0156", "0157", "0161", "0162", "0170", "0171", "0173", "0174", "0175", "0176", "0177", "0178", "0179", "0180", "0181", "0182", "0183", "0184", "0185", "0187", "0188", "0193", "0194", "0196", "0197", "0198", "0200", "0201", "0202", "0203", "0204", "0206", "0208", "0209", "0210", "0211", "0212", "0213", "0214", "0215", "0216", "0217", "0218", "0219", "0220", "0221", "0222", "0223", "0224", "0225", "0226", "0227", "0228", "0229", "0230", "0231", "0232", "0233", "0234")
+    for origin in ("baseline-0111", "0112", "0113", "0114", "0126", "0127", "0128", "0131", "0144", "0145", "0146", "0149", "0150", "0151", "0153", "0154", "0155", "0156", "0157", "0161", "0162", "0170", "0171", "0173", "0174", "0175", "0176", "0177", "0178", "0179", "0180", "0181", "0182", "0183", "0184", "0185", "0187", "0188", "0193", "0194", "0196", "0197", "0198", "0200", "0201", "0202", "0203", "0204", "0206", "0208", "0209", "0210", "0211", "0212", "0213", "0214", "0215", "0216", "0217", "0218", "0219", "0220", "0221", "0222", "0223", "0224", "0225", "0226", "0227", "0228", "0229", "0230", "0231", "0232", "0233", "0234", "0236")
 }
 
 # The table's CHECK constraint is what a live database enforces, so it must
@@ -1118,13 +1142,8 @@ require_exact(
 )
 if "northstar_session_recovery_retention(uuid,timestamptz)" not in by_workload["runtime"]:
     fail("SM retention classifier must remain in the runtime capability partition")
-require_exact(
-    "legal hold export lock capability introduction",
-    by_origin["0161"],
-    {"northstar_lock_legal_hold_export(uuid,uuid,bool)"},
-)
-if "northstar_lock_legal_hold_export(uuid,uuid,bool)" not in by_workload["runtime"]:
-    fail("legal hold export lock must remain in the runtime capability partition")
+# Migration 0236 replaced the 0161 identity with a bearer-bound one.
+require_exact("legal hold export lock capability introduction", by_origin["0161"], set())
 USER_ROW_LOCK_CAPABILITIES = {
     "northstar_lock_user_rows_key_share(uuid[])",
     "northstar_lock_user_rows_share(uuid[])",
@@ -1467,7 +1486,6 @@ if not TABLE_LOCK_CAPABILITIES <= by_workload["runtime"]:
 # administrator-checked identities, and merges the archive display lock,
 # overlay and rewrite into one capability.
 MESSAGE_TIGHTENING_CAPABILITIES = {
-    "northstar_offline_messages_clear(uuid)",
     "northstar_personal_archive_lock_table_share(uuid)",
     "northstar_offline_messages_lock_table_share(uuid)",
     "northstar_audit_log_lock_table_share(uuid)",
@@ -1530,7 +1548,6 @@ MUC_CAPABILITIES = {
     "northstar_muc_archive_lock_record(uuid)",
     "northstar_muc_archive_lock_table_row_exclusive()",
     "northstar_muc_archive_lock_table_share(uuid)",
-    "northstar_muc_retention_policy_apply(uuid,uuid,int4,int8)",
     "northstar_muc_destroy_intent_record(text,text,uuid)",
     "northstar_muc_destroy_intent_lock(text,text,uuid)",
     "northstar_muc_destroy_intent_remove(uuid)",
@@ -1666,33 +1683,38 @@ if not ABUSE_REPORT_CAPABILITIES - ABUSE_REPORT_PRIVATE <= by_workload["runtime"
 # Migration 0209: governance slice one.  Runtime keeps SELECT on
 # user_retention_policies, legal_holds and the six legal hold target tables
 # and writes them only through these capabilities.
-LEGAL_HOLD_RETENTION_CAPABILITIES = {
-    "northstar_user_retention_policy_apply(uuid,uuid,int4,int4,int4,int8,int8,int8)",
-    "northstar_legal_hold_create(uuid,uuid,text,text,text,uuid,text[],uuid[])",
-}
-require_exact(
-    "legal hold and retention capability introduction",
-    by_origin["0209"],
-    LEGAL_HOLD_RETENTION_CAPABILITIES,
-)
-if not LEGAL_HOLD_RETENTION_CAPABILITIES <= by_workload["runtime"]:
-    fail("legal hold and retention capabilities must remain in the runtime capability partition")
+# Migration 0236 replaced both 0209 identities with bearer-bound ones.
+require_exact("legal hold and retention capability introduction", by_origin["0209"], set())
 # Migration 0210: governance slice two.  Runtime keeps SELECT on
 # governance_export_leases and legal_hold_export_display_cutoffs and opens,
 # locks and completes leases only through these capabilities.
-GOVERNANCE_EXPORT_LEASE_CAPABILITIES = {
-    "northstar_governance_export_lease_lock(uuid,uuid,text)",
-    "northstar_audit_export_lease_open(uuid,uuid,timestamptz,timestamptz,int4)",
-    "northstar_legal_hold_export_lease_open(uuid,uuid,uuid,int4)",
-    "northstar_governance_export_lease_complete(uuid,uuid,text)",
+# Migration 0236 replaced the four 0210 identities with bearer-bound ones.
+require_exact("governance export lease capability introduction", by_origin["0210"], set())
+# Migration 0236: the REST administrator and owner capabilities take the
+# caller's API session bearer. The private helper hashes it, locks the actor
+# FOR KEY SHARE and the matching live session FOR SHARE.
+ADMIN_SESSION_BINDING_PRIVATE = {"northstar_api_session_bind_actor(uuid,text,bool)"}
+ADMIN_SESSION_BINDING_CAPABILITIES = ADMIN_SESSION_BINDING_PRIVATE | {
+    "northstar_legal_hold_create(uuid,uuid,text,text,text,uuid,text[],uuid[],text)",
+    "northstar_release_legal_hold(uuid,uuid,text,uuid,text)",
+    "northstar_lock_legal_hold_export(uuid,uuid,bool,text)",
+    "northstar_governance_export_lease_lock(uuid,uuid,text,text)",
+    "northstar_audit_export_lease_open(uuid,uuid,timestamptz,timestamptz,int4,text)",
+    "northstar_legal_hold_export_lease_open(uuid,uuid,uuid,int4,text)",
+    "northstar_governance_export_lease_complete(uuid,uuid,text,text)",
+    "northstar_offline_messages_clear(uuid,text)",
+    "northstar_muc_retention_policy_apply(uuid,uuid,int4,int8,text)",
+    "northstar_user_retention_policy_apply(uuid,uuid,int4,int4,int4,int8,int8,int8,text)",
 }
 require_exact(
-    "governance export lease capability introduction",
-    by_origin["0210"],
-    GOVERNANCE_EXPORT_LEASE_CAPABILITIES,
+    "administrator session binding capability introduction",
+    by_origin["0236"],
+    ADMIN_SESSION_BINDING_CAPABILITIES,
 )
-if not GOVERNANCE_EXPORT_LEASE_CAPABILITIES <= by_workload["runtime"]:
-    fail("governance export lease capabilities must remain in the runtime capability partition")
+if not ADMIN_SESSION_BINDING_PRIVATE <= by_workload["private"]:
+    fail("the API session binding helper must remain private")
+if not ADMIN_SESSION_BINDING_CAPABILITIES - ADMIN_SESSION_BINDING_PRIVATE <= by_workload["runtime"]:
+    fail("administrator session binding capabilities must remain in the runtime capability partition")
 # Migration 0211: MIX slice one.  Runtime keeps SELECT on mix_channels,
 # mix_channel_roles, mix_allowed, mix_banned, mix_invitations and
 # mix_muc_mirrors and writes or locks them only through these capabilities.
@@ -2864,14 +2886,8 @@ for origin, migration in MIGRATIONS.items():
         )
     _start, migration_signatures = candidates[0]
     resecured = RESECURED_BY_MIGRATION.get(origin, set())
-    if not resecured <= manifest_signature_set:
-        fail(
-            f"{migration.name} resecures identities outside the canonical manifest: "
-            f"{sorted(resecured-manifest_signature_set)}"
-        )
     retired: set[str] = set()
-    if origin in RETIRED_BY_LATER_MIGRATION:
-        dropping_origin, retired = RETIRED_BY_LATER_MIGRATION[origin]
+    for dropping_origin, retired_there in RETIRED_BY_LATER_MIGRATION.get(origin, []):
         if int(dropping_origin) <= int(origin) or dropping_origin not in MIGRATIONS:
             fail(f"{migration.name} retirement names an invalid migration {dropping_origin}")
         dropped_there = {
@@ -2879,16 +2895,22 @@ for origin, migration in MIGRATIONS.items():
             for signature, kind, _ in normalized_dropped_routines(read(MIGRATIONS[dropping_origin]))
             if kind == "function"
         }
-        if not retired <= dropped_there:
+        if not retired_there <= dropped_there:
             fail(
                 f"{migration.name} retired identities lack an exact DROP in "
-                f"{dropping_origin}: {sorted(retired - dropped_there)}"
+                f"{dropping_origin}: {sorted(retired_there - dropped_there)}"
             )
-        if retired & manifest_signature_set:
+        if retired_there & manifest_signature_set:
             fail(
                 f"{migration.name} retired identities remain in the manifest: "
-                f"{sorted(retired & manifest_signature_set)}"
+                f"{sorted(retired_there & manifest_signature_set)}"
             )
+        retired |= retired_there
+    if not resecured - retired <= manifest_signature_set:
+        fail(
+            f"{migration.name} resecures identities outside the canonical manifest: "
+            f"{sorted(resecured-retired-manifest_signature_set)}"
+        )
     require_exact(
         f"{migration.name} security loop",
         migration_signatures,

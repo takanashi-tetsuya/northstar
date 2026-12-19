@@ -47,6 +47,7 @@ pub use northstar_operations_application::retention_policy::{
 pub async fn set_user_retention_policy_in_tx(
     tx: &mut Transaction<'_, Postgres>,
     actor_id: Uuid,
+    session_token: &str,
     user_id: Uuid,
     requested: UserRetentionPolicy,
     limits: RetentionPolicyLimits,
@@ -68,11 +69,12 @@ pub async fn set_user_retention_policy_in_tx(
     }
     // Migration 0209: the capability locks both accounts FOR KEY SHARE and
     // the old policy FOR UPDATE, rechecks the floors, the ceiling and the
-    // administrator rule, and writes or clears the policy.
+    // administrator rule, and writes or clears the policy. Migration 0236:
+    // it acts only for the account holding `session_token`.
     let row = sqlx::query(
         "SELECT outcome,previous_personal_mam_days,previous_offline_message_days,
                 previous_moderation_evidence_days
-           FROM northstar_user_retention_policy_apply($1,$2,$3,$4,$5,$6,$7,$8)",
+           FROM northstar_user_retention_policy_apply($1,$2,$3,$4,$5,$6,$7,$8,$9)",
     )
     .bind(actor_id)
     .bind(user_id)
@@ -82,6 +84,7 @@ pub async fn set_user_retention_policy_in_tx(
     .bind(limits.personal_mam_days)
     .bind(limits.offline_message_days)
     .bind(limits.moderation_evidence_days)
+    .bind(session_token)
     .fetch_optional(&mut **tx)
     .await
     .map_err(|error| RetentionPolicyError::Internal(error.into()))?
@@ -173,6 +176,7 @@ pub async fn muc_retention_policy_authorized_in_tx(
 pub async fn set_muc_retention_policy_in_tx(
     tx: &mut Transaction<'_, Postgres>,
     actor_id: Uuid,
+    session_token: &str,
     room_id: Uuid,
     requested_days: Option<i32>,
     global_days: i64,
@@ -185,13 +189,15 @@ pub async fn set_muc_retention_policy_in_tx(
     // and a secondary owner affiliation (SHARE) and the policy (UPDATE), in
     // that order, keeps that authority stable until the policy and its replay
     // response commit, and lets only an administrator lengthen the period.
+    // Migration 0236: it acts only for the account holding `session_token`.
     let applied = sqlx::query(
-        "SELECT outcome,previous_days FROM northstar_muc_retention_policy_apply($1,$2,$3,$4)",
+        "SELECT outcome,previous_days FROM northstar_muc_retention_policy_apply($1,$2,$3,$4,$5)",
     )
     .bind(actor_id)
     .bind(room_id)
     .bind(requested_days)
     .bind(global_days)
+    .bind(session_token)
     .fetch_optional(&mut **tx)
     .await
     .map_err(|error| RetentionPolicyError::Internal(error.into()))?

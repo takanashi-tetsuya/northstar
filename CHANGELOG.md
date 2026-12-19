@@ -726,6 +726,14 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   server now answers a subscription to a full node with the same limit error
   as the per-account limit; a subscriber that already holds a live
   subscription can still resubscribe. Upgrade every node together.
+- Bind the REST administrator and account-owner database capabilities to the
+  caller's own API session bearer (migration 0236). Creating and releasing a
+  legal hold, the four governance export lease steps, the legal hold export
+  lock, clearing the offline queue and changing a room or account retention
+  policy now hash the presented bearer and lock the actor's account and live
+  session until commit, so arbitrary runtime SQL can no longer act in an
+  administrator's name with only their id. The previous actor-only database
+  signatures are dropped. Upgrade every node together.
 - Move the MIX delivery queue (events, recipient sequences, the capacity
   ledger, dead letters and remote-node hand-off fences) behind database
   capabilities (migration 0230). The outbox limits are checked under the same

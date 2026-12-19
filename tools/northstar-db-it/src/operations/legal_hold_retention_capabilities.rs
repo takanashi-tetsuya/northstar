@@ -25,6 +25,9 @@ async fn account(connection: &mut PgConnection, prefix: &str, admin: bool, disab
     .execute(&mut *connection)
     .await
     .unwrap();
+    // Migration 0236: the REST capabilities also need one of the account's
+    // own live API sessions; every fixture account gets one.
+    crate::support::issue_fixture_session(&mut *connection, id).await;
     id
 }
 
@@ -53,7 +56,8 @@ async fn apply(
     sqlx::query(
         "SELECT outcome,previous_personal_mam_days,previous_offline_message_days,
                 previous_moderation_evidence_days
-           FROM northstar_user_retention_policy_apply($1,$2,$3,$4,$5,$6,$7,$8)",
+           FROM northstar_user_retention_policy_apply($1,$2,$3,$4,$5,$6,$7,$8,
+                                                      repeat(replace($1::text,'-',''),2))",
     )
     .bind(actor)
     .bind(user)
@@ -108,15 +112,18 @@ async fn create_hold(
     targets: &[(&str, Uuid)],
 ) -> Result<Option<String>, sqlx::Error> {
     let (kinds, ids): (Vec<&str>, Vec<Uuid>) = targets.iter().copied().unzip();
-    sqlx::query_scalar("SELECT northstar_legal_hold_create($1,$2,$3,'ref-1','reason',$4,$5,$6)")
-        .bind(actor)
-        .bind(hold)
-        .bind(title)
-        .bind(request)
-        .bind(&kinds)
-        .bind(&ids)
-        .fetch_one(&mut *connection)
-        .await
+    sqlx::query_scalar(
+        "SELECT northstar_legal_hold_create($1,$2,$3,'ref-1','reason',$4,$5,$6,
+         repeat(replace($1::text,'-',''),2))",
+    )
+    .bind(actor)
+    .bind(hold)
+    .bind(title)
+    .bind(request)
+    .bind(&kinds)
+    .bind(&ids)
+    .fetch_one(&mut *connection)
+    .await
 }
 
 async fn hold_exists(connection: &mut PgConnection, hold: Uuid) -> bool {
@@ -268,7 +275,8 @@ async fn legal_hold_create_is_admin_only_and_writes_every_target_or_none() {
     }
     let mismatched: Option<String> = sqlx::query_scalar(
         "SELECT northstar_legal_hold_create($1,$2,'t','r','r',$3,
-                ARRAY['personal_archive','personal_archive_owner'],ARRAY[$4]::uuid[])",
+                ARRAY['personal_archive','personal_archive_owner'],ARRAY[$4]::uuid[],
+                repeat(replace($1::text,'-',''),2))",
     )
     .bind(admin)
     .bind(Uuid::new_v4())
@@ -394,7 +402,8 @@ async fn user_retention_policy_apply_waits_for_a_concurrent_change_of_the_same_a
             .await
             .unwrap();
         let error = sqlx::query(
-            "SELECT outcome FROM northstar_user_retention_policy_apply($1,$1,30,NULL,NULL,0,0,0)",
+            "SELECT outcome FROM northstar_user_retention_policy_apply($1,$1,30,NULL,NULL,0,0,0,
+             repeat(replace($1::text,'-',''),2))",
         )
         .bind(owner)
         .fetch_optional(&mut *second)

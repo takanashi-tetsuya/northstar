@@ -72,7 +72,8 @@
   以 migration 0230 把 MIX 投遞佇列的五張表移到 12 個 capability，runtime 只保留 `SELECT`（5.75）。S80
   以 migration 0231 把 MIX 的 business intent、聯邦 IQ 結果與來源撤回三張表移到 7 個 capability，runtime 只保留 `SELECT`（5.76）。S81
   以 migration 0233 把 MIX PAM 的成員投影與訂閱兩張表移到 10 個 capability，runtime 只保留 `SELECT`（5.77）。S82
-  以 migration 0234 把 MIX PAM 操作日誌移到 11 個 capability，runtime 只保留 `SELECT`（5.78）。
+  以 migration 0234 把 MIX PAM 操作日誌移到 11 個 capability，runtime 只保留 `SELECT`（5.78）。S84
+  以 migration 0236 把由 REST 進入的十個管理員與擁有者 capability 綁定到呼叫端自己的 API session bearer（5.80）。
 - 語義退出：C1（PubSub/PEP）16 項發現全部關閉（S44 的 8 項、S46 的 8 項），C2（Archive/MAM）15 項
   全部關閉：S45 修正 10 項、C2-12（良性競態）以測試固定並維持現狀，S47 依使用者的產品決策實作其餘 4 項（C2-08、09、10、
   13）。聯邦 MUC MAM 統一格式的對端互通證據留在 K 的 `EXT-FEDERATION`。D 從 room 開始：S48 審計 C3（MUC）與 C4
@@ -84,12 +85,12 @@
   （C13，5 項）並關閉（5.50），federation 完成。S55 審計 upload 的寫入權威（C14，7 項）與清理（C15，3 項）並關閉
   （5.51），upload 完成。S56 審計 abuse（C16，4 項）與 operations（C17，5 項）並關閉（5.52；C16-03、C16-04、C17-05
   只寫入文件），abuse 與 operations 完成，5.4 的上下文審計全部完成。
-- workspace 測試 4,535 個（S79、S80、S81、S82），其中 853 個是 ignored 測試，需要 PostgreSQL、Redis 或其他專用環境，
-  由 CI 的專用腳本執行（其中 714 個在 `northstar-db-it`，包括 6 個不在 CI 執行的按需量測情境）。
-- Cargo.lock 485 個套件；migration 到 `0234`；`cargo audit` 忽略 RUSTSEC-2026-0459（SQLx 的 `libsqlite3-sys` 升到 ≥ 0.39
+- workspace 測試 4,569 個（S79–S84），其中 858 個是 ignored 測試，需要 PostgreSQL、Redis 或其他專用環境，
+  由 CI 的專用腳本執行（其中 719 個在 `northstar-db-it`，包括 6 個不在 CI 執行的按需量測情境）。
+- Cargo.lock 485 個套件；migration 到 `0236`；`cargo audit` 忽略 RUSTSEC-2026-0459（SQLx 的 `libsqlite3-sys` 升到 ≥ 0.39
   前保留）、RUSTSEC-2026-0543 與 RUSTSEC-2026-0542（`object_store` 經 chrono／humantime 引入，`cargo deny` 有相同例外）。
 
-## 3. 已完成的任務（S0–S83）
+## 3. 已完成的任務（S0–S84）
 
 細節見工程結構藍圖第 5 節的階段表與各盤點小節。
 
@@ -142,6 +143,7 @@
 | S81 | G 的 MIX 第五片之一（migration 0233）：`mix_pam_memberships` 與 `mix_pam_subscriptions` 改經 10 個 capability，runtime 只保留 `SELECT`；遠端加入與離開在帳號容量鎖與每成員 advisory lock 下開始，完成與回滾只經帶有請求 id 的待處理 PAM 操作，本機頻道成員複製參與者的暱稱與節點；操作日誌的先前狀態、節點驗證與暱稱準備仍在 runtime |
 | S82 | G 的 MIX 第五片之二（migration 0234）：`mix_pam_operations` 改經 11 個 capability，runtime 只保留 `SELECT`；操作只在成員已解決後轉為 terminal、過期限才進入對帳，結果租約固定 90 秒，重試以已儲存次數計數並在第 20 次轉入死信；回應 XML 與摘要仍在 runtime |
 | S83 | I 的 XML 構造審計範圍（`ARCH-XML`）：基線外 XML 生成點盤點，可改的改用 `XmlElement`，門禁擴大到全部生產檔並預設 0 預算，保留的專用序列化器加惡意輸入回歸測試；門禁仍是靜態啟發式 |
+| S84 | 管理員 actor 綁定第一片（migration 0236）：`northstar_legal_hold_create`、`northstar_release_legal_hold`、`northstar_lock_legal_hold_export`、四個治理匯出租約 capability、`northstar_offline_messages_clear` 與 MUC／帳號保存政策改為要求呼叫端提供該 actor 的 REST API session bearer；私有的 `northstar_api_session_bind_actor` 以 SHA-256 雜湊 bearer，`FOR KEY SHARE` 鎖 actor、`FOR SHARE` 鎖有效 session；舊的 actor-only 簽章刪除 | 5.80 |
 
 ## 4. 待辦總表
 
@@ -361,6 +363,7 @@ S79（5.75）完成 MIX 第四片（WP-934）：MIX 投遞佇列的五張表改�
 S80（5.76）完成 MIX 第四片之二（WP-935）：business intent、聯邦 IQ 結果與來源撤回改經 migration 0231 的 7 個 capability，runtime 只保留 `SELECT`；聯邦 IQ 結果的寫入在 capability 內重取每鍵 advisory lock，來源撤回要求兩把排他來源鎖；actor、請求摘要與回應內容仍由呼叫端傳入。
 S81（5.77）完成 MIX 第五片之一（WP-936）：PAM 成員投影與訂閱改經 migration 0233 的 10 個 capability，runtime 只保留 `SELECT`；加入與離開沿用 runtime 原本的帳號容量鎖與每成員 advisory lock，完成與回滾只經帶有請求 id 的待處理 PAM 操作；操作日誌記錄的先前狀態仍由呼叫端傳入。
 S82（5.78）完成 MIX 第五片之二（WP-937）：PAM 操作日誌改經 migration 0234 的 11 個 capability，runtime 只保留 `SELECT`，本任務列出的 MIX 表全部完成；重試次數以已儲存值計數，回應 XML 與摘要仍由呼叫端產生。
+S84（5.80）完成管理員 actor 綁定第一片（WP-971）：migration 0236 把由 REST 進入的十個管理員與擁有者 capability 綁定到呼叫端的 API session bearer，被入侵的 runtime 只知道管理員 UUID 已無法冒用；其餘 REST capability（邀請、審核、runtime 設定、手動對帳與只比對 bearer 摘要的三個）與 5 個 `SHARE` 屏障留待下一片，XEP-0133、C2S 與工作器的 actor 需要資料庫發給串流的會話憑證，見 `ARCH-DB-ROLE`。
 
 下一步（2026-12-16 範圍調整）：PubSub 核心兩片已完成；事件 outbox 5 張表、`s2s_outbox` 與 `s2s_outbox_enqueue_generation` 由名冊任務處理，
 叢集金鑰部署與節點實例（含歷史表）、`deployment_capacity_*` 4 張與 `admin_runtime_settings` 由治理任務處理；MIX 其餘的表、名冊／presence／封鎖／隱私、abuse／稽核與治理／API 冪等由並行任務處理。評估時列入候選工作：管理員專屬 capability 綁定 REST 管理員的 API session bearer（比照 0174 的 digest 驗證），並以 FOR KEY SHARE 鎖住 actor 列。每片最多約

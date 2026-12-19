@@ -170,6 +170,7 @@ impl RetentionPolicyRepository for PostgresRetentionPolicyRepository {
             northstar_operations_postgres::data_lifecycle::set_user_retention_policy_in_tx(
                 &mut tx,
                 user_id,
+                admission.session_token,
                 user_id,
                 requested,
                 limits,
@@ -200,6 +201,7 @@ impl RetentionPolicyRepository for PostgresRetentionPolicyRepository {
             northstar_operations_postgres::data_lifecycle::set_muc_retention_policy_in_tx(
                 &mut tx,
                 user_id,
+                admission.session_token,
                 room_id,
                 requested_days,
                 global_days,

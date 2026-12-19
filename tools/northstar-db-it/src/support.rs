@@ -108,3 +108,35 @@ pub(crate) async fn local_account(pool: &sqlx::PgPool, bare_jid: &str) -> uuid::
     }
     panic!("fixture account {username} vanished while it was created")
 }
+
+/// The fixture bearer of an account: its id in simple form, twice, which has
+/// the 64 alphanumeric characters of a real bearer.
+pub(crate) fn fixture_bearer(user: uuid::Uuid) -> String {
+    format!("{0}{0}", user.simple())
+}
+
+/// Give `user` a live one-hour API session whose bearer is
+/// `fixture_bearer(user)`. The fixture role owns the schema, so it writes
+/// the row directly; the digest is the runtime's `BearerDigest`. Migration
+/// 0236 binds the REST administrator and owner capabilities to such a bearer.
+pub(crate) async fn issue_fixture_session<'e, E>(executor: E, user: uuid::Uuid) -> String
+where
+    E: sqlx::PgExecutor<'e>,
+{
+    let bearer = fixture_bearer(user);
+    sqlx::query(
+        "INSERT INTO api_sessions(id,user_id,token_hash,expires_at)
+         VALUES($1,$2,$3,clock_timestamp()+interval '1 hour')",
+    )
+    .bind(uuid::Uuid::new_v4())
+    .bind(user)
+    .bind(
+        northstar_auth_core::api_session::BearerDigest::of(&bearer)
+            .as_bytes()
+            .as_slice(),
+    )
+    .execute(executor)
+    .await
+    .expect("insert a fixture API session");
+    bearer
+}

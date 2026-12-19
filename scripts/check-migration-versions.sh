@@ -3789,6 +3789,36 @@ if [ "$(grep -c '^CREATE OR REPLACE FUNCTION ' "$pubsub_node_subscription_limit_
 fi
 echo "migration 0235 makes PubSub self-subscription keep the node's 10,000-subscription limit"
 
+# Migration 0236 binds the REST administrator and account-owner capabilities
+# to the caller's own API session bearer.  A private helper hashes the bearer
+# like migration 0174, locks the actor FOR KEY SHARE and the live session FOR
+# SHARE.  It drops the ten actor-only identities and recreates each with a
+# trailing bearer argument; nothing else changes.
+admin_session_binding_migration="migrations/0236_admin_session_bearer_binding.sql"
+for required_fragment in \
+    "pg_catalog.sha256(pg_catalog.convert_to(presented_bearer, 'UTF8'))" \
+    'AND session.expires_at > pg_catalog.clock_timestamp()' \
+    'AND (account.is_admin OR NOT require_admin)' \
+    'DROP FUNCTION northstar_offline_messages_clear(UUID);' \
+    'DROP FUNCTION northstar_release_legal_hold(UUID, UUID, TEXT, UUID);' \
+    "'ALTER FUNCTION %I.%s SECURITY DEFINER SET search_path TO pg_catalog, %I, pg_temp'" \
+    "'REVOKE ALL ON FUNCTION %I.%s FROM PUBLIC'"
+do
+    if ! grep -Fq -- "$required_fragment" "$admin_session_binding_migration"; then
+        echo "migration 0236 is missing: $required_fragment" >&2
+        exit 1
+    fi
+done
+if [ "$(grep -c '^CREATE FUNCTION ' "$admin_session_binding_migration")" -ne 11 ] \
+    || [ "$(grep -c '^DROP FUNCTION ' "$admin_session_binding_migration")" -ne 10 ] \
+    || [ "$(grep -c 'northstar_api_session_bind_actor(requested_actor' "$admin_session_binding_migration")" -ne 10 ] \
+    || grep -q '^CREATE OR REPLACE FUNCTION ' "$admin_session_binding_migration" \
+    || grep -Eiq '^[[:space:]]*(GRANT|TRUNCATE|CREATE[[:space:]]+(TABLE|TRIGGER|INDEX))\b|ALTER[[:space:]]+TABLE\b' "$admin_session_binding_migration"; then
+    echo "migration 0236 must only bind the ten REST administrator capabilities to the API session bearer" >&2
+    exit 1
+fi
+echo "migration 0236 binds ten REST administrator and owner capabilities to the API session bearer"
+
 # Versions 0001-0013 form the published 0.1.0 baseline that predates the 0.2.0
 # development line. They are immutable: SQLx will reject changed content in an
 # existing database, and this repository-side manifest catches the same mistake

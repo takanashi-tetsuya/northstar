@@ -1765,7 +1765,7 @@ matches, then updates the setting and writes the `admin.runtime_setting.set`
 audit row in the same call; otherwise it returns `FALSE` and changes nothing.
 As with 0201 and 0202, the actor is passed by the caller, so the check stops a
 caller mistake but not a compromised runtime that can read an administrator's
-id and generation.
+id and generation; migration `0236` lists it for the next bearer slice.
 
 [Migration `0229`](../migrations/0229_cluster_authority_capabilities.sql)
 moves `cluster_key_deployments`, `cluster_key_deployment_history`,
@@ -1928,6 +1928,57 @@ identity, sets the byte budget of one domain, and decides the retry delay and
 when a row has used its attempts. The RFC 7622 identity migration keeps its
 table lock and rewrite of `s2s_outbox` on the migrator pool.
 
-The administrator checks of migrations `0201`, `0202`, `0209` and `0210` compare the
+The administrator checks of migrations `0201`, `0202`, `0209` and `0210` compared only the
 actor the caller passes. Runtime can read administrator ids from `users`, so the checks
-stop caller mistakes but not a compromised runtime.
+stopped caller mistakes but not a compromised runtime.
+
+[Migration `0236`](../migrations/0236_admin_session_bearer_binding.sql) binds the ten of
+them that a REST request reaches to the caller's own API session bearer:
+`northstar_legal_hold_create`, `northstar_release_legal_hold`,
+`northstar_lock_legal_hold_export`, `northstar_governance_export_lease_lock`,
+`northstar_audit_export_lease_open`, `northstar_legal_hold_export_lease_open`,
+`northstar_governance_export_lease_complete`, `northstar_offline_messages_clear`,
+`northstar_muc_retention_policy_apply` and `northstar_user_retention_policy_apply`
+drop their actor-only signatures and take the bearer as a trailing `text` argument.
+The private helper `northstar_api_session_bind_actor(uuid,text,bool)` accepts only
+64 ASCII letters and digits, hashes the bearer with SHA-256 (the `BearerDigest` of
+migration `0174`), locks the actor's `users` row `FOR KEY SHARE` while it is enabled
+(and an administrator, except for the two retention policies, which an account or a
+room owner may change), then locks the matching `api_sessions` row `FOR SHARE` while
+it belongs to the actor and has not expired. Both locks last until commit, so a
+logout, password change, session revocation, disable or demotion either commits
+first and the call is refused, or waits for the caller's transaction. The runtime
+can read `api_sessions.token_hash` but never the bearer itself, and the digest is
+not accepted as a bearer. The runtime already holds the same users -> api_sessions
+locks from authorizing the request, so the helper adds no new lock order.
+
+What is still bound only to a caller-supplied actor after `0236`:
+
+- REST, next slice: `northstar_invitation_create` and `northstar_invitation_revoke`
+  (`0177`), `northstar_abuse_moderation_update` (`0208`),
+  `northstar_admin_runtime_setting_set` (`0227`, actor and generation), and
+  `northstar_api_operation_reconcile` and `northstar_api_operation_target_reconcile`
+  (`0216`). `northstar_user_set_status_api`,
+  `northstar_user_revoke_compromised_credentials_api` and
+  `northstar_upload_retry_dead_letter` compare the bearer's digest, which the
+  runtime can read, so they need the bearer too.
+- The five administrator `SHARE` barriers (`northstar_personal_archive_lock_table_share`,
+  `northstar_offline_messages_lock_table_share`, `northstar_audit_log_lock_table_share`,
+  `northstar_muc_archive_lock_table_share`,
+  `northstar_abuse_report_evidence_lock_table_share`) have no runtime caller; other
+  capabilities call them. The runtime can still execute them with an
+  administrator's id and hold a table-wide `SHARE` lock, which blocks writers but
+  reads or changes nothing. The next slice makes them `private`.
+- Entry points without a bearer are left as they are. The XEP-0133 runtime
+  capabilities are already bound to the command session's claim token, but the
+  command's actor JID comes from the stream. C2S operations (MUC owner and
+  configuration in `0202`, MIX roles and participants in `0211`, `0214` and `0220`,
+  PEP in `0206`, PubSub owners in `0215` and `0228`, abuse report creation in `0208`)
+  identify the actor the stream authenticated, which the database cannot check.
+  Internal workers (API operation claims, point of no return, authorization
+  revocation and `northstar_muc_destroy_intent_record`) trust the actor recorded in
+  the operation journal, which the caller supplied when it enqueued the operation.
+  The follow-up is to give the stream a database-issued session credential (for
+  example its live session lease token) and bind C2S and XEP-0133 actors to it the
+  way `0236` binds REST actors, and to have a bearer-bound enqueue capability record
+  the journal actor so that worker capabilities read it only from the journal row.

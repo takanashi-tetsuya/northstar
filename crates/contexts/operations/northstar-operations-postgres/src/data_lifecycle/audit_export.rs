@@ -67,8 +67,11 @@ SELECT id,actor_id,action,target,details,ip_address::TEXT AS ip_address,
 /// either committed or rolled back before `snapshot_max_id` is chosen.  The
 /// access event for this page is inserted afterwards and therefore cannot
 /// enter its own export.
-pub struct AuditExportPageRequest {
+pub struct AuditExportPageRequest<'a> {
     pub actor_id: Uuid,
+    /// The actor's own API session bearer; migration 0236 binds every
+    /// export capability to it.
+    pub session_token: &'a str,
     pub start: Option<DateTime<Utc>>,
     pub end: Option<DateTime<Utc>>,
     pub max_rows: i64,
@@ -79,10 +82,11 @@ pub struct AuditExportPageRequest {
 
 pub async fn export_audit_log_page_in_tx(
     transaction: &mut Transaction<'_, Postgres>,
-    request: AuditExportPageRequest,
+    request: AuditExportPageRequest<'_>,
 ) -> std::result::Result<AuditExport, LegalHoldError> {
     let AuditExportPageRequest {
         actor_id,
+        session_token,
         start,
         end,
         max_rows,
@@ -111,10 +115,11 @@ pub async fn export_audit_log_page_in_tx(
             let lease = sqlx::query(
                 "SELECT lease_filter_start,lease_filter_end,lease_snapshot_at,
                         lease_snapshot_max_id,lease_expires_at,lease_completed_at
-                   FROM northstar_governance_export_lease_lock($1,$2,'audit')",
+                   FROM northstar_governance_export_lease_lock($1,$2,'audit',$3)",
             )
             .bind(actor_id)
             .bind(cursor.export_id)
+            .bind(session_token)
             .fetch_optional(&mut **transaction)
             .await
             .map_err(|error| LegalHoldError::Internal(error.into()))?
@@ -152,13 +157,14 @@ pub async fn export_audit_log_page_in_tx(
             // chooses the snapshot time, the high-water mark and the expiry.
             let lease = sqlx::query(
                 "SELECT lease_snapshot_at,lease_snapshot_max_id,lease_expires_at
-                   FROM northstar_audit_export_lease_open($1,$2,$3,$4,$5)",
+                   FROM northstar_audit_export_lease_open($1,$2,$3,$4,$5,$6)",
             )
             .bind(actor_id)
             .bind(initial_export_id)
             .bind(start)
             .bind(end)
             .bind(GOVERNANCE_EXPORT_LEASE_SECONDS as i32)
+            .bind(session_token)
             .fetch_optional(&mut **transaction)
             .await
             .map_err(|error| LegalHoldError::Internal(error.into()))?
@@ -253,13 +259,15 @@ pub async fn export_audit_log_page_in_tx(
         previous = next;
     }
     if !has_more {
-        let completed: Option<bool> =
-            sqlx::query_scalar("SELECT northstar_governance_export_lease_complete($1,$2,'audit')")
-                .bind(actor_id)
-                .bind(export_id)
-                .fetch_one(&mut **transaction)
-                .await
-                .map_err(|error| LegalHoldError::Internal(error.into()))?;
+        let completed: Option<bool> = sqlx::query_scalar(
+            "SELECT northstar_governance_export_lease_complete($1,$2,'audit',$3)",
+        )
+        .bind(actor_id)
+        .bind(export_id)
+        .bind(session_token)
+        .fetch_one(&mut **transaction)
+        .await
+        .map_err(|error| LegalHoldError::Internal(error.into()))?;
         if completed != Some(true) {
             return Err(LegalHoldError::InvalidCursor);
         }

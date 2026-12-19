@@ -120,6 +120,7 @@ impl<C: GovernanceCursorCodec> GovernanceRepository for PostgresGovernanceReposi
             northstar_operations_postgres::data_lifecycle::create_legal_hold_in_tx(
                 &mut tx,
                 command.admission.authority.user_id,
+                command.admission.authority.session_token,
                 &input,
             )
             .await
@@ -157,6 +158,7 @@ impl<C: GovernanceCursorCodec> GovernanceRepository for PostgresGovernanceReposi
             northstar_operations_postgres::data_lifecycle::release_legal_hold_in_tx(
                 &mut tx,
                 admission.authority.user_id,
+                admission.authority.session_token,
                 id,
                 reason,
                 lease.request_id,
@@ -207,6 +209,7 @@ impl<C: GovernanceCursorCodec> GovernanceRepository for PostgresGovernanceReposi
                 northstar_operations_postgres::data_lifecycle::export_legal_hold_page_in_tx(
                     &mut tx,
                     actor,
+                    command.admission.authority.session_token,
                     command.hold_id,
                     command.max_rows,
                     Uuid::new_v4(),
@@ -253,6 +256,7 @@ impl<C: GovernanceCursorCodec> GovernanceRepository for PostgresGovernanceReposi
                     &mut tx,
                     northstar_operations_postgres::data_lifecycle::AuditExportPageRequest {
                         actor_id: actor,
+                        session_token: command.admission.authority.session_token,
                         start: command.start,
                         end: command.end,
                         max_rows: command.max_rows,

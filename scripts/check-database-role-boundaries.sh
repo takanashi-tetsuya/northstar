@@ -653,7 +653,7 @@ require_literal "$capability_manifest" \
   "('northstar_transfer_cluster_muc_outbox(uuid,uuid,uuid,uuid,int8,uuid,int8,text)','runtime'," \
   'runtime SECURITY DEFINER allowlist is missing its exact MUC handoff signature'
 require_literal "$capability_manifest" \
-  "('northstar_release_legal_hold(uuid,uuid,text,uuid)','runtime'," \
+  "('northstar_release_legal_hold(uuid,uuid,text,uuid,text)','runtime'," \
   'runtime SECURITY DEFINER allowlist is missing the exact legal-hold release capability'
 require_literal "$capability_manifest" \
   "('users',TRUE,FALSE,FALSE,FALSE,'0001')" \

@@ -263,9 +263,11 @@ SELECT resource_order,resource_type,record_id,subject_id,encrypted,
 /// source relations, chooses database-time and display cutoffs, and creates a
 /// non-renewable lease.  Hold release and payload cleanup are then fenced until
 /// the final page completes or the lease/cursor expires.
+#[allow(clippy::too_many_arguments)]
 pub async fn export_legal_hold_page_in_tx(
     transaction: &mut Transaction<'_, Postgres>,
     actor_id: Uuid,
+    session_token: &str,
     hold_id: Uuid,
     max_rows: i64,
     initial_export_id: Uuid,
@@ -276,10 +278,13 @@ pub async fn export_legal_hold_page_in_tx(
     require_admin(transaction, actor_id).await?;
     // The capability locks the header and takes the first-page fact barrier
     // before any archive writer barrier. It does not grant raw DML rights.
-    let locked: bool = sqlx::query_scalar("SELECT northstar_lock_legal_hold_export($1,$2,$3)")
+    // Migration 0236: every export capability also requires the actor's own
+    // live API session bearer.
+    let locked: bool = sqlx::query_scalar("SELECT northstar_lock_legal_hold_export($1,$2,$3,$4)")
         .bind(actor_id)
         .bind(hold_id)
         .bind(continuation.is_none())
+        .bind(session_token)
         .fetch_one(&mut **transaction)
         .await
         .map_err(|error| LegalHoldError::Internal(error.into()))?;
@@ -311,10 +316,11 @@ pub async fn export_legal_hold_page_in_tx(
         let lease = sqlx::query(
             "SELECT lease_hold_id,lease_snapshot_at,lease_expires_at,lease_completed_at,
                     lease_max_display_sequence
-               FROM northstar_governance_export_lease_lock($1,$2,'legal_hold')",
+               FROM northstar_governance_export_lease_lock($1,$2,'legal_hold',$3)",
         )
         .bind(actor_id)
         .bind(cursor.export_id)
+        .bind(session_token)
         .fetch_optional(&mut **transaction)
         .await
         .map_err(|error| LegalHoldError::Internal(error.into()))?
@@ -359,12 +365,13 @@ pub async fn export_legal_hold_page_in_tx(
             // non-renewable lease with its cutoff.
             let lease = sqlx::query(
                 "SELECT lease_snapshot_at,lease_expires_at,lease_max_display_sequence
-                   FROM northstar_legal_hold_export_lease_open($1,$2,$3,$4)",
+                   FROM northstar_legal_hold_export_lease_open($1,$2,$3,$4,$5)",
             )
             .bind(actor_id)
             .bind(hold_id)
             .bind(initial_export_id)
             .bind(GOVERNANCE_EXPORT_LEASE_SECONDS as i32)
+            .bind(session_token)
             .fetch_optional(&mut **transaction)
             .await
             .map_err(|error| LegalHoldError::Internal(error.into()))?
@@ -477,10 +484,11 @@ pub async fn export_legal_hold_page_in_tx(
     .map_err(|error| LegalHoldError::Internal(error.into()))?;
     if active && !has_more {
         let completed: Option<bool> = sqlx::query_scalar(
-            "SELECT northstar_governance_export_lease_complete($1,$2,'legal_hold')",
+            "SELECT northstar_governance_export_lease_complete($1,$2,'legal_hold',$3)",
         )
         .bind(actor_id)
         .bind(export_id)
+        .bind(session_token)
         .fetch_one(&mut **transaction)
         .await
         .map_err(|error| LegalHoldError::Internal(error.into()))?;

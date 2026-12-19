@@ -15,6 +15,9 @@ async fn account(connection: &mut PgConnection, prefix: &str) -> Uuid {
         .execute(&mut *connection)
         .await
         .unwrap();
+    // Migration 0236: the REST capabilities also need one of the account's
+    // own live API sessions; every fixture account gets one.
+    crate::support::issue_fixture_session(&mut *connection, user).await;
     user
 }
 
@@ -385,7 +388,8 @@ async fn muc_retention_policy_is_owner_or_admin_and_an_owner_never_extends_it() 
     let room = local_room(tx, owner).await;
     let mut apply = async |actor: Uuid, room: Uuid, days: Option<i32>, global: i64| {
         sqlx::query_as::<_, (String, Option<i32>)>(
-            "SELECT outcome, previous_days FROM northstar_muc_retention_policy_apply($1,$2,$3,$4)",
+            "SELECT outcome, previous_days FROM northstar_muc_retention_policy_apply($1,$2,$3,$4,
+             repeat(replace($1::text,'-',''),2))",
         )
         .bind(actor)
         .bind(room)

@@ -117,10 +117,14 @@ async fn postgres_hold_cleanup_delete_release_and_audit_invariants() {
         LegalHoldTarget::OfflineMessage(offline),
         LegalHoldTarget::ReportEvidence(evidence),
     ];
+    let admin_session = northstar_auth_postgres::users::create_api_session(&pool, admin, 1)
+        .await
+        .unwrap();
     let mut tx = pool.begin().await.unwrap();
     create_legal_hold_in_tx(
         &mut tx,
         admin,
+        &admin_session,
         &CreateLegalHold {
             id: hold,
             title: "isolated fixture",
@@ -134,9 +138,6 @@ async fn postgres_hold_cleanup_delete_release_and_audit_invariants() {
     .unwrap();
     tx.commit().await.unwrap();
 
-    let admin_session = northstar_auth_postgres::users::create_api_session(&pool, admin, 1)
-        .await
-        .unwrap();
     let access_key_sha256 = "ab".repeat(32);
     let summaries = list_legal_holds_audited(
         &pool,
@@ -187,6 +188,11 @@ async fn postgres_hold_cleanup_delete_release_and_audit_invariants() {
         .await,
         Err(LegalHoldError::Forbidden)
     ));
+    // The rest of the test acts through a fresh session: migration 0236
+    // binds every hold and export capability to a live one.
+    let admin_session = northstar_auth_postgres::users::create_api_session(&pool, admin, 1)
+        .await
+        .unwrap();
 
     for store in [
         northstar_workflows::retention::RetentionStore::PersonalMam,
@@ -250,6 +256,7 @@ async fn postgres_hold_cleanup_delete_release_and_audit_invariants() {
     let first_export = export_legal_hold_page_in_tx(
         &mut first_export_tx,
         admin,
+        &admin_session,
         hold,
         1,
         Uuid::new_v4(),
@@ -261,11 +268,13 @@ async fn postgres_hold_cleanup_delete_release_and_audit_invariants() {
     assert!(!first_export.complete);
     assert!(first_export.next.is_some());
     let release_pool = pool.clone();
+    let release_bearer = admin_session.clone();
     let blocked_release = tokio::spawn(async move {
         let mut tx = release_pool.begin().await.unwrap();
         let result = release_legal_hold_in_tx(
             &mut tx,
             admin,
+            &release_bearer,
             hold,
             "must wait for the frozen export",
             Uuid::new_v4(),
@@ -288,6 +297,7 @@ async fn postgres_hold_cleanup_delete_release_and_audit_invariants() {
         let page = export_legal_hold_page_in_tx(
             &mut page_tx,
             admin,
+            &admin_session,
             hold,
             1,
             Uuid::new_v4(),
@@ -310,6 +320,7 @@ async fn postgres_hold_cleanup_delete_release_and_audit_invariants() {
     release_legal_hold_in_tx(
         &mut release,
         admin,
+        &admin_session,
         hold,
         "fixture authority ended",
         Uuid::new_v4(),
@@ -318,11 +329,13 @@ async fn postgres_hold_cleanup_delete_release_and_audit_invariants() {
     .unwrap();
     let release_won_export_id = Uuid::new_v4();
     let released_export_pool = pool.clone();
+    let released_export_bearer = admin_session.clone();
     let released_export = tokio::spawn(async move {
         let mut tx = released_export_pool.begin().await.unwrap();
         let result = export_legal_hold_page_in_tx(
             &mut tx,
             admin,
+            &released_export_bearer,
             hold,
             MAX_GOVERNANCE_EXPORT_ROWS,
             release_won_export_id,
@@ -544,10 +557,14 @@ async fn legal_hold_retractions_succeed_without_replacing_evidence() {
     .await
     .unwrap();
 
+    let admin_bearer = northstar_auth_postgres::users::create_api_session(&pool, admin, 1)
+        .await
+        .unwrap();
     let mut tx = pool.begin().await.unwrap();
     create_legal_hold_in_tx(
         &mut tx,
         admin,
+        &admin_bearer,
         &CreateLegalHold {
             id: hold,
             title: "retraction fixture",
@@ -566,6 +583,7 @@ async fn legal_hold_retractions_succeed_without_replacing_evidence() {
     create_legal_hold_in_tx(
         &mut tx,
         admin,
+        &admin_bearer,
         &CreateLegalHold {
             id: overlapping_hold,
             title: "overlapping exact and scoped hold",
@@ -720,6 +738,7 @@ async fn legal_hold_retractions_succeed_without_replacing_evidence() {
         let page = export_legal_hold_page_in_tx(
             &mut tx,
             admin,
+            &admin_bearer,
             hold,
             10,
             Uuid::new_v4(),
@@ -906,6 +925,7 @@ async fn legal_hold_retractions_succeed_without_replacing_evidence() {
         release_legal_hold_in_tx(
             &mut release,
             admin,
+            &admin_bearer,
             id,
             "fixture authority ended",
             Uuid::new_v4(),

@@ -3649,6 +3649,15 @@ S83 是路線圖 I（5.9）。`check-outbound-xml-construction.mjs` 原本只掃
 | 測試專用：`sm_owner/test_support.rs`、`auth_publication/fixture.rs`、`mix_service/foreground.rs` 與 `outbox.rs` 的 fixture、`muc_service/discussion.rs` 的 fixture、`northstar-bosh` 的 `stage4` 支援、`replay_repository.rs` 的測試 fixture | 測試資料 | — | `test-support` feature，沒有一般依賴開啟 | 門禁遮蔽；`EXCLUDED_CHILD_MODULES` 因此清空 |
 
 門禁仍是靜態啟發式：它只看字串字面值、插值樣式與 `push('<')`，看不到以其他方式組字串（例如 `write!` 寫入不含標籤的片段、逐字元或巨集產生）、`#[path]` 指向的檔案、`tools/` 與 `fuzz/`，也不檢查 `XmlElement` 的使用是否正確（例如把未驗證的字串當成 fragment）。`current=0` 與每檔上限是回歸門檻，不是 XML 語義或注入安全的證明；上面的回歸測試只證明所列函式在所列輸入下的不變式。
+### 5.80 S84 盤點：管理員 actor 綁定第一片（migration 0236）
+
+S84 處理 `ARCH-DB-ROLE` 的殘留：0201、0202、0209、0210 的管理員或擁有者限定 capability 只比對呼叫端傳入的 actor，被入侵的 runtime 能讀到管理員 UUID 而冒用。使用者授權由 Claude（雲端工作階段）盤點並直接推送 dev。
+
+盤點：由 REST 進入、只比對 actor 的有 16 個（本片 10 個，其餘為邀請、審核、runtime 設定與兩個手動對帳）；只比對 bearer 摘要的 REST capability 3 個（摘要 runtime 讀得到）；沒有 runtime 呼叫端的管理員 `SHARE` 屏障 5 個；XEP-0133 的 runtime capability 已綁定命令 session 的 claim token；C2S 使用者操作與內部工作器沒有 bearer。
+
+| WP | 內容 |
+| --- | --- |
+| WP-971 | migration 0236：新增私有的 `northstar_api_session_bind_actor(uuid,text,bool)`（只接受 64 個英數字元，以 SHA-256 雜湊 bearer，`FOR KEY SHARE` 鎖住啟用中、必要時為管理員的 actor，再 `FOR SHARE` 鎖住屬於該 actor 且未過期的 session）；刪除並以尾端 bearer 參數重建 `northstar_legal_hold_create`、`northstar_release_legal_hold`、`northstar_lock_legal_hold_export`、`northstar_governance_export_lease_lock`、`northstar_audit_export_lease_open`、`northstar_legal_hold_export_lease_open`、`northstar_governance_export_lease_complete`、`northstar_offline_messages_clear`、`northstar_muc_retention_policy_apply`、`northstar_user_retention_policy_apply`，函式本體除了 session 檢查不變；Rust 呼叫端傳入 `ApiReadAuthority.session_token`；db-it 測試偽 bearer、儲存的摘要、他人的 bearer、過期 session、停用與撤除的管理員，以及登出與撤除管理員的並發 |
 
 ## 6. 委派與驗收協議
 
@@ -4869,3 +4878,4 @@ Stage 證據仍綁定其原提交。
 | WP-936 | 完成：MIX 第五片之一（migration 0233） | 見 5.77 |
 | WP-937 | 完成：MIX 第五片之二（migration 0234） | 見 5.78 |
 | WP-970 | 完成：XML 構造的審計範圍（`ARCH-XML`）：盤點、遷移、門禁擴大與專用序列化器測試 | 見 5.79 |
+| WP-971 | 完成：管理員 actor 綁定第一片（migration 0236） | 見 5.80 |

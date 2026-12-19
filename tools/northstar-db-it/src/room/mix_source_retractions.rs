@@ -1079,6 +1079,9 @@ async fn held_source_retraction_preserves_raw_evidence_and_survives_retention() 
     let exact = account(pool, "exact", false).await;
     let scope = account(pool, "scope", false).await;
     let admin = account(pool, "admin", true).await;
+    let admin_bearer = northstar_auth_postgres::users::create_api_session(pool, admin.id, 1)
+        .await
+        .unwrap();
     let xml = original(&fixture.source, fixture.target, &exact.username);
     let scope_xml = original(&fixture.source, fixture.target, &scope.username);
     let first = archive(pool, exact.id, &fixture.source, fixture.target, &xml).await;
@@ -1118,6 +1121,7 @@ async fn held_source_retraction_preserves_raw_evidence_and_survives_retention() 
     create_legal_hold_in_tx(
         &mut transaction,
         admin.id,
+        &admin_bearer,
         &CreateLegalHold {
             id: hold,
             title: "MIX evidence",
@@ -1138,6 +1142,7 @@ async fn held_source_retraction_preserves_raw_evidence_and_survives_retention() 
     let before = export_legal_hold_page_in_tx(
         &mut export_tx,
         admin.id,
+        &admin_bearer,
         hold,
         1,
         export_id,
@@ -1235,6 +1240,7 @@ async fn held_source_retraction_preserves_raw_evidence_and_survives_retention() 
     let after = export_legal_hold_page_in_tx(
         &mut export_tx,
         admin.id,
+        &admin_bearer,
         hold,
         1,
         export_id,
@@ -1290,6 +1296,7 @@ async fn held_source_retraction_preserves_raw_evidence_and_survives_retention() 
     release_legal_hold_in_tx(
         &mut transaction,
         admin.id,
+        &admin_bearer,
         hold,
         "fixture concluded",
         Uuid::new_v4(),

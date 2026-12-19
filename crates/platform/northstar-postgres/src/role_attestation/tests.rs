@@ -31,7 +31,7 @@ fn embedded_capability_manifest_is_complete_and_partitioned() {
     assert_eq!(workloads[retention], "runtime");
     let hold_export_lock = signatures
         .iter()
-        .position(|signature| signature == "northstar_lock_legal_hold_export(uuid,uuid,bool)")
+        .position(|signature| signature == "northstar_lock_legal_hold_export(uuid,uuid,bool,text)")
         .expect("legal-hold export lock capability is absent");
     assert_eq!(workloads[hold_export_lock], "runtime");
     for signature in [
@@ -347,7 +347,7 @@ fn embedded_capability_manifest_is_complete_and_partitioned() {
         assert_eq!(workloads[index], "runtime");
     }
     for signature in [
-        "northstar_offline_messages_clear(uuid)",
+        "northstar_offline_messages_clear(uuid,text)",
         "northstar_personal_archive_lock_table_share(uuid)",
         "northstar_offline_messages_lock_table_share(uuid)",
         "northstar_audit_log_lock_table_share(uuid)",
@@ -396,7 +396,7 @@ fn embedded_capability_manifest_is_complete_and_partitioned() {
         "northstar_muc_archive_lock_record(uuid)",
         "northstar_muc_archive_lock_table_row_exclusive()",
         "northstar_muc_archive_lock_table_share(uuid)",
-        "northstar_muc_retention_policy_apply(uuid,uuid,int4,int8)",
+        "northstar_muc_retention_policy_apply(uuid,uuid,int4,int8,text)",
         "northstar_muc_destroy_intent_record(text,text,uuid)",
         "northstar_muc_destroy_intent_lock(text,text,uuid)",
         "northstar_muc_destroy_intent_remove(uuid)",
@@ -540,8 +540,8 @@ fn embedded_capability_manifest_is_complete_and_partitioned() {
     }
     // Migration 0209: the legal hold and account retention capabilities.
     for signature in [
-        "northstar_user_retention_policy_apply(uuid,uuid,int4,int4,int4,int8,int8,int8)",
-        "northstar_legal_hold_create(uuid,uuid,text,text,text,uuid,text[],uuid[])",
+        "northstar_user_retention_policy_apply(uuid,uuid,int4,int4,int4,int8,int8,int8,text)",
+        "northstar_legal_hold_create(uuid,uuid,text,text,text,uuid,text[],uuid[],text)",
     ] {
         let index = signatures
             .iter()
@@ -551,10 +551,10 @@ fn embedded_capability_manifest_is_complete_and_partitioned() {
     }
     // Migration 0210: the governance export lease capabilities.
     for signature in [
-        "northstar_governance_export_lease_lock(uuid,uuid,text)",
-        "northstar_audit_export_lease_open(uuid,uuid,timestamptz,timestamptz,int4)",
-        "northstar_legal_hold_export_lease_open(uuid,uuid,uuid,int4)",
-        "northstar_governance_export_lease_complete(uuid,uuid,text)",
+        "northstar_governance_export_lease_lock(uuid,uuid,text,text)",
+        "northstar_audit_export_lease_open(uuid,uuid,timestamptz,timestamptz,int4,text)",
+        "northstar_legal_hold_export_lease_open(uuid,uuid,uuid,int4,text)",
+        "northstar_governance_export_lease_complete(uuid,uuid,text,text)",
     ] {
         let index = signatures
             .iter()
@@ -1101,6 +1101,36 @@ fn embedded_capability_manifest_is_complete_and_partitioned() {
             .unwrap_or_else(|| panic!("MIX PAM operation capability {signature} is absent"));
         assert_eq!(workloads[index], "runtime");
     }
+    // Migration 0236: the REST administrator and owner capabilities take the
+    // caller's API session bearer; the binding helper is private and the
+    // actor-only identities are gone.
+    let binding = signatures
+        .iter()
+        .position(|signature| signature == "northstar_api_session_bind_actor(uuid,text,bool)")
+        .expect("API session binding helper is absent");
+    assert_eq!(workloads[binding], "private");
+    let release = signatures
+        .iter()
+        .position(|signature| signature == "northstar_release_legal_hold(uuid,uuid,text,uuid,text)")
+        .expect("bearer-bound legal hold release is absent");
+    assert_eq!(workloads[release], "runtime");
+    for retired in [
+        "northstar_lock_legal_hold_export(uuid,uuid,bool)",
+        "northstar_release_legal_hold(uuid,uuid,text,uuid)",
+        "northstar_offline_messages_clear(uuid)",
+        "northstar_muc_retention_policy_apply(uuid,uuid,int4,int8)",
+        "northstar_user_retention_policy_apply(uuid,uuid,int4,int4,int4,int8,int8,int8)",
+        "northstar_legal_hold_create(uuid,uuid,text,text,text,uuid,text[],uuid[])",
+        "northstar_governance_export_lease_lock(uuid,uuid,text)",
+        "northstar_audit_export_lease_open(uuid,uuid,timestamptz,timestamptz,int4)",
+        "northstar_legal_hold_export_lease_open(uuid,uuid,uuid,int4)",
+        "northstar_governance_export_lease_complete(uuid,uuid,text)",
+    ] {
+        assert!(
+            !signatures.iter().any(|candidate| candidate == retired),
+            "migration 0236 dropped {retired}"
+        );
+    }
     for retired in [
         "northstar_offline_messages_clear()",
         "northstar_personal_archive_lock_table_share()",
@@ -1606,8 +1636,8 @@ fn embedded_migration_ledger_is_complete_and_preserves_intentional_gaps() {
     // The ledger has one intentional historical gap (0021).  Keep this
     // assertion exact so adding a migration requires reviewing both the
     // embedded capability manifest and its attestation expectation.
-    assert_eq!(manifest.versions.last(), Some(&235));
-    assert_eq!(manifest.versions.len(), 234);
+    assert_eq!(manifest.versions.last(), Some(&236));
+    assert_eq!(manifest.versions.len(), 235);
     assert!(!manifest.versions.contains(&21));
     assert!(manifest
         .checksum_hex

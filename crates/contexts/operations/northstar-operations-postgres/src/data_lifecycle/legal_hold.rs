@@ -33,10 +33,12 @@ fn valid_hold_text(input: &CreateLegalHold<'_>) -> bool {
 /// call, so a concurrent cleanup either finishes before the hold begins or
 /// observes the committed scope. Runtime keeps the administrator and input
 /// checks so it still answers before taking any lock; the capability checks
-/// both again.
+/// both again, and since migration 0236 also requires the actor's own live
+/// API session bearer.
 pub async fn create_legal_hold_in_tx(
     tx: &mut Transaction<'_, Postgres>,
     actor_id: Uuid,
+    session_token: &str,
     input: &CreateLegalHold<'_>,
 ) -> std::result::Result<(), LegalHoldError> {
     require_admin(tx, actor_id).await?;
@@ -51,7 +53,7 @@ pub async fn create_legal_hold_in_tx(
         .map(|target| target_parts(*target))
         .unzip();
     let outcome: Option<String> =
-        sqlx::query_scalar("SELECT northstar_legal_hold_create($1,$2,$3,$4,$5,$6,$7,$8)")
+        sqlx::query_scalar("SELECT northstar_legal_hold_create($1,$2,$3,$4,$5,$6,$7,$8,$9)")
             .bind(actor_id)
             .bind(input.id)
             .bind(input.title.trim())
@@ -60,6 +62,7 @@ pub async fn create_legal_hold_in_tx(
             .bind(input.request_id)
             .bind(&target_kinds)
             .bind(&target_ids)
+            .bind(session_token)
             .fetch_one(&mut **tx)
             .await
             .map_err(|error| LegalHoldError::Internal(error.into()))?;
@@ -103,18 +106,22 @@ fn target_parts(target: LegalHoldTarget) -> (&'static str, Uuid) {
     }
 }
 
+/// Release a hold. Migration 0236: the capability requires the actor's own
+/// live API session bearer as well as an enabled administrator.
 pub async fn release_legal_hold_in_tx(
     tx: &mut Transaction<'_, Postgres>,
     actor_id: Uuid,
+    session_token: &str,
     hold_id: Uuid,
     reason: &str,
     request_id: Uuid,
 ) -> std::result::Result<(), LegalHoldError> {
-    let outcome: String = sqlx::query_scalar("SELECT northstar_release_legal_hold($1,$2,$3,$4)")
+    let outcome: String = sqlx::query_scalar("SELECT northstar_release_legal_hold($1,$2,$3,$4,$5)")
         .bind(actor_id)
         .bind(hold_id)
         .bind(reason)
         .bind(request_id)
+        .bind(session_token)
         .fetch_one(&mut **tx)
         .await
         .map_err(|error| LegalHoldError::Internal(error.into()))?;

@@ -25,6 +25,9 @@ async fn account(connection: &mut PgConnection, prefix: &str, admin: bool) -> Uu
     .execute(&mut *connection)
     .await
     .unwrap();
+    // Migration 0236: the REST capabilities also need one of the account's
+    // own live API sessions; every fixture account gets one.
+    crate::support::issue_fixture_session(&mut *connection, id).await;
     id
 }
 
@@ -32,7 +35,7 @@ async fn active_hold(connection: &mut PgConnection, admin: Uuid, member: Uuid) -
     let hold = Uuid::new_v4();
     let outcome: Option<String> = sqlx::query_scalar(
         "SELECT northstar_legal_hold_create($1,$2,'export hold','ref','reason',$2,
-                ARRAY['personal_archive_owner'],ARRAY[$3]::uuid[])",
+                ARRAY['personal_archive_owner'],ARRAY[$3]::uuid[],repeat(replace($1::text,'-',''),2))",
     )
     .bind(admin)
     .bind(hold)
@@ -53,7 +56,8 @@ async fn open_hold_lease(
 ) -> Result<Option<i64>, sqlx::Error> {
     sqlx::query(
         "SELECT lease_max_display_sequence
-           FROM northstar_legal_hold_export_lease_open($1,$2,$3,$4)",
+           FROM northstar_legal_hold_export_lease_open($1,$2,$3,$4,
+                                                      repeat(replace($1::text,'-',''),2))",
     )
     .bind(actor)
     .bind(hold)
@@ -70,14 +74,17 @@ async fn lock_lease(
     export: Uuid,
     kind: &str,
 ) -> Option<Option<Uuid>> {
-    sqlx::query("SELECT lease_hold_id FROM northstar_governance_export_lease_lock($1,$2,$3)")
-        .bind(actor)
-        .bind(export)
-        .bind(kind)
-        .fetch_optional(&mut *connection)
-        .await
-        .unwrap()
-        .map(|row| row.get("lease_hold_id"))
+    sqlx::query(
+        "SELECT lease_hold_id FROM northstar_governance_export_lease_lock($1,$2,$3,
+         repeat(replace($1::text,'-',''),2))",
+    )
+    .bind(actor)
+    .bind(export)
+    .bind(kind)
+    .fetch_optional(&mut *connection)
+    .await
+    .unwrap()
+    .map(|row| row.get("lease_hold_id"))
 }
 
 async fn complete(
@@ -86,13 +93,16 @@ async fn complete(
     export: Uuid,
     kind: &str,
 ) -> Option<bool> {
-    sqlx::query_scalar("SELECT northstar_governance_export_lease_complete($1,$2,$3)")
-        .bind(actor)
-        .bind(export)
-        .bind(kind)
-        .fetch_one(&mut *connection)
-        .await
-        .unwrap()
+    sqlx::query_scalar(
+        "SELECT northstar_governance_export_lease_complete($1,$2,$3,
+         repeat(replace($1::text,'-',''),2))",
+    )
+    .bind(actor)
+    .bind(export)
+    .bind(kind)
+    .fetch_one(&mut *connection)
+    .await
+    .unwrap()
 }
 
 fn lock_timeout(error: &sqlx::Error) -> bool {
@@ -154,15 +164,18 @@ async fn export_leases_open_only_for_an_admin_and_only_their_opener_locks_or_com
             .unwrap(),
         None
     );
-    let empty = sqlx::query("SELECT 1 FROM northstar_audit_export_lease_open($1,$2,$3,$4,$5)")
-        .bind(admin)
-        .bind(Uuid::new_v4())
-        .bind(northstar_time::Utc::now())
-        .bind(northstar_time::Utc::now() - northstar_time::Duration::seconds(1))
-        .bind(LEASE_SECONDS)
-        .fetch_optional(&mut *tx)
-        .await
-        .unwrap();
+    let empty = sqlx::query(
+        "SELECT 1 FROM northstar_audit_export_lease_open($1,$2,$3,$4,$5,
+         repeat(replace($1::text,'-',''),2))",
+    )
+    .bind(admin)
+    .bind(Uuid::new_v4())
+    .bind(northstar_time::Utc::now())
+    .bind(northstar_time::Utc::now() - northstar_time::Duration::seconds(1))
+    .bind(LEASE_SECONDS)
+    .fetch_optional(&mut *tx)
+    .await
+    .unwrap();
     assert!(empty.is_none(), "an inverted audit range must open nothing");
 
     // The legal hold lease always carries its display cutoff and a
@@ -215,7 +228,8 @@ async fn export_leases_open_only_for_an_admin_and_only_their_opener_locks_or_com
     // The audit lease records the caller's range and a high-water mark.
     let audit_export = Uuid::new_v4();
     let audit = sqlx::query(
-        "SELECT lease_snapshot_max_id FROM northstar_audit_export_lease_open($1,$2,NULL,NULL,$3)",
+        "SELECT lease_snapshot_max_id FROM northstar_audit_export_lease_open($1,$2,NULL,NULL,$3,
+         repeat(replace($1::text,'-',''),2))",
     )
     .bind(admin)
     .bind(audit_export)
@@ -268,13 +282,16 @@ async fn export_lease_open_waits_for_an_uncommitted_archive_or_audit_writer() {
             .await
             .unwrap();
         let error = if audit {
-            sqlx::query("SELECT 1 FROM northstar_audit_export_lease_open($1,$2,NULL,NULL,$3)")
-                .bind(admin)
-                .bind(Uuid::new_v4())
-                .bind(LEASE_SECONDS)
-                .fetch_optional(&mut *second)
-                .await
-                .map(|_| ())
+            sqlx::query(
+                "SELECT 1 FROM northstar_audit_export_lease_open($1,$2,NULL,NULL,$3,
+         repeat(replace($1::text,'-',''),2))",
+            )
+            .bind(admin)
+            .bind(Uuid::new_v4())
+            .bind(LEASE_SECONDS)
+            .fetch_optional(&mut *second)
+            .await
+            .map(|_| ())
         } else {
             open_hold_lease(&mut second, admin, hold, Uuid::new_v4(), LEASE_SECONDS)
                 .await
@@ -338,7 +355,8 @@ async fn user_retention_policy_owner_waits_for_an_admin_setting_the_first_policy
     drop(setup);
     let mut first = pool.begin().await.unwrap();
     let applied: String = sqlx::query_scalar(
-        "SELECT outcome FROM northstar_user_retention_policy_apply($1,$2,365,NULL,NULL,0,0,0)",
+        "SELECT outcome FROM northstar_user_retention_policy_apply($1,$2,365,NULL,NULL,0,0,0,
+         repeat(replace($1::text,'-',''),2))",
     )
     .bind(admin)
     .bind(owner)
@@ -350,7 +368,8 @@ async fn user_retention_policy_owner_waits_for_an_admin_setting_the_first_policy
     let second = tokio::spawn(async move {
         let mut second = second_pool.begin().await.unwrap();
         let outcome: String = sqlx::query_scalar(
-            "SELECT outcome FROM northstar_user_retention_policy_apply($1,$1,400,NULL,NULL,0,0,0)",
+            "SELECT outcome FROM northstar_user_retention_policy_apply($1,$1,400,NULL,NULL,0,0,0,
+             repeat(replace($1::text,'-',''),2))",
         )
         .bind(owner)
         .fetch_one(&mut *second)

@@ -14,7 +14,7 @@ CREATE TEMPORARY TABLE northstar_capability_manifest (
   workload pg_catalog.text NOT NULL
     CHECK (workload IN ('runtime','storage','command','private')),
   origin pg_catalog.text NOT NULL
-    CHECK (origin IN ('baseline-0111','0112','0113','0114','0126','0127','0128','0131','0144','0145','0146','0149','0150','0151','0153','0154','0155','0156','0157','0161','0162','0170','0171','0173','0174','0175','0176','0177','0178','0179','0180','0181','0182','0183','0184','0185','0187','0188','0193','0194','0196','0197','0198','0200','0201','0202','0203','0204','0206','0208','0209','0210','0211','0212','0213','0214','0215','0216','0217','0218','0219','0220','0221','0222','0223','0224','0225','0226','0227','0228','0229','0230','0231','0232','0233','0234'))
+    CHECK (origin IN ('baseline-0111','0112','0113','0114','0126','0127','0128','0131','0144','0145','0146','0149','0150','0151','0153','0154','0155','0156','0157','0161','0162','0170','0171','0173','0174','0175','0176','0177','0178','0179','0180','0181','0182','0183','0184','0185','0187','0188','0193','0194','0196','0197','0198','0200','0201','0202','0203','0204','0206','0208','0209','0210','0211','0212','0213','0214','0215','0216','0217','0218','0219','0220','0221','0222','0223','0224','0225','0226','0227','0228','0229','0230','0231','0232','0233','0234','0236'))
 );
 
 INSERT INTO pg_temp.northstar_capability_manifest(signature,workload,origin)
@@ -54,7 +54,6 @@ VALUES
   ('northstar_purge_audit_log(int4,int4)','runtime','baseline-0111'),
   ('northstar_purge_governance_export_leases(int4,int4)','runtime','baseline-0111'),
   ('northstar_purge_cluster_muc_history(int4,int4)','runtime','baseline-0111'),
-  ('northstar_release_legal_hold(uuid,uuid,text,uuid)','runtime','baseline-0111'),
   ('northstar_user_register(uuid,text,text,bytea,int4,bytea,bytea,bytea,int4,bytea,bytea,bytea,bool,int4,uuid)','runtime','baseline-0111'),
   ('northstar_user_create_bootstrap_admin(uuid,text,text,bytea,int4,bytea,bytea,bytea,int4,bytea,bytea)','runtime','baseline-0111'),
   ('northstar_user_clear_scram_sha1()','runtime','baseline-0111'),
@@ -202,7 +201,6 @@ VALUES
   ('northstar_mix_pam_operation_prune(int8)','runtime','0128'),
   ('northstar_mix_pam_capacity_reconcile()','runtime','0128'),
   ('northstar_mix_delivery_capacity_reconcile()','runtime','0128'),
-  ('northstar_lock_legal_hold_export(uuid,uuid,bool)','runtime','0161'),
   ('northstar_lock_user_rows_key_share(uuid[])','runtime','0162'),
   ('northstar_lock_user_rows_share(uuid[])','runtime','0162'),
   ('northstar_lock_user_rows_update(uuid[])','runtime','0162'),
@@ -327,7 +325,6 @@ VALUES
   ('northstar_personal_archive_lock_table_row_exclusive()','runtime','0200'),
   ('northstar_offline_messages_lock_table_row_exclusive()','runtime','0200'),
   ('northstar_offline_messages_lock_table_share_row_exclusive()','runtime','0200'),
-  ('northstar_offline_messages_clear(uuid)','runtime','0201'),
   ('northstar_personal_archive_lock_table_share(uuid)','runtime','0201'),
   ('northstar_offline_messages_lock_table_share(uuid)','runtime','0201'),
   ('northstar_audit_log_lock_table_share(uuid)','runtime','0201'),
@@ -368,7 +365,6 @@ VALUES
   ('northstar_muc_archive_lock_record(uuid)','runtime','0202'),
   ('northstar_muc_archive_lock_table_row_exclusive()','runtime','0202'),
   ('northstar_muc_archive_lock_table_share(uuid)','runtime','0202'),
-  ('northstar_muc_retention_policy_apply(uuid,uuid,int4,int8)','runtime','0202'),
   ('northstar_muc_destroy_intent_record(text,text,uuid)','runtime','0202'),
   ('northstar_muc_destroy_intent_lock(text,text,uuid)','runtime','0202'),
   ('northstar_muc_destroy_intent_remove(uuid)','runtime','0202'),
@@ -435,12 +431,6 @@ VALUES
   ('northstar_abuse_report_key_share(uuid)','runtime','0208'),
   ('northstar_abuse_report_identity_lock()','private','0208'),
   ('northstar_abuse_report_identity_rewrite(uuid[],text[],uuid[],text[])','private','0208'),
-  ('northstar_user_retention_policy_apply(uuid,uuid,int4,int4,int4,int8,int8,int8)','runtime','0209'),
-  ('northstar_legal_hold_create(uuid,uuid,text,text,text,uuid,text[],uuid[])','runtime','0209'),
-  ('northstar_governance_export_lease_lock(uuid,uuid,text)','runtime','0210'),
-  ('northstar_audit_export_lease_open(uuid,uuid,timestamptz,timestamptz,int4)','runtime','0210'),
-  ('northstar_legal_hold_export_lease_open(uuid,uuid,uuid,int4)','runtime','0210'),
-  ('northstar_governance_export_lease_complete(uuid,uuid,text)','runtime','0210'),
   ('northstar_mix_bare_jid_valid(text)','private','0211'),
   ('northstar_mix_channel_role_grant(uuid,text,text)','private','0211'),
   ('northstar_mix_channel_lock(uuid,bool)','runtime','0211'),
@@ -674,7 +664,18 @@ VALUES
   ('northstar_mix_pam_result_renew(uuid,uuid)','runtime','0234'),
   ('northstar_mix_pam_result_acknowledge(uuid,uuid)','runtime','0234'),
   ('northstar_mix_pam_result_defer(uuid,uuid,int4)','runtime','0234'),
-  ('northstar_mix_pam_result_retry(uuid,uuid,text)','runtime','0234');
+  ('northstar_mix_pam_result_retry(uuid,uuid,text)','runtime','0234'),
+  ('northstar_api_session_bind_actor(uuid,text,bool)','private','0236'),
+  ('northstar_legal_hold_create(uuid,uuid,text,text,text,uuid,text[],uuid[],text)','runtime','0236'),
+  ('northstar_release_legal_hold(uuid,uuid,text,uuid,text)','runtime','0236'),
+  ('northstar_lock_legal_hold_export(uuid,uuid,bool,text)','runtime','0236'),
+  ('northstar_governance_export_lease_lock(uuid,uuid,text,text)','runtime','0236'),
+  ('northstar_audit_export_lease_open(uuid,uuid,timestamptz,timestamptz,int4,text)','runtime','0236'),
+  ('northstar_legal_hold_export_lease_open(uuid,uuid,uuid,int4,text)','runtime','0236'),
+  ('northstar_governance_export_lease_complete(uuid,uuid,text,text)','runtime','0236'),
+  ('northstar_offline_messages_clear(uuid,text)','runtime','0236'),
+  ('northstar_muc_retention_policy_apply(uuid,uuid,int4,int8,text)','runtime','0236'),
+  ('northstar_user_retention_policy_apply(uuid,uuid,int4,int4,int4,int8,int8,int8,text)','runtime','0236');
 
 -- Complete, positive table-level privilege manifest for the runtime login.
 -- Every final public application table (plus sqlx's ledger) appears exactly

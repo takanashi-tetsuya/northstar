@@ -523,6 +523,25 @@ if point and script and marker and floor_helper:
 PY
 chmod 0600 "$recovery_kill_hooks/sitecustomize.py"
 
+# pg_terminate_backend(pid) only signals a backend and returns at once, so the
+# next fenced restore or recovery could still count the dying session and
+# refuse. The timeout form waits for each backend to exit; then prove that no
+# session of the disposable target is left.
+terminate_target_sessions() {
+  local target="$1" remaining
+  PGPASSWORD="$bootstrap_password" PGHOST="$socket_dir" PGUSER="$bootstrap_role" \
+    PGDATABASE=postgres "$postgres_bin/psql" --no-psqlrc --quiet \
+    --set ON_ERROR_STOP=1 \
+    --command="SELECT pg_terminate_backend(pid, 10000) FROM pg_stat_activity WHERE datname='$target'" \
+    >/dev/null
+  remaining="$(PGPASSWORD="$bootstrap_password" PGHOST="$socket_dir" \
+    PGUSER="$bootstrap_role" PGDATABASE=postgres "$postgres_bin/psql" \
+    --no-psqlrc --quiet --tuples-only --no-align --set ON_ERROR_STOP=1 \
+    --command="SELECT count(*) FROM pg_stat_activity WHERE datname='$target'")"
+  [[ "$remaining" == 0 ]] \
+    || { echo "sessions of $target outlived their termination" >&2; return 1; }
+}
+
 run_killed_recovery() {
   local point="$1" marker_root="$2" target="$3" status marker cutover
   shift 3
@@ -554,11 +573,7 @@ run_killed_recovery() {
   [[ "$closed" == t ]] \
     || { echo "recovery $point lost its target database fence" >&2; return 1; }
   # A killed Python parent can leave only this disposable target's psql child.
-  PGPASSWORD="$bootstrap_password" PGHOST="$socket_dir" PGUSER="$bootstrap_role" \
-    PGDATABASE=postgres "$postgres_bin/psql" --no-psqlrc --quiet \
-    --set ON_ERROR_STOP=1 \
-    --command="SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname='$target'" \
-    >/dev/null
+  terminate_target_sessions "$target"
 }
 
 # SIGKILL bypasses EXIT traps. A fresh process must prove the committed XID
@@ -602,11 +617,7 @@ recovery_closed="$(PGPASSWORD="$bootstrap_password" PGHOST="$socket_dir" \
   --command="SELECT NOT datallowconn FROM pg_database WHERE datname='northstar_recovery_target'")"
 [[ "$recovery_closed" == t ]] \
   || { echo "hard-crashed restore did not retain its database fence" >&2; exit 1; }
-PGPASSWORD="$bootstrap_password" PGHOST="$socket_dir" PGUSER="$bootstrap_role" \
-  PGDATABASE=postgres "$postgres_bin/psql" --no-psqlrc --quiet \
-  --set ON_ERROR_STOP=1 \
-  --command="SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname='northstar_recovery_target'" \
-  >/dev/null
+terminate_target_sessions northstar_recovery_target || exit 1
 recovery_cutover="$(find "$recovery_uploads" -mindepth 1 -maxdepth 1 \
   -type d -name '.northstar-restore-cutover-*' -print -quit)"
 [[ -n "$recovery_cutover" ]] \
@@ -886,11 +897,7 @@ PSQL
     -type d -name '.northstar-restore-cutover-*' -print -quit)"
   [[ -n "$aborted_journal" ]] \
     || { echo 'S3 pre-commit crash lost its durable journal' >&2; exit 1; }
-  PGPASSWORD="$bootstrap_password" PGHOST="$socket_dir" PGUSER="$bootstrap_role" \
-    PGDATABASE=postgres "$postgres_bin/psql" --no-psqlrc --quiet \
-    --set ON_ERROR_STOP=1 \
-    --command="SELECT pg_terminate_backend(pid) FROM pg_stat_activity \
-                WHERE datname='$s3_crash_target'" >/dev/null
+  terminate_target_sessions "$s3_crash_target" || exit 1
   local -a aborted_recovery_args=(
     "$aborted_journal"
     --database-url-file "$s3_crash_url"
@@ -956,11 +963,7 @@ PSQL
   [[ -n "$crash_journal" ]] || { echo 'S3 crash lost its durable journal' >&2; exit 1; }
   # The killed restore parent can leave only its own private PostgreSQL
   # coprocesses alive. This isolated database has no other workload sessions.
-  PGPASSWORD="$bootstrap_password" PGHOST="$socket_dir" PGUSER="$bootstrap_role" \
-    PGDATABASE=postgres "$postgres_bin/psql" --no-psqlrc --quiet \
-    --set ON_ERROR_STOP=1 \
-    --command="SELECT pg_terminate_backend(pid) FROM pg_stat_activity \
-                WHERE datname='$s3_crash_target'" >/dev/null
+  terminate_target_sessions "$s3_crash_target" || exit 1
   bash "$project_dir/scripts/recover-restore.sh" "$crash_journal" \
     --database-url-file "$s3_crash_url" \
     --upload-dir "$s3_root/crash-uploads" \

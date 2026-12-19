@@ -14,6 +14,11 @@ assert.ok(baseline, 'gate baseline must be present');
 const entries = [...baseline[1].matchAll(/\['((?:src|crates)\/[^']+\.rs)',\s*\d+\]/g)]
   .map((match) => match[1]);
 assert.ok(entries.length > 0, 'gate baseline must contain source files');
+const outside = /const OUTSIDE_BASELINE = new Map\(\[([\s\S]*?)\]\);/.exec(gateSource);
+assert.ok(outside, 'gate repository-wide budgets must be present');
+const outsideEntries = [...outside[1].matchAll(/\['((?:src|crates)\/[^']+\.rs)',\s*\[(\d+),/g)]
+  .map((match) => ({ file: match[1], budget: Number(match[2]) }));
+assert.ok(outsideEntries.length > 0, 'gate repository-wide budgets must list source files');
 
 const rawXml = 'const XML: &str = "<message/>";\n';
 
@@ -33,18 +38,20 @@ function fixture(run) {
       write(script, fs.readFileSync(path.join(root, script), 'utf8'));
     }
     for (const entry of entries) write(entry, '');
+    for (const { file } of outsideEntries) write(file, '');
     roleSplits([]);
     write('crates/contexts/room/northstar-mix-xmpp/src/worker.rs', '');
     write('tools/northstar-test-harness/tests/saved_replay/xmpp/protocol/mix.rs', '');
     write('crates/contexts/room/northstar-room-application/src/mix_service.rs', 'pub mod foreground;\npub mod outbox;\n');
     for (const child of ['foreground', 'outbox']) {
-      write(`crates/contexts/room/northstar-room-application/src/mix_service/${child}.rs`, `mod nested;\n${rawXml}`);
-      write(`crates/contexts/room/northstar-room-application/src/mix_service/${child}/nested.rs`, rawXml);
+      write(`crates/contexts/room/northstar-room-application/src/mix_service/${child}.rs`, 'mod nested;\n');
+      write(`crates/contexts/room/northstar-room-application/src/mix_service/${child}/nested.rs`, '');
     }
     run({
       write,
       roleSplits,
       append: (relativePath, source) => fs.appendFileSync(path.join(fixtureRoot, relativePath), source),
+      remove: (relativePath) => fs.rmSync(path.join(fixtureRoot, relativePath)),
       check: () => {
         const stdoutPath = path.join(fixtureRoot, 'stdout');
         const stderrPath = path.join(fixtureRoot, 'stderr');
@@ -84,12 +91,100 @@ function rejects(result, relativePath, line = 1) {
   assert.match(result.stderr, /raw outbound XML construction regressed/);
 }
 
-test('MIX keeps existing child modules and their descendants outside its zero budget', () => {
-  fixture(({ check }) => {
+test('MIX child modules are inside its zero budget; their test-support fixtures are masked', () => {
+  fixture(({ write, check }) => {
+    write('crates/contexts/room/northstar-room-application/src/mix_service/foreground.rs', `mod nested;\n${rawXml}`);
+    rejects(check(), 'crates/contexts/room/northstar-room-application/src/mix_service/foreground.rs', 2);
+    const fixtureModule = `#[cfg(any(test, feature = "test-support"))]\npub mod fixture {\n    ${rawXml}}\n`;
+    for (const child of ['foreground', 'outbox']) {
+      write(`crates/contexts/room/northstar-room-application/src/mix_service/${child}.rs`, `mod nested;\n${fixtureModule}`);
+      write(`crates/contexts/room/northstar-room-application/src/mix_service/${child}/nested.rs`, fixtureModule);
+    }
     const result = check();
     passes(result);
-    assert.match(result.stdout, /crates\/contexts\/room\/northstar-room-application\/src\/mix_service\.rs: current=0, baseline=0, files=1/);
+    assert.match(result.stdout, /crates\/contexts\/room\/northstar-room-application\/src\/mix_service\.rs: current=0, baseline=0, files=5/);
   });
+});
+
+test('a new production file anywhere under crates has a zero budget', () => {
+  fixture(({ write, check }) => {
+    passes(check());
+    write('crates/kernel/northstar-xep-9999/src/lib.rs', `pub mod builder;\n`);
+    write('crates/kernel/northstar-xep-9999/src/builder.rs', `\n${rawXml}`);
+    rejects(check(), 'crates/kernel/northstar-xep-9999/src/builder.rs', 2);
+  });
+});
+
+test('repository-wide scope catches interpolated names and piecewise tags', () => {
+  fixture(({ write, check }) => {
+    write('src/zz_probe.rs', 'fn x(name: &str, out: &mut String) { out.push_str(&format!("</{name}>")); }\n');
+    rejects(check(), 'src/zz_probe.rs', 1);
+    write('src/zz_probe.rs', "fn x(out: &mut String) { out.push('<'); }\n");
+    rejects(check(), 'src/zz_probe.rs', 1);
+  });
+});
+
+test('repository-wide scope masks test code and skips test-gated modules', () => {
+  fixture(({ write, check }) => {
+    write('crates/kernel/northstar-xep-9999/src/lib.rs', [
+      '#[cfg(any(test, feature = "test-support"))]',
+      'pub mod support;',
+      '#[cfg(test)]',
+      'mod probe;',
+      '#[cfg(any(test, feature = "test-support"))]',
+      `impl Fixture for Thing { fn xml() -> String { ${JSON.stringify('<message/>')}.into() } }`,
+      '',
+    ].join('\n'));
+    write('crates/kernel/northstar-xep-9999/src/support.rs', rawXml);
+    write('crates/kernel/northstar-xep-9999/src/probe.rs', rawXml);
+    write('crates/kernel/northstar-xep-9999/src/builder_tests.rs', rawXml);
+    write('crates/kernel/northstar-xep-9999/src/tests.rs', rawXml);
+    passes(check());
+  });
+});
+
+test('a listed file may not exceed its budget and stale budgets fail', () => {
+  fixture(({ write, check }) => {
+    const [{ file, budget }] = outsideEntries;
+    write(file, rawXml.repeat(budget));
+    passes(check());
+    write(file, rawXml.repeat(budget + 1));
+    rejects(check(), file, 1);
+  });
+  fixture(({ check, remove }) => {
+    remove(outsideEntries[0].file);
+    const result = check();
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /stale OUTSIDE_BASELINE entry/);
+  });
+});
+
+test('no normal dependency enables a test-support feature, so masking it hides no production code', () => {
+  const offenders = [];
+  const manifests = [path.join(root, 'Cargo.toml')];
+  const walk = (directory) => {
+    for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+      const child = path.join(directory, entry.name);
+      if (entry.isDirectory() && !['target', 'src', 'tests'].includes(entry.name)) walk(child);
+      else if (entry.isFile() && entry.name === 'Cargo.toml') manifests.push(child);
+    }
+  };
+  walk(path.join(root, 'crates'));
+  for (const manifest of manifests) {
+    let section = '';
+    for (const line of fs.readFileSync(manifest, 'utf8').split(/\r?\n/)) {
+      const header = /^\s*\[([^\]]+)\]/.exec(line);
+      if (header) {
+        section = header[1].trim();
+        continue;
+      }
+      const normal = section === 'dependencies' || section === 'build-dependencies' ||
+        /^target\..*\.(?:build-)?dependencies$/.test(section);
+      const feature = section === 'features' && !/^\s*test-support\s*=/.test(line);
+      if ((normal || feature) && /test-support/.test(line)) offenders.push(`${manifest}: ${line.trim()}`);
+    }
+  }
+  assert.deepEqual(offenders, []);
 });
 
 test('file-scoped entries check listed role children at their real file and line', () => {
@@ -101,11 +196,13 @@ test('file-scoped entries check listed role children at their real file and line
   });
 });
 
-test('file-scoped entries leave independently owned siblings outside their budget', () => {
+test('siblings outside a file-scoped entry fall under the repository-wide zero budget', () => {
   fixture(({ write, append, check }) => {
     append('crates/edges/northstar-stream/src/protocol.rs', 'mod zz_probe;\n');
     write('crates/edges/northstar-stream/src/protocol/zz_probe.rs', rawXml);
-    passes(check());
+    const result = check();
+    rejects(result, 'crates/edges/northstar-stream/src/protocol/zz_probe.rs');
+    assert.match(result.stdout, /protocol\.rs: current=0, baseline=0, files=1/);
   });
 });
 

@@ -72,7 +72,7 @@ pub(super) async fn apply<S: AsyncWrite + Unpin, P: StreamSession + DirectWriteP
             for reply in replies {
                 send(io, &reply).await?;
             }
-            send(io, "</stream:stream>").await?;
+            send(io, &northstar_xml_builder::stream::stream_close()).await?;
             return Ok(TcpActionDisposition::Close);
         }
         Action::Resume(payload) => {
@@ -126,7 +126,7 @@ pub(super) async fn apply<S: AsyncWrite + Unpin, P: StreamSession + DirectWriteP
             return Ok(TcpActionDisposition::Close);
         }
         Action::Close => {
-            send(io, "</stream:stream>").await?;
+            send(io, &northstar_xml_builder::stream::stream_close()).await?;
             return Ok(TcpActionDisposition::Close);
         }
         Action::None => {}

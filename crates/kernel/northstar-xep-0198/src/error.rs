@@ -80,24 +80,22 @@ impl FailedReason {
 
     /// Generates XML child element for the stanza error condition.
     pub fn stanza_error_element(self) -> String {
-        format!(
-            "<{} xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'/>",
-            self.as_str()
+        self.stanza_error_xml().finish()
+    }
+
+    fn stanza_error_xml(self) -> northstar_xml_builder::XmlElement {
+        northstar_xml_builder::XmlElement::namespaced(
+            self.as_str(),
+            "urn:ietf:params:xml:ns:xmpp-stanzas",
         )
     }
 
     /// Builds a full `<failed xmlns='urn:xmpp:sm:3'>` response string with this reason.
     pub fn build_failed_element(self, h: Option<u32>) -> String {
-        match h {
-            Some(counter) => format!(
-                "<failed xmlns='urn:xmpp:sm:3' h='{counter}'><{} xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'/></failed>",
-                self.as_str()
-            ),
-            None => format!(
-                "<failed xmlns='urn:xmpp:sm:3'><{} xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'/></failed>",
-                self.as_str()
-            ),
-        }
+        northstar_xml_builder::XmlElement::namespaced("failed", "urn:xmpp:sm:3")
+            .optional_attr("h", h)
+            .child(self.stanza_error_xml())
+            .finish()
     }
 }
 

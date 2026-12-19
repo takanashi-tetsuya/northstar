@@ -496,23 +496,55 @@ fn parse_bool(value: &str) -> Result<bool> {
     }
 }
 
-fn push_form(xml: &mut String, name: &str, value: &str) {
-    xml.push_str(&format!(
-        "<field var='{}'><value>{}</value></field>",
-        attr_escape(name),
-        text_escape(value)
-    ));
-}
-
-fn push_form_values(xml: &mut String, name: &str, values: &[String]) {
-    if values.is_empty() {
-        return;
+/// The `pubsub#node_config` submit form of one exported PEP node.
+fn pep_node_form(
+    access_model: &str,
+    max_items: i32,
+    persist_items: bool,
+    send_last_published_item: &str,
+    deliver_notifications: bool,
+    roster_groups_allowed: &[String],
+    access_whitelist: &[String],
+) -> northstar_xml_builder::XmlElement {
+    use northstar_xml_builder::XmlElement;
+    let field = |var: &str, values: &[&str]| {
+        let mut field = XmlElement::new("field").attr("var", var);
+        for value in values {
+            field.push_child(XmlElement::new("value").text(*value));
+        }
+        field
+    };
+    let mut form = XmlElement::namespaced("x", "jabber:x:data")
+        .attr("type", "submit")
+        .child(
+            XmlElement::new("field")
+                .attr("var", "FORM_TYPE")
+                .attr("type", "hidden")
+                .child(
+                    XmlElement::new("value").text("http://jabber.org/protocol/pubsub#node_config"),
+                ),
+        )
+        .child(field("pubsub#access_model", &[access_model]))
+        .child(field("pubsub#max_items", &[&max_items.to_string()]))
+        .child(field("pubsub#persist_items", &[bool_text(persist_items)]))
+        .child(field(
+            "pubsub#send_last_published_item",
+            &[send_last_published_item],
+        ))
+        .child(field(
+            "pubsub#deliver_notifications",
+            &[bool_text(deliver_notifications)],
+        ));
+    for (var, values) in [
+        ("pubsub#roster_groups_allowed", roster_groups_allowed),
+        ("northstar#access_whitelist", access_whitelist),
+    ] {
+        if !values.is_empty() {
+            let values: Vec<&str> = values.iter().map(String::as_str).collect();
+            form.push_child(field(var, &values));
+        }
     }
-    xml.push_str(&format!("<field var='{}'>", attr_escape(name)));
-    for value in values {
-        xml.push_str(&format!("<value>{}</value>", text_escape(value)));
-    }
-    xml.push_str("</field>");
+    form
 }
 
 fn bool_text(value: bool) -> &'static str {
@@ -523,6 +555,14 @@ fn bool_text(value: bool) -> &'static str {
     }
 }
 
+/// Re-serializes an element that the importer parsed, for storage.
+///
+/// This is a reviewed special-purpose serializer that stays outside
+/// `XmlElement` because names come from the parsed document. Its invariants,
+/// pinned by `pie/serializer_tests.rs`: the output is one well-formed element
+/// whose element and attribute names, namespaces, attribute values and text
+/// equal the input's; comments and processing instructions are dropped;
+/// values are escaped with the structured boundary's helpers.
 fn node_to_xml(node: Node<'_, '_>) -> String {
     let mut output = String::new();
     serialize_node(node, &mut output);
@@ -530,8 +570,9 @@ fn node_to_xml(node: Node<'_, '_>) -> String {
 }
 
 fn serialize_node(node: Node<'_, '_>, output: &mut String) {
+    use northstar_xml_builder::escape::{attr_escape, xml_escape};
     if node.is_text() {
-        output.push_str(&text_escape(node.text().unwrap_or("")));
+        output.push_str(&xml_escape(node.text().unwrap_or("")));
         return;
     }
     if !node.is_element() {
@@ -539,6 +580,8 @@ fn serialize_node(node: Node<'_, '_>, output: &mut String) {
     }
     output.push('<');
     output.push_str(node.tag_name().name());
+    // roxmltree reports an undeclared default namespace (`xmlns=''`) as
+    // `Some("")`, so writing every element's namespace keeps it self-contained.
     if let Some(namespace) = node.tag_name().namespace() {
         output.push_str(&format!(" xmlns='{}'", attr_escape(namespace)));
     }
@@ -571,19 +614,6 @@ fn serialize_node(node: Node<'_, '_>, output: &mut String) {
     output.push_str("</");
     output.push_str(node.tag_name().name());
     output.push('>');
-}
-
-fn text_escape(value: &str) -> String {
-    value
-        .replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-}
-
-fn attr_escape(value: &str) -> String {
-    text_escape(value)
-        .replace('\'', "&apos;")
-        .replace('"', "&quot;")
 }
 
 fn write_secret_file(path: &Path, contents: &[u8]) -> Result<()> {
@@ -645,3 +675,6 @@ mod tests;
 
 #[cfg(test)]
 mod module_source_tests;
+
+#[cfg(test)]
+mod serializer_tests;

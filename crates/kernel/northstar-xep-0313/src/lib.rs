@@ -14,6 +14,8 @@ pub mod prefs;
 pub mod query;
 pub mod result_fin;
 pub mod xml;
+#[cfg(test)]
+mod xml_hostile_tests;
 
 pub use builder::{
     build_extended_form, build_fin, build_fin_from_model, build_forwarded, build_metadata,

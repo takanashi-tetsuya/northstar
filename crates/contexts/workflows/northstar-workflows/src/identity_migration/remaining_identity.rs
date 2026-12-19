@@ -523,10 +523,9 @@ async fn canonicalize_mix_metadata(transaction: &mut Transaction<'_, Postgres>) 
                 };
                 (
                     pattern.clone(),
-                    format!(
-                        "<jid xmlns='urn:xmpp:mix:admin:0'>{}</jid>",
-                        northstar_xml_builder::escape::xml_escape(&pattern)
-                    ),
+                    northstar_xml_builder::XmlElement::namespaced("jid", "urn:xmpp:mix:admin:0")
+                        .text(pattern.as_str())
+                        .finish(),
                 )
             }
             northstar_room_postgres::mix::NODE_PRESENCE => (

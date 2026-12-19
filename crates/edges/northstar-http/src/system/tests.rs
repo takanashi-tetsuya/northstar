@@ -602,3 +602,28 @@ fn password_work_rejections_are_exported_as_a_counter() {
     assert!(rendered.contains("# TYPE xmpp_password_work_rejections_total counter\n"));
     assert!(rendered.contains("xmpp_password_work_rejections_total 17\n"));
 }
+
+#[test]
+fn host_meta_xrd_keeps_hostile_urls_inside_href_values() {
+    let hostile = "wss://example.org/x'/><Link rel='evil' href='\"&]]>";
+    let xml = host_meta_xml_document(Some(hostile), Some("https://example.org/http-bind"));
+    let document = roxmltree::Document::parse(&xml).unwrap();
+    let root = document.root_element();
+    assert_eq!(root.tag_name().name(), "XRD");
+    let links: Vec<_> = root.children().filter(|node| node.is_element()).collect();
+    assert_eq!(links.len(), 2);
+    assert_eq!(links[0].attribute("href"), Some(hostile));
+    assert_eq!(
+        links[0].attribute("rel"),
+        Some("urn:xmpp:alt-connections:websocket")
+    );
+    assert_eq!(
+        links[1].attribute("rel"),
+        Some("urn:xmpp:alt-connections:xbosh")
+    );
+    assert!(links.iter().all(|link| link.attributes().count() == 2));
+    assert_eq!(
+        host_meta_xml_document(None, None),
+        "<?xml version='1.0' encoding='UTF-8'?>\n<XRD xmlns='http://docs.oasis-open.org/ns/xri/xrd-1.0'/>"
+    );
+}

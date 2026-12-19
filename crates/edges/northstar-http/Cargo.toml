@@ -49,6 +49,7 @@ webauthn-rs = { workspace = true }
 zeroize = { workspace = true }
 
 [dev-dependencies]
+roxmltree = { workspace = true }
 northstar-auth-postgres = { path = "../../contexts/auth/northstar-auth-postgres" }
 sqlx = { workspace = true, features = ["runtime-tokio", "tls-rustls-ring-native-roots", "uuid", "json", "migrate", "macros"] }
 northstar-abuse-application = { path = "../../contexts/abuse/northstar-abuse-application", features = ["test-support"] }

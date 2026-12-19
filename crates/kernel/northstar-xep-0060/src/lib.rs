@@ -19,6 +19,8 @@ pub mod parser;
 pub mod rsm;
 pub mod wire;
 pub mod xml;
+#[cfg(test)]
+mod xml_hostile_tests;
 
 // Re-exports of core constants and descriptors
 pub use constants::{

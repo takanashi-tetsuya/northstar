@@ -432,7 +432,9 @@ fn broadcast_effect_rechecks_snapshot_identity_and_does_not_send_to_replacement(
     );
     let stanza = new_receiver.try_recv().unwrap().stanza;
     assert!(stanza.contains("from='example.test' type='headline' id='"));
-    assert!(stanza.contains("<body>&lt;&amp;&gt;&apos;&quot;</body>"));
+    // Text needs only `<`, `&` and `>` escaped; quotes stay literal and the
+    // operator's text cannot open markup.
+    assert!(stanza.contains("<body>&lt;&amp;&gt;'\"</body>"));
 }
 
 #[test]

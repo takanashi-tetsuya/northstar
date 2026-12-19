@@ -7,7 +7,7 @@ use northstar_session_application::replay::{
     ReplayBusyUntil, ReplayMessageAuthority, ReplayPageAuthority, ReplayRepository, ReplayRoute,
     ReplayService, ReplaySession, ReplayStartOutcome,
 };
-use northstar_xml_builder::escape::attr_escape;
+use northstar_xml_builder::XmlElement;
 use rand::Rng;
 use std::{
     sync::{
@@ -427,11 +427,11 @@ pub async fn replay_newly_available_resource(
             }
             let request = pending.stanza.as_deref().map_or_else(
                 || {
-                    format!(
-                        "<presence xmlns='jabber:client' from='{}' to='{}' type='subscribe'/>",
-                        attr_escape(&pending.requester),
-                        attr_escape(full_jid),
-                    )
+                    XmlElement::namespaced("presence", "jabber:client")
+                        .attr("from", &pending.requester)
+                        .attr("to", full_jid)
+                        .attr("type", "subscribe")
+                        .finish()
                 },
                 |stanza| northstar_xml_builder::rewrite::set_to(stanza, full_jid),
             );

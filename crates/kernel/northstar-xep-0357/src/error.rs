@@ -87,8 +87,15 @@ impl PushError {
 
     /// Builds a RFC 6120 compliant `<error type='...'>` XML fragment for this error.
     pub fn to_stanza_error_xml(&self) -> String {
-        let err_type = self.stanza_error_type();
-        let condition = self.as_stanza_error_condition();
-        format!("<error type='{err_type}'><{condition} xmlns='{XMLNS_STANZAS}'/></error>")
+        self.to_stanza_error_element().finish()
+    }
+
+    pub(crate) fn to_stanza_error_element(&self) -> crate::xml::XmlElement {
+        crate::xml::XmlElement::new("error")
+            .attr("type", self.stanza_error_type())
+            .child(crate::xml::XmlElement::namespaced(
+                self.as_stanza_error_condition(),
+                XMLNS_STANZAS,
+            ))
     }
 }

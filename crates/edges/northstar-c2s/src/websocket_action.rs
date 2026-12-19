@@ -231,9 +231,11 @@ pub(super) async fn apply<P: StreamSession + DirectWritePort>(
         Ok(Action::StartTls) => {
             if !websocket_send_live(
                 socket,
-                Message::Text("<failure xmlns='urn:ietf:params:xml:ns:xmpp-tls'><unexpected-request/></failure>".into()),
-                    send_cancellation,
-            ).await {
+                Message::Text(northstar_xml_builder::stream::starttls_unexpected_request().into()),
+                send_cancellation,
+            )
+            .await
+            {
                 return false;
             }
         }

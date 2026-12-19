@@ -475,12 +475,12 @@ impl LocalBroadcastRoutes {
             .get("message")
             .and_then(Value::as_str)
             .context("message is missing")?;
-        let stanza = format!(
-            "<message from='{}' type='headline' id='{}'><body>{}</body></message>",
-            northstar_xml_builder::escape::attr_escape(&self.domain),
-            Uuid::new_v4(),
-            northstar_xml_builder::escape::attr_escape(text)
-        );
+        let stanza = northstar_xml_builder::XmlElement::new("message")
+            .attr("from", &self.domain)
+            .attr("type", "headline")
+            .attr("id", Uuid::new_v4())
+            .child(northstar_xml_builder::XmlElement::new("body").text(text))
+            .finish();
         let sent = self.sessions.get(key).is_some_and(|session| {
             session.user_id == user_id
                 && session.auth_generation == generation

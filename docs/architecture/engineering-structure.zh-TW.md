@@ -3597,6 +3597,59 @@ S82 接續 S81：0234 是 MIX PAM 操作日誌，之後本任務列出的 MIX �
 | --- | --- |
 | WP-937 | migration 0234：`mix_pam_operations` 的更新與加鎖讀取改經 11 個 runtime capability（`northstar_mix_pam_operation_replay_lock`、`northstar_mix_pam_operation_lock`、`northstar_mix_pam_operation_finish`、`northstar_mix_pam_operations_lock_expired`、`northstar_mix_pam_operation_mark_reconciliation`、`northstar_mix_pam_results_expire`、`northstar_mix_pam_results_claim`、`northstar_mix_pam_result_renew`、`northstar_mix_pam_result_acknowledge`、`northstar_mix_pam_result_defer`、`northstar_mix_pam_result_retry`）；操作只在成員已解決後轉為 terminal，過期限才進入對帳，結果租約固定 90 秒，重試以已儲存次數計數並在第 20 次轉入死信；同步更新 manifest、ledger、role CI、db-it（含並行認領與列鎖等待）與 ARCH-DB-ROLE 列 |
 
+### 5.79 S83 盤點：XML 構造的審計範圍（`ARCH-XML`）
+
+S83 是路線圖 I（5.9）。`check-outbound-xml-construction.mjs` 原本只掃描基線列出的 34 個模組，基線為零只代表那些模組沒有 XML 形狀的字面值；離線管理工具 `pie.rs`、kernel 的 XEP 函式庫與多個 edge 檔都不在範圍內。本片先盤點範圍外仍自行拼接或序列化 XML 的生產程式，能改用既有結構化邊界的直接改，其餘納入門禁並對保留的專用序列化器加不變式與惡意輸入回歸測試。使用者授權由 Claude（雲端工作階段）實作並直接推送 dev。
+
+| WP | 內容 |
+| --- | --- |
+| WP-970 | 盤點與遷移：下表的「改用邊界」各列改由 `northstar-xml-builder` 的 `XmlElement`（kernel 的 0313、0357 改用 crate 內既有的 `XmlElement`）產生；`northstar_xml_builder::stream` 新增 `stream_close`、`starttls_proceed`、`starttls_failure`、`starttls_unexpected_request` 與 `XML_DECLARATION_UTF8`；`escape::{xml_escape, attr_escape}` 與五個 kernel crate 的跳脫函式把 XML 1.0 不允許的字元換成 U+FFFD，屬性值的 tab、換行與 CR 寫成字元參照；kernel 私有 builder 的元素與屬性名稱以 QName 斷言 |
+| WP-970 | 門禁：生產範圍擴大到 `src/` 與 `crates/**/src/` 的全部生產檔（1,142 個基線外檔案），未列入 `OUTSIDE_BASELINE` 的檔案預算為 0，列入的每檔有上限與理由；偵測新增插值名稱與命名空間（`<{name}`、`</{name}>`、` xmlns='{ns}'`）、單獨的標籤標點（`"<"`、`"</"`）與 `push('<')`；遮蔽 `cfg(test)` 與 `test-support` 的模組、函式、impl 與 trait，並以名稱（`tests.rs`、`*_tests.rs`）與 `mod` 宣告上的 cfg 排除測試檔；基線模組內 5 個已審閱的解析端或改寫字面值以檔案加字面值列在 `REVIEWED_TEXT_REWRITES`；`test-outbound-xml-construction.mjs` 新增 6 個測試，其中一個確認沒有一般依賴開啟 `test-support` feature |
+| WP-970 | 專用序列化器的不變式與回歸測試：輸出必須是單一 well-formed 元素，名稱與命名空間等於呼叫端選定或輸入解析得到的值，屬性值與文字在解析後與輸入相同（XML 1.0 不允許的字元成為 U+FFFD），惡意值（`]]>`、`<`、`&`、兩種引號、控制字元、代理碼位的有損解碼、超長輸入）不能增加元素或屬性。測試：`northstar-xml-builder/src/hostile_input_tests.rs`、`northstar-data-tools/src/pie/serializer_tests.rs`、五個 kernel crate 的 `xml_hostile_tests.rs`（0060 另測 `serialize_pubsub_item`）、0313 的 `reassert_keeps_self_closing_children_and_hostile_ids_well_formed`、`northstar-http` 的 host-meta 測試 |
+
+測試找到並修正的缺陷：
+
+- `pie.rs` 的 `node_to_xml` 把屬性值裡的 tab、換行與 CR 原樣寫出，重新解析時被屬性值正規化成空白（匯入的私人 XML、vCard、PEP 等內容會靜默改變）。
+- 0313 的 `reassert_archive_stanza_id` 以 `find("/>")` 判斷根元素是否自閉合，根元素下只要有自閉合的子元素（例如 chat state）就產生 ill-formed 的 XML；目前沒有生產呼叫端。
+- 五個 kernel crate 與 `escape` 模組的跳脫函式會原樣寫出 XML 1.0 不允許的控制字元，輸出無法解析。
+
+盤點（基線 `0` 表示改後納入 0 預算；Rust 字串無法含代理碼位，以下「跳脫」指改後的方式）：
+
+| 檔案 | 用途 | 輸入來源 | 跳脫與邊界 | 處置 |
+| --- | --- | --- | --- | --- |
+| `northstar-data-tools/src/pie/export_data.rs` | PIE 匯出檔 | 資料庫：帳號、名冊、群組、節點、訂閱、已存 stanza 與 payload | `XmlElement`；串流容器用 `open()`／`close()`；已存內容先經單一根元素與大小檢查，再以 `ValidatedXmlFragment` 嵌入（拒絕註解、PI、DTD） | 改用邊界，0 |
+| `northstar-data-tools/src/pie.rs`（`pep_node_form`） | PEP 節點設定表單 | 資料庫 | `XmlElement` | 改用邊界 |
+| `northstar-data-tools/src/pie.rs`（`node_to_xml`） | 匯入時把解析後的元素序列化存入資料庫 | 操作者提供的 PIE 檔（roxmltree 解析） | 名稱與命名空間取自解析結果；值用 `escape` 模組；每個元素寫出自己的命名空間 | 保留，3，`pie/serializer_tests.rs` |
+| `northstar-c2s/src/native.rs`、`tcp_action.rs` | STARTTLS proceed、串流結束標籤 | 無 | `stream::starttls_proceed`、`stream::stream_close` | 改用邊界，0 |
+| `northstar-c2s/src/websocket_action.rs`、`northstar-bosh/src/action.rs` | 不支援 STARTTLS 的失敗回應 | 無 | `stream::starttls_unexpected_request` | 改用邊界，0 |
+| `northstar-s2s/src/util.rs` | 串流錯誤後的結束標籤 | 無 | `stream::stream_close` | 改用邊界，0 |
+| `northstar-stream/src/protocol/dispatch.rs` | STARTTLS failure | 無 | `stream::starttls_failure` | 改用邊界，0 |
+| `northstar-stream/src/protocol/iq_routes.rs` | MUC unique 名稱 | 伺服器產生的 UUID | `XmlElement` 文字 | 改用邊界，0 |
+| `northstar-stream/src/replay.rs` | 待處理訂閱的 presence | 資料庫與工作階段的 JID | `XmlElement` 屬性（原本 `attr_escape`） | 改用邊界，0 |
+| `northstar-operations-xmpp/src/operation_runtime.rs` | 管理員 headline 訊息 | 設定的網域、管理 API 的訊息文字 | `XmlElement`（原本文字也用屬性跳脫） | 改用邊界，0 |
+| `northstar-workflows/src/identity_migration/remaining_identity.rs` | 身分遷移重寫 MIX 允許／封鎖項目的 payload | 資料庫的 JID 樣式 | `XmlElement` 文字 | 改用邊界，0 |
+| `northstar-auth-core/src/channel_binding.rs` | SASL channel-binding 串流特性 | 無（只看設定的綁定種類） | `XmlElement` | 改用邊界，0 |
+| `northstar-http/src/system.rs`（host-meta） | XEP-0156 XRD | 設定與請求 Host 推得的 WebSocket／BOSH URL | `XmlElement` 屬性與 `XML_DECLARATION_UTF8` | 改用邊界；檔內剩靜態 API 文件 HTML，1 |
+| `northstar-xep-0191/src/builder.rs` | 封鎖清單 payload | JID | `XmlElement`（原本自有跳脫） | 改用邊界，0 |
+| `northstar-xep-0198/src/wire.rs`、`error.rs` | SM 的 enable、enabled、resume、resumed、a、failed、handled-count-too-high | previd、location、計數 | `XmlElement`（原本自有 `escape_attr`） | 改用邊界；`build_r` 是靜態常數，1 |
+| `northstar-xep-0359/src/builder.rs` | origin-id、stanza-id、referenced-stanza | 已驗證的 id、JID | `XmlElement`（原本自有跳脫） | 改用邊界，0 |
+| `northstar-xep-0357/src/builder.rs`、`error.rs` | push IQ 結果與錯誤 | 請求的 id 與 JID；錯誤條件是靜態名稱 | crate 內 `XmlElement` | 改用邊界，0 |
+| `northstar-xep-0313/src/builder.rs` | MAM fin、延伸表單、stanza-id 重新宣告 | RSM 游標；已解析的 stanza | fin 用 crate 內 `XmlElement`；延伸表單是靜態常數；`reassert_archive_stanza_id` 是解析後的文字插入 | 保留，3，已加回歸測試 |
+| `northstar-xep-0045`、`0059`、`0060`、`0313`、`0357` 的 `src/xml.rs` | crate 私有 builder | 名稱是字面值；值來自協定輸入 | crate 跳脫（已補控制字元與屬性空白）；名稱 QName 斷言 | 保留，2–3，`xml_hostile_tests.rs` |
+| `northstar-xep-0060/src/parser.rs` | `serialize_pubsub_item` 存入的 item；Atom 解析包裝 | 發布者的 payload（已解析） | `validate_qname`、命名空間追蹤、crate 跳脫、`MAX_ITEM_XML_BYTES` | 保留，4，`xml_hostile_tests.rs` |
+| `northstar-xml-builder/src/lib.rs`、`rewrite.rs`、`stream.rs` | 結構化邊界本身 | 呼叫端 | `XmlElement`、`ValidatedXmlFragment`、已審閱的改寫 | 保留，4／1／1，`hostile_input_tests.rs` |
+| `northstar-xml-framing/src/lib.rs` | 串流解析與分框 | 網路輸入 | 解析器 | 保留，3 |
+| `northstar-pubsub-application/src/private_storage.rs`、`profile.rs` | 在已解析的書籤或 vCard 結束標籤前插入解析後或 builder 產生的元素 | 已存與新寫入的 XML | 文字插入 | 保留，各 1；尚無專門的惡意輸入測試 |
+| `northstar-federation-core/src/wire.rs`、`dialback.rs` | 補回收到的串流前綴綁定與結束標籤以便解析；根元素命名空間改寫 | 網路輸入；目標命名空間是常數 | 解析端；不外發新標記 | 保留，5／3 |
+| `northstar-xep-0085`、`0184`、`0199`、`0333`、`0352` | chat state、receipt request、ping、markable、CSI 常數 | 無 | 靜態常數 | 保留，1–5 |
+| `northstar-xep-0115/src/canonical.rs` | XEP-0115 驗證字串（以 `<` 分隔欄位） | 已解析的 disco | 不是 XML | 保留，4 |
+| `northstar-pubsub-postgres/src/pubsub/disco.rs` | SQL 比較運算子 | 無 | 不是 XML | 保留，1 |
+| 診斷字串：`northstar-auth-core` 的 `api_session.rs`、`entropy/issuance.rs`、`entropy/lifecycle.rs`，`northstar-upload-storage`，`profile_identity.rs`，XEP `0059/error.rs`、`0092`、`0115/wire.rs`、`0202`、`0215`、`0308`、`0313/parser.rs`、`0357` 的 `subscription.rs`、`summary.rs`、`wire.rs`、`0380`、`0444`、`0461`、`northstar-xep-core` | 錯誤訊息、Debug 與遮蔽字串 | — | 不輸出 XML | 保留，依檔 1–7 |
+| 基線模組內：`northstar-pubsub-xmpp` 的 `events.rs`、`pubsub.rs`，`northstar-s2s` 的 `inbound/negotiation.rs`、`outbound/transport.rs` | 移除或補回已解析輸入的命名空間宣告 | 已存 item、收到的串流 | 文字改寫 | `REVIEWED_TEXT_REWRITES`；`event_item_xml` 移除第一個出現的 PubSub 宣告，不限根元素（`KNOWN_ISSUES` 的 `ARCH-XML`） |
+| 測試專用：`sm_owner/test_support.rs`、`auth_publication/fixture.rs`、`mix_service/foreground.rs` 與 `outbox.rs` 的 fixture、`muc_service/discussion.rs` 的 fixture、`northstar-bosh` 的 `stage4` 支援、`replay_repository.rs` 的測試 fixture | 測試資料 | — | `test-support` feature，沒有一般依賴開啟 | 門禁遮蔽；`EXCLUDED_CHILD_MODULES` 因此清空 |
+
+門禁仍是靜態啟發式：它只看字串字面值、插值樣式與 `push('<')`，看不到以其他方式組字串（例如 `write!` 寫入不含標籤的片段、逐字元或巨集產生）、`#[path]` 指向的檔案、`tools/` 與 `fuzz/`，也不檢查 `XmlElement` 的使用是否正確（例如把未驗證的字串當成 fragment）。`current=0` 與每檔上限是回歸門檻，不是 XML 語義或注入安全的證明；上面的回歸測試只證明所列函式在所列輸入下的不變式。
+
 ## 6. 委派與驗收協議
 
 角色：**架構負責人**撰寫 WP 規格、執行全部驗證並審閱差異；**程式修改**由 Antigravity CLI（`agy`）執行，S8–S13 改由 Codex CLI 執行（第 8 點），S14 起回到 agy（第 9 點），S31 的 WP-483 起 agy 額度用盡，再改由 Codex CLI 執行（第 10 點）。
@@ -4815,3 +4868,4 @@ Stage 證據仍綁定其原提交。
 | WP-935 | 完成：MIX 第四片之二（migration 0231） | 見 5.76 |
 | WP-936 | 完成：MIX 第五片之一（migration 0233） | 見 5.77 |
 | WP-937 | 完成：MIX 第五片之二（migration 0234） | 見 5.78 |
+| WP-970 | 完成：XML 構造的審計範圍（`ARCH-XML`）：盤點、遷移、門禁擴大與專用序列化器測試 | 見 5.79 |

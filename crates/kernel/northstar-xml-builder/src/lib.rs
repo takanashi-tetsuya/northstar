@@ -246,12 +246,15 @@ fn escape_text_into(value: &str, output: &mut String) {
     }
 }
 
-fn xml_10_character(character: char) -> bool {
+pub(crate) fn xml_10_character(character: char) -> bool {
     matches!(character, '\t' | '\n' | '\r')
         || ('\u{20}'..='\u{D7FF}').contains(&character)
         || ('\u{E000}'..='\u{FFFD}').contains(&character)
         || ('\u{10000}'..='\u{10FFFF}').contains(&character)
 }
+
+#[cfg(test)]
+mod hostile_input_tests;
 
 #[cfg(test)]
 mod tests {

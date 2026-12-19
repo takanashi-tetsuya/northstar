@@ -244,11 +244,7 @@ pub(super) async fn tcp_connection<H: C2sHost, L: FnOnce() -> NativeTlsSnapshot>
         // A plain stream can negotiate for a while before it upgrades, so the
         // certificate generation is read now rather than at accept.
         let tls = load_tls();
-        send(
-            &mut plain,
-            "<proceed xmlns='urn:ietf:params:xml:ns:xmpp-tls'/>",
-        )
-        .await?;
+        send(&mut plain, &northstar_xml_builder::stream::starttls_proceed()).await?;
         let secure = tokio::select! {
             _ = actor_shutdown.cancelled() => return Ok(()),
             result = tokio::time::timeout(transport_policy.limits.tls_handshake, tls.acceptor.accept(plain)) => {
@@ -725,7 +721,7 @@ pub(super) async fn tcp_fatal_error<S: AsyncWrite + Unpin>(
         send(io, &tcp_server_open(domain)).await?;
     }
     send(io, error).await?;
-    send(io, "</stream:stream>").await
+    send(io, &northstar_xml_builder::stream::stream_close()).await
 }
 
 /// Ends a stream that a revocation or shutdown stopped between writes with

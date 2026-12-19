@@ -753,7 +753,7 @@ fn is_stream_close(xml: &str) -> bool {
 }
 
 fn tls_failure() -> String {
-    "<failure xmlns='urn:ietf:params:xml:ns:xmpp-tls'/>".to_owned()
+    northstar_xml_builder::stream::starttls_failure()
 }
 
 fn authoritative_client_stanza(xml: &str, root: Node<'_, '_>, full_jid: &str) -> String {

@@ -4,31 +4,39 @@
 
 use std::fmt::Write;
 
-/// Escape XML text content (`&`, `<`, `>`).
+/// Escape XML text content (`&`, `<`, `>`, carriage return); characters XML 1.0 forbids become U+FFFD.
 pub fn escape_xml_text(input: &str) -> String {
     let mut output = String::with_capacity(input.len());
-    for c in input.chars() {
-        match c {
+    for character in input.chars() {
+        match character {
             '&' => output.push_str("&amp;"),
             '<' => output.push_str("&lt;"),
             '>' => output.push_str("&gt;"),
-            _ => output.push(c),
+            '\r' => output.push_str("&#xD;"),
+            other if xml_10_character(other) => output.push(other),
+            _ => output.push('\u{FFFD}'),
         }
     }
     output
 }
 
-/// Escape XML attribute content (`&`, `<`, `>`, `"`, `'`).
+/// Escape an XML attribute value for either quote style; tab, newline and carriage return become
+/// character references so attribute-value normalization keeps them, and characters XML 1.0
+/// forbids become U+FFFD.
 pub fn escape_xml_attr(input: &str) -> String {
     let mut output = String::with_capacity(input.len());
-    for c in input.chars() {
-        match c {
+    for character in input.chars() {
+        match character {
             '&' => output.push_str("&amp;"),
             '<' => output.push_str("&lt;"),
             '>' => output.push_str("&gt;"),
-            '"' => output.push_str("&quot;"),
             '\'' => output.push_str("&apos;"),
-            _ => output.push(c),
+            '"' => output.push_str("&quot;"),
+            '\t' => output.push_str("&#x9;"),
+            '\n' => output.push_str("&#xA;"),
+            '\r' => output.push_str("&#xD;"),
+            other if xml_10_character(other) => output.push(other),
+            _ => output.push('\u{FFFD}'),
         }
     }
     output
@@ -120,6 +128,16 @@ impl XmlElement {
     }
 
     fn render_into(self, buf: &mut String) {
+        assert!(valid_xml_name(self.name), "invalid XML element name");
+        assert!(
+            self.prefix
+                .is_none_or(|prefix| valid_xml_name(prefix) && !prefix.contains(':')),
+            "invalid XML prefix"
+        );
+        assert!(
+            self.attributes.iter().all(|(name, _)| valid_xml_name(name)),
+            "invalid XML attribute name"
+        );
         buf.push('<');
         if let Some(p) = self.prefix {
             buf.push_str(p);
@@ -163,6 +181,29 @@ impl XmlElement {
         buf.push_str(self.name);
         buf.push('>');
     }
+}
+
+/// Whether `name` is an ASCII `NCName` or `Prefix:NCName`. Builder names are
+/// protocol literals, so an invalid one is a programming error.
+fn valid_xml_name(name: &str) -> bool {
+    let ncname = |part: &str| {
+        part.as_bytes()
+            .first()
+            .is_some_and(|byte| byte.is_ascii_alphabetic() || *byte == b'_')
+            && part
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.'))
+    };
+    let mut parts = name.split(':');
+    parts.next().is_some_and(ncname) && parts.next().is_none_or(ncname) && parts.next().is_none()
+}
+
+/// Whether XML 1.0 (section 2.2) allows `character` in a document.
+fn xml_10_character(character: char) -> bool {
+    matches!(character, '\t' | '\n' | '\r')
+        || ('\u{20}'..='\u{D7FF}').contains(&character)
+        || ('\u{E000}'..='\u{FFFD}').contains(&character)
+        || ('\u{10000}'..='\u{10FFFF}').contains(&character)
 }
 
 #[cfg(test)]

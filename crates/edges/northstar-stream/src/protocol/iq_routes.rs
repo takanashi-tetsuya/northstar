@@ -14,6 +14,7 @@ use super::ProtocolSession;
 use crate::transport::Action;
 use crate::{HandlerFuture, IqKind, IqRequest, IqRoute, IqRouter};
 use northstar_xml_builder::stanza::{iq_error, iq_error_from, iq_result, iq_result_from};
+use northstar_xml_builder::XmlElement;
 
 mod host;
 pub use host::IqRouteHost;
@@ -757,10 +758,9 @@ fn muc_unique<'a, H: IqRouteHost>(
         Ok(Action::Send(iq_result_from(
             request.id,
             request.stanza.attribute("to").unwrap_or(&muc_domain),
-            &format!(
-                "<unique xmlns='http://jabber.org/protocol/muc#unique'>{}</unique>",
-                session.host().muc_time_sources().new_uuid()
-            ),
+            &XmlElement::namespaced("unique", "http://jabber.org/protocol/muc#unique")
+                .text(session.host().muc_time_sources().new_uuid().to_string())
+                .finish(),
         )))
     })
 }

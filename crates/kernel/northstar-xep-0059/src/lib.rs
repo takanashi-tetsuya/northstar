@@ -16,6 +16,8 @@ pub mod models;
 pub mod paginate;
 pub mod parser;
 pub mod xml;
+#[cfg(test)]
+mod xml_hostile_tests;
 
 pub use bounds::RsmBounds;
 pub use builder::{

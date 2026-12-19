@@ -6,6 +6,13 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
 
 ## Unreleased
 
+- Widen the outbound XML gate to every production Rust file, with a zero
+  budget for unlisted files, and build the PIE export, STARTTLS and stream
+  close fragments, host-meta, operator notices and several XEP payloads with
+  the structured XML builder. Escaping now replaces characters XML 1.0 forbids
+  and keeps tab, newline and carriage return in attribute values. Fix PIE
+  import losing those characters in attributes and MAM stanza-id reassertion
+  producing malformed XML when the stanza has a self-closing child.
 - Rename the server's Cargo package and binary target from `rust-xmpp-server`
   to `northstar-server`. The installed release executable is still
   `xmpp-server`. Log targets under `rust_xmpp_server` move to

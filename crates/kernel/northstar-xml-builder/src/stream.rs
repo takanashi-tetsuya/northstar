@@ -15,6 +15,36 @@ pub fn stream_id() -> u128 {
     uuid::Uuid::new_v4().as_u128()
 }
 
+/// The XML declaration that may open a standalone document. It carries no
+/// runtime input; producers use it instead of spelling the processing
+/// instruction themselves.
+pub const XML_DECLARATION_UTF8: &str = "<?xml version='1.0' encoding='UTF-8'?>";
+
+const TLS_NS: &str = "urn:ietf:params:xml:ns:xmpp-tls";
+
+/// The `</stream:stream>` closing tag of RFC 6120 section 4.4.
+pub fn stream_close() -> String {
+    XmlElement::new("stream:stream").close()
+}
+
+/// `<proceed xmlns='urn:ietf:params:xml:ns:xmpp-tls'/>` (RFC 6120 section 5.4.2.3).
+pub fn starttls_proceed() -> String {
+    XmlElement::namespaced("proceed", TLS_NS).finish()
+}
+
+/// `<failure xmlns='urn:ietf:params:xml:ns:xmpp-tls'/>` (RFC 6120 section 5.4.2.2).
+pub fn starttls_failure() -> String {
+    XmlElement::namespaced("failure", TLS_NS).finish()
+}
+
+/// A STARTTLS failure that names `<unexpected-request/>`, sent by transports
+/// that never offer TLS negotiation (WebSocket and BOSH).
+pub fn starttls_unexpected_request() -> String {
+    XmlElement::namespaced("failure", TLS_NS)
+        .child(XmlElement::new("unexpected-request"))
+        .finish()
+}
+
 pub fn failure(ns: &str, condition: &str) -> String {
     XmlElement::new("failure")
         .attr("xmlns", ns)
@@ -168,6 +198,25 @@ fn sasl_failure_condition_name(condition: &str) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stream_framing_helpers_emit_their_exact_wire_form() {
+        assert_eq!(stream_close(), "</stream:stream>");
+        assert_eq!(
+            starttls_proceed(),
+            "<proceed xmlns='urn:ietf:params:xml:ns:xmpp-tls'/>"
+        );
+        assert_eq!(
+            starttls_failure(),
+            "<failure xmlns='urn:ietf:params:xml:ns:xmpp-tls'/>"
+        );
+        assert_eq!(
+            starttls_unexpected_request(),
+            "<failure xmlns='urn:ietf:params:xml:ns:xmpp-tls'><unexpected-request/></failure>"
+        );
+        let document = format!("{XML_DECLARATION_UTF8}<root/>");
+        roxmltree::Document::parse(&document).unwrap();
+    }
 
     #[test]
     fn every_defined_stream_condition_round_trips_by_name() {

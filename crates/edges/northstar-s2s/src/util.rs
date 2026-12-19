@@ -219,7 +219,11 @@ pub async fn send_stream_error<S: AsyncWrite + Unpin>(
                 .attr("xmlns", "urn:ietf:params:xml:ns:xmpp-streams"),
         )
         .finish();
-    write_xml(stream, &(error + "</stream:stream>")).await
+    write_xml(
+        stream,
+        &(error + &northstar_xml_builder::stream::stream_close()),
+    )
+    .await
 }
 
 pub async fn send_initial_stream_error<S: AsyncWrite + Unpin>(

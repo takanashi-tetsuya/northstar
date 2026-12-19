@@ -1,10 +1,10 @@
 //! Safe XML builders for XEP-0357 Push Notifications IQ payloads and notification stanzas.
 
-use crate::constants::{XMLNS_CLIENT, XMLNS_PUBSUB, XMLNS_PUSH, XMLNS_STANZAS};
+use crate::constants::{XMLNS_CLIENT, XMLNS_PUBSUB, XMLNS_PUSH};
 use crate::error::PushError;
 use crate::subscription::PublishOptions;
 use crate::summary::PushSummary;
-use crate::xml::{escape_xml_attr, XmlElement};
+use crate::xml::XmlElement;
 
 /// Build an `<enable xmlns='urn:xmpp:push:0'>` element XML string.
 pub fn build_enable(
@@ -92,36 +92,23 @@ pub fn build_notification_iq(
 
 /// Build an IQ result response XML string addressed from `responder` to `to_jid`.
 pub fn build_iq_result(id: &str, responder: &str, to_jid: &str) -> String {
-    let mut out = String::with_capacity(128);
-    out.push_str("<iq type='result' from='");
-    escape_xml_attr(&mut out, responder);
-    out.push_str("' to='");
-    escape_xml_attr(&mut out, to_jid);
-    out.push_str("' id='");
-    escape_xml_attr(&mut out, id);
-    out.push_str("'/>");
-    out
+    XmlElement::new("iq")
+        .attr("type", "result")
+        .attr("from", responder)
+        .attr("to", to_jid)
+        .attr("id", id)
+        .finish()
 }
 
 /// Build an IQ error response XML string from a [`PushError`].
 pub fn build_iq_error(id: &str, responder: &str, to_jid: &str, error: &PushError) -> String {
-    let err_type = error.stanza_error_type();
-    let condition = error.as_stanza_error_condition();
-    let mut out = String::with_capacity(256);
-    out.push_str("<iq type='error' from='");
-    escape_xml_attr(&mut out, responder);
-    out.push_str("' to='");
-    escape_xml_attr(&mut out, to_jid);
-    out.push_str("' id='");
-    escape_xml_attr(&mut out, id);
-    out.push_str("'><error type='");
-    escape_xml_attr(&mut out, err_type);
-    out.push_str("'><");
-    out.push_str(condition);
-    out.push_str(" xmlns='");
-    out.push_str(XMLNS_STANZAS);
-    out.push_str("'/></error></iq>");
-    out
+    XmlElement::new("iq")
+        .attr("type", "error")
+        .attr("from", responder)
+        .attr("to", to_jid)
+        .attr("id", id)
+        .child(error.to_stanza_error_element())
+        .finish()
 }
 
 /// Build an xdata field element for the push summary form.
@@ -139,6 +126,7 @@ pub fn build_xdata_value_field(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::constants::XMLNS_STANZAS;
 
     #[test]
     fn build_enable_with_node() {

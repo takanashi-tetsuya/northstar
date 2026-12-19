@@ -91,6 +91,25 @@ impl<R: HttpRepositories> MetricsEndpointState<R> {
     }
 }
 
+/// The XRD form of `/.well-known/host-meta` (XEP-0156 section 3.2).
+pub(crate) fn host_meta_xml_document(websocket: Option<&str>, bosh: Option<&str>) -> String {
+    use northstar_xml_builder::XmlElement;
+    let mut xrd = XmlElement::namespaced("XRD", "http://docs.oasis-open.org/ns/xri/xrd-1.0");
+    for (rel, href) in [
+        ("urn:xmpp:alt-connections:websocket", websocket),
+        ("urn:xmpp:alt-connections:xbosh", bosh),
+    ] {
+        if let Some(href) = href {
+            xrd.push_child(XmlElement::new("Link").attr("rel", rel).attr("href", href));
+        }
+    }
+    format!(
+        "{}\n{}",
+        northstar_xml_builder::stream::XML_DECLARATION_UTF8,
+        xrd.finish()
+    )
+}
+
 pub async fn health() -> &'static str {
     "ok"
 }
@@ -598,25 +617,7 @@ pub async fn host_meta_xml(
         .then(|| secure_websocket_url(&origin));
     let bosh_href = advertised_bosh_url(policy.bosh_enabled, &policy.public_url);
 
-    let bosh_link = bosh_href.as_deref().map_or_else(String::new, |href| {
-        format!(
-            "\x20\x20<Link rel=\"urn:xmpp:alt-connections:xbosh\" href=\"{}\" />\n",
-            northstar_xml_builder::escape::attr_escape(href)
-        )
-    });
-    let websocket_link = ws_href.as_deref().map_or_else(String::new, |href| {
-        format!(
-            "\x20\x20<Link rel=\"urn:xmpp:alt-connections:websocket\" href=\"{}\" />\n",
-            northstar_xml_builder::escape::attr_escape(href)
-        )
-    });
-    let xml = format!(
-        "<?xml version='1.0' encoding='utf-8'?>\n\
-         <XRD xmlns='http://docs.oasis-open.org/ns/xri/xrd-1.0'>\n\
-         {}{}\
-         </XRD>",
-        websocket_link, bosh_link,
-    );
+    let xml = host_meta_xml_document(ws_href.as_deref(), bosh_href.as_deref());
 
     (
         [

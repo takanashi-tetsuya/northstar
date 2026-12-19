@@ -1869,6 +1869,7 @@ dependencies = [
  "base64 0.22.1",
  "hmac 0.12.1",
  "northstar-time",
+ "northstar-xml-builder",
  "northstar-xmpp-types",
  "pbkdf2",
  "precis-profiles",
@@ -2065,6 +2066,7 @@ dependencies = [
  "northstar-security",
  "northstar-time",
  "northstar-workflows",
+ "northstar-xml-builder",
  "northstar-xmpp-types",
  "roxmltree",
  "serde",
@@ -2246,6 +2248,7 @@ dependencies = [
  "northstar-upload-application",
  "northstar-xml-builder",
  "northstar-xmpp-types",
+ "roxmltree",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -3415,6 +3418,7 @@ name = "northstar-xep-0191"
 version = "0.1.0"
 dependencies = [
  "northstar-xep-core",
+ "northstar-xml-builder",
  "northstar-xmpp-types",
  "roxmltree",
  "thiserror 2.0.20",
@@ -3425,6 +3429,7 @@ name = "northstar-xep-0198"
 version = "0.1.0"
 dependencies = [
  "northstar-xep-core",
+ "northstar-xml-builder",
  "roxmltree",
  "serde",
  "thiserror 2.0.20",

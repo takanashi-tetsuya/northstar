@@ -55,19 +55,17 @@ impl ChannelBindings {
     }
 
     pub fn feature_xml(&self) -> String {
-        let endpoint = if self.tls_server_end_point.is_some() {
-            "<channel-binding type='tls-server-end-point'/>"
-        } else {
-            ""
-        };
-        let exporter = if self.tls_exporter.is_some() {
-            "<channel-binding type='tls-exporter'/>"
-        } else {
-            ""
-        };
-        format!(
-            "<sasl-channel-binding xmlns='urn:xmpp:sasl-cb:0'>{endpoint}{exporter}</sasl-channel-binding>"
-        )
+        use northstar_xml_builder::XmlElement;
+        let mut feature = XmlElement::namespaced("sasl-channel-binding", "urn:xmpp:sasl-cb:0");
+        for (kind, present) in [
+            ("tls-server-end-point", self.tls_server_end_point.is_some()),
+            ("tls-exporter", self.tls_exporter.is_some()),
+        ] {
+            if present {
+                feature.push_child(XmlElement::new("channel-binding").attr("type", kind));
+            }
+        }
+        feature.finish()
     }
 
     /// Channel-binding bytes used by the hash-token SASL mechanisms from

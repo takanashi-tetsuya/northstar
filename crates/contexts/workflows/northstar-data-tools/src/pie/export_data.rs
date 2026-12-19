@@ -4,7 +4,122 @@ use super::*;
 use northstar_archive_postgres::personal_display::{
     project_personal_archive_content, PERSONAL_DISPLAY_JOIN, PERSONAL_DISPLAY_SELECT,
 };
+use northstar_xml_builder::stream::XML_DECLARATION_UTF8;
+use northstar_xml_builder::{ValidatedXmlFragment, XmlElement};
 use sqlx::{Postgres, QueryBuilder};
+
+/// Container elements whose children are written one row at a time: the
+/// writer emits the builder's own open and close tags around them.
+fn open_line(xml: &mut String, indent: &str, element: &XmlElement) {
+    xml.push_str(indent);
+    xml.push_str(&element.open());
+    xml.push('\n');
+}
+
+fn close_line(xml: &mut String, indent: &str, element: &XmlElement) {
+    xml.push_str(indent);
+    xml.push_str(&element.close());
+    xml.push('\n');
+}
+
+fn element_line(xml: &mut String, indent: &str, element: &XmlElement) {
+    xml.push_str(indent);
+    xml.push_str(&element.finish());
+    xml.push('\n');
+}
+
+/// A stored payload that may be written verbatim: one well-formed element
+/// within the stanza size bound, and free of comments, processing
+/// instructions and DTDs (the structured boundary's fragment rules).
+pub(super) fn stored_fragment(xml: &str, label: &str) -> Result<ValidatedXmlFragment> {
+    validate_xml_fragment(xml, label)?;
+    ValidatedXmlFragment::parse(xml)
+        .with_context(|| format!("{label} is not an embeddable fragment"))
+}
+
+pub(super) fn server_data_open(domain: &str) -> (XmlElement, XmlElement) {
+    (
+        XmlElement::namespaced("server-data", PIE_NS),
+        XmlElement::new("host").attr("jid", domain),
+    )
+}
+
+pub(super) fn user_element(username: &str) -> XmlElement {
+    XmlElement::new("user").attr("name", username)
+}
+
+pub(super) fn scram_element(
+    iterations: i32,
+    salt: &[u8],
+    server: &[u8],
+    stored: &[u8],
+) -> XmlElement {
+    XmlElement::namespaced("scram-credentials", SCRAM_NS)
+        .attr("mechanism", "SCRAM-SHA-256")
+        .child(XmlElement::new("iter-count").text(iterations.to_string()))
+        .child(XmlElement::new("salt").text(BASE64.encode(salt)))
+        .child(XmlElement::new("server-key").text(BASE64.encode(server)))
+        .child(XmlElement::new("stored-key").text(BASE64.encode(stored)))
+}
+
+pub(super) fn roster_item_element(
+    jid: &str,
+    subscription: &str,
+    name: Option<&str>,
+    ask: Option<&str>,
+    approved: bool,
+    groups: &[String],
+) -> XmlElement {
+    let mut item = XmlElement::new("item")
+        .attr("jid", jid)
+        .attr("subscription", subscription)
+        .optional_attr("name", name)
+        .optional_attr("ask", ask)
+        .optional_attr("approved", approved.then_some("true"));
+    for group in groups {
+        item.push_child(XmlElement::new("group").text(group.as_str()));
+    }
+    item
+}
+
+pub(super) fn blocklist_element(blocked: &[String]) -> XmlElement {
+    let mut list = XmlElement::new("list").attr("name", "northstar-blocklist");
+    for (index, jid) in blocked.iter().enumerate() {
+        list.push_child(
+            XmlElement::new("item")
+                .attr("type", "jid")
+                .attr("value", jid)
+                .attr("action", "deny")
+                .attr("order", index + 1),
+        );
+    }
+    list.push_child(
+        XmlElement::new("item")
+            .attr("action", "allow")
+            .attr("order", "2147483647"),
+    );
+    XmlElement::namespaced("query", PRIVACY_NS)
+        .child(XmlElement::new("default").attr("name", "northstar-blocklist"))
+        .child(list)
+}
+
+pub(super) fn pep_item_element(item_id: &str, payload: &str) -> Result<XmlElement> {
+    let fragment = stored_fragment(payload, "stored PEP payload")?;
+    XmlElement::new("item")
+        .attr("id", item_id)
+        .validated_fragment(fragment.as_str())
+}
+
+pub(super) fn mam_result_element(id: Uuid, stamp: &str, stanza: &str) -> Result<XmlElement> {
+    validate_client_message_fragment(stanza, "stored MAM stanza")?;
+    let fragment = stored_fragment(stanza, "stored MAM stanza")?;
+    let forwarded = XmlElement::namespaced("forwarded", "urn:xmpp:forward:0")
+        .child(XmlElement::namespaced("delay", "urn:xmpp:delay").attr("stamp", stamp))
+        .validated_fragment(fragment.as_str())?;
+    Ok(XmlElement::namespaced("result", "urn:xmpp:mam:2")
+        .attr("id", id)
+        .child(forwarded))
+}
 
 pub(super) async fn export(
     pool: &PgPool,
@@ -25,16 +140,19 @@ pub(super) async fn export(
         bail!("PIE export exceeds the {MAX_USERS} user safety limit");
     }
     let mut xml = String::with_capacity(64 * 1024);
-    xml.push_str("<?xml version='1.0' encoding='UTF-8'?>\n");
-    xml.push_str("<server-data xmlns='urn:xmpp:pie:0'>\n");
-    xml.push_str(&format!("  <host jid='{}'>\n", attr_escape(&domain)));
+    xml.push_str(XML_DECLARATION_UTF8);
+    xml.push('\n');
+    let (server_data, host) = server_data_open(&domain);
+    open_line(&mut xml, "", &server_data);
+    open_line(&mut xml, "  ", &host);
     let mut item_count = 0_usize;
     let user_count = users.len();
     let mut auth_omissions = Vec::new();
     for row in users {
         let user_id: Uuid = row.get("id");
         let username: String = row.get("username");
-        xml.push_str(&format!("    <user name='{}'>\n", attr_escape(&username)));
+        let user = user_element(&username);
+        open_line(&mut xml, "    ", &user);
         let scram = (
             row.get::<Option<Vec<u8>>, _>("scram_sha256_salt"),
             row.get::<Option<i32>, _>("scram_sha256_iterations"),
@@ -49,18 +167,11 @@ pub(super) async fn export(
                     && stored.len() == 32
                     && server.len() == 32 =>
             {
-                xml.push_str("      <scram-credentials xmlns='urn:xmpp:pie:0#scram' mechanism='SCRAM-SHA-256'>\n");
-                xml.push_str(&format!("        <iter-count>{iterations}</iter-count>\n"));
-                xml.push_str(&format!("        <salt>{}</salt>\n", BASE64.encode(salt)));
-                xml.push_str(&format!(
-                    "        <server-key>{}</server-key>\n",
-                    BASE64.encode(server)
-                ));
-                xml.push_str(&format!(
-                    "        <stored-key>{}</stored-key>\n",
-                    BASE64.encode(stored)
-                ));
-                xml.push_str("      </scram-credentials>\n");
+                element_line(
+                    &mut xml,
+                    "      ",
+                    &scram_element(iterations, &salt, &server, &stored),
+                );
             }
             _ => auth_omissions.push(username.clone()),
         }
@@ -74,7 +185,7 @@ pub(super) async fn export(
         if include_mam {
             export_mam(pool, user_id, &mut xml, &mut item_count).await?;
         }
-        xml.push_str("    </user>\n");
+        close_line(&mut xml, "    ", &user);
         enforce_items(item_count)?;
         if xml.len() > MAX_TOTAL_BYTES as usize {
             bail!(
@@ -83,7 +194,8 @@ pub(super) async fn export(
             );
         }
     }
-    xml.push_str("  </host>\n</server-data>\n");
+    close_line(&mut xml, "  ", &host);
+    close_line(&mut xml, "", &server_data);
     validate_xml_document(&xml, "generated PIE export")?;
     write_secret_file(output, xml.as_bytes())?;
     sqlx::query_scalar::<_, Option<bool>>(
@@ -129,7 +241,8 @@ pub(super) async fn export_roster(
     if rows.is_empty() {
         return Ok(());
     }
-    xml.push_str("      <query xmlns='jabber:iq:roster'>\n");
+    let query = XmlElement::namespaced("query", ROSTER_NS);
+    open_line(xml, "      ", &query);
     for row in rows {
         *count += 1;
         let jid: String = row.get("contact_jid");
@@ -138,34 +251,20 @@ pub(super) async fn export_roster(
         let ask: Option<String> = row.get("ask");
         let approved: bool = row.get("approved");
         let groups: Vec<String> = serde_json::from_value(row.get("groups"))?;
-        xml.push_str(&format!(
-            "        <item jid='{}' subscription='{}'",
-            attr_escape(&jid),
-            attr_escape(&subscription)
-        ));
-        if let Some(name) = name {
-            xml.push_str(&format!(" name='{}'", attr_escape(&name)));
-        }
-        if let Some(ask) = ask {
-            xml.push_str(&format!(" ask='{}'", attr_escape(&ask)));
-        }
-        if approved {
-            xml.push_str(" approved='true'");
-        }
-        if groups.is_empty() {
-            xml.push_str("/>\n");
-        } else {
-            xml.push_str(">\n");
-            for group in groups {
-                xml.push_str(&format!(
-                    "          <group>{}</group>\n",
-                    text_escape(&group)
-                ));
-            }
-            xml.push_str("        </item>\n");
-        }
+        element_line(
+            xml,
+            "        ",
+            &roster_item_element(
+                &jid,
+                &subscription,
+                name.as_deref(),
+                ask.as_deref(),
+                approved,
+                &groups,
+            ),
+        );
     }
-    xml.push_str("      </query>\n");
+    close_line(xml, "      ", &query);
     Ok(())
 }
 
@@ -184,16 +283,18 @@ pub(super) async fn export_offline(
     if rows.is_empty() {
         return Ok(());
     }
-    xml.push_str("      <offline-messages>\n");
+    let container = XmlElement::new("offline-messages");
+    open_line(xml, "      ", &container);
     for row in rows {
         *count += 1;
         let stanza: String = row.get("stanza");
         validate_client_message_fragment(&stanza, "stored offline message")?;
+        let fragment = stored_fragment(&stanza, "stored offline message")?;
         xml.push_str("        ");
-        xml.push_str(&stanza);
+        xml.push_str(fragment.as_str());
         xml.push('\n');
     }
-    xml.push_str("      </offline-messages>\n");
+    close_line(xml, "      ", &container);
     Ok(())
 }
 
@@ -212,16 +313,17 @@ pub(super) async fn export_private(
     if rows.is_empty() {
         return Ok(());
     }
-    xml.push_str("      <query xmlns='jabber:iq:private'>\n");
+    let query = XmlElement::namespaced("query", PRIVATE_NS);
+    open_line(xml, "      ", &query);
     for row in rows {
         *count += 1;
         let data: String = row.get("xml_data");
-        validate_xml_fragment(&data, "stored private XML")?;
+        let fragment = stored_fragment(&data, "stored private XML")?;
         xml.push_str("        ");
-        xml.push_str(&data);
+        xml.push_str(fragment.as_str());
         xml.push('\n');
     }
-    xml.push_str("      </query>\n");
+    close_line(xml, "      ", &query);
     Ok(())
 }
 
@@ -237,15 +339,14 @@ pub(super) async fn export_vcard(
         .await?;
     if let Some(payload) = payload {
         *count += 1;
-        validate_xml_fragment(&payload, "stored vCard")?;
-        bound_xml(&payload, "stored vCard")?;
+        let fragment = stored_fragment(&payload, "stored vCard")?;
         let document = Document::parse(&payload)?;
         let root = document.root_element();
         if root.tag_name().name() != "vCard" || root.tag_name().namespace() != Some("vcard-temp") {
             bail!("stored vCard does not use the vcard-temp root element");
         }
         xml.push_str("      ");
-        xml.push_str(&payload);
+        xml.push_str(fragment.as_str());
         xml.push('\n');
     }
     Ok(())
@@ -266,16 +367,8 @@ pub(super) async fn export_blocklist(
     if rows.is_empty() {
         return Ok(());
     }
-    xml.push_str("      <query xmlns='jabber:iq:privacy'><default name='northstar-blocklist'/><list name='northstar-blocklist'>\n");
-    for (index, blocked) in rows.into_iter().enumerate() {
-        *count += 1;
-        xml.push_str(&format!(
-            "        <item type='jid' value='{}' action='deny' order='{}'/>\n",
-            attr_escape(&blocked),
-            index + 1
-        ));
-    }
-    xml.push_str("        <item action='allow' order='2147483647'/>\n      </list></query>\n");
+    *count += rows.len();
+    element_line(xml, "      ", &blocklist_element(&rows));
     Ok(())
 }
 
@@ -311,15 +404,18 @@ pub(super) fn append_pending_presence(
     stanza: Option<&str>,
 ) -> Result<()> {
     if let Some(stanza) = stanza {
-        validate_xml_fragment(stanza, "stored pending presence")?;
+        let fragment = stored_fragment(stanza, "stored pending presence")?;
         xml.push_str("      ");
-        xml.push_str(stanza);
+        xml.push_str(fragment.as_str());
         xml.push('\n');
     } else {
-        xml.push_str(&format!(
-            "      <presence xmlns='jabber:client' type='subscribe' from='{}'/>\n",
-            attr_escape(from)
-        ));
+        element_line(
+            xml,
+            "      ",
+            &XmlElement::namespaced("presence", CLIENT_NS)
+                .attr("type", "subscribe")
+                .attr("from", from),
+        );
     }
     Ok(())
 }
@@ -335,89 +431,59 @@ pub(super) async fn export_pep(
     if nodes.is_empty() {
         return Ok(());
     }
-    xml.push_str("      <pubsub xmlns='http://jabber.org/protocol/pubsub#owner'>\n");
+    let owner = XmlElement::namespaced("pubsub", PUBSUB_OWNER_NS);
+    open_line(xml, "      ", &owner);
     for row in &nodes {
         *count += 1;
         let node: String = row.get("node");
-        xml.push_str(&format!(
-            "        <configure node='{}'><x xmlns='jabber:x:data' type='submit'>",
-            attr_escape(&node)
-        ));
-        xml.push_str("<field var='FORM_TYPE' type='hidden'><value>http://jabber.org/protocol/pubsub#node_config</value></field>");
-        push_form(
-            &mut *xml,
-            "pubsub#access_model",
+        let form = pep_node_form(
             &row.get::<String, _>("access_model"),
-        );
-        push_form(
-            &mut *xml,
-            "pubsub#max_items",
-            &row.get::<i32, _>("max_items").to_string(),
-        );
-        push_form(
-            &mut *xml,
-            "pubsub#persist_items",
-            bool_text(row.get("persist_items")),
-        );
-        push_form(
-            &mut *xml,
-            "pubsub#send_last_published_item",
+            row.get::<i32, _>("max_items"),
+            row.get("persist_items"),
             &row.get::<String, _>("send_last_published_item"),
-        );
-        push_form(
-            &mut *xml,
-            "pubsub#deliver_notifications",
-            bool_text(row.get("deliver_notifications")),
-        );
-        push_form_values(
-            &mut *xml,
-            "pubsub#roster_groups_allowed",
+            row.get("deliver_notifications"),
             &row.get::<Vec<String>, _>("roster_groups_allowed"),
-        );
-        push_form_values(
-            &mut *xml,
-            "northstar#access_whitelist",
             &row.get::<Vec<String>, _>("access_whitelist"),
         );
-        xml.push_str("</x></configure>\n");
+        element_line(
+            xml,
+            "        ",
+            &XmlElement::new("configure").attr("node", &node).child(form),
+        );
         let subscriptions = sqlx::query("SELECT subscriber_jid,subid,state FROM pep_subscriptions WHERE owner_id=$1 AND node=$2 ORDER BY subscriber_jid")
             .bind(user_id).bind(&node).fetch_all(pool).await?;
         if !subscriptions.is_empty() {
-            xml.push_str(&format!(
-                "        <subscriptions node='{}'>\n",
-                attr_escape(&node)
-            ));
+            let mut list = XmlElement::new("subscriptions").attr("node", &node);
             for subscription in subscriptions {
                 *count += 1;
-                xml.push_str(&format!(
-                    "          <subscription jid='{}' subscription='{}' subid='{}'/>\n",
-                    attr_escape(&subscription.get::<String, _>("subscriber_jid")),
-                    attr_escape(&subscription.get::<String, _>("state")),
-                    attr_escape(&subscription.get::<String, _>("subid"))
-                ));
+                list.push_child(
+                    XmlElement::new("subscription")
+                        .attr("jid", subscription.get::<String, _>("subscriber_jid"))
+                        .attr("subscription", subscription.get::<String, _>("state"))
+                        .attr("subid", subscription.get::<String, _>("subid")),
+                );
             }
-            xml.push_str("        </subscriptions>\n");
+            element_line(xml, "        ", &list);
         }
     }
-    xml.push_str("      </pubsub>\n      <pubsub xmlns='http://jabber.org/protocol/pubsub'>\n");
+    close_line(xml, "      ", &owner);
+    let pubsub = XmlElement::namespaced("pubsub", PUBSUB_NS);
+    open_line(xml, "      ", &pubsub);
     for row in nodes {
         let node: String = row.get("node");
         let items = sqlx::query("SELECT item_id,payload FROM pep_items WHERE owner_id=$1 AND node=$2 ORDER BY updated_at,item_id")
             .bind(user_id).bind(&node).fetch_all(pool).await?;
-        xml.push_str(&format!("        <items node='{}'>\n", attr_escape(&node)));
+        let mut list = XmlElement::new("items").attr("node", &node);
         for item in items {
             *count += 1;
-            let payload: String = item.get("payload");
-            validate_xml_fragment(&payload, "stored PEP payload")?;
-            xml.push_str(&format!(
-                "          <item id='{}'>{}</item>\n",
-                attr_escape(&item.get::<String, _>("item_id")),
-                payload
-            ));
+            list.push_child(pep_item_element(
+                &item.get::<String, _>("item_id"),
+                &item.get::<String, _>("payload"),
+            )?);
         }
-        xml.push_str("        </items>\n");
+        element_line(xml, "        ", &list);
     }
-    xml.push_str("      </pubsub>\n");
+    close_line(xml, "      ", &pubsub);
     Ok(())
 }
 
@@ -441,15 +507,19 @@ pub(super) async fn export_mam(
     if rows.is_empty() {
         return Ok(());
     }
-    xml.push_str("      <archive xmlns='urn:xmpp:pie:0#mam'>\n");
+    let archive = XmlElement::namespaced("archive", MAM_PIE_NS);
+    open_line(xml, "      ", &archive);
     for row in rows {
         *count += 1;
         let (stanza, _) = project_personal_archive_content(&row);
-        validate_client_message_fragment(&stanza, "stored MAM stanza")?;
         let id: Uuid = row.get("id");
         let stamp: DateTime<Utc> = row.get("created_at");
-        xml.push_str(&format!("        <result xmlns='urn:xmpp:mam:2' id='{id}'><forwarded xmlns='urn:xmpp:forward:0'><delay xmlns='urn:xmpp:delay' stamp='{}'/>{}</forwarded></result>\n", stamp.to_rfc3339(), stanza));
+        element_line(
+            xml,
+            "        ",
+            &mam_result_element(id, &stamp.to_rfc3339(), &stanza)?,
+        );
     }
-    xml.push_str("      </archive>\n");
+    close_line(xml, "      ", &archive);
     Ok(())
 }

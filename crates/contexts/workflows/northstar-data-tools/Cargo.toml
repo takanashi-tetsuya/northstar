@@ -22,6 +22,7 @@ northstar-config = { path = "../../../platform/northstar-config" }
 northstar-postgres = { path = "../../../platform/northstar-postgres" }
 northstar-security = { path = "../../../platform/northstar-security" }
 northstar-xmpp-types = { path = "../../../kernel/northstar-xmpp-types" }
+northstar-xml-builder = { path = "../../../kernel/northstar-xml-builder" }
 roxmltree = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }

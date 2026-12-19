@@ -1,33 +1,35 @@
 //! Safe XML building, fragment validation, and text escaping primitives.
 
-use std::fmt::Write as _;
-
-/// Escape characters for XML text content (`&`, `<`, `>`).
+/// Escape XML text content (`&`, `<`, `>`, carriage return); characters XML 1.0 forbids become U+FFFD.
 pub fn escape_xml_text(output: &mut String, value: &str) {
-    for ch in value.chars() {
-        match ch {
+    for character in value.chars() {
+        match character {
             '&' => output.push_str("&amp;"),
             '<' => output.push_str("&lt;"),
             '>' => output.push_str("&gt;"),
-            other => {
-                let _ = output.write_char(other);
-            }
+            '\r' => output.push_str("&#xD;"),
+            other if xml_10_character(other) => output.push(other),
+            _ => output.push('\u{FFFD}'),
         }
     }
 }
 
-/// Escape characters for XML attribute values (`&`, `<`, `>`, `'`, `"`).
+/// Escape an XML attribute value for either quote style; tab, newline and carriage return become
+/// character references so attribute-value normalization keeps them, and characters XML 1.0
+/// forbids become U+FFFD.
 pub fn escape_xml_attr(output: &mut String, value: &str) {
-    for ch in value.chars() {
-        match ch {
+    for character in value.chars() {
+        match character {
             '&' => output.push_str("&amp;"),
             '<' => output.push_str("&lt;"),
             '>' => output.push_str("&gt;"),
             '\'' => output.push_str("&apos;"),
             '"' => output.push_str("&quot;"),
-            other => {
-                let _ = output.write_char(other);
-            }
+            '\t' => output.push_str("&#x9;"),
+            '\n' => output.push_str("&#xA;"),
+            '\r' => output.push_str("&#xD;"),
+            other if xml_10_character(other) => output.push(other),
+            _ => output.push('\u{FFFD}'),
         }
     }
 }
@@ -112,8 +114,10 @@ enum XmlElementContent {
 
 impl XmlElement {
     pub fn new(name: impl Into<String>) -> Self {
+        let name = name.into();
+        assert!(valid_xml_name(&name), "invalid XML element name");
         Self {
-            name: name.into(),
+            name,
             attributes: Vec::new(),
             children: Vec::new(),
         }
@@ -133,13 +137,17 @@ impl XmlElement {
     }
 
     pub fn attr(mut self, name: impl Into<String>, value: impl ToString) -> Self {
-        self.attributes.push((name.into(), value.to_string()));
+        let name = name.into();
+        assert!(valid_xml_name(&name), "invalid XML attribute name");
+        self.attributes.push((name, value.to_string()));
         self
     }
 
     pub fn optional_attr(mut self, name: impl Into<String>, value: Option<impl ToString>) -> Self {
         if let Some(value) = value {
-            self.attributes.push((name.into(), value.to_string()));
+            let name = name.into();
+            assert!(valid_xml_name(&name), "invalid XML attribute name");
+            self.attributes.push((name, value.to_string()));
         }
         self
     }
@@ -234,6 +242,29 @@ impl XmlElement {
             out.push('>');
         }
     }
+}
+
+/// Whether `name` is an ASCII `NCName` or `Prefix:NCName`. Builder names are
+/// protocol literals, so an invalid one is a programming error.
+fn valid_xml_name(name: &str) -> bool {
+    let ncname = |part: &str| {
+        part.as_bytes()
+            .first()
+            .is_some_and(|byte| byte.is_ascii_alphabetic() || *byte == b'_')
+            && part
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.'))
+    };
+    let mut parts = name.split(':');
+    parts.next().is_some_and(ncname) && parts.next().is_none_or(ncname) && parts.next().is_none()
+}
+
+/// Whether XML 1.0 (section 2.2) allows `character` in a document.
+fn xml_10_character(character: char) -> bool {
+    matches!(character, '\t' | '\n' | '\r')
+        || ('\u{20}'..='\u{D7FF}').contains(&character)
+        || ('\u{E000}'..='\u{FFFD}').contains(&character)
+        || ('\u{10000}'..='\u{10FFFF}').contains(&character)
 }
 
 #[cfg(test)]

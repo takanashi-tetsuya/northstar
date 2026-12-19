@@ -2,8 +2,8 @@
 
 //! Wire protocol parsing, validation, and XML builders for XEP-0198 Stream Management elements.
 
+use northstar_xml_builder::XmlElement;
 use roxmltree::Node;
-use std::fmt::Write;
 
 use crate::counter::SmCounter;
 use crate::error::{FailedReason, WireError};
@@ -570,36 +570,15 @@ pub fn parse_a(node: Node<'_, '_>) -> Result<AckAnswerElement, WireError> {
 // XML Builders
 // ---------------------------------------------------------------------------
 
-/// XML attribute escaping helper.
-fn escape_attr(value: &str) -> String {
-    let mut out = String::with_capacity(value.len());
-    for c in value.chars() {
-        match c {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\'' => out.push_str("&apos;"),
-            _ => out.push(c),
-        }
-    }
-    out
-}
+const SM_NS: &str = "urn:xmpp:sm:3";
 
 /// Builds an `<enable xmlns='urn:xmpp:sm:3'/>` string.
 pub fn build_enable(resume: bool, max: Option<u32>, location: Option<&str>) -> String {
-    let mut out = String::from("<enable xmlns='urn:xmpp:sm:3'");
-    if resume {
-        out.push_str(" resume='true'");
-    }
-    if let Some(max_secs) = max {
-        let _ = write!(out, " max='{max_secs}'");
-    }
-    if let Some(loc) = location {
-        let _ = write!(out, " location='{}'", escape_attr(loc));
-    }
-    out.push_str("/>");
-    out
+    XmlElement::namespaced("enable", SM_NS)
+        .optional_attr("resume", resume.then_some("true"))
+        .optional_attr("max", max)
+        .optional_attr("location", location)
+        .finish()
 }
 
 /// Builds an `<enabled xmlns='urn:xmpp:sm:3'/>` string.
@@ -609,46 +588,29 @@ pub fn build_enabled(
     max: Option<u32>,
     location: Option<&str>,
 ) -> String {
-    let mut out = String::from("<enabled xmlns='urn:xmpp:sm:3'");
-    if let Some(id_str) = id {
-        let _ = write!(out, " id='{}'", escape_attr(id_str));
-    }
-    if resume {
-        out.push_str(" resume='true'");
-    } else {
-        out.push_str(" resume='false'");
-    }
-    if let Some(max_secs) = max {
-        let _ = write!(out, " max='{max_secs}'");
-    }
-    if let Some(loc) = location {
-        let _ = write!(out, " location='{}'", escape_attr(loc));
-    }
-    out.push_str("/>");
-    out
+    XmlElement::namespaced("enabled", SM_NS)
+        .optional_attr("id", id)
+        .attr("resume", if resume { "true" } else { "false" })
+        .optional_attr("max", max)
+        .optional_attr("location", location)
+        .finish()
 }
 
 /// Builds a `<resume xmlns='urn:xmpp:sm:3' previd='...' h='...'/>` string.
 pub fn build_resume(previd: &str, h: u32) -> String {
-    format!(
-        "<resume xmlns='urn:xmpp:sm:3' previd='{}' h='{h}'/>",
-        escape_attr(previd)
-    )
+    XmlElement::namespaced("resume", SM_NS)
+        .attr("previd", previd)
+        .attr("h", h)
+        .finish()
 }
 
 /// Builds a `<resumed xmlns='urn:xmpp:sm:3' previd='...' h='...'/>` string.
 pub fn build_resumed(previd: &str, h: u32, location: Option<&str>) -> String {
-    match location {
-        Some(loc) => format!(
-            "<resumed xmlns='urn:xmpp:sm:3' previd='{}' h='{h}' location='{}'/>",
-            escape_attr(previd),
-            escape_attr(loc)
-        ),
-        None => format!(
-            "<resumed xmlns='urn:xmpp:sm:3' previd='{}' h='{h}'/>",
-            escape_attr(previd)
-        ),
-    }
+    XmlElement::namespaced("resumed", SM_NS)
+        .attr("previd", previd)
+        .attr("h", h)
+        .optional_attr("location", location)
+        .finish()
 }
 
 /// Builds a `<failed xmlns='urn:xmpp:sm:3'>...error...</failed>` string.
@@ -670,18 +632,24 @@ pub const fn build_r() -> &'static str {
 
 /// Builds an `<a xmlns='urn:xmpp:sm:3' h='...'/>` string.
 pub fn build_a(h: u32) -> String {
-    format!("<a xmlns='urn:xmpp:sm:3' h='{h}'/>")
+    XmlElement::namespaced("a", SM_NS).attr("h", h).finish()
 }
 
 /// Builds the standard terminal stream error `<stream:error>` for `handled-count-too-high`
 /// per XEP-0198 Section 6.
 pub fn build_handled_count_too_high_stream_error(received: u32, sent: u32) -> String {
-    format!(
-        "<stream:error xmlns:stream='http://etherx.jabber.org/streams'>\
-            <undefined-condition xmlns='urn:ietf:params:xml:ns:xmpp-streams'/>\
-            <handled-count-too-high xmlns='urn:xmpp:sm:3' h='{received}' send-count='{sent}'/>\
-        </stream:error>"
-    )
+    XmlElement::new("stream:error")
+        .attr("xmlns:stream", "http://etherx.jabber.org/streams")
+        .child(XmlElement::namespaced(
+            "undefined-condition",
+            "urn:ietf:params:xml:ns:xmpp-streams",
+        ))
+        .child(
+            XmlElement::namespaced("handled-count-too-high", SM_NS)
+                .attr("h", received)
+                .attr("send-count", sent),
+        )
+        .finish()
 }
 
 #[cfg(test)]

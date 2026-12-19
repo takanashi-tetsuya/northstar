@@ -137,10 +137,9 @@ impl<H: BoshHost> BoshActor<H> {
                 self.protocol.start_post_action_tasks();
                 true
             }
-            Action::StartTls => self.push_output(
-                "<failure xmlns='urn:ietf:params:xml:ns:xmpp-tls'><unexpected-request/></failure>"
-                    .to_owned(),
-            ),
+            Action::StartTls => {
+                self.push_output(northstar_xml_builder::stream::starttls_unexpected_request())
+            }
             Action::CloseWith(reply) => {
                 self.protocol.forbid_sm_resume();
                 if !self.push_output(reply.clone()) {

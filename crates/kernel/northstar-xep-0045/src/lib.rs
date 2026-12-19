@@ -18,6 +18,8 @@ pub mod role;
 pub mod status_code;
 pub mod transitions;
 pub mod xml;
+#[cfg(test)]
+mod xml_hostile_tests;
 
 pub use address::{
     is_valid_occupant_nick, is_valid_room_name, nick_comparison_key, nicks_conflict, occupancy_key,

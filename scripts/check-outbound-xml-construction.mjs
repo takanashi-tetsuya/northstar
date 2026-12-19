@@ -49,15 +49,68 @@ const BASELINE = new Map([
 
 // This entry's directory holds independently owned modules, so it checks
 // the file and its role-split children listed in catalog/source-role-splits.json.
-// Other modules (protocol/dispatch.rs, northstar-stream's replay.rs) are not yet migrated
-// off raw XML and stay outside this entry until they get their own entries.
+// Its other modules (protocol/dispatch.rs, protocol/iq_routes.rs, …) fall under
+// the repository-wide production scope below with a zero budget.
 const FILE_SCOPED_ENTRIES = new Set(['crates/edges/northstar-stream/src/protocol.rs']);
 
-// These pre-existing child modules have findings outside the entry file's zero
-// baseline. Exclude their production subtrees, while covering the entry file
-// and any new children introduced by splitting it.
-const EXCLUDED_CHILD_MODULES = new Map([
-  ['crates/contexts/room/northstar-room-application/src/mix_service.rs', ['crates/contexts/room/northstar-room-application/src/mix_service/foreground.rs', 'crates/contexts/room/northstar-room-application/src/mix_service/outbox.rs']],
+// Child modules excluded from an entry's budget. Empty since the scanner
+// masks test-support fixtures: mix_service's foreground.rs and outbox.rs had
+// findings only inside such fixtures.
+const EXCLUDED_CHILD_MODULES = new Map([]);
+
+// Repository-wide production scope (ARCH-XML, roadmap 5.9). Every production
+// Rust file under src/ and crates/**/src/ that no BASELINE entry covers must
+// have zero findings unless it is listed here with a per-file maximum and the
+// reason its remaining constructions are acceptable. A new file, or a file
+// that is not listed, therefore has a zero budget: new generation points are
+// gated by default. Budgets are monotonic; lower one when a file improves.
+// The inventory behind each reason is in
+// docs/architecture/engineering-structure.zh-TW.md section 5.79.
+const OUTSIDE_BASELINE = new Map([
+  ['crates/contexts/auth/northstar-auth-core/src/api_session.rs', [1, 'diagnostic text only (error, Debug or redaction strings); emits no XML']],
+  ['crates/contexts/auth/northstar-auth-core/src/entropy/issuance.rs', [2, 'diagnostic text only (error, Debug or redaction strings); emits no XML']],
+  ['crates/contexts/auth/northstar-auth-core/src/entropy/lifecycle.rs', [1, 'diagnostic text only (error, Debug or redaction strings); emits no XML']],
+  ['crates/contexts/federation/northstar-federation-core/src/dialback.rs', [3, 'parser-only: restores the stream prefix binding of a received features frame so it can be parsed; never emitted']],
+  ['crates/contexts/federation/northstar-federation-core/src/wire.rs', [5, 'parser-only stream completion and prefix repair of received frames, plus a reviewed root-namespace rewrite whose target is a server namespace constant']],
+  ['crates/contexts/pubsub/northstar-pubsub-application/src/private_storage.rs', [1, 'reviewed rewrite: re-inserts a parsed extensions element before the closing tag of a parsed bookmark']],
+  ['crates/contexts/pubsub/northstar-pubsub-application/src/profile.rs', [1, 'reviewed rewrite: inserts a builder-made PHOTO element before the closing tag of a parsed vCard']],
+  ['crates/contexts/pubsub/northstar-pubsub-postgres/src/pubsub/disco.rs', [1, 'SQL comparison operator inside a dynamically ordered query; no XML']],
+  ['crates/contexts/upload/northstar-upload-storage/src/lib.rs', [1, 'diagnostic text only (error, Debug or redaction strings); emits no XML']],
+  ['crates/contexts/workflows/northstar-data-tools/src/pie.rs', [3, 'kept special-purpose serializer node_to_xml for imported PIE elements; invariants and hostile-input tests in pie/serializer_tests.rs']],
+  ['crates/contexts/workflows/northstar-workflows/src/identity_migration/profile_identity.rs', [1, 'diagnostic text only (error, Debug or redaction strings); emits no XML']],
+  ['crates/edges/northstar-http/src/system.rs', [1, 'static API documentation HTML page; no runtime input']],
+  ['crates/kernel/northstar-xep-0045/src/xml.rs', [2, 'kept crate-private builder; escape and QName invariants pinned by xml_hostile_tests.rs']],
+  ['crates/kernel/northstar-xep-0059/src/error.rs', [4, 'diagnostic text only (error, Debug or redaction strings); emits no XML']],
+  ['crates/kernel/northstar-xep-0059/src/xml.rs', [2, 'kept crate-private builder; escape and QName invariants pinned by xml_hostile_tests.rs']],
+  ['crates/kernel/northstar-xep-0060/src/parser.rs', [4, 'kept serializer serialize_pubsub_item (validated QNames, namespace tracking, crate escapes) and a parser-only wrapper']],
+  ['crates/kernel/northstar-xep-0060/src/xml.rs', [3, 'kept crate-private builder; escape and QName invariants pinned by xml_hostile_tests.rs']],
+  ['crates/kernel/northstar-xep-0085/src/lib.rs', [5, 'static chat-state constants; no runtime input']],
+  ['crates/kernel/northstar-xep-0092/src/lib.rs', [7, 'diagnostic text only (error, Debug or redaction strings); emits no XML']],
+  ['crates/kernel/northstar-xep-0115/src/canonical.rs', [4, 'XEP-0115 verification string, which uses < as a field separator; not XML']],
+  ['crates/kernel/northstar-xep-0115/src/wire.rs', [2, 'diagnostic text only (error, Debug or redaction strings); emits no XML']],
+  ['crates/kernel/northstar-xep-0184/src/lib.rs', [1, 'static receipt request constant; no runtime input']],
+  ['crates/kernel/northstar-xep-0198/src/wire.rs', [1, 'static <r/> constant; no runtime input']],
+  ['crates/kernel/northstar-xep-0199/src/lib.rs', [2, 'static ping constant and diagnostic text']],
+  ['crates/kernel/northstar-xep-0202/src/lib.rs', [7, 'diagnostic text only (error, Debug or redaction strings); emits no XML']],
+  ['crates/kernel/northstar-xep-0215/src/model.rs', [1, 'diagnostic text only (error, Debug or redaction strings); emits no XML']],
+  ['crates/kernel/northstar-xep-0308/src/lib.rs', [1, 'diagnostic text only (error, Debug or redaction strings); emits no XML']],
+  ['crates/kernel/northstar-xep-0313/src/builder.rs', [3, 'static extended-form constant and the reviewed stanza-id rewrite reassert_archive_stanza_id (regression-tested)']],
+  ['crates/kernel/northstar-xep-0313/src/parser.rs', [4, 'diagnostic text only (error, Debug or redaction strings); emits no XML']],
+  ['crates/kernel/northstar-xep-0313/src/xml.rs', [3, 'kept crate-private builder; escape and QName invariants pinned by xml_hostile_tests.rs']],
+  ['crates/kernel/northstar-xep-0333/src/lib.rs', [1, 'static markable constant; no runtime input']],
+  ['crates/kernel/northstar-xep-0352/src/wire.rs', [3, 'static CSI constants; no runtime input']],
+  ['crates/kernel/northstar-xep-0357/src/subscription.rs', [3, 'diagnostic text only (error, Debug or redaction strings); emits no XML']],
+  ['crates/kernel/northstar-xep-0357/src/summary.rs', [2, 'diagnostic text only (error, Debug or redaction strings); emits no XML']],
+  ['crates/kernel/northstar-xep-0357/src/wire.rs', [5, 'diagnostic text only (error, Debug or redaction strings); emits no XML']],
+  ['crates/kernel/northstar-xep-0357/src/xml.rs', [3, 'kept crate-private builder; escape and QName invariants pinned by xml_hostile_tests.rs']],
+  ['crates/kernel/northstar-xep-0380/src/lib.rs', [1, 'diagnostic text only (error, Debug or redaction strings); emits no XML']],
+  ['crates/kernel/northstar-xep-0444/src/lib.rs', [1, 'diagnostic text only (error, Debug or redaction strings); emits no XML']],
+  ['crates/kernel/northstar-xep-0461/src/lib.rs', [1, 'diagnostic text only (error, Debug or redaction strings); emits no XML']],
+  ['crates/kernel/northstar-xep-core/src/lib.rs', [1, 'diagnostic text only (error, Debug or redaction strings); emits no XML']],
+  ['crates/kernel/northstar-xml-builder/src/lib.rs', [4, 'the structured boundary itself (XmlElement, ValidatedXmlFragment); hostile-input tests in hostile_input_tests.rs']],
+  ['crates/kernel/northstar-xml-builder/src/rewrite.rs', [1, 'structured boundary: reviewed attribute and child rewrites of parsed stanzas']],
+  ['crates/kernel/northstar-xml-builder/src/stream.rs', [1, 'structured boundary: the XML declaration constant']],
+  ['crates/kernel/northstar-xml-framing/src/lib.rs', [3, 'stream parser and framer, plus diagnostic text']],
 ]);
 
 // Static protocol constants may be exempted only by an exact file, line and
@@ -72,7 +125,43 @@ const STATIC_LITERAL_ALLOWLIST = [
   },
 ];
 
+// Reviewed text rewrites inside baseline modules: exact file and literal.
+// Each normalizes or edits already parsed input and is not an outbound
+// producer of new markup.
+const REVIEWED_TEXT_REWRITES = [
+  {
+    file: 'crates/contexts/pubsub/northstar-pubsub-xmpp/src/events.rs',
+    literal: " xmlns='{NS_PUBSUB}'",
+    reason: 'locates the inherited PubSub namespace declaration on parsed <item> openings to remove it',
+  },
+  {
+    file: 'crates/contexts/pubsub/northstar-pubsub-xmpp/src/pubsub.rs',
+    literal: " xmlns='{NS_PUBSUB}'",
+    reason: 'event_item_xml removes the first PubSub namespace declaration of a stored item (residual in KNOWN_ISSUES ARCH-XML)',
+  },
+  {
+    file: 'crates/edges/northstar-s2s/src/inbound/negotiation.rs',
+    literal: "<db:{name} xmlns:db='{DIALBACK_NS}'",
+    reason: 'parser-only: binds the dialback prefix of a received element so it can be parsed',
+  },
+  {
+    file: 'crates/edges/northstar-s2s/src/outbound/transport.rs',
+    literal: '<{FEATURES_QNAME}',
+    reason: 'parser-only: matches the received stream features opening',
+  },
+  {
+    file: 'crates/edges/northstar-s2s/src/outbound/transport.rs',
+    literal: "{opening_prefix} xmlns:stream='{}'",
+    reason: 'parser-only: binds the stream prefix of a received features frame so it can be parsed',
+  },
+];
+
 const XML_TAG = /<(?:[!?/])?[A-Za-z_][A-Za-z0-9_.:-]*(?:\s|\/?>)/;
+// Markup whose name or namespace is interpolated (`<{name}`, `</{name}>`,
+// ` xmlns='{ns}'`) and bare tag punctuation used to assemble a tag piecewise.
+const INTERPOLATED_XML = /<\/?\{|\sxmlns(?::[A-Za-z_][A-Za-z0-9_.-]*)?=['"]\{/;
+const TAG_PUNCTUATION = /^<\/?$/;
+const CHAR_TAG_OPEN = /\.push\(\s*'<'\s*\)/g;
 
 function productionSource(source) {
   // Test modules use descriptive names (`legacy_tests`, `security_tests`, …)
@@ -81,7 +170,10 @@ function productionSource(source) {
   // the first one: Rust permits production items after a test module and the
   // old truncation hid exactly such an outbound vCard presence constructor.
   const ranges = [];
-  const testModule = /^#\[cfg\(test\)\]\s*\r?\nmod\s+[A-Za-z_][A-Za-z0-9_]*\s*\{/gm;
+  // Items gated on `test` or on the `test-support` feature: no normal
+  // dependency enables that feature (checked by test-outbound-xml-construction).
+  const testModule =
+    /^[ \t]*#\[cfg\((?:test|any\(test,\s*feature\s*=\s*"test-support"\)|feature\s*=\s*"test-support")\)\]\s*\r?\n(?:[ \t]*#\[[^\n]*\]\s*\r?\n)*[ \t]*(?:pub(?:\([a-z]+\))?\s+)?(?:mod\s+[A-Za-z_][A-Za-z0-9_]*|(?:async\s+)?fn\s+[^{;]*|impl\b[^{;]*|trait\s+[^{;]*)\s*\{/gm;
   for (let match; (match = testModule.exec(source)) !== null; ) {
     const open = match.index + match[0].lastIndexOf('{');
     const close = matchingRustBrace(source, open);
@@ -320,15 +412,32 @@ function isSqlQueryArgument(source, literal) {
 }
 
 function findings(relativePath, source) {
-  return rustStringLiterals(productionSource(source))
+  const production = productionSource(source);
+  const literals = rustStringLiterals(production)
     .filter((literal) => !isSqlQueryArgument(source, literal))
-    .filter(({ value }) => XML_TAG.test(value))
+    .filter(
+      ({ value }) =>
+        XML_TAG.test(value) || INTERPOLATED_XML.test(value) || TAG_PUNCTUATION.test(value),
+    )
     .filter(({ line, value }) =>
       !STATIC_LITERAL_ALLOWLIST.some(
         (entry) =>
           entry.file === relativePath && entry.line === line && entry.literal === value,
       ),
+    )
+    .filter(
+      ({ value }) =>
+        !REVIEWED_TEXT_REWRITES.some(
+          (entry) => entry.file === relativePath && entry.literal === value,
+        ),
     );
+  const pushes = [...production.matchAll(CHAR_TAG_OPEN)].map((match) => ({
+    value: "push('<')",
+    line: lineAt(production, match.index),
+    start: match.index,
+    end: match.index + match[0].length,
+  }));
+  return [...literals, ...pushes].sort((left, right) => left.start - right.start);
 }
 
 // Guard the detector itself against the two most important false-negative and
@@ -396,6 +505,26 @@ fn after() { format!("<presence/>"); }
 `;
 if (findings('self-test.rs', splitProductionSelfTest).length !== 2) {
   throw new Error('outbound XML detector hid production code after a cfg(test) module');
+}
+
+const testSupportSelfTest = `
+#[cfg(any(test, feature = "test-support"))]
+pub mod fixture { const XML: &str = "<message/>"; }
+#[cfg(any(test, feature = "test-support"))]
+impl Fixture for Service { fn stanza() -> String { "<presence/>".into() } }
+fn production() { format!("<iq/>"); }
+`;
+if (findings('self-test.rs', testSupportSelfTest).length !== 1) {
+  throw new Error('outbound XML detector did not mask test-support fixtures or hid production code');
+}
+const interpolatedSelfTest = String.raw`
+fn a(name: &str) -> String { format!("<{name} xmlns='urn:x'/>") }
+fn b(name: &str) -> String { format!("</{name}>") }
+fn c(ns: &str) -> String { format!(" xmlns='{ns}'") }
+fn d(out: &mut String) { out.push('<'); out.push_str("</"); }
+`;
+if (findings('self-test.rs', interpolatedSelfTest).length !== 5) {
+  throw new Error('outbound XML detector missed interpolated names, namespaces or piecewise tags');
 }
 
 // The parser-only exemption is pinned independently of the allowlist:
@@ -502,6 +631,95 @@ for (const [entryKey, maximum] of BASELINE) {
     }
   }
 }
+
+// Repository-wide production scope. Test modules are excluded by name
+// (`tests.rs`, `*_tests.rs`) and by a test or test-support `cfg` on their
+// `mod` declaration; inline test items are masked by productionSource.
+const TEST_GATED_MOD =
+  /^[ \t]*#\[cfg\((?:test|any\(test,\s*feature\s*=\s*"test-support"\)|feature\s*=\s*"test-support")\)\]\s*\r?\n(?:[ \t]*#\[[^\n]*\]\s*\r?\n)*[ \t]*(?:pub(?:\([^)]*\))?\s+)?mod\s+([A-Za-z_][A-Za-z0-9_]*)\s*;/gm;
+
+function childModuleDirectory(relativePath) {
+  const base = path.posix.basename(relativePath);
+  const directory = path.posix.dirname(relativePath);
+  return ['lib.rs', 'main.rs', 'mod.rs'].includes(base) ? directory : relativePath.slice(0, -3);
+}
+
+function rustSourceRoots() {
+  const roots = [];
+  if (fs.existsSync(path.join(root, 'src'))) roots.push('src');
+  const walk = (relative) => {
+    for (const entry of fs.readdirSync(path.join(root, relative), { withFileTypes: true })) {
+      if (!entry.isDirectory() || entry.isSymbolicLink()) continue;
+      const child = `${relative}/${entry.name}`;
+      if (entry.name === 'src') roots.push(child);
+      else if (!['target', 'tests', 'benches', 'examples', 'fuzz'].includes(entry.name)) walk(child);
+    }
+  };
+  if (fs.existsSync(path.join(root, 'crates'))) walk('crates');
+  return roots;
+}
+
+function productionRustFiles() {
+  const files = [];
+  const walk = (relative) => {
+    for (const entry of fs.readdirSync(path.join(root, relative), { withFileTypes: true })) {
+      if (entry.isSymbolicLink()) continue;
+      const child = `${relative}/${entry.name}`;
+      if (entry.isDirectory()) walk(child);
+      else if (entry.isFile() && entry.name.endsWith('.rs')) files.push(child);
+    }
+  };
+  for (const sourceRoot of rustSourceRoots()) walk(sourceRoot);
+  const excludedPrefixes = [];
+  for (const file of files) {
+    const source = fs.readFileSync(path.join(root, file), 'utf8');
+    for (const match of source.matchAll(TEST_GATED_MOD)) {
+      const stem = `${childModuleDirectory(file)}/${match[1]}`;
+      excludedPrefixes.push(`${stem}.rs`, `${stem}/`);
+    }
+  }
+  return files
+    .filter((file) => !/(?:^|\/)(?:tests|[A-Za-z0-9_]+_tests)\.rs$/.test(file))
+    .filter((file) => !excludedPrefixes.some((prefix) => file === prefix || file.startsWith(prefix)))
+    .sort();
+}
+
+console.log('Repository-wide production scope outside the baseline entries:');
+let outsideFiles = 0;
+const seenOutside = new Set();
+for (const relativePath of productionRustFiles()) {
+  if (fileToEntry.has(relativePath)) continue;
+  outsideFiles += 1;
+  const source = fs.readFileSync(path.join(root, relativePath), 'utf8');
+  const current = findings(relativePath, source);
+  const budget = OUTSIDE_BASELINE.get(relativePath);
+  if (budget) seenOutside.add(relativePath);
+  const maximum = budget ? budget[0] : 0;
+  if (current.length > 0 || budget) {
+    console.log(`  ${relativePath}: current=${current.length}, budget=${maximum}`);
+  }
+  if (budget && current.length < maximum) {
+    console.log(`    budget can be lowered to ${current.length}`);
+  }
+  if (current.length > maximum || verbose) {
+    if (current.length > maximum) failed = true;
+    for (const finding of current) {
+      const preview = finding.value.replace(/\s+/g, ' ').slice(0, 120);
+      console.error(`    ${relativePath}:${finding.line}: ${JSON.stringify(preview)}`);
+    }
+  }
+}
+for (const relativePath of OUTSIDE_BASELINE.keys()) {
+  if (!seenOutside.has(relativePath)) {
+    failed = true;
+    console.error(`  stale OUTSIDE_BASELINE entry (not a production file outside the baseline): ${relativePath}`);
+  }
+  if (!OUTSIDE_BASELINE.get(relativePath)[1]) {
+    failed = true;
+    console.error(`  OUTSIDE_BASELINE entry without a reason: ${relativePath}`);
+  }
+}
+console.log(`  files=${outsideFiles}`);
 
 if (failed) {
   throw new Error(

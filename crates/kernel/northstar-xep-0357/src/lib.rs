@@ -15,6 +15,8 @@ pub mod subscription;
 pub mod summary;
 pub mod wire;
 pub mod xml;
+#[cfg(test)]
+mod xml_hostile_tests;
 
 pub use builder::{
     build_disable, build_enable, build_iq_error, build_iq_result, build_notification_iq,

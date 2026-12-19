@@ -89,7 +89,7 @@
 - Cargo.lock 485 個套件；migration 到 `0234`；`cargo audit` 忽略 RUSTSEC-2026-0459（SQLx 的 `libsqlite3-sys` 升到 ≥ 0.39
   前保留）、RUSTSEC-2026-0543 與 RUSTSEC-2026-0542（`object_store` 經 chrono／humantime 引入，`cargo deny` 有相同例外）。
 
-## 3. 已完成的任務（S0–S82）
+## 3. 已完成的任務（S0–S83）
 
 細節見工程結構藍圖第 5 節的階段表與各盤點小節。
 
@@ -141,6 +141,7 @@
 | S80 | G 的 MIX 第四片之二（migration 0231）：`mix_business_intents`、`mix_federated_iq_results` 與 `mix_source_retractions` 改經 7 個 capability，runtime 只保留 `SELECT`；business intent 的准入要求頻道存在並回傳以 `FOR SHARE` 鎖住的既有承諾，聯邦 IQ 結果在 runtime 原本的每鍵 advisory lock 下查詢與寫入，來源撤回事實只在持有兩把排他來源鎖時寫入；actor、請求摘要與回應內容仍由呼叫端傳入 |
 | S81 | G 的 MIX 第五片之一（migration 0233）：`mix_pam_memberships` 與 `mix_pam_subscriptions` 改經 10 個 capability，runtime 只保留 `SELECT`；遠端加入與離開在帳號容量鎖與每成員 advisory lock 下開始，完成與回滾只經帶有請求 id 的待處理 PAM 操作，本機頻道成員複製參與者的暱稱與節點；操作日誌的先前狀態、節點驗證與暱稱準備仍在 runtime |
 | S82 | G 的 MIX 第五片之二（migration 0234）：`mix_pam_operations` 改經 11 個 capability，runtime 只保留 `SELECT`；操作只在成員已解決後轉為 terminal、過期限才進入對帳，結果租約固定 90 秒，重試以已儲存次數計數並在第 20 次轉入死信；回應 XML 與摘要仍在 runtime |
+| S83 | I 的 XML 構造審計範圍（`ARCH-XML`）：基線外 XML 生成點盤點，可改的改用 `XmlElement`，門禁擴大到全部生產檔並預設 0 預算，保留的專用序列化器加惡意輸入回歸測試；門禁仍是靜態啟發式 |
 
 ## 4. 待辦總表
 
@@ -157,7 +158,7 @@
 | F | 服務能力收斂（`ARCH-SVC`） | 程式 | P0 | 無 | 5.6 | 完成（S58，工程結構藍圖 5.54） |
 | G | 資料庫角色分權（`ARCH-DB-ROLE`） | 程式＋migration | P2 | F | 5.7 | 進行中：S59 完成認證的 bearer 憑證表（工程結構藍圖 5.55），S60 完成登入 epoch、帳號刪除租約與邀請（5.56），S61 完成 OMEMO 復原（5.57），認證領域完成；S62 完成推播註冊與封存偏好（5.58）；S63 完成遞送所有權的三張表（5.59）；S64 完成身分准入與服務訊息遞送（5.60）；S65 完成個人撤回、MIX 遞送收件者、離線佇列與個人封存，訊息領域完成（5.61）；S67 完成保留期清理時間、管理員限定 capability 與個人顯示覆蓋層的收緊（5.63）；S68 完成 MUC 第一片（5.64）；S69 完成叢集 MUC 的操作日誌與 outbox 一族（5.65）；S70 完成 `cluster_muc_occupancies`，MUC 完成（5.66）；S71 完成 PubSub／PEP 第一片的 PEP 三張表（5.67）；S72 完成檢舉、證據與申訴，以及 actor 狀態、PoW 挑戰與發放視窗（5.68）；S73 完成保存政策、legal hold 與其目標表（5.69）；S74 完成 MIX 第一片（5.70）；S76 完成 PubSub 核心第一片（5.72），S78 完成 PubSub 核心第二片（5.74）；事件 outbox、S2S outbox、叢集、容量與執行期設定由並行任務處理 |
 | H | 叢集與投影的故障證據（`ARCH-CLU*`） | 測試＋環境 | P3 | 隔離 VM | 5.8 | 未開始 |
-| I | XML 構造的審計範圍（`ARCH-XML`） | 測試 | P2 | 無 | 5.9 | 未開始 |
+| I | XML 構造的審計範圍（`ARCH-XML`） | 測試 | P2 | 無 | 5.9 | 完成（S83，工程結構藍圖 5.79） |
 | J | 依賴、供應鏈與安全例外 | 維護 | 持續 | 上游版本 | 5.10 | 持續進行 |
 | K | 發佈資格（8.2 的 7 個 gate、R1–R3） | 環境證據 | P3 | 凍結候選版本 | 5.11 | 未開始 |
 | L | 可選產品範圍（XEP-0357、0447/0448、0487） | 產品 | P3 | K | 5.12 | 未開始 |
@@ -377,9 +378,15 @@ S82（5.78）完成 MIX 第五片之二（WP-937）：PAM 操作日誌改經 mig
 
 ### 5.9 I：XML 構造（`ARCH-XML`）
 
-執行期的外發 XML 都經結構化構造邊界，`check-outbound-xml-construction.mjs` 的基線為零，但它是靜態啟發式。下一步：
-新的生成點一律納入門禁；對離線管理工具 `pie.rs` 等專用序列化器建立 fragment／QName／跳脫不變式與惡意輸入回歸測試。
-不得把「靜態基線為零」寫成形式化安全證明。
+S83（工程結構藍圖 5.79，WP-970）完成本項：盤點基線外仍自行組 XML 的生產程式，PIE 匯出、edge 的串流與 STARTTLS 片段、
+host-meta、管理員訊息、身分遷移與 XEP-0191、0198、0313、0357、0359 的 builder 改用 `XmlElement`；門禁擴大到
+`src/` 與 `crates/**/src/` 的全部生產檔，未列入 `OUTSIDE_BASELINE` 的檔案預算為 0，並偵測插值名稱、命名空間與逐段組標籤；
+`pie.rs` 的 `node_to_xml`、五個 kernel crate 的私有 builder、`serialize_pubsub_item` 與 `reassert_archive_stanza_id`
+保留為專用序列化器，加了單一 well-formed 片段、QName／namespace 與跳脫的惡意輸入回歸測試，並修正測試找到的三個缺陷。
+
+門禁仍是靜態啟發式，`current=0` 與每檔上限是回歸門檻，不是 XML 語義或注入安全的證明；不得寫成形式化安全證明。
+後續：`event_item_xml` 改為只移除根元素的命名空間宣告；`private_storage.rs`、`profile.rs` 與聯邦根命名空間改寫補惡意輸入
+測試或改為以解析結果插入；`OUTSIDE_BASELINE` 的上限只降不升。
 
 ### 5.10 J：依賴、供應鏈與安全例外
 
@@ -446,8 +453,8 @@ S79  G MIX 第四片（已完成）：WP-934
 S80  G MIX 第四片之二（已完成）：WP-935
 S81  G MIX 第五片之一（已完成）：WP-936
 S82  G MIX 第五片之二（已完成）：WP-937
+S83  I XML 構造審計範圍（已完成）：WP-970
      G 事件 outbox 與 S2S outbox（名冊任務）、叢集、容量與執行期設定（治理任務）；MIX、abuse 並行
-     I：隨時可做的小 WP
 K、L：凍結候選版本後
 ```
 

@@ -122,15 +122,12 @@ pub fn build_fin(
     last: Option<&str>,
     count: Option<u64>,
 ) -> String {
-    let mut xml = String::from("<fin xmlns='urn:xmpp:mam:2' complete='");
-    xml.push_str(if complete { "true" } else { "false" });
-    xml.push_str("' stable='");
-    xml.push_str(if stable { "true" } else { "false" });
+    let fin = XmlElement::namespaced("fin", XMLNS_MAM)
+        .attr("complete", if complete { "true" } else { "false" })
+        .attr("stable", if stable { "true" } else { "false" });
     if first.is_none() && last.is_none() && count.is_none() {
-        xml.push_str("'/>");
-        return xml;
+        return fin.finish();
     }
-    xml.push_str("'>");
     let response = RsmResponse {
         first: first.map(|(value, index)| RsmFirstItem {
             value: value.to_owned(),
@@ -140,9 +137,9 @@ pub fn build_fin(
         count,
         index: None,
     };
-    xml.push_str(&build_rsm_set(&response));
-    xml.push_str("</fin>");
-    xml
+    // `build_rsm_set` is XEP-0059's own structured builder; its output is a
+    // complete `<set/>` element and is embedded unchanged.
+    fin.raw_fragment(build_rsm_set(&response)).finish()
 }
 
 /// Build a `<fin>` XML string from a typed [`MamFin`].
@@ -202,7 +199,9 @@ pub fn reassert_archive_stanza_id(
     let root_str = &cleaned[root_node.range()];
 
     // Insert new_stanza_id into root element
-    if let Some(slash_pos) = root_str.find("/>") {
+    // Only the root's own end decides: a self-closing child such as a chat
+    // state must not be mistaken for a self-closing root.
+    if let Some(slash_pos) = root_str.ends_with("/>").then(|| root_str.len() - 2) {
         // Self-closing root tag
         let mut result = cleaned.clone();
         let close_tag = format!("</{}>", root_node.tag_name().name());
@@ -279,6 +278,31 @@ mod tests {
             fin_xml,
             "<fin xmlns='urn:xmpp:mam:2' complete='true' stable='true'><set xmlns='http://jabber.org/protocol/rsm'><first index='0'>first-id</first><last>last-id</last><count>42</count></set></fin>"
         );
+    }
+
+    #[test]
+    fn reassert_keeps_self_closing_children_and_hostile_ids_well_formed() {
+        let stanza = "<message xmlns='jabber:client' to='a@x.test'><body>hi</body><active xmlns='http://jabber.org/protocol/chatstates'/></message>";
+        for archive_id in ["arch-1", "' by='evil", "]]><x/>&"] {
+            let out = reassert_archive_stanza_id(stanza, "a@x.test", archive_id).unwrap();
+            let document = Document::parse(&out).unwrap();
+            let root = document.root_element();
+            let children: Vec<_> = root
+                .children()
+                .filter(|node| node.is_element())
+                .map(|node| node.tag_name().name())
+                .collect();
+            assert_eq!(children, ["body", "active", "stanza-id"], "{out}");
+            let id = root
+                .children()
+                .find(|node| node.has_tag_name("stanza-id"))
+                .unwrap();
+            assert_eq!(id.attribute("id"), Some(archive_id));
+            assert_eq!(id.attributes().count(), 2);
+        }
+        let empty = reassert_archive_stanza_id("<message xmlns='jabber:client'/>", "a@x.test", "1")
+            .unwrap();
+        Document::parse(&empty).unwrap();
     }
 
     #[test]

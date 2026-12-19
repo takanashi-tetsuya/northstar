@@ -23,7 +23,7 @@ const expectedManifestEntries = [
   ['mix-jid-identity', 'MIX JID identity database', 480, 'mix-jid-identity-db-wsl.sh'],
   ['session-jid-identity', 'Session JID identity database', 480, 'session-jid-identity-db-wsl.sh'],
   ['profile-jid-identity', 'Profile JID identity database', 480, 'profile-jid-identity-db-wsl.sh'],
-  ['repository-conformance', 'Repository conformance database', 600, 'repository-conformance-db-wsl.sh'],
+  ['repository-conformance', 'Repository conformance database', 600, 'repository-conformance-core-db-wsl.sh'],
   ['abuse-reporting', 'Abuse reporting database', 600, 'abuse-reporting-db-wsl.sh'],
   ['abuse-key-deployment', 'Abuse key deployment database', 480, 'abuse-key-deployment-db-wsl.sh'],
   ['message-pow', 'Message PoW database', 600, 'message-pow-db-wsl.sh'],
@@ -46,6 +46,7 @@ const expectedManifestEntries = [
   ['pubsub-outbox', 'PubSub outbox database', 600, 'pubsub-outbox-db-wsl.sh'],
   ['pubsub-wire', 'PubSub wire integration', 600, 'pubsub-wire-wsl.sh'],
   ['postgres-pool', 'PostgreSQL pool database', 480, 'postgres-pool-db-wsl.sh'],
+  ['repository-conformance-room', 'Repository conformance room database', 600, 'repository-conformance-room-db-wsl.sh'],
 ].map(([suiteId, title, timeoutSeconds, script]) => ({
   suiteId,
   title,

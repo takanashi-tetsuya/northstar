@@ -224,6 +224,32 @@ conformance_tests=(
   time_codec::northstar_time_and_chrono_store_and_read_identical_postgres_timestamps_and_dates
 )
 
+# CI runs the list as two partitions so that neither outgrows its suite
+# deadline: `room` (room, roster, session, archive and time_codec tests) and
+# `core` (everything else). `all`, the default, runs the whole list locally.
+partition="${NORTHSTAR_REPOSITORY_CONFORMANCE_PARTITION:-all}"
+case "$partition" in
+  all|core|room) ;;
+  *)
+    echo "NORTHSTAR_REPOSITORY_CONFORMANCE_PARTITION must be all, core or room" >&2
+    exit 2
+    ;;
+esac
+selected_tests=()
+for test_name in "${conformance_tests[@]}"; do
+  case "${test_name%%::*}" in
+    room|roster|session|archive|time_codec) test_partition=room ;;
+    *) test_partition=core ;;
+  esac
+  if [[ "$partition" == all || "$partition" == "$test_partition" ]]; then
+    selected_tests+=("$test_name")
+  fi
+done
+if (( ${#selected_tests[@]} == 0 )); then
+  echo "repository conformance partition $partition selected no tests" >&2
+  exit 2
+fi
+
 control_psql() {
   PGPASSWORD=xmpp-test-password psql \
     --host 127.0.0.1 --username xmpp_test --dbname "$test_database" \
@@ -263,7 +289,7 @@ if [[ "${XMPP_TEST_SYSTEM_TOOLCHAIN:-false}" != "true" ]]; then
   export CARGO_TARGET_DIR="$project_dir/target-wsl"
 fi
 
-for test_name in "${conformance_tests[@]}"; do
+for test_name in "${selected_tests[@]}"; do
   random_suffix="$(tr -d '-' </proc/sys/kernel/random/uuid)"
   test_schema="northstar_conformance_it_$random_suffix"
   test_role="northstar_conformance_role_$random_suffix"
@@ -313,4 +339,4 @@ for test_name in "${conformance_tests[@]}"; do
   fi
 done
 trap - EXIT
-echo "repository conformance: ${#conformance_tests[@]} PostgreSQL adapter tests passed"
+echo "repository conformance ($partition): ${#selected_tests[@]} of ${#conformance_tests[@]} PostgreSQL adapter tests passed"

@@ -34,7 +34,7 @@ case "$shard" in
       'mix-jid-identity|MIX JID identity database|480|mix-jid-identity-db-wsl.sh'
       'session-jid-identity|Session JID identity database|480|session-jid-identity-db-wsl.sh'
       'profile-jid-identity|Profile JID identity database|480|profile-jid-identity-db-wsl.sh'
-      'repository-conformance|Repository conformance database|600|repository-conformance-db-wsl.sh'
+      'repository-conformance|Repository conformance database|600|repository-conformance-core-db-wsl.sh'
     )
     ;;
   abuse-delivery)
@@ -69,6 +69,7 @@ case "$shard" in
       'pubsub-outbox|PubSub outbox database|600|pubsub-outbox-db-wsl.sh'
       'pubsub-wire|PubSub wire integration|600|pubsub-wire-wsl.sh'
       'postgres-pool|PostgreSQL pool database|480|postgres-pool-db-wsl.sh'
+      'repository-conformance-room|Repository conformance room database|600|repository-conformance-room-db-wsl.sh'
     )
     ;;
   *)

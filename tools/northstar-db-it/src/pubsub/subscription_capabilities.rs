@@ -782,3 +782,212 @@ async fn pubsub_digest_release_and_acknowledge_touch_only_claimed_rows() {
     assert_eq!(queued_digests(&mut transaction, node).await, 2);
     transaction.rollback().await.unwrap();
 }
+
+/// Fills `node` with `live` live subscriptions and `expired` expired leases,
+/// each of a distinct account, the way the owner-limit test fills its node.
+async fn fill_node(
+    connection: &mut PgConnection,
+    node: Uuid,
+    prefix: &str,
+    live: i64,
+    expired: i64,
+) {
+    sqlx::query(
+        "INSERT INTO pubsub_subscriptions(node_id,jid,state,subid,expire) \
+         SELECT $1,$2||'-'||n||'@local.test/a','subscribed',$2||'-sub-'||n, \
+                CASE WHEN n > $3 THEN pg_catalog.clock_timestamp() - interval '1 minute' END \
+           FROM pg_catalog.generate_series(1,$3+$4) n",
+    )
+    .bind(node)
+    .bind(prefix)
+    .bind(live)
+    .bind(expired)
+    .execute(&mut *connection)
+    .await
+    .unwrap();
+}
+
+async fn live_node_subscriptions(connection: &mut PgConnection, node: Uuid) -> i64 {
+    sqlx::query_scalar(
+        "SELECT pg_catalog.count(*) FROM pubsub_subscriptions \
+          WHERE node_id=$1 AND (expire IS NULL OR expire > pg_catalog.clock_timestamp())",
+    )
+    .bind(node)
+    .fetch_one(&mut *connection)
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+#[ignore = "requires TEST_DATABASE_URL pointing to an isolated PostgreSQL database"]
+async fn pubsub_subscribe_keeps_the_node_subscription_limit() {
+    let pool = crate::support::operation_mutation_pool().await;
+    let mut transaction = pool.begin().await.unwrap();
+    let owner = bare("owner");
+    let node = Uuid::new_v4();
+    create_node(&mut transaction, node, &owner, "open").await;
+    let fill = format!("fill-{}", &Uuid::new_v4().simple().to_string()[..12]);
+    // 9,999 live subscriptions and one expired lease, which does not count.
+    fill_node(&mut transaction, node, &fill, 9_999, 1).await;
+
+    let last = bare("last");
+    let last_full = format!("{last}/a");
+    assert_eq!(
+        subscribe(
+            &mut transaction,
+            node,
+            &last,
+            &last_full,
+            "subscribed",
+            &subid("last"),
+            10
+        )
+        .await
+        .unwrap(),
+        Some(true),
+        "the 10,000th live subscription must be accepted"
+    );
+    assert_eq!(
+        live_node_subscriptions(&mut transaction, node).await,
+        10_000
+    );
+
+    let late = bare("late");
+    let late_full = format!("{late}/a");
+    assert_eq!(
+        subscribe(
+            &mut transaction,
+            node,
+            &late,
+            &late_full,
+            "subscribed",
+            &subid("late"),
+            10
+        )
+        .await
+        .unwrap(),
+        Some(false),
+        "the 10,001st live subscription must be refused"
+    );
+    assert_eq!(
+        subscription_state(&mut transaction, node, &late_full).await,
+        None
+    );
+    // The expired lease's account subscribes anew, so it needs a place too.
+    let lapsed = format!("{fill}-10000@{DOMAIN}");
+    assert_eq!(
+        subscribe(
+            &mut transaction,
+            node,
+            &lapsed,
+            &format!("{lapsed}/a"),
+            "subscribed",
+            &subid("lapsed"),
+            10
+        )
+        .await
+        .unwrap(),
+        Some(false)
+    );
+
+    // Subscribers that already hold a live subscription resubscribe with
+    // their subid; they are not counted again, so a full node accepts them.
+    let member = format!("{fill}-1@{DOMAIN}");
+    assert_eq!(
+        subscribe(
+            &mut transaction,
+            node,
+            &member,
+            &format!("{member}/a"),
+            "subscribed",
+            &format!("{fill}-sub-1"),
+            10
+        )
+        .await
+        .unwrap(),
+        Some(true)
+    );
+    let last_subid: String =
+        sqlx::query_scalar("SELECT subid FROM pubsub_subscriptions WHERE node_id=$1 AND jid=$2")
+            .bind(node)
+            .bind(&last_full)
+            .fetch_one(&mut *transaction)
+            .await
+            .unwrap();
+    assert_eq!(
+        subscribe(
+            &mut transaction,
+            node,
+            &last,
+            &last_full,
+            "subscribed",
+            &last_subid,
+            10
+        )
+        .await
+        .unwrap(),
+        Some(true)
+    );
+    assert_eq!(
+        live_node_subscriptions(&mut transaction, node).await,
+        10_000
+    );
+    transaction.rollback().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires TEST_DATABASE_URL pointing to an isolated PostgreSQL database"]
+async fn pubsub_subscribe_admits_one_of_two_concurrent_subscribers_for_the_last_place() {
+    let pool = crate::support::operation_mutation_pool().await;
+    let owner = bare("race-owner");
+    let node = committed_node(&pool, &owner, "open").await;
+    let fill = format!("race-{}", &Uuid::new_v4().simple().to_string()[..12]);
+    {
+        let mut connection = pool.acquire().await.unwrap();
+        fill_node(&mut connection, node, &fill, 9_999, 0).await;
+    }
+
+    let barrier = std::sync::Arc::new(tokio::sync::Barrier::new(2));
+    let contenders = ["race-a", "race-b"].map(|prefix| {
+        let pool = pool.clone();
+        let barrier = barrier.clone();
+        tokio::spawn(async move {
+            let requester = bare(prefix);
+            let subscriber = format!("{requester}/a");
+            let mut transaction = pool.begin().await.unwrap();
+            barrier.wait().await;
+            let accepted = subscribe(
+                &mut transaction,
+                node,
+                &requester,
+                &subscriber,
+                "subscribed",
+                &subid(prefix),
+                10,
+            )
+            .await
+            .unwrap();
+            // Hold the node lock for a while, so the other contender is
+            // still waiting for it when this one commits.
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            transaction.commit().await.unwrap();
+            accepted
+        })
+    });
+    let mut outcomes = Vec::new();
+    for contender in contenders {
+        outcomes.push(contender.await.unwrap());
+    }
+    outcomes.sort();
+    assert_eq!(outcomes, vec![Some(false), Some(true)]);
+    {
+        let mut connection = pool.acquire().await.unwrap();
+        assert_eq!(live_node_subscriptions(&mut connection, node).await, 10_000);
+        sqlx::query("DELETE FROM pubsub_subscriptions WHERE node_id=$1")
+            .bind(node)
+            .execute(&mut *connection)
+            .await
+            .unwrap();
+    }
+    delete_node(&pool, node).await;
+}

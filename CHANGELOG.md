@@ -713,6 +713,12 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   result lease, and counts delivery retries from the stored attempt count,
   dead-lettering the result at 20 attempts. The runtime keeps only read access
   to the journal. Upgrade every node together.
+- Keep a PubSub node's limit of 10,000 subscriptions when an entity
+  subscribes itself (migration 0235). Only owner subscription changes checked
+  it before, so self-subscriptions could grow a node past the limit. The
+  server now answers a subscription to a full node with the same limit error
+  as the per-account limit; a subscriber that already holds a live
+  subscription can still resubscribe. Upgrade every node together.
 - Move the MIX delivery queue (events, recipient sequences, the capacity
   ledger, dead letters and remote-node hand-off fences) behind database
   capabilities (migration 0230). The outbox limits are checked under the same

@@ -129,6 +129,7 @@ MIGRATIONS = {
     "0232": ROOT / "migrations/0232_deployment_capacity_capabilities.sql",
     "0233": ROOT / "migrations/0233_mix_pam_membership_capabilities.sql",
     "0234": ROOT / "migrations/0234_mix_pam_operation_capabilities.sql",
+    "0235": ROOT / "migrations/0235_pubsub_node_subscription_limit.sql",
     "0189": ROOT / "migrations/0189_admin_service_message_claim_purge_index.sql",
 }
 
@@ -193,6 +194,9 @@ RESECURED_BY_MIGRATION = {
         "northstar_cluster_muc_occupancy_apply_configuration(uuid,int8)",
     },
     "0207": {"northstar_pep_subscription_insert(uuid,text,text,text,uuid)"},
+    "0235": {
+        "northstar_pubsub_subscribe(uuid,text,text,text,text,int8,text,bool,bool,bool,int4,timestamptz,bool,text[],text,int4,timestamptz)"
+    },
     "0218": {
         "northstar_abuse_moderation_purge_eligible(uuid,int8)",
         "northstar_abuse_moderation_purge_candidates(int8,int8)",

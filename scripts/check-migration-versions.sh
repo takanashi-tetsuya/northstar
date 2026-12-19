@@ -3753,6 +3753,41 @@ if [ "$(grep -c '^CREATE FUNCTION ' "$mix_pam_operation_migration")" -ne 11 ] \
     exit 1
 fi
 echo "migration 0234 adds the eleven MIX PAM operation capabilities"
+# Migration 0235 fixes one 0228 capability forward: an entity subscribing
+# itself is refused once the node holds 10,000 live subscriptions, counted
+# under the node row lock the function already takes FOR UPDATE.  It only
+# replaces that function, adds no lock and keeps the lock order node FOR
+# UPDATE, subscribe advisory lock, subscription row lock.
+pubsub_node_subscription_limit_migration="migrations/0235_pubsub_node_subscription_limit.sql"
+for required_fragment in \
+    'CREATE OR REPLACE FUNCTION northstar_pubsub_subscribe(' \
+    'SELECT * INTO node_row FROM pubsub_nodes node WHERE node.id = requested_node FOR UPDATE;' \
+    'IF live_count >= 10000 THEN' \
+    'pg_catalog.hashtextextended(requested_requester, 2));' \
+    "'ALTER FUNCTION %I.%s RESET ALL'" \
+    "'ALTER FUNCTION %I.%s SECURITY DEFINER SET search_path TO pg_catalog, %I, pg_temp'" \
+    "'REVOKE ALL ON FUNCTION %I.%s FROM PUBLIC'"
+do
+    if ! grep -Fq -- "$required_fragment" "$pubsub_node_subscription_limit_migration"; then
+        echo "migration 0235 is missing: $required_fragment" >&2
+        exit 1
+    fi
+done
+pubsub_node_subscription_limit_code=$(grep -v '^[[:space:]]*--' "$pubsub_node_subscription_limit_migration")
+node_lock_line=$(grep -n 'FROM pubsub_nodes node WHERE node.id = requested_node FOR UPDATE;' <<<"$pubsub_node_subscription_limit_code" | cut -d: -f1)
+advisory_lock_line=$(grep -n 'pg_catalog.pg_advisory_xact_lock(' <<<"$pubsub_node_subscription_limit_code" | cut -d: -f1)
+node_limit_line=$(grep -n 'IF live_count >= 10000 THEN' <<<"$pubsub_node_subscription_limit_code" | cut -d: -f1)
+if [ "$(grep -c '^CREATE OR REPLACE FUNCTION ' "$pubsub_node_subscription_limit_migration")" -ne 1 ] \
+    || [ "$(grep -c 'FOR UPDATE' <<<"$pubsub_node_subscription_limit_code")" -ne 2 ] \
+    || [ "$(grep -c 'pg_advisory' <<<"$pubsub_node_subscription_limit_code")" -ne 1 ] \
+    || [ -z "$node_lock_line" ] || [ -z "$advisory_lock_line" ] || [ -z "$node_limit_line" ] \
+    || [ "$node_lock_line" -ge "$advisory_lock_line" ] \
+    || [ "$advisory_lock_line" -ge "$node_limit_line" ] \
+    || grep -Eiq '^[[:space:]]*(GRANT|TRUNCATE|DROP|CREATE[[:space:]]+(FUNCTION|TABLE|TRIGGER|INDEX))\b|ALTER[[:space:]]+TABLE\b' "$pubsub_node_subscription_limit_migration"; then
+    echo "migration 0235 must only replace the PubSub subscribe capability and keep its lock order" >&2
+    exit 1
+fi
+echo "migration 0235 makes PubSub self-subscription keep the node's 10,000-subscription limit"
 
 # Versions 0001-0013 form the published 0.1.0 baseline that predates the 0.2.0
 # development line. They are immutable: SQLx will reject changed content in an

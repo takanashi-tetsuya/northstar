@@ -472,6 +472,9 @@ and Docker artifacts and their provenance. They do not repeat source CI.
 - [ ] Apply [migration `0234`](../migrations/0234_mix_pam_operation_capabilities.sql),
   which moves the MIX PAM operation journal behind capabilities; reconcile
   exact grants right after it and upgrade every node together.
+- [ ] Apply [migration `0235`](../migrations/0235_pubsub_node_subscription_limit.sql),
+  which makes PubSub self-subscription keep the node's 10,000-subscription
+  limit; it keeps every grant, and every node is upgraded together.
 - [ ] Apply [migration `0207`](../migrations/0207_pep_subscription_fixes.sql),
   which makes a PEP subscription insert take its node's lock; grants are
   unchanged.

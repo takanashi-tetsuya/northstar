@@ -482,3 +482,37 @@ async fn subscribe_sees_affiliation_and_access_model_change_atomically() {
     retry_pool.close().await;
     pool.close().await;
 }
+
+#[tokio::test]
+#[ignore = "requires an isolated TEST_DATABASE_URL PostgreSQL database"]
+async fn subscribe_to_a_full_node_is_a_limit_outcome() {
+    let (_url, pool) = integration_pool(4).await;
+    let suffix = Uuid::new_v4().simple().to_string();
+    let owner = format!("full-owner-{suffix}@{DOMAIN}");
+    let node = create_default_test_node(&pool, &format!("full-{suffix}"), &owner).await;
+    sqlx::query(
+        "INSERT INTO pubsub_subscriptions(node_id,jid,state,subid)
+         SELECT $1,'full-'||n||'-'||$2||'@example.test/a','subscribed',$2||'-'||n
+           FROM generate_series(1,10000) n",
+    )
+    .bind(node.id)
+    .bind(&suffix)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    // The runtime refuses the 10,001st subscription as a limit outcome
+    // before it calls the subscribe capability, which would refuse it too.
+    let newcomer = format!("full-newcomer-{suffix}@{DOMAIN}/desktop");
+    assert!(matches!(
+        subscribe_request(pool.clone(), node.node.clone(), newcomer.clone())
+            .await
+            .unwrap(),
+        PubSubSubscribeOutcome::LimitExceeded
+    ));
+    assert!(get_subscription(&pool, node.id, &newcomer)
+        .await
+        .unwrap()
+        .is_none());
+    pool.close().await;
+}

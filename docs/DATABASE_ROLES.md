@@ -1696,6 +1696,19 @@ subscription limit, the server's own domain and the recipient and content of
 a digest snapshot are passed by the caller, so the runtime still chooses
 them.
 
+The header of migration 0228 says that every subscription write keeps the
+node's 10,000-subscription limit; that is not accurate for 0228 itself, where
+only `northstar_pubsub_subscriptions_owner_set` checks it.
+[Migration `0235`](../migrations/0235_pubsub_node_subscription_limit.sql)
+replaces `northstar_pubsub_subscribe` without changing its identity or grant
+and re-pins it. Under the node row lock it already holds `FOR UPDATE`, it
+counts the node's live subscriptions as owner_set does (expired leases do not
+count, and a subscriber that already holds a live subscription is not counted
+again) and returns `FALSE` without writing when a new subscription would be
+the 10,001st. It adds no lock; the order stays node `FOR UPDATE`, subscribe
+advisory lock, subscription row lock. The runtime makes the same count under
+the same node lock first and answers a full node with its limit outcome.
+
 [Migration `0215`](../migrations/0215_pubsub_node_capabilities.sql) moves `pubsub_nodes`,
 `pubsub_items`, `pubsub_collection_members` and `pubsub_node_redirects` behind
 fifteen capabilities, and the runtime keeps only `SELECT` on the four tables.

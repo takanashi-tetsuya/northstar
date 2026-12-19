@@ -1693,6 +1693,13 @@ after it: it removes the runtime's writes on `pubsub_affiliations`,
 `pubsub_subscriptions` and `pubsub_digest_queue`, so an older node fails
 PubSub subscriptions, affiliation changes, digest delivery and expired
 subscription cleanup with `42501`. Upgrade every node together.
+
+[Migration `0235`](../migrations/0235_pubsub_node_subscription_limit.sql)
+changes no data and replaces one function in place, keeping its grant, so no
+grant change is needed. A node that already holds 10,000 live subscriptions
+then refuses new self-subscriptions. An older server does not count the node
+first, so it reports such a refusal as an internal error instead of the limit
+error. Upgrade every node together.
 [Migration `0229`](../migrations/0229_cluster_authority_capabilities.sql)
 changes no data and adds functions. Run exact grant reconciliation right after
 it: it removes the runtime's writes and row locks on the cluster key authority

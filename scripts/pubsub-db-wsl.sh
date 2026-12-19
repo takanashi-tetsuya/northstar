@@ -341,6 +341,8 @@ run_exact_ignored \
 run_exact_ignored \
   pubsub::integration::subscription_command::subscribe_sees_affiliation_and_access_model_change_atomically
 run_exact_ignored \
+  pubsub::integration::subscription_command::subscribe_to_a_full_node_is_a_limit_outcome
+run_exact_ignored \
   pubsub::integration::bookmarks::bookmarks2_outbox_uses_locked_item_diff_after_lock_wait
 run_exact_ignored \
   pubsub::integration::bookmarks::legacy_bookmark_commit_conflict_is_atomic_and_success_uses_locked_diff

@@ -402,6 +402,21 @@ async fn subscribe_locked(
             transaction.rollback().await?;
             return Ok(PubSubSubscribeOutcome::LimitExceeded);
         }
+        // A node holds at most 10,000 live subscriptions. The node row is
+        // locked above, so this is the count the subscribe capability
+        // (migration 0235) checks; refusing here keeps a full node a limit
+        // outcome rather than a refused capability call.
+        let node_count: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM pubsub_subscriptions WHERE node_id = $1 AND (expire IS NULL OR expire > $2)",
+        )
+        .bind(node_id)
+        .bind(event_time)
+        .fetch_one(&mut *transaction)
+        .await?;
+        if node_count >= 10_000 {
+            transaction.rollback().await?;
+            return Ok(PubSubSubscribeOutcome::LimitExceeded);
+        }
     }
     let subscribed: Option<bool> = sqlx::query_scalar(
         "SELECT northstar_pubsub_subscribe($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)",

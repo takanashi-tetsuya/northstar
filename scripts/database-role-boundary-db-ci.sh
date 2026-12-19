@@ -9295,6 +9295,61 @@ PSQL
 [[ "$mix_pam_operation_walk_ok" == $'t\nt\nt\nt\nt\nt' ]] \
   || fail "0234 runtime MIX PAM operation capabilities misbehaved: $mix_pam_operation_walk_ok"
 
+# Migration 0235: the 0228 self-subscription capability now keeps a node's
+# 10,000-subscription limit, counted under the node row lock it already
+# takes.  It replaces northstar_pubsub_subscribe in place, so the function
+# must still be the pinned runtime-only definer the 0228 check expects.  The
+# owner session fills a runtime-created node with 9,999 live subscriptions;
+# runtime then takes the last place, is refused the next one, and may still
+# resubscribe an existing subscriber, inside BEGIN ... ROLLBACK.
+pubsub_node_limit_acl_ok=$(control_psql --dbname="$database_name" \
+  --tuples-only --no-align <<'PSQL'
+SELECT routine.prosecdef
+   AND pg_catalog.pg_get_userbyid(routine.proowner)='northstar_migrator'
+   AND routine.proconfig=ARRAY['search_path=pg_catalog, public, pg_temp']::pg_catalog.text[]
+   AND pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
+   AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
+   AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+   AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
+   AND NOT EXISTS (SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl WHERE acl.grantee=0)
+   AND pg_catalog.strpos(routine.prosrc,'live_count >= 10000')>0
+  FROM pg_catalog.pg_proc routine
+ WHERE routine.oid='public.northstar_pubsub_subscribe(uuid,text,text,text,text,int8,text,bool,bool,bool,int4,timestamptz,bool,text[],text,int4,timestamptz)'::pg_catalog.regprocedure;
+PSQL
+)
+[[ "$pubsub_node_limit_acl_ok" == 't' ]] \
+  || fail '0235 PubSub subscribe capability is not the pinned runtime-only definer with the node limit'
+pubsub_node_limit_node_ok=$(psql_as "$runtime_role" "$runtime_password" \
+  --quiet --tuples-only --no-align <<'PSQL'
+SELECT public.northstar_pubsub_node_create('00000000-0000-0000-0000-00000000e351','ci-0235-full','ci-0235@ci.northstar.invalid','open','publishers',10,NULL,NULL,TRUE,TRUE,TRUE,TRUE,'never','leaf',TRUE,FALSE,FALSE,NULL,NULL,1024,0,'owner','{}',10,pg_catalog.clock_timestamp());
+PSQL
+)
+[[ "$pubsub_node_limit_node_ok" == 't' ]] \
+  || fail "0235 runtime could not create the PubSub node-limit fixture node: $pubsub_node_limit_node_ok"
+control_psql --dbname="$database_name" --quiet <<'PSQL'
+INSERT INTO public.pubsub_subscriptions(node_id,jid,state,subid)
+SELECT '00000000-0000-0000-0000-00000000e351','ci-0235-'||n||'@ci.northstar.invalid/a','subscribed','ci-0235-sub-'||n
+  FROM pg_catalog.generate_series(1,9999) n;
+PSQL
+pubsub_node_limit_walk_ok=$(psql_as "$runtime_role" "$runtime_password" \
+  --quiet --tuples-only --no-align <<'PSQL'
+BEGIN;
+SELECT public.northstar_pubsub_subscribe('00000000-0000-0000-0000-00000000e351','ci-0235-last@ci.northstar.invalid','ci-0235-last@ci.northstar.invalid/a','subscribed','ci-0235-sub-last',10,'ci.northstar.invalid',FALSE,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,pg_catalog.clock_timestamp()) IS TRUE;
+SELECT public.northstar_pubsub_subscribe('00000000-0000-0000-0000-00000000e351','ci-0235-late@ci.northstar.invalid','ci-0235-late@ci.northstar.invalid/a','subscribed','ci-0235-sub-late',10,'ci.northstar.invalid',FALSE,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,pg_catalog.clock_timestamp()) IS FALSE;
+SELECT public.northstar_pubsub_subscribe('00000000-0000-0000-0000-00000000e351','ci-0235-1@ci.northstar.invalid','ci-0235-1@ci.northstar.invalid/a','subscribed','ci-0235-sub-1',10,'ci.northstar.invalid',FALSE,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,pg_catalog.clock_timestamp()) IS TRUE;
+SELECT pg_catalog.count(*)=10000 AND pg_catalog.count(*) FILTER (WHERE jid='ci-0235-late@ci.northstar.invalid/a')=0
+  FROM public.pubsub_subscriptions WHERE node_id='00000000-0000-0000-0000-00000000e351';
+ROLLBACK;
+PSQL
+)
+control_psql --dbname="$database_name" --quiet <<'PSQL'
+DELETE FROM public.pubsub_subscriptions WHERE node_id='00000000-0000-0000-0000-00000000e351';
+DELETE FROM public.pubsub_affiliations WHERE node_id='00000000-0000-0000-0000-00000000e351';
+DELETE FROM public.pubsub_nodes WHERE id='00000000-0000-0000-0000-00000000e351';
+PSQL
+[[ "$pubsub_node_limit_walk_ok" == $'t\nt\nt\nt' ]] \
+  || fail "0235 runtime PubSub subscribe capability misbehaved at the node limit: $pubsub_node_limit_walk_ok"
+
 # Migration 0162: PostgreSQL demands UPDATE for every row-locking clause, so
 # the runtime login must still be denied each direct account lock while the
 # three fixed-strength capabilities take exactly that lock on exactly the

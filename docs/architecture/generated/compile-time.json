@@ -2554,6 +2554,10 @@
     ],
     [
       "northstar-auth-core",
+      "northstar-xml-builder"
+    ],
+    [
+      "northstar-auth-core",
       "northstar-xmpp-types"
     ],
     [
@@ -3170,6 +3174,10 @@
     ],
     [
       "northstar-data-tools",
+      "northstar-xml-builder"
+    ],
+    [
+      "northstar-data-tools",
       "northstar-xmpp-types"
     ],
     [
@@ -3747,6 +3755,10 @@
     [
       "northstar-http",
       "northstar-xmpp-types"
+    ],
+    [
+      "northstar-http",
+      "roxmltree"
     ],
     [
       "northstar-http",
@@ -7190,6 +7202,10 @@
     ],
     [
       "northstar-xep-0191",
+      "northstar-xml-builder"
+    ],
+    [
+      "northstar-xep-0191",
       "northstar-xmpp-types"
     ],
     [
@@ -7203,6 +7219,10 @@
     [
       "northstar-xep-0198",
       "northstar-xep-core"
+    ],
+    [
+      "northstar-xep-0198",
+      "northstar-xml-builder"
     ],
     [
       "northstar-xep-0198",

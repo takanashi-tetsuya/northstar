@@ -976,6 +976,7 @@ digraph compile_time {
   "northstar-auth-core" -> "base64";
   "northstar-auth-core" -> "hmac";
   "northstar-auth-core" -> "northstar-time";
+  "northstar-auth-core" -> "northstar-xml-builder";
   "northstar-auth-core" -> "northstar-xmpp-types";
   "northstar-auth-core" -> "pbkdf2";
   "northstar-auth-core" -> "precis-profiles";
@@ -1130,6 +1131,7 @@ digraph compile_time {
   "northstar-data-tools" -> "northstar-security";
   "northstar-data-tools" -> "northstar-time";
   "northstar-data-tools" -> "northstar-workflows";
+  "northstar-data-tools" -> "northstar-xml-builder";
   "northstar-data-tools" -> "northstar-xmpp-types";
   "northstar-data-tools" -> "roxmltree";
   "northstar-data-tools" -> "serde";
@@ -1275,6 +1277,7 @@ digraph compile_time {
   "northstar-http" -> "northstar-upload-application";
   "northstar-http" -> "northstar-xml-builder";
   "northstar-http" -> "northstar-xmpp-types";
+  "northstar-http" -> "roxmltree";
   "northstar-http" -> "serde";
   "northstar-http" -> "serde_json";
   "northstar-http" -> "sha2";
@@ -2135,10 +2138,12 @@ digraph compile_time {
   "northstar-xep-0184" -> "northstar-xml-builder";
   "northstar-xep-0184" -> "roxmltree";
   "northstar-xep-0191" -> "northstar-xep-core";
+  "northstar-xep-0191" -> "northstar-xml-builder";
   "northstar-xep-0191" -> "northstar-xmpp-types";
   "northstar-xep-0191" -> "roxmltree";
   "northstar-xep-0191" -> "thiserror";
   "northstar-xep-0198" -> "northstar-xep-core";
+  "northstar-xep-0198" -> "northstar-xml-builder";
   "northstar-xep-0198" -> "roxmltree";
   "northstar-xep-0198" -> "thiserror";
   "northstar-xep-0199" -> "northstar-xep-core";

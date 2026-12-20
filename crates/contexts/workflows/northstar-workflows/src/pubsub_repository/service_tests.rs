@@ -133,6 +133,9 @@ async fn same_owner_advisory_contention_does_not_exhaust_the_shared_pool() {
     crate::identity_migration::migrate_for_tests(&pool)
         .await
         .unwrap();
+    crate::identity_migration::record_hosted_domain(&pool, "example.test")
+        .await
+        .unwrap();
     let owner_id = Uuid::new_v4();
     let username = format!("poolguard{}", &owner_id.simple().to_string()[..10]);
     let auth_generation = sqlx::query_scalar(
@@ -431,6 +434,11 @@ async fn paused_pep_delivery_pool() -> PgPool {
     crate::identity_migration::migrate_for_tests(&pool)
         .await
         .unwrap();
+    // 0244: the accounts here are hosted at example.test; remote.test
+    // subscribers are remote and present no stream credential.
+    crate::identity_migration::record_hosted_domain(&pool, "example.test")
+        .await
+        .unwrap();
     pool
 }
 
@@ -706,7 +714,7 @@ impl CommittedPepAudience {
                             max_nodes: 10,
                             max_storage_bytes: 1_000_000,
                         },
-                        actor_credential: None,
+                        actor_credential: self.sender.stream_credential.as_ref(),
                     },
                     false,
                 ),
@@ -940,6 +948,9 @@ async fn pep_publish_audience_is_linearizable_with_every_revocation_input() {
     crate::identity_migration::migrate_for_tests(&pool)
         .await
         .unwrap();
+    crate::identity_migration::record_hosted_domain(&pool, "example.test")
+        .await
+        .unwrap();
     let owner_id = Uuid::new_v4();
     let username = format!("owner{}", &owner_id.simple().to_string()[..10]);
     let auth_generation = sqlx::query_scalar::<_, i64>(
@@ -1008,6 +1019,7 @@ async fn pep_publish_audience_is_linearizable_with_every_revocation_input() {
     let publish_username = username.clone();
     let publish_node = node.clone();
     let publish_config = PepNodeConfig::from(config.clone());
+    let publish_credential = owner.stream_credential.clone();
     let publish = tokio::spawn(async move {
         let payload = "<item id='one'><value xmlns='urn:test'>one</value></item>";
         let items = [("one", payload)];
@@ -1027,7 +1039,7 @@ async fn pep_publish_audience_is_linearizable_with_every_revocation_input() {
                             max_nodes: 10,
                             max_storage_bytes: 1_000_000,
                         },
-                        actor_credential: None,
+                        actor_credential: publish_credential.as_ref(),
                     },
                     false,
                 ),
@@ -1153,7 +1165,7 @@ async fn pep_publish_audience_is_linearizable_with_every_revocation_input() {
                         max_nodes: 10,
                         max_storage_bytes: 1_000_000,
                     },
-                    actor_credential: None,
+                    actor_credential: owner.stream_credential.as_ref(),
                 },
                 false,
             ),
@@ -1215,6 +1227,9 @@ async fn pep_subscription_admission_is_linearizable_and_principal_scoped() {
         .await
         .unwrap();
     crate::identity_migration::migrate_for_tests(&pool)
+        .await
+        .unwrap();
+    crate::identity_migration::record_hosted_domain(&pool, "example.test")
         .await
         .unwrap();
     let owner_id = Uuid::new_v4();

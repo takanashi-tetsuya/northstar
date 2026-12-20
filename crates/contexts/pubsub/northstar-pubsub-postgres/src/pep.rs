@@ -287,7 +287,8 @@ static TEST_STREAM_CREDENTIALS: std::sync::LazyLock<
 > = std::sync::LazyLock::new(Default::default);
 
 /// Test support: a credential for a stream of `user_id` as
-/// `{username}@local.test/test`, which proves the account as a PEP owner.
+/// `{username}@example.test/test`, which proves the account as a PEP owner
+/// and as a subscriber of that bare JID.
 #[cfg(any(test, feature = "test-support"))]
 pub async fn issue_test_owner_credential(
     pool: &PgPool,
@@ -297,7 +298,7 @@ pub async fn issue_test_owner_credential(
         .bind(user_id)
         .fetch_one(pool)
         .await?;
-    issue_test_stream_credential(pool, user_id, &format!("{username}@local.test/test")).await
+    issue_test_stream_credential(pool, user_id, &format!("{username}@example.test/test")).await
 }
 
 #[cfg(any(test, feature = "test-support"))]

@@ -305,6 +305,10 @@ async fn profile_publish_uses_exact_subscribe_and_block_snapshot() {
 async fn first_profile_publish_snapshots_roster_privacy_and_rolls_back_atomically() {
     let database = IsolatedDatabase::create("first_publish").await;
     let (owner_id, _, auth_generation) = insert_user(&database.pool, "owner").await;
+    let owner_credential =
+        northstar_pubsub_postgres::issue_test_owner_credential(&database.pool, owner_id)
+            .await
+            .unwrap();
     let (_, allowed_name, _) = insert_user(&database.pool, "allowed").await;
     let allowed = format!("{allowed_name}@example.test");
     let denied = format!("denied{}@remote.test", Uuid::new_v4().simple());
@@ -395,7 +399,7 @@ async fn first_profile_publish_snapshots_roster_privacy_and_rolls_back_atomicall
                 items: &items,
                 max_nodes: 10,
                 max_storage_bytes: 1_000_000,
-                actor_credential: None,
+                actor_credential: Some(&owner_credential),
             },
             &|audience: &ProfileAudienceSnapshot| {
                 audience_tx
@@ -440,7 +444,7 @@ async fn first_profile_publish_snapshots_roster_privacy_and_rolls_back_atomicall
                 items: &items,
                 max_nodes: 10,
                 max_storage_bytes: 1_000_000,
-                actor_credential: None,
+                actor_credential: Some(&owner_credential),
             },
             &direct_snapshot_deliveries,
             true,
@@ -467,6 +471,10 @@ async fn first_profile_publish_snapshots_roster_privacy_and_rolls_back_atomicall
 async fn legacy_and_metadata_race_never_restores_a_stale_vcard_baseline() {
     let database = IsolatedDatabase::create("legacy_metadata").await;
     let (owner_id, _, auth_generation) = insert_user(&database.pool, "owner").await;
+    let owner_credential =
+        northstar_pubsub_postgres::issue_test_owner_credential(&database.pool, owner_id)
+            .await
+            .unwrap();
     let service = Arc::new(profile_service(
         database.pool.clone(),
         "example.test".to_owned(),
@@ -495,7 +503,7 @@ async fn legacy_and_metadata_race_never_restores_a_stale_vcard_baseline() {
                 metadata_item: (&hash, &metadata_item),
                 max_nodes: 10,
                 max_storage_bytes: 1_000_000,
-                actor_credential: None,
+                actor_credential: Some(&owner_credential),
             },
             &direct_snapshot_deliveries,
         )
@@ -506,6 +514,7 @@ async fn legacy_and_metadata_race_never_restores_a_stale_vcard_baseline() {
     let barrier = Arc::new(tokio::sync::Barrier::new(3));
     let legacy_service = Arc::clone(&service);
     let legacy_barrier = Arc::clone(&barrier);
+    let legacy_credential = owner_credential.clone();
     let legacy = tokio::spawn(async move {
         legacy_barrier.wait().await;
         legacy_service
@@ -523,7 +532,7 @@ async fn legacy_and_metadata_race_never_restores_a_stale_vcard_baseline() {
                     ),
                     max_nodes: 10,
                     max_storage_bytes: 1_000_000,
-                    actor_credential: None,
+                    actor_credential: Some(&legacy_credential),
                 },
                 &direct_snapshot_deliveries,
             )
@@ -531,6 +540,7 @@ async fn legacy_and_metadata_race_never_restores_a_stale_vcard_baseline() {
     });
     let metadata_service = Arc::clone(&service);
     let metadata_barrier = Arc::clone(&barrier);
+    let metadata_credential = owner_credential.clone();
     let metadata_hash = hash.clone();
     let metadata_xml = metadata_item.clone();
     let metadata = tokio::spawn(async move {
@@ -549,7 +559,7 @@ async fn legacy_and_metadata_race_never_restores_a_stale_vcard_baseline() {
                     items: &items,
                     max_nodes: 10,
                     max_storage_bytes: 1_000_000,
-                    actor_credential: None,
+                    actor_credential: Some(&metadata_credential),
                 },
                 &direct_snapshot_deliveries,
             )
@@ -582,6 +592,10 @@ async fn legacy_and_metadata_race_never_restores_a_stale_vcard_baseline() {
 async fn deleted_account_incarnation_and_corrupt_vcard_fail_closed() {
     let database = IsolatedDatabase::create("identity_decode").await;
     let (old_id, username, auth_generation) = insert_user(&database.pool, "owner").await;
+    let stale_credential =
+        northstar_pubsub_postgres::issue_test_owner_credential(&database.pool, old_id)
+            .await
+            .unwrap();
     let mut blocker = database.pool.begin().await.unwrap();
     lock_profile_account(&mut blocker, old_id).await.unwrap();
     let service = Arc::new(profile_service(
@@ -605,7 +619,7 @@ async fn deleted_account_incarnation_and_corrupt_vcard_fail_closed() {
                     items: &items,
                     max_nodes: 10,
                     max_storage_bytes: 1_000_000,
-                    actor_credential: None,
+                    actor_credential: Some(&stale_credential),
                 },
                 &direct_snapshot_deliveries,
                 true,
@@ -628,6 +642,10 @@ async fn deleted_account_incarnation_and_corrupt_vcard_fail_closed() {
         .await
         .unwrap();
     blocker.commit().await.unwrap();
+    let new_credential =
+        northstar_pubsub_postgres::issue_test_owner_credential(&database.pool, new_id)
+            .await
+            .unwrap();
     assert_eq!(
         stale.await.unwrap().unwrap().status,
         ProfilePublishStatus::Unauthorized
@@ -696,7 +714,7 @@ async fn deleted_account_incarnation_and_corrupt_vcard_fail_closed() {
                 items: &items,
                 max_nodes: 10,
                 max_storage_bytes: 1_000_000,
-                actor_credential: None,
+                actor_credential: Some(&new_credential),
             },
             &direct_snapshot_deliveries,
         )

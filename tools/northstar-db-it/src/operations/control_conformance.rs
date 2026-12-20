@@ -184,6 +184,7 @@ async fn runtime_control_reservation_holds_one_pinned_backend() {
             // Config validates this URL's presence; reservation opens only
             // DATABASE_URL and must attest the suite's actual control login.
             variables.push(("ADMIN_COMMAND_DATABASE_URL", database_url.as_str()));
+            variables.push(("AUTH_DATABASE_URL", database_url.as_str()));
         }
         let config = Config::from_variables(&variables)
             .unwrap_or_else(|error| panic!("{label}: configuration failed: {error:#}"));

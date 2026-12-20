@@ -26,6 +26,7 @@ readonly migrator_role='northstar_migrator'
 readonly runtime_role='northstar_runtime'
 readonly storage_role='northstar_storage'
 readonly command_role='northstar_commands'
+readonly auth_role='northstar_auth'
 readonly backup_role='northstar_backup'
 
 [[ -f "$database_dump" && ! -L "$database_dump" ]] \
@@ -123,6 +124,9 @@ CREATE ROLE northstar_storage LOGIN NOINHERIT NOSUPERUSER NOCREATEDB
 CREATE ROLE northstar_commands LOGIN NOINHERIT NOSUPERUSER NOCREATEDB
   NOCREATEROLE NOREPLICATION NOBYPASSRLS CONNECTION LIMIT 8
   VALID UNTIL 'infinity';
+CREATE ROLE northstar_auth LOGIN NOINHERIT NOSUPERUSER NOCREATEDB
+  NOCREATEROLE NOREPLICATION NOBYPASSRLS CONNECTION LIMIT 16
+  VALID UNTIL 'infinity';
 CREATE ROLE northstar_backup LOGIN NOINHERIT NOSUPERUSER NOCREATEDB
   NOCREATEROLE NOREPLICATION NOBYPASSRLS CONNECTION LIMIT 2
   VALID UNTIL 'infinity';
@@ -141,6 +145,7 @@ psql -h "$socket_dir" -U "$migrator_role" -d "$validation_database" \
   --set runtime_role="$runtime_role" \
   --set storage_role="$storage_role" \
   --set command_role="$command_role" \
+  --set auth_role="$auth_role" \
   --set backup_role="$backup_role" \
   --set allow_bootstrap=false --set grant_phase=exact \
   --file "$grant_reconcile_sql"

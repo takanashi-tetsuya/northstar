@@ -19,6 +19,7 @@ services:
       NORTHSTAR_RUNTIME_PASSWORD_FILE: /run/secrets/northstar_runtime_password
       NORTHSTAR_STORAGE_PASSWORD_FILE: /run/secrets/northstar_storage_password
       NORTHSTAR_COMMAND_PASSWORD_FILE: /run/secrets/northstar_command_password
+      NORTHSTAR_AUTH_PASSWORD_FILE: /run/secrets/northstar_auth_password
       NORTHSTAR_BACKUP_PASSWORD_FILE: /run/secrets/northstar_backup_password
     secrets:
       - postgres_bootstrap_password
@@ -26,6 +27,7 @@ services:
       - northstar_runtime_password
       - northstar_storage_password
       - northstar_command_password
+      - northstar_auth_password
       - northstar_backup_password
     volumes:
       - postgres-data:/var/lib/postgresql/data
@@ -136,6 +138,7 @@ services:
       DATABASE_URL_FILE: /run/secrets/runtime_database_url
       STORAGE_DATABASE_URL_FILE: /run/secrets/storage_database_url
       ADMIN_COMMAND_DATABASE_URL_FILE: /run/secrets/command_database_url
+      AUTH_DATABASE_URL_FILE: /run/secrets/auth_database_url
       DATABASE_MAX_CONNECTIONS: ${DATABASE_MAX_CONNECTIONS:-32}
       DATABASE_MIN_CONNECTIONS: ${DATABASE_MIN_CONNECTIONS:-2}
       SCRAM_ITERATIONS: ${SCRAM_ITERATIONS:-600000}
@@ -320,6 +323,7 @@ services:
       - runtime_database_url
       - storage_database_url
       - command_database_url
+      - auth_database_url
       - dialback_secret
       - fast_token_secret
       - dummy_scram_secret
@@ -585,6 +589,8 @@ secrets:
     file: ${NORTHSTAR_STORAGE_PASSWORD_SECRET_FILE:-${NORTHSTAR_SECRET_DIR:-/etc/northstar/secrets}/northstar_storage_password}
   northstar_command_password:
     file: ${NORTHSTAR_COMMAND_PASSWORD_SECRET_FILE:-${NORTHSTAR_SECRET_DIR:-/etc/northstar/secrets}/northstar_command_password}
+  northstar_auth_password:
+    file: ${NORTHSTAR_AUTH_PASSWORD_SECRET_FILE:-${NORTHSTAR_SECRET_DIR:-/etc/northstar/secrets}/northstar_auth_password}
   northstar_backup_password:
     file: ${NORTHSTAR_BACKUP_PASSWORD_SECRET_FILE:-${NORTHSTAR_SECRET_DIR:-/etc/northstar/secrets}/northstar_backup_password}
   migrator_database_url:
@@ -595,6 +601,8 @@ secrets:
     file: ${STORAGE_DATABASE_URL_SECRET_FILE:-${NORTHSTAR_SECRET_DIR:-/etc/northstar/secrets}/storage_database_url}
   command_database_url:
     file: ${COMMAND_DATABASE_URL_SECRET_FILE:-${NORTHSTAR_SECRET_DIR:-/etc/northstar/secrets}/command_database_url}
+  auth_database_url:
+    file: ${AUTH_DATABASE_URL_SECRET_FILE:-${NORTHSTAR_SECRET_DIR:-/etc/northstar/secrets}/auth_database_url}
   backup_database_url:
     file: ${BACKUP_DATABASE_URL_SECRET_FILE:-${NORTHSTAR_SECRET_DIR:-/etc/northstar/secrets}/backup_database_url}
   backup_signing_key:

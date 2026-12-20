@@ -155,6 +155,35 @@ fn resolve_admin_command_pool_mode(
     Ok(AdminCommandPoolMode::DedicatedProductionRole)
 }
 
+/// The authentication grant issuer has a separate PostgreSQL principal in
+/// production, like the command-session capability. The loopback-only
+/// development exception shares the primary pool, whose login executes
+/// every capability partition.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AuthPoolMode {
+    DedicatedProductionRole,
+    SharedUnsafeDevelopment,
+}
+
+fn resolve_auth_pool_mode(
+    unsafe_development: bool,
+    configured_database_url: &str,
+) -> Result<AuthPoolMode> {
+    let configured = !configured_database_url.trim().is_empty();
+    if unsafe_development {
+        anyhow::ensure!(
+            !configured,
+            "DATABASE_ALLOW_UNSAFE_ROLE_FOR_DEVELOPMENT reuses the primary pool and must not set AUTH_DATABASE_URL or AUTH_DATABASE_URL_FILE"
+        );
+        return Ok(AuthPoolMode::SharedUnsafeDevelopment);
+    }
+    anyhow::ensure!(
+        configured,
+        "production authentication requires AUTH_DATABASE_URL_FILE (preferred) or AUTH_DATABASE_URL for the bounded northstar_auth role"
+    );
+    Ok(AuthPoolMode::DedicatedProductionRole)
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum StoragePoolMode {
     Disabled,
@@ -192,6 +221,7 @@ fn resolve_storage_pool_mode(
 pub struct Config {
     pub raw: RawConfig,
     pub admin_command_pool_mode: AdminCommandPoolMode,
+    pub auth_pool_mode: AuthPoolMode,
     pub storage_pool_mode: StoragePoolMode,
     /// `SM_IP_BINDING`, parsed once when the configuration is loaded.
     pub sm_ip_policy: SmIpPolicy,

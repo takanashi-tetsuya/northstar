@@ -133,6 +133,7 @@ MIGRATIONS = {
     "0236": ROOT / "migrations/0236_admin_session_bearer_binding.sql",
     "0237": ROOT / "migrations/0237_admin_session_bearer_binding_rest.sql",
     "0238": ROOT / "migrations/0238_owner_session_bearer_binding.sql",
+    "0239": ROOT / "migrations/0239_auth_issuance_grants.sql",
     "0189": ROOT / "migrations/0189_admin_service_message_claim_purge_index.sql",
 }
 
@@ -311,7 +312,22 @@ RETIRED_BY_LATER_MIGRATION = {
             "northstar_passkey_remove(uuid,int8,bytea,uuid)",
         },
     )],
-    "0174": [("0238", {"northstar_api_session_hold(uuid,bytea,bool)"})],
+    "0174": [
+        ("0238", {"northstar_api_session_hold(uuid,bytea,bool)"}),
+        ("0239", {"northstar_api_session_create(uuid,uuid,int8,bytea,int4,uuid)"}),
+    ],
+    # Migration 0239 makes the FAST token write consume an authentication
+    # grant; the 0124 login replacement is retired the same way.
+    "0173": [(
+        "0239",
+        {
+            "northstar_fast_issue(uuid,uuid,uuid,text,bytea,bytea,int8,int4,int4,timestamptz,timestamptz)",
+        },
+    )],
+    "0124": [(
+        "0239",
+        {"northstar_user_apply_login(uuid,text,int8,bytea,int4,bytea,bytea,bytea,int4,bytea,bytea)"},
+    )],
     "0178": [(
         "0238",
         {
@@ -335,8 +351,8 @@ REPLACEMENT_HARDENING_SUCCESSORS = {
 }
 
 ROW = re.compile(
-    r"^\s*\('([^']+\([^']*\))','(runtime|storage|command|private)',"
-    r"'(baseline-0111|0112|0113|0114|0126|0127|0128|0131|0144|0145|0146|0149|0150|0151|0153|0154|0155|0156|0157|0161|0162|0170|0171|0173|0174|0175|0176|0177|0178|0179|0180|0181|0182|0183|0184|0185|0187|0188|0193|0194|0196|0197|0198|0200|0201|0202|0203|0204|0206|0208|0209|0210|0211|0212|0213|0214|0215|0216|0217|0218|0219|0220|0221|0222|0223|0224|0225|0226|0227|0228|0229|0230|0231|0232|0233|0234|0236|0237|0238)'\)[,;]\s*$",
+    r"^\s*\('([^']+\([^']*\))','(runtime|storage|command|auth|private)',"
+    r"'(baseline-0111|0112|0113|0114|0126|0127|0128|0131|0144|0145|0146|0149|0150|0151|0153|0154|0155|0156|0157|0161|0162|0170|0171|0173|0174|0175|0176|0177|0178|0179|0180|0181|0182|0183|0184|0185|0187|0188|0193|0194|0196|0197|0198|0200|0201|0202|0203|0204|0206|0208|0209|0210|0211|0212|0213|0214|0215|0216|0217|0218|0219|0220|0221|0222|0223|0224|0225|0226|0227|0228|0229|0230|0231|0232|0233|0234|0236|0237|0238|0239)'\)[,;]\s*$",
     re.MULTILINE,
 )
 RELATION_ROW = re.compile(
@@ -1164,11 +1180,11 @@ require_exact("canonical manifest", manifest_signatures, set(manifest_signatures
 
 by_workload = {
     workload: {signature for signature, row_workload, _ in rows if row_workload == workload}
-    for workload in ("runtime", "storage", "command", "private")
+    for workload in ("runtime", "storage", "command", "auth", "private")
 }
 by_origin = {
     origin: {signature for signature, _, row_origin in rows if row_origin == origin}
-    for origin in ("baseline-0111", "0112", "0113", "0114", "0126", "0127", "0128", "0131", "0144", "0145", "0146", "0149", "0150", "0151", "0153", "0154", "0155", "0156", "0157", "0161", "0162", "0170", "0171", "0173", "0174", "0175", "0176", "0177", "0178", "0179", "0180", "0181", "0182", "0183", "0184", "0185", "0187", "0188", "0193", "0194", "0196", "0197", "0198", "0200", "0201", "0202", "0203", "0204", "0206", "0208", "0209", "0210", "0211", "0212", "0213", "0214", "0215", "0216", "0217", "0218", "0219", "0220", "0221", "0222", "0223", "0224", "0225", "0226", "0227", "0228", "0229", "0230", "0231", "0232", "0233", "0234", "0236", "0237", "0238")
+    for origin in ("baseline-0111", "0112", "0113", "0114", "0126", "0127", "0128", "0131", "0144", "0145", "0146", "0149", "0150", "0151", "0153", "0154", "0155", "0156", "0157", "0161", "0162", "0170", "0171", "0173", "0174", "0175", "0176", "0177", "0178", "0179", "0180", "0181", "0182", "0183", "0184", "0185", "0187", "0188", "0193", "0194", "0196", "0197", "0198", "0200", "0201", "0202", "0203", "0204", "0206", "0208", "0209", "0210", "0211", "0212", "0213", "0214", "0215", "0216", "0217", "0218", "0219", "0220", "0221", "0222", "0223", "0224", "0225", "0226", "0227", "0228", "0229", "0230", "0231", "0232", "0233", "0234", "0236", "0237", "0238", "0239")
 }
 
 # The table's CHECK constraint is what a live database enforces, so it must
@@ -1213,8 +1229,8 @@ require_exact(
 )
 if LIVE_BINDING_FENCE_CAPABILITY not in by_workload["runtime"]:
     fail("the live binding fence must remain in the runtime capability partition")
+# Migration 0239 replaced the issue identity with a grant-consuming one.
 FAST_TOKEN_CAPABILITIES = {
-    "northstar_fast_issue(uuid,uuid,uuid,text,bytea,bytea,int8,int4,int4,timestamptz,timestamptz)",
     "northstar_fast_candidates(uuid,uuid,text,int8,int4)",
     "northstar_fast_advance(uuid,uuid,uuid,int8,int8)",
     "northstar_fast_finalize(uuid,uuid,uuid,int8,bool)",
@@ -1228,9 +1244,9 @@ require_exact(
 )
 if not FAST_TOKEN_CAPABILITIES <= by_workload["runtime"]:
     fail("FAST token capabilities must remain in the runtime capability partition")
-# Migration 0238 replaced the hold with a bearer-bound identity.
+# Migration 0238 replaced the hold with a bearer-bound identity and 0239
+# the create identity with a grant-consuming one.
 API_SESSION_CAPABILITIES = {
-    "northstar_api_session_create(uuid,uuid,int8,bytea,int4,uuid)",
     "northstar_api_session_logout(bytea,uuid)",
     "northstar_api_session_revoke_account(uuid)",
     "northstar_api_session_cleanup()",
@@ -1812,6 +1828,39 @@ for retired in (
 ):
     if retired in by_workload["runtime"]:
         fail(f"migration 0238 dropped {retired}")
+# Migration 0239: the runtime stores an API session, a FAST token or new
+# SCRAM verifiers only by consuming a one-time grant that only the auth
+# workload can issue; the stream password change has no production caller
+# and moves to the auth workload.
+AUTH_ISSUANCE_CAPABILITIES = {
+    "northstar_auth_grant_issue(text,uuid,int8,bytea)",
+    "northstar_auth_grant_consume(uuid,text,uuid,int8,bytea)",
+    "northstar_api_session_create(uuid,uuid,int8,bytea,int4,uuid,uuid)",
+    "northstar_fast_issue(uuid,uuid,uuid,text,bytea,bytea,int8,int4,int4,timestamptz,timestamptz,uuid)",
+    "northstar_user_apply_login(uuid,text,int8,bytea,int4,bytea,bytea,bytea,int4,bytea,bytea,uuid)",
+}
+require_exact(
+    "authentication issuance grant capability introduction",
+    by_origin["0239"],
+    AUTH_ISSUANCE_CAPABILITIES,
+)
+require_exact(
+    "auth workload partition",
+    by_workload["auth"],
+    {
+        "northstar_auth_grant_issue(text,uuid,int8,bytea)",
+        "northstar_user_change_password_stream(uuid,int8,text,bytea,int4,bytea,bytea,bytea,int4,bytea,bytea)",
+    },
+)
+if "northstar_auth_grant_consume(uuid,text,uuid,int8,bytea)" not in by_workload["private"]:
+    fail("the authentication grant consumer must stay private")
+for consumer in (
+    "northstar_api_session_create(uuid,uuid,int8,bytea,int4,uuid,uuid)",
+    "northstar_fast_issue(uuid,uuid,uuid,text,bytea,bytea,int8,int4,int4,timestamptz,timestamptz,uuid)",
+    "northstar_user_apply_login(uuid,text,int8,bytea,int4,bytea,bytea,bytea,int4,bytea,bytea,uuid)",
+):
+    if consumer not in by_workload["runtime"]:
+        fail(f"migration 0239 grant consumer must stay in the runtime partition: {consumer}")
 # Migration 0211: MIX slice one.  Runtime keeps SELECT on mix_channels,
 # mix_channel_roles, mix_allowed, mix_banned, mix_invitations and
 # mix_muc_mirrors and writes or locks them only through these capabilities.
@@ -2631,8 +2680,10 @@ for required in (
 ):
     if required not in authentication_hardening_text:
         fail(f"authentication hardening migration omits invariant: {required}")
+# Migration 0239 replaced the 0124 login identity with one that consumes an
+# authentication grant for a SCRAM upgrade.
 authentication_login_signature = (
-    "northstar_user_apply_login(uuid,text,int8,bytea,int4,bytea,bytea,bytea,int4,bytea,bytea)"
+    "northstar_user_apply_login(uuid,text,int8,bytea,int4,bytea,bytea,bytea,int4,bytea,bytea,uuid)"
 )
 if authentication_login_signature not in by_workload["runtime"]:
     fail("authentication login replacement lost its runtime definer capability")
@@ -3034,7 +3085,9 @@ grants_text = read(GRANTS)
 # Grant reconciliation reads every workload's EXECUTE set from the loaded
 # manifest. A hand-kept copy of a partition would have to be edited in step
 # with the manifest for every new capability, so none may come back.
-WORKLOAD_SIGNATURES = by_workload["runtime"] | by_workload["storage"] | by_workload["command"]
+WORKLOAD_SIGNATURES = (
+    by_workload["runtime"] | by_workload["storage"] | by_workload["command"] | by_workload["auth"]
+)
 
 
 def require_no_partition_copy(label: str, text: str) -> None:
@@ -3047,7 +3100,7 @@ def require_no_partition_copy(label: str, text: str) -> None:
 
 
 require_no_partition_copy("grant reconciliation", grants_text)
-for workload in ("runtime", "storage", "command"):
+for workload in ("runtime", "storage", "command", "auth"):
     required = (
         " JOIN pg_temp.northstar_capability_manifest AS allowed\n"
         f"   ON allowed.workload='{workload}'\n"
@@ -3072,9 +3125,9 @@ for label, required, count in (
         1,
     ),
     (
-        "command grant postconditions",
+        "command and auth grant postconditions",
         "     FROM pg_temp.northstar_capability_manifest AS capability\n",
-        2,
+        4,
     ),
 ):
     if grants_text.count(required) != count:
@@ -3087,6 +3140,7 @@ for required in (
     "expected.workload='runtime'",
     "expected.workload='storage'",
     "expected.workload='command'",
+    "expected.workload='auth'",
     "privilege.grantee=0",
     "REVOKE ALL PRIVILEGES ON ROUTINE",
     "privilege.grantee<>routine.proowner",
@@ -3135,13 +3189,31 @@ require_no_partition_copy("startup role attestation", attestation_text)
 for workload, function in (
     ("runtime", "pub async fn attest_runtime_role("),
     ("storage", "pub async fn attest_storage_role("),
-    ("command", "pub async fn attest_admin_command_role("),
 ):
     attestation = module_source(ROLE_ATTESTATION, "item", function)
     if (
         f'security_definer_capability_partition("{workload}")' not in attestation
         or "SELECT pg_catalog.unnest($1::pg_catalog.text[])" not in attestation
         or ".bind(&expected)" not in attestation
+    ):
+        fail(f"{workload} startup attestation is not driven by its manifest partition")
+# The two table-free logins share one catalog query that binds the partition.
+capability_only_attestation = module_source(
+    ROLE_ATTESTATION, "item", "async fn capability_only_role_accepted("
+)
+if (
+    "SELECT pg_catalog.unnest($1::pg_catalog.text[])" not in capability_only_attestation
+    or ".bind(expected)" not in capability_only_attestation
+):
+    fail("table-free login attestation does not bind its manifest partition")
+for workload, function, role in (
+    ("command", "pub async fn attest_admin_command_role(", "northstar_commands"),
+    ("auth", "pub async fn attest_auth_role(", "northstar_auth"),
+):
+    attestation = module_source(ROLE_ATTESTATION, "item", function)
+    if (
+        f'security_definer_capability_partition("{workload}")' not in attestation
+        or f'capability_only_role_accepted(pool, &expected, "{role}"' not in attestation
     ):
         fail(f"{workload} startup attestation is not driven by its manifest partition")
 for required in (

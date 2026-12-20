@@ -19,6 +19,7 @@ readonly migrator_role='northstar_migrator'
 readonly runtime_role='northstar_runtime'
 readonly storage_role='northstar_storage'
 readonly command_role='northstar_commands'
+readonly auth_role='northstar_auth'
 readonly backup_role='northstar_backup'
 readonly stale_grantee_role='northstar_ci_stale_grantee'
 readonly delegated_grantee_role='northstar_ci_delegated_grantee'
@@ -32,6 +33,7 @@ readonly migrator_password='northstar-ci-migrator-password-00000001'
 readonly runtime_password='northstar-ci-runtime-password-00000001'
 readonly storage_password='northstar-ci-storage-password-00000001'
 readonly command_password='northstar-ci-command-password-00000001'
+readonly auth_password='northstar-ci-auth-password-00000001'
 readonly backup_password='northstar-ci-backup-password-00000001'
 
 runtime_dir=''
@@ -324,6 +326,7 @@ DROP ROLE IF EXISTS northstar_backup;
 DROP ROLE IF EXISTS northstar_runtime;
 DROP ROLE IF EXISTS northstar_storage;
 DROP ROLE IF EXISTS northstar_commands;
+DROP ROLE IF EXISTS northstar_auth;
 DROP ROLE IF EXISTS northstar_migrator;
 DROP ROLE IF EXISTS northstar_bootstrap;
 DROP ROLE IF EXISTS northstar_ci_stale_grantee;
@@ -539,7 +542,7 @@ SELECT
       FROM pg_catalog.pg_roles
      WHERE rolname IN (
        'xmpp', 'northstar_bootstrap', 'northstar_migrator',
-       'northstar_runtime', 'northstar_storage', 'northstar_commands', 'northstar_backup',
+       'northstar_runtime', 'northstar_storage', 'northstar_commands', 'northstar_auth', 'northstar_backup',
        'northstar_ci_stale_grantee', 'northstar_ci_delegated_grantee'
      )
   );
@@ -678,6 +681,7 @@ readonly migrator_password_file="$runtime_dir/migrator-password"
 readonly runtime_password_file="$runtime_dir/runtime-password"
 readonly storage_password_file="$runtime_dir/storage-password"
 readonly command_password_file="$runtime_dir/command-password"
+readonly auth_password_file="$runtime_dir/auth-password"
 readonly backup_password_file="$runtime_dir/backup-password"
 readonly migrator_url_file="$runtime_dir/migrator-database-url"
 
@@ -687,6 +691,7 @@ write_secret "$migrator_password_file" "$migrator_password"
 write_secret "$runtime_password_file" "$runtime_password"
 write_secret "$storage_password_file" "$storage_password"
 write_secret "$command_password_file" "$command_password"
+write_secret "$auth_password_file" "$auth_password"
 write_secret "$backup_password_file" "$backup_password"
 if [[ "$database_transport" == 'private-unix-socket' ]]; then
   # SQLx/libpq use a URL query parameter for a Unix-domain PostgreSQL host.
@@ -714,6 +719,7 @@ bash scripts/reconcile-database-roles.sh --apply \
   --runtime-password-file "$runtime_password_file" \
   --storage-password-file "$storage_password_file" \
   --command-password-file "$command_password_file" \
+  --auth-password-file "$auth_password_file" \
   --backup-password-file "$backup_password_file"
 
 bash scripts/reconcile-database-roles.sh --apply --demote-legacy-xmpp \
@@ -725,6 +731,7 @@ bash scripts/reconcile-database-roles.sh --apply --demote-legacy-xmpp \
   --runtime-password-file "$runtime_password_file" \
   --storage-password-file "$storage_password_file" \
   --command-password-file "$command_password_file" \
+  --auth-password-file "$auth_password_file" \
   --backup-password-file "$backup_password_file"
 
 # Auto/prepare must leave every workload at zero capability until the boundary
@@ -737,7 +744,7 @@ SELECT NOT EXISTS (
     FROM pg_catalog.pg_roles role
     JOIN pg_catalog.pg_database database ON database.datname=current_database()
     JOIN pg_catalog.pg_namespace namespace ON namespace.nspname='public'
-   WHERE role.rolname IN ('northstar_runtime','northstar_storage','northstar_commands','northstar_backup')
+   WHERE role.rolname IN ('northstar_runtime','northstar_storage','northstar_commands','northstar_auth','northstar_backup')
      AND (pg_catalog.has_database_privilege(role.oid,database.oid,'CONNECT')
        OR pg_catalog.has_schema_privilege(role.oid,namespace.oid,'USAGE'))
 ) AND NOT EXISTS (
@@ -746,7 +753,7 @@ SELECT NOT EXISTS (
     JOIN pg_catalog.pg_namespace namespace ON namespace.oid=relation.relnamespace
     CROSS JOIN pg_catalog.pg_roles role
    WHERE namespace.nspname='public'
-     AND role.rolname IN ('northstar_runtime','northstar_storage','northstar_commands','northstar_backup')
+     AND role.rolname IN ('northstar_runtime','northstar_storage','northstar_commands','northstar_auth','northstar_backup')
      AND CASE
            WHEN relation.relkind='S' THEN
              pg_catalog.has_sequence_privilege(role.oid,relation.oid,'SELECT')
@@ -761,7 +768,7 @@ SELECT NOT EXISTS (
     JOIN pg_catalog.pg_namespace namespace ON namespace.oid=routine.pronamespace
     CROSS JOIN pg_catalog.pg_roles role
    WHERE namespace.nspname='public'
-     AND role.rolname IN ('northstar_runtime','northstar_storage','northstar_commands','northstar_backup')
+     AND role.rolname IN ('northstar_runtime','northstar_storage','northstar_commands','northstar_auth','northstar_backup')
      AND pg_catalog.has_function_privilege(role.oid,routine.oid,'EXECUTE')
 );
 PSQL
@@ -787,7 +794,7 @@ PGPASSWORD="$migrator_password" psql --no-psqlrc --no-password --set=ON_ERROR_ST
   --dbname="$phase_fixture_database" \
   --set=database_name="$phase_fixture_database" \
   --set=migrator_role="$migrator_role" --set=runtime_role="$runtime_role" --set=storage_role="$storage_role" \
-  --set=command_role="$command_role" --set=backup_role="$backup_role" \
+  --set=command_role="$command_role" --set=auth_role="$auth_role" --set=backup_role="$backup_role" \
   --set=allow_bootstrap=false --set=grant_phase=bootstrap \
   --file="$project_dir/deploy/postgres-init/lib/reconcile-northstar-grants.sql"
 fresh_bootstrap_is_owner_only=$(control_psql --dbname="$phase_fixture_database" \
@@ -796,7 +803,7 @@ SELECT NOT EXISTS (
   SELECT 1 FROM pg_catalog.pg_roles role
   JOIN pg_catalog.pg_database database ON database.datname=current_database()
   JOIN pg_catalog.pg_namespace namespace ON namespace.nspname='public'
-  WHERE role.rolname IN ('northstar_runtime','northstar_storage','northstar_commands','northstar_backup')
+  WHERE role.rolname IN ('northstar_runtime','northstar_storage','northstar_commands','northstar_auth','northstar_backup')
     AND (pg_catalog.has_database_privilege(role.oid,database.oid,'CONNECT')
       OR pg_catalog.has_schema_privilege(role.oid,namespace.oid,'USAGE'))
 );
@@ -821,7 +828,7 @@ PGPASSWORD="$migrator_password" psql --no-psqlrc --no-password --set=ON_ERROR_ST
   --dbname="$phase_fixture_database" \
   --set=database_name="$phase_fixture_database" \
   --set=migrator_role="$migrator_role" --set=runtime_role="$runtime_role" --set=storage_role="$storage_role" \
-  --set=command_role="$command_role" --set=backup_role="$backup_role" \
+  --set=command_role="$command_role" --set=auth_role="$auth_role" --set=backup_role="$backup_role" \
   --set=allow_bootstrap=false --set=grant_phase=auto \
   --file="$project_dir/deploy/postgres-init/lib/reconcile-northstar-grants.sql" \
   >"$runtime_dir/partial-boundary.log" 2>&1
@@ -839,7 +846,7 @@ PGPASSWORD="$migrator_password" psql --no-psqlrc --no-password --set=ON_ERROR_ST
   --dbname="$phase_fixture_database" \
   --set=database_name="$phase_fixture_database" \
   --set=migrator_role="$migrator_role" --set=runtime_role="$runtime_role" --set=storage_role="$storage_role" \
-  --set=command_role="$command_role" --set=backup_role="$backup_role" \
+  --set=command_role="$command_role" --set=auth_role="$auth_role" --set=backup_role="$backup_role" \
   --set=allow_bootstrap=false --set=grant_phase=auto \
   --file="$project_dir/deploy/postgres-init/lib/reconcile-northstar-grants.sql" \
   >"$runtime_dir/tampered-boundary.log" 2>&1
@@ -1017,6 +1024,7 @@ bash scripts/reconcile-database-roles.sh --apply \
   --runtime-password-file "$runtime_password_file" \
   --storage-password-file "$storage_password_file" \
   --command-password-file "$command_password_file" \
+  --auth-password-file "$auth_password_file" \
   --backup-password-file "$backup_password_file"
 
 # The ordinary grants job remains independently idempotent after role-policy
@@ -1093,10 +1101,10 @@ SELECT NOT EXISTS (
     JOIN pg_catalog.pg_roles AS member ON member.oid=membership.member
    WHERE granted.rolname IN (
      'northstar_bootstrap','northstar_migrator','northstar_runtime','northstar_storage',
-     'northstar_commands','northstar_backup'
+     'northstar_commands','northstar_auth','northstar_backup'
    ) OR member.rolname IN (
      'northstar_bootstrap','northstar_migrator','northstar_runtime','northstar_storage',
-     'northstar_commands','northstar_backup'
+     'northstar_commands','northstar_auth','northstar_backup'
    )
 );
 PSQL
@@ -1434,6 +1442,7 @@ SELECT NOT pg_catalog.has_function_privilege(
        CROSS JOIN (VALUES
          ('northstar_runtime'),
          ('northstar_commands'),
+         ('northstar_auth'),
          ('northstar_backup')
        ) AS workload(role_name)
        JOIN pg_catalog.pg_roles AS role ON role.rolname=workload.role_name
@@ -1951,12 +1960,12 @@ role_boundary_ok=$(control_psql --dbname="$database_name" --tuples-only --no-ali
 WITH workload AS (
   SELECT *
     FROM pg_catalog.pg_roles
-   WHERE rolname IN ('northstar_migrator', 'northstar_runtime', 'northstar_storage', 'northstar_commands', 'northstar_backup')
+   WHERE rolname IN ('northstar_migrator', 'northstar_runtime', 'northstar_storage', 'northstar_commands', 'northstar_auth', 'northstar_backup')
 ), protected_role AS (
   SELECT oid,rolname FROM pg_catalog.pg_roles
    WHERE rolname IN (
      'northstar_bootstrap','northstar_migrator','northstar_runtime','northstar_storage',
-     'northstar_commands','northstar_backup'
+     'northstar_commands','northstar_auth','northstar_backup'
    )
 ), forbidden_membership AS (
   SELECT 1
@@ -1967,8 +1976,8 @@ WITH workload AS (
       OR member.oid IN (SELECT oid FROM protected_role)
 )
 SELECT
-  (SELECT pg_catalog.count(*) = 5 FROM workload)
-  AND (SELECT pg_catalog.count(*) = 6 FROM protected_role)
+  (SELECT pg_catalog.count(*) = 6 FROM workload)
+  AND (SELECT pg_catalog.count(*) = 7 FROM protected_role)
   AND NOT EXISTS (
     SELECT 1 FROM workload
      WHERE NOT rolcanlogin OR rolsuper OR rolinherit OR rolcreatedb OR rolcreaterole
@@ -1992,6 +2001,7 @@ SELECT
   AND (SELECT rolconnlimit = 64 FROM workload WHERE rolname = 'northstar_runtime')
   AND (SELECT rolconnlimit = 16 FROM workload WHERE rolname = 'northstar_storage')
   AND (SELECT rolconnlimit = 8 FROM workload WHERE rolname = 'northstar_commands')
+  AND (SELECT rolconnlimit = 16 FROM workload WHERE rolname = 'northstar_auth')
   AND (SELECT rolconnlimit = 2 FROM workload WHERE rolname = 'northstar_backup')
   AND (
     SELECT pg_catalog.pg_get_userbyid(datdba) = 'northstar_migrator'
@@ -2183,6 +2193,20 @@ SELECT (SELECT pg_catalog.count(oid) FROM resolved) =
         )
    )
    AND NOT EXISTS (
+     SELECT 1 FROM all_routines AS routine
+      WHERE pg_catalog.has_function_privilege(
+              'northstar_auth',routine.oid,'EXECUTE'
+            )
+        AND NOT EXISTS (
+          SELECT 1
+            FROM pg_temp.northstar_capability_manifest AS expected_capability
+           WHERE expected_capability.workload='auth'
+             AND pg_catalog.to_regprocedure(
+                   'public.' || expected_capability.signature
+                 )=routine.oid
+        )
+   )
+   AND NOT EXISTS (
      SELECT 1
        FROM pg_temp.northstar_capability_manifest AS expected_capability
        JOIN resolved ON resolved.signature=expected_capability.signature
@@ -2195,6 +2219,9 @@ SELECT (SELECT pg_catalog.count(oid) FROM resolved) =
          OR pg_catalog.has_function_privilege(
               'northstar_commands',resolved.oid,'EXECUTE'
             ) IS DISTINCT FROM (expected_capability.workload='command')
+         OR pg_catalog.has_function_privilege(
+              'northstar_auth',resolved.oid,'EXECUTE'
+            ) IS DISTINCT FROM (expected_capability.workload='auth')
          OR pg_catalog.has_function_privilege(
               'northstar_backup',resolved.oid,'EXECUTE'
             )
@@ -2248,6 +2275,10 @@ SELECT (SELECT pg_catalog.count(oid) FROM resolved) =
           (expected_capability.workload='command' AND NOT privilege.is_grantable
             AND privilege.grantee=(SELECT oid FROM pg_catalog.pg_roles
               WHERE rolname='northstar_commands'))
+          OR
+          (expected_capability.workload='auth' AND NOT privilege.is_grantable
+            AND privilege.grantee=(SELECT oid FROM pg_catalog.pg_roles
+              WHERE rolname='northstar_auth'))
         ),FALSE)
    )
    AND NOT EXISTS (SELECT 1 FROM public_execute);
@@ -2327,6 +2358,9 @@ WITH expected AS (
       OR pg_catalog.has_function_privilege(
            'northstar_commands',routine.oid,'EXECUTE'
          ) IS DISTINCT FROM (expected.workload='command')
+      OR pg_catalog.has_function_privilege(
+           'northstar_auth',routine.oid,'EXECUTE'
+         ) IS DISTINCT FROM (expected.workload='auth')
       OR pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
 )
 SELECT finding FROM findings ORDER BY finding;
@@ -2430,6 +2464,7 @@ SELECT pg_catalog.count(*)=1
      AND pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_auth',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
      AND NOT EXISTS (
        SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
@@ -2461,6 +2496,7 @@ SELECT pg_catalog.count(*)=1
      AND pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_auth',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
      AND NOT EXISTS (
        SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
@@ -2492,6 +2528,7 @@ SELECT pg_catalog.count(*)=6
      AND pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_auth',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
      AND NOT EXISTS (
        SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
@@ -2519,7 +2556,7 @@ SELECT pg_catalog.count(*)=6
    )
   FROM pg_catalog.pg_proc routine
  WHERE routine.oid IN (
-   'public.northstar_fast_issue(uuid,uuid,uuid,text,bytea,bytea,int8,int4,int4,timestamptz,timestamptz)'::pg_catalog.regprocedure,
+   'public.northstar_fast_issue(uuid,uuid,uuid,text,bytea,bytea,int8,int4,int4,timestamptz,timestamptz,uuid)'::pg_catalog.regprocedure,
    'public.northstar_fast_candidates(uuid,uuid,text,int8,int4)'::pg_catalog.regprocedure,
    'public.northstar_fast_advance(uuid,uuid,uuid,int8,int8)'::pg_catalog.regprocedure,
    'public.northstar_fast_finalize(uuid,uuid,uuid,int8,bool)'::pg_catalog.regprocedure,
@@ -2543,12 +2580,12 @@ fast_capability_bounds_ok=$(psql_as "$runtime_role" "$runtime_password" \
 SELECT public.northstar_fast_issue(
          '00000000-0000-0000-0000-0000000f0001','00000000-0000-0000-0000-0000000f0002',
          '00000000-0000-0000-0000-0000000f0003','HT-SHA-256-NONE',
-         decode(repeat('01',32),'hex'),decode(repeat('02',32),'hex'),0,30,90,NULL,NULL
+         decode(repeat('01',32),'hex'),decode(repeat('02',32),'hex'),0,30,90,NULL,NULL,NULL
        ) IS NULL
    AND public.northstar_fast_issue(
          '00000000-0000-0000-0000-0000000f0001','00000000-0000-0000-0000-0000000f0002',
          '00000000-0000-0000-0000-0000000f0003','HT-SHA-256-NONE',
-         decode(repeat('01',32),'hex'),decode(repeat('02',32),'hex'),0,0,90,NULL,NULL
+         decode(repeat('01',32),'hex'),decode(repeat('02',32),'hex'),0,0,90,NULL,NULL,NULL
        ) IS NULL
    AND NOT public.northstar_fast_advance(
          '00000000-0000-0000-0000-0000000f0001','00000000-0000-0000-0000-0000000f0002',
@@ -2577,6 +2614,7 @@ SELECT pg_catalog.count(*)=5
      AND pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_auth',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
      AND NOT EXISTS (
        SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
@@ -2606,7 +2644,7 @@ SELECT pg_catalog.count(*)=5
    )
   FROM pg_catalog.pg_proc routine
  WHERE routine.oid IN (
-   'public.northstar_api_session_create(uuid,uuid,int8,bytea,int4,uuid)'::pg_catalog.regprocedure,
+   'public.northstar_api_session_create(uuid,uuid,int8,bytea,int4,uuid,uuid)'::pg_catalog.regprocedure,
    'public.northstar_api_session_hold(uuid,text,bool)'::pg_catalog.regprocedure,
    'public.northstar_api_session_logout(bytea,uuid)'::pg_catalog.regprocedure,
    'public.northstar_api_session_revoke_account(uuid)'::pg_catalog.regprocedure,
@@ -2631,15 +2669,15 @@ api_session_capability_bounds_ok=$(psql_as "$runtime_role" "$runtime_password" \
   --tuples-only --no-align <<'PSQL'
 SELECT public.northstar_api_session_create(
          '00000000-0000-0000-0000-0000000a0001','00000000-0000-0000-0000-0000000a0002',
-         0,decode(repeat('01',31),'hex'),1,NULL
+         0,decode(repeat('01',31),'hex'),1,NULL,NULL
        ) IS NULL
    AND public.northstar_api_session_create(
          '00000000-0000-0000-0000-0000000a0001','00000000-0000-0000-0000-0000000a0002',
-         0,decode(repeat('01',32),'hex'),0,NULL
+         0,decode(repeat('01',32),'hex'),0,NULL,NULL
        ) IS NULL
    AND public.northstar_api_session_create(
          '00000000-0000-0000-0000-0000000a0001','00000000-0000-0000-0000-0000000a0002',
-         0,decode(repeat('01',32),'hex'),1,NULL
+         0,decode(repeat('01',32),'hex'),1,NULL,NULL
        ) IS NULL
    AND NOT public.northstar_api_session_hold(
          '00000000-0000-0000-0000-0000000a0002',repeat('A',64),TRUE)
@@ -2670,6 +2708,7 @@ SELECT pg_catalog.count(*)=3
      AND pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_auth',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
      AND NOT EXISTS (
        SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
@@ -2781,6 +2820,7 @@ SELECT pg_catalog.count(*)=5
      AND pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_auth',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
      AND NOT EXISTS (
        SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
@@ -2865,6 +2905,7 @@ SELECT pg_catalog.count(*)=3
      AND pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_auth',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
      AND NOT EXISTS (
        SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
@@ -2959,6 +3000,7 @@ SELECT pg_catalog.count(*)=5
      AND pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_auth',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
      AND NOT EXISTS (
        SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
@@ -3084,6 +3126,7 @@ SELECT pg_catalog.count(*)=7
      AND pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_auth',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
      AND NOT EXISTS (
        SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
@@ -3214,6 +3257,7 @@ SELECT pg_catalog.count(*)=1
      AND pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_auth',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
      AND NOT EXISTS (
        SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
@@ -3308,6 +3352,7 @@ SELECT pg_catalog.count(*)=3
      AND pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_auth',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
      AND NOT EXISTS (
        SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
@@ -3397,6 +3442,7 @@ SELECT pg_catalog.count(*)=2
      AND pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_auth',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
      AND NOT EXISTS (
        SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
@@ -3498,6 +3544,7 @@ SELECT pg_catalog.count(*)=6
      AND pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_auth',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
      AND NOT EXISTS (
        SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
@@ -3601,6 +3648,7 @@ SELECT pg_catalog.count(*)=5
      AND NOT pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_auth',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
      AND NOT EXISTS (
        SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
@@ -3635,6 +3683,7 @@ SELECT pg_catalog.count(*)=3
      AND pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_auth',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
      AND NOT EXISTS (
        SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
@@ -3768,6 +3817,7 @@ SELECT pg_catalog.count(*)=4
      AND pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_auth',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
      AND NOT EXISTS (
        SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
@@ -3923,6 +3973,7 @@ SELECT pg_catalog.count(*)=2
      AND pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_auth',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
      AND NOT EXISTS (
        SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
@@ -4338,6 +4389,7 @@ SELECT (SELECT pg_catalog.bool_and(
            AND pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
            AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
            AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_auth',routine.oid,'EXECUTE')
            AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
            AND NOT EXISTS (
              SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
@@ -4375,6 +4427,7 @@ SELECT pg_catalog.bool_and(
      AND pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_auth',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
      AND NOT EXISTS (
        SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
@@ -4443,6 +4496,7 @@ SELECT pg_catalog.bool_and(
      AND pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_auth',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
      AND NOT EXISTS (
        SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
@@ -4525,6 +4579,7 @@ SELECT pg_catalog.count(*)=19
      AND pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_auth',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
      AND NOT EXISTS (
        SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
@@ -4606,6 +4661,7 @@ SELECT pg_catalog.count(*)=10
      AND pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_auth',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
      AND NOT EXISTS (
        SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
@@ -4685,6 +4741,7 @@ SELECT pg_catalog.count(*)=3
      AND pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_auth',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
      AND NOT EXISTS (
        SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
@@ -5466,14 +5523,144 @@ stale_claim='EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE'
   --command="SELECT public.northstar_admin_command_create_session('00000000-0000-0000-0000-000000000026','${stale_bearer}','00000000-0000-0000-0000-000000000012','role-ci-admin','role-ci-admin@ci.northstar.invalid/console','ci.northstar.invalid',0,'http://jabber.org/protocol/admin#announce','form')")" == 't' ]]
 [[ "$(psql_as "$command_role" "$command_password" --tuples-only --no-align \
   --command="SELECT outcome FROM public.northstar_admin_command_begin_execution('${stale_bearer}','${stale_claim}','00000000-0000-0000-0000-000000000027','00000000-0000-0000-0000-000000000012','role-ci-admin','role-ci-admin@ci.northstar.invalid/console',0,'http://jabber.org/protocol/admin#announce',decode(repeat('de',32),'hex'))")" == 'started' ]]
+# Migration 0239: the bearer digest must first be granted by the separate
+# authentication login; runtime then consumes that one-time grant.
+bearer_grant=$(psql_as "$auth_role" "$auth_password" --tuples-only --no-align \
+  --command="SELECT public.northstar_auth_grant_issue('api_session','00000000-0000-0000-0000-000000000013',0,decode(repeat('24',32),'hex'))")
+[[ "$bearer_grant" =~ ^[0-9a-f-]{36}$ ]] \
+  || fail 'the authentication login could not grant an API session digest'
+[[ "$(psql_as "$runtime_role" "$runtime_password" --tuples-only --no-align \
+  --command="SELECT public.northstar_api_session_create('00000000-0000-0000-0000-000000000014','00000000-0000-0000-0000-000000000013',0,decode(repeat('24',32),'hex'),1,NULL,'${bearer_grant}') IS NOT NULL")" == 't' ]] \
+  || fail 'runtime could not create a bearer through the 0239 capability'
+
+# Migration 0239: only the separate authentication login issues the one-time
+# grants that API session creation, FAST issuance and SCRAM login upgrades
+# consume. Runtime cannot issue, read or consume a grant itself, cannot change
+# a password, and cannot store authentication material without a grant.
+auth_issuance_acl_ok=$(control_psql --dbname="$database_name" \
+  --tuples-only --no-align <<'PSQL'
+SELECT pg_catalog.has_function_privilege('northstar_auth',
+         'public.northstar_auth_grant_issue(text,uuid,int8,bytea)','EXECUTE')
+   AND pg_catalog.has_function_privilege('northstar_auth',
+         'public.northstar_user_change_password_stream(uuid,int8,text,bytea,int4,bytea,bytea,bytea,int4,bytea,bytea)','EXECUTE')
+   AND NOT EXISTS (
+     SELECT 1 FROM pg_catalog.unnest(ARRAY[
+       'northstar_runtime','northstar_storage','northstar_commands','northstar_backup'
+     ]::pg_catalog.text[]) AS workload(name)
+      WHERE pg_catalog.has_function_privilege(workload.name,
+              'public.northstar_auth_grant_issue(text,uuid,int8,bytea)','EXECUTE')
+         OR pg_catalog.has_function_privilege(workload.name,
+              'public.northstar_auth_grant_consume(uuid,text,uuid,int8,bytea)','EXECUTE')
+         OR pg_catalog.has_function_privilege(workload.name,
+              'public.northstar_user_change_password_stream(uuid,int8,text,bytea,int4,bytea,bytea,bytea,int4,bytea,bytea)','EXECUTE')
+   )
+   AND NOT pg_catalog.has_function_privilege('northstar_auth',
+         'public.northstar_auth_grant_consume(uuid,text,uuid,int8,bytea)','EXECUTE')
+   AND pg_catalog.has_function_privilege('northstar_runtime',
+         'public.northstar_api_session_create(uuid,uuid,int8,bytea,int4,uuid,uuid)','EXECUTE')
+   AND pg_catalog.has_function_privilege('northstar_runtime',
+         'public.northstar_user_apply_login(uuid,text,int8,bytea,int4,bytea,bytea,bytea,int4,bytea,bytea,uuid)','EXECUTE')
+   AND NOT pg_catalog.has_function_privilege('northstar_auth',
+         'public.northstar_api_session_create(uuid,uuid,int8,bytea,int4,uuid,uuid)','EXECUTE')
+   AND pg_catalog.to_regprocedure('public.northstar_api_session_create(uuid,uuid,int8,bytea,int4,uuid)') IS NULL
+   AND pg_catalog.to_regprocedure('public.northstar_fast_issue(uuid,uuid,uuid,text,bytea,bytea,int8,int4,int4,timestamptz,timestamptz)') IS NULL
+   AND pg_catalog.to_regprocedure('public.northstar_user_apply_login(uuid,text,int8,bytea,int4,bytea,bytea,bytea,int4,bytea,bytea)') IS NULL
+   AND NOT EXISTS (
+     SELECT 1 FROM pg_catalog.aclexplode(
+       (SELECT relacl FROM pg_catalog.pg_class
+         WHERE oid='public.auth_issuance_grants'::pg_catalog.regclass)) AS acl
+      WHERE acl.grantee=0 OR pg_catalog.pg_get_userbyid(acl.grantee) IN (
+        'northstar_runtime','northstar_storage','northstar_commands','northstar_auth'))
+   AND NOT pg_catalog.has_table_privilege('northstar_auth','public.users','SELECT');
+PSQL
+)
+[[ "$auth_issuance_acl_ok" == 't' ]] \
+  || fail '0239 authentication issuance capabilities are not exactly partitioned'
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime authentication grant issuance' \
+  "SELECT public.northstar_auth_grant_issue('api_session','00000000-0000-0000-0000-000000000013',0,decode(repeat('25',32),'hex'))"
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime authentication grant consumption' \
+  "SELECT public.northstar_auth_grant_consume(pg_catalog.gen_random_uuid(),'api_session','00000000-0000-0000-0000-000000000013',0,decode(repeat('25',32),'hex'))"
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime raw authentication grant read' \
+  'SELECT 1 FROM public.auth_issuance_grants LIMIT 1'
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime raw authentication grant insert' \
+  "INSERT INTO public.auth_issuance_grants(id,purpose,user_id,auth_generation,material_digest,expires_at) VALUES (pg_catalog.gen_random_uuid(),'api_session','00000000-0000-0000-0000-000000000013',0,decode(repeat('25',32),'hex'),pg_catalog.now()+INTERVAL '1 minute')"
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime password change' \
+  "SELECT public.northstar_user_change_password_stream('00000000-0000-0000-0000-000000000013',0,'\$argon2id\$northstar-ci-runtime-forged',decode(repeat('51',16),'hex'),4096,decode(repeat('52',32),'hex'),decode(repeat('53',32),'hex'),NULL,NULL,NULL,NULL)"
+expect_insufficient_privilege "$auth_role" "$auth_password" \
+  'auth raw account read' \
+  'SELECT 1 FROM public.users LIMIT 1'
+expect_insufficient_privilege "$auth_role" "$auth_password" \
+  'auth API session creation' \
+  "SELECT public.northstar_api_session_create(pg_catalog.gen_random_uuid(),'00000000-0000-0000-0000-000000000013',0,decode(repeat('25',32),'hex'),1,NULL,NULL)"
+# Runtime cannot create an API session or issue a FAST token with no grant,
+# a forged grant, a grant for other material, or a grant already consumed.
 [[ "$(psql_as "$runtime_role" "$runtime_password" --tuples-only --no-align <<'PSQL'
 SELECT public.northstar_api_session_create(
-  '00000000-0000-0000-0000-000000000014',
-  '00000000-0000-0000-0000-000000000013',0,
-  decode(repeat('24',32),'hex'),1,NULL
-) IS NOT NULL;
+         pg_catalog.gen_random_uuid(),'00000000-0000-0000-0000-000000000013',0,
+         decode(repeat('25',32),'hex'),1,NULL,NULL) IS NULL
+   AND public.northstar_api_session_create(
+         pg_catalog.gen_random_uuid(),'00000000-0000-0000-0000-000000000013',0,
+         decode(repeat('25',32),'hex'),1,NULL,pg_catalog.gen_random_uuid()) IS NULL
+   AND public.northstar_fast_issue(
+         pg_catalog.gen_random_uuid(),'00000000-0000-0000-0000-000000000013',
+         pg_catalog.gen_random_uuid(),'HT-SHA-256-NONE',
+         decode(repeat('26',32),'hex'),decode(repeat('27',32),'hex'),0,30,90,NULL,NULL,
+         pg_catalog.gen_random_uuid()) IS NULL
+   AND NOT EXISTS (SELECT 1 FROM public.api_sessions
+                    WHERE token_hash=decode(repeat('25',32),'hex'));
 PSQL
-)" == 't' ]] || fail 'runtime could not create a bearer through the 0174 capability'
+)" == 't' ]] || fail 'runtime stored authentication material without an authentication grant'
+mismatched_grant=$(psql_as "$auth_role" "$auth_password" --tuples-only --no-align \
+  --command="SELECT public.northstar_auth_grant_issue('api_session','00000000-0000-0000-0000-000000000013',0,decode(repeat('28',32),'hex'))")
+[[ "$mismatched_grant" =~ ^[0-9a-f-]{36}$ ]] || fail 'the authentication login could not issue a grant'
+[[ "$(psql_as "$runtime_role" "$runtime_password" --tuples-only --no-align \
+  --command="SELECT public.northstar_api_session_create(pg_catalog.gen_random_uuid(),'00000000-0000-0000-0000-000000000013',0,decode(repeat('29',32),'hex'),1,NULL,'${mismatched_grant}') IS NULL AND public.northstar_fast_issue(pg_catalog.gen_random_uuid(),'00000000-0000-0000-0000-000000000013',pg_catalog.gen_random_uuid(),'HT-SHA-256-NONE',decode(repeat('28',32),'hex'),decode(repeat('27',32),'hex'),0,30,90,NULL,NULL,'${mismatched_grant}') IS NULL")" == 't' ]] \
+  || fail 'a grant for other material or another purpose was accepted'
+[[ "$(psql_as "$runtime_role" "$runtime_password" --tuples-only --no-align \
+  --command="SELECT public.northstar_api_session_create(pg_catalog.gen_random_uuid(),'00000000-0000-0000-0000-000000000013',0,decode(repeat('24',32),'hex'),1,NULL,'${bearer_grant}') IS NULL")" == 't' ]] \
+  || fail 'a consumed authentication grant was accepted twice'
+[[ "$(psql_as "$auth_role" "$auth_password" --tuples-only --no-align \
+  --command="SELECT public.northstar_auth_grant_issue('api_session','00000000-0000-0000-0000-000000000013',7,decode(repeat('28',32),'hex')) IS NULL AND public.northstar_auth_grant_issue('api_session','00000000-0000-0000-0000-0000000000ff',0,decode(repeat('28',32),'hex')) IS NULL AND public.northstar_auth_grant_issue('forged','00000000-0000-0000-0000-000000000013',0,decode(repeat('28',32),'hex')) IS NULL")" == 't' ]] \
+  || fail 'the authentication login granted for a stale generation, an unknown account or an unknown purpose'
+# A SCRAM login upgrade without a grant for exactly that verifier set fails
+# closed; with one, it is written once.
+control_psql --dbname="$database_name" --quiet <<'PSQL' >/dev/null
+INSERT INTO public.users(id,username,password_hash) VALUES
+  ('00000000-0000-0000-0000-000000000039','role-ci-scram-upgrade','$argon2id$northstar-ci-scram-upgrade');
+PSQL
+scram_upgrade_sql="SELECT public.northstar_user_apply_login('00000000-0000-0000-0000-000000000039','\$argon2id\$northstar-ci-scram-upgrade',0,decode(repeat('61',16),'hex'),4096,decode(repeat('62',32),'hex'),decode(repeat('63',32),'hex'),NULL,NULL,NULL,NULL,"
+set +e
+scram_without_grant=$(PGPASSWORD="$runtime_password" psql --no-psqlrc --no-password \
+  --set=ON_ERROR_STOP=1 --set=VERBOSITY=verbose \
+  --host "$database_host" --port "$database_port" \
+  --username "$runtime_role" --dbname "$database_name" \
+  --command "${scram_upgrade_sql}pg_catalog.gen_random_uuid())" 2>&1)
+scram_without_grant_status=$?
+set -e
+(( scram_without_grant_status != 0 )) && grep -Eq 'ERROR:[[:space:]]+28000:' <<<"$scram_without_grant" \
+  || fail 'runtime replaced SCRAM verifiers without an authentication grant'
+scram_grant=$(psql_as "$auth_role" "$auth_password" --tuples-only --no-align <<'PSQL'
+SELECT public.northstar_auth_grant_issue('scram_upgrade','00000000-0000-0000-0000-000000000039',0,
+  pg_catalog.sha256(pg_catalog.convert_to('northstar/scram-verifiers/v1','UTF8')
+    || pg_catalog.int4send(16) || decode(repeat('61',16),'hex')
+    || pg_catalog.int4send(4096)
+    || pg_catalog.int4send(32) || decode(repeat('62',32),'hex')
+    || pg_catalog.int4send(32) || decode(repeat('63',32),'hex')
+    || '\x00'::bytea));
+PSQL
+)
+[[ "$scram_grant" =~ ^[0-9a-f-]{36}$ ]] || fail 'the authentication login could not grant a SCRAM upgrade'
+[[ "$(psql_as "$runtime_role" "$runtime_password" --tuples-only --no-align \
+  --command="${scram_upgrade_sql}'${scram_grant}')")" == 't' ]] \
+  || fail 'runtime could not apply a granted SCRAM upgrade'
+[[ "$(control_psql --dbname="$database_name" --tuples-only --no-align \
+  --command="SELECT scram_sha256_stored_key=decode(repeat('62',32),'hex') AND NOT EXISTS (SELECT 1 FROM public.auth_issuance_grants WHERE user_id='00000000-0000-0000-0000-000000000039') FROM public.users WHERE id='00000000-0000-0000-0000-000000000039'")" == 't' ]] \
+  || fail 'a granted SCRAM upgrade was not written exactly once'
 [[ "$(psql_as "$runtime_role" "$runtime_password" --tuples-only --no-align \
   --command="SELECT public.northstar_user_set_status_api('00000000-0000-0000-0000-000000000013',0,repeat('R',64),'00000000-0000-0000-0000-000000000013',NULL,TRUE)")" == '-2' ]] \
   || fail 'non-administrator promotion was not rejected by the command capability'
@@ -5487,11 +5674,11 @@ PSQL
 # second increment or a last-writer-wins credential overwrite.
 generation_a="$runtime_dir/generation-a.out"
 generation_b="$runtime_dir/generation-b.out"
-psql_as "$runtime_role" "$runtime_password" --tuples-only --no-align \
+psql_as "$auth_role" "$auth_password" --tuples-only --no-align \
   --command="SELECT public.northstar_user_change_password_stream('00000000-0000-0000-0000-000000000012',0,'\$argon2id\$northstar-ci-generation-a-credential',decode(repeat('31',16),'hex'),4096,decode(repeat('32',32),'hex'),decode(repeat('33',32),'hex'),NULL,NULL,NULL,NULL)" \
   >"$generation_a" &
 generation_a_pid=$!
-psql_as "$runtime_role" "$runtime_password" --tuples-only --no-align \
+psql_as "$auth_role" "$auth_password" --tuples-only --no-align \
   --command="SELECT public.northstar_user_change_password_stream('00000000-0000-0000-0000-000000000012',0,'\$argon2id\$northstar-ci-generation-b-credential',decode(repeat('41',16),'hex'),4096,decode(repeat('42',32),'hex'),decode(repeat('43',32),'hex'),NULL,NULL,NULL,NULL)" \
   >"$generation_b" &
 generation_b_pid=$!
@@ -5689,6 +5876,7 @@ SELECT pg_catalog.count(*)=5
          =(routine.proname NOT LIKE '%\_lock\_table\_share')
      AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_auth',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
      AND NOT EXISTS (
        SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
@@ -5832,6 +6020,7 @@ SELECT pg_catalog.count(*)=40
                                    'northstar_muc_archive_lock_table_share'))
      AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_auth',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
      AND NOT EXISTS (
        SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
@@ -5992,6 +6181,7 @@ SELECT pg_catalog.count(*)=15
                                    'northstar_cluster_muc_outbox_move_to_dead_letters'))
      AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_auth',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
      AND NOT EXISTS (
        SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
@@ -6190,6 +6380,7 @@ SELECT pg_catalog.count(*)=21
          =(routine.proname<>'northstar_cluster_muc_occupancy_durable_affiliation')
      AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_auth',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
      AND NOT EXISTS (
        SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
@@ -6350,6 +6541,7 @@ SELECT pg_catalog.count(*)=16
      AND pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_auth',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
      AND NOT EXISTS (
        SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
@@ -6465,6 +6657,7 @@ SELECT pg_catalog.count(*)=11
                                     'northstar_abuse_report_evidence_lock_table_share'))
      AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_auth',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
      AND NOT EXISTS (
        SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
@@ -6564,6 +6757,7 @@ SELECT pg_catalog.count(*)=2
      AND pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_auth',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
      AND NOT EXISTS (
        SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
@@ -6695,6 +6889,7 @@ SELECT pg_catalog.count(*)=4
      AND pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_auth',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
      AND NOT EXISTS (
        SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
@@ -6828,6 +7023,7 @@ SELECT pg_catalog.count(*)=11
          =(routine.proname<>'northstar_api_session_bind_actor')
      AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_auth',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
      AND NOT EXISTS (
        SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
@@ -6911,6 +7107,7 @@ SELECT pg_catalog.count(*)=9
      AND pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_auth',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
      AND NOT EXISTS (
        SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
@@ -6993,6 +7190,7 @@ SELECT pg_catalog.count(*)=27
      AND pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_auth',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
      AND NOT EXISTS (
        SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
@@ -7122,6 +7320,7 @@ SELECT pg_catalog.count(*)=2
      AND pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_auth',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
      AND NOT EXISTS (
        SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
@@ -7195,6 +7394,7 @@ SELECT pg_catalog.count(*)=6
      AND pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_auth',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
      AND NOT EXISTS (
        SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
@@ -7282,6 +7482,7 @@ SELECT pg_catalog.count(*)=1
      AND pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_auth',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
      AND NOT EXISTS (
        SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
@@ -7357,6 +7558,7 @@ SELECT pg_catalog.count(*)=12
      AND pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_auth',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
      AND NOT EXISTS (
        SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
@@ -7472,6 +7674,7 @@ SELECT pg_catalog.count(*)=12
      AND pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_auth',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
      AND NOT EXISTS (
        SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
@@ -7613,6 +7816,7 @@ SELECT pg_catalog.count(*)=17
      AND routine.provolatile='v'
      AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_auth',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
      AND pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
          = (routine.oid IN (
@@ -7758,6 +7962,7 @@ SELECT pg_catalog.count(*)=7
      AND routine.provolatile='v'
      AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_auth',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
      AND pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
          = (routine.oid IN (
@@ -7873,6 +8078,7 @@ SELECT pg_catalog.count(*)=12
      AND routine.provolatile='v'
      AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_auth',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
      AND pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
      AND NOT EXISTS (
@@ -7986,6 +8192,7 @@ SELECT pg_catalog.count(*)=3
      AND routine.provolatile='v'
      AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_auth',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
      AND pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
      AND NOT EXISTS (
@@ -8076,6 +8283,7 @@ SELECT pg_catalog.count(*)=9
      AND routine.provolatile='v'
      AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_auth',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
      AND pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
      AND NOT EXISTS (
@@ -8176,6 +8384,7 @@ SELECT pg_catalog.count(*)=pg_catalog.cardinality(ARRAY[
      AND routine.provolatile='v'
      AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_auth',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
      AND pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
      AND NOT EXISTS (
@@ -8277,6 +8486,7 @@ SELECT pg_catalog.count(*)=10
      AND pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_auth',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
      AND NOT EXISTS (
        SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
@@ -8406,6 +8616,7 @@ SELECT pg_catalog.count(*)=15
          = (routine.oid <> 'public.northstar_pubsub_account_deletion_authorized(uuid,text,text,uuid,text,int8,bytea)'::pg_catalog.regprocedure)
      AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_auth',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
      AND NOT EXISTS (
        SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
@@ -8536,6 +8747,7 @@ SELECT pg_catalog.count(*)=18
          = (routine.oid <> 'public.northstar_pubsub_digest_within_limits(uuid,text,int8)'::pg_catalog.regprocedure)
      AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_auth',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
      AND NOT EXISTS (
        SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
@@ -8681,6 +8893,7 @@ SELECT pg_catalog.count(*)=9
          = (routine.proname<>'northstar_abuse_actor_state_lock_held')
      AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_auth',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
      AND NOT EXISTS (
        SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
@@ -8786,6 +8999,7 @@ SELECT pg_catalog.count(*)=11
      AND pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_auth',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
      AND NOT EXISTS (
        SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
@@ -8884,6 +9098,7 @@ SELECT pg_catalog.count(*)=7
          = (routine.proname<>'northstar_abuse_message_admission_lock_held')
      AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_auth',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
      AND NOT EXISTS (
        SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
@@ -8973,6 +9188,7 @@ SELECT pg_catalog.count(*)=5
      AND pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_auth',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
      AND NOT EXISTS (
        SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
@@ -9060,6 +9276,7 @@ SELECT pg_catalog.count(*)=1
      AND pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_auth',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
      AND NOT EXISTS (
        SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
@@ -9142,6 +9359,7 @@ SELECT pg_catalog.count(*)=12
      AND pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_auth',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
      AND NOT EXISTS (
        SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
@@ -9250,6 +9468,7 @@ SELECT pg_catalog.count(*)=7
      AND pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_auth',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
      AND NOT EXISTS (
        SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
@@ -9354,6 +9573,7 @@ SELECT pg_catalog.count(*)=10
      AND pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_auth',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
      AND NOT EXISTS (
        SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
@@ -9448,6 +9668,7 @@ SELECT pg_catalog.count(*)=11
      AND pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_auth',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
      AND NOT EXISTS (
        SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
@@ -9611,6 +9832,7 @@ SELECT pg_catalog.count(*)=3
      AND pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_auth',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
      AND NOT EXISTS (
        SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl

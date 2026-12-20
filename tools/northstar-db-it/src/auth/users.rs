@@ -144,15 +144,25 @@ async fn login_publication_preserves_each_scram_family_across_rolling_configurat
         .unwrap()
         .unwrap();
     let mut newer_tx = pool.begin().await.unwrap();
-    assert!(apply_prepared_login_in_tx(&mut newer_tx, newer)
-        .await
-        .unwrap());
+    assert!(apply_prepared_login_in_tx(
+        &mut newer_tx,
+        &northstar_auth_postgres::issuance::AuthIssuer::same_connection(),
+        newer
+    )
+    .await
+    .unwrap());
     newer_tx.commit().await.unwrap();
     let published = scram_material(&pool, account.id).await;
     assert_eq!((published.1, published.3), (Some(10_000), Some(8_000)));
     for plan in [older, equal] {
         let mut tx = pool.begin().await.unwrap();
-        assert!(apply_prepared_login_in_tx(&mut tx, plan).await.unwrap());
+        assert!(apply_prepared_login_in_tx(
+            &mut tx,
+            &northstar_auth_postgres::issuance::AuthIssuer::same_connection(),
+            plan
+        )
+        .await
+        .unwrap());
         tx.commit().await.unwrap();
         assert_eq!(scram_material(&pool, account.id).await, published);
     }
@@ -170,9 +180,13 @@ async fn login_publication_preserves_each_scram_family_across_rolling_configurat
         .unwrap()
         .unwrap();
     let mut rebuild_tx = pool.begin().await.unwrap();
-    assert!(apply_prepared_login_in_tx(&mut rebuild_tx, rebuilt)
-        .await
-        .unwrap());
+    assert!(apply_prepared_login_in_tx(
+        &mut rebuild_tx,
+        &northstar_auth_postgres::issuance::AuthIssuer::same_connection(),
+        rebuilt
+    )
+    .await
+    .unwrap());
     rebuild_tx.commit().await.unwrap();
     let rebuilt_iterations: (i32, i32) = sqlx::query_as(
         "SELECT scram_sha256_iterations,scram_sha1_iterations
@@ -197,16 +211,24 @@ async fn login_publication_preserves_each_scram_family_across_rolling_configurat
         .unwrap()
         .unwrap();
     let mut raising_tx = pool.begin().await.unwrap();
-    assert!(apply_prepared_login_in_tx(&mut raising_tx, raising)
-        .await
-        .unwrap());
+    assert!(apply_prepared_login_in_tx(
+        &mut raising_tx,
+        &northstar_auth_postgres::issuance::AuthIssuer::same_connection(),
+        raising
+    )
+    .await
+    .unwrap());
     raising_tx.commit().await.unwrap();
     let raised = scram_material(&pool, account.id).await;
     assert_eq!((raised.1, raised.3), (Some(12_000), None));
     let mut below_tx = pool.begin().await.unwrap();
-    assert!(apply_prepared_login_in_tx(&mut below_tx, below)
-        .await
-        .unwrap());
+    assert!(apply_prepared_login_in_tx(
+        &mut below_tx,
+        &northstar_auth_postgres::issuance::AuthIssuer::same_connection(),
+        below
+    )
+    .await
+    .unwrap());
     below_tx.commit().await.unwrap();
     assert_eq!(scram_material(&pool, account.id).await, raised);
 
@@ -225,9 +247,13 @@ async fn login_publication_preserves_each_scram_family_across_rolling_configurat
         .await
         .unwrap();
     let mut stale_tx = pool.begin().await.unwrap();
-    assert!(!apply_prepared_login_in_tx(&mut stale_tx, stale)
-        .await
-        .unwrap());
+    assert!(!apply_prepared_login_in_tx(
+        &mut stale_tx,
+        &northstar_auth_postgres::issuance::AuthIssuer::same_connection(),
+        stale
+    )
+    .await
+    .unwrap());
     stale_tx.rollback().await.unwrap();
     assert_eq!(scram_material(&pool, account.id).await, raised);
 }
@@ -286,7 +312,13 @@ async fn a_legacy_raw_password_verifier_logs_in_and_rederives_scram_from_the_pre
     assert!(upgrade.rehash_prepared);
     assert_eq!(upgrade.sha256_iterations, iterations);
     let mut tx = pool.begin().await.unwrap();
-    assert!(apply_prepared_login_in_tx(&mut tx, login).await.unwrap());
+    assert!(apply_prepared_login_in_tx(
+        &mut tx,
+        &northstar_auth_postgres::issuance::AuthIssuer::same_connection(),
+        login
+    )
+    .await
+    .unwrap());
     tx.commit().await.unwrap();
 
     let after = scram_material(&pool, account.id).await;

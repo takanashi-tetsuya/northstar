@@ -23,8 +23,8 @@ use hickory_resolver::TokioResolver;
 use northstar_abuse_application::guard::AbuseGuard;
 use northstar_abuse_policy::AbuseConfig;
 use northstar_config::{
-    AdminCommandPoolMode, Config, StoragePoolMode, OMEMO_RECOVERY_POOL_MAX_CONNECTIONS,
-    STORAGE_POOL_MAX_CONNECTIONS,
+    AdminCommandPoolMode, AuthPoolMode, Config, StoragePoolMode,
+    OMEMO_RECOVERY_POOL_MAX_CONNECTIONS, STORAGE_POOL_MAX_CONNECTIONS,
 };
 use northstar_http::contexts::{
     api_queries, governance, http_body_admission, http_policy, omemo_poll, retention_policy,

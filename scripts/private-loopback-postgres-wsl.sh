@@ -42,14 +42,16 @@ build_private_child_environment() {
   local fixture_runtime_url_file=$6
   local fixture_storage_url_file=$7
   local fixture_command_url_file=$8
-  local listener_enabled=$9
-  local fixture_max_connections=${10}
+  local fixture_auth_url_file=$9
+  local listener_enabled=${10}
+  local fixture_max_connections=${11}
   local forwarded_variable
 
   for value in \
     "$fixture_port" "$fixture_database" "$fixture_bootstrap_password_file" \
     "$fixture_bootstrap_url_file" "$fixture_migrator_url_file" \
-    "$fixture_runtime_url_file" "$fixture_storage_url_file" "$fixture_command_url_file"; do
+    "$fixture_runtime_url_file" "$fixture_storage_url_file" "$fixture_command_url_file" \
+    "$fixture_auth_url_file"; do
     [[ -n "$value" ]] || {
       echo 'private loopback PostgreSQL fixture cannot construct an incomplete child environment' >&2
       return 2
@@ -70,6 +72,7 @@ build_private_child_environment() {
     "NORTHSTAR_PRIVATE_PG_RUNTIME_DATABASE_URL_FILE=$fixture_runtime_url_file"
     "NORTHSTAR_PRIVATE_PG_STORAGE_DATABASE_URL_FILE=$fixture_storage_url_file"
     "NORTHSTAR_PRIVATE_PG_COMMAND_DATABASE_URL_FILE=$fixture_command_url_file"
+    "NORTHSTAR_PRIVATE_PG_AUTH_DATABASE_URL_FILE=$fixture_auth_url_file"
   )
   # These are the only non-secret caller controls required by the bounded N08
   # drivers.  DATABASE_URL, PG*, proxy variables, tokens, and every other host
@@ -97,7 +100,8 @@ run_private_child_environment() {
   build_private_child_environment \
     "$postgres_port" "$database_name" "$bootstrap_password_file" \
     "$bootstrap_url_file" "$migrator_url_file" "$runtime_url_file" \
-    "$storage_url_file" "$command_url_file" "$with_listener_stress_role" "$max_connections" \
+    "$storage_url_file" "$command_url_file" "$auth_url_file" \
+    "$with_listener_stress_role" "$max_connections" \
     || return $?
   env -i "${child_environment[@]}" "$@"
 }
@@ -121,6 +125,7 @@ run_child_environment_self_test() {
     runtime_url_file='/tmp/private-runtime-url'
     storage_url_file='/tmp/private-storage-url'
     command_url_file='/tmp/private-command-url'
+    auth_url_file='/tmp/private-auth-url'
     with_listener_stress_role=true
     max_connections=64
     observed="$(run_private_child_environment bash -c '
@@ -268,6 +273,7 @@ readonly migrator_role='northstar_migrator'
 readonly runtime_role='northstar_runtime'
 readonly storage_role='northstar_storage'
 readonly command_role='northstar_commands'
+readonly auth_role='northstar_auth'
 readonly backup_role='northstar_backup'
 readonly database_name='xmpp'
 readonly listener_role='xmpp_test'
@@ -313,23 +319,27 @@ readonly migrator_password="$(openssl rand -hex 32)"
 readonly runtime_password="$(openssl rand -hex 32)"
 readonly storage_password="$(openssl rand -hex 32)"
 readonly command_password="$(openssl rand -hex 32)"
+readonly auth_password="$(openssl rand -hex 32)"
 readonly backup_password="$(openssl rand -hex 32)"
 readonly bootstrap_password_file="$secrets_dir/bootstrap-password"
 readonly migrator_password_file="$secrets_dir/migrator-password"
 readonly runtime_password_file="$secrets_dir/runtime-password"
 readonly storage_password_file="$secrets_dir/storage-password"
 readonly command_password_file="$secrets_dir/command-password"
+readonly auth_password_file="$secrets_dir/auth-password"
 readonly backup_password_file="$secrets_dir/backup-password"
 readonly bootstrap_url_file="$secrets_dir/bootstrap-database-url"
 readonly migrator_url_file="$secrets_dir/migrator-database-url"
 readonly runtime_url_file="$secrets_dir/runtime-database-url"
 readonly storage_url_file="$secrets_dir/storage-database-url"
 readonly command_url_file="$secrets_dir/command-database-url"
+readonly auth_url_file="$secrets_dir/auth-database-url"
 write_secret "$bootstrap_password_file" "$bootstrap_password"
 write_secret "$migrator_password_file" "$migrator_password"
 write_secret "$runtime_password_file" "$runtime_password"
 write_secret "$storage_password_file" "$storage_password"
 write_secret "$command_password_file" "$command_password"
+write_secret "$auth_password_file" "$auth_password"
 write_secret "$backup_password_file" "$backup_password"
 
 "$pg_bin/initdb" \
@@ -380,6 +390,7 @@ NORTHSTAR_MIGRATOR_PASSWORD_FILE="$migrator_password_file" \
 NORTHSTAR_RUNTIME_PASSWORD_FILE="$runtime_password_file" \
 NORTHSTAR_STORAGE_PASSWORD_FILE="$storage_password_file" \
 NORTHSTAR_COMMAND_PASSWORD_FILE="$command_password_file" \
+NORTHSTAR_AUTH_PASSWORD_FILE="$auth_password_file" \
 NORTHSTAR_BACKUP_PASSWORD_FILE="$backup_password_file" \
   bash "$project_dir/deploy/postgres-init/010-northstar-roles.sh" >/dev/null
 
@@ -399,6 +410,7 @@ write_secret "$migrator_url_file" "postgres://$migrator_role:$migrator_password@
 write_secret "$runtime_url_file" "postgres://$runtime_role:$runtime_password@127.0.0.1:$postgres_port/$database_name"
 write_secret "$storage_url_file" "postgres://$storage_role:$storage_password@127.0.0.1:$postgres_port/$database_name"
 write_secret "$command_url_file" "postgres://$command_role:$command_password@127.0.0.1:$postgres_port/$database_name"
+write_secret "$auth_url_file" "postgres://$auth_role:$auth_password@127.0.0.1:$postgres_port/$database_name"
 
 fixture_identity="$(control_psql --dbname=postgres --tuples-only --no-align --command \
   "SELECT pg_catalog.host(pg_catalog.inet_server_addr()) || '|' || current_user || '|' || current_setting('max_connections')")"

@@ -57,6 +57,7 @@ python3 "$pg_runner" --database-url-file "$database_url_file" -- \
     --set=runtime_role=northstar_runtime \
     --set=storage_role=northstar_storage \
     --set=command_role=northstar_commands \
+    --set=auth_role=northstar_auth \
     --set=backup_role=northstar_backup \
     --set=allow_bootstrap=false \
     --set=grant_phase=exact \

@@ -20,6 +20,7 @@ pub struct PostgresSmRepository {
     pool: PgPool,
     fast_token_secret: Arc<Zeroizing<Vec<u8>>>,
     issuance: northstar_auth_core::IssuanceEntropy,
+    issuer: northstar_auth_postgres::issuance::AuthIssuer,
     entropy: northstar_session_core::SessionEntropy,
 }
 impl PostgresSmRepository {
@@ -28,8 +29,19 @@ impl PostgresSmRepository {
             pool,
             fast_token_secret,
             issuance: northstar_auth_core::IssuanceEntropy::default(),
+            issuer: northstar_auth_postgres::issuance::AuthIssuer::same_connection(),
             entropy: northstar_session_core::SessionEntropy::default(),
         }
+    }
+    /// Issues the FAST token grants of binding and resumption (migration
+    /// 0239) through `issuer`, in production the dedicated `northstar_auth`
+    /// pool.
+    pub fn with_auth_issuer(
+        mut self,
+        issuer: northstar_auth_postgres::issuance::AuthIssuer,
+    ) -> Self {
+        self.issuer = issuer;
+        self
     }
     /// Draws the FAST tokens and login epoch stages that binding and
     /// resumption issue from `issuance` instead of the operating system
@@ -137,6 +149,7 @@ impl PostgresSmRepository {
             let fast_result = northstar_auth_postgres::fast::commit_fast_state_in_transaction(
                 &mut tx,
                 &self.issuance,
+                &self.issuer,
                 self.fast_token_secret.as_slice(),
                 user_id,
                 expected_auth_generation.get(),
@@ -281,6 +294,7 @@ impl PostgresSmRepository {
             let fast_result = northstar_auth_postgres::fast::commit_fast_state_in_transaction(
                 &mut tx,
                 &self.issuance,
+                &self.issuer,
                 self.fast_token_secret.as_slice(),
                 request.user_id,
                 request.expected_auth_generation.get(),

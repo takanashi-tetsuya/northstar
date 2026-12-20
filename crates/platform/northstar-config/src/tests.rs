@@ -4,12 +4,12 @@ use super::{
     authentication_master_secrets_are_independent, domain_list, domain_pattern_matches,
     ephemeral_development_secret_allowed, listener_addresses_overlap, load_component_credentials,
     parse_external_service, parse_pow_v1_compatibility_until, parse_xep_0487_ips, read_secret_file,
-    redis_endpoint_is_local, resolve_admin_command_pool_mode, resolve_storage_pool_mode,
-    resolve_web_capability_plan, runtime_connection_budget_manifest,
+    redis_endpoint_is_local, resolve_admin_command_pool_mode, resolve_auth_pool_mode,
+    resolve_storage_pool_mode, resolve_web_capability_plan, runtime_connection_budget_manifest,
     storage_connection_budget_manifest, valid_http_bearer_secret, validate_cluster_dialback_secret,
     validate_cluster_fast_secret, validate_component_capacity, validate_component_transport,
     validate_redis_transport, validate_runtime_pool_budget, validate_shared_runtime_secret,
-    validate_web_admin_exposure, AdminCommandPoolMode, ComponentConnectionMode,
+    validate_web_admin_exposure, AdminCommandPoolMode, AuthPoolMode, ComponentConnectionMode,
     ComponentCredential, StoragePoolMode, DATABASE_MAX_CONNECTIONS_LIMIT,
     DATABASE_PRIMARY_POOL_MIN_CONNECTIONS, RUNTIME_ROLE_CONNECTION_LIMIT,
     RUNTIME_ROLE_RESERVED_CONNECTIONS, STORAGE_MAX_ENABLED_NODES, STORAGE_POOL_MAX_CONNECTIONS,
@@ -33,6 +33,7 @@ fn startup_policy_fixture() -> super::Config {
     super::Config {
         raw,
         admin_command_pool_mode: AdminCommandPoolMode::SharedUnsafeDevelopment,
+        auth_pool_mode: AuthPoolMode::SharedUnsafeDevelopment,
         storage_pool_mode: StoragePoolMode::SharedUnsafeDevelopment,
         sm_ip_policy: super::SmIpPolicy::Subnet,
         domain: "localhost".to_owned(),
@@ -459,6 +460,27 @@ fn command_pool_mode_only_shares_the_primary_pool_in_explicit_unsafe_development
         )
         .unwrap(),
         AdminCommandPoolMode::DedicatedProductionRole
+    );
+}
+
+#[test]
+fn auth_pool_mode_only_shares_the_primary_pool_in_explicit_unsafe_development() {
+    assert_eq!(
+        resolve_auth_pool_mode(true, "").unwrap(),
+        AuthPoolMode::SharedUnsafeDevelopment
+    );
+    assert!(
+        resolve_auth_pool_mode(true, "postgres://northstar_auth:secret@127.0.0.1/northstar")
+            .is_err()
+    );
+    assert!(resolve_auth_pool_mode(false, "").is_err());
+    assert_eq!(
+        resolve_auth_pool_mode(
+            false,
+            "postgres://northstar_auth:secret@127.0.0.1/northstar"
+        )
+        .unwrap(),
+        AuthPoolMode::DedicatedProductionRole
     );
 }
 

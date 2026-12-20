@@ -89,6 +89,13 @@ impl Config {
             raw.admin_command_database_url =
                 read_secret_file(path, "ADMIN_COMMAND_DATABASE_URL_FILE")?;
         }
+        raw.auth_database_url_file = non_empty_path(raw.auth_database_url_file.take());
+        if let Some(path) = &raw.auth_database_url_file {
+            if !raw.auth_database_url.trim().is_empty() {
+                anyhow::bail!("set only one of AUTH_DATABASE_URL and AUTH_DATABASE_URL_FILE");
+            }
+            raw.auth_database_url = read_secret_file(path, "AUTH_DATABASE_URL_FILE")?;
+        }
         raw.storage_database_url_file = non_empty_path(raw.storage_database_url_file.take());
         if let Some(path) = &raw.storage_database_url_file {
             if !raw.storage_database_url.trim().is_empty() {
@@ -420,6 +427,10 @@ impl Config {
         let admin_command_pool_mode = resolve_admin_command_pool_mode(
             raw.database_allow_unsafe_role_for_development,
             &raw.admin_command_database_url,
+        )?;
+        let auth_pool_mode = resolve_auth_pool_mode(
+            raw.database_allow_unsafe_role_for_development,
+            &raw.auth_database_url,
         )?;
         let storage_pool_mode = resolve_storage_pool_mode(
             raw.database_allow_unsafe_role_for_development,
@@ -1141,6 +1152,7 @@ impl Config {
         Ok(Self {
             raw,
             admin_command_pool_mode,
+            auth_pool_mode,
             storage_pool_mode,
             sm_ip_policy,
             domain,

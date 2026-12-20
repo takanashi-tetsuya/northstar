@@ -14,6 +14,7 @@ pub(super) async fn attest_database_capability_catalog(pool: &PgPool) -> Result<
                ('northstar_migrator'::pg_catalog.text,4),
                ('northstar_runtime'::pg_catalog.text,64),
                ('northstar_commands'::pg_catalog.text,8),
+               ('northstar_auth'::pg_catalog.text,16),
                ('northstar_storage'::pg_catalog.text,16),
                ('northstar_backup'::pg_catalog.text,2)
            ), workload_role AS (
@@ -29,6 +30,8 @@ pub(super) async fn attest_database_capability_catalog(pool: &PgPool) -> Result<
              SELECT oid FROM workload_role WHERE role_name='northstar_runtime'
            ), command_role AS (
              SELECT oid FROM workload_role WHERE role_name='northstar_commands'
+           ), auth_role AS (
+             SELECT oid FROM workload_role WHERE role_name='northstar_auth'
            ), storage AS (
              SELECT oid FROM workload_role WHERE role_name='northstar_storage'
            ), backup AS (
@@ -158,7 +161,7 @@ pub(super) async fn attest_database_capability_catalog(pool: &PgPool) -> Result<
                    )
               )
            )
-           SELECT (SELECT pg_catalog.count(*)=5 AND pg_catalog.bool_and(
+           SELECT (SELECT pg_catalog.count(*)=6 AND pg_catalog.bool_and(
                     oid IS NOT NULL AND rolcanlogin AND NOT rolsuper
                     AND NOT rolinherit AND NOT rolcreatedb AND NOT rolcreaterole
                     AND NOT rolreplication AND NOT rolbypassrls
@@ -202,6 +205,7 @@ pub(super) async fn attest_database_capability_catalog(pool: &PgPool) -> Result<
                     AND privilege.privilege_type='CONNECT'
                     AND privilege.grantee IN (
                       (SELECT oid FROM runtime),(SELECT oid FROM command_role),
+                      (SELECT oid FROM auth_role),
                       (SELECT oid FROM storage),(SELECT oid FROM backup)
                     ),FALSE)
              )
@@ -217,6 +221,7 @@ pub(super) async fn attest_database_capability_catalog(pool: &PgPool) -> Result<
                     AND privilege.privilege_type='USAGE'
                     AND privilege.grantee IN (
                       (SELECT oid FROM runtime),(SELECT oid FROM command_role),
+                      (SELECT oid FROM auth_role),
                       (SELECT oid FROM storage),(SELECT oid FROM backup)
                     ),FALSE)
              )
@@ -240,7 +245,7 @@ pub(super) async fn attest_database_capability_catalog(pool: &PgPool) -> Result<
                     AND privilege.privilege_type='EXECUTE'
                     AND privilege.grantee IN (
                       (SELECT oid FROM runtime),(SELECT oid FROM command_role),
-                      (SELECT oid FROM storage)
+                      (SELECT oid FROM auth_role),(SELECT oid FROM storage)
                     ),FALSE
                   )
              )
@@ -397,6 +402,31 @@ pub(super) async fn attest_database_capability_catalog(pool: &PgPool) -> Result<
                         pg_catalog.has_sequence_privilege((SELECT oid FROM command_role),relation.oid,'SELECT')
                      OR pg_catalog.has_sequence_privilege((SELECT oid FROM command_role),relation.oid,'USAGE')
                      OR pg_catalog.has_sequence_privilege((SELECT oid FROM command_role),relation.oid,'UPDATE'))
+                      ELSE FALSE END
+             )
+             AND pg_catalog.has_database_privilege((SELECT oid FROM auth_role),pg_catalog.current_database(),'CONNECT')
+             AND NOT pg_catalog.has_database_privilege((SELECT oid FROM auth_role),pg_catalog.current_database(),'CREATE')
+             AND NOT pg_catalog.has_database_privilege((SELECT oid FROM auth_role),pg_catalog.current_database(),'TEMP')
+             AND pg_catalog.has_schema_privilege((SELECT oid FROM auth_role),'public','USAGE')
+             AND NOT pg_catalog.has_schema_privilege((SELECT oid FROM auth_role),'public','CREATE')
+             AND NOT EXISTS (
+               SELECT 1 FROM application_relation relation
+                WHERE (relation.relkind<>'S' AND (
+                         pg_catalog.has_table_privilege((SELECT oid FROM auth_role),relation.oid,'SELECT')
+                      OR pg_catalog.has_table_privilege((SELECT oid FROM auth_role),relation.oid,'INSERT')
+                      OR pg_catalog.has_table_privilege((SELECT oid FROM auth_role),relation.oid,'UPDATE')
+                      OR pg_catalog.has_table_privilege((SELECT oid FROM auth_role),relation.oid,'DELETE')
+                      OR pg_catalog.has_table_privilege((SELECT oid FROM auth_role),relation.oid,'TRUNCATE')
+                      OR pg_catalog.has_table_privilege((SELECT oid FROM auth_role),relation.oid,'REFERENCES')
+                      OR pg_catalog.has_table_privilege((SELECT oid FROM auth_role),relation.oid,'TRIGGER')
+                      OR pg_catalog.has_any_column_privilege((SELECT oid FROM auth_role),relation.oid,'SELECT')
+                      OR pg_catalog.has_any_column_privilege((SELECT oid FROM auth_role),relation.oid,'INSERT')
+                      OR pg_catalog.has_any_column_privilege((SELECT oid FROM auth_role),relation.oid,'UPDATE')
+                      OR pg_catalog.has_any_column_privilege((SELECT oid FROM auth_role),relation.oid,'REFERENCES')))
+                   OR CASE WHEN relation.relkind='S' THEN (
+                        pg_catalog.has_sequence_privilege((SELECT oid FROM auth_role),relation.oid,'SELECT')
+                     OR pg_catalog.has_sequence_privilege((SELECT oid FROM auth_role),relation.oid,'USAGE')
+                     OR pg_catalog.has_sequence_privilege((SELECT oid FROM auth_role),relation.oid,'UPDATE'))
                       ELSE FALSE END
              )
              AND pg_catalog.has_database_privilege((SELECT oid FROM storage),pg_catalog.current_database(),'CONNECT')

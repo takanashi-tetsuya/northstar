@@ -488,6 +488,11 @@ and Docker artifacts and their provenance. They do not repeat source CI.
   the caller's API session bearer; reconcile exact grants right after it,
   upgrade every node together, then run role reconciliation once so the
   runtime role logs no bound parameters (or confirm statement logging is off).
+- [ ] Before [migration `0239`](../migrations/0239_auth_issuance_grants.sql),
+  create the `northstar_auth` role and its `auth_database_url` secret with
+  role reconciliation and mount it as `AUTH_DATABASE_URL_FILE`; apply the
+  migration, reconcile exact grants right after it and upgrade every node
+  together.
 - [ ] Apply [migration `0207`](../migrations/0207_pep_subscription_fixes.sql),
   which makes a PEP subscription insert take its node's lock; grants are
   unchanged.

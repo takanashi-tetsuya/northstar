@@ -196,6 +196,7 @@ pub async fn issue_fast_token(
     let issued = issue_fast_token_in_transaction(
         &mut tx,
         &auth::IssuanceEntropy::default(),
+        &crate::issuance::AuthIssuer::same_connection(),
         master_key,
         user_id,
         device_id,
@@ -216,6 +217,7 @@ pub async fn issue_fast_token(
 pub async fn issue_fast_token_in_transaction(
     tx: &mut Transaction<'_, Postgres>,
     entropy: &auth::IssuanceEntropy,
+    issuer: &crate::issuance::AuthIssuer,
     master_key: &[u8],
     user_id: Uuid,
     device_id: Uuid,
@@ -239,6 +241,18 @@ pub async fn issue_fast_token_in_transaction(
         nonce.as_slice(),
     )?);
     let token_hash = auth::token_hash(&token);
+    // Migration 0239: the token is stored only with a grant the
+    // authentication login issued for exactly this token's digest.
+    let grant = issuer
+        .grant_in_tx(
+            tx,
+            crate::issuance::GrantPurpose::FastToken,
+            user_id,
+            expected_auth_generation,
+            &token_hash,
+        )
+        .await?
+        .context("the authentication login refused the FAST token grant")?;
     let ttl_days =
         i32::try_from(ttl_days).context("FAST token lifetime does not fit PostgreSQL")?;
     let strong_reauth_max_days = i32::try_from(strong_reauth_max_days)
@@ -249,7 +263,7 @@ pub async fn issue_fast_token_in_transaction(
     // generation already carries it. NULL means the account changed or the
     // chain is no longer usable.
     let expires_at = sqlx::query_scalar::<_, Option<DateTime<Utc>>>(
-        "SELECT northstar_fast_issue($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)",
+        "SELECT northstar_fast_issue($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)",
     )
     .bind(id)
     .bind(user_id)
@@ -262,6 +276,7 @@ pub async fn issue_fast_token_in_transaction(
     .bind(strong_reauth_max_days)
     .bind(inherited_chain.map(|(strong_auth_at, _)| strong_auth_at))
     .bind(inherited_chain.map(|(_, chain_expires_at)| chain_expires_at))
+    .bind(grant)
     .fetch_one(&mut **tx)
     .await
     .context("could not persist pending FAST token")?
@@ -523,6 +538,7 @@ pub async fn finalize_fast_token_in_transaction(
 pub async fn commit_fast_state_in_transaction(
     tx: &mut Transaction<'_, Postgres>,
     entropy: &auth::IssuanceEntropy,
+    issuer: &crate::issuance::AuthIssuer,
     master_key: &[u8],
     user_id: Uuid,
     expected_auth_generation: i64,
@@ -546,6 +562,7 @@ pub async fn commit_fast_state_in_transaction(
             issue_fast_token_in_transaction(
                 tx,
                 entropy,
+                issuer,
                 master_key,
                 user_id,
                 issue.device_id,
@@ -601,6 +618,7 @@ pub async fn commit_fast_state_with_login_epoch(
     let issued = match commit_fast_state_in_transaction(
         &mut tx,
         &auth::IssuanceEntropy::default(),
+        &crate::issuance::AuthIssuer::same_connection(),
         master_key,
         user_id,
         expected_auth_generation,

@@ -3,7 +3,7 @@
 -- The caller must already be inside a transaction and must have established
 -- the preconditions in verify-northstar-grant-boundary.sql. Required psql
 -- variables: database_name, migrator_role, runtime_role, storage_role,
--- command_role, backup_role.
+-- command_role, auth_role, backup_role.
 
 SELECT pg_catalog.pg_advisory_xact_lock(
   pg_catalog.hashtextextended('northstar-database-role-policy-v1', 0)
@@ -343,15 +343,15 @@ REVOKE ALL PRIVILEGES ON ALL ROUTINES IN SCHEMA public FROM PUBLIC CASCADE;
 -- Reconciliation is convergent: erase every legacy direct grant before
 -- rebuilding the exact workload manifests below.
 REVOKE ALL PRIVILEGES ON DATABASE :"database_name"
-   FROM :"runtime_role", :"storage_role", :"command_role", :"backup_role" CASCADE;
+   FROM :"runtime_role", :"storage_role", :"command_role", :"auth_role", :"backup_role" CASCADE;
 REVOKE ALL PRIVILEGES ON SCHEMA public
-   FROM :"runtime_role", :"storage_role", :"command_role", :"backup_role" CASCADE;
+   FROM :"runtime_role", :"storage_role", :"command_role", :"auth_role", :"backup_role" CASCADE;
 REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA public
-   FROM :"runtime_role", :"storage_role", :"command_role", :"backup_role" CASCADE;
+   FROM :"runtime_role", :"storage_role", :"command_role", :"auth_role", :"backup_role" CASCADE;
 REVOKE ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public
-   FROM :"runtime_role", :"storage_role", :"command_role", :"backup_role" CASCADE;
+   FROM :"runtime_role", :"storage_role", :"command_role", :"auth_role", :"backup_role" CASCADE;
 REVOKE ALL PRIVILEGES ON ALL ROUTINES IN SCHEMA public
-   FROM :"runtime_role", :"storage_role", :"command_role", :"backup_role" CASCADE;
+   FROM :"runtime_role", :"storage_role", :"command_role", :"auth_role", :"backup_role" CASCADE;
 
 -- Retired/custom roles are not part of Northstar's database trust boundary.
 -- Erase every explicit non-owner relation and column ACL before rebuilding
@@ -413,7 +413,7 @@ SELECT pg_catalog.format(
 -- legacy or compromised owner could otherwise leave UPDATE(password_hash) or
 -- SELECT(bearer_hash) behind while the relation-level manifest appears clean.
 SELECT pg_catalog.format(
-         'REVOKE ALL PRIVILEGES (%s) ON TABLE %I.%I FROM PUBLIC, %I, %I, %I, %I CASCADE',
+         'REVOKE ALL PRIVILEGES (%s) ON TABLE %I.%I FROM PUBLIC, %I, %I, %I, %I, %I CASCADE',
          pg_catalog.string_agg(pg_catalog.quote_ident(attribute.attname),','
                                ORDER BY attribute.attnum),
          namespace.nspname,
@@ -421,6 +421,7 @@ SELECT pg_catalog.format(
          :'runtime_role',
          :'storage_role',
          :'command_role',
+         :'auth_role',
          :'backup_role'
        )
   FROM pg_catalog.pg_class AS relation
@@ -437,9 +438,9 @@ SELECT pg_catalog.format(
 \gexec
 
 GRANT CONNECT ON DATABASE :"database_name"
-   TO :"migrator_role", :"runtime_role", :"storage_role", :"command_role", :"backup_role";
+   TO :"migrator_role", :"runtime_role", :"storage_role", :"command_role", :"auth_role", :"backup_role";
 GRANT USAGE ON SCHEMA public
-   TO :"runtime_role", :"storage_role", :"command_role", :"backup_role";
+   TO :"runtime_role", :"storage_role", :"command_role", :"auth_role", :"backup_role";
 
 -- Build runtime table privileges only from the complete positive manifest.
 -- There is intentionally no broad grant followed by an exception list: that
@@ -491,7 +492,7 @@ GRANT SELECT (
 -- definer is denied until this manifest is changed.
 -- A future definer routine is therefore denied until explicitly reviewed.
 REVOKE EXECUTE ON ALL ROUTINES IN SCHEMA public
-   FROM :"runtime_role", :"storage_role", :"command_role", :"backup_role" CASCADE;
+   FROM :"runtime_role", :"storage_role", :"command_role", :"auth_role", :"backup_role" CASCADE;
 
 -- Remove every stale explicit routine grantee, not only the three known
 -- workload roles. Otherwise a retired login/group role could retain an
@@ -629,6 +630,24 @@ SELECT pg_catalog.format(
    AND routine.prosecdef
 \gexec
 
+SELECT pg_catalog.format(
+         'GRANT EXECUTE ON ROUTINE %I.%I(%s) TO %I',
+         namespace.nspname,
+         routine.proname,
+         pg_catalog.pg_get_function_identity_arguments(routine.oid),
+         :'auth_role'
+       )
+  FROM pg_catalog.pg_proc AS routine
+  JOIN pg_catalog.pg_namespace AS namespace
+    ON namespace.oid = routine.pronamespace
+ JOIN pg_temp.northstar_capability_manifest AS allowed
+   ON allowed.workload='auth'
+  AND routine.oid = pg_catalog.to_regprocedure('public.' || allowed.signature)
+ WHERE namespace.nspname = 'public'
+   AND routine.prokind='f'
+   AND routine.prosecdef
+\gexec
+
 -- The backup identity can read a consistent logical snapshot but cannot write,
 -- execute application routines, allocate sequence values, or create objects.
 GRANT SELECT ON ALL TABLES IN SCHEMA public
@@ -716,13 +735,14 @@ SELECT pg_catalog.format(
  ORDER BY data_type.oid
 \gexec
 SELECT pg_catalog.format(
-         'REVOKE ALL PRIVILEGES ON %s %I.%I FROM PUBLIC, %I, %I, %I, %I CASCADE',
+         'REVOKE ALL PRIVILEGES ON %s %I.%I FROM PUBLIC, %I, %I, %I, %I, %I CASCADE',
          CASE WHEN data_type.typtype = 'd' THEN 'DOMAIN' ELSE 'TYPE' END,
          namespace.nspname,
          data_type.typname,
          :'runtime_role',
          :'storage_role',
          :'command_role',
+         :'auth_role',
          :'backup_role'
        )
   FROM pg_catalog.pg_type AS data_type
@@ -852,38 +872,38 @@ SELECT DISTINCT pg_catalog.format(
 ALTER DEFAULT PRIVILEGES FOR ROLE :"migrator_role"
   REVOKE ALL PRIVILEGES ON TABLES FROM PUBLIC CASCADE;
 ALTER DEFAULT PRIVILEGES FOR ROLE :"migrator_role"
-  REVOKE ALL PRIVILEGES ON TABLES FROM :"runtime_role", :"storage_role", :"command_role", :"backup_role" CASCADE;
+  REVOKE ALL PRIVILEGES ON TABLES FROM :"runtime_role", :"storage_role", :"command_role", :"auth_role", :"backup_role" CASCADE;
 ALTER DEFAULT PRIVILEGES FOR ROLE :"migrator_role"
   REVOKE ALL PRIVILEGES ON SEQUENCES FROM PUBLIC CASCADE;
 ALTER DEFAULT PRIVILEGES FOR ROLE :"migrator_role"
-  REVOKE ALL PRIVILEGES ON SEQUENCES FROM :"runtime_role", :"storage_role", :"command_role", :"backup_role" CASCADE;
+  REVOKE ALL PRIVILEGES ON SEQUENCES FROM :"runtime_role", :"storage_role", :"command_role", :"auth_role", :"backup_role" CASCADE;
 ALTER DEFAULT PRIVILEGES FOR ROLE :"migrator_role"
   REVOKE ALL PRIVILEGES ON FUNCTIONS FROM PUBLIC CASCADE;
 ALTER DEFAULT PRIVILEGES FOR ROLE :"migrator_role"
-  REVOKE ALL PRIVILEGES ON FUNCTIONS FROM :"runtime_role", :"storage_role", :"command_role", :"backup_role" CASCADE;
+  REVOKE ALL PRIVILEGES ON FUNCTIONS FROM :"runtime_role", :"storage_role", :"command_role", :"auth_role", :"backup_role" CASCADE;
 ALTER DEFAULT PRIVILEGES FOR ROLE :"migrator_role"
   REVOKE ALL PRIVILEGES ON TYPES FROM PUBLIC CASCADE;
 ALTER DEFAULT PRIVILEGES FOR ROLE :"migrator_role"
-  REVOKE ALL PRIVILEGES ON TYPES FROM :"runtime_role", :"storage_role", :"command_role", :"backup_role" CASCADE;
+  REVOKE ALL PRIVILEGES ON TYPES FROM :"runtime_role", :"storage_role", :"command_role", :"auth_role", :"backup_role" CASCADE;
 ALTER DEFAULT PRIVILEGES FOR ROLE :"migrator_role"
-  REVOKE ALL PRIVILEGES ON SCHEMAS FROM PUBLIC, :"runtime_role", :"storage_role", :"command_role", :"backup_role" CASCADE;
+  REVOKE ALL PRIVILEGES ON SCHEMAS FROM PUBLIC, :"runtime_role", :"storage_role", :"command_role", :"auth_role", :"backup_role" CASCADE;
 
 ALTER DEFAULT PRIVILEGES FOR ROLE :"migrator_role" IN SCHEMA public
   REVOKE ALL PRIVILEGES ON TABLES FROM PUBLIC CASCADE;
 ALTER DEFAULT PRIVILEGES FOR ROLE :"migrator_role" IN SCHEMA public
-  REVOKE ALL PRIVILEGES ON TABLES FROM :"runtime_role", :"storage_role", :"command_role", :"backup_role" CASCADE;
+  REVOKE ALL PRIVILEGES ON TABLES FROM :"runtime_role", :"storage_role", :"command_role", :"auth_role", :"backup_role" CASCADE;
 ALTER DEFAULT PRIVILEGES FOR ROLE :"migrator_role" IN SCHEMA public
   REVOKE ALL PRIVILEGES ON SEQUENCES FROM PUBLIC CASCADE;
 ALTER DEFAULT PRIVILEGES FOR ROLE :"migrator_role" IN SCHEMA public
-  REVOKE ALL PRIVILEGES ON SEQUENCES FROM :"runtime_role", :"storage_role", :"command_role", :"backup_role" CASCADE;
+  REVOKE ALL PRIVILEGES ON SEQUENCES FROM :"runtime_role", :"storage_role", :"command_role", :"auth_role", :"backup_role" CASCADE;
 ALTER DEFAULT PRIVILEGES FOR ROLE :"migrator_role" IN SCHEMA public
   REVOKE ALL PRIVILEGES ON FUNCTIONS FROM PUBLIC CASCADE;
 ALTER DEFAULT PRIVILEGES FOR ROLE :"migrator_role" IN SCHEMA public
-  REVOKE ALL PRIVILEGES ON FUNCTIONS FROM :"runtime_role", :"storage_role", :"command_role", :"backup_role" CASCADE;
+  REVOKE ALL PRIVILEGES ON FUNCTIONS FROM :"runtime_role", :"storage_role", :"command_role", :"auth_role", :"backup_role" CASCADE;
 ALTER DEFAULT PRIVILEGES FOR ROLE :"migrator_role" IN SCHEMA public
   REVOKE ALL PRIVILEGES ON TYPES FROM PUBLIC CASCADE;
 ALTER DEFAULT PRIVILEGES FOR ROLE :"migrator_role" IN SCHEMA public
-  REVOKE ALL PRIVILEGES ON TYPES FROM :"runtime_role", :"storage_role", :"command_role", :"backup_role" CASCADE;
+  REVOKE ALL PRIVILEGES ON TYPES FROM :"runtime_role", :"storage_role", :"command_role", :"auth_role", :"backup_role" CASCADE;
 
 -- Schema-scoped defaults are additive to the global defaults.  Canonical
 -- Northstar policy has no additive public-schema row at all, including an
@@ -1145,7 +1165,7 @@ SELECT NOT EXISTS (
              SELECT pg_catalog.to_regclass('public.' || protected.name) AS oid
            ) AS relation
            CROSS JOIN (VALUES
-             (:'runtime_role'),(:'storage_role'),(:'command_role')
+             (:'runtime_role'),(:'storage_role'),(:'command_role'),(:'auth_role')
            ) AS workload(role_name)
           WHERE relation.oid IS NULL
              OR pg_catalog.has_table_privilege(workload.role_name,relation.oid,'SELECT')
@@ -1400,6 +1420,59 @@ SELECT NOT EXISTS (
 \endif
 
 SELECT NOT EXISTS (
+         SELECT 1 FROM pg_catalog.pg_class relation
+         JOIN pg_catalog.pg_namespace namespace ON namespace.oid=relation.relnamespace
+         WHERE namespace.nspname='public'
+           AND relation.relkind IN ('r','p','v','m','f','S')
+           AND (
+             pg_catalog.has_table_privilege(:'auth_role',relation.oid,'SELECT')
+             OR pg_catalog.has_table_privilege(:'auth_role',relation.oid,'INSERT')
+             OR pg_catalog.has_table_privilege(:'auth_role',relation.oid,'UPDATE')
+             OR pg_catalog.has_table_privilege(:'auth_role',relation.oid,'DELETE')
+             OR pg_catalog.has_table_privilege(:'auth_role',relation.oid,'TRUNCATE')
+             OR pg_catalog.has_table_privilege(:'auth_role',relation.oid,'REFERENCES')
+             OR pg_catalog.has_table_privilege(:'auth_role',relation.oid,'TRIGGER')
+             OR pg_catalog.has_any_column_privilege(:'auth_role',relation.oid,'SELECT')
+             OR pg_catalog.has_any_column_privilege(:'auth_role',relation.oid,'INSERT')
+             OR pg_catalog.has_any_column_privilege(:'auth_role',relation.oid,'UPDATE')
+             OR pg_catalog.has_any_column_privilege(:'auth_role',relation.oid,'REFERENCES')
+           )
+       ) AS northstar_auth_role_has_no_relation_access \gset
+\if :northstar_auth_role_has_no_relation_access
+\else
+  \echo 'auth role must not have relation or column privileges'
+  \quit 52
+\endif
+
+SELECT NOT EXISTS (
+         SELECT 1 FROM pg_catalog.pg_proc routine
+         JOIN pg_catalog.pg_namespace namespace ON namespace.oid=routine.pronamespace
+         WHERE namespace.nspname='public' AND routine.prosecdef
+           AND pg_catalog.has_function_privilege(:'auth_role',routine.oid,'EXECUTE')
+           AND NOT EXISTS (
+             SELECT 1 FROM (SELECT capability.signature
+                  FROM pg_temp.northstar_capability_manifest AS capability
+                 WHERE capability.workload='auth'
+             ) allowed(signature)
+             WHERE pg_catalog.to_regprocedure('public.' || allowed.signature)=routine.oid
+           )
+       ) AND NOT EXISTS (
+         SELECT 1 FROM (SELECT capability.signature
+              FROM pg_temp.northstar_capability_manifest AS capability
+             WHERE capability.workload='auth'
+         ) allowed(signature)
+         LEFT JOIN pg_catalog.pg_proc routine
+           ON routine.oid=pg_catalog.to_regprocedure('public.' || allowed.signature)
+         WHERE routine.oid IS NULL OR routine.prokind<>'f' OR NOT routine.prosecdef
+           OR NOT pg_catalog.has_function_privilege(:'auth_role',routine.oid,'EXECUTE')
+       ) AS northstar_auth_definer_allowlist_is_exact \gset
+\if :northstar_auth_definer_allowlist_is_exact
+\else
+  \echo 'auth role SECURITY DEFINER execution does not match the exact auth manifest'
+  \quit 53
+\endif
+
+SELECT NOT EXISTS (
          SELECT 1
            FROM pg_catalog.pg_class AS sequence
            JOIN pg_catalog.pg_namespace AS namespace
@@ -1486,6 +1559,9 @@ SELECT NOT EXISTS (
                   :'command_role',routine.oid,'EXECUTE'
                 ) IS DISTINCT FROM (expected.workload='command')
              OR pg_catalog.has_function_privilege(
+                  :'auth_role',routine.oid,'EXECUTE'
+                ) IS DISTINCT FROM (expected.workload='auth')
+             OR pg_catalog.has_function_privilege(
                   :'backup_role',routine.oid,'EXECUTE'
                 )
        ) AND NOT EXISTS (
@@ -1562,6 +1638,23 @@ SELECT NOT EXISTS (
            FROM pg_catalog.pg_proc AS routine
            JOIN pg_catalog.pg_namespace AS namespace
              ON namespace.oid=routine.pronamespace
+          WHERE namespace.nspname='public'
+            AND pg_catalog.has_function_privilege(
+                  :'auth_role',routine.oid,'EXECUTE'
+                )
+            AND NOT EXISTS (
+              SELECT 1
+                FROM pg_temp.northstar_capability_manifest AS expected
+               WHERE expected.workload='auth'
+                 AND pg_catalog.to_regprocedure(
+                       'public.' || expected.signature
+                     )=routine.oid
+            )
+       ) AND NOT EXISTS (
+         SELECT 1
+           FROM pg_catalog.pg_proc AS routine
+           JOIN pg_catalog.pg_namespace AS namespace
+             ON namespace.oid=routine.pronamespace
           CROSS JOIN LATERAL pg_catalog.aclexplode(
             COALESCE(
               routine.proacl,
@@ -1609,6 +1702,13 @@ SELECT NOT EXISTS (
                 AND privilege.grantee=(
                 SELECT oid FROM pg_catalog.pg_roles
                  WHERE rolname=:'command_role'
+               )) OR
+               (expected.workload='auth' AND NOT privilege.is_grantable
+                AND privilege.grantor=routine.proowner
+                AND privilege.privilege_type='EXECUTE'
+                AND privilege.grantee=(
+                SELECT oid FROM pg_catalog.pg_roles
+                 WHERE rolname=:'auth_role'
                ))
             ),FALSE)
        ) AS northstar_canonical_capability_manifest_is_exact \gset
@@ -1856,6 +1956,9 @@ SELECT NOT EXISTS (
                 OR
                 (privilege.grantee=(SELECT oid FROM pg_catalog.pg_roles WHERE rolname=:'command_role')
                   AND expected.workload='command')
+                OR
+                (privilege.grantee=(SELECT oid FROM pg_catalog.pg_roles WHERE rolname=:'auth_role')
+                  AND expected.workload='auth')
               ),false
             )
        ) AS northstar_routine_grantee_set_is_exact \gset
@@ -1886,7 +1989,9 @@ SELECT NOT EXISTS (
          OR (pg_catalog.pg_get_userbyid(privilege.grantee)=:'storage_role'
              AND expected.workload='storage')
          OR (pg_catalog.pg_get_userbyid(privilege.grantee)=:'command_role'
-             AND expected.workload='command')),FALSE)
+             AND expected.workload='command')
+         OR (pg_catalog.pg_get_userbyid(privilege.grantee)=:'auth_role'
+             AND expected.workload='auth')),FALSE)
    ORDER BY routine.oid LIMIT 10;
   \echo 'routine ACL differs from the owner/runtime/storage/command execution manifest'
   \quit 51
@@ -1908,6 +2013,7 @@ SELECT NOT EXISTS (
                 (SELECT oid FROM pg_catalog.pg_roles WHERE rolname=:'runtime_role'),
                 (SELECT oid FROM pg_catalog.pg_roles WHERE rolname=:'storage_role'),
                 (SELECT oid FROM pg_catalog.pg_roles WHERE rolname=:'command_role'),
+                (SELECT oid FROM pg_catalog.pg_roles WHERE rolname=:'auth_role'),
                 (SELECT oid FROM pg_catalog.pg_roles WHERE rolname=:'backup_role')
               ),false
             )
@@ -1927,6 +2033,7 @@ SELECT NOT EXISTS (
                 (SELECT oid FROM pg_catalog.pg_roles WHERE rolname=:'runtime_role'),
                 (SELECT oid FROM pg_catalog.pg_roles WHERE rolname=:'storage_role'),
                 (SELECT oid FROM pg_catalog.pg_roles WHERE rolname=:'command_role'),
+                (SELECT oid FROM pg_catalog.pg_roles WHERE rolname=:'auth_role'),
                 (SELECT oid FROM pg_catalog.pg_roles WHERE rolname=:'backup_role')
               ),false
             )
@@ -2060,19 +2167,19 @@ SELECT DISTINCT pg_catalog.format(
 
 REVOKE ALL PRIVILEGES ON DATABASE :"database_name" FROM PUBLIC CASCADE;
 REVOKE ALL PRIVILEGES ON DATABASE :"database_name"
-  FROM :"runtime_role", :"storage_role", :"command_role", :"backup_role" CASCADE;
+  FROM :"runtime_role", :"storage_role", :"command_role", :"auth_role", :"backup_role" CASCADE;
 REVOKE ALL PRIVILEGES ON SCHEMA public FROM PUBLIC CASCADE;
 REVOKE ALL PRIVILEGES ON SCHEMA public
-  FROM :"runtime_role", :"storage_role", :"command_role", :"backup_role" CASCADE;
+  FROM :"runtime_role", :"storage_role", :"command_role", :"auth_role", :"backup_role" CASCADE;
 REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA public FROM PUBLIC CASCADE;
 REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA public
-  FROM :"runtime_role", :"storage_role", :"command_role", :"backup_role" CASCADE;
+  FROM :"runtime_role", :"storage_role", :"command_role", :"auth_role", :"backup_role" CASCADE;
 REVOKE ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public FROM PUBLIC CASCADE;
 REVOKE ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public
-  FROM :"runtime_role", :"storage_role", :"command_role", :"backup_role" CASCADE;
+  FROM :"runtime_role", :"storage_role", :"command_role", :"auth_role", :"backup_role" CASCADE;
 REVOKE ALL PRIVILEGES ON ALL ROUTINES IN SCHEMA public FROM PUBLIC CASCADE;
 REVOKE ALL PRIVILEGES ON ALL ROUTINES IN SCHEMA public
-  FROM :"runtime_role", :"storage_role", :"command_role", :"backup_role" CASCADE;
+  FROM :"runtime_role", :"storage_role", :"command_role", :"auth_role", :"backup_role" CASCADE;
 
 SELECT DISTINCT pg_catalog.format(
          'REVOKE ALL PRIVILEGES ON ROUTINE %I.%I(%s) FROM %s CASCADE',
@@ -2194,23 +2301,23 @@ SELECT DISTINCT pg_catalog.format(
 \gexec
 
 ALTER DEFAULT PRIVILEGES FOR ROLE :"migrator_role"
-  REVOKE ALL PRIVILEGES ON TABLES FROM PUBLIC, :"runtime_role", :"storage_role", :"command_role", :"backup_role" CASCADE;
+  REVOKE ALL PRIVILEGES ON TABLES FROM PUBLIC, :"runtime_role", :"storage_role", :"command_role", :"auth_role", :"backup_role" CASCADE;
 ALTER DEFAULT PRIVILEGES FOR ROLE :"migrator_role"
-  REVOKE ALL PRIVILEGES ON SEQUENCES FROM PUBLIC, :"runtime_role", :"storage_role", :"command_role", :"backup_role" CASCADE;
+  REVOKE ALL PRIVILEGES ON SEQUENCES FROM PUBLIC, :"runtime_role", :"storage_role", :"command_role", :"auth_role", :"backup_role" CASCADE;
 ALTER DEFAULT PRIVILEGES FOR ROLE :"migrator_role"
-  REVOKE ALL PRIVILEGES ON FUNCTIONS FROM PUBLIC, :"runtime_role", :"storage_role", :"command_role", :"backup_role" CASCADE;
+  REVOKE ALL PRIVILEGES ON FUNCTIONS FROM PUBLIC, :"runtime_role", :"storage_role", :"command_role", :"auth_role", :"backup_role" CASCADE;
 ALTER DEFAULT PRIVILEGES FOR ROLE :"migrator_role"
-  REVOKE ALL PRIVILEGES ON TYPES FROM PUBLIC, :"runtime_role", :"storage_role", :"command_role", :"backup_role" CASCADE;
+  REVOKE ALL PRIVILEGES ON TYPES FROM PUBLIC, :"runtime_role", :"storage_role", :"command_role", :"auth_role", :"backup_role" CASCADE;
 ALTER DEFAULT PRIVILEGES FOR ROLE :"migrator_role"
-  REVOKE ALL PRIVILEGES ON SCHEMAS FROM PUBLIC, :"runtime_role", :"storage_role", :"command_role", :"backup_role" CASCADE;
+  REVOKE ALL PRIVILEGES ON SCHEMAS FROM PUBLIC, :"runtime_role", :"storage_role", :"command_role", :"auth_role", :"backup_role" CASCADE;
 ALTER DEFAULT PRIVILEGES FOR ROLE :"migrator_role" IN SCHEMA public
-  REVOKE ALL PRIVILEGES ON TABLES FROM PUBLIC, :"runtime_role", :"storage_role", :"command_role", :"backup_role" CASCADE;
+  REVOKE ALL PRIVILEGES ON TABLES FROM PUBLIC, :"runtime_role", :"storage_role", :"command_role", :"auth_role", :"backup_role" CASCADE;
 ALTER DEFAULT PRIVILEGES FOR ROLE :"migrator_role" IN SCHEMA public
-  REVOKE ALL PRIVILEGES ON SEQUENCES FROM PUBLIC, :"runtime_role", :"storage_role", :"command_role", :"backup_role" CASCADE;
+  REVOKE ALL PRIVILEGES ON SEQUENCES FROM PUBLIC, :"runtime_role", :"storage_role", :"command_role", :"auth_role", :"backup_role" CASCADE;
 ALTER DEFAULT PRIVILEGES FOR ROLE :"migrator_role" IN SCHEMA public
-  REVOKE ALL PRIVILEGES ON FUNCTIONS FROM PUBLIC, :"runtime_role", :"storage_role", :"command_role", :"backup_role" CASCADE;
+  REVOKE ALL PRIVILEGES ON FUNCTIONS FROM PUBLIC, :"runtime_role", :"storage_role", :"command_role", :"auth_role", :"backup_role" CASCADE;
 ALTER DEFAULT PRIVILEGES FOR ROLE :"migrator_role" IN SCHEMA public
-  REVOKE ALL PRIVILEGES ON TYPES FROM PUBLIC, :"runtime_role", :"storage_role", :"command_role", :"backup_role" CASCADE;
+  REVOKE ALL PRIVILEGES ON TYPES FROM PUBLIC, :"runtime_role", :"storage_role", :"command_role", :"auth_role", :"backup_role" CASCADE;
 ALTER DEFAULT PRIVILEGES FOR ROLE :"migrator_role" IN SCHEMA public
   REVOKE ALL PRIVILEGES ON TABLES FROM :"migrator_role" CASCADE;
 ALTER DEFAULT PRIVILEGES FOR ROLE :"migrator_role" IN SCHEMA public

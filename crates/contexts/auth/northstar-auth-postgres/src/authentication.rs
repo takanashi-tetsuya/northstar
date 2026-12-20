@@ -21,6 +21,7 @@ pub struct PostgresAuthenticationRepository<E> {
     fast_token_secret: Arc<Zeroizing<Vec<u8>>>,
     effects: E,
     issuance: auth::IssuanceEntropy,
+    issuer: crate::issuance::AuthIssuer,
 }
 impl<E> PostgresAuthenticationRepository<E> {
     pub fn new(pool: PgPool, fast_token_secret: Arc<Zeroizing<Vec<u8>>>, effects: E) -> Self {
@@ -29,7 +30,15 @@ impl<E> PostgresAuthenticationRepository<E> {
             fast_token_secret,
             effects,
             issuance: auth::IssuanceEntropy::default(),
+            issuer: crate::issuance::AuthIssuer::same_connection(),
         }
+    }
+
+    /// Issues the FAST and SCRAM upgrade grants (migration 0239) through
+    /// `issuer`, in production the dedicated `northstar_auth` pool.
+    pub fn with_auth_issuer(mut self, issuer: crate::issuance::AuthIssuer) -> Self {
+        self.issuer = issuer;
+        self
     }
 
     /// Draws the FAST tokens and login epoch stages this repository issues
@@ -88,7 +97,9 @@ impl<E: AuthenticationEffects> PostgresAuthenticationRepository<E> {
             Ok(transaction) => transaction,
             Err(error) => return AuthenticationResult::BackendFailure(error.into()),
         };
-        match crate::users::apply_prepared_login_in_tx(&mut transaction, prepared).await {
+        match crate::users::apply_prepared_login_in_tx(&mut transaction, &self.issuer, prepared)
+            .await
+        {
             Ok(true) => {
                 if let Err(error) = transaction.commit().await {
                     return AuthenticationResult::BackendFailure(error.into());

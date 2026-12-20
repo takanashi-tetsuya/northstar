@@ -28,7 +28,7 @@ ssh "${ssh_opts[@]}" "$node" 'sudo systemctl stop northstar-lab.service 2>/dev/n
 # Secret bytes cross only the isolated guest-to-guest SSH channel. The host
 # never materializes them or passes them through a command-line argument.
 ssh "${ssh_opts[@]}" "$infra" \
-  'sudo tar -C /etc/northstar/secrets -cf - migrator_database_url runtime_database_url storage_database_url command_database_url dialback_secret fast_token_secret dummy_scram_secret abuse_state_hmac_key api_control_secret metrics_bearer_token' |
+  'sudo tar -C /etc/northstar/secrets -cf - migrator_database_url runtime_database_url storage_database_url command_database_url auth_database_url dialback_secret fast_token_secret dummy_scram_secret abuse_state_hmac_key api_control_secret metrics_bearer_token' |
   ssh "${ssh_opts[@]}" "$node" \
     'umask 077; tar --no-same-owner -C /home/lab/northstar/secrets -xf -'
 
@@ -119,6 +119,7 @@ Environment=RUST_LOG=info
 Environment=XMPP_DOMAIN=ns-a.lab.test
 Environment=DATABASE_URL_FILE=/home/lab/northstar/secrets/runtime_database_url
 Environment=ADMIN_COMMAND_DATABASE_URL_FILE=/home/lab/northstar/secrets/command_database_url
+Environment=AUTH_DATABASE_URL_FILE=/home/lab/northstar/secrets/auth_database_url
 Environment=STORAGE_DATABASE_URL_FILE=/home/lab/northstar/secrets/storage_database_url
 Environment=TLS_CERT_PATH=/home/lab/northstar/fullchain.pem
 Environment=TLS_KEY_PATH=/etc/northstar-lab-pki/ns-a.key

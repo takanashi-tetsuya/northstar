@@ -372,6 +372,7 @@ pub async fn create_api_session(pool: &PgPool, user_id: Uuid, ttl_hours: i64) ->
     let session = create_api_session_in_tx(
         &mut tx,
         &auth::IssuanceEntropy::default(),
+        &crate::issuance::AuthIssuer::same_connection(),
         user_id,
         auth_generation,
         ttl_hours,

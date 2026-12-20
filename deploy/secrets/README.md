@@ -33,8 +33,8 @@ pairs or concurrent replacement, and never prints a value:
 - `postgres_bootstrap_password`: consumed only by PostgreSQL for the dedicated
   `northstar_bootstrap` superuser; it is never mounted into an application job.
 - `northstar_migrator_password`, `northstar_runtime_password`,
-  `northstar_storage_password`, `northstar_command_password`, and
-  `northstar_backup_password`: read by the
+  `northstar_storage_password`, `northstar_command_password`,
+  `northstar_auth_password`, and `northstar_backup_password`: read by the
   fresh-volume initializer to create independent `NOSUPERUSER` workload
   identities.
 - `migrator_database_url`: mounted only into the one-shot migration job. Its
@@ -49,6 +49,11 @@ pairs or concurrent replacement, and never prints a value:
   its isolated XEP-0133 command-session pool. The named role has no relation or
   sequence access and exactly eight typed session lifecycle capabilities; it
   cannot execute account mutations.
+- `auth_database_url`: also mounted into the long-lived server, only for its
+  authentication pool. The `northstar_auth` role has no relation or sequence
+  access and executes only the `auth` partition of the capability manifest:
+  it issues the one-time grants that API session creation, FAST issuance and
+  SCRAM login upgrades consume (migration 0239). The runtime role cannot.
 - `backup_database_url`: mounted only into the backup job. Its role has
   `SELECT`, but no write, routine-execution, object-creation, or role authority.
 - `bootstrap_admin_password`: mounted only during the one-time bootstrap run.

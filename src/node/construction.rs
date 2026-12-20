@@ -13,6 +13,9 @@ use northstar_postgres::startup::startup_database_connect;
 // Only initial handshakes may retry, within one shared admission window.
 pub(super) const AUXILIARY_POOL_ACQUIRE_TIMEOUT: Duration = Duration::from_secs(2);
 pub(super) const AUXILIARY_POOL_STARTUP_BUDGET: Duration = Duration::from_secs(15);
+/// Each node's share of the `northstar_auth` role's 16 connections: four
+/// nodes fill the role (docs/DATABASE_ROLES.md).
+pub(super) const AUTH_POOL_MAX_CONNECTIONS: u32 = 4;
 
 pub(super) fn api_keyrings(
     current_secret: &[u8],
@@ -377,6 +380,36 @@ impl ServerNode {
                 command_pool
             }
         };
+        // Migration 0239: the runtime stores API sessions, FAST tokens and
+        // SCRAM upgrades only with a one-time grant the separate
+        // northstar_auth login issues.
+        let auth_issuer = match config.auth_pool_mode {
+            AuthPoolMode::SharedUnsafeDevelopment => {
+                northstar_auth_postgres::issuance::AuthIssuer::same_connection()
+            }
+            AuthPoolMode::DedicatedProductionRole => {
+                let auth_pool_options = role_attestation::pin_public_application_schema(
+                    northstar_postgres::pool::options()
+                        .max_connections(AUTH_POOL_MAX_CONNECTIONS)
+                        .min_connections(0)
+                        .acquire_timeout(AUXILIARY_POOL_ACQUIRE_TIMEOUT),
+                );
+                let auth_pool = startup_database_connect(
+                    auxiliary_pool_deadline,
+                    AUXILIARY_POOL_ACQUIRE_TIMEOUT,
+                    "authentication grant",
+                    |_| auth_pool_options.clone().connect(&config.auth_database_url),
+                )
+                .await?;
+                tokio::time::timeout_at(auxiliary_pool_deadline, async {
+                    role_attestation::attest_auth_role(&auth_pool).await?;
+                    anyhow::Ok(())
+                })
+                .await
+                .context("auth role attestation exceeded its startup admission deadline")??;
+                northstar_auth_postgres::issuance::AuthIssuer::dedicated(auth_pool)
+            }
+        };
         let omemo_recovery_pool_options = northstar_postgres::pool::options()
             .max_connections(OMEMO_RECOVERY_POOL_MAX_CONNECTIONS)
             .min_connections(0)
@@ -427,6 +460,7 @@ impl ServerNode {
             config: &config,
             pool: &pool,
             fast_token_secret: &fast_token_secret,
+            auth_issuer: &auth_issuer,
             sm_authority_schema: sm_authority_schema.clone(),
         })?;
         let room = RoomModule::new(RoomModuleParts {
@@ -441,6 +475,8 @@ impl ServerNode {
         config.raw.database_url.clear();
         config.raw.admin_command_database_url.zeroize();
         config.raw.admin_command_database_url.clear();
+        config.raw.auth_database_url.zeroize();
+        config.raw.auth_database_url.clear();
         config.raw.storage_database_url.zeroize();
         config.raw.storage_database_url.clear();
         let started_at = Instant::now();
@@ -516,6 +552,7 @@ impl ServerNode {
             config: &config,
             pool: &pool,
             command_pool: &command_pool,
+            auth_issuer: &auth_issuer,
             abuse: &abuse,
             api_control: &api_control,
             admin_mutations: &admin_mutations,

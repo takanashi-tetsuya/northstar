@@ -46,6 +46,8 @@ storage_role='northstar_storage'
 storage_password='NorthstarStorageFixturePassword1234567890'
 command_role='northstar_commands'
 command_password='NorthstarCommandFixturePassword1234567890'
+auth_role='northstar_auth'
+auth_password='NorthstarAuthFixturePassword12345678901234'
 backup_role='northstar_backup'
 backup_password='NorthstarBackupFixturePassword12345678901'
 password_file="$work_dir/postgres-password"
@@ -113,6 +115,7 @@ export NORTHSTAR_FIXTURE_MIGRATOR_PASSWORD="$migrator_password"
 export NORTHSTAR_FIXTURE_RUNTIME_PASSWORD="$runtime_password"
 export NORTHSTAR_FIXTURE_STORAGE_PASSWORD="$storage_password"
 export NORTHSTAR_FIXTURE_COMMAND_PASSWORD="$command_password"
+export NORTHSTAR_FIXTURE_AUTH_PASSWORD="$auth_password"
 export NORTHSTAR_FIXTURE_BACKUP_PASSWORD="$backup_password"
 PGPASSWORD="$bootstrap_password" PGHOST="$socket_dir" PGUSER="$bootstrap_role" \
   PGDATABASE=postgres "$postgres_bin/psql" --no-psqlrc --set ON_ERROR_STOP=1 <<'PSQL'
@@ -120,6 +123,7 @@ PGPASSWORD="$bootstrap_password" PGHOST="$socket_dir" PGUSER="$bootstrap_role" \
 \getenv runtime_password NORTHSTAR_FIXTURE_RUNTIME_PASSWORD
 \getenv storage_password NORTHSTAR_FIXTURE_STORAGE_PASSWORD
 \getenv command_password NORTHSTAR_FIXTURE_COMMAND_PASSWORD
+\getenv auth_password NORTHSTAR_FIXTURE_AUTH_PASSWORD
 \getenv backup_password NORTHSTAR_FIXTURE_BACKUP_PASSWORD
 SELECT format(
   'CREATE ROLE northstar_migrator LOGIN PASSWORD %L NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS CONNECTION LIMIT 4 VALID UNTIL ''infinity''',
@@ -138,6 +142,10 @@ SELECT format(
   :'command_password'
 ) \gexec
 SELECT format(
+  'CREATE ROLE northstar_auth LOGIN PASSWORD %L NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS CONNECTION LIMIT 16 VALID UNTIL ''infinity''',
+  :'auth_password'
+) \gexec
+SELECT format(
   'CREATE ROLE northstar_backup LOGIN PASSWORD %L NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS CONNECTION LIMIT 2 VALID UNTIL ''infinity''',
   :'backup_password'
 ) \gexec
@@ -146,7 +154,7 @@ CREATE ROLE northstar_fixture_outsider NOLOGIN NOINHERIT NOSUPERUSER
 PSQL
 unset NORTHSTAR_FIXTURE_MIGRATOR_PASSWORD NORTHSTAR_FIXTURE_RUNTIME_PASSWORD \
   NORTHSTAR_FIXTURE_STORAGE_PASSWORD \
-  NORTHSTAR_FIXTURE_COMMAND_PASSWORD \
+  NORTHSTAR_FIXTURE_COMMAND_PASSWORD NORTHSTAR_FIXTURE_AUTH_PASSWORD \
   NORTHSTAR_FIXTURE_BACKUP_PASSWORD
 
 create_restore_database() {
@@ -254,6 +262,7 @@ reconcile_repository_grants() {
     --set runtime_role="$runtime_role" \
     --set storage_role="$storage_role" \
     --set command_role="$command_role" \
+    --set auth_role="$auth_role" \
     --set backup_role="$backup_role" \
     --set allow_bootstrap=false \
     --set grant_phase=exact \

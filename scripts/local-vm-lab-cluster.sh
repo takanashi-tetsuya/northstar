@@ -58,14 +58,14 @@ ssh "${ssh_opts[@]}" "$a" 'sudo systemctl stop northstar-lab.service'
 ssh "${ssh_opts[@]}" "$b" 'sudo systemctl stop northstar-lab.service 2>/dev/null || true'
 ssh "${ssh_opts[@]}" "$b" 'install -d -m 700 /home/lab/northstar/secrets'
 ssh "${ssh_opts[@]}" "$infra" \
-  'sudo tar -C /etc/northstar/secrets -cf - migrator_database_url runtime_database_url storage_database_url command_database_url dialback_secret fast_token_secret dummy_scram_secret abuse_state_hmac_key api_control_secret metrics_bearer_token' |
+  'sudo tar -C /etc/northstar/secrets -cf - migrator_database_url runtime_database_url storage_database_url command_database_url auth_database_url dialback_secret fast_token_secret dummy_scram_secret abuse_state_hmac_key api_control_secret metrics_bearer_token' |
   ssh "${ssh_opts[@]}" "$b" \
     'umask 077; tar --no-same-owner -C /home/lab/northstar/secrets -xf -'
 ssh "${ssh_opts[@]}" "$b" 'python3 - <<'"'"'PY'"'"'
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
-for name in ("migrator", "runtime", "storage", "command"):
+for name in ("migrator", "runtime", "storage", "command", "auth"):
     path = Path("/home/lab/northstar/secrets") / f"{name}_database_url"
     parsed = urlsplit(path.read_text().strip())
     if parsed.hostname != "postgres" or parsed.query or parsed.fragment or not parsed.netloc.endswith(":5432"):

@@ -53,6 +53,9 @@ pub(in crate::node) struct AuthModuleParts<'a> {
     pub(in crate::node) config: &'a Config,
     pub(in crate::node) pool: &'a PgPool,
     pub(in crate::node) command_pool: &'a PgPool,
+    /// Issues the grants a login consumes to store API sessions, FAST tokens
+    /// and SCRAM upgrades (migration 0239).
+    pub(in crate::node) auth_issuer: &'a northstar_auth_postgres::issuance::AuthIssuer,
     pub(in crate::node) abuse: &'a Arc<AbuseGuard>,
     pub(in crate::node) api_control:
         &'a Arc<northstar_operations_postgres::api_control::ApiControlKeyring>,
@@ -111,6 +114,7 @@ impl AuthModule {
             config,
             pool,
             command_pool,
+            auth_issuer,
             abuse,
             api_control,
             admin_mutations,
@@ -152,7 +156,8 @@ impl AuthModule {
                 },
                 metrics.clone()
                     as Arc<dyn northstar_auth_application::http_login::LoginFailureMetrics>,
-            ),
+            )
+            .with_auth_issuer(auth_issuer.clone()),
         );
         let password_change_service =
             northstar_auth_application::password_change::PasswordChangeService::new(
@@ -169,7 +174,8 @@ impl AuthModule {
                 pool.clone(),
                 Arc::clone(fast_token_secret),
                 WorkflowAuthenticationEffects,
-            ),
+            )
+            .with_auth_issuer(auth_issuer.clone()),
             dummy_scram_secret,
             config.scram_iterations,
             dummy_scram_iteration_profiles,
@@ -179,7 +185,8 @@ impl AuthModule {
             northstar_auth_postgres::passkeys::PostgresPasskeyRepository::new(
                 pool.clone(),
                 fast_token_secret.clone(),
-            ),
+            )
+            .with_auth_issuer(auth_issuer.clone()),
             northstar_auth_application::passkeys::PasskeyConfig {
                 enabled: config.passkey_login_configured(),
                 public_url: config.public_url.clone(),

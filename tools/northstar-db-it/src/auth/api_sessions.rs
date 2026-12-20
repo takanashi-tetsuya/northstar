@@ -61,16 +61,21 @@ async fn create(
     ttl_hours: i32,
     request_id: Option<Uuid>,
 ) -> Option<DateTime<Utc>> {
-    sqlx::query_scalar("SELECT northstar_api_session_create($1,$2,$3,$4,$5,$6)")
-        .bind(Uuid::new_v4())
-        .bind(user_id)
-        .bind(generation)
-        .bind(token_hash)
-        .bind(ttl_hours)
-        .bind(request_id)
-        .fetch_one(pool)
-        .await
-        .unwrap()
+    // Migration 0239: the test login also holds the auth partition and issues
+    // the grant the capability consumes.
+    sqlx::query_scalar(
+        "SELECT northstar_api_session_create($1,$2,$3,$4,$5,$6,
+                northstar_auth_grant_issue('api_session',$2,$3,$4))",
+    )
+    .bind(Uuid::new_v4())
+    .bind(user_id)
+    .bind(generation)
+    .bind(token_hash)
+    .bind(ttl_hours)
+    .bind(request_id)
+    .fetch_one(pool)
+    .await
+    .unwrap()
 }
 
 async fn hold(pool: &PgPool, user_id: Uuid, presented_bearer: &str, exclusive: bool) -> bool {

@@ -1691,6 +1691,19 @@ once, after no older node is left: it sets the runtime role's two parameter
 logging limits below, and an older node's role attestation rejects any runtime
 role setting.
 
+[Migration `0239`](../migrations/0239_auth_issuance_grants.sql)
+changes no data. It adds `auth_issuance_grants`, the grant capabilities and
+the `northstar_auth` workload, and recreates API session creation, FAST
+issuance and the login SCRAM upgrade with a trailing grant argument. Before
+upgrading, create the `northstar_auth_password` and `auth_database_url`
+secrets (`scripts/create-production-secrets.sh` creates missing ones), run
+`scripts/reconcile-database-roles.sh --apply --auth-password-file ...` so the
+role exists, and mount `auth_database_url` into every server as
+`AUTH_DATABASE_URL_FILE`; a production node refuses to start without it.
+Run exact grant reconciliation right after the migration. An older node calls
+the dropped signatures and fails REST login, FAST issuance and SCRAM upgrades
+with `42883`, so upgrade every node together.
+
 The runtime sends API session bearers to PostgreSQL as statement parameters
 (migrations `0236`–`0238`). PostgreSQL does not log parameters unless statement
 logging is on, but `log_min_duration_statement`,

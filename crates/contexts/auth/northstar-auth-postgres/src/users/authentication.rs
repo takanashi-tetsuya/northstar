@@ -604,6 +604,7 @@ async fn locked_login_verifier_in_tx(
 
 pub async fn apply_prepared_login_in_tx(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    issuer: &crate::issuance::AuthIssuer,
     prepared: PreparedLogin,
 ) -> Result<bool> {
     // An upgrade was planned against the verifier observed before password
@@ -624,9 +625,49 @@ pub async fn apply_prepared_login_in_tx(
         .and_then(|upgrade| upgrade.sha1_iterations)
         .map(i32::try_from)
         .transpose()?;
+    // Migration 0239: new SCRAM verifiers are written only with a grant the
+    // authentication login issued for exactly this verifier set.
+    let grant = match (upgrade, iterations) {
+        (Some(upgrade), Some(iterations)) => {
+            let sha1 = match (
+                upgrade.sha1_salt.as_deref(),
+                sha1_iterations,
+                upgrade.sha1_stored_key.as_deref(),
+                upgrade.sha1_server_key.as_deref(),
+            ) {
+                (Some(salt), Some(iterations), Some(stored_key), Some(server_key)) => {
+                    Some((salt, iterations, stored_key, server_key))
+                }
+                _ => None,
+            };
+            let digest = crate::issuance::scram_verifier_digest(
+                (
+                    upgrade.sha256_salt.as_slice(),
+                    iterations,
+                    upgrade.sha256_stored_key.as_slice(),
+                    upgrade.sha256_server_key.as_slice(),
+                ),
+                sha1,
+            );
+            let Some(grant) = issuer
+                .grant_in_tx(
+                    tx,
+                    crate::issuance::GrantPurpose::ScramUpgrade,
+                    prepared.user.id,
+                    prepared.user.auth_generation,
+                    &digest,
+                )
+                .await?
+            else {
+                return Ok(false);
+            };
+            Some(grant)
+        }
+        _ => None,
+    };
     sqlx::query_scalar::<_, bool>(
         "SELECT northstar_user_apply_login(
-            $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)",
+            $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)",
     )
     .bind(prepared.user.id)
     .bind(prepared.expected_password_hash.as_str())
@@ -639,6 +680,7 @@ pub async fn apply_prepared_login_in_tx(
     .bind(sha1_iterations)
     .bind(upgrade.and_then(|upgrade| upgrade.sha1_stored_key.as_ref()))
     .bind(upgrade.and_then(|upgrade| upgrade.sha1_server_key.as_ref()))
+    .bind(grant)
     .fetch_one(&mut **tx)
     .await
     .context("login publication capability failed")

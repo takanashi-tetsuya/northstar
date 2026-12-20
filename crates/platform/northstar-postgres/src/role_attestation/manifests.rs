@@ -264,7 +264,11 @@ pub(super) fn parse_security_definer_capability_manifest(
             continue;
         };
         let fields = row.split("','").collect::<Vec<_>>();
-        if fields.len() != 3 || !matches!(fields[1], "runtime" | "command" | "storage" | "private")
+        if fields.len() != 3
+            || !matches!(
+                fields[1],
+                "runtime" | "command" | "auth" | "storage" | "private"
+            )
         {
             continue;
         }
@@ -325,6 +329,9 @@ pub(super) async fn attest_security_definer_capability_acls(pool: &PgPool) -> Re
                       WHEN 'command' THEN (SELECT role.oid
                         FROM pg_catalog.pg_roles role
                         WHERE role.rolname='northstar_commands')
+                      WHEN 'auth' THEN (SELECT role.oid
+                        FROM pg_catalog.pg_roles role
+                        WHERE role.rolname='northstar_auth')
                       WHEN 'storage' THEN (SELECT role.oid
                         FROM pg_catalog.pg_roles role
                         WHERE role.rolname='northstar_storage')

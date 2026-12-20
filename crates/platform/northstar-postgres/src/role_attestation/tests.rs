@@ -58,7 +58,7 @@ fn embedded_capability_manifest_is_complete_and_partitioned() {
         .expect("live binding fence capability is absent");
     assert_eq!(workloads[live_binding_fence], "runtime");
     for signature in [
-        "northstar_fast_issue(uuid,uuid,uuid,text,bytea,bytea,int8,int4,int4,timestamptz,timestamptz)",
+        "northstar_fast_issue(uuid,uuid,uuid,text,bytea,bytea,int8,int4,int4,timestamptz,timestamptz,uuid)",
         "northstar_fast_candidates(uuid,uuid,text,int8,int4)",
         "northstar_fast_advance(uuid,uuid,uuid,int8,int8)",
         "northstar_fast_finalize(uuid,uuid,uuid,int8,bool)",
@@ -72,7 +72,7 @@ fn embedded_capability_manifest_is_complete_and_partitioned() {
         assert_eq!(workloads[index], "runtime");
     }
     for signature in [
-        "northstar_api_session_create(uuid,uuid,int8,bytea,int4,uuid)",
+        "northstar_api_session_create(uuid,uuid,int8,bytea,int4,uuid,uuid)",
         "northstar_api_session_hold(uuid,text,bool)",
         "northstar_api_session_logout(bytea,uuid)",
         "northstar_api_session_revoke_account(uuid)",
@@ -83,6 +83,29 @@ fn embedded_capability_manifest_is_complete_and_partitioned() {
             .position(|candidate| candidate == signature)
             .unwrap_or_else(|| panic!("API session capability {signature} is absent"));
         assert_eq!(workloads[index], "runtime");
+    }
+    // Migration 0239: only the authentication login issues grants and
+    // changes passwords; consumption is private to the runtime capabilities.
+    for (signature, workload) in [
+        ("northstar_auth_grant_issue(text,uuid,int8,bytea)", "auth"),
+        (
+            "northstar_auth_grant_consume(uuid,text,uuid,int8,bytea)",
+            "private",
+        ),
+        (
+            "northstar_user_change_password_stream(uuid,int8,text,bytea,int4,bytea,bytea,bytea,int4,bytea,bytea)",
+            "auth",
+        ),
+        (
+            "northstar_user_apply_login(uuid,text,int8,bytea,int4,bytea,bytea,bytea,int4,bytea,bytea,uuid)",
+            "runtime",
+        ),
+    ] {
+        let index = signatures
+            .iter()
+            .position(|candidate| candidate == signature)
+            .unwrap_or_else(|| panic!("authentication capability {signature} is absent"));
+        assert_eq!(workloads[index], workload, "{signature}");
     }
     for signature in [
         "northstar_login_epoch_stage(uuid,uuid,int8,uuid,uuid,int4)",
@@ -1710,8 +1733,8 @@ fn embedded_migration_ledger_is_complete_and_preserves_intentional_gaps() {
     // The ledger has one intentional historical gap (0021).  Keep this
     // assertion exact so adding a migration requires reviewing both the
     // embedded capability manifest and its attestation expectation.
-    assert_eq!(manifest.versions.last(), Some(&238));
-    assert_eq!(manifest.versions.len(), 237);
+    assert_eq!(manifest.versions.last(), Some(&239));
+    assert_eq!(manifest.versions.len(), 238);
     assert!(!manifest.versions.contains(&21));
     assert!(manifest
         .checksum_hex

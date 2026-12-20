@@ -483,6 +483,8 @@ for (const invariant of [
   'let auxiliary_pool_deadline = tokio::time::Instant::now() + AUXILIARY_POOL_STARTUP_BUDGET;',
   'startup_database_connect( auxiliary_pool_deadline, AUXILIARY_POOL_ACQUIRE_TIMEOUT, "XEP-0133 command",',
   'startup_database_connect( auxiliary_pool_deadline, AUXILIARY_POOL_ACQUIRE_TIMEOUT, "OMEMO recovery poll",',
+  'startup_database_connect( auxiliary_pool_deadline, AUXILIARY_POOL_ACQUIRE_TIMEOUT, "authentication grant",',
+  'role_attestation::attest_auth_role(&auth_pool).await?;',
   'tokio::time::timeout_at(auxiliary_pool_deadline,',
 ]) {
   if (!commandPoolConstruction.replace(/\s+/g, '').includes(invariant.replace(/\s+/g, ''))) {
@@ -490,7 +492,7 @@ for (const invariant of [
   }
 }
 if (countMatches(commandPoolConstruction, /\.acquire_timeout\(AUXILIARY_POOL_ACQUIRE_TIMEOUT\)/g)
-      + countMatches(uploadModuleStart, /\.acquire_timeout\(AUXILIARY_POOL_ACQUIRE_TIMEOUT\)/g) !== 3
+      + countMatches(uploadModuleStart, /\.acquire_timeout\(AUXILIARY_POOL_ACQUIRE_TIMEOUT\)/g) !== 4
     || !/const AUXILIARY_POOL_ACQUIRE_TIMEOUT:\s*Duration\s*=\s*Duration::from_secs\(2\)/.test(state)
     || !/const AUXILIARY_POOL_STARTUP_BUDGET:\s*Duration\s*=\s*Duration::from_secs\(15\)/.test(state)) {
   throw new Error('auxiliary pools retain a 2 s acquisition policy within a shared 15 s startup window');

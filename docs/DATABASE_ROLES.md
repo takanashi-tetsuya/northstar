@@ -2088,6 +2088,36 @@ A credential issued to a stream by the runtime would have the same weakness. Clo
 this needs the issuing capabilities above to move to a login the runtime cannot use,
 the way XEP-0133 session issuance lives in `northstar_commands`, or to require a proof
 the database verifies.
+
+[Migration `0239`](../migrations/0239_auth_issuance_grants.sql) closes the four paths
+above for a runtime login that runs SQL without the process's secrets:
+
+- The new `northstar_auth` login (`LOGIN NOINHERIT`, connection limit 16, no relation
+  privilege) is the only role that executes the `auth` partition of the canonical
+  manifest: `northstar_auth_grant_issue(text,uuid,int8,bytea)` and
+  `northstar_user_change_password_stream`, which has no production caller and so
+  leaves the runtime entirely. The server opens it as a separate pool of at most four
+  connections from `AUTH_DATABASE_URL_FILE` (secret `auth_database_url`) and attests it
+  at startup like the command pool.
+- `northstar_auth_grant_issue` stores a one-time grant bound to a purpose
+  (`api_session`, `fast_token` or `scram_upgrade`), an enabled account, its current
+  `auth_generation` and the SHA-256 digest of the exact material, valid for 60
+  seconds, at most 64 live per account. `northstar_api_session_create`,
+  `northstar_fast_issue` and `northstar_user_apply_login` gain a trailing grant id and
+  delete a matching grant (`northstar_auth_grant_consume`, private) before they write;
+  with no grant, a forged one, one for other material, another account, another
+  generation or another purpose, or one already used, they write nothing. A SCRAM
+  upgrade without a grant raises `28000`. The old signatures are dropped.
+- The runtime has no privilege on `auth_issuance_grants`. Issuance reads `users`
+  without a row lock and the table has no foreign key, so a runtime transaction that
+  holds the account row `FOR UPDATE` never waits for the auth pool, or the auth pool
+  for it; expired grants are deleted with `SKIP LOCKED`.
+
+What this does not cover: the server process holds both URLs, so an attacker with the
+process's secrets (the auth URL, or the FAST master key) can still issue material, the
+same limit `northstar_commands` has. Registration, invitation redemption, passkey
+registration, OMEMO recovery and login epochs stay with the runtime for the reasons in
+the design document. The database does not yet verify a SCRAM proof itself.
 The [authentication authority design](architecture/auth-authority.zh-TW.md) lists every
 capability that issues or changes authentication material and decides, for each, whether
 it moves to a separate `northstar_auth` login, stays with the runtime, or must consume a

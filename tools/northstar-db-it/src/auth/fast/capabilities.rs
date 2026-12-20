@@ -94,21 +94,26 @@ async fn raw_issue(
     strong_reauth_max_days: i32,
     chain: Option<(DateTime<Utc>, DateTime<Utc>)>,
 ) -> Option<DateTime<Utc>> {
-    sqlx::query_scalar("SELECT northstar_fast_issue($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)")
-        .bind(Uuid::new_v4())
-        .bind(user_id)
-        .bind(device_id)
-        .bind(MECHANISM)
-        .bind([0x11_u8; 32].as_slice())
-        .bind([0x22_u8; 32].as_slice())
-        .bind(generation)
-        .bind(ttl_days)
-        .bind(strong_reauth_max_days)
-        .bind(chain.map(|(strong_auth_at, _)| strong_auth_at))
-        .bind(chain.map(|(_, chain_expires_at)| chain_expires_at))
-        .fetch_one(pool)
-        .await
-        .unwrap()
+    // Migration 0239: the test login also holds the auth partition and issues
+    // the grant the capability consumes.
+    sqlx::query_scalar(
+        "SELECT northstar_fast_issue($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,
+                northstar_auth_grant_issue('fast_token',$2,$7,$6))",
+    )
+    .bind(Uuid::new_v4())
+    .bind(user_id)
+    .bind(device_id)
+    .bind(MECHANISM)
+    .bind([0x11_u8; 32].as_slice())
+    .bind([0x22_u8; 32].as_slice())
+    .bind(generation)
+    .bind(ttl_days)
+    .bind(strong_reauth_max_days)
+    .bind(chain.map(|(strong_auth_at, _)| strong_auth_at))
+    .bind(chain.map(|(_, chain_expires_at)| chain_expires_at))
+    .fetch_one(pool)
+    .await
+    .unwrap()
 }
 
 #[tokio::test]
@@ -277,18 +282,20 @@ async fn fast_issue_bounds_lifetimes_and_copies_only_an_existing_chain() {
         .is_err());
     }
     // Only one chain endpoint is never accepted.
-    let half: Option<DateTime<Utc>> =
-        sqlx::query_scalar("SELECT northstar_fast_issue($1,$2,$3,$4,$5,$6,0,30,90,$7,NULL)")
-            .bind(Uuid::new_v4())
-            .bind(user_id)
-            .bind(device_id)
-            .bind(MECHANISM)
-            .bind([0x11_u8; 32].as_slice())
-            .bind([0x22_u8; 32].as_slice())
-            .bind(chain.0)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
+    let half: Option<DateTime<Utc>> = sqlx::query_scalar(
+        "SELECT northstar_fast_issue($1,$2,$3,$4,$5,$6,0,30,90,$7,NULL,
+                    northstar_auth_grant_issue('fast_token',$2,0,$6))",
+    )
+    .bind(Uuid::new_v4())
+    .bind(user_id)
+    .bind(device_id)
+    .bind(MECHANISM)
+    .bind([0x11_u8; 32].as_slice())
+    .bind([0x22_u8; 32].as_slice())
+    .bind(chain.0)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
     assert_eq!(half, None);
 
     // The device's own chain is inherited unchanged and caps the lifetime.

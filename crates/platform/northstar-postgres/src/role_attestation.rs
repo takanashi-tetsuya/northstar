@@ -366,7 +366,45 @@ pub async fn attest_admin_command_role(pool: &PgPool) -> Result<()> {
         expected.len() == 17,
         "command capability manifest must contain only the exact command function set"
     );
-    let accepted: bool = sqlx::query_scalar(
+    let accepted = capability_only_role_accepted(pool, &expected, "northstar_commands", 8)
+        .await
+        .context("could not inspect XEP-0133 command PostgreSQL role")?;
+    anyhow::ensure!(
+        accepted,
+        "PostgreSQL command role attestation failed: mount the no-table-access northstar_commands URL with the exact administrator capability set"
+    );
+    Ok(())
+}
+
+/// Proves that the isolated authentication login (migration 0239) has no
+/// relation access and can execute only the `auth` partition: issuing the
+/// one-time grants the runtime consumes to store API sessions, FAST tokens
+/// and SCRAM upgrades, and the stream password change. The runtime login
+/// cannot execute any of them.
+pub async fn attest_auth_role(pool: &PgPool) -> Result<()> {
+    attest_database_capability_catalog(pool).await?;
+    attest_security_definer_capability_acls(pool).await?;
+    let expected = security_definer_capability_partition("auth")?;
+    let accepted = capability_only_role_accepted(pool, &expected, "northstar_auth", 16)
+        .await
+        .context("could not inspect the authentication PostgreSQL role")?;
+    anyhow::ensure!(
+        accepted,
+        "PostgreSQL authentication role attestation failed: mount the no-table-access northstar_auth URL with the exact auth capability set"
+    );
+    Ok(())
+}
+
+/// Whether the session login is `role`, a non-inheriting, non-privileged
+/// login with `connection_limit`, has no relation access in `public`, and
+/// executes exactly the `expected` migrator-owned, pinned definers.
+async fn capability_only_role_accepted(
+    pool: &PgPool,
+    expected: &[String],
+    role: &str,
+    connection_limit: i32,
+) -> Result<bool> {
+    Ok(sqlx::query_scalar(
         r#"WITH expected(signature) AS (
              SELECT pg_catalog.unnest($1::pg_catalog.text[])
            ), resolved AS (
@@ -374,9 +412,9 @@ pub async fn attest_admin_command_role(pool: &PgPool) -> Result<()> {
                     pg_catalog.to_regprocedure('public.' || signature) AS oid
                FROM expected
            )
-           SELECT role.rolname='northstar_commands'
+           SELECT role.rolname=$2
              AND session_user=current_user
-             AND session_user='northstar_commands'
+             AND session_user=$2
              AND role.rolcanlogin
              AND NOT role.rolsuper
              AND NOT role.rolinherit
@@ -384,7 +422,7 @@ pub async fn attest_admin_command_role(pool: &PgPool) -> Result<()> {
              AND NOT role.rolcreaterole
              AND NOT role.rolreplication
              AND NOT role.rolbypassrls
-             AND role.rolconnlimit=8
+             AND role.rolconnlimit=$3
              AND current_schema()='public'
              AND current_schemas(FALSE)=ARRAY['public'::pg_catalog.name]
              AND pg_catalog.pg_get_userbyid(database.datdba)='northstar_migrator'
@@ -438,15 +476,11 @@ pub async fn attest_admin_command_role(pool: &PgPool) -> Result<()> {
           JOIN pg_catalog.pg_namespace namespace ON namespace.nspname='public'
          WHERE role.rolname=current_user"#,
     )
-    .bind(&expected)
+    .bind(expected)
+    .bind(role)
+    .bind(connection_limit)
     .fetch_one(pool)
-    .await
-    .context("could not inspect XEP-0133 command PostgreSQL role")?;
-    anyhow::ensure!(
-        accepted,
-        "PostgreSQL command role attestation failed: mount the no-table-access northstar_commands URL with the exact administrator capability set"
-    );
-    Ok(())
+    .await?)
 }
 
 /// The one-shot migrator owns the database/application schema but must not be

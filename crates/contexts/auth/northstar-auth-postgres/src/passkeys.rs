@@ -186,6 +186,7 @@ pub struct PostgresPasskeyRepository {
     pool: PgPool,
     fast_token_secret: Arc<Zeroizing<Vec<u8>>>,
     issuance: northstar_auth_core::IssuanceEntropy,
+    issuer: crate::issuance::AuthIssuer,
 }
 
 impl PostgresPasskeyRepository {
@@ -194,7 +195,16 @@ impl PostgresPasskeyRepository {
             pool,
             fast_token_secret,
             issuance: northstar_auth_core::IssuanceEntropy::default(),
+            issuer: crate::issuance::AuthIssuer::same_connection(),
         }
+    }
+
+    /// Issues the FAST token and API session grants of a passkey login
+    /// (migration 0239) through `issuer`, in production the dedicated
+    /// `northstar_auth` pool.
+    pub fn with_auth_issuer(mut self, issuer: crate::issuance::AuthIssuer) -> Self {
+        self.issuer = issuer;
+        self
     }
 
     /// Draws the FAST token and API session a passkey login issues from
@@ -354,6 +364,7 @@ impl PasskeyRepository for PostgresPasskeyRepository {
         let fast = crate::fast::issue_fast_token_in_transaction(
             &mut tx,
             &self.issuance,
+            &self.issuer,
             &self.fast_token_secret,
             command.user_id,
             command.device_id,
@@ -367,6 +378,7 @@ impl PasskeyRepository for PostgresPasskeyRepository {
         let session = crate::users::create_api_session_in_tx(
             &mut tx,
             &self.issuance,
+            &self.issuer,
             command.user_id,
             command.auth_generation,
             command.session_ttl_hours,

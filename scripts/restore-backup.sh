@@ -34,6 +34,7 @@ readonly database_migrator_role='northstar_migrator'
 readonly database_runtime_role='northstar_runtime'
 readonly database_storage_role='northstar_storage'
 readonly database_command_role='northstar_commands'
+readonly database_auth_role='northstar_auth'
 readonly database_backup_role='northstar_backup'
 
 usage() {
@@ -1183,6 +1184,7 @@ write_grant_policy_variables() {
     printf '\\set runtime_role %s\n' "$database_runtime_role" &&
     printf '\\set storage_role %s\n' "$database_storage_role" &&
     printf '\\set command_role %s\n' "$database_command_role" &&
+    printf '\\set auth_role %s\n' "$database_auth_role" &&
     printf '\\set backup_role %s\n' "$database_backup_role" &&
     printf '%s\n' '\set allow_bootstrap false' &&
     printf '\\set grant_phase %s\n' "$grant_phase"

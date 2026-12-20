@@ -143,6 +143,9 @@ pub(in crate::node) struct SessionModuleParts<'a> {
     pub(in crate::node) config: &'a Config,
     pub(in crate::node) pool: &'a PgPool,
     pub(in crate::node) fast_token_secret: &'a Arc<Zeroizing<Vec<u8>>>,
+    /// Issues the grants binding and resumption consume to store FAST
+    /// tokens (migration 0239).
+    pub(in crate::node) auth_issuer: &'a northstar_auth_postgres::issuance::AuthIssuer,
     pub(in crate::node) sm_authority_schema: String,
 }
 
@@ -199,6 +202,7 @@ impl SessionModule {
             config,
             pool,
             fast_token_secret,
+            auth_issuer,
             sm_authority_schema,
         } = parts;
         let sm_capacity_metrics =
@@ -233,7 +237,8 @@ impl SessionModule {
                     pool.clone(),
                     Arc::clone(fast_token_secret),
                 )
-                .with_session_entropy(session_entropy.clone()),
+                .with_session_entropy(session_entropy.clone())
+                .with_auth_issuer(auth_issuer.clone()),
                 sm_authority_schema,
             )?,
             replay_service: northstar_session_application::replay::ReplayService::new(

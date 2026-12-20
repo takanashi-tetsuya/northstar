@@ -1381,6 +1381,7 @@ async fn concurrent_register_and_login_execute_once_per_idempotency_key() {
                     IdempotencyAcquire::Acquired(lease) => {
                         assert!(northstar_auth_postgres::users::apply_prepared_login_in_tx(
                             &mut tx,
+                            &northstar_auth_postgres::issuance::AuthIssuer::same_connection(),
                             prepared
                                 .take()
                                 .expect("login credentials were consumed twice"),
@@ -1393,6 +1394,7 @@ async fn concurrent_register_and_login_execute_once_per_idempotency_key() {
                         let session = northstar_auth_postgres::users::create_api_session_in_tx(
                             &mut tx,
                             &northstar_auth_core::IssuanceEntropy::default(),
+                            &northstar_auth_postgres::issuance::AuthIssuer::same_connection(),
                             user.id,
                             user.auth_generation,
                             1,

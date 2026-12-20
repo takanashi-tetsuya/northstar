@@ -169,6 +169,16 @@ if [[ "$scope" == "all" || "$scope" == "fast" ]]; then
   run_exact_ignored \
     auth::api_sessions::api_session_cleanup_removes_only_expired_sessions
   run_exact_ignored \
+    auth::issuance_grants::grant_issuance_refuses_stale_disabled_unknown_and_malformed_requests
+  run_exact_ignored \
+    auth::issuance_grants::a_grant_writes_only_its_own_material_once
+  run_exact_ignored \
+    auth::issuance_grants::concurrent_consumers_of_one_grant_have_one_winner
+  run_exact_ignored \
+    auth::issuance_grants::issuance_never_waits_for_a_transaction_holding_the_account_row
+  run_exact_ignored \
+    auth::issuance_grants::scram_upgrades_need_a_grant_for_exactly_their_verifier_set
+  run_exact_ignored \
     auth::login_epochs::login_epoch_staging_refuses_stale_disabled_and_unbounded_requests
   run_exact_ignored \
     auth::login_epochs::login_epoch_publication_requires_a_live_route_and_only_advances

@@ -38,10 +38,13 @@ pub struct CreatedApiSession {
 /// The capability refuses a disabled account or one whose credential
 /// generation is no longer `expected_auth_generation`, keeps at most
 /// `MAX_API_SESSIONS_PER_USER` sessions per account and writes the
-/// `user.session.login` audit row in the same transaction.
+/// `user.session.login` audit row in the same transaction. It stores the
+/// session only with a grant `issuer` issued for this bearer's digest
+/// (migration 0239).
 pub async fn create_api_session_in_tx(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     entropy: &auth::IssuanceEntropy,
+    issuer: &crate::issuance::AuthIssuer,
     user_id: Uuid,
     expected_auth_generation: i64,
     ttl_hours: i64,
@@ -51,8 +54,18 @@ pub async fn create_api_session_in_tx(
     let token_hash = auth::token_hash(&token);
     let ttl_hours =
         i32::try_from(ttl_hours).context("API session lifetime does not fit PostgreSQL")?;
+    let grant = issuer
+        .grant_in_tx(
+            tx,
+            crate::issuance::GrantPurpose::ApiSession,
+            user_id,
+            expected_auth_generation,
+            &token_hash,
+        )
+        .await?
+        .context("the authentication login refused the API session grant")?;
     let expires_at = sqlx::query_scalar::<_, Option<DateTime<Utc>>>(
-        "SELECT northstar_api_session_create($1,$2,$3,$4,$5,$6)",
+        "SELECT northstar_api_session_create($1,$2,$3,$4,$5,$6,$7)",
     )
     .bind(id)
     .bind(user_id)
@@ -60,6 +73,7 @@ pub async fn create_api_session_in_tx(
     .bind(&token_hash)
     .bind(ttl_hours)
     .bind(request_id)
+    .bind(grant)
     .fetch_one(&mut **tx)
     .await?
     .context("API session account credentials changed or its lifetime is out of bounds")?;

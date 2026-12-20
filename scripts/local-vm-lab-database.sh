@@ -100,7 +100,7 @@ pg_isready -h 127.0.0.1 -p 5432
 if [[ $(sudo -u postgres psql -d xmpp --no-psqlrc -Atqc \
   "SELECT pg_catalog.to_regclass('public._sqlx_migrations') IS NOT NULL") == t ]]; then
   for role in northstar_migrator northstar_runtime northstar_storage \
-      northstar_commands northstar_backup; do
+      northstar_commands northstar_auth northstar_backup; do
     [[ $(sudo -u postgres psql --no-psqlrc -Atqc \
       "SELECT 1 FROM pg_roles WHERE rolname='$role'") == 1 ]] || {
       echo "migrated lab database is missing role: $role" >&2
@@ -117,6 +117,7 @@ else
   NORTHSTAR_RUNTIME_PASSWORD_FILE=/etc/northstar/secrets/northstar_runtime_password \
   NORTHSTAR_STORAGE_PASSWORD_FILE=/etc/northstar/secrets/northstar_storage_password \
   NORTHSTAR_COMMAND_PASSWORD_FILE=/etc/northstar/secrets/northstar_command_password \
+  NORTHSTAR_AUTH_PASSWORD_FILE=/etc/northstar/secrets/northstar_auth_password \
   NORTHSTAR_BACKUP_PASSWORD_FILE=/etc/northstar/secrets/northstar_backup_password \
     bash /home/lab/northstar-lab-db/deploy/postgres-init/010-northstar-roles.sh
 fi

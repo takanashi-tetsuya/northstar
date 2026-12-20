@@ -63,6 +63,7 @@ impl<E: AuthenticationEffects> PostgresAuthenticationRepository<E> {
         let fast_result = crate::fast::commit_fast_state_in_transaction(
             &mut tx,
             &self.issuance,
+            &self.issuer,
             self.fast_token_secret.as_slice(),
             user_id,
             expected_auth_generation,

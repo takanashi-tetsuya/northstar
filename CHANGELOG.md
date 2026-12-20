@@ -755,6 +755,15 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   the runtime role so statement logging never writes the bearers, and warn
   instead of failing when the control role is not a superuser. Run role
   reconciliation once after upgrading every node together.
+- Move the decision to issue authentication material out of the runtime
+  database login (migration 0239). A new `northstar_auth` login, opened as a
+  separate pool from `AUTH_DATABASE_URL_FILE`, issues one-time grants bound
+  to the account, its generation and the exact material; REST API session
+  creation, FAST token issuance and the SCRAM upgrade at login now write
+  only with a matching grant, and the XMPP password change capability moves
+  to the new login. Production deployments need the new
+  `northstar_auth_password` and `auth_database_url` secrets and role
+  reconciliation before upgrading every node together.
 - Move the MIX delivery queue (events, recipient sequences, the capacity
   ledger, dead letters and remote-node hand-off fences) behind database
   capabilities (migration 0230). The outbox limits are checked under the same

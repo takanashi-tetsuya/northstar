@@ -17,6 +17,7 @@ readonly migrator_role='northstar_migrator'
 readonly runtime_role='northstar_runtime'
 readonly storage_role='northstar_storage'
 readonly command_role='northstar_commands'
+readonly auth_role='northstar_auth'
 readonly backup_role='northstar_backup'
 readonly database_name='xmpp'
 
@@ -31,6 +32,7 @@ migrator_password_file="${NORTHSTAR_MIGRATOR_PASSWORD_FILE:-/run/secrets/northst
 runtime_password_file="${NORTHSTAR_RUNTIME_PASSWORD_FILE:-/run/secrets/northstar_runtime_password}"
 storage_password_file="${NORTHSTAR_STORAGE_PASSWORD_FILE:-/run/secrets/northstar_storage_password}"
 command_password_file="${NORTHSTAR_COMMAND_PASSWORD_FILE:-/run/secrets/northstar_command_password}"
+auth_password_file="${NORTHSTAR_AUTH_PASSWORD_FILE:-/run/secrets/northstar_auth_password}"
 backup_password_file="${NORTHSTAR_BACKUP_PASSWORD_FILE:-/run/secrets/northstar_backup_password}"
 allowed_external_superusers=()
 allowed_external_superusers_csv=''
@@ -41,14 +43,15 @@ migrator_password=''
 runtime_password=''
 storage_password=''
 command_password=''
+auth_password=''
 backup_password=''
 
 clear_secrets() {
   unset PGPASSWORD
-  unset connection_password bootstrap_password migrator_password runtime_password storage_password command_password backup_password
+  unset connection_password bootstrap_password migrator_password runtime_password storage_password command_password auth_password backup_password
   unset NORTHSTAR_BOOTSTRAP_PASSWORD NORTHSTAR_MIGRATOR_PASSWORD
   unset NORTHSTAR_RUNTIME_PASSWORD NORTHSTAR_STORAGE_PASSWORD NORTHSTAR_BACKUP_PASSWORD
-  unset NORTHSTAR_COMMAND_PASSWORD
+  unset NORTHSTAR_COMMAND_PASSWORD NORTHSTAR_AUTH_PASSWORD
 }
 trap clear_secrets EXIT
 
@@ -83,6 +86,7 @@ Connection and secret files:
   --runtime-password-file FILE
   --storage-password-file FILE
   --command-password-file FILE
+  --auth-password-file FILE
   --backup-password-file FILE
   --allow-external-superuser ROLE
                              Repeatable explicit exception for a dedicated-cluster
@@ -132,6 +136,7 @@ while [[ $# -gt 0 ]]; do
     --runtime-password-file) runtime_password_file=${2:?missing file}; shift 2 ;;
     --storage-password-file) storage_password_file=${2:?missing file}; shift 2 ;;
     --command-password-file) command_password_file=${2:?missing file}; shift 2 ;;
+    --auth-password-file) auth_password_file=${2:?missing file}; shift 2 ;;
     --backup-password-file) backup_password_file=${2:?missing file}; shift 2 ;;
     --allow-external-superuser)
       [[ "${2:-}" =~ ^[A-Za-z_][A-Za-z0-9_]{0,62}$ ]] \
@@ -190,6 +195,7 @@ psql_command=(
   --set=runtime_role="$runtime_role"
   --set=storage_role="$storage_role"
   --set=command_role="$command_role"
+  --set=auth_role="$auth_role"
   --set=backup_role="$backup_role"
   --set=allowed_external_superusers="$allowed_external_superusers_csv"
   --set=allow_bootstrap=true
@@ -225,6 +231,7 @@ WITH expected_roles(role_name, must_be_superuser, must_inherit, connection_limit
     (:'runtime_role'::pg_catalog.text, false, false, 64),
     (:'storage_role'::pg_catalog.text, false, false, 16),
     (:'command_role'::pg_catalog.text, false, false, 8),
+    (:'auth_role'::pg_catalog.text, false, false, 16),
     (:'backup_role'::pg_catalog.text, false, false, 2)
 ), actual_migration AS (
   SELECT version,description,success,checksum
@@ -297,11 +304,11 @@ WITH expected_roles(role_name, must_be_superuser, must_inherit, connection_limit
     JOIN pg_catalog.pg_roles AS member ON member.oid = membership.member
    WHERE granted.rolname IN (
            :'bootstrap_role', :'migrator_role', :'runtime_role', :'storage_role',
-           :'command_role', :'backup_role'
+           :'command_role', :'auth_role', :'backup_role'
          )
       OR member.rolname IN (
            :'bootstrap_role', :'migrator_role', :'runtime_role', :'storage_role',
-           :'command_role', :'backup_role'
+           :'command_role', :'auth_role', :'backup_role'
          )
   UNION ALL
   SELECT 'database owner is not ' || :'migrator_role'
@@ -396,7 +403,7 @@ WITH expected_roles(role_name, must_be_superuser, must_inherit, connection_limit
      AND NOT COALESCE(
        privilege.grantor=database.datdba AND NOT privilege.is_grantable
        AND privilege.privilege_type='CONNECT'
-       AND grantee.rolname IN (:'runtime_role',:'storage_role',:'command_role',:'backup_role'),false
+       AND grantee.rolname IN (:'runtime_role',:'storage_role',:'command_role',:'auth_role',:'backup_role'),false
      )
   UNION ALL
   SELECT 'unexpected public-schema ACL: ' ||
@@ -411,7 +418,7 @@ WITH expected_roles(role_name, must_be_superuser, must_inherit, connection_limit
      AND NOT COALESCE(
        privilege.grantor=namespace.nspowner AND NOT privilege.is_grantable
        AND privilege.privilege_type='USAGE'
-       AND grantee.rolname IN (:'runtime_role',:'storage_role',:'command_role',:'backup_role'),false
+       AND grantee.rolname IN (:'runtime_role',:'storage_role',:'command_role',:'auth_role',:'backup_role'),false
      )
   UNION ALL
   SELECT 'unexpected global/public default ACL: ' || owner.rolname || ':' ||
@@ -614,7 +621,7 @@ WITH expected_roles(role_name, must_be_superuser, must_inherit, connection_limit
       ON database.datname = current_database()
     JOIN pg_catalog.pg_namespace AS namespace
       ON namespace.nspname = 'public'
-   WHERE role.rolname IN (:'runtime_role', :'storage_role', :'command_role', :'backup_role')
+   WHERE role.rolname IN (:'runtime_role', :'storage_role', :'command_role', :'auth_role', :'backup_role')
      AND (
        NOT pg_catalog.has_database_privilege(role.oid, database.oid, 'CONNECT')
        OR NOT pg_catalog.has_schema_privilege(role.oid, namespace.oid, 'USAGE')
@@ -744,9 +751,8 @@ WITH expected_roles(role_name, must_be_superuser, must_inherit, connection_limit
                 ('northstar_user_register(uuid,text,text,bytea,int4,bytea,bytea,bytea,int4,bytea,bytea,bytea,bool,int4,uuid)'),
                 ('northstar_user_create_bootstrap_admin(uuid,text,text,bytea,int4,bytea,bytea,bytea,int4,bytea,bytea)'),
                 ('northstar_user_clear_scram_sha1()'),
-                ('northstar_user_apply_login(uuid,text,int8,bytea,int4,bytea,bytea,bytea,int4,bytea,bytea)'),
+                ('northstar_user_apply_login(uuid,text,int8,bytea,int4,bytea,bytea,bytea,int4,bytea,bytea,uuid)'),
                 ('northstar_user_change_password_api(uuid,text,int8,text,text,bytea,int4,bytea,bytea,bytea,int4,bytea,bytea,uuid)'),
-                ('northstar_user_change_password_stream(uuid,int8,text,bytea,int4,bytea,bytea,bytea,int4,bytea,bytea)'),
                 ('northstar_user_set_status_api(uuid,int8,text,uuid,bool,bool)'),
                 ('northstar_user_bump_roster_version(uuid)'),
                 ('northstar_user_consume_recovery_generation(uuid,int8,text)'),
@@ -801,9 +807,8 @@ WITH expected_roles(role_name, must_be_superuser, must_inherit, connection_limit
                 ('northstar_user_register(uuid,text,text,bytea,int4,bytea,bytea,bytea,int4,bytea,bytea,bytea,bool,int4,uuid)'),
                 ('northstar_user_create_bootstrap_admin(uuid,text,text,bytea,int4,bytea,bytea,bytea,int4,bytea,bytea)'),
                 ('northstar_user_clear_scram_sha1()'),
-                ('northstar_user_apply_login(uuid,text,int8,bytea,int4,bytea,bytea,bytea,int4,bytea,bytea)'),
+                ('northstar_user_apply_login(uuid,text,int8,bytea,int4,bytea,bytea,bytea,int4,bytea,bytea,uuid)'),
                 ('northstar_user_change_password_api(uuid,text,int8,text,text,bytea,int4,bytea,bytea,bytea,int4,bytea,bytea,uuid)'),
-                ('northstar_user_change_password_stream(uuid,int8,text,bytea,int4,bytea,bytea,bytea,int4,bytea,bytea)'),
                 ('northstar_user_set_status_api(uuid,int8,text,uuid,bool,bool)'),
                 ('northstar_user_bump_roster_version(uuid)'),
                 ('northstar_user_consume_recovery_generation(uuid,int8,text)'),
@@ -847,7 +852,7 @@ WITH expected_roles(role_name, must_be_superuser, must_inherit, connection_limit
       ON database.datname = current_database()
     JOIN pg_catalog.pg_namespace AS namespace
       ON namespace.nspname = 'public'
-   WHERE role.rolname IN (:'runtime_role', :'storage_role', :'command_role', :'backup_role')
+   WHERE role.rolname IN (:'runtime_role', :'storage_role', :'command_role', :'auth_role', :'backup_role')
      AND (
        pg_catalog.has_database_privilege(role.oid, database.oid, 'CREATE')
        OR pg_catalog.has_database_privilege(role.oid, database.oid, 'TEMPORARY')
@@ -938,6 +943,81 @@ WITH expected_roles(role_name, must_be_superuser, must_inherit, connection_limit
               SELECT pg_catalog.to_regprocedure('public.' || capability.signature)
                 FROM pg_temp.northstar_capability_manifest AS capability
                WHERE capability.workload='command'
+            )
+       )
+     )
+  UNION ALL
+  SELECT 'auth role has application relation privilege'
+    FROM pg_catalog.pg_roles AS auth_role
+   WHERE auth_role.rolname = :'auth_role'
+     AND EXISTS (
+       SELECT 1
+         FROM pg_catalog.pg_class AS relation
+         JOIN pg_catalog.pg_namespace AS namespace
+           ON namespace.oid = relation.relnamespace
+        WHERE namespace.nspname = 'public'
+          AND relation.relkind IN ('r','p','v','m','f')
+          AND (
+            pg_catalog.has_table_privilege(auth_role.oid,relation.oid,'SELECT')
+            OR pg_catalog.has_table_privilege(auth_role.oid,relation.oid,'INSERT')
+            OR pg_catalog.has_table_privilege(auth_role.oid,relation.oid,'UPDATE')
+            OR pg_catalog.has_table_privilege(auth_role.oid,relation.oid,'DELETE')
+            OR pg_catalog.has_table_privilege(auth_role.oid,relation.oid,'TRUNCATE')
+            OR pg_catalog.has_table_privilege(auth_role.oid,relation.oid,'REFERENCES')
+            OR pg_catalog.has_table_privilege(auth_role.oid,relation.oid,'TRIGGER')
+            OR pg_catalog.has_any_column_privilege(auth_role.oid,relation.oid,'SELECT')
+            OR pg_catalog.has_any_column_privilege(auth_role.oid,relation.oid,'INSERT')
+            OR pg_catalog.has_any_column_privilege(auth_role.oid,relation.oid,'UPDATE')
+            OR pg_catalog.has_any_column_privilege(auth_role.oid,relation.oid,'REFERENCES')
+          )
+     )
+  UNION ALL
+  SELECT 'auth role has application sequence privilege'
+    FROM pg_catalog.pg_roles AS auth_role
+   WHERE auth_role.rolname = :'auth_role'
+     AND EXISTS (
+       SELECT 1
+         FROM pg_catalog.pg_class AS sequence
+          JOIN pg_catalog.pg_namespace AS namespace
+            ON namespace.oid=sequence.relnamespace
+         WHERE namespace.nspname='public' AND sequence.relkind='S'
+           AND CASE
+                 WHEN sequence.relkind='S' THEN (
+                   pg_catalog.has_sequence_privilege(auth_role.oid,sequence.oid,'USAGE')
+                   OR pg_catalog.has_sequence_privilege(auth_role.oid,sequence.oid,'SELECT')
+                   OR pg_catalog.has_sequence_privilege(auth_role.oid,sequence.oid,'UPDATE')
+                 )
+                 ELSE FALSE
+               END
+     )
+  UNION ALL
+  SELECT 'auth role does not have the exact auth capability set'
+    FROM pg_catalog.pg_roles AS auth_role
+   WHERE auth_role.rolname = :'auth_role'
+     AND (
+       EXISTS (
+         SELECT 1
+           FROM (SELECT capability.signature
+                FROM pg_temp.northstar_capability_manifest AS capability
+               WHERE capability.workload='auth'
+           ) AS required(signature)
+          WHERE pg_catalog.to_regprocedure('public.' || required.signature) IS NULL
+             OR NOT pg_catalog.has_function_privilege(
+                    auth_role.oid,
+                    pg_catalog.to_regprocedure('public.' || required.signature),
+                    'EXECUTE')
+       )
+       OR EXISTS (
+         SELECT 1
+           FROM pg_catalog.pg_proc AS routine
+           JOIN pg_catalog.pg_namespace AS namespace
+             ON namespace.oid=routine.pronamespace
+          WHERE namespace.nspname='public'
+            AND pg_catalog.has_function_privilege(auth_role.oid,routine.oid,'EXECUTE')
+            AND routine.oid NOT IN (
+              SELECT pg_catalog.to_regprocedure('public.' || capability.signature)
+                FROM pg_temp.northstar_capability_manifest AS capability
+               WHERE capability.workload='auth'
             )
        )
      )
@@ -1144,7 +1224,9 @@ WITH expected_roles(role_name, must_be_superuser, must_inherit, connection_limit
               AND expected.workload='storage')
             OR
             (privilege.grantee=(SELECT oid FROM pg_catalog.pg_roles WHERE rolname=:'command_role')
-              AND expected.workload='command')
+              AND expected.workload='command')            OR
+            (privilege.grantee=(SELECT oid FROM pg_catalog.pg_roles WHERE rolname=:'auth_role')
+              AND expected.workload='auth')
           ),FALSE
         )
    )
@@ -1240,6 +1322,9 @@ WITH expected_roles(role_name, must_be_superuser, must_inherit, connection_limit
               :'command_role',routine.oid,'EXECUTE'
             ) IS DISTINCT FROM (expected.workload='command')
          OR pg_catalog.has_function_privilege(
+              :'auth_role',routine.oid,'EXECUTE'
+            ) IS DISTINCT FROM (expected.workload='auth')
+         OR pg_catalog.has_function_privilege(
               :'backup_role',routine.oid,'EXECUTE'
             )
    ) OR EXISTS (
@@ -1297,7 +1382,13 @@ WITH expected_roles(role_name, must_be_superuser, must_inherit, connection_limit
             AND privilege.privilege_type='EXECUTE'
             AND NOT privilege.is_grantable
             AND privilege.grantee=(SELECT oid FROM pg_catalog.pg_roles
-              WHERE rolname=:'command_role'))
+              WHERE rolname=:'command_role'))          OR
+          (expected.workload='auth'
+            AND privilege.grantor=routine.proowner
+            AND privilege.privilege_type='EXECUTE'
+            AND NOT privilege.is_grantable
+            AND privilege.grantee=(SELECT oid FROM pg_catalog.pg_roles
+              WHERE rolname=:'auth_role'))
         ),FALSE)
    )
 )
@@ -1369,6 +1460,7 @@ migrator_password=$(read_secret "$migrator_password_file" 'northstar_migrator_pa
 runtime_password=$(read_secret "$runtime_password_file" 'northstar_runtime_password')
 storage_password=$(read_secret "$storage_password_file" 'northstar_storage_password')
 command_password=$(read_secret "$command_password_file" 'northstar_command_password')
+auth_password=$(read_secret "$auth_password_file" 'northstar_auth_password')
 backup_password=$(read_secret "$backup_password_file" 'northstar_backup_password')
 
 export NORTHSTAR_BOOTSTRAP_PASSWORD="$bootstrap_password"
@@ -1376,6 +1468,7 @@ export NORTHSTAR_MIGRATOR_PASSWORD="$migrator_password"
 export NORTHSTAR_RUNTIME_PASSWORD="$runtime_password"
 export NORTHSTAR_STORAGE_PASSWORD="$storage_password"
 export NORTHSTAR_COMMAND_PASSWORD="$command_password"
+export NORTHSTAR_AUTH_PASSWORD="$auth_password"
 export NORTHSTAR_BACKUP_PASSWORD="$backup_password"
 
 "${psql_command[@]}" <<'PSQL'
@@ -1384,6 +1477,7 @@ export NORTHSTAR_BACKUP_PASSWORD="$backup_password"
 \getenv runtime_password NORTHSTAR_RUNTIME_PASSWORD
 \getenv storage_password NORTHSTAR_STORAGE_PASSWORD
 \getenv command_password NORTHSTAR_COMMAND_PASSWORD
+\getenv auth_password NORTHSTAR_AUTH_PASSWORD
 \getenv backup_password NORTHSTAR_BACKUP_PASSWORD
 
 BEGIN;
@@ -1433,6 +1527,13 @@ SELECT pg_catalog.format(
          SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = :'command_role'
        ) \gexec
 SELECT pg_catalog.format(
+         'CREATE ROLE %I LOGIN PASSWORD %L NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS CONNECTION LIMIT 16 VALID UNTIL ''infinity''',
+         :'auth_role', :'auth_password'
+       )
+ WHERE NOT EXISTS (
+         SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = :'auth_role'
+       ) \gexec
+SELECT pg_catalog.format(
          'CREATE ROLE %I LOGIN PASSWORD %L NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS CONNECTION LIMIT 2 VALID UNTIL ''infinity''',
          :'backup_role', :'backup_password'
        )
@@ -1457,13 +1558,18 @@ SELECT pg_catalog.format(
   :'command_role', :'command_password'
 ) \gexec
 SELECT pg_catalog.format(
+  'ALTER ROLE %I LOGIN PASSWORD %L NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS CONNECTION LIMIT 16 VALID UNTIL ''infinity''',
+  :'auth_role', :'auth_password'
+) \gexec
+SELECT pg_catalog.format(
   'ALTER ROLE %I LOGIN PASSWORD %L NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS CONNECTION LIMIT 2 VALID UNTIL ''infinity''',
   :'backup_role', :'backup_password'
 ) \gexec
 
 SELECT pg_catalog.format('ALTER ROLE %I RESET ALL',role_name)
   FROM (VALUES
-    (:'migrator_role'),(:'runtime_role'),(:'storage_role'),(:'command_role'),(:'backup_role')
+    (:'migrator_role'),(:'runtime_role'),(:'storage_role'),(:'command_role'),(:'auth_role'),
+    (:'backup_role')
   ) AS workload(role_name)
  ORDER BY role_name
 \gexec
@@ -1498,11 +1604,11 @@ SELECT pg_catalog.format('REVOKE %I FROM %I CASCADE', granted.rolname, member.ro
   JOIN pg_catalog.pg_roles AS member ON member.oid = membership.member
  WHERE granted.rolname IN (
          :'bootstrap_role', :'migrator_role', :'runtime_role', :'storage_role',
-         :'command_role', :'backup_role'
+         :'command_role', :'auth_role', :'backup_role'
        )
     OR member.rolname IN (
          :'bootstrap_role', :'migrator_role', :'runtime_role', :'storage_role',
-         :'command_role', :'backup_role'
+         :'command_role', :'auth_role', :'backup_role'
        )
  ORDER BY granted.rolname, member.rolname
 \gexec

@@ -34,6 +34,13 @@ pub struct RawConfig {
     pub admin_command_database_url: String,
     pub admin_command_database_url_file: Option<PathBuf>,
 
+    /// Dedicated no-table-access login that issues the one-time grants the
+    /// runtime consumes to store API sessions, FAST tokens and SCRAM
+    /// upgrades (migration 0239). It must not be the runtime or migrator URL.
+    #[serde(default)]
+    pub auth_database_url: String,
+    pub auth_database_url_file: Option<PathBuf>,
+
     /// Dedicated upload persistence credential; disabled mode never opens it.
     #[serde(default)]
     pub storage_database_url: String,

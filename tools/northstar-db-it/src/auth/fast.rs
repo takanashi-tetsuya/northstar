@@ -782,11 +782,17 @@ async fn bind2_fast_side_effects_rollback_with_route_sql_and_commit_failures() {
         Some(1)
     );
     let (recording, issuance) = crate::support::entropy::Recording::issuance();
-    let FastCommitOutcome::Committed(Some(issued)) =
-        commit_fast_state_in_transaction(&mut tx, &issuance, &master, user_id, 0, &plan)
-            .await
-            .unwrap()
-    else {
+    let FastCommitOutcome::Committed(Some(issued)) = commit_fast_state_in_transaction(
+        &mut tx,
+        &issuance,
+        &northstar_auth_postgres::issuance::AuthIssuer::same_connection(),
+        &master,
+        user_id,
+        0,
+        &plan,
+    )
+    .await
+    .unwrap() else {
         panic!("the plan issues a replacement token");
     };
     // The pending token's row id and derivation nonce are the caller's draws,
@@ -869,6 +875,7 @@ async fn bind2_fast_side_effects_rollback_with_route_sql_and_commit_failures() {
         commit_fast_state_in_transaction(
             &mut tx,
             &auth::IssuanceEntropy::default(),
+            &northstar_auth_postgres::issuance::AuthIssuer::same_connection(),
             &master,
             user_id,
             0,

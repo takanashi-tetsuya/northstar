@@ -29,7 +29,7 @@ XID = re.compile(r"[1-9][0-9]{0,19}")
 MAINTENANCE_LOCK = 735559096281326101
 CONNECT_ROLES = (
     "northstar_migrator", "northstar_runtime", "northstar_storage",
-    "northstar_commands", "northstar_backup",
+    "northstar_commands", "northstar_auth", "northstar_backup",
 )
 
 

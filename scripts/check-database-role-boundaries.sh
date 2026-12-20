@@ -231,8 +231,8 @@ require_literal "$compose" \
   'Compose must mount the complete init policy, including its private SQL library'
 
 for secret in postgres_bootstrap_password northstar_migrator_password \
-  northstar_runtime_password northstar_storage_password northstar_command_password northstar_backup_password migrator_database_url \
-  runtime_database_url storage_database_url command_database_url backup_database_url; do
+  northstar_runtime_password northstar_storage_password northstar_command_password northstar_auth_password northstar_backup_password migrator_database_url \
+  runtime_database_url storage_database_url command_database_url auth_database_url backup_database_url; do
   require_literal "$compose" "  $secret:" "Compose secret is missing: $secret"
   require_literal "$secret_generator" "$secret" \
     "production secret generator does not manage: $secret"
@@ -245,6 +245,15 @@ for command_preflight_boundary in \
   'verify_role_url "$command_database_url_path" "$command_password_path" northstar_commands command_database_url'; do
   require_literal "$release_preflight" "$command_preflight_boundary" \
     "production preflight is missing command-role boundary: $command_preflight_boundary"
+done
+for auth_preflight_boundary in \
+  'NORTHSTAR_AUTH_PASSWORD_SECRET_FILE' \
+  'AUTH_DATABASE_URL_SECRET_FILE' \
+  'check_secret_file "$auth_password_path" northstar_auth_password 70:70' \
+  'check_secret_file "$auth_database_url_path" auth_database_url 10001:10001' \
+  'verify_role_url "$auth_database_url_path" "$auth_password_path" northstar_auth auth_database_url'; do
+  require_literal "$release_preflight" "$auth_preflight_boundary" \
+    "production preflight is missing auth-role boundary: $auth_preflight_boundary"
 done
 for storage_preflight_boundary in \
   'NORTHSTAR_STORAGE_PASSWORD_SECRET_FILE' \
@@ -302,7 +311,7 @@ restore_service=$(service_block restore)
 
 [[ "$postgres_service" == *'/run/secrets/postgres_bootstrap_password'* ]] \
   || fail 'PostgreSQL must consume its bootstrap password through a secret file'
-for secret in northstar_migrator_password northstar_runtime_password northstar_storage_password northstar_command_password northstar_backup_password; do
+for secret in northstar_migrator_password northstar_runtime_password northstar_storage_password northstar_command_password northstar_auth_password northstar_backup_password; do
   [[ "$postgres_service" == *"/run/secrets/$secret"* ]] \
     || fail "fresh-volume initialization cannot read $secret"
 done
@@ -313,8 +322,8 @@ done
    && "$migrate_service" == *'command: ["migrate"]'* ]] \
   || fail 'migration service must bypass the normal writable-directory entrypoint'
 for forbidden in postgres_bootstrap_password northstar_migrator_password \
-  northstar_runtime_password northstar_storage_password northstar_command_password northstar_backup_password runtime_database_url \
-  command_database_url backup_database_url; do
+  northstar_runtime_password northstar_storage_password northstar_command_password northstar_auth_password northstar_backup_password runtime_database_url \
+  command_database_url auth_database_url backup_database_url; do
   [[ "$migrate_service" != *"$forbidden"* ]] \
     || fail "migration service must not receive $forbidden"
 done
@@ -322,8 +331,8 @@ done
 [[ "$grant_service" == *'/run/secrets/migrator_database_url'* ]] \
   || fail 'post-migration grant service must use migrator_database_url'
 for forbidden in postgres_bootstrap_password northstar_migrator_password \
-  northstar_runtime_password northstar_storage_password northstar_command_password northstar_backup_password runtime_database_url \
-  command_database_url backup_database_url; do
+  northstar_runtime_password northstar_storage_password northstar_command_password northstar_auth_password northstar_backup_password runtime_database_url \
+  command_database_url auth_database_url backup_database_url; do
   [[ "$grant_service" != *"$forbidden"* ]] \
     || fail "post-migration grant service must not receive $forbidden"
 done
@@ -339,8 +348,10 @@ require_literal "$grant_image" \
   || fail 'long-lived application must isolate upload workers in storage_database_url'
 [[ "$xmpp_service" == *'ADMIN_COMMAND_DATABASE_URL_FILE: /run/secrets/command_database_url'* ]] \
   || fail 'long-lived application must isolate XEP-0133 issuance in command_database_url'
+[[ "$xmpp_service" == *'AUTH_DATABASE_URL_FILE: /run/secrets/auth_database_url'* ]] \
+  || fail 'long-lived application must isolate authentication grants in auth_database_url'
 for forbidden in postgres_bootstrap_password northstar_migrator_password \
-  northstar_command_password northstar_backup_password migrator_database_url backup_database_url; do
+  northstar_command_password northstar_auth_password northstar_backup_password migrator_database_url backup_database_url; do
   [[ "$xmpp_service" != *"$forbidden"* ]] \
     || fail "long-lived application must not receive $forbidden"
 done
@@ -348,8 +359,8 @@ done
 [[ "$backup_service" == *'/run/secrets/backup_database_url'* ]] \
   || fail 'backup service must use the read-only backup_database_url'
 for forbidden in postgres_bootstrap_password northstar_migrator_password \
-  northstar_runtime_password northstar_storage_password northstar_command_password northstar_backup_password migrator_database_url \
-  runtime_database_url storage_database_url command_database_url; do
+  northstar_runtime_password northstar_storage_password northstar_command_password northstar_auth_password northstar_backup_password migrator_database_url \
+  runtime_database_url storage_database_url command_database_url auth_database_url; do
   [[ "$backup_service" != *"$forbidden"* ]] \
     || fail "backup service must not receive $forbidden"
 done
@@ -357,15 +368,15 @@ done
 [[ "$restore_service" == *'/run/secrets/migrator_database_url'* ]] \
   || fail 'restore service must use the explicit migrator capability'
 for forbidden in postgres_bootstrap_password northstar_migrator_password \
-  northstar_runtime_password northstar_storage_password northstar_command_password northstar_backup_password runtime_database_url \
-  command_database_url backup_database_url; do
+  northstar_runtime_password northstar_storage_password northstar_command_password northstar_auth_password northstar_backup_password runtime_database_url \
+  command_database_url auth_database_url backup_database_url; do
   [[ "$restore_service" != *"$forbidden"* ]] \
     || fail "restore service must not receive $forbidden"
 done
 
 require_literal "$init_script" "readonly bootstrap_role='northstar_bootstrap'" \
   'fresh init bootstrap role changed unexpectedly'
-for role in northstar_migrator northstar_runtime northstar_storage northstar_commands northstar_backup; do
+for role in northstar_migrator northstar_runtime northstar_storage northstar_commands northstar_auth northstar_backup; do
   require_literal "$init_script" "$role" "fresh init role is missing: $role"
   require_literal "$role_runner" "$role" "existing-volume role policy is missing: $role"
 done
@@ -673,7 +684,7 @@ require_literal "$grant_apply" \
   'runtime users-table postcondition must reject column-level UPDATE authority'
 for capability in northstar_user_register northstar_user_create_bootstrap_admin \
   northstar_user_clear_scram_sha1 northstar_user_apply_login \
-  northstar_user_change_password_api northstar_user_change_password_stream \
+  northstar_user_change_password_api \
   northstar_user_set_status_api northstar_user_bump_roster_version \
   northstar_user_consume_recovery_generation northstar_user_quiesce_deletion \
   northstar_user_delete_quiesced northstar_admin_command_authorize_claim \
@@ -689,6 +700,18 @@ for capability in northstar_user_register northstar_user_create_bootstrap_admin 
   require_manifest_workload "$capability" runtime \
     "runtime SECURITY DEFINER allowlist is missing: $capability"
 done
+# Migration 0239: the stream password change has no production caller and
+# belongs to the separate authentication login, which also alone issues the
+# grants the runtime consumes to store sessions, FAST tokens and SCRAM
+# upgrades.
+require_literal "$user_capability_migration" 'CREATE FUNCTION northstar_user_change_password_stream' \
+  'migration 0108 is missing typed capability: northstar_user_change_password_stream'
+for capability in northstar_user_change_password_stream northstar_auth_grant_issue; do
+  require_manifest_workload "$capability" auth \
+    "authentication role allowlist is missing: $capability"
+done
+require_manifest_workload northstar_auth_grant_consume private \
+  'the authentication grant consumer must stay private'
 for capability in northstar_admin_command_create_session \
   northstar_admin_command_finish_session northstar_admin_command_complete_immediate_read \
   northstar_admin_command_begin_execution northstar_admin_command_renew_claim \
@@ -830,7 +853,7 @@ require_literal "$grant_apply" \
   'cluster_muc_delivery_handoffs' \
   'runtime handoff-history mutation revocation is missing'
 require_literal "$grant_apply" \
-  'REVOKE ALL PRIVILEGES ON FUNCTIONS FROM :"runtime_role", :"storage_role", :"command_role", :"backup_role" CASCADE;' \
+  'REVOKE ALL PRIVILEGES ON FUNCTIONS FROM :"runtime_role", :"storage_role", :"command_role", :"auth_role", :"backup_role" CASCADE;' \
   'future migrator functions must not default to runtime execution'
 require_literal "$grant_apply" \
   "relation.relname IN ('_sqlx_migrations','jid_identity_migrations')" \

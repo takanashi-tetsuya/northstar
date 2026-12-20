@@ -23,6 +23,7 @@ pub struct PostgresHttpLoginRepository {
     policy: HttpLoginPolicy,
     metrics: Arc<dyn LoginFailureMetrics>,
     issuance: auth::IssuanceEntropy,
+    issuer: northstar_auth_postgres::issuance::AuthIssuer,
 }
 
 impl PostgresHttpLoginRepository {
@@ -40,7 +41,19 @@ impl PostgresHttpLoginRepository {
             policy,
             metrics,
             issuance: auth::IssuanceEntropy::default(),
+            issuer: northstar_auth_postgres::issuance::AuthIssuer::same_connection(),
         }
+    }
+
+    /// Issues the API session and SCRAM upgrade grants of a REST login
+    /// (migration 0239) through `issuer`, in production the dedicated
+    /// `northstar_auth` pool.
+    pub fn with_auth_issuer(
+        mut self,
+        issuer: northstar_auth_postgres::issuance::AuthIssuer,
+    ) -> Self {
+        self.issuer = issuer;
+        self
     }
 
     /// Draws the API sessions this repository issues from `issuance` instead
@@ -335,7 +348,9 @@ impl HttpLoginRepository for PostgresHttpLoginRepository {
             return Ok(Outcome::LeaseLost);
         }
         let login_applied = match northstar_auth_postgres::users::apply_prepared_login_in_tx(
-            &mut tx, prepared,
+            &mut tx,
+            &self.issuer,
+            prepared,
         )
         .await
         {
@@ -370,6 +385,7 @@ impl HttpLoginRepository for PostgresHttpLoginRepository {
         let created_session = northstar_auth_postgres::users::create_api_session_in_tx(
             &mut tx,
             &self.issuance,
+            &self.issuer,
             user_id,
             auth_generation,
             self.policy.session_ttl_hours,

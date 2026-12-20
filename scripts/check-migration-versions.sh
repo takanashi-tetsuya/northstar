@@ -3887,6 +3887,43 @@ if [ "$(grep -c '^CREATE FUNCTION ' "$owner_session_binding_migration")" -ne 10 
 fi
 echo "migration 0238 binds the ten account owner REST capabilities to the API session bearer"
 
+# Migration 0239 moves the decision to issue authentication material to the
+# northstar_auth login: it issues one-time grants bound to a purpose, an
+# account, its generation and a material digest, and API session creation,
+# FAST issuance and SCRAM login upgrades consume a matching grant. The grant
+# table has no foreign key and issuance takes no row lock on users, so a
+# runtime transaction holding the account row cannot wait on the auth pool.
+auth_grant_migration="migrations/0239_auth_issuance_grants.sql"
+for required_fragment in \
+    'CREATE TABLE auth_issuance_grants (' \
+    "CHECK (purpose IN ('api_session', 'fast_token', 'scram_upgrade'))" \
+    'REVOKE ALL ON TABLE auth_issuance_grants FROM PUBLIC;' \
+    'FOR UPDATE SKIP LOCKED' \
+    "pg_catalog.clock_timestamp() + INTERVAL '60 seconds')" \
+    "issuance_grant, 'api_session', requested_user," \
+    "issuance_grant, 'fast_token', requested_user," \
+    "issuance_grant, 'scram_upgrade', requested_id," \
+    "pg_catalog.convert_to('northstar/scram-verifiers/v1', 'UTF8')" \
+    'DROP FUNCTION northstar_api_session_create(UUID, UUID, BIGINT, BYTEA, INTEGER, UUID);' \
+    'DROP FUNCTION northstar_fast_issue(UUID, UUID, UUID, TEXT, BYTEA, BYTEA, BIGINT, INTEGER, INTEGER, TIMESTAMPTZ, TIMESTAMPTZ);' \
+    'DROP FUNCTION northstar_user_apply_login(UUID, TEXT, BIGINT, BYTEA, INTEGER, BYTEA, BYTEA, BYTEA, INTEGER, BYTEA, BYTEA);' \
+    "'ALTER FUNCTION %I.%s SECURITY DEFINER SET search_path TO pg_catalog, %I, pg_temp'" \
+    "'REVOKE ALL ON FUNCTION %I.%s FROM PUBLIC'"
+do
+    if ! grep -Fq -- "$required_fragment" "$auth_grant_migration"; then
+        echo "migration 0239 is missing: $required_fragment" >&2
+        exit 1
+    fi
+done
+if [ "$(grep -c '^CREATE FUNCTION ' "$auth_grant_migration")" -ne 5 ] \
+    || [ "$(grep -c '^DROP FUNCTION ' "$auth_grant_migration")" -ne 3 ] \
+    || grep -q '^CREATE OR REPLACE FUNCTION ' "$auth_grant_migration" \
+    || grep -Eiq 'REFERENCES[[:space:]]+users|^[[:space:]]*GRANT\b' "$auth_grant_migration"; then
+    echo "migration 0239 must only add the authentication grant table and its five capabilities" >&2
+    exit 1
+fi
+echo "migration 0239 makes authentication material issuance consume northstar_auth grants"
+
 # Versions 0001-0013 form the published 0.1.0 baseline that predates the 0.2.0
 # development line. They are immutable: SQLx will reject changed content in an
 # existing database, and this repository-side manifest catches the same mistake

@@ -8,6 +8,7 @@ mod authority_sweep;
 mod bootstrap_admin;
 mod fast;
 mod invitation_issuer;
+mod issuance_grants;
 mod login_epochs;
 mod login_replay;
 mod omemo_recovery_capabilities;

@@ -74,6 +74,8 @@ impl Database {
             .await
             .unwrap();
         migrate_for_tests(&pool).await.unwrap();
+        // 0244: example.test actors are remote; PEP owners prove their stream.
+        crate::support::hosted_domain_recorded(&pool).await;
         Self {
             admin,
             pool,
@@ -469,6 +471,15 @@ async fn profile_explicit_audience_uses_to_and_none_groups_without_implicit_deli
         id: publisher.id,
         username: publisher.username.clone(),
         auth_generation: publisher.auth_generation,
+        stream_credential: Some(
+            northstar_pubsub_postgres::issue_test_stream_credential(
+                &database.pool,
+                publisher.id,
+                &format!("{}@example.test/test", publisher.username),
+            )
+            .await
+            .unwrap(),
+        ),
     };
     let mut config = northstar_pubsub_postgres::default_pep_node_config(VCARD4);
     config.access_model = "open".into();
@@ -542,6 +553,7 @@ async fn profile_explicit_audience_uses_to_and_none_groups_without_implicit_deli
             items: &[("profile", "<item id='profile'><vcard xmlns='urn:ietf:params:xml:ns:vcard-4.0'><fn><text>Test</text></fn></vcard></item>")],
             max_nodes: 10,
             max_storage_bytes: 1_000_000,
+            actor_credential: owner.stream_credential.as_ref(),
         },
         &render,
         true,
@@ -579,6 +591,7 @@ async fn profile_explicit_audience_uses_to_and_none_groups_without_implicit_deli
             items: &[("next", "<item id='next'><vcard xmlns='urn:ietf:params:xml:ns:vcard-4.0'><fn><text>Next</text></fn></vcard></item>")],
             max_nodes: 10,
             max_storage_bytes: 1_000_000,
+            actor_credential: owner.stream_credential.as_ref(),
         },
         &expired_audience,
         false,

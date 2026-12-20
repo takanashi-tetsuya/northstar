@@ -69,6 +69,7 @@ async fn start_waiting_publish<'a>(
                 options.as_ref(),
                 1_000_000,
                 &PubSubEventRenderer::new(DOMAIN),
+                None,
             )
             .await
         }
@@ -183,7 +184,8 @@ async fn forbidden_still_precedes_policy_under_the_lock() {
         set_affiliations(
             &pool,
             node.id,
-            &[(PUBLISHER.to_owned(), "publisher".to_owned())]
+            &[(PUBLISHER.to_owned(), "publisher".to_owned())],
+            None
         )
         .await
         .unwrap(),
@@ -229,6 +231,7 @@ async fn retract_after_persistence_disabled_is_not_persistent() {
             false,
             1_000_000,
             &PubSubEventRenderer::new(DOMAIN),
+            None,
         )
         .await
         .unwrap(),
@@ -248,6 +251,7 @@ async fn retract_after_persistence_disabled_is_not_persistent() {
                         node: &node.node,
                         item_ids: &[ITEM_ID.to_owned()],
                         force_notification: true,
+                        actor_credential: None,
                     }
                     .into(),
                 )
@@ -298,6 +302,7 @@ async fn owner_write_after_same_name_replacement_fails_closed() {
             owner,
             None,
             &NoopMutationOutboxRenderer,
+            None,
         )
         .await
         .unwrap(),
@@ -314,6 +319,7 @@ async fn owner_write_after_same_name_replacement_fails_closed() {
             false,
             1_000_000,
             &NoopMutationOutboxRenderer,
+            None,
         )
         .await
         .unwrap(),
@@ -334,6 +340,7 @@ async fn owner_write_after_same_name_replacement_fails_closed() {
                     node,
                     node_id,
                     redirect: Some("xmpp:other@example.test"),
+                    actor_credential: None,
                 }
                 .into(),
             )
@@ -350,6 +357,7 @@ async fn owner_write_after_same_name_replacement_fails_closed() {
                     node,
                     node_id,
                     observed_node: &preflight.node,
+                    actor_credential: None,
                 }
                 .into(),
             )
@@ -366,6 +374,7 @@ async fn owner_write_after_same_name_replacement_fails_closed() {
                     node,
                     node_id,
                     changes: &subscription_changes,
+                    actor_credential: None,
                 }
                 .into(),
             )
@@ -382,6 +391,7 @@ async fn owner_write_after_same_name_replacement_fails_closed() {
                     node,
                     node_id,
                     changes: &affiliation_changes,
+                    actor_credential: None,
                 }
                 .into(),
             )
@@ -398,6 +408,7 @@ async fn owner_write_after_same_name_replacement_fails_closed() {
                     node: &preflight.node,
                     expected: &expected,
                     config: &config,
+                    actor_credential: None,
                 }
                 .into(),
             )

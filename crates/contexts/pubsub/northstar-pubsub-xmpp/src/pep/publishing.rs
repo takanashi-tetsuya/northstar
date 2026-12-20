@@ -103,9 +103,10 @@ pub async fn pep_publish<S: PepSession>(
     pubsub: Node<'_, '_>,
     raw: &str,
 ) -> Result<String> {
-    let Some(user) = session.pep_account() else {
+    let Some(mut user) = session.pep_account() else {
         return Ok(iq_error(id, "not-authorized"));
     };
+    user.stream_credential = session.pep_actor_credential().await;
     let operations = pubsub
         .children()
         .filter(|node| node.is_element())
@@ -264,6 +265,7 @@ pub async fn pep_publish<S: PepSession>(
                 session.pep_profile_service(),
                 PepProfileWrite {
                     user_id: user.id,
+                    actor_credential: user.stream_credential.as_ref(),
                     auth_generation: user.auth_generation,
                     connection_id: session.pep_connection_id(),
                     node,
@@ -300,6 +302,7 @@ pub async fn pep_publish<S: PepSession>(
                 session.pep_profile_service(),
                 PepProfileWrite {
                     user_id: user.id,
+                    actor_credential: user.stream_credential.as_ref(),
                     auth_generation: user.auth_generation,
                     connection_id: session.pep_connection_id(),
                     node,
@@ -339,6 +342,7 @@ pub async fn pep_publish<S: PepSession>(
                 PepPublishItemsCommand::new(
                     PepPublishWrite {
                         user_id: user.id,
+                        actor_credential: user.stream_credential.as_ref(),
                         username: &user.username,
                         auth_generation: user.auth_generation,
                         connection_id: session.pep_connection_id(),

@@ -10,6 +10,7 @@ pub async fn publish_items(
     items: &[(String, String)],
     _can_replace_other_publishers: bool,
     max_storage_bytes_per_owner: i64,
+    actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
 ) -> Result<PublishItemsOutcome> {
     // Low-level DB fixtures seed retained items that need not be protocol publications.
     publish_items_with_policy(
@@ -21,6 +22,7 @@ pub async fn publish_items(
         max_storage_bytes_per_owner,
         &NoopMutationOutboxRenderer,
         PublishPolicyScope::Fixture,
+        actor_credential,
     )
     .await
 }
@@ -34,6 +36,7 @@ pub async fn publish_items_with_renderer(
     _can_replace_other_publishers: bool,
     max_storage_bytes_per_owner: i64,
     renderer: &dyn PubSubMutationOutboxRenderer,
+    actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
 ) -> Result<PublishItemsOutcome> {
     publish_items_with_options_and_renderer(
         pool,
@@ -43,10 +46,12 @@ pub async fn publish_items_with_renderer(
         None,
         max_storage_bytes_per_owner,
         renderer,
+        actor_credential,
     )
     .await
 }
 
+#[allow(clippy::too_many_arguments)]
 pub async fn publish_items_with_options_and_renderer(
     pool: &PgPool,
     node: &PubSubNode,
@@ -55,6 +60,7 @@ pub async fn publish_items_with_options_and_renderer(
     publish_options: Option<&PubSubNodeConfig>,
     max_storage_bytes_per_owner: i64,
     renderer: &dyn PubSubMutationOutboxRenderer,
+    actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
 ) -> Result<PublishItemsOutcome> {
     publish_items_with_policy(
         pool,
@@ -65,6 +71,7 @@ pub async fn publish_items_with_options_and_renderer(
         max_storage_bytes_per_owner,
         renderer,
         PublishPolicyScope::Existing,
+        actor_credential,
     )
     .await
 }
@@ -86,6 +93,7 @@ async fn publish_items_with_policy(
     max_storage_bytes_per_owner: i64,
     renderer: &dyn PubSubMutationOutboxRenderer,
     policy: PublishPolicyScope<'_>,
+    actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
 ) -> Result<PublishItemsOutcome> {
     let publisher_jid = northstar_xmpp_types::jid::canonical_bare_key(publisher_jid)?;
     let mut transaction = begin_bounded_pubsub_mutation(pool).await?;
@@ -99,6 +107,7 @@ async fn publish_items_with_policy(
         max_storage_bytes_per_owner,
         renderer,
         policy,
+        actor_credential,
     )
     .await?;
     if outcome == PublishItemsOutcome::Published {
@@ -130,6 +139,7 @@ pub(super) async fn publish_items_in_transaction(
     max_storage_bytes_per_owner: i64,
     renderer: &dyn PubSubMutationOutboxRenderer,
     policy: PublishPolicyScope<'_>,
+    actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
 ) -> Result<PublishItemsOutcome> {
     super::node::lock_collection_graph(transaction).await?;
     // Subscription, collection and configuration mutations all lock their
@@ -203,13 +213,16 @@ pub(super) async fn publish_items_in_transaction(
     // The creator is charged only for their own items, so publishers on an
     // open node cannot lock the creator out of their own nodes.
     let published: Option<bool> =
-        sqlx::query_scalar("SELECT northstar_pubsub_items_publish($1, $2, $3, $4, $5, $6)")
+        sqlx::query_scalar("SELECT northstar_pubsub_items_publish($1, $2, $3, $4, $5, $6,$7)")
             .bind(fresh.id)
             .bind(publisher_jid)
             .bind(&item_ids)
             .bind(&payloads)
             .bind(max_storage_bytes_per_owner)
             .bind(event_time)
+            .bind(northstar_pubsub_core::presented_credential(
+                actor_credential,
+            ))
             .fetch_one(&mut **transaction)
             .await?;
     match published {
@@ -271,6 +284,7 @@ pub async fn retract_items(
     item_ids: &[String],
     publisher_jid: &str,
     _can_retract_other_publishers: bool,
+    actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
 ) -> Result<RetractItemsOutcome> {
     retract_items_with_renderer(
         pool,
@@ -279,6 +293,7 @@ pub async fn retract_items(
         publisher_jid,
         false,
         &NoopMutationOutboxRenderer,
+        actor_credential,
     )
     .await
 }
@@ -290,6 +305,7 @@ pub async fn retract_items_with_renderer(
     publisher_jid: &str,
     force_notification: bool,
     renderer: &dyn PubSubMutationOutboxRenderer,
+    actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
 ) -> Result<RetractItemsOutcome> {
     let publisher_jid = northstar_xmpp_types::jid::canonical_bare_key(publisher_jid)?;
     let mut transaction = begin_bounded_pubsub_mutation(pool).await?;
@@ -347,11 +363,14 @@ pub async fn retract_items_with_renderer(
     };
     if !item_ids.is_empty() {
         let retracted: Option<bool> =
-            sqlx::query_scalar("SELECT northstar_pubsub_items_retract($1, $2, $3, $4)")
+            sqlx::query_scalar("SELECT northstar_pubsub_items_retract($1, $2, $3, $4,$5)")
                 .bind(node_id)
                 .bind(&publisher_jid)
                 .bind(item_ids)
                 .bind(event_time)
+                .bind(northstar_pubsub_core::presented_credential(
+                    actor_credential,
+                ))
                 .fetch_one(&mut *transaction)
                 .await?;
         anyhow::ensure!(

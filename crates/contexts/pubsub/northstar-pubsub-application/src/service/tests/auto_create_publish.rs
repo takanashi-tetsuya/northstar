@@ -72,6 +72,7 @@ impl PubSubNodeMutationRepository for PublishRepository {
         node_id: Uuid,
         requester: &str,
         redirect: Option<&str>,
+        _actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
     ) -> Result<OwnerMutationOutcome> {
         self.record_owner_write("delete", node_id, requester);
         assert_eq!(redirect, Some("xmpp:new@example.test"));
@@ -84,6 +85,7 @@ impl PubSubNodeMutationRepository for PublishRepository {
         requester: &str,
         expected: &PubSubNodeConfig,
         config: &PubSubNodeConfig,
+        _actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
     ) -> Result<PubSubConfigOutcome> {
         self.record_owner_write("configure", node.id, requester);
         assert_eq!(node.node, NODE);
@@ -93,11 +95,11 @@ impl PubSubNodeMutationRepository for PublishRepository {
     }
 
     unexpected_calls! {
-        fn create_node(_node: &str, _creator: &str, _config: &PubSubNodeConfig, _limit: i64)
+        fn create_node(_node: &str, _creator: &str, _config: &PubSubNodeConfig, _limit: i64, _actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>)
             -> CreateNodeOutcome;
-        fn associate_collection_child(_collection: &PubSubNode, _child: &PubSubNode, _requester: &str)
+        fn associate_collection_child(_collection: &PubSubNode, _child: &PubSubNode, _requester: &str, _actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>)
             -> northstar_pubsub_core::CollectionUpdateOutcome;
-        fn dissociate_collection_child(_collection: &PubSubNode, _child: &PubSubNode, _requester: &str)
+        fn dissociate_collection_child(_collection: &PubSubNode, _child: &PubSubNode, _requester: &str, _actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>)
             -> northstar_pubsub_core::CollectionUpdateOutcome;
     }
 }
@@ -126,6 +128,7 @@ impl PubSubItemMutationRepository for PublishRepository {
         max_nodes_per_owner: i64,
         items: &[(String, String)],
         max_storage_bytes_per_owner: i64,
+        _actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
     ) -> Result<AutoCreatePublishOutcome> {
         assert_eq!(node, NODE);
         assert_eq!(publisher_jid, PUBLISHER);
@@ -147,6 +150,7 @@ impl PubSubItemMutationRepository for PublishRepository {
         items: &[(String, String)],
         publish_options: Option<&PubSubNodeConfig>,
         max_storage_bytes_per_owner: i64,
+        _actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
     ) -> Result<PublishItemsOutcome> {
         assert_eq!(node.id, self.reloaded.as_ref().unwrap().id);
         assert_eq!(publisher_jid, PUBLISHER);
@@ -161,13 +165,14 @@ impl PubSubItemMutationRepository for PublishRepository {
         &self,
         node_id: Uuid,
         requester: &str,
+        _actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
     ) -> Result<OwnerMutationOutcome> {
         self.record_owner_write("purge", node_id, requester);
         Ok(OwnerMutationOutcome::NotFound)
     }
 
     unexpected_calls! {
-        fn retract_items(_node_id: Uuid, _item_ids: &[String], _publisher: &str, _notify: bool) -> RetractItemsOutcome;
+        fn retract_items(_node_id: Uuid, _item_ids: &[String], _publisher: &str, _notify: bool, _actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>) -> RetractItemsOutcome;
     }
 }
 
@@ -191,6 +196,7 @@ impl PubSubSubscriptionMutationRepository for PublishRepository {
         requester: &str,
         changes: &[(String, String, Option<String>)],
         _time: &PubSubTimeSources,
+        _actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
     ) -> Result<SetSubscriptionsOutcome> {
         self.record_owner_write("subscriptions", node_id, requester);
         assert_eq!(changes.len(), 1);
@@ -199,13 +205,13 @@ impl PubSubSubscriptionMutationRepository for PublishRepository {
     }
 
     unexpected_calls! {
-        fn update_subscription_options_checked(_node_id: PubSubNodeId, _requester: &PubSubBareJid, _subscriber: &PubSubAddress, _subid: &str, _patch: &SubscriptionOptionsPatch)
+        fn update_subscription_options_checked(_node_id: PubSubNodeId, _requester: &PubSubBareJid, _subscriber: &PubSubAddress, _subid: &str, _patch: &SubscriptionOptionsPatch, _actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>)
             -> SubscriptionOptionsOutcome;
-        fn subscribe_checked(_node_id: PubSubNodeId, _requester: &PubSubBareJid, _subscriber: &PubSubAddress, _max: i64, _patch: Option<&SubscriptionOptionsPatch>, _subid: &str, _time: &PubSubTimeSources)
+        fn subscribe_checked(_node_id: PubSubNodeId, _requester: &PubSubBareJid, _subscriber: &PubSubAddress, _max: i64, _patch: Option<&SubscriptionOptionsPatch>, _subid: &str, _time: &PubSubTimeSources, _actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>)
             -> PubSubSubscribeOutcome;
-        fn unsubscribe_checked(_node_id: PubSubNodeId, _requester: &PubSubBareJid, _subscriber: &PubSubAddress, _subid: RequestedSubId<'_>, _time: &PubSubTimeSources)
+        fn unsubscribe_checked(_node_id: PubSubNodeId, _requester: &PubSubBareJid, _subscriber: &PubSubAddress, _subid: RequestedSubId<'_>, _time: &PubSubTimeSources, _actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>)
             -> PubSubUnsubscribeOutcome;
-        fn resolve_pending_subscription(_node_id: Uuid, _requester: &str, _subscriber: &str, _subid: &str, _allow: bool, _time: &PubSubTimeSources)
+        fn resolve_pending_subscription(_node_id: Uuid, _requester: &str, _subscriber: &str, _subid: &str, _allow: bool, _time: &PubSubTimeSources, _actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>)
             -> SubscriptionAuthorizationOutcome;
     }
 }
@@ -224,6 +230,7 @@ impl PubSubAffiliationMutationRepository for PublishRepository {
         node_id: Uuid,
         requester: &str,
         changes: &[(String, String)],
+        _actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
     ) -> Result<SetAffiliationsOutcome> {
         self.record_owner_write("affiliations", node_id, requester);
         assert_eq!(changes.len(), 1);
@@ -265,6 +272,7 @@ async fn publish(repository: PublishRepository) -> (PubSubPublishOutcome, Vec<&'
             publish_options: Some(&PubSubNodeConfig::default()),
             max_nodes_per_owner: 20,
             max_storage_bytes_per_owner: 1_000,
+            actor_credential: None,
         }))
         .await
         .unwrap();
@@ -413,30 +421,35 @@ async fn owner_commands_use_preflight_identity_without_a_second_lookup() {
         node: NODE,
         node_id,
         redirect: Some("xmpp:new@example.test"),
+        actor_credential: None,
     };
     let purge = PubSubPurgeNodeWrite {
         requester: PUBLISHER,
         node: NODE,
         node_id,
         observed_node: &node,
+        actor_credential: None,
     };
     let configure = PubSubConfigureNodeWrite {
         requester: PUBLISHER,
         node: &node,
         expected: &expected,
         config: &config,
+        actor_credential: None,
     };
     let subscriptions = PubSubSetSubscriptionsWrite {
         requester: PUBLISHER,
         node: NODE,
         node_id,
         changes: &subscriptions,
+        actor_credential: None,
     };
     let affiliations = PubSubSetAffiliationsWrite {
         requester: PUBLISHER,
         node: NODE,
         node_id,
         changes: &affiliations,
+        actor_credential: None,
     };
     assert_eq!(
         service

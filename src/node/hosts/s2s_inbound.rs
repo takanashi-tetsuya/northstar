@@ -130,7 +130,7 @@ impl InboundHost for ServerNode {
         from: &str,
         root: Node<'_, '_>,
     ) -> Result<()> {
-        northstar_pubsub_xmpp::pubsub::handle_authorization_response(self, from, root).await
+        northstar_pubsub_xmpp::pubsub::handle_authorization_response(self, from, root, None).await
     }
 
     async fn route_inbound_message(
@@ -266,7 +266,8 @@ impl InboundHost for ServerNode {
         kind: &str,
         child: Node<'_, '_>,
     ) -> Result<PubSubReply> {
-        northstar_pubsub_xmpp::pubsub::handle_request(self, from, kind, child)
+        // A remote actor presents no stream credential (migration 0244).
+        northstar_pubsub_xmpp::pubsub::handle_request(self, from, kind, child, None)
             .await
             .map(inbound_pubsub_reply)
     }

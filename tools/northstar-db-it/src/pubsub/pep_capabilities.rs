@@ -32,16 +32,20 @@ async fn create_node(
     access_model: &str,
     max_items: i32,
     persist_items: bool,
+    credential: Option<&str>,
 ) -> Option<bool> {
-    sqlx::query_scalar("SELECT northstar_pep_node_create($1,$2,$3,$4,$5,'on_sub',TRUE,'{}','{}')")
-        .bind(owner)
-        .bind(node)
-        .bind(access_model)
-        .bind(max_items)
-        .bind(persist_items)
-        .fetch_one(&mut *connection)
-        .await
-        .unwrap()
+    sqlx::query_scalar(
+        "SELECT northstar_pep_node_create($1,$2,$3,$4,$5,'on_sub',TRUE,'{}','{}',$6)",
+    )
+    .bind(owner)
+    .bind(node)
+    .bind(access_model)
+    .bind(max_items)
+    .bind(persist_items)
+    .bind(credential)
+    .fetch_one(&mut *connection)
+    .await
+    .unwrap()
 }
 
 async fn publish(
@@ -49,13 +53,15 @@ async fn publish(
     owner: Uuid,
     node: &str,
     items: &[(&str, &str)],
+    credential: Option<&str>,
 ) -> Option<bool> {
     let (ids, payloads): (Vec<&str>, Vec<&str>) = items.iter().copied().unzip();
-    sqlx::query_scalar("SELECT northstar_pep_items_publish($1,$2,$3,$4)")
+    sqlx::query_scalar("SELECT northstar_pep_items_publish($1,$2,$3,$4,$5)")
         .bind(owner)
         .bind(node)
         .bind(&ids)
         .bind(&payloads)
+        .bind(credential)
         .fetch_one(&mut *connection)
         .await
         .unwrap()
@@ -79,13 +85,15 @@ async fn subscribe(
     jid: &str,
     subid: &str,
     account: Option<Uuid>,
+    credential: Option<&str>,
 ) -> Option<bool> {
-    sqlx::query_scalar("SELECT northstar_pep_subscription_insert($1,$2,$3,$4,$5)")
+    sqlx::query_scalar("SELECT northstar_pep_subscription_insert($1,$2,$3,$4,$5,$6)")
         .bind(owner)
         .bind(node)
         .bind(jid)
         .bind(subid)
         .bind(account)
+        .bind(credential)
         .fetch_one(&mut *connection)
         .await
         .unwrap()
@@ -97,41 +105,79 @@ async fn pep_items_follow_the_node_configuration_of_an_enabled_owner() {
     let pool = crate::support::operation_mutation_pool().await;
     let mut transaction = pool.begin().await.unwrap();
     let tx = &mut *transaction;
-    let (owner, _) = account(tx, "pep-cap-owner", false).await;
+    let (owner, owner_name) = account(tx, "pep-cap-owner", false).await;
+    let owner_credential =
+        crate::support::stream_credential_in(tx, owner, &format!("{owner_name}@{DOMAIN}/pep"))
+            .await;
     let (disabled, _) = account(tx, "pep-cap-disabled", true).await;
 
     assert_eq!(
-        create_node(tx, owner, "kept", "open", 2, true).await,
+        create_node(tx, owner, "kept", "open", 2, true, Some(&owner_credential)).await,
         Some(true)
     );
     assert_eq!(
-        create_node(tx, owner, "kept", "open", 2, true).await,
+        create_node(tx, owner, "kept", "open", 2, true, Some(&owner_credential)).await,
         Some(false)
     );
     assert_eq!(
-        create_node(tx, owner, "bad", "everyone", 2, true).await,
+        create_node(
+            tx,
+            owner,
+            "bad",
+            "everyone",
+            2,
+            true,
+            Some(&owner_credential)
+        )
+        .await,
         None
     );
-    assert_eq!(create_node(tx, owner, "bad", "open", 101, true).await, None);
     assert_eq!(
-        create_node(tx, disabled, "kept", "open", 2, true).await,
-        Some(false)
+        create_node(tx, owner, "bad", "open", 101, true, Some(&owner_credential)).await,
+        None
     );
+    // 0244: a disabled account has no live stream, so nothing proves it.
+    crate::support::assert_refused_in(
+        tx,
+        sqlx::query_scalar(
+            "SELECT northstar_pep_node_create($1,'kept','open',2,TRUE,'on_sub',TRUE,'{}','{}',NULL)",
+        )
+        .bind(disabled),
+    )
+    .await;
+    // Another account's credential does not prove the owner.
+    crate::support::assert_refused_in(
+        tx,
+        sqlx::query_scalar(
+            "SELECT northstar_pep_node_create($1,'kept','open',2,TRUE,'on_sub',TRUE,'{}','{}',$2)",
+        )
+        .bind(disabled)
+        .bind(&owner_credential),
+    )
+    .await;
 
     // A publish keeps only the node's item limit of newest items.
     assert_eq!(
-        publish(tx, owner, "kept", &[("a", "1"), ("b", "2"), ("c", "3")]).await,
+        publish(
+            tx,
+            owner,
+            "kept",
+            &[("a", "1"), ("b", "2"), ("c", "3")],
+            Some(&owner_credential)
+        )
+        .await,
         Some(true)
     );
     assert_eq!(stored_items(tx, owner, "kept").await, ["b", "c"]);
     assert_eq!(
-        publish(tx, owner, "missing", &[("a", "1")]).await,
+        publish(tx, owner, "missing", &[("a", "1")], Some(&owner_credential)).await,
         Some(false)
     );
     let mismatched: Option<bool> = sqlx::query_scalar(
-        "SELECT northstar_pep_items_publish($1,'kept',ARRAY['a','b'],ARRAY['1'])",
+        "SELECT northstar_pep_items_publish($1,'kept',ARRAY['a','b'],ARRAY['1'],$2)",
     )
     .bind(owner)
+    .bind(&owner_credential)
     .fetch_one(&mut *tx)
     .await
     .unwrap();
@@ -139,25 +185,45 @@ async fn pep_items_follow_the_node_configuration_of_an_enabled_owner() {
 
     // A node that does not persist items stores none.
     assert_eq!(
-        create_node(tx, owner, "transient", "open", 10, false).await,
+        create_node(
+            tx,
+            owner,
+            "transient",
+            "open",
+            10,
+            false,
+            Some(&owner_credential)
+        )
+        .await,
         Some(true)
     );
     assert_eq!(
-        publish(tx, owner, "transient", &[("a", "1")]).await,
+        publish(
+            tx,
+            owner,
+            "transient",
+            &[("a", "1")],
+            Some(&owner_credential)
+        )
+        .await,
         Some(true)
     );
     assert!(stored_items(tx, owner, "transient").await.is_empty());
 
     // Reconfiguring trims to the new limit, and to nothing when items are no
     // longer persisted.
-    assert_eq!(publish(tx, owner, "kept", &[("d", "4")]).await, Some(true));
+    assert_eq!(
+        publish(tx, owner, "kept", &[("d", "4")], Some(&owner_credential)).await,
+        Some(true)
+    );
     let configure =
-        "SELECT northstar_pep_node_configure($1,$2,'open',$3,$4,'on_sub',TRUE,'{}','{}')";
+        "SELECT northstar_pep_node_configure($1,$2,'open',$3,$4,'on_sub',TRUE,'{}','{}',$5)";
     let configured: Option<bool> = sqlx::query_scalar(configure)
         .bind(owner)
         .bind("kept")
         .bind(1)
         .bind(true)
+        .bind(&owner_credential)
         .fetch_one(&mut *tx)
         .await
         .unwrap();
@@ -168,6 +234,7 @@ async fn pep_items_follow_the_node_configuration_of_an_enabled_owner() {
         .bind("kept")
         .bind(5)
         .bind(false)
+        .bind(&owner_credential)
         .fetch_one(&mut *tx)
         .await
         .unwrap();
@@ -178,36 +245,37 @@ async fn pep_items_follow_the_node_configuration_of_an_enabled_owner() {
         .execute(&mut *tx)
         .await
         .unwrap();
-    let configured: Option<bool> = sqlx::query_scalar(configure)
-        .bind(owner)
-        .bind("kept")
-        .bind(5)
-        .bind(true)
-        .fetch_one(&mut *tx)
-        .await
-        .unwrap();
-    assert_eq!(
-        configured,
-        Some(false),
-        "a disabled owner's node is not reconfigured"
-    );
-    assert_eq!(
-        publish(tx, owner, "transient", &[("a", "1")]).await,
-        Some(false)
-    );
-    let replaced: Option<bool> = sqlx::query_scalar(
-        "SELECT northstar_pep_items_replace($1,'kept','open',5,TRUE,'on_sub',TRUE,'{}','{}',
-             ARRAY['x'],ARRAY['y'])",
+    // Disabling the owner invalidates its stream credential (0240), so the
+    // node is neither reconfigured nor published to nor replaced.
+    crate::support::assert_refused_in(
+        tx,
+        sqlx::query_scalar(configure)
+            .bind(owner)
+            .bind("kept")
+            .bind(5)
+            .bind(true)
+            .bind(&owner_credential),
     )
-    .bind(owner)
-    .fetch_one(&mut *tx)
-    .await
-    .unwrap();
-    assert_eq!(
-        replaced,
-        Some(false),
-        "a disabled owner's items are not replaced"
-    );
+    .await;
+    crate::support::assert_refused_in(
+        tx,
+        sqlx::query_scalar(
+            "SELECT northstar_pep_items_publish($1,'transient',ARRAY['a'],ARRAY['1'],$2)",
+        )
+        .bind(owner)
+        .bind(&owner_credential),
+    )
+    .await;
+    crate::support::assert_refused_in(
+        tx,
+        sqlx::query_scalar(
+            "SELECT northstar_pep_items_replace($1,'kept','open',5,TRUE,'on_sub',TRUE,'{}','{}',
+                 ARRAY['x'],ARRAY['y'],$2)",
+        )
+        .bind(owner)
+        .bind(&owner_credential),
+    )
+    .await;
     transaction.rollback().await.unwrap();
 }
 
@@ -217,41 +285,67 @@ async fn pep_subscriptions_bind_only_the_matching_enabled_account() {
     let pool = crate::support::operation_mutation_pool().await;
     let mut transaction = pool.begin().await.unwrap();
     let tx = &mut *transaction;
-    let (owner, _) = account(tx, "pep-sub-owner", false).await;
+    let (owner, owner_name) = account(tx, "pep-sub-owner", false).await;
+    let owner_credential =
+        crate::support::stream_credential_in(tx, owner, &format!("{owner_name}@{DOMAIN}/pep"))
+            .await;
     let (subscriber, subscriber_name) = account(tx, "pep-sub-reader", false).await;
     let (disabled, disabled_name) = account(tx, "pep-sub-disabled", true).await;
     assert_eq!(
-        create_node(tx, owner, "feed", "open", 10, true).await,
+        create_node(tx, owner, "feed", "open", 10, true, Some(&owner_credential)).await,
         Some(true)
     );
     let subscriber_jid = format!("{subscriber_name}@{DOMAIN}/phone");
+    let subscriber_credential =
+        crate::support::stream_credential_in(tx, subscriber, &subscriber_jid).await;
+    let insert = "SELECT northstar_pep_subscription_insert($1,$2,$3,$4,$5,$6)";
 
-    assert_eq!(
-        subscribe(
-            tx,
-            owner,
-            "feed",
-            "stranger@local.test",
-            "s0",
-            Some(subscriber)
-        )
-        .await,
-        Some(false),
-        "a subscription is not bound to another account"
-    );
-    assert_eq!(
-        subscribe(
-            tx,
-            owner,
-            "feed",
-            &format!("{disabled_name}@{DOMAIN}"),
-            "s1",
-            Some(disabled)
-        )
-        .await,
-        Some(false),
-        "a subscription is not bound to a disabled account"
-    );
+    // 0244: the subscriber's own stream proves the account and its bare JID.
+    crate::support::assert_refused_in(
+        tx,
+        sqlx::query_scalar(insert)
+            .bind(owner)
+            .bind("feed")
+            .bind("stranger@local.test")
+            .bind("s0")
+            .bind(subscriber)
+            .bind(&subscriber_credential),
+    )
+    .await;
+    crate::support::assert_refused_in(
+        tx,
+        sqlx::query_scalar(insert)
+            .bind(owner)
+            .bind("feed")
+            .bind(format!("{disabled_name}@{DOMAIN}"))
+            .bind("s1")
+            .bind(disabled)
+            .bind(Option::<String>::None),
+    )
+    .await;
+    crate::support::assert_refused_in(
+        tx,
+        sqlx::query_scalar(insert)
+            .bind(owner)
+            .bind("feed")
+            .bind(&subscriber_jid)
+            .bind("s1")
+            .bind(subscriber)
+            .bind(&owner_credential),
+    )
+    .await;
+    // A hosted subscriber without its account is never stored unbound.
+    crate::support::assert_refused_in(
+        tx,
+        sqlx::query_scalar(insert)
+            .bind(owner)
+            .bind("feed")
+            .bind(&subscriber_jid)
+            .bind("s1")
+            .bind(Option::<Uuid>::None)
+            .bind(Option::<String>::None),
+    )
+    .await;
     assert_eq!(
         subscribe(
             tx,
@@ -259,34 +353,51 @@ async fn pep_subscriptions_bind_only_the_matching_enabled_account() {
             "missing",
             &subscriber_jid,
             "s2",
-            Some(subscriber)
+            Some(subscriber),
+            Some(&subscriber_credential)
         )
         .await,
         Some(false)
     );
     assert_eq!(
-        subscribe(tx, owner, "feed", &subscriber_jid, "", None).await,
+        subscribe(tx, owner, "feed", &subscriber_jid, "", None, None).await,
         None
     );
 
-    // An unbound row is bound once, to the matching account only.
-    assert_eq!(
-        subscribe(tx, owner, "feed", &subscriber_jid, "s3", None).await,
-        Some(true)
-    );
-    let bind = "SELECT northstar_pep_subscription_bind($1,'feed',$2,$3)";
-    let wrong: Option<bool> = sqlx::query_scalar(bind)
-        .bind(owner)
-        .bind(&subscriber_jid)
-        .bind(owner)
-        .fetch_one(&mut *tx)
-        .await
-        .unwrap();
-    assert_eq!(wrong, Some(false));
+    // An unbound row left by an earlier release is bound once, to the
+    // matching account proven by its own stream only.
+    sqlx::query(
+        "INSERT INTO pep_subscriptions(owner_id,node,subscriber_jid,subid) VALUES($1,'feed',$2,'s3')",
+    )
+    .bind(owner)
+    .bind(&subscriber_jid)
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    let bind = "SELECT northstar_pep_subscription_bind($1,'feed',$2,$3,$4)";
+    crate::support::assert_refused_in(
+        tx,
+        sqlx::query_scalar(bind)
+            .bind(owner)
+            .bind(&subscriber_jid)
+            .bind(owner)
+            .bind(&owner_credential),
+    )
+    .await;
+    crate::support::assert_refused_in(
+        tx,
+        sqlx::query_scalar(bind)
+            .bind(owner)
+            .bind(&subscriber_jid)
+            .bind(subscriber)
+            .bind(Option::<String>::None),
+    )
+    .await;
     let bound: Option<bool> = sqlx::query_scalar(bind)
         .bind(owner)
         .bind(&subscriber_jid)
         .bind(subscriber)
+        .bind(&subscriber_credential)
         .fetch_one(&mut *tx)
         .await
         .unwrap();
@@ -295,6 +406,7 @@ async fn pep_subscriptions_bind_only_the_matching_enabled_account() {
         .bind(owner)
         .bind(&subscriber_jid)
         .bind(subscriber)
+        .bind(&subscriber_credential)
         .fetch_one(&mut *tx)
         .await
         .unwrap();
@@ -311,13 +423,14 @@ async fn pep_subscriptions_bind_only_the_matching_enabled_account() {
     .await
     .unwrap();
     assert_eq!(
-        subscribe(tx, owner, "feed", "late@remote.test", "late", None).await,
+        subscribe(tx, owner, "feed", "late@remote.test", "late", None, None).await,
         Some(false)
     );
     let deleted: Option<bool> =
-        sqlx::query_scalar("SELECT northstar_pep_subscription_delete($1,'feed',$2,'other')")
+        sqlx::query_scalar("SELECT northstar_pep_subscription_delete($1,'feed',$2,'other',$3)")
             .bind(owner)
             .bind(&subscriber_jid)
+            .bind(&subscriber_credential)
             .fetch_one(&mut *tx)
             .await
             .unwrap();
@@ -335,7 +448,10 @@ async fn pep_roster_cancellation_removes_only_subscriptions_the_roster_no_longer
     let pool = crate::support::operation_mutation_pool().await;
     let mut transaction = pool.begin().await.unwrap();
     let tx = &mut *transaction;
-    let (owner, _) = account(tx, "pep-roster-owner", false).await;
+    let (owner, owner_name) = account(tx, "pep-roster-owner", false).await;
+    let owner_credential =
+        crate::support::stream_credential_in(tx, owner, &format!("{owner_name}@{DOMAIN}/pep"))
+            .await;
     let contact = "friend@remote.test";
     for (node, access_model) in [
         ("open-node", "open"),
@@ -343,7 +459,16 @@ async fn pep_roster_cancellation_removes_only_subscriptions_the_roster_no_longer
         ("roster-node", "roster"),
     ] {
         assert_eq!(
-            create_node(tx, owner, node, access_model, 10, true).await,
+            create_node(
+                tx,
+                owner,
+                node,
+                access_model,
+                10,
+                true,
+                Some(&owner_credential)
+            )
+            .await,
             Some(true)
         );
         assert_eq!(
@@ -353,6 +478,7 @@ async fn pep_roster_cancellation_removes_only_subscriptions_the_roster_no_longer
                 node,
                 &format!("{contact}/a"),
                 &format!("{node}-sub"),
+                None,
                 None
             )
             .await,
@@ -411,9 +537,24 @@ async fn pep_roster_cancellation_removes_only_subscriptions_the_roster_no_longer
 async fn pep_subscription_insert_waits_for_a_concurrent_insert_into_the_same_node() {
     let pool = crate::support::operation_mutation_pool().await;
     let mut setup = pool.acquire().await.unwrap();
-    let (owner, _) = account(&mut setup, "pep-race", false).await;
+    let (owner, owner_name) = account(&mut setup, "pep-race", false).await;
+    let owner_credential = crate::support::stream_credential_in(
+        &mut setup,
+        owner,
+        &format!("{owner_name}@{DOMAIN}/pep"),
+    )
+    .await;
     assert_eq!(
-        create_node(&mut setup, owner, "urn:race", "presence", 10, true).await,
+        create_node(
+            &mut setup,
+            owner,
+            "urn:race",
+            "presence",
+            10,
+            true,
+            Some(&owner_credential)
+        )
+        .await,
         Some(true)
     );
     drop(setup);
@@ -424,8 +565,9 @@ async fn pep_subscription_insert_waits_for_a_concurrent_insert_into_the_same_nod
             &mut first,
             owner,
             "urn:race",
-            &format!("a@{DOMAIN}/r"),
+            "a@remote.test/r",
             "sub-a",
+            None,
             None
         )
         .await,
@@ -437,11 +579,11 @@ async fn pep_subscription_insert_waits_for_a_concurrent_insert_into_the_same_nod
         .await
         .unwrap();
     let error = sqlx::query_scalar::<_, Option<bool>>(
-        "SELECT northstar_pep_subscription_insert($1,$2,$3,$4,NULL)",
+        "SELECT northstar_pep_subscription_insert($1,$2,$3,$4,NULL,NULL)",
     )
     .bind(owner)
     .bind("urn:race")
-    .bind(format!("b@{DOMAIN}/r"))
+    .bind("b@remote.test/r")
     .bind("sub-b")
     .fetch_one(&mut *second)
     .await

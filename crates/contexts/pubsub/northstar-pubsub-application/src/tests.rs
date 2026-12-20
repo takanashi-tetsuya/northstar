@@ -37,6 +37,7 @@ fn legacy_bookmark_command_requires_valid_owner() {
         id: Uuid::new_v4(),
         username: "owner".to_owned(),
         auth_generation: 1,
+        stream_credential: None,
     };
     let mut items = [];
     let valid = PepCommitLegacyBookmarksCommand {
@@ -56,6 +57,7 @@ fn legacy_bookmark_command_requires_valid_owner() {
         id: Uuid::nil(),
         username: "owner".to_owned(),
         auth_generation: 1,
+        stream_credential: None,
     };
     assert!(
         validate_pep_commit_legacy_bookmarks_command(&PepCommitLegacyBookmarksCommand {
@@ -72,6 +74,7 @@ fn pep_create_command_selects_node_policy_and_rejects_invalid_quota() {
         id: Uuid::new_v4(),
         username: "owner".to_owned(),
         auth_generation: 7,
+        stream_credential: None,
     };
     let command = PepCreateNodeCommand::new(&owner, "urn:xmpp:bookmarks:1", 10);
     assert!(validate_pep_create_node_command(&command).is_ok());
@@ -103,6 +106,7 @@ fn pep_unsubscribe_batch_command_requires_changes() {
         id: Uuid::new_v4(),
         username: "owner".to_owned(),
         auth_generation: 1,
+        stream_credential: None,
     };
     let changes = [("reader@example.test/phone".to_owned(), None)];
     let valid = PepUnsubscribeBatchCommand {
@@ -153,6 +157,7 @@ fn subscription_authorization_rejects_empty_command_fields() {
         subscriber_jid: "reader@example.test/phone",
         echoed_subid: None,
         allow: true,
+        actor_credential: None,
     };
     assert!(validate_pubsub_authorize_subscription_command(&valid).is_ok());
     for invalid in [
@@ -215,6 +220,7 @@ fn collection_edge_command_requires_named_child_and_requester() {
         collection: &collection,
         child: "child",
         operation: PubSubCollectionEdgeOperation::Associate,
+        actor_credential: None,
     };
     assert!(validate_pubsub_collection_edge_command(&valid).is_ok());
     for invalid in [
@@ -260,6 +266,7 @@ fn subscription_options_update_requires_a_snapshot_subid() {
         subscriber_jid: "owner@example.test/phone",
         expected_subid: "current",
         patch: &patch,
+        actor_credential: None,
     };
     assert!(validate_pubsub_update_subscription_options_command(&valid).is_ok());
     assert!(validate_pubsub_update_subscription_options_command(
@@ -280,6 +287,7 @@ fn pubsub_publish_validation() {
         publish_options: None,
         max_storage_bytes_per_owner: 1024,
         max_nodes_per_owner: 10,
+        actor_credential: None,
     };
     let cmd = PubSubPublishCommand::from(write);
     assert!(validate_pubsub_publish_command(&cmd).is_ok());
@@ -291,6 +299,7 @@ fn pubsub_publish_validation() {
         publish_options: None,
         max_storage_bytes_per_owner: 1024,
         max_nodes_per_owner: 10,
+        actor_credential: None,
     };
     assert!(validate_pubsub_publish_command(&PubSubPublishCommand::from(invalid_write)).is_err());
 }
@@ -303,6 +312,7 @@ fn pubsub_subscribe_validation() {
         node: "princely_musings",
         options: None,
         max_subscriptions: 100,
+        actor_credential: None,
     };
     assert!(validate_pubsub_subscribe_command(&PubSubSubscribeCommand::from(write)).is_ok());
 
@@ -312,6 +322,7 @@ fn pubsub_subscribe_validation() {
         node: "node",
         options: None,
         max_subscriptions: 100,
+        actor_credential: None,
     };
     assert!(validate_pubsub_subscribe_command(&PubSubSubscribeCommand::from(invalid)).is_err());
 }
@@ -322,6 +333,7 @@ fn pep_retract_and_delete_validation() {
         id: Uuid::new_v4(),
         username: "romeo".to_string(),
         auth_generation: 1,
+        stream_credential: None,
     };
     let item_ids = vec!["item1".to_string()];
     let retract = PepRetractWrite {

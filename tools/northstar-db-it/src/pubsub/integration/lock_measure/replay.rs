@@ -39,7 +39,7 @@ async fn measure_presence_replay_reads() {
         let subid = format!("measure-replay-{suffix}-{index}");
         let node = create_default_test_node(pool, &name, &owner).await;
         assert_eq!(
-            publish_items(pool, &node, &owner, &items, false, STORAGE_LIMIT)
+            publish_items(pool, &node, &owner, &items, false, STORAGE_LIMIT, None)
                 .await
                 .unwrap(),
             PublishItemsOutcome::Published

@@ -59,6 +59,7 @@ mod tests {
             id: Uuid::from_u128(1),
             username: "Alice".into(),
             auth_generation: 1,
+            stream_credential: None,
         };
         let expected_owner = PubSubBareJid::parse("alice@example.test").unwrap();
         for (update, expected_calls) in [

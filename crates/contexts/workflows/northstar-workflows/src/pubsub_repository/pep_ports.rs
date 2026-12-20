@@ -35,6 +35,7 @@ impl PepNodeQueryRepository for PostgresPubSubRepository {
                         id: user.id,
                         username: user.username,
                         auth_generation: user.auth_generation,
+                        stream_credential: None,
                     }),
             )
         }
@@ -127,7 +128,14 @@ impl PepNodeMutationRepository for PostgresPubSubRepository {
                     None,
                 )
                 .await?;
-            Self::store_pep_node_config(&mut transaction, owner.id, node, config).await?;
+            Self::store_pep_node_config(
+                &mut transaction,
+                owner.id,
+                node,
+                config,
+                owner.stream_credential.as_ref(),
+            )
+            .await?;
             northstar_pubsub_postgres::enqueue_pubsub_outbox_in_transaction(
                 &mut transaction,
                 &outbox,
@@ -173,9 +181,12 @@ impl PepNodeMutationRepository for PostgresPubSubRepository {
                     None,
                 )
                 .await?;
-            sqlx::query_scalar::<_, Option<i64>>("SELECT northstar_pep_items_purge($1,$2)")
+            sqlx::query_scalar::<_, Option<i64>>("SELECT northstar_pep_items_purge($1,$2,$3)")
                 .bind(owner.id)
                 .bind(node)
+                .bind(northstar_pubsub_core::presented_credential(
+                    owner.stream_credential.as_ref(),
+                ))
                 .fetch_one(&mut *transaction)
                 .await?
                 .context("PEP purge was rejected as invalid")?;
@@ -224,9 +235,12 @@ impl PepNodeMutationRepository for PostgresPubSubRepository {
                     None,
                 )
                 .await?;
-            sqlx::query_scalar::<_, Option<bool>>("SELECT northstar_pep_node_delete($1,$2)")
+            sqlx::query_scalar::<_, Option<bool>>("SELECT northstar_pep_node_delete($1,$2,$3)")
                 .bind(owner.id)
                 .bind(node)
+                .bind(northstar_pubsub_core::presented_credential(
+                    owner.stream_credential.as_ref(),
+                ))
                 .fetch_one(&mut *transaction)
                 .await?
                 .context("PEP node deletion was rejected as invalid")?;
@@ -329,11 +343,14 @@ impl PepItemMutationRepository for PostgresPubSubRepository {
                 Vec::new()
             };
             let removed = sqlx::query_scalar::<_, Option<i64>>(
-                "SELECT northstar_pep_items_retract($1,$2,$3)",
+                "SELECT northstar_pep_items_retract($1,$2,$3,$4)",
             )
             .bind(owner.id)
             .bind(node)
             .bind(item_ids)
+            .bind(northstar_pubsub_core::presented_credential(
+                owner.stream_credential.as_ref(),
+            ))
             .fetch_one(&mut *transaction)
             .await?
             .context("PEP retraction was rejected as invalid")?;
@@ -395,6 +412,7 @@ impl PepItemMutationRepository for PostgresPubSubRepository {
                 &config,
                 &borrowed,
                 quotas.into(),
+                owner.stream_credential.as_ref(),
             )
             .await?;
             if pep_outcome != northstar_pubsub_postgres::PepPublishOutcome::Published {
@@ -524,6 +542,7 @@ impl PepItemMutationRepository for PostgresPubSubRepository {
                 write.enforce_preconditions,
                 write.items,
                 write.quotas.into(),
+                write.actor_credential,
             )
             .await?;
             if outcome != northstar_pubsub_postgres::PepPublishOutcome::Published {
@@ -770,12 +789,15 @@ impl PepSubscriptionMutationRepository for PostgresPubSubRepository {
                     row.try_get::<bool, _>("unbound")?,
                 ) {
                     let bound = sqlx::query_scalar::<_, Option<bool>>(
-                        "SELECT northstar_pep_subscription_bind($1,$2,$3,$4)",
+                        "SELECT northstar_pep_subscription_bind($1,$2,$3,$4,$5)",
                     )
                     .bind(write.owner.id)
                     .bind(write.node)
                     .bind(&principal.subscriber_jid)
                     .bind(subscriber_id)
+                    .bind(northstar_pubsub_core::presented_credential(
+                write.actor.local_account.and_then(|account| account.stream_credential.as_ref()),
+            ))
                     .fetch_one(&mut *transaction)
                     .await?;
                     anyhow::ensure!(
@@ -793,11 +815,14 @@ impl PepSubscriptionMutationRepository for PostgresPubSubRepository {
             }
             Some(_) => {
                 sqlx::query_scalar::<_, Option<bool>>(
-                    "SELECT northstar_pep_subscription_delete($1,$2,$3,NULL)",
+                    "SELECT northstar_pep_subscription_delete($1,$2,$3,NULL,$4)",
                 )
                 .bind(write.owner.id)
                 .bind(write.node)
                 .bind(&principal.subscriber_jid)
+                .bind(northstar_pubsub_core::presented_credential(
+                write.actor.local_account.and_then(|account| account.stream_credential.as_ref()),
+            ))
                 .fetch_one(&mut *transaction)
                 .await?;
             }
@@ -850,13 +875,16 @@ impl PepSubscriptionMutationRepository for PostgresPubSubRepository {
             None
         };
         let inserted = sqlx::query_scalar::<_, Option<bool>>(
-            "SELECT northstar_pep_subscription_insert($1,$2,$3,$4,$5)",
+            "SELECT northstar_pep_subscription_insert($1,$2,$3,$4,$5,$6)",
         )
         .bind(write.owner.id)
         .bind(write.node)
         .bind(&principal.subscriber_jid)
         .bind(write.requested_subid)
         .bind(principal.local_subscriber_id)
+        .bind(northstar_pubsub_core::presented_credential(
+                write.actor.local_account.and_then(|account| account.stream_credential.as_ref()),
+            ))
         .fetch_one(&mut *transaction)
         .await?;
         if inserted != Some(true) {
@@ -951,12 +979,18 @@ impl PepSubscriptionMutationRepository for PostgresPubSubRepository {
                 ));
             }
             sqlx::query_scalar::<_, Option<bool>>(
-                "SELECT northstar_pep_subscription_delete($1,$2,$3,$4)",
+                "SELECT northstar_pep_subscription_delete($1,$2,$3,$4,$5)",
             )
             .bind(write.owner.id)
             .bind(write.node)
             .bind(&principal.subscriber_jid)
             .bind(&existing)
+            .bind(northstar_pubsub_core::presented_credential(
+                write
+                    .actor
+                    .local_account
+                    .and_then(|account| account.stream_credential.as_ref()),
+            ))
             .fetch_one(&mut *transaction)
             .await?;
             transaction.commit().await?;
@@ -1046,12 +1080,15 @@ impl PepSubscriptionMutationRepository for PostgresPubSubRepository {
                 .await?;
             for (jid, subid) in &canonical {
                 sqlx::query_scalar::<_, Option<bool>>(
-                    "SELECT northstar_pep_subscription_delete($1,$2,$3,$4)",
+                    "SELECT northstar_pep_subscription_delete($1,$2,$3,$4,$5)",
                 )
                 .bind(owner.id)
                 .bind(node)
                 .bind(jid)
                 .bind(subid)
+                .bind(northstar_pubsub_core::presented_credential(
+                    owner.stream_credential.as_ref(),
+                ))
                 .fetch_one(&mut *transaction)
                 .await?;
             }
@@ -1143,7 +1180,14 @@ impl PepAffiliationRepository for PostgresPubSubRepository {
                     factory,
                 )
                 .await?;
-            Self::store_pep_node_config(&mut transaction, owner.id, node, &current).await?;
+            Self::store_pep_node_config(
+                &mut transaction,
+                owner.id,
+                node,
+                &current,
+                owner.stream_credential.as_ref(),
+            )
+            .await?;
             northstar_pubsub_postgres::enqueue_pubsub_outbox_in_transaction(
                 &mut transaction,
                 &outbox,

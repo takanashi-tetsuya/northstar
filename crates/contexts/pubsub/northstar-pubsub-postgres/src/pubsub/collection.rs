@@ -183,6 +183,7 @@ pub async fn associate_collection_child(
     collection: &PubSubNode,
     child: &PubSubNode,
     requester: &str,
+    actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
 ) -> Result<CollectionUpdateOutcome> {
     associate_collection_child_with_renderer(
         pool,
@@ -190,6 +191,7 @@ pub async fn associate_collection_child(
         child,
         requester,
         &NoopMutationOutboxRenderer,
+        actor_credential,
     )
     .await
 }
@@ -200,6 +202,7 @@ pub async fn associate_collection_child_with_renderer(
     child: &PubSubNode,
     requester: &str,
     renderer: &dyn PubSubMutationOutboxRenderer,
+    actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
 ) -> Result<CollectionUpdateOutcome> {
     let requester = northstar_xmpp_types::jid::canonical_bare_key(requester)?;
     let mut transaction = begin_bounded_pubsub_mutation(pool).await?;
@@ -296,11 +299,14 @@ pub async fn associate_collection_child_with_renderer(
     lock_notification_authority(&mut transaction, &[collection.id]).await?;
     let event_time = locked_event_time(&mut transaction).await?;
     let inserted: Option<bool> =
-        sqlx::query_scalar("SELECT northstar_pubsub_collection_edge_insert($1, $2, $3, $4)")
+        sqlx::query_scalar("SELECT northstar_pubsub_collection_edge_insert($1, $2, $3, $4,$5)")
             .bind(collection.id)
             .bind(child.id)
             .bind(&requester)
             .bind(event_time)
+            .bind(northstar_pubsub_core::presented_credential(
+                actor_credential,
+            ))
             .fetch_one(&mut *transaction)
             .await?;
     anyhow::ensure!(
@@ -343,6 +349,7 @@ pub async fn dissociate_collection_child(
     collection: &PubSubNode,
     child: &PubSubNode,
     requester: &str,
+    actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
 ) -> Result<CollectionUpdateOutcome> {
     dissociate_collection_child_with_renderer(
         pool,
@@ -350,6 +357,7 @@ pub async fn dissociate_collection_child(
         child,
         requester,
         &NoopMutationOutboxRenderer,
+        actor_credential,
     )
     .await
 }
@@ -360,6 +368,7 @@ pub async fn dissociate_collection_child_with_renderer(
     child: &PubSubNode,
     requester: &str,
     renderer: &dyn PubSubMutationOutboxRenderer,
+    actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
 ) -> Result<CollectionUpdateOutcome> {
     let requester = northstar_xmpp_types::jid::canonical_bare_key(requester)?;
     let mut transaction = begin_bounded_pubsub_mutation(pool).await?;
@@ -383,10 +392,13 @@ pub async fn dissociate_collection_child_with_renderer(
         return Ok(CollectionUpdateOutcome::Forbidden);
     }
     let deleted: Option<bool> =
-        sqlx::query_scalar("SELECT northstar_pubsub_collection_edge_delete($1, $2, $3)")
+        sqlx::query_scalar("SELECT northstar_pubsub_collection_edge_delete($1, $2, $3,$4)")
             .bind(collection.id)
             .bind(child.id)
             .bind(&requester)
+            .bind(northstar_pubsub_core::presented_credential(
+                actor_credential,
+            ))
             .fetch_one(&mut *transaction)
             .await?;
     // Ownership was checked above under the same locks, so a refusal means

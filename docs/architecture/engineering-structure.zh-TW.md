@@ -3739,7 +3739,17 @@ S90 是[認證授權設計](auth-authority.zh-TW.md)第 11 章（C2S actor 綁�
 | --- | --- |
 | WP-979 | migration 0243 新增 migrator 寫入的單列 `deployment_xmpp_domain`（`migrate_for_domain` 每次啟動以 `record_hosted_domain` 寫入，沒有網域時一律拒絕），私有的 `northstar_stream_credential_actor` 以 `FOR KEY SHARE` 依序鎖租約、憑證與帳號後回傳證明的 actor；runtime 的 `northstar_muc_actor_authorize(room, actor_full_jid, credential)` 在取房間鎖之前把本交易的 actor 記進 `muc_transaction_authorities`（鍵為交易 id、房間與來源，deferred constraint trigger 在提交時刪除，runtime 沒有表權限）：本機網域的 JID 必須帶該 JID 自己串流的有效憑證，其他網域的 JID 記為遠端且不得帶憑證。0202–0204 的 20 個變更與鎖輔助函式以 `CREATE OR REPLACE` 改寫、簽章不變，依記錄的 actor 的持久 affiliation（第一次檢查時快照，擁有者在批次中降級自己仍能完成）與存活的 occupancy 角色判斷 XEP-0045 的最低權限，不符時以 `42501` 中止整個交易；本地建立房間與本地加入必須是證明過的串流本身；過期的初始設定、空的臨時房間與擁有者的設定鎖記錄系統授權，管理員已鎖的銷毀意圖記錄管理員授權，日誌的 `system`／`admin_control` 操作需要其中之一。0240 的 `northstar_stream_credential_bind_actor` 與 `northstar_admin_command_lock_claim` 改為 `FOR KEY SHARE`，租約續期不再等待執行中的指令，釋放、XEP-0198 轉移、撤銷與重發仍會等待。Rust 從 `ProtocolSession::stream_credential` 取得憑證，以不實作 `Serialize`、`Debug` 只印 `MucActorCredential(..)` 的 `MucActorCredential` 傳到 room-postgres；單機舊路徑的 `MucActorProof` 同樣帶憑證，`delete_muc_room` 與 `MucRetirement::Destroy` 因沒有呼叫端而移除。db-it 新增 `room::muc_actor_binding` 兩個測試（有效憑證；偽造、別的帳號、別的串流、沒有憑證；遠端帶憑證；提交後授權列消失；斷線、過期租約、改密與停用後的舊憑證；沒有記錄網域；以別人的憑證建立房間、成員把自己升為擁有者、只帶擁有者 JID 都被拒），角色 CI 證明 runtime 只帶 actor 時被拒、讀寫不到授權表與網域表、不能執行 6 個私有輔助函式 |
 
-本片之後，只有 SQL 權限的 runtime 不能再以本地帳號的名義改 MUC 房間的 affiliation、設定、主題、角色或銷毀房間；遠端 actor 仍採信 S2S 層，但只限非本機網域且照樣核對該遠端 JID 自己的 affiliation 與角色。PubSub／PEP、MIX 與檢舉建立仍採信呼叫端的 actor，依第 11 章 11.10 的順序在後續片處理。
+本片之後，只有 SQL 權限的 runtime 不能再以本地帳號的名義改 MUC 房間的 affiliation、設定、主題、角色或銷毀房間；遠端 actor 仍採信 S2S 層，但只限非本機網域且照樣核對該遠端 JID 自己的 affiliation 與角色。PubSub／PEP、MIX 與檢舉建立仍採信呼叫端的 actor，依第 11 章 11.10 的順序在後續片處理（PubSub／PEP 見 5.87）。
+
+### 5.87 S91 盤點：C2S PEP 與 PubSub actor 綁定串流憑證（migration 0244）
+
+S91 是[認證授權設計](auth-authority.zh-TW.md)第 11 章的第 3 片。盤點更正：0206 的 PEP 刪除、清空與撤回項目連擁有者是否存在都不檢查；0206 綁定本地訂閱者只比對 JID 的 localpart，不比對網域；0215、0228、0235 的 PubSub 只比對呼叫端傳入的 bare JID 與 affiliation 列，runtime 讀得到每個 JID。和 MUC 不同，PEP 與 PubSub 的變更函式本身就帶 actor（擁有者 UUID 或 requester JID），所以直接換簽章、在函式內核對憑證，不需要 MUC 那種交易內授權表。C2S 的 PEP 與 PubSub 變更都在持有串流的節點執行，憑證不離開該節點；S2S 進來的請求不帶憑證。使用者授權由 Claude（雲端工作階段）實作並直接推送 dev。
+
+| WP | 內容 |
+| --- | --- |
+| WP-980 | migration 0244 以 `DROP FUNCTION` 移除 24 個舊簽章（PEP 10 個、PubSub 14 個），以相同本體加上尾端的 `presented_credential text` 重建，在原本的參數檢查之後呼叫 4 個私有輔助函式之一：`northstar_pep_owner_require` 要求擁有者帳號的存活串流憑證；`northstar_pep_subscriber_require` 要求本地訂閱者自己的憑證（帳號與 bare JID 都相符），沒有本地帳號的訂閱只接受非本機網域且不帶憑證；`northstar_pep_subscription_actor_require` 讓擁有者或訂閱者移除訂閱，遠端訂閱者不帶憑證；`northstar_stream_jid_require` 要求本機網域的 PubSub actor 帶該 bare JID 的串流憑證，其他網域不得帶，沒有記錄網域時一律拒絕。拒絕以 `42501` 中止整個交易。投遞、重播、名冊連動的取消、帳號釋放、鎖輔助函式與工作器不綁定（設計 11.3）。Rust 新增 pubsub-core 的 `PubSubActorCredential`（`Arc<Zeroizing<String>>`，不實作 `Serialize`，`Debug` 只印 `PubSubActorCredential(..)`），`PubSubAccount` 帶本串流的憑證，PubSub 寫入與指令帶 `actor_credential`；C2S 只在 `set` 與授權回應時向 `ProtocolSession` 取憑證，S2S 傳 `None`。db-it 新增 `pubsub::actor_binding` 四個測試（偽造、別的帳號、沒有憑證、過期租約、斷線、改密、停用；同帳號的另一個串流；擁有者與訂閱者各自移除訂閱；遠端 actor 帶憑證被拒；沒有記錄網域時本機與遠端都被拒），既有 PubSub 能力測試改用非本機網域的 actor，PEP 測試與整合測試改發真的串流憑證；角色 CI 證明 runtime 只帶擁有者 UUID 或 JID、帶偽造憑證、替別的 bare JID 訂閱都被拒，證明過的本機 actor 能建立、發佈、刪除節點，4 個私有輔助函式不能執行 |
+
+本片之後，只有 SQL 權限的 runtime 不能再以本地帳號的名義改 PEP 節點、項目與訂閱，也不能以本機網域的 JID 改 PubSub 節點、項目、affiliation 與訂閱；0206 以 localpart 綁定訂閱的缺口一併關閉。仍未涵蓋：本機網域的子網域（MUC、PubSub 元件）被視為遠端；S2S 進來的 actor 仍採信 S2S 層（第 11 章 11.7）。MIX 與檢舉建立依 11.10 的順序在後續片處理。
 
 ## 6. 委派與驗收協議
 

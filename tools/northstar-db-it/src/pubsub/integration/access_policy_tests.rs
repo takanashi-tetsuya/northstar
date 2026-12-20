@@ -78,7 +78,7 @@ async fn restricted_open_publish_is_denied_by_locked_publish_and_retract() {
         publish_model: "open".to_owned(),
         ..Default::default()
     };
-    let node_id = match create_node(&pool, &node_name, &owner, &config, 10)
+    let node_id = match create_node(&pool, &node_name, &owner, &config, 10, None)
         .await
         .unwrap()
     {
@@ -94,7 +94,8 @@ async fn restricted_open_publish_is_denied_by_locked_publish_and_retract() {
             &outsider,
             &original_item,
             false,
-            1_000_000
+            1_000_000,
+            None
         )
         .await
         .unwrap(),
@@ -109,7 +110,8 @@ async fn restricted_open_publish_is_denied_by_locked_publish_and_retract() {
         set_affiliations(
             &pool,
             node_id,
-            &[("watcher@remote.test".to_owned(), "member".to_owned())]
+            &[("watcher@remote.test".to_owned(), "member".to_owned())],
+            None
         )
         .await
         .unwrap(),
@@ -118,7 +120,7 @@ async fn restricted_open_publish_is_denied_by_locked_publish_and_retract() {
 
     config.access_model = "whitelist".to_owned();
     assert_eq!(
-        update_node_config_and_graph(&pool, &open_node, &owner, &config)
+        update_node_config_and_graph(&pool, &open_node, &owner, &config, None)
             .await
             .unwrap(),
         PubSubConfigOutcome::Updated
@@ -144,6 +146,7 @@ async fn restricted_open_publish_is_denied_by_locked_publish_and_retract() {
             false,
             1_000_000,
             &renderer,
+            None,
         )
         .await
         .unwrap(),
@@ -157,6 +160,7 @@ async fn restricted_open_publish_is_denied_by_locked_publish_and_retract() {
             &outsider,
             false,
             &renderer,
+            None,
         )
         .await
         .unwrap(),
@@ -182,9 +186,14 @@ async fn restricted_open_publish_is_denied_by_locked_publish_and_retract() {
     );
 
     assert!(matches!(
-        set_affiliations(&pool, node_id, &[(outsider.clone(), "member".to_owned())])
-            .await
-            .unwrap(),
+        set_affiliations(
+            &pool,
+            node_id,
+            &[(outsider.clone(), "member".to_owned())],
+            None
+        )
+        .await
+        .unwrap(),
         SetAffiliationsOutcome::Updated { .. }
     ));
     let item_events_before_member_publish: i64 = sqlx::query_scalar(
@@ -204,6 +213,7 @@ async fn restricted_open_publish_is_denied_by_locked_publish_and_retract() {
             false,
             1_000_000,
             &renderer,
+            None,
         )
         .await
         .unwrap(),
@@ -219,9 +229,16 @@ async fn restricted_open_publish_is_denied_by_locked_publish_and_retract() {
     .unwrap();
     assert!(item_events_after_member_publish > item_events_before_member_publish);
     assert_eq!(
-        retract_items(&pool, node_id, &["original".to_owned()], &outsider, false)
-            .await
-            .unwrap(),
+        retract_items(
+            &pool,
+            node_id,
+            &["original".to_owned()],
+            &outsider,
+            false,
+            None
+        )
+        .await
+        .unwrap(),
         RetractItemsOutcome::Retracted
     );
 }
@@ -237,9 +254,16 @@ async fn publish_rechecks_access_model_after_concurrent_config_change() {
         publish_model: "open".to_owned(),
         ..Default::default()
     };
-    let node_id = match create_node(&pool, &format!("race-access-{suffix}"), &owner, &config, 10)
-        .await
-        .unwrap()
+    let node_id = match create_node(
+        &pool,
+        &format!("race-access-{suffix}"),
+        &owner,
+        &config,
+        10,
+        None,
+    )
+    .await
+    .unwrap()
     {
         CreateNodeOutcome::Created(id) => id,
         other => panic!("unexpected node create outcome: {other:?}"),
@@ -312,6 +336,7 @@ async fn publish_rechecks_access_model_after_concurrent_config_change() {
                 false,
                 1_000_000,
                 &renderer,
+                None,
             )
             .await
         }
@@ -390,6 +415,7 @@ async fn concurrent_config_updates_use_a_locked_expected_snapshot() {
                 &first_expected,
                 &first_config,
                 &*first_renderer,
+                None,
             )
             .await
         }
@@ -416,6 +442,7 @@ async fn concurrent_config_updates_use_a_locked_expected_snapshot() {
                 &second_expected,
                 &second_config,
                 &NoopMutationOutboxRenderer,
+                None,
             )
             .await
         }
@@ -518,6 +545,7 @@ async fn prohibited_affiliation_wins_atomically_over_owner_subscription_batch() 
                     None,
                     None,
                     &*affiliation_renderer,
+                    None,
                 )
                 .await
             }
@@ -542,6 +570,7 @@ async fn prohibited_affiliation_wins_atomically_over_owner_subscription_batch() 
                     &[(batch_full, "subscribed".to_owned(), None)],
                     None,
                     &NoopMutationOutboxRenderer,
+                    None,
                 )
                 .await
             }
@@ -608,6 +637,7 @@ async fn prohibited_affiliation_wins_atomically_over_owner_subscription_batch() 
                 false,
                 1_000_000,
                 &publish_renderer,
+                None,
             )
             .await
             .unwrap(),
@@ -667,6 +697,7 @@ async fn removing_a_whitelisted_member_ends_its_subscriptions() {
             &node.config(),
             &whitelist,
             &NoopMutationOutboxRenderer,
+            None,
         )
         .await
         .unwrap(),
@@ -681,6 +712,7 @@ async fn removing_a_whitelisted_member_ends_its_subscriptions() {
         None,
         None,
         &NoopMutationOutboxRenderer,
+        None,
     )
     .await
     .unwrap();
@@ -694,6 +726,7 @@ async fn removing_a_whitelisted_member_ends_its_subscriptions() {
         None,
         None,
         &NoopMutationOutboxRenderer,
+        None,
     )
     .await
     .unwrap();
@@ -724,6 +757,7 @@ async fn closing_an_open_node_to_a_whitelist_ends_outside_subscriptions() {
         None,
         None,
         &NoopMutationOutboxRenderer,
+        None,
     )
     .await
     .unwrap();
@@ -740,6 +774,7 @@ async fn closing_an_open_node_to_a_whitelist_ends_outside_subscriptions() {
             &node.config(),
             &whitelist,
             &PubSubEventRenderer::new("example.test"),
+            None,
         )
         .await
         .unwrap(),
@@ -782,7 +817,7 @@ async fn open_node_publishers_cannot_use_up_the_creator_storage_quota() {
     let mut nodes = Vec::new();
     for name in ["open", "own"] {
         let node_name = format!("quota-{name}-{}", Uuid::new_v4().simple());
-        let node_id = match create_node(&pool, &node_name, &owner, &config, 10)
+        let node_id = match create_node(&pool, &node_name, &owner, &config, 10, None)
             .await
             .unwrap()
         {
@@ -807,7 +842,8 @@ async fn open_node_publishers_cannot_use_up_the_creator_storage_quota() {
                 &stranger,
                 &item(&format!("s{n}")),
                 false,
-                quota
+                quota,
+                None
             )
             .await
             .unwrap(),
@@ -815,7 +851,7 @@ async fn open_node_publishers_cannot_use_up_the_creator_storage_quota() {
         );
     }
     assert_eq!(
-        publish_items(&pool, &nodes[0], &stranger, &item("s2"), false, quota)
+        publish_items(&pool, &nodes[0], &stranger, &item("s2"), false, quota, None)
             .await
             .unwrap(),
         PublishItemsOutcome::QuotaExceeded
@@ -824,21 +860,21 @@ async fn open_node_publishers_cannot_use_up_the_creator_storage_quota() {
     // their own items.
     for (node, id) in [(&nodes[1], "o0"), (&nodes[0], "o1")] {
         assert_eq!(
-            publish_items(&pool, node, &owner, &item(id), false, quota)
+            publish_items(&pool, node, &owner, &item(id), false, quota, None)
                 .await
                 .unwrap(),
             PublishItemsOutcome::Published
         );
     }
     assert_eq!(
-        publish_items(&pool, &nodes[1], &owner, &item("o2"), false, quota)
+        publish_items(&pool, &nodes[1], &owner, &item("o2"), false, quota, None)
             .await
             .unwrap(),
         PublishItemsOutcome::QuotaExceeded
     );
     // The stranger stays refused while the total is over the quota.
     assert_eq!(
-        publish_items(&pool, &nodes[1], &stranger, &item("s3"), false, quota)
+        publish_items(&pool, &nodes[1], &stranger, &item("s3"), false, quota, None)
             .await
             .unwrap(),
         PublishItemsOutcome::QuotaExceeded

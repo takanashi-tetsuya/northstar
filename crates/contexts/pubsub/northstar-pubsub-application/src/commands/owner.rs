@@ -20,6 +20,9 @@ pub struct PubSubCollectionEdgeCommand<'a> {
     pub collection: &'a northstar_pubsub_core::PubSubNode,
     pub child: &'a str,
     pub operation: PubSubCollectionEdgeOperation,
+    /// The actor's own stream credential (migration 0244); `None` for a
+    /// remote actor.
+    pub actor_credential: Option<&'a northstar_pubsub_core::PubSubActorCredential>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

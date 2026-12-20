@@ -435,6 +435,7 @@ pub(super) async fn handle_entity_set<H: PubSubHost>(
     host: &H,
     requester: &str,
     operations: Vec<Node<'_, '_>>,
+    actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
 ) -> Result<PubSubReply> {
     let requester_full = normalized_jid(requester)?;
     let requester = normalized_bare(&requester_full)?;
@@ -504,6 +505,7 @@ pub(super) async fn handle_entity_set<H: PubSubHost>(
                         subscriber_jid: &requested_jid,
                         expected_subid: &subscription.subid,
                         patch: &patch,
+                        actor_credential,
                     },
                 )
                 .await?
@@ -567,6 +569,7 @@ pub(super) async fn handle_entity_set<H: PubSubHost>(
                 node: node_name,
                 config: &config,
                 max_nodes_per_owner: host.pubsub_node_owner_limits().max_nodes,
+                actor_credential,
             });
             match service.execute_pubsub_create_node(cmd).await?.outcome {
                 CreateNodeOutcome::Created => {}
@@ -679,6 +682,7 @@ pub(super) async fn handle_entity_set<H: PubSubHost>(
                 publish_options: publish_options.as_ref(),
                 max_storage_bytes_per_owner: limits.max_storage_bytes,
                 max_nodes_per_owner: limits.max_nodes,
+                actor_credential,
             });
             let result = service.execute_pubsub_publish(cmd).await?;
             let item_ids = match result.outcome {
@@ -826,6 +830,7 @@ pub(super) async fn handle_entity_set<H: PubSubHost>(
                 node: node_name,
                 options: subscription_options.as_ref(),
                 max_subscriptions: 1_000,
+                actor_credential,
             })
             .with_node_id(PubSubNodeId::new(node.id));
             let result = host
@@ -900,6 +905,7 @@ pub(super) async fn handle_entity_set<H: PubSubHost>(
                 subscriber_jid: &requested_jid,
                 node: node_name,
                 requested_subid: RequestedSubId(supplied_subid),
+                actor_credential,
             });
             let result = host
                 .pubsub_application_service()
@@ -971,6 +977,7 @@ pub(super) async fn handle_entity_set<H: PubSubHost>(
                 node: node_name,
                 item_ids: &ids,
                 force_notification,
+                actor_credential,
             });
             let result = host
                 .pubsub_application_service()

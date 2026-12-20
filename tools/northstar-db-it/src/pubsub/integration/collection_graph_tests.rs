@@ -21,6 +21,7 @@ async fn multi_parent_create_emits_one_recursive_audience_snapshot() {
         &owner,
         &collection_config,
         20,
+        None,
     )
     .await
     .unwrap()
@@ -34,6 +35,7 @@ async fn multi_parent_create_emits_one_recursive_audience_snapshot() {
         &owner,
         &collection_config,
         20,
+        None,
     )
     .await
     .unwrap()
@@ -47,6 +49,7 @@ async fn multi_parent_create_emits_one_recursive_audience_snapshot() {
         &owner,
         &collection_config,
         20,
+        None,
     )
     .await
     .unwrap()
@@ -58,13 +61,13 @@ async fn multi_parent_create_emits_one_recursive_audience_snapshot() {
     let left = get_node_by_id(&pool, left_id).await.unwrap().unwrap();
     let right = get_node_by_id(&pool, right_id).await.unwrap().unwrap();
     assert_eq!(
-        associate_collection_child(&pool, &root, &left, &owner)
+        associate_collection_child(&pool, &root, &left, &owner, None)
             .await
             .unwrap(),
         CollectionUpdateOutcome::Updated
     );
     assert_eq!(
-        associate_collection_child(&pool, &root, &right, &owner)
+        associate_collection_child(&pool, &root, &right, &owner, None)
             .await
             .unwrap(),
         CollectionUpdateOutcome::Updated
@@ -85,6 +88,7 @@ async fn multi_parent_create_emits_one_recursive_audience_snapshot() {
             Some(&options),
             &format!("root-sub-{suffix}"),
             &NoopMutationOutboxRenderer,
+            None,
         )
         .await
         .unwrap(),
@@ -122,6 +126,7 @@ async fn multi_parent_create_emits_one_recursive_audience_snapshot() {
                 &leaf_config,
                 20,
                 &*renderer,
+                None,
             )
             .await
         }
@@ -176,6 +181,7 @@ async fn repeated_associate_is_idempotent_after_a_graph_lock_wait() {
         &owner,
         &collection_config,
         10,
+        None,
     )
     .await
     .unwrap()
@@ -186,7 +192,7 @@ async fn repeated_associate_is_idempotent_after_a_graph_lock_wait() {
     let child = create_default_test_node(&pool, &format!("associate-child-{suffix}"), &owner).await;
     let collection = get_node_by_id(&pool, collection_id).await.unwrap().unwrap();
     assert_eq!(
-        associate_collection_child(&pool, &collection, &child, &owner)
+        associate_collection_child(&pool, &collection, &child, &owner, None)
             .await
             .unwrap(),
         CollectionUpdateOutcome::Updated
@@ -277,6 +283,7 @@ async fn repeated_associate_is_idempotent_after_a_graph_lock_wait() {
         &owner,
         &collection_config,
         10,
+        None,
     )
     .await
     .unwrap()
@@ -291,7 +298,7 @@ async fn repeated_associate_is_idempotent_after_a_graph_lock_wait() {
     let full_child =
         create_default_test_node(&pool, &format!("associate-full-child-{suffix}"), &owner).await;
     assert_eq!(
-        associate_collection_child(&pool, &full_collection, &full_child, &owner)
+        associate_collection_child(&pool, &full_collection, &full_child, &owner, None)
             .await
             .unwrap(),
         CollectionUpdateOutcome::Updated
@@ -316,7 +323,7 @@ async fn repeated_associate_is_idempotent_after_a_graph_lock_wait() {
     let overflow =
         create_default_test_node(&pool, &format!("associate-overflow-{suffix}"), &owner).await;
     assert_eq!(
-        associate_collection_child(&pool, &collection, &overflow, &owner)
+        associate_collection_child(&pool, &collection, &overflow, &owner, None)
             .await
             .unwrap(),
         CollectionUpdateOutcome::LimitExceeded
@@ -364,6 +371,7 @@ async fn repeated_associate_is_idempotent_after_a_graph_lock_wait() {
                 &repeat_child,
                 &repeat_owner,
                 &*renderer,
+                None,
             )
             .await
         }
@@ -410,9 +418,16 @@ async fn collection_edges_require_child_ownership_and_legacy_edges_do_not_disclo
     };
     let rejected_name = format!("collection-rejected-create-{suffix}");
     assert_eq!(
-        create_node(&pool, &rejected_name, &attacker, &malicious_create, 100)
-            .await
-            .unwrap(),
+        create_node(
+            &pool,
+            &rejected_name,
+            &attacker,
+            &malicious_create,
+            100,
+            None
+        )
+        .await
+        .unwrap(),
         CreateNodeOutcome::Forbidden
     );
     assert!(get_node(&pool, &rejected_name).await.unwrap().is_none());
@@ -428,6 +443,7 @@ async fn collection_edges_require_child_ownership_and_legacy_edges_do_not_disclo
         &attacker,
         &collection_config,
         100,
+        None,
     )
     .await
     .unwrap()
@@ -439,13 +455,13 @@ async fn collection_edges_require_child_ownership_and_legacy_edges_do_not_disclo
     let mut malicious_update = collection.config();
     malicious_update.children = vec![victim_leaf.node.clone()];
     assert_eq!(
-        update_node_config_and_graph(&pool, &collection, &attacker, &malicious_update)
+        update_node_config_and_graph(&pool, &collection, &attacker, &malicious_update, None)
             .await
             .unwrap(),
         PubSubConfigOutcome::Forbidden
     );
     assert_eq!(
-        associate_collection_child(&pool, &collection, &victim_leaf, &attacker)
+        associate_collection_child(&pool, &collection, &victim_leaf, &attacker, None)
             .await
             .unwrap(),
         CollectionUpdateOutcome::Forbidden
@@ -474,6 +490,7 @@ async fn collection_edges_require_child_ownership_and_legacy_edges_do_not_disclo
         &attacker,
         &legal_create,
         100,
+        None,
     )
     .await
     .unwrap()
@@ -504,6 +521,7 @@ async fn collection_edges_require_child_ownership_and_legacy_edges_do_not_disclo
             )],
             false,
             1_000_000,
+            None,
         )
         .await
         .unwrap(),
@@ -526,6 +544,7 @@ async fn collection_edges_require_child_ownership_and_legacy_edges_do_not_disclo
         &victim,
         &restricted_config,
         100,
+        None,
     )
     .await
     .unwrap()
@@ -545,6 +564,7 @@ async fn collection_edges_require_child_ownership_and_legacy_edges_do_not_disclo
             )],
             false,
             1_000_000,
+            None,
         )
         .await
         .unwrap(),
@@ -567,6 +587,7 @@ async fn collection_edges_require_child_ownership_and_legacy_edges_do_not_disclo
             Some(&options),
             &format!("collection-legacy-sub-{suffix}"),
             &NoopMutationOutboxRenderer,
+            None,
         )
         .await
         .unwrap(),
@@ -616,6 +637,7 @@ async fn collection_edges_require_child_ownership_and_legacy_edges_do_not_disclo
             false,
             1_000_000,
             &service,
+            None,
         )
         .await
         .unwrap(),
@@ -643,6 +665,7 @@ async fn collection_edges_require_child_ownership_and_legacy_edges_do_not_disclo
             None,
             None,
             &NoopMutationOutboxRenderer,
+            None,
         )
         .await
         .unwrap(),
@@ -660,6 +683,7 @@ async fn collection_edges_require_child_ownership_and_legacy_edges_do_not_disclo
             false,
             1_000_000,
             &service,
+            None,
         )
         .await
         .unwrap(),
@@ -707,6 +731,7 @@ async fn collection_edge_insert_linearizes_after_child_owner_revocation() {
             None,
             None,
             &NoopMutationOutboxRenderer,
+            None,
         )
         .await
         .unwrap(),
@@ -723,6 +748,7 @@ async fn collection_edge_insert_linearizes_after_child_owner_revocation() {
         &attacker,
         &collection_config,
         100,
+        None,
     )
     .await
     .unwrap()
@@ -762,6 +788,7 @@ async fn collection_edge_insert_linearizes_after_child_owner_revocation() {
                 &child,
                 &attacker,
                 &NoopMutationOutboxRenderer,
+                None,
             )
             .await
         }

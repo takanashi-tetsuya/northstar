@@ -286,11 +286,12 @@ impl PostgresPubSubRepository {
         owner_id: Uuid,
         node: &str,
         config: &PepNodeConfig,
+        actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
     ) -> Result<()> {
         // The capability also trims the stored items to the new
         // configuration.
         let configured = sqlx::query_scalar::<_, Option<bool>>(
-            "SELECT northstar_pep_node_configure($1,$2,$3,$4,$5,$6,$7,$8,$9)",
+            "SELECT northstar_pep_node_configure($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",
         )
         .bind(owner_id)
         .bind(node)
@@ -301,6 +302,9 @@ impl PostgresPubSubRepository {
         .bind(config.deliver_notifications)
         .bind(&config.roster_groups_allowed)
         .bind(&config.access_whitelist)
+        .bind(northstar_pubsub_core::presented_credential(
+            actor_credential,
+        ))
         .fetch_one(&mut **transaction)
         .await?;
         anyhow::ensure!(

@@ -140,14 +140,14 @@ async fn graph_cycle_subscription_quota_and_digest_claim_are_atomic() {
         node_type: "collection".to_owned(),
         ..PubSubNodeConfig::default()
     };
-    let first_id = match create_node(&pool, &first_name, &owner, &collection, 10)
+    let first_id = match create_node(&pool, &first_name, &owner, &collection, 10, None)
         .await
         .unwrap()
     {
         CreateNodeOutcome::Created(id) => id,
         other => panic!("unexpected create outcome: {other:?}"),
     };
-    let second_id = match create_node(&pool, &second_name, &owner, &collection, 10)
+    let second_id = match create_node(&pool, &second_name, &owner, &collection, 10, None)
         .await
         .unwrap()
     {
@@ -157,13 +157,13 @@ async fn graph_cycle_subscription_quota_and_digest_claim_are_atomic() {
     let first = get_node_by_id(&pool, first_id).await.unwrap().unwrap();
     let second = get_node_by_id(&pool, second_id).await.unwrap().unwrap();
     assert_eq!(
-        associate_collection_child(&pool, &first, &second, &owner)
+        associate_collection_child(&pool, &first, &second, &owner, None)
             .await
             .unwrap(),
         CollectionUpdateOutcome::Updated
     );
     assert_eq!(
-        associate_collection_child(&pool, &second, &first, &owner)
+        associate_collection_child(&pool, &second, &first, &owner, None)
             .await
             .unwrap(),
         CollectionUpdateOutcome::Cycle
@@ -175,6 +175,7 @@ async fn graph_cycle_subscription_quota_and_digest_claim_are_atomic() {
             &pool,
             first_id,
             &[(second_owner.clone(), "owner".to_owned())],
+            None,
         )
         .await
         .unwrap(),
@@ -183,8 +184,8 @@ async fn graph_cycle_subscription_quota_and_digest_claim_are_atomic() {
     let remove_first = vec![(owner.clone(), "none".to_owned())];
     let remove_second = vec![(second_owner.clone(), "none".to_owned())];
     let (left, right) = tokio::join!(
-        set_affiliations(&pool, first_id, &remove_first),
-        set_affiliations(&pool, first_id, &remove_second),
+        set_affiliations(&pool, first_id, &remove_first, None),
+        set_affiliations(&pool, first_id, &remove_second, None),
     );
     assert_eq!(
         [left.unwrap(), right.unwrap()]
@@ -203,25 +204,26 @@ async fn graph_cycle_subscription_quota_and_digest_claim_are_atomic() {
             &pool,
             second_id,
             &[(remaining_owner.clone(), "owner".to_owned())],
+            None,
         )
         .await
         .unwrap(),
         SetAffiliationsOutcome::Updated { .. }
     ));
     assert_eq!(
-        dissociate_collection_child(&pool, &first, &second, &remaining_owner)
+        dissociate_collection_child(&pool, &first, &second, &remaining_owner, None)
             .await
             .unwrap(),
         CollectionUpdateOutcome::Updated
     );
     assert_eq!(
-        dissociate_collection_child(&pool, &first, &second, &remaining_owner)
+        dissociate_collection_child(&pool, &first, &second, &remaining_owner, None)
             .await
             .unwrap(),
         CollectionUpdateOutcome::NotAssociated
     );
     assert_eq!(
-        associate_collection_child(&pool, &first, &second, &remaining_owner)
+        associate_collection_child(&pool, &first, &second, &remaining_owner, None)
             .await
             .unwrap(),
         CollectionUpdateOutcome::Updated
@@ -229,7 +231,7 @@ async fn graph_cycle_subscription_quota_and_digest_claim_are_atomic() {
 
     let third_name = format!("collection-{suffix}-c");
     let leaf_path_name = format!("path-leaf-{suffix}");
-    let third_id = match create_node(&pool, &third_name, &remaining_owner, &collection, 10)
+    let third_id = match create_node(&pool, &third_name, &remaining_owner, &collection, 10, None)
         .await
         .unwrap()
     {
@@ -242,6 +244,7 @@ async fn graph_cycle_subscription_quota_and_digest_claim_are_atomic() {
         &remaining_owner,
         &PubSubNodeConfig::default(),
         10,
+        None,
     )
     .await
     .unwrap()
@@ -252,25 +255,25 @@ async fn graph_cycle_subscription_quota_and_digest_claim_are_atomic() {
     let third = get_node_by_id(&pool, third_id).await.unwrap().unwrap();
     let path_leaf = get_node_by_id(&pool, path_leaf_id).await.unwrap().unwrap();
     assert_eq!(
-        associate_collection_child(&pool, &first, &third, &remaining_owner)
+        associate_collection_child(&pool, &first, &third, &remaining_owner, None)
             .await
             .unwrap(),
         CollectionUpdateOutcome::Updated
     );
     assert_eq!(
-        associate_collection_child(&pool, &first, &path_leaf, &remaining_owner)
+        associate_collection_child(&pool, &first, &path_leaf, &remaining_owner, None)
             .await
             .unwrap(),
         CollectionUpdateOutcome::Updated
     );
     assert_eq!(
-        associate_collection_child(&pool, &second, &path_leaf, &remaining_owner)
+        associate_collection_child(&pool, &second, &path_leaf, &remaining_owner, None)
             .await
             .unwrap(),
         CollectionUpdateOutcome::Updated
     );
     assert_eq!(
-        associate_collection_child(&pool, &third, &path_leaf, &remaining_owner)
+        associate_collection_child(&pool, &third, &path_leaf, &remaining_owner, None)
             .await
             .unwrap(),
         CollectionUpdateOutcome::Updated
@@ -445,6 +448,7 @@ async fn graph_cycle_subscription_quota_and_digest_claim_are_atomic() {
             northstar_xmpp_types::jid::canonical_bare_key(&pending_jid).unwrap(),
             "publisher".to_owned(),
         )],
+        None,
     )
     .await
     .unwrap();
@@ -467,6 +471,7 @@ async fn graph_cycle_subscription_quota_and_digest_claim_are_atomic() {
         &pool,
         first_id,
         &[(diamond_subscriber.clone(), "outcast".to_owned())],
+        None,
     )
     .await
     .unwrap();
@@ -494,7 +499,7 @@ async fn graph_cycle_subscription_quota_and_digest_claim_are_atomic() {
     let mut depth_nodes = Vec::new();
     for index in 0..=64 {
         let name = format!("depth-{suffix}-{index:02}");
-        let id = match create_node(&pool, &name, &remaining_owner, &collection, 100)
+        let id = match create_node(&pool, &name, &remaining_owner, &collection, 100, None)
             .await
             .unwrap()
         {
@@ -505,7 +510,7 @@ async fn graph_cycle_subscription_quota_and_digest_claim_are_atomic() {
     }
     for edge in depth_nodes.windows(2) {
         assert_eq!(
-            associate_collection_child(&pool, &edge[0], &edge[1], &remaining_owner)
+            associate_collection_child(&pool, &edge[0], &edge[1], &remaining_owner, None)
                 .await
                 .unwrap(),
             CollectionUpdateOutcome::Updated
@@ -514,7 +519,7 @@ async fn graph_cycle_subscription_quota_and_digest_claim_are_atomic() {
     let mut extra_parents = Vec::new();
     for side in ["left", "right"] {
         let name = format!("depth-{suffix}-{side}");
-        let id = match create_node(&pool, &name, &remaining_owner, &collection, 100)
+        let id = match create_node(&pool, &name, &remaining_owner, &collection, 100, None)
             .await
             .unwrap()
         {
@@ -524,8 +529,20 @@ async fn graph_cycle_subscription_quota_and_digest_claim_are_atomic() {
         extra_parents.push(get_node_by_id(&pool, id).await.unwrap().unwrap());
     }
     let (left, right) = tokio::join!(
-        associate_collection_child(&pool, &extra_parents[0], &depth_nodes[0], &remaining_owner,),
-        associate_collection_child(&pool, &extra_parents[1], &depth_nodes[0], &remaining_owner,),
+        associate_collection_child(
+            &pool,
+            &extra_parents[0],
+            &depth_nodes[0],
+            &remaining_owner,
+            None,
+        ),
+        associate_collection_child(
+            &pool,
+            &extra_parents[1],
+            &depth_nodes[0],
+            &remaining_owner,
+            None,
+        ),
     );
     assert_eq!(left.unwrap(), CollectionUpdateOutcome::DepthExceeded);
     assert_eq!(right.unwrap(), CollectionUpdateOutcome::DepthExceeded);
@@ -566,7 +583,7 @@ async fn graph_cycle_subscription_quota_and_digest_claim_are_atomic() {
     replacement.children = vec![depth_nodes[1].node.clone()];
     replacement.title = Some("must-roll-back".to_owned());
     assert_eq!(
-        update_node_config_and_graph(&pool, &depth_nodes[0], &remaining_owner, &replacement,)
+        update_node_config_and_graph(&pool, &depth_nodes[0], &remaining_owner, &replacement, None,)
             .await
             .unwrap(),
         PubSubConfigOutcome::InvalidOptions
@@ -594,7 +611,8 @@ async fn graph_cycle_subscription_quota_and_digest_claim_are_atomic() {
             first_id,
             &subscriber,
             "subscribed",
-            1
+            1,
+            None
         ),
         set_subscription_limited(
             &pool,
@@ -602,7 +620,8 @@ async fn graph_cycle_subscription_quota_and_digest_claim_are_atomic() {
             second_id,
             &subscriber,
             "subscribed",
-            1
+            1,
+            None
         ),
     );
     assert_eq!(
@@ -631,6 +650,7 @@ async fn graph_cycle_subscription_quota_and_digest_claim_are_atomic() {
         "subscribed",
         1,
         Some(&digest_options),
+        None,
     )
     .await
     .unwrap()
@@ -677,6 +697,7 @@ async fn graph_cycle_subscription_quota_and_digest_claim_are_atomic() {
         "subscribed",
         1,
         Some(&invalid_options),
+        None,
     )
     .await
     .is_err());
@@ -698,6 +719,7 @@ async fn graph_cycle_subscription_quota_and_digest_claim_are_atomic() {
         "subscribed",
         1,
         Some(&valid_options),
+        None,
     )
     .await
     .unwrap()
@@ -754,6 +776,7 @@ async fn graph_cycle_subscription_quota_and_digest_claim_are_atomic() {
         "subscribed",
         10,
         Some(&expired_options),
+        None,
     )
     .await
     .unwrap()
@@ -796,7 +819,7 @@ async fn graph_cycle_subscription_quota_and_digest_claim_are_atomic() {
         max_items: 2,
         ..PubSubNodeConfig::default()
     };
-    let leaf_id = match create_node(&pool, &leaf_name, &owner, &leaf_config, 10)
+    let leaf_id = match create_node(&pool, &leaf_name, &owner, &leaf_config, 10, None)
         .await
         .unwrap()
     {
@@ -809,6 +832,7 @@ async fn graph_cycle_subscription_quota_and_digest_claim_are_atomic() {
             &pool,
             leaf_id,
             &[("other@example.test".to_owned(), "publisher".to_owned())],
+            None,
         )
         .await
         .unwrap(),
@@ -822,6 +846,7 @@ async fn graph_cycle_subscription_quota_and_digest_claim_are_atomic() {
             &[("claimed".to_owned(), "<item id='claimed'/>".to_owned())],
             false,
             1_000_000,
+            None,
         )
         .await
         .unwrap(),
@@ -841,6 +866,7 @@ async fn graph_cycle_subscription_quota_and_digest_claim_are_atomic() {
             ],
             false,
             1_000_000,
+            None,
         )
         .await
         .unwrap(),
@@ -864,13 +890,14 @@ async fn graph_cycle_subscription_quota_and_digest_claim_are_atomic() {
             &["claimed".to_owned()],
             "intruder@example.test",
             false,
+            None,
         )
         .await
         .unwrap(),
         RetractItemsOutcome::Forbidden
     );
     assert_eq!(
-        retract_items(&pool, leaf_id, &["claimed".to_owned()], &owner, true,)
+        retract_items(&pool, leaf_id, &["claimed".to_owned()], &owner, true, None,)
             .await
             .unwrap(),
         RetractItemsOutcome::Retracted
@@ -886,6 +913,7 @@ async fn graph_cycle_subscription_quota_and_digest_claim_are_atomic() {
             )],
             false,
             0,
+            None,
         )
         .await
         .unwrap(),
@@ -907,6 +935,7 @@ async fn graph_cycle_subscription_quota_and_digest_claim_are_atomic() {
             ],
             false,
             1_000_000,
+            None,
         )
         .await
         .unwrap(),
@@ -936,6 +965,7 @@ async fn graph_cycle_subscription_quota_and_digest_claim_are_atomic() {
         &pool,
         &leaf,
         Some("xmpp:replacement.example.test?;node=leaf"),
+        None,
     )
     .await
     .unwrap());
@@ -1005,6 +1035,7 @@ async fn lease_expiry_is_evaluated_after_a_graph_lock_wait() {
                 false,
                 1_000_000,
                 &*renderer,
+                None,
             )
             .await
         }

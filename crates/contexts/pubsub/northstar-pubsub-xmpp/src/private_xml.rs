@@ -26,6 +26,12 @@ const PRIVATE_XML_MAX_REQUEST_BYTES: usize = 1024 * 1024;
 pub trait PrivateXmlSession: Sync {
     /// The authenticated account, or `None` before authentication.
     fn private_account(&self) -> Option<PubSubAccount>;
+    /// The credential of this stream (migration 0240), which PEP and PubSub
+    /// changes present so PostgreSQL can prove the actor (migration 0244);
+    /// `None` when the stream has none yet.
+    fn private_actor_credential(
+        &self,
+    ) -> impl std::future::Future<Output = Option<northstar_pubsub_core::PubSubActorCredential>> + Send;
     /// The session's bound full JID, or `None` before resource binding.
     fn private_full_jid(&self) -> Option<&str>;
     /// The id of the session's connection.
@@ -87,9 +93,10 @@ pub async fn private_get<S: PrivateXmlSession>(
     to: Option<&str>,
     query: Node<'_, '_>,
 ) -> Result<String> {
-    let Some(user) = session.private_account() else {
+    let Some(mut user) = session.private_account() else {
         return Ok(iq_error(id, "not-authorized"));
     };
+    user.stream_credential = session.private_actor_credential().await;
 
     if !private_target_is_self(to, &user.username, session.private_local_domain()) {
         return Ok(iq_error(id, "forbidden"));
@@ -168,9 +175,10 @@ pub async fn private_set<S: PrivateXmlSession>(
     query: Node<'_, '_>,
     raw: &str,
 ) -> Result<String> {
-    let Some(user) = session.private_account() else {
+    let Some(mut user) = session.private_account() else {
         return Ok(iq_error(id, "not-authorized"));
     };
+    user.stream_credential = session.private_actor_credential().await;
 
     if !private_target_is_self(to, &user.username, session.private_local_domain()) {
         return Ok(iq_error(id, "forbidden"));

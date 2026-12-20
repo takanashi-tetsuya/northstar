@@ -1537,6 +1537,7 @@ digraph compile_time {
   "northstar-pubsub-core" -> "serde";
   "northstar-pubsub-core" -> "sha2";
   "northstar-pubsub-core" -> "uuid";
+  "northstar-pubsub-core" -> "zeroize";
   "northstar-pubsub-postgres" -> "anyhow";
   "northstar-pubsub-postgres" -> "futures";
   "northstar-pubsub-postgres" -> "northstar-postgres";

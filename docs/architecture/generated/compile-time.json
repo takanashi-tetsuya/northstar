@@ -4797,6 +4797,10 @@
       "uuid"
     ],
     [
+      "northstar-pubsub-core",
+      "zeroize"
+    ],
+    [
       "northstar-pubsub-postgres",
       "anyhow"
     ],

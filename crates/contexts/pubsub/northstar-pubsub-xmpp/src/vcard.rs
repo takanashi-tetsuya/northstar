@@ -19,6 +19,12 @@ use roxmltree::Node;
 pub trait VCardSession: Sync {
     /// The authenticated account, or `None` before authentication.
     fn vcard_account(&self) -> Option<PubSubAccount>;
+    /// The credential of this stream (migration 0240), which PEP and PubSub
+    /// changes present so PostgreSQL can prove the actor (migration 0244);
+    /// `None` when the stream has none yet.
+    fn vcard_actor_credential(
+        &self,
+    ) -> impl std::future::Future<Output = Option<northstar_pubsub_core::PubSubActorCredential>> + Send;
     /// The session's bound full JID, or `None` before resource binding.
     fn vcard_full_jid(&self) -> Option<&str>;
     /// The id of the session's connection.
@@ -282,9 +288,10 @@ pub async fn vcard_get<S: VCardSession>(
     id: &str,
     iq: roxmltree::Node<'_, '_>,
 ) -> anyhow::Result<String> {
-    let Some(requester) = session.vcard_account() else {
+    let Some(mut requester) = session.vcard_account() else {
         return Ok(iq_error(id, "not-authorized"));
     };
+    requester.stream_credential = session.vcard_actor_credential().await;
     let (owner_name, response_from, is_self) = if let Some(to) = iq.attribute("to") {
         let Ok(target) = northstar_xmpp_types::jid::CanonicalJid::parse_bare(to) else {
             return Ok(iq_error(id, "jid-malformed"));
@@ -337,9 +344,10 @@ pub async fn vcard_set<S: VCardSession>(
     vcard: roxmltree::Node<'_, '_>,
     raw: &str,
 ) -> anyhow::Result<String> {
-    let Some(user) = session.vcard_account() else {
+    let Some(mut user) = session.vcard_account() else {
         return Ok(iq_error(id, "not-authorized"));
     };
+    user.stream_credential = session.vcard_actor_credential().await;
     if !valid_vcard_temp(vcard) {
         return Ok(iq_error(id, "bad-request"));
     }
@@ -376,6 +384,7 @@ pub async fn vcard_set<S: VCardSession>(
         .set_legacy_vcard(
             LegacyVCardWrite {
                 user_id: user.id,
+                actor_credential: user.stream_credential.as_ref(),
                 auth_generation: user.auth_generation,
                 connection_id: session.vcard_connection_id(),
                 payload,

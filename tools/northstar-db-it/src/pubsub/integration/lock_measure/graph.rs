@@ -29,7 +29,7 @@ async fn measure_collection_graph_contention() {
     ] {
         for index in 0..count {
             let name = format!("measure-graph-{}-{suffix}-{index}", config.node_type);
-            let id = match create_node(pool, &name, &owner, &config, 100)
+            let id = match create_node(pool, &name, &owner, &config, 100, None)
                 .await
                 .unwrap()
             {
@@ -63,9 +63,11 @@ async fn measure_collection_graph_contention() {
                     let leaf = leaves[edge].clone();
                     async move {
                         if index.is_multiple_of(2) {
-                            associate_collection_child(&pool, &collection, &leaf, &owner).await
+                            associate_collection_child(&pool, &collection, &leaf, &owner, None)
+                                .await
                         } else {
-                            dissociate_collection_child(&pool, &collection, &leaf, &owner).await
+                            dissociate_collection_child(&pool, &collection, &leaf, &owner, None)
+                                .await
                         }
                     }
                 },

@@ -80,6 +80,12 @@ pub trait PepAudienceRouting: Sync {
 pub trait PepSession: Sync {
     /// The authenticated account, or `None` before authentication.
     fn pep_account(&self) -> Option<PubSubAccount>;
+    /// The credential of this stream (migration 0240), which PEP and PubSub
+    /// changes present so PostgreSQL can prove the actor (migration 0244);
+    /// `None` when the stream has none yet.
+    fn pep_actor_credential(
+        &self,
+    ) -> impl std::future::Future<Output = Option<northstar_pubsub_core::PubSubActorCredential>> + Send;
     /// The session's bound full JID, or `None` before resource binding.
     fn pep_full_jid(&self) -> Option<&str>;
     /// The id of the session's connection.
@@ -383,9 +389,10 @@ pub async fn pep_get<S: PepSession>(
     iq: Node<'_, '_>,
     pubsub: Node<'_, '_>,
 ) -> Result<String> {
-    let Some(requester) = session.pep_account() else {
+    let Some(mut requester) = session.pep_account() else {
         return Ok(iq_error(id, "not-authorized"));
     };
+    requester.stream_credential = session.pep_actor_credential().await;
     let Some(items) = pubsub.children().find(|node| {
         node.is_element()
             && node.tag_name().namespace() == Some(NS_PUBSUB)

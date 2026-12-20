@@ -57,6 +57,7 @@ pub async fn get_vcard<'e>(
 /// the public avatar switch; no observer can therefore see it without the
 /// matching vCard fallback or after a rejected quota/precondition check.
 #[cfg(any(test, feature = "test-support"))]
+#[allow(clippy::too_many_arguments)]
 pub async fn set_vcard_with_converted_avatar(
     pool: &PgPool,
     user_id: Uuid,
@@ -65,6 +66,7 @@ pub async fn set_vcard_with_converted_avatar(
     data_item: Option<(&str, &str)>,
     metadata_item: (&str, &str),
     quotas: super::PepQuotas,
+    actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
 ) -> Result<super::PepPublishOutcome> {
     let empty_outbox = |_subscribers: &[String]| Ok(Vec::new());
     set_vcard_with_converted_avatar_and_outbox(
@@ -76,6 +78,7 @@ pub async fn set_vcard_with_converted_avatar(
         metadata_item,
         quotas,
         &empty_outbox,
+        actor_credential,
     )
     .await
 }
@@ -91,6 +94,7 @@ pub async fn set_vcard_with_converted_avatar_and_outbox(
     metadata_item: (&str, &str),
     quotas: super::PepQuotas,
     outbox_factory: &dyn ConvertedAvatarOutboxFactory,
+    actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
 ) -> Result<super::PepPublishOutcome> {
     let mut transaction = pool.begin().await?;
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::TEXT, 2))")
@@ -137,6 +141,7 @@ pub async fn set_vcard_with_converted_avatar_and_outbox(
             false,
             &[data_item],
             quotas,
+            actor_credential,
         )
         .await?;
         if outcome != super::PepPublishOutcome::Published {
@@ -153,6 +158,7 @@ pub async fn set_vcard_with_converted_avatar_and_outbox(
         false,
         &[metadata_item],
         quotas,
+        actor_credential,
     )
     .await?;
     if outcome != super::PepPublishOutcome::Published {
@@ -185,8 +191,9 @@ pub async fn publish_avatar_metadata_with_vcard(
     pool: &PgPool,
     user_id: Uuid,
     write: AvatarMetadataWrite<'_>,
+    actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
 ) -> Result<(super::PepPublishOutcome, bool)> {
-    publish_avatar_metadata_with_vcard_and_outbox(pool, user_id, write, &[]).await
+    publish_avatar_metadata_with_vcard_and_outbox(pool, user_id, write, &[], actor_credential).await
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -195,6 +202,7 @@ pub async fn publish_avatar_metadata_with_vcard_and_outbox(
     user_id: Uuid,
     write: AvatarMetadataWrite<'_>,
     outbox: &[super::PubSubOutboxInsert],
+    actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
 ) -> Result<(super::PepPublishOutcome, bool)> {
     let AvatarMetadataWrite {
         requested,
@@ -257,6 +265,7 @@ pub async fn publish_avatar_metadata_with_vcard_and_outbox(
         enforce_preconditions,
         items,
         quotas,
+        actor_credential,
     )
     .await?;
     if outcome != super::PepPublishOutcome::Published {
@@ -412,6 +421,11 @@ mod tests {
                 Some((first_hash, &first_data)),
                 (first_hash, &first_metadata),
                 quotas,
+                Some(
+                    &crate::pep::issue_test_owner_credential(&pool, user_id)
+                        .await
+                        .unwrap()
+                ),
             )
             .await
             .unwrap(),
@@ -436,6 +450,11 @@ mod tests {
                     max_nodes: 10,
                     max_storage_bytes: 1,
                 },
+                Some(
+                    &crate::pep::issue_test_owner_credential(&pool, user_id)
+                        .await
+                        .unwrap()
+                ),
             )
             .await
             .unwrap(),
@@ -479,6 +498,11 @@ mod tests {
                     vcard_payload: "<vCard xmlns='vcard-temp'><FN>First</FN></vCard>",
                     avatar_hash: Some(first_hash),
                 },
+                Some(
+                    &crate::pep::issue_test_owner_credential(&pool, user_id)
+                        .await
+                        .unwrap()
+                ),
             )
             .await
             .unwrap(),
@@ -498,6 +522,11 @@ mod tests {
                     vcard_payload: "<vCard xmlns='vcard-temp'><FN>Second</FN></vCard>",
                     avatar_hash: Some(second_hash),
                 },
+                Some(
+                    &crate::pep::issue_test_owner_credential(&pool, user_id)
+                        .await
+                        .unwrap()
+                ),
             )
             .await
             .unwrap(),
@@ -571,6 +600,11 @@ mod tests {
             id: user_id,
             username: username.clone(),
             auth_generation,
+            stream_credential: Some(
+                crate::pep::issue_test_owner_credential(&pool, user_id)
+                    .await
+                    .unwrap(),
+            ),
         };
         // An explicit PEP subscription is a child of the metadata node.  Set
         // up that parent through the same default configuration that the
@@ -657,6 +691,11 @@ mod tests {
                     max_storage_bytes: 1_000_000,
                 },
                 &factory,
+                Some(
+                    &crate::pep::issue_test_owner_credential(&avatar_pool, user_id)
+                        .await
+                        .unwrap(),
+                ),
             )
             .await
         });
@@ -732,6 +771,7 @@ mod tests {
                     max_storage_bytes: 1_000_000,
                 },
                 &second_factory,
+                Some(&crate::pep::issue_test_owner_credential(&pool, user_id).await.unwrap()),
             )
             .await
             .unwrap(),

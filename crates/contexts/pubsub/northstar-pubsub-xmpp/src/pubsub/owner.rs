@@ -159,6 +159,7 @@ pub(super) async fn handle_owner_set<H: PubSubHost>(
     host: &H,
     requester: &str,
     operations: Vec<Node<'_, '_>>,
+    actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
 ) -> Result<PubSubReply> {
     if operations.len() != 1 {
         return Ok(PubSubReply::Error("bad-request"));
@@ -178,6 +179,7 @@ pub(super) async fn handle_owner_set<H: PubSubHost>(
         &node_key,
         operation,
         missing_node_reply(host, node_name),
+        actor_credential,
     )
     .await
 }
@@ -195,6 +197,7 @@ async fn handle_owner_set_operation<
     node_key: &PubSubNodeName,
     operation: Node<'_, '_>,
     missing_reply: impl std::future::Future<Output = Result<PubSubReply>> + Send,
+    actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
 ) -> Result<PubSubReply> {
     let node_name = node_key.as_str();
     let operation_name = operation.tag_name().name();
@@ -243,6 +246,7 @@ async fn handle_owner_set_operation<
                 collection: &node,
                 child: child_name,
                 operation,
+                actor_credential,
             })
             .await?;
         return Ok(collection_edge_reply(result));
@@ -279,6 +283,7 @@ async fn handle_owner_set_operation<
                 node: &node,
                 expected: &expected,
                 config: &config,
+                actor_credential,
             });
             match service.execute_pubsub_configure_node(cmd).await?.outcome {
                 PubSubConfigOutcome::Updated => {}
@@ -355,6 +360,7 @@ async fn handle_owner_set_operation<
                     node: node_name,
                     node_id,
                     changes: &changes,
+                    actor_credential,
                 });
                 match service.execute_pubsub_set_subscriptions(cmd).await?.outcome {
                     SetSubscriptionsOutcome::Updated(transitions) => transitions,
@@ -426,6 +432,7 @@ async fn handle_owner_set_operation<
                     node: node_name,
                     node_id,
                     changes: &changes,
+                    actor_credential,
                 });
                 match service.execute_pubsub_set_affiliations(cmd).await?.outcome {
                     SetAffiliationsOutcome::LastOwner => {
@@ -454,6 +461,7 @@ async fn handle_owner_set_operation<
                 node: node_name,
                 node_id,
                 observed_node: &node,
+                actor_credential,
             });
             match service.execute_pubsub_purge_node(cmd).await?.outcome {
                 OwnerMutationOutcome::Applied => {}
@@ -508,6 +516,7 @@ async fn handle_owner_set_operation<
                 node: node_name,
                 node_id,
                 redirect,
+                actor_credential,
             });
             match service.execute_pubsub_delete_node(cmd).await?.outcome {
                 OwnerMutationOutcome::Applied => {}

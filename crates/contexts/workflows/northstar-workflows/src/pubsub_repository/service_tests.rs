@@ -43,6 +43,7 @@ async fn remote_subscription_options_fail_before_mutation_admission() {
             subscriber_jid: "reader@remote.test/phone",
             expected_subid: "current",
             patch: &patch,
+            actor_credential: None,
         })
         .await
         .unwrap();
@@ -54,6 +55,7 @@ async fn remote_subscription_options_fail_before_mutation_admission() {
             subscriber_jid: "reader@remote.test/phone",
             expected_subid: "current",
             patch: &patch,
+            actor_credential: None,
         })
         .await
         .unwrap();
@@ -145,6 +147,11 @@ async fn same_owner_advisory_contention_does_not_exhaust_the_shared_pool() {
         id: owner_id,
         username,
         auth_generation,
+        stream_credential: Some(
+            northstar_pubsub_postgres::issue_test_owner_credential(&pool, owner_id)
+                .await
+                .unwrap(),
+        ),
     };
 
     let mut blocker = pool.begin().await.unwrap();
@@ -443,6 +450,11 @@ async fn paused_pep_account(pool: &PgPool) -> PubSubAccount {
         id,
         username,
         auth_generation,
+        stream_credential: Some(
+            northstar_pubsub_postgres::issue_test_owner_credential(pool, id)
+                .await
+                .unwrap(),
+        ),
     }
 }
 
@@ -694,6 +706,7 @@ impl CommittedPepAudience {
                             max_nodes: 10,
                             max_storage_bytes: 1_000_000,
                         },
+                        actor_credential: None,
                     },
                     false,
                 ),
@@ -943,6 +956,11 @@ async fn pep_publish_audience_is_linearizable_with_every_revocation_input() {
         id: owner_id,
         username: username.clone(),
         auth_generation,
+        stream_credential: Some(
+            northstar_pubsub_postgres::issue_test_owner_credential(&pool, owner_id)
+                .await
+                .unwrap(),
+        ),
     };
     let mut config = northstar_pubsub_postgres::default_pep_node_config(&node);
     config.access_model = "open".to_owned();
@@ -1009,6 +1027,7 @@ async fn pep_publish_audience_is_linearizable_with_every_revocation_input() {
                             max_nodes: 10,
                             max_storage_bytes: 1_000_000,
                         },
+                        actor_credential: None,
                     },
                     false,
                 ),
@@ -1134,6 +1153,7 @@ async fn pep_publish_audience_is_linearizable_with_every_revocation_input() {
                         max_nodes: 10,
                         max_storage_bytes: 1_000_000,
                     },
+                    actor_credential: None,
                 },
                 false,
             ),
@@ -1212,6 +1232,11 @@ async fn pep_subscription_admission_is_linearizable_and_principal_scoped() {
         id: owner_id,
         username: owner_username.clone(),
         auth_generation: owner_generation,
+        stream_credential: Some(
+            northstar_pubsub_postgres::issue_test_owner_credential(&pool, owner_id)
+                .await
+                .unwrap(),
+        ),
     };
     let service = Arc::new(crate::pubsub_repository::test_pubsub_service(
         pool.clone(),
@@ -1737,6 +1762,11 @@ async fn pep_subscription_admission_is_linearizable_and_principal_scoped() {
         id: local_id,
         username: local_username.clone(),
         auth_generation: local_generation,
+        stream_credential: Some(
+            northstar_pubsub_postgres::issue_test_owner_credential(&pool, local_id)
+                .await
+                .unwrap(),
+        ),
     };
     let local_jid = format!("{local_username}@example.test/phone");
     let owner_bare = format!("{owner_username}@example.test");

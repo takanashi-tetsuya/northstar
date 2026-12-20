@@ -38,6 +38,7 @@ impl<R> PubSubService<R> {
                     items: write.items,
                     max_nodes: write.max_nodes,
                     max_storage_bytes: write.max_storage_bytes,
+                    actor_credential: None,
                 },
                 explicit_factory,
                 require_content_change,
@@ -62,6 +63,7 @@ impl<R> PubSubService<R> {
                     items: write.items,
                     max_nodes: write.max_nodes,
                     max_storage_bytes: write.max_storage_bytes,
+                    actor_credential: None,
                 },
                 explicit_factory,
             )
@@ -138,6 +140,7 @@ impl<
                         write.max_nodes_per_owner,
                         write.items,
                         write.max_storage_bytes_per_owner,
+                        write.actor_credential,
                     )
                     .await?
             };
@@ -195,6 +198,7 @@ impl<
                 write.items,
                 write.publish_options,
                 write.max_storage_bytes_per_owner,
+                write.actor_credential,
             )
             .await?;
         Ok(publish_result(outcome, write.items))
@@ -231,6 +235,7 @@ impl<
                 write.item_ids,
                 write.requester,
                 write.force_notification,
+                write.actor_credential,
             )
             .await?;
         let pubsub_outcome = match outcome {

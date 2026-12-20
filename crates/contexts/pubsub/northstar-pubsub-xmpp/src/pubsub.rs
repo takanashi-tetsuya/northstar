@@ -458,6 +458,7 @@ pub async fn handle_request<H: PubSubHost>(
     requester: &str,
     kind: &str,
     child: Node<'_, '_>,
+    actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
 ) -> Result<PubSubReply> {
     let parsed = match parsing::parse_pubsub_envelope(child, kind) {
         Ok(parsed) => parsed,
@@ -468,13 +469,13 @@ pub async fn handle_request<H: PubSubHost>(
             handle_entity_get(host, requester, parsed.operations).await
         }
         (PubSubNamespace::Entity, "set") => {
-            handle_entity_set(host, requester, parsed.operations).await
+            handle_entity_set(host, requester, parsed.operations, actor_credential).await
         }
         (PubSubNamespace::Owner, "get") => {
             handle_owner_get(host, requester, parsed.operations).await
         }
         (PubSubNamespace::Owner, "set") => {
-            handle_owner_set(host, requester, parsed.operations).await
+            handle_owner_set(host, requester, parsed.operations, actor_credential).await
         }
         _ => unreachable!("shared PubSub envelope parser validates IQ kinds"),
     }
@@ -485,6 +486,7 @@ pub async fn handle_authorization_response<H: PubSubHost>(
     host: &H,
     requester: &str,
     message: Node<'_, '_>,
+    actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
 ) -> Result<()> {
     let mut forms = message.children().filter(|node| {
         node.is_element()
@@ -547,6 +549,7 @@ pub async fn handle_authorization_response<H: PubSubHost>(
             subscriber_jid: &subscriber,
             echoed_subid: first_field(&fields, "pubsub#subid"),
             allow,
+            actor_credential,
         })
         .await?;
     Ok(())

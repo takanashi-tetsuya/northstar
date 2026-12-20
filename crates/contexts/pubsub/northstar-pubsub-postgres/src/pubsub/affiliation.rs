@@ -53,6 +53,7 @@ pub async fn set_affiliations(
     pool: &PgPool,
     node_id: Uuid,
     changes: &[(String, String)],
+    actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
 ) -> Result<SetAffiliationsOutcome> {
     let requester: String = sqlx::query_scalar(
         "SELECT jid FROM pubsub_affiliations WHERE node_id = $1 AND affiliation = 'owner' ORDER BY jid LIMIT 1",
@@ -60,9 +61,20 @@ pub async fn set_affiliations(
     .bind(node_id)
     .fetch_one(pool)
     .await?;
-    set_affiliations_with_outbox(pool, node_id, &requester, changes, None, None, &[]).await
+    set_affiliations_with_outbox(
+        pool,
+        node_id,
+        &requester,
+        changes,
+        None,
+        None,
+        &[],
+        actor_credential,
+    )
+    .await
 }
 
+#[allow(clippy::too_many_arguments)]
 pub async fn set_affiliations_with_renderer(
     pool: &PgPool,
     node_id: Uuid,
@@ -71,6 +83,7 @@ pub async fn set_affiliations_with_renderer(
     expected_revoked: Option<&[(String, String)]>,
     expected_approved: Option<&[(String, String)]>,
     renderer: &dyn PubSubMutationOutboxRenderer,
+    actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
 ) -> Result<SetAffiliationsOutcome> {
     let requester = northstar_xmpp_types::jid::canonical_bare_key(requester)?;
     let mut seen = std::collections::BTreeSet::new();
@@ -195,12 +208,15 @@ pub async fn set_affiliations_with_renderer(
         .map(|(_, affiliation)| (*affiliation).to_owned())
         .collect::<Vec<_>>();
     let applied: Option<bool> =
-        sqlx::query_scalar("SELECT northstar_pubsub_affiliations_apply($1,$2,$3,$4,$5)")
+        sqlx::query_scalar("SELECT northstar_pubsub_affiliations_apply($1,$2,$3,$4,$5,$6)")
             .bind(node_id)
             .bind(&requester)
             .bind(&changed_jids)
             .bind(&affiliations)
             .bind(event_time)
+            .bind(northstar_pubsub_core::presented_credential(
+                actor_credential,
+            ))
             .fetch_one(&mut *transaction)
             .await?;
     if applied != Some(true) {

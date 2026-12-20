@@ -9,7 +9,10 @@
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
-const DOMAIN: &str = "local.test";
+// 0244: these tests pin the capabilities' own invariants with actors of
+// another domain, which present no stream credential; the stream binding of
+// hosted actors is in `pubsub::actor_binding`.
+const DOMAIN: &str = "remote.test";
 
 fn jid(prefix: &str) -> String {
     format!(
@@ -36,7 +39,7 @@ async fn create_node(
     sqlx::query_scalar(
         "SELECT northstar_pubsub_node_create($1,$2,$3,'open','publishers',$4,NULL,NULL,\
          TRUE,TRUE,TRUE,TRUE,'never',$5,TRUE,FALSE,FALSE,NULL,NULL,1024,$6,'owner','{}',\
-         $7,pg_catalog.clock_timestamp())",
+         $7,pg_catalog.clock_timestamp(),NULL)",
     )
     .bind(id)
     .bind(node)
@@ -59,7 +62,7 @@ async fn publish(
 ) -> Option<bool> {
     let (ids, payloads): (Vec<&str>, Vec<&str>) = items.iter().copied().unzip();
     sqlx::query_scalar(
-        "SELECT northstar_pubsub_items_publish($1,$2,$3,$4,$5,pg_catalog.clock_timestamp())",
+        "SELECT northstar_pubsub_items_publish($1,$2,$3,$4,$5,pg_catalog.clock_timestamp(),NULL)",
     )
     .bind(node)
     .bind(publisher)
@@ -78,7 +81,7 @@ async fn edge_insert(
     requester: &str,
 ) -> Option<bool> {
     sqlx::query_scalar(
-        "SELECT northstar_pubsub_collection_edge_insert($1,$2,$3,pg_catalog.clock_timestamp())",
+        "SELECT northstar_pubsub_collection_edge_insert($1,$2,$3,pg_catalog.clock_timestamp(),NULL)",
     )
     .bind(collection)
     .bind(child)
@@ -129,6 +132,7 @@ async fn delete_creator_nodes(pool: &PgPool, creator: &str) {
 #[ignore = "requires TEST_DATABASE_URL pointing to an isolated PostgreSQL database"]
 async fn pubsub_node_create_rejects_bad_input_and_enforces_the_node_quota() {
     let pool = crate::support::operation_mutation_pool().await;
+    crate::support::hosted_domain_recorded(&pool).await;
     let mut transaction = pool.begin().await.unwrap();
     let creator = jid("creator");
     let first = Uuid::new_v4();
@@ -208,6 +212,7 @@ async fn pubsub_node_create_rejects_bad_input_and_enforces_the_node_quota() {
 #[ignore = "requires TEST_DATABASE_URL pointing to an isolated PostgreSQL database"]
 async fn pubsub_node_create_waits_for_the_creator_node_quota_lock() {
     let pool = crate::support::operation_mutation_pool().await;
+    crate::support::hosted_domain_recorded(&pool).await;
     let creator = jid("quota-lock");
     let mut first = pool.begin().await.unwrap();
     sqlx::query("SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended($1, 0))")
@@ -219,7 +224,7 @@ async fn pubsub_node_create_waits_for_the_creator_node_quota_lock() {
     let error = sqlx::query_scalar::<_, Option<bool>>(
         "SELECT northstar_pubsub_node_create($1,$2,$3,'open','publishers',10,NULL,NULL,\
          TRUE,TRUE,TRUE,TRUE,'never','leaf',TRUE,FALSE,FALSE,NULL,NULL,1024,0,'owner','{}',\
-         5,pg_catalog.clock_timestamp())",
+         5,pg_catalog.clock_timestamp(),NULL)",
     )
     .bind(Uuid::new_v4())
     .bind(node_name("quota-lock"))
@@ -236,6 +241,7 @@ async fn pubsub_node_create_waits_for_the_creator_node_quota_lock() {
 #[ignore = "requires TEST_DATABASE_URL pointing to an isolated PostgreSQL database"]
 async fn pubsub_items_follow_the_node_limits_and_the_publisher_authority() {
     let pool = crate::support::operation_mutation_pool().await;
+    crate::support::hosted_domain_recorded(&pool).await;
     let mut transaction = pool.begin().await.unwrap();
     let creator = jid("publisher");
     let node = Uuid::new_v4();
@@ -350,6 +356,7 @@ async fn pubsub_items_follow_the_node_limits_and_the_publisher_authority() {
 #[ignore = "requires TEST_DATABASE_URL pointing to an isolated PostgreSQL database"]
 async fn pubsub_items_publish_waits_for_the_creator_storage_quota_lock() {
     let pool = crate::support::operation_mutation_pool().await;
+    crate::support::hosted_domain_recorded(&pool).await;
     let creator = jid("storage-lock");
     let node = Uuid::new_v4();
     {
@@ -377,7 +384,7 @@ async fn pubsub_items_publish_waits_for_the_creator_storage_quota_lock() {
         .unwrap();
     let mut second = waiting_transaction(&pool).await;
     let error = sqlx::query_scalar::<_, Option<bool>>(
-        "SELECT northstar_pubsub_items_publish($1,$2,$3,$4,1048576,pg_catalog.clock_timestamp())",
+        "SELECT northstar_pubsub_items_publish($1,$2,$3,$4,1048576,pg_catalog.clock_timestamp(),NULL)",
     )
     .bind(node)
     .bind(&creator)
@@ -396,6 +403,7 @@ async fn pubsub_items_publish_waits_for_the_creator_storage_quota_lock() {
 #[ignore = "requires TEST_DATABASE_URL pointing to an isolated PostgreSQL database"]
 async fn pubsub_collection_edges_follow_ownership_and_the_child_limit() {
     let pool = crate::support::operation_mutation_pool().await;
+    crate::support::hosted_domain_recorded(&pool).await;
     let mut transaction = pool.begin().await.unwrap();
     let owner = jid("collection");
     let stranger = jid("stranger");
@@ -473,7 +481,7 @@ async fn pubsub_collection_edges_follow_ownership_and_the_child_limit() {
     assert_eq!(children, 1);
 
     let removed: Option<bool> =
-        sqlx::query_scalar("SELECT northstar_pubsub_collection_edge_delete($1,$2,$3)")
+        sqlx::query_scalar("SELECT northstar_pubsub_collection_edge_delete($1,$2,$3,NULL)")
             .bind(collection)
             .bind(first_leaf)
             .bind(&stranger)
@@ -492,6 +500,7 @@ async fn pubsub_collection_edges_follow_ownership_and_the_child_limit() {
 #[ignore = "requires TEST_DATABASE_URL pointing to an isolated PostgreSQL database"]
 async fn pubsub_collection_edge_insert_waits_for_the_collection_graph_lock() {
     let pool = crate::support::operation_mutation_pool().await;
+    crate::support::hosted_domain_recorded(&pool).await;
     let mut first = pool.begin().await.unwrap();
     sqlx::query(
         "SELECT pg_catalog.pg_advisory_xact_lock(\
@@ -502,7 +511,7 @@ async fn pubsub_collection_edge_insert_waits_for_the_collection_graph_lock() {
     .unwrap();
     let mut second = waiting_transaction(&pool).await;
     let error = sqlx::query_scalar::<_, Option<bool>>(
-        "SELECT northstar_pubsub_collection_edge_insert($1,$2,$3,pg_catalog.clock_timestamp())",
+        "SELECT northstar_pubsub_collection_edge_insert($1,$2,$3,pg_catalog.clock_timestamp(),NULL)",
     )
     .bind(Uuid::new_v4())
     .bind(Uuid::new_v4())
@@ -519,6 +528,7 @@ async fn pubsub_collection_edge_insert_waits_for_the_collection_graph_lock() {
 #[ignore = "requires TEST_DATABASE_URL pointing to an isolated PostgreSQL database"]
 async fn pubsub_node_owner_operations_refuse_other_requesters() {
     let pool = crate::support::operation_mutation_pool().await;
+    crate::support::hosted_domain_recorded(&pool).await;
     let mut transaction = pool.begin().await.unwrap();
     let owner = jid("owner");
     let stranger = jid("stranger");
@@ -549,7 +559,7 @@ async fn pubsub_node_owner_operations_refuse_other_requesters() {
         .unwrap();
     assert_eq!(locked, None, "an unknown node locks nothing");
 
-    let purged: Option<bool> = sqlx::query_scalar("SELECT northstar_pubsub_node_purge($1,$2)")
+    let purged: Option<bool> = sqlx::query_scalar("SELECT northstar_pubsub_node_purge($1,$2,NULL)")
         .bind(node)
         .bind(&stranger)
         .fetch_one(&mut *transaction)
@@ -557,7 +567,7 @@ async fn pubsub_node_owner_operations_refuse_other_requesters() {
         .unwrap();
     assert_eq!(purged, Some(false));
     let retracted: Option<bool> = sqlx::query_scalar(
-        "SELECT northstar_pubsub_items_retract($1,$2,$3,pg_catalog.clock_timestamp())",
+        "SELECT northstar_pubsub_items_retract($1,$2,$3,pg_catalog.clock_timestamp(),NULL)",
     )
     .bind(node)
     .bind(&stranger)
@@ -571,7 +581,7 @@ async fn pubsub_node_owner_operations_refuse_other_requesters() {
         "a stranger cannot retract the owner's item"
     );
     let deleted: Option<bool> = sqlx::query_scalar(
-        "SELECT northstar_pubsub_node_delete($1,$2,NULL,pg_catalog.clock_timestamp())",
+        "SELECT northstar_pubsub_node_delete($1,$2,NULL,pg_catalog.clock_timestamp(),NULL)",
     )
     .bind(node)
     .bind(&stranger)

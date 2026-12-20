@@ -9,7 +9,10 @@
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
-const DOMAIN: &str = "local.test";
+// 0244: these tests pin the capabilities' own invariants with actors of
+// another domain, which present no stream credential; the stream binding of
+// hosted actors is in `pubsub::actor_binding`.
+const DOMAIN: &str = "remote.test";
 
 fn bare(prefix: &str) -> String {
     format!(
@@ -26,7 +29,7 @@ async fn create_node(connection: &mut PgConnection, id: Uuid, creator: &str, acc
     let created: Option<bool> = sqlx::query_scalar(
         "SELECT northstar_pubsub_node_create($1,$2,$3,$4,'publishers',10,NULL,NULL,\
          TRUE,TRUE,TRUE,TRUE,'never','leaf',TRUE,FALSE,FALSE,NULL,NULL,1024,0,'owner','{}',\
-         100,pg_catalog.clock_timestamp())",
+         100,pg_catalog.clock_timestamp(),NULL)",
     )
     .bind(id)
     .bind(format!("subscription-{}", id.simple()))
@@ -71,7 +74,7 @@ async fn subscribe(
 ) -> Result<Option<bool>, sqlx::Error> {
     sqlx::query_scalar(
         "SELECT northstar_pubsub_subscribe($1,$2,$3,$4,$5,$6,$7,FALSE,NULL,NULL,NULL,NULL,\
-         NULL,NULL,NULL,NULL,pg_catalog.clock_timestamp())",
+         NULL,NULL,NULL,NULL,pg_catalog.clock_timestamp(),NULL)",
     )
     .bind(node)
     .bind(requester)
@@ -95,7 +98,7 @@ async fn owner_set(
     let subids: Vec<Option<&str>> = changes.iter().map(|change| change.2).collect();
     sqlx::query_scalar(
         "SELECT northstar_pubsub_subscriptions_owner_set($1,$2,$3,$4,$5,\
-         pg_catalog.clock_timestamp())",
+         pg_catalog.clock_timestamp(),NULL)",
     )
     .bind(node)
     .bind(requester)
@@ -114,7 +117,7 @@ async fn affiliations_apply(
 ) -> Option<bool> {
     let (jids, affiliations): (Vec<&str>, Vec<&str>) = changes.iter().copied().unzip();
     sqlx::query_scalar(
-        "SELECT northstar_pubsub_affiliations_apply($1,$2,$3,$4,pg_catalog.clock_timestamp())",
+        "SELECT northstar_pubsub_affiliations_apply($1,$2,$3,$4,pg_catalog.clock_timestamp(),NULL)",
     )
     .bind(node)
     .bind(requester)
@@ -172,6 +175,7 @@ async fn waiting_transaction(pool: &PgPool) -> sqlx::Transaction<'static, sqlx::
 #[ignore = "requires TEST_DATABASE_URL pointing to an isolated PostgreSQL database"]
 async fn pubsub_subscribe_counts_every_resource_and_subscribes_only_the_requester() {
     let pool = crate::support::operation_mutation_pool().await;
+    crate::support::hosted_domain_recorded(&pool).await;
     let mut transaction = pool.begin().await.unwrap();
     let owner = bare("owner");
     let subscriber = bare("subscriber");
@@ -268,6 +272,7 @@ async fn pubsub_subscribe_counts_every_resource_and_subscribes_only_the_requeste
 #[ignore = "requires TEST_DATABASE_URL pointing to an isolated PostgreSQL database"]
 async fn pubsub_subscribe_waits_for_the_bare_jid_subscription_lock() {
     let pool = crate::support::operation_mutation_pool().await;
+    crate::support::hosted_domain_recorded(&pool).await;
     let owner = bare("lock-owner");
     let subscriber = bare("lock-subscriber");
     let node = committed_node(&pool, &owner, "open").await;
@@ -302,6 +307,7 @@ async fn pubsub_subscribe_waits_for_the_bare_jid_subscription_lock() {
 #[ignore = "requires TEST_DATABASE_URL pointing to an isolated PostgreSQL database"]
 async fn pubsub_pending_subscriptions_are_approved_only_by_an_owner() {
     let pool = crate::support::operation_mutation_pool().await;
+    crate::support::hosted_domain_recorded(&pool).await;
     let mut transaction = pool.begin().await.unwrap();
     let owner = bare("owner");
     let subscriber = bare("subscriber");
@@ -341,10 +347,10 @@ async fn pubsub_pending_subscriptions_are_approved_only_by_an_owner() {
     );
     // Neither the subscriber nor a stranger can approve the request, and
     // the owner path cannot be used to subscribe either.
-    for requester in [subscriber.as_str(), "stranger@local.test"] {
+    for requester in [subscriber.as_str(), "stranger@remote.test"] {
         let resolved: Option<bool> = sqlx::query_scalar(
             "SELECT northstar_pubsub_subscription_resolve($1,$2,$3,$4,TRUE,\
-             pg_catalog.clock_timestamp())",
+             pg_catalog.clock_timestamp(),NULL)",
         )
         .bind(node)
         .bind(requester)
@@ -396,6 +402,7 @@ async fn pubsub_pending_subscriptions_are_approved_only_by_an_owner() {
 #[ignore = "requires TEST_DATABASE_URL pointing to an isolated PostgreSQL database"]
 async fn pubsub_affiliations_keep_an_owner_and_purge_outcasts() {
     let pool = crate::support::operation_mutation_pool().await;
+    crate::support::hosted_domain_recorded(&pool).await;
     let mut transaction = pool.begin().await.unwrap();
     let owner = bare("owner");
     let subscriber = bare("subscriber");
@@ -513,13 +520,14 @@ async fn pubsub_affiliations_keep_an_owner_and_purge_outcasts() {
 #[ignore = "requires TEST_DATABASE_URL pointing to an isolated PostgreSQL database"]
 async fn pubsub_owner_subscription_changes_keep_the_node_limit() {
     let pool = crate::support::operation_mutation_pool().await;
+    crate::support::hosted_domain_recorded(&pool).await;
     let mut transaction = pool.begin().await.unwrap();
     let owner = bare("owner");
     let node = Uuid::new_v4();
     create_node(&mut transaction, node, &owner, "open").await;
     sqlx::query(
         "INSERT INTO pubsub_subscriptions(node_id,jid,state,subid) \
-         SELECT $1,'member-'||n||'@local.test/a','subscribed',$2||'-'||n \
+         SELECT $1,'member-'||n||'@remote.test/a','subscribed',$2||'-'||n \
            FROM pg_catalog.generate_series(1,10000) n",
     )
     .bind(node)
@@ -552,7 +560,7 @@ async fn pubsub_owner_subscription_changes_keep_the_node_limit() {
             node,
             &owner,
             &[
-                ("member-1@local.test/a", "none", None),
+                ("member-1@remote.test/a", "none", None),
                 (&newcomer, "subscribed", Some(&newcomer_subid)),
             ]
         )
@@ -580,6 +588,7 @@ async fn pubsub_owner_subscription_changes_keep_the_node_limit() {
 #[ignore = "requires TEST_DATABASE_URL pointing to an isolated PostgreSQL database"]
 async fn pubsub_owner_subscription_changes_wait_for_the_node_row_lock() {
     let pool = crate::support::operation_mutation_pool().await;
+    crate::support::hosted_domain_recorded(&pool).await;
     let owner = bare("node-lock-owner");
     let node = committed_node(&pool, &owner, "open").await;
 
@@ -610,6 +619,7 @@ async fn pubsub_owner_subscription_changes_wait_for_the_node_row_lock() {
 #[ignore = "requires TEST_DATABASE_URL pointing to an isolated PostgreSQL database"]
 async fn pubsub_digest_queue_keeps_its_limits_under_the_recipient_lock() {
     let pool = crate::support::operation_mutation_pool().await;
+    crate::support::hosted_domain_recorded(&pool).await;
     let owner = bare("digest-owner");
     let subscriber = format!("{}/a", bare("digest-subscriber"));
 
@@ -707,6 +717,7 @@ async fn pubsub_digest_queue_keeps_its_limits_under_the_recipient_lock() {
 #[ignore = "requires TEST_DATABASE_URL pointing to an isolated PostgreSQL database"]
 async fn pubsub_digest_release_and_acknowledge_touch_only_claimed_rows() {
     let pool = crate::support::operation_mutation_pool().await;
+    crate::support::hosted_domain_recorded(&pool).await;
     let mut transaction = pool.begin().await.unwrap();
     sqlx::query("DELETE FROM pubsub_digest_queue")
         .execute(&mut *transaction)
@@ -794,7 +805,7 @@ async fn fill_node(
 ) {
     sqlx::query(
         "INSERT INTO pubsub_subscriptions(node_id,jid,state,subid,expire) \
-         SELECT $1,$2||'-'||n||'@local.test/a','subscribed',$2||'-sub-'||n, \
+         SELECT $1,$2||'-'||n||'@remote.test/a','subscribed',$2||'-sub-'||n, \
                 CASE WHEN n > $3 THEN pg_catalog.clock_timestamp() - interval '1 minute' END \
            FROM pg_catalog.generate_series(1,$3+$4) n",
     )
@@ -822,6 +833,7 @@ async fn live_node_subscriptions(connection: &mut PgConnection, node: Uuid) -> i
 #[ignore = "requires TEST_DATABASE_URL pointing to an isolated PostgreSQL database"]
 async fn pubsub_subscribe_keeps_the_node_subscription_limit() {
     let pool = crate::support::operation_mutation_pool().await;
+    crate::support::hosted_domain_recorded(&pool).await;
     let mut transaction = pool.begin().await.unwrap();
     let owner = bare("owner");
     let node = Uuid::new_v4();
@@ -939,6 +951,7 @@ async fn pubsub_subscribe_keeps_the_node_subscription_limit() {
 #[ignore = "requires TEST_DATABASE_URL pointing to an isolated PostgreSQL database"]
 async fn pubsub_subscribe_admits_one_of_two_concurrent_subscribers_for_the_last_place() {
     let pool = crate::support::operation_mutation_pool().await;
+    crate::support::hosted_domain_recorded(&pool).await;
     let owner = bare("race-owner");
     let node = committed_node(&pool, &owner, "open").await;
     let fill = format!("race-{}", &Uuid::new_v4().simple().to_string()[..12]);

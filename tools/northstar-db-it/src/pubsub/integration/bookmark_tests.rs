@@ -86,6 +86,15 @@ async fn bookmarks2_outbox_uses_locked_item_diff_after_lock_wait() {
         id: owner_id,
         username: username.clone(),
         auth_generation,
+        stream_credential: Some(
+            northstar_pubsub_postgres::issue_test_stream_credential(
+                &pool,
+                owner_id,
+                &format!("{}@example.test/test", username),
+            )
+            .await
+            .unwrap(),
+        ),
     };
     let config = northstar_pubsub_postgres::default_pep_node_config(NODE);
     assert_eq!(
@@ -140,6 +149,7 @@ async fn bookmarks2_outbox_uses_locked_item_diff_after_lock_wait() {
         let unchanged = unchanged.clone();
         let committed = committed.clone();
         let requested_config = requested_config.clone();
+        let task_credential = owner.stream_credential.clone();
         async move {
             let items = [
                 (first_id, unchanged.as_str()),
@@ -161,6 +171,7 @@ async fn bookmarks2_outbox_uses_locked_item_diff_after_lock_wait() {
                                 max_nodes: 10,
                                 max_storage_bytes: 1_000_000,
                             },
+                            actor_credential: task_credential.as_ref(),
                         },
                         true,
                     ),
@@ -219,6 +230,7 @@ async fn bookmarks2_outbox_uses_locked_item_diff_after_lock_wait() {
                             max_nodes: 10,
                             max_storage_bytes: 1_000_000,
                         },
+                        actor_credential: owner.stream_credential.as_ref(),
                     },
                     true,
                 ),
@@ -258,6 +270,15 @@ async fn legacy_bookmark_commit_conflict_is_atomic_and_success_uses_locked_diff(
         id: owner_id,
         username: username.clone(),
         auth_generation,
+        stream_credential: Some(
+            northstar_pubsub_postgres::issue_test_stream_credential(
+                &pool,
+                owner_id,
+                &format!("{}@example.test/test", username),
+            )
+            .await
+            .unwrap(),
+        ),
     };
     let config = northstar_pubsub_postgres::default_pep_node_config(NODE);
     assert_eq!(

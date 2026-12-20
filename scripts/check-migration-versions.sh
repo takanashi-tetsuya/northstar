@@ -4052,6 +4052,36 @@ if grep -Fq 'FOR SHARE OF lease, credential;' "$muc_actor_migration" \
 fi
 echo "migration 0243 binds C2S MUC actors to stream credentials"
 
+# Migration 0244 binds C2S PEP and PubSub actors to stream credentials: each
+# capability that changes a node, its items, affiliations or subscriptions
+# drops its caller-trusted signature and takes the actor's credential last.
+pubsub_actor_migration="migrations/0244_pubsub_pep_actor_stream_binding.sql"
+for required_fragment in \
+    'CREATE FUNCTION northstar_pep_owner_require(' \
+    'CREATE FUNCTION northstar_pep_subscriber_require(' \
+    'CREATE FUNCTION northstar_pep_subscription_actor_require(' \
+    'CREATE FUNCTION northstar_stream_jid_require(' \
+    'FROM northstar_stream_credential_actor(presented_credential) proven' \
+    "USING ERRCODE = '42501';" \
+    "'ALTER FUNCTION %I.%s SECURITY DEFINER SET search_path TO pg_catalog, %I, pg_temp'" \
+    "'REVOKE ALL ON FUNCTION %I.%s FROM PUBLIC'"
+do
+    if ! grep -Fq -- "$required_fragment" "$pubsub_actor_migration"; then
+        echo "migration 0244 is missing: $required_fragment" >&2
+        exit 1
+    fi
+done
+if [ "$(grep -c '^CREATE FUNCTION ' "$pubsub_actor_migration")" -ne 28 ] \
+    || [ "$(grep -c '^DROP FUNCTION ' "$pubsub_actor_migration")" -ne 24 ] \
+    || [ "$(grep -c '^    presented_credential TEXT$' "$pubsub_actor_migration")" -ne 28 ] \
+    || [ "$(grep -c '^    PERFORM northstar_\(pep_owner_require\|pep_subscriber_require\|pep_subscription_actor_require\|stream_jid_require\)(' "$pubsub_actor_migration")" -ne 24 ] \
+    || grep -q '^CREATE OR REPLACE FUNCTION ' "$pubsub_actor_migration" \
+    || grep -Eiq '^[[:space:]]*GRANT\b' "$pubsub_actor_migration"; then
+    echo "migration 0244 must only bind the PEP and PubSub actors to stream credentials" >&2
+    exit 1
+fi
+echo "migration 0244 binds C2S PEP and PubSub actors to stream credentials"
+
 # Versions 0001-0013 form the published 0.1.0 baseline that predates the 0.2.0
 # development line. They are immutable: SQLx will reject changed content in an
 # existing database, and this repository-side manifest catches the same mistake

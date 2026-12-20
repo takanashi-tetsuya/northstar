@@ -17,6 +17,7 @@ pub async fn create_node_and_publish_items_with_renderer(
     items: &[(String, String)],
     max_storage_bytes_per_owner: i64,
     renderer: &dyn PubSubMutationOutboxRenderer,
+    actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
 ) -> Result<AutoCreatePublishOutcome> {
     let mut transaction = begin_bounded_pubsub_mutation(pool).await?;
     let publisher_jid = northstar_xmpp_types::jid::canonical_bare_key(publisher_jid)?;
@@ -32,6 +33,7 @@ pub async fn create_node_and_publish_items_with_renderer(
         max_nodes_per_owner,
         renderer,
         true,
+        actor_credential,
     )
     .await?
     {
@@ -44,6 +46,7 @@ pub async fn create_node_and_publish_items_with_renderer(
             max_storage_bytes_per_owner,
             renderer,
             PublishPolicyScope::AutoCreate(config),
+            actor_credential,
         )
         .await?
         {

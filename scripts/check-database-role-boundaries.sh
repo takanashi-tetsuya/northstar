@@ -732,6 +732,12 @@ for capability in northstar_muc_transaction_authority_forget northstar_hosted_do
   require_manifest_workload "$capability" private \
     "the MUC actor binding helpers must stay private: $capability"
 done
+# Migration 0244: the PEP and PubSub actor proofs are private helpers.
+for capability in northstar_pep_owner_require northstar_pep_subscriber_require \
+  northstar_pep_subscription_actor_require northstar_stream_jid_require; do
+  require_manifest_workload "$capability" private \
+    "the PEP and PubSub actor proofs must stay private: $capability"
+done
 for capability in northstar_admin_command_create_session \
   northstar_admin_command_finish_session northstar_admin_command_complete_immediate_read \
   northstar_admin_command_begin_execution northstar_admin_command_renew_claim \

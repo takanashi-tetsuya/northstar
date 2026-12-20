@@ -1480,27 +1480,27 @@ INSERT INTO public.pubsub_nodes(
   id,node,creator_jid,node_type,children_max
 ) VALUES
   ('00000000-0000-0000-0000-00000000d201',
-   'role-ci-trigger-collection-d201','trigger-owner@ci.northstar.invalid',
+   'role-ci-trigger-collection-d201','trigger-owner@remote.invalid',
    'collection',1),
   ('00000000-0000-0000-0000-00000000d202',
-   'role-ci-trigger-child-d202','trigger-owner@ci.northstar.invalid',
+   'role-ci-trigger-child-d202','trigger-owner@remote.invalid',
    'leaf',1000),
   ('00000000-0000-0000-0000-00000000d203',
-   'role-ci-trigger-child-d203','trigger-owner@ci.northstar.invalid',
+   'role-ci-trigger-child-d203','trigger-owner@remote.invalid',
    'leaf',1000);
 INSERT INTO public.pubsub_affiliations(node_id,jid,affiliation) VALUES
-  ('00000000-0000-0000-0000-00000000d201','trigger-owner@ci.northstar.invalid','owner'),
-  ('00000000-0000-0000-0000-00000000d202','trigger-owner@ci.northstar.invalid','owner'),
-  ('00000000-0000-0000-0000-00000000d203','trigger-owner@ci.northstar.invalid','owner');
+  ('00000000-0000-0000-0000-00000000d201','trigger-owner@remote.invalid','owner'),
+  ('00000000-0000-0000-0000-00000000d202','trigger-owner@remote.invalid','owner'),
+  ('00000000-0000-0000-0000-00000000d203','trigger-owner@remote.invalid','owner');
 PSQL
 pubsub_trigger_edges=$(psql_as "$runtime_role" "$runtime_password" \
   --quiet --tuples-only --no-align <<'PSQL'
 SELECT public.northstar_pubsub_collection_edge_insert(
   '00000000-0000-0000-0000-00000000d201','00000000-0000-0000-0000-00000000d202',
-  'trigger-owner@ci.northstar.invalid',pg_catalog.clock_timestamp());
+  'trigger-owner@remote.invalid',pg_catalog.clock_timestamp(),NULL);
 SELECT public.northstar_pubsub_collection_edge_insert(
   '00000000-0000-0000-0000-00000000d201','00000000-0000-0000-0000-00000000d203',
-  'trigger-owner@ci.northstar.invalid',pg_catalog.clock_timestamp()) IS FALSE;
+  'trigger-owner@remote.invalid',pg_catalog.clock_timestamp(),NULL) IS FALSE;
 SELECT pg_catalog.count(*)=1 FROM public.pubsub_collection_members
  WHERE collection_node_id='00000000-0000-0000-0000-00000000d201';
 PSQL
@@ -6761,16 +6761,16 @@ SELECT pg_catalog.count(*)=16
                                        'public.pep_subscriptions']) relation)
   FROM pg_catalog.pg_proc routine
  WHERE routine.oid IN (
-   'public.northstar_pep_node_create(uuid,text,text,int4,bool,text,bool,text[],text[])'::pg_catalog.regprocedure,
-   'public.northstar_pep_node_configure(uuid,text,text,int4,bool,text,bool,text[],text[])'::pg_catalog.regprocedure,
-   'public.northstar_pep_node_delete(uuid,text)'::pg_catalog.regprocedure,
-   'public.northstar_pep_items_publish(uuid,text,text[],text[])'::pg_catalog.regprocedure,
-   'public.northstar_pep_items_replace(uuid,text,text,int4,bool,text,bool,text[],text[],text[],text[])'::pg_catalog.regprocedure,
-   'public.northstar_pep_items_purge(uuid,text)'::pg_catalog.regprocedure,
-   'public.northstar_pep_items_retract(uuid,text,text[])'::pg_catalog.regprocedure,
-   'public.northstar_pep_subscription_insert(uuid,text,text,text,uuid)'::pg_catalog.regprocedure,
-   'public.northstar_pep_subscription_bind(uuid,text,text,uuid)'::pg_catalog.regprocedure,
-   'public.northstar_pep_subscription_delete(uuid,text,text,text)'::pg_catalog.regprocedure,
+   'public.northstar_pep_node_create(uuid,text,text,int4,bool,text,bool,text[],text[],text)'::pg_catalog.regprocedure,
+   'public.northstar_pep_node_configure(uuid,text,text,int4,bool,text,bool,text[],text[],text)'::pg_catalog.regprocedure,
+   'public.northstar_pep_node_delete(uuid,text,text)'::pg_catalog.regprocedure,
+   'public.northstar_pep_items_publish(uuid,text,text[],text[],text)'::pg_catalog.regprocedure,
+   'public.northstar_pep_items_replace(uuid,text,text,int4,bool,text,bool,text[],text[],text[],text[],text)'::pg_catalog.regprocedure,
+   'public.northstar_pep_items_purge(uuid,text,text)'::pg_catalog.regprocedure,
+   'public.northstar_pep_items_retract(uuid,text,text[],text)'::pg_catalog.regprocedure,
+   'public.northstar_pep_subscription_insert(uuid,text,text,text,uuid,text)'::pg_catalog.regprocedure,
+   'public.northstar_pep_subscription_bind(uuid,text,text,uuid,text)'::pg_catalog.regprocedure,
+   'public.northstar_pep_subscription_delete(uuid,text,text,text,text)'::pg_catalog.regprocedure,
    'public.northstar_pep_subscriptions_cancel_inaccessible(uuid,text)'::pg_catalog.regprocedure,
    'public.northstar_pep_node_lock(uuid,text,bool)'::pg_catalog.regprocedure,
    'public.northstar_pep_items_lock(uuid,text,text[])'::pg_catalog.regprocedure,
@@ -6800,15 +6800,18 @@ for pep_relation in pep_nodes pep_items pep_subscriptions; do
     "runtime $pep_relation table lock" \
     "BEGIN; LOCK TABLE public.$pep_relation IN ROW EXCLUSIVE MODE; ROLLBACK"
 done
+# Migration 0244: every PEP change below runs on role-ci-admin's own stream.
+issue_ci_muc_credential '00000000-0000-0000-0000-000000000012' \
+  'role-ci-admin@ci.northstar.invalid/ci' '00000000-0000-4000-8000-0000000244cc' 'Pep0244ActorPep0244ActorPep0244ActorPep0244ActorPep0244ActorPep0'
 pep_walk_ok=$(psql_as "$runtime_role" "$runtime_password" \
   --quiet --tuples-only --no-align <<'PSQL'
 BEGIN;
-SELECT public.northstar_pep_node_create('00000000-0000-0000-0000-000000000012','ci-0206','open',2,TRUE,'on_sub',TRUE,'{}','{}')
-   AND NOT public.northstar_pep_node_create('00000000-0000-0000-0000-000000000012','ci-0206','open',2,TRUE,'on_sub',TRUE,'{}','{}')
-   AND public.northstar_pep_node_create('00000000-0000-0000-0000-000000000012','ci-0206-bad','bogus',2,TRUE,'on_sub',TRUE,'{}','{}') IS NULL;
-SELECT public.northstar_pep_items_publish('00000000-0000-0000-0000-000000000012','ci-0206',ARRAY['a','b','c'],ARRAY['1','2','3'])
-   AND public.northstar_pep_items_publish('00000000-0000-0000-0000-000000000012','ci-0206-none',ARRAY['a'],ARRAY['1']) IS FALSE
-   AND public.northstar_pep_items_publish('00000000-0000-0000-0000-000000000012','ci-0206',ARRAY['a'],ARRAY[]::text[]) IS NULL;
+SELECT public.northstar_pep_node_create('00000000-0000-0000-0000-000000000012','ci-0206','open',2,TRUE,'on_sub',TRUE,'{}','{}','Pep0244ActorPep0244ActorPep0244ActorPep0244ActorPep0244ActorPep0')
+   AND NOT public.northstar_pep_node_create('00000000-0000-0000-0000-000000000012','ci-0206','open',2,TRUE,'on_sub',TRUE,'{}','{}','Pep0244ActorPep0244ActorPep0244ActorPep0244ActorPep0244ActorPep0')
+   AND public.northstar_pep_node_create('00000000-0000-0000-0000-000000000012','ci-0206-bad','bogus',2,TRUE,'on_sub',TRUE,'{}','{}','Pep0244ActorPep0244ActorPep0244ActorPep0244ActorPep0244ActorPep0') IS NULL;
+SELECT public.northstar_pep_items_publish('00000000-0000-0000-0000-000000000012','ci-0206',ARRAY['a','b','c'],ARRAY['1','2','3'],'Pep0244ActorPep0244ActorPep0244ActorPep0244ActorPep0244ActorPep0')
+   AND public.northstar_pep_items_publish('00000000-0000-0000-0000-000000000012','ci-0206-none',ARRAY['a'],ARRAY['1'],'Pep0244ActorPep0244ActorPep0244ActorPep0244ActorPep0244ActorPep0') IS FALSE
+   AND public.northstar_pep_items_publish('00000000-0000-0000-0000-000000000012','ci-0206',ARRAY['a'],ARRAY[]::text[],'Pep0244ActorPep0244ActorPep0244ActorPep0244ActorPep0244ActorPep0') IS NULL;
 SELECT pg_catalog.string_agg(item_id,',' ORDER BY item_id)='b,c'
   FROM public.pep_items WHERE owner_id='00000000-0000-0000-0000-000000000012' AND node='ci-0206';
 SELECT (SELECT pg_catalog.count(*) FROM public.northstar_pep_node_lock('00000000-0000-0000-0000-000000000012','ci-0206',TRUE) WHERE max_items=2)=1
@@ -6816,27 +6819,70 @@ SELECT (SELECT pg_catalog.count(*) FROM public.northstar_pep_node_lock('00000000
    AND (SELECT pg_catalog.count(*) FROM public.northstar_pep_items_lock('00000000-0000-0000-0000-000000000012','ci-0206',NULL))=2
    AND (SELECT pg_catalog.count(*) FROM public.northstar_pep_items_lock('00000000-0000-0000-0000-000000000012','ci-0206',ARRAY['c']))=1
    AND (SELECT item_id FROM public.northstar_pep_item_lock_latest('00000000-0000-0000-0000-000000000012','ci-0206'))='c';
-SELECT public.northstar_pep_node_configure('00000000-0000-0000-0000-000000000012','ci-0206','open',2,FALSE,'on_sub',TRUE,'{}','{}');
+SELECT public.northstar_pep_node_configure('00000000-0000-0000-0000-000000000012','ci-0206','open',2,FALSE,'on_sub',TRUE,'{}','{}','Pep0244ActorPep0244ActorPep0244ActorPep0244ActorPep0244ActorPep0');
 SELECT pg_catalog.count(*)=0 FROM public.pep_items WHERE owner_id='00000000-0000-0000-0000-000000000012' AND node='ci-0206';
-SELECT public.northstar_pep_items_replace('00000000-0000-0000-0000-000000000012','ci-0206','open',2,TRUE,'on_sub',TRUE,'{}','{}',ARRAY['x','y'],ARRAY['p','q'])
-   AND public.northstar_pep_items_replace('00000000-0000-0000-0000-000000000012','ci-0206','open',2,TRUE,'on_sub',TRUE,'{}','{}',ARRAY['x','y','z'],ARRAY['p','q','r']) IS FALSE;
-SELECT public.northstar_pep_items_retract('00000000-0000-0000-0000-000000000012','ci-0206',ARRAY['x'])=1;
-SELECT public.northstar_pep_items_purge('00000000-0000-0000-0000-000000000012','ci-0206')=1;
-SELECT public.northstar_pep_subscription_insert('00000000-0000-0000-0000-000000000012','ci-0206','role-ci-admin@ci.northstar.invalid/ci','ci-0206-sub','00000000-0000-0000-0000-000000000012')
-   AND public.northstar_pep_subscription_insert('00000000-0000-0000-0000-000000000012','ci-0206','other@ci.northstar.invalid','ci-0206-other','00000000-0000-0000-0000-000000000012') IS FALSE;
+SELECT public.northstar_pep_items_replace('00000000-0000-0000-0000-000000000012','ci-0206','open',2,TRUE,'on_sub',TRUE,'{}','{}',ARRAY['x','y'],ARRAY['p','q'],'Pep0244ActorPep0244ActorPep0244ActorPep0244ActorPep0244ActorPep0')
+   AND public.northstar_pep_items_replace('00000000-0000-0000-0000-000000000012','ci-0206','open',2,TRUE,'on_sub',TRUE,'{}','{}',ARRAY['x','y','z'],ARRAY['p','q','r'],'Pep0244ActorPep0244ActorPep0244ActorPep0244ActorPep0244ActorPep0') IS FALSE;
+SELECT public.northstar_pep_items_retract('00000000-0000-0000-0000-000000000012','ci-0206',ARRAY['x'],'Pep0244ActorPep0244ActorPep0244ActorPep0244ActorPep0244ActorPep0')=1;
+SELECT public.northstar_pep_items_purge('00000000-0000-0000-0000-000000000012','ci-0206','Pep0244ActorPep0244ActorPep0244ActorPep0244ActorPep0244ActorPep0')=1;
+SELECT public.northstar_pep_subscription_insert('00000000-0000-0000-0000-000000000012','ci-0206','role-ci-admin@ci.northstar.invalid/ci','ci-0206-sub','00000000-0000-0000-0000-000000000012','Pep0244ActorPep0244ActorPep0244ActorPep0244ActorPep0244ActorPep0')
+   AND public.northstar_pep_subscription_insert('00000000-0000-0000-0000-000000000012','ci-0206','other@remote.invalid','ci-0206-other',NULL,NULL);
 SELECT (SELECT subid FROM public.northstar_pep_subscription_lock('00000000-0000-0000-0000-000000000012','ci-0206','role-ci-admin@ci.northstar.invalid/ci','ci.northstar.invalid'))='ci-0206-sub'
    AND (SELECT pg_catalog.count(*) FROM public.northstar_pep_audience_lock('00000000-0000-0000-0000-000000000012','ci-0206','ci.northstar.invalid'))=1
-   AND public.northstar_pep_subscription_bind('00000000-0000-0000-0000-000000000012','ci-0206','role-ci-admin@ci.northstar.invalid/ci','00000000-0000-0000-0000-000000000012') IS FALSE
+   AND public.northstar_pep_subscription_bind('00000000-0000-0000-0000-000000000012','ci-0206','role-ci-admin@ci.northstar.invalid/ci','00000000-0000-0000-0000-000000000012','Pep0244ActorPep0244ActorPep0244ActorPep0244ActorPep0244ActorPep0') IS FALSE
    AND public.northstar_pep_subscriptions_cancel_inaccessible('00000000-0000-0000-0000-000000000012','role-ci-admin@ci.northstar.invalid')=0;
-SELECT public.northstar_pep_subscription_delete('00000000-0000-0000-0000-000000000012','ci-0206','role-ci-admin@ci.northstar.invalid/ci','ci-0206-wrong') IS FALSE
-   AND public.northstar_pep_subscription_delete('00000000-0000-0000-0000-000000000012','ci-0206','role-ci-admin@ci.northstar.invalid/ci',NULL);
-SELECT public.northstar_pep_node_delete('00000000-0000-0000-0000-000000000012','ci-0206');
+SELECT public.northstar_pep_subscription_delete('00000000-0000-0000-0000-000000000012','ci-0206','role-ci-admin@ci.northstar.invalid/ci','ci-0206-wrong','Pep0244ActorPep0244ActorPep0244ActorPep0244ActorPep0244ActorPep0') IS FALSE
+   AND public.northstar_pep_subscription_delete('00000000-0000-0000-0000-000000000012','ci-0206','role-ci-admin@ci.northstar.invalid/ci',NULL,'Pep0244ActorPep0244ActorPep0244ActorPep0244ActorPep0244ActorPep0');
+SELECT public.northstar_pep_node_delete('00000000-0000-0000-0000-000000000012','ci-0206','Pep0244ActorPep0244ActorPep0244ActorPep0244ActorPep0244ActorPep0');
 SELECT NOT EXISTS (SELECT 1 FROM public.pep_nodes WHERE owner_id='00000000-0000-0000-0000-000000000012' AND node='ci-0206');
 ROLLBACK;
 PSQL
 )
 [[ "$pep_walk_ok" == $'t\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt' ]] \
   || fail "0206 runtime PEP capabilities misbehaved: $pep_walk_ok"
+
+# Migration 0244 (C2S PEP and PubSub actors): the runtime with only an account
+# id or a JID proves nothing. A hosted PubSub actor needs its own stream's
+# credential, a remote one carries none, and the private proof helpers are not
+# callable. Every probe rolls back.
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime PEP node creation with only the owner id' \
+  "BEGIN; SELECT public.northstar_pep_node_create('00000000-0000-0000-0000-000000000012','ci-0244','open',2,TRUE,'on_sub',TRUE,'{}','{}',NULL); ROLLBACK"
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime PEP node creation with a forged credential' \
+  "BEGIN; SELECT public.northstar_pep_node_create('00000000-0000-0000-0000-000000000012','ci-0244','open',2,TRUE,'on_sub',TRUE,'{}','{}',pg_catalog.repeat('F',64)); ROLLBACK"
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime PEP subscription for another bare JID' \
+  "BEGIN; SELECT public.northstar_pep_subscription_insert('00000000-0000-0000-0000-000000000012','ci-0206','other@ci.northstar.invalid','ci-0244-other','00000000-0000-0000-0000-000000000012','Pep0244ActorPep0244ActorPep0244ActorPep0244ActorPep0244ActorPep0'); ROLLBACK"
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime hosted PEP subscriber without its account' \
+  "BEGIN; SELECT public.northstar_pep_subscription_insert('00000000-0000-0000-0000-000000000012','ci-0206','role-ci-admin@ci.northstar.invalid/ci','ci-0244-unbound',NULL,NULL); ROLLBACK"
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime PubSub node creation as a hosted JID without a credential' \
+  "BEGIN; SELECT public.northstar_pubsub_node_create('00000000-0000-0000-0000-00000000e244','ci-0244-node','role-ci-admin@ci.northstar.invalid','open','publishers',2,NULL,NULL,TRUE,TRUE,TRUE,TRUE,'never','leaf',TRUE,FALSE,FALSE,NULL,NULL,1024,0,'owner','{}',10,pg_catalog.clock_timestamp(),NULL); ROLLBACK"
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime PubSub node creation as a remote JID with a credential' \
+  "BEGIN; SELECT public.northstar_pubsub_node_create('00000000-0000-0000-0000-00000000e244','ci-0244-node','someone@remote.invalid','open','publishers',2,NULL,NULL,TRUE,TRUE,TRUE,TRUE,'never','leaf',TRUE,FALSE,FALSE,NULL,NULL,1024,0,'owner','{}',10,pg_catalog.clock_timestamp(),'Pep0244ActorPep0244ActorPep0244ActorPep0244ActorPep0244ActorPep0'); ROLLBACK"
+pubsub_actor_walk_ok=$(psql_as "$runtime_role" "$runtime_password" \
+  --quiet --tuples-only --no-align <<'PSQL'
+BEGIN;
+SELECT public.northstar_pubsub_node_create('00000000-0000-0000-0000-00000000e244','ci-0244-node','role-ci-admin@ci.northstar.invalid','open','publishers',2,NULL,NULL,TRUE,TRUE,TRUE,TRUE,'never','leaf',TRUE,FALSE,FALSE,NULL,NULL,1024,0,'owner','{}',10,pg_catalog.clock_timestamp(),'Pep0244ActorPep0244ActorPep0244ActorPep0244ActorPep0244ActorPep0');
+SELECT public.northstar_pubsub_items_publish('00000000-0000-0000-0000-00000000e244','role-ci-admin@ci.northstar.invalid',ARRAY['a'],ARRAY['<a/>'],1000000,pg_catalog.clock_timestamp(),'Pep0244ActorPep0244ActorPep0244ActorPep0244ActorPep0244ActorPep0');
+SELECT public.northstar_pubsub_node_delete('00000000-0000-0000-0000-00000000e244','role-ci-admin@ci.northstar.invalid',NULL,pg_catalog.clock_timestamp(),'Pep0244ActorPep0244ActorPep0244ActorPep0244ActorPep0244ActorPep0');
+ROLLBACK;
+PSQL
+)
+[[ "$pubsub_actor_walk_ok" == $'t\nt\nt' ]] \
+  || fail "0244 runtime PubSub capabilities refused a proven hosted actor: $pubsub_actor_walk_ok"
+for pubsub_actor_helper in \
+  "public.northstar_pep_owner_require('00000000-0000-0000-0000-000000000012','Pep0244ActorPep0244ActorPep0244ActorPep0244ActorPep0244ActorPep0')" \
+  "public.northstar_pep_subscriber_require('a@remote.invalid',NULL,NULL)" \
+  "public.northstar_pep_subscription_actor_require('00000000-0000-0000-0000-000000000012','a@remote.invalid',NULL)" \
+  "public.northstar_stream_jid_require('a@remote.invalid',NULL)"; do
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime private PEP/PubSub actor helper $pubsub_actor_helper" \
+    "SELECT $pubsub_actor_helper"
+done
 
 # Migration 0208: runtime keeps SELECT on abuse_reports, abuse_report_evidence
 # and abuse_appeals and writes or locks them only through eight pinned
@@ -9042,14 +9088,14 @@ SELECT pg_catalog.count(*)=15
    'public.northstar_pubsub_nodes_lock(uuid[])'::pg_catalog.regprocedure,
    'public.northstar_pubsub_notification_authority_lock(uuid[])'::pg_catalog.regprocedure,
    'public.northstar_pubsub_node_key_share_lock(uuid)'::pg_catalog.regprocedure,
-   'public.northstar_pubsub_node_create(uuid,text,text,text,text,int4,text,text,bool,bool,bool,bool,text,text,bool,bool,bool,text,text,int4,int4,text,text[],int8,timestamptz)'::pg_catalog.regprocedure,
-   'public.northstar_pubsub_collection_edge_insert(uuid,uuid,text,timestamptz)'::pg_catalog.regprocedure,
-   'public.northstar_pubsub_collection_edge_delete(uuid,uuid,text)'::pg_catalog.regprocedure,
-   'public.northstar_pubsub_node_configure(uuid,text,text,text,int4,text,text,bool,bool,bool,bool,text,text,bool,bool,bool,text,text,int4,int4,text,text[],uuid[],uuid[],timestamptz)'::pg_catalog.regprocedure,
-   'public.northstar_pubsub_node_purge(uuid,text)'::pg_catalog.regprocedure,
-   'public.northstar_pubsub_node_delete(uuid,text,text,timestamptz)'::pg_catalog.regprocedure,
-   'public.northstar_pubsub_items_publish(uuid,text,text[],text[],int8,timestamptz)'::pg_catalog.regprocedure,
-   'public.northstar_pubsub_items_retract(uuid,text,text[],timestamptz)'::pg_catalog.regprocedure,
+   'public.northstar_pubsub_node_create(uuid,text,text,text,text,int4,text,text,bool,bool,bool,bool,text,text,bool,bool,bool,text,text,int4,int4,text,text[],int8,timestamptz,text)'::pg_catalog.regprocedure,
+   'public.northstar_pubsub_collection_edge_insert(uuid,uuid,text,timestamptz,text)'::pg_catalog.regprocedure,
+   'public.northstar_pubsub_collection_edge_delete(uuid,uuid,text,text)'::pg_catalog.regprocedure,
+   'public.northstar_pubsub_node_configure(uuid,text,text,text,int4,text,text,bool,bool,bool,bool,text,text,bool,bool,bool,text,text,int4,int4,text,text[],uuid[],uuid[],timestamptz,text)'::pg_catalog.regprocedure,
+   'public.northstar_pubsub_node_purge(uuid,text,text)'::pg_catalog.regprocedure,
+   'public.northstar_pubsub_node_delete(uuid,text,text,timestamptz,text)'::pg_catalog.regprocedure,
+   'public.northstar_pubsub_items_publish(uuid,text,text[],text[],int8,timestamptz,text)'::pg_catalog.regprocedure,
+   'public.northstar_pubsub_items_retract(uuid,text,text[],timestamptz,text)'::pg_catalog.regprocedure,
    'public.northstar_pubsub_account_nodes_release(uuid,text,text,uuid,text,int8,bytea)'::pg_catalog.regprocedure,
    'public.northstar_pubsub_account_deletion_authorized(uuid,text,text,uuid,text,int8,bytea)'::pg_catalog.regprocedure);
 PSQL
@@ -9081,16 +9127,16 @@ done
 pubsub_node_walk_ok=$(psql_as "$runtime_role" "$runtime_password" \
   --quiet --tuples-only --no-align <<'PSQL'
 BEGIN;
-SELECT public.northstar_pubsub_node_create('00000000-0000-0000-0000-00000000e201','ci-0215-collection','ci-0215@ci.northstar.invalid','open','publishers',2,NULL,NULL,TRUE,TRUE,TRUE,TRUE,'never','collection',TRUE,FALSE,FALSE,NULL,NULL,1024,1,'owner','{}',10,pg_catalog.clock_timestamp());
-SELECT public.northstar_pubsub_node_create('00000000-0000-0000-0000-00000000e202','ci-0215-leaf','ci-0215@ci.northstar.invalid','open','publishers',2,NULL,NULL,TRUE,TRUE,TRUE,TRUE,'never','leaf',TRUE,FALSE,FALSE,NULL,NULL,1024,0,'owner','{}',10,pg_catalog.clock_timestamp());
-SELECT public.northstar_pubsub_node_create('00000000-0000-0000-0000-00000000e203','ci-0215-leaf-2','ci-0215@ci.northstar.invalid','open','publishers',2,NULL,NULL,TRUE,TRUE,TRUE,TRUE,'never','leaf',TRUE,FALSE,FALSE,NULL,NULL,1024,0,'owner','{}',10,pg_catalog.clock_timestamp());
-SELECT public.northstar_pubsub_node_create('00000000-0000-0000-0000-00000000e204','ci-0215-leaf','ci-0215@ci.northstar.invalid','open','publishers',2,NULL,NULL,TRUE,TRUE,TRUE,TRUE,'never','leaf',TRUE,FALSE,FALSE,NULL,NULL,1024,0,'owner','{}',10,pg_catalog.clock_timestamp()) IS FALSE;
-SELECT public.northstar_pubsub_node_create('00000000-0000-0000-0000-00000000e205','ci-0215-over-quota','ci-0215@ci.northstar.invalid','open','publishers',2,NULL,NULL,TRUE,TRUE,TRUE,TRUE,'never','leaf',TRUE,FALSE,FALSE,NULL,NULL,1024,0,'owner','{}',3,pg_catalog.clock_timestamp()) IS FALSE;
-SELECT public.northstar_pubsub_node_create('00000000-0000-0000-0000-00000000e206','ci-0215-bad','ci-0215@ci.northstar.invalid','bogus','publishers',2,NULL,NULL,TRUE,TRUE,TRUE,TRUE,'never','leaf',TRUE,FALSE,FALSE,NULL,NULL,1024,0,'owner','{}',10,pg_catalog.clock_timestamp()) IS NULL;
-SELECT pg_catalog.count(*)=3 FROM public.pubsub_affiliations WHERE jid='ci-0215@ci.northstar.invalid' AND affiliation='owner';
-SELECT public.northstar_pubsub_collection_edge_insert('00000000-0000-0000-0000-00000000e201','00000000-0000-0000-0000-00000000e202','ci-0215@ci.northstar.invalid',pg_catalog.clock_timestamp());
-SELECT public.northstar_pubsub_collection_edge_insert('00000000-0000-0000-0000-00000000e201','00000000-0000-0000-0000-00000000e203','ci-0215@ci.northstar.invalid',pg_catalog.clock_timestamp()) IS FALSE;
-SELECT public.northstar_pubsub_collection_edge_insert('00000000-0000-0000-0000-00000000e201','00000000-0000-0000-0000-00000000e202','stranger-0215@ci.northstar.invalid',pg_catalog.clock_timestamp()) IS FALSE;
+SELECT public.northstar_pubsub_node_create('00000000-0000-0000-0000-00000000e201','ci-0215-collection','ci-0215@remote.invalid','open','publishers',2,NULL,NULL,TRUE,TRUE,TRUE,TRUE,'never','collection',TRUE,FALSE,FALSE,NULL,NULL,1024,1,'owner','{}',10,pg_catalog.clock_timestamp(),NULL);
+SELECT public.northstar_pubsub_node_create('00000000-0000-0000-0000-00000000e202','ci-0215-leaf','ci-0215@remote.invalid','open','publishers',2,NULL,NULL,TRUE,TRUE,TRUE,TRUE,'never','leaf',TRUE,FALSE,FALSE,NULL,NULL,1024,0,'owner','{}',10,pg_catalog.clock_timestamp(),NULL);
+SELECT public.northstar_pubsub_node_create('00000000-0000-0000-0000-00000000e203','ci-0215-leaf-2','ci-0215@remote.invalid','open','publishers',2,NULL,NULL,TRUE,TRUE,TRUE,TRUE,'never','leaf',TRUE,FALSE,FALSE,NULL,NULL,1024,0,'owner','{}',10,pg_catalog.clock_timestamp(),NULL);
+SELECT public.northstar_pubsub_node_create('00000000-0000-0000-0000-00000000e204','ci-0215-leaf','ci-0215@remote.invalid','open','publishers',2,NULL,NULL,TRUE,TRUE,TRUE,TRUE,'never','leaf',TRUE,FALSE,FALSE,NULL,NULL,1024,0,'owner','{}',10,pg_catalog.clock_timestamp(),NULL) IS FALSE;
+SELECT public.northstar_pubsub_node_create('00000000-0000-0000-0000-00000000e205','ci-0215-over-quota','ci-0215@remote.invalid','open','publishers',2,NULL,NULL,TRUE,TRUE,TRUE,TRUE,'never','leaf',TRUE,FALSE,FALSE,NULL,NULL,1024,0,'owner','{}',3,pg_catalog.clock_timestamp(),NULL) IS FALSE;
+SELECT public.northstar_pubsub_node_create('00000000-0000-0000-0000-00000000e206','ci-0215-bad','ci-0215@remote.invalid','bogus','publishers',2,NULL,NULL,TRUE,TRUE,TRUE,TRUE,'never','leaf',TRUE,FALSE,FALSE,NULL,NULL,1024,0,'owner','{}',10,pg_catalog.clock_timestamp(),NULL) IS NULL;
+SELECT pg_catalog.count(*)=3 FROM public.pubsub_affiliations WHERE jid='ci-0215@remote.invalid' AND affiliation='owner';
+SELECT public.northstar_pubsub_collection_edge_insert('00000000-0000-0000-0000-00000000e201','00000000-0000-0000-0000-00000000e202','ci-0215@remote.invalid',pg_catalog.clock_timestamp(),NULL);
+SELECT public.northstar_pubsub_collection_edge_insert('00000000-0000-0000-0000-00000000e201','00000000-0000-0000-0000-00000000e203','ci-0215@remote.invalid',pg_catalog.clock_timestamp(),NULL) IS FALSE;
+SELECT public.northstar_pubsub_collection_edge_insert('00000000-0000-0000-0000-00000000e201','00000000-0000-0000-0000-00000000e202','stranger-0215@remote.invalid',pg_catalog.clock_timestamp(),NULL) IS FALSE;
 SELECT pg_catalog.count(*)=1 FROM public.pubsub_collection_members WHERE collection_node_id='00000000-0000-0000-0000-00000000e201';
 SELECT public.northstar_pubsub_node_lock('00000000-0000-0000-0000-00000000e202')='00000000-0000-0000-0000-00000000e202'
    AND public.northstar_pubsub_node_lock_by_name('ci-0215-leaf')='00000000-0000-0000-0000-00000000e202'
@@ -9098,31 +9144,31 @@ SELECT public.northstar_pubsub_node_lock('00000000-0000-0000-0000-00000000e202')
    AND (SELECT pg_catalog.count(*) FROM public.northstar_pubsub_nodes_lock(ARRAY['00000000-0000-0000-0000-00000000e201','00000000-0000-0000-0000-00000000e202']::uuid[]))=2
    AND (SELECT pg_catalog.count(*) FROM public.northstar_pubsub_notification_authority_lock(ARRAY['00000000-0000-0000-0000-00000000e202']::uuid[]))=2
    AND public.northstar_pubsub_node_key_share_lock('00000000-0000-0000-0000-00000000e202')='00000000-0000-0000-0000-00000000e202';
-SELECT public.northstar_pubsub_items_publish('00000000-0000-0000-0000-00000000e202','ci-0215@ci.northstar.invalid',ARRAY['a','b','c'],ARRAY['<a/>','<b/>','<c/>'],1000000,pg_catalog.clock_timestamp());
+SELECT public.northstar_pubsub_items_publish('00000000-0000-0000-0000-00000000e202','ci-0215@remote.invalid',ARRAY['a','b','c'],ARRAY['<a/>','<b/>','<c/>'],1000000,pg_catalog.clock_timestamp(),NULL);
 SELECT pg_catalog.string_agg(item_id,',' ORDER BY item_id)='b,c' FROM public.pubsub_items WHERE node_id='00000000-0000-0000-0000-00000000e202';
-SELECT public.northstar_pubsub_items_publish('00000000-0000-0000-0000-00000000e202','stranger-0215@ci.northstar.invalid',ARRAY['d'],ARRAY['<d/>'],1000000,pg_catalog.clock_timestamp()) IS FALSE;
-SELECT public.northstar_pubsub_items_publish('00000000-0000-0000-0000-00000000e202','ci-0215@ci.northstar.invalid',ARRAY['e'],ARRAY['<e/>'],1,pg_catalog.clock_timestamp()) IS FALSE;
-SELECT public.northstar_pubsub_items_publish('00000000-0000-0000-0000-00000000e202','ci-0215@ci.northstar.invalid',ARRAY['f'],ARRAY[pg_catalog.repeat('x',2000)],1000000,pg_catalog.clock_timestamp()) IS FALSE;
-SELECT public.northstar_pubsub_items_publish('00000000-0000-0000-0000-00000000e202','ci-0215@ci.northstar.invalid',ARRAY['g','h'],ARRAY['<g/>'],1000000,pg_catalog.clock_timestamp()) IS NULL;
+SELECT public.northstar_pubsub_items_publish('00000000-0000-0000-0000-00000000e202','stranger-0215@remote.invalid',ARRAY['d'],ARRAY['<d/>'],1000000,pg_catalog.clock_timestamp(),NULL) IS FALSE;
+SELECT public.northstar_pubsub_items_publish('00000000-0000-0000-0000-00000000e202','ci-0215@remote.invalid',ARRAY['e'],ARRAY['<e/>'],1,pg_catalog.clock_timestamp(),NULL) IS FALSE;
+SELECT public.northstar_pubsub_items_publish('00000000-0000-0000-0000-00000000e202','ci-0215@remote.invalid',ARRAY['f'],ARRAY[pg_catalog.repeat('x',2000)],1000000,pg_catalog.clock_timestamp(),NULL) IS FALSE;
+SELECT public.northstar_pubsub_items_publish('00000000-0000-0000-0000-00000000e202','ci-0215@remote.invalid',ARRAY['g','h'],ARRAY['<g/>'],1000000,pg_catalog.clock_timestamp(),NULL) IS NULL;
 SELECT pg_catalog.string_agg(item_id,',' ORDER BY item_id)='b,c' FROM public.pubsub_items WHERE node_id='00000000-0000-0000-0000-00000000e202';
-SELECT public.northstar_pubsub_items_retract('00000000-0000-0000-0000-00000000e202','stranger-0215@ci.northstar.invalid',ARRAY['b'],pg_catalog.clock_timestamp()) IS FALSE;
-SELECT public.northstar_pubsub_items_retract('00000000-0000-0000-0000-00000000e202','ci-0215@ci.northstar.invalid',ARRAY['b'],pg_catalog.clock_timestamp());
-SELECT public.northstar_pubsub_items_retract('00000000-0000-0000-0000-00000000e202','ci-0215@ci.northstar.invalid',ARRAY['missing'],pg_catalog.clock_timestamp()) IS FALSE;
+SELECT public.northstar_pubsub_items_retract('00000000-0000-0000-0000-00000000e202','stranger-0215@remote.invalid',ARRAY['b'],pg_catalog.clock_timestamp(),NULL) IS FALSE;
+SELECT public.northstar_pubsub_items_retract('00000000-0000-0000-0000-00000000e202','ci-0215@remote.invalid',ARRAY['b'],pg_catalog.clock_timestamp(),NULL);
+SELECT public.northstar_pubsub_items_retract('00000000-0000-0000-0000-00000000e202','ci-0215@remote.invalid',ARRAY['missing'],pg_catalog.clock_timestamp(),NULL) IS FALSE;
 SELECT pg_catalog.count(*)=1 FROM public.pubsub_items WHERE node_id='00000000-0000-0000-0000-00000000e202';
-SELECT public.northstar_pubsub_node_purge('00000000-0000-0000-0000-00000000e201','ci-0215@ci.northstar.invalid') IS FALSE;
-SELECT public.northstar_pubsub_node_purge('00000000-0000-0000-0000-00000000e202','ci-0215@ci.northstar.invalid');
+SELECT public.northstar_pubsub_node_purge('00000000-0000-0000-0000-00000000e201','ci-0215@remote.invalid',NULL) IS FALSE;
+SELECT public.northstar_pubsub_node_purge('00000000-0000-0000-0000-00000000e202','ci-0215@remote.invalid',NULL);
 SELECT pg_catalog.count(*)=0 FROM public.pubsub_items WHERE node_id='00000000-0000-0000-0000-00000000e202';
-SELECT public.northstar_pubsub_node_configure('00000000-0000-0000-0000-00000000e202','stranger-0215@ci.northstar.invalid','open','publishers',5,NULL,NULL,TRUE,TRUE,TRUE,TRUE,'never','leaf',TRUE,FALSE,FALSE,NULL,NULL,1024,0,'owner','{}','{}'::uuid[],'{}'::uuid[],pg_catalog.clock_timestamp()) IS FALSE;
-SELECT public.northstar_pubsub_node_configure('00000000-0000-0000-0000-00000000e202','ci-0215@ci.northstar.invalid','open','publishers',5,NULL,NULL,TRUE,TRUE,TRUE,TRUE,'never','leaf',TRUE,FALSE,FALSE,NULL,NULL,1024,0,'owner','{}',ARRAY['00000000-0000-0000-0000-00000000e202']::uuid[],'{}'::uuid[],pg_catalog.clock_timestamp()) IS NULL;
-SELECT public.northstar_pubsub_node_configure('00000000-0000-0000-0000-00000000e202','ci-0215@ci.northstar.invalid','open','publishers',5,NULL,NULL,TRUE,TRUE,TRUE,TRUE,'never','leaf',TRUE,FALSE,FALSE,NULL,NULL,1024,0,'owner','{}','{}'::uuid[],'{}'::uuid[],pg_catalog.clock_timestamp());
+SELECT public.northstar_pubsub_node_configure('00000000-0000-0000-0000-00000000e202','stranger-0215@remote.invalid','open','publishers',5,NULL,NULL,TRUE,TRUE,TRUE,TRUE,'never','leaf',TRUE,FALSE,FALSE,NULL,NULL,1024,0,'owner','{}','{}'::uuid[],'{}'::uuid[],pg_catalog.clock_timestamp(),NULL) IS FALSE;
+SELECT public.northstar_pubsub_node_configure('00000000-0000-0000-0000-00000000e202','ci-0215@remote.invalid','open','publishers',5,NULL,NULL,TRUE,TRUE,TRUE,TRUE,'never','leaf',TRUE,FALSE,FALSE,NULL,NULL,1024,0,'owner','{}',ARRAY['00000000-0000-0000-0000-00000000e202']::uuid[],'{}'::uuid[],pg_catalog.clock_timestamp(),NULL) IS NULL;
+SELECT public.northstar_pubsub_node_configure('00000000-0000-0000-0000-00000000e202','ci-0215@remote.invalid','open','publishers',5,NULL,NULL,TRUE,TRUE,TRUE,TRUE,'never','leaf',TRUE,FALSE,FALSE,NULL,NULL,1024,0,'owner','{}','{}'::uuid[],'{}'::uuid[],pg_catalog.clock_timestamp(),NULL);
 SELECT max_items=5 AND NOT EXISTS (SELECT 1 FROM public.pubsub_collection_members WHERE collection_node_id='00000000-0000-0000-0000-00000000e201')
   FROM public.pubsub_nodes WHERE id='00000000-0000-0000-0000-00000000e202';
-SELECT public.northstar_pubsub_collection_edge_insert('00000000-0000-0000-0000-00000000e201','00000000-0000-0000-0000-00000000e203','ci-0215@ci.northstar.invalid',pg_catalog.clock_timestamp());
-SELECT public.northstar_pubsub_collection_edge_delete('00000000-0000-0000-0000-00000000e201','00000000-0000-0000-0000-00000000e203','stranger-0215@ci.northstar.invalid') IS FALSE;
-SELECT public.northstar_pubsub_collection_edge_delete('00000000-0000-0000-0000-00000000e201','00000000-0000-0000-0000-00000000e203','ci-0215@ci.northstar.invalid');
-SELECT public.northstar_pubsub_collection_edge_delete('00000000-0000-0000-0000-00000000e201','00000000-0000-0000-0000-00000000e203','ci-0215@ci.northstar.invalid') IS FALSE;
-SELECT public.northstar_pubsub_node_delete('00000000-0000-0000-0000-00000000e203','stranger-0215@ci.northstar.invalid',NULL,pg_catalog.clock_timestamp()) IS FALSE;
-SELECT public.northstar_pubsub_node_delete('00000000-0000-0000-0000-00000000e202','ci-0215@ci.northstar.invalid','xmpp:ci.northstar.invalid?;node=ci-0215-moved',pg_catalog.clock_timestamp());
+SELECT public.northstar_pubsub_collection_edge_insert('00000000-0000-0000-0000-00000000e201','00000000-0000-0000-0000-00000000e203','ci-0215@remote.invalid',pg_catalog.clock_timestamp(),NULL);
+SELECT public.northstar_pubsub_collection_edge_delete('00000000-0000-0000-0000-00000000e201','00000000-0000-0000-0000-00000000e203','stranger-0215@remote.invalid',NULL) IS FALSE;
+SELECT public.northstar_pubsub_collection_edge_delete('00000000-0000-0000-0000-00000000e201','00000000-0000-0000-0000-00000000e203','ci-0215@remote.invalid',NULL);
+SELECT public.northstar_pubsub_collection_edge_delete('00000000-0000-0000-0000-00000000e201','00000000-0000-0000-0000-00000000e203','ci-0215@remote.invalid',NULL) IS FALSE;
+SELECT public.northstar_pubsub_node_delete('00000000-0000-0000-0000-00000000e203','stranger-0215@remote.invalid',NULL,pg_catalog.clock_timestamp(),NULL) IS FALSE;
+SELECT public.northstar_pubsub_node_delete('00000000-0000-0000-0000-00000000e202','ci-0215@remote.invalid','xmpp:ci.northstar.invalid?;node=ci-0215-moved',pg_catalog.clock_timestamp(),NULL);
 SELECT NOT EXISTS (SELECT 1 FROM public.pubsub_nodes WHERE id='00000000-0000-0000-0000-00000000e202')
    AND EXISTS (SELECT 1 FROM public.pubsub_node_redirects WHERE node='ci-0215-leaf');
 SELECT public.northstar_pubsub_account_nodes_release('00000000-0000-0000-0000-000000000012','role-ci-admin@ci.northstar.invalid',NULL,NULL,NULL,NULL,NULL) IS FALSE
@@ -9170,12 +9216,12 @@ SELECT pg_catalog.count(*)=18
  WHERE routine.oid IN (
    'public.northstar_pubsub_subscription_lock(uuid,text)'::pg_catalog.regprocedure,
    'public.northstar_pubsub_subscriptions_lock_bare(uuid,text)'::pg_catalog.regprocedure,
-   'public.northstar_pubsub_affiliations_apply(uuid,text,text[],text[],timestamptz)'::pg_catalog.regprocedure,
-   'public.northstar_pubsub_subscription_resolve(uuid,text,text,text,bool,timestamptz)'::pg_catalog.regprocedure,
-   'public.northstar_pubsub_subscriptions_owner_set(uuid,text,text[],text[],text[],timestamptz)'::pg_catalog.regprocedure,
-   'public.northstar_pubsub_subscribe(uuid,text,text,text,text,int8,text,bool,bool,bool,int4,timestamptz,bool,text[],text,int4,timestamptz)'::pg_catalog.regprocedure,
-   'public.northstar_pubsub_subscription_options_set(uuid,text,text,text,text,bool,bool,int4,timestamptz,bool,text[],text,int4,timestamptz)'::pg_catalog.regprocedure,
-   'public.northstar_pubsub_unsubscribe(uuid,text,text,text,timestamptz)'::pg_catalog.regprocedure,
+   'public.northstar_pubsub_affiliations_apply(uuid,text,text[],text[],timestamptz,text)'::pg_catalog.regprocedure,
+   'public.northstar_pubsub_subscription_resolve(uuid,text,text,text,bool,timestamptz,text)'::pg_catalog.regprocedure,
+   'public.northstar_pubsub_subscriptions_owner_set(uuid,text,text[],text[],text[],timestamptz,text)'::pg_catalog.regprocedure,
+   'public.northstar_pubsub_subscribe(uuid,text,text,text,text,int8,text,bool,bool,bool,int4,timestamptz,bool,text[],text,int4,timestamptz,text)'::pg_catalog.regprocedure,
+   'public.northstar_pubsub_subscription_options_set(uuid,text,text,text,text,bool,bool,int4,timestamptz,bool,text[],text,int4,timestamptz,text)'::pg_catalog.regprocedure,
+   'public.northstar_pubsub_unsubscribe(uuid,text,text,text,timestamptz,text)'::pg_catalog.regprocedure,
    'public.northstar_pubsub_subscriptions_cleanup_expired(int4)'::pg_catalog.regprocedure,
    'public.northstar_pubsub_whitelist_subscriptions_revoke(uuid,text)'::pg_catalog.regprocedure,
    'public.northstar_pubsub_account_subscriptions_release(uuid,text,text,uuid,text,int8,bytea)'::pg_catalog.regprocedure,
@@ -9217,29 +9263,29 @@ done
 pubsub_subscription_walk_ok=$(psql_as "$runtime_role" "$runtime_password" \
   --quiet --tuples-only --no-align <<'PSQL'
 BEGIN;
-SELECT public.northstar_pubsub_node_create('00000000-0000-0000-0000-00000000e301','ci-0228-open','ci-0228@ci.northstar.invalid','open','publishers',10,NULL,NULL,TRUE,TRUE,TRUE,TRUE,'never','leaf',TRUE,FALSE,FALSE,NULL,NULL,1024,0,'owner','{}',10,pg_catalog.clock_timestamp())
-   AND public.northstar_pubsub_node_create('00000000-0000-0000-0000-00000000e302','ci-0228-authorize','ci-0228@ci.northstar.invalid','authorize','publishers',10,NULL,NULL,TRUE,TRUE,TRUE,TRUE,'never','leaf',TRUE,FALSE,FALSE,NULL,NULL,1024,0,'owner','{}',10,pg_catalog.clock_timestamp());
-SELECT public.northstar_pubsub_subscribe('00000000-0000-0000-0000-00000000e301','sub-0228@ci.northstar.invalid','sub-0228@ci.northstar.invalid/a','subscribed','ci-0228-sub-a',1,'ci.northstar.invalid',TRUE,TRUE,TRUE,1000,NULL,FALSE,ARRAY['away','chat','dnd','online','xa'],'items',1,pg_catalog.clock_timestamp());
-SELECT public.northstar_pubsub_subscribe('00000000-0000-0000-0000-00000000e301','sub-0228@ci.northstar.invalid','other-0228@ci.northstar.invalid/a','subscribed','ci-0228-other-a',10,'ci.northstar.invalid',FALSE,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,pg_catalog.clock_timestamp()) IS FALSE;
-SELECT public.northstar_pubsub_subscribe('00000000-0000-0000-0000-00000000e301','sub-0228@ci.northstar.invalid','sub-0228@ci.northstar.invalid/b','subscribed','ci-0228-sub-b',1,'ci.northstar.invalid',FALSE,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,pg_catalog.clock_timestamp()) IS FALSE;
-SELECT public.northstar_pubsub_subscribe('00000000-0000-0000-0000-00000000e301','sub-0228@ci.northstar.invalid/a','sub-0228@ci.northstar.invalid/a','subscribed','ci-0228-sub-c',10,'ci.northstar.invalid',FALSE,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,pg_catalog.clock_timestamp()) IS NULL;
-SELECT pg_catalog.count(*)=1 FROM public.pubsub_subscriptions WHERE pg_catalog.split_part(jid,'/',1)='sub-0228@ci.northstar.invalid';
-SELECT public.northstar_pubsub_subscribe('00000000-0000-0000-0000-00000000e302','sub-0228@ci.northstar.invalid','sub-0228@ci.northstar.invalid/a','subscribed','ci-0228-sub-d',10,'ci.northstar.invalid',FALSE,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,pg_catalog.clock_timestamp()) IS FALSE
-   AND public.northstar_pubsub_subscribe('00000000-0000-0000-0000-00000000e302','sub-0228@ci.northstar.invalid','sub-0228@ci.northstar.invalid/a','pending','ci-0228-sub-d',10,'ci.northstar.invalid',FALSE,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,pg_catalog.clock_timestamp());
-SELECT public.northstar_pubsub_subscription_resolve('00000000-0000-0000-0000-00000000e302','sub-0228@ci.northstar.invalid','sub-0228@ci.northstar.invalid/a','ci-0228-sub-d',TRUE,pg_catalog.clock_timestamp()) IS FALSE;
+SELECT public.northstar_pubsub_node_create('00000000-0000-0000-0000-00000000e301','ci-0228-open','ci-0228@remote.invalid','open','publishers',10,NULL,NULL,TRUE,TRUE,TRUE,TRUE,'never','leaf',TRUE,FALSE,FALSE,NULL,NULL,1024,0,'owner','{}',10,pg_catalog.clock_timestamp(),NULL)
+   AND public.northstar_pubsub_node_create('00000000-0000-0000-0000-00000000e302','ci-0228-authorize','ci-0228@remote.invalid','authorize','publishers',10,NULL,NULL,TRUE,TRUE,TRUE,TRUE,'never','leaf',TRUE,FALSE,FALSE,NULL,NULL,1024,0,'owner','{}',10,pg_catalog.clock_timestamp(),NULL);
+SELECT public.northstar_pubsub_subscribe('00000000-0000-0000-0000-00000000e301','sub-0228@remote.invalid','sub-0228@remote.invalid/a','subscribed','ci-0228-sub-a',1,'remote.invalid',TRUE,TRUE,TRUE,1000,NULL,FALSE,ARRAY['away','chat','dnd','online','xa'],'items',1,pg_catalog.clock_timestamp(),NULL);
+SELECT public.northstar_pubsub_subscribe('00000000-0000-0000-0000-00000000e301','sub-0228@remote.invalid','other-0228@remote.invalid/a','subscribed','ci-0228-other-a',10,'remote.invalid',FALSE,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,pg_catalog.clock_timestamp(),NULL) IS FALSE;
+SELECT public.northstar_pubsub_subscribe('00000000-0000-0000-0000-00000000e301','sub-0228@remote.invalid','sub-0228@remote.invalid/b','subscribed','ci-0228-sub-b',1,'remote.invalid',FALSE,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,pg_catalog.clock_timestamp(),NULL) IS FALSE;
+SELECT public.northstar_pubsub_subscribe('00000000-0000-0000-0000-00000000e301','sub-0228@remote.invalid/a','sub-0228@remote.invalid/a','subscribed','ci-0228-sub-c',10,'remote.invalid',FALSE,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,pg_catalog.clock_timestamp(),NULL) IS NULL;
+SELECT pg_catalog.count(*)=1 FROM public.pubsub_subscriptions WHERE pg_catalog.split_part(jid,'/',1)='sub-0228@remote.invalid';
+SELECT public.northstar_pubsub_subscribe('00000000-0000-0000-0000-00000000e302','sub-0228@remote.invalid','sub-0228@remote.invalid/a','subscribed','ci-0228-sub-d',10,'remote.invalid',FALSE,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,pg_catalog.clock_timestamp(),NULL) IS FALSE
+   AND public.northstar_pubsub_subscribe('00000000-0000-0000-0000-00000000e302','sub-0228@remote.invalid','sub-0228@remote.invalid/a','pending','ci-0228-sub-d',10,'remote.invalid',FALSE,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,pg_catalog.clock_timestamp(),NULL);
+SELECT public.northstar_pubsub_subscription_resolve('00000000-0000-0000-0000-00000000e302','sub-0228@remote.invalid','sub-0228@remote.invalid/a','ci-0228-sub-d',TRUE,pg_catalog.clock_timestamp(),NULL) IS FALSE;
 SELECT state='pending' FROM public.pubsub_subscriptions WHERE subid='ci-0228-sub-d';
-SELECT public.northstar_pubsub_subscription_resolve('00000000-0000-0000-0000-00000000e302','ci-0228@ci.northstar.invalid','sub-0228@ci.northstar.invalid/a','ci-0228-sub-d',TRUE,pg_catalog.clock_timestamp());
+SELECT public.northstar_pubsub_subscription_resolve('00000000-0000-0000-0000-00000000e302','ci-0228@remote.invalid','sub-0228@remote.invalid/a','ci-0228-sub-d',TRUE,pg_catalog.clock_timestamp(),NULL);
 SELECT state='subscribed' FROM public.pubsub_subscriptions WHERE subid='ci-0228-sub-d';
-SELECT public.northstar_pubsub_subscription_options_set('00000000-0000-0000-0000-00000000e301','other-0228@ci.northstar.invalid','sub-0228@ci.northstar.invalid/a','ci-0228-sub-a','ci.northstar.invalid',TRUE,FALSE,1000,NULL,FALSE,ARRAY['online'],'items',1,pg_catalog.clock_timestamp()) IS FALSE
-   AND public.northstar_pubsub_subscription_options_set('00000000-0000-0000-0000-00000000e301','sub-0228@ci.northstar.invalid','sub-0228@ci.northstar.invalid/a','ci-0228-sub-a','ci.northstar.invalid',TRUE,TRUE,1000,NULL,FALSE,ARRAY['online','chat'],'items',1,pg_catalog.clock_timestamp());
+SELECT public.northstar_pubsub_subscription_options_set('00000000-0000-0000-0000-00000000e301','other-0228@remote.invalid','sub-0228@remote.invalid/a','ci-0228-sub-a','remote.invalid',TRUE,FALSE,1000,NULL,FALSE,ARRAY['online'],'items',1,pg_catalog.clock_timestamp(),NULL) IS FALSE
+   AND public.northstar_pubsub_subscription_options_set('00000000-0000-0000-0000-00000000e301','sub-0228@remote.invalid','sub-0228@remote.invalid/a','ci-0228-sub-a','remote.invalid',TRUE,TRUE,1000,NULL,FALSE,ARRAY['online','chat'],'items',1,pg_catalog.clock_timestamp(),NULL);
 SELECT digest AND show_values=ARRAY['online','chat'] FROM public.pubsub_subscriptions WHERE subid='ci-0228-sub-a';
-SELECT public.northstar_pubsub_digest_enqueue('00000000-0000-0000-0000-00000000e301','sub-0228@ci.northstar.invalid/a','<event/>',1000)
-   AND public.northstar_pubsub_digest_enqueue('00000000-0000-0000-0000-00000000e301','other-0228@ci.northstar.invalid/a','<event/>',1000)
-   AND public.northstar_pubsub_digest_snapshot_enqueue('00000000-0000-0000-0000-00000000e3a1','00000000-0000-0000-0000-00000000e301','sub-0228@ci.northstar.invalid/a','<event/>',1000,ARRAY['online'])
-   AND public.northstar_pubsub_digest_snapshot_enqueue('00000000-0000-0000-0000-00000000e3a1','00000000-0000-0000-0000-00000000e301','sub-0228@ci.northstar.invalid/a','<event/>',1000,ARRAY['online'])
-   AND public.northstar_pubsub_digest_enqueue('00000000-0000-0000-0000-00000000e301','sub-0228@ci.northstar.invalid/a','',1000) IS NULL
-   AND public.northstar_pubsub_digest_replay_enqueue('00000000-0000-0000-0000-00000000e301','sub-0228@ci.northstar.invalid/a','ci-0228-sub-a',1000,'ci-0228-missing','<event/>')='stale';
-SELECT pg_catalog.count(*)=2 AND pg_catalog.count(source_delivery_id)=1 AND pg_catalog.bool_and(subscriber_jid='sub-0228@ci.northstar.invalid/a')
+SELECT public.northstar_pubsub_digest_enqueue('00000000-0000-0000-0000-00000000e301','sub-0228@remote.invalid/a','<event/>',1000)
+   AND public.northstar_pubsub_digest_enqueue('00000000-0000-0000-0000-00000000e301','other-0228@remote.invalid/a','<event/>',1000)
+   AND public.northstar_pubsub_digest_snapshot_enqueue('00000000-0000-0000-0000-00000000e3a1','00000000-0000-0000-0000-00000000e301','sub-0228@remote.invalid/a','<event/>',1000,ARRAY['online'])
+   AND public.northstar_pubsub_digest_snapshot_enqueue('00000000-0000-0000-0000-00000000e3a1','00000000-0000-0000-0000-00000000e301','sub-0228@remote.invalid/a','<event/>',1000,ARRAY['online'])
+   AND public.northstar_pubsub_digest_enqueue('00000000-0000-0000-0000-00000000e301','sub-0228@remote.invalid/a','',1000) IS NULL
+   AND public.northstar_pubsub_digest_replay_enqueue('00000000-0000-0000-0000-00000000e301','sub-0228@remote.invalid/a','ci-0228-sub-a',1000,'ci-0228-missing','<event/>')='stale';
+SELECT pg_catalog.count(*)=2 AND pg_catalog.count(source_delivery_id)=1 AND pg_catalog.bool_and(subscriber_jid='sub-0228@remote.invalid/a')
   FROM public.pubsub_digest_queue WHERE subscription_node_id='00000000-0000-0000-0000-00000000e301';
 SELECT (SELECT pg_catalog.count(*) FROM public.northstar_pubsub_digests_claim(1000))=0
    AND NOT EXISTS (SELECT 1 FROM public.northstar_pubsub_digests_claim(0))
@@ -9247,28 +9293,28 @@ SELECT (SELECT pg_catalog.count(*) FROM public.northstar_pubsub_digests_claim(10
    AND public.northstar_pubsub_digests_release(ARRAY(SELECT id FROM public.pubsub_digest_queue WHERE subscription_node_id='00000000-0000-0000-0000-00000000e301'))=0
    AND public.northstar_pubsub_digests_acknowledge('{}'::uuid[]) IS NULL;
 SELECT pg_catalog.count(*)=2 FROM public.pubsub_digest_queue WHERE subscription_node_id='00000000-0000-0000-0000-00000000e301';
-SELECT public.northstar_pubsub_affiliations_apply('00000000-0000-0000-0000-00000000e301','sub-0228@ci.northstar.invalid',ARRAY['sub-0228@ci.northstar.invalid'],ARRAY['owner'],pg_catalog.clock_timestamp()) IS FALSE
-   AND public.northstar_pubsub_affiliations_apply('00000000-0000-0000-0000-00000000e301','ci-0228@ci.northstar.invalid',ARRAY['ci-0228@ci.northstar.invalid'],ARRAY['none'],pg_catalog.clock_timestamp()) IS FALSE
-   AND public.northstar_pubsub_affiliations_apply('00000000-0000-0000-0000-00000000e301','ci-0228@ci.northstar.invalid',ARRAY['x','x'],ARRAY['member','member'],pg_catalog.clock_timestamp()) IS NULL;
-SELECT public.northstar_pubsub_affiliations_apply('00000000-0000-0000-0000-00000000e301','ci-0228@ci.northstar.invalid',ARRAY['sub-0228@ci.northstar.invalid'],ARRAY['outcast'],pg_catalog.clock_timestamp());
+SELECT public.northstar_pubsub_affiliations_apply('00000000-0000-0000-0000-00000000e301','sub-0228@remote.invalid',ARRAY['sub-0228@remote.invalid'],ARRAY['owner'],pg_catalog.clock_timestamp(),NULL) IS FALSE
+   AND public.northstar_pubsub_affiliations_apply('00000000-0000-0000-0000-00000000e301','ci-0228@remote.invalid',ARRAY['ci-0228@remote.invalid'],ARRAY['none'],pg_catalog.clock_timestamp(),NULL) IS FALSE
+   AND public.northstar_pubsub_affiliations_apply('00000000-0000-0000-0000-00000000e301','ci-0228@remote.invalid',ARRAY['x','x'],ARRAY['member','member'],pg_catalog.clock_timestamp(),NULL) IS NULL;
+SELECT public.northstar_pubsub_affiliations_apply('00000000-0000-0000-0000-00000000e301','ci-0228@remote.invalid',ARRAY['sub-0228@remote.invalid'],ARRAY['outcast'],pg_catalog.clock_timestamp(),NULL);
 SELECT NOT EXISTS (SELECT 1 FROM public.pubsub_subscriptions WHERE node_id='00000000-0000-0000-0000-00000000e301')
    AND NOT EXISTS (SELECT 1 FROM public.pubsub_digest_queue WHERE subscription_node_id='00000000-0000-0000-0000-00000000e301')
-   AND EXISTS (SELECT 1 FROM public.pubsub_affiliations WHERE node_id='00000000-0000-0000-0000-00000000e301' AND jid='ci-0228@ci.northstar.invalid' AND affiliation='owner');
-SELECT public.northstar_pubsub_subscribe('00000000-0000-0000-0000-00000000e301','sub-0228@ci.northstar.invalid','sub-0228@ci.northstar.invalid/a','subscribed','ci-0228-sub-e',10,'ci.northstar.invalid',FALSE,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,pg_catalog.clock_timestamp()) IS FALSE
-   AND public.northstar_pubsub_subscriptions_owner_set('00000000-0000-0000-0000-00000000e301','ci-0228@ci.northstar.invalid',ARRAY['sub-0228@ci.northstar.invalid/a'],ARRAY['subscribed'],ARRAY['ci-0228-sub-e'],pg_catalog.clock_timestamp()) IS FALSE;
-SELECT public.northstar_pubsub_subscriptions_owner_set('00000000-0000-0000-0000-00000000e301','friend-0228@ci.northstar.invalid',ARRAY['friend-0228@ci.northstar.invalid/a'],ARRAY['subscribed'],ARRAY['ci-0228-friend-a'],pg_catalog.clock_timestamp()) IS FALSE
-   AND public.northstar_pubsub_subscriptions_owner_set('00000000-0000-0000-0000-00000000e301','ci-0228@ci.northstar.invalid',ARRAY['friend-0228@ci.northstar.invalid/a'],ARRAY['subscribed'],ARRAY[NULL]::text[],pg_catalog.clock_timestamp()) IS NULL
-   AND public.northstar_pubsub_subscriptions_owner_set('00000000-0000-0000-0000-00000000e301','ci-0228@ci.northstar.invalid',ARRAY['friend-0228@ci.northstar.invalid/a'],ARRAY['subscribed'],ARRAY['ci-0228-friend-a'],pg_catalog.clock_timestamp());
-SELECT public.northstar_pubsub_subscription_lock('00000000-0000-0000-0000-00000000e301','friend-0228@ci.northstar.invalid/a')='ci-0228-friend-a'
-   AND public.northstar_pubsub_subscription_lock('00000000-0000-0000-0000-00000000e301','nobody-0228@ci.northstar.invalid') IS NULL
-   AND public.northstar_pubsub_subscriptions_lock_bare('00000000-0000-0000-0000-00000000e301','friend-0228@ci.northstar.invalid')=1
-   AND public.northstar_pubsub_subscriptions_lock_bare('00000000-0000-0000-0000-00000000e301','friend-0228@ci.northstar.invalid/a') IS NULL;
-SELECT public.northstar_pubsub_unsubscribe('00000000-0000-0000-0000-00000000e301','other-0228@ci.northstar.invalid','friend-0228@ci.northstar.invalid/a','ci-0228-friend-a',pg_catalog.clock_timestamp()) IS FALSE
-   AND public.northstar_pubsub_unsubscribe('00000000-0000-0000-0000-00000000e301','friend-0228@ci.northstar.invalid','friend-0228@ci.northstar.invalid/a','ci-0228-wrong',pg_catalog.clock_timestamp()) IS FALSE;
+   AND EXISTS (SELECT 1 FROM public.pubsub_affiliations WHERE node_id='00000000-0000-0000-0000-00000000e301' AND jid='ci-0228@remote.invalid' AND affiliation='owner');
+SELECT public.northstar_pubsub_subscribe('00000000-0000-0000-0000-00000000e301','sub-0228@remote.invalid','sub-0228@remote.invalid/a','subscribed','ci-0228-sub-e',10,'remote.invalid',FALSE,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,pg_catalog.clock_timestamp(),NULL) IS FALSE
+   AND public.northstar_pubsub_subscriptions_owner_set('00000000-0000-0000-0000-00000000e301','ci-0228@remote.invalid',ARRAY['sub-0228@remote.invalid/a'],ARRAY['subscribed'],ARRAY['ci-0228-sub-e'],pg_catalog.clock_timestamp(),NULL) IS FALSE;
+SELECT public.northstar_pubsub_subscriptions_owner_set('00000000-0000-0000-0000-00000000e301','friend-0228@remote.invalid',ARRAY['friend-0228@remote.invalid/a'],ARRAY['subscribed'],ARRAY['ci-0228-friend-a'],pg_catalog.clock_timestamp(),NULL) IS FALSE
+   AND public.northstar_pubsub_subscriptions_owner_set('00000000-0000-0000-0000-00000000e301','ci-0228@remote.invalid',ARRAY['friend-0228@remote.invalid/a'],ARRAY['subscribed'],ARRAY[NULL]::text[],pg_catalog.clock_timestamp(),NULL) IS NULL
+   AND public.northstar_pubsub_subscriptions_owner_set('00000000-0000-0000-0000-00000000e301','ci-0228@remote.invalid',ARRAY['friend-0228@remote.invalid/a'],ARRAY['subscribed'],ARRAY['ci-0228-friend-a'],pg_catalog.clock_timestamp(),NULL);
+SELECT public.northstar_pubsub_subscription_lock('00000000-0000-0000-0000-00000000e301','friend-0228@remote.invalid/a')='ci-0228-friend-a'
+   AND public.northstar_pubsub_subscription_lock('00000000-0000-0000-0000-00000000e301','nobody-0228@remote.invalid') IS NULL
+   AND public.northstar_pubsub_subscriptions_lock_bare('00000000-0000-0000-0000-00000000e301','friend-0228@remote.invalid')=1
+   AND public.northstar_pubsub_subscriptions_lock_bare('00000000-0000-0000-0000-00000000e301','friend-0228@remote.invalid/a') IS NULL;
+SELECT public.northstar_pubsub_unsubscribe('00000000-0000-0000-0000-00000000e301','other-0228@remote.invalid','friend-0228@remote.invalid/a','ci-0228-friend-a',pg_catalog.clock_timestamp(),NULL) IS FALSE
+   AND public.northstar_pubsub_unsubscribe('00000000-0000-0000-0000-00000000e301','friend-0228@remote.invalid','friend-0228@remote.invalid/a','ci-0228-wrong',pg_catalog.clock_timestamp(),NULL) IS FALSE;
 SELECT EXISTS (SELECT 1 FROM public.pubsub_subscriptions WHERE subid='ci-0228-friend-a');
-SELECT public.northstar_pubsub_unsubscribe('00000000-0000-0000-0000-00000000e301','friend-0228@ci.northstar.invalid','friend-0228@ci.northstar.invalid/a','ci-0228-friend-a',pg_catalog.clock_timestamp());
+SELECT public.northstar_pubsub_unsubscribe('00000000-0000-0000-0000-00000000e301','friend-0228@remote.invalid','friend-0228@remote.invalid/a','ci-0228-friend-a',pg_catalog.clock_timestamp(),NULL);
 SELECT NOT EXISTS (SELECT 1 FROM public.pubsub_subscriptions WHERE subid='ci-0228-friend-a');
-SELECT public.northstar_pubsub_whitelist_subscriptions_revoke('00000000-0000-0000-0000-00000000e301','ci-0228@ci.northstar.invalid') IS FALSE
+SELECT public.northstar_pubsub_whitelist_subscriptions_revoke('00000000-0000-0000-0000-00000000e301','ci-0228@remote.invalid') IS FALSE
    AND public.northstar_pubsub_subscriptions_cleanup_expired(0) IS NULL
    AND public.northstar_pubsub_subscriptions_cleanup_expired(10) >= 0;
 SELECT public.northstar_pubsub_account_subscriptions_release('00000000-0000-0000-0000-000000000012','role-ci-admin@ci.northstar.invalid',NULL,NULL,NULL,NULL,NULL) IS FALSE
@@ -10179,30 +10225,30 @@ SELECT routine.prosecdef
    AND NOT EXISTS (SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl WHERE acl.grantee=0)
    AND pg_catalog.strpos(routine.prosrc,'live_count >= 10000')>0
   FROM pg_catalog.pg_proc routine
- WHERE routine.oid='public.northstar_pubsub_subscribe(uuid,text,text,text,text,int8,text,bool,bool,bool,int4,timestamptz,bool,text[],text,int4,timestamptz)'::pg_catalog.regprocedure;
+ WHERE routine.oid='public.northstar_pubsub_subscribe(uuid,text,text,text,text,int8,text,bool,bool,bool,int4,timestamptz,bool,text[],text,int4,timestamptz,text)'::pg_catalog.regprocedure;
 PSQL
 )
 [[ "$pubsub_node_limit_acl_ok" == 't' ]] \
   || fail '0235 PubSub subscribe capability is not the pinned runtime-only definer with the node limit'
 pubsub_node_limit_node_ok=$(psql_as "$runtime_role" "$runtime_password" \
   --quiet --tuples-only --no-align <<'PSQL'
-SELECT public.northstar_pubsub_node_create('00000000-0000-0000-0000-00000000e351','ci-0235-full','ci-0235@ci.northstar.invalid','open','publishers',10,NULL,NULL,TRUE,TRUE,TRUE,TRUE,'never','leaf',TRUE,FALSE,FALSE,NULL,NULL,1024,0,'owner','{}',10,pg_catalog.clock_timestamp());
+SELECT public.northstar_pubsub_node_create('00000000-0000-0000-0000-00000000e351','ci-0235-full','ci-0235@remote.invalid','open','publishers',10,NULL,NULL,TRUE,TRUE,TRUE,TRUE,'never','leaf',TRUE,FALSE,FALSE,NULL,NULL,1024,0,'owner','{}',10,pg_catalog.clock_timestamp(),NULL);
 PSQL
 )
 [[ "$pubsub_node_limit_node_ok" == 't' ]] \
   || fail "0235 runtime could not create the PubSub node-limit fixture node: $pubsub_node_limit_node_ok"
 control_psql --dbname="$database_name" --quiet <<'PSQL'
 INSERT INTO public.pubsub_subscriptions(node_id,jid,state,subid)
-SELECT '00000000-0000-0000-0000-00000000e351','ci-0235-'||n||'@ci.northstar.invalid/a','subscribed','ci-0235-sub-'||n
+SELECT '00000000-0000-0000-0000-00000000e351','ci-0235-'||n||'@remote.invalid/a','subscribed','ci-0235-sub-'||n
   FROM pg_catalog.generate_series(1,9999) n;
 PSQL
 pubsub_node_limit_walk_ok=$(psql_as "$runtime_role" "$runtime_password" \
   --quiet --tuples-only --no-align <<'PSQL'
 BEGIN;
-SELECT public.northstar_pubsub_subscribe('00000000-0000-0000-0000-00000000e351','ci-0235-last@ci.northstar.invalid','ci-0235-last@ci.northstar.invalid/a','subscribed','ci-0235-sub-last',10,'ci.northstar.invalid',FALSE,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,pg_catalog.clock_timestamp()) IS TRUE;
-SELECT public.northstar_pubsub_subscribe('00000000-0000-0000-0000-00000000e351','ci-0235-late@ci.northstar.invalid','ci-0235-late@ci.northstar.invalid/a','subscribed','ci-0235-sub-late',10,'ci.northstar.invalid',FALSE,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,pg_catalog.clock_timestamp()) IS FALSE;
-SELECT public.northstar_pubsub_subscribe('00000000-0000-0000-0000-00000000e351','ci-0235-1@ci.northstar.invalid','ci-0235-1@ci.northstar.invalid/a','subscribed','ci-0235-sub-1',10,'ci.northstar.invalid',FALSE,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,pg_catalog.clock_timestamp()) IS TRUE;
-SELECT pg_catalog.count(*)=10000 AND pg_catalog.count(*) FILTER (WHERE jid='ci-0235-late@ci.northstar.invalid/a')=0
+SELECT public.northstar_pubsub_subscribe('00000000-0000-0000-0000-00000000e351','ci-0235-last@remote.invalid','ci-0235-last@remote.invalid/a','subscribed','ci-0235-sub-last',10,'remote.invalid',FALSE,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,pg_catalog.clock_timestamp(),NULL) IS TRUE;
+SELECT public.northstar_pubsub_subscribe('00000000-0000-0000-0000-00000000e351','ci-0235-late@remote.invalid','ci-0235-late@remote.invalid/a','subscribed','ci-0235-sub-late',10,'remote.invalid',FALSE,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,pg_catalog.clock_timestamp(),NULL) IS FALSE;
+SELECT public.northstar_pubsub_subscribe('00000000-0000-0000-0000-00000000e351','ci-0235-1@remote.invalid','ci-0235-1@remote.invalid/a','subscribed','ci-0235-sub-1',10,'remote.invalid',FALSE,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,pg_catalog.clock_timestamp(),NULL) IS TRUE;
+SELECT pg_catalog.count(*)=10000 AND pg_catalog.count(*) FILTER (WHERE jid='ci-0235-late@remote.invalid/a')=0
   FROM public.pubsub_subscriptions WHERE node_id='00000000-0000-0000-0000-00000000e351';
 ROLLBACK;
 PSQL

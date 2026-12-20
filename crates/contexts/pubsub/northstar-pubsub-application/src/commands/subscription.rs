@@ -68,6 +68,9 @@ pub struct PubSubAuthorizeSubscriptionCommand<'a> {
     pub subscriber_jid: &'a str,
     pub echoed_subid: Option<&'a str>,
     pub allow: bool,
+    /// The actor's own stream credential (migration 0244); `None` for a
+    /// remote actor.
+    pub actor_credential: Option<&'a northstar_pubsub_core::PubSubActorCredential>,
 }
 
 #[derive(Debug)]
@@ -81,6 +84,9 @@ pub struct PubSubUpdateSubscriptionOptionsCommand<'a> {
     pub subscriber_jid: &'a str,
     pub expected_subid: &'a str,
     pub patch: &'a SubscriptionOptionsPatch,
+    /// The actor's own stream credential (migration 0244); `None` for a
+    /// remote actor.
+    pub actor_credential: Option<&'a northstar_pubsub_core::PubSubActorCredential>,
 }
 
 #[derive(Debug)]

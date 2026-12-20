@@ -509,3 +509,95 @@ pub(crate) async fn prove_muc_system_directly(
     .await
     .unwrap();
 }
+
+/// Issues, in the caller's transaction, a stream credential for a live lease
+/// of `full_jid` held by `user_id`, and records `local.test` as the hosted
+/// domain unless one is recorded (0244 PEP and PubSub tests). An existing
+/// lease for the full JID moves to a new connection.
+pub(crate) async fn stream_credential_in(
+    connection: &mut sqlx::PgConnection,
+    user_id: uuid::Uuid,
+    full_jid: &str,
+) -> String {
+    record_test_hosted_domain(connection).await;
+    let full_jid = northstar_xmpp_types::jid::canonical_session_key(full_jid).unwrap();
+    let generation: i64 = sqlx::query_scalar("SELECT auth_generation FROM users WHERE id=$1")
+        .bind(user_id)
+        .fetch_one(&mut *connection)
+        .await
+        .unwrap();
+    let connection_id: uuid::Uuid = sqlx::query_scalar(
+        "INSERT INTO deployment_session_leases(lease_id,connection_id,user_id,full_jid,lease_until)
+         VALUES($1,$1,$2,$3,clock_timestamp()+INTERVAL '10 minutes')
+         ON CONFLICT (full_jid) DO UPDATE
+           SET connection_id=EXCLUDED.connection_id,user_id=EXCLUDED.user_id,
+               lease_until=EXCLUDED.lease_until
+         RETURNING connection_id",
+    )
+    .bind(uuid::Uuid::new_v4())
+    .bind(user_id)
+    .bind(&full_jid)
+    .fetch_one(&mut *connection)
+    .await
+    .unwrap();
+    let credential = format!(
+        "{}{}",
+        uuid::Uuid::new_v4().simple(),
+        uuid::Uuid::new_v4().simple()
+    );
+    let issued: bool =
+        sqlx::query_scalar("SELECT northstar_stream_credential_issue($1,$2,$3,$4,$5)")
+            .bind(connection_id)
+            .bind(user_id)
+            .bind(&full_jid)
+            .bind(generation)
+            .bind(northstar_auth_core::token_hash(&credential))
+            .fetch_one(&mut *connection)
+            .await
+            .unwrap();
+    assert!(issued, "the test stream credential must be issued");
+    credential
+}
+
+/// Asserts that a capability refused its caller's actor with 42501.
+pub(crate) fn assert_actor_refused<T: std::fmt::Debug>(result: Result<T, sqlx::Error>) {
+    let error = result.expect_err("the capability must refuse an unproven actor");
+    assert_eq!(
+        error
+            .as_database_error()
+            .and_then(|database| database.code())
+            .as_deref(),
+        Some("42501"),
+        "{error}"
+    );
+}
+
+/// Runs a statement under a savepoint and asserts the 42501 refusal, so the
+/// caller's transaction stays usable.
+pub(crate) async fn assert_refused_in(
+    connection: &mut sqlx::PgConnection,
+    statement: sqlx::query::QueryScalar<
+        '_,
+        sqlx::Postgres,
+        Option<bool>,
+        sqlx::postgres::PgArguments,
+    >,
+) {
+    sqlx::query("SAVEPOINT actor_refusal")
+        .execute(&mut *connection)
+        .await
+        .unwrap();
+    assert_actor_refused(statement.fetch_one(&mut *connection).await);
+    sqlx::query("ROLLBACK TO SAVEPOINT actor_refusal")
+        .execute(&mut *connection)
+        .await
+        .unwrap();
+}
+
+/// Records `local.test` as the hosted domain, committed, unless one is
+/// recorded. PubSub tests whose actors use another domain then act as remote
+/// actors, which present no stream credential (0244).
+pub(crate) async fn hosted_domain_recorded(pool: &sqlx::PgPool) {
+    let mut connection = pool.acquire().await.unwrap();
+    record_test_hosted_domain(&mut connection).await;
+}

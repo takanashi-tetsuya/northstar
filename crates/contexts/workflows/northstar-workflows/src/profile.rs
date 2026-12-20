@@ -343,6 +343,7 @@ impl ProfileRepository for PostgresProfileRepository {
                 false,
                 &[data_item],
                 quotas,
+                write.actor_credential,
             )
             .await?;
             if outcome != northstar_pubsub_postgres::PepPublishOutcome::Published {
@@ -359,6 +360,7 @@ impl ProfileRepository for PostgresProfileRepository {
             false,
             &[write.metadata_item],
             quotas,
+            write.actor_credential,
         )
         .await?;
         if outcome != northstar_pubsub_postgres::PepPublishOutcome::Published {
@@ -437,6 +439,7 @@ impl ProfileRepository for PostgresProfileRepository {
                 max_nodes: write.max_nodes,
                 max_storage_bytes: write.max_storage_bytes,
             },
+            write.actor_credential,
         )
         .await?;
         if outcome != northstar_pubsub_postgres::PepPublishOutcome::Published {
@@ -531,6 +534,7 @@ impl ProfileRepository for PostgresProfileRepository {
                 max_nodes: write.max_nodes,
                 max_storage_bytes: write.max_storage_bytes,
             },
+            write.actor_credential,
         )
         .await?;
         if outcome != northstar_pubsub_postgres::PepPublishOutcome::Published {

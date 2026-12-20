@@ -49,6 +49,8 @@ impl ProfilePublishResult {
 }
 
 pub struct LegacyVCardWrite<'a> {
+    /// The owner's own stream credential (migration 0244).
+    pub actor_credential: Option<&'a northstar_pubsub_core::PubSubActorCredential>,
     pub user_id: Uuid,
     pub auth_generation: i64,
     pub connection_id: Uuid,
@@ -61,6 +63,8 @@ pub struct LegacyVCardWrite<'a> {
 }
 
 pub struct ProfilePepWrite<'a> {
+    /// The owner's own stream credential (migration 0244).
+    pub actor_credential: Option<&'a northstar_pubsub_core::PubSubActorCredential>,
     pub user_id: Uuid,
     pub auth_generation: i64,
     pub connection_id: Uuid,
@@ -392,6 +396,7 @@ mod tests {
             items: &[],
             max_nodes: 10,
             max_storage_bytes: 1024,
+            actor_credential: None,
         }
     }
 

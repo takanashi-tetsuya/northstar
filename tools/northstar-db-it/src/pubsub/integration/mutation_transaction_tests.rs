@@ -117,9 +117,16 @@ async fn mutation_authority_and_stale_preconditions_are_checked_in_transaction()
     let intruder = format!("intruder-{suffix}@example.test");
     let subscriber = format!("subscriber-{suffix}@example.test/desktop");
     let node_name = format!("authority-{suffix}");
-    let node_id = match create_node(&pool, &node_name, &owner, &PubSubNodeConfig::default(), 10)
-        .await
-        .unwrap()
+    let node_id = match create_node(
+        &pool,
+        &node_name,
+        &owner,
+        &PubSubNodeConfig::default(),
+        10,
+        None,
+    )
+    .await
+    .unwrap()
     {
         CreateNodeOutcome::Created(id) => id,
         other => panic!("unexpected create outcome: {other:?}"),
@@ -135,6 +142,7 @@ async fn mutation_authority_and_stale_preconditions_are_checked_in_transaction()
             true,
             1_000_000,
             &renderer,
+            None,
         )
         .await
         .unwrap(),
@@ -150,6 +158,7 @@ async fn mutation_authority_and_stale_preconditions_are_checked_in_transaction()
             None,
             None,
             &[],
+            None,
         )
         .await
         .unwrap(),
@@ -167,6 +176,7 @@ async fn mutation_authority_and_stale_preconditions_are_checked_in_transaction()
             false,
             1_000_000,
             &renderer,
+            None,
         )
         .await
         .unwrap(),
@@ -180,7 +190,7 @@ async fn mutation_authority_and_stale_preconditions_are_checked_in_transaction()
     changed_config.persist_items = false;
     changed_config.deliver_payloads = false;
     assert_eq!(
-        update_node_config_and_graph(&pool, &stale_node, &owner, &changed_config,)
+        update_node_config_and_graph(&pool, &stale_node, &owner, &changed_config, None,)
             .await
             .unwrap(),
         PubSubConfigOutcome::Updated
@@ -197,6 +207,7 @@ async fn mutation_authority_and_stale_preconditions_are_checked_in_transaction()
             false,
             1_000_000,
             &renderer,
+            None,
         )
         .await
         .unwrap(),
@@ -212,6 +223,7 @@ async fn mutation_authority_and_stale_preconditions_are_checked_in_transaction()
             &[(subscriber.clone(), "subscribed".to_owned(), None)],
             None,
             &[],
+            None,
         )
         .await
         .unwrap(),
@@ -226,13 +238,14 @@ async fn mutation_authority_and_stale_preconditions_are_checked_in_transaction()
             None,
             None,
             &[],
+            None,
         )
         .await
         .unwrap(),
         SetAffiliationsOutcome::Forbidden
     );
     assert_eq!(
-        purge_node_as_owner_with_outbox(&pool, node_id, &intruder, &renderer)
+        purge_node_as_owner_with_outbox(&pool, node_id, &intruder, &renderer, None)
             .await
             .unwrap(),
         OwnerMutationOutcome::Forbidden
@@ -254,6 +267,7 @@ async fn mutation_authority_and_stale_preconditions_are_checked_in_transaction()
             &pending.subid,
             true,
             &[],
+            None,
         )
         .await
         .unwrap(),
@@ -268,6 +282,7 @@ async fn mutation_authority_and_stale_preconditions_are_checked_in_transaction()
             "stale-subid",
             true,
             &[],
+            None,
         )
         .await
         .unwrap(),
@@ -282,6 +297,7 @@ async fn mutation_authority_and_stale_preconditions_are_checked_in_transaction()
             &pending.subid,
             true,
             &[],
+            None,
         )
         .await
         .unwrap(),
@@ -291,16 +307,18 @@ async fn mutation_authority_and_stale_preconditions_are_checked_in_transaction()
     let current = get_node_by_id(&pool, node_id).await.unwrap().unwrap();
     assert_eq!(
         delete_node_as_owner_with_redirect_and_outbox(
-            &pool, current.id, &intruder, None, &renderer,
+            &pool, current.id, &intruder, None, &renderer, None,
         )
         .await
         .unwrap(),
         OwnerMutationOutcome::Forbidden
     );
     assert_eq!(
-        delete_node_as_owner_with_redirect_and_outbox(&pool, current.id, &owner, None, &renderer,)
-            .await
-            .unwrap(),
+        delete_node_as_owner_with_redirect_and_outbox(
+            &pool, current.id, &owner, None, &renderer, None,
+        )
+        .await
+        .unwrap(),
         OwnerMutationOutcome::Applied
     );
 }

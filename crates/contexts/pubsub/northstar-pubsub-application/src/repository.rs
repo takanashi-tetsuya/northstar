@@ -67,6 +67,7 @@ pub trait PubSubNodeMutationRepository: Send + Sync {
         node_id: Uuid,
         requester: &str,
         redirect: Option<&str>,
+        actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
     ) -> impl std::future::Future<Output = Result<OwnerMutationOutcome>> + Send;
 
     fn update_node_config_and_graph_with_outbox(
@@ -75,6 +76,7 @@ pub trait PubSubNodeMutationRepository: Send + Sync {
         requester: &str,
         expected: &PubSubNodeConfig,
         config: &PubSubNodeConfig,
+        actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
     ) -> impl std::future::Future<Output = Result<PubSubConfigOutcome>> + Send;
 
     fn create_node(
@@ -83,18 +85,21 @@ pub trait PubSubNodeMutationRepository: Send + Sync {
         creator_jid: &str,
         config: &PubSubNodeConfig,
         max_nodes_per_owner: i64,
+        actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
     ) -> impl std::future::Future<Output = Result<CreateNodeOutcome>> + Send;
     fn associate_collection_child(
         &self,
         collection: &PubSubNode,
         child: &PubSubNode,
         requester: &str,
+        actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
     ) -> impl std::future::Future<Output = Result<CollectionUpdateOutcome>> + Send;
     fn dissociate_collection_child(
         &self,
         collection: &PubSubNode,
         child: &PubSubNode,
         requester: &str,
+        actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
     ) -> impl std::future::Future<Output = Result<CollectionUpdateOutcome>> + Send;
 }
 /// Read-only root discovery. Count, cursor admission and rows come from one
@@ -162,6 +167,7 @@ pub trait PubSubItemMutationRepository: Send + Sync {
         &self,
         node_id: Uuid,
         requester: &str,
+        actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
     ) -> impl std::future::Future<Output = Result<OwnerMutationOutcome>> + Send;
     fn publish_items(
         &self,
@@ -170,7 +176,9 @@ pub trait PubSubItemMutationRepository: Send + Sync {
         items: &[(String, String)],
         publish_options: Option<&PubSubNodeConfig>,
         max_storage_bytes_per_owner: i64,
+        actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
     ) -> impl std::future::Future<Output = Result<PublishItemsOutcome>> + Send;
+    #[allow(clippy::too_many_arguments)]
     fn create_node_and_publish_items(
         &self,
         node: &str,
@@ -179,6 +187,7 @@ pub trait PubSubItemMutationRepository: Send + Sync {
         max_nodes_per_owner: i64,
         items: &[(String, String)],
         max_storage_bytes_per_owner: i64,
+        actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
     ) -> impl std::future::Future<Output = Result<AutoCreatePublishOutcome>> + Send;
     fn retract_items(
         &self,
@@ -186,6 +195,7 @@ pub trait PubSubItemMutationRepository: Send + Sync {
         item_ids: &[String],
         publisher_jid: &str,
         force_notification: bool,
+        actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
     ) -> impl std::future::Future<Output = Result<RetractItemsOutcome>> + Send;
 }
 pub trait PubSubSubscriptionQueryRepository: Send + Sync {
@@ -223,6 +233,7 @@ pub trait PubSubSubscriptionMutationRepository: Send + Sync {
         subscriber: &PubSubAddress,
         expected_subid: &str,
         patch: &SubscriptionOptionsPatch,
+        actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
     ) -> impl std::future::Future<Output = Result<SubscriptionOptionsOutcome>> + Send;
     #[allow(clippy::too_many_arguments)]
     fn subscribe_checked(
@@ -234,6 +245,7 @@ pub trait PubSubSubscriptionMutationRepository: Send + Sync {
         options: Option<&SubscriptionOptionsPatch>,
         planned_subid: &str,
         time: &PubSubTimeSources,
+        actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
     ) -> impl std::future::Future<Output = Result<PubSubSubscribeOutcome>> + Send;
     fn unsubscribe_checked(
         &self,
@@ -242,6 +254,7 @@ pub trait PubSubSubscriptionMutationRepository: Send + Sync {
         subscriber: &PubSubAddress,
         requested_subid: RequestedSubId<'_>,
         time: &PubSubTimeSources,
+        actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
     ) -> impl std::future::Future<Output = Result<PubSubUnsubscribeOutcome>> + Send;
     fn set_subscriptions(
         &self,
@@ -249,7 +262,9 @@ pub trait PubSubSubscriptionMutationRepository: Send + Sync {
         requester: &str,
         changes: &[(String, String, Option<String>)],
         time: &PubSubTimeSources,
+        actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
     ) -> impl std::future::Future<Output = Result<SetSubscriptionsOutcome>> + Send;
+    #[allow(clippy::too_many_arguments)]
     fn resolve_pending_subscription(
         &self,
         node_id: Uuid,
@@ -258,6 +273,7 @@ pub trait PubSubSubscriptionMutationRepository: Send + Sync {
         expected_subid: &str,
         allow: bool,
         time: &PubSubTimeSources,
+        actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
     ) -> impl std::future::Future<Output = Result<SubscriptionAuthorizationOutcome>> + Send;
 }
 pub trait PubSubAffiliationQueryRepository: Send + Sync {
@@ -284,6 +300,7 @@ pub trait PubSubAffiliationMutationRepository: Send + Sync {
         node_id: Uuid,
         requester: &str,
         changes: &[(String, String)],
+        actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
     ) -> impl std::future::Future<Output = Result<SetAffiliationsOutcome>> + Send;
 }
 pub trait PubSubOutboxRepository: Send + Sync {

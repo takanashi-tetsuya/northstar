@@ -24,8 +24,17 @@ async fn pep_explicit_options_are_checked_against_the_locked_node() {
     .unwrap();
     let owner = PubSubAccount {
         id: owner_id,
-        username,
+        username: username.clone(),
         auth_generation,
+        stream_credential: Some(
+            northstar_pubsub_postgres::issue_test_stream_credential(
+                &pool,
+                owner_id,
+                &format!("{}@example.test/test", username),
+            )
+            .await
+            .unwrap(),
+        ),
     };
     let requested = requested_pep_publish_config(NODE, Some(&PepConfigPatch::default())).unwrap();
     let config = PepNodeConfig::from(&requested.config);
@@ -69,6 +78,7 @@ async fn pep_explicit_options_are_checked_against_the_locked_node() {
                             max_nodes: 10,
                             max_storage_bytes: 1_000_000,
                         },
+                        actor_credential: owner.stream_credential.as_ref(),
                     },
                     false,
                 ),

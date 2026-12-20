@@ -420,7 +420,7 @@ next-steps-roadmap 與 target-architecture 的階段紀錄；migration 編號與
 
 ## 11. C2S actor 綁定串流憑證（WP-979）
 
-狀態：設計（2026-12-20）；第 2 片（MUC，migration 0243）已實作，其餘依 11.10 分片進行。
+狀態：設計（2026-12-20）；第 2 片（MUC，migration 0243）與第 3 片（PEP 與 PubSub，migration 0244）已實作，其餘依 11.10 分片進行。
 每片的現況以 DATABASE_ROLES 與 KNOWN_ISSUES 的 `ARCH-DB-ROLE` 為準。
 
 ### 11.1 問題與原則
@@ -582,7 +582,7 @@ Rust 端在每個 MUC 變更交易鎖房間前呼叫一次授權函式；現有�
 | `pubsub_account_nodes_release`、`pubsub_account_subscriptions_release` | 不綁定 | 帳號刪除；管理員路徑已由 0240 的 claim 證明 |
 | `pubsub_digest_*`、`pubsub_subscriptions_cleanup_expired`、0225 的 outbox | 不綁定 | 遞送、重播與工作器 |
 | 各 `*_lock*` | 不綁定 | 鎖 |
-| `pubsub_node_key_share_lock`、`pubsub_digest_enqueue` | 不綁定，收回 | 沒有生產呼叫端；本片改為私有 |
+| `pubsub_node_key_share_lock`、`pubsub_digest_enqueue` | 不綁定 | 原判定為沒有生產呼叫端、本片收回；實作時更正：`pubsub_digest_enqueue` 仍由 outbox 的摘要路徑（`enqueue_pubsub_digest`）呼叫，必須留在 runtime；`pubsub_node_key_share_lock` 確實沒有呼叫端，但它只取 `FOR KEY SHARE` 鎖、不改資料，收回留待之後清理 manifest 時一併處理 |
 
 #### MIX（0211、0214、0220、0233）
 
@@ -716,7 +716,7 @@ XEP-0133 由 `lock_claim` 另外對帳號列取 `FOR UPDATE`，維持不變。�
 | --- | --- |
 | 1 | 本節 |
 | 2 | 本機網域、`northstar_stream_credential_actor`、0240 鎖改 `FOR KEY SHARE`；MUC（11.2.3 與 11.3 MUC 表）。已完成：migration 0243 |
-| 3 | PEP 與 PubSub |
+| 3 | PEP 與 PubSub（11.3 PEP 與 PubSub 表）。已完成：migration 0244；`pubsub_node_key_share_lock` 與 `pubsub_digest_enqueue` 沒有收回，見 PubSub 表 |
 | 4 | MIX 與 MIX-PAM |
 | 5 | 檢舉與申訴改綁 bearer |
 

@@ -20,6 +20,7 @@ fn send_last_modes_and_notification_flag_apply_to_the_replay_trigger() {
             id: Uuid::nil(),
             username: "owner".to_owned(),
             auth_generation: 0,
+            stream_credential: None,
         },
         node: "news".to_owned(),
         on_presence: false,

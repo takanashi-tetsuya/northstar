@@ -228,8 +228,9 @@ pub async fn replace_bookmarks_and_private_xml(
     pool: &PgPool,
     user_id: Uuid,
     write: BookmarkCompatibilityWrite<'_>,
+    actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
 ) -> Result<std::result::Result<BookmarkCompatibilityCommit, BookmarkCompatibilityFailure>> {
-    replace_bookmarks_and_private_xml_with_outbox(pool, user_id, write, &[]).await
+    replace_bookmarks_and_private_xml_with_outbox(pool, user_id, write, &[], actor_credential).await
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -238,8 +239,10 @@ pub async fn replace_bookmarks_and_private_xml_with_outbox(
     user_id: Uuid,
     write: BookmarkCompatibilityWrite<'_>,
     outbox: &[super::PubSubOutboxInsert],
+    actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
 ) -> Result<std::result::Result<BookmarkCompatibilityCommit, BookmarkCompatibilityFailure>> {
-    replace_bookmarks_and_private_xml_inner(pool, user_id, write, outbox, true).await
+    replace_bookmarks_and_private_xml_inner(pool, user_id, write, outbox, true, actor_credential)
+        .await
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -249,6 +252,7 @@ async fn replace_bookmarks_and_private_xml_inner(
     write: BookmarkCompatibilityWrite<'_>,
     outbox: &[super::PubSubOutboxInsert],
     preserve_extensions: bool,
+    actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
 ) -> Result<std::result::Result<BookmarkCompatibilityCommit, BookmarkCompatibilityFailure>> {
     let mut transaction = pool.begin().await?;
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::TEXT, 2))")
@@ -288,6 +292,7 @@ async fn replace_bookmarks_and_private_xml_inner(
         write.bookmark_config,
         &borrowed,
         write.pep_quotas,
+        actor_credential,
     )
     .await?;
     if pep_outcome != super::PepPublishOutcome::Published {
@@ -517,6 +522,9 @@ mod tests {
             .fetch_one(&pool)
             .await
             .unwrap();
+            let stream_credential = crate::pep::issue_test_owner_credential(&pool, user_id)
+                .await
+                .unwrap();
             Self {
                 options,
                 admin,
@@ -526,6 +534,7 @@ mod tests {
                     id: user_id,
                     username,
                     auth_generation,
+                    stream_credential: Some(stream_credential),
                 },
             }
         }
@@ -717,6 +726,11 @@ mod tests {
                 pep_quotas: quotas,
                 expected_previous_items: None,
             },
+            Some(
+                &crate::pep::issue_test_owner_credential(pool, user_id)
+                    .await
+                    .unwrap()
+            ),
         )
         .await
         .unwrap()
@@ -741,6 +755,11 @@ mod tests {
                 pep_quotas: quotas,
                 expected_previous_items: None,
             },
+            Some(
+                &crate::pep::issue_test_owner_credential(pool, user_id)
+                    .await
+                    .unwrap(),
+            ),
         )
         .await
         .unwrap()
@@ -769,6 +788,11 @@ mod tests {
                     pep_quotas: quotas,
                     expected_previous_items: None,
                 },
+                Some(
+                    &crate::pep::issue_test_owner_credential(pool, user_id)
+                        .await
+                        .unwrap()
+                ),
             )
             .await
             .unwrap(),
@@ -931,6 +955,11 @@ mod tests {
                 },
                 expected_previous_items: None,
             },
+            Some(
+                &crate::pep::issue_test_owner_credential(&db.pool, owner_id)
+                    .await
+                    .unwrap()
+            ),
         )
         .await
         .unwrap()

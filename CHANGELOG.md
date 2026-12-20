@@ -794,6 +794,15 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   migrator, so a hosted account can no longer be passed off as remote. A
   lease renewal no longer waits for a running XEP-0133 command. Reconcile
   exact grants right after the migration and upgrade every node together.
+- Bind C2S PEP and PubSub actors to stream credentials (migration 0244). A
+  PEP change needs the stream credential of the owner's own live stream, a
+  local PEP subscriber needs its own (the account and the bare JID must both
+  match, so a subscription is no longer bound by localpart alone), and a
+  PubSub change by a hosted JID needs a stream credential of that bare JID;
+  an actor of another domain carries none. PEP delete, purge and retract now
+  check the owner, which they never did. The 24 capabilities drop their old
+  signatures, so reconcile exact grants right after the migration and upgrade
+  every node together.
 - Move the MIX delivery queue (events, recipient sequences, the capacity
   ledger, dead letters and remote-node hand-off fences) behind database
   capabilities (migration 0230). The outbox limits are checked under the same

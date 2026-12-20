@@ -72,10 +72,16 @@ mod integration_tests {
         .fetch_one(pool)
         .await
         .unwrap();
+        let stream_credential = Some(
+            northstar_pubsub_postgres::issue_test_owner_credential(pool, id)
+                .await
+                .unwrap(),
+        );
         PubSubAccount {
             id,
             username,
             auth_generation,
+            stream_credential,
         }
     }
 
@@ -289,6 +295,11 @@ mod integration_tests {
                     max_nodes: 1,
                     max_storage_bytes: 1024,
                 },
+                Some(
+                    &northstar_pubsub_postgres::issue_test_owner_credential(&pool, first_owner)
+                        .await
+                        .unwrap()
+                ),
             )
             .await
             .unwrap(),
@@ -308,6 +319,11 @@ mod integration_tests {
                     max_nodes: 1,
                     max_storage_bytes: 1024,
                 },
+                Some(
+                    &northstar_pubsub_postgres::issue_test_owner_credential(&pool, first_owner)
+                        .await
+                        .unwrap()
+                ),
             )
             .await
             .unwrap(),
@@ -332,6 +348,11 @@ mod integration_tests {
                     max_nodes: 1,
                     max_storage_bytes: 1024,
                 },
+                Some(
+                    &northstar_pubsub_postgres::issue_test_owner_credential(&pool, first_owner)
+                        .await
+                        .unwrap()
+                ),
             )
             .await
             .unwrap(),

@@ -45,6 +45,7 @@ async fn measure_auto_create_contention() {
                             &items,
                             STORAGE_LIMIT,
                             &NoopMutationOutboxRenderer,
+                            None,
                         )
                         .await
                     }

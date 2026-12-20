@@ -29,8 +29,17 @@ async fn insert_owner(pool: &PgPool) -> PubSubAccount {
     .unwrap();
     PubSubAccount {
         id,
-        username,
+        username: username.clone(),
         auth_generation,
+        stream_credential: Some(
+            northstar_pubsub_postgres::issue_test_stream_credential(
+                pool,
+                id,
+                &format!("{}@example.test/test", username),
+            )
+            .await
+            .unwrap(),
+        ),
     }
 }
 

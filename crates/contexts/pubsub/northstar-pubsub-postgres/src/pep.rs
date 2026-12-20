@@ -88,9 +88,10 @@ async fn create_pep_node_row(
     owner_id: Uuid,
     node: &str,
     config: &PepNodeConfig,
+    actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
 ) -> Result<bool> {
     let created = sqlx::query_scalar::<_, Option<bool>>(
-        "SELECT northstar_pep_node_create($1,$2,$3,$4,$5,$6,$7,$8,$9)",
+        "SELECT northstar_pep_node_create($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",
     )
     .bind(owner_id)
     .bind(node)
@@ -101,6 +102,9 @@ async fn create_pep_node_row(
     .bind(config.deliver_notifications)
     .bind(&config.roster_groups_allowed)
     .bind(&config.access_whitelist)
+    .bind(northstar_pubsub_core::presented_credential(
+        actor_credential,
+    ))
     .fetch_one(&mut **transaction)
     .await?;
     created.context("PEP node configuration was rejected as invalid")
@@ -164,6 +168,7 @@ pub async fn create_pep_node(
     config: &PepNodeConfig,
     max_nodes: i64,
 ) -> Result<PepCreateOutcome> {
+    let actor_credential = owner.stream_credential.as_ref();
     let mut transaction = super::pubsub::begin_bounded_pubsub_mutation(pool).await?;
     let owner_id = owner.id;
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::TEXT, 2))")
@@ -185,13 +190,114 @@ pub async fn create_pep_node(
         transaction.rollback().await?;
         return Ok(PepCreateOutcome::QuotaExceeded);
     }
-    let inserted = create_pep_node_row(&mut transaction, owner_id, node, config).await?;
+    let inserted =
+        create_pep_node_row(&mut transaction, owner_id, node, config, actor_credential).await?;
     transaction.commit().await?;
     Ok(if inserted {
         PepCreateOutcome::Created
     } else {
         PepCreateOutcome::Conflict
     })
+}
+
+/// Test support: a live lease for `full_jid` held by `user_id` and the stream
+/// credential the authentication login issues for it (migrations 0240, 0244),
+/// so a test can act as that account's own stream. An existing lease for the
+/// full JID moves to a new connection.
+#[cfg(any(test, feature = "test-support"))]
+pub async fn issue_test_stream_credential(
+    pool: &PgPool,
+    user_id: Uuid,
+    full_jid: &str,
+) -> Result<northstar_pubsub_core::PubSubActorCredential> {
+    // Reuse the credential already issued for this stream while it is current,
+    // so a test that acts for the same owner twice does not move the lease
+    // under a transaction that holds it.
+    let schema: String = sqlx::query_scalar("SELECT current_schema()")
+        .fetch_one(pool)
+        .await?;
+    let cache_key = (schema, user_id, full_jid.to_owned());
+    let cached = TEST_STREAM_CREDENTIALS
+        .lock()
+        .expect("test credential cache poisoned")
+        .get(&cache_key)
+        .cloned();
+    if let Some(cached) = cached {
+        let current: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM stream_credentials credential
+                             JOIN users account ON account.id=credential.user_id
+                            WHERE credential.full_jid=$1 AND credential.user_id=$2
+                              AND credential.auth_generation=account.auth_generation
+                              AND credential.credential_digest=
+                                  pg_catalog.sha256(pg_catalog.convert_to($3,'UTF8')))",
+        )
+        .bind(full_jid)
+        .bind(user_id)
+        .bind(&cached)
+        .fetch_one(pool)
+        .await?;
+        if current {
+            return Ok(northstar_pubsub_core::PubSubActorCredential::from_secret(
+                cached,
+            ));
+        }
+    }
+    let credential = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
+    let connection_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO deployment_session_leases(lease_id,connection_id,user_id,full_jid,lease_until)
+         VALUES($1,$1,$2,$3,clock_timestamp()+INTERVAL '10 minutes')
+         ON CONFLICT (full_jid) DO UPDATE
+           SET connection_id=EXCLUDED.connection_id,user_id=EXCLUDED.user_id,
+               lease_until=EXCLUDED.lease_until
+         RETURNING connection_id",
+    )
+    .bind(Uuid::new_v4())
+    .bind(user_id)
+    .bind(full_jid)
+    .fetch_one(pool)
+    .await?;
+    let issued: bool = sqlx::query_scalar(
+        "SELECT northstar_stream_credential_issue($1,$2,$3,
+                (SELECT auth_generation FROM users WHERE id=$2),
+                pg_catalog.sha256(pg_catalog.convert_to($4,'UTF8')))",
+    )
+    .bind(connection_id)
+    .bind(user_id)
+    .bind(full_jid)
+    .bind(&credential)
+    .fetch_one(pool)
+    .await?;
+    anyhow::ensure!(issued, "the test stream credential was not issued");
+    TEST_STREAM_CREDENTIALS
+        .lock()
+        .expect("test credential cache poisoned")
+        .insert(cache_key, credential.clone());
+    Ok(northstar_pubsub_core::PubSubActorCredential::from_secret(
+        credential,
+    ))
+}
+
+#[cfg(any(test, feature = "test-support"))]
+type TestCredentialKey = (String, Uuid, String);
+
+/// Test credentials by schema, account and full JID.
+#[cfg(any(test, feature = "test-support"))]
+static TEST_STREAM_CREDENTIALS: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashMap<TestCredentialKey, String>>,
+> = std::sync::LazyLock::new(Default::default);
+
+/// Test support: a credential for a stream of `user_id` as
+/// `{username}@local.test/test`, which proves the account as a PEP owner.
+#[cfg(any(test, feature = "test-support"))]
+pub async fn issue_test_owner_credential(
+    pool: &PgPool,
+    user_id: Uuid,
+) -> Result<northstar_pubsub_core::PubSubActorCredential> {
+    let username: String = sqlx::query_scalar("SELECT username FROM users WHERE id=$1")
+        .bind(user_id)
+        .fetch_one(pool)
+        .await?;
+    issue_test_stream_credential(pool, user_id, &format!("{username}@local.test/test")).await
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -559,6 +665,7 @@ pub async fn pep_subscriptions_for_available_resource(
 /// `false` means an explicit publish-options precondition did not match the
 /// existing node. No item in the batch is written in that case.
 #[cfg(any(test, feature = "test-support"))]
+#[allow(clippy::too_many_arguments)]
 pub async fn publish_pep_items(
     pool: &PgPool,
     owner_id: Uuid,
@@ -567,6 +674,7 @@ pub async fn publish_pep_items(
     enforce_preconditions: bool,
     items: &[(&str, &str)],
     quotas: PepQuotas,
+    actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
 ) -> Result<PepPublishOutcome> {
     Ok(publish_pep_items_with_change(
         pool,
@@ -576,6 +684,7 @@ pub async fn publish_pep_items(
         enforce_preconditions,
         items,
         quotas,
+        actor_credential,
     )
     .await?
     .0)
@@ -585,6 +694,7 @@ pub async fn publish_pep_items(
 /// comparison and write share the owner advisory lock, so concurrent retries
 /// cannot both be classified as a content change and emit duplicate events.
 #[cfg(any(test, feature = "test-support"))]
+#[allow(clippy::too_many_arguments)]
 pub async fn publish_pep_items_with_change(
     pool: &PgPool,
     owner_id: Uuid,
@@ -593,6 +703,7 @@ pub async fn publish_pep_items_with_change(
     enforce_preconditions: bool,
     items: &[(&str, &str)],
     quotas: PepQuotas,
+    actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
 ) -> Result<(PepPublishOutcome, bool)> {
     publish_pep_items_with_change_and_outbox(
         pool,
@@ -603,6 +714,7 @@ pub async fn publish_pep_items_with_change(
         items,
         quotas,
         &[],
+        actor_credential,
     )
     .await
 }
@@ -618,6 +730,7 @@ pub async fn publish_pep_items_with_change_and_outbox(
     items: &[(&str, &str)],
     quotas: PepQuotas,
     outbox: &[super::PubSubOutboxInsert],
+    actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
 ) -> Result<(PepPublishOutcome, bool)> {
     publish_pep_items_with_change_and_outbox_policy(
         pool,
@@ -629,6 +742,7 @@ pub async fn publish_pep_items_with_change_and_outbox(
         quotas,
         outbox,
         true,
+        actor_credential,
     )
     .await
 }
@@ -645,6 +759,7 @@ async fn publish_pep_items_with_change_and_outbox_policy(
     quotas: PepQuotas,
     outbox: &[super::PubSubOutboxInsert],
     require_content_change: bool,
+    actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
 ) -> Result<(PepPublishOutcome, bool)> {
     let mut transaction = super::pubsub::begin_bounded_pubsub_mutation(pool).await?;
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::TEXT, 2))")
@@ -678,6 +793,7 @@ async fn publish_pep_items_with_change_and_outbox_policy(
         enforce_preconditions,
         items,
         quotas,
+        actor_credential,
     )
     .await?;
     if outcome == PepPublishOutcome::Published {
@@ -691,6 +807,7 @@ async fn publish_pep_items_with_change_and_outbox_policy(
     Ok((outcome, outcome == PepPublishOutcome::Published && changed))
 }
 
+#[allow(clippy::too_many_arguments)]
 pub async fn publish_pep_items_in_transaction(
     transaction: &mut Transaction<'_, Postgres>,
     owner_id: Uuid,
@@ -699,6 +816,7 @@ pub async fn publish_pep_items_in_transaction(
     enforce_preconditions: bool,
     items: &[(&str, &str)],
     quotas: PepQuotas,
+    actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
 ) -> Result<PepPublishOutcome> {
     let exists: bool = sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM pep_nodes WHERE owner_id = $1 AND node = $2)",
@@ -717,7 +835,7 @@ pub async fn publish_pep_items_in_transaction(
             return Ok(PepPublishOutcome::QuotaExceeded);
         }
     }
-    create_pep_node_row(transaction, owner_id, node, requested).await?;
+    create_pep_node_row(transaction, owner_id, node, requested, actor_credential).await?;
     let actual = lock_pep_node_config(transaction, owner_id, node, true)
         .await?
         .context("PEP node owner is not an enabled account")?;
@@ -737,12 +855,15 @@ pub async fn publish_pep_items_in_transaction(
     if actual.persist_items {
         let (item_ids, payloads): (Vec<&str>, Vec<&str>) = items.iter().copied().unzip();
         let published = sqlx::query_scalar::<_, Option<bool>>(
-            "SELECT northstar_pep_items_publish($1,$2,$3,$4)",
+            "SELECT northstar_pep_items_publish($1,$2,$3,$4,$5)",
         )
         .bind(owner_id)
         .bind(node)
         .bind(&item_ids)
         .bind(&payloads)
+        .bind(northstar_pubsub_core::presented_credential(
+            actor_credential,
+        ))
         .fetch_one(&mut **transaction)
         .await?;
         anyhow::ensure!(
@@ -769,6 +890,7 @@ pub async fn replace_pep_items_in_transaction(
     config: &PepNodeConfig,
     items: &[(&str, &str)],
     quotas: PepQuotas,
+    actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
 ) -> Result<PepPublishOutcome> {
     if items.len() > config.max_items as usize {
         return Ok(PepPublishOutcome::MaxItemsExceeded);
@@ -789,7 +911,7 @@ pub async fn replace_pep_items_in_transaction(
     }
     let (item_ids, payloads): (Vec<&str>, Vec<&str>) = items.iter().copied().unzip();
     let replaced = sqlx::query_scalar::<_, Option<bool>>(
-        "SELECT northstar_pep_items_replace($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)",
+        "SELECT northstar_pep_items_replace($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)",
     )
     .bind(owner_id)
     .bind(node)
@@ -802,6 +924,9 @@ pub async fn replace_pep_items_in_transaction(
     .bind(&config.access_whitelist)
     .bind(&item_ids)
     .bind(&payloads)
+    .bind(northstar_pubsub_core::presented_credential(
+        actor_credential,
+    ))
     .fetch_one(&mut **transaction)
     .await?;
     anyhow::ensure!(

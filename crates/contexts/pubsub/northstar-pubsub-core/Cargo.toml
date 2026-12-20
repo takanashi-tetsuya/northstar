@@ -15,3 +15,4 @@ northstar-time = { path = "../../../kernel/northstar-time", features = ["serde"]
 northstar-xmpp-types = { path = "../../../kernel/northstar-xmpp-types" }
 serde = { workspace = true, features = ["derive"] }
 uuid = { workspace = true, features = ["v4", "serde"] }
+zeroize = { workspace = true }

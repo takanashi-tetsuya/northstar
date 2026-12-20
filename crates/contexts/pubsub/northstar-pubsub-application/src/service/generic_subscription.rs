@@ -49,6 +49,7 @@ impl<R: PubSubNodeQueryRepository + PubSubSubscriptionMutationRepository> PubSub
                 write.options,
                 &planned_subid,
                 self.time_sources(),
+                write.actor_credential,
             )
             .await?;
         Ok(outcome.into())
@@ -78,6 +79,7 @@ impl<R: PubSubNodeQueryRepository + PubSubSubscriptionMutationRepository> PubSub
                 &subscriber,
                 write.requested_subid,
                 self.time_sources(),
+                write.actor_credential,
             )
             .await?;
         Ok(outcome.into())
@@ -139,6 +141,7 @@ impl<
                 &subscription.subid,
                 command.allow,
                 self.time_sources(),
+                command.actor_credential,
             )
             .await?;
         Ok(PubSubAuthorizeSubscriptionResult { outcome })
@@ -180,6 +183,7 @@ impl<R: PubSubSubscriptionMutationRepository> PubSubService<R> {
                 &subscriber,
                 command.expected_subid,
                 command.patch,
+                command.actor_credential,
             )
             .await?;
         Ok(PubSubUpdateSubscriptionOptionsResult { outcome })

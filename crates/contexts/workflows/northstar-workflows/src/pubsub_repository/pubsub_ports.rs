@@ -13,6 +13,7 @@ impl PubSubNodeMutationRepository for PostgresPubSubRepository {
         node_id: Uuid,
         requester: &str,
         redirect: Option<&str>,
+        actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
     ) -> Result<OwnerMutationOutcome> {
         let outcome: Result<_> = async {
             Ok(
@@ -22,6 +23,7 @@ impl PubSubNodeMutationRepository for PostgresPubSubRepository {
                     requester,
                     redirect,
                     &self.renderer,
+                    actor_credential,
                 )
                 .await?
                 .into(),
@@ -37,6 +39,7 @@ impl PubSubNodeMutationRepository for PostgresPubSubRepository {
         requester: &str,
         expected: &PubSubNodeConfig,
         config: &PubSubNodeConfig,
+        actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
     ) -> Result<PubSubConfigOutcome> {
         let outcome: Result<_> = async {
             Ok(
@@ -47,6 +50,7 @@ impl PubSubNodeMutationRepository for PostgresPubSubRepository {
                     expected,
                     config,
                     &self.renderer,
+                    actor_credential,
                 )
                 .await?
                 .into(),
@@ -62,6 +66,7 @@ impl PubSubNodeMutationRepository for PostgresPubSubRepository {
         creator_jid: &str,
         config: &PubSubNodeConfig,
         max_nodes_per_owner: i64,
+        actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
     ) -> Result<CreateNodeOutcome> {
         let outcome: Result<_> = async {
             Ok(northstar_pubsub_postgres::create_node_with_renderer(
@@ -71,6 +76,7 @@ impl PubSubNodeMutationRepository for PostgresPubSubRepository {
                 config,
                 max_nodes_per_owner,
                 &self.renderer,
+                actor_credential,
             )
             .await?
             .into())
@@ -83,6 +89,7 @@ impl PubSubNodeMutationRepository for PostgresPubSubRepository {
         collection: &PubSubNode,
         child: &PubSubNode,
         requester: &str,
+        actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
     ) -> Result<CollectionUpdateOutcome> {
         let outcome: Result<_> = async {
             Ok(
@@ -92,6 +99,7 @@ impl PubSubNodeMutationRepository for PostgresPubSubRepository {
                     child,
                     requester,
                     &self.renderer,
+                    actor_credential,
                 )
                 .await?
                 .into(),
@@ -105,6 +113,7 @@ impl PubSubNodeMutationRepository for PostgresPubSubRepository {
         collection: &PubSubNode,
         child: &PubSubNode,
         requester: &str,
+        actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
     ) -> Result<CollectionUpdateOutcome> {
         let outcome: Result<_> = async {
             Ok(
@@ -114,6 +123,7 @@ impl PubSubNodeMutationRepository for PostgresPubSubRepository {
                     child,
                     requester,
                     &self.renderer,
+                    actor_credential,
                 )
                 .await?
                 .into(),
@@ -257,6 +267,7 @@ impl PubSubItemMutationRepository for PostgresPubSubRepository {
         &self,
         node_id: Uuid,
         requester: &str,
+        actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
     ) -> Result<OwnerMutationOutcome> {
         let outcome: Result<_> = async {
             Ok(northstar_pubsub_postgres::purge_node_as_owner_with_outbox(
@@ -264,6 +275,7 @@ impl PubSubItemMutationRepository for PostgresPubSubRepository {
                 node_id,
                 requester,
                 &self.renderer,
+                actor_credential,
             )
             .await?
             .into())
@@ -278,6 +290,7 @@ impl PubSubItemMutationRepository for PostgresPubSubRepository {
         items: &[(String, String)],
         publish_options: Option<&PubSubNodeConfig>,
         max_storage_bytes_per_owner: i64,
+        actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
     ) -> Result<PublishItemsOutcome> {
         let outcome: Result<_> = async {
             Ok(
@@ -289,6 +302,7 @@ impl PubSubItemMutationRepository for PostgresPubSubRepository {
                     publish_options,
                     max_storage_bytes_per_owner,
                     &self.renderer,
+                    actor_credential,
                 )
                 .await?
                 .into(),
@@ -305,6 +319,7 @@ impl PubSubItemMutationRepository for PostgresPubSubRepository {
         max_nodes_per_owner: i64,
         items: &[(String, String)],
         max_storage_bytes_per_owner: i64,
+        actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
     ) -> Result<AutoCreatePublishOutcome> {
         northstar_pubsub_postgres::create_node_and_publish_items_with_renderer(
             &self.pool,
@@ -315,6 +330,7 @@ impl PubSubItemMutationRepository for PostgresPubSubRepository {
             items,
             max_storage_bytes_per_owner,
             &self.renderer,
+            actor_credential,
         )
         .await
         .map_err(map_database_busy)
@@ -325,6 +341,7 @@ impl PubSubItemMutationRepository for PostgresPubSubRepository {
         item_ids: &[String],
         publisher_jid: &str,
         force_notification: bool,
+        actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
     ) -> Result<RetractItemsOutcome> {
         let outcome: Result<_> = async {
             Ok(northstar_pubsub_postgres::retract_items_with_renderer(
@@ -334,6 +351,7 @@ impl PubSubItemMutationRepository for PostgresPubSubRepository {
                 publisher_jid,
                 force_notification,
                 &self.renderer,
+                actor_credential,
             )
             .await?
             .into())
@@ -408,6 +426,7 @@ impl PubSubSubscriptionMutationRepository for PostgresPubSubRepository {
         subscriber: &PubSubAddress,
         expected_subid: &str,
         patch: &SubscriptionOptionsPatch,
+        actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
     ) -> Result<SubscriptionOptionsOutcome> {
         northstar_pubsub_postgres::patch_subscription_options_checked(
             &self.pool,
@@ -417,6 +436,7 @@ impl PubSubSubscriptionMutationRepository for PostgresPubSubRepository {
             subscriber,
             Some(expected_subid),
             patch,
+            actor_credential,
         )
         .await
         .map(Into::into)
@@ -433,6 +453,7 @@ impl PubSubSubscriptionMutationRepository for PostgresPubSubRepository {
         options: Option<&SubscriptionOptionsPatch>,
         planned_subid: &str,
         time: &PubSubTimeSources,
+        actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
     ) -> Result<PubSubSubscribeOutcome> {
         let renderer = self.renderer.clone().with_time_sources(time);
         northstar_pubsub_postgres::subscribe_checked_with_renderer(
@@ -446,6 +467,7 @@ impl PubSubSubscriptionMutationRepository for PostgresPubSubRepository {
             planned_subid,
             time,
             &renderer,
+            actor_credential,
         )
         .await
         .map_err(map_database_busy)
@@ -458,6 +480,7 @@ impl PubSubSubscriptionMutationRepository for PostgresPubSubRepository {
         subscriber: &PubSubAddress,
         requested_subid: RequestedSubId<'_>,
         time: &PubSubTimeSources,
+        actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
     ) -> Result<PubSubUnsubscribeOutcome> {
         northstar_pubsub_postgres::unsubscribe_current_with_renderer(
             &self.pool,
@@ -467,6 +490,7 @@ impl PubSubSubscriptionMutationRepository for PostgresPubSubRepository {
             requested_subid,
             time,
             &self.renderer,
+            actor_credential,
         )
         .await
         .map_err(map_database_busy)
@@ -478,11 +502,18 @@ impl PubSubSubscriptionMutationRepository for PostgresPubSubRepository {
         requester: &str,
         changes: &[(String, String, Option<String>)],
         time: &PubSubTimeSources,
+        actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
     ) -> Result<SetSubscriptionsOutcome> {
         let renderer = self.renderer.clone().with_time_sources(time);
         let outcome: Result<_> = async {
             Ok(northstar_pubsub_postgres::set_subscriptions_with_renderer(
-                &self.pool, node_id, requester, changes, None, &renderer,
+                &self.pool,
+                node_id,
+                requester,
+                changes,
+                None,
+                &renderer,
+                actor_credential,
             )
             .await?
             .into())
@@ -498,6 +529,7 @@ impl PubSubSubscriptionMutationRepository for PostgresPubSubRepository {
         expected_subid: &str,
         allow: bool,
         time: &PubSubTimeSources,
+        actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
     ) -> Result<SubscriptionAuthorizationOutcome> {
         let renderer = self.renderer.clone().with_time_sources(time);
         let outcome: Result<_> = async {
@@ -510,6 +542,7 @@ impl PubSubSubscriptionMutationRepository for PostgresPubSubRepository {
                     expected_subid,
                     allow,
                     &renderer,
+                    actor_credential,
                 )
                 .await?
                 .into(),
@@ -561,6 +594,7 @@ impl PubSubAffiliationMutationRepository for PostgresPubSubRepository {
         node_id: Uuid,
         requester: &str,
         changes: &[(String, String)],
+        actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
     ) -> Result<SetAffiliationsOutcome> {
         let outcome: Result<_> = async {
             Ok(northstar_pubsub_postgres::set_affiliations_with_renderer(
@@ -571,6 +605,7 @@ impl PubSubAffiliationMutationRepository for PostgresPubSubRepository {
                 None,
                 None,
                 &self.renderer,
+                actor_credential,
             )
             .await?
             .into())

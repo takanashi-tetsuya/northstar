@@ -10,6 +10,9 @@ pub struct PubSubAccount {
     pub id: Uuid,
     pub username: String,
     pub auth_generation: i64,
+    /// The credential of the stream that acts as this account (migration
+    /// 0244); `None` when the account is not the acting stream's.
+    pub stream_credential: Option<crate::PubSubActorCredential>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -119,6 +122,8 @@ pub enum PepUnsubscribeOutcome {
 }
 
 pub struct PepProfileWrite<'a> {
+    /// The owner's own stream credential (migration 0244).
+    pub actor_credential: Option<&'a crate::PubSubActorCredential>,
     pub user_id: Uuid,
     pub auth_generation: i64,
     pub connection_id: Uuid,
@@ -134,6 +139,8 @@ pub struct PepProfileWrite<'a> {
 /// part of this command: the service derives it from the locked node, roster,
 /// block policy and explicit subscriptions in the write transaction.
 pub struct PepPublishWrite<'a> {
+    /// The owner's own stream credential (migration 0244).
+    pub actor_credential: Option<&'a crate::PubSubActorCredential>,
     pub user_id: Uuid,
     pub username: &'a str,
     pub auth_generation: i64,

@@ -60,6 +60,7 @@ impl PubSubNodeMutationRepository for OwnerRepository<'_> {
         requester: &str,
         expected: &PubSubNodeConfig,
         config: &PubSubNodeConfig,
+        _actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
     ) -> Result<PubSubConfigOutcome> {
         assert_eq!(node.id, self.preflight.as_ref().unwrap().node.id);
         assert_eq!(requester, REQUESTER);
@@ -81,26 +82,26 @@ impl PubSubNodeMutationRepository for OwnerRepository<'_> {
     }
 
     unexpected_calls! {
-        fn create_node(_node: &str, _creator: &str, _config: &PubSubNodeConfig, _limit: i64)
+        fn create_node(_node: &str, _creator: &str, _config: &PubSubNodeConfig, _limit: i64, _actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>)
             -> CreateNodeOutcome;
-        fn delete_node_as_owner_with_redirect_and_outbox(_node_id: Uuid, _requester: &str, _redirect: Option<&str>)
+        fn delete_node_as_owner_with_redirect_and_outbox(_node_id: Uuid, _requester: &str, _redirect: Option<&str>, _actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>)
             -> OwnerMutationOutcome;
-        fn associate_collection_child(_collection: &PubSubNode, _child: &PubSubNode, _requester: &str)
+        fn associate_collection_child(_collection: &PubSubNode, _child: &PubSubNode, _requester: &str, _actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>)
             -> CollectionUpdateOutcome;
-        fn dissociate_collection_child(_collection: &PubSubNode, _child: &PubSubNode, _requester: &str)
+        fn dissociate_collection_child(_collection: &PubSubNode, _child: &PubSubNode, _requester: &str, _actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>)
             -> CollectionUpdateOutcome;
     }
 }
 
 impl PubSubItemMutationRepository for OwnerRepository<'_> {
     unexpected_calls! {
-        fn publish_items(_node: &PubSubNode, _publisher: &str, _items: &[(String, String)], _options: Option<&PubSubNodeConfig>, _limit: i64)
+        fn publish_items(_node: &PubSubNode, _publisher: &str, _items: &[(String, String)], _options: Option<&PubSubNodeConfig>, _limit: i64, _actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>)
             -> PublishItemsOutcome;
-        fn create_node_and_publish_items(_node: &str, _publisher: &str, _config: &PubSubNodeConfig, _max_nodes: i64, _items: &[(String, String)], _limit: i64)
+        fn create_node_and_publish_items(_node: &str, _publisher: &str, _config: &PubSubNodeConfig, _max_nodes: i64, _items: &[(String, String)], _limit: i64, _actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>)
             -> AutoCreatePublishOutcome;
-        fn purge_node_as_owner_with_outbox(_node_id: Uuid, _requester: &str)
+        fn purge_node_as_owner_with_outbox(_node_id: Uuid, _requester: &str, _actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>)
             -> OwnerMutationOutcome;
-        fn retract_items(_node_id: Uuid, _item_ids: &[String], _publisher: &str, _notify: bool)
+        fn retract_items(_node_id: Uuid, _item_ids: &[String], _publisher: &str, _notify: bool, _actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>)
             -> RetractItemsOutcome;
     }
 }
@@ -111,22 +112,22 @@ impl PubSubSubscriptionMutationRepository for OwnerRepository<'_> {
     }
 
     unexpected_calls! {
-        fn update_subscription_options_checked(_node_id: PubSubNodeId, _requester: &PubSubBareJid, _subscriber: &PubSubAddress, _subid: &str, _patch: &SubscriptionOptionsPatch)
+        fn update_subscription_options_checked(_node_id: PubSubNodeId, _requester: &PubSubBareJid, _subscriber: &PubSubAddress, _subid: &str, _patch: &SubscriptionOptionsPatch, _actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>)
             -> SubscriptionOptionsOutcome;
-        fn subscribe_checked(_node_id: PubSubNodeId, _requester: &PubSubBareJid, _subscriber: &PubSubAddress, _max: i64, _patch: Option<&SubscriptionOptionsPatch>, _subid: &str, _time: &PubSubTimeSources)
+        fn subscribe_checked(_node_id: PubSubNodeId, _requester: &PubSubBareJid, _subscriber: &PubSubAddress, _max: i64, _patch: Option<&SubscriptionOptionsPatch>, _subid: &str, _time: &PubSubTimeSources, _actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>)
             -> PubSubSubscribeOutcome;
-        fn unsubscribe_checked(_node_id: PubSubNodeId, _requester: &PubSubBareJid, _subscriber: &PubSubAddress, _subid: RequestedSubId<'_>, _time: &PubSubTimeSources)
+        fn unsubscribe_checked(_node_id: PubSubNodeId, _requester: &PubSubBareJid, _subscriber: &PubSubAddress, _subid: RequestedSubId<'_>, _time: &PubSubTimeSources, _actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>)
             -> PubSubUnsubscribeOutcome;
-        fn set_subscriptions(_node_id: Uuid, _requester: &str, _changes: &[(String, String, Option<String>)], _time: &PubSubTimeSources)
+        fn set_subscriptions(_node_id: Uuid, _requester: &str, _changes: &[(String, String, Option<String>)], _time: &PubSubTimeSources, _actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>)
             -> SetSubscriptionsOutcome;
-        fn resolve_pending_subscription(_node_id: Uuid, _requester: &str, _subscriber: &str, _subid: &str, _allow: bool, _time: &PubSubTimeSources)
+        fn resolve_pending_subscription(_node_id: Uuid, _requester: &str, _subscriber: &str, _subid: &str, _allow: bool, _time: &PubSubTimeSources, _actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>)
             -> SubscriptionAuthorizationOutcome;
     }
 }
 
 impl PubSubAffiliationMutationRepository for OwnerRepository<'_> {
     unexpected_calls! {
-        fn set_affiliations(_node_id: Uuid, _requester: &str, _changes: &[(String, String)])
+        fn set_affiliations(_node_id: Uuid, _requester: &str, _changes: &[(String, String)], _actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>)
             -> SetAffiliationsOutcome;
     }
 }
@@ -203,6 +204,7 @@ async fn configure_set_uses_one_preflight_for_missing_denied_and_owner_replies()
                 assert_eq!(expected_condition, Some("item-not-found"));
                 Ok(missing_node_reply_from_redirect(None))
             },
+            None,
         )
         .await
         .unwrap();

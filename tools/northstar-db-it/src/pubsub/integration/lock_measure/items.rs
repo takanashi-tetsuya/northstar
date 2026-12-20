@@ -54,7 +54,8 @@ async fn measure_item_publish_and_retract_contention() {
                     };
                     let items = [(id.clone(), format!("<item id='{id}'/>"))];
                     async move {
-                        publish_items(&pool, &node, &owner, &items, false, STORAGE_LIMIT).await
+                        publish_items(&pool, &node, &owner, &items, false, STORAGE_LIMIT, None)
+                            .await
                     }
                 },
                 |outcome| *outcome == PublishItemsOutcome::Published,
@@ -75,7 +76,7 @@ async fn measure_item_publish_and_retract_contention() {
                 let item_ids: Vec<_> = (0..ITEMS_PER_WORKER)
                     .map(|index| concurrent_item_id(worker, index))
                     .collect();
-                async move { retract_items(&pool, node_id, &item_ids, &owner, true).await }
+                async move { retract_items(&pool, node_id, &item_ids, &owner, true, None).await }
             },
             |outcome| *outcome == RetractItemsOutcome::Retracted,
         )

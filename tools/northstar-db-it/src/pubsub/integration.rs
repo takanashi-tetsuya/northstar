@@ -366,11 +366,15 @@ async fn integration_pool(max_connections: u32) -> (String, PgPool) {
         .await
         .unwrap();
     crate::support::migrate(&pool).await.unwrap();
+    // 0244: the hosted domain is local.test, so the example.test actors here
+    // are remote and present no stream credential; the stream binding of
+    // hosted actors is in `pubsub::actor_binding`.
+    crate::support::hosted_domain_recorded(&pool).await;
     (url, pool)
 }
 
 async fn create_default_test_node(pool: &PgPool, node: &str, owner: &str) -> PubSubNode {
-    let node_id = match create_node(pool, node, owner, &PubSubNodeConfig::default(), 10)
+    let node_id = match create_node(pool, node, owner, &PubSubNodeConfig::default(), 10, None)
         .await
         .unwrap()
     {
@@ -400,6 +404,7 @@ async fn subscribe_for_race(
         None,
         subid,
         &[],
+        None,
     )
     .await
     .unwrap()

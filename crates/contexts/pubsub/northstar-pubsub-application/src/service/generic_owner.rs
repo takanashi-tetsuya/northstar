@@ -37,6 +37,7 @@ impl<
                 write.creator_jid,
                 write.config,
                 write.max_nodes_per_owner,
+                write.actor_credential,
             )
             .await?;
         Ok(PubSubCreateNodeResult { outcome })
@@ -52,6 +53,7 @@ impl<
                 write.node_id.get(),
                 write.requester,
                 write.redirect,
+                write.actor_credential,
             )
             .await?;
         Ok(PubSubDeleteNodeResult { outcome })
@@ -69,7 +71,11 @@ impl<
             });
         }
         let outcome = self
-            .purge_node_as_owner_with_outbox(write.node_id.get(), write.requester)
+            .purge_node_as_owner_with_outbox(
+                write.node_id.get(),
+                write.requester,
+                write.actor_credential,
+            )
             .await?;
         Ok(PubSubPurgeNodeResult { outcome })
     }
@@ -85,6 +91,7 @@ impl<
                 write.requester,
                 write.expected,
                 write.config,
+                write.actor_credential,
             )
             .await?;
         Ok(PubSubConfigureNodeResult { outcome })
@@ -96,7 +103,12 @@ impl<
         validate_pubsub_set_subscriptions_command(&command)?;
         let write = command.write;
         let outcome = self
-            .set_subscriptions(write.node_id.get(), write.requester, write.changes)
+            .set_subscriptions(
+                write.node_id.get(),
+                write.requester,
+                write.changes,
+                write.actor_credential,
+            )
             .await?;
         Ok(PubSubSetSubscriptionsResult { outcome })
     }
@@ -107,7 +119,12 @@ impl<
         validate_pubsub_set_affiliations_command(&command)?;
         let write = command.write;
         let outcome = self
-            .set_affiliations(write.node_id.get(), write.requester, write.changes)
+            .set_affiliations(
+                write.node_id.get(),
+                write.requester,
+                write.changes,
+                write.actor_credential,
+            )
             .await?;
         Ok(PubSubSetAffiliationsResult { outcome })
     }
@@ -140,12 +157,22 @@ impl<R: PubSubNodeQueryRepository + PubSubNodeMutationRepository> PubSubService<
         let outcome = match command.operation {
             PubSubCollectionEdgeOperation::Associate => {
                 self.repository
-                    .associate_collection_child(collection, &child, command.requester)
+                    .associate_collection_child(
+                        collection,
+                        &child,
+                        command.requester,
+                        command.actor_credential,
+                    )
                     .await?
             }
             PubSubCollectionEdgeOperation::Dissociate => {
                 self.repository
-                    .dissociate_collection_child(collection, &child, command.requester)
+                    .dissociate_collection_child(
+                        collection,
+                        &child,
+                        command.requester,
+                        command.actor_credential,
+                    )
                     .await?
             }
         };

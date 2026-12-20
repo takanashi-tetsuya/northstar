@@ -40,6 +40,11 @@ async fn commit_avatar(database: &IsolatedDatabase, owner_id: Uuid, hash: &str) 
                 max_nodes: 16,
                 max_storage_bytes: 1024 * 1024,
             },
+            Some(
+                &northstar_pubsub_postgres::issue_test_owner_credential(&database.pool, owner_id)
+                    .await
+                    .unwrap(),
+            ),
         )
         .await
         .unwrap(),

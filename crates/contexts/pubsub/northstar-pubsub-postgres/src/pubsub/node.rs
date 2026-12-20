@@ -9,6 +9,7 @@ pub async fn create_node(
     creator_jid: &str,
     config: &PubSubNodeConfig,
     max_nodes_per_owner: i64,
+    actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
 ) -> Result<CreateNodeOutcome> {
     create_node_with_renderer(
         pool,
@@ -17,6 +18,7 @@ pub async fn create_node(
         config,
         max_nodes_per_owner,
         &NoopMutationOutboxRenderer,
+        actor_credential,
     )
     .await
 }
@@ -28,6 +30,7 @@ pub async fn create_node_with_renderer(
     config: &PubSubNodeConfig,
     max_nodes_per_owner: i64,
     renderer: &dyn PubSubMutationOutboxRenderer,
+    actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
 ) -> Result<CreateNodeOutcome> {
     let mut transaction = begin_bounded_pubsub_mutation(pool).await?;
     let creator_jid = northstar_xmpp_types::jid::canonical_bare_key(creator_jid)?;
@@ -42,6 +45,7 @@ pub async fn create_node_with_renderer(
         max_nodes_per_owner,
         renderer,
         false,
+        actor_credential,
     )
     .await?
     {
@@ -92,6 +96,7 @@ pub(super) async fn create_node_in_transaction(
     max_nodes_per_owner: i64,
     renderer: &dyn PubSubMutationOutboxRenderer,
     for_publish: bool,
+    actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
 ) -> Result<CreateNodeInTransactionOutcome> {
     use CreateNodeInTransactionOutcome::{Created, Failed, NodeExists};
 
@@ -215,7 +220,7 @@ pub(super) async fn create_node_in_transaction(
     }
     let event_time = locked_event_time(transaction).await?;
     let created: Option<bool> = sqlx::query_scalar(
-        "SELECT northstar_pubsub_node_create($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25)",
+        "SELECT northstar_pubsub_node_create($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25,$26)",
     )
     .bind(id)
     .bind(node)
@@ -242,6 +247,7 @@ pub(super) async fn create_node_in_transaction(
     .bind(association_whitelist)
     .bind(max_nodes_per_owner)
     .bind(event_time)
+    .bind(northstar_pubsub_core::presented_credential(actor_credential))
     .fetch_one(&mut **transaction)
     .await?;
     match created {
@@ -255,11 +261,14 @@ pub(super) async fn create_node_in_transaction(
         .chain(child_ids.iter().map(|child_id| (id, *child_id)))
     {
         let inserted: Option<bool> =
-            sqlx::query_scalar("SELECT northstar_pubsub_collection_edge_insert($1, $2, $3, $4)")
+            sqlx::query_scalar("SELECT northstar_pubsub_collection_edge_insert($1, $2, $3, $4,$5)")
                 .bind(collection_id)
                 .bind(child_id)
                 .bind(creator_jid)
                 .bind(event_time)
+                .bind(northstar_pubsub_core::presented_credential(
+                    actor_credential,
+                ))
                 .fetch_one(&mut **transaction)
                 .await?;
         if inserted != Some(true) {
@@ -404,6 +413,7 @@ pub async fn update_node_config_and_graph(
     node: &PubSubNode,
     requester: &str,
     config: &PubSubNodeConfig,
+    actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
 ) -> Result<PubSubConfigOutcome> {
     let renderer = northstar_pubsub_application::service::PubSubEventRenderer::new("example.test");
     let mut expected = node.config();
@@ -417,8 +427,16 @@ pub async fn update_node_config_and_graph(
         .into_iter()
         .map(|child| child.node)
         .collect();
-    update_node_config_and_graph_with_outbox(pool, node, requester, &expected, config, &renderer)
-        .await
+    update_node_config_and_graph_with_outbox(
+        pool,
+        node,
+        requester,
+        &expected,
+        config,
+        &renderer,
+        actor_credential,
+    )
+    .await
 }
 
 pub async fn update_node_config_and_graph_with_outbox(
@@ -428,6 +446,7 @@ pub async fn update_node_config_and_graph_with_outbox(
     expected: &PubSubNodeConfig,
     config: &PubSubNodeConfig,
     renderer: &dyn PubSubMutationOutboxRenderer,
+    actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
 ) -> Result<PubSubConfigOutcome> {
     let requester = northstar_xmpp_types::jid::canonical_bare_key(requester)?;
     let association_whitelist = canonical_bare_jids(&config.children_association_whitelist)?;
@@ -674,7 +693,7 @@ pub async fn update_node_config_and_graph_with_outbox(
     let event_time = locked_event_time(&mut transaction).await?;
 
     let configured: Option<bool> = sqlx::query_scalar(
-        "SELECT northstar_pubsub_node_configure($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25)",
+        "SELECT northstar_pubsub_node_configure($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25,$26)",
     )
     .bind(node.id)
     .bind(&requester)
@@ -701,6 +720,7 @@ pub async fn update_node_config_and_graph_with_outbox(
     .bind(&parent_ids)
     .bind(&child_ids)
     .bind(event_time)
+    .bind(northstar_pubsub_core::presented_credential(actor_credential))
     .fetch_one(&mut *transaction)
     .await?;
     if configured != Some(true) {
@@ -876,6 +896,7 @@ pub async fn purge_node_as_owner_with_outbox(
     node_id: Uuid,
     requester: &str,
     renderer: &dyn PubSubMutationOutboxRenderer,
+    actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
 ) -> Result<OwnerMutationOutcome> {
     let requester = northstar_xmpp_types::jid::canonical_bare_key(requester)?;
     let mut transaction = begin_bounded_pubsub_mutation(pool).await?;
@@ -906,9 +927,12 @@ pub async fn purge_node_as_owner_with_outbox(
     let audience =
         notification_audience_in_transaction(&mut transaction, &node, "items", event_time).await?;
     let outbox = renderer.render_purge(&node, &audience, renderer.new_event_id(), event_time)?;
-    let purged: Option<bool> = sqlx::query_scalar("SELECT northstar_pubsub_node_purge($1, $2)")
+    let purged: Option<bool> = sqlx::query_scalar("SELECT northstar_pubsub_node_purge($1, $2,$3)")
         .bind(node_id)
         .bind(&requester)
+        .bind(northstar_pubsub_core::presented_credential(
+            actor_credential,
+        ))
         .fetch_one(&mut *transaction)
         .await?;
     anyhow::ensure!(
@@ -925,6 +949,7 @@ pub async fn delete_node_with_redirect(
     pool: &PgPool,
     node: &PubSubNode,
     redirect: Option<&str>,
+    actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
 ) -> Result<bool> {
     struct EmptyRenderer;
     impl PubSubMutationOutboxRenderer for EmptyRenderer {
@@ -995,6 +1020,7 @@ pub async fn delete_node_with_redirect(
             &node.creator_jid,
             redirect,
             &EmptyRenderer,
+            actor_credential,
         )
         .await?,
         OwnerMutationOutcome::Applied
@@ -1007,6 +1033,7 @@ pub async fn delete_node_as_owner_with_redirect_and_outbox(
     requester: &str,
     redirect: Option<&str>,
     renderer: &dyn PubSubMutationOutboxRenderer,
+    actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
 ) -> Result<OwnerMutationOutcome> {
     let requester = northstar_xmpp_types::jid::canonical_bare_key(requester)?;
     let mut transaction = begin_bounded_pubsub_mutation(pool).await?;
@@ -1064,11 +1091,14 @@ pub async fn delete_node_as_owner_with_redirect_and_outbox(
         event_time,
     )?;
     let deleted: Option<bool> =
-        sqlx::query_scalar("SELECT northstar_pubsub_node_delete($1, $2, $3, $4)")
+        sqlx::query_scalar("SELECT northstar_pubsub_node_delete($1, $2, $3, $4,$5)")
             .bind(node.id)
             .bind(&requester)
             .bind(redirect)
             .bind(event_time)
+            .bind(northstar_pubsub_core::presented_credential(
+                actor_credential,
+            ))
             .fetch_one(&mut *transaction)
             .await?;
     anyhow::ensure!(

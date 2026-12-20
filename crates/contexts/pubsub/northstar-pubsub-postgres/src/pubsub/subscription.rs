@@ -137,6 +137,7 @@ pub async fn set_subscription_with_outbox(
 /// pending state and SubID are all checked under the same node lock as the
 /// state change and durable notification projection.  A stale or replayed
 /// form therefore cannot mutate a renewed subscription.
+#[allow(clippy::too_many_arguments)]
 pub async fn resolve_pending_subscription_with_renderer(
     pool: &PgPool,
     node_id: Uuid,
@@ -145,6 +146,7 @@ pub async fn resolve_pending_subscription_with_renderer(
     expected_subid: &str,
     allow: bool,
     renderer: &dyn PubSubMutationOutboxRenderer,
+    actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
 ) -> Result<SubscriptionAuthorizationOutcome> {
     let requester = northstar_xmpp_types::jid::canonical_bare_key(requester)?;
     let subscriber_jid = northstar_xmpp_types::jid::canonicalize(subscriber_jid)?;
@@ -203,13 +205,16 @@ pub async fn resolve_pending_subscription_with_renderer(
         subscription.state = "none".to_owned();
     }
     let resolved: Option<bool> =
-        sqlx::query_scalar("SELECT northstar_pubsub_subscription_resolve($1,$2,$3,$4,$5,$6)")
+        sqlx::query_scalar("SELECT northstar_pubsub_subscription_resolve($1,$2,$3,$4,$5,$6,$7)")
             .bind(node_id)
             .bind(&requester)
             .bind(&subscriber_jid)
             .bind(expected_subid)
             .bind(allow)
             .bind(event_time)
+            .bind(northstar_pubsub_core::presented_credential(
+                actor_credential,
+            ))
             .fetch_one(&mut *transaction)
             .await?;
     if resolved != Some(true) {
@@ -244,6 +249,7 @@ pub async fn set_subscriptions_with_renderer(
     changes: &[(String, String, Option<String>)],
     expected_transitions: Option<&[(String, String, String)]>,
     renderer: &dyn PubSubMutationOutboxRenderer,
+    actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
 ) -> Result<SetSubscriptionsOutcome> {
     let requester = northstar_xmpp_types::jid::canonical_bare_key(requester)?;
     let mut seen = std::collections::BTreeSet::new();
@@ -387,13 +393,16 @@ pub async fn set_subscriptions_with_renderer(
         .map(|(_, state, _)| (*state).to_owned())
         .collect::<Vec<_>>();
     let applied: Option<bool> =
-        sqlx::query_scalar("SELECT northstar_pubsub_subscriptions_owner_set($1,$2,$3,$4,$5,$6)")
+        sqlx::query_scalar("SELECT northstar_pubsub_subscriptions_owner_set($1,$2,$3,$4,$5,$6,$7)")
             .bind(node_id)
             .bind(&requester)
             .bind(&changed_jids)
             .bind(&states)
             .bind(&subids)
             .bind(event_time)
+            .bind(northstar_pubsub_core::presented_credential(
+                actor_credential,
+            ))
             .fetch_one(&mut *transaction)
             .await?;
     if applied != Some(true) {
@@ -510,6 +519,7 @@ pub async fn set_subscription_limited(
     jid: &str,
     state: &str,
     max_subscriptions: i64,
+    actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
 ) -> Result<bool> {
     Ok(set_subscription_limited_with_options(
         pool,
@@ -519,6 +529,7 @@ pub async fn set_subscription_limited(
         state,
         max_subscriptions,
         None,
+        actor_credential,
     )
     .await?
     .is_some())
@@ -528,6 +539,7 @@ pub async fn set_subscription_limited(
 /// Options and authorization are checked again under the node and subscription
 /// locks before either the subscription or its notification outbox changes.
 #[cfg(any(test, feature = "test-support"))]
+#[allow(clippy::too_many_arguments)]
 pub async fn set_subscription_limited_with_options(
     pool: &PgPool,
     local_domain: &str,
@@ -536,6 +548,7 @@ pub async fn set_subscription_limited_with_options(
     state: &str,
     max_subscriptions: i64,
     options: Option<&PubSubSubscriptionOptions>,
+    actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
 ) -> Result<Option<PubSubSubscription>> {
     let node = get_node_by_id(pool, node_id)
         .await?
@@ -555,6 +568,7 @@ pub async fn set_subscription_limited_with_options(
             options,
             &Uuid::new_v4().to_string(),
             &[],
+            actor_credential,
         )
         .await?
         {

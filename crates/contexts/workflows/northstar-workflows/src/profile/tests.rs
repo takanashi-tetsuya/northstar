@@ -126,6 +126,11 @@ async fn profile_publish_uses_exact_subscribe_and_block_snapshot() {
         id: owner_id,
         username,
         auth_generation,
+        stream_credential: Some(
+            northstar_pubsub_postgres::issue_test_owner_credential(&database.pool, owner_id)
+                .await
+                .unwrap(),
+        ),
     };
     let config = northstar_pubsub_postgres::default_pep_node_config(VCARD4);
     assert!(matches!(
@@ -159,6 +164,7 @@ async fn profile_publish_uses_exact_subscribe_and_block_snapshot() {
     let factory_gate = Arc::clone(&gate);
     let (snapshot_tx, mut snapshot_rx) = tokio::sync::mpsc::unbounded_channel();
     let publish_service = Arc::clone(&service);
+    let task_credential = owner.stream_credential.clone();
     let publish = tokio::spawn(async move {
         let config = northstar_pubsub_postgres::default_pep_node_config(VCARD4);
         let payload = vcard4_item("profile", "one");
@@ -186,6 +192,7 @@ async fn profile_publish_uses_exact_subscribe_and_block_snapshot() {
                     items: &items,
                     max_nodes: 10,
                     max_storage_bytes: 1_000_000,
+                    actor_credential: task_credential.as_ref(),
                 },
                 &factory,
                 true,
@@ -262,6 +269,7 @@ async fn profile_publish_uses_exact_subscribe_and_block_snapshot() {
                 items: &second_items,
                 max_nodes: 10,
                 max_storage_bytes: 1_000_000,
+                actor_credential: owner.stream_credential.as_ref(),
             },
             &|audience: &ProfileAudienceSnapshot| {
                 second_tx
@@ -387,6 +395,7 @@ async fn first_profile_publish_snapshots_roster_privacy_and_rolls_back_atomicall
                 items: &items,
                 max_nodes: 10,
                 max_storage_bytes: 1_000_000,
+                actor_credential: None,
             },
             &|audience: &ProfileAudienceSnapshot| {
                 audience_tx
@@ -431,6 +440,7 @@ async fn first_profile_publish_snapshots_roster_privacy_and_rolls_back_atomicall
                 items: &items,
                 max_nodes: 10,
                 max_storage_bytes: 1_000_000,
+                actor_credential: None,
             },
             &direct_snapshot_deliveries,
             true,
@@ -485,6 +495,7 @@ async fn legacy_and_metadata_race_never_restores_a_stale_vcard_baseline() {
                 metadata_item: (&hash, &metadata_item),
                 max_nodes: 10,
                 max_storage_bytes: 1_000_000,
+                actor_credential: None,
             },
             &direct_snapshot_deliveries,
         )
@@ -512,6 +523,7 @@ async fn legacy_and_metadata_race_never_restores_a_stale_vcard_baseline() {
                     ),
                     max_nodes: 10,
                     max_storage_bytes: 1_000_000,
+                    actor_credential: None,
                 },
                 &direct_snapshot_deliveries,
             )
@@ -537,6 +549,7 @@ async fn legacy_and_metadata_race_never_restores_a_stale_vcard_baseline() {
                     items: &items,
                     max_nodes: 10,
                     max_storage_bytes: 1_000_000,
+                    actor_credential: None,
                 },
                 &direct_snapshot_deliveries,
             )
@@ -592,6 +605,7 @@ async fn deleted_account_incarnation_and_corrupt_vcard_fail_closed() {
                     items: &items,
                     max_nodes: 10,
                     max_storage_bytes: 1_000_000,
+                    actor_credential: None,
                 },
                 &direct_snapshot_deliveries,
                 true,
@@ -682,6 +696,7 @@ async fn deleted_account_incarnation_and_corrupt_vcard_fail_closed() {
                 items: &items,
                 max_nodes: 10,
                 max_storage_bytes: 1_000_000,
+                actor_credential: None,
             },
             &direct_snapshot_deliveries,
         )

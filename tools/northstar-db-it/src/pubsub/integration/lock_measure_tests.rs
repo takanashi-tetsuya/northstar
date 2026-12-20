@@ -376,6 +376,7 @@ async fn subscribe(
         Some(&options),
         subid,
         &NoopMutationOutboxRenderer,
+        None,
     )
     .await
 }

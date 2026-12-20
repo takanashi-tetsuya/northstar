@@ -1743,6 +1743,15 @@ own stream credential: an older node never proves its actor, so its room
 changes, room creation and joins fail with `42501` or are refused. Upgrade
 every node together.
 
+[Migration `0244`](../migrations/0244_pubsub_pep_actor_stream_binding.sql)
+drops the old signatures of 24 PEP and PubSub capabilities and recreates them
+with the actor's stream credential as a last argument. Run exact grant
+reconciliation right after it. An older node calls the dropped signatures, so
+its PEP and PubSub changes fail with `42883`; upgrade every node together.
+A PubSub change by an actor of the hosted domain, and every PEP change, then
+needs that actor's own live stream; the hosted domain is the one `0243`
+records, and without it every PubSub change is refused.
+
 The runtime sends API session bearers to PostgreSQL as statement parameters
 (migrations `0236`–`0238`). PostgreSQL does not log parameters unless statement
 logging is on, but `log_min_duration_statement`,

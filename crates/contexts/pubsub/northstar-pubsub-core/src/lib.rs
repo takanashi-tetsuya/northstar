@@ -21,8 +21,10 @@ pub use pep_policy::*;
 pub use item_access::item_retrieval_access;
 mod authority;
 mod clock;
+mod credential;
 pub use authority::*;
 pub use clock::*;
+pub use credential::*;
 
 mod node;
 mod outcomes;

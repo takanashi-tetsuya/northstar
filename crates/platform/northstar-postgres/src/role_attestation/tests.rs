@@ -510,16 +510,16 @@ fn embedded_capability_manifest_is_complete_and_partitioned() {
     }
     // Migration 0206: the PEP capabilities.
     for signature in [
-        "northstar_pep_node_create(uuid,text,text,int4,bool,text,bool,text[],text[])",
-        "northstar_pep_node_configure(uuid,text,text,int4,bool,text,bool,text[],text[])",
-        "northstar_pep_node_delete(uuid,text)",
-        "northstar_pep_items_publish(uuid,text,text[],text[])",
-        "northstar_pep_items_replace(uuid,text,text,int4,bool,text,bool,text[],text[],text[],text[])",
-        "northstar_pep_items_purge(uuid,text)",
-        "northstar_pep_items_retract(uuid,text,text[])",
-        "northstar_pep_subscription_insert(uuid,text,text,text,uuid)",
-        "northstar_pep_subscription_bind(uuid,text,text,uuid)",
-        "northstar_pep_subscription_delete(uuid,text,text,text)",
+        "northstar_pep_node_create(uuid,text,text,int4,bool,text,bool,text[],text[],text)",
+        "northstar_pep_node_configure(uuid,text,text,int4,bool,text,bool,text[],text[],text)",
+        "northstar_pep_node_delete(uuid,text,text)",
+        "northstar_pep_items_publish(uuid,text,text[],text[],text)",
+        "northstar_pep_items_replace(uuid,text,text,int4,bool,text,bool,text[],text[],text[],text[],text)",
+        "northstar_pep_items_purge(uuid,text,text)",
+        "northstar_pep_items_retract(uuid,text,text[],text)",
+        "northstar_pep_subscription_insert(uuid,text,text,text,uuid,text)",
+        "northstar_pep_subscription_bind(uuid,text,text,uuid,text)",
+        "northstar_pep_subscription_delete(uuid,text,text,text,text)",
         "northstar_pep_subscriptions_cancel_inaccessible(uuid,text)",
         "northstar_pep_node_lock(uuid,text,bool)",
         "northstar_pep_items_lock(uuid,text,text[])",
@@ -912,14 +912,14 @@ fn embedded_capability_manifest_is_complete_and_partitioned() {
         ("northstar_pubsub_nodes_lock(uuid[])", "runtime"),
         ("northstar_pubsub_notification_authority_lock(uuid[])", "runtime"),
         ("northstar_pubsub_node_key_share_lock(uuid)", "runtime"),
-        ("northstar_pubsub_node_create(uuid,text,text,text,text,int4,text,text,bool,bool,bool,bool,text,text,bool,bool,bool,text,text,int4,int4,text,text[],int8,timestamptz)", "runtime"),
-        ("northstar_pubsub_collection_edge_insert(uuid,uuid,text,timestamptz)", "runtime"),
-        ("northstar_pubsub_collection_edge_delete(uuid,uuid,text)", "runtime"),
-        ("northstar_pubsub_node_configure(uuid,text,text,text,int4,text,text,bool,bool,bool,bool,text,text,bool,bool,bool,text,text,int4,int4,text,text[],uuid[],uuid[],timestamptz)", "runtime"),
-        ("northstar_pubsub_node_purge(uuid,text)", "runtime"),
-        ("northstar_pubsub_node_delete(uuid,text,text,timestamptz)", "runtime"),
-        ("northstar_pubsub_items_publish(uuid,text,text[],text[],int8,timestamptz)", "runtime"),
-        ("northstar_pubsub_items_retract(uuid,text,text[],timestamptz)", "runtime"),
+        ("northstar_pubsub_node_create(uuid,text,text,text,text,int4,text,text,bool,bool,bool,bool,text,text,bool,bool,bool,text,text,int4,int4,text,text[],int8,timestamptz,text)", "runtime"),
+        ("northstar_pubsub_collection_edge_insert(uuid,uuid,text,timestamptz,text)", "runtime"),
+        ("northstar_pubsub_collection_edge_delete(uuid,uuid,text,text)", "runtime"),
+        ("northstar_pubsub_node_configure(uuid,text,text,text,int4,text,text,bool,bool,bool,bool,text,text,bool,bool,bool,text,text,int4,int4,text,text[],uuid[],uuid[],timestamptz,text)", "runtime"),
+        ("northstar_pubsub_node_purge(uuid,text,text)", "runtime"),
+        ("northstar_pubsub_node_delete(uuid,text,text,timestamptz,text)", "runtime"),
+        ("northstar_pubsub_items_publish(uuid,text,text[],text[],int8,timestamptz,text)", "runtime"),
+        ("northstar_pubsub_items_retract(uuid,text,text[],timestamptz,text)", "runtime"),
         ("northstar_pubsub_account_deletion_authorized(uuid,text,text,uuid,text,int8,bytea)", "private"),
         ("northstar_pubsub_account_nodes_release(uuid,text,text,uuid,text,int8,bytea)", "runtime"),
     ] {
@@ -1040,12 +1040,12 @@ fn embedded_capability_manifest_is_complete_and_partitioned() {
     for (signature, expected) in [
         ("northstar_pubsub_subscription_lock(uuid,text)", "runtime"),
         ("northstar_pubsub_subscriptions_lock_bare(uuid,text)", "runtime"),
-        ("northstar_pubsub_affiliations_apply(uuid,text,text[],text[],timestamptz)", "runtime"),
-        ("northstar_pubsub_subscription_resolve(uuid,text,text,text,bool,timestamptz)", "runtime"),
-        ("northstar_pubsub_subscriptions_owner_set(uuid,text,text[],text[],text[],timestamptz)", "runtime"),
-        ("northstar_pubsub_subscribe(uuid,text,text,text,text,int8,text,bool,bool,bool,int4,timestamptz,bool,text[],text,int4,timestamptz)", "runtime"),
-        ("northstar_pubsub_subscription_options_set(uuid,text,text,text,text,bool,bool,int4,timestamptz,bool,text[],text,int4,timestamptz)", "runtime"),
-        ("northstar_pubsub_unsubscribe(uuid,text,text,text,timestamptz)", "runtime"),
+        ("northstar_pubsub_affiliations_apply(uuid,text,text[],text[],timestamptz,text)", "runtime"),
+        ("northstar_pubsub_subscription_resolve(uuid,text,text,text,bool,timestamptz,text)", "runtime"),
+        ("northstar_pubsub_subscriptions_owner_set(uuid,text,text[],text[],text[],timestamptz,text)", "runtime"),
+        ("northstar_pubsub_subscribe(uuid,text,text,text,text,int8,text,bool,bool,bool,int4,timestamptz,bool,text[],text,int4,timestamptz,text)", "runtime"),
+        ("northstar_pubsub_subscription_options_set(uuid,text,text,text,text,bool,bool,int4,timestamptz,bool,text[],text,int4,timestamptz,text)", "runtime"),
+        ("northstar_pubsub_unsubscribe(uuid,text,text,text,timestamptz,text)", "runtime"),
         ("northstar_pubsub_subscriptions_cleanup_expired(int4)", "runtime"),
         ("northstar_pubsub_whitelist_subscriptions_revoke(uuid,text)", "runtime"),
         ("northstar_pubsub_account_subscriptions_release(uuid,text,text,uuid,text,int8,bytea)", "runtime"),
@@ -1738,8 +1738,8 @@ fn embedded_migration_ledger_is_complete_and_preserves_intentional_gaps() {
     // The ledger has one intentional historical gap (0021).  Keep this
     // assertion exact so adding a migration requires reviewing both the
     // embedded capability manifest and its attestation expectation.
-    assert_eq!(manifest.versions.last(), Some(&243));
-    assert_eq!(manifest.versions.len(), 242);
+    assert_eq!(manifest.versions.last(), Some(&244));
+    assert_eq!(manifest.versions.len(), 243);
     assert!(!manifest.versions.contains(&21));
     assert!(manifest
         .checksum_hex

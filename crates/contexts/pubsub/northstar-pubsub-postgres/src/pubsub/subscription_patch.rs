@@ -44,9 +44,10 @@ async fn write_subscription_options(
     subid: &str,
     options: &CoreOptions,
     event_time: DateTime<Utc>,
+    actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
 ) -> Result<bool> {
     let written: Option<bool> = sqlx::query_scalar(
-        "SELECT northstar_pubsub_subscription_options_set($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)",
+        "SELECT northstar_pubsub_subscription_options_set($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)",
     )
     .bind(node_id)
     .bind(requester)
@@ -62,12 +63,14 @@ async fn write_subscription_options(
     .bind(&options.subscription_type)
     .bind(options.subscription_depth)
     .bind(event_time)
+    .bind(northstar_pubsub_core::presented_credential(actor_credential))
     .fetch_one(&mut **transaction)
     .await?;
     Ok(written == Some(true))
 }
 
 /// Merge the submitted fields into the options of the locked subscription.
+#[allow(clippy::too_many_arguments)]
 pub async fn patch_subscription_options_checked(
     pool: &PgPool,
     local_domain: &str,
@@ -76,6 +79,7 @@ pub async fn patch_subscription_options_checked(
     subscriber: &PubSubAddress,
     expected_subid: Option<&str>,
     patch: &SubscriptionOptionsPatch,
+    actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
 ) -> Result<SubscriptionOptionsOutcome> {
     if subscriber.bare() != *requester {
         return Ok(SubscriptionOptionsOutcome::Forbidden);
@@ -132,6 +136,7 @@ pub async fn patch_subscription_options_checked(
             &current.subid,
             &merged,
             event_time,
+            actor_credential,
         )
         .await?
     {
@@ -143,6 +148,7 @@ pub async fn patch_subscription_options_checked(
 }
 
 /// Compatibility entry point for callers supplying a complete options image.
+#[allow(clippy::too_many_arguments)]
 pub async fn update_subscription_options_checked(
     pool: &PgPool,
     local_domain: &str,
@@ -151,6 +157,7 @@ pub async fn update_subscription_options_checked(
     subscriber_jid: &str,
     expected_subid: Option<&str>,
     options: &PubSubSubscriptionOptions,
+    actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
 ) -> Result<SubscriptionOptionsOutcome> {
     let patch = SubscriptionOptionsPatch {
         deliver: Some(options.deliver),
@@ -174,6 +181,7 @@ pub async fn update_subscription_options_checked(
         &PubSubAddress::parse(subscriber_jid)?,
         expected_subid,
         &patch,
+        actor_credential,
     )
     .await
 }
@@ -191,6 +199,7 @@ pub async fn subscribe_checked_with_renderer(
     planned_subid: &str,
     time: &PubSubTimeSources,
     renderer: &dyn PubSubMutationOutboxRenderer,
+    actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
 ) -> Result<PubSubSubscribeOutcome> {
     subscribe_locked(
         pool,
@@ -203,6 +212,7 @@ pub async fn subscribe_checked_with_renderer(
         planned_subid,
         time,
         renderer,
+        actor_credential,
     )
     .await
 }
@@ -232,6 +242,7 @@ pub async fn set_subscription_limited_with_options_and_renderer(
     options: Option<&PubSubSubscriptionOptions>,
     requested_subid: &str,
     renderer: &dyn PubSubMutationOutboxRenderer,
+    actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
 ) -> Result<SubscribeOutcome> {
     let outcome = subscribe_locked(
         pool,
@@ -249,6 +260,7 @@ pub async fn set_subscription_limited_with_options_and_renderer(
         requested_subid,
         &PubSubTimeSources::default(),
         renderer,
+        actor_credential,
     )
     .await?;
     Ok(match outcome {
@@ -276,6 +288,7 @@ async fn subscribe_locked(
     planned_subid: &str,
     time: &PubSubTimeSources,
     renderer: &dyn PubSubMutationOutboxRenderer,
+    actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
 ) -> Result<PubSubSubscribeOutcome> {
     if subscriber.bare() != *requester {
         return Ok(PubSubSubscribeOutcome::Forbidden);
@@ -419,7 +432,7 @@ async fn subscribe_locked(
         }
     }
     let subscribed: Option<bool> = sqlx::query_scalar(
-        "SELECT northstar_pubsub_subscribe($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)",
+        "SELECT northstar_pubsub_subscribe($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)",
     )
     .bind(node_id)
     .bind(&bare)
@@ -438,6 +451,7 @@ async fn subscribe_locked(
     .bind(options.as_ref().map(|options| options.subscription_type.clone()))
     .bind(options.as_ref().and_then(|options| options.subscription_depth))
     .bind(event_time)
+    .bind(northstar_pubsub_core::presented_credential(actor_credential))
     .fetch_one(&mut *transaction)
     .await?;
     anyhow::ensure!(
@@ -492,6 +506,7 @@ async fn subscribe_locked(
 }
 
 /// Remove the locked current subscription, fenced by the echo when supplied.
+#[allow(clippy::too_many_arguments)]
 pub async fn unsubscribe_current_with_renderer(
     pool: &PgPool,
     node_id: PubSubNodeId,
@@ -500,6 +515,7 @@ pub async fn unsubscribe_current_with_renderer(
     requested_subid: RequestedSubId<'_>,
     time: &PubSubTimeSources,
     renderer: &dyn PubSubMutationOutboxRenderer,
+    actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
 ) -> Result<PubSubUnsubscribeOutcome> {
     if subscriber.bare() != *requester {
         return Ok(PubSubUnsubscribeOutcome::Forbidden);
@@ -524,12 +540,15 @@ pub async fn unsubscribe_current_with_renderer(
         return Ok(PubSubUnsubscribeOutcome::InvalidSubid);
     }
     let removed: Option<bool> =
-        sqlx::query_scalar("SELECT northstar_pubsub_unsubscribe($1,$2,$3,$4,$5)")
+        sqlx::query_scalar("SELECT northstar_pubsub_unsubscribe($1,$2,$3,$4,$5,$6)")
             .bind(node_id)
             .bind(requester.to_string())
             .bind(&jid)
             .bind(&subscription.subid)
             .bind(event_time)
+            .bind(northstar_pubsub_core::presented_credential(
+                actor_credential,
+            ))
             .fetch_one(&mut *transaction)
             .await?;
     anyhow::ensure!(
@@ -566,6 +585,7 @@ pub async fn unsubscribe_checked_with_renderer(
     subscriber_jid: &str,
     expected_subid: &str,
     renderer: &dyn PubSubMutationOutboxRenderer,
+    actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
 ) -> Result<UnsubscribeOutcome> {
     let outcome = unsubscribe_current_with_renderer(
         pool,
@@ -575,6 +595,7 @@ pub async fn unsubscribe_checked_with_renderer(
         RequestedSubId(Some(expected_subid)),
         &PubSubTimeSources::default(),
         renderer,
+        actor_credential,
     )
     .await?;
     Ok(match outcome {

@@ -117,6 +117,7 @@ impl PubSubSubscriptionMutationRepository for SubscriptionRepository {
         subscriber: &PubSubAddress,
         expected_subid: &str,
         patch: &SubscriptionOptionsPatch,
+        _actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
     ) -> Result<SubscriptionOptionsOutcome> {
         assert_eq!(node_id.get(), self.node.id);
         assert_eq!(requester.to_string(), REQUESTER);
@@ -142,6 +143,7 @@ impl PubSubSubscriptionMutationRepository for SubscriptionRepository {
         patch: Option<&SubscriptionOptionsPatch>,
         planned_subid: &str,
         time: &PubSubTimeSources,
+        _actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
     ) -> Result<PubSubSubscribeOutcome> {
         assert_eq!(node_id.get(), self.node.id);
         assert_eq!(requester.to_string(), REQUESTER);
@@ -175,6 +177,7 @@ impl PubSubSubscriptionMutationRepository for SubscriptionRepository {
         subscriber: &PubSubAddress,
         requested_subid: RequestedSubId<'_>,
         _time: &PubSubTimeSources,
+        _actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
     ) -> Result<PubSubUnsubscribeOutcome> {
         assert_eq!(node_id.get(), self.node.id);
         assert_eq!(requester.to_string(), REQUESTER);
@@ -194,6 +197,7 @@ impl PubSubSubscriptionMutationRepository for SubscriptionRepository {
         _requester: &str,
         _changes: &[(String, String, Option<String>)],
         _time: &PubSubTimeSources,
+        _actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
     ) -> Result<SetSubscriptionsOutcome> {
         panic!("unexpected owner subscription write");
     }
@@ -206,6 +210,7 @@ impl PubSubSubscriptionMutationRepository for SubscriptionRepository {
         expected_subid: &str,
         allow: bool,
         time: &PubSubTimeSources,
+        _actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
     ) -> Result<SubscriptionAuthorizationOutcome> {
         let mut subscription = self
             .pending_subscription()
@@ -317,6 +322,7 @@ async fn subscribe_reports_the_repository_decision_and_injects_the_planned_subid
                 node: NODE,
                 options: None,
                 max_subscriptions: 100,
+                actor_credential: None,
             }))
             .await
             .unwrap();
@@ -339,6 +345,7 @@ async fn approved_pending_subscription_uses_injected_authorization_and_last_item
             node: NODE,
             options: None,
             max_subscriptions: 100,
+            actor_credential: None,
         }))
         .await
         .unwrap();
@@ -351,6 +358,7 @@ async fn approved_pending_subscription_uses_injected_authorization_and_last_item
             subscriber_jid: SUBSCRIBER,
             echoed_subid: Some(&subid),
             allow: true,
+            actor_credential: None,
         })
         .await
         .unwrap();
@@ -398,6 +406,7 @@ async fn unsubscribe_forwards_the_optional_echo_and_reports_the_removed_subid() 
                 subscriber_jid: SUBSCRIBER,
                 node: NODE,
                 requested_subid: RequestedSubId(echo),
+                actor_credential: None,
             }))
             .await
             .unwrap();
@@ -418,6 +427,7 @@ async fn options_set_forwards_the_sparse_patch_and_expected_subid() {
                 deliver: Some(false),
                 ..SubscriptionOptionsPatch::default()
             },
+            actor_credential: None,
         })
         .await
         .unwrap();

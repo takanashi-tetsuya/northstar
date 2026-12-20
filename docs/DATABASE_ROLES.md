@@ -2026,7 +2026,8 @@ What is still bound only to a caller-supplied actor or a readable digest after `
   command's actor JID comes from the stream. C2S operations (MUC owner and
   configuration in `0202`, bound to stream credentials by migration `0243`, below;
   MIX roles and participants in `0211`, `0214` and `0220`,
-  PEP in `0206`, PubSub owners in `0215` and `0228`, abuse report creation in `0208`)
+  PEP in `0206` and PubSub owners in `0215` and `0228`, bound by migration `0244`,
+  below; abuse report creation in `0208`)
   identify the actor the stream authenticated, which the database cannot check.
   Internal workers (API operation claims, point of no return, authorization
   revocation and `northstar_muc_destroy_intent_record`) trust the actor recorded in
@@ -2261,7 +2262,42 @@ leaves that node and no cluster message carries it; `MucActorCredential` has no
 What this does not cover: a remote actor is still the one the S2S layer reports, though
 only for a domain that is not hosted and only with that remote JID's own affiliation and
 role; PubSub, PEP, MIX and abuse report creation still trust the caller's actor (later
-slices of chapter 11).
+slices of chapter 11; PEP and PubSub are bound by `0244`, below).
+
+[Migration `0244`](../migrations/0244_pubsub_pep_actor_stream_binding.sql) binds C2S PEP
+and PubSub actors to stream credentials, the second C2S slice of chapter 11:
+
+- The 24 PEP (`0206`, `0207`) and PubSub (`0215`, `0228`, `0235`) capabilities that change
+  a node, its items, its affiliations or its subscriptions on a user's behalf drop their
+  old signatures and take the actor's stream credential as a last `text` argument. Their
+  bodies are otherwise unchanged; the old signatures no longer exist.
+- A PEP owner change (create, configure, delete, publish, replace, purge, retract) needs
+  the credential of a live stream of the owner's account (`northstar_pep_owner_require`).
+  Delete, purge and retract did not check the owner at all before.
+- A PEP subscription of a local subscriber needs that subscriber's own credential, for
+  the same account and bare JID (`northstar_pep_subscriber_require`), so the old binding
+  by localpart alone is no longer enough; a subscription without a local account must
+  name a JID of another domain and carry no credential. Binding an older unbound row
+  follows the same rule. Removing a subscription needs the owner's or the subscriber's
+  credential, or a remote subscriber without one
+  (`northstar_pep_subscription_actor_require`).
+- A PubSub actor JID of the hosted domain (`deployment_xmpp_domain`, `0243`) needs a live
+  stream credential of that bare JID (`northstar_stream_jid_require`); an actor of
+  another domain must carry none. Until a domain is recorded every PubSub change fails
+  closed.
+- Refusals raise `42501`, so a batch never commits half its changes. The four helpers are
+  `private`; the runtime cannot call them.
+
+Delivery, replay, roster-driven cancellation, account release, the lock helpers and the
+workers are not bound: they act for the server, not for a user's request (design 11.3).
+Every C2S PEP and PubSub change runs on the node that holds the stream, so the credential
+never leaves that node; `PubSubActorCredential` has no `Serialize` and prints as
+`PubSubActorCredential(..)`.
+
+What this does not cover: a JID of a subdomain such as a MUC or PubSub component counts
+as remote, because only the hosted domain itself is recorded; S2S requests still name a
+remote actor the database cannot check (a later slice); MIX and abuse report creation
+still trust the caller's actor.
 
 The [authentication authority design](architecture/auth-authority.zh-TW.md) lists every
 capability that issues or changes authentication material and decides, for each, whether

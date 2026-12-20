@@ -75,9 +75,10 @@ pub async fn pep_owner_get<S: PepSession>(
     iq: Node<'_, '_>,
     pubsub: Node<'_, '_>,
 ) -> Result<String> {
-    let Some(user) = session.pep_account() else {
+    let Some(mut user) = session.pep_account() else {
         return Ok(iq_error(id, "not-authorized"));
     };
+    user.stream_credential = session.pep_actor_credential().await;
     if !pep_owner_target_allowed(session, iq, &user) {
         return Ok(iq_error(id, "forbidden"));
     }
@@ -162,9 +163,10 @@ pub async fn pep_owner_set<S: PepSession>(
     iq: Node<'_, '_>,
     pubsub: Node<'_, '_>,
 ) -> Result<String> {
-    let Some(user) = session.pep_account() else {
+    let Some(mut user) = session.pep_account() else {
         return Ok(iq_error(id, "not-authorized"));
     };
+    user.stream_credential = session.pep_actor_credential().await;
     if !pep_owner_target_allowed(session, iq, &user) {
         return Ok(iq_error(id, "forbidden"));
     }

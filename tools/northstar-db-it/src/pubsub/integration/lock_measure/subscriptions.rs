@@ -56,6 +56,7 @@ async fn measure_subscription_contention() {
                             &subid,
                             &PubSubTimeSources::default(),
                             &NoopMutationOutboxRenderer,
+                            None,
                         )
                         .await
                     }
@@ -87,6 +88,7 @@ async fn measure_subscription_contention() {
                             &subscriber,
                             Some(&subid),
                             &patch,
+                            None,
                         )
                         .await
                     }
@@ -114,6 +116,7 @@ async fn measure_subscription_contention() {
                         RequestedSubId(Some(&subid)),
                         &PubSubTimeSources::default(),
                         &NoopMutationOutboxRenderer,
+                        None,
                     )
                     .await
                 }

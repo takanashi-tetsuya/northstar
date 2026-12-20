@@ -22,13 +22,35 @@ use northstar_stream::transport::Action;
 use northstar_xml_builder::stanza::{iq_error_from, iq_result_from};
 use roxmltree::Node;
 
+/// This stream's credential for a PEP or PubSub change (migration 0244). A
+/// failed issuance is logged and leaves the change to be refused.
+async fn actor_credential<H: SessionHost>(
+    session: &ProtocolSession<H>,
+) -> Option<northstar_pubsub_core::PubSubActorCredential> {
+    match session.stream_credential().await {
+        Ok(credential) => credential.map(northstar_pubsub_core::PubSubActorCredential::new),
+        Err(error) => {
+            tracing::warn!(
+                ?error,
+                "stream credential unavailable for a PEP or PubSub change"
+            );
+            None
+        }
+    }
+}
+
 // From src/xmpp/protocol/pep.rs.
 impl<H: SessionHost + PubSubSessionHost> crate::pep::PepSession for ProtocolSession<H> {
+    async fn pep_actor_credential(&self) -> Option<northstar_pubsub_core::PubSubActorCredential> {
+        actor_credential(self).await
+    }
+
     fn pep_account(&self) -> Option<PubSubAccount> {
         self.authenticated.as_ref().map(|user| PubSubAccount {
             id: user.id,
             username: user.username.clone(),
             auth_generation: user.auth_generation,
+            stream_credential: None,
         })
     }
 
@@ -153,6 +175,12 @@ impl<H: SessionHost + PubSubSessionHost> PepHandlers for ProtocolSession<H> {
 impl<H: SessionHost + PubSubSessionHost> crate::private_xml::PrivateXmlSession
     for ProtocolSession<H>
 {
+    async fn private_actor_credential(
+        &self,
+    ) -> Option<northstar_pubsub_core::PubSubActorCredential> {
+        actor_credential(self).await
+    }
+
     fn private_account(&self) -> Option<northstar_pubsub_core::PubSubAccount> {
         self.authenticated
             .as_ref()
@@ -160,6 +188,7 @@ impl<H: SessionHost + PubSubSessionHost> crate::private_xml::PrivateXmlSession
                 id: user.id,
                 username: user.username.clone(),
                 auth_generation: user.auth_generation,
+                stream_credential: None,
             })
     }
 
@@ -248,11 +277,16 @@ impl<H: SessionHost + PubSubSessionHost> PrivateXmlHandlers for ProtocolSession<
 
 // From src/xmpp/protocol/vcard.rs.
 impl<H: SessionHost + PubSubSessionHost> VCardSession for ProtocolSession<H> {
+    async fn vcard_actor_credential(&self) -> Option<northstar_pubsub_core::PubSubActorCredential> {
+        actor_credential(self).await
+    }
+
     fn vcard_account(&self) -> Option<PubSubAccount> {
         self.authenticated.as_ref().map(|user| PubSubAccount {
             id: user.id,
             username: user.username.clone(),
             auth_generation: user.auth_generation,
+            stream_credential: None,
         })
     }
 
@@ -400,7 +434,21 @@ impl<H: SessionHost + PubSubHost> PubSubHandlers for ProtocolSession<H> {
         let Some(full_jid) = self.full_jid.as_deref() else {
             return Ok(Action::Send(iq_error_from(id, &service, "not-authorized")));
         };
-        let reply = match handle_request(&**self.host(), full_jid, kind, child).await {
+        // A change presents this stream's credential (migration 0244).
+        let actor_credential = if kind == "set" {
+            actor_credential(self).await
+        } else {
+            None
+        };
+        let reply = match handle_request(
+            &**self.host(),
+            full_jid,
+            kind,
+            child,
+            actor_credential.as_ref(),
+        )
+        .await
+        {
             Ok(reply) => reply,
             Err(error) if northstar_pubsub_application::is_pubsub_mutation_busy(&error) => {
                 PubSubReply::Error("resource-constraint")
@@ -431,7 +479,10 @@ impl<H: SessionHost + PubSubHost> PubSubHandlers for ProtocolSession<H> {
         let Some(requester) = self.full_jid.as_deref() else {
             return Ok(true);
         };
-        handle_authorization_response(&**self.host(), requester, root).await?;
+        // The owner's answer presents this stream's credential (migration 0244).
+        let actor_credential = actor_credential(self).await;
+        handle_authorization_response(&**self.host(), requester, root, actor_credential.as_ref())
+            .await?;
         Ok(true)
     }
 

@@ -1,5 +1,6 @@
 //! PubSub and PEP repositories.
 
+mod actor_binding;
 mod integration;
 mod node_capabilities;
 mod notification_admission;

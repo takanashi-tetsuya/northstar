@@ -26,6 +26,7 @@ pub async fn set_subscription_limited_with_options_and_outbox(
     options: Option<&PubSubSubscriptionOptions>,
     requested_subid: &str,
     outbox: &[super::super::PubSubOutboxInsert],
+    actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
 ) -> Result<SubscribeOutcome> {
     set_subscription_limited_with_options_and_renderer(
         pool,
@@ -40,6 +41,7 @@ pub async fn set_subscription_limited_with_options_and_outbox(
         options,
         requested_subid,
         &FixedMutationOutboxRenderer(outbox),
+        actor_credential,
     )
     .await
 }
@@ -52,6 +54,7 @@ pub async fn unsubscribe_checked_with_outbox(
     subscriber_jid: &str,
     expected_subid: &str,
     outbox: &[super::super::PubSubOutboxInsert],
+    actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
 ) -> Result<UnsubscribeOutcome> {
     unsubscribe_checked_with_renderer(
         pool,
@@ -60,11 +63,13 @@ pub async fn unsubscribe_checked_with_outbox(
         subscriber_jid,
         expected_subid,
         &FixedMutationOutboxRenderer(outbox),
+        actor_credential,
     )
     .await
 }
 
 #[cfg(any(test, feature = "test-support"))]
+#[allow(clippy::too_many_arguments)]
 pub async fn resolve_pending_subscription_with_outbox(
     pool: &PgPool,
     node_id: Uuid,
@@ -73,6 +78,7 @@ pub async fn resolve_pending_subscription_with_outbox(
     expected_subid: &str,
     allow: bool,
     outbox: &[super::super::PubSubOutboxInsert],
+    actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
 ) -> Result<SubscriptionAuthorizationOutcome> {
     resolve_pending_subscription_with_renderer(
         pool,
@@ -82,6 +88,7 @@ pub async fn resolve_pending_subscription_with_outbox(
         expected_subid,
         allow,
         &FixedMutationOutboxRenderer(outbox),
+        actor_credential,
     )
     .await
 }
@@ -94,6 +101,7 @@ pub async fn set_subscriptions_with_outbox(
     changes: &[(String, String, Option<String>)],
     expected_transitions: Option<&[(String, String, String)]>,
     outbox: &[super::super::PubSubOutboxInsert],
+    actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
 ) -> Result<SetSubscriptionsOutcome> {
     set_subscriptions_with_renderer(
         pool,
@@ -102,11 +110,13 @@ pub async fn set_subscriptions_with_outbox(
         changes,
         expected_transitions,
         &FixedMutationOutboxRenderer(outbox),
+        actor_credential,
     )
     .await
 }
 
 #[cfg(any(test, feature = "test-support"))]
+#[allow(clippy::too_many_arguments)]
 pub async fn set_affiliations_with_outbox(
     pool: &PgPool,
     node_id: Uuid,
@@ -115,6 +125,7 @@ pub async fn set_affiliations_with_outbox(
     expected_revoked: Option<&[(String, String)]>,
     expected_approved: Option<&[(String, String)]>,
     outbox: &[super::super::PubSubOutboxInsert],
+    actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
 ) -> Result<SetAffiliationsOutcome> {
     set_affiliations_with_renderer(
         pool,
@@ -124,6 +135,7 @@ pub async fn set_affiliations_with_outbox(
         expected_revoked,
         expected_approved,
         &FixedMutationOutboxRenderer(outbox),
+        actor_credential,
     )
     .await
 }

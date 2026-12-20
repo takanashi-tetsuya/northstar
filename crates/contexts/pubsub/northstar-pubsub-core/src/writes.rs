@@ -3,6 +3,9 @@
 use crate::{PubSubNode, PubSubNodeConfig, PubSubNodeId, RequestedSubId, SubscriptionOptionsPatch};
 
 pub struct PubSubPublishWrite<'a> {
+    /// The actor's own stream credential (migration 0244); `None` for a
+    /// remote actor.
+    pub actor_credential: Option<&'a crate::PubSubActorCredential>,
     pub publisher_jid: &'a str,
     pub node: &'a str,
     pub items: &'a [(String, String)],
@@ -12,6 +15,9 @@ pub struct PubSubPublishWrite<'a> {
 }
 
 pub struct PubSubSubscribeWrite<'a> {
+    /// The actor's own stream credential (migration 0244); `None` for a
+    /// remote actor.
+    pub actor_credential: Option<&'a crate::PubSubActorCredential>,
     pub requester: &'a str,
     pub subscriber_jid: &'a str,
     pub node: &'a str,
@@ -20,6 +26,9 @@ pub struct PubSubSubscribeWrite<'a> {
 }
 
 pub struct PubSubUnsubscribeWrite<'a> {
+    /// The actor's own stream credential (migration 0244); `None` for a
+    /// remote actor.
+    pub actor_credential: Option<&'a crate::PubSubActorCredential>,
     pub requester: &'a str,
     pub subscriber_jid: &'a str,
     pub node: &'a str,
@@ -27,6 +36,9 @@ pub struct PubSubUnsubscribeWrite<'a> {
 }
 
 pub struct PubSubRetractWrite<'a> {
+    /// The actor's own stream credential (migration 0244); `None` for a
+    /// remote actor.
+    pub actor_credential: Option<&'a crate::PubSubActorCredential>,
     pub requester: &'a str,
     pub node: &'a str,
     pub item_ids: &'a [String],
@@ -34,6 +46,9 @@ pub struct PubSubRetractWrite<'a> {
 }
 
 pub struct PubSubCreateNodeWrite<'a> {
+    /// The actor's own stream credential (migration 0244); `None` for a
+    /// remote actor.
+    pub actor_credential: Option<&'a crate::PubSubActorCredential>,
     pub creator_jid: &'a str,
     pub node: &'a str,
     pub config: &'a PubSubNodeConfig,
@@ -41,6 +56,9 @@ pub struct PubSubCreateNodeWrite<'a> {
 }
 
 pub struct PubSubDeleteNodeWrite<'a> {
+    /// The actor's own stream credential (migration 0244); `None` for a
+    /// remote actor.
+    pub actor_credential: Option<&'a crate::PubSubActorCredential>,
     pub requester: &'a str,
     pub node: &'a str,
     pub node_id: PubSubNodeId,
@@ -48,6 +66,9 @@ pub struct PubSubDeleteNodeWrite<'a> {
 }
 
 pub struct PubSubPurgeNodeWrite<'a> {
+    /// The actor's own stream credential (migration 0244); `None` for a
+    /// remote actor.
+    pub actor_credential: Option<&'a crate::PubSubActorCredential>,
     pub requester: &'a str,
     pub node: &'a str,
     pub node_id: PubSubNodeId,
@@ -55,6 +76,9 @@ pub struct PubSubPurgeNodeWrite<'a> {
 }
 
 pub struct PubSubConfigureNodeWrite<'a> {
+    /// The actor's own stream credential (migration 0244); `None` for a
+    /// remote actor.
+    pub actor_credential: Option<&'a crate::PubSubActorCredential>,
     pub requester: &'a str,
     pub node: &'a PubSubNode,
     pub expected: &'a PubSubNodeConfig,
@@ -62,6 +86,9 @@ pub struct PubSubConfigureNodeWrite<'a> {
 }
 
 pub struct PubSubSetSubscriptionsWrite<'a> {
+    /// The actor's own stream credential (migration 0244); `None` for a
+    /// remote actor.
+    pub actor_credential: Option<&'a crate::PubSubActorCredential>,
     pub requester: &'a str,
     pub node: &'a str,
     pub node_id: PubSubNodeId,
@@ -69,6 +96,9 @@ pub struct PubSubSetSubscriptionsWrite<'a> {
 }
 
 pub struct PubSubSetAffiliationsWrite<'a> {
+    /// The actor's own stream credential (migration 0244); `None` for a
+    /// remote actor.
+    pub actor_credential: Option<&'a crate::PubSubActorCredential>,
     pub requester: &'a str,
     pub node: &'a str,
     pub node_id: PubSubNodeId,

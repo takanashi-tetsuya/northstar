@@ -126,6 +126,7 @@ impl<
         creator_jid: &str,
         config: &PubSubNodeConfig,
         max_nodes_per_owner: i64,
+        actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
     ) -> Result<CreateNodeOutcome> {
         let _permit = self
             .mutation_admission
@@ -138,7 +139,13 @@ impl<
             )
             .await?;
         self.repository
-            .create_node(node, creator_jid, config, max_nodes_per_owner)
+            .create_node(
+                node,
+                creator_jid,
+                config,
+                max_nodes_per_owner,
+                actor_credential,
+            )
             .await
     }
     pub async fn publish_items(
@@ -148,6 +155,7 @@ impl<
         items: &[(String, String)],
         publish_options: Option<&PubSubNodeConfig>,
         max_storage_bytes_per_owner: i64,
+        actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
     ) -> Result<PublishItemsOutcome> {
         let _permit = self
             .admit_node_mutation(publisher_jid, node.id, true)
@@ -159,6 +167,7 @@ impl<
                 items,
                 publish_options,
                 max_storage_bytes_per_owner,
+                actor_credential,
             )
             .await
     }
@@ -168,12 +177,19 @@ impl<
         item_ids: &[String],
         publisher_jid: &str,
         force_notification: bool,
+        actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
     ) -> Result<RetractItemsOutcome> {
         let _permit = self
             .admit_node_mutation(publisher_jid, node_id, true)
             .await?;
         self.repository
-            .retract_items(node_id, item_ids, publisher_jid, force_notification)
+            .retract_items(
+                node_id,
+                item_ids,
+                publisher_jid,
+                force_notification,
+                actor_credential,
+            )
             .await
     }
     pub async fn update_node_config_and_graph_with_outbox(
@@ -182,10 +198,17 @@ impl<
         requester: &str,
         expected: &PubSubNodeConfig,
         config: &PubSubNodeConfig,
+        actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
     ) -> Result<PubSubConfigOutcome> {
         let _permit = self.admit_node_mutation(requester, node.id, true).await?;
         self.repository
-            .update_node_config_and_graph_with_outbox(node, requester, expected, config)
+            .update_node_config_and_graph_with_outbox(
+                node,
+                requester,
+                expected,
+                config,
+                actor_credential,
+            )
             .await
     }
     pub async fn set_subscriptions(
@@ -193,10 +216,17 @@ impl<
         node_id: Uuid,
         requester: &str,
         changes: &[(String, String, Option<String>)],
+        actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
     ) -> Result<SetSubscriptionsOutcome> {
         let _permit = self.admit_node_mutation(requester, node_id, false).await?;
         self.repository
-            .set_subscriptions(node_id, requester, changes, self.time_sources())
+            .set_subscriptions(
+                node_id,
+                requester,
+                changes,
+                self.time_sources(),
+                actor_credential,
+            )
             .await
     }
     pub async fn set_affiliations(
@@ -204,20 +234,22 @@ impl<
         node_id: Uuid,
         requester: &str,
         changes: &[(String, String)],
+        actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
     ) -> Result<SetAffiliationsOutcome> {
         let _permit = self.admit_node_mutation(requester, node_id, false).await?;
         self.repository
-            .set_affiliations(node_id, requester, changes)
+            .set_affiliations(node_id, requester, changes, actor_credential)
             .await
     }
     pub async fn purge_node_as_owner_with_outbox(
         &self,
         node_id: Uuid,
         requester: &str,
+        actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
     ) -> Result<OwnerMutationOutcome> {
         let _permit = self.admit_node_mutation(requester, node_id, true).await?;
         self.repository
-            .purge_node_as_owner_with_outbox(node_id, requester)
+            .purge_node_as_owner_with_outbox(node_id, requester, actor_credential)
             .await
     }
     pub async fn delete_node_as_owner_with_redirect_and_outbox(
@@ -225,10 +257,16 @@ impl<
         node_id: Uuid,
         requester: &str,
         redirect: Option<&str>,
+        actor_credential: Option<&northstar_pubsub_core::PubSubActorCredential>,
     ) -> Result<OwnerMutationOutcome> {
         let _permit = self.admit_node_mutation(requester, node_id, true).await?;
         self.repository
-            .delete_node_as_owner_with_redirect_and_outbox(node_id, requester, redirect)
+            .delete_node_as_owner_with_redirect_and_outbox(
+                node_id,
+                requester,
+                redirect,
+                actor_credential,
+            )
             .await
     }
 }

@@ -501,6 +501,11 @@ and Docker artifacts and their provenance. They do not repeat source CI.
   which binds the API operation journal's enqueue and cancels to the
   administrator's bearer; reconcile exact grants right after it and upgrade
   every node together.
+- [ ] Apply [migration `0242`](../migrations/0242_registration_authority.sql),
+  which makes registration consume a `northstar_auth` grant and moves the
+  invitation requirement and hourly limit into `registration_policy`;
+  reconcile exact grants right after it, upgrade every node together, and
+  confirm the started nodes applied the configured registration policy.
 - [ ] Apply [migration `0207`](../migrations/0207_pep_subscription_fixes.sql),
   which makes a PEP subscription insert take its node's lock; grants are
   unchanged.

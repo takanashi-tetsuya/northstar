@@ -24,6 +24,8 @@ pub struct PostgresAccountRepository<E> {
     effects: E,
     deletion_federation: Option<crate::account_lifecycle::AccountDeletionFederation>,
     lifecycle: northstar_auth_core::LifecycleEntropy,
+    /// Grants each registration (migration 0242).
+    auth_issuer: northstar_auth_postgres::issuance::AuthIssuer,
 }
 impl<E> PostgresAccountRepository<E> {
     pub fn new(pool: PgPool, domain: String, abuse: Arc<AbuseGuard>, effects: E) -> Self {
@@ -35,7 +37,19 @@ impl<E> PostgresAccountRepository<E> {
             effects,
             deletion_federation: None,
             lifecycle: northstar_auth_core::LifecycleEntropy::default(),
+            auth_issuer: northstar_auth_postgres::issuance::AuthIssuer::same_connection(),
         }
+    }
+
+    /// Where registration grants come from (migration 0242). The default
+    /// issues on the registering connection, which only a login that may
+    /// execute every partition (development, tests) can do.
+    pub fn with_auth_issuer(
+        mut self,
+        issuer: northstar_auth_postgres::issuance::AuthIssuer,
+    ) -> Self {
+        self.auth_issuer = issuer;
+        self
     }
 
     /// Where new account ids and deletion lease nonces come from. The

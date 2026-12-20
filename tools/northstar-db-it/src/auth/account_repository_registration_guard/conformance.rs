@@ -59,6 +59,8 @@ async fn registration_commits_one_reservation_before_guard_and_rejects_before_pa
         northstar_auth_core::MIN_SCRAM_ITERATIONS,
         false,
     );
+    // Migration 0242: the registration policy is the database's.
+    crate::support::apply_registration_policy(&pool, false, 1_000_000).await;
     let mut blocker = pool.begin().await.unwrap();
     sqlx::query("SELECT id FROM abuse_pow_challenges WHERE id=$1 FOR UPDATE")
         .bind(proof.challenge_id)
@@ -198,6 +200,8 @@ async fn account_repository_recovery_preserves_claim_tokens_and_commits_retry_ba
         northstar_auth_core::MIN_SCRAM_ITERATIONS,
         false,
     );
+    // Migration 0242: the registration policy is the database's.
+    crate::support::apply_registration_policy(&pool, false, 1_000_000).await;
     let mut jobs = service.claim_deletion_recovery(1, 60).await.unwrap();
     assert_eq!(jobs.len(), 1);
     let job = jobs.pop().unwrap();
@@ -291,6 +295,8 @@ async fn guarded_account_mutations_commit_denial_without_password_or_deletion_ef
         northstar_auth_core::MIN_SCRAM_ITERATIONS,
         false,
     );
+    // Migration 0242: the registration policy is the database's.
+    crate::support::apply_registration_policy(&pool, false, 1_000_000).await;
     for label in ["XMPP registration", "password rotation", "account removal"] {
         let actors = vec![format!("user:guarded-account:{label}")];
         let proof = PowProof {
@@ -441,6 +447,8 @@ async fn guarded_password_and_deletion_restore_proof_on_stale_generation_and_con
         northstar_auth_core::MIN_SCRAM_ITERATIONS,
         false,
     );
+    // Migration 0242: the registration policy is the database's.
+    crate::support::apply_registration_policy(&pool, false, 1_000_000).await;
     for (ordinal, label, route) in [
         (0, "password rotation", "/xmpp/password-change"),
         (1, "account removal", "/xmpp/account-remove"),

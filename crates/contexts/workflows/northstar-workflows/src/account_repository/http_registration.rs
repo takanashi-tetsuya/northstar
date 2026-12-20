@@ -176,8 +176,7 @@ impl<E: northstar_roster_postgres::RosterTransactionEffects> PostgresAccountRepo
             true,
             prepared,
             request.invitation_token,
-            request.availability.requires_invitation(),
-            policy.registration_rate_per_hour,
+            &self.auth_issuer,
             Some(lease.request_id),
         )
         .await;

@@ -136,6 +136,7 @@ MIGRATIONS = {
     "0239": ROOT / "migrations/0239_auth_issuance_grants.sql",
     "0240": ROOT / "migrations/0240_stream_credentials.sql",
     "0241": ROOT / "migrations/0241_api_operation_actor_binding.sql",
+    "0242": ROOT / "migrations/0242_registration_authority.sql",
     "0189": ROOT / "migrations/0189_admin_service_message_claim_purge_index.sql",
 }
 
@@ -242,6 +243,9 @@ RESECURED_BY_MIGRATION = {
 # must contain the exact DROP.
 RETIRED_BY_LATER_MIGRATION = {
     "0197": [("0201", {"northstar_offline_messages_clear()"})],
+    # Migration 0242 takes the policy arguments out of registration and makes
+    # it consume a registration grant from the authentication login.
+    "0169": [("0242", {"northstar_user_register(uuid,text,text,bytea,int4,bytea,bytea,bytea,int4,bytea,bytea,bytea,bool,int4,uuid)"})],
     "0198": [(
         "0201",
         {
@@ -366,7 +370,7 @@ REPLACEMENT_HARDENING_SUCCESSORS = {
 
 ROW = re.compile(
     r"^\s*\('([^']+\([^']*\))','(runtime|storage|command|auth|private)',"
-    r"'(baseline-0111|0112|0113|0114|0126|0127|0128|0131|0144|0145|0146|0149|0150|0151|0153|0154|0155|0156|0157|0161|0162|0170|0171|0173|0174|0175|0176|0177|0178|0179|0180|0181|0182|0183|0184|0185|0187|0188|0193|0194|0196|0197|0198|0200|0201|0202|0203|0204|0206|0208|0209|0210|0211|0212|0213|0214|0215|0216|0217|0218|0219|0220|0221|0222|0223|0224|0225|0226|0227|0228|0229|0230|0231|0232|0233|0234|0236|0237|0238|0239|0240|0241)'\)[,;]\s*$",
+    r"'(baseline-0111|0112|0113|0114|0126|0127|0128|0131|0144|0145|0146|0149|0150|0151|0153|0154|0155|0156|0157|0161|0162|0170|0171|0173|0174|0175|0176|0177|0178|0179|0180|0181|0182|0183|0184|0185|0187|0188|0193|0194|0196|0197|0198|0200|0201|0202|0203|0204|0206|0208|0209|0210|0211|0212|0213|0214|0215|0216|0217|0218|0219|0220|0221|0222|0223|0224|0225|0226|0227|0228|0229|0230|0231|0232|0233|0234|0236|0237|0238|0239|0240|0241|0242)'\)[,;]\s*$",
     re.MULTILINE,
 )
 RELATION_ROW = re.compile(
@@ -1198,7 +1202,7 @@ by_workload = {
 }
 by_origin = {
     origin: {signature for signature, _, row_origin in rows if row_origin == origin}
-    for origin in ("baseline-0111", "0112", "0113", "0114", "0126", "0127", "0128", "0131", "0144", "0145", "0146", "0149", "0150", "0151", "0153", "0154", "0155", "0156", "0157", "0161", "0162", "0170", "0171", "0173", "0174", "0175", "0176", "0177", "0178", "0179", "0180", "0181", "0182", "0183", "0184", "0185", "0187", "0188", "0193", "0194", "0196", "0197", "0198", "0200", "0201", "0202", "0203", "0204", "0206", "0208", "0209", "0210", "0211", "0212", "0213", "0214", "0215", "0216", "0217", "0218", "0219", "0220", "0221", "0222", "0223", "0224", "0225", "0226", "0227", "0228", "0229", "0230", "0231", "0232", "0233", "0234", "0236", "0237", "0238", "0239", "0240", "0241")
+    for origin in ("baseline-0111", "0112", "0113", "0114", "0126", "0127", "0128", "0131", "0144", "0145", "0146", "0149", "0150", "0151", "0153", "0154", "0155", "0156", "0157", "0161", "0162", "0170", "0171", "0173", "0174", "0175", "0176", "0177", "0178", "0179", "0180", "0181", "0182", "0183", "0184", "0185", "0187", "0188", "0193", "0194", "0196", "0197", "0198", "0200", "0201", "0202", "0203", "0204", "0206", "0208", "0209", "0210", "0211", "0212", "0213", "0214", "0215", "0216", "0217", "0218", "0219", "0220", "0221", "0222", "0223", "0224", "0225", "0226", "0227", "0228", "0229", "0230", "0231", "0232", "0233", "0234", "0236", "0237", "0238", "0239", "0240", "0241", "0242")
 }
 
 # The table's CHECK constraint is what a live database enforces, so it must
@@ -1866,6 +1870,9 @@ require_exact(
         "northstar_user_change_password_stream(uuid,int8,text,bytea,int4,bytea,bytea,bytea,int4,bytea,bytea)",
         # Migration 0240.
         "northstar_stream_credential_issue(uuid,uuid,text,int8,bytea)",
+        # Migration 0242.
+        "northstar_auth_registration_grant_issue(uuid,text,bytea)",
+        "northstar_registration_policy_apply(bool,int4)",
     },
 )
 if "northstar_auth_grant_consume(uuid,text,uuid,int8,bytea)" not in by_workload["private"]:
@@ -2166,6 +2173,30 @@ for retired in (
 ):
     if any(retired in partition for partition in by_workload.values()):
         fail(f"migration 0241 dropped the caller-trusted API operation capability {retired}")
+
+# Migration 0242: the registration policy and registration grants belong to the
+# authentication login; registration consumes a grant and reads the policy.
+require_exact(
+    "registration authority introduction",
+    by_origin["0242"],
+    {
+        "northstar_registration_policy_apply(bool,int4)",
+        "northstar_registration_material_digest(text,text,bytea,int4,bytea,bytea,bytea,int4,bytea,bytea)",
+        "northstar_auth_registration_grant_issue(uuid,text,bytea)",
+        "northstar_user_register(uuid,text,text,bytea,int4,bytea,bytea,bytea,int4,bytea,bytea,text,uuid,uuid)",
+    },
+)
+if not {
+    "northstar_registration_policy_apply(bool,int4)",
+    "northstar_auth_registration_grant_issue(uuid,text,bytea)",
+} <= by_workload["auth"]:
+    fail("the registration policy and registration grants must stay in the auth partition")
+if "northstar_registration_material_digest(text,text,bytea,int4,bytea,bytea,bytea,int4,bytea,bytea)" not in by_workload["private"]:
+    fail("the registration material digest must stay private")
+if "northstar_user_register(uuid,text,text,bytea,int4,bytea,bytea,bytea,int4,bytea,bytea,text,uuid,uuid)" not in by_workload["runtime"]:
+    fail("the grant-consuming registration must stay in the runtime partition")
+if any("northstar_user_register(uuid,text,text,bytea,int4,bytea,bytea,bytea,int4,bytea,bytea,bytea,bool,int4,uuid)" in partition for partition in by_workload.values()):
+    fail("migration 0242 dropped the caller-policy registration capability")
 
 # Migration 0212: roster and presence.  Runtime keeps SELECT on roster_items,
 # roster_change_log, pending_presence_subscriptions and

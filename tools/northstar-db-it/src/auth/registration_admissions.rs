@@ -125,9 +125,15 @@ async fn the_hourly_limit_counts_public_admissions_that_outlive_their_accounts()
     .await
     .unwrap();
     let mut abandoned = pool.begin().await.unwrap();
-    create_user_with_invitation_in_tx(&mut abandoned, prepared, None, false, 2, None)
-        .await
-        .unwrap();
+    create_user_with_invitation_in_tx(
+        &mut abandoned,
+        &northstar_auth_postgres::issuance::AuthIssuer::same_connection(),
+        prepared,
+        None,
+        None,
+    )
+    .await
+    .unwrap();
     abandoned.rollback().await.unwrap();
     assert_eq!(registrations_last_hour(pool).await.unwrap(), 1);
 

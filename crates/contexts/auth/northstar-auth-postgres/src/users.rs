@@ -211,19 +211,20 @@ pub async fn create_user_with_invitation(
         true,
     )
     .await?;
+    // Migration 0242: the policy is the database's; tests set it the way a
+    // node does at startup, on the one login that executes every partition.
+    let issuer = crate::issuance::AuthIssuer::same_connection();
+    issuer
+        .apply_registration_policy(pool, invitation_required, registration_rate_per_hour)
+        .await
+        .map_err(RegistrationError::Internal)?;
     let mut tx = pool
         .begin()
         .await
         .map_err(|error| RegistrationError::Internal(error.into()))?;
-    let user = create_user_with_invitation_in_tx(
-        &mut tx,
-        prepared,
-        invitation_token,
-        invitation_required,
-        registration_rate_per_hour,
-        None,
-    )
-    .await?;
+    let user =
+        create_user_with_invitation_in_tx(&mut tx, &issuer, prepared, invitation_token, None)
+            .await?;
     tx.commit()
         .await
         .map_err(|error| RegistrationError::Internal(error.into()))?;

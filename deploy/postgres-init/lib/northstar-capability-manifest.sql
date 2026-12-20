@@ -14,7 +14,7 @@ CREATE TEMPORARY TABLE northstar_capability_manifest (
   workload pg_catalog.text NOT NULL
     CHECK (workload IN ('runtime','storage','command','auth','private')),
   origin pg_catalog.text NOT NULL
-    CHECK (origin IN ('baseline-0111','0112','0113','0114','0126','0127','0128','0131','0144','0145','0146','0149','0150','0151','0153','0154','0155','0156','0157','0161','0162','0170','0171','0173','0174','0175','0176','0177','0178','0179','0180','0181','0182','0183','0184','0185','0187','0188','0193','0194','0196','0197','0198','0200','0201','0202','0203','0204','0206','0208','0209','0210','0211','0212','0213','0214','0215','0216','0217','0218','0219','0220','0221','0222','0223','0224','0225','0226','0227','0228','0229','0230','0231','0232','0233','0234','0236','0237','0238','0239','0240','0241'))
+    CHECK (origin IN ('baseline-0111','0112','0113','0114','0126','0127','0128','0131','0144','0145','0146','0149','0150','0151','0153','0154','0155','0156','0157','0161','0162','0170','0171','0173','0174','0175','0176','0177','0178','0179','0180','0181','0182','0183','0184','0185','0187','0188','0193','0194','0196','0197','0198','0200','0201','0202','0203','0204','0206','0208','0209','0210','0211','0212','0213','0214','0215','0216','0217','0218','0219','0220','0221','0222','0223','0224','0225','0226','0227','0228','0229','0230','0231','0232','0233','0234','0236','0237','0238','0239','0240','0241','0242'))
 );
 
 INSERT INTO pg_temp.northstar_capability_manifest(signature,workload,origin)
@@ -51,7 +51,6 @@ VALUES
   ('northstar_purge_audit_log(int4,int4)','runtime','baseline-0111'),
   ('northstar_purge_governance_export_leases(int4,int4)','runtime','baseline-0111'),
   ('northstar_purge_cluster_muc_history(int4,int4)','runtime','baseline-0111'),
-  ('northstar_user_register(uuid,text,text,bytea,int4,bytea,bytea,bytea,int4,bytea,bytea,bytea,bool,int4,uuid)','runtime','baseline-0111'),
   ('northstar_user_create_bootstrap_admin(uuid,text,text,bytea,int4,bytea,bytea,bytea,int4,bytea,bytea)','runtime','baseline-0111'),
   ('northstar_user_clear_scram_sha1()','runtime','baseline-0111'),
   ('northstar_user_change_password_stream(uuid,int8,text,bytea,int4,bytea,bytea,bytea,int4,bytea,bytea)','auth','baseline-0111'),
@@ -681,7 +680,11 @@ VALUES
   ('northstar_admin_command_lock_claim(text,uuid,text,int8,text,bytea)','private','0240'),
   ('northstar_api_operation_enqueue(uuid,uuid,uuid,text,text,text,int2,jsonb,int4,int8,uuid,text)','runtime','0241'),
   ('northstar_api_operation_cancel_pending(uuid,uuid,text)','runtime','0241'),
-  ('northstar_api_operation_cancel_request(uuid,uuid,text)','runtime','0241');
+  ('northstar_api_operation_cancel_request(uuid,uuid,text)','runtime','0241'),
+  ('northstar_registration_policy_apply(bool,int4)','auth','0242'),
+  ('northstar_registration_material_digest(text,text,bytea,int4,bytea,bytea,bytea,int4,bytea,bytea)','private','0242'),
+  ('northstar_auth_registration_grant_issue(uuid,text,bytea)','auth','0242'),
+  ('northstar_user_register(uuid,text,text,bytea,int4,bytea,bytea,bytea,int4,bytea,bytea,text,uuid,uuid)','runtime','0242');
 
 -- Complete, positive table-level privilege manifest for the runtime login.
 -- Every final public application table (plus sqlx's ledger) appears exactly
@@ -879,4 +882,5 @@ VALUES
   ('s2s_outbox_usage',FALSE,FALSE,FALSE,FALSE,'0193'),
   ('s2s_outbox_usage_deltas',FALSE,FALSE,FALSE,FALSE,'0193'),
   ('auth_issuance_grants',FALSE,FALSE,FALSE,FALSE,'0239'),
-  ('stream_credentials',FALSE,FALSE,FALSE,FALSE,'0240');
+  ('stream_credentials',FALSE,FALSE,FALSE,FALSE,'0240'),
+  ('registration_policy',TRUE,FALSE,FALSE,FALSE,'0242');

@@ -1722,6 +1722,18 @@ already in the journal keep running. An older node calls the dropped
 signatures and fails administrator operation requests and cancels with
 `42883`, so upgrade every node together.
 
+[Migration `0242`](../migrations/0242_registration_authority.sql)
+adds `registration_policy` and recreates registration without its policy
+arguments. The table starts invitation-only with 20 registrations an hour;
+each node applies `INVITATION_REQUIRED` (through the registration mode) and
+`REGISTRATION_RATE_PER_HOUR` through the authentication pool when it starts,
+logs when that changed the stored policy, and writes a
+`registration.policy.apply` audit row for every change. Give every node the
+same registration settings: the node that starts last decides the stored
+policy. Run exact grant reconciliation right after the migration. An older
+node calls the dropped signature and fails every registration with `42883`,
+so upgrade every node together.
+
 The runtime sends API session bearers to PostgreSQL as statement parameters
 (migrations `0236`–`0238`). PostgreSQL does not log parameters unless statement
 logging is on, but `log_min_duration_statement`,

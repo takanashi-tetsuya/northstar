@@ -3985,6 +3985,37 @@ if [ "$(grep -c '^CREATE FUNCTION ' "$operation_actor_migration")" -ne 3 ] \
 fi
 echo "migration 0241 binds the API operation journal's actor to the administrator's bearer"
 
+# Migration 0242 takes the registration decision away from the runtime: the
+# invitation requirement and the hourly limit live in registration_policy,
+# which only the authentication login sets, and registration consumes a
+# one-time grant from that login and hashes the invitation itself.
+registration_authority_migration="migrations/0242_registration_authority.sql"
+for required_fragment in \
+    "CHECK (purpose IN ('api_session', 'fast_token', 'scram_upgrade', 'registration'));" \
+    'CREATE TABLE registration_policy (' \
+    'REVOKE ALL ON TABLE registration_policy FROM PUBLIC;' \
+    'DROP FUNCTION northstar_user_register(UUID, TEXT, TEXT, BYTEA, INTEGER, BYTEA, BYTEA, BYTEA, INTEGER, BYTEA, BYTEA, BYTEA, BOOLEAN, INTEGER, UUID);' \
+    "issuance_grant, 'registration', requested_id, 0," \
+    'FROM registration_policy policy' \
+    "pg_catalog.convert_to(requested_invitation_token,'UTF8'));" \
+    "'ALTER FUNCTION %I.%s SECURITY DEFINER SET search_path TO pg_catalog, %I, pg_temp'" \
+    "'REVOKE ALL ON FUNCTION %I.%s FROM PUBLIC'"
+do
+    if ! grep -Fq -- "$required_fragment" "$registration_authority_migration"; then
+        echo "migration 0242 is missing: $required_fragment" >&2
+        exit 1
+    fi
+done
+if [ "$(grep -c '^CREATE FUNCTION ' "$registration_authority_migration")" -ne 4 ] \
+    || [ "$(grep -c '^DROP FUNCTION ' "$registration_authority_migration")" -ne 1 ] \
+    || grep -q '^    invitation_required BOOLEAN,$' "$registration_authority_migration" \
+    || grep -q 'registration_rate_per_hour' "$registration_authority_migration" \
+    || grep -Eiq '^[[:space:]]*GRANT\b' "$registration_authority_migration"; then
+    echo "migration 0242 must only move the registration decision to the database and the authentication login" >&2
+    exit 1
+fi
+echo "migration 0242 makes registration consume a northstar_auth grant and the database's policy"
+
 # Versions 0001-0013 form the published 0.1.0 baseline that predates the 0.2.0
 # development line. They are immutable: SQLx will reject changed content in an
 # existing database, and this repository-side manifest catches the same mistake

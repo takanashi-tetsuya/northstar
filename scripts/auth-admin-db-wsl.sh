@@ -107,6 +107,10 @@ if [[ "$scope" == "all" || "$scope" == "users" ]]; then
   run_exact_ignored \
     auth::registration_admissions::an_invitation_that_expires_while_its_row_is_held_is_rejected
   run_exact_ignored \
+    auth::registration_grants::registration_refuses_a_forged_expired_foreign_or_replayed_grant
+  run_exact_ignored \
+    auth::registration_grants::registration_follows_the_database_policy_and_hashes_the_invitation_itself
+  run_exact_ignored \
     auth::authority_sweep::one_statement_projects_requested_accounts_and_published_devices
   run_exact_ignored \
     auth::authority_sweep::a_sweep_sees_a_committed_disable_and_replacement_together_or_not_at_all

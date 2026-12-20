@@ -778,6 +778,13 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   cross the point of no return, revoke or record a room destroy intent act
   only on an actor the database proved. Reconcile exact grants right after
   the migration and upgrade every node together.
+- Take the registration decision away from the runtime database login
+  (migration 0242). Registration now consumes a one-time grant from the
+  `northstar_auth` login bound to the new account and its credentials, reads
+  the invitation requirement and hourly limit from a database policy that
+  only that login sets, and hashes the invitation itself. The policy starts
+  invitation-only until a node applies its configuration at startup, so
+  upgrade every node together and check the startup log line.
 - Move the MIX delivery queue (events, recipient sequences, the capacity
   ledger, dead letters and remote-node hand-off fences) behind database
   capabilities (migration 0230). The outbox limits are checked under the same

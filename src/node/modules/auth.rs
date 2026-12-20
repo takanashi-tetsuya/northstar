@@ -139,7 +139,8 @@ impl AuthModule {
                 northstar_workflows::roster::WorkflowRosterEffects,
             )
             .with_api_control(Arc::clone(api_control))
-            .with_deletion_federation(account_deletion_federation.clone()),
+            .with_deletion_federation(account_deletion_federation.clone())
+            .with_auth_issuer(auth_issuer.clone()),
             config.configured_registration_mode()
                 == northstar_config::RegistrationMode::InvitationOnly,
             config.registration_rate_per_hour,

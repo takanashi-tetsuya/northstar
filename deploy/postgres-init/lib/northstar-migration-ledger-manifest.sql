@@ -251,6 +251,7 @@ INSERT INTO pg_temp.northstar_migration_ledger_manifest(
   (238,'owner session bearer binding',pg_catalog.decode('b62a05168d43245315b1694d694088a8de9266ad1f83a0b6d9703b3216ca64ff53e518c148553ff60976c79cfa34120e','hex')),
   (239,'auth issuance grants',pg_catalog.decode('43a32f1ce3c43db28c51ef935d094ccee3e1732f22c3485963a6b1c1fb6bd7e5bc88ed6e427d2fde8e5dbe67bc9c4385','hex')),
   (240,'stream credentials',pg_catalog.decode('d5985f4289d8276f838e5d7b87755b413d7378d694680f7656898e4a0656d704da57b897c77ea0e883c6e279af340db8','hex')),
-  (241,'api operation actor binding',pg_catalog.decode('30c8335a41880c395b136d4dba910d73a11a67c47cd564cd6c6b565d961acddc5f043bbca74e7a9f7a6ecfc27ce6b7ed','hex'));
+  (241,'api operation actor binding',pg_catalog.decode('30c8335a41880c395b136d4dba910d73a11a67c47cd564cd6c6b565d961acddc5f043bbca74e7a9f7a6ecfc27ce6b7ed','hex')),
+  (242,'registration authority',pg_catalog.decode('4e86eef9816499788dbf63b66c7bad7c8d77d877c90ead18ede0fd0b1eba59f19c5b13dbdc14cef375529f33b860a754','hex'));
 
 \set northstar_migration_ledger_manifest_is_loaded true

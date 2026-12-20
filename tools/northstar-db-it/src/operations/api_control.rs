@@ -1220,6 +1220,12 @@ async fn concurrent_register_and_login_execute_once_per_idempotency_key() {
     )
     .await
     .unwrap();
+    // Migration 0242: the invitation requirement and the hourly limit are
+    // the database's policy.
+    northstar_auth_postgres::issuance::AuthIssuer::same_connection()
+        .apply_registration_policy(&pool, true, 100)
+        .await
+        .unwrap();
     let register_fingerprint = api_request_fingerprint(
         "application/json",
         format!("{{\"username\":\"{username}\"}}").as_bytes(),
@@ -1256,12 +1262,11 @@ async fn concurrent_register_and_login_execute_once_per_idempotency_key() {
                         let user =
                             northstar_auth_postgres::users::create_user_with_invitation_in_tx(
                                 &mut tx,
+                                &northstar_auth_postgres::issuance::AuthIssuer::same_connection(),
                                 prepared
                                     .take()
                                     .expect("registration credentials were consumed twice"),
                                 Some(&invitation),
-                                true,
-                                100,
                                 Some(lease.request_id),
                             )
                             .await
@@ -1543,6 +1548,11 @@ async fn concurrent_register_and_login_execute_once_per_idempotency_key() {
         ttl_seconds: 3600,
         lease_seconds: 30,
     };
+    let race_issuer = northstar_auth_postgres::issuance::AuthIssuer::same_connection();
+    race_issuer
+        .apply_registration_policy(&pool, false, 100)
+        .await
+        .unwrap();
     let mut race_tx = pool.begin().await.unwrap();
     let race_lease = match acquire_idempotency_in_tx(&race_keys, &mut race_tx, &race_request)
         .await
@@ -1553,10 +1563,9 @@ async fn concurrent_register_and_login_execute_once_per_idempotency_key() {
     };
     let race_user = northstar_auth_postgres::users::create_user_with_invitation_in_tx(
         &mut race_tx,
+        &race_issuer,
         race_prepared,
         None,
-        false,
-        100,
         Some(race_lease.request_id),
     )
     .await
@@ -1642,10 +1651,9 @@ async fn concurrent_register_and_login_execute_once_per_idempotency_key() {
     assert!(matches!(
         northstar_auth_postgres::users::create_user_with_invitation_in_tx(
             &mut blocked_tx,
+            &northstar_auth_postgres::issuance::AuthIssuer::same_connection(),
             blocked,
             None,
-            false,
-            100,
             Some(blocked_request.request_id),
         )
         .await,

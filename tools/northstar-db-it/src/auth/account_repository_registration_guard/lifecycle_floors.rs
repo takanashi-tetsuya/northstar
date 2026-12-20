@@ -114,6 +114,8 @@ async fn the_last_enabled_administrator_cannot_remove_itself_and_keeps_its_proof
     let pool = crate::support::operation_mutation_pool().await;
     let guard = floor_guard(&pool);
     let service = floor_service(&pool, &guard);
+    // Migration 0242: the registration policy is the database's.
+    crate::support::apply_registration_policy(&pool, false, 1_000_000).await;
     let (first, second, third) = (
         Uuid::from_u128(0x573_216601),
         Uuid::from_u128(0x573_216602),

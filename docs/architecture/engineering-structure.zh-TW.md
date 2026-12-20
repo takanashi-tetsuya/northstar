@@ -3709,7 +3709,7 @@ S87 處理 S86 之後發現的缺口：在「runtime 帳號可執行任意 SQL�
 | --- | --- |
 | WP-974 | 文件先如實寫出四條發憑證路徑與 0236–0238 實際提供的保證，再推送設計文件：逐一判定每個發出或改變認證材料的 capability，並評估由資料庫驗證 SCRAM 證明（可行，但 PLAIN、FAST、passkey 與 REST 密碼登入仍靠授權，列為後續）。migration 0239 新增 `northstar_auth` 登入（沒有任何關聯權限，連線上限 16，伺服器以 `AUTH_DATABASE_URL_FILE` 另開每節點最多 4 條連線並在啟動時驗證）與 manifest 的 `auth` 分區：`northstar_auth_grant_issue` 發出綁定用途、帳號、generation 與材料 SHA-256 的一次性授權（60 秒，每帳號最多 64 張，不取 `users` 列鎖、沒有外鍵），`northstar_api_session_create`、`northstar_fast_issue` 與 `northstar_user_apply_login` 刪除舊簽章，寫入前先在同一陳述式內刪除並核對相符的授權；`northstar_user_change_password_stream` 沒有生產呼叫端，整個移到 `auth` 分區。migration 0240 新增 `stream_credentials`：資源綁定或 XEP-0198 恢復後由 auth 連線池記錄隨機憑證的摘要，以 `deployment_session_leases` 的租約為主鍵並串聯刪除；憑證只在租約存在且未過期、連線與 full JID 不變、帳號啟用且 generation 不變時有效，斷線時 runtime 只能刪除。`northstar_admin_command_create_session` 要求該憑證並記下租約與摘要，`northstar_admin_command_lock_claim` 改為私有 definer，在憑證失效時拒絕 claim 並對租約與憑證列加共享鎖。角色 CI 證明 runtime 不能發授權、建立 session、發 FAST token、改密，也不能發出或讀取串流憑證；db-it 測試偽造、他人、過期、改密、停用與並發斷線 |
 
-本片之後，只有 SQL 權限的 runtime 取不到能登入的憑證，XEP-0133 的指令 session 也要求活的串流憑證；持有 auth 連線 URL 的攻擊者不在此邊界內，與 `northstar_commands` 相同。C2S 的其他操作與內部工作器的 actor 仍由呼叫端提供；帳號註冊在註冊關閉時仍可由 runtime 建立（只能是一般帳號），見 `ARCH-DB-ROLE`。
+本片之後，只有 SQL 權限的 runtime 取不到能登入的憑證，XEP-0133 的指令 session 也要求活的串流憑證；持有 auth 連線 URL 的攻擊者不在此邊界內，與 `northstar_commands` 相同。C2S 的其他操作與內部工作器的 actor 仍由呼叫端提供；帳號註冊的邀請要求、每小時上限與邀請摘要仍由呼叫端傳入（註冊關閉由資料庫判斷，S89 更正），見 `ARCH-DB-ROLE`。
 
 ### 5.84 S88 盤點：API 操作日誌的 actor 綁定（migration 0241）
 
@@ -3720,6 +3720,16 @@ S88 是[認證授權設計](auth-authority.zh-TW.md)第 10 章的第一片。盤
 | WP-978 | 先推送設計（第 10 章）。migration 0241 刪除並重建 `northstar_api_operation_enqueue`（拿掉 generation 參數，尾端收 bearer）、`northstar_api_operation_cancel_pending` 與 `northstar_api_operation_cancel_request`（以 actor 加 bearer 取代 `canceled_by`）：三者都先呼叫 0236 的私有 `northstar_api_session_bind_actor` 證明啟用中的管理員（`FOR KEY SHARE` 鎖 actor、`FOR SHARE` 鎖該 bearer 的有效 session，持有到交易結束），入列寫入資料庫讀到的 generation，取消寫入證明過的 actor；其餘本體與 0216 相同。Rust 的 `EnqueueOperation` 以 bearer 取代 generation，REST 入列與取消傳入 `AdminMutationAdmission` 的 session token。角色 CI 證明 runtime 以偽 bearer、寫成 bearer 的摘要、過期 session、他人或成員的 bearer 都寫不出日誌列也取消不了操作，本人的 bearer 入列時 actor 與 generation 來自資料庫；db-it 新增 `operations::operation_actor_binding` 兩個測試：偽造、摘要、截短、他人、成員、停用、過期與重放保留列都被拒，並發登出與入列互相等待或被拒 |
 
 本片之後，工作器讀到的日誌 actor 都經過資料庫證明；升級前入列的操作在期限內仍帶原本的 actor，target 的鍵與 payload 仍由 runtime 計算。C2S 其他操作的 actor 由並行任務以串流憑證綁定；註冊的邀請要求、每小時上限與邀請摘要仍由呼叫端傳入（第 10 章的第二片），見 `ARCH-DB-ROLE`。
+
+### 5.85 S89 盤點：註冊的授權與政策（migration 0242）
+
+S89 是[認證授權設計](auth-authority.zh-TW.md)第 10 章的第二片。盤點更正：`northstar_user_register` 自 0125 起自己以 `FOR SHARE` 讀 `registration_closed`，0169 保留，所以 5.83 所說「註冊關閉時仍可由 runtime 建立」並不成立；實際採信呼叫端的是是否需要邀請（程序設定 `INVITATION_REQUIRED`）、每小時上限（`REGISTRATION_RATE_PER_HOUR`）與邀請摘要（runtime 讀得到 `invitation_tokens.token_hash`），驗證值也不需要任何證明。入口是 HTTP 註冊與 XEP-0077 帶內註冊；管理員建立帳號走 `command` 的 claim，bootstrap 管理員不變。使用者授權由 Claude（雲端工作階段）實作並直接推送 dev。
+
+| WP | 內容 |
+| --- | --- |
+| WP-978 | migration 0242 新增單列的 `registration_policy`（需要邀請、每小時上限；以需要邀請、每小時 20 個的保守值建立，runtime 只有 `SELECT`），只有 `auth` 分區的 `northstar_registration_policy_apply` 能修改並寫稽核列，節點啟動時經 auth 連線池套用設定；`auth_issuance_grants` 新增 `registration` 用途，`auth` 分區的 `northstar_auth_registration_grant_issue` 對新帳號 id 與使用者名稱發出綁定使用者名稱、密碼雜湊與 SCRAM 驗證值摘要（私有的 `northstar_registration_material_digest`，Rust 的 `registration_digest` 計算相同位元組）的一次性授權，以不加鎖的讀取拒絕已存在的 id、名稱或已關閉的註冊，最多 256 張；`northstar_user_register` 刪除舊簽章，不再收兩個政策參數，改收邀請原文並在資料庫內雜湊，在關閉、上限、名稱與邀請檢查之後、取得帳號容量之前消費授權，不符時回 `grant_rejected`。Rust 的 `AuthIssuer` 新增註冊授權與套用政策，`WorkflowAccountRepository` 帶 auth issuer。角色 CI 證明 runtime 不能改政策、不能發註冊授權，在需要邀請時以摘要當邀請、沒有授權、偽造或他人的授權、驗證值不符與重放都寫不出帳號；db-it 新增 `auth::registration_grants` 兩個測試（偽造、過期、他人、改名、驗證值不符、重放，政策的邀請要求與上限、稽核列，以及 Rust 與 SQL 摘要一致） |
+
+本片之後，只有 SQL 權限的 runtime 不能自行建立帳號，也不能放寬註冊政策或以讀得到的邀請摘要兌換邀請；持有 auth 連線 URL 的攻擊者仍可，與 0239 相同。HTTP 註冊在交易前的提早檢查仍用程序設定，只決定是否先回錯誤。
 
 ## 6. 委派與驗收協議
 

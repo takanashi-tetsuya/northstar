@@ -16,6 +16,8 @@ pub enum GrantPurpose {
     ApiSession,
     FastToken,
     ScramUpgrade,
+    /// Migration 0242: one registration of a new account id and username.
+    Registration,
 }
 
 impl GrantPurpose {
@@ -24,6 +26,7 @@ impl GrantPurpose {
             Self::ApiSession => "api_session",
             Self::FastToken => "fast_token",
             Self::ScramUpgrade => "scram_upgrade",
+            Self::Registration => "registration",
         }
     }
 }
@@ -74,6 +77,58 @@ impl AuthIssuer {
             None => query.fetch_one(&mut **tx).await,
         };
         issued.with_context(|| format!("authentication grant for {} failed", purpose.as_str()))
+    }
+
+    /// Issue a registration grant for this new account id and username
+    /// (migration 0242), or `None` when the authentication login refused it:
+    /// the id or username is taken, registration is closed, or too many
+    /// registrations are in flight. Like [`AuthIssuer::grant_in_tx`], the
+    /// dedicated pool never waits for a lock `tx` holds.
+    pub async fn registration_grant_in_tx(
+        &self,
+        tx: &mut Transaction<'_, Postgres>,
+        account_id: Uuid,
+        username: &str,
+        material_digest: &[u8],
+    ) -> Result<Option<Uuid>> {
+        let query = sqlx::query_scalar::<_, Option<Uuid>>(
+            "SELECT northstar_auth_registration_grant_issue($1,$2,$3)",
+        )
+        .bind(account_id)
+        .bind(username)
+        .bind(material_digest);
+        let issued = match &self.pool {
+            Some(pool) => query.fetch_one(pool).await,
+            None => query.fetch_one(&mut **tx).await,
+        };
+        issued.context("authentication grant for registration failed")
+    }
+
+    /// Set the deployment's registration policy (migration 0242): whether an
+    /// invitation is required and the hourly public registration limit. Only
+    /// the authentication login may change it, so each node applies its
+    /// configuration here at startup. Returns whether the stored policy
+    /// changed. `fallback` runs the call where there is no dedicated pool
+    /// (explicit unsafe development and the database tests).
+    pub async fn apply_registration_policy(
+        &self,
+        fallback: &PgPool,
+        invitation_required: bool,
+        rate_per_hour: u32,
+    ) -> Result<bool> {
+        let rate_per_hour =
+            i32::try_from(rate_per_hour).context("registration rate per hour is out of range")?;
+        let query = sqlx::query_scalar::<_, Option<bool>>(
+            "SELECT northstar_registration_policy_apply($1,$2)",
+        )
+        .bind(invitation_required)
+        .bind(rate_per_hour);
+        let applied = match &self.pool {
+            Some(pool) => query.fetch_one(pool).await,
+            None => query.fetch_one(fallback).await,
+        }
+        .context("registration policy could not be applied")?;
+        applied.context("registration policy was refused as invalid")
     }
 }
 
@@ -185,9 +240,58 @@ pub fn scram_verifier_digest(
     hasher.finalize().into()
 }
 
+/// The material a `registration` grant is bound to: the username, the
+/// password hash and the SCRAM verifier digest above, each variable field
+/// with its length. `northstar_registration_material_digest` (migration 0242)
+/// computes the same bytes in the database.
+pub fn registration_digest(
+    username: &str,
+    password_hash: &str,
+    sha256: ScramVerifierParts<'_>,
+    sha1: Option<ScramVerifierParts<'_>>,
+) -> [u8; 32] {
+    let mut hasher = Sha256::new();
+    hasher.update(b"northstar/registration/v1");
+    for field in [username.as_bytes(), password_hash.as_bytes()] {
+        let length = i32::try_from(field.len()).unwrap_or(i32::MAX);
+        hasher.update(length.to_be_bytes());
+        hasher.update(field);
+    }
+    hasher.update(scram_verifier_digest(sha256, sha1));
+    hasher.finalize().into()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_registration_digest_binds_the_username_and_the_password_hash() {
+        let verifiers = (&[1_u8; 16][..], 4096, &[2_u8; 32][..], &[3_u8; 32][..]);
+        let base = registration_digest("alice", "$argon2id$a", verifiers, None);
+        assert_ne!(
+            base,
+            registration_digest("alicf", "$argon2id$a", verifiers, None)
+        );
+        assert_ne!(
+            base,
+            registration_digest("alice", "$argon2id$b", verifiers, None)
+        );
+        // The length prefix keeps the boundary between the two fields.
+        assert_ne!(
+            base,
+            registration_digest("alice$", "argon2id$a", verifiers, None)
+        );
+        assert_ne!(
+            base,
+            registration_digest(
+                "alice",
+                "$argon2id$a",
+                (&[1_u8; 16][..], 4097, &[2_u8; 32][..], &[3_u8; 32][..]),
+                None
+            )
+        );
+    }
 
     #[test]
     fn the_optional_sha1_set_changes_the_digest() {

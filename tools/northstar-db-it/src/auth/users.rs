@@ -706,6 +706,13 @@ async fn guarded_registration_rolls_back_and_replays_proof_invitation_user_and_a
     )
     .await
     .unwrap();
+    // Migration 0242: the invitation requirement and the hourly limit are
+    // the database's policy.
+    let issuer = northstar_auth_postgres::issuance::AuthIssuer::same_connection();
+    issuer
+        .apply_registration_policy(&pool, true, 1_000_000)
+        .await
+        .unwrap();
     let mut crashed = pool.begin().await.unwrap();
     assert!(matches!(
         create_user_with_invitation_guarded_in_tx_v2(
@@ -718,8 +725,7 @@ async fn guarded_registration_rolls_back_and_replays_proof_invitation_user_and_a
             false,
             prepared,
             Some(&invitation),
-            true,
-            1_000_000,
+            &issuer,
             None,
         )
         .await
@@ -766,6 +772,8 @@ async fn guarded_registration_rolls_back_and_replays_proof_invitation_user_and_a
         auth::MIN_SCRAM_ITERATIONS,
         false,
     );
+    // Migration 0242: the registration policy is the database's.
+    crate::support::apply_registration_policy(&pool, true, 1_000_000).await;
     let request = || northstar_auth_application::account::RegistrationRequest {
         username: &username,
         password: registration_password,

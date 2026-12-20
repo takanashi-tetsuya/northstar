@@ -88,6 +88,11 @@ fn embedded_capability_manifest_is_complete_and_partitioned() {
     // changes passwords; consumption is private to the runtime capabilities.
     for (signature, workload) in [
         ("northstar_auth_grant_issue(text,uuid,int8,bytea)", "auth"),
+        // Migration 0242: registration grants and the registration policy.
+        ("northstar_auth_registration_grant_issue(uuid,text,bytea)", "auth"),
+        ("northstar_registration_policy_apply(bool,int4)", "auth"),
+        ("northstar_registration_material_digest(text,text,bytea,int4,bytea,bytea,bytea,int4,bytea,bytea)", "private"),
+        ("northstar_user_register(uuid,text,text,bytea,int4,bytea,bytea,bytea,int4,bytea,bytea,text,uuid,uuid)", "runtime"),
         (
             "northstar_auth_grant_consume(uuid,text,uuid,int8,bytea)",
             "private",
@@ -1733,8 +1738,8 @@ fn embedded_migration_ledger_is_complete_and_preserves_intentional_gaps() {
     // The ledger has one intentional historical gap (0021).  Keep this
     // assertion exact so adding a migration requires reviewing both the
     // embedded capability manifest and its attestation expectation.
-    assert_eq!(manifest.versions.last(), Some(&241));
-    assert_eq!(manifest.versions.len(), 240);
+    assert_eq!(manifest.versions.last(), Some(&242));
+    assert_eq!(manifest.versions.len(), 241);
     assert!(!manifest.versions.contains(&21));
     assert!(manifest
         .checksum_hex

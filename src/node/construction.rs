@@ -410,6 +410,25 @@ impl ServerNode {
                 northstar_auth_postgres::issuance::AuthIssuer::dedicated(auth_pool)
             }
         };
+        // Migration 0242: the invitation requirement and the hourly
+        // registration limit live in the database, and only the
+        // authentication login may set them.
+        let registration_policy_changed = auth_issuer
+            .apply_registration_policy(
+                &pool,
+                config.configured_registration_mode()
+                    == northstar_config::RegistrationMode::InvitationOnly,
+                config.registration_rate_per_hour,
+            )
+            .await?;
+        if registration_policy_changed {
+            tracing::info!(
+                invitation_required = config.configured_registration_mode()
+                    == northstar_config::RegistrationMode::InvitationOnly,
+                rate_per_hour = config.registration_rate_per_hour,
+                "registration policy updated from this node's configuration"
+            );
+        }
         let omemo_recovery_pool_options = northstar_postgres::pool::options()
             .max_connections(OMEMO_RECOVERY_POOL_MAX_CONNECTIONS)
             .min_connections(0)

@@ -32,8 +32,7 @@ pub async fn create_user_with_invitation_guarded_in_tx_v2(
     guard_already_verified: bool,
     prepared: PreparedRegistration,
     invitation_token: Option<&str>,
-    invitation_required: bool,
-    registration_rate_per_hour: u32,
+    auth_issuer: &northstar_auth_postgres::issuance::AuthIssuer,
     request_id: Option<Uuid>,
 ) -> Result<GuardedRegistrationOutcome> {
     create_user_with_invitation_guarded_in_tx_bound(
@@ -46,8 +45,7 @@ pub async fn create_user_with_invitation_guarded_in_tx_v2(
         guard_already_verified,
         prepared,
         invitation_token,
-        invitation_required,
-        registration_rate_per_hour,
+        auth_issuer,
         request_id,
     )
     .await
@@ -64,8 +62,7 @@ pub async fn create_user_with_invitation_guarded_in_tx_bound(
     guard_already_verified: bool,
     prepared: PreparedRegistration,
     invitation_token: Option<&str>,
-    invitation_required: bool,
-    registration_rate_per_hour: u32,
+    auth_issuer: &northstar_auth_postgres::issuance::AuthIssuer,
     request_id: Option<Uuid>,
 ) -> Result<GuardedRegistrationOutcome> {
     if !guard_already_verified {
@@ -86,15 +83,10 @@ pub async fn create_user_with_invitation_guarded_in_tx_bound(
             }
         }
     }
-    match create_user_with_invitation_in_tx(
-        tx,
-        prepared,
-        invitation_token,
-        invitation_required,
-        registration_rate_per_hour,
-        request_id,
-    )
-    .await
+    // Migration 0242: the database decides the invitation requirement and
+    // the hourly limit, and the authentication login grants the account.
+    match create_user_with_invitation_in_tx(tx, auth_issuer, prepared, invitation_token, request_id)
+        .await
     {
         Ok(user) => Ok(GuardedRegistrationOutcome::Created(user)),
         Err(RegistrationError::Internal(error)) => Err(error),

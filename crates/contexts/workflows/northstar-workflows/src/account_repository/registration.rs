@@ -159,8 +159,7 @@ impl<E: northstar_roster_postgres::RosterTransactionEffects> PostgresAccountRepo
             true,
             prepared,
             request.invitation_token,
-            policy.invitation_required,
-            policy.registration_rate_per_hour,
+            &self.auth_issuer,
             None,
         )
         .await;

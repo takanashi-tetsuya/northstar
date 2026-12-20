@@ -164,13 +164,15 @@ pub async fn prepare_registration_with_reservation(
     })
 }
 
-#[allow(clippy::too_many_arguments)]
+/// Register the prepared account (migration 0242). The authentication login
+/// grants this exact registration first; whether registration is closed,
+/// whether an invitation is required and the hourly limit are the database's
+/// own settings, and the invitation is sent as given and hashed there.
 pub async fn create_user_with_invitation_in_tx(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    issuer: &crate::issuance::AuthIssuer,
     prepared: PreparedRegistration,
     invitation_token: Option<&str>,
-    invitation_required: bool,
-    registration_rate_per_hour: u32,
     request_id: Option<Uuid>,
 ) -> std::result::Result<User, RegistrationError> {
     if invitation_token.is_some_and(|token| token.trim().len() > 512) {
@@ -181,21 +183,47 @@ pub async fn create_user_with_invitation_in_tx(
         username,
         credentials: creds,
     } = prepared;
-    let invitation_hash = invitation_token
-        .filter(|token| !token.trim().is_empty())
-        .map(|token| auth::token_hash(token.trim()));
+    let invitation_token = invitation_token
+        .map(str::trim)
+        .filter(|token| !token.is_empty());
+    let scram_iterations = i32::try_from(creds.scram_iterations)
+        .map_err(|error| RegistrationError::Internal(error.into()))?;
+    let sha1 = match (
+        creds.scram_sha1_salt.as_deref(),
+        creds.scram_sha1_stored_key.as_deref(),
+        creds.scram_sha1_server_key.as_deref(),
+    ) {
+        (Some(salt), Some(stored_key), Some(server_key)) => {
+            Some((salt, scram_iterations, stored_key, server_key))
+        }
+        _ => None,
+    };
+    let digest = crate::issuance::registration_digest(
+        &username,
+        &creds.hash,
+        (
+            creds.scram_salt.as_slice(),
+            scram_iterations,
+            creds.scram_stored_key.as_slice(),
+            creds.scram_server_key.as_slice(),
+        ),
+        sha1,
+    );
+    // A refused grant is passed on as NULL: the capability still reports a
+    // closed registration, the hourly limit or a taken username first.
+    let grant = issuer
+        .registration_grant_in_tx(tx, user_id, &username, &digest)
+        .await
+        .map_err(RegistrationError::Internal)?;
     let outcome: String = sqlx::query_scalar(
         "SELECT northstar_user_register(
-            $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)",
+            $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)",
     )
     .bind(user_id)
     .bind(&username)
     .bind(&creds.hash)
     .bind(&creds.scram_salt)
-    .bind(
-        i32::try_from(creds.scram_iterations)
-            .map_err(|error| RegistrationError::Internal(error.into()))?,
-    )
+    .bind(scram_iterations)
     .bind(&creds.scram_stored_key)
     .bind(&creds.scram_server_key)
     .bind(&creds.scram_sha1_salt)
@@ -209,13 +237,9 @@ pub async fn create_user_with_invitation_in_tx(
     )
     .bind(&creds.scram_sha1_stored_key)
     .bind(&creds.scram_sha1_server_key)
-    .bind(&invitation_hash)
-    .bind(invitation_required)
-    .bind(
-        i32::try_from(registration_rate_per_hour)
-            .map_err(|error| RegistrationError::Internal(error.into()))?,
-    )
+    .bind(invitation_token)
     .bind(request_id)
+    .bind(grant)
     .fetch_one(&mut **tx)
     .await
     .map_err(|error| RegistrationError::Internal(error.into()))?;
@@ -226,6 +250,11 @@ pub async fn create_user_with_invitation_in_tx(
         "username_taken" => return Err(RegistrationError::UsernameTaken),
         "invitation_rejected" => return Err(RegistrationError::InvitationRejected),
         "capacity_exhausted" => return Err(RegistrationError::CapacityExhausted),
+        "grant_rejected" => {
+            return Err(RegistrationError::Internal(anyhow::anyhow!(
+                "the authentication login did not grant this registration"
+            )))
+        }
         _ => {
             return Err(RegistrationError::Internal(anyhow::anyhow!(
                 "registration capability returned unknown outcome {outcome:?}"

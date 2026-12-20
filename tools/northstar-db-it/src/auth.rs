@@ -17,5 +17,6 @@ mod password_change_repository;
 mod publication_conformance;
 mod recovery_poll_conformance;
 mod registration_admissions;
+mod registration_grants;
 mod stream_credentials;
 mod users;

@@ -7519,6 +7519,106 @@ DELETE FROM public.api_sessions
 DELETE FROM public.users WHERE id='00000000-0000-0000-0000-000000000241';
 PSQL
 
+# Migration 0242: registration takes no policy from its caller and writes an
+# account only with a one-time registration grant from the authentication
+# login, bound to the account id, username, password hash and verifiers. Only
+# that login changes registration_policy. The probes open registration for
+# the block and restore the setting afterwards.
+registration_authority_acl_ok=$(control_psql --dbname="$database_name" \
+  --tuples-only --no-align <<'PSQL'
+SELECT pg_catalog.has_function_privilege('northstar_auth',
+         'public.northstar_registration_policy_apply(bool,int4)','EXECUTE')
+   AND pg_catalog.has_function_privilege('northstar_auth',
+         'public.northstar_auth_registration_grant_issue(uuid,text,bytea)','EXECUTE')
+   AND pg_catalog.has_function_privilege('northstar_runtime',
+         'public.northstar_user_register(uuid,text,text,bytea,int4,bytea,bytea,bytea,int4,bytea,bytea,text,uuid,uuid)','EXECUTE')
+   AND NOT EXISTS (
+     SELECT 1 FROM pg_catalog.unnest(ARRAY[
+       'northstar_runtime','northstar_storage','northstar_commands','northstar_backup'
+     ]::pg_catalog.text[]) AS workload(name)
+      WHERE pg_catalog.has_function_privilege(workload.name,
+              'public.northstar_registration_policy_apply(bool,int4)','EXECUTE')
+         OR pg_catalog.has_function_privilege(workload.name,
+              'public.northstar_auth_registration_grant_issue(uuid,text,bytea)','EXECUTE')
+         OR pg_catalog.has_function_privilege(workload.name,
+              'public.northstar_registration_material_digest(text,text,bytea,int4,bytea,bytea,bytea,int4,bytea,bytea)','EXECUTE'))
+   AND NOT pg_catalog.has_function_privilege('northstar_auth',
+         'public.northstar_registration_material_digest(text,text,bytea,int4,bytea,bytea,bytea,int4,bytea,bytea)','EXECUTE')
+   AND NOT pg_catalog.has_function_privilege('northstar_auth',
+         'public.northstar_user_register(uuid,text,text,bytea,int4,bytea,bytea,bytea,int4,bytea,bytea,text,uuid,uuid)','EXECUTE')
+   AND pg_catalog.to_regprocedure('public.northstar_user_register(uuid,text,text,bytea,int4,bytea,bytea,bytea,int4,bytea,bytea,bytea,bool,int4,uuid)') IS NULL
+   AND pg_catalog.has_table_privilege('northstar_runtime','public.registration_policy','SELECT')
+   AND pg_catalog.has_table_privilege('northstar_backup','public.registration_policy','SELECT')
+   AND NOT pg_catalog.has_table_privilege('northstar_runtime','public.registration_policy',
+                                         'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+   AND NOT pg_catalog.has_table_privilege('northstar_auth','public.registration_policy','SELECT')
+   AND NOT EXISTS (
+     SELECT 1 FROM pg_catalog.aclexplode(
+       (SELECT relacl FROM pg_catalog.pg_class
+         WHERE oid='public.registration_policy'::pg_catalog.regclass)) AS acl
+      WHERE acl.grantee=0);
+PSQL
+)
+[[ "$registration_authority_acl_ok" == 't' ]] \
+  || fail '0242 registration authority is not exactly partitioned'
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime registration policy change' \
+  "SELECT public.northstar_registration_policy_apply(false,1000000)"
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime registration grant issuance' \
+  "SELECT public.northstar_auth_registration_grant_issue(pg_catalog.gen_random_uuid(),'role-ci-forged',decode(repeat('26',32),'hex'))"
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime registration policy update' \
+  "UPDATE public.registration_policy SET invitation_required=false WHERE false"
+registration_closed_before=$(control_psql --dbname="$database_name" --tuples-only --no-align \
+  --command="SELECT enabled FROM public.admin_runtime_settings WHERE key='registration_closed'")
+control_psql --dbname="$database_name" --quiet <<'PSQL' >/dev/null
+UPDATE public.admin_runtime_settings SET enabled=false WHERE key='registration_closed';
+INSERT INTO public.invitation_tokens(id,token_hash,label,max_uses)
+VALUES ('00000000-0000-0000-0000-000000000250',
+        pg_catalog.sha256(pg_catalog.convert_to('role-ci-registration-invitation','UTF8')),
+        'role-ci-registration',5);
+PSQL
+[[ "$(psql_as "$auth_role" "$auth_password" --tuples-only --no-align \
+  --command="SELECT public.northstar_registration_policy_apply(true,1000) IS NOT NULL")" == 't' ]] \
+  || fail 'the authentication login could not set the registration policy'
+registration_digest=$(control_psql --dbname="$database_name" --tuples-only --no-align \
+  --command="SELECT pg_catalog.encode(public.northstar_registration_material_digest('role-ci-registrant','\$argon2id\$northstar-ci-registration',decode(repeat('61',16),'hex'),4096,decode(repeat('62',32),'hex'),decode(repeat('63',32),'hex'),NULL,NULL,NULL,NULL),'hex')")
+registration_grant=$(psql_as "$auth_role" "$auth_password" --tuples-only --no-align \
+  --command="SELECT public.northstar_auth_registration_grant_issue('00000000-0000-0000-0000-000000000251','role-ci-registrant',decode('${registration_digest}','hex'))")
+[[ "$registration_grant" =~ ^[0-9a-f-]{36}$ ]] \
+  || fail 'the authentication login could not grant a registration'
+registration_ok=$(psql_as "$runtime_role" "$runtime_password" \
+  --quiet --tuples-only --no-align <<PSQL
+BEGIN;
+-- Each probe is its own statement, so every call sees the one before it.
+-- Invitation-only per the database's policy: no invitation, or the stored
+-- invitation digest written as the invitation, is refused before the grant.
+SELECT public.northstar_user_register('00000000-0000-0000-0000-000000000251','role-ci-registrant','\$argon2id\$northstar-ci-registration',decode(repeat('61',16),'hex'),4096,decode(repeat('62',32),'hex'),decode(repeat('63',32),'hex'),NULL,NULL,NULL,NULL,NULL,NULL,'${registration_grant}')='invitation_rejected';
+SELECT public.northstar_user_register('00000000-0000-0000-0000-000000000251','role-ci-registrant','\$argon2id\$northstar-ci-registration',decode(repeat('61',16),'hex'),4096,decode(repeat('62',32),'hex'),decode(repeat('63',32),'hex'),NULL,NULL,NULL,NULL,(SELECT pg_catalog.encode(token.token_hash,'hex') FROM public.invitation_tokens token WHERE token.id='00000000-0000-0000-0000-000000000250'),NULL,'${registration_grant}')='invitation_rejected';
+-- With the invitation: no grant, a forged grant, or the grant for other
+-- verifiers writes nothing.
+SELECT public.northstar_user_register('00000000-0000-0000-0000-000000000251','role-ci-registrant','\$argon2id\$northstar-ci-registration',decode(repeat('61',16),'hex'),4096,decode(repeat('62',32),'hex'),decode(repeat('63',32),'hex'),NULL,NULL,NULL,NULL,'role-ci-registration-invitation',NULL,NULL)='grant_rejected';
+SELECT public.northstar_user_register('00000000-0000-0000-0000-000000000251','role-ci-registrant','\$argon2id\$northstar-ci-registration',decode(repeat('61',16),'hex'),4096,decode(repeat('62',32),'hex'),decode(repeat('63',32),'hex'),NULL,NULL,NULL,NULL,'role-ci-registration-invitation',NULL,pg_catalog.gen_random_uuid())='grant_rejected';
+SELECT public.northstar_user_register('00000000-0000-0000-0000-000000000251','role-ci-registrant','\$argon2id\$northstar-ci-forged-password',decode(repeat('61',16),'hex'),4096,decode(repeat('62',32),'hex'),decode(repeat('63',32),'hex'),NULL,NULL,NULL,NULL,'role-ci-registration-invitation',NULL,'${registration_grant}')='grant_rejected';
+SELECT NOT EXISTS (SELECT 1 FROM public.users WHERE username='role-ci-registrant');
+-- The granted registration is written once; the grant cannot be replayed
+-- for another account.
+SELECT public.northstar_user_register('00000000-0000-0000-0000-000000000251','role-ci-registrant','\$argon2id\$northstar-ci-registration',decode(repeat('61',16),'hex'),4096,decode(repeat('62',32),'hex'),decode(repeat('63',32),'hex'),NULL,NULL,NULL,NULL,'role-ci-registration-invitation',NULL,'${registration_grant}')='created';
+SELECT public.northstar_user_register('00000000-0000-0000-0000-000000000252','role-ci-registrant-two','\$argon2id\$northstar-ci-registration',decode(repeat('61',16),'hex'),4096,decode(repeat('62',32),'hex'),decode(repeat('63',32),'hex'),NULL,NULL,NULL,NULL,'role-ci-registration-invitation',NULL,'${registration_grant}')='grant_rejected';
+SELECT use_count=1 FROM public.invitation_tokens WHERE id='00000000-0000-0000-0000-000000000250';
+ROLLBACK;
+PSQL
+)
+[[ "$registration_ok" == $'t\nt\nt\nt\nt\nt\nt\nt\nt' ]] \
+  || fail "0242 registration wrote an account without the database's policy or a matching grant: $registration_ok"
+control_psql --dbname="$database_name" --quiet \
+  --set=closed="$registration_closed_before" <<'PSQL' >/dev/null
+UPDATE public.admin_runtime_settings SET enabled=(:'closed')::boolean WHERE key='registration_closed';
+DELETE FROM public.invitation_tokens WHERE id='00000000-0000-0000-0000-000000000250';
+DELETE FROM public.auth_issuance_grants WHERE purpose='registration';
+PSQL
+
 # Migration 0227: runtime keeps SELECT on admin_runtime_settings and seeds or
 # changes settings only through two pinned capabilities.
 # Every probe runs as runtime inside BEGIN ... ROLLBACK.

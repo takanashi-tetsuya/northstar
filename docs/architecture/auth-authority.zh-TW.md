@@ -376,12 +376,15 @@ sha256( "northstar/registration/v1"
    （Rust 對應為內部錯誤，不洩漏給客戶端）；
 5. 其餘（使用者名稱 advisory lock、容量、准入帳本、稽核列）不變。
 
-授權在政策檢查之後、寫入之前消費，所以被拒絕的註冊（名稱已被使用、超過上限）不消耗授權；授權仍會在
-60 秒後過期。
+授權在關閉、上限、使用者名稱與邀請檢查之後、取得帳號容量之前消費，所以被拒絕的註冊（名稱已被使用、
+超過上限、邀請不符）不消耗授權；授權仍會在 60 秒後過期。
 
 Rust：`PreparedRegistration` 產生驗證值後，由 `AuthIssuer` 經 auth 連線池簽發註冊授權，再在
-runtime 交易呼叫新簽章；`create_user_with_invitation_in_tx` 與兩個入口不再傳入政策參數，
-`http_registration` 的提早檢查改讀 `registration_policy`。開發模式共用主連線池，同 0239。
+runtime 交易呼叫新簽章；簽發被拒時以 `NULL` 授權呼叫，讓資料庫照原本的順序回報關閉、上限或名稱已被
+使用。`create_user_with_invitation_in_tx` 與兩個入口不再傳入政策參數。HTTP 註冊在交易前的提早
+檢查（每小時上限、邀請要求）仍用程序設定，只決定是否先回錯誤；是否建立帳號以資料庫為準。節點啟動時經
+auth 連線池以 `northstar_registration_policy_apply` 套用設定。開發模式共用主連線池，同 0239。
+（實作於 migration 0242。）
 
 bootstrap 管理員：維持原狀。
 

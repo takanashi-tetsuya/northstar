@@ -2119,9 +2119,9 @@ above for a runtime login that runs SQL without the process's secrets:
 
 What this does not cover: the server process holds both URLs, so an attacker with the
 process's secrets (the auth URL, or the FAST master key) can still issue material, the
-same limit `northstar_commands` has. Registration, invitation redemption, passkey
-registration, OMEMO recovery and login epochs stay with the runtime for the reasons in
-the design document. The database does not yet verify a SCRAM proof itself.
+same limit `northstar_commands` has. Passkey registration, OMEMO recovery and login
+epochs stay with the runtime for the reasons in the design document; registration and
+invitation redemption move behind a grant and the database's policy in migration `0242`. The database does not yet verify a SCRAM proof itself.
 
 [Migration `0240`](../migrations/0240_stream_credentials.sql) adds stream credentials
 and binds XEP-0133 to them:
@@ -2191,6 +2191,35 @@ with `northstar_api_operation_target_enqueue` and each kind's payload are still 
 by the runtime, so a compromised runtime can add targets to a proven operation. No
 actorless (system) enqueue exists; chapter 10 of the design document says how one would
 be represented.
+
+[Migration `0242`](../migrations/0242_registration_authority.sql) takes the registration
+decision away from the runtime login:
+
+- `registration_policy` holds one row with the invitation requirement and the hourly
+  public registration limit. The migration seeds it fail-closed (invitation required, 20
+  an hour). Only `northstar_registration_policy_apply(bool,int4)` (`auth` partition)
+  changes it; every node applies its configuration through the auth pool at startup, and
+  each change writes a `registration.policy.apply` audit row. The runtime keeps `SELECT`
+  for its early checks; the auth login has no table privilege.
+- `auth_issuance_grants.purpose` gains `registration`.
+  `northstar_auth_registration_grant_issue(uuid,text,bytea)` (`auth` partition) grants one
+  registration of a new account id and username for the SHA-256 of the username, the
+  password hash and the SCRAM verifiers (the private
+  `northstar_registration_material_digest`, which Rust's `registration_digest`
+  reproduces). It refuses a taken id or username and a closed registration with plain
+  reads, as `0239` does, and keeps at most 256 live registration grants.
+- `northstar_user_register` drops its `invitation_required` and
+  `registration_rate_per_hour` arguments, takes the invitation itself instead of its
+  digest (the runtime can read every `invitation_tokens.token_hash`) and hashes it, reads
+  the policy row `FOR SHARE` after `registration_closed`, and consumes a matching grant
+  (account id, generation 0, digest) after the closed, limit, username and invitation
+  checks and before it takes account capacity; otherwise it returns `grant_rejected`. The
+  old signature is dropped.
+
+What this does not cover: a node's configuration still decides the policy it applies at
+startup, so an attacker with the auth URL can change it, the same limit as `0239`; the
+HTTP early checks still use the node's configuration and only decide whether to refuse
+before the transaction. The bootstrap administrator is unchanged.
 The [authentication authority design](architecture/auth-authority.zh-TW.md) lists every
 capability that issues or changes authentication material and decides, for each, whether
 it moves to a separate `northstar_auth` login, stays with the runtime, or must consume a

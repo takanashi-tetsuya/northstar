@@ -150,6 +150,8 @@ async fn http_registration_replays_exact_created_and_rejected_responses_after_po
         northstar_auth_core::MIN_SCRAM_ITERATIONS,
         false,
     );
+    // Migration 0242: the registration policy is the database's.
+    crate::support::apply_registration_policy(&pool, false, 1_000_000).await;
     set_registration_closed(&pool, false).await;
     let availability = HttpRegistrationAvailability::new(false, false);
     let suffix = Uuid::new_v4().simple().to_string();
@@ -339,6 +341,8 @@ async fn http_registration_overload_preserves_committed_proof_marker_for_exact_r
         northstar_auth_core::MIN_SCRAM_ITERATIONS,
         false,
     );
+    // Migration 0242: the registration policy is the database's.
+    crate::support::apply_registration_policy(&pool, false, 1_000_000).await;
     let availability = HttpRegistrationAvailability::new(false, false);
     let suffix = Uuid::new_v4().simple().to_string();
     let username = format!("retry-{suffix}");

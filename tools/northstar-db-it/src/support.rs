@@ -181,3 +181,17 @@ pub(crate) async fn stream_credential(
     assert!(issued, "the test stream credential must be issued");
     credential
 }
+
+/// Set the deployment registration policy the way a node does at startup
+/// (migration 0242). The fixture login executes every partition, so it
+/// applies the policy on its own connection.
+pub(crate) async fn apply_registration_policy(
+    pool: &sqlx::PgPool,
+    invitation_required: bool,
+    rate_per_hour: u32,
+) {
+    northstar_auth_postgres::issuance::AuthIssuer::same_connection()
+        .apply_registration_policy(pool, invitation_required, rate_per_hour)
+        .await
+        .expect("apply the registration policy");
+}

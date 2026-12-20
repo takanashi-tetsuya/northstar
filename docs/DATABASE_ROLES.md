@@ -2037,6 +2037,9 @@ What is still bound only to a caller-supplied actor or a readable digest after `
 
 ### Credentials the runtime can still issue
 
+This section records the state after `0238`; migration `0239`, described at its end,
+closes these paths.
+
 The threat model of this boundary is a runtime login that can run arbitrary SQL,
 without the process's own secrets. Under that model the runtime can still issue or
 replace authentication material without any proof the database can check:

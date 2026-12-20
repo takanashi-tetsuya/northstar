@@ -322,6 +322,7 @@ S34 後（[工程結構藍圖](engineering-structure.zh-TW.md) 5.30）：`Server
 - S84 後（5.80）：由 REST 進入的十個管理員與擁有者 capability 要求呼叫端自己的 API session bearer，資料庫以 SHA-256 摘要找到並鎖住該 session 與 actor，只知道管理員 UUID 不再足以冒用。
 - S85 後（5.81）：其餘九個 REST 管理 capability 也要求呼叫端自己的 bearer，原本只比對摘要的三個改在函式內雜湊 bearer；沒有 runtime 呼叫端的 5 個管理員 `SHARE` 屏障改為私有，runtime 不能再以管理員 UUID 取得整表 `SHARE` 鎖。
 - S86 後（5.82）：帳號擁有者自己的十個 REST capability（含每個 REST 變更都會取的 session hold）也要求呼叫端自己的 bearer，由 REST 進入的 capability 都不再接受摘要；runtime 角色以 `log_parameter_max_length=0` 執行，語句日誌不寫入 bearer。
+- S87 後（5.83）：API session、FAST token 與登入時的 SCRAM 升級只在消費獨立 `northstar_auth` 登入發出的一次性授權後寫入，串流改密只有該登入能執行，只有 SQL 權限的 runtime 取不到能登入的憑證；XEP-0133 的指令 session 與 claim 要求 auth 登入發給該串流、仍然有效的串流憑證。
 
 ## 5. 遷移順序
 
@@ -395,6 +396,7 @@ S34 後（[工程結構藍圖](engineering-structure.zh-TW.md) 5.30）：`Server
 | S84 資料庫角色分權：管理員 actor 綁定第一片（G） | 把 legal hold、治理匯出、清空離線佇列與 MUC／帳號保存政策的 capability 綁定到呼叫端的 REST API session bearer，並行的登出、停用或撤除管理員會等待或使呼叫被拒 | migration 0236 刪除舊簽章並重建，grant reconciliation 授予新簽章，全部節點一起升級；其餘 REST capability 與 5 個 `SHARE` 屏障留待下一片，XEP-0133、C2S 與工作器的 actor 仍由呼叫端傳入 |
 | S85 資料庫角色分權：管理員 actor 綁定第二片（G） | 把邀請、審核、runtime 設定、手動對帳、帳號狀態、憑證撤銷與上傳死信重試的 capability 綁定到呼叫端的 REST API session bearer，5 個管理員 `SHARE` 屏障改為私有 | migration 0237 刪除舊簽章並重建，grant reconciliation 授予新簽章並收回屏障的 runtime 權限，全部節點一起升級；帳號擁有者的 REST 操作仍以摘要授權，XEP-0133、C2S 與工作器的 actor 仍由呼叫端傳入 |
 | S86 資料庫角色分權：帳號擁有者 actor 綁定（G） | 把改密、復原世代、passkey、OMEMO 復原與 session hold 的 capability 綁定到呼叫端的 REST API session bearer，runtime 角色不在語句日誌記錄綁定參數 | migration 0238 刪除舊簽章並重建，grant reconciliation 授予新簽章，全部節點一起升級後執行一次角色 reconciliation；XEP-0133、C2S 與工作器的 actor 仍由呼叫端傳入 |
+| S87 資料庫角色分權：認證授權隔離與串流憑證（G） | 把 API session、FAST token 與 SCRAM 升級的發出改為消費獨立 `northstar_auth` 登入的一次性授權，串流改密移到該登入，XEP-0133 指令 session 綁定該登入發給串流的憑證 | migration 0239、0240 刪除舊簽章並重建，營運先建立 `northstar_auth` 角色與 `auth_database_url`，全部節點一起停機升級後執行角色與授權 reconciliation；C2S 的其他操作與工作器的 actor 仍由呼叫端傳入 |
 
 與其他計劃的關係：模組化執行計劃的 C1（PubSub）與 C2（MAM）是語義上的重構，在對應上下文搬進新 crate 後於新
 結構中進行；D1 由 S18 與 S30 吸收；R1–R3 不受影響。

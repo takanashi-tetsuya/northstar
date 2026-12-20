@@ -3701,6 +3701,16 @@ S86 接著 S85 處理帳號擁有者自己的 REST 操作，並處理 bearer 以
 | --- | --- |
 | WP-973 | migration 0238：刪除並重建 `northstar_user_change_password_api`、`northstar_user_consume_recovery_generation`、`northstar_passkey_challenge`、`northstar_passkey_register`、`northstar_passkey_remove`、`northstar_api_session_hold`、`northstar_omemo_recovery_prepare`、`northstar_omemo_recovery_seal`、`northstar_omemo_recovery_consume`、`northstar_omemo_recovery_revoke`，在原本收摘要的位置改收 bearer（64 個英數字元，否則回原本的拒絕值），在函式內以 SHA-256 雜湊；列鎖與鎖順序不變，passkey 登入挑戰仍不帶 bearer，註冊挑戰仍儲存摘要供 `northstar_passkey_consume` 比對。Rust 的 `hold_api_session`、改密、passkey 與 OMEMO 復原改傳 bearer，`PasskeyCeremony::Registration` 改帶 bearer（Debug 不輸出）。角色授權腳本與初始化腳本在 `RESET ALL` 後為 runtime 角色設 `log_parameter_max_length=0`、`log_parameter_max_length_on_error=0`，權限不足（控制角色不是 superuser）時改為 `WARNING`；runtime 啟動的目錄 attestation、角色稽核與授權前置檢查接受 runtime 角色恰好帶這兩項或沒有設定。角色 CI 驗證 runtime 連線的兩個值為 0、runtime 不能自行調高，並以非 superuser 的控制角色執行同一段設定確認只發警告、不留部分設定。db-it 新增 `operations::owner_session_binding` 兩個測試：十個 capability 對偽 bearer、寫成 bearer 的摘要、截短的 bearer、他人的 bearer、交叉帳號、過期 session 與停用帳號都拒絕，本人的 bearer 都通過；三個 capability 與並發登出互相等待或被拒 |
 
+### 5.83 S87 盤點：認證授權隔離與串流憑證（migration 0239–0240）
+
+S87 處理 S86 之後發現的缺口：在「runtime 帳號可執行任意 SQL」的威脅模型下，runtime 仍能不經資料庫可驗證的證明就建立任何帳號的 API session（0174，token 摘要由呼叫端選擇）、寫入 FAST token（0173）、只憑帳號 id 與 generation 改寫任何帳號的密碼與 SCRAM 驗證值（0108 的 `northstar_user_change_password_stream`），或在登入時換掉 SCRAM 驗證值（0108 的 `northstar_user_apply_login`），所以 0236–0238 的 bearer 綁定只多了一個留下稽核列的步驟。設計見[認證授權連線池與串流憑證設計](auth-authority.zh-TW.md)。使用者授權由 Claude（雲端工作階段）盤點並直接推送 dev。
+
+| WP | 內容 |
+| --- | --- |
+| WP-974 | 文件先如實寫出四條發憑證路徑與 0236–0238 實際提供的保證，再推送設計文件：逐一判定每個發出或改變認證材料的 capability，並評估由資料庫驗證 SCRAM 證明（可行，但 PLAIN、FAST、passkey 與 REST 密碼登入仍靠授權，列為後續）。migration 0239 新增 `northstar_auth` 登入（沒有任何關聯權限，連線上限 16，伺服器以 `AUTH_DATABASE_URL_FILE` 另開每節點最多 4 條連線並在啟動時驗證）與 manifest 的 `auth` 分區：`northstar_auth_grant_issue` 發出綁定用途、帳號、generation 與材料 SHA-256 的一次性授權（60 秒，每帳號最多 64 張，不取 `users` 列鎖、沒有外鍵），`northstar_api_session_create`、`northstar_fast_issue` 與 `northstar_user_apply_login` 刪除舊簽章，寫入前先在同一陳述式內刪除並核對相符的授權；`northstar_user_change_password_stream` 沒有生產呼叫端，整個移到 `auth` 分區。migration 0240 新增 `stream_credentials`：資源綁定或 XEP-0198 恢復後由 auth 連線池記錄隨機憑證的摘要，以 `deployment_session_leases` 的租約為主鍵並串聯刪除；憑證只在租約存在且未過期、連線與 full JID 不變、帳號啟用且 generation 不變時有效，斷線時 runtime 只能刪除。`northstar_admin_command_create_session` 要求該憑證並記下租約與摘要，`northstar_admin_command_lock_claim` 改為私有 definer，在憑證失效時拒絕 claim 並對租約與憑證列加共享鎖。角色 CI 證明 runtime 不能發授權、建立 session、發 FAST token、改密，也不能發出或讀取串流憑證；db-it 測試偽造、他人、過期、改密、停用與並發斷線 |
+
+本片之後，只有 SQL 權限的 runtime 取不到能登入的憑證，XEP-0133 的指令 session 也要求活的串流憑證；持有 auth 連線 URL 的攻擊者不在此邊界內，與 `northstar_commands` 相同。C2S 的其他操作與內部工作器的 actor 仍由呼叫端提供；帳號註冊在註冊關閉時仍可由 runtime 建立（只能是一般帳號），見 `ARCH-DB-ROLE`。
+
 ## 6. 委派與驗收協議
 
 角色：**架構負責人**撰寫 WP 規格、執行全部驗證並審閱差異；**程式修改**由 Antigravity CLI（`agy`）執行，S8–S13 改由 Codex CLI 執行（第 8 點），S14 起回到 agy（第 9 點），S31 的 WP-483 起 agy 額度用盡，再改由 Codex CLI 執行（第 10 點）。

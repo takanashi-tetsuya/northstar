@@ -1105,10 +1105,13 @@ async fn held_source_retraction_preserves_raw_evidence_and_survives_retention() 
         client_message_id: raw_first.2.clone(),
         body_text: "reporter supplied evidence".to_owned(),
     }];
+    // Migration 0246: the reporter files with its own live API session.
+    let exact_bearer = crate::support::issue_fixture_session(pool, exact.id).await;
     let mut report = pool.begin().await.unwrap();
     create_report_in_tx(
         &mut report,
         exact.id,
+        &exact_bearer,
         &fixture.source,
         "spam",
         "before source retraction",
@@ -1279,6 +1282,7 @@ async fn held_source_retraction_preserves_raw_evidence_and_survives_retention() 
         create_report_in_tx(
             &mut report,
             exact.id,
+            &exact_bearer,
             &fixture.source,
             "spam",
             "after source retraction",

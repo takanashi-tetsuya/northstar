@@ -1761,6 +1761,13 @@ signatures, so its MIX changes fail with `42883`; upgrade every node together.
 Federated MIX requests carry no credential and keep working for actors of
 other domains; without a recorded hosted domain every MIX change is refused.
 
+[Migration `0246`](../migrations/0246_abuse_report_bearer_binding.sql) binds
+abuse report and appeal creation to the reporter's own REST bearer and takes
+the runtime's `EXECUTE` away from two report row locks that only legal holds
+call. Run exact grant reconciliation right after it. An older node calls the
+dropped signatures, so its `POST /api/v1/reports` and appeal requests fail with
+`42883`; upgrade every node together.
+
 The runtime sends API session bearers to PostgreSQL as statement parameters
 (migrations `0236`–`0238`). PostgreSQL does not log parameters unless statement
 logging is on, but `log_min_duration_statement`,

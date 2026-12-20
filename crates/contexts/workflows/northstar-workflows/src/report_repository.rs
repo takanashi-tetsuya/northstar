@@ -189,6 +189,7 @@ impl ReportRepository for PostgresReportRepository {
             let result = northstar_operations_postgres::reports::create_report_in_tx(
                 &mut tx,
                 command.admission.authority.user_id,
+                command.admission.authority.session_token,
                 &content.reported_jid,
                 content.category,
                 content.description,
@@ -252,6 +253,7 @@ impl ReportRepository for PostgresReportRepository {
                 &mut tx,
                 command.report_id,
                 command.admission.authority.user_id,
+                command.admission.authority.session_token,
                 reason,
                 Some(lease.request_id),
             )

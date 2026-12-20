@@ -86,6 +86,10 @@ async fn report_evidence_is_owned_peer_bound_atomic_and_moderation_is_serialized
         .await
         .unwrap();
     }
+    // Migration 0246: the reporter files and appeals with its own bearer.
+    let reporter_session = northstar_auth_postgres::users::create_api_session(&pool, reporter, 1)
+        .await
+        .unwrap();
     let admin_a_session = northstar_auth_postgres::users::create_api_session(&pool, admin_a, 1)
         .await
         .unwrap();
@@ -100,6 +104,7 @@ async fn report_evidence_is_owned_peer_bound_atomic_and_moderation_is_serialized
     let report = create_report(
         &pool,
         reporter,
+        &reporter_session,
         "peer@example.test",
         "spam",
         "description",
@@ -134,6 +139,7 @@ async fn report_evidence_is_owned_peer_bound_atomic_and_moderation_is_serialized
         create_report(
             &pool,
             reporter,
+            &reporter_session,
             "peer@example.test",
             "spam",
             "",
@@ -177,6 +183,7 @@ async fn report_evidence_is_owned_peer_bound_atomic_and_moderation_is_serialized
         &pool,
         report,
         reporter,
+        &reporter_session,
         "This is a sufficiently long appeal reason.",
     )
     .await
@@ -186,6 +193,7 @@ async fn report_evidence_is_owned_peer_bound_atomic_and_moderation_is_serialized
             &pool,
             report,
             reporter,
+            &reporter_session,
             "This is another sufficiently long appeal reason."
         )
         .await,
@@ -383,6 +391,7 @@ async fn report_and_appeal_transactions_are_idempotent_pow_atomic_and_serialized
     let first_report = create_report_in_tx(
         &mut tx,
         reporter,
+        &session,
         "peer@example.test",
         "spam",
         "first report",
@@ -485,6 +494,7 @@ async fn report_and_appeal_transactions_are_idempotent_pow_atomic_and_serialized
     let _ = create_report_in_tx(
         &mut crashed_tx,
         reporter,
+        &session,
         "peer@example.test",
         "spam",
         "rolled back",
@@ -531,6 +541,7 @@ async fn report_and_appeal_transactions_are_idempotent_pow_atomic_and_serialized
     let retried_report = create_report_in_tx(
         &mut retry_tx,
         reporter,
+        &session,
         "peer@example.test",
         "spam",
         "committed retry",
@@ -726,6 +737,7 @@ async fn report_and_appeal_transactions_are_idempotent_pow_atomic_and_serialized
                     &mut tx,
                     first_report,
                     reporter,
+                    &session,
                     "This is a sufficiently long concurrent appeal reason.",
                     Some(lease.request_id),
                 )

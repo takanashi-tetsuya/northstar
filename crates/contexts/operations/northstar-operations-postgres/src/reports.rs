@@ -231,6 +231,7 @@ pub async fn revoke_invitation_in_tx(
 pub async fn create_report(
     pool: &PgPool,
     reporter_id: Uuid,
+    session_token: &str,
     reported_jid: &str,
     category: &str,
     description: &str,
@@ -243,6 +244,7 @@ pub async fn create_report(
     let id = create_report_in_tx(
         &mut tx,
         reporter_id,
+        session_token,
         reported_jid,
         category,
         description,
@@ -276,6 +278,7 @@ const VISIBLE_REPORT_EVIDENCE: &str =
 pub async fn create_report_in_tx(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     reporter_id: Uuid,
+    session_token: &str,
     reported_jid: &str,
     category: &str,
     description: &str,
@@ -390,7 +393,9 @@ pub async fn create_report_in_tx(
     // derives the digest, client message id, timestamp, encryption flag and
     // evidence source from that row and writes the report, its evidence in
     // this order and the audit row. The sender and body come from the stanza
-    // parsed above.
+    // parsed above. Migration 0246 also requires the reporter's own live API
+    // session bearer; the REST admission has already checked it, so a refusal
+    // here means the session ended within this request.
     let id = Uuid::new_v4();
     let archive_ids = snapshots.iter().map(|item| item.0).collect::<Vec<_>>();
     let sender_jids = snapshots
@@ -399,7 +404,7 @@ pub async fn create_report_in_tx(
         .collect::<Vec<_>>();
     let bodies = snapshots.into_iter().map(|item| item.2).collect::<Vec<_>>();
     let created: Option<bool> =
-        sqlx::query_scalar("SELECT northstar_abuse_report_create($1,$2,$3,$4,$5,$6,$7,$8,$9)")
+        sqlx::query_scalar("SELECT northstar_abuse_report_create($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)")
             .bind(reporter_id)
             .bind(id)
             .bind(reported_jid)
@@ -409,6 +414,7 @@ pub async fn create_report_in_tx(
             .bind(&sender_jids)
             .bind(&bodies)
             .bind(request_id)
+            .bind(session_token)
             .fetch_one(&mut **tx)
             .await
             .map_err(|error| ReportCreateError::Internal(error.into()))?;
@@ -470,13 +476,22 @@ pub async fn create_appeal(
     pool: &PgPool,
     report_id: Uuid,
     appellant_id: Uuid,
+    session_token: &str,
     reason: &str,
 ) -> std::result::Result<Uuid, AppealCreateError> {
     let mut tx = pool
         .begin()
         .await
         .map_err(|error| AppealCreateError::Internal(error.into()))?;
-    let id = create_appeal_in_tx(&mut tx, report_id, appellant_id, reason, None).await?;
+    let id = create_appeal_in_tx(
+        &mut tx,
+        report_id,
+        appellant_id,
+        session_token,
+        reason,
+        None,
+    )
+    .await?;
     tx.commit()
         .await
         .map_err(|error| AppealCreateError::Internal(error.into()))?;
@@ -487,20 +502,23 @@ pub async fn create_appeal_in_tx(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     report_id: Uuid,
     appellant_id: Uuid,
+    session_token: &str,
     reason: &str,
     request_id: Option<Uuid>,
 ) -> std::result::Result<Uuid, AppealCreateError> {
     // Migration 0208: the capability checks the enabled appellant, locks the
     // report, requires a resolved report filed by the appellant with no
-    // appeal yet, and writes the appeal with its audit row.
+    // appeal yet, and writes the appeal with its audit row. Migration 0246:
+    // the appellant presents its own live API session bearer.
     let id = Uuid::new_v4();
     let created: Option<bool> =
-        sqlx::query_scalar("SELECT northstar_abuse_appeal_create($1,$2,$3,$4,$5)")
+        sqlx::query_scalar("SELECT northstar_abuse_appeal_create($1,$2,$3,$4,$5,$6)")
             .bind(report_id)
             .bind(appellant_id)
             .bind(id)
             .bind(reason)
             .bind(request_id)
+            .bind(session_token)
             .fetch_one(&mut **tx)
             .await
             .map_err(|error| AppealCreateError::Internal(error.into()))?;

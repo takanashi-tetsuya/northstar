@@ -794,6 +794,14 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   migrator, so a hosted account can no longer be passed off as remote. A
   lease renewal no longer waits for a running XEP-0133 command. Reconcile
   exact grants right after the migration and upgrade every node together.
+- Bind abuse report and appeal creation to the reporter's REST bearer
+  (migration 0246). Both are reached only from REST, but `0236`-`0238` left
+  them out, so runtime SQL could file a report or an appeal for any enabled
+  account. They now need the reporter's own live API session, checked with
+  the same helper as the other REST capabilities. The two report row locks
+  that only legal holds call are private now. The two capabilities drop their
+  old signatures, so reconcile exact grants right after the migration and
+  upgrade every node together.
 - Bind C2S MIX actors to stream credentials (migration 0245). A channel,
   access-list, invitation, participant, nickname, preference, subscription or
   retraction change by an actor of the hosted domain needs a live stream

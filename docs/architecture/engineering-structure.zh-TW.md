@@ -3759,7 +3759,17 @@ S92 是[認證授權設計](auth-authority.zh-TW.md)第 11 章的第 4 片。盤
 | --- | --- |
 | WP-981 | migration 0245 以 `DROP FUNCTION` 移除 18 個舊簽章（頻道 7 個、參與者 6 個、撤回 1 個、MIX-PAM 4 個），以相同本體加上尾端的 `presented_credential text` 重建，在原本的參數檢查之後核對憑證：帶 actor JID 的 13 個呼叫 0244 的 `northstar_stream_jid_require`（本機網域要該 bare JID 的存活串流，其他網域不得帶憑證）；偏好與訂閱呼叫新的私有函式 `northstar_mix_participant_require`，以參與者的 JID 核對；MIX-PAM 的開始加入、開始離開與本地加入呼叫新的私有函式 `northstar_stream_account_require`，要求該帳號的存活串流、有 requester 時 bare JID 也要相符。拒絕以 `42501` 中止整個交易。訊息與 presence 的扇出、遞送、事件儲存、衍生投影、帳號刪除的凍結、邀請消費、MUC 鏡像配對、PAM 完成與回滾、工作器與鎖不綁定（設計 11.3）。Rust 以 room-core 的 `MixActorCredential`（即 MUC 的憑證型別，`Debug` 只印遮蔽內容、不實作 `Serialize`）往下傳：`MixRepository` 與 `MixAdministrationRepository` 的變更方法加上尾端參數，加入、MIX-PAM、撤回、存取清單與邀請的請求結構加上 `actor_credential` 欄位；`MixSession::mix_actor_credential` 向 `ProtocolSession` 取憑證，`try_mix_iq` 只在 `set` 時取、`try_mix_message` 只在撤回時取，一般訊息完全不經過；聯邦路徑傳 `None`。db-it 新增 `room::mix_actor_binding` 三個測試（偽造、別的帳號、沒有憑證、過期租約、斷線、改密、停用；同帳號的另一個串流；擁有者的串流不能替別人加入、離開或改訂閱；遠端 actor 帶憑證被拒；MIX-PAM 以同帳號但不同 bare JID 的串流被拒），既有 MIX 測試記錄一個沒有 fixture 使用的本機網域，讓 `example.test` 的 actor 以遠端身分不帶憑證，帶 MIX-PAM 加入的測試改記錄實際網域並發真的串流憑證；角色 CI 證明 runtime 只帶 JID、帶偽造或別的 bare JID 的憑證、遠端 actor 帶憑證、MIX-PAM 不帶憑證或替別的 bare JID 加入都被拒，證明過的本機 actor 能建立與銷毀頻道，2 個私有輔助函式不能執行 |
 
-本片之後，只有 SQL 權限的 runtime 不能再以本機網域的 JID 建立、設定或銷毀 MIX 頻道、改存取清單、發邀請、加入、離開、改暱稱或撤回訊息，不能替別的參與者改偏好與訂閱，也不能替別的帳號開始 MIX-PAM 加入或離開。0214 的 `no_account` 分支對本機 actor 已不會發生（有憑證就表示帳號存在且未停用），保留作為防禦。仍未涵蓋：本機網域的子網域被視為遠端；聯邦進來的 actor 仍採信 S2S 層（11.5）。檢舉與申訴建立依 11.10 在下一片改綁 REST bearer。
+本片之後，只有 SQL 權限的 runtime 不能再以本機網域的 JID 建立、設定或銷毀 MIX 頻道、改存取清單、發邀請、加入、離開、改暱稱或撤回訊息，不能替別的參與者改偏好與訂閱，也不能替別的帳號開始 MIX-PAM 加入或離開。0214 的 `no_account` 分支對本機 actor 已不會發生（有憑證就表示帳號存在且未停用），保留作為防禦。仍未涵蓋：本機網域的子網域被視為遠端；聯邦進來的 actor 仍採信 S2S 層（11.5）。檢舉與申訴建立依 11.10 在下一片改綁 REST bearer（見 5.89）。
+
+### 5.89 S93 盤點：檢舉與申訴建立綁定 REST bearer（migration 0246）
+
+S93 是[認證授權設計](auth-authority.zh-TW.md)第 11 章的第 5 片，也是最後一片。盤點更正：`northstar_abuse_report_create` 與 `northstar_abuse_appeal_create`（0208）沒有 C2S 入口（Northstar 沒有實作 XEP-0377），只從 REST 的 `POST /api/v1/reports` 與申訴路由進入；0236–0238 把其他 REST capability 綁到呼叫端的 bearer 時漏掉了這兩個，函式只確認傳入的 UUID 是啟用中的帳號，KNOWN_ISSUES 把它列在 C2S 是誤植。`northstar_abuse_report_evidence_lock_record` 與 `northstar_abuse_report_key_share` 在 manifest 仍屬 runtime，但 runtime 沒有呼叫端，只有 legal hold 的 capability 在 SQL 內呼叫。使用者授權由 Claude（雲端工作階段）實作並直接推送 dev。
+
+| WP | 內容 |
+| --- | --- |
+| WP-982 | migration 0246 以 `DROP FUNCTION` 移除兩個舊簽章，以相同本體加上尾端的 `presented_bearer text` 重建，把啟用帳號的檢查換成 0236 的私有函式 `northstar_api_session_bind_actor(actor, bearer, FALSE)`：以 `FOR KEY SHARE` 鎖住啟用中的帳號、以 `FOR SHARE` 鎖住 bearer 的 SHA-256 對得上的未過期 session，兩把鎖持有到交易結束；REST 交易在准入時已取同樣的鎖，所以鎖順序不變。沒帶 bearer、偽造、別的帳號的 bearer、過期或已撤銷的 session 都回 `FALSE`，和帳號停用時一樣。兩個列鎖函式在 manifest 改為 `private`，grant reconciliation 收回 runtime 的 `EXECUTE`，本體不變。Rust 的 `create_report_in_tx`、`create_appeal_in_tx`（與測試用的同名包裝）加上 `session_token` 參數，報告與申訴的 workflow 傳入准入時的 `authority.session_token`；bearer 只當 SQL 參數，不進日誌。db-it 新增 `abuse::report_capabilities::abuse_reports_and_appeals_need_the_actors_own_api_session`（沒帶、偽造、別的帳號、過期與刪除的 session 都不寫入，本人的 bearer 照常建立），既有的檢舉、保全與 MIX 撤回測試改帶檢舉者的 bearer。角色 CI 證明舊簽章已不存在、runtime 只帶帳號 UUID 或帶不屬於該帳號的 bearer 時檔案不會建立，而本人的 bearer 能建立檢舉與申訴，並證明兩個列鎖函式 runtime 不能執行。靜態檢查新增 0246 的 manifest、版本與角色界線門禁。 |
+
+本片之後，只有 SQL 權限的 runtime 不能再以任何帳號的名義建立檢舉或申訴，除非它持有該帳號仍有效的 bearer；第 11 章列出的 C2S 與 REST 使用者操作都已綁定證明。仍未涵蓋：證據的寄件者與內文快照、證據是否屬於被檢舉的 JID 仍由 runtime 從封存 stanza 解析（0208）；將來加入 XEP-0377 時，C2S 入口改用串流憑證；S2S 與元件進來的 actor 仍採信 S2S 層（11.5）。
 
 ## 6. 委派與驗收協議
 

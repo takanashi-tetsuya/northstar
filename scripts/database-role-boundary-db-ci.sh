@@ -6902,7 +6902,9 @@ SELECT pg_catalog.count(*)=11
          = (routine.proname NOT IN ('northstar_abuse_moderation_purge_eligible',
                                     'northstar_abuse_report_identity_lock',
                                     'northstar_abuse_report_identity_rewrite',
-                                    'northstar_abuse_report_evidence_lock_table_share'))
+                                    'northstar_abuse_report_evidence_lock_table_share',
+                                    'northstar_abuse_report_evidence_lock_record',
+                                    'northstar_abuse_report_key_share'))
      AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_auth',routine.oid,'EXECUTE')
@@ -6922,8 +6924,8 @@ SELECT pg_catalog.count(*)=11
                                        'public.abuse_appeals']) relation)
   FROM pg_catalog.pg_proc routine
  WHERE routine.oid IN (
-   'public.northstar_abuse_report_create(uuid,uuid,text,text,text,uuid[],text[],text[],uuid)'::pg_catalog.regprocedure,
-   'public.northstar_abuse_appeal_create(uuid,uuid,uuid,text,uuid)'::pg_catalog.regprocedure,
+   'public.northstar_abuse_report_create(uuid,uuid,text,text,text,uuid[],text[],text[],uuid,text)'::pg_catalog.regprocedure,
+   'public.northstar_abuse_appeal_create(uuid,uuid,uuid,text,uuid,text)'::pg_catalog.regprocedure,
    'public.northstar_abuse_moderation_update(text,uuid,uuid,text,text,uuid,text)'::pg_catalog.regprocedure,
    'public.northstar_abuse_moderation_purge_eligible(uuid,int8)'::pg_catalog.regprocedure,
    'public.northstar_abuse_moderation_purge_candidates(int8,int8)'::pg_catalog.regprocedure,
@@ -6971,10 +6973,10 @@ expect_insufficient_privilege "$runtime_role" "$runtime_password" \
 abuse_report_walk_ok=$(psql_as "$runtime_role" "$runtime_password" \
   --quiet --tuples-only --no-align <<'PSQL'
 BEGIN;
-SELECT public.northstar_abuse_report_create('00000000-0000-0000-0000-000000000012','00000000-0000-0000-0000-000000000208','peer@ci.northstar.invalid','spam','',ARRAY['00000000-0000-0000-0000-000000000209']::uuid[],ARRAY['peer@ci.northstar.invalid/ci'],ARRAY['body'],NULL) IS FALSE
-   AND public.northstar_abuse_report_create('00000000-0000-0000-0000-000000000012','00000000-0000-0000-0000-000000000208','peer@ci.northstar.invalid','bogus','',ARRAY['00000000-0000-0000-0000-000000000209']::uuid[],ARRAY['peer@ci.northstar.invalid/ci'],ARRAY['body'],NULL) IS NULL;
-SELECT public.northstar_abuse_appeal_create('00000000-0000-0000-0000-000000000208','00000000-0000-0000-0000-000000000012','00000000-0000-0000-0000-000000000210','A reason that is long enough.',NULL) IS FALSE
-   AND public.northstar_abuse_appeal_create('00000000-0000-0000-0000-000000000208','00000000-0000-0000-0000-000000000012','00000000-0000-0000-0000-000000000210','short',NULL) IS NULL;
+SELECT public.northstar_abuse_report_create('00000000-0000-0000-0000-000000000012','00000000-0000-0000-0000-000000000208','peer@ci.northstar.invalid','spam','',ARRAY['00000000-0000-0000-0000-000000000209']::uuid[],ARRAY['peer@ci.northstar.invalid/ci'],ARRAY['body'],NULL,repeat('R',64)) IS FALSE
+   AND public.northstar_abuse_report_create('00000000-0000-0000-0000-000000000012','00000000-0000-0000-0000-000000000208','peer@ci.northstar.invalid','bogus','',ARRAY['00000000-0000-0000-0000-000000000209']::uuid[],ARRAY['peer@ci.northstar.invalid/ci'],ARRAY['body'],NULL,repeat('R',64)) IS NULL;
+SELECT public.northstar_abuse_appeal_create('00000000-0000-0000-0000-000000000208','00000000-0000-0000-0000-000000000012','00000000-0000-0000-0000-000000000210','A reason that is long enough.',NULL,repeat('R',64)) IS FALSE
+   AND public.northstar_abuse_appeal_create('00000000-0000-0000-0000-000000000208','00000000-0000-0000-0000-000000000012','00000000-0000-0000-0000-000000000210','short',NULL,repeat('R',64)) IS NULL;
 SELECT (SELECT outcome FROM public.northstar_abuse_moderation_update('report','00000000-0000-0000-0000-000000000208','00000000-0000-0000-0000-000000000012','reviewing','',NULL,repeat('R',64)))='not_found'
    AND NOT EXISTS (SELECT 1 FROM public.northstar_abuse_moderation_update('report','00000000-0000-0000-0000-000000000208','00000000-0000-0000-0000-000000000211','reviewing','',NULL,repeat('R',64)));
 SELECT pg_catalog.count(*)=1 FROM public.audit_log
@@ -6984,13 +6986,19 @@ SELECT public.northstar_abuse_moderation_purge_delete(0,ARRAY[]::uuid[])=0
    AND public.northstar_abuse_moderation_purge_delete(0,ARRAY[NULL]::uuid[]) IS NULL
    AND (SELECT pg_catalog.count(*) FROM public.northstar_abuse_moderation_purge_candidates(-1,1))=0;
 SELECT pg_catalog.count(*)>=0 FROM public.northstar_abuse_moderation_purge_candidates(0,1);
-SELECT (SELECT pg_catalog.count(*) FROM public.northstar_abuse_report_evidence_lock_record('00000000-0000-0000-0000-000000000209'))=0
-   AND (SELECT pg_catalog.count(*) FROM public.northstar_abuse_report_key_share('00000000-0000-0000-0000-000000000208'))=0;
 ROLLBACK;
 PSQL
 )
-[[ "$abuse_report_walk_ok" == $'t\nt\nt\nt\nt\nt\nt' ]] \
+[[ "$abuse_report_walk_ok" == $'t\nt\nt\nt\nt\nt' ]] \
   || fail "0208 runtime abuse report capabilities misbehaved: $abuse_report_walk_ok"
+# Migration 0246: only the legal hold capabilities call the report row
+# barriers, inside SQL.
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime abuse report evidence row barrier' \
+  "SELECT * FROM public.northstar_abuse_report_evidence_lock_record('00000000-0000-0000-0000-000000000209')"
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime abuse report row barrier' \
+  "SELECT * FROM public.northstar_abuse_report_key_share('00000000-0000-0000-0000-000000000208')"
 # Migration 0209: runtime keeps SELECT on user_retention_policies, legal_holds
 # and the six legal hold target tables and writes them only through two
 # pinned capabilities.  Every probe runs as runtime inside BEGIN ... ROLLBACK.
@@ -10154,6 +10162,77 @@ for mix_actor_helper in \
     "runtime private MIX actor helper $mix_actor_helper" \
     "SELECT $mix_actor_helper"
 done
+
+# Migration 0246 (report and appeal actors): the runtime with only an account
+# id files nothing. A report or an appeal needs the actor's own live API
+# session bearer; no bearer, a forged one, another account's or an expired
+# session is refused, and the caller-trusted signatures are gone. The control
+# role seeds a reporter (bearer 64 'P', plus an expired session with 64 'E'),
+# an administrator (64 'Q') and one archive row; the walk rolls back and the
+# fixture is removed after it.
+control_psql --dbname="$database_name" --quiet <<'PSQL' >/dev/null
+INSERT INTO public.users(id,username,password_hash,is_admin) VALUES
+  ('00000000-0000-0000-0000-00000000a246','role-ci-reporter-0246','invalid',FALSE),
+  ('00000000-0000-0000-0000-00000000b246','role-ci-moderator-0246','invalid',TRUE);
+INSERT INTO public.api_sessions(id,user_id,token_hash,expires_at) VALUES
+  ('00000000-0000-0000-0000-00000000c246','00000000-0000-0000-0000-00000000a246',
+   pg_catalog.sha256(pg_catalog.convert_to(repeat('P',64),'UTF8')),
+   clock_timestamp()+INTERVAL '1 hour'),
+  ('00000000-0000-0000-0000-00000000d246','00000000-0000-0000-0000-00000000a246',
+   pg_catalog.sha256(pg_catalog.convert_to(repeat('E',64),'UTF8')),
+   clock_timestamp()-INTERVAL '1 second'),
+  ('00000000-0000-0000-0000-00000000e246','00000000-0000-0000-0000-00000000b246',
+   pg_catalog.sha256(pg_catalog.convert_to(repeat('Q',64),'UTF8')),
+   clock_timestamp()+INTERVAL '1 hour');
+INSERT INTO public.message_archive(id,owner_id,peer_jid,peer_full_jid,stanza,encrypted)
+VALUES ('00000000-0000-4000-8000-00000000f246','00000000-0000-0000-0000-00000000a246',
+        'peer@ci.northstar.invalid','peer@ci.northstar.invalid/ci','<message/>',FALSE);
+PSQL
+abuse_report_bearer_signatures_ok=$(control_psql --dbname="$database_name" \
+  --tuples-only --no-align <<'PSQL'
+SELECT pg_catalog.to_regprocedure('public.northstar_abuse_report_create(uuid,uuid,text,text,text,uuid[],text[],text[],uuid)') IS NULL
+   AND pg_catalog.to_regprocedure('public.northstar_abuse_appeal_create(uuid,uuid,uuid,text,uuid)') IS NULL;
+PSQL
+)
+[[ "$abuse_report_bearer_signatures_ok" == 't' ]] \
+  || fail '0246 left a caller-trusted report or appeal signature'
+abuse_report_bearer_walk_ok=$(psql_as "$runtime_role" "$runtime_password" \
+  --quiet --tuples-only --no-align <<'PSQL'
+BEGIN;
+SELECT pg_catalog.bool_and(public.northstar_abuse_report_create(
+         '00000000-0000-0000-0000-00000000a246','00000000-0000-0000-0000-000000001246',
+         'peer@ci.northstar.invalid','spam','',
+         ARRAY['00000000-0000-4000-8000-00000000f246']::uuid[],
+         ARRAY['peer@ci.northstar.invalid/ci'],ARRAY['body'],NULL,bearer) IS FALSE)
+  FROM pg_catalog.unnest(ARRAY[NULL,repeat('F',64),repeat('Q',64),repeat('E',64)]) bearer;
+SELECT public.northstar_abuse_report_create(
+         '00000000-0000-0000-0000-00000000a246','00000000-0000-0000-0000-000000001246',
+         'peer@ci.northstar.invalid','spam','',
+         ARRAY['00000000-0000-4000-8000-00000000f246']::uuid[],
+         ARRAY['peer@ci.northstar.invalid/ci'],ARRAY['body'],NULL,repeat('P',64));
+SELECT (SELECT outcome FROM public.northstar_abuse_moderation_update('report',
+          '00000000-0000-0000-0000-000000001246','00000000-0000-0000-0000-00000000b246',
+          'closed','handled',NULL,repeat('Q',64)))='updated';
+SELECT pg_catalog.bool_and(public.northstar_abuse_appeal_create(
+         '00000000-0000-0000-0000-000000001246','00000000-0000-0000-0000-00000000a246',
+         '00000000-0000-0000-0000-000000002246','A reason that is long enough.',NULL,bearer) IS FALSE)
+  FROM pg_catalog.unnest(ARRAY[NULL,repeat('F',64),repeat('Q',64),repeat('E',64)]) bearer;
+SELECT public.northstar_abuse_appeal_create(
+         '00000000-0000-0000-0000-000000001246','00000000-0000-0000-0000-00000000a246',
+         '00000000-0000-0000-0000-000000002246','A reason that is long enough.',NULL,repeat('P',64));
+ROLLBACK;
+PSQL
+)
+[[ "$abuse_report_bearer_walk_ok" == $'t\nt\nt\nt\nt' ]] \
+  || fail "0246 runtime report and appeal capabilities trusted an unproven actor or refused a proven one: $abuse_report_bearer_walk_ok"
+control_psql --dbname="$database_name" --quiet <<'PSQL' >/dev/null
+DELETE FROM public.message_archive WHERE id='00000000-0000-4000-8000-00000000f246';
+DELETE FROM public.api_sessions
+ WHERE id IN ('00000000-0000-0000-0000-00000000c246','00000000-0000-0000-0000-00000000d246',
+              '00000000-0000-0000-0000-00000000e246');
+DELETE FROM public.users
+ WHERE id IN ('00000000-0000-0000-0000-00000000a246','00000000-0000-0000-0000-00000000b246');
+PSQL
 
 # Migration 0234: runtime keeps SELECT on the MIX-PAM operation journal and
 # updates or row-locks it only through eleven pinned capabilities.

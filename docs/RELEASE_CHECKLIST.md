@@ -519,6 +519,10 @@ and Docker artifacts and their provenance. They do not repeat source CI.
   which binds C2S MIX changes to the actor's stream credential and drops the
   18 old signatures; reconcile exact grants right after it and upgrade every
   node together.
+- [ ] Apply [migration `0246`](../migrations/0246_abuse_report_bearer_binding.sql),
+  which binds abuse report and appeal creation to the reporter's REST bearer,
+  drops the two old signatures and makes two report row locks private;
+  reconcile exact grants right after it and upgrade every node together.
 - [ ] Apply [migration `0207`](../migrations/0207_pep_subscription_fixes.sql),
   which makes a PEP subscription insert take its node's lock; grants are
   unchanged.

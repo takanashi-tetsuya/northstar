@@ -328,6 +328,7 @@ S34 後（[工程結構藍圖](engineering-structure.zh-TW.md) 5.30）：`Server
 - S90 後（5.86）：C2S 的 MUC 變更只在同一交易內以串流憑證證明 actor 後執行，資料庫依該 actor 的持久 affiliation 與存活角色判斷 XEP-0045 的最低權限；「是否本機帳號」以 migrator 記錄的網域判斷，runtime 不能以遠端名義跳過證明。
 - S91 後（5.87）：PEP 的變更只為帶著該帳號存活串流憑證的擁有者或本地訂閱者執行，PubSub 的變更只為帶著該 bare JID 串流憑證的本機 actor 執行；其他網域的 actor 不帶憑證，本機網域的子網域目前也視為遠端。
 - S92 後（5.88）：MIX 頻道、存取清單、邀請、參與者、暱稱、偏好、訂閱與撤回的變更只為帶著該 bare JID 串流憑證的本機 actor 執行，以參與者 UUID 指定的變更要求該參與者自己的串流，MIX-PAM 成員變更要求該帳號對 requester bare JID 的串流；聯邦進來的請求不帶憑證。
+- S93 後（5.89）：檢舉與申訴的建立只為帶著檢舉者自己有效 REST bearer 的呼叫執行；只被 legal hold 在 SQL 內呼叫的兩個檢舉列鎖改為私有。
 
 ## 5. 遷移順序
 
@@ -406,7 +407,8 @@ S34 後（[工程結構藍圖](engineering-structure.zh-TW.md) 5.30）：`Server
 | S89 資料庫角色分權：註冊的授權與政策（G） | 註冊改為消費 `northstar_auth` 的一次性註冊授權，邀請要求與每小時上限移到只有該登入能改的 `registration_policy`，邀請在資料庫內雜湊 | migration 0242 刪除舊簽章並重建，政策以需要邀請的保守值建立，grant reconciliation 授予新簽章，全部節點一起升級，啟動時由 auth 連線池套用設定；C2S 的其他操作的 actor 仍由呼叫端傳入 |
 | S90 資料庫角色分權：C2S MUC actor 綁定串流憑證（G） | MUC 的 affiliation、設定、主題、角色、撤回、銷毀、建立房間與本地加入要求同一交易內以串流憑證證明的 actor，本機網域由 migrator 記錄，0240 的輔助函式改為 `FOR KEY SHARE` | migration 0243 以 `CREATE OR REPLACE` 改寫、簽章不變，grant reconciliation 授予新的授權函式，全部節點一起升級（舊節點不證明 actor，變更會被拒）；PEP、PubSub、MIX 與檢舉建立的 actor 仍由呼叫端傳入 |
 | S91 資料庫角色分權：C2S PEP 與 PubSub actor 綁定串流憑證（G） | PEP 的擁有者與本地訂閱者、PubSub 的本機 actor 要求自己的串流憑證，其他網域的 actor 不得帶憑證 | migration 0244 移除 24 個舊簽章並以尾端的憑證參數重建，grant reconciliation 授予新簽章，全部節點一起升級（舊節點以舊簽章呼叫會失敗）；MIX 與檢舉建立的 actor 仍由呼叫端傳入 |
-| S92 資料庫角色分權：C2S MIX actor 綁定串流憑證（G） | MIX 的本機 actor、以參與者 UUID 指定的參與者與 MIX-PAM 的帳號要求自己的串流憑證，其他網域的 actor 不得帶憑證 | migration 0245 移除 18 個舊簽章並以尾端的憑證參數重建，grant reconciliation 授予新簽章，全部節點一起升級；檢舉與申訴建立仍採信呼叫端的帳號（下一片改綁 bearer） |
+| S92 資料庫角色分權：C2S MIX actor 綁定串流憑證（G） | MIX 的本機 actor、以參與者 UUID 指定的參與者與 MIX-PAM 的帳號要求自己的串流憑證，其他網域的 actor 不得帶憑證 | migration 0245 移除 18 個舊簽章並以尾端的憑證參數重建，grant reconciliation 授予新簽章，全部節點一起升級；檢舉與申訴建立仍採信呼叫端的帳號（S93 改綁 bearer） |
+| S93 資料庫角色分權：檢舉與申訴建立綁定 REST bearer（G） | 檢舉與申訴的建立要求檢舉者自己的 REST bearer，兩個檢舉列鎖不再授予 runtime | migration 0246 移除兩個舊簽章並以尾端的 bearer 參數重建，grant reconciliation 授予新簽章並收回兩個列鎖，全部節點一起升級；證據快照仍由 runtime 從 stanza 解析 |
 
 與其他計劃的關係：模組化執行計劃的 C1（PubSub）與 C2（MAM）是語義上的重構，在對應上下文搬進新 crate 後於新
 結構中進行；D1 由 S18 與 S30 吸收；R1–R3 不受影響。

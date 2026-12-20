@@ -743,6 +743,16 @@ for capability in northstar_mix_participant_require northstar_stream_account_req
   require_manifest_workload "$capability" private \
     "the MIX actor proofs must stay private: $capability"
 done
+# Migration 0246: the report row barriers only the legal hold capabilities
+# call are private; report and appeal filing stays runtime but bearer-bound.
+for capability in northstar_abuse_report_evidence_lock_record northstar_abuse_report_key_share; do
+  require_manifest_workload "$capability" private \
+    "the abuse report row barriers must stay private: $capability"
+done
+for capability in northstar_abuse_report_create northstar_abuse_appeal_create; do
+  require_manifest_workload "$capability" runtime \
+    "report and appeal filing must stay in the runtime partition: $capability"
+done
 for capability in northstar_admin_command_create_session \
   northstar_admin_command_finish_session northstar_admin_command_complete_immediate_read \
   northstar_admin_command_begin_execution northstar_admin_command_renew_claim \

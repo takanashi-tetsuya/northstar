@@ -2027,8 +2027,10 @@ What is still bound only to a caller-supplied actor or a readable digest after `
   configuration in `0202`, bound to stream credentials by migration `0243`, below;
   MIX roles and participants in `0211`, `0214` and `0220`, bound by migration
   `0245`, below; PEP in `0206` and PubSub owners in `0215` and `0228`, bound by
-  migration `0244`, below; abuse report creation in `0208`)
-  identify the actor the stream authenticated, which the database cannot check.
+  migration `0244`, below) identify the actor the stream authenticated, which the
+  database cannot check. Abuse report and appeal creation in `0208` were listed here
+  too, but they are reached only from REST; migration `0246`, below, binds them to the
+  reporter's bearer.
   Internal workers (API operation claims, point of no return, authorization
   revocation and `northstar_muc_destroy_intent_record`) trust the actor recorded in
   the operation journal, which the caller supplied when it enqueued the operation
@@ -2297,7 +2299,8 @@ never leaves that node; `PubSubActorCredential` has no `Serialize` and prints as
 What this does not cover: a JID of a subdomain such as a MUC or PubSub component counts
 as remote, because only the hosted domain itself is recorded; S2S requests still name a
 remote actor the database cannot check (a later slice); MIX and abuse report creation
-still trust the caller's actor (MIX is bound by `0245`, below).
+still trust the caller's actor (MIX is bound by `0245` and report creation by `0246`,
+below).
 
 [Migration `0245`](../migrations/0245_mix_actor_stream_binding.sql) binds C2S MIX actors
 to stream credentials, the third C2S slice of chapter 11:
@@ -2330,7 +2333,30 @@ for `set` IQs and for retractions, so ordinary MIX messages never wait for it.
 
 What this does not cover: a JID of a subdomain counts as remote, as for `0244`; federated
 MIX actors are still trusted from the S2S layer; abuse report and appeal creation still
-trust the caller's account (a later slice binds them to the REST bearer).
+trust the caller's account (bound to the REST bearer by `0246`, below).
+
+[Migration `0246`](../migrations/0246_abuse_report_bearer_binding.sql) binds abuse report
+and appeal creation to the reporter's REST bearer, the last slice of chapter 11:
+
+- `northstar_abuse_report_create` and `northstar_abuse_appeal_create` (`0208`) are reached
+  only from `POST /api/v1/reports` and its appeals route; Northstar has no XEP-0377, so
+  there is no C2S entry. `0236`–`0238` bound the other REST capabilities to the caller's
+  bearer but left these two out, so runtime SQL could file a report, or appeal a resolved
+  one, for any enabled account.
+- Both drop their old signatures and take the bearer as a last `text` argument. The
+  enabled-account check becomes `northstar_api_session_bind_actor(actor, bearer, FALSE)`
+  (`0236`), which locks the account `FOR KEY SHARE` and the live session matching the
+  bearer's SHA-256 `FOR SHARE` until commit; the REST transaction already holds both, so
+  the lock order is unchanged. No bearer, a forged one, another account's, or an expired
+  or revoked session returns `FALSE`, as a disabled account did.
+- `northstar_abuse_report_evidence_lock_record` and `northstar_abuse_report_key_share`
+  have no runtime caller: only the legal hold capabilities call them inside SQL. The
+  manifest now lists them as `private`, so grant reconciliation withdraws the runtime's
+  `EXECUTE`; their bodies do not change.
+
+What this does not cover: the runtime still parses the archived stanza and checks that
+the evidence belongs to the reported JID (see `0208`); a later XEP-0377 entry would bind
+the reporter to its stream credential instead.
 
 The [authentication authority design](architecture/auth-authority.zh-TW.md) lists every
 capability that issues or changes authentication material and decides, for each, whether

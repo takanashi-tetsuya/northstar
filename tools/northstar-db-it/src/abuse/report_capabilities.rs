@@ -58,14 +58,38 @@ async fn create_report(
     senders: &[&str],
     bodies: &[&str],
 ) -> Option<bool> {
+    // Migration 0246: the reporter presents its own fixture bearer.
+    let bearer = crate::support::fixture_bearer(reporter);
+    report_with(
+        connection,
+        reporter,
+        report,
+        archives,
+        senders,
+        bodies,
+        Some(&bearer),
+    )
+    .await
+}
+
+async fn report_with(
+    connection: &mut PgConnection,
+    reporter: Uuid,
+    report: Uuid,
+    archives: &[Uuid],
+    senders: &[&str],
+    bodies: &[&str],
+    bearer: Option<&str>,
+) -> Option<bool> {
     sqlx::query_scalar(
-        "SELECT northstar_abuse_report_create($1,$2,'peer@example.test','spam','fixture',$3,$4,$5,NULL)",
+        "SELECT northstar_abuse_report_create($1,$2,'peer@example.test','spam','fixture',$3,$4,$5,NULL,$6)",
     )
     .bind(reporter)
     .bind(report)
     .bind(archives)
     .bind(senders)
     .bind(bodies)
+    .bind(bearer)
     .fetch_one(&mut *connection)
     .await
     .unwrap()
@@ -132,11 +156,24 @@ async fn appeal(
     appeal: Uuid,
     reason: &str,
 ) -> Option<bool> {
-    sqlx::query_scalar("SELECT northstar_abuse_appeal_create($1,$2,$3,$4,NULL)")
+    let bearer = crate::support::fixture_bearer(appellant);
+    appeal_with(connection, report, appellant, appeal, reason, Some(&bearer)).await
+}
+
+async fn appeal_with(
+    connection: &mut PgConnection,
+    report: Uuid,
+    appellant: Uuid,
+    appeal: Uuid,
+    reason: &str,
+    bearer: Option<&str>,
+) -> Option<bool> {
+    sqlx::query_scalar("SELECT northstar_abuse_appeal_create($1,$2,$3,$4,NULL,$5)")
         .bind(report)
         .bind(appellant)
         .bind(appeal)
         .bind(reason)
+        .bind(bearer)
         .fetch_one(&mut *connection)
         .await
         .unwrap()
@@ -579,11 +616,12 @@ async fn abuse_moderation_purge_and_appeals_wait_for_each_others_report_lock() {
         .await
         .unwrap();
     lock_wait(
-        sqlx::query("SELECT northstar_abuse_appeal_create($1,$2,$3,$4,NULL)")
+        sqlx::query("SELECT northstar_abuse_appeal_create($1,$2,$3,$4,NULL,$5)")
             .bind(report)
             .bind(reporter)
             .bind(Uuid::new_v4())
             .bind(REASON)
+            .bind(crate::support::fixture_bearer(reporter))
             .execute(&mut *appellant)
             .await
             .expect_err("an appeal must wait for the purge's candidate lock"),
@@ -629,4 +667,141 @@ async fn abuse_moderation_purge_and_appeals_wait_for_each_others_report_lock() {
     .fetch_one(&pool)
     .await
     .unwrap());
+}
+
+/// Migration 0246: filing a report or an appeal needs the actor's own live
+/// API session bearer. Runtime SQL that names an enabled account but presents
+/// no bearer, a forged one, another account's, or one whose session expired
+/// or was revoked files nothing; the actor's own bearer still files.
+#[tokio::test]
+#[ignore = "requires TEST_DATABASE_URL pointing to an isolated PostgreSQL database"]
+async fn abuse_reports_and_appeals_need_the_actors_own_api_session() {
+    let pool = crate::support::operation_mutation_pool().await;
+    let mut transaction = pool.begin().await.unwrap();
+    let tx = &mut *transaction;
+    let reporter = account(tx, "bearer-reporter", false, false).await;
+    let other = account(tx, "bearer-other", false, false).await;
+    let admin = account(tx, "bearer-admin", true, false).await;
+    let sender = "peer@example.test/phone";
+    let evidence = archive(
+        tx,
+        reporter,
+        "<message xmlns='jabber:client' from='peer@example.test/phone'><body>plain</body></message>",
+        false,
+        "client-bearer",
+    )
+    .await;
+    let own = crate::support::fixture_bearer(reporter);
+    let foreign = crate::support::fixture_bearer(other);
+    let forged = "F".repeat(64);
+    let stages = [
+        "UPDATE api_sessions SET expires_at=clock_timestamp()-INTERVAL '1 second' WHERE user_id=$1",
+        "DELETE FROM api_sessions WHERE user_id=$1",
+    ];
+
+    let report = Uuid::new_v4();
+    for bearer in [None, Some(forged.as_str()), Some(foreign.as_str())] {
+        assert_eq!(
+            report_with(
+                tx,
+                reporter,
+                report,
+                &[evidence],
+                &[sender],
+                &["plain"],
+                bearer
+            )
+            .await,
+            Some(false),
+        );
+    }
+    for stage in stages {
+        sqlx::query("SAVEPOINT stage")
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        sqlx::query(stage)
+            .bind(reporter)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        assert_eq!(
+            report_with(
+                tx,
+                reporter,
+                report,
+                &[evidence],
+                &[sender],
+                &["plain"],
+                Some(&own)
+            )
+            .await,
+            Some(false),
+        );
+        sqlx::query("ROLLBACK TO SAVEPOINT stage")
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+    }
+    let filed: i64 = sqlx::query_scalar(
+        "SELECT (SELECT count(*) FROM abuse_reports WHERE id=$1)
+              + (SELECT count(*) FROM audit_log WHERE target=$1::text)",
+    )
+    .bind(report)
+    .fetch_one(&mut *tx)
+    .await
+    .unwrap();
+    assert_eq!(filed, 0, "a refused report writes nothing");
+    assert_eq!(
+        report_with(
+            tx,
+            reporter,
+            report,
+            &[evidence],
+            &[sender],
+            &["plain"],
+            Some(&own)
+        )
+        .await,
+        Some(true),
+    );
+
+    let resolved = resolved_report(tx, reporter, admin).await;
+    let appeal_id = Uuid::new_v4();
+    for bearer in [None, Some(forged.as_str()), Some(foreign.as_str())] {
+        assert_eq!(
+            appeal_with(tx, resolved, reporter, appeal_id, REASON, bearer).await,
+            Some(false),
+        );
+    }
+    for stage in stages {
+        sqlx::query("SAVEPOINT stage")
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        sqlx::query(stage)
+            .bind(reporter)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        assert_eq!(
+            appeal_with(tx, resolved, reporter, appeal_id, REASON, Some(&own)).await,
+            Some(false),
+        );
+        sqlx::query("ROLLBACK TO SAVEPOINT stage")
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+    }
+    let appealed: i64 = sqlx::query_scalar("SELECT count(*) FROM abuse_appeals WHERE report_id=$1")
+        .bind(resolved)
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+    assert_eq!(appealed, 0, "a refused appeal writes nothing");
+    assert_eq!(
+        appeal_with(tx, resolved, reporter, appeal_id, REASON, Some(&own)).await,
+        Some(true),
+    );
+    transaction.rollback().await.unwrap();
 }

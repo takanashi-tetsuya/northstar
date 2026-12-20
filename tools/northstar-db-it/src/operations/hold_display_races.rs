@@ -915,9 +915,12 @@ async fn display_readers_use_one_snapshot_and_never_refetch_held_bytes() {
     let request = Uuid::new_v4();
     let report = tokio::spawn(async move {
         let mut tx = report.pool.begin().await.unwrap();
+        // Migration 0246: the reporter files with its own live API session.
+        let bearer = crate::support::issue_fixture_session(&mut *tx, report.user).await;
         let error = create_report_in_tx(
             &mut tx,
             report.user,
+            &bearer,
             &report.bare,
             "spam",
             "",

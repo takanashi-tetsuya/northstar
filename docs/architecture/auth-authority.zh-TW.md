@@ -420,7 +420,7 @@ next-steps-roadmap 與 target-architecture 的階段紀錄；migration 編號與
 
 ## 11. C2S actor 綁定串流憑證（WP-979）
 
-狀態：設計（2026-12-20）；第 2 片（MUC，migration 0243）與第 3 片（PEP 與 PubSub，migration 0244）、第 4 片（MIX 與 MIX-PAM，migration 0245）已實作，其餘依 11.10 分片進行。
+狀態：設計（2026-12-20）；第 2 片（MUC，migration 0243）與第 3 片（PEP 與 PubSub，migration 0244）、第 4 片（MIX 與 MIX-PAM，migration 0245）與第 5 片（檢舉與申訴，migration 0246）已實作。
 每片的現況以 DATABASE_ROLES 與 KNOWN_ISSUES 的 `ARCH-DB-ROLE` 為準。
 
 ### 11.1 問題與原則
@@ -718,7 +718,7 @@ XEP-0133 由 `lock_claim` 另外對帳號列取 `FOR UPDATE`，維持不變。�
 | 2 | 本機網域、`northstar_stream_credential_actor`、0240 鎖改 `FOR KEY SHARE`；MUC（11.2.3 與 11.3 MUC 表）。已完成：migration 0243 |
 | 3 | PEP 與 PubSub（11.3 PEP 與 PubSub 表）。已完成：migration 0244；`pubsub_node_key_share_lock` 與 `pubsub_digest_enqueue` 沒有收回，見 PubSub 表 |
 | 4 | MIX 與 MIX-PAM（11.3 MIX 表）。已完成：migration 0245；新增私有的 `northstar_mix_participant_require` 與 `northstar_stream_account_require`，C2S 只在 `set` IQ 與撤回訊息時取憑證 |
-| 5 | 檢舉與申訴改綁 bearer |
+| 5 | 檢舉與申訴改綁 bearer。已完成：migration 0246；`northstar_abuse_report_evidence_lock_record` 與 `northstar_abuse_report_key_share` 改為私有 |
 
 每片取下一個連續 migration 編號，更新 DATABASE_ROLES、KNOWN_ISSUES 的 `ARCH-DB-ROLE`、
 engineering-structure（新 5.x 小節）、next-steps-roadmap 與 target-architecture 的階段紀錄。

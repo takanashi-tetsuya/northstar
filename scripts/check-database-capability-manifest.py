@@ -140,6 +140,7 @@ MIGRATIONS = {
     "0243": ROOT / "migrations/0243_muc_actor_stream_binding.sql",
     "0244": ROOT / "migrations/0244_pubsub_pep_actor_stream_binding.sql",
     "0245": ROOT / "migrations/0245_mix_actor_stream_binding.sql",
+    "0246": ROOT / "migrations/0246_abuse_report_bearer_binding.sql",
     "0189": ROOT / "migrations/0189_admin_service_message_claim_purge_index.sql",
 }
 
@@ -388,7 +389,15 @@ RETIRED_BY_LATER_MIGRATION = {
             "northstar_invitation_revoke(uuid,uuid,uuid)",
         },
     )],
-    "0208": [("0237", {"northstar_abuse_moderation_update(text,uuid,uuid,text,text,uuid)"})],
+    "0208": [
+        ("0237", {"northstar_abuse_moderation_update(text,uuid,uuid,text,text,uuid)"}),
+        # Migration 0246 binds the report and appeal actors to the API
+        # session bearer and drops the caller-trusted identities.
+        ("0246", {
+            "northstar_abuse_report_create(uuid,uuid,text,text,text,uuid[],text[],text[],uuid)",
+            "northstar_abuse_appeal_create(uuid,uuid,uuid,text,uuid)",
+        }),
+    ],
     "0216": [
         (
             "0237",
@@ -461,7 +470,7 @@ REPLACEMENT_HARDENING_SUCCESSORS = {
 
 ROW = re.compile(
     r"^\s*\('([^']+\([^']*\))','(runtime|storage|command|auth|private)',"
-    r"'(baseline-0111|0112|0113|0114|0126|0127|0128|0131|0144|0145|0146|0149|0150|0151|0153|0154|0155|0156|0157|0161|0162|0170|0171|0173|0174|0175|0176|0177|0178|0179|0180|0181|0182|0183|0184|0185|0187|0188|0193|0194|0196|0197|0198|0200|0201|0202|0203|0204|0206|0208|0209|0210|0211|0212|0213|0214|0215|0216|0217|0218|0219|0220|0221|0222|0223|0224|0225|0226|0227|0228|0229|0230|0231|0232|0233|0234|0236|0237|0238|0239|0240|0241|0242|0243|0244|0245)'\)[,;]\s*$",
+    r"'(baseline-0111|0112|0113|0114|0126|0127|0128|0131|0144|0145|0146|0149|0150|0151|0153|0154|0155|0156|0157|0161|0162|0170|0171|0173|0174|0175|0176|0177|0178|0179|0180|0181|0182|0183|0184|0185|0187|0188|0193|0194|0196|0197|0198|0200|0201|0202|0203|0204|0206|0208|0209|0210|0211|0212|0213|0214|0215|0216|0217|0218|0219|0220|0221|0222|0223|0224|0225|0226|0227|0228|0229|0230|0231|0232|0233|0234|0236|0237|0238|0239|0240|0241|0242|0243|0244|0245|0246)'\)[,;]\s*$",
     re.MULTILINE,
 )
 RELATION_ROW = re.compile(
@@ -1293,7 +1302,7 @@ by_workload = {
 }
 by_origin = {
     origin: {signature for signature, _, row_origin in rows if row_origin == origin}
-    for origin in ("baseline-0111", "0112", "0113", "0114", "0126", "0127", "0128", "0131", "0144", "0145", "0146", "0149", "0150", "0151", "0153", "0154", "0155", "0156", "0157", "0161", "0162", "0170", "0171", "0173", "0174", "0175", "0176", "0177", "0178", "0179", "0180", "0181", "0182", "0183", "0184", "0185", "0187", "0188", "0193", "0194", "0196", "0197", "0198", "0200", "0201", "0202", "0203", "0204", "0206", "0208", "0209", "0210", "0211", "0212", "0213", "0214", "0215", "0216", "0217", "0218", "0219", "0220", "0221", "0222", "0223", "0224", "0225", "0226", "0227", "0228", "0229", "0230", "0231", "0232", "0233", "0234", "0236", "0237", "0238", "0239", "0240", "0241", "0242", "0243", "0244", "0245")
+    for origin in ("baseline-0111", "0112", "0113", "0114", "0126", "0127", "0128", "0131", "0144", "0145", "0146", "0149", "0150", "0151", "0153", "0154", "0155", "0156", "0157", "0161", "0162", "0170", "0171", "0173", "0174", "0175", "0176", "0177", "0178", "0179", "0180", "0181", "0182", "0183", "0184", "0185", "0187", "0188", "0193", "0194", "0196", "0197", "0198", "0200", "0201", "0202", "0203", "0204", "0206", "0208", "0209", "0210", "0211", "0212", "0213", "0214", "0215", "0216", "0217", "0218", "0219", "0220", "0221", "0222", "0223", "0224", "0225", "0226", "0227", "0228", "0229", "0230", "0231", "0232", "0233", "0234", "0236", "0237", "0238", "0239", "0240", "0241", "0242", "0243", "0244", "0245", "0246")
 }
 
 # The table's CHECK constraint is what a live database enforces, so it must
@@ -1852,19 +1861,28 @@ ABUSE_REPORT_PRIVATE = {
     "northstar_abuse_report_identity_rewrite(uuid[],text[],uuid[],text[])",
     # The evidence SHARE barrier has no runtime caller.
     "northstar_abuse_report_evidence_lock_table_share(uuid)",
-}
-ABUSE_REPORT_CAPABILITIES = ABUSE_REPORT_PRIVATE | {
-    "northstar_abuse_report_create(uuid,uuid,text,text,text,uuid[],text[],text[],uuid)",
-    "northstar_abuse_appeal_create(uuid,uuid,uuid,text,uuid)",
-    "northstar_abuse_moderation_purge_candidates(int8,int8)",
-    "northstar_abuse_moderation_purge_delete(int8,uuid[])",
+    # Migration 0246: only the legal hold capabilities call the evidence and
+    # report row barriers, inside SQL.
     "northstar_abuse_report_evidence_lock_record(uuid)",
     "northstar_abuse_report_key_share(uuid)",
 }
-require_exact("abuse report capability introduction", by_origin["0208"], ABUSE_REPORT_CAPABILITIES)
+# Migration 0246 drops the caller-trusted report and appeal identities.
+ABUSE_REPORT_RETIRED_BY_0246 = {
+    "northstar_abuse_report_create(uuid,uuid,text,text,text,uuid[],text[],text[],uuid)",
+    "northstar_abuse_appeal_create(uuid,uuid,uuid,text,uuid)",
+}
+ABUSE_REPORT_CAPABILITIES = ABUSE_REPORT_PRIVATE | ABUSE_REPORT_RETIRED_BY_0246 | {
+    "northstar_abuse_moderation_purge_candidates(int8,int8)",
+    "northstar_abuse_moderation_purge_delete(int8,uuid[])",
+}
+require_exact(
+    "abuse report capability introduction",
+    by_origin["0208"],
+    ABUSE_REPORT_CAPABILITIES - ABUSE_REPORT_RETIRED_BY_0246,
+)
 if not ABUSE_REPORT_PRIVATE <= by_workload["private"]:
     fail("abuse report identity, purge-predicate and evidence barrier helpers must remain private")
-if not ABUSE_REPORT_CAPABILITIES - ABUSE_REPORT_PRIVATE <= by_workload["runtime"]:
+if not ABUSE_REPORT_CAPABILITIES - ABUSE_REPORT_PRIVATE - ABUSE_REPORT_RETIRED_BY_0246 <= by_workload["runtime"]:
     fail("abuse report capabilities must remain in the runtime capability partition")
 # Migration 0209: governance slice one.  Runtime keeps SELECT on
 # user_retention_policies, legal_holds and the six legal hold target tables
@@ -2612,6 +2630,19 @@ for retired in (
 ):
     if any(retired in partition for partition in by_workload.values()):
         fail(f"migration 0245 dropped the caller-trusted capability {retired}")
+
+# Migration 0246: the report and appeal capabilities take the caller's API
+# session bearer last and prove the actor with the private 0236 helper.
+ABUSE_REPORT_BEARER_BINDING = {
+    "northstar_abuse_report_create(uuid,uuid,text,text,text,uuid[],text[],text[],uuid,text)",
+    "northstar_abuse_appeal_create(uuid,uuid,uuid,text,uuid,text)",
+}
+require_exact("abuse report bearer binding", by_origin["0246"], ABUSE_REPORT_BEARER_BINDING)
+if not ABUSE_REPORT_BEARER_BINDING <= by_workload["runtime"]:
+    fail("bearer-bound report and appeal capabilities must remain in the runtime partition")
+for retired in ABUSE_REPORT_RETIRED_BY_0246:
+    if any(retired in partition for partition in by_workload.values()):
+        fail(f"migration 0246 dropped the caller-trusted capability {retired}")
 
 # Migration 0227: deployment control slice one.  Runtime keeps SELECT on
 # admin_runtime_settings; startup seeding and the REST island-mode route

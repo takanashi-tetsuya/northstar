@@ -4111,6 +4111,34 @@ if [ "$(grep -c '^CREATE FUNCTION ' "$mix_actor_migration")" -ne 20 ] \
 fi
 echo "migration 0245 binds C2S MIX actors to stream credentials"
 
+# Migration 0246 binds the abuse report and appeal actors to the caller's API
+# session bearer: both drop their caller-trusted signature, take the bearer
+# last and prove the actor with the private 0236 helper.
+report_bearer_migration="migrations/0246_abuse_report_bearer_binding.sql"
+for required_fragment in \
+    'DROP FUNCTION northstar_abuse_report_create(UUID, UUID, TEXT, TEXT, TEXT, UUID[], TEXT[], TEXT[], UUID);' \
+    'DROP FUNCTION northstar_abuse_appeal_create(UUID, UUID, UUID, TEXT, UUID);' \
+    'IF NOT northstar_api_session_bind_actor(requested_reporter, presented_bearer, FALSE) THEN' \
+    'IF NOT northstar_api_session_bind_actor(requested_appellant, presented_bearer, FALSE) THEN' \
+    "'ALTER FUNCTION %I.%s SECURITY DEFINER SET search_path TO pg_catalog, %I, pg_temp'" \
+    "'REVOKE ALL ON FUNCTION %I.%s FROM PUBLIC'"
+do
+    if ! grep -Fq -- "$required_fragment" "$report_bearer_migration"; then
+        echo "migration 0246 is missing: $required_fragment" >&2
+        exit 1
+    fi
+done
+if [ "$(grep -c '^CREATE FUNCTION ' "$report_bearer_migration")" -ne 2 ] \
+    || [ "$(grep -c '^DROP FUNCTION ' "$report_bearer_migration")" -ne 2 ] \
+    || [ "$(grep -c '^    presented_bearer TEXT$' "$report_bearer_migration")" -ne 2 ] \
+    || grep -q 'FROM users account' "$report_bearer_migration" \
+    || grep -q '^CREATE OR REPLACE FUNCTION ' "$report_bearer_migration" \
+    || grep -Eiq '^[[:space:]]*GRANT\b' "$report_bearer_migration"; then
+    echo "migration 0246 must only bind the report and appeal actors to the API session bearer" >&2
+    exit 1
+fi
+echo "migration 0246 binds the report and appeal actors to API session bearers"
+
 # Versions 0001-0013 form the published 0.1.0 baseline that predates the 0.2.0
 # development line. They are immutable: SQLx will reject changed content in an
 # existing database, and this repository-side manifest catches the same mistake

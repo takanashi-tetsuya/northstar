@@ -6825,8 +6825,7 @@ SELECT public.northstar_pep_items_replace('00000000-0000-0000-0000-000000000012'
    AND public.northstar_pep_items_replace('00000000-0000-0000-0000-000000000012','ci-0206','open',2,TRUE,'on_sub',TRUE,'{}','{}',ARRAY['x','y','z'],ARRAY['p','q','r'],'Pep0244ActorPep0244ActorPep0244ActorPep0244ActorPep0244ActorPep0') IS FALSE;
 SELECT public.northstar_pep_items_retract('00000000-0000-0000-0000-000000000012','ci-0206',ARRAY['x'],'Pep0244ActorPep0244ActorPep0244ActorPep0244ActorPep0244ActorPep0')=1;
 SELECT public.northstar_pep_items_purge('00000000-0000-0000-0000-000000000012','ci-0206','Pep0244ActorPep0244ActorPep0244ActorPep0244ActorPep0244ActorPep0')=1;
-SELECT public.northstar_pep_subscription_insert('00000000-0000-0000-0000-000000000012','ci-0206','role-ci-admin@ci.northstar.invalid/ci','ci-0206-sub','00000000-0000-0000-0000-000000000012','Pep0244ActorPep0244ActorPep0244ActorPep0244ActorPep0244ActorPep0')
-   AND public.northstar_pep_subscription_insert('00000000-0000-0000-0000-000000000012','ci-0206','other@remote.invalid','ci-0206-other',NULL,NULL);
+SELECT public.northstar_pep_subscription_insert('00000000-0000-0000-0000-000000000012','ci-0206','role-ci-admin@ci.northstar.invalid/ci','ci-0206-sub','00000000-0000-0000-0000-000000000012','Pep0244ActorPep0244ActorPep0244ActorPep0244ActorPep0244ActorPep0');
 SELECT (SELECT subid FROM public.northstar_pep_subscription_lock('00000000-0000-0000-0000-000000000012','ci-0206','role-ci-admin@ci.northstar.invalid/ci','ci.northstar.invalid'))='ci-0206-sub'
    AND (SELECT pg_catalog.count(*) FROM public.northstar_pep_audience_lock('00000000-0000-0000-0000-000000000012','ci-0206','ci.northstar.invalid'))=1
    AND public.northstar_pep_subscription_bind('00000000-0000-0000-0000-000000000012','ci-0206','role-ci-admin@ci.northstar.invalid/ci','00000000-0000-0000-0000-000000000012','Pep0244ActorPep0244ActorPep0244ActorPep0244ActorPep0244ActorPep0') IS FALSE

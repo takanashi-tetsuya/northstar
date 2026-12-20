@@ -38,7 +38,7 @@ impl<R> PubSubService<R> {
                     items: write.items,
                     max_nodes: write.max_nodes,
                     max_storage_bytes: write.max_storage_bytes,
-                    actor_credential: None,
+                    actor_credential: write.actor_credential,
                 },
                 explicit_factory,
                 require_content_change,
@@ -63,7 +63,7 @@ impl<R> PubSubService<R> {
                     items: write.items,
                     max_nodes: write.max_nodes,
                     max_storage_bytes: write.max_storage_bytes,
-                    actor_credential: None,
+                    actor_credential: write.actor_credential,
                 },
                 explicit_factory,
             )

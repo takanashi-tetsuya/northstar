@@ -371,6 +371,7 @@ mod tests {
                 reason: Some("moderation"),
                 kind: northstar_room_core::MucRetractionKind::Moderator,
                 authority: auth,
+                actor_credential: None,
             },
         };
         assert!(validate_muc_retraction_command(&retract_cmd).is_ok());

@@ -69,6 +69,7 @@ pub(super) async fn isolated_message_pool_for(topic: &str) -> (PgPool, PgPool, S
         .await
         .unwrap();
     crate::support::migrate(&pool).await.unwrap();
+    crate::support::hosted_domain(&pool, "local.test").await;
     (admin, pool, schema)
 }
 
@@ -118,6 +119,7 @@ async fn members_only_invite_is_one_replay_safe_transaction() {
         &format!("invite-{}", &marker[..8]),
         sender_id,
         &sender,
+        crate::support::muc_actor(&pool, &sender).await.as_ref(),
     )
     .await
     .unwrap();
@@ -126,6 +128,7 @@ async fn members_only_invite_is_one_replay_safe_transaction() {
         &format!("invite-failure-{}", &marker[..8]),
         sender_id,
         &sender,
+        crate::support::muc_actor(&pool, &sender).await.as_ref(),
     )
     .await
     .unwrap();
@@ -134,6 +137,7 @@ async fn members_only_invite_is_one_replay_safe_transaction() {
         &format!("invite-quota-{}", &marker[..8]),
         sender_id,
         &sender,
+        crate::support::muc_actor(&pool, &sender).await.as_ref(),
     )
     .await
     .unwrap();
@@ -142,9 +146,12 @@ async fn members_only_invite_is_one_replay_safe_transaction() {
         &format!("invite-concurrent-{}", &marker[..8]),
         sender_id,
         &sender,
+        crate::support::muc_actor(&pool, &sender).await.as_ref(),
     )
     .await
     .unwrap();
+    // Every invitation comes from the sender's own stream (0243).
+    let sender_credential = crate::support::muc_actor(&pool, &sender).await;
     let service = MessageService::new(
         PostgresMessageRepository::new(
             pool.clone(),
@@ -209,6 +216,7 @@ async fn members_only_invite_is_one_replay_safe_transaction() {
         encrypted: true,
         room_id: room.id,
         cluster_authority: None,
+        actor_credential: sender_credential.as_ref(),
     };
     assert_eq!(
         service.admit_local_muc_invite(&request).await.unwrap(),
@@ -381,6 +389,7 @@ async fn members_only_invite_is_one_replay_safe_transaction() {
         encrypted: true,
         room_id: failure_room.id,
         cluster_authority: None,
+        actor_credential: sender_credential.as_ref(),
     };
     assert!(service
         .admit_local_muc_invite(&failure_request)
@@ -463,6 +472,7 @@ async fn members_only_invite_is_one_replay_safe_transaction() {
         encrypted: true,
         room_id: quota_room.id,
         cluster_authority: None,
+        actor_credential: sender_credential.as_ref(),
     };
     assert_eq!(
         quota_service
@@ -539,6 +549,7 @@ async fn members_only_invite_is_one_replay_safe_transaction() {
         encrypted: true,
         room_id: concurrent_room.id,
         cluster_authority: None,
+        actor_credential: sender_credential.as_ref(),
     };
     let concurrent_message = ValidatedPersonalMessage {
         local_actor_id: Some(sender_id),
@@ -637,6 +648,8 @@ async fn members_only_invite_is_one_replay_safe_transaction() {
         bounce_to: Some(&sender),
         outbox_policy: outbox_policy.into(),
         cluster_authority: None,
+        actor_full_jid: &sender,
+        actor_credential: sender_credential.as_ref(),
     };
     assert_eq!(
         service
@@ -701,6 +714,8 @@ async fn members_only_invite_is_one_replay_safe_transaction() {
         bounce_to: Some(&sender),
         outbox_policy: outbox_policy.into(),
         cluster_authority: None,
+        actor_full_jid: &sender,
+        actor_credential: sender_credential.as_ref(),
     };
     assert_eq!(
         service
@@ -736,6 +751,8 @@ async fn members_only_invite_is_one_replay_safe_transaction() {
         bounce_to: Some(&sender),
         outbox_policy: outbox_policy.into(),
         cluster_authority: None,
+        actor_full_jid: &sender,
+        actor_credential: sender_credential.as_ref(),
     };
     for _ in 0..2 {
         assert_eq!(
@@ -800,6 +817,8 @@ async fn members_only_invite_is_one_replay_safe_transaction() {
         bounce_to: Some(&sender),
         outbox_policy: outbox_policy.into(),
         cluster_authority: None,
+        actor_full_jid: &sender,
+        actor_credential: sender_credential.as_ref(),
     };
     assert!(service
         .admit_remote_muc_invite(&failed_remote)
@@ -865,6 +884,8 @@ async fn members_only_invite_is_one_replay_safe_transaction() {
         bounce_to: Some(&sender),
         outbox_policy: outbox_policy.into(),
         cluster_authority: None,
+        actor_full_jid: &sender,
+        actor_credential: sender_credential.as_ref(),
     };
     let (combined_remote_result, legacy_remote_result) =
         tokio::time::timeout(Duration::from_secs(5), async {
@@ -880,6 +901,10 @@ async fn members_only_invite_is_one_replay_safe_transaction() {
                     Some(&sender),
                     outbox_policy,
                     None,
+                    Some(northstar_room_postgres::muc::MucActorProof {
+                        full_jid: &sender,
+                        credential: sender_credential.as_ref()
+                    }),
                 )
             )
         })

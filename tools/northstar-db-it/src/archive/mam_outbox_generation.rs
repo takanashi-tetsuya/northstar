@@ -373,7 +373,13 @@ async fn read_committed_winner_forces_fresh_room_authorization_and_render() {
         if revoke {
             timeout(
                 TIMEOUT,
-                set_federated_muc_affiliation(pool, room_id, "viewer@bravo.test", "outcast"),
+                set_federated_muc_affiliation(
+                    pool,
+                    room_id,
+                    "viewer@bravo.test",
+                    "outcast",
+                    crate::support::room_owner(pool, room_id).await.proof(),
+                ),
             )
             .await
             .expect("attempt retained the room guard before retry")

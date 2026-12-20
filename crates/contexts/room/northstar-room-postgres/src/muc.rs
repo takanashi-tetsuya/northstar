@@ -136,6 +136,16 @@ pub struct MucActorAuthority<'a> {
 
 pub use northstar_room_core::MucDiscussionAdmission;
 
+/// The actor of a direct room mutation and the stream credential that proves
+/// it (0243): the database refuses the mutation unless the credential proves
+/// this hosted full JID, or the JID is of another domain and no credential is
+/// presented.
+#[derive(Clone, Copy, Debug)]
+pub struct MucActorProof<'a> {
+    pub full_jid: &'a str,
+    pub credential: Option<&'a crate::cluster_muc::MucActorCredential>,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum MucSubjectOutcome {
     Applied,
@@ -193,6 +203,8 @@ pub struct MucRetractionMutation<'a> {
     pub reason: Option<&'a str>,
     pub kind: MucRetractionKind,
     pub authority: MucActorAuthority<'a>,
+    /// A local moderator's stream credential (0243); unused for an author.
+    pub actor_credential: Option<&'a crate::cluster_muc::MucActorCredential>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -263,6 +275,7 @@ pub async fn get_or_create_muc_room(
     localpart: &str,
     creator_id: Uuid,
     creator_full_jid: &str,
+    creator_credential: Option<&crate::cluster_muc::MucActorCredential>,
 ) -> Result<(MucRoom, bool)> {
     let (room, created) = reserve_local_muc_room(
         pool,
@@ -270,6 +283,7 @@ pub async fn get_or_create_muc_room(
         localpart,
         creator_id,
         creator_full_jid,
+        creator_credential,
     )
     .await?;
     Ok((muc_room_from_row(&room), created))
@@ -281,9 +295,18 @@ pub(crate) async fn reserve_local_muc_room(
     localpart: &str,
     creator_id: Uuid,
     creator_full_jid: &str,
+    creator_credential: Option<&crate::cluster_muc::MucActorCredential>,
 ) -> Result<(sqlx::postgres::PgRow, bool)> {
     let creator_full_jid = northstar_xmpp_types::jid::canonicalize(creator_full_jid)?;
     let mut transaction = pool.begin().await?;
+    // A local creator becomes the owner only for its own stream (0243).
+    crate::cluster_muc::authorize_muc_actor(
+        &mut transaction,
+        room_id,
+        &creator_full_jid,
+        creator_credential,
+    )
+    .await?;
     let mut room_secret = vec![0_u8; 32];
     rand::rngs::OsRng.fill_bytes(&mut room_secret);
     let inserted = reserve_room(
@@ -661,8 +684,17 @@ pub async fn update_muc_config(
     room_id: Uuid,
     actor_full_jid: &str,
     config: MucConfigUpdate<'_>,
+    actor_credential: Option<&crate::cluster_muc::MucActorCredential>,
 ) -> Result<MucConfigurationOutcome> {
     let actor_full_jid = northstar_xmpp_types::jid::canonicalize(actor_full_jid)?;
+    let mut transaction = pool.begin().await?;
+    crate::cluster_muc::authorize_muc_actor(
+        &mut transaction,
+        room_id,
+        &actor_full_jid,
+        actor_credential,
+    )
+    .await?;
     let updated: Option<bool> = sqlx::query_scalar(
         "SELECT northstar_muc_room_configure($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)",
     )
@@ -682,8 +714,9 @@ pub async fn update_muc_config(
     .bind(config.logging_enabled)
     .bind(config.allow_registration)
     .bind(&actor_full_jid)
-    .fetch_one(pool)
+    .fetch_one(&mut *transaction)
     .await?;
+    transaction.commit().await?;
     if updated == Some(true) {
         return Ok(MucConfigurationOutcome::Applied);
     }
@@ -722,8 +755,16 @@ pub async fn cancel_locked_muc_room(
     pool: &PgPool,
     room_id: Uuid,
     actor_full_jid: &str,
+    actor_credential: Option<&crate::cluster_muc::MucActorCredential>,
 ) -> Result<Option<CommittedRoomRetirement>> {
-    cancel_locked_muc_room_with_id(pool, room_id, actor_full_jid, RandomMucIds.new_uuid()).await
+    cancel_locked_muc_room_with_id(
+        pool,
+        room_id,
+        actor_full_jid,
+        RandomMucIds.new_uuid(),
+        actor_credential,
+    )
+    .await
 }
 
 pub(crate) async fn cancel_locked_muc_room_with_id(
@@ -731,9 +772,12 @@ pub(crate) async fn cancel_locked_muc_room_with_id(
     room_id: Uuid,
     actor_full_jid: &str,
     operation_id: Uuid,
+    actor_credential: Option<&crate::cluster_muc::MucActorCredential>,
 ) -> Result<Option<CommittedRoomRetirement>> {
     let actor_full_jid = northstar_xmpp_types::jid::canonicalize(actor_full_jid)?;
     let mut tx = pool.begin().await?;
+    crate::cluster_muc::authorize_muc_actor(&mut tx, room_id, &actor_full_jid, actor_credential)
+        .await?;
     let matched = sqlx::query("SELECT id FROM northstar_muc_room_lock_configuration_owner($1,$2)")
         .bind(room_id)
         .bind(&actor_full_jid)
@@ -841,41 +885,6 @@ pub(crate) async fn expire_locked_muc_rooms_with_ids(
     }
     tx.commit().await?;
     Ok(destroyed)
-}
-
-pub async fn delete_muc_room(
-    pool: &PgPool,
-    room_id: Uuid,
-) -> Result<Option<CommittedRoomRetirement>> {
-    delete_muc_room_with_id(pool, room_id, RandomMucIds.new_uuid()).await
-}
-
-pub(crate) async fn delete_muc_room_with_id(
-    pool: &PgPool,
-    room_id: Uuid,
-    operation_id: Uuid,
-) -> Result<Option<CommittedRoomRetirement>> {
-    let mut tx = pool.begin().await?;
-    let locked = sqlx::query("SELECT id FROM northstar_muc_room_lock_live($1)")
-        .bind(room_id)
-        .fetch_optional(&mut *tx)
-        .await?
-        .is_some();
-    let retirement = if locked {
-        super::cluster_muc::system_tombstone_cluster_muc_room_in_tx(
-            &mut tx,
-            operation_id,
-            room_id,
-            "destroy",
-            &serde_json::json!({"lifecycle":"protocol_destroy"}),
-            "room destroyed by an authorized protocol operation",
-        )
-        .await?
-    } else {
-        None
-    };
-    tx.commit().await?;
-    Ok(retirement)
 }
 
 pub async fn delete_temporary_muc_room(
@@ -1007,6 +1016,7 @@ pub async fn set_muc_affiliation(
     room_id: Uuid,
     username: &str,
     affiliation: &str,
+    actor: MucActorProof<'_>,
 ) -> Result<MucAffiliationOutcome> {
     anyhow::ensure!(
         matches!(
@@ -1016,6 +1026,13 @@ pub async fn set_muc_affiliation(
         "invalid local MUC affiliation"
     );
     let mut transaction = pool.begin().await?;
+    crate::cluster_muc::authorize_muc_actor(
+        &mut transaction,
+        room_id,
+        actor.full_jid,
+        actor.credential,
+    )
+    .await?;
     lock_muc_affiliation_namespace(&mut transaction, room_id).await?;
     let user_id: Option<Uuid> = sqlx::query_scalar("SELECT id FROM users WHERE username=$1")
         .bind(username)
@@ -1085,6 +1102,7 @@ pub async fn set_federated_muc_affiliation(
     room_id: Uuid,
     bare_jid: &str,
     affiliation: &str,
+    actor: MucActorProof<'_>,
 ) -> Result<MucAffiliationOutcome> {
     anyhow::ensure!(
         matches!(
@@ -1100,6 +1118,13 @@ pub async fn set_federated_muc_affiliation(
     );
     let jid = jid.to_string();
     let mut transaction = pool.begin().await?;
+    crate::cluster_muc::authorize_muc_actor(
+        &mut transaction,
+        room_id,
+        actor.full_jid,
+        actor.credential,
+    )
+    .await?;
     lock_muc_affiliation_namespace(&mut transaction, room_id).await?;
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::TEXT, 17))")
         .bind(format!("{room_id}:{jid}"))

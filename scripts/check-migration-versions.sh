@@ -4016,6 +4016,42 @@ if [ "$(grep -c '^CREATE FUNCTION ' "$registration_authority_migration")" -ne 4 
 fi
 echo "migration 0242 makes registration consume a northstar_auth grant and the database's policy"
 
+# Migration 0243 binds C2S MUC actors to stream credentials: the hosted
+# domain lives in a migrator-owned row, MUC changes need an authority recorded
+# in the same transaction (a stream actor proven by its credential, a remote
+# actor of another domain, or a lifecycle or administrator authority checked
+# by the database), and the 0240 helpers lock lease and credential rows
+# FOR KEY SHARE so a lease renewal no longer waits.
+muc_actor_migration="migrations/0243_muc_actor_stream_binding.sql"
+for required_fragment in \
+    'CREATE TABLE deployment_xmpp_domain (' \
+    'CREATE TABLE muc_transaction_authorities (' \
+    'REVOKE ALL ON TABLE deployment_xmpp_domain FROM PUBLIC;' \
+    'REVOKE ALL ON TABLE muc_transaction_authorities FROM PUBLIC;' \
+    'DEFERRABLE INITIALLY DEFERRED' \
+    'FOR KEY SHARE OF lease, credential, account;' \
+    'FOR KEY SHARE OF lease, credential;' \
+    "presented_credential !~ '^[0-9A-Za-z]{64}\$'" \
+    'CREATE OR REPLACE FUNCTION northstar_admin_command_lock_claim(' \
+    'CREATE OR REPLACE FUNCTION northstar_stream_credential_bind_actor(' \
+    "'ALTER FUNCTION %I.%s SECURITY DEFINER SET search_path TO pg_catalog, %I, pg_temp'" \
+    "'REVOKE ALL ON FUNCTION %I.%s FROM PUBLIC'"
+do
+    if ! grep -Fq -- "$required_fragment" "$muc_actor_migration"; then
+        echo "migration 0243 is missing: $required_fragment" >&2
+        exit 1
+    fi
+done
+if grep -Fq 'FOR SHARE OF lease, credential;' "$muc_actor_migration" \
+    || [ "$(grep -c '^CREATE FUNCTION ' "$muc_actor_migration")" -ne 8 ] \
+    || [ "$(grep -c '^CREATE OR REPLACE FUNCTION ' "$muc_actor_migration")" -ne 22 ] \
+    || grep -Eq '^DROP FUNCTION ' "$muc_actor_migration" \
+    || grep -Eiq '^[[:space:]]*GRANT\b' "$muc_actor_migration"; then
+    echo "migration 0243 must only add the MUC transaction authority and re-pin the replaced capabilities" >&2
+    exit 1
+fi
+echo "migration 0243 binds C2S MUC actors to stream credentials"
+
 # Versions 0001-0013 form the published 0.1.0 baseline that predates the 0.2.0
 # development line. They are immutable: SQLx will reject changed content in an
 # existing database, and this repository-side manifest catches the same mistake

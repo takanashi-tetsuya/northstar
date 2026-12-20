@@ -43,6 +43,7 @@ async fn direct_spool_wake_commit_ack_takeover_and_cleanup_are_fenced() {
     crate::support::migrate(&pool).await.unwrap();
     let suffix = Uuid::new_v4().simple().to_string();
     let domain = format!("wake-{suffix}.test");
+    crate::support::hosted_domain(&pool, &domain).await;
     let node = format!("node-{suffix}");
     let key = ClusterKeyDeploymentIdentity {
         xmpp_domain: domain.clone(),
@@ -402,6 +403,9 @@ async fn direct_spool_wake_commit_ack_takeover_and_cleanup_are_fenced() {
         &format!("room-{}", &suffix[..8]),
         inviter_id,
         &inviter_full,
+        crate::support::muc_actor(&pool, &inviter_full)
+            .await
+            .as_ref(),
     )
     .await
     .unwrap();
@@ -415,13 +419,14 @@ async fn direct_spool_wake_commit_ack_takeover_and_cleanup_are_fenced() {
             user_id: inviter_id,
             bare_jid: inviter_bare.clone(),
         },
-        actor_full_jid: inviter_full,
+        actor_full_jid: inviter_full.clone(),
         actor_target: None,
         subject: northstar_room_postgres::cluster_muc::ClusterMucAffiliationSubject::Local {
             user_id: reserved_recipient,
             bare_jid: invitee_bare.clone(),
         },
         reason: None,
+        actor_credential: crate::support::muc_actor(&pool, &inviter_full).await,
     };
     let room_invite_id = Uuid::new_v4();
     let room_invite =
@@ -443,6 +448,7 @@ async fn direct_spool_wake_commit_ack_takeover_and_cleanup_are_fenced() {
             mam_backed: false,
         },
         Some(&muc_authority),
+        None,
     )
     .await
     .unwrap();

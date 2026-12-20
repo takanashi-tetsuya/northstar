@@ -137,6 +137,7 @@ MIGRATIONS = {
     "0240": ROOT / "migrations/0240_stream_credentials.sql",
     "0241": ROOT / "migrations/0241_api_operation_actor_binding.sql",
     "0242": ROOT / "migrations/0242_registration_authority.sql",
+    "0243": ROOT / "migrations/0243_muc_actor_stream_binding.sql",
     "0189": ROOT / "migrations/0189_admin_service_message_claim_purge_index.sql",
 }
 
@@ -201,6 +202,30 @@ RESECURED_BY_MIGRATION = {
         "northstar_cluster_muc_occupancy_apply_configuration(uuid,int8)",
     },
     "0207": {"northstar_pep_subscription_insert(uuid,text,text,text,uuid)"},
+    "0243": {
+        "northstar_stream_credential_bind_actor(text,uuid,text,int8)",
+        "northstar_admin_command_lock_claim(text,uuid,text,int8,text,bytea)",
+        "northstar_muc_room_configure(uuid,text,bool,bool,bool,bool,bool,int4,text,text,bool,bool,bool,bool,bool,text)",
+        "northstar_muc_room_configure_incarnation(uuid,text,bool,bool,bool,bool,bool,int4,text,text,bool,bool,bool,bool,bool,uuid,int8)",
+        "northstar_muc_room_lock_configuration_owner(uuid,text)",
+        "northstar_muc_room_lock_expired_configuration(uuid)",
+        "northstar_muc_room_lock_expired_configurations(int8)",
+        "northstar_muc_room_lock_temporary(uuid,uuid,int8)",
+        "northstar_muc_room_reserve(uuid,text,uuid,text,bytea,text)",
+        "northstar_muc_room_set_subject(uuid,text,text,uuid,uuid,int8)",
+        "northstar_muc_room_destroy(uuid,uuid,text,text,text,uuid)",
+        "northstar_muc_affiliation_set(uuid,uuid,text,text,bool)",
+        "northstar_muc_affiliation_remove(uuid,uuid,text)",
+        "northstar_muc_affiliation_clear_nick(uuid,uuid,text)",
+        "northstar_muc_affiliation_register_nick(uuid,uuid,text,text,bytea)",
+        "northstar_muc_affiliation_admit_member(uuid,uuid,text)",
+        "northstar_muc_archive_apply_retraction(uuid,uuid,text,text,text,text,text,uuid,text,text,text)",
+        "northstar_muc_destroy_intent_lock(text,text,uuid)",
+        "northstar_cluster_muc_operation_record(uuid,uuid,uuid,text,bytea,text,text,text,text,jsonb,uuid,int8,text,text,uuid,int8,jsonb,int8,int8,int8,uuid,jsonb,jsonb)",
+        "northstar_cluster_muc_occupancy_join(uuid,uuid,uuid,int8,int8,text,uuid,text,text,text,bytea,text,text,uuid,int8,uuid,text,text,text,int4)",
+        "northstar_cluster_muc_occupancy_set_role(uuid,uuid,uuid,int8,text,text,uuid,int8,text)",
+        "northstar_cluster_muc_occupancy_set_target_affiliation(uuid,uuid,uuid,int8,text,text,uuid,int8,text)",
+    },
     "0235": {
         "northstar_pubsub_subscribe(uuid,text,text,text,text,int8,text,bool,bool,bool,int4,timestamptz,bool,text[],text,int4,timestamptz)"
     },
@@ -370,7 +395,7 @@ REPLACEMENT_HARDENING_SUCCESSORS = {
 
 ROW = re.compile(
     r"^\s*\('([^']+\([^']*\))','(runtime|storage|command|auth|private)',"
-    r"'(baseline-0111|0112|0113|0114|0126|0127|0128|0131|0144|0145|0146|0149|0150|0151|0153|0154|0155|0156|0157|0161|0162|0170|0171|0173|0174|0175|0176|0177|0178|0179|0180|0181|0182|0183|0184|0185|0187|0188|0193|0194|0196|0197|0198|0200|0201|0202|0203|0204|0206|0208|0209|0210|0211|0212|0213|0214|0215|0216|0217|0218|0219|0220|0221|0222|0223|0224|0225|0226|0227|0228|0229|0230|0231|0232|0233|0234|0236|0237|0238|0239|0240|0241|0242)'\)[,;]\s*$",
+    r"'(baseline-0111|0112|0113|0114|0126|0127|0128|0131|0144|0145|0146|0149|0150|0151|0153|0154|0155|0156|0157|0161|0162|0170|0171|0173|0174|0175|0176|0177|0178|0179|0180|0181|0182|0183|0184|0185|0187|0188|0193|0194|0196|0197|0198|0200|0201|0202|0203|0204|0206|0208|0209|0210|0211|0212|0213|0214|0215|0216|0217|0218|0219|0220|0221|0222|0223|0224|0225|0226|0227|0228|0229|0230|0231|0232|0233|0234|0236|0237|0238|0239|0240|0241|0242|0243)'\)[,;]\s*$",
     re.MULTILINE,
 )
 RELATION_ROW = re.compile(
@@ -1202,7 +1227,7 @@ by_workload = {
 }
 by_origin = {
     origin: {signature for signature, _, row_origin in rows if row_origin == origin}
-    for origin in ("baseline-0111", "0112", "0113", "0114", "0126", "0127", "0128", "0131", "0144", "0145", "0146", "0149", "0150", "0151", "0153", "0154", "0155", "0156", "0157", "0161", "0162", "0170", "0171", "0173", "0174", "0175", "0176", "0177", "0178", "0179", "0180", "0181", "0182", "0183", "0184", "0185", "0187", "0188", "0193", "0194", "0196", "0197", "0198", "0200", "0201", "0202", "0203", "0204", "0206", "0208", "0209", "0210", "0211", "0212", "0213", "0214", "0215", "0216", "0217", "0218", "0219", "0220", "0221", "0222", "0223", "0224", "0225", "0226", "0227", "0228", "0229", "0230", "0231", "0232", "0233", "0234", "0236", "0237", "0238", "0239", "0240", "0241", "0242")
+    for origin in ("baseline-0111", "0112", "0113", "0114", "0126", "0127", "0128", "0131", "0144", "0145", "0146", "0149", "0150", "0151", "0153", "0154", "0155", "0156", "0157", "0161", "0162", "0170", "0171", "0173", "0174", "0175", "0176", "0177", "0178", "0179", "0180", "0181", "0182", "0183", "0184", "0185", "0187", "0188", "0193", "0194", "0196", "0197", "0198", "0200", "0201", "0202", "0203", "0204", "0206", "0208", "0209", "0210", "0211", "0212", "0213", "0214", "0215", "0216", "0217", "0218", "0219", "0220", "0221", "0222", "0223", "0224", "0225", "0226", "0227", "0228", "0229", "0230", "0231", "0232", "0233", "0234", "0236", "0237", "0238", "0239", "0240", "0241", "0242", "0243")
 }
 
 # The table's CHECK constraint is what a live database enforces, so it must
@@ -1912,6 +1937,29 @@ if (
 for retired_command in by_workload["command"]:
     if retired_command == "northstar_admin_command_create_session(uuid,text,uuid,text,text,text,int8,text,text)":
         fail("migration 0240 dropped the actor-only command session creator")
+# Migration 0243: MUC changes need this transaction's authority. Only the
+# authorization entry point is runtime; the stream credential reader, the
+# hosted-domain helpers, the authority recorder and checkers, and the
+# commit-time forget trigger stay private.
+require_exact(
+    "MUC actor stream binding introduction",
+    by_origin["0243"],
+    {
+        "northstar_muc_transaction_authority_forget()",
+        "northstar_hosted_domain()",
+        "northstar_jid_is_hosted(text)",
+        "northstar_stream_credential_actor(text)",
+        "northstar_muc_authority_record(uuid,text,uuid,text,text,uuid)",
+        "northstar_muc_actor_authorize(uuid,text,text)",
+        "northstar_muc_authority_require(uuid,text,uuid,text,text)",
+        "northstar_muc_authority_recorded(uuid,text,text,text)",
+    },
+)
+for private_helper in by_origin["0243"] - {"northstar_muc_actor_authorize(uuid,text,text)"}:
+    if private_helper not in by_workload["private"]:
+        fail(f"migration 0243 helper must stay private: {private_helper}")
+if "northstar_muc_actor_authorize(uuid,text,text)" not in by_workload["runtime"]:
+    fail("the MUC actor authorization entry point must stay in the runtime partition")
 # Migration 0211: MIX slice one.  Runtime keeps SELECT on mix_channels,
 # mix_channel_roles, mix_allowed, mix_banned, mix_invitations and
 # mix_muc_mirrors and writes or locks them only through these capabilities.

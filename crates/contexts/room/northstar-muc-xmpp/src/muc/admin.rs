@@ -220,6 +220,13 @@ pub async fn muc_admin_set(
             )));
         }
     };
+    let Some(actor_credential) = session.muc_stream_credential().await? else {
+        return Ok(MucAction::Send(iq_error_from(
+            id,
+            room_jid,
+            "resource-constraint",
+        )));
+    };
     let result = session
         .host()
         .muc_service()
@@ -237,6 +244,7 @@ pub async fn muc_admin_set(
             },
             full_jid,
             &changes,
+            Some(&actor_credential),
         )
         .await?;
     if let Some(condition) = muc_admin_batch_error(result.outcome) {

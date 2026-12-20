@@ -248,6 +248,37 @@ pub use northstar_message_core::{OfflineStoreOutcome, OfflineStorePolicy};
 
 pub use northstar_federation_core::S2sOutboxPolicy as FederatedInvitePolicy;
 
+/// The stream credential (migration 0240) of a local actor's own stream,
+/// presented with a MUC change so PostgreSQL can check that a live stream of
+/// that account asked for it (migration 0243). It never appears in `Debug`
+/// output, serialized snapshots or logs, and is cleared from memory on drop.
+#[derive(Clone)]
+pub struct MucActorCredential(std::sync::Arc<zeroize::Zeroizing<String>>);
+
+impl MucActorCredential {
+    pub fn new(credential: zeroize::Zeroizing<String>) -> Self {
+        Self(std::sync::Arc::new(credential))
+    }
+
+    pub fn as_str(&self) -> &str {
+        self.0.as_str()
+    }
+}
+
+impl std::fmt::Debug for MucActorCredential {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("MucActorCredential(..)")
+    }
+}
+
+impl PartialEq for MucActorCredential {
+    fn eq(&self, other: &Self) -> bool {
+        self.as_str() == other.as_str()
+    }
+}
+
+impl Eq for MucActorCredential {}
+
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ClusterMucPrincipal {
@@ -278,6 +309,8 @@ pub struct ClusterMucInviteAuthority {
     pub actor_target: Option<ClusterMucOccupancyTarget>,
     pub subject: ClusterMucAffiliationSubject,
     pub reason: Option<String>,
+    /// The local inviter's stream credential; `None` for a federated inviter.
+    pub actor_credential: Option<MucActorCredential>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -413,6 +446,8 @@ pub struct MucRetractionMutation<'a> {
     pub reason: Option<&'a str>,
     pub kind: MucRetractionKind,
     pub authority: MucActorAuthority,
+    /// A local moderator's stream credential (0243); unused for an author.
+    pub actor_credential: Option<MucActorCredential>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -566,6 +601,8 @@ pub struct ClusterMucJoin<'a> {
     pub occupant_incarnation: Uuid,
     pub presence_payload: &'a str,
     pub lease: std::time::Duration,
+    /// The joining local stream's credential; `None` for a federated joiner.
+    pub actor_credential: Option<MucActorCredential>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

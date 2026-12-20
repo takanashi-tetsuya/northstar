@@ -27,7 +27,7 @@ pub use northstar_message_core::{
     PersonalMessageDestination, ValidatedPersonalMessage,
 };
 use northstar_message_core::{DirectPostCommitMode, DirectSpoolEligibility};
-use northstar_room_core::{ClusterMucInviteAuthority, DurableMucInviteOutcome};
+use northstar_room_core::{ClusterMucInviteAuthority, DurableMucInviteOutcome, MucActorCredential};
 use std::future::Future;
 use uuid::Uuid;
 
@@ -579,6 +579,9 @@ pub struct RemoteMucInviteAdmission<'a> {
     pub bounce_to: Option<&'a str>,
     pub outbox_policy: FederationOutboxPolicy,
     pub cluster_authority: Option<&'a ClusterMucInviteAuthority>,
+    /// The inviter's full JID and its stream credential (0243).
+    pub actor_full_jid: &'a str,
+    pub actor_credential: Option<&'a MucActorCredential>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -618,6 +621,8 @@ pub struct LocalMucInviteAdmission<'a> {
     pub encrypted: bool,
     pub room_id: Uuid,
     pub cluster_authority: Option<&'a ClusterMucInviteAuthority>,
+    /// The inviter's (`sender_jid`) stream credential (0243).
+    pub actor_credential: Option<&'a MucActorCredential>,
 }
 
 pub mod invitation_admission;

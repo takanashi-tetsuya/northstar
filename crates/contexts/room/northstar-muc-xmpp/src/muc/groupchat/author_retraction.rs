@@ -108,6 +108,7 @@ pub(super) async fn commit<S: MucSession>(
                 reason: None,
                 kind: MucRetractionKind::Author,
                 authority: actor_authority,
+                actor_credential: None,
             },
         })
         .await?;

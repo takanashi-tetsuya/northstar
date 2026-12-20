@@ -197,6 +197,7 @@ pub(super) async fn join(
                 occupant_incarnation: occupant.cluster_epoch,
                 presence_payload: &occupant.payload,
                 lease: std::time::Duration::from_secs(90),
+                actor_credential: None,
             },
             MucJoinProjectionRequest {
                 room_jid: &room_jid,

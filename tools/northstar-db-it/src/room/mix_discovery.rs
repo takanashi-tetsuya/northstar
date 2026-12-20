@@ -45,6 +45,7 @@ impl Fixture {
             .connect_with(options)
             .await?;
         crate::support::migrate(&pool).await?;
+        crate::support::hosted_domain(&pool, "example.test").await;
         Ok(Self {
             owner,
             pool,
@@ -92,8 +93,16 @@ impl Fixture {
     async fn muc(&self) -> Result<Uuid> {
         // The MIX channel fixture may already have created this account.
         let owner_id = crate::support::local_account(&self.pool, OWNER).await;
-        let (room, created) =
-            get_or_create_muc_room(&self.pool, ROOM, owner_id, "owner@example.test/pc").await?;
+        let (room, created) = get_or_create_muc_room(
+            &self.pool,
+            ROOM,
+            owner_id,
+            "owner@example.test/pc",
+            crate::support::muc_actor(&self.pool, "owner@example.test/pc")
+                .await
+                .as_ref(),
+        )
+        .await?;
         ensure!(created);
         Ok(room.id)
     }

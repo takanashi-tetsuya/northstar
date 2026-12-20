@@ -420,8 +420,8 @@ next-steps-roadmap 與 target-architecture 的階段紀錄；migration 編號與
 
 ## 11. C2S actor 綁定串流憑證（WP-979）
 
-狀態：設計（2026-12-20）。依本節分片實作，每片的現況以 DATABASE_ROLES 與 KNOWN_ISSUES 的
-`ARCH-DB-ROLE` 為準。
+狀態：設計（2026-12-20）；第 2 片（MUC，migration 0243）已實作，其餘依 11.10 分片進行。
+每片的現況以 DATABASE_ROLES 與 KNOWN_ISSUES 的 `ARCH-DB-ROLE` 為準。
 
 ### 11.1 問題與原則
 
@@ -447,8 +447,10 @@ actor 判斷權限，而 runtime 讀得到 `users`、`muc_affiliations`、`mix_c
 2. 「是否本地」由資料庫決定：本機網域存在 migrator 擁有的表裡（11.2.1），網域是本機的
    actor 一律要求憑證，網域不是本機的 actor 一律不得附憑證；
 3. 不能放進熱路徑：群組聊天訊息、presence、遞送、扇出與工作器不綁定（11.8）；
-4. 每片一個 migration，以 `DROP FUNCTION` 移除舊簽章，新簽章多帶憑證並呼叫共用的私有
-   輔助函式；
+4. 每片一個 migration。變更函式本身帶 actor 的領域（PEP、PubSub、MIX、檢舉）以
+   `DROP FUNCTION` 移除舊簽章，新簽章多帶憑證並呼叫共用的私有輔助函式；MUC 的變更函式
+   不帶 actor，改為同一交易內先授權（11.2.3），變更函式以 `CREATE OR REPLACE` 改寫、
+   簽章不變；
 5. 遠端 actor（S2S、元件）本任務不綁定，維持呼叫端採信，但資料庫仍核對遠端 actor 自己的
    affiliation 或角色（11.5）。
 
@@ -485,9 +487,12 @@ MUC 的變更函式不帶 actor，逐一加 actor 參數等於把 Rust 的授權
 交易內先建立授權，變更函式再核對：
 
 - 新表 `muc_transaction_authorities`（migrator 擁有，runtime 沒有權限），鍵是
-  `(pg_current_xact_id(), room_id)`，記錄來源（`stream`、`remote`、`system`、
-  `admin_intent`）、actor 的帳號或 bare JID、full JID、當下的持久 affiliation 與 exact
-  occupancy 的角色；
+  `(pg_current_xact_id(), room_id, source)`，記錄來源（`stream`、`remote`、`system`、
+  `admin_intent`）、actor 的帳號或 bare JID、full JID、串流的連線，以及 actor 的持久
+  affiliation。affiliation 在交易第一次核對時讀取（這時 runtime 已鎖住房間與 affiliation，
+  交易自己還沒改任何東西）並保留到交易結束：XEP-0045 以請求開始時的權限判斷整個請求，
+  owner 在同一批次裡先降自己、再升別人時，後面的項目仍以 owner 判斷。occupancy 角色每次
+  核對都重新讀；
 - 列只活在交易內：`DEFERRABLE INITIALLY DEFERRED` 的 constraint trigger 在提交時刪除
   自己插入的列，回滾時插入本來就不存在。runtime 以 `SET CONSTRAINTS ... IMMEDIATE`
   只會讓授權提早消失（fail closed）；`xid8` 不會重複，所以別的交易看不到也用不到；
@@ -496,8 +501,10 @@ MUC 的變更函式不帶 actor，逐一加 actor 參數等於把 Rust 的授權
     本機網域的 actor 必須帶憑證，憑證的 full JID 等於 actor；遠端 actor 不得帶憑證，記為
     `remote`（11.5）；
   - 已由資料庫核對前提的鎖函式順便記錄 `system` 授權：
-    `northstar_muc_room_lock_expired_configuration`（設定租約已過期）、
-    `northstar_muc_room_lock_temporary`（非持久且沒有存活的 occupancy）；
+    `northstar_muc_room_lock_expired_configuration` 與 `..._configurations`（設定租約已過期）、
+    `northstar_muc_room_lock_temporary`（非持久且沒有存活的 occupancy），以及
+    `northstar_muc_room_lock_configuration_owner`（設定擁有者取消鎖定中的房間時，房間以系統的
+    tombstone 退役；鎖住時已核對 actor 就是設定擁有者）；
   - `northstar_muc_destroy_intent_lock`（管理員經 REST 記錄的銷毀意圖，0236 起要求
     bearer）記錄 `admin_intent`；
 - 變更函式呼叫私有的 `northstar_muc_authority_require(room, action, ...)`，依 XEP-0045
@@ -510,13 +517,24 @@ MUC 的變更函式不帶 actor，逐一加 actor 參數等於把 Rust 的授權
 | `affiliation_set`、`affiliation_remove` | owner 可改任何 affiliation；admin 只能在目標原本與新的 affiliation 都不是 owner／admin 時改 member、outcast、none；自行註冊（目標就是 actor、新值是 member、房間 `allow_registration`） |
 | `affiliation_register_nick`、`affiliation_clear_nick` | 目標就是 actor，或 actor 是 owner／admin |
 | `affiliation_admit_member`（邀請授予 member） | actor 有存活的 occupancy 或 member 以上的 affiliation，且房間 `allow_invites` 或 actor 是 owner／admin |
-| `room_set_subject` | actor 的 occupancy 角色是 moderator，或房間 `allow_subject_change` 且角色是 participant |
+| `room_set_subject` | actor 的 occupancy 角色是 moderator，或 affiliation 是 owner／admin，或房間 `allow_subject_change` 且角色是 participant |
 | `occupancy_set_role`、`occupancy_set_target_affiliation` | actor 的角色是 moderator，或 affiliation 是 owner／admin |
-| `archive_apply_retraction`（`moderator`） | actor 的角色是 moderator |
-| `cluster_muc_operation_record` | `local_database` 與 `federated_verified` 來源的 actor 必須等於交易內授權的 actor；`system` 與 `admin_control` 來源必須有對應的 `system`、`admin_intent` 授權 |
+| `archive_apply_retraction`（`moderator`） | actor 的角色是 moderator，或 affiliation 是 owner／admin（與 Rust 端的判斷相同） |
+| `room_reserve`（建立房間） | 本機擁有者：`stream` 授權的帳號就是擁有者、full JID 就是設定擁有者；遠端擁有者：網域不是本機網域 |
+| `occupancy_join` | 本機房客：`stream` 授權的帳號、full JID 與連線都與這筆 occupancy 相同；遠端房客：網域不是本機網域 |
+| `cluster_muc_operation_record` | `config`、`affiliation`、`role`、`ban`、`kick`、`destroy`、`locked_expiry`、`subject`、`admin_batch` 這幾種操作：`local_database` 與 `federated_verified` 來源的 actor 必須等於交易內授權的 actor，`system` 與 `admin_control` 來源必須有 `system` 或 `admin_intent` 授權。加入、改暱稱、離開等房客自己的轉移由各自的 occupancy 函式核對，不在這裡重複 |
+
+變更函式被拒時以 `42501` 中止交易，所以批次裡被拒的一項不會讓其他項目單獨提交；只回傳
+「沒有列」的是鎖函式（設定、取消鎖定房間），Rust 端照原樣對應為 `Forbidden` 或
+`LockedByAnother`。
 
 Rust 端在每個 MUC 變更交易鎖房間前呼叫一次授權函式；現有的 `lock_room`、
-`lock_exact_occupancy`、`affiliation_lock` 順序不變。
+`lock_exact_occupancy`、`affiliation_lock` 順序不變。直接寫入的舊輔助函式
+（`set_muc_affiliation`、`set_federated_muc_affiliation`、`set_muc_affiliations_batch`、
+`register_local_muc_member`、`unregister_local_muc_member`、`set_local_muc_subject`）沒有
+生產呼叫者，改為必須帶 actor 與憑證（`MucActorProof`）；不帶 actor 的系統銷毀
+`delete_muc_room` 與 `MucRetirement::Destroy` 沒有生產呼叫者，資料庫也不再接受沒有
+`system` 授權的銷毀，一併移除。
 
 ### 11.3 盤點與判定
 
@@ -643,7 +661,11 @@ S2S 與元件的 actor 本任務不綁定：資料庫仍採信 runtime 說的遠
 （第 7 節原本寫成「把租約列與帳號列鎖到交易結束」，與程式不符，已更正）。並行的改密只會在
 核對之後提交，該交易等同於在改密之前完成；改密本身不讀這些變更。需要更強保證的
 XEP-0133 由 `lock_claim` 另外對帳號列取 `FOR UPDATE`，維持不變。新的
-`northstar_stream_credential_actor` 對帳號列取 `FOR KEY SHARE`，擋住帳號刪除。
+`northstar_stream_credential_actor` 對帳號列取 `FOR KEY SHARE`，擋住帳號刪除。帳號刪除先以
+`FOR UPDATE` 圍住帳號列再處理房間，最後刪帳號時串聯刪除租約；actor 若只鎖租約，就會在
+「我持有租約、等房間」與「刪除持有房間、等租約」之間死結。對帳號列取 `FOR KEY SHARE`
+讓帳號自己的操作在授權時就排在刪除之後（帳號 → 房間，與刪除同序），代價是帳號被圍住時，
+該帳號自己的 MUC 操作要等刪除提交或放棄。
 
 `lock_claim` 的結論相同，一併改為 `FOR KEY SHARE`；`bind_actor` 也改（簽章不變，以
 `CREATE OR REPLACE` 修改），兩者放進第一片（MUC）的 migration。
@@ -677,12 +699,13 @@ XEP-0133 由 `lock_claim` 另外對帳號列取 `FOR UPDATE`，維持不變。�
 ### 11.9 錯誤、升級與測試
 
 - 串流沒有憑證（未綁定、取代綁定尚未移動租約、auth 連線池拒絕）時，C2S 回
-  `wait`／`resource-constraint`，客戶端可重試；資料庫拒絕（偽造、過期、已撤銷）時回
-  `auth`／`forbidden`；
+  `wait`／`resource-constraint`，客戶端可重試；資料庫拒絕（偽造、過期、已撤銷）時交易
+  中止，MUC 處理器把它當成內部錯誤（正常串流遇不到：憑證隨綁定、恢復與 generation 變更
+  重新簽發）；
 - Rust 端憑證以 `StreamCredential`（`Zeroizing<String>`）傳遞，不實作 `Debug`、不寫入日誌
   與錯誤；
-- 每片以新 migration `DROP FUNCTION` 舊簽章，全部節點一起停機升級，舊節點呼叫被移除的簽章
-  以 `42883` 失敗；
+- 每片以新 migration 改寫 capability，全部節點一起停機升級：`DROP FUNCTION` 的領域，舊節點
+  呼叫被移除的簽章以 `42883` 失敗；MUC 的舊節點不呼叫授權函式，變更被資料庫拒絕；
 - db-it 每片測偽造憑證、別的串流或帳號的憑證、租約過期、斷線撤銷、改密與停用後的舊憑證；
   角色 CI 證明 runtime 只帶 actor（UUID 或 JID）時被拒、以遠端 JID 冒充本機帳號被拒、
   輔助函式不能被任何 workload 執行。
@@ -692,7 +715,7 @@ XEP-0133 由 `lock_claim` 另外對帳號列取 `FOR UPDATE`，維持不變。�
 | 片 | 內容 |
 | --- | --- |
 | 1 | 本節 |
-| 2 | 本機網域、`northstar_stream_credential_actor`、0240 鎖改 `FOR KEY SHARE`；MUC（11.2.3 與 11.3 MUC 表） |
+| 2 | 本機網域、`northstar_stream_credential_actor`、0240 鎖改 `FOR KEY SHARE`；MUC（11.2.3 與 11.3 MUC 表）。已完成：migration 0243 |
 | 3 | PEP 與 PubSub |
 | 4 | MIX 與 MIX-PAM |
 | 5 | 檢舉與申訴改綁 bearer |

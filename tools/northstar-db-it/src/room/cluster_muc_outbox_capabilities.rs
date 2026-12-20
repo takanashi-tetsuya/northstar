@@ -24,6 +24,17 @@ async fn live_room(connection: &mut PgConnection) -> Room {
         .await
         .unwrap();
     let id = Uuid::new_v4();
+    // Migration 0243: the creator must be the proven stream actor, and the
+    // journal's 'system' operations need a system authority.
+    crate::support::prove_muc_actor_directly(
+        &mut *connection,
+        id,
+        owner,
+        "owner@local.test/a",
+        Uuid::new_v4(),
+    )
+    .await;
+    crate::support::prove_muc_system_directly(&mut *connection, id).await;
     let reserved: Option<bool> = sqlx::query_scalar(
         "SELECT northstar_muc_room_reserve($1,$2,$3,NULL,pg_catalog.decode(pg_catalog.repeat('ab',32),'hex'),'owner@local.test/a')",
     )

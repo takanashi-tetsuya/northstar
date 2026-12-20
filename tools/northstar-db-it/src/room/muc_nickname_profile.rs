@@ -56,10 +56,17 @@ impl Fixture {
             .await
             .unwrap();
         crate::support::migrate(&pool).await.unwrap();
+        crate::support::hosted_domain(&pool, "local.test").await;
         let owner = user(&pool, "owner").await;
-        let (room, _) = get_or_create_muc_room(&pool, ROOM, owner, OWNER)
-            .await
-            .unwrap();
+        let (room, _) = get_or_create_muc_room(
+            &pool,
+            ROOM,
+            owner,
+            OWNER,
+            crate::support::muc_actor(&pool, OWNER).await.as_ref(),
+        )
+        .await
+        .unwrap();
         let config_version = sqlx::query_scalar(
             "UPDATE muc_rooms SET configuration_state='active',configuration_owner_jid=NULL,
                     configuration_expires_at=NULL
@@ -101,6 +108,7 @@ impl Fixture {
                 occupant_incarnation: Uuid::new_v4(),
                 presence_payload: "<presence/>",
                 lease: Duration::from_secs(90),
+                actor_credential: None,
             },
         )
         .await
@@ -141,16 +149,28 @@ async fn reserved_nicknames_conflict_under_the_nickname_profile() {
     let carol = user(pool, "carol").await;
 
     assert!(matches!(
-        register_local_muc_member(pool, room_id, bob, "Alice")
-            .await
-            .unwrap(),
+        register_local_muc_member(
+            pool,
+            room_id,
+            bob,
+            "Alice",
+            crate::support::room_owner(pool, room_id).await.proof()
+        )
+        .await
+        .unwrap(),
         MucRegistrationOutcome::Registered { .. }
     ));
     for nick in VARIANTS {
         assert_eq!(
-            register_local_muc_member(pool, room_id, carol, nick)
-                .await
-                .unwrap(),
+            register_local_muc_member(
+                pool,
+                room_id,
+                carol,
+                nick,
+                crate::support::room_owner(pool, room_id).await.proof()
+            )
+            .await
+            .unwrap(),
             MucRegistrationOutcome::Conflict,
             "{nick:?}"
         );
@@ -161,9 +181,15 @@ async fn reserved_nicknames_conflict_under_the_nickname_profile() {
             .await
             .unwrap());
         assert_eq!(
-            register_federated_muc_member(pool, room_id, "mallory@remote.test", nick)
-                .await
-                .unwrap(),
+            register_federated_muc_member(
+                pool,
+                room_id,
+                "mallory@remote.test",
+                nick,
+                crate::support::room_owner(pool, room_id).await.proof()
+            )
+            .await
+            .unwrap(),
             MucRegistrationOutcome::Conflict,
             "{nick:?}"
         );
@@ -241,15 +267,27 @@ async fn nickname_keys_are_unique_per_room_in_the_database() {
     let bob = user(pool, "bob").await;
     let carol = user(pool, "carol").await;
     assert!(matches!(
-        register_local_muc_member(pool, room_id, bob, "Alice")
-            .await
-            .unwrap(),
+        register_local_muc_member(
+            pool,
+            room_id,
+            bob,
+            "Alice",
+            crate::support::room_owner(pool, room_id).await.proof()
+        )
+        .await
+        .unwrap(),
         MucRegistrationOutcome::Registered { .. }
     ));
     assert!(matches!(
-        register_federated_muc_member(pool, room_id, "dave@remote.test", "Dave")
-            .await
-            .unwrap(),
+        register_federated_muc_member(
+            pool,
+            room_id,
+            "dave@remote.test",
+            "Dave",
+            crate::support::room_owner(pool, room_id).await.proof()
+        )
+        .await
+        .unwrap(),
         MucRegistrationOutcome::Registered { .. }
     ));
     let key_of = |sql: &'static str, nick: &'static str| async move {
@@ -370,9 +408,15 @@ async fn backfill_keys_legacy_nicknames_and_leaves_collisions_unkeyed() {
 
     // Unkeyed rows are still compared before the backfill.
     assert_eq!(
-        register_local_muc_member(pool, room_id, frank, "zed")
-            .await
-            .unwrap(),
+        register_local_muc_member(
+            pool,
+            room_id,
+            frank,
+            "zed",
+            crate::support::room_owner(pool, room_id).await.proof()
+        )
+        .await
+        .unwrap(),
         MucRegistrationOutcome::Conflict
     );
     assert!(matches!(
@@ -405,17 +449,29 @@ async fn backfill_keys_legacy_nicknames_and_leaves_collisions_unkeyed() {
     // Both legacy holders keep their exact nickname, and nobody else gets it.
     for (user_id, nick) in [(carol, "ALICE"), (dave, "alice")] {
         assert!(matches!(
-            register_local_muc_member(pool, room_id, user_id, nick)
-                .await
-                .unwrap(),
+            register_local_muc_member(
+                pool,
+                room_id,
+                user_id,
+                nick,
+                crate::support::room_owner(pool, room_id).await.proof()
+            )
+            .await
+            .unwrap(),
             MucRegistrationOutcome::Registered { .. }
         ));
     }
     for nick in ["Alice", "zed", "gina"] {
         assert_eq!(
-            register_local_muc_member(pool, room_id, frank, nick)
-                .await
-                .unwrap(),
+            register_local_muc_member(
+                pool,
+                room_id,
+                frank,
+                nick,
+                crate::support::room_owner(pool, room_id).await.proof()
+            )
+            .await
+            .unwrap(),
             MucRegistrationOutcome::Conflict,
             "{nick:?}"
         );

@@ -48,6 +48,14 @@ pub(super) async fn change<S: MucSession>(
         "kind":"subject","stream":session.connection_id(),"stanza_id":root.attribute("id"),
         "room":room_jid,"actor":actor_target,"subject":subject,"archive":subject_archive.digest_archive
     }))?;
+    let Some(actor_credential) = session.muc_stream_credential().await? else {
+        return Ok(MucAction::Send(muc_stanza_error(
+            root,
+            from,
+            "wait",
+            "resource-constraint",
+        )));
+    };
     session.enter_frame_stage(MucFrameStage::Admission);
     match service
         .set_local_cluster_subject(
@@ -66,6 +74,7 @@ pub(super) async fn change<S: MucSession>(
                 encrypted,
             },
             subject_archive,
+            Some(&actor_credential),
         )
         .await?
     {

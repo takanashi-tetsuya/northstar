@@ -14,7 +14,7 @@ CREATE TEMPORARY TABLE northstar_capability_manifest (
   workload pg_catalog.text NOT NULL
     CHECK (workload IN ('runtime','storage','command','auth','private')),
   origin pg_catalog.text NOT NULL
-    CHECK (origin IN ('baseline-0111','0112','0113','0114','0126','0127','0128','0131','0144','0145','0146','0149','0150','0151','0153','0154','0155','0156','0157','0161','0162','0170','0171','0173','0174','0175','0176','0177','0178','0179','0180','0181','0182','0183','0184','0185','0187','0188','0193','0194','0196','0197','0198','0200','0201','0202','0203','0204','0206','0208','0209','0210','0211','0212','0213','0214','0215','0216','0217','0218','0219','0220','0221','0222','0223','0224','0225','0226','0227','0228','0229','0230','0231','0232','0233','0234','0236','0237','0238','0239','0240','0241','0242'))
+    CHECK (origin IN ('baseline-0111','0112','0113','0114','0126','0127','0128','0131','0144','0145','0146','0149','0150','0151','0153','0154','0155','0156','0157','0161','0162','0170','0171','0173','0174','0175','0176','0177','0178','0179','0180','0181','0182','0183','0184','0185','0187','0188','0193','0194','0196','0197','0198','0200','0201','0202','0203','0204','0206','0208','0209','0210','0211','0212','0213','0214','0215','0216','0217','0218','0219','0220','0221','0222','0223','0224','0225','0226','0227','0228','0229','0230','0231','0232','0233','0234','0236','0237','0238','0239','0240','0241','0242','0243'))
 );
 
 INSERT INTO pg_temp.northstar_capability_manifest(signature,workload,origin)
@@ -684,7 +684,15 @@ VALUES
   ('northstar_registration_policy_apply(bool,int4)','auth','0242'),
   ('northstar_registration_material_digest(text,text,bytea,int4,bytea,bytea,bytea,int4,bytea,bytea)','private','0242'),
   ('northstar_auth_registration_grant_issue(uuid,text,bytea)','auth','0242'),
-  ('northstar_user_register(uuid,text,text,bytea,int4,bytea,bytea,bytea,int4,bytea,bytea,text,uuid,uuid)','runtime','0242');
+  ('northstar_user_register(uuid,text,text,bytea,int4,bytea,bytea,bytea,int4,bytea,bytea,text,uuid,uuid)','runtime','0242'),
+  ('northstar_muc_transaction_authority_forget()','private','0243'),
+  ('northstar_hosted_domain()','private','0243'),
+  ('northstar_jid_is_hosted(text)','private','0243'),
+  ('northstar_stream_credential_actor(text)','private','0243'),
+  ('northstar_muc_authority_record(uuid,text,uuid,text,text,uuid)','private','0243'),
+  ('northstar_muc_actor_authorize(uuid,text,text)','runtime','0243'),
+  ('northstar_muc_authority_require(uuid,text,uuid,text,text)','private','0243'),
+  ('northstar_muc_authority_recorded(uuid,text,text,text)','private','0243');
 
 -- Complete, positive table-level privilege manifest for the runtime login.
 -- Every final public application table (plus sqlx's ledger) appears exactly
@@ -883,4 +891,6 @@ VALUES
   ('s2s_outbox_usage_deltas',FALSE,FALSE,FALSE,FALSE,'0193'),
   ('auth_issuance_grants',FALSE,FALSE,FALSE,FALSE,'0239'),
   ('stream_credentials',FALSE,FALSE,FALSE,FALSE,'0240'),
-  ('registration_policy',TRUE,FALSE,FALSE,FALSE,'0242');
+  ('registration_policy',TRUE,FALSE,FALSE,FALSE,'0242'),
+  ('deployment_xmpp_domain',FALSE,FALSE,FALSE,FALSE,'0243'),
+  ('muc_transaction_authorities',FALSE,FALSE,FALSE,FALSE,'0243');

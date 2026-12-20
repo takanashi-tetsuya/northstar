@@ -35,6 +35,7 @@ async fn mirror_link_is_common_owner_only_one_to_one_and_idempotent() {
         .await
         .unwrap();
     crate::support::migrate(&pool).await.unwrap();
+    crate::support::hosted_domain(&pool, "example.invalid").await;
 
     let suffix = Uuid::new_v4().simple().to_string();
     let username = format!("mirror-{}", &suffix[..16]);
@@ -49,10 +50,15 @@ async fn mirror_link_is_common_owner_only_one_to_one_and_idempotent() {
     .await
     .unwrap();
     let creator = format!("{username}@example.invalid/Test");
-    let (room, created) =
-        northstar_room_postgres::muc::get_or_create_muc_room(&pool, &localpart, user_id, &creator)
-            .await
-            .unwrap();
+    let (room, created) = northstar_room_postgres::muc::get_or_create_muc_room(
+        &pool,
+        &localpart,
+        user_id,
+        &creator,
+        crate::support::muc_actor(&pool, &creator).await.as_ref(),
+    )
+    .await
+    .unwrap();
     assert!(created);
     let actor = format!("{username}@example.invalid");
     let payloads = northstar_room_application::mix_service::MixPayloads;

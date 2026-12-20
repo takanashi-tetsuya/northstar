@@ -466,6 +466,7 @@ async fn legal_hold_retractions_succeed_without_replacing_evidence() {
         .await
         .unwrap();
     crate::support::migrate(&pool).await.unwrap();
+    crate::support::hosted_domain(&pool, "local.test").await;
 
     let [admin, sender, room, hold, personal, muc, personal_action, muc_action] =
         [(); 8].map(|()| Uuid::new_v4());
@@ -641,6 +642,7 @@ async fn legal_hold_retractions_succeed_without_replacing_evidence() {
         "<message type='groupchat' id='muc-action'><retract xmlns='urn:xmpp:message-retract:1' id='{muc}'><moderated xmlns='urn:xmpp:message-moderate:1' by='{localpart}@muc.local.test/Sender'/><reason>Off topic</reason></retract></message>"
     );
     let retract_muc = async || {
+        let actor_credential_20830 = crate::support::muc_actor(&pool, &sender_jid).await;
         retract_muc_message_and_archive_action(
             &pool,
             MucRetractionMutation {
@@ -670,6 +672,7 @@ async fn legal_hold_retractions_succeed_without_replacing_evidence() {
                     expected_affiliation: "owner",
                     cluster_target: None,
                 },
+                actor_credential: actor_credential_20830.as_ref(),
             },
         )
         .await

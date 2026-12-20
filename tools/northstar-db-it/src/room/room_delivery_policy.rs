@@ -67,6 +67,7 @@ impl Fixture {
             .await
             .unwrap();
         crate::support::migrate(&pool).await.unwrap();
+        crate::support::hosted_domain(&pool, "example.test").await;
         let owner = create_user(
             &pool,
             "owner",
@@ -215,9 +216,17 @@ async fn muc_replay_history_and_presence_use_live_visible_peer_policy() {
         .list("deny-room", PrivacyAction::Deny, OCCUPANT)
         .await;
     fixture.select("deny-room").await;
-    let (room, _) = muc::get_or_create_muc_room(&fixture.pool, "room", fixture.owner.id, LIVE)
-        .await
-        .unwrap();
+    let (room, _) = muc::get_or_create_muc_room(
+        &fixture.pool,
+        "room",
+        fixture.owner.id,
+        LIVE,
+        crate::support::muc_actor(&fixture.pool, LIVE)
+            .await
+            .as_ref(),
+    )
+    .await
+    .unwrap();
     sqlx::query(
         "INSERT INTO muc_messages(id,room_id,sender_jid,nick,stanza,encrypted)
          VALUES($1,$2,$3,'Nick',$4,FALSE)",

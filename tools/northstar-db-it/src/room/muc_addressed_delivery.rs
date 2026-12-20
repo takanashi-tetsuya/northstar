@@ -68,15 +68,22 @@ impl Fixture {
             .await
             .unwrap();
         crate::support::migrate(&pool).await.unwrap();
+        crate::support::hosted_domain(&pool, "local.test").await;
         let owner = Uuid::new_v4();
         sqlx::query("INSERT INTO users(id,username,password_hash) VALUES($1,'owner','test')")
             .bind(owner)
             .execute(&pool)
             .await
             .unwrap();
-        let (room, _) = get_or_create_muc_room(&pool, ROOM, owner, MODERATOR)
-            .await
-            .unwrap();
+        let (room, _) = get_or_create_muc_room(
+            &pool,
+            ROOM,
+            owner,
+            MODERATOR,
+            crate::support::muc_actor(&pool, MODERATOR).await.as_ref(),
+        )
+        .await
+        .unwrap();
         let config_version = sqlx::query_scalar(
             "UPDATE muc_rooms SET configuration_state='active',configuration_owner_jid=NULL,
                     configuration_expires_at=NULL,moderated=true,allow_private_messages=true
@@ -112,22 +119,27 @@ impl Fixture {
         };
         let outcome = claim_cluster_muc_occupancy(
             &self.pool,
-            ClusterMucJoin {
-                operation_id: Uuid::new_v4(),
-                room_id: self.room_id,
-                expected_room_epoch: self.room_epoch,
-                expected_config_version: self.config_version,
-                principal,
-                full_jid,
-                nick,
-                owner_node_id: NODE,
-                connection_uuid: Uuid::new_v4(),
-                connection_epoch: 1,
-                sm_session_id: None,
-                occupant_incarnation: Uuid::new_v4(),
-                presence_payload: "<presence/>",
-                lease: Duration::from_secs(90),
-            },
+            crate::support::prove_cluster_join(
+                &self.pool,
+                ClusterMucJoin {
+                    operation_id: Uuid::new_v4(),
+                    room_id: self.room_id,
+                    expected_room_epoch: self.room_epoch,
+                    expected_config_version: self.config_version,
+                    principal,
+                    full_jid,
+                    nick,
+                    owner_node_id: NODE,
+                    connection_uuid: Uuid::new_v4(),
+                    connection_epoch: 1,
+                    sm_session_id: None,
+                    occupant_incarnation: Uuid::new_v4(),
+                    presence_payload: "<presence/>",
+                    lease: Duration::from_secs(90),
+                    actor_credential: None,
+                },
+            )
+            .await,
         )
         .await
         .unwrap();
@@ -160,7 +172,7 @@ impl Fixture {
         account
     }
 
-    fn invitation(
+    async fn invitation(
         &self,
         inviter: &ClusterMucOccupancyTarget,
         recipient_id: Uuid,
@@ -181,6 +193,7 @@ impl Fixture {
                 bare_jid: recipient.into(),
             },
             reason: None,
+            actor_credential: crate::support::muc_actor(&self.pool, MODERATOR).await,
         }
     }
 }
@@ -477,8 +490,12 @@ async fn invitation_mode_follows_the_locked_room_revision() {
     let inviter = fixture.join(MODERATOR, "Owner").await;
     let open_recipient = fixture.invitee("open-recipient").await;
     let grant_recipient = fixture.invitee("grant-recipient").await;
-    let open = fixture.invitation(&inviter, open_recipient, "open-recipient@local.test");
-    let grant = fixture.invitation(&inviter, grant_recipient, "grant-recipient@local.test");
+    let open = fixture
+        .invitation(&inviter, open_recipient, "open-recipient@local.test")
+        .await;
+    let grant = fixture
+        .invitation(&inviter, grant_recipient, "grant-recipient@local.test")
+        .await;
     assert!(matches!(
         admit_invitation(&fixture.pool, &open, 100).await,
         LocalMediatedInvitationOutcome::Open
@@ -539,8 +556,12 @@ async fn invitations_commit_per_invitee_after_a_later_failure() {
     .execute(&fixture.pool)
     .await
     .unwrap();
-    let first = fixture.invitation(&inviter, first_recipient, "first-recipient@local.test");
-    let later = fixture.invitation(&inviter, later_recipient, "later-recipient@local.test");
+    let first = fixture
+        .invitation(&inviter, first_recipient, "first-recipient@local.test")
+        .await;
+    let later = fixture
+        .invitation(&inviter, later_recipient, "later-recipient@local.test")
+        .await;
     assert!(matches!(
         admit_invitation(&fixture.pool, &first, 100).await,
         LocalMediatedInvitationOutcome::Durable(DurableMucInviteOutcome::Stored { .. })
@@ -592,6 +613,7 @@ async fn federated_mediated_invitation_grants_only_on_the_locked_members_only_re
             bare_jid: invitee.into(),
         },
         reason: None,
+        actor_credential: crate::support::muc_actor(&fixture.pool, MODERATOR).await,
     };
     let stanza = "<message from='addressed-delivery@conference.local.test' to='invitee@remote.test' type='normal'/>";
     let request = || FederatedMediatedInvitation {
@@ -664,6 +686,7 @@ async fn direct_invitation_mode_follows_the_locked_room_revision() {
         local_recipient_name: Some("open-direct-target"),
         active_privacy: None,
         actor: None,
+        actor_credential: crate::support::muc_actor(&fixture.pool, MODERATOR).await,
     };
     let open_delivery_id = Uuid::new_v4();
     assert!(matches!(
@@ -739,6 +762,7 @@ async fn direct_invitation_mode_follows_the_locked_room_revision() {
         local_recipient_name: Some("open-direct-target"),
         active_privacy: None,
         actor: None,
+        actor_credential: crate::support::muc_actor(&fixture.pool, MODERATOR).await,
     };
     assert!(matches!(
         repository

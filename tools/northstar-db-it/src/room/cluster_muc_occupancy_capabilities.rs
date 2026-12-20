@@ -28,6 +28,17 @@ async fn live_room(connection: &mut PgConnection) -> Room {
         .await
         .unwrap();
     let id = Uuid::new_v4();
+    // Migration 0243: the creator must be the proven stream actor, and the
+    // journal's 'system' operations need a system authority.
+    crate::support::prove_muc_actor_directly(
+        &mut *connection,
+        id,
+        owner,
+        OWNER_FULL_JID,
+        Uuid::new_v4(),
+    )
+    .await;
+    crate::support::prove_muc_system_directly(&mut *connection, id).await;
     let reserved: Option<bool> = sqlx::query_scalar(
         "SELECT northstar_muc_room_reserve($1,$2,$3,NULL,
              pg_catalog.decode(pg_catalog.repeat('ab',32),'hex'),$4)",
@@ -79,6 +90,16 @@ struct Join {
 }
 
 async fn join(connection: &mut PgConnection, room: &Room, request: &Join) -> usize {
+    // Migration 0243 mints a local occupancy only for the stream proven in
+    // this transaction.
+    crate::support::prove_muc_actor_directly(
+        &mut *connection,
+        room.id,
+        room.owner,
+        &request.full_jid,
+        request.connection,
+    )
+    .await;
     sqlx::query(
         "SELECT * FROM northstar_cluster_muc_occupancy_join(
              $1,$2,$3,$4,$5,'local',$6,$7,$8,$9,$10,NULL,$11,$12,1,NULL,$13,$14,'<presence/>',$15)",
@@ -517,6 +538,15 @@ async fn cluster_muc_join_waits_for_a_concurrent_join_of_the_same_room() {
         .execute(&mut *second)
         .await
         .unwrap();
+    let second_stream = Uuid::new_v4();
+    crate::support::prove_muc_actor_directly(
+        &mut second,
+        room.id,
+        room.owner,
+        &format!("{OWNER_BARE_JID}/b"),
+        second_stream,
+    )
+    .await;
     let error = sqlx::query(
         "SELECT * FROM northstar_cluster_muc_occupancy_join(
              $1,$2,$3,$4,$5,'local',$6,$7,$8,$9,$10,NULL,$11,$12,1,NULL,'moderator','owner',
@@ -533,7 +563,7 @@ async fn cluster_muc_join_waits_for_a_concurrent_join_of_the_same_room() {
     .bind("Owner-b")
     .bind(nick_key("Owner-b"))
     .bind(NODE)
-    .bind(Uuid::new_v4())
+    .bind(second_stream)
     .fetch_all(&mut *second)
     .await
     .expect_err("a concurrent join must wait for the room lock");

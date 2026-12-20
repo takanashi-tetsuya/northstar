@@ -84,6 +84,7 @@ impl ClusterManager {
 
     /// Admit the cluster mutation before constructing a direct invitation's
     /// durable authority. A single-node invitation needs no cluster fence.
+    #[allow(clippy::too_many_arguments)]
     pub fn direct_muc_invite_cluster_authority(
         &self,
         operation_id: Uuid,
@@ -92,6 +93,7 @@ impl ClusterManager {
         actor_user_id: Uuid,
         actor_full_jid: &str,
         subject: ClusterMucAffiliationSubject,
+        actor_credential: Option<northstar_room_core::MucActorCredential>,
     ) -> Result<Option<ClusterMucInviteAuthority>> {
         if !self.is_enabled() {
             return Ok(None);
@@ -109,6 +111,7 @@ impl ClusterManager {
             actor_target: None,
             subject,
             reason: None,
+            actor_credential,
         }))
     }
 }

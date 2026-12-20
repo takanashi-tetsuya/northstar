@@ -108,6 +108,12 @@ pub async fn message<S: MessageSession>(
     let local_invitee = target_domain == state.local_domain()
         || target_domain == session.upload_domain()
         || target_domain == session.pubsub_domain();
+    // Only an invitation needs the inviter's stream credential (0243).
+    let invitation_credential = if invitation_room.is_some() {
+        session.message_stream_credential().await?
+    } else {
+        None
+    };
     let invitation = invitation_room.as_deref().map(|room| DirectInvitation {
         room,
         actor_id: user_id,
@@ -116,6 +122,7 @@ pub async fn message<S: MessageSession>(
         local_recipient_name: target_jid.localpart().filter(|_| local_invitee),
         active_privacy: active_privacy.as_deref(),
         actor: message_actor.as_ref(),
+        actor_credential: invitation_credential.clone(),
     });
     let invitation_outcome = match invitation_admission::check(state, root, &invitation).await? {
         ControlFlow::Continue(outcome) => outcome,

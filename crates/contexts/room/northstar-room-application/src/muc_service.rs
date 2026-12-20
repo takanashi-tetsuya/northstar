@@ -23,14 +23,14 @@ pub use northstar_room_core::{
     ClusterMucJoin, ClusterMucJoinOutcome, ClusterMucOccupancy, ClusterMucOccupancyTarget,
     ClusterMucPrincipal, ClusterMucRegistrationOutcome, ClusterMucSubjectArchive,
     ClusterMucTransitionOutcome, ClusterMucWakeDescriptor, DurableMucInviteOutcome,
-    FederatedInvitePolicy, MucActorAuthority, MucActorPrincipal, MucAdminAffiliationEntry,
-    MucAdminRoleEntry, MucAdminRoleList, MucAdminSnapshot, MucAffiliationBatchOutcome,
-    MucAffiliationBatchWrite, MucAffiliationChange, MucAffiliationTarget, MucCapacityExceeded,
-    MucConfigUpdate, MucConfigurationOutcome, MucConfigurationWrite, MucDiscoPage, MucDiscussion,
-    MucDiscussionAdmission, MucLocalAccount, MucMessage, MucRegistrationOutcome,
-    MucRegistrationTarget, MucRegistrationWrite, MucRetractionKind, MucRetractionMutation,
-    MucRetractionOutcome, MucRoom, MucSubjectMutation, MucSubjectOutcome, OfflineStoreOutcome,
-    OfflineStorePolicy,
+    FederatedInvitePolicy, MucActorAuthority, MucActorCredential, MucActorPrincipal,
+    MucAdminAffiliationEntry, MucAdminRoleEntry, MucAdminRoleList, MucAdminSnapshot,
+    MucAffiliationBatchOutcome, MucAffiliationBatchWrite, MucAffiliationChange,
+    MucAffiliationTarget, MucCapacityExceeded, MucConfigUpdate, MucConfigurationOutcome,
+    MucConfigurationWrite, MucDiscoPage, MucDiscussion, MucDiscussionAdmission, MucLocalAccount,
+    MucMessage, MucRegistrationOutcome, MucRegistrationTarget, MucRegistrationWrite,
+    MucRetractionKind, MucRetractionMutation, MucRetractionOutcome, MucRoom, MucSubjectMutation,
+    MucSubjectOutcome, OfflineStoreOutcome, OfflineStorePolicy,
 };
 use northstar_time::{DateTime, Utc};
 use sha2::{Digest, Sha256};
@@ -524,6 +524,7 @@ pub trait MucRepository:
         localpart: &str,
         creator_id: Uuid,
         creator_full_jid: &str,
+        actor_credential: Option<&MucActorCredential>,
     ) -> impl std::future::Future<Output = Result<(MucRoom, bool)>> + Send;
     fn get_or_create_federated_room(
         &self,
@@ -547,6 +548,7 @@ pub trait MucRepository:
         principal: &ClusterMucPrincipal,
         actor_full_jid: &str,
         reserved_nick: Option<&str>,
+        actor_credential: Option<&MucActorCredential>,
     ) -> impl std::future::Future<Output = Result<ClusterMucRegistrationOutcome>> + Send;
     #[allow(clippy::too_many_arguments)]
     fn admit_federated_invite_command(
@@ -559,6 +561,7 @@ pub trait MucRepository:
         policy: FederatedInvitePolicy,
         cluster_authority: Option<&ClusterMucInviteAuthority>,
     ) -> impl std::future::Future<Output = Result<bool>> + Send;
+    #[allow(clippy::too_many_arguments)]
     fn set_local_cluster_subject(
         &self,
         operation_id: Uuid,
@@ -567,17 +570,20 @@ pub trait MucRepository:
         actor: &ClusterMucOccupancyTarget,
         mutation: MucSubjectMutation<'_>,
         archive: ClusterMucSubjectArchive<'_>,
+        actor_credential: Option<&MucActorCredential>,
     ) -> impl std::future::Future<Output = Result<ClusterMucTransitionOutcome>> + Send;
     fn update_local_legacy_config(
         &self,
         room_id: Uuid,
         actor_full_jid: &str,
         config: MucConfigUpdate<'_>,
+        actor_credential: Option<&MucActorCredential>,
     ) -> impl std::future::Future<Output = Result<MucConfigurationOutcome>> + Send;
     fn cancel_locked_room(
         &self,
         room_id: Uuid,
         actor_full_jid: &str,
+        actor_credential: Option<&MucActorCredential>,
     ) -> impl std::future::Future<Output = Result<bool>> + Send;
     fn renew_local_cluster_occupancy(
         &self,
@@ -637,6 +643,7 @@ pub trait MucRepository:
         principal: &ClusterMucPrincipal,
         actor_full_jid: &str,
         config: MucConfigUpdate<'_>,
+        actor_credential: Option<&MucActorCredential>,
     ) -> impl std::future::Future<Output = Result<ClusterMucConfigurationOutcome>> + Send;
     #[allow(clippy::too_many_arguments)]
     fn apply_local_cluster_admin_batch(
@@ -650,6 +657,7 @@ pub trait MucRepository:
         actor_full_jid: &str,
         local_domain: &str,
         changes: &[MucAdminBatchChange],
+        actor_credential: Option<&MucActorCredential>,
     ) -> impl std::future::Future<Output = Result<MucAdminBatchOutcome>> + Send;
     fn change_local_cluster_role(
         &self,
@@ -658,6 +666,7 @@ pub trait MucRepository:
         target: &ClusterMucOccupancyTarget,
         new_role: &str,
         reason: Option<&str>,
+        actor_credential: Option<&MucActorCredential>,
     ) -> impl std::future::Future<Output = Result<ClusterMucTransitionOutcome>> + Send;
     #[allow(clippy::too_many_arguments)]
     fn destroy_local_cluster_room(
@@ -670,6 +679,7 @@ pub trait MucRepository:
         actor_jid: Option<&str>,
         alternate_jid: Option<&str>,
         reason: Option<&str>,
+        actor_credential: Option<&MucActorCredential>,
     ) -> impl std::future::Future<Output = Result<ClusterMucTransitionOutcome>> + Send;
     fn local_cluster_occupancy_target(
         &self,

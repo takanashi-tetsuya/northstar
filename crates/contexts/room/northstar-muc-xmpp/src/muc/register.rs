@@ -164,6 +164,13 @@ pub async fn muc_register_set(
                 "not-authorized",
             )));
         };
+        let Some(actor_credential) = session.muc_stream_credential().await? else {
+            return Ok(MucAction::Send(iq_error_from(
+                id,
+                &room_jid,
+                "resource-constraint",
+            )));
+        };
         let operation_id = session.host().muc_time_sources().new_uuid();
         let outcome = session
             .host()
@@ -179,6 +186,7 @@ pub async fn muc_register_set(
                 },
                 full_jid,
                 None,
+                Some(&actor_credential),
             )
             .await?;
         return match outcome {
@@ -227,6 +235,13 @@ pub async fn muc_register_set(
             "not-authorized",
         )));
     };
+    let Some(actor_credential) = session.muc_stream_credential().await? else {
+        return Ok(MucAction::Send(iq_error_from(
+            id,
+            &room_jid,
+            "resource-constraint",
+        )));
+    };
     let operation_id = session.host().muc_time_sources().new_uuid();
     let outcome = session
         .host()
@@ -242,6 +257,7 @@ pub async fn muc_register_set(
             },
             full_jid,
             Some(&nick),
+            Some(&actor_credential),
         )
         .await?;
     match outcome {

@@ -116,6 +116,7 @@ impl MessageHost for ServerNode {
         actor_user_id: uuid::Uuid,
         actor_full_jid: &str,
         subject: ClusterMucAffiliationSubject,
+        actor_credential: Option<northstar_room_core::MucActorCredential>,
     ) -> Result<Option<ClusterMucInviteAuthority>> {
         self.cluster.direct_muc_invite_cluster_authority(
             operation_id,
@@ -124,6 +125,7 @@ impl MessageHost for ServerNode {
             actor_user_id,
             actor_full_jid,
             subject,
+            actor_credential,
         )
     }
 

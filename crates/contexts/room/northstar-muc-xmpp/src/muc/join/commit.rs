@@ -57,6 +57,15 @@ pub(super) async fn commit_join<S: MucSession>(
         user_id: user.id,
         bare_jid: bare_jid(full_jid).to_owned(),
     };
+    // A local occupancy is minted only for this stream (0243).
+    let Some(actor_credential) = session.muc_stream_credential().await? else {
+        return Ok(JoinStep::Done(MucAction::Send(muc_stanza_error(
+            root,
+            full_jid,
+            "wait",
+            "resource-constraint",
+        ))));
+    };
     let committed = match session
         .host()
         .muc_service()
@@ -76,6 +85,7 @@ pub(super) async fn commit_join<S: MucSession>(
                 occupant_incarnation: occupant.cluster_epoch,
                 presence_payload: &occupant.payload,
                 lease: std::time::Duration::from_secs(90),
+                actor_credential: Some(actor_credential),
             },
             MucJoinProjectionRequest {
                 room_jid,

@@ -195,3 +195,317 @@ pub(crate) async fn apply_registration_policy(
         .await
         .expect("apply the registration policy");
 }
+
+/// Record the hosted XMPP domain as the migrator does at startup (0243), so
+/// the database can tell hosted actors, which need a stream credential, from
+/// remote ones.
+pub(crate) async fn hosted_domain(pool: &sqlx::PgPool, domain: &str) {
+    northstar_workflows::identity_migration::record_hosted_domain(pool, domain)
+        .await
+        .unwrap();
+}
+
+type MucCredentialKey = (String, String, uuid::Uuid, i64);
+
+/// Test credentials by schema, full JID, connection and generation.
+static MUC_CREDENTIALS: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashMap<MucCredentialKey, String>>,
+> = std::sync::LazyLock::new(Default::default);
+
+/// A stream credential whose lease is the given connection, for tests that
+/// also commit an occupancy for that connection. An existing lease for the
+/// full JID moves to the connection, as an XEP-0198 transfer would.
+pub(crate) async fn muc_credential_on(
+    pool: &sqlx::PgPool,
+    user_id: uuid::Uuid,
+    full_jid: &str,
+    connection_id: uuid::Uuid,
+) -> northstar_room_postgres::cluster_muc::MucActorCredential {
+    let full_jid = northstar_xmpp_types::jid::canonical_session_key(full_jid).unwrap();
+    let generation: i64 = sqlx::query_scalar("SELECT auth_generation FROM users WHERE id=$1")
+        .bind(user_id)
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    let leased: uuid::Uuid = sqlx::query_scalar(
+        "INSERT INTO deployment_session_leases(lease_id,connection_id,user_id,full_jid,lease_until)
+         VALUES($1,$1,$2,$3,clock_timestamp()+INTERVAL '10 minutes')
+         ON CONFLICT (full_jid) DO UPDATE
+           SET connection_id=EXCLUDED.connection_id,user_id=EXCLUDED.user_id,
+               lease_until=EXCLUDED.lease_until
+         RETURNING connection_id",
+    )
+    .bind(connection_id)
+    .bind(user_id)
+    .bind(&full_jid)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(leased, connection_id);
+    // Issuing again replaces the lease's credential, as a stream does after
+    // resumption, so reuse the one already issued while it is still current.
+    let schema: String = sqlx::query_scalar("SELECT current_schema()")
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    let cache_key = (schema, full_jid.clone(), connection_id, generation);
+    let cached = MUC_CREDENTIALS.lock().unwrap().get(&cache_key).cloned();
+    if let Some(cached) = cached {
+        let current: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM stream_credentials
+                            WHERE connection_id=$1 AND auth_generation=$2
+                              AND credential_digest=$3)",
+        )
+        .bind(connection_id)
+        .bind(generation)
+        .bind(northstar_auth_core::token_hash(&cached).as_slice())
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        if current {
+            return northstar_room_postgres::cluster_muc::MucActorCredential::new(
+                zeroize::Zeroizing::new(cached),
+            );
+        }
+    }
+    let credential = format!(
+        "{}{}",
+        uuid::Uuid::new_v4().simple(),
+        uuid::Uuid::new_v4().simple()
+    );
+    let issued: bool =
+        sqlx::query_scalar("SELECT northstar_stream_credential_issue($1,$2,$3,$4,$5)")
+            .bind(connection_id)
+            .bind(user_id)
+            .bind(&full_jid)
+            .bind(generation)
+            .bind(northstar_auth_core::token_hash(&credential))
+            .fetch_one(pool)
+            .await
+            .unwrap();
+    assert!(issued, "the test MUC stream credential must be issued");
+    MUC_CREDENTIALS
+        .lock()
+        .unwrap()
+        .insert(cache_key, credential.clone());
+    northstar_room_postgres::cluster_muc::MucActorCredential::new(zeroize::Zeroizing::new(
+        credential,
+    ))
+}
+
+/// The stream credential a hosted MUC actor's node would present, or `None`
+/// for an actor of another domain. The account is the hosted user whose
+/// username is the JID's localpart; an existing lease keeps its connection.
+pub(crate) async fn muc_actor(
+    pool: &sqlx::PgPool,
+    full_jid: &str,
+) -> Option<northstar_room_postgres::cluster_muc::MucActorCredential> {
+    let session_key = northstar_xmpp_types::jid::canonical_session_key(full_jid).unwrap();
+    let connection: Option<uuid::Uuid> =
+        sqlx::query_scalar("SELECT connection_id FROM deployment_session_leases WHERE full_jid=$1")
+            .bind(&session_key)
+            .fetch_optional(pool)
+            .await
+            .unwrap();
+    muc_actor_on(
+        pool,
+        full_jid,
+        connection.unwrap_or_else(uuid::Uuid::new_v4),
+    )
+    .await
+}
+
+/// As [`muc_actor`], with the lease on the given connection, for an actor that
+/// joins or already occupies a room on that connection.
+pub(crate) async fn muc_actor_on(
+    pool: &sqlx::PgPool,
+    full_jid: &str,
+    connection_id: uuid::Uuid,
+) -> Option<northstar_room_postgres::cluster_muc::MucActorCredential> {
+    let jid = northstar_xmpp_types::jid::CanonicalJid::parse(full_jid).unwrap();
+    let hosted: Option<bool> = sqlx::query_scalar("SELECT northstar_jid_is_hosted($1)")
+        .bind(jid.to_string())
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    if hosted != Some(true) {
+        return None;
+    }
+    let user_id: Option<uuid::Uuid> = sqlx::query_scalar("SELECT id FROM users WHERE username=$1")
+        .bind(jid.localpart().unwrap())
+        .fetch_optional(pool)
+        .await
+        .unwrap();
+    Some(muc_credential_on(pool, user_id?, full_jid, connection_id).await)
+}
+
+/// The credential for an actor that acts through its own room occupancy.
+pub(crate) async fn muc_target_actor(
+    pool: &sqlx::PgPool,
+    target: &northstar_room_core::ClusterMucOccupancyTarget,
+) -> Option<northstar_room_postgres::cluster_muc::MucActorCredential> {
+    muc_actor_on(pool, &target.full_jid, target.connection_uuid).await
+}
+
+/// Attach the joining stream's credential to a cluster MUC join built by a
+/// synchronous fixture: the lease is the join's own connection.
+pub(crate) async fn prove_cluster_join<'a>(
+    pool: &sqlx::PgPool,
+    mut join: northstar_room_postgres::cluster_muc::ClusterMucJoin<'a>,
+) -> northstar_room_postgres::cluster_muc::ClusterMucJoin<'a> {
+    join.actor_credential = muc_actor_on(pool, join.full_jid, join.connection_uuid).await;
+    join
+}
+
+/// As [`prove_cluster_join`], for the application's join command.
+pub(crate) async fn prove_core_join<'a>(
+    pool: &sqlx::PgPool,
+    mut join: northstar_room_core::ClusterMucJoin<'a>,
+) -> northstar_room_core::ClusterMucJoin<'a> {
+    join.actor_credential = muc_actor_on(pool, join.full_jid, join.connection_uuid).await;
+    join
+}
+
+/// An owned MUC actor proof for the direct room mutation helpers.
+pub(crate) struct OwnedMucProof {
+    full_jid: String,
+    credential: Option<northstar_room_postgres::cluster_muc::MucActorCredential>,
+}
+
+impl OwnedMucProof {
+    pub(crate) fn proof(&self) -> northstar_room_postgres::muc::MucActorProof<'_> {
+        northstar_room_postgres::muc::MucActorProof {
+            full_jid: &self.full_jid,
+            credential: self.credential.as_ref(),
+        }
+    }
+}
+
+/// A current owner of the room acting from a fixture stream: a hosted owner
+/// presents its stream credential, a federated owner presents none.
+pub(crate) async fn room_owner(pool: &sqlx::PgPool, room_id: uuid::Uuid) -> OwnedMucProof {
+    // A fixture that never recorded the hosted domain acts as local.test.
+    sqlx::query(
+        "INSERT INTO deployment_xmpp_domain(singleton,domain) VALUES(TRUE,'local.test')
+         ON CONFLICT (singleton) DO NOTHING",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    let local: Option<String> = sqlx::query_scalar(
+        "SELECT account.username FROM muc_affiliations affiliation
+           JOIN users account ON account.id=affiliation.user_id
+          WHERE affiliation.room_id=$1 AND affiliation.affiliation='owner'
+          ORDER BY account.username LIMIT 1",
+    )
+    .bind(room_id)
+    .fetch_optional(pool)
+    .await
+    .unwrap();
+    let federated: Option<String> = sqlx::query_scalar(
+        "SELECT jid FROM muc_external_affiliations
+          WHERE room_id=$1 AND affiliation='owner' ORDER BY jid LIMIT 1",
+    )
+    .bind(room_id)
+    .fetch_optional(pool)
+    .await
+    .unwrap();
+    let full_jid = match (local, federated) {
+        (Some(username), _) => {
+            let domain: String = sqlx::query_scalar("SELECT northstar_hosted_domain()")
+                .fetch_one(pool)
+                .await
+                .unwrap();
+            format!("{username}@{domain}/fixture-owner")
+        }
+        (None, Some(federated)) => format!("{federated}/fixture-owner"),
+        // A fixture room without owners: a remote actor, which the direct
+        // table-writing helpers accept and the capabilities do not.
+        (None, None) => "fixture-owner@fixture.invalid/fixture-owner".to_owned(),
+    };
+    let credential = muc_actor(pool, &full_jid).await;
+    OwnedMucProof {
+        full_jid,
+        credential,
+    }
+}
+
+/// Record, as the fixture's owner role, the `system` authority that a lifecycle
+/// lock helper records after checking its predicate (0243), for tests that
+/// stage a concurrent system retirement by hand.
+pub(crate) async fn record_system_muc_authority(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    room_id: uuid::Uuid,
+) {
+    sqlx::query(
+        "INSERT INTO muc_transaction_authorities(transaction_id,room_id,source)
+         VALUES(pg_current_xact_id(),$1,'system')",
+    )
+    .bind(room_id)
+    .execute(&mut **tx)
+    .await
+    .unwrap();
+}
+
+/// Records `local.test` as the hosted domain unless a domain is recorded
+/// (0243): without one, every MUC actor check fails closed.
+pub(crate) async fn record_test_hosted_domain(connection: &mut sqlx::PgConnection) {
+    sqlx::query(
+        "INSERT INTO deployment_xmpp_domain(singleton,domain) VALUES(TRUE,'local.test')
+         ON CONFLICT (singleton) DO NOTHING",
+    )
+    .execute(&mut *connection)
+    .await
+    .unwrap();
+}
+
+/// Records `user` as the stream actor of `room` in the caller's transaction,
+/// replacing an earlier one, so a test can call a reviewed MUC capability
+/// directly (0243). Only the table owner can write these rows; the runtime
+/// proves its actor with `northstar_muc_actor_authorize` and a live stream
+/// credential, which `room::muc_actor_binding` tests.
+pub(crate) async fn prove_muc_actor_directly(
+    connection: &mut sqlx::PgConnection,
+    room_id: uuid::Uuid,
+    user_id: uuid::Uuid,
+    full_jid: &str,
+    stream: uuid::Uuid,
+) {
+    record_test_hosted_domain(connection).await;
+    sqlx::query(
+        "DELETE FROM muc_transaction_authorities
+          WHERE transaction_id=pg_current_xact_id() AND room_id=$1 AND source='stream'",
+    )
+    .bind(room_id)
+    .execute(&mut *connection)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO muc_transaction_authorities(
+             transaction_id,room_id,source,actor_user_id,actor_bare_jid,actor_full_jid,actor_connection)
+         VALUES(pg_current_xact_id(),$1,'stream',$2,split_part($3,'/',1),$3,$4)",
+    )
+    .bind(room_id)
+    .bind(user_id)
+    .bind(full_jid)
+    .bind(stream)
+    .execute(&mut *connection)
+    .await
+    .unwrap();
+}
+
+/// Records a system authority for `room` in the caller's transaction (0243),
+/// as the runtime's own retirement and expiry paths do through a lock helper.
+pub(crate) async fn prove_muc_system_directly(
+    connection: &mut sqlx::PgConnection,
+    room_id: uuid::Uuid,
+) {
+    sqlx::query(
+        "INSERT INTO muc_transaction_authorities(transaction_id,room_id,source)
+         VALUES(pg_current_xact_id(),$1,'system') ON CONFLICT DO NOTHING",
+    )
+    .bind(room_id)
+    .execute(&mut *connection)
+    .await
+    .unwrap();
+}

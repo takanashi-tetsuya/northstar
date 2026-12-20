@@ -44,6 +44,8 @@ struct Fixture {
     auth_generation: i64,
     actor: MucActorAuthority,
     owner: ClusterMucOccupancy,
+    /// Issued before any test fence, as the stream node issues it at bind.
+    actor_credential: Option<northstar_room_postgres::cluster_muc::MucActorCredential>,
     service: MucService<PostgresMucRepository>,
 }
 
@@ -76,12 +78,19 @@ impl Fixture {
             .await
             .unwrap();
         crate::support::migrate(&pool).await.unwrap();
+        crate::support::hosted_domain(&pool, "local.test").await;
 
         let (user, auth_generation) = account(&pool, "alice").await;
         let full_jid = "alice@local.test/phone";
-        let (room, created) = get_or_create_muc_room(&pool, LOCALPART, user, full_jid)
-            .await
-            .unwrap();
+        let (room, created) = get_or_create_muc_room(
+            &pool,
+            LOCALPART,
+            user,
+            full_jid,
+            crate::support::muc_actor(&pool, full_jid).await.as_ref(),
+        )
+        .await
+        .unwrap();
         assert!(created);
         let configured = update_muc_config(
             &pool,
@@ -103,6 +112,7 @@ impl Fixture {
                 logging_enabled: true,
                 allow_registration: false,
             },
+            crate::support::muc_actor(&pool, full_jid).await.as_ref(),
         )
         .await
         .unwrap();
@@ -124,6 +134,8 @@ impl Fixture {
             expected_affiliation: owner.affiliation.clone(),
             cluster_target: Some(ClusterMucOccupancyTarget::from(&owner)),
         };
+        let actor_credential =
+            crate::support::muc_target_actor(&pool, &ClusterMucOccupancyTarget::from(&owner)).await;
         let service = MucService::new(PostgresMucRepository::new(pool.clone()), DOMAIN);
         Self {
             admin,
@@ -134,6 +146,7 @@ impl Fixture {
             auth_generation,
             actor,
             owner,
+            actor_credential,
             service,
         }
     }
@@ -169,6 +182,7 @@ impl Fixture {
         let actor = self.actor.clone();
         let service = self.service.clone();
         let room_id = self.room.id;
+        let actor_credential = self.actor_credential.clone();
         tokio::spawn(async move {
             let mutation = MucRetractionMutation {
                 action_id: Uuid::new_v4(),
@@ -183,6 +197,7 @@ impl Fixture {
                 reason: None,
                 kind: MucRetractionKind::Moderator,
                 authority: actor.clone(),
+                actor_credential,
             };
             service
                 .execute_muc_live_retraction(MucRetractionCommand { mutation })
@@ -280,22 +295,27 @@ async fn join(
     };
     let joined = claim_cluster_muc_occupancy(
         pool,
-        ClusterMucJoin {
-            operation_id: Uuid::new_v4(),
-            room_id: room.id,
-            expected_room_epoch: room.room_epoch,
-            expected_config_version: room.config_version,
-            principal,
-            full_jid: &full_jid,
-            nick,
-            owner_node_id: node,
-            connection_uuid: Uuid::new_v4(),
-            connection_epoch: 1,
-            sm_session_id: None,
-            occupant_incarnation: Uuid::new_v4(),
-            presence_payload: "<presence/>",
-            lease: LEASE,
-        },
+        crate::support::prove_cluster_join(
+            pool,
+            ClusterMucJoin {
+                operation_id: Uuid::new_v4(),
+                room_id: room.id,
+                expected_room_epoch: room.room_epoch,
+                expected_config_version: room.config_version,
+                principal,
+                full_jid: &full_jid,
+                nick,
+                owner_node_id: node,
+                connection_uuid: Uuid::new_v4(),
+                connection_epoch: 1,
+                sm_session_id: None,
+                occupant_incarnation: Uuid::new_v4(),
+                presence_payload: "<presence/>",
+                lease: LEASE,
+                actor_credential: None,
+            },
+        )
+        .await,
     )
     .await
     .unwrap();
@@ -422,6 +442,39 @@ async fn audience_at_admission(retract: bool) {
         None
     };
 
+    // The kick comes from a second owner. The fenced owner's own actions
+    // wait behind its account fence (0243 proves the actor under the
+    // account's key lock), as an account's actions wait for its deletion.
+    let (kicker_user, _) = account(&fixture.pool, "kicker").await;
+    northstar_room_postgres::muc::set_muc_affiliation(
+        &fixture.pool,
+        fixture.room.id,
+        "kicker",
+        "owner",
+        crate::support::room_owner(&fixture.pool, fixture.room.id)
+            .await
+            .proof(),
+    )
+    .await
+    .unwrap();
+    let current_room = northstar_room_postgres::muc::muc_room(&fixture.pool, LOCALPART)
+        .await
+        .unwrap()
+        .unwrap();
+    let kicker = join(
+        &fixture.pool,
+        &current_room,
+        "kicker",
+        "kicker",
+        DOMAIN,
+        "node-a",
+        Some(kicker_user),
+    )
+    .await;
+    let kicker_credential =
+        crate::support::muc_target_actor(&fixture.pool, &ClusterMucOccupancyTarget::from(&kicker))
+            .await;
+
     let mut fence = fixture.pool.begin().await.unwrap();
     lock_user(&mut fence, fixture.user).await;
     let blocker = backend(&mut fence).await;
@@ -439,9 +492,10 @@ async fn audience_at_admission(retract: bool) {
         kick_cluster_muc_occupancy(
             &fixture.pool,
             Uuid::new_v4(),
-            &ClusterMucOccupancyTarget::from(&fixture.owner),
+            &ClusterMucOccupancyTarget::from(&kicker),
             &ClusterMucOccupancyTarget::from(&victim),
             None,
+            kicker_credential.as_ref(),
         ),
     )
     .await
@@ -477,11 +531,16 @@ async fn audience_at_admission(retract: bool) {
     )
     .await;
     let routes: HashSet<_> = audience.routes().iter().cloned().collect();
-    assert_eq!(audience.routes().len(), 3);
+    assert_eq!(audience.routes().len(), 4);
     assert!(audience.routes().iter().all(|(_, route)| route.is_exact()));
     assert_eq!(
         routes,
-        HashSet::from([route(&fixture.owner), route(&federated), route(&sleeping)])
+        HashSet::from([
+            route(&fixture.owner),
+            route(&kicker),
+            route(&federated),
+            route(&sleeping)
+        ])
     );
     assert!(!routes.contains(&route(&victim)));
     assert!(!routes.contains(&route(&newcomer)));

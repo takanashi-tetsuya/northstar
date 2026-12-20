@@ -190,6 +190,12 @@ fi
 
 export TEST_DATABASE_URL="postgres://xmpp_test:xmpp-test-password@127.0.0.1:${PGPORT:-5432}/xmpp_test?options=-csearch_path%3D$test_schema"
 cargo test --locked --offline -p northstar-db-it \
+  room::muc_actor_binding::muc_actors_need_their_own_live_stream_credential \
+  -- --ignored --nocapture
+cargo test --locked --offline -p northstar-db-it \
+  room::muc_actor_binding::muc_changes_need_a_proven_actor_with_the_privilege \
+  -- --ignored --nocapture
+cargo test --locked --offline -p northstar-db-it \
   room::muc::locked_room_configuration_is_atomic_restart_safe_and_bounded \
   -- --ignored --nocapture
 cargo test --locked --offline -p northstar-db-it \

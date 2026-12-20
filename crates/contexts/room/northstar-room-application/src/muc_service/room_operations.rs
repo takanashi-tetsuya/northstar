@@ -171,6 +171,7 @@ impl<R: MucRepository> MucService<R> {
         localpart: &str,
         creator_id: Uuid,
         creator_full_jid: &str,
+        actor_credential: Option<&MucActorCredential>,
     ) -> Result<(MucRoomRead, bool)> {
         self.repository
             .reserve_local_room(
@@ -178,6 +179,7 @@ impl<R: MucRepository> MucService<R> {
                 localpart,
                 creator_id,
                 creator_full_jid,
+                actor_credential,
             )
             .await
     }
@@ -239,9 +241,10 @@ impl<R: MucRepository> MucService<R> {
         room_id: Uuid,
         actor_full_jid: &str,
         config: MucConfigUpdate<'_>,
+        actor_credential: Option<&MucActorCredential>,
     ) -> Result<MucConfigurationOutcome> {
         self.repository
-            .update_local_legacy_config(room_id, actor_full_jid, config)
+            .update_local_legacy_config(room_id, actor_full_jid, config, actor_credential)
             .await
     }
 
@@ -249,6 +252,7 @@ impl<R: MucRepository> MucService<R> {
         &self,
         room_id: Uuid,
         actor_full_jid: &str,
+        actor_credential: Option<&MucActorCredential>,
     ) -> Result<Option<CommittedRoomRetirement>> {
         self.repository
             .commit_retirement(
@@ -256,6 +260,7 @@ impl<R: MucRepository> MucService<R> {
                 MucRetirement::Cancel {
                     room_id,
                     actor_full_jid,
+                    actor_credential,
                 },
             )
             .await

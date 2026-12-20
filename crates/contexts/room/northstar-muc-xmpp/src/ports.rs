@@ -413,6 +413,15 @@ pub trait MucSession: Send + Sync {
     fn user(&self) -> Option<MucSessionUser<'_>>;
     fn full_jid(&self) -> Option<&str>;
     fn connection_id(&self) -> Uuid;
+    /// The stream credential (migration 0240) a local MUC change presents
+    /// so PostgreSQL can check that this stream asked for it (0243). `None`
+    /// while the binding has none yet; the change is then refused with
+    /// `wait`.
+    fn muc_stream_credential(
+        &self,
+    ) -> impl std::future::Future<
+        Output = anyhow::Result<Option<northstar_room_core::MucActorCredential>>,
+    > + Send;
     fn sm_db_id(&self) -> Option<Uuid>;
     fn joined_rooms(&self) -> &DashMap<String, JoinedMucMembership>;
     fn outbound(&self) -> &<Self::Host as MucHost>::Outbound;

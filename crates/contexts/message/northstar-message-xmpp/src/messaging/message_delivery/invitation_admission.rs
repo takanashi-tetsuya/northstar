@@ -125,6 +125,7 @@ pub(super) fn prepare_grant<'a>(
         invitation.actor_id,
         invitation.actor_jid,
         subject,
+        invitation.actor_credential.clone(),
     )?;
     Ok(PreparedGrant {
         invitation,

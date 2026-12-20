@@ -13,6 +13,7 @@ impl<R: MucRepository> MucService<R> {
         principal: &ClusterMucPrincipal,
         actor_full_jid: &str,
         reserved_nick: Option<&str>,
+        actor_credential: Option<&MucActorCredential>,
     ) -> Result<ClusterMucRegistrationOutcome> {
         self.repository
             .mutate_local_cluster_registration(
@@ -23,10 +24,12 @@ impl<R: MucRepository> MucService<R> {
                 principal,
                 actor_full_jid,
                 reserved_nick,
+                actor_credential,
             )
             .await
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub async fn set_local_cluster_subject(
         &self,
         operation_id: Uuid,
@@ -35,6 +38,7 @@ impl<R: MucRepository> MucService<R> {
         actor: &ClusterMucOccupancyTarget,
         mutation: MucSubjectMutation<'_>,
         archive: ClusterMucSubjectArchive<'_>,
+        actor_credential: Option<&MucActorCredential>,
     ) -> Result<ClusterMucTransitionOutcome> {
         self.repository
             .set_local_cluster_subject(
@@ -44,6 +48,7 @@ impl<R: MucRepository> MucService<R> {
                 actor,
                 mutation,
                 archive,
+                actor_credential,
             )
             .await
     }
@@ -152,6 +157,7 @@ impl<R: MucRepository> MucService<R> {
         principal: &ClusterMucPrincipal,
         actor_full_jid: &str,
         config: MucConfigUpdate<'_>,
+        actor_credential: Option<&MucActorCredential>,
     ) -> Result<ClusterMucConfigurationOutcome> {
         self.repository
             .update_local_cluster_config(
@@ -163,6 +169,7 @@ impl<R: MucRepository> MucService<R> {
                 principal,
                 actor_full_jid,
                 config,
+                actor_credential,
             )
             .await
     }
@@ -183,6 +190,7 @@ impl<R: MucRepository> MucService<R> {
         actor: &ClusterMucPrincipal,
         actor_full_jid: &str,
         changes: &[MucAdminBatchChange],
+        actor_credential: Option<&MucActorCredential>,
     ) -> Result<MucAdminBatchResult> {
         anyhow::ensure!(!iq_id.is_empty() && iq_id.len() <= 256, "invalid MUC IQ id");
         let canonical_room = northstar_xmpp_types::jid::CanonicalJid::parse_bare(room_jid)?;
@@ -205,6 +213,7 @@ impl<R: MucRepository> MucService<R> {
                 actor_full_jid,
                 &self.configured_domain,
                 changes,
+                actor_credential,
             )
             .await?;
         Ok(MucAdminBatchResult {
@@ -220,9 +229,17 @@ impl<R: MucRepository> MucService<R> {
         target: &ClusterMucOccupancyTarget,
         new_role: &str,
         reason: Option<&str>,
+        actor_credential: Option<&MucActorCredential>,
     ) -> Result<ClusterMucTransitionOutcome> {
         self.repository
-            .change_local_cluster_role(operation_id, actor, target, new_role, reason)
+            .change_local_cluster_role(
+                operation_id,
+                actor,
+                target,
+                new_role,
+                reason,
+                actor_credential,
+            )
             .await
     }
 
@@ -237,6 +254,7 @@ impl<R: MucRepository> MucService<R> {
         actor_jid: Option<&str>,
         alternate_jid: Option<&str>,
         reason: Option<&str>,
+        actor_credential: Option<&MucActorCredential>,
     ) -> Result<ClusterMucTransitionOutcome> {
         self.repository
             .destroy_local_cluster_room(
@@ -248,6 +266,7 @@ impl<R: MucRepository> MucService<R> {
                 actor_jid,
                 alternate_jid,
                 reason,
+                actor_credential,
             )
             .await
     }

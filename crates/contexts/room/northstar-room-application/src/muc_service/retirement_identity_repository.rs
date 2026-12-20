@@ -1,4 +1,4 @@
-use super::{CommittedRoomRetirement, MucRoomIncarnation};
+use super::{CommittedRoomRetirement, MucActorCredential, MucRoomIncarnation};
 use anyhow::Result;
 use std::future::Future;
 use uuid::Uuid;
@@ -8,8 +8,8 @@ pub enum MucRetirement<'a> {
     Cancel {
         room_id: Uuid,
         actor_full_jid: &'a str,
+        actor_credential: Option<&'a MucActorCredential>,
     },
-    Destroy(Uuid),
     Temporary {
         room: MucRoomIncarnation,
         config_version: Option<i64>,

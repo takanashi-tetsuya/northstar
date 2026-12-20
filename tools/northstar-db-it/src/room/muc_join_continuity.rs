@@ -55,6 +55,7 @@ impl Fixture {
             .await
             .unwrap();
         crate::support::migrate(&pool).await.unwrap();
+        crate::support::hosted_domain(&pool, "local.test").await;
         let owner = Uuid::new_v4();
         let guest = Uuid::new_v4();
         sqlx::query(
@@ -66,9 +67,15 @@ impl Fixture {
         .execute(&pool)
         .await
         .unwrap();
-        let (mut room, created) = muc::get_or_create_muc_room(&pool, "continuity", owner, OWNER)
-            .await
-            .unwrap();
+        let (mut room, created) = muc::get_or_create_muc_room(
+            &pool,
+            "continuity",
+            owner,
+            OWNER,
+            crate::support::muc_actor(&pool, OWNER).await.as_ref(),
+        )
+        .await
+        .unwrap();
         assert!(created);
         if activate {
             sqlx::query(
@@ -127,6 +134,7 @@ impl Fixture {
             occupant_incarnation: Uuid::new_v4(),
             presence_payload: "<show>away</show>",
             lease: LEASE,
+            actor_credential: None,
         }
     }
 
@@ -147,7 +155,7 @@ impl Fixture {
     async fn associated_actor(&self) -> (ClusterMucOccupancyTarget, Uuid) {
         let actor = claim(
             PostgresMucRepository::new(self.pool.clone()),
-            self.join(true),
+            crate::support::prove_core_join(&self.pool, self.join(true)).await,
         )
         .await;
         let target = ClusterMucOccupancyTarget::from(&actor.actor);
@@ -257,7 +265,7 @@ async fn join_commit_returns_the_affiliation_committed_with_the_claim() {
     .unwrap();
     assert_eq!(before, None);
     let (mut guard, pid) = fixture.locked_room().await;
-    let join = fixture.join(false);
+    let join = crate::support::prove_core_join(&fixture.pool, fixture.join(false)).await;
     let waiter = tokio::spawn(claim(repository, join));
     crate::support::blocked_backend(&fixture.pool, pid).await;
     sqlx::query("INSERT INTO muc_affiliations(room_id,user_id,affiliation) VALUES($1,$2,'admin')")
@@ -283,7 +291,11 @@ async fn join_commit_returns_the_affiliation_committed_with_the_claim() {
 async fn join_projection_reads_subject_and_history_at_the_claim_boundary() {
     let fixture = Fixture::new(true).await;
     let repository = PostgresMucRepository::new(fixture.pool.clone());
-    let owner = claim(repository.clone(), fixture.join(true)).await;
+    let owner = claim(
+        repository.clone(),
+        crate::support::prove_core_join(&fixture.pool, fixture.join(true)).await,
+    )
+    .await;
     let (mut before, _) = fixture.locked_room().await;
     subject_and_history(&mut before, fixture.room.id, "before").await;
     before.commit().await.unwrap();
@@ -297,7 +309,7 @@ async fn join_projection_reads_subject_and_history_at_the_claim_boundary() {
         .fetch_one(&mut *history_guard)
         .await
         .unwrap();
-    let guest = fixture.join(false);
+    let guest = crate::support::prove_core_join(&fixture.pool, fixture.join(false)).await;
     let (incarnation, connection) = (guest.occupant_incarnation, guest.connection_uuid);
     let waiter = tokio::spawn(claim(repository, guest));
     let claim_pid = crate::support::blocked_backend(&fixture.pool, guard_pid).await;
@@ -368,7 +380,7 @@ async fn refused_first_join_keeps_the_locked_reservation() {
     let fixture = Fixture::new(false).await;
     let repository = PostgresMucRepository::new(fixture.pool.clone());
     let (mut guard, pid) = fixture.locked_room().await;
-    let join = fixture.join(true);
+    let join = crate::support::prove_core_join(&fixture.pool, fixture.join(true)).await;
     let waiter = tokio::spawn(async move {
         repository
             .commit_muc_join(join, projection_request())
@@ -411,7 +423,7 @@ async fn suspend_and_resume_reject_a_lease_that_expired_after_lookup() {
     let pool = fixture.pool.clone();
     let guest = claim(
         PostgresMucRepository::new(pool.clone()),
-        fixture.join(false),
+        crate::support::prove_core_join(&fixture.pool, fixture.join(false)).await,
     )
     .await;
     let suspended = ClusterMucOccupancyTarget::from(&guest.actor);

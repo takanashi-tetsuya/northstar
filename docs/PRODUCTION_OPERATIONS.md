@@ -1734,6 +1734,15 @@ policy. Run exact grant reconciliation right after the migration. An older
 node calls the dropped signature and fails every registration with `42883`,
 so upgrade every node together.
 
+[Migration `0243`](../migrations/0243_muc_actor_stream_binding.sql)
+adds `deployment_xmpp_domain` and recreates the MUC capabilities with the
+same signatures. `migrate` records `XMPP_DOMAIN` in that table every time it
+runs; until a domain is recorded every MUC change is refused, so run it with
+the deployment's domain. Run exact grant reconciliation right after it. MUC changes then need the actor's
+own stream credential: an older node never proves its actor, so its room
+changes, room creation and joins fail with `42501` or are refused. Upgrade
+every node together.
+
 The runtime sends API session bearers to PostgreSQL as statement parameters
 (migrations `0236`–`0238`). PostgreSQL does not log parameters unless statement
 logging is on, but `log_min_duration_statement`,

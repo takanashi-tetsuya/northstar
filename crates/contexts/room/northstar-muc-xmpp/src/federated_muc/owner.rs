@@ -297,7 +297,7 @@ pub async fn federated_muc_owner<H: MucHost>(
             let retirement = if room.is_locked() {
                 state
                     .muc_service()
-                    .cancel_locked_room(room.id, &requester.full_jid)
+                    .cancel_locked_room(room.id, &requester.full_jid, None)
                     .await?
             } else {
                 None
@@ -338,6 +338,7 @@ pub async fn federated_muc_owner<H: MucHost>(
                     Some(&requester.full_jid),
                     alternate.as_deref(),
                     reason.as_deref(),
+                    None,
                 )
                 .await?
             {
@@ -453,6 +454,7 @@ pub async fn federated_muc_owner<H: MucHost>(
                             logging_enabled: config.logging_enabled,
                             allow_registration: config.allow_registration,
                         },
+                        None,
                     )
                     .await?;
                 cluster_operation = Some(operation_id);

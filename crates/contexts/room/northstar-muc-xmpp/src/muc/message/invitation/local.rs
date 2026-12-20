@@ -69,6 +69,14 @@ pub(in crate::muc::message) async fn deliver<S: MucSession>(
                     "forbidden",
                 ))));
             };
+            let Some(actor_credential) = session.muc_stream_credential().await? else {
+                return Ok(Some(MucAction::Send(muc_stanza_error(
+                    root,
+                    from,
+                    "wait",
+                    "resource-constraint",
+                ))));
+            };
             let actor_user = session.user().expect("MUC message actor is authenticated");
             ClusterMucInviteAuthority {
                 operation_id: id,
@@ -85,6 +93,7 @@ pub(in crate::muc::message) async fn deliver<S: MucSession>(
                     bare_jid: invitee_bare.clone(),
                 },
                 reason: reason.map(str::to_owned),
+                actor_credential: Some(actor_credential),
             }
         };
         let grant = session.host().admit_muc_pg_mutation();

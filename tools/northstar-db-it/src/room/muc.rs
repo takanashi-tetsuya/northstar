@@ -163,6 +163,7 @@ async fn locked_room_configuration_is_atomic_restart_safe_and_bounded() {
         .await
         .unwrap();
     crate::support::migrate(&pool).await.unwrap();
+    crate::support::hosted_domain(&pool, "local.test").await;
 
     let alice_id = Uuid::new_v4();
     let bob_id = Uuid::new_v4();
@@ -177,9 +178,15 @@ async fn locked_room_configuration_is_atomic_restart_safe_and_bounded() {
     .unwrap();
     let alice = "lock-alice@local.test/Phone";
     let bob = "lock-bob@local.test/Tablet";
-    let (room, created) = get_or_create_muc_room(&pool, "locked", alice_id, alice)
-        .await
-        .unwrap();
+    let (room, created) = get_or_create_muc_room(
+        &pool,
+        "locked",
+        alice_id,
+        alice,
+        crate::support::muc_actor(&pool, alice).await.as_ref(),
+    )
+    .await
+    .unwrap();
     assert!(created);
     assert!(room.is_locked());
     assert!(room.can_configure_locked_room(alice, northstar_time::Utc::now()));
@@ -193,9 +200,15 @@ async fn locked_room_configuration_is_atomic_restart_safe_and_bounded() {
 
     // A racing second creator observes the locked row and cannot acquire
     // either creation ownership or a visibility window.
-    let (same_room, second_created) = get_or_create_muc_room(&pool, "locked", bob_id, bob)
-        .await
-        .unwrap();
+    let (same_room, second_created) = get_or_create_muc_room(
+        &pool,
+        "locked",
+        bob_id,
+        bob,
+        crate::support::muc_actor(&pool, bob).await.as_ref(),
+    )
+    .await
+    .unwrap();
     assert!(!second_created);
     assert_eq!(same_room.id, room.id);
     assert_eq!(same_room.configuration_owner_jid.as_deref(), Some(alice));
@@ -240,15 +253,27 @@ async fn locked_room_configuration_is_atomic_restart_safe_and_bounded() {
         allow_registration: true,
     };
     assert_eq!(
-        update_muc_config(&restarted, room.id, bob, defaults(false))
-            .await
-            .unwrap(),
+        update_muc_config(
+            &restarted,
+            room.id,
+            bob,
+            defaults(false),
+            crate::support::muc_actor(&restarted, bob).await.as_ref()
+        )
+        .await
+        .unwrap(),
         MucConfigurationOutcome::LockedByAnother
     );
     assert_eq!(
-        update_muc_config(&restarted, room.id, alice, defaults(true))
-            .await
-            .unwrap(),
+        update_muc_config(
+            &restarted,
+            room.id,
+            alice,
+            defaults(true),
+            crate::support::muc_actor(&restarted, alice).await.as_ref()
+        )
+        .await
+        .unwrap(),
         MucConfigurationOutcome::Applied
     );
     let active = muc_room(&restarted, "locked").await.unwrap().unwrap();
@@ -282,6 +307,9 @@ async fn locked_room_configuration_is_atomic_restart_safe_and_bounded() {
                     affiliation: "admin".to_owned(),
                 },
             ],
+            crate::support::room_owner(&restarted, room.id)
+                .await
+                .proof(),
         )
         .await
         .unwrap(),
@@ -326,6 +354,9 @@ async fn locked_room_configuration_is_atomic_restart_safe_and_bounded() {
                     affiliation: "none".to_owned(),
                 },
             ],
+            crate::support::room_owner(&restarted, room.id)
+                .await
+                .proof(),
         )
         .await
         .unwrap(),
@@ -376,9 +407,16 @@ async fn locked_room_configuration_is_atomic_restart_safe_and_bounded() {
         ),
     ] {
         assert_eq!(
-            set_muc_affiliations_batch(&restarted, room.id, &changes)
-                .await
-                .unwrap(),
+            set_muc_affiliations_batch(
+                &restarted,
+                room.id,
+                &changes,
+                crate::support::room_owner(&restarted, room.id)
+                    .await
+                    .proof()
+            )
+            .await
+            .unwrap(),
             outcome
         );
         assert_eq!(
@@ -390,22 +428,44 @@ async fn locked_room_configuration_is_atomic_restart_safe_and_bounded() {
         );
     }
 
-    let (cancelled, _) = get_or_create_muc_room(&restarted, "cancelled", alice_id, alice)
-        .await
-        .unwrap();
-    assert!(cancel_locked_muc_room(&restarted, cancelled.id, bob)
-        .await
-        .unwrap()
-        .is_none());
-    assert!(cancel_locked_muc_room(&restarted, cancelled.id, alice)
-        .await
-        .unwrap()
-        .is_some());
+    let (cancelled, _) = get_or_create_muc_room(
+        &restarted,
+        "cancelled",
+        alice_id,
+        alice,
+        crate::support::muc_actor(&restarted, alice).await.as_ref(),
+    )
+    .await
+    .unwrap();
+    assert!(cancel_locked_muc_room(
+        &restarted,
+        cancelled.id,
+        bob,
+        crate::support::muc_actor(&restarted, bob).await.as_ref()
+    )
+    .await
+    .unwrap()
+    .is_none());
+    assert!(cancel_locked_muc_room(
+        &restarted,
+        cancelled.id,
+        alice,
+        crate::support::muc_actor(&restarted, alice).await.as_ref()
+    )
+    .await
+    .unwrap()
+    .is_some());
     assert!(muc_room(&restarted, "cancelled").await.unwrap().is_none());
 
-    let (expired, _) = get_or_create_muc_room(&restarted, "expired", alice_id, alice)
-        .await
-        .unwrap();
+    let (expired, _) = get_or_create_muc_room(
+        &restarted,
+        "expired",
+        alice_id,
+        alice,
+        crate::support::muc_actor(&restarted, alice).await.as_ref(),
+    )
+    .await
+    .unwrap();
     sqlx::query(
         "UPDATE muc_rooms SET configuration_expires_at=NOW()-INTERVAL '1 second' WHERE id=$1",
     )
@@ -564,6 +624,7 @@ pub(crate) async fn durable_invitation_admission_is_atomic_under_injected_failur
         false,
         local_policy,
         None,
+        None,
     )
     .await
     .is_err());
@@ -594,6 +655,7 @@ pub(crate) async fn durable_invitation_admission_is_atomic_under_injected_failur
         &local_invitation,
         false,
         local_policy,
+        None,
         None,
     )
     .await
@@ -664,6 +726,7 @@ pub(crate) async fn durable_invitation_admission_is_atomic_under_injected_failur
         false,
         local_policy,
         None,
+        None,
     )
     .await
     .unwrap()
@@ -704,9 +767,16 @@ pub(crate) async fn durable_invitation_admission_is_atomic_under_injected_failur
     northstar_session_postgres::replay::acknowledge_durable_delivery(&pool, federated_delivery)
         .await
         .unwrap();
-    set_muc_affiliation(&pool, room_id, "invitee", "outcast")
-        .await
-        .unwrap();
+    // This fixture schema has no capabilities: ban the invitee directly.
+    sqlx::query(
+        "INSERT INTO muc_affiliations(room_id,user_id,affiliation) VALUES($1,$2,'outcast')
+         ON CONFLICT (room_id,user_id) DO UPDATE SET affiliation='outcast'",
+    )
+    .bind(room_id)
+    .bind(recipient_id)
+    .execute(&pool)
+    .await
+    .unwrap();
     assert_eq!(
         admit_local_muc_invite(
             &WorkflowRoomEffects,
@@ -719,6 +789,7 @@ pub(crate) async fn durable_invitation_admission_is_atomic_under_injected_failur
             "<message id='blocked' to='invitee@local.test'/>",
             false,
             local_policy,
+            None,
             None,
         )
         .await
@@ -745,6 +816,7 @@ pub(crate) async fn durable_invitation_admission_is_atomic_under_injected_failur
         "<message from='room@conference.local.test' to='guest@remote.test' type='normal' id='remote-failure'/>",
         Some("room@conference.local.test"),
         s2s_policy,
+        None,
         None,
     )
     .await
@@ -775,6 +847,7 @@ pub(crate) async fn durable_invitation_admission_is_atomic_under_injected_failur
         Some("room@conference.local.test"),
         s2s_policy,
         None,
+        None,
     )
     .await
     .unwrap());
@@ -785,9 +858,15 @@ pub(crate) async fn durable_invitation_admission_is_atomic_under_injected_failur
     .await
     .unwrap();
     assert_eq!(remote_halves, (1, 1));
-    set_federated_muc_affiliation(&pool, room_id, "banned@remote.test", "outcast")
-        .await
-        .unwrap();
+    sqlx::query(
+        "INSERT INTO muc_external_affiliations(room_id,jid,affiliation)
+         VALUES($1,'banned@remote.test','outcast')
+         ON CONFLICT (room_id,jid) DO UPDATE SET affiliation='outcast'",
+    )
+    .bind(room_id)
+    .execute(&pool)
+    .await
+    .unwrap();
     assert!(!admit_federated_muc_invite(
         &WorkflowRoomEffects,
         &pool,
@@ -797,6 +876,7 @@ pub(crate) async fn durable_invitation_admission_is_atomic_under_injected_failur
         "<message from='room@conference.local.test' to='banned@remote.test' type='normal' id='remote-blocked'/>",
         Some("room@conference.local.test"),
         s2s_policy,
+        None,
         None,
     )
     .await
@@ -840,6 +920,7 @@ async fn history_identity_and_mutations_are_atomic_under_replay_and_failure() {
         .await
         .unwrap();
     crate::support::migrate(&pool).await.unwrap();
+    crate::support::hosted_domain(&pool, "local.test").await;
 
     let owner_id = Uuid::new_v4();
     let room_id = Uuid::new_v4();
@@ -1136,6 +1217,15 @@ async fn history_identity_and_mutations_are_atomic_under_replay_and_failure() {
         1
     );
 
+    // Changing the subject and the configuration needs a proven moderator or
+    // owner (0243); this legacy fixture has no occupancy, so Alice owns the
+    // room from here on.
+    sqlx::query("INSERT INTO muc_affiliations(room_id,user_id,affiliation) VALUES($1,$2,'owner')")
+        .bind(room_id)
+        .bind(owner_id)
+        .execute(&pool)
+        .await
+        .unwrap();
     sqlx::query(
         "CREATE FUNCTION reject_subject_history() RETURNS trigger LANGUAGE plpgsql AS $$
          BEGIN IF NEW.message_kind='subject' THEN RAISE EXCEPTION 'forced subject failure'; END IF;
@@ -1171,8 +1261,11 @@ async fn history_identity_and_mutations_are_atomic_under_replay_and_failure() {
             "alice@local.test/Phone",
             "Alice",
             "moderator",
-            "none",
+            "owner",
         ),
+        crate::support::muc_actor(&pool, "alice@local.test/Phone")
+            .await
+            .as_ref(),
     )
     .await
     .is_err());
@@ -1213,8 +1306,11 @@ async fn history_identity_and_mutations_are_atomic_under_replay_and_failure() {
                 "alice@local.test/Phone",
                 "Alice",
                 "moderator",
-                "none",
+                "owner",
             ),
+            crate::support::muc_actor(&pool, "alice@local.test/Phone")
+                .await
+                .as_ref(),
         )
         .await
         .unwrap(),
@@ -1257,8 +1353,11 @@ async fn history_identity_and_mutations_are_atomic_under_replay_and_failure() {
                 "alice@local.test/Phone",
                 "Alice",
                 "moderator",
-                "none",
+                "owner",
             ),
+            crate::support::muc_actor(&pool, "alice@local.test/Phone")
+                .await
+                .as_ref(),
         )
         .await
         .unwrap(),
@@ -1313,6 +1412,9 @@ async fn history_identity_and_mutations_are_atomic_under_replay_and_failure() {
             logging_enabled: false,
             allow_registration: false,
         },
+        crate::support::muc_actor(&pool, "alice@local.test/Phone")
+            .await
+            .as_ref(),
     )
     .await
     .unwrap();
@@ -1344,7 +1446,7 @@ async fn history_identity_and_mutations_are_atomic_under_replay_and_failure() {
     .unwrap();
     sqlx::query(
         "INSERT INTO muc_affiliations(room_id,user_id,affiliation)
-         VALUES($1,$2,'owner')",
+         VALUES($1,$2,'owner') ON CONFLICT (room_id,user_id) DO NOTHING",
     )
     .bind(room_id)
     .bind(owner_id)
@@ -1352,9 +1454,15 @@ async fn history_identity_and_mutations_are_atomic_under_replay_and_failure() {
     .await
     .unwrap();
     assert_eq!(
-        register_local_muc_member(&pool, room_id, owner_id, "OwnerNick")
-            .await
-            .unwrap(),
+        register_local_muc_member(
+            &pool,
+            room_id,
+            owner_id,
+            "OwnerNick",
+            crate::support::room_owner(&pool, room_id).await.proof()
+        )
+        .await
+        .unwrap(),
         MucRegistrationOutcome::Registered {
             affiliation_changed: false,
         }
@@ -1371,9 +1479,15 @@ async fn history_identity_and_mutations_are_atomic_under_replay_and_failure() {
     assert_eq!(owner_registration.0, "owner");
     assert_eq!(owner_registration.1.as_deref(), Some("OwnerNick"));
     assert_eq!(
-        set_muc_affiliation(&pool, room_id, "alice", "member")
-            .await
-            .unwrap(),
+        set_muc_affiliation(
+            &pool,
+            room_id,
+            "alice",
+            "member",
+            crate::support::room_owner(&pool, room_id).await.proof()
+        )
+        .await
+        .unwrap(),
         MucAffiliationOutcome::LastOwner
     );
     assert_eq!(
@@ -1384,27 +1498,51 @@ async fn history_identity_and_mutations_are_atomic_under_replay_and_failure() {
         Some("owner")
     );
     assert_eq!(
-        set_muc_affiliation(&pool, room_id, "carol", "owner")
-            .await
-            .unwrap(),
+        set_muc_affiliation(
+            &pool,
+            room_id,
+            "carol",
+            "owner",
+            crate::support::room_owner(&pool, room_id).await.proof()
+        )
+        .await
+        .unwrap(),
         MucAffiliationOutcome::Applied
     );
     assert_eq!(
-        set_muc_affiliation(&pool, room_id, "alice", "member")
-            .await
-            .unwrap(),
+        set_muc_affiliation(
+            &pool,
+            room_id,
+            "alice",
+            "member",
+            crate::support::room_owner(&pool, room_id).await.proof()
+        )
+        .await
+        .unwrap(),
         MucAffiliationOutcome::Applied
     );
     assert_eq!(
-        set_muc_affiliation(&pool, room_id, "alice", "owner")
-            .await
-            .unwrap(),
+        set_muc_affiliation(
+            &pool,
+            room_id,
+            "alice",
+            "owner",
+            crate::support::room_owner(&pool, room_id).await.proof()
+        )
+        .await
+        .unwrap(),
         MucAffiliationOutcome::Applied
     );
     assert_eq!(
-        set_muc_affiliation(&pool, room_id, "carol", "none")
-            .await
-            .unwrap(),
+        set_muc_affiliation(
+            &pool,
+            room_id,
+            "carol",
+            "none",
+            crate::support::room_owner(&pool, room_id).await.proof()
+        )
+        .await
+        .unwrap(),
         MucAffiliationOutcome::Applied
     );
 
@@ -1413,9 +1551,15 @@ async fn history_identity_and_mutations_are_atomic_under_replay_and_failure() {
     // revocation which commits during that pause must win the serial
     // order and leave no archive/admission projection behind.
     assert_eq!(
-        set_muc_affiliation(&pool, room_id, "carol", "owner")
-            .await
-            .unwrap(),
+        set_muc_affiliation(
+            &pool,
+            room_id,
+            "carol",
+            "owner",
+            crate::support::room_owner(&pool, room_id).await.proof()
+        )
+        .await
+        .unwrap(),
         MucAffiliationOutcome::Applied
     );
 
@@ -1519,9 +1663,15 @@ async fn history_identity_and_mutations_are_atomic_under_replay_and_failure() {
     let legacy_affiliation_writer = {
         let pool = pool.clone();
         tokio::spawn(async move {
-            set_muc_affiliation(&pool, room_id, "alice", "owner")
-                .await
-                .unwrap()
+            set_muc_affiliation(
+                &pool,
+                room_id,
+                "alice",
+                "owner",
+                crate::support::room_owner(&pool, room_id).await.proof(),
+            )
+            .await
+            .unwrap()
         })
     };
     resume.notify_one();
@@ -1577,9 +1727,15 @@ async fn history_identity_and_mutations_are_atomic_under_replay_and_failure() {
         })
     };
     await_authorization_pause(&entered, "discussion local revocation").await;
-    set_muc_affiliation(&pool, room_id, "alice", "outcast")
-        .await
-        .unwrap();
+    set_muc_affiliation(
+        &pool,
+        room_id,
+        "alice",
+        "outcast",
+        crate::support::room_owner(&pool, room_id).await.proof(),
+    )
+    .await
+    .unwrap();
     resume.notify_one();
     assert_eq!(
         local_race.await.unwrap(),
@@ -1593,9 +1749,15 @@ async fn history_identity_and_mutations_are_atomic_under_replay_and_failure() {
             .unwrap(),
         0
     );
-    set_muc_affiliation(&pool, room_id, "alice", "owner")
-        .await
-        .unwrap();
+    set_muc_affiliation(
+        &pool,
+        room_id,
+        "alice",
+        "owner",
+        crate::support::room_owner(&pool, room_id).await.proof(),
+    )
+    .await
+    .unwrap();
 
     let federated_race_id = Uuid::new_v4();
     let (entered, resume) = install_muc_authorization_test_pause("discussion");
@@ -1630,9 +1792,15 @@ async fn history_identity_and_mutations_are_atomic_under_replay_and_failure() {
         })
     };
     await_authorization_pause(&entered, "discussion federated revocation").await;
-    set_federated_muc_affiliation(&pool, room_id, "race@remote.test", "outcast")
-        .await
-        .unwrap();
+    set_federated_muc_affiliation(
+        &pool,
+        room_id,
+        "race@remote.test",
+        "outcast",
+        crate::support::room_owner(&pool, room_id).await.proof(),
+    )
+    .await
+    .unwrap();
     resume.notify_one();
     assert_eq!(
         federated_race.await.unwrap(),
@@ -1646,18 +1814,30 @@ async fn history_identity_and_mutations_are_atomic_under_replay_and_failure() {
             .unwrap(),
         0
     );
-    set_federated_muc_affiliation(&pool, room_id, "race@remote.test", "none")
-        .await
-        .unwrap();
+    set_federated_muc_affiliation(
+        &pool,
+        room_id,
+        "race@remote.test",
+        "none",
+        crate::support::room_owner(&pool, room_id).await.proof(),
+    )
+    .await
+    .unwrap();
 
     // Exercise the repository's real authorization expression before the
     // race.  This is the intentional OMEMO recipient-discovery exception:
     // a member of a members-only, non-anonymous room may read the three
     // positive affiliation lists, but not the outcast list.
     assert_eq!(
-        set_muc_affiliation(&pool, room_id, "carol", "member")
-            .await
-            .unwrap(),
+        set_muc_affiliation(
+            &pool,
+            room_id,
+            "carol",
+            "member",
+            crate::support::room_owner(&pool, room_id).await.proof()
+        )
+        .await
+        .unwrap(),
         MucAffiliationOutcome::Applied
     );
     for requested in ["owner", "admin", "member"] {
@@ -1691,9 +1871,15 @@ async fn history_identity_and_mutations_are_atomic_under_replay_and_failure() {
         MucAdminSnapshot::Unauthorized
     );
     assert_eq!(
-        set_muc_affiliation(&pool, room_id, "carol", "owner")
-            .await
-            .unwrap(),
+        set_muc_affiliation(
+            &pool,
+            room_id,
+            "carol",
+            "owner",
+            crate::support::room_owner(&pool, room_id).await.proof()
+        )
+        .await
+        .unwrap(),
         MucAffiliationOutcome::Applied
     );
 
@@ -1721,9 +1907,15 @@ async fn history_identity_and_mutations_are_atomic_under_replay_and_failure() {
     // prove that a real authorization revocation committed before the
     // repository locks are acquired wins the serial order.
     assert_eq!(
-        set_muc_affiliation(&pool, room_id, "carol", "none")
-            .await
-            .unwrap(),
+        set_muc_affiliation(
+            &pool,
+            room_id,
+            "carol",
+            "none",
+            crate::support::room_owner(&pool, room_id).await.proof()
+        )
+        .await
+        .unwrap(),
         MucAffiliationOutcome::Applied
     );
     resume.notify_one();
@@ -1731,9 +1923,15 @@ async fn history_identity_and_mutations_are_atomic_under_replay_and_failure() {
         admin_snapshot.await.unwrap(),
         MucAdminSnapshot::Unauthorized
     );
-    set_muc_affiliation(&pool, room_id, "carol", "owner")
-        .await
-        .unwrap();
+    set_muc_affiliation(
+        &pool,
+        room_id,
+        "carol",
+        "owner",
+        crate::support::room_owner(&pool, room_id).await.proof(),
+    )
+    .await
+    .unwrap();
 
     let (entered, resume) = install_muc_authorization_test_pause("admin_role");
     let role_snapshot = {
@@ -1756,14 +1954,26 @@ async fn history_identity_and_mutations_are_atomic_under_replay_and_failure() {
         })
     };
     await_authorization_pause(&entered, "admin_role").await;
-    set_muc_affiliation(&pool, room_id, "alice", "member")
-        .await
-        .unwrap();
+    set_muc_affiliation(
+        &pool,
+        room_id,
+        "alice",
+        "member",
+        crate::support::room_owner(&pool, room_id).await.proof(),
+    )
+    .await
+    .unwrap();
     resume.notify_one();
     assert_eq!(role_snapshot.await.unwrap(), MucAdminSnapshot::Unauthorized);
-    set_muc_affiliation(&pool, room_id, "alice", "owner")
-        .await
-        .unwrap();
+    set_muc_affiliation(
+        &pool,
+        room_id,
+        "alice",
+        "owner",
+        crate::support::room_owner(&pool, room_id).await.proof(),
+    )
+    .await
+    .unwrap();
 
     let cluster_incarnation = Uuid::new_v4();
     let cluster_connection = Uuid::new_v4();
@@ -1978,9 +2188,15 @@ async fn history_identity_and_mutations_are_atomic_under_replay_and_failure() {
         .unwrap(),
         cluster_outbox_before
     );
-    set_muc_affiliation(&pool, room_id, "carol", "none")
-        .await
-        .unwrap();
+    set_muc_affiliation(
+        &pool,
+        room_id,
+        "carol",
+        "none",
+        crate::support::room_owner(&pool, room_id).await.proof(),
+    )
+    .await
+    .unwrap();
 
     let barrier = Arc::new(Barrier::new(3));
     let mut registrations = Vec::new();
@@ -1989,9 +2205,15 @@ async fn history_identity_and_mutations_are_atomic_under_replay_and_failure() {
         let barrier = Arc::clone(&barrier);
         registrations.push(tokio::spawn(async move {
             barrier.wait().await;
-            register_local_muc_member(&pool, room_id, user_id, "SharedNick")
-                .await
-                .unwrap()
+            register_local_muc_member(
+                &pool,
+                room_id,
+                user_id,
+                "SharedNick",
+                crate::support::room_owner(&pool, room_id).await.proof(),
+            )
+            .await
+            .unwrap()
         }));
     }
     barrier.wait().await;
@@ -2032,9 +2254,14 @@ async fn history_identity_and_mutations_are_atomic_under_replay_and_failure() {
         .unwrap(),
         1
     );
-    assert!(!unregister_local_muc_member(&pool, room_id, owner_id)
-        .await
-        .unwrap());
+    assert!(!unregister_local_muc_member(
+        &pool,
+        room_id,
+        owner_id,
+        crate::support::room_owner(&pool, room_id).await.proof()
+    )
+    .await
+    .unwrap());
     assert!(muc_reserved_nick(&pool, room_id, owner_id)
         .await
         .unwrap()
@@ -2046,17 +2273,29 @@ async fn history_identity_and_mutations_are_atomic_under_replay_and_failure() {
             .as_deref(),
         Some("owner")
     );
-    set_muc_affiliation(&pool, room_id, "bob", "outcast")
-        .await
-        .unwrap();
+    set_muc_affiliation(
+        &pool,
+        room_id,
+        "bob",
+        "outcast",
+        crate::support::room_owner(&pool, room_id).await.proof(),
+    )
+    .await
+    .unwrap();
     assert!(muc_reserved_nick(&pool, room_id, bob_id)
         .await
         .unwrap()
         .is_none());
     assert_eq!(
-        register_local_muc_member(&pool, room_id, bob_id, "BannedNick")
-            .await
-            .unwrap(),
+        register_local_muc_member(
+            &pool,
+            room_id,
+            bob_id,
+            "BannedNick",
+            crate::support::room_owner(&pool, room_id).await.proof()
+        )
+        .await
+        .unwrap(),
         MucRegistrationOutcome::Outcast
     );
 
@@ -2093,6 +2332,8 @@ async fn history_identity_and_mutations_are_atomic_under_replay_and_failure() {
     let revoked_moderation = {
         let pool = pool.clone();
         tokio::spawn(async move {
+            let actor_credential_73852 =
+                crate::support::muc_actor(&pool, "alice@local.test/Phone").await;
             retract_muc_message_and_archive_action(
                 &pool,
                 MucRetractionMutation {
@@ -2116,6 +2357,7 @@ async fn history_identity_and_mutations_are_atomic_under_replay_and_failure() {
                         "moderator",
                         "owner",
                     ),
+                    actor_credential: actor_credential_73852.as_ref(),
                 },
             )
             .await
@@ -2123,12 +2365,24 @@ async fn history_identity_and_mutations_are_atomic_under_replay_and_failure() {
         })
     };
     await_authorization_pause(&entered, "retraction local revocation").await;
-    set_muc_affiliation(&pool, room_id, "carol", "owner")
-        .await
-        .unwrap();
-    set_muc_affiliation(&pool, room_id, "alice", "member")
-        .await
-        .unwrap();
+    set_muc_affiliation(
+        &pool,
+        room_id,
+        "carol",
+        "owner",
+        crate::support::room_owner(&pool, room_id).await.proof(),
+    )
+    .await
+    .unwrap();
+    set_muc_affiliation(
+        &pool,
+        room_id,
+        "alice",
+        "member",
+        crate::support::room_owner(&pool, room_id).await.proof(),
+    )
+    .await
+    .unwrap();
     resume.notify_one();
     assert_eq!(
         revoked_moderation.await.unwrap(),
@@ -2161,14 +2415,22 @@ async fn history_identity_and_mutations_are_atomic_under_replay_and_failure() {
     // The same moderation fence applies to an authenticated federated
     // moderator. A committed remote-affiliation demotion wins before any
     // tombstone or moderation action can be projected.
-    set_federated_muc_affiliation(&pool, room_id, "moderator@remote.test", "admin")
-        .await
-        .unwrap();
+    set_federated_muc_affiliation(
+        &pool,
+        room_id,
+        "moderator@remote.test",
+        "admin",
+        crate::support::room_owner(&pool, room_id).await.proof(),
+    )
+    .await
+    .unwrap();
     let federated_moderation_id = Uuid::new_v4();
     let (entered, resume) = install_muc_authorization_test_pause("retraction");
     let federated_moderation = {
         let pool = pool.clone();
         tokio::spawn(async move {
+            let actor_credential_76611 =
+                crate::support::muc_actor(&pool, "moderator@remote.test/Phone").await;
             retract_muc_message_and_archive_action(
                 &pool,
                 MucRetractionMutation {
@@ -2198,6 +2460,7 @@ async fn history_identity_and_mutations_are_atomic_under_replay_and_failure() {
                         expected_affiliation: "admin",
                         cluster_target: None,
                     },
+                    actor_credential: actor_credential_76611.as_ref(),
                 },
             )
             .await
@@ -2205,9 +2468,15 @@ async fn history_identity_and_mutations_are_atomic_under_replay_and_failure() {
         })
     };
     await_authorization_pause(&entered, "retraction clustered revocation").await;
-    set_federated_muc_affiliation(&pool, room_id, "moderator@remote.test", "member")
-        .await
-        .unwrap();
+    set_federated_muc_affiliation(
+        &pool,
+        room_id,
+        "moderator@remote.test",
+        "member",
+        crate::support::room_owner(&pool, room_id).await.proof(),
+    )
+    .await
+    .unwrap();
     resume.notify_one();
     assert_eq!(
         federated_moderation.await.unwrap(),
@@ -2221,15 +2490,33 @@ async fn history_identity_and_mutations_are_atomic_under_replay_and_failure() {
             .unwrap(),
         0
     );
-    set_federated_muc_affiliation(&pool, room_id, "moderator@remote.test", "none")
-        .await
-        .unwrap();
-    set_muc_affiliation(&pool, room_id, "alice", "owner")
-        .await
-        .unwrap();
-    set_muc_affiliation(&pool, room_id, "carol", "none")
-        .await
-        .unwrap();
+    set_federated_muc_affiliation(
+        &pool,
+        room_id,
+        "moderator@remote.test",
+        "none",
+        crate::support::room_owner(&pool, room_id).await.proof(),
+    )
+    .await
+    .unwrap();
+    set_muc_affiliation(
+        &pool,
+        room_id,
+        "alice",
+        "owner",
+        crate::support::room_owner(&pool, room_id).await.proof(),
+    )
+    .await
+    .unwrap();
+    set_muc_affiliation(
+        &pool,
+        room_id,
+        "carol",
+        "none",
+        crate::support::room_owner(&pool, room_id).await.proof(),
+    )
+    .await
+    .unwrap();
     sqlx::query(
         "CREATE FUNCTION reject_moderation_action() RETURNS trigger LANGUAGE plpgsql AS $$
          BEGIN IF NEW.message_kind='moderation' THEN RAISE EXCEPTION 'forced action failure'; END IF;
@@ -2246,6 +2533,7 @@ async fn history_identity_and_mutations_are_atomic_under_replay_and_failure() {
     .await
     .unwrap();
     let failed_action = Uuid::new_v4();
+    let actor_credential_79650 = crate::support::muc_actor(&pool, "alice@local.test/Phone").await;
     assert!(retract_muc_message_and_archive_action(
         &pool,
         MucRetractionMutation {
@@ -2269,6 +2557,7 @@ async fn history_identity_and_mutations_are_atomic_under_replay_and_failure() {
                 "moderator",
                 "owner",
             ),
+            actor_credential: actor_credential_79650.as_ref(),
         },
     )
     .await
@@ -2298,6 +2587,7 @@ async fn history_identity_and_mutations_are_atomic_under_replay_and_failure() {
         .unwrap();
 
     let action_id = Uuid::new_v4();
+    let actor_credential_81336 = crate::support::muc_actor(&pool, "alice@local.test/Phone").await;
     assert_eq!(
         retract_muc_message_and_archive_action(
             &pool,
@@ -2322,6 +2612,7 @@ async fn history_identity_and_mutations_are_atomic_under_replay_and_failure() {
                     "moderator",
                     "owner",
                 ),
+                actor_credential: actor_credential_81336.as_ref(),
             },
         )
         .await

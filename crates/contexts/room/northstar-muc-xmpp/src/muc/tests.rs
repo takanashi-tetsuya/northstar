@@ -157,6 +157,14 @@ impl MucSession for Session {
     fn connection_id(&self) -> Uuid {
         CONNECTION_ID
     }
+    async fn muc_stream_credential(
+        &self,
+    ) -> anyhow::Result<Option<northstar_room_core::MucActorCredential>> {
+        // A bound stream holds a credential (0240); PostgreSQL checks it.
+        Ok(Some(northstar_room_core::MucActorCredential::new(
+            zeroize::Zeroizing::new("c".repeat(64)),
+        )))
+    }
     fn sm_db_id(&self) -> Option<Uuid> {
         None
     }

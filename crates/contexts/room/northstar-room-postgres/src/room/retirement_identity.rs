@@ -28,12 +28,16 @@ pub async fn commit_muc_retirement(
         MucRetirement::Cancel {
             room_id,
             actor_full_jid,
+            actor_credential,
         } => {
-            crate::muc::cancel_locked_muc_room_with_id(pool, room_id, actor_full_jid, operation_id)
-                .await
-        }
-        MucRetirement::Destroy(room_id) => {
-            crate::muc::delete_muc_room_with_id(pool, room_id, operation_id).await
+            crate::muc::cancel_locked_muc_room_with_id(
+                pool,
+                room_id,
+                actor_full_jid,
+                operation_id,
+                actor_credential,
+            )
+            .await
         }
         MucRetirement::Temporary {
             room,

@@ -173,6 +173,7 @@ impl Fixture {
             .await
             .unwrap();
         crate::support::migrate(&pool).await.unwrap();
+        crate::support::hosted_domain(&pool, "local.test").await;
         let [admin, user, room, personal, muc, action] = [(); 6].map(|()| Uuid::new_v4());
         let username = format!("held-user-{}", user.simple());
         for (id, name, is_admin) in [
@@ -418,6 +419,7 @@ impl Fixture {
         let action = format!(
             "<message><retract xmlns='urn:xmpp:message-retract:1' id='{target}'>{content}</retract></message>"
         );
+        let actor_credential_13956 = crate::support::muc_actor(&self.pool, &self.full).await;
         retract_muc_message_and_archive_action(
             &self.pool,
             MucRetractionMutation {
@@ -447,6 +449,7 @@ impl Fixture {
                     expected_affiliation: "owner",
                     cluster_target: None,
                 },
+                actor_credential: actor_credential_13956.as_ref(),
             },
         )
         .await

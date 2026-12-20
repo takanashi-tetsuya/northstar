@@ -281,6 +281,13 @@ pub async fn muc_owner_set(
         else {
             return Ok(MucAction::Send(iq_error_from(id, room_jid, "forbidden")));
         };
+        let Some(actor_credential) = session.muc_stream_credential().await? else {
+            return Ok(MucAction::Send(iq_error_from(
+                id,
+                room_jid,
+                "resource-constraint",
+            )));
+        };
         let operation_id = session.host().muc_time_sources().new_uuid();
         let cluster_destroy_operation = match session
             .host()
@@ -294,6 +301,7 @@ pub async fn muc_owner_set(
                 Some(full_jid),
                 alternate.as_deref(),
                 reason,
+                Some(&actor_credential),
             )
             .await?
         {
@@ -350,11 +358,18 @@ pub async fn muc_owner_set(
             && node.tag_name().namespace() == Some("jabber:x:data")
     });
     if form.is_some_and(|form| form.attribute("type") == Some("cancel")) {
+        let Some(actor_credential) = session.muc_stream_credential().await? else {
+            return Ok(MucAction::Send(iq_error_from(
+                id,
+                room_jid,
+                "resource-constraint",
+            )));
+        };
         let retirement = if room.is_locked() {
             session
                 .host()
                 .muc_service()
-                .cancel_locked_room(room.id, full_jid)
+                .cancel_locked_room(room.id, full_jid, Some(&actor_credential))
                 .await?
         } else {
             None
@@ -530,6 +545,13 @@ pub async fn muc_owner_set(
             else {
                 return Ok(MucAction::Send(iq_error_from(id, room_jid, "forbidden")));
             };
+            let Some(actor_credential) = session.muc_stream_credential().await? else {
+                return Ok(MucAction::Send(iq_error_from(
+                    id,
+                    room_jid,
+                    "resource-constraint",
+                )));
+            };
             let operation_id = session.host().muc_time_sources().new_uuid();
             let outcome = session
                 .host()
@@ -561,6 +583,7 @@ pub async fn muc_owner_set(
                         logging_enabled,
                         allow_registration,
                     },
+                    Some(&actor_credential),
                 )
                 .await?;
             match outcome {

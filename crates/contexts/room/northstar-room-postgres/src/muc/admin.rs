@@ -16,6 +16,7 @@ pub async fn set_muc_affiliations_batch(
     pool: &PgPool,
     room_id: Uuid,
     changes: &[MucAffiliationChange],
+    actor: MucActorProof<'_>,
 ) -> Result<MucAffiliationBatchOutcome> {
     if changes.is_empty() {
         return Ok(MucAffiliationBatchOutcome::Applied);
@@ -31,6 +32,13 @@ pub async fn set_muc_affiliations_batch(
     }
 
     let mut transaction = pool.begin().await?;
+    crate::cluster_muc::authorize_muc_actor(
+        &mut transaction,
+        room_id,
+        actor.full_jid,
+        actor.credential,
+    )
+    .await?;
     lock_muc_affiliation_namespace(&mut transaction, room_id).await?;
 
     let mut seen = std::collections::HashSet::with_capacity(changes.len());

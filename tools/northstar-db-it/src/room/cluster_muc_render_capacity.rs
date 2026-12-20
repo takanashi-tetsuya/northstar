@@ -32,9 +32,15 @@ async fn created_room(pool: &PgPool, localpart: &str) -> (MucRoom, ClusterMucOcc
         .execute(pool)
         .await
         .unwrap();
-    let (room, created) = get_or_create_muc_room(pool, localpart, owner, &full_jid)
-        .await
-        .unwrap();
+    let (room, created) = get_or_create_muc_room(
+        pool,
+        localpart,
+        owner,
+        &full_jid,
+        crate::support::muc_actor(pool, &full_jid).await.as_ref(),
+    )
+    .await
+    .unwrap();
     assert!(created);
     let occupant = join(
         pool,
@@ -62,22 +68,27 @@ async fn join(
 ) -> ClusterMucOccupancy {
     let outcome = claim_cluster_muc_occupancy(
         pool,
-        ClusterMucJoin {
-            operation_id: Uuid::new_v4(),
-            room_id: room.id,
-            expected_room_epoch: room.room_epoch,
-            expected_config_version: room.config_version,
-            principal,
-            full_jid,
-            nick,
-            owner_node_id: node,
-            connection_uuid: Uuid::new_v4(),
-            connection_epoch: 1,
-            sm_session_id: None,
-            occupant_incarnation: Uuid::new_v4(),
-            presence_payload: "<presence/>",
-            lease: Duration::from_secs(300),
-        },
+        crate::support::prove_cluster_join(
+            pool,
+            ClusterMucJoin {
+                operation_id: Uuid::new_v4(),
+                room_id: room.id,
+                expected_room_epoch: room.room_epoch,
+                expected_config_version: room.config_version,
+                principal,
+                full_jid,
+                nick,
+                owner_node_id: node,
+                connection_uuid: Uuid::new_v4(),
+                connection_epoch: 1,
+                sm_session_id: None,
+                occupant_incarnation: Uuid::new_v4(),
+                presence_payload: "<presence/>",
+                lease: Duration::from_secs(300),
+                actor_credential: None,
+            },
+        )
+        .await,
     )
     .await
     .unwrap();
@@ -153,6 +164,9 @@ async fn set_whois(
             logging_enabled: room.logging_enabled,
             allow_registration: room.allow_registration,
         },
+        crate::support::muc_actor(pool, &owner.full_jid)
+            .await
+            .as_ref(),
     )
     .await
     .unwrap();
@@ -183,6 +197,9 @@ async fn set_role(
         &ClusterMucOccupancyTarget::from(recipient),
         role,
         None,
+        crate::support::muc_target_actor(pool, &ClusterMucOccupancyTarget::from(owner))
+            .await
+            .as_ref(),
     )
     .await
     .unwrap();
@@ -295,6 +312,7 @@ fn assert_hidden(stanza: &str) {
 #[ignore = "requires the ordinary-role random schema and TEST_DATABASE_URL"]
 async fn delayed_event_hides_a_real_jid_when_whois_turns_anonymous() {
     let pool = operation_mutation_pool().await;
+    crate::support::hosted_domain(&pool, "example.test").await;
     let node = "wp700-whois-tightens";
     let (mut room, owner) = created_room(&pool, node).await;
     open_room(&pool, &mut room, &owner, true).await;
@@ -317,6 +335,7 @@ async fn delayed_event_hides_a_real_jid_when_whois_turns_anonymous() {
 #[ignore = "requires the ordinary-role random schema and TEST_DATABASE_URL"]
 async fn delayed_event_hides_a_real_jid_when_the_recipient_is_demoted() {
     let pool = operation_mutation_pool().await;
+    crate::support::hosted_domain(&pool, "example.test").await;
     let node = "wp700-demoted";
     let (mut room, owner) = created_room(&pool, node).await;
     open_room(&pool, &mut room, &owner, false).await;
@@ -341,6 +360,7 @@ async fn delayed_event_hides_a_real_jid_when_the_recipient_is_demoted() {
 #[ignore = "requires the ordinary-role random schema and TEST_DATABASE_URL"]
 async fn delayed_event_keeps_the_committed_hiding_when_policy_relaxes() {
     let pool = operation_mutation_pool().await;
+    crate::support::hosted_domain(&pool, "example.test").await;
     let node = "wp700-whois-relaxes";
     let (mut room, owner) = created_room(&pool, node).await;
     open_room(&pool, &mut room, &owner, false).await;
@@ -363,6 +383,7 @@ async fn delayed_event_keeps_the_committed_hiding_when_policy_relaxes() {
 #[ignore = "requires the ordinary-role random schema and TEST_DATABASE_URL"]
 async fn legacy_pending_event_without_render_facts_hides_real_jids() {
     let pool = operation_mutation_pool().await;
+    crate::support::hosted_domain(&pool, "example.test").await;
     let node = "wp700-legacy";
     let (mut room, owner) = created_room(&pool, node).await;
     open_room(&pool, &mut room, &owner, true).await;
@@ -405,6 +426,7 @@ async fn legacy_pending_event_without_render_facts_hides_real_jids() {
 #[ignore = "requires the ordinary-role random schema and TEST_DATABASE_URL"]
 async fn ordinal_reservation_rejects_a_replaced_claim() {
     let pool = operation_mutation_pool().await;
+    crate::support::hosted_domain(&pool, "example.test").await;
     let node = "wp700-claim";
     let (mut room, owner) = created_room(&pool, node).await;
     open_room(&pool, &mut room, &owner, false).await;
@@ -497,6 +519,7 @@ async fn due_room(pool: &PgPool, localpart: &str, seconds_ago: i32) -> MucRoom {
 #[ignore = "requires the ordinary-role random schema and TEST_DATABASE_URL"]
 async fn multi_event_transaction_locks_capacity_shards_in_ascending_order() {
     let pool = operation_mutation_pool().await;
+    crate::support::hosted_domain(&pool, "example.test").await;
     let first = due_room(&pool, "wp700-high-first", 120).await;
     let second = due_room(&pool, "wp700-low-second", 60).await;
     let (mut competing, owner) = created_room(&pool, "wp700-competing").await;
@@ -601,6 +624,7 @@ async fn multi_event_transaction_locks_capacity_shards_in_ascending_order() {
 #[ignore = "requires the ordinary-role random schema and TEST_DATABASE_URL"]
 async fn capacity_refusal_rolls_back_the_whole_multi_event_transaction() {
     let pool = operation_mutation_pool().await;
+    crate::support::hosted_domain(&pool, "example.test").await;
     let first = due_room(&pool, "wp700-rollback-first", 120).await;
     let second = due_room(&pool, "wp700-rollback-second", 60).await;
     sqlx::query(

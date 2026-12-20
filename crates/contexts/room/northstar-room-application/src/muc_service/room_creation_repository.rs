@@ -1,4 +1,4 @@
-use super::{MucRepository, MucRoomRead, MucService};
+use super::{MucActorCredential, MucRepository, MucRoomRead, MucService};
 use anyhow::Result;
 use std::future::Future;
 use uuid::Uuid;
@@ -16,6 +16,7 @@ pub trait MucRoomDeadlineRepository {
         localpart: &str,
         creator_id: Uuid,
         creator_full_jid: &str,
+        actor_credential: Option<&MucActorCredential>,
     ) -> impl Future<Output = Result<(MucRoomRead, bool)>> + Send;
 
     fn reserve_federated_room(

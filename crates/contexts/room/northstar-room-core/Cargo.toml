@@ -19,5 +19,6 @@ sha2 = { workspace = true }
 tracing = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 uuid = { workspace = true, features = ["v4", "serde"] }
+zeroize = { workspace = true }
 northstar-federation-core = { path = "../../federation/northstar-federation-core" }
 northstar-message-core = { path = "../../message/northstar-message-core" }

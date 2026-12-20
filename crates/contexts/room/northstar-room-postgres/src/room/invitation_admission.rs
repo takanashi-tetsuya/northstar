@@ -31,6 +31,8 @@ impl<E: RoomEffects> MucInvitationAdmissionRepository for PostgresMucRepository<
             request.policy,
             Some(&authority),
             Some(&request),
+            // The request's cluster authority proves the inviter (0243).
+            None,
         )
         .await
     }

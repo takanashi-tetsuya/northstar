@@ -183,6 +183,10 @@ NON_RUNTIME_TABLE_LOCKS: dict[str, tuple[str, dict[str, int]]] = {
     ),
 }
 NON_RUNTIME_WRITES: dict[str, tuple[str, dict[str, int]]] = {
+    "crates/contexts/workflows/northstar-workflows/src/identity_migration.rs": (
+        "`migrate_for_domain` records the hosted XMPP domain on the migrator pool",
+        {"INSERT deployment_xmpp_domain": 1},
+    ),
     "crates/contexts/room/northstar-room-postgres/src/muc/nick_conflict.rs": (
         IDENTITY_MIGRATION,
         {

@@ -496,6 +496,7 @@ pub async fn set_local_muc_subject(
     mutation: MucSubjectMutation<'_>,
     archive_stanza: Option<&str>,
     authority: MucActorAuthority<'_>,
+    actor_credential: Option<&crate::cluster_muc::MucActorCredential>,
 ) -> Result<MucSubjectOutcome> {
     let addresses = HistoryActorAddresses::parse(mutation.actor_scope, mutation.sender_jid)?;
     let actor_scope = addresses.actor.to_string();
@@ -520,6 +521,13 @@ pub async fn set_local_muc_subject(
     }
 
     let mut transaction = pool.begin().await?;
+    crate::cluster_muc::authorize_muc_actor(
+        &mut transaction,
+        mutation.room_id,
+        &sender_jid,
+        actor_credential,
+    )
+    .await?;
     if archive_stanza.is_some() {
         sqlx::query(LOCK_MUC_ARCHIVE_WRITER)
             .execute(&mut *transaction)
@@ -648,6 +656,24 @@ async fn retract_muc_message_once(
     {
         transaction.rollback().await?;
         return Ok((MucRetractionOutcome::Unauthorized, None));
+    }
+    // A moderator retraction needs the moderator's own stream (0243). An
+    // account deleted or disabled under its fence no longer proves one.
+    if mutation.kind == MucRetractionKind::Moderator {
+        if let Err(error) = crate::cluster_muc::authorize_muc_actor(
+            &mut transaction,
+            mutation.room_id,
+            &sender_jid,
+            mutation.actor_credential,
+        )
+        .await
+        {
+            if error.is::<crate::cluster_muc::MucActorUnproven>() {
+                transaction.rollback().await?;
+                return Ok((MucRetractionOutcome::Unauthorized, None));
+            }
+            return Err(error);
+        }
     }
     // Scoped holds take SHARE before inspecting the room subject. Take our
     // compatible writer fence before the namespace and room locks.

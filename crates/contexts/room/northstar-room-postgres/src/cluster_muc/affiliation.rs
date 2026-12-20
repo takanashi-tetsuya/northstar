@@ -203,6 +203,7 @@ async fn mutate_cluster_muc_affiliation_in_tx(
     subject: &ClusterMucAffiliationSubject,
     mutation: ClusterMucAffiliationMutation<'_>,
     reason: Option<&str>,
+    actor_credential: Option<&MucActorCredential>,
 ) -> Result<ClusterMucAffiliationMutationOutcome> {
     actor.validate()?;
     subject.validate()?;
@@ -244,6 +245,7 @@ async fn mutate_cluster_muc_affiliation_in_tx(
             affiliation_changed: changed,
         });
     }
+    authorize_muc_actor(tx, room_id, &actor_full_jid, actor_credential).await?;
     let Some(room) = lock_room(tx, room_id).await? else {
         return Ok(ClusterMucAffiliationMutationOutcome::Stale);
     };
@@ -483,6 +485,7 @@ pub async fn mutate_cluster_muc_registration(
     principal: &ClusterMucPrincipal,
     actor_full_jid: &str,
     reserved_nick: Option<&str>,
+    actor_credential: Option<&MucActorCredential>,
 ) -> Result<ClusterMucRegistrationOutcome> {
     let subject = match principal {
         ClusterMucPrincipal::Local { user_id, bare_jid } => ClusterMucAffiliationSubject::Local {
@@ -512,6 +515,7 @@ pub async fn mutate_cluster_muc_registration(
         &subject,
         mutation,
         None,
+        actor_credential,
     )
     .await?;
     match outcome {
@@ -575,6 +579,7 @@ pub async fn grant_cluster_muc_invitation_in_tx(
         &authority.subject,
         ClusterMucAffiliationMutation::Invitation,
         authority.reason.as_deref(),
+        authority.actor_credential.as_ref(),
     )
     .await
 }

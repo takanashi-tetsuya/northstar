@@ -645,6 +645,7 @@ impl MessageHost for Host {
         _: Uuid,
         _: &str,
         _: ClusterMucAffiliationSubject,
+        _: Option<northstar_room_core::MucActorCredential>,
     ) -> Result<Option<ClusterMucInviteAuthority>> {
         panic!("unexpected invite authority")
     }
@@ -877,6 +878,11 @@ impl MessageSession for Session {
     }
     fn account_id(&self) -> Option<Uuid> {
         Some(ACTOR)
+    }
+    async fn message_stream_credential(
+        &self,
+    ) -> Result<Option<northstar_room_core::MucActorCredential>> {
+        Ok(None)
     }
     fn full_jid(&self) -> Option<&str> {
         Some(SENDER)

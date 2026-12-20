@@ -16,6 +16,7 @@ async fn postgres_outbox_maintenance_is_atomic_and_snapshot_is_complete() {
         .await
         .unwrap();
     crate::support::migrate(&pool).await.unwrap();
+    crate::support::hosted_domain(&pool, "local.test").await;
     // Since migration 0203 the maintenance runs inside its capabilities, so
     // this exercises them against the migrated schema with its capacity
     // triggers. The fixture seeds rows directly as the schema owner.
@@ -206,6 +207,7 @@ async fn federated_rebind_is_atomic_and_fences_the_old_connection() {
         .await
         .unwrap();
     crate::support::migrate(&pool).await.unwrap();
+    crate::support::hosted_domain(&pool, "local.test").await;
     let creator = Uuid::new_v4();
     sqlx::query("INSERT INTO users(id,username,password_hash) VALUES($1,'rebind-owner','test')")
         .bind(creator)
@@ -217,6 +219,9 @@ async fn federated_rebind_is_atomic_and_fences_the_old_connection() {
         "federated-rebind",
         creator,
         "rebind-owner@local.test/Phone",
+        crate::support::muc_actor(&pool, "rebind-owner@local.test/Phone")
+            .await
+            .as_ref(),
     )
     .await
     .unwrap();
@@ -257,6 +262,12 @@ async fn federated_rebind_is_atomic_and_fences_the_old_connection() {
             occupant_incarnation: Uuid::new_v4(),
             presence_payload: "<x xmlns='http://jabber.org/protocol/muc'/>",
             lease: Duration::from_secs(90),
+            actor_credential: crate::support::muc_actor_on(
+                &pool,
+                "bob@remote.test/Phone",
+                old_connection,
+            )
+            .await,
         },
     )
     .await
@@ -386,6 +397,7 @@ async fn postgres_admin_batch_is_atomic_under_replay_and_failure() {
         .await
         .unwrap();
     crate::support::migrate(&pool).await.unwrap();
+    crate::support::hosted_domain(&pool, "local.test").await;
     let alice_id = Uuid::new_v4();
     let bob_id = Uuid::new_v4();
     let carol_id = Uuid::new_v4();
@@ -404,6 +416,9 @@ async fn postgres_admin_batch_is_atomic_under_replay_and_failure() {
         "admin-batch",
         alice_id,
         "batch-alice@local.test/Phone",
+        crate::support::muc_actor(&pool, "batch-alice@local.test/Phone")
+            .await
+            .as_ref(),
     )
     .await
     .unwrap();
@@ -451,6 +466,7 @@ async fn postgres_admin_batch_is_atomic_under_replay_and_failure() {
             occupant_incarnation: Uuid::new_v4(),
             presence_payload: "<presence/>",
             lease: Duration::from_secs(90),
+            actor_credential: None,
         }
     };
     let joined = |outcome| match outcome {
@@ -460,7 +476,11 @@ async fn postgres_admin_batch_is_atomic_under_replay_and_failure() {
     let alice_target = joined(
         claim_cluster_muc_occupancy(
             &pool,
-            join(alice.clone(), "batch-alice@local.test/Phone", "Alice"),
+            crate::support::prove_cluster_join(
+                &pool,
+                join(alice.clone(), "batch-alice@local.test/Phone", "Alice"),
+            )
+            .await,
         )
         .await
         .unwrap(),
@@ -468,7 +488,11 @@ async fn postgres_admin_batch_is_atomic_under_replay_and_failure() {
     let bob_target = joined(
         claim_cluster_muc_occupancy(
             &pool,
-            join(bob.clone(), "batch-bob@local.test/Phone", "Bob"),
+            crate::support::prove_cluster_join(
+                &pool,
+                join(bob.clone(), "batch-bob@local.test/Phone", "Bob"),
+            )
+            .await,
         )
         .await
         .unwrap(),
@@ -476,7 +500,11 @@ async fn postgres_admin_batch_is_atomic_under_replay_and_failure() {
     let carol_target = joined(
         claim_cluster_muc_occupancy(
             &pool,
-            join(carol.clone(), "batch-carol@local.test/Phone", "Carol"),
+            crate::support::prove_cluster_join(
+                &pool,
+                join(carol.clone(), "batch-carol@local.test/Phone", "Carol"),
+            )
+            .await,
         )
         .await
         .unwrap(),
@@ -557,6 +585,8 @@ async fn postgres_admin_batch_is_atomic_under_replay_and_failure() {
     )
     .await
     .is_err());
+    let actor_credential_19171 =
+        crate::support::muc_actor(&pool, "batch-alice@local.test/Phone").await;
     let mut command = ClusterMucAdminBatch {
         operation_id: Uuid::new_v4(),
         room_id: room.id,
@@ -567,6 +597,7 @@ async fn postgres_admin_batch_is_atomic_under_replay_and_failure() {
         actor_full_jid: "batch-alice@local.test/Phone",
         local_domain: "local.test",
         changes: &[],
+        actor_credential: actor_credential_19171.as_ref(),
     };
     let demote_last_owner = [ClusterMucAdminChange::Affiliation {
         target: MucAffiliationTarget::LocalUsername("batch-alice".to_owned()),
@@ -865,12 +896,19 @@ async fn postgres_admin_batch_is_atomic_under_replay_and_failure() {
         reason: None,
     }];
     let same_id = Uuid::new_v4();
+    let carol_credential = crate::support::muc_actor_on(
+        &pool,
+        "batch-carol@local.test/Phone",
+        carol_target.connection_uuid,
+    )
+    .await;
     let current = ClusterMucAdminBatch {
         operation_id: same_id,
         actor_target: Some(&carol_target),
         actor: &carol,
         actor_full_jid: "batch-carol@local.test/Phone",
         changes: &role_participant,
+        actor_credential: carol_credential.as_ref(),
         ..command
     };
     let changed = ClusterMucAdminBatch {
@@ -985,22 +1023,21 @@ async fn postgres_admin_batch_is_atomic_under_replay_and_failure() {
     .await
     .unwrap()
     .is_none());
-    assert_eq!(
-        destroy_cluster_muc_room(
-            &pool,
-            Uuid::new_v4(),
-            room.id,
-            room.room_epoch,
-            None,
-            "system",
-            None,
-            None,
-            None,
-        )
-        .await
-        .unwrap(),
-        ClusterMucTransitionOutcome::Applied
-    );
+    // A system retirement, as the lifecycle locks record it (0243).
+    let mut retire = pool.begin().await.unwrap();
+    crate::support::record_system_muc_authority(&mut retire, room.id).await;
+    assert!(system_tombstone_cluster_muc_room_in_tx(
+        &mut retire,
+        Uuid::new_v4(),
+        room.id,
+        "destroy",
+        &serde_json::json!({}),
+        "retired for the outcast test",
+    )
+    .await
+    .unwrap()
+    .is_some());
+    retire.commit().await.unwrap();
     let terminal = committed_terminal_cluster_muc_occupancies_batch(&pool, &lookups, "batch-node")
         .await
         .unwrap();
@@ -1025,6 +1062,7 @@ async fn clustered_admin_batch_outcast_clears_reserved_nicknames() {
         .await
         .unwrap();
     crate::support::migrate(&pool).await.unwrap();
+    crate::support::hosted_domain(&pool, "local.test").await;
     let owner_id = Uuid::new_v4();
     let member_id = Uuid::new_v4();
     sqlx::query(
@@ -1041,6 +1079,9 @@ async fn clustered_admin_batch_outcast_clears_reserved_nicknames() {
         "outcast-nick",
         owner_id,
         "outcast-owner@local.test/Phone",
+        crate::support::muc_actor(&pool, "outcast-owner@local.test/Phone")
+            .await
+            .as_ref(),
     )
     .await
     .unwrap();
@@ -1084,22 +1125,27 @@ async fn clustered_admin_batch_outcast_clears_reserved_nicknames() {
     };
     let owner_target = match claim_cluster_muc_occupancy(
         &pool,
-        ClusterMucJoin {
-            operation_id: Uuid::new_v4(),
-            room_id: room.id,
-            expected_room_epoch: room.room_epoch,
-            expected_config_version: config_version,
-            principal: owner.clone(),
-            full_jid: "outcast-owner@local.test/Phone",
-            nick: "Owner",
-            owner_node_id: "outcast-node",
-            connection_uuid: Uuid::new_v4(),
-            connection_epoch: 1,
-            sm_session_id: None,
-            occupant_incarnation: Uuid::new_v4(),
-            presence_payload: "<presence/>",
-            lease: Duration::from_secs(90),
-        },
+        crate::support::prove_cluster_join(
+            &pool,
+            ClusterMucJoin {
+                operation_id: Uuid::new_v4(),
+                room_id: room.id,
+                expected_room_epoch: room.room_epoch,
+                expected_config_version: config_version,
+                principal: owner.clone(),
+                full_jid: "outcast-owner@local.test/Phone",
+                nick: "Owner",
+                owner_node_id: "outcast-node",
+                connection_uuid: Uuid::new_v4(),
+                connection_epoch: 1,
+                sm_session_id: None,
+                occupant_incarnation: Uuid::new_v4(),
+                presence_payload: "<presence/>",
+                lease: Duration::from_secs(90),
+                actor_credential: None,
+            },
+        )
+        .await,
     )
     .await
     .unwrap()
@@ -1125,6 +1171,8 @@ async fn clustered_admin_batch_outcast_clears_reserved_nicknames() {
             reason: Some("banned".to_owned()),
         },
     ];
+    let actor_credential_38721 =
+        crate::support::muc_actor(&pool, "outcast-owner@local.test/Phone").await;
     assert_eq!(
         apply_cluster_muc_admin_batch(
             &pool,
@@ -1138,6 +1186,7 @@ async fn clustered_admin_batch_outcast_clears_reserved_nicknames() {
                 actor_full_jid: "outcast-owner@local.test/Phone",
                 local_domain: "local.test",
                 changes: &ban,
+                actor_credential: actor_credential_38721.as_ref(),
             },
         )
         .await

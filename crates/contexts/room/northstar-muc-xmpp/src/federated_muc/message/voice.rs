@@ -191,6 +191,7 @@ pub(super) async fn handle_voice_form<S: MucHost>(
                         &target_authority,
                         "participant",
                         None,
+                        None,
                     )
                     .await?
                 {

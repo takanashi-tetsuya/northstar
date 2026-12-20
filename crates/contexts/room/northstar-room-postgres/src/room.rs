@@ -239,11 +239,17 @@ impl<E: RoomEffects> MucRepository for PostgresMucRepository<E> {
         localpart: &str,
         creator_id: Uuid,
         creator_full_jid: &str,
+        actor_credential: Option<&northstar_room_core::MucActorCredential>,
     ) -> Result<(MucRoom, bool)> {
-        let (room, created) =
-            crate::muc::get_or_create_muc_room(&self.pool, localpart, creator_id, creator_full_jid)
-                .await
-                .map_err(map_capacity_error)?;
+        let (room, created) = crate::muc::get_or_create_muc_room(
+            &self.pool,
+            localpart,
+            creator_id,
+            creator_full_jid,
+            actor_credential,
+        )
+        .await
+        .map_err(map_capacity_error)?;
         Ok((room.into(), created))
     }
 
@@ -282,6 +288,7 @@ impl<E: RoomEffects> MucRepository for PostgresMucRepository<E> {
         principal: &ClusterMucPrincipal,
         actor_full_jid: &str,
         reserved_nick: Option<&str>,
+        actor_credential: Option<&northstar_room_core::MucActorCredential>,
     ) -> Result<ClusterMucRegistrationOutcome> {
         let principal = principal.into();
         Ok(crate::cluster_muc::mutate_cluster_muc_registration(
@@ -293,6 +300,7 @@ impl<E: RoomEffects> MucRepository for PostgresMucRepository<E> {
             &principal,
             actor_full_jid,
             reserved_nick,
+            actor_credential,
         )
         .await?
         .into())
@@ -320,6 +328,8 @@ impl<E: RoomEffects> MucRepository for PostgresMucRepository<E> {
             bounce_to,
             policy,
             cluster_authority.as_ref(),
+            // The cluster authority proves the inviter (0243).
+            None,
         )
         .await
     }
@@ -332,6 +342,7 @@ impl<E: RoomEffects> MucRepository for PostgresMucRepository<E> {
         actor: &ClusterMucOccupancyTarget,
         mutation: MucSubjectMutation<'_>,
         archive: ClusterMucSubjectArchive<'_>,
+        actor_credential: Option<&northstar_room_core::MucActorCredential>,
     ) -> Result<ClusterMucTransitionOutcome> {
         let actor = actor.into();
         crate::cluster_muc::set_cluster_muc_subject(
@@ -342,6 +353,7 @@ impl<E: RoomEffects> MucRepository for PostgresMucRepository<E> {
             &actor,
             subject_mutation_into_db(mutation),
             archive,
+            actor_credential,
         )
         .await
     }
@@ -351,20 +363,27 @@ impl<E: RoomEffects> MucRepository for PostgresMucRepository<E> {
         room_id: Uuid,
         actor_full_jid: &str,
         config: MucConfigUpdate<'_>,
+        actor_credential: Option<&northstar_room_core::MucActorCredential>,
     ) -> Result<MucConfigurationOutcome> {
         Ok(crate::muc::update_muc_config(
             &self.pool,
             room_id,
             actor_full_jid,
             config_update_into_db(config),
+            actor_credential,
         )
         .await?
         .into())
     }
 
-    async fn cancel_locked_room(&self, room_id: Uuid, actor_full_jid: &str) -> Result<bool> {
+    async fn cancel_locked_room(
+        &self,
+        room_id: Uuid,
+        actor_full_jid: &str,
+        actor_credential: Option<&northstar_room_core::MucActorCredential>,
+    ) -> Result<bool> {
         Ok(self
-            .cancel_locked_room_exact(room_id, actor_full_jid)
+            .cancel_locked_room_exact(room_id, actor_full_jid, actor_credential)
             .await?
             .is_some())
     }
@@ -490,6 +509,7 @@ impl<E: RoomEffects> MucRepository for PostgresMucRepository<E> {
         principal: &ClusterMucPrincipal,
         actor_full_jid: &str,
         config: MucConfigUpdate<'_>,
+        actor_credential: Option<&northstar_room_core::MucActorCredential>,
     ) -> Result<ClusterMucConfigurationOutcome> {
         let actor_target = actor_target.into();
         let principal = principal.into();
@@ -503,6 +523,7 @@ impl<E: RoomEffects> MucRepository for PostgresMucRepository<E> {
             &principal,
             actor_full_jid,
             config_update_into_db(config),
+            actor_credential,
         )
         .await?
         .into())
@@ -520,6 +541,7 @@ impl<E: RoomEffects> MucRepository for PostgresMucRepository<E> {
         actor_full_jid: &str,
         local_domain: &str,
         changes: &[MucAdminBatchChange],
+        actor_credential: Option<&northstar_room_core::MucActorCredential>,
     ) -> Result<MucAdminBatchOutcome> {
         let actor_target = actor_target.map(Into::into);
         let actor = actor.into();
@@ -536,6 +558,7 @@ impl<E: RoomEffects> MucRepository for PostgresMucRepository<E> {
                 actor_full_jid,
                 local_domain,
                 changes: &changes,
+                actor_credential,
             },
         )
         .await?
@@ -549,6 +572,7 @@ impl<E: RoomEffects> MucRepository for PostgresMucRepository<E> {
         target: &ClusterMucOccupancyTarget,
         new_role: &str,
         reason: Option<&str>,
+        actor_credential: Option<&northstar_room_core::MucActorCredential>,
     ) -> Result<ClusterMucTransitionOutcome> {
         let actor = actor.into();
         let target = target.into();
@@ -559,6 +583,7 @@ impl<E: RoomEffects> MucRepository for PostgresMucRepository<E> {
             &target,
             new_role,
             reason,
+            actor_credential,
         )
         .await
     }
@@ -574,6 +599,7 @@ impl<E: RoomEffects> MucRepository for PostgresMucRepository<E> {
         actor_jid: Option<&str>,
         alternate_jid: Option<&str>,
         reason: Option<&str>,
+        actor_credential: Option<&northstar_room_core::MucActorCredential>,
     ) -> Result<ClusterMucTransitionOutcome> {
         let actor = actor.map(Into::into);
         crate::cluster_muc::destroy_cluster_muc_room(
@@ -586,6 +612,7 @@ impl<E: RoomEffects> MucRepository for PostgresMucRepository<E> {
             actor_jid,
             alternate_jid,
             reason,
+            actor_credential,
         )
         .await
     }

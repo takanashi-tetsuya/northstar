@@ -506,6 +506,11 @@ and Docker artifacts and their provenance. They do not repeat source CI.
   invitation requirement and hourly limit into `registration_policy`;
   reconcile exact grants right after it, upgrade every node together, and
   confirm the started nodes applied the configured registration policy.
+- [ ] Apply [migration `0243`](../migrations/0243_muc_actor_stream_binding.sql),
+  which binds C2S MUC changes to the actor's stream credential and records
+  the hosted XMPP domain from the migrator; reconcile exact grants right
+  after it, upgrade every node together, and confirm `deployment_xmpp_domain`
+  holds the deployment's domain.
 - [ ] Apply [migration `0207`](../migrations/0207_pep_subscription_fixes.sql),
   which makes a PEP subscription insert take its node's lock; grants are
   unchanged.

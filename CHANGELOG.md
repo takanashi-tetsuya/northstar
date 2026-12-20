@@ -785,6 +785,15 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   only that login sets, and hashes the invitation itself. The policy starts
   invitation-only until a node applies its configuration at startup, so
   upgrade every node together and check the startup log line.
+- Bind C2S MUC actors to stream credentials (migration 0243). A MUC change
+  (affiliations, configuration, subject, roles, moderator retraction,
+  destruction, room creation and a local join) now needs an actor proven in
+  the same transaction by the stream credential of that actor's own live
+  stream, and the database checks that actor's affiliation and role against
+  XEP-0045's minimum. The database learns the hosted XMPP domain from the
+  migrator, so a hosted account can no longer be passed off as remote. A
+  lease renewal no longer waits for a running XEP-0133 command. Reconcile
+  exact grants right after the migration and upgrade every node together.
 - Move the MIX delivery queue (events, recipient sequences, the capacity
   ledger, dead letters and remote-node hand-off fences) behind database
   capabilities (migration 0230). The outbox limits are checked under the same

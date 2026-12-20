@@ -333,6 +333,15 @@ impl PostgresMessageRepository {
             self.commit_live_invite(transaction, None).await?;
             return Ok(Outcome::Replay);
         }
+        // The inviter's own stream must prove it before membership is granted
+        // (migration 0243); the clustered path records the same actor again.
+        northstar_room_postgres::cluster_muc::authorize_muc_actor(
+            &mut transaction,
+            room_id,
+            &CanonicalJid::parse(request.actor_jid)?.to_string(),
+            request.actor_credential.as_ref(),
+        )
+        .await?;
         let authority = grant.cluster_authority.map(|authority| {
             let mut authority: northstar_room_postgres::cluster_muc::ClusterMucInviteAuthority =
                 authority.into();

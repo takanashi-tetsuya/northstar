@@ -2024,7 +2024,8 @@ What is still bound only to a caller-supplied actor or a readable digest after `
 - Entry points without a bearer are left as they are. The XEP-0133 runtime
   capabilities are already bound to the command session's claim token, but the
   command's actor JID comes from the stream. C2S operations (MUC owner and
-  configuration in `0202`, MIX roles and participants in `0211`, `0214` and `0220`,
+  configuration in `0202`, bound to stream credentials by migration `0243`, below;
+  MIX roles and participants in `0211`, `0214` and `0220`,
   PEP in `0206`, PubSub owners in `0215` and `0228`, abuse report creation in `0208`)
   identify the actor the stream authenticated, which the database cannot check.
   Internal workers (API operation claims, point of no return, authorization
@@ -2220,6 +2221,48 @@ What this does not cover: a node's configuration still decides the policy it app
 startup, so an attacker with the auth URL can change it, the same limit as `0239`; the
 HTTP early checks still use the node's configuration and only decide whether to refuse
 before the transaction. The bootstrap administrator is unchanged.
+
+[Migration `0243`](../migrations/0243_muc_actor_stream_binding.sql) binds C2S MUC actors
+to stream credentials, the first C2S slice of chapter 11 of the design document:
+
+- `deployment_xmpp_domain` holds the hosted XMPP domain. `migrate` writes `XMPP_DOMAIN`
+  there every time it runs (`record_hosted_domain` in `migrate_for_domain`); the runtime
+  only reads it. Until a domain is recorded every MUC authorization fails closed.
+- `northstar_muc_actor_authorize(uuid,text,text)` (`runtime` partition) proves the actor
+  of one room for the rest of the transaction. A hosted full JID needs a live stream
+  credential for exactly that JID, read through the private
+  `northstar_stream_credential_actor` (lease, credential and account locked
+  `FOR KEY SHARE`, then the room); a JID of another domain is recorded as a remote actor
+  and must not carry a credential (S2S and component proofs are a later slice). The
+  proof lives in `muc_transaction_authorities`, which a deferred constraint trigger
+  empties at commit; the runtime has no privilege on it.
+- The MUC mutators of `0202`–`0204` keep their signatures and refuse unless the
+  transaction holds an authority that meets the XEP-0045 minimum for the change, judged
+  from the recorded actor's durable affiliation (snapshotted at the first check, so an
+  owner that demotes itself in a batch can finish it) and live occupancy: affiliation
+  set, remove and nick changes, configuration, subject, destroy, retraction by a
+  moderator, role changes and the journal's permission-changing operations. Refusals
+  raise `42501`, so a batch never commits half its changes; the lock helpers return no
+  row instead. A local room creator and a local join must be the proven stream itself.
+- The lock helpers that already check a lifecycle predicate in the database (an expired
+  initial configuration, an empty temporary room, an owner's configuration lock) record a
+  system authority, and an administrator's locked destroy intent records an
+  administrator authority; journal operations recorded as `system` or `admin_control`
+  need one of these.
+- `northstar_stream_credential_bind_actor` and `northstar_admin_command_lock_claim`
+  (`0240`) now lock the lease and credential `FOR KEY SHARE`, so a lease renewal no longer
+  waits for a running command; release, an XEP-0198 transfer, revocation and reissue
+  still do.
+
+Every C2S MUC change runs on the node that holds the stream, so the credential never
+leaves that node and no cluster message carries it; `MucActorCredential` has no
+`Serialize` and prints as `MucActorCredential(..)`.
+
+What this does not cover: a remote actor is still the one the S2S layer reports, though
+only for a domain that is not hosted and only with that remote JID's own affiliation and
+role; PubSub, PEP, MIX and abuse report creation still trust the caller's actor (later
+slices of chapter 11).
+
 The [authentication authority design](architecture/auth-authority.zh-TW.md) lists every
 capability that issues or changes authentication material and decides, for each, whether
 it moves to a separate `northstar_auth` login, stays with the runtime, or must consume a

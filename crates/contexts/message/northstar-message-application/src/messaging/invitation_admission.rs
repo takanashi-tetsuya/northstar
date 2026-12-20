@@ -12,6 +12,9 @@ pub struct DirectInvitation<'a> {
     pub local_recipient_name: Option<&'a str>,
     pub active_privacy: Option<&'a str>,
     pub actor: Option<&'a northstar_message_core::AuthenticatedMessageActor>,
+    /// The inviter's own stream credential, which PostgreSQL needs before it
+    /// grants room membership (migration 0243).
+    pub actor_credential: Option<northstar_room_core::MucActorCredential>,
 }
 
 pub struct DirectInvitationGrant<'a> {

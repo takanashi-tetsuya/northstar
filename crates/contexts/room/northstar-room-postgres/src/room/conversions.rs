@@ -129,6 +129,7 @@ impl From<&ClusterMucInviteAuthority> for crate::cluster_muc::ClusterMucInviteAu
             actor_target: authority.actor_target.as_ref().map(Into::into),
             subject: (&authority.subject).into(),
             reason: authority.reason.clone(),
+            actor_credential: authority.actor_credential.clone(),
         }
     }
 }
@@ -347,6 +348,7 @@ pub fn retraction_mutation_as_db<'a>(
         reason: m.reason,
         kind: m.kind.into(),
         authority: actor_authority_to_db(&m.authority),
+        actor_credential: m.actor_credential.as_ref(),
     }
 }
 
@@ -414,6 +416,7 @@ pub fn cluster_join_into_db<'a>(j: ClusterMucJoin<'a>) -> crate::cluster_muc::Cl
         occupant_incarnation: j.occupant_incarnation,
         presence_payload: j.presence_payload,
         lease: j.lease,
+        actor_credential: j.actor_credential,
     }
 }
 

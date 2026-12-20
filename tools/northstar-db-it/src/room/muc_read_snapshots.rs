@@ -9,7 +9,7 @@ use northstar_room_postgres::cluster_muc::{
     claim_cluster_muc_occupancy, ClusterMucJoin, ClusterMucJoinOutcome, ClusterMucPrincipal,
 };
 use northstar_room_postgres::muc::{
-    delete_muc_room, get_or_create_muc_room, install_muc_authorization_test_pause, muc_room,
+    get_or_create_muc_room, install_muc_authorization_test_pause, muc_room,
     register_local_muc_member, set_federated_muc_affiliation, set_muc_affiliation,
     update_muc_config, MucConfigUpdate, MucConfigurationOutcome, MucRoom,
 };
@@ -61,6 +61,7 @@ impl Harness {
             .await
             .unwrap();
         crate::support::migrate(&pool).await.unwrap();
+        crate::support::hosted_domain(&pool, "local.test").await;
         let owner = Uuid::new_v4();
         let member = Uuid::new_v4();
         sqlx::query("INSERT INTO users(id,username,password_hash) VALUES ($1,'owner','test'),($2,'member','test')")
@@ -75,9 +76,15 @@ impl Harness {
     }
 
     async fn room(&self, configure: bool) -> MucRoom {
-        let (room, created) = get_or_create_muc_room(&self.pool, ROOM, self.owner, OWNER)
-            .await
-            .unwrap();
+        let (room, created) = get_or_create_muc_room(
+            &self.pool,
+            ROOM,
+            self.owner,
+            OWNER,
+            crate::support::muc_actor(&self.pool, OWNER).await.as_ref(),
+        )
+        .await
+        .unwrap();
         assert!(created);
         if !configure {
             return room;
@@ -99,9 +106,15 @@ impl Harness {
             allow_registration: true,
         };
         assert_eq!(
-            update_muc_config(&self.pool, room.id, OWNER, config)
-                .await
-                .unwrap(),
+            update_muc_config(
+                &self.pool,
+                room.id,
+                OWNER,
+                config,
+                crate::support::muc_actor(&self.pool, OWNER).await.as_ref()
+            )
+            .await
+            .unwrap(),
             MucConfigurationOutcome::Applied
         );
         muc_room(&self.pool, ROOM).await.unwrap().unwrap()
@@ -163,6 +176,12 @@ impl Harness {
                 occupant_incarnation: route.cluster_epoch,
                 presence_payload: "<presence/>",
                 lease: Duration::from_secs(30),
+                actor_credential: crate::support::muc_actor_on(
+                    &self.pool,
+                    full_jid,
+                    route.connection_id,
+                )
+                .await,
             },
         )
         .await
@@ -288,7 +307,24 @@ async fn room_items_snapshot_binds_one_room_incarnation() {
             .unwrap()
     });
     await_authorization_pause(&entered, "items visibility before roster").await;
-    delete_muc_room(&harness.pool, old_room.id).await.unwrap();
+    // Retire the room as the lifecycle paths do: the database requires a
+    // recorded system authority before a system tombstone (0243).
+    let mut retire = harness.pool.begin().await.unwrap();
+    crate::support::record_system_muc_authority(&mut retire, old_room.id).await;
+    assert!(
+        northstar_room_postgres::cluster_muc::system_tombstone_cluster_muc_room_in_tx(
+            &mut retire,
+            Uuid::new_v4(),
+            old_room.id,
+            "destroy",
+            &serde_json::json!({}),
+            "retired for the snapshot test",
+        )
+        .await
+        .unwrap()
+        .is_some()
+    );
+    retire.commit().await.unwrap();
     let new_room = harness.room(true).await;
     assert_ne!(new_room.room_epoch, old_room.room_epoch);
     harness.owner_route(&new_room, "After").await;
@@ -381,9 +417,17 @@ async fn registration_view_serializes_against_unregister() {
     let _pauses = PAUSES.lock().await;
     let harness = Harness::new().await;
     let room = harness.room(true).await;
-    register_local_muc_member(&harness.pool, room.id, harness.member, "Reserved")
-        .await
-        .unwrap();
+    register_local_muc_member(
+        &harness.pool,
+        room.id,
+        harness.member,
+        "Reserved",
+        crate::support::room_owner(&harness.pool, room.id)
+            .await
+            .proof(),
+    )
+    .await
+    .unwrap();
     let repo = PostgresMucRepository::new(harness.pool.clone());
     let viewer = local_viewer(
         harness.member,
@@ -447,9 +491,17 @@ async fn federated_admin_list_uses_committed_requester_authority() {
     let _pauses = PAUSES.lock().await;
     let harness = Harness::new().await;
     let room = harness.room(true).await;
-    set_federated_muc_affiliation(&harness.pool, room.id, "mod@remote.test", "admin")
-        .await
-        .unwrap();
+    set_federated_muc_affiliation(
+        &harness.pool,
+        room.id,
+        "mod@remote.test",
+        "admin",
+        crate::support::room_owner(&harness.pool, room.id)
+            .await
+            .proof(),
+    )
+    .await
+    .unwrap();
     let route = harness.remote_route(&room, "Moderator").await;
     let repo = PostgresMucRepository::new(harness.pool.clone());
     let kind = MucAdminListKind::Role("moderator");
@@ -465,9 +517,17 @@ async fn federated_admin_list_uses_committed_requester_authority() {
             .unwrap()
     });
     await_authorization_pause(&entered, "federated admin before authority").await;
-    set_federated_muc_affiliation(&harness.pool, room.id, "mod@remote.test", "member")
-        .await
-        .unwrap();
+    set_federated_muc_affiliation(
+        &harness.pool,
+        room.id,
+        "mod@remote.test",
+        "member",
+        crate::support::room_owner(&harness.pool, room.id)
+            .await
+            .proof(),
+    )
+    .await
+    .unwrap();
     sqlx::query("UPDATE cluster_muc_occupancies SET role='participant',affiliation='member' WHERE occupant_incarnation=$1")
         .bind(route.cluster_epoch).execute(&harness.pool).await.unwrap();
     resume.notify_one();
@@ -484,9 +544,17 @@ async fn owner_form_rejects_a_requester_who_lost_ownership() {
     let _pauses = PAUSES.lock().await;
     let harness = Harness::new().await;
     let room = harness.room(true).await;
-    set_muc_affiliation(&harness.pool, room.id, "member", "owner")
-        .await
-        .unwrap();
+    set_muc_affiliation(
+        &harness.pool,
+        room.id,
+        "member",
+        "owner",
+        crate::support::room_owner(&harness.pool, room.id)
+            .await
+            .proof(),
+    )
+    .await
+    .unwrap();
     let repo = PostgresMucRepository::new(harness.pool.clone());
     let viewer = owner_viewer(harness.owner);
     assert!(matches!(
@@ -497,9 +565,17 @@ async fn owner_form_rejects_a_requester_who_lost_ownership() {
     let read =
         tokio::spawn(async move { repo.owner_form(ROOM, viewer, "local.test").await.unwrap() });
     await_authorization_pause(&entered, "owner form before authority").await;
-    set_muc_affiliation(&harness.pool, room.id, "owner", "member")
-        .await
-        .unwrap();
+    set_muc_affiliation(
+        &harness.pool,
+        room.id,
+        "owner",
+        "member",
+        crate::support::room_owner(&harness.pool, room.id)
+            .await
+            .proof(),
+    )
+    .await
+    .unwrap();
     resume.notify_one();
     assert!(matches!(
         read.await.unwrap(),

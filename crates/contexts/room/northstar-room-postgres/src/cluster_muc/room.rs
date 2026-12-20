@@ -17,6 +17,7 @@ pub async fn update_cluster_muc_config(
     principal: &ClusterMucPrincipal,
     actor_full_jid: &str,
     config: crate::muc::MucConfigUpdate<'_>,
+    actor_credential: Option<&MucActorCredential>,
 ) -> Result<ClusterMucConfigurationOutcome> {
     principal.validate()?;
     let actor_full_jid = northstar_xmpp_types::jid::canonicalize(actor_full_jid)?;
@@ -55,6 +56,7 @@ pub async fn update_cluster_muc_config(
         tx.commit().await?;
         return Ok(ClusterMucConfigurationOutcome::Replay);
     }
+    authorize_muc_actor(&mut tx, room_id, &actor_full_jid, actor_credential).await?;
     let Some(room) = lock_room(&mut tx, room_id).await? else {
         tx.rollback().await?;
         return Ok(ClusterMucConfigurationOutcome::Missing);
@@ -228,6 +230,7 @@ pub async fn update_cluster_muc_config(
 /// Commit a room subject under the same PostgreSQL room/occupancy fence as
 /// other clustered control operations. Subject state, optional MAM row,
 /// immutable audience and notification outbox are one transaction.
+#[allow(clippy::too_many_arguments)]
 pub async fn set_cluster_muc_subject(
     pool: &PgPool,
     operation_id: Uuid,
@@ -236,6 +239,7 @@ pub async fn set_cluster_muc_subject(
     actor: &ClusterMucOccupancyTarget,
     mutation: crate::muc::MucSubjectMutation<'_>,
     archive: northstar_room_core::ClusterMucSubjectArchive<'_>,
+    actor_credential: Option<&MucActorCredential>,
 ) -> Result<ClusterMucTransitionOutcome> {
     anyhow::ensure!(
         mutation.room_id == actor.room_id,
@@ -260,6 +264,7 @@ pub async fn set_cluster_muc_subject(
         tx.commit().await?;
         return Ok(ClusterMucTransitionOutcome::Replay);
     }
+    authorize_muc_actor(&mut tx, mutation.room_id, &actor.full_jid, actor_credential).await?;
     if archive.eligible_stanza.is_some() {
         sqlx::query(crate::muc::LOCK_MUC_ARCHIVE_WRITER)
             .execute(&mut *tx)
@@ -376,6 +381,7 @@ pub async fn destroy_cluster_muc_room(
     actor_jid: Option<&str>,
     alternate_jid: Option<&str>,
     reason: Option<&str>,
+    actor_credential: Option<&MucActorCredential>,
 ) -> Result<ClusterMucTransitionOutcome> {
     anyhow::ensure!(
         matches!(
@@ -400,6 +406,9 @@ pub async fn destroy_cluster_muc_room(
     {
         tx.commit().await?;
         return Ok(ClusterMucTransitionOutcome::Replay);
+    }
+    if let Some(actor) = actor {
+        authorize_muc_actor(&mut tx, room_id, &actor.full_jid, actor_credential).await?;
     }
     let Some(room) = lock_room(&mut tx, room_id).await? else {
         tx.rollback().await?;

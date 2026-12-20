@@ -41,10 +41,24 @@ pub(super) async fn check_join_admission<S: MucSession>(
             ))));
         }
     };
+    // Creating or joining a room needs this stream's credential (0243).
+    let Some(actor_credential) = session.muc_stream_credential().await? else {
+        return Ok(JoinStep::Done(MucAction::Send(muc_stanza_error(
+            root,
+            full_jid,
+            "wait",
+            "resource-constraint",
+        ))));
+    };
     let (view, created) = match session
         .host()
         .muc_service()
-        .get_or_create_local_room(localpart(room_jid), user.id, full_jid)
+        .get_or_create_local_room(
+            localpart(room_jid),
+            user.id,
+            full_jid,
+            Some(&actor_credential),
+        )
         .await
     {
         Ok(result) => result,

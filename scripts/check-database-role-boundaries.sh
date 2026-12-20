@@ -722,6 +722,16 @@ for capability in northstar_stream_credential_bind_actor northstar_admin_command
   require_manifest_workload "$capability" private \
     "the XEP-0133 stream credential binding must stay private: $capability"
 done
+# Migration 0243: MUC changes need this transaction's authority; only the
+# authorization entry point is runtime.
+require_manifest_workload northstar_muc_actor_authorize runtime \
+  'MUC actor authorization must stay in the runtime allowlist'
+for capability in northstar_muc_transaction_authority_forget northstar_hosted_domain \
+  northstar_jid_is_hosted northstar_stream_credential_actor northstar_muc_authority_record \
+  northstar_muc_authority_require northstar_muc_authority_recorded; do
+  require_manifest_workload "$capability" private \
+    "the MUC actor binding helpers must stay private: $capability"
+done
 for capability in northstar_admin_command_create_session \
   northstar_admin_command_finish_session northstar_admin_command_complete_immediate_read \
   northstar_admin_command_begin_execution northstar_admin_command_renew_claim \

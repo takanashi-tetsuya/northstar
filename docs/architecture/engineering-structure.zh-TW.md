@@ -3731,6 +3731,16 @@ S89 是[認證授權設計](auth-authority.zh-TW.md)第 10 章的第二片。盤
 
 本片之後，只有 SQL 權限的 runtime 不能自行建立帳號，也不能放寬註冊政策或以讀得到的邀請摘要兌換邀請；持有 auth 連線 URL 的攻擊者仍可，與 0239 相同。HTTP 註冊在交易前的提早檢查仍用程序設定，只決定是否先回錯誤。
 
+### 5.86 S90 盤點：C2S MUC actor 綁定串流憑證（migration 0243）
+
+S90 是[認證授權設計](auth-authority.zh-TW.md)第 11 章（C2S actor 綁定串流憑證）的第 2 片，第 1 片是設計本身。盤點更正：0202 的 MUC 變更函式（affiliation、設定、主題、銷毀、暱稱登記）根本不帶 actor，授權全在 Rust，只有事後寫入的操作日誌 `northstar_cluster_muc_operation_record` 記下 actor 而且沒有人核對；所以只綁日誌函式擋不住直接呼叫變更函式。另外「actor 是否本地」由 runtime 傳入的網域決定，說 actor 是遠端就能跳過證明。C2S 的 MUC 變更都在持有串流的節點、同一個 `ProtocolSession` 裡執行，沒有轉到房間所在節點的路徑，憑證不離開該節點。使用者授權由 Claude（雲端工作階段）實作並直接推送 dev。
+
+| WP | 內容 |
+| --- | --- |
+| WP-979 | migration 0243 新增 migrator 寫入的單列 `deployment_xmpp_domain`（`migrate_for_domain` 每次啟動以 `record_hosted_domain` 寫入，沒有網域時一律拒絕），私有的 `northstar_stream_credential_actor` 以 `FOR KEY SHARE` 依序鎖租約、憑證與帳號後回傳證明的 actor；runtime 的 `northstar_muc_actor_authorize(room, actor_full_jid, credential)` 在取房間鎖之前把本交易的 actor 記進 `muc_transaction_authorities`（鍵為交易 id、房間與來源，deferred constraint trigger 在提交時刪除，runtime 沒有表權限）：本機網域的 JID 必須帶該 JID 自己串流的有效憑證，其他網域的 JID 記為遠端且不得帶憑證。0202–0204 的 20 個變更與鎖輔助函式以 `CREATE OR REPLACE` 改寫、簽章不變，依記錄的 actor 的持久 affiliation（第一次檢查時快照，擁有者在批次中降級自己仍能完成）與存活的 occupancy 角色判斷 XEP-0045 的最低權限，不符時以 `42501` 中止整個交易；本地建立房間與本地加入必須是證明過的串流本身；過期的初始設定、空的臨時房間與擁有者的設定鎖記錄系統授權，管理員已鎖的銷毀意圖記錄管理員授權，日誌的 `system`／`admin_control` 操作需要其中之一。0240 的 `northstar_stream_credential_bind_actor` 與 `northstar_admin_command_lock_claim` 改為 `FOR KEY SHARE`，租約續期不再等待執行中的指令，釋放、XEP-0198 轉移、撤銷與重發仍會等待。Rust 從 `ProtocolSession::stream_credential` 取得憑證，以不實作 `Serialize`、`Debug` 只印 `MucActorCredential(..)` 的 `MucActorCredential` 傳到 room-postgres；單機舊路徑的 `MucActorProof` 同樣帶憑證，`delete_muc_room` 與 `MucRetirement::Destroy` 因沒有呼叫端而移除。db-it 新增 `room::muc_actor_binding` 兩個測試（有效憑證；偽造、別的帳號、別的串流、沒有憑證；遠端帶憑證；提交後授權列消失；斷線、過期租約、改密與停用後的舊憑證；沒有記錄網域；以別人的憑證建立房間、成員把自己升為擁有者、只帶擁有者 JID 都被拒），角色 CI 證明 runtime 只帶 actor 時被拒、讀寫不到授權表與網域表、不能執行 6 個私有輔助函式 |
+
+本片之後，只有 SQL 權限的 runtime 不能再以本地帳號的名義改 MUC 房間的 affiliation、設定、主題、角色或銷毀房間；遠端 actor 仍採信 S2S 層，但只限非本機網域且照樣核對該遠端 JID 自己的 affiliation 與角色。PubSub／PEP、MIX 與檢舉建立仍採信呼叫端的 actor，依第 11 章 11.10 的順序在後續片處理。
+
 ## 6. 委派與驗收協議
 
 角色：**架構負責人**撰寫 WP 規格、執行全部驗證並審閱差異；**程式修改**由 Antigravity CLI（`agy`）執行，S8–S13 改由 Codex CLI 執行（第 8 點），S14 起回到 agy（第 9 點），S31 的 WP-483 起 agy 額度用盡，再改由 Codex CLI 執行（第 10 點）。

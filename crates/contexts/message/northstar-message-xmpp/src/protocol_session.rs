@@ -99,6 +99,15 @@ impl<H: SessionHost + MessageHost> MessageSession for ProtocolSession<H> {
         self.authenticated.as_ref().map(|user| user.id)
     }
 
+    async fn message_stream_credential(
+        &self,
+    ) -> anyhow::Result<Option<northstar_room_core::MucActorCredential>> {
+        Ok(self
+            .stream_credential()
+            .await?
+            .map(northstar_room_core::MucActorCredential::new))
+    }
+
     fn full_jid(&self) -> Option<&str> {
         self.full_jid.as_deref()
     }

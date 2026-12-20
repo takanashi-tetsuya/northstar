@@ -233,6 +233,7 @@ pub(super) async fn admit_local_invitation<S: MucHost>(
                     bare_jid: invitee_bare.clone(),
                 },
                 reason: reason.map(str::to_owned),
+                actor_credential: None,
             }
         };
         let grant = state.federated_muc_admit_mutation();
@@ -521,6 +522,7 @@ pub(super) async fn admit_federated_invitation<S: MucHost>(
                 bare_jid: invitee_bare.clone(),
             },
             reason: reason.map(str::to_owned),
+            actor_credential: None,
         })
     };
     let grant = state.federated_muc_admit_mutation();

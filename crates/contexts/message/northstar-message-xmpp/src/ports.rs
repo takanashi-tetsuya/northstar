@@ -90,6 +90,7 @@ pub trait MessageHost:
         &self,
         recipient_id: Uuid,
     ) -> impl Future<Output = Result<()>> + Send;
+    #[allow(clippy::too_many_arguments)]
     fn direct_muc_invite_cluster_authority(
         &self,
         operation_id: Uuid,
@@ -98,6 +99,7 @@ pub trait MessageHost:
         actor_user_id: Uuid,
         actor_full_jid: &str,
         subject: ClusterMucAffiliationSubject,
+        actor_credential: Option<northstar_room_core::MucActorCredential>,
     ) -> Result<Option<ClusterMucInviteAuthority>>;
     fn wake_committed_direct_muc_invite(
         &self,
@@ -157,6 +159,11 @@ pub trait MessageSession: Send + Sync {
     fn upload_domain(&self) -> String;
     fn pubsub_domain(&self) -> String;
     fn message_operation(&self) -> Option<DirectOperationHandle>;
+    /// The stream credential (migration 0240) an invitation presents so
+    /// PostgreSQL can grant room membership in the inviter's name (0243).
+    fn message_stream_credential(
+        &self,
+    ) -> impl Future<Output = Result<Option<northstar_room_core::MucActorCredential>>> + Send;
     fn active_privacy(&self) -> Option<String>;
     fn joined_room_nick(&self, room_jid: &str) -> Option<String>;
     /// True when the stanza was a PubSub authorization form and needs no further handling. A form

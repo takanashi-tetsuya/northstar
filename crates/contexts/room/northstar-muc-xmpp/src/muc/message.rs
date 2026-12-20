@@ -313,6 +313,14 @@ pub async fn handle_muc_voice_form<S: MucSession>(
                     "stanza_id":root.attribute("id"),"room":room_jid,
                     "actor":actor_target,"target":target_authority,"role":"participant"
                 }))?;
+            let Some(actor_credential) = session.muc_stream_credential().await? else {
+                return Ok(MucAction::Send(muc_stanza_error(
+                    root,
+                    from,
+                    "wait",
+                    "resource-constraint",
+                )));
+            };
             match service
                 .change_local_cluster_role(
                     operation_id,
@@ -320,6 +328,7 @@ pub async fn handle_muc_voice_form<S: MucSession>(
                     &target_authority,
                     "participant",
                     None,
+                    Some(&actor_credential),
                 )
                 .await?
             {

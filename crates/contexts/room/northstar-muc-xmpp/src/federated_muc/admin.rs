@@ -355,6 +355,7 @@ pub async fn federated_muc_admin_set<H: MucHost>(
             },
             actor_full_jid,
             &changes,
+            None,
         )
         .await?;
     if let Some(condition) = super::super::muc::muc_admin_batch_error(result.outcome) {

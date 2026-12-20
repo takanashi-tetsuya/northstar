@@ -504,6 +504,18 @@ impl MessageRepository for PostgresMessageRepository {
             self.commit_live_invite(transaction, None).await?;
             return Ok(RemoteMucInviteAdmissionOutcome::Replay);
         }
+        // The inviter's own stream must prove it before membership changes.
+        if let Err(error) = northstar_room_postgres::cluster_muc::authorize_muc_actor(
+            &mut transaction,
+            request.room_id,
+            request.actor_full_jid,
+            request.actor_credential,
+        )
+        .await
+        {
+            transaction.rollback().await?;
+            return Err(error);
+        }
         let cluster_authority = request.cluster_authority.map(Into::into);
         let affiliation = match northstar_room_postgres::muc::grant_federated_muc_invite_affiliation_in_transaction(
             &mut transaction,
@@ -619,6 +631,18 @@ impl MessageRepository for PostgresMessageRepository {
             return Ok(DurableMucInviteOutcome::RecipientUnavailable);
         }
 
+        // The inviter's own stream must prove it before membership changes.
+        if let Err(error) = northstar_room_postgres::cluster_muc::authorize_muc_actor(
+            &mut transaction,
+            request.room_id,
+            request.sender_jid,
+            request.actor_credential,
+        )
+        .await
+        {
+            transaction.rollback().await?;
+            return Err(error);
+        }
         let cluster_authority = request.cluster_authority.map(Into::into);
         let affiliation =
             match northstar_room_postgres::muc::grant_local_muc_invite_affiliation_in_transaction(

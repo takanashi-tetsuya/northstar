@@ -1,5 +1,6 @@
 use anyhow::Result;
 use northstar_room_core::occupancy::MucOccupantRoute;
+use northstar_room_core::MucActorCredential;
 use std::future::Future;
 use uuid::Uuid;
 
@@ -33,6 +34,7 @@ pub trait MucLifecycleRepository: Send + Sync {
         &self,
         room_id: Uuid,
         actor_full_jid: &str,
+        actor_credential: Option<&MucActorCredential>,
     ) -> impl Future<Output = Result<Option<CommittedRoomRetirement>>> + Send;
 
     fn retire_empty_temporary_room(

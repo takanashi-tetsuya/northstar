@@ -99,6 +99,16 @@ pub(crate) async fn commit_cluster_muc_join(
         tx.commit().await?;
         return Ok(ClusterMucJoinOutcome::Replay(occupancy).into());
     }
+    // A local occupancy is minted only for the joining stream (0243).
+    if matches!(request.principal, ClusterMucPrincipal::Local { .. }) {
+        authorize_muc_actor(
+            &mut tx,
+            request.room_id,
+            &full_jid,
+            request.actor_credential.as_ref(),
+        )
+        .await?;
+    }
     let Some(room) = lock_room(&mut tx, request.room_id).await? else {
         tx.rollback().await?;
         return Ok(ClusterMucJoinOutcome::RoomMissing.into());

@@ -36,6 +36,7 @@ mod mix_role_incarnation;
 mod mix_sequence_retention;
 mod mix_source_retractions;
 mod muc;
+mod muc_actor_binding;
 mod muc_addressed_delivery;
 mod muc_capabilities;
 mod muc_join_continuity;

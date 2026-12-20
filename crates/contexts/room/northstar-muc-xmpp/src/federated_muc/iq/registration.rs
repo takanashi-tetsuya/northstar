@@ -91,6 +91,7 @@ pub(super) async fn registration_iq(
                     },
                     actor_full_jid,
                     None,
+                    None,
                 )
                 .await?;
             match outcome {
@@ -136,6 +137,7 @@ pub(super) async fn registration_iq(
                     },
                     actor_full_jid,
                     Some(&nick),
+                    None,
                 )
                 .await?;
             match outcome {

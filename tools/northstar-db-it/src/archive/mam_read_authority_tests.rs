@@ -44,6 +44,7 @@ impl Fixture {
         eprintln!("isolated_schema_created={schema}");
         let pool = Self::connect(&url, &schema, false).await;
         crate::support::migrate(&pool).await.unwrap();
+        crate::support::hosted_domain(&pool, "local.test").await;
         Self {
             url,
             schema,
@@ -593,6 +594,9 @@ async fn muc_mam_hides_a_locked_room_from_an_account_recreated_at_the_creators_a
         room,
         creator.id,
         &full_jid.full_jid,
+        crate::support::muc_actor(pool, &full_jid.full_jid)
+            .await
+            .as_ref(),
     )
     .await
     .unwrap();

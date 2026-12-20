@@ -6222,23 +6222,47 @@ for muc_relation_column in muc_rooms:localpart muc_affiliations:affiliation \
     "runtime $muc_relation table lock" \
     "BEGIN; LOCK TABLE public.$muc_relation IN ROW EXCLUSIVE MODE; ROLLBACK"
 done
+# Migration 0243 (C2S MUC actors): a hosted actor's MUC change needs its own
+# stream's credential, recorded by northstar_muc_actor_authorize in the same
+# transaction. The walks below play role-ci-admin's streams; the migrator
+# writes each lease, the authentication login records each credential.
+issue_ci_muc_credential() {
+  local user_id=$1 full_jid=$2 connection_id=$3 credential=$4 generation
+  generation=$(psql_as "$migrator_role" "$migrator_password" --tuples-only --no-align \
+    --command="SELECT auth_generation FROM public.users WHERE id='${user_id}'")
+  [[ "$generation" =~ ^[0-9]+$ ]] || fail 'the role CI MUC actor has no generation'
+  [[ "$(psql_as "$migrator_role" "$migrator_password" --tuples-only --no-align \
+    --command="INSERT INTO public.deployment_session_leases(lease_id,connection_id,user_id,full_jid,lease_until) VALUES('${connection_id}','${connection_id}','${user_id}','${full_jid}',clock_timestamp()+INTERVAL '30 minutes') RETURNING connection_id='${connection_id}'" | head -n 1)" == 't' ]] \
+    || fail 'the role CI MUC stream lease was not written'
+  [[ "$(psql_as "$auth_role" "$auth_password" --tuples-only --no-align \
+    --command="SELECT public.northstar_stream_credential_issue('${connection_id}','${user_id}','${full_jid}',${generation},pg_catalog.sha256(pg_catalog.convert_to('${credential}','UTF8')))")" == 't' ]] \
+    || fail 'the authentication login could not issue a MUC stream credential'
+}
+issue_ci_muc_credential '00000000-0000-0000-0000-000000000012' \
+  'role-ci-admin@ci.northstar.invalid/ci202' '00000000-0000-4000-8000-0000000202cc' 'Muc0202ActorMuc0202ActorMuc0202ActorMuc0202ActorMuc0202ActorMuc0'
+issue_ci_muc_credential '00000000-0000-0000-0000-000000000012' \
+  'role-ci-admin@ci.northstar.invalid/ci203' '00000000-0000-4000-8000-0000000203cc' 'Muc0203ActorMuc0203ActorMuc0203ActorMuc0203ActorMuc0203ActorMuc0'
+issue_ci_muc_credential '00000000-0000-0000-0000-000000000012' \
+  'role-ci-admin@ci.northstar.invalid/ci204' '00000000-0000-4000-8000-00000000204c' 'Muc0204ActorMuc0204ActorMuc0204ActorMuc0204ActorMuc0204ActorMuc0'
 muc_capability_walk_ok=$(psql_as "$runtime_role" "$runtime_password" \
   --quiet --tuples-only --no-align <<'PSQL'
 BEGIN;
+SELECT public.northstar_muc_actor_authorize('00000000-0000-4000-8000-00000000202a',
+         'role-ci-admin@ci.northstar.invalid/ci202','Muc0202ActorMuc0202ActorMuc0202ActorMuc0202ActorMuc0202ActorMuc0');
 SELECT public.northstar_muc_room_reserve(
          '00000000-0000-4000-8000-00000000202a','ci-0202-room',
          '00000000-0000-0000-0000-000000000012',NULL,
-         pg_catalog.decode(pg_catalog.repeat('ab',32),'hex'),'admin@ci.northstar.invalid/ci');
+         pg_catalog.decode(pg_catalog.repeat('ab',32),'hex'),'role-ci-admin@ci.northstar.invalid/ci202');
 SELECT public.northstar_muc_room_reserve(
          '00000000-0000-4000-8000-00000000202b','ci-0202-room',
          '00000000-0000-0000-0000-000000000012',NULL,
-         pg_catalog.decode(pg_catalog.repeat('ab',32),'hex'),'admin@ci.northstar.invalid/ci') IS FALSE;
+         pg_catalog.decode(pg_catalog.repeat('ab',32),'hex'),'role-ci-admin@ci.northstar.invalid/ci202') IS FALSE;
 SELECT public.northstar_muc_room_reserve(
          '00000000-0000-4000-8000-00000000202c','ci-0202-remote',NULL,'a@remote.invalid',
          pg_catalog.decode(pg_catalog.repeat('ab',32),'hex'),'b@remote.invalid/x') IS FALSE;
 SELECT public.northstar_muc_room_reserve(
          '00000000-0000-4000-8000-00000000202c','ci-0202-short',
-         '00000000-0000-0000-0000-000000000012',NULL,'\x00'::bytea,'admin@ci.northstar.invalid/ci') IS NULL;
+         '00000000-0000-0000-0000-000000000012',NULL,'\x00'::bytea,'role-ci-admin@ci.northstar.invalid/ci202') IS NULL;
 SELECT pg_catalog.count(*)=1 FROM public.muc_affiliations
  WHERE room_id='00000000-0000-4000-8000-00000000202a' AND affiliation='owner';
 SELECT public.northstar_muc_affiliation_set('00000000-0000-4000-8000-00000000202a',
@@ -6264,14 +6288,14 @@ SELECT public.northstar_muc_destroy_intent_record(
          '00000000-0000-4000-8000-00000000202e') IS FALSE;
 SELECT localpart='ci-0202-room' FROM public.northstar_muc_room_destroy(
          '00000000-0000-4000-8000-00000000202a','00000000-0000-4000-8000-00000000202e',
-         'admin@ci.northstar.invalid',NULL,NULL,
+         'role-ci-admin@ci.northstar.invalid',NULL,NULL,
          (SELECT room_epoch FROM public.muc_rooms WHERE id='00000000-0000-4000-8000-00000000202a'));
 SELECT destroyed_at IS NOT NULL FROM public.muc_rooms
  WHERE id='00000000-0000-4000-8000-00000000202a';
 ROLLBACK;
 PSQL
 )
-[[ "$muc_capability_walk_ok" == $'t\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt' ]] \
+[[ "$muc_capability_walk_ok" == $'t\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt' ]] \
   || fail "0202 runtime MUC capabilities misbehaved: $muc_capability_walk_ok"
 
 # Migration 0203: runtime keeps SELECT on the cluster MUC operation journal,
@@ -6363,12 +6387,20 @@ done
 cluster_muc_outbox_walk_ok=$(psql_as "$runtime_role" "$runtime_password" \
   --quiet --tuples-only --no-align <<'PSQL'
 BEGIN;
+SELECT public.northstar_muc_actor_authorize('00000000-0000-4000-8000-00000000203a',
+         'role-ci-admin@ci.northstar.invalid/ci203','Muc0203ActorMuc0203ActorMuc0203ActorMuc0203ActorMuc0203ActorMuc0');
 SELECT public.northstar_muc_room_reserve(
          '00000000-0000-4000-8000-00000000203a','ci-0203-room',
          '00000000-0000-0000-0000-000000000012',NULL,
-         pg_catalog.decode(pg_catalog.repeat('ab',32),'hex'),'admin@ci.northstar.invalid/ci');
+         pg_catalog.decode(pg_catalog.repeat('ab',32),'hex'),'role-ci-admin@ci.northstar.invalid/ci203');
 SELECT event_sequence>=1 FROM public.northstar_muc_room_advance_sequences(
          '00000000-0000-4000-8000-00000000203a',FALSE);
+-- An empty temporary room: the lock records the system authority that the
+-- system-sourced operations below need.
+SELECT pg_catalog.count(*)=1 FROM public.northstar_muc_room_lock_temporary(
+         '00000000-0000-4000-8000-00000000203a',
+         (SELECT room_epoch FROM public.muc_rooms WHERE id='00000000-0000-4000-8000-00000000203a'),
+         NULL);
 SELECT public.northstar_cluster_muc_operation_record(
          '00000000-0000-4000-8000-00000000203b','00000000-0000-4000-8000-00000000203a',
          (SELECT room_epoch FROM public.muc_rooms WHERE id='00000000-0000-4000-8000-00000000203a'),
@@ -6474,7 +6506,7 @@ SELECT public.northstar_cluster_muc_outbox_capacity_lock(ARRAY[0,1]::int2[])=2
 ROLLBACK;
 PSQL
 )
-[[ "$cluster_muc_outbox_walk_ok" == $'t\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt' ]] \
+[[ "$cluster_muc_outbox_walk_ok" == $'t\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt' ]] \
   || fail "0203 runtime cluster MUC outbox capabilities misbehaved: $cluster_muc_outbox_walk_ok"
 
 # Migration 0204: runtime keeps SELECT on cluster_muc_occupancies and writes
@@ -6553,10 +6585,12 @@ expect_insufficient_privilege "$runtime_role" "$runtime_password" \
 cluster_muc_occupancy_walk_ok=$(psql_as "$runtime_role" "$runtime_password" \
   --quiet --tuples-only --no-align <<'PSQL'
 BEGIN;
+SELECT public.northstar_muc_actor_authorize('00000000-0000-4000-8000-00000000204a',
+         'role-ci-admin@ci.northstar.invalid/ci204','Muc0204ActorMuc0204ActorMuc0204ActorMuc0204ActorMuc0204ActorMuc0');
 SELECT public.northstar_muc_room_reserve(
          '00000000-0000-4000-8000-00000000204a','ci-0204-room',
          '00000000-0000-0000-0000-000000000012',NULL,
-         pg_catalog.decode(pg_catalog.repeat('ab',32),'hex'),'admin@ci.northstar.invalid/ci');
+         pg_catalog.decode(pg_catalog.repeat('ab',32),'hex'),'role-ci-admin@ci.northstar.invalid/ci204');
 SELECT occupancy_epoch>=1 FROM public.northstar_muc_room_advance_sequences(
          '00000000-0000-4000-8000-00000000204a',TRUE);
 SELECT pg_catalog.count(occupancy.room_id)=0
@@ -6564,8 +6598,8 @@ SELECT pg_catalog.count(occupancy.room_id)=0
   LEFT JOIN LATERAL public.northstar_cluster_muc_occupancy_join(
          room.id,room.room_epoch,'00000000-0000-4000-8000-00000000204b',
          room.next_occupancy_epoch-1,room.config_version,'local',
-         '00000000-0000-0000-0000-000000000012','admin@ci.northstar.invalid',
-         'admin@ci.northstar.invalid/ci','ci',pg_catalog.decode(pg_catalog.repeat('ef',32),'hex'),
+         '00000000-0000-0000-0000-000000000012','role-ci-admin@ci.northstar.invalid',
+         'role-ci-admin@ci.northstar.invalid/ci204','ci',pg_catalog.decode(pg_catalog.repeat('ef',32),'hex'),
          NULL,'ci-node','00000000-0000-4000-8000-00000000204c',1,NULL,
          'participant','owner','<presence/>',60) occupancy ON TRUE
  WHERE room.id='00000000-0000-4000-8000-00000000204a';
@@ -6574,8 +6608,8 @@ SELECT pg_catalog.count(occupancy.room_id)=0
   LEFT JOIN LATERAL public.northstar_cluster_muc_occupancy_join(
          room.id,room.room_epoch,'00000000-0000-4000-8000-00000000204b',
          room.next_occupancy_epoch,room.config_version,'local',
-         '00000000-0000-0000-0000-000000000012','admin@ci.northstar.invalid',
-         'admin@ci.northstar.invalid/ci','ci',pg_catalog.decode(pg_catalog.repeat('ef',32),'hex'),
+         '00000000-0000-0000-0000-000000000012','role-ci-admin@ci.northstar.invalid',
+         'role-ci-admin@ci.northstar.invalid/ci204','ci',pg_catalog.decode(pg_catalog.repeat('ef',32),'hex'),
          NULL,'ci-node','00000000-0000-4000-8000-00000000204c',1,NULL,
          'moderator','owner','<presence/>',60) occupancy ON TRUE
  WHERE room.id='00000000-0000-4000-8000-00000000204a';
@@ -6584,8 +6618,8 @@ SELECT pg_catalog.count(occupancy.room_id)=1
   LEFT JOIN LATERAL public.northstar_cluster_muc_occupancy_join(
          room.id,room.room_epoch,'00000000-0000-4000-8000-00000000204b',
          room.next_occupancy_epoch-1,room.config_version,'local',
-         '00000000-0000-0000-0000-000000000012','admin@ci.northstar.invalid',
-         'admin@ci.northstar.invalid/ci','ci',pg_catalog.decode(pg_catalog.repeat('ef',32),'hex'),
+         '00000000-0000-0000-0000-000000000012','role-ci-admin@ci.northstar.invalid',
+         'role-ci-admin@ci.northstar.invalid/ci204','ci',pg_catalog.decode(pg_catalog.repeat('ef',32),'hex'),
          NULL,'ci-node','00000000-0000-4000-8000-00000000204c',1,NULL,
          'moderator','owner','<presence/>',60) occupancy ON TRUE
  WHERE room.id='00000000-0000-4000-8000-00000000204a';
@@ -6608,7 +6642,7 @@ SELECT pg_catalog.count(*)=1 FROM public.northstar_cluster_muc_occupancy_lock_ex
          '00000000-0000-4000-8000-00000000204a',NULL,'00000000-0000-4000-8000-00000000204b',
          (SELECT occupancy_epoch FROM public.cluster_muc_occupancies
            WHERE room_id='00000000-0000-4000-8000-00000000204a'),
-         'admin@ci.northstar.invalid/ci','ci','00000000-0000-4000-8000-00000000204c',1,
+         'role-ci-admin@ci.northstar.invalid/ci204','ci','00000000-0000-4000-8000-00000000204c',1,
          'ci-node',FALSE,TRUE);
 SELECT public.northstar_cluster_muc_occupancy_set_target_affiliation(
          room_id,room_epoch,occupant_incarnation,occupancy_epoch,full_jid,nick,
@@ -6636,8 +6670,64 @@ SELECT state='revoked' AND role='none' AND ended_at IS NOT NULL
 ROLLBACK;
 PSQL
 )
-[[ "$cluster_muc_occupancy_walk_ok" == $'t\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt' ]] \
+[[ "$cluster_muc_occupancy_walk_ok" == $'t\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt' ]] \
   || fail "0204 runtime cluster MUC occupancy capabilities misbehaved: $cluster_muc_occupancy_walk_ok"
+
+# Migration 0243 (C2S MUC actors): without its own stream's credential a
+# hosted actor proves nothing, a remote actor may not present one, and a MUC
+# change without a proven actor is refused. Every probe rolls back.
+muc_actor_refusals_ok=$(psql_as "$runtime_role" "$runtime_password" \
+  --quiet --tuples-only --no-align <<'PSQL'
+BEGIN;
+SELECT public.northstar_muc_actor_authorize('00000000-0000-4000-8000-00000000205a',
+         'role-ci-admin@ci.northstar.invalid/ci202',pg_catalog.repeat('F',64)) IS FALSE;
+SELECT public.northstar_muc_actor_authorize('00000000-0000-4000-8000-00000000205a',
+         'role-ci-admin@ci.northstar.invalid/ci202','Muc0203ActorMuc0203ActorMuc0203ActorMuc0203ActorMuc0203ActorMuc0') IS FALSE;
+SELECT public.northstar_muc_actor_authorize('00000000-0000-4000-8000-00000000205a',
+         'role-ci-admin@ci.northstar.invalid/ci202',NULL) IS FALSE;
+SELECT public.northstar_muc_actor_authorize('00000000-0000-4000-8000-00000000205a',
+         'role-ci-admin@ci.northstar.invalid/ci203','Muc0202ActorMuc0202ActorMuc0202ActorMuc0202ActorMuc0202ActorMuc0') IS FALSE;
+SELECT public.northstar_muc_actor_authorize('00000000-0000-4000-8000-00000000205a',
+         'someone@remote.invalid/x','Muc0202ActorMuc0202ActorMuc0202ActorMuc0202ActorMuc0202ActorMuc0') IS FALSE;
+SELECT public.northstar_muc_room_reserve(
+         '00000000-0000-4000-8000-00000000205a','ci-0243-room',
+         '00000000-0000-0000-0000-000000000012',NULL,
+         pg_catalog.decode(pg_catalog.repeat('ab',32),'hex'),
+         'role-ci-admin@ci.northstar.invalid/ci202') IS NOT TRUE;
+SELECT NOT EXISTS (SELECT 1 FROM public.muc_rooms WHERE id='00000000-0000-4000-8000-00000000205a');
+ROLLBACK;
+PSQL
+)
+[[ "$muc_actor_refusals_ok" == $'t\nt\nt\nt\nt\nt\nt' ]] \
+  || fail "0243 runtime MUC actor proofs misbehaved: $muc_actor_refusals_ok"
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime MUC affiliation change without a proven actor' \
+  "BEGIN; SELECT public.northstar_muc_room_reserve('00000000-0000-4000-8000-00000000205b','ci-0243-unproven',NULL,'owner@remote.invalid',pg_catalog.decode(pg_catalog.repeat('ab',32),'hex'),'owner@remote.invalid/x'); SELECT public.northstar_muc_affiliation_set('00000000-0000-4000-8000-00000000205b','00000000-0000-0000-0000-000000000013',NULL,'owner',FALSE); ROLLBACK"
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime raw MUC transaction authority read' \
+  'SELECT 1 FROM public.muc_transaction_authorities LIMIT 1'
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime raw MUC transaction authority insertion' \
+  "INSERT INTO public.muc_transaction_authorities(transaction_id,room_id,source) VALUES(pg_catalog.pg_current_xact_id(),pg_catalog.gen_random_uuid(),'system')"
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime hosted domain change' \
+  "UPDATE public.deployment_xmpp_domain SET domain='remote.invalid'"
+for muc_actor_helper in \
+  "public.northstar_hosted_domain()" \
+  "public.northstar_jid_is_hosted('role-ci-admin@ci.northstar.invalid')" \
+  "public.northstar_stream_credential_actor(pg_catalog.repeat('F',64))" \
+  "public.northstar_muc_authority_record(pg_catalog.gen_random_uuid(),'system',NULL,NULL,NULL,NULL)" \
+  "public.northstar_muc_authority_require(pg_catalog.gen_random_uuid(),'owner',NULL,NULL,NULL)" \
+  "public.northstar_muc_authority_recorded(pg_catalog.gen_random_uuid(),'system',NULL,NULL)"; do
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime private MUC actor helper $muc_actor_helper" \
+    "SELECT $muc_actor_helper"
+done
+[[ "$(control_psql --dbname="$database_name" --tuples-only --no-align \
+  --command="SELECT domain='ci.northstar.invalid' FROM public.deployment_xmpp_domain")" == 't' ]] \
+  || fail 'migration did not record the hosted XMPP domain'
+psql_as "$migrator_role" "$migrator_password" --quiet \
+  --command="DELETE FROM public.deployment_session_leases WHERE full_jid IN ('role-ci-admin@ci.northstar.invalid/ci202','role-ci-admin@ci.northstar.invalid/ci203','role-ci-admin@ci.northstar.invalid/ci204')" >/dev/null
 
 # Migration 0206: runtime keeps SELECT on pep_nodes, pep_items and
 # pep_subscriptions and writes or locks them only through sixteen pinned

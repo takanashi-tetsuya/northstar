@@ -45,12 +45,20 @@ pub async fn register_local_muc_member(
     room_id: Uuid,
     user_id: Uuid,
     nick: &str,
+    actor: MucActorProof<'_>,
 ) -> Result<MucRegistrationOutcome> {
     anyhow::ensure!(
         !nick.is_empty() && nick.len() <= MAX_MUC_NICK_BYTES,
         "reserved MUC nickname must contain 1 to 128 bytes"
     );
     let mut transaction = pool.begin().await?;
+    crate::cluster_muc::authorize_muc_actor(
+        &mut transaction,
+        room_id,
+        actor.full_jid,
+        actor.credential,
+    )
+    .await?;
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::TEXT, 23))")
         .bind(room_id.to_string())
         .execute(&mut *transaction)
@@ -98,8 +106,16 @@ pub async fn unregister_local_muc_member(
     pool: &PgPool,
     room_id: Uuid,
     user_id: Uuid,
+    actor: MucActorProof<'_>,
 ) -> Result<bool> {
     let mut transaction = pool.begin().await?;
+    crate::cluster_muc::authorize_muc_actor(
+        &mut transaction,
+        room_id,
+        actor.full_jid,
+        actor.credential,
+    )
+    .await?;
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::TEXT, 23))")
         .bind(room_id.to_string())
         .execute(&mut *transaction)
@@ -136,6 +152,7 @@ pub async fn register_federated_muc_member(
     room_id: Uuid,
     actor_bare_jid: &str,
     nick: &str,
+    proof: MucActorProof<'_>,
 ) -> Result<MucRegistrationOutcome> {
     let actor = northstar_xmpp_types::jid::CanonicalJid::parse_bare(actor_bare_jid)?;
     anyhow::ensure!(
@@ -148,6 +165,13 @@ pub async fn register_federated_muc_member(
     );
     let actor = actor.to_string();
     let mut transaction = pool.begin().await?;
+    crate::cluster_muc::authorize_muc_actor(
+        &mut transaction,
+        room_id,
+        proof.full_jid,
+        proof.credential,
+    )
+    .await?;
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::TEXT, 23))")
         .bind(room_id.to_string())
         .execute(&mut *transaction)
@@ -460,6 +484,7 @@ pub async fn admit_local_muc_invite(
     encrypted: bool,
     policy: northstar_room_core::OfflineStorePolicy,
     cluster_authority: Option<&crate::cluster_muc::ClusterMucInviteAuthority>,
+    actor: Option<MucActorProof<'_>>,
 ) -> Result<DurableMucInviteOutcome> {
     let result = admit_local_muc_invite_inner(
         effects,
@@ -474,6 +499,7 @@ pub async fn admit_local_muc_invite(
         policy,
         cluster_authority,
         None,
+        actor,
     )
     .await?;
     Ok(match result {
@@ -522,8 +548,19 @@ pub(crate) async fn admit_local_muc_invite_inner(
     policy: northstar_room_core::OfflineStorePolicy,
     cluster_authority: Option<&crate::cluster_muc::ClusterMucInviteAuthority>,
     mediated: Option<&LocalMediatedInvitation<'_>>,
+    actor: Option<MucActorProof<'_>>,
 ) -> Result<LocalMediatedInvitationOutcome> {
     let mut transaction = pool.begin().await?;
+    // The inviter's own stream proves it before membership changes (0243).
+    if let Some(actor) = actor {
+        crate::cluster_muc::authorize_muc_actor(
+            &mut transaction,
+            room_id,
+            actor.full_jid,
+            actor.credential,
+        )
+        .await?;
+    }
     if cluster_authority.is_some() {
         // The node-instance claim takes this lock exclusively. Acquire its
         // shared side before user and room locks, as for personal direct
@@ -722,6 +759,7 @@ pub async fn admit_federated_muc_invite(
     bounce_to: Option<&str>,
     policy: northstar_federation_core::S2sOutboxPolicy,
     cluster_authority: Option<&crate::cluster_muc::ClusterMucInviteAuthority>,
+    actor: Option<MucActorProof<'_>>,
 ) -> Result<bool> {
     let invitee = northstar_xmpp_types::jid::CanonicalJid::parse_bare(invitee_bare_jid)?;
     anyhow::ensure!(
@@ -730,6 +768,16 @@ pub async fn admit_federated_muc_invite(
     );
     let invitee = invitee.to_string();
     let mut transaction = pool.begin().await?;
+    // The inviter's own stream proves it before membership changes (0243).
+    if let Some(actor) = actor {
+        crate::cluster_muc::authorize_muc_actor(
+            &mut transaction,
+            room_id,
+            actor.full_jid,
+            actor.credential,
+        )
+        .await?;
+    }
     // The S2S outbox has one global capacity lock. Acquire it before the
     // room/user lock so personal-history + outbox admissions can append the
     // same room mutation without creating an outbox <-> room inversion.

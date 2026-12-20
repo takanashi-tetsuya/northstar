@@ -437,6 +437,7 @@ async fn retention_commit_holds_secondary_owner_until_affiliation_demotion() {
                     target: northstar_room_postgres::muc::MucAffiliationTarget::LocalUsername(owner_name),
                     affiliation: "member".to_owned(),
                 }],
+                crate::support::room_owner(&affiliation_pool, room).await.proof(),
             ).await?;
             anyhow::ensure!(result == northstar_room_postgres::muc::MucAffiliationBatchOutcome::Applied,
                 "the production affiliation writer did not apply the demotion");

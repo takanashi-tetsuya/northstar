@@ -55,6 +55,9 @@ pub async fn migrate_for_domain(pool: &PgPool, domain: &str) -> Result<()> {
         canonicalize_all_identity_storage(pool, domain)
             .await
             .context("atomic RFC 7622 A-label to U-label identity migration failed")?;
+        record_hosted_domain(pool, domain)
+            .await
+            .context("could not record the hosted XMPP domain")?;
         // Migration 0195 adds MUC nickname comparison keys that only Rust can
         // compute. Rows without one are still compared in Rust, so this fill
         // is idempotent and safe to repeat on every migration run.
@@ -85,6 +88,28 @@ pub async fn migrate_for_domain(pool: &PgPool, domain: &str) -> Result<()> {
         (Ok(()), Err(error)) => Err(error),
         (Ok(()), Ok(())) => Ok(()),
     }
+}
+
+/// Record the hosted XMPP domain for the database's actor checks (0243).
+/// Only the migrator can write it, so the runtime cannot call a hosted
+/// address remote to skip a stream credential.
+pub async fn record_hosted_domain(pool: &PgPool, domain: &str) -> Result<()> {
+    let hosted = northstar_xmpp_types::jid::CanonicalJid::parse(domain)
+        .context("the configured XMPP domain is not a valid JID domain")?;
+    anyhow::ensure!(
+        hosted.localpart().is_none() && hosted.resourcepart().is_none(),
+        "the configured XMPP domain must be a bare domain"
+    );
+    sqlx::query(
+        "INSERT INTO deployment_xmpp_domain(singleton,domain) VALUES(TRUE,$1)
+         ON CONFLICT (singleton) DO UPDATE
+           SET domain=EXCLUDED.domain,updated_at=clock_timestamp()
+         WHERE deployment_xmpp_domain.domain IS DISTINCT FROM EXCLUDED.domain",
+    )
+    .bind(hosted.domainpart())
+    .execute(pool)
+    .await?;
+    Ok(())
 }
 
 pub async fn canonicalize_all_identity_storage(pool: &PgPool, domain: &str) -> Result<()> {

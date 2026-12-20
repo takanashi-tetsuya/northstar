@@ -10,6 +10,7 @@ pub async fn kick_cluster_muc_occupancy(
     actor: &ClusterMucOccupancyTarget,
     target: &ClusterMucOccupancyTarget,
     reason: Option<&str>,
+    actor_credential: Option<&MucActorCredential>,
 ) -> Result<ClusterMucTransitionOutcome> {
     anyhow::ensure!(
         actor.room_id == target.room_id,
@@ -28,6 +29,7 @@ pub async fn kick_cluster_muc_occupancy(
         tx.commit().await?;
         return Ok(ClusterMucTransitionOutcome::Replay);
     }
+    authorize_muc_actor(&mut tx, actor.room_id, &actor.full_jid, actor_credential).await?;
     let Some(room) = lock_room(&mut tx, actor.room_id).await? else {
         tx.rollback().await?;
         return Ok(ClusterMucTransitionOutcome::Stale);
@@ -176,6 +178,7 @@ pub async fn change_cluster_muc_role(
     target: &ClusterMucOccupancyTarget,
     new_role: &str,
     reason: Option<&str>,
+    actor_credential: Option<&MucActorCredential>,
 ) -> Result<ClusterMucTransitionOutcome> {
     anyhow::ensure!(
         actor.room_id == target.room_id,
@@ -200,6 +203,7 @@ pub async fn change_cluster_muc_role(
         tx.commit().await?;
         return Ok(ClusterMucTransitionOutcome::Replay);
     }
+    authorize_muc_actor(&mut tx, actor.room_id, &actor.full_jid, actor_credential).await?;
     let Some(room) = lock_room(&mut tx, actor.room_id).await? else {
         tx.rollback().await?;
         return Ok(ClusterMucTransitionOutcome::Stale);

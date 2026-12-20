@@ -56,6 +56,8 @@ pub struct ClusterMucAdminBatch<'a> {
     pub actor_full_jid: &'a str,
     pub local_domain: &'a str,
     pub changes: &'a [ClusterMucAdminChange],
+    /// The local actor's stream credential; `None` for a federated actor.
+    pub actor_credential: Option<&'a MucActorCredential>,
 }
 
 /// Apply the complete ordered administrative IQ while the room is locked.
@@ -168,6 +170,13 @@ async fn apply_cluster_muc_admin_batch_once(
             Outcome::Conflict
         });
     }
+    authorize_muc_actor(
+        &mut tx,
+        batch.room_id,
+        &actor_full_jid,
+        batch.actor_credential,
+    )
+    .await?;
     let Some(actor_target) = batch.actor_target else {
         tx.rollback().await?;
         return Ok(Outcome::Unauthorized);

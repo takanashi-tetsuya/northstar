@@ -38,6 +38,15 @@ impl<H: SessionHost + MucHost<Outbound = OutboundSender>> MucSession for Protoco
         self.connection_id
     }
 
+    async fn muc_stream_credential(
+        &self,
+    ) -> anyhow::Result<Option<northstar_room_core::MucActorCredential>> {
+        Ok(self
+            .stream_credential()
+            .await?
+            .map(northstar_room_core::MucActorCredential::new))
+    }
+
     fn sm_db_id(&self) -> Option<Uuid> {
         self.sm.db_id
     }

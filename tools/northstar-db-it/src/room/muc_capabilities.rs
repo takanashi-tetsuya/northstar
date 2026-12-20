@@ -44,6 +44,19 @@ async fn reserve(
     owner_jid: Option<&str>,
     configuration_owner: &str,
 ) -> Option<bool> {
+    // Migration 0243: a local creator must be the proven stream actor; a
+    // federated one is checked against the recorded hosted domain.
+    crate::support::record_test_hosted_domain(&mut *connection).await;
+    if let Some(owner) = owner {
+        crate::support::prove_muc_actor_directly(
+            &mut *connection,
+            room,
+            owner,
+            configuration_owner,
+            Uuid::new_v4(),
+        )
+        .await;
+    }
     sqlx::query_scalar(
         "SELECT northstar_muc_room_reserve($1,$2,$3,$4,pg_catalog.decode(pg_catalog.repeat('ab',32),'hex'),$5)",
     )

@@ -55,6 +55,7 @@ impl Fixture {
             .await
             .unwrap();
         crate::support::migrate(&pool).await.unwrap();
+        crate::support::hosted_domain(&pool, DOMAIN).await;
         let owner = Uuid::new_v4();
         sqlx::query("INSERT INTO users(id,username,password_hash) VALUES($1,'owner','test')")
             .bind(owner)
@@ -100,7 +101,12 @@ impl Fixture {
         localpart: &str,
     ) -> MucRoomRead {
         let (view, created) = service
-            .get_or_create_local_room(localpart, self.owner, OWNER)
+            .get_or_create_local_room(
+                localpart,
+                self.owner,
+                OWNER,
+                crate::support::muc_actor(&self.pool, OWNER).await.as_ref(),
+            )
             .await
             .unwrap();
         assert!(created);
@@ -131,22 +137,27 @@ impl Fixture {
         let address = format!("{}@conference.{DOMAIN}", room.localpart);
         service
             .commit_muc_join(
-                ClusterMucJoin {
-                    operation_id: service.time_sources().new_uuid(),
-                    room_id: room.id,
-                    expected_room_epoch: room.room_epoch,
-                    expected_config_version: room.config_version,
-                    principal: self.principal(),
-                    full_jid: OWNER,
-                    nick: "Owner",
-                    owner_node_id: "test-node",
-                    connection_uuid: Uuid::new_v4(),
-                    connection_epoch: 1,
-                    sm_session_id: None,
-                    occupant_incarnation: facts.id,
-                    presence_payload: "",
-                    lease: Duration::from_secs(120),
-                },
+                crate::support::prove_core_join(
+                    &self.pool,
+                    ClusterMucJoin {
+                        operation_id: service.time_sources().new_uuid(),
+                        room_id: room.id,
+                        expected_room_epoch: room.room_epoch,
+                        expected_config_version: room.config_version,
+                        principal: self.principal(),
+                        full_jid: OWNER,
+                        nick: "Owner",
+                        owner_node_id: "test-node",
+                        connection_uuid: Uuid::new_v4(),
+                        connection_epoch: 1,
+                        sm_session_id: None,
+                        occupant_incarnation: facts.id,
+                        presence_payload: "",
+                        lease: Duration::from_secs(120),
+                        actor_credential: None,
+                    },
+                )
+                .await,
                 MucJoinProjectionRequest {
                     room_jid: &address,
                     verified_password_hash: None,
@@ -221,7 +232,14 @@ async fn locked_room_join_uses_the_database_deadline_under_clock_skew() {
     let second = fixture.reserve(&behind, "join-closed-window").await;
     fixture.expire(&second.room).await;
     let (view, created) = behind
-        .get_or_create_local_room(&second.room.localpart, fixture.owner, OWNER)
+        .get_or_create_local_room(
+            &second.room.localpart,
+            fixture.owner,
+            OWNER,
+            crate::support::muc_actor(&fixture.pool, OWNER)
+                .await
+                .as_ref(),
+        )
         .await
         .unwrap();
     assert!(!created);
@@ -288,6 +306,9 @@ async fn owner_configuration_uses_the_database_deadline_under_clock_skew() {
                     &fixture.principal(),
                     OWNER,
                     config(),
+                    crate::support::muc_actor(&fixture.pool, OWNER)
+                        .await
+                        .as_ref(),
                 )
                 .await
                 .unwrap(),
@@ -328,9 +349,10 @@ async fn legacy_owner_configuration_checks_deadline_after_the_room_row_wait() {
         .await
         .unwrap();
     let room_id = view.room.id;
+    let setter_credential = crate::support::muc_actor(&fixture.pool, OWNER).await;
     let setter = tokio::spawn(async move {
         service
-            .update_local_legacy_config(room_id, OWNER, config())
+            .update_local_legacy_config(room_id, OWNER, config(), setter_credential.as_ref())
             .await
             .unwrap()
     });

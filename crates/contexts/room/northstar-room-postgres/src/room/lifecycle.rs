@@ -13,8 +13,10 @@ impl<E: RoomEffects> MucLifecycleRepository for PostgresMucRepository<E> {
         &self,
         room_id: Uuid,
         actor_full_jid: &str,
+        actor_credential: Option<&northstar_room_core::MucActorCredential>,
     ) -> Result<Option<CommittedRoomRetirement>> {
-        crate::muc::cancel_locked_muc_room(&self.pool, room_id, actor_full_jid).await
+        crate::muc::cancel_locked_muc_room(&self.pool, room_id, actor_full_jid, actor_credential)
+            .await
     }
 
     async fn retire_empty_temporary_room(

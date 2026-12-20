@@ -56,6 +56,7 @@ impl Fixture {
             .await
             .unwrap();
         crate::support::migrate(&pool).await.unwrap();
+        crate::support::hosted_domain(&pool, "local.test").await;
         let owner = Uuid::new_v4();
         sqlx::query(
             "INSERT INTO users(id,username,password_hash) VALUES($1,'effect-owner','test')",
@@ -73,9 +74,15 @@ impl Fixture {
     }
 
     async fn create(&self) -> MucRoom {
-        let (room, created) = get_or_create_muc_room(&self.pool, LOCALPART, self.owner, OWNER)
-            .await
-            .unwrap();
+        let (room, created) = get_or_create_muc_room(
+            &self.pool,
+            LOCALPART,
+            self.owner,
+            OWNER,
+            crate::support::muc_actor(&self.pool, OWNER).await.as_ref(),
+        )
+        .await
+        .unwrap();
         assert!(created);
         room
     }
@@ -106,6 +113,8 @@ impl Fixture {
                 occupant_incarnation: Uuid::new_v4(),
                 presence_payload: "",
                 lease: Duration::from_secs(90),
+                actor_credential: crate::support::muc_actor_on(&self.pool, OWNER, connection_uuid)
+                    .await,
             },
         )
         .await
@@ -366,16 +375,28 @@ async fn owner_cancel_returns_the_cancelled_incarnation_only() {
     let fixture = Fixture::new().await;
     let old = fixture.create().await;
     let creator = fixture.join(&old, Uuid::new_v4(), None).await;
-    assert!(
-        cancel_locked_muc_room(&fixture.pool, old.id, "effect-owner@local.test/Tablet")
+    assert!(cancel_locked_muc_room(
+        &fixture.pool,
+        old.id,
+        "effect-owner@local.test/Tablet",
+        crate::support::muc_actor(&fixture.pool, "effect-owner@local.test/Tablet")
             .await
-            .unwrap()
-            .is_none()
-    );
-    let effects = cancel_locked_muc_room(&fixture.pool, old.id, OWNER)
-        .await
-        .unwrap()
-        .unwrap();
+            .as_ref()
+    )
+    .await
+    .unwrap()
+    .is_none());
+    let effects = cancel_locked_muc_room(
+        &fixture.pool,
+        old.id,
+        OWNER,
+        crate::support::muc_actor(&fixture.pool, OWNER)
+            .await
+            .as_ref(),
+    )
+    .await
+    .unwrap()
+    .unwrap();
     let replacement = fixture.create().await;
     let newcomer = fixture
         .join(&replacement, creator.connection_uuid, None)
@@ -386,10 +407,17 @@ async fn owner_cancel_returns_the_cancelled_incarnation_only() {
     };
     assert_eq!(revoked.route, route(&creator));
     assert_ne!(revoked.route, route(&newcomer));
-    assert!(cancel_locked_muc_room(&fixture.pool, old.id, OWNER)
-        .await
-        .unwrap()
-        .is_none());
+    assert!(cancel_locked_muc_room(
+        &fixture.pool,
+        old.id,
+        OWNER,
+        crate::support::muc_actor(&fixture.pool, OWNER)
+            .await
+            .as_ref()
+    )
+    .await
+    .unwrap()
+    .is_none());
     assert_eq!(fixture.state(&creator).await, "revoked");
     assert_eq!(fixture.state(&newcomer).await, "active");
     fixture.finish().await;
@@ -437,6 +465,7 @@ async fn temporary_room_cleanup_deletes_only_the_departed_incarnation() {
     let delayed =
         tokio::spawn(async move { delete_temporary_muc_room(&pool, departed, None).await });
     crate::support::blocked_backend(&fixture.pool, blocker).await;
+    crate::support::record_system_muc_authority(&mut barrier, old.id).await;
     assert!(system_tombstone_cluster_muc_room_in_tx(
         &mut barrier,
         Uuid::new_v4(),

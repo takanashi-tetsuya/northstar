@@ -254,6 +254,13 @@ pub async fn muc_moderate(
         action_id,
     );
     let actor_scope = canonical_bare_key(full_jid)?;
+    let Some(actor_credential) = session.muc_stream_credential().await? else {
+        return Ok(MucAction::Send(iq_error_from(
+            id,
+            &room_jid,
+            "resource-constraint",
+        )));
+    };
     let commit = session
         .host()
         .muc_service()
@@ -285,6 +292,7 @@ pub async fn muc_moderate(
                     expected_affiliation: current_affiliation.clone(),
                     cluster_target,
                 },
+                actor_credential: Some(actor_credential),
             },
         })
         .await?;

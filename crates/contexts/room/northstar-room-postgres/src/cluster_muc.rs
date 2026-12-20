@@ -45,6 +45,46 @@ const MAX_OPERATION_AUDIENCE: usize = 10_000;
 const MAX_CLAIM_BATCH: i64 = 256;
 pub const MAX_MUC_OCCUPANCY_RENEW_BATCH: usize = 128;
 
+pub use northstar_room_core::MucActorCredential;
+
+/// PostgreSQL refused to record this transaction's MUC actor (migration
+/// 0243): a hosted actor presented no live credential of its own stream, or
+/// a remote actor named a hosted address.
+#[derive(Debug)]
+pub struct MucActorUnproven;
+
+impl std::fmt::Display for MucActorUnproven {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("the MUC actor is not proven by a live stream of that account")
+    }
+}
+
+impl std::error::Error for MucActorUnproven {}
+
+/// Record the actor of this transaction's MUC change before any room lock
+/// (migration 0243). A hosted actor must present its own stream's
+/// credential; a remote actor presents none. The MUC mutators refuse unless
+/// the actor recorded here holds the XEP-0045 minimum for the change.
+pub async fn authorize_muc_actor(
+    tx: &mut Transaction<'_, Postgres>,
+    room_id: Uuid,
+    actor_full_jid: &str,
+    credential: Option<&MucActorCredential>,
+) -> Result<()> {
+    let authorized: Option<bool> =
+        sqlx::query_scalar("SELECT northstar_muc_actor_authorize($1,$2,$3)")
+            .bind(room_id)
+            .bind(actor_full_jid)
+            .bind(credential.map(MucActorCredential::as_str))
+            .fetch_one(&mut **tx)
+            .await?;
+    if authorized == Some(true) {
+        Ok(())
+    } else {
+        Err(MucActorUnproven.into())
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ClusterMucPrincipal {
@@ -119,6 +159,8 @@ pub struct ClusterMucInviteAuthority {
     pub actor_target: Option<ClusterMucOccupancyTarget>,
     pub subject: ClusterMucAffiliationSubject,
     pub reason: Option<String>,
+    /// The local inviter's stream credential; `None` for a federated inviter.
+    pub actor_credential: Option<MucActorCredential>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -211,6 +253,8 @@ pub struct ClusterMucJoin<'a> {
     pub occupant_incarnation: Uuid,
     pub presence_payload: &'a str,
     pub lease: Duration,
+    /// The joining local stream's credential; `None` for a federated joiner.
+    pub actor_credential: Option<MucActorCredential>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

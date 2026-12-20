@@ -252,6 +252,7 @@ INSERT INTO pg_temp.northstar_migration_ledger_manifest(
   (239,'auth issuance grants',pg_catalog.decode('43a32f1ce3c43db28c51ef935d094ccee3e1732f22c3485963a6b1c1fb6bd7e5bc88ed6e427d2fde8e5dbe67bc9c4385','hex')),
   (240,'stream credentials',pg_catalog.decode('d5985f4289d8276f838e5d7b87755b413d7378d694680f7656898e4a0656d704da57b897c77ea0e883c6e279af340db8','hex')),
   (241,'api operation actor binding',pg_catalog.decode('30c8335a41880c395b136d4dba910d73a11a67c47cd564cd6c6b565d961acddc5f043bbca74e7a9f7a6ecfc27ce6b7ed','hex')),
-  (242,'registration authority',pg_catalog.decode('4e86eef9816499788dbf63b66c7bad7c8d77d877c90ead18ede0fd0b1eba59f19c5b13dbdc14cef375529f33b860a754','hex'));
+  (242,'registration authority',pg_catalog.decode('4e86eef9816499788dbf63b66c7bad7c8d77d877c90ead18ede0fd0b1eba59f19c5b13dbdc14cef375529f33b860a754','hex')),
+  (243,'muc actor stream binding',pg_catalog.decode('f4bf92296a6d16efcd6b5c66c0ace2e48dd5813a157c55336c5ff37b18b4995ec5145aca941b698609a76758fdd4ddb2','hex'));
 
 \set northstar_migration_ledger_manifest_is_loaded true

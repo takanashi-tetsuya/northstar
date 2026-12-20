@@ -2088,3 +2088,7 @@ A credential issued to a stream by the runtime would have the same weakness. Clo
 this needs the issuing capabilities above to move to a login the runtime cannot use,
 the way XEP-0133 session issuance lives in `northstar_commands`, or to require a proof
 the database verifies.
+The [authentication authority design](architecture/auth-authority.zh-TW.md) lists every
+capability that issues or changes authentication material and decides, for each, whether
+it moves to a separate `northstar_auth` login, stays with the runtime, or must consume a
+one-time grant that only that login can issue.

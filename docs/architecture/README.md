@@ -37,6 +37,11 @@ already checked by the architecture gate; declared experiments are never
 reported as executed results. The [execution plan](experimental-clarity-plan.zh-TW.md)
 records this phase's original acceptance criteria.
 
+The [authentication authority design](auth-authority.zh-TW.md) describes the
+separate `northstar_auth` database login, the one-time issuance grants the runtime
+must consume to create API sessions, FAST tokens and SCRAM upgrades, and the stream
+credential that binds XEP-0133 actors.
+
 The [resource ownership and bounds review](resource-bounds.zh-TW.md) summarizes
 admission limits, backpressure, release paths, verified test scope and remaining
 gaps across connections, input, outbound queues, stream management and workers.

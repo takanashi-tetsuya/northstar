@@ -111,7 +111,7 @@ runtime 讀不到授權表，也拿不到授權 id 以外的材料：bearer 與 
 | `northstar_login_epoch_stage`／`publish`／`stage_cleanup`（0175） | 登入 epoch | 留 | 記錄 user agent 的登入順序，不是能拿來登入的憑證 |
 | `northstar_invitation_create`／`revoke`（0237） | 邀請 | 留 | 綁定管理員 bearer |
 | `northstar_invitation_hold_active`（0177） | 邀請的鎖 | 留 | 不發出憑證 |
-| `northstar_user_register`（0108／0125／0169）與邀請兌換 | 註冊新帳號 | 留（後續） | 只能建立新名稱的帳號，不能改寫既有帳號；但邀請是否必要與每小時上限仍由呼叫端傳入，被入侵的 runtime 能在註冊關閉時建立帳號。後續可比照授權綁定使用者名稱與驗證值 |
+| `northstar_user_register`（0108／0125／0169）與邀請兌換 | 註冊新帳號 | 留（後續） | 只能建立新名稱的帳號，不能改寫既有帳號；註冊是否關閉由資料庫判斷，但邀請是否必要、每小時上限與邀請摘要仍由呼叫端傳入，驗證值也不需要證明。後續做法見第 10 章 |
 | `northstar_user_create_bootstrap_admin`（0108） | 第一個管理員 | 留 | 只在 `users` 為空時成功 |
 | `northstar_user_clear_scram_sha1`（0108） | 清除 SCRAM-SHA-1 | 留 | 只移除材料 |
 | `northstar_api_session_hold`／`logout`／`revoke_account`／`cleanup`（0174） | session 的鎖與撤銷 | 留 | 只鎖住或結束 session |
@@ -178,8 +178,8 @@ C2S 的其他操作（MUC、MIX、PEP、PubSub、檢舉）與內部工作器不�
 
 - C2S：同一個串流憑證以私有輔助函式綁定 actor，各 capability 逐領域加上憑證參數，順序與
   0236–0238 相同（先管理與擁有者操作，再一般成員操作）；
-- 工作器：入列的 capability 要求 bearer 或串流憑證，由資料庫把 actor 寫進日誌列，工作器
-  capability 只從日誌列讀 actor。
+- 工作器：入列的 capability 要求 bearer，由資料庫把 actor 寫進日誌列，工作器 capability 只從
+  日誌列讀 actor，設計見第 10 章。
 
 ## 8. 由資料庫驗證 SCRAM-SHA-256 證明的評估
 
@@ -219,3 +219,198 @@ ClientSignature` 檢查 `SHA-256(ClientKey) = StoredKey`，再回傳 `ServerSign
   節點一起停機升級，舊節點呼叫被移除的簽章會以 `42883` 失敗；
 - 授權調和把 `auth` 分區的 `EXECUTE` 授給新角色並收回 runtime 對舊簽章的權限；
 - 新節點啟動時驗證 auth 角色，缺少 URL 的正式部署拒絕啟動。
+
+## 10. 工作器 actor 與註冊的綁定（後續設計）
+
+狀態：設計（2026-12-20）。0239、0240 之後，只有 SQL 權限的 runtime 取不到能登入的憑證：REST
+capability 綁定 bearer（0236–0238），API session、FAST 與 SCRAM 升級要消費 auth 角色的授權
+（0239），XEP-0133 綁定串流憑證（0240）。本章處理仍採信呼叫端的兩類：API 操作日誌的 actor，以及
+帳號註冊的政策。C2S 其他操作的 actor 由另一個任務以串流憑證綁定，不在本章範圍。實作完成後的現況以
+[DATABASE_ROLES](../DATABASE_ROLES.md) 與 [KNOWN_ISSUES](../KNOWN_ISSUES.md) 的 `ARCH-DB-ROLE` 為準。
+
+### 10.1 API 操作日誌：盤點
+
+`api_operation_journal` 的列只能由三個函式寫入：0216 的 `northstar_api_operation_enqueue`（runtime）
+與 0153、0154 的 TLS 重載、緊急斷線指令（`command` 分區，runtime 不能執行）。生產程式只有一個入列
+點：REST 管理 API 的 `admin_mutations::enqueue_operation_response_in_tx`，呼叫端都是已用
+`authorize_admin_in_tx` 核對過 bearer 的管理員請求，類型如下。
+
+| 類型 | 授權政策 | 入列的 REST 路由 | 另外寫入的列 |
+| --- | --- | --- | --- |
+| `admin.user_session_cleanup` | `committed_consequence` | 停用帳號、撤銷遭入侵帳號的憑證 | 無 |
+| `admin.session_kick` | `reauthorize_until_effect` | 踢除 session | 無 |
+| `admin.broadcast` | `reauthorize_until_effect` | 廣播 | 無 |
+| `admin.muc_destroy` | `committed_consequence` | 銷毀房間 | `northstar_muc_destroy_intent_record` |
+| `admin.island_converge` | `committed_consequence` | 孤島模式切換 | 無 |
+| `admin.tls_reload`、`admin.panic_disconnect` | `reauthorize_until_effect` | TLS 重載、緊急斷線 | 由 `command` 分區自己寫入，比對 bearer 摘要 |
+
+C2S、S2S、排程與清理都沒有入列點：排程工作只呼叫下表「只從列讀」的維護 capability，它們只把列推向
+失敗或過期，不授權任何效果。
+
+各 capability 的 actor 來源：
+
+| capability（0216） | actor 來源 | 判定 |
+| --- | --- | --- |
+| `northstar_api_operation_enqueue` | 參數 `requested_actor` 與 `requested_generation`，只核對冪等保留列的 `request_actor_id`（也由呼叫端在 `northstar_api_idempotency_admit` 傳入） | **綁定**：改收 bearer，資料庫以 `northstar_api_session_bind_actor` 證明管理員，`actor_auth_generation` 由資料庫在鎖下讀出 |
+| `northstar_api_operation_cancel_pending`、`northstar_api_operation_cancel_request` | 參數 `requested_canceled_by`，不檢查是否為管理員 | **綁定**：改收 bearer，`cancel_requested_by` 由資料庫寫入證明過的管理員；不改的話被入侵的 runtime 能以任意帳號名義取消任何未過不可逆點的操作 |
+| `northstar_api_operation_claim`、`lease_renew`、`point_of_no_return_mark`、`succeed`、`fail`、`retry_schedule`、`cancel_acknowledge`、`cancel_finalize` | 列上的 `actor_subject_id` 與 `actor_auth_generation`；呼叫端只提供 worker id 與租約 token | 留：不收 actor |
+| `northstar_api_operation_authorization_revoke`、`northstar_api_operations_reject_revoked`、`northstar_api_operations_expire_exhausted` | 列上的 actor | 留 |
+| `northstar_api_operation_target_*`（enqueue、claim、lease、不可逆點、succeed、indeterminate、cancel） | 父操作列上的 actor | 留；target 的鍵與 payload 仍由呼叫端計算（見 10.3） |
+| `northstar_api_operation_reconcile`、`northstar_api_operation_target_reconcile` | 0237 起收 bearer | 已綁定 |
+| `northstar_api_operation_lock`、`lease_lock`、`target_parent_lock`、`target_lease_lock` | 只加鎖讀取 | 留 |
+| `northstar_muc_destroy_intent_record`（0202） | 日誌列的 actor（啟用中的管理員、`admin.muc_destroy`、`pending`、target 相符） | 留：入列綁定後，日誌列的 actor 即證明過的管理員 |
+
+結論：工作器 capability 本來就不收 actor，問題全在「誰能寫出一列」。只要入列由資料庫以 bearer 證明
+actor，認領、不可逆點、撤權與 `northstar_muc_destroy_intent_record` 讀到的 actor 就是證明過的。
+
+### 10.2 API 操作日誌：設計
+
+新 migration：
+
+- `DROP FUNCTION northstar_api_operation_enqueue(UUID, UUID, UUID, BIGINT, TEXT, TEXT, TEXT,
+  SMALLINT, JSONB, INTEGER, BIGINT, UUID)`，新簽章把 `requested_generation` 換成尾端的
+  `presented_bearer TEXT`：
+  1. `northstar_api_session_bind_actor(requested_actor, presented_bearer, TRUE)` 失敗就回空集合；
+     它以 `FOR KEY SHARE` 鎖住啟用中的管理員列、以 `FOR SHARE` 鎖住該管理員未過期的 session 列，
+     兩把鎖持有到交易結束；
+  2. `actor_auth_generation` 取自同一交易讀到的已提交 `users.auth_generation`，不再由呼叫端傳入。
+     之後提交的改密、停用或撤銷會推進 generation，`reauthorize_until_effect` 的操作在認領與不可逆點
+     被拒，與目前由 runtime 傳入 generation 的語意相同；runtime 在入列前仍以
+     `northstar_lock_auth_generation` 核對它看到的 generation，兩者不一致時根本不會入列；
+  3. 冪等保留列的 `request_actor_id` 必須等於證明過的 actor（同 0216），`actor_id` 與
+     `actor_subject_id` 都寫入證明過的 actor。
+- `DROP` 兩個 cancel 的舊簽章，新簽章把 `requested_canceled_by` 換成 `requested_actor` 加
+  `presented_bearer`，先以同一個輔助函式證明管理員，再把它寫進 `cancel_requested_by`。
+- 其他 0216 capability 不改簽章。
+- Rust：`EnqueueOperation` 以 bearer 取代 `actor_auth_generation`，`admin_mutations` 從
+  `AdminMutationAdmission.authority.session_token` 傳入；取消路徑同樣傳入 bearer。runtime 仍先以
+  `authorize_admin_in_tx` 核對並取得一樣的鎖，資料庫的檢查是第二道且不可繞過。
+
+沒有使用者的系統入列：目前沒有，`actor_subject_id NOT NULL` 維持不變。若日後需要（例如由排程觸發的
+清理類型），不放寬 runtime 的入列 capability，而是二擇一：在提交觸發事實的那個 capability 內由資料庫
+寫入日誌列，actor 取該 capability 已證明的 actor；或新增 `actor_origin` 欄（`api_session`、
+`command`、`system`），`system` 列的 actor 為 `NULL`、只允許 kinds 表標記為系統類型且政策為
+`committed_consequence` 的類型，且只能由 runtime 不能執行的分區寫入。兩者都要新的 migration 與
+本章的更新。
+
+升級：migration 不改既有列。升級前由舊程式入列、尚未完成的操作，其 actor 無法事後證明；操作的期限
+是 24 小時（capability 上限 7 天），營運在升級前可先等操作清空，或接受這段期限內的殘留。文件與
+`ARCH-DB-ROLE` 會寫明這一點。
+
+### 10.3 仍由 runtime 決定的部分
+
+- target 的鍵、序號與 payload 由工作器依操作的 payload 計算後經
+  `northstar_api_operation_target_enqueue` 寫入，資料庫只確認父操作可以展開；被入侵的 runtime 能替
+  一個證明過的操作加上不相干的 target。這是 payload 的信任問題而非 actor 的信任問題，比照 0216 的
+  「payload schema 留在 runtime」。
+- 每種類型的 payload schema 與效果（要踢哪個 session、廣播什麼內容）仍由 runtime 驗證；資料庫保證的
+  是「誰要求」與「要求者是否仍有權限」。
+
+### 10.4 註冊：盤點
+
+`northstar_user_register`（0108，0125 改為 fail-closed，0169 加入公開註冊准入帳本）的判斷來源：
+
+| 判斷 | 目前來源 | 被入侵的 runtime 能做什麼 |
+| --- | --- | --- |
+| 註冊是否關閉 | 資料庫 `admin_runtime_settings.registration_closed`，函式以 `FOR SHARE` 讀；只有管理員（0227 以 bearer、0156 的 `command` 分區）能開啟，啟動種子只能關閉 | 無法在關閉時註冊 |
+| 是否需要邀請 | 程序設定 `INVITATION_REQUIRED`（經 web capability plan 解析），以參數 `invitation_required` 傳入 | 傳 `FALSE`，在只限邀請時建立帳號 |
+| 每小時上限 | 程序設定 `REGISTRATION_RATE_PER_HOUR`，以參數 `registration_rate_per_hour` 傳入（1..1,000,000） | 傳 `1000000`，等於沒有上限 |
+| 邀請 | 參數 `requested_invitation_hash`，與 `invitation_tokens.token_hash` 比對 | runtime 讀得到 `token_hash`，不知道邀請原文也能兌換 |
+| 驗證值 | 呼叫端計算的 Argon2 雜湊與 SCRAM 驗證值 | 以自選密碼建立帳號 |
+
+入口：HTTP 註冊（`http_registration`）與 XEP-0077 帶內註冊（`account_repository::registration`），
+都經過 `create_user_with_invitation_in_tx`。管理員建立帳號（XEP-0133 的 `create_user`）走 `command`
+的 claim，bootstrap 管理員只在 `users` 為空時成功，兩者都不在本章範圍。
+
+「被入侵的 runtime 能在註冊關閉時建立帳號」並不成立（engineering-structure 5.83 的說法，於註冊分片更正）：
+0125 起函式自己以 `FOR SHARE` 讀 `registration_closed`，0169 保留這個檢查。實際的缺口是上表的邀請
+要求、每小時上限與邀請摘要，以及驗證值不需要任何證明。
+
+### 10.5 註冊：設計
+
+**政策搬進資料庫。** 新表 `registration_policy`（單列，migrator 擁有，runtime 只有 `SELECT`）：
+`singleton BOOLEAN PRIMARY KEY CHECK (singleton)`、`invitation_required BOOLEAN`、
+`rate_per_hour INTEGER CHECK (rate_per_hour BETWEEN 1 AND 1000000)`、`revision`、`updated_at`。
+migration 以 fail-closed 的值建立這一列（`invitation_required = TRUE`、`rate_per_hour = 20`，即
+目前的預設上限）。`auth` 分區新增 `northstar_registration_policy_apply(invitation_required,
+rate_per_hour)`：節點啟動時經 auth 連線池以程序設定套用，值改變時推進 `revision` 並寫入
+`registration.policy.apply` 稽核列。理由：
+
+- 「只限邀請」與上限是部署設定，不是管理員在執行期切換的開關，所以不併進
+  `admin_runtime_settings`（布林鍵值表，開啟需要管理員）；
+- 寫入權在 auth 角色，只有 SQL 權限的 runtime 改不了；持有程序秘密者本來就能發出註冊授權，
+  邊界與 0239 相同；
+- 多節點要用同一份設定；最後啟動的節點決定生效值，啟動時記錄是否改變了資料庫的值。
+  `registration_closed` 維持原狀（管理員控制，啟動種子只能關閉）。
+
+**一次性註冊授權。** `auth_issuance_grants.purpose` 的 CHECK 加入 `registration`。`auth` 分區新增
+`northstar_auth_registration_grant_issue(requested_account UUID, requested_username TEXT,
+requested_digest BYTEA)`：
+
+- `user_id` 為程序預先產生的新帳號 id，`auth_generation` 為 0（新帳號的初始值），授權表本來就沒有
+  外鍵，可以指向尚不存在的帳號；
+- 簽發時以不加鎖的讀取提早拒絕：帳號 id 或使用者名稱已存在、`registration_closed` 為真；
+- 以 `northstar.auth-grant:registration` advisory lock 計數，全部帳號共用最多 256 張未過期的註冊
+  授權，60 秒過期、只能用一次，與 0239 相同。
+
+材料摘要（Rust 與 SQL 各實作一次，db-it 比對兩邊相同）：
+
+```text
+sha256( "northstar/registration/v1"
+        || len(username) || username            -- UTF-8，len 為 int4 大端
+        || len(password_hash) || password_hash  -- Argon2 PHC 字串
+        || scram-verifiers/v1 的編碼（0239 定義，含可選的 SCRAM-SHA-1） )
+```
+
+**新的 `northstar_user_register`。** `DROP` 舊的 15 參數簽章，新簽章移除 `invitation_required`
+與 `registration_rate_per_hour`，把 `requested_invitation_hash BYTEA` 換成
+`requested_invitation_token TEXT`，尾端加 `issuance_grant UUID`：
+
+1. 輸入檢查與 `registration_closed`（`FOR SHARE`）同現狀；
+2. 以 `FOR SHARE` 讀 `registration_policy`，以表中的 `rate_per_hour` 計算准入帳本，以表中的
+   `invitation_required` 決定是否必須帶邀請；
+3. 邀請原文由資料庫以 `sha256(convert_to(token, 'UTF8'))` 雜湊後比對，與 `auth::token_hash` 相同
+   （程序先去掉前後空白）；runtime 讀得到的 `token_hash` 不再能兌換；
+4. 在寫入 `users` 之前呼叫私有的 `northstar_auth_grant_consume(grant, 'registration', id, 0,
+   digest)`，摘要由函式從收到的使用者名稱與驗證值計算；不相符時回傳新的結果 `grant_rejected`
+   （Rust 對應為內部錯誤，不洩漏給客戶端）；
+5. 其餘（使用者名稱 advisory lock、容量、准入帳本、稽核列）不變。
+
+授權在政策檢查之後、寫入之前消費，所以被拒絕的註冊（名稱已被使用、超過上限）不消耗授權；授權仍會在
+60 秒後過期。
+
+Rust：`PreparedRegistration` 產生驗證值後，由 `AuthIssuer` 經 auth 連線池簽發註冊授權，再在
+runtime 交易呼叫新簽章；`create_user_with_invitation_in_tx` 與兩個入口不再傳入政策參數，
+`http_registration` 的提早檢查改讀 `registration_policy`。開發模式共用主連線池，同 0239。
+
+bootstrap 管理員：維持原狀。
+
+### 10.6 驗證
+
+角色 CI：
+
+- runtime 以任何 actor 與偽造、他人或過期的 bearer 呼叫 `northstar_api_operation_enqueue` 都寫不出
+  日誌列；runtime 讀不到 bearer，只讀得到摘要，以摘要當 bearer 也被拒；
+- runtime 不能以任意 `canceled_by` 取消操作；
+- runtime 不能執行 `northstar_auth_registration_grant_issue` 與 `northstar_registration_policy_apply`
+  （`42501`），不能寫 `registration_policy`；
+- runtime 沒有授權時不能註冊，帶 `token_hash` 而非邀請原文時兌換不了邀請；
+- auth 角色簽發的註冊授權能被消費一次。
+
+db-it：
+
+- 入列：證明過的管理員能入列且 actor 與 generation 來自資料庫；非管理員、停用、過期 session、
+  他人的 bearer、已撤銷的 bearer 都被拒；
+- 取消：同上；
+- 註冊：偽造的授權 id、過期的授權、他人的授權（帳號 id 或使用者名稱不同）、摘要不符（驗證值被換）、
+  重放（第二次使用）都被拒；`registration_policy` 的 `invitation_required` 與上限生效；邀請原文可兌換、
+  摘要不可；Rust 與 SQL 的摘要一致。
+
+### 10.7 分片
+
+1. API 操作日誌：一個 migration，`enqueue` 與兩個 cancel 綁定 bearer。
+2. 註冊：一個 migration，`registration_policy`、`registration` 授權用途、兩個 `auth` 分區函式與新的
+   `northstar_user_register`。
+
+每片更新 DATABASE_ROLES、KNOWN_ISSUES 的 `ARCH-DB-ROLE`、engineering-structure 的新 5.x 小節、
+next-steps-roadmap 與 target-architecture 的階段紀錄；migration 編號與階段編號取推送時的下一個。

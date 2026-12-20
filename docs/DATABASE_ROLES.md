@@ -2153,6 +2153,13 @@ and binds XEP-0133 to them:
 
 The C2S operations other than XEP-0133 and the background workers still take their actor
 from the caller; the design document describes their follow-up.
+Chapter 10 of the design document inventories the API operation journal and account
+registration: the journal's enqueue and cancel capabilities are the only ones that take
+a caller-supplied actor (the worker capabilities already read the actor from the row),
+and registration takes the invitation requirement, the hourly limit and the invitation
+digest from the caller. It plans a bearer-bound enqueue and cancel, a
+`registration_policy` row that only the `northstar_auth` login sets, and a one-time
+`registration` grant that binds the username, the account id and the verifiers.
 The [authentication authority design](architecture/auth-authority.zh-TW.md) lists every
 capability that issues or changes authentication material and decides, for each, whether
 it moves to a separate `northstar_auth` login, stays with the runtime, or must consume a

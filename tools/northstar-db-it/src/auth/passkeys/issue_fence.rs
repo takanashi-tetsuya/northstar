@@ -40,7 +40,6 @@ async fn a_challenge_is_issued_only_while_its_credential_snapshot_is_current() {
     let token = northstar_auth_postgres::users::create_api_session(&pool, user, 1)
         .await
         .unwrap();
-    let session = northstar_auth_core::token_hash(&token);
     let state = serde_json::json!({"fixture":"challenge issue fence"});
 
     // A key added after registration options were prepared from an empty
@@ -51,7 +50,7 @@ async fn a_challenge_is_issued_only_while_its_credential_snapshot_is_current() {
         &pool,
         user,
         generation,
-        &session,
+        &token,
         b"issue-fence-laptop",
         &state,
         "Laptop",
@@ -65,7 +64,7 @@ async fn a_challenge_is_issued_only_while_its_credential_snapshot_is_current() {
             user,
             generation,
             "register",
-            Some(&session),
+            Some(&token),
             &empty,
             &state
         )
@@ -82,7 +81,7 @@ async fn a_challenge_is_issued_only_while_its_credential_snapshot_is_current() {
             user,
             generation,
             "register",
-            Some(&session),
+            Some(&token),
             &one,
             &state,
         )

@@ -22,7 +22,11 @@ either direction; reconciliation removes delegated membership chains with
 be mounted into the Northstar, backup, migration, or restore containers.
 Role reconciliation also fixes `VALID UNTIL 'infinity'` and executes
 `ALTER ROLE ... RESET ALL`; a stale role-level `search_path`, timeout or other
-GUC is catalog drift, not an accepted operator override.
+GUC is catalog drift, not an accepted operator override. The one exception is
+set by reconciliation itself: right after the reset it sets
+`log_parameter_max_length=0` and `log_parameter_max_length_on_error=0` on the
+runtime role, so statement logging never writes the API bearers the runtime binds
+as parameters (see the migration `0238` notes below).
 
 `CONNECTION LIMIT` is cluster-wide per PostgreSQL role, not per Northstar
 process. `DATABASE_MAX_CONNECTIONS` is therefore constrained to 2 through 60: each runtime
@@ -1974,18 +1978,47 @@ capabilities call them, and exact grant reconciliation removes the runtime's
 `EXECUTE`, so the runtime can no longer take a table-wide `SHARE` lock with an
 administrator's id.
 
-What is still bound only to a caller-supplied actor or a readable digest after `0237`:
+[Migration `0238`](../migrations/0238_owner_session_bearer_binding.sql) does the same for
+the account owner's own REST operations, which compared the bearer's digest:
+`northstar_user_change_password_api` and `northstar_user_consume_recovery_generation`
+(baseline), `northstar_passkey_challenge`, `northstar_passkey_register` and
+`northstar_passkey_remove` (`0145`), `northstar_api_session_hold` (`0174`), which every
+owner and administrator mutation takes at its commit point, and
+`northstar_omemo_recovery_prepare`, `northstar_omemo_recovery_seal`,
+`northstar_omemo_recovery_consume` and `northstar_omemo_recovery_revoke` (`0178`). Each
+takes the bearer in the digest's place, refuses one that is not 64 ASCII letters and
+digits with its existing refusal (`FALSE` or `NULL`), and hashes it in the database;
+the bodies, row locks and lock order are otherwise unchanged. A passkey login
+challenge still takes no bearer, and a registration challenge still stores the digest
+that `northstar_passkey_consume` compares, which only the registration that follows,
+itself bearer-bound, can use. `northstar_api_session_logout` keeps the digest: it only
+ends a session, and the runtime can already end every session of an account with
+`northstar_api_session_revoke_account`. After `0238` a compromised runtime cannot act
+as any account through a REST capability without one of that account's live bearers.
+
+The bearers now reach PostgreSQL as statement parameters. PostgreSQL does not log
+parameters by default, but statement logging (`log_min_duration_statement`,
+`log_min_duration_sample`, `log_statement`, or `auto_explain`) writes bound
+parameters in full while `log_parameter_max_length` is `-1`, its default, and
+`log_parameter_max_length_on_error` writes them for failed statements when it is
+raised. The runtime role must therefore run with `log_parameter_max_length=0` and
+`log_parameter_max_length_on_error=0`, or with statement logging off.
+`scripts/reconcile-database-roles.sh` and `deploy/postgres-init/010-northstar-roles.sh`
+set both on the runtime role right after `RESET ALL`. Only a superuser may set
+`log_parameter_max_length`; a control role that cannot leaves the runtime role without
+settings and prints a `WARNING` instead of failing the deployment, and the operator
+then keeps statement logging off or has a superuser set both. Role attestation and
+both role audits accept the runtime role with exactly these two settings or none, and
+any setting on another workload role still fails them. The runtime role cannot raise
+`log_parameter_max_length` itself. `auto_explain.log_parameter_max_length` is separate
+and also defaults to `-1`; see [production operations](PRODUCTION_OPERATIONS.md).
+
+What is still bound only to a caller-supplied actor or a readable digest after `0238`:
 
 - The three REST administrator commands (TLS reload, panic disconnect and the
   registration switch, migrations `0153`, `0154` and `0156`) compare the bearer's
   digest in their admit, rekey and commit steps, but they belong to the `command`
   workload, which the runtime cannot execute.
-- Account-owner REST operations compare the bearer's digest: password change
-  (`northstar_user_change_password_api`), recovery generation consumption
-  (`northstar_user_consume_recovery_generation`), the three passkey capabilities, the
-  four OMEMO recovery capabilities and the generic `northstar_api_session_hold`. A compromised runtime that reads an account's digest
-  can act as that account in them. The follow-up is the same as `0237`: take the
-  bearer and hash it in the database.
 - Entry points without a bearer are left as they are. The XEP-0133 runtime
   capabilities are already bound to the command session's claim token, but the
   command's actor JID comes from the stream. C2S operations (MUC owner and

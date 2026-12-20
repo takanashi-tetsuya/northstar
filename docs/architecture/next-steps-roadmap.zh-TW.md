@@ -74,7 +74,8 @@
   以 migration 0233 把 MIX PAM 的成員投影與訂閱兩張表移到 10 個 capability，runtime 只保留 `SELECT`（5.77）。S82
   以 migration 0234 把 MIX PAM 操作日誌移到 11 個 capability，runtime 只保留 `SELECT`（5.78）。S84
   以 migration 0236 把由 REST 進入的十個管理員與擁有者 capability 綁定到呼叫端自己的 API session bearer（5.80）。S85
-  以 migration 0237 把其餘九個 REST 管理 capability 也綁定到 bearer，並把 5 個管理員 `SHARE` 屏障改為私有（5.81）。
+  以 migration 0237 把其餘九個 REST 管理 capability 也綁定到 bearer，並把 5 個管理員 `SHARE` 屏障改為私有（5.81）。S86
+  以 migration 0238 把帳號擁有者的十個 REST capability（含 session hold）綁定到 bearer，並讓 runtime 角色不記錄綁定參數（5.82）。
 - 語義退出：C1（PubSub/PEP）16 項發現全部關閉（S44 的 8 項、S46 的 8 項），C2（Archive/MAM）15 項
   全部關閉：S45 修正 10 項、C2-12（良性競態）以測試固定並維持現狀，S47 依使用者的產品決策實作其餘 4 項（C2-08、09、10、
   13）。聯邦 MUC MAM 統一格式的對端互通證據留在 K 的 `EXT-FEDERATION`。D 從 room 開始：S48 審計 C3（MUC）與 C4
@@ -86,12 +87,12 @@
   （C13，5 項）並關閉（5.50），federation 完成。S55 審計 upload 的寫入權威（C14，7 項）與清理（C15，3 項）並關閉
   （5.51），upload 完成。S56 審計 abuse（C16，4 項）與 operations（C17，5 項）並關閉（5.52；C16-03、C16-04、C17-05
   只寫入文件），abuse 與 operations 完成，5.4 的上下文審計全部完成。
-- workspace 測試 4,571 個（S79–S85），其中 860 個是 ignored 測試，需要 PostgreSQL、Redis 或其他專用環境，
-  由 CI 的專用腳本執行（其中 721 個在 `northstar-db-it`，包括 6 個不在 CI 執行的按需量測情境）。
-- Cargo.lock 485 個套件；migration 到 `0237`；`cargo audit` 忽略 RUSTSEC-2026-0459（SQLx 的 `libsqlite3-sys` 升到 ≥ 0.39
+- workspace 測試 4,599 個（S79–S86），其中 862 個是 ignored 測試，需要 PostgreSQL、Redis 或其他專用環境，
+  由 CI 的專用腳本執行（其中 723 個在 `northstar-db-it`，包括 6 個不在 CI 執行的按需量測情境）。
+- Cargo.lock 485 個套件；migration 到 `0238`；`cargo audit` 忽略 RUSTSEC-2026-0459（SQLx 的 `libsqlite3-sys` 升到 ≥ 0.39
   前保留）、RUSTSEC-2026-0543 與 RUSTSEC-2026-0542（`object_store` 經 chrono／humantime 引入，`cargo deny` 有相同例外）。
 
-## 3. 已完成的任務（S0–S85）
+## 3. 已完成的任務（S0–S86）
 
 細節見工程結構藍圖第 5 節的階段表與各盤點小節。
 
@@ -146,6 +147,7 @@
 | S83 | I 的 XML 構造審計範圍（`ARCH-XML`）：基線外 XML 生成點盤點，可改的改用 `XmlElement`，門禁擴大到全部生產檔並預設 0 預算，保留的專用序列化器加惡意輸入回歸測試；門禁仍是靜態啟發式 |
 | S84 | 管理員 actor 綁定第一片（migration 0236）：`northstar_legal_hold_create`、`northstar_release_legal_hold`、`northstar_lock_legal_hold_export`、四個治理匯出租約 capability、`northstar_offline_messages_clear` 與 MUC／帳號保存政策改為要求呼叫端提供該 actor 的 REST API session bearer；私有的 `northstar_api_session_bind_actor` 以 SHA-256 雜湊 bearer，`FOR KEY SHARE` 鎖 actor、`FOR SHARE` 鎖有效 session；舊的 actor-only 簽章刪除 | 5.80 |
 | S85 | 管理員 actor 綁定第二片（migration 0237）：邀請的建立與撤銷、審核、runtime 設定與兩個手動對帳改為呼叫 0236 的綁定輔助函式；帳號狀態、憑證撤銷與上傳死信重試改為收 bearer 而非摘要並在函式內雜湊；5 個管理員 `SHARE` 屏障改為 `private` | 5.81 |
+| S86 | 帳號擁有者 actor 綁定（migration 0238）：改密、復原世代、passkey 的註冊挑戰、註冊與移除、OMEMO 復原的準備、封存、消費與撤銷，以及 `northstar_api_session_hold` 改為收 bearer 而非摘要並在函式內雜湊；角色授權與初始化腳本為 runtime 角色設 `log_parameter_max_length=0`、`log_parameter_max_length_on_error=0`，控制角色不是 superuser 時改為警告，attestation 與角色稽核接受這兩項設定 | 5.82 |
 
 ## 4. 待辦總表
 
@@ -160,7 +162,7 @@
 | D | 其他上下文的語義退出審計與修正 | 審計＋程式 | P1 | A 的做法定型 | 5.4 | 完成（S48–S56）：room 完成（S48 的 C3 MUC、S49 的 C4 MIX，工程結構藍圖 5.44、5.45），message 完成（S50 的 C5，5.46），roster／presence／privacy 完成（S51 的 C6、C7，5.47），auth 完成（S52 的 C8、C9，5.48），session／傳輸完成（S53 的 C10、C11，5.49），federation 完成（S54 的 C12、C13，5.50），upload 完成（S55 的 C14、C15，5.51），abuse 與 operations 完成（S56 的 C16、C17，5.52）；5.4 的上下文全部完成 |
 | E | `northstar-workflows` 的範圍審查 | 結構 | P0 | D 的審計結果 | 5.5 | 完成（S57，工程結構藍圖 5.53） |
 | F | 服務能力收斂（`ARCH-SVC`） | 程式 | P0 | 無 | 5.6 | 完成（S58，工程結構藍圖 5.54） |
-| G | 資料庫角色分權（`ARCH-DB-ROLE`） | 程式＋migration | P2 | F | 5.7 | 進行中：S59 完成認證的 bearer 憑證表（工程結構藍圖 5.55），S60 完成登入 epoch、帳號刪除租約與邀請（5.56），S61 完成 OMEMO 復原（5.57），認證領域完成；S62 完成推播註冊與封存偏好（5.58）；S63 完成遞送所有權的三張表（5.59）；S64 完成身分准入與服務訊息遞送（5.60）；S65 完成個人撤回、MIX 遞送收件者、離線佇列與個人封存，訊息領域完成（5.61）；S67 完成保留期清理時間、管理員限定 capability 與個人顯示覆蓋層的收緊（5.63）；S68 完成 MUC 第一片（5.64）；S69 完成叢集 MUC 的操作日誌與 outbox 一族（5.65）；S70 完成 `cluster_muc_occupancies`，MUC 完成（5.66）；S71 完成 PubSub／PEP 第一片的 PEP 三張表（5.67）；S72 完成檢舉、證據與申訴，以及 actor 狀態、PoW 挑戰與發放視窗（5.68）；S73 完成保存政策、legal hold 與其目標表（5.69）；S74 完成 MIX 第一片（5.70）；S76 完成 PubSub 核心第一片（5.72），S78 完成 PubSub 核心第二片（5.74）；事件 outbox、S2S outbox、叢集、容量與執行期設定由並行任務處理 |
+| G | 資料庫角色分權（`ARCH-DB-ROLE`） | 程式＋migration | P2 | F | 5.7 | 進行中：S59 完成認證的 bearer 憑證表（工程結構藍圖 5.55），S60 完成登入 epoch、帳號刪除租約與邀請（5.56），S61 完成 OMEMO 復原（5.57），認證領域完成；S62 完成推播註冊與封存偏好（5.58）；S63 完成遞送所有權的三張表（5.59）；S64 完成身分准入與服務訊息遞送（5.60）；S65 完成個人撤回、MIX 遞送收件者、離線佇列與個人封存，訊息領域完成（5.61）；S67 完成保留期清理時間、管理員限定 capability 與個人顯示覆蓋層的收緊（5.63）；S68 完成 MUC 第一片（5.64）；S69 完成叢集 MUC 的操作日誌與 outbox 一族（5.65）；S70 完成 `cluster_muc_occupancies`，MUC 完成（5.66）；S71 完成 PubSub／PEP 第一片的 PEP 三張表（5.67）；S72 完成檢舉、證據與申訴，以及 actor 狀態、PoW 挑戰與發放視窗（5.68）；S73 完成保存政策、legal hold 與其目標表（5.69）；S74 完成 MIX 第一片（5.70）；S76 完成 PubSub 核心第一片（5.72），S78 完成 PubSub 核心第二片（5.74）；其餘的表（MIX、名冊、事件與 S2S outbox、叢集、容量、執行期設定與 API 冪等）由並行任務陸續完成，S82 的 migration 0234 之後 runtime relation manifest 的 169 個關聯全部唯讀，表的分權完成（5.78）；S84–S86 把由 REST 進入的管理員與帳號擁有者 capability 綁定到呼叫端自己的 API session bearer（5.80–5.82），runtime 角色不在語句日誌記錄綁定參數。剩餘：C2S、XEP-0133 與工作器的 actor 仍由呼叫端提供，需要資料庫發給串流的會話憑證；部分檢查仍留在 runtime，見 `ARCH-DB-ROLE` |
 | H | 叢集與投影的故障證據（`ARCH-CLU*`） | 測試＋環境 | P3 | 隔離 VM | 5.8 | 未開始 |
 | I | XML 構造的審計範圍（`ARCH-XML`） | 測試 | P2 | 無 | 5.9 | 完成（S83，工程結構藍圖 5.79） |
 | J | 依賴、供應鏈與安全例外 | 維護 | 持續 | 上游版本 | 5.10 | 持續進行 |
@@ -367,9 +369,10 @@ S81（5.77）完成 MIX 第五片之一（WP-936）：PAM 成員投影與訂閱�
 S82（5.78）完成 MIX 第五片之二（WP-937）：PAM 操作日誌改經 migration 0234 的 11 個 capability，runtime 只保留 `SELECT`，本任務列出的 MIX 表全部完成；重試次數以已儲存值計數，回應 XML 與摘要仍由呼叫端產生。
 S84（5.80）完成管理員 actor 綁定第一片（WP-971）：migration 0236 把由 REST 進入的十個管理員與擁有者 capability 綁定到呼叫端的 API session bearer，被入侵的 runtime 只知道管理員 UUID 已無法冒用；其餘 REST capability（邀請、審核、runtime 設定、手動對帳與只比對 bearer 摘要的三個）與 5 個 `SHARE` 屏障留待下一片，XEP-0133、C2S 與工作器的 actor 需要資料庫發給串流的會話憑證，見 `ARCH-DB-ROLE`。
 S85（5.81）完成管理員 actor 綁定第二片（WP-972）：migration 0237 把其餘九個由 REST 管理 API 進入的 capability 綁定到呼叫端的 API session bearer，其中三個原本比對 runtime 讀得到的摘要；5 個管理員 `SHARE` 屏障改為私有。REST 管理 API 至此都要求 bearer；帳號擁有者自己的 REST 操作仍以摘要授權，XEP-0133、C2S 與工作器的 actor 需要資料庫發給串流的會話憑證，見 `ARCH-DB-ROLE`。
+S86（5.82）完成帳號擁有者 actor 綁定（WP-973）：migration 0238 把帳號擁有者自己的十個 REST capability（改密、復原世代、passkey 三個、OMEMO 復原四個與 session hold）改為收 bearer 並在資料庫內雜湊，由 REST 進入的 capability 至此都要求呼叫端自己的 bearer；bearer 以 SQL 參數送進資料庫，角色授權與初始化腳本為 runtime 角色設 `log_parameter_max_length=0` 與 `log_parameter_max_length_on_error=0`，控制角色不是 superuser 時只發警告。XEP-0133、C2S 與工作器的 actor 仍需要資料庫發給串流的會話憑證，見 `ARCH-DB-ROLE`。
 
 下一步（2026-12-16 範圍調整）：PubSub 核心兩片已完成；事件 outbox 5 張表、`s2s_outbox` 與 `s2s_outbox_enqueue_generation` 由名冊任務處理，
-叢集金鑰部署與節點實例（含歷史表）、`deployment_capacity_*` 4 張與 `admin_runtime_settings` 由治理任務處理；MIX 其餘的表、名冊／presence／封鎖／隱私、abuse／稽核與治理／API 冪等由並行任務處理。評估時列入候選工作：管理員專屬 capability 綁定 REST 管理員的 API session bearer（比照 0174 的 digest 驗證），並以 FOR KEY SHARE 鎖住 actor 列。每片最多約
+叢集金鑰部署與節點實例（含歷史表）、`deployment_capacity_*` 4 張與 `admin_runtime_settings` 由治理任務處理；MIX 其餘的表、名冊／presence／封鎖／隱私、abuse／稽核與治理／API 冪等由並行任務處理。評估時列入候選工作：管理員專屬 capability 綁定 REST 管理員的 API session bearer（比照 0174 的 digest 驗證），並以 FOR KEY SHARE 鎖住 actor 列（2026-12-20：表的分權已在 S82 完成，REST 的 bearer 綁定已在 S84–S86 完成；下一個候選是以資料庫發給串流的會話憑證綁定 C2S、XEP-0133 與工作器的 actor）。每片最多約
 10 張表、一個 migration，CI 全綠後才開始下一片。
 
 ### 5.8 H：叢集與投影（`ARCH-CLU`、`ARCH-CLU-DEGRADE`、`ARCH-CLU-VOLATILE`）

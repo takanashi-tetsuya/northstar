@@ -1974,7 +1974,18 @@ SELECT
      WHERE NOT rolcanlogin OR rolsuper OR rolinherit OR rolcreatedb OR rolcreaterole
         OR rolreplication OR rolbypassrls
         OR rolvaliduntil IS DISTINCT FROM 'infinity'::pg_catalog.timestamptz
-        OR rolconfig IS NOT NULL
+        OR (rolconfig IS NOT NULL AND rolname <> 'northstar_runtime')
+  )
+  -- The role reconciler keeps bound parameters, among them API bearers, out
+  -- of the runtime role's statement logs, and sets nothing else.
+  AND (
+    SELECT rolconfig @> ARRAY[
+             'log_parameter_max_length=0','log_parameter_max_length_on_error=0'
+           ]::pg_catalog.text[]
+       AND rolconfig <@ ARRAY[
+             'log_parameter_max_length=0','log_parameter_max_length_on_error=0'
+           ]::pg_catalog.text[]
+      FROM workload WHERE rolname = 'northstar_runtime'
   )
   AND NOT EXISTS (SELECT 1 FROM forbidden_membership)
   AND (SELECT rolconnlimit = 4 FROM workload WHERE rolname = 'northstar_migrator')
@@ -2043,6 +2054,70 @@ SELECT
 PSQL
 )
 [[ "$role_boundary_ok" == 't' ]] || fail 'role attributes or ownership boundary drifted'
+
+# A runtime session starts with both parameter-logging limits at 0, so a
+# statement log never writes the API bearers the runtime binds (migrations
+# 0236-0238), and the runtime cannot raise the superuser-only limit itself.
+runtime_parameter_logging=$(psql_as "$runtime_role" "$runtime_password" \
+  --tuples-only --no-align <<'PSQL'
+SELECT pg_catalog.current_setting('log_parameter_max_length') || ',' ||
+       pg_catalog.current_setting('log_parameter_max_length_on_error');
+PSQL
+)
+[[ "$runtime_parameter_logging" == '0,0' ]] \
+  || fail "runtime sessions log bound parameters: $runtime_parameter_logging"
+if psql_as "$runtime_role" "$runtime_password" --quiet \
+    --command 'SET log_parameter_max_length = -1' >/dev/null 2>&1; then
+  fail 'the runtime role raised its own log_parameter_max_length'
+fi
+
+# Both role scripts carry the same settings block. Run it as a control role
+# that is not a superuser: it must warn, leave the role without settings and
+# not fail the deployment.
+extract_parameter_logging_block() {
+  awk '/^DO \$northstar_runtime_parameter_logging\$$/,/^\$northstar_runtime_parameter_logging\$;$/' "$1"
+}
+parameter_logging_block=$(extract_parameter_logging_block scripts/reconcile-database-roles.sh)
+[[ -n "$parameter_logging_block" ]] \
+  || fail 'the role reconciler lost the runtime parameter-logging block'
+[[ "$parameter_logging_block" == "$(extract_parameter_logging_block deploy/postgres-init/010-northstar-roles.sh)" ]] \
+  || fail 'the role reconciler and the init script set different parameter-logging limits'
+readonly parameter_logging_controller='northstar_ci_parameter_logging_controller'
+readonly parameter_logging_target='northstar_ci_parameter_logging_target'
+readonly parameter_logging_password='northstar-ci-parameter-logging-00000001'
+control_psql --dbname="$database_name" --quiet \
+  --set=controller="$parameter_logging_controller" \
+  --set=controller_password="$parameter_logging_password" <<'PSQL'
+SELECT pg_catalog.format(
+  'CREATE ROLE %I LOGIN NOSUPERUSER CREATEROLE NOINHERIT PASSWORD %L',
+  :'controller', :'controller_password'
+) \gexec
+SELECT pg_catalog.format('GRANT CONNECT ON DATABASE postgres TO %I', :'controller') \gexec
+PSQL
+parameter_logging_output=$(
+  {
+    printf 'BEGIN;\n'
+    printf "CREATE ROLE %s NOLOGIN;\n" "$parameter_logging_target"
+    printf "SET LOCAL northstar.runtime_role TO '%s';\n" "$parameter_logging_target"
+    printf '%s\n' "$parameter_logging_block"
+    printf 'COMMIT;\n'
+  } | PGPASSWORD="$parameter_logging_password" psql \
+        --no-psqlrc --no-password --set=ON_ERROR_STOP=1 --quiet \
+        --host "$database_host" --port "$database_port" \
+        --username "$parameter_logging_controller" --dbname postgres 2>&1
+) || fail "the parameter-logging block failed for a non-superuser control role: $parameter_logging_output"
+grep -Fq 'WARNING:  could not set log_parameter_max_length and log_parameter_max_length_on_error to 0' \
+  <<<"$parameter_logging_output" \
+  || fail "the parameter-logging block did not warn a non-superuser control role: $parameter_logging_output"
+parameter_logging_target_config=$(control_psql --dbname="$database_name" \
+  --tuples-only --no-align \
+  --command "SELECT rolconfig IS NULL FROM pg_catalog.pg_roles WHERE rolname='$parameter_logging_target'")
+[[ "$parameter_logging_target_config" == 't' ]] \
+  || fail 'a refused parameter-logging block left a partial role setting'
+control_psql --dbname="$database_name" --quiet \
+  --command "DROP ROLE $parameter_logging_target" \
+  --command "REVOKE CONNECT ON DATABASE postgres FROM $parameter_logging_controller" \
+  --command "DROP ROLE $parameter_logging_controller"
 
 # Load the independent, version-controlled capability manifest.  The database
 # catalog and all three workload grant sets are compared as sets; no numeric
@@ -2532,7 +2607,7 @@ SELECT pg_catalog.count(*)=5
   FROM pg_catalog.pg_proc routine
  WHERE routine.oid IN (
    'public.northstar_api_session_create(uuid,uuid,int8,bytea,int4,uuid)'::pg_catalog.regprocedure,
-   'public.northstar_api_session_hold(uuid,bytea,bool)'::pg_catalog.regprocedure,
+   'public.northstar_api_session_hold(uuid,text,bool)'::pg_catalog.regprocedure,
    'public.northstar_api_session_logout(bytea,uuid)'::pg_catalog.regprocedure,
    'public.northstar_api_session_revoke_account(uuid)'::pg_catalog.regprocedure,
    'public.northstar_api_session_cleanup()'::pg_catalog.regprocedure
@@ -2567,7 +2642,11 @@ SELECT public.northstar_api_session_create(
          0,decode(repeat('01',32),'hex'),1,NULL
        ) IS NULL
    AND NOT public.northstar_api_session_hold(
-         '00000000-0000-0000-0000-0000000a0002',decode(repeat('01',32),'hex'),TRUE)
+         '00000000-0000-0000-0000-0000000a0002',repeat('A',64),TRUE)
+   AND NOT public.northstar_api_session_hold(
+         '00000000-0000-0000-0000-0000000a0002',repeat('01',32),FALSE)
+   AND NOT public.northstar_api_session_hold(
+         '00000000-0000-0000-0000-0000000a0002',repeat('A',63),FALSE)
    AND NOT public.northstar_api_session_logout(decode(repeat('01',32),'hex'),NULL)
    AND public.northstar_api_session_revoke_account(
          '00000000-0000-0000-0000-0000000a0002')=0;
@@ -2916,10 +2995,10 @@ SELECT pg_catalog.count(*)=5
    )
   FROM pg_catalog.pg_proc routine
  WHERE routine.oid IN (
-   'public.northstar_omemo_recovery_prepare(uuid,int8,bytea,uuid,int8,bytea)'::pg_catalog.regprocedure,
-   'public.northstar_omemo_recovery_seal(uuid,int8,bytea,uuid,bytea)'::pg_catalog.regprocedure,
-   'public.northstar_omemo_recovery_consume(uuid,int8,bytea,uuid,bytea,bytea)'::pg_catalog.regprocedure,
-   'public.northstar_omemo_recovery_revoke(uuid,int8,bytea,uuid)'::pg_catalog.regprocedure,
+   'public.northstar_omemo_recovery_prepare(uuid,int8,text,uuid,int8,bytea)'::pg_catalog.regprocedure,
+   'public.northstar_omemo_recovery_seal(uuid,int8,text,uuid,bytea)'::pg_catalog.regprocedure,
+   'public.northstar_omemo_recovery_consume(uuid,int8,text,uuid,bytea,bytea)'::pg_catalog.regprocedure,
+   'public.northstar_omemo_recovery_revoke(uuid,int8,text,uuid)'::pg_catalog.regprocedure,
    'public.northstar_omemo_recovery_cleanup(int4)'::pg_catalog.regprocedure
  );
 PSQL
@@ -2942,45 +3021,46 @@ expect_insufficient_privilege "$runtime_role" "$runtime_password" \
   'runtime raw OMEMO recovery transfer row lock' \
   'SELECT 1 FROM public.omemo_recovery_transfers WHERE false FOR UPDATE'
 # Runtime reaches the capabilities, and they refuse a malformed session
-# digest, source device, poll digest, package digest or commitment, an
-# unknown account and an out-of-range cleanup batch.
+# bearer (migration 0238 takes the bearer, not its digest), source device,
+# poll digest, package digest or commitment, an unknown account and an
+# out-of-range cleanup batch.
 omemo_recovery_capability_bounds_ok=$(psql_as "$runtime_role" "$runtime_password" \
   --tuples-only --no-align <<'PSQL'
 SELECT public.northstar_omemo_recovery_prepare(
-         '00000000-0000-0000-0000-0000000f0001',0,decode(repeat('25',31),'hex'),
+         '00000000-0000-0000-0000-0000000f0001',0,repeat('A',63),
          '00000000-0000-0000-0000-0000000f0002',1,decode(repeat('26',32),'hex')) IS NULL
    AND public.northstar_omemo_recovery_prepare(
-         '00000000-0000-0000-0000-0000000f0001',0,decode(repeat('25',32),'hex'),
+         '00000000-0000-0000-0000-0000000f0001',0,repeat('A',64),
          '00000000-0000-0000-0000-0000000f0002',0,decode(repeat('26',32),'hex')) IS NULL
    AND public.northstar_omemo_recovery_prepare(
-         '00000000-0000-0000-0000-0000000f0001',0,decode(repeat('25',32),'hex'),
+         '00000000-0000-0000-0000-0000000f0001',0,repeat('A',64),
          '00000000-0000-0000-0000-0000000f0002',1,decode(repeat('26',33),'hex')) IS NULL
    AND public.northstar_omemo_recovery_prepare(
-         '00000000-0000-0000-0000-0000000f0001',0,decode(repeat('25',32),'hex'),
+         '00000000-0000-0000-0000-0000000f0001',0,repeat('A',64),
          '00000000-0000-0000-0000-0000000f0002',1,decode(repeat('26',32),'hex')) IS NULL
    AND public.northstar_omemo_recovery_seal(
-         '00000000-0000-0000-0000-0000000f0001',0,decode(repeat('25',32),'hex'),
+         '00000000-0000-0000-0000-0000000f0001',0,repeat('A',64),
          '00000000-0000-0000-0000-0000000f0002',decode(repeat('27',31),'hex')) IS NULL
    AND public.northstar_omemo_recovery_seal(
-         '00000000-0000-0000-0000-0000000f0001',0,decode(repeat('25',32),'hex'),
+         '00000000-0000-0000-0000-0000000f0001',0,repeat('A',64),
          '00000000-0000-0000-0000-0000000f0002',decode(repeat('27',32),'hex')) IS NULL
    AND public.northstar_omemo_recovery_consume(
-         '00000000-0000-0000-0000-0000000f0001',0,decode(repeat('25',32),'hex'),
+         '00000000-0000-0000-0000-0000000f0001',0,repeat('A',64),
          '00000000-0000-0000-0000-0000000f0002',decode(repeat('28',31),'hex'),
          decode(repeat('27',32),'hex')) IS NULL
    AND public.northstar_omemo_recovery_consume(
          '00000000-0000-0000-0000-0000000f0001',9223372036854775807,
-         decode(repeat('25',32),'hex'),'00000000-0000-0000-0000-0000000f0002',
+         repeat('A',64),'00000000-0000-0000-0000-0000000f0002',
          decode(repeat('28',32),'hex'),decode(repeat('27',32),'hex')) IS NULL
    AND public.northstar_omemo_recovery_consume(
-         '00000000-0000-0000-0000-0000000f0001',0,decode(repeat('25',32),'hex'),
+         '00000000-0000-0000-0000-0000000f0001',0,repeat('A',64),
          '00000000-0000-0000-0000-0000000f0002',decode(repeat('28',32),'hex'),
          decode(repeat('27',32),'hex')) IS NULL
    AND public.northstar_omemo_recovery_revoke(
-         '00000000-0000-0000-0000-0000000f0001',-1,decode(repeat('25',32),'hex'),
+         '00000000-0000-0000-0000-0000000f0001',-1,repeat('A',64),
          '00000000-0000-0000-0000-0000000f0002') IS NULL
    AND public.northstar_omemo_recovery_revoke(
-         '00000000-0000-0000-0000-0000000f0001',0,decode(repeat('25',32),'hex'),
+         '00000000-0000-0000-0000-0000000f0001',0,repeat('A',64),
          '00000000-0000-0000-0000-0000000f0002') IS NULL
    AND public.northstar_omemo_recovery_cleanup(0)=0
    AND public.northstar_omemo_recovery_cleanup(10001)=0;

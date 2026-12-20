@@ -3851,6 +3851,42 @@ if [ "$(grep -c '^CREATE FUNCTION ' "$admin_session_binding_rest_migration")" -n
 fi
 echo "migration 0237 binds the nine remaining REST administrator capabilities to the API session bearer"
 
+# Migration 0238 binds the account owner's REST capabilities to the caller's
+# own API session bearer: the API password change, the recovery generation,
+# the three passkey capabilities, the session hold and the four OMEMO
+# recovery mutations take the bearer in place of its digest and hash it
+# themselves. It drops the ten old identities and recreates each; nothing
+# else changes.
+owner_session_binding_migration="migrations/0238_owner_session_bearer_binding.sql"
+for required_fragment in \
+    "session.token_hash=pg_catalog.sha256(pg_catalog.convert_to(presented_bearer,'UTF8'))" \
+    "requested_session_hash:=pg_catalog.sha256(pg_catalog.convert_to(presented_bearer,'UTF8'));" \
+    "token_hash=pg_catalog.sha256(pg_catalog.convert_to(p_bearer,'UTF8'))" \
+    "presented_bearer !~ '^[0-9A-Za-z]{64}\$'" \
+    "p_bearer !~ '^[0-9A-Za-z]{64}\$'" \
+    'DROP FUNCTION northstar_api_session_hold(UUID, BYTEA, BOOLEAN);' \
+    'DROP FUNCTION northstar_user_consume_recovery_generation(UUID, BIGINT, BYTEA);' \
+    'DROP FUNCTION northstar_omemo_recovery_consume(UUID, BIGINT, BYTEA, UUID, BYTEA, BYTEA);' \
+    'requested_user, expected_generation, presented_bearer);' \
+    "'ALTER FUNCTION %I.%s SECURITY DEFINER SET search_path TO pg_catalog, %I, pg_temp'" \
+    "'REVOKE ALL ON FUNCTION %I.%s FROM PUBLIC'"
+do
+    if ! grep -Fq -- "$required_fragment" "$owner_session_binding_migration"; then
+        echo "migration 0238 is missing: $required_fragment" >&2
+        exit 1
+    fi
+done
+if [ "$(grep -c '^CREATE FUNCTION ' "$owner_session_binding_migration")" -ne 10 ] \
+    || [ "$(grep -c '^DROP FUNCTION ' "$owner_session_binding_migration")" -ne 10 ] \
+    || [ "$(grep -c 'requested_session_hash:=pg_catalog.sha256' "$owner_session_binding_migration")" -ne 4 ] \
+    || [ "$(grep -c "sha256(pg_catalog.convert_to(" "$owner_session_binding_migration")" -ne 11 ] \
+    || grep -q '^CREATE OR REPLACE FUNCTION ' "$owner_session_binding_migration" \
+    || grep -Eiq '^[[:space:]]*(GRANT|TRUNCATE|CREATE[[:space:]]+(TABLE|TRIGGER|INDEX))\b|ALTER[[:space:]]+TABLE\b' "$owner_session_binding_migration"; then
+    echo "migration 0238 must only bind the ten account owner REST capabilities to the API session bearer" >&2
+    exit 1
+fi
+echo "migration 0238 binds the ten account owner REST capabilities to the API session bearer"
+
 # Versions 0001-0013 form the published 0.1.0 baseline that predates the 0.2.0
 # development line. They are immutable: SQLx will reject changed content in an
 # existing database, and this repository-side manifest catches the same mistake

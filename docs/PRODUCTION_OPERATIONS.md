@@ -1678,6 +1678,48 @@ calls the dropped signatures and fails invitations, moderation, island mode,
 manual reconciliation, account status changes, credential revocation and
 upload dead-letter retry with `42883`. Upgrade every node together.
 
+[Migration `0238`](../migrations/0238_owner_session_bearer_binding.sql)
+changes no data. It drops ten capabilities that the account owner's REST
+requests reach, and the session hold every REST mutation takes, and recreates
+each with the caller's API session bearer in place of its digest. Run exact
+grant reconciliation right after it so the runtime can execute the new
+signatures. An older node calls the dropped signatures and fails every REST
+mutation that checks the caller's session, among them password changes,
+passkey registration and removal and OMEMO recovery, with `42883`. Upgrade
+every node together. Then run `scripts/reconcile-database-roles.sh --apply`
+once, after no older node is left: it sets the runtime role's two parameter
+logging limits below, and an older node's role attestation rejects any runtime
+role setting.
+
+The runtime sends API session bearers to PostgreSQL as statement parameters
+(migrations `0236`–`0238`). PostgreSQL does not log parameters unless statement
+logging is on, but `log_min_duration_statement`,
+`log_min_duration_sample` and `log_statement` then write bound parameters in
+full while `log_parameter_max_length` is `-1`, its default, and
+`log_parameter_max_length_on_error` above `0` adds them to error reports. A
+bearer in a log file is a live credential until it expires or its owner logs
+out. Requirement: the `northstar_runtime` role runs with
+`log_parameter_max_length=0` and `log_parameter_max_length_on_error=0`, or no
+statement logging reaches its sessions. Role reconciliation and the init
+script set both on the runtime role; only a superuser can set
+`log_parameter_max_length`, so a control role that cannot prints a
+`WARNING: could not set log_parameter_max_length ...` and leaves the role
+without settings, and the operator then keeps statement logging off or has a
+superuser run:
+
+```sql
+ALTER ROLE northstar_runtime SET log_parameter_max_length = 0;
+ALTER ROLE northstar_runtime SET log_parameter_max_length_on_error = 0;
+```
+
+The settings apply to new sessions, so restart the nodes after setting them.
+Check with `SELECT rolconfig FROM pg_roles WHERE rolname='northstar_runtime'`.
+Settings in `postgresql.conf` or `ALTER DATABASE ... SET` do not override a
+role setting, but a cluster that loads `auto_explain` with parameter logging
+also needs `auto_explain.log_parameter_max_length = 0`, which these two role
+settings do not cover. Role attestation and the role audits accept the runtime role
+with exactly these two settings or with none.
+
 [Migration `0214`](../migrations/0214_mix_participant_capabilities.sql)
 changes no data, adds functions and replaces
 `northstar_mix_channel_configure`. Run exact grant reconciliation right after

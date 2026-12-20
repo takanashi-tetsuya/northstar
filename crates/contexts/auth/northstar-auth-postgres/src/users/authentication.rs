@@ -723,7 +723,7 @@ pub async fn authorize_password_change_in_tx(
     if !verifier_current {
         return Ok(false);
     }
-    hold_api_session(tx, user_id, &auth::token_hash(presented_session), true).await
+    hold_api_session(tx, user_id, presented_session, true).await
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -751,7 +751,7 @@ pub async fn apply_prepared_password_change_in_tx(
     .bind(user_id)
     .bind(expected_password_hash)
     .bind(expected_auth_generation)
-    .bind(auth::token_hash(presented_session))
+    .bind(presented_session)
     .bind(&creds.hash)
     .bind(&creds.scram_salt)
     .bind(scram_iterations)

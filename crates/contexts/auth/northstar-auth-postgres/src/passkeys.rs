@@ -54,7 +54,7 @@ pub async fn challenge(
     user: Uuid,
     generation: i64,
     kind: &str,
-    session_hash: Option<&[u8]>,
+    session_token: Option<&str>,
     credentials: &[CredentialRevision],
     state: &Value,
 ) -> Result<ChallengeIssue> {
@@ -64,7 +64,7 @@ pub async fn challenge(
             .bind(user)
             .bind(generation)
             .bind(kind)
-            .bind(session_hash)
+            .bind(session_token)
             .bind(state)
             .fetch_one(&mut *tx)
             .await?;
@@ -117,7 +117,7 @@ pub async fn register(
     pool: &PgPool,
     user: Uuid,
     generation: i64,
-    session_hash: &[u8],
+    session_token: &str,
     credential_id: &[u8],
     credential: &Value,
     label: &str,
@@ -126,7 +126,7 @@ pub async fn register(
         sqlx::query_scalar("SELECT northstar_passkey_register($1,$2,$3,$4,$5,$6)")
             .bind(user)
             .bind(generation)
-            .bind(session_hash)
+            .bind(session_token)
             .bind(credential_id)
             .bind(credential)
             .bind(label)
@@ -161,14 +161,14 @@ pub async fn remove(
     pool: &PgPool,
     user: Uuid,
     generation: i64,
-    session_hash: &[u8],
+    session_token: &str,
     id: Uuid,
 ) -> Result<Option<i64>> {
     Ok(
         sqlx::query_scalar("SELECT northstar_passkey_remove($1,$2,$3,$4)")
             .bind(user)
             .bind(generation)
-            .bind(session_hash)
+            .bind(session_token)
             .bind(id)
             .fetch_one(pool)
             .await?,
@@ -275,7 +275,7 @@ impl PasskeyRepository for PostgresPasskeyRepository {
         &self,
         user: Uuid,
         generation: i64,
-        ceremony: PasskeyCeremony,
+        ceremony: PasskeyCeremony<'_>,
         credentials: &[CredentialRevision],
         state: &Value,
     ) -> Result<ChallengeIssue> {
@@ -284,9 +284,7 @@ impl PasskeyRepository for PostgresPasskeyRepository {
             user,
             generation,
             ceremony.kind(),
-            ceremony
-                .session()
-                .map(|session| session.as_bytes().as_slice()),
+            ceremony.bearer(),
             credentials,
             state,
         )
@@ -296,14 +294,15 @@ impl PasskeyRepository for PostgresPasskeyRepository {
     async fn consume(
         &self,
         id: Uuid,
-        ceremony: PasskeyCeremony,
+        ceremony: PasskeyCeremony<'_>,
     ) -> Result<Option<StoredChallenge>> {
+        let session = ceremony.session();
         Ok(consume(
             &self.pool,
             id,
             ceremony.kind(),
-            ceremony
-                .session()
+            session
+                .as_ref()
                 .map(|session| session.as_bytes().as_slice()),
         )
         .await?
@@ -325,7 +324,7 @@ impl PasskeyRepository for PostgresPasskeyRepository {
             &self.pool,
             actor.id,
             actor.auth_generation,
-            &northstar_auth_core::token_hash(actor.session_token),
+            actor.session_token,
             credential_id,
             credential,
             label,
@@ -393,7 +392,7 @@ impl PasskeyRepository for PostgresPasskeyRepository {
             &self.pool,
             actor.id,
             actor.auth_generation,
-            &northstar_auth_core::token_hash(actor.session_token),
+            actor.session_token,
             id,
         )
         .await

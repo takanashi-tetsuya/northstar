@@ -123,7 +123,7 @@ pub async fn user_for_token_in_tx(
     .bind(user_id)
     .fetch_one(&mut **tx)
     .await?;
-    let session_live = hold_api_session(tx, user_id, &token_hash, false).await?;
+    let session_live = hold_api_session(tx, user_id, token, false).await?;
     Ok(session_live.then(|| api_principal_from_row(&row)))
 }
 
@@ -159,7 +159,7 @@ pub async fn password_change_subject_for_token_in_tx(
     .bind(user_id)
     .fetch_one(&mut **tx)
     .await?;
-    let session_live = hold_api_session(tx, user_id, &token_hash, false).await?;
+    let session_live = hold_api_session(tx, user_id, token, false).await?;
     Ok(session_live.then(|| PasswordChangeSubject {
         principal: api_principal_from_row(&row),
         password_hash: Zeroizing::new(row.get("password_hash")),
@@ -228,7 +228,7 @@ pub async fn authorize_user_in_tx(
     if !actor_live {
         return Ok(false);
     }
-    hold_api_session(tx, actor_id, &auth::token_hash(presented_session), false).await
+    hold_api_session(tx, actor_id, presented_session, false).await
 }
 
 pub async fn set_user_status_admin_in_tx(
@@ -267,17 +267,19 @@ pub async fn set_user_status_admin_in_tx(
 /// Lock one live bearer of `user_id` until commit, after the caller locked
 /// the account row. The runtime role cannot lock `api_sessions` rows itself;
 /// the capability takes FOR SHARE, or FOR UPDATE when `exclusive` serializes
-/// two credential changes through one bearer.
+/// two credential changes through one bearer. It takes the bearer itself and
+/// hashes it in the database (migration 0238): the digest is readable by the
+/// runtime role and proves nothing.
 pub async fn hold_api_session(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     user_id: Uuid,
-    token_hash: &[u8],
+    presented_bearer: &str,
     exclusive: bool,
 ) -> Result<bool> {
     Ok(
         sqlx::query_scalar::<_, bool>("SELECT northstar_api_session_hold($1,$2,$3)")
             .bind(user_id)
-            .bind(token_hash)
+            .bind(presented_bearer)
             .bind(exclusive)
             .fetch_one(&mut **tx)
             .await?,

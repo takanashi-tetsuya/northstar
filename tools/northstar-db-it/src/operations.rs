@@ -28,6 +28,7 @@ mod invitation_capabilities;
 mod legal_hold_retention_capabilities;
 mod operation_journal_worker_repository;
 mod operation_muc_destroy_repository;
+mod owner_session_binding;
 mod pep_subscriber_bare_index;
 mod read_conformance;
 mod redundant_indexes;

@@ -483,6 +483,11 @@ and Docker artifacts and their provenance. They do not repeat source CI.
   which binds the remaining REST administrator capabilities to the caller's
   API session bearer and makes the administrator SHARE barriers private;
   reconcile exact grants right after it and upgrade every node together.
+- [ ] Apply [migration `0238`](../migrations/0238_owner_session_bearer_binding.sql),
+  which binds the account owner's REST capabilities and the session hold to
+  the caller's API session bearer; reconcile exact grants right after it,
+  upgrade every node together, then run role reconciliation once so the
+  runtime role logs no bound parameters (or confirm statement logging is off).
 - [ ] Apply [migration `0207`](../migrations/0207_pep_subscription_fixes.sql),
   which makes a PEP subscription insert take its node's lock; grants are
   unchanged.

@@ -25,9 +25,14 @@ fn digest() -> Vec<u8> {
     bytes
 }
 
+/// A fresh 64-character bearer, the shape every issued bearer has.
+fn new_bearer() -> String {
+    format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple())
+}
+
 /// An enabled account and one live API session, written as the schema owner.
-/// Returns the account and the session's digest.
-async fn account(pool: &PgPool, prefix: &str) -> (Uuid, Vec<u8>) {
+/// Returns the account and the session's bearer.
+async fn account(pool: &PgPool, prefix: &str) -> (Uuid, String) {
     let user_id = Uuid::new_v4();
     sqlx::query("INSERT INTO users(id,username,password_hash) VALUES($1,$2,'test-only')")
         .bind(user_id)
@@ -39,9 +44,12 @@ async fn account(pool: &PgPool, prefix: &str) -> (Uuid, Vec<u8>) {
     (user_id, session)
 }
 
-/// One more API session for `user_id`, expiring after `lifetime`.
-async fn session(pool: &PgPool, user_id: Uuid, lifetime: &str) -> Vec<u8> {
-    let token_hash = digest();
+/// One more API session for `user_id`, expiring after `lifetime`. Returns
+/// its bearer; the table stores only the digest (migration 0238 makes every
+/// recovery mutation present the bearer).
+async fn session(pool: &PgPool, user_id: Uuid, lifetime: &str) -> String {
+    let presented = new_bearer();
+    let token_hash = northstar_auth_core::token_hash(&presented);
     sqlx::query(
         "INSERT INTO api_sessions(id,user_id,token_hash,expires_at)
          VALUES($1,$2,$3,clock_timestamp()+$4::interval)",
@@ -53,7 +61,7 @@ async fn session(pool: &PgPool, user_id: Uuid, lifetime: &str) -> Vec<u8> {
     .execute(pool)
     .await
     .unwrap();
-    token_hash
+    presented
 }
 
 async fn generation(pool: &PgPool, user_id: Uuid) -> i64 {
@@ -68,10 +76,10 @@ async fn generation(pool: &PgPool, user_id: Uuid) -> i64 {
 struct Bearer<'a> {
     user_id: Uuid,
     generation: i64,
-    session: &'a [u8],
+    session: &'a str,
 }
 
-async fn bearer_of<'a>(pool: &PgPool, user_id: Uuid, session: &'a [u8]) -> Bearer<'a> {
+async fn bearer_of<'a>(pool: &PgPool, user_id: Uuid, session: &'a str) -> Bearer<'a> {
     Bearer {
         user_id,
         generation: generation(pool, user_id).await,
@@ -200,8 +208,16 @@ async fn recovery_mutations_require_a_live_session_at_the_expected_generation() 
     let current = generation(&pool, user_id).await;
     let transfer = Uuid::new_v4();
     let poll = digest();
+    let forged = new_bearer();
+    // The stored digest written as 64 hex characters: well formed, and
+    // readable by runtime without the bearer.
+    let live_digest = northstar_auth_core::token_hash(&live)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
 
-    // A stale generation, an unknown, foreign or expired session, and a
+    // A stale generation, an unknown, foreign or expired session, the
+    // session's digest in place of its bearer, a malformed bearer and a
     // disabled account write nothing, not even the account's counter.
     let refused = [
         Bearer {
@@ -212,7 +228,12 @@ async fn recovery_mutations_require_a_live_session_at_the_expected_generation() 
         Bearer {
             user_id,
             generation: current,
-            session: &digest(),
+            session: &forged,
+        },
+        Bearer {
+            user_id,
+            generation: current,
+            session: &live_digest,
         },
         Bearer {
             user_id,
@@ -233,6 +254,11 @@ async fn recovery_mutations_require_a_live_session_at_the_expected_generation() 
             user_id,
             generation: current,
             session: &live[..31],
+        },
+        Bearer {
+            user_id,
+            generation: current,
+            session: &live[..63],
         },
     ];
     for bearer in &refused {

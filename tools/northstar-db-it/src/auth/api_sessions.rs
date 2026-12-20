@@ -38,6 +38,21 @@ fn digest() -> Vec<u8> {
     [Uuid::new_v4().into_bytes(), Uuid::new_v4().into_bytes()].concat()
 }
 
+/// A fresh 64-character bearer, the shape every issued bearer has.
+fn bearer() -> String {
+    format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple())
+}
+
+/// The digest `api_sessions` stores for `bearer`, written as lowercase hex:
+/// a well-formed 64-character string that runtime can compute from the
+/// table without knowing the bearer.
+fn digest_as_bearer(bearer: &str) -> String {
+    northstar_auth_core::token_hash(bearer)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
 async fn create(
     pool: &PgPool,
     user_id: Uuid,
@@ -58,10 +73,10 @@ async fn create(
         .unwrap()
 }
 
-async fn hold(pool: &PgPool, user_id: Uuid, token_hash: &[u8], exclusive: bool) -> bool {
+async fn hold(pool: &PgPool, user_id: Uuid, presented_bearer: &str, exclusive: bool) -> bool {
     sqlx::query_scalar("SELECT northstar_api_session_hold($1,$2,$3)")
         .bind(user_id)
-        .bind(token_hash)
+        .bind(presented_bearer)
         .bind(exclusive)
         .fetch_one(pool)
         .await
@@ -107,7 +122,17 @@ async fn audits(pool: &PgPool, user_id: Uuid, action: &str) -> Vec<Option<Uuid>>
 
 /// A session row that has already expired, written as the schema owner.
 async fn expired_session(pool: &PgPool, user_id: Uuid) -> Vec<u8> {
-    let token_hash = digest();
+    expired_session_with(pool, user_id, digest()).await
+}
+
+/// An expired session of `user_id` for a known bearer.
+async fn expired_bearer_session(pool: &PgPool, user_id: Uuid) -> String {
+    let presented = bearer();
+    expired_session_with(pool, user_id, northstar_auth_core::token_hash(&presented)).await;
+    presented
+}
+
+async fn expired_session_with(pool: &PgPool, user_id: Uuid, token_hash: Vec<u8>) -> Vec<u8> {
     sqlx::query(
         "INSERT INTO api_sessions(id,user_id,token_hash,expires_at,created_at)
          VALUES($1,$2,$3,clock_timestamp()-INTERVAL '1 second',
@@ -237,17 +262,24 @@ async fn api_session_holds_fence_logout_and_revocation() {
     let pool = session_pool().await;
     let user_id = session_account(&pool, "api-hold").await;
     let other_user = session_account(&pool, "api-hold").await;
-    let token_hash = digest();
+    let token = bearer();
+    let token_hash = northstar_auth_core::token_hash(&token);
     assert!(create(&pool, user_id, 0, &token_hash, 1, None)
         .await
         .is_some());
-    let expired = expired_session(&pool, user_id).await;
+    let expired = expired_bearer_session(&pool, user_id).await;
 
-    // A hold names one live bearer of one account.
-    assert!(hold(&pool, user_id, &token_hash, false).await);
-    assert!(hold(&pool, user_id, &token_hash, true).await);
-    assert!(!hold(&pool, other_user, &token_hash, false).await);
-    assert!(!hold(&pool, user_id, &digest(), true).await);
+    // A hold names one live bearer of one account. Since migration 0238 it
+    // takes the bearer itself: a forged bearer, the stored digest presented
+    // in its place, another account's bearer and an expired bearer are all
+    // refused.
+    assert!(hold(&pool, user_id, &token, false).await);
+    assert!(hold(&pool, user_id, &token, true).await);
+    assert!(!hold(&pool, other_user, &token, false).await);
+    assert!(!hold(&pool, user_id, &bearer(), true).await);
+    assert!(!hold(&pool, user_id, &digest_as_bearer(&token), false).await);
+    assert!(!hold(&pool, user_id, &token[..63], false).await);
+    assert!(!hold(&pool, user_id, &format!("{}-", &token[..63]), false).await);
     assert!(!hold(&pool, user_id, &expired, false).await);
 
     // A logout without an audit request id is refused and keeps the bearer.
@@ -266,7 +298,7 @@ async fn api_session_holds_fence_logout_and_revocation() {
     assert!(
         sqlx::query_scalar::<_, bool>("SELECT northstar_api_session_hold($1,$2,TRUE)")
             .bind(user_id)
-            .bind(&token_hash)
+            .bind(&token)
             .fetch_one(&mut *holder)
             .await
             .unwrap()
@@ -291,8 +323,17 @@ async fn api_session_holds_fence_logout_and_revocation() {
 
     // A shared hold makes account revocation wait, then revocation ends every
     // session of that account only.
-    let live = digest();
-    assert!(create(&pool, user_id, 0, &live, 1, None).await.is_some());
+    let live = bearer();
+    assert!(create(
+        &pool,
+        user_id,
+        0,
+        &northstar_auth_core::token_hash(&live),
+        1,
+        None
+    )
+    .await
+    .is_some());
     assert!(create(&pool, user_id, 0, &digest(), 1, None)
         .await
         .is_some());

@@ -271,7 +271,22 @@ WITH expected_roles(role_name, must_be_superuser, must_inherit, connection_limit
            OR actual.rolbypassrls
            OR actual.rolvaliduntil IS DISTINCT FROM
                 'infinity'::pg_catalog.timestamptz
-           OR actual.rolconfig IS NOT NULL
+           -- Only the runtime role may carry settings, and only the two
+           -- that keep bound parameters (API bearers) out of statement logs.
+           OR NOT (
+             actual.rolconfig IS NULL
+             OR (
+               expected.role_name = :'runtime_role'
+               AND actual.rolconfig @> ARRAY[
+                 'log_parameter_max_length=0',
+                 'log_parameter_max_length_on_error=0'
+               ]::pg_catalog.text[]
+               AND actual.rolconfig <@ ARRAY[
+                 'log_parameter_max_length=0',
+                 'log_parameter_max_length_on_error=0'
+               ]::pg_catalog.text[]
+             )
+           )
          )
        )
   UNION ALL
@@ -730,11 +745,11 @@ WITH expected_roles(role_name, must_be_superuser, must_inherit, connection_limit
                 ('northstar_user_create_bootstrap_admin(uuid,text,text,bytea,int4,bytea,bytea,bytea,int4,bytea,bytea)'),
                 ('northstar_user_clear_scram_sha1()'),
                 ('northstar_user_apply_login(uuid,text,int8,bytea,int4,bytea,bytea,bytea,int4,bytea,bytea)'),
-                ('northstar_user_change_password_api(uuid,text,int8,bytea,text,bytea,int4,bytea,bytea,bytea,int4,bytea,bytea,uuid)'),
+                ('northstar_user_change_password_api(uuid,text,int8,text,text,bytea,int4,bytea,bytea,bytea,int4,bytea,bytea,uuid)'),
                 ('northstar_user_change_password_stream(uuid,int8,text,bytea,int4,bytea,bytea,bytea,int4,bytea,bytea)'),
                 ('northstar_user_set_status_api(uuid,int8,text,uuid,bool,bool)'),
                 ('northstar_user_bump_roster_version(uuid)'),
-                ('northstar_user_consume_recovery_generation(uuid,int8,bytea)'),
+                ('northstar_user_consume_recovery_generation(uuid,int8,text)'),
                 ('northstar_user_quiesce_deletion(uuid,int8)'),
                 ('northstar_user_delete_quiesced(uuid,text)'),
                 ('northstar_admin_command_authorize_claim(text,uuid,text,int8,text,bytea)'),
@@ -787,11 +802,11 @@ WITH expected_roles(role_name, must_be_superuser, must_inherit, connection_limit
                 ('northstar_user_create_bootstrap_admin(uuid,text,text,bytea,int4,bytea,bytea,bytea,int4,bytea,bytea)'),
                 ('northstar_user_clear_scram_sha1()'),
                 ('northstar_user_apply_login(uuid,text,int8,bytea,int4,bytea,bytea,bytea,int4,bytea,bytea)'),
-                ('northstar_user_change_password_api(uuid,text,int8,bytea,text,bytea,int4,bytea,bytea,bytea,int4,bytea,bytea,uuid)'),
+                ('northstar_user_change_password_api(uuid,text,int8,text,text,bytea,int4,bytea,bytea,bytea,int4,bytea,bytea,uuid)'),
                 ('northstar_user_change_password_stream(uuid,int8,text,bytea,int4,bytea,bytea,bytea,int4,bytea,bytea)'),
                 ('northstar_user_set_status_api(uuid,int8,text,uuid,bool,bool)'),
                 ('northstar_user_bump_roster_version(uuid)'),
-                ('northstar_user_consume_recovery_generation(uuid,int8,bytea)'),
+                ('northstar_user_consume_recovery_generation(uuid,int8,text)'),
                 ('northstar_user_quiesce_deletion(uuid,int8)'),
                 ('northstar_user_delete_quiesced(uuid,text)'),
                 ('northstar_admin_command_authorize_claim(text,uuid,text,int8,text,bytea)'),
@@ -1452,6 +1467,30 @@ SELECT pg_catalog.format('ALTER ROLE %I RESET ALL',role_name)
   ) AS workload(role_name)
  ORDER BY role_name
 \gexec
+
+-- The runtime sends API session bearers to PostgreSQL as statement
+-- parameters (migrations 0236-0238). Statement logging such as
+-- log_min_duration_statement or log_statement writes bound parameters in
+-- full by default, so the runtime role logs none. Only a superuser can set
+-- log_parameter_max_length; a control role that cannot leaves the runtime
+-- role without settings and warns, and the operator then keeps statement
+-- logging off or sets both parameters (docs/PRODUCTION_OPERATIONS.md).
+SET LOCAL northstar.runtime_role TO :'runtime_role';
+DO $northstar_runtime_parameter_logging$
+DECLARE
+  runtime_role pg_catalog.text :=
+    pg_catalog.current_setting('northstar.runtime_role');
+BEGIN
+  EXECUTE pg_catalog.format(
+    'ALTER ROLE %I SET log_parameter_max_length = 0', runtime_role);
+  EXECUTE pg_catalog.format(
+    'ALTER ROLE %I SET log_parameter_max_length_on_error = 0', runtime_role);
+EXCEPTION WHEN insufficient_privilege THEN
+  RAISE WARNING 'could not set log_parameter_max_length and log_parameter_max_length_on_error to 0 for role %: %',
+    runtime_role, SQLERRM
+    USING HINT = 'Keep statement logging off for this role, or have a superuser run ALTER ROLE ... SET for both parameters; see docs/PRODUCTION_OPERATIONS.md.';
+END;
+$northstar_runtime_parameter_logging$;
 
 SELECT pg_catalog.format('REVOKE %I FROM %I CASCADE', granted.rolname, member.rolname)
   FROM pg_catalog.pg_auth_members AS membership

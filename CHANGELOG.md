@@ -744,6 +744,17 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   the database. The five administrator SHARE barriers that only other
   capabilities call are no longer granted to the runtime. Upgrade every node
   together.
+- Bind the account owner's own REST database capabilities to the caller's
+  API session bearer (migration 0238). Changing the password, the recovery
+  generation, passkey registration challenges, registration and removal, the
+  OMEMO recovery prepare, seal, consume and revoke steps, and the session hold
+  every REST mutation takes compared the session's digest, which the runtime
+  can read; they now take the bearer and hash it in the database. Role
+  reconciliation and the database init script now set
+  `log_parameter_max_length=0` and `log_parameter_max_length_on_error=0` on
+  the runtime role so statement logging never writes the bearers, and warn
+  instead of failing when the control role is not a superuser. Run role
+  reconciliation once after upgrading every node together.
 - Move the MIX delivery queue (events, recipient sequences, the capacity
   ledger, dead letters and remote-node hand-off fences) behind database
   capabilities (migration 0230). The outbox limits are checked under the same

@@ -80,20 +80,20 @@ pub struct CredentialRevision {
 /// (C8-16). A registration challenge is bound to the API session that asked
 /// for it and only that session can consume it; a login challenge is bound
 /// to no session.
-#[derive(Clone, Copy, Debug)]
-pub enum PasskeyCeremony {
-    Registration {
-        session: northstar_auth_core::BearerDigest,
-    },
+///
+/// A registration carries the session's bearer, not only its digest: the
+/// database issues the challenge only to the bearer itself (migration 0238),
+/// because the runtime role can read every digest.
+#[derive(Clone, Copy)]
+pub enum PasskeyCeremony<'a> {
+    Registration { session_token: &'a str },
     Login,
 }
 
-impl PasskeyCeremony {
+impl<'a> PasskeyCeremony<'a> {
     /// A registration ceremony for the session presenting `session_token`.
-    pub fn registration(session_token: &str) -> Self {
-        Self::Registration {
-            session: northstar_auth_core::BearerDigest::of(session_token),
-        }
+    pub fn registration(session_token: &'a str) -> Self {
+        Self::Registration { session_token }
     }
 
     /// The ceremony name a challenge is stored under.
@@ -104,11 +104,28 @@ impl PasskeyCeremony {
         }
     }
 
-    /// The digest of the session the challenge is bound to, if any.
-    pub fn session(&self) -> Option<&northstar_auth_core::BearerDigest> {
+    /// The bearer of the session the challenge is issued to, if any.
+    pub fn bearer(&self) -> Option<&'a str> {
         match self {
-            Self::Registration { session } => Some(session),
+            Self::Registration { session_token } => Some(session_token),
             Self::Login => None,
+        }
+    }
+
+    /// The digest of the session the challenge is bound to, if any.
+    pub fn session(&self) -> Option<northstar_auth_core::BearerDigest> {
+        self.bearer().map(northstar_auth_core::BearerDigest::of)
+    }
+}
+
+impl std::fmt::Debug for PasskeyCeremony<'_> {
+    /// Never prints the bearer.
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Registration { .. } => formatter
+                .debug_struct("Registration")
+                .finish_non_exhaustive(),
+            Self::Login => formatter.write_str("Login"),
         }
     }
 }
@@ -209,7 +226,7 @@ pub trait PasskeyRepository: Send + Sync {
         &self,
         user: Uuid,
         generation: i64,
-        ceremony: PasskeyCeremony,
+        ceremony: PasskeyCeremony<'_>,
         credentials: &[CredentialRevision],
         state: &serde_json::Value,
     ) -> impl std::future::Future<Output = Result<ChallengeIssue>> + Send;
@@ -218,7 +235,7 @@ pub trait PasskeyRepository: Send + Sync {
     fn consume(
         &self,
         id: Uuid,
-        ceremony: PasskeyCeremony,
+        ceremony: PasskeyCeremony<'_>,
     ) -> impl std::future::Future<Output = Result<Option<StoredChallenge>>> + Send;
     fn register(
         &self,
@@ -464,7 +481,7 @@ impl<R: PasskeyRepository> PasskeyService<R> {
         &self,
         user: Uuid,
         generation: i64,
-        ceremony: PasskeyCeremony,
+        ceremony: PasskeyCeremony<'_>,
         mut prepare: impl FnMut(Vec<StoredCredential>) -> Result<(O, serde_json::Value), PasskeyError>,
     ) -> Result<PasskeyOptions<O>, PasskeyError> {
         for _ in 0..CHALLENGE_ATTEMPTS {

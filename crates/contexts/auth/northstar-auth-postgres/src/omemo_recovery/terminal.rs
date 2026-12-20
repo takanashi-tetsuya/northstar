@@ -40,7 +40,7 @@ pub async fn consume_omemo_recovery_transfer(
         sqlx::query_scalar("SELECT northstar_omemo_recovery_consume($1,$2,$3,$4,$5,$6)")
             .bind(user_id)
             .bind(expected_auth_generation)
-            .bind(session_digest(presented_session))
+            .bind(presented_session)
             .bind(transfer_id)
             .bind(consumer_commitment.as_slice())
             .bind(package_sha256.as_slice())
@@ -90,7 +90,7 @@ pub async fn revoke_omemo_recovery_transfer(
         sqlx::query_scalar("SELECT northstar_omemo_recovery_revoke($1,$2,$3,$4)")
             .bind(user_id)
             .bind(expected_auth_generation)
-            .bind(session_digest(presented_session))
+            .bind(presented_session)
             .bind(transfer_id)
             .fetch_one(&mut *tx)
             .await?;

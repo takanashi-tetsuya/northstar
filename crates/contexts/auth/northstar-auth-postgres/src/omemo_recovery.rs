@@ -125,11 +125,6 @@ async fn decided_transfer(
         .context("OMEMO recovery capability decided on a transfer it cannot read back")
 }
 
-/// The digest a recovery capability matches against the presented session.
-fn session_digest(presented_session: &str) -> Vec<u8> {
-    northstar_auth_core::token_hash(presented_session)
-}
-
 /// Revalidate and exclusively serialize an authenticated recovery mutation at
 /// its database commit boundary.  A handler-level bearer lookup is not enough:
 /// logout or a password/authorization rotation may commit while the request is
@@ -165,7 +160,7 @@ async fn authorize_recovery_mutation(
     if !actor_current {
         return Ok(false);
     }
-    crate::users::hold_api_session(tx, user_id, &session_digest(presented_session), true).await
+    crate::users::hold_api_session(tx, user_id, presented_session, true).await
 }
 
 #[cfg(test)]

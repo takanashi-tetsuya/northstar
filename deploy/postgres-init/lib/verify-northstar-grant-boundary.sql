@@ -46,7 +46,22 @@ SELECT NOT EXISTS (
               OR rolbypassrls OR rolinherit
               OR rolvaliduntil IS DISTINCT FROM
                    'infinity'::pg_catalog.timestamptz
-              OR rolconfig IS NOT NULL
+              -- Only the runtime role may keep bound parameters out of
+              -- statement logs; no other role setting is allowed.
+              OR NOT (
+                rolconfig IS NULL
+                OR (
+                  rolname = :'runtime_role'
+                  AND rolconfig @> ARRAY[
+                    'log_parameter_max_length=0',
+                    'log_parameter_max_length_on_error=0'
+                  ]::pg_catalog.text[]
+                  AND rolconfig <@ ARRAY[
+                    'log_parameter_max_length=0',
+                    'log_parameter_max_length_on_error=0'
+                  ]::pg_catalog.text[]
+                )
+              )
             )
        ) AS northstar_target_roles_are_unprivileged \gset
 \if :northstar_target_roles_are_unprivileged

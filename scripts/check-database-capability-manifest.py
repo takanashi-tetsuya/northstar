@@ -132,6 +132,7 @@ MIGRATIONS = {
     "0235": ROOT / "migrations/0235_pubsub_node_subscription_limit.sql",
     "0236": ROOT / "migrations/0236_admin_session_bearer_binding.sql",
     "0237": ROOT / "migrations/0237_admin_session_bearer_binding_rest.sql",
+    "0238": ROOT / "migrations/0238_owner_session_bearer_binding.sql",
     "0189": ROOT / "migrations/0189_admin_service_message_claim_purge_index.sql",
 }
 
@@ -298,6 +299,28 @@ RETIRED_BY_LATER_MIGRATION = {
         },
     )],
     "0227": [("0237", {"northstar_admin_runtime_setting_set(uuid,int8,text,bool,uuid,text)"})],
+    # Migration 0238 binds the account owner's REST capabilities to the
+    # caller's API session bearer: each takes the bearer in place of the
+    # digest. The baseline password change and recovery generation have no
+    # migration-local security loop to retire them from.
+    "0145": [(
+        "0238",
+        {
+            "northstar_passkey_challenge(uuid,int8,text,bytea,jsonb)",
+            "northstar_passkey_register(uuid,int8,bytea,bytea,jsonb,text)",
+            "northstar_passkey_remove(uuid,int8,bytea,uuid)",
+        },
+    )],
+    "0174": [("0238", {"northstar_api_session_hold(uuid,bytea,bool)"})],
+    "0178": [(
+        "0238",
+        {
+            "northstar_omemo_recovery_prepare(uuid,int8,bytea,uuid,int8,bytea)",
+            "northstar_omemo_recovery_seal(uuid,int8,bytea,uuid,bytea)",
+            "northstar_omemo_recovery_consume(uuid,int8,bytea,uuid,bytea,bytea)",
+            "northstar_omemo_recovery_revoke(uuid,int8,bytea,uuid)",
+        },
+    )],
 }
 
 # A replacement migration may preserve a callable identity while changing its
@@ -313,7 +336,7 @@ REPLACEMENT_HARDENING_SUCCESSORS = {
 
 ROW = re.compile(
     r"^\s*\('([^']+\([^']*\))','(runtime|storage|command|private)',"
-    r"'(baseline-0111|0112|0113|0114|0126|0127|0128|0131|0144|0145|0146|0149|0150|0151|0153|0154|0155|0156|0157|0161|0162|0170|0171|0173|0174|0175|0176|0177|0178|0179|0180|0181|0182|0183|0184|0185|0187|0188|0193|0194|0196|0197|0198|0200|0201|0202|0203|0204|0206|0208|0209|0210|0211|0212|0213|0214|0215|0216|0217|0218|0219|0220|0221|0222|0223|0224|0225|0226|0227|0228|0229|0230|0231|0232|0233|0234|0236|0237)'\)[,;]\s*$",
+    r"'(baseline-0111|0112|0113|0114|0126|0127|0128|0131|0144|0145|0146|0149|0150|0151|0153|0154|0155|0156|0157|0161|0162|0170|0171|0173|0174|0175|0176|0177|0178|0179|0180|0181|0182|0183|0184|0185|0187|0188|0193|0194|0196|0197|0198|0200|0201|0202|0203|0204|0206|0208|0209|0210|0211|0212|0213|0214|0215|0216|0217|0218|0219|0220|0221|0222|0223|0224|0225|0226|0227|0228|0229|0230|0231|0232|0233|0234|0236|0237|0238)'\)[,;]\s*$",
     re.MULTILINE,
 )
 RELATION_ROW = re.compile(
@@ -1145,7 +1168,7 @@ by_workload = {
 }
 by_origin = {
     origin: {signature for signature, _, row_origin in rows if row_origin == origin}
-    for origin in ("baseline-0111", "0112", "0113", "0114", "0126", "0127", "0128", "0131", "0144", "0145", "0146", "0149", "0150", "0151", "0153", "0154", "0155", "0156", "0157", "0161", "0162", "0170", "0171", "0173", "0174", "0175", "0176", "0177", "0178", "0179", "0180", "0181", "0182", "0183", "0184", "0185", "0187", "0188", "0193", "0194", "0196", "0197", "0198", "0200", "0201", "0202", "0203", "0204", "0206", "0208", "0209", "0210", "0211", "0212", "0213", "0214", "0215", "0216", "0217", "0218", "0219", "0220", "0221", "0222", "0223", "0224", "0225", "0226", "0227", "0228", "0229", "0230", "0231", "0232", "0233", "0234", "0236", "0237")
+    for origin in ("baseline-0111", "0112", "0113", "0114", "0126", "0127", "0128", "0131", "0144", "0145", "0146", "0149", "0150", "0151", "0153", "0154", "0155", "0156", "0157", "0161", "0162", "0170", "0171", "0173", "0174", "0175", "0176", "0177", "0178", "0179", "0180", "0181", "0182", "0183", "0184", "0185", "0187", "0188", "0193", "0194", "0196", "0197", "0198", "0200", "0201", "0202", "0203", "0204", "0206", "0208", "0209", "0210", "0211", "0212", "0213", "0214", "0215", "0216", "0217", "0218", "0219", "0220", "0221", "0222", "0223", "0224", "0225", "0226", "0227", "0228", "0229", "0230", "0231", "0232", "0233", "0234", "0236", "0237", "0238")
 }
 
 # The table's CHECK constraint is what a live database enforces, so it must
@@ -1205,9 +1228,9 @@ require_exact(
 )
 if not FAST_TOKEN_CAPABILITIES <= by_workload["runtime"]:
     fail("FAST token capabilities must remain in the runtime capability partition")
+# Migration 0238 replaced the hold with a bearer-bound identity.
 API_SESSION_CAPABILITIES = {
     "northstar_api_session_create(uuid,uuid,int8,bytea,int4,uuid)",
-    "northstar_api_session_hold(uuid,bytea,bool)",
     "northstar_api_session_logout(bytea,uuid)",
     "northstar_api_session_revoke_account(uuid)",
     "northstar_api_session_cleanup()",
@@ -1257,11 +1280,9 @@ require_exact(
 )
 if not INVITATION_CAPABILITIES <= by_workload["runtime"]:
     fail("invitation capabilities must remain in the runtime capability partition")
+# Migration 0238 replaced the prepare, seal, consume and revoke identities
+# with bearer-bound ones.
 OMEMO_RECOVERY_CAPABILITIES = {
-    "northstar_omemo_recovery_prepare(uuid,int8,bytea,uuid,int8,bytea)",
-    "northstar_omemo_recovery_seal(uuid,int8,bytea,uuid,bytea)",
-    "northstar_omemo_recovery_consume(uuid,int8,bytea,uuid,bytea,bytea)",
-    "northstar_omemo_recovery_revoke(uuid,int8,bytea,uuid)",
     "northstar_omemo_recovery_cleanup(int4)",
 }
 require_exact(
@@ -1764,6 +1785,33 @@ require_exact(
 )
 if not ADMIN_SESSION_BINDING_REST_CAPABILITIES <= by_workload["runtime"]:
     fail("remaining REST administrator session binding capabilities must remain in the runtime capability partition")
+# Migration 0238: the account owner's REST capabilities take the caller's
+# API session bearer in place of its digest and hash it themselves.
+OWNER_SESSION_BINDING_CAPABILITIES = {
+    "northstar_user_change_password_api(uuid,text,int8,text,text,bytea,int4,bytea,bytea,bytea,int4,bytea,bytea,uuid)",
+    "northstar_user_consume_recovery_generation(uuid,int8,text)",
+    "northstar_passkey_challenge(uuid,int8,text,text,jsonb)",
+    "northstar_passkey_register(uuid,int8,text,bytea,jsonb,text)",
+    "northstar_passkey_remove(uuid,int8,text,uuid)",
+    "northstar_api_session_hold(uuid,text,bool)",
+    "northstar_omemo_recovery_prepare(uuid,int8,text,uuid,int8,bytea)",
+    "northstar_omemo_recovery_seal(uuid,int8,text,uuid,bytea)",
+    "northstar_omemo_recovery_consume(uuid,int8,text,uuid,bytea,bytea)",
+    "northstar_omemo_recovery_revoke(uuid,int8,text,uuid)",
+}
+require_exact(
+    "account owner session binding capability introduction",
+    by_origin["0238"],
+    OWNER_SESSION_BINDING_CAPABILITIES,
+)
+if not OWNER_SESSION_BINDING_CAPABILITIES <= by_workload["runtime"]:
+    fail("account owner session binding capabilities must remain in the runtime capability partition")
+for retired in (
+    "northstar_user_change_password_api(uuid,text,int8,bytea,text,bytea,int4,bytea,bytea,bytea,int4,bytea,bytea,uuid)",
+    "northstar_user_consume_recovery_generation(uuid,int8,bytea)",
+):
+    if retired in by_workload["runtime"]:
+        fail(f"migration 0238 dropped {retired}")
 # Migration 0211: MIX slice one.  Runtime keeps SELECT on mix_channels,
 # mix_channel_roles, mix_allowed, mix_banned, mix_invitations and
 # mix_muc_mirrors and writes or locks them only through these capabilities.

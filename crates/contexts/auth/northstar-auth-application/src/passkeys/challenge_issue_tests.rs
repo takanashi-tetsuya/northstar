@@ -49,7 +49,7 @@ impl PasskeyRepository for Scripted {
         &self,
         _: Uuid,
         _: i64,
-        ceremony: PasskeyCeremony,
+        ceremony: PasskeyCeremony<'_>,
         credentials: &[CredentialRevision],
         _: &serde_json::Value,
     ) -> Result<ChallengeIssue> {
@@ -71,7 +71,7 @@ impl PasskeyRepository for Scripted {
             .expect("an unscripted challenge was issued"))
     }
 
-    async fn consume(&self, _: Uuid, _: PasskeyCeremony) -> Result<Option<StoredChallenge>> {
+    async fn consume(&self, _: Uuid, _: PasskeyCeremony<'_>) -> Result<Option<StoredChallenge>> {
         unimplemented!("not used by registration starts")
     }
 
@@ -192,7 +192,9 @@ fn each_ceremony_keeps_its_stored_name_and_session_binding() {
             .map(|session| session.as_bytes().to_vec()),
         Some(northstar_auth_core::token_hash("bound-session"))
     );
+    assert_eq!(registration.bearer(), Some("bound-session"));
     assert_eq!(PasskeyCeremony::Login.kind(), "login");
     assert!(PasskeyCeremony::Login.session().is_none());
+    assert!(PasskeyCeremony::Login.bearer().is_none());
     assert!(!format!("{registration:?}").contains("bound-session"));
 }

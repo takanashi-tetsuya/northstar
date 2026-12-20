@@ -71,7 +71,7 @@ async fn ceremonies_are_single_use_and_key_removal_fences_sessions() {
             user,
             generation,
             "register",
-            Some(&[0; 32]),
+            Some(&"0".repeat(64)),
             &[],
             &state
         )
@@ -85,7 +85,7 @@ async fn ceremonies_are_single_use_and_key_removal_fences_sessions() {
             user,
             generation,
             "register",
-            Some(&session),
+            Some(&token),
             &[],
             &state,
         )
@@ -126,7 +126,7 @@ async fn ceremonies_are_single_use_and_key_removal_fences_sessions() {
         &pool,
         user,
         generation,
-        &session,
+        &token,
         credential_id.as_bytes(),
         &state,
         "Laptop",
@@ -138,7 +138,7 @@ async fn ceremonies_are_single_use_and_key_removal_fences_sessions() {
         &pool,
         user,
         generation,
-        &session,
+        &token,
         credential_id.as_bytes(),
         &state,
         "Duplicate"
@@ -280,7 +280,7 @@ async fn ceremonies_are_single_use_and_key_removal_fences_sessions() {
             .unwrap(),
     );
     assert_eq!(
-        remove(&pool, user, generation, &session, id).await.unwrap(),
+        remove(&pool, user, generation, &token, id).await.unwrap(),
         Some(generation + 1)
     );
     assert!(credentials(&pool, user).await.unwrap().is_empty());

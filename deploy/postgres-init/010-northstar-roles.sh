@@ -212,6 +212,30 @@ SELECT pg_catalog.format('ALTER ROLE %I RESET ALL',role_name)
  ORDER BY role_name
 \gexec
 
+-- The runtime sends API session bearers to PostgreSQL as statement
+-- parameters (migrations 0236-0238). Statement logging such as
+-- log_min_duration_statement or log_statement writes bound parameters in
+-- full by default, so the runtime role logs none. Only a superuser can set
+-- log_parameter_max_length; a control role that cannot leaves the runtime
+-- role without settings and warns, and the operator then keeps statement
+-- logging off or sets both parameters (docs/PRODUCTION_OPERATIONS.md).
+SET LOCAL northstar.runtime_role TO :'runtime_role';
+DO $northstar_runtime_parameter_logging$
+DECLARE
+  runtime_role pg_catalog.text :=
+    pg_catalog.current_setting('northstar.runtime_role');
+BEGIN
+  EXECUTE pg_catalog.format(
+    'ALTER ROLE %I SET log_parameter_max_length = 0', runtime_role);
+  EXECUTE pg_catalog.format(
+    'ALTER ROLE %I SET log_parameter_max_length_on_error = 0', runtime_role);
+EXCEPTION WHEN insufficient_privilege THEN
+  RAISE WARNING 'could not set log_parameter_max_length and log_parameter_max_length_on_error to 0 for role %: %',
+    runtime_role, SQLERRM
+    USING HINT = 'Keep statement logging off for this role, or have a superuser run ALTER ROLE ... SET for both parameters; see docs/PRODUCTION_OPERATIONS.md.';
+END;
+$northstar_runtime_parameter_logging$;
+
 SELECT pg_catalog.format('REVOKE %I FROM %I CASCADE', granted.rolname, member.rolname)
   FROM pg_catalog.pg_auth_members AS membership
   JOIN pg_catalog.pg_roles AS granted ON granted.oid = membership.roleid

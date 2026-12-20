@@ -3691,6 +3691,16 @@ S85 接著 S84 處理其餘由 REST 管理 API 進入的 capability，並把 5 �
 | --- | --- |
 | WP-972 | migration 0237：刪除並重建 `northstar_invitation_create`、`northstar_invitation_revoke`、`northstar_abuse_moderation_update`、`northstar_admin_runtime_setting_set`、`northstar_api_operation_reconcile`、`northstar_api_operation_target_reconcile`、`northstar_user_set_status_api`、`northstar_user_revoke_compromised_credentials_api`、`northstar_upload_retry_dead_letter`。前六個加上尾端 bearer 參數並呼叫 0236 的 `northstar_api_session_bind_actor`；後三個原本比對 bearer 的 SHA-256 摘要（runtime 讀得到 `api_sessions.token_hash`），改為在同一位置收 bearer 並在函式內雜湊，原本的 users → api_sessions 列鎖不變，格式不符的 bearer 視為未授權。函式本體除了 session 檢查不變。capability manifest 把 `northstar_personal_archive_lock_table_share`、`northstar_offline_messages_lock_table_share`、`northstar_audit_log_lock_table_share`、`northstar_muc_archive_lock_table_share`、`northstar_abuse_report_evidence_lock_table_share` 改為 `private`，精確 grant reconciliation 收回 runtime 的 `EXECUTE`。Rust 呼叫端傳入 `ApiReadAuthority.session_token`；db-it 對九個 capability 測試偽 bearer、儲存的摘要、他人的 bearer、過期 session、成員與停用的管理員，並測試兩種綁定方式與並發登出 |
 
+### 5.82 S86 盤點：帳號擁有者 actor 綁定（migration 0238）
+
+S86 接著 S85 處理帳號擁有者自己的 REST 操作，並處理 bearer 以 SQL 參數送進資料庫後的語句日誌風險。使用者授權由 Claude（雲端工作階段）盤點並直接推送 dev。
+
+盤點以 runtime 分區中本體引用 `api_sessions` 的 definer 為範圍：仍以摘要授權、runtime 可執行的只剩這十個帳號擁有者 capability。`northstar_api_session_logout` 保留摘要（只結束 session，runtime 本來就能以 `northstar_api_session_revoke_account` 結束某帳號的全部 session）；`northstar_user_change_password_stream` 走 C2S，沒有 bearer；TLS 重載、緊急斷線與註冊開關屬於 `command` 工作負載；`northstar_upload_delete_owned` 屬於 `storage`。本片之後，由 REST 進入的 capability 都要求呼叫端自己的 bearer；XEP-0133、C2S 與工作器的 actor 仍由呼叫端提供，見 `ARCH-DB-ROLE`。
+
+| WP | 內容 |
+| --- | --- |
+| WP-973 | migration 0238：刪除並重建 `northstar_user_change_password_api`、`northstar_user_consume_recovery_generation`、`northstar_passkey_challenge`、`northstar_passkey_register`、`northstar_passkey_remove`、`northstar_api_session_hold`、`northstar_omemo_recovery_prepare`、`northstar_omemo_recovery_seal`、`northstar_omemo_recovery_consume`、`northstar_omemo_recovery_revoke`，在原本收摘要的位置改收 bearer（64 個英數字元，否則回原本的拒絕值），在函式內以 SHA-256 雜湊；列鎖與鎖順序不變，passkey 登入挑戰仍不帶 bearer，註冊挑戰仍儲存摘要供 `northstar_passkey_consume` 比對。Rust 的 `hold_api_session`、改密、passkey 與 OMEMO 復原改傳 bearer，`PasskeyCeremony::Registration` 改帶 bearer（Debug 不輸出）。角色授權腳本與初始化腳本在 `RESET ALL` 後為 runtime 角色設 `log_parameter_max_length=0`、`log_parameter_max_length_on_error=0`，權限不足（控制角色不是 superuser）時改為 `WARNING`；runtime 啟動的目錄 attestation、角色稽核與授權前置檢查接受 runtime 角色恰好帶這兩項或沒有設定。角色 CI 驗證 runtime 連線的兩個值為 0、runtime 不能自行調高，並以非 superuser 的控制角色執行同一段設定確認只發警告、不留部分設定。db-it 新增 `operations::owner_session_binding` 兩個測試：十個 capability 對偽 bearer、寫成 bearer 的摘要、截短的 bearer、他人的 bearer、交叉帳號、過期 session 與停用帳號都拒絕，本人的 bearer 都通過；三個 capability 與並發登出互相等待或被拒 |
+
 ## 6. 委派與驗收協議
 
 角色：**架構負責人**撰寫 WP 規格、執行全部驗證並審閱差異；**程式修改**由 Antigravity CLI（`agy`）執行，S8–S13 改由 Codex CLI 執行（第 8 點），S14 起回到 agy（第 9 點），S31 的 WP-483 起 agy 額度用盡，再改由 Codex CLI 執行（第 10 點）。
@@ -4912,3 +4922,4 @@ Stage 證據仍綁定其原提交。
 | WP-970 | 完成：XML 構造的審計範圍（`ARCH-XML`）：盤點、遷移、門禁擴大與專用序列化器測試 | 見 5.79 |
 | WP-971 | 完成：管理員 actor 綁定第一片（migration 0236） | 見 5.80 |
 | WP-972 | 完成：管理員 actor 綁定第二片（migration 0237） | 見 5.81 |
+| WP-973 | 完成：帳號擁有者 actor 綁定與 runtime 角色的參數記錄限制（migration 0238） | 見 5.82 |

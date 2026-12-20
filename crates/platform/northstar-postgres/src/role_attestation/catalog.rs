@@ -165,7 +165,22 @@ pub(super) async fn attest_database_capability_catalog(pool: &PgPool) -> Result<
                     AND rolconnlimit=connection_limit
                     AND rolvaliduntil IS NOT DISTINCT FROM
                         'infinity'::pg_catalog.timestamptz
-                    AND rolconfig IS NULL
+                    AND (
+                      rolconfig IS NULL
+                      -- The runtime role may keep bound parameters, among
+                      -- them API bearers, out of statement logs.
+                      OR (
+                        role_name='northstar_runtime'
+                        AND rolconfig @> ARRAY[
+                          'log_parameter_max_length=0',
+                          'log_parameter_max_length_on_error=0'
+                        ]::pg_catalog.text[]
+                        AND rolconfig <@ ARRAY[
+                          'log_parameter_max_length=0',
+                          'log_parameter_max_length_on_error=0'
+                        ]::pg_catalog.text[]
+                      )
+                    )
                   ) FROM workload_role)
              AND (SELECT pg_catalog.count(*)=1 FROM namespace)
              AND (SELECT datdba=(SELECT oid FROM migrator) FROM application_database)

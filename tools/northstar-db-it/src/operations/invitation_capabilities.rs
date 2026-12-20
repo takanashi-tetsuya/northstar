@@ -34,6 +34,9 @@ async fn accounts(pool: &PgPool, prefix: &str) -> Accounts {
         .execute(pool)
         .await
         .unwrap();
+        // Migration 0237: every account holds a live API session, so the
+        // refusals below are about the actor, not a missing bearer.
+        crate::support::issue_fixture_session(pool, id).await;
     }
     accounts
 }
@@ -64,17 +67,20 @@ async fn create<'e, E: sqlx::PgExecutor<'e>>(
     expires_in_hours: Option<i32>,
     request_id: Option<Uuid>,
 ) -> bool {
-    sqlx::query_scalar("SELECT northstar_invitation_create($1,$2,$3,$4,$5,$6,$7)")
-        .bind(actor)
-        .bind(id)
-        .bind(token_hash)
-        .bind(label)
-        .bind(max_uses)
-        .bind(expires_in_hours)
-        .bind(request_id)
-        .fetch_one(executor)
-        .await
-        .unwrap()
+    sqlx::query_scalar(
+        "SELECT northstar_invitation_create($1,$2,$3,$4,$5,$6,$7,
+         repeat(replace($1::text,'-',''),2))",
+    )
+    .bind(actor)
+    .bind(id)
+    .bind(token_hash)
+    .bind(label)
+    .bind(max_uses)
+    .bind(expires_in_hours)
+    .bind(request_id)
+    .fetch_one(executor)
+    .await
+    .unwrap()
 }
 
 async fn revoke<'e, E: sqlx::PgExecutor<'e>>(
@@ -83,13 +89,15 @@ async fn revoke<'e, E: sqlx::PgExecutor<'e>>(
     id: Uuid,
     request_id: Option<Uuid>,
 ) -> Option<String> {
-    sqlx::query_scalar("SELECT northstar_invitation_revoke($1,$2,$3)")
-        .bind(actor)
-        .bind(id)
-        .bind(request_id)
-        .fetch_one(executor)
-        .await
-        .unwrap()
+    sqlx::query_scalar(
+        "SELECT northstar_invitation_revoke($1,$2,$3,repeat(replace($1::text,'-',''),2))",
+    )
+    .bind(actor)
+    .bind(id)
+    .bind(request_id)
+    .fetch_one(executor)
+    .await
+    .unwrap()
 }
 
 async fn hold_active<'e, E: sqlx::PgExecutor<'e>>(executor: E, id: Uuid) -> bool {

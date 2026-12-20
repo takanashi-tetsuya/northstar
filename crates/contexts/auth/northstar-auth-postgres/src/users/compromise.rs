@@ -36,7 +36,7 @@ pub async fn revoke_compromised_credentials_admin_in_tx(
         sqlx::query_scalar("SELECT northstar_user_revoke_compromised_credentials_api($1,$2,$3,$4)")
             .bind(actor_id)
             .bind(actor_generation)
-            .bind(auth::token_hash(presented_session))
+            .bind(presented_session)
             .bind(target_id)
             .fetch_one(&mut **tx)
             .await

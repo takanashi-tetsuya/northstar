@@ -734,6 +734,16 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   session until commit, so arbitrary runtime SQL can no longer act in an
   administrator's name with only their id. The previous actor-only database
   signatures are dropped. Upgrade every node together.
+- Bind the remaining REST administrator database capabilities to the caller's
+  own API session bearer (migration 0237). Creating and revoking an
+  invitation, moderating a report or appeal, setting island mode and manually
+  reconciling an operation or target now need the administrator's live
+  bearer too. Changing an account's status, revoking a compromised account's
+  credentials and retrying an upload dead letter compared the session's
+  digest, which the runtime can read; they now take the bearer and hash it in
+  the database. The five administrator SHARE barriers that only other
+  capabilities call are no longer granted to the runtime. Upgrade every node
+  together.
 - Move the MIX delivery queue (events, recipient sequences, the capacity
   ledger, dead letters and remote-node hand-off fences) behind database
   capabilities (migration 0230). The outbox limits are checked under the same

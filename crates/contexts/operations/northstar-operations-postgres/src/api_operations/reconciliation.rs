@@ -54,10 +54,11 @@ pub async fn reconcile_indeterminate_target_in_tx(
         input.evidence_note,
     )?;
     // Migration 0216: the capability re-checks the enabled administrator
-    // under `FOR SHARE`, locks the parent and resolves the target.
+    // under `FOR SHARE`, locks the parent and resolves the target. Migration
+    // 0237 also requires the administrator's own live API session bearer.
     let row = sqlx::query(
         "SELECT outcome,parent_id,parent_request_id
-         FROM northstar_api_operation_target_reconcile($1,$2,$3,$4,$5,$6)",
+         FROM northstar_api_operation_target_reconcile($1,$2,$3,$4,$5,$6,$7)",
     )
     .bind(target_id)
     .bind(input.reconciled_by)
@@ -69,6 +70,7 @@ pub async fn reconcile_indeterminate_target_in_tx(
     } else {
         input.error_code
     })
+    .bind(input.session_token)
     .fetch_optional(&mut **tx)
     .await?
     .context("invalid target reconciliation")?;
@@ -122,9 +124,10 @@ pub async fn reconcile_indeterminate_operation_in_tx(
     )?;
     // Migration 0216: the capability re-checks the enabled administrator
     // under `FOR SHARE`, locks the operation, checks its targets and
-    // resolves it.
+    // resolves it. Migration 0237 also requires the administrator's own live
+    // API session bearer.
     let outcome = sqlx::query_scalar::<_, Option<String>>(
-        "SELECT northstar_api_operation_reconcile($1,$2,$3,$4,$5,$6)",
+        "SELECT northstar_api_operation_reconcile($1,$2,$3,$4,$5,$6,$7)",
     )
     .bind(operation_id)
     .bind(input.reconciled_by)
@@ -136,6 +139,7 @@ pub async fn reconcile_indeterminate_operation_in_tx(
     } else {
         input.error_code
     })
+    .bind(input.session_token)
     .fetch_one(&mut **tx)
     .await?
     .context("invalid operation reconciliation")?;

@@ -322,6 +322,7 @@ impl AdminDispatchRepository for PostgresAdminDispatchRepository {
                 &mut tx,
                 admission.authority.user_id,
                 admission.authority.auth_generation,
+                admission.authority.session_token,
                 "island_mode",
                 enabled,
                 Some(lease.request_id),

@@ -897,7 +897,18 @@ async fn update_moderation_record(
             return Err(ModerationUpdateError::Unauthorized);
         }
     }
-    update_moderation_record_in_tx(&mut tx, kind, id, actor_id, status, resolution, None).await?;
+    let presented_session = api_authorization.map_or("", |(_, session)| session);
+    update_moderation_record_in_tx(
+        &mut tx,
+        kind,
+        id,
+        actor_id,
+        presented_session,
+        status,
+        resolution,
+        None,
+    )
+    .await?;
     tx.commit()
         .await
         .map_err(|error| ModerationUpdateError::Internal(error.into()))?;

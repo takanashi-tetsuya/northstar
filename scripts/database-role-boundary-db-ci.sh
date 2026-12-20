@@ -2366,7 +2366,7 @@ SELECT pg_catalog.count(*)=1
    )
    AND NOT pg_catalog.has_table_privilege('northstar_runtime','public.webauthn_credentials','DELETE')
   FROM pg_catalog.pg_proc routine
- WHERE routine.oid='public.northstar_user_revoke_compromised_credentials_api(uuid,int8,bytea,uuid)'::pg_catalog.regprocedure;
+ WHERE routine.oid='public.northstar_user_revoke_compromised_credentials_api(uuid,int8,text,uuid)'::pg_catalog.regprocedure;
 PSQL
 )
 [[ "$compromise_revocation_acl_ok" == 't' ]] \
@@ -2815,8 +2815,8 @@ SELECT pg_catalog.count(*)=3
    )
   FROM pg_catalog.pg_proc routine
  WHERE routine.oid IN (
-   'public.northstar_invitation_create(uuid,uuid,bytea,text,int4,int4,uuid)'::pg_catalog.regprocedure,
-   'public.northstar_invitation_revoke(uuid,uuid,uuid)'::pg_catalog.regprocedure,
+   'public.northstar_invitation_create(uuid,uuid,bytea,text,int4,int4,uuid,text)'::pg_catalog.regprocedure,
+   'public.northstar_invitation_revoke(uuid,uuid,uuid,text)'::pg_catalog.regprocedure,
    'public.northstar_invitation_hold_active(uuid)'::pg_catalog.regprocedure
  );
 PSQL
@@ -2842,21 +2842,22 @@ invitation_capability_bounds_ok=$(psql_as "$runtime_role" "$runtime_password" \
   --tuples-only --no-align <<'PSQL'
 SELECT NOT public.northstar_invitation_create(
          '00000000-0000-0000-0000-0000000e0001','00000000-0000-0000-0000-0000000e0002',
-         decode(repeat('25',31),'hex'),'bounded',1,1,NULL)
+         decode(repeat('25',31),'hex'),'bounded',1,1,NULL,repeat('R',64))
    AND NOT public.northstar_invitation_create(
          '00000000-0000-0000-0000-0000000e0001','00000000-0000-0000-0000-0000000e0002',
-         decode(repeat('25',32),'hex'),E'bad\nlabel',1,1,NULL)
+         decode(repeat('25',32),'hex'),E'bad\nlabel',1,1,NULL,repeat('R',64))
    AND NOT public.northstar_invitation_create(
          '00000000-0000-0000-0000-0000000e0001','00000000-0000-0000-0000-0000000e0002',
-         decode(repeat('25',32),'hex'),'bounded',0,1,NULL)
+         decode(repeat('25',32),'hex'),'bounded',0,1,NULL,repeat('R',64))
    AND NOT public.northstar_invitation_create(
          '00000000-0000-0000-0000-0000000e0001','00000000-0000-0000-0000-0000000e0002',
-         decode(repeat('25',32),'hex'),'bounded',1,8761,NULL)
+         decode(repeat('25',32),'hex'),'bounded',1,8761,NULL,repeat('R',64))
    AND NOT public.northstar_invitation_create(
          '00000000-0000-0000-0000-0000000e0001','00000000-0000-0000-0000-0000000e0002',
-         decode(repeat('25',32),'hex'),'bounded',1,1,NULL)
+         decode(repeat('25',32),'hex'),'bounded',1,1,NULL,repeat('R',64))
    AND public.northstar_invitation_revoke(
-         '00000000-0000-0000-0000-0000000e0001','00000000-0000-0000-0000-0000000e0002',NULL) IS NULL
+         '00000000-0000-0000-0000-0000000e0001','00000000-0000-0000-0000-0000000e0002',NULL,
+         repeat('R',64)) IS NULL
    AND NOT public.northstar_invitation_hold_active('00000000-0000-0000-0000-0000000e0002');
 PSQL
 )
@@ -5394,7 +5395,7 @@ SELECT public.northstar_api_session_create(
 PSQL
 )" == 't' ]] || fail 'runtime could not create a bearer through the 0174 capability'
 [[ "$(psql_as "$runtime_role" "$runtime_password" --tuples-only --no-align \
-  --command="SELECT public.northstar_user_set_status_api('00000000-0000-0000-0000-000000000013',0,decode(repeat('24',32),'hex'),'00000000-0000-0000-0000-000000000013',NULL,TRUE)")" == '-2' ]] \
+  --command="SELECT public.northstar_user_set_status_api('00000000-0000-0000-0000-000000000013',0,repeat('R',64),'00000000-0000-0000-0000-000000000013',NULL,TRUE)")" == '-2' ]] \
   || fail 'non-administrator promotion was not rejected by the command capability'
 [[ "$(control_psql --dbname="$database_name" --tuples-only --no-align \
   --command="SELECT NOT is_admin FROM public.users WHERE id='00000000-0000-0000-0000-000000000013'")" == 't' ]] \
@@ -5602,7 +5603,10 @@ SELECT pg_catalog.count(*)=5
      AND routine.provolatile='v'
      AND pg_catalog.pg_get_userbyid(routine.proowner)='northstar_migrator'
      AND routine.proconfig=ARRAY['search_path=pg_catalog, public, pg_temp']::pg_catalog.text[]
+     -- The three SHARE barriers have no runtime caller; the manifest keeps
+     -- them private (migration 0237's slice).
      AND pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
+         =(routine.proname NOT LIKE '%\_lock\_table\_share')
      AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
@@ -5610,6 +5614,7 @@ SELECT pg_catalog.count(*)=5
        SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
         WHERE acl.grantee=0 OR (acl.grantee<>routine.proowner AND NOT (
           pg_catalog.pg_get_userbyid(acl.grantee)='northstar_runtime'
+          AND routine.proname NOT LIKE '%\_lock\_table\_share'
           AND acl.privilege_type='EXECUTE' AND NOT acl.is_grantable
         ))
      ))
@@ -5631,7 +5636,12 @@ SELECT pg_catalog.count(*)=5
 PSQL
 )
 [[ "$message_tightening_acl_ok" == 't' ]] \
-  || fail '0201 capabilities are not runtime-only pinned definers, or the old identities survive'
+  || fail '0201 capabilities are not pinned definers with private barriers, or the old identities survive'
+for message_barrier in personal_archive offline_messages audit_log; do
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime direct $message_barrier SHARE barrier" \
+    "SELECT public.northstar_${message_barrier}_lock_table_share('00000000-0000-0000-0000-000000000012')"
+done
 expect_insufficient_privilege "$runtime_role" "$runtime_password" \
   'runtime raw personal display overlay insertion' \
   "INSERT INTO public.personal_archive_display_changes(archive_id) SELECT '00000000-0000-4000-8000-000000000201'::uuid WHERE false"
@@ -5670,14 +5680,10 @@ PSQL
 admin_only_denied_ok=$(psql_as "$runtime_role" "$runtime_password" \
   --quiet --tuples-only --no-align <<'PSQL'
 BEGIN;
-SELECT public.northstar_personal_archive_lock_table_share('00000000-0000-0000-0000-000000000013') IS FALSE;
-SELECT public.northstar_offline_messages_lock_table_share('00000000-0000-0000-0000-000000000013') IS FALSE;
-SELECT public.northstar_audit_log_lock_table_share('00000000-0000-0000-0000-000000000013') IS FALSE;
 SELECT authorized IS FALSE AND removed=0
   FROM public.northstar_offline_messages_clear('00000000-0000-0000-0000-000000000013',repeat('R',64));
-SELECT public.northstar_audit_log_lock_table_share(NULL) IS NULL
-   AND (SELECT authorized IS NULL AND removed IS NULL
-          FROM public.northstar_offline_messages_clear(NULL,repeat('R',64)));
+SELECT authorized IS NULL AND removed IS NULL
+  FROM public.northstar_offline_messages_clear(NULL,repeat('R',64));
 SELECT NOT EXISTS (
          SELECT 1 FROM pg_catalog.pg_locks lock
           WHERE lock.pid=pg_catalog.pg_backend_pid() AND lock.locktype='relation'
@@ -5690,22 +5696,10 @@ SELECT NOT EXISTS (
 ROLLBACK;
 PSQL
 )
-[[ "$admin_only_denied_ok" == $'t\nt\nt\nt\nt\nt' ]] \
+[[ "$admin_only_denied_ok" == $'t\nt\nt' ]] \
   || fail '0201 a non-administrator took an administrator-only barrier or cleared the queue'
 admin_only_allowed_ok=$(psql_as "$runtime_role" "$runtime_password" \
   --quiet --tuples-only --no-align <<'PSQL'
-BEGIN;
-SELECT public.northstar_personal_archive_lock_table_share('00000000-0000-0000-0000-000000000012');
-SELECT public.northstar_offline_messages_lock_table_share('00000000-0000-0000-0000-000000000012');
-SELECT public.northstar_audit_log_lock_table_share('00000000-0000-0000-0000-000000000012');
-SELECT pg_catalog.count(DISTINCT lock.relation)=3
-  FROM pg_catalog.pg_locks lock
- WHERE lock.pid=pg_catalog.pg_backend_pid() AND lock.locktype='relation'
-   AND lock.mode='ShareLock' AND lock.granted
-   AND lock.relation IN ('public.message_archive'::pg_catalog.regclass,
-                         'public.offline_messages'::pg_catalog.regclass,
-                         'public.audit_log'::pg_catalog.regclass);
-ROLLBACK;
 BEGIN;
 SELECT authorized AND removed>=1
   FROM public.northstar_offline_messages_clear('00000000-0000-0000-0000-000000000012',repeat('R',64));
@@ -5714,7 +5708,7 @@ SELECT NOT EXISTS (SELECT 1 FROM public.offline_messages
 ROLLBACK;
 PSQL
 )
-[[ "$admin_only_allowed_ok" == $'t\nt\nt\nt\nt\nt' ]] \
+[[ "$admin_only_allowed_ok" == $'t\nt' ]] \
   || fail '0201 an enabled administrator could not take the barriers or clear the queue'
 display_capability_ok=$(psql_as "$runtime_role" "$runtime_password" \
   --quiet --tuples-only --no-align <<'PSQL'
@@ -5752,8 +5746,10 @@ SELECT pg_catalog.count(*)=40
      AND pg_catalog.pg_get_userbyid(routine.proowner)='northstar_migrator'
      AND routine.proconfig=ARRAY['search_path=pg_catalog, public, pg_temp']::pg_catalog.text[]
      AND (routine.provolatile='v')=(routine.proname<>'northstar_muc_origin_digest')
+     -- The archive SHARE barrier has no runtime caller and is private too.
      AND pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
-         =(routine.proname<>'northstar_muc_origin_digest')
+         =(routine.proname NOT IN ('northstar_muc_origin_digest',
+                                   'northstar_muc_archive_lock_table_share'))
      AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
@@ -5762,7 +5758,8 @@ SELECT pg_catalog.count(*)=40
         WHERE acl.grantee=0 OR (acl.grantee<>routine.proowner AND NOT (
           pg_catalog.pg_get_userbyid(acl.grantee)='northstar_runtime'
           AND acl.privilege_type='EXECUTE' AND NOT acl.is_grantable
-          AND routine.proname<>'northstar_muc_origin_digest'
+          AND routine.proname NOT IN ('northstar_muc_origin_digest',
+                                      'northstar_muc_archive_lock_table_share')
         ))
      ))
    AND (SELECT pg_catalog.bool_and(
@@ -5873,8 +5870,6 @@ SELECT public.northstar_muc_message_store_discussion('00000000-0000-4000-8000-00
          'ci','<message/>',FALSE,'admin@ci.northstar.invalid');
 SELECT public.northstar_muc_archive_expire_before('infinity',10000) IS NOT NULL;
 SELECT EXISTS (SELECT 1 FROM public.muc_messages WHERE id='00000000-0000-4000-8000-00000000202d');
-SELECT public.northstar_muc_archive_lock_table_share('00000000-0000-0000-0000-000000000013') IS FALSE
-   AND public.northstar_muc_archive_lock_table_share(NULL) IS NULL;
 SELECT NOT EXISTS (
          SELECT 1 FROM pg_catalog.pg_locks lock
           WHERE lock.pid=pg_catalog.pg_backend_pid() AND lock.locktype='relation'
@@ -5892,17 +5887,9 @@ SELECT localpart='ci-0202-room' FROM public.northstar_muc_room_destroy(
 SELECT destroyed_at IS NOT NULL FROM public.muc_rooms
  WHERE id='00000000-0000-4000-8000-00000000202a';
 ROLLBACK;
-BEGIN;
-SELECT public.northstar_muc_archive_lock_table_share('00000000-0000-0000-0000-000000000012');
-SELECT EXISTS (
-         SELECT 1 FROM pg_catalog.pg_locks lock
-          WHERE lock.pid=pg_catalog.pg_backend_pid() AND lock.locktype='relation'
-            AND lock.mode='ShareLock' AND lock.granted
-            AND lock.relation='public.muc_messages'::pg_catalog.regclass);
-ROLLBACK;
 PSQL
 )
-[[ "$muc_capability_walk_ok" == $'t\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt' ]] \
+[[ "$muc_capability_walk_ok" == $'t\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt' ]] \
   || fail "0202 runtime MUC capabilities misbehaved: $muc_capability_walk_ok"
 
 # Migration 0203: runtime keeps SELECT on the cluster MUC operation journal,
@@ -6394,7 +6381,8 @@ SELECT pg_catalog.count(*)=11
      AND pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
          = (routine.proname NOT IN ('northstar_abuse_moderation_purge_eligible',
                                     'northstar_abuse_report_identity_lock',
-                                    'northstar_abuse_report_identity_rewrite'))
+                                    'northstar_abuse_report_identity_rewrite',
+                                    'northstar_abuse_report_evidence_lock_table_share'))
      AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
      AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
@@ -6415,7 +6403,7 @@ SELECT pg_catalog.count(*)=11
  WHERE routine.oid IN (
    'public.northstar_abuse_report_create(uuid,uuid,text,text,text,uuid[],text[],text[],uuid)'::pg_catalog.regprocedure,
    'public.northstar_abuse_appeal_create(uuid,uuid,uuid,text,uuid)'::pg_catalog.regprocedure,
-   'public.northstar_abuse_moderation_update(text,uuid,uuid,text,text,uuid)'::pg_catalog.regprocedure,
+   'public.northstar_abuse_moderation_update(text,uuid,uuid,text,text,uuid,text)'::pg_catalog.regprocedure,
    'public.northstar_abuse_moderation_purge_eligible(uuid,int8)'::pg_catalog.regprocedure,
    'public.northstar_abuse_moderation_purge_candidates(int8,int8)'::pg_catalog.regprocedure,
    'public.northstar_abuse_moderation_purge_delete(int8,uuid[])'::pg_catalog.regprocedure,
@@ -6454,6 +6442,9 @@ expect_insufficient_privilege "$runtime_role" "$runtime_password" \
   'runtime abuse report identity rewrite' \
   "SELECT public.northstar_abuse_report_identity_rewrite('{}','{}','{}','{}')"
 expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime abuse report evidence SHARE barrier' \
+  "SELECT public.northstar_abuse_report_evidence_lock_table_share('00000000-0000-0000-0000-000000000012')"
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
   'runtime abuse moderation purge predicate' \
   "SELECT public.northstar_abuse_moderation_purge_eligible('00000000-0000-0000-0000-000000000208',0)"
 abuse_report_walk_ok=$(psql_as "$runtime_role" "$runtime_password" \
@@ -6463,8 +6454,8 @@ SELECT public.northstar_abuse_report_create('00000000-0000-0000-0000-00000000001
    AND public.northstar_abuse_report_create('00000000-0000-0000-0000-000000000012','00000000-0000-0000-0000-000000000208','peer@ci.northstar.invalid','bogus','',ARRAY['00000000-0000-0000-0000-000000000209']::uuid[],ARRAY['peer@ci.northstar.invalid/ci'],ARRAY['body'],NULL) IS NULL;
 SELECT public.northstar_abuse_appeal_create('00000000-0000-0000-0000-000000000208','00000000-0000-0000-0000-000000000012','00000000-0000-0000-0000-000000000210','A reason that is long enough.',NULL) IS FALSE
    AND public.northstar_abuse_appeal_create('00000000-0000-0000-0000-000000000208','00000000-0000-0000-0000-000000000012','00000000-0000-0000-0000-000000000210','short',NULL) IS NULL;
-SELECT (SELECT outcome FROM public.northstar_abuse_moderation_update('report','00000000-0000-0000-0000-000000000208','00000000-0000-0000-0000-000000000012','reviewing','',NULL))='not_found'
-   AND NOT EXISTS (SELECT 1 FROM public.northstar_abuse_moderation_update('report','00000000-0000-0000-0000-000000000208','00000000-0000-0000-0000-000000000211','reviewing','',NULL));
+SELECT (SELECT outcome FROM public.northstar_abuse_moderation_update('report','00000000-0000-0000-0000-000000000208','00000000-0000-0000-0000-000000000012','reviewing','',NULL,repeat('R',64)))='not_found'
+   AND NOT EXISTS (SELECT 1 FROM public.northstar_abuse_moderation_update('report','00000000-0000-0000-0000-000000000208','00000000-0000-0000-0000-000000000211','reviewing','',NULL,repeat('R',64)));
 SELECT pg_catalog.count(*)=1 FROM public.audit_log
  WHERE action='admin.report.update' AND target='00000000-0000-0000-0000-000000000208'
    AND details->>'outcome'='not_found';
@@ -6473,17 +6464,11 @@ SELECT public.northstar_abuse_moderation_purge_delete(0,ARRAY[]::uuid[])=0
    AND (SELECT pg_catalog.count(*) FROM public.northstar_abuse_moderation_purge_candidates(-1,1))=0;
 SELECT pg_catalog.count(*)>=0 FROM public.northstar_abuse_moderation_purge_candidates(0,1);
 SELECT (SELECT pg_catalog.count(*) FROM public.northstar_abuse_report_evidence_lock_record('00000000-0000-0000-0000-000000000209'))=0
-   AND (SELECT pg_catalog.count(*) FROM public.northstar_abuse_report_key_share('00000000-0000-0000-0000-000000000208'))=0
-   AND public.northstar_abuse_report_evidence_lock_table_share('00000000-0000-0000-0000-000000000211') IS FALSE
-   AND public.northstar_abuse_report_evidence_lock_table_share(NULL) IS NULL;
-SELECT public.northstar_abuse_report_evidence_lock_table_share('00000000-0000-0000-0000-000000000012');
-SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_locks
-                WHERE pid=pg_catalog.pg_backend_pid() AND mode='ShareLock' AND granted
-                  AND relation='public.abuse_report_evidence'::pg_catalog.regclass);
+   AND (SELECT pg_catalog.count(*) FROM public.northstar_abuse_report_key_share('00000000-0000-0000-0000-000000000208'))=0;
 ROLLBACK;
 PSQL
 )
-[[ "$abuse_report_walk_ok" == $'t\nt\nt\nt\nt\nt\nt\nt\nt' ]] \
+[[ "$abuse_report_walk_ok" == $'t\nt\nt\nt\nt\nt\nt' ]] \
   || fail "0208 runtime abuse report capabilities misbehaved: $abuse_report_walk_ok"
 # Migration 0209: runtime keeps SELECT on user_retention_policies, legal_holds
 # and the six legal hold target tables and writes them only through two
@@ -6830,6 +6815,88 @@ PSQL
 [[ "$admin_session_binding_walk_ok" == $'t\nt\nt\nt\nt\nt' ]] \
   || fail '0236 a capability acted without the administrator'"'"'s own live API session bearer'
 
+# Migration 0237: the remaining REST administrator capabilities take the
+# caller's API session bearer, through the 0236 helper or, for the three that
+# compared the session digest, by hashing it themselves. Runtime executes the
+# nine new identities; the old ones are gone. Every probe runs as runtime
+# inside BEGIN ... ROLLBACK.
+admin_session_binding_rest_acl_ok=$(control_psql --dbname="$database_name" \
+  --tuples-only --no-align <<'PSQL'
+SELECT pg_catalog.count(*)=9
+   AND pg_catalog.bool_and(
+     routine.prosecdef
+     AND pg_catalog.pg_get_userbyid(routine.proowner)='northstar_migrator'
+     AND routine.proconfig=ARRAY['search_path=pg_catalog, public, pg_temp']::pg_catalog.text[]
+     AND routine.provolatile='v'
+     AND pg_catalog.has_function_privilege('northstar_runtime',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_storage',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_commands',routine.oid,'EXECUTE')
+     AND NOT pg_catalog.has_function_privilege('northstar_backup',routine.oid,'EXECUTE')
+     AND NOT EXISTS (
+       SELECT 1 FROM pg_catalog.aclexplode(routine.proacl) acl
+        WHERE acl.grantee=0 OR (acl.grantee<>routine.proowner AND NOT (
+          pg_catalog.pg_get_userbyid(acl.grantee)='northstar_runtime'
+          AND acl.privilege_type='EXECUTE' AND NOT acl.is_grantable
+        ))
+     ))
+   AND pg_catalog.to_regprocedure('public.northstar_invitation_create(uuid,uuid,bytea,text,int4,int4,uuid)') IS NULL
+   AND pg_catalog.to_regprocedure('public.northstar_invitation_revoke(uuid,uuid,uuid)') IS NULL
+   AND pg_catalog.to_regprocedure('public.northstar_abuse_moderation_update(text,uuid,uuid,text,text,uuid)') IS NULL
+   AND pg_catalog.to_regprocedure('public.northstar_admin_runtime_setting_set(uuid,int8,text,bool,uuid,text)') IS NULL
+   AND pg_catalog.to_regprocedure('public.northstar_api_operation_reconcile(uuid,uuid,int8,bool,jsonb,text)') IS NULL
+   AND pg_catalog.to_regprocedure('public.northstar_api_operation_target_reconcile(uuid,uuid,int8,bool,jsonb,text)') IS NULL
+   AND pg_catalog.to_regprocedure('public.northstar_user_set_status_api(uuid,int8,bytea,uuid,bool,bool)') IS NULL
+   AND pg_catalog.to_regprocedure('public.northstar_user_revoke_compromised_credentials_api(uuid,int8,bytea,uuid)') IS NULL
+   AND pg_catalog.to_regprocedure('public.northstar_upload_retry_dead_letter(uuid,int8,bytea,text,int8,uuid,uuid)') IS NULL
+  FROM pg_catalog.pg_proc routine
+ WHERE routine.oid IN (
+   'public.northstar_invitation_create(uuid,uuid,bytea,text,int4,int4,uuid,text)'::pg_catalog.regprocedure,
+   'public.northstar_invitation_revoke(uuid,uuid,uuid,text)'::pg_catalog.regprocedure,
+   'public.northstar_abuse_moderation_update(text,uuid,uuid,text,text,uuid,text)'::pg_catalog.regprocedure,
+   'public.northstar_admin_runtime_setting_set(uuid,int8,text,bool,uuid,text,text)'::pg_catalog.regprocedure,
+   'public.northstar_api_operation_reconcile(uuid,uuid,int8,bool,jsonb,text,text)'::pg_catalog.regprocedure,
+   'public.northstar_api_operation_target_reconcile(uuid,uuid,int8,bool,jsonb,text,text)'::pg_catalog.regprocedure,
+   'public.northstar_user_set_status_api(uuid,int8,text,uuid,bool,bool)'::pg_catalog.regprocedure,
+   'public.northstar_user_revoke_compromised_credentials_api(uuid,int8,text,uuid)'::pg_catalog.regprocedure,
+   'public.northstar_upload_retry_dead_letter(uuid,int8,text,text,int8,uuid,uuid)'::pg_catalog.regprocedure);
+PSQL
+)
+[[ "$admin_session_binding_rest_acl_ok" == 't' ]] \
+  || fail '0237 bearer-bound capabilities are not runtime-only pinned definers, or an old identity survives'
+# The administrator's id with a made-up bearer or with the digest the runtime
+# can read acts for no one; the real bearer does.
+admin_session_binding_rest_walk_ok=$(psql_as "$runtime_role" "$runtime_password" \
+  --quiet --tuples-only --no-align <<'PSQL'
+BEGIN;
+SELECT NOT public.northstar_invitation_create('00000000-0000-0000-0000-000000000012','00000000-0000-0000-0000-0000000e0237',
+         decode(repeat('37',32),'hex'),'binding',1,1,NULL,repeat('A',64))
+   AND NOT public.northstar_invitation_create('00000000-0000-0000-0000-000000000012','00000000-0000-0000-0000-0000000e0237',
+         decode(repeat('37',32),'hex'),'binding',1,1,NULL,(SELECT pg_catalog.encode(session.token_hash,'hex') FROM public.api_sessions session WHERE session.id='00000000-0000-0000-0000-000000000236'))
+   AND public.northstar_invitation_create('00000000-0000-0000-0000-000000000012','00000000-0000-0000-0000-0000000e0237',
+         decode(repeat('37',32),'hex'),'binding',1,1,NULL,repeat('R',64));
+SELECT public.northstar_invitation_revoke('00000000-0000-0000-0000-000000000012','00000000-0000-0000-0000-0000000e0237',NULL,repeat('A',64)) IS NULL
+   AND public.northstar_invitation_revoke('00000000-0000-0000-0000-000000000012','00000000-0000-0000-0000-0000000e0237',NULL,repeat('R',64))='revoked';
+SELECT NOT EXISTS (SELECT 1 FROM public.northstar_abuse_moderation_update(
+         'report','00000000-0000-0000-0000-000000000237','00000000-0000-0000-0000-000000000012','reviewing','',NULL,(SELECT pg_catalog.encode(session.token_hash,'hex') FROM public.api_sessions session WHERE session.id='00000000-0000-0000-0000-000000000236')))
+   AND (SELECT outcome FROM public.northstar_abuse_moderation_update(
+         'report','00000000-0000-0000-0000-000000000237','00000000-0000-0000-0000-000000000012','reviewing','',NULL,repeat('R',64)))='not_found';
+SELECT public.northstar_admin_runtime_setting_set('00000000-0000-0000-0000-000000000012',(SELECT auth_generation FROM public.users WHERE id='00000000-0000-0000-0000-000000000012'),'island_mode',FALSE,NULL,'rest',repeat('A',64)) IS FALSE
+   AND public.northstar_admin_runtime_setting_set('00000000-0000-0000-0000-000000000012',(SELECT auth_generation FROM public.users WHERE id='00000000-0000-0000-0000-000000000012'),'island_mode',FALSE,NULL,'rest',repeat('R',64));
+SELECT public.northstar_user_set_status_api('00000000-0000-0000-0000-000000000012',(SELECT auth_generation FROM public.users WHERE id='00000000-0000-0000-0000-000000000012'),(SELECT pg_catalog.encode(session.token_hash,'hex') FROM public.api_sessions session WHERE session.id='00000000-0000-0000-0000-000000000236'),'00000000-0000-0000-0000-000000000013',FALSE,NULL)=-2
+   AND public.northstar_user_set_status_api('00000000-0000-0000-0000-000000000012',(SELECT auth_generation FROM public.users WHERE id='00000000-0000-0000-0000-000000000012'),repeat('R',64),'00000000-0000-0000-0000-000000000013',FALSE,NULL)>=0;
+SELECT public.northstar_upload_retry_dead_letter('00000000-0000-0000-0000-000000000012',(SELECT auth_generation FROM public.users WHERE id='00000000-0000-0000-0000-000000000012'),(SELECT pg_catalog.encode(session.token_hash,'hex') FROM public.api_sessions session WHERE session.id='00000000-0000-0000-0000-000000000236'),'storage_job',9223372036854775807,NULL,gen_random_uuid())='unauthorized'
+   AND public.northstar_upload_retry_dead_letter('00000000-0000-0000-0000-000000000012',(SELECT auth_generation FROM public.users WHERE id='00000000-0000-0000-0000-000000000012'),repeat('R',64),'storage_job',9223372036854775807,NULL,gen_random_uuid())='unavailable';
+SELECT public.northstar_user_revoke_compromised_credentials_api('00000000-0000-0000-0000-000000000012',(SELECT auth_generation FROM public.users WHERE id='00000000-0000-0000-0000-000000000012'),repeat('A',64),'00000000-0000-0000-0000-000000000013')=-2
+   AND public.northstar_user_revoke_compromised_credentials_api('00000000-0000-0000-0000-000000000012',(SELECT auth_generation FROM public.users WHERE id='00000000-0000-0000-0000-000000000012'),repeat('R',64),'00000000-0000-0000-0000-000000000013')>=0;
+SELECT public.northstar_api_operation_reconcile(gen_random_uuid(),'00000000-0000-0000-0000-000000000012',(SELECT auth_generation FROM public.users WHERE id='00000000-0000-0000-0000-000000000012'),TRUE,NULL,NULL,repeat('R',64))='not_found'
+   AND EXISTS (SELECT 1 FROM public.northstar_api_operation_target_reconcile(
+         gen_random_uuid(),'00000000-0000-0000-0000-000000000012',(SELECT auth_generation FROM public.users WHERE id='00000000-0000-0000-0000-000000000012'),TRUE,NULL,NULL,repeat('R',64)) WHERE outcome='not_found');
+ROLLBACK;
+PSQL
+)
+[[ "$admin_session_binding_rest_walk_ok" == $'t\nt\nt\nt\nt\nt\nt\nt' ]] \
+  || fail "0237 a capability acted without the administrator's own live API session bearer: $admin_session_binding_rest_walk_ok"
+
 # Migration 0216: runtime keeps SELECT on api_operation_journal,
 # api_operation_kinds and api_operation_targets and enqueues, claims, leases,
 # finishes, cancels, expires and reconciles operations only through
@@ -6880,7 +6947,7 @@ SELECT pg_catalog.count(*)=27
    'public.northstar_api_operation_authorization_revoke(uuid)'::pg_catalog.regprocedure,
    'public.northstar_api_operations_reject_revoked(int8)'::pg_catalog.regprocedure,
    'public.northstar_api_operations_expire_exhausted(int8)'::pg_catalog.regprocedure,
-   'public.northstar_api_operation_reconcile(uuid,uuid,int8,bool,jsonb,text)'::pg_catalog.regprocedure,
+   'public.northstar_api_operation_reconcile(uuid,uuid,int8,bool,jsonb,text,text)'::pg_catalog.regprocedure,
    'public.northstar_api_operation_target_enqueue(uuid,text,int8,jsonb,int4,int8)'::pg_catalog.regprocedure,
    'public.northstar_api_operation_target_claim(uuid,uuid,int8)'::pg_catalog.regprocedure,
    'public.northstar_api_operation_target_parent_lock(uuid)'::pg_catalog.regprocedure,
@@ -6890,7 +6957,7 @@ SELECT pg_catalog.count(*)=27
    'public.northstar_api_operation_target_succeed(uuid,uuid,uuid,jsonb)'::pg_catalog.regprocedure,
    'public.northstar_api_operation_target_mark_indeterminate(uuid,uuid,uuid,uuid,uuid,uuid,text,jsonb)'::pg_catalog.regprocedure,
    'public.northstar_api_operation_target_cancel_acknowledge(uuid,uuid,uuid)'::pg_catalog.regprocedure,
-   'public.northstar_api_operation_target_reconcile(uuid,uuid,int8,bool,jsonb,text)'::pg_catalog.regprocedure);
+   'public.northstar_api_operation_target_reconcile(uuid,uuid,int8,bool,jsonb,text,text)'::pg_catalog.regprocedure);
 PSQL
 )
 [[ "$api_operation_acl_ok" == 't' ]] \
@@ -6949,9 +7016,9 @@ SELECT NOT EXISTS (SELECT 1 FROM public.northstar_api_operation_succeed(
    AND NOT EXISTS (SELECT 1 FROM public.northstar_api_operation_cancel_pending(
          gen_random_uuid(),gen_random_uuid()));
 SELECT public.northstar_api_operation_reconcile(
-         gen_random_uuid(),gen_random_uuid(),0,FALSE,NULL,NULL) IS NULL
+         gen_random_uuid(),gen_random_uuid(),0,FALSE,NULL,NULL,repeat('R',64)) IS NULL
    AND public.northstar_api_operation_reconcile(
-         gen_random_uuid(),gen_random_uuid(),0,TRUE,NULL,NULL)='not_found'
+         gen_random_uuid(),gen_random_uuid(),0,TRUE,NULL,NULL,repeat('R',64))='not_found'
    AND NOT EXISTS (SELECT 1 FROM public.northstar_api_operations_reject_revoked(0))
    AND NOT EXISTS (SELECT 1 FROM public.northstar_api_operations_expire_exhausted(1001))
    AND (SELECT pg_catalog.count(*) FROM public.northstar_api_operations_expire_exhausted(10)) >= 0;
@@ -6992,7 +7059,7 @@ SELECT pg_catalog.count(*)=2
   FROM pg_catalog.pg_proc routine
  WHERE routine.oid IN (
    'public.northstar_admin_runtime_settings_initialize(bool,bool,bool)'::pg_catalog.regprocedure,
-   'public.northstar_admin_runtime_setting_set(uuid,int8,text,bool,uuid,text)'::pg_catalog.regprocedure);
+   'public.northstar_admin_runtime_setting_set(uuid,int8,text,bool,uuid,text,text)'::pg_catalog.regprocedure);
 PSQL
 )
 [[ "$admin_runtime_setting_acl_ok" == 't' ]] \
@@ -7021,10 +7088,10 @@ done
 admin_runtime_setting_walk_ok=$(psql_as "$runtime_role" "$runtime_password" \
   --quiet --tuples-only --no-align <<'PSQL'
 BEGIN;
-SELECT public.northstar_admin_runtime_setting_set(NULL,0,'island_mode',TRUE,NULL,'rest') IS NULL
-   AND public.northstar_admin_runtime_setting_set(gen_random_uuid(),0,'maintenance',TRUE,NULL,'rest') IS NULL
-   AND public.northstar_admin_runtime_setting_set(gen_random_uuid(),0,'island_mode',TRUE,NULL,'cli') IS NULL;
-SELECT public.northstar_admin_runtime_setting_set(gen_random_uuid(),0,'island_mode',TRUE,NULL,'rest') IS FALSE;
+SELECT public.northstar_admin_runtime_setting_set(NULL,0,'island_mode',TRUE,NULL,'rest',repeat('R',64)) IS NULL
+   AND public.northstar_admin_runtime_setting_set(gen_random_uuid(),0,'maintenance',TRUE,NULL,'rest',repeat('R',64)) IS NULL
+   AND public.northstar_admin_runtime_setting_set(gen_random_uuid(),0,'island_mode',TRUE,NULL,'cli',repeat('R',64)) IS NULL;
+SELECT public.northstar_admin_runtime_setting_set(gen_random_uuid(),0,'island_mode',TRUE,NULL,'rest',repeat('R',64)) IS FALSE;
 SELECT public.northstar_admin_runtime_settings_initialize(NULL,FALSE,FALSE) IS NULL
    AND public.northstar_admin_runtime_settings_initialize(FALSE,TRUE,TRUE);
 ROLLBACK;

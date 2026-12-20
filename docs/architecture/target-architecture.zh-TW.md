@@ -320,6 +320,7 @@ S34 後（[工程結構藍圖](engineering-structure.zh-TW.md) 5.30）：`Server
 - S81 後（5.77）：MIX PAM 成員投影與其訂閱列只經 typed capability 寫入與加鎖，加入與離開在帳號容量鎖與每成員 advisory lock 下開始，完成與回滾只經帶有請求 id 的待處理 PAM 操作。
 - S82 後（5.78）：MIX PAM 操作日誌只經 typed capability 更新與加鎖，操作只在成員已解決後轉為 terminal，結果租約固定 90 秒，重試以已儲存次數計數；MIX 的表全部改經 capability。
 - S84 後（5.80）：由 REST 進入的十個管理員與擁有者 capability 要求呼叫端自己的 API session bearer，資料庫以 SHA-256 摘要找到並鎖住該 session 與 actor，只知道管理員 UUID 不再足以冒用。
+- S85 後（5.81）：其餘九個 REST 管理 capability 也要求呼叫端自己的 bearer，原本只比對摘要的三個改在函式內雜湊 bearer；沒有 runtime 呼叫端的 5 個管理員 `SHARE` 屏障改為私有，runtime 不能再以管理員 UUID 取得整表 `SHARE` 鎖。
 
 ## 5. 遷移順序
 
@@ -391,6 +392,7 @@ S34 後（[工程結構藍圖](engineering-structure.zh-TW.md) 5.30）：`Server
 | S81 資料庫角色分權：MIX 第五片之一（G） | 把 MIX PAM 成員投影與其訂閱列的寫入與加鎖讀取移到 typed capability，由函式檢查請求者就是帳號本身、在帳號容量鎖與每成員 advisory lock 下開始加入或離開、只經帶有請求 id 的待處理 PAM 操作完成或回滾、本機頻道成員複製參與者的暱稱與節點 | migration 0233 只新增函式，grant reconciliation 收回 runtime 對兩張表的寫入權限，全部節點一起升級；操作日誌的先前狀態、節點驗證與暱稱準備仍在 runtime |
 | S82 資料庫角色分權：MIX 第五片之二（G） | 把 MIX PAM 操作日誌的更新與加鎖讀取移到 typed capability，由函式要求成員已解決才轉為 terminal、過期限才進入對帳、固定 90 秒結果租約、以已儲存的重試次數計數並在第 20 次轉入死信 | migration 0234 只新增函式，grant reconciliation 收回 runtime 對此表的更新權限，全部節點一起升級；回應 XML 與摘要仍在 runtime |
 | S84 資料庫角色分權：管理員 actor 綁定第一片（G） | 把 legal hold、治理匯出、清空離線佇列與 MUC／帳號保存政策的 capability 綁定到呼叫端的 REST API session bearer，並行的登出、停用或撤除管理員會等待或使呼叫被拒 | migration 0236 刪除舊簽章並重建，grant reconciliation 授予新簽章，全部節點一起升級；其餘 REST capability 與 5 個 `SHARE` 屏障留待下一片，XEP-0133、C2S 與工作器的 actor 仍由呼叫端傳入 |
+| S85 資料庫角色分權：管理員 actor 綁定第二片（G） | 把邀請、審核、runtime 設定、手動對帳、帳號狀態、憑證撤銷與上傳死信重試的 capability 綁定到呼叫端的 REST API session bearer，5 個管理員 `SHARE` 屏障改為私有 | migration 0237 刪除舊簽章並重建，grant reconciliation 授予新簽章並收回屏障的 runtime 權限，全部節點一起升級；帳號擁有者的 REST 操作仍以摘要授權，XEP-0133、C2S 與工作器的 actor 仍由呼叫端傳入 |
 
 與其他計劃的關係：模組化執行計劃的 C1（PubSub）與 C2（MAM）是語義上的重構，在對應上下文搬進新 crate 後於新
 結構中進行；D1 由 S18 與 S30 吸收；R1–R3 不受影響。

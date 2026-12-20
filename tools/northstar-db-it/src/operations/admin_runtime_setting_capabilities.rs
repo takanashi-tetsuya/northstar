@@ -23,6 +23,9 @@ async fn user(pool: &PgPool, is_admin: bool, is_disabled: bool) -> (Uuid, i64) {
     .fetch_one(pool)
     .await
     .unwrap();
+    // Migration 0237: a setting changes only with the administrator's own
+    // live bearer, so every fixture account holds one.
+    crate::support::issue_fixture_session(pool, id).await;
     (id, generation)
 }
 
@@ -33,14 +36,17 @@ async fn set(
     key: &str,
     enabled: bool,
 ) -> Option<bool> {
-    sqlx::query_scalar("SELECT northstar_admin_runtime_setting_set($1,$2,$3,$4,NULL,'rest')")
-        .bind(actor)
-        .bind(generation)
-        .bind(key)
-        .bind(enabled)
-        .fetch_one(pool)
-        .await
-        .unwrap()
+    sqlx::query_scalar(
+        "SELECT northstar_admin_runtime_setting_set($1,$2,$3,$4,NULL,'rest',
+         repeat(replace($1::text,'-',''),2))",
+    )
+    .bind(actor)
+    .bind(generation)
+    .bind(key)
+    .bind(enabled)
+    .fetch_one(pool)
+    .await
+    .unwrap()
 }
 
 async fn setting(pool: &PgPool, key: &str) -> (bool, i64) {
@@ -83,7 +89,8 @@ async fn runtime_settings_change_only_for_an_enabled_current_administrator_with_
         None
     );
     let invalid_source: Option<bool> = sqlx::query_scalar(
-        "SELECT northstar_admin_runtime_setting_set($1,$2,'island_mode',TRUE,NULL,'cli')",
+        "SELECT northstar_admin_runtime_setting_set($1,$2,'island_mode',TRUE,NULL,'cli',
+         repeat(replace($1::text,'-',''),2))",
     )
     .bind(admin)
     .bind(admin_generation)

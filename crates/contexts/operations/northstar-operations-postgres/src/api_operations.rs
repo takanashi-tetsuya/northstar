@@ -139,6 +139,10 @@ pub enum ManualReconcileOutcome {
 pub struct ManualReconciliation<'a> {
     pub reconciled_by: Uuid,
     pub reconciler_auth_generation: i64,
+    /// The reconciling administrator's own API session bearer. Migration
+    /// 0237 refuses the reconciliation unless it names a live session of
+    /// `reconciled_by`.
+    pub session_token: &'a str,
     /// The request that performed this reconciliation. This is deliberately
     /// distinct from the request that originally created the operation.
     pub request_id: Uuid,

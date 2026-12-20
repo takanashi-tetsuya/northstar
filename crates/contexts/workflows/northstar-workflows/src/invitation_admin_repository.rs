@@ -40,6 +40,7 @@ impl InvitationAdminRepository for PostgresInvitationAdminRepository {
             northstar_operations_postgres::reports::create_invitation_in_tx(
                 &mut tx,
                 command.admission.authority.user_id,
+                command.admission.authority.session_token,
                 id,
                 &token,
                 command.label,
@@ -72,6 +73,7 @@ impl InvitationAdminRepository for PostgresInvitationAdminRepository {
             let outcome = northstar_operations_postgres::reports::revoke_invitation_in_tx(
                 &mut tx,
                 admission.authority.user_id,
+                admission.authority.session_token,
                 id,
                 Some(lease.request_id),
             )

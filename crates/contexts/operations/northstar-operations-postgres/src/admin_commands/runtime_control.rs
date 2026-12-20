@@ -316,6 +316,7 @@ pub async fn set_admin_runtime_setting_in_tx(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     actor_id: Uuid,
     actor_generation: i64,
+    session_token: &str,
     key: &str,
     enabled: bool,
     request_id: Option<Uuid>,
@@ -326,14 +327,16 @@ pub async fn set_admin_runtime_setting_in_tx(
     );
     // Migration 0227: the capability takes the per-setting lock, re-checks
     // the enabled administrator and writes the setting and its audit row.
+    // Migration 0237 also requires the administrator's own live bearer.
     let changed = sqlx::query_scalar::<_, Option<bool>>(
-        "SELECT northstar_admin_runtime_setting_set($1,$2,$3,$4,$5,'rest')",
+        "SELECT northstar_admin_runtime_setting_set($1,$2,$3,$4,$5,'rest',$6)",
     )
     .bind(actor_id)
     .bind(actor_generation)
     .bind(key)
     .bind(enabled)
     .bind(request_id)
+    .bind(session_token)
     .fetch_one(&mut **tx)
     .await?;
     match changed {

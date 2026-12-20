@@ -1765,7 +1765,8 @@ matches, then updates the setting and writes the `admin.runtime_setting.set`
 audit row in the same call; otherwise it returns `FALSE` and changes nothing.
 As with 0201 and 0202, the actor is passed by the caller, so the check stops a
 caller mistake but not a compromised runtime that can read an administrator's
-id and generation; migration `0236` lists it for the next bearer slice.
+id and generation. Migration `0237` binds it to the administrator's own API
+session bearer as well.
 
 [Migration `0229`](../migrations/0229_cluster_authority_capabilities.sql)
 moves `cluster_key_deployments`, `cluster_key_deployment_history`,
@@ -1952,23 +1953,39 @@ can read `api_sessions.token_hash` but never the bearer itself, and the digest i
 not accepted as a bearer. The runtime already holds the same users -> api_sessions
 locks from authorizing the request, so the helper adds no new lock order.
 
-What is still bound only to a caller-supplied actor after `0236`:
+[Migration `0237`](../migrations/0237_admin_session_bearer_binding_rest.sql) binds the
+rest of the REST administrator API the same way.
+`northstar_invitation_create` and `northstar_invitation_revoke` (`0177`),
+`northstar_abuse_moderation_update` (`0208`), `northstar_admin_runtime_setting_set`
+(`0227`), and `northstar_api_operation_reconcile` and
+`northstar_api_operation_target_reconcile` (`0216`) take the bearer as a trailing
+`text` argument and call the `0236` helper; a refusal answers as an unauthorized actor
+did before (`FALSE`, `NULL`, no row or `not_found`). `northstar_user_set_status_api`,
+`northstar_user_revoke_compromised_credentials_api` and
+`northstar_upload_retry_dead_letter` compared the bearer's SHA-256 digest, which the
+runtime can read from `api_sessions`; they now take the bearer in the digest's place,
+refuse one that is not 64 ASCII letters and digits, and hash it themselves. Their
+existing users -> api_sessions row locks are unchanged. The canonical manifest now lists
+the five administrator `SHARE` barriers (`northstar_personal_archive_lock_table_share`,
+`northstar_offline_messages_lock_table_share`, `northstar_audit_log_lock_table_share`,
+`northstar_muc_archive_lock_table_share`,
+`northstar_abuse_report_evidence_lock_table_share`) as `private`: only other
+capabilities call them, and exact grant reconciliation removes the runtime's
+`EXECUTE`, so the runtime can no longer take a table-wide `SHARE` lock with an
+administrator's id.
 
-- REST, next slice: `northstar_invitation_create` and `northstar_invitation_revoke`
-  (`0177`), `northstar_abuse_moderation_update` (`0208`),
-  `northstar_admin_runtime_setting_set` (`0227`, actor and generation), and
-  `northstar_api_operation_reconcile` and `northstar_api_operation_target_reconcile`
-  (`0216`). `northstar_user_set_status_api`,
-  `northstar_user_revoke_compromised_credentials_api` and
-  `northstar_upload_retry_dead_letter` compare the bearer's digest, which the
-  runtime can read, so they need the bearer too.
-- The five administrator `SHARE` barriers (`northstar_personal_archive_lock_table_share`,
-  `northstar_offline_messages_lock_table_share`, `northstar_audit_log_lock_table_share`,
-  `northstar_muc_archive_lock_table_share`,
-  `northstar_abuse_report_evidence_lock_table_share`) have no runtime caller; other
-  capabilities call them. The runtime can still execute them with an
-  administrator's id and hold a table-wide `SHARE` lock, which blocks writers but
-  reads or changes nothing. The next slice makes them `private`.
+What is still bound only to a caller-supplied actor or a readable digest after `0237`:
+
+- The three REST administrator commands (TLS reload, panic disconnect and the
+  registration switch, migrations `0153`, `0154` and `0156`) compare the bearer's
+  digest in their admit, rekey and commit steps, but they belong to the `command`
+  workload, which the runtime cannot execute.
+- Account-owner REST operations compare the bearer's digest: password change
+  (`northstar_user_change_password_api`), recovery generation consumption
+  (`northstar_user_consume_recovery_generation`), the three passkey capabilities, the
+  four OMEMO recovery capabilities and the generic `northstar_api_session_hold`. A compromised runtime that reads an account's digest
+  can act as that account in them. The follow-up is the same as `0237`: take the
+  bearer and hash it in the database.
 - Entry points without a bearer are left as they are. The XEP-0133 runtime
   capabilities are already bound to the command session's claim token, but the
   command's actor JID comes from the stream. C2S operations (MUC owner and

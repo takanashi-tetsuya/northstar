@@ -244,7 +244,7 @@ pub async fn set_user_status_admin_in_tx(
         sqlx::query_scalar("SELECT northstar_user_set_status_api($1,$2,$3,$4,$5,$6)")
             .bind(actor_id)
             .bind(actor_generation)
-            .bind(auth::token_hash(presented_session))
+            .bind(presented_session)
             .bind(id)
             .bind(disabled)
             .bind(admin)

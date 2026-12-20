@@ -48,7 +48,7 @@ fn embedded_capability_manifest_is_complete_and_partitioned() {
     let compromise_revocation = signatures
         .iter()
         .position(|signature| {
-            signature == "northstar_user_revoke_compromised_credentials_api(uuid,int8,bytea,uuid)"
+            signature == "northstar_user_revoke_compromised_credentials_api(uuid,int8,text,uuid)"
         })
         .expect("compromise revocation capability is absent");
     assert_eq!(workloads[compromise_revocation], "runtime");
@@ -109,8 +109,8 @@ fn embedded_capability_manifest_is_complete_and_partitioned() {
         assert_eq!(workloads[index], "runtime");
     }
     for signature in [
-        "northstar_invitation_create(uuid,uuid,bytea,text,int4,int4,uuid)",
-        "northstar_invitation_revoke(uuid,uuid,uuid)",
+        "northstar_invitation_create(uuid,uuid,bytea,text,int4,int4,uuid,text)",
+        "northstar_invitation_revoke(uuid,uuid,uuid,text)",
         "northstar_invitation_hold_active(uuid)",
     ] {
         let index = signatures
@@ -346,18 +346,29 @@ fn embedded_capability_manifest_is_complete_and_partitioned() {
             .unwrap_or_else(|| panic!("table lock capability {signature} is absent"));
         assert_eq!(workloads[index], "runtime");
     }
-    for signature in [
-        "northstar_offline_messages_clear(uuid,text)",
-        "northstar_personal_archive_lock_table_share(uuid)",
-        "northstar_offline_messages_lock_table_share(uuid)",
-        "northstar_audit_log_lock_table_share(uuid)",
-        "northstar_personal_archive_apply_display(uuid,uuid,text,text,text,text)",
+    // The three administrator SHARE barriers have no runtime caller, so the
+    // manifest keeps them private.
+    for (signature, expected) in [
+        ("northstar_offline_messages_clear(uuid,text)", "runtime"),
+        (
+            "northstar_personal_archive_lock_table_share(uuid)",
+            "private",
+        ),
+        (
+            "northstar_offline_messages_lock_table_share(uuid)",
+            "private",
+        ),
+        ("northstar_audit_log_lock_table_share(uuid)", "private"),
+        (
+            "northstar_personal_archive_apply_display(uuid,uuid,text,text,text,text)",
+            "runtime",
+        ),
     ] {
         let index = signatures
             .iter()
             .position(|candidate| candidate == signature)
             .unwrap_or_else(|| panic!("tightened message capability {signature} is absent"));
-        assert_eq!(workloads[index], "runtime");
+        assert_eq!(workloads[index], expected);
     }
     for signature in [
         "northstar_muc_room_reserve(uuid,text,uuid,text,bytea,text)",
@@ -405,7 +416,10 @@ fn embedded_capability_manifest_is_complete_and_partitioned() {
             .iter()
             .position(|candidate| candidate == signature)
             .unwrap_or_else(|| panic!("MUC capability {signature} is absent"));
-        let expected = if signature == "northstar_muc_origin_digest(text,text)" {
+        let expected = if matches!(
+            signature,
+            "northstar_muc_origin_digest(text,text)" | "northstar_muc_archive_lock_table_share(uuid)"
+        ) {
             "private"
         } else {
             "runtime"
@@ -502,7 +516,7 @@ fn embedded_capability_manifest_is_complete_and_partitioned() {
             "runtime",
         ),
         (
-            "northstar_abuse_moderation_update(text,uuid,uuid,text,text,uuid)",
+            "northstar_abuse_moderation_update(text,uuid,uuid,text,text,uuid,text)",
             "runtime",
         ),
         (
@@ -519,7 +533,7 @@ fn embedded_capability_manifest_is_complete_and_partitioned() {
         ),
         (
             "northstar_abuse_report_evidence_lock_table_share(uuid)",
-            "runtime",
+            "private",
         ),
         (
             "northstar_abuse_report_evidence_lock_record(uuid)",
@@ -732,7 +746,7 @@ fn embedded_capability_manifest_is_complete_and_partitioned() {
             "runtime",
         ),
         (
-            "northstar_admin_runtime_setting_set(uuid,int8,text,bool,uuid,text)",
+            "northstar_admin_runtime_setting_set(uuid,int8,text,bool,uuid,text,text)",
             "runtime",
         ),
     ] {
@@ -803,7 +817,7 @@ fn embedded_capability_manifest_is_complete_and_partitioned() {
         "northstar_api_operation_authorization_revoke(uuid)",
         "northstar_api_operations_reject_revoked(int8)",
         "northstar_api_operations_expire_exhausted(int8)",
-        "northstar_api_operation_reconcile(uuid,uuid,int8,bool,jsonb,text)",
+        "northstar_api_operation_reconcile(uuid,uuid,int8,bool,jsonb,text,text)",
         "northstar_api_operation_target_enqueue(uuid,text,int8,jsonb,int4,int8)",
         "northstar_api_operation_target_claim(uuid,uuid,int8)",
         "northstar_api_operation_target_parent_lock(uuid)",
@@ -813,7 +827,7 @@ fn embedded_capability_manifest_is_complete_and_partitioned() {
         "northstar_api_operation_target_succeed(uuid,uuid,uuid,jsonb)",
         "northstar_api_operation_target_mark_indeterminate(uuid,uuid,uuid,uuid,uuid,uuid,text,jsonb)",
         "northstar_api_operation_target_cancel_acknowledge(uuid,uuid,uuid)",
-        "northstar_api_operation_target_reconcile(uuid,uuid,int8,bool,jsonb,text)",
+        "northstar_api_operation_target_reconcile(uuid,uuid,int8,bool,jsonb,text,text)",
     ] {
         let index = signatures
             .iter()
@@ -1129,6 +1143,34 @@ fn embedded_capability_manifest_is_complete_and_partitioned() {
         assert!(
             !signatures.iter().any(|candidate| candidate == retired),
             "migration 0236 dropped {retired}"
+        );
+    }
+    // Migration 0237: the remaining REST administrator capabilities take the
+    // caller's API session bearer in place of nothing or of its digest.
+    for signature in [
+        "northstar_user_set_status_api(uuid,int8,text,uuid,bool,bool)",
+        "northstar_upload_retry_dead_letter(uuid,int8,text,text,int8,uuid,uuid)",
+    ] {
+        let index = signatures
+            .iter()
+            .position(|candidate| candidate == signature)
+            .unwrap_or_else(|| panic!("bearer-bound capability {signature} is absent"));
+        assert_eq!(workloads[index], "runtime");
+    }
+    for retired in [
+        "northstar_invitation_create(uuid,uuid,bytea,text,int4,int4,uuid)",
+        "northstar_invitation_revoke(uuid,uuid,uuid)",
+        "northstar_abuse_moderation_update(text,uuid,uuid,text,text,uuid)",
+        "northstar_admin_runtime_setting_set(uuid,int8,text,bool,uuid,text)",
+        "northstar_api_operation_reconcile(uuid,uuid,int8,bool,jsonb,text)",
+        "northstar_api_operation_target_reconcile(uuid,uuid,int8,bool,jsonb,text)",
+        "northstar_user_set_status_api(uuid,int8,bytea,uuid,bool,bool)",
+        "northstar_user_revoke_compromised_credentials_api(uuid,int8,bytea,uuid)",
+        "northstar_upload_retry_dead_letter(uuid,int8,bytea,text,int8,uuid,uuid)",
+    ] {
+        assert!(
+            !signatures.iter().any(|candidate| candidate == retired),
+            "migration 0237 dropped {retired}"
         );
     }
     for retired in [
@@ -1636,8 +1678,8 @@ fn embedded_migration_ledger_is_complete_and_preserves_intentional_gaps() {
     // The ledger has one intentional historical gap (0021).  Keep this
     // assertion exact so adding a migration requires reviewing both the
     // embedded capability manifest and its attestation expectation.
-    assert_eq!(manifest.versions.last(), Some(&236));
-    assert_eq!(manifest.versions.len(), 235);
+    assert_eq!(manifest.versions.last(), Some(&237));
+    assert_eq!(manifest.versions.len(), 236);
     assert!(!manifest.versions.contains(&21));
     assert!(manifest
         .checksum_hex

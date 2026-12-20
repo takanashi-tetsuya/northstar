@@ -22,13 +22,16 @@ async fn admin(pool: &PgPool) -> Uuid {
     .execute(pool)
     .await
     .unwrap();
+    // Migration 0237: reconciliation requires the administrator's own live
+    // bearer.
+    crate::support::issue_fixture_session(pool, id).await;
     id
 }
 
 /// Seeds a started idempotency reservation (owner SQL, as admission would
 /// leave it) and enqueues an `admin.broadcast` operation through the
 /// capability. Returns the operation id.
-async fn enqueue(pool: &PgPool, actor: Uuid) -> Uuid {
+pub(super) async fn enqueue(pool: &PgPool, actor: Uuid) -> Uuid {
     let idempotency = Uuid::new_v4();
     let request = Uuid::new_v4();
     let token = Uuid::new_v4();
@@ -340,7 +343,7 @@ async fn operation_reconciliation_waits_on_the_operation_lock_and_has_one_winner
     // Invalid reconciliation input answers NULL.
     for (succeeded, error_code) in [(true, Some("x")), (false, None), (false, Some("Bad Code"))] {
         let outcome: Option<String> =
-            sqlx::query_scalar("SELECT northstar_api_operation_reconcile($1,$2,0,$3,NULL,$4)")
+            sqlx::query_scalar("SELECT northstar_api_operation_reconcile($1,$2,0,$3,NULL,$4,repeat(replace($2::text,'-',''),2))")
                 .bind(operation)
                 .bind(reconciler)
                 .bind(succeeded)
@@ -352,7 +355,7 @@ async fn operation_reconciliation_waits_on_the_operation_lock_and_has_one_winner
     }
     // A non-admin reconciler is not found.
     let outcome: Option<String> =
-        sqlx::query_scalar("SELECT northstar_api_operation_reconcile($1,$2,0,TRUE,NULL,NULL)")
+        sqlx::query_scalar("SELECT northstar_api_operation_reconcile($1,$2,0,TRUE,NULL,NULL,repeat(replace($2::text,'-',''),2))")
             .bind(operation)
             .bind(Uuid::new_v4())
             .fetch_one(&pool)
@@ -371,7 +374,7 @@ async fn operation_reconciliation_waits_on_the_operation_lock_and_has_one_winner
     let racing_pool = pool.clone();
     let racing = tokio::spawn(async move {
         sqlx::query_scalar::<_, Option<String>>(
-            "SELECT northstar_api_operation_reconcile($1,$2,0,TRUE,NULL,NULL)",
+            "SELECT northstar_api_operation_reconcile($1,$2,0,TRUE,NULL,NULL,repeat(replace($2::text,'-',''),2))",
         )
         .bind(operation)
         .bind(reconciler)
@@ -384,7 +387,7 @@ async fn operation_reconciliation_waits_on_the_operation_lock_and_has_one_winner
         "reconciliation did not wait"
     );
     let won: Option<String> = sqlx::query_scalar(
-        "SELECT northstar_api_operation_reconcile($1,$2,0,FALSE,NULL,'operator_failed')",
+        "SELECT northstar_api_operation_reconcile($1,$2,0,FALSE,NULL,'operator_failed',repeat(replace($2::text,'-',''),2))",
     )
     .bind(operation)
     .bind(reconciler)

@@ -3819,6 +3819,38 @@ if [ "$(grep -c '^CREATE FUNCTION ' "$admin_session_binding_migration")" -ne 11 
 fi
 echo "migration 0236 binds ten REST administrator and owner capabilities to the API session bearer"
 
+# Migration 0237 binds the remaining REST administrator capabilities to the
+# caller's own API session bearer.  The invitation, moderation, runtime
+# setting and reconciliation capabilities call the 0236 helper; the account
+# status, credential revocation and upload dead-letter capabilities take the
+# bearer in place of its digest and hash it themselves.  It drops the nine
+# old identities and recreates each; nothing else changes.
+admin_session_binding_rest_migration="migrations/0237_admin_session_bearer_binding_rest.sql"
+for required_fragment in \
+    "session.token_hash=pg_catalog.sha256(pg_catalog.convert_to(presented_bearer,'UTF8'))" \
+    "presented_bearer !~ '^[0-9A-Za-z]{64}\$'" \
+    'DROP FUNCTION northstar_invitation_revoke(UUID, UUID, UUID);' \
+    'DROP FUNCTION northstar_user_set_status_api(UUID, BIGINT, BYTEA, UUID, BOOLEAN, BOOLEAN);' \
+    'DROP FUNCTION northstar_upload_retry_dead_letter(UUID, BIGINT, BYTEA, TEXT, BIGINT, UUID, UUID);' \
+    "'ALTER FUNCTION %I.%s SECURITY DEFINER SET search_path TO pg_catalog, %I, pg_temp'" \
+    "'REVOKE ALL ON FUNCTION %I.%s FROM PUBLIC'"
+do
+    if ! grep -Fq -- "$required_fragment" "$admin_session_binding_rest_migration"; then
+        echo "migration 0237 is missing: $required_fragment" >&2
+        exit 1
+    fi
+done
+if [ "$(grep -c '^CREATE FUNCTION ' "$admin_session_binding_rest_migration")" -ne 9 ] \
+    || [ "$(grep -c '^DROP FUNCTION ' "$admin_session_binding_rest_migration")" -ne 9 ] \
+    || [ "$(grep -c 'northstar_api_session_bind_actor(requested_' "$admin_session_binding_rest_migration")" -ne 6 ] \
+    || [ "$(grep -c "pg_catalog.sha256(pg_catalog.convert_to(presented_bearer,'UTF8'))" "$admin_session_binding_rest_migration")" -ne 3 ] \
+    || grep -q '^CREATE OR REPLACE FUNCTION ' "$admin_session_binding_rest_migration" \
+    || grep -Eiq '^[[:space:]]*(GRANT|TRUNCATE|CREATE[[:space:]]+(TABLE|TRIGGER|INDEX))\b|ALTER[[:space:]]+TABLE\b' "$admin_session_binding_rest_migration"; then
+    echo "migration 0237 must only bind the nine remaining REST administrator capabilities to the API session bearer" >&2
+    exit 1
+fi
+echo "migration 0237 binds the nine remaining REST administrator capabilities to the API session bearer"
+
 # Versions 0001-0013 form the published 0.1.0 baseline that predates the 0.2.0
 # development line. They are immutable: SQLx will reject changed content in an
 # existing database, and this repository-side manifest catches the same mistake

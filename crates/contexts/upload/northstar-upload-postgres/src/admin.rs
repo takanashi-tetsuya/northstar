@@ -139,13 +139,12 @@ pub async fn retry_upload_dead_letter_in_tx(
         UploadDeadLetterId::StorageJob(id) => (UploadDeadLetterKind::StorageJob, Some(id), None),
         UploadDeadLetterId::Cleanup(id) => (UploadDeadLetterKind::Cleanup, None, Some(id)),
     };
-    let session_hash = northstar_auth_core::token_hash(presented_session);
     let outcome = sqlx::query_scalar::<_, String>(
         "SELECT northstar_upload_retry_dead_letter($1,$2,$3,$4,$5,$6,$7)",
     )
     .bind(actor_id)
     .bind(actor_auth_generation)
-    .bind(session_hash.as_slice())
+    .bind(presented_session)
     .bind(kind.as_str())
     .bind(storage_job_id)
     .bind(cleanup_recovery_id)

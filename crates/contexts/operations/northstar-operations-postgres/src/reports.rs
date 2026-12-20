@@ -136,6 +136,7 @@ pub async fn delete_moderation_purge_candidates_for_test(
 pub async fn create_invitation_in_tx(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     actor_id: Uuid,
+    session_token: &str,
     id: Uuid,
     token: &str,
     label: &str,
@@ -170,18 +171,21 @@ pub async fn create_invitation_in_tx(
     // Migration 0177: the capability re-checks these bounds, share-locks the
     // enabled administrator already authorized in `tx`, and writes the
     // invitation with its audit row. The runtime role cannot write
-    // `invitation_tokens` itself.
-    let created =
-        sqlx::query_scalar::<_, bool>("SELECT northstar_invitation_create($1,$2,$3,$4,$5,$6,$7)")
-            .bind(actor_id)
-            .bind(id)
-            .bind(auth::token_hash(token))
-            .bind(label)
-            .bind(max_uses)
-            .bind(expires_in_hours)
-            .bind(request_id)
-            .fetch_one(&mut **tx)
-            .await?;
+    // `invitation_tokens` itself. Migration 0237 also requires one of the
+    // administrator's own live API session bearers.
+    let created = sqlx::query_scalar::<_, bool>(
+        "SELECT northstar_invitation_create($1,$2,$3,$4,$5,$6,$7,$8)",
+    )
+    .bind(actor_id)
+    .bind(id)
+    .bind(auth::token_hash(token))
+    .bind(label)
+    .bind(max_uses)
+    .bind(expires_in_hours)
+    .bind(request_id)
+    .bind(session_token)
+    .fetch_one(&mut **tx)
+    .await?;
     anyhow::ensure!(
         created,
         "invitation creation requires an enabled administrator"
@@ -199,16 +203,19 @@ pub enum InvitationRevokeOutcome {
 pub async fn revoke_invitation_in_tx(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     actor_id: Uuid,
+    session_token: &str,
     id: Uuid,
     request_id: Option<Uuid>,
 ) -> Result<InvitationRevokeOutcome> {
     // Migration 0177: the capability share-locks the enabled administrator,
     // locks the invitation, revokes it at most once and audits the outcome.
+    // Migration 0237 also requires the administrator's own live bearer.
     let outcome =
-        sqlx::query_scalar::<_, Option<String>>("SELECT northstar_invitation_revoke($1,$2,$3)")
+        sqlx::query_scalar::<_, Option<String>>("SELECT northstar_invitation_revoke($1,$2,$3,$4)")
             .bind(actor_id)
             .bind(id)
             .bind(request_id)
+            .bind(session_token)
             .fetch_one(&mut **tx)
             .await?;
     match outcome.as_deref() {
@@ -510,6 +517,7 @@ pub async fn admin_update_report_in_tx(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     id: Uuid,
     actor_id: Uuid,
+    session_token: &str,
     status: &str,
     resolution: &str,
     request_id: Uuid,
@@ -519,6 +527,7 @@ pub async fn admin_update_report_in_tx(
         ModerationKind::Report,
         id,
         actor_id,
+        session_token,
         status,
         resolution,
         Some(request_id),
@@ -530,6 +539,7 @@ pub async fn admin_update_appeal_in_tx(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     id: Uuid,
     actor_id: Uuid,
+    session_token: &str,
     status: &str,
     resolution: &str,
     request_id: Uuid,
@@ -539,6 +549,7 @@ pub async fn admin_update_appeal_in_tx(
         ModerationKind::Appeal,
         id,
         actor_id,
+        session_token,
         status,
         resolution,
         Some(request_id),
@@ -558,6 +569,7 @@ pub async fn update_moderation_record_in_tx(
     kind: ModerationKind,
     id: Uuid,
     actor_id: Uuid,
+    session_token: &str,
     status: &str,
     resolution: &str,
     request_id: Option<Uuid>,
@@ -566,9 +578,10 @@ pub async fn update_moderation_record_in_tx(
     // administrator, locks the record, applies the moderation state rules
     // and writes the change and its audit row; a missing record or a refused
     // transition is audited too. An empty result means the actor is not an
-    // enabled administrator (or the input is outside the stored bounds).
+    // enabled administrator holding the presented live API session bearer
+    // (migration 0237), or the input is outside the stored bounds.
     let outcome = sqlx::query_as::<_, (String, Option<String>)>(
-        "SELECT outcome,previous_status FROM northstar_abuse_moderation_update($1,$2,$3,$4,$5,$6)",
+        "SELECT outcome,previous_status FROM northstar_abuse_moderation_update($1,$2,$3,$4,$5,$6,$7)",
     )
     .bind(match kind {
         ModerationKind::Report => "report",
@@ -579,6 +592,7 @@ pub async fn update_moderation_record_in_tx(
     .bind(status)
     .bind(resolution)
     .bind(request_id)
+    .bind(session_token)
     .fetch_optional(&mut **tx)
     .await
     .map_err(|error| ModerationUpdateError::Internal(error.into()))?;

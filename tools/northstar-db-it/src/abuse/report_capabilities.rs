@@ -21,6 +21,9 @@ async fn account(connection: &mut PgConnection, prefix: &str, admin: bool, disab
     .execute(&mut *connection)
     .await
     .unwrap();
+    // Migration 0237: moderation requires the administrator's own live
+    // bearer, so every fixture account holds one.
+    crate::support::issue_fixture_session(&mut *connection, id).await;
     id
 }
 
@@ -109,7 +112,8 @@ async fn moderate(
 ) -> Option<(String, Option<String>)> {
     sqlx::query_as(
         "SELECT outcome,previous_status
-           FROM northstar_abuse_moderation_update($1,$2,$3,$4,$5,NULL)",
+           FROM northstar_abuse_moderation_update($1,$2,$3,$4,$5,NULL,
+                repeat(replace($3::text,'-',''),2))",
     )
     .bind(kind)
     .bind(record)

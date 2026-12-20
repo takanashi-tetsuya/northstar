@@ -8,6 +8,7 @@ mod admin_gate_order;
 mod admin_read_authorization;
 mod admin_runtime_setting_capabilities;
 mod admin_session_binding;
+mod admin_session_binding_rest;
 mod api_control;
 mod api_idempotency_capabilities;
 mod api_operation_capabilities;

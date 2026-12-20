@@ -305,6 +305,7 @@ pub async fn set_admin_runtime_setting(
     pool: &PgPool,
     actor_id: Uuid,
     actor_generation: i64,
+    session_token: &str,
     key: &str,
     enabled: bool,
 ) -> Result<bool> {
@@ -313,12 +314,13 @@ pub async fn set_admin_runtime_setting(
         "invalid runtime setting"
     );
     let changed = sqlx::query_scalar::<_, Option<bool>>(
-        "SELECT northstar_admin_runtime_setting_set($1,$2,$3,$4,NULL,NULL)",
+        "SELECT northstar_admin_runtime_setting_set($1,$2,$3,$4,NULL,NULL,$5)",
     )
     .bind(actor_id)
     .bind(actor_generation)
     .bind(key)
     .bind(enabled)
+    .bind(session_token)
     .fetch_one(pool)
     .await?;
     Ok(changed == Some(true))

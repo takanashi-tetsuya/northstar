@@ -473,11 +473,13 @@ async fn postgres_command_sessions_are_cross_node_atomic() {
         (false, false, Vec::<String>::new(), Vec::<String>::new())
     );
     drop(control_connection);
+    let admin_bearer = crate::support::issue_fixture_session(&pool, admin).await;
     assert!(
         northstar_operations_postgres::admin_commands::set_admin_runtime_setting(
             &pool,
             admin,
             0,
+            &admin_bearer,
             "registration_closed",
             true,
         )

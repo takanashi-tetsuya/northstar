@@ -17,13 +17,14 @@ impl PostgresOperationAdminRepository {
 }
 
 fn reconciliation<'a>(
-    admission: &AdminMutationAdmission<'_>,
+    admission: &AdminMutationAdmission<'a>,
     lease: &northstar_operations_postgres::api_control::IdempotencyLease,
     input: ReconciliationInput<'a>,
 ) -> northstar_operations_postgres::api_operations::ManualReconciliation<'a> {
     northstar_operations_postgres::api_operations::ManualReconciliation {
         reconciled_by: admission.authority.user_id,
         reconciler_auth_generation: admission.authority.auth_generation,
+        session_token: admission.authority.session_token,
         request_id: lease.request_id,
         succeeded: input.succeeded,
         result: input.result,

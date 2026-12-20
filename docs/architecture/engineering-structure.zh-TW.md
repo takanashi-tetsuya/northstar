@@ -3659,6 +3659,16 @@ S84 處理 `ARCH-DB-ROLE` 的殘留：0201、0202、0209、0210 的管理員或�
 | --- | --- |
 | WP-971 | migration 0236：新增私有的 `northstar_api_session_bind_actor(uuid,text,bool)`（只接受 64 個英數字元，以 SHA-256 雜湊 bearer，`FOR KEY SHARE` 鎖住啟用中、必要時為管理員的 actor，再 `FOR SHARE` 鎖住屬於該 actor 且未過期的 session）；刪除並以尾端 bearer 參數重建 `northstar_legal_hold_create`、`northstar_release_legal_hold`、`northstar_lock_legal_hold_export`、`northstar_governance_export_lease_lock`、`northstar_audit_export_lease_open`、`northstar_legal_hold_export_lease_open`、`northstar_governance_export_lease_complete`、`northstar_offline_messages_clear`、`northstar_muc_retention_policy_apply`、`northstar_user_retention_policy_apply`，函式本體除了 session 檢查不變；Rust 呼叫端傳入 `ApiReadAuthority.session_token`；db-it 測試偽 bearer、儲存的摘要、他人的 bearer、過期 session、停用與撤除的管理員，以及登出與撤除管理員的並發 |
 
+### 5.81 S85 盤點：管理員 actor 綁定第二片（migration 0237）
+
+S85 接著 S84 處理其餘由 REST 管理 API 進入的 capability，並把 5 個沒有 runtime 呼叫端的管理員 `SHARE` 屏障改為私有。使用者授權由 Claude（雲端工作階段）盤點並直接推送 dev。
+
+本片之後，REST 管理 API 進入的管理員 capability 都要求呼叫端自己的 bearer。TLS 重載、緊急斷線與註冊開關三個 REST 管理命令的 admit、rekey、commit 雖然也只比對 bearer 摘要，但它們屬於 `command` 工作負載，runtime 無法執行。帳號擁有者自己的 REST 操作仍以摘要授權，見 `ARCH-DB-ROLE`。
+
+| WP | 內容 |
+| --- | --- |
+| WP-972 | migration 0237：刪除並重建 `northstar_invitation_create`、`northstar_invitation_revoke`、`northstar_abuse_moderation_update`、`northstar_admin_runtime_setting_set`、`northstar_api_operation_reconcile`、`northstar_api_operation_target_reconcile`、`northstar_user_set_status_api`、`northstar_user_revoke_compromised_credentials_api`、`northstar_upload_retry_dead_letter`。前六個加上尾端 bearer 參數並呼叫 0236 的 `northstar_api_session_bind_actor`；後三個原本比對 bearer 的 SHA-256 摘要（runtime 讀得到 `api_sessions.token_hash`），改為在同一位置收 bearer 並在函式內雜湊，原本的 users → api_sessions 列鎖不變，格式不符的 bearer 視為未授權。函式本體除了 session 檢查不變。capability manifest 把 `northstar_personal_archive_lock_table_share`、`northstar_offline_messages_lock_table_share`、`northstar_audit_log_lock_table_share`、`northstar_muc_archive_lock_table_share`、`northstar_abuse_report_evidence_lock_table_share` 改為 `private`，精確 grant reconciliation 收回 runtime 的 `EXECUTE`。Rust 呼叫端傳入 `ApiReadAuthority.session_token`；db-it 對九個 capability 測試偽 bearer、儲存的摘要、他人的 bearer、過期 session、成員與停用的管理員，並測試兩種綁定方式與並發登出 |
+
 ## 6. 委派與驗收協議
 
 角色：**架構負責人**撰寫 WP 規格、執行全部驗證並審閱差異；**程式修改**由 Antigravity CLI（`agy`）執行，S8–S13 改由 Codex CLI 執行（第 8 點），S14 起回到 agy（第 9 點），S31 的 WP-483 起 agy 額度用盡，再改由 Codex CLI 執行（第 10 點）。
@@ -4879,3 +4889,4 @@ Stage 證據仍綁定其原提交。
 | WP-937 | 完成：MIX 第五片之二（migration 0234） | 見 5.78 |
 | WP-970 | 完成：XML 構造的審計範圍（`ARCH-XML`）：盤點、遷移、門禁擴大與專用序列化器測試 | 見 5.79 |
 | WP-971 | 完成：管理員 actor 綁定第一片（migration 0236） | 見 5.80 |
+| WP-972 | 完成：管理員 actor 綁定第二片（migration 0237） | 見 5.81 |

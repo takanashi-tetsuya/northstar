@@ -126,6 +126,23 @@ async fn actor_and_reservation(pool: &PgPool) -> (Uuid, Uuid, Uuid, Uuid) {
     (actor, idempotency, request, token)
 }
 
+/// Give `actor` a live API session and return its bearer. Migration 0237
+/// binds manual reconciliation to the administrator's own bearer.
+async fn issue_reconciler_session(pool: &PgPool, actor: Uuid) -> String {
+    let bearer = format!("{0}{0}", actor.simple());
+    sqlx::query(
+        "INSERT INTO api_sessions(id,user_id,token_hash,expires_at)
+             VALUES($1,$2,sha256(convert_to($3,'UTF8')),clock_timestamp()+interval '1 hour')",
+    )
+    .bind(Uuid::new_v4())
+    .bind(actor)
+    .bind(&bearer)
+    .execute(pool)
+    .await
+    .unwrap();
+    bearer
+}
+
 async fn enqueue_broadcast(pool: &PgPool, max_attempts: i32) -> OperationRecord {
     let (actor, idempotency, request, token) = actor_and_reservation(pool).await;
     let mut tx = pool.begin().await.unwrap();
@@ -1003,6 +1020,7 @@ async fn post_pnr_crash_is_indeterminate_until_manual_reconciliation() {
     );
     stale_tx.rollback().await.unwrap();
 
+    let reconciler_bearer = issue_reconciler_session(&pool, operation.actor_subject_id).await;
     let reconciliation_request_id = Uuid::new_v4();
     let mut reconcile = pool.begin().await.unwrap();
     assert_eq!(
@@ -1012,6 +1030,7 @@ async fn post_pnr_crash_is_indeterminate_until_manual_reconciliation() {
             &ManualReconciliation {
                 reconciled_by: operation.actor_subject_id,
                 reconciler_auth_generation: operation.actor_auth_generation,
+                session_token: &reconciler_bearer,
                 request_id: reconciliation_request_id,
                 succeeded: false,
                 result: None,
@@ -1223,6 +1242,7 @@ async fn target_pnr_crash_and_database_deadline_are_closed() {
         "indeterminate"
     );
 
+    let reconciler_bearer = issue_reconciler_session(&pool, operation.actor_subject_id).await;
     let target_reconciliation_request_id = Uuid::new_v4();
     let mut reconcile = pool.begin().await.unwrap();
     let target_result = json!({"confirmed":"delivered"});
@@ -1233,6 +1253,7 @@ async fn target_pnr_crash_and_database_deadline_are_closed() {
             &ManualReconciliation {
                 reconciled_by: operation.actor_subject_id,
                 reconciler_auth_generation: operation.actor_auth_generation,
+                session_token: &reconciler_bearer,
                 request_id: target_reconciliation_request_id,
                 succeeded: true,
                 result: Some(&target_result),
@@ -1252,6 +1273,7 @@ async fn target_pnr_crash_and_database_deadline_are_closed() {
             &ManualReconciliation {
                 reconciled_by: operation.actor_subject_id,
                 reconciler_auth_generation: operation.actor_auth_generation,
+                session_token: &reconciler_bearer,
                 request_id: Uuid::new_v4(),
                 succeeded: true,
                 result: Some(&operation_result),

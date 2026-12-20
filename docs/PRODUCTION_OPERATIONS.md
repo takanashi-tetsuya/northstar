@@ -1667,6 +1667,17 @@ new signatures. An older node calls the dropped signatures and fails legal
 hold creation and release, governance exports, offline queue clearing and
 retention policy changes with `42883`. Upgrade every node together.
 
+[Migration `0237`](../migrations/0237_admin_session_bearer_binding_rest.sql)
+changes no data. It drops nine REST administrator capabilities and recreates
+each with the caller's API session bearer: six gain a trailing bearer
+argument, and three take the bearer in place of its digest. Run exact grant
+reconciliation right after it so the runtime can execute the new signatures;
+the same run removes the runtime's `EXECUTE` on the five administrator
+`SHARE` barriers, which the manifest now lists as private. An older node
+calls the dropped signatures and fails invitations, moderation, island mode,
+manual reconciliation, account status changes, credential revocation and
+upload dead-letter retry with `42883`. Upgrade every node together.
+
 [Migration `0214`](../migrations/0214_mix_participant_capabilities.sql)
 changes no data, adds functions and replaces
 `northstar_mix_channel_configure`. Run exact grant reconciliation right after

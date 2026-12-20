@@ -1777,6 +1777,7 @@ async fn admin_sync_mutations_are_authorized_atomic_replay_safe_and_queue_serial
     northstar_operations_postgres::reports::create_invitation_in_tx(
         &mut invite_tx,
         admin_id,
+        &admin_session,
         invitation_id,
         &invitation_token,
         "integration",
@@ -1869,6 +1870,7 @@ async fn admin_sync_mutations_are_authorized_atomic_replay_safe_and_queue_serial
         northstar_operations_postgres::reports::revoke_invitation_in_tx(
             &mut revoke_tx,
             admin_id,
+            &admin_session,
             invitation_id,
             Some(revoke_lease.request_id),
         )
@@ -1986,6 +1988,7 @@ async fn admin_sync_mutations_are_authorized_atomic_replay_safe_and_queue_serial
         northstar_operations_postgres::reports::revoke_invitation_in_tx(
             &mut second_revoke_tx,
             admin_id,
+            &admin_session,
             invitation_id,
             Some(second_revoke_lease.request_id),
         )
@@ -2069,6 +2072,7 @@ async fn admin_sync_mutations_are_authorized_atomic_replay_safe_and_queue_serial
                 &mut tx,
                 id,
                 admin_id,
+                &admin_session,
                 "reviewing",
                 "",
                 lease.request_id,
@@ -2080,6 +2084,7 @@ async fn admin_sync_mutations_are_authorized_atomic_replay_safe_and_queue_serial
                 &mut tx,
                 id,
                 admin_id,
+                &admin_session,
                 "reviewing",
                 "",
                 lease.request_id,

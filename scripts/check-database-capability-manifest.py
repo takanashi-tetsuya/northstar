@@ -131,6 +131,7 @@ MIGRATIONS = {
     "0234": ROOT / "migrations/0234_mix_pam_operation_capabilities.sql",
     "0235": ROOT / "migrations/0235_pubsub_node_subscription_limit.sql",
     "0236": ROOT / "migrations/0236_admin_session_bearer_binding.sql",
+    "0237": ROOT / "migrations/0237_admin_session_bearer_binding_rest.sql",
     "0189": ROOT / "migrations/0189_admin_service_message_claim_purge_index.sql",
 }
 
@@ -274,6 +275,29 @@ RETIRED_BY_LATER_MIGRATION = {
             "northstar_governance_export_lease_complete(uuid,uuid,text)",
         },
     )],
+    # Migration 0237 binds the remaining REST administrator capabilities to
+    # the caller's API session bearer: the actor-only identities gain a
+    # trailing bearer argument and the digest-bound ones take the bearer in
+    # place of the digest.
+    "0113": [("0237", {"northstar_upload_retry_dead_letter(uuid,int8,bytea,text,int8,uuid,uuid)"})],
+    "0166": [("0237", {"northstar_user_set_status_api(uuid,int8,bytea,uuid,bool,bool)"})],
+    "0170": [("0237", {"northstar_user_revoke_compromised_credentials_api(uuid,int8,bytea,uuid)"})],
+    "0177": [(
+        "0237",
+        {
+            "northstar_invitation_create(uuid,uuid,bytea,text,int4,int4,uuid)",
+            "northstar_invitation_revoke(uuid,uuid,uuid)",
+        },
+    )],
+    "0208": [("0237", {"northstar_abuse_moderation_update(text,uuid,uuid,text,text,uuid)"})],
+    "0216": [(
+        "0237",
+        {
+            "northstar_api_operation_reconcile(uuid,uuid,int8,bool,jsonb,text)",
+            "northstar_api_operation_target_reconcile(uuid,uuid,int8,bool,jsonb,text)",
+        },
+    )],
+    "0227": [("0237", {"northstar_admin_runtime_setting_set(uuid,int8,text,bool,uuid,text)"})],
 }
 
 # A replacement migration may preserve a callable identity while changing its
@@ -289,7 +313,7 @@ REPLACEMENT_HARDENING_SUCCESSORS = {
 
 ROW = re.compile(
     r"^\s*\('([^']+\([^']*\))','(runtime|storage|command|private)',"
-    r"'(baseline-0111|0112|0113|0114|0126|0127|0128|0131|0144|0145|0146|0149|0150|0151|0153|0154|0155|0156|0157|0161|0162|0170|0171|0173|0174|0175|0176|0177|0178|0179|0180|0181|0182|0183|0184|0185|0187|0188|0193|0194|0196|0197|0198|0200|0201|0202|0203|0204|0206|0208|0209|0210|0211|0212|0213|0214|0215|0216|0217|0218|0219|0220|0221|0222|0223|0224|0225|0226|0227|0228|0229|0230|0231|0232|0233|0234|0236)'\)[,;]\s*$",
+    r"'(baseline-0111|0112|0113|0114|0126|0127|0128|0131|0144|0145|0146|0149|0150|0151|0153|0154|0155|0156|0157|0161|0162|0170|0171|0173|0174|0175|0176|0177|0178|0179|0180|0181|0182|0183|0184|0185|0187|0188|0193|0194|0196|0197|0198|0200|0201|0202|0203|0204|0206|0208|0209|0210|0211|0212|0213|0214|0215|0216|0217|0218|0219|0220|0221|0222|0223|0224|0225|0226|0227|0228|0229|0230|0231|0232|0233|0234|0236|0237)'\)[,;]\s*$",
     re.MULTILINE,
 )
 RELATION_ROW = re.compile(
@@ -1121,7 +1145,7 @@ by_workload = {
 }
 by_origin = {
     origin: {signature for signature, _, row_origin in rows if row_origin == origin}
-    for origin in ("baseline-0111", "0112", "0113", "0114", "0126", "0127", "0128", "0131", "0144", "0145", "0146", "0149", "0150", "0151", "0153", "0154", "0155", "0156", "0157", "0161", "0162", "0170", "0171", "0173", "0174", "0175", "0176", "0177", "0178", "0179", "0180", "0181", "0182", "0183", "0184", "0185", "0187", "0188", "0193", "0194", "0196", "0197", "0198", "0200", "0201", "0202", "0203", "0204", "0206", "0208", "0209", "0210", "0211", "0212", "0213", "0214", "0215", "0216", "0217", "0218", "0219", "0220", "0221", "0222", "0223", "0224", "0225", "0226", "0227", "0228", "0229", "0230", "0231", "0232", "0233", "0234", "0236")
+    for origin in ("baseline-0111", "0112", "0113", "0114", "0126", "0127", "0128", "0131", "0144", "0145", "0146", "0149", "0150", "0151", "0153", "0154", "0155", "0156", "0157", "0161", "0162", "0170", "0171", "0173", "0174", "0175", "0176", "0177", "0178", "0179", "0180", "0181", "0182", "0183", "0184", "0185", "0187", "0188", "0193", "0194", "0196", "0197", "0198", "0200", "0201", "0202", "0203", "0204", "0206", "0208", "0209", "0210", "0211", "0212", "0213", "0214", "0215", "0216", "0217", "0218", "0219", "0220", "0221", "0222", "0223", "0224", "0225", "0226", "0227", "0228", "0229", "0230", "0231", "0232", "0233", "0234", "0236", "0237")
 }
 
 # The table's CHECK constraint is what a live database enforces, so it must
@@ -1156,14 +1180,8 @@ require_exact(
 )
 if not USER_ROW_LOCK_CAPABILITIES <= by_workload["runtime"]:
     fail("user row lock capabilities must remain in the runtime capability partition")
-COMPROMISE_REVOCATION_CAPABILITY = "northstar_user_revoke_compromised_credentials_api(uuid,int8,bytea,uuid)"
-require_exact(
-    "compromise revocation capability introduction",
-    by_origin["0170"],
-    {COMPROMISE_REVOCATION_CAPABILITY},
-)
-if COMPROMISE_REVOCATION_CAPABILITY not in by_workload["runtime"]:
-    fail("compromise revocation must remain in the runtime capability partition")
+# Migration 0237 replaced the 0170 identity with a bearer-bound one.
+require_exact("compromise revocation capability introduction", by_origin["0170"], set())
 LIVE_BINDING_FENCE_CAPABILITY = "northstar_session_check_live_binding(uuid,uuid,text)"
 require_exact(
     "live binding fence capability introduction",
@@ -1228,10 +1246,10 @@ require_exact(
 if not ACCOUNT_DELETION_LEASE_CAPABILITIES <= by_workload["runtime"]:
     fail("account deletion lease capabilities must remain in the runtime capability partition")
 INVITATION_CAPABILITIES = {
-    "northstar_invitation_create(uuid,uuid,bytea,text,int4,int4,uuid)",
-    "northstar_invitation_revoke(uuid,uuid,uuid)",
     "northstar_invitation_hold_active(uuid)",
 }
+# Migration 0237 replaced the create and revoke identities with bearer-bound
+# ones.
 require_exact(
     "invitation capability introduction",
     by_origin["0177"],
@@ -1485,10 +1503,14 @@ if not TABLE_LOCK_CAPABILITIES <= by_workload["runtime"]:
 # Migration 0201 replaces the clear command and the three SHARE barriers with
 # administrator-checked identities, and merges the archive display lock,
 # overlay and rewrite into one capability.
-MESSAGE_TIGHTENING_CAPABILITIES = {
+# The three barriers have no runtime caller: only other capabilities call
+# them, so the manifest keeps them private.
+MESSAGE_TIGHTENING_PRIVATE = {
     "northstar_personal_archive_lock_table_share(uuid)",
     "northstar_offline_messages_lock_table_share(uuid)",
     "northstar_audit_log_lock_table_share(uuid)",
+}
+MESSAGE_TIGHTENING_CAPABILITIES = MESSAGE_TIGHTENING_PRIVATE | {
     "northstar_personal_archive_apply_display(uuid,uuid,text,text,text,text)",
 }
 require_exact(
@@ -1496,7 +1518,9 @@ require_exact(
     by_origin["0201"],
     MESSAGE_TIGHTENING_CAPABILITIES,
 )
-if not MESSAGE_TIGHTENING_CAPABILITIES <= by_workload["runtime"]:
+if not MESSAGE_TIGHTENING_PRIVATE <= by_workload["private"]:
+    fail("the 0201 administrator SHARE barriers must remain private")
+if not MESSAGE_TIGHTENING_CAPABILITIES - MESSAGE_TIGHTENING_PRIVATE <= by_workload["runtime"]:
     fail("message capability tightening must remain in the runtime capability partition")
 for retired in (
     "northstar_offline_messages_clear()",
@@ -1553,9 +1577,13 @@ MUC_CAPABILITIES = {
     "northstar_muc_destroy_intent_remove(uuid)",
 }
 require_exact("MUC capability introduction", by_origin["0202"], MUC_CAPABILITIES)
-MUC_PRIVATE_CAPABILITIES = {"northstar_muc_origin_digest(text,text)"}
+MUC_PRIVATE_CAPABILITIES = {
+    "northstar_muc_origin_digest(text,text)",
+    # The archive SHARE barrier has no runtime caller.
+    "northstar_muc_archive_lock_table_share(uuid)",
+}
 if not MUC_PRIVATE_CAPABILITIES <= by_workload["private"]:
-    fail("the MUC origin digest helper must stay private")
+    fail("the MUC origin digest helper and archive SHARE barrier must stay private")
 if not MUC_CAPABILITIES - MUC_PRIVATE_CAPABILITIES <= by_workload["runtime"]:
     fail("MUC capabilities must remain in the runtime capability partition")
 
@@ -1664,20 +1692,20 @@ ABUSE_REPORT_PRIVATE = {
     "northstar_abuse_moderation_purge_eligible(uuid,int8)",
     "northstar_abuse_report_identity_lock()",
     "northstar_abuse_report_identity_rewrite(uuid[],text[],uuid[],text[])",
+    # The evidence SHARE barrier has no runtime caller.
+    "northstar_abuse_report_evidence_lock_table_share(uuid)",
 }
 ABUSE_REPORT_CAPABILITIES = ABUSE_REPORT_PRIVATE | {
     "northstar_abuse_report_create(uuid,uuid,text,text,text,uuid[],text[],text[],uuid)",
     "northstar_abuse_appeal_create(uuid,uuid,uuid,text,uuid)",
-    "northstar_abuse_moderation_update(text,uuid,uuid,text,text,uuid)",
     "northstar_abuse_moderation_purge_candidates(int8,int8)",
     "northstar_abuse_moderation_purge_delete(int8,uuid[])",
-    "northstar_abuse_report_evidence_lock_table_share(uuid)",
     "northstar_abuse_report_evidence_lock_record(uuid)",
     "northstar_abuse_report_key_share(uuid)",
 }
 require_exact("abuse report capability introduction", by_origin["0208"], ABUSE_REPORT_CAPABILITIES)
 if not ABUSE_REPORT_PRIVATE <= by_workload["private"]:
-    fail("abuse report identity and purge-predicate helpers must remain private")
+    fail("abuse report identity, purge-predicate and evidence barrier helpers must remain private")
 if not ABUSE_REPORT_CAPABILITIES - ABUSE_REPORT_PRIVATE <= by_workload["runtime"]:
     fail("abuse report capabilities must remain in the runtime capability partition")
 # Migration 0209: governance slice one.  Runtime keeps SELECT on
@@ -1715,6 +1743,27 @@ if not ADMIN_SESSION_BINDING_PRIVATE <= by_workload["private"]:
     fail("the API session binding helper must remain private")
 if not ADMIN_SESSION_BINDING_CAPABILITIES - ADMIN_SESSION_BINDING_PRIVATE <= by_workload["runtime"]:
     fail("administrator session binding capabilities must remain in the runtime capability partition")
+# Migration 0237: the remaining REST administrator capabilities take the
+# caller's API session bearer. The actor-only ones call the 0236 helper; the
+# digest-bound ones hash the bearer themselves.
+ADMIN_SESSION_BINDING_REST_CAPABILITIES = {
+    "northstar_invitation_create(uuid,uuid,bytea,text,int4,int4,uuid,text)",
+    "northstar_invitation_revoke(uuid,uuid,uuid,text)",
+    "northstar_abuse_moderation_update(text,uuid,uuid,text,text,uuid,text)",
+    "northstar_admin_runtime_setting_set(uuid,int8,text,bool,uuid,text,text)",
+    "northstar_api_operation_reconcile(uuid,uuid,int8,bool,jsonb,text,text)",
+    "northstar_api_operation_target_reconcile(uuid,uuid,int8,bool,jsonb,text,text)",
+    "northstar_user_set_status_api(uuid,int8,text,uuid,bool,bool)",
+    "northstar_user_revoke_compromised_credentials_api(uuid,int8,text,uuid)",
+    "northstar_upload_retry_dead_letter(uuid,int8,text,text,int8,uuid,uuid)",
+}
+require_exact(
+    "remaining REST administrator session binding capability introduction",
+    by_origin["0237"],
+    ADMIN_SESSION_BINDING_REST_CAPABILITIES,
+)
+if not ADMIN_SESSION_BINDING_REST_CAPABILITIES <= by_workload["runtime"]:
+    fail("remaining REST administrator session binding capabilities must remain in the runtime capability partition")
 # Migration 0211: MIX slice one.  Runtime keeps SELECT on mix_channels,
 # mix_channel_roles, mix_allowed, mix_banned, mix_invitations and
 # mix_muc_mirrors and writes or locks them only through these capabilities.
@@ -1939,7 +1988,6 @@ API_OPERATION_CAPABILITIES = {
     "northstar_api_operation_authorization_revoke(uuid)",
     "northstar_api_operations_reject_revoked(int8)",
     "northstar_api_operations_expire_exhausted(int8)",
-    "northstar_api_operation_reconcile(uuid,uuid,int8,bool,jsonb,text)",
     "northstar_api_operation_target_enqueue(uuid,text,int8,jsonb,int4,int8)",
     "northstar_api_operation_target_claim(uuid,uuid,int8)",
     "northstar_api_operation_target_parent_lock(uuid)",
@@ -1949,7 +1997,6 @@ API_OPERATION_CAPABILITIES = {
     "northstar_api_operation_target_succeed(uuid,uuid,uuid,jsonb)",
     "northstar_api_operation_target_mark_indeterminate(uuid,uuid,uuid,uuid,uuid,uuid,text,jsonb)",
     "northstar_api_operation_target_cancel_acknowledge(uuid,uuid,uuid)",
-    "northstar_api_operation_target_reconcile(uuid,uuid,int8,bool,jsonb,text)",
 }
 require_exact(
     "API operation capability introduction",
@@ -2095,7 +2142,6 @@ if not PUBSUB_SUBSCRIPTION_CAPABILITIES - PUBSUB_SUBSCRIPTION_PRIVATE <= by_work
 # write settings only through these capabilities.
 ADMIN_RUNTIME_SETTING_CAPABILITIES = {
     "northstar_admin_runtime_settings_initialize(bool,bool,bool)",
-    "northstar_admin_runtime_setting_set(uuid,int8,text,bool,uuid,text)",
 }
 require_exact("admin runtime setting capability introduction", by_origin["0227"], ADMIN_RUNTIME_SETTING_CAPABILITIES)
 if not ADMIN_RUNTIME_SETTING_CAPABILITIES <= by_workload["runtime"]:

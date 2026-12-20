@@ -14,6 +14,7 @@ pub(super) async fn handle_pam_join(
     request_digest: [u8; 32],
     channel: String,
     join: JoinData,
+    actor_credential: Option<&MixActorCredential>,
 ) -> Result<MixAction> {
     let channel_address = match CanonicalJid::parse_bare(&channel) {
         Ok(channel) if channel.localpart().is_some() => channel,
@@ -60,6 +61,7 @@ pub(super) async fn handle_pam_join(
                     invitation: join.invitation.clone(),
                     preference: join.preference.clone(),
                     anonymous_profile: join.anonymous_profile,
+                    actor_credential: actor_credential.cloned(),
                 },
                 None,
             )
@@ -160,6 +162,7 @@ pub(super) async fn handle_pam_join(
                 remote_domain: domain.to_owned(),
                 outbound_stanza: outbound,
                 policy: session.host().federation_outbox().outbox_policy(),
+                actor_credential: actor_credential.cloned(),
             })
             .await?;
         match admitted {
@@ -196,6 +199,7 @@ pub(super) async fn handle_pam_leave(
     full_jid: &str,
     request_digest: [u8; 32],
     channel: String,
+    actor_credential: Option<&MixActorCredential>,
 ) -> Result<MixAction> {
     let channel_address = match CanonicalJid::parse_bare(&channel) {
         Ok(channel) if channel.localpart().is_some() => channel,
@@ -237,6 +241,7 @@ pub(super) async fn handle_pam_leave(
                 &MixRealJid::parse(actor_bare)?,
                 Some(user_id),
                 None,
+                actor_credential,
             )
             .await?
         {
@@ -311,6 +316,7 @@ pub(super) async fn handle_pam_leave(
                 remote_domain: domain.to_owned(),
                 outbound_stanza: outbound,
                 policy: session.host().federation_outbox().outbox_policy(),
+                actor_credential: actor_credential.cloned(),
             })
             .await?;
         match admitted {

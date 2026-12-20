@@ -12,6 +12,7 @@ async fn pam_restart_and_result_claims_preserve_authority_and_token_fencing() {
         .await
         .unwrap();
     crate::support::migrate(&pool).await.unwrap();
+    crate::support::mix_hosted_elsewhere(&pool).await;
     let suffix = Uuid::new_v4().simple().to_string();
     let user_id = Uuid::new_v4();
     let username = format!("pam-{suffix}");

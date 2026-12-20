@@ -29,6 +29,7 @@ impl<E: RoomEffects> MixPamRepository for PostgresMixRepository<E> {
                         max_bytes: request.policy.max_bytes,
                         max_per_domain: request.policy.max_per_domain,
                     },
+                    actor_credential: request.actor_credential.as_ref(),
                 },
             )
             .await?,
@@ -76,6 +77,7 @@ impl<E: RoomEffects> MixPamRepository for PostgresMixRepository<E> {
                         max_bytes: request.policy.max_bytes,
                         max_per_domain: request.policy.max_per_domain,
                     },
+                    actor_credential: request.actor_credential.as_ref(),
                 },
             )
             .await?,

@@ -43,6 +43,7 @@ impl Fixture {
             .connect_with(options)
             .await?;
         crate::support::migrate(&pool).await?;
+        crate::support::mix_hosted_elsewhere(&pool).await;
         Ok(Self {
             owner,
             pool,
@@ -76,6 +77,7 @@ impl Fixture {
             100,
             &MixPayloads,
             None,
+            None,
         )
         .await?;
         let CreateChannelOutcome::Created(channel) = outcome else {
@@ -93,6 +95,7 @@ impl Fixture {
                 invitation: None,
                 preference: None,
                 anonymous_profile: false,
+                actor_credential: None,
             },
             &MixPayloads,
             None,

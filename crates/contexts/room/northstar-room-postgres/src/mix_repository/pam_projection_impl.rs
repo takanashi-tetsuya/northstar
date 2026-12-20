@@ -7,6 +7,7 @@ impl<E: RoomEffects> MixPamProjectionRepository for PostgresMixRepository<E> {
         channel: &MixChannelId,
         actor: &MixRealJid,
         federated: Option<&FederatedMixMutation>,
+        actor_credential: Option<&MixActorCredential>,
     ) -> Result<CommittedMixChange<bool>> {
         crate::mix::destroy_mix_channel(
             &self.effects,
@@ -15,6 +16,7 @@ impl<E: RoomEffects> MixPamProjectionRepository for PostgresMixRepository<E> {
             actor.as_str(),
             &MixPayloads,
             federated,
+            actor_credential,
         )
         .await
     }
@@ -25,6 +27,7 @@ impl<E: RoomEffects> MixPamProjectionRepository for PostgresMixRepository<E> {
         actor: &MixRealJid,
         pam_user: Option<Uuid>,
         federated: Option<&FederatedMixMutation>,
+        actor_credential: Option<&MixActorCredential>,
     ) -> Result<CommittedMixChange<Option<LeaveMixOutcome>>> {
         let committed = crate::mix::leave_mix_channel(
             &self.effects,
@@ -34,6 +37,7 @@ impl<E: RoomEffects> MixPamProjectionRepository for PostgresMixRepository<E> {
             pam_user,
             &MixPayloads,
             federated,
+            actor_credential,
         )
         .await?;
         Ok(CommittedMixChange {
@@ -54,6 +58,7 @@ impl<E: RoomEffects> MixPamProjectionRepository for PostgresMixRepository<E> {
         list: MixAccessList,
         operation: MixAccessEntryOperation<'_>,
         federated: Option<&FederatedMixMutation>,
+        actor_credential: Option<&MixActorCredential>,
     ) -> Result<CommittedMixChange<Option<AccessChangeOutcome>>> {
         let list = match list {
             MixAccessList::Allowed => crate::mix::MixAccessList::Allowed,
@@ -74,6 +79,7 @@ impl<E: RoomEffects> MixPamProjectionRepository for PostgresMixRepository<E> {
                 pattern,
                 list,
                 operation,
+                actor_credential,
             },
             &MixPayloads,
             federated,

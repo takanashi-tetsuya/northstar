@@ -139,6 +139,8 @@ pub(super) async fn dispatch_channel_iq(
         &to_jid.to_string(),
         &actor.reply_to,
         federated_mutation.as_ref(),
+        // A federated request carries no stream credential (design 11.5).
+        None,
     )
     .await
     {

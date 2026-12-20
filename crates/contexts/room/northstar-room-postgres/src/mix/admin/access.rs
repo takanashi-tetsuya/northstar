@@ -47,6 +47,7 @@ pub async fn set_mix_access_entry(
 ) -> Result<Option<CommittedMixChange<AccessChangeOutcome>>> {
     let channel_id = update.channel_id;
     let actor = canonical_user_bare(update.actor)?;
+    let actor_credential = update.actor_credential;
     let pattern = canonical_mix_access_pattern(update.pattern)?;
     let banned = update.list == MixAccessList::Banned;
     let (present, reason) = match update.operation {
@@ -130,8 +131,16 @@ pub async fn set_mix_access_entry(
     )>::new();
     if banned {
         if present {
-            put_mix_access_entry_tx(&mut transaction, channel_id, true, &pattern, &actor, reason)
-                .await?;
+            put_mix_access_entry_tx(
+                &mut transaction,
+                channel_id,
+                true,
+                &pattern,
+                &actor,
+                reason,
+                actor_credential,
+            )
+            .await?;
             access_event_id = Some(
                 store_mix_event_tx(
                     &mut transaction,
@@ -198,9 +207,15 @@ pub async fn set_mix_access_entry(
                 removed_details.push((participant, preference, presence_items));
             }
         } else {
-            let changed =
-                remove_mix_access_entry_tx(&mut transaction, channel_id, true, &pattern, &actor)
-                    .await?;
+            let changed = remove_mix_access_entry_tx(
+                &mut transaction,
+                channel_id,
+                true,
+                &pattern,
+                &actor,
+                actor_credential,
+            )
+            .await?;
             remove_mix_event_tx(&mut transaction, channel_id, node, &item_id).await?;
             if changed {
                 access_event_id = Some(Uuid::new_v4());
@@ -208,8 +223,16 @@ pub async fn set_mix_access_entry(
             }
         }
     } else if present {
-        put_mix_access_entry_tx(&mut transaction, channel_id, false, &pattern, &actor, None)
-            .await?;
+        put_mix_access_entry_tx(
+            &mut transaction,
+            channel_id,
+            false,
+            &pattern,
+            &actor,
+            None,
+            actor_credential,
+        )
+        .await?;
         access_event_id = Some(
             store_mix_event_tx(
                 &mut transaction,
@@ -224,9 +247,15 @@ pub async fn set_mix_access_entry(
             .context("MIX access event unexpectedly conflicted")?,
         );
     } else {
-        let changed =
-            remove_mix_access_entry_tx(&mut transaction, channel_id, false, &pattern, &actor)
-                .await?;
+        let changed = remove_mix_access_entry_tx(
+            &mut transaction,
+            channel_id,
+            false,
+            &pattern,
+            &actor,
+            actor_credential,
+        )
+        .await?;
         remove_mix_event_tx(&mut transaction, channel_id, node, &item_id).await?;
         if changed {
             access_event_id = Some(Uuid::new_v4());
@@ -308,14 +337,16 @@ async fn put_mix_access_entry_tx(
     pattern: &str,
     actor: &str,
     reason: Option<&str>,
+    actor_credential: Option<&MixActorCredential>,
 ) -> Result<()> {
     let outcome: Option<String> =
-        sqlx::query_scalar("SELECT northstar_mix_access_entry_put($1,$2,$3,$4,$5)")
+        sqlx::query_scalar("SELECT northstar_mix_access_entry_put($1,$2,$3,$4,$5,$6)")
             .bind(channel_id)
             .bind(banned)
             .bind(pattern)
             .bind(actor)
             .bind(reason)
+            .bind(actor_credential.map(MixActorCredential::as_str))
             .fetch_one(&mut **transaction)
             .await?;
     anyhow::ensure!(
@@ -333,13 +364,15 @@ async fn remove_mix_access_entry_tx(
     banned: bool,
     pattern: &str,
     actor: &str,
+    actor_credential: Option<&MixActorCredential>,
 ) -> Result<bool> {
     let outcome: Option<String> =
-        sqlx::query_scalar("SELECT northstar_mix_access_entry_remove($1,$2,$3,$4)")
+        sqlx::query_scalar("SELECT northstar_mix_access_entry_remove($1,$2,$3,$4,$5)")
             .bind(channel_id)
             .bind(banned)
             .bind(pattern)
             .bind(actor)
+            .bind(actor_credential.map(MixActorCredential::as_str))
             .fetch_one(&mut **transaction)
             .await?;
     match outcome.as_deref() {

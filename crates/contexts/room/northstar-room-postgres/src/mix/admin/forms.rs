@@ -11,6 +11,7 @@ enum InfoInput<'a> {
     Patch(&'a InfoPatch, &'a str),
 }
 
+#[allow(clippy::too_many_arguments)]
 pub async fn update_mix_info(
     effects: &impl crate::effects::RoomEffects,
     pool: &PgPool,
@@ -19,6 +20,7 @@ pub async fn update_mix_info(
     update: MixInfoUpdate<'_>,
     payloads: &dyn MixEventPayloadRenderer,
     federated: Option<&FederatedMixMutation>,
+    actor_credential: Option<&MixActorCredential>,
 ) -> Result<MixMutationOutcome> {
     let actor = MixRealJid::parse(actor)?;
     let contacts = validate_info(update.name, update.description, update.contacts)?;
@@ -30,6 +32,7 @@ pub async fn update_mix_info(
         InfoInput::Replacement(update, contacts),
         payloads,
         federated,
+        actor_credential,
     )
     .await
 }
@@ -75,6 +78,7 @@ pub(crate) async fn apply_info_patch(
     item_id: &str,
     payloads: &dyn MixEventPayloadRenderer,
     federated: Option<&FederatedMixMutation>,
+    actor_credential: Option<&MixActorCredential>,
 ) -> Result<MixMutationOutcome> {
     apply_info_update(
         effects,
@@ -84,10 +88,12 @@ pub(crate) async fn apply_info_patch(
         InfoInput::Patch(patch, item_id),
         payloads,
         federated,
+        actor_credential,
     )
     .await
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn apply_info_update(
     effects: &impl crate::effects::RoomEffects,
     pool: &PgPool,
@@ -96,6 +102,7 @@ async fn apply_info_update(
     input: InfoInput<'_>,
     payloads: &dyn MixEventPayloadRenderer,
     federated: Option<&FederatedMixMutation>,
+    actor_credential: Option<&MixActorCredential>,
 ) -> Result<MixMutationOutcome> {
     let channel_id = channel_id.as_uuid();
     let (mut transaction, delivery_fence) = begin_mix_delivery_admission(pool).await?;
@@ -156,13 +163,14 @@ async fn apply_info_update(
         return Ok(MixMutationOutcome::Forbidden);
     }
     let applied: Option<String> =
-        sqlx::query_scalar("SELECT northstar_mix_channel_set_info($1,$2,$3,$4,$5,$6)")
+        sqlx::query_scalar("SELECT northstar_mix_channel_set_info($1,$2,$3,$4,$5,$6,$7)")
             .bind(channel_id)
             .bind(actor.as_str())
             .bind(name)
             .bind(description)
             .bind(contacts)
             .bind(expected_revision)
+            .bind(actor_credential.map(MixActorCredential::as_str))
             .fetch_one(&mut *transaction)
             .await?;
     match applied.as_deref() {
@@ -340,6 +348,7 @@ pub async fn update_mix_config(
     roles: MixRoleUpdate<'_>,
     payloads: &dyn MixEventPayloadRenderer,
     federated: Option<&FederatedMixMutation>,
+    actor_credential: Option<&MixActorCredential>,
 ) -> Result<MixMutationOutcome> {
     let actor = MixRealJid::parse(actor)?;
     let update = validate_config(update, roles)?;
@@ -351,6 +360,7 @@ pub async fn update_mix_config(
         ConfigInput::Replacement(update),
         payloads,
         federated,
+        actor_credential,
     )
     .await
 }
@@ -365,6 +375,7 @@ pub(crate) async fn apply_config_patch(
     item_id: &str,
     payloads: &dyn MixEventPayloadRenderer,
     federated: Option<&FederatedMixMutation>,
+    actor_credential: Option<&MixActorCredential>,
 ) -> Result<MixMutationOutcome> {
     apply_config_update(
         effects,
@@ -374,10 +385,12 @@ pub(crate) async fn apply_config_patch(
         ConfigInput::Patch(patch, item_id),
         payloads,
         federated,
+        actor_credential,
     )
     .await
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn apply_config_update(
     effects: &impl crate::effects::RoomEffects,
     pool: &PgPool,
@@ -386,6 +399,7 @@ async fn apply_config_update(
     input: ConfigInput<'_>,
     payloads: &dyn MixEventPayloadRenderer,
     federated: Option<&FederatedMixMutation>,
+    actor_credential: Option<&MixActorCredential>,
 ) -> Result<MixMutationOutcome> {
     let channel_id = channel_id.as_uuid();
     let (mut transaction, delivery_fence) = begin_mix_delivery_admission(pool).await?;
@@ -465,7 +479,8 @@ async fn apply_config_update(
     anyhow::ensure!(!owners.is_empty(), "a MIX channel needs owners");
     let configured: Option<String> = sqlx::query_scalar(
         "SELECT northstar_mix_channel_configure(
-             $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)",
+             $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,
+             $17)",
     )
     .bind(channel_id)
     .bind(actor.as_str())
@@ -491,6 +506,7 @@ async fn apply_config_update(
             .map(|administrators| administrators.iter().cloned().collect::<Vec<String>>()),
     )
     .bind(federated.is_none())
+    .bind(actor_credential.map(MixActorCredential::as_str))
     .fetch_one(&mut *transaction)
     .await?;
     match configured.as_deref() {

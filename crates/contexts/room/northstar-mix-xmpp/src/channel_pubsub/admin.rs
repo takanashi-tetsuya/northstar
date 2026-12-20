@@ -33,6 +33,7 @@ pub(super) async fn publish_info(
     item_count: usize,
     fields: &BTreeMap<String, Vec<String>>,
     federated: Option<&FederatedMixMutation>,
+    actor_credential: Option<&MixActorCredential>,
 ) -> Result<String> {
     anyhow::ensure!(item_count == 1, "MIX information publish requires one item");
     validate_form_fields(
@@ -58,6 +59,7 @@ pub(super) async fn publish_info(
             &MixRealJid::parse(actor)?,
             patch,
             federated,
+            actor_credential,
         )
         .await?;
     Ok(publication_reply(
@@ -95,6 +97,7 @@ pub(super) async fn publish_config(
     item_count: usize,
     fields: &BTreeMap<String, Vec<String>>,
     federated: Option<&FederatedMixMutation>,
+    actor_credential: Option<&MixActorCredential>,
 ) -> Result<String> {
     anyhow::ensure!(
         item_count == 1,
@@ -146,6 +149,7 @@ pub(super) async fn publish_config(
                 fields: fields.clone(),
             },
             federated,
+            actor_credential,
         )
         .await?;
     Ok(publication_reply(

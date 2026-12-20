@@ -2,6 +2,7 @@ use super::*;
 use northstar_room_application::mix_service::HostedMixOutcome;
 use northstar_room_core::mix::{MixChannelId, MixRealJid};
 
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn destroy_channel(
     state: &Arc<impl MixHost>,
     request: &OwnedIq,
@@ -10,6 +11,7 @@ pub(super) async fn destroy_channel(
     actor_bare: &str,
     reply_to: &str,
     federated: Option<&FederatedMixMutation>,
+    actor_credential: Option<&MixActorCredential>,
 ) -> Result<String> {
     let Some(channel) = state.mix_service().mix_channel(mix_domain, channel).await? else {
         return Ok(iq_error_to(
@@ -26,6 +28,7 @@ pub(super) async fn destroy_channel(
             &MixChannelId::new(channel.id),
             &MixRealJid::parse(actor_bare)?,
             federated,
+            actor_credential,
         )
         .await?
     {

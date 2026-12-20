@@ -1,6 +1,7 @@
 use super::*;
 use northstar_room_core::mix::{MixChannelId, MixRealJid};
 
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn create_channel(
     state: &Arc<impl MixHost>,
     request: &OwnedIq,
@@ -9,6 +10,7 @@ pub(super) async fn create_channel(
     actor_bare: &str,
     reply_to: &str,
     federated: Option<&FederatedMixMutation>,
+    actor_credential: Option<&MixActorCredential>,
 ) -> Result<String> {
     let (outcome, localpart) = state
         .mix_service()
@@ -18,6 +20,7 @@ pub(super) async fn create_channel(
             actor_bare,
             MAX_CHANNELS_PER_OWNER,
             federated,
+            actor_credential,
         )
         .await?;
     if state.mix_muc_mirror_enabled() {

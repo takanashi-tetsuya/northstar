@@ -105,6 +105,7 @@ pub trait MixPamProjectionRepository: Sync {
         channel: &MixChannelId,
         actor: &MixRealJid,
         federated: Option<&FederatedMixMutation>,
+        actor_credential: Option<&MixActorCredential>,
     ) -> impl std::future::Future<Output = Result<CommittedMixChange<bool>>> + Send
     where
         Self: MixRepository,
@@ -112,7 +113,12 @@ pub trait MixPamProjectionRepository: Sync {
         async move {
             Ok(CommittedMixChange {
                 outcome: self
-                    .destroy_mix_channel(channel.as_uuid(), actor.as_str(), federated)
+                    .destroy_mix_channel(
+                        channel.as_uuid(),
+                        actor.as_str(),
+                        federated,
+                        actor_credential,
+                    )
                     .await?,
                 roster: Vec::new(),
             })
@@ -125,6 +131,7 @@ pub trait MixPamProjectionRepository: Sync {
         actor: &MixRealJid,
         pam_user: Option<Uuid>,
         federated: Option<&FederatedMixMutation>,
+        actor_credential: Option<&MixActorCredential>,
     ) -> impl std::future::Future<Output = Result<CommittedMixChange<Option<LeaveMixOutcome>>>> + Send
     where
         Self: MixRepository,
@@ -132,13 +139,20 @@ pub trait MixPamProjectionRepository: Sync {
         async move {
             Ok(CommittedMixChange {
                 outcome: self
-                    .leave_mix_channel(channel.as_uuid(), actor.as_str(), pam_user, federated)
+                    .leave_mix_channel(
+                        channel.as_uuid(),
+                        actor.as_str(),
+                        pam_user,
+                        federated,
+                        actor_credential,
+                    )
                     .await?,
                 roster: Vec::new(),
             })
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn set_mix_access_entry_committed(
         &self,
         channel: &MixChannelId,
@@ -147,6 +161,7 @@ pub trait MixPamProjectionRepository: Sync {
         list: MixAccessList,
         operation: MixAccessEntryOperation<'_>,
         federated: Option<&FederatedMixMutation>,
+        actor_credential: Option<&MixActorCredential>,
     ) -> impl std::future::Future<Output = Result<CommittedMixChange<Option<AccessChangeOutcome>>>> + Send
     where
         Self: MixRepository,
@@ -161,6 +176,7 @@ pub trait MixPamProjectionRepository: Sync {
                             pattern,
                             list,
                             operation,
+                            actor_credential,
                         },
                         federated,
                     )
@@ -256,11 +272,12 @@ impl<R: MixRepository + MixPamProjectionRepository> MixService<R> {
         channel: &MixChannelId,
         actor: &MixRealJid,
         federated: Option<&FederatedMixMutation>,
+        actor_credential: Option<&MixActorCredential>,
     ) -> Result<HostedMixOutcome<CommittedMixChange<bool>>> {
         let _admission = self.delivery_admission_guard().await;
         HostedMixOutcome::classify(
             self.repository
-                .destroy_mix_channel_committed(channel, actor, federated)
+                .destroy_mix_channel_committed(channel, actor, federated, actor_credential)
                 .await,
         )
     }
@@ -271,11 +288,12 @@ impl<R: MixRepository + MixPamProjectionRepository> MixService<R> {
         actor: &MixRealJid,
         pam_user: Option<Uuid>,
         federated: Option<&FederatedMixMutation>,
+        actor_credential: Option<&MixActorCredential>,
     ) -> Result<HostedMixOutcome<CommittedMixChange<Option<LeaveMixOutcome>>>> {
         let _admission = self.delivery_admission_guard().await;
         HostedMixOutcome::classify(
             self.repository
-                .leave_mix_channel_committed(channel, actor, pam_user, federated)
+                .leave_mix_channel_committed(channel, actor, pam_user, federated, actor_credential)
                 .await,
         )
     }
@@ -289,10 +307,19 @@ impl<R: MixRepository + MixPamProjectionRepository> MixService<R> {
         list: MixAccessList,
         operation: MixAccessEntryOperation<'_>,
         federated: Option<&FederatedMixMutation>,
+        actor_credential: Option<&MixActorCredential>,
     ) -> Result<CommittedMixChange<Option<AccessChangeOutcome>>> {
         let _admission = self.delivery_admission_guard().await;
         self.repository
-            .set_mix_access_entry_committed(channel, actor, pattern, list, operation, federated)
+            .set_mix_access_entry_committed(
+                channel,
+                actor,
+                pattern,
+                list,
+                operation,
+                federated,
+                actor_credential,
+            )
             .await
     }
 

@@ -49,6 +49,7 @@ impl Fixture {
             .connect_with(options)
             .await?;
         crate::support::migrate(&pool).await?;
+        crate::support::mix_hosted_elsewhere(&pool).await;
         Ok(Self {
             owner,
             pool,
@@ -82,6 +83,7 @@ impl Fixture {
             OWNER,
             100,
             &MixPayloads,
+            None,
             None,
         )
         .await?;
@@ -170,6 +172,7 @@ impl Fixture {
             },
             &MixPayloads,
             None,
+            None,
         )
         .await
     }
@@ -187,6 +190,7 @@ impl Fixture {
                 invitation: None,
                 preference: None,
                 anonymous_profile: false,
+                actor_credential: None,
             },
             &MixPayloads,
             None,
@@ -210,6 +214,7 @@ impl Fixture {
                 pattern,
                 list,
                 operation: MixAccessEntryOperation::Publish { reason: None },
+                actor_credential: None,
             },
             &MixPayloads,
             None,
@@ -485,6 +490,7 @@ async fn a_frozen_channel_refuses_new_access_but_still_bans_and_lets_participant
         },
         &MixPayloads,
         None,
+        None,
     )
     .await?;
     assert!(forbidden(&info));
@@ -506,6 +512,7 @@ async fn a_frozen_channel_refuses_new_access_but_still_bans_and_lets_participant
         GUEST,
         None,
         &MixPayloads,
+        None,
         None,
     )
     .await?;

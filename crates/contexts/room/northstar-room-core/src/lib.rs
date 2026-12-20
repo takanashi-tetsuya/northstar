@@ -279,6 +279,12 @@ impl PartialEq for MucActorCredential {
 
 impl Eq for MucActorCredential {}
 
+/// The same stream credential, presented with a MIX change (migration 0245):
+/// a channel, access-list, participant or PAM change made by a local actor
+/// carries the credential of that actor's own stream, and a change asked for
+/// over S2S carries none.
+pub type MixActorCredential = MucActorCredential;
+
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ClusterMucPrincipal {

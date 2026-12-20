@@ -205,6 +205,56 @@ pub(crate) async fn hosted_domain(pool: &sqlx::PgPool, domain: &str) {
         .unwrap();
 }
 
+/// Records a hosted domain that no MIX fixture actor uses, so the fixtures'
+/// `example.test` actors act as remote actors, which present no stream
+/// credential (0245). `room::mix_actor_binding` tests hosted actors.
+pub(crate) async fn mix_hosted_elsewhere(pool: &sqlx::PgPool) {
+    sqlx::query(
+        "INSERT INTO deployment_xmpp_domain(singleton,domain) VALUES(TRUE,'hosted.invalid')
+         ON CONFLICT (singleton) DO NOTHING",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+/// The stream credential a MIX actor's stream would present (0245): `None`
+/// for an actor of another domain or without an account, as
+/// [`muc_actor`] decides. A bare JID acts from a `mix` resource.
+pub(crate) async fn mix_actor(
+    pool: &sqlx::PgPool,
+    jid: &str,
+) -> Option<northstar_room_postgres::cluster_muc::MucActorCredential> {
+    if jid.contains('/') {
+        muc_actor(pool, jid).await
+    } else {
+        muc_actor(pool, &format!("{jid}/mix")).await
+    }
+}
+
+/// The stream credential of a local account's stream, for a MIX-PAM change
+/// that names the account (0245); the lease keeps an existing connection.
+pub(crate) async fn mix_account_credential(
+    pool: &sqlx::PgPool,
+    user_id: uuid::Uuid,
+    full_jid: &str,
+) -> northstar_room_postgres::cluster_muc::MucActorCredential {
+    let session_key = northstar_xmpp_types::jid::canonical_session_key(full_jid).unwrap();
+    let connection: Option<uuid::Uuid> =
+        sqlx::query_scalar("SELECT connection_id FROM deployment_session_leases WHERE full_jid=$1")
+            .bind(&session_key)
+            .fetch_optional(pool)
+            .await
+            .unwrap();
+    muc_credential_on(
+        pool,
+        user_id,
+        full_jid,
+        connection.unwrap_or_else(uuid::Uuid::new_v4),
+    )
+    .await
+}
+
 type MucCredentialKey = (String, String, uuid::Uuid, i64);
 
 /// Test credentials by schema, full JID, connection and generation.

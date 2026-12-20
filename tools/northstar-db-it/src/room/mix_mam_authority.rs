@@ -40,6 +40,7 @@ impl Fixture {
             .await
             .unwrap();
         crate::support::migrate(&pool).await.unwrap();
+        crate::support::mix_hosted_elsewhere(&pool).await;
         let suffix = Uuid::new_v4().simple().to_string();
         let localpart = format!("mam-authority-{suffix}");
         let remote_domain = format!("remote-{suffix}.test");
@@ -187,6 +188,7 @@ async fn create_channel(pool: &PgPool, localpart: &str) -> Uuid {
         OWNER,
         100,
         &MixPayloads,
+        None,
         None,
     )
     .await

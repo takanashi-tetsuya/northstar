@@ -12,6 +12,7 @@ async fn isolated_pool() -> PgPool {
         .await
         .unwrap();
     crate::support::migrate(&pool).await.unwrap();
+    crate::support::mix_hosted_elsewhere(&pool).await;
     pool
 }
 

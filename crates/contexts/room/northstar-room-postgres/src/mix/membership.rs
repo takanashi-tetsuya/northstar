@@ -162,6 +162,7 @@ pub async fn join_mix_channel(
     payloads: &dyn MixEventPayloadRenderer,
     federated: Option<&FederatedMixMutation>,
 ) -> Result<JoinChannelOutcome> {
+    let actor_credential = request.actor_credential;
     let actor_jid = canonical_user_bare(request.actor_jid)?;
     let actor = MixRealJid::parse(&actor_jid)?;
     let channel_id_typed = MixChannelId::new(channel_id);
@@ -290,7 +291,7 @@ pub async fn join_mix_channel(
     // same channel locks, counts participants against the channel limit,
     // and writes the participant, its preferences and its subscriptions.
     let joined =
-        sqlx::query("SELECT * FROM northstar_mix_participant_join($1,$2,$3,$4,$5,$6,$7,$8,$9)")
+        sqlx::query("SELECT * FROM northstar_mix_participant_join($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)")
             .bind(channel_id)
             .bind(&actor_jid)
             .bind(&nick)
@@ -300,6 +301,7 @@ pub async fn join_mix_channel(
             .bind(preference.share_presence)
             .bind(request.preference.is_some())
             .bind(&nodes)
+            .bind(actor_credential.map(MixActorCredential::as_str))
             .fetch_optional(&mut *transaction)
             .await?
             .context("MIX join capability refused its input")?;
@@ -366,10 +368,11 @@ pub async fn join_mix_channel(
         // participant id and nick from the participant row it locks, and
         // binds them only to the account that is that participant.
         let joined: Option<bool> =
-            sqlx::query_scalar("SELECT northstar_mix_pam_membership_join_local($1,$2,$3)")
+            sqlx::query_scalar("SELECT northstar_mix_pam_membership_join_local($1,$2,$3,$4)")
                 .bind(user_id)
                 .bind(channel_id)
                 .bind(participant.participant_id)
+                .bind(actor_credential.map(MixActorCredential::as_str))
                 .fetch_one(&mut *transaction)
                 .await?;
         anyhow::ensure!(

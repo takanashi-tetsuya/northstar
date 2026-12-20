@@ -11,6 +11,7 @@ pub async fn create_mix_channel(
     max_channels_per_owner: i64,
     payloads: &dyn MixEventPayloadRenderer,
     federated: Option<&FederatedMixMutation>,
+    actor_credential: Option<&MixActorCredential>,
 ) -> Result<(CreateChannelOutcome, String)> {
     let service_domain = canonical_service_domain(service_domain)?;
     let creator_jid = MixRealJid::parse(creator_jid)?;
@@ -24,6 +25,7 @@ pub async fn create_mix_channel(
         SystemMixClock.now_utc(),
         payloads,
         federated,
+        actor_credential,
     )
     .await
 }
@@ -39,6 +41,7 @@ pub async fn create_mix_channel_at(
     item_timestamp: DateTime<Utc>,
     payloads: &dyn MixEventPayloadRenderer,
     federated: Option<&FederatedMixMutation>,
+    actor_credential: Option<&MixActorCredential>,
 ) -> Result<(CreateChannelOutcome, String)> {
     let service_domain = canonical_service_domain(service_domain)?;
     let creator_jid = creator_jid.as_str();
@@ -55,13 +58,14 @@ pub async fn create_mix_channel_at(
     // the channel and its owner role.
     let id = Uuid::new_v4();
     let created: Option<String> =
-        sqlx::query_scalar("SELECT northstar_mix_channel_create($1,$2,$3,$4,$5,$6)")
+        sqlx::query_scalar("SELECT northstar_mix_channel_create($1,$2,$3,$4,$5,$6,$7)")
             .bind(id)
             .bind(&service_domain)
             .bind(&localpart)
             .bind(creator_jid)
             .bind(discoverable)
             .bind(max_channels_per_owner.max(1))
+            .bind(actor_credential.map(MixActorCredential::as_str))
             .fetch_one(&mut *transaction)
             .await?;
     match created.as_deref() {

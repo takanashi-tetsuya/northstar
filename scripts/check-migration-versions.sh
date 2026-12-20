@@ -4082,6 +4082,35 @@ if [ "$(grep -c '^CREATE FUNCTION ' "$pubsub_actor_migration")" -ne 28 ] \
 fi
 echo "migration 0244 binds C2S PEP and PubSub actors to stream credentials"
 
+# Migration 0245 binds C2S MIX actors to stream credentials: each capability
+# that changes a channel, its access lists, its participants or a PAM
+# membership drops its caller-trusted signature and takes the actor's
+# credential last.
+mix_actor_migration="migrations/0245_mix_actor_stream_binding.sql"
+for required_fragment in \
+    'CREATE FUNCTION northstar_mix_participant_require(' \
+    'CREATE FUNCTION northstar_stream_account_require(' \
+    'FROM northstar_stream_credential_actor(presented_credential) proven' \
+    "USING ERRCODE = '42501';" \
+    "'ALTER FUNCTION %I.%s SECURITY DEFINER SET search_path TO pg_catalog, %I, pg_temp'" \
+    "'REVOKE ALL ON FUNCTION %I.%s FROM PUBLIC'"
+do
+    if ! grep -Fq -- "$required_fragment" "$mix_actor_migration"; then
+        echo "migration 0245 is missing: $required_fragment" >&2
+        exit 1
+    fi
+done
+if [ "$(grep -c '^CREATE FUNCTION ' "$mix_actor_migration")" -ne 20 ] \
+    || [ "$(grep -c '^DROP FUNCTION ' "$mix_actor_migration")" -ne 18 ] \
+    || [ "$(grep -c '^    presented_credential TEXT$' "$mix_actor_migration")" -ne 20 ] \
+    || [ "$(grep -c '^    PERFORM northstar_\(stream_jid_require\|mix_participant_require\|stream_account_require\)(' "$mix_actor_migration")" -ne 19 ] \
+    || grep -q '^CREATE OR REPLACE FUNCTION ' "$mix_actor_migration" \
+    || grep -Eiq '^[[:space:]]*GRANT\b' "$mix_actor_migration"; then
+    echo "migration 0245 must only bind the MIX actors to stream credentials" >&2
+    exit 1
+fi
+echo "migration 0245 binds C2S MIX actors to stream credentials"
+
 # Versions 0001-0013 form the published 0.1.0 baseline that predates the 0.2.0
 # development line. They are immutable: SQLx will reject changed content in an
 # existing database, and this repository-side manifest catches the same mistake

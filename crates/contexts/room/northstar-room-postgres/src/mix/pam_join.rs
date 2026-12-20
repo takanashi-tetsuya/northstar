@@ -15,6 +15,8 @@ pub struct BeginRemotePamJoin<'a> {
     pub remote_domain: &'a str,
     pub outbound_stanza: &'a str,
     pub policy: northstar_federation_core::S2sOutboxPolicy,
+    /// The requester's stream credential (migration 0245).
+    pub actor_credential: Option<&'a MixActorCredential>,
 }
 
 pub struct BeginRemotePamLeave<'a> {
@@ -28,6 +30,8 @@ pub struct BeginRemotePamLeave<'a> {
     pub remote_domain: &'a str,
     pub outbound_stanza: &'a str,
     pub policy: northstar_federation_core::S2sOutboxPolicy,
+    /// The requester's stream credential (migration 0245).
+    pub actor_credential: Option<&'a MixActorCredential>,
 }
 
 #[derive(Clone, Copy)]
@@ -263,6 +267,7 @@ pub async fn begin_remote_pam_join(
     pool: &PgPool,
     request: BeginRemotePamJoin<'_>,
 ) -> Result<PamOperationReplay> {
+    let actor_credential = request.actor_credential;
     let actor_jid = canonical_user_bare(request.actor_jid)?;
     let channel_jid = northstar_xmpp_types::jid::canonicalize_bare(request.channel_jid)?;
     let nodes = valid_join_nodes(request.nodes)?;
@@ -355,7 +360,7 @@ pub async fn begin_remote_pam_join(
     // locks, refuses a membership that is already pending, and replaces the
     // subscriptions in the same call.
     let begun: Option<bool> = sqlx::query_scalar(
-        "SELECT northstar_mix_pam_membership_begin_join($1,$2,$3,$4,$5,$6,$7,$8)",
+        "SELECT northstar_mix_pam_membership_begin_join($1,$2,$3,$4,$5,$6,$7,$8,$9)",
     )
     .bind(request.user_id)
     .bind(pam_actor_username(&actor_jid)?)
@@ -365,6 +370,7 @@ pub async fn begin_remote_pam_join(
     .bind(request.client_request_id)
     .bind(&requester_full_jid)
     .bind(&nodes)
+    .bind(actor_credential.map(MixActorCredential::as_str))
     .fetch_one(&mut *transaction)
     .await?;
     anyhow::ensure!(

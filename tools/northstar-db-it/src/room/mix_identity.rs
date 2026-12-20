@@ -13,6 +13,7 @@ async fn postgres_mix_graph_is_atomic_fk_safe_resource_exact_and_idempotent() {
         .await
         .unwrap();
     crate::support::migrate(&pool).await.unwrap();
+    crate::support::mix_hosted_elsewhere(&pool).await;
     let user = northstar_auth_postgres::users::create_user(
         &pool,
         &format!("mixid{}", &Uuid::new_v4().simple().to_string()[..12]),
@@ -261,6 +262,7 @@ async fn postgres_mix_graph_is_atomic_fk_safe_resource_exact_and_idempotent() {
             operation: northstar_room_postgres::mix::MixAccessEntryOperation::Publish {
                 reason: Some("must remain disjoint"),
             },
+            actor_credential: None,
         },
         &payloads,
         None,

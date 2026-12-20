@@ -12,6 +12,7 @@ impl MixAdministrationRepository for ControlledRepository {
         _actor: &MixRealJid,
         _patch: PreferencePatch,
         _federated: Option<&FederatedMixMutation>,
+        _actor_credential: Option<&northstar_room_application::mix_service::MixActorCredential>,
     ) -> Result<Option<CommittedPreference>> {
         Err(self.unused("update_preference"))
     }
@@ -23,6 +24,7 @@ impl MixAdministrationRepository for ControlledRepository {
         _patch: InfoPatch,
         _item_id: String,
         _federated: Option<&FederatedMixMutation>,
+        _actor_credential: Option<&northstar_room_application::mix_service::MixActorCredential>,
     ) -> Result<MixMutationOutcome> {
         Err(self.unused("update_info"))
     }
@@ -34,6 +36,7 @@ impl MixAdministrationRepository for ControlledRepository {
         _patch: ConfigPatch,
         _item_id: String,
         _federated: Option<&FederatedMixMutation>,
+        _actor_credential: Option<&northstar_room_application::mix_service::MixActorCredential>,
     ) -> Result<MixMutationOutcome> {
         Err(self.unused("update_config"))
     }

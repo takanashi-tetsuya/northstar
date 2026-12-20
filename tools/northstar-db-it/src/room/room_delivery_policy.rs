@@ -168,6 +168,8 @@ impl Fixture {
     async fn join_remote_mix(&self) {
         let repository = PostgresMixRepository::new(self.pool.clone());
         let nodes = vec![NODE_MESSAGES.to_owned()];
+        let credential =
+            crate::support::mix_account_credential(&self.pool, self.owner.id, LIVE).await;
         repository
             .begin_remote_pam_join(BeginRemotePamJoin {
                 user_id: self.owner.id,
@@ -184,6 +186,7 @@ impl Fixture {
                     "<iq type='set' id='join' from='{OWNER}' to='{CHANNEL}'/>"
                 ),
                 policy: S2sOutboxPolicy::new(60, 100, 1_000_000, 100),
+                actor_credential: Some(credential),
             })
             .await
             .unwrap();
@@ -504,6 +507,8 @@ async fn mix_archive_live_policy_and_relay_follow_route_and_membership_changes()
         .unwrap()
         .is_some());
     let repository = PostgresMixRepository::new(fixture.pool.clone());
+    let credential =
+        crate::support::mix_account_credential(&fixture.pool, fixture.owner.id, LIVE).await;
     repository
         .begin_remote_pam_leave(BeginRemotePamLeave {
             user_id: fixture.owner.id,
@@ -516,6 +521,7 @@ async fn mix_archive_live_policy_and_relay_follow_route_and_membership_changes()
             remote_domain: "mix.remote.test".into(),
             outbound_stanza: format!("<iq type='set' id='leave' from='{OWNER}' to='{CHANNEL}'/>"),
             policy: S2sOutboxPolicy::new(60, 100, 1_000_000, 100),
+            actor_credential: Some(credential),
         })
         .await
         .unwrap();

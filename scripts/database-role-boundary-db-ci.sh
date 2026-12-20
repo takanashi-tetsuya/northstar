@@ -8152,14 +8152,14 @@ SELECT pg_catalog.count(*)=12
   FROM pg_catalog.pg_proc routine
  WHERE routine.oid IN (
    'public.northstar_mix_channel_lock(uuid,bool)'::pg_catalog.regprocedure,
-   'public.northstar_mix_channel_create(uuid,text,text,text,bool,int8)'::pg_catalog.regprocedure,
-   'public.northstar_mix_channel_set_info(uuid,text,text,text,jsonb,int8)'::pg_catalog.regprocedure,
-   'public.northstar_mix_channel_configure(uuid,text,text,text,bool,int4,int4,bool,bool,bool,text,bool,int8,text[],text[],bool)'::pg_catalog.regprocedure,
-   'public.northstar_mix_channel_destroy(uuid,text)'::pg_catalog.regprocedure,
+   'public.northstar_mix_channel_create(uuid,text,text,text,bool,int8,text)'::pg_catalog.regprocedure,
+   'public.northstar_mix_channel_set_info(uuid,text,text,text,jsonb,int8,text)'::pg_catalog.regprocedure,
+   'public.northstar_mix_channel_configure(uuid,text,text,text,bool,int4,int4,bool,bool,bool,text,bool,int8,text[],text[],bool,text)'::pg_catalog.regprocedure,
+   'public.northstar_mix_channel_destroy(uuid,text,text)'::pg_catalog.regprocedure,
    'public.northstar_mix_channels_freeze_for_account_deletion(uuid,text,text,uuid,text,int8,bytea)'::pg_catalog.regprocedure,
-   'public.northstar_mix_access_entry_put(uuid,bool,text,text,text)'::pg_catalog.regprocedure,
-   'public.northstar_mix_access_entry_remove(uuid,bool,text,text)'::pg_catalog.regprocedure,
-   'public.northstar_mix_invitation_issue(uuid,uuid,text,text,bytea,int8)'::pg_catalog.regprocedure,
+   'public.northstar_mix_access_entry_put(uuid,bool,text,text,text,text)'::pg_catalog.regprocedure,
+   'public.northstar_mix_access_entry_remove(uuid,bool,text,text,text)'::pg_catalog.regprocedure,
+   'public.northstar_mix_invitation_issue(uuid,uuid,text,text,bytea,int8,text)'::pg_catalog.regprocedure,
    'public.northstar_mix_invitation_consume(uuid,text,text,bytea)'::pg_catalog.regprocedure,
    'public.northstar_mix_muc_mirror_link(uuid,uuid,text,text)'::pg_catalog.regprocedure,
    'public.northstar_mix_muc_mirrors_reconcile(text,text)'::pg_catalog.regprocedure);
@@ -8195,41 +8195,44 @@ for mix_channel_relation in mix_channels mix_channel_roles mix_allowed mix_banne
     "runtime $mix_channel_relation table lock" \
     "BEGIN; LOCK TABLE public.$mix_channel_relation IN ROW EXCLUSIVE MODE; ROLLBACK"
 done
+# Migration 0245: the MIX walks act for role-ci-admin through a live stream
+# credential; actors of another domain carry none.
+issue_ci_muc_credential '00000000-0000-0000-0000-000000000012' \
+  'role-ci-admin@ci.northstar.invalid/ci245' '00000000-0000-4000-8000-0000000245cc' 'Mix0245ActorMix0245ActorMix0245ActorMix0245ActorMix0245ActorMix0'
 mix_channel_walk_ok=$(psql_as "$runtime_role" "$runtime_password" \
   --quiet --tuples-only --no-align <<'PSQL'
 BEGIN;
-SELECT public.northstar_mix_channel_create('00000000-0000-0000-0000-000000000208','mix.ci.northstar.invalid','ci-0208','role-ci-admin@ci.northstar.invalid',TRUE,1)='created'
-   AND public.northstar_mix_channel_create('00000000-0000-0000-0000-000000000209','mix.ci.northstar.invalid','ci-0208-b','role-ci-admin@ci.northstar.invalid',TRUE,1)='quota'
-   AND public.northstar_mix_channel_create('00000000-0000-0000-0000-000000000209','mix.ci.northstar.invalid','ci-0208','role-ci-admin@ci.northstar.invalid',TRUE,5)='conflict'
-   AND public.northstar_mix_channel_create('00000000-0000-0000-0000-000000000209','mix.ci.northstar.invalid','ci-0208-c','ghost@ci.northstar.invalid',TRUE,5)='no_account'
-   AND public.northstar_mix_channel_create('00000000-0000-0000-0000-000000000209','mix.ci.northstar.invalid','Bad','role-ci-admin@ci.northstar.invalid',TRUE,5) IS NULL;
+SELECT public.northstar_mix_channel_create('00000000-0000-0000-0000-000000000208','mix.ci.northstar.invalid','ci-0208','role-ci-admin@ci.northstar.invalid',TRUE,1,'Mix0245ActorMix0245ActorMix0245ActorMix0245ActorMix0245ActorMix0')='created'
+   AND public.northstar_mix_channel_create('00000000-0000-0000-0000-000000000209','mix.ci.northstar.invalid','ci-0208-b','role-ci-admin@ci.northstar.invalid',TRUE,1,'Mix0245ActorMix0245ActorMix0245ActorMix0245ActorMix0245ActorMix0')='quota'
+   AND public.northstar_mix_channel_create('00000000-0000-0000-0000-000000000209','mix.ci.northstar.invalid','ci-0208','role-ci-admin@ci.northstar.invalid',TRUE,5,'Mix0245ActorMix0245ActorMix0245ActorMix0245ActorMix0245ActorMix0')='conflict'
+   AND public.northstar_mix_channel_create('00000000-0000-0000-0000-000000000209','mix.ci.northstar.invalid','Bad','role-ci-admin@ci.northstar.invalid',TRUE,5,'Mix0245ActorMix0245ActorMix0245ActorMix0245ActorMix0245ActorMix0') IS NULL;
 SELECT role='owner' AND local_user_id='00000000-0000-0000-0000-000000000012'
   FROM public.mix_channel_roles WHERE channel_id='00000000-0000-0000-0000-000000000208' AND jid='role-ci-admin@ci.northstar.invalid';
 SELECT (SELECT pg_catalog.count(*) FROM public.northstar_mix_channel_lock('00000000-0000-0000-0000-000000000208',TRUE))=1
    AND (SELECT pg_catalog.count(*) FROM public.northstar_mix_channel_lock('00000000-0000-0000-0000-000000000208',FALSE))=1
    AND (SELECT pg_catalog.count(*) FROM public.northstar_mix_channel_lock('00000000-0000-0000-0000-000000000208',NULL))=0;
-SELECT public.northstar_mix_channel_set_info('00000000-0000-0000-0000-000000000208','role-ci-admin@ci.northstar.invalid','ci','0208','[]',0)='applied'
-   AND public.northstar_mix_channel_set_info('00000000-0000-0000-0000-000000000208','role-ci-admin@ci.northstar.invalid','ci','0208','[]',0)='conflict'
-   AND public.northstar_mix_channel_set_info('00000000-0000-0000-0000-000000000208','stranger@remote.invalid','ci','0208','[]',1)='forbidden'
-   AND public.northstar_mix_channel_set_info('00000000-0000-0000-0000-000000000208','role-ci-admin@ci.northstar.invalid','ci','0208','{}',1) IS NULL;
-SELECT public.northstar_mix_channel_configure('00000000-0000-0000-0000-000000000208','role-ci-admin@ci.northstar.invalid','allowlist','visible',FALSE,10,100,TRUE,TRUE,FALSE,'owners',FALSE,1,ARRAY['role-ci-admin@ci.northstar.invalid','peer@remote.invalid'],ARRAY[]::text[],TRUE)='applied'
-   AND public.northstar_mix_channel_configure('00000000-0000-0000-0000-000000000208','role-ci-admin@ci.northstar.invalid','allowlist','visible',FALSE,10,100,TRUE,TRUE,FALSE,'owners',FALSE,2,ARRAY[]::text[],NULL,TRUE)='invalid_roles'
-   AND public.northstar_mix_channel_configure('00000000-0000-0000-0000-000000000208','role-ci-admin@ci.northstar.invalid','allowlist','visible',FALSE,10,100,TRUE,TRUE,FALSE,'owners',FALSE,2,ARRAY['ghost@ci.northstar.invalid'],NULL,TRUE)='no_account'
-   AND public.northstar_mix_channel_configure('00000000-0000-0000-0000-000000000208','stranger@remote.invalid','allowlist','visible',FALSE,10,100,TRUE,TRUE,FALSE,'owners',FALSE,2,NULL,NULL,TRUE)='forbidden'
-   AND public.northstar_mix_channel_configure('00000000-0000-0000-0000-000000000208','role-ci-admin@ci.northstar.invalid','allowlist','hidden',FALSE,10,100,TRUE,TRUE,FALSE,'owners',FALSE,2,NULL,NULL,TRUE) IS NULL;
+SELECT public.northstar_mix_channel_set_info('00000000-0000-0000-0000-000000000208','role-ci-admin@ci.northstar.invalid','ci','0208','[]',0,'Mix0245ActorMix0245ActorMix0245ActorMix0245ActorMix0245ActorMix0')='applied'
+   AND public.northstar_mix_channel_set_info('00000000-0000-0000-0000-000000000208','role-ci-admin@ci.northstar.invalid','ci','0208','[]',0,'Mix0245ActorMix0245ActorMix0245ActorMix0245ActorMix0245ActorMix0')='conflict'
+   AND public.northstar_mix_channel_set_info('00000000-0000-0000-0000-000000000208','stranger@remote.invalid','ci','0208','[]',1,NULL)='forbidden'
+   AND public.northstar_mix_channel_set_info('00000000-0000-0000-0000-000000000208','role-ci-admin@ci.northstar.invalid','ci','0208','{}',1,'Mix0245ActorMix0245ActorMix0245ActorMix0245ActorMix0245ActorMix0') IS NULL;
+SELECT public.northstar_mix_channel_configure('00000000-0000-0000-0000-000000000208','role-ci-admin@ci.northstar.invalid','allowlist','visible',FALSE,10,100,TRUE,TRUE,FALSE,'owners',FALSE,1,ARRAY['role-ci-admin@ci.northstar.invalid','peer@remote.invalid'],ARRAY[]::text[],TRUE,'Mix0245ActorMix0245ActorMix0245ActorMix0245ActorMix0245ActorMix0')='applied'
+   AND public.northstar_mix_channel_configure('00000000-0000-0000-0000-000000000208','role-ci-admin@ci.northstar.invalid','allowlist','visible',FALSE,10,100,TRUE,TRUE,FALSE,'owners',FALSE,2,ARRAY[]::text[],NULL,TRUE,'Mix0245ActorMix0245ActorMix0245ActorMix0245ActorMix0245ActorMix0')='invalid_roles'
+   AND public.northstar_mix_channel_configure('00000000-0000-0000-0000-000000000208','role-ci-admin@ci.northstar.invalid','allowlist','visible',FALSE,10,100,TRUE,TRUE,FALSE,'owners',FALSE,2,ARRAY['ghost@ci.northstar.invalid'],NULL,TRUE,'Mix0245ActorMix0245ActorMix0245ActorMix0245ActorMix0245ActorMix0')='no_account'
+   AND public.northstar_mix_channel_configure('00000000-0000-0000-0000-000000000208','stranger@remote.invalid','allowlist','visible',FALSE,10,100,TRUE,TRUE,FALSE,'owners',FALSE,2,NULL,NULL,TRUE,NULL)='forbidden'
+   AND public.northstar_mix_channel_configure('00000000-0000-0000-0000-000000000208','role-ci-admin@ci.northstar.invalid','allowlist','hidden',FALSE,10,100,TRUE,TRUE,FALSE,'owners',FALSE,2,NULL,NULL,TRUE,'Mix0245ActorMix0245ActorMix0245ActorMix0245ActorMix0245ActorMix0') IS NULL;
 SELECT (SELECT pg_catalog.count(*) FROM public.mix_channel_roles WHERE channel_id='00000000-0000-0000-0000-000000000208' AND role='owner')=2
    AND (SELECT access_model FROM public.mix_channels WHERE id='00000000-0000-0000-0000-000000000208')='allowlist';
-SELECT public.northstar_mix_access_entry_put('00000000-0000-0000-0000-000000000208',TRUE,'evil.invalid','role-ci-admin@ci.northstar.invalid','spam')='stored'
-   AND public.northstar_mix_access_entry_put('00000000-0000-0000-0000-000000000208',FALSE,'evil.invalid','role-ci-admin@ci.northstar.invalid',NULL)='conflict'
-   AND public.northstar_mix_access_entry_put('00000000-0000-0000-0000-000000000208',FALSE,'friend@remote.invalid','role-ci-admin@ci.northstar.invalid',NULL)='stored'
-   AND public.northstar_mix_access_entry_put('00000000-0000-0000-0000-000000000208',FALSE,'other@remote.invalid','stranger@remote.invalid',NULL)='forbidden'
-   AND public.northstar_mix_access_entry_put('00000000-0000-0000-0000-000000000208',FALSE,'Upper@remote.invalid','role-ci-admin@ci.northstar.invalid',NULL) IS NULL
-   AND public.northstar_mix_access_entry_remove('00000000-0000-0000-0000-000000000208',TRUE,'evil.invalid','role-ci-admin@ci.northstar.invalid')='removed'
-   AND public.northstar_mix_access_entry_remove('00000000-0000-0000-0000-000000000208',TRUE,'evil.invalid','role-ci-admin@ci.northstar.invalid')='absent'
-   AND public.northstar_mix_access_entry_remove('00000000-0000-0000-0000-000000000208',FALSE,'friend@remote.invalid','stranger@remote.invalid')='forbidden';
-SELECT public.northstar_mix_invitation_issue('00000000-0000-0000-0000-000000000210','00000000-0000-0000-0000-000000000208','role-ci-admin@ci.northstar.invalid','guest@remote.invalid',decode(repeat('ab',32),'hex'),10)
-   AND public.northstar_mix_invitation_issue('00000000-0000-0000-0000-000000000211','00000000-0000-0000-0000-000000000208','stranger@remote.invalid','guest2@remote.invalid',decode(repeat('cd',32),'hex'),10) IS FALSE
-   AND public.northstar_mix_invitation_issue('00000000-0000-0000-0000-000000000211','00000000-0000-0000-0000-000000000208','role-ci-admin@ci.northstar.invalid','guest2@remote.invalid',decode('ab','hex'),10) IS NULL;
+SELECT public.northstar_mix_access_entry_put('00000000-0000-0000-0000-000000000208',TRUE,'evil.invalid','role-ci-admin@ci.northstar.invalid','spam','Mix0245ActorMix0245ActorMix0245ActorMix0245ActorMix0245ActorMix0')='stored'
+   AND public.northstar_mix_access_entry_put('00000000-0000-0000-0000-000000000208',FALSE,'evil.invalid','role-ci-admin@ci.northstar.invalid',NULL,'Mix0245ActorMix0245ActorMix0245ActorMix0245ActorMix0245ActorMix0')='conflict'
+   AND public.northstar_mix_access_entry_put('00000000-0000-0000-0000-000000000208',FALSE,'friend@remote.invalid','role-ci-admin@ci.northstar.invalid',NULL,'Mix0245ActorMix0245ActorMix0245ActorMix0245ActorMix0245ActorMix0')='stored'
+   AND public.northstar_mix_access_entry_put('00000000-0000-0000-0000-000000000208',FALSE,'other@remote.invalid','stranger@remote.invalid',NULL,NULL)='forbidden'
+   AND public.northstar_mix_access_entry_put('00000000-0000-0000-0000-000000000208',FALSE,'Upper@remote.invalid','role-ci-admin@ci.northstar.invalid',NULL,'Mix0245ActorMix0245ActorMix0245ActorMix0245ActorMix0245ActorMix0') IS NULL
+   AND public.northstar_mix_access_entry_remove('00000000-0000-0000-0000-000000000208',TRUE,'evil.invalid','role-ci-admin@ci.northstar.invalid','Mix0245ActorMix0245ActorMix0245ActorMix0245ActorMix0245ActorMix0')='removed'
+   AND public.northstar_mix_access_entry_remove('00000000-0000-0000-0000-000000000208',TRUE,'evil.invalid','role-ci-admin@ci.northstar.invalid','Mix0245ActorMix0245ActorMix0245ActorMix0245ActorMix0245ActorMix0')='absent'
+   AND public.northstar_mix_access_entry_remove('00000000-0000-0000-0000-000000000208',FALSE,'friend@remote.invalid','stranger@remote.invalid',NULL)='forbidden';
+SELECT public.northstar_mix_invitation_issue('00000000-0000-0000-0000-000000000210','00000000-0000-0000-0000-000000000208','role-ci-admin@ci.northstar.invalid','guest@remote.invalid',decode(repeat('ab',32),'hex'),10,'Mix0245ActorMix0245ActorMix0245ActorMix0245ActorMix0245ActorMix0')
+   AND public.northstar_mix_invitation_issue('00000000-0000-0000-0000-000000000211','00000000-0000-0000-0000-000000000208','stranger@remote.invalid','guest2@remote.invalid',decode(repeat('cd',32),'hex'),10,NULL) IS FALSE
+   AND public.northstar_mix_invitation_issue('00000000-0000-0000-0000-000000000211','00000000-0000-0000-0000-000000000208','role-ci-admin@ci.northstar.invalid','guest2@remote.invalid',decode('ab','hex'),10,'Mix0245ActorMix0245ActorMix0245ActorMix0245ActorMix0245ActorMix0') IS NULL;
 SELECT expires_at-created_at=interval '60 seconds'
   FROM public.mix_invitations WHERE id='00000000-0000-0000-0000-000000000210';
 SELECT public.northstar_mix_invitation_consume('00000000-0000-0000-0000-000000000208','role-ci-admin@ci.northstar.invalid','guest@remote.invalid',decode(repeat('ab',32),'hex'))
@@ -8240,8 +8243,8 @@ SELECT public.northstar_mix_muc_mirror_link('00000000-0000-0000-0000-00000000020
    AND public.northstar_mix_muc_mirrors_reconcile(NULL,'ci.northstar.invalid') IS NULL;
 SELECT public.northstar_mix_channels_freeze_for_account_deletion('00000000-0000-0000-0000-000000000012','role-ci-admin@ci.northstar.invalid',NULL,NULL,NULL,NULL,NULL) IS NULL
    AND (SELECT owner_frozen_at IS NULL FROM public.mix_channels WHERE id='00000000-0000-0000-0000-000000000208');
-SELECT public.northstar_mix_channel_destroy('00000000-0000-0000-0000-000000000208','stranger@remote.invalid') IS FALSE
-   AND public.northstar_mix_channel_destroy('00000000-0000-0000-0000-000000000208','role-ci-admin@ci.northstar.invalid');
+SELECT public.northstar_mix_channel_destroy('00000000-0000-0000-0000-000000000208','stranger@remote.invalid',NULL) IS FALSE
+   AND public.northstar_mix_channel_destroy('00000000-0000-0000-0000-000000000208','role-ci-admin@ci.northstar.invalid','Mix0245ActorMix0245ActorMix0245ActorMix0245ActorMix0245ActorMix0');
 SELECT NOT EXISTS (SELECT 1 FROM public.mix_channels WHERE id='00000000-0000-0000-0000-000000000208');
 ROLLBACK;
 PSQL
@@ -8964,16 +8967,16 @@ SELECT pg_catalog.count(*)=10
                                        'public.mix_registered_nicks']) relation)
   FROM pg_catalog.pg_proc routine
  WHERE routine.oid IN (
-   'public.northstar_mix_participant_join(uuid,text,text,text,text,text,bool,bool,text[])'::pg_catalog.regprocedure,
+   'public.northstar_mix_participant_join(uuid,text,text,text,text,text,bool,bool,text[],text)'::pg_catalog.regprocedure,
    'public.northstar_mix_participant_lock(uuid,text)'::pg_catalog.regprocedure,
    'public.northstar_mix_participants_lock(uuid,uuid[])'::pg_catalog.regprocedure,
-   'public.northstar_mix_participant_set_nick(uuid,text,text)'::pg_catalog.regprocedure,
-   'public.northstar_mix_registered_nick_put(text,text,text)'::pg_catalog.regprocedure,
-   'public.northstar_mix_participant_preferences_put(uuid,uuid,text,text,text,bool)'::pg_catalog.regprocedure,
-   'public.northstar_mix_subscriptions_change(uuid,uuid,text[],text[])'::pg_catalog.regprocedure,
-   'public.northstar_mix_participant_leave(uuid,text)'::pg_catalog.regprocedure,
+   'public.northstar_mix_participant_set_nick(uuid,text,text,text)'::pg_catalog.regprocedure,
+   'public.northstar_mix_registered_nick_put(text,text,text,text)'::pg_catalog.regprocedure,
+   'public.northstar_mix_participant_preferences_put(uuid,uuid,text,text,text,bool,text)'::pg_catalog.regprocedure,
+   'public.northstar_mix_subscriptions_change(uuid,uuid,text[],text[],text)'::pg_catalog.regprocedure,
+   'public.northstar_mix_participant_leave(uuid,text,text)'::pg_catalog.regprocedure,
    'public.northstar_mix_banned_participants_remove(uuid,text)'::pg_catalog.regprocedure,
-   'public.northstar_mix_channel_configure(uuid,text,text,text,bool,int4,int4,bool,bool,bool,text,bool,int8,text[],text[],bool)'::pg_catalog.regprocedure);
+   'public.northstar_mix_channel_configure(uuid,text,text,text,bool,int4,int4,bool,bool,bool,text,bool,int8,text[],text[],bool,text)'::pg_catalog.regprocedure);
 PSQL
 )
 [[ "$mix_participant_acl_ok" == 't' ]] \
@@ -9008,38 +9011,38 @@ done
 mix_participant_walk_ok=$(psql_as "$runtime_role" "$runtime_password" \
   --quiet --tuples-only --no-align <<'PSQL'
 BEGIN;
-SELECT public.northstar_mix_channel_create('00000000-0000-0000-0000-000000000220','mix.ci.northstar.invalid','ci-0214','role-ci-admin@ci.northstar.invalid',TRUE,1)='created'
-   AND public.northstar_mix_channel_configure('00000000-0000-0000-0000-000000000220','role-ci-admin@ci.northstar.invalid','open','visible',FALSE,2,100,TRUE,TRUE,FALSE,'owners',FALSE,0,NULL,NULL,FALSE)='applied';
-SELECT (SELECT outcome||role FROM public.northstar_mix_participant_join('00000000-0000-0000-0000-000000000220','role-ci-admin@ci.northstar.invalid','admin','default','allow','block',TRUE,FALSE,ARRAY['urn:xmpp:mix:nodes:messages']))='joinedowner'
-   AND (SELECT outcome FROM public.northstar_mix_participant_join('00000000-0000-0000-0000-000000000220','peer@remote.invalid','admin','default','allow','block',TRUE,FALSE,ARRAY[]::text[]))='nick_conflict'
-   AND (SELECT outcome FROM public.northstar_mix_participant_join('00000000-0000-0000-0000-000000000220','peer@remote.invalid','peer','default','allow','block',TRUE,FALSE,ARRAY[]::text[]))='joined'
-   AND (SELECT outcome FROM public.northstar_mix_participant_join('00000000-0000-0000-0000-000000000220','third@remote.invalid','third','default','allow','block',TRUE,FALSE,ARRAY[]::text[]))='full'
-   AND (SELECT pg_catalog.count(*) FROM public.northstar_mix_participant_join('00000000-0000-0000-0000-000000000220','third@remote.invalid','third','default','allow','block',TRUE,FALSE,ARRAY['urn:xmpp:mix:nodes:nope']))=0;
+SELECT public.northstar_mix_channel_create('00000000-0000-0000-0000-000000000220','mix.ci.northstar.invalid','ci-0214','role-ci-admin@ci.northstar.invalid',TRUE,1,'Mix0245ActorMix0245ActorMix0245ActorMix0245ActorMix0245ActorMix0')='created'
+   AND public.northstar_mix_channel_configure('00000000-0000-0000-0000-000000000220','role-ci-admin@ci.northstar.invalid','open','visible',FALSE,2,100,TRUE,TRUE,FALSE,'owners',FALSE,0,NULL,NULL,FALSE,'Mix0245ActorMix0245ActorMix0245ActorMix0245ActorMix0245ActorMix0')='applied';
+SELECT (SELECT outcome||role FROM public.northstar_mix_participant_join('00000000-0000-0000-0000-000000000220','role-ci-admin@ci.northstar.invalid','admin','default','allow','block',TRUE,FALSE,ARRAY['urn:xmpp:mix:nodes:messages'],'Mix0245ActorMix0245ActorMix0245ActorMix0245ActorMix0245ActorMix0'))='joinedowner'
+   AND (SELECT outcome FROM public.northstar_mix_participant_join('00000000-0000-0000-0000-000000000220','peer@remote.invalid','admin','default','allow','block',TRUE,FALSE,ARRAY[]::text[],NULL))='nick_conflict'
+   AND (SELECT outcome FROM public.northstar_mix_participant_join('00000000-0000-0000-0000-000000000220','peer@remote.invalid','peer','default','allow','block',TRUE,FALSE,ARRAY[]::text[],NULL))='joined'
+   AND (SELECT outcome FROM public.northstar_mix_participant_join('00000000-0000-0000-0000-000000000220','third@remote.invalid','third','default','allow','block',TRUE,FALSE,ARRAY[]::text[],NULL))='full'
+   AND (SELECT pg_catalog.count(*) FROM public.northstar_mix_participant_join('00000000-0000-0000-0000-000000000220','third@remote.invalid','third','default','allow','block',TRUE,FALSE,ARRAY['urn:xmpp:mix:nodes:nope'],NULL))=0;
 SELECT (SELECT pg_catalog.count(*) FROM public.mix_participants WHERE channel_id='00000000-0000-0000-0000-000000000220')=2
    AND (SELECT pg_catalog.count(*) FROM public.northstar_mix_participant_lock('00000000-0000-0000-0000-000000000220','peer@remote.invalid'))=1
    AND (SELECT pg_catalog.count(*) FROM public.northstar_mix_participants_lock('00000000-0000-0000-0000-000000000220',ARRAY(SELECT participant_id FROM public.mix_participants WHERE channel_id='00000000-0000-0000-0000-000000000220')))=2;
-SELECT (SELECT outcome FROM public.northstar_mix_participant_set_nick('00000000-0000-0000-0000-000000000220','peer@remote.invalid','admin'))='conflict'
-   AND (SELECT outcome||nick FROM public.northstar_mix_participant_set_nick('00000000-0000-0000-0000-000000000220','peer@remote.invalid','peer2'))='setpeer2'
-   AND (SELECT outcome FROM public.northstar_mix_participant_set_nick('00000000-0000-0000-0000-000000000220','third@remote.invalid','third'))='not_participant'
-   AND public.northstar_mix_registered_nick_put('mix.ci.northstar.invalid','peer@remote.invalid','admin')='conflict'
-   AND public.northstar_mix_registered_nick_put('mix.ci.northstar.invalid','peer@remote.invalid','peer2')='registered'
-   AND public.northstar_mix_registered_nick_put('Mix.ci.northstar.invalid','peer@remote.invalid','peer2') IS NULL;
-SELECT public.northstar_mix_participant_preferences_put('00000000-0000-0000-0000-000000000220',(SELECT participant_id FROM public.mix_participants WHERE jid='peer@remote.invalid' AND channel_id='00000000-0000-0000-0000-000000000220'),'never','allow','block',TRUE) IS FALSE
-   AND public.northstar_mix_participant_preferences_put('00000000-0000-0000-0000-000000000220',(SELECT participant_id FROM public.mix_participants WHERE jid='peer@remote.invalid' AND channel_id='00000000-0000-0000-0000-000000000220'),'always','block','allow',FALSE)
-   AND public.northstar_mix_participant_preferences_put('00000000-0000-0000-0000-000000000220','00000000-0000-0000-0000-000000000221','always','block','allow',FALSE) IS FALSE
-   AND public.northstar_mix_subscriptions_change('00000000-0000-0000-0000-000000000220',(SELECT participant_id FROM public.mix_participants WHERE jid='peer@remote.invalid' AND channel_id='00000000-0000-0000-0000-000000000220'),ARRAY['urn:xmpp:mix:nodes:info'],ARRAY[]::text[])
-   AND public.northstar_mix_subscriptions_change('00000000-0000-0000-0000-000000000220','00000000-0000-0000-0000-000000000221',ARRAY['urn:xmpp:mix:nodes:info'],ARRAY['urn:xmpp:mix:nodes:info']) IS NULL;
+SELECT (SELECT outcome FROM public.northstar_mix_participant_set_nick('00000000-0000-0000-0000-000000000220','peer@remote.invalid','admin',NULL))='conflict'
+   AND (SELECT outcome||nick FROM public.northstar_mix_participant_set_nick('00000000-0000-0000-0000-000000000220','peer@remote.invalid','peer2',NULL))='setpeer2'
+   AND (SELECT outcome FROM public.northstar_mix_participant_set_nick('00000000-0000-0000-0000-000000000220','third@remote.invalid','third',NULL))='not_participant'
+   AND public.northstar_mix_registered_nick_put('mix.ci.northstar.invalid','peer@remote.invalid','admin',NULL)='conflict'
+   AND public.northstar_mix_registered_nick_put('mix.ci.northstar.invalid','peer@remote.invalid','peer2',NULL)='registered'
+   AND public.northstar_mix_registered_nick_put('Mix.ci.northstar.invalid','peer@remote.invalid','peer2',NULL) IS NULL;
+SELECT public.northstar_mix_participant_preferences_put('00000000-0000-0000-0000-000000000220',(SELECT participant_id FROM public.mix_participants WHERE jid='peer@remote.invalid' AND channel_id='00000000-0000-0000-0000-000000000220'),'never','allow','block',TRUE,NULL) IS FALSE
+   AND public.northstar_mix_participant_preferences_put('00000000-0000-0000-0000-000000000220',(SELECT participant_id FROM public.mix_participants WHERE jid='peer@remote.invalid' AND channel_id='00000000-0000-0000-0000-000000000220'),'always','block','allow',FALSE,NULL)
+   AND public.northstar_mix_participant_preferences_put('00000000-0000-0000-0000-000000000220','00000000-0000-0000-0000-000000000221','always','block','allow',FALSE,NULL) IS FALSE
+   AND public.northstar_mix_subscriptions_change('00000000-0000-0000-0000-000000000220',(SELECT participant_id FROM public.mix_participants WHERE jid='peer@remote.invalid' AND channel_id='00000000-0000-0000-0000-000000000220'),ARRAY['urn:xmpp:mix:nodes:info'],ARRAY[]::text[],NULL)
+   AND public.northstar_mix_subscriptions_change('00000000-0000-0000-0000-000000000220','00000000-0000-0000-0000-000000000221',ARRAY['urn:xmpp:mix:nodes:info'],ARRAY['urn:xmpp:mix:nodes:info'],NULL) IS NULL;
 SELECT (SELECT share_presence FROM public.mix_participant_preferences pref JOIN public.mix_participants p USING (channel_id,participant_id) WHERE p.jid='peer@remote.invalid' AND p.channel_id='00000000-0000-0000-0000-000000000220') IS FALSE
    AND EXISTS (SELECT 1 FROM public.mix_subscriptions s JOIN public.mix_participants p USING (channel_id,participant_id) WHERE p.jid='peer@remote.invalid' AND s.node='urn:xmpp:mix:nodes:info')
    AND (SELECT nick FROM public.mix_registered_nicks WHERE service_domain='mix.ci.northstar.invalid' AND jid='peer@remote.invalid')='peer2';
 SELECT (SELECT pg_catalog.count(*) FROM public.northstar_mix_banned_participants_remove('00000000-0000-0000-0000-000000000220','remote.invalid'))=0
-   AND public.northstar_mix_access_entry_put('00000000-0000-0000-0000-000000000220',TRUE,'remote.invalid','role-ci-admin@ci.northstar.invalid',NULL)='stored'
+   AND public.northstar_mix_access_entry_put('00000000-0000-0000-0000-000000000220',TRUE,'remote.invalid','role-ci-admin@ci.northstar.invalid',NULL,'Mix0245ActorMix0245ActorMix0245ActorMix0245ActorMix0245ActorMix0')='stored'
    AND (SELECT pg_catalog.array_agg(jid) FROM public.northstar_mix_banned_participants_remove('00000000-0000-0000-0000-000000000220','remote.invalid'))=ARRAY['peer@remote.invalid'];
 SELECT (SELECT pg_catalog.count(*) FROM public.mix_participants WHERE channel_id='00000000-0000-0000-0000-000000000220')=1
    AND EXISTS (SELECT 1 FROM public.mix_participant_identities WHERE channel_id='00000000-0000-0000-0000-000000000220' AND jid='peer@remote.invalid');
-SELECT public.northstar_mix_participant_leave('00000000-0000-0000-0000-000000000220','role-ci-admin@ci.northstar.invalid')
-   AND public.northstar_mix_participant_leave('00000000-0000-0000-0000-000000000220','role-ci-admin@ci.northstar.invalid') IS FALSE
-   AND public.northstar_mix_participant_leave('00000000-0000-0000-0000-000000000220','Bad@remote.invalid') IS NULL;
+SELECT public.northstar_mix_participant_leave('00000000-0000-0000-0000-000000000220','role-ci-admin@ci.northstar.invalid','Mix0245ActorMix0245ActorMix0245ActorMix0245ActorMix0245ActorMix0')
+   AND public.northstar_mix_participant_leave('00000000-0000-0000-0000-000000000220','role-ci-admin@ci.northstar.invalid','Mix0245ActorMix0245ActorMix0245ActorMix0245ActorMix0245ActorMix0') IS FALSE
+   AND public.northstar_mix_participant_leave('00000000-0000-0000-0000-000000000220','Bad@remote.invalid',NULL) IS NULL;
 SELECT NOT EXISTS (SELECT 1 FROM public.mix_participants WHERE channel_id='00000000-0000-0000-0000-000000000220');
 ROLLBACK;
 PSQL
@@ -9470,8 +9473,8 @@ SELECT pg_catalog.count(*)=11
    'public.northstar_mix_presence_lock(uuid)'::pg_catalog.regprocedure,
    'public.northstar_mix_presence_expire(timestamptz,int4)'::pg_catalog.regprocedure,
    'public.northstar_mix_message_lock(uuid,text)'::pg_catalog.regprocedure,
-   'public.northstar_mix_message_tombstone(uuid,text,text,text)'::pg_catalog.regprocedure,
-   'public.northstar_mix_participant_set_nick(uuid,text,text)'::pg_catalog.regprocedure);
+   'public.northstar_mix_message_tombstone(uuid,text,text,text,text)'::pg_catalog.regprocedure,
+   'public.northstar_mix_participant_set_nick(uuid,text,text,text)'::pg_catalog.regprocedure);
 PSQL
 )
 [[ "$mix_event_acl_ok" == 't' ]] \
@@ -9496,10 +9499,10 @@ expect_insufficient_privilege "$runtime_role" "$runtime_password" \
 mix_event_walk_ok=$(psql_as "$runtime_role" "$runtime_password" \
   --quiet --tuples-only --no-align <<'PSQL'
 BEGIN;
-SELECT public.northstar_mix_channel_create('00000000-0000-0000-0000-000000000230','mix.ci.northstar.invalid','ci-0220','role-ci-admin@ci.northstar.invalid',TRUE,1)='created'
-   AND public.northstar_mix_channel_configure('00000000-0000-0000-0000-000000000230','role-ci-admin@ci.northstar.invalid','open','visible',FALSE,10,100,TRUE,TRUE,TRUE,'owners',FALSE,0,NULL,NULL,FALSE)='applied'
-   AND (SELECT outcome FROM public.northstar_mix_participant_join('00000000-0000-0000-0000-000000000230','role-ci-admin@ci.northstar.invalid','admin','default','allow','block',TRUE,FALSE,ARRAY['urn:xmpp:mix:nodes:messages']))='joined'
-   AND (SELECT outcome FROM public.northstar_mix_participant_join('00000000-0000-0000-0000-000000000230','peer@remote.invalid','peer','default','allow','block',TRUE,FALSE,ARRAY['urn:xmpp:mix:nodes:messages']))='joined';
+SELECT public.northstar_mix_channel_create('00000000-0000-0000-0000-000000000230','mix.ci.northstar.invalid','ci-0220','role-ci-admin@ci.northstar.invalid',TRUE,1,'Mix0245ActorMix0245ActorMix0245ActorMix0245ActorMix0245ActorMix0')='created'
+   AND public.northstar_mix_channel_configure('00000000-0000-0000-0000-000000000230','role-ci-admin@ci.northstar.invalid','open','visible',FALSE,10,100,TRUE,TRUE,TRUE,'owners',FALSE,0,NULL,NULL,FALSE,'Mix0245ActorMix0245ActorMix0245ActorMix0245ActorMix0245ActorMix0')='applied'
+   AND (SELECT outcome FROM public.northstar_mix_participant_join('00000000-0000-0000-0000-000000000230','role-ci-admin@ci.northstar.invalid','admin','default','allow','block',TRUE,FALSE,ARRAY['urn:xmpp:mix:nodes:messages'],'Mix0245ActorMix0245ActorMix0245ActorMix0245ActorMix0245ActorMix0'))='joined'
+   AND (SELECT outcome FROM public.northstar_mix_participant_join('00000000-0000-0000-0000-000000000230','peer@remote.invalid','peer','default','allow','block',TRUE,FALSE,ARRAY['urn:xmpp:mix:nodes:messages'],NULL))='joined';
 SELECT (SELECT stored FROM public.northstar_mix_event_store('00000000-0000-0000-0000-000000000230','urn:xmpp:mix:nodes:messages','m1',(SELECT participant_id FROM public.mix_participants WHERE channel_id='00000000-0000-0000-0000-000000000230' AND jid='peer@remote.invalid'),'<body/>',NULL))
    AND (SELECT stored FROM public.northstar_mix_event_store('00000000-0000-0000-0000-000000000230','urn:xmpp:mix:nodes:messages','m1',(SELECT participant_id FROM public.mix_participants WHERE channel_id='00000000-0000-0000-0000-000000000230' AND jid='peer@remote.invalid'),'<body/>',NULL)) IS FALSE
    AND (SELECT pg_catalog.count(*) FROM public.northstar_mix_event_store('00000000-0000-0000-0000-000000000230','urn:xmpp:mix:nodes:messages','m2',NULL,'<body/>',NULL))=0
@@ -9520,11 +9523,11 @@ SELECT (SELECT created_at FROM public.mix_events WHERE channel_id='00000000-0000
    AND public.northstar_mix_event_remove('00000000-0000-0000-0000-000000000230','urn:xmpp:mix:nodes:participants',(SELECT participant_id FROM public.mix_participants WHERE channel_id='00000000-0000-0000-0000-000000000230' AND jid='peer@remote.invalid')::text) IS FALSE
    AND public.northstar_mix_event_remove('00000000-0000-0000-0000-000000000230','urn:xmpp:mix:nodes:messages','m1') IS NULL
    AND (SELECT publisher_jid FROM public.northstar_mix_message_lock('00000000-0000-0000-0000-000000000230','m1'))='peer@remote.invalid'
-   AND public.northstar_mix_message_tombstone('00000000-0000-0000-0000-000000000230','m1','stranger@remote.invalid','<retracted/>') IS FALSE
-   AND public.northstar_mix_message_tombstone('00000000-0000-0000-0000-000000000230','m1','peer@remote.invalid','<retracted/>');
+   AND public.northstar_mix_message_tombstone('00000000-0000-0000-0000-000000000230','m1','stranger@remote.invalid','<retracted/>',NULL) IS FALSE
+   AND public.northstar_mix_message_tombstone('00000000-0000-0000-0000-000000000230','m1','peer@remote.invalid','<retracted/>',NULL);
 SELECT (SELECT payload FROM public.mix_events WHERE channel_id='00000000-0000-0000-0000-000000000230' AND item_id='m1')='<retracted/>'
-   AND public.northstar_mix_registered_nick_put('mix.ci.northstar.invalid','other@remote.invalid','taken')='registered'
-   AND (SELECT outcome FROM public.northstar_mix_participant_set_nick('00000000-0000-0000-0000-000000000230','peer@remote.invalid','taken'))='conflict';
+   AND public.northstar_mix_registered_nick_put('mix.ci.northstar.invalid','other@remote.invalid','taken',NULL)='registered'
+   AND (SELECT outcome FROM public.northstar_mix_participant_set_nick('00000000-0000-0000-0000-000000000230','peer@remote.invalid','taken',NULL))='conflict';
 ROLLBACK;
 PSQL
 )
@@ -9967,7 +9970,7 @@ done
 mix_replay_walk_ok=$(psql_as "$runtime_role" "$runtime_password" \
   --quiet --tuples-only --no-align <<'PSQL'
 BEGIN;
-SELECT public.northstar_mix_channel_create('00000000-0000-0000-0000-000000002250','mix.ci.northstar.invalid','ci-0225','role-ci-admin@ci.northstar.invalid',TRUE,5)='created';
+SELECT public.northstar_mix_channel_create('00000000-0000-0000-0000-000000002250','mix.ci.northstar.invalid','ci-0225','role-ci-admin@ci.northstar.invalid',TRUE,5,'Mix0245ActorMix0245ActorMix0245ActorMix0245ActorMix0245ActorMix0')='created';
 SELECT (SELECT pg_catalog.count(*) FROM public.northstar_mix_business_intent_lock('00000000-0000-0000-0000-000000002250','a@ci.northstar.invalid','message','c1'))=0
    AND (SELECT admitted FROM public.northstar_mix_business_intent_admit('00000000-0000-0000-0000-000000002250','a@ci.northstar.invalid','message','c1','AAAAAAAAAAAAAAAA',pg_catalog.decode(pg_catalog.repeat('00',32),'hex'),'00000000-0000-0000-0000-000000002251',NULL)) IS TRUE;
 SELECT (SELECT NOT admitted AND authoritative_id='00000000-0000-0000-0000-000000002251'
@@ -10039,15 +10042,15 @@ SELECT pg_catalog.count(*)=10
   FROM pg_catalog.pg_proc routine
  WHERE routine.oid IN (
    'public.northstar_mix_pam_membership_lock(uuid,text)'::pg_catalog.regprocedure,
-   'public.northstar_mix_pam_membership_begin_join(uuid,text,text,text,text,text,text,text[])'::pg_catalog.regprocedure,
-   'public.northstar_mix_pam_membership_begin_leave(uuid,text,text,text,text,text)'::pg_catalog.regprocedure,
+   'public.northstar_mix_pam_membership_begin_join(uuid,text,text,text,text,text,text,text[],text)'::pg_catalog.regprocedure,
+   'public.northstar_mix_pam_membership_begin_leave(uuid,text,text,text,text,text,text)'::pg_catalog.regprocedure,
    'public.northstar_mix_pam_membership_complete(text,text,text,text[])'::pg_catalog.regprocedure,
    'public.northstar_mix_pam_membership_rollback(text)'::pg_catalog.regprocedure,
-   'public.northstar_mix_pam_membership_join_local(uuid,uuid,uuid)'::pg_catalog.regprocedure,
+   'public.northstar_mix_pam_membership_join_local(uuid,uuid,uuid,text)'::pg_catalog.regprocedure,
    'public.northstar_mix_pam_memberships_set_nick(uuid,uuid,uuid[])'::pg_catalog.regprocedure,
    'public.northstar_mix_pam_subscriptions_mirror(uuid,uuid,uuid[])'::pg_catalog.regprocedure,
    'public.northstar_mix_pam_memberships_remove_departed(uuid,uuid,uuid[])'::pg_catalog.regprocedure,
-   'public.northstar_mix_pam_memberships_remove_for_destroy(uuid,text)'::pg_catalog.regprocedure);
+   'public.northstar_mix_pam_memberships_remove_for_destroy(uuid,text,text)'::pg_catalog.regprocedure);
 PSQL
 )
 [[ "$mix_pam_membership_acl_ok" == 't' ]] \
@@ -10074,34 +10077,83 @@ control_psql --dbname="$database_name" --quiet <<'PSQL'
 INSERT INTO public.users(id,username,password_hash) VALUES
   ('11111111-1111-4111-8111-111111112301','northstar_ci_pam_a','ci-only-placeholder');
 PSQL
+issue_ci_muc_credential '11111111-1111-4111-8111-111111112301' \
+  'northstar_ci_pam_a@ci.northstar.invalid/r' '00000000-0000-4000-8000-0000000245cd' 'Pam0245ActorPam0245ActorPam0245ActorPam0245ActorPam0245ActorPam0'
 mix_pam_membership_walk_ok=$(psql_as "$runtime_role" "$runtime_password" \
   --quiet --tuples-only --no-align <<'PSQL'
 BEGIN;
-SELECT public.northstar_mix_channel_create('00000000-0000-0000-0000-000000002300','mix.ci.northstar.invalid','ci-0233','role-ci-admin@ci.northstar.invalid',TRUE,5)='created';
-SELECT public.northstar_mix_pam_membership_begin_join('11111111-1111-4111-8111-111111112301','northstar_ci_pam_a','chan@remote.ci.northstar.invalid','nick','req-0233','client-0233','northstar_ci_pam_a@ci.northstar.invalid/r',ARRAY['urn:xmpp:mix:nodes:messages']) IS TRUE;
+SELECT public.northstar_mix_channel_create('00000000-0000-0000-0000-000000002300','mix.ci.northstar.invalid','ci-0233','role-ci-admin@ci.northstar.invalid',TRUE,5,'Mix0245ActorMix0245ActorMix0245ActorMix0245ActorMix0245ActorMix0')='created';
+SELECT public.northstar_mix_pam_membership_begin_join('11111111-1111-4111-8111-111111112301','northstar_ci_pam_a','chan@remote.ci.northstar.invalid','nick','req-0233','client-0233','northstar_ci_pam_a@ci.northstar.invalid/r',ARRAY['urn:xmpp:mix:nodes:messages'],'Pam0245ActorPam0245ActorPam0245ActorPam0245ActorPam0245ActorPam0') IS TRUE;
 SELECT (SELECT state='pending_join' AND request_id='req-0233'
                AND subscriptions=ARRAY['urn:xmpp:mix:nodes:messages']::pg_catalog.text[]
           FROM public.northstar_mix_pam_membership_lock('11111111-1111-4111-8111-111111112301','chan@remote.ci.northstar.invalid'))
-   AND public.northstar_mix_pam_membership_begin_join('11111111-1111-4111-8111-111111112301','northstar_ci_pam_a','chan@remote.ci.northstar.invalid','nick','req-0233','client-0233','northstar_ci_pam_a@ci.northstar.invalid/r',ARRAY['urn:xmpp:mix:nodes:messages']) IS FALSE
-   AND public.northstar_mix_pam_membership_begin_leave('11111111-1111-4111-8111-111111112301','northstar_ci_pam_a','chan@remote.ci.northstar.invalid','req-0234','client-0234','northstar_ci_pam_a@ci.northstar.invalid/r') IS FALSE
-   AND public.northstar_mix_pam_membership_begin_join('11111111-1111-4111-8111-111111112301','someone_else','chan2@remote.ci.northstar.invalid','nick','req-0234','client-0234','someone_else@ci.northstar.invalid/r',ARRAY[]::pg_catalog.text[]) IS NOT TRUE
-   AND public.northstar_mix_pam_membership_begin_join('11111111-1111-4111-8111-111111112301','northstar_ci_pam_a','chan2@remote.ci.northstar.invalid','nick','req-0234','client-0234','northstar_ci_pam_a@ci.northstar.invalid/r',ARRAY['urn:example:not-a-node']) IS NULL
+   AND public.northstar_mix_pam_membership_begin_join('11111111-1111-4111-8111-111111112301','northstar_ci_pam_a','chan@remote.ci.northstar.invalid','nick','req-0233','client-0233','northstar_ci_pam_a@ci.northstar.invalid/r',ARRAY['urn:xmpp:mix:nodes:messages'],'Pam0245ActorPam0245ActorPam0245ActorPam0245ActorPam0245ActorPam0') IS FALSE
+   AND public.northstar_mix_pam_membership_begin_leave('11111111-1111-4111-8111-111111112301','northstar_ci_pam_a','chan@remote.ci.northstar.invalid','req-0234','client-0234','northstar_ci_pam_a@ci.northstar.invalid/r','Pam0245ActorPam0245ActorPam0245ActorPam0245ActorPam0245ActorPam0') IS FALSE
+   AND public.northstar_mix_pam_membership_begin_join('11111111-1111-4111-8111-111111112301','northstar_ci_pam_a','chan2@remote.ci.northstar.invalid','nick','req-0234','client-0234','northstar_ci_pam_a@ci.northstar.invalid/r',ARRAY['urn:example:not-a-node'],'Pam0245ActorPam0245ActorPam0245ActorPam0245ActorPam0245ActorPam0') IS NULL
    AND public.northstar_mix_pam_membership_complete('req-0233','participant',NULL,ARRAY['urn:xmpp:mix:nodes:messages']) IS FALSE
    AND public.northstar_mix_pam_membership_rollback('req-0233') IS FALSE
    AND public.northstar_mix_pam_membership_rollback(NULL) IS NULL;
-SELECT public.northstar_mix_pam_membership_join_local('11111111-1111-4111-8111-111111112301','00000000-0000-0000-0000-000000002300','00000000-0000-0000-0000-000000002301') IS FALSE
-   AND public.northstar_mix_pam_membership_join_local(NULL,'00000000-0000-0000-0000-000000002300','00000000-0000-0000-0000-000000002301') IS NULL
+SELECT public.northstar_mix_pam_membership_join_local('11111111-1111-4111-8111-111111112301','00000000-0000-0000-0000-000000002300','00000000-0000-0000-0000-000000002301','Pam0245ActorPam0245ActorPam0245ActorPam0245ActorPam0245ActorPam0') IS FALSE
+   AND public.northstar_mix_pam_membership_join_local(NULL,'00000000-0000-0000-0000-000000002300','00000000-0000-0000-0000-000000002301',NULL) IS NULL
    AND public.northstar_mix_pam_memberships_set_nick('00000000-0000-0000-0000-000000002300','00000000-0000-0000-0000-000000002301',NULL) IS FALSE
    AND public.northstar_mix_pam_memberships_set_nick(NULL,'00000000-0000-0000-0000-000000002301',NULL) IS NULL
    AND public.northstar_mix_pam_subscriptions_mirror('00000000-0000-0000-0000-000000002300','00000000-0000-0000-0000-000000002301',ARRAY['11111111-1111-4111-8111-111111112301']::pg_catalog.uuid[]) IS FALSE
    AND (SELECT pg_catalog.count(*) FROM public.northstar_mix_pam_memberships_remove_departed('00000000-0000-0000-0000-000000002300',NULL,NULL))=0
-   AND (SELECT pg_catalog.count(*) FROM public.northstar_mix_pam_memberships_remove_for_destroy('00000000-0000-0000-0000-000000002300','intruder@ci.northstar.invalid'))=0
-   AND (SELECT pg_catalog.count(*) FROM public.northstar_mix_pam_memberships_remove_for_destroy(NULL,'role-ci-admin@ci.northstar.invalid'))=0;
+   AND (SELECT pg_catalog.count(*) FROM public.northstar_mix_pam_memberships_remove_for_destroy('00000000-0000-0000-0000-000000002300','intruder@remote.invalid',NULL))=0
+   AND (SELECT pg_catalog.count(*) FROM public.northstar_mix_pam_memberships_remove_for_destroy(NULL,'role-ci-admin@ci.northstar.invalid','Mix0245ActorMix0245ActorMix0245ActorMix0245ActorMix0245ActorMix0'))=0;
 ROLLBACK;
 PSQL
 )
 [[ "$mix_pam_membership_walk_ok" == $'t\nt\nt\nt' ]] \
   || fail "0233 runtime MIX PAM membership capabilities misbehaved: $mix_pam_membership_walk_ok"
+
+# Migration 0245 (C2S MIX actors): the runtime with only a JID, a participant
+# id or an account id proves nothing. A hosted MIX actor needs its own
+# stream's credential, a remote one carries none, a PAM change needs the
+# account's stream for the requester's bare JID, and the private proof helpers
+# are not callable. Every probe rolls back.
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime MIX channel creation as a hosted JID without a credential' \
+  "BEGIN; SELECT public.northstar_mix_channel_create('00000000-0000-0000-0000-00000000e245','mix.ci.northstar.invalid','ci-0245','role-ci-admin@ci.northstar.invalid',TRUE,5,NULL); ROLLBACK"
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime MIX channel creation with a forged credential' \
+  "BEGIN; SELECT public.northstar_mix_channel_create('00000000-0000-0000-0000-00000000e245','mix.ci.northstar.invalid','ci-0245','role-ci-admin@ci.northstar.invalid',TRUE,5,pg_catalog.repeat('F',64)); ROLLBACK"
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime MIX channel creation with another bare JID'"'"'s credential' \
+  "BEGIN; SELECT public.northstar_mix_channel_create('00000000-0000-0000-0000-00000000e245','mix.ci.northstar.invalid','ci-0245','role-ci-admin@ci.northstar.invalid',TRUE,5,'Pam0245ActorPam0245ActorPam0245ActorPam0245ActorPam0245ActorPam0'); ROLLBACK"
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime MIX channel creation as a remote JID with a credential' \
+  "BEGIN; SELECT public.northstar_mix_channel_create('00000000-0000-0000-0000-00000000e245','mix.ci.northstar.invalid','ci-0245','someone@remote.invalid',TRUE,5,'Mix0245ActorMix0245ActorMix0245ActorMix0245ActorMix0245ActorMix0'); ROLLBACK"
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime MIX participant leave as a hosted JID without a credential' \
+  "BEGIN; SELECT public.northstar_mix_participant_leave('00000000-0000-0000-0000-000000000220','role-ci-admin@ci.northstar.invalid',NULL); ROLLBACK"
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime MIX-PAM join without a credential' \
+  "BEGIN; SELECT public.northstar_mix_pam_membership_begin_join('11111111-1111-4111-8111-111111112301','northstar_ci_pam_a','chan9@remote.ci.northstar.invalid','nick','req-0245','client-0245','northstar_ci_pam_a@ci.northstar.invalid/r',ARRAY[]::pg_catalog.text[],NULL); ROLLBACK"
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime MIX-PAM join for another bare JID of the account' \
+  "BEGIN; SELECT public.northstar_mix_pam_membership_begin_join('11111111-1111-4111-8111-111111112301','someone_else','chan9@remote.ci.northstar.invalid','nick','req-0245','client-0245','someone_else@ci.northstar.invalid/r',ARRAY[]::pg_catalog.text[],'Pam0245ActorPam0245ActorPam0245ActorPam0245ActorPam0245ActorPam0'); ROLLBACK"
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime MIX-PAM join with another account'"'"'s credential' \
+  "BEGIN; SELECT public.northstar_mix_pam_membership_begin_join('11111111-1111-4111-8111-111111112301','northstar_ci_pam_a','chan9@remote.ci.northstar.invalid','nick','req-0245','client-0245','northstar_ci_pam_a@ci.northstar.invalid/r',ARRAY[]::pg_catalog.text[],'Mix0245ActorMix0245ActorMix0245ActorMix0245ActorMix0245ActorMix0'); ROLLBACK"
+mix_actor_walk_ok=$(psql_as "$runtime_role" "$runtime_password" \
+  --quiet --tuples-only --no-align <<'PSQL'
+BEGIN;
+SELECT public.northstar_mix_channel_create('00000000-0000-0000-0000-00000000e245','mix.ci.northstar.invalid','ci-0245','role-ci-admin@ci.northstar.invalid',TRUE,5,'Mix0245ActorMix0245ActorMix0245ActorMix0245ActorMix0245ActorMix0')='created';
+SELECT public.northstar_mix_channel_create('00000000-0000-0000-0000-00000000f245','mix.ci.northstar.invalid','ci-0245-remote','someone@remote.invalid',TRUE,5,NULL)='created';
+SELECT public.northstar_mix_channel_destroy('00000000-0000-0000-0000-00000000e245','role-ci-admin@ci.northstar.invalid','Mix0245ActorMix0245ActorMix0245ActorMix0245ActorMix0245ActorMix0');
+ROLLBACK;
+PSQL
+)
+[[ "$mix_actor_walk_ok" == $'t\nt\nt' ]] \
+  || fail "0245 runtime MIX capabilities refused a proven actor: $mix_actor_walk_ok"
+for mix_actor_helper in \
+  "public.northstar_mix_participant_require('00000000-0000-0000-0000-000000000220','00000000-0000-0000-0000-000000000221',NULL)" \
+  "public.northstar_stream_account_require('11111111-1111-4111-8111-111111112301',NULL,'Pam0245ActorPam0245ActorPam0245ActorPam0245ActorPam0245ActorPam0')"; do
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime private MIX actor helper $mix_actor_helper" \
+    "SELECT $mix_actor_helper"
+done
 
 # Migration 0234: runtime keeps SELECT on the MIX-PAM operation journal and
 # updates or row-locks it only through eleven pinned capabilities.

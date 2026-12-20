@@ -133,6 +133,9 @@ pub struct JoinMixRequest {
     pub preference: Option<MixParticipantPreference>,
     /// Selects the anonymous-profile namespace on the direct Core result.
     pub anonymous_profile: bool,
+    /// The stream credential of a local joiner's own stream (migration
+    /// 0245); a join asked for over S2S carries none.
+    pub actor_credential: Option<MixActorCredential>,
 }
 
 /// Owned MIX-PAM federation request.  Keeping every parsed value owned at the
@@ -153,6 +156,8 @@ pub struct BeginRemotePamJoin {
     pub remote_domain: String,
     pub outbound_stanza: String,
     pub policy: S2sOutboxPolicy,
+    /// The requester's stream credential (migration 0245).
+    pub actor_credential: Option<MixActorCredential>,
 }
 
 #[derive(Clone, Debug)]
@@ -167,6 +172,8 @@ pub struct BeginRemotePamLeave {
     pub remote_domain: String,
     pub outbound_stanza: String,
     pub policy: S2sOutboxPolicy,
+    /// The requester's stream credential (migration 0245).
+    pub actor_credential: Option<MixActorCredential>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -358,6 +365,8 @@ pub struct RetractMixMessageRequest<'a> {
     pub identity: Option<MixReplayIdentity>,
     pub publisher_identity: &'a MixPublisherIdentity,
     pub visible_jid: Option<&'a str>,
+    /// The retracting actor's stream credential (migration 0245).
+    pub actor_credential: Option<&'a MixActorCredential>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -516,6 +525,8 @@ pub struct MixAccessEntryUpdate<'a> {
     pub pattern: &'a str,
     pub list: MixAccessList,
     pub operation: MixAccessEntryOperation<'a>,
+    /// The actor's stream credential (migration 0245).
+    pub actor_credential: Option<&'a MixActorCredential>,
 }
 
 pub trait MixRepository:
@@ -544,6 +555,7 @@ pub trait MixRepository:
         creator_jid: &str,
         max_channels_per_owner: i64,
         federated: Option<&FederatedMixMutation>,
+        actor_credential: Option<&MixActorCredential>,
     ) -> impl std::future::Future<Output = Result<(CreateChannelOutcome, String)>> + Send;
     fn mix_channel(
         &self,
@@ -573,6 +585,7 @@ pub trait MixRepository:
         channel_id: Uuid,
         actor: &str,
         federated: Option<&FederatedMixMutation>,
+        actor_credential: Option<&MixActorCredential>,
     ) -> impl std::future::Future<Output = Result<bool>> + Send;
     fn join_mix_channel(
         &self,
@@ -592,6 +605,7 @@ pub trait MixRepository:
         subscribe: &[String],
         unsubscribe: &[String],
         federated: Option<&FederatedMixMutation>,
+        actor_credential: Option<&MixActorCredential>,
     ) -> impl std::future::Future<Output = Result<Option<UpdateSubscriptionsOutcome>>> + Send;
     fn set_mix_nick(
         &self,
@@ -599,6 +613,7 @@ pub trait MixRepository:
         actor: &str,
         nick: &str,
         federated: Option<&FederatedMixMutation>,
+        actor_credential: Option<&MixActorCredential>,
     ) -> impl std::future::Future<Output = Result<std::result::Result<MixParticipant, SetNickError>>>
            + Send;
     fn leave_mix_channel(
@@ -607,6 +622,7 @@ pub trait MixRepository:
         actor: &str,
         pam_user_id: Option<Uuid>,
         federated: Option<&FederatedMixMutation>,
+        actor_credential: Option<&MixActorCredential>,
     ) -> impl std::future::Future<Output = Result<Option<LeaveMixOutcome>>> + Send;
     fn store_mix_presence(
         &self,
@@ -691,6 +707,7 @@ pub trait MixRepository:
         actor: &str,
         update: MixInfoUpdate,
         federated: Option<&FederatedMixMutation>,
+        actor_credential: Option<&MixActorCredential>,
     ) -> impl std::future::Future<Output = Result<MixMutationOutcome>> + Send;
     fn update_mix_config(
         &self,
@@ -699,6 +716,7 @@ pub trait MixRepository:
         update: MixConfigUpdate,
         roles: MixRoleUpdate,
         federated: Option<&FederatedMixMutation>,
+        actor_credential: Option<&MixActorCredential>,
     ) -> impl std::future::Future<Output = Result<MixMutationOutcome>> + Send;
     fn set_mix_access_entry(
         &self,
@@ -711,6 +729,7 @@ pub trait MixRepository:
         actor: &str,
         nick: &str,
         federated: Option<&FederatedMixMutation>,
+        actor_credential: Option<&MixActorCredential>,
     ) -> impl std::future::Future<Output = Result<RegisterMixNickOutcome>> + Send;
     fn mix_participant_preference(
         &self,
@@ -723,6 +742,7 @@ pub trait MixRepository:
         actor: &str,
         preference: &MixParticipantPreference,
         federated: Option<&FederatedMixMutation>,
+        actor_credential: Option<&MixActorCredential>,
     ) -> impl std::future::Future<Output = Result<Option<MixParticipantPreferenceUpdateOutcome>>> + Send;
     fn authorized_mix_jid_map_entries(
         &self,
@@ -730,6 +750,7 @@ pub trait MixRepository:
         actor: &str,
         limit: i64,
     ) -> impl std::future::Future<Output = Result<MixReadOutcome<Vec<(String, String)>>>> + Send;
+    #[allow(clippy::too_many_arguments)]
     fn issue_mix_invitation(
         &self,
         channel_id: Uuid,
@@ -738,6 +759,7 @@ pub trait MixRepository:
         token: &str,
         lifetime: northstar_time::Duration,
         federated: Option<&FederatedMixMutation>,
+        actor_credential: Option<&MixActorCredential>,
     ) -> impl std::future::Future<Output = Result<bool>> + Send;
     fn mix_private_message_recipient(
         &self,

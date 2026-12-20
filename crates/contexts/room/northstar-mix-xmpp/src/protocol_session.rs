@@ -5,6 +5,7 @@
 use crate::ports::{MixFrameObserver, MixHost, MixSession, MixSessionUser};
 use anyhow::Result;
 use dashmap::DashSet;
+use northstar_room_application::mix_service::MixActorCredential;
 use northstar_room_core::mix::MixSessionCapability;
 use northstar_stream::protocol::{ProtocolSession, SessionHost};
 use northstar_stream::transport::Action;
@@ -47,6 +48,16 @@ impl<H: SessionHost + MixHost> MixSession for ProtocolSession<H> {
 
     fn frame_observer(&self) -> &dyn MixFrameObserver {
         &self.frame_executions
+    }
+
+    async fn mix_actor_credential(&self) -> Option<MixActorCredential> {
+        match self.stream_credential().await {
+            Ok(credential) => credential.map(MixActorCredential::new),
+            Err(error) => {
+                tracing::warn!(?error, "stream credential unavailable for a MIX change");
+                None
+            }
+        }
     }
 }
 

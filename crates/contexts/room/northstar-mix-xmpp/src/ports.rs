@@ -10,6 +10,7 @@ use northstar_delivery_core::{
     node_delivery::NodeDeliveryReceipt, MixDelivery, MixTransportCompletion,
 };
 use northstar_federation_core::FederationRoute;
+use northstar_room_application::mix_service::MixActorCredential;
 use northstar_room_application::mix_service::{
     foreground, MixAccount, MixChannel, MixPamProjectionRepository, MixRepository, MixService,
     PamMembership, PresenceOutcome, RecoveryEpoch, RecoveryPresenceSource, RecoveryProgress,
@@ -339,6 +340,13 @@ pub trait MixSession: Send + Sync {
     fn mix_presence_gate(&self) -> &Arc<Mutex<()>>;
     fn mix_presence_fallback_suppressed(&self) -> &DashSet<String>;
     fn frame_observer(&self) -> &dyn MixFrameObserver;
+    /// This stream's credential (migration 0240), presented with a MIX
+    /// change so PostgreSQL can check that a live stream of the actor asked
+    /// for it (migration 0245). `None` when it cannot be issued; the change
+    /// is then refused.
+    fn mix_actor_credential(
+        &self,
+    ) -> impl std::future::Future<Output = Option<MixActorCredential>> + Send;
 }
 
 impl MixOutbound for OutboundSender {

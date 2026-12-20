@@ -3,6 +3,7 @@ use northstar_archive_core::{
     classify_mam_blocked_jids, finish_mam_page, mam_referenced_ids, resolve_mam_query,
     MamBlockedIdentitySource, MamBlockedPattern,
 };
+use northstar_room_application::mix_service::MixActorCredential;
 use northstar_telemetry::delivery_counters::MIX_DELIVERY_CAPACITY_REJECTIONS_TOTAL;
 use northstar_telemetry::delivery_counters::MIX_DELIVERY_DEAD_LETTERS_TOTAL;
 use northstar_telemetry::delivery_counters::MIX_DELIVERY_LEASE_LOST_TOTAL;

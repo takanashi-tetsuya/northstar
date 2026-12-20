@@ -63,6 +63,7 @@ async fn prepare(
 #[ignore = "requires the ordinary-role random schema and TEST_DATABASE_URL"]
 async fn foreground_receipts_bind_durable_projection_and_authenticate_replay_after_rollback() {
     let pool = crate::support::operation_mutation_pool().await;
+    crate::support::mix_hosted_elsewhere(&pool).await;
     let payloads = northstar_room_application::mix_service::MixPayloads;
     let (created, _) = db::create_mix_channel(
         &WorkflowRoomEffects,
@@ -72,6 +73,7 @@ async fn foreground_receipts_bind_durable_projection_and_authenticate_replay_aft
         "sender@remote.test",
         100,
         &payloads,
+        None,
         None,
     )
     .await
@@ -92,6 +94,7 @@ async fn foreground_receipts_bind_durable_projection_and_authenticate_replay_aft
             invitation: None,
             preference: None,
             anonymous_profile: false,
+            actor_credential: None,
         },
         &payloads,
         None,

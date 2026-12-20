@@ -1,6 +1,7 @@
 //! ProtocolSession entry points for MIX IQs, messages and presence.
 
 use super::*;
+use crate::message::mix_retraction_target;
 
 mod pam;
 mod presence;
@@ -61,6 +62,14 @@ pub async fn try_mix_iq(session: &impl MixSession, raw: &str) -> Result<Option<M
         ))));
     };
     let actor_bare = format!("{}@{}", user.username, session.host().local_domain());
+    // Only a change carries the stream credential (migration 0245); a query
+    // never issues one.
+    let actor_credential = if request.kind == "set" {
+        session.mix_actor_credential().await
+    } else {
+        None
+    };
+    let actor_credential = actor_credential.as_ref();
     if let Some(asserted) = request.from.as_deref() {
         let asserted = northstar_xmpp_types::jid::canonicalize(asserted).ok();
         if asserted.as_deref() != Some(full_jid) && asserted.as_deref() != Some(actor_bare.as_str())
@@ -101,6 +110,7 @@ pub async fn try_mix_iq(session: &impl MixSession, raw: &str) -> Result<Option<M
             &actor_bare,
             full_jid,
             Sha256::digest(raw.as_bytes()).into(),
+            actor_credential,
         )
         .await
         .map(Some);
@@ -109,11 +119,19 @@ pub async fn try_mix_iq(session: &impl MixSession, raw: &str) -> Result<Option<M
     if !CanonicalJid::parse(to).is_ok_and(|target| target.domainpart() == mix_domain(session)) {
         return Ok(None);
     }
-    handle_local_mix_iq(session, request, user, &actor_bare, full_jid)
-        .await
-        .map(Some)
+    handle_local_mix_iq(
+        session,
+        request,
+        user,
+        &actor_bare,
+        full_jid,
+        actor_credential,
+    )
+    .await
+    .map(Some)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub async fn handle_pam_request(
     session: &impl MixSession,
     request: OwnedIq,
@@ -122,6 +140,7 @@ pub async fn handle_pam_request(
     actor_bare: &str,
     full_jid: &str,
     request_digest: [u8; 32],
+    actor_credential: Option<&MixActorCredential>,
 ) -> Result<MixAction> {
     match request.operation {
         IqOperation::PamJoin { channel, join } => {
@@ -135,6 +154,7 @@ pub async fn handle_pam_request(
                 request_digest,
                 channel,
                 join,
+                actor_credential,
             )
             .await
         }
@@ -148,6 +168,7 @@ pub async fn handle_pam_request(
                 full_jid,
                 request_digest,
                 channel,
+                actor_credential,
             )
             .await
         }
@@ -161,6 +182,7 @@ async fn handle_local_mix_iq(
     user: MixSessionUser<'_>,
     actor_bare: &str,
     reply_to: &str,
+    actor_credential: Option<&MixActorCredential>,
 ) -> Result<MixAction> {
     let from = request
         .to
@@ -186,9 +208,30 @@ async fn handle_local_mix_iq(
         let outcome = session.host().mix_service().read_mix_mam(command).await?;
         return Ok(MixAction::SendMany(reply.render(outcome)?));
     }
-    let response =
-        handle_channel_iq(session.host(), &request, actor_bare, &from, reply_to, None).await?;
+    let response = handle_channel_iq(
+        session.host(),
+        &request,
+        actor_bare,
+        &from,
+        reply_to,
+        None,
+        actor_credential,
+    )
+    .await?;
     Ok(MixAction::Send(response))
+}
+
+/// Whether the routed stanza that the channel will process is a XEP-0369
+/// retraction. The caller's node may carry server-added children, so the
+/// routed text is checked, and only a stanza naming the MIX misc namespace is
+/// parsed at all.
+fn is_mix_retraction(raw: &str) -> bool {
+    raw.contains(MISC_NS)
+        && roxmltree::Document::parse(raw)
+            .ok()
+            .is_some_and(|document| {
+                matches!(mix_retraction_target(document.root_element()), Ok(Some(_)))
+            })
 }
 
 pub async fn try_mix_message(
@@ -218,12 +261,20 @@ pub async fn try_mix_message(
         ))));
     };
     let actor_bare = format!("{}@{}", user.username, session.host().local_domain());
+    // Ordinary messages stay off the credential path; only a retraction
+    // changes the channel's history on the actor's behalf (migration 0245).
+    let actor_credential = if is_mix_retraction(raw) {
+        session.mix_actor_credential().await
+    } else {
+        None
+    };
     let result = process_channel_message(
         session.host(),
         &actor_bare,
         full_jid,
         raw,
         Some(session.frame_observer()),
+        actor_credential.as_ref(),
     )
     .await?;
     Ok(Some(result.map_or(MixAction::None, MixAction::Send)))

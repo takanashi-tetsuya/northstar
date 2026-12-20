@@ -3749,7 +3749,17 @@ S91 是[認證授權設計](auth-authority.zh-TW.md)第 11 章的第 3 片。盤
 | --- | --- |
 | WP-980 | migration 0244 以 `DROP FUNCTION` 移除 24 個舊簽章（PEP 10 個、PubSub 14 個），以相同本體加上尾端的 `presented_credential text` 重建，在原本的參數檢查之後呼叫 4 個私有輔助函式之一：`northstar_pep_owner_require` 要求擁有者帳號的存活串流憑證；`northstar_pep_subscriber_require` 要求本地訂閱者自己的憑證（帳號與 bare JID 都相符），沒有本地帳號的訂閱只接受非本機網域且不帶憑證；`northstar_pep_subscription_actor_require` 讓擁有者或訂閱者移除訂閱，遠端訂閱者不帶憑證；`northstar_stream_jid_require` 要求本機網域的 PubSub actor 帶該 bare JID 的串流憑證，其他網域不得帶，沒有記錄網域時一律拒絕。拒絕以 `42501` 中止整個交易。投遞、重播、名冊連動的取消、帳號釋放、鎖輔助函式與工作器不綁定（設計 11.3）。Rust 新增 pubsub-core 的 `PubSubActorCredential`（`Arc<Zeroizing<String>>`，不實作 `Serialize`，`Debug` 只印 `PubSubActorCredential(..)`），`PubSubAccount` 帶本串流的憑證，PubSub 寫入與指令帶 `actor_credential`；C2S 只在 `set` 與授權回應時向 `ProtocolSession` 取憑證，S2S 傳 `None`。db-it 新增 `pubsub::actor_binding` 四個測試（偽造、別的帳號、沒有憑證、過期租約、斷線、改密、停用；同帳號的另一個串流；擁有者與訂閱者各自移除訂閱；遠端 actor 帶憑證被拒；沒有記錄網域時本機與遠端都被拒），既有 PubSub 能力測試改用非本機網域的 actor，PEP 測試與整合測試改發真的串流憑證；角色 CI 證明 runtime 只帶擁有者 UUID 或 JID、帶偽造憑證、替別的 bare JID 訂閱都被拒，證明過的本機 actor 能建立、發佈、刪除節點，4 個私有輔助函式不能執行 |
 
-本片之後，只有 SQL 權限的 runtime 不能再以本地帳號的名義改 PEP 節點、項目與訂閱，也不能以本機網域的 JID 改 PubSub 節點、項目、affiliation 與訂閱；0206 以 localpart 綁定訂閱的缺口一併關閉。仍未涵蓋：本機網域的子網域（MUC、PubSub 元件）被視為遠端；S2S 進來的 actor 仍採信 S2S 層（第 11 章 11.7）。MIX 與檢舉建立依 11.10 的順序在後續片處理。
+本片之後，只有 SQL 權限的 runtime 不能再以本地帳號的名義改 PEP 節點、項目與訂閱，也不能以本機網域的 JID 改 PubSub 節點、項目、affiliation 與訂閱；0206 以 localpart 綁定訂閱的缺口一併關閉。仍未涵蓋：本機網域的子網域（MUC、PubSub 元件）被視為遠端；S2S 進來的 actor 仍採信 S2S 層（第 11 章 11.7）。MIX 與檢舉建立依 11.10 的順序在後續片處理（MIX 見 5.88）。
+
+### 5.88 S92 盤點：C2S MIX actor 綁定串流憑證（migration 0245）
+
+S92 是[認證授權設計](auth-authority.zh-TW.md)第 11 章的第 4 片。盤點更正：0214 的加入、離開、改暱稱與登記暱稱完全不檢查本地帳號，runtime 傳什麼 JID 就以什麼 JID 加入；0214 的偏好與訂閱變更只帶參與者 UUID，資料庫不知道是誰要求的；0233 的 MIX-PAM 開始加入與離開只比對 requester 的 localpart 與帳號名稱，不比對網域；0233 的 `pam_memberships_remove_for_destroy` 單獨呼叫時能以任何擁有者 JID 移除投影。和 PEP、PubSub 一樣，MIX 的變更函式本身帶 actor，所以直接換簽章、在函式內核對憑證。C2S 的 MIX 變更都在持有串流的節點執行（設計 11.4），憑證不離開該節點；聯邦進來的請求不帶憑證。使用者授權由 Claude（雲端工作階段）實作並直接推送 dev。
+
+| WP | 內容 |
+| --- | --- |
+| WP-981 | migration 0245 以 `DROP FUNCTION` 移除 18 個舊簽章（頻道 7 個、參與者 6 個、撤回 1 個、MIX-PAM 4 個），以相同本體加上尾端的 `presented_credential text` 重建，在原本的參數檢查之後核對憑證：帶 actor JID 的 13 個呼叫 0244 的 `northstar_stream_jid_require`（本機網域要該 bare JID 的存活串流，其他網域不得帶憑證）；偏好與訂閱呼叫新的私有函式 `northstar_mix_participant_require`，以參與者的 JID 核對；MIX-PAM 的開始加入、開始離開與本地加入呼叫新的私有函式 `northstar_stream_account_require`，要求該帳號的存活串流、有 requester 時 bare JID 也要相符。拒絕以 `42501` 中止整個交易。訊息與 presence 的扇出、遞送、事件儲存、衍生投影、帳號刪除的凍結、邀請消費、MUC 鏡像配對、PAM 完成與回滾、工作器與鎖不綁定（設計 11.3）。Rust 以 room-core 的 `MixActorCredential`（即 MUC 的憑證型別，`Debug` 只印遮蔽內容、不實作 `Serialize`）往下傳：`MixRepository` 與 `MixAdministrationRepository` 的變更方法加上尾端參數，加入、MIX-PAM、撤回、存取清單與邀請的請求結構加上 `actor_credential` 欄位；`MixSession::mix_actor_credential` 向 `ProtocolSession` 取憑證，`try_mix_iq` 只在 `set` 時取、`try_mix_message` 只在撤回時取，一般訊息完全不經過；聯邦路徑傳 `None`。db-it 新增 `room::mix_actor_binding` 三個測試（偽造、別的帳號、沒有憑證、過期租約、斷線、改密、停用；同帳號的另一個串流；擁有者的串流不能替別人加入、離開或改訂閱；遠端 actor 帶憑證被拒；MIX-PAM 以同帳號但不同 bare JID 的串流被拒），既有 MIX 測試記錄一個沒有 fixture 使用的本機網域，讓 `example.test` 的 actor 以遠端身分不帶憑證，帶 MIX-PAM 加入的測試改記錄實際網域並發真的串流憑證；角色 CI 證明 runtime 只帶 JID、帶偽造或別的 bare JID 的憑證、遠端 actor 帶憑證、MIX-PAM 不帶憑證或替別的 bare JID 加入都被拒，證明過的本機 actor 能建立與銷毀頻道，2 個私有輔助函式不能執行 |
+
+本片之後，只有 SQL 權限的 runtime 不能再以本機網域的 JID 建立、設定或銷毀 MIX 頻道、改存取清單、發邀請、加入、離開、改暱稱或撤回訊息，不能替別的參與者改偏好與訂閱，也不能替別的帳號開始 MIX-PAM 加入或離開。0214 的 `no_account` 分支對本機 actor 已不會發生（有憑證就表示帳號存在且未停用），保留作為防禦。仍未涵蓋：本機網域的子網域被視為遠端；聯邦進來的 actor 仍採信 S2S 層（11.5）。檢舉與申訴建立依 11.10 在下一片改綁 REST bearer。
 
 ## 6. 委派與驗收協議
 

@@ -96,20 +96,20 @@ mod invitation_stub;
 
 impl MixRepository for Repository {
     recording_ports! {
-        destroy_mix_channel(channel_id: Uuid, actor: &str, federated: Option<&FederatedMixMutation>) -> bool;
+        destroy_mix_channel(channel_id: Uuid, actor: &str, federated: Option<&FederatedMixMutation>, actor_credential: Option<&crate::mix_service::MixActorCredential>) -> bool;
         join_mix_channel(channel_id: Uuid, request: JoinMixRequest, federated: Option<&FederatedMixMutation>) -> JoinChannelOutcome;
-        update_mix_subscriptions(channel_id: Uuid, actor: &str, subscribe: &[String], unsubscribe: &[String], federated: Option<&FederatedMixMutation>) -> Option<UpdateSubscriptionsOutcome>;
-        set_mix_nick(channel_id: Uuid, actor: &str, nick: &str, federated: Option<&FederatedMixMutation>) -> std::result::Result<MixParticipant, SetNickError>;
-        leave_mix_channel(channel_id: Uuid, actor: &str, pam_user_id: Option<Uuid>, federated: Option<&FederatedMixMutation>) -> Option<LeaveMixOutcome>;
+        update_mix_subscriptions(channel_id: Uuid, actor: &str, subscribe: &[String], unsubscribe: &[String], federated: Option<&FederatedMixMutation>, actor_credential: Option<&crate::mix_service::MixActorCredential>) -> Option<UpdateSubscriptionsOutcome>;
+        set_mix_nick(channel_id: Uuid, actor: &str, nick: &str, federated: Option<&FederatedMixMutation>, actor_credential: Option<&crate::mix_service::MixActorCredential>) -> std::result::Result<MixParticipant, SetNickError>;
+        leave_mix_channel(channel_id: Uuid, actor: &str, pam_user_id: Option<Uuid>, federated: Option<&FederatedMixMutation>, actor_credential: Option<&crate::mix_service::MixActorCredential>) -> Option<LeaveMixOutcome>;
         store_mix_presence(channel_id: Uuid, actor_bare: &str, actor_full: &str, payload: &str, unavailable: bool) -> PresenceOutcome;
         ensure_mix_presence(channel_id: Uuid, actor_bare: &str, actor_full: &str, payload: &str) -> PresenceOutcome;
         publish_mix_avatar(channel_id: Uuid, actor: &str, node: &str, item_id: &str, payload: &str, federated: Option<&FederatedMixMutation>) -> bool;
         retract_mix_avatar(channel_id: Uuid, actor: &str, node: &str, item_id: &str, federated: Option<&FederatedMixMutation>) -> bool;
-        update_mix_info(channel_id: Uuid, actor: &str, update: MixInfoUpdate, federated: Option<&FederatedMixMutation>) -> MixMutationOutcome;
-        update_mix_config(channel_id: Uuid, actor: &str, update: MixConfigUpdate, roles: MixRoleUpdate, federated: Option<&FederatedMixMutation>) -> MixMutationOutcome;
+        update_mix_info(channel_id: Uuid, actor: &str, update: MixInfoUpdate, federated: Option<&FederatedMixMutation>, actor_credential: Option<&crate::mix_service::MixActorCredential>) -> MixMutationOutcome;
+        update_mix_config(channel_id: Uuid, actor: &str, update: MixConfigUpdate, roles: MixRoleUpdate, federated: Option<&FederatedMixMutation>, actor_credential: Option<&crate::mix_service::MixActorCredential>) -> MixMutationOutcome;
         set_mix_access_entry(update: MixAccessEntryUpdate<'_>, federated: Option<&FederatedMixMutation>) -> Option<AccessChangeOutcome>;
-        register_mix_nick(service_domain: &str, actor: &str, nick: &str, federated: Option<&FederatedMixMutation>) -> RegisterMixNickOutcome;
-        update_mix_participant_preference(channel_id: Uuid, actor: &str, preference: &MixParticipantPreference, federated: Option<&FederatedMixMutation>) -> Option<MixParticipantPreferenceUpdateOutcome>;
+        register_mix_nick(service_domain: &str, actor: &str, nick: &str, federated: Option<&FederatedMixMutation>, actor_credential: Option<&crate::mix_service::MixActorCredential>) -> RegisterMixNickOutcome;
+        update_mix_participant_preference(channel_id: Uuid, actor: &str, preference: &MixParticipantPreference, federated: Option<&FederatedMixMutation>, actor_credential: Option<&crate::mix_service::MixActorCredential>) -> Option<MixParticipantPreferenceUpdateOutcome>;
     }
 
     async fn store_mix_message(
@@ -209,7 +209,7 @@ impl MixRepository for Repository {
 
     unused_ports! {
         link_local_muc_mirror(mix_domain: &str, localpart: &str, actor_bare_jid: &str, local_domain: &str) -> MixMucLinkOutcome;
-        create_mix_channel(service_domain: &str, requested_localpart: Option<&str>, creator_jid: &str, max_channels_per_owner: i64, federated: Option<&FederatedMixMutation>) -> (CreateChannelOutcome, String);
+        create_mix_channel(service_domain: &str, requested_localpart: Option<&str>, creator_jid: &str, max_channels_per_owner: i64, federated: Option<&FederatedMixMutation>, actor_credential: Option<&crate::mix_service::MixActorCredential>) -> (CreateChannelOutcome, String);
         mix_channel(service_domain: &str, localpart: &str) -> Option<MixChannel>;
         discoverable_mix_channel_page(service_domain: &str, requester: &str, after: Option<&str>, before: Option<Option<&str>>, max: i64) -> Option<MixDiscoPage>;
         mix_role(channel_id: Uuid, jid: &str) -> Option<String>;
@@ -221,7 +221,7 @@ impl MixRepository for Repository {
         authorized_mix_access_entries(channel_id: Uuid, actor: &str, banned: bool, limit: i64) -> MixReadOutcome<Vec<String>>;
         mix_participant_preference(channel_id: Uuid, actor: &str) -> Option<MixParticipantPreference>;
         authorized_mix_jid_map_entries(channel_id: Uuid, actor: &str, limit: i64) -> MixReadOutcome<Vec<(String, String)>>;
-        issue_mix_invitation(channel_id: Uuid, inviter: &str, invitee: &str, token: &str, lifetime: northstar_time::Duration, federated: Option<&FederatedMixMutation>) -> bool;
+        issue_mix_invitation(channel_id: Uuid, inviter: &str, invitee: &str, token: &str, lifetime: northstar_time::Duration, federated: Option<&FederatedMixMutation>, actor_credential: Option<&crate::mix_service::MixActorCredential>) -> bool;
         mix_private_message_recipient(channel_id: Uuid, sender: &str, recipient_id: Uuid) -> Option<(MixParticipant, MixParticipant)>;
         find_enabled_user(username: &str) -> Option<MixAccount>;
         find_enabled_user_by_id(user_id: Uuid) -> Option<MixAccount>;

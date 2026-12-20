@@ -41,6 +41,7 @@ impl Fixture {
             .connect_with(options)
             .await?;
         crate::support::migrate(&pool).await?;
+        crate::support::mix_hosted_elsewhere(&pool).await;
         let repository = PostgresMixRepository::new(pool.clone());
         Ok(Self {
             owner,
@@ -70,7 +71,7 @@ impl Fixture {
     ) -> Result<IssueMixInvitation> {
         let (outcome, _) = self
             .repository
-            .create_mix_channel(SERVICE, Some(localpart), owner, 100, None)
+            .create_mix_channel(SERVICE, Some(localpart), owner, 100, None, None)
             .await?;
         let CreateChannelOutcome::Created(channel_id) = outcome else {
             anyhow::bail!("fixture channel was not created");
@@ -80,6 +81,7 @@ impl Fixture {
             channel_id: MixChannelId::new(channel_id),
             inviter: MixRealJid::parse(inviter)?,
             invitee: MixRealJid::parse("invitee@remote.test")?,
+            actor_credential: None,
         })
     }
 
@@ -224,6 +226,7 @@ async fn invited_token_is_consumed_once() -> Result<()> {
             }),
             preference: None,
             anonymous_profile: false,
+            actor_credential: None,
         };
         let joined = fixture
             .repository

@@ -12,6 +12,7 @@ impl MixAdministrationRepository for UnusedPorts {
         _actor: &MixRealJid,
         _patch: PreferencePatch,
         _federated: Option<&FederatedMixMutation>,
+        _actor_credential: Option<&northstar_room_application::mix_service::MixActorCredential>,
     ) -> Result<Option<CommittedPreference>> {
         panic!("unexpected repository call: update_preference")
     }
@@ -23,6 +24,7 @@ impl MixAdministrationRepository for UnusedPorts {
         _patch: InfoPatch,
         _item_id: String,
         _federated: Option<&FederatedMixMutation>,
+        _actor_credential: Option<&northstar_room_application::mix_service::MixActorCredential>,
     ) -> Result<MixMutationOutcome> {
         panic!("unexpected repository call: update_info")
     }
@@ -34,6 +36,7 @@ impl MixAdministrationRepository for UnusedPorts {
         _patch: ConfigPatch,
         _item_id: String,
         _federated: Option<&FederatedMixMutation>,
+        _actor_credential: Option<&northstar_room_application::mix_service::MixActorCredential>,
     ) -> Result<MixMutationOutcome> {
         panic!("unexpected repository call: update_config")
     }

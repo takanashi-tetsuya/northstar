@@ -149,6 +149,7 @@ impl<R: MixRepository> MixService<R> {
         creator_jid: &str,
         max_channels_per_owner: i64,
         federated: Option<&FederatedMixMutation>,
+        actor_credential: Option<&MixActorCredential>,
     ) -> Result<(CreateChannelOutcome, String)> {
         self.repository
             .create_mix_channel(
@@ -157,6 +158,7 @@ impl<R: MixRepository> MixService<R> {
                 creator_jid,
                 max_channels_per_owner,
                 federated,
+                actor_credential,
             )
             .await
     }
@@ -276,6 +278,7 @@ impl<R: MixRepository> MixService<R> {
             .authorized_mix_jid_map_entries(channel_id, actor, limit)
             .await
     }
+    #[allow(clippy::too_many_arguments)]
     pub async fn issue_mix_invitation(
         &self,
         channel_id: Uuid,
@@ -284,9 +287,18 @@ impl<R: MixRepository> MixService<R> {
         token: &str,
         lifetime: northstar_time::Duration,
         federated: Option<&FederatedMixMutation>,
+        actor_credential: Option<&MixActorCredential>,
     ) -> Result<bool> {
         self.repository
-            .issue_mix_invitation(channel_id, inviter, invitee, token, lifetime, federated)
+            .issue_mix_invitation(
+                channel_id,
+                inviter,
+                invitee,
+                token,
+                lifetime,
+                federated,
+                actor_credential,
+            )
             .await
     }
     pub async fn mix_private_message_recipient(

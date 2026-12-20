@@ -436,6 +436,7 @@ pub async fn process_channel_message(
     actor_full: &str,
     raw: &str,
     observation: Option<&dyn MixFrameObserver>,
+    actor_credential: Option<&MixActorCredential>,
 ) -> Result<Option<String>> {
     if let Some(observation) = observation {
         observation.enter(MixFrameStage::Policy);
@@ -697,6 +698,7 @@ pub async fn process_channel_message(
                     identity: retraction_identity.clone(),
                     publisher_identity: &publisher_identity,
                     visible_jid: live_jid,
+                    actor_credential,
                 })
                 .await?;
             match admission.outcome {

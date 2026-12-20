@@ -59,6 +59,7 @@ pub trait MixAdministrationRepository {
         actor: &MixRealJid,
         patch: PreferencePatch,
         federated: Option<&FederatedMixMutation>,
+        actor_credential: Option<&MixActorCredential>,
     ) -> impl std::future::Future<Output = Result<Option<CommittedPreference>>> + Send;
 
     fn update_info(
@@ -68,6 +69,7 @@ pub trait MixAdministrationRepository {
         patch: InfoPatch,
         item_id: String,
         federated: Option<&FederatedMixMutation>,
+        actor_credential: Option<&MixActorCredential>,
     ) -> impl std::future::Future<Output = Result<MixMutationOutcome>> + Send;
 
     fn update_config(
@@ -77,6 +79,7 @@ pub trait MixAdministrationRepository {
         patch: ConfigPatch,
         item_id: String,
         federated: Option<&FederatedMixMutation>,
+        actor_credential: Option<&MixActorCredential>,
     ) -> impl std::future::Future<Output = Result<MixMutationOutcome>> + Send;
 }
 
@@ -99,10 +102,11 @@ impl<R: MixRepository> MixService<R> {
         actor: &MixRealJid,
         patch: PreferencePatch,
         federated: Option<&FederatedMixMutation>,
+        actor_credential: Option<&MixActorCredential>,
     ) -> Result<Option<CommittedPreference>> {
         let _admission = self.delivery_admission_guard().await;
         self.repository
-            .update_preference(channel_id, actor, patch, federated)
+            .update_preference(channel_id, actor, patch, federated, actor_credential)
             .await
     }
 
@@ -112,11 +116,19 @@ impl<R: MixRepository> MixService<R> {
         actor: &MixRealJid,
         patch: InfoPatch,
         federated: Option<&FederatedMixMutation>,
+        actor_credential: Option<&MixActorCredential>,
     ) -> Result<MixMutationOutcome> {
         let item_id = mix_timestamp_item_id(self.prepare_item_timestamp());
         let _admission = self.delivery_admission_guard().await;
         self.repository
-            .update_info(channel_id, actor, patch, item_id, federated)
+            .update_info(
+                channel_id,
+                actor,
+                patch,
+                item_id,
+                federated,
+                actor_credential,
+            )
             .await
     }
 
@@ -126,11 +138,19 @@ impl<R: MixRepository> MixService<R> {
         actor: &MixRealJid,
         patch: ConfigPatch,
         federated: Option<&FederatedMixMutation>,
+        actor_credential: Option<&MixActorCredential>,
     ) -> Result<MixMutationOutcome> {
         let item_id = mix_timestamp_item_id(self.prepare_item_timestamp());
         let _admission = self.delivery_admission_guard().await;
         self.repository
-            .update_config(channel_id, actor, patch, item_id, federated)
+            .update_config(
+                channel_id,
+                actor,
+                patch,
+                item_id,
+                federated,
+                actor_credential,
+            )
             .await
     }
 }

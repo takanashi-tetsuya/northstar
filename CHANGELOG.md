@@ -794,6 +794,16 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   migrator, so a hosted account can no longer be passed off as remote. A
   lease renewal no longer waits for a running XEP-0133 command. Reconcile
   exact grants right after the migration and upgrade every node together.
+- Bind C2S MIX actors to stream credentials (migration 0245). A channel,
+  access-list, invitation, participant, nickname, preference, subscription or
+  retraction change by an actor of the hosted domain needs a live stream
+  credential of that bare JID, a change keyed by a participant id needs that
+  participant's own stream, and a MIX-PAM membership change needs the
+  account's stream for the requester's bare JID (0233 compared localparts
+  only). An actor of another domain carries none. The client fetches the
+  credential only for `set` IQs and retractions, so ordinary messages stay off
+  it. The 18 capabilities drop their old signatures, so reconcile exact
+  grants right after the migration and upgrade every node together.
 - Bind C2S PEP and PubSub actors to stream credentials (migration 0244). A
   PEP change needs the stream credential of the owner's own live stream, a
   local PEP subscriber needs its own (the account and the bare JID must both

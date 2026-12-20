@@ -77,9 +77,17 @@ impl Fixture {
 
     async fn channel(&self, localpart: Option<&str>) -> Result<(MixChannelId, MixChannelAddress)> {
         crate::support::local_account(&self.pool, OWNER).await;
+        let owner_credential = crate::support::mix_actor(&self.pool, OWNER).await;
         let (created, localpart) = self
             .service()?
-            .create_mix_channel(SERVICE, localpart, OWNER, 100, None)
+            .create_mix_channel(
+                SERVICE,
+                localpart,
+                OWNER,
+                100,
+                None,
+                owner_credential.as_ref(),
+            )
             .await?;
         let CreateChannelOutcome::Created(channel_id) = created else {
             anyhow::bail!("fixture channel was not created");
@@ -247,6 +255,8 @@ async fn hidden_and_absent_channels_answer_alike() -> Result<()> {
         .hosted_disco(&address, &owner)
         .await?
         .is_some_and(|view| view.visible_to_actor));
+    crate::support::local_account(&fixture.pool, VISITOR).await;
+    let visitor_credential = crate::support::mix_actor(&fixture.pool, VISITOR).await;
     let joined = service
         .join_mix_channel(
             channel_id.as_uuid(),
@@ -258,6 +268,7 @@ async fn hidden_and_absent_channels_answer_alike() -> Result<()> {
                 invitation: None,
                 preference: None,
                 anonymous_profile: false,
+                actor_credential: visitor_credential,
             },
             None,
         )

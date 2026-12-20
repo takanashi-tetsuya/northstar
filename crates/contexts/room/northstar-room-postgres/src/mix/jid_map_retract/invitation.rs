@@ -24,6 +24,7 @@ pub(crate) async fn execute_mix_invitation(
             token_hash: token.hash(),
             token_id: token.id(),
             lifetime: token.lifetime(),
+            actor_credential: command.actor_credential.as_ref(),
         },
         payloads,
         federated,
@@ -40,6 +41,7 @@ pub(super) struct InvitationWrite<'a> {
     pub(super) token_hash: [u8; 32],
     pub(super) token_id: Uuid,
     pub(super) lifetime: northstar_time::Duration,
+    pub(super) actor_credential: Option<&'a MixActorCredential>,
 }
 
 pub(super) async fn store_mix_invitation(
@@ -90,13 +92,14 @@ pub(super) async fn store_mix_invitation(
         return Ok(false);
     };
     let issued: Option<bool> =
-        sqlx::query_scalar("SELECT northstar_mix_invitation_issue($1,$2,$3,$4,$5,$6)")
+        sqlx::query_scalar("SELECT northstar_mix_invitation_issue($1,$2,$3,$4,$5,$6,$7)")
             .bind(write.token_id)
             .bind(write.channel_id.as_uuid())
             .bind(write.inviter.as_str())
             .bind(write.invitee.as_str())
             .bind(write.token_hash.as_slice())
             .bind(write.lifetime.num_seconds())
+            .bind(write.actor_credential.map(MixActorCredential::as_str))
             .fetch_one(&mut *transaction)
             .await?;
     anyhow::ensure!(

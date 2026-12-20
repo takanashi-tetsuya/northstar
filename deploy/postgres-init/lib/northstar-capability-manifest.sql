@@ -14,7 +14,7 @@ CREATE TEMPORARY TABLE northstar_capability_manifest (
   workload pg_catalog.text NOT NULL
     CHECK (workload IN ('runtime','storage','command','auth','private')),
   origin pg_catalog.text NOT NULL
-    CHECK (origin IN ('baseline-0111','0112','0113','0114','0126','0127','0128','0131','0144','0145','0146','0149','0150','0151','0153','0154','0155','0156','0157','0161','0162','0170','0171','0173','0174','0175','0176','0177','0178','0179','0180','0181','0182','0183','0184','0185','0187','0188','0193','0194','0196','0197','0198','0200','0201','0202','0203','0204','0206','0208','0209','0210','0211','0212','0213','0214','0215','0216','0217','0218','0219','0220','0221','0222','0223','0224','0225','0226','0227','0228','0229','0230','0231','0232','0233','0234','0236','0237','0238','0239','0240','0241','0242','0243','0244'))
+    CHECK (origin IN ('baseline-0111','0112','0113','0114','0126','0127','0128','0131','0144','0145','0146','0149','0150','0151','0153','0154','0155','0156','0157','0161','0162','0170','0171','0173','0174','0175','0176','0177','0178','0179','0180','0181','0182','0183','0184','0185','0187','0188','0193','0194','0196','0197','0198','0200','0201','0202','0203','0204','0206','0208','0209','0210','0211','0212','0213','0214','0215','0216','0217','0218','0219','0220','0221','0222','0223','0224','0225','0226','0227','0228','0229','0230','0231','0232','0233','0234','0236','0237','0238','0239','0240','0241','0242','0243','0244','0245'))
 );
 
 INSERT INTO pg_temp.northstar_capability_manifest(signature,workload,origin)
@@ -403,14 +403,7 @@ VALUES
   ('northstar_mix_bare_jid_valid(text)','private','0211'),
   ('northstar_mix_channel_role_grant(uuid,text,text)','private','0211'),
   ('northstar_mix_channel_lock(uuid,bool)','runtime','0211'),
-  ('northstar_mix_channel_create(uuid,text,text,text,bool,int8)','runtime','0211'),
-  ('northstar_mix_channel_set_info(uuid,text,text,text,jsonb,int8)','runtime','0211'),
-  ('northstar_mix_channel_configure(uuid,text,text,text,bool,int4,int4,bool,bool,bool,text,bool,int8,text[],text[],bool)','runtime','0211'),
-  ('northstar_mix_channel_destroy(uuid,text)','runtime','0211'),
   ('northstar_mix_channels_freeze_for_account_deletion(uuid,text,text,uuid,text,int8,bytea)','runtime','0211'),
-  ('northstar_mix_access_entry_put(uuid,bool,text,text,text)','runtime','0211'),
-  ('northstar_mix_access_entry_remove(uuid,bool,text,text)','runtime','0211'),
-  ('northstar_mix_invitation_issue(uuid,uuid,text,text,bytea,int8)','runtime','0211'),
   ('northstar_mix_invitation_consume(uuid,text,text,bytea)','runtime','0211'),
   ('northstar_mix_muc_mirror_link(uuid,uuid,text,text)','runtime','0211'),
   ('northstar_mix_muc_mirrors_reconcile(text,text)','runtime','0211'),
@@ -445,14 +438,8 @@ VALUES
   ('northstar_api_idempotency_purge_expired(int8)','runtime','0213'),
   ('northstar_mix_participant_preference_valid(text,text,text,bool)','private','0214'),
   ('northstar_mix_subscription_nodes_valid(text[])','private','0214'),
-  ('northstar_mix_participant_join(uuid,text,text,text,text,text,bool,bool,text[])','runtime','0214'),
   ('northstar_mix_participant_lock(uuid,text)','runtime','0214'),
   ('northstar_mix_participants_lock(uuid,uuid[])','runtime','0214'),
-  ('northstar_mix_participant_set_nick(uuid,text,text)','runtime','0214'),
-  ('northstar_mix_registered_nick_put(text,text,text)','runtime','0214'),
-  ('northstar_mix_participant_preferences_put(uuid,uuid,text,text,text,bool)','runtime','0214'),
-  ('northstar_mix_subscriptions_change(uuid,uuid,text[],text[])','runtime','0214'),
-  ('northstar_mix_participant_leave(uuid,text)','runtime','0214'),
   ('northstar_mix_banned_participants_remove(uuid,text)','runtime','0214'),
   ('northstar_pubsub_node_lock(uuid)','runtime','0215'),
   ('northstar_pubsub_node_lock_by_name(text)','runtime','0215'),
@@ -520,7 +507,6 @@ VALUES
   ('northstar_mix_presence_lock(uuid)','runtime','0220'),
   ('northstar_mix_presence_expire(timestamptz,int4)','runtime','0220'),
   ('northstar_mix_message_lock(uuid,text)','runtime','0220'),
-  ('northstar_mix_message_tombstone(uuid,text,text,text)','runtime','0220'),
   ('northstar_private_xml_store(uuid,text[],text[],text[],int8)','runtime','0221'),
   ('northstar_vcard_store(uuid,text,text)','runtime','0221'),
   ('northstar_vcard_lock(uuid)','runtime','0221'),
@@ -594,15 +580,11 @@ VALUES
   ('northstar_mix_source_retraction_record(text,uuid,uuid,text)','runtime','0231'),
   ('northstar_deployment_capacity_reconcile(int8,int8,int8,int8,int8,int8,int8)','runtime','0232'),
   ('northstar_mix_pam_membership_lock(uuid,text)','runtime','0233'),
-  ('northstar_mix_pam_membership_begin_join(uuid,text,text,text,text,text,text,text[])','runtime','0233'),
-  ('northstar_mix_pam_membership_begin_leave(uuid,text,text,text,text,text)','runtime','0233'),
   ('northstar_mix_pam_membership_complete(text,text,text,text[])','runtime','0233'),
   ('northstar_mix_pam_membership_rollback(text)','runtime','0233'),
-  ('northstar_mix_pam_membership_join_local(uuid,uuid,uuid)','runtime','0233'),
   ('northstar_mix_pam_memberships_set_nick(uuid,uuid,uuid[])','runtime','0233'),
   ('northstar_mix_pam_subscriptions_mirror(uuid,uuid,uuid[])','runtime','0233'),
   ('northstar_mix_pam_memberships_remove_departed(uuid,uuid,uuid[])','runtime','0233'),
-  ('northstar_mix_pam_memberships_remove_for_destroy(uuid,text)','runtime','0233'),
   ('northstar_mix_pam_operation_replay_lock(uuid,text,text)','runtime','0234'),
   ('northstar_mix_pam_operation_lock(text)','runtime','0234'),
   ('northstar_mix_pam_operation_finish(uuid,bytea,text)','runtime','0234'),
@@ -696,7 +678,27 @@ VALUES
   ('northstar_pubsub_subscriptions_owner_set(uuid,text,text[],text[],text[],timestamptz,text)','runtime','0244'),
   ('northstar_pubsub_subscribe(uuid,text,text,text,text,int8,text,bool,bool,bool,int4,timestamptz,bool,text[],text,int4,timestamptz,text)','runtime','0244'),
   ('northstar_pubsub_subscription_options_set(uuid,text,text,text,text,bool,bool,int4,timestamptz,bool,text[],text,int4,timestamptz,text)','runtime','0244'),
-  ('northstar_pubsub_unsubscribe(uuid,text,text,text,timestamptz,text)','runtime','0244');
+  ('northstar_pubsub_unsubscribe(uuid,text,text,text,timestamptz,text)','runtime','0244'),
+  ('northstar_mix_participant_require(uuid,uuid,text)','private','0245'),
+  ('northstar_stream_account_require(uuid,text,text)','private','0245'),
+  ('northstar_mix_channel_create(uuid,text,text,text,bool,int8,text)','runtime','0245'),
+  ('northstar_mix_channel_set_info(uuid,text,text,text,jsonb,int8,text)','runtime','0245'),
+  ('northstar_mix_channel_configure(uuid,text,text,text,bool,int4,int4,bool,bool,bool,text,bool,int8,text[],text[],bool,text)','runtime','0245'),
+  ('northstar_mix_channel_destroy(uuid,text,text)','runtime','0245'),
+  ('northstar_mix_access_entry_put(uuid,bool,text,text,text,text)','runtime','0245'),
+  ('northstar_mix_access_entry_remove(uuid,bool,text,text,text)','runtime','0245'),
+  ('northstar_mix_invitation_issue(uuid,uuid,text,text,bytea,int8,text)','runtime','0245'),
+  ('northstar_mix_participant_join(uuid,text,text,text,text,text,bool,bool,text[],text)','runtime','0245'),
+  ('northstar_mix_participant_leave(uuid,text,text)','runtime','0245'),
+  ('northstar_mix_participant_set_nick(uuid,text,text,text)','runtime','0245'),
+  ('northstar_mix_registered_nick_put(text,text,text,text)','runtime','0245'),
+  ('northstar_mix_participant_preferences_put(uuid,uuid,text,text,text,bool,text)','runtime','0245'),
+  ('northstar_mix_subscriptions_change(uuid,uuid,text[],text[],text)','runtime','0245'),
+  ('northstar_mix_message_tombstone(uuid,text,text,text,text)','runtime','0245'),
+  ('northstar_mix_pam_membership_begin_join(uuid,text,text,text,text,text,text,text[],text)','runtime','0245'),
+  ('northstar_mix_pam_membership_begin_leave(uuid,text,text,text,text,text,text)','runtime','0245'),
+  ('northstar_mix_pam_membership_join_local(uuid,uuid,uuid,text)','runtime','0245'),
+  ('northstar_mix_pam_memberships_remove_for_destroy(uuid,text,text)','runtime','0245');
 
 -- Complete, positive table-level privilege manifest for the runtime login.
 -- Every final public application table (plus sqlx's ledger) appears exactly

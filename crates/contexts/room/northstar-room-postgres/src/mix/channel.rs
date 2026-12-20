@@ -137,6 +137,8 @@ pub struct MixAccessEntryUpdate<'a> {
     pub pattern: &'a str,
     pub list: MixAccessList,
     pub operation: MixAccessEntryOperation<'a>,
+    /// The actor's stream credential (migration 0245).
+    pub actor_credential: Option<&'a MixActorCredential>,
 }
 
 /// XEP-0403 identifies each current presence item by the encoded participant
@@ -290,6 +292,8 @@ pub struct JoinMixRequest<'a> {
     /// Whether the XEP-0404 anonymous-profile namespace was used for this
     /// join result. This affects only the exact protocol acknowledgement.
     pub anonymous_profile: bool,
+    /// The joiner's stream credential (migration 0245); none over S2S.
+    pub actor_credential: Option<&'a MixActorCredential>,
 }
 
 #[derive(Clone, Debug)]

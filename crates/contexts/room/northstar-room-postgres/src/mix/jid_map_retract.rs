@@ -103,6 +103,7 @@ pub async fn issue_mix_invitation(
     lifetime: northstar_time::Duration,
     payloads: &dyn MixEventPayloadRenderer,
     federated: Option<&FederatedMixMutation>,
+    actor_credential: Option<&MixActorCredential>,
 ) -> Result<bool> {
     let inviter = MixRealJid::parse(inviter)?;
     let invitee = MixRealJid::parse(invitee)?;
@@ -122,6 +123,7 @@ pub async fn issue_mix_invitation(
             token_hash: Sha256::digest(token.as_bytes()).into(),
             token_id: Uuid::new_v4(),
             lifetime,
+            actor_credential,
         },
         payloads,
         federated,
@@ -207,6 +209,7 @@ pub async fn retract_mix_message(
     visible_jid: Option<&str>,
     effects: &impl RoomEffects,
     payloads: &dyn MixEventPayloadRenderer,
+    actor_credential: Option<&MixActorCredential>,
 ) -> Result<RetractMixMessageAdmission> {
     let actor = canonical_user_bare(actor)?;
     let (mut transaction, delivery_fence) = begin_mix_delivery_admission(pool).await?;
@@ -315,11 +318,12 @@ pub async fn retract_mix_message(
     // Migration 0220: the capability repeats the retraction authority check
     // under the channel and message row locks.
     let tombstoned: Option<bool> =
-        sqlx::query_scalar("SELECT northstar_mix_message_tombstone($1, $2, $3, $4)")
+        sqlx::query_scalar("SELECT northstar_mix_message_tombstone($1, $2, $3, $4, $5)")
             .bind(channel_id)
             .bind(target_id.to_string())
             .bind(&actor)
             .bind(tombstone_payload)
+            .bind(actor_credential.map(MixActorCredential::as_str))
             .fetch_one(&mut *transaction)
             .await?;
     anyhow::ensure!(

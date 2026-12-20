@@ -71,6 +71,7 @@ impl MixRepository for ControlledRepository {
         creator_jid: &str,
         max_channels_per_owner: i64,
         federated: Option<&FederatedMixMutation>,
+        _actor_credential: Option<&northstar_room_application::mix_service::MixActorCredential>,
     ) -> impl std::future::Future<Output = Result<(CreateChannelOutcome, String)>> + Send {
         std::future::ready(Err(self.unused("create_mix_channel")))
     }
@@ -110,6 +111,7 @@ impl MixRepository for ControlledRepository {
         channel_id: Uuid,
         actor: &str,
         federated: Option<&FederatedMixMutation>,
+        _actor_credential: Option<&northstar_room_application::mix_service::MixActorCredential>,
     ) -> impl std::future::Future<Output = Result<bool>> + Send {
         std::future::ready(Err(self.unused("destroy_mix_channel")))
     }
@@ -135,6 +137,7 @@ impl MixRepository for ControlledRepository {
         subscribe: &[String],
         unsubscribe: &[String],
         federated: Option<&FederatedMixMutation>,
+        _actor_credential: Option<&northstar_room_application::mix_service::MixActorCredential>,
     ) -> impl std::future::Future<Output = Result<Option<UpdateSubscriptionsOutcome>>> + Send {
         std::future::ready(Err(self.unused("update_mix_subscriptions")))
     }
@@ -144,6 +147,7 @@ impl MixRepository for ControlledRepository {
         actor: &str,
         nick: &str,
         federated: Option<&FederatedMixMutation>,
+        _actor_credential: Option<&northstar_room_application::mix_service::MixActorCredential>,
     ) -> impl std::future::Future<Output = Result<std::result::Result<MixParticipant, SetNickError>>>
            + Send {
         std::future::ready(Err(self.unused("set_mix_nick")))
@@ -154,6 +158,7 @@ impl MixRepository for ControlledRepository {
         actor: &str,
         pam_user_id: Option<Uuid>,
         federated: Option<&FederatedMixMutation>,
+        _actor_credential: Option<&northstar_room_application::mix_service::MixActorCredential>,
     ) -> impl std::future::Future<Output = Result<Option<LeaveMixOutcome>>> + Send {
         std::future::ready(Err(self.unused("leave_mix_channel")))
     }
@@ -248,6 +253,7 @@ impl MixRepository for ControlledRepository {
         actor: &str,
         update: MixInfoUpdate,
         federated: Option<&FederatedMixMutation>,
+        _actor_credential: Option<&northstar_room_application::mix_service::MixActorCredential>,
     ) -> impl std::future::Future<Output = Result<MixMutationOutcome>> + Send {
         std::future::ready(Err(self.unused("update_mix_info")))
     }
@@ -258,6 +264,7 @@ impl MixRepository for ControlledRepository {
         update: MixConfigUpdate,
         roles: MixRoleUpdate,
         federated: Option<&FederatedMixMutation>,
+        _actor_credential: Option<&northstar_room_application::mix_service::MixActorCredential>,
     ) -> impl std::future::Future<Output = Result<MixMutationOutcome>> + Send {
         std::future::ready(Err(self.unused("update_mix_config")))
     }
@@ -274,6 +281,7 @@ impl MixRepository for ControlledRepository {
         actor: &str,
         nick: &str,
         federated: Option<&FederatedMixMutation>,
+        _actor_credential: Option<&northstar_room_application::mix_service::MixActorCredential>,
     ) -> impl std::future::Future<Output = Result<RegisterMixNickOutcome>> + Send {
         std::future::ready(Err(self.unused("register_mix_nick")))
     }
@@ -290,6 +298,7 @@ impl MixRepository for ControlledRepository {
         actor: &str,
         preference: &MixParticipantPreference,
         federated: Option<&FederatedMixMutation>,
+        _actor_credential: Option<&northstar_room_application::mix_service::MixActorCredential>,
     ) -> impl std::future::Future<Output = Result<Option<MixParticipantPreferenceUpdateOutcome>>> + Send
     {
         std::future::ready(Err(self.unused("update_mix_participant_preference")))
@@ -311,6 +320,7 @@ impl MixRepository for ControlledRepository {
         token: &str,
         lifetime: northstar_time::Duration,
         federated: Option<&FederatedMixMutation>,
+        _actor_credential: Option<&northstar_room_application::mix_service::MixActorCredential>,
     ) -> impl std::future::Future<Output = Result<bool>> + Send {
         std::future::ready(Err(self.unused("issue_mix_invitation")))
     }

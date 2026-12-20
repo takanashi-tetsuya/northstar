@@ -212,6 +212,7 @@ pub async fn begin_remote_pam_leave(
     pool: &PgPool,
     request: BeginRemotePamLeave<'_>,
 ) -> Result<PamOperationReplay> {
+    let actor_credential = request.actor_credential;
     let actor_jid = canonical_user_bare(request.actor_jid)?;
     let channel_jid = northstar_xmpp_types::jid::canonicalize_bare(request.channel_jid)?;
     let requester_full_jid =
@@ -269,13 +270,14 @@ pub async fn begin_remote_pam_leave(
     // Migration 0233: the capability repeats the account and membership
     // locks and moves only a joined membership to pending_leave.
     let updated: Option<bool> =
-        sqlx::query_scalar("SELECT northstar_mix_pam_membership_begin_leave($1,$2,$3,$4,$5,$6)")
+        sqlx::query_scalar("SELECT northstar_mix_pam_membership_begin_leave($1,$2,$3,$4,$5,$6,$7)")
             .bind(request.user_id)
             .bind(pam_actor_username(&actor_jid)?)
             .bind(&channel_jid)
             .bind(request.request_id)
             .bind(request.client_request_id)
             .bind(&requester_full_jid)
+            .bind(actor_credential.map(MixActorCredential::as_str))
             .fetch_one(&mut *transaction)
             .await?;
     let Some(updated) = updated else {

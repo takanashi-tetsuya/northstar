@@ -179,10 +179,12 @@ pub(super) async fn delete_destroyed_channel_pam_tx(
     transaction: &mut Transaction<'_, Postgres>,
     channel: Uuid,
     actor: &str,
+    actor_credential: Option<&MixActorCredential>,
 ) -> Result<Vec<Uuid>> {
-    sqlx::query_scalar("SELECT * FROM northstar_mix_pam_memberships_remove_for_destroy($1,$2)")
+    sqlx::query_scalar("SELECT * FROM northstar_mix_pam_memberships_remove_for_destroy($1,$2,$3)")
         .bind(channel)
         .bind(actor)
+        .bind(actor_credential.map(MixActorCredential::as_str))
         .fetch_all(&mut **transaction)
         .await
         .map_err(Into::into)

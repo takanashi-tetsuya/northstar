@@ -7,6 +7,7 @@ mod cluster_muc_outbox_capabilities;
 mod cluster_muc_render_capacity;
 mod discussion_conformance;
 mod foreground_conformance;
+mod mix_actor_binding;
 mod mix_admin_patches;
 mod mix_channel_capabilities;
 mod mix_delivery_capabilities;

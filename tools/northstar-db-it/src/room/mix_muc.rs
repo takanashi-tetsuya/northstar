@@ -71,6 +71,7 @@ async fn mirror_link_is_common_owner_only_one_to_one_and_idempotent() {
         100,
         &payloads,
         None,
+        crate::support::mix_actor(&pool, &actor).await.as_ref(),
     )
     .await
     .unwrap();

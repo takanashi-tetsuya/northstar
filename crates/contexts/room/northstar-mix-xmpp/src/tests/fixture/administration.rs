@@ -12,6 +12,7 @@ impl MixAdministrationRepository for Repository {
         actor: &MixRealJid,
         patch: PreferencePatch,
         _federated: Option<&FederatedMixMutation>,
+        _actor_credential: Option<&northstar_room_application::mix_service::MixActorCredential>,
     ) -> Result<Option<CommittedPreference>> {
         self.0.record(Call::PreferenceWrite(
             channel_id.as_uuid(),
@@ -35,6 +36,7 @@ impl MixAdministrationRepository for Repository {
         _patch: InfoPatch,
         _item_id: String,
         _federated: Option<&FederatedMixMutation>,
+        _actor_credential: Option<&northstar_room_application::mix_service::MixActorCredential>,
     ) -> Result<MixMutationOutcome> {
         panic!("unexpected repository call: update_info")
     }
@@ -46,6 +48,7 @@ impl MixAdministrationRepository for Repository {
         _patch: ConfigPatch,
         _item_id: String,
         _federated: Option<&FederatedMixMutation>,
+        _actor_credential: Option<&northstar_room_application::mix_service::MixActorCredential>,
     ) -> Result<MixMutationOutcome> {
         panic!("unexpected repository call: update_config")
     }

@@ -515,6 +515,10 @@ and Docker artifacts and their provenance. They do not repeat source CI.
   which binds C2S PEP and PubSub changes to the actor's stream credential and
   drops the 24 old signatures; reconcile exact grants right after it and
   upgrade every node together.
+- [ ] Apply [migration `0245`](../migrations/0245_mix_actor_stream_binding.sql),
+  which binds C2S MIX changes to the actor's stream credential and drops the
+  18 old signatures; reconcile exact grants right after it and upgrade every
+  node together.
 - [ ] Apply [migration `0207`](../migrations/0207_pep_subscription_fixes.sql),
   which makes a PEP subscription insert take its node's lock; grants are
   unchanged.

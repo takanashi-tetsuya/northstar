@@ -241,17 +241,17 @@ mod mix {
     impl MixRepository for UnusedMix {
         unused_async! {
             fn link_local_muc_mirror(&self, mix_domain: &str, localpart: &str, actor_bare_jid: &str, local_domain: &str) -> Result<MixMucLinkOutcome>;
-            fn create_mix_channel(&self, service_domain: &str, requested_localpart: Option<&str>, creator_jid: &str, max_channels_per_owner: i64, federated: Option<&FederatedMixMutation>) -> Result<(CreateChannelOutcome, String)>;
+            fn create_mix_channel(&self, service_domain: &str, requested_localpart: Option<&str>, creator_jid: &str, max_channels_per_owner: i64, federated: Option<&FederatedMixMutation>, actor_credential: Option<&northstar_room_application::mix_service::MixActorCredential>) -> Result<(CreateChannelOutcome, String)>;
             fn mix_channel(&self, service_domain: &str, localpart: &str) -> Result<Option<MixChannel>>;
             fn discoverable_mix_channel_page(&self, service_domain: &str, requester: &str, after: Option<&str>, before: Option<Option<&str>>, max: i64) -> Result<Option<MixDiscoPage>>;
             fn mix_role(&self, channel_id: Uuid, jid: &str) -> Result<Option<String>>;
             fn mix_channel_discoverable_to(&self, channel: &MixChannel, actor: &str) -> Result<bool>;
-            fn destroy_mix_channel(&self, channel_id: Uuid, actor: &str, federated: Option<&FederatedMixMutation>) -> Result<bool>;
+            fn destroy_mix_channel(&self, channel_id: Uuid, actor: &str, federated: Option<&FederatedMixMutation>, actor_credential: Option<&northstar_room_application::mix_service::MixActorCredential>) -> Result<bool>;
             fn join_mix_channel(&self, channel_id: Uuid, request: JoinMixRequest, federated: Option<&FederatedMixMutation>) -> Result<JoinChannelOutcome>;
             fn mix_participant(&self, channel_id: Uuid, jid: &str) -> Result<Option<MixParticipant>>;
-            fn update_mix_subscriptions(&self, channel_id: Uuid, actor: &str, subscribe: &[String], unsubscribe: &[String], federated: Option<&FederatedMixMutation>) -> Result<Option<UpdateSubscriptionsOutcome>>;
-            fn set_mix_nick(&self, channel_id: Uuid, actor: &str, nick: &str, federated: Option<&FederatedMixMutation>) -> Result<std::result::Result<MixParticipant, SetNickError>>;
-            fn leave_mix_channel(&self, channel_id: Uuid, actor: &str, pam_user_id: Option<Uuid>, federated: Option<&FederatedMixMutation>) -> Result<Option<LeaveMixOutcome>>;
+            fn update_mix_subscriptions(&self, channel_id: Uuid, actor: &str, subscribe: &[String], unsubscribe: &[String], federated: Option<&FederatedMixMutation>, actor_credential: Option<&northstar_room_application::mix_service::MixActorCredential>) -> Result<Option<UpdateSubscriptionsOutcome>>;
+            fn set_mix_nick(&self, channel_id: Uuid, actor: &str, nick: &str, federated: Option<&FederatedMixMutation>, actor_credential: Option<&northstar_room_application::mix_service::MixActorCredential>) -> Result<std::result::Result<MixParticipant, SetNickError>>;
+            fn leave_mix_channel(&self, channel_id: Uuid, actor: &str, pam_user_id: Option<Uuid>, federated: Option<&FederatedMixMutation>, actor_credential: Option<&northstar_room_application::mix_service::MixActorCredential>) -> Result<Option<LeaveMixOutcome>>;
             fn store_mix_presence(&self, channel_id: Uuid, actor_bare: &str, actor_full: &str, payload: &str, unavailable: bool) -> Result<PresenceOutcome>;
             fn ensure_mix_presence(&self, channel_id: Uuid, actor_bare: &str, actor_full: &str, payload: &str) -> Result<PresenceOutcome>;
             fn store_mix_message(&self, request: StoreMixMessageRequest<'_>, authenticators: Option<&ContentIdentityAuthenticators>) -> Result<StoreMixMessageAdmission>;
@@ -263,14 +263,14 @@ mod mix {
             fn publish_mix_avatar(&self, channel_id: Uuid, actor: &str, node: &str, item_id: &str, payload: &str, federated: Option<&FederatedMixMutation>) -> Result<bool>;
             fn retract_mix_avatar(&self, channel_id: Uuid, actor: &str, node: &str, item_id: &str, federated: Option<&FederatedMixMutation>) -> Result<bool>;
             fn authorized_mix_access_entries(&self, channel_id: Uuid, actor: &str, banned: bool, limit: i64) -> Result<MixReadOutcome<Vec<String>>>;
-            fn update_mix_info(&self, channel_id: Uuid, actor: &str, update: MixInfoUpdate, federated: Option<&FederatedMixMutation>) -> Result<MixMutationOutcome>;
-            fn update_mix_config(&self, channel_id: Uuid, actor: &str, update: MixConfigUpdate, roles: MixRoleUpdate, federated: Option<&FederatedMixMutation>) -> Result<MixMutationOutcome>;
+            fn update_mix_info(&self, channel_id: Uuid, actor: &str, update: MixInfoUpdate, federated: Option<&FederatedMixMutation>, actor_credential: Option<&northstar_room_application::mix_service::MixActorCredential>) -> Result<MixMutationOutcome>;
+            fn update_mix_config(&self, channel_id: Uuid, actor: &str, update: MixConfigUpdate, roles: MixRoleUpdate, federated: Option<&FederatedMixMutation>, actor_credential: Option<&northstar_room_application::mix_service::MixActorCredential>) -> Result<MixMutationOutcome>;
             fn set_mix_access_entry(&self, update: MixAccessEntryUpdate<'_>, federated: Option<&FederatedMixMutation>) -> Result<Option<AccessChangeOutcome>>;
-            fn register_mix_nick(&self, service_domain: &str, actor: &str, nick: &str, federated: Option<&FederatedMixMutation>) -> Result<RegisterMixNickOutcome>;
+            fn register_mix_nick(&self, service_domain: &str, actor: &str, nick: &str, federated: Option<&FederatedMixMutation>, actor_credential: Option<&northstar_room_application::mix_service::MixActorCredential>) -> Result<RegisterMixNickOutcome>;
             fn mix_participant_preference(&self, channel_id: Uuid, actor: &str) -> Result<Option<MixParticipantPreference>>;
-            fn update_mix_participant_preference(&self, channel_id: Uuid, actor: &str, preference: &MixParticipantPreference, federated: Option<&FederatedMixMutation>) -> Result<Option<MixParticipantPreferenceUpdateOutcome>>;
+            fn update_mix_participant_preference(&self, channel_id: Uuid, actor: &str, preference: &MixParticipantPreference, federated: Option<&FederatedMixMutation>, actor_credential: Option<&northstar_room_application::mix_service::MixActorCredential>) -> Result<Option<MixParticipantPreferenceUpdateOutcome>>;
             fn authorized_mix_jid_map_entries(&self, channel_id: Uuid, actor: &str, limit: i64) -> Result<MixReadOutcome<Vec<(String, String)>>>;
-            fn issue_mix_invitation(&self, channel_id: Uuid, inviter: &str, invitee: &str, token: &str, lifetime: northstar_time::Duration, federated: Option<&FederatedMixMutation>) -> Result<bool>;
+            fn issue_mix_invitation(&self, channel_id: Uuid, inviter: &str, invitee: &str, token: &str, lifetime: northstar_time::Duration, federated: Option<&FederatedMixMutation>, actor_credential: Option<&northstar_room_application::mix_service::MixActorCredential>) -> Result<bool>;
             fn mix_private_message_recipient(&self, channel_id: Uuid, sender: &str, recipient_id: Uuid) -> Result<Option<(MixParticipant, MixParticipant)>>;
             fn retract_mix_message(&self, request: RetractMixMessageRequest<'_>, authenticators: Option<&ContentIdentityAuthenticators>) -> Result<RetractMixMessageAdmission>;
             fn find_enabled_user(&self, username: &str) -> Result<Option<MixAccount>>;

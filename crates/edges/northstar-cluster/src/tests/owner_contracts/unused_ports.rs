@@ -65,6 +65,7 @@ mod mix {
             _creator_jid: &str,
             _max_channels_per_owner: i64,
             _federated: Option<&FederatedMixMutation>,
+            _actor_credential: Option<&northstar_room_application::mix_service::MixActorCredential>,
         ) -> Result<(CreateChannelOutcome, String)> {
             panic!("unused MixRepository::create_mix_channel port");
         }
@@ -105,6 +106,7 @@ mod mix {
             _channel_id: Uuid,
             _actor: &str,
             _federated: Option<&FederatedMixMutation>,
+            _actor_credential: Option<&northstar_room_application::mix_service::MixActorCredential>,
         ) -> Result<bool> {
             panic!("unused MixRepository::destroy_mix_channel port");
         }
@@ -133,6 +135,7 @@ mod mix {
             _subscribe: &[String],
             _unsubscribe: &[String],
             _federated: Option<&FederatedMixMutation>,
+            _actor_credential: Option<&northstar_room_application::mix_service::MixActorCredential>,
         ) -> Result<Option<UpdateSubscriptionsOutcome>> {
             panic!("unused MixRepository::update_mix_subscriptions port");
         }
@@ -143,6 +146,7 @@ mod mix {
             _actor: &str,
             _nick: &str,
             _federated: Option<&FederatedMixMutation>,
+            _actor_credential: Option<&northstar_room_application::mix_service::MixActorCredential>,
         ) -> Result<std::result::Result<MixParticipant, SetNickError>> {
             panic!("unused MixRepository::set_mix_nick port");
         }
@@ -153,6 +157,7 @@ mod mix {
             _actor: &str,
             _pam_user_id: Option<Uuid>,
             _federated: Option<&FederatedMixMutation>,
+            _actor_credential: Option<&northstar_room_application::mix_service::MixActorCredential>,
         ) -> Result<Option<LeaveMixOutcome>> {
             panic!("unused MixRepository::leave_mix_channel port");
         }
@@ -273,6 +278,7 @@ mod mix {
             _actor: &str,
             _update: MixInfoUpdate,
             _federated: Option<&FederatedMixMutation>,
+            _actor_credential: Option<&northstar_room_application::mix_service::MixActorCredential>,
         ) -> Result<MixMutationOutcome> {
             panic!("unused MixRepository::update_mix_info port");
         }
@@ -284,6 +290,7 @@ mod mix {
             _update: MixConfigUpdate,
             _roles: MixRoleUpdate,
             _federated: Option<&FederatedMixMutation>,
+            _actor_credential: Option<&northstar_room_application::mix_service::MixActorCredential>,
         ) -> Result<MixMutationOutcome> {
             panic!("unused MixRepository::update_mix_config port");
         }
@@ -302,6 +309,7 @@ mod mix {
             _actor: &str,
             _nick: &str,
             _federated: Option<&FederatedMixMutation>,
+            _actor_credential: Option<&northstar_room_application::mix_service::MixActorCredential>,
         ) -> Result<RegisterMixNickOutcome> {
             panic!("unused MixRepository::register_mix_nick port");
         }
@@ -320,6 +328,7 @@ mod mix {
             _actor: &str,
             _preference: &MixParticipantPreference,
             _federated: Option<&FederatedMixMutation>,
+            _actor_credential: Option<&northstar_room_application::mix_service::MixActorCredential>,
         ) -> Result<Option<MixParticipantPreferenceUpdateOutcome>> {
             panic!("unused MixRepository::update_mix_participant_preference port");
         }
@@ -341,6 +350,7 @@ mod mix {
             _token: &str,
             _lifetime: northstar_time::Duration,
             _federated: Option<&FederatedMixMutation>,
+            _actor_credential: Option<&northstar_room_application::mix_service::MixActorCredential>,
         ) -> Result<bool> {
             panic!("unused MixRepository::issue_mix_invitation port");
         }

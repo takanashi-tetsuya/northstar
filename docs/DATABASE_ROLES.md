@@ -2025,9 +2025,9 @@ What is still bound only to a caller-supplied actor or a readable digest after `
   capabilities are already bound to the command session's claim token, but the
   command's actor JID comes from the stream. C2S operations (MUC owner and
   configuration in `0202`, bound to stream credentials by migration `0243`, below;
-  MIX roles and participants in `0211`, `0214` and `0220`,
-  PEP in `0206` and PubSub owners in `0215` and `0228`, bound by migration `0244`,
-  below; abuse report creation in `0208`)
+  MIX roles and participants in `0211`, `0214` and `0220`, bound by migration
+  `0245`, below; PEP in `0206` and PubSub owners in `0215` and `0228`, bound by
+  migration `0244`, below; abuse report creation in `0208`)
   identify the actor the stream authenticated, which the database cannot check.
   Internal workers (API operation claims, point of no return, authorization
   revocation and `northstar_muc_destroy_intent_record`) trust the actor recorded in
@@ -2297,7 +2297,40 @@ never leaves that node; `PubSubActorCredential` has no `Serialize` and prints as
 What this does not cover: a JID of a subdomain such as a MUC or PubSub component counts
 as remote, because only the hosted domain itself is recorded; S2S requests still name a
 remote actor the database cannot check (a later slice); MIX and abuse report creation
-still trust the caller's actor.
+still trust the caller's actor (MIX is bound by `0245`, below).
+
+[Migration `0245`](../migrations/0245_mix_actor_stream_binding.sql) binds C2S MIX actors
+to stream credentials, the third C2S slice of chapter 11:
+
+- The 18 MIX capabilities (`0211`, `0214`, `0220`, `0233`) that create, configure,
+  describe or destroy a channel, change its access lists, issue an invitation, join,
+  leave, change a nickname, register one, change preferences or subscriptions, retract
+  a message, or begin or bind a MIX-PAM membership drop their old signatures and take
+  the actor's stream credential as a last `text` argument. Their bodies are otherwise
+  unchanged; the old signatures no longer exist.
+- An actor JID of the hosted domain needs a live stream credential of that bare JID
+  (`northstar_stream_jid_require`, `0244`); an actor of another domain, a federated MIX
+  request, must carry none.
+- A preference or subscription change names only a participant id; it needs a stream of
+  that participant's own bare JID (`northstar_mix_participant_require`).
+- A MIX-PAM begin join, begin leave or local join names an account; it needs a live
+  stream of that account, for the requester's bare JID where one is named
+  (`northstar_stream_account_require`). `0233` compared the requester's localpart only.
+- Removing PAM memberships before a destruction needs the owner's stream, so it can no
+  longer be called alone with any owner JID.
+- Refusals raise `42501`, so a batch never commits half its changes. The two new helpers
+  are `private`.
+
+Message and presence fan-out, delivery, the event store, derived projections, account
+deletion freezes, invitation consumption, MUC mirror linking, PAM completion and rollback,
+workers and locks are not bound (design 11.3). Every C2S MIX change runs on the node that
+holds the stream, so the credential never leaves it; `MixActorCredential` is the MUC
+credential type, with no `Serialize` and a redacted `Debug`. The client fetches it only
+for `set` IQs and for retractions, so ordinary MIX messages never wait for it.
+
+What this does not cover: a JID of a subdomain counts as remote, as for `0244`; federated
+MIX actors are still trusted from the S2S layer; abuse report and appeal creation still
+trust the caller's account (a later slice binds them to the REST bearer).
 
 The [authentication authority design](architecture/auth-authority.zh-TW.md) lists every
 capability that issues or changes authentication material and decides, for each, whether

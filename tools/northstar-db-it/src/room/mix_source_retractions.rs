@@ -80,6 +80,7 @@ impl Fixture {
             .await
             .unwrap();
         crate::support::migrate(&pool).await.unwrap();
+        crate::support::mix_hosted_elsewhere(&pool).await;
         let (created, _) = create_mix_channel(
             &WorkflowRoomEffects,
             &pool,
@@ -88,6 +89,7 @@ impl Fixture {
             ACTOR,
             100,
             &MixPayloads,
+            None,
             None,
         )
         .await
@@ -205,6 +207,7 @@ impl Fixture {
             Some(actor),
             &WorkflowRoomEffects,
             &MixPayloads,
+            None,
         )
         .await
     }

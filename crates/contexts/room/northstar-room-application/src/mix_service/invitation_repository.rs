@@ -1,4 +1,4 @@
-use super::{FederatedMixMutation, MixRepository, MixService};
+use super::{FederatedMixMutation, MixActorCredential, MixRepository, MixService};
 use anyhow::Result;
 use northstar_room_core::mix::{MixChannelAddress, MixChannelId, MixRealJid};
 use northstar_time::Duration;
@@ -10,6 +10,8 @@ pub struct IssueMixInvitation {
     pub channel_id: MixChannelId,
     pub inviter: MixRealJid,
     pub invitee: MixRealJid,
+    /// The inviter's stream credential (migration 0245).
+    pub actor_credential: Option<MixActorCredential>,
 }
 
 pub struct PreparedMixInvitationToken {

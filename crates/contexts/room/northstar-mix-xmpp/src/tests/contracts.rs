@@ -345,6 +345,7 @@ async fn retraction_archive_identity_is_rendered_once_more_and_second_mismatch_c
                 "bob@local.test/phone",
                 &raw,
                 Some(&observer),
+                None,
             )
             .await
             .unwrap();
@@ -952,6 +953,11 @@ impl MixSession for Session {
     fn frame_observer(&self) -> &dyn MixFrameObserver {
         &self.observer
     }
+    async fn mix_actor_credential(
+        &self,
+    ) -> Option<northstar_room_application::mix_service::MixActorCredential> {
+        None
+    }
 }
 
 #[tokio::test]
@@ -1299,6 +1305,7 @@ pub async fn ingress_contracts() {
                 "bob@local.test/phone",
                 &raw,
                 Some(&session.observer),
+                None,
             )
             .await;
             if retract {
@@ -1450,6 +1457,7 @@ pub async fn ingress_contracts() {
             "bob@local.test/phone",
             raw,
             Some(&observer),
+            None,
         )
         .await;
         let mut expected = vec![

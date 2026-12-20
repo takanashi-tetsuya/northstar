@@ -3,6 +3,7 @@ use crate::iq_parse::JoinData;
 use northstar_room_application::mix_service::HostedMixOutcome;
 use northstar_room_core::mix::{MixChannelId, MixRealJid};
 
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn join_channel(
     state: &Arc<impl MixHost>,
     request: &OwnedIq,
@@ -11,6 +12,7 @@ pub(super) async fn join_channel(
     reply_to: &str,
     join: &JoinData,
     federated: Option<&FederatedMixMutation>,
+    actor_credential: Option<&MixActorCredential>,
 ) -> Result<String> {
     if federated.is_none()
         && request
@@ -38,6 +40,7 @@ pub(super) async fn join_channel(
                 invitation: join.invitation.clone(),
                 preference: join.preference.clone(),
                 anonymous_profile: join.anonymous_profile,
+                actor_credential: actor_credential.cloned(),
             },
             federated,
         )
@@ -82,6 +85,7 @@ pub(super) async fn leave_channel(
     actor_bare: &str,
     reply_to: &str,
     federated: Option<&FederatedMixMutation>,
+    actor_credential: Option<&MixActorCredential>,
 ) -> Result<String> {
     let left = match state
         .mix_service()
@@ -90,6 +94,7 @@ pub(super) async fn leave_channel(
             &MixRealJid::parse(actor_bare)?,
             None,
             federated,
+            actor_credential,
         )
         .await?
     {
@@ -116,6 +121,7 @@ pub(super) async fn leave_channel(
     ))
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn set_nick(
     state: &Arc<impl MixHost>,
     request: &OwnedIq,
@@ -124,11 +130,12 @@ pub(super) async fn set_nick(
     reply_to: &str,
     nick: &str,
     federated: Option<&FederatedMixMutation>,
+    actor_credential: Option<&MixActorCredential>,
 ) -> Result<String> {
     match HostedMixOutcome::classify(
         state
             .mix_service()
-            .set_mix_nick(channel.id, actor_bare, nick, federated)
+            .set_mix_nick(channel.id, actor_bare, nick, federated, actor_credential)
             .await,
     )? {
         HostedMixOutcome::Present(Ok(participant)) => {
@@ -176,11 +183,19 @@ pub(super) async fn update_subscription(
     subscribe: &[String],
     unsubscribe: &[String],
     federated: Option<&FederatedMixMutation>,
+    actor_credential: Option<&MixActorCredential>,
 ) -> Result<String> {
     let outcome = match HostedMixOutcome::classify(
         state
             .mix_service()
-            .update_mix_subscriptions(channel.id, actor_bare, subscribe, unsubscribe, federated)
+            .update_mix_subscriptions(
+                channel.id,
+                actor_bare,
+                subscribe,
+                unsubscribe,
+                federated,
+                actor_credential,
+            )
             .await,
     )? {
         HostedMixOutcome::Present(Some(outcome)) => outcome,

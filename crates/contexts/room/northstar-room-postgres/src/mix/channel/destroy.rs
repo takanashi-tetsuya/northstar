@@ -9,6 +9,7 @@ pub async fn destroy_mix_channel(
     actor: &str,
     payloads: &dyn MixEventPayloadRenderer,
     federated: Option<&FederatedMixMutation>,
+    actor_credential: Option<&MixActorCredential>,
 ) -> Result<CommittedMixChange<bool>> {
     let actor = canonical_user_bare(actor)?;
     let (mut transaction, delivery_fence) = begin_mix_delivery_admission(pool).await?;
@@ -80,14 +81,18 @@ pub async fn destroy_mix_channel(
     )
     .await?;
     let address = MixChannelAddress::parse(&channel_jid)?;
-    let removed = delete_destroyed_channel_pam_tx(&mut transaction, channel_id, &actor).await?;
+    let removed =
+        delete_destroyed_channel_pam_tx(&mut transaction, channel_id, &actor, actor_credential)
+            .await?;
     let roster =
         committed_pam_removals_tx(&mut transaction, &address, &accounts, removed, true).await?;
-    let destroyed: Option<bool> = sqlx::query_scalar("SELECT northstar_mix_channel_destroy($1,$2)")
-        .bind(channel_id)
-        .bind(&actor)
-        .fetch_one(&mut *transaction)
-        .await?;
+    let destroyed: Option<bool> =
+        sqlx::query_scalar("SELECT northstar_mix_channel_destroy($1,$2,$3)")
+            .bind(channel_id)
+            .bind(&actor)
+            .bind(actor_credential.map(MixActorCredential::as_str))
+            .fetch_one(&mut *transaction)
+            .await?;
     anyhow::ensure!(
         destroyed == Some(true),
         "MIX channel destruction capability returned {destroyed:?}"

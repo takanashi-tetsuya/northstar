@@ -139,6 +139,7 @@ MIGRATIONS = {
     "0242": ROOT / "migrations/0242_registration_authority.sql",
     "0243": ROOT / "migrations/0243_muc_actor_stream_binding.sql",
     "0244": ROOT / "migrations/0244_pubsub_pep_actor_stream_binding.sql",
+    "0245": ROOT / "migrations/0245_mix_actor_stream_binding.sql",
     "0189": ROOT / "migrations/0189_admin_service_message_claim_purge_index.sql",
 }
 
@@ -268,6 +269,36 @@ RESECURED_BY_MIGRATION = {
 # manifest no longer lists it. Each entry names the dropping migration, which
 # must contain the exact DROP.
 RETIRED_BY_LATER_MIGRATION = {
+    # Migration 0245 binds the C2S MIX actors to stream credentials and drops
+    # the caller-trusted identities.
+    "0211": [("0245", {
+            "northstar_mix_access_entry_put(uuid,bool,text,text,text)",
+            "northstar_mix_access_entry_remove(uuid,bool,text,text)",
+            "northstar_mix_channel_configure(uuid,text,text,text,bool,int4,int4,bool,bool,bool,text,bool,int8,text[],text[],bool)",
+            "northstar_mix_channel_create(uuid,text,text,text,bool,int8)",
+            "northstar_mix_channel_destroy(uuid,text)",
+            "northstar_mix_channel_set_info(uuid,text,text,text,jsonb,int8)",
+            "northstar_mix_invitation_issue(uuid,uuid,text,text,bytea,int8)",
+        })],
+    "0214": [("0245", {
+            "northstar_mix_channel_configure(uuid,text,text,text,bool,int4,int4,bool,bool,bool,text,bool,int8,text[],text[],bool)",
+            "northstar_mix_participant_join(uuid,text,text,text,text,text,bool,bool,text[])",
+            "northstar_mix_participant_leave(uuid,text)",
+            "northstar_mix_participant_preferences_put(uuid,uuid,text,text,text,bool)",
+            "northstar_mix_participant_set_nick(uuid,text,text)",
+            "northstar_mix_registered_nick_put(text,text,text)",
+            "northstar_mix_subscriptions_change(uuid,uuid,text[],text[])",
+        })],
+    "0220": [("0245", {
+            "northstar_mix_message_tombstone(uuid,text,text,text)",
+            "northstar_mix_participant_set_nick(uuid,text,text)",
+        })],
+    "0233": [("0245", {
+            "northstar_mix_pam_membership_begin_join(uuid,text,text,text,text,text,text,text[])",
+            "northstar_mix_pam_membership_begin_leave(uuid,text,text,text,text,text)",
+            "northstar_mix_pam_membership_join_local(uuid,uuid,uuid)",
+            "northstar_mix_pam_memberships_remove_for_destroy(uuid,text)",
+        })],
     # Migration 0244 binds the C2S PEP and PubSub actors to stream credentials
     # and drops the caller-trusted identities.
     "0206": [("0244", {
@@ -430,7 +461,7 @@ REPLACEMENT_HARDENING_SUCCESSORS = {
 
 ROW = re.compile(
     r"^\s*\('([^']+\([^']*\))','(runtime|storage|command|auth|private)',"
-    r"'(baseline-0111|0112|0113|0114|0126|0127|0128|0131|0144|0145|0146|0149|0150|0151|0153|0154|0155|0156|0157|0161|0162|0170|0171|0173|0174|0175|0176|0177|0178|0179|0180|0181|0182|0183|0184|0185|0187|0188|0193|0194|0196|0197|0198|0200|0201|0202|0203|0204|0206|0208|0209|0210|0211|0212|0213|0214|0215|0216|0217|0218|0219|0220|0221|0222|0223|0224|0225|0226|0227|0228|0229|0230|0231|0232|0233|0234|0236|0237|0238|0239|0240|0241|0242|0243|0244)'\)[,;]\s*$",
+    r"'(baseline-0111|0112|0113|0114|0126|0127|0128|0131|0144|0145|0146|0149|0150|0151|0153|0154|0155|0156|0157|0161|0162|0170|0171|0173|0174|0175|0176|0177|0178|0179|0180|0181|0182|0183|0184|0185|0187|0188|0193|0194|0196|0197|0198|0200|0201|0202|0203|0204|0206|0208|0209|0210|0211|0212|0213|0214|0215|0216|0217|0218|0219|0220|0221|0222|0223|0224|0225|0226|0227|0228|0229|0230|0231|0232|0233|0234|0236|0237|0238|0239|0240|0241|0242|0243|0244|0245)'\)[,;]\s*$",
     re.MULTILINE,
 )
 RELATION_ROW = re.compile(
@@ -1262,7 +1293,7 @@ by_workload = {
 }
 by_origin = {
     origin: {signature for signature, _, row_origin in rows if row_origin == origin}
-    for origin in ("baseline-0111", "0112", "0113", "0114", "0126", "0127", "0128", "0131", "0144", "0145", "0146", "0149", "0150", "0151", "0153", "0154", "0155", "0156", "0157", "0161", "0162", "0170", "0171", "0173", "0174", "0175", "0176", "0177", "0178", "0179", "0180", "0181", "0182", "0183", "0184", "0185", "0187", "0188", "0193", "0194", "0196", "0197", "0198", "0200", "0201", "0202", "0203", "0204", "0206", "0208", "0209", "0210", "0211", "0212", "0213", "0214", "0215", "0216", "0217", "0218", "0219", "0220", "0221", "0222", "0223", "0224", "0225", "0226", "0227", "0228", "0229", "0230", "0231", "0232", "0233", "0234", "0236", "0237", "0238", "0239", "0240", "0241", "0242", "0243", "0244")
+    for origin in ("baseline-0111", "0112", "0113", "0114", "0126", "0127", "0128", "0131", "0144", "0145", "0146", "0149", "0150", "0151", "0153", "0154", "0155", "0156", "0157", "0161", "0162", "0170", "0171", "0173", "0174", "0175", "0176", "0177", "0178", "0179", "0180", "0181", "0182", "0183", "0184", "0185", "0187", "0188", "0193", "0194", "0196", "0197", "0198", "0200", "0201", "0202", "0203", "0204", "0206", "0208", "0209", "0210", "0211", "0212", "0213", "0214", "0215", "0216", "0217", "0218", "0219", "0220", "0221", "0222", "0223", "0224", "0225", "0226", "0227", "0228", "0229", "0230", "0231", "0232", "0233", "0234", "0236", "0237", "0238", "0239", "0240", "0241", "0242", "0243", "0244", "0245")
 }
 
 # The table's CHECK constraint is what a live database enforces, so it must
@@ -2029,10 +2060,23 @@ MIX_CHANNEL_CAPABILITIES = MIX_CHANNEL_PRIVATE | {
     "northstar_mix_muc_mirror_link(uuid,uuid,text,text)",
     "northstar_mix_muc_mirrors_reconcile(text,text)",
 }
-require_exact("MIX channel capability introduction", by_origin["0211"], MIX_CHANNEL_CAPABILITIES)
+MIX_CHANNEL_RETIRED_BY_0245 = {
+    "northstar_mix_access_entry_put(uuid,bool,text,text,text)",
+    "northstar_mix_access_entry_remove(uuid,bool,text,text)",
+    "northstar_mix_channel_configure(uuid,text,text,text,bool,int4,int4,bool,bool,bool,text,bool,int8,text[],text[],bool)",
+    "northstar_mix_channel_create(uuid,text,text,text,bool,int8)",
+    "northstar_mix_channel_destroy(uuid,text)",
+    "northstar_mix_channel_set_info(uuid,text,text,text,jsonb,int8)",
+    "northstar_mix_invitation_issue(uuid,uuid,text,text,bytea,int8)",
+}
+require_exact(
+    "MIX channel capability introduction",
+    by_origin["0211"],
+    MIX_CHANNEL_CAPABILITIES - MIX_CHANNEL_RETIRED_BY_0245,
+)
 if not MIX_CHANNEL_PRIVATE <= by_workload["private"]:
     fail("MIX channel helper routines must remain private")
-if not MIX_CHANNEL_CAPABILITIES - MIX_CHANNEL_PRIVATE <= by_workload["runtime"]:
+if not MIX_CHANNEL_CAPABILITIES - MIX_CHANNEL_PRIVATE - MIX_CHANNEL_RETIRED_BY_0245 <= by_workload["runtime"]:
     fail("MIX channel capabilities must remain in the runtime capability partition")
 
 # Migration 0214: MIX slice two.  Runtime keeps SELECT on
@@ -2054,12 +2098,22 @@ MIX_PARTICIPANT_CAPABILITIES = MIX_PARTICIPANT_PRIVATE | {
     "northstar_mix_participant_leave(uuid,text)",
     "northstar_mix_banned_participants_remove(uuid,text)",
 }
+MIX_PARTICIPANT_RETIRED_BY_0245 = {
+    "northstar_mix_participant_join(uuid,text,text,text,text,text,bool,bool,text[])",
+    "northstar_mix_participant_leave(uuid,text)",
+    "northstar_mix_participant_preferences_put(uuid,uuid,text,text,text,bool)",
+    "northstar_mix_participant_set_nick(uuid,text,text)",
+    "northstar_mix_registered_nick_put(text,text,text)",
+    "northstar_mix_subscriptions_change(uuid,uuid,text[],text[])",
+}
 require_exact(
-    "MIX participant capability introduction", by_origin["0214"], MIX_PARTICIPANT_CAPABILITIES
+    "MIX participant capability introduction",
+    by_origin["0214"],
+    MIX_PARTICIPANT_CAPABILITIES - MIX_PARTICIPANT_RETIRED_BY_0245,
 )
 if not MIX_PARTICIPANT_PRIVATE <= by_workload["private"]:
     fail("MIX participant helper routines must remain private")
-if not MIX_PARTICIPANT_CAPABILITIES - MIX_PARTICIPANT_PRIVATE <= by_workload["runtime"]:
+if not MIX_PARTICIPANT_CAPABILITIES - MIX_PARTICIPANT_PRIVATE - MIX_PARTICIPANT_RETIRED_BY_0245 <= by_workload["runtime"]:
     fail("MIX participant capabilities must remain in the runtime capability partition")
 
 # Migration 0220: MIX slice three.  Runtime keeps SELECT on mix_events and
@@ -2077,8 +2131,15 @@ MIX_EVENT_CAPABILITIES = {
     "northstar_mix_message_lock(uuid,text)",
     "northstar_mix_message_tombstone(uuid,text,text,text)",
 }
-require_exact("MIX event capability introduction", by_origin["0220"], MIX_EVENT_CAPABILITIES)
-if not MIX_EVENT_CAPABILITIES <= by_workload["runtime"]:
+MIX_EVENT_RETIRED_BY_0245 = {
+    "northstar_mix_message_tombstone(uuid,text,text,text)",
+}
+require_exact(
+    "MIX event capability introduction",
+    by_origin["0220"],
+    MIX_EVENT_CAPABILITIES - MIX_EVENT_RETIRED_BY_0245,
+)
+if not MIX_EVENT_CAPABILITIES - MIX_EVENT_RETIRED_BY_0245 <= by_workload["runtime"]:
     fail("MIX event capabilities must remain in the runtime capability partition")
 
 # Migration 0230: MIX slice four.  Runtime keeps SELECT on the delivery
@@ -2133,8 +2194,18 @@ MIX_PAM_MEMBERSHIP_CAPABILITIES = {
     "northstar_mix_pam_memberships_remove_departed(uuid,uuid,uuid[])",
     "northstar_mix_pam_memberships_remove_for_destroy(uuid,text)",
 }
-require_exact("MIX PAM membership capability introduction", by_origin["0233"], MIX_PAM_MEMBERSHIP_CAPABILITIES)
-if not MIX_PAM_MEMBERSHIP_CAPABILITIES <= by_workload["runtime"]:
+MIX_PAM_RETIRED_BY_0245 = {
+    "northstar_mix_pam_membership_begin_join(uuid,text,text,text,text,text,text,text[])",
+    "northstar_mix_pam_membership_begin_leave(uuid,text,text,text,text,text)",
+    "northstar_mix_pam_membership_join_local(uuid,uuid,uuid)",
+    "northstar_mix_pam_memberships_remove_for_destroy(uuid,text)",
+}
+require_exact(
+    "MIX PAM membership capability introduction",
+    by_origin["0233"],
+    MIX_PAM_MEMBERSHIP_CAPABILITIES - MIX_PAM_RETIRED_BY_0245,
+)
+if not MIX_PAM_MEMBERSHIP_CAPABILITIES - MIX_PAM_RETIRED_BY_0245 <= by_workload["runtime"]:
     fail("MIX PAM membership capabilities must remain in the runtime capability partition")
 
 # Migration 0234: MIX slice five, second part.  Runtime keeps SELECT on
@@ -2497,6 +2568,50 @@ if not PUBSUB_PEP_ACTOR_BINDING <= by_workload["runtime"]:
 for retired in PEP_RETIRED_BY_0244 | PUBSUB_NODE_RETIRED_BY_0244 | PUBSUB_SUBSCRIPTION_RETIRED_BY_0244:
     if any(retired in partition for partition in by_workload.values()):
         fail(f"migration 0244 dropped the caller-trusted capability {retired}")
+
+# Migration 0245: the C2S MIX capabilities take the actor's stream credential
+# last; the proofs are private helpers.
+MIX_ACTOR_PRIVATE = {
+    "northstar_mix_participant_require(uuid,uuid,text)",
+    "northstar_stream_account_require(uuid,text,text)",
+}
+MIX_ACTOR_BINDING = {
+    "northstar_mix_channel_create(uuid,text,text,text,bool,int8,text)",
+    "northstar_mix_channel_set_info(uuid,text,text,text,jsonb,int8,text)",
+    "northstar_mix_channel_configure(uuid,text,text,text,bool,int4,int4,bool,bool,bool,text,bool,int8,text[],text[],bool,text)",
+    "northstar_mix_channel_destroy(uuid,text,text)",
+    "northstar_mix_access_entry_put(uuid,bool,text,text,text,text)",
+    "northstar_mix_access_entry_remove(uuid,bool,text,text,text)",
+    "northstar_mix_invitation_issue(uuid,uuid,text,text,bytea,int8,text)",
+    "northstar_mix_participant_join(uuid,text,text,text,text,text,bool,bool,text[],text)",
+    "northstar_mix_participant_leave(uuid,text,text)",
+    "northstar_mix_participant_set_nick(uuid,text,text,text)",
+    "northstar_mix_registered_nick_put(text,text,text,text)",
+    "northstar_mix_participant_preferences_put(uuid,uuid,text,text,text,bool,text)",
+    "northstar_mix_subscriptions_change(uuid,uuid,text[],text[],text)",
+    "northstar_mix_message_tombstone(uuid,text,text,text,text)",
+    "northstar_mix_pam_membership_begin_join(uuid,text,text,text,text,text,text,text[],text)",
+    "northstar_mix_pam_membership_begin_leave(uuid,text,text,text,text,text,text)",
+    "northstar_mix_pam_membership_join_local(uuid,uuid,uuid,text)",
+    "northstar_mix_pam_memberships_remove_for_destroy(uuid,text,text)",
+}
+require_exact(
+    "MIX actor binding introduction",
+    by_origin["0245"],
+    MIX_ACTOR_PRIVATE | MIX_ACTOR_BINDING,
+)
+if not MIX_ACTOR_PRIVATE <= by_workload["private"]:
+    fail("the MIX actor proofs must stay private")
+if not MIX_ACTOR_BINDING <= by_workload["runtime"]:
+    fail("credential-bound MIX capabilities must remain in the runtime partition")
+for retired in (
+    MIX_CHANNEL_RETIRED_BY_0245
+    | MIX_PARTICIPANT_RETIRED_BY_0245
+    | MIX_EVENT_RETIRED_BY_0245
+    | MIX_PAM_RETIRED_BY_0245
+):
+    if any(retired in partition for partition in by_workload.values()):
+        fail(f"migration 0245 dropped the caller-trusted capability {retired}")
 
 # Migration 0227: deployment control slice one.  Runtime keeps SELECT on
 # admin_runtime_settings; startup seeding and the REST island-mode route

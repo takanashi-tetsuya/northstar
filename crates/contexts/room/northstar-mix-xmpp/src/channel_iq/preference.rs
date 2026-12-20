@@ -34,6 +34,7 @@ pub(super) async fn get_user_preference(
     ))
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn set_user_preference(
     state: &Arc<impl MixHost>,
     request: &OwnedIq,
@@ -42,6 +43,7 @@ pub(super) async fn set_user_preference(
     reply_to: &str,
     fields: &BTreeMap<String, Vec<String>>,
     federated: Option<&FederatedMixMutation>,
+    actor_credential: Option<&MixActorCredential>,
 ) -> Result<String> {
     let patch = parse_preference_patch(fields)?;
     let Some(outcome) = state
@@ -51,6 +53,7 @@ pub(super) async fn set_user_preference(
             &MixRealJid::parse(actor_bare)?,
             patch,
             federated,
+            actor_credential,
         )
         .await?
     else {

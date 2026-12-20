@@ -32,6 +32,7 @@ async fn mix_mam_snapshot_filters_cursors_and_metadata_are_consistent() {
         .await
         .unwrap();
     crate::support::migrate(&pool).await.unwrap();
+    crate::support::mix_hosted_elsewhere(&pool).await;
     let payloads = northstar_room_application::mix_service::MixPayloads;
 
     let suffix = Uuid::new_v4().simple().to_string();
@@ -46,6 +47,7 @@ async fn mix_mam_snapshot_filters_cursors_and_metadata_are_consistent() {
         &owner,
         100,
         &payloads,
+        None,
         None,
     )
     .await
@@ -354,6 +356,7 @@ async fn authorized_mix_mam_peer_filter_uses_current_visibility_snapshot() {
         .await
         .unwrap();
     crate::support::migrate(&pool).await.unwrap();
+    crate::support::mix_hosted_elsewhere(&pool).await;
     let suffix = Uuid::new_v4().simple().to_string();
     let username = format!("owner-{suffix}");
     let owner = format!("{username}@example.test");
@@ -376,6 +379,7 @@ async fn authorized_mix_mam_peer_filter_uses_current_visibility_snapshot() {
         &owner,
         100,
         &northstar_room_application::mix_service::MixPayloads,
+        None,
         None,
     )
     .await
@@ -460,6 +464,7 @@ async fn mix_anon_misc_permissions_are_atomic_and_private() {
         .await
         .unwrap();
     crate::support::migrate(&pool).await.unwrap();
+    crate::support::hosted_domain(&pool, "example.test").await;
     let payloads = northstar_room_application::mix_service::MixPayloads;
 
     let suffix = Uuid::new_v4().simple().to_string();
@@ -491,6 +496,7 @@ async fn mix_anon_misc_permissions_are_atomic_and_private() {
         100,
         &payloads,
         None,
+        crate::support::mix_actor(&pool, &owner).await.as_ref(),
     )
     .await
     .unwrap();
@@ -512,6 +518,8 @@ async fn mix_anon_misc_permissions_are_atomic_and_private() {
         jid_visibility: "prefer not".to_owned(),
         ..MixParticipantPreference::default()
     };
+    let owner_credential =
+        crate::support::mix_account_credential(&pool, owner_user_id, &format!("{owner}/mam")).await;
     let owner_join = join_mix_channel(
         &northstar_workflows::room_effects::WorkflowRoomEffects,
         &pool,
@@ -524,6 +532,7 @@ async fn mix_anon_misc_permissions_are_atomic_and_private() {
             invitation: None,
             preference: Some(&owner_preference),
             anonymous_profile: false,
+            actor_credential: Some(&owner_credential),
         },
         &payloads,
         None,
@@ -541,6 +550,7 @@ async fn mix_anon_misc_permissions_are_atomic_and_private() {
         private_messages: "block".to_owned(),
         ..MixParticipantPreference::default()
     };
+    let guest_credential = crate::support::mix_actor(&pool, &guest).await;
     let guest_join = join_mix_channel(
         &northstar_workflows::room_effects::WorkflowRoomEffects,
         &pool,
@@ -553,6 +563,7 @@ async fn mix_anon_misc_permissions_are_atomic_and_private() {
             invitation: None,
             preference: Some(&guest_preference),
             anonymous_profile: false,
+            actor_credential: guest_credential.as_ref(),
         },
         &payloads,
         None,
@@ -574,6 +585,7 @@ async fn mix_anon_misc_permissions_are_atomic_and_private() {
         "Owner Registered",
         &payloads,
         None,
+        crate::support::mix_actor(&pool, &owner).await.as_ref(),
     )
     .await
     .unwrap();
@@ -652,6 +664,7 @@ async fn mix_anon_misc_permissions_are_atomic_and_private() {
         &allowed_guest,
         &payloads,
         None,
+        crate::support::mix_actor(&pool, &guest).await.as_ref(),
     )
     .await
     .unwrap()
@@ -752,6 +765,7 @@ async fn mix_anon_misc_permissions_are_atomic_and_private() {
         Some(&owner),
         &northstar_workflows::room_effects::WorkflowRoomEffects,
         &payloads,
+        crate::support::mix_actor(&pool, &owner).await.as_ref(),
     )
     .await
     .unwrap();
@@ -818,6 +832,7 @@ async fn mix_anon_misc_permissions_are_atomic_and_private() {
         .unwrap();
     let concurrent_pool = pool.clone();
     let concurrent_guest = guest.clone();
+    let concurrent_credential = guest_credential.clone();
     let concurrent_payloads = payloads.clone();
     let (started_tx, started_rx) = tokio::sync::oneshot::channel();
     let mut concurrent_unsubscribe = tokio::spawn(async move {
@@ -831,6 +846,7 @@ async fn mix_anon_misc_permissions_are_atomic_and_private() {
             &[NODE_MESSAGES.to_owned()],
             &concurrent_payloads,
             None,
+            concurrent_credential.as_ref(),
         )
         .await
     });
@@ -912,6 +928,7 @@ async fn federated_mutation_result_and_outbox_share_the_authority_transaction() 
         .await
         .unwrap();
     crate::support::migrate(&pool).await.unwrap();
+    crate::support::mix_hosted_elsewhere(&pool).await;
     let payloads = northstar_room_application::mix_service::MixPayloads;
     let suffix = Uuid::new_v4().simple().to_string();
     let localpart = format!("atomic-{}", &suffix[..16]);
@@ -942,6 +959,7 @@ async fn federated_mutation_result_and_outbox_share_the_authority_transaction() 
         100,
         &payloads,
         Some(&context),
+        None,
     )
     .await
     .is_err());
@@ -973,6 +991,7 @@ async fn federated_mutation_result_and_outbox_share_the_authority_transaction() 
         100,
         &payloads,
         Some(&context),
+        None,
     )
     .await
     .unwrap();
@@ -1007,6 +1026,7 @@ async fn federated_mutation_result_and_outbox_share_the_authority_transaction() 
             100,
             &payloads,
             Some(&context),
+            None,
         )
         .await
         .is_err(),

@@ -40,7 +40,7 @@ async fn create(
     creator: &str,
     max_channels: i64,
 ) -> Option<String> {
-    sqlx::query_scalar("SELECT northstar_mix_channel_create($1,$2,$3,$4,TRUE,$5)")
+    sqlx::query_scalar("SELECT northstar_mix_channel_create($1,$2,$3,$4,TRUE,$5,NULL)")
         .bind(channel)
         .bind(SERVICE)
         .bind(localpart)
@@ -78,7 +78,7 @@ async fn set_info(
     contacts: serde_json::Value,
     expected_revision: i64,
 ) -> Option<String> {
-    sqlx::query_scalar("SELECT northstar_mix_channel_set_info($1,$2,'name','about',$3,$4)")
+    sqlx::query_scalar("SELECT northstar_mix_channel_set_info($1,$2,'name','about',$3,$4,NULL)")
         .bind(channel)
         .bind(actor)
         .bind(contacts)
@@ -102,7 +102,7 @@ async fn configure(
     admin_assignment: bool,
 ) -> Option<String> {
     sqlx::query_scalar(
-        "SELECT northstar_mix_channel_configure($1,$2,$3,$4,$5,1000,10000,TRUE,FALSE,FALSE,'owners',FALSE,$6,$7,$8,$9)",
+        "SELECT northstar_mix_channel_configure($1,$2,$3,$4,$5,1000,10000,TRUE,FALSE,FALSE,'owners',FALSE,$6,$7,$8,$9,NULL)",
     )
     .bind(channel)
     .bind(actor)
@@ -125,7 +125,7 @@ async fn access_put(
     pattern: &str,
     actor: &str,
 ) -> Option<String> {
-    sqlx::query_scalar("SELECT northstar_mix_access_entry_put($1,$2,$3,$4,NULL)")
+    sqlx::query_scalar("SELECT northstar_mix_access_entry_put($1,$2,$3,$4,NULL,NULL)")
         .bind(channel)
         .bind(banned)
         .bind(pattern)
@@ -142,7 +142,7 @@ async fn access_remove(
     pattern: &str,
     actor: &str,
 ) -> Option<String> {
-    sqlx::query_scalar("SELECT northstar_mix_access_entry_remove($1,$2,$3,$4)")
+    sqlx::query_scalar("SELECT northstar_mix_access_entry_remove($1,$2,$3,$4,NULL)")
         .bind(channel)
         .bind(banned)
         .bind(pattern)
@@ -159,7 +159,7 @@ async fn issue(
     invitee: &str,
     token: u8,
 ) -> Option<bool> {
-    sqlx::query_scalar("SELECT northstar_mix_invitation_issue($1,$2,$3,$4,$5,3600)")
+    sqlx::query_scalar("SELECT northstar_mix_invitation_issue($1,$2,$3,$4,$5,3600,NULL)")
         .bind(Uuid::new_v4())
         .bind(channel)
         .bind(inviter)
@@ -216,6 +216,7 @@ fn lock_timeout_code(error: &sqlx::Error) -> Option<String> {
 #[ignore = "requires TEST_DATABASE_URL pointing to an isolated PostgreSQL database"]
 async fn mix_channel_capabilities_refuse_malformed_foreign_and_stale_changes() {
     let pool = crate::support::operation_mutation_pool().await;
+    crate::support::mix_hosted_elsewhere(&pool).await;
     let mut transaction = pool.begin().await.unwrap();
     let tx = &mut *transaction;
     let (_, owner) = account(tx, "mix-cap-owner", false, false).await;
@@ -425,19 +426,21 @@ async fn mix_channel_capabilities_refuse_malformed_foreign_and_stale_changes() {
     );
 
     // Only an owner destroys the channel.
-    let destroyed: Option<bool> = sqlx::query_scalar("SELECT northstar_mix_channel_destroy($1,$2)")
-        .bind(channel)
-        .bind(&owner)
-        .fetch_one(&mut *tx)
-        .await
-        .unwrap();
+    let destroyed: Option<bool> =
+        sqlx::query_scalar("SELECT northstar_mix_channel_destroy($1,$2,NULL)")
+            .bind(channel)
+            .bind(&owner)
+            .fetch_one(&mut *tx)
+            .await
+            .unwrap();
     assert_eq!(destroyed, Some(false));
-    let destroyed: Option<bool> = sqlx::query_scalar("SELECT northstar_mix_channel_destroy($1,$2)")
-        .bind(channel)
-        .bind(&stranger)
-        .fetch_one(&mut *tx)
-        .await
-        .unwrap();
+    let destroyed: Option<bool> =
+        sqlx::query_scalar("SELECT northstar_mix_channel_destroy($1,$2,NULL)")
+            .bind(channel)
+            .bind(&stranger)
+            .fetch_one(&mut *tx)
+            .await
+            .unwrap();
     assert_eq!(destroyed, Some(true));
     let remaining: i64 = sqlx::query_scalar("SELECT count(*) FROM mix_channels WHERE id=$1")
         .bind(channel)
@@ -452,6 +455,7 @@ async fn mix_channel_capabilities_refuse_malformed_foreign_and_stale_changes() {
 #[ignore = "requires TEST_DATABASE_URL pointing to an isolated PostgreSQL database"]
 async fn mix_invitations_bind_their_invitee_and_are_spent_once() {
     let pool = crate::support::operation_mutation_pool().await;
+    crate::support::mix_hosted_elsewhere(&pool).await;
     let mut transaction = pool.begin().await.unwrap();
     let tx = &mut *transaction;
     let (_, owner) = account(tx, "mix-inv-owner", false, false).await;
@@ -463,7 +467,7 @@ async fn mix_invitations_bind_their_invitee_and_are_spent_once() {
     assert_eq!(issue(tx, channel, &owner, guest, 1).await, Some(true));
     assert_eq!(issue(tx, channel, &owner, banned, 2).await, Some(true));
     let short: Option<bool> =
-        sqlx::query_scalar("SELECT northstar_mix_invitation_issue($1,$2,$3,$4,$5,3600)")
+        sqlx::query_scalar("SELECT northstar_mix_invitation_issue($1,$2,$3,$4,$5,3600,NULL)")
             .bind(Uuid::new_v4())
             .bind(channel)
             .bind(&owner)
@@ -526,6 +530,7 @@ async fn mix_invitations_bind_their_invitee_and_are_spent_once() {
 #[ignore = "requires TEST_DATABASE_URL pointing to an isolated PostgreSQL database"]
 async fn mix_frozen_channel_admits_nobody_new_until_a_local_administrator_reassigns_it() {
     let pool = crate::support::operation_mutation_pool().await;
+    crate::support::mix_hosted_elsewhere(&pool).await;
     let mut transaction = pool.begin().await.unwrap();
     let tx = &mut *transaction;
     let (owner_id, owner) = account(tx, "mix-frz-owner", false, false).await;
@@ -703,6 +708,7 @@ async fn cleanup(pool: &PgPool, creator: &str, user: Uuid) {
 #[ignore = "requires TEST_DATABASE_URL pointing to an isolated PostgreSQL database"]
 async fn mix_channel_create_waits_for_a_concurrent_create_by_the_same_creator() {
     let pool = crate::support::operation_mutation_pool().await;
+    crate::support::mix_hosted_elsewhere(&pool).await;
     let mut setup = pool.acquire().await.unwrap();
     let (user, creator) = account(&mut setup, "mix-race", false, false).await;
     drop(setup);
@@ -727,7 +733,7 @@ async fn mix_channel_create_waits_for_a_concurrent_create_by_the_same_creator() 
         .unwrap();
     let second_channel = Uuid::new_v4();
     let error = sqlx::query_scalar::<_, Option<String>>(
-        "SELECT northstar_mix_channel_create($1,$2,$3,$4,TRUE,1)",
+        "SELECT northstar_mix_channel_create($1,$2,$3,$4,TRUE,1,NULL)",
     )
     .bind(second_channel)
     .bind(SERVICE)
@@ -762,6 +768,7 @@ async fn mix_channel_create_waits_for_a_concurrent_create_by_the_same_creator() 
 #[ignore = "requires TEST_DATABASE_URL pointing to an isolated PostgreSQL database"]
 async fn mix_channel_configure_waits_for_a_concurrent_change_or_shared_lock() {
     let pool = crate::support::operation_mutation_pool().await;
+    crate::support::mix_hosted_elsewhere(&pool).await;
     let mut setup = pool.acquire().await.unwrap();
     let (user, owner) = account(&mut setup, "mix-wait", false, false).await;
     let channel = new_channel(&mut setup, &owner).await;
@@ -769,7 +776,7 @@ async fn mix_channel_configure_waits_for_a_concurrent_change_or_shared_lock() {
     drop(setup);
 
     for holder in [
-        "SELECT northstar_mix_access_entry_put($1,TRUE,'spam.invalid',$2,NULL)",
+        "SELECT northstar_mix_access_entry_put($1,TRUE,'spam.invalid',$2,NULL,NULL)",
         "SELECT count(*)::TEXT FROM northstar_mix_channel_lock($1, FALSE) WHERE $2 IS NOT NULL",
     ] {
         let mut first = pool.begin().await.unwrap();
@@ -785,7 +792,7 @@ async fn mix_channel_configure_waits_for_a_concurrent_change_or_shared_lock() {
             .await
             .unwrap();
         let error = sqlx::query_scalar::<_, Option<String>>(
-            "SELECT northstar_mix_channel_configure($1,$2,'open','visible',TRUE,1000,10000,TRUE,FALSE,FALSE,'owners',FALSE,$3,NULL,NULL,FALSE)",
+            "SELECT northstar_mix_channel_configure($1,$2,'open','visible',TRUE,1000,10000,TRUE,FALSE,FALSE,'owners',FALSE,$3,NULL,NULL,FALSE,NULL)",
         )
         .bind(channel)
         .bind(&owner)

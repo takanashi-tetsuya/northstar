@@ -14,6 +14,7 @@ pub async fn update_mix_subscriptions(
     unsubscribe: &[String],
     payloads: &dyn MixEventPayloadRenderer,
     federated: Option<&FederatedMixMutation>,
+    actor_credential: Option<&MixActorCredential>,
 ) -> Result<Option<UpdateSubscriptionsOutcome>> {
     let actor = canonical_user_bare(actor)?;
     let actor_jid = MixRealJid::parse(&actor)?;
@@ -64,11 +65,12 @@ pub async fn update_mix_subscriptions(
         share_presence: preference_row.get("share_presence"),
     };
     let changed: Option<bool> =
-        sqlx::query_scalar("SELECT northstar_mix_subscriptions_change($1,$2,$3,$4)")
+        sqlx::query_scalar("SELECT northstar_mix_subscriptions_change($1,$2,$3,$4,$5)")
             .bind(channel_id)
             .bind(participant_id)
             .bind(&subscribe)
             .bind(&unsubscribe)
+            .bind(actor_credential.map(MixActorCredential::as_str))
             .fetch_one(&mut *transaction)
             .await?;
     anyhow::ensure!(
@@ -126,6 +128,7 @@ pub async fn update_mix_subscriptions(
     }))
 }
 
+#[allow(clippy::too_many_arguments)]
 pub async fn set_mix_nick(
     effects: &impl crate::effects::RoomEffects,
     pool: &PgPool,
@@ -134,6 +137,7 @@ pub async fn set_mix_nick(
     nick: &str,
     payloads: &dyn MixEventPayloadRenderer,
     federated: Option<&FederatedMixMutation>,
+    actor_credential: Option<&MixActorCredential>,
 ) -> Result<Result<MixParticipant, SetNickError>> {
     let actor = canonical_user_bare(actor)?;
     let actor_jid = MixRealJid::parse(&actor)?;
@@ -171,10 +175,11 @@ pub async fn set_mix_nick(
         .await?
         .ok_or(HostedMixRefusal::MissingChannel)?;
     let channel = channel_from_row(&channel_row);
-    let row = sqlx::query("SELECT * FROM northstar_mix_participant_set_nick($1,$2,$3)")
+    let row = sqlx::query("SELECT * FROM northstar_mix_participant_set_nick($1,$2,$3,$4)")
         .bind(channel_id)
         .bind(&actor)
         .bind(&nick)
+        .bind(actor_credential.map(MixActorCredential::as_str))
         .fetch_optional(&mut *transaction)
         .await?
         .context("MIX nick capability refused its input")?;
@@ -265,6 +270,7 @@ pub async fn set_mix_nick(
     Ok(Ok(participant))
 }
 
+#[allow(clippy::too_many_arguments)]
 pub async fn leave_mix_channel(
     effects: &impl crate::effects::RoomEffects,
     pool: &PgPool,
@@ -273,6 +279,7 @@ pub async fn leave_mix_channel(
     pam_user_id: Option<Uuid>,
     payloads: &dyn MixEventPayloadRenderer,
     federated: Option<&FederatedMixMutation>,
+    actor_credential: Option<&MixActorCredential>,
 ) -> Result<CommittedMixChange<Option<LeaveMixOutcome>>> {
     let actor = MixRealJid::parse(actor)?;
     let (mut transaction, delivery_fence) = begin_mix_delivery_admission(pool).await?;
@@ -336,11 +343,13 @@ pub async fn leave_mix_channel(
     };
     let presence_items =
         remove_mix_presence_tx(&mut transaction, channel_id, participant_id).await?;
-    let left: Option<bool> = sqlx::query_scalar("SELECT northstar_mix_participant_leave($1, $2)")
-        .bind(channel_id)
-        .bind(actor.as_str())
-        .fetch_one(&mut *transaction)
-        .await?;
+    let left: Option<bool> =
+        sqlx::query_scalar("SELECT northstar_mix_participant_leave($1, $2, $3)")
+            .bind(channel_id)
+            .bind(actor.as_str())
+            .bind(actor_credential.map(MixActorCredential::as_str))
+            .fetch_one(&mut *transaction)
+            .await?;
     anyhow::ensure!(
         left == Some(true),
         "MIX leave capability found no locked participant"

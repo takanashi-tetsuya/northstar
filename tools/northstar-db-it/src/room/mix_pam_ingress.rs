@@ -41,6 +41,7 @@ impl Fixture {
             .connect_with(options)
             .await?;
         crate::support::migrate(&pool).await?;
+        crate::support::mix_hosted_elsewhere(&pool).await;
         let account_id = Uuid::new_v4();
         sqlx::query(
             "INSERT INTO users (id, username, password_hash) VALUES ($1, 'alice', 'test-only')",

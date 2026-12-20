@@ -31,7 +31,7 @@ async fn account(connection: &mut PgConnection, prefix: &str) -> (Uuid, String) 
 async fn new_channel(connection: &mut PgConnection, owner: &str, max_participants: i32) -> Uuid {
     let channel = Uuid::new_v4();
     let created: Option<String> =
-        sqlx::query_scalar("SELECT northstar_mix_channel_create($1,$2,$3,$4,TRUE,100)")
+        sqlx::query_scalar("SELECT northstar_mix_channel_create($1,$2,$3,$4,TRUE,100,NULL)")
             .bind(channel)
             .bind(SERVICE)
             .bind(format!("chan-{}", channel.simple()))
@@ -58,7 +58,7 @@ async fn configure(
         .await
         .unwrap();
     let applied: Option<String> = sqlx::query_scalar(
-        "SELECT northstar_mix_channel_configure($1,$2,$3,'visible',FALSE,$4,10000,TRUE,FALSE,FALSE,'owners',FALSE,$5,$6,NULL,FALSE)",
+        "SELECT northstar_mix_channel_configure($1,$2,$3,'visible',FALSE,$4,10000,TRUE,FALSE,FALSE,'owners',FALSE,$5,$6,NULL,FALSE,NULL)",
     )
     .bind(channel)
     .bind(owner)
@@ -83,7 +83,7 @@ struct Joined {
 }
 
 const JOIN: &str =
-    "SELECT * FROM northstar_mix_participant_join($1,$2,$3,$4,'allow','block',TRUE,$5,$6)";
+    "SELECT * FROM northstar_mix_participant_join($1,$2,$3,$4,'allow','block',TRUE,$5,$6,NULL)";
 
 async fn join_as(
     connection: &mut PgConnection,
@@ -168,7 +168,7 @@ async fn set_nick(
     jid: &str,
     nick: &str,
 ) -> Option<String> {
-    sqlx::query_scalar("SELECT outcome FROM northstar_mix_participant_set_nick($1,$2,$3)")
+    sqlx::query_scalar("SELECT outcome FROM northstar_mix_participant_set_nick($1,$2,$3,NULL)")
         .bind(channel)
         .bind(jid)
         .bind(nick)
@@ -183,7 +183,7 @@ async fn register(
     jid: &str,
     nick: &str,
 ) -> Option<String> {
-    sqlx::query_scalar("SELECT northstar_mix_registered_nick_put($1,$2,$3)")
+    sqlx::query_scalar("SELECT northstar_mix_registered_nick_put($1,$2,$3,NULL)")
         .bind(service)
         .bind(jid)
         .bind(nick)
@@ -194,7 +194,7 @@ async fn register(
 
 async fn ban(connection: &mut PgConnection, channel: Uuid, pattern: &str, owner: &str) {
     let stored: Option<String> =
-        sqlx::query_scalar("SELECT northstar_mix_access_entry_put($1,TRUE,$2,$3,NULL)")
+        sqlx::query_scalar("SELECT northstar_mix_access_entry_put($1,TRUE,$2,$3,NULL,NULL)")
             .bind(channel)
             .bind(pattern)
             .bind(owner)
@@ -224,6 +224,7 @@ fn error_code(error: &sqlx::Error) -> Option<String> {
 #[ignore = "requires TEST_DATABASE_URL pointing to an isolated PostgreSQL database"]
 async fn mix_participant_capabilities_refuse_malformed_banned_and_foreign_changes() {
     let pool = crate::support::operation_mutation_pool().await;
+    crate::support::mix_hosted_elsewhere(&pool).await;
     let mut transaction = pool.begin().await.unwrap();
     let tx = &mut *transaction;
     let (_, owner) = account(tx, "mix-part-owner").await;
@@ -432,7 +433,7 @@ async fn mix_participant_capabilities_refuse_malformed_banned_and_foreign_change
         (peer_id, "prefer not", Some(true)),
     ] {
         let stored: Option<bool> = sqlx::query_scalar(
-            "SELECT northstar_mix_participant_preferences_put($1,$2,$3,'allow','block',FALSE)",
+            "SELECT northstar_mix_participant_preferences_put($1,$2,$3,'allow','block',FALSE,NULL)",
         )
         .bind(channel)
         .bind(participant)
@@ -449,7 +450,7 @@ async fn mix_participant_capabilities_refuse_malformed_banned_and_foreign_change
         (peer_id, vec![PRESENCE, PRESENCE], vec![INFO], Some(true)),
     ] {
         let changed: Option<bool> =
-            sqlx::query_scalar("SELECT northstar_mix_subscriptions_change($1,$2,$3,$4)")
+            sqlx::query_scalar("SELECT northstar_mix_subscriptions_change($1,$2,$3,$4,NULL)")
                 .bind(channel)
                 .bind(participant)
                 .bind(&subscribe)
@@ -501,16 +502,17 @@ async fn mix_participant_capabilities_refuse_malformed_banned_and_foreign_change
     assert_eq!(identity, Some(peer_id));
 
     // A participant leaves only by its own address.
-    let left: Option<bool> = sqlx::query_scalar("SELECT northstar_mix_participant_leave($1,$2)")
-        .bind(channel)
-        .bind("Bad@remote.test")
-        .fetch_one(&mut *tx)
-        .await
-        .unwrap();
+    let left: Option<bool> =
+        sqlx::query_scalar("SELECT northstar_mix_participant_leave($1,$2,NULL)")
+            .bind(channel)
+            .bind("Bad@remote.test")
+            .fetch_one(&mut *tx)
+            .await
+            .unwrap();
     assert_eq!(left, None);
     for expected in [Some(true), Some(false)] {
         let left: Option<bool> =
-            sqlx::query_scalar("SELECT northstar_mix_participant_leave($1,$2)")
+            sqlx::query_scalar("SELECT northstar_mix_participant_leave($1,$2,NULL)")
                 .bind(channel)
                 .bind(&owner)
                 .fetch_one(&mut *tx)
@@ -529,6 +531,7 @@ async fn mix_participant_capabilities_refuse_malformed_banned_and_foreign_change
 #[ignore = "requires TEST_DATABASE_URL pointing to an isolated PostgreSQL database"]
 async fn mix_channel_configure_fails_when_a_checked_owner_account_disappears() {
     let pool = crate::support::operation_mutation_pool().await;
+    crate::support::mix_hosted_elsewhere(&pool).await;
     let mut transaction = pool.begin().await.unwrap();
     let tx = &mut *transaction;
     let (_, owner) = account(tx, "mix-grant-owner").await;
@@ -563,7 +566,7 @@ async fn mix_channel_configure_fails_when_a_checked_owner_account_disappears() {
         .await
         .unwrap();
     let error = sqlx::query_scalar::<_, Option<String>>(
-        "SELECT northstar_mix_channel_configure($1,$2,'open','visible',FALSE,10,10000,TRUE,FALSE,FALSE,'owners',FALSE,$3,$4,NULL,FALSE)",
+        "SELECT northstar_mix_channel_configure($1,$2,'open','visible',FALSE,10,10000,TRUE,FALSE,FALSE,'owners',FALSE,$3,$4,NULL,FALSE,NULL)",
     )
     .bind(channel)
     .bind(&owner)
@@ -602,6 +605,7 @@ async fn cleanup(pool: &PgPool, owner: &str, user: Uuid) {
 #[ignore = "requires TEST_DATABASE_URL pointing to an isolated PostgreSQL database"]
 async fn mix_participant_join_waits_for_a_concurrent_join_before_counting() {
     let pool = crate::support::operation_mutation_pool().await;
+    crate::support::mix_hosted_elsewhere(&pool).await;
     let mut setup = pool.acquire().await.unwrap();
     let (user, owner) = account(&mut setup, "mix-join-race").await;
     let channel = new_channel(&mut setup, &owner, 2).await;
@@ -628,12 +632,14 @@ async fn mix_participant_join_waits_for_a_concurrent_join_before_counting() {
             .unwrap();
         let error = if holder_is_runtime_lock {
             // The leave capability takes the same channel advisory lock.
-            sqlx::query_scalar::<_, Option<bool>>("SELECT northstar_mix_participant_leave($1,$2)")
-                .bind(channel)
-                .bind(&owner)
-                .fetch_one(&mut *second)
-                .await
-                .expect_err("a leave must wait for the concurrent join")
+            sqlx::query_scalar::<_, Option<bool>>(
+                "SELECT northstar_mix_participant_leave($1,$2,NULL)",
+            )
+            .bind(channel)
+            .bind(&owner)
+            .fetch_one(&mut *second)
+            .await
+            .expect_err("a leave must wait for the concurrent join")
         } else {
             sqlx::query(JOIN)
                 .bind(channel)
@@ -669,6 +675,7 @@ async fn mix_participant_join_waits_for_a_concurrent_join_before_counting() {
 #[ignore = "requires TEST_DATABASE_URL pointing to an isolated PostgreSQL database"]
 async fn mix_nick_changes_wait_for_the_channel_and_nick_locks() {
     let pool = crate::support::operation_mutation_pool().await;
+    crate::support::mix_hosted_elsewhere(&pool).await;
     let mut setup = pool.acquire().await.unwrap();
     let (user, owner) = account(&mut setup, "mix-nick-race").await;
     let channel = new_channel(&mut setup, &owner, 10).await;
@@ -698,7 +705,7 @@ async fn mix_nick_changes_wait_for_the_channel_and_nick_locks() {
         .await
         .unwrap();
     let error = sqlx::query_scalar::<_, Option<String>>(
-        "SELECT outcome FROM northstar_mix_participant_set_nick($1,$2,'Free')",
+        "SELECT outcome FROM northstar_mix_participant_set_nick($1,$2,'Free',NULL)",
     )
     .bind(channel)
     .bind("race-c@remote.test")
@@ -722,7 +729,7 @@ async fn mix_nick_changes_wait_for_the_channel_and_nick_locks() {
         .await
         .unwrap();
     let error = sqlx::query_scalar::<_, Option<String>>(
-        "SELECT northstar_mix_registered_nick_put($1,'race-e@remote.test','Shared')",
+        "SELECT northstar_mix_registered_nick_put($1,'race-e@remote.test','Shared',NULL)",
     )
     .bind(SERVICE)
     .fetch_one(&mut *second)

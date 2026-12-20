@@ -391,7 +391,7 @@ pub async fn federated_mix_message(
         let actor_full = authenticated_full_actor(&from, authenticated_domain)?;
         let actor_bare = northstar_xmpp_types::jid::CanonicalJid::parse(&actor_full)?.bare();
         if let Some(error) =
-            process_channel_message(&state, &actor_bare, &actor_full, &raw, None).await?
+            process_channel_message(&state, &actor_bare, &actor_full, &raw, None, None).await?
         {
             let _ = state
                 .federation_outbox()

@@ -39,6 +39,7 @@ impl Fixture {
             .connect_with(options)
             .await?;
         crate::support::migrate(&pool).await?;
+        crate::support::hosted_domain(&pool, "projection.test").await;
         Ok(Self {
             owner,
             pool,
@@ -79,6 +80,7 @@ impl Fixture {
             100,
             &MixPayloads,
             None,
+            crate::support::mix_actor(&self.pool, OWNER).await.as_ref(),
         )
         .await?;
         let db::CreateChannelOutcome::Created(id) = outcome else {
@@ -115,15 +117,30 @@ async fn join(
     channel: &MixChannelId,
     actor: &MixRealJid,
     user: Option<Uuid>,
+    credential: Option<northstar_room_application::mix_service::MixActorCredential>,
 ) -> Result<CommittedMixChange<JoinChannelOutcome>> {
     present(
         service
-            .join_hosted_mix_committed(channel, join_request(actor, user), None)
+            .join_hosted_mix_committed(channel, join_request(actor, user, credential), None)
             .await?,
     )
 }
 
-fn join_request(actor: &MixRealJid, user: Option<Uuid>) -> JoinMixRequest {
+/// The joining actor's stream credential (0245); a PAM join names the
+/// actor's own account.
+async fn pam_credential(
+    pool: &PgPool,
+    actor: &MixRealJid,
+    _user: Option<Uuid>,
+) -> Option<northstar_room_application::mix_service::MixActorCredential> {
+    crate::support::mix_actor(pool, &format!("{actor}/pam")).await
+}
+
+fn join_request(
+    actor: &MixRealJid,
+    user: Option<Uuid>,
+    actor_credential: Option<northstar_room_application::mix_service::MixActorCredential>,
+) -> JoinMixRequest {
     JoinMixRequest {
         actor_jid: actor.to_string(),
         nick: actor
@@ -135,6 +152,7 @@ fn join_request(actor: &MixRealJid, user: Option<Uuid>) -> JoinMixRequest {
         invitation: None,
         preference: None,
         anonymous_profile: false,
+        actor_credential,
     }
 }
 
@@ -154,10 +172,16 @@ async fn local_pam_join_then_core_subscribe_keeps_one_subscription_set() -> Resu
         let (user, _, actor) = fixture.user("member").await?;
         let service = fixture.service()?;
         assert_eq!(
-            join(&service, &channel, &actor, Some(user))
-                .await?
-                .roster
-                .len(),
+            join(
+                &service,
+                &channel,
+                &actor,
+                Some(user),
+                pam_credential(&fixture.pool, &actor, Some(user)).await
+            )
+            .await?
+            .roster
+            .len(),
             1
         );
         let updated = service
@@ -167,6 +191,9 @@ async fn local_pam_join_then_core_subscribe_keeps_one_subscription_set() -> Resu
                 &[db::NODE_PRESENCE.to_owned()],
                 &[db::NODE_MESSAGES.to_owned()],
                 None,
+                pam_credential(&fixture.pool, &actor, Some(user))
+                    .await
+                    .as_ref(),
             )
             .await?
             .expect("joined participant");
@@ -176,14 +203,28 @@ async fn local_pam_join_then_core_subscribe_keeps_one_subscription_set() -> Resu
             .expect("PAM membership");
         assert_eq!(pam.subscriptions, updated.subscriptions);
         assert!(matches!(
-            join(&service, &channel, &actor, None).await?.outcome,
+            join(
+                &service,
+                &channel,
+                &actor,
+                None,
+                pam_credential(&fixture.pool, &actor, None).await
+            )
+            .await?
+            .outcome,
             JoinChannelOutcome::Joined { .. }
         ));
         assert_eq!(
-            join(&service, &channel, &actor, Some(user))
-                .await?
-                .roster
-                .len(),
+            join(
+                &service,
+                &channel,
+                &actor,
+                Some(user),
+                pam_credential(&fixture.pool, &actor, Some(user)).await
+            )
+            .await?
+            .roster
+            .len(),
             1
         );
         let pam = db::pam_membership(&fixture.pool, user, address()?.as_str())
@@ -205,10 +246,23 @@ async fn direct_core_leave_removes_pam_and_roster_projection() -> Result<()> {
         let channel = fixture.channel().await?;
         let (user, _, actor) = fixture.user("member").await?;
         let service = fixture.service()?;
-        let joined = join(&service, &channel, &actor, Some(user)).await?;
+        let joined = join(
+            &service,
+            &channel,
+            &actor,
+            Some(user),
+            pam_credential(&fixture.pool, &actor, Some(user)).await,
+        )
+        .await?;
         let left = present(
             service
-                .leave_mix_channel_committed(&channel, &actor, None, None)
+                .leave_mix_channel_committed(
+                    &channel,
+                    &actor,
+                    None,
+                    None,
+                    pam_credential(&fixture.pool, &actor, None).await.as_ref(),
+                )
                 .await?,
         )?;
         assert!(left.outcome.is_some());
@@ -242,7 +296,14 @@ async fn repeated_pam_cleanup_is_idempotent() -> Result<()> {
         let channel = fixture.channel().await?;
         let (user, _, actor) = fixture.user("member").await?;
         let service = fixture.service()?;
-        join(&service, &channel, &actor, Some(user)).await?;
+        join(
+            &service,
+            &channel,
+            &actor,
+            Some(user),
+            pam_credential(&fixture.pool, &actor, Some(user)).await,
+        )
+        .await?;
         sqlx::query("DELETE FROM mix_participants WHERE channel_id=$1 AND jid=$2")
             .bind(channel.as_uuid())
             .bind(actor.as_str())
@@ -250,14 +311,30 @@ async fn repeated_pam_cleanup_is_idempotent() -> Result<()> {
             .await?;
         let first = present(
             service
-                .leave_mix_channel_committed(&channel, &actor, Some(user), None)
+                .leave_mix_channel_committed(
+                    &channel,
+                    &actor,
+                    Some(user),
+                    None,
+                    pam_credential(&fixture.pool, &actor, Some(user))
+                        .await
+                        .as_ref(),
+                )
                 .await?,
         )?;
         assert_eq!(first.roster.len(), 1);
         assert!(first.roster[0].change.removed);
         let again = present(
             service
-                .leave_mix_channel_committed(&channel, &actor, Some(user), None)
+                .leave_mix_channel_committed(
+                    &channel,
+                    &actor,
+                    Some(user),
+                    None,
+                    pam_credential(&fixture.pool, &actor, Some(user))
+                        .await
+                        .as_ref(),
+                )
                 .await?,
         )?;
         assert!(again.outcome.is_none());
@@ -282,7 +359,14 @@ async fn destroy_racing_join_returns_a_removal_for_every_committed_member() -> R
         let channel = fixture.channel().await?;
         let (first, _, first_actor) = fixture.user("first").await?;
         let (second, _, second_actor) = fixture.user("second").await?;
-        let first_joined = join(&fixture.service()?, &channel, &first_actor, Some(first)).await?;
+        let first_joined = join(
+            &fixture.service()?,
+            &channel,
+            &first_actor,
+            Some(first),
+            pam_credential(&fixture.pool, &first_actor, Some(first)).await,
+        )
+        .await?;
         assert_eq!(
             sqlx::query("DELETE FROM roster_items WHERE owner_id=$1 AND contact_jid=$2")
                 .bind(first)
@@ -292,6 +376,7 @@ async fn destroy_racing_join_returns_a_removal_for_every_committed_member() -> R
                 .rows_affected(),
             1
         );
+        let second_credential = pam_credential(&fixture.pool, &second_actor, Some(second)).await;
         let mut lock = fixture.pool.begin().await?;
         let blocker: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
             .fetch_one(&mut *lock)
@@ -303,7 +388,14 @@ async fn destroy_racing_join_returns_a_removal_for_every_committed_member() -> R
         let join_service = fixture.service()?;
         let join_channel = channel.clone();
         let joining = tokio::spawn(async move {
-            join(&join_service, &join_channel, &second_actor, Some(second)).await
+            join(
+                &join_service,
+                &join_channel,
+                &second_actor,
+                Some(second),
+                second_credential,
+            )
+            .await
         });
         let join_pid = crate::support::blocked_backend(&fixture.pool, blocker).await;
         assert_eq!(
@@ -311,9 +403,15 @@ async fn destroy_racing_join_returns_a_removal_for_every_committed_member() -> R
             [first]
         );
         let destroy_service = fixture.service()?;
+        let destroy_credential = crate::support::mix_actor(&fixture.pool, OWNER).await;
         let destroying = tokio::spawn(async move {
             destroy_service
-                .destroy_mix_channel_committed(&channel, &MixRealJid::parse(OWNER)?, None)
+                .destroy_mix_channel_committed(
+                    &channel,
+                    &MixRealJid::parse(OWNER)?,
+                    None,
+                    destroy_credential.as_ref(),
+                )
                 .await
         });
         crate::support::blocked_backend(&fixture.pool, join_pid).await;
@@ -360,8 +458,16 @@ async fn ban_then_rejoin_pairs_each_roster_version_with_its_annotation() -> Resu
         let channel = fixture.channel().await?;
         let (user, _, actor) = fixture.user("member").await?;
         let service = fixture.service()?;
-        let first = join(&service, &channel, &actor, Some(user)).await?;
+        let first = join(
+            &service,
+            &channel,
+            &actor,
+            Some(user),
+            pam_credential(&fixture.pool, &actor, Some(user)).await,
+        )
+        .await?;
         let owner = MixRealJid::parse(OWNER)?;
+        let owner_credential = crate::support::mix_actor(&fixture.pool, OWNER).await;
         let removed = service
             .set_mix_access_entry_committed(
                 &channel,
@@ -370,6 +476,7 @@ async fn ban_then_rejoin_pairs_each_roster_version_with_its_annotation() -> Resu
                 MixAccessList::Banned,
                 MixAccessEntryOperation::Publish { reason: None },
                 None,
+                owner_credential.as_ref(),
             )
             .await?;
         assert_eq!(removed.roster.len(), 1);
@@ -381,11 +488,19 @@ async fn ban_then_rejoin_pairs_each_roster_version_with_its_annotation() -> Resu
                 MixAccessList::Banned,
                 MixAccessEntryOperation::Retract,
                 None,
+                owner_credential.as_ref(),
             )
             .await?
             .outcome
             .is_some());
-        let rejoined = join(&service, &channel, &actor, Some(user)).await?;
+        let rejoined = join(
+            &service,
+            &channel,
+            &actor,
+            Some(user),
+            pam_credential(&fixture.pool, &actor, Some(user)).await,
+        )
+        .await?;
         let removal = &removed.roster[0];
         let latest = &rejoined.roster[0];
         assert_eq!(removal.version, first.roster[0].version + 1);
@@ -419,6 +534,7 @@ async fn account_disable_before_roster_write_rejects_the_membership_change() -> 
                 .bind(user)
                 .fetch_one(&fixture.pool)
                 .await?;
+        let worker_credential = pam_credential(&fixture.pool, &actor, Some(user)).await;
         let mut lock = fixture.pool.begin().await?;
         let blocker: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
             .fetch_one(&mut *lock)
@@ -431,7 +547,14 @@ async fn account_disable_before_roster_write_rejects_the_membership_change() -> 
         let worker_channel = channel.clone();
         let worker_actor = actor.clone();
         let joining = tokio::spawn(async move {
-            join(&service, &worker_channel, &worker_actor, Some(user)).await
+            join(
+                &service,
+                &worker_channel,
+                &worker_actor,
+                Some(user),
+                worker_credential,
+            )
+            .await
         });
         crate::support::blocked_backend(&fixture.pool, blocker).await;
         let disabled: bool = sqlx::query_scalar("SELECT northstar_user_quiesce_deletion($1,$2)")
@@ -484,11 +607,12 @@ async fn channel_destroyed_after_lookup_is_typed_not_found() -> Result<()> {
             .fetch_one(&mut *lock)
             .await?;
         let service = fixture.service()?;
+        let owner_credential = crate::support::mix_actor(&fixture.pool, OWNER).await;
         let joining = tokio::spawn(async move {
             service
                 .join_hosted_mix_committed(
                     &channel,
-                    join_request(&MixRealJid::parse(OWNER)?, None),
+                    join_request(&MixRealJid::parse(OWNER)?, None, owner_credential),
                     None,
                 )
                 .await

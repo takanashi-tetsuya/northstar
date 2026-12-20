@@ -13,7 +13,9 @@ const PRESENCE: &str = "urn:xmpp:mix:nodes:presence";
 const INFO: &str = "urn:xmpp:mix:nodes:info";
 
 async fn isolated_pool() -> PgPool {
-    crate::support::operation_mutation_pool().await
+    let pool = crate::support::operation_mutation_pool().await;
+    crate::support::mix_hosted_elsewhere(&pool).await;
+    pool
 }
 
 /// A local account, inserted by the fixture owner.
@@ -92,9 +94,20 @@ async fn begin_join(
     request: &str,
     requester: &str,
     nodes: &[&str],
+    credential: Option<&str>,
 ) -> Option<bool> {
+    // The requester's stream credential (0245), issued in the caller's
+    // transaction unless the caller holds one already.
+    // A malformed requester is refused before any credential is read.
+    let credential = match credential {
+        Some(credential) => Some(credential.to_owned()),
+        None if northstar_xmpp_types::jid::canonical_session_key(requester).is_ok() => {
+            Some(crate::support::stream_credential_in(connection, user, requester).await)
+        }
+        None => None,
+    };
     sqlx::query_scalar(
-        "SELECT northstar_mix_pam_membership_begin_join($1,$2,$3,'nick',$4,$4,$5,$6)",
+        "SELECT northstar_mix_pam_membership_begin_join($1,$2,$3,'nick',$4,$4,$5,$6,$7)",
     )
     .bind(user)
     .bind(username)
@@ -102,6 +115,7 @@ async fn begin_join(
     .bind(request)
     .bind(requester)
     .bind(nodes)
+    .bind(credential)
     .fetch_one(&mut *connection)
     .await
     .unwrap()
@@ -197,7 +211,8 @@ async fn mix_pam_membership_capabilities_refuse_malformed_input() {
                 channel_jid,
                 "r1",
                 requester,
-                &nodes
+                &nodes,
+                None,
             )
             .await,
             None,
@@ -214,6 +229,7 @@ async fn mix_pam_membership_capabilities_refuse_malformed_input() {
             "r1",
             "someone@example.test/phone",
             &[MESSAGES],
+            None,
         )
         .await,
         Some(true)
@@ -221,7 +237,7 @@ async fn mix_pam_membership_capabilities_refuse_malformed_input() {
     for sql in [
         "SELECT northstar_mix_pam_membership_complete(NULL,'p',NULL,ARRAY[]::text[])",
         "SELECT northstar_mix_pam_membership_rollback(NULL)",
-        "SELECT northstar_mix_pam_membership_join_local(NULL,gen_random_uuid(),gen_random_uuid())",
+        "SELECT northstar_mix_pam_membership_join_local(NULL,gen_random_uuid(),gen_random_uuid(),NULL)",
         "SELECT northstar_mix_pam_memberships_set_nick(NULL,gen_random_uuid(),NULL)",
         "SELECT northstar_mix_pam_subscriptions_mirror(gen_random_uuid(),NULL,NULL)",
     ] {
@@ -232,7 +248,7 @@ async fn mix_pam_membership_capabilities_refuse_malformed_input() {
         assert_eq!(value, None, "{sql} was not refused as malformed");
     }
     let removed: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM northstar_mix_pam_memberships_remove_for_destroy(gen_random_uuid(),'not a jid')",
+        "SELECT count(*) FROM northstar_mix_pam_memberships_remove_for_destroy(gen_random_uuid(),'not a jid',NULL)",
     )
     .fetch_one(&mut *transaction)
     .await
@@ -259,7 +275,8 @@ async fn mix_pam_remote_membership_follows_the_operation_journal() {
             channel,
             "j1",
             &requester,
-            &[MESSAGES, PRESENCE]
+            &[MESSAGES, PRESENCE],
+            None,
         )
         .await,
         Some(true)
@@ -273,7 +290,8 @@ async fn mix_pam_remote_membership_follows_the_operation_journal() {
             channel,
             "j2",
             &requester,
-            &[MESSAGES]
+            &[MESSAGES],
+            None,
         )
         .await,
         Some(false)
@@ -326,13 +344,16 @@ async fn mix_pam_remote_membership_follows_the_operation_journal() {
     );
 
     // A leave rolled back through its journal row restores the joined state.
+    let leave_credential =
+        crate::support::stream_credential_in(&mut transaction, user, &requester).await;
     let leave: Option<bool> = sqlx::query_scalar(
-        "SELECT northstar_mix_pam_membership_begin_leave($1,$2,$3,'l1','l1',$4)",
+        "SELECT northstar_mix_pam_membership_begin_leave($1,$2,$3,'l1','l1',$4,$5)",
     )
     .bind(user)
     .bind(&username)
     .bind(channel)
     .bind(&requester)
+    .bind(leave_credential)
     .fetch_one(&mut *transaction)
     .await
     .unwrap();
@@ -370,7 +391,8 @@ async fn mix_pam_remote_membership_follows_the_operation_journal() {
             channel,
             "j3",
             &requester,
-            &[INFO]
+            &[INFO],
+            None,
         )
         .await,
         Some(true)
@@ -410,23 +432,37 @@ async fn mix_pam_hosted_membership_copies_the_participant() {
     let pool = isolated_pool().await;
     let mut transaction = pool.begin().await.unwrap();
     let (user, username) = account(&mut transaction).await;
-    let (other, _) = account(&mut transaction).await;
+    let (other, other_username) = account(&mut transaction).await;
     let (channel, participant, channel_jid) = hosted_channel(&mut transaction, &username).await;
-    let join = "SELECT northstar_mix_pam_membership_join_local($1,$2,$3)";
+    let join = "SELECT northstar_mix_pam_membership_join_local($1,$2,$3,$4)";
 
     // Another account may not claim this participant's membership.
+    let other_credential = crate::support::stream_credential_in(
+        &mut transaction,
+        other,
+        &format!("{other_username}@example.test/pam"),
+    )
+    .await;
     let stolen: Option<bool> = sqlx::query_scalar(join)
         .bind(other)
         .bind(channel)
         .bind(participant)
+        .bind(other_credential)
         .fetch_one(&mut *transaction)
         .await
         .unwrap();
     assert_eq!(stolen, Some(false));
+    let user_credential = crate::support::stream_credential_in(
+        &mut transaction,
+        user,
+        &format!("{username}@example.test/pam"),
+    )
+    .await;
     let joined: Option<bool> = sqlx::query_scalar(join)
         .bind(user)
         .bind(channel)
         .bind(participant)
+        .bind(user_credential)
         .fetch_one(&mut *transaction)
         .await
         .unwrap();
@@ -474,7 +510,7 @@ async fn mix_pam_hosted_membership_copies_the_participant() {
         .unwrap();
     assert_eq!(kept, 0);
     let intruder: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM northstar_mix_pam_memberships_remove_for_destroy($1,'intruder@example.test')",
+        "SELECT count(*) FROM northstar_mix_pam_memberships_remove_for_destroy($1,'intruder@example.test',NULL)",
     )
     .bind(channel)
     .fetch_one(&mut *transaction)
@@ -507,6 +543,10 @@ async fn mix_pam_concurrent_joins_admit_one_pending_request() {
     setup.commit().await.unwrap();
     let requester = format!("{username}@example.test/phone");
     let channel = "room@remote.example.test";
+    let credential = crate::support::mix_account_credential(&pool, user, &requester)
+        .await
+        .as_str()
+        .to_owned();
 
     let result: anyhow::Result<()> = async {
         let mut holder = pool.begin().await?;
@@ -518,7 +558,8 @@ async fn mix_pam_concurrent_joins_admit_one_pending_request() {
                 channel,
                 "j1",
                 &requester,
-                &[MESSAGES]
+                &[MESSAGES],
+                Some(&credential),
             )
             .await
                 == Some(true)
@@ -529,6 +570,7 @@ async fn mix_pam_concurrent_joins_admit_one_pending_request() {
         let racer_pool = pool.clone();
         let racer_username = username.clone();
         let racer_requester = requester.clone();
+        let racer_credential = credential.clone();
         let racer = tokio::spawn(async move {
             let mut connection = racer_pool.acquire().await.unwrap();
             begin_join(
@@ -539,6 +581,7 @@ async fn mix_pam_concurrent_joins_admit_one_pending_request() {
                 "j2",
                 &racer_requester,
                 &[MESSAGES],
+                Some(&racer_credential),
             )
             .await
         });
@@ -577,17 +620,28 @@ async fn mix_pam_begin_leave_waits_for_the_membership_row_lock() {
     let mut setup = pool.begin().await.unwrap();
     let (user, username) = account(&mut setup).await;
     let (channel, participant, channel_jid) = hosted_channel(&mut setup, &username).await;
+    let setup_credential = crate::support::stream_credential_in(
+        &mut setup,
+        user,
+        &format!("{username}@example.test/pam"),
+    )
+    .await;
     let joined: Option<bool> =
-        sqlx::query_scalar("SELECT northstar_mix_pam_membership_join_local($1,$2,$3)")
+        sqlx::query_scalar("SELECT northstar_mix_pam_membership_join_local($1,$2,$3,$4)")
             .bind(user)
             .bind(channel)
             .bind(participant)
+            .bind(setup_credential)
             .fetch_one(&mut *setup)
             .await
             .unwrap();
     assert_eq!(joined, Some(true));
     setup.commit().await.unwrap();
     let requester = format!("{username}@example.test/phone");
+    let racer_credential = crate::support::mix_account_credential(&pool, user, &requester)
+        .await
+        .as_str()
+        .to_owned();
 
     let result: anyhow::Result<()> = async {
         // The holder locks the row the way a completion does.
@@ -601,12 +655,13 @@ async fn mix_pam_begin_leave_waits_for_the_membership_row_lock() {
         let racer_channel = channel_jid.clone();
         let racer = tokio::spawn(async move {
             sqlx::query_scalar::<_, Option<bool>>(
-                "SELECT northstar_mix_pam_membership_begin_leave($1,$2,$3,'l1','l1',$4)",
+                "SELECT northstar_mix_pam_membership_begin_leave($1,$2,$3,'l1','l1',$4,$5)",
             )
             .bind(user)
             .bind(racer_username)
             .bind(racer_channel)
             .bind(requester)
+            .bind(racer_credential)
             .fetch_one(&racer_pool)
             .await
         });

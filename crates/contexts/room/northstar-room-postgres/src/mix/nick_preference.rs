@@ -10,6 +10,7 @@ pub enum RegisterMixNickOutcome {
     Conflict,
 }
 
+#[allow(clippy::too_many_arguments)]
 pub async fn register_mix_nick(
     effects: &impl crate::effects::RoomEffects,
     pool: &PgPool,
@@ -18,6 +19,7 @@ pub async fn register_mix_nick(
     nick: &str,
     payloads: &dyn MixEventPayloadRenderer,
     federated: Option<&FederatedMixMutation>,
+    actor_credential: Option<&MixActorCredential>,
 ) -> Result<RegisterMixNickOutcome> {
     let service_domain = canonical_service_domain(service_domain)?;
     let actor = canonical_user_bare(actor)?;
@@ -90,10 +92,11 @@ pub async fn register_mix_nick(
     // Migration 0214: the capability repeats both conflict checks under the
     // same actor, nick and channel locks.
     let registered: Option<String> =
-        sqlx::query_scalar("SELECT northstar_mix_registered_nick_put($1,$2,$3)")
+        sqlx::query_scalar("SELECT northstar_mix_registered_nick_put($1,$2,$3,$4)")
             .bind(&service_domain)
             .bind(&actor)
             .bind(&nick)
+            .bind(actor_credential.map(MixActorCredential::as_str))
             .fetch_one(&mut *transaction)
             .await?;
     match registered.as_deref() {
@@ -105,10 +108,11 @@ pub async fn register_mix_nick(
         other => anyhow::bail!("MIX nick registration capability returned {other:?}"),
     }
     for channel in channels {
-        let row = sqlx::query("SELECT * FROM northstar_mix_participant_set_nick($1,$2,$3)")
+        let row = sqlx::query("SELECT * FROM northstar_mix_participant_set_nick($1,$2,$3,$4)")
             .bind(channel.id)
             .bind(&actor)
             .bind(&nick)
+            .bind(actor_credential.map(MixActorCredential::as_str))
             .fetch_optional(&mut *transaction)
             .await?
             .context("MIX nick capability refused its input")?;
@@ -239,6 +243,7 @@ fn incompatible_preference(channel: &MixChannel, preference: &MixParticipantPref
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub async fn update_mix_participant_preference(
     effects: &impl crate::effects::RoomEffects,
     pool: &PgPool,
@@ -247,6 +252,7 @@ pub async fn update_mix_participant_preference(
     preference: &MixParticipantPreference,
     payloads: &dyn MixEventPayloadRenderer,
     federated: Option<&FederatedMixMutation>,
+    actor_credential: Option<&MixActorCredential>,
 ) -> Result<Option<MixParticipantPreferenceUpdateOutcome>> {
     let actor = northstar_room_core::mix::MixRealJid::parse(actor)?;
     validate_mix_participant_preference(preference)?;
@@ -258,6 +264,7 @@ pub async fn update_mix_participant_preference(
         PreferenceUpdate::Replacement(preference),
         payloads,
         federated,
+        actor_credential,
     )
     .await?
     .map(|outcome| MixParticipantPreferenceUpdateOutcome {
@@ -270,6 +277,7 @@ pub async fn update_mix_participant_preference(
     }))
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn apply_preference_patch(
     effects: &impl crate::effects::RoomEffects,
     pool: &PgPool,
@@ -278,6 +286,7 @@ pub(crate) async fn apply_preference_patch(
     patch: PreferencePatch,
     payloads: &dyn MixEventPayloadRenderer,
     federated: Option<&FederatedMixMutation>,
+    actor_credential: Option<&MixActorCredential>,
 ) -> Result<Option<northstar_room_application::mix_service::CommittedPreference>> {
     Ok(apply_preference_update(
         effects,
@@ -287,6 +296,7 @@ pub(crate) async fn apply_preference_patch(
         PreferenceUpdate::Patch(patch),
         payloads,
         federated,
+        actor_credential,
     )
     .await?
     .map(
@@ -308,6 +318,7 @@ struct PreferenceCommit {
     roster_changes: Vec<(CommittedMixRosterDelta, bool)>,
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn apply_preference_update(
     effects: &impl crate::effects::RoomEffects,
     pool: &PgPool,
@@ -316,6 +327,7 @@ async fn apply_preference_update(
     update: PreferenceUpdate<'_>,
     payloads: &dyn MixEventPayloadRenderer,
     federated: Option<&FederatedMixMutation>,
+    actor_credential: Option<&MixActorCredential>,
 ) -> Result<Option<PreferenceCommit>> {
     let (mut transaction, delivery_fence) = begin_mix_delivery_admission(pool).await?;
     guard_federated_mix_mutation_tx(&mut transaction, federated).await?;
@@ -387,16 +399,18 @@ async fn apply_preference_update(
     } else {
         Vec::new()
     };
-    let stored: Option<bool> =
-        sqlx::query_scalar("SELECT northstar_mix_participant_preferences_put($1,$2,$3,$4,$5,$6)")
-            .bind(channel_id)
-            .bind(participant.participant_id)
-            .bind(&preference.jid_visibility)
-            .bind(&preference.private_messages)
-            .bind(&preference.vcard)
-            .bind(preference.share_presence)
-            .fetch_one(&mut *transaction)
-            .await?;
+    let stored: Option<bool> = sqlx::query_scalar(
+        "SELECT northstar_mix_participant_preferences_put($1,$2,$3,$4,$5,$6,$7)",
+    )
+    .bind(channel_id)
+    .bind(participant.participant_id)
+    .bind(&preference.jid_visibility)
+    .bind(&preference.private_messages)
+    .bind(&preference.vcard)
+    .bind(preference.share_presence)
+    .bind(actor_credential.map(MixActorCredential::as_str))
+    .fetch_one(&mut *transaction)
+    .await?;
     anyhow::ensure!(
         stored == Some(true),
         "MIX preference capability refused a checked preference"

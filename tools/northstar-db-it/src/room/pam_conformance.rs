@@ -25,6 +25,7 @@ async fn request(
         max_bytes: if reject_outbox { 1 } else { 1_048_576 },
         max_per_domain: 100,
     };
+    let credential = crate::support::mix_account_credential(pool, user, &requester).await;
     if leave {
         begin_remote_pam_leave(
             &WorkflowRoomEffects,
@@ -40,6 +41,7 @@ async fn request(
                 remote_domain: "mix.remote.test",
                 outbound_stanza: &stanza,
                 policy,
+                actor_credential: Some(&credential),
             },
         )
         .await
@@ -60,6 +62,7 @@ async fn request(
                 remote_domain: "mix.remote.test",
                 outbound_stanza: &stanza,
                 policy,
+                actor_credential: Some(&credential),
             },
         )
         .await
@@ -71,6 +74,7 @@ async fn request(
 async fn pam_join_and_leave_lock_account_and_capacity_before_business_and_roll_back_both_projections(
 ) {
     let pool = crate::support::operation_mutation_pool().await;
+    crate::support::mix_hosted_elsewhere(&pool).await;
     for (ordinal, label, leave, reject_outbox) in [
         (0, "join outbox refusal", false, true),
         (1, "leave outbox refusal", true, true),

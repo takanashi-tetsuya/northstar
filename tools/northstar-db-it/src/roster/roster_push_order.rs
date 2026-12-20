@@ -93,6 +93,9 @@ impl Fixture {
 
 async fn join_annotated_channel(pool: &PgPool, owner: &User) -> (i64, String) {
     crate::support::local_account(pool, "creator@example.test").await;
+    crate::support::hosted_domain(pool, "example.test").await;
+    let credential =
+        crate::support::mix_account_credential(pool, owner.id, "alice@example.test/phone").await;
     let (outcome, _) = mix::create_mix_channel(
         &WorkflowRoomEffects,
         pool,
@@ -102,6 +105,9 @@ async fn join_annotated_channel(pool: &PgPool, owner: &User) -> (i64, String) {
         100,
         &MixPayloads,
         None,
+        crate::support::mix_actor(pool, "creator@example.test")
+            .await
+            .as_ref(),
     )
     .await
     .unwrap();
@@ -127,6 +133,7 @@ async fn join_annotated_channel(pool: &PgPool, owner: &User) -> (i64, String) {
                 invitation: None,
                 preference: None,
                 anonymous_profile: false,
+                actor_credential: Some(credential),
             },
             None,
         )
@@ -246,6 +253,9 @@ async fn bounded_gap_returns_exact_versions_with_proven_get_annotations() {
         snapshot.mix_participants["room@mix.example.test"],
         participant
     );
+    let leave_credential =
+        crate::support::mix_account_credential(pool, fixture.owner.id, "alice@example.test/phone")
+            .await;
     mix::begin_remote_pam_leave(
         &WorkflowRoomEffects,
         pool,
@@ -265,6 +275,7 @@ async fn bounded_gap_returns_exact_versions_with_proven_get_annotations() {
                 max_bytes: 1_048_576,
                 max_per_domain: 100,
             },
+            actor_credential: Some(&leave_credential),
         },
     )
     .await

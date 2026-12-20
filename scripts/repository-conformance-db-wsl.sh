@@ -101,6 +101,9 @@ conformance_tests=(
   room::mix_participant_capabilities::mix_channel_configure_fails_when_a_checked_owner_account_disappears
   room::mix_participant_capabilities::mix_participant_join_waits_for_a_concurrent_join_before_counting
   room::mix_participant_capabilities::mix_nick_changes_wait_for_the_channel_and_nick_locks
+  room::mix_actor_binding::mix_channel_changes_need_a_live_stream_of_the_actor
+  room::mix_actor_binding::mix_participant_changes_need_the_participants_own_stream
+  room::mix_actor_binding::mix_pam_changes_need_the_accounts_own_stream
   room::mix_event_capabilities::mix_event_capabilities_refuse_malformed_foreign_and_unauthorised_changes
   room::mix_event_capabilities::mix_nick_changes_honour_registered_nicks
   room::mix_event_capabilities::mix_event_writes_wait_for_the_channel_and_nick_locks

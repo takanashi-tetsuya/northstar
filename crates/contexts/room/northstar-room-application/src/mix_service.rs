@@ -105,6 +105,7 @@ pub use northstar_room_core::mix::{
     Participant as MixParticipant, Replay as MixBusinessReplay,
     ReplayIdentity as MixReplayIdentity,
 };
+pub use northstar_room_core::MixActorCredential;
 
 // XEP-0369 node identifiers owned by the application boundary.  The repository
 // keeps identically-valued storage constants; protocol code may only name
@@ -283,10 +284,11 @@ impl<R: MixRepository> MixService<R> {
         channel_id: Uuid,
         actor: &str,
         federated: Option<&FederatedMixMutation>,
+        actor_credential: Option<&MixActorCredential>,
     ) -> Result<bool> {
         let _admission = self.delivery_admission_guard().await;
         self.repository
-            .destroy_mix_channel(channel_id, actor, federated)
+            .destroy_mix_channel(channel_id, actor, federated, actor_credential)
             .await
     }
     pub async fn join_mix_channel(
@@ -307,10 +309,18 @@ impl<R: MixRepository> MixService<R> {
         subscribe: &[String],
         unsubscribe: &[String],
         federated: Option<&FederatedMixMutation>,
+        actor_credential: Option<&MixActorCredential>,
     ) -> Result<Option<UpdateSubscriptionsOutcome>> {
         let _admission = self.delivery_admission_guard().await;
         self.repository
-            .update_mix_subscriptions(channel_id, actor, subscribe, unsubscribe, federated)
+            .update_mix_subscriptions(
+                channel_id,
+                actor,
+                subscribe,
+                unsubscribe,
+                federated,
+                actor_credential,
+            )
             .await
     }
     pub async fn set_mix_nick(
@@ -319,10 +329,11 @@ impl<R: MixRepository> MixService<R> {
         actor: &str,
         nick: &str,
         federated: Option<&FederatedMixMutation>,
+        actor_credential: Option<&MixActorCredential>,
     ) -> Result<std::result::Result<MixParticipant, SetNickError>> {
         let _admission = self.delivery_admission_guard().await;
         self.repository
-            .set_mix_nick(channel_id, actor, nick, federated)
+            .set_mix_nick(channel_id, actor, nick, federated, actor_credential)
             .await
     }
     pub async fn leave_mix_channel(
@@ -331,10 +342,11 @@ impl<R: MixRepository> MixService<R> {
         actor: &str,
         pam_user_id: Option<Uuid>,
         federated: Option<&FederatedMixMutation>,
+        actor_credential: Option<&MixActorCredential>,
     ) -> Result<Option<LeaveMixOutcome>> {
         let _admission = self.delivery_admission_guard().await;
         self.repository
-            .leave_mix_channel(channel_id, actor, pam_user_id, federated)
+            .leave_mix_channel(channel_id, actor, pam_user_id, federated, actor_credential)
             .await
     }
     pub async fn store_mix_presence(
@@ -472,10 +484,11 @@ impl<R: MixRepository> MixService<R> {
         actor: &str,
         update: MixInfoUpdate,
         federated: Option<&FederatedMixMutation>,
+        actor_credential: Option<&MixActorCredential>,
     ) -> Result<MixMutationOutcome> {
         let _admission = self.delivery_admission_guard().await;
         self.repository
-            .update_mix_info(channel_id, actor, update, federated)
+            .update_mix_info(channel_id, actor, update, federated, actor_credential)
             .await
     }
 
@@ -486,10 +499,18 @@ impl<R: MixRepository> MixService<R> {
         update: MixConfigUpdate,
         roles: MixRoleUpdate,
         federated: Option<&FederatedMixMutation>,
+        actor_credential: Option<&MixActorCredential>,
     ) -> Result<MixMutationOutcome> {
         let _admission = self.delivery_admission_guard().await;
         self.repository
-            .update_mix_config(channel_id, actor, update, roles, federated)
+            .update_mix_config(
+                channel_id,
+                actor,
+                update,
+                roles,
+                federated,
+                actor_credential,
+            )
             .await
     }
 
@@ -509,10 +530,11 @@ impl<R: MixRepository> MixService<R> {
         actor: &str,
         nick: &str,
         federated: Option<&FederatedMixMutation>,
+        actor_credential: Option<&MixActorCredential>,
     ) -> Result<RegisterMixNickOutcome> {
         let _admission = self.delivery_admission_guard().await;
         self.repository
-            .register_mix_nick(service_domain, actor, nick, federated)
+            .register_mix_nick(service_domain, actor, nick, federated, actor_credential)
             .await
     }
     pub async fn update_mix_participant_preference(
@@ -521,10 +543,17 @@ impl<R: MixRepository> MixService<R> {
         actor: &str,
         preference: &MixParticipantPreference,
         federated: Option<&FederatedMixMutation>,
+        actor_credential: Option<&MixActorCredential>,
     ) -> Result<Option<MixParticipantPreferenceUpdateOutcome>> {
         let _admission = self.delivery_admission_guard().await;
         self.repository
-            .update_mix_participant_preference(channel_id, actor, preference, federated)
+            .update_mix_participant_preference(
+                channel_id,
+                actor,
+                preference,
+                federated,
+                actor_credential,
+            )
             .await
     }
     pub async fn retract_mix_message(

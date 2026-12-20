@@ -23,6 +23,10 @@ struct Fixture {
     owner: PgPool,
     pool: PgPool,
     schema: String,
+    /// The member's stream credential (0245), issued before any test locks
+    /// the member's account row.
+    member_credential:
+        std::sync::Mutex<Option<northstar_room_application::mix_service::MixActorCredential>>,
 }
 
 impl Fixture {
@@ -42,10 +46,12 @@ impl Fixture {
             .connect_with(options)
             .await?;
         crate::support::migrate(&pool).await?;
+        crate::support::hosted_domain(&pool, "preference.test").await;
         Ok(Self {
             owner,
             pool,
             schema,
+            member_credential: std::sync::Mutex::new(None),
         })
     }
 
@@ -82,6 +88,9 @@ impl Fixture {
             100,
             &MixPayloads,
             None,
+            crate::support::mix_actor(&self.pool, "creator@preference.test")
+                .await
+                .as_ref(),
         )
         .await?;
         let mix::CreateChannelOutcome::Created(channel_id) = created else {
@@ -98,6 +107,10 @@ impl Fixture {
         )
         .await?;
         let channel = MixChannelId::new(channel_id);
+        let credential =
+            crate::support::mix_account_credential(&self.pool, user.id, &format!("{MEMBER}/pam"))
+                .await;
+        *self.member_credential.lock().unwrap() = Some(credential.clone());
         let joined = self
             .service()?
             .join_hosted_mix_committed(
@@ -110,6 +123,7 @@ impl Fixture {
                     invitation: None,
                     preference: None,
                     anonymous_profile: false,
+                    actor_credential: Some(credential),
                 },
                 None,
             )
@@ -131,6 +145,7 @@ impl Fixture {
         channel: MixChannelId,
     ) -> Result<tokio::task::JoinHandle<Result<CommittedPreference>>> {
         let service = self.service()?;
+        let credential = self.member_credential.lock().unwrap().clone();
         Ok(tokio::spawn(async move {
             service
                 .update_preference(
@@ -141,6 +156,7 @@ impl Fixture {
                         ..PreferencePatch::default()
                     },
                     None,
+                    credential.as_ref(),
                 )
                 .await?
                 .context("preference write was refused")
@@ -249,13 +265,21 @@ async fn candidate_quiesces_during_preference_write(delete: bool) -> Result<()> 
         }
         lock.commit().await?;
 
-        let committed = preference.await??;
-        assert!(!committed.preference.share_presence);
-        assert!(committed.roster_changes.is_empty());
-        let stored = mix::mix_participant_preference(&fixture.pool, channel.as_uuid(), MEMBER)
+        // The member's stream belonged to the account that was disabled or
+        // deleted while the write waited, so its credential no longer proves
+        // the participant (0245) and the whole write is refused.
+        let refused = preference
             .await?
-            .context("participant preference was not committed")?;
-        assert!(!stored.share_presence);
+            .expect_err("a quiesced account's write must be refused");
+        assert_eq!(
+            refused
+                .downcast_ref::<sqlx::Error>()
+                .and_then(|error| error.as_database_error())
+                .and_then(|error| error.code())
+                .as_deref(),
+            Some("42501"),
+            "{refused:#}"
+        );
         let item = roster::roster_item(&fixture.pool, user, CHANNEL).await?;
         if delete {
             assert!(item.is_none());
@@ -263,14 +287,14 @@ async fn candidate_quiesces_during_preference_write(delete: bool) -> Result<()> 
                 .await?
                 .is_none());
         } else {
-            assert_eq!(
-                item.context("disabled user's roster item was removed")?.2,
-                "none"
+            let stored = mix::mix_participant_preference(&fixture.pool, channel.as_uuid(), MEMBER)
+                .await?
+                .context("participant preference disappeared")?;
+            assert!(
+                stored.share_presence,
+                "the refused write changed the preference"
             );
-            assert_eq!(
-                roster::get_roster_version(&fixture.pool, user).await?,
-                joined.version + 1
-            );
+            assert!(item.is_some(), "disabled user's roster item was removed");
         }
         Ok(())
     }

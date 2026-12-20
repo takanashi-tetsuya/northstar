@@ -21,7 +21,8 @@ async fn channel_archive_identity_is_rendered_once_by_locked_admission() {
             "bob@local.test",
             "bob@local.test/phone",
             raw,
-            Some(&observer)
+            Some(&observer),
+            None
         )
         .await
         .unwrap()

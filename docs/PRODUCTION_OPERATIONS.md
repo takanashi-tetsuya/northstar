@@ -1752,6 +1752,15 @@ A PubSub change by an actor of the hosted domain, and every PEP change, then
 needs that actor's own live stream; the hosted domain is the one `0243`
 records, and without it every PubSub change is refused.
 
+[Migration `0245`](../migrations/0245_mix_actor_stream_binding.sql) does the
+same for 18 MIX capabilities: channel creation, information, configuration,
+destruction, access lists, invitations, joins, leaves, nicknames, registered
+nicknames, preferences, subscriptions, retractions and MIX-PAM membership. Run
+exact grant reconciliation right after it. An older node calls the dropped
+signatures, so its MIX changes fail with `42883`; upgrade every node together.
+Federated MIX requests carry no credential and keep working for actors of
+other domains; without a recorded hosted domain every MIX change is refused.
+
 The runtime sends API session bearers to PostgreSQL as statement parameters
 (migrations `0236`–`0238`). PostgreSQL does not log parameters unless statement
 logging is on, but `log_min_duration_statement`,

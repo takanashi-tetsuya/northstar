@@ -964,6 +964,7 @@ async fn all_producers_wait_before_repository() {
         }),
         preference: Some(MixParticipantPreference::default()),
         anonymous_profile: true,
+        actor_credential: None,
     };
     let subscribe = vec![NODE_INFO.to_owned()];
     let unsubscribe = vec![NODE_PRESENCE.to_owned()];
@@ -1000,6 +1001,7 @@ async fn all_producers_wait_before_repository() {
         operation: MixAccessEntryOperation::Publish {
             reason: Some("reason"),
         },
+        actor_credential: None,
     };
     let preference = MixParticipantPreference {
         jid_visibility: "visible".into(),
@@ -1009,6 +1011,7 @@ async fn all_producers_wait_before_repository() {
     };
     let target = Uuid::from_u128(203);
     let retraction = Uuid::from_u128(204);
+    let no_credential: Option<&crate::mix_service::MixActorCredential> = None;
     let mut cases: Vec<(&str, String, BoxFuture<'_, Result<()>>)> = Vec::new();
     macro_rules! case {
         ($label:literal, $method:ident($($argument:expr),*)) => {
@@ -1018,7 +1021,7 @@ async fn all_producers_wait_before_repository() {
     }
     case!(
         "destroy channel",
-        destroy_mix_channel(channel_id, actor, context)
+        destroy_mix_channel(channel_id, actor, context, no_credential)
     );
     case!(
         "join channel",
@@ -1026,15 +1029,28 @@ async fn all_producers_wait_before_repository() {
     );
     case!(
         "subscriptions",
-        update_mix_subscriptions(channel_id, actor, &subscribe, &unsubscribe, context)
+        update_mix_subscriptions(
+            channel_id,
+            actor,
+            &subscribe,
+            &unsubscribe,
+            context,
+            no_credential
+        )
     );
     case!(
         "set nick",
-        set_mix_nick(channel_id, actor, "NewNick", context)
+        set_mix_nick(channel_id, actor, "NewNick", context, no_credential)
     );
     case!(
         "leave channel",
-        leave_mix_channel(channel_id, actor, Some(Uuid::from_u128(202)), context)
+        leave_mix_channel(
+            channel_id,
+            actor,
+            Some(Uuid::from_u128(202)),
+            context,
+            no_credential
+        )
     );
     case!(
         "store presence",
@@ -1096,20 +1112,33 @@ async fn all_producers_wait_before_repository() {
     );
     case!(
         "update info",
-        update_mix_info(channel_id, actor, info.clone(), context)
+        update_mix_info(channel_id, actor, info.clone(), context, no_credential)
     );
     case!(
         "update config",
-        update_mix_config(channel_id, actor, config.clone(), roles.clone(), context)
+        update_mix_config(
+            channel_id,
+            actor,
+            config.clone(),
+            roles.clone(),
+            context,
+            no_credential
+        )
     );
     case!("access entry", set_mix_access_entry(access, context));
     case!(
         "register nick",
-        register_mix_nick("mix.local.test", actor, "RegisteredNick", context)
+        register_mix_nick(
+            "mix.local.test",
+            actor,
+            "RegisteredNick",
+            context,
+            no_credential
+        )
     );
     case!(
         "participant preference",
-        update_mix_participant_preference(channel_id, actor, &preference, context)
+        update_mix_participant_preference(channel_id, actor, &preference, context, no_credential)
     );
     cases.push((
         "retract message",
@@ -1138,6 +1167,7 @@ async fn all_producers_wait_before_repository() {
                     identity: None,
                     publisher_identity: &foreground::fixture::publisher_identity(),
                     visible_jid: Some(actor),
+                    actor_credential: None,
                 })
                 .await
                 .map(|_| ())
@@ -1191,6 +1221,7 @@ async fn pam_public_methods_wait_before_repository() {
         remote_domain: "mix.remote.test".into(),
         outbound_stanza: "<iq id='remote-join'/>".into(),
         policy: S2sOutboxPolicy::new(30, 40, 500, 20),
+        actor_credential: None,
     };
     let leave = BeginRemotePamLeave {
         user_id: join.user_id,
@@ -1203,6 +1234,7 @@ async fn pam_public_methods_wait_before_repository() {
         remote_domain: join.remote_domain.clone(),
         outbound_stanza: "<iq id='remote-leave'/>".into(),
         policy: join.policy,
+        actor_credential: None,
     };
     let held = original.pam_capacity_admission_guard().await;
     let mut cancelled = Box::pin(service.begin_remote_pam_join(join.clone()));

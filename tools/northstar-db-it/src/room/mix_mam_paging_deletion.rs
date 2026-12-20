@@ -14,6 +14,7 @@ async fn create_fixture() -> (PgPool, Uuid) {
         .await
         .unwrap();
     crate::support::migrate(&pool).await.unwrap();
+    crate::support::mix_hosted_elsewhere(&pool).await;
 
     let suffix = Uuid::new_v4().simple().to_string();
     let owner = format!("owner-{suffix}@example.test");
@@ -27,6 +28,7 @@ async fn create_fixture() -> (PgPool, Uuid) {
         &owner,
         100,
         &northstar_room_application::mix_service::MixPayloads,
+        None,
         None,
     )
     .await
@@ -226,7 +228,7 @@ async fn mix_mam_count_pruning_uses_storage_uuid_for_timestamp_ties() {
     .unwrap();
     let mut tx = pool.begin().await.unwrap();
     sqlx::query(
-        "SELECT outcome FROM northstar_mix_participant_join($1,$2,'pruner','default','allow','block',TRUE,FALSE,ARRAY[]::text[])",
+        "SELECT outcome FROM northstar_mix_participant_join($1,$2,'pruner','default','allow','block',TRUE,FALSE,ARRAY[]::text[],NULL)",
     )
     .bind(channel)
     .bind(&owner)

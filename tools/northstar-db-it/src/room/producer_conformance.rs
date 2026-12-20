@@ -21,7 +21,7 @@ async fn producer(pool: &PgPool, label: &str) -> anyhow::Result<()> {
     let payloads = MixPayloads;
     match label {
         "destroy" => {
-            destroy_mix_channel(&effects, pool, CHANNEL, ACTOR, &payloads, None).await?;
+            destroy_mix_channel(&effects, pool, CHANNEL, ACTOR, &payloads, None, None).await?;
         }
         "join" => {
             join_mix_channel(
@@ -36,6 +36,7 @@ async fn producer(pool: &PgPool, label: &str) -> anyhow::Result<()> {
                     invitation: None,
                     preference: None,
                     anonymous_profile: false,
+                    actor_credential: None,
                 },
                 &payloads,
                 None,
@@ -54,15 +55,27 @@ async fn producer(pool: &PgPool, label: &str) -> anyhow::Result<()> {
             .await?;
         }
         "subscriptions" => {
-            update_mix_subscriptions(&effects, pool, CHANNEL, ACTOR, &[], &[], &payloads, None)
-                .await?;
+            update_mix_subscriptions(
+                &effects,
+                pool,
+                CHANNEL,
+                ACTOR,
+                &[],
+                &[],
+                &payloads,
+                None,
+                None,
+            )
+            .await?;
         }
         "nickname" => {
-            let _ =
-                set_mix_nick(&effects, pool, CHANNEL, ACTOR, "Producer", &payloads, None).await?;
+            let _ = set_mix_nick(
+                &effects, pool, CHANNEL, ACTOR, "Producer", &payloads, None, None,
+            )
+            .await?;
         }
         "leave" => {
-            leave_mix_channel(&effects, pool, CHANNEL, ACTOR, None, &payloads, None).await?;
+            leave_mix_channel(&effects, pool, CHANNEL, ACTOR, None, &payloads, None, None).await?;
         }
         "presence wrapper" => {
             store_mix_presence(
@@ -175,6 +188,7 @@ async fn producer(pool: &PgPool, label: &str) -> anyhow::Result<()> {
                 },
                 &payloads,
                 None,
+                None,
             )
             .await?;
         }
@@ -204,6 +218,7 @@ async fn producer(pool: &PgPool, label: &str) -> anyhow::Result<()> {
                 },
                 &payloads,
                 None,
+                None,
             )
             .await?;
         }
@@ -217,6 +232,7 @@ async fn producer(pool: &PgPool, label: &str) -> anyhow::Result<()> {
                     pattern: "other@remote.test",
                     list: MixAccessList::Allowed,
                     operation: MixAccessEntryOperation::Publish { reason: None },
+                    actor_credential: None,
                 },
                 &payloads,
                 None,
@@ -232,6 +248,7 @@ async fn producer(pool: &PgPool, label: &str) -> anyhow::Result<()> {
                 "Producer",
                 &payloads,
                 None,
+                None,
             )
             .await?;
         }
@@ -243,6 +260,7 @@ async fn producer(pool: &PgPool, label: &str) -> anyhow::Result<()> {
                 ACTOR,
                 &MixParticipantPreference::default(),
                 &payloads,
+                None,
                 None,
             )
             .await?;
@@ -261,6 +279,7 @@ async fn producer(pool: &PgPool, label: &str) -> anyhow::Result<()> {
                 None,
                 &WorkflowRoomEffects,
                 &payloads,
+                None,
             )
             .await?;
         }
@@ -276,6 +295,7 @@ async fn producer(pool: &PgPool, label: &str) -> anyhow::Result<()> {
 #[ignore = "requires the ordinary-role random schema and TEST_DATABASE_URL"]
 async fn producers_and_wrappers_take_the_delivery_fence_before_business_rows() {
     let pool = crate::support::operation_mutation_pool().await;
+    crate::support::mix_hosted_elsewhere(&pool).await;
     sqlx::query("INSERT INTO mix_channels(id,service_domain,localpart,creator_jid,access_model) VALUES($1,'mix.example.test','producer-fence','owner@remote.test','allowlist')")
         .bind(CHANNEL).execute(&pool).await.unwrap();
     for label in [
@@ -357,6 +377,7 @@ async fn producers_and_wrappers_take_the_delivery_fence_before_business_rows() {
 #[ignore = "requires the ordinary-role random schema and TEST_DATABASE_URL"]
 async fn committed_reconciliation_survives_a_refused_message_producer() {
     let pool = crate::support::operation_mutation_pool().await;
+    crate::support::mix_hosted_elsewhere(&pool).await;
     let channel = Uuid::from_u128(0x573_1902);
     sqlx::query("INSERT INTO mix_channels(id,service_domain,localpart,creator_jid) VALUES($1,'mix.example.test','reconcile-producer','owner@remote.test')")
         .bind(channel).execute(&pool).await.unwrap();
@@ -418,6 +439,7 @@ async fn committed_reconciliation_survives_a_refused_message_producer() {
 #[ignore = "requires the ordinary-role random schema and TEST_DATABASE_URL"]
 async fn wrappers_preserve_original_presence_and_message_projections_after_the_fence() {
     let pool = crate::support::operation_mutation_pool().await;
+    crate::support::mix_hosted_elsewhere(&pool).await;
     for (label, localpart) in [
         ("presence wrapper", "wrapper-presence"),
         ("presence absent wrapper", "wrapper-absent"),
@@ -431,6 +453,7 @@ async fn wrappers_preserve_original_presence_and_message_projections_after_the_f
             ACTOR,
             100,
             &MixPayloads,
+            None,
             None,
         )
         .await
@@ -451,6 +474,7 @@ async fn wrappers_preserve_original_presence_and_message_projections_after_the_f
                 invitation: None,
                 preference: None,
                 anonymous_profile: false,
+                actor_credential: None,
             },
             &MixPayloads,
             None,

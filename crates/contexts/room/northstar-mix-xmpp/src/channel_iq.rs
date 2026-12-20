@@ -27,6 +27,7 @@ pub async fn handle_channel_iq(
     addressed: &str,
     reply_to: &str,
     federated: Option<&FederatedMixMutation>,
+    actor_credential: Option<&MixActorCredential>,
 ) -> Result<String> {
     let mix_domain = local_mix_domain(state.local_domain());
     let target = match CanonicalJid::parse_bare(addressed) {
@@ -54,6 +55,7 @@ pub async fn handle_channel_iq(
                     actor_bare,
                     reply_to,
                     federated,
+                    actor_credential,
                 )
                 .await
             }
@@ -66,6 +68,7 @@ pub async fn handle_channel_iq(
                     actor_bare,
                     reply_to,
                     federated,
+                    actor_credential,
                 )
                 .await
             }
@@ -90,7 +93,7 @@ pub async fn handle_channel_iq(
                     .unwrap_or_else(|| Uuid::new_v4().to_string());
                 match state
                     .mix_service()
-                    .register_mix_nick(&mix_domain, actor_bare, &nick, federated)
+                    .register_mix_nick(&mix_domain, actor_bare, &nick, federated, actor_credential)
                     .await?
                 {
                     RegisterMixNickOutcome::Registered { nick: assigned } => {
@@ -151,17 +154,39 @@ pub async fn handle_channel_iq(
     match &request.operation {
         IqOperation::Join(join) if request.kind == "set" => {
             membership::join_channel(
-                state, request, &channel, actor_bare, reply_to, join, federated,
+                state,
+                request,
+                &channel,
+                actor_bare,
+                reply_to,
+                join,
+                federated,
+                actor_credential,
             )
             .await
         }
         IqOperation::Leave if request.kind == "set" => {
-            membership::leave_channel(state, request, &channel, actor_bare, reply_to, federated)
-                .await
+            membership::leave_channel(
+                state,
+                request,
+                &channel,
+                actor_bare,
+                reply_to,
+                federated,
+                actor_credential,
+            )
+            .await
         }
         IqOperation::SetNick(nick) if request.kind == "set" => {
             membership::set_nick(
-                state, request, &channel, actor_bare, reply_to, nick, federated,
+                state,
+                request,
+                &channel,
+                actor_bare,
+                reply_to,
+                nick,
+                federated,
+                actor_credential,
             )
             .await
         }
@@ -178,6 +203,7 @@ pub async fn handle_channel_iq(
                 subscribe,
                 unsubscribe,
                 federated,
+                actor_credential,
             )
             .await
         }
@@ -203,6 +229,7 @@ pub async fn handle_channel_iq(
                 fields,
                 payloads,
                 federated,
+                actor_credential,
             )
             .await
         }
@@ -218,6 +245,7 @@ pub async fn handle_channel_iq(
                     item_ids,
                     federated,
                 },
+                actor_credential,
             )
             .await
         }
@@ -241,7 +269,14 @@ pub async fn handle_channel_iq(
         }
         IqOperation::UserPreferenceSet(fields) if request.kind == "set" => {
             preference::set_user_preference(
-                state, request, &channel, actor_bare, reply_to, fields, federated,
+                state,
+                request,
+                &channel,
+                actor_bare,
+                reply_to,
+                fields,
+                federated,
+                actor_credential,
             )
             .await
         }
@@ -249,7 +284,14 @@ pub async fn handle_channel_iq(
             invitee: Some(invitee),
         } => {
             invitation::invite(
-                state, request, &channel, actor_bare, reply_to, invitee, federated,
+                state,
+                request,
+                &channel,
+                actor_bare,
+                reply_to,
+                invitee,
+                federated,
+                actor_credential,
             )
             .await
         }

@@ -10,7 +10,9 @@ use uuid::Uuid;
 const MESSAGES: &str = "urn:xmpp:mix:nodes:messages";
 
 async fn isolated_pool() -> PgPool {
-    crate::support::operation_mutation_pool().await
+    let pool = crate::support::operation_mutation_pool().await;
+    crate::support::mix_hosted_elsewhere(&pool).await;
+    pool
 }
 
 /// A local account, inserted by the fixture owner.
@@ -183,13 +185,15 @@ async fn mix_pam_operation_finishes_only_after_its_membership_resolves() {
     let mut transaction = pool.begin().await.unwrap();
     let (user, username) = account(&mut transaction).await;
     let requester = format!("{username}@example.test/phone");
+    let credential = crate::support::stream_credential_in(&mut transaction, user, &requester).await;
     let joined: Option<bool> = sqlx::query_scalar(
-        "SELECT northstar_mix_pam_membership_begin_join($1,$2,'room@remote.example.test','nick','f1','f1',$3,$4)",
+        "SELECT northstar_mix_pam_membership_begin_join($1,$2,'room@remote.example.test','nick','f1','f1',$3,$4,$5)",
     )
     .bind(user)
     .bind(&username)
     .bind(&requester)
     .bind(vec![MESSAGES])
+    .bind(credential)
     .fetch_one(&mut *transaction)
     .await
     .unwrap();

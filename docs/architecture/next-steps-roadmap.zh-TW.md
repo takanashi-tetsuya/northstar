@@ -80,7 +80,8 @@
   以 migration 0241 讓 API 操作日誌的入列與取消要求管理員自己的 bearer，工作器只讀到證明過的 actor（5.84）。S89
   以 migration 0242 讓註冊消費 `northstar_auth` 登入的註冊授權，邀請要求與每小時上限改由只有該登入能改的資料庫政策決定（5.85）。S90
   以 migration 0243 讓 C2S 的 MUC 變更要求同一交易內以串流憑證證明的 actor，本機網域改由 migrator 記錄（5.86）。S91
-  以 migration 0244 讓 PEP 與 PubSub 的變更要求 actor 自己的串流憑證（5.87）。
+  以 migration 0244 讓 PEP 與 PubSub 的變更要求 actor 自己的串流憑證（5.87）。S92 以 migration 0245
+  讓 MIX 頻道、參與者與 MIX-PAM 的變更要求 actor 自己的串流憑證（5.88）。
 - 語義退出：C1（PubSub/PEP）16 項發現全部關閉（S44 的 8 項、S46 的 8 項），C2（Archive/MAM）15 項
   全部關閉：S45 修正 10 項、C2-12（良性競態）以測試固定並維持現狀，S47 依使用者的產品決策實作其餘 4 項（C2-08、09、10、
   13）。聯邦 MUC MAM 統一格式的對端互通證據留在 K 的 `EXT-FEDERATION`。D 從 room 開始：S48 審計 C3（MUC）與 C4
@@ -94,7 +95,7 @@
   只寫入文件），abuse 與 operations 完成，5.4 的上下文審計全部完成。
 - workspace 測試 4,599 個（S79–S86），其中 862 個是 ignored 測試，需要 PostgreSQL、Redis 或其他專用環境，
   由 CI 的專用腳本執行（其中 723 個在 `northstar-db-it`，包括 6 個不在 CI 執行的按需量測情境）。
-- Cargo.lock 485 個套件；migration 到 `0244`；`cargo audit` 忽略 RUSTSEC-2026-0459（SQLx 的 `libsqlite3-sys` 升到 ≥ 0.39
+- Cargo.lock 485 個套件；migration 到 `0245`；`cargo audit` 忽略 RUSTSEC-2026-0459（SQLx 的 `libsqlite3-sys` 升到 ≥ 0.39
   前保留）、RUSTSEC-2026-0543 與 RUSTSEC-2026-0542（`object_store` 經 chrono／humantime 引入，`cargo deny` 有相同例外）。
 
 ## 3. 已完成的任務（S0–S91）
@@ -158,6 +159,7 @@
 | S89 | 註冊的授權與政策（migration 0242）：新增只有 `northstar_auth` 能改的 `registration_policy`（邀請要求、每小時上限）與 `registration` 授權用途，`northstar_user_register` 不再收政策參數、改收邀請原文並在寫入前消費綁定帳號 id、名稱與驗證值摘要的一次性授權 | 5.85 |
 | S90 | C2S MUC actor 綁定串流憑證（migration 0243）：先推送 [認證授權設計](auth-authority.zh-TW.md) 第 11 章（盤點、叢集、遠端 actor、鎖與效能的判定）；0243 新增 migrator 記錄的本機網域與只存在於單一交易的 `muc_transaction_authorities`，runtime 以 `northstar_muc_actor_authorize` 帶串流憑證證明 actor，0202–0204 的 20 個 MUC 變更與鎖輔助函式依證明的 actor 的 affiliation 與角色判斷 XEP-0045 的最低權限，0240 的兩個輔助函式改為 `FOR KEY SHARE` | 5.86 |
 | S91 | C2S PEP 與 PubSub actor 綁定串流憑證（migration 0244）：24 個 PEP 與 PubSub 變更 capability 移除舊簽章、加上尾端的串流憑證參數，PEP 擁有者與本地訂閱者以帳號證明、本機網域的 PubSub actor 以 bare JID 證明，其他網域的 actor 不得帶憑證；0206 以 localpart 綁定訂閱的缺口一併關閉 | 5.87 |
+| S92 | C2S MIX actor 綁定串流憑證（migration 0245）：18 個 MIX 頻道、參與者、撤回與 MIX-PAM 變更 capability 移除舊簽章、加上尾端的串流憑證參數，本機網域的 actor 以 bare JID 證明、以 UUID 指定的參與者以自己的 JID 證明、MIX-PAM 以帳號與 requester 的 bare JID 證明，其他網域的 actor 不得帶憑證；0214 加入不檢查本地帳號、0233 只比對 localpart 的缺口一併關閉 | 5.88 |
 
 ## 4. 待辦總表
 
@@ -385,9 +387,10 @@ S88（5.84）完成 API 操作日誌的 actor 綁定（WP-978）：工作器 cap
 S89（5.85）完成註冊的授權與政策（WP-978）：migration 0242 讓 `northstar_user_register` 以只有 `northstar_auth` 能改的 `registration_policy` 決定邀請要求與每小時上限、改收邀請原文並在資料庫內雜湊，寫入帳號前消費 auth 登入發出、綁定帳號 id、使用者名稱與驗證值摘要的一次性授權；節點啟動時經 auth 連線池套用設定。C2S 的其他操作的 actor 仍由呼叫端提供，見 `ARCH-DB-ROLE`。
 S90（5.86）完成 C2S MUC actor 綁定串流憑證（WP-979）：盤點發現 MUC 變更函式本來不帶 actor、授權全在 Rust，而「actor 是否本地」由 runtime 傳入的網域決定。migration 0243 讓本機網域由 migrator 記錄，runtime 在 MUC 交易一開始以串流憑證證明 actor，資料庫依該 actor 的持久 affiliation 與存活角色決定能否變更 affiliation、設定、主題、角色、撤回與銷毀，拒絕時中止整個交易；生命週期的系統動作與管理員的銷毀意圖由資料庫自己核對後記錄授權。PEP、PubSub、MIX 與檢舉建立的 actor 仍由呼叫端提供，見 `ARCH-DB-ROLE`。
 S91（5.87）完成 C2S PEP 與 PubSub actor 綁定串流憑證（WP-980）：PEP 與 PubSub 的變更函式本來就帶 actor，所以 migration 0244 直接換簽章，在函式內核對 actor 自己的串流憑證：PEP 證明擁有者或本地訂閱者的帳號（訂閱還要 bare JID 相符），PubSub 證明本機網域的 bare JID，其他網域的 actor 不得帶憑證，拒絕時中止整個交易；0206 的 PEP 刪除、清空與撤回本來不檢查擁有者，以及以 localpart 綁定訂閱的缺口一併關閉。MIX 與檢舉建立的 actor 仍由呼叫端提供，見 `ARCH-DB-ROLE`。
+S92（5.88）完成 C2S MIX actor 綁定串流憑證（WP-981）：migration 0245 讓 MIX 的頻道、存取清單、邀請、參與者、暱稱、偏好、訂閱、撤回與 MIX-PAM 變更在函式內核對 actor 自己的串流憑證：本機網域的 JID 要該 bare JID 的串流，只帶參與者 UUID 的變更以參與者自己的 JID 核對，MIX-PAM 以帳號與 requester 的 bare JID 核對，其他網域的 actor 不得帶憑證；C2S 只在 `set` IQ 與撤回時取憑證，一般訊息不經過。檢舉與申訴建立的帳號仍由呼叫端提供，見 `ARCH-DB-ROLE`。
 
 下一步（2026-12-16 範圍調整）：PubSub 核心兩片已完成；事件 outbox 5 張表、`s2s_outbox` 與 `s2s_outbox_enqueue_generation` 由名冊任務處理，
-叢集金鑰部署與節點實例（含歷史表）、`deployment_capacity_*` 4 張與 `admin_runtime_settings` 由治理任務處理；MIX 其餘的表、名冊／presence／封鎖／隱私、abuse／稽核與治理／API 冪等由並行任務處理。評估時列入候選工作：管理員專屬 capability 綁定 REST 管理員的 API session bearer（比照 0174 的 digest 驗證），並以 FOR KEY SHARE 鎖住 actor 列（2026-12-20：表的分權已在 S82 完成，REST 的 bearer 綁定已在 S84–S86 完成，認證材料的發出與 XEP-0133 已在 S87 綁定；下一個候選是以串流憑證綁定 C2S 其他操作與工作器的 actor；S88 完成工作器，S90 完成 C2S 的 MUC，S91 完成 PEP 與 PubSub，MIX 與檢舉依認證授權設計 11.10 進行）。每片最多約
+叢集金鑰部署與節點實例（含歷史表）、`deployment_capacity_*` 4 張與 `admin_runtime_settings` 由治理任務處理；MIX 其餘的表、名冊／presence／封鎖／隱私、abuse／稽核與治理／API 冪等由並行任務處理。評估時列入候選工作：管理員專屬 capability 綁定 REST 管理員的 API session bearer（比照 0174 的 digest 驗證），並以 FOR KEY SHARE 鎖住 actor 列（2026-12-20：表的分權已在 S82 完成，REST 的 bearer 綁定已在 S84–S86 完成，認證材料的發出與 XEP-0133 已在 S87 綁定；下一個候選是以串流憑證綁定 C2S 其他操作與工作器的 actor；S88 完成工作器，S90 完成 C2S 的 MUC，S91 完成 PEP 與 PubSub，S92 完成 MIX，檢舉依認證授權設計 11.10 進行）。每片最多約
 10 張表、一個 migration，CI 全綠後才開始下一片。
 
 ### 5.8 H：叢集與投影（`ARCH-CLU`、`ARCH-CLU-DEGRADE`、`ARCH-CLU-VOLATILE`）

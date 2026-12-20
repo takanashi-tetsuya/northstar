@@ -65,6 +65,7 @@ impl MixRepository for MixStore {
         _creator_jid: &str,
         _max_channels_per_owner: i64,
         _federated: Option<&FederatedMixMutation>,
+        _actor_credential: Option<&northstar_room_application::mix_service::MixActorCredential>,
     ) -> Result<(CreateChannelOutcome, String)> {
         panic!("unexpected port call: create_mix_channel")
     }
@@ -110,6 +111,7 @@ impl MixRepository for MixStore {
         _channel_id: Uuid,
         _actor: &str,
         _federated: Option<&FederatedMixMutation>,
+        _actor_credential: Option<&northstar_room_application::mix_service::MixActorCredential>,
     ) -> Result<bool> {
         panic!("unexpected port call: destroy_mix_channel")
     }
@@ -141,6 +143,7 @@ impl MixRepository for MixStore {
         _subscribe: &[String],
         _unsubscribe: &[String],
         _federated: Option<&FederatedMixMutation>,
+        _actor_credential: Option<&northstar_room_application::mix_service::MixActorCredential>,
     ) -> Result<Option<UpdateSubscriptionsOutcome>> {
         panic!("unexpected port call: update_mix_subscriptions")
     }
@@ -152,6 +155,7 @@ impl MixRepository for MixStore {
         _actor: &str,
         _nick: &str,
         _federated: Option<&FederatedMixMutation>,
+        _actor_credential: Option<&northstar_room_application::mix_service::MixActorCredential>,
     ) -> Result<std::result::Result<MixParticipant, SetNickError>> {
         panic!("unexpected port call: set_mix_nick")
     }
@@ -163,6 +167,7 @@ impl MixRepository for MixStore {
         _actor: &str,
         _pam_user_id: Option<Uuid>,
         _federated: Option<&FederatedMixMutation>,
+        _actor_credential: Option<&northstar_room_application::mix_service::MixActorCredential>,
     ) -> Result<Option<LeaveMixOutcome>> {
         panic!("unexpected port call: leave_mix_channel")
     }
@@ -295,6 +300,7 @@ impl MixRepository for MixStore {
         _actor: &str,
         _update: MixInfoUpdate,
         _federated: Option<&FederatedMixMutation>,
+        _actor_credential: Option<&northstar_room_application::mix_service::MixActorCredential>,
     ) -> Result<MixMutationOutcome> {
         panic!("unexpected port call: update_mix_info")
     }
@@ -307,6 +313,7 @@ impl MixRepository for MixStore {
         _update: MixConfigUpdate,
         _roles: MixRoleUpdate,
         _federated: Option<&FederatedMixMutation>,
+        _actor_credential: Option<&northstar_room_application::mix_service::MixActorCredential>,
     ) -> Result<MixMutationOutcome> {
         panic!("unexpected port call: update_mix_config")
     }
@@ -327,6 +334,7 @@ impl MixRepository for MixStore {
         _actor: &str,
         _nick: &str,
         _federated: Option<&FederatedMixMutation>,
+        _actor_credential: Option<&northstar_room_application::mix_service::MixActorCredential>,
     ) -> Result<RegisterMixNickOutcome> {
         panic!("unexpected port call: register_mix_nick")
     }
@@ -347,6 +355,7 @@ impl MixRepository for MixStore {
         _actor: &str,
         _preference: &MixParticipantPreference,
         _federated: Option<&FederatedMixMutation>,
+        _actor_credential: Option<&northstar_room_application::mix_service::MixActorCredential>,
     ) -> Result<Option<MixParticipantPreferenceUpdateOutcome>> {
         panic!("unexpected port call: update_mix_participant_preference")
     }
@@ -370,6 +379,7 @@ impl MixRepository for MixStore {
         _token: &str,
         _lifetime: northstar_time::Duration,
         _federated: Option<&FederatedMixMutation>,
+        _actor_credential: Option<&northstar_room_application::mix_service::MixActorCredential>,
     ) -> Result<bool> {
         panic!("unexpected port call: issue_mix_invitation")
     }

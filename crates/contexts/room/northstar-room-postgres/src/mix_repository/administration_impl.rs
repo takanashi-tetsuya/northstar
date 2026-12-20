@@ -7,6 +7,7 @@ impl<E: RoomEffects> MixAdministrationRepository for PostgresMixRepository<E> {
         actor: &MixRealJid,
         patch: PreferencePatch,
         federated: Option<&FederatedMixMutation>,
+        actor_credential: Option<&MixActorCredential>,
     ) -> Result<Option<CommittedPreference>> {
         crate::mix::apply_preference_patch(
             &self.effects,
@@ -16,6 +17,7 @@ impl<E: RoomEffects> MixAdministrationRepository for PostgresMixRepository<E> {
             patch,
             &MixPayloads,
             federated,
+            actor_credential,
         )
         .await
     }
@@ -27,6 +29,7 @@ impl<E: RoomEffects> MixAdministrationRepository for PostgresMixRepository<E> {
         patch: InfoPatch,
         item_id: String,
         federated: Option<&FederatedMixMutation>,
+        actor_credential: Option<&MixActorCredential>,
     ) -> Result<MixMutationOutcome> {
         Ok(map_outcome(
             crate::mix::apply_info_patch(
@@ -38,6 +41,7 @@ impl<E: RoomEffects> MixAdministrationRepository for PostgresMixRepository<E> {
                 &item_id,
                 &MixPayloads,
                 federated,
+                actor_credential,
             )
             .await?,
         ))
@@ -50,6 +54,7 @@ impl<E: RoomEffects> MixAdministrationRepository for PostgresMixRepository<E> {
         patch: ConfigPatch,
         item_id: String,
         federated: Option<&FederatedMixMutation>,
+        actor_credential: Option<&MixActorCredential>,
     ) -> Result<MixMutationOutcome> {
         Ok(map_outcome(
             crate::mix::apply_config_patch(
@@ -61,6 +66,7 @@ impl<E: RoomEffects> MixAdministrationRepository for PostgresMixRepository<E> {
                 &item_id,
                 &MixPayloads,
                 federated,
+                actor_credential,
             )
             .await?,
         ))

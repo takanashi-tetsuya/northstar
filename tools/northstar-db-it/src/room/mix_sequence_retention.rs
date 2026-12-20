@@ -29,6 +29,7 @@ async fn install_capability_copy(
     signature: &str,
 ) -> Result<()> {
     crate::support::migrate(owner).await?;
+    crate::support::mix_hosted_elsewhere(owner).await;
     let (definition, home): (String, String) = sqlx::query_as(
         "SELECT pg_get_functiondef(format('%I.%s',current_schema(),$1)::regprocedure),
                 quote_ident(current_schema())",
@@ -257,6 +258,7 @@ async fn empty_delivery_claim_avoids_the_event_lock_and_recovers_after_insert() 
     let pool = fixture_pool(&url, &schema, "northstar-empty-claim-test").await?;
     let result: Result<()> = async {
         crate::support::migrate(&pool).await?;
+        crate::support::mix_hosted_elsewhere(&pool).await;
         let mut busy_event = pool.begin().await?;
         sqlx::query("LOCK TABLE mix_delivery_events IN ACCESS EXCLUSIVE MODE")
             .execute(&mut *busy_event)
@@ -313,6 +315,7 @@ async fn empty_delivery_claim_preserves_database_authority_errors() -> Result<()
         .await?;
     let result: Result<()> = async {
         crate::support::migrate(&pool).await?;
+        crate::support::mix_hosted_elsewhere(&pool).await;
         sqlx::query("SET default_transaction_read_only = on")
             .execute(&pool).await?;
         let read_only = claim_mix_deliveries(&pool, 1, 65_536).await;

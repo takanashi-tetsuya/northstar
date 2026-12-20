@@ -28,6 +28,7 @@ impl<E: RoomEffects> MixRepository for PostgresMixRepository<E> {
         creator_jid: &str,
         max_channels_per_owner: i64,
         federated: Option<&FederatedMixMutation>,
+        actor_credential: Option<&MixActorCredential>,
     ) -> Result<(CreateChannelOutcome, String)> {
         let (outcome, localpart) = crate::mix::create_mix_channel(
             &self.effects,
@@ -38,6 +39,7 @@ impl<E: RoomEffects> MixRepository for PostgresMixRepository<E> {
             max_channels_per_owner,
             &MixPayloads,
             federated,
+            actor_credential,
         )
         .await?;
         Ok((create_outcome(outcome), localpart))
@@ -83,6 +85,7 @@ impl<E: RoomEffects> MixRepository for PostgresMixRepository<E> {
         channel_id: Uuid,
         actor: &str,
         federated: Option<&FederatedMixMutation>,
+        actor_credential: Option<&MixActorCredential>,
     ) -> Result<bool> {
         crate::mix::destroy_mix_channel(
             &self.effects,
@@ -91,6 +94,7 @@ impl<E: RoomEffects> MixRepository for PostgresMixRepository<E> {
             actor,
             &MixPayloads,
             federated,
+            actor_credential,
         )
         .await
         .map(|committed| committed.outcome)
@@ -122,6 +126,7 @@ impl<E: RoomEffects> MixRepository for PostgresMixRepository<E> {
                 invitation: db_invitation.as_ref(),
                 preference: db_preference.as_ref(),
                 anonymous_profile: request.anonymous_profile,
+                actor_credential: request.actor_credential.as_ref(),
             },
             &MixPayloads,
             federated,
@@ -139,6 +144,7 @@ impl<E: RoomEffects> MixRepository for PostgresMixRepository<E> {
         subscribe: &[String],
         unsubscribe: &[String],
         federated: Option<&FederatedMixMutation>,
+        actor_credential: Option<&MixActorCredential>,
     ) -> Result<Option<UpdateSubscriptionsOutcome>> {
         Ok(crate::mix::update_mix_subscriptions(
             &self.effects,
@@ -149,6 +155,7 @@ impl<E: RoomEffects> MixRepository for PostgresMixRepository<E> {
             unsubscribe,
             &MixPayloads,
             federated,
+            actor_credential,
         )
         .await?
         .map(|outcome| UpdateSubscriptionsOutcome {
@@ -167,6 +174,7 @@ impl<E: RoomEffects> MixRepository for PostgresMixRepository<E> {
         actor: &str,
         nick: &str,
         federated: Option<&FederatedMixMutation>,
+        actor_credential: Option<&MixActorCredential>,
     ) -> Result<std::result::Result<MixParticipant, SetNickError>> {
         Ok(
             match crate::mix::set_mix_nick(
@@ -177,6 +185,7 @@ impl<E: RoomEffects> MixRepository for PostgresMixRepository<E> {
                 nick,
                 &MixPayloads,
                 federated,
+                actor_credential,
             )
             .await?
             {
@@ -192,6 +201,7 @@ impl<E: RoomEffects> MixRepository for PostgresMixRepository<E> {
         actor: &str,
         pam_user_id: Option<Uuid>,
         federated: Option<&FederatedMixMutation>,
+        actor_credential: Option<&MixActorCredential>,
     ) -> Result<Option<LeaveMixOutcome>> {
         Ok(crate::mix::leave_mix_channel(
             &self.effects,
@@ -201,6 +211,7 @@ impl<E: RoomEffects> MixRepository for PostgresMixRepository<E> {
             pam_user_id,
             &MixPayloads,
             federated,
+            actor_credential,
         )
         .await?
         .outcome
@@ -539,6 +550,7 @@ impl<E: RoomEffects> MixRepository for PostgresMixRepository<E> {
         actor: &str,
         update: MixInfoUpdate,
         federated: Option<&FederatedMixMutation>,
+        actor_credential: Option<&MixActorCredential>,
     ) -> Result<MixMutationOutcome> {
         Ok(
             match crate::mix::update_mix_info(
@@ -555,6 +567,7 @@ impl<E: RoomEffects> MixRepository for PostgresMixRepository<E> {
                 },
                 &MixPayloads,
                 federated,
+                actor_credential,
             )
             .await?
             {
@@ -574,6 +587,7 @@ impl<E: RoomEffects> MixRepository for PostgresMixRepository<E> {
         update: MixConfigUpdate,
         roles: MixRoleUpdate,
         federated: Option<&FederatedMixMutation>,
+        actor_credential: Option<&MixActorCredential>,
     ) -> Result<MixMutationOutcome> {
         Ok(
             match crate::mix::update_mix_config(
@@ -601,6 +615,7 @@ impl<E: RoomEffects> MixRepository for PostgresMixRepository<E> {
                 },
                 &MixPayloads,
                 federated,
+                actor_credential,
             )
             .await?
             {
@@ -638,6 +653,7 @@ impl<E: RoomEffects> MixRepository for PostgresMixRepository<E> {
                 pattern: update.pattern,
                 list,
                 operation,
+                actor_credential: update.actor_credential,
             },
             &MixPayloads,
             federated,
@@ -651,6 +667,7 @@ impl<E: RoomEffects> MixRepository for PostgresMixRepository<E> {
         actor: &str,
         nick: &str,
         federated: Option<&FederatedMixMutation>,
+        actor_credential: Option<&MixActorCredential>,
     ) -> Result<RegisterMixNickOutcome> {
         Ok(
             match crate::mix::register_mix_nick(
@@ -661,6 +678,7 @@ impl<E: RoomEffects> MixRepository for PostgresMixRepository<E> {
                 nick,
                 &MixPayloads,
                 federated,
+                actor_credential,
             )
             .await?
             {
@@ -684,6 +702,7 @@ impl<E: RoomEffects> MixRepository for PostgresMixRepository<E> {
         actor: &str,
         preference: &MixParticipantPreference,
         federated: Option<&FederatedMixMutation>,
+        actor_credential: Option<&MixActorCredential>,
     ) -> Result<Option<MixParticipantPreferenceUpdateOutcome>> {
         Ok(crate::mix::update_mix_participant_preference(
             &self.effects,
@@ -693,6 +712,7 @@ impl<E: RoomEffects> MixRepository for PostgresMixRepository<E> {
             preference,
             &MixPayloads,
             federated,
+            actor_credential,
         )
         .await?
         .map(|outcome| MixParticipantPreferenceUpdateOutcome {
@@ -724,6 +744,7 @@ impl<E: RoomEffects> MixRepository for PostgresMixRepository<E> {
         token: &str,
         lifetime: northstar_time::Duration,
         federated: Option<&FederatedMixMutation>,
+        actor_credential: Option<&MixActorCredential>,
     ) -> Result<bool> {
         crate::mix::issue_mix_invitation(
             &self.effects,
@@ -735,6 +756,7 @@ impl<E: RoomEffects> MixRepository for PostgresMixRepository<E> {
             lifetime,
             &MixPayloads,
             federated,
+            actor_credential,
         )
         .await
     }
@@ -762,6 +784,7 @@ impl<E: RoomEffects> MixRepository for PostgresMixRepository<E> {
             identity,
             publisher_identity,
             visible_jid,
+            actor_credential,
         } = request;
         let db_identity =
             identity
@@ -789,6 +812,7 @@ impl<E: RoomEffects> MixRepository for PostgresMixRepository<E> {
             visible_jid,
             &self.effects,
             &MixPayloads,
+            actor_credential,
         )
         .await?;
 

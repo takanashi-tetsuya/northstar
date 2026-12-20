@@ -21,6 +21,7 @@ impl Fixture {
     pub(super) async fn new() -> Result<Self> {
         let fixture = Self::schema().await?;
         crate::support::migrate(&fixture.pool).await?;
+        crate::support::mix_hosted_elsewhere(&fixture.pool).await;
         Ok(fixture)
     }
 
@@ -80,6 +81,7 @@ impl Fixture {
             "creator@remote.test",
             100,
             &MixPayloads,
+            None,
             None,
         )
         .await?;
@@ -274,6 +276,7 @@ async fn migration_backfills_existing_local_recipients() -> Result<()> {
         )
         .await;
         crate::support::migrate(&fixture.pool).await?;
+        crate::support::mix_hosted_elsewhere(&fixture.pool).await;
         assert_eq!(fixture.stored_account(local).await?, Some(account));
         assert_eq!(fixture.stored_account(remote).await?, None);
         assert_eq!(fixture.stored_account(missing).await?, None);

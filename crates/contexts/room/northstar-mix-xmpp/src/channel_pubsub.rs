@@ -129,6 +129,7 @@ pub async fn pubsub_publish(
     fields: &BTreeMap<String, Vec<String>>,
     payloads: &[String],
     federated: Option<&FederatedMixMutation>,
+    actor_credential: Option<&MixActorCredential>,
 ) -> Result<String> {
     anyhow::ensure!(
         payloads.len() == item_count,
@@ -180,20 +181,45 @@ pub async fn pubsub_publish(
         }
         NODE_INFO => {
             return admin::publish_info(
-                state, request, channel, actor, reply_to, item_count, fields, federated,
+                state,
+                request,
+                channel,
+                actor,
+                reply_to,
+                item_count,
+                fields,
+                federated,
+                actor_credential,
             )
             .await;
         }
         NODE_CONFIG => {
             return admin::publish_config(
-                state, request, channel, actor, reply_to, item_count, fields, federated,
+                state,
+                request,
+                channel,
+                actor,
+                reply_to,
+                item_count,
+                fields,
+                federated,
+                actor_credential,
             )
             .await;
         }
         NODE_ALLOWED | NODE_BANNED => {
             access::publish(
-                state, request, channel, actor, reply_to, node, item_count, item_ids, fields,
+                state,
+                request,
+                channel,
+                actor,
+                reply_to,
+                node,
+                item_count,
+                item_ids,
+                fields,
                 federated,
+                actor_credential,
             )
             .await
         }
@@ -220,6 +246,7 @@ pub struct PubSubRetractRequest<'a> {
 pub async fn pubsub_retract(
     state: &Arc<impl MixHost>,
     operation: PubSubRetractRequest<'_>,
+    actor_credential: Option<&MixActorCredential>,
 ) -> Result<String> {
     let PubSubRetractRequest {
         request,
@@ -261,7 +288,15 @@ pub async fn pubsub_retract(
         ));
     }
     access::retract(
-        state, request, channel, actor, reply_to, node, item_ids, federated,
+        state,
+        request,
+        channel,
+        actor,
+        reply_to,
+        node,
+        item_ids,
+        federated,
+        actor_credential,
     )
     .await
 }

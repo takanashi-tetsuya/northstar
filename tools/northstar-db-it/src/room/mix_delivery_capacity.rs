@@ -13,6 +13,7 @@ async fn delivery_ack_is_independent_of_the_producer_fence_and_release_is_atomic
         .await
         .unwrap();
     crate::support::migrate(&pool).await.unwrap();
+    crate::support::mix_hosted_elsewhere(&pool).await;
 
     let event_id = Uuid::new_v4();
     let delivery_id = Uuid::new_v4();

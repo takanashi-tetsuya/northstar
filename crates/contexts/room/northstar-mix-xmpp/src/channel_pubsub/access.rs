@@ -53,6 +53,7 @@ pub(super) async fn publish(
     item_ids: &[String],
     fields: &BTreeMap<String, Vec<String>>,
     federated: Option<&FederatedMixMutation>,
+    actor_credential: Option<&MixActorCredential>,
 ) -> Result<String> {
     anyhow::ensure!(
         item_count == 1 && item_ids.len() == 1,
@@ -77,6 +78,7 @@ pub(super) async fn publish(
             },
             MixAccessEntryOperation::Publish { reason: None },
             federated,
+            actor_credential,
         )
         .await?;
     if committed.outcome.is_none() {
@@ -109,6 +111,7 @@ pub(super) async fn retract(
     node: &str,
     item_ids: &[String],
     federated: Option<&FederatedMixMutation>,
+    actor_credential: Option<&MixActorCredential>,
 ) -> Result<String> {
     let pattern =
         northstar_room_application::mix_service::canonical_mix_access_pattern(&item_ids[0])?;
@@ -125,6 +128,7 @@ pub(super) async fn retract(
                     MixAccessList::Allowed
                 },
                 operation: MixAccessEntryOperation::Retract,
+                actor_credential,
             },
             federated,
         )

@@ -609,14 +609,14 @@ fn embedded_capability_manifest_is_complete_and_partitioned() {
         ("northstar_mix_bare_jid_valid(text)", "private"),
         ("northstar_mix_channel_role_grant(uuid,text,text)", "private"),
         ("northstar_mix_channel_lock(uuid,bool)", "runtime"),
-        ("northstar_mix_channel_create(uuid,text,text,text,bool,int8)", "runtime"),
-        ("northstar_mix_channel_set_info(uuid,text,text,text,jsonb,int8)", "runtime"),
-        ("northstar_mix_channel_configure(uuid,text,text,text,bool,int4,int4,bool,bool,bool,text,bool,int8,text[],text[],bool)", "runtime"),
-        ("northstar_mix_channel_destroy(uuid,text)", "runtime"),
+        ("northstar_mix_channel_create(uuid,text,text,text,bool,int8,text)", "runtime"),
+        ("northstar_mix_channel_set_info(uuid,text,text,text,jsonb,int8,text)", "runtime"),
+        ("northstar_mix_channel_configure(uuid,text,text,text,bool,int4,int4,bool,bool,bool,text,bool,int8,text[],text[],bool,text)", "runtime"),
+        ("northstar_mix_channel_destroy(uuid,text,text)", "runtime"),
         ("northstar_mix_channels_freeze_for_account_deletion(uuid,text,text,uuid,text,int8,bytea)", "runtime"),
-        ("northstar_mix_access_entry_put(uuid,bool,text,text,text)", "runtime"),
-        ("northstar_mix_access_entry_remove(uuid,bool,text,text)", "runtime"),
-        ("northstar_mix_invitation_issue(uuid,uuid,text,text,bytea,int8)", "runtime"),
+        ("northstar_mix_access_entry_put(uuid,bool,text,text,text,text)", "runtime"),
+        ("northstar_mix_access_entry_remove(uuid,bool,text,text,text)", "runtime"),
+        ("northstar_mix_invitation_issue(uuid,uuid,text,text,bytea,int8,text)", "runtime"),
         ("northstar_mix_invitation_consume(uuid,text,text,bytea)", "runtime"),
         ("northstar_mix_muc_mirror_link(uuid,uuid,text,text)", "runtime"),
         ("northstar_mix_muc_mirrors_reconcile(text,text)", "runtime"),
@@ -872,28 +872,28 @@ fn embedded_capability_manifest_is_complete_and_partitioned() {
         ),
         ("northstar_mix_subscription_nodes_valid(text[])", "private"),
         (
-            "northstar_mix_participant_join(uuid,text,text,text,text,text,bool,bool,text[])",
+            "northstar_mix_participant_join(uuid,text,text,text,text,text,bool,bool,text[],text)",
             "runtime",
         ),
         ("northstar_mix_participant_lock(uuid,text)", "runtime"),
         ("northstar_mix_participants_lock(uuid,uuid[])", "runtime"),
         (
-            "northstar_mix_participant_set_nick(uuid,text,text)",
+            "northstar_mix_participant_set_nick(uuid,text,text,text)",
             "runtime",
         ),
         (
-            "northstar_mix_registered_nick_put(text,text,text)",
+            "northstar_mix_registered_nick_put(text,text,text,text)",
             "runtime",
         ),
         (
-            "northstar_mix_participant_preferences_put(uuid,uuid,text,text,text,bool)",
+            "northstar_mix_participant_preferences_put(uuid,uuid,text,text,text,bool,text)",
             "runtime",
         ),
         (
-            "northstar_mix_subscriptions_change(uuid,uuid,text[],text[])",
+            "northstar_mix_subscriptions_change(uuid,uuid,text[],text[],text)",
             "runtime",
         ),
-        ("northstar_mix_participant_leave(uuid,text)", "runtime"),
+        ("northstar_mix_participant_leave(uuid,text,text)", "runtime"),
         (
             "northstar_mix_banned_participants_remove(uuid,text)",
             "runtime",
@@ -974,7 +974,7 @@ fn embedded_capability_manifest_is_complete_and_partitioned() {
         "northstar_mix_presence_lock(uuid)",
         "northstar_mix_presence_expire(timestamptz,int4)",
         "northstar_mix_message_lock(uuid,text)",
-        "northstar_mix_message_tombstone(uuid,text,text,text)",
+        "northstar_mix_message_tombstone(uuid,text,text,text,text)",
     ] {
         let index = signatures
             .iter()
@@ -1106,15 +1106,15 @@ fn embedded_capability_manifest_is_complete_and_partitioned() {
     // Migration 0233: the MIX PAM membership capabilities.
     for signature in [
         "northstar_mix_pam_membership_lock(uuid,text)",
-        "northstar_mix_pam_membership_begin_join(uuid,text,text,text,text,text,text,text[])",
-        "northstar_mix_pam_membership_begin_leave(uuid,text,text,text,text,text)",
+        "northstar_mix_pam_membership_begin_join(uuid,text,text,text,text,text,text,text[],text)",
+        "northstar_mix_pam_membership_begin_leave(uuid,text,text,text,text,text,text)",
         "northstar_mix_pam_membership_complete(text,text,text,text[])",
         "northstar_mix_pam_membership_rollback(text)",
-        "northstar_mix_pam_membership_join_local(uuid,uuid,uuid)",
+        "northstar_mix_pam_membership_join_local(uuid,uuid,uuid,text)",
         "northstar_mix_pam_memberships_set_nick(uuid,uuid,uuid[])",
         "northstar_mix_pam_subscriptions_mirror(uuid,uuid,uuid[])",
         "northstar_mix_pam_memberships_remove_departed(uuid,uuid,uuid[])",
-        "northstar_mix_pam_memberships_remove_for_destroy(uuid,text)",
+        "northstar_mix_pam_memberships_remove_for_destroy(uuid,text,text)",
     ] {
         let index = signatures
             .iter()
@@ -1738,8 +1738,8 @@ fn embedded_migration_ledger_is_complete_and_preserves_intentional_gaps() {
     // The ledger has one intentional historical gap (0021).  Keep this
     // assertion exact so adding a migration requires reviewing both the
     // embedded capability manifest and its attestation expectation.
-    assert_eq!(manifest.versions.last(), Some(&244));
-    assert_eq!(manifest.versions.len(), 243);
+    assert_eq!(manifest.versions.last(), Some(&245));
+    assert_eq!(manifest.versions.len(), 244);
     assert!(!manifest.versions.contains(&21));
     assert!(manifest
         .checksum_hex

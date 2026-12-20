@@ -64,14 +64,15 @@ pub(super) async fn enqueue(pool: &PgPool, actor: Uuid) -> Uuid {
     .unwrap();
     sqlx::query_scalar(
         "SELECT id FROM northstar_api_operation_enqueue(
-             $1,$2,$3,0,'reauthorize_until_effect','admin.broadcast',NULL,
-             1::int2,$4,3,3600,$5)",
+             $1,$2,$3,'reauthorize_until_effect','admin.broadcast',NULL,
+             1::int2,$4,3,3600,$5,$6)",
     )
     .bind(idempotency)
     .bind(request)
     .bind(actor)
     .bind(json!({"message":"maintenance"}))
     .bind(token)
+    .bind(crate::support::fixture_bearer(actor))
     .fetch_one(pool)
     .await
     .unwrap()
@@ -120,10 +121,11 @@ async fn operation_capabilities_reject_bad_input_and_fence_writes_on_the_lease_t
     // Invalid enqueue input returns an empty set and writes nothing.
     let empty: Vec<Uuid> = sqlx::query_scalar(
         "SELECT id FROM northstar_api_operation_enqueue(
-             $1,$1,$1,0,'reauthorize_until_effect','admin.broadcast',NULL,
-             1::int2,'{}'::jsonb,0,3600,$1)",
+             $1,$1,$1,'reauthorize_until_effect','admin.broadcast',NULL,
+             1::int2,'{}'::jsonb,0,3600,$1,$2)",
     )
     .bind(Uuid::new_v4())
+    .bind(crate::support::fixture_bearer(actor))
     .fetch_all(&pool)
     .await
     .unwrap();
@@ -131,13 +133,14 @@ async fn operation_capabilities_reject_bad_input_and_fence_writes_on_the_lease_t
     // A valid shape without a matching started reservation enqueues nothing.
     let empty: Vec<Uuid> = sqlx::query_scalar(
         "SELECT id FROM northstar_api_operation_enqueue(
-             $1,$2,$3,0,'reauthorize_until_effect','admin.broadcast',NULL,
-             1::int2,'{}'::jsonb,3,3600,$4)",
+             $1,$2,$3,'reauthorize_until_effect','admin.broadcast',NULL,
+             1::int2,'{}'::jsonb,3,3600,$4,$5)",
     )
     .bind(Uuid::new_v4())
     .bind(Uuid::new_v4())
     .bind(actor)
     .bind(Uuid::new_v4())
+    .bind(crate::support::fixture_bearer(actor))
     .fetch_all(&pool)
     .await
     .unwrap();

@@ -1714,6 +1714,14 @@ stream credential and are refused; administrators start the command again.
 An older node calls the dropped creator and fails every XEP-0133 command with
 `42883`, so upgrade every node together.
 
+[Migration `0241`](../migrations/0241_api_operation_actor_binding.sql)
+changes no data. It recreates the API operation journal's enqueue and its two
+cancels with the administrator's bearer as an argument; the enqueue no longer
+takes a generation. Run exact grant reconciliation right after it. Operations
+already in the journal keep running. An older node calls the dropped
+signatures and fails administrator operation requests and cancels with
+`42883`, so upgrade every node together.
+
 The runtime sends API session bearers to PostgreSQL as statement parameters
 (migrations `0236`–`0238`). PostgreSQL does not log parameters unless statement
 logging is on, but `log_min_duration_statement`,

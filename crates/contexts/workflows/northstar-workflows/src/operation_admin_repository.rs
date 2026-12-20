@@ -98,6 +98,7 @@ impl OperationAdminRepository for PostgresOperationAdminRepository {
                     &mut tx,
                     id,
                     admission.authority.user_id,
+                    admission.authority.session_token,
                     lease.request_id,
                 )
                 .await?;

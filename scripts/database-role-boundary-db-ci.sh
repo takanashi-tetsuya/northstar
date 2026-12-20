@@ -7324,15 +7324,15 @@ SELECT pg_catalog.count(*)=27
  WHERE routine.oid IN (
    'public.northstar_api_operation_lock(uuid)'::pg_catalog.regprocedure,
    'public.northstar_api_operation_lease_lock(uuid,uuid,uuid)'::pg_catalog.regprocedure,
-   'public.northstar_api_operation_enqueue(uuid,uuid,uuid,int8,text,text,text,int2,jsonb,int4,int8,uuid)'::pg_catalog.regprocedure,
+   'public.northstar_api_operation_enqueue(uuid,uuid,uuid,text,text,text,int2,jsonb,int4,int8,uuid,text)'::pg_catalog.regprocedure,
    'public.northstar_api_operation_claim(uuid,int8)'::pg_catalog.regprocedure,
    'public.northstar_api_operation_lease_renew(uuid,uuid,uuid,int8)'::pg_catalog.regprocedure,
    'public.northstar_api_operation_point_of_no_return_mark(uuid,uuid,uuid)'::pg_catalog.regprocedure,
    'public.northstar_api_operation_succeed(uuid,uuid,uuid,jsonb)'::pg_catalog.regprocedure,
    'public.northstar_api_operation_fail(uuid,uuid,uuid,text,jsonb)'::pg_catalog.regprocedure,
    'public.northstar_api_operation_retry_schedule(uuid,uuid,uuid,text,timestamptz)'::pg_catalog.regprocedure,
-   'public.northstar_api_operation_cancel_pending(uuid,uuid)'::pg_catalog.regprocedure,
-   'public.northstar_api_operation_cancel_request(uuid,uuid)'::pg_catalog.regprocedure,
+   'public.northstar_api_operation_cancel_pending(uuid,uuid,text)'::pg_catalog.regprocedure,
+   'public.northstar_api_operation_cancel_request(uuid,uuid,text)'::pg_catalog.regprocedure,
    'public.northstar_api_operation_cancel_acknowledge(uuid,uuid,uuid)'::pg_catalog.regprocedure,
    'public.northstar_api_operation_cancel_finalize(uuid)'::pg_catalog.regprocedure,
    'public.northstar_api_operation_authorization_revoke(uuid)'::pg_catalog.regprocedure,
@@ -7379,13 +7379,13 @@ api_operation_walk_ok=$(psql_as "$runtime_role" "$runtime_password" \
   --quiet --tuples-only --no-align <<'PSQL'
 BEGIN;
 SELECT NOT EXISTS (SELECT 1 FROM public.northstar_api_operation_enqueue(
-         gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),0,
+         gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),
          'reauthorize_until_effect','admin.broadcast',NULL,1::int2,'{}'::jsonb,
-         0,3600,gen_random_uuid()))
+         0,3600,gen_random_uuid(),repeat('R',64)))
    AND NOT EXISTS (SELECT 1 FROM public.northstar_api_operation_enqueue(
-         gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),0,
+         gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),
          'reauthorize_until_effect','admin.broadcast',NULL,1::int2,'{}'::jsonb,
-         3,3600,gen_random_uuid()));
+         3,3600,gen_random_uuid(),repeat('R',64)));
 SELECT NOT EXISTS (SELECT 1 FROM public.northstar_api_operation_claim(gen_random_uuid(),4))
    AND NOT EXISTS (SELECT 1 FROM public.northstar_api_operation_claim(gen_random_uuid(),30))
    AND NOT EXISTS (SELECT 1 FROM public.northstar_api_operation_target_claim(
@@ -7396,7 +7396,7 @@ SELECT public.northstar_api_operation_lease_renew(
          gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),30) IS FALSE
    AND public.northstar_api_operation_point_of_no_return_mark(
          gen_random_uuid(),gen_random_uuid(),gen_random_uuid()) IS FALSE
-   AND public.northstar_api_operation_cancel_request(gen_random_uuid(),gen_random_uuid()) IS FALSE
+   AND public.northstar_api_operation_cancel_request(gen_random_uuid(),gen_random_uuid(),repeat('R',64)) IS FALSE
    AND public.northstar_api_operation_target_succeed(
          gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),'{}'::jsonb) IS FALSE;
 SELECT NOT EXISTS (SELECT 1 FROM public.northstar_api_operation_succeed(
@@ -7405,7 +7405,7 @@ SELECT NOT EXISTS (SELECT 1 FROM public.northstar_api_operation_succeed(
          gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),'Bad Code',NULL))
    AND NOT EXISTS (SELECT 1 FROM public.northstar_api_operation_lock(gen_random_uuid()))
    AND NOT EXISTS (SELECT 1 FROM public.northstar_api_operation_cancel_pending(
-         gen_random_uuid(),gen_random_uuid()));
+         gen_random_uuid(),gen_random_uuid(),repeat('R',64)));
 SELECT public.northstar_api_operation_reconcile(
          gen_random_uuid(),gen_random_uuid(),0,FALSE,NULL,NULL,repeat('R',64)) IS NULL
    AND public.northstar_api_operation_reconcile(
@@ -7418,6 +7418,106 @@ PSQL
 )
 [[ "$api_operation_walk_ok" == $'t\nt\nt\nt\nt' ]] \
   || fail "0216 runtime operation capabilities misbehaved: $api_operation_walk_ok"
+
+# Migration 0241: the journal's actor is proven, not chosen. Runtime can read
+# the administrator's id, generation and session digest but not the bearer,
+# so enqueue and both cancels refuse any bearer but the administrator's own
+# live one, and the generation on the row is the database's. The control
+# role seeds a started reservation for the role CI administrator (bearer 64
+# 'R') and one pending operation; every probe runs as runtime and rolls back.
+control_psql --dbname="$database_name" --quiet <<'PSQL' >/dev/null
+INSERT INTO public.users(id,username,password_hash) VALUES
+  ('00000000-0000-0000-0000-000000000241','role-ci-operation-member','invalid');
+INSERT INTO public.api_sessions(id,user_id,token_hash,expires_at) VALUES
+  ('00000000-0000-0000-0000-000000000242','00000000-0000-0000-0000-000000000241',
+   pg_catalog.sha256(pg_catalog.convert_to(repeat('M',64),'UTF8')),
+   clock_timestamp()+INTERVAL '1 hour'),
+  ('00000000-0000-0000-0000-000000000243','00000000-0000-0000-0000-000000000012',
+   pg_catalog.sha256(pg_catalog.convert_to(repeat('X',64),'UTF8')),
+   clock_timestamp()-INTERVAL '1 second');
+INSERT INTO public.api_idempotency_records
+  (id,scope_hash,principal_hash,scope_key_id,request_actor_id,ownership_actor_id,
+   principal_kind,method,route,request_fingerprint,request_id,state,
+   lease_token,lease_expires_at,expires_at)
+VALUES
+  ('00000000-0000-0000-0000-000000000244',decode(repeat('41',32),'hex'),
+   decode(repeat('42',32),'hex'),'0011223344556677',
+   '00000000-0000-0000-0000-000000000012','00000000-0000-0000-0000-000000000012',
+   'admin','POST','/api/v1/admin/broadcast',decode(repeat('43',32),'hex'),
+   '00000000-0000-0000-0000-000000000245','started',
+   '00000000-0000-0000-0000-000000000246',
+   clock_timestamp()+INTERVAL '1 hour',clock_timestamp()+INTERVAL '1 day'),
+  ('00000000-0000-0000-0000-000000000247',decode(repeat('44',32),'hex'),
+   decode(repeat('45',32),'hex'),'0011223344556677',
+   '00000000-0000-0000-0000-000000000241','00000000-0000-0000-0000-000000000241',
+   'admin','POST','/api/v1/admin/broadcast',decode(repeat('46',32),'hex'),
+   '00000000-0000-0000-0000-000000000248','started',
+   '00000000-0000-0000-0000-000000000249',
+   clock_timestamp()+INTERVAL '1 hour',clock_timestamp()+INTERVAL '1 day');
+PSQL
+operation_actor_ok=$(psql_as "$runtime_role" "$runtime_password" \
+  --quiet --tuples-only --no-align <<'PSQL'
+BEGIN;
+-- A forged bearer, the stored digest written as a bearer, the expired
+-- session's bearer, another account's bearer and a member actor with its own
+-- live bearer all enqueue nothing.
+SELECT pg_catalog.bool_and(NOT EXISTS (SELECT 1 FROM public.northstar_api_operation_enqueue(
+         '00000000-0000-0000-0000-000000000244','00000000-0000-0000-0000-000000000245',
+         '00000000-0000-0000-0000-000000000012','reauthorize_until_effect',
+         'admin.broadcast',NULL,1::int2,'{"message":"forged"}'::jsonb,3,3600,
+         '00000000-0000-0000-0000-000000000246',candidate)))
+  FROM pg_catalog.unnest(ARRAY[
+         repeat('A',64),
+         (SELECT pg_catalog.encode(session.token_hash,'hex') FROM public.api_sessions session
+           WHERE session.id='00000000-0000-0000-0000-000000000236'),
+         repeat('X',64),
+         repeat('M',64)]) candidate;
+SELECT NOT EXISTS (SELECT 1 FROM public.northstar_api_operation_enqueue(
+         '00000000-0000-0000-0000-000000000247','00000000-0000-0000-0000-000000000248',
+         '00000000-0000-0000-0000-000000000241','reauthorize_until_effect',
+         'admin.broadcast',NULL,1::int2,'{"message":"member"}'::jsonb,3,3600,
+         '00000000-0000-0000-0000-000000000249',repeat('M',64)));
+-- The administrator's own bearer enqueues once; the row's actor and
+-- generation are the database's.
+SELECT operation.actor_id='00000000-0000-0000-0000-000000000012'
+   AND operation.actor_subject_id='00000000-0000-0000-0000-000000000012'
+   AND operation.actor_auth_generation=(SELECT auth_generation FROM public.users
+                                         WHERE id='00000000-0000-0000-0000-000000000012')
+  FROM public.northstar_api_operation_enqueue(
+         '00000000-0000-0000-0000-000000000244','00000000-0000-0000-0000-000000000245',
+         '00000000-0000-0000-0000-000000000012','reauthorize_until_effect',
+         'admin.broadcast',NULL,1::int2,'{"message":"proven"}'::jsonb,3,3600,
+         '00000000-0000-0000-0000-000000000246',repeat('R',64)) operation;
+-- Cancels: a forged or member bearer leaves the pending operation alone;
+-- the administrator's own bearer cancels it and is recorded.
+SELECT NOT EXISTS (SELECT 1 FROM public.northstar_api_operation_cancel_pending(
+         (SELECT id FROM public.api_operation_journal WHERE request_id='00000000-0000-0000-0000-000000000245'),
+         '00000000-0000-0000-0000-000000000012',repeat('A',64)))
+   AND NOT EXISTS (SELECT 1 FROM public.northstar_api_operation_cancel_pending(
+         (SELECT id FROM public.api_operation_journal WHERE request_id='00000000-0000-0000-0000-000000000245'),
+         '00000000-0000-0000-0000-000000000241',repeat('M',64)))
+   AND public.northstar_api_operation_cancel_request(
+         (SELECT id FROM public.api_operation_journal WHERE request_id='00000000-0000-0000-0000-000000000245'),
+         '00000000-0000-0000-0000-000000000241',repeat('M',64)) IS FALSE
+   AND (SELECT status FROM public.api_operation_journal
+         WHERE request_id='00000000-0000-0000-0000-000000000245')='pending';
+SELECT canceled.status='canceled'
+   AND canceled.cancel_requested_by='00000000-0000-0000-0000-000000000012'
+  FROM public.northstar_api_operation_cancel_pending(
+         (SELECT id FROM public.api_operation_journal WHERE request_id='00000000-0000-0000-0000-000000000245'),
+         '00000000-0000-0000-0000-000000000012',repeat('R',64)) canceled;
+ROLLBACK;
+PSQL
+)
+[[ "$operation_actor_ok" == $'t\nt\nt\nt\nt' ]] \
+  || fail "0241 the API operation journal accepted an actor the database did not prove: $operation_actor_ok"
+control_psql --dbname="$database_name" --quiet <<'PSQL' >/dev/null
+DELETE FROM public.api_idempotency_records
+ WHERE id IN ('00000000-0000-0000-0000-000000000244','00000000-0000-0000-0000-000000000247');
+DELETE FROM public.api_sessions
+ WHERE id IN ('00000000-0000-0000-0000-000000000242','00000000-0000-0000-0000-000000000243');
+DELETE FROM public.users WHERE id='00000000-0000-0000-0000-000000000241';
+PSQL
 
 # Migration 0227: runtime keeps SELECT on admin_runtime_settings and seeds or
 # changes settings only through two pinned capabilities.

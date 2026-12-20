@@ -26,6 +26,7 @@ mod hold_display_races;
 mod invitation_admin_repository;
 mod invitation_capabilities;
 mod legal_hold_retention_capabilities;
+mod operation_actor_binding;
 mod operation_journal_worker_repository;
 mod operation_muc_destroy_repository;
 mod owner_session_binding;

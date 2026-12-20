@@ -16,7 +16,6 @@ pub async fn enqueue_operation_in_tx(
         "idempotency lease token must not be nil"
     );
     anyhow::ensure!(!input.actor_id.is_nil(), "operation actor must not be nil");
-    anyhow::ensure!(input.actor_auth_generation >= 0, "invalid actor generation");
     anyhow::ensure!(
         (1..=32767).contains(&input.payload_version),
         "invalid payload version"
@@ -47,8 +46,9 @@ pub async fn enqueue_operation_in_tx(
         "operation kind requires a different authorization policy"
     );
 
-    // Migration 0216: the capability re-checks the idempotency lease and the
-    // operation kind's policy, and inserts the journal row itself.
+    // Migrations 0216 and 0241: the capability proves the actor with its
+    // bearer, re-checks the idempotency lease and the operation kind's
+    // policy, and inserts the journal row with the generation it reads.
     let row = sqlx::query(
         "SELECT * FROM northstar_api_operation_enqueue(
              $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)",
@@ -56,7 +56,6 @@ pub async fn enqueue_operation_in_tx(
     .bind(input.idempotency_id)
     .bind(input.request_id)
     .bind(input.actor_id)
-    .bind(input.actor_auth_generation)
     .bind(input.authorization_policy.as_str())
     .bind(input.kind)
     .bind(input.target)
@@ -65,9 +64,13 @@ pub async fn enqueue_operation_in_tx(
     .bind(input.max_attempts)
     .bind(input.deadline_seconds)
     .bind(input.idempotency_lease_token)
+    .bind(input.bearer)
     .fetch_optional(&mut **tx)
     .await?
-    .context("idempotency reservation is absent, stale, or belongs to another actor")?;
+    .context(
+        "idempotency reservation is absent, stale, or belongs to another actor, \
+         or the actor's session does not prove an enabled administrator",
+    )?;
     let operation = operation_from_row(&row)?;
     audit_operation_transition(tx, &operation, "requested", json!({})).await?;
     Ok(operation)

@@ -337,6 +337,7 @@ pub async fn request_operation_cancel_in_tx(
     tx: &mut Transaction<'_, Postgres>,
     operation_id: Uuid,
     canceled_by: Uuid,
+    canceled_by_bearer: &str,
     request_id: Uuid,
 ) -> Result<CancelOutcome> {
     anyhow::ensure!(!canceled_by.is_nil(), "cancel actor must not be nil");
@@ -374,9 +375,12 @@ pub async fn request_operation_cancel_in_tx(
         return Ok(CancelOutcome::PastPointOfNoReturn);
     }
     if operation.status == OperationStatus::Pending {
-        let row = sqlx::query("SELECT * FROM northstar_api_operation_cancel_pending($1,$2)")
+        // Migration 0241: both cancel capabilities prove the canceling
+        // administrator with the bearer before they touch the operation.
+        let row = sqlx::query("SELECT * FROM northstar_api_operation_cancel_pending($1,$2,$3)")
             .bind(operation_id)
             .bind(canceled_by)
+            .bind(canceled_by_bearer)
             .fetch_optional(&mut **tx)
             .await?
             .context("locked pending operation could not be canceled")?;
@@ -396,10 +400,11 @@ pub async fn request_operation_cancel_in_tx(
         return Ok(CancelOutcome::Canceled);
     }
     let requested = sqlx::query_scalar::<_, Option<bool>>(
-        "SELECT northstar_api_operation_cancel_request($1,$2)",
+        "SELECT northstar_api_operation_cancel_request($1,$2,$3)",
     )
     .bind(operation_id)
     .bind(canceled_by)
+    .bind(canceled_by_bearer)
     .fetch_one(&mut **tx)
     .await?;
     anyhow::ensure!(

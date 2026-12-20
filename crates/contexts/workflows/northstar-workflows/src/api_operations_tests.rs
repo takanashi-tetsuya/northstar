@@ -93,6 +93,7 @@ async fn actor_and_reservation(pool: &PgPool) -> (Uuid, Uuid, Uuid, Uuid) {
     .execute(pool)
     .await
     .unwrap();
+    issue_reconciler_session(pool, actor).await;
     let idempotency = Uuid::new_v4();
     let request = Uuid::new_v4();
     let token = Uuid::new_v4();
@@ -126,13 +127,20 @@ async fn actor_and_reservation(pool: &PgPool) -> (Uuid, Uuid, Uuid, Uuid) {
     (actor, idempotency, request, token)
 }
 
+/// The bearer of the test session `issue_reconciler_session` gives `actor`.
+fn operation_bearer(actor: Uuid) -> String {
+    format!("{0}{0}", actor.simple())
+}
+
 /// Give `actor` a live API session and return its bearer. Migration 0237
-/// binds manual reconciliation to the administrator's own bearer.
+/// binds manual reconciliation, and migration 0241 enqueue and cancel, to the
+/// administrator's own bearer.
 async fn issue_reconciler_session(pool: &PgPool, actor: Uuid) -> String {
-    let bearer = format!("{0}{0}", actor.simple());
+    let bearer = operation_bearer(actor);
     sqlx::query(
         "INSERT INTO api_sessions(id,user_id,token_hash,expires_at)
-             VALUES($1,$2,sha256(convert_to($3,'UTF8')),clock_timestamp()+interval '1 hour')",
+             VALUES($1,$2,sha256(convert_to($3,'UTF8')),clock_timestamp()+interval '1 hour')
+             ON CONFLICT (token_hash) DO NOTHING",
     )
     .bind(Uuid::new_v4())
     .bind(actor)
@@ -153,7 +161,7 @@ async fn enqueue_broadcast(pool: &PgPool, max_attempts: i32) -> OperationRecord 
             idempotency_id: idempotency,
             idempotency_lease_token: token,
             actor_id: actor,
-            actor_auth_generation: 0,
+            bearer: &operation_bearer(actor),
             authorization_policy: AuthorizationPolicy::ReauthorizeUntilEffect,
             kind: "admin.broadcast",
             target: None,
@@ -546,9 +554,15 @@ async fn cancellation_pnr_targets_and_idempotency_retention_are_strict() {
     let cancel_request_id = Uuid::new_v4();
     let mut cancel_tx = pool.begin().await.unwrap();
     assert_eq!(
-        request_operation_cancel_in_tx(&mut cancel_tx, canceled.id, actor, cancel_request_id,)
-            .await
-            .unwrap(),
+        request_operation_cancel_in_tx(
+            &mut cancel_tx,
+            canceled.id,
+            actor,
+            &operation_bearer(actor),
+            cancel_request_id,
+        )
+        .await
+        .unwrap(),
         CancelOutcome::Canceled
     );
     cancel_tx.commit().await.unwrap();
@@ -598,9 +612,15 @@ async fn cancellation_pnr_targets_and_idempotency_retention_are_strict() {
             .unwrap()
     );
     assert_eq!(
-        request_operation_cancel_in_tx(&mut claim_tx, running.id, actor, Uuid::new_v4())
-            .await
-            .unwrap(),
+        request_operation_cancel_in_tx(
+            &mut claim_tx,
+            running.id,
+            actor,
+            &operation_bearer(actor),
+            Uuid::new_v4(),
+        )
+        .await
+        .unwrap(),
         CancelOutcome::PastPointOfNoReturn
     );
     claim_tx.commit().await.unwrap();
@@ -665,7 +685,7 @@ async fn retry_budget_deadline_and_transaction_rollback_are_durable() {
                 idempotency_id: idempotency,
                 idempotency_lease_token: token,
                 actor_id: actor,
-                actor_auth_generation: 0,
+                bearer: &operation_bearer(actor),
                 authorization_policy: AuthorizationPolicy::CommittedConsequence,
                 kind: "admin.user_session_cleanup",
                 target: Some("user-generation-2"),
@@ -726,7 +746,7 @@ async fn authorization_policy_and_database_payload_schema_are_enforced() {
             idempotency_id: idempotency,
             idempotency_lease_token: token,
             actor_id: actor,
-            actor_auth_generation: 0,
+            bearer: &operation_bearer(actor),
             authorization_policy: AuthorizationPolicy::CommittedConsequence,
             kind: "admin.user_session_cleanup",
             target: Some("user-generation-0"),
@@ -875,7 +895,7 @@ async fn authorization_policy_and_database_payload_schema_are_enforced() {
             idempotency_id: idempotency,
             idempotency_lease_token: token,
             actor_id: actor,
-            actor_auth_generation: 0,
+            bearer: &operation_bearer(actor),
             authorization_policy: AuthorizationPolicy::CommittedConsequence,
             kind: "admin.broadcast",
             target: None,
@@ -935,6 +955,7 @@ async fn fanout_cancel_propagates_and_last_target_ack_terminalizes_parent() {
             &mut cancel,
             operation.id,
             operation.actor_subject_id,
+            &operation_bearer(operation.actor_subject_id),
             Uuid::new_v4(),
         )
         .await
@@ -1317,7 +1338,7 @@ async fn target_pnr_crash_and_database_deadline_are_closed() {
             idempotency_id: idempotency,
             idempotency_lease_token: token,
             actor_id: actor,
-            actor_auth_generation: 0,
+            bearer: &operation_bearer(actor),
             authorization_policy: AuthorizationPolicy::ReauthorizeUntilEffect,
             kind: "admin.broadcast",
             target: None,

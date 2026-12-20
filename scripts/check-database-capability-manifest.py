@@ -135,6 +135,7 @@ MIGRATIONS = {
     "0238": ROOT / "migrations/0238_owner_session_bearer_binding.sql",
     "0239": ROOT / "migrations/0239_auth_issuance_grants.sql",
     "0240": ROOT / "migrations/0240_stream_credentials.sql",
+    "0241": ROOT / "migrations/0241_api_operation_actor_binding.sql",
     "0189": ROOT / "migrations/0189_admin_service_message_claim_purge_index.sql",
 }
 
@@ -293,13 +294,25 @@ RETIRED_BY_LATER_MIGRATION = {
         },
     )],
     "0208": [("0237", {"northstar_abuse_moderation_update(text,uuid,uuid,text,text,uuid)"})],
-    "0216": [(
-        "0237",
-        {
-            "northstar_api_operation_reconcile(uuid,uuid,int8,bool,jsonb,text)",
-            "northstar_api_operation_target_reconcile(uuid,uuid,int8,bool,jsonb,text)",
-        },
-    )],
+    "0216": [
+        (
+            "0237",
+            {
+                "northstar_api_operation_reconcile(uuid,uuid,int8,bool,jsonb,text)",
+                "northstar_api_operation_target_reconcile(uuid,uuid,int8,bool,jsonb,text)",
+            },
+        ),
+        # Migration 0241 binds the journal's enqueue and both cancels to the
+        # administrator's API session bearer.
+        (
+            "0241",
+            {
+                "northstar_api_operation_enqueue(uuid,uuid,uuid,int8,text,text,text,int2,jsonb,int4,int8,uuid)",
+                "northstar_api_operation_cancel_pending(uuid,uuid)",
+                "northstar_api_operation_cancel_request(uuid,uuid)",
+            },
+        ),
+    ],
     "0227": [("0237", {"northstar_admin_runtime_setting_set(uuid,int8,text,bool,uuid,text)"})],
     # Migration 0238 binds the account owner's REST capabilities to the
     # caller's API session bearer: each takes the bearer in place of the
@@ -353,7 +366,7 @@ REPLACEMENT_HARDENING_SUCCESSORS = {
 
 ROW = re.compile(
     r"^\s*\('([^']+\([^']*\))','(runtime|storage|command|auth|private)',"
-    r"'(baseline-0111|0112|0113|0114|0126|0127|0128|0131|0144|0145|0146|0149|0150|0151|0153|0154|0155|0156|0157|0161|0162|0170|0171|0173|0174|0175|0176|0177|0178|0179|0180|0181|0182|0183|0184|0185|0187|0188|0193|0194|0196|0197|0198|0200|0201|0202|0203|0204|0206|0208|0209|0210|0211|0212|0213|0214|0215|0216|0217|0218|0219|0220|0221|0222|0223|0224|0225|0226|0227|0228|0229|0230|0231|0232|0233|0234|0236|0237|0238|0239|0240)'\)[,;]\s*$",
+    r"'(baseline-0111|0112|0113|0114|0126|0127|0128|0131|0144|0145|0146|0149|0150|0151|0153|0154|0155|0156|0157|0161|0162|0170|0171|0173|0174|0175|0176|0177|0178|0179|0180|0181|0182|0183|0184|0185|0187|0188|0193|0194|0196|0197|0198|0200|0201|0202|0203|0204|0206|0208|0209|0210|0211|0212|0213|0214|0215|0216|0217|0218|0219|0220|0221|0222|0223|0224|0225|0226|0227|0228|0229|0230|0231|0232|0233|0234|0236|0237|0238|0239|0240|0241)'\)[,;]\s*$",
     re.MULTILINE,
 )
 RELATION_ROW = re.compile(
@@ -1185,7 +1198,7 @@ by_workload = {
 }
 by_origin = {
     origin: {signature for signature, _, row_origin in rows if row_origin == origin}
-    for origin in ("baseline-0111", "0112", "0113", "0114", "0126", "0127", "0128", "0131", "0144", "0145", "0146", "0149", "0150", "0151", "0153", "0154", "0155", "0156", "0157", "0161", "0162", "0170", "0171", "0173", "0174", "0175", "0176", "0177", "0178", "0179", "0180", "0181", "0182", "0183", "0184", "0185", "0187", "0188", "0193", "0194", "0196", "0197", "0198", "0200", "0201", "0202", "0203", "0204", "0206", "0208", "0209", "0210", "0211", "0212", "0213", "0214", "0215", "0216", "0217", "0218", "0219", "0220", "0221", "0222", "0223", "0224", "0225", "0226", "0227", "0228", "0229", "0230", "0231", "0232", "0233", "0234", "0236", "0237", "0238", "0239", "0240")
+    for origin in ("baseline-0111", "0112", "0113", "0114", "0126", "0127", "0128", "0131", "0144", "0145", "0146", "0149", "0150", "0151", "0153", "0154", "0155", "0156", "0157", "0161", "0162", "0170", "0171", "0173", "0174", "0175", "0176", "0177", "0178", "0179", "0180", "0181", "0182", "0183", "0184", "0185", "0187", "0188", "0193", "0194", "0196", "0197", "0198", "0200", "0201", "0202", "0203", "0204", "0206", "0208", "0209", "0210", "0211", "0212", "0213", "0214", "0215", "0216", "0217", "0218", "0219", "0220", "0221", "0222", "0223", "0224", "0225", "0226", "0227", "0228", "0229", "0230", "0231", "0232", "0233", "0234", "0236", "0237", "0238", "0239", "0240", "0241")
 }
 
 # The table's CHECK constraint is what a live database enforces, so it must
@@ -2102,15 +2115,12 @@ if not PUBSUB_NODE_CAPABILITIES - PUBSUB_NODE_PRIVATE <= by_workload["runtime"]:
 API_OPERATION_CAPABILITIES = {
     "northstar_api_operation_lock(uuid)",
     "northstar_api_operation_lease_lock(uuid,uuid,uuid)",
-    "northstar_api_operation_enqueue(uuid,uuid,uuid,int8,text,text,text,int2,jsonb,int4,int8,uuid)",
     "northstar_api_operation_claim(uuid,int8)",
     "northstar_api_operation_lease_renew(uuid,uuid,uuid,int8)",
     "northstar_api_operation_point_of_no_return_mark(uuid,uuid,uuid)",
     "northstar_api_operation_succeed(uuid,uuid,uuid,jsonb)",
     "northstar_api_operation_fail(uuid,uuid,uuid,text,jsonb)",
     "northstar_api_operation_retry_schedule(uuid,uuid,uuid,text,timestamptz)",
-    "northstar_api_operation_cancel_pending(uuid,uuid)",
-    "northstar_api_operation_cancel_request(uuid,uuid)",
     "northstar_api_operation_cancel_acknowledge(uuid,uuid,uuid)",
     "northstar_api_operation_cancel_finalize(uuid)",
     "northstar_api_operation_authorization_revoke(uuid)",
@@ -2133,6 +2143,29 @@ require_exact(
 )
 if not API_OPERATION_CAPABILITIES <= by_workload["runtime"]:
     fail("API operation capabilities must remain in the runtime capability partition")
+
+# Migration 0241: the journal's enqueue and both cancels take the
+# administrator's API session bearer; the worker capabilities keep reading the
+# actor from the journal row.
+API_OPERATION_ACTOR_BINDING = {
+    "northstar_api_operation_enqueue(uuid,uuid,uuid,text,text,text,int2,jsonb,int4,int8,uuid,text)",
+    "northstar_api_operation_cancel_pending(uuid,uuid,text)",
+    "northstar_api_operation_cancel_request(uuid,uuid,text)",
+}
+require_exact(
+    "API operation actor binding introduction",
+    by_origin["0241"],
+    API_OPERATION_ACTOR_BINDING,
+)
+if not API_OPERATION_ACTOR_BINDING <= by_workload["runtime"]:
+    fail("bearer-bound API operation capabilities must remain in the runtime capability partition")
+for retired in (
+    "northstar_api_operation_enqueue(uuid,uuid,uuid,int8,text,text,text,int2,jsonb,int4,int8,uuid)",
+    "northstar_api_operation_cancel_pending(uuid,uuid)",
+    "northstar_api_operation_cancel_request(uuid,uuid)",
+):
+    if any(retired in partition for partition in by_workload.values()):
+        fail(f"migration 0241 dropped the caller-trusted API operation capability {retired}")
 
 # Migration 0212: roster and presence.  Runtime keeps SELECT on roster_items,
 # roster_change_log, pending_presence_subscriptions and

@@ -497,6 +497,10 @@ and Docker artifacts and their provenance. They do not repeat source CI.
   which binds XEP-0133 command sessions to stream credentials from the
   authentication login; reconcile exact grants right after it and upgrade
   every node together.
+- [ ] Apply [migration `0241`](../migrations/0241_api_operation_actor_binding.sql),
+  which binds the API operation journal's enqueue and cancels to the
+  administrator's bearer; reconcile exact grants right after it and upgrade
+  every node together.
 - [ ] Apply [migration `0207`](../migrations/0207_pep_subscription_fixes.sql),
   which makes a PEP subscription insert take its node's lock; grants are
   unchanged.

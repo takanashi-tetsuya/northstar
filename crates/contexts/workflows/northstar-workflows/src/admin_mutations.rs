@@ -200,7 +200,7 @@ pub async fn enqueue_operation_response_in_tx(
             idempotency_id: lease.record_id,
             idempotency_lease_token: lease.lease_token(),
             actor_id: admission.authority.user_id,
-            actor_auth_generation: admission.authority.auth_generation,
+            bearer: admission.authority.session_token,
             authorization_policy: intent.policy,
             kind: intent.kind,
             target: intent.target,

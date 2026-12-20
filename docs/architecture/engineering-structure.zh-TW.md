@@ -3711,6 +3711,16 @@ S87 處理 S86 之後發現的缺口：在「runtime 帳號可執行任意 SQL�
 
 本片之後，只有 SQL 權限的 runtime 取不到能登入的憑證，XEP-0133 的指令 session 也要求活的串流憑證；持有 auth 連線 URL 的攻擊者不在此邊界內，與 `northstar_commands` 相同。C2S 的其他操作與內部工作器的 actor 仍由呼叫端提供；帳號註冊在註冊關閉時仍可由 runtime 建立（只能是一般帳號），見 `ARCH-DB-ROLE`。
 
+### 5.84 S88 盤點：API 操作日誌的 actor 綁定（migration 0241）
+
+S88 是[認證授權設計](auth-authority.zh-TW.md)第 10 章的第一片。盤點結果：0216 的工作器 capability（認領、續租、不可逆點、成功、失敗、重試、取消確認、撤權、過期）與 0202 的 `northstar_muc_destroy_intent_record` 本來就不收 actor，只從日誌列讀 `actor_subject_id` 與 `actor_auth_generation`；採信呼叫端的是寫出那一列的 `northstar_api_operation_enqueue`（actor 與 generation 都由呼叫端傳入，只核對呼叫端自己建立的冪等保留列），以及完全不檢查 `canceled_by` 的兩個取消。生產程式只有 REST 管理 API 一個入列點，沒有沒有使用者的系統入列。使用者授權由 Claude（雲端工作階段）盤點並直接推送 dev。
+
+| WP | 內容 |
+| --- | --- |
+| WP-978 | 先推送設計（第 10 章）。migration 0241 刪除並重建 `northstar_api_operation_enqueue`（拿掉 generation 參數，尾端收 bearer）、`northstar_api_operation_cancel_pending` 與 `northstar_api_operation_cancel_request`（以 actor 加 bearer 取代 `canceled_by`）：三者都先呼叫 0236 的私有 `northstar_api_session_bind_actor` 證明啟用中的管理員（`FOR KEY SHARE` 鎖 actor、`FOR SHARE` 鎖該 bearer 的有效 session，持有到交易結束），入列寫入資料庫讀到的 generation，取消寫入證明過的 actor；其餘本體與 0216 相同。Rust 的 `EnqueueOperation` 以 bearer 取代 generation，REST 入列與取消傳入 `AdminMutationAdmission` 的 session token。角色 CI 證明 runtime 以偽 bearer、寫成 bearer 的摘要、過期 session、他人或成員的 bearer 都寫不出日誌列也取消不了操作，本人的 bearer 入列時 actor 與 generation 來自資料庫；db-it 新增 `operations::operation_actor_binding` 兩個測試：偽造、摘要、截短、他人、成員、停用、過期與重放保留列都被拒，並發登出與入列互相等待或被拒 |
+
+本片之後，工作器讀到的日誌 actor 都經過資料庫證明；升級前入列的操作在期限內仍帶原本的 actor，target 的鍵與 payload 仍由 runtime 計算。C2S 其他操作的 actor 由並行任務以串流憑證綁定；註冊的邀請要求、每小時上限與邀請摘要仍由呼叫端傳入（第 10 章的第二片），見 `ARCH-DB-ROLE`。
+
 ## 6. 委派與驗收協議
 
 角色：**架構負責人**撰寫 WP 規格、執行全部驗證並審閱差異；**程式修改**由 Antigravity CLI（`agy`）執行，S8–S13 改由 Codex CLI 執行（第 8 點），S14 起回到 agy（第 9 點），S31 的 WP-483 起 agy 額度用盡，再改由 Codex CLI 執行（第 10 點）。

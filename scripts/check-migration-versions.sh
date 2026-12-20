@@ -3957,6 +3957,34 @@ if [ "$(grep -c '^CREATE FUNCTION ' "$stream_credential_migration")" -ne 4 ] \
 fi
 echo "migration 0240 binds XEP-0133 command sessions to stream credentials from northstar_auth"
 
+# Migration 0241 binds the API operation journal's actor: enqueue proves the
+# administrator with its API session bearer and records the database's
+# generation, and both cancels prove the canceling administrator the same way.
+operation_actor_migration="migrations/0241_api_operation_actor_binding.sql"
+for required_fragment in \
+    'DROP FUNCTION northstar_api_operation_enqueue(UUID, UUID, UUID, BIGINT, TEXT, TEXT, TEXT, SMALLINT, JSONB, INTEGER, BIGINT, UUID);' \
+    'DROP FUNCTION northstar_api_operation_cancel_pending(UUID, UUID);' \
+    'DROP FUNCTION northstar_api_operation_cancel_request(UUID, UUID);' \
+    'IF NOT northstar_api_session_bind_actor(requested_actor, presented_bearer, TRUE) THEN' \
+    'requested_actor, requested_actor, proven_generation,' \
+    "'ALTER FUNCTION %I.%s SECURITY DEFINER SET search_path TO pg_catalog, %I, pg_temp'" \
+    "'REVOKE ALL ON FUNCTION %I.%s FROM PUBLIC'"
+do
+    if ! grep -Fq -- "$required_fragment" "$operation_actor_migration"; then
+        echo "migration 0241 is missing: $required_fragment" >&2
+        exit 1
+    fi
+done
+if [ "$(grep -c '^CREATE FUNCTION ' "$operation_actor_migration")" -ne 3 ] \
+    || [ "$(grep -c '^DROP FUNCTION ' "$operation_actor_migration")" -ne 3 ] \
+    || [ "$(grep -c 'northstar_api_session_bind_actor(' "$operation_actor_migration")" -ne 3 ] \
+    || grep -q 'requested_generation' "$operation_actor_migration" \
+    || grep -Eiq '^[[:space:]]*GRANT\b' "$operation_actor_migration"; then
+    echo "migration 0241 must only bind the API operation journal's enqueue and cancels to the bearer" >&2
+    exit 1
+fi
+echo "migration 0241 binds the API operation journal's actor to the administrator's bearer"
+
 # Versions 0001-0013 form the published 0.1.0 baseline that predates the 0.2.0
 # development line. They are immutable: SQLx will reject changed content in an
 # existing database, and this repository-side manifest catches the same mistake

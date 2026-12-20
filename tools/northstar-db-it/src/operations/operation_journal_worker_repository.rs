@@ -16,6 +16,8 @@ async fn enqueue_broadcast(pool: &PgPool) -> Uuid {
     .execute(pool)
     .await
     .unwrap();
+    // Migration 0241: enqueue proves the administrator with its own bearer.
+    crate::support::issue_fixture_session(pool, actor).await;
     let idempotency = Uuid::new_v4();
     let request = Uuid::new_v4();
     let token = Uuid::new_v4();
@@ -54,7 +56,7 @@ async fn enqueue_broadcast(pool: &PgPool) -> Uuid {
             idempotency_id: idempotency,
             idempotency_lease_token: token,
             actor_id: actor,
-            actor_auth_generation: 0,
+            bearer: &crate::support::fixture_bearer(actor),
             authorization_policy: northstar_operations_postgres::api_operations::AuthorizationPolicy::ReauthorizeUntilEffect,
             kind: "admin.broadcast",
             target: None,

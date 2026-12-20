@@ -79,6 +79,7 @@ mod idle_regressions {
                                     &mut tx,
                                     operation.id,
                                     operation.actor_subject_id,
+                                    &operation_bearer(operation.actor_subject_id),
                                     Uuid::new_v4()
                                 )
                                 .await
@@ -180,6 +181,7 @@ mod idle_regressions {
                 &mut cancel,
                 operation.id,
                 operation.actor_subject_id,
+                &operation_bearer(operation.actor_subject_id),
                 Uuid::new_v4()
             )
             .await
@@ -201,7 +203,7 @@ mod idle_regressions {
                 idempotency_id: idempotency,
                 idempotency_lease_token: token,
                 actor_id: actor,
-                actor_auth_generation: 0,
+                bearer: &operation_bearer(actor),
                 authorization_policy: AuthorizationPolicy::ReauthorizeUntilEffect,
                 kind: "admin.broadcast",
                 target: None,

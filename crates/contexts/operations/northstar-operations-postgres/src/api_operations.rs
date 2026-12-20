@@ -74,7 +74,9 @@ pub struct EnqueueOperation<'a> {
     pub idempotency_id: Uuid,
     pub idempotency_lease_token: Uuid,
     pub actor_id: Uuid,
-    pub actor_auth_generation: i64,
+    /// The actor's own API session bearer. Migration 0241 proves the actor
+    /// with it and records the actor's generation from the database.
+    pub bearer: &'a str,
     pub authorization_policy: AuthorizationPolicy,
     pub kind: &'a str,
     pub target: Option<&'a str>,

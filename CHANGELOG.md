@@ -771,6 +771,13 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   command claim stops working once that stream disconnects, moves, expires
   or its account's password changes or it is disabled. Commands open during
   the upgrade must be started again. Upgrade every node together.
+- Bind the API operation journal's actor to the administrator's API session
+  bearer (migration 0241). Enqueuing an administrator operation and both
+  cancels now prove the administrator with its own bearer, and the journal
+  records the generation the database reads, so the workers that claim,
+  cross the point of no return, revoke or record a room destroy intent act
+  only on an actor the database proved. Reconcile exact grants right after
+  the migration and upgrade every node together.
 - Move the MIX delivery queue (events, recipient sequences, the capacity
   ledger, dead letters and remote-node hand-off fences) behind database
   capabilities (migration 0230). The outbox limits are checked under the same

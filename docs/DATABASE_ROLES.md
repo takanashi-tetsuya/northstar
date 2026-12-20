@@ -2029,7 +2029,8 @@ What is still bound only to a caller-supplied actor or a readable digest after `
   identify the actor the stream authenticated, which the database cannot check.
   Internal workers (API operation claims, point of no return, authorization
   revocation and `northstar_muc_destroy_intent_record`) trust the actor recorded in
-  the operation journal, which the caller supplied when it enqueued the operation.
+  the operation journal, which the caller supplied when it enqueued the operation
+  (closed by migration `0241`, below).
   The follow-up is to give the stream a database-issued session credential (for
   example its live session lease token) and bind C2S and XEP-0133 actors to it the
   way `0236` binds REST actors, and to have a bearer-bound enqueue capability record
@@ -2160,6 +2161,36 @@ and registration takes the invitation requirement, the hourly limit and the invi
 digest from the caller. It plans a bearer-bound enqueue and cancel, a
 `registration_policy` row that only the `northstar_auth` login sets, and a one-time
 `registration` grant that binds the username, the account id and the verifiers.
+
+[Migration `0241`](../migrations/0241_api_operation_actor_binding.sql) binds the API
+operation journal's actor:
+
+- `northstar_api_operation_enqueue` loses its generation argument and takes the
+  administrator's bearer last. It proves the actor through the private
+  `northstar_api_session_bind_actor` (an enabled administrator locked `FOR KEY SHARE`
+  and its live session for that bearer locked `FOR SHARE` until commit), still requires
+  the started idempotency reservation to belong to that actor, and writes the
+  generation it reads from `users` into `actor_auth_generation`. Runtime reads every
+  administrator's id, generation and session digest, but not a bearer, so it can no
+  longer write a journal row in an administrator's name.
+- `northstar_api_operation_cancel_pending` and `northstar_api_operation_cancel_request`
+  take the canceling actor and its bearer in place of the caller-chosen
+  `cancel_requested_by`, prove an enabled administrator the same way before locking the
+  operation, and record the proven actor. Before, any caller could cancel any cancelable
+  operation under any name.
+- The worker capabilities keep their signatures: claim, lease renewal, the point of no
+  return, success, failure, retry, cancel acknowledgement, authorization revocation,
+  expiry and `northstar_muc_destroy_intent_record` read the actor and generation from
+  the row, which only a proven enqueue (or the `command` partition's TLS reload and
+  panic disconnect, migrations `0153` and `0154`) can write. The old signatures are
+  dropped.
+
+What this does not cover: operations enqueued before the migration keep the actor they
+were given until their deadline (24 hours from the REST path); the targets a worker adds
+with `northstar_api_operation_target_enqueue` and each kind's payload are still computed
+by the runtime, so a compromised runtime can add targets to a proven operation. No
+actorless (system) enqueue exists; chapter 10 of the design document says how one would
+be represented.
 The [authentication authority design](architecture/auth-authority.zh-TW.md) lists every
 capability that issues or changes authentication material and decides, for each, whether
 it moves to a separate `northstar_auth` login, stays with the runtime, or must consume a

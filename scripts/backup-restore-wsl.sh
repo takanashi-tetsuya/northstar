@@ -569,7 +569,12 @@ run_killed_recovery() {
     status=$?
   fi
   [[ "$status" == 137 && -f "$marker" && "$(<"$marker")" == "$point" ]] \
-    || { echo "recovery did not hit the exact $point SIGKILL boundary (exit $status)" >&2; return 1; }
+    || {
+      echo "recovery did not hit the exact $point SIGKILL boundary (exit $status)" >&2
+      # The recovery's own output says why; without it a CI failure has no cause.
+      sed -n '1,200p' "$marker_root/$point.log" >&2
+      return 1
+    }
   if grep -q $'^recovery-complete\t' "$cutover/journal.tsv"; then
     echo "recovery $point completed before its SIGKILL boundary" >&2
     return 1

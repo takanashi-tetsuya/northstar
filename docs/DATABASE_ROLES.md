@@ -1993,8 +1993,10 @@ challenge still takes no bearer, and a registration challenge still stores the d
 that `northstar_passkey_consume` compares, which only the registration that follows,
 itself bearer-bound, can use. `northstar_api_session_logout` keeps the digest: it only
 ends a session, and the runtime can already end every session of an account with
-`northstar_api_session_revoke_account`. After `0238` a compromised runtime cannot act
-as any account through a REST capability without one of that account's live bearers.
+`northstar_api_session_revoke_account`. After `0238` every REST capability needs a
+live bearer of the acting account. That does **not** stop a compromised runtime from
+acting as an account, because the runtime can still issue that account a bearer
+itself; see "Credentials the runtime can still issue" below.
 
 The bearers now reach PostgreSQL as statement parameters. PostgreSQL does not log
 parameters by default, but statement logging (`log_min_duration_statement`,
@@ -2032,3 +2034,57 @@ What is still bound only to a caller-supplied actor or a readable digest after `
   example its live session lease token) and bind C2S and XEP-0133 actors to it the
   way `0236` binds REST actors, and to have a bearer-bound enqueue capability record
   the journal actor so that worker capabilities read it only from the journal row.
+
+### Credentials the runtime can still issue
+
+The threat model of this boundary is a runtime login that can run arbitrary SQL,
+without the process's own secrets. Under that model the runtime can still issue or
+replace authentication material without any proof the database can check:
+
+- `northstar_api_session_create(uuid,uuid,int8,bytea,int4,uuid)` (`0174`) stores
+  whatever 32-byte token digest the caller chooses. The digest is a plain SHA-256 of
+  the bearer, so the caller picks a bearer, hashes it and gets a working REST session
+  for any enabled account; the account id and its `auth_generation` are readable from
+  `users`. The call writes a `user.session.login` audit row, which looks like an
+  ordinary login, and when the account already has 32 sessions it deletes the oldest.
+- `northstar_fast_issue(uuid,uuid,uuid,text,bytea,bytea,int8,int4,int4,timestamptz,timestamptz)`
+  (`0173`) stores whatever derivation nonce and token digest the caller chooses for any
+  enabled account and device, and writes no audit row. A FAST token the server will
+  accept is an HMAC of the nonce under the deployment's FAST master key, which is a
+  process secret rather than a database value, so SQL alone gives rows that fail the
+  integrity check at login. SQL alone can still replace a device's `new` slot and so
+  drop the token a client was just given; with the master key it mints usable tokens.
+- `northstar_user_change_password_stream(uuid,int8,text,bytea,int4,bytea,bytea,bytea,int4,bytea,bytea)`
+  (`0108`) takes only the account id and its current generation and replaces the
+  Argon2 hash and both SCRAM verifiers of any enabled account with values the caller
+  computed from a password it chose. It advances the generation, revokes the
+  account's FAST tokens, API sessions and resumable streams, and writes a
+  `user.password.change` audit row with source `xmpp`. The attacker then owns the
+  account and the owner is locked out.
+- `northstar_user_apply_login(uuid,text,int8,bytea,int4,bytea,bytea,bytea,int4,bytea,bytea)`
+  (`0108`) also replaces both SCRAM verifiers. It needs the current Argon2 hash and
+  generation, which the runtime can read, keeps the Argon2 hash, does not advance the
+  generation, revokes nothing and writes no audit row. Afterwards SCRAM logins accept
+  the caller's password while PLAIN logins still accept the owner's.
+
+Once the runtime holds a bearer it issued, every REST capability, including
+`northstar_user_change_password_api`, passkey registration, OMEMO recovery and the
+administrator capabilities of an administrator account, accepts it.
+
+What `0236`–`0238` do guarantee:
+
+- A REST capability runs only with a bearer whose SHA-256 digest matches an unexpired
+  `api_sessions` row of the acting account, and only while that account is enabled
+  (and an administrator where required). A runtime that only knows an account id, or
+  only the digest it can read from `api_sessions`, is refused.
+- The actor row and the session row stay locked until commit, so a concurrent logout,
+  password change, session revocation, disable or demotion either wins or waits.
+- To act as an account the runtime must first create a session for it, which leaves
+  an `api_sessions` row and a `user.session.login` audit row, and may push out the
+  account's oldest session. The binding therefore makes impersonation one audited
+  step longer; it does not prevent it.
+
+A credential issued to a stream by the runtime would have the same weakness. Closing
+this needs the issuing capabilities above to move to a login the runtime cannot use,
+the way XEP-0133 session issuance lives in `northstar_commands`, or to require a proof
+the database verifies.

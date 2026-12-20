@@ -157,7 +157,7 @@ runtime 讀不到授權表，也拿不到授權 id 以外的材料：bearer 與 
 
 驗證輔助函式 `northstar_stream_credential_bind_actor`（私有）在使用時核對：摘要相符、
 租約仍存在且未過期、租約的 `connection_id` 與 `full_jid` 仍是簽發時的值、帳號仍啟用且
-`auth_generation` 未變，並把租約列與帳號列鎖到交易結束。因此憑證在以下情況失效：
+`auth_generation` 未變，並把租約列與憑證列鎖到交易結束（帳號列不鎖，見 11.6）。因此憑證在以下情況失效：
 
 | 情況 | 機制 |
 | --- | --- |
@@ -176,8 +176,8 @@ XEP-0133：`northstar_admin_command_create_session`（`command` 分區）改為�
 
 C2S 的其他操作（MUC、MIX、PEP、PubSub、檢舉）與內部工作器不在本任務實作，後續做法：
 
-- C2S：同一個串流憑證以私有輔助函式綁定 actor，各 capability 逐領域加上憑證參數，順序與
-  0236–0238 相同（先管理與擁有者操作，再一般成員操作）；
+- C2S：同一個串流憑證以私有輔助函式綁定 actor，各 capability 逐領域加上憑證參數，盤點與
+  判定見第 11 章；
 - 工作器：入列的 capability 要求 bearer，由資料庫把 actor 寫進日誌列，工作器 capability 只從
   日誌列讀 actor，設計見第 10 章。
 
@@ -414,3 +414,285 @@ db-it：
 
 每片更新 DATABASE_ROLES、KNOWN_ISSUES 的 `ARCH-DB-ROLE`、engineering-structure 的新 5.x 小節、
 next-steps-roadmap 與 target-architecture 的階段紀錄；migration 編號與階段編號取推送時的下一個。
+
+## 11. C2S actor 綁定串流憑證（WP-979）
+
+狀態：設計（2026-12-20）。依本節分片實作，每片的現況以 DATABASE_ROLES 與 KNOWN_ISSUES 的
+`ARCH-DB-ROLE` 為準。
+
+### 11.1 問題與原則
+
+0240 之後只有 XEP-0133 指令 session 要求串流憑證。C2S 的其他 capability 仍以呼叫端傳入的
+actor 判斷權限，而 runtime 讀得到 `users`、`muc_affiliations`、`mix_channel_roles` 與
+`pubsub_affiliations`，所以被入侵的 runtime 能以任何本地帳號的名義改房間、節點與頻道。
+
+盤點（11.3）另外發現兩種比「採信 actor」更弱的情況：
+
+- **沒有 actor**：MUC 的變更函式（`northstar_muc_affiliation_set`、
+  `northstar_muc_room_configure_incarnation`、`northstar_muc_room_destroy` 等）只帶目標，
+  不帶 actor，授權完全在 Rust；actor 只出現在事後寫入的操作日誌
+  `northstar_cluster_muc_operation_record`。只綁定日誌函式擋不住直接呼叫變更函式。
+- **本地或遠端由呼叫端決定**：PubSub 與 MIX 的 actor 是 JID 字串，遠端 actor 是合法的
+  （S2S），而判斷「這個 JID 是否本地」用的網域也是 runtime 傳入的
+  （`local_domain`、`requested_server_domain`）。只要說 actor 是遠端，就能跳過任何
+  只對本地 actor 要求的證明。
+
+原則：
+
+1. 本地帳號在 C2S 串流上發起、會改變房間／節點／頻道權限或內容的操作，由資料庫核對串流
+   憑證，actor 從憑證推導或與憑證比對，不再採信呼叫端；
+2. 「是否本地」由資料庫決定：本機網域存在 migrator 擁有的表裡（11.2.1），網域是本機的
+   actor 一律要求憑證，網域不是本機的 actor 一律不得附憑證；
+3. 不能放進熱路徑：群組聊天訊息、presence、遞送、扇出與工作器不綁定（11.8）；
+4. 每片一個 migration，以 `DROP FUNCTION` 移除舊簽章，新簽章多帶憑證並呼叫共用的私有
+   輔助函式；
+5. 遠端 actor（S2S、元件）本任務不綁定，維持呼叫端採信，但資料庫仍核對遠端 actor 自己的
+   affiliation 或角色（11.5）。
+
+### 11.2 共用機制
+
+#### 11.2.1 本機網域
+
+新表 `deployment_xmpp_domain`（單列，migrator 擁有，所有 workload 沒有表權限）存放部署的
+XMPP 網域。`migrate_for_domain` 每次啟動以 migrator 連線池寫入（與 RFC 7622 身分遷移
+同一處），runtime 改不了。私有函式 `northstar_hosted_domain()` 回傳網域，
+`northstar_jid_is_hosted(jid)` 判斷 bare JID 的網域是否為本機網域。網域列不存在時兩者回傳
+NULL，綁定函式一律拒絕（fail closed）。部署只服務一個網域（`environment.domain`），
+本機的 MIX 與 MUC 服務網域另由各自的函式從這個網域推導。
+
+#### 11.2.2 私有輔助函式
+
+`northstar_stream_credential_actor(presented_credential TEXT)`（私有 definer）回傳憑證證明的
+`(lease_id, user_id, full_jid)`，條件與 0240 的 `northstar_stream_credential_bind_actor`
+相同：摘要相符、租約存在且未過期、租約的 `connection_id` 與 `full_jid` 仍是簽發時的值、
+帳號啟用且 `auth_generation` 未變。鎖見 11.6。各 capability 用它比對自己的 actor：
+
+| actor 形式 | 比對 |
+| --- | --- |
+| 本地帳號 UUID（PEP 擁有者、MIX-PAM） | `user_id` 相同 |
+| bare JID（PubSub、MIX、MUC 的 actor） | `split_part(full_jid,'/',1)` 相同，且網域是本機網域 |
+| full JID（MUC occupancy、設定擁有者） | `full_jid` 相同 |
+| 參與者 UUID（MIX 偏好與訂閱） | 該參與者列的 JID 等於憑證的 bare JID |
+
+0240 的 `bind_actor` 保留給 XEP-0133，鎖模式依 11.6 一併修改。
+
+#### 11.2.3 MUC 的交易內授權
+
+MUC 的變更函式不帶 actor，逐一加 actor 參數等於把 Rust 的授權流程整個重寫。改為在同一個
+交易內先建立授權，變更函式再核對：
+
+- 新表 `muc_transaction_authorities`（migrator 擁有，runtime 沒有權限），鍵是
+  `(pg_current_xact_id(), room_id)`，記錄來源（`stream`、`remote`、`system`、
+  `admin_intent`）、actor 的帳號或 bare JID、full JID、當下的持久 affiliation 與 exact
+  occupancy 的角色；
+- 列只活在交易內：`DEFERRABLE INITIALLY DEFERRED` 的 constraint trigger 在提交時刪除
+  自己插入的列，回滾時插入本來就不存在。runtime 以 `SET CONSTRAINTS ... IMMEDIATE`
+  只會讓授權提早消失（fail closed）；`xid8` 不會重複，所以別的交易看不到也用不到；
+- 建立授權的函式：
+  - `northstar_muc_actor_authorize(room, actor_full_jid, presented_credential)`（runtime）：
+    本機網域的 actor 必須帶憑證，憑證的 full JID 等於 actor；遠端 actor 不得帶憑證，記為
+    `remote`（11.5）；
+  - 已由資料庫核對前提的鎖函式順便記錄 `system` 授權：
+    `northstar_muc_room_lock_expired_configuration`（設定租約已過期）、
+    `northstar_muc_room_lock_temporary`（非持久且沒有存活的 occupancy）；
+  - `northstar_muc_destroy_intent_lock`（管理員經 REST 記錄的銷毀意圖，0236 起要求
+    bearer）記錄 `admin_intent`；
+- 變更函式呼叫私有的 `northstar_muc_authority_require(room, action, ...)`，依 XEP-0045
+  的最低權限核對：
+
+| 變更 | 需要的授權 |
+| --- | --- |
+| `room_configure_incarnation`、`room_lock_configuration_owner`（取消鎖定房間） | actor 是 owner；取消時 actor 的 full JID 等於 `configuration_owner_jid` |
+| `room_destroy` | actor 是 owner，或 `system`、`admin_intent` |
+| `affiliation_set`、`affiliation_remove` | owner 可改任何 affiliation；admin 只能在目標原本與新的 affiliation 都不是 owner／admin 時改 member、outcast、none；自行註冊（目標就是 actor、新值是 member、房間 `allow_registration`） |
+| `affiliation_register_nick`、`affiliation_clear_nick` | 目標就是 actor，或 actor 是 owner／admin |
+| `affiliation_admit_member`（邀請授予 member） | actor 有存活的 occupancy 或 member 以上的 affiliation，且房間 `allow_invites` 或 actor 是 owner／admin |
+| `room_set_subject` | actor 的 occupancy 角色是 moderator，或房間 `allow_subject_change` 且角色是 participant |
+| `occupancy_set_role`、`occupancy_set_target_affiliation` | actor 的角色是 moderator，或 affiliation 是 owner／admin |
+| `archive_apply_retraction`（`moderator`） | actor 的角色是 moderator |
+| `cluster_muc_operation_record` | `local_database` 與 `federated_verified` 來源的 actor 必須等於交易內授權的 actor；`system` 與 `admin_control` 來源必須有對應的 `system`、`admin_intent` 授權 |
+
+Rust 端在每個 MUC 變更交易鎖房間前呼叫一次授權函式；現有的 `lock_room`、
+`lock_exact_occupancy`、`affiliation_lock` 順序不變。
+
+### 11.3 盤點與判定
+
+範圍：runtime 分區中以本地帳號為 actor、會改變房間、節點或頻道的權限或內容的 capability。
+判定：**綁定**＝要求串流憑證；**授權**＝經 11.2.3 的交易內授權；**不綁定**附理由。只取鎖、
+只讀、計數或投影的輔助函式（`*_lock*`、`*_advance_sequences`、`*_key_share`）都不綁定：
+它們不改變權限或內容，且與綁定的變更在同一個交易。
+
+#### MUC（0202、0203、0204、0205）
+
+| capability | 判定 | 理由 |
+| --- | --- | --- |
+| `northstar_cluster_muc_occupancy_join`（本地身分） | 綁定 | 建立 occupancy，之後的 exact occupancy 證明（續約、刷新、改暱稱）都以它為準；資料庫目前不核對 `local_user` 擁有 `bare_jid`。憑證的帳號、full JID 與 connection 必須等於 occupancy 的值 |
+| `northstar_muc_room_reserve`（本地擁有者） | 綁定 | 以任何帳號 UUID 建立 owner affiliation；憑證的帳號等於 owner、full JID 等於設定擁有者 |
+| `northstar_muc_actor_authorize`（新） | 綁定 | 11.2.3 |
+| `room_configure_incarnation`、`room_lock_configuration_owner`、`room_destroy`、`room_set_subject`、`affiliation_set`／`remove`／`register_nick`／`clear_nick`／`admit_member`、`occupancy_set_role`、`occupancy_set_target_affiliation`、`archive_apply_retraction`（moderator） | 授權 | 不帶 actor 的變更 |
+| `cluster_muc_operation_record` | 授權 | actor 必須等於交易內授權的 actor |
+| `northstar_muc_room_configure`（舊版） | 不綁定，收回 | 沒有生產呼叫端；本片從 runtime 收回（改為私有） |
+| `message_store_discussion`、`origin_admit`／`share`／`expire`、`message_store_origin_discussion`、`archive_lock_table_row_exclusive`、`occupancy_renew`、`occupancy_refresh_activity` | 不綁定 | 每則群組訊息與每個 occupant IQ 的熱路徑；actor 由綁定的 join 建立的 exact occupancy 證明 |
+| `archive_apply_retraction`（author） | 不綁定 | 訊息路徑；資料庫已核對 actor 是原作者 |
+| `message_store_subject` | 不綁定 | 與已授權的 `room_set_subject` 同交易 |
+| `occupancy_transition`、`occupancy_rename`、`occupancy_refresh_presence`、`occupancy_associate_sm` | 不綁定 | 只作用於 exact occupancy（full JID、connection、owner node）；離開、暫停、斷線在清理時執行，那時已沒有串流；恢復由 XEP-0198 claim 移到同一帳號的新連線；改暱稱另由 `operation_record`（`rename`）的授權涵蓋 |
+| `occupancy_expire`、`occupancy_revoke`、`occupancy_revoke_room`、`occupancy_apply_configuration`、`occupancy_set_affiliation`、`occupancy_renew_batch`、`room_lock_expired_configurations`、`archive_expire_*` | 不綁定 | 系統、工作器或帳號刪除，沒有串流 |
+| `room_share_archive_view` | 不綁定 | 遠端 MAM 檢視者，只取共享鎖 |
+| `room_set_occupant_secret` | 不綁定 | 一次性回填，不帶 actor |
+| `destroy_intent_record`／`lock`／`remove` | 不綁定 | REST（bearer）與操作工作器；工作器的 actor 依第 10 章由入列時證明過的管理員決定 |
+| `cluster_muc_outbox_*`、`delivery_*`、`dead_letter_*` | 不綁定 | 遞送與工作器 |
+
+#### PEP（0206、0207）
+
+| capability | 判定 | 理由 |
+| --- | --- | --- |
+| `pep_node_create`、`pep_node_configure`、`pep_node_delete`、`pep_items_publish`、`pep_items_replace`、`pep_items_purge`、`pep_items_retract` | 綁定（擁有者） | 擁有者的 C2S 請求，含同一串流上的 vCard 頭像轉換、個人資料與 XEP-0049 書籤轉換；`delete`、`purge`、`retract` 目前完全不檢查 actor |
+| `pep_subscription_insert`、`pep_subscription_bind`（本地訂閱者） | 綁定（訂閱者） | 訂閱者是本地帳號時以憑證證明；`subscriber_user` 為 NULL 只允許遠端 JID，解決只比對 localpart 的問題 |
+| `pep_subscription_delete` | 綁定 | 憑證的帳號必須是擁有者或訂閱者；遠端訂閱者的取消走 S2S |
+| `pep_subscriptions_cancel_inaccessible` | 不綁定 | 名冊 capability 的單調副作用，actor 常是遠端或另一個本地使用者 |
+| `pep_node_lock`、`pep_items_lock`、`pep_item_lock_latest`、`pep_subscription_lock`、`pep_audience_lock` | 不綁定 | 鎖；`pep_node_lock` 也在遞送授權的熱路徑 |
+
+#### PubSub（0215、0228、0235）
+
+| capability | 判定 | 理由 |
+| --- | --- | --- |
+| `pubsub_node_create`、`pubsub_collection_edge_insert`／`delete`、`pubsub_node_configure`、`pubsub_node_purge`、`pubsub_node_delete`、`pubsub_items_publish`、`pubsub_items_retract`、`pubsub_affiliations_apply`、`pubsub_subscription_resolve`、`pubsub_subscriptions_owner_set`、`pubsub_subscribe`、`pubsub_subscription_options_set`、`pubsub_unsubscribe` | 綁定（本機網域的 actor） | actor 是 bare JID；本機網域的 actor 要求憑證，遠端 actor 走 S2S |
+| `pubsub_whitelist_subscriptions_revoke` | 不綁定 | 與已綁定的 `pubsub_node_configure` 同交易 |
+| `pubsub_account_nodes_release`、`pubsub_account_subscriptions_release` | 不綁定 | 帳號刪除；管理員路徑已由 0240 的 claim 證明 |
+| `pubsub_digest_*`、`pubsub_subscriptions_cleanup_expired`、0225 的 outbox | 不綁定 | 遞送、重播與工作器 |
+| 各 `*_lock*` | 不綁定 | 鎖 |
+| `pubsub_node_key_share_lock`、`pubsub_digest_enqueue` | 不綁定，收回 | 沒有生產呼叫端；本片改為私有 |
+
+#### MIX（0211、0214、0220、0233）
+
+| capability | 判定 | 理由 |
+| --- | --- | --- |
+| `mix_channel_create`、`mix_channel_set_info`、`mix_channel_configure`、`mix_channel_destroy`、`mix_access_entry_put`／`remove`、`mix_invitation_issue` | 綁定（本機網域的 actor） | 擁有者與管理員的變更；`configure` 的凍結頻道分支目前只憑名稱採信伺服器管理員，優先處理 |
+| `mix_participant_join`、`mix_participant_leave`、`mix_participant_set_nick`、`mix_registered_nick_put` | 綁定（本機網域的 actor） | 目前完全不檢查本地帳號 |
+| `mix_participant_preferences_put`、`mix_subscriptions_change` | 綁定 | 只帶參與者 UUID；參與者的 JID 必須等於憑證的 bare JID |
+| `mix_message_tombstone` | 綁定（本機網域的 actor） | 只在撤回分支，不在一般遞送路徑 |
+| `mix_pam_membership_begin_join`／`begin_leave`、`mix_pam_membership_join_local` | 綁定 | 目前只比對 localpart，不比對網域；憑證證明帳號與 full JID |
+| `mix_pam_memberships_remove_for_destroy` | 綁定 | 在 `mix_channel_destroy` 之前執行，單獨呼叫時能以任何擁有者 JID 移除投影 |
+| `mix_invitation_consume` | 不綁定 | 由邀請 token 證明，加入者由綁定的 `participant_join` 證明 |
+| `mix_muc_mirror_link`、`mix_muc_mirrors_reconcile` | 不綁定 | 只配對同一 JID 已在兩邊擁有的頻道與房間，啟動回復也會做同樣的事 |
+| `mix_channels_freeze_for_account_deletion`、`mix_pam_membership_complete`／`rollback` | 不綁定 | 帳號刪除（管理員路徑已由 claim 證明）、S2S 回應與工作器 |
+| `mix_event_store`、`mix_presence_*`、`mix_event_remove`、0230、0231、0234 | 不綁定 | 訊息與 presence 熱路徑、衍生效果、遞送與日誌 |
+| `mix_banned_participants_remove`、`mix_pam_memberships_set_nick`、`mix_pam_subscriptions_mirror`、`mix_pam_memberships_remove_departed` | 不綁定 | 已綁定變更的衍生投影 |
+| 各 `*_lock*` | 不綁定 | 鎖 |
+
+#### 檢舉（0208）
+
+`northstar_abuse_report_create` 與 `northstar_abuse_appeal_create` 只從 REST
+（`POST /api/v1/reports`、`/reports/{id}/appeals`）進入，沒有 C2S 路徑（沒有 XEP-0377），
+而 0236–0238 漏掉了它們：函式本身接受任何啟用中帳號的 UUID。改為要求呼叫端的 REST bearer，
+呼叫 0236 的 `northstar_api_session_bind_actor`；鎖順序與 REST 交易已取的
+`northstar_api_session_hold` 相同。KNOWN_ISSUES 把它列為 C2S 是誤植。將來加入 XEP-0377
+時，C2S 入口另用串流憑證。`northstar_abuse_report_evidence_lock_record` 與
+`northstar_abuse_report_key_share` 只由 legal hold capability 在 SQL 內呼叫，本片改為私有。
+
+### 11.4 叢集
+
+盤點結果：C2S 發起的 MUC、MIX、PEP 與 PubSub 變更都在持有串流的節點、在該串流的
+`ProtocolSession` 裡執行；PostgreSQL 是權威，叢集訊息（`muc_broadcast`、
+`muc_role_change`、`muc_evict`、MIX 與 PEP 遞送）只在提交後攜帶通知與 Redis 投影。沒有
+「把請求轉到房間或節點所在節點執行」的路徑，所以本任務不需要把證明帶過叢集。沒有串流的
+跨節點例外都是系統動作：SM 到期的 MUC 清理、outbox 工作器、遠端 PAM 的完成與回滾。
+
+將來若有操作必須在別的節點執行，做法是在串流所在節點由資料庫發出單次操作證明，不把憑證
+原文放進叢集訊息：
+
+- runtime capability `northstar_stream_operation_proof_issue(credential, operation, target_digest)`
+  核對憑證，產生隨機證明並只存摘要，綁定租約、憑證摘要、actor、操作種類與目標摘要，
+  30 秒過期；
+- 證明隨簽章的叢集訊息送到目標節點，目標節點的 capability 以私有函式刪除並取回（只能用
+  一次），且重新核對憑證列與租約仍存活，串流已斷就拒絕；
+- 叢集訊息本身已有簽章、10 秒期限與重放圍欄，證明外洩到 Redis 只在 30 秒內、對同一個
+  操作與目標有效。
+
+### 11.5 遠端 actor（後續）
+
+S2S 與元件的 actor 本任務不綁定：資料庫仍採信 runtime 說的遠端 JID，但只在網域不是本機
+網域時接受，且照樣核對該遠端 JID 自己的 affiliation、角色或參與者列，所以冒用範圍縮小到
+有遠端擁有者或管理員的房間、節點與頻道。後續做法：S2S 入站連線在完成對端驗證
+（dialback 或 SASL EXTERNAL）後，由 auth 連線池替該連線發出「對端網域憑證」，鍵為 S2S
+連線租約、記錄已驗證的網域，capability 核對遠端 actor 的網域等於憑證的網域；元件比照，
+以元件連線的握手結果發出。
+
+### 11.6 鎖
+
+0240 的 `bind_actor` 與 `lock_claim` 對租約與憑證列取 `FOR SHARE`，會擋住租約續期的
+`UPDATE`（只改 `lease_until`、`updated_at`）。評估改用 `FOR KEY SHARE`：
+
+| 並行操作 | 對租約或憑證列做什麼 | `FOR SHARE` | `FOR KEY SHARE` |
+| --- | --- | --- | --- |
+| 租約續期 | `UPDATE lease_until, updated_at` | 等待 | **不等待** |
+| 釋放、清除過期租約 | `DELETE` 租約（憑證列串聯刪除） | 等待 | 等待 |
+| XEP-0198 轉移 | `UPDATE connection_id`（`UNIQUE`，屬於鍵） | 等待 | 等待 |
+| 斷線撤銷 | `DELETE` 憑證列 | 等待 | 等待 |
+| 重新簽發 | `ON CONFLICT DO UPDATE credential_digest`（`UNIQUE`） | 等待 | 等待 |
+
+結論：改用 `FOR KEY SHARE`。會使憑證失效的操作仍全部等待正在執行的交易；續期不改變
+任何授權相關的值，不需要等。租約到期是時間條件，在核對當下判斷，核對通過後才到期的交易
+視為在到期前發生。
+
+帳號列：改密、停用與撤銷推進 `auth_generation` 或設定 `is_disabled`，都不是鍵，
+`FOR KEY SHARE` 擋不住。這與 0240 一致：`bind_actor` 實際上只鎖租約與憑證列，不鎖帳號列
+（第 7 節原本寫成「把租約列與帳號列鎖到交易結束」，與程式不符，已更正）。並行的改密只會在
+核對之後提交，該交易等同於在改密之前完成；改密本身不讀這些變更。需要更強保證的
+XEP-0133 由 `lock_claim` 另外對帳號列取 `FOR UPDATE`，維持不變。新的
+`northstar_stream_credential_actor` 對帳號列取 `FOR KEY SHARE`，擋住帳號刪除。
+
+`lock_claim` 的結論相同，一併改為 `FOR KEY SHARE`；`bind_actor` 也改（簽章不變，以
+`CREATE OR REPLACE` 修改），兩者放進第一片（MUC）的 migration。
+
+鎖順序：憑證核對在任何房間、節點或頻道的鎖之前（租約 → 憑證 → 帳號 → 業務列），與 0240
+的簽發順序相同（先租約再憑證）。
+
+### 11.7 簽發時機
+
+現況（0240）：綁定或 XEP-0198 恢復後立即簽發，取代綁定時被拒則改在第一次使用時簽發。
+
+| 做法 | 成本 | 好處 |
+| --- | --- | --- |
+| 綁定時立即簽發 | 每次綁定多一次 auth 連線池往返（每節點最多 4 條），登入風暴時與登入授權搶同一個連線池 | 第一個使用者操作不多等 |
+| 第一次使用時簽發 | 只有真的做綁定操作的串流付出 | 只收發訊息的串流（機器人、推播喚醒）完全不碰 auth 連線池 |
+
+本任務之後，MUC 加入、PEP 發佈與書籤都要憑證，一般客戶端登入後幾秒內就會用到（自動加入
+書籤房間、發佈 OMEMO 裝置清單），兩種做法對這些客戶端的總往返次數相同，差別只在往返落在
+綁定回應之前或第一個操作之前。結論：維持「綁定時簽發、失敗時於第一次使用補發」，
+往返落在使用者看不到的綁定階段；簽發失敗不影響綁定。只收訊息的串流多付一次往返，
+在每節點 4 條連線的容量內。部署若觀察到登入風暴時 auth 連線池等待，可改為只在第一次
+使用時簽發，不影響資料庫的語意。
+
+### 11.8 效能
+
+綁定只出現在使用者主動的管理與發佈操作：加入房間、改設定與 affiliation、PEP 與 PubSub
+的發佈與訂閱、MIX 的加入與管理。群組訊息、presence、遞送、扇出、重播與工作器都不經過
+綁定函式（11.3 的「不綁定」列）。每次綁定多一個以摘要唯一索引查憑證、以主鍵查租約與帳號
+的查詢，在同一個交易內、不多一次往返；連線上已有憑證時 Rust 端不再呼叫 auth 連線池。
+
+### 11.9 錯誤、升級與測試
+
+- 串流沒有憑證（未綁定、取代綁定尚未移動租約、auth 連線池拒絕）時，C2S 回
+  `wait`／`resource-constraint`，客戶端可重試；資料庫拒絕（偽造、過期、已撤銷）時回
+  `auth`／`forbidden`；
+- Rust 端憑證以 `StreamCredential`（`Zeroizing<String>`）傳遞，不實作 `Debug`、不寫入日誌
+  與錯誤；
+- 每片以新 migration `DROP FUNCTION` 舊簽章，全部節點一起停機升級，舊節點呼叫被移除的簽章
+  以 `42883` 失敗；
+- db-it 每片測偽造憑證、別的串流或帳號的憑證、租約過期、斷線撤銷、改密與停用後的舊憑證；
+  角色 CI 證明 runtime 只帶 actor（UUID 或 JID）時被拒、以遠端 JID 冒充本機帳號被拒、
+  輔助函式不能被任何 workload 執行。
+
+### 11.10 分片
+
+| 片 | 內容 |
+| --- | --- |
+| 1 | 本節 |
+| 2 | 本機網域、`northstar_stream_credential_actor`、0240 鎖改 `FOR KEY SHARE`；MUC（11.2.3 與 11.3 MUC 表） |
+| 3 | PEP 與 PubSub |
+| 4 | MIX 與 MIX-PAM |
+| 5 | 檢舉與申訴改綁 bearer |
+
+每片取下一個連續 migration 編號，更新 DATABASE_ROLES、KNOWN_ISSUES 的 `ARCH-DB-ROLE`、
+engineering-structure（新 5.x 小節）、next-steps-roadmap 與 target-architecture 的階段紀錄。

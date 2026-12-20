@@ -764,6 +764,13 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   to the new login. Production deployments need the new
   `northstar_auth_password` and `auth_database_url` secrets and role
   reconciliation before upgrading every node together.
+- Bind XEP-0133 command sessions to stream credentials (migration 0240).
+  After resource binding or an XEP-0198 resume the authentication pool
+  records a credential for the stream's live-session lease; a command
+  session needs the live credential of the administrator's stream, and a
+  command claim stops working once that stream disconnects, moves, expires
+  or its account's password changes or it is disabled. Commands open during
+  the upgrade must be started again. Upgrade every node together.
 - Move the MIX delivery queue (events, recipient sequences, the capacity
   ledger, dead letters and remote-node hand-off fences) behind database
   capabilities (migration 0230). The outbox limits are checked under the same

@@ -726,6 +726,7 @@ impl<E: northstar_roster_postgres::RosterTransactionEffects + Clone + 'static>
         server_domain: &str,
         node: &str,
         stage: &str,
+        stream_credential: &str,
     ) -> Result<Option<zeroize::Zeroizing<String>>> {
         northstar_operations_postgres::admin_commands::create_admin_command_session(
             &self.command_pool,
@@ -735,6 +736,7 @@ impl<E: northstar_roster_postgres::RosterTransactionEffects + Clone + 'static>
             actor.auth_generation,
             node,
             stage,
+            stream_credential,
         )
         .await
     }

@@ -45,6 +45,7 @@ pub struct SessionCleanupAdapters {
     mix: SessionCleanupMix,
     route_release: ClusterSessionRouteRelease,
     bookkeeping: SessionCleanupBookkeeping,
+    stream_credentials: northstar_auth_postgres::issuance::StreamCredentialAuthority,
 }
 
 impl ServerNode {
@@ -73,6 +74,7 @@ impl ServerNode {
                 mix,
                 route_release,
                 bookkeeping,
+                stream_credentials: self.auth.stream_credentials.clone(),
             },
         )
     }
@@ -168,6 +170,10 @@ impl SessionCleanupPorts for SessionCleanupAdapters {
 
     async fn release_live_session(&self, connection_id: Uuid) -> Result<bool> {
         self.sm.release_live_session(connection_id).await
+    }
+
+    async fn revoke_stream_credential(&self, connection_id: Uuid) -> Result<bool> {
+        self.stream_credentials.revoke(connection_id).await
     }
 
     async fn release_exact_local_session_route(

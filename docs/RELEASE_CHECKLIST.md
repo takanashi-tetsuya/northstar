@@ -493,6 +493,10 @@ and Docker artifacts and their provenance. They do not repeat source CI.
   role reconciliation and mount it as `AUTH_DATABASE_URL_FILE`; apply the
   migration, reconcile exact grants right after it and upgrade every node
   together.
+- [ ] Apply [migration `0240`](../migrations/0240_stream_credentials.sql),
+  which binds XEP-0133 command sessions to stream credentials from the
+  authentication login; reconcile exact grants right after it and upgrade
+  every node together.
 - [ ] Apply [migration `0207`](../migrations/0207_pep_subscription_fixes.sql),
   which makes a PEP subscription insert take its node's lock; grants are
   unchanged.

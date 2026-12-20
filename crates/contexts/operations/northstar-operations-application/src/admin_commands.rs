@@ -389,6 +389,9 @@ pub trait AdminCommandRepository: Send + Sync {
         announcement: Option<&str>,
         result_payload: &str,
     ) -> impl std::future::Future<Output = Result<AdminWriteOutcome>> + Send;
+    /// `stream_credential` is the requesting stream's credential (migration
+    /// 0240); the database refuses a session it does not prove.
+    #[allow(clippy::too_many_arguments)]
     fn create_session(
         &self,
         actor: &AdminActor,
@@ -396,6 +399,7 @@ pub trait AdminCommandRepository: Send + Sync {
         server_domain: &str,
         node: &str,
         stage: &str,
+        stream_credential: &str,
     ) -> impl std::future::Future<Output = Result<Option<zeroize::Zeroizing<String>>>> + Send;
     fn finish_session(
         &self,
@@ -705,9 +709,17 @@ impl<R: AdminCommandRepository> AdminCommandService<R> {
         server_domain: &str,
         node: &str,
         stage: &str,
+        stream_credential: &str,
     ) -> Result<Option<zeroize::Zeroizing<String>>> {
         self.repository
-            .create_session(actor, owner_full_jid, server_domain, node, stage)
+            .create_session(
+                actor,
+                owner_full_jid,
+                server_domain,
+                node,
+                stage,
+                stream_credential,
+            )
             .await
     }
     pub async fn finish_session(

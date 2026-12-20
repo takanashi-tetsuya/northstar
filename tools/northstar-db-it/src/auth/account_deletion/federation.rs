@@ -205,11 +205,19 @@ async fn administrator_delete(
 ) -> northstar_workflows::admin_accounts::AdminAccountBatch {
     let node = "http://jabber.org/protocol/admin#delete-user";
     let owner = format!("{actor_name}@example.test/console");
-    let bearer =
-        create_admin_command_session(pool, actor_id, &owner, "example.test", 0, node, "form")
-            .await
-            .unwrap()
-            .expect("test command session must be created");
+    let bearer = create_admin_command_session(
+        pool,
+        actor_id,
+        &owner,
+        "example.test",
+        0,
+        node,
+        "form",
+        &crate::support::stream_credential(pool, actor_id, &owner, 0).await,
+    )
+    .await
+    .unwrap()
+    .expect("test command session must be created");
     let digest = sha2::Sha256::digest(Uuid::new_v4().as_bytes()).to_vec();
     let AdminCommandExecutionState::Started(claim) =
         begin_admin_command_execution(pool, bearer.as_str(), actor_id, &owner, 0, node, &digest)

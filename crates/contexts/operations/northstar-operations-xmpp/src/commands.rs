@@ -30,6 +30,13 @@ pub trait CommandSession: Sync {
     fn command_cached_admin(&self) -> Option<AdminActor>;
     /// The session's bound full JID, or `None` before resource binding.
     fn command_full_jid(&self) -> Option<&str>;
+    /// The stream credential of the bound session (migration 0240), or `None`
+    /// when the authentication pool has not issued one for this binding.
+    fn command_stream_credential(
+        &self,
+    ) -> impl std::future::Future<
+        Output = Result<Option<northstar_stream::protocol::stream_credential::StreamCredential>>,
+    > + Send;
     /// The server's local domain.
     fn command_local_domain(&self) -> &str;
     /// The verifier policy of accounts the commands create or update.
@@ -424,10 +431,29 @@ pub async fn handle(
                     Some("bad-payload"),
                 ));
             }
+            // A command session needs proof that this live stream of the
+            // administrator asked for it.
+            let Some(stream_credential) = session.command_stream_credential().await? else {
+                return Ok(command_error(
+                    id,
+                    responder,
+                    node,
+                    "forbidden",
+                    "cancel",
+                    None,
+                ));
+            };
             if !is_count_command(node) {
                 let Some(session_id) = session
                     .command_service()
-                    .create_session(&actor, owner, session.command_local_domain(), node, "form")
+                    .create_session(
+                        &actor,
+                        owner,
+                        session.command_local_domain(),
+                        node,
+                        "form",
+                        stream_credential.as_str(),
+                    )
                     .await?
                 else {
                     return Ok(command_error(
@@ -456,6 +482,7 @@ pub async fn handle(
                         session.command_local_domain(),
                         node,
                         "executing",
+                        stream_credential.as_str(),
                     )
                     .await?
                 else {

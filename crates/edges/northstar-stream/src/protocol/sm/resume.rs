@@ -788,6 +788,9 @@ impl<H: SessionHost> ProtocolSession<H> {
         self.sm.outbound_h = activated.outbound_h;
         self.sm.acked_h = client_h;
         self.sm.unacked = remaining;
+        // The committed claim moved the stable lease to this connection, so
+        // the old connection's credential no longer matches it.
+        self.issue_stream_credential_after_binding().await;
         let restored_muc = self
             .host
             .restore_local_muc_occupants(

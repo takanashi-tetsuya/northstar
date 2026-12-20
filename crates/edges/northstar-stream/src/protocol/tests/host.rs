@@ -159,6 +159,16 @@ mod host_ports {
         ) -> () {
             panic!("unexpected host call: teardown_account_before_generation")
         }
+        async fn issue_stream_credential(
+            &self,
+            _connection_id: uuid::Uuid,
+            _user_id: uuid::Uuid,
+            _session_key: &str,
+            _auth_generation: i64,
+        ) -> Result<Option<crate::protocol::stream_credential::StreamCredential>> {
+            // Bound test sessions hold a credential, as a live stream would.
+            Ok(Some(zeroize::Zeroizing::new("S".repeat(64))))
+        }
     }
 
     impl SessionRoutesHost for TestHost {

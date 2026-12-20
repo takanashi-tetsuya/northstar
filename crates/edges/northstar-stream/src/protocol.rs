@@ -12,6 +12,7 @@ pub mod misc;
 pub mod sasl2;
 pub mod sm;
 pub mod sm_owner;
+pub mod stream_credential;
 
 use crate::resume::ResumePayload;
 use crate::session_cleanup::SessionCleanup as _;
@@ -219,6 +220,10 @@ pub struct ProtocolSession<H: SessionHost> {
     /// Stable owner of the durable stream row.  A resumed transport gets a
     /// fresh value so a late checkpoint from the old connection cannot win.
     pub connection_id: uuid::Uuid,
+    /// The stream credential the authentication pool issued for the current
+    /// binding (migration 0240), with the session key and generation it was
+    /// issued for.
+    pub(crate) stream_credential: stream_credential::StreamCredentialSlot,
     /// Monotonic evidence that this connection attempted durable capacity
     /// ownership. Set before the first database await: an error or cancelled
     /// response does not prove that its exact lease was never committed.

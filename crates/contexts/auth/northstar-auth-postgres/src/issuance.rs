@@ -77,6 +77,71 @@ impl AuthIssuer {
     }
 }
 
+/// Stream credentials (migration 0240): the authentication login records the
+/// digest of a fresh credential for a stream's live-session lease, and the
+/// runtime may only forget the credential of a stream that disconnected.
+#[derive(Clone)]
+pub struct StreamCredentialAuthority {
+    issuer: AuthIssuer,
+    runtime: PgPool,
+}
+
+impl StreamCredentialAuthority {
+    /// `runtime` is the primary pool. It issues only in explicit unsafe
+    /// development, where the issuer has no pool of its own.
+    pub fn new(issuer: AuthIssuer, runtime: PgPool) -> Self {
+        Self { issuer, runtime }
+    }
+
+    /// Issue a credential for the live lease of exactly this connection,
+    /// account and full JID, or `None` when the authentication login refused
+    /// (no live lease, a stale generation or a disabled account). `full_jid`
+    /// is the stream's canonical session key, as the lease stores it. The
+    /// credential is returned once; only its digest is stored.
+    pub async fn issue(
+        &self,
+        connection_id: Uuid,
+        user_id: Uuid,
+        full_jid: &str,
+        expected_auth_generation: i64,
+    ) -> Result<Option<zeroize::Zeroizing<String>>> {
+        let credential = zeroize::Zeroizing::new(northstar_auth_core::new_session_token());
+        let digest = northstar_auth_core::token_hash(credential.as_str());
+        let query = sqlx::query_scalar::<_, bool>(
+            "SELECT northstar_stream_credential_issue($1,$2,$3,$4,$5)",
+        )
+        .bind(connection_id)
+        .bind(user_id)
+        .bind(full_jid)
+        .bind(expected_auth_generation)
+        .bind(&digest[..]);
+        let issued = match &self.issuer.pool {
+            Some(pool) => query.fetch_one(pool).await,
+            None => query.fetch_one(&self.runtime).await,
+        }
+        .context("stream credential issuance failed")?;
+        Ok(issued.then_some(credential))
+    }
+
+    /// Forget the credential of a stream that disconnected.
+    pub async fn revoke(&self, connection_id: Uuid) -> Result<bool> {
+        sqlx::query_scalar("SELECT northstar_stream_credential_revoke($1)")
+            .bind(connection_id)
+            .fetch_one(&self.runtime)
+            .await
+            .context("stream credential revocation failed")
+    }
+}
+
+impl std::fmt::Debug for StreamCredentialAuthority {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("StreamCredentialAuthority")
+            .field("issuer", &self.issuer)
+            .finish_non_exhaustive()
+    }
+}
+
 impl std::fmt::Debug for AuthIssuer {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter

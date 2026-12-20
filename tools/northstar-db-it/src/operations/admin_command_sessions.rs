@@ -35,6 +35,7 @@ async fn postgres_command_sessions_are_cross_node_atomic() {
         0,
         REGISTERED_LIST,
         "form",
+        &crate::support::stream_credential(&pool, admin, owner, 0).await,
     )
     .await
     .unwrap()
@@ -95,6 +96,7 @@ async fn postgres_command_sessions_are_cross_node_atomic() {
         0,
         ONLINE_LIST,
         "form",
+        &crate::support::stream_credential(&pool, admin, owner, 0).await,
     )
     .await
     .unwrap()
@@ -132,6 +134,7 @@ async fn postgres_command_sessions_are_cross_node_atomic() {
         0,
         ONLINE_LIST,
         "form",
+        &crate::support::stream_credential(&pool, admin, owner, 0).await,
     )
     .await
     .unwrap()
@@ -169,6 +172,7 @@ async fn postgres_command_sessions_are_cross_node_atomic() {
         0,
         REGISTERED_LIST,
         "form",
+        &crate::support::stream_credential(&pool, admin, owner, 0).await,
     )
     .await
     .unwrap()

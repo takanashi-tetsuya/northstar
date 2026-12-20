@@ -88,6 +88,12 @@ pub trait SessionCleanupPorts: TerminalPresenceCleanup {
         &self,
         connection_id: Uuid,
     ) -> impl Future<Output = Result<bool>> + Send;
+    /// Forget the stream credential of the disconnected connection
+    /// (migration 0240).
+    fn revoke_stream_credential(
+        &self,
+        connection_id: Uuid,
+    ) -> impl Future<Output = Result<bool>> + Send;
     fn release_exact_local_session_route(
         &self,
         full_jid: &str,
@@ -377,6 +383,21 @@ impl<P: SessionCleanupPorts> SessionCleanupService<P> {
         // route-to-MIX ordering boundary.
         let mix_presence_epoch = Arc::clone(&work.mix_presence_gate).lock_owned().await;
         drop(mix_presence_epoch);
+
+        // A disconnected stream's credential stops proving anything now, even
+        // while XEP-0198 keeps its lease for a resume (migration 0240). A lost
+        // delete still ends when the lease moves, expires or is released.
+        if work.account.is_some() {
+            let _ = self
+                .step(
+                    deadline,
+                    "revoke-stream-credential",
+                    CleanupRecovery::LeaseOrEpoch,
+                    self.ports.revoke_stream_credential(work.connection_id),
+                    &mut report,
+                )
+                .await;
+        }
 
         let mut disposition = SuspensionDisposition::Terminal;
         if let Some(suspension) = work.durable_suspension {

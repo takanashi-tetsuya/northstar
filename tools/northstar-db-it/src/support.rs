@@ -140,3 +140,44 @@ where
     .expect("insert a fixture API session");
     bearer
 }
+
+/// A live lease for `full_jid` and a stream credential the authentication
+/// login issued for it (migration 0240), as a bound stream of `user_id` at
+/// `auth_generation` holds. Reuses the lease a test already made for the JID.
+pub(crate) async fn stream_credential(
+    pool: &sqlx::PgPool,
+    user_id: uuid::Uuid,
+    full_jid: &str,
+    auth_generation: i64,
+) -> String {
+    let full_jid = northstar_xmpp_types::jid::canonical_session_key(full_jid).unwrap();
+    let connection_id: uuid::Uuid = sqlx::query_scalar(
+        "INSERT INTO deployment_session_leases(lease_id,connection_id,user_id,full_jid,lease_until)
+         VALUES($1,$1,$2,$3,clock_timestamp()+INTERVAL '10 minutes')
+         ON CONFLICT (full_jid) DO UPDATE SET lease_until=EXCLUDED.lease_until
+         RETURNING connection_id",
+    )
+    .bind(uuid::Uuid::new_v4())
+    .bind(user_id)
+    .bind(&full_jid)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    let credential = format!(
+        "{}{}",
+        uuid::Uuid::new_v4().simple(),
+        uuid::Uuid::new_v4().simple()
+    );
+    let issued: bool =
+        sqlx::query_scalar("SELECT northstar_stream_credential_issue($1,$2,$3,$4,$5)")
+            .bind(connection_id)
+            .bind(user_id)
+            .bind(&full_jid)
+            .bind(auth_generation)
+            .bind(northstar_auth_core::token_hash(&credential))
+            .fetch_one(pool)
+            .await
+            .unwrap();
+    assert!(issued, "the test stream credential must be issued");
+    credential
+}

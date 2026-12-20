@@ -26,6 +26,13 @@ impl<H: SessionHost + OperationsSessionHost> CommandSession for ProtocolSession<
         self.full_jid.as_deref()
     }
 
+    async fn command_stream_credential(
+        &self,
+    ) -> anyhow::Result<Option<northstar_stream::protocol::stream_credential::StreamCredential>>
+    {
+        self.stream_credential().await
+    }
+
     fn command_local_domain(&self) -> &str {
         self.host().command_local_domain()
     }

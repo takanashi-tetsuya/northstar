@@ -149,7 +149,11 @@ runtime 讀不到授權表，也拿不到授權 id 以外的材料：bearer 與 
   `connection_id`、`full_jid`、`user_id` 與簽發時的 `auth_generation`；
 - 簽發函式 `northstar_stream_credential_issue`（`auth` 分區）要求租約存在、未過期，且
   `connection_id`、`user_id`、`full_jid` 都與租約相符，帳號啟用且 generation 相符；同一個
-  租約只保留最新一個憑證。
+  租約只保留最新一個憑證。它先以 `FOR KEY SHARE` 鎖租約列再寫憑證列，和租約釋放時串聯
+  刪除的順序相同；
+- 憑證材料由程序產生（與 bearer 相同的 64 字元格式），只把摘要交給 auth 連線池；
+- 取代既有可恢復串流的綁定，在傳輸層確認前租約還不屬於新連線，簽發會被拒絕，這時改在
+  第一次使用時簽發（實作在 migration 0240）。
 
 驗證輔助函式 `northstar_stream_credential_bind_actor`（私有）在使用時核對：摘要相符、
 租約仍存在且未過期、租約的 `connection_id` 與 `full_jid` 仍是簽發時的值、帳號仍啟用且
@@ -158,13 +162,17 @@ runtime 讀不到授權表，也拿不到授權 id 以外的材料：bearer 與 
 | 情況 | 機制 |
 | --- | --- |
 | 租約到期 | `lease_until` 已過 |
-| 斷線 | 租約被釋放或清除，憑證列隨之刪除 |
+| 斷線 | 連線收尾時 runtime 呼叫 `northstar_stream_credential_revoke` 刪除該連線的憑證（只能刪、不能建）；租約被釋放或清除時憑證列也隨之刪除 |
 | XEP-0198 恢復到新連線 | 租約的 `connection_id` 改變；新連線另外簽發 |
 | 改密、停用、撤銷 | `auth_generation` 推進或帳號停用 |
 
-XEP-0133：`northstar_admin_command_create_session`（`command` 分區）與每個 runtime 端的
-XEP-0133 capability 都改為多收一個串流憑證，資料庫核對憑證屬於該 actor、憑證的 `full_jid`
-就是指令 session 的擁有者 JID，actor 不再由串流層傳入的值決定。
+XEP-0133：`northstar_admin_command_create_session`（`command` 分區）改為多收一個串流憑證，
+資料庫核對憑證屬於該 actor、憑證的 `full_jid` 就是指令 session 的擁有者 JID，並把租約與
+摘要記在指令 session 上。runtime 端不再逐一改簽章：所有 runtime 端 XEP-0133 capability，
+以及其他採用管理員 claim 的 capability（離線佇列、MIX、PubSub、叢集 MUC 等），都經過同一個
+`northstar_admin_command_lock_claim`。它改為私有 definer，在 claim 所屬指令 session 的憑證
+已失效時拒絕，並對租約與憑證列加共享鎖。這樣同一個檢查涵蓋所有 claim 入口，claim token
+本身也只能由帶著有效憑證建立的指令 session 取得。
 
 C2S 的其他操作（MUC、MIX、PEP、PubSub、檢舉）與內部工作器不在本任務實作，後續做法：
 

@@ -202,6 +202,19 @@ impl SessionAccountHost for ServerNode {
         )
         .await
     }
+
+    async fn issue_stream_credential(
+        &self,
+        connection_id: uuid::Uuid,
+        user_id: uuid::Uuid,
+        session_key: &str,
+        auth_generation: i64,
+    ) -> Result<Option<northstar_stream::protocol::stream_credential::StreamCredential>> {
+        self.auth
+            .stream_credentials
+            .issue(connection_id, user_id, session_key, auth_generation)
+            .await
+    }
 }
 
 impl SessionRoutesHost for ServerNode {

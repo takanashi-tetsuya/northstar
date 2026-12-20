@@ -134,6 +134,7 @@ MIGRATIONS = {
     "0237": ROOT / "migrations/0237_admin_session_bearer_binding_rest.sql",
     "0238": ROOT / "migrations/0238_owner_session_bearer_binding.sql",
     "0239": ROOT / "migrations/0239_auth_issuance_grants.sql",
+    "0240": ROOT / "migrations/0240_stream_credentials.sql",
     "0189": ROOT / "migrations/0189_admin_service_message_claim_purge_index.sql",
 }
 
@@ -352,7 +353,7 @@ REPLACEMENT_HARDENING_SUCCESSORS = {
 
 ROW = re.compile(
     r"^\s*\('([^']+\([^']*\))','(runtime|storage|command|auth|private)',"
-    r"'(baseline-0111|0112|0113|0114|0126|0127|0128|0131|0144|0145|0146|0149|0150|0151|0153|0154|0155|0156|0157|0161|0162|0170|0171|0173|0174|0175|0176|0177|0178|0179|0180|0181|0182|0183|0184|0185|0187|0188|0193|0194|0196|0197|0198|0200|0201|0202|0203|0204|0206|0208|0209|0210|0211|0212|0213|0214|0215|0216|0217|0218|0219|0220|0221|0222|0223|0224|0225|0226|0227|0228|0229|0230|0231|0232|0233|0234|0236|0237|0238|0239)'\)[,;]\s*$",
+    r"'(baseline-0111|0112|0113|0114|0126|0127|0128|0131|0144|0145|0146|0149|0150|0151|0153|0154|0155|0156|0157|0161|0162|0170|0171|0173|0174|0175|0176|0177|0178|0179|0180|0181|0182|0183|0184|0185|0187|0188|0193|0194|0196|0197|0198|0200|0201|0202|0203|0204|0206|0208|0209|0210|0211|0212|0213|0214|0215|0216|0217|0218|0219|0220|0221|0222|0223|0224|0225|0226|0227|0228|0229|0230|0231|0232|0233|0234|0236|0237|0238|0239|0240)'\)[,;]\s*$",
     re.MULTILINE,
 )
 RELATION_ROW = re.compile(
@@ -1184,7 +1185,7 @@ by_workload = {
 }
 by_origin = {
     origin: {signature for signature, _, row_origin in rows if row_origin == origin}
-    for origin in ("baseline-0111", "0112", "0113", "0114", "0126", "0127", "0128", "0131", "0144", "0145", "0146", "0149", "0150", "0151", "0153", "0154", "0155", "0156", "0157", "0161", "0162", "0170", "0171", "0173", "0174", "0175", "0176", "0177", "0178", "0179", "0180", "0181", "0182", "0183", "0184", "0185", "0187", "0188", "0193", "0194", "0196", "0197", "0198", "0200", "0201", "0202", "0203", "0204", "0206", "0208", "0209", "0210", "0211", "0212", "0213", "0214", "0215", "0216", "0217", "0218", "0219", "0220", "0221", "0222", "0223", "0224", "0225", "0226", "0227", "0228", "0229", "0230", "0231", "0232", "0233", "0234", "0236", "0237", "0238", "0239")
+    for origin in ("baseline-0111", "0112", "0113", "0114", "0126", "0127", "0128", "0131", "0144", "0145", "0146", "0149", "0150", "0151", "0153", "0154", "0155", "0156", "0157", "0161", "0162", "0170", "0171", "0173", "0174", "0175", "0176", "0177", "0178", "0179", "0180", "0181", "0182", "0183", "0184", "0185", "0187", "0188", "0193", "0194", "0196", "0197", "0198", "0200", "0201", "0202", "0203", "0204", "0206", "0208", "0209", "0210", "0211", "0212", "0213", "0214", "0215", "0216", "0217", "0218", "0219", "0220", "0221", "0222", "0223", "0224", "0225", "0226", "0227", "0228", "0229", "0230", "0231", "0232", "0233", "0234", "0236", "0237", "0238", "0239", "0240")
 }
 
 # The table's CHECK constraint is what a live database enforces, so it must
@@ -1850,6 +1851,8 @@ require_exact(
     {
         "northstar_auth_grant_issue(text,uuid,int8,bytea)",
         "northstar_user_change_password_stream(uuid,int8,text,bytea,int4,bytea,bytea,bytea,int4,bytea,bytea)",
+        # Migration 0240.
+        "northstar_stream_credential_issue(uuid,uuid,text,int8,bytea)",
     },
 )
 if "northstar_auth_grant_consume(uuid,text,uuid,int8,bytea)" not in by_workload["private"]:
@@ -1861,6 +1864,34 @@ for consumer in (
 ):
     if consumer not in by_workload["runtime"]:
         fail(f"migration 0239 grant consumer must stay in the runtime partition: {consumer}")
+# Migration 0240: the auth workload records stream credentials; the runtime
+# may only forget one; XEP-0133 command sessions need one, through a private
+# binding helper.
+require_exact(
+    "stream credential capability introduction",
+    by_origin["0240"],
+    {
+        "northstar_stream_credential_issue(uuid,uuid,text,int8,bytea)",
+        "northstar_stream_credential_revoke(uuid)",
+        "northstar_stream_credential_bind_actor(text,uuid,text,int8)",
+        "northstar_admin_command_create_session(uuid,text,uuid,text,text,text,int8,text,text,text)",
+        "northstar_admin_command_lock_claim(text,uuid,text,int8,text,bytea)",
+    },
+)
+if "northstar_stream_credential_issue(uuid,uuid,text,int8,bytea)" not in by_workload["auth"]:
+    fail("stream credential issuance must stay in the auth partition")
+if "northstar_stream_credential_bind_actor(text,uuid,text,int8)" not in by_workload["private"]:
+    fail("the stream credential binding helper must stay private")
+if "northstar_stream_credential_revoke(uuid)" not in by_workload["runtime"]:
+    fail("stream credential revocation must stay in the runtime partition")
+if (
+    "northstar_admin_command_create_session(uuid,text,uuid,text,text,text,int8,text,text,text)"
+    not in by_workload["command"]
+):
+    fail("the credential-bound command session creator must stay in the command partition")
+for retired_command in by_workload["command"]:
+    if retired_command == "northstar_admin_command_create_session(uuid,text,uuid,text,text,text,int8,text,text)":
+        fail("migration 0240 dropped the actor-only command session creator")
 # Migration 0211: MIX slice one.  Runtime keeps SELECT on mix_channels,
 # mix_channel_roles, mix_allowed, mix_banned, mix_invitations and
 # mix_muc_mirrors and writes or locks them only through these capabilities.

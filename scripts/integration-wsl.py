@@ -4414,6 +4414,21 @@ def run() -> None:
         and "presence-subscription-required" in presence_denied,
         "presence-scoped PEP node was exposed to a non-contact",
     )
+    # Migration 0240: an XEP-0133 command session needs the credential the
+    # authentication pool issued for this bound stream. A count command opens
+    # and completes its command session in one round trip.
+    admin_xmpp.send(
+        f"<iq xmlns='jabber:client' type='set' id='xep0133-registered-count' to='{DOMAIN}'>"
+        "<command xmlns='http://jabber.org/protocol/commands' "
+        "node='http://jabber.org/protocol/admin#get-registered-users-num' action='execute'/></iq>"
+    )
+    registered_count, _ = admin_xmpp.receive_until("xep0133-registered-count")
+    check(
+        "type='result'" in registered_count
+        and "completed" in registered_count
+        and "registeredusersnum" in registered_count,
+        f"XEP-0133 command with the stream credential failed: {registered_count[:400]}",
+    )
     assert_api_session(bob_token, BOB, "after-pep-access")
 
     # Make the publishing resource explicitly interested in XEP-0084 metadata

@@ -5475,10 +5475,26 @@ psql_as "$migrator_role" "$migrator_password" \
   --command="DELETE FROM public.admin_service_control WHERE generation='00000000-0000-0000-0000-000000000041'" \
   >/dev/null
 
+# Migration 0240: an XEP-0133 command session needs the stream credential the
+# authentication login issued for a live lease of the owner's full JID. The
+# fixture plays the stream: the migrator writes the lease, and the auth login
+# records the credential digest.
+issue_ci_stream_credential() {
+  local user_id=$1 full_jid=$2 generation=$3 credential=$4 connection_id
+  connection_id=$(psql_as "$migrator_role" "$migrator_password" --tuples-only --no-align \
+    --command="INSERT INTO public.deployment_session_leases(lease_id,connection_id,user_id,full_jid,lease_until) VALUES(pg_catalog.gen_random_uuid(),pg_catalog.gen_random_uuid(),'${user_id}','${full_jid}',clock_timestamp()+INTERVAL '10 minutes') ON CONFLICT (full_jid) DO UPDATE SET lease_until=EXCLUDED.lease_until RETURNING connection_id" | head -n 1)
+  [[ "$connection_id" =~ ^[0-9a-f-]{36}$ ]] || fail 'the role CI stream lease was not written'
+  [[ "$(psql_as "$auth_role" "$auth_password" --tuples-only --no-align \
+    --command="SELECT public.northstar_stream_credential_issue('${connection_id}','${user_id}','${full_jid}',${generation},pg_catalog.sha256(pg_catalog.convert_to('${credential}','UTF8')))")" == 't' ]] \
+    || fail 'the authentication login could not issue a stream credential'
+}
+console_credential='SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS'
+issue_ci_stream_credential '00000000-0000-0000-0000-000000000012' \
+  'role-ci-admin@ci.northstar.invalid/console' 0 "$console_credential"
 command_bearer='AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
 command_claim='BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB'
 [[ "$(psql_as "$command_role" "$command_password" --tuples-only --no-align \
-  --command="SELECT public.northstar_admin_command_create_session('00000000-0000-0000-0000-000000000020','${command_bearer}','00000000-0000-0000-0000-000000000012','role-ci-admin','role-ci-admin@ci.northstar.invalid/console','ci.northstar.invalid',0,'http://jabber.org/protocol/admin#add-user','form')")" == 't' ]] \
+  --command="SELECT public.northstar_admin_command_create_session('00000000-0000-0000-0000-000000000020','${command_bearer}','00000000-0000-0000-0000-000000000012','role-ci-admin','role-ci-admin@ci.northstar.invalid/console','ci.northstar.invalid',0,'http://jabber.org/protocol/admin#add-user','form','${console_credential}')")" == 't' ]] \
   || fail 'command issuer could not create the bounded XEP-0133 session'
 [[ "$(psql_as "$command_role" "$command_password" --tuples-only --no-align \
   --command="SELECT outcome FROM public.northstar_admin_command_begin_execution('${command_bearer}','${command_claim}','00000000-0000-0000-0000-000000000021','00000000-0000-0000-0000-000000000012','role-ci-admin','role-ci-admin@ci.northstar.invalid/console',0,'http://jabber.org/protocol/admin#add-user',decode(repeat('ab',32),'hex'))")" == 'started' ]] \
@@ -5520,7 +5536,7 @@ PSQL
 stale_bearer='DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD'
 stale_claim='EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE'
 [[ "$(psql_as "$command_role" "$command_password" --tuples-only --no-align \
-  --command="SELECT public.northstar_admin_command_create_session('00000000-0000-0000-0000-000000000026','${stale_bearer}','00000000-0000-0000-0000-000000000012','role-ci-admin','role-ci-admin@ci.northstar.invalid/console','ci.northstar.invalid',0,'http://jabber.org/protocol/admin#announce','form')")" == 't' ]]
+  --command="SELECT public.northstar_admin_command_create_session('00000000-0000-0000-0000-000000000026','${stale_bearer}','00000000-0000-0000-0000-000000000012','role-ci-admin','role-ci-admin@ci.northstar.invalid/console','ci.northstar.invalid',0,'http://jabber.org/protocol/admin#announce','form','${console_credential}')")" == 't' ]]
 [[ "$(psql_as "$command_role" "$command_password" --tuples-only --no-align \
   --command="SELECT outcome FROM public.northstar_admin_command_begin_execution('${stale_bearer}','${stale_claim}','00000000-0000-0000-0000-000000000027','00000000-0000-0000-0000-000000000012','role-ci-admin','role-ci-admin@ci.northstar.invalid/console',0,'http://jabber.org/protocol/admin#announce',decode(repeat('de',32),'hex'))")" == 'started' ]]
 # Migration 0239: the bearer digest must first be granted by the separate
@@ -5710,10 +5726,18 @@ PSQL
   --command="SELECT public.northstar_admin_command_record_announcement('${stale_claim}','00000000-0000-0000-0000-000000000012','role-ci-admin',0,'http://jabber.org/protocol/admin#announce',decode(repeat('de',32),'hex'),1,1,'<x/>')")" == 'f' ]] \
   || fail 'old-generation XEP-0133 claim survived credential rotation'
 
+# The password change advanced the administrator to generation 1, which
+# ended the generation-0 stream credential; the stream gets a new one.
+[[ "$(psql_as "$command_role" "$command_password" --tuples-only --no-align \
+  --command="SELECT public.northstar_admin_command_create_session('00000000-0000-0000-0000-000000000040','KKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKK','00000000-0000-0000-0000-000000000012','role-ci-admin','role-ci-admin@ci.northstar.invalid/console','ci.northstar.invalid',1,'http://jabber.org/protocol/admin#announce','form','${console_credential}')")" == 'f' ]] \
+  || fail 'a stream credential survived the password change of its account'
+console_credential='TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT'
+issue_ci_stream_credential '00000000-0000-0000-0000-000000000012' \
+  'role-ci-admin@ci.northstar.invalid/console' 1 "$console_credential"
 expired_bearer='FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF'
 expired_claim='GGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGG'
 [[ "$(psql_as "$command_role" "$command_password" --tuples-only --no-align \
-  --command="SELECT public.northstar_admin_command_create_session('00000000-0000-0000-0000-000000000028','${expired_bearer}','00000000-0000-0000-0000-000000000012','role-ci-admin','role-ci-admin@ci.northstar.invalid/console','ci.northstar.invalid',1,'http://jabber.org/protocol/admin#announce','form')")" == 't' ]]
+  --command="SELECT public.northstar_admin_command_create_session('00000000-0000-0000-0000-000000000028','${expired_bearer}','00000000-0000-0000-0000-000000000012','role-ci-admin','role-ci-admin@ci.northstar.invalid/console','ci.northstar.invalid',1,'http://jabber.org/protocol/admin#announce','form','${console_credential}')")" == 't' ]]
 [[ "$(psql_as "$command_role" "$command_password" --tuples-only --no-align \
   --command="SELECT outcome FROM public.northstar_admin_command_begin_execution('${expired_bearer}','${expired_claim}','00000000-0000-0000-0000-000000000029','00000000-0000-0000-0000-000000000012','role-ci-admin','role-ci-admin@ci.northstar.invalid/console',1,'http://jabber.org/protocol/admin#announce',decode(repeat('ef',32),'hex'))")" == 'started' ]]
 psql_as "$migrator_role" "$migrator_password" --command="UPDATE public.admin_command_sessions SET claim_expires_at=clock_timestamp()-INTERVAL '1 second' WHERE operation_id='00000000-0000-0000-0000-000000000029'" >/dev/null
@@ -5724,7 +5748,7 @@ psql_as "$migrator_role" "$migrator_password" --command="UPDATE public.admin_com
 race_bearer='HHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHH'
 race_claim='IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIII'
 [[ "$(psql_as "$command_role" "$command_password" --tuples-only --no-align \
-  --command="SELECT public.northstar_admin_command_create_session('00000000-0000-0000-0000-000000000030','${race_bearer}','00000000-0000-0000-0000-000000000012','role-ci-admin','role-ci-admin@ci.northstar.invalid/console','ci.northstar.invalid',1,'http://jabber.org/protocol/admin#announce','form')")" == 't' ]]
+  --command="SELECT public.northstar_admin_command_create_session('00000000-0000-0000-0000-000000000030','${race_bearer}','00000000-0000-0000-0000-000000000012','role-ci-admin','role-ci-admin@ci.northstar.invalid/console','ci.northstar.invalid',1,'http://jabber.org/protocol/admin#announce','form','${console_credential}')")" == 't' ]]
 [[ "$(psql_as "$command_role" "$command_password" --tuples-only --no-align \
   --command="SELECT outcome FROM public.northstar_admin_command_begin_execution('${race_bearer}','${race_claim}','00000000-0000-0000-0000-000000000031','00000000-0000-0000-0000-000000000012','role-ci-admin','role-ci-admin@ci.northstar.invalid/console',1,'http://jabber.org/protocol/admin#announce',decode(repeat('fa',32),'hex'))")" == 'started' ]]
 race_a="$runtime_dir/command-race-a.out"
@@ -5745,6 +5769,95 @@ race_b_result=$(<"$race_b")
 [[ "$(control_psql --dbname="$database_name" --tuples-only --no-align \
   --command="SELECT count(*)=1 FROM public.audit_log WHERE actor_id='00000000-0000-0000-0000-000000000012' AND action='admin.announcement.send'")" == 't' ]] \
   || fail 'concurrent XEP-0133 execution produced duplicate audit or mutation'
+
+# Migration 0240: only the authentication login records stream credentials;
+# runtime and the command login cannot, and neither can read them. A forged
+# credential, another stream's credential, an expired lease and a revoked
+# (disconnected) stream are all refused, and a claim stops working once the
+# credential of the stream that started it is gone.
+stream_credential_acl_ok=$(control_psql --dbname="$database_name" \
+  --tuples-only --no-align <<'PSQL'
+SELECT pg_catalog.has_function_privilege('northstar_auth',
+         'public.northstar_stream_credential_issue(uuid,uuid,text,int8,bytea)','EXECUTE')
+   AND NOT pg_catalog.has_function_privilege('northstar_runtime',
+         'public.northstar_stream_credential_issue(uuid,uuid,text,int8,bytea)','EXECUTE')
+   AND NOT pg_catalog.has_function_privilege('northstar_commands',
+         'public.northstar_stream_credential_issue(uuid,uuid,text,int8,bytea)','EXECUTE')
+   AND pg_catalog.has_function_privilege('northstar_runtime',
+         'public.northstar_stream_credential_revoke(uuid)','EXECUTE')
+   AND NOT EXISTS (
+     SELECT 1 FROM pg_catalog.unnest(ARRAY[
+       'northstar_runtime','northstar_storage','northstar_commands','northstar_auth','northstar_backup'
+     ]::pg_catalog.text[]) AS workload(name)
+      WHERE pg_catalog.has_function_privilege(workload.name,
+              'public.northstar_stream_credential_bind_actor(text,uuid,text,int8)','EXECUTE')
+         OR pg_catalog.has_function_privilege(workload.name,
+              'public.northstar_admin_command_lock_claim(text,uuid,text,int8,text,bytea)','EXECUTE')
+   )
+   AND pg_catalog.to_regprocedure(
+         'public.northstar_admin_command_create_session(uuid,text,uuid,text,text,text,int8,text,text)') IS NULL
+   AND NOT EXISTS (
+     SELECT 1 FROM pg_catalog.aclexplode(
+       (SELECT relacl FROM pg_catalog.pg_class
+         WHERE oid='public.stream_credentials'::pg_catalog.regclass)) AS acl
+      WHERE acl.grantee=0 OR pg_catalog.pg_get_userbyid(acl.grantee) IN (
+        'northstar_runtime','northstar_storage','northstar_commands','northstar_auth'));
+PSQL
+)
+[[ "$stream_credential_acl_ok" == 't' ]] \
+  || fail '0240 stream credential capabilities are not exactly partitioned'
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime stream credential issuance' \
+  "SELECT public.northstar_stream_credential_issue(pg_catalog.gen_random_uuid(),'00000000-0000-0000-0000-000000000012','role-ci-admin@ci.northstar.invalid/console',1,decode(repeat('31',32),'hex'))"
+expect_insufficient_privilege "$command_role" "$command_password" \
+  'command stream credential issuance' \
+  "SELECT public.northstar_stream_credential_issue(pg_catalog.gen_random_uuid(),'00000000-0000-0000-0000-000000000012','role-ci-admin@ci.northstar.invalid/console',1,decode(repeat('31',32),'hex'))"
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime raw stream credential read' \
+  'SELECT 1 FROM public.stream_credentials LIMIT 1'
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime stream credential binding' \
+  "SELECT public.northstar_stream_credential_bind_actor(repeat('T',64),'00000000-0000-0000-0000-000000000012','role-ci-admin@ci.northstar.invalid/console',1)"
+issue_ci_stream_credential '00000000-0000-0000-0000-000000000012' \
+  'role-ci-admin@ci.northstar.invalid/other' 1 \
+  'UUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUU'
+create_ci_command_session() {
+  psql_as "$command_role" "$command_password" --tuples-only --no-align \
+    --command="SELECT public.northstar_admin_command_create_session(pg_catalog.gen_random_uuid(),'$1','00000000-0000-0000-0000-000000000012','role-ci-admin','role-ci-admin@ci.northstar.invalid/console','ci.northstar.invalid',1,'http://jabber.org/protocol/admin#announce','form','$2')"
+}
+[[ "$(create_ci_command_session 'LLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLL' \
+  'VVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVV')" == 'f' ]] \
+  || fail 'a forged stream credential created a command session'
+[[ "$(create_ci_command_session 'MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM' \
+  'UUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUU')" == 'f' ]] \
+  || fail "another stream's credential created a command session"
+[[ "$(create_ci_command_session 'NNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNN' '')" == 'f' ]] \
+  || fail 'a command session was created without a stream credential'
+# A claim minted on the console stream stops working once that stream
+# disconnects and the runtime forgets its credential.
+revoked_bearer='OOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOOO'
+revoked_claim='PPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPP'
+[[ "$(create_ci_command_session "$revoked_bearer" "$console_credential")" == 't' ]] \
+  || fail 'a live stream credential could not create a command session'
+[[ "$(psql_as "$command_role" "$command_password" --tuples-only --no-align \
+  --command="SELECT outcome FROM public.northstar_admin_command_begin_execution('${revoked_bearer}','${revoked_claim}',pg_catalog.gen_random_uuid(),'00000000-0000-0000-0000-000000000012','role-ci-admin','role-ci-admin@ci.northstar.invalid/console',1,'http://jabber.org/protocol/admin#announce',decode(repeat('ab',32),'hex'))")" == 'started' ]] \
+  || fail 'the credential-bound command session could not start an execution'
+[[ "$(psql_as "$runtime_role" "$runtime_password" --tuples-only --no-align \
+  --command="SELECT public.northstar_stream_credential_revoke(connection_id) FROM public.deployment_session_leases WHERE full_jid='role-ci-admin@ci.northstar.invalid/console'")" == 't' ]] \
+  || fail 'runtime could not forget a disconnected stream credential'
+[[ "$(psql_as "$runtime_role" "$runtime_password" --tuples-only --no-align \
+  --command="SELECT public.northstar_admin_command_record_announcement('${revoked_claim}','00000000-0000-0000-0000-000000000012','role-ci-admin',1,'http://jabber.org/protocol/admin#announce',decode(repeat('ab',32),'hex'),1,1,'<x/>')")" == 'f' ]] \
+  || fail 'an XEP-0133 claim survived the disconnection of its stream'
+[[ "$(create_ci_command_session 'QQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQ' "$console_credential")" == 'f' ]] \
+  || fail 'a revoked stream credential created a command session'
+# An expired lease ends its credential.
+psql_as "$migrator_role" "$migrator_password" --quiet \
+  --command="UPDATE public.deployment_session_leases SET lease_until=clock_timestamp()-INTERVAL '1 second' WHERE full_jid='role-ci-admin@ci.northstar.invalid/other'" >/dev/null
+[[ "$(psql_as "$command_role" "$command_password" --tuples-only --no-align \
+  --command="SELECT public.northstar_admin_command_create_session(pg_catalog.gen_random_uuid(),'WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW','00000000-0000-0000-0000-000000000012','role-ci-admin','role-ci-admin@ci.northstar.invalid/other','ci.northstar.invalid',1,'http://jabber.org/protocol/admin#announce','form','UUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUU')")" == 'f' ]] \
+  || fail 'a stream credential outlived its expired lease'
+psql_as "$migrator_role" "$migrator_password" --quiet \
+  --command="DELETE FROM public.deployment_session_leases WHERE full_jid IN ('role-ci-admin@ci.northstar.invalid/console','role-ci-admin@ci.northstar.invalid/other')" >/dev/null
 
 # Prove the migrator still has the DDL capability needed by future migrations,
 # while remaining a non-superuser according to the independent assertion above.

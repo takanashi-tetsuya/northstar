@@ -358,6 +358,7 @@ impl<H: SessionHost> ProtocolSession<H> {
         // then becomes non-resumable and the existing expiry/teardown worker
         // performs idempotent presence/MUC cleanup. Never revoke by full JID
         // here: Bind2 may create the replacement SM row before publication.
+        self.issue_stream_credential_after_binding().await;
         Ok(Ok((jid, issued_fast)))
     }
 }

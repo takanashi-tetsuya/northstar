@@ -46,6 +46,9 @@ pub(in crate::node) struct AuthModule {
     /// The unauthenticated OMEMO recovery poll. Its repository holds a fail-closed,
     /// read-only-sized pool, so a capability flood cannot consume the primary pool.
     pub(in crate::node) omemo_recovery_poll_context: OmemoRecoveryPollContext,
+    /// Issues and revokes stream credentials (migration 0240).
+    pub(in crate::node) stream_credentials:
+        northstar_auth_postgres::issuance::StreamCredentialAuthority,
 }
 
 /// What the auth context's services are built from.
@@ -277,6 +280,10 @@ impl AuthModule {
             ),
             omemo_recovery_service,
             omemo_recovery_poll_context,
+            stream_credentials: northstar_auth_postgres::issuance::StreamCredentialAuthority::new(
+                auth_issuer.clone(),
+                pool.clone(),
+            ),
         }
     }
 }

@@ -119,6 +119,7 @@ pub async fn admin_session_cleanup_snapshot(pool: &PgPool) -> Result<AdminSessio
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 pub async fn create_admin_command_session(
     pool: &PgPool,
     owner_id: Uuid,
@@ -127,6 +128,7 @@ pub async fn create_admin_command_session(
     owner_auth_generation: i64,
     node: &str,
     stage: &str,
+    stream_credential: &str,
 ) -> Result<Option<zeroize::Zeroizing<String>>> {
     let owner_full_jid = northstar_xmpp_types::jid::canonical_session_key(owner_full_jid)?;
     let server_domain = northstar_xmpp_types::jid::prepare_domainpart(server_domain)?;
@@ -137,7 +139,7 @@ pub async fn create_admin_command_session(
     let bearer = zeroize::Zeroizing::new(northstar_auth_core::new_session_token());
     let created: bool = sqlx::query_scalar(
         "SELECT northstar_admin_command_create_session(
-           $1,$2,$3,$4,$5,$6,$7,$8,$9)",
+           $1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",
     )
     .bind(Uuid::new_v4())
     .bind(bearer.as_str())
@@ -148,6 +150,9 @@ pub async fn create_admin_command_session(
     .bind(owner_auth_generation)
     .bind(node)
     .bind(stage)
+    // Migration 0240: the stream credential must prove a live lease of this
+    // owner's stream.
+    .bind(stream_credential)
     .fetch_one(pool)
     .await?;
     Ok(created.then_some(bearer))

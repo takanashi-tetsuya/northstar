@@ -51,6 +51,18 @@ pub trait SessionAccountHost: Send + Sync + 'static {
     /// committed authorization generation, then fence remote nodes at it
     /// over Redis, with the maintenance sweep as fallback while PostgreSQL
     /// remains available.
+    /// Ask the authentication pool for a new stream credential for the live
+    /// lease of exactly this connection, account and session key (migration
+    /// 0240). `None` when it refused.
+    fn issue_stream_credential(
+        &self,
+        connection_id: uuid::Uuid,
+        user_id: uuid::Uuid,
+        session_key: &str,
+        auth_generation: i64,
+    ) -> impl std::future::Future<
+        Output = Result<Option<crate::protocol::stream_credential::StreamCredential>>,
+    > + Send;
     fn teardown_account_before_generation(
         &self,
         user_id: uuid::Uuid,

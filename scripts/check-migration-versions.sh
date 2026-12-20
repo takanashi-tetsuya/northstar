@@ -3924,6 +3924,39 @@ if [ "$(grep -c '^CREATE FUNCTION ' "$auth_grant_migration")" -ne 5 ] \
 fi
 echo "migration 0239 makes authentication material issuance consume northstar_auth grants"
 
+# Migration 0240 adds stream credentials: the northstar_auth login records the
+# digest of a stream's credential for its live-session lease, XEP-0133
+# command sessions need a live credential of the owner's stream, and the
+# claim lock every runtime XEP-0133 capability takes refuses a claim whose
+# stream credential is gone.
+stream_credential_migration="migrations/0240_stream_credentials.sql"
+for required_fragment in \
+    'CREATE TABLE stream_credentials (' \
+    'REFERENCES deployment_session_leases(lease_id) ON DELETE CASCADE,' \
+    'REVOKE ALL ON TABLE stream_credentials FROM PUBLIC;' \
+    'ADD COLUMN stream_lease_id UUID,' \
+    'FOR KEY SHARE;' \
+    'FOR SHARE OF lease, credential;' \
+    "presented_credential !~ '^[0-9A-Za-z]{64}\$'" \
+    'DROP FUNCTION northstar_admin_command_create_session(UUID, TEXT, UUID, TEXT, TEXT, TEXT, BIGINT, TEXT, TEXT);' \
+    'CREATE OR REPLACE FUNCTION northstar_admin_command_lock_claim(' \
+    "'ALTER FUNCTION %I.%s SECURITY DEFINER SET search_path TO pg_catalog, %I, pg_temp'" \
+    "'REVOKE ALL ON FUNCTION %I.%s FROM PUBLIC'"
+do
+    if ! grep -Fq -- "$required_fragment" "$stream_credential_migration"; then
+        echo "migration 0240 is missing: $required_fragment" >&2
+        exit 1
+    fi
+done
+if [ "$(grep -c '^CREATE FUNCTION ' "$stream_credential_migration")" -ne 4 ] \
+    || [ "$(grep -c '^CREATE OR REPLACE FUNCTION ' "$stream_credential_migration")" -ne 1 ] \
+    || [ "$(grep -c '^DROP FUNCTION ' "$stream_credential_migration")" -ne 1 ] \
+    || grep -Eiq '^[[:space:]]*GRANT\b' "$stream_credential_migration"; then
+    echo "migration 0240 must only add stream credentials and bind XEP-0133 command sessions to them" >&2
+    exit 1
+fi
+echo "migration 0240 binds XEP-0133 command sessions to stream credentials from northstar_auth"
+
 # Versions 0001-0013 form the published 0.1.0 baseline that predates the 0.2.0
 # development line. They are immutable: SQLx will reject changed content in an
 # existing database, and this repository-side manifest catches the same mistake

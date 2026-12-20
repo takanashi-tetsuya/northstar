@@ -712,6 +712,16 @@ for capability in northstar_user_change_password_stream northstar_auth_grant_iss
 done
 require_manifest_workload northstar_auth_grant_consume private \
   'the authentication grant consumer must stay private'
+# Migration 0240: only the authentication login records stream credentials;
+# the runtime may forget one; command sessions need one.
+require_manifest_workload northstar_stream_credential_issue auth \
+  'stream credential issuance must stay in the authentication allowlist'
+require_manifest_workload northstar_stream_credential_revoke runtime \
+  'stream credential revocation must stay in the runtime allowlist'
+for capability in northstar_stream_credential_bind_actor northstar_admin_command_lock_claim; do
+  require_manifest_workload "$capability" private \
+    "the XEP-0133 stream credential binding must stay private: $capability"
+done
 for capability in northstar_admin_command_create_session \
   northstar_admin_command_finish_session northstar_admin_command_complete_immediate_read \
   northstar_admin_command_begin_execution northstar_admin_command_renew_claim \

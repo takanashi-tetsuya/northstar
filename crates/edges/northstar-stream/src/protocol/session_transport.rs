@@ -147,6 +147,7 @@ impl<H: SessionHost> ProtocolSession<H> {
             privacy_active: Arc::new(std::sync::RwLock::new(None)),
             privacy_requested: Arc::new(AtomicBool::new(false)),
             directed_presence: Arc::new(DashSet::new()),
+            stream_credential: stream_credential::StreamCredentialSlot::default(),
             last_presence: Arc::new(std::sync::RwLock::new(None)),
             joined_rooms: Arc::new(dashmap::DashMap::new()),
             csi: csi::CsiSubstate::default(),

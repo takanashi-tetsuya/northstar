@@ -179,6 +179,14 @@ if [[ "$scope" == "all" || "$scope" == "fast" ]]; then
   run_exact_ignored \
     auth::issuance_grants::scram_upgrades_need_a_grant_for_exactly_their_verifier_set
   run_exact_ignored \
+    auth::stream_credentials::forged_and_foreign_stream_credentials_open_no_command_session
+  run_exact_ignored \
+    auth::stream_credentials::expired_leases_password_changes_and_disables_end_stream_credentials
+  run_exact_ignored \
+    auth::stream_credentials::a_disconnect_waits_for_a_running_command_and_then_ends_its_claim
+  run_exact_ignored \
+    auth::stream_credentials::concurrent_disconnects_and_commands_never_run_a_command_without_a_live_stream
+  run_exact_ignored \
     auth::login_epochs::login_epoch_staging_refuses_stale_disabled_and_unbounded_requests
   run_exact_ignored \
     auth::login_epochs::login_epoch_publication_requires_a_live_route_and_only_advances

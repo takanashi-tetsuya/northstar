@@ -126,10 +126,19 @@ struct Claim {
 impl Claim {
     async fn begin(pool: &PgPool, actor: &Admin, node: &'static str) -> Self {
         let owner = format!("{}@{DOMAIN}/console", actor.username);
-        let bearer = create_admin_command_session(pool, actor.id, &owner, DOMAIN, 0, node, "form")
-            .await
-            .unwrap()
-            .expect("the test command session must be created");
+        let bearer = create_admin_command_session(
+            pool,
+            actor.id,
+            &owner,
+            DOMAIN,
+            0,
+            node,
+            "form",
+            &crate::support::stream_credential(pool, actor.id, &owner, 0).await,
+        )
+        .await
+        .unwrap()
+        .expect("the test command session must be created");
         let digest = sha2::Sha256::digest(Uuid::new_v4().as_bytes()).to_vec();
         let token = match begin_admin_command_execution(
             pool,

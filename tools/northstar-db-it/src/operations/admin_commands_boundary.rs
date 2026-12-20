@@ -41,11 +41,19 @@ async fn begin_test_execution(
     label: &str,
 ) -> (zeroize::Zeroizing<String>, AdminCommandClaim, Vec<u8>) {
     let owner = format!("{actor_name}@example.test/console");
-    let bearer =
-        create_admin_command_session(pool, actor_id, &owner, "example.test", 0, node, "form")
-            .await
-            .unwrap()
-            .expect("test command session must be created");
+    let bearer = create_admin_command_session(
+        pool,
+        actor_id,
+        &owner,
+        "example.test",
+        0,
+        node,
+        "form",
+        &crate::support::stream_credential(pool, actor_id, &owner, 0).await,
+    )
+    .await
+    .unwrap()
+    .expect("test command session must be created");
     let digest = sha2::Sha256::digest(label.as_bytes()).to_vec();
     let claim = match begin_admin_command_execution(
         pool,
@@ -790,11 +798,19 @@ async fn admin_command_same_request_retry_replays_one_terminal_result() {
     insert_account(&pool, actor_id, &actor_name, true).await;
     let owner = format!("{actor_name}@example.test/console");
     let node = "http://jabber.org/protocol/admin#get-registered-users-list";
-    let bearer =
-        create_admin_command_session(&pool, actor_id, &owner, "example.test", 0, node, "form")
-            .await
-            .unwrap()
-            .unwrap();
+    let bearer = create_admin_command_session(
+        &pool,
+        actor_id,
+        &owner,
+        "example.test",
+        0,
+        node,
+        "form",
+        &crate::support::stream_credential(&pool, actor_id, &owner, 0).await,
+    )
+    .await
+    .unwrap()
+    .unwrap();
     let digest = sha2::Sha256::digest(b"same-request").to_vec();
     let claim = match begin_admin_command_execution(
         &pool,

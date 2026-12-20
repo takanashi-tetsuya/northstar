@@ -2118,6 +2118,38 @@ process's secrets (the auth URL, or the FAST master key) can still issue materia
 same limit `northstar_commands` has. Registration, invitation redemption, passkey
 registration, OMEMO recovery and login epochs stay with the runtime for the reasons in
 the design document. The database does not yet verify a SCRAM proof itself.
+
+[Migration `0240`](../migrations/0240_stream_credentials.sql) adds stream credentials
+and binds XEP-0133 to them:
+
+- After resource binding or an XEP-0198 resume the server generates a random 64-character
+  credential, and the auth pool records its SHA-256 digest with
+  `northstar_stream_credential_issue(uuid,uuid,text,int8,bytea)` (`auth` partition) in
+  `stream_credentials`, keyed by the stream's `deployment_session_leases` row
+  (`ON DELETE CASCADE`) and recording its connection, full JID, account and generation.
+  Issuance needs a live lease of exactly that connection, account and full JID. A
+  replacement binding whose lease has not moved to the new connection yet gets its
+  credential on first use instead. The credential stays in the connection's memory.
+- A credential is live only while its lease exists and has not expired, still names the
+  recorded connection and full JID, and the account is enabled at the recorded
+  generation. It therefore ends when the lease expires or is released, when XEP-0198
+  moves the lease to another connection, when the stream disconnects (the session
+  cleanup calls the runtime's `northstar_stream_credential_revoke(uuid)`, which can
+  only delete), and when a password change, disable or credential revocation advances
+  or disables the account.
+- `northstar_admin_command_create_session` takes the credential as a tenth argument and
+  creates a command session only when the private
+  `northstar_stream_credential_bind_actor` proves a live credential of the actor for
+  the owner full JID; the session records the lease and the digest. The old signature
+  is dropped.
+- `northstar_admin_command_lock_claim`, which every runtime XEP-0133 capability and
+  every other capability that takes an administrator claim calls, becomes a private
+  definer and refuses a claim whose session's credential is no longer live. It
+  share-locks the lease and credential rows, so a disconnect or lease release waits for
+  a running command, and a command that starts after it finds no stream.
+
+The C2S operations other than XEP-0133 and the background workers still take their actor
+from the caller; the design document describes their follow-up.
 The [authentication authority design](architecture/auth-authority.zh-TW.md) lists every
 capability that issues or changes authentication material and decides, for each, whether
 it moves to a separate `northstar_auth` login, stays with the runtime, or must consume a

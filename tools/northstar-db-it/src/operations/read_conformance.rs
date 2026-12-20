@@ -212,11 +212,19 @@ async fn federation_replacement_returns_the_cache_image_committed_with_the_exact
     let actor = AdminActor::new(user, "admin-rules-conformance".into(), 0);
     let node = "http://jabber.org/protocol/admin#edit-blacklist";
     let full = "admin-rules-conformance@example.test/console";
-    let bearer =
-        db::create_admin_command_session(&pool, user, full, "example.test", 0, node, "form")
-            .await
-            .unwrap()
-            .unwrap();
+    let bearer = db::create_admin_command_session(
+        &pool,
+        user,
+        full,
+        "example.test",
+        0,
+        node,
+        "form",
+        &crate::support::stream_credential(&pool, user, full, 0).await,
+    )
+    .await
+    .unwrap()
+    .unwrap();
     let digest = [17_u8; 32];
     let db::AdminCommandExecutionState::Started(claim) =
         db::begin_admin_command_execution(&pool, bearer.as_str(), user, full, 0, node, &digest)

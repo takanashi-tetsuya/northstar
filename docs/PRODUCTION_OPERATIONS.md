@@ -1704,6 +1704,16 @@ Run exact grant reconciliation right after the migration. An older node calls
 the dropped signatures and fails REST login, FAST issuance and SCRAM upgrades
 with `42883`, so upgrade every node together.
 
+[Migration `0240`](../migrations/0240_stream_credentials.sql)
+changes no data. It adds `stream_credentials`, two columns on
+`admin_command_sessions` and three stream credential capabilities, recreates
+the XEP-0133 command session creator with a stream credential argument and
+makes the claim lock a private definer. Run exact grant reconciliation right
+after it. XEP-0133 command sessions that were open during the upgrade have no
+stream credential and are refused; administrators start the command again.
+An older node calls the dropped creator and fails every XEP-0133 command with
+`42883`, so upgrade every node together.
+
 The runtime sends API session bearers to PostgreSQL as statement parameters
 (migrations `0236`–`0238`). PostgreSQL does not log parameters unless statement
 logging is on, but `log_min_duration_statement`,

@@ -929,7 +929,7 @@ WITH expected_roles(role_name, must_be_superuser, must_inherit, connection_limit
             AND routine.oid NOT IN (
               SELECT pg_catalog.to_regprocedure('public.' || allowed.signature)
                 FROM (VALUES
-                  ('northstar_admin_command_create_session(uuid,text,uuid,text,text,text,int8,text,text)'),
+                  ('northstar_admin_command_create_session(uuid,text,uuid,text,text,text,int8,text,text,text)'),
                   ('northstar_admin_command_finish_session(text,uuid,text,text,int8,text,text)'),
                   ('northstar_admin_command_complete_immediate_read(text,uuid,text,text,int8,text,text)'),
                   ('northstar_admin_command_begin_execution(text,text,uuid,uuid,text,text,int8,text,bytea)'),

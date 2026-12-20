@@ -5097,6 +5097,10 @@
       "uuid"
     ],
     [
+      "northstar-room-core",
+      "zeroize"
+    ],
+    [
       "northstar-room-postgres",
       "anyhow"
     ],

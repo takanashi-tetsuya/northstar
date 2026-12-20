@@ -37,6 +37,8 @@ SUITE_TIMEOUT_SECONDS = 1800
 PASSWORD = 'xmpp-test-password'  # Fixed disposable identity required by these suites.
 EXPECTED_TESTS = {
     'muc': (
+        'room::muc_actor_binding::muc_actors_need_their_own_live_stream_credential',
+        'room::muc_actor_binding::muc_changes_need_a_proven_actor_with_the_privilege',
         'room::muc::locked_room_configuration_is_atomic_restart_safe_and_bounded',
         'room::muc::durable_invitation_admission_is_atomic_under_injected_failures',
         'room::muc::history_identity_and_mutations_are_atomic_under_replay_and_failure',

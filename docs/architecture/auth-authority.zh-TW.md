@@ -552,7 +552,7 @@ Rust 端在每個 MUC 變更交易鎖房間前呼叫一次授權函式；現有�
 | `northstar_muc_actor_authorize`（新） | 綁定 | 11.2.3 |
 | `room_configure_incarnation`、`room_lock_configuration_owner`、`room_destroy`、`room_set_subject`、`affiliation_set`／`remove`／`register_nick`／`clear_nick`／`admit_member`、`occupancy_set_role`、`occupancy_set_target_affiliation`、`archive_apply_retraction`（moderator） | 授權 | 不帶 actor 的變更 |
 | `cluster_muc_operation_record` | 授權 | actor 必須等於交易內授權的 actor |
-| `northstar_muc_room_configure`（舊版） | 不綁定，收回 | 沒有生產呼叫端；本片從 runtime 收回（改為私有） |
+| `northstar_muc_room_configure`（舊版） | 授權 | 實作時更正：單機的舊設定路徑（`update_muc_config`）仍呼叫它，所以保留在 runtime，改為與 `configure_incarnation` 相同地要求 owner 授權 |
 | `message_store_discussion`、`origin_admit`／`share`／`expire`、`message_store_origin_discussion`、`archive_lock_table_row_exclusive`、`occupancy_renew`、`occupancy_refresh_activity` | 不綁定 | 每則群組訊息與每個 occupant IQ 的熱路徑；actor 由綁定的 join 建立的 exact occupancy 證明 |
 | `archive_apply_retraction`（author） | 不綁定 | 訊息路徑；資料庫已核對 actor 是原作者 |
 | `message_store_subject` | 不綁定 | 與已授權的 `room_set_subject` 同交易 |

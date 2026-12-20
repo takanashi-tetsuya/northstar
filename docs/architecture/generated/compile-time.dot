@@ -1612,6 +1612,7 @@ digraph compile_time {
   "northstar-room-core" -> "sha2";
   "northstar-room-core" -> "tracing";
   "northstar-room-core" -> "uuid";
+  "northstar-room-core" -> "zeroize";
   "northstar-room-postgres" -> "anyhow";
   "northstar-room-postgres" -> "northstar-abuse-policy";
   "northstar-room-postgres" -> "northstar-archive-core";

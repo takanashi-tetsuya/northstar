@@ -72,8 +72,6 @@ const OUTSIDE_BASELINE = new Map([
   ['crates/contexts/auth/northstar-auth-core/src/entropy/lifecycle.rs', [1, 'diagnostic text only (error, Debug or redaction strings); emits no XML']],
   ['crates/contexts/federation/northstar-federation-core/src/dialback.rs', [3, 'parser-only: restores the stream prefix binding of a received features frame so it can be parsed; never emitted']],
   ['crates/contexts/federation/northstar-federation-core/src/wire.rs', [5, 'parser-only stream completion and prefix repair of received frames, plus a reviewed root-namespace rewrite whose target is a server namespace constant']],
-  ['crates/contexts/pubsub/northstar-pubsub-application/src/private_storage.rs', [1, 'reviewed rewrite: re-inserts a parsed extensions element before the closing tag of a parsed bookmark']],
-  ['crates/contexts/pubsub/northstar-pubsub-application/src/profile.rs', [1, 'reviewed rewrite: inserts a builder-made PHOTO element before the closing tag of a parsed vCard']],
   ['crates/contexts/pubsub/northstar-pubsub-postgres/src/pubsub/disco.rs', [1, 'SQL comparison operator inside a dynamically ordered query; no XML']],
   ['crates/contexts/upload/northstar-upload-storage/src/lib.rs', [1, 'diagnostic text only (error, Debug or redaction strings); emits no XML']],
   ['crates/contexts/workflows/northstar-data-tools/src/pie.rs', [3, 'kept special-purpose serializer node_to_xml for imported PIE elements; invariants and hostile-input tests in pie/serializer_tests.rs']],
@@ -127,18 +125,12 @@ const STATIC_LITERAL_ALLOWLIST = [
 
 // Reviewed text rewrites inside baseline modules: exact file and literal.
 // Each normalizes or edits already parsed input and is not an outbound
-// producer of new markup.
+// producer of new markup. An entry whose literal no longer occurs in its
+// file's production code is stale and fails the gate, so exemptions cannot
+// outlive the code they were reviewed for. The PubSub namespace removals in
+// northstar-pubsub-xmpp (events.rs, pubsub.rs) left this list when they moved
+// to parsed start-tag ranges (xml-builder remove_default_namespace_declarations).
 const REVIEWED_TEXT_REWRITES = [
-  {
-    file: 'crates/contexts/pubsub/northstar-pubsub-xmpp/src/events.rs',
-    literal: " xmlns='{NS_PUBSUB}'",
-    reason: 'locates the inherited PubSub namespace declaration on parsed <item> openings to remove it',
-  },
-  {
-    file: 'crates/contexts/pubsub/northstar-pubsub-xmpp/src/pubsub.rs',
-    literal: " xmlns='{NS_PUBSUB}'",
-    reason: 'event_item_xml removes the first PubSub namespace declaration of a stored item (residual in KNOWN_ISSUES ARCH-XML)',
-  },
   {
     file: 'crates/edges/northstar-s2s/src/inbound/negotiation.rs',
     literal: "<db:{name} xmlns:db='{DIALBACK_NS}'",
@@ -720,6 +712,21 @@ for (const relativePath of OUTSIDE_BASELINE.keys()) {
   }
 }
 console.log(`  files=${outsideFiles}`);
+
+for (const entry of REVIEWED_TEXT_REWRITES) {
+  const absolutePath = path.join(root, entry.file);
+  const present =
+    fs.existsSync(absolutePath) &&
+    rustStringLiterals(productionSource(fs.readFileSync(absolutePath, 'utf8'))).some(
+      ({ value }) => value === entry.literal,
+    );
+  if (!present) {
+    failed = true;
+    console.error(
+      `  stale REVIEWED_TEXT_REWRITES entry (literal not in production code): ${entry.file}: ${JSON.stringify(entry.literal)}`,
+    );
+  }
+}
 
 if (failed) {
   throw new Error(

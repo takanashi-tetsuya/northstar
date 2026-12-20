@@ -3637,18 +3637,40 @@ S83 是路線圖 I（5.9）。`check-outbound-xml-construction.mjs` 原本只掃
 | `northstar-xep-0313/src/builder.rs` | MAM fin、延伸表單、stanza-id 重新宣告 | RSM 游標；已解析的 stanza | fin 用 crate 內 `XmlElement`；延伸表單是靜態常數；`reassert_archive_stanza_id` 是解析後的文字插入 | 保留，3，已加回歸測試 |
 | `northstar-xep-0045`、`0059`、`0060`、`0313`、`0357` 的 `src/xml.rs` | crate 私有 builder | 名稱是字面值；值來自協定輸入 | crate 跳脫（已補控制字元與屬性空白）；名稱 QName 斷言 | 保留，2–3，`xml_hostile_tests.rs` |
 | `northstar-xep-0060/src/parser.rs` | `serialize_pubsub_item` 存入的 item；Atom 解析包裝 | 發布者的 payload（已解析） | `validate_qname`、命名空間追蹤、crate 跳脫、`MAX_ITEM_XML_BYTES` | 保留，4，`xml_hostile_tests.rs` |
-| `northstar-xml-builder/src/lib.rs`、`rewrite.rs`、`stream.rs` | 結構化邊界本身 | 呼叫端 | `XmlElement`、`ValidatedXmlFragment`、已審閱的改寫 | 保留，4／1／1，`hostile_input_tests.rs` |
+| `northstar-xml-builder/src/lib.rs`、`rewrite.rs`、`stream.rs` | 結構化邊界本身 | 呼叫端 | `XmlElement`、`ValidatedXmlFragment`、已審閱的改寫；`rewrite.rs` 後續加入以解析範圍改寫起始標籤與搬移元素的輔助函式 | 保留，4／1／1，`hostile_input_tests.rs`、`rewrite/scoped_tests.rs` |
 | `northstar-xml-framing/src/lib.rs` | 串流解析與分框 | 網路輸入 | 解析器 | 保留，3 |
-| `northstar-pubsub-application/src/private_storage.rs`、`profile.rs` | 在已解析的書籤或 vCard 結束標籤前插入解析後或 builder 產生的元素 | 已存與新寫入的 XML | 文字插入 | 保留，各 1；尚無專門的惡意輸入測試 |
+| `northstar-pubsub-application/src/private_storage.rs`、`profile.rs` | 把舊書籤的 extensions 帶到新書籤；替換 vCard 的 `PHOTO` | 已存與新寫入的 XML | 後續改為在解析得到的元素範圍內插入（`append_validated_child_to_range`），extensions 以 `element_for_context` 帶上繼承的命名空間宣告 | 改用解析範圍，0；`private_storage/bookmark_extension_hostile_tests.rs`、`profile/vcard_photo_hostile_tests.rs` |
 | `northstar-federation-core/src/wire.rs`、`dialback.rs` | 補回收到的串流前綴綁定與結束標籤以便解析；根元素命名空間改寫 | 網路輸入；目標命名空間是常數 | 解析端；不外發新標記 | 保留，5／3 |
 | `northstar-xep-0085`、`0184`、`0199`、`0333`、`0352` | chat state、receipt request、ping、markable、CSI 常數 | 無 | 靜態常數 | 保留，1–5 |
 | `northstar-xep-0115/src/canonical.rs` | XEP-0115 驗證字串（以 `<` 分隔欄位） | 已解析的 disco | 不是 XML | 保留，4 |
 | `northstar-pubsub-postgres/src/pubsub/disco.rs` | SQL 比較運算子 | 無 | 不是 XML | 保留，1 |
 | 診斷字串：`northstar-auth-core` 的 `api_session.rs`、`entropy/issuance.rs`、`entropy/lifecycle.rs`，`northstar-upload-storage`，`profile_identity.rs`，XEP `0059/error.rs`、`0092`、`0115/wire.rs`、`0202`、`0215`、`0308`、`0313/parser.rs`、`0357` 的 `subscription.rs`、`summary.rs`、`wire.rs`、`0380`、`0444`、`0461`、`northstar-xep-core` | 錯誤訊息、Debug 與遮蔽字串 | — | 不輸出 XML | 保留，依檔 1–7 |
-| 基線模組內：`northstar-pubsub-xmpp` 的 `events.rs`、`pubsub.rs`，`northstar-s2s` 的 `inbound/negotiation.rs`、`outbound/transport.rs` | 移除或補回已解析輸入的命名空間宣告 | 已存 item、收到的串流 | 文字改寫 | `REVIEWED_TEXT_REWRITES`；`event_item_xml` 移除第一個出現的 PubSub 宣告，不限根元素（`KNOWN_ISSUES` 的 `ARCH-XML`） |
+| 基線模組內：`northstar-pubsub-xmpp` 的 `events.rs`、`pubsub.rs` | 移除已存 item 根元素的 PubSub 預設命名空間宣告 | 已存 item | 後續改為只改解析得到的頂層元素起始標籤（`remove_default_namespace_declarations`） | 移出 `REVIEWED_TEXT_REWRITES`；`events/hostile_input_tests.rs` |
+| 基線模組內：`northstar-s2s` 的 `inbound/negotiation.rs`、`outbound/transport.rs` | 補回收到的串流與 dialback 前綴綁定以便解析 | 收到的串流 | 解析端文字改寫 | `REVIEWED_TEXT_REWRITES`（3 條） |
 | 測試專用：`sm_owner/test_support.rs`、`auth_publication/fixture.rs`、`mix_service/foreground.rs` 與 `outbox.rs` 的 fixture、`muc_service/discussion.rs` 的 fixture、`northstar-bosh` 的 `stage4` 支援、`replay_repository.rs` 的測試 fixture | 測試資料 | — | `test-support` feature，沒有一般依賴開啟 | 門禁遮蔽；`EXCLUDED_CHILD_MODULES` 因此清空 |
 
 門禁仍是靜態啟發式：它只看字串字面值、插值樣式與 `push('<')`，看不到以其他方式組字串（例如 `write!` 寫入不含標籤的片段、逐字元或巨集產生）、`#[path]` 指向的檔案、`tools/` 與 `fuzz/`，也不檢查 `XmlElement` 的使用是否正確（例如把未驗證的字串當成 fragment）。`current=0` 與每檔上限是回歸門檻，不是 XML 語義或注入安全的證明；上面的回歸測試只證明所列函式在所列輸入下的不變式。
+
+#### 5.79.1 WP-970 後續：已存內容的文字改寫
+
+`KNOWN_ISSUES` 的 `ARCH-XML` 記錄的三項殘留在本節處理。四處改寫都改為先解析、再依解析結果的範圍動作；新邏輯集中在 `northstar-xml-builder` 的 `rewrite` 模組，沒有新增外部套件。使用者授權由 Claude（雲端工作階段）審計後直接實作並推送 dev。
+
+| WP | 內容 |
+| --- | --- |
+| WP-970 | `rewrite::remove_default_namespace_declarations`：對指定的已解析元素，以 `parse_root_opening` 讀取其起始標籤（屬性值內的 `>` 不會提早結束），只在解析器確認該元素自己宣告的預設命名空間等於目標時移除 `xmlns`；文字、CDATA、註解、屬性值與子元素不會被改。`rewrite::element_for_context`：複製元素的原始位元組，並在起始標籤補上它從祖先繼承、而目的地沒有提供的命名空間宣告（目的地有預設命名空間而元素沒有時補 `xmlns=''`）。測試：`rewrite/scoped_tests.rs` |
+| WP-970 | `northstar-pubsub-xmpp`：`event_item_xml` 回傳 `Result`，與 `strip_pubsub_item_root_namespaces` 共用 `strip_top_level_pubsub_namespaces`，只處理頂層元素自己的宣告；無法通過 `ValidatedXmlFragment` 的已存內容回報錯誤而不再以文字改寫。測試：`events/hostile_input_tests.rs`（文字與屬性值內含相同字串、子元素有同一宣告、自閉合根、雙引號、屬性值內的 `>`） |
+| WP-970 | `northstar-pubsub-application`：`preserve_bookmark_extensions` 只取舊 conference 的直接子元素 extensions，以 `element_for_context` 帶上命名空間後插入新 conference 的解析範圍；新 item 已有 extensions、沒有書籤 conference 或插入後無法解析時保持不變。`replace_vcard_temp_photo` 以根元素的解析範圍插入 `PHOTO`，自閉合根保留原屬性與前綴，根的預設命名空間不是 `vcard-temp` 時 `PHOTO` 自帶宣告。測試：`private_storage/bookmark_extension_hostile_tests.rs`、`profile/vcard_photo_hostile_tests.rs`（CDATA、註解、屬性值與文字內含結束標籤字串、自閉合根、多個同名子元素、前綴根） |
+| WP-970 | 門禁：`private_storage.rs`、`profile.rs` 移出 `OUTSIDE_BASELINE`（上限 1 → 0）；`REVIEWED_TEXT_REWRITES` 刪除 `events.rs`、`pubsub.rs` 兩條（5 → 3），並新增檢查：條目的字面值已不在該檔生產程式中即失敗；`test-outbound-xml-construction.mjs` 新增對應測試（21 個） |
+
+審計找到並修正的缺陷：
+
+- `event_item_xml` 以 `replacen` 刪除整段文字中第一個 `` xmlns='…pubsub'``：根元素沒有該宣告時會改掉屬性值、文字或子元素的宣告，雙引號的根宣告則留著。
+- `strip_pubsub_item_root_namespaces` 以第一個 `>` 當作起始標籤結尾（屬性值可含 `>`），並在起始標籤內做文字替換，屬性值含相同字串時會被改。
+- `preserve_bookmark_extensions` 以 `rfind("</conference>")` 找插入點：由舊版書籤轉換、沒有 nick 與 password 的新 item 是自閉合的 `<conference/>`，舊的 extensions 會被靜默丟棄；extensions 以任意深度搜尋；只複製位元組範圍，依賴祖先前綴宣告的 extensions 搬過去後無法解析。
+- `replace_vcard_temp_photo` 以整份文件的 `rfind("</")` 找插入點：根元素之後的註解或 PI 含 `</` 時 `PHOTO` 寫進註解；前綴根（`<v:vCard>`）下插入的 `PHOTO` 不在 `vcard-temp` 命名空間。
+
+門禁的限制不變：`rewrite.rs` 新函式組出的屬性片段不含 `<`，門禁看不到，正確性由上述單元測試約束；上限下降只代表這些檔案不再有門禁能辨識的字面值，不是安全證明。
+
 ### 5.80 S84 盤點：管理員 actor 綁定第一片（migration 0236）
 
 S84 處理 `ARCH-DB-ROLE` 的殘留：0201、0202、0209、0210 的管理員或擁有者限定 capability 只比對呼叫端傳入的 actor，被入侵的 runtime 能讀到管理員 UUID 而冒用。使用者授權由 Claude（雲端工作階段）盤點並直接推送 dev。

@@ -6,6 +6,7 @@
 
 use anyhow::Result;
 use northstar_pubsub_core::PubSubAccount;
+use northstar_xml_builder::rewrite::{append_validated_child_to_range, element_for_context};
 use uuid::Uuid;
 
 pub const LEGACY_BOOKMARKS: &str = "storage:bookmarks";
@@ -115,6 +116,16 @@ impl<R: PrivateStorageRepository> PrivateStorageService<R> {
         )
     }
 }
+/// Carries each previous bookmark's `<extensions/>` over to the rewritten
+/// item with the same id.
+///
+/// Both payloads are parsed. The extensions element is the previous
+/// conference's direct child; it is copied with the namespace bindings it
+/// inherited (`element_for_context`) and appended inside the new conference
+/// element's own parsed range (`append_validated_child_to_range`), which also
+/// covers a self-closing `<conference/>`. A new item that already has
+/// extensions, has no bookmarks conference, or would not parse after the
+/// insertion is left unchanged.
 pub fn preserve_bookmark_extensions(items: &mut [(String, String)], previous: &[(String, String)]) {
     let previous = previous
         .iter()
@@ -124,21 +135,52 @@ pub fn preserve_bookmark_extensions(items: &mut [(String, String)], previous: &[
         let Some(previous_xml) = previous.get(item_id.as_str()) else {
             continue;
         };
-        let Ok(document) = roxmltree::Document::parse(previous_xml) else {
-            continue;
-        };
-        let Some(extensions) = document.descendants().find(|node| {
-            node.is_element()
-                && node.tag_name().name() == "extensions"
-                && node.tag_name().namespace() == Some("urn:xmpp:bookmarks:1")
-        }) else {
-            continue;
-        };
-        if let Some(end) = item_xml.rfind("</conference>") {
-            item_xml.insert_str(end, &previous_xml[extensions.range()]);
+        if let Some(preserved) = with_previous_extensions(item_xml, previous_xml) {
+            *item_xml = preserved;
         }
     }
 }
+
+fn bookmarks_element(node: roxmltree::Node<'_, '_>, name: &str) -> bool {
+    node.is_element()
+        && node.tag_name().name() == name
+        && node.tag_name().namespace() == Some(BOOKMARKS2)
+}
+
+/// The stored item's conference: the root itself, or a direct child of the
+/// `<item/>` root.
+fn bookmark_conference<'a, 'input>(
+    document: &'a roxmltree::Document<'input>,
+) -> Option<roxmltree::Node<'a, 'input>> {
+    let root = document.root_element();
+    if bookmarks_element(root, "conference") {
+        return Some(root);
+    }
+    root.children()
+        .find(|child| bookmarks_element(*child, "conference"))
+}
+
+fn with_previous_extensions(item_xml: &str, previous_xml: &str) -> Option<String> {
+    let previous = roxmltree::Document::parse(previous_xml).ok()?;
+    let extensions = bookmark_conference(&previous)?
+        .children()
+        .find(|child| bookmarks_element(*child, "extensions"))?;
+    let current = roxmltree::Document::parse(item_xml).ok()?;
+    let conference = bookmark_conference(&current)?;
+    if conference
+        .children()
+        .any(|child| bookmarks_element(child, "extensions"))
+    {
+        return None;
+    }
+    let fragment = element_for_context(previous_xml, extensions, conference)?;
+    let preserved = append_validated_child_to_range(item_xml, conference.range(), &fragment)?;
+    roxmltree::Document::parse(&preserved).ok()?;
+    Some(preserved)
+}
+
+#[cfg(test)]
+mod bookmark_extension_hostile_tests;
 
 #[cfg(test)]
 mod tests {

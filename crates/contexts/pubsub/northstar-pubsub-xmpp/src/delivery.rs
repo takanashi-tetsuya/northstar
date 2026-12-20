@@ -558,8 +558,9 @@ where
 fn replay_event_children(candidate: &PresenceReplayCandidate) -> Result<String> {
     let mut event = XmlElement::new("items").attr("node", &candidate.node);
     if candidate.deliver_payloads {
-        event
-            .push_validated_fragment(&crate::pubsub::event_item_xml(&candidate.item.xml_payload))?;
+        event.push_validated_fragment(&crate::pubsub::event_item_xml(
+            &candidate.item.xml_payload,
+        )?)?;
     } else {
         event.push_child(XmlElement::new("item").attr("id", &candidate.item.item_id));
     }

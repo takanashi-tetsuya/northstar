@@ -1,6 +1,7 @@
 //! Profile publication policy and atomic repository operations.
 
 use anyhow::Result;
+use northstar_xml_builder::rewrite::append_validated_child_to_range;
 use northstar_xml_builder::XmlElement;
 use northstar_xmpp_avatar::{AVATAR_DATA, AVATAR_METADATA};
 use std::sync::Arc;
@@ -223,6 +224,15 @@ impl<R: ProfileRepository> ProfileService<R> {
     }
 }
 
+/// Replaces the `PHOTO` children of a stored vcard-temp card.
+///
+/// Every edit uses parsed ranges: the root's direct `PHOTO` children are
+/// removed by their element ranges and the new `PHOTO` is appended inside the
+/// root element's own range (`append_validated_child_to_range`), so content
+/// before or after the root, CDATA, comments and escaped text that look like
+/// closing tags cannot receive it. A self-closing root keeps its attributes
+/// and prefix. The new element carries the vcard-temp namespace whenever the
+/// root's default namespace is something else (for example a prefixed root).
 pub fn replace_vcard_temp_photo(
     existing: &str,
     media_type: Option<&str>,
@@ -232,7 +242,7 @@ pub fn replace_vcard_temp_photo(
         return empty_vcard_with_photo(media_type, encoded, None);
     };
     let root = document.root_element();
-    if root.tag_name().name() != "vCard" || root.tag_name().namespace() != Some("vcard-temp") {
+    if root.tag_name().name() != "vCard" || root.tag_name().namespace() != Some(VCARD_TEMP) {
         return empty_vcard_with_photo(media_type, encoded, None);
     }
     let version = root.attribute("version").map(str::to_owned);
@@ -241,34 +251,52 @@ pub fn replace_vcard_temp_photo(
         .filter(|child| {
             child.is_element()
                 && child.tag_name().name() == "PHOTO"
-                && child.tag_name().namespace() == Some("vcard-temp")
+                && child.tag_name().namespace() == Some(VCARD_TEMP)
         })
         .map(|child| child.range())
         .collect::<Vec<_>>();
     ranges.sort_by_key(|range| std::cmp::Reverse(range.start));
+    let removed = ranges
+        .iter()
+        .map(|range| range.end - range.start)
+        .sum::<usize>();
     let mut output = existing.to_owned();
     for range in ranges {
         output.replace_range(range, "");
     }
-    let photo = serialized_photo(media_type, encoded);
-    if let Some(end) = output.rfind("</") {
-        output.insert_str(end, &photo);
-        output
-    } else if output.trim_end().ends_with("/>") {
-        empty_vcard_with_photo(media_type, encoded, version.as_deref())
-    } else {
-        empty_vcard_with_photo(media_type, encoded, None)
-    }
+    let Some(photo) = photo_element(
+        media_type,
+        encoded,
+        root.default_namespace() == Some(VCARD_TEMP),
+    ) else {
+        return output;
+    };
+    // Every removed range lies inside the root element, so only its end moves.
+    let root_range = root.range().start..root.range().end - removed;
+    append_validated_child_to_range(&output, root_range, &photo.finish())
+        .unwrap_or_else(|| empty_vcard_with_photo(media_type, encoded, version.as_deref()))
 }
 
-fn serialized_photo(media_type: Option<&str>, encoded: Option<&str>) -> String {
-    match (media_type, encoded) {
-        (Some(media_type), Some(encoded)) => XmlElement::new("PHOTO")
+const VCARD_TEMP: &str = "vcard-temp";
+
+fn photo_element(
+    media_type: Option<&str>,
+    encoded: Option<&str>,
+    inherits_vcard_namespace: bool,
+) -> Option<XmlElement> {
+    let (Some(media_type), Some(encoded)) = (media_type, encoded) else {
+        return None;
+    };
+    let photo = if inherits_vcard_namespace {
+        XmlElement::new("PHOTO")
+    } else {
+        XmlElement::namespaced("PHOTO", VCARD_TEMP)
+    };
+    Some(
+        photo
             .child(XmlElement::new("TYPE").text(media_type))
-            .child(XmlElement::new("BINVAL").text(encoded))
-            .finish(),
-        _ => String::new(),
-    }
+            .child(XmlElement::new("BINVAL").text(encoded)),
+    )
 }
 
 fn empty_vcard_with_photo(
@@ -286,6 +314,9 @@ fn empty_vcard_with_photo(
     }
     vcard.finish()
 }
+
+#[cfg(test)]
+mod vcard_photo_hostile_tests;
 
 #[cfg(test)]
 mod tests {

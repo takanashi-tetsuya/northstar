@@ -2,10 +2,13 @@
 
 use crate::escape::attr_escape;
 use crate::{ValidatedXmlFragment, XmlElement};
-use roxmltree::Document;
+use roxmltree::{Document, Node};
 
 mod presence_avatar;
 pub use presence_avatar::project_presence_avatar;
+
+#[cfg(test)]
+mod scoped_tests;
 
 pub fn remove_root_attribute(raw: &str, name: &str) -> String {
     if Document::parse(raw).is_err() {
@@ -74,6 +77,106 @@ pub fn set_client_namespace(raw: &str) -> String {
         &format!(" {namespace_attribute}='jabber:client'"),
     );
     rewritten
+}
+
+/// Removes the default namespace declaration (`xmlns='…'`) from the start
+/// tags of `elements` when that declaration binds `namespace`.
+///
+/// `elements` must be element nodes of a document parsed from exactly `raw`.
+/// Each start tag is read by [`parse_root_opening`] over the element's parsed
+/// range, so text, CDATA, comments, attribute values and descendants that
+/// contain the same characters are never edited, and a `>` inside an
+/// attribute value cannot end the start tag early. A default declaration that
+/// binds another namespace and prefixed declarations are kept. Returns `None`
+/// when a node is not an element or its start tag cannot be read.
+pub fn remove_default_namespace_declarations(
+    raw: &str,
+    elements: &[Node<'_, '_>],
+    namespace: &str,
+) -> Option<String> {
+    let mut removals = Vec::with_capacity(elements.len());
+    for element in elements {
+        if !element.is_element() {
+            return None;
+        }
+        let range = element.range();
+        let opening = parse_root_opening(raw.get(range.clone())?)?;
+        let Some(declaration) = opening
+            .attributes
+            .iter()
+            .find(|attribute| attribute.name == "xmlns")
+        else {
+            continue;
+        };
+        // The element declares its own default namespace, so the parser's
+        // resolved default namespace for it is exactly this declaration
+        // (with entity references already decoded).
+        if element.default_namespace() != Some(namespace) {
+            continue;
+        }
+        removals.push(range.start + declaration.removal_start..range.start + declaration.end);
+    }
+    removals.sort_unstable_by_key(|range| std::cmp::Reverse(range.start));
+    removals.dedup();
+    let mut rewritten = raw.to_owned();
+    for range in removals {
+        rewritten.replace_range(range, "");
+    }
+    Some(rewritten)
+}
+
+/// Returns `element`'s serialized bytes, taken from `raw`, with the namespace
+/// declarations it needs to keep its meaning once it is inserted as a child
+/// of `destination` (an element of another parsed document).
+///
+/// Every binding in scope at `element` that its own start tag does not
+/// declare and that `destination` does not already provide with the same URI
+/// is declared on the start tag. When `element` has no default namespace but
+/// `destination` has one, the default is reset with an empty declaration.
+/// The contents are copied as parsed, never searched as text. Returns `None`
+/// when the start tag cannot be read.
+pub fn element_for_context(
+    raw: &str,
+    element: Node<'_, '_>,
+    destination: Node<'_, '_>,
+) -> Option<String> {
+    if !element.is_element() {
+        return None;
+    }
+    let source = raw.get(element.range())?;
+    let opening = parse_root_opening(source)?;
+    let declares = |name: &str| {
+        opening
+            .attributes
+            .iter()
+            .any(|attribute| attribute.name == name)
+    };
+    let mut declarations = String::new();
+    for binding in element.namespaces() {
+        if binding.uri().is_empty() {
+            continue;
+        }
+        let attribute = match binding.name() {
+            Some(prefix) => format!("xmlns:{prefix}"),
+            None => "xmlns".to_owned(),
+        };
+        if declares(&attribute)
+            || destination.lookup_namespace_uri(binding.name()) == Some(binding.uri())
+        {
+            continue;
+        }
+        declarations.push_str(&format!(" {attribute}='{}'", attr_escape(binding.uri())));
+    }
+    let has_default =
+        |node: Node<'_, '_>| node.default_namespace().is_some_and(|uri| !uri.is_empty());
+    if !has_default(element) && has_default(destination) && !declares("xmlns") {
+        declarations.push_str(" xmlns=''");
+    }
+    let mut output = String::with_capacity(source.len() + declarations.len());
+    output.push_str(&source[..opening.insertion]);
+    output.push_str(&declarations);
+    output.push_str(&source[opening.insertion..]);
+    Some(output)
 }
 
 #[derive(Debug)]

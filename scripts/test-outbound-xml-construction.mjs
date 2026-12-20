@@ -19,6 +19,17 @@ assert.ok(outside, 'gate repository-wide budgets must be present');
 const outsideEntries = [...outside[1].matchAll(/\['((?:src|crates)\/[^']+\.rs)',\s*\[(\d+),/g)]
   .map((match) => ({ file: match[1], budget: Number(match[2]) }));
 assert.ok(outsideEntries.length > 0, 'gate repository-wide budgets must list source files');
+const reviewed = /const REVIEWED_TEXT_REWRITES = \[([\s\S]*?)\n\];/.exec(gateSource);
+assert.ok(reviewed, 'gate reviewed text rewrites must be present');
+const reviewedEntries = [
+  ...reviewed[1].matchAll(/file: '([^']+)',\s*literal: (?:"([^"]*)"|'([^']*)'),/g),
+].map((match) => ({ file: match[1], literal: match[2] ?? match[3] }));
+assert.ok(reviewedEntries.length > 0, 'gate reviewed text rewrites must list literals');
+const reviewedSource = (file) =>
+  reviewedEntries
+    .filter((entry) => entry.file === file)
+    .map(({ literal }) => `const REVIEWED: &str = "${literal}";\n`)
+    .join('');
 
 const rawXml = 'const XML: &str = "<message/>";\n';
 
@@ -39,6 +50,7 @@ function fixture(run) {
     }
     for (const entry of entries) write(entry, '');
     for (const { file } of outsideEntries) write(file, '');
+    for (const { file } of reviewedEntries) write(file, reviewedSource(file));
     roleSplits([]);
     write('crates/contexts/room/northstar-mix-xmpp/src/worker.rs', '');
     write('tools/northstar-test-harness/tests/saved_replay/xmpp/protocol/mix.rs', '');
@@ -156,6 +168,17 @@ test('a listed file may not exceed its budget and stale budgets fail', () => {
     const result = check();
     assert.equal(result.status, 1);
     assert.match(result.stderr, /stale OUTSIDE_BASELINE entry/);
+  });
+});
+
+test('a reviewed text rewrite whose literal left production code is stale', () => {
+  fixture(({ check }) => passes(check()));
+  fixture(({ write, check }) => {
+    const [{ file, literal }] = reviewedEntries;
+    write(file, `#[cfg(test)]\nmod tests { const R: &str = "${literal}"; }\n`);
+    const result = check();
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /stale REVIEWED_TEXT_REWRITES entry/);
   });
 });
 

@@ -635,9 +635,12 @@ fn pubsub_policy_suppression_is_terminal(
     )
 }
 
-/// Strip the service's PubSub namespace from a stored item payload for event delivery.
-pub fn event_item_xml(stored: &str) -> String {
-    stored.replacen(&format!(" xmlns='{NS_PUBSUB}'"), "", 1)
+/// Strip the service's PubSub default namespace declaration from the root
+/// element of a stored item payload for event delivery. Only top-level start
+/// tags are rewritten, from their parsed ranges: the same declaration in
+/// text, attribute values or nested elements is preserved.
+pub fn event_item_xml(stored: &str) -> Result<String> {
+    crate::events::strip_top_level_pubsub_namespaces(stored, |_| true)
 }
 
 async fn missing_node_reply<H: PubSubHost>(host: &H, node: &str) -> Result<PubSubReply> {

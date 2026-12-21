@@ -48,6 +48,12 @@ a lost event looks like and what makes it converge) and records the decided clas
 durable content and state changes are delivered reliably or repaired, transient state
 stays best-effort with a documented convergence path.
 
+The [cluster fault evidence](cluster-fault-evidence.zh-TW.md) lists every claim of
+`ARCH-CLU` and `ARCH-CLU-DEGRADE` with the code that implements it, the tests that
+reproduce it on one machine (two process instances over one PostgreSQL, faults from
+injection points, backend cancellation and a proxy that cuts `COMMIT`) and what still
+needs isolated VMs.
+
 The [resource ownership and bounds review](resource-bounds.zh-TW.md) summarizes
 admission limits, backpressure, release paths, verified test scope and remaining
 gaps across connections, input, outbound queues, stream management and workers.

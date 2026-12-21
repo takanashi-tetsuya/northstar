@@ -794,6 +794,23 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   migrator, so a hosted account can no longer be passed off as remote. A
   lease renewal no longer waits for a running XEP-0133 command. Reconcile
   exact grants right after the migration and upgrade every node together.
+- Release the initial live reservation of a direct message whose COMMIT
+  outcome is unknown. When the reply to COMMIT was lost but the transaction
+  committed, the stored row kept a reservation nothing would route, so
+  replay skipped it for 60 seconds and a woken node then waited 300 seconds;
+  a message to an online recipient could arrive about five minutes late.
+  C2S and S2S ingress now release that exact claim and refresh the wake;
+  without a stored row nothing changes.
+- Keep a peer-domain credential withheld until an unbound domain is
+  released. A failed release used to be followed by a re-issue under the
+  still-live lease, which kept the unbound domain provable.
+- Reproduce the cluster fault races of `ARCH-CLU` and `ARCH-CLU-DEGRADE` on
+  one machine (`scripts/cluster-fault-db-wsl.sh`): the direct-commit gate
+  and fence through COMMIT, both degraded admission policies, COMMIT cut
+  before and after the server commits, cancelled and terminated
+  transactions, a wake another node claims by polling, and the revocation
+  worker's 2-second budget and critical stop. Multi-node mode stays
+  experimental; see `docs/architecture/cluster-fault-evidence.zh-TW.md`.
 - Require the peer-domain credential for remote PubSub, PEP and MIX actors
   too (migration 0249). A federated PubSub request, PEP subscription, MIX
   IQ or MIX message now carries the credential of the S2S or component

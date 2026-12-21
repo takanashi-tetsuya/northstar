@@ -3801,6 +3801,19 @@ S96 實作認證授權設計第 12 章的第二片。盤點：PubSub、PEP 與 M
 
 本片之後，認證授權設計 11.3 與 12.5 列為綁定的 capability 都要求資料庫證明過的 actor，路線圖的 G 標為完成。殘餘記在 `ARCH-DB-ROLE`：stanza 內容（訊息本文、PubSub payload、表單）由 runtime 驗證；聯邦政策、允許與封鎖清單、元件的 `allowed_domains` 在 runtime；入站 S2S 是否通過驗證仍由節點判斷，持有 auth 連線秘密的節點程序仍能替自己的連線宣稱非本機網域；12.6 與 11.3 的不綁定列（群組訊息、presence、遞送、扇出、工作器、MIX-PAM 的完成與回滾、聯邦 presence 與名冊）維持採信呼叫端。
 
+### 5.93 S97 盤點：叢集故障競態的單機證據（路線圖 H 第一部分）
+
+S97 替 `ARCH-CLU` 與 `ARCH-CLU-DEGRADE` 的宣稱補上單機可重現的證據。盤點（[叢集故障證據](cluster-fault-evidence.zh-TW.md)）：直訊提交的轉換閘與准入矩陣只有不連資料庫的單元測試；fence 只有直接呼叫函式的測試，`message::commit_authorization` 用的是假叢集；COMMIT 結果未知只以假的 future 測過，整個 repo 沒有用到 `pg_cancel_backend` 或 `pg_terminate_backend`；`durable_direct_only` 從未在執行期跑過（`cluster-wsl.sh` 只跑 `fail_closed`）；撤銷 worker 本身、它的 2 秒預算與關鍵 worker 停機都沒有測試，只有 `fence_all` 與 SQL 層的佇列測試。需要隔離 VM 的故障矩陣屬於 K 的 `EXT-CLUSTER`，不在本階段。使用者授權由 Claude（雲端工作階段）實作並直接推送 dev。
+
+| WP | 內容 |
+| --- | --- |
+| WP-986 | 新增 `docs/architecture/cluster-fault-evidence.zh-TW.md`：逐條列出兩項的宣稱（D1–D8、C1–C7）、實作位置、原有證據、本階段新增的測試與狀態，以及仍需 VM 或兩個真實程序的項目。 |
+| WP-987 | `northstar-cluster` 新增 `test-support` 功能（`ClusterHealthFixture`：真實的健康狀態機與直訊提交閘、綁定確切程序權威的 `ClusterAdmission`、撤銷權威，不連 Redis；注入 Redis 命令失敗，並依維護流程開始調和、重建 listener 世代、完成調和）。db-it 新增 `cluster` 模組的 7 個測試：同一網域的兩個實例共用一個隔離 schema，真實准入經組合根相同的綁定接到 `PostgresMessageRepository`，撤銷 worker 以節點相同的登記方式（`Critical`、10 秒）受監督；故障來自注入點、`pg_cancel_backend`／`pg_terminate_backend`、持鎖交易與在 `COMMIT` 前後切斷連線的本機 wire proxy，等待都由 `pg_blocking_pids` 或 `pg_stat_activity` 證明。`scripts/cluster-fault-db-wsl.sh` 在 `abuse-delivery` 分片逐一執行，失敗時保留完整輸出與 `pg_stat_activity`。COMMIT 回覆遺失的測試找到一個延遲：已提交的列保留最初的 live 預留（60 秒），replay 領不到，喚醒的節點判定佇列不空後延後 300 秒；C2S 的 prepared 路徑、相容路徑與 S2S 入站在結果未知時對訊息自己的預留呼叫 `rearm_unrouted_live_direct`，沒有列時不寫任何喚醒。`direct_continuation_tests` 改為 COMMIT 回覆遺失時期待一次確切的 rearm。 |
+| WP-988 | `src/node/peer_credentials.rs`：`domain_released` 在 `release_domain` 失敗時只丟掉憑證，下一輪續約在租約仍存活時重新簽發，0248 的簽發只換摘要，被 unbind 的網域仍證明得了。連線改為記住尚未成功釋放的網域，續約輪或之後的 bind 重新簽發前先重試釋放，全部成功之前不簽發；同一網域再次 bind 時移出清單。新增 `PeerCredentialPort`，單元測試以 0248 的語義建模並注入釋放失敗（3 個）。 |
+| WP-989 | 文件：`KNOWN_ISSUES` 的兩項寫明單機證據與仍需 VM 的部分（不關閉），本節、路線圖 S97 與 H 列、目標架構、CHANGELOG。 |
+
+本階段之後仍沒有證據的：兩個真實程序在 `durable_direct_only` 下的 Redis 故障與跨程序恢復重播、直訊喚醒迴圈的 1 秒輪詢本身、10 秒 watchdog 由真實故障觸發、NOTIFY 連線中斷，以及 K 的 `EXT-CLUSTER` 全部項目。撤銷 worker 逾時後放棄的 ACK 仍會在鎖釋放後於後端完成；因為撤銷先於 ACK，這是安全的，測試把它固定下來。
+
 ## 6. 委派與驗收協議
 
 角色：**架構負責人**撰寫 WP 規格、執行全部驗證並審閱差異；**程式修改**由 Antigravity CLI（`agy`）執行，S8–S13 改由 Codex CLI 執行（第 8 點），S14 起回到 agy（第 9 點），S31 的 WP-483 起 agy 額度用盡，再改由 Codex CLI 執行（第 10 點）。

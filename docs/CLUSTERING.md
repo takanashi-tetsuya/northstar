@@ -249,7 +249,8 @@ remain required before qualifying this failure policy as complete.
 | Storage-eligible local-account `normal`/`chat` | PostgreSQL recipient spool exists before cluster routing. Protocol v8 names and verifies its exact row/payload fence. In `durable_direct_only`, the row remains for replay and no live Redis acceptance is claimed |
 | Explicit `no-store` and signal-only direct messages | Ephemeral only; rejected while degraded rather than being silently stored |
 | MUC groupchat | Live Redis fan-out numbered per room (migration 0250); a node that misses a sequence refills its local occupants from the MUC archive within a few seconds. Unarchived groupchat (rooms without logging) is detected and counted, not refilled |
-| Other MUC traffic, ordinary presence, Carbons, roster/presence controls | Ephemeral cross-node transport; mutation/join is rejected while degraded and individual pre-failure notifications can remain ambiguous |
+| Roster pushes and subscription requests | Request/ACK transport over durable state; worker `roster-reconcile` (migration 0251) repairs a roster cursor that stays behind from the journal and replays pending requests at least 60 seconds old to available resources that did not receive them |
+| Other MUC traffic, ordinary presence, Carbons, other roster/presence controls | Ephemeral cross-node transport; mutation/join is rejected while degraded and individual pre-failure notifications can remain ambiguous |
 | PubSub/PEP mutation events | PostgreSQL event outbox remains authoritative; Redis is only a live same-domain attempt |
 | S2S and external components | Separate bounded PostgreSQL outboxes; not made durable by Redis |
 

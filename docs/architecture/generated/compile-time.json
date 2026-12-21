@@ -3390,6 +3390,10 @@
     ],
     [
       "northstar-db-it",
+      "northstar-telemetry"
+    ],
+    [
+      "northstar-db-it",
       "northstar-time"
     ],
     [

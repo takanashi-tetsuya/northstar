@@ -6,6 +6,7 @@
 
 mod effects;
 pub mod privacy;
+pub mod reconcile;
 pub mod roster;
 
 pub use effects::RosterTransactionEffects;

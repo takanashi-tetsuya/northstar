@@ -4,6 +4,9 @@ use super::delivery::{handoff_roster_push, DirectDeliveryOptions};
 use super::*;
 use crate::listener_dispatch::ClusterListenerDispatch;
 use northstar_message_application::messaging::ExactMessageRoute;
+use northstar_stream::local_routes::pending_subscription::{
+    deliver_live_subscription_request, LiveSubscriptionKey,
+};
 use northstar_stream::local_routes::session_table::LocalSessionTable;
 use northstar_stream::{local_routes::session::OnlineSession, outbound};
 
@@ -101,6 +104,37 @@ pub(super) async fn send_direct_delivery<A: ClusterAdapters>(
                             return DirectDeliverySend::Accepted(false);
                         }
                         return DirectDeliverySend::Accepted(true);
+                    }
+                    crate::ExactControlKind::SubscriptionPresence => {
+                        // Remember the live request so a reconcile replay of
+                        // its pending row skips this resource (design 4.2).
+                        if let Some(live) = LiveSubscriptionKey::from_request(delivery) {
+                            let epoch = current.availability_generation.load(Ordering::Acquire);
+                            let mut full = false;
+                            let accepted =
+                                deliver_live_subscription_request(current, epoch, live, || {
+                                    let sent = match options.presence_delivery {
+                                        Some(scope) => current
+                                            .sender
+                                            .try_send_presence(delivery.clone(), scope),
+                                        None => current.sender.try_send(delivery.clone()),
+                                    };
+                                    full = matches!(
+                                        sent,
+                                        Err(tokio::sync::mpsc::error::TrySendError::Full(_))
+                                    );
+                                    sent.is_ok()
+                                });
+                            if !accepted
+                                && full
+                                && super::delivery::exact_control::retryable_presence_kind(
+                                    control.kind,
+                                )
+                            {
+                                return DirectDeliverySend::RetryExactPresence;
+                            }
+                            return DirectDeliverySend::Accepted(accepted);
+                        }
                     }
                     _ => {}
                 }

@@ -145,6 +145,7 @@ MIGRATIONS = {
     "0248": ROOT / "migrations/0248_federation_peer_credentials.sql",
     "0249": ROOT / "migrations/0249_federation_peer_credentials_pubsub_mix.sql",
     "0250": ROOT / "migrations/0250_muc_groupchat_sequence.sql",
+    "0251": ROOT / "migrations/0251_roster_reconcile_heads.sql",
     "0189": ROOT / "migrations/0189_admin_service_message_claim_purge_index.sql",
 }
 
@@ -492,7 +493,7 @@ REPLACEMENT_HARDENING_SUCCESSORS = {
 
 ROW = re.compile(
     r"^\s*\('([^']+\([^']*\))','(runtime|storage|command|auth|private)',"
-    r"'(baseline-0111|0112|0113|0114|0126|0127|0128|0131|0144|0145|0146|0149|0150|0151|0153|0154|0155|0156|0157|0161|0162|0170|0171|0173|0174|0175|0176|0177|0178|0179|0180|0181|0182|0183|0184|0185|0187|0188|0193|0194|0196|0197|0198|0200|0201|0202|0203|0204|0206|0208|0209|0210|0211|0212|0213|0214|0215|0216|0217|0218|0219|0220|0221|0222|0223|0224|0225|0226|0227|0228|0229|0230|0231|0232|0233|0234|0236|0237|0238|0239|0240|0241|0242|0243|0244|0245|0246|0247|0248|0250)'\)[,;]\s*$",
+    r"'(baseline-0111|0112|0113|0114|0126|0127|0128|0131|0144|0145|0146|0149|0150|0151|0153|0154|0155|0156|0157|0161|0162|0170|0171|0173|0174|0175|0176|0177|0178|0179|0180|0181|0182|0183|0184|0185|0187|0188|0193|0194|0196|0197|0198|0200|0201|0202|0203|0204|0206|0208|0209|0210|0211|0212|0213|0214|0215|0216|0217|0218|0219|0220|0221|0222|0223|0224|0225|0226|0227|0228|0229|0230|0231|0232|0233|0234|0236|0237|0238|0239|0240|0241|0242|0243|0244|0245|0246|0247|0248|0250|0251)'\)[,;]\s*$",
     re.MULTILINE,
 )
 RELATION_ROW = re.compile(
@@ -1324,7 +1325,7 @@ by_workload = {
 }
 by_origin = {
     origin: {signature for signature, _, row_origin in rows if row_origin == origin}
-    for origin in ("baseline-0111", "0112", "0113", "0114", "0126", "0127", "0128", "0131", "0144", "0145", "0146", "0149", "0150", "0151", "0153", "0154", "0155", "0156", "0157", "0161", "0162", "0170", "0171", "0173", "0174", "0175", "0176", "0177", "0178", "0179", "0180", "0181", "0182", "0183", "0184", "0185", "0187", "0188", "0193", "0194", "0196", "0197", "0198", "0200", "0201", "0202", "0203", "0204", "0206", "0208", "0209", "0210", "0211", "0212", "0213", "0214", "0215", "0216", "0217", "0218", "0219", "0220", "0221", "0222", "0223", "0224", "0225", "0226", "0227", "0228", "0229", "0230", "0231", "0232", "0233", "0234", "0236", "0237", "0238", "0239", "0240", "0241", "0242", "0243", "0244", "0245", "0246", "0247", "0248", "0250")
+    for origin in ("baseline-0111", "0112", "0113", "0114", "0126", "0127", "0128", "0131", "0144", "0145", "0146", "0149", "0150", "0151", "0153", "0154", "0155", "0156", "0157", "0161", "0162", "0170", "0171", "0173", "0174", "0175", "0176", "0177", "0178", "0179", "0180", "0181", "0182", "0183", "0184", "0185", "0187", "0188", "0193", "0194", "0196", "0197", "0198", "0200", "0201", "0202", "0203", "0204", "0206", "0208", "0209", "0210", "0211", "0212", "0213", "0214", "0215", "0216", "0217", "0218", "0219", "0220", "0221", "0222", "0223", "0224", "0225", "0226", "0227", "0228", "0229", "0230", "0231", "0232", "0233", "0234", "0236", "0237", "0238", "0239", "0240", "0241", "0242", "0243", "0244", "0245", "0246", "0247", "0248", "0250", "0251")
 }
 
 # The table's CHECK constraint is what a live database enforces, so it must
@@ -2723,6 +2724,13 @@ GROUPCHAT_SEQUENCE_RUNTIME = {
 require_exact("MUC groupchat sequence", by_origin["0250"], GROUPCHAT_SEQUENCE_RUNTIME)
 if not GROUPCHAT_SEQUENCE_RUNTIME <= by_workload["runtime"]:
     fail("the MUC groupchat sequence capabilities must stay runtime")
+
+# Migration 0251: the bounded roster and subscription reconcile read
+# (ARCH-CLU-VOLATILE). No table or grant changes.
+ROSTER_RECONCILE_RUNTIME = {"northstar_roster_reconcile_heads(uuid[],int8[])"}
+require_exact("roster reconcile", by_origin["0251"], ROSTER_RECONCILE_RUNTIME)
+if not ROSTER_RECONCILE_RUNTIME <= by_workload["runtime"]:
+    fail("the roster reconcile read must stay runtime")
 
 # Migration 0227: deployment control slice one.  Runtime keeps SELECT on
 # admin_runtime_settings; startup seeding and the REST island-mode route

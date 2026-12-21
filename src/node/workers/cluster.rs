@@ -102,6 +102,36 @@ pub(super) fn start(state: &Arc<ServerNode>, cancel: &CancellationToken) {
             },
         );
 
+        let roster_reconcile = Arc::new(
+            northstar_cluster::roster_reconcile::ClusterRosterReconcileContext {
+                sessions: Arc::clone(state.session.live().sessions()),
+                replay: state.session.replay_service.clone(),
+                repository:
+                    northstar_roster_postgres::reconcile::PostgresRosterReconcileRepository::new(
+                        state.pool.clone(),
+                    ),
+                metrics: Arc::clone(&state.metrics),
+                permits: Arc::new(tokio::sync::Semaphore::new(
+                    northstar_cluster::roster_reconcile::MAX_CONCURRENT_SUBSCRIPTION_REPLAYS,
+                )),
+            },
+        );
+        let roster_reconcile_cancel = cancel.clone();
+        worker_registry.supervise(
+            "roster-reconcile",
+            WorkerCriticality::Restartable,
+            WorkerMode::Continuous,
+            Some(std::time::Duration::from_secs(120)),
+            cancel.clone(),
+            move |heartbeat| {
+                northstar_cluster::roster_reconcile::run(
+                    Arc::clone(&roster_reconcile),
+                    roster_reconcile_cancel.clone(),
+                    heartbeat,
+                )
+            },
+        );
+
         let state_policy = Arc::new(cluster_failure_supervisor_context(state));
         let policy_cancel = cancel.clone();
         worker_registry.supervise(

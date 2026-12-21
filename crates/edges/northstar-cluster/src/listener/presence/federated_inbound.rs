@@ -17,7 +17,8 @@ use northstar_session_application::replay::{
     PendingPresenceCursor, PendingPresenceReplay, ReplayRoute, ReplayService,
 };
 use northstar_stream::local_routes::{
-    pending_subscription::deliver_pending_subscription, session::OnlineSession,
+    pending_subscription::{deliver_pending_subscription, LiveSubscription},
+    session::OnlineSession,
     session_table::LocalSessionTable,
 };
 use northstar_time::DateTime;
@@ -339,9 +340,14 @@ where
                     return false;
                 }
                 if let Some(pending) = pending {
-                    deliver_pending_subscription(session, epoch, (&pending.cursor).into(), || {
-                        session.sender.try_send(stanza).is_ok()
-                    })
+                    let live = LiveSubscription::record(&stanza);
+                    deliver_pending_subscription(
+                        session,
+                        epoch,
+                        (&pending.cursor).into(),
+                        live,
+                        || session.sender.try_send(stanza).is_ok(),
+                    )
                 } else {
                     session.sender.try_send(stanza).is_ok()
                 }

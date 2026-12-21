@@ -4260,6 +4260,31 @@ if [ "$(grep -c '^CREATE FUNCTION ' "$groupchat_sequence_migration")" -ne 5 ] \
 fi
 echo "migration 0250 sequences MUC groupchat per room and bounds its ledger"
 
+# Migration 0251 adds one bounded runtime read for the roster and
+# subscription reconcile worker. It adds no table and changes no routine.
+roster_reconcile_migration="migrations/0251_roster_reconcile_heads.sql"
+for required_fragment in \
+    'CREATE FUNCTION northstar_roster_reconcile_heads(' \
+    'OR pg_catalog.cardinality(requested_accounts) > 512' \
+    '- pg_catalog.make_interval(secs => 60);' \
+    'AND requested.generation = account.auth_generation' \
+    'WHERE NOT account.is_disabled;' \
+    "'ALTER FUNCTION %I.%s SECURITY DEFINER SET search_path TO pg_catalog, %I, pg_temp'" \
+    "'REVOKE ALL ON FUNCTION %I.%s FROM PUBLIC'"
+do
+    if ! grep -Fq -- "$required_fragment" "$roster_reconcile_migration"; then
+        echo "migration 0251 is missing: $required_fragment" >&2
+        exit 1
+    fi
+done
+if [ "$(grep -c '^CREATE FUNCTION ' "$roster_reconcile_migration")" -ne 1 ] \
+    || grep -q '^CREATE TABLE \|^CREATE OR REPLACE \|^DROP \|^ALTER TABLE ' "$roster_reconcile_migration" \
+    || grep -Eiq '^[[:space:]]*GRANT\b' "$roster_reconcile_migration"; then
+    echo "migration 0251 must only add the roster reconcile read" >&2
+    exit 1
+fi
+echo "migration 0251 bounds the roster and subscription reconcile read"
+
 # Versions 0001-0013 form the published 0.1.0 baseline that predates the 0.2.0
 # development line. They are immutable: SQLx will reject changed content in an
 # existing database, and this repository-side manifest catches the same mistake

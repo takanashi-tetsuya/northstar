@@ -1,6 +1,8 @@
 use super::*;
 use crate::local_routes::{
-    pending_subscription::{deliver_pending_subscription, PendingSubscriptionKey},
+    pending_subscription::{
+        deliver_pending_subscription, LiveSubscription, PendingSubscriptionKey,
+    },
     session::{test_online_session, OnlineSession},
 };
 use crate::outbound::OutboundItem;
@@ -121,9 +123,13 @@ async fn live_then_replay_delivers_each_request_once_per_resource_epoch() {
         Uuid::from_u128(17),
         pending.cursor.created_at.timestamp_micros(),
     );
-    assert!(deliver_pending_subscription(&phone, 1, key.clone(), || {
-        phone.sender.try_send("live".to_owned()).is_ok()
-    }));
+    assert!(deliver_pending_subscription(
+        &phone,
+        1,
+        key.clone(),
+        LiveSubscription::Untracked,
+        || { phone.sender.try_send("live".to_owned()).is_ok() }
+    ));
     assert_eq!(phone_queue.try_recv().unwrap().stanza, "live");
     handoff_pending(
         &service,
@@ -150,23 +156,114 @@ async fn live_then_replay_delivers_each_request_once_per_resource_epoch() {
     .await
     .unwrap();
     assert_eq!(desk_queue.try_recv().unwrap().stanza, "replay");
-    assert!(!deliver_pending_subscription(&desk, 1, key.clone(), || {
-        panic!("replay already delivered this request")
-    }));
+    assert!(!deliver_pending_subscription(
+        &desk,
+        1,
+        key.clone(),
+        LiveSubscription::Untracked,
+        || { panic!("replay already delivered this request") }
+    ));
     assert!(desk_queue.try_recv().is_err());
 
     let replacement = PendingSubscriptionKey::local(
         Uuid::from_u128(17),
         pending.cursor.created_at.timestamp_micros() + 1,
     );
-    assert!(deliver_pending_subscription(&phone, 1, replacement, || {
-        phone.sender.try_send("new request".to_owned()).is_ok()
-    }));
+    assert!(deliver_pending_subscription(
+        &phone,
+        1,
+        replacement,
+        LiveSubscription::Untracked,
+        || { phone.sender.try_send("new request".to_owned()).is_ok() }
+    ));
     assert_eq!(phone_queue.try_recv().unwrap().stanza, "new request");
 
     phone.availability_generation.store(3, Ordering::Release);
-    assert!(deliver_pending_subscription(&phone, 3, key, || {
-        phone.sender.try_send("new epoch".to_owned()).is_ok()
-    }));
+    assert!(deliver_pending_subscription(
+        &phone,
+        3,
+        key,
+        LiveSubscription::Untracked,
+        || { phone.sender.try_send("new epoch".to_owned()).is_ok() }
+    ));
     assert_eq!(phone_queue.try_recv().unwrap().stanza, "new epoch");
+}
+
+#[test]
+fn a_live_key_names_the_requester_and_the_request_id() {
+    use crate::local_routes::pending_subscription::LiveSubscriptionKey;
+    let with_id = LiveSubscriptionKey::from_request(
+        "<presence xmlns='jabber:client' from='Alice@Example.test' to='bob@example.test/phone' \
+         type='subscribe' id='r1'/>",
+    )
+    .unwrap();
+    assert_eq!(
+        Some(with_id),
+        LiveSubscriptionKey::new("alice@example.test", Some("r1"))
+    );
+    assert!(LiveSubscriptionKey::from_request(
+        "<presence xmlns='jabber:client' from='alice@example.test' type='subscribed'/>"
+    )
+    .is_none());
+    assert!(LiveSubscriptionKey::from_request("<message from='alice@example.test'/>").is_none());
+}
+
+#[test]
+fn a_replay_skips_what_arrived_live_but_a_live_path_never_skips() {
+    use crate::local_routes::pending_subscription::{
+        deliver_live_subscription_request, LiveSubscriptionKey,
+    };
+    let (phone, _, _, mut phone_queue) = resource("Phone", Arc::default());
+    let request =
+        "<presence xmlns='jabber:client' from='alice@example.test' type='subscribe' id='r1'/>";
+    let live = LiveSubscriptionKey::from_request(request).unwrap();
+    assert!(deliver_live_subscription_request(
+        &phone,
+        1,
+        live.clone(),
+        || { phone.sender.try_send("cluster live".to_owned()).is_ok() }
+    ));
+    assert_eq!(phone_queue.try_recv().unwrap().stanza, "cluster live");
+    let key = PendingSubscriptionKey::local(Uuid::from_u128(17), 1);
+    assert!(!deliver_pending_subscription(
+        &phone,
+        1,
+        key.clone(),
+        LiveSubscription::replay(request),
+        || panic!("the replay must skip a request that arrived live")
+    ));
+    // A new request that reuses the id still goes out on a live path.
+    let again = PendingSubscriptionKey::local(Uuid::from_u128(17), 2);
+    assert!(deliver_pending_subscription(
+        &phone,
+        1,
+        again,
+        LiveSubscription::record(request),
+        || phone.sender.try_send("second live".to_owned()).is_ok()
+    ));
+    assert_eq!(phone_queue.try_recv().unwrap().stanza, "second live");
+    assert!(deliver_live_subscription_request(&phone, 1, live, || {
+        phone.sender.try_send("third live".to_owned()).is_ok()
+    }));
+    assert_eq!(phone_queue.try_recv().unwrap().stanza, "third live");
+    // A new availability epoch forgets the live keys.
+    phone.availability_generation.store(2, Ordering::Release);
+    assert!(deliver_pending_subscription(
+        &phone,
+        2,
+        key,
+        LiveSubscription::replay(request),
+        || phone.sender.try_send("next epoch".to_owned()).is_ok()
+    ));
+    assert_eq!(phone_queue.try_recv().unwrap().stanza, "next epoch");
+}
+
+#[test]
+fn an_unchanged_backlog_is_reconciled_once_per_epoch() {
+    let (phone, _, _, _) = resource("Phone", Arc::default());
+    let deliveries = &phone.pending_subscription_delivery;
+    assert!(deliveries.begin_reconcile(1, (1, 10)));
+    assert!(!deliveries.begin_reconcile(1, (1, 10)));
+    assert!(deliveries.begin_reconcile(1, (2, 20)));
+    assert!(deliveries.begin_reconcile(2, (2, 20)));
 }

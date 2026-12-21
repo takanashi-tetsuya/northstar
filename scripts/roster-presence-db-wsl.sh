@@ -337,3 +337,15 @@ run_exact_ignored \
 
 run_exact_ignored \
   session::pending_replay::retry_serializes_with_cancel_and_approval_and_preserves_outbox_order
+
+run_exact_ignored \
+  session::roster_reconcile::a_lost_subscription_request_is_replayed_once_after_it_ages
+
+run_exact_ignored \
+  session::roster_reconcile::a_request_that_arrived_live_is_not_replayed_to_the_same_connection
+
+run_exact_ignored \
+  session::roster_reconcile::a_lagging_roster_cursor_is_repaired_after_two_rounds
+
+run_exact_ignored \
+  session::roster_reconcile::the_reconcile_read_is_bounded_and_skips_disabled_accounts

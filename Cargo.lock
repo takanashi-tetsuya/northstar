@@ -2126,6 +2126,7 @@ dependencies = [
  "northstar-session-core",
  "northstar-session-postgres",
  "northstar-stream",
+ "northstar-telemetry",
  "northstar-time",
  "northstar-upload-application",
  "northstar-upload-postgres",

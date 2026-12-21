@@ -376,7 +376,6 @@ pub async fn replay_newly_available_resource(
         expected_generation,
     };
     let recipient_id = target.route.recipient_id;
-    let full_jid = &target.route.full_jid;
     if !target.current() || !availability.current() {
         return;
     }
@@ -397,6 +396,21 @@ pub async fn replay_newly_available_resource(
         }
     }
 
+    replay_pending_subscriptions(&service, &outbound, &target, &availability, None).await;
+}
+
+/// Replay the pending subscription requests of one available resource in
+/// page order. With `aged_before`, only requests created at or before that
+/// database time are replayed (the reconcile worker, design 4.2).
+async fn replay_pending_subscriptions(
+    service: &ReplayService<impl ReplayAuthorityRepository>,
+    outbound: &crate::outbound::OutboundSender,
+    target: &ReplayTarget,
+    availability: &AvailabilityFence,
+    aged_before: Option<northstar_time::DateTime<northstar_time::Utc>>,
+) {
+    let recipient_id = target.route.recipient_id;
+    let full_jid = &target.route.full_jid;
     let mut cursor = None;
     loop {
         if !target.current() || !availability.current() {
@@ -419,6 +433,9 @@ pub async fn replay_newly_available_resource(
         };
         cursor = page.next_cursor;
         for pending in page.items {
+            if aged_before.is_some_and(|cutoff| pending.cursor.created_at > cutoff) {
+                return;
+            }
             if !target.current()
                 || !availability.current()
                 || !target.selection_is(&active_privacy_list)
@@ -436,10 +453,10 @@ pub async fn replay_newly_available_resource(
                 |stanza| northstar_xml_builder::rewrite::set_to(stanza, full_jid),
             );
             if let Err(error) = handoff_pending(
-                &service,
-                &outbound,
-                &target,
-                &availability,
+                service,
+                outbound,
+                target,
+                availability,
                 &active_privacy_list,
                 &pending,
                 request,
@@ -458,6 +475,38 @@ pub async fn replay_newly_available_resource(
             return;
         }
     }
+}
+
+/// Reconcile replay (ARCH-CLU-VOLATILE, design 4.2): replay the pending
+/// subscription requests of an already-available resource that are at
+/// least as old as `aged_before`. A cluster envelope for such a request has
+/// either arrived or expired, and the per-epoch delivery set skips what
+/// this resource already received, live or replayed.
+pub async fn replay_aged_pending_subscriptions(
+    service: ReplayService<impl ReplayAuthorityRepository>,
+    outbound: crate::outbound::OutboundSender,
+    target: ReplayTarget,
+    available: Arc<AtomicBool>,
+    availability_generation: Arc<AtomicU64>,
+    expected_generation: u64,
+    aged_before: northstar_time::DateTime<northstar_time::Utc>,
+) {
+    let availability = AvailabilityFence {
+        available,
+        generation: availability_generation,
+        expected_generation,
+    };
+    if !target.current() || !availability.current() {
+        return;
+    }
+    replay_pending_subscriptions(
+        &service,
+        &outbound,
+        &target,
+        &availability,
+        Some(aged_before),
+    )
+    .await;
 }
 
 pub(crate) async fn replay_bind2_offline(

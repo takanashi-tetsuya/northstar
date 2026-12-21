@@ -821,6 +821,15 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   refilled. Reconcile exact grants right after the migration; nodes can be
   upgraded one by one. Design and residuals:
   `docs/architecture/cluster-reliability.zh-TW.md`.
+- Reconcile roster pushes and subscription requests across cluster nodes
+  (migration 0251). Every 30 seconds worker `roster-reconcile` reads the
+  roster version and aged pending requests of each node's local resources.
+  A resource whose roster stays behind for two rounds gets the missing
+  pushes from the roster journal, and an available resource gets pending
+  subscription requests at least 60 seconds old that it never received; a
+  request already delivered live to that connection is not sent again.
+  Reconcile exact grants right after the migration; nodes can be upgraded
+  one by one.
 - Require the peer-domain credential for remote PubSub, PEP and MIX actors
   too (migration 0249). A federated PubSub request, PEP subscription, MIX
   IQ or MIX message now carries the credential of the S2S or component

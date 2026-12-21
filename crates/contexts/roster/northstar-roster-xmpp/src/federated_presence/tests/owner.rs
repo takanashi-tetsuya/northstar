@@ -7,7 +7,9 @@ use anyhow::Result;
 use northstar_roster_application::probe_decision::{PresenceRoute, ProbeStatus};
 use northstar_roster_core::{ExactPresenceRoute, PresenceAccount};
 use northstar_stream::local_routes::{
-    pending_subscription::{deliver_pending_subscription, PendingSubscriptionKey},
+    pending_subscription::{
+        deliver_pending_subscription, LiveSubscription, PendingSubscriptionKey,
+    },
     session::{test_online_session, OnlineSession},
 };
 use northstar_stream::outbound::OutboundItem;
@@ -114,7 +116,13 @@ impl FederatedPresenceOwnerHost for OwnerHost {
                 } => {
                     let key =
                         PendingSubscriptionKey::federated("alice@remote.test".to_owned(), micros);
-                    deliver_pending_subscription(session, 0, key, enqueue);
+                    deliver_pending_subscription(
+                        session,
+                        0,
+                        key,
+                        LiveSubscription::Untracked,
+                        enqueue,
+                    );
                 }
                 FederatedPresenceEffect::Forward {
                     pending_created_at_micros: None,

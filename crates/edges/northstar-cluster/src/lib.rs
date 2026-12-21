@@ -68,6 +68,7 @@ pub mod presence_routing;
 mod publisher;
 mod recovery_replay;
 pub mod recovery_replay_wake;
+pub mod roster_reconcile;
 mod routing;
 pub mod s2s_routing;
 pub mod session_route;

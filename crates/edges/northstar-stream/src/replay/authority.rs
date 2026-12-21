@@ -1,6 +1,7 @@
 use super::*;
 use crate::local_routes::{
-    pending_subscription::deliver_pending_subscription, session::OnlineSession,
+    pending_subscription::{deliver_pending_subscription, LiveSubscription},
+    session::OnlineSession,
 };
 use northstar_session_application::replay::{
     pending_presence::PendingPresenceAuthority, PendingPresenceReplay, ReplayMessage,
@@ -80,6 +81,15 @@ impl ReplayTarget {
         target
     }
 
+    /// Name the exact local route whose per-epoch delivery set admits
+    /// pending subscription replays; without it they are skipped.
+    pub fn with_pending_route(mut self, session: OnlineSession) -> Self {
+        if matches_route(&self.route, &session) {
+            self.pending_route = Some(session);
+        }
+        self
+    }
+
     pub(super) fn current(&self) -> bool {
         (self.is_current)()
     }
@@ -118,6 +128,7 @@ pub(super) async fn handoff_pending(
         return Ok(());
     };
     let current = || target.current() && availability.current() && target.selection_is(selection);
+    let live = LiveSubscription::replay(&stanza);
     let mut policy_result = Ok(());
     let send = outbound.send_if_current_and(
         stanza,
@@ -144,6 +155,7 @@ pub(super) async fn handoff_pending(
                 session,
                 availability.expected_generation,
                 (&pending.cursor).into(),
+                live,
                 || true,
             )
         },

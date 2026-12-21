@@ -4,7 +4,7 @@ use anyhow::Result;
 use northstar_roster_application::privacy::PrivacyStanzaKind;
 use northstar_roster_core::PresenceAccount;
 use northstar_stream::local_routes::pending_subscription::{
-    deliver_pending_subscription, PendingSubscriptionKey,
+    deliver_pending_subscription, LiveSubscription, PendingSubscriptionKey,
 };
 use northstar_xml_builder::rewrite::set_to;
 use std::sync::atomic::Ordering;
@@ -30,6 +30,7 @@ pub async fn deliver_subscription_presence<H: PresenceDeliveryHost>(
             && session.auth_generation == recipient.auth_generation
             && session.available.load(Ordering::Acquire)
     });
+    let live = LiveSubscription::record(stanza);
     for (target_full, session) in targets {
         let epoch = session.availability_generation.load(Ordering::Acquire);
         if host
@@ -38,7 +39,7 @@ pub async fn deliver_subscription_presence<H: PresenceDeliveryHost>(
         {
             let delivery = set_to(stanza, &target_full);
             if let Some(key) = &pending {
-                deliver_pending_subscription(&session, epoch, key.clone(), || {
+                deliver_pending_subscription(&session, epoch, key.clone(), live.clone(), || {
                     host.send_presence_if_owner_current(
                         &target_full,
                         &session,

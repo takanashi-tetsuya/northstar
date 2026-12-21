@@ -1815,6 +1815,17 @@ archive row, such as rooms without logging),
 `xmpp_cluster_muc_groupchat_gaps_skipped_total`. A steady rise in repaired or
 unrecoverable messages points at Redis pub/sub loss between nodes.
 
+[Migration `0251`](../migrations/0251_roster_reconcile_heads.sql) adds the
+runtime read of worker `roster-reconcile`; reconcile exact grants right after
+it. Every 30 seconds the worker reads, 512 accounts per call, the roster
+version and aged pending subscription summary of each clustered node's local
+resources. A roster cursor still behind after two rounds is repaired from the
+journal, and pending requests at least 60 seconds old are replayed to
+available resources that have not received them. Watch
+`xmpp_cluster_roster_reconcile_repairs_total` and
+`xmpp_cluster_subscription_reconcile_replays_total`; a replay count is the
+number of resources whose backlog was read, not the number of requests sent.
+
 The runtime sends API session bearers to PostgreSQL as statement parameters
 (migrations `0236`–`0238`). PostgreSQL does not log parameters unless statement
 logging is on, but `log_min_duration_statement`,

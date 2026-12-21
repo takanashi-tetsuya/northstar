@@ -3825,6 +3825,16 @@ S98 開始 `ARCH-CLU-VOLATILE`。盤點（[叢集跨節點事件的可靠性](cl
 
 本片之後，一般 MUC groupchat 的即時扇出遺失時會在幾秒內從封存補送，同一個連線最多收到一次（由節點記憶體內的游標判斷，節點重啟後游標重建）。殘留記在設計文件第 7 節：沒有封存的 groupchat（關閉 logging 的房間）只偵測不補送；跨節點 SM resume 的暫停空窗與沒有經加入流程登記游標的路由在第一個序號之前的遺失不會被偵測；落後超過 15 分鐘的序號讀不到，計為不可補送。
 
+### 5.95 S99 盤點：名冊推送與訂閱請求的對帳（路線圖 H 第二部分，第 2 片，migration 0251）
+
+S99 實作設計 4.2。盤點：跨節點的名冊推送與訂閱請求都是 request／ACK 的 Redis 信封，背後的名冊 journal 與待處理請求列已經持久。資源的 `RosterSyncGate` 只在下一則推送到達、版本不連續時才從 journal 補洞，之後沒有推送就一直停在舊版本；訂閱請求只在資源上線時重播，上線期間遺失的請求要到下次登入才看到。叢集對端送來的即時請求沒有待處理列的建立時間，所以每次上線的已送集合認不出它。使用者授權由 Claude（雲端工作階段）實作並直接推送 dev。
+
+| WP | 內容 |
+| --- | --- |
+| WP-992 | migration 0251 新增 runtime capability `northstar_roster_reconcile_heads(uuid[],int8[])`：一次最多 512 個帳號，帶各自的認證世代，回傳認證世代相符且未停用帳號的 `roster_version`，以及建立至少 60 秒（資料庫時鐘）的本機與聯邦待處理請求的筆數、最新建立時間與截止點，不回傳請求內容。Rust：`northstar-roster-core` 的 `RosterSyncGate::reconcile` 比較讀到的版本與游標，第一次落後只記下、下一輪仍落後就進入既有的修補 flush，`next_flush_batch` 在沒有緩衝推送時也依目標版本補洞，每批最多 512 個版本；`northstar-stream` 的每次上線已送集合加上即時鍵（請求者 bare JID 與 stanza `id`）與上一次處理的摘要，`deliver_pending_subscription` 依路徑記錄或比對即時鍵，叢集 listener 投遞 `SubscriptionPresence` 的 subscribe 時以 `deliver_live_subscription_request` 在同一把鎖內投遞並記錄；待處理請求重播抽成共用函式，新增只重播截止點以前請求的 `replay_aged_pending_subscriptions`，`ReplayTarget::with_pending_route` 讓節點層的呼叫端指定確切路由；`northstar-roster-application` 新增 `RosterReconcileRepository`，`northstar-roster-postgres` 實作；`northstar-cluster` 新增 `roster_reconcile` worker（每 30 秒、同時最多 8 個重播，經資源的 post-action 執行），計數器 `xmpp_cluster_roster_reconcile_repairs_total` 與 `xmpp_cluster_subscription_reconcile_replays_total`。單元測試涵蓋 gate 的兩輪判斷、長落後分批補完、flush 進行中不動，以及即時鍵的記錄與跳過。db-it 新增 `session::roster_reconcile` 的 4 個測試：遺失的訂閱請求在變舊後重播一次、同一摘要不再讀取、新的上線再送一次；即時送達的請求不再重播給同一個連線、沒收到的資源會收到；名冊游標落後兩輪後排定從 journal 補到最新版本、過期認證世代的資源不讀取；讀取的上限（資料庫也拒絕超過 512 個帳號與長度不符的陣列）、未滿 60 秒的請求不計入、停用帳號不回傳。角色 CI 證明 runtime 可以呼叫且只有 runtime 可以呼叫、超過 512 個帳號以 22023 拒絕；capability manifest、migration 版本檢查、角色邊界檢查、worker 清冊與名冊 presence 測試清單同步更新。 |
+
+本片之後，名冊推送遺失時資源約 30 到 90 秒內從 journal 補到最新版本；訂閱請求遺失時，已上線的資源在請求建立約 60 到 90 秒後收到重播，同一個連線不會收到兩次。subscribed、unsubscribe、unsubscribed 通知本身仍不補送（殘留 R5），沒有 `id` 或重複使用 `id` 的第二次請求見殘留 R7。
+
 ## 6. 委派與驗收協議
 
 角色：**架構負責人**撰寫 WP 規格、執行全部驗證並審閱差異；**程式修改**由 Antigravity CLI（`agy`）執行，S8–S13 改由 Codex CLI 執行（第 8 點），S14 起回到 agy（第 9 點），S31 的 WP-483 起 agy 額度用盡，再改由 Codex CLI 執行（第 10 點）。

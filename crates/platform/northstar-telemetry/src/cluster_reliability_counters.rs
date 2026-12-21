@@ -15,9 +15,13 @@ pub enum ReliabilityCounter {
     GroupchatDuplicatesDropped,
     /// A gap given up because a route kept too many sequences above it.
     GroupchatGapsSkipped,
+    /// A roster cursor repaired from the journal after it stayed behind.
+    RosterRepairs,
+    /// A resource whose aged pending subscription requests were replayed.
+    SubscriptionReplays,
 }
 
-const COUNTERS: [(ReliabilityCounter, &str); 4] = [
+const COUNTERS: [(ReliabilityCounter, &str); 6] = [
     (
         ReliabilityCounter::GroupchatRepaired,
         "xmpp_cluster_muc_groupchat_repaired_total",
@@ -33,6 +37,14 @@ const COUNTERS: [(ReliabilityCounter, &str); 4] = [
     (
         ReliabilityCounter::GroupchatGapsSkipped,
         "xmpp_cluster_muc_groupchat_gaps_skipped_total",
+    ),
+    (
+        ReliabilityCounter::RosterRepairs,
+        "xmpp_cluster_roster_reconcile_repairs_total",
+    ),
+    (
+        ReliabilityCounter::SubscriptionReplays,
+        "xmpp_cluster_subscription_reconcile_replays_total",
     ),
 ];
 

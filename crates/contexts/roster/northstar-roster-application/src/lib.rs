@@ -17,6 +17,7 @@ pub mod notification_admission;
 pub mod presence;
 pub mod privacy;
 pub mod probe_decision;
+pub mod reconcile;
 pub mod repository;
 pub mod service;
 pub mod subscription_retry;

@@ -1185,6 +1185,7 @@ digraph compile_time {
   "northstar-db-it" -> "northstar-session-core";
   "northstar-db-it" -> "northstar-session-postgres";
   "northstar-db-it" -> "northstar-stream";
+  "northstar-db-it" -> "northstar-telemetry";
   "northstar-db-it" -> "northstar-time";
   "northstar-db-it" -> "northstar-upload-application";
   "northstar-db-it" -> "northstar-upload-postgres";

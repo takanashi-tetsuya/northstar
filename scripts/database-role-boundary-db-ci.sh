@@ -10532,6 +10532,50 @@ for groupchat_relation in muc_groupchat_sequences muc_groupchat_ledger; do
     "DELETE FROM public.$groupchat_relation WHERE false"
 done
 
+# Migration 0251 (roster reconcile read): one pinned runtime definer that
+# reads at most 512 accounts and nothing for a stale generation.
+roster_reconcile_acl_failures=$(control_psql --dbname="$database_name" \
+  --tuples-only --no-align <<'PSQL'
+WITH expected(signature) AS (VALUES
+  ('public.northstar_roster_reconcile_heads(uuid[],int8[])')),
+failures(failure) AS (
+  SELECT expected.signature || ' is missing'
+    FROM expected
+   WHERE pg_catalog.to_regprocedure(expected.signature) IS NULL
+  UNION ALL
+  SELECT expected.signature || ' is not a pinned migrator definer'
+    FROM expected
+    JOIN pg_catalog.pg_proc routine ON routine.oid=pg_catalog.to_regprocedure(expected.signature)
+   WHERE NOT routine.prosecdef
+      OR pg_catalog.pg_get_userbyid(routine.proowner)<>'northstar_migrator'
+      OR routine.proconfig IS DISTINCT FROM ARRAY['search_path=pg_catalog, public, pg_temp']::pg_catalog.text[]
+  UNION ALL
+  SELECT expected.signature || ' EXECUTE for ' || other.name
+    FROM expected
+    JOIN pg_catalog.pg_proc routine ON routine.oid=pg_catalog.to_regprocedure(expected.signature)
+   CROSS JOIN pg_catalog.unnest(ARRAY[
+       'northstar_runtime','northstar_storage','northstar_commands','northstar_auth','northstar_backup'
+     ]::pg_catalog.text[]) AS other(name)
+   WHERE pg_catalog.has_function_privilege(other.name,routine.oid,'EXECUTE')
+         IS DISTINCT FROM (other.name='northstar_runtime'))
+SELECT COALESCE(pg_catalog.string_agg(failure, '; ' ORDER BY failure), '')
+  FROM failures;
+PSQL
+)
+[[ -z "$roster_reconcile_acl_failures" ]] \
+  || fail "0251 roster reconcile read is not exactly partitioned: $roster_reconcile_acl_failures"
+roster_reconcile_walk_ok=$(psql_as "$runtime_role" "$runtime_password" \
+  --quiet --tuples-only --no-align <<'PSQL'
+SELECT pg_catalog.count(*)=0 FROM public.northstar_roster_reconcile_heads(
+         ARRAY['00000000-0000-4000-8000-000000002510'::uuid], ARRAY[1::int8]);
+PSQL
+)
+[[ "$roster_reconcile_walk_ok" == 't' ]] \
+  || fail "0251 runtime roster reconcile read failed: $roster_reconcile_walk_ok"
+expect_sqlstate "$runtime_role" "$runtime_password" 22023 \
+  "0251 roster reconcile refuses more than 512 accounts" \
+  "SELECT * FROM public.northstar_roster_reconcile_heads(ARRAY(SELECT pg_catalog.gen_random_uuid() FROM pg_catalog.generate_series(1,513)), ARRAY(SELECT 1::int8 FROM pg_catalog.generate_series(1,513)))"
+
 # Migration 0234: runtime keeps SELECT on the MIX-PAM operation journal and
 # updates or row-locks it only through eleven pinned capabilities.
 mix_pam_operation_acl_ok=$(control_psql --dbname="$database_name" \

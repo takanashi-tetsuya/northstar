@@ -12,7 +12,8 @@ use northstar_session_application::replay::{
 };
 use northstar_session_postgres::replay_repository::PostgresReplayRepository;
 use northstar_stream::local_routes::{
-    pending_subscription::deliver_pending_subscription, session::test_online_session,
+    pending_subscription::{deliver_pending_subscription, LiveSubscription},
+    session::test_online_session,
 };
 use northstar_workflows::{
     presence_repository::PostgresPresenceRepository, roster::WorkflowRosterEffects,
@@ -21,22 +22,22 @@ use sqlx::{postgres::PgPoolOptions, PgPool};
 use std::sync::atomic::Ordering;
 use uuid::Uuid;
 
-const DOMAIN: &str = "local.test";
-const REQUEST: &str = "<presence xmlns='jabber:client' from='alice@local.test' to='bob@local.test' type='subscribe'/>";
+pub(super) const DOMAIN: &str = "local.test";
+pub(super) const REQUEST: &str = "<presence xmlns='jabber:client' from='alice@local.test' to='bob@local.test' type='subscribe'/>";
 const REMOTE_CONTACT: &str = "peer@remote.test";
 const RETRY: &str = "<presence xmlns='jabber:client' from='alice@local.test' to='peer@remote.test' type='subscribe'/>";
 const CANCEL: &str = "<presence xmlns='jabber:client' from='alice@local.test' to='peer@remote.test' type='unsubscribe'/>";
 
-struct Fixture {
+pub(super) struct Fixture {
     admin: PgPool,
-    pool: PgPool,
+    pub(super) pool: PgPool,
     schema: String,
-    service: ReplayService<PostgresReplayRepository>,
+    pub(super) service: ReplayService<PostgresReplayRepository>,
     presence: PostgresPresenceRepository,
 }
 
 impl Fixture {
-    async fn new() -> Self {
+    pub(super) async fn new() -> Self {
         let url = std::env::var("TEST_DATABASE_URL")
             .expect("set TEST_DATABASE_URL to an isolated PostgreSQL database");
         let admin = PgPoolOptions::new()
@@ -77,7 +78,7 @@ impl Fixture {
         }
     }
 
-    async fn user(&self, name: &str) -> RosterActor {
+    pub(super) async fn user(&self, name: &str) -> RosterActor {
         let account_id = Uuid::new_v4();
         let auth_generation = sqlx::query_scalar(
             "INSERT INTO users(id,username,password_hash) VALUES($1,$2,'test-only')
@@ -96,7 +97,7 @@ impl Fixture {
         }
     }
 
-    async fn local_transition(&self, actor: &RosterActor, kind: &str, stanza: &str) {
+    pub(super) async fn local_transition(&self, actor: &RosterActor, kind: &str, stanza: &str) {
         let (target_id, target_generation): (Uuid, i64) =
             sqlx::query_as("SELECT id,auth_generation FROM users WHERE username='bob'")
                 .fetch_one(&self.pool)
@@ -145,7 +146,7 @@ impl Fixture {
         pending
     }
 
-    async fn close(self) {
+    pub(super) async fn close(self) {
         self.pool.close().await;
         sqlx::query(sqlx::AssertSqlSafe(format!(
             "DROP SCHEMA {} CASCADE",
@@ -207,6 +208,7 @@ async fn pending_handoff_rechecks_cancellation_and_accepts_the_new_request() {
         &resource,
         0,
         (&old.cursor).into(),
+        LiveSubscription::Untracked,
         || {
             resource
                 .sender
@@ -239,6 +241,7 @@ async fn pending_handoff_rechecks_cancellation_and_accepts_the_new_request() {
         &resource,
         0,
         (&new.cursor).into(),
+        LiveSubscription::Untracked,
         || { resource.sender.try_send(new.stanza.unwrap()).is_ok() }
     ));
     assert_eq!(queue.try_recv().unwrap().stanza, REQUEST);

@@ -2464,6 +2464,13 @@ capabilities:
 - `northstar_muc_groupchat_ledger_reap` deletes at most 5,000 ledger rows older than
   15 minutes per call.
 
+[Migration `0251`](../migrations/0251_roster_reconcile_heads.sql) adds one runtime read for
+the roster and subscription reconcile (design 4.2). `northstar_roster_reconcile_heads` takes at
+most 512 accounts with the authentication generation their sessions run under, and returns for
+each active account of that generation its roster version and the count and newest creation time
+of its pending subscription requests (local and federated) that are at least 60 seconds old by the
+database clock, with that cutoff. It returns no request content, and no table or grant changes.
+
 The [authentication authority design](architecture/auth-authority.zh-TW.md) lists every
 capability that issues or changes authentication material and decides, for each, whether
 it moves to a separate `northstar_auth` login, stays with the runtime, or must consume a

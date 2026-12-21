@@ -48,6 +48,21 @@ pub enum RosterFlushBatch {
     Failed,
 }
 
+/// Outcome of comparing the account's durable roster version with this
+/// resource's cursor (ARCH-CLU-VOLATILE, design 4.2).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RosterReconcile {
+    /// The cursor already covers the head.
+    Current,
+    /// The cursor is behind for the first time; an in-flight push gets one
+    /// more round before the journal is read.
+    Noticed,
+    /// The cursor stayed behind; a journal repair was scheduled.
+    Repairing,
+    /// No completed synchronization, a flush in progress or no repair path.
+    Unavailable,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RosterGap {
     pub after: RosterVersion,
@@ -88,6 +103,11 @@ struct SyncInner {
     cursor: Option<RosterVersion>,
     in_flight_through: Option<i64>,
     schedule_repair: Option<ScheduleRepair>,
+    /// A head beyond the cursor seen by the previous reconcile round.
+    noticed: Option<i64>,
+    /// A reconcile repair flushes the journal through this version even
+    /// when no later push is buffered.
+    target: Option<i64>,
 }
 
 impl std::fmt::Debug for RosterSyncGate {
@@ -106,6 +126,8 @@ impl Default for RosterSyncGate {
             cursor: None,
             in_flight_through: None,
             schedule_repair: None,
+            noticed: None,
+            target: None,
         }))
     }
 }
@@ -167,6 +189,8 @@ impl RosterSyncGate {
             generation,
             buffered: BTreeMap::new(),
         };
+        inner.noticed = None;
+        inner.target = None;
         after_gate_entry();
         mix_annotations.store(annotations_requested, Ordering::Release);
         roster_requested.store(true, Ordering::Release);
@@ -288,6 +312,15 @@ impl RosterSyncGate {
             } if *generation == permit.generation => {
                 let cursor = inner.cursor.expect("flushing has a roster cursor");
                 let Some((&first, _)) = buffered.first_key_value() else {
+                    if let Some(target) = inner.target.filter(|target| *target > cursor.0) {
+                        let through =
+                            target.min(cursor.0.saturating_add(MAX_BUFFERED_ROSTER_CHANGES as i64));
+                        return RosterFlushBatch::Repair(RosterGap {
+                            after: cursor,
+                            through: RosterVersion(through),
+                        });
+                    }
+                    inner.target = None;
                     inner.state = RosterSyncState::Idle;
                     return RosterFlushBatch::Complete;
                 };
@@ -368,6 +401,46 @@ impl RosterSyncGate {
         Some(proof)
     }
 
+    /// Compare the account's durable roster version with this resource's
+    /// cursor. A cursor that stays behind the head seen in the previous
+    /// round is repaired from the journal through the same path as a push
+    /// gap, at most `MAX_BUFFERED_ROSTER_CHANGES` versions per batch.
+    pub fn reconcile(&self, head: i64) -> RosterReconcile {
+        let mut guard = self.lock();
+        let inner = &mut *guard;
+        let Some(cursor) = inner.cursor else {
+            return RosterReconcile::Unavailable;
+        };
+        if head <= cursor.0 {
+            inner.noticed = None;
+            return RosterReconcile::Current;
+        }
+        if !matches!(inner.state, RosterSyncState::Idle) || inner.in_flight_through.is_some() {
+            return RosterReconcile::Unavailable;
+        }
+        let Some(schedule) = inner.schedule_repair.clone() else {
+            return RosterReconcile::Unavailable;
+        };
+        if inner.noticed.is_none_or(|noticed| noticed <= cursor.0) {
+            inner.noticed = Some(head);
+            return RosterReconcile::Noticed;
+        }
+        inner.noticed = None;
+        inner.generation += 1;
+        let generation = inner.generation;
+        inner.target = Some(head);
+        inner.state = RosterSyncState::Flushing {
+            generation,
+            buffered: BTreeMap::new(),
+        };
+        drop(guard);
+        schedule(RosterSyncPermit {
+            generation,
+            cursor: Some(cursor),
+        });
+        RosterReconcile::Repairing
+    }
+
     pub fn fail(&self, permit: RosterSyncPermit) -> bool {
         let mut inner = self.lock();
         let matches = match &inner.state {
@@ -384,5 +457,7 @@ impl RosterSyncGate {
 
 #[cfg(test)]
 mod ordered_tests;
+#[cfg(test)]
+mod reconcile_tests;
 #[cfg(test)]
 mod tests;

@@ -774,6 +774,9 @@ for capability in northstar_muc_groupchat_sequence_allocate \
   require_manifest_workload "$capability" runtime \
     "the MUC groupchat sequence must stay in the runtime allowlist: $capability"
 done
+# Migration 0251: the roster and subscription reconcile read is runtime.
+require_manifest_workload northstar_roster_reconcile_heads runtime \
+  "the roster reconcile read must stay in the runtime allowlist"
 # Migration 0246: the report row barriers only the legal hold capabilities
 # call are private; report and appeal filing stays runtime but bearer-bound.
 for capability in northstar_abuse_report_evidence_lock_record northstar_abuse_report_key_share; do

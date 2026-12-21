@@ -15,4 +15,5 @@ pub mod cluster_session_store;
 pub mod node_message_projection_repository;
 pub mod replay;
 pub mod replay_repository;
+pub mod session_liveness_repository;
 pub mod session_termination_authority_repository;

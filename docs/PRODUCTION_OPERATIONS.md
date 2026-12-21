@@ -1838,6 +1838,16 @@ node keep the previous delivery. Watch
 `xmpp_cluster_muc_private_expired_total` (rows that were never acknowledged)
 and `xmpp_cluster_muc_private_duplicates_dropped_total`.
 
+[Migration `0253`](../migrations/0253_presence_liveness.sql) adds the runtime
+read of worker `presence-liveness`; reconcile exact grants right after it.
+Each clustered node remembers, per local resource, the contacts it last saw
+available on other nodes, and every 60 seconds asks which of them still hold
+a session lease; a contact missing two rounds in a row is sent as
+unavailable. A contact whose unavailable broadcast was lost is shown offline
+within about three minutes. Watch
+`xmpp_cluster_presence_ghosts_cleared_total`. Nodes can be upgraded one by
+one.
+
 The runtime sends API session bearers to PostgreSQL as statement parameters
 (migrations `0236`–`0238`). PostgreSQL does not log parameters unless statement
 logging is on, but `log_min_duration_statement`,

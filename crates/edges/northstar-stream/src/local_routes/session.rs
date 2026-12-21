@@ -114,6 +114,9 @@ pub struct OnlineSession {
     pub termination: crate::transport::TerminationCause,
     pub pending_subscription_delivery:
         Arc<super::pending_subscription::PendingSubscriptionDelivery>,
+    /// Contacts on other nodes whose available presence this resource
+    /// received last, for the presence liveness worker (design 4.6).
+    pub remote_presence: Arc<super::remote_presence::RemotePresenceWatch>,
     pub blocklist_observation: Arc<BlocklistObservation>,
 }
 
@@ -172,6 +175,7 @@ pub fn test_online_session(
             disconnect: CancellationToken::new(),
             termination: Default::default(),
             pending_subscription_delivery: Arc::default(),
+            remote_presence: Arc::default(),
             blocklist_observation: Arc::default(),
         },
         receiver,

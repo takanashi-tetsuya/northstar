@@ -110,6 +110,7 @@ pub(crate) fn session(connection_id: Uuid, routable: bool) -> OnlineSession {
         disconnect: CancellationToken::new(),
         termination: Default::default(),
         pending_subscription_delivery: Arc::default(),
+        remote_presence: Arc::default(),
         blocklist_observation: Arc::default(),
     }
 }

@@ -349,3 +349,9 @@ run_exact_ignored \
 
 run_exact_ignored \
   session::roster_reconcile::the_reconcile_read_is_bounded_and_skips_disabled_accounts
+
+run_exact_ignored \
+  session::presence_liveness::a_contact_without_a_session_is_marked_unavailable_after_two_rounds
+
+run_exact_ignored \
+  session::presence_liveness::the_liveness_read_is_bounded

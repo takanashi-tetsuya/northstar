@@ -5,6 +5,7 @@ mod bosh_response_receipts;
 mod credential_conformance;
 mod native_receipts;
 mod pending_replay;
+mod presence_liveness;
 mod replay_authority;
 mod replay_fencing;
 mod replay_lease_capabilities;

@@ -10647,6 +10647,50 @@ for private_outbox_relation in cluster_muc_private_outbox cluster_muc_private_re
     "DELETE FROM public.$private_outbox_relation WHERE false"
 done
 
+# Migration 0253 (session liveness read): one pinned runtime definer that
+# reads at most 2,048 full JIDs and returns only the live ones.
+presence_liveness_acl_failures=$(control_psql --dbname="$database_name" \
+  --tuples-only --no-align <<'PSQL'
+WITH expected(signature) AS (VALUES
+  ('public.northstar_session_leases_alive(text[])')),
+failures(failure) AS (
+  SELECT expected.signature || ' is missing'
+    FROM expected
+   WHERE pg_catalog.to_regprocedure(expected.signature) IS NULL
+  UNION ALL
+  SELECT expected.signature || ' is not a pinned migrator definer'
+    FROM expected
+    JOIN pg_catalog.pg_proc routine ON routine.oid=pg_catalog.to_regprocedure(expected.signature)
+   WHERE NOT routine.prosecdef
+      OR pg_catalog.pg_get_userbyid(routine.proowner)<>'northstar_migrator'
+      OR routine.proconfig IS DISTINCT FROM ARRAY['search_path=pg_catalog, public, pg_temp']::pg_catalog.text[]
+  UNION ALL
+  SELECT expected.signature || ' EXECUTE for ' || other.name
+    FROM expected
+    JOIN pg_catalog.pg_proc routine ON routine.oid=pg_catalog.to_regprocedure(expected.signature)
+   CROSS JOIN pg_catalog.unnest(ARRAY[
+       'northstar_runtime','northstar_storage','northstar_commands','northstar_auth','northstar_backup'
+     ]::pg_catalog.text[]) AS other(name)
+   WHERE pg_catalog.has_function_privilege(other.name,routine.oid,'EXECUTE')
+         IS DISTINCT FROM (other.name='northstar_runtime'))
+SELECT COALESCE(pg_catalog.string_agg(failure, '; ' ORDER BY failure), '')
+  FROM failures;
+PSQL
+)
+[[ -z "$presence_liveness_acl_failures" ]] \
+  || fail "0253 session liveness read is not exactly partitioned: $presence_liveness_acl_failures"
+presence_liveness_walk_ok=$(psql_as "$runtime_role" "$runtime_password" \
+  --quiet --tuples-only --no-align <<'PSQL'
+SELECT pg_catalog.count(*)=0 FROM public.northstar_session_leases_alive(
+         ARRAY['nobody@ci.northstar.invalid/x']);
+PSQL
+)
+[[ "$presence_liveness_walk_ok" == 't' ]] \
+  || fail "0253 runtime session liveness read failed: $presence_liveness_walk_ok"
+expect_sqlstate "$runtime_role" "$runtime_password" 22023 \
+  "0253 session liveness refuses more than 2048 full JIDs" \
+  "SELECT * FROM public.northstar_session_leases_alive(ARRAY(SELECT 'u' || n || '@ci.northstar.invalid/x' FROM pg_catalog.generate_series(1,2049) AS n))"
+
 # Migration 0234: runtime keeps SELECT on the MIX-PAM operation journal and
 # updates or row-locks it only through eleven pinned capabilities.
 mix_pam_operation_acl_ok=$(control_psql --dbname="$database_name" \

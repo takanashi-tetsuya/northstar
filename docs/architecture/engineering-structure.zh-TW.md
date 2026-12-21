@@ -3845,6 +3845,16 @@ S100 實作設計 4.3。盤點：私訊、voice 請求與拒絕邀請都經 `sen
 
 本片之後，跨節點的私訊、voice 請求與拒絕邀請在 Redis 遺失信封時，於 120 秒內重送，同一條連線最多收到一次。殘留記在設計文件第 7 節（R8）：已交給連線佇列之後才遺失的、outbox 不收時與 120 秒內仍未送達的投遞不會再送。
 
+### 5.97 S101 盤點：幽靈上線以工作階段租約收斂（路線圖 H 第二部分，第 4 片，migration 0253）
+
+S101 實作設計 4.6，H 的第二部分完成。盤點：一般上線與離線廣播以確切控制（`AvailablePresence`、`UnavailablePresence`、`TeardownUnavailable` 等，帶來源的 account、連線與 full JID）送到每個收件路由，presence 內容刻意不持久；離線遺失時聯絡人一直顯示上線。工作階段是否存在已記在 `deployment_session_leases`（full JID 唯一，SM resume 換連線時保留租約，暫停中的可恢復工作階段仍持有租約）。使用者授權由 Claude（雲端工作階段）實作並直接推送 dev。
+
+| WP | 內容 |
+| --- | --- |
+| WP-994 | migration 0253 新增 runtime capability `northstar_session_leases_alive(text[])`：一次最多 2,048 個 full JID，只回傳仍有未過期租約的 full JID，不回傳帳號、連線或時間。Rust：`northstar-stream` 新增 `local_routes::remote_presence::RemotePresenceWatch`（每資源最多 1,000 個聯絡人；新的上線歸零、離線移除、連續兩輪不在就回傳並移除），`OnlineSession` 新增 `remote_presence`；叢集 listener 在帶來源的確切 presence 交給連線佇列後記錄或移除聯絡人；`northstar-session-application` 新增 `SessionLivenessRepository`，`northstar-session-postgres` 實作；`northstar-cluster` 新增 `presence_liveness` worker（每 60 秒），對連續兩輪沒有租約的聯絡人送出合成的 `<presence type='unavailable'/>`，計數器 `xmpp_cluster_presence_ghosts_cleared_total`。單元測試涵蓋兩輪判斷、新上線歸零、離線移除與每資源上限。db-it 新增 `session::presence_liveness` 的 2 個測試：沒有租約與租約已過期的聯絡人在第二輪送出一次離線，仍有租約的保留，登出後的聯絡人兩輪後送出、之後不再重送，新上線讓計數重來；讀取的上限（資料庫也拒絕超過 2,048 個）與只回傳存活的 full JID。角色 CI 證明 runtime 可以呼叫且只有 runtime 可以呼叫、超過 2,048 個以 22023 拒絕；capability manifest、migration 版本檢查、角色邊界檢查、worker 清冊與名冊 presence 測試清單同步更新。 |
+
+本片之後，經叢集傳來的同網域聯絡人離線廣播遺失時，最長約三分鐘內顯示離線。H 的第二部分的最終分類見設計文件第 8 節；殘留記在第 7 節（R1–R9）與 `ARCH-CLU-VOLATILE`。
+
 ## 6. 委派與驗收協議
 
 角色：**架構負責人**撰寫 WP 規格、執行全部驗證並審閱差異；**程式修改**由 Antigravity CLI（`agy`）執行，S8–S13 改由 Codex CLI 執行（第 8 點），S14 起回到 agy（第 9 點），S31 的 WP-483 起 agy 額度用盡，再改由 Codex CLI 執行（第 10 點）。

@@ -65,6 +65,7 @@ pub mod muc_outbox_worker;
 pub mod muc_private_outbox;
 mod node_delivery;
 mod pool;
+pub mod presence_liveness;
 pub mod presence_routing;
 mod publisher;
 mod recovery_replay;

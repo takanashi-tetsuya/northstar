@@ -16,6 +16,7 @@ pub mod replay;
 pub mod routing;
 pub mod session_authority_sweep;
 pub use routing::RemoteRoutePort;
+pub mod session_liveness;
 pub mod session_route_maintenance;
 pub mod session_termination_authority;
 pub mod sm;

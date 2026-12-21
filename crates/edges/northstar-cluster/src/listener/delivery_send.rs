@@ -152,7 +152,12 @@ pub(super) async fn send_direct_delivery<A: ClusterAdapters>(
                 None => current.sender.try_send(delivery.clone()),
             };
             match sent {
-                Ok(()) => DirectDeliverySend::Accepted(true),
+                Ok(()) => {
+                    if let Some(control) = &options.exact_control {
+                        watch_remote_presence(current, control, delivery);
+                    }
+                    DirectDeliverySend::Accepted(true)
+                }
                 Err(tokio::sync::mpsc::error::TrySendError::Full(_))
                     if options.exact_control.as_ref().is_some_and(|control| {
                         super::delivery::exact_control::retryable_presence_kind(control.kind)
@@ -303,4 +308,38 @@ pub(super) async fn handoff_mix_delivery<A: ClusterAdapters>(
         }
     };
     DirectDeliverySend::Accepted(accepted)
+}
+
+/// Remember a contact on another node whose available presence reached this
+/// resource, or forget it on its unavailable, for the presence liveness
+/// worker (migration 0253, design 4.6).
+fn watch_remote_presence(session: &OnlineSession, control: &crate::ExactControl, delivery: &str) {
+    use crate::ExactControlKind::*;
+    let Some(source) = &control.source else {
+        return;
+    };
+    if !matches!(
+        control.kind,
+        AvailablePresence
+            | CurrentPresenceReplay
+            | DirectedPresence
+            | ProbeResponse
+            | UnavailablePresence
+            | TeardownUnavailable
+            | BlockingPresence
+    ) {
+        return;
+    }
+    let Ok(document) = roxmltree::Document::parse(delivery) else {
+        return;
+    };
+    let root = document.root_element();
+    if root.tag_name().name() != "presence" {
+        return;
+    }
+    match root.attribute("type") {
+        None => session.remote_presence.available(&source.full_jid),
+        Some("unavailable") => session.remote_presence.unavailable(&source.full_jid),
+        Some(_) => {}
+    }
 }

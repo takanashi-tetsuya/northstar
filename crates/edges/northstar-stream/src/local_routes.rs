@@ -6,6 +6,7 @@ pub mod muc;
 pub mod muc_table;
 pub mod pending_subscription;
 pub mod push_targets;
+pub mod remote_presence;
 pub mod session;
 pub mod session_table;
 pub mod sm_teardown;

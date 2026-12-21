@@ -837,6 +837,14 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   and worker `muc-private-outbox` sends unacknowledged deliveries again. A
   connection does not receive the same delivery twice. Reconcile exact
   grants right after the migration; nodes can be upgraded one by one.
+- Show a contact offline when its unavailable presence was lost between
+  cluster nodes (migration 0253). Each node remembers the contacts its
+  local resources last saw available on other nodes, and every 60 seconds
+  worker `presence-liveness` checks whether they still have a session; a
+  contact missing two checks in a row is sent as unavailable, so such a
+  ghost clears within about three minutes. Presence content is still not
+  stored. Reconcile exact grants right after the migration; nodes can be
+  upgraded one by one.
 - Require the peer-domain credential for remote PubSub, PEP and MIX actors
   too (migration 0249). A federated PubSub request, PEP subscription, MIX
   IQ or MIX message now carries the credential of the S2S or component

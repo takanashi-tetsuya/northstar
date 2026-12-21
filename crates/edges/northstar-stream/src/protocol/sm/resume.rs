@@ -360,6 +360,7 @@ impl<H: SessionHost> ProtocolSession<H> {
                     disconnect: self.disconnect.clone(),
                     termination: self.termination.clone(),
                     pending_subscription_delivery: Arc::default(),
+                    remote_presence: Arc::default(),
                     blocklist_observation: Arc::default(),
                 },
                 current_user.id,

@@ -127,6 +127,31 @@ pub(super) fn start(state: &Arc<ServerNode>, cancel: &CancellationToken) {
             },
         );
 
+        let presence_liveness = Arc::new(
+            northstar_cluster::presence_liveness::ClusterPresenceLivenessContext {
+                sessions: Arc::clone(state.session.live().sessions()),
+                repository:
+                    northstar_session_postgres::session_liveness_repository::PostgresSessionLivenessRepository::new(
+                        state.pool.clone(),
+                    ),
+            },
+        );
+        let presence_liveness_cancel = cancel.clone();
+        worker_registry.supervise(
+            "presence-liveness",
+            WorkerCriticality::Restartable,
+            WorkerMode::Continuous,
+            Some(std::time::Duration::from_secs(180)),
+            cancel.clone(),
+            move |heartbeat| {
+                northstar_cluster::presence_liveness::run(
+                    Arc::clone(&presence_liveness),
+                    presence_liveness_cancel.clone(),
+                    heartbeat,
+                )
+            },
+        );
+
         let roster_reconcile = Arc::new(
             northstar_cluster::roster_reconcile::ClusterRosterReconcileContext {
                 sessions: Arc::clone(state.session.live().sessions()),

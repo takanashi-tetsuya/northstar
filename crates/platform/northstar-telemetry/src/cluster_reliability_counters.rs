@@ -25,9 +25,11 @@ pub enum ReliabilityCounter {
     PrivateExpired,
     /// A repeated MUC private outbox delivery a connection already had.
     PrivateDuplicatesDropped,
+    /// An unavailable presence sent for a contact whose session is gone.
+    GhostPresenceCleared,
 }
 
-const COUNTERS: [(ReliabilityCounter, &str); 9] = [
+const COUNTERS: [(ReliabilityCounter, &str); 10] = [
     (
         ReliabilityCounter::GroupchatRepaired,
         "xmpp_cluster_muc_groupchat_repaired_total",
@@ -63,6 +65,10 @@ const COUNTERS: [(ReliabilityCounter, &str); 9] = [
     (
         ReliabilityCounter::PrivateDuplicatesDropped,
         "xmpp_cluster_muc_private_duplicates_dropped_total",
+    ),
+    (
+        ReliabilityCounter::GhostPresenceCleared,
+        "xmpp_cluster_presence_ghosts_cleared_total",
     ),
 ];
 

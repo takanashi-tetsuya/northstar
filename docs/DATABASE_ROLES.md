@@ -2486,6 +2486,11 @@ runtime capabilities:
 - `northstar_muc_private_outbox_reap` deletes at most 5,000 expired rows per call;
 - `northstar_muc_private_receiver_renew` marks the calling node as acknowledging for 90 seconds.
 
+[Migration `0253`](../migrations/0253_presence_liveness.sql) adds one runtime read for ghost
+presence (design 4.6). `northstar_session_leases_alive` takes at most 2,048 full JIDs and returns
+those that hold an unexpired row in `deployment_session_leases`; it returns no account,
+connection or time. No table or grant changes.
+
 The [authentication authority design](architecture/auth-authority.zh-TW.md) lists every
 capability that issues or changes authentication material and decides, for each, whether
 it moves to a separate `northstar_auth` login, stays with the runtime, or must consume a

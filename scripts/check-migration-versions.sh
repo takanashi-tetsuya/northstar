@@ -4316,6 +4316,29 @@ if [ "$(grep -c '^CREATE FUNCTION ' "$private_outbox_migration")" -ne 5 ] \
 fi
 echo "migration 0252 bounds the MUC private delivery outbox"
 
+# Migration 0253 adds one bounded runtime read of session lease liveness
+# for the presence liveness worker. It adds no table and changes no routine.
+presence_liveness_migration="migrations/0253_presence_liveness.sql"
+for required_fragment in \
+    'CREATE FUNCTION northstar_session_leases_alive(' \
+    'OR pg_catalog.cardinality(requested_jids) > 2048 THEN' \
+    'AND lease.lease_until > pg_catalog.statement_timestamp();' \
+    "'ALTER FUNCTION %I.%s SECURITY DEFINER SET search_path TO pg_catalog, %I, pg_temp'" \
+    "'REVOKE ALL ON FUNCTION %I.%s FROM PUBLIC'"
+do
+    if ! grep -Fq -- "$required_fragment" "$presence_liveness_migration"; then
+        echo "migration 0253 is missing: $required_fragment" >&2
+        exit 1
+    fi
+done
+if [ "$(grep -c '^CREATE FUNCTION ' "$presence_liveness_migration")" -ne 1 ] \
+    || grep -q '^CREATE TABLE \|^CREATE OR REPLACE \|^DROP \|^ALTER TABLE ' "$presence_liveness_migration" \
+    || grep -Eiq '^[[:space:]]*GRANT\b' "$presence_liveness_migration"; then
+    echo "migration 0253 must only add the session liveness read" >&2
+    exit 1
+fi
+echo "migration 0253 bounds the session lease liveness read"
+
 # Versions 0001-0013 form the published 0.1.0 baseline that predates the 0.2.0
 # development line. They are immutable: SQLx will reject changed content in an
 # existing database, and this repository-side manifest catches the same mistake

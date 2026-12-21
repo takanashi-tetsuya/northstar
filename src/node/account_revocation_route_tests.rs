@@ -46,6 +46,7 @@ fn session(user_id: uuid::Uuid, generation: i64, routable: bool) -> OnlineSessio
         disconnect: tokio_util::sync::CancellationToken::new(),
         termination: Default::default(),
         pending_subscription_delivery: Arc::default(),
+        remote_presence: Arc::default(),
         blocklist_observation: Arc::default(),
     }
 }

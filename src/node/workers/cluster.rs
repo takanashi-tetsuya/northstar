@@ -74,6 +74,34 @@ pub(super) fn start(state: &Arc<ServerNode>, cancel: &CancellationToken) {
             },
         );
 
+        let groupchat_repair = Arc::new(
+            northstar_cluster::muc_groupchat_repair::ClusterGroupchatRepairContext::<
+                PostgresClusterAdapters,
+                _,
+            > {
+                endpoints: state.cluster_muc_delivery_endpoints(),
+                delivery: state.muc_delivery_context(),
+                repository: northstar_workflows::room_effects::PostgresMucRepository::new(
+                    state.pool.clone(),
+                ),
+            },
+        );
+        let groupchat_repair_cancel = cancel.clone();
+        worker_registry.supervise(
+            "muc-groupchat-repair",
+            WorkerCriticality::Restartable,
+            WorkerMode::Continuous,
+            Some(std::time::Duration::from_secs(30)),
+            cancel.clone(),
+            move |heartbeat| {
+                northstar_cluster::muc_groupchat_repair::run(
+                    Arc::clone(&groupchat_repair),
+                    groupchat_repair_cancel.clone(),
+                    heartbeat,
+                )
+            },
+        );
+
         let state_policy = Arc::new(cluster_failure_supervisor_context(state));
         let policy_cancel = cancel.clone();
         worker_registry.supervise(

@@ -299,6 +299,15 @@ async fn join_projection_reads_subject_and_history_at_the_claim_boundary() {
     let (mut before, _) = fixture.locked_room().await;
     subject_and_history(&mut before, fixture.room.id, "before").await;
     before.commit().await.unwrap();
+    // 0250: the projection carries the groupchat sequence it observed.
+    assert_eq!(owner.groupchat_sequence, Some(0));
+    let sequenced: Option<i64> =
+        sqlx::query_scalar("SELECT northstar_muc_groupchat_sequence_allocate($1,NULL)")
+            .bind(fixture.room.id)
+            .fetch_one(&fixture.pool)
+            .await
+            .unwrap();
+    assert_eq!(sequenced, Some(1));
 
     let mut history_guard = fixture.pool.begin().await.unwrap();
     sqlx::query("LOCK TABLE muc_messages IN ACCESS EXCLUSIVE MODE")
@@ -338,6 +347,7 @@ async fn join_projection_reads_subject_and_history_at_the_claim_boundary() {
     let joined = waiter.await.unwrap();
     writer.await.unwrap();
     assert_eq!(joined.subject.as_deref(), Some("before"));
+    assert_eq!(joined.groupchat_sequence, Some(1));
     assert_eq!(joined.history.len(), 1);
     assert!(joined.history[0].stanza.contains("<body>before</body>"));
     let [roster_owner] = joined.roster.as_slice() else {

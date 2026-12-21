@@ -811,6 +811,16 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   transactions, a wake another node claims by polling, and the revocation
   worker's 2-second budget and critical stop. Multi-node mode stays
   experimental; see `docs/architecture/cluster-fault-evidence.zh-TW.md`.
+- Refill MUC groupchat that a cluster node missed (migration 0250). The
+  admission transaction numbers each groupchat and retraction per room, the
+  cluster envelope carries the number, and each node tracks what every local
+  occupant route received. Within a few seconds, worker
+  `muc-groupchat-repair` sends missing messages from the room archive with a
+  `<delay/>`, and a message the route already has is not sent again.
+  Groupchat in rooms without logging is detected and counted but not
+  refilled. Reconcile exact grants right after the migration; nodes can be
+  upgraded one by one. Design and residuals:
+  `docs/architecture/cluster-reliability.zh-TW.md`.
 - Require the peer-domain credential for remote PubSub, PEP and MIX actors
   too (migration 0249). A federated PubSub request, PEP subscription, MIX
   IQ or MIX message now carries the credential of the S2S or component

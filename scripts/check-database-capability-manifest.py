@@ -144,6 +144,7 @@ MIGRATIONS = {
     "0247": ROOT / "migrations/0247_hosted_domain_fold.sql",
     "0248": ROOT / "migrations/0248_federation_peer_credentials.sql",
     "0249": ROOT / "migrations/0249_federation_peer_credentials_pubsub_mix.sql",
+    "0250": ROOT / "migrations/0250_muc_groupchat_sequence.sql",
     "0189": ROOT / "migrations/0189_admin_service_message_claim_purge_index.sql",
 }
 
@@ -491,7 +492,7 @@ REPLACEMENT_HARDENING_SUCCESSORS = {
 
 ROW = re.compile(
     r"^\s*\('([^']+\([^']*\))','(runtime|storage|command|auth|private)',"
-    r"'(baseline-0111|0112|0113|0114|0126|0127|0128|0131|0144|0145|0146|0149|0150|0151|0153|0154|0155|0156|0157|0161|0162|0170|0171|0173|0174|0175|0176|0177|0178|0179|0180|0181|0182|0183|0184|0185|0187|0188|0193|0194|0196|0197|0198|0200|0201|0202|0203|0204|0206|0208|0209|0210|0211|0212|0213|0214|0215|0216|0217|0218|0219|0220|0221|0222|0223|0224|0225|0226|0227|0228|0229|0230|0231|0232|0233|0234|0236|0237|0238|0239|0240|0241|0242|0243|0244|0245|0246|0247|0248)'\)[,;]\s*$",
+    r"'(baseline-0111|0112|0113|0114|0126|0127|0128|0131|0144|0145|0146|0149|0150|0151|0153|0154|0155|0156|0157|0161|0162|0170|0171|0173|0174|0175|0176|0177|0178|0179|0180|0181|0182|0183|0184|0185|0187|0188|0193|0194|0196|0197|0198|0200|0201|0202|0203|0204|0206|0208|0209|0210|0211|0212|0213|0214|0215|0216|0217|0218|0219|0220|0221|0222|0223|0224|0225|0226|0227|0228|0229|0230|0231|0232|0233|0234|0236|0237|0238|0239|0240|0241|0242|0243|0244|0245|0246|0247|0248|0250)'\)[,;]\s*$",
     re.MULTILINE,
 )
 RELATION_ROW = re.compile(
@@ -1323,7 +1324,7 @@ by_workload = {
 }
 by_origin = {
     origin: {signature for signature, _, row_origin in rows if row_origin == origin}
-    for origin in ("baseline-0111", "0112", "0113", "0114", "0126", "0127", "0128", "0131", "0144", "0145", "0146", "0149", "0150", "0151", "0153", "0154", "0155", "0156", "0157", "0161", "0162", "0170", "0171", "0173", "0174", "0175", "0176", "0177", "0178", "0179", "0180", "0181", "0182", "0183", "0184", "0185", "0187", "0188", "0193", "0194", "0196", "0197", "0198", "0200", "0201", "0202", "0203", "0204", "0206", "0208", "0209", "0210", "0211", "0212", "0213", "0214", "0215", "0216", "0217", "0218", "0219", "0220", "0221", "0222", "0223", "0224", "0225", "0226", "0227", "0228", "0229", "0230", "0231", "0232", "0233", "0234", "0236", "0237", "0238", "0239", "0240", "0241", "0242", "0243", "0244", "0245", "0246", "0247", "0248")
+    for origin in ("baseline-0111", "0112", "0113", "0114", "0126", "0127", "0128", "0131", "0144", "0145", "0146", "0149", "0150", "0151", "0153", "0154", "0155", "0156", "0157", "0161", "0162", "0170", "0171", "0173", "0174", "0175", "0176", "0177", "0178", "0179", "0180", "0181", "0182", "0183", "0184", "0185", "0187", "0188", "0193", "0194", "0196", "0197", "0198", "0200", "0201", "0202", "0203", "0204", "0206", "0208", "0209", "0210", "0211", "0212", "0213", "0214", "0215", "0216", "0217", "0218", "0219", "0220", "0221", "0222", "0223", "0224", "0225", "0226", "0227", "0228", "0229", "0230", "0231", "0232", "0233", "0234", "0236", "0237", "0238", "0239", "0240", "0241", "0242", "0243", "0244", "0245", "0246", "0247", "0248", "0250")
 }
 
 # The table's CHECK constraint is what a live database enforces, so it must
@@ -2708,6 +2709,20 @@ if not PEER_CREDENTIAL_RUNTIME <= by_workload["runtime"]:
     fail("peer lease renewal, release and reaping must stay runtime")
 if not PEER_CREDENTIAL_PRIVATE <= by_workload["private"]:
     fail("peer credential proofs must stay private")
+
+# Migration 0250: the MUC groupchat sequence and its ledger
+# (ARCH-CLU-VOLATILE). Every function is runtime; the two tables have no
+# workload privilege.
+GROUPCHAT_SEQUENCE_RUNTIME = {
+    "northstar_muc_groupchat_sequence_allocate(uuid,uuid)",
+    "northstar_muc_groupchat_sequence_observe(uuid)",
+    "northstar_muc_groupchat_sequence_heads(uuid[])",
+    "northstar_muc_groupchat_repair_read(uuid,int8,int8)",
+    "northstar_muc_groupchat_ledger_reap(int4)",
+}
+require_exact("MUC groupchat sequence", by_origin["0250"], GROUPCHAT_SEQUENCE_RUNTIME)
+if not GROUPCHAT_SEQUENCE_RUNTIME <= by_workload["runtime"]:
+    fail("the MUC groupchat sequence capabilities must stay runtime")
 
 # Migration 0227: deployment control slice one.  Runtime keeps SELECT on
 # admin_runtime_settings; startup seeding and the REST island-mode route

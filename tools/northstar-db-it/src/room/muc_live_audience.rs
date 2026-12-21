@@ -35,22 +35,22 @@ const STANZA: &str = "<message><body>original</body></message>";
 const TOMBSTONE: &str = "<message><body>retracted</body></message>";
 const LEASE: Duration = Duration::from_secs(120);
 
-struct Fixture {
-    admin: PgPool,
-    pool: PgPool,
-    schema: String,
-    room: MucRoom,
-    user: Uuid,
-    auth_generation: i64,
-    actor: MucActorAuthority,
-    owner: ClusterMucOccupancy,
+pub(super) struct Fixture {
+    pub(super) admin: PgPool,
+    pub(super) pool: PgPool,
+    pub(super) schema: String,
+    pub(super) room: MucRoom,
+    pub(super) user: Uuid,
+    pub(super) auth_generation: i64,
+    pub(super) actor: MucActorAuthority,
+    pub(super) owner: ClusterMucOccupancy,
     /// Issued before any test fence, as the stream node issues it at bind.
-    actor_credential: Option<northstar_room_postgres::cluster_muc::MucActorCredential>,
-    service: MucService<PostgresMucRepository>,
+    pub(super) actor_credential: Option<northstar_room_postgres::cluster_muc::MucActorCredential>,
+    pub(super) service: MucService<PostgresMucRepository>,
 }
 
 impl Fixture {
-    async fn new() -> Self {
+    pub(super) async fn new() -> Self {
         let url = std::env::var("TEST_DATABASE_URL")
             .expect("set TEST_DATABASE_URL to an isolated PostgreSQL database");
         let admin = PgPoolOptions::new()
@@ -151,7 +151,7 @@ impl Fixture {
         }
     }
 
-    fn discussion(&self, archived: bool) -> MucDiscussion {
+    pub(super) fn discussion(&self, archived: bool) -> MucDiscussion {
         MucDiscussion {
             id: Uuid::new_v4(),
             room_id: self.room.id,
@@ -178,7 +178,7 @@ impl Fixture {
         })
     }
 
-    fn start_retraction(&self, target_id: Uuid) -> JoinHandle<RetractionCommit> {
+    pub(super) fn start_retraction(&self, target_id: Uuid) -> JoinHandle<RetractionCommit> {
         let actor = self.actor.clone();
         let service = self.service.clone();
         let room_id = self.room.id;
@@ -249,7 +249,7 @@ impl Fixture {
         assert_eq!(state, "revoked");
     }
 
-    async fn cleanup(self) {
+    pub(super) async fn cleanup(self) {
         self.pool.close().await;
         sqlx::query(sqlx::AssertSqlSafe(format!(
             "DROP SCHEMA {} CASCADE",

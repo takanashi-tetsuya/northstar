@@ -518,6 +518,7 @@ impl Fixture {
             endpoints: muc_delivery_endpoints::ClusterMucDeliveryEndpoints {
                 sessions: Arc::clone(&sessions),
                 occupants: Arc::clone(&occupants),
+                groupchat: Arc::default(),
             },
             delivery: northstar_stream::muc_delivery::MucDeliveryContext {
                 repository: ports.clone(),

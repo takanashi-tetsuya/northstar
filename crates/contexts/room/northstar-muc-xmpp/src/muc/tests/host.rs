@@ -64,6 +64,11 @@ impl MucHost for Host {
     fn muc_cluster_node_id(&self) -> &str {
         "node-original"
     }
+    fn muc_groupchat_cursors(
+        &self,
+    ) -> Option<&northstar_room_core::occupancy::MucGroupchatCursors> {
+        Some(&self.state.groupchat_cursors)
+    }
     fn archive_requires_encryption(&self) -> bool {
         false
     }

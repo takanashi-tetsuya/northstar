@@ -21,6 +21,9 @@ pub(in crate::node) struct RoomModule {
     pub(in crate::node) muc_service: northstar_room_application::muc_service::MucService<northstar_workflows::room_effects::PostgresMucRepository>,
     pub(in crate::node) mix_service: northstar_room_application::mix_service::MixService<northstar_workflows::room_effects::PostgresMixRepository>,
     pub(in crate::node) muc_occupants: LocalMucOccupantTable,
+    /// Per-route groupchat cursors (0250): the local fan-out, the cluster
+    /// listener and the groupchat repair worker share them.
+    pub(in crate::node) groupchat_cursors: Arc<northstar_room_core::occupancy::MucGroupchatCursors>,
     /// Exactly one process-local suspension/resume FIFO per durable SM
     /// session.  Every room occupancy for the same client points at this Arc,
     /// preserving cross-room arrival order and enforcing one shared budget.
@@ -120,6 +123,7 @@ impl RoomModule {
                 )?
                 .with_item_clock(northstar_room_core::mix::SystemMixClock),
             muc_occupants: LocalMucOccupantTable::default(),
+            groupchat_cursors: Arc::default(),
             suspended_muc_sessions: Arc::new(DashMap::new()),
             pending_mix_iq: Arc::new(northstar_room_core::mix_iq_relay::MixIqRelayIndex::new()),
             locked_muc_expiry_service:

@@ -99,10 +99,10 @@
   只寫入文件），abuse 與 operations 完成，5.4 的上下文審計全部完成。
 - workspace 測試 4,599 個（S79–S86），其中 862 個是 ignored 測試，需要 PostgreSQL、Redis 或其他專用環境，
   由 CI 的專用腳本執行（其中 723 個在 `northstar-db-it`，包括 6 個不在 CI 執行的按需量測情境）。
-- Cargo.lock 485 個套件；migration 到 `0249`；`cargo audit` 忽略 RUSTSEC-2026-0459（SQLx 的 `libsqlite3-sys` 升到 ≥ 0.39
+- Cargo.lock 485 個套件；migration 到 `0250`；`cargo audit` 忽略 RUSTSEC-2026-0459（SQLx 的 `libsqlite3-sys` 升到 ≥ 0.39
   前保留）、RUSTSEC-2026-0543 與 RUSTSEC-2026-0542（`object_store` 經 chrono／humantime 引入，`cargo deny` 有相同例外）。
 
-## 3. 已完成的任務（S0–S97）
+## 3. 已完成的任務（S0–S98）
 
 細節見工程結構藍圖第 5 節的階段表與各盤點小節。
 
@@ -169,6 +169,7 @@
 | S95 | S2S 與元件的對端網域憑證、MUC 遠端分支（migration 0248）：新表 `federation_peer_leases`（連線、種類、節點、憑證摘要、租約）與 `federation_peer_domains`（驗證過的網域與方式）；auth 登入在 dialback、SASL EXTERNAL、XEP-0114 握手或 XEP-0225 bind 後簽發或追加網域，runtime 只能續約、釋放、解除網域與清掉過期租約；`northstar_muc_actor_authorize`、`northstar_muc_room_reserve` 與 `northstar_cluster_muc_occupancy_join` 的遠端分支要求同一連線的憑證證明 actor 的網域，本機網域的任何寫法都不能成為對端網域 | 5.91 |
 | S96 | PubSub、PEP 與 MIX 的遠端分支（migration 0249）：以相同簽章重建 `northstar_stream_jid_require`、`northstar_mix_participant_require`、`northstar_pep_subscriber_require` 與 `northstar_pep_subscription_actor_require`，遠端 actor 要出示請求所經連線的對端網域憑證；S2S 的 PubSub IQ、PEP 訂閱、MIX IQ 與訊息都帶上該連線的憑證。G 完成，殘餘記在 `ARCH-DB-ROLE` | 5.92 |
 | S97 | H 的第一部分：叢集故障競態的單機證據。逐條盤點 `ARCH-CLU` 與 `ARCH-CLU-DEGRADE` 的宣稱（[叢集故障證據](cluster-fault-evidence.zh-TW.md)），db-it 新增 7 個確定性測試：兩個程序實例共用一個 PostgreSQL，以注入點、`pg_cancel_backend`／`pg_terminate_backend`、持鎖交易與在 COMMIT 前後切斷連線的 wire proxy 重現轉換閘、fence、恢復截止點、兩種降級准入、COMMIT 結果未知、跨節點喚醒與撤銷 worker 的 2 秒預算及關鍵停機；修正 COMMIT 結果未知時遺留 live 預留使線上收件人延遲約 5 分鐘，以及對端網域憑證在釋放失敗後重新簽發仍證明被 unbind 的網域 | 5.93 |
+| S98 | H 的第二部分，第 1 片：MUC groupchat 的序號與補洞（migration 0250）。先盤點每種跨節點事件的持久性、遺失時使用者看到什麼與收斂方式，並決定分類與分片（[叢集跨節點事件的可靠性](cluster-reliability.zh-TW.md)）；准入交易替每則 groupchat 與撤回分配每房間序號，信封帶上序號，每個節點為本地房客路由保留游標，`muc-groupchat-repair` worker 從封存補送遺失的序號並加 `<delay/>`，重複的序號不再遞送；沒有封存的 groupchat 只偵測與計數。 |
 
 ## 4. 待辦總表
 
@@ -184,7 +185,7 @@
 | E | `northstar-workflows` 的範圍審查 | 結構 | P0 | D 的審計結果 | 5.5 | 完成（S57，工程結構藍圖 5.53） |
 | F | 服務能力收斂（`ARCH-SVC`） | 程式 | P0 | 無 | 5.6 | 完成（S58，工程結構藍圖 5.54） |
 | G | 資料庫角色分權（`ARCH-DB-ROLE`） | 程式＋migration | P2 | F | 5.7 | 完成（S59–S96）：S59 完成認證的 bearer 憑證表（工程結構藍圖 5.55），S60 完成登入 epoch、帳號刪除租約與邀請（5.56），S61 完成 OMEMO 復原（5.57），認證領域完成；S62 完成推播註冊與封存偏好（5.58）；S63 完成遞送所有權的三張表（5.59）；S64 完成身分准入與服務訊息遞送（5.60）；S65 完成個人撤回、MIX 遞送收件者、離線佇列與個人封存，訊息領域完成（5.61）；S67 完成保留期清理時間、管理員限定 capability 與個人顯示覆蓋層的收緊（5.63）；S68 完成 MUC 第一片（5.64）；S69 完成叢集 MUC 的操作日誌與 outbox 一族（5.65）；S70 完成 `cluster_muc_occupancies`，MUC 完成（5.66）；S71 完成 PubSub／PEP 第一片的 PEP 三張表（5.67）；S72 完成檢舉、證據與申訴，以及 actor 狀態、PoW 挑戰與發放視窗（5.68）；S73 完成保存政策、legal hold 與其目標表（5.69）；S74 完成 MIX 第一片（5.70）；S76 完成 PubSub 核心第一片（5.72），S78 完成 PubSub 核心第二片（5.74）；其餘的表（MIX、名冊、事件與 S2S outbox、叢集、容量、執行期設定與 API 冪等）由並行任務陸續完成，S82 的 migration 0234 之後 runtime relation manifest 的 169 個關聯全部唯讀，表的分權完成（5.78）；S84–S86 把由 REST 進入的管理員與帳號擁有者 capability 綁定到呼叫端自己的 API session bearer（5.80–5.82），runtime 角色不在語句日誌記錄綁定參數；S87 把 API session、FAST token 與 SCRAM 升級的發出移到獨立的 `northstar_auth` 登入，並以資料庫發給串流的憑證綁定 XEP-0133（5.83）；S88 讓 API 操作日誌的入列與取消要求 bearer，工作器的 actor 都經過證明（5.84）；S89 讓註冊消費 auth 登入的授權並以資料庫政策決定邀請要求與上限（5.85）；S90 以串流憑證綁定 C2S 的 MUC actor（5.86）；S91 以串流憑證綁定 PEP 與 PubSub 的 actor（5.87）；S92 以串流憑證綁定 MIX 與 MIX-PAM 的 actor（5.88）；S93 讓檢舉與申訴的建立要求 bearer（5.89）；S94 修正本機網域的判定（5.90）；S95 以對端網域憑證綁定遠端 MUC actor（5.91）；S96 綁定 PubSub、PEP 與 MIX 的遠端 actor（5.92），認證授權設計 11.3 與 12.5 列為綁定的 capability 全部要求證明過的 actor。殘餘（stanza 內容、聯邦政策與元件設定仍在 runtime，不綁定列維持採信呼叫端）見 `ARCH-DB-ROLE` |
-| H | 叢集與投影的故障證據（`ARCH-CLU*`） | 測試＋環境 | P3 | 隔離 VM | 5.8 | 進行中（S97）：第一部分完成（單機故障競態證據，工程結構藍圖 5.93）；第二部分（跨節點可靠事件）進行中；需要隔離 VM 的項目屬於 K |
+| H | 叢集與投影的故障證據（`ARCH-CLU*`） | 測試＋環境 | P3 | 隔離 VM | 5.8 | 進行中（S97–S98）：第一部分完成（單機故障競態證據，工程結構藍圖 5.93）；第二部分（跨節點可靠事件）進行中，第 1 片 MUC groupchat 補洞完成（5.94），名冊與訂閱對帳、MUC 私訊 outbox 與幽靈上線收斂待做；需要隔離 VM 的項目屬於 K |
 | I | XML 構造的審計範圍（`ARCH-XML`） | 測試 | P2 | 無 | 5.9 | 完成（S83，工程結構藍圖 5.79） |
 | J | 依賴、供應鏈與安全例外 | 維護 | 持續 | 上游版本 | 5.10 | 持續進行 |
 | K | 發佈資格（8.2 的 7 個 gate、R1–R3） | 環境證據 | P3 | 凍結候選版本 | 5.11 | 未開始 |
@@ -420,7 +421,8 @@ S96（5.92）實作第 12 章的第二片（WP-985）：migration 0249 以相同
 多節點模式維持 `Experimental`。程式面還能做的：
 
 - 對必須可靠的事件建立有界的收件人快照 outbox、穩定 ID 與 ACK；presence、typing 等瞬態狀態是否持久化要先做產品與隱私
-  決策，不能承諾「叢集零丟失」。
+  決策，不能承諾「叢集零丟失」。分類與分片見[叢集跨節點事件的可靠性](cluster-reliability.zh-TW.md)；S98 完成
+  MUC groupchat 的每房間序號與從封存補洞。
 - 跨節點故障競態（取消中的 COMMIT／rollback、背壓、不可用路由）的單機可重現測試，放在 DB-IT 或 test harness。
   S97 完成第一部分，逐條結果見[叢集故障證據](cluster-fault-evidence.zh-TW.md)；仍缺兩個真實程序在
   `durable_direct_only` 下的 Redis 故障與跨程序恢復重播（`scripts/cluster-wsl.sh` 目前只跑 `fail_closed`）。

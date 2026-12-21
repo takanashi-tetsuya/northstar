@@ -1,7 +1,11 @@
 //! Occupant records shared by the room service, the MUC protocol adapters and cluster replication.
 
+pub mod groupchat_cursor;
 mod route;
 
+pub use groupchat_cursor::{
+    GroupchatAdmission, GroupchatRepair, GroupchatRouteKey, MucGroupchatCursors,
+};
 pub use route::{MucOccupantRoute, MUC_EXACT_ROUTE_ENVELOPE_VERSION, MUC_ROUTE_ENVELOPE_LIMIT};
 
 /// The process-local identity needed to remove one occupancy without touching

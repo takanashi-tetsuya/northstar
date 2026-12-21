@@ -10455,6 +10455,83 @@ expect_sqlstate "$runtime_role" "$runtime_password" 42501 \
   'runtime PubSub subscription as a remote actor after its peer connection closed' \
   "$(remote_pubsub_subscribe "'${remote_peer_credential}'")"
 
+# Migration 0250 (MUC groupchat sequence): five pinned runtime definers, no
+# workload privilege on the counter or the ledger, and a runtime that can
+# only name an archive row its own transaction wrote.
+groupchat_sequence_acl_failures=$(control_psql --dbname="$database_name" \
+  --tuples-only --no-align <<'PSQL'
+WITH expected(signature) AS (VALUES
+  ('public.northstar_muc_groupchat_sequence_allocate(uuid,uuid)'),
+  ('public.northstar_muc_groupchat_sequence_observe(uuid)'),
+  ('public.northstar_muc_groupchat_sequence_heads(uuid[])'),
+  ('public.northstar_muc_groupchat_repair_read(uuid,int8,int8)'),
+  ('public.northstar_muc_groupchat_ledger_reap(int4)')),
+failures(failure) AS (
+  SELECT expected.signature || ' is missing'
+    FROM expected
+   WHERE pg_catalog.to_regprocedure(expected.signature) IS NULL
+  UNION ALL
+  SELECT expected.signature || ' is not a pinned migrator definer'
+    FROM expected
+    JOIN pg_catalog.pg_proc routine ON routine.oid=pg_catalog.to_regprocedure(expected.signature)
+   WHERE NOT routine.prosecdef
+      OR pg_catalog.pg_get_userbyid(routine.proowner)<>'northstar_migrator'
+      OR routine.proconfig IS DISTINCT FROM ARRAY['search_path=pg_catalog, public, pg_temp']::pg_catalog.text[]
+  UNION ALL
+  SELECT expected.signature || ' EXECUTE for ' || other.name
+    FROM expected
+    JOIN pg_catalog.pg_proc routine ON routine.oid=pg_catalog.to_regprocedure(expected.signature)
+   CROSS JOIN pg_catalog.unnest(ARRAY[
+       'northstar_runtime','northstar_storage','northstar_commands','northstar_auth','northstar_backup'
+     ]::pg_catalog.text[]) AS other(name)
+   WHERE pg_catalog.has_function_privilege(other.name,routine.oid,'EXECUTE')
+         IS DISTINCT FROM (other.name='northstar_runtime')
+  UNION ALL
+  SELECT relation.relname || ' grants ' || acl.privilege_type || ' to '
+         || CASE WHEN acl.grantee=0 THEN 'PUBLIC' ELSE pg_catalog.pg_get_userbyid(acl.grantee) END
+    FROM pg_catalog.pg_class relation,
+         pg_catalog.aclexplode(relation.relacl) acl
+   WHERE relation.oid IN ('public.muc_groupchat_sequences'::pg_catalog.regclass,
+                          'public.muc_groupchat_ledger'::pg_catalog.regclass)
+     AND (acl.grantee=0 OR pg_catalog.pg_get_userbyid(acl.grantee) IN (
+       'northstar_runtime','northstar_storage','northstar_commands','northstar_auth')))
+SELECT COALESCE(pg_catalog.string_agg(failure, '; ' ORDER BY failure), '')
+  FROM failures;
+PSQL
+)
+[[ -z "$groupchat_sequence_acl_failures" ]] \
+  || fail "0250 groupchat sequence capabilities are not exactly partitioned: $groupchat_sequence_acl_failures"
+control_psql --dbname="$database_name" --quiet <<'PSQL'
+INSERT INTO public.muc_rooms(id, localpart)
+VALUES ('00000000-0000-4000-8000-000000002500','ci-0250');
+INSERT INTO public.muc_messages(id, room_id, sender_jid, nick, stanza, encrypted)
+VALUES ('00000000-0000-4000-8000-000000002501','00000000-0000-4000-8000-000000002500',
+        'someone@ci.northstar.invalid/x','someone','<message/>',FALSE);
+PSQL
+groupchat_sequence_walk_ok=$(psql_as "$runtime_role" "$runtime_password" \
+  --quiet --tuples-only --no-align <<'PSQL'
+SELECT public.northstar_muc_groupchat_sequence_observe('00000000-0000-4000-8000-000000002500')=0;
+SELECT public.northstar_muc_groupchat_sequence_allocate('00000000-0000-4000-8000-000000002500',NULL)=1;
+SELECT public.northstar_muc_groupchat_sequence_allocate('00000000-0000-4000-8000-000000002500',
+         '00000000-0000-4000-8000-000000002501') IS NULL;
+SELECT pg_catalog.count(*)=1 FROM public.northstar_muc_groupchat_sequence_heads(
+         ARRAY['00000000-0000-4000-8000-000000002500'::uuid]);
+SELECT pg_catalog.bool_and(stanza IS NULL) FROM public.northstar_muc_groupchat_repair_read(
+         '00000000-0000-4000-8000-000000002500',0,1);
+SELECT public.northstar_muc_groupchat_ledger_reap(10)=0;
+PSQL
+)
+[[ "$groupchat_sequence_walk_ok" == $'t\nt\nt\nt\nt\nt' ]] \
+  || fail "0250 runtime groupchat sequence walk failed: $groupchat_sequence_walk_ok"
+for groupchat_relation in muc_groupchat_sequences muc_groupchat_ledger; do
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime raw $groupchat_relation read" \
+    "SELECT 1 FROM public.$groupchat_relation LIMIT 1"
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime raw $groupchat_relation deletion" \
+    "DELETE FROM public.$groupchat_relation WHERE false"
+done
+
 # Migration 0234: runtime keeps SELECT on the MIX-PAM operation journal and
 # updates or row-locks it only through eleven pinned capabilities.
 mix_pam_operation_acl_ok=$(control_psql --dbname="$database_name" \

@@ -39,6 +39,7 @@ use uuid::Uuid;
 
 mod addressed_delivery_repository;
 mod cluster_operations;
+pub mod groupchat_repair;
 mod invitation_admission_repository;
 mod join_continuity_repository;
 mod live_audience_repository;
@@ -46,7 +47,8 @@ mod retirement_identity_repository;
 mod room_creation_repository;
 mod room_operations;
 pub use live_audience_repository::{
-    DiscussionCommit, LiveAudience, MucLiveAudienceRepository, RetractionCommit,
+    DiscussionCommit, GroupchatRepairEntry, GroupchatSequence, LiveAudience,
+    MucGroupchatRepairRepository, MucLiveAudienceRepository, RetractionCommit,
 };
 
 pub use self::join_continuity_repository::*;

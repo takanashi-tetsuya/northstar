@@ -248,7 +248,8 @@ remain required before qualifying this failure policy as complete.
 | --- | --- |
 | Storage-eligible local-account `normal`/`chat` | PostgreSQL recipient spool exists before cluster routing. Protocol v8 names and verifies its exact row/payload fence. In `durable_direct_only`, the row remains for replay and no live Redis acceptance is claimed |
 | Explicit `no-store` and signal-only direct messages | Ephemeral only; rejected while degraded rather than being silently stored |
-| MUC, ordinary presence, Carbons, roster/presence controls | Ephemeral cross-node transport; mutation/join is rejected while degraded and individual pre-failure notifications can remain ambiguous |
+| MUC groupchat | Live Redis fan-out numbered per room (migration 0250); a node that misses a sequence refills its local occupants from the MUC archive within a few seconds. Unarchived groupchat (rooms without logging) is detected and counted, not refilled |
+| Other MUC traffic, ordinary presence, Carbons, roster/presence controls | Ephemeral cross-node transport; mutation/join is rejected while degraded and individual pre-failure notifications can remain ambiguous |
 | PubSub/PEP mutation events | PostgreSQL event outbox remains authoritative; Redis is only a live same-domain attempt |
 | S2S and external components | Separate bounded PostgreSQL outboxes; not made durable by Redis |
 
@@ -410,8 +411,15 @@ listener generation; then drain the PostgreSQL MUC outbox. A signed Redis wake
 contains only an operation/event locator. Every consequence is pulled back from
 PostgreSQL and digest checked.
 
-Ordinary groupchat content remains the pre-existing PostgreSQL archive plus
-best-effort Redis real-time fan-out, without a durable per-recipient queue.
+Ordinary groupchat content keeps the PostgreSQL archive and Redis real-time
+fan-out, without a durable per-recipient queue. Since S98 the admission
+transaction also takes the room's next sequence (migration 0250) and the
+envelope carries it; each node keeps an in-memory cursor per local occupant
+route, drops a sequence that route already has, and its
+`muc-groupchat-repair` worker refills missing sequences from the archive with
+a `<delay/>`. The sequence ledger keeps 15 minutes, so a node that falls
+further behind skips what it can no longer read. See
+[cluster reliability](architecture/cluster-reliability.zh-TW.md) 4.1.
 Ordinary presence and typing
 are explicitly bounded soft state. During either degraded failure policy, new
 MUC joins and management mutations fail closed until full reconciliation.

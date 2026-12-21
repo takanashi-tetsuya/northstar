@@ -1800,6 +1800,21 @@ sends no credential for remote actors, so the federated PubSub subscriptions
 and publications, PEP subscriptions and MIX joins, changes and retractions it
 handles are refused.
 
+[Migration `0250`](../migrations/0250_muc_groupchat_sequence.sql) adds a
+per-room groupchat sequence and five runtime capabilities; reconcile exact
+grants right after it, because a node that cannot allocate a sequence refuses
+groupchat in clustered rooms. Mixed versions are safe: older nodes ignore the
+`groupchat` field of the cluster envelope and allocate nothing. Each clustered
+node runs worker `muc-groupchat-repair`, which every 2 seconds compares its
+local occupants' cursors with the room heads and refills lost groupchat from
+the archive with a `<delay/>`. Watch
+`xmpp_cluster_muc_groupchat_repaired_total`,
+`xmpp_cluster_muc_groupchat_unrecoverable_total` (lost groupchat with no
+archive row, such as rooms without logging),
+`xmpp_cluster_muc_groupchat_duplicates_dropped_total` and
+`xmpp_cluster_muc_groupchat_gaps_skipped_total`. A steady rise in repaired or
+unrecoverable messages points at Redis pub/sub loss between nodes.
+
 The runtime sends API session bearers to PostgreSQL as statement parameters
 (migrations `0236`–`0238`). PostgreSQL does not log parameters unless statement
 logging is on, but `log_min_duration_statement`,

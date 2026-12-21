@@ -155,6 +155,17 @@ pub(super) async fn broadcast_muc_stanza<A: ClusterAdapters>(
             return;
         }
     };
+    // Only an exact-route broadcast can carry a room sequence (0250).
+    let groupchat = audience
+        .as_ref()
+        .and_then(|_| json.get("groupchat"))
+        .and_then(|value| {
+            serde_json::from_value::<northstar_room_application::muc_service::GroupchatSequence>(
+                value.clone(),
+            )
+            .ok()
+        })
+        .filter(|groupchat| groupchat.sequence >= 1);
     let sessions = broadcast_recipients(muc_endpoints, target, audience.as_deref());
     for session in sessions {
         let session = if audience.is_some() {
@@ -177,6 +188,24 @@ pub(super) async fn broadcast_muc_stanza<A: ClusterAdapters>(
         } else {
             session
         };
+        if let Some(groupchat) = groupchat {
+            let admission = muc_endpoints.groupchat.admit(
+                northstar_room_core::occupancy::LocalMucOccupantIdentity {
+                    room_jid: target,
+                    nick: &session.nick,
+                    full_jid: &session.full_jid,
+                    connection_id: session.connection_id,
+                    cluster_epoch: session.cluster_epoch,
+                },
+                groupchat.room_id,
+                groupchat.sequence,
+            );
+            if !admission.deliver() {
+                // The repair already delivered it; count it as handled.
+                *delivered += 1;
+                continue;
+            }
+        }
         let delivery = set_to(stanza, &session.full_jid);
         *delivered += usize::from(
             muc_delivery

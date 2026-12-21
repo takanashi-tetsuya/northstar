@@ -15,6 +15,8 @@ use std::sync::Arc;
 pub struct ClusterMucDeliveryEndpoints {
     pub sessions: Arc<DashMap<String, OnlineSession>>,
     pub occupants: Arc<DashMap<String, MucOccupant>>,
+    /// Per-route groupchat cursors shared with the local fan-out (0250).
+    pub groupchat: Arc<northstar_room_core::occupancy::MucGroupchatCursors>,
 }
 
 impl ClusterMucDeliveryEndpoints {

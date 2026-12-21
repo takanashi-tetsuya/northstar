@@ -52,6 +52,34 @@ fn exact_live_recipients<T>(
         .collect()
 }
 
+/// Ask this node's groupchat cursor before delivering a sequenced groupchat
+/// to a local route (0250). Returns false when the route already has it.
+pub(crate) fn admit_sequenced_groupchat<S: MucHost>(
+    host: &S,
+    recipient: &Occupant<S>,
+    audience: Option<&LiveAudience>,
+) -> bool {
+    let (Some(cursors), Some(groupchat)) = (
+        host.muc_groupchat_cursors(),
+        audience.and_then(LiveAudience::groupchat),
+    ) else {
+        return true;
+    };
+    cursors
+        .admit(
+            LocalMucOccupantIdentity {
+                room_jid: &recipient.room_jid,
+                nick: &recipient.nick,
+                full_jid: &recipient.full_jid,
+                connection_id: recipient.connection_id,
+                cluster_epoch: recipient.cluster_epoch,
+            },
+            groupchat.room_id,
+            groupchat.sequence,
+        )
+        .deliver()
+}
+
 pub(crate) fn refresh_live_recipient<S: MucHost>(
     host: &S,
     recipient: &Occupant<S>,

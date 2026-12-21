@@ -18,6 +18,10 @@ pub struct MucJoinProjection {
     pub occupant_id_secret: Vec<u8>,
     pub roster: Vec<SerializableMucOccupant>,
     pub history: Vec<MucMessage>,
+    /// The room's groupchat sequence read FOR SHARE in the join transaction
+    /// (0250); every later groupchat captured this occupant. `None` when the
+    /// repository does not sequence groupchat.
+    pub groupchat_sequence: Option<i64>,
 }
 
 pub enum MucJoinCommitOutcome {

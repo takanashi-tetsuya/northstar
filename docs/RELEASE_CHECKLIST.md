@@ -523,6 +523,9 @@ and Docker artifacts and their provenance. They do not repeat source CI.
   which binds abuse report and appeal creation to the reporter's REST bearer,
   drops the two old signatures and makes two report row locks private;
   reconcile exact grants right after it and upgrade every node together.
+- [ ] Apply [migration `0250`](../migrations/0250_muc_groupchat_sequence.sql),
+  which numbers MUC groupchat per room for refilling lost cluster envelopes;
+  reconcile exact grants right after it. Nodes can be upgraded one by one.
 - [ ] Apply [migration `0249`](../migrations/0249_federation_peer_credentials_pubsub_mix.sql),
   which makes remote PubSub, PEP and MIX actors present the peer-domain
   credential; grants are unchanged and every node must be upgraded together.

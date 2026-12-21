@@ -290,6 +290,10 @@ pub trait MucHost:
         cluster_committed: bool,
     ) -> LocalMucNicknameMove;
     fn muc_cluster_node_id(&self) -> &str;
+    /// This node's per-route groupchat cursors (0250); `None` in single-node
+    /// mode, where groupchat never crosses a node.
+    fn muc_groupchat_cursors(&self)
+        -> Option<&northstar_room_core::occupancy::MucGroupchatCursors>;
     fn muc_mam_retention_days(&self) -> i64;
     fn muc_occupants_for(&self, room_jid: &str) -> Vec<(String, Occupant<Self>)>;
     fn muc_redis_transport_enabled(&self) -> bool;

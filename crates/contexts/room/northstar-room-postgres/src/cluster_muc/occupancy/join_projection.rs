@@ -32,6 +32,16 @@ pub(super) async fn read(
     let secret = row
         .get::<Option<Vec<u8>>, _>("occupant_id_secret")
         .context("projected MUC join requires an initialized occupant ID secret")?;
+    // Read the groupchat sequence FOR SHARE before the history (0250): the
+    // history then holds every groupchat at or below it that this occupant
+    // can see, and every later groupchat captured this occupant.
+    let groupchat_sequence: Option<i64> =
+        sqlx::query_scalar("SELECT northstar_muc_groupchat_sequence_observe($1)")
+            .bind(room_id)
+            .fetch_one(&mut **tx)
+            .await?;
+    let groupchat_sequence =
+        Some(groupchat_sequence.context("MUC groupchat sequence of the joined room is missing")?);
     let history = if request.include_history && room.logging_enabled {
         crate::muc::muc_history_since_on(&mut **tx, room_id, 100, request.history_since)
             .await?
@@ -88,5 +98,6 @@ pub(super) async fn read(
         occupant_id_secret: secret,
         roster,
         history,
+        groupchat_sequence,
     })
 }

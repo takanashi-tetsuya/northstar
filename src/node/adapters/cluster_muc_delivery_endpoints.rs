@@ -9,6 +9,7 @@ impl ServerNode {
         ClusterMucDeliveryEndpoints {
             sessions: Arc::clone(self.session.live().sessions()),
             occupants: Arc::clone(&self.room.muc_occupants),
+            groupchat: Arc::clone(&self.room.groupchat_cursors),
         }
     }
 }

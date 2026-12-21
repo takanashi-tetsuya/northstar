@@ -1199,6 +1199,12 @@
           "interpretation": "Registration and ownership are checked by the architecture gate; family experiments prove only their stated assertions, not every business path."
         },
         {
+          "id": "worker:muc-groupchat-repair",
+          "owner": "src/node/workers/cluster.rs",
+          "coverage": "static_boundary",
+          "interpretation": "Registration and ownership are checked by the architecture gate; family experiments prove only their stated assertions, not every business path."
+        },
+        {
           "id": "worker:pubsub-digest-delivery",
           "owner": "crates/contexts/pubsub/northstar-pubsub-xmpp/src/delivery.rs",
           "coverage": "static_boundary",

@@ -57,6 +57,7 @@ pub mod message_routing;
 pub mod muc_delivery_endpoints;
 pub mod muc_effects;
 mod muc_fanout;
+pub mod muc_groupchat_repair;
 pub mod muc_join_cache;
 mod muc_occupancy;
 mod muc_outbox;

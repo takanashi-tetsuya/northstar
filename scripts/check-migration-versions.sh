@@ -4228,6 +4228,38 @@ if [ "$(grep -c '^CREATE OR REPLACE FUNCTION ' "$peer_proof_migration")" -ne 4 ]
 fi
 echo "migration 0249 requires a verified peer connection's credential for remote PubSub, PEP and MIX actors"
 
+# Migration 0250 gives each MUC room a groupchat sequence and a short ledger
+# that names the archive row of each sequence, so a node can refill a lost
+# cross-node groupchat. It adds no content and changes no existing routine.
+groupchat_sequence_migration="migrations/0250_muc_groupchat_sequence.sql"
+for required_fragment in \
+    'CREATE TABLE muc_groupchat_sequences (' \
+    'CREATE TABLE muc_groupchat_ledger (' \
+    'AND message.xmin = pg_catalog.pg_current_xact_id()::xid) THEN' \
+    'SET last_sequence = counter.last_sequence + 1' \
+    'AND ledger.sequence <= allocated - 10000;' \
+    '       FOR SHARE;' \
+    'OR pg_catalog.cardinality(requested_rooms) > 256 THEN' \
+    'OR requested_through - requested_after > 256 THEN' \
+    'AND message.retracted_at IS NULL' \
+    "OR requested_limit NOT BETWEEN 1 AND 5000 THEN" \
+    "'ALTER FUNCTION %I.%s SECURITY DEFINER SET search_path TO pg_catalog, %I, pg_temp'" \
+    "'REVOKE ALL ON FUNCTION %I.%s FROM PUBLIC'"
+do
+    if ! grep -Fq -- "$required_fragment" "$groupchat_sequence_migration"; then
+        echo "migration 0250 is missing: $required_fragment" >&2
+        exit 1
+    fi
+done
+if [ "$(grep -c '^CREATE FUNCTION ' "$groupchat_sequence_migration")" -ne 5 ] \
+    || [ "$(grep -c '^CREATE TABLE ' "$groupchat_sequence_migration")" -ne 2 ] \
+    || grep -q '^CREATE OR REPLACE \|^DROP \|^ALTER TABLE ' "$groupchat_sequence_migration" \
+    || grep -Eiq '^[[:space:]]*GRANT\b' "$groupchat_sequence_migration"; then
+    echo "migration 0250 must only add the groupchat sequence tables and their five capabilities" >&2
+    exit 1
+fi
+echo "migration 0250 sequences MUC groupchat per room and bounds its ledger"
+
 # Versions 0001-0013 form the published 0.1.0 baseline that predates the 0.2.0
 # development line. They are immutable: SQLx will reject changed content in an
 # existing database, and this repository-side manifest catches the same mistake

@@ -35,6 +35,27 @@ pub(super) async fn publish_join<S: MucSession>(
     } else {
         Vec::new()
     };
+    // Register the groupchat cursor before the route becomes deliverable
+    // (0250): later sequences captured this occupant, earlier ones are in
+    // the history read in the join transaction.
+    if let (Some(cursors), Some(joined_at)) = (
+        session.host().muc_groupchat_cursors(),
+        projection
+            .as_ref()
+            .and_then(|projection| projection.groupchat_sequence),
+    ) {
+        cursors.register(
+            northstar_room_core::occupancy::LocalMucOccupantIdentity {
+                room_jid: &occupant.room_jid,
+                nick: &occupant.nick,
+                full_jid: &occupant.full_jid,
+                connection_id: occupant.connection_id,
+                cluster_epoch: occupant.cluster_epoch,
+            },
+            room.id,
+            joined_at,
+        );
+    }
     let publication = session.host().publish_local_muc_join_if_vacant(occupant);
     if publication != northstar_room_core::occupancy::LocalMucJoinPublication::Published
         && publication == northstar_room_core::occupancy::LocalMucJoinPublication::Occupied

@@ -78,6 +78,7 @@ fn join_presence_renders_committed_policy_not_the_preclaim_snapshot() {
         occupant_id_secret: vec![2; 32],
         roster: Vec::new(),
         history: Vec::new(),
+        groupchat_sequence: None,
     };
     assert!(apply_committed_join(&mut occupant, &mut room, &projection).is_err());
     assert_eq!(occupant.role, "participant");

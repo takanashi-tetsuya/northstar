@@ -2445,6 +2445,25 @@ messages). With this, every capability that design 11.3 and 12.5 bind takes an a
 database proved; the remaining trust is listed under `ARCH-DB-ROLE` in
 [known issues](KNOWN_ISSUES.md).
 
+[Migration `0250`](../migrations/0250_muc_groupchat_sequence.sql) numbers ordinary MUC
+groupchat per room so a node can refill an envelope it lost (roadmap H, part two; see
+[cluster reliability](architecture/cluster-reliability.zh-TW.md) 4.1). It adds two tables
+no role can read or write directly, `muc_groupchat_sequences` (one counter per room) and
+`muc_groupchat_ledger` (sequence and archive row id, no content), and five runtime
+capabilities:
+
+- `northstar_muc_groupchat_sequence_allocate` gives the next sequence inside the admission
+  transaction. It accepts only a live room and, when a message is named, an archive row of
+  that room and kind written by the same transaction, so the runtime cannot attach another
+  message to a sequence; it trims the room's ledger to 10,000 rows;
+- `northstar_muc_groupchat_sequence_observe` reads the room's sequence under a share lock in
+  the join transaction, so the join's history and later captured audiences meet without a gap;
+- `northstar_muc_groupchat_sequence_heads` reads at most 256 room heads at once;
+- `northstar_muc_groupchat_repair_read` returns at most 256 sequences of one room and only the
+  archived stanzas that were not retracted or moderated;
+- `northstar_muc_groupchat_ledger_reap` deletes at most 5,000 ledger rows older than
+  15 minutes per call.
+
 The [authentication authority design](architecture/auth-authority.zh-TW.md) lists every
 capability that issues or changes authentication material and decides, for each, whether
 it moves to a separate `northstar_auth` login, stays with the runtime, or must consume a

@@ -11,6 +11,7 @@ use uuid::Uuid;
 pub mod addressed_delivery;
 mod conversions;
 mod creation;
+mod groupchat_repair;
 mod invitation_admission;
 mod join_continuity;
 mod lifecycle;

@@ -766,6 +766,14 @@ for capability in northstar_jid_domain northstar_peer_domain_admissible \
   require_manifest_workload "$capability" private \
     "the peer credential proofs must stay private: $capability"
 done
+# Migration 0250: the MUC groupchat sequence capabilities are runtime; the
+# runtime has no privilege on their two tables.
+for capability in northstar_muc_groupchat_sequence_allocate \
+  northstar_muc_groupchat_sequence_observe northstar_muc_groupchat_sequence_heads \
+  northstar_muc_groupchat_repair_read northstar_muc_groupchat_ledger_reap; do
+  require_manifest_workload "$capability" runtime \
+    "the MUC groupchat sequence must stay in the runtime allowlist: $capability"
+done
 # Migration 0246: the report row barriers only the legal hold capabilities
 # call are private; report and appeal filing stays runtime but bearer-bound.
 for capability in northstar_abuse_report_evidence_lock_record northstar_abuse_report_key_share; do

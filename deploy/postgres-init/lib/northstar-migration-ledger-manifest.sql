@@ -259,6 +259,7 @@ INSERT INTO pg_temp.northstar_migration_ledger_manifest(
   (246,'abuse report bearer binding',pg_catalog.decode('16de1c06badc9d2c6c4f3ea9862c4d32956158301c504e86c76b084eb4328e74e7d2bdcfc7450a7f5360911723f95219','hex')),
   (247,'hosted domain fold',pg_catalog.decode('5acaad789e2f31f864d87e1efb9bbdc89fef7aa1f8acdd399c9fb8703a74dfabf7eb64a00297215c85b4d0a4a5ca76f6','hex')),
   (248,'federation peer credentials',pg_catalog.decode('4db41d88ccf71ed7fcae697594e8ca50c172121372ead9bcc335fca007ed8a080ef018138f78a9f3bc7e76c45d50a133','hex')),
-  (249,'federation peer credentials pubsub mix',pg_catalog.decode('c2f6889a27a3709996f60d955095adc6da0b3a0370c81891e68f9bbdb8fe2154cf9129954766ab2a579348d311aecc7d','hex'));
+  (249,'federation peer credentials pubsub mix',pg_catalog.decode('c2f6889a27a3709996f60d955095adc6da0b3a0370c81891e68f9bbdb8fe2154cf9129954766ab2a579348d311aecc7d','hex')),
+  (250,'muc groupchat sequence',pg_catalog.decode('91cb5cc767bface92cc90355612dcad39231d04bb1f512a9a64fb839de46af0834bed450d957bfc0c987d1a329fbd0cc','hex'));
 
 \set northstar_migration_ledger_manifest_is_loaded true

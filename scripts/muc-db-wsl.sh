@@ -223,6 +223,15 @@ cargo test --locked --offline -p northstar-db-it \
   room::peer_credentials::remote_pubsub_pep_and_mix_actors_need_their_peer_credential \
   -- --ignored --nocapture
 cargo test --locked --offline -p northstar-db-it \
+  room::groupchat_sequence::a_lost_groupchat_is_refilled_once_from_the_archive \
+  -- --ignored --nocapture
+cargo test --locked --offline -p northstar-db-it \
+  room::groupchat_sequence::groupchat_sequences_follow_commit_order_and_split_joins \
+  -- --ignored --nocapture
+cargo test --locked --offline -p northstar-db-it \
+  room::groupchat_sequence::groupchat_ledger_reads_are_bounded_and_rows_are_reaped \
+  -- --ignored --nocapture
+cargo test --locked --offline -p northstar-db-it \
   room::muc::locked_room_configuration_is_atomic_restart_safe_and_bounded \
   -- --ignored --nocapture
 cargo test --locked --offline -p northstar-db-it \

@@ -660,6 +660,7 @@ impl Metrics {
             read(&self.cluster_muc_pg_reconciliations_total),
             read(&self.cluster_muc_authority_rejections_total),
         ));
+        crate::cluster_reliability_counters::render(&mut rendered);
         let _ = write!(
             rendered,
             concat!(

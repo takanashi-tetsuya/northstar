@@ -417,6 +417,14 @@ impl MucHost for ServerNode {
         self.cluster.muc_cluster_node_id()
     }
 
+    fn muc_groupchat_cursors(
+        &self,
+    ) -> Option<&northstar_room_core::occupancy::MucGroupchatCursors> {
+        self.cluster
+            .is_enabled()
+            .then_some(self.room.groupchat_cursors.as_ref())
+    }
+
     fn muc_mam_retention_days(&self) -> i64 {
         self.config.muc_mam_retention_days
     }

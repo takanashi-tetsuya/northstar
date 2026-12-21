@@ -4,7 +4,9 @@ use super::*;
 use northstar_room_application::muc_service::LiveAudience;
 
 mod live_audience;
-pub(crate) use live_audience::{live_recipients, publish_live_audience, refresh_live_recipient};
+pub(crate) use live_audience::{
+    admit_sequenced_groupchat, live_recipients, publish_live_audience, refresh_live_recipient,
+};
 
 /// The protocol's generated live stanza and its archive projection are bound
 /// once, before admission. No later caller supplies replacement fanout bytes.
@@ -202,6 +204,10 @@ impl<S: MucSession> MucFanoutPort for MucMessageFanout<'_, S> {
         else {
             return false;
         };
+        if !admit_sequenced_groupchat(self.session.host(), &recipient, self.audience) {
+            // This route already has the sequence (0250); it is not a failure.
+            return true;
+        }
         let delivery = set_to(self.stanza, &recipient.full_jid);
         tracing::debug!(room = self.room_jid, to = %recipient.full_jid, "MUC routing stanza");
         self.session

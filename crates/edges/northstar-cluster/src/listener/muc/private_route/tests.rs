@@ -48,6 +48,7 @@ fn exact_recipient_matches_then_drops_on_nick_reuse() {
     let endpoints = ClusterMucDeliveryEndpoints {
         sessions: Default::default(),
         occupants: Default::default(),
+        groupchat: Default::default(),
     };
     let original = route();
     let payload = envelope(&original);
@@ -89,6 +90,7 @@ fn only_unversioned_envelopes_can_use_the_legacy_nick() {
     let endpoints = ClusterMucDeliveryEndpoints {
         sessions: Default::default(),
         occupants: Default::default(),
+        groupchat: Default::default(),
     };
     let original = route();
     install(&endpoints, &original);

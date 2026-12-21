@@ -3814,6 +3814,17 @@ S97 替 `ARCH-CLU` 與 `ARCH-CLU-DEGRADE` 的宣稱補上單機可重現的證�
 
 本階段之後仍沒有證據的：兩個真實程序在 `durable_direct_only` 下的 Redis 故障與跨程序恢復重播、直訊喚醒迴圈的 1 秒輪詢本身、10 秒 watchdog 由真實故障觸發、NOTIFY 連線中斷，以及 K 的 `EXT-CLUSTER` 全部項目。撤銷 worker 逾時後放棄的 ACK 仍會在鎖釋放後於後端完成；因為撤銷先於 ACK，這是安全的，測試把它固定下來。
 
+### 5.94 S98 盤點：跨節點事件的可靠性與 MUC groupchat 補洞（路線圖 H 第二部分，第 1 片，migration 0250）
+
+S98 開始 `ARCH-CLU-VOLATILE`。盤點（[叢集跨節點事件的可靠性](cluster-reliability.zh-TW.md) 第 2 節）：一般 MUC groupchat 在准入交易內寫入封存並擷取確切受眾，提交後以 fire-and-forget 的 `MucBroadcast` 信封送到各節點，Redis 遺失信封時收件節點沒有任何偵測，房客只能靠重新加入或 MAM 查詢看到；加入的歷史投影與之後擷取受眾的准入在房間授權鎖上排序，但兩者之間沒有可比對的位置。使用者授權由 Claude（雲端工作階段）實作並直接推送 dev。
+
+| WP | 內容 |
+| --- | --- |
+| WP-990 | 新增 `docs/architecture/cluster-reliability.zh-TW.md`：傳輸原語、逐類事件的持久性、遺失時使用者看到什麼與收斂方式；依已決定的分類原則寫出四片設計與決定 D1–D17、不承諾的事與殘留。 |
+| WP-991 | migration 0250 新增 `muc_groupchat_sequences`（每房間一個計數）與 `muc_groupchat_ledger`（序號與封存列 id，不存內容），兩表都不對任何角色開放；五個 runtime capability：`northstar_muc_groupchat_sequence_allocate`（准入交易內分配序號，只接受同一房間、本交易剛寫入、種類為 discussion、retraction 或 moderation 的封存列，並把房間的紀錄修剪到 10,000 列）、`_observe`（加入交易內以 share 鎖讀序號）、`_heads`（一次最多 256 個房間）、`northstar_muc_groupchat_repair_read`（一次最多 256 個序號，只回傳沒被撤回或顯示變更的封存 stanza）與 `northstar_muc_groupchat_ledger_reap`（每次最多刪 5,000 列超過 15 分鐘的紀錄）。Rust：`LiveAudience` 改為帶 `GroupchatSequence` 的結構，兩個 discussion 准入與即時撤回在擷取受眾前分配序號；`MucJoinProjection` 帶加入時的序號；第 2 版信封加上 `groupchat` 欄；`northstar-room-core` 的 `MucGroupchatCursors` 為每個本地房客路由（房間、暱稱、full JID、連線、occupancy epoch）記錄 `delivered_through` 與其上最多 512 個已送序號，即時投遞（本機與 listener）先問游標；加入流程在路由可投遞前登記游標，其他路由在第一個序號時建立；`room-application` 的 `groupchat_repair::repair_round` 清掉不存在的路由、批次讀取房間序號、對連續兩輪落後同一目標的路由讀取一次封存並依序補送（`set_to` 加 XEP-0203 `<delay/>`）；叢集節點的 `muc-groupchat-repair` worker 每 2 秒一輪、每 30 輪清理紀錄，計數器輸出為 `xmpp_cluster_muc_groupchat_{repaired,unrecoverable,duplicates_dropped,gaps_skipped}_total`。db-it 新增 `room::groupchat_sequence` 的 3 個測試：遺失的撤回從封存補送一次並帶 `<delay/>`、遺失的未封存訊息計為不可補送、晚到的即時信封被當成重複丟掉；回滾不留空號、加入等待未提交的分配後才讀到序號；每房間 10,000 列的修剪、讀取的上限（資料庫也拒絕超過 256 個房間）與分批清理。`room::muc_join_continuity` 斷言加入投影帶上序號。角色 CI 證明 runtime 能走完五個 capability、不能直接讀寫兩張表，capability manifest、migration 版本檢查、角色邊界檢查、worker 清冊與 MUC 測試清單同步更新。 |
+
+本片之後，一般 MUC groupchat 的即時扇出遺失時會在幾秒內從封存補送，同一個連線最多收到一次（由節點記憶體內的游標判斷，節點重啟後游標重建）。殘留記在設計文件第 7 節：沒有封存的 groupchat（關閉 logging 的房間）只偵測不補送；跨節點 SM resume 的暫停空窗與沒有經加入流程登記游標的路由在第一個序號之前的遺失不會被偵測；落後超過 15 分鐘的序號讀不到，計為不可補送。
+
 ## 6. 委派與驗收協議
 
 角色：**架構負責人**撰寫 WP 規格、執行全部驗證並審閱差異；**程式修改**由 Antigravity CLI（`agy`）執行，S8–S13 改由 Codex CLI 執行（第 8 點），S14 起回到 agy（第 9 點），S31 的 WP-483 起 agy 額度用盡，再改由 Codex CLI 執行（第 10 點）。

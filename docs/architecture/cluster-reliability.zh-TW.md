@@ -102,10 +102,11 @@
 **做法。**
 
 - 新表 `muc_groupchat_sequences(room_id, last_sequence)` 與事件紀錄 `muc_groupchat_ledger(room_id,
-  sequence, message_id, archived, created_at)`。准入交易在取得房間授權鎖之後、擷取受眾之前呼叫
+  sequence, message_id, created_at)`。准入交易在取得房間授權鎖之後、擷取受眾之前呼叫
   capability 分配下一個序號：序號列的列鎖持有到提交，所以同一房間的序號順序就是提交順序，回滾的交易
   不留下空號。紀錄只存序號與封存列的 id，不存內容；沒有封存的訊息（房間關閉 logging、`no-store`、
-  不合封存條件）也分配序號，紀錄的 `archived` 為 false。
+  不合封存條件）也分配序號，紀錄的 `message_id` 為空。分配函式只接受同一房間、本交易剛寫入的封存列
+  （`xmin` 等於目前交易），所以 runtime 不能把別的訊息掛到序號上。
 - 加入（與 SM resume 的接手）在同一交易內以 `FOR SHARE` 讀序號列，得到加入時的序號 J，與加入的歷史
   投影在同一個交易快照。序號列的鎖保證：J 之前提交的訊息若有擷取到這個房客，序號一定 ≤ J（由加入的
   歷史處理）；J 之後的訊息一定擷取到這個房客。
@@ -118,8 +119,10 @@
   就補洞：以 capability 讀取（房間, 序號區間）的紀錄與封存列，每次最多 256 個序號，依序對該路由投遞
   `set_to` 之後的封存 stanza，加上 XEP-0203 `<delay/>`（`stamp` 為封存時間、`from` 為房間），封鎖
   判斷與即時投遞相同。
-- 沒有封存列（`archived` 為 false、已被保存期刪除、或已被撤回）的序號不補送，計入
-  `muc_groupchat_repair_unrecoverable_total` 並推進游標。
+- 沒有封存列（`message_id` 為空、已被保存期刪除、已被撤回或有顯示變更）的序號不補送，計入
+  `xmpp_cluster_muc_groupchat_unrecoverable_total` 並推進游標。補送與丟掉的重複分別計入
+  `xmpp_cluster_muc_groupchat_repaired_total` 與 `xmpp_cluster_muc_groupchat_duplicates_dropped_total`；
+  游標之上的已送序號超過 512 個時直接跳過空洞並計入 `xmpp_cluster_muc_groupchat_gaps_skipped_total`。
 
 **決定。**
 
@@ -127,13 +130,15 @@
   （兩個持有房間 share 鎖的准入互相等待升級）。鎖順序固定為房間 → 序號列。
 - D2：補送來源只用既有的 MUC 封存，不為沒有封存的訊息另存內容。關閉 logging 的房間是使用者的隱私選擇，
   這類訊息遺失時只能偵測與計數，不補送。
-- D3：被撤回或審核過的訊息不補送原文；撤回本身另有事件（作者撤回在 4.1 的序號裡，審核撤回走持久
-  outbox）。
+- D3：被撤回或審核過的訊息不補送原文。撤回本身也是一則序號：作者撤回與即時處理的審核撤回在准入
+  交易內分配序號，遺失時從封存補送撤回 stanza；走持久 outbox 的管理事件照舊由 outbox 負責。
 - D4：補送的訊息可能晚於後一則到達，所以加 `<delay/>` 讓用戶端依時間排序。
 - D5：事件紀錄保留 15 分鐘，每個房間最多 10,000 列，清理 capability 每次最多刪 5,000 列。補洞讀不到
   的舊序號（紀錄已清理）視為不可補送並推進游標，所以落後超過保留期的路由不會卡住。
-- D6：游標只在記憶體。SM resume 到另一節點時以 resume 交易內的序號作為新路由的起點，暫停期間的訊息
-  照舊由 SM 佇列負責；跨節點 resume 的暫停空窗若遺失即時信封，不會補送（殘留 R2）。
+- D6：游標只在記憶體。只有本節點的加入流程以加入交易內的序號登記游標；其他方式出現的本地路由（例如
+  SM resume 接手的路由）在收到第一個序號時才建立游標，起點是該序號減一。暫停期間的訊息照舊由 SM 佇列
+  負責；跨節點 resume 的暫停空窗與第一個收到的序號之前遺失的信封不會補送（殘留 R2、R6）。登記後
+  30 秒內還沒成為本地路由的游標（加入失敗）會被清掉。
 - D7：補洞每次批次讀取有上限，觸發條件是持續落後，所以一個慢節點不會讓資料庫在每個信封上做讀取。
 
 ### 4.2 名冊推送與訂閱請求：以既有持久狀態做週期性對帳
@@ -233,7 +238,7 @@ full JID 與連線 id（每資源最多 1,000 個）。`presence-liveness` worke
 
 | 片 | 內容 | migration | 階段 | WP | 狀態 |
 | --- | --- | --- | --- | --- | --- |
-| 1 | MUC groupchat 每房間序號、每路由游標、從封存補洞（4.1） | 下一個可用編號 | S98 | WP-991 | 未開始 |
+| 1 | MUC groupchat 每房間序號、每路由游標、從封存補洞（4.1） | 0250 | S98 | WP-991 | 完成 |
 | 2 | 名冊與訂閱請求的週期性對帳（4.2） | 下一個可用編號 | S99 | WP-992 | 未開始 |
 | 3 | MUC 私訊、voice 請求與拒絕邀請的收件人 outbox（4.3） | 下一個可用編號 | S100 | WP-993 | 未開始 |
 | 4 | 幽靈上線以工作階段租約收斂（4.6） | 下一個可用編號 | S101 | WP-994 | 未開始 |
@@ -245,3 +250,4 @@ full JID 與連線 id（每資源最多 1,000 個）。`presence-liveness` worke
 - R3：PubSub bare-JID 通知只送到第一個接受的節點（2.5 的觀察），屬投遞語義，需另行決定。
 - R4：隱私清單推送、chat states、Carbons 的即時副本、directed presence 維持 best-effort（D10、4.4、4.5）。
 - R5：subscribed、unsubscribe、unsubscribed 的 presence 通知遺失時不補送，名冊狀態另經名冊推送收斂（D9）。
+- R6：沒有經本節點加入流程登記游標的本地路由，在它收到第一個序號之前遺失的 groupchat 不會被偵測（D6）。

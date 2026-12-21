@@ -67,6 +67,7 @@ struct State {
     delivery_pending: AtomicBool,
     remote_actor: AtomicBool,
     counters: [AtomicU64; 7],
+    groupchat_cursors: northstar_room_core::occupancy::MucGroupchatCursors,
 }
 
 impl State {
@@ -112,6 +113,7 @@ impl Session {
             delivery_pending: AtomicBool::new(false),
             remote_actor: AtomicBool::new(false),
             counters: std::array::from_fn(|_| AtomicU64::new(0)),
+            groupchat_cursors: Default::default(),
         });
         let service = MucService::new_with_time_sources(
             repository::Repository(Arc::clone(&state)),

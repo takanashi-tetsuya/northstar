@@ -410,8 +410,13 @@ pub(crate) async fn admit_muc_discussion_live(
             .await?;
             stored.context("MUC discussion archive arguments were rejected")?;
         }
-        let audience =
-            live_audience::capture(&mut transaction, message.room_id, &message.authority).await?;
+        let audience = live_audience::capture_sequenced(
+            &mut transaction,
+            message.room_id,
+            &message.authority,
+            archived.then_some(message.id),
+        )
+        .await?;
         return commit_muc_discussion(transaction, request, fresh, audience).await;
     };
     validate_origin_id(origin_id)?;
@@ -453,8 +458,13 @@ pub(crate) async fn admit_muc_discussion_live(
                 .execute(&mut *transaction)
                 .await?;
         }
-        let audience =
-            live_audience::capture(&mut transaction, message.room_id, &message.authority).await?;
+        let audience = live_audience::capture_sequenced(
+            &mut transaction,
+            message.room_id,
+            &message.authority,
+            archived.then_some(message.id),
+        )
+        .await?;
         return commit_muc_discussion(transaction, request, fresh, audience).await;
     }
 
@@ -745,8 +755,13 @@ async fn retract_muc_message_once(
         }
         _ => anyhow::bail!("MUC retraction arguments were rejected"),
     }
-    let audience =
-        live_audience::capture(&mut transaction, mutation.room_id, &mutation.authority).await?;
+    let audience = live_audience::capture_sequenced(
+        &mut transaction,
+        mutation.room_id,
+        &mutation.authority,
+        Some(mutation.action_id),
+    )
+    .await?;
     transaction.commit().await?;
     Ok((MucRetractionOutcome::Applied, audience))
 }

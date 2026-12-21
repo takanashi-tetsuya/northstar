@@ -172,6 +172,7 @@ pub async fn connect_and_multiplex<H: S2sHost>(
     .catch_unwind()
     .await;
     state.federated_caps_connection_closed(connection_id).await;
+    state.peer_connection_closed(connection_id).await;
     let cleanup =
         AssertUnwindSafe(state.federated_muc_connection_closed(target_domain, connection_id))
             .catch_unwind()
@@ -233,6 +234,27 @@ pub async fn connect_and_multiplex_inner<H: S2sHost>(
         bidi: bidi_enabled,
         certificate: mut certificate_session,
     } = authenticate_transport(state, source_domain, target_domain, &disconnect).await?;
+    if bidi_enabled {
+        // XEP-0288 lets the target send stanzas back on this connection, and
+        // they reach the same remote-actor checks as an inbound connection's.
+        // The target was authenticated by its certificate (and SASL EXTERNAL
+        // or Dialback for our side), so the connection holds a peer-domain
+        // credential for the target domain, released with the connection.
+        let domain = prepare_domainpart(target_domain)
+            .context("authenticated outbound S2S domain became invalid")?;
+        state
+            .peer_connection_authenticated(
+                connection_id,
+                crate::host::PeerConnectionKind::S2s,
+                &domain,
+                if external {
+                    crate::host::PeerDomainMethod::SaslExternal
+                } else {
+                    crate::host::PeerDomainMethod::Dialback
+                },
+            )
+            .await;
+    }
 
     let mut sm = crate::sm::StreamManagement::with_budget(
         state.s2s_resumption().replay_budget(target_domain),

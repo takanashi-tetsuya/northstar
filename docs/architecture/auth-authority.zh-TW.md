@@ -817,7 +817,7 @@ runtime 能續期、釋放與清除，但只能延長本節點仍存活的租約
   `ServerNode` 以 `S2sHost`／`ComponentHost` 的新方法提供給 `northstar-s2s`。
 - 簽發時機：入站 S2S 在 `drive_authenticated_inbound` 產生 `connection_id` 之後、讀第一個
   stanza 之前（方法是 `sasl_external` 或 `dialback`）；XEP-0114 在握手驗證之後、回
-  `<handshake/>` 之前；出站元件在握手被確認之後；XEP-0225 在第一次 bind 時簽發、之後的
+  `<handshake/>` 之前；出站元件在握手被確認之後；出站 S2S 協商了 XEP-0288 bidi 時，目標可以在同一條連線送回 stanza，所以在 `authenticate_transport` 之後替目標網域簽發（目標已以憑證驗證，方法記為 `sasl_external` 或 `dialback`），在 `connect_and_multiplex` 的清理釋放（S96 的 CI 發現 MIX 聯邦的回應走這條路）；XEP-0225 在第一次 bind 時簽發、之後的
   bind 加網域、unbind 釋放網域；XEP-0198 S2S 恢復時擁有者保留原本的 `connection_id`，
   租約與憑證都跟著擁有者，不重新簽發（S95 實作時確認恢復不換連線識別，重新簽發沒有
   必要）。對端連線數遠少於 C2S 串流，一律在連線建立時簽發；auth 連線池拒絕或逾時時連線

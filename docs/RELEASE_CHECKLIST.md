@@ -523,6 +523,12 @@ and Docker artifacts and their provenance. They do not repeat source CI.
   which binds abuse report and appeal creation to the reporter's REST bearer,
   drops the two old signatures and makes two report row locks private;
   reconcile exact grants right after it and upgrade every node together.
+- [ ] Apply [migration `0247`](../migrations/0247_hosted_domain_fold.sql),
+  which folds spellings of the hosted domain before deciding that an actor is
+  remote and refuses remote domains that are not in canonical form; grants
+  are unchanged and nodes may be upgraded one at a time. Confirm the database
+  encoding is `UTF8`: in any other encoding every non-ASCII remote domain is
+  refused.
 - [ ] Apply [migration `0207`](../migrations/0207_pep_subscription_fixes.sql),
   which makes a PEP subscription insert take its node's lock; grants are
   unchanged.

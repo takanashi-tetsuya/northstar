@@ -39,6 +39,9 @@ EXPECTED_TESTS = {
     'muc': (
         'room::muc_actor_binding::muc_actors_need_their_own_live_stream_credential',
         'room::muc_actor_binding::muc_changes_need_a_proven_actor_with_the_privilege',
+        'room::hosted_domain_fold::hosted_spellings_need_the_hosted_accounts_own_credential',
+        'room::hosted_domain_fold::remote_actor_branches_all_ask_the_hosted_domain_fold',
+        'room::hosted_domain_fold::listed_domain_code_points_are_unchanged_by_idna',
         'room::muc::locked_room_configuration_is_atomic_restart_safe_and_bounded',
         'room::muc::durable_invitation_admission_is_atomic_under_injected_failures',
         'room::muc::history_identity_and_mutations_are_atomic_under_replay_and_failure',

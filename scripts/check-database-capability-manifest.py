@@ -141,6 +141,7 @@ MIGRATIONS = {
     "0244": ROOT / "migrations/0244_pubsub_pep_actor_stream_binding.sql",
     "0245": ROOT / "migrations/0245_mix_actor_stream_binding.sql",
     "0246": ROOT / "migrations/0246_abuse_report_bearer_binding.sql",
+    "0247": ROOT / "migrations/0247_hosted_domain_fold.sql",
     "0189": ROOT / "migrations/0189_admin_service_message_claim_purge_index.sql",
 }
 
@@ -149,6 +150,9 @@ MIGRATIONS = {
 # well as every newly introduced capability, while the canonical manifest keeps
 # ownership attributed to the migration that first introduced the identity.
 RESECURED_BY_MIGRATION = {
+    # Migration 0247 drops and recreates the 0243 hosted-domain predicate
+    # with the same signature.
+    "0247": {"northstar_jid_is_hosted(text)"},
     "0127": {
         "northstar_sm_claim(bytea,uuid,inet,uuid,text,bool,uuid,int8)",
         "northstar_session_capability_catalog_healthy(text)",
@@ -470,7 +474,7 @@ REPLACEMENT_HARDENING_SUCCESSORS = {
 
 ROW = re.compile(
     r"^\s*\('([^']+\([^']*\))','(runtime|storage|command|auth|private)',"
-    r"'(baseline-0111|0112|0113|0114|0126|0127|0128|0131|0144|0145|0146|0149|0150|0151|0153|0154|0155|0156|0157|0161|0162|0170|0171|0173|0174|0175|0176|0177|0178|0179|0180|0181|0182|0183|0184|0185|0187|0188|0193|0194|0196|0197|0198|0200|0201|0202|0203|0204|0206|0208|0209|0210|0211|0212|0213|0214|0215|0216|0217|0218|0219|0220|0221|0222|0223|0224|0225|0226|0227|0228|0229|0230|0231|0232|0233|0234|0236|0237|0238|0239|0240|0241|0242|0243|0244|0245|0246)'\)[,;]\s*$",
+    r"'(baseline-0111|0112|0113|0114|0126|0127|0128|0131|0144|0145|0146|0149|0150|0151|0153|0154|0155|0156|0157|0161|0162|0170|0171|0173|0174|0175|0176|0177|0178|0179|0180|0181|0182|0183|0184|0185|0187|0188|0193|0194|0196|0197|0198|0200|0201|0202|0203|0204|0206|0208|0209|0210|0211|0212|0213|0214|0215|0216|0217|0218|0219|0220|0221|0222|0223|0224|0225|0226|0227|0228|0229|0230|0231|0232|0233|0234|0236|0237|0238|0239|0240|0241|0242|0243|0244|0245|0246|0247)'\)[,;]\s*$",
     re.MULTILINE,
 )
 RELATION_ROW = re.compile(
@@ -1302,7 +1306,7 @@ by_workload = {
 }
 by_origin = {
     origin: {signature for signature, _, row_origin in rows if row_origin == origin}
-    for origin in ("baseline-0111", "0112", "0113", "0114", "0126", "0127", "0128", "0131", "0144", "0145", "0146", "0149", "0150", "0151", "0153", "0154", "0155", "0156", "0157", "0161", "0162", "0170", "0171", "0173", "0174", "0175", "0176", "0177", "0178", "0179", "0180", "0181", "0182", "0183", "0184", "0185", "0187", "0188", "0193", "0194", "0196", "0197", "0198", "0200", "0201", "0202", "0203", "0204", "0206", "0208", "0209", "0210", "0211", "0212", "0213", "0214", "0215", "0216", "0217", "0218", "0219", "0220", "0221", "0222", "0223", "0224", "0225", "0226", "0227", "0228", "0229", "0230", "0231", "0232", "0233", "0234", "0236", "0237", "0238", "0239", "0240", "0241", "0242", "0243", "0244", "0245", "0246")
+    for origin in ("baseline-0111", "0112", "0113", "0114", "0126", "0127", "0128", "0131", "0144", "0145", "0146", "0149", "0150", "0151", "0153", "0154", "0155", "0156", "0157", "0161", "0162", "0170", "0171", "0173", "0174", "0175", "0176", "0177", "0178", "0179", "0180", "0181", "0182", "0183", "0184", "0185", "0187", "0188", "0193", "0194", "0196", "0197", "0198", "0200", "0201", "0202", "0203", "0204", "0206", "0208", "0209", "0210", "0211", "0212", "0213", "0214", "0215", "0216", "0217", "0218", "0219", "0220", "0221", "0222", "0223", "0224", "0225", "0226", "0227", "0228", "0229", "0230", "0231", "0232", "0233", "0234", "0236", "0237", "0238", "0239", "0240", "0241", "0242", "0243", "0244", "0245", "0246", "0247")
 }
 
 # The table's CHECK constraint is what a live database enforces, so it must
@@ -2643,6 +2647,16 @@ if not ABUSE_REPORT_BEARER_BINDING <= by_workload["runtime"]:
 for retired in ABUSE_REPORT_RETIRED_BY_0246:
     if any(retired in partition for partition in by_workload.values()):
         fail(f"migration 0246 dropped the caller-trusted capability {retired}")
+
+# Migration 0247: the hosted-domain predicate folds spellings of the hosted
+# domain and refuses non-canonical remote domains; its helpers stay private.
+HOSTED_DOMAIN_FOLD = {
+    "northstar_xmpp_domain_code_points()",
+    "northstar_xmpp_domain_canonical(text)",
+}
+require_exact("hosted domain fold", by_origin["0247"], HOSTED_DOMAIN_FOLD)
+if not HOSTED_DOMAIN_FOLD | {"northstar_jid_is_hosted(text)"} <= by_workload["private"]:
+    fail("the hosted-domain predicate and its helpers must stay private")
 
 # Migration 0227: deployment control slice one.  Runtime keeps SELECT on
 # admin_runtime_settings; startup seeding and the REST island-mode route

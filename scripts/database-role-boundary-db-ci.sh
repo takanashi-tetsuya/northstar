@@ -10234,6 +10234,55 @@ DELETE FROM public.users
  WHERE id IN ('00000000-0000-0000-0000-00000000a246','00000000-0000-0000-0000-00000000b246');
 PSQL
 
+# Migration 0247 (hosted-domain fold): the runtime cannot pass a hosted
+# account off as a remote actor by spelling the hosted domain another way.
+# Upper case, a full-width letter, a final dot or ideographic full stop and
+# another localpart case all count as hosted and need a stream credential;
+# an A-label or other non-canonical remote domain is refused outright. A
+# canonical remote actor still needs none. Every probe rolls back.
+hosted_domain_fold_walk_ok=$(psql_as "$runtime_role" "$runtime_password" \
+  --quiet --tuples-only --no-align <<'PSQL'
+BEGIN;
+SELECT pg_catalog.bool_and(public.northstar_muc_actor_authorize(
+         '00000000-0000-4000-8000-00000000247a',variant,NULL) IS FALSE)
+  FROM pg_catalog.unnest(ARRAY[
+         'role-ci-admin@CI.NORTHSTAR.INVALID/x',
+         U&'role-ci-admin@\FF43i.northstar.invalid/x',
+         'role-ci-admin@ci.northstar.invalid./x',
+         U&'role-ci-admin@ci.northstar.invalid\3002/x',
+         'ROLE-CI-ADMIN@ci.northstar.invalid/x',
+         'Role-Ci-Admin@Ci.Northstar.Invalid./x',
+         'role-ci-admin@xn--bcher-kva.invalid/x',
+         'role-ci-admin@ci..northstar.invalid/x']) variant;
+SELECT pg_catalog.bool_and(public.northstar_muc_room_reserve(
+         pg_catalog.gen_random_uuid(),'ci-0247-'||ordinal,NULL,variant,
+         pg_catalog.decode(pg_catalog.repeat('ab',32),'hex'),variant||'/x') IS NOT TRUE)
+  FROM pg_catalog.unnest(ARRAY[
+         'role-ci-admin@CI.NORTHSTAR.INVALID',
+         'role-ci-admin@ci.northstar.invalid.',
+         'ROLE-CI-ADMIN@ci.northstar.invalid']) WITH ORDINALITY AS fixture(variant,ordinal);
+SELECT NOT EXISTS (SELECT 1 FROM public.muc_rooms WHERE localpart LIKE 'ci-0247-%');
+SELECT public.northstar_muc_actor_authorize('00000000-0000-4000-8000-00000000247b',
+         'someone@remote.invalid/x',NULL);
+ROLLBACK;
+PSQL
+)
+[[ "$hosted_domain_fold_walk_ok" == $'t\nt\nt\nt' ]] \
+  || fail "0247 runtime accepted a hosted account under another spelling of the hosted domain: $hosted_domain_fold_walk_ok"
+for hosted_variant in 'role-ci-admin@CI.NORTHSTAR.INVALID' 'role-ci-admin@ci.northstar.invalid.' \
+  'ROLE-CI-ADMIN@ci.northstar.invalid'; do
+  expect_sqlstate "$runtime_role" "$runtime_password" 42501 \
+    "runtime PubSub subscription as hosted variant $hosted_variant without a credential" \
+    "SELECT public.northstar_pubsub_subscribe(pg_catalog.gen_random_uuid(),'$hosted_variant','$hosted_variant','subscribed','ci-0247',10,'ci.northstar.invalid',FALSE,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,pg_catalog.now(),NULL)"
+done
+for hosted_fold_helper in \
+  "public.northstar_xmpp_domain_canonical('remote.invalid')" \
+  "public.northstar_xmpp_domain_code_points()"; do
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime private hosted-domain helper $hosted_fold_helper" \
+    "SELECT $hosted_fold_helper"
+done
+
 # Migration 0234: runtime keeps SELECT on the MIX-PAM operation journal and
 # updates or row-locks it only through eleven pinned capabilities.
 mix_pam_operation_acl_ok=$(control_psql --dbname="$database_name" \

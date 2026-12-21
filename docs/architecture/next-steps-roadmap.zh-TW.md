@@ -82,7 +82,8 @@
   以 migration 0243 讓 C2S 的 MUC 變更要求同一交易內以串流憑證證明的 actor，本機網域改由 migrator 記錄（5.86）。S91
   以 migration 0244 讓 PEP 與 PubSub 的變更要求 actor 自己的串流憑證（5.87）。S92 以 migration 0245
   讓 MIX 頻道、參與者與 MIX-PAM 的變更要求 actor 自己的串流憑證（5.88）。S93 以 migration 0246
-  讓檢舉與申訴的建立要求檢舉者自己的 REST bearer（5.89）。
+  讓檢舉與申訴的建立要求檢舉者自己的 REST bearer（5.89）。S94 以 migration 0247 讓本機網域的判定先折疊大小寫、全形與
+  結尾句點，資料庫看不出是正規形式的遠端網域一律拒絕（5.90）。
 - 語義退出：C1（PubSub/PEP）16 項發現全部關閉（S44 的 8 項、S46 的 8 項），C2（Archive/MAM）15 項
   全部關閉：S45 修正 10 項、C2-12（良性競態）以測試固定並維持現狀，S47 依使用者的產品決策實作其餘 4 項（C2-08、09、10、
   13）。聯邦 MUC MAM 統一格式的對端互通證據留在 K 的 `EXT-FEDERATION`。D 從 room 開始：S48 審計 C3（MUC）與 C4
@@ -96,7 +97,7 @@
   只寫入文件），abuse 與 operations 完成，5.4 的上下文審計全部完成。
 - workspace 測試 4,599 個（S79–S86），其中 862 個是 ignored 測試，需要 PostgreSQL、Redis 或其他專用環境，
   由 CI 的專用腳本執行（其中 723 個在 `northstar-db-it`，包括 6 個不在 CI 執行的按需量測情境）。
-- Cargo.lock 485 個套件；migration 到 `0246`；`cargo audit` 忽略 RUSTSEC-2026-0459（SQLx 的 `libsqlite3-sys` 升到 ≥ 0.39
+- Cargo.lock 485 個套件；migration 到 `0247`；`cargo audit` 忽略 RUSTSEC-2026-0459（SQLx 的 `libsqlite3-sys` 升到 ≥ 0.39
   前保留）、RUSTSEC-2026-0543 與 RUSTSEC-2026-0542（`object_store` 經 chrono／humantime 引入，`cargo deny` 有相同例外）。
 
 ## 3. 已完成的任務（S0–S91）
@@ -162,6 +163,7 @@
 | S91 | C2S PEP 與 PubSub actor 綁定串流憑證（migration 0244）：24 個 PEP 與 PubSub 變更 capability 移除舊簽章、加上尾端的串流憑證參數，PEP 擁有者與本地訂閱者以帳號證明、本機網域的 PubSub actor 以 bare JID 證明，其他網域的 actor 不得帶憑證；0206 以 localpart 綁定訂閱的缺口一併關閉 | 5.87 |
 | S92 | C2S MIX actor 綁定串流憑證（migration 0245）：18 個 MIX 頻道、參與者、撤回與 MIX-PAM 變更 capability 移除舊簽章、加上尾端的串流憑證參數，本機網域的 actor 以 bare JID 證明、以 UUID 指定的參與者以自己的 JID 證明、MIX-PAM 以帳號與 requester 的 bare JID 證明，其他網域的 actor 不得帶憑證；0214 加入不檢查本地帳號、0233 只比對 localpart 的缺口一併關閉 | 5.88 |
 | S93 | 檢舉與申訴建立綁定 REST bearer（migration 0246）：`northstar_abuse_report_create` 與 `northstar_abuse_appeal_create` 移除舊簽章、加上尾端的 bearer 參數，以 0236 的 `northstar_api_session_bind_actor` 證明檢舉者；只被 legal hold 呼叫的兩個檢舉列鎖改為私有；更正 KNOWN_ISSUES 把檢舉列為 C2S 的誤植 | 5.89 |
+| S94 | 本機網域判定折疊網域的寫法（migration 0247）：`northstar_jid_is_hosted` 以 `lower(normalize(…, NFKC))` 並去掉結尾句點後比對本機網域，相同就要求憑證；新的私有 `northstar_xmpp_domain_canonical` 只接受資料庫看得出是 Rust 正規形式（小寫 U-label、NFC、無 A-label、碼位在 idna 保持不變的表內）的遠端網域，其餘回傳 NULL 而被拒 | 5.90 |
 
 ## 4. 待辦總表
 
@@ -393,8 +395,10 @@ S92（5.88）完成 C2S MIX actor 綁定串流憑證（WP-981）：migration 024
 
 S93（5.89）完成檢舉與申訴建立的 bearer 綁定（WP-982）：migration 0246 讓兩個只從 REST 進入的 capability 以 0236 的 `northstar_api_session_bind_actor` 核對檢舉者自己有效的 bearer，沒帶、偽造、別人的或過期的 bearer 都不寫入；兩個只被 legal hold 在 SQL 內呼叫的檢舉列鎖改為私有。認證授權設計第 11 章的五片至此完成，S2S 與元件的 actor 留待後續（11.5）。
 
+S94（5.90）修正本機網域的判定（WP-983）：0243 以字串比對網域，runtime 能把本機帳號寫成大小寫不同、全形或結尾多一個點的網域，讓資料庫當成不需憑證的遠端 actor。migration 0247 先折疊這些寫法再比對，相同就要求憑證；資料庫無法正規化的遠端網域（A-label、大小寫不同的非 ASCII 字母、IDNA 會映射的字元）一律拒絕。
+
 下一步（2026-12-16 範圍調整）：PubSub 核心兩片已完成；事件 outbox 5 張表、`s2s_outbox` 與 `s2s_outbox_enqueue_generation` 由名冊任務處理，
-叢集金鑰部署與節點實例（含歷史表）、`deployment_capacity_*` 4 張與 `admin_runtime_settings` 由治理任務處理；MIX 其餘的表、名冊／presence／封鎖／隱私、abuse／稽核與治理／API 冪等由並行任務處理。評估時列入候選工作：管理員專屬 capability 綁定 REST 管理員的 API session bearer（比照 0174 的 digest 驗證），並以 FOR KEY SHARE 鎖住 actor 列（2026-12-20：表的分權已在 S82 完成，REST 的 bearer 綁定已在 S84–S86 完成，認證材料的發出與 XEP-0133 已在 S87 綁定；下一個候選是以串流憑證綁定 C2S 其他操作與工作器的 actor；S88 完成工作器，S90 完成 C2S 的 MUC，S91 完成 PEP 與 PubSub，S92 完成 MIX，S93 完成檢舉與申訴；S2S 與元件的 actor 見認證授權設計 11.5）。每片最多約
+叢集金鑰部署與節點實例（含歷史表）、`deployment_capacity_*` 4 張與 `admin_runtime_settings` 由治理任務處理；MIX 其餘的表、名冊／presence／封鎖／隱私、abuse／稽核與治理／API 冪等由並行任務處理。評估時列入候選工作：管理員專屬 capability 綁定 REST 管理員的 API session bearer（比照 0174 的 digest 驗證），並以 FOR KEY SHARE 鎖住 actor 列（2026-12-20：表的分權已在 S82 完成，REST 的 bearer 綁定已在 S84–S86 完成，認證材料的發出與 XEP-0133 已在 S87 綁定；下一個候選是以串流憑證綁定 C2S 其他操作與工作器的 actor；S88 完成工作器，S90 完成 C2S 的 MUC，S91 完成 PEP 與 PubSub，S92 完成 MIX，S93 完成檢舉與申訴；S94 修正本機網域的判定；S2S 與元件的 actor 見認證授權設計 11.5）。每片最多約
 10 張表、一個 migration，CI 全綠後才開始下一片。
 
 ### 5.8 H：叢集與投影（`ARCH-CLU`、`ARCH-CLU-DEGRADE`、`ARCH-CLU-VOLATILE`）

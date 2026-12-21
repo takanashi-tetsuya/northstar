@@ -4139,6 +4139,35 @@ if [ "$(grep -c '^CREATE FUNCTION ' "$report_bearer_migration")" -ne 2 ] \
 fi
 echo "migration 0246 binds the report and appeal actors to API session bearers"
 
+# Migration 0247 folds spellings of the hosted domain (case, NFKC, a final
+# dot or ideographic full stop) before deciding that an actor is remote, and
+# refuses remote domains the database cannot see are canonical.
+hosted_fold_migration="migrations/0247_hosted_domain_fold.sql"
+for required_fragment in \
+    'DROP FUNCTION northstar_jid_is_hosted(text);' \
+    "pg_catalog.lower(folded)" \
+    "pg_catalog.normalize(folded, 'NFKC')" \
+    "pg_catalog.normalize(requested_domain, 'NFC')" \
+    "IF NOT northstar_xmpp_domain_canonical(domain) THEN" \
+    "pg_catalog.substr(label, 3, 2) = '--'" \
+    "'ALTER FUNCTION %I.%s SECURITY DEFINER SET search_path TO pg_catalog, %I, pg_temp'" \
+    "'REVOKE ALL ON FUNCTION %I.%s FROM PUBLIC'"
+do
+    if ! grep -Fq -- "$required_fragment" "$hosted_fold_migration"; then
+        echo "migration 0247 is missing: $required_fragment" >&2
+        exit 1
+    fi
+done
+if [ "$(grep -c '^CREATE FUNCTION ' "$hosted_fold_migration")" -ne 3 ] \
+    || [ "$(grep -c '^DROP FUNCTION ' "$hosted_fold_migration")" -ne 1 ] \
+    || grep -q 'RETURN bare = hosted' "$hosted_fold_migration" \
+    || grep -q '^CREATE OR REPLACE FUNCTION ' "$hosted_fold_migration" \
+    || grep -Eiq '^[[:space:]]*GRANT\b' "$hosted_fold_migration"; then
+    echo "migration 0247 must only replace the hosted-domain predicate and add its private helpers" >&2
+    exit 1
+fi
+echo "migration 0247 folds hosted-domain spellings and refuses non-canonical remote domains"
+
 # Versions 0001-0013 form the published 0.1.0 baseline that predates the 0.2.0
 # development line. They are immutable: SQLx will reject changed content in an
 # existing database, and this repository-side manifest catches the same mistake

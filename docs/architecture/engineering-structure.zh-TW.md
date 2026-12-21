@@ -3771,6 +3771,16 @@ S93 是[認證授權設計](auth-authority.zh-TW.md)第 11 章的第 5 片，也
 
 本片之後，只有 SQL 權限的 runtime 不能再以任何帳號的名義建立檢舉或申訴，除非它持有該帳號仍有效的 bearer；第 11 章列出的 C2S 與 REST 使用者操作都已綁定證明。仍未涵蓋：證據的寄件者與內文快照、證據是否屬於被檢舉的 JID 仍由 runtime 從封存 stanza 解析（0208）；將來加入 XEP-0377 時，C2S 入口改用串流憑證；S2S 與元件進來的 actor 仍採信 S2S 層（11.5）。
 
+### 5.90 S94 盤點：本機網域判定折疊網域的寫法（migration 0247）
+
+S94 修正 S90–S92 共用的本機網域判定。盤點：0243–0245 的遠端 actor 分支（MUC 的 `northstar_muc_actor_authorize`、`northstar_muc_room_reserve` 的遠端擁有者、`northstar_cluster_muc_occupancy_join` 的 federated occupancy，0244 的 `northstar_stream_jid_require`、`northstar_pep_subscriber_require`、`northstar_pep_subscription_actor_require`，以及經 `northstar_stream_jid_require` 的 PubSub 與 MIX capability）都以 `northstar_jid_is_hosted` 決定，沒有其他以網域放行遠端 actor 的分支；但 0243 的函式以字串直接比對網域，被入侵的 runtime 能把本機帳號寫成 `victim@EXAMPLE.COM`、全形或結尾多一個點的網域，資料庫當成遠端 actor 而不要求憑證，用這個 JID 以 federated 身分加入開放的 MUC 房間或 MIX 頻道，正規化 JID 的客戶端會看成本人。Rust 端儲存與傳入的網域是 `northstar-xmpp-types` 的 `prepare_domainpart`：IDNA／UTS #46 嚴格模式、小寫 U-label、去掉一個結尾的句點（含 `。`、`．`、`｡`）；S2S、元件、MUC、MIX 的入站路徑都以 `CanonicalJid` 重建 actor，不會把原樣的遠端 JID 傳進資料庫。資料庫沒有 IDNA，無法把 A-label 或大小寫不同的非 ASCII 字母正規化。使用者授權由 Claude（雲端工作階段）實作並直接推送 dev。
+
+| WP | 內容 |
+| --- | --- |
+| WP-983 | migration 0247 以 `DROP FUNCTION` 移除 0243 的 `northstar_jid_is_hosted(text)`，以相同簽章重建：依 RFC 7622 在第一個 `/` 與其前第一個 `@` 切出網域，以 `lower(normalize(網域, NFKC))`、把 `。` 視為句點並去掉一個結尾句點後與本機網域比對，相同就算本機（呼叫端因此要求憑證，且憑證證明的 JID 必須與傳入的完全相同，localpart 大小寫不同也被拒）；不同時，網域必須是資料庫看得出的 Rust 正規形式，否則回傳 NULL，所有呼叫端都把 NULL 當成拒絕。新的私有函式 `northstar_xmpp_domain_canonical` 檢查 NFC、沒有空的 label、第 3–4 字元不是 `--`（排除 A-label）、每個碼位都在 `northstar_xmpp_domain_code_points()` 之內；IP 位址只接受 PostgreSQL 自己的正規文字，IPv6 zone 一律拒絕。碼位表是 Cargo.lock 的 idna 在七種 label 情境中保持不變的碼位，與 Unicode 15.0 取交集（PostgreSQL 16 的正規化表是 15.0，較新的字元資料庫無法正規化，一律拒絕），共 142,386 個碼位、1,272 個區間；IDNA 會映射、忽略或拒絕的字元都不在表內，所以本機網域的任何其他寫法若折疊不回本機網域，也必定被判為非正規而拒絕。資料庫編碼不是 UTF8 時 `normalize()` 不能用，非 ASCII 的網域一律拒絕。對全部碼位做的離線驗證（每個碼位放在 label 中間與 TLD 結尾）：沒有任何非正規輸入通過正規檢查，本機網域的變體沒有一個被判為遠端。db-it 新增 `room::hosted_domain_fold` 三個測試：大小寫、全形、結尾句點與 `。`、軟連字號、A-label、localpart 大小寫等變體都不被當成遠端，且不帶憑證、帶受害者的憑證都無法通過 MUC 授權、`northstar_stream_jid_require` 與兩個 PEP 檢查，也不能以 federated 擁有者保留房間；正規的遠端網域（含 IDN、IPv4、IPv6）照常不帶憑證通過；資料庫中呼叫 `northstar_jid_is_hosted` 的函式正好是上列六個；碼位表的每個碼位都經 `prepare_domainpart` 確認保持不變，idna 升版改變對應時這個測試會失敗。角色 CI 證明 runtime 以這些變體做 MUC 授權、以 federated 擁有者保留房間或訂閱 PubSub 都被拒，正規的遠端 actor 照常通過，兩個私有輔助函式不能執行。 |
+
+本片之後，只有 SQL 權限的 runtime 不能再以本機網域的另一種寫法把本機帳號當成遠端 actor。仍未涵蓋：遠端 actor 本身仍採信 S2S 層（11.5，階段 2 起以對端網域憑證取代）；本機網域的子網域（MUC、PubSub、MIX 服務）仍視為遠端；Unicode 16 以後的字元在 PostgreSQL 升級並重新產生碼位表之前一律拒絕。
+
 ## 6. 委派與驗收協議
 
 角色：**架構負責人**撰寫 WP 規格、執行全部驗證並審閱差異；**程式修改**由 Antigravity CLI（`agy`）執行，S8–S13 改由 Codex CLI 執行（第 8 點），S14 起回到 agy（第 9 點），S31 的 WP-483 起 agy 額度用盡，再改由 Codex CLI 執行（第 10 點）。

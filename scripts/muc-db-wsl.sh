@@ -196,6 +196,15 @@ cargo test --locked --offline -p northstar-db-it \
   room::muc_actor_binding::muc_changes_need_a_proven_actor_with_the_privilege \
   -- --ignored --nocapture
 cargo test --locked --offline -p northstar-db-it \
+  room::hosted_domain_fold::hosted_spellings_need_the_hosted_accounts_own_credential \
+  -- --ignored --nocapture
+cargo test --locked --offline -p northstar-db-it \
+  room::hosted_domain_fold::remote_actor_branches_all_ask_the_hosted_domain_fold \
+  -- --ignored --nocapture
+cargo test --locked --offline -p northstar-db-it \
+  room::hosted_domain_fold::listed_domain_code_points_are_unchanged_by_idna \
+  -- --ignored --nocapture
+cargo test --locked --offline -p northstar-db-it \
   room::muc::locked_room_configuration_is_atomic_restart_safe_and_bounded \
   -- --ignored --nocapture
 cargo test --locked --offline -p northstar-db-it \

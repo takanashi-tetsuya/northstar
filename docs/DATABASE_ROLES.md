@@ -2358,6 +2358,39 @@ What this does not cover: the runtime still parses the archived stanza and check
 the evidence belongs to the reported JID (see `0208`); a later XEP-0377 entry would bind
 the reporter to its stream credential instead.
 
+[Migration `0247`](../migrations/0247_hosted_domain_fold.sql) fixes how the hosted domain
+is recognised, which `0243`–`0245` use to tell hosted actors (who need a stream credential)
+from remote ones (who present none):
+
+- `0243`'s `northstar_jid_is_hosted` compared the domain as a string, so a runtime could
+  write a hosted account as `victim@EXAMPLE.COM`, with a full-width domain or with a final
+  dot, have it taken for a remote actor that needs no credential, and join an open MUC
+  room or MIX channel as a federated occupant that canonicalising clients show as the
+  victim.
+- The predicate is dropped and recreated with the same signature. It splits the JID as
+  RFC 7622 does, folds the domain with `lower(normalize(domain, NFKC))`, reads `U+3002` as
+  a label separator and removes one final separator; a fold equal to the hosted domain is
+  hosted, so the actor needs a credential whose full JID is exactly the one named (another
+  localpart case is refused too).
+- Any other domain must visibly be in the form Rust stores (`prepare_domainpart`: IDNA
+  UTS #46, lower-case U-labels, no final dot). The new private
+  `northstar_xmpp_domain_canonical` accepts NFC, non-empty labels without `--` at
+  positions 3-4 (no A-labels) and only code points listed by the private
+  `northstar_xmpp_domain_code_points()`: those the `idna` crate in `Cargo.lock` keeps
+  unchanged, within Unicode 15.0. IP literals are accepted only in PostgreSQL's canonical
+  text, IPv6 zones not at all. Anything else returns `NULL`, which every caller refuses.
+  In a database that is not `UTF8`, every non-ASCII remote domain is refused.
+- Every branch that admits a remote actor asks this predicate: `northstar_muc_actor_authorize`,
+  the federated owner of `northstar_muc_room_reserve`, the federated occupancy of
+  `northstar_cluster_muc_occupancy_join`, `northstar_stream_jid_require` (PubSub, PEP
+  ownership and every MIX capability) and the two PEP subscription proofs.
+  `room::hosted_domain_fold` checks that list and checks every listed code point against
+  `prepare_domainpart`.
+
+What this does not cover: a remote actor itself is still trusted from the S2S layer
+(design 11.5); subdomains of the hosted domain still count as remote; characters newer
+than Unicode 15.0 are refused until the list is regenerated.
+
 The [authentication authority design](architecture/auth-authority.zh-TW.md) lists every
 capability that issues or changes authentication material and decides, for each, whether
 it moves to a separate `northstar_auth` login, stays with the runtime, or must consume a

@@ -794,6 +794,12 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   migrator, so a hosted account can no longer be passed off as remote. A
   lease renewal no longer waits for a running XEP-0133 command. Reconcile
   exact grants right after the migration and upgrade every node together.
+- Recognise the hosted domain however it is spelled (migration 0247). A
+  hosted account written with an upper-case, full-width or trailing-dot
+  domain was taken for a remote actor and needed no stream credential; such
+  spellings now count as hosted, and a remote domain the database cannot see
+  is in canonical form (an A-label, non-NFC text, characters IDNA rewrites)
+  is refused. Grants are unchanged; the database must use `UTF8`.
 - Bind abuse report and appeal creation to the reporter's REST bearer
   (migration 0246). Both are reached only from REST, but `0236`-`0238` left
   them out, so runtime SQL could file a report or an appeal for any enabled

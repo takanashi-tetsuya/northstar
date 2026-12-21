@@ -409,6 +409,7 @@ S34 後（[工程結構藍圖](engineering-structure.zh-TW.md) 5.30）：`Server
 | S91 資料庫角色分權：C2S PEP 與 PubSub actor 綁定串流憑證（G） | PEP 的擁有者與本地訂閱者、PubSub 的本機 actor 要求自己的串流憑證，其他網域的 actor 不得帶憑證 | migration 0244 移除 24 個舊簽章並以尾端的憑證參數重建，grant reconciliation 授予新簽章，全部節點一起升級（舊節點以舊簽章呼叫會失敗）；MIX 與檢舉建立的 actor 仍由呼叫端傳入 |
 | S92 資料庫角色分權：C2S MIX actor 綁定串流憑證（G） | MIX 的本機 actor、以參與者 UUID 指定的參與者與 MIX-PAM 的帳號要求自己的串流憑證，其他網域的 actor 不得帶憑證 | migration 0245 移除 18 個舊簽章並以尾端的憑證參數重建，grant reconciliation 授予新簽章，全部節點一起升級；檢舉與申訴建立仍採信呼叫端的帳號（S93 改綁 bearer） |
 | S93 資料庫角色分權：檢舉與申訴建立綁定 REST bearer（G） | 檢舉與申訴的建立要求檢舉者自己的 REST bearer，兩個檢舉列鎖不再授予 runtime | migration 0246 移除兩個舊簽章並以尾端的 bearer 參數重建，grant reconciliation 授予新簽章並收回兩個列鎖，全部節點一起升級；證據快照仍由 runtime 從 stanza 解析 |
+| S94 資料庫角色分權：本機網域判定折疊網域的寫法（G） | 大小寫、全形或結尾多一個點的本機網域仍算本機、要求串流憑證，資料庫看不出是正規形式的遠端網域一律拒絕 | migration 0247 以相同簽章重建私有的 `northstar_jid_is_hosted` 並新增兩個私有輔助函式，不需 grant 變更，可滾動升級（Rust 不變）；遠端 actor 本身仍採信 S2S 層 |
 
 與其他計劃的關係：模組化執行計劃的 C1（PubSub）與 C2（MAM）是語義上的重構，在對應上下文搬進新 crate 後於新
 結構中進行；D1 由 S18 與 S30 吸收；R1–R3 不受影響。

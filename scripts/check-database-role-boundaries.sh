@@ -743,6 +743,13 @@ for capability in northstar_mix_participant_require northstar_stream_account_req
   require_manifest_workload "$capability" private \
     "the MIX actor proofs must stay private: $capability"
 done
+# Migration 0247: the hosted-domain fold and its canonical-domain helpers
+# are private; only SQL capabilities ask whether an actor is hosted.
+for capability in northstar_jid_is_hosted northstar_xmpp_domain_canonical \
+  northstar_xmpp_domain_code_points; do
+  require_manifest_workload "$capability" private \
+    "the hosted-domain fold must stay private: $capability"
+done
 # Migration 0246: the report row barriers only the legal hold capabilities
 # call are private; report and appeal filing stays runtime but bearer-bound.
 for capability in northstar_abuse_report_evidence_lock_record northstar_abuse_report_key_share; do

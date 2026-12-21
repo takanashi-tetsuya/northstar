@@ -1768,6 +1768,18 @@ call. Run exact grant reconciliation right after it. An older node calls the
 dropped signatures, so its `POST /api/v1/reports` and appeal requests fail with
 `42883`; upgrade every node together.
 
+[Migration `0247`](../migrations/0247_hosted_domain_fold.sql) changes only the
+private `northstar_jid_is_hosted` and adds two private helpers, so grants and
+Rust are unchanged and nodes may be upgraded one at a time. A hosted account
+written with another spelling of the hosted domain (upper case, full-width,
+a final dot) now needs its own stream credential, and a remote domain that is
+not in the canonical form Rust stores (lower-case U-labels in NFC, no A-label,
+code points that IDNA keeps) is refused: a MUC, PubSub, PEP or MIX change by
+such an actor fails, which Northstar's own federation paths never send. The
+database must use the `UTF8` encoding; in any other encoding every non-ASCII
+remote domain is refused. Characters newer than PostgreSQL's Unicode tables
+(Unicode 15.0) are refused until the code point list is regenerated.
+
 The runtime sends API session bearers to PostgreSQL as statement parameters
 (migrations `0236`–`0238`). PostgreSQL does not log parameters unless statement
 logging is on, but `log_min_duration_statement`,

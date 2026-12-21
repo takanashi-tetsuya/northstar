@@ -465,6 +465,13 @@ XMPP 網域。`migrate_for_domain` 每次啟動以 migrator 連線池寫入（�
 NULL，綁定函式一律拒絕（fail closed）。部署只服務一個網域（`environment.domain`），
 本機的 MIX 與 MUC 服務網域另由各自的函式從這個網域推導。
 
+migration 0247 修正判定：0243 以字串比對網域，`victim@EXAMPLE.COM`、全形或結尾多一個點的
+寫法會被當成遠端。現在網域以 `lower(normalize(…, NFKC))`、`。` 視為句點並去掉一個結尾句點後
+與本機網域比對，相同就算本機（要求憑證，且憑證的 JID 必須完全相同）；不同時，網域必須是
+資料庫看得出的 Rust 正規形式（`prepare_domainpart`：小寫 U-label、NFC、無 A-label、碼位在
+`northstar_xmpp_domain_code_points()` 表內），否則回傳 NULL 而被拒。碼位表與 idna crate 的
+對應由 db-it `room::hosted_domain_fold` 核對。
+
 #### 11.2.2 私有輔助函式
 
 `northstar_stream_credential_actor(presented_credential TEXT)`（私有 definer）回傳憑證證明的

@@ -42,6 +42,12 @@ separate `northstar_auth` database login, the one-time issuance grants the runti
 must consume to create API sessions, FAST tokens and SCRAM upgrades, and the stream
 credential that binds XEP-0133 actors.
 
+The [cluster reliability design](cluster-reliability.zh-TW.md) inventories every
+cross-node event in Redis cluster mode (transport, what PostgreSQL already holds, what
+a lost event looks like and what makes it converge) and records the decided classes:
+durable content and state changes are delivered reliably or repaired, transient state
+stays best-effort with a documented convergence path.
+
 The [resource ownership and bounds review](resource-bounds.zh-TW.md) summarizes
 admission limits, backpressure, release paths, verified test scope and remaining
 gaps across connections, input, outbound queues, stream management and workers.

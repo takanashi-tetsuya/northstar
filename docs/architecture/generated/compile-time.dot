@@ -1144,6 +1144,7 @@ digraph compile_time {
   "northstar-db-it" -> "anyhow";
   "northstar-db-it" -> "axum";
   "northstar-db-it" -> "base64";
+  "northstar-db-it" -> "dashmap";
   "northstar-db-it" -> "futures";
   "northstar-db-it" -> "northstar-abuse-application";
   "northstar-db-it" -> "northstar-abuse-policy";
@@ -1178,6 +1179,7 @@ digraph compile_time {
   "northstar-db-it" -> "northstar-roster-application";
   "northstar-db-it" -> "northstar-roster-core";
   "northstar-db-it" -> "northstar-roster-postgres";
+  "northstar-db-it" -> "northstar-runtime";
   "northstar-db-it" -> "northstar-security";
   "northstar-db-it" -> "northstar-session-application";
   "northstar-db-it" -> "northstar-session-core";
@@ -1199,6 +1201,7 @@ digraph compile_time {
   "northstar-db-it" -> "sqlx";
   "northstar-db-it" -> "tokio";
   "northstar-db-it" -> "tokio-rustls";
+  "northstar-db-it" -> "tokio-util";
   "northstar-db-it" -> "uuid";
   "northstar-db-it" -> "zeroize";
   "northstar-delivery-core" -> "northstar-xmpp-types";

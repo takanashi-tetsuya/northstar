@@ -3226,6 +3226,10 @@
     ],
     [
       "northstar-db-it",
+      "dashmap"
+    ],
+    [
+      "northstar-db-it",
       "futures"
     ],
     [
@@ -3362,6 +3366,10 @@
     ],
     [
       "northstar-db-it",
+      "northstar-runtime"
+    ],
+    [
+      "northstar-db-it",
       "northstar-security"
     ],
     [
@@ -3443,6 +3451,10 @@
     [
       "northstar-db-it",
       "tokio-rustls"
+    ],
+    [
+      "northstar-db-it",
+      "tokio-util"
     ],
     [
       "northstar-db-it",

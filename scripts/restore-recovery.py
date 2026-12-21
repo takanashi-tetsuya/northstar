@@ -480,6 +480,20 @@ def run_pg(args: argparse.Namespace, database: str, sql: str) -> str:
     return result.stdout.strip()
 
 
+def target_workloads(args: argparse.Namespace, target: str) -> list[str]:
+    # Autovacuum workers enter a database even while ALLOW_CONNECTIONS is
+    # false, and a freshly restored database invites them. They are not a
+    # workload, so they neither block nor break the maintenance fence; every
+    # other backend is listed so a refusal says which session it saw.
+    rows = run_pg(args, "postgres",
+                  "SELECT pid::text || ' ' || backend_type || ' ' || "
+                  "coalesce(nullif(application_name, ''), '-') || ' ' || "
+                  "coalesce(state, '-') FROM pg_stat_activity "
+                  f"WHERE datname='{target}' AND backend_type <> 'autovacuum worker' "
+                  "ORDER BY pid")
+    return [row for row in rows.splitlines() if row]
+
+
 class TargetSession:
     def __init__(self, args: argparse.Namespace, database: str) -> None:
         command = ["python3", str(SCRIPT_DIR / "run-postgres.py"),
@@ -750,9 +764,9 @@ def main() -> None:
                 "maintenance connection or target database identity differs")
         require(parts[3] in {"true", "false"} and re.fullmatch(r"-?[0-9]+", parts[4]) is not None,
                 "target database fence catalog is invalid")
-        sessions = run_pg(args, "postgres",
-                          f"SELECT count(*) FROM pg_stat_activity WHERE datname='{target}'")
-        require(sessions == "0", "target database has an active session; stop every workload")
+        sessions = target_workloads(args, target)
+        require(not sessions, "target database has an active session; stop every workload: "
+                + "; ".join(sessions))
         for role in CONNECT_ROLES:
             if role != "northstar_migrator":
                 run_pg(args, "postgres", f"REVOKE CONNECT ON DATABASE {quote} FROM {role}")
@@ -780,9 +794,10 @@ def main() -> None:
             run_pg(args, "postgres", f"ALTER DATABASE {quote} WITH ALLOW_CONNECTIONS false")
             append(evidence.journal, evidence.cutover, "recovery-maintenance-closed",
                    evidence.restore_id)
-            count = run_pg(args, "postgres",
-                           f"SELECT count(*) FROM pg_stat_activity WHERE datname='{target}'")
-            require(count == "1", "unexpected target session after hard-fence reinstatement")
+            sessions = target_workloads(args, target)
+            require(len(sessions) == 1 and sessions[0].split(" ", 1)[0] == current_parts[3],
+                    "unexpected target session after hard-fence reinstatement: "
+                    + "; ".join(sessions))
             lock = session.query(f"SELECT pg_try_advisory_lock({MAINTENANCE_LOCK})")
             require(lock == "t", "another backup or restore holds the target maintenance lock")
             outcome = decide(session, evidence)
@@ -822,9 +837,9 @@ def main() -> None:
                 run_pg(args, "postgres", f"GRANT CONNECT ON DATABASE {quote} TO {role}")
             session.close()
             session = None
-            require(run_pg(args, "postgres",
-                           f"SELECT count(*) FROM pg_stat_activity WHERE datname='{target}'") == "0",
-                    "target maintenance backend did not exit before publication")
+            sessions = target_workloads(args, target)
+            require(not sessions, "target maintenance backend did not exit before publication: "
+                    + "; ".join(sessions))
             run_pg(args, "postgres", f"ALTER DATABASE {quote} WITH ALLOW_CONNECTIONS true")
             published = True
             append(evidence.journal, evidence.cutover, "recovery-complete", outcome)

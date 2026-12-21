@@ -547,7 +547,7 @@ terminate_target_sessions() {
   remaining="$(PGPASSWORD="$bootstrap_password" PGHOST="$socket_dir" \
     PGUSER="$bootstrap_role" PGDATABASE=postgres "$postgres_bin/psql" \
     --no-psqlrc --quiet --tuples-only --no-align --set ON_ERROR_STOP=1 \
-    --command="SELECT count(*) FROM pg_stat_activity WHERE datname='$target'")"
+    --command="SELECT count(*) FROM pg_stat_activity WHERE datname='$target' AND backend_type <> 'autovacuum worker'")"
   [[ "$remaining" == 0 ]] \
     || { echo "sessions of $target outlived their termination" >&2; return 1; }
 }

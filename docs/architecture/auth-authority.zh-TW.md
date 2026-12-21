@@ -646,6 +646,8 @@ S2S 與元件的 actor 本任務不綁定：資料庫仍採信 runtime 說的遠
 連線租約、記錄已驗證的網域，capability 核對遠端 actor 的網域等於憑證的網域；元件比照，
 以元件連線的握手結果發出。
 
+設計見第 12 章（WP-984）：現有的 S2S 與元件連線沒有資料庫租約，改由新的對端租約表承載。
+
 ### 11.6 鎖
 
 0240 的 `bind_actor` 與 `lock_claim` 對租約與憑證列取 `FOR SHARE`，會擋住租約續期的
@@ -729,3 +731,178 @@ XEP-0133 由 `lock_claim` 另外對帳號列取 `FOR UPDATE`，維持不變。�
 
 每片取下一個連續 migration 編號，更新 DATABASE_ROLES、KNOWN_ISSUES 的 `ARCH-DB-ROLE`、
 engineering-structure（新 5.x 小節）、next-steps-roadmap 與 target-architecture 的階段紀錄。
+
+## 12. S2S 與元件的對端網域憑證（WP-984）
+
+狀態：設計（2026-12-21）。接續 11.5，實作分片見 12.9；現況以 DATABASE_ROLES 與 KNOWN_ISSUES
+的 `ARCH-DB-ROLE` 為準。
+
+### 12.1 問題
+
+第 11 章之後，資料庫把 actor 分成兩種：本機網域的 actor 要求自己的串流憑證；其他網域的
+actor（S2S 對端伺服器或 XEP-0114 元件轉來的）不得帶憑證，資料庫只核對它不是本機網域
+（0247 起先折疊網域的寫法）。只有 SQL 權限的 runtime 因此仍能以任何遠端 JID 的名義：
+
+- 以遠端擁有者或管理員的身分改房間（`northstar_muc_actor_authorize` 記錄 `remote` 授權）、
+  以遠端創建者保留房間（`northstar_muc_room_reserve`）、以 federated 房客加入
+  （`northstar_cluster_muc_occupancy_join`）；
+- 以遠端 actor 訂閱、發佈或管理 PubSub 節點，以遠端訂閱者訂閱或取消 PEP，以遠端參與者
+  加入、離開或管理 MIX 頻道（都經 0244 的 `northstar_stream_jid_require` 或兩個 PEP 訂閱
+  證明）。
+
+目標：遠端 actor 的網域必須是本節點一條仍存活的對端連線已驗證過的網域，而這個「已驗證」
+由獨立的 `northstar_auth` 登入記錄，runtime 發不出來。威脅模型與第 1、3 節相同：持有程序
+秘密（auth 連線 URL）的攻擊者仍能簽發；資料庫只證明網域，不證明 localpart 與 resource——
+這是 XMPP 聯邦本身的信任模型，對端伺服器為自己網域的使用者負責。
+
+### 12.2 現況盤點
+
+| 項目 | 現況 |
+| --- | --- |
+| 入站 S2S 驗證 | `northstar-s2s` 的 `authenticate_secure_inbound`：SASL EXTERNAL 成功或 dialback `db:result` 驗證為 valid 後回傳 `InboundAuthentication { domain, .. }`；`drive_authenticated_inbound` 才產生 `connection_id`（`Uuid::new_v4()`） |
+| 一條連線的網域數 | 目前一個：驗證後的非 stanza frame（包括第二個 `db:result`）被丟棄，`from` 網域不是已驗證網域的 stanza 以 `invalid-from` 結束串流；XEP-0288 bidi 只把入站連線也用於往同一網域的出站 |
+| XEP-0198 S2S 恢復 | 新的已驗證連線把傳輸交給暫停中的擁有者，擁有者保留舊的 `connection_id`，範圍（本機、遠端網域、EXTERNAL、bidi）必須相同 |
+| 失效 | 斷線；EXTERNAL 的憑證 session 被撤銷時以 disconnect token 斷線；聯邦政策或孤島模式在每輪檢查時斷線；SM 確認逾時、閒置與恢復視窗到期。dialback 不會重新驗證（XEP-0220 的有效性只到連線結束） |
+| 元件 | XEP-0114 握手驗證後產生 `connection_id` 並登記握手網域；XEP-0225 SASL 成功時沒有網域，bind 才加入 `bound_domains`、unbind 移除；出站元件連線在握手被確認後產生 `connection_id` |
+| 連線登記 | 只在記憶體（`S2sConnectionRegistry`、`ComponentRegistry`）；資料庫沒有 S2S 或元件的連線列。`deployment_session_leases`（0090）是 C2S 的：`user_id NOT NULL`、`full_jid UNIQUE`、沒有節點欄位 |
+| 請求路徑 | 只有 `InboundRouteAuthority::{Federation, Component} { connection_id }` 與已驗證網域隨 stanza 進入 `route_inbound_scoped`；MUC 的 federated 處理器收到兩者，PubSub 的 `route_inbound_iq` 與 PEP 的 `InboundPepRequest` 兩者都沒有，MIX 的 `route_inbound_mix` 只有網域 |
+| 執行節點 | federated 的 MUC、PubSub、PEP 與 MIX 變更都在收到 stanza 的節點、以該節點的連線池執行；叢集匯流排只帶提交後的扇出與投影（與 11.4 相同） |
+
+### 12.3 連線租約
+
+沒有現成的連線租約可以當鍵。比較：
+
+| 做法 | 問題 |
+| --- | --- |
+| 沿用 `deployment_session_leases` | 要放寬 `user_id`、`full_jid` 的約束並讓 C2S 的容量計數、續期與清除都區分種類，改動 C2S 的熱路徑 |
+| 憑證列不掛租約，只有固定期限 | 斷線、節點當機後憑證仍活到期限，且期限長短與連線長短無關 |
+| **新的對端租約表** | 新表與新函式，C2S 不受影響。採用 |
+
+新表（migrator 擁有，任何 workload 都沒有表權限，只能經函式）：
+
+- `federation_peer_leases`：`lease_id UUID PRIMARY KEY`、`connection_id UUID UNIQUE`、
+  `kind`（`s2s`、`component`）、`node_id TEXT`（`ClusterManager.node_id`，1–255 octet）、
+  `credential_digest BYTEA UNIQUE`（32 octet 的 SHA-256）、`lease_until`、`issued_at`、
+  `updated_at`；
+- `federation_peer_domains`：`(lease_id, domain)` 為主鍵、`lease_id` 參照租約並串聯刪除，
+  記錄 `method`（`dialback`、`sasl_external`、`component_handshake`、`component_bind`）與
+  `verified_at`。一條連線可有多個網域：目前入站 S2S 只有一個，但 XEP-0220 的多工與
+  XEP-0225 的多次 bind 都在同一個租約下加列，不必改表。
+
+函式：
+
+| 函式 | workload | 作用 |
+| --- | --- | --- |
+| `northstar_peer_credential_issue(connection, kind, node, domain, method, digest, lease_seconds)` | auth | 建立租約與第一個網域並記錄摘要，回傳 `lease_id`；同一個 `connection_id` 已有存活租約時（XEP-0198 恢復）只換摘要，且 `kind` 與 `node` 必須相同、網域必須已在租約內 |
+| `northstar_peer_credential_add_domain(connection, domain, method)` | auth | 在存活租約下加一個網域（XEP-0225 的後續 bind、將來的 dialback 多工） |
+| `northstar_peer_leases_renew(node, connections uuid[], lease_seconds)` | runtime | 只延長該節點、仍未過期的租約，回傳延長了的連線 |
+| `northstar_peer_credential_release(connection)` | runtime | 刪除租約（網域串聯刪除），斷線時呼叫 |
+| `northstar_peer_domain_release(connection, domain)` | runtime | 刪除一個網域（XEP-0225 unbind） |
+| `northstar_peer_leases_reap(limit)` | runtime | 刪除已過期的租約 |
+
+簽發的網域必須通過 `northstar_jid_is_hosted(網域) IS FALSE`（0247：正規形式且不是本機
+網域），所以本機網域永遠不會出現在對端憑證裡；元件常用的本機子網域（例如
+`gateway.example.com`）不是本機網域本身，可以簽發。`lease_seconds` 與 C2S 的
+`capacity_session_lease_seconds` 同範圍（30–600）。
+
+runtime 能續期、釋放與清除，但只能延長本節點仍存活的租約、只能縮短或結束：續期一條已經
+斷線的連線，憑證原文也已隨連線離開記憶體，只有 SQL 權限的攻擊者拿不到。節點欄位讓一個
+節點的續期不能延長別的節點的連線，節點當機時它的租約在 `lease_seconds` 內到期。
+
+### 12.4 簽發、保存與失效
+
+- Rust 在 `northstar-auth-postgres` 新增 `PeerCredentialAuthority`，與
+  `StreamCredentialAuthority` 共用 `AuthIssuer`（auth 連線池）：產生 64 個英數字元的隨機
+  憑證（`OsRng`），只把 SHA-256 交給資料庫，原文放在 `Zeroizing<String>`；
+  `ServerNode` 以 `S2sHost`／`ComponentHost` 的新方法提供給 `northstar-s2s`。
+- 簽發時機：入站 S2S 在 `drive_authenticated_inbound` 產生 `connection_id` 之後、讀第一個
+  stanza 之前（方法是 `sasl_external` 或 `dialback`）；XEP-0114 在握手驗證之後、回
+  `<handshake/>` 之前；出站元件在握手被確認之後；XEP-0225 在第一次 bind 時簽發、之後的
+  bind 加網域、unbind 釋放網域；XEP-0198 S2S 恢復在新傳輸交給擁有者時，以擁有者的
+  `connection_id` 重新簽發，舊憑證隨摘要更換失效。對端連線數遠少於 C2S 串流，一律在
+  連線建立時簽發；auth 連線池拒絕或逾時時連線照常建立但沒有憑證，第一次需要憑證時再補發，
+  仍失敗就以 `wait`／`resource-constraint` 回覆該請求（與 11.7、11.9 相同）。
+- 保存：每條連線一個 `PeerCredential`（`Arc<Zeroizing<String>>`，`Debug` 只印遮蔽內容、
+  不實作 `Serialize`），放進 `InboundRouteAuthority::{Federation, Component}`；
+  `route_inbound_iq`、`InboundPepRequest` 與 `route_inbound_mix` 改收這個值，使 PubSub、
+  PEP 與 MIX 也拿得到。憑證不離開持有連線的節點（12.2 的執行節點）。
+- 續期：新的關鍵工作器 `federation-peer-leases` 與 C2S 的 `deployment-capacity-session-leases`
+  同一組設定（`capacity_session_heartbeat_seconds`、`capacity_session_lease_seconds`），
+  每輪從兩個連線登記表取本節點的連線續期；沒有被續期的連線關閉（fail closed，與 C2S 相同）。
+  過期租約由同一個工作器以 `northstar_peer_leases_reap` 清除。
+- 失效：入站 S2S 結束時（`drive_authenticated_inbound` 的清理）、元件斷線時釋放租約；
+  unbind 釋放網域；EXTERNAL 憑證撤銷、聯邦政策與孤島模式都經斷線失效；節點當機時租約
+  到期。dialback 的有效性本來就只到連線結束，不需要另外撤銷。
+
+### 12.5 證明與 capability 的改法
+
+私有輔助函式：
+
+- `northstar_peer_credential_domains(presented TEXT)`：格式與 C2S 憑證相同
+  （64 個英數字元），以摘要找存活的租約（`lease_until > clock_timestamp()`），回傳
+  `(lease_id, connection_id, kind, domain)`，對租約與網域列取 `FOR KEY SHARE` 直到交易結束；
+  核對當下再排除 `northstar_jid_is_hosted` 不是 `FALSE` 的網域（migrator 改了本機網域時，
+  舊憑證不會因此證明本機網域）；
+- `northstar_remote_actor_require(actor_jid, presented TEXT)`：actor 必須
+  `northstar_jid_is_hosted(actor) IS FALSE`，且 actor 的網域等於憑證證明的某個網域
+  （兩邊都是正規形式，直接以字串比對），否則以 `42501` 中止；回傳證明的 `connection_id`。
+
+各遠端分支：
+
+| capability | 改法 |
+| --- | --- |
+| `northstar_muc_actor_authorize` | 遠端 actor 要求對端憑證，`remote` 授權列記下證明的 `connection_id`（`actor_connection`） |
+| `northstar_muc_room_reserve`（遠端創建者） | 改為要求同一交易內 `remote` 授權的 bare JID 等於創建者、full JID 等於設定擁有者；Rust 在保留前先為遠端創建者呼叫授權 |
+| `northstar_cluster_muc_occupancy_join`（federated） | 要求 `remote` 授權的 full JID、連線與這筆 occupancy 相同，且 `requested_authenticated_domain` 等於 actor 的網域；Rust 的 federated 加入也先呼叫授權（目前只有本地加入呼叫） |
+| `northstar_stream_jid_require`（14 個 PubSub capability、13 個 MIX capability 與 `northstar_mix_participant_require`） | 遠端分支由「不得帶憑證」改為 `northstar_remote_actor_require` |
+| `northstar_pep_subscriber_require`、`northstar_pep_subscription_actor_require` | 沒有本地帳號的訂閱者改為要求對端憑證證明其網域；擁有者自己的取消仍以串流憑證證明 |
+
+簽章：這些 capability 的遠端分支本來就收同一個憑證參數（目前傳 `NULL`），所以不加參數：
+參數的意義改為「本機 actor 是串流憑證、遠端 actor 是對端網域憑證」。兩種憑證存在不同的
+表，由資料庫的本機網域判定決定查哪一張，串流憑證不能證明遠端 actor，對端憑證也不能證明
+本機 actor。沒有新參數就沒有要 `DROP` 的舊簽章；升級前的節點對遠端 actor 傳 `NULL`，
+一律被拒（fail closed），所以全部節點一起升級。若改成另加 `presented_peer_credential`
+參數，要再一次 `DROP` 重建 MUC、PubSub、PEP 與 MIX 的四十多個 capability，換來的只是
+參數名稱，不採用。
+
+### 12.6 不綁定
+
+- 訊息與 presence 的扇出、遞送、MAM、事件儲存與 S2S outbox：不經上述分支（11.3）；
+- MIX-PAM 的完成與回滾：遠端 MIX 服務對本機帳號 PAM 請求的回覆，由工作器處理，仍採信
+  runtime 的比對；聯邦的 presence 與名冊（0212）不在 `ARCH-DB-ROLE` 的 actor 範圍；
+- stanza 內容（訊息本文、PubSub payload、表單）仍由 runtime 驗證；聯邦政策、允許與封鎖
+  清單、元件設定的 `allowed_domains` 也仍在 runtime，資料庫不知道設定，所以元件能 bind
+  哪些網域（包括本機的服務子網域）仍由 runtime 決定。
+
+### 12.7 鎖與效能
+
+- 證明對租約與網域列取 `FOR KEY SHARE`：續期只改 `lease_until`、`updated_at`，不等待；
+  釋放、重新簽發（換摘要，`UNIQUE` 鍵）、網域釋放都等待正在使用證明的交易。
+- 鎖順序：對端租約 → 網域 → 業務列，排在任何房間、節點或頻道的鎖之前，與 C2S 的租約 →
+  憑證 → 帳號 → 業務列同序；兩者不會在同一個交易內同時出現（一個 actor 只會是其中一種）。
+- 只有 federated 的變更請求多一次以唯一摘要索引的查詢，在同一個交易內、不多一次往返；
+  續期每個節點每輪一個陳述式；簽發每條對端連線一次 auth 連線池往返。
+
+### 12.8 錯誤、升級與測試
+
+- 連線沒有憑證時回對端 `wait`／`resource-constraint`；資料庫拒絕（偽造、過期、已釋放、
+  網域不符）時交易以 `42501` 中止，處理器回 `internal-server-error`（正常連線遇不到）。
+- 升級：新表、新函式與 grant reconciliation；全部節點一起升級（舊節點的遠端變更被拒）。
+- db-it：偽造憑證、別的連線的憑證、憑證沒驗證過的網域、斷線釋放後、租約過期後、
+  元件 unbind 後的網域都被拒；以本機網域簽發被拒、核對時也排除本機網域；XEP-0198 重新
+  簽發後舊憑證失效；正規的遠端 actor 帶自己連線的憑證照常通過。
+- 角色 CI：runtime 只帶遠端 JID（不帶或帶偽造憑證）時 MUC 授權、房間保留、federated
+  加入、PubSub、PEP 與 MIX 的遠端變更都被拒；runtime 不能執行 `auth` 分區的簽發函式、
+  不能讀寫兩張新表；私有輔助函式不能執行。
+
+### 12.9 分片
+
+| 片 | 內容 |
+| --- | --- |
+| 6 | 對端租約與憑證：兩張表、簽發、續期、釋放與清除，Rust 的簽發、保存、續期工作器與清理；MUC 的三個遠端分支 |
+| 7 | PubSub、PEP 與 MIX 的遠端分支：`northstar_stream_jid_require` 與兩個 PEP 訂閱證明改用對端憑證，Rust 把憑證帶進 `route_inbound_iq`、`InboundPepRequest` 與 `route_inbound_mix` |
+
+每片取下一個連續 migration 編號，更新 DATABASE_ROLES、KNOWN_ISSUES 的 `ARCH-DB-ROLE`、
+engineering-structure（新 5.x 小節）、next-steps-roadmap 與 target-architecture 的階段紀錄。
+兩片完成後，`ARCH-DB-ROLE` 的 actor 信任就只剩 12.6 與第 1 節的程序秘密；屆時把路線圖的
+G 標為完成，殘留留在 KNOWN_ISSUES。

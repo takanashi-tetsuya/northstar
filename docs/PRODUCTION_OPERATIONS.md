@@ -1793,6 +1793,13 @@ fails closed there. Each node renews its peer leases every capacity interval
 (worker `federation-peer-leases`); a lease that lapsed is issued again in the
 next round, and requests in between are refused.
 
+[Migration `0249`](../migrations/0249_federation_peer_credentials_pubsub_mix.sql)
+makes remote PubSub, PEP and MIX actors present the same peer-domain
+credential. Grants do not change. Upgrade all nodes together: an older node
+sends no credential for remote actors, so the federated PubSub subscriptions
+and publications, PEP subscriptions and MIX joins, changes and retractions it
+handles are refused.
+
 The runtime sends API session bearers to PostgreSQL as statement parameters
 (migrations `0236`–`0238`). PostgreSQL does not log parameters unless statement
 logging is on, but `log_min_duration_statement`,

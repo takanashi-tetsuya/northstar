@@ -47,7 +47,7 @@ async fn subscribe_request(
             node: &node,
             options: None,
             max_subscriptions: 100,
-            actor_credential: None,
+            actor_credential: crate::support::remote_peer(),
         }))
         .await?
         .outcome)
@@ -69,7 +69,7 @@ async fn patch_request(
             subscriber_jid: &jid,
             expected_subid: &subid,
             patch: &patch,
-            actor_credential: None,
+            actor_credential: crate::support::remote_peer(),
         })
         .await?
         .outcome)
@@ -188,7 +188,7 @@ async fn subscribe_fast_paths_are_decided_under_the_lock() {
             &[("last".to_owned(), "<item id='last'/>".to_owned())],
             false,
             1_000_000,
-            None,
+            crate::support::remote_peer(),
         )
         .await
         .unwrap(),
@@ -232,7 +232,7 @@ async fn subscribe_fast_paths_are_decided_under_the_lock() {
                 &subid,
                 true,
                 &renderer,
-                None,
+                crate::support::remote_peer(),
             )
             .await
         }
@@ -323,7 +323,7 @@ async fn unsubscribe_across_replacement(
                         subscriber_jid: &subscriber,
                         node: &node,
                         requested_subid: RequestedSubId(echo.as_deref()),
-                        actor_credential: None,
+                        actor_credential: crate::support::remote_peer(),
                     },
                 ))
                 .await

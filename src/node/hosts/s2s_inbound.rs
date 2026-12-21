@@ -53,17 +53,21 @@ impl InboundHost for ServerNode {
     async fn federated_mix_iq(
         self: Arc<Self>,
         authenticated_domain: &str,
+        connection_id: Uuid,
         raw: String,
     ) -> Result<bool> {
-        northstar_mix_xmpp::federated_mix_iq(self, authenticated_domain, raw).await
+        let credential = self.federated_mix_peer_credential(connection_id);
+        northstar_mix_xmpp::federated_mix_iq(self, authenticated_domain, credential, raw).await
     }
 
     async fn federated_mix_message(
         self: Arc<Self>,
         authenticated_domain: &str,
+        connection_id: Uuid,
         raw: String,
     ) -> Result<bool> {
-        northstar_mix_xmpp::federated_mix_message(self, authenticated_domain, raw).await
+        let credential = self.federated_mix_peer_credential(connection_id);
+        northstar_mix_xmpp::federated_mix_message(self, authenticated_domain, credential, raw).await
     }
 
     async fn federated_mix_presence(
@@ -265,9 +269,12 @@ impl InboundHost for ServerNode {
         from: &str,
         kind: &str,
         child: Node<'_, '_>,
+        connection_id: Uuid,
     ) -> Result<PubSubReply> {
-        // A remote actor presents no stream credential (migration 0244).
-        northstar_pubsub_xmpp::pubsub::handle_request(self, from, kind, child, None)
+        // A remote actor presents its connection's peer-domain credential
+        // (migration 0249).
+        let credential = self.federated_pubsub_peer_credential(connection_id);
+        northstar_pubsub_xmpp::pubsub::handle_request(self, from, kind, child, credential.as_ref())
             .await
             .map(inbound_pubsub_reply)
     }
@@ -309,6 +316,7 @@ impl InboundHost for ServerNode {
             request.id,
             request.to,
             request.from,
+            self.federated_pubsub_peer_credential(request.connection_id),
         )
         .await
     }
@@ -380,3 +388,28 @@ mod tests;
 
 #[cfg(test)]
 mod processing_policy_tests;
+
+impl ServerNode {
+    /// The peer-domain credential of an inbound S2S or component connection,
+    /// presented for a remote PubSub or PEP actor (migration 0249).
+    fn federated_pubsub_peer_credential(
+        &self,
+        connection_id: Uuid,
+    ) -> Option<northstar_pubsub_core::PubSubActorCredential> {
+        self.auth
+            .peer_credentials
+            .credential(connection_id)
+            .map(northstar_pubsub_core::PubSubActorCredential::new)
+    }
+
+    /// As [`Self::federated_pubsub_peer_credential`], for a remote MIX actor.
+    fn federated_mix_peer_credential(
+        &self,
+        connection_id: Uuid,
+    ) -> Option<northstar_room_application::mix_service::MixActorCredential> {
+        self.auth
+            .peer_credentials
+            .credential(connection_id)
+            .map(northstar_room_application::mix_service::MixActorCredential::new)
+    }
+}

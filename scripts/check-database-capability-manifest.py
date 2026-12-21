@@ -143,6 +143,7 @@ MIGRATIONS = {
     "0246": ROOT / "migrations/0246_abuse_report_bearer_binding.sql",
     "0247": ROOT / "migrations/0247_hosted_domain_fold.sql",
     "0248": ROOT / "migrations/0248_federation_peer_credentials.sql",
+    "0249": ROOT / "migrations/0249_federation_peer_credentials_pubsub_mix.sql",
     "0189": ROOT / "migrations/0189_admin_service_message_claim_purge_index.sql",
 }
 
@@ -160,6 +161,14 @@ RESECURED_BY_MIGRATION = {
         "northstar_muc_actor_authorize(uuid,text,text)",
         "northstar_muc_room_reserve(uuid,text,uuid,text,bytea,text)",
         "northstar_cluster_muc_occupancy_join(uuid,uuid,uuid,int8,int8,text,uuid,text,text,text,bytea,text,text,uuid,int8,uuid,text,text,text,int4)",
+    },
+    # Migration 0249 re-pins the four private PubSub, PEP and MIX actor
+    # proofs whose remote branches now need a peer credential.
+    "0249": {
+        "northstar_stream_jid_require(text,text)",
+        "northstar_mix_participant_require(uuid,uuid,text)",
+        "northstar_pep_subscriber_require(text,uuid,text)",
+        "northstar_pep_subscription_actor_require(uuid,text,text)",
     },
     "0127": {
         "northstar_sm_claim(bytea,uuid,inet,uuid,text,bool,uuid,int8)",

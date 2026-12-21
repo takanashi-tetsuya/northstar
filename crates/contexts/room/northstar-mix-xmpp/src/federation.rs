@@ -97,9 +97,12 @@ pub fn federated_mix_iq_is_mutation(request: &OwnedIq) -> bool {
 /// S2S entry point.  The S2S layer must call this only after authenticating
 /// `authenticated_domain`; the function independently verifies the stanza's
 /// asserted `from` before creating or mutating a remote participant actor.
+/// `peer_credential` is the peer-domain credential of the connection the IQ
+/// arrived on (migration 0249), which PostgreSQL checks against the actor.
 pub async fn federated_mix_iq(
     state: Arc<impl MixHost>,
     authenticated_domain: &str,
+    peer_credential: Option<MixActorCredential>,
     raw: String,
 ) -> Result<bool> {
     if let Some(request) = parse_relay_iq(&raw)? {
@@ -162,6 +165,7 @@ pub async fn federated_mix_iq(
             &request,
             &to_jid,
             actor,
+            peer_credential.as_ref(),
         )
         .await;
     }
@@ -310,9 +314,11 @@ pub async fn federated_mix_iq_relay(
     Ok(false)
 }
 
+/// As [`federated_mix_iq`], for a message to a local channel.
 pub async fn federated_mix_message(
     state: Arc<impl MixHost>,
     authenticated_domain: &str,
+    peer_credential: Option<MixActorCredential>,
     raw: String,
 ) -> Result<bool> {
     let local_mix = local_mix_domain(state.local_domain());
@@ -390,8 +396,15 @@ pub async fn federated_mix_message(
     if to_jid.domainpart() == local_mix {
         let actor_full = authenticated_full_actor(&from, authenticated_domain)?;
         let actor_bare = northstar_xmpp_types::jid::CanonicalJid::parse(&actor_full)?.bare();
-        if let Some(error) =
-            process_channel_message(&state, &actor_bare, &actor_full, &raw, None, None).await?
+        if let Some(error) = process_channel_message(
+            &state,
+            &actor_bare,
+            &actor_full,
+            &raw,
+            None,
+            peer_credential.as_ref(),
+        )
+        .await?
         {
             let _ = state
                 .federation_outbox()

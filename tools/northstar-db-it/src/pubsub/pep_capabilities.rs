@@ -140,7 +140,7 @@ async fn pep_items_follow_the_node_configuration_of_an_enabled_owner() {
     crate::support::assert_refused_in(
         tx,
         sqlx::query_scalar(
-            "SELECT northstar_pep_node_create($1,'kept','open',2,TRUE,'on_sub',TRUE,'{}','{}',NULL)",
+            "SELECT northstar_pep_node_create($1,'kept','open',2,TRUE,'on_sub',TRUE,'{}','{}','RemotePeerFixtureRemotePeerFixtureRemotePeerFixtureRemotePeerFix')",
         )
         .bind(disabled),
     )
@@ -360,7 +360,16 @@ async fn pep_subscriptions_bind_only_the_matching_enabled_account() {
         Some(false)
     );
     assert_eq!(
-        subscribe(tx, owner, "feed", &subscriber_jid, "", None, None).await,
+        subscribe(
+            tx,
+            owner,
+            "feed",
+            &subscriber_jid,
+            "",
+            None,
+            Some(crate::support::remote_peer_secret())
+        )
+        .await,
         None
     );
 
@@ -423,7 +432,16 @@ async fn pep_subscriptions_bind_only_the_matching_enabled_account() {
     .await
     .unwrap();
     assert_eq!(
-        subscribe(tx, owner, "feed", "late@remote.test", "late", None, None).await,
+        subscribe(
+            tx,
+            owner,
+            "feed",
+            "late@remote.test",
+            "late",
+            None,
+            Some(crate::support::remote_peer_secret())
+        )
+        .await,
         Some(false)
     );
     let deleted: Option<bool> =
@@ -479,7 +497,7 @@ async fn pep_roster_cancellation_removes_only_subscriptions_the_roster_no_longer
                 &format!("{contact}/a"),
                 &format!("{node}-sub"),
                 None,
-                None
+                Some(crate::support::remote_peer_secret())
             )
             .await,
             Some(true)
@@ -568,7 +586,7 @@ async fn pep_subscription_insert_waits_for_a_concurrent_insert_into_the_same_nod
             "a@remote.test/r",
             "sub-a",
             None,
-            None
+            Some(crate::support::remote_peer_secret())
         )
         .await,
         Some(true)
@@ -579,7 +597,7 @@ async fn pep_subscription_insert_waits_for_a_concurrent_insert_into_the_same_nod
         .await
         .unwrap();
     let error = sqlx::query_scalar::<_, Option<bool>>(
-        "SELECT northstar_pep_subscription_insert($1,$2,$3,$4,NULL,NULL)",
+        "SELECT northstar_pep_subscription_insert($1,$2,$3,$4,NULL,'RemotePeerFixtureRemotePeerFixtureRemotePeerFixtureRemotePeerFix')",
     )
     .bind(owner)
     .bind("urn:race")

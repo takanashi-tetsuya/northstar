@@ -71,7 +71,14 @@ impl Fixture {
     ) -> Result<IssueMixInvitation> {
         let (outcome, _) = self
             .repository
-            .create_mix_channel(SERVICE, Some(localpart), owner, 100, None, None)
+            .create_mix_channel(
+                SERVICE,
+                Some(localpart),
+                owner,
+                100,
+                None,
+                crate::support::remote_peer(),
+            )
             .await?;
         let CreateChannelOutcome::Created(channel_id) = outcome else {
             anyhow::bail!("fixture channel was not created");
@@ -81,7 +88,7 @@ impl Fixture {
             channel_id: MixChannelId::new(channel_id),
             inviter: MixRealJid::parse(inviter)?,
             invitee: MixRealJid::parse("invitee@remote.test")?,
-            actor_credential: None,
+            actor_credential: crate::support::remote_peer(),
         })
     }
 
@@ -226,7 +233,7 @@ async fn invited_token_is_consumed_once() -> Result<()> {
             }),
             preference: None,
             anonymous_profile: false,
-            actor_credential: None,
+            actor_credential: crate::support::remote_peer(),
         };
         let joined = fixture
             .repository

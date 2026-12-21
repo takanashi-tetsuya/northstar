@@ -301,6 +301,33 @@ pub async fn issue_test_owner_credential(
     issue_test_stream_credential(pool, user_id, &format!("{username}@example.test/test")).await
 }
 
+/// Issue the peer-domain credential of a fresh S2S connection that verified
+/// `domain`, as the authentication login does after dialback (migrations
+/// 0248, 0249); the pool must be the schema owner's.
+#[cfg(any(test, feature = "test-support"))]
+pub async fn issue_test_peer_credential(
+    pool: &PgPool,
+    domain: &str,
+) -> Result<northstar_pubsub_core::PubSubActorCredential> {
+    let credential = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
+    let issued: Option<Uuid> = sqlx::query_scalar(
+        "SELECT northstar_peer_credential_issue($1,'s2s','test',$2,'dialback',
+                pg_catalog.sha256(pg_catalog.convert_to($3,'UTF8')),600)",
+    )
+    .bind(Uuid::new_v4())
+    .bind(domain)
+    .bind(&credential)
+    .fetch_one(pool)
+    .await?;
+    anyhow::ensure!(
+        issued.is_some(),
+        "the test peer credential for {domain} was refused"
+    );
+    Ok(northstar_pubsub_core::PubSubActorCredential::from_secret(
+        credential,
+    ))
+}
+
 #[cfg(any(test, feature = "test-support"))]
 pub async fn purge_pep_node(pool: &PgPool, owner_id: Uuid, node: &str) -> Result<bool> {
     purge_pep_node_with_outbox(pool, owner_id, node, &[]).await

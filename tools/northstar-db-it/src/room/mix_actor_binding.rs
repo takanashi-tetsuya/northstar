@@ -160,7 +160,8 @@ async fn mix_channel_changes_need_a_live_stream_of_the_actor() {
         Some("stored")
     );
 
-    // A remote actor carries no credential; one that presents any is refused.
+    // Since 0249 a remote actor carries its connection's peer-domain
+    // credential; none, or a hosted stream's credential, is refused.
     let remote = Uuid::new_v4();
     refused(
         tx,
@@ -168,10 +169,15 @@ async fn mix_channel_changes_need_a_live_stream_of_the_actor() {
         Some(&credential),
     )
     .await;
+    refused(tx, &create(remote, "someone@remote.test"), None).await;
     assert_eq!(
-        run(tx, &create(remote, "someone@remote.test"), None)
-            .await
-            .as_deref(),
+        run(
+            tx,
+            &create(remote, "someone@remote.test"),
+            Some(crate::support::remote_peer_secret())
+        )
+        .await
+        .as_deref(),
         Some("created")
     );
 

@@ -902,10 +902,10 @@ runtime 能續期、釋放與清除，但只能延長本節點仍存活的租約
 
 | 片 | 內容 |
 | --- | --- |
-| 6 | 對端租約與憑證：兩張表、簽發、續期、釋放與清除，Rust 的簽發、保存、續期工作器與清理；MUC 的三個遠端分支 |
-| 7 | PubSub、PEP 與 MIX 的遠端分支：`northstar_stream_jid_require` 與兩個 PEP 訂閱證明改用對端憑證，Rust 把憑證帶進 `route_inbound_iq`、`InboundPepRequest` 與 `route_inbound_mix` |
+| 6 | 對端租約與憑證：兩張表、簽發、續期、釋放與清除，Rust 的簽發、保存、續期工作器與清理；MUC 的三個遠端分支。S95 以 migration 0248 完成 |
+| 7 | PubSub、PEP 與 MIX 的遠端分支：`northstar_stream_jid_require` 與兩個 PEP 訂閱證明改用對端憑證，Rust 把憑證帶進 `route_inbound_iq`、`InboundPepRequest` 與 `route_inbound_mix`。S96 以 migration 0249 完成，另外改了 `northstar_mix_participant_require`（未知參與者時也接受對端憑證），MIX 的聯邦訊息（遠端參與者的撤回）也帶上憑證 |
 
 每片取下一個連續 migration 編號，更新 DATABASE_ROLES、KNOWN_ISSUES 的 `ARCH-DB-ROLE`、
 engineering-structure（新 5.x 小節）、next-steps-roadmap 與 target-architecture 的階段紀錄。
 兩片完成後，`ARCH-DB-ROLE` 的 actor 信任就只剩 12.6 與第 1 節的程序秘密；屆時把路線圖的
-G 標為完成，殘留留在 KNOWN_ISSUES。
+G 標為完成，殘留留在 KNOWN_ISSUES。S96 之後 G 已標為完成。

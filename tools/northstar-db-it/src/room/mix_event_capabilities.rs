@@ -58,7 +58,7 @@ async fn configure(
         .await
         .unwrap();
     let applied: Option<String> = sqlx::query_scalar(
-        "SELECT northstar_mix_channel_configure($1,$2,'open','visible',FALSE,10,$3,TRUE,FALSE,$4,$5,$6,$7,NULL,NULL,FALSE,NULL)",
+        "SELECT northstar_mix_channel_configure($1,$2,'open','visible',FALSE,10,$3,TRUE,FALSE,$4,$5,$6,$7,NULL,NULL,FALSE,'RemotePeerFixtureRemotePeerFixtureRemotePeerFixtureRemotePeerFix')",
     )
     .bind(channel)
     .bind(owner)
@@ -76,7 +76,7 @@ async fn configure(
 async fn new_channel(connection: &mut PgConnection, owner: &str) -> Uuid {
     let channel = Uuid::new_v4();
     let created: Option<String> =
-        sqlx::query_scalar("SELECT northstar_mix_channel_create($1,$2,$3,$4,TRUE,100,NULL)")
+        sqlx::query_scalar("SELECT northstar_mix_channel_create($1,$2,$3,$4,TRUE,100,'RemotePeerFixtureRemotePeerFixtureRemotePeerFixtureRemotePeerFix')")
             .bind(channel)
             .bind(SERVICE)
             .bind(format!("chan-{}", channel.simple()))
@@ -91,7 +91,7 @@ async fn new_channel(connection: &mut PgConnection, owner: &str) -> Uuid {
 
 async fn join(connection: &mut PgConnection, channel: Uuid, jid: &str, nick: &str) -> Uuid {
     let outcome: Option<String> = sqlx::query_scalar(
-        "SELECT outcome FROM northstar_mix_participant_join($1,$2,$3,'default','allow','block',TRUE,FALSE,$4,NULL)",
+        "SELECT outcome FROM northstar_mix_participant_join($1,$2,$3,'default','allow','block',TRUE,FALSE,$4,'RemotePeerFixtureRemotePeerFixtureRemotePeerFixtureRemotePeerFix')",
     )
     .bind(channel)
     .bind(jid)
@@ -147,7 +147,7 @@ async fn set_nick(
     jid: &str,
     nick: &str,
 ) -> Option<String> {
-    sqlx::query_scalar("SELECT outcome FROM northstar_mix_participant_set_nick($1,$2,$3,NULL)")
+    sqlx::query_scalar("SELECT outcome FROM northstar_mix_participant_set_nick($1,$2,$3,'RemotePeerFixtureRemotePeerFixtureRemotePeerFixtureRemotePeerFix')")
         .bind(channel)
         .bind(jid)
         .bind(nick)
@@ -157,7 +157,7 @@ async fn set_nick(
 }
 
 async fn register(connection: &mut PgConnection, jid: &str, nick: &str) -> Option<String> {
-    sqlx::query_scalar("SELECT northstar_mix_registered_nick_put($1,$2,$3,NULL)")
+    sqlx::query_scalar("SELECT northstar_mix_registered_nick_put($1,$2,$3,'RemotePeerFixtureRemotePeerFixtureRemotePeerFixtureRemotePeerFix')")
         .bind(SERVICE)
         .bind(jid)
         .bind(nick)
@@ -172,7 +172,7 @@ async fn tombstone(
     item: &str,
     actor: &str,
 ) -> Option<bool> {
-    sqlx::query_scalar("SELECT northstar_mix_message_tombstone($1,$2,$3,'<retracted/>',NULL)")
+    sqlx::query_scalar("SELECT northstar_mix_message_tombstone($1,$2,$3,'<retracted/>','RemotePeerFixtureRemotePeerFixtureRemotePeerFixtureRemotePeerFix')")
         .bind(channel)
         .bind(item)
         .bind(actor)
@@ -597,7 +597,7 @@ async fn mix_event_writes_wait_for_the_channel_and_nick_locks() {
         .await
         .unwrap();
     let error = sqlx::query_scalar::<_, Option<String>>(
-        "SELECT outcome FROM northstar_mix_participant_set_nick($1,$2,'Held',NULL)",
+        "SELECT outcome FROM northstar_mix_participant_set_nick($1,$2,'Held','RemotePeerFixtureRemotePeerFixtureRemotePeerFixtureRemotePeerFix')",
     )
     .bind(channel)
     .bind(peer)

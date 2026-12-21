@@ -90,7 +90,7 @@ impl Fixture {
             100,
             &MixPayloads,
             None,
-            None,
+            crate::support::remote_peer(),
         )
         .await
         .unwrap();
@@ -207,7 +207,7 @@ impl Fixture {
             Some(actor),
             &WorkflowRoomEffects,
             &MixPayloads,
-            None,
+            crate::support::remote_peer(),
         )
         .await
     }

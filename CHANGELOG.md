@@ -794,6 +794,11 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   migrator, so a hosted account can no longer be passed off as remote. A
   lease renewal no longer waits for a running XEP-0133 command. Reconcile
   exact grants right after the migration and upgrade every node together.
+- Require the peer-domain credential for remote PubSub, PEP and MIX actors
+  too (migration 0249). A federated PubSub request, PEP subscription, MIX
+  IQ or MIX message now carries the credential of the S2S or component
+  connection it arrived on, and the database proves the remote actor's
+  domain with it. Grants are unchanged; upgrade every node together.
 - Require a peer-domain credential for remote MUC actors (migration 0248).
   After an inbound S2S connection passes dialback or SASL EXTERNAL, or a
   component passes its handshake or binds a domain, the authentication

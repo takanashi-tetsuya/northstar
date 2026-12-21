@@ -411,6 +411,7 @@ S34 後（[工程結構藍圖](engineering-structure.zh-TW.md) 5.30）：`Server
 | S93 資料庫角色分權：檢舉與申訴建立綁定 REST bearer（G） | 檢舉與申訴的建立要求檢舉者自己的 REST bearer，兩個檢舉列鎖不再授予 runtime | migration 0246 移除兩個舊簽章並以尾端的 bearer 參數重建，grant reconciliation 授予新簽章並收回兩個列鎖，全部節點一起升級；證據快照仍由 runtime 從 stanza 解析 |
 | S94 資料庫角色分權：本機網域判定折疊網域的寫法（G） | 大小寫、全形或結尾多一個點的本機網域仍算本機、要求串流憑證，資料庫看不出是正規形式的遠端網域一律拒絕 | migration 0247 以相同簽章重建私有的 `northstar_jid_is_hosted` 並新增兩個私有輔助函式，不需 grant 變更，可滾動升級（Rust 不變）；遠端 actor 本身仍採信 S2S 層 |
 | S95 資料庫角色分權：S2S 與元件的對端網域憑證、MUC 遠端分支（G） | 入站 S2S 連線完成 dialback 或 SASL EXTERNAL、元件完成 XEP-0114 握手或 XEP-0225 bind 後，`northstar_auth` 登入替該連線簽發對端網域憑證（只存摘要，記錄驗證過的網域、連線與節點，斷線、解除 bind 或租約過期即失效）；遠端 MUC actor 的授權、聯邦建房與聯邦 occupancy 都要求這個憑證 | migration 0248 新增兩張表與十個函式並以相同簽章重建三個 MUC 函式，舊節點對遠端 actor 不帶憑證會被拒絕，全部節點一起升級；PubSub、PEP 與 MIX 的遠端分支在 S96 處理 |
+| S96 資料庫角色分權：PubSub、PEP 與 MIX 的遠端分支（G 完成） | 遠端 PubSub、PEP 與 MIX actor 也要出示請求所經連線的對端網域憑證；設計 11.3 與 12.5 列為綁定的 capability 都要求資料庫證明過的 actor | migration 0249 以相同簽章重建四個私有證明函式，不需 grant 變更，舊節點對遠端 actor 不帶憑證會被拒，全部節點一起升級；殘餘（payload 驗證、聯邦政策、不綁定列）記在 `ARCH-DB-ROLE` |
 
 與其他計劃的關係：模組化執行計劃的 C1（PubSub）與 C2（MAM）是語義上的重構，在對應上下文搬進新 crate 後於新
 結構中進行；D1 由 S18 與 S30 吸收；R1–R3 不受影響。

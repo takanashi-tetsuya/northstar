@@ -262,7 +262,7 @@ async fn postgres_mix_graph_is_atomic_fk_safe_resource_exact_and_idempotent() {
             operation: northstar_room_postgres::mix::MixAccessEntryOperation::Publish {
                 reason: Some("must remain disjoint"),
             },
-            actor_credential: None,
+            actor_credential: crate::support::remote_peer(),
         },
         &payloads,
         None,

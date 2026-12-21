@@ -374,9 +374,16 @@ async fn integration_pool(max_connections: u32) -> (String, PgPool) {
 }
 
 async fn create_default_test_node(pool: &PgPool, node: &str, owner: &str) -> PubSubNode {
-    let node_id = match create_node(pool, node, owner, &PubSubNodeConfig::default(), 10, None)
-        .await
-        .unwrap()
+    let node_id = match create_node(
+        pool,
+        node,
+        owner,
+        &PubSubNodeConfig::default(),
+        10,
+        crate::support::remote_peer(),
+    )
+    .await
+    .unwrap()
     {
         CreateNodeOutcome::Created(id) => id,
         other => panic!("unexpected create outcome for {node}: {other:?}"),
@@ -404,7 +411,7 @@ async fn subscribe_for_race(
         None,
         subid,
         &[],
-        None,
+        crate::support::remote_peer(),
     )
     .await
     .unwrap()

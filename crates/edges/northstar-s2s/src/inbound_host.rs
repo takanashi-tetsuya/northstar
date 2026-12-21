@@ -23,6 +23,9 @@ pub struct InboundPepRequest<'a, 'input> {
     pub id: &'a str,
     pub to: &'a str,
     pub from: &'a str,
+    /// The S2S or component connection the request arrived on, whose
+    /// peer-domain credential proves the remote actor (migration 0249).
+    pub connection_id: uuid::Uuid,
 }
 
 /// Narrow bindings supplied by the composition root. Authorization and dispatch order live in
@@ -42,11 +45,13 @@ pub trait InboundHost:
     fn federated_mix_iq(
         self: Arc<Self>,
         authenticated_domain: &str,
+        connection_id: uuid::Uuid,
         raw: String,
     ) -> impl Future<Output = Result<bool>> + Send;
     fn federated_mix_message(
         self: Arc<Self>,
         authenticated_domain: &str,
+        connection_id: uuid::Uuid,
         raw: String,
     ) -> impl Future<Output = Result<bool>> + Send;
     fn federated_mix_presence(
@@ -142,6 +147,7 @@ pub trait InboundHost:
         from: &str,
         kind: &str,
         child: Node<'_, '_>,
+        connection_id: uuid::Uuid,
     ) -> impl Future<Output = Result<PubSubReply>> + Send;
     fn pubsub_disco_info(
         &self,

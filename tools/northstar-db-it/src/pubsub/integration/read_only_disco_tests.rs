@@ -317,9 +317,16 @@ async fn leaf_disco_uses_read_only_snapshot_and_live_subscription_scope() {
         access_model: "whitelist".to_owned(),
         ..Default::default()
     };
-    let node_id = match create_node(&setup_pool, &node_name, &owner, &config, 10, None)
-        .await
-        .unwrap()
+    let node_id = match create_node(
+        &setup_pool,
+        &node_name,
+        &owner,
+        &config,
+        10,
+        crate::support::remote_peer(),
+    )
+    .await
+    .unwrap()
     {
         CreateNodeOutcome::Created(id) => id,
         other => panic!("unexpected node create outcome: {other:?}"),
@@ -561,7 +568,7 @@ async fn leaf_disco_rechecks_configuration_after_stale_node_lookup() {
             &stale.config(),
             &restricted,
             &NoopMutationOutboxRenderer,
-            None,
+            crate::support::remote_peer(),
         )
         .await
         .unwrap(),
@@ -588,7 +595,7 @@ async fn leaf_disco_rechecks_configuration_after_stale_node_lookup() {
             &current.config(),
             &collection,
             &NoopMutationOutboxRenderer,
-            None,
+            crate::support::remote_peer(),
         )
         .await
         .unwrap(),
@@ -613,9 +620,16 @@ async fn collection_disco_sql_gate_matches_parent_policy_on_read_only_pool() {
         node_type: "collection".to_owned(),
         ..Default::default()
     };
-    let parent_id = match create_node(&pool, &parent_name, &owner, &parent_config, 10, None)
-        .await
-        .unwrap()
+    let parent_id = match create_node(
+        &pool,
+        &parent_name,
+        &owner,
+        &parent_config,
+        10,
+        crate::support::remote_peer(),
+    )
+    .await
+    .unwrap()
     {
         CreateNodeOutcome::Created(id) => id,
         other => panic!("unexpected collection create outcome: {other:?}"),
@@ -633,7 +647,7 @@ async fn collection_disco_sql_gate_matches_parent_policy_on_read_only_pool() {
         &owner,
         &restricted_config,
         10,
-        None,
+        crate::support::remote_peer(),
     )
     .await
     .unwrap()
@@ -658,9 +672,15 @@ async fn collection_disco_sql_gate_matches_parent_policy_on_read_only_pool() {
     .unwrap();
     for child in [&restricted, &first] {
         assert_eq!(
-            associate_collection_child(&pool, &parent, child, &owner, None)
-                .await
-                .unwrap(),
+            associate_collection_child(
+                &pool,
+                &parent,
+                child,
+                &owner,
+                crate::support::remote_peer()
+            )
+            .await
+            .unwrap(),
             CollectionUpdateOutcome::Updated
         );
     }
@@ -805,9 +825,16 @@ async fn collection_disco_rechecks_parent_and_edges_after_stale_lookup() {
         node_type: "collection".to_owned(),
         ..Default::default()
     };
-    let parent_id = match create_node(&pool, &parent_name, &owner, &config, 10, None)
-        .await
-        .unwrap()
+    let parent_id = match create_node(
+        &pool,
+        &parent_name,
+        &owner,
+        &config,
+        10,
+        crate::support::remote_peer(),
+    )
+    .await
+    .unwrap()
     {
         CreateNodeOutcome::Created(id) => id,
         other => panic!("unexpected collection create outcome: {other:?}"),
@@ -816,7 +843,7 @@ async fn collection_disco_rechecks_parent_and_edges_after_stale_lookup() {
     let first = create_default_test_node(&pool, &format!("first-{suffix}"), &owner).await;
     let second = create_default_test_node(&pool, &format!("second-{suffix}"), &owner).await;
     assert_eq!(
-        associate_collection_child(&pool, &stale, &first, &owner, None)
+        associate_collection_child(&pool, &stale, &first, &owner, crate::support::remote_peer())
             .await
             .unwrap(),
         CollectionUpdateOutcome::Updated
@@ -848,7 +875,7 @@ async fn collection_disco_rechecks_parent_and_edges_after_stale_lookup() {
             &expected,
             &restricted,
             &NoopMutationOutboxRenderer,
-            None,
+            crate::support::remote_peer(),
         )
         .await
         .unwrap(),
@@ -865,15 +892,27 @@ async fn collection_disco_rechecks_parent_and_edges_after_stale_lookup() {
 
     let current = get_node_by_id(&pool, parent_id).await.unwrap().unwrap();
     assert_eq!(
-        dissociate_collection_child(&pool, &current, &first, &owner, None)
-            .await
-            .unwrap(),
+        dissociate_collection_child(
+            &pool,
+            &current,
+            &first,
+            &owner,
+            crate::support::remote_peer()
+        )
+        .await
+        .unwrap(),
         CollectionUpdateOutcome::Updated
     );
     assert_eq!(
-        associate_collection_child(&pool, &current, &second, &owner, None)
-            .await
-            .unwrap(),
+        associate_collection_child(
+            &pool,
+            &current,
+            &second,
+            &owner,
+            crate::support::remote_peer()
+        )
+        .await
+        .unwrap(),
         CollectionUpdateOutcome::Updated
     );
     assert_eq!(

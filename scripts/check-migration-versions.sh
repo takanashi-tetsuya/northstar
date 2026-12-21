@@ -4200,6 +4200,34 @@ if [ "$(grep -c '^CREATE FUNCTION ' "$peer_credential_migration")" -ne 10 ] \
 fi
 echo "migration 0248 requires a verified peer connection's credential for remote MUC actors"
 
+# Migration 0249 makes the four private PubSub, PEP and MIX actor proofs ask
+# for the peer-domain credential of a remote actor.
+peer_proof_migration="migrations/0249_federation_peer_credentials_pubsub_mix.sql"
+for required_fragment in \
+    'CREATE OR REPLACE FUNCTION northstar_stream_jid_require(' \
+    'CREATE OR REPLACE FUNCTION northstar_mix_participant_require(' \
+    'CREATE OR REPLACE FUNCTION northstar_pep_subscriber_require(' \
+    'CREATE OR REPLACE FUNCTION northstar_pep_subscription_actor_require(' \
+    'ELSIF northstar_remote_actor_connection(requested_actor_jid, presented_credential) IS NULL THEN' \
+    'ELSIF northstar_remote_actor_connection(requested_subscriber_jid, presented_credential) IS NULL THEN' \
+    'SELECT 1 FROM northstar_peer_credential_domains(presented_credential))' \
+    "'ALTER FUNCTION %I.%s SECURITY DEFINER SET search_path TO pg_catalog, %I, pg_temp'" \
+    "'REVOKE ALL ON FUNCTION %I.%s FROM PUBLIC'"
+do
+    if ! grep -Fq -- "$required_fragment" "$peer_proof_migration"; then
+        echo "migration 0249 is missing: $required_fragment" >&2
+        exit 1
+    fi
+done
+if [ "$(grep -c '^CREATE OR REPLACE FUNCTION ' "$peer_proof_migration")" -ne 4 ] \
+    || grep -q '^CREATE FUNCTION \|^CREATE TABLE \|^DROP ' "$peer_proof_migration" \
+    || grep -q 'a remote actor presents no stream credential' "$peer_proof_migration" \
+    || grep -Eiq '^[[:space:]]*GRANT\b' "$peer_proof_migration"; then
+    echo "migration 0249 must only replace the four private PubSub, PEP and MIX actor proofs" >&2
+    exit 1
+fi
+echo "migration 0249 requires a verified peer connection's credential for remote PubSub, PEP and MIX actors"
+
 # Versions 0001-0013 form the published 0.1.0 baseline that predates the 0.2.0
 # development line. They are immutable: SQLx will reject changed content in an
 # existing database, and this repository-side manifest catches the same mistake

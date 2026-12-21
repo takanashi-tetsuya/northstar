@@ -78,9 +78,16 @@ async fn restricted_open_publish_is_denied_by_locked_publish_and_retract() {
         publish_model: "open".to_owned(),
         ..Default::default()
     };
-    let node_id = match create_node(&pool, &node_name, &owner, &config, 10, None)
-        .await
-        .unwrap()
+    let node_id = match create_node(
+        &pool,
+        &node_name,
+        &owner,
+        &config,
+        10,
+        crate::support::remote_peer(),
+    )
+    .await
+    .unwrap()
     {
         CreateNodeOutcome::Created(id) => id,
         other => panic!("unexpected node create outcome: {other:?}"),
@@ -95,7 +102,7 @@ async fn restricted_open_publish_is_denied_by_locked_publish_and_retract() {
             &original_item,
             false,
             1_000_000,
-            None
+            crate::support::remote_peer()
         )
         .await
         .unwrap(),
@@ -111,7 +118,7 @@ async fn restricted_open_publish_is_denied_by_locked_publish_and_retract() {
             &pool,
             node_id,
             &[("watcher@remote.test".to_owned(), "member".to_owned())],
-            None
+            crate::support::remote_peer()
         )
         .await
         .unwrap(),
@@ -120,9 +127,15 @@ async fn restricted_open_publish_is_denied_by_locked_publish_and_retract() {
 
     config.access_model = "whitelist".to_owned();
     assert_eq!(
-        update_node_config_and_graph(&pool, &open_node, &owner, &config, None)
-            .await
-            .unwrap(),
+        update_node_config_and_graph(
+            &pool,
+            &open_node,
+            &owner,
+            &config,
+            crate::support::remote_peer()
+        )
+        .await
+        .unwrap(),
         PubSubConfigOutcome::Updated
     );
     let restricted_node = get_node_by_id(&pool, node_id).await.unwrap().unwrap();
@@ -146,7 +159,7 @@ async fn restricted_open_publish_is_denied_by_locked_publish_and_retract() {
             false,
             1_000_000,
             &renderer,
-            None,
+            crate::support::remote_peer(),
         )
         .await
         .unwrap(),
@@ -160,7 +173,7 @@ async fn restricted_open_publish_is_denied_by_locked_publish_and_retract() {
             &outsider,
             false,
             &renderer,
-            None,
+            crate::support::remote_peer(),
         )
         .await
         .unwrap(),
@@ -190,7 +203,7 @@ async fn restricted_open_publish_is_denied_by_locked_publish_and_retract() {
             &pool,
             node_id,
             &[(outsider.clone(), "member".to_owned())],
-            None
+            crate::support::remote_peer()
         )
         .await
         .unwrap(),
@@ -213,7 +226,7 @@ async fn restricted_open_publish_is_denied_by_locked_publish_and_retract() {
             false,
             1_000_000,
             &renderer,
-            None,
+            crate::support::remote_peer(),
         )
         .await
         .unwrap(),
@@ -235,7 +248,7 @@ async fn restricted_open_publish_is_denied_by_locked_publish_and_retract() {
             &["original".to_owned()],
             &outsider,
             false,
-            None
+            crate::support::remote_peer()
         )
         .await
         .unwrap(),
@@ -260,7 +273,7 @@ async fn publish_rechecks_access_model_after_concurrent_config_change() {
         &owner,
         &config,
         10,
-        None,
+        crate::support::remote_peer(),
     )
     .await
     .unwrap()
@@ -336,7 +349,7 @@ async fn publish_rechecks_access_model_after_concurrent_config_change() {
                 false,
                 1_000_000,
                 &renderer,
-                None,
+                crate::support::remote_peer(),
             )
             .await
         }
@@ -415,7 +428,7 @@ async fn concurrent_config_updates_use_a_locked_expected_snapshot() {
                 &first_expected,
                 &first_config,
                 &*first_renderer,
-                None,
+                crate::support::remote_peer(),
             )
             .await
         }
@@ -442,7 +455,7 @@ async fn concurrent_config_updates_use_a_locked_expected_snapshot() {
                 &second_expected,
                 &second_config,
                 &NoopMutationOutboxRenderer,
-                None,
+                crate::support::remote_peer(),
             )
             .await
         }
@@ -545,7 +558,7 @@ async fn prohibited_affiliation_wins_atomically_over_owner_subscription_batch() 
                     None,
                     None,
                     &*affiliation_renderer,
-                    None,
+                    crate::support::remote_peer(),
                 )
                 .await
             }
@@ -570,7 +583,7 @@ async fn prohibited_affiliation_wins_atomically_over_owner_subscription_batch() 
                     &[(batch_full, "subscribed".to_owned(), None)],
                     None,
                     &NoopMutationOutboxRenderer,
-                    None,
+                    crate::support::remote_peer(),
                 )
                 .await
             }
@@ -637,7 +650,7 @@ async fn prohibited_affiliation_wins_atomically_over_owner_subscription_batch() 
                 false,
                 1_000_000,
                 &publish_renderer,
-                None,
+                crate::support::remote_peer(),
             )
             .await
             .unwrap(),
@@ -697,7 +710,7 @@ async fn removing_a_whitelisted_member_ends_its_subscriptions() {
             &node.config(),
             &whitelist,
             &NoopMutationOutboxRenderer,
-            None,
+            crate::support::remote_peer(),
         )
         .await
         .unwrap(),
@@ -712,7 +725,7 @@ async fn removing_a_whitelisted_member_ends_its_subscriptions() {
         None,
         None,
         &NoopMutationOutboxRenderer,
-        None,
+        crate::support::remote_peer(),
     )
     .await
     .unwrap();
@@ -726,7 +739,7 @@ async fn removing_a_whitelisted_member_ends_its_subscriptions() {
         None,
         None,
         &NoopMutationOutboxRenderer,
-        None,
+        crate::support::remote_peer(),
     )
     .await
     .unwrap();
@@ -757,7 +770,7 @@ async fn closing_an_open_node_to_a_whitelist_ends_outside_subscriptions() {
         None,
         None,
         &NoopMutationOutboxRenderer,
-        None,
+        crate::support::remote_peer(),
     )
     .await
     .unwrap();
@@ -774,7 +787,7 @@ async fn closing_an_open_node_to_a_whitelist_ends_outside_subscriptions() {
             &node.config(),
             &whitelist,
             &PubSubEventRenderer::new("example.test"),
-            None,
+            crate::support::remote_peer(),
         )
         .await
         .unwrap(),
@@ -817,9 +830,16 @@ async fn open_node_publishers_cannot_use_up_the_creator_storage_quota() {
     let mut nodes = Vec::new();
     for name in ["open", "own"] {
         let node_name = format!("quota-{name}-{}", Uuid::new_v4().simple());
-        let node_id = match create_node(&pool, &node_name, &owner, &config, 10, None)
-            .await
-            .unwrap()
+        let node_id = match create_node(
+            &pool,
+            &node_name,
+            &owner,
+            &config,
+            10,
+            crate::support::remote_peer(),
+        )
+        .await
+        .unwrap()
         {
             CreateNodeOutcome::Created(id) => id,
             other => panic!("unexpected node create outcome: {other:?}"),
@@ -843,7 +863,7 @@ async fn open_node_publishers_cannot_use_up_the_creator_storage_quota() {
                 &item(&format!("s{n}")),
                 false,
                 quota,
-                None
+                crate::support::remote_peer()
             )
             .await
             .unwrap(),
@@ -851,32 +871,64 @@ async fn open_node_publishers_cannot_use_up_the_creator_storage_quota() {
         );
     }
     assert_eq!(
-        publish_items(&pool, &nodes[0], &stranger, &item("s2"), false, quota, None)
-            .await
-            .unwrap(),
+        publish_items(
+            &pool,
+            &nodes[0],
+            &stranger,
+            &item("s2"),
+            false,
+            quota,
+            crate::support::remote_peer()
+        )
+        .await
+        .unwrap(),
         PublishItemsOutcome::QuotaExceeded
     );
     // The creator can still publish to either node, up to the quota for
     // their own items.
     for (node, id) in [(&nodes[1], "o0"), (&nodes[0], "o1")] {
         assert_eq!(
-            publish_items(&pool, node, &owner, &item(id), false, quota, None)
-                .await
-                .unwrap(),
+            publish_items(
+                &pool,
+                node,
+                &owner,
+                &item(id),
+                false,
+                quota,
+                crate::support::remote_peer()
+            )
+            .await
+            .unwrap(),
             PublishItemsOutcome::Published
         );
     }
     assert_eq!(
-        publish_items(&pool, &nodes[1], &owner, &item("o2"), false, quota, None)
-            .await
-            .unwrap(),
+        publish_items(
+            &pool,
+            &nodes[1],
+            &owner,
+            &item("o2"),
+            false,
+            quota,
+            crate::support::remote_peer()
+        )
+        .await
+        .unwrap(),
         PublishItemsOutcome::QuotaExceeded
     );
     // The stranger stays refused while the total is over the quota.
     assert_eq!(
-        publish_items(&pool, &nodes[1], &stranger, &item("s3"), false, quota, None)
-            .await
-            .unwrap(),
+        publish_items(
+            &pool,
+            &nodes[1],
+            &stranger,
+            &item("s3"),
+            false,
+            quota,
+            crate::support::remote_peer()
+        )
+        .await
+        .unwrap(),
         PublishItemsOutcome::QuotaExceeded
     );
 }

@@ -70,7 +70,7 @@ impl Fixture {
             100,
             &MixPayloads,
             None,
-            None,
+            crate::support::remote_peer(),
         )
         .await?;
         let CreateChannelOutcome::Created(channel) = outcome else {
@@ -88,7 +88,7 @@ impl Fixture {
                 invitation: None,
                 preference: None,
                 anonymous_profile: false,
-                actor_credential: None,
+                actor_credential: crate::support::remote_peer(),
             },
             &MixPayloads,
             None,
@@ -198,7 +198,7 @@ impl PendingWrite {
                 self.live_jid,
                 &WorkflowRoomEffects,
                 &MixPayloads,
-                None,
+                crate::support::remote_peer(),
             )
             .await?;
             match admission.outcome {

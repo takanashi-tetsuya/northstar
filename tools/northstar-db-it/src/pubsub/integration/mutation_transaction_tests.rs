@@ -123,7 +123,7 @@ async fn mutation_authority_and_stale_preconditions_are_checked_in_transaction()
         &owner,
         &PubSubNodeConfig::default(),
         10,
-        None,
+        crate::support::remote_peer(),
     )
     .await
     .unwrap()
@@ -142,7 +142,7 @@ async fn mutation_authority_and_stale_preconditions_are_checked_in_transaction()
             true,
             1_000_000,
             &renderer,
-            None,
+            crate::support::remote_peer(),
         )
         .await
         .unwrap(),
@@ -158,7 +158,7 @@ async fn mutation_authority_and_stale_preconditions_are_checked_in_transaction()
             None,
             None,
             &[],
-            None,
+            crate::support::remote_peer(),
         )
         .await
         .unwrap(),
@@ -176,7 +176,7 @@ async fn mutation_authority_and_stale_preconditions_are_checked_in_transaction()
             false,
             1_000_000,
             &renderer,
-            None,
+            crate::support::remote_peer(),
         )
         .await
         .unwrap(),
@@ -190,9 +190,15 @@ async fn mutation_authority_and_stale_preconditions_are_checked_in_transaction()
     changed_config.persist_items = false;
     changed_config.deliver_payloads = false;
     assert_eq!(
-        update_node_config_and_graph(&pool, &stale_node, &owner, &changed_config, None,)
-            .await
-            .unwrap(),
+        update_node_config_and_graph(
+            &pool,
+            &stale_node,
+            &owner,
+            &changed_config,
+            crate::support::remote_peer(),
+        )
+        .await
+        .unwrap(),
         PubSubConfigOutcome::Updated
     );
     assert_eq!(
@@ -207,7 +213,7 @@ async fn mutation_authority_and_stale_preconditions_are_checked_in_transaction()
             false,
             1_000_000,
             &renderer,
-            None,
+            crate::support::remote_peer(),
         )
         .await
         .unwrap(),
@@ -223,7 +229,7 @@ async fn mutation_authority_and_stale_preconditions_are_checked_in_transaction()
             &[(subscriber.clone(), "subscribed".to_owned(), None)],
             None,
             &[],
-            None,
+            crate::support::remote_peer(),
         )
         .await
         .unwrap(),
@@ -238,16 +244,22 @@ async fn mutation_authority_and_stale_preconditions_are_checked_in_transaction()
             None,
             None,
             &[],
-            None,
+            crate::support::remote_peer(),
         )
         .await
         .unwrap(),
         SetAffiliationsOutcome::Forbidden
     );
     assert_eq!(
-        purge_node_as_owner_with_outbox(&pool, node_id, &intruder, &renderer, None)
-            .await
-            .unwrap(),
+        purge_node_as_owner_with_outbox(
+            &pool,
+            node_id,
+            &intruder,
+            &renderer,
+            crate::support::remote_peer()
+        )
+        .await
+        .unwrap(),
         OwnerMutationOutcome::Forbidden
     );
 
@@ -267,7 +279,7 @@ async fn mutation_authority_and_stale_preconditions_are_checked_in_transaction()
             &pending.subid,
             true,
             &[],
-            None,
+            crate::support::remote_peer(),
         )
         .await
         .unwrap(),
@@ -282,7 +294,7 @@ async fn mutation_authority_and_stale_preconditions_are_checked_in_transaction()
             "stale-subid",
             true,
             &[],
-            None,
+            crate::support::remote_peer(),
         )
         .await
         .unwrap(),
@@ -297,7 +309,7 @@ async fn mutation_authority_and_stale_preconditions_are_checked_in_transaction()
             &pending.subid,
             true,
             &[],
-            None,
+            crate::support::remote_peer(),
         )
         .await
         .unwrap(),
@@ -307,7 +319,12 @@ async fn mutation_authority_and_stale_preconditions_are_checked_in_transaction()
     let current = get_node_by_id(&pool, node_id).await.unwrap().unwrap();
     assert_eq!(
         delete_node_as_owner_with_redirect_and_outbox(
-            &pool, current.id, &intruder, None, &renderer, None,
+            &pool,
+            current.id,
+            &intruder,
+            None,
+            &renderer,
+            crate::support::remote_peer(),
         )
         .await
         .unwrap(),
@@ -315,7 +332,12 @@ async fn mutation_authority_and_stale_preconditions_are_checked_in_transaction()
     );
     assert_eq!(
         delete_node_as_owner_with_redirect_and_outbox(
-            &pool, current.id, &owner, None, &renderer, None,
+            &pool,
+            current.id,
+            &owner,
+            None,
+            &renderer,
+            crate::support::remote_peer(),
         )
         .await
         .unwrap(),

@@ -74,6 +74,7 @@ async fn subscribe(
     jid: &str,
     local: Option<&PubSubAccount>,
     max_subscriptions: i64,
+    peer: Option<&northstar_pubsub_core::PubSubActorCredential>,
 ) -> PepSubscribeOutcome {
     let subid = Uuid::new_v4().to_string();
     service
@@ -83,6 +84,7 @@ async fn subscribe(
                 actor: PepSubscriptionActor {
                     jid,
                     local_account: local,
+                    peer_credential: peer,
                 },
                 node,
                 subscriber_jid: jid,
@@ -159,8 +161,11 @@ async fn a_recreated_local_account_inherits_no_explicit_subscription() {
     let remote = format!("friend-{suffix}@remote.test");
 
     let first = account(&pool, &username).await;
-    let first_subid = subid(subscribe(&service, &owner, &node, &jid, Some(&first), 10).await);
-    let remote_subid = subid(subscribe(&service, &owner, &node, &remote, None, 10).await);
+    let first_subid = subid(subscribe(&service, &owner, &node, &jid, Some(&first), 10, None).await);
+    // A remote subscriber is proven by its connection's peer credential (0249).
+    let peer = crate::support::peer_pubsub_credential(&pool, "remote.test").await;
+    let remote_subid =
+        subid(subscribe(&service, &owner, &node, &remote, None, 10, Some(&peer)).await);
     assert_eq!(
         binding(&pool, owner.id, &node, &jid).await,
         Some(Some(first.id))
@@ -186,7 +191,8 @@ async fn a_recreated_local_account_inherits_no_explicit_subscription() {
     assert!(available_nodes(&service, &format!("{jid}/phone"))
         .await
         .is_empty());
-    let second_subid = subid(subscribe(&service, &owner, &node, &jid, Some(&second), 10).await);
+    let second_subid =
+        subid(subscribe(&service, &owner, &node, &jid, Some(&second), 10, None).await);
     assert_ne!(second_subid, first_subid);
     assert_eq!(
         binding(&pool, owner.id, &node, &jid).await,
@@ -262,7 +268,7 @@ async fn rows_from_before_the_binding_count_only_for_the_account_that_made_them(
     );
 
     assert_eq!(
-        subid(subscribe(&service, &owner, &node, &kept_jid, Some(&kept), 10).await),
+        subid(subscribe(&service, &owner, &node, &kept_jid, Some(&kept), 10, None).await),
         format!("kept-{suffix}")
     );
     assert_eq!(
@@ -270,7 +276,8 @@ async fn rows_from_before_the_binding_count_only_for_the_account_that_made_them(
         Some(Some(kept.id))
     );
 
-    let replaced = subid(subscribe(&service, &owner, &node, &fresh_jid, Some(&fresh), 1).await);
+    let replaced =
+        subid(subscribe(&service, &owner, &node, &fresh_jid, Some(&fresh), 1, None).await);
     assert_ne!(replaced, format!("stale-0-{suffix}"));
     assert_eq!(
         binding(&pool, owner.id, &node, &fresh_jid).await,

@@ -376,7 +376,7 @@ async fn subscribe(
         Some(&options),
         subid,
         &NoopMutationOutboxRenderer,
-        None,
+        crate::support::remote_peer(),
     )
     .await
 }

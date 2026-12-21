@@ -29,7 +29,7 @@ async fn create_fixture() -> (PgPool, Uuid) {
         100,
         &northstar_room_application::mix_service::MixPayloads,
         None,
-        None,
+        crate::support::remote_peer(),
     )
     .await
     .unwrap();
@@ -228,7 +228,7 @@ async fn mix_mam_count_pruning_uses_storage_uuid_for_timestamp_ties() {
     .unwrap();
     let mut tx = pool.begin().await.unwrap();
     sqlx::query(
-        "SELECT outcome FROM northstar_mix_participant_join($1,$2,'pruner','default','allow','block',TRUE,FALSE,ARRAY[]::text[],NULL)",
+        "SELECT outcome FROM northstar_mix_participant_join($1,$2,'pruner','default','allow','block',TRUE,FALSE,ARRAY[]::text[],'RemotePeerFixtureRemotePeerFixtureRemotePeerFixtureRemotePeerFix')",
     )
     .bind(channel)
     .bind(&owner)

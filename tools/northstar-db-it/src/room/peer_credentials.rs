@@ -412,3 +412,130 @@ async fn a_federated_room_needs_its_creators_peer_credential() {
     assert!(created);
     pool.close().await;
 }
+
+/// Whether a private actor proof accepts `actor` with `credential`; it
+/// raises 42501 otherwise.
+async fn proof_accepts(
+    pool: &PgPool,
+    sql: &'static str,
+    actor: &str,
+    credential: Option<&str>,
+) -> bool {
+    let mut tx = pool.begin().await.unwrap();
+    let result = sqlx::query(sql)
+        .bind(actor)
+        .bind(credential)
+        .execute(&mut *tx)
+        .await;
+    tx.rollback().await.unwrap();
+    match result {
+        Ok(_) => true,
+        Err(sqlx::Error::Database(error)) if error.code().as_deref() == Some("42501") => false,
+        Err(error) => panic!("unexpected proof error for {actor}: {error}"),
+    }
+}
+
+/// The proofs every PubSub, PEP and MIX capability goes through (0249).
+const REMOTE_PROOFS: &[(&str, &str)] = &[
+    ("stream", "SELECT northstar_stream_jid_require($1,$2)"),
+    (
+        "PEP subscriber",
+        "SELECT northstar_pep_subscriber_require($1,NULL,$2)",
+    ),
+    (
+        "PEP subscription",
+        "SELECT northstar_pep_subscription_actor_require(gen_random_uuid(),$1,$2)",
+    ),
+];
+
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "requires the disposable schema created by scripts/muc-db-wsl.sh"]
+async fn remote_pubsub_pep_and_mix_actors_need_their_peer_credential() {
+    let pool = pool().await;
+    let tag = tag();
+    let alpha = format!("alpha-{tag}.test");
+    let beta = format!("beta-{tag}.test");
+    let gamma = format!("gamma-{tag}.test");
+    let first = Uuid::new_v4();
+    let credential = issue(&pool, first, "s2s", "node-a", &alpha, "dialback")
+        .await
+        .unwrap();
+    let other = issue(&pool, Uuid::new_v4(), "s2s", "node-a", &beta, "dialback")
+        .await
+        .unwrap();
+    let actor = format!("guest@{alpha}");
+    let forged = forged();
+    for (label, sql) in REMOTE_PROOFS {
+        assert!(
+            proof_accepts(&pool, sql, &actor, Some(credential.as_str())).await,
+            "{label}"
+        );
+        assert!(!proof_accepts(&pool, sql, &actor, None).await, "{label}");
+        assert!(
+            !proof_accepts(&pool, sql, &actor, Some(forged.as_str())).await,
+            "{label}: forged"
+        );
+        assert!(
+            !proof_accepts(&pool, sql, &actor, Some(other.as_str())).await,
+            "{label}: another connection's"
+        );
+        assert!(
+            !proof_accepts(
+                &pool,
+                sql,
+                &format!("guest@{gamma}"),
+                Some(credential.as_str())
+            )
+            .await,
+            "{label}: unverified domain"
+        );
+        // A hosted account is never proven by a peer credential.
+        assert!(
+            !proof_accepts(&pool, sql, "someone@local.test", Some(credential.as_str())).await,
+            "{label}: hosted"
+        );
+    }
+    // A MIX change keyed by an unknown participant still needs a credential
+    // that proves a stream or a live peer connection.
+    let unknown_participant = "SELECT northstar_mix_participant_require(gen_random_uuid(),gen_random_uuid(),$2) WHERE $1 IS NOT NULL";
+    assert!(
+        proof_accepts(
+            &pool,
+            unknown_participant,
+            &actor,
+            Some(credential.as_str())
+        )
+        .await
+    );
+    assert!(!proof_accepts(&pool, unknown_participant, &actor, Some(forged.as_str())).await);
+
+    // After disconnection and after expiry nothing is proven.
+    assert!(
+        sqlx::query_scalar::<_, bool>("SELECT northstar_peer_credential_release($1)")
+            .bind(first)
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+    );
+    for (label, sql) in REMOTE_PROOFS {
+        assert!(
+            !proof_accepts(&pool, sql, &actor, Some(credential.as_str())).await,
+            "{label}: released"
+        );
+    }
+    sqlx::query(
+        "UPDATE federation_peer_leases SET lease_until=clock_timestamp()-INTERVAL '1 second'
+          WHERE credential_digest=sha256(convert_to($1,'UTF8'))",
+    )
+    .bind(other.as_str())
+    .execute(&pool)
+    .await
+    .unwrap();
+    for (label, sql) in REMOTE_PROOFS {
+        assert!(
+            !proof_accepts(&pool, sql, &format!("guest@{beta}"), Some(other.as_str())).await,
+            "{label}: expired"
+        );
+    }
+    pool.close().await;
+}

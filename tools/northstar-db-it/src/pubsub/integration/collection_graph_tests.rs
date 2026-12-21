@@ -21,7 +21,7 @@ async fn multi_parent_create_emits_one_recursive_audience_snapshot() {
         &owner,
         &collection_config,
         20,
-        None,
+        crate::support::remote_peer(),
     )
     .await
     .unwrap()
@@ -35,7 +35,7 @@ async fn multi_parent_create_emits_one_recursive_audience_snapshot() {
         &owner,
         &collection_config,
         20,
-        None,
+        crate::support::remote_peer(),
     )
     .await
     .unwrap()
@@ -49,7 +49,7 @@ async fn multi_parent_create_emits_one_recursive_audience_snapshot() {
         &owner,
         &collection_config,
         20,
-        None,
+        crate::support::remote_peer(),
     )
     .await
     .unwrap()
@@ -61,13 +61,13 @@ async fn multi_parent_create_emits_one_recursive_audience_snapshot() {
     let left = get_node_by_id(&pool, left_id).await.unwrap().unwrap();
     let right = get_node_by_id(&pool, right_id).await.unwrap().unwrap();
     assert_eq!(
-        associate_collection_child(&pool, &root, &left, &owner, None)
+        associate_collection_child(&pool, &root, &left, &owner, crate::support::remote_peer())
             .await
             .unwrap(),
         CollectionUpdateOutcome::Updated
     );
     assert_eq!(
-        associate_collection_child(&pool, &root, &right, &owner, None)
+        associate_collection_child(&pool, &root, &right, &owner, crate::support::remote_peer())
             .await
             .unwrap(),
         CollectionUpdateOutcome::Updated
@@ -88,7 +88,7 @@ async fn multi_parent_create_emits_one_recursive_audience_snapshot() {
             Some(&options),
             &format!("root-sub-{suffix}"),
             &NoopMutationOutboxRenderer,
-            None,
+            crate::support::remote_peer(),
         )
         .await
         .unwrap(),
@@ -126,7 +126,7 @@ async fn multi_parent_create_emits_one_recursive_audience_snapshot() {
                 &leaf_config,
                 20,
                 &*renderer,
-                None,
+                crate::support::remote_peer(),
             )
             .await
         }
@@ -181,7 +181,7 @@ async fn repeated_associate_is_idempotent_after_a_graph_lock_wait() {
         &owner,
         &collection_config,
         10,
-        None,
+        crate::support::remote_peer(),
     )
     .await
     .unwrap()
@@ -192,9 +192,15 @@ async fn repeated_associate_is_idempotent_after_a_graph_lock_wait() {
     let child = create_default_test_node(&pool, &format!("associate-child-{suffix}"), &owner).await;
     let collection = get_node_by_id(&pool, collection_id).await.unwrap().unwrap();
     assert_eq!(
-        associate_collection_child(&pool, &collection, &child, &owner, None)
-            .await
-            .unwrap(),
+        associate_collection_child(
+            &pool,
+            &collection,
+            &child,
+            &owner,
+            crate::support::remote_peer()
+        )
+        .await
+        .unwrap(),
         CollectionUpdateOutcome::Updated
     );
     // At the quota boundary the first association must own exactly one
@@ -283,7 +289,7 @@ async fn repeated_associate_is_idempotent_after_a_graph_lock_wait() {
         &owner,
         &collection_config,
         10,
-        None,
+        crate::support::remote_peer(),
     )
     .await
     .unwrap()
@@ -298,9 +304,15 @@ async fn repeated_associate_is_idempotent_after_a_graph_lock_wait() {
     let full_child =
         create_default_test_node(&pool, &format!("associate-full-child-{suffix}"), &owner).await;
     assert_eq!(
-        associate_collection_child(&pool, &full_collection, &full_child, &owner, None)
-            .await
-            .unwrap(),
+        associate_collection_child(
+            &pool,
+            &full_collection,
+            &full_child,
+            &owner,
+            crate::support::remote_peer()
+        )
+        .await
+        .unwrap(),
         CollectionUpdateOutcome::Updated
     );
     let full_move = sqlx::query(
@@ -323,9 +335,15 @@ async fn repeated_associate_is_idempotent_after_a_graph_lock_wait() {
     let overflow =
         create_default_test_node(&pool, &format!("associate-overflow-{suffix}"), &owner).await;
     assert_eq!(
-        associate_collection_child(&pool, &collection, &overflow, &owner, None)
-            .await
-            .unwrap(),
+        associate_collection_child(
+            &pool,
+            &collection,
+            &overflow,
+            &owner,
+            crate::support::remote_peer()
+        )
+        .await
+        .unwrap(),
         CollectionUpdateOutcome::LimitExceeded
     );
     let direct_overflow = sqlx::query(
@@ -371,7 +389,7 @@ async fn repeated_associate_is_idempotent_after_a_graph_lock_wait() {
                 &repeat_child,
                 &repeat_owner,
                 &*renderer,
-                None,
+                crate::support::remote_peer(),
             )
             .await
         }
@@ -424,7 +442,7 @@ async fn collection_edges_require_child_ownership_and_legacy_edges_do_not_disclo
             &attacker,
             &malicious_create,
             100,
-            None
+            crate::support::remote_peer()
         )
         .await
         .unwrap(),
@@ -443,7 +461,7 @@ async fn collection_edges_require_child_ownership_and_legacy_edges_do_not_disclo
         &attacker,
         &collection_config,
         100,
-        None,
+        crate::support::remote_peer(),
     )
     .await
     .unwrap()
@@ -455,15 +473,27 @@ async fn collection_edges_require_child_ownership_and_legacy_edges_do_not_disclo
     let mut malicious_update = collection.config();
     malicious_update.children = vec![victim_leaf.node.clone()];
     assert_eq!(
-        update_node_config_and_graph(&pool, &collection, &attacker, &malicious_update, None)
-            .await
-            .unwrap(),
+        update_node_config_and_graph(
+            &pool,
+            &collection,
+            &attacker,
+            &malicious_update,
+            crate::support::remote_peer()
+        )
+        .await
+        .unwrap(),
         PubSubConfigOutcome::Forbidden
     );
     assert_eq!(
-        associate_collection_child(&pool, &collection, &victim_leaf, &attacker, None)
-            .await
-            .unwrap(),
+        associate_collection_child(
+            &pool,
+            &collection,
+            &victim_leaf,
+            &attacker,
+            crate::support::remote_peer()
+        )
+        .await
+        .unwrap(),
         CollectionUpdateOutcome::Forbidden
     );
     assert_eq!(
@@ -490,7 +520,7 @@ async fn collection_edges_require_child_ownership_and_legacy_edges_do_not_disclo
         &attacker,
         &legal_create,
         100,
-        None,
+        crate::support::remote_peer(),
     )
     .await
     .unwrap()
@@ -521,7 +551,7 @@ async fn collection_edges_require_child_ownership_and_legacy_edges_do_not_disclo
             )],
             false,
             1_000_000,
-            None,
+            crate::support::remote_peer(),
         )
         .await
         .unwrap(),
@@ -544,7 +574,7 @@ async fn collection_edges_require_child_ownership_and_legacy_edges_do_not_disclo
         &victim,
         &restricted_config,
         100,
-        None,
+        crate::support::remote_peer(),
     )
     .await
     .unwrap()
@@ -564,7 +594,7 @@ async fn collection_edges_require_child_ownership_and_legacy_edges_do_not_disclo
             )],
             false,
             1_000_000,
-            None,
+            crate::support::remote_peer(),
         )
         .await
         .unwrap(),
@@ -587,7 +617,7 @@ async fn collection_edges_require_child_ownership_and_legacy_edges_do_not_disclo
             Some(&options),
             &format!("collection-legacy-sub-{suffix}"),
             &NoopMutationOutboxRenderer,
-            None,
+            crate::support::remote_peer(),
         )
         .await
         .unwrap(),
@@ -637,7 +667,7 @@ async fn collection_edges_require_child_ownership_and_legacy_edges_do_not_disclo
             false,
             1_000_000,
             &service,
-            None,
+            crate::support::remote_peer(),
         )
         .await
         .unwrap(),
@@ -665,7 +695,7 @@ async fn collection_edges_require_child_ownership_and_legacy_edges_do_not_disclo
             None,
             None,
             &NoopMutationOutboxRenderer,
-            None,
+            crate::support::remote_peer(),
         )
         .await
         .unwrap(),
@@ -683,7 +713,7 @@ async fn collection_edges_require_child_ownership_and_legacy_edges_do_not_disclo
             false,
             1_000_000,
             &service,
-            None,
+            crate::support::remote_peer(),
         )
         .await
         .unwrap(),
@@ -731,7 +761,7 @@ async fn collection_edge_insert_linearizes_after_child_owner_revocation() {
             None,
             None,
             &NoopMutationOutboxRenderer,
-            None,
+            crate::support::remote_peer(),
         )
         .await
         .unwrap(),
@@ -748,7 +778,7 @@ async fn collection_edge_insert_linearizes_after_child_owner_revocation() {
         &attacker,
         &collection_config,
         100,
-        None,
+        crate::support::remote_peer(),
     )
     .await
     .unwrap()
@@ -788,7 +818,7 @@ async fn collection_edge_insert_linearizes_after_child_owner_revocation() {
                 &child,
                 &attacker,
                 &NoopMutationOutboxRenderer,
-                None,
+                crate::support::remote_peer(),
             )
             .await
         }

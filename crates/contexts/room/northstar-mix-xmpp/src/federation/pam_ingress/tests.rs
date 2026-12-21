@@ -127,24 +127,30 @@ async fn denied_or_replayed_original_never_routes_and_store_binds_the_account() 
     let id = Uuid::new_v4();
     let raw = format!("<message from='{CHANNEL}/sender' to='{RECIPIENT}' id='{id}' type='groupchat'><body>original</body><mix xmlns='{CORE_NS}'/><stanza-id xmlns='urn:xmpp:sid:0' by='{CHANNEL}' id='{id}'/></message>");
     subscribe(&context, NODE_PRESENCE, ACCOUNT);
-    assert!(federated_mix_message(host.clone(), DOMAIN, raw.clone())
-        .await
-        .unwrap());
+    assert!(
+        federated_mix_message(host.clone(), DOMAIN, None, raw.clone())
+            .await
+            .unwrap()
+    );
     assert!(context.state.calls().is_empty());
     subscribe(&context, NODE_MESSAGES, Uuid::new_v4());
-    assert!(federated_mix_message(host.clone(), DOMAIN, raw.clone())
-        .await
-        .unwrap());
+    assert!(
+        federated_mix_message(host.clone(), DOMAIN, None, raw.clone())
+            .await
+            .unwrap()
+    );
     assert!(phone.try_recv().is_err());
 
     subscribe(&context, NODE_MESSAGES, ACCOUNT);
     context.state.archive_replay.store(true, Ordering::SeqCst);
-    assert!(federated_mix_message(host.clone(), DOMAIN, raw.clone())
-        .await
-        .unwrap());
+    assert!(
+        federated_mix_message(host.clone(), DOMAIN, None, raw.clone())
+            .await
+            .unwrap()
+    );
     assert!(phone.try_recv().is_err());
     context.state.archive_replay.store(false, Ordering::SeqCst);
-    assert!(federated_mix_message(host, DOMAIN, raw.clone())
+    assert!(federated_mix_message(host, DOMAIN, None, raw.clone())
         .await
         .unwrap());
     assert_eq!(phone.try_recv().unwrap().stanza, raw);

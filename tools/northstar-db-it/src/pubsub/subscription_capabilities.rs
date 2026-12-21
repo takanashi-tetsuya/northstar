@@ -29,7 +29,7 @@ async fn create_node(connection: &mut PgConnection, id: Uuid, creator: &str, acc
     let created: Option<bool> = sqlx::query_scalar(
         "SELECT northstar_pubsub_node_create($1,$2,$3,$4,'publishers',10,NULL,NULL,\
          TRUE,TRUE,TRUE,TRUE,'never','leaf',TRUE,FALSE,FALSE,NULL,NULL,1024,0,'owner','{}',\
-         100,pg_catalog.clock_timestamp(),NULL)",
+         100,pg_catalog.clock_timestamp(),'RemotePeerFixtureRemotePeerFixtureRemotePeerFixtureRemotePeerFix')",
     )
     .bind(id)
     .bind(format!("subscription-{}", id.simple()))
@@ -74,7 +74,7 @@ async fn subscribe(
 ) -> Result<Option<bool>, sqlx::Error> {
     sqlx::query_scalar(
         "SELECT northstar_pubsub_subscribe($1,$2,$3,$4,$5,$6,$7,FALSE,NULL,NULL,NULL,NULL,\
-         NULL,NULL,NULL,NULL,pg_catalog.clock_timestamp(),NULL)",
+         NULL,NULL,NULL,NULL,pg_catalog.clock_timestamp(),'RemotePeerFixtureRemotePeerFixtureRemotePeerFixtureRemotePeerFix')",
     )
     .bind(node)
     .bind(requester)
@@ -98,7 +98,7 @@ async fn owner_set(
     let subids: Vec<Option<&str>> = changes.iter().map(|change| change.2).collect();
     sqlx::query_scalar(
         "SELECT northstar_pubsub_subscriptions_owner_set($1,$2,$3,$4,$5,\
-         pg_catalog.clock_timestamp(),NULL)",
+         pg_catalog.clock_timestamp(),'RemotePeerFixtureRemotePeerFixtureRemotePeerFixtureRemotePeerFix')",
     )
     .bind(node)
     .bind(requester)
@@ -117,7 +117,7 @@ async fn affiliations_apply(
 ) -> Option<bool> {
     let (jids, affiliations): (Vec<&str>, Vec<&str>) = changes.iter().copied().unzip();
     sqlx::query_scalar(
-        "SELECT northstar_pubsub_affiliations_apply($1,$2,$3,$4,pg_catalog.clock_timestamp(),NULL)",
+        "SELECT northstar_pubsub_affiliations_apply($1,$2,$3,$4,pg_catalog.clock_timestamp(),'RemotePeerFixtureRemotePeerFixtureRemotePeerFixtureRemotePeerFix')",
     )
     .bind(node)
     .bind(requester)
@@ -350,7 +350,7 @@ async fn pubsub_pending_subscriptions_are_approved_only_by_an_owner() {
     for requester in [subscriber.as_str(), "stranger@remote.test"] {
         let resolved: Option<bool> = sqlx::query_scalar(
             "SELECT northstar_pubsub_subscription_resolve($1,$2,$3,$4,TRUE,\
-             pg_catalog.clock_timestamp(),NULL)",
+             pg_catalog.clock_timestamp(),'RemotePeerFixtureRemotePeerFixtureRemotePeerFixtureRemotePeerFix')",
         )
         .bind(node)
         .bind(requester)

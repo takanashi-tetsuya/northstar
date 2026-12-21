@@ -84,7 +84,7 @@ impl Fixture {
             100,
             &MixPayloads,
             None,
-            None,
+            crate::support::remote_peer(),
         )
         .await?;
         let CreateChannelOutcome::Created(channel) = outcome else {
@@ -172,7 +172,7 @@ impl Fixture {
             },
             &MixPayloads,
             None,
-            None,
+            crate::support::remote_peer(),
         )
         .await
     }
@@ -190,7 +190,7 @@ impl Fixture {
                 invitation: None,
                 preference: None,
                 anonymous_profile: false,
-                actor_credential: None,
+                actor_credential: crate::support::remote_peer(),
             },
             &MixPayloads,
             None,
@@ -214,7 +214,7 @@ impl Fixture {
                 pattern,
                 list,
                 operation: MixAccessEntryOperation::Publish { reason: None },
-                actor_credential: None,
+                actor_credential: crate::support::remote_peer(),
             },
             &MixPayloads,
             None,
@@ -490,7 +490,7 @@ async fn a_frozen_channel_refuses_new_access_but_still_bans_and_lets_participant
         },
         &MixPayloads,
         None,
-        None,
+        crate::support::remote_peer(),
     )
     .await?;
     assert!(forbidden(&info));
@@ -513,7 +513,7 @@ async fn a_frozen_channel_refuses_new_access_but_still_bans_and_lets_participant
         None,
         &MixPayloads,
         None,
-        None,
+        crate::support::remote_peer(),
     )
     .await?;
     assert!(left.outcome.is_some());

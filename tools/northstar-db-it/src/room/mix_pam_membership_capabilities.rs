@@ -237,7 +237,7 @@ async fn mix_pam_membership_capabilities_refuse_malformed_input() {
     for sql in [
         "SELECT northstar_mix_pam_membership_complete(NULL,'p',NULL,ARRAY[]::text[])",
         "SELECT northstar_mix_pam_membership_rollback(NULL)",
-        "SELECT northstar_mix_pam_membership_join_local(NULL,gen_random_uuid(),gen_random_uuid(),NULL)",
+        "SELECT northstar_mix_pam_membership_join_local(NULL,gen_random_uuid(),gen_random_uuid(),'RemotePeerFixtureRemotePeerFixtureRemotePeerFixtureRemotePeerFix')",
         "SELECT northstar_mix_pam_memberships_set_nick(NULL,gen_random_uuid(),NULL)",
         "SELECT northstar_mix_pam_subscriptions_mirror(gen_random_uuid(),NULL,NULL)",
     ] {
@@ -248,7 +248,7 @@ async fn mix_pam_membership_capabilities_refuse_malformed_input() {
         assert_eq!(value, None, "{sql} was not refused as malformed");
     }
     let removed: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM northstar_mix_pam_memberships_remove_for_destroy(gen_random_uuid(),'not a jid',NULL)",
+        "SELECT count(*) FROM northstar_mix_pam_memberships_remove_for_destroy(gen_random_uuid(),'not a jid','RemotePeerFixtureRemotePeerFixtureRemotePeerFixtureRemotePeerFix')",
     )
     .fetch_one(&mut *transaction)
     .await
@@ -510,7 +510,7 @@ async fn mix_pam_hosted_membership_copies_the_participant() {
         .unwrap();
     assert_eq!(kept, 0);
     let intruder: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM northstar_mix_pam_memberships_remove_for_destroy($1,'intruder@example.test',NULL)",
+        "SELECT count(*) FROM northstar_mix_pam_memberships_remove_for_destroy($1,'intruder@example.test','RemotePeerFixtureRemotePeerFixtureRemotePeerFixtureRemotePeerFix')",
     )
     .bind(channel)
     .fetch_one(&mut *transaction)

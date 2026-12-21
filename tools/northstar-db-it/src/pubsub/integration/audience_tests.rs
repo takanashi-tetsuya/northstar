@@ -65,7 +65,7 @@ async fn publish_audience_is_linearizable_with_unsubscribe() {
             false,
             1_000_000,
             &*publish_renderer,
-            None,
+            crate::support::remote_peer(),
         )
         .await
     });
@@ -88,7 +88,7 @@ async fn publish_audience_is_linearizable_with_unsubscribe() {
             &unsubscribe_subscriber,
             &unsubscribe_subid,
             &[],
-            None,
+            crate::support::remote_peer(),
         )
         .await
     });
@@ -166,7 +166,7 @@ async fn publish_audience_is_linearizable_with_unsubscribe() {
                 false,
                 1_000_000,
                 &*second_renderer_task,
-                None,
+                crate::support::remote_peer(),
             )
             .await
         }
@@ -220,7 +220,7 @@ async fn retract_graph_outcast_and_last_item_snapshots_are_linearizable() {
         &owner,
         &collection_config,
         20,
-        None,
+        crate::support::remote_peer(),
     )
     .await
     .unwrap()
@@ -251,7 +251,7 @@ async fn retract_graph_outcast_and_last_item_snapshots_are_linearizable() {
             Some(&collection_options),
             &format!("parent-sub-{suffix}"),
             &NoopMutationOutboxRenderer,
-            None,
+            crate::support::remote_peer(),
         )
         .await
         .unwrap(),
@@ -259,9 +259,16 @@ async fn retract_graph_outcast_and_last_item_snapshots_are_linearizable() {
     ));
     let service = PubSubEventRenderer::new("example.test");
     assert_eq!(
-        associate_collection_child_with_renderer(&pool, &collection, &leaf, &owner, &service, None,)
-            .await
-            .unwrap(),
+        associate_collection_child_with_renderer(
+            &pool,
+            &collection,
+            &leaf,
+            &owner,
+            &service,
+            crate::support::remote_peer(),
+        )
+        .await
+        .unwrap(),
         CollectionUpdateOutcome::Updated
     );
     sqlx::query("DELETE FROM pubsub_event_outbox WHERE source_node=ANY($1)")
@@ -282,7 +289,7 @@ async fn retract_graph_outcast_and_last_item_snapshots_are_linearizable() {
             false,
             1_000_000,
             &NoopMutationOutboxRenderer,
-            None,
+            crate::support::remote_peer(),
         )
         .await
         .unwrap(),
@@ -326,7 +333,7 @@ async fn retract_graph_outcast_and_last_item_snapshots_are_linearizable() {
                 &owner,
                 true,
                 &*graph_first_renderer,
-                None,
+                crate::support::remote_peer(),
             )
             .await
         }
@@ -364,7 +371,7 @@ async fn retract_graph_outcast_and_last_item_snapshots_are_linearizable() {
             &leaf,
             &owner,
             &NoopMutationOutboxRenderer,
-            None,
+            crate::support::remote_peer(),
         )
         .await
         .unwrap(),
@@ -382,7 +389,7 @@ async fn retract_graph_outcast_and_last_item_snapshots_are_linearizable() {
             false,
             1_000_000,
             &NoopMutationOutboxRenderer,
-            None,
+            crate::support::remote_peer(),
         )
         .await
         .unwrap(),
@@ -408,7 +415,7 @@ async fn retract_graph_outcast_and_last_item_snapshots_are_linearizable() {
                 &owner,
                 true,
                 &*renderer,
-                None,
+                crate::support::remote_peer(),
             )
             .await
         }
@@ -430,7 +437,7 @@ async fn retract_graph_outcast_and_last_item_snapshots_are_linearizable() {
                 &leaf,
                 &owner,
                 &NoopMutationOutboxRenderer,
-                None,
+                crate::support::remote_peer(),
             )
             .await
         }
@@ -479,7 +486,7 @@ async fn retract_graph_outcast_and_last_item_snapshots_are_linearizable() {
         None,
         None,
         &NoopMutationOutboxRenderer,
-        None,
+        crate::support::remote_peer(),
     )
     .await
     .unwrap();
@@ -503,7 +510,7 @@ async fn retract_graph_outcast_and_last_item_snapshots_are_linearizable() {
             &leaf,
             &owner,
             &outcast_renderer,
-            None,
+            crate::support::remote_peer(),
         )
         .await
         .unwrap(),
@@ -535,7 +542,7 @@ async fn retract_graph_outcast_and_last_item_snapshots_are_linearizable() {
             false,
             1_000_000,
             &NoopMutationOutboxRenderer,
-            None,
+            crate::support::remote_peer(),
         )
         .await
         .unwrap(),
@@ -548,7 +555,7 @@ async fn retract_graph_outcast_and_last_item_snapshots_are_linearizable() {
         &owner,
         true,
         &FailingRetractRenderer,
-        None,
+        crate::support::remote_peer(),
     )
     .await
     .is_err());
@@ -579,7 +586,7 @@ async fn retract_graph_outcast_and_last_item_snapshots_are_linearizable() {
         &[(last_jid.clone(), "subscribed".to_owned(), None)],
         None,
         &last_renderer,
-        None,
+        crate::support::remote_peer(),
     )
     .await
     .unwrap();
@@ -693,7 +700,7 @@ async fn mutation_audiences_are_serialized_with_subscribe_and_unsubscribe() {
                 None,
                 &requested_subid,
                 &[],
-                None,
+                crate::support::remote_peer(),
             )
             .await
         }
@@ -718,7 +725,7 @@ async fn mutation_audiences_are_serialized_with_subscribe_and_unsubscribe() {
                 purge_node.id,
                 &purge_owner,
                 &*purge_renderer,
-                None,
+                crate::support::remote_peer(),
             )
             .await
         }
@@ -820,7 +827,7 @@ async fn mutation_audiences_are_serialized_with_subscribe_and_unsubscribe() {
                 &config_subscriber,
                 &config_subid,
                 &unsubscribe_outbox,
-                None,
+                crate::support::remote_peer(),
             )
             .await
         }
@@ -851,7 +858,7 @@ async fn mutation_audiences_are_serialized_with_subscribe_and_unsubscribe() {
                 &expected_config,
                 &next_config,
                 &*config_renderer,
-                None,
+                crate::support::remote_peer(),
             )
             .await
         }
@@ -927,7 +934,7 @@ async fn mutation_audiences_are_serialized_with_subscribe_and_unsubscribe() {
                 &delete_owner,
                 None,
                 &*delete_renderer,
-                None,
+                crate::support::remote_peer(),
             )
             .await
         }
@@ -960,7 +967,7 @@ async fn mutation_audiences_are_serialized_with_subscribe_and_unsubscribe() {
                 &delete_subscriber,
                 &delete_subid,
                 &[],
-                None,
+                crate::support::remote_peer(),
             )
             .await
         }

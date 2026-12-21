@@ -74,7 +74,7 @@ async fn foreground_receipts_bind_durable_projection_and_authenticate_replay_aft
         100,
         &payloads,
         None,
-        None,
+        crate::support::remote_peer(),
     )
     .await
     .unwrap();
@@ -94,7 +94,7 @@ async fn foreground_receipts_bind_durable_projection_and_authenticate_replay_aft
             invitation: None,
             preference: None,
             anonymous_profile: false,
-            actor_credential: None,
+            actor_credential: crate::support::remote_peer(),
         },
         &payloads,
         None,

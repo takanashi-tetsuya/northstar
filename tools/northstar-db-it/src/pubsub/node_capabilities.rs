@@ -39,7 +39,7 @@ async fn create_node(
     sqlx::query_scalar(
         "SELECT northstar_pubsub_node_create($1,$2,$3,'open','publishers',$4,NULL,NULL,\
          TRUE,TRUE,TRUE,TRUE,'never',$5,TRUE,FALSE,FALSE,NULL,NULL,1024,$6,'owner','{}',\
-         $7,pg_catalog.clock_timestamp(),NULL)",
+         $7,pg_catalog.clock_timestamp(),'RemotePeerFixtureRemotePeerFixtureRemotePeerFixtureRemotePeerFix')",
     )
     .bind(id)
     .bind(node)
@@ -62,7 +62,7 @@ async fn publish(
 ) -> Option<bool> {
     let (ids, payloads): (Vec<&str>, Vec<&str>) = items.iter().copied().unzip();
     sqlx::query_scalar(
-        "SELECT northstar_pubsub_items_publish($1,$2,$3,$4,$5,pg_catalog.clock_timestamp(),NULL)",
+        "SELECT northstar_pubsub_items_publish($1,$2,$3,$4,$5,pg_catalog.clock_timestamp(),'RemotePeerFixtureRemotePeerFixtureRemotePeerFixtureRemotePeerFix')",
     )
     .bind(node)
     .bind(publisher)
@@ -81,7 +81,7 @@ async fn edge_insert(
     requester: &str,
 ) -> Option<bool> {
     sqlx::query_scalar(
-        "SELECT northstar_pubsub_collection_edge_insert($1,$2,$3,pg_catalog.clock_timestamp(),NULL)",
+        "SELECT northstar_pubsub_collection_edge_insert($1,$2,$3,pg_catalog.clock_timestamp(),'RemotePeerFixtureRemotePeerFixtureRemotePeerFixtureRemotePeerFix')",
     )
     .bind(collection)
     .bind(child)
@@ -224,7 +224,7 @@ async fn pubsub_node_create_waits_for_the_creator_node_quota_lock() {
     let error = sqlx::query_scalar::<_, Option<bool>>(
         "SELECT northstar_pubsub_node_create($1,$2,$3,'open','publishers',10,NULL,NULL,\
          TRUE,TRUE,TRUE,TRUE,'never','leaf',TRUE,FALSE,FALSE,NULL,NULL,1024,0,'owner','{}',\
-         5,pg_catalog.clock_timestamp(),NULL)",
+         5,pg_catalog.clock_timestamp(),'RemotePeerFixtureRemotePeerFixtureRemotePeerFixtureRemotePeerFix')",
     )
     .bind(Uuid::new_v4())
     .bind(node_name("quota-lock"))
@@ -384,7 +384,7 @@ async fn pubsub_items_publish_waits_for_the_creator_storage_quota_lock() {
         .unwrap();
     let mut second = waiting_transaction(&pool).await;
     let error = sqlx::query_scalar::<_, Option<bool>>(
-        "SELECT northstar_pubsub_items_publish($1,$2,$3,$4,1048576,pg_catalog.clock_timestamp(),NULL)",
+        "SELECT northstar_pubsub_items_publish($1,$2,$3,$4,1048576,pg_catalog.clock_timestamp(),'RemotePeerFixtureRemotePeerFixtureRemotePeerFixtureRemotePeerFix')",
     )
     .bind(node)
     .bind(&creator)
@@ -481,7 +481,7 @@ async fn pubsub_collection_edges_follow_ownership_and_the_child_limit() {
     assert_eq!(children, 1);
 
     let removed: Option<bool> =
-        sqlx::query_scalar("SELECT northstar_pubsub_collection_edge_delete($1,$2,$3,NULL)")
+        sqlx::query_scalar("SELECT northstar_pubsub_collection_edge_delete($1,$2,$3,'RemotePeerFixtureRemotePeerFixtureRemotePeerFixtureRemotePeerFix')")
             .bind(collection)
             .bind(first_leaf)
             .bind(&stranger)
@@ -511,7 +511,7 @@ async fn pubsub_collection_edge_insert_waits_for_the_collection_graph_lock() {
     .unwrap();
     let mut second = waiting_transaction(&pool).await;
     let error = sqlx::query_scalar::<_, Option<bool>>(
-        "SELECT northstar_pubsub_collection_edge_insert($1,$2,$3,pg_catalog.clock_timestamp(),NULL)",
+        "SELECT northstar_pubsub_collection_edge_insert($1,$2,$3,pg_catalog.clock_timestamp(),'RemotePeerFixtureRemotePeerFixtureRemotePeerFixtureRemotePeerFix')",
     )
     .bind(Uuid::new_v4())
     .bind(Uuid::new_v4())
@@ -559,7 +559,7 @@ async fn pubsub_node_owner_operations_refuse_other_requesters() {
         .unwrap();
     assert_eq!(locked, None, "an unknown node locks nothing");
 
-    let purged: Option<bool> = sqlx::query_scalar("SELECT northstar_pubsub_node_purge($1,$2,NULL)")
+    let purged: Option<bool> = sqlx::query_scalar("SELECT northstar_pubsub_node_purge($1,$2,'RemotePeerFixtureRemotePeerFixtureRemotePeerFixtureRemotePeerFix')")
         .bind(node)
         .bind(&stranger)
         .fetch_one(&mut *transaction)
@@ -567,7 +567,7 @@ async fn pubsub_node_owner_operations_refuse_other_requesters() {
         .unwrap();
     assert_eq!(purged, Some(false));
     let retracted: Option<bool> = sqlx::query_scalar(
-        "SELECT northstar_pubsub_items_retract($1,$2,$3,pg_catalog.clock_timestamp(),NULL)",
+        "SELECT northstar_pubsub_items_retract($1,$2,$3,pg_catalog.clock_timestamp(),'RemotePeerFixtureRemotePeerFixtureRemotePeerFixtureRemotePeerFix')",
     )
     .bind(node)
     .bind(&stranger)
@@ -581,7 +581,7 @@ async fn pubsub_node_owner_operations_refuse_other_requesters() {
         "a stranger cannot retract the owner's item"
     );
     let deleted: Option<bool> = sqlx::query_scalar(
-        "SELECT northstar_pubsub_node_delete($1,$2,NULL,pg_catalog.clock_timestamp(),NULL)",
+        "SELECT northstar_pubsub_node_delete($1,$2,NULL,pg_catalog.clock_timestamp(),'RemotePeerFixtureRemotePeerFixtureRemotePeerFixtureRemotePeerFix')",
     )
     .bind(node)
     .bind(&stranger)

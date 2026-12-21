@@ -2426,6 +2426,25 @@ connection verified is still decided by the runtime's S2S layer, so a compromise
 still claim any non-hosted domain for its own connections, but no longer for a hosted
 account and no longer without the auth login.
 
+[Migration `0249`](../migrations/0249_federation_peer_credentials_pubsub_mix.sql) finishes
+the peer-domain credential for PubSub, PEP and MIX. It replaces the four private proofs
+every capability of those contexts goes through, keeping all signatures:
+
+- `northstar_stream_jid_require` (the PubSub capabilities, PEP ownership, the MIX
+  capabilities and MIX-PAM removal for destroy) proves a remote actor only with the peer
+  credential of a live connection that verified the actor's domain;
+- `northstar_mix_participant_require` does the same for a known participant, and for an
+  unknown one a presented credential must still prove a stream or a live peer connection;
+- `northstar_pep_subscriber_require` and `northstar_pep_subscription_actor_require` prove a
+  subscriber without a local account by the peer credential; a missing credential proves
+  nothing.
+
+The runtime presents the credential of the S2S or component connection the request
+arrived on (federated PubSub IQs, federated PEP subscriptions, federated MIX IQs and
+messages). With this, every capability that design 11.3 and 12.5 bind takes an actor the
+database proved; the remaining trust is listed under `ARCH-DB-ROLE` in
+[known issues](KNOWN_ISSUES.md).
+
 The [authentication authority design](architecture/auth-authority.zh-TW.md) lists every
 capability that issues or changes authentication material and decides, for each, whether
 it moves to a separate `northstar_auth` login, stays with the runtime, or must consume a

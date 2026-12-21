@@ -78,7 +78,7 @@ impl Fixture {
             100,
             &MixPayloads,
             None,
-            None,
+            crate::support::remote_peer(),
         )
         .await?;
         let CreateChannelOutcome::Created(channel) = outcome else {
@@ -96,7 +96,7 @@ impl Fixture {
                 invitation: None,
                 preference: None,
                 anonymous_profile: false,
-                actor_credential: None,
+                actor_credential: crate::support::remote_peer(),
             },
             &MixPayloads,
             None,
@@ -183,7 +183,7 @@ async fn disjoint_preference_patches_both_survive() -> Result<()> {
                         ..PreferencePatch::default()
                     },
                     None,
-                    None,
+                    crate::support::remote_peer(),
                 )
                 .await
         })
@@ -202,7 +202,7 @@ async fn disjoint_preference_patches_both_survive() -> Result<()> {
                         ..PreferencePatch::default()
                     },
                     Some(&result_context("preference-second")),
-                    None,
+                    crate::support::remote_peer(),
                 )
                 .await
         })
@@ -256,7 +256,7 @@ async fn preference_patch_races_identity_visibility() -> Result<()> {
                         ..PreferencePatch::default()
                     },
                     None,
-                    None,
+                    crate::support::remote_peer(),
                 )
                 .await
         })
@@ -306,7 +306,7 @@ async fn info_fixed_field_mismatch_racing_config_is_rejected() -> Result<()> {
                     },
                     "info-mismatch".to_owned(),
                     Some(&result_context("info-mismatch")),
-                    None,
+                    crate::support::remote_peer(),
                 )
                 .await
         })
@@ -354,7 +354,7 @@ async fn info_patch_matches_the_locked_payload() -> Result<()> {
                     },
                     "info-match".to_owned(),
                     None,
-                    None,
+                    crate::support::remote_peer(),
                 )
                 .await
         })
@@ -409,7 +409,7 @@ async fn config_change_racing_owner_change_is_refused_without_artifacts() -> Res
                     },
                     "owner-race".to_owned(),
                     Some(&result_context("owner-race")),
-                    None,
+                    crate::support::remote_peer(),
                 )
                 .await
         })
@@ -461,7 +461,7 @@ async fn admin_cannot_apply_owner_only_config() -> Result<()> {
             },
             "add-admin".to_owned(),
             None,
-            None,
+            crate::support::remote_peer(),
         )
         .await?;
     let MixMutationOutcome::Applied(setup) = setup else {
@@ -478,7 +478,7 @@ async fn admin_cannot_apply_owner_only_config() -> Result<()> {
             },
             "admin-denied".to_owned(),
             None,
-            None,
+            crate::support::remote_peer(),
         )
         .await?;
     let stale = repository
@@ -491,7 +491,7 @@ async fn admin_cannot_apply_owner_only_config() -> Result<()> {
             },
             "owner-stale".to_owned(),
             None,
-            None,
+            crate::support::remote_peer(),
         )
         .await?;
     let after = fixture.artifacts().await?;
@@ -519,7 +519,7 @@ async fn initial_items_share_the_prepared_public_timestamp() -> Result<()> {
         clock.now_utc(),
         &MixPayloads,
         None,
-        None,
+        crate::support::remote_peer(),
     )
     .await?;
     let CreateChannelOutcome::Created(channel) = outcome else {

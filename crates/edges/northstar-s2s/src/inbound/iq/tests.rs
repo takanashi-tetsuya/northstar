@@ -32,7 +32,7 @@ impl Host {
 
     async fn route(&self, raw: &str, to: &str) -> Option<String> {
         let doc = Document::parse(raw).unwrap();
-        route_inbound_iq(self, doc.root_element(), raw, FROM, to)
+        route_inbound_iq(self, doc.root_element(), raw, FROM, to, uuid::Uuid::nil())
             .await
             .unwrap()
     }
@@ -99,10 +99,15 @@ impl InboundHost for Host {
     async fn send_to_component(&self, _: &str, _: String) -> bool {
         unreachable!()
     }
-    async fn federated_mix_iq(self: Arc<Self>, _: &str, _: String) -> Result<bool> {
+    async fn federated_mix_iq(self: Arc<Self>, _: &str, _: uuid::Uuid, _: String) -> Result<bool> {
         unreachable!()
     }
-    async fn federated_mix_message(self: Arc<Self>, _: &str, _: String) -> Result<bool> {
+    async fn federated_mix_message(
+        self: Arc<Self>,
+        _: &str,
+        _: uuid::Uuid,
+        _: String,
+    ) -> Result<bool> {
         unreachable!()
     }
     async fn federated_mix_presence(self: Arc<Self>, _: &str, _: String) -> Result<bool> {
@@ -208,6 +213,7 @@ impl InboundHost for Host {
         _: &str,
         _: &str,
         _: Node<'_, '_>,
+        _: uuid::Uuid,
     ) -> Result<PubSubReply> {
         unreachable!()
     }

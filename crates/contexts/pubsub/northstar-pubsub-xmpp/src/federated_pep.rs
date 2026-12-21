@@ -114,6 +114,11 @@ fn federated_pep_item_reply(
 
 /// Answers a federated PEP subscribe or unsubscribe request: `<pubsub><subscribe/></pubsub>` or
 /// `<pubsub><unsubscribe/></pubsub>` of type `set`.
+///
+/// `peer_credential` is the peer-domain credential of the S2S connection the
+/// request arrived on; PostgreSQL checks it against the remote subscriber
+/// (migration 0249).
+#[allow(clippy::too_many_arguments)]
 pub async fn federated_pep_subscription<H: PubSubHost>(
     host: &H,
     owner_name: Option<&str>,
@@ -122,6 +127,7 @@ pub async fn federated_pep_subscription<H: PubSubHost>(
     id: &str,
     to: &str,
     from: &str,
+    peer_credential: Option<northstar_pubsub_core::PubSubActorCredential>,
 ) -> Result<String> {
     if full_target {
         return Ok(s2s_iq_error(
@@ -198,6 +204,7 @@ pub async fn federated_pep_subscription<H: PubSubHost>(
                         actor: northstar_pubsub_core::PepSubscriptionActor {
                             jid: from,
                             local_account: None,
+                            peer_credential: peer_credential.as_ref(),
                         },
                         node,
                         subscriber_jid: &requested,
@@ -272,6 +279,7 @@ pub async fn federated_pep_subscription<H: PubSubHost>(
                     actor: northstar_pubsub_core::PepSubscriptionActor {
                         jid: from,
                         local_account: None,
+                        peer_credential: peer_credential.as_ref(),
                     },
                     node,
                     subscriber_jid: &requested,

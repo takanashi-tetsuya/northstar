@@ -73,6 +73,20 @@ pub struct PepItem {
 pub struct PepSubscriptionActor<'a> {
     pub jid: &'a str,
     pub local_account: Option<&'a PubSubAccount>,
+    /// For a remote actor, the peer-domain credential of the S2S connection
+    /// the request arrived on (migration 0249).
+    pub peer_credential: Option<&'a crate::PubSubActorCredential>,
+}
+
+impl PepSubscriptionActor<'_> {
+    /// The credential that proves the actor: a local account's stream
+    /// credential, or a remote actor's peer-domain credential.
+    pub fn credential(&self) -> Option<&crate::PubSubActorCredential> {
+        match self.local_account {
+            Some(account) => account.stream_credential.as_ref(),
+            None => self.peer_credential,
+        }
+    }
 }
 
 pub struct PepSubscribeWrite<'a> {

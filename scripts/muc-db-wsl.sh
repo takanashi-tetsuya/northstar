@@ -220,6 +220,9 @@ cargo test --locked --offline -p northstar-db-it \
   room::peer_credentials::a_federated_room_needs_its_creators_peer_credential \
   -- --ignored --nocapture
 cargo test --locked --offline -p northstar-db-it \
+  room::peer_credentials::remote_pubsub_pep_and_mix_actors_need_their_peer_credential \
+  -- --ignored --nocapture
+cargo test --locked --offline -p northstar-db-it \
   room::muc::locked_room_configuration_is_atomic_restart_safe_and_bounded \
   -- --ignored --nocapture
 cargo test --locked --offline -p northstar-db-it \

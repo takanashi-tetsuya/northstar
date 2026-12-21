@@ -21,7 +21,16 @@ async fn producer(pool: &PgPool, label: &str) -> anyhow::Result<()> {
     let payloads = MixPayloads;
     match label {
         "destroy" => {
-            destroy_mix_channel(&effects, pool, CHANNEL, ACTOR, &payloads, None, None).await?;
+            destroy_mix_channel(
+                &effects,
+                pool,
+                CHANNEL,
+                ACTOR,
+                &payloads,
+                None,
+                crate::support::remote_peer(),
+            )
+            .await?;
         }
         "join" => {
             join_mix_channel(
@@ -36,7 +45,7 @@ async fn producer(pool: &PgPool, label: &str) -> anyhow::Result<()> {
                     invitation: None,
                     preference: None,
                     anonymous_profile: false,
-                    actor_credential: None,
+                    actor_credential: crate::support::remote_peer(),
                 },
                 &payloads,
                 None,
@@ -64,18 +73,35 @@ async fn producer(pool: &PgPool, label: &str) -> anyhow::Result<()> {
                 &[],
                 &payloads,
                 None,
-                None,
+                crate::support::remote_peer(),
             )
             .await?;
         }
         "nickname" => {
             let _ = set_mix_nick(
-                &effects, pool, CHANNEL, ACTOR, "Producer", &payloads, None, None,
+                &effects,
+                pool,
+                CHANNEL,
+                ACTOR,
+                "Producer",
+                &payloads,
+                None,
+                crate::support::remote_peer(),
             )
             .await?;
         }
         "leave" => {
-            leave_mix_channel(&effects, pool, CHANNEL, ACTOR, None, &payloads, None, None).await?;
+            leave_mix_channel(
+                &effects,
+                pool,
+                CHANNEL,
+                ACTOR,
+                None,
+                &payloads,
+                None,
+                crate::support::remote_peer(),
+            )
+            .await?;
         }
         "presence wrapper" => {
             store_mix_presence(
@@ -188,7 +214,7 @@ async fn producer(pool: &PgPool, label: &str) -> anyhow::Result<()> {
                 },
                 &payloads,
                 None,
-                None,
+                crate::support::remote_peer(),
             )
             .await?;
         }
@@ -218,7 +244,7 @@ async fn producer(pool: &PgPool, label: &str) -> anyhow::Result<()> {
                 },
                 &payloads,
                 None,
-                None,
+                crate::support::remote_peer(),
             )
             .await?;
         }
@@ -232,7 +258,7 @@ async fn producer(pool: &PgPool, label: &str) -> anyhow::Result<()> {
                     pattern: "other@remote.test",
                     list: MixAccessList::Allowed,
                     operation: MixAccessEntryOperation::Publish { reason: None },
-                    actor_credential: None,
+                    actor_credential: crate::support::remote_peer(),
                 },
                 &payloads,
                 None,
@@ -248,7 +274,7 @@ async fn producer(pool: &PgPool, label: &str) -> anyhow::Result<()> {
                 "Producer",
                 &payloads,
                 None,
-                None,
+                crate::support::remote_peer(),
             )
             .await?;
         }
@@ -261,7 +287,7 @@ async fn producer(pool: &PgPool, label: &str) -> anyhow::Result<()> {
                 &MixParticipantPreference::default(),
                 &payloads,
                 None,
-                None,
+                crate::support::remote_peer(),
             )
             .await?;
         }
@@ -279,7 +305,7 @@ async fn producer(pool: &PgPool, label: &str) -> anyhow::Result<()> {
                 None,
                 &WorkflowRoomEffects,
                 &payloads,
-                None,
+                crate::support::remote_peer(),
             )
             .await?;
         }
@@ -454,7 +480,7 @@ async fn wrappers_preserve_original_presence_and_message_projections_after_the_f
             100,
             &MixPayloads,
             None,
-            None,
+            crate::support::remote_peer(),
         )
         .await
         .unwrap();
@@ -474,7 +500,7 @@ async fn wrappers_preserve_original_presence_and_message_projections_after_the_f
                 invitation: None,
                 preference: None,
                 anonymous_profile: false,
-                actor_credential: None,
+                actor_credential: crate::support::remote_peer(),
             },
             &MixPayloads,
             None,

@@ -189,7 +189,7 @@ async fn create_channel(pool: &PgPool, localpart: &str) -> Uuid {
         100,
         &MixPayloads,
         None,
-        None,
+        crate::support::remote_peer(),
     )
     .await
     .unwrap();

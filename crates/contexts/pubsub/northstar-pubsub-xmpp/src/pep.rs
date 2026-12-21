@@ -211,6 +211,7 @@ async fn pep_subscribe<S: PepSession>(
                 actor: PepSubscriptionActor {
                     jid: &actor_jid,
                     local_account: Some(&requester_account),
+                    peer_credential: None,
                 },
                 node,
                 subscriber_jid: &requested_jid,
@@ -318,6 +319,7 @@ async fn pep_unsubscribe<S: PepSession>(
                 actor: PepSubscriptionActor {
                     jid: &actor_jid,
                     local_account: Some(&requester_account),
+                    peer_credential: None,
                 },
                 node,
                 subscriber_jid: &jid,

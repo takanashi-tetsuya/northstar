@@ -19,7 +19,7 @@ async fn subscription_and_option_retries_do_not_emit_transitions_after_lock_wait
             &[("last".to_owned(), "<item id='last'/>".to_owned())],
             false,
             1_000_000,
-            None,
+            crate::support::remote_peer(),
         )
         .await
         .unwrap(),
@@ -40,7 +40,7 @@ async fn subscription_and_option_retries_do_not_emit_transitions_after_lock_wait
         Some(&options),
         &format!("original-{suffix}"),
         &NoopMutationOutboxRenderer,
-        None,
+        crate::support::remote_peer(),
     )
     .await
     .unwrap()
@@ -84,7 +84,7 @@ async fn subscription_and_option_retries_do_not_emit_transitions_after_lock_wait
                 Some(&retry_options),
                 &format!("retry-{suffix}"),
                 &*renderer,
-                None,
+                crate::support::remote_peer(),
             )
             .await
         }
@@ -106,7 +106,7 @@ async fn subscription_and_option_retries_do_not_emit_transitions_after_lock_wait
             &[(subscriber.clone(), "subscribed".to_owned(), None)],
             None,
             &*renderer,
-            None,
+            crate::support::remote_peer(),
         )
         .await
         .unwrap(),
@@ -121,7 +121,7 @@ async fn subscription_and_option_retries_do_not_emit_transitions_after_lock_wait
             None,
             None,
             &*renderer,
-            None,
+            crate::support::remote_peer(),
         )
         .await
         .unwrap(),
@@ -139,7 +139,7 @@ async fn subscription_and_option_retries_do_not_emit_transitions_after_lock_wait
             &subscriber,
             Some(&original.subid),
             &options,
-            None,
+            crate::support::remote_peer(),
         )
         .await
         .unwrap(),
@@ -154,7 +154,7 @@ async fn subscription_and_option_retries_do_not_emit_transitions_after_lock_wait
             &subscriber,
             Some(&original.subid),
             &options,
-            None,
+            crate::support::remote_peer(),
         )
         .await
         .unwrap(),
@@ -202,7 +202,7 @@ async fn subscription_options_recheck_node_policy_after_lock_wait() {
         "subscribed",
         100,
         None,
-        None,
+        crate::support::remote_peer(),
     )
     .await
     .unwrap()
@@ -235,7 +235,7 @@ async fn subscription_options_recheck_node_policy_after_lock_wait() {
                 &subscriber,
                 Some(&subid),
                 &requested,
-                None,
+                crate::support::remote_peer(),
             )
             .await
         }
@@ -255,7 +255,7 @@ async fn subscription_options_recheck_node_policy_after_lock_wait() {
             &subscriber,
             Some("stale-subid"),
             &requested,
-            None,
+            crate::support::remote_peer(),
         )
         .await
         .unwrap(),
@@ -321,7 +321,7 @@ async fn subscription_options_recheck_node_policy_after_lock_wait() {
                 Some(&subscribe_options),
                 &subid,
                 &renderer,
-                None,
+                crate::support::remote_peer(),
             )
             .await
         }
@@ -378,7 +378,7 @@ async fn subscription_options_recheck_node_policy_after_lock_wait() {
                 &subscriber,
                 Some(&subid),
                 &requested,
-                None,
+                crate::support::remote_peer(),
             )
             .await
         }
@@ -409,7 +409,7 @@ async fn subscription_options_recheck_node_policy_after_lock_wait() {
         "subscribed",
         100,
         None,
-        None,
+        crate::support::remote_peer(),
     )
     .await
     .unwrap()
@@ -426,7 +426,7 @@ async fn subscription_options_recheck_node_policy_after_lock_wait() {
             &remote,
             Some(&remote_subscription.subid),
             &remote_options,
-            None,
+            crate::support::remote_peer(),
         )
         .await
         .unwrap(),
@@ -441,7 +441,7 @@ async fn subscription_options_recheck_node_policy_after_lock_wait() {
             &remote,
             Some("stale-subid"),
             &remote_options,
-            None,
+            crate::support::remote_peer(),
         )
         .await
         .unwrap(),
@@ -457,7 +457,7 @@ async fn subscription_options_recheck_node_policy_after_lock_wait() {
             &remote,
             Some(&remote_subscription.subid),
             &remote_options,
-            None,
+            crate::support::remote_peer(),
         )
         .await
         .unwrap(),
@@ -529,7 +529,7 @@ async fn subscribe_options_recheck_remote_show_values_after_lock_wait() {
                 Some(&restricted),
                 &subid,
                 &*renderer,
-                None,
+                crate::support::remote_peer(),
             )
             .await
         }
@@ -571,7 +571,7 @@ async fn subscribe_options_recheck_remote_show_values_after_lock_wait() {
             Some(&restricted),
             &format!("wrong-actor-{suffix}"),
             &*renderer,
-            None,
+            crate::support::remote_peer(),
         )
         .await
         .unwrap(),
@@ -591,7 +591,7 @@ async fn subscribe_options_recheck_remote_show_values_after_lock_wait() {
             Some(&restricted),
             &format!("stale-{suffix}"),
             &*renderer,
-            None,
+            crate::support::remote_peer(),
         )
         .await
         .unwrap(),
@@ -614,7 +614,7 @@ async fn subscribe_options_recheck_remote_show_values_after_lock_wait() {
             Some(&complete),
             &format!("accepted-{suffix}"),
             &*renderer,
-            None,
+            crate::support::remote_peer(),
         )
         .await
         .unwrap(),
@@ -652,7 +652,7 @@ async fn subscribe_options_recheck_remote_show_values_after_lock_wait() {
             Some(&restricted),
             &format!("pending-{suffix}"),
             &*renderer,
-            None,
+            crate::support::remote_peer(),
         )
         .await
         .unwrap(),

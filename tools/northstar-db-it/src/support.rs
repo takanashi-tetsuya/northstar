@@ -3,7 +3,14 @@
 
 /// Apply every migration (and the identity data migrations) to the test schema.
 pub(crate) async fn migrate(pool: &sqlx::PgPool) -> anyhow::Result<()> {
-    northstar_workflows::identity_migration::migrate_for_tests(pool).await
+    northstar_workflows::identity_migration::migrate_for_tests(pool).await?;
+    // A suite shares one schema across tests: renew the fixtures' remote peer
+    // credential once an earlier test recorded the hosted domain. A pool
+    // whose role may not issue it simply skips this.
+    if let Ok(mut connection) = pool.acquire().await {
+        let _ = ensure_remote_peer(&mut connection).await;
+    }
+    Ok(())
 }
 
 pub(crate) async fn operation_mutation_pool() -> sqlx::PgPool {
@@ -203,11 +210,14 @@ pub(crate) async fn hosted_domain(pool: &sqlx::PgPool, domain: &str) {
     northstar_workflows::identity_migration::record_hosted_domain(pool, domain)
         .await
         .unwrap();
+    ensure_remote_peer(&mut pool.acquire().await.unwrap())
+        .await
+        .unwrap();
 }
 
 /// Records a hosted domain that no MIX fixture actor uses, so the fixtures'
-/// `example.test` actors act as remote actors, which present no stream
-/// credential (0245). `room::mix_actor_binding` tests hosted actors.
+/// `example.test` actors act as remote actors, which present the fixtures'
+/// peer credential (0249). `room::mix_actor_binding` tests hosted actors.
 pub(crate) async fn mix_hosted_elsewhere(pool: &sqlx::PgPool) {
     sqlx::query(
         "INSERT INTO deployment_xmpp_domain(singleton,domain) VALUES(TRUE,'hosted.invalid')
@@ -216,6 +226,9 @@ pub(crate) async fn mix_hosted_elsewhere(pool: &sqlx::PgPool) {
     .execute(pool)
     .await
     .unwrap();
+    ensure_remote_peer(&mut pool.acquire().await.unwrap())
+        .await
+        .unwrap();
 }
 
 /// The stream credential a MIX actor's stream would present (0245): `None`
@@ -438,6 +451,15 @@ pub(crate) async fn peer_credential(
     peer_credential_on(pool, domain, connection_id).await
 }
 
+/// As [`peer_credential`], for a PubSub or PEP actor (migration 0249).
+pub(crate) async fn peer_pubsub_credential(
+    pool: &sqlx::PgPool,
+    domain: &str,
+) -> northstar_pubsub_core::PubSubActorCredential {
+    let credential = peer_credential(pool, domain).await;
+    northstar_pubsub_core::PubSubActorCredential::from_secret(credential.as_str().to_owned())
+}
+
 /// The credential a MUC actor's node would present: a hosted actor's own
 /// stream credential, or the peer-domain credential of the connection a
 /// remote actor arrives on (0248). `None` when the hosted domain is unknown,
@@ -612,13 +634,171 @@ pub(crate) async fn record_system_muc_authority(
 /// Records `local.test` as the hosted domain unless a domain is recorded
 /// (0243): without one, every MUC actor check fails closed.
 pub(crate) async fn record_test_hosted_domain(connection: &mut sqlx::PgConnection) {
-    sqlx::query(
+    let recorded = sqlx::query(
         "INSERT INTO deployment_xmpp_domain(singleton,domain) VALUES(TRUE,'local.test')
          ON CONFLICT (singleton) DO NOTHING",
     )
     .execute(&mut *connection)
     .await
-    .unwrap();
+    .unwrap()
+    .rows_affected();
+    // Only the first recording issues the remote peer credential: this runs
+    // inside test transactions, and re-issuing would wait for every
+    // transaction that holds the peer lease's proof lock.
+    if recorded == 1 {
+        seed_remote_peer(connection).await;
+    }
+}
+
+/// The peer-domain credential every fixture's remote actor presents unless
+/// a test names its own connection: one live S2S connection that verified
+/// the remote test domains (migrations 0248, 0249). [`remote_peer`] returns
+/// it; it is issued again, and so renewed, whenever a fixture records the
+/// hosted domain.
+const REMOTE_PEER_CREDENTIAL: &str =
+    "RemotePeerFixtureRemotePeerFixtureRemotePeerFixtureRemotePeerFix";
+const REMOTE_PEER_CONNECTION: uuid::Uuid =
+    uuid::Uuid::from_u128(0x0000_0000_0000_4000_8000_0000_0000_00ee);
+const REMOTE_PEER_DOMAINS: &[&str] = &[
+    "accounts.test",
+    "b.test",
+    "banned.invalid",
+    "bravo.test",
+    "component.example.test",
+    "component.test",
+    "conference.example.test",
+    "conference.local.test",
+    "d.test",
+    "d0.test",
+    "d1.test",
+    "evil.test",
+    "example.invalid",
+    "example.test",
+    "fixture.invalid",
+    "fresh.test",
+    "legacy.test",
+    "local.example",
+    "local.test",
+    "mix.example.test",
+    "mix.local.test",
+    "mix.preference.test",
+    "mix.remote.test",
+    "mix.test",
+    "muc.example.test",
+    "other.test",
+    "outbox.example",
+    "plaintext.remote.test",
+    "preference.test",
+    "privacy.test",
+    "projection.test",
+    "remote.example",
+    "remote.example.test",
+    "remote.invalid",
+    "remote.test",
+    "spam.test",
+    "spam.invalid",
+    "tomb.test",
+    "x.test",
+    "example.org",
+    "example.com",
+    "example.net",
+];
+
+/// Issue the fixtures' remote peer credential in this schema; domains that
+/// are the hosted one are refused by the database and skipped.
+pub(crate) async fn seed_remote_peer(connection: &mut sqlx::PgConnection) {
+    try_seed_remote_peer(connection).await.unwrap();
+}
+
+/// Issue the fixtures' remote peer credential unless a lease with more than
+/// five minutes left already holds it, so a long suite never sees it lapse
+/// and a re-issue never waits behind a running test's proof lock.
+async fn ensure_remote_peer(connection: &mut sqlx::PgConnection) -> sqlx::Result<()> {
+    let current: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM federation_peer_leases
+                        WHERE connection_id=$1
+                          AND lease_until>clock_timestamp()+INTERVAL '300 seconds')",
+    )
+    .bind(REMOTE_PEER_CONNECTION)
+    .fetch_one(&mut *connection)
+    .await?;
+    if current {
+        return Ok(());
+    }
+    try_seed_remote_peer(connection).await
+}
+
+async fn try_seed_remote_peer(connection: &mut sqlx::PgConnection) -> sqlx::Result<()> {
+    let digest = northstar_auth_core::token_hash(REMOTE_PEER_CREDENTIAL);
+    let issued: Option<uuid::Uuid> = sqlx::query_scalar(
+        "SELECT northstar_peer_credential_issue($1,'s2s','db-it','example.test','dialback',$2,600)",
+    )
+    .bind(REMOTE_PEER_CONNECTION)
+    .bind(digest.as_slice())
+    .fetch_one(&mut *connection)
+    .await?;
+    if issued.is_none() {
+        // The hosted domain is unknown here, or is example.test itself.
+        return Ok(());
+    }
+    sqlx::query(
+        "SELECT northstar_peer_credential_add_domain($1,domain,'dialback')
+           FROM pg_catalog.unnest($2::text[]) domain",
+    )
+    .bind(REMOTE_PEER_CONNECTION)
+    .bind(REMOTE_PEER_DOMAINS)
+    .execute(&mut *connection)
+    .await?;
+    Ok(())
+}
+
+/// The fixtures' remote peer credential, in whichever form the call site
+/// takes it.
+pub(crate) trait RemotePeer {
+    fn remote_peer() -> Self;
+}
+
+static REMOTE_PUBSUB_PEER: std::sync::LazyLock<northstar_pubsub_core::PubSubActorCredential> =
+    std::sync::LazyLock::new(|| {
+        northstar_pubsub_core::PubSubActorCredential::from_secret(REMOTE_PEER_CREDENTIAL.to_owned())
+    });
+static REMOTE_MUC_PEER: std::sync::LazyLock<
+    northstar_room_postgres::cluster_muc::MucActorCredential,
+> = std::sync::LazyLock::new(|| {
+    northstar_room_postgres::cluster_muc::MucActorCredential::new(zeroize::Zeroizing::new(
+        REMOTE_PEER_CREDENTIAL.to_owned(),
+    ))
+});
+
+impl RemotePeer for Option<&'static northstar_pubsub_core::PubSubActorCredential> {
+    fn remote_peer() -> Self {
+        Some(&REMOTE_PUBSUB_PEER)
+    }
+}
+impl RemotePeer for Option<northstar_pubsub_core::PubSubActorCredential> {
+    fn remote_peer() -> Self {
+        Some(REMOTE_PUBSUB_PEER.clone())
+    }
+}
+impl RemotePeer for Option<&'static northstar_room_postgres::cluster_muc::MucActorCredential> {
+    fn remote_peer() -> Self {
+        Some(&REMOTE_MUC_PEER)
+    }
+}
+impl RemotePeer for Option<northstar_room_postgres::cluster_muc::MucActorCredential> {
+    fn remote_peer() -> Self {
+        Some(REMOTE_MUC_PEER.clone())
+    }
+}
+
+/// The fixtures' remote peer credential as text, for SQL binds.
+pub(crate) fn remote_peer_secret() -> &'static str {
+    REMOTE_PEER_CREDENTIAL
+}
+
+/// The credential a fixture's remote actor presents (see [`seed_remote_peer`]).
+pub(crate) fn remote_peer<T: RemotePeer>() -> T {
+    T::remote_peer()
 }
 
 /// Records `user` as the stream actor of `room` in the caller's transaction,

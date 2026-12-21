@@ -3791,6 +3791,16 @@ S95 實作認證授權設計第 12 章的第一片。盤點：遠端 actor 的 M
 
 本片之後，只有 SQL 權限的 runtime 不能再以任意遠端 JID 在 MUC 中行動：遠端 actor 必須出自 auth 登入記錄過、仍存活的對端連線。仍未涵蓋：PubSub、PEP 與 MIX 的遠端分支（S96）；連線驗證了哪個網域仍由節點的 S2S 層判斷，被入侵的節點仍能替自己的連線宣稱任何非本機網域；設計 12.4 的兩處實作差異（恢復不重新簽發、續約失敗不關閉連線）已更新到設計文件。
 
+### 5.92 S96 盤點：PubSub、PEP 與 MIX 的遠端分支（migration 0249）
+
+S96 實作認證授權設計第 12 章的第二片。盤點：PubSub、PEP 與 MIX 的 capability 都經四個私有證明函式決定 actor：`northstar_stream_jid_require`（PubSub 的變更、PEP 擁有者、MIX 的頻道、參與者、邀請、撤回與 MIX-PAM 的銷毀移除）、`northstar_mix_participant_require`（以參與者 UUID 指定的 MIX 變更）、`northstar_pep_subscriber_require` 與 `northstar_pep_subscription_actor_require`（PEP 訂閱的建立、綁定與刪除），四者在 0244、0245 對遠端 actor 都不要求憑證。Rust 的遠端入口：S2S 的 PubSub IQ（`handle_pubsub_request`）、聯邦 PEP 訂閱（`federated_pep_subscription`）、聯邦 MIX IQ（`dispatch_channel_iq`）與聯邦 MIX 訊息（`process_channel_message`，遠端參與者的撤回會走 `northstar_mix_message_tombstone`），全部在接收的節點上同步執行，`connection_id` 在 `route_inbound_for_connection` 與 `route_inbound_component` 都已知。使用者授權由 Claude（雲端工作階段）實作並直接推送 dev。
+
+| WP | 內容 |
+| --- | --- |
+| WP-985 | migration 0249 以 `CREATE OR REPLACE` 重建四個私有證明函式，簽章與所有 capability 的簽章都不變：遠端 actor 要 `northstar_remote_actor_connection(actor, 憑證)` 找到驗證過該網域的存活連線；未知參與者帶憑證時，憑證必須證明一條串流或一條存活的對端連線；PEP 訂閱的刪除不帶憑證一律拒絕。Rust：`route_inbound_mix`、`route_inbound_iq` 與 `InboundPepRequest` 帶上 `connection_id`，`InboundHost::federated_mix_iq`／`federated_mix_message`／`handle_pubsub_request` 多一個連線參數；節點以 `PeerCredentialTable` 查出該連線的憑證，轉成 `PubSubActorCredential` 或 `MixActorCredential` 傳給 `pubsub::handle_request`、`federated_pep_subscription`（`PepSubscriptionActor` 新增 `peer_credential`，`credential()` 依有無本機帳號選串流或對端憑證）、`federated_mix_iq` 與 `federated_mix_message`。db-it 新增 `room::peer_credentials::remote_pubsub_pep_and_mix_actors_need_their_peer_credential`：三個證明函式對沒有、偽造、別條連線的、未驗證網域、本機帳號、釋放後與過期的憑證都拒絕，未知參與者的偽造憑證也拒絕；`room::hosted_domain_fold` 改為遠端 actor 不帶憑證被 `northstar_stream_jid_require` 拒絕、帶對端憑證通過，呼叫 `northstar_jid_is_hosted` 的函式剩 MUC 授權、兩個對端證明與 `northstar_stream_jid_require`；PEP 的 incarnation 測試以對端憑證訂閱遠端訂閱者；PubSub 與 MIX 的 fixture 原本讓遠端 actor 不帶憑證（92 個測試），改為出示 `support::remote_peer()`：一條驗證過各個遠端測試網域的共用對端連線，記錄本機網域與每次 migrate 時重新簽發。角色 CI 證明 runtime 只帶遠端 JID、帶偽造或別的網域的憑證、連線釋放後都不能以遠端 actor 訂閱 PubSub，帶 auth 登入簽發的憑證才能；角色 CI 既有的 PubSub 與 MIX walk 中 `@remote.invalid` 的 actor 改為出示 auth 登入替 remote.invalid 簽發的對端憑證（`issue_ci_remote_peer`）。 |
+
+本片之後，認證授權設計 11.3 與 12.5 列為綁定的 capability 都要求資料庫證明過的 actor，路線圖的 G 標為完成。殘餘記在 `ARCH-DB-ROLE`：stanza 內容（訊息本文、PubSub payload、表單）由 runtime 驗證；聯邦政策、允許與封鎖清單、元件的 `allowed_domains` 在 runtime；入站 S2S 是否通過驗證仍由節點判斷，持有 auth 連線秘密的節點程序仍能替自己的連線宣稱非本機網域；12.6 與 11.3 的不綁定列（群組訊息、presence、遞送、扇出、工作器、MIX-PAM 的完成與回滾、聯邦 presence 與名冊）維持採信呼叫端。
+
 ## 6. 委派與驗收協議
 
 角色：**架構負責人**撰寫 WP 規格、執行全部驗證並審閱差異；**程式修改**由 Antigravity CLI（`agy`）執行，S8–S13 改由 Codex CLI 執行（第 8 點），S14 起回到 agy（第 9 點），S31 的 WP-483 起 agy 額度用盡，再改由 Codex CLI 執行（第 10 點）。

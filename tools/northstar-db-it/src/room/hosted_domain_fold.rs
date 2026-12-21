@@ -206,12 +206,24 @@ async fn hosted_spellings_need_the_hosted_accounts_own_credential() {
             .to_owned();
         let peer = crate::support::peer_credential(&pool, &domain).await;
         assert!(proves(&pool, room, remote, Some(&peer)).await, "{remote}");
+        // Since 0249 so does a remote PubSub, PEP or MIX actor.
+        let bare = remote.split('/').next().unwrap();
+        assert!(
+            !helper_accepts(
+                &pool,
+                "SELECT northstar_stream_jid_require($1,$2)",
+                bare,
+                None
+            )
+            .await,
+            "{remote}"
+        );
         assert!(
             helper_accepts(
                 &pool,
                 "SELECT northstar_stream_jid_require($1,$2)",
-                remote.split('/').next().unwrap(),
-                None
+                bare,
+                Some(peer.as_str())
             )
             .await,
             "{remote}"
@@ -238,7 +250,8 @@ async fn remote_actor_branches_all_ask_the_hosted_domain_fold() {
     // northstar_jid_is_hosted, directly or through northstar_stream_jid_require.
     // Since 0248 a federated room creator or occupancy needs the 'remote'
     // authority northstar_muc_actor_authorize records, and the peer-credential
-    // proofs ask the fold for every domain they admit.
+    // proofs ask the fold for every domain they admit; since 0249 the two PEP
+    // proofs decide a remote subscriber through northstar_remote_actor_connection.
     let direct: Vec<String> = sqlx::query_scalar(
         "SELECT proc.proname::TEXT FROM pg_proc proc
           WHERE proc.pronamespace = current_schema()::regnamespace
@@ -254,8 +267,6 @@ async fn remote_actor_branches_all_ask_the_hosted_domain_fold() {
         [
             "northstar_muc_actor_authorize",
             "northstar_peer_domain_admissible",
-            "northstar_pep_subscriber_require",
-            "northstar_pep_subscription_actor_require",
             "northstar_remote_actor_connection",
             "northstar_stream_jid_require",
         ]

@@ -47,6 +47,7 @@ EXPECTED_TESTS = {
         'room::peer_credentials::peer_leases_renew_expire_and_are_reaped',
         'room::peer_credentials::components_prove_the_domains_they_handshook_or_bound',
         'room::peer_credentials::a_federated_room_needs_its_creators_peer_credential',
+        'room::peer_credentials::remote_pubsub_pep_and_mix_actors_need_their_peer_credential',
         'room::muc::locked_room_configuration_is_atomic_restart_safe_and_bounded',
         'room::muc::durable_invitation_admission_is_atomic_under_injected_failures',
         'room::muc::history_identity_and_mutations_are_atomic_under_replay_and_failure',

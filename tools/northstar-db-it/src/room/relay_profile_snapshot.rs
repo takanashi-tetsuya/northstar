@@ -437,7 +437,7 @@ async fn hosted_remote_relay(
             REQUESTER,
             4,
             None,
-            None,
+            crate::support::remote_peer(),
         )
         .await?;
     let CreateChannelOutcome::Created(channel) = outcome else {
@@ -459,7 +459,7 @@ async fn hosted_remote_relay(
                         ..MixParticipantPreference::default()
                     }),
                     anonymous_profile: false,
-                    actor_credential: None,
+                    actor_credential: crate::support::remote_peer(),
                 },
                 None,
             )
@@ -519,7 +519,12 @@ async fn recreated_channel_with_the_same_jid_does_not_receive_a_relay_reply() ->
         assert!(service.relay_return_is_current(&admitted).await?);
         assert!(
             repository
-                .destroy_mix_channel(original.as_uuid(), REQUESTER, None, None)
+                .destroy_mix_channel(
+                    original.as_uuid(),
+                    REQUESTER,
+                    None,
+                    crate::support::remote_peer()
+                )
                 .await?
         );
         let (replacement, query) = hosted_remote_relay(&repository, &address).await?;

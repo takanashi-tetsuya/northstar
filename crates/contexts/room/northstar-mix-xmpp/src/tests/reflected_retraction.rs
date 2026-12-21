@@ -42,9 +42,11 @@ async fn verified_remote_retraction_reaches_source_port_once() {
     ));
     let host = reflection_host(context.clone());
     let action = reflected_action();
-    assert!(federated_mix_message(host.clone(), DOMAIN, action.clone())
-        .await
-        .unwrap());
+    assert!(
+        federated_mix_message(host.clone(), DOMAIN, None, action.clone())
+            .await
+            .unwrap()
+    );
     assert!(rx.try_recv().is_ok());
     let calls = context.state.calls();
     assert_eq!(
@@ -57,7 +59,9 @@ async fn verified_remote_retraction_reaches_source_port_once() {
     assert!(calls.contains(&Call::Sessions("bob@local.test".into())));
     context.state.calls.lock().unwrap().clear();
     context.state.archive_replay.store(true, Ordering::SeqCst);
-    assert!(federated_mix_message(host, DOMAIN, action).await.unwrap());
+    assert!(federated_mix_message(host, DOMAIN, None, action)
+        .await
+        .unwrap());
     assert!(rx.try_recv().is_err());
     assert_no_delivery(&context, true);
 }
@@ -127,7 +131,7 @@ async fn misbound_reflected_retraction_has_no_effects() {
         let context = Context::new(1);
         subscribe(&context);
         assert!(
-            federated_mix_message(reflection_host(context.clone()), domain, stanza)
+            federated_mix_message(reflection_host(context.clone()), domain, None, stanza)
                 .await
                 .unwrap()
         );
@@ -147,11 +151,14 @@ async fn misbound_reflected_retraction_has_no_effects() {
             .state
             .reflection_conflict
             .store(policy == "conflict", Ordering::SeqCst);
-        assert!(
-            federated_mix_message(reflection_host(context.clone()), DOMAIN, valid.clone())
-                .await
-                .unwrap()
-        );
+        assert!(federated_mix_message(
+            reflection_host(context.clone()),
+            DOMAIN,
+            None,
+            valid.clone()
+        )
+        .await
+        .unwrap());
         assert_no_delivery(&context, policy == "conflict");
     }
 }

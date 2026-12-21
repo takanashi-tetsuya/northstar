@@ -58,9 +58,16 @@ impl SnapshotHost {
 
 async fn create_snapshot_node(pool: &PgPool, label: &str, config: PubSubNodeConfig) -> PubSubNode {
     let name = format!("item-snapshot-{label}-{}", Uuid::new_v4().simple());
-    let id = match create_node(pool, &name, OWNER, &config, 1000, None)
-        .await
-        .unwrap()
+    let id = match create_node(
+        pool,
+        &name,
+        OWNER,
+        &config,
+        1000,
+        crate::support::remote_peer(),
+    )
+    .await
+    .unwrap()
     {
         CreateNodeOutcome::Created(id) => id,
         other => panic!("unexpected node creation outcome: {other:?}"),
@@ -220,7 +227,7 @@ async fn collection_items_keep_the_selected_subid_snapshot() {
     .await;
     let leaf = create_snapshot_node(&pool, "subid-leaf", PubSubNodeConfig::default()).await;
     assert_eq!(
-        associate_collection_child(&pool, &parent, &leaf, OWNER, None)
+        associate_collection_child(&pool, &parent, &leaf, OWNER, crate::support::remote_peer())
             .await
             .unwrap(),
         CollectionUpdateOutcome::Updated
@@ -331,7 +338,7 @@ async fn collection_caps_and_leaf_rsm_preserve_item_order() {
     )
     .await;
     assert_eq!(
-        associate_collection_child(&pool, &parent, &leaf, OWNER, None)
+        associate_collection_child(&pool, &parent, &leaf, OWNER, crate::support::remote_peer())
             .await
             .unwrap(),
         CollectionUpdateOutcome::Updated
@@ -594,9 +601,15 @@ async fn item_and_options_snapshots_succeed_on_read_only_connections() {
     )
     .await;
     assert_eq!(
-        associate_collection_child(&pool, &collection, &node, OWNER, None)
-            .await
-            .unwrap(),
+        associate_collection_child(
+            &pool,
+            &collection,
+            &node,
+            OWNER,
+            crate::support::remote_peer()
+        )
+        .await
+        .unwrap(),
         CollectionUpdateOutcome::Updated
     );
     let subid = insert_subscription(&pool, node.id, SUBSCRIBER).await;

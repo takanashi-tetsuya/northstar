@@ -12,8 +12,14 @@ pub async fn route_inbound_component<H: InboundHost>(
         return Ok(None);
     }
     let client_raw = client_namespace(raw);
-    if let MixDispatch::Handled(reply) =
-        route_inbound_mix(state, authenticated_domain, &client_raw, false).await?
+    if let MixDispatch::Handled(reply) = route_inbound_mix(
+        state,
+        authenticated_domain,
+        connection_id,
+        &client_raw,
+        false,
+    )
+    .await?
     {
         return Ok(reply);
     }
@@ -52,8 +58,14 @@ pub async fn route_inbound_for_connection<H: InboundHost>(
         return Ok(InboundFederationRoute::StreamError(condition));
     }
     let client_raw = client_namespace(raw);
-    if let MixDispatch::Handled(reply) =
-        route_inbound_mix(state, authenticated_domain, &client_raw, true).await?
+    if let MixDispatch::Handled(reply) = route_inbound_mix(
+        state,
+        authenticated_domain,
+        connection_id,
+        &client_raw,
+        true,
+    )
+    .await?
     {
         return Ok(InboundFederationRoute::Reply(reply));
     }
@@ -192,6 +204,7 @@ pub(super) enum MixDispatch {
 pub(super) async fn route_inbound_mix<H: InboundHost>(
     state: &Arc<H>,
     authenticated_domain: &str,
+    connection_id: uuid::Uuid,
     client_raw: &str,
     enforce_federation_policy: bool,
 ) -> Result<MixDispatch> {
@@ -238,6 +251,7 @@ pub(super) async fn route_inbound_mix<H: InboundHost>(
             federated_mix_iq_owned(
                 Arc::clone(state),
                 authenticated_domain.to_owned(),
+                connection_id,
                 client_raw.to_owned(),
             )
             .await?
@@ -246,6 +260,7 @@ pub(super) async fn route_inbound_mix<H: InboundHost>(
             federated_mix_message_owned(
                 Arc::clone(state),
                 authenticated_domain.to_owned(),
+                connection_id,
                 client_raw.to_owned(),
             )
             .await?
@@ -297,18 +312,22 @@ pub(super) fn unbound_mix_dispatch(
 pub(super) async fn federated_mix_iq_owned<H: InboundHost>(
     state: Arc<H>,
     authenticated_domain: String,
+    connection_id: uuid::Uuid,
     raw: String,
 ) -> Result<bool> {
-    state.federated_mix_iq(&authenticated_domain, raw).await
+    state
+        .federated_mix_iq(&authenticated_domain, connection_id, raw)
+        .await
 }
 
 pub(super) async fn federated_mix_message_owned<H: InboundHost>(
     state: Arc<H>,
     authenticated_domain: String,
+    connection_id: uuid::Uuid,
     raw: String,
 ) -> Result<bool> {
     state
-        .federated_mix_message(&authenticated_domain, raw)
+        .federated_mix_message(&authenticated_domain, connection_id, raw)
         .await
 }
 
@@ -492,7 +511,7 @@ pub(super) async fn route_inbound_scoped<H: InboundHost>(
                 .route_inbound_message(root, &client_raw, &from, &to, authenticated_domain)
                 .await
         }
-        "iq" => route_inbound_iq(state, root, &client_raw, &from, &to).await,
+        "iq" => route_inbound_iq(state, root, &client_raw, &from, &to, connection_id).await,
         "presence" => {
             state
                 .route_inbound_presence(

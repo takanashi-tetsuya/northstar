@@ -796,7 +796,7 @@ impl PepSubscriptionMutationRepository for PostgresPubSubRepository {
                     .bind(&principal.subscriber_jid)
                     .bind(subscriber_id)
                     .bind(northstar_pubsub_core::presented_credential(
-                write.actor.local_account.and_then(|account| account.stream_credential.as_ref()),
+                write.actor.credential(),
             ))
                     .fetch_one(&mut *transaction)
                     .await?;
@@ -821,7 +821,7 @@ impl PepSubscriptionMutationRepository for PostgresPubSubRepository {
                 .bind(write.node)
                 .bind(&principal.subscriber_jid)
                 .bind(northstar_pubsub_core::presented_credential(
-                write.actor.local_account.and_then(|account| account.stream_credential.as_ref()),
+                write.actor.credential(),
             ))
                 .fetch_one(&mut *transaction)
                 .await?;
@@ -883,7 +883,7 @@ impl PepSubscriptionMutationRepository for PostgresPubSubRepository {
         .bind(write.requested_subid)
         .bind(principal.local_subscriber_id)
         .bind(northstar_pubsub_core::presented_credential(
-                write.actor.local_account.and_then(|account| account.stream_credential.as_ref()),
+                write.actor.credential(),
             ))
         .fetch_one(&mut *transaction)
         .await?;
@@ -986,10 +986,7 @@ impl PepSubscriptionMutationRepository for PostgresPubSubRepository {
             .bind(&principal.subscriber_jid)
             .bind(&existing)
             .bind(northstar_pubsub_core::presented_credential(
-                write
-                    .actor
-                    .local_account
-                    .and_then(|account| account.stream_credential.as_ref()),
+                write.actor.credential(),
             ))
             .fetch_one(&mut *transaction)
             .await?;

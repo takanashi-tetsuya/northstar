@@ -37,6 +37,7 @@ pub(super) async fn route_inbound_iq<H: InboundHost>(
     raw: &str,
     from: &str,
     to: &str,
+    connection_id: uuid::Uuid,
 ) -> Result<Option<String>> {
     let kind = root.attribute("type").unwrap_or("get");
     let request = matches!(kind, "get" | "set");
@@ -144,6 +145,7 @@ pub(super) async fn route_inbound_iq<H: InboundHost>(
             child,
             jingle_error,
             local_admission: local_admission.as_ref(),
+            connection_id,
         },
     )
     .await?;
@@ -172,6 +174,8 @@ struct AdmittedIqRequest<'a, 'input> {
     child: Option<roxmltree::Node<'a, 'input>>,
     jingle_error: Option<StanzaErrorCondition>,
     local_admission: Option<&'a LocalIqAdmission<'a>>,
+    /// The S2S or component connection the IQ arrived on.
+    connection_id: uuid::Uuid,
 }
 
 async fn answer_or_forward_iq<H: InboundHost>(
@@ -188,6 +192,7 @@ async fn answer_or_forward_iq<H: InboundHost>(
         child,
         jingle_error,
         local_admission,
+        connection_id,
     } = iq;
     let recipient_name = to_jid.localpart();
     let to_pubsub_service = recipient_name.is_none()
@@ -214,7 +219,10 @@ async fn answer_or_forward_iq<H: InboundHost>(
         }
     }
     if to_pubsub_service {
-        let reply = match state.handle_pubsub_request(from, kind, child).await {
+        let reply = match state
+            .handle_pubsub_request(from, kind, child, connection_id)
+            .await
+        {
             Ok(reply) => reply,
             Err(error) if northstar_pubsub_application::is_pubsub_mutation_busy(&error) => {
                 PubSubReply::Error("resource-constraint")
@@ -289,6 +297,7 @@ async fn answer_or_forward_iq<H: InboundHost>(
                     id,
                     to,
                     from,
+                    connection_id,
                 })
                 .await?,
         )),
@@ -304,6 +313,7 @@ async fn answer_or_forward_iq<H: InboundHost>(
                         id,
                         to,
                         from,
+                        connection_id,
                     })
                     .await?,
             ))

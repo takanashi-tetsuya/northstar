@@ -984,9 +984,11 @@ async fn federated_mam_bypasses_a_recorded_mutation_iq_id() {
             complete: true,
         }),
     });
-    assert!(federated_mix_iq(host, "remote.test", request.to_owned())
-        .await
-        .unwrap());
+    assert!(
+        federated_mix_iq(host, "remote.test", None, request.to_owned())
+            .await
+            .unwrap()
+    );
     let calls = context.state.calls();
     let [Call::MamBatch(domain, responses)] = calls.as_slice() else {
         panic!("expected only MAM admission, got {calls:?}");
@@ -1012,9 +1014,11 @@ async fn rejected_federated_mam_batch_does_not_wake_or_send_a_fallback() {
         result: MixMamReadResult::Form,
     });
     let request = "<iq type='get' id='full' from='bob@remote.test/phone' to='room@mix.local.test'><query xmlns='urn:xmpp:mam:2'/></iq>";
-    assert!(federated_mix_iq(host, "remote.test", request.to_owned())
-        .await
-        .unwrap());
+    assert!(
+        federated_mix_iq(host, "remote.test", None, request.to_owned())
+            .await
+            .unwrap()
+    );
     assert!(context.state.mam_outcome.lock().unwrap().is_none());
     assert!(context.state.calls().is_empty());
     assert_eq!(context.state.outbox_wakes.load(Ordering::SeqCst), 0);
@@ -1054,7 +1058,7 @@ async fn malformed_federated_mix_iq_gets_bad_request_instead_of_failing_the_stre
             relay: MixIqRelayIndex::new(),
         });
         assert!(
-            federated_mix_iq(host, "remote.test", request.to_owned())
+            federated_mix_iq(host, "remote.test", None, request.to_owned())
                 .await
                 .unwrap_or_else(|error| panic!("{label}: {error:#}")),
             "{label}: consumed"
@@ -1094,7 +1098,7 @@ async fn malformed_federated_mix_iq_gets_bad_request_instead_of_failing_the_stre
     });
     let malformed_result = "<iq type='result' id='r' from='bob@remote.test/phone' to='room@mix.local.test'><a/><b/></iq>";
     assert!(
-        federated_mix_iq(host, "remote.test", malformed_result.to_owned())
+        federated_mix_iq(host, "remote.test", None, malformed_result.to_owned())
             .await
             .unwrap()
     );
@@ -1134,7 +1138,7 @@ async fn refused_federated_mix_relay_request_gets_bad_request_instead_of_failing
             relay: MixIqRelayIndex::new(),
         });
         assert!(
-            federated_mix_iq(host, domain, request)
+            federated_mix_iq(host, domain, None, request)
                 .await
                 .unwrap_or_else(|error| panic!("{label}: {error:#}")),
             "{label}: consumed"
@@ -1193,9 +1197,11 @@ async fn forged_federated_mix_relay_result_is_dropped_without_failing_the_stream
     let forged = format!(
         "<iq type='result' id='relay-1' from='{participant}' to='alice@local.test/phone'><vCard xmlns='vcard-temp'/></iq>"
     );
-    assert!(federated_mix_iq(Arc::clone(&host), "evil.test", forged)
-        .await
-        .unwrap());
+    assert!(
+        federated_mix_iq(Arc::clone(&host), "evil.test", None, forged)
+            .await
+            .unwrap()
+    );
     assert!(host.relay.get("relay-1").is_some());
     assert!(context.state.calls().is_empty());
     assert_eq!(context.state.outbox_wakes.load(Ordering::SeqCst), 0);
@@ -1293,7 +1299,7 @@ pub async fn ingress_contracts() {
         let document = Document::parse(&raw).unwrap();
         if federated {
             assert!(
-                federated_mix_message(host, "remote.test", raw.clone())
+                federated_mix_message(host, "remote.test", None, raw.clone())
                     .await
                     .unwrap(),
                 "{label}"

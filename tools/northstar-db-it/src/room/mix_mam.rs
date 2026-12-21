@@ -48,7 +48,7 @@ async fn mix_mam_snapshot_filters_cursors_and_metadata_are_consistent() {
         100,
         &payloads,
         None,
-        None,
+        crate::support::remote_peer(),
     )
     .await
     .unwrap();
@@ -380,7 +380,7 @@ async fn authorized_mix_mam_peer_filter_uses_current_visibility_snapshot() {
         100,
         &northstar_room_application::mix_service::MixPayloads,
         None,
-        None,
+        crate::support::remote_peer(),
     )
     .await
     .unwrap();
@@ -959,7 +959,7 @@ async fn federated_mutation_result_and_outbox_share_the_authority_transaction() 
         100,
         &payloads,
         Some(&context),
-        None,
+        crate::support::remote_peer(),
     )
     .await
     .is_err());
@@ -991,7 +991,7 @@ async fn federated_mutation_result_and_outbox_share_the_authority_transaction() 
         100,
         &payloads,
         Some(&context),
-        None,
+        crate::support::remote_peer(),
     )
     .await
     .unwrap();
@@ -1026,7 +1026,7 @@ async fn federated_mutation_result_and_outbox_share_the_authority_transaction() 
             100,
             &payloads,
             Some(&context),
-            None,
+            crate::support::remote_peer(),
         )
         .await
         .is_err(),

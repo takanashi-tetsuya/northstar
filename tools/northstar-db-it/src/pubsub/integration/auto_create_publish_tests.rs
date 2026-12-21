@@ -97,7 +97,7 @@ impl AutoCreateFixture {
             &self.items,
             storage_limit,
             &self.renderer,
-            None,
+            crate::support::remote_peer(),
         )
         .await
     }
@@ -286,9 +286,16 @@ async fn auto_create_publish_preserves_collection_options_precondition() {
     };
     let parent_owner = format!("{parent}@example.test");
     assert!(matches!(
-        create_node(&pool, &parent, &parent_owner, &parent_config, 20, None)
-            .await
-            .unwrap(),
+        create_node(
+            &pool,
+            &parent,
+            &parent_owner,
+            &parent_config,
+            20,
+            crate::support::remote_peer()
+        )
+        .await
+        .unwrap(),
         CreateNodeOutcome::Created(_)
     ));
     let config = PubSubNodeConfig {
@@ -305,7 +312,7 @@ async fn auto_create_publish_preserves_collection_options_precondition() {
             &fixture.items,
             1_000_000,
             &fixture.renderer,
-            None,
+            crate::support::remote_peer(),
         )
         .await
         .unwrap(),

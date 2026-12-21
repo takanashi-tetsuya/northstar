@@ -98,6 +98,7 @@ pub(super) async fn dispatch_channel_iq(
     request: &OwnedIq,
     to_jid: &CanonicalJid,
     actor: AuthenticatedMixIqActor,
+    peer_credential: Option<&MixActorCredential>,
 ) -> Result<bool> {
     let mutation = federated_mix_iq_is_mutation(request);
     let request_digest: [u8; 32] = Sha256::digest(raw.as_bytes()).into();
@@ -139,8 +140,9 @@ pub(super) async fn dispatch_channel_iq(
         &to_jid.to_string(),
         &actor.reply_to,
         federated_mutation.as_ref(),
-        // A federated request carries no stream credential (design 11.5).
-        None,
+        // The peer-domain credential of the connection the request arrived
+        // on proves the remote actor (migration 0249).
+        peer_credential,
     )
     .await
     {

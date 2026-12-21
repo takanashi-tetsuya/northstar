@@ -680,6 +680,7 @@ impl CommittedPepAudience {
                     actor: PepSubscriptionActor {
                         jid: &jid,
                         local_account: Some(subscriber),
+                        peer_credential: None,
                     },
                     node: &self.node,
                     subscriber_jid: &jid,
@@ -1259,6 +1260,13 @@ async fn pep_subscription_admission_is_linearizable_and_principal_scoped() {
     ));
     let subscriber = format!("remote{}@remote.test/phone", Uuid::new_v4().simple());
     let subscriber_bare = northstar_xmpp_types::jid::canonical_bare_key(&subscriber).unwrap();
+    // The remote subscriber is proven by its S2S connection's peer-domain
+    // credential (migration 0249).
+    let remote_peer: &'static northstar_pubsub_core::PubSubActorCredential = Box::leak(Box::new(
+        northstar_pubsub_postgres::issue_test_peer_credential(&pool, "remote.test")
+            .await
+            .unwrap(),
+    ));
 
     // Subscription-first: every revocation input must wait until the
     // subscription and its outbox projection commit from one snapshot.
@@ -1301,6 +1309,7 @@ async fn pep_subscription_admission_is_linearizable_and_principal_scoped() {
                     actor: PepSubscriptionActor {
                         jid: &subscribe_jid,
                         local_account: None,
+                        peer_credential: Some(remote_peer),
                     },
                     node: &subscribe_node,
                     subscriber_jid: &subscribe_jid,
@@ -1437,6 +1446,7 @@ async fn pep_subscription_admission_is_linearizable_and_principal_scoped() {
                     actor: PepSubscriptionActor {
                         jid: &subscriber,
                         local_account: None,
+                        peer_credential: Some(remote_peer),
                     },
                     node: &blocked_node,
                     subscriber_jid: &subscriber,
@@ -1478,6 +1488,7 @@ async fn pep_subscription_admission_is_linearizable_and_principal_scoped() {
                     actor: PepSubscriptionActor {
                         jid: &subscriber,
                         local_account: None,
+                        peer_credential: Some(remote_peer),
                     },
                     node: &blocked_node,
                     subscriber_jid: &subscriber,
@@ -1511,6 +1522,7 @@ async fn pep_subscription_admission_is_linearizable_and_principal_scoped() {
                     actor: PepSubscriptionActor {
                         jid: &subscriber,
                         local_account: None,
+                        peer_credential: Some(remote_peer),
                     },
                     node: &roster_node,
                     subscriber_jid: &subscriber,
@@ -1552,6 +1564,7 @@ async fn pep_subscription_admission_is_linearizable_and_principal_scoped() {
                     actor: PepSubscriptionActor {
                         jid: &subscriber,
                         local_account: None,
+                        peer_credential: Some(remote_peer),
                     },
                     node: &presence_node,
                     subscriber_jid: &subscriber,
@@ -1593,6 +1606,7 @@ async fn pep_subscription_admission_is_linearizable_and_principal_scoped() {
                     actor: PepSubscriptionActor {
                         jid: &subscriber,
                         local_account: None,
+                        peer_credential: Some(remote_peer),
                     },
                     node: &deleted_node,
                     subscriber_jid: &subscriber,
@@ -1639,6 +1653,7 @@ async fn pep_subscription_admission_is_linearizable_and_principal_scoped() {
                     actor: PepSubscriptionActor {
                         jid: &first_jid,
                         local_account: None,
+                        peer_credential: Some(remote_peer),
                     },
                     node: &first_node,
                     subscriber_jid: &first_jid,
@@ -1666,6 +1681,7 @@ async fn pep_subscription_admission_is_linearizable_and_principal_scoped() {
                     actor: PepSubscriptionActor {
                         jid: &second_jid,
                         local_account: None,
+                        peer_credential: Some(remote_peer),
                     },
                     node: &second_node,
                     subscriber_jid: &second_jid,
@@ -1710,6 +1726,7 @@ async fn pep_subscription_admission_is_linearizable_and_principal_scoped() {
                     actor: PepSubscriptionActor {
                         jid: &sibling,
                         local_account: None,
+                        peer_credential: Some(remote_peer),
                     },
                     node: &duplicate_node,
                     subscriber_jid: &subscriber,
@@ -1729,6 +1746,7 @@ async fn pep_subscription_admission_is_linearizable_and_principal_scoped() {
                     actor: PepSubscriptionActor {
                         jid: &subscriber,
                         local_account: None,
+                        peer_credential: Some(remote_peer),
                     },
                     node: &duplicate_node,
                     subscriber_jid: &subscriber,
@@ -1748,6 +1766,7 @@ async fn pep_subscription_admission_is_linearizable_and_principal_scoped() {
                     actor: PepSubscriptionActor {
                         jid: &subscriber,
                         local_account: None,
+                        peer_credential: Some(remote_peer),
                     },
                     node: &duplicate_node,
                     subscriber_jid: &subscriber,
@@ -1800,6 +1819,7 @@ async fn pep_subscription_admission_is_linearizable_and_principal_scoped() {
                     actor: PepSubscriptionActor {
                         jid: &local_jid,
                         local_account: Some(&local),
+                        peer_credential: Some(remote_peer),
                     },
                     node: &duplicate_node,
                     subscriber_jid: &local_jid,

@@ -227,8 +227,9 @@ async fn pep_subscriptions_are_changed_by_their_owner_or_subscriber_only() {
         .await
         .unwrap();
     assert_eq!(subscribed, Some(true));
-    // A remote subscriber carries no credential, and a credential does not
-    // make a remote JID local.
+    // A remote subscriber carries its connection's peer-domain credential
+    // (0249); none is refused, and a stream credential does not make a remote
+    // JID local.
     let remote = "friend@remote.test/a";
     assert_refused_in(
         tx,
@@ -240,18 +241,29 @@ async fn pep_subscriptions_are_changed_by_their_owner_or_subscriber_only() {
             .bind(&reader_credential),
     )
     .await;
+    assert_refused_in(
+        tx,
+        sqlx::query_scalar(insert)
+            .bind(owner)
+            .bind(remote)
+            .bind("r1")
+            .bind(Option::<Uuid>::None)
+            .bind(Option::<String>::None),
+    )
+    .await;
     let subscribed: Option<bool> = sqlx::query_scalar(insert)
         .bind(owner)
         .bind(remote)
         .bind("r1")
         .bind(Option::<Uuid>::None)
-        .bind(Option::<String>::None)
+        .bind(crate::support::remote_peer_secret())
         .fetch_one(&mut *tx)
         .await
         .unwrap();
     assert_eq!(subscribed, Some(true));
 
     let delete = "SELECT northstar_pep_subscription_delete($1,'feed',$2,NULL,$3)";
+    let remote_peer = crate::support::remote_peer_secret().to_owned();
     for credential in [None, Some(&third_credential)] {
         assert_refused_in(
             tx,
@@ -264,7 +276,7 @@ async fn pep_subscriptions_are_changed_by_their_owner_or_subscriber_only() {
     }
     for (jid, credential) in [
         (reader_jid.as_str(), Some(&reader_credential)),
-        (remote, None),
+        (remote, Some(&remote_peer)),
     ] {
         let deleted: Option<bool> = sqlx::query_scalar(delete)
             .bind(owner)
@@ -402,7 +414,8 @@ async fn pubsub_hosted_actors_need_a_live_stream_of_their_bare_jid() {
         .unwrap();
     assert_eq!(purged, Some(true));
 
-    // An actor of another domain presents no credential.
+    // An actor of another domain presents its connection's peer-domain
+    // credential (0249); none, or a hosted stream's credential, is refused.
     let remote = "bob@remote.test";
     let remote_node = Uuid::new_v4();
     assert_refused_in(
@@ -414,8 +427,23 @@ async fn pubsub_hosted_actors_need_a_live_stream_of_their_bare_jid() {
             .bind(&credential),
     )
     .await;
+    assert_refused_in(
+        tx,
+        sqlx::query_scalar(PUBSUB_CREATE)
+            .bind(remote_node)
+            .bind("remote-refused")
+            .bind(remote)
+            .bind(Option::<String>::None),
+    )
+    .await;
     assert_eq!(
-        pubsub_create(tx, remote_node, remote, None).await,
+        pubsub_create(
+            tx,
+            remote_node,
+            remote,
+            Some(crate::support::remote_peer_secret())
+        )
+        .await,
         Some(true)
     );
     transaction.rollback().await.unwrap();

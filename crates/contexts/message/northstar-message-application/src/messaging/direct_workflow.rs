@@ -261,10 +261,43 @@ where
                 tracing::warn!(target: "northstar_server::xmpp::protocol::messaging", ?error,
                     recipient_id = %continuation.live.recipient_id,
                     "local history/C2S admission did not return a confirmed result");
+                if let Some(source) = unconfirmed_live_reservation(&continuation.owner) {
+                    // A COMMIT whose reply was lost may have stored the row
+                    // with its initial live reservation, which nothing will
+                    // route. Release that exact claim and refresh the wake;
+                    // when the transaction rolled back there is no row and
+                    // this changes nothing.
+                    route.rearm_direct_route(source).await;
+                }
                 ContinuedLocalDirect::Reject(LocalDirectStanzaError::Unconfirmed)
             }
         },
     }
+}
+
+/// The live reservation a COMMIT of unknown outcome may have stored: the
+/// prepared fact entered COMMIT and never received its reply.
+fn unconfirmed_live_reservation(
+    owner: &DirectOperationHandle,
+) -> Option<northstar_delivery_core::DurableDelivery> {
+    let direct = owner.snapshot().direct?;
+    let Knowledge::CommitCallEntered(prepared) = direct.knowledge else {
+        return None;
+    };
+    let TransactionOutcome::Stored {
+        recipient_id,
+        delivery_id,
+        live_claim_id: Some(claim_id),
+        ..
+    } = prepared.outcome
+    else {
+        return None;
+    };
+    Some(northstar_delivery_core::DurableDelivery {
+        recipient_id,
+        message_id: delivery_id,
+        claim_id: Some(claim_id),
+    })
 }
 
 /// Actual purpose-specific views derived by OriginalDirectMessage. These are

@@ -221,6 +221,16 @@ pub(super) async fn commit<'live, S: MessageSession>(
                         }
                     }
                     tracing::warn!(?error, recipient_id = %recipient.id, "local history/C2S admission did not return a confirmed result");
+                    // A lost COMMIT reply may have stored the row with its
+                    // initial live reservation; release that exact claim.
+                    let mut unconfirmed_claim = Some(recipient_stable_id);
+                    service
+                        .rearm_unrouted_live_direct(
+                            recipient.id,
+                            recipient_stable_id,
+                            &mut unconfirmed_claim,
+                        )
+                        .await;
                     return Ok(Some(message_error(root, "wait", "resource-constraint")));
                 }
             }

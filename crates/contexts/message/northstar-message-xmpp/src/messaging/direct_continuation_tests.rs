@@ -853,8 +853,23 @@ async fn unconfirmed_errors_keep_precommit_and_commit_unknown_separate() {
         };
         assert_eq!(error.stanza_error(), ("wait", "resource-constraint"));
         assert!(lease.is_some());
-        for event in ["followup", "accept", "health", "enqueue", "rearm", "failed"] {
+        for event in ["followup", "accept", "health", "enqueue", "failed"] {
             assert_eq!(count(&events, event), 0);
+        }
+        // Only a COMMIT whose reply was lost may have stored the initial live
+        // reservation; that exact claim is released, nothing is routed.
+        if cut == DirectCut::CommitError {
+            assert_eq!(count(&events, "rearm"), 1);
+            assert_eq!(
+                port.rearmed.lock().unwrap().as_slice(),
+                [DurableDelivery {
+                    recipient_id: Uuid::from_u128(5),
+                    message_id: Uuid::from_u128(2),
+                    claim_id: Some(Uuid::from_u128(2))
+                }]
+            );
+        } else {
+            assert_eq!(count(&events, "rearm"), 0);
         }
         let snapshot = owner.snapshot();
         assert!(snapshot.finalization.is_none());

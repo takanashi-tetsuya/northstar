@@ -9,6 +9,7 @@
 mod abuse;
 mod archive;
 mod auth;
+mod cluster;
 mod message;
 mod operations;
 mod pubsub;

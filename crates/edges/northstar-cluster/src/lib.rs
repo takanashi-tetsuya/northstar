@@ -73,6 +73,8 @@ pub mod session_route;
 pub mod standalone_muc_maintenance;
 pub mod startup_authority;
 mod teardown;
+#[cfg(feature = "test-support")]
+pub mod test_support;
 mod worker_capabilities;
 mod workers;
 

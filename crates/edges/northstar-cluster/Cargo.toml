@@ -7,6 +7,11 @@ license = "AGPL-3.0-only"
 description = "Cross-node edge of Northstar: Redis cluster bus, listener, maintenance and recovery replay"
 publish = false
 
+[features]
+# The health state machine with an exact process authority and no Redis, for
+# the fault-race tests in northstar-db-it.
+test-support = []
+
 [dependencies]
 anyhow = { workspace = true }
 bb8 = { workspace = true }

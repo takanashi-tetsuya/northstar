@@ -135,7 +135,16 @@ pub(super) async fn commit<H: FederatedMessageHost>(
                 {
                     return Ok(Break(policy_error(root, *denial)));
                 }
-                tracing::warn!(?error, %authenticated_domain, "inbound message history/C2S admission failed atomically");
+                tracing::warn!(?error, %authenticated_domain, "inbound message history/C2S admission did not return a confirmed result");
+                // A lost COMMIT reply may have stored the row with its
+                // initial live reservation, which nothing will route.
+                // Releasing that exact claim refreshes the wake; with no
+                // stored row it changes nothing.
+                let mut unconfirmed_claim = Some(stable_id);
+                state
+                    .message_service()
+                    .rearm_unrouted_live_direct(recipient.id, stable_id, &mut unconfirmed_claim)
+                    .await;
                 return Ok(Break(inbound_message_error(
                     root,
                     StanzaErrorType::Wait,

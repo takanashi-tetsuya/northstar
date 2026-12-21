@@ -13,6 +13,7 @@ doctest = false
 anyhow = { workspace = true }
 axum = { workspace = true, features = ["ws", "multipart"] }
 base64 = { workspace = true }
+dashmap = { workspace = true }
 futures = { workspace = true }
 rand = { workspace = true }
 ring = { workspace = true }
@@ -22,6 +23,7 @@ sha2 = { workspace = true }
 sqlx = { workspace = true, features = ["runtime-tokio", "tls-rustls-ring-native-roots", "uuid", "json", "migrate", "macros"] }
 tokio = { workspace = true, features = ["full", "test-util"] }
 tokio-rustls = { workspace = true }
+tokio-util = { workspace = true }
 uuid = { workspace = true, features = ["v4", "serde"] }
 zeroize = { workspace = true }
 northstar-abuse-application = { path = "../../crates/contexts/abuse/northstar-abuse-application", features = ["test-support"] }
@@ -33,7 +35,7 @@ northstar-archive-postgres = { path = "../../crates/contexts/archive/northstar-a
 northstar-auth-application = { path = "../../crates/contexts/auth/northstar-auth-application", features = ["test-support"] }
 northstar-auth-core = { path = "../../crates/contexts/auth/northstar-auth-core" }
 northstar-auth-postgres = { path = "../../crates/contexts/auth/northstar-auth-postgres", features = ["test-support"] }
-northstar-cluster = { path = "../../crates/edges/northstar-cluster" }
+northstar-cluster = { path = "../../crates/edges/northstar-cluster", features = ["test-support"] }
 northstar-config = { path = "../../crates/platform/northstar-config", features = ["test-support"] }
 northstar-data-tools = { path = "../../crates/contexts/workflows/northstar-data-tools", features = ["test-support"] }
 northstar-delivery-core = { path = "../../crates/contexts/message/northstar-delivery-core" }
@@ -49,6 +51,7 @@ northstar-postgres = { path = "../../crates/platform/northstar-postgres" }
 northstar-pubsub-application = { path = "../../crates/contexts/pubsub/northstar-pubsub-application" }
 northstar-pubsub-core = { path = "../../crates/contexts/pubsub/northstar-pubsub-core" }
 northstar-pubsub-postgres = { path = "../../crates/contexts/pubsub/northstar-pubsub-postgres", features = ["test-support"] }
+northstar-runtime = { path = "../../crates/platform/northstar-runtime", features = ["test-support"] }
 northstar-pubsub-xmpp = { path = "../../crates/contexts/pubsub/northstar-pubsub-xmpp" }
 northstar-room-application = { path = "../../crates/contexts/room/northstar-room-application", features = ["test-support"] }
 northstar-room-core = { path = "../../crates/contexts/room/northstar-room-core" }

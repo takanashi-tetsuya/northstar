@@ -1776,8 +1776,9 @@ a final dot) now needs its own stream credential, and a remote domain that is
 not in the canonical form Rust stores (lower-case U-labels in NFC, no A-label,
 code points that IDNA keeps) is refused: a MUC, PubSub, PEP or MIX change by
 such an actor fails, which Northstar's own federation paths never send. The
-database must use the `UTF8` encoding; in any other encoding every non-ASCII
-remote domain is refused. Characters newer than PostgreSQL's Unicode tables
+database must use the `UTF8` encoding: in any other encoding, such as the
+`SQL_ASCII` that `initdb --no-locale` picks without `--encoding`, the migration
+fails to apply. The official PostgreSQL images create `UTF8` databases. Characters newer than PostgreSQL's Unicode tables
 (Unicode 15.0) are refused until the code point list is regenerated.
 
 The runtime sends API session bearers to PostgreSQL as statement parameters

@@ -799,7 +799,8 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   domain was taken for a remote actor and needed no stream credential; such
   spellings now count as hosted, and a remote domain the database cannot see
   is in canonical form (an A-label, non-NFC text, characters IDNA rewrites)
-  is refused. Grants are unchanged; the database must use `UTF8`.
+  is refused. Grants are unchanged; the migration applies only to a `UTF8`
+  database (the disaster-recovery drill's `initdb` now asks for `UTF8`).
 - Bind abuse report and appeal creation to the reporter's REST bearer
   (migration 0246). Both are reached only from REST, but `0236`-`0238` left
   them out, so runtime SQL could file a report or an appeal for any enabled

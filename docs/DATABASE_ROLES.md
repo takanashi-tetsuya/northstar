@@ -2379,7 +2379,9 @@ from remote ones (who present none):
   `northstar_xmpp_domain_code_points()`: those the `idna` crate in `Cargo.lock` keeps
   unchanged, within Unicode 15.0. IP literals are accepted only in PostgreSQL's canonical
   text, IPv6 zones not at all. Anything else returns `NULL`, which every caller refuses.
-  In a database that is not `UTF8`, every non-ASCII remote domain is refused.
+  The migration applies only to a `UTF8` database: in any other encoding PostgreSQL
+  cannot read the `U+3002` literal in the predicate and the migration fails (the comment
+  in the migration about non-`UTF8` databases describes a fallback that never runs).
 - Every branch that admits a remote actor asks this predicate: `northstar_muc_actor_authorize`,
   the federated owner of `northstar_muc_room_reserve`, the federated occupancy of
   `northstar_cluster_muc_occupancy_join`, `northstar_stream_jid_require` (PubSub, PEP

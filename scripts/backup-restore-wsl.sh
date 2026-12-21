@@ -98,6 +98,7 @@ chmod 600 "$password_file"
   --pwfile "$password_file" \
   --auth-local scram-sha-256 \
   --auth-host reject \
+  --encoding UTF8 \
   --no-locale >/dev/null
 "$postgres_bin/pg_ctl" \
   --pgdata "$data_dir" \

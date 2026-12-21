@@ -527,8 +527,8 @@ and Docker artifacts and their provenance. They do not repeat source CI.
   which folds spellings of the hosted domain before deciding that an actor is
   remote and refuses remote domains that are not in canonical form; grants
   are unchanged and nodes may be upgraded one at a time. Confirm the database
-  encoding is `UTF8`: in any other encoding every non-ASCII remote domain is
-  refused.
+  encoding is `UTF8` (`SHOW server_encoding`): in any other encoding the
+  migration fails to apply.
 - [ ] Apply [migration `0207`](../migrations/0207_pep_subscription_fixes.sql),
   which makes a PEP subscription insert take its node's lock; grants are
   unchanged.

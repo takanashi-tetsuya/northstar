@@ -74,6 +74,16 @@ impl DirectOperationHandle {
         self.0.lock().unwrap_or_else(|e| e.into_inner()).snapshot()
     }
 
+    /// The initial live reservation a direct COMMIT of unknown outcome may
+    /// have stored: the prepared fact entered COMMIT, never received its
+    /// reply, and reserved the row for live delivery.
+    pub fn unconfirmed_live_reservation(&self) -> Option<northstar_delivery_core::DurableDelivery> {
+        self.0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .unconfirmed_live_reservation()
+    }
+
     pub fn retire(&self, reason: TerminalReason) -> OperationSummary {
         self.0
             .lock()

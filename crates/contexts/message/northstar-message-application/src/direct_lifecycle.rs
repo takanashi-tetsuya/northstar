@@ -554,6 +554,30 @@ impl DirectLifecycle {
             .clone())
     }
 
+    pub(crate) fn unconfirmed_live_reservation(
+        &self,
+    ) -> Option<northstar_delivery_core::DurableDelivery> {
+        let direct_commit::Knowledge::CommitCallEntered(prepared) =
+            &self.direct.as_ref()?.state().knowledge
+        else {
+            return None;
+        };
+        let direct_commit::TransactionOutcome::Stored {
+            recipient_id,
+            delivery_id,
+            live_claim_id: Some(claim_id),
+            ..
+        } = prepared.outcome
+        else {
+            return None;
+        };
+        Some(northstar_delivery_core::DurableDelivery {
+            recipient_id,
+            message_id: delivery_id,
+            claim_id: Some(claim_id),
+        })
+    }
+
     pub fn snapshot(&self) -> OperationSnapshot {
         OperationSnapshot {
             operation: self.operation,

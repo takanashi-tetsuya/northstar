@@ -8,8 +8,10 @@
 //! table also drives the lease round: live credentials are renewed,
 //! connections whose lease lapsed or whose issuance failed are issued again.
 
+use std::future::Future;
 use std::sync::Arc;
 
+use anyhow::Context as _;
 use dashmap::DashMap;
 use northstar_auth_postgres::issuance::{
     PeerConnectionKind, PeerCredentialAuthority, PeerDomainMethod,
@@ -18,10 +20,108 @@ use northstar_s2s::host as s2s_host;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
+/// The authentication-login operations the table drives. The database
+/// adapter is `PeerCredentialAuthority`; tests inject failures through it.
+pub(crate) trait PeerCredentialPort: Send + Sync {
+    fn issue(
+        &self,
+        connection_id: Uuid,
+        kind: PeerConnectionKind,
+        node_id: &str,
+        domain: &str,
+        method: PeerDomainMethod,
+        lease_seconds: i32,
+    ) -> impl Future<Output = anyhow::Result<Option<Zeroizing<String>>>> + Send;
+
+    fn add_domain(
+        &self,
+        connection_id: Uuid,
+        domain: &str,
+        method: PeerDomainMethod,
+    ) -> impl Future<Output = anyhow::Result<bool>> + Send;
+
+    fn renew(
+        &self,
+        node_id: &str,
+        connections: &[Uuid],
+        lease_seconds: i32,
+    ) -> impl Future<Output = anyhow::Result<Vec<Uuid>>> + Send;
+
+    fn release(&self, connection_id: Uuid) -> impl Future<Output = anyhow::Result<bool>> + Send;
+
+    fn release_domain(
+        &self,
+        connection_id: Uuid,
+        domain: &str,
+    ) -> impl Future<Output = anyhow::Result<bool>> + Send;
+
+    fn reap(&self, limit: i32) -> impl Future<Output = anyhow::Result<i64>> + Send;
+}
+
+impl PeerCredentialPort for PeerCredentialAuthority {
+    fn issue(
+        &self,
+        connection_id: Uuid,
+        kind: PeerConnectionKind,
+        node_id: &str,
+        domain: &str,
+        method: PeerDomainMethod,
+        lease_seconds: i32,
+    ) -> impl Future<Output = anyhow::Result<Option<Zeroizing<String>>>> + Send {
+        PeerCredentialAuthority::issue(
+            self,
+            connection_id,
+            kind,
+            node_id,
+            domain,
+            method,
+            lease_seconds,
+        )
+    }
+
+    fn add_domain(
+        &self,
+        connection_id: Uuid,
+        domain: &str,
+        method: PeerDomainMethod,
+    ) -> impl Future<Output = anyhow::Result<bool>> + Send {
+        PeerCredentialAuthority::add_domain(self, connection_id, domain, method)
+    }
+
+    fn renew(
+        &self,
+        node_id: &str,
+        connections: &[Uuid],
+        lease_seconds: i32,
+    ) -> impl Future<Output = anyhow::Result<Vec<Uuid>>> + Send {
+        PeerCredentialAuthority::renew(self, node_id, connections, lease_seconds)
+    }
+
+    fn release(&self, connection_id: Uuid) -> impl Future<Output = anyhow::Result<bool>> + Send {
+        PeerCredentialAuthority::release(self, connection_id)
+    }
+
+    fn release_domain(
+        &self,
+        connection_id: Uuid,
+        domain: &str,
+    ) -> impl Future<Output = anyhow::Result<bool>> + Send {
+        PeerCredentialAuthority::release_domain(self, connection_id, domain)
+    }
+
+    fn reap(&self, limit: i32) -> impl Future<Output = anyhow::Result<i64>> + Send {
+        PeerCredentialAuthority::reap(self, limit)
+    }
+}
+
 struct PeerConnection {
     kind: PeerConnectionKind,
     /// The authenticated domains in the order the connection proved them.
     domains: Vec<(String, PeerDomainMethod)>,
+    /// Domains the connection gave up whose database release has not
+    /// succeeded yet. A re-issue under a live lease keeps every recorded
+    /// domain, so no credential is issued while one is outstanding.
+    unreleased: Vec<String>,
     credential: Option<Zeroizing<String>>,
 }
 
@@ -31,8 +131,8 @@ struct PeerConnection {
 /// issuance in flight before it ends the lease.
 type PeerEntry = Arc<tokio::sync::Mutex<PeerConnection>>;
 
-pub(crate) struct PeerCredentialTable {
-    authority: PeerCredentialAuthority,
+pub(crate) struct PeerCredentialTable<A = PeerCredentialAuthority> {
+    authority: A,
     node_id: String,
     lease_seconds: i32,
     connections: DashMap<Uuid, PeerEntry>,
@@ -57,12 +157,8 @@ pub(crate) fn domain_method(method: s2s_host::PeerDomainMethod) -> PeerDomainMet
     }
 }
 
-impl PeerCredentialTable {
-    pub(crate) fn new(
-        authority: PeerCredentialAuthority,
-        node_id: String,
-        lease_seconds: u64,
-    ) -> Self {
+impl<A: PeerCredentialPort> PeerCredentialTable<A> {
+    pub(crate) fn new(authority: A, node_id: String, lease_seconds: u64) -> Self {
         Self {
             authority,
             node_id,
@@ -111,6 +207,24 @@ impl PeerCredentialTable {
         connection.credential = credential;
     }
 
+    /// Retry the releases of domains the connection gave up. Every one must
+    /// succeed before a credential can be issued again; the caller holds the
+    /// connection's lock.
+    async fn release_outstanding(
+        &self,
+        connection_id: Uuid,
+        connection: &mut PeerConnection,
+    ) -> anyhow::Result<()> {
+        while let Some(domain) = connection.unreleased.first().cloned() {
+            self.authority
+                .release_domain(connection_id, &domain)
+                .await
+                .with_context(|| format!("peer domain {domain} is still recorded"))?;
+            connection.unreleased.retain(|known| known != &domain);
+        }
+        Ok(())
+    }
+
     /// Issue a credential for every domain the connection proved; the caller
     /// holds the connection's lock.
     async fn issue_all(
@@ -119,6 +233,9 @@ impl PeerCredentialTable {
         connection: &mut PeerConnection,
     ) -> anyhow::Result<()> {
         self.hold(connection_id, connection, None);
+        // A re-issue under a live lease only replaces the digest and keeps
+        // the recorded domains, so the release comes first.
+        self.release_outstanding(connection_id, connection).await?;
         let domains_held = connection.domains.clone();
         let mut domains = domains_held.iter();
         let Some((first, method)) = domains.next() else {
@@ -168,6 +285,7 @@ impl PeerCredentialTable {
                     Arc::new(tokio::sync::Mutex::new(PeerConnection {
                         kind,
                         domains: Vec::new(),
+                        unreleased: Vec::new(),
                         credential: None,
                     }))
                 })
@@ -181,6 +299,8 @@ impl PeerCredentialTable {
         if connection.domains.iter().any(|(known, _)| known == domain) {
             return;
         }
+        // Proved again: the domain may stay recorded.
+        connection.unreleased.retain(|known| known != domain);
         connection.domains.push((domain.to_owned(), method));
         let outcome = if connection.credential.is_some() {
             match self
@@ -214,9 +334,11 @@ impl PeerCredentialTable {
         let mut connection = entry.lock().await;
         connection.domains.retain(|(known, _)| known != domain);
         if let Err(error) = self.authority.release_domain(connection_id, domain).await {
-            // The credential must not keep proving the domain.
+            // The credential must not keep proving the domain, and no new
+            // one may be issued until the release succeeds.
+            connection.unreleased.push(domain.to_owned());
             self.hold(connection_id, &mut connection, None);
-            tracing::warn!(%connection_id, peer_domain = %domain, ?error, "peer domain release failed; the credential is dropped and issued again");
+            tracing::warn!(%connection_id, peer_domain = %domain, ?error, "peer domain release failed; the credential is dropped until the release succeeds");
         }
     }
 
@@ -229,6 +351,7 @@ impl PeerCredentialTable {
         let mut connection = entry.lock().await;
         self.hold(connection_id, &mut connection, None);
         connection.domains.clear();
+        connection.unreleased.clear();
         if let Err(error) = self.authority.release(connection_id).await {
             tracing::warn!(%connection_id, ?error, "peer credential release failed; its lease expires on its own");
         }
@@ -264,8 +387,10 @@ impl PeerCredentialTable {
             if connection.credential.is_some() && renewed.contains(&connection_id) {
                 continue;
             }
-            // Not renewed (the lease lapsed) or never issued: issue afresh
-            // under the lock, so the held credential matches the digest.
+            // Not renewed (the lease lapsed), never issued, or dropped after
+            // a failed release: release what is outstanding, then issue
+            // afresh under the lock, so the held credential matches the
+            // digest and proves only the domains still bound.
             if let Err(error) = self.issue_all(connection_id, &mut connection).await {
                 tracing::warn!(%connection_id, ?error, "peer-domain credential issuance failed; the next lease round retries");
             }
@@ -275,7 +400,7 @@ impl PeerCredentialTable {
     }
 }
 
-impl std::fmt::Debug for PeerCredentialTable {
+impl<A> std::fmt::Debug for PeerCredentialTable<A> {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("PeerCredentialTable")
@@ -283,3 +408,7 @@ impl std::fmt::Debug for PeerCredentialTable {
             .finish_non_exhaustive()
     }
 }
+
+#[cfg(test)]
+#[path = "peer_credentials_tests.rs"]
+mod tests;

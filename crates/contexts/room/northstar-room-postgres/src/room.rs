@@ -257,11 +257,16 @@ impl<E: RoomEffects> MucRepository for PostgresMucRepository<E> {
         &self,
         localpart: &str,
         creator_full_jid: &str,
+        actor_credential: Option<&northstar_room_core::MucActorCredential>,
     ) -> Result<(MucRoom, bool)> {
-        let (room, created) =
-            crate::muc::get_or_create_federated_muc_room(&self.pool, localpart, creator_full_jid)
-                .await
-                .map_err(map_capacity_error)?;
+        let (room, created) = crate::muc::get_or_create_federated_muc_room(
+            &self.pool,
+            localpart,
+            creator_full_jid,
+            actor_credential,
+        )
+        .await
+        .map_err(map_capacity_error)?;
         Ok((room.into(), created))
     }
 

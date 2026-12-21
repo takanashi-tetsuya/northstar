@@ -523,6 +523,12 @@ and Docker artifacts and their provenance. They do not repeat source CI.
   which binds abuse report and appeal creation to the reporter's REST bearer,
   drops the two old signatures and makes two report row locks private;
   reconcile exact grants right after it and upgrade every node together.
+- [ ] Apply [migration `0248`](../migrations/0248_federation_peer_credentials.sql),
+  which records the peer-domain credential the authentication login issues
+  for each verified S2S or component connection and makes remote MUC actors
+  present it; reconcile exact grants right after it, upgrade every node
+  together and confirm that each node's auth pool connects (without it
+  federated MUC is refused).
 - [ ] Apply [migration `0247`](../migrations/0247_hosted_domain_fold.sql),
   which folds spellings of the hosted domain before deciding that an actor is
   remote and refuses remote domains that are not in canonical form; grants

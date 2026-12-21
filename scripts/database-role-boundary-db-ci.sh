@@ -10238,8 +10238,9 @@ PSQL
 # account off as a remote actor by spelling the hosted domain another way.
 # Upper case, a full-width letter, a final dot or ideographic full stop and
 # another localpart case all count as hosted and need a stream credential;
-# an A-label or other non-canonical remote domain is refused outright. A
-# canonical remote actor still needs none. Every probe rolls back.
+# an A-label or other non-canonical remote domain is refused outright. Since
+# 0248 a canonical remote actor needs its connection's peer-domain
+# credential, so one with none is refused too. Every probe rolls back.
 hosted_domain_fold_walk_ok=$(psql_as "$runtime_role" "$runtime_password" \
   --quiet --tuples-only --no-align <<'PSQL'
 BEGIN;
@@ -10263,7 +10264,7 @@ SELECT pg_catalog.bool_and(public.northstar_muc_room_reserve(
          'ROLE-CI-ADMIN@ci.northstar.invalid']) WITH ORDINALITY AS fixture(variant,ordinal);
 SELECT NOT EXISTS (SELECT 1 FROM public.muc_rooms WHERE localpart LIKE 'ci-0247-%');
 SELECT public.northstar_muc_actor_authorize('00000000-0000-4000-8000-00000000247b',
-         'someone@remote.invalid/x',NULL);
+         'someone@remote.invalid/x',NULL) IS FALSE;
 ROLLBACK;
 PSQL
 )
@@ -10282,6 +10283,119 @@ for hosted_fold_helper in \
     "runtime private hosted-domain helper $hosted_fold_helper" \
     "SELECT $hosted_fold_helper"
 done
+
+# Migration 0248 (peer-domain credentials): a remote actor is proven only by
+# the credential the authentication login issued for the S2S or component
+# connection that verified its domain. Only the auth login issues or extends
+# one, the runtime renews, releases and reaps, no workload reads the leases or
+# calls the private proofs, and no spelling of the hosted domain is ever a
+# peer domain.
+peer_credential_acl_failures=$(control_psql --dbname="$database_name" \
+  --tuples-only --no-align <<'PSQL'
+WITH expected(signature, workload) AS (VALUES
+  ('public.northstar_peer_credential_issue(uuid,text,text,text,text,bytea,int4)','northstar_auth'),
+  ('public.northstar_peer_credential_add_domain(uuid,text,text)','northstar_auth'),
+  ('public.northstar_peer_leases_renew(text,uuid[],int4)','northstar_runtime'),
+  ('public.northstar_peer_credential_release(uuid)','northstar_runtime'),
+  ('public.northstar_peer_domain_release(uuid,text)','northstar_runtime'),
+  ('public.northstar_peer_leases_reap(int4)','northstar_runtime'),
+  ('public.northstar_jid_domain(text)',NULL),
+  ('public.northstar_peer_domain_admissible(text)',NULL),
+  ('public.northstar_peer_credential_domains(text)',NULL),
+  ('public.northstar_remote_actor_connection(text,text)',NULL)),
+failures(failure) AS (
+  SELECT expected.signature || ' is missing'
+    FROM expected
+   WHERE pg_catalog.to_regprocedure(expected.signature) IS NULL
+  UNION ALL
+  SELECT expected.signature || ' is not a pinned migrator definer'
+    FROM expected
+    JOIN pg_catalog.pg_proc routine ON routine.oid=pg_catalog.to_regprocedure(expected.signature)
+   WHERE NOT routine.prosecdef
+      OR pg_catalog.pg_get_userbyid(routine.proowner)<>'northstar_migrator'
+      OR routine.proconfig IS DISTINCT FROM ARRAY['search_path=pg_catalog, public, pg_temp']::pg_catalog.text[]
+  UNION ALL
+  SELECT expected.signature || ' EXECUTE for ' || other.name
+    FROM expected
+    JOIN pg_catalog.pg_proc routine ON routine.oid=pg_catalog.to_regprocedure(expected.signature)
+   CROSS JOIN pg_catalog.unnest(ARRAY[
+       'northstar_runtime','northstar_storage','northstar_commands','northstar_auth','northstar_backup'
+     ]::pg_catalog.text[]) AS other(name)
+   WHERE pg_catalog.has_function_privilege(other.name,routine.oid,'EXECUTE')
+         IS DISTINCT FROM (other.name IS NOT DISTINCT FROM expected.workload)
+  UNION ALL
+  SELECT relation.relname || ' grants ' || acl.privilege_type || ' to '
+         || CASE WHEN acl.grantee=0 THEN 'PUBLIC' ELSE pg_catalog.pg_get_userbyid(acl.grantee) END
+    FROM pg_catalog.pg_class relation,
+         pg_catalog.aclexplode(relation.relacl) acl
+   WHERE relation.oid IN ('public.federation_peer_leases'::pg_catalog.regclass,
+                          'public.federation_peer_domains'::pg_catalog.regclass)
+     AND (acl.grantee=0 OR pg_catalog.pg_get_userbyid(acl.grantee) IN (
+       'northstar_runtime','northstar_storage','northstar_commands','northstar_auth')))
+SELECT COALESCE(pg_catalog.string_agg(failure, '; ' ORDER BY failure), '')
+  FROM failures;
+PSQL
+)
+[[ -z "$peer_credential_acl_failures" ]] \
+  || fail "0248 peer credential capabilities are not exactly partitioned: $peer_credential_acl_failures"
+peer_credential='PPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPP'
+peer_connection='00000000-0000-4000-8000-000000000248'
+[[ "$(psql_as "$auth_role" "$auth_password" --tuples-only --no-align \
+  --command="SELECT public.northstar_peer_credential_issue('${peer_connection}','s2s','role-ci','remote.invalid','dialback',pg_catalog.sha256(pg_catalog.convert_to('${peer_credential}','UTF8')),600) IS NOT NULL")" == 't' ]] \
+  || fail '0248 the authentication login could not issue a peer credential'
+hosted_peer_refused=$(psql_as "$auth_role" "$auth_password" --tuples-only --no-align <<'PSQL'
+SELECT pg_catalog.bool_and(public.northstar_peer_credential_issue(
+         pg_catalog.gen_random_uuid(),'s2s','role-ci',variant,'dialback',
+         pg_catalog.decode(pg_catalog.repeat('cd',32),'hex'),600) IS NULL)
+  FROM pg_catalog.unnest(ARRAY['ci.northstar.invalid','CI.NORTHSTAR.INVALID',
+         'ci.northstar.invalid.',U&'\FF43i.northstar.invalid']) variant;
+SELECT public.northstar_peer_credential_add_domain(
+         '00000000-0000-4000-8000-000000000248','ci.northstar.invalid','dialback') IS FALSE;
+PSQL
+)
+[[ "$hosted_peer_refused" == $'t\nt' ]] \
+  || fail "0248 the hosted domain was accepted as a peer domain: $hosted_peer_refused"
+peer_credential_walk_ok=$(psql_as "$runtime_role" "$runtime_password" \
+  --quiet --tuples-only --no-align <<PSQL
+BEGIN;
+SELECT public.northstar_muc_actor_authorize('00000000-0000-4000-8000-00000000248a',
+         'someone@remote.invalid/x','${peer_credential}');
+SELECT public.northstar_muc_actor_authorize('00000000-0000-4000-8000-00000000248b',
+         'someone@remote.invalid/x',NULL) IS FALSE;
+SELECT public.northstar_muc_actor_authorize('00000000-0000-4000-8000-00000000248c',
+         'someone@remote.invalid/x',pg_catalog.repeat('Q',64)) IS FALSE;
+SELECT public.northstar_muc_actor_authorize('00000000-0000-4000-8000-00000000248d',
+         'someone@other.invalid/x','${peer_credential}') IS FALSE;
+SELECT public.northstar_muc_actor_authorize('00000000-0000-4000-8000-00000000248e',
+         'role-ci-admin@ci.northstar.invalid/x','${peer_credential}') IS FALSE;
+SELECT public.northstar_muc_room_reserve(
+         pg_catalog.gen_random_uuid(),'ci-0248',NULL,'someone@remote.invalid',
+         pg_catalog.decode(pg_catalog.repeat('ab',32),'hex'),'someone@remote.invalid/x') IS NOT TRUE;
+ROLLBACK;
+SELECT public.northstar_peer_credential_release('${peer_connection}');
+BEGIN;
+SELECT public.northstar_muc_actor_authorize('00000000-0000-4000-8000-00000000248f',
+         'someone@remote.invalid/x','${peer_credential}') IS FALSE;
+ROLLBACK;
+PSQL
+)
+[[ "$peer_credential_walk_ok" == $'t\nt\nt\nt\nt\nt\nt\nt' ]] \
+  || fail "0248 runtime proved a remote actor without its connection's peer credential: $peer_credential_walk_ok"
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime peer credential issuance' \
+  "SELECT public.northstar_peer_credential_issue(pg_catalog.gen_random_uuid(),'s2s','role-ci','remote.invalid','dialback',decode(repeat('31',32),'hex'),600)"
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime peer domain addition' \
+  "SELECT public.northstar_peer_credential_add_domain('${peer_connection}','other.invalid','dialback')"
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime raw peer lease read' \
+  'SELECT 1 FROM public.federation_peer_leases LIMIT 1'
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  'runtime private peer proof' \
+  "SELECT public.northstar_remote_actor_connection('someone@remote.invalid/x',repeat('P',64))"
+expect_insufficient_privilege "$auth_role" "$auth_password" \
+  'auth peer lease renewal' \
+  "SELECT * FROM public.northstar_peer_leases_renew('role-ci',ARRAY[pg_catalog.gen_random_uuid()],600)"
 
 # Migration 0234: runtime keeps SELECT on the MIX-PAM operation journal and
 # updates or row-locks it only through eleven pinned capabilities.

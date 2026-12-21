@@ -21,7 +21,11 @@ pub(super) async fn join(
     let nick = nick.as_str();
     let (view, created) = match state
         .muc_service()
-        .get_or_create_federated_room(localpart(&room_jid), &actor_full_jid)
+        .get_or_create_federated_room(
+            localpart(&room_jid),
+            &actor_full_jid,
+            state.federated_muc_peer_credential(connection_id).as_ref(),
+        )
         .await
     {
         Ok(result) => result,
@@ -197,7 +201,7 @@ pub(super) async fn join(
                 occupant_incarnation: occupant.cluster_epoch,
                 presence_payload: &occupant.payload,
                 lease: std::time::Duration::from_secs(90),
-                actor_credential: None,
+                actor_credential: state.federated_muc_peer_credential(connection_id),
             },
             MucJoinProjectionRequest {
                 room_jid: &room_jid,

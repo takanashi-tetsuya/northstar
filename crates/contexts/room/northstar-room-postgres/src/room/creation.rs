@@ -37,12 +37,14 @@ impl<E: RoomEffects> MucRoomDeadlineRepository for PostgresMucRepository<E> {
         room_id: Uuid,
         localpart: &str,
         creator_full_jid: &str,
+        actor_credential: Option<&northstar_room_core::MucActorCredential>,
     ) -> Result<(MucRoomRead, bool)> {
         let (row, created) = crate::muc::reserve_federated_muc_room(
             &self.pool,
             room_id,
             localpart,
             creator_full_jid,
+            actor_credential,
         )
         .await
         .map_err(map_capacity_error)?;

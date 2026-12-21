@@ -115,6 +115,7 @@ pub(super) async fn handle_non_groupchat<S: MucHost>(
                 let mut admission = match admit_local_invitation(
                     state,
                     authenticated_domain,
+                    connection_id,
                     request,
                     address,
                     occupancy,
@@ -165,9 +166,11 @@ pub(super) async fn handle_non_groupchat<S: MucHost>(
     Ok(MessageStep::Next(()))
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn admit_local_invitation<S: MucHost>(
     state: &S,
     authenticated_domain: &str,
+    connection_id: &uuid::Uuid,
     request: &FederatedMessageRequest,
     address: &MessageAddress<'_>,
     occupancy: &RoomOccupancy<S>,
@@ -233,7 +236,7 @@ pub(super) async fn admit_local_invitation<S: MucHost>(
                     bare_jid: invitee_bare.clone(),
                 },
                 reason: reason.map(str::to_owned),
-                actor_credential: None,
+                actor_credential: state.federated_muc_peer_credential(*connection_id),
             }
         };
         let grant = state.federated_muc_admit_mutation();
@@ -522,7 +525,7 @@ pub(super) async fn admit_federated_invitation<S: MucHost>(
                 bare_jid: invitee_bare.clone(),
             },
             reason: reason.map(str::to_owned),
-            actor_credential: None,
+            actor_credential: state.federated_muc_peer_credential(*connection_id),
         })
     };
     let grant = state.federated_muc_admit_mutation();

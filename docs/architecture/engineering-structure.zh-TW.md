@@ -3781,6 +3781,16 @@ S94 修正 S90–S92 共用的本機網域判定。盤點：0243–0245 的遠�
 
 本片之後，只有 SQL 權限的 runtime 不能再以本機網域的另一種寫法把本機帳號當成遠端 actor。仍未涵蓋：遠端 actor 本身仍採信 S2S 層（11.5，階段 2 起以對端網域憑證取代）；本機網域的子網域（MUC、PubSub、MIX 服務）仍視為遠端；Unicode 16 以後的字元在 PostgreSQL 升級並重新產生碼位表之前一律拒絕。
 
+### 5.91 S95 盤點：S2S 與元件的對端網域憑證、MUC 遠端分支（migration 0248）
+
+S95 實作認證授權設計第 12 章的第一片。盤點：遠端 actor 的 MUC 分支（`northstar_muc_actor_authorize` 的遠端分支、`northstar_muc_room_reserve` 的聯邦擁有者、`northstar_cluster_muc_occupancy_join` 的 federated occupancy）在 0247 之後只確認 actor 不是本機網域，actor 本身仍採信 runtime；入站 S2S 與元件的連線登記只在記憶體，沒有資料庫租約；聯邦 MUC 的變更在接收的節點上執行，`InboundRouteAuthority::{Federation, Component}` 帶著連線的 `connection_id`；XEP-0198 的 S2S 恢復時擁有者保留原本的 `connection_id`。使用者授權由 Claude（雲端工作階段）實作並直接推送 dev。
+
+| WP | 內容 |
+| --- | --- |
+| WP-984 | migration 0248 新增 `federation_peer_leases`（每條入站 S2S 或元件連線一列：種類、節點、憑證的 SHA-256 摘要、租約期限）與 `federation_peer_domains`（連線驗證過的網域與方式），兩張表都沒有任何 workload 的表權限。auth 登入的 `northstar_peer_credential_issue` 在連線完成 dialback、SASL EXTERNAL、XEP-0114 握手或 XEP-0225 bind 後建立租約與第一個網域，`northstar_peer_credential_add_domain` 加後續網域；網域必須 `northstar_jid_is_hosted(網域) = FALSE`，本機網域的任何寫法都進不來；存活租約上的重新簽發要求相同種類、相同節點且網域已驗證，並換掉摘要。runtime 只有 `northstar_peer_leases_renew`（只延長本節點、未過期的租約）、`northstar_peer_credential_release`、`northstar_peer_domain_release` 與 `northstar_peer_leases_reap`。私有的 `northstar_peer_credential_domains` 以 `FOR KEY SHARE` 鎖住租約與網域列直到交易結束，`northstar_remote_actor_connection` 回傳證明 actor 網域的連線。三個 MUC 函式以相同簽章重建：憑證參數對本機 actor 是串流憑證、對遠端 actor 是對端憑證，遠端授權記錄 `'remote'` 與連線，聯邦建房要求同一交易內同一擁有者的 `'remote'` 授權，聯邦 occupancy 要求連線相同且 `requested_authenticated_domain` 等於 actor 的網域。Rust：`northstar-auth-postgres` 新增 `PeerCredentialAuthority`（auth 連線池簽發、runtime 續約與釋放）；`S2sHost` 新增三個鉤子，入站 S2S、XEP-0114 雙向與 XEP-0225 bind／unbind 呼叫；節點的 `PeerCredentialTable` 以連線鎖序列化簽發、加網域、釋放與續約，所以記憶體裡的憑證永遠是資料庫最後記錄的那個，斷線時等簽發完成再釋放；新的 `federation-peer-leases` 工作器每輪續約、對續約失敗或簽發失敗的連線重新簽發（不關閉連線）並清除過期租約；`MucHost::federated_muc_peer_credential` 以連線查表，聯邦 MUC 的所有變更路徑與聯邦建房都帶上憑證，occupancy 的每次加入都經授權。db-it 新增 `room::peer_credentials` 五個測試：偽造的、別條連線的、該連線沒驗證過的網域、釋放後、解除網域後、過期後的憑證都被拒；本機網域的五種寫法不能簽發或加入；種類與方式不符、節點不同、長度與期限越界都被拒；元件的握手與 bind 網域各自可證明、unbind 只結束該網域；聯邦建房沒有、偽造或別的網域的憑證都失敗。`room::muc_actor_binding` 與 `room::hosted_domain_fold` 改為遠端 actor 不帶憑證被拒、帶對端憑證通過；資料庫中呼叫 `northstar_jid_is_hosted` 的函式改為 MUC 授權、兩個對端證明、`northstar_stream_jid_require` 與兩個 PEP 檢查。角色 CI 證明 10 個新函式的 EXECUTE 正好分給 auth（簽發兩個）、runtime（四個）或沒有人（四個私有），兩張表沒有 workload 權限；auth 簽發的憑證讓 runtime 只能證明該網域的遠端 actor，不帶、偽造、別的網域、本機帳號與釋放後都被拒，本機網域的寫法不能簽發；runtime 不能簽發、加網域、讀租約或呼叫私有證明，auth 不能續約。 |
+
+本片之後，只有 SQL 權限的 runtime 不能再以任意遠端 JID 在 MUC 中行動：遠端 actor 必須出自 auth 登入記錄過、仍存活的對端連線。仍未涵蓋：PubSub、PEP 與 MIX 的遠端分支（S96）；連線驗證了哪個網域仍由節點的 S2S 層判斷，被入侵的節點仍能替自己的連線宣稱任何非本機網域；設計 12.4 的兩處實作差異（恢復不重新簽發、續約失敗不關閉連線）已更新到設計文件。
+
 ## 6. 委派與驗收協議
 
 角色：**架構負責人**撰寫 WP 規格、執行全部驗證並審閱差異；**程式修改**由 Antigravity CLI（`agy`）執行，S8–S13 改由 Codex CLI 執行（第 8 點），S14 起回到 agy（第 9 點），S31 的 WP-483 起 agy 額度用盡，再改由 Codex CLI 執行（第 10 點）。

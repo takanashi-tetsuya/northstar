@@ -794,6 +794,14 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   migrator, so a hosted account can no longer be passed off as remote. A
   lease renewal no longer waits for a running XEP-0133 command. Reconcile
   exact grants right after the migration and upgrade every node together.
+- Require a peer-domain credential for remote MUC actors (migration 0248).
+  After an inbound S2S connection passes dialback or SASL EXTERNAL, or a
+  component passes its handshake or binds a domain, the authentication
+  login issues a credential for that connection and stores only its digest
+  with the verified domains. A remote actor's MUC change, room creation or
+  occupancy now needs that credential, for a domain that connection
+  verified; the hosted domain can never be a peer domain. Reconcile exact
+  grants right after the migration and upgrade every node together.
 - Recognise the hosted domain however it is spelled (migration 0247). A
   hosted account written with an upper-case, full-width or trailing-dot
   domain was taken for a remote actor and needed no stream credential; such

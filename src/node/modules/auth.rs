@@ -49,6 +49,9 @@ pub(in crate::node) struct AuthModule {
     /// Issues and revokes stream credentials (migration 0240).
     pub(in crate::node) stream_credentials:
         northstar_auth_postgres::issuance::StreamCredentialAuthority,
+    /// The peer-domain credentials of this node's S2S and component
+    /// connections (migration 0248).
+    pub(in crate::node) peer_credentials: Arc<crate::node::peer_credentials::PeerCredentialTable>,
 }
 
 /// What the auth context's services are built from.
@@ -285,6 +288,14 @@ impl AuthModule {
                 auth_issuer.clone(),
                 pool.clone(),
             ),
+            peer_credentials: Arc::new(crate::node::peer_credentials::PeerCredentialTable::new(
+                northstar_auth_postgres::issuance::PeerCredentialAuthority::new(
+                    auth_issuer.clone(),
+                    pool.clone(),
+                ),
+                cluster.muc_cluster_node_id().to_owned(),
+                config.capacity_session_lease_seconds,
+            )),
         }
     }
 }

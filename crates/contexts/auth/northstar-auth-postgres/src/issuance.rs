@@ -188,6 +188,166 @@ impl StreamCredentialAuthority {
     }
 }
 
+/// What kind of peer connection a peer-domain credential belongs to.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PeerConnectionKind {
+    S2s,
+    Component,
+}
+
+impl PeerConnectionKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::S2s => "s2s",
+            Self::Component => "component",
+        }
+    }
+}
+
+/// How a peer connection authenticated a domain.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PeerDomainMethod {
+    Dialback,
+    SaslExternal,
+    ComponentHandshake,
+    ComponentBind,
+}
+
+impl PeerDomainMethod {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Dialback => "dialback",
+            Self::SaslExternal => "sasl_external",
+            Self::ComponentHandshake => "component_handshake",
+            Self::ComponentBind => "component_bind",
+        }
+    }
+}
+
+/// Peer-domain credentials (migration 0248): the authentication login
+/// records the digest of a fresh credential for an S2S or component
+/// connection and the domains it authenticated; the runtime may only renew
+/// this node's live leases, release them and reap expired ones.
+#[derive(Clone)]
+pub struct PeerCredentialAuthority {
+    issuer: AuthIssuer,
+    runtime: PgPool,
+}
+
+impl PeerCredentialAuthority {
+    /// `runtime` is the primary pool. It issues only in explicit unsafe
+    /// development, where the issuer has no pool of its own.
+    pub fn new(issuer: AuthIssuer, runtime: PgPool) -> Self {
+        Self { issuer, runtime }
+    }
+
+    /// Issue a credential for `connection_id` and its first authenticated
+    /// domain, or re-issue one for a connection that already holds a live
+    /// lease (an XEP-0198 S2S resume). `None` when the authentication login
+    /// refused (the hosted domain, a non-canonical domain, or a lease of
+    /// another kind, node or domain). Only the digest is stored.
+    pub async fn issue(
+        &self,
+        connection_id: Uuid,
+        kind: PeerConnectionKind,
+        node_id: &str,
+        domain: &str,
+        method: PeerDomainMethod,
+        lease_seconds: i32,
+    ) -> Result<Option<zeroize::Zeroizing<String>>> {
+        let credential = zeroize::Zeroizing::new(northstar_auth_core::new_session_token());
+        let digest = northstar_auth_core::token_hash(credential.as_str());
+        let query = sqlx::query_scalar::<_, Option<Uuid>>(
+            "SELECT northstar_peer_credential_issue($1,$2,$3,$4,$5,$6,$7)",
+        )
+        .bind(connection_id)
+        .bind(kind.as_str())
+        .bind(node_id)
+        .bind(domain)
+        .bind(method.as_str())
+        .bind(&digest[..])
+        .bind(lease_seconds);
+        let issued = match &self.issuer.pool {
+            Some(pool) => query.fetch_one(pool).await,
+            None => query.fetch_one(&self.runtime).await,
+        }
+        .context("peer credential issuance failed")?;
+        Ok(issued.map(|_| credential))
+    }
+
+    /// Record one more authenticated domain for a live peer lease.
+    pub async fn add_domain(
+        &self,
+        connection_id: Uuid,
+        domain: &str,
+        method: PeerDomainMethod,
+    ) -> Result<bool> {
+        let query =
+            sqlx::query_scalar::<_, bool>("SELECT northstar_peer_credential_add_domain($1,$2,$3)")
+                .bind(connection_id)
+                .bind(domain)
+                .bind(method.as_str());
+        match &self.issuer.pool {
+            Some(pool) => query.fetch_one(pool).await,
+            None => query.fetch_one(&self.runtime).await,
+        }
+        .context("peer credential domain issuance failed")
+    }
+
+    /// Extend this node's live peer leases; returns the connections extended.
+    pub async fn renew(
+        &self,
+        node_id: &str,
+        connections: &[Uuid],
+        lease_seconds: i32,
+    ) -> Result<Vec<Uuid>> {
+        sqlx::query_scalar("SELECT connection_id FROM northstar_peer_leases_renew($1,$2,$3)")
+            .bind(node_id)
+            .bind(connections)
+            .bind(lease_seconds)
+            .fetch_all(&self.runtime)
+            .await
+            .context("peer lease renewal failed")
+    }
+
+    /// Forget a peer connection that closed.
+    pub async fn release(&self, connection_id: Uuid) -> Result<bool> {
+        sqlx::query_scalar("SELECT northstar_peer_credential_release($1)")
+            .bind(connection_id)
+            .fetch_one(&self.runtime)
+            .await
+            .context("peer credential release failed")
+    }
+
+    /// Forget one domain of a peer connection (an XEP-0225 unbind).
+    pub async fn release_domain(&self, connection_id: Uuid, domain: &str) -> Result<bool> {
+        sqlx::query_scalar("SELECT northstar_peer_domain_release($1,$2)")
+            .bind(connection_id)
+            .bind(domain)
+            .fetch_one(&self.runtime)
+            .await
+            .context("peer domain release failed")
+    }
+
+    /// Delete expired peer leases.
+    pub async fn reap(&self, limit: i32) -> Result<i64> {
+        sqlx::query_scalar("SELECT northstar_peer_leases_reap($1)")
+            .bind(limit)
+            .fetch_one(&self.runtime)
+            .await
+            .context("peer lease reaping failed")
+    }
+}
+
+impl std::fmt::Debug for PeerCredentialAuthority {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("PeerCredentialAuthority")
+            .field("issuer", &self.issuer)
+            .finish_non_exhaustive()
+    }
+}
+
 impl std::fmt::Debug for StreamCredentialAuthority {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter

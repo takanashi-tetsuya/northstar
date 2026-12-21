@@ -2393,6 +2393,39 @@ What this does not cover: a remote actor itself is still trusted from the S2S la
 (design 11.5); subdomains of the hosted domain still count as remote; characters newer
 than Unicode 15.0 are refused until the list is regenerated.
 
+[Migration `0248`](../migrations/0248_federation_peer_credentials.sql) stops trusting the
+runtime for remote MUC actors (design: auth-authority chapter 12):
+
+- Two new tables, owned by the migrator with no workload privileges:
+  `federation_peer_leases` (one row per inbound S2S or component connection: kind, node,
+  the SHA-256 digest of its credential, lease expiry) and `federation_peer_domains` (the
+  domains the connection verified and how: `dialback`, `sasl_external`,
+  `component_handshake`, `component_bind`).
+- The `northstar_auth` login issues the credential after the connection verified its peer
+  (`northstar_peer_credential_issue`) and records later domains on it
+  (`northstar_peer_credential_add_domain`). A domain is admitted only if
+  `northstar_jid_is_hosted(domain)` is `FALSE`, so no spelling of the hosted domain can
+  ever be a peer domain. Re-issuing on a live lease needs the same kind, node and an
+  already verified domain, and replaces the digest.
+- The runtime can only shorten or end what auth issued: renew its own node's live leases
+  (`northstar_peer_leases_renew`), release a connection or one domain
+  (`northstar_peer_credential_release`, `northstar_peer_domain_release`) and reap expired
+  leases (`northstar_peer_leases_reap`). The private `northstar_peer_credential_domains`
+  and `northstar_remote_actor_connection` resolve a presented credential to the live
+  connection whose verified domains include the actor's.
+- `northstar_muc_actor_authorize`, `northstar_muc_room_reserve` and
+  `northstar_cluster_muc_occupancy_join` keep their signatures. The credential argument
+  is a stream credential for hosted actors and the peer credential for remote ones: a
+  remote actor with no credential, a forged one, another connection's, one whose domain
+  that connection never verified, a released or an expired one is refused, and a
+  federated occupancy must arrive on the same connection whose credential proved it.
+
+What this does not cover yet: PubSub, PEP and MIX remote branches still trust the runtime
+(`northstar_stream_jid_require` and the two PEP proofs, next slice); the domain a
+connection verified is still decided by the runtime's S2S layer, so a compromised node can
+still claim any non-hosted domain for its own connections, but no longer for a hosted
+account and no longer without the auth login.
+
 The [authentication authority design](architecture/auth-authority.zh-TW.md) lists every
 capability that issues or changes authentication material and decides, for each, whether
 it moves to a separate `northstar_auth` login, stays with the runtime, or must consume a

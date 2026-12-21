@@ -14,7 +14,7 @@ CREATE TEMPORARY TABLE northstar_capability_manifest (
   workload pg_catalog.text NOT NULL
     CHECK (workload IN ('runtime','storage','command','auth','private')),
   origin pg_catalog.text NOT NULL
-    CHECK (origin IN ('baseline-0111','0112','0113','0114','0126','0127','0128','0131','0144','0145','0146','0149','0150','0151','0153','0154','0155','0156','0157','0161','0162','0170','0171','0173','0174','0175','0176','0177','0178','0179','0180','0181','0182','0183','0184','0185','0187','0188','0193','0194','0196','0197','0198','0200','0201','0202','0203','0204','0206','0208','0209','0210','0211','0212','0213','0214','0215','0216','0217','0218','0219','0220','0221','0222','0223','0224','0225','0226','0227','0228','0229','0230','0231','0232','0233','0234','0236','0237','0238','0239','0240','0241','0242','0243','0244','0245','0246','0247'))
+    CHECK (origin IN ('baseline-0111','0112','0113','0114','0126','0127','0128','0131','0144','0145','0146','0149','0150','0151','0153','0154','0155','0156','0157','0161','0162','0170','0171','0173','0174','0175','0176','0177','0178','0179','0180','0181','0182','0183','0184','0185','0187','0188','0193','0194','0196','0197','0198','0200','0201','0202','0203','0204','0206','0208','0209','0210','0211','0212','0213','0214','0215','0216','0217','0218','0219','0220','0221','0222','0223','0224','0225','0226','0227','0228','0229','0230','0231','0232','0233','0234','0236','0237','0238','0239','0240','0241','0242','0243','0244','0245','0246','0247','0248'))
 );
 
 INSERT INTO pg_temp.northstar_capability_manifest(signature,workload,origin)
@@ -700,7 +700,17 @@ VALUES
   ('northstar_abuse_report_create(uuid,uuid,text,text,text,uuid[],text[],text[],uuid,text)','runtime','0246'),
   ('northstar_abuse_appeal_create(uuid,uuid,uuid,text,uuid,text)','runtime','0246'),
   ('northstar_xmpp_domain_code_points()','private','0247'),
-  ('northstar_xmpp_domain_canonical(text)','private','0247');
+  ('northstar_xmpp_domain_canonical(text)','private','0247'),
+  ('northstar_jid_domain(text)','private','0248'),
+  ('northstar_peer_domain_admissible(text)','private','0248'),
+  ('northstar_peer_credential_issue(uuid,text,text,text,text,bytea,int4)','auth','0248'),
+  ('northstar_peer_credential_add_domain(uuid,text,text)','auth','0248'),
+  ('northstar_peer_leases_renew(text,uuid[],int4)','runtime','0248'),
+  ('northstar_peer_credential_release(uuid)','runtime','0248'),
+  ('northstar_peer_domain_release(uuid,text)','runtime','0248'),
+  ('northstar_peer_leases_reap(int4)','runtime','0248'),
+  ('northstar_peer_credential_domains(text)','private','0248'),
+  ('northstar_remote_actor_connection(text,text)','private','0248');
 
 -- Complete, positive table-level privilege manifest for the runtime login.
 -- Every final public application table (plus sqlx's ledger) appears exactly
@@ -901,4 +911,6 @@ VALUES
   ('stream_credentials',FALSE,FALSE,FALSE,FALSE,'0240'),
   ('registration_policy',TRUE,FALSE,FALSE,FALSE,'0242'),
   ('deployment_xmpp_domain',FALSE,FALSE,FALSE,FALSE,'0243'),
-  ('muc_transaction_authorities',FALSE,FALSE,FALSE,FALSE,'0243');
+  ('muc_transaction_authorities',FALSE,FALSE,FALSE,FALSE,'0243'),
+  ('federation_peer_leases',FALSE,FALSE,FALSE,FALSE,'0248'),
+  ('federation_peer_domains',FALSE,FALSE,FALSE,FALSE,'0248');

@@ -88,7 +88,7 @@ impl Fixture {
 
     async fn join(&self, full_jid: &str, nick: &str) -> ClusterMucJoinOutcome {
         let bare_jid = full_jid.split_once('/').unwrap().0.to_owned();
-        claim_cluster_muc_occupancy(
+        let join = crate::support::prove_cluster_join(
             &self.pool,
             ClusterMucJoin {
                 operation_id: Uuid::new_v4(),
@@ -111,8 +111,8 @@ impl Fixture {
                 actor_credential: None,
             },
         )
-        .await
-        .unwrap()
+        .await;
+        claim_cluster_muc_occupancy(&self.pool, join).await.unwrap()
     }
 
     async fn cleanup(self) {

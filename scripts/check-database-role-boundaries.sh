@@ -750,6 +750,22 @@ for capability in northstar_jid_is_hosted northstar_xmpp_domain_canonical \
   require_manifest_workload "$capability" private \
     "the hosted-domain fold must stay private: $capability"
 done
+# Migration 0248: peer-domain credentials come only from the authentication
+# login; the runtime renews, releases and reaps; the proofs are private.
+for capability in northstar_peer_credential_issue northstar_peer_credential_add_domain; do
+  require_manifest_workload "$capability" auth \
+    "peer credentials must be issued by the authentication login: $capability"
+done
+for capability in northstar_peer_leases_renew northstar_peer_credential_release \
+  northstar_peer_domain_release northstar_peer_leases_reap; do
+  require_manifest_workload "$capability" runtime \
+    "peer lease maintenance must stay in the runtime allowlist: $capability"
+done
+for capability in northstar_jid_domain northstar_peer_domain_admissible \
+  northstar_peer_credential_domains northstar_remote_actor_connection; do
+  require_manifest_workload "$capability" private \
+    "the peer credential proofs must stay private: $capability"
+done
 # Migration 0246: the report row barriers only the legal hold capabilities
 # call are private; report and appeal filing stays runtime but bearer-bound.
 for capability in northstar_abuse_report_evidence_lock_record northstar_abuse_report_key_share; do

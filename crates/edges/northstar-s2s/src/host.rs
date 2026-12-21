@@ -160,6 +160,44 @@ pub trait S2sHost: Send + Sync + 'static {
         peer_domain: &str,
         connection_id: Uuid,
     ) -> impl Future<Output = anyhow::Result<()>> + Send;
+
+    /// A peer connection authenticated `domain` (migration 0248): the node has the
+    /// authentication login record a peer-domain credential for it. A refusal or a failure
+    /// leaves the connection without one, so its federated changes are refused until a later
+    /// lease round issues it.
+    fn peer_connection_authenticated(
+        &self,
+        connection_id: Uuid,
+        kind: PeerConnectionKind,
+        domain: &str,
+        method: PeerDomainMethod,
+    ) -> impl Future<Output = ()> + Send;
+
+    /// A peer connection gave up one of its domains (an XEP-0225 unbind).
+    fn peer_domain_released(
+        &self,
+        connection_id: Uuid,
+        domain: &str,
+    ) -> impl Future<Output = ()> + Send;
+
+    /// A peer connection closed; its peer-domain credential ends.
+    fn peer_connection_closed(&self, connection_id: Uuid) -> impl Future<Output = ()> + Send;
+}
+
+/// What kind of peer connection authenticated a domain.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PeerConnectionKind {
+    S2s,
+    Component,
+}
+
+/// How a peer connection authenticated a domain.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PeerDomainMethod {
+    Dialback,
+    SaslExternal,
+    ComponentHandshake,
+    ComponentBind,
 }
 
 /// The configured limits of external component connections.

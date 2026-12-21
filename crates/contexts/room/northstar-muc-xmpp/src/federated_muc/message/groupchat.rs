@@ -392,7 +392,7 @@ pub(super) async fn admit_groupchat<S: MucHost>(
                 reason: None,
                 kind: MucRetractionKind::Author,
                 authority: actor_authority,
-                actor_credential: None,
+                actor_credential: state.federated_muc_peer_credential(*connection_id),
             })
             .await?;
         match commit.outcome {
@@ -462,7 +462,7 @@ pub(super) async fn admit_groupchat<S: MucHost>(
                     encrypted: request.encrypted,
                 },
                 subject_archive,
-                None,
+                state.federated_muc_peer_credential(*connection_id).as_ref(),
             )
             .await?
         {

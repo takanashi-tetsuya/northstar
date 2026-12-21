@@ -230,6 +230,18 @@ pub async fn drive_authenticated_inbound<H: S2sHost>(
         prepare_domainpart(&local_domain).context("local S2S stream domain became invalid")?;
     let route_key = bidi_connection_key(&local_domain, &domain)
         .context("bidirectional S2S route domains became invalid")?;
+    state
+        .peer_connection_authenticated(
+            connection_id,
+            crate::host::PeerConnectionKind::S2s,
+            &domain,
+            if via_external {
+                crate::host::PeerDomainMethod::SaslExternal
+            } else {
+                crate::host::PeerDomainMethod::Dialback
+            },
+        )
+        .await;
     let scope = crate::resume::Scope {
         local: local_domain.clone(),
         remote: domain,
@@ -257,6 +269,7 @@ pub async fn drive_authenticated_inbound<H: S2sHost>(
         .s2s_connection_registry()
         .remove_bidirectional_if_connection(&route_key, connection_id);
     state.federated_caps_connection_closed(connection_id).await;
+    state.peer_connection_closed(connection_id).await;
     let cleanup = AssertUnwindSafe(
         state.federated_muc_connection_closed(&authenticated_domain, connection_id),
     )

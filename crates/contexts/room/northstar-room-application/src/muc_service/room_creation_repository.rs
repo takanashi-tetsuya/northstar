@@ -24,6 +24,7 @@ pub trait MucRoomDeadlineRepository {
         room_id: Uuid,
         localpart: &str,
         creator_full_jid: &str,
+        actor_credential: Option<&MucActorCredential>,
     ) -> impl Future<Output = Result<(MucRoomRead, bool)>> + Send;
 }
 

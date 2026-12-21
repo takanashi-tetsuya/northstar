@@ -1781,6 +1781,18 @@ database must use the `UTF8` encoding: in any other encoding, such as the
 fails to apply. The official PostgreSQL images create `UTF8` databases. Characters newer than PostgreSQL's Unicode tables
 (Unicode 15.0) are refused until the code point list is regenerated.
 
+[Migration `0248`](../migrations/0248_federation_peer_credentials.sql) adds the
+peer-domain credential tables and makes remote MUC actors present the
+credential that the `northstar_auth` login issued for the S2S or component
+connection they arrived on. Upgrade all nodes together: an older node sends no
+credential for remote actors, so federated MUC joins, messages and room
+creation it handles are refused. Run exact grant reconciliation right after
+the migration so `northstar_auth` can issue and the runtime can renew. Nodes
+without a working auth pool cannot issue peer credentials, so federated MUC
+fails closed there. Each node renews its peer leases every capacity interval
+(worker `federation-peer-leases`); a lease that lapsed is issued again in the
+next round, and requests in between are refused.
+
 The runtime sends API session bearers to PostgreSQL as statement parameters
 (migrations `0236`–`0238`). PostgreSQL does not log parameters unless statement
 logging is on, but `log_min_duration_statement`,

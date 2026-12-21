@@ -30,6 +30,34 @@ pub(super) fn start(state: &Arc<ServerNode>, cancel: &CancellationToken) {
             )
         },
     );
+    // Migration 0248: the peer-domain credentials of this node's S2S and
+    // component connections follow the same lease rhythm as C2S streams.
+    let peer_credentials = Arc::clone(&state.auth.peer_credentials);
+    let peer_cancel = cancel.clone();
+    worker_registry.supervise(
+        "federation-peer-leases",
+        WorkerCriticality::Restartable,
+        WorkerMode::Continuous,
+        Some(capacity_interval.saturating_mul(4)),
+        cancel.clone(),
+        move |heartbeat| {
+            let peer_credentials = Arc::clone(&peer_credentials);
+            let peer_cancel = peer_cancel.clone();
+            async move {
+                let mut interval = tokio::time::interval(capacity_interval);
+                interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+                loop {
+                    tokio::select! {
+                        _ = peer_cancel.cancelled() => return Ok(()),
+                        _ = interval.tick() => {
+                            peer_credentials.renew_round().await?;
+                            heartbeat.ok();
+                        }
+                    }
+                }
+            }
+        },
+    );
     let capacity_reaper_cancel = cancel.clone();
     worker_registry.supervise(
         "deployment-capacity-lease-reaper",

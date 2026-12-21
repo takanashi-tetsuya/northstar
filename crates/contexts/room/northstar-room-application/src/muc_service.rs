@@ -530,6 +530,7 @@ pub trait MucRepository:
         &self,
         localpart: &str,
         creator_full_jid: &str,
+        actor_credential: Option<&MucActorCredential>,
     ) -> impl std::future::Future<Output = Result<(MucRoom, bool)>> + Send;
     fn public_room_page(
         &self,

@@ -286,6 +286,7 @@ pub async fn federated_muc_owner<H: MucHost>(
     {
         return Ok(federated_error(stanza, &stanza.from, "auth", "forbidden"));
     }
+    let peer_credential = state.federated_muc_peer_credential(requester.connection_id);
     let action = match parse_federated_owner_action(&stanza.raw, room) {
         Ok(action) => action,
         Err(condition) => {
@@ -297,7 +298,7 @@ pub async fn federated_muc_owner<H: MucHost>(
             let retirement = if room.is_locked() {
                 state
                     .muc_service()
-                    .cancel_locked_room(room.id, &requester.full_jid, None)
+                    .cancel_locked_room(room.id, &requester.full_jid, peer_credential.as_ref())
                     .await?
             } else {
                 None
@@ -338,7 +339,7 @@ pub async fn federated_muc_owner<H: MucHost>(
                     Some(&requester.full_jid),
                     alternate.as_deref(),
                     reason.as_deref(),
-                    None,
+                    peer_credential.as_ref(),
                 )
                 .await?
             {
@@ -454,7 +455,7 @@ pub async fn federated_muc_owner<H: MucHost>(
                             logging_enabled: config.logging_enabled,
                             allow_registration: config.allow_registration,
                         },
-                        None,
+                        peer_credential.as_ref(),
                     )
                     .await?;
                 cluster_operation = Some(operation_id);

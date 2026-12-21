@@ -191,7 +191,7 @@ pub(super) async fn handle_voice_form<S: MucHost>(
                         &target_authority,
                         "participant",
                         None,
-                        None,
+                        state.federated_muc_peer_credential(*connection_id).as_ref(),
                     )
                     .await?
                 {

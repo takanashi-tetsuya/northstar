@@ -44,14 +44,22 @@ async fn reserve(
     owner_jid: Option<&str>,
     configuration_owner: &str,
 ) -> Option<bool> {
-    // Migration 0243: a local creator must be the proven stream actor; a
-    // federated one is checked against the recorded hosted domain.
+    // Migration 0243: a local creator must be the proven stream actor; since
+    // 0248 a federated one is the remote actor its peer credential proved.
     crate::support::record_test_hosted_domain(&mut *connection).await;
     if let Some(owner) = owner {
         crate::support::prove_muc_actor_directly(
             &mut *connection,
             room,
             owner,
+            configuration_owner,
+            Uuid::new_v4(),
+        )
+        .await;
+    } else if owner_jid.is_some() {
+        crate::support::prove_remote_muc_actor_directly(
+            &mut *connection,
+            room,
             configuration_owner,
             Uuid::new_v4(),
         )

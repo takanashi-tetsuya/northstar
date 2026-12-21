@@ -27,9 +27,10 @@ impl MucRoomDeadlineRepository for Repository {
         _room_id: Uuid,
         localpart: &str,
         creator_full_jid: &str,
+        actor_credential: Option<&MucActorCredential>,
     ) -> Result<(MucRoomRead, bool)> {
         let (room, created) = self
-            .get_or_create_federated_room(localpart, creator_full_jid)
+            .get_or_create_federated_room(localpart, creator_full_jid, actor_credential)
             .await?;
         Ok((test_room_read(room), created))
     }

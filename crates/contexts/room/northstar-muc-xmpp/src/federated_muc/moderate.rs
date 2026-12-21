@@ -235,7 +235,7 @@ pub async fn federated_muc_moderate<H: MucHost>(
                 expected_affiliation: current_affiliation.clone(),
                 cluster_target,
             },
-            actor_credential: None,
+            actor_credential: state.federated_muc_peer_credential(moderator.connection_id),
         })
         .await?;
     match commit.outcome {

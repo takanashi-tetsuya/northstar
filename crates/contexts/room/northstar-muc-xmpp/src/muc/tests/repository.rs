@@ -189,7 +189,7 @@ impl MucRepository for Repository {
         fn local_nick_reserved_for_other(&self, room_id: Uuid, user_id: Uuid, nick: &str) -> Result<bool>;
         fn federated_nick_reserved_for_other(&self, room_id: Uuid, bare_jid: &str, nick: &str) -> Result<bool>;
         fn get_or_create_local_room(&self, localpart: &str, creator_id: Uuid, creator_full_jid: &str, actor_credential: Option<&MucActorCredential>) -> Result<(MucRoom, bool)>;
-        fn get_or_create_federated_room(&self, localpart: &str, creator_full_jid: &str) -> Result<(MucRoom, bool)>;
+        fn get_or_create_federated_room(&self, localpart: &str, creator_full_jid: &str, actor_credential: Option<&northstar_room_core::MucActorCredential>) -> Result<(MucRoom, bool)>;
         fn public_room_page(&self, after: Option<&str>, before: Option<Option<&str>>, max: i64) -> Result<Option<MucDiscoPage>>;
         fn mutate_local_cluster_registration(&self, operation_id: Uuid, room_id: Uuid, expected_room_epoch: Uuid, expected_config_version: i64, principal: &ClusterMucPrincipal, actor_full_jid: &str, reserved_nick: Option<&str>, actor_credential: Option<&MucActorCredential>) -> Result<ClusterMucRegistrationOutcome>;
         fn admit_federated_invite_command(&self, room_id: Uuid, invitee_bare_jid: &str, target_domain: &str, stanza: &str, bounce_to: Option<&str>, policy: FederatedInvitePolicy, cluster_authority: Option<&ClusterMucInviteAuthority>) -> Result<bool>;

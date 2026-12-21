@@ -818,18 +818,21 @@ runtime 能續期、釋放與清除，但只能延長本節點仍存活的租約
 - 簽發時機：入站 S2S 在 `drive_authenticated_inbound` 產生 `connection_id` 之後、讀第一個
   stanza 之前（方法是 `sasl_external` 或 `dialback`）；XEP-0114 在握手驗證之後、回
   `<handshake/>` 之前；出站元件在握手被確認之後；XEP-0225 在第一次 bind 時簽發、之後的
-  bind 加網域、unbind 釋放網域；XEP-0198 S2S 恢復在新傳輸交給擁有者時，以擁有者的
-  `connection_id` 重新簽發，舊憑證隨摘要更換失效。對端連線數遠少於 C2S 串流，一律在
-  連線建立時簽發；auth 連線池拒絕或逾時時連線照常建立但沒有憑證，第一次需要憑證時再補發，
-  仍失敗就以 `wait`／`resource-constraint` 回覆該請求（與 11.7、11.9 相同）。
-- 保存：每條連線一個 `PeerCredential`（`Arc<Zeroizing<String>>`，`Debug` 只印遮蔽內容、
-  不實作 `Serialize`），放進 `InboundRouteAuthority::{Federation, Component}`；
-  `route_inbound_iq`、`InboundPepRequest` 與 `route_inbound_mix` 改收這個值，使 PubSub、
-  PEP 與 MIX 也拿得到。憑證不離開持有連線的節點（12.2 的執行節點）。
+  bind 加網域、unbind 釋放網域；XEP-0198 S2S 恢復時擁有者保留原本的 `connection_id`，
+  租約與憑證都跟著擁有者，不重新簽發（S95 實作時確認恢復不換連線識別，重新簽發沒有
+  必要）。對端連線數遠少於 C2S 串流，一律在連線建立時簽發；auth 連線池拒絕或逾時時連線
+  照常建立但沒有憑證，下一輪續期時補發，補發之前需要憑證的請求以錯誤回覆。
+- 保存：S95 實作為節點內的 `PeerCredentialTable`（以 `connection_id` 為鍵，原文是
+  `Zeroizing<String>`），`InboundRouteAuthority::{Federation, Component}` 本來就帶
+  `connection_id`，需要憑證的路徑（MUC 的 `federated_muc_peer_credential`，S96 的 PubSub、
+  PEP 與 MIX）以它查表，不必改 `InboundRouteAuthority` 的型別。憑證不離開持有連線的節點
+  （12.2 的執行節點）。
 - 續期：新的關鍵工作器 `federation-peer-leases` 與 C2S 的 `deployment-capacity-session-leases`
   同一組設定（`capacity_session_heartbeat_seconds`、`capacity_session_lease_seconds`），
-  每輪從兩個連線登記表取本節點的連線續期；沒有被續期的連線關閉（fail closed，與 C2S 相同）。
-  過期租約由同一個工作器以 `northstar_peer_leases_reap` 清除。
+  每輪續期本節點持有憑證的連線。S95 實作時改為：沒有被續期的連線丟掉憑證（之後需要憑證的
+  請求被拒，fail closed），並在同一輪重新簽發包含全部已驗證網域的新憑證，而不是關閉連線；
+  關閉聯邦連線會讓對端重連並重送，代價比 C2S 高，而丟掉憑證已經足以讓資料庫拒絕。過期租約
+  由同一個工作器以 `northstar_peer_leases_reap` 清除。
 - 失效：入站 S2S 結束時（`drive_authenticated_inbound` 的清理）、元件斷線時釋放租約；
   unbind 釋放網域；EXTERNAL 憑證撤銷、聯邦政策與孤島模式都經斷線失效；節點當機時租約
   到期。dialback 的有效性本來就只到連線結束，不需要另外撤銷。

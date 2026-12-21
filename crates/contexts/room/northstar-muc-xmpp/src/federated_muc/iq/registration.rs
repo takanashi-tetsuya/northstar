@@ -12,12 +12,14 @@ pub(super) async fn registration_iq(
     request: FederatedIqRequest,
     facts: &MucRequestFacts,
     authenticated_domain: &str,
+    connection_id: uuid::Uuid,
     actor_full_jid: &str,
     actor_bare_jid: &str,
     room_jid: &str,
     room: MucRoom,
     reserved_nick: Option<String>,
 ) -> Result<Option<String>> {
+    let peer_credential = state.federated_muc_peer_credential(connection_id);
     let from = request.stanza.from.as_str();
     if !room.allow_registration {
         return Ok(federated_error(
@@ -91,7 +93,7 @@ pub(super) async fn registration_iq(
                     },
                     actor_full_jid,
                     None,
-                    None,
+                    peer_credential.as_ref(),
                 )
                 .await?;
             match outcome {
@@ -137,7 +139,7 @@ pub(super) async fn registration_iq(
                     },
                     actor_full_jid,
                     Some(&nick),
-                    None,
+                    peer_credential.as_ref(),
                 )
                 .await?;
             match outcome {

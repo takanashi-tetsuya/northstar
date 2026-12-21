@@ -201,6 +201,16 @@ impl MucHost for ServerNode {
         self.cluster.federated_muc_admit_mutation()
     }
 
+    fn federated_muc_peer_credential(
+        &self,
+        connection_id: uuid::Uuid,
+    ) -> Option<northstar_room_core::MucActorCredential> {
+        self.auth
+            .peer_credentials
+            .credential(connection_id)
+            .map(northstar_room_core::MucActorCredential::new)
+    }
+
     async fn federated_muc_change_occupant_policy(
         &self,
         room_jid: &str,

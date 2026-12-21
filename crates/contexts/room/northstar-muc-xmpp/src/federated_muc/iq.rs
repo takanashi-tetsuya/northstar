@@ -333,6 +333,7 @@ async fn federated_muc_iq_owned(
             request,
             &facts,
             authenticated_domain,
+            connection_id,
             &actor_full_jid,
             &actor_bare_jid,
             &room_jid,

@@ -187,6 +187,14 @@ pub trait MucHost:
         recipient_id: uuid::Uuid,
     ) -> impl Future<Output = Result<()>> + Send;
     fn federated_muc_admit_mutation(&self) -> Result<()>;
+    /// The peer-domain credential of the S2S or component connection a
+    /// federated request arrived on (migration 0248), presented for the
+    /// remote actor of a MUC change. `None` while the connection holds none;
+    /// the change is then refused.
+    fn federated_muc_peer_credential(
+        &self,
+        connection_id: Uuid,
+    ) -> Option<northstar_room_core::MucActorCredential>;
     fn federated_muc_change_occupant_policy(
         &self,
         room_jid: &str,

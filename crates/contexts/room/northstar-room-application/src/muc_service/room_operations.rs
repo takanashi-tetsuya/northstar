@@ -188,9 +188,15 @@ impl<R: MucRepository> MucService<R> {
         &self,
         localpart: &str,
         creator_full_jid: &str,
+        actor_credential: Option<&MucActorCredential>,
     ) -> Result<(MucRoomRead, bool)> {
         self.repository
-            .reserve_federated_room(self.time_sources().new_uuid(), localpart, creator_full_jid)
+            .reserve_federated_room(
+                self.time_sources().new_uuid(),
+                localpart,
+                creator_full_jid,
+                actor_credential,
+            )
             .await
     }
 

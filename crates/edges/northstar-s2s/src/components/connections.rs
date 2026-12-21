@@ -50,6 +50,14 @@ pub async fn outbound_component_connection<H: ComponentHost>(
     state
         .component_registry()
         .register_domain(&domain, connection_id, sender.clone())?;
+    state
+        .peer_connection_authenticated(
+            connection_id,
+            crate::host::PeerConnectionKind::Component,
+            &domain,
+            crate::host::PeerDomainMethod::ComponentHandshake,
+        )
+        .await;
     tracing::info!(%domain, "outbound XEP-0114 component authenticated");
     let _active_connection = state.component_telemetry().active_connection();
     let result = drive_component(
@@ -67,6 +75,7 @@ pub async fn outbound_component_connection<H: ComponentHost>(
     .await;
     state.component_registry().remove_connection(connection_id);
     state.federated_caps_connection_closed(connection_id).await;
+    state.peer_connection_closed(connection_id).await;
     cleanup_component_muc(
         Arc::clone(&state),
         credential.allowed_domains.clone(),
@@ -257,6 +266,14 @@ pub async fn legacy_connection<H: ComponentHost>(
         state.component_registry().remove_connection(connection_id);
         return Err(error);
     }
+    state
+        .peer_connection_authenticated(
+            connection_id,
+            crate::host::PeerConnectionKind::Component,
+            &component_domain,
+            crate::host::PeerDomainMethod::ComponentHandshake,
+        )
+        .await;
     tracing::info!(domain = %component_domain, "XEP-0114 external component authenticated");
     let _active_connection = state.component_telemetry().active_connection();
     let mut bound = HashSet::new();
@@ -276,6 +293,7 @@ pub async fn legacy_connection<H: ComponentHost>(
     .await;
     state.component_registry().remove_connection(connection_id);
     state.federated_caps_connection_closed(connection_id).await;
+    state.peer_connection_closed(connection_id).await;
     cleanup_component_muc(
         Arc::clone(&state),
         credential.allowed_domains.clone(),
@@ -520,6 +538,7 @@ pub async fn modern_connection<H: ComponentHost>(
     .await;
     state.component_registry().remove_connection(connection_id);
     state.federated_caps_connection_closed(connection_id).await;
+    state.peer_connection_closed(connection_id).await;
     cleanup_component_muc(
         Arc::clone(&state),
         credential.allowed_domains.clone(),

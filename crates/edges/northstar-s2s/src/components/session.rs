@@ -433,6 +433,14 @@ pub async fn handle_hostname_binding<H: ComponentHost>(
             )));
         }
         bound_domains.insert(hostname.clone());
+        state
+            .peer_connection_authenticated(
+                connection_id,
+                crate::host::PeerConnectionKind::Component,
+                &hostname,
+                crate::host::PeerDomainMethod::ComponentBind,
+            )
+            .await;
         return Ok(Some(
             northstar_xml_builder::XmlElement::new("iq")
                 .attr("xmlns", "jabber:client")
@@ -481,6 +489,7 @@ pub async fn handle_hostname_binding<H: ComponentHost>(
         .component_registry()
         .remove_domain_if_owner(&hostname, connection_id);
     bound_domains.remove(&hostname);
+    state.peer_domain_released(connection_id, &hostname).await;
     Ok(Some(
         northstar_xml_builder::XmlElement::new("iq")
             .attr("xmlns", "jabber:client")

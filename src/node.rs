@@ -46,6 +46,7 @@ use tokio_util::sync::CancellationToken;
 use zeroize::{Zeroize, Zeroizing};
 
 mod construction;
+pub(crate) mod peer_credentials;
 pub(crate) use northstar_muc_xmpp::resume::RestoredLocalMucOccupants;
 pub(crate) use northstar_stream::local_routes::muc::CommittedLocalMucResume;
 mod workers;

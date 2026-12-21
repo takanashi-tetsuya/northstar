@@ -258,6 +258,7 @@ impl MucHost for Host {
         fn wake_federation_outbox(&self);
         fn admit_muc_pg_mutation(&self) -> Result<()>;
         fn federated_muc_admit_mutation(&self) -> Result<()>;
+        fn federated_muc_peer_credential(&self, connection_id: Uuid) -> Option<northstar_room_core::MucActorCredential>;
         fn federated_muc_occupants_for_closed_connection(&self, authenticated_domain: &str, connection_id: Uuid) -> Vec<Occupant<Self>>;
         fn federated_muc_owner_node_id(&self) -> &str;
         fn federated_muc_redis_transport_enabled(&self) -> bool;

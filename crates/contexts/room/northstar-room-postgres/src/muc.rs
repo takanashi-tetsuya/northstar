@@ -327,10 +327,16 @@ pub async fn get_or_create_federated_muc_room(
     pool: &PgPool,
     localpart: &str,
     creator_full_jid: &str,
+    creator_credential: Option<&crate::cluster_muc::MucActorCredential>,
 ) -> Result<(MucRoom, bool)> {
-    let (room, created) =
-        reserve_federated_muc_room(pool, RandomMucIds.new_uuid(), localpart, creator_full_jid)
-            .await?;
+    let (room, created) = reserve_federated_muc_room(
+        pool,
+        RandomMucIds.new_uuid(),
+        localpart,
+        creator_full_jid,
+        creator_credential,
+    )
+    .await?;
     Ok((muc_room_from_row(&room), created))
 }
 
@@ -339,6 +345,7 @@ pub(crate) async fn reserve_federated_muc_room(
     room_id: Uuid,
     localpart: &str,
     creator_full_jid: &str,
+    creator_credential: Option<&crate::cluster_muc::MucActorCredential>,
 ) -> Result<(sqlx::postgres::PgRow, bool)> {
     let creator = northstar_xmpp_types::jid::CanonicalJid::parse(creator_full_jid)?;
     anyhow::ensure!(
@@ -352,6 +359,15 @@ pub(crate) async fn reserve_federated_muc_room(
     let creator_full_jid = creator.to_string();
     let creator_bare_jid = creator.bare();
     let mut transaction = pool.begin().await?;
+    // A federated creator becomes the owner only as the remote actor its
+    // peer connection's credential proves (0248).
+    crate::cluster_muc::authorize_muc_actor(
+        &mut transaction,
+        room_id,
+        &creator_full_jid,
+        creator_credential,
+    )
+    .await?;
     let mut room_secret = vec![0_u8; 32];
     rand::rngs::OsRng.fill_bytes(&mut room_secret);
     let inserted = reserve_room(

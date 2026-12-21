@@ -218,6 +218,35 @@ impl S2sHost for ServerNode {
         )
         .await
     }
+
+    async fn peer_connection_authenticated(
+        &self,
+        connection_id: Uuid,
+        kind: northstar_s2s::host::PeerConnectionKind,
+        domain: &str,
+        method: northstar_s2s::host::PeerDomainMethod,
+    ) {
+        self.auth
+            .peer_credentials
+            .authenticated(
+                connection_id,
+                crate::node::peer_credentials::connection_kind(kind),
+                domain,
+                crate::node::peer_credentials::domain_method(method),
+            )
+            .await;
+    }
+
+    async fn peer_domain_released(&self, connection_id: Uuid, domain: &str) {
+        self.auth
+            .peer_credentials
+            .domain_released(connection_id, domain)
+            .await;
+    }
+
+    async fn peer_connection_closed(&self, connection_id: Uuid) {
+        self.auth.peer_credentials.closed(connection_id).await;
+    }
 }
 
 impl ComponentHost for ServerNode {

@@ -4168,6 +4168,38 @@ if [ "$(grep -c '^CREATE FUNCTION ' "$hosted_fold_migration")" -ne 3 ] \
 fi
 echo "migration 0247 folds hosted-domain spellings and refuses non-canonical remote domains"
 
+# Migration 0248 records the peer-domain credential the authentication login
+# issues for a verified S2S or component connection, and makes the MUC
+# remote-actor branches require it. The hosted domain is never a peer domain.
+peer_credential_migration="migrations/0248_federation_peer_credentials.sql"
+for required_fragment in \
+    'CREATE TABLE federation_peer_leases (' \
+    'CREATE TABLE federation_peer_domains (' \
+    'RETURN COALESCE(northstar_jid_is_hosted(requested_domain) = FALSE, FALSE);' \
+    "OR requested_lease_seconds NOT BETWEEN 30 AND 600" \
+    "WHERE lease.credential_digest = pg_catalog.sha256(" \
+    "AND lease.lease_until > pg_catalog.clock_timestamp()" \
+    "FOR KEY SHARE OF lease, peer;" \
+    "AND authority.source = 'remote'" \
+    "northstar_jid_domain(requested_bare_jid) THEN" \
+    "'ALTER FUNCTION %I.%s SECURITY DEFINER SET search_path TO pg_catalog, %I, pg_temp'" \
+    "'REVOKE ALL ON FUNCTION %I.%s FROM PUBLIC'"
+do
+    if ! grep -Fq -- "$required_fragment" "$peer_credential_migration"; then
+        echo "migration 0248 is missing: $required_fragment" >&2
+        exit 1
+    fi
+done
+if [ "$(grep -c '^CREATE FUNCTION ' "$peer_credential_migration")" -ne 10 ] \
+    || [ "$(grep -c '^CREATE OR REPLACE FUNCTION ' "$peer_credential_migration")" -ne 3 ] \
+    || [ "$(grep -c '^CREATE TABLE ' "$peer_credential_migration")" -ne 2 ] \
+    || grep -q '^DROP ' "$peer_credential_migration" \
+    || grep -Eiq '^[[:space:]]*GRANT\b' "$peer_credential_migration"; then
+    echo "migration 0248 must only add the peer leases, their capabilities and the three MUC remote branches" >&2
+    exit 1
+fi
+echo "migration 0248 requires a verified peer connection's credential for remote MUC actors"
+
 # Versions 0001-0013 form the published 0.1.0 baseline that predates the 0.2.0
 # development line. They are immutable: SQLx will reject changed content in an
 # existing database, and this repository-side manifest catches the same mistake

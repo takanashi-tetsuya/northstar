@@ -83,10 +83,14 @@ async fn muc_actors_need_their_own_live_stream_credential() {
     assert!(!proves(&pool, room, OWNER, Some(&other_credential)).await);
     assert!(!proves(&pool, room, OWNER, Some(&second_stream)).await);
     assert!(!proves(&pool, room, OWNER, None).await);
-    // A remote actor presents no credential; a hosted actor cannot pose as
-    // one by leaving it out, and a remote one cannot borrow a local one.
-    assert!(proves(&pool, room, "guest@remote.test/x", None).await);
+    // A remote actor presents its connection's peer-domain credential
+    // (0248); it cannot go without one or borrow a hosted stream's.
+    let peer = crate::support::peer_credential(&pool, "remote.test").await;
+    assert!(proves(&pool, room, "guest@remote.test/x", Some(&peer)).await);
+    assert!(!proves(&pool, room, "guest@remote.test/x", None).await);
     assert!(!proves(&pool, room, "guest@remote.test/x", Some(&credential)).await);
+    // Nor can a hosted actor pose as remote with a peer credential.
+    assert!(!proves(&pool, room, OWNER, Some(&peer)).await);
 
     // The proof lives only in the transaction that made it.
     let mut tx = pool.begin().await.unwrap();
@@ -169,7 +173,7 @@ async fn muc_actors_need_their_own_live_stream_credential() {
         .await
         .is_err());
     assert!(
-        authorize_muc_actor(&mut tx, room, "guest@remote.test/x", None)
+        authorize_muc_actor(&mut tx, room, "guest@remote.test/x", Some(&peer))
             .await
             .is_err()
     );

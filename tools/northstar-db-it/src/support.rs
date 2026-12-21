@@ -343,9 +343,107 @@ pub(crate) async fn muc_credential_on(
     ))
 }
 
-/// The stream credential a hosted MUC actor's node would present, or `None`
-/// for an actor of another domain. The account is the hosted user whose
-/// username is the JID's localpart; an existing lease keeps its connection.
+/// Peer-domain credentials the fixtures issued (migration 0248), by schema
+/// and connection.
+static PEER_CREDENTIALS: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashMap<(String, uuid::Uuid), String>>,
+> = std::sync::LazyLock::new(Default::default);
+
+/// The connection a fixture's remote domain arrives on when the test names
+/// none, by schema and domain.
+static PEER_CONNECTIONS: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashMap<(String, String), uuid::Uuid>>,
+> = std::sync::LazyLock::new(Default::default);
+
+/// The peer-domain credential an S2S connection that authenticated `domain`
+/// would hold (migration 0248), issued as the authentication login does; the
+/// connection keeps one credential for every domain it proves.
+pub(crate) async fn peer_credential_on(
+    pool: &sqlx::PgPool,
+    domain: &str,
+    connection_id: uuid::Uuid,
+) -> northstar_room_postgres::cluster_muc::MucActorCredential {
+    let schema: String = sqlx::query_scalar("SELECT current_schema()")
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    let cached = PEER_CREDENTIALS
+        .lock()
+        .unwrap()
+        .get(&(schema.clone(), connection_id))
+        .cloned();
+    let live = match &cached {
+        Some(cached) => sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS(SELECT 1 FROM federation_peer_leases
+                            WHERE connection_id=$1 AND credential_digest=$2
+                              AND lease_until>clock_timestamp())",
+        )
+        .bind(connection_id)
+        .bind(northstar_auth_core::token_hash(cached).as_slice())
+        .fetch_one(pool)
+        .await
+        .unwrap(),
+        None => false,
+    };
+    let credential = if let (true, Some(cached)) = (live, cached) {
+        let added: bool =
+            sqlx::query_scalar("SELECT northstar_peer_credential_add_domain($1,$2,'dialback')")
+                .bind(connection_id)
+                .bind(domain)
+                .fetch_one(pool)
+                .await
+                .unwrap();
+        assert!(added, "the test peer domain {domain} must be admissible");
+        cached
+    } else {
+        let credential = northstar_auth_core::new_session_token();
+        let issued: Option<uuid::Uuid> = sqlx::query_scalar(
+            "SELECT northstar_peer_credential_issue($1,'s2s','db-it',$2,'dialback',$3,600)",
+        )
+        .bind(connection_id)
+        .bind(domain)
+        .bind(northstar_auth_core::token_hash(&credential).as_slice())
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        assert!(
+            issued.is_some(),
+            "the test peer credential for {domain} must be issued"
+        );
+        PEER_CREDENTIALS
+            .lock()
+            .unwrap()
+            .insert((schema, connection_id), credential.clone());
+        credential
+    };
+    northstar_room_postgres::cluster_muc::MucActorCredential::new(zeroize::Zeroizing::new(
+        credential,
+    ))
+}
+
+/// As [`peer_credential_on`], on the connection this test's `domain` uses.
+pub(crate) async fn peer_credential(
+    pool: &sqlx::PgPool,
+    domain: &str,
+) -> northstar_room_postgres::cluster_muc::MucActorCredential {
+    let schema: String = sqlx::query_scalar("SELECT current_schema()")
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    let connection_id = *PEER_CONNECTIONS
+        .lock()
+        .unwrap()
+        .entry((schema, domain.to_owned()))
+        .or_insert_with(uuid::Uuid::new_v4);
+    peer_credential_on(pool, domain, connection_id).await
+}
+
+/// The credential a MUC actor's node would present: a hosted actor's own
+/// stream credential, or the peer-domain credential of the connection a
+/// remote actor arrives on (0248). `None` when the hosted domain is unknown,
+/// the JID is not canonical or the hosted account does not exist. The
+/// account is the hosted user whose username is the JID's localpart; an
+/// existing lease keeps its connection.
 pub(crate) async fn muc_actor(
     pool: &sqlx::PgPool,
     full_jid: &str,
@@ -357,6 +455,17 @@ pub(crate) async fn muc_actor(
             .fetch_optional(pool)
             .await
             .unwrap();
+    if connection.is_none() {
+        let jid = northstar_xmpp_types::jid::CanonicalJid::parse(full_jid).unwrap();
+        let hosted: Option<bool> = sqlx::query_scalar("SELECT northstar_jid_is_hosted($1)")
+            .bind(jid.to_string())
+            .fetch_one(pool)
+            .await
+            .unwrap();
+        if hosted == Some(false) {
+            return Some(peer_credential(pool, jid.domainpart()).await);
+        }
+    }
     muc_actor_on(
         pool,
         full_jid,
@@ -378,6 +487,9 @@ pub(crate) async fn muc_actor_on(
         .fetch_one(pool)
         .await
         .unwrap();
+    if hosted == Some(false) {
+        return Some(peer_credential_on(pool, jid.domainpart(), connection_id).await);
+    }
     if hosted != Some(true) {
         return None;
     }
@@ -539,6 +651,28 @@ pub(crate) async fn prove_muc_actor_directly(
     .bind(user_id)
     .bind(full_jid)
     .bind(stream)
+    .execute(&mut *connection)
+    .await
+    .unwrap();
+}
+
+/// Records a remote actor's authority for `room` in the caller's transaction,
+/// as `northstar_muc_actor_authorize` does for a peer credential (0248).
+pub(crate) async fn prove_remote_muc_actor_directly(
+    connection: &mut sqlx::PgConnection,
+    room_id: uuid::Uuid,
+    full_jid: &str,
+    peer_connection: uuid::Uuid,
+) {
+    record_test_hosted_domain(connection).await;
+    sqlx::query(
+        "INSERT INTO muc_transaction_authorities(
+             transaction_id,room_id,source,actor_bare_jid,actor_full_jid,actor_connection)
+         VALUES(pg_current_xact_id(),$1,'remote',split_part($2,'/',1),$2,$3)",
+    )
+    .bind(room_id)
+    .bind(full_jid)
+    .bind(peer_connection)
     .execute(&mut *connection)
     .await
     .unwrap();

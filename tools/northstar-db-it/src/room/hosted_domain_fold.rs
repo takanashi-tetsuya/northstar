@@ -197,7 +197,15 @@ async fn hosted_spellings_need_the_hosted_accounts_own_credential() {
 
     for remote in REMOTE {
         assert_eq!(is_hosted(&pool, remote).await, Some(false), "{remote}");
-        assert!(proves(&pool, room, remote, None).await, "{remote}");
+        // Since 0248 a canonical remote MUC actor needs the peer credential
+        // of the connection that verified its domain.
+        assert!(!proves(&pool, room, remote, None).await, "{remote}");
+        let domain = northstar_xmpp_types::jid::CanonicalJid::parse(remote)
+            .unwrap()
+            .domainpart()
+            .to_owned();
+        let peer = crate::support::peer_credential(&pool, &domain).await;
+        assert!(proves(&pool, room, remote, Some(&peer)).await, "{remote}");
         assert!(
             helper_accepts(
                 &pool,
@@ -228,6 +236,9 @@ async fn remote_actor_branches_all_ask_the_hosted_domain_fold() {
     let pool = pool().await;
     // Every SQL routine that lets an actor through as remote decides it with
     // northstar_jid_is_hosted, directly or through northstar_stream_jid_require.
+    // Since 0248 a federated room creator or occupancy needs the 'remote'
+    // authority northstar_muc_actor_authorize records, and the peer-credential
+    // proofs ask the fold for every domain they admit.
     let direct: Vec<String> = sqlx::query_scalar(
         "SELECT proc.proname::TEXT FROM pg_proc proc
           WHERE proc.pronamespace = current_schema()::regnamespace
@@ -241,11 +252,11 @@ async fn remote_actor_branches_all_ask_the_hosted_domain_fold() {
     assert_eq!(
         direct,
         [
-            "northstar_cluster_muc_occupancy_join",
             "northstar_muc_actor_authorize",
-            "northstar_muc_room_reserve",
+            "northstar_peer_domain_admissible",
             "northstar_pep_subscriber_require",
             "northstar_pep_subscription_actor_require",
+            "northstar_remote_actor_connection",
             "northstar_stream_jid_require",
         ]
     );

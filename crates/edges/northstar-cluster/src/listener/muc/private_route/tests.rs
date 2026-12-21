@@ -49,6 +49,7 @@ fn exact_recipient_matches_then_drops_on_nick_reuse() {
         sessions: Default::default(),
         occupants: Default::default(),
         groupchat: Default::default(),
+        private_outbox: Default::default(),
     };
     let original = route();
     let payload = envelope(&original);
@@ -91,6 +92,7 @@ fn only_unversioned_envelopes_can_use_the_legacy_nick() {
         sessions: Default::default(),
         occupants: Default::default(),
         groupchat: Default::default(),
+        private_outbox: Default::default(),
     };
     let original = route();
     install(&endpoints, &original);

@@ -519,6 +519,7 @@ impl Fixture {
                 sessions: Arc::clone(&sessions),
                 occupants: Arc::clone(&occupants),
                 groupchat: Arc::default(),
+                private_outbox: Arc::default(),
             },
             delivery: northstar_stream::muc_delivery::MucDeliveryContext {
                 repository: ports.clone(),

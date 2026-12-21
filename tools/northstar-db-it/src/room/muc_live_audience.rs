@@ -275,7 +275,7 @@ async fn account(pool: &PgPool, username: &str) -> (Uuid, i64) {
     (user, generation)
 }
 
-async fn join(
+pub(super) async fn join(
     pool: &PgPool,
     room: &MucRoom,
     name: &str,
@@ -325,7 +325,7 @@ async fn join(
     occupant
 }
 
-fn route(occupant: &ClusterMucOccupancy) -> (String, MucOccupantRoute) {
+pub(super) fn route(occupant: &ClusterMucOccupancy) -> (String, MucOccupantRoute) {
     (
         occupant.owner_node_id.clone(),
         MucOccupantRoute {

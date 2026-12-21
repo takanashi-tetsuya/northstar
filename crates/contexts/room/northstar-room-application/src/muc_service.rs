@@ -43,6 +43,7 @@ pub mod groupchat_repair;
 mod invitation_admission_repository;
 mod join_continuity_repository;
 mod live_audience_repository;
+pub mod private_outbox;
 mod retirement_identity_repository;
 mod room_creation_repository;
 mod room_operations;

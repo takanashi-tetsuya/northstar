@@ -106,18 +106,7 @@ impl ClusterManager {
             return Ok(());
         };
         let nodes = self.active_muc_nodes(room_jid).await?;
-        let mut payload = serde_json::json!({
-            "target": room_jid,
-            "muc_private": true,
-            "envelope_version": northstar_room_core::occupancy::MUC_EXACT_ROUTE_ENVELOPE_VERSION,
-            "target_nick": route.nick,
-            "target_route": route,
-            "stanza": stanza,
-            "real_sender": real_sender,
-        });
-        if require_moderator {
-            payload["require_role"] = serde_json::Value::from("moderator");
-        }
+        let payload = muc_private_payload(room_jid, route, stanza, real_sender, require_moderator);
         let mut conn = pool.get().await?;
         for node_id in nodes {
             if node_id != self.node_id {
@@ -127,6 +116,39 @@ impl ClusterManager {
                     .await?;
             }
         }
+        Ok(())
+    }
+
+    /// Publish an outbox delivery (migration 0252) to the one node that owns
+    /// the route; that node acknowledges it in PostgreSQL.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "an outbox delivery names the room, the exact route, the payload and its row"
+    )]
+    pub async fn send_muc_private_to_node(
+        &self,
+        node_id: &str,
+        room_jid: &str,
+        route: &northstar_room_core::occupancy::MucOccupantRoute,
+        stanza: &str,
+        real_sender: &str,
+        require_moderator: bool,
+        outbox_id: uuid::Uuid,
+    ) -> Result<()> {
+        let Some(pool) = &self.pool else {
+            return Ok(());
+        };
+        anyhow::ensure!(
+            node_id != self.node_id,
+            "an outbox delivery targets another node"
+        );
+        let mut payload =
+            muc_private_payload(room_jid, route, stanza, real_sender, require_moderator);
+        payload["outbox_id"] = serde_json::Value::from(outbox_id.to_string());
+        let mut conn = pool.get().await?;
+        let channel = self.key(format!("node:{node_id}"));
+        self.publish_signed(&mut conn, node_id, &channel, payload)
+            .await?;
         Ok(())
     }
 
@@ -213,4 +235,26 @@ impl ClusterManager {
             )
             .await
     }
+}
+
+fn muc_private_payload(
+    room_jid: &str,
+    route: &northstar_room_core::occupancy::MucOccupantRoute,
+    stanza: &str,
+    real_sender: &str,
+    require_moderator: bool,
+) -> serde_json::Value {
+    let mut payload = serde_json::json!({
+        "target": room_jid,
+        "muc_private": true,
+        "envelope_version": northstar_room_core::occupancy::MUC_EXACT_ROUTE_ENVELOPE_VERSION,
+        "target_nick": route.nick,
+        "target_route": route,
+        "stanza": stanza,
+        "real_sender": real_sender,
+    });
+    if require_moderator {
+        payload["require_role"] = serde_json::Value::from("moderator");
+    }
+    payload
 }

@@ -18,6 +18,7 @@ mod lifecycle;
 mod live_audience;
 mod locked_visibility;
 mod occupancy;
+mod private_outbox;
 pub(crate) mod read_snapshot;
 pub mod retirement_identity;
 

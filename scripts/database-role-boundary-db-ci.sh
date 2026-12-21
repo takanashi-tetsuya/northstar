@@ -10576,6 +10576,77 @@ expect_sqlstate "$runtime_role" "$runtime_password" 22023 \
   "0251 roster reconcile refuses more than 512 accounts" \
   "SELECT * FROM public.northstar_roster_reconcile_heads(ARRAY(SELECT pg_catalog.gen_random_uuid() FROM pg_catalog.generate_series(1,513)), ARRAY(SELECT 1::int8 FROM pg_catalog.generate_series(1,513)))"
 
+# Migration 0252 (MUC private outbox): five pinned runtime definers, no
+# workload privilege on the outbox or the receivers, and nothing enqueued
+# for a route that is not a current occupancy.
+private_outbox_acl_failures=$(control_psql --dbname="$database_name" \
+  --tuples-only --no-align <<'PSQL'
+WITH expected(signature) AS (VALUES
+  ('public.northstar_muc_private_outbox_enqueue(uuid,text,uuid,uuid,text,text,bool,text,text,text)'),
+  ('public.northstar_muc_private_outbox_ack(uuid[],text)'),
+  ('public.northstar_muc_private_outbox_claim(int4)'),
+  ('public.northstar_muc_private_outbox_reap(int4)'),
+  ('public.northstar_muc_private_receiver_renew(text)')),
+failures(failure) AS (
+  SELECT expected.signature || ' is missing'
+    FROM expected
+   WHERE pg_catalog.to_regprocedure(expected.signature) IS NULL
+  UNION ALL
+  SELECT expected.signature || ' is not a pinned migrator definer'
+    FROM expected
+    JOIN pg_catalog.pg_proc routine ON routine.oid=pg_catalog.to_regprocedure(expected.signature)
+   WHERE NOT routine.prosecdef
+      OR pg_catalog.pg_get_userbyid(routine.proowner)<>'northstar_migrator'
+      OR routine.proconfig IS DISTINCT FROM ARRAY['search_path=pg_catalog, public, pg_temp']::pg_catalog.text[]
+  UNION ALL
+  SELECT expected.signature || ' EXECUTE for ' || other.name
+    FROM expected
+    JOIN pg_catalog.pg_proc routine ON routine.oid=pg_catalog.to_regprocedure(expected.signature)
+   CROSS JOIN pg_catalog.unnest(ARRAY[
+       'northstar_runtime','northstar_storage','northstar_commands','northstar_auth','northstar_backup'
+     ]::pg_catalog.text[]) AS other(name)
+   WHERE pg_catalog.has_function_privilege(other.name,routine.oid,'EXECUTE')
+         IS DISTINCT FROM (other.name='northstar_runtime')
+  UNION ALL
+  SELECT relation.relname || ' grants ' || acl.privilege_type || ' to '
+         || CASE WHEN acl.grantee=0 THEN 'PUBLIC' ELSE pg_catalog.pg_get_userbyid(acl.grantee) END
+    FROM pg_catalog.pg_class relation,
+         pg_catalog.aclexplode(relation.relacl) acl
+   WHERE relation.oid IN ('public.cluster_muc_private_outbox'::pg_catalog.regclass,
+                          'public.cluster_muc_private_receivers'::pg_catalog.regclass)
+     AND (acl.grantee=0 OR pg_catalog.pg_get_userbyid(acl.grantee) IN (
+       'northstar_runtime','northstar_storage','northstar_commands','northstar_auth')))
+SELECT COALESCE(pg_catalog.string_agg(failure, '; ' ORDER BY failure), '')
+  FROM failures;
+PSQL
+)
+[[ -z "$private_outbox_acl_failures" ]] \
+  || fail "0252 private outbox capabilities are not exactly partitioned: $private_outbox_acl_failures"
+private_outbox_walk_ok=$(psql_as "$runtime_role" "$runtime_password" \
+  --quiet --tuples-only --no-align <<'PSQL'
+SELECT public.northstar_muc_private_receiver_renew('ci-0252');
+SELECT public.northstar_muc_private_outbox_enqueue(
+         '00000000-0000-4000-8000-000000002520','ci@muc.ci.northstar.invalid',
+         '00000000-0000-4000-8000-000000002521','00000000-0000-4000-8000-000000002522',
+         'someone@ci.northstar.invalid/x','someone',FALSE,
+         'other@ci.northstar.invalid/y','<message/>','ci-source') IS NULL;
+SELECT pg_catalog.count(*)=0 FROM public.northstar_muc_private_outbox_claim(10);
+SELECT public.northstar_muc_private_outbox_ack(
+         ARRAY['00000000-0000-4000-8000-000000002520'::uuid],'ci-0252')=0;
+SELECT public.northstar_muc_private_outbox_reap(10)=0;
+PSQL
+)
+[[ "$private_outbox_walk_ok" == $'t\nt\nt\nt\nt' ]] \
+  || fail "0252 runtime private outbox walk failed: $private_outbox_walk_ok"
+for private_outbox_relation in cluster_muc_private_outbox cluster_muc_private_receivers; do
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime raw $private_outbox_relation read" \
+    "SELECT 1 FROM public.$private_outbox_relation LIMIT 1"
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "runtime raw $private_outbox_relation deletion" \
+    "DELETE FROM public.$private_outbox_relation WHERE false"
+done
+
 # Migration 0234: runtime keeps SELECT on the MIX-PAM operation journal and
 # updates or row-locks it only through eleven pinned capabilities.
 mix_pam_operation_acl_ok=$(control_psql --dbname="$database_name" \

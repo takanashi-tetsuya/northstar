@@ -51,6 +51,8 @@ EXPECTED_TESTS = {
         'room::groupchat_sequence::a_lost_groupchat_is_refilled_once_from_the_archive',
         'room::groupchat_sequence::groupchat_sequences_follow_commit_order_and_split_joins',
         'room::groupchat_sequence::groupchat_ledger_reads_are_bounded_and_rows_are_reaped',
+        'room::private_outbox::a_lost_private_message_is_resent_until_its_target_acknowledges_it',
+        'room::private_outbox::the_private_outbox_is_bounded_and_expired_rows_are_reaped',
         'room::muc::locked_room_configuration_is_atomic_restart_safe_and_bounded',
         'room::muc::durable_invitation_admission_is_atomic_under_injected_failures',
         'room::muc::history_identity_and_mutations_are_atomic_under_replay_and_failure',

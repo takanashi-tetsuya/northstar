@@ -21,6 +21,7 @@ fn endpoints(routes: &[MucOccupantRoute]) -> ClusterMucDeliveryEndpoints {
         sessions: Arc::default(),
         occupants: Arc::default(),
         groupchat: Arc::default(),
+        private_outbox: Arc::default(),
     };
     for route in routes {
         let occupant = MucOccupant {

@@ -4285,6 +4285,37 @@ if [ "$(grep -c '^CREATE FUNCTION ' "$roster_reconcile_migration")" -ne 1 ] \
 fi
 echo "migration 0251 bounds the roster and subscription reconcile read"
 
+# Migration 0252 adds the bounded MUC private delivery outbox, its receiver
+# list and one index on the occupancy incarnation. It changes no routine.
+private_outbox_migration="migrations/0252_muc_private_outbox.sql"
+for required_fragment in \
+    'CREATE TABLE cluster_muc_private_receivers (' \
+    'CREATE TABLE cluster_muc_private_outbox (' \
+    'CREATE INDEX cluster_muc_occupancies_incarnation_idx' \
+    "AND occupancy.state IN ('active', 'suspended');" \
+    'SELECT 1 FROM cluster_muc_private_outbox LIMIT 20000) total) >= 20000' \
+    'WHERE pending.target_node_id = owner_node LIMIT 5000) per_node) >= 5000 THEN' \
+    'now_at + pg_catalog.make_interval(secs => 120),' \
+    'OR pg_catalog.cardinality(requested_ids) > 256 THEN' \
+    'OR requested_limit NOT BETWEEN 1 AND 256 THEN' \
+    'FOR UPDATE SKIP LOCKED' \
+    "'ALTER FUNCTION %I.%s SECURITY DEFINER SET search_path TO pg_catalog, %I, pg_temp'" \
+    "'REVOKE ALL ON FUNCTION %I.%s FROM PUBLIC'"
+do
+    if ! grep -Fq -- "$required_fragment" "$private_outbox_migration"; then
+        echo "migration 0252 is missing: $required_fragment" >&2
+        exit 1
+    fi
+done
+if [ "$(grep -c '^CREATE FUNCTION ' "$private_outbox_migration")" -ne 5 ] \
+    || [ "$(grep -c '^CREATE TABLE ' "$private_outbox_migration")" -ne 2 ] \
+    || grep -q '^CREATE OR REPLACE \|^DROP \|^ALTER TABLE ' "$private_outbox_migration" \
+    || grep -Eiq '^[[:space:]]*GRANT\b' "$private_outbox_migration"; then
+    echo "migration 0252 must only add the private outbox tables and their five capabilities" >&2
+    exit 1
+fi
+echo "migration 0252 bounds the MUC private delivery outbox"
+
 # Versions 0001-0013 form the published 0.1.0 baseline that predates the 0.2.0
 # development line. They are immutable: SQLx will reject changed content in an
 # existing database, and this repository-side manifest catches the same mistake

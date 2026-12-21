@@ -415,6 +415,7 @@ S34 後（[工程結構藍圖](engineering-structure.zh-TW.md) 5.30）：`Server
 | S97 叢集故障競態的單機證據（H 第一部分） | `ARCH-CLU` 與 `ARCH-CLU-DEGRADE` 的每條宣稱都對應到程式與測試（[叢集故障證據](cluster-fault-evidence.zh-TW.md)）；兩個程序實例共用一個 PostgreSQL，以注入點、後端取消與終止及在 COMMIT 前後切斷連線重現直訊提交與撤銷 worker 的故障競態 | 單機能證明的宣稱都有確定性的 db-it 測試並在 CI 執行；COMMIT 結果未知時不再遺留無人路由的 live 預留；需要隔離 VM 的項目留在 K 的 `EXT-CLUSTER`，兩項都不關閉 |
 | S98 跨節點可靠事件：MUC groupchat 的序號與補洞（H 第二部分第 1 片） | 每種跨節點事件都有寫明的分類與收斂路徑（[叢集跨節點事件的可靠性](cluster-reliability.zh-TW.md)）；一般 MUC groupchat 遺失 Redis 信封時，收件節點在幾秒內從封存補送，同一個連線不會收到兩次 | migration 0250 新增每房間序號與只存序號和封存列 id 的事件紀錄（15 分鐘），五個 runtime capability 有上限；舊節點忽略信封的新欄位，可逐台升級；沒有封存的 groupchat 與游標建立前遺失的信封不補送 |
 | S99 跨節點可靠事件：名冊推送與訂閱請求的對帳（H 第二部分第 2 片） | 遺失的名冊推送約 30 到 90 秒內從 journal 補上，已上線資源沒收到的訂閱請求在建立約 60 到 90 秒後重播，同一個連線不會收到兩次 | migration 0251 新增一個有上限的 runtime 讀取（每次 512 個帳號，不回傳請求內容），不需新表；可逐台升級；subscribed／unsubscribe 通知本身與沒有 `id` 的重複請求見殘留 |
+| S100 跨節點可靠事件：MUC 私訊、voice 請求與拒絕邀請的 outbox（H 第二部分第 3 片） | 送到其他節點的私訊、voice 請求與拒絕邀請在 Redis 遺失時於 120 秒內重送，同一條連線最多收到一次 | migration 0252 新增有上限的 outbox 與接收者清單（不對任何角色開放）與五個 runtime capability；確認寫在 PostgreSQL，不改叢集信封版本，舊節點不收 outbox 投遞，可逐台升級；已交給連線之後遺失、outbox 不收與逾時的投遞見殘留 |
 
 與其他計劃的關係：模組化執行計劃的 C1（PubSub）與 C2（MAM）是語義上的重構，在對應上下文搬進新 crate 後於新
 結構中進行；D1 由 S18 與 S30 吸收；R1–R3 不受影響。

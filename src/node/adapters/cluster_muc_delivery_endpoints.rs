@@ -10,6 +10,7 @@ impl ServerNode {
             sessions: Arc::clone(self.session.live().sessions()),
             occupants: Arc::clone(&self.room.muc_occupants),
             groupchat: Arc::clone(&self.room.groupchat_cursors),
+            private_outbox: Arc::clone(&self.room.private_outbox),
         }
     }
 }

@@ -3835,6 +3835,16 @@ S99 實作設計 4.2。盤點：跨節點的名冊推送與訂閱請求都是 re
 
 本片之後，名冊推送遺失時資源約 30 到 90 秒內從 journal 補到最新版本；訂閱請求遺失時，已上線的資源在請求建立約 60 到 90 秒後收到重播，同一個連線不會收到兩次。subscribed、unsubscribe、unsubscribed 通知本身仍不補送（殘留 R5），沒有 `id` 或重複使用 `id` 的第二次請求見殘留 R7。
 
+### 5.96 S100 盤點：MUC 私訊、voice 請求與拒絕邀請的 outbox（路線圖 H 第二部分，第 3 片，migration 0252）
+
+S100 實作設計 4.3。盤點：私訊、voice 請求與拒絕邀請都經 `send_addressed`／`publish` 送到一個確切路由；目標在本節點時直接投遞，在其他節點時以 fire-and-forget 的信封送到房間的每個節點，只有擁有該路由的節點投遞。三者都沒有封存或其他持久來源，Redis 遺失信封就沒有任何偵測；邀請本身另有確認與離線保存，不在本片。使用者授權由 Claude（雲端工作階段）實作並直接推送 dev。
+
+| WP | 內容 |
+| --- | --- |
+| WP-993 | migration 0252 新增 `cluster_muc_private_outbox`（每個跨節點投遞一列：確切路由、目標節點、stanza、真實寄件者、120 秒期限、嘗試次數與下次嘗試時間）與 `cluster_muc_private_receivers`（會確認的節點與續約期限），兩表都不對任何角色開放；`cluster_muc_occupancies(occupant_incarnation)` 加索引；五個 runtime capability：`northstar_muc_private_outbox_enqueue`（路由必須是另一個節點的 active 或 suspended occupancy、該節點在接收者清單上、全叢集 20,000 列與每節點 5,000 列以內，才插入並回傳目標節點）、`_ack`（每次最多 256 列、只確認送到呼叫節點的列）、`_claim`（每次最多 256 列、`SKIP LOCKED`、退避 2、4、8、16 秒）、`_reap`（每次最多 5,000 列過期的列）與 `northstar_muc_private_receiver_renew`。Rust：`room-application` 新增 `MucPrivateOutboxRepository`，`room-postgres` 實作；節點的 `publish_muc_cluster_private_message` 與聯邦版本先嘗試 outbox，收下時只以 `ClusterManager::send_muc_private_to_node` 把帶 `outbox_id` 的信封送到目標節點，不收時照舊；`northstar-cluster` 的 listener 把私訊投遞拆成 `deliver_private`，回傳已投遞、已丟棄（路由不在、角色不符、重複）或重試（佇列滿、讀 moderator 失敗），前兩者放進確認佇列；新增 `muc_private_outbox` 模組：每條連線記住最近 256 個、120 秒內的 outbox id，確認佇列上限 4,096；`muc-private-outbox` worker 每秒批次確認並重送到期的列，每 30 秒續約接收者並清理過期列；計數器 `xmpp_cluster_muc_private_{resent,expired,duplicates_dropped}_total`。單元測試涵蓋每條連線的上限與確認佇列的上限。db-it 新增 `room::private_outbox` 的 2 個測試：接收者未註冊、路由在本節點時不進 outbox；遺失的投遞到期後被認領重送並退避，同一條連線第二次收到時當成重複並確認，只有目標節點能確認且只能確認一次，確認後不再重送；路由不是現行 occupancy、目標節點未續約、每節點 5,000 列已滿時不收，過期的列不再認領並分批清理，認領與確認的上限（資料庫也拒絕超過 256 個 id）。角色 CI 證明 runtime 能走完五個 capability、不能直接讀寫兩張表；capability manifest、migration 版本檢查、角色邊界檢查、worker 清冊與 MUC 測試清單同步更新。 |
+
+本片之後，跨節點的私訊、voice 請求與拒絕邀請在 Redis 遺失信封時，於 120 秒內重送，同一條連線最多收到一次。殘留記在設計文件第 7 節（R8）：已交給連線佇列之後才遺失的、outbox 不收時與 120 秒內仍未送達的投遞不會再送。
+
 ## 6. 委派與驗收協議
 
 角色：**架構負責人**撰寫 WP 規格、執行全部驗證並審閱差異；**程式修改**由 Antigravity CLI（`agy`）執行，S8–S13 改由 Codex CLI 執行（第 8 點），S14 起回到 agy（第 9 點），S31 的 WP-483 起 agy 額度用盡，再改由 Codex CLI 執行（第 10 點）。

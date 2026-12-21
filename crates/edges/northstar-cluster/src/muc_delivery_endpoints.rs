@@ -17,6 +17,9 @@ pub struct ClusterMucDeliveryEndpoints {
     pub occupants: Arc<DashMap<String, MucOccupant>>,
     /// Per-route groupchat cursors shared with the local fan-out (0250).
     pub groupchat: Arc<northstar_room_core::occupancy::MucGroupchatCursors>,
+    /// Outbox deliveries already handed to a connection and their pending
+    /// acknowledgements, shared with the outbox worker (0252).
+    pub private_outbox: Arc<crate::muc_private_outbox::PrivateOutboxState>,
 }
 
 impl ClusterMucDeliveryEndpoints {

@@ -777,6 +777,14 @@ done
 # Migration 0251: the roster and subscription reconcile read is runtime.
 require_manifest_workload northstar_roster_reconcile_heads runtime \
   "the roster reconcile read must stay in the runtime allowlist"
+# Migration 0252: the MUC private outbox capabilities are runtime; the
+# runtime has no privilege on the outbox or the receiver tables.
+for capability in northstar_muc_private_outbox_enqueue northstar_muc_private_outbox_ack \
+  northstar_muc_private_outbox_claim northstar_muc_private_outbox_reap \
+  northstar_muc_private_receiver_renew; do
+  require_manifest_workload "$capability" runtime \
+    "the MUC private outbox must stay in the runtime allowlist: $capability"
+done
 # Migration 0246: the report row barriers only the legal hold capabilities
 # call are private; report and appeal filing stays runtime but bearer-bound.
 for capability in northstar_abuse_report_evidence_lock_record northstar_abuse_report_key_share; do

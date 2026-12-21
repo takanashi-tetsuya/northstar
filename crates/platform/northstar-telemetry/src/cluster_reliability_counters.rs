@@ -19,9 +19,15 @@ pub enum ReliabilityCounter {
     RosterRepairs,
     /// A resource whose aged pending subscription requests were replayed.
     SubscriptionReplays,
+    /// A MUC private outbox row published again to its target node.
+    PrivateResent,
+    /// A MUC private outbox row that expired unacknowledged.
+    PrivateExpired,
+    /// A repeated MUC private outbox delivery a connection already had.
+    PrivateDuplicatesDropped,
 }
 
-const COUNTERS: [(ReliabilityCounter, &str); 6] = [
+const COUNTERS: [(ReliabilityCounter, &str); 9] = [
     (
         ReliabilityCounter::GroupchatRepaired,
         "xmpp_cluster_muc_groupchat_repaired_total",
@@ -45,6 +51,18 @@ const COUNTERS: [(ReliabilityCounter, &str); 6] = [
     (
         ReliabilityCounter::SubscriptionReplays,
         "xmpp_cluster_subscription_reconcile_replays_total",
+    ),
+    (
+        ReliabilityCounter::PrivateResent,
+        "xmpp_cluster_muc_private_resent_total",
+    ),
+    (
+        ReliabilityCounter::PrivateExpired,
+        "xmpp_cluster_muc_private_expired_total",
+    ),
+    (
+        ReliabilityCounter::PrivateDuplicatesDropped,
+        "xmpp_cluster_muc_private_duplicates_dropped_total",
     ),
 ];
 

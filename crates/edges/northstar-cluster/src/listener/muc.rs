@@ -1,10 +1,12 @@
 //! Wake committed room operations and apply MUC fan-out commands.
 
 use super::*;
+use crate::muc_private_outbox::PrivateDeliveryOutcome;
 use crate::{
     listener_dispatch::ClusterListenerDispatch, muc_delivery_endpoints::ClusterMucDeliveryEndpoints,
 };
 use northstar_room_application::muc_delivery::MucDeliveryRepository;
+use northstar_telemetry::cluster_reliability_counters::{record, ReliabilityCounter};
 
 mod private_route;
 
@@ -97,45 +99,99 @@ pub(super) async fn deliver_muc_private_stanza<A: ClusterAdapters>(
     let Some(address) = private_route::decode(json) else {
         return;
     };
-    let Some(session) = address.recipient(muc_endpoints, target) else {
-        return;
+    // An outbox delivery (0252) names an exact route and is acknowledged
+    // once delivered or definitively dropped; a refused queue is retried.
+    let outbox_id = match (&address, json.get("outbox_id")) {
+        (_, None) => None,
+        (private_route::PrivateRoute::Exact { .. }, Some(value)) => {
+            let Some(id) = value.as_str().and_then(|id| uuid::Uuid::parse_str(id).ok()) else {
+                return;
+            };
+            Some(id)
+        }
+        (private_route::PrivateRoute::Legacy(_), Some(_)) => return,
     };
+    let outcome = deliver_private::<A>(
+        muc_endpoints,
+        muc_delivery,
+        &address,
+        target,
+        stanza,
+        muc_senders,
+        outbox_id,
+    )
+    .await;
+    if outcome == PrivateDeliveryOutcome::Delivered {
+        turn.delivered += 1;
+    }
+    if let (Some(id), PrivateDeliveryOutcome::Delivered | PrivateDeliveryOutcome::Dropped) =
+        (outbox_id, outcome)
+    {
+        muc_endpoints.private_outbox.acknowledge(id);
+    }
+}
+
+async fn deliver_private<A: ClusterAdapters>(
+    muc_endpoints: &ClusterMucDeliveryEndpoints,
+    muc_delivery: &ClusterMucDelivery<A>,
+    address: &private_route::PrivateRoute<'_>,
+    target: &str,
+    stanza: &str,
+    muc_senders: &[String],
+    outbox_id: Option<uuid::Uuid>,
+) -> PrivateDeliveryOutcome {
+    use PrivateDeliveryOutcome::{Delivered, Dropped, Retry};
+    if address.recipient(muc_endpoints, target).is_none() {
+        return Dropped;
+    }
     if let Some(route) = address.required_moderator() {
         let Ok(room) = northstar_xmpp_types::jid::CanonicalJid::parse_bare(target) else {
-            return;
+            return Dropped;
         };
         let Some(localpart) = room.localpart() else {
-            return;
+            return Dropped;
         };
-        if !muc_delivery
+        match muc_delivery
             .repository
             .current_muc_moderators(localpart, std::slice::from_ref(route))
             .await
-            .is_ok_and(|moderators| address.role_allows(&moderators))
         {
-            return;
+            Ok(moderators) if address.role_allows(&moderators) => {}
+            Ok(_) => return Dropped,
+            Err(_) => return Retry,
         }
     }
-    let session = match address {
-        private_route::PrivateRoute::Legacy(_) => session,
-        private_route::PrivateRoute::Exact { .. } => {
-            let Some(current) = address.recipient(muc_endpoints, target) else {
-                return;
-            };
-            current
-        }
+    // Re-read the exact route after the await.
+    let Some(session) = address.recipient(muc_endpoints, target) else {
+        return Dropped;
     };
+    if let Some(id) = outbox_id {
+        if muc_endpoints
+            .private_outbox
+            .already_delivered(session.connection_id, id)
+        {
+            record(ReliabilityCounter::PrivateDuplicatesDropped, 1);
+            return Dropped;
+        }
+    }
     let delivery = set_to(stanza, &session.full_jid);
-    turn.delivered += usize::from(
-        muc_delivery
-            .deliver_to_muc_occupant_from(
-                &session,
-                delivery,
-                None,
-                muc_senders.get(1).map(String::as_str),
-            )
-            .await,
-    );
+    if !muc_delivery
+        .deliver_to_muc_occupant_from(
+            &session,
+            delivery,
+            None,
+            muc_senders.get(1).map(String::as_str),
+        )
+        .await
+    {
+        return Retry;
+    }
+    if let Some(id) = outbox_id {
+        muc_endpoints
+            .private_outbox
+            .remember_delivered(session.connection_id, id);
+    }
+    Delivered
 }
 
 pub(super) async fn broadcast_muc_stanza<A: ClusterAdapters>(

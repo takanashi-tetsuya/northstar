@@ -52,6 +52,7 @@ mod muc_service;
 mod muc_time_sources;
 mod pam_conformance;
 mod peer_credentials;
+mod private_outbox;
 mod producer_conformance;
 mod relay_profile_snapshot;
 mod room_delivery_policy;

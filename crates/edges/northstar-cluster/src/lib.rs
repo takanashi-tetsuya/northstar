@@ -62,6 +62,7 @@ pub mod muc_join_cache;
 mod muc_occupancy;
 mod muc_outbox;
 pub mod muc_outbox_worker;
+pub mod muc_private_outbox;
 mod node_delivery;
 mod pool;
 pub mod presence_routing;

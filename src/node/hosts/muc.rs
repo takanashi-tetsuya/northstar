@@ -297,6 +297,13 @@ impl MucHost for ServerNode {
         real_sender: &str,
         require_moderator: bool,
     ) -> Result<()> {
+        if self.cluster.is_enabled()
+            && self
+                .publish_private_via_outbox(room_jid, route, stanza, real_sender, require_moderator)
+                .await?
+        {
+            return Ok(());
+        }
         self.cluster
             .federated_muc_publish_private_message(
                 room_jid,
@@ -496,6 +503,13 @@ impl MucHost for ServerNode {
         real_sender: &str,
         require_moderator: bool,
     ) -> Result<()> {
+        if self.cluster.muc_redis_transport_enabled()
+            && self
+                .publish_private_via_outbox(room, route, stanza, real_sender, require_moderator)
+                .await?
+        {
+            return Ok(());
+        }
         self.cluster
             .publish_muc_cluster_private_message(
                 room,
@@ -689,5 +703,72 @@ impl MucHost for ServerNode {
 
     fn xmpp_external_route_domain_allowed(&self, domain: &str) -> bool {
         self.config.external_route_domain_allowed(domain)
+    }
+}
+
+impl ServerNode {
+    /// Record a private message, voice request or decline to a route owned
+    /// by another node in the bounded outbox (migration 0252, design 4.3)
+    /// and publish it to that node only. Returns false when the outbox does
+    /// not take it (a local or vanished route, a node that does not
+    /// acknowledge, a full outbox); the caller then publishes as before.
+    async fn publish_private_via_outbox(
+        &self,
+        room_jid: &str,
+        route: &northstar_room_core::occupancy::MucOccupantRoute,
+        stanza: &str,
+        real_sender: &str,
+        require_moderator: bool,
+    ) -> Result<bool> {
+        use northstar_room_application::muc_service::private_outbox::{
+            MucPrivateOutboxRepository, PrivateOutboxEnqueue,
+        };
+        if !route.is_exact() {
+            return Ok(false);
+        }
+        let real_sender = northstar_xmpp_types::jid::canonicalize(real_sender)?;
+        let id = uuid::Uuid::new_v4();
+        let repository = PostgresMucRepository::new(self.pool.clone());
+        let target = match repository
+            .enqueue_private_delivery(PrivateOutboxEnqueue {
+                id,
+                room_jid,
+                route,
+                require_moderator,
+                real_sender: &real_sender,
+                stanza,
+                source_node: self.cluster.muc_cluster_node_id(),
+            })
+            .await
+        {
+            Ok(target) => target,
+            Err(error) => {
+                tracing::warn!(
+                    ?error,
+                    "could not record a MUC private delivery in the outbox"
+                );
+                None
+            }
+        };
+        let Some(node) = target else {
+            return Ok(false);
+        };
+        if let Err(error) = self
+            .cluster
+            .send_muc_private_to_node(
+                &node,
+                room_jid,
+                route,
+                stanza,
+                &real_sender,
+                require_moderator,
+                id,
+            )
+            .await
+        {
+            // The row stays; the outbox worker publishes it again.
+            tracing::warn!(?error, %node, "MUC private delivery publish failed; the outbox retries it");
+        }
+        Ok(true)
     }
 }

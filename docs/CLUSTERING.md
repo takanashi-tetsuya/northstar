@@ -250,7 +250,8 @@ remain required before qualifying this failure policy as complete.
 | Explicit `no-store` and signal-only direct messages | Ephemeral only; rejected while degraded rather than being silently stored |
 | MUC groupchat | Live Redis fan-out numbered per room (migration 0250); a node that misses a sequence refills its local occupants from the MUC archive within a few seconds. Unarchived groupchat (rooms without logging) is detected and counted, not refilled |
 | Roster pushes and subscription requests | Request/ACK transport over durable state; worker `roster-reconcile` (migration 0251) repairs a roster cursor that stays behind from the journal and replays pending requests at least 60 seconds old to available resources that did not receive them |
-| Other MUC traffic, ordinary presence, Carbons, other roster/presence controls | Ephemeral cross-node transport; mutation/join is rejected while degraded and individual pre-failure notifications can remain ambiguous |
+| MUC private messages, voice requests and declines | Bounded PostgreSQL outbox (migration 0252) for a route on another node: published to that node only, acknowledged in PostgreSQL by the target node and published again by worker `muc-private-outbox` for up to 120 seconds; a connection does not receive the same row twice |
+| MUC presence and typing, ordinary presence, Carbons, other roster/presence controls | Ephemeral cross-node transport; mutation/join is rejected while degraded and individual pre-failure notifications can remain ambiguous |
 | PubSub/PEP mutation events | PostgreSQL event outbox remains authoritative; Redis is only a live same-domain attempt |
 | S2S and external components | Separate bounded PostgreSQL outboxes; not made durable by Redis |
 

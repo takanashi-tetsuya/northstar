@@ -830,6 +830,13 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   request already delivered live to that connection is not sent again.
   Reconcile exact grants right after the migration; nodes can be upgraded
   one by one.
+- Resend MUC private messages, voice requests and declines that a cluster
+  node missed (migration 0252). A delivery to an occupant on another node
+  is kept for up to 120 seconds in a bounded outbox and sent to that node
+  only; the node acknowledges it once delivered or definitively dropped,
+  and worker `muc-private-outbox` sends unacknowledged deliveries again. A
+  connection does not receive the same delivery twice. Reconcile exact
+  grants right after the migration; nodes can be upgraded one by one.
 - Require the peer-domain credential for remote PubSub, PEP and MIX actors
   too (migration 0249). A federated PubSub request, PEP subscription, MIX
   IQ or MIX message now carries the credential of the S2S or component

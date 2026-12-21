@@ -1826,6 +1826,18 @@ available resources that have not received them. Watch
 `xmpp_cluster_subscription_reconcile_replays_total`; a replay count is the
 number of resources whose backlog was read, not the number of requests sent.
 
+[Migration `0252`](../migrations/0252_muc_private_outbox.sql) adds the MUC
+private delivery outbox; reconcile exact grants right after it. A private
+message, voice request or decline to an occupant on another node is recorded
+for up to 120 seconds and published to that node only; the target node
+acknowledges it in PostgreSQL, and worker `muc-private-outbox` publishes
+unacknowledged rows again. A node takes outbox deliveries only after its
+worker has registered it, so upgrade nodes one by one: occupants on an older
+node keep the previous delivery. Watch
+`xmpp_cluster_muc_private_resent_total`,
+`xmpp_cluster_muc_private_expired_total` (rows that were never acknowledged)
+and `xmpp_cluster_muc_private_duplicates_dropped_total`.
+
 The runtime sends API session bearers to PostgreSQL as statement parameters
 (migrations `0236`–`0238`). PostgreSQL does not log parameters unless statement
 logging is on, but `log_min_duration_statement`,

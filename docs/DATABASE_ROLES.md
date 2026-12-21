@@ -2471,6 +2471,21 @@ each active account of that generation its roster version and the count and newe
 of its pending subscription requests (local and federated) that are at least 60 seconds old by the
 database clock, with that cutoff. It returns no request content, and no table or grant changes.
 
+[Migration `0252`](../migrations/0252_muc_private_outbox.sql) adds the bounded outbox of MUC
+private messages, voice requests and declines to a route on another node (design 4.3). No role
+can read or write its two tables, `cluster_muc_private_outbox` and `cluster_muc_private_receivers`,
+directly; an index on `cluster_muc_occupancies(occupant_incarnation)` serves the route check. Five
+runtime capabilities:
+
+- `northstar_muc_private_outbox_enqueue` records a delivery only for an exact route that is a
+  current occupancy of another node that renewed its receiver row, with at most 20,000 rows in
+  all and 5,000 per target node, and returns that node; a row lives 120 seconds;
+- `northstar_muc_private_outbox_ack` deletes at most 256 rows addressed to the calling node;
+- `northstar_muc_private_outbox_claim` claims at most 256 due, unexpired rows with `SKIP LOCKED`
+  and pushes their next attempt back 2, 4, 8, then 16 seconds;
+- `northstar_muc_private_outbox_reap` deletes at most 5,000 expired rows per call;
+- `northstar_muc_private_receiver_renew` marks the calling node as acknowledging for 90 seconds.
+
 The [authentication authority design](architecture/auth-authority.zh-TW.md) lists every
 capability that issues or changes authentication material and decides, for each, whether
 it moves to a separate `northstar_auth` login, stays with the runtime, or must consume a

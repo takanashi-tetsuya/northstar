@@ -102,6 +102,31 @@ pub(super) fn start(state: &Arc<ServerNode>, cancel: &CancellationToken) {
             },
         );
 
+        let private_outbox = Arc::new(
+            northstar_cluster::muc_private_outbox::ClusterPrivateOutboxContext {
+                cluster: state.cluster.clone(),
+                state: Arc::clone(&state.room.private_outbox),
+                repository: northstar_workflows::room_effects::PostgresMucRepository::new(
+                    state.pool.clone(),
+                ),
+            },
+        );
+        let private_outbox_cancel = cancel.clone();
+        worker_registry.supervise(
+            "muc-private-outbox",
+            WorkerCriticality::Restartable,
+            WorkerMode::Continuous,
+            Some(std::time::Duration::from_secs(30)),
+            cancel.clone(),
+            move |heartbeat| {
+                northstar_cluster::muc_private_outbox::run(
+                    Arc::clone(&private_outbox),
+                    private_outbox_cancel.clone(),
+                    heartbeat,
+                )
+            },
+        );
+
         let roster_reconcile = Arc::new(
             northstar_cluster::roster_reconcile::ClusterRosterReconcileContext {
                 sessions: Arc::clone(state.session.live().sessions()),

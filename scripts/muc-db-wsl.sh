@@ -232,6 +232,12 @@ cargo test --locked --offline -p northstar-db-it \
   room::groupchat_sequence::groupchat_ledger_reads_are_bounded_and_rows_are_reaped \
   -- --ignored --nocapture
 cargo test --locked --offline -p northstar-db-it \
+  room::private_outbox::a_lost_private_message_is_resent_until_its_target_acknowledges_it \
+  -- --ignored --nocapture
+cargo test --locked --offline -p northstar-db-it \
+  room::private_outbox::the_private_outbox_is_bounded_and_expired_rows_are_reaped \
+  -- --ignored --nocapture
+cargo test --locked --offline -p northstar-db-it \
   room::muc::locked_room_configuration_is_atomic_restart_safe_and_bounded \
   -- --ignored --nocapture
 cargo test --locked --offline -p northstar-db-it \

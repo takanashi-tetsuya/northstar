@@ -523,6 +523,9 @@ and Docker artifacts and their provenance. They do not repeat source CI.
   which binds abuse report and appeal creation to the reporter's REST bearer,
   drops the two old signatures and makes two report row locks private;
   reconcile exact grants right after it and upgrade every node together.
+- [ ] Apply [migration `0252`](../migrations/0252_muc_private_outbox.sql),
+  which adds the bounded MUC private delivery outbox; reconcile exact grants
+  right after it. Nodes can be upgraded one by one.
 - [ ] Apply [migration `0251`](../migrations/0251_roster_reconcile_heads.sql),
   which adds the bounded roster and subscription reconcile read; reconcile
   exact grants right after it. Nodes can be upgraded one by one.

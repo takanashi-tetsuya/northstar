@@ -2374,6 +2374,7 @@ function assertExactUniqueInventory(label, actual, expected) {
 const supervisedWorkerContracts = [
   { name: 'abuse-key-deployment-authority', criticality: 'Critical', mode: 'Continuous', watchdog: 'Some(ABUSE_KEY_AUTHORITY_POLL_INTERVAL.saturating_mul(2))', draining: false },
   { name: 'deployment-capacity-session-leases', criticality: 'Critical', mode: 'Continuous', watchdog: 'Some(capacity_interval.saturating_mul(2))', draining: false },
+  { name: 'federation-peer-leases', criticality: 'Restartable', mode: 'Continuous', watchdog: 'Some(capacity_interval.saturating_mul(4))', draining: false },
   { name: 'deployment-capacity-lease-reaper', criticality: 'Restartable', mode: 'Continuous', watchdog: 'Some(std::time::Duration::from_secs(120))', draining: false },
   { name: 'background-maintenance', criticality: 'Restartable', mode: 'Continuous', watchdog: 'Some(std::time::Duration::from_secs(180))', draining: false },
   { name: 'account-deletion-recovery', criticality: 'Restartable', mode: 'Continuous', watchdog: 'Some(std::time::Duration::from_secs(1_200))', draining: false },
@@ -2402,6 +2403,7 @@ const supervisedWorkers = supervisedWorkerContracts.map(({ name }) => name);
 const workerResponsibilityEvidence = {
   'abuse-key-deployment-authority': ['src/node/workers/abuse.rs', '`state/workers/abuse.rs`', '2 ×'],
   'deployment-capacity-session-leases': ['src/node/workers/session.rs', '`state/workers/session.rs`', '2 ×'],
+  'federation-peer-leases': ['src/node/workers/session.rs', '`state/workers/session.rs`', '4 ×'],
   'deployment-capacity-lease-reaper': ['src/node/workers/session.rs', '`state/workers/session.rs`', '120 s'],
   'background-maintenance': ['src/node/workers/maintenance.rs', '`state/workers/maintenance.rs`', '180 s'],
   'account-deletion-recovery': ['src/node/workers/maintenance.rs', '`state/workers/maintenance.rs`', '1,200 s'],

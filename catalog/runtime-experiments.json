@@ -1157,6 +1157,12 @@
           "interpretation": "Registration and ownership are checked by the architecture gate; family experiments prove only their stated assertions, not every business path."
         },
         {
+          "id": "worker:federation-peer-leases",
+          "owner": "src/node/workers/session.rs",
+          "coverage": "static_boundary",
+          "interpretation": "Registration and ownership are checked by the architecture gate; family experiments prove only their stated assertions, not every business path."
+        },
+        {
           "id": "worker:locked-muc-expiry",
           "owner": "src/node.rs",
           "coverage": "static_boundary",

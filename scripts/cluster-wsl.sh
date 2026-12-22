@@ -246,13 +246,17 @@ fi
 start_redis_tls_frontend() {
   local label="$1" client_auth="$2" purpose="$3" pid_variable="$4" port_variable="$5"
   local readiness_file="$redis_tmp/$label.ready.json" readiness_nonce relay_pid relay_port
+  local -a drop_arguments=()
+  # The nodes' required frontend is also the fixture's lossy link: the
+  # reliability driver arms one-shot Pub/Sub losses through this directory.
+  if [[ -n "${6:-}" ]]; then drop_arguments=(--drop-control "$6"); fi
   readiness_nonce="$(openssl rand -hex 16)"
   rm -f -- "$readiness_file"
   python3 "$project_dir/scripts/test-redis-tls-unix-relay.py" \
     --readiness-file "$readiness_file" --nonce "$readiness_nonce" --purpose "$purpose" \
     --unix-socket "$redis_socket" --certificate "$redis_tmp/redis-tls.crt" \
     --private-key "$redis_tmp/redis-tls.key" --ca-certificate "$redis_tmp/redis-ca.crt" \
-    --client-auth "$client_auth" >"$redis_tmp/$label.log" 2>&1 &
+    --client-auth "$client_auth" "${drop_arguments[@]}" >"$redis_tmp/$label.log" 2>&1 &
   relay_pid=$!
   if ! fixture_wait_for_readiness "$project_dir" "$readiness_file" "$readiness_nonce" "$relay_pid"; then
     kill "$relay_pid" 2>/dev/null || true
@@ -264,8 +268,10 @@ start_redis_tls_frontend() {
   printf -v "$port_variable" '%s' "$relay_port"
 }
 
+redis_drop_control="$redis_tmp/redis-drop"
+mkdir -m 700 "$redis_drop_control"
 start_redis_tls_frontend redis-required-mtls required redis-required-mtls \
-  redis_required_tls_pid redis_required_tls_port
+  redis_required_tls_pid redis_required_tls_port "$redis_drop_control"
 start_redis_tls_frontend redis-optional-mtls optional redis-optional-mtls \
   redis_optional_tls_pid redis_optional_tls_port
 printf 'rediss://northstar:%s@localhost:%s/\n' "$redis_password" "$redis_required_tls_port" >"$redis_tmp/redis.url"
@@ -559,6 +565,9 @@ xmpp_b=""
 metrics_a=""
 metrics_b=""
 
+# The last scenario restarts both processes under the durable-direct policy.
+cluster_failure_policy=fail_closed
+
 # Experimental clustering fixture: A is the single retention owner and B is
 # explicitly core-only. Restart functions preserve these process roles. The
 # supported deployment remains one core plus one maintenance process.
@@ -571,6 +580,7 @@ start_a() {
     CLUSTER_NODE_ID=node-a \
     CLUSTER_SIGNING_PRIVATE_KEY_FILE="$redis_tmp/node-a.pkcs8.b64" \
     CLUSTER_PEER_KEYS_FILE="$redis_tmp/node-a-peers.json" \
+    CLUSTER_FAILURE_POLICY="$cluster_failure_policy" \
     XMPP_BIND=127.0.0.1:0 XMPPS_BIND=127.0.0.1:0 METRICS_BIND=127.0.0.1:0 \
     HTTP_BIND=127.0.0.1:0 WEB_ADMIN_BIND=127.0.0.1:0 S2S_BIND=127.0.0.1:0 S2S_TLS_BIND=127.0.0.1:0 \
     TEST_LISTENER_ACTIVATION=true TEST_READINESS_FILE="$readiness_file" TEST_READINESS_NONCE="$readiness_nonce" \
@@ -598,6 +608,7 @@ start_b() {
     CLUSTER_NODE_ID=node-b \
     CLUSTER_SIGNING_PRIVATE_KEY_FILE="$redis_tmp/node-b.pkcs8.b64" \
     CLUSTER_PEER_KEYS_FILE="$redis_tmp/node-b-peers.json" \
+    CLUSTER_FAILURE_POLICY="$cluster_failure_policy" \
     XMPP_BIND=127.0.0.1:0 XMPPS_BIND=127.0.0.1:0 METRICS_BIND=127.0.0.1:0 \
     HTTP_BIND=127.0.0.1:0 WEB_ADMIN_BIND=127.0.0.1:0 S2S_BIND=127.0.0.1:0 S2S_TLS_BIND=127.0.0.1:0 \
     TEST_LISTENER_ACTIVATION=true TEST_READINESS_FILE="$readiness_file" TEST_READINESS_NONCE="$readiness_nonce" \
@@ -641,6 +652,14 @@ python3 scripts/cluster-wsl.py
 wait "$pid_a" || true
 pid_a=""
 start_a
+# Lost envelopes between two real processes (roadmap H part 3): the relay
+# drops one signed envelope after Redis counted the subscriber.
+env "${redis_probe_env[@]}" \
+NORTHSTAR_CLUSTER_HTTP_A="$relay_a_http_port" NORTHSTAR_CLUSTER_HTTP_B="$relay_b_http_port" \
+NORTHSTAR_CLUSTER_XMPP_A="$xmpp_a" NORTHSTAR_CLUSTER_XMPP_B="$xmpp_b" \
+NORTHSTAR_CLUSTER_METRICS_A="$metrics_a" NORTHSTAR_CLUSTER_METRICS_B="$metrics_b" \
+NORTHSTAR_CLUSTER_SCHEMA="$schema" NORTHSTAR_CLUSTER_DROP_CONTROL="$redis_drop_control" \
+python3 scripts/cluster-reliability-wsl.py refill
 env "${redis_probe_env[@]}" \
 NORTHSTAR_CLUSTER_HTTP_A="$relay_a_http_port" NORTHSTAR_CLUSTER_HTTP_B="$relay_b_http_port" \
 NORTHSTAR_CLUSTER_XMPP_A="$xmpp_a" NORTHSTAR_CLUSTER_XMPP_B="$xmpp_b" \
@@ -651,6 +670,22 @@ NORTHSTAR_CLUSTER_NODE_B_PRIVATE_KEY_DER="$redis_tmp/node-b.pkcs8.der" \
 NORTHSTAR_CLUSTER_LOG_B="$redis_tmp/cluster-b.log" \
 NORTHSTAR_CLUSTER_SCHEMA="$schema" \
 python3 scripts/cluster-wsl.py faults
+# The fault matrix ends by SIGKILLing node A. Restart both processes under
+# CLUSTER_FAILURE_POLICY=durable_direct_only for the spool and replay check.
+wait "$pid_a" || true
+pid_a=""
+kill "$pid_b" 2>/dev/null || true
+wait "$pid_b" || true
+pid_b=""
+cluster_failure_policy=durable_direct_only
+start_a
+start_b
+env "${redis_probe_env[@]}" \
+NORTHSTAR_CLUSTER_HTTP_A="$relay_a_http_port" NORTHSTAR_CLUSTER_HTTP_B="$relay_b_http_port" \
+NORTHSTAR_CLUSTER_XMPP_A="$xmpp_a" NORTHSTAR_CLUSTER_XMPP_B="$xmpp_b" \
+NORTHSTAR_CLUSTER_METRICS_A="$metrics_a" NORTHSTAR_CLUSTER_METRICS_B="$metrics_b" \
+NORTHSTAR_CLUSTER_REDIS_PID="$redis_pid" NORTHSTAR_CLUSTER_SCHEMA="$schema" \
+python3 scripts/cluster-reliability-wsl.py degraded
 while IFS= read -r -d '' log; do
   if grep -Fq "$redis_password" "$log" || grep -Fq "rediss://northstar:$redis_password" "$log"; then
     echo "Redis URL or credential leaked into runtime log: $log" >&2

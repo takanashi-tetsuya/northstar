@@ -10,6 +10,13 @@ private Unix-domain socket supplied by its parent.
 
 It is test infrastructure, not a production Redis proxy.  Its lifetime is
 strictly owned by the fixture which started it.
+
+With ``--drop-control <dir>`` it is also the fixture's lossy link (roadmap H,
+part 3): the owner arms a rule by renaming ``<name>.rule`` into that private
+directory, and the relay then discards the next Redis Pub/Sub message on the
+rule's channel whose payload holds every marker.  Redis has already counted
+the subscriber, so the publisher sees an ordinary delivery and the receiving
+node never sees the envelope: the loss the cluster refill paths repair.
 """
 
 from __future__ import annotations
@@ -30,6 +37,183 @@ from pathlib import Path
 
 STOP = threading.Event()
 OBSERVATION_LOCK = threading.Lock()
+DROP_RULE_LIMIT = 16
+DROP_MARKER_LIMIT = 4
+DROP_COUNT_LIMIT = 8
+
+
+class RespIncomplete(Exception):
+    """The buffer ends inside a RESP value; wait for more bytes."""
+
+
+def resp_value_end(buffer: bytes | bytearray, start: int) -> int:
+    """Return the offset just after the RESP2/RESP3 value at ``start``."""
+
+    if start >= len(buffer):
+        raise RespIncomplete
+    kind = buffer[start]
+    line_end = buffer.find(b"\r\n", start + 1)
+    if line_end < 0:
+        raise RespIncomplete
+    after = line_end + 2
+    if kind in b"+-:_,#(":
+        return after
+    try:
+        length = int(buffer[start + 1:line_end])
+    except ValueError as error:
+        raise ValueError("malformed RESP length") from error
+    if kind in b"$!=":
+        if length < 0:
+            return after
+        end = after + length + 2
+        if len(buffer) < end:
+            raise RespIncomplete
+        if buffer[end - 2:end] != b"\r\n":
+            raise ValueError("malformed RESP bulk terminator")
+        return end
+    if kind in b"*>~%|":
+        position = after
+        for _ in range(max(length, 0) * (2 if kind in b"%|" else 1)):
+            position = resp_value_end(buffer, position)
+        return position
+    raise ValueError("unknown RESP type")
+
+
+def pubsub_message(frame: bytes) -> tuple[bytes, bytes] | None:
+    """The channel and payload of a Pub/Sub ``message`` or ``pmessage`` push."""
+
+    if frame[:1] not in (b"*", b">"):
+        return None
+    line_end = frame.find(b"\r\n")
+    items = []
+    position = line_end + 2
+    for _ in range(max(int(frame[1:line_end]), 0)):
+        if frame[position:position + 1] != b"$":
+            return None
+        header_end = frame.find(b"\r\n", position)
+        length = int(frame[position + 1:header_end])
+        if length < 0:
+            return None
+        start = header_end + 2
+        items.append(frame[start:start + length])
+        position = start + length + 2
+    if len(items) == 3 and items[0] == b"message":
+        return items[1], items[2]
+    if len(items) == 4 and items[0] == b"pmessage":
+        return items[2], items[3]
+    return None
+
+
+def write_control_record(path: Path, record: dict) -> None:
+    """Publish one acknowledgement atomically for the fixture owner."""
+
+    temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    temporary.write_text(json.dumps(record, separators=(",", ":")) + "\n", encoding="utf-8")
+    os.replace(temporary, path)
+
+
+def parse_drop_rule(name: str, raw: bytes) -> dict:
+    if not 1 <= len(name) <= 64 or any(
+        character not in "abcdefghijklmnopqrstuvwxyz0123456789-" for character in name
+    ):
+        raise ValueError("drop rule name must be 1-64 lowercase alphanumeric/hyphen characters")
+    rule = json.loads(raw)
+    if not isinstance(rule, dict) or set(rule) - {"channel", "markers", "count"}:
+        raise ValueError("drop rule must be an object with channel, markers and count")
+    channel, markers, count = rule.get("channel"), rule.get("markers"), rule.get("count", 1)
+    if not isinstance(channel, str) or not 1 <= len(channel) <= 256 or not channel.isprintable():
+        raise ValueError("drop rule channel must be 1-256 printable characters")
+    if (
+        not isinstance(markers, list)
+        or not 1 <= len(markers) <= DROP_MARKER_LIMIT
+        or not all(isinstance(marker, str) and 1 <= len(marker) <= 128 for marker in markers)
+    ):
+        raise ValueError(f"drop rule needs 1-{DROP_MARKER_LIMIT} markers of 1-128 characters")
+    if not isinstance(count, int) or isinstance(count, bool) or not 1 <= count <= DROP_COUNT_LIMIT:
+        raise ValueError(f"drop rule count must be 1-{DROP_COUNT_LIMIT}")
+    return {
+        "channel": channel.encode(),
+        "markers": [marker.encode() for marker in markers],
+        "count": count,
+        "dropped": 0,
+    }
+
+
+class DropRules:
+    """Loss rules armed by the fixture owner through a private directory.
+
+    ``<name>.rule`` (JSON: ``channel``, ``markers`` and optional ``count``,
+    default 1) is acknowledged with ``<name>.armed`` or ``<name>.rejected``.
+    The relay discards the first ``count`` Pub/Sub messages on ``channel``
+    whose payload contains every marker and then writes ``<name>.dropped``.
+    """
+
+    def __init__(self, directory: Path) -> None:
+        self.directory = directory
+        self.lock = threading.Lock()
+        self.rules: dict[str, dict] = {}
+        self.seen: set[str] = set()
+
+    def scan(self) -> None:
+        for path in sorted(self.directory.glob("*.rule")):
+            name = path.name[: -len(".rule")]
+            if name in self.seen:
+                continue
+            self.seen.add(name)
+            try:
+                rule = parse_drop_rule(name, path.read_bytes())
+                with self.lock:
+                    if len(self.rules) >= DROP_RULE_LIMIT:
+                        raise ValueError(f"at most {DROP_RULE_LIMIT} drop rules may be armed")
+                    self.rules[name] = rule
+            except (OSError, ValueError) as error:
+                if name.replace("-", "").isalnum() and len(name) <= 64:
+                    write_control_record(
+                        self.directory / f"{name}.rejected", {"name": name, "reason": str(error)}
+                    )
+                continue
+            write_control_record(self.directory / f"{name}.armed", {"name": name})
+
+    def run(self) -> None:
+        while not STOP.is_set():
+            try:
+                self.scan()
+            except OSError:
+                pass
+            time.sleep(0.02)
+
+    def consume(self, frame: bytes) -> bool:
+        """Whether ``frame`` is a message an armed rule discards."""
+
+        with self.lock:
+            if not self.rules:
+                return False
+        message = pubsub_message(frame)
+        if message is None:
+            return False
+        channel, payload = message
+        finished = None
+        with self.lock:
+            for name, rule in self.rules.items():
+                if rule["channel"] == channel and all(
+                    marker in payload for marker in rule["markers"]
+                ):
+                    rule["dropped"] += 1
+                    if rule["dropped"] >= rule["count"]:
+                        del self.rules[name]
+                        finished = (name, rule["dropped"])
+                    break
+            else:
+                return False
+        if finished is not None:
+            name, dropped = finished
+            write_control_record(
+                self.directory / f"{name}.dropped",
+                {"name": name, "channel": channel.decode(errors="replace"), "dropped": dropped},
+            )
+        with OBSERVATION_LOCK:
+            print(json.dumps({"event": "redis_pubsub_message_dropped"}), flush=True)
+        return True
 
 
 def publish_readiness(path: Path, nonce: str, purpose: str, port: int) -> None:
@@ -86,7 +270,62 @@ def copy_stream(source: socket.socket, destination: socket.socket) -> None:
             pass
 
 
-def serve_connection(raw_client: socket.socket, context: ssl.SSLContext, unix_socket: str) -> None:
+def copy_resp_stream(source: socket.socket, destination: socket.socket, rules: DropRules) -> None:
+    """Forward Redis replies value by value so an armed rule can drop one."""
+
+    pending = bytearray()
+    passthrough = False
+    try:
+        while not STOP.is_set():
+            payload = source.recv(65536)
+            if not payload:
+                break
+            if passthrough:
+                destination.sendall(payload)
+                continue
+            pending.extend(payload)
+            output = bytearray()
+            position = 0
+            try:
+                while position < len(pending):
+                    end = resp_value_end(pending, position)
+                    frame = bytes(pending[position:end])
+                    if not rules.consume(frame):
+                        output.extend(frame)
+                    position = end
+            except RespIncomplete:
+                pass
+            except ValueError:
+                # Never guess value boundaries in a stream that is not RESP:
+                # stop filtering this connection and forward it unchanged.
+                passthrough = True
+                output.extend(pending[position:])
+                position = len(pending)
+                with OBSERVATION_LOCK:
+                    print(json.dumps({"event": "redis_drop_filter_passthrough"}), flush=True)
+            del pending[:position]
+            if output:
+                destination.sendall(output)
+    except (ssl.SSLError, OSError):
+        pass
+    finally:
+        try:
+            if pending:
+                destination.sendall(pending)
+        except (ssl.SSLError, OSError):
+            pass
+        try:
+            destination.shutdown(socket.SHUT_WR)
+        except OSError:
+            pass
+
+
+def serve_connection(
+    raw_client: socket.socket,
+    context: ssl.SSLContext,
+    unix_socket: str,
+    rules: DropRules | None = None,
+) -> None:
     """Authenticate a TLS peer before opening its disposable Unix-socket path."""
 
     with raw_client:
@@ -102,8 +341,8 @@ def serve_connection(raw_client: socket.socket, context: ssl.SSLContext, unix_so
                             daemon=True,
                         )
                         upstream_to_client = threading.Thread(
-                            target=copy_stream,
-                            args=(upstream, client),
+                            target=copy_stream if rules is None else copy_resp_stream,
+                            args=(upstream, client) if rules is None else (upstream, client, rules),
                             daemon=True,
                         )
                         client_to_upstream.start()
@@ -155,6 +394,10 @@ def validate_arguments(arguments: argparse.Namespace) -> None:
         raise ValueError("relay purpose must be canonical lowercase alphanumeric/hyphen")
     if not Path(arguments.unix_socket).is_socket():
         raise ValueError("Redis relay target is not an existing Unix-domain socket")
+    if arguments.drop_control is not None:
+        control = Path(arguments.drop_control)
+        if not control.is_dir() or control.is_symlink() or control.stat().st_mode & 0o077:
+            raise ValueError("Redis relay drop control must be a private directory")
     for label, value in (
         ("certificate", arguments.certificate),
         ("private key", arguments.private_key),
@@ -172,6 +415,10 @@ def run(arguments: argparse.Namespace) -> int:
         arguments.ca_certificate,
         arguments.client_auth,
     )
+    rules = None
+    if arguments.drop_control is not None:
+        rules = DropRules(Path(arguments.drop_control))
+        threading.Thread(target=rules.run, daemon=True).start()
     listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     listener.bind(("127.0.0.1", 0))
@@ -191,7 +438,7 @@ def run(arguments: argparse.Namespace) -> int:
                 continue
             thread = threading.Thread(
                 target=serve_connection,
-                args=(client, context, arguments.unix_socket),
+                args=(client, context, arguments.unix_socket, rules),
                 daemon=True,
             )
             thread.start()
@@ -207,6 +454,106 @@ def openssl(*arguments: str) -> None:
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
+
+
+def resp_push(*items: bytes, kind: bytes = b"*") -> bytes:
+    frame = kind + str(len(items)).encode() + b"\r\n"
+    for item in items:
+        frame += b"$" + str(len(item)).encode() + b"\r\n" + item + b"\r\n"
+    return frame
+
+
+def wait_for_path(path: Path, timeout: float) -> None:
+    deadline = time.monotonic() + timeout
+    while not path.exists():
+        if time.monotonic() >= deadline:
+            raise RuntimeError(f"relay did not publish {path.name} within {timeout} seconds")
+        time.sleep(0.01)
+
+
+def arm_drop_rule(control: Path, name: str, rule: dict) -> None:
+    temporary = control / f".{name}.rule.tmp"
+    temporary.write_text(json.dumps(rule), encoding="utf-8")
+    os.replace(temporary, control / f"{name}.rule")
+
+
+def self_test_drop_rules(
+    command: list[str], directory: Path, trusted: ssl.SSLContext
+) -> None:
+    """A lossy relay discards exactly the armed message and nothing else."""
+
+    if resp_value_end(b"*2\r\n$3\r\nfoo\r\n*1\r\n:1\r\n", 0) != 21:
+        raise RuntimeError("nested RESP array length was misparsed")
+    for partial in (b"*3\r\n$7\r\nmess", b"$5\r\nab", b"+O"):
+        try:
+            resp_value_end(partial, 0)
+        except RespIncomplete:
+            pass
+        else:
+            raise RuntimeError("partial RESP value was reported complete")
+    control = directory / "drop-control"
+    control.mkdir(mode=0o700)
+    readiness_file = directory / "drop.ready.json"
+    relay = subprocess.Popen(
+        [
+            *command[:2],
+            "--readiness-file", str(readiness_file),
+            *command[4:6],
+            "--purpose", "redis-relay-drop-self-test",
+            *command[8:],
+            "--drop-control", str(control),
+        ],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        wait_for_path(readiness_file, 5)
+        record = json.loads(readiness_file.read_text(encoding="utf-8"))
+        if record.get("pid") != relay.pid:
+            raise RuntimeError("drop relay readiness PID did not match child")
+        port = int(record["listeners"]["redis-relay-drop-self-test"].rpartition(":")[2])
+        arm_drop_rule(control, "bad-rule", {"channel": "node:b", "markers": []})
+        wait_for_path(control / "bad-rule.rejected", 5)
+        arm_drop_rule(
+            control,
+            "lose-once",
+            {"channel": "northstar:test:node:b", "markers": ["LOSE-ME", "second"]},
+        )
+        wait_for_path(control / "lose-once.armed", 5)
+        kept_first = resp_push(b"message", b"northstar:test:node:b", b'{"stanza":"keep"}')
+        lost = resp_push(b"message", b"northstar:test:node:b", b'{"stanza":"LOSE-ME second"}')
+        other_channel = resp_push(b"message", b"northstar:test:node:a", b'{"stanza":"LOSE-ME second"}')
+        after_rule = resp_push(b"message", b"northstar:test:node:b", b'{"stanza":"LOSE-ME second again"}')
+        nested = b"*2\r\n$3\r\nfoo\r\n*1\r\n:1\r\n"
+        resp3 = resp_push(b"message", b"northstar:test:node:a", b"resp3", kind=b">")
+        stream = kept_first + lost + other_channel + b"+OK\r\n" + after_rule + nested + resp3
+        expected = kept_first + other_channel + b"+OK\r\n" + after_rule + nested + resp3
+        with socket.create_connection(("127.0.0.1", port), timeout=3) as raw_client:
+            with trusted.wrap_socket(raw_client, server_hostname="localhost") as client:
+                # Small writes make the relay reassemble values split across reads.
+                for offset in range(0, len(stream), 7):
+                    client.sendall(stream[offset:offset + 7])
+                received = bytearray()
+                while len(received) < len(expected):
+                    part = client.recv(len(expected) - len(received))
+                    if not part:
+                        raise RuntimeError("drop relay closed before the kept values arrived")
+                    received.extend(part)
+                if bytes(received) != expected:
+                    raise RuntimeError("drop relay changed a value other than the armed message")
+        wait_for_path(control / "lose-once.dropped", 5)
+        dropped = json.loads((control / "lose-once.dropped").read_text(encoding="utf-8"))
+        if dropped != {"name": "lose-once", "channel": "northstar:test:node:b", "dropped": 1}:
+            raise RuntimeError(f"drop relay reported the wrong loss: {dropped}")
+    finally:
+        if relay.poll() is None:
+            relay.terminate()
+            try:
+                relay.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                relay.kill()
+                relay.wait(timeout=5)
 
 
 def self_test() -> None:
@@ -352,6 +699,7 @@ def self_test() -> None:
                 raise RuntimeError("create-only readiness publication overwrote an existing record")
             if collision.read_text(encoding="utf-8") != "sentinel\n":
                 raise RuntimeError("create-only readiness publication changed an existing record")
+            self_test_drop_rules(command, directory, trusted)
         finally:
             if relay.poll() is None:
                 relay.terminate()
@@ -379,6 +727,7 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--private-key", required=True)
     parser.add_argument("--ca-certificate", required=True)
     parser.add_argument("--client-auth", choices=("required", "optional"), required=True)
+    parser.add_argument("--drop-control")
     arguments = parser.parse_args(argv)
 
     def stop(_signal: int, _frame: object) -> None:

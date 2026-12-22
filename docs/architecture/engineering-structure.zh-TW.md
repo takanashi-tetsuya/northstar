@@ -3865,6 +3865,16 @@ S102 處理[叢集跨節點事件的可靠性](cluster-reliability.zh-TW.md)的�
 
 本片之後，收件者的資源分散在多個節點時每個節點都會收到 PubSub 與 PEP 通知，presence-based 與 digest 的通知不再要等持有資源的節點剛好認領 outbox 列。不需 migration，叢集協定版本仍是 13；同一版本內滾動更新時，舊節點不認得 `pubsub_show_values`，會把 presence-based 通知交給它的全部資源（D27）。
 
+### 5.99 S103 盤點：兩個真實程序的故障證據（路線圖 H 第三部分）
+
+S103 補上[叢集故障證據](cluster-fault-evidence.zh-TW.md)第 5 節列為缺口的兩個真實程序證據，結果記在同文件第 6 節。盤點：`scripts/cluster-wsl.sh` 已在 CI 的 `heavy-runtime-envelope` 啟動兩個 `northstar-server` 程序、一個 Redis（經夾具的 TLS 前端 `scripts/test-redis-tls-unix-relay.py`）與一個 PostgreSQL，但只跑 `fail_closed`，也沒有辦法讓一則信封在 Redis 與收件節點之間遺失；S98–S101 的補送只有 db-it 與單元測試。groupchat 的 volatile 扇出與 MUC 私訊 outbox 只發布、不等 ACK，名冊推送、訂閱請求與 presence 的確切控制要等收件節點的簽章 ACK，逾時（2 秒）會令寄件節點記錄控制面失敗。故障一律在程序外注入；不新增程序內掛鉤。本片由 Claude（本機工作階段）實作並直接推送 dev；本機以既有的 `target/ci-tools` Redis 8.0.6 與 loopback PostgreSQL 17 跑完整的 `cluster-wsl.sh`。
+
+| WP | 內容 |
+| --- | --- |
+| WP-996 | `scripts/test-redis-tls-unix-relay.py` 新增 `--drop-control <dir>`：Redis 往用戶端的方向逐個 RESP 值轉送（不是 RESP 時改為原樣轉送），驅動程式以原子改名放入 `<name>.rule`（頻道、1–4 個必須出現的字串、次數），前端回報 `.armed`／`.rejected`，丟掉符合的 Pub/Sub 訊息後回報 `.dropped`；自測涵蓋拆在多次讀取的值、巢狀陣列、RESP3 push、其他頻道與用完的規則不受影響、格式錯誤的規則被拒。`scripts/cluster-wsl.sh` 讓節點使用的必要 mTLS 前端開啟這個目錄，節點的失敗策略改由變數決定；在既有的 `run` 與 `faults` 之間執行新的 `scripts/cluster-reliability-wsl.py refill`，`faults` 之後以 `durable_direct_only` 重啟兩個程序並執行 `degraded`。`refill`：第一段遺失 groupchat 與 MUC 私訊，兩個節點都保持健康、`xmpp_cluster_degraded_transitions_total` 不變，收件節點從封存補送 groupchat（帶 `<delay/>`）、outbox 重送私訊；第二段同時遺失名冊推送、訂閱請求與 unavailable presence，寄件節點的降級計數增加後恢復，收件節點分別由名冊 journal、待處理請求與工作階段租約收斂；每種補送晚於遺失、3 秒內不重複，對應的計數器增加。`degraded`：Redis `SIGSTOP` 後兩個節點進入 `durable_direct_only`、readiness 503，volatile 與 full JID 的 chat 被拒且不入離線佇列，bare chat 只進離線佇列；終止兩個程序的 LISTEN 連線後恢復 Redis，這則 chat 送到另一個程序上收件人原本的連線一次，離線佇列清空，兩個程序重建 LISTEN。 |
+
+本片之後 H 的程式面完成：單機故障競態（S97）、跨節點可靠事件（S98–S102）與兩個真實程序的證據（S103）都在 CI 執行。非對稱分區、split-brain、滾動升級、managed failover、RPO／RTO 與規模負載需要隔離 VM，屬於路線圖 K 的 `EXT-CLUSTER`；在那之前 `ARCH-CLU`、`ARCH-CLU-DEGRADE` 保持開放，多節點模式維持 `Experimental`。
+
 ## 6. 委派與驗收協議
 
 角色：**架構負責人**撰寫 WP 規格、執行全部驗證並審閱差異；**程式修改**由 Antigravity CLI（`agy`）執行，S8–S13 改由 Codex CLI 執行（第 8 點），S14 起回到 agy（第 9 點），S31 的 WP-483 起 agy 額度用盡，再改由 Codex CLI 執行（第 10 點）。

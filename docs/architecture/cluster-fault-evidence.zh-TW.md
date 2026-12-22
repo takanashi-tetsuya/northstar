@@ -2,7 +2,8 @@
 
 本文件逐條列出 `docs/KNOWN_ISSUES.md` 中 `ARCH-CLU` 與 `ARCH-CLU-DEGRADE` 的宣稱，標出每條宣稱由哪段程式實作、
 目前有哪些測試能重現，以及哪些仍然只能在隔離 VM 證明。這是路線圖 5.8 H 的第一部分（S97，WP-986–989）；
-跨節點可靠事件是 H 的第二部分，另行進行。
+跨節點可靠事件是 H 的第二部分，另行進行。第 6 節是 H 的第三部分（S103，WP-996）：兩個真實 `northstar-server`
+程序之間的遺失、補送與降級重播。
 
 範圍：只收「單機可重現」的證據，也就是在同一個 CI job 內，用一個 PostgreSQL、必要時一個 Redis，讓兩個程序
 實例（同一網域的兩個已認領 `cluster_node_instances`）共用同一個隔離 schema。非對稱分區、split-brain、滾動升級、
@@ -38,11 +39,11 @@ schema expand/contract、managed failover 與 RPO／RTO 屬於路線圖 K 的 `E
 | D1 | `DirectCommitTurn` 在最後一次權限核對前取得節點內轉換閘，收到 COMMIT 結果才釋放；待發布的故障／復原轉換立即停止新准入，已提交訊息可降為僅 spool | `northstar-cluster/src/health.rs` 的 `begin_direct_commit_turn`、`DirectCommitTurn::finish`／`Drop`、`record_cluster_failure`、`request_state_locked` | 單元測試 `tests/direct_commit_recovery.rs`（無 PostgreSQL） | `health_transition_and_recovery_barrier_wait_for_a_fenced_direct_commit`：真實 fence 停在 COMMIT 前時注入 Redis 失敗，轉換待發布、新准入被拒、readiness 報錯、發布狀態不變；COMMIT 後回傳 `SpoolOnly`，狀態才變成 `durable_direct_only` | 單機已證 |
 | D2 | C2S 與已驗證 S2S 的本地 durable 直訊在同一 PostgreSQL 交易內核對確切的叢集 key／instance fence | `northstar-session-postgres/src/cluster_keys.rs` 的 `fence_direct_message_authority_in_transaction`（0229 的 `FOR SHARE` 列鎖）；`northstar-workflows/src/personal_history.rs` 的 `admit_personal_history_inner` | `cluster_keys::tests::direct_message_fence_locks_exact_key_and_instance_through_commit`（直接呼叫 fence）；`message::commit_authorization` 用的是假叢集 | 上列測試經 `MessageApplication::commit_direct` 走真實准入與 fence；`cancelled_or_terminated_fenced_transaction_rolls_back_and_releases_its_fence` | 單機已證 |
 | D3 | 取消中的 COMMIT／rollback 可能令呼叫端一時無法確定結果 | `northstar-message-application/src/direct_commit.rs`（`CommitCallEntered` → `Unknown`）、`messaging/direct_workflow.rs` 的 `commit_observed` 與 `continue_prepared_local_direct` | 單元測試用假的 COMMIT future | `connection_lost_before_commit_reached_postgres_is_unknown_and_rolled_back`、`reply_lost_after_commit_is_unknown_but_durable_and_another_node_claims_its_wake`：兩種切斷都得到 `Unknown`，前者沒有任何投影，後者訊息、准入與每個節點的喚醒都已提交、重試判為 `Replay`；`cancelled_or_terminated_…`：COMMIT 前的取消或終止得到確定的 `PreCommitFailure`、交易回滾、fence 列鎖立即釋放、轉換閘放行 | 單機已證；發現並修正 4.1 |
-| D4 | `fail_closed` 拒絕新工作；`durable_direct_only` 只准許符合持久儲存條件的 bare `normal`/`chat` 進入收件人 spool | `health.rs` 的 `direct_mode`、`check_direct_eligibility`；`northstar-message-xmpp/src/messaging.rs` 的 `degraded_local_direct_eligible`、`federated_message/degraded.rs` | 單元測試（准入矩陣、資格規則）；`scripts/cluster-wsl.py faults` 以 Redis `SIGSTOP` 驗證兩個真實程序的 `fail_closed` | D1 測試：`durable_direct_only` 下 `Eligible` 直訊以 `SpoolOnly` 提交且沒有 live 保留，`LiveOnly` 在任何寫入前被拒；`cancelled_or_terminated_…`：`fail_closed` 下連可 spool 的直訊也被拒 | 單機已證；兩個真實程序的 `durable_direct_only` 仍未跑 |
+| D4 | `fail_closed` 拒絕新工作；`durable_direct_only` 只准許符合持久儲存條件的 bare `normal`/`chat` 進入收件人 spool | `health.rs` 的 `direct_mode`、`check_direct_eligibility`；`northstar-message-xmpp/src/messaging.rs` 的 `degraded_local_direct_eligible`、`federated_message/degraded.rs` | 單元測試（准入矩陣、資格規則）；`scripts/cluster-wsl.py faults` 以 Redis `SIGSTOP` 驗證兩個真實程序的 `fail_closed` | D1 測試：`durable_direct_only` 下 `Eligible` 直訊以 `SpoolOnly` 提交且沒有 live 保留，`LiveOnly` 在任何寫入前被拒；`cancelled_or_terminated_…`：`fail_closed` 下連可 spool 的直訊也被拒 | 單機已證；兩個真實程序：S103 已證（第 6 節） |
 | D5 | 恢復健康後，PostgreSQL 以該節點的 key／instance 列鎖等待先前直訊交易，再取資料庫時鐘截止點 | `cluster_keys.rs` 的 `recovery_replay_cutoff_after_direct_commits`（`FOR UPDATE`、`lock_timeout 5s`）；`recovery_replay_wake.rs` 的 `barrier`；`workers.rs` 在 `ReconciliationOutcome::Complete` 後建立計畫 | `direct_message_fence_locks_exact_key_and_instance_through_commit` | D1 測試：截止點排在直訊交易的共享鎖之後，截止點晚於放行時間；有直訊 turn 時恢復回報延後，turn 結束後才完成；`cancelled_or_terminated_…`：被中止的交易不擋截止點 | 單機已證 |
-| D6 | 再按本地精確連線分頁、有界併發及退避喚醒重播；ready 不代表重播完成 | `recovery_replay.rs` 的 `drive_recovery_replay_plan`（每頁 256、30 秒起指數退避、上限 300 秒）、`recovery_replay_wake.rs`（8 個併發） | 單元測試：`recovery_plan_advances_past_busy_first_page_and_rescans_only_when_incomplete`、`recovery_route_pages_are_bounded_and_lexically_contiguous`、`recovery_request_rejects_busy_global_capacity_without_marking_epoch` 等 | 無 | 單元已證；降級後重播到另一程序上的真實連線仍未有端到端證據 |
+| D6 | 再按本地精確連線分頁、有界併發及退避喚醒重播；ready 不代表重播完成 | `recovery_replay.rs` 的 `drive_recovery_replay_plan`（每頁 256、30 秒起指數退避、上限 300 秒）、`recovery_replay_wake.rs`（8 個併發） | 單元測試：`recovery_plan_advances_past_busy_first_page_and_rescans_only_when_incomplete`、`recovery_route_pages_are_bounded_and_lexically_contiguous`、`recovery_request_rejects_busy_global_capacity_without_marking_epoch` 等 | 無 | 單元已證；降級後重播到另一程序上的真實連線：S103 已證（第 6 節） |
 | D7 | 每筆新入 spool 的本地直訊在同一交易記錄目標節點與收件人的持久喚醒修訂；目標節點領取，確認離線佇列清空才可核銷 | 0155 的 `northstar_record_direct_spool_wake`（對網域內每個存活實例 upsert）、`northstar_claim_direct_spool_wakes`、`northstar_ack_direct_spool_wake_if_empty`；`northstar-cluster/src/direct_spool_wake.rs` | `message::direct_spool_wake_repository::direct_spool_wake_commit_ack_takeover_and_cleanup_are_fenced`（SQL 層） | `reply_lost_…`：COMMIT 回覆遺失時，`node-b` 以輪詢領到喚醒，佇列仍有訊息時核銷被拒，清空後才核銷，`node-a` 的修訂不受影響 | 單機已證（repository 層） |
-| D8 | 目標節點由 NOTIFY 或每秒輪詢領取 | `workers.rs` 的 `run_direct_spool_wake_loop`（1 秒 interval 與 `direct_spool_notify`）；`authority_listener.rs` 在重連時補一次喚醒 | SQL 層測試檢查 LISTEN payload | D7 的領取沒有任何通知 | 部分：輪詢迴圈本身未在測試中驅動 |
+| D8 | 目標節點由 NOTIFY 或每秒輪詢領取 | `workers.rs` 的 `run_direct_spool_wake_loop`（1 秒 interval 與 `direct_spool_notify`）；`authority_listener.rs` 在重連時補一次喚醒 | SQL 層測試檢查 LISTEN payload | D7 的領取沒有任何通知 | 單機部分：輪詢迴圈本身未在測試中驅動；S103 在兩個真實程序中於 LISTEN 全部中斷時仍送達（第 6 節） |
 
 ## 3. ARCH-CLU
 
@@ -84,11 +85,39 @@ COMMIT 的回覆遺失（`Unknown`）時，若交易其實已提交，離線列�
 
 ## 5. 仍需要隔離 VM 或兩個真實程序的項目
 
-- 兩個真實 `northstar-server` 程序在 `durable_direct_only` 下的 Redis 故障、spool、恢復重播到另一程序上的真實連線
-  （`scripts/cluster-wsl.sh` 目前只跑 `fail_closed`）。
+- 兩個真實 `northstar-server` 程序在 `durable_direct_only` 下的 Redis 故障、spool、恢復重播到另一程序上的真實連線：
+  S103 補上（第 6 節）。
 - 非對稱 Redis／PostgreSQL 分區、split-brain、滾動升級與 schema expand/contract、managed failover、RPO／RTO。
 - 持久撤銷佇列與喚醒修訂在規模負載下的延遲、持續連線與隱私規則下的投遞。
-- NOTIFY 連線本身的中斷與重連（單機只證明不依賴 NOTIFY）。
+- NOTIFY 連線本身的中斷與重連：S103 在 Redis 停止期間終止兩個程序的 LISTEN 連線，spool 的訊息仍在恢復後送達，
+  兩個程序都重建 LISTEN（第 6 節）；重連期間遺失的撤銷通知只有單機證據（C2）。
 
 這些都屬於路線圖 K 的 `EXT-CLUSTER`；在它們有證據之前，`ARCH-CLU` 與 `ARCH-CLU-DEGRADE` 保持開放，多節點模式
 維持 `Experimental`。
+
+## 6. 兩個真實程序的證據（S103）
+
+`scripts/cluster-wsl.sh` 在 CI 的 `heavy-runtime-envelope` 啟動兩個 `northstar-server` 程序、一個 Redis 與一個
+PostgreSQL；兩個程序經夾具自己的 TLS 前端（`scripts/test-redis-tls-unix-relay.py`）連 Redis。S103 把這個前端
+加上可控的遺失：驅動程式以原子改名在私有目錄放入規則（頻道與必須出現的字串），前端在 Redis 已經算過訂閱者之後丟掉
+下一則符合的 Pub/Sub 訊息並回報；寄件端看到的是一次正常的發布，收件節點永遠收不到。規則與 RESP 的拆框有自己的自測
+（`--self-test`，含反向驗證）。新的驅動程式 `scripts/cluster-reliability-wsl.py` 有兩個情境：
+
+| 情境 | 故障 | 證明 | 對應 |
+| --- | --- | --- | --- |
+| `refill` 第一段 | 遺失送到 node B 的一則 MUC groupchat 與一則 MUC 私訊（都不等 ACK） | 兩個節點都保持健康、`degraded_transitions` 不變；node B 從封存補送 groupchat（帶 `<delay/>`），私訊由 outbox 重送；各只收到一次，計數器增加 | 可靠性設計 4.1、4.3 |
+| `refill` 第二段 | 遺失名冊推送、訂閱請求與 unavailable presence（都等 node B 的簽章 ACK） | node A 的 ACK 預算到期後失敗關閉並恢復；node B 自己從名冊 journal、待處理請求與工作階段租約收斂，三者都晚於遺失（不是即時投遞）、各只一次，計數器增加 | 4.2、4.6 |
+| `degraded` | 兩個程序改用 `durable_direct_only`，Redis `SIGSTOP`，再終止兩個程序的 PostgreSQL LISTEN 連線 | 兩個節點進入 `durable_direct_only`、readiness 503；volatile 與 full JID 的 chat 被拒且不入 spool，bare chat 只進 spool；Redis 恢復後這則訊息送到另一個程序上收件人原本的連線，只一次，離線佇列清空，兩個程序重建 LISTEN | D4、D6–D8 |
+
+規則：
+
+- 每個等待都有上限，而且等的是可觀察的狀態：前端回報的 `.armed`／`.dropped`、`/readyz`、
+  `xmpp_cluster_operational_state` 與 `xmpp_cluster_degraded_transitions_total`、資料庫的離線佇列與
+  `pg_stat_activity`，以及用戶端收到的 stanza。只有「重複的補送不會在 3 秒內再出現」用固定的觀察窗。
+- 補送與遺失分開證明：前端回報確實丟掉一則（不是沒送出），收件端的那則晚於遺失（groupchat 帶 `<delay/>`，
+  私訊至少晚 1 秒，名冊、訂閱請求、unavailable presence 分別至少晚 10、30、20 秒），對應的計數器增加。
+- 不在程序內注入故障：遺失在 TLS 前端、Redis 停止用 `SIGSTOP`、LISTEN 用 `pg_terminate_backend`，官方建置
+  不含任何測試掛鉤。
+
+這一節沒有改變第 2、3 節的分類：持久撤銷佇列的規模、非對稱分區與其他需要隔離 VM 的項目仍屬於 K 的
+`EXT-CLUSTER`。

@@ -109,7 +109,6 @@ digraph compile_time {
   "http-range-header";
   "httparse";
   "httpdate";
-  "humantime";
   "hybrid-array";
   "hyper";
   "hyper-rustls";
@@ -138,6 +137,7 @@ digraph compile_time {
   "js-sys";
   "lazy_static";
   "libc";
+  "libredox";
   "libsqlite3-sys";
   "linked-hash-map";
   "litemap";
@@ -256,6 +256,8 @@ digraph compile_time {
   "num-conv";
   "num-integer";
   "num-traits";
+  "objc2-core-foundation";
+  "objc2-system-configuration";
   "object_store";
   "oid-registry";
   "once_cell";
@@ -848,6 +850,7 @@ digraph compile_time {
   "js-sys" -> "cfg-if";
   "js-sys" -> "futures-util";
   "js-sys" -> "wasm-bindgen";
+  "libredox" -> "libc";
   "libsqlite3-sys" -> "pkg-config";
   "libsqlite3-sys" -> "vcpkg";
   "lock_api" -> "scopeguard";
@@ -2253,6 +2256,8 @@ digraph compile_time {
   "num-bigint" -> "num-traits";
   "num-integer" -> "num-traits";
   "num-traits" -> "autocfg";
+  "objc2-core-foundation" -> "bitflags";
+  "objc2-system-configuration" -> "objc2-core-foundation";
   "object_store" -> "async-trait";
   "object_store" -> "aws-lc-rs";
   "object_store" -> "base64";
@@ -2265,7 +2270,6 @@ digraph compile_time {
   "object_store" -> "futures-util";
   "object_store" -> "http";
   "object_store" -> "http-body-util";
-  "object_store" -> "humantime";
   "object_store" -> "hyper";
   "object_store" -> "itertools";
   "object_store" -> "md-5";
@@ -2848,6 +2852,10 @@ digraph compile_time {
   "webauthn-rs-proto" -> "url";
   "webpki-root-certs" -> "rustls-pki-types";
   "webpki-roots" -> "rustls-pki-types";
+  "whoami" -> "libc";
+  "whoami" -> "libredox";
+  "whoami" -> "objc2-system-configuration";
+  "whoami" -> "web-sys";
   "winapi-util" -> "windows-sys";
   "windows-core" -> "windows-implement";
   "windows-core" -> "windows-interface";

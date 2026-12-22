@@ -111,7 +111,6 @@
     "http-range-header",
     "httparse",
     "httpdate",
-    "humantime",
     "hybrid-array",
     "hyper",
     "hyper-rustls",
@@ -140,6 +139,7 @@
     "js-sys",
     "lazy_static",
     "libc",
+    "libredox",
     "libsqlite3-sys",
     "linked-hash-map",
     "litemap",
@@ -258,6 +258,8 @@
     "num-conv",
     "num-integer",
     "num-traits",
+    "objc2-core-foundation",
+    "objc2-system-configuration",
     "object_store",
     "oid-registry",
     "once_cell",
@@ -2039,6 +2041,10 @@
     [
       "js-sys",
       "wasm-bindgen"
+    ],
+    [
+      "libredox",
+      "libc"
     ],
     [
       "libsqlite3-sys",
@@ -7661,6 +7667,14 @@
       "autocfg"
     ],
     [
+      "objc2-core-foundation",
+      "bitflags"
+    ],
+    [
+      "objc2-system-configuration",
+      "objc2-core-foundation"
+    ],
+    [
       "object_store",
       "async-trait"
     ],
@@ -7707,10 +7721,6 @@
     [
       "object_store",
       "http-body-util"
-    ],
-    [
-      "object_store",
-      "humantime"
     ],
     [
       "object_store",
@@ -10039,6 +10049,22 @@
     [
       "webpki-roots",
       "rustls-pki-types"
+    ],
+    [
+      "whoami",
+      "libc"
+    ],
+    [
+      "whoami",
+      "libredox"
+    ],
+    [
+      "whoami",
+      "objc2-system-configuration"
+    ],
+    [
+      "whoami",
+      "web-sys"
     ],
     [
       "winapi-util",

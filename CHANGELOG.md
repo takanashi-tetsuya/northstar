@@ -6,6 +6,10 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
 
 ## Unreleased
 
+- Update SQLx to 0.9.1 and object_store to 0.14.3. The lock file now carries
+  `libsqlite3-sys` 0.40 and no longer carries `humantime`, so the RustSec
+  ignores for RUSTSEC-2026-0459 and RUSTSEC-2026-0542 are removed; only the
+  chrono notice (RUSTSEC-2026-0543) remains, through object_store.
 - Deliver PubSub and PEP notifications on every cluster node that holds a
   resource of the recipient, not only the first node that accepts, and carry
   presence-based `pubsub#show-values` to the other nodes. A bare-JID

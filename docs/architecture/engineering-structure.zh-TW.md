@@ -3875,6 +3875,14 @@ S103 補上[叢集故障證據](cluster-fault-evidence.zh-TW.md)第 5 節列為�
 
 本片之後 H 的程式面完成：單機故障競態（S97）、跨節點可靠事件（S98–S102）與兩個真實程序的證據（S103）都在 CI 執行。非對稱分區、split-brain、滾動升級、managed failover、RPO／RTO 與規模負載需要隔離 VM，屬於路線圖 K 的 `EXT-CLUSTER`；在那之前 `ARCH-CLU`、`ARCH-CLU-DEGRADE` 保持開放，多節點模式維持 `Experimental`。
 
+### 5.100 S104：移除兩個 RustSec 例外（路線圖 J）
+
+盤點：`.cargo/audit.toml` 忽略 RUSTSEC-2026-0459、0543、0542，`deny.toml` 有 0543 與 0542 的例外。crates.io 的 sparse index 顯示 SQLx 0.9.1 的 `sqlx-sqlite` 允許 `libsqlite3-sys` `<0.41`（0.9.0 為 `<0.38`），`object_store` 0.14.3 移除 humantime，但 chrono 仍是必要依賴。上游變更中與本專案相關的：SQLx 0.9.1 對不符合 `<版本>_<描述>.sql` 的 migration 檔名報錯（`migrations/` 全部符合），並修正 `PgListener::try_recv`、在 `BEGIN` 被取消時回滾、未 LISTEN 的連線忽略通知等 PostgreSQL 行為；`object_store` 0.14.3 的 MSRV 升到 1.95（工具鏈 1.97.1），S3 list 改為依 HTTP 狀態對應錯誤（`northstar-upload-storage` 不呼叫 list，只比對 get／head／delete 的 `NotFound`）。使用者在 2026-12-23 批准版本與下載。本片由 Claude（本機工作階段）實作並直接推送 dev。
+
+| WP | 內容 |
+| --- | --- |
+| WP-997 | 工作區最低版本 `sqlx = "0.9.1"`、`object_store = "0.14.3"`。Cargo.lock：sqlx、sqlx-core、sqlx-macros、sqlx-macros-core、sqlx-mysql、sqlx-postgres、sqlx-sqlite 由 0.9.0 升到 0.9.1，`libsqlite3-sys` 0.30.1→0.40.0（只記在 lock、不連結），`object_store` 0.14.1→0.14.3，quick-xml 0.41.0→0.42.0，libc 0.2.189→0.2.192；新增 parking_lot 0.13.0、parking_lot_core 0.10.0、lock_api 0.5.0、base64 0.23.1（與既有版本並存，`multiple-versions = "warn"`），以及只在 Redox 或 Apple 平台編譯的 libredox 0.1.25、redox_syscall 0.9.5、objc2-core-foundation 0.3.2、objc2-system-configuration 0.3.2；移除 humantime。共 492 個套件。`.cargo/audit.toml` 只忽略 RUSTSEC-2026-0543，`deny.toml` 移除 0542 的例外；fuzz 工作區的 libc 對齊 0.2.192。本機驗證：fmt、workspace clippy（`-D warnings`）與 workspace 測試（3,782 個通過，912 個 ignored 由 CI 的專用腳本執行）。 |
+
 ## 6. 委派與驗收協議
 
 角色：**架構負責人**撰寫 WP 規格、執行全部驗證並審閱差異；**程式修改**由 Antigravity CLI（`agy`）執行，S8–S13 改由 Codex CLI 執行（第 8 點），S14 起回到 agy（第 9 點），S31 的 WP-483 起 agy 額度用盡，再改由 Codex CLI 執行（第 10 點）。

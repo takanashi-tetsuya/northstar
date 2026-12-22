@@ -99,10 +99,10 @@
   只寫入文件），abuse 與 operations 完成，5.4 的上下文審計全部完成。
 - workspace 測試 4,599 個（S79–S86），其中 862 個是 ignored 測試，需要 PostgreSQL、Redis 或其他專用環境，
   由 CI 的專用腳本執行（其中 723 個在 `northstar-db-it`，包括 6 個不在 CI 執行的按需量測情境）。
-- Cargo.lock 485 個套件；migration 到 `0253`；`cargo audit` 忽略 RUSTSEC-2026-0459（SQLx 的 `libsqlite3-sys` 升到 ≥ 0.39
-  前保留）、RUSTSEC-2026-0543 與 RUSTSEC-2026-0542（`object_store` 經 chrono／humantime 引入，`cargo deny` 有相同例外）。
+- Cargo.lock 492 個套件；migration 到 `0253`；`cargo audit` 與 `cargo deny` 只忽略 RUSTSEC-2026-0543（chrono 仍是
+  `object_store` 的必要依賴）；RUSTSEC-2026-0459 與 RUSTSEC-2026-0542 的例外在 S104 移除。
 
-## 3. 已完成的任務（S0–S103）
+## 3. 已完成的任務（S0–S104）
 
 細節見工程結構藍圖第 5 節的階段表與各盤點小節。
 
@@ -175,6 +175,7 @@
 | S101 | H 的第二部分，第 4 片：幽靈上線以工作階段租約收斂（migration 0253）。每個本地資源記住最近從其他節點收到上線的聯絡人，`presence-liveness` worker 每 60 秒批次查詢這些 full JID 是否仍有工作階段租約，連續兩輪沒有就送出離線；presence 內容仍不持久。H 的第二部分完成，最終分類見[叢集跨節點事件的可靠性](cluster-reliability.zh-TW.md)第 8 節。 |
 | S102 | 殘留 R3：PubSub 與 PEP 通知的收件資源。原本本機有任一資源接受就不送遠端、遠端節點中第一個接受的就停，presence-based（show 過濾）與 digest 的通知完全不送遠端；現在每個持有收件者資源的節點各送一次，送到 bare JID 時依 RFC 6121 只交給可用且優先權非負的資源（與一般 headline 相同），show 清單隨信封送到其他節點並在那裡過濾。不需 migration，叢集協定版本不變。 | 5.98 |
 | S103 | H 的第三部分：兩個真實程序的故障證據。CI 的 `scripts/cluster-wsl.sh` 讓夾具的 Redis TLS 前端可在 Redis 算過訂閱者之後丟掉一則指定的信封；新的驅動程式 `scripts/cluster-reliability-wsl.py` 證明 groupchat 與 MUC 私訊的遺失由收件節點補送且兩個節點都不降級，名冊推送、訂閱請求與 unavailable presence 的遺失讓寄件節點失敗關閉再恢復、收件節點自行收斂，每種補送只送一次；兩個程序改以 `durable_direct_only` 重啟後，Redis 停止期間只有 bare chat 進入 spool，LISTEN 連線全部中斷，恢復後這則訊息送到另一個程序上收件人原本的連線一次。H 的程式面完成，其餘屬於 K。 | 5.99 |
+| S104 | J：移除兩個 RustSec 例外（使用者批准新版本）。SQLx 0.9.0 升到 0.9.1，Cargo.lock 的 `libsqlite3-sys` 由 0.30.1 升到 0.40.0（仍只記在 lock、不連結），RUSTSEC-2026-0459 的忽略移除；`object_store` 0.14.1 升到 0.14.3，不再引入 humantime，RUSTSEC-2026-0542 的例外移除。chrono 仍是 `object_store` 的必要依賴，RUSTSEC-2026-0543 保留。工作區最低版本改為 `sqlx = "0.9.1"`、`object_store = "0.14.3"`，fuzz 工作區的 libc 對齊 0.2.192。 | 5.100 |
 
 ## 4. 待辦總表
 
@@ -449,9 +450,10 @@ host-meta、管理員訊息、身分遷移與 XEP-0191、0198、0313、0357、03
 
 ### 5.10 J：依賴、供應鏈與安全例外
 
-- RUSTSEC-2026-0459：SQLx 改用 `libsqlite3-sys` ≥ 0.39 後移除 `.cargo/audit.toml` 的忽略項。
-- RUSTSEC-2026-0543、0542：`object_store` 不再經 chrono／humantime 引入，或上游有替代時，移除 `deny.toml` 與
-  `.cargo/audit.toml` 的例外。
+- RUSTSEC-2026-0459：S104 移除（SQLx 0.9.1 鎖定 `libsqlite3-sys` 0.40）。
+- RUSTSEC-2026-0542：S104 移除（`object_store` 0.14.3 不再依賴 humantime）。
+- RUSTSEC-2026-0543：`object_store` 不再經 chrono 引入，或上游有替代時，移除 `deny.toml` 與 `.cargo/audit.toml`
+  的例外。
 - 新的外部套件或版本一律先經使用者同意；升級以 `cargo update --precise` 精確指定，`fuzz/` 工作區的 Cargo.lock 一併對齊。
 - `SUPPLY-WASM`（R3）：兩個隔離、固定版本的原始碼建置要重現部署位元組；簽名、SBOM 與套件比對不能代替。
 

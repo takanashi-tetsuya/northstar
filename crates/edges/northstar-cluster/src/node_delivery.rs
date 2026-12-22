@@ -255,12 +255,18 @@ impl ClusterNodeDelivery {
         Ok(receipt.delivered)
     }
 
+    /// Hands a PubSub or PEP notification to the peer's resources of
+    /// `target_jid`. A bare JID reaches only available resources with a
+    /// non-negative priority (RFC 6121 8.5.2.1.1), as the sender's own
+    /// resources do; `show_values` further limits a presence-based
+    /// subscription to resources in those states.
     pub async fn send_pubsub_notification(
         &self,
         node_id: &str,
         target_jid: &str,
         stanza: &str,
         expected_account: Option<uuid::Uuid>,
+        show_values: Option<&[String]>,
     ) -> Result<northstar_roster_application::notification_admission::NotificationHandoff> {
         use northstar_roster_application::notification_admission::NotificationHandoff;
 
@@ -272,6 +278,8 @@ impl ClusterNodeDelivery {
                 stanza,
                 NodeDeliveryOptions {
                     expected_user_id: expected_account,
+                    available_nonnegative_only: !target_jid.contains('/'),
+                    pubsub_show_values: show_values,
                     ..NodeDeliveryOptions::default()
                 },
                 Some(&mut suppressed),
@@ -468,6 +476,19 @@ impl ClusterNodeDelivery {
             !(options.transport_receipt_required && options.mix_transport_receipt_required),
             "cluster delivery cannot combine exact-resource and MIX transport receipts"
         );
+        if let Some(show_values) = options.pubsub_show_values {
+            anyhow::ensure!(
+                pubsub_show_values_valid(show_values)
+                    && options.exact_control.is_none()
+                    && options.exact_message_routes.is_none()
+                    && options.durable_delivery.is_none()
+                    && options.mix_delivery.is_none()
+                    && !options.carbons_only
+                    && !options.transport_receipt_required
+                    && !options.mix_transport_receipt_required,
+                "PubSub show values ride only on a volatile notification"
+            );
+        }
         if options.transport_receipt_required {
             anyhow::ensure!(
                 delivery_contract.is_none()
@@ -732,6 +753,9 @@ pub(super) fn build_node_delivery_payload(
     });
     if options.legacy_directed_or_blocking_presence {
         payload["legacy_directed_or_blocking_presence"] = serde_json::json!(true);
+    }
+    if let Some(show_values) = options.pubsub_show_values {
+        payload["pubsub_show_values"] = serde_json::json!(show_values);
     }
     if let Some(control) = options.exact_control {
         payload["protocol_version"] = serde_json::json!(EXACT_CONTROL_DELIVERY_VERSION);

@@ -3855,6 +3855,16 @@ S101 實作設計 4.6，H 的第二部分完成。盤點：一般上線與離線
 
 本片之後，經叢集傳來的同網域聯絡人離線廣播遺失時，最長約三分鐘內顯示離線。H 的第二部分的最終分類見設計文件第 8 節；殘留記在第 7 節（R1–R9）與 `ARCH-CLU-VOLATILE`。
 
+### 5.98 S102 盤點：PubSub 與 PEP 通知的收件資源（路線圖 H，殘留 R3）
+
+S102 處理[叢集跨節點事件的可靠性](cluster-reliability.zh-TW.md)的殘留 R3，設計與決定見該文件 4.8（D23–D27）。盤點：`notification_delivery.rs` 的 `route_service_message` 與 PEP 的 `route_message` 在本機有任一資源接受時不送遠端，本機沒有時遠端節點依序嘗試、第一個接受的就停；`route_children` 帶 show 清單（presence-based 與 digest）時只看本機資源，叢集中只有剛好由持有該資源的節點認領 outbox 列才送得到。送到 bare JID 時本機與遠端都交給每個可路由資源，包括尚未送出 initial presence 與優先權為負的，與一般 C2S headline（RFC 6121 8.5.2.1.1）不同。Duet 額度用完，本片由 Claude（本機工作階段）實作並直接推送 dev。
+
+| WP | 內容 |
+| --- | --- |
+| WP-995 | `northstar-pubsub-xmpp`：新增 `fan_out_to_remote_nodes`，對 `remote_nodes` 列出的每個節點各送一次、不因接受而停，某個節點失敗而另一個已接受時只記錄警告；`route_service_message`、`route_children`（含 show 清單的分支）與 PEP `route_message` 都在本機投遞後再分送遠端，結算沿用 `notification_requires_retry`（任一接受即確認，只有政策抑制時終結，其餘重試）；新增 `bare_recipient_eligible`，送到 bare JID 時只交給可用且優先權非負的資源。`PubSubNotificationPorts::send_pubsub_notification` 多一個 show 清單參數。`northstar-cluster`：`send_pubsub_notification` 對 bare JID 設 `available_nonnegative_only`，並在信封加上 `pubsub_show_values`（只在有 show 清單時），寄件端與收件端都只接受 XEP-0060 的 6 個狀態值、PubSub 事件、volatile 契約、非 Carbons、非確切控制；收件節點只把這類通知經通知政策的路徑交給 `<show/>` 在清單內的資源。`northstar-session-core` 的 `SessionShowState` 新增 `is_show_value` 與 `matches_show_values`，PubSub 與叢集共用。單元測試：PubSub 8 個（本機接受後仍送每個遠端節點、bare JID 跳過未上線與負優先權的資源、沒有符合資源時重試、full JID 不看 presence、show 清單隨遠端分送、遠端只回重試時重試、遠端政策抑制時終結、本機政策抑制時仍送遠端），叢集 listener 2 個（show 清單的解析與拒絕、依狀態過濾）。 |
+
+本片之後，收件者的資源分散在多個節點時每個節點都會收到 PubSub 與 PEP 通知，presence-based 與 digest 的通知不再要等持有資源的節點剛好認領 outbox 列。不需 migration，叢集協定版本仍是 13；同一版本內滾動更新時，舊節點不認得 `pubsub_show_values`，會把 presence-based 通知交給它的全部資源（D27）。
+
 ## 6. 委派與驗收協議
 
 角色：**架構負責人**撰寫 WP 規格、執行全部驗證並審閱差異；**程式修改**由 Antigravity CLI（`agy`）執行，S8–S13 改由 Codex CLI 執行（第 8 點），S14 起回到 agy（第 9 點），S31 的 WP-483 起 agy 額度用盡，再改由 Codex CLI 執行（第 10 點）。

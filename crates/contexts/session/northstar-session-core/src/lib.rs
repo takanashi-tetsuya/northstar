@@ -202,6 +202,20 @@ impl SessionShowState {
             Self::Xa => "xa",
         }
     }
+
+    /// Whether `value` names a state, as XEP-0060 `pubsub#show-values` does.
+    pub fn is_show_value(value: &str) -> bool {
+        matches!(
+            value,
+            "unavailable" | "online" | "away" | "chat" | "dnd" | "xa"
+        )
+    }
+
+    /// Whether a presence-based subscription with these `pubsub#show-values`
+    /// accepts a resource in this state; an unavailable resource never does.
+    pub fn matches_show_values(self, allowed: &[String]) -> bool {
+        self != Self::Unavailable && allowed.iter().any(|value| value == self.as_str())
+    }
 }
 
 /// A candidate resource for in-memory route selection.

@@ -6,6 +6,11 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
 
 ## Unreleased
 
+- Deliver PubSub and PEP notifications on every cluster node that holds a
+  resource of the recipient, not only the first node that accepts, and carry
+  presence-based `pubsub#show-values` to the other nodes. A bare-JID
+  notification now reaches only available resources with a non-negative
+  priority, as other headline messages do (RFC 6121).
 - Widen the outbound XML gate to every production Rust file, with a zero
   budget for unlisted files, and build the PIE export, STARTTLS and stream
   close fragments, host-meta, operator notices and several XEP payloads with

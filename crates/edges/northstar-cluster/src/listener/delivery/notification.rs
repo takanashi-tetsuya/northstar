@@ -16,6 +16,27 @@ pub(super) fn is_pubsub_event(document: &roxmltree::Document<'_>) -> bool {
             .any(|child| child.has_tag_name(("http://jabber.org/protocol/pubsub#event", "event")))
 }
 
+/// The XEP-0060 `pubsub#show-values` a notification envelope carries:
+/// `Ok(None)` without the field, `Err(())` when it is malformed.
+pub(super) fn show_values(json: &serde_json::Value) -> Result<Option<Vec<String>>, ()> {
+    match json.get("pubsub_show_values") {
+        None | Some(serde_json::Value::Null) => Ok(None),
+        Some(value) => serde_json::from_value::<Vec<String>>(value.clone())
+            .ok()
+            .filter(|values| crate::delivery_contract::pubsub_show_values_valid(values))
+            .map(Some)
+            .ok_or(()),
+    }
+}
+
+/// Whether a notification may go to a resource whose encoded `<show/>` is
+/// `show`: always without show values, else only in one of those states.
+pub(super) fn show_allows(values: Option<&[String]>, show: u8) -> bool {
+    values.is_none_or(|values| {
+        northstar_session_core::SessionShowState::from_u8(show).matches_show_values(values)
+    })
+}
+
 pub(super) fn source<'a>(
     peer: &'a str,
     local_domain: &str,

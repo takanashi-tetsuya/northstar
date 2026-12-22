@@ -11,12 +11,10 @@ use northstar_xmpp_types::jid::CanonicalJid;
 use std::sync::{atomic::Ordering, Arc};
 
 use crate::notification_delivery::{
-    notification_recipient, notification_requires_retry, with_current_notification_route,
-    PubSubNotificationPorts,
+    bare_recipient_eligible, fan_out_to_remote_nodes, notification_recipient,
+    notification_requires_retry, with_current_notification_route, PubSubNotificationPorts,
 };
-use northstar_stream::local_routes::notification_admission::{
-    NotificationHandoff, NotificationSource,
-};
+use northstar_stream::local_routes::notification_admission::NotificationSource;
 use uuid::Uuid;
 
 /// Access to CAPS observations, session privacy, cluster routes and federation.
@@ -115,6 +113,7 @@ impl<R, P: PepLastItemsPorts> PepLastItemsContext<R, P> {
         if domain == self.local_domain {
             let mut delivered = false;
             let recipient_key = recipient_jid.to_string();
+            let bare_target = recipient_jid.resourcepart().is_none();
             let targets = session_entries_for_in(&self.sessions, &recipient_key);
             let mut suppressed = false;
             let mut retry = false;
@@ -122,6 +121,9 @@ impl<R, P: PepLastItemsPorts> PepLastItemsContext<R, P> {
                 if expected_local_epoch
                     .is_some_and(|epoch| target.connection_id != epoch.connection_id)
                 {
+                    continue;
+                }
+                if !bare_recipient_eligible(bare_target, target) {
                     continue;
                 }
                 if expected_recipient_account.is_some_and(|id| target.user_id != id) {
@@ -181,23 +183,20 @@ impl<R, P: PepLastItemsPorts> PepLastItemsContext<R, P> {
                 delivered |= accepted;
                 retry |= !accepted;
             }
-            if !delivered && expected_local_epoch.is_none() {
-                for node_id in self.ports.remote_nodes(recipient).await? {
-                    match self
-                        .ports
-                        .send_pubsub_notification(
-                            &node_id,
-                            recipient,
-                            &message,
-                            expected_recipient_account,
-                        )
-                        .await?
-                    {
-                        NotificationHandoff::Accepted => return Ok(()),
-                        NotificationHandoff::Suppressed => suppressed = true,
-                        NotificationHandoff::Retry => retry = true,
-                    }
-                }
+            if expected_local_epoch.is_none() {
+                // Every node with resources of the recipient gets it, not only
+                // the first that accepts (cluster-reliability 4.8).
+                let remote = fan_out_to_remote_nodes(
+                    &self.ports,
+                    recipient,
+                    &message,
+                    expected_recipient_account,
+                    None,
+                )
+                .await?;
+                delivered |= remote.accepted;
+                suppressed |= remote.suppressed;
+                retry |= remote.retry;
             }
             if expected_local_epoch.is_none()
                 && notification_requires_retry(delivered, suppressed, retry)

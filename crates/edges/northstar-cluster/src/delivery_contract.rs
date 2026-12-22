@@ -12,6 +12,17 @@ pub use self::exact_control::{
 
 pub(super) const EXACT_MESSAGE_DELIVERY_VERSION: &str = "14";
 
+/// XEP-0060 defines six presence states a subscription may name.
+pub(super) const MAX_PUBSUB_SHOW_VALUES: usize = 6;
+
+/// Whether a list of `pubsub#show-values` may cross the cluster bus.
+pub(super) fn pubsub_show_values_valid(values: &[String]) -> bool {
+    values.len() <= MAX_PUBSUB_SHOW_VALUES
+        && values
+            .iter()
+            .all(|value| northstar_session_core::SessionShowState::is_show_value(value))
+}
+
 pub(super) fn requires_correlated_ack(peer_version: Option<&str>) -> bool {
     peer_version
         .and_then(|version| version.parse::<u16>().ok())
@@ -155,6 +166,10 @@ pub(super) struct NodeDeliveryOptions<'a> {
     pub(super) available_only: bool,
     pub(super) legacy_directed_or_blocking_presence: bool,
     pub(super) available_nonnegative_only: bool,
+    /// XEP-0060 `pubsub#show-values` of a presence-based PubSub
+    /// notification: the receiver hands it only to resources in one of these
+    /// states. Sent only with a PubSub event.
+    pub(super) pubsub_show_values: Option<&'a [String]>,
     /// Restrict a sent Carbon for a MUC private message to resources sharing
     /// the sender's exact room/nick membership (XEP-0280 section 6.1).
     pub(super) carbon_muc_scope: Option<(&'a str, &'a str)>,

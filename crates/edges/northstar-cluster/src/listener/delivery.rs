@@ -146,6 +146,7 @@ pub(super) struct DirectDeliveryOptions<'a> {
     primary_one_to_one: bool,
     available_only: bool,
     available_nonnegative_only: bool,
+    pubsub_show_values: Option<Vec<String>>,
     pub(super) mix_request_id: Option<uuid::Uuid>,
     pub(super) exact_control: Option<ExactControl>,
     exact_iq_request: Option<(bool, bool)>,
@@ -243,6 +244,26 @@ pub(super) fn validate_direct_delivery<'a>(
     let available_nonnegative_only = json["available_nonnegative_only"]
         .as_bool()
         .unwrap_or(false);
+    // A presence-based PubSub notification names the states its resources
+    // must be in. Anything else carrying the field is malformed.
+    let pubsub_show_values = match notification::show_values(json) {
+        Err(()) => return ListenerStep::Continue,
+        Ok(None) => None,
+        Ok(Some(values)) => {
+            if !stanza_delivery.pubsub_event
+                || carbons_only
+                || exact_control.is_some()
+                || json.get("expected_connections").is_some()
+                || !matches!(
+                    resolved_message_delivery,
+                    Some(ResolvedNodeMessageDelivery::Volatile)
+                )
+            {
+                return ListenerStep::Continue;
+            }
+            Some(values)
+        }
+    };
     let transport_receipt_stanza_valid = parsed_stanza.as_ref().is_some_and(|document| {
         let root = document.root_element();
         root.tag_name().name() == "iq"
@@ -405,6 +426,7 @@ pub(super) fn validate_direct_delivery<'a>(
         primary_one_to_one,
         available_only,
         available_nonnegative_only,
+        pubsub_show_values,
         mix_request_id,
         exact_control,
         exact_iq_request,
@@ -441,6 +463,7 @@ pub(super) async fn fan_out_direct_delivery<A: ClusterAdapters>(
         ref exclude_jids,
         ref carbon_muc_scope,
         primary_one_to_one,
+        ref pubsub_show_values,
         ..
     } = *options;
     let ListenerTurn {
@@ -464,6 +487,10 @@ pub(super) async fn fan_out_direct_delivery<A: ClusterAdapters>(
     } else {
         None
     };
+    if pubsub_show_values.is_some() && notification_source.is_none() {
+        // Only the notification path below applies the presence states.
+        return;
+    }
     let mut notification_suppressed = false;
     let mut notification_retry = false;
     let mut targets = dispatch.session_entries_for(target);
@@ -573,6 +600,12 @@ pub(super) async fn fan_out_direct_delivery<A: ClusterAdapters>(
         if let Some(source) = notification_source {
             use northstar_roster_application::notification_admission::NotificationHandoff;
 
+            if !notification::show_allows(
+                pubsub_show_values.as_deref(),
+                session.show.load(Ordering::Relaxed),
+            ) {
+                continue;
+            }
             match notification::handoff(message_policy, dispatch, &jid, &session, source, stanza)
                 .await
             {

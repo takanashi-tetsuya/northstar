@@ -102,9 +102,10 @@ impl PubSubNotificationPorts for PepLastItemsAdapters {
         recipient: &str,
         message: &str,
         expected_account: Option<uuid::Uuid>,
+        show_values: Option<&[String]>,
     ) -> Result<NotificationHandoff> {
         self.remote_sender
-            .send_pubsub_notification(node_id, recipient, message, expected_account)
+            .send_pubsub_notification(node_id, recipient, message, expected_account, show_values)
             .await
     }
 

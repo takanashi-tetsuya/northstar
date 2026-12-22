@@ -17,12 +17,16 @@ use uuid::Uuid;
 /// Recipient policy, cluster routes and federation shared by PubSub and PEP delivery.
 pub trait PubSubNotificationPorts: NotificationAdmission {
     fn remote_nodes(&self, recipient: &str) -> impl Future<Output = Result<Vec<String>>> + Send;
+    /// Hands one notification to another node's resources of `recipient`:
+    /// for a bare JID only available resources with a non-negative priority,
+    /// and with `show_values` only resources in one of those states.
     fn send_pubsub_notification(
         &self,
         node_id: &str,
         recipient: &str,
         message: &str,
         expected_account: Option<Uuid>,
+        show_values: Option<&[String]>,
     ) -> impl Future<Output = Result<NotificationHandoff>> + Send;
     /// Applies the static and runtime policies to a prepared domain.
     fn federation_domain_allowed(&self, domain: &str) -> bool;
@@ -64,11 +68,14 @@ impl<P: PubSubNotificationPorts> PubSubNotificationDelivery<P> {
         let target = CanonicalJid::parse(recipient)?;
         if let Some(show_values) = show_values.filter(|_| target.domainpart() == self.local_domain)
         {
+            let bare_target = target.resourcepart().is_none();
             let mut delivered = false;
             let mut show_eligible = 0_usize;
             let mut policy_eligible = 0_usize;
             for (full_jid, session) in session_entries_for_in(&self.sessions, recipient) {
-                if !show_matches(session.show.load(Ordering::Relaxed), show_values) {
+                if !show_matches(session.show.load(Ordering::Relaxed), show_values)
+                    || !bare_recipient_eligible(bare_target, &session)
+                {
                     continue;
                 }
                 show_eligible += 1;
@@ -98,17 +105,34 @@ impl<P: PubSubNotificationPorts> PubSubNotificationDelivery<P> {
                     active.as_deref(),
                     |current| {
                         show_matches(current.show.load(Ordering::Relaxed), show_values)
+                            && bare_recipient_eligible(bare_target, current)
                             && current.sender.try_send(message).is_ok()
                     },
                 ) == Some(true);
             }
-            if !delivered
-                && !northstar_xep_0060::pubsub_policy_suppression_is_terminal(
-                    show_eligible,
-                    policy_eligible,
-                )
-            {
-                anyhow::bail!("no eligible local PubSub resource accepted the notification");
+            // Resources of the recipient on other nodes are filtered there by
+            // the same states (cluster-reliability 4.8).
+            let message = XmlElement::namespaced("message", "jabber:client")
+                .attr("type", "headline")
+                .attr("id", message_id)
+                .attr("from", &service)
+                .attr("to", recipient)
+                .validated_fragment(children)?
+                .finish();
+            let remote =
+                fan_out_to_remote_nodes(&self.ports, recipient, &message, None, Some(show_values))
+                    .await?;
+            let local_terminal = northstar_xep_0060::pubsub_policy_suppression_is_terminal(
+                show_eligible,
+                policy_eligible,
+            );
+            let local_retry = show_eligible > 0 && !local_terminal && !delivered;
+            if notification_requires_retry(
+                delivered || remote.accepted,
+                local_terminal || remote.suppressed,
+                local_retry || remote.retry,
+            ) {
+                anyhow::bail!("no eligible PubSub resource accepted the notification");
             }
             return Ok(());
         }
@@ -132,11 +156,15 @@ impl<P: PubSubNotificationPorts> PubSubNotificationDelivery<P> {
         let target = CanonicalJid::parse(recipient)?;
         let target_domain = target.domainpart();
         if target_domain == self.local_domain {
+            let bare_target = target.resourcepart().is_none();
             let targets = session_entries_for_in(&self.sessions, recipient);
             let mut delivered = false;
             let mut suppressed = false;
             let mut retry = false;
             for (jid, session) in &targets {
+                if !bare_recipient_eligible(bare_target, session) {
+                    continue;
+                }
                 let active = session.privacy_active_snapshot();
                 if !self
                     .ports
@@ -159,21 +187,16 @@ impl<P: PubSubNotificationPorts> PubSubNotificationDelivery<P> {
                 delivered |= accepted;
                 retry |= !accepted;
             }
-            if !delivered {
-                for node_id in self.ports.remote_nodes(recipient).await? {
-                    match self
-                        .ports
-                        .send_pubsub_notification(&node_id, recipient, &message, None)
-                        .await?
-                    {
-                        NotificationHandoff::Accepted => return Ok(()),
-                        NotificationHandoff::Suppressed => suppressed = true,
-                        NotificationHandoff::Retry => retry = true,
-                    }
-                }
-            }
-            if notification_requires_retry(delivered, suppressed, retry) {
-                anyhow::bail!("no local PubSub resource accepted the notification");
+            // Every node with resources of the recipient gets the
+            // notification, not only the first that accepts it.
+            let remote =
+                fan_out_to_remote_nodes(&self.ports, recipient, &message, None, None).await?;
+            if notification_requires_retry(
+                delivered || remote.accepted,
+                suppressed || remote.suppressed,
+                retry || remote.retry,
+            ) {
+                anyhow::bail!("no PubSub resource accepted the notification");
             }
         } else if self.ports.federation_domain_allowed(target_domain) {
             if !self
@@ -192,9 +215,64 @@ impl<P: PubSubNotificationPorts> PubSubNotificationDelivery<P> {
     }
 }
 
+/// What the other nodes holding resources of a recipient did with one
+/// notification.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(super) struct RemoteFanout {
+    pub(super) accepted: bool,
+    pub(super) suppressed: bool,
+    pub(super) retry: bool,
+}
+
+/// Offers a notification to every other node that holds a resource of
+/// `recipient`. A node that accepted does not make the others skip it: each
+/// node delivers to its own eligible resources, so a recipient whose
+/// resources sit on several nodes gets it on all of them. A node that fails
+/// while another accepted is only logged; the outbox row is settled by any
+/// acceptance, as it is for a full local queue next to an accepting one.
+pub(super) async fn fan_out_to_remote_nodes<P: PubSubNotificationPorts>(
+    ports: &P,
+    recipient: &str,
+    message: &str,
+    expected_account: Option<Uuid>,
+    show_values: Option<&[String]>,
+) -> Result<RemoteFanout> {
+    let mut outcome = RemoteFanout::default();
+    for node_id in ports.remote_nodes(recipient).await? {
+        match ports
+            .send_pubsub_notification(&node_id, recipient, message, expected_account, show_values)
+            .await
+        {
+            Ok(NotificationHandoff::Accepted) => outcome.accepted = true,
+            Ok(NotificationHandoff::Suppressed) => outcome.suppressed = true,
+            Ok(NotificationHandoff::Retry) => outcome.retry = true,
+            Err(error) => {
+                tracing::warn!(%node_id, ?error, "cluster PubSub notification hand-off failed");
+                outcome.retry = true;
+            }
+        }
+    }
+    if outcome.accepted && outcome.retry {
+        tracing::warn!(
+            %recipient,
+            "a cluster node missed a PubSub notification that another node accepted"
+        );
+    }
+    Ok(outcome)
+}
+
+/// RFC 6121 8.5.2.1.1: a headline to a bare JID goes to every available
+/// resource with a non-negative priority; a full JID names its resource.
+pub(super) fn bare_recipient_eligible(bare_target: bool, session: &OnlineSession) -> bool {
+    if !bare_target {
+        return true;
+    }
+    let (available, priority) = session.presence_route_state();
+    available && priority >= 0
+}
+
 fn show_matches(show: u8, allowed: &[String]) -> bool {
-    let show = SessionShowState::from_u8(show);
-    show != SessionShowState::Unavailable && allowed.iter().any(|value| value == show.as_str())
+    SessionShowState::from_u8(show).matches_show_values(allowed)
 }
 
 pub(super) fn notification_recipient<'a>(

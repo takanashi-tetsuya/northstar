@@ -29,6 +29,8 @@ tracing = { workspace = true }
 uuid = { workspace = true, features = ["v4"] }
 
 [dev-dependencies]
+# The local session fixture for the notification routing tests.
+northstar-stream = { path = "../../../edges/northstar-stream", features = ["test-support"] }
 sha1 = { workspace = true }
 # The async PubSub handler tests run on the current-thread runtime.
 tokio = { workspace = true, features = ["rt"] }

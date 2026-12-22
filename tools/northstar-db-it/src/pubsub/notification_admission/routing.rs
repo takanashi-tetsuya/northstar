@@ -40,6 +40,7 @@ impl PubSubNotificationPorts for Ports {
         _: &str,
         _: &str,
         _: Option<Uuid>,
+        _: Option<&[String]>,
     ) -> anyhow::Result<NotificationHandoff> {
         unreachable!("this fixture has no remote nodes")
     }

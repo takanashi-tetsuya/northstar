@@ -25,6 +25,8 @@ export const NS = Object.freeze({
   MUC_ADMIN: 'http://jabber.org/protocol/muc#admin',
   MUC_OWNER: 'http://jabber.org/protocol/muc#owner',
   X_DATA: 'jabber:x:data',
+  CONFERENCE: 'jabber:x:conference',
+  BOOKMARKS: 'urn:xmpp:bookmarks:1',
   MUC_SENDER: 'urn:northstar:muc:sender:0',
   HTTP_UPLOAD: 'urn:xmpp:http:upload:0',
   AVATAR_DATA: 'urn:xmpp:avatar:data',
@@ -999,6 +1001,7 @@ export class XmppClient extends EventTarget {
     const from = presence.getAttribute('from') || '';
     const muc = child(presence, 'x', NS.MUC_USER);
     const item = muc && child(muc, 'item', NS.MUC_USER);
+    const destroyed = muc && child(muc, 'destroy', NS.MUC_USER);
     this.emit('presence', {
       from,
       bareFrom: bareJid(from),
@@ -1010,6 +1013,8 @@ export class XmppClient extends EventTarget {
       realJid: bareJid(item?.getAttribute('jid') || ''),
       affiliation: item?.getAttribute('affiliation') || 'none',
       role: item?.getAttribute('role') || 'none',
+      destroyed: Boolean(destroyed),
+      reason: child(destroyed || item, 'reason', NS.MUC_USER)?.textContent.trim() || '',
       error: presence.getAttribute('type') === 'error' ? xmppError(presence) : null,
       statusCodes: [...(muc?.children || [])]
         .filter((node) => node.localName === 'status')
@@ -1145,6 +1150,11 @@ export class XmppClient extends EventTarget {
     this.sendRaw(`<presence xmlns='${NS.CLIENT}' to='${xmlEscape(bareJid(jid))}' type='subscribed'/>`);
   }
 
+  // Declines a request, and withdraws an approval that was given before.
+  declineSubscription(jid) {
+    this.sendRaw(`<presence xmlns='${NS.CLIENT}' to='${xmlEscape(bareJid(jid))}' type='unsubscribed'/>`);
+  }
+
   sendMessage(to, payload, id = randomId('msg')) {
     this.sendRaw(this.buildMessage(to, payload, id, 'chat'));
     return id;
@@ -1155,15 +1165,41 @@ export class XmppClient extends EventTarget {
     return `<message xmlns='${NS.CLIENT}' to='${xmlEscape(bareJid(to))}' type='${type}' id='${xmlEscape(id)}'>${payload}<origin-id xmlns='${NS.STANZA_ID}' id='${xmlEscape(id)}'/></message>`;
   }
 
-  joinRoom(room, nick) {
-    this.sendRaw(`<presence xmlns='${NS.CLIENT}' to='${xmlEscape(bareJid(room))}/${xmlEscape(nick)}'><x xmlns='${NS.MUC}'/></presence>`);
+  joinRoom(room, nick, { password = '', history = true } = {}) {
+    const options = `${history ? '' : "<history maxstanzas='0'/>"}${password ? `<password>${xmlEscape(password)}</password>` : ''}`;
+    this.sendRaw(`<presence xmlns='${NS.CLIENT}' to='${xmlEscape(bareJid(room))}/${xmlEscape(nick)}'><x xmlns='${NS.MUC}'>${options}</x></presence>`);
   }
 
-  configureInstantRoom(room) {
+  // The first submitted owner form also unlocks a room that was just created.
+  configureRoom(room, form) {
     return this.sendIq(
-      `<query xmlns='${NS.MUC_OWNER}'><x xmlns='${NS.X_DATA}' type='submit'/></query>`,
+      `<query xmlns='${NS.MUC_OWNER}'>${form}</query>`,
       { type: 'set', to: bareJid(room), timeout: 20000 },
     );
+  }
+
+  destroyRoom(room) {
+    return this.sendIq(
+      `<query xmlns='${NS.MUC_OWNER}'><destroy/></query>`,
+      { type: 'set', to: bareJid(room), timeout: 20000 },
+    );
+  }
+
+  setMucAffiliation(room, jid, affiliation) {
+    if (!['member', 'none'].includes(affiliation)) throw new Error('群聊成员类型无效');
+    return this.sendIq(
+      `<query xmlns='${NS.MUC_ADMIN}'><item affiliation='${affiliation}' jid='${xmlEscape(bareJid(jid))}'/></query>`,
+      { type: 'set', to: bareJid(room), timeout: 20000 },
+    );
+  }
+
+  inviteToRoom(room, jid, id = randomId('invite')) {
+    this.sendRaw(`<message xmlns='${NS.CLIENT}' to='${xmlEscape(bareJid(room))}' id='${xmlEscape(id)}'><x xmlns='${NS.MUC_USER}'><invite to='${xmlEscape(bareJid(jid))}'/></x></message>`);
+    return id;
+  }
+
+  declineRoomInvitation(room, inviter) {
+    this.sendRaw(`<message xmlns='${NS.CLIENT}' to='${xmlEscape(bareJid(room))}' id='${xmlEscape(randomId('decline'))}'><x xmlns='${NS.MUC_USER}'><decline to='${xmlEscape(bareJid(inviter))}'/></x></message>`);
   }
 
   leaveRoom(room, nick) {
@@ -1192,7 +1228,8 @@ export class XmppClient extends EventTarget {
     });
   }
 
-  async getDiscoFeatures(jid) {
+  // What an address announces about itself, for a room including its title.
+  async getDiscoInfo(jid) {
     const iq = await this.sendIq(`<query xmlns='${NS.DISCO_INFO}'/>`, {
       to: bareJid(jid),
       timeout: 20000,
@@ -1200,13 +1237,15 @@ export class XmppClient extends EventTarget {
     const query = child(iq, 'query', NS.DISCO_INFO);
     if (!query) throw new Error('Service discovery response is missing disco#info');
     const features = new Set();
+    const identity = [...query.children].find((item) => item.localName === 'identity'
+      && item.namespaceURI === NS.DISCO_INFO && item.getAttribute('name'));
     for (const item of [...query.children]) {
       if (item.localName !== 'feature' || item.namespaceURI !== NS.DISCO_INFO) continue;
       const value = item.getAttribute('var') || '';
       if (!value || value.length > 1024) throw new Error('Service discovery returned an invalid feature');
       features.add(value);
     }
-    return features;
+    return { features, name: identity?.getAttribute('name') || '' };
   }
 
   async requestUploadSlot(filename, size, contentType = 'application/octet-stream') {

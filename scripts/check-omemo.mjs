@@ -114,6 +114,7 @@ requirePattern(omemo, /explicitlyTofu[\s\S]+decision\.accepted === true[\s\S]+tr
 requirePattern(omemo, /!\['verified', 'tofu'\]\.includes\(identity\.trustState\)[\s\S]+发送已暂停/, 'devices without an explicit trust decision can still receive outbound content keys');
 requirePattern(omemo, /assertEncryptable\(peer\)[\s\S]+establishSessions: false/, 'direct-message trust preflight can advance an OMEMO ratchet');
 requirePattern(omemo, /assertGroupEncryptable\(peers, roomJid\)[\s\S]+establishSessions: false/, 'group-message trust preflight can advance an OMEMO ratchet');
+requirePattern(omemo, /async groupRecipients\(peers\)[\s\S]+fetchDeviceIds\(peer, false\)/, 'a group message can be encrypted from a stale device list');
 requirePattern(omemo, /encryptGroup\(peers, plaintext, roomJid,/, 'group OMEMO does not require an explicit room context');
 requirePattern(omemo, /const toAffix = to \? `<to jid=/, 'group OMEMO SCE does not emit a to affix');
 requirePattern(omemo, /toElements\.length !== 1[\s\S]+OMEMO 群聊上下文校验失败/, 'group OMEMO SCE does not verify its room context');
@@ -172,7 +173,7 @@ requirePattern(omemo, /Promise\.allSettled\(operations\)[\s\S]+store\?\.flush\(\
 requirePattern(omemo, /await this\.destroy\(\);[\s\S]+deleteValue\('crypto'/, 'secure erasure can be undone by a late IndexedDB write');
 requirePattern(xmpp, /getMucAffiliations\(room, affiliation\)/, 'MUC affiliation lists are unavailable to OMEMO recipient selection');
 requirePattern(client, /room\.affiliates\.keys\(\)/, 'offline MUC owners, admins and members are omitted from OMEMO recipients');
-requirePattern(client, /Promise\.all\(\[[\s\S]+getDiscoFeatures[\s\S]+getMucAffiliations/, 'MUC encryption does not require a complete room discovery and affiliation snapshot');
+requirePattern(client, /Promise\.all\(\[[\s\S]+getDiscoInfo[\s\S]+getMucAffiliations/, 'MUC encryption does not require a complete room discovery and affiliation snapshot');
 requirePattern(client, /features\.has\('muc_nonanonymous'\)/, 'MUC encryption does not reject anonymous rooms');
 requirePattern(client, /!room\.omemoRoomVerified \|\| !room\.affiliatesReady/, 'MUC encryption can proceed with an incomplete recipient list');
 requirePattern(xmpp, /mamQueries\.get\(queryId\)[\s\S]+!query \|\| !this\.isArchiveSource/, 'MAM results are not bound to an active query and its archive');
@@ -203,9 +204,9 @@ requirePattern(client, /onRemoteRetired:[\s\S]+erasePersistentEncryptedOutbox\(a
 requirePattern(client, /async function erasePersistentEncryptedOutbox[\s\S]+outboxErasing = true[\s\S]+outboxGeneration \+= 1[\s\S]+await drainEncryptedOutboxWrites\(\)[\s\S]+deleteValue\('preferences', `encrypted-outbox:/, 'secure outbox erasure can be undone by a late IndexedDB write');
 requirePattern(client, /state\.omemo\.initialize\(\)[\s\S]+await state\.xmpp\.subscribePep\(state\.account, NS\.OMEMO2_DEVICES\)[\s\S]+auth-view[\s\S]+chat-view/, 'the browser enters chat without a fail-closed explicit subscription to its own OMEMO device list');
 requirePattern(client, /const failedOmemo = state\.omemo[\s\S]+failedOmemo\?\.destroy\(\)[\s\S]+chat-view[\s\S]+auth-view/, 'failed OMEMO login initialization does not tear down keys and restore the authentication view');
-requirePattern(xmpp, /configureInstantRoom\(room\)[\s\S]+MUC_OWNER[\s\S]+X_DATA[\s\S]+type: 'set'/, 'the web client cannot submit the XEP-0045 instant-room owner form');
-requirePattern(client, /statusCodes\.includes\('201'\)[\s\S]+joinState = 'configuring'[\s\S]+await state\.xmpp\.configureInstantRoom[\s\S]+joinState = 'joined'/, 'a newly-created MUC is marked joined before its instant-room form unlocks it');
-requirePattern(client, /failRoomJoin\(room[\s\S]+joinState = 'error'[\s\S]+dataset\.roomJoinRetry/, 'MUC join errors are not surfaced with a semantic retry state');
+requirePattern(xmpp, /configureRoom\(room, form\)[\s\S]+MUC_OWNER[\s\S]+\$\{form\}[\s\S]+type: 'set'/, 'the web client cannot submit the XEP-0045 owner form of a new room');
+requirePattern(client, /statusCodes\.includes\('201'\)[\s\S]+joinState = 'configuring'[\s\S]+await state\.xmpp\.configureRoom\(room\.jid, privateRoomForm\([\s\S]+joinState = 'joined'/, 'a newly-created MUC is marked joined before its private-room form unlocks it');
+requirePattern(client, /failRoomJoin\(room[\s\S]+closeRoom\(room[\s\S]+joinState: 'error'[\s\S]+dataset\.roomJoinRetry/, 'MUC join errors are not surfaced with a semantic retry state');
 requirePattern(omemo, /accessModel: 'open', maxItems: 'max'/, 'OMEMO bundle publish-options are incomplete');
 requirePattern(omemo, /accessModel: 'open' \}\);/, 'OMEMO device-list access model is not open');
 requirePattern(xmpp, /retractPep\(node, itemId/, 'PEP item retraction is unavailable to OMEMO');

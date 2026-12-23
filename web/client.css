@@ -180,6 +180,12 @@ input::placeholder, textarea::placeholder { color: #667b72; }
 .search-box input { height: 42px; padding-left: 37px; border-radius: 11px; font-size: 12px; }
 .square-button { width: 42px; height: 42px; border: 1px solid var(--line); border-radius: 11px; background: var(--panel-2); color: var(--accent); font-size: 20px; cursor: pointer; }
 .square-button:hover { border-color: rgba(154, 232, 189, .32); }
+.request-list { display: grid; flex: 0 0 auto; max-height: 45%; gap: 8px; overflow-y: auto; padding: 0 14px; }
+.request-list:not(:empty) { padding-bottom: 12px; }
+.request-card { display: grid; gap: 9px; padding: 12px; border: 1px solid rgba(154, 232, 189, .2); border-radius: 13px; background: #11231d; }
+.request-card p { margin: 0; overflow-wrap: anywhere; font-size: 11px; line-height: 1.5; }
+.request-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.request-actions button { min-height: 34px; padding: 6px 10px; font-size: 11px; }
 .conversation-list { flex: 1; min-height: 0; overflow-x: hidden; overflow-y: auto; padding: 3px 10px 12px; scrollbar-width: thin; scrollbar-color: #29453a transparent; }
 .conversation-item { display: grid; width: 100%; grid-template-columns: 42px 1fr auto; gap: 11px; align-items: center; margin: 2px 0; padding: 11px 10px; border: 1px solid transparent; border-radius: 13px; background: transparent; color: inherit; text-align: left; cursor: pointer; }
 .conversation-item:hover { background: rgba(255,255,255,.025); }
@@ -213,6 +219,8 @@ input::placeholder, textarea::placeholder { color: #667b72; }
 .security-banner strong { font-size: 10px; }
 .security-banner span:not(.shield) { color: var(--muted); font-size: 9px; }
 .security-banner .icon-button { width: 28px; height: 28px; }
+.security-banner .security-note { color: #f1d58a; }
+.security-banner .security-note:empty { display: none; }
 
 .message-list { min-height: 0; flex: 1 1 0; overflow-x: hidden; overflow-y: auto; padding: 25px max(24px, 7vw) 18px; scroll-behavior: smooth; scrollbar-width: thin; scrollbar-color: #29453a transparent; }
 .day-separator { display: flex; align-items: center; gap: 13px; margin: 5px 0 23px; color: #61786d; font-size: 9px; text-transform: uppercase; letter-spacing: .12em; }
@@ -249,6 +257,7 @@ input::placeholder, textarea::placeholder { color: #667b72; }
 .modal { width: min(460px, calc(100vw - 30px)); padding: 0; border: 1px solid var(--line-strong); border-radius: 20px; background: #0d1916; color: var(--text); box-shadow: var(--shadow); }
 .modal::backdrop { background: rgba(2, 8, 6, .72); backdrop-filter: blur(7px); }
 .modal form { padding: 26px; }
+.modal form:empty { padding: 0; }
 .modal header { display: flex; align-items: flex-start; justify-content: space-between; margin-bottom: 23px; }
 .modal header .eyebrow { margin-bottom: 7px; }
 .modal h2 { margin: 0; font-size: 28px; }
@@ -304,6 +313,14 @@ input::placeholder, textarea::placeholder { color: #667b72; }
 .member-copy strong { font-size: 11px; }
 .member-copy span, .member-role { color: var(--muted); font-size: 9px; }
 .member-role { color: var(--accent); }
+.member-side { display: flex; gap: 9px; align-items: center; }
+.member-away { color: var(--muted); font-size: 9px; }
+.member-card[data-present="false"] .avatar, .member-card[data-present="false"] .member-copy { opacity: .6; }
+.member-remove { padding: 5px 9px; border: 1px solid rgba(255, 120, 112, .24); border-radius: 8px; background: transparent; color: var(--danger); font-size: 10px; cursor: pointer; }
+.room-address { margin: 5px 0 0; overflow-wrap: anywhere; color: var(--muted); font-size: 11px; }
+.room-invite { margin-bottom: 16px; }
+.room-invite > div { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+.room-invite label { margin: 0 0 8px; }
 .pow-explanation { padding: 11px 13px; border: 1px solid rgba(241,213,138,.17); border-radius: 10px; background: rgba(241,213,138,.05); color: #c5b98d; font-size: 10px; line-height: 1.6; }
 .evidence-fieldset { min-width: 0; margin: 18px 0; padding: 12px; border: 1px solid var(--line); border-radius: 12px; }
 .evidence-fieldset legend { padding: 0 6px; color: var(--muted); font-size: 10px; }

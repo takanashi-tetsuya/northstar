@@ -250,6 +250,16 @@ async function sendText(page, text) {
   await page.locator('.message-row.outgoing .message-bubble', { hasText: text }).waitFor({ timeout: 30_000 });
 }
 
+// A new group is empty, so its creator gets the member list at once.
+async function inviteToNewGroup(page, localpart) {
+  await page.locator('#room-actions-dialog').waitFor({ state: 'visible', timeout: 20_000 });
+  await page.locator('#room-invite-jid').fill(localpart);
+  await page.locator('#room-invite-button').click();
+  await page.locator('#room-member-list .member-card', { hasText: `${localpart}@localhost` }).waitFor({ timeout: 20_000 });
+  await page.keyboard.press('Escape');
+  await page.locator('#room-actions-dialog').waitFor({ state: 'hidden' });
+}
+
 async function waitForGroupMemberCount(page, count) {
   try {
     await page.waitForFunction(
@@ -266,7 +276,7 @@ async function waitForGroupMemberCount(page, count) {
   await page.locator('#contact-menu-button').click();
   try {
     await page.waitForFunction(
-      (expected) => document.querySelectorAll('#room-member-list .member-card').length === expected,
+      (expected) => document.querySelectorAll('#room-member-list .member-card[data-present="true"]').length === expected,
       count,
       { timeout: 20_000 },
     );
@@ -561,7 +571,7 @@ async function main() {
       'OMEMO private state was not sealed with a non-exportable browser key',
     );
     const strictOmemoParser = await alicePage.evaluate(async () => {
-      const { OmemoManager, cryptoUtilities, buildEncryptedFileContent } = await import('/omemo.js?v=20260827-4');
+      const { OmemoManager, cryptoUtilities, buildEncryptedFileContent } = await import('/omemo.js?v=20261223-1');
       const documentFor = (xml) => new DOMParser().parseFromString(xml, 'application/xml');
       const valid = cryptoUtilities.parseDeviceList(
         documentFor("<devices xmlns='urn:xmpp:omemo:2'><device id='1' label='Phone' labelsig='ignored-until-verified'/><device id='2'/></devices>").documentElement,
@@ -885,12 +895,14 @@ async function main() {
       'independent browser profiles reused an OMEMO device ID',
     );
     await addContact(alicePage, `${bob}@localhost`);
-    const approval = bobPage.locator('.toast.actionable', { hasText: `${alice}@localhost` });
-    await approval.waitFor({ timeout: 20_000 });
-    await approval.locator('button').click();
-    const reciprocalApproval = alicePage.locator('.toast.actionable', { hasText: `${bob}@localhost` });
-    await reciprocalApproval.waitFor({ timeout: 20_000 });
-    await reciprocalApproval.locator('button').click();
+    const request = bobPage.locator(`.request-card[data-kind="contact"][data-jid="${alice}@localhost"]`);
+    await request.waitFor({ timeout: 20_000 });
+    await request.locator('.primary-button').click();
+    await request.waitFor({ state: 'detached', timeout: 20_000 });
+    // Alice asked first, so Bob's own request is answered without a question.
+    await alicePage.locator(`.conversation-item[data-jid="${bob}@localhost"]`).click();
+    await alicePage.locator('#peer-status .presence.online').waitFor({ timeout: 20_000 });
+    check(await alicePage.locator('.request-card').count() === 0, 'the contact who asked first had to approve the answer');
 
     const aliceConversation = bobPage.locator(`.conversation-item[data-jid="${alice}@localhost"]`);
     const bobConversationOnSecond = aliceSecondPage.locator(`.conversation-item[data-jid="${bob}@localhost"]`);
@@ -984,7 +996,7 @@ async function main() {
 
     // Hold the creator's instant-room form long enough to exercise the
     // XEP-0045 locked-room window deterministically. A non-owner is expected
-    // to receive item-not-found until the owner submits the empty form.
+    // to receive item-not-found until the owner submits the form.
     await holdInstantRoomConfiguration(alicePage);
     await joinGroup(alicePage, room, 'Alice');
     await waitForRoomJoinState(alicePage, 'configuring');
@@ -1000,7 +1012,15 @@ async function main() {
     );
     await releaseInstantRoomConfiguration(alicePage);
     await waitForRoomJoinState(alicePage, 'joined');
+    // The room only admits members, so nobody else can read the group.
     await bobPage.locator('[data-room-join-retry]').click();
+    await bobPage.waitForFunction(
+      () => document.querySelector('#peer-status')?.dataset.joinErrorCondition === 'registration-required',
+      null,
+      { timeout: 20_000 },
+    );
+    // The invitation makes Bob a member and repeats the join that failed.
+    await inviteToNewGroup(alicePage, bob);
     await waitForRoomJoinState(bobPage, 'joined');
     await Promise.all([
       waitForGroupMemberCount(alicePage, 2),
@@ -1135,11 +1155,11 @@ async function main() {
     await bobConversationOnSecond.click();
     await assertUnverifiedDevicesBlockSend(aliceSecondPage, `Fresh device trust block ${suffix}`);
 
-    const persistedRoomKey = `northstar:rooms:${alice}@localhost`;
-    check(
-      await alicePage.evaluate((key) => localStorage.getItem(key) !== null, persistedRoomKey),
-      'room metadata fixture was not persisted before logout cleanup validation',
-    );
+    // The second browser never joined the group itself; the bookmark brings it.
+    await aliceSecondPage.locator(`.conversation-item[data-jid="${room}@conference.localhost"]`).waitFor({ timeout: 20_000 });
+    // Earlier versions kept the list of rooms outside the sealed storage.
+    const legacyRoomKey = `northstar:rooms:${alice}@localhost`;
+    await alicePage.evaluate((key) => localStorage.setItem(key, '[]'), legacyRoomKey);
     const logoutRevocation = alicePage.waitForRequest((request) => (
       request.url() === `${baseUrl}/api/v1/session` && request.method() === 'DELETE'
     ));
@@ -1147,7 +1167,7 @@ async function main() {
     await logoutRevocation;
     await alicePage.locator('#auth-view:not(.hidden)').waitFor({ timeout: 10_000 });
     check(
-      await alicePage.evaluate((key) => localStorage.getItem(key) === null, persistedRoomKey),
+      await alicePage.evaluate((key) => localStorage.getItem(key) === null, legacyRoomKey),
       'logout retained account-scoped room metadata',
     );
 

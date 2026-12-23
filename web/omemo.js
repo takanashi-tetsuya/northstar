@@ -2399,14 +2399,30 @@ export class OmemoManager {
     await this.devicesForChat(peer, { refresh: true, establishSessions: false });
   }
 
+  // The members of a room that can read encrypted messages, from fresh device
+  // lists. A member who never used OMEMO must not silence everybody else;
+  // the conversation says that this member cannot read it.
+  async groupRecipients(peers) {
+    const members = [...new Set(peers.map(bareJid).filter((jid) => jid && jid !== this.account))];
+    const recipients = [];
+    for (const peer of members) {
+      try {
+        if ((await this.fetchDeviceIds(peer, false)).length) recipients.push(peer);
+      } catch (error) {
+        throw new Error(`${peer}：${error.message}`);
+      }
+    }
+    if (!recipients.length) throw new Error('群聊中还没有其他可加密的成员');
+    return recipients;
+  }
+
   async assertGroupEncryptable(peers, roomJid) {
     if (!this.ready) throw new Error('OMEMO 尚未初始化');
     if (!roomJid || !bareJid(roomJid)) throw new Error('OMEMO 群聊缺少房间上下文');
-    const recipients = [...new Set(peers.map(bareJid).filter((jid) => jid && jid !== this.account))];
-    if (!recipients.length) throw new Error('群聊中还没有其他可加密的成员');
+    const recipients = await this.groupRecipients(peers);
     for (const peer of recipients) {
       try {
-        await this.devicesForChat(peer, { refresh: true, establishSessions: false });
+        await this.devicesForChat(peer, { establishSessions: false });
       } catch (error) {
         throw new Error(`${peer}：${error.message}`);
       }
@@ -2431,16 +2447,16 @@ export class OmemoManager {
   async encryptGroup(peers, plaintext, roomJid, { contentXml = null } = {}) {
     if (!this.ready) throw new Error('OMEMO 尚未初始化');
     if (!roomJid || !bareJid(roomJid)) throw new Error('OMEMO 群聊缺少房间上下文');
-    const recipients = [...new Set(peers.map(bareJid).filter((jid) => jid && jid !== this.account))];
-    if (!recipients.length) throw new Error('群聊中还没有其他可加密的成员');
+    const recipients = await this.groupRecipients(peers);
     const bundlesByAddress = new Map();
     const failures = [];
     for (const peer of recipients) {
       try {
         // MUC participants are often not roster contacts and therefore do not
-        // reliably receive PEP device-list events. Refetch before every group
-        // send so a newly added or removed device cannot be silently omitted.
-        const result = await this.devicesForChat(peer, { refresh: true });
+        // reliably receive PEP device-list events. groupRecipients() refetched
+        // the lists for this send, so a newly added or removed device cannot be
+        // silently omitted.
+        const result = await this.devicesForChat(peer);
         for (const bundle of result.bundles) bundlesByAddress.set(`${bundle.jid}\0${bundle.id}`, bundle);
         failures.push(...result.failures);
       } catch (error) {

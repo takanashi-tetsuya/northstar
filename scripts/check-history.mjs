@@ -242,6 +242,17 @@ assert.deepEqual(history.peer(BOB), { kind: 'chat', unread: 2 });
 assert.equal((await history.page(CAROL)).messages[0].body, 'from carol');
 assert.ok(!JSON.stringify(stores.get('preferences').entries.map(({ value }) => value)).includes(BOB));
 
+// The server delivers an invitation once, so it stays until it is answered.
+const invitation = { jid: 'team@conference.example.com', from: BOB, mediated: true, reason: '', password: 'secret' };
+await history.keepInvitation(invitation);
+history = await openHistory();
+assert.deepEqual(history.invitations(), [invitation]);
+assert.ok(!JSON.stringify(stores.get('preferences').entries.map(({ value }) => value)).includes(invitation.jid));
+await history.dropInvitation(invitation.jid);
+await history.dropInvitation(BOB);
+history = await openHistory();
+assert.deepEqual(history.invitations(), []);
+
 // Switching off deletes this account only, and the choice is remembered.
 const other = await openHistory(CAROL);
 await other.append(ALICE, sample(1));

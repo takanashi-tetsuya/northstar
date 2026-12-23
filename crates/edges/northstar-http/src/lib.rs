@@ -82,6 +82,7 @@ const WEB_CLIENT_STATIC_FILES: &[(&str, &str)] = &[
     ("/passkeys.js", "web/passkeys.js"),
     ("/storage.js", "web/storage.js"),
     ("/history.js", "web/history.js"),
+    ("/rooms.js", "web/rooms.js"),
     ("/pow.js", "web/pow.js"),
     ("/pow-worker.js", "web/pow-worker.js"),
     ("/outbox-delivery.js", "web/outbox-delivery.js"),

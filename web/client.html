@@ -96,6 +96,7 @@
         <button id="add-contact-button" class="square-button" type="button" aria-label="添加联系人" title="添加联系人">＋</button>
       </div>
 
+      <div id="request-list" class="request-list" role="region" aria-label="待处理的请求"></div>
       <nav id="conversation-list" class="conversation-list" aria-label="会话列表"></nav>
 
       <footer class="sidebar-footer">
@@ -126,7 +127,7 @@
 
         <div id="security-banner" class="security-banner" role="status">
           <span class="shield" aria-hidden="true">◇</span>
-          <div><strong>正在检查 OMEMO 设备</strong><span>发送前会验证对方的公开密钥。</span></div>
+          <div><strong>正在检查 OMEMO 设备</strong><span>发送前会验证对方的公开密钥。</span><span id="security-unreadable" class="security-note"></span></div>
           <button id="dismiss-security" class="icon-button" type="button" aria-label="关闭提示">×</button>
         </div>
 
@@ -173,20 +174,27 @@
   <dialog id="group-dialog" class="modal">
     <form id="group-form" method="dialog">
       <header><div><p class="eyebrow">GROUP CHAT</p><h2>创建或加入群聊</h2></div><button class="icon-button" type="button" data-close-dialog="group-dialog" aria-label="关闭">×</button></header>
-      <label>房间名称<input id="group-room" type="text" maxlength="64" pattern="[a-zA-Z0-9_.-]+" placeholder="例如：team" required></label>
-      <label>显示名称（可选）<input id="group-name" type="text" maxlength="128" placeholder="例如：项目讨论"></label>
+      <label>房间名称<input id="group-room" type="text" maxlength="512" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="例如：team" required></label>
+      <label>显示名称（可选）<input id="group-name" type="text" maxlength="120" placeholder="例如：项目讨论"></label>
       <label>你的群昵称<input id="group-nick" type="text" maxlength="64" required></label>
-      <p class="field-hint">房间地址为 <span id="group-domain">conference.服务器</span>。新房间由创建者管理；群消息使用 OMEMO 分别加密给在线成员的设备。</p>
+      <p class="field-hint">房间地址为 <span id="group-domain">conference.服务器</span><span>。地址尚不存在时会创建仅限受邀成员的新群聊；群消息使用 OMEMO 加密给所有成员的设备。</span></p>
       <p id="group-error" class="form-message error hidden" role="alert"></p>
       <div class="modal-actions"><button class="secondary-button" type="button" data-close-dialog="group-dialog">取消</button><button id="join-group-button" class="primary-button compact-button" type="submit">进入群聊</button></div>
     </form>
   </dialog>
 
   <dialog id="room-actions-dialog" class="modal wide-modal">
+    <form id="room-invite-form"></form>
     <form method="dialog">
-      <header><div><p class="eyebrow">GROUP CHAT</p><h2 id="room-actions-name">群聊成员</h2></div><button class="icon-button" value="cancel" aria-label="关闭">×</button></header>
+      <header><div><p class="eyebrow">GROUP CHAT</p><h2 id="room-actions-name" data-user-content>群聊成员</h2><p id="room-actions-address" class="room-address" data-user-content></p></div><button class="icon-button" value="cancel" aria-label="关闭">×</button></header>
+      <div id="room-invite" class="room-invite hidden">
+        <label for="room-invite-jid">邀请成员</label>
+        <div><input id="room-invite-jid" form="room-invite-form" type="text" maxlength="512" list="room-invite-contacts" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="用户名或 XMPP 地址" required><button id="room-invite-button" form="room-invite-form" class="primary-button compact-button" type="submit">邀请</button></div>
+        <datalist id="room-invite-contacts" data-i18n-ignore></datalist>
+      </div>
+      <p id="room-actions-error" class="form-message error hidden" role="alert"></p>
       <div id="room-member-list" class="member-list"></div>
-      <div class="modal-actions"><button id="leave-room-button" class="danger-button" type="button">退出群聊</button><button class="secondary-button" value="cancel">关闭</button></div>
+      <div class="modal-actions"><button id="destroy-room-button" class="danger-button hidden" type="button">解散群聊</button><button id="leave-room-button" class="danger-button" type="button">退出群聊</button><button class="secondary-button" value="cancel">关闭</button></div>
     </form>
   </dialog>
 

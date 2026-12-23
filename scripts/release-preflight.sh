@@ -58,6 +58,8 @@ node scripts/check-outbox-delivery.mjs \
     || fail "browser encrypted-outbox settlement invariants failed"
 node scripts/check-history.mjs \
     || fail "browser message history invariants failed"
+node scripts/check-rooms.mjs \
+    || fail "browser group chat invariants failed"
 node scripts/check-web-auth.mjs \
     || fail "browser authentication invariants failed"
 node scripts/omemo-security-tests.mjs \

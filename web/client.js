@@ -2,6 +2,19 @@ import { passkeysAvailable, createPasskey, authenticatePasskey } from './passkey
 import { XmppClient, NS, bareJid, child, contactJid, localpart, randomId, xmlEscape } from './xmpp.js';
 import { deleteValue, getValue, setValue } from './storage.js';
 import { MessageHistory, eraseMessageHistory, sameMessage } from './history.js';
+import {
+  bookmarkPayload,
+  nameRoom,
+  nextNick,
+  parseBookmark,
+  parseInvitation,
+  privateRoomForm,
+  roomAddress,
+  roomReaders,
+  roomRecord,
+  storedInvitation,
+  validNick,
+} from './rooms.js';
 import { currentLocale, initializeI18n, translate } from './i18n.js?v=20261223-1';
 import { acquireProof, httpPowIntent, xmppPowIntent } from './pow.js?v=20260829-1';
 import {
@@ -35,6 +48,8 @@ const {
 } = await import('./omemo.js?v=20261223-1');
 
 const $ = (selector) => document.querySelector(selector);
+const MAX_REQUESTS = 50;
+const MAX_NICK_ATTEMPTS = 3;
 let avatarCropper = null;
 let powQueue = Promise.resolve();
 const state = {
@@ -54,11 +69,12 @@ const state = {
   // Processing order per conversation. The map itself identifies the session.
   messageLanes: new Map(),
   messagesReady: false,
-  // Newest account archive entry up to which every message was processed.
-  archiveCursor: null,
-  archiveSync: null,
-  archiveSynced: false,
-  newestArchiveId: null,
+  // The archive of the account. Every room brings its own.
+  archive: archiveFollower(),
+  // Contact requests and group invitations that wait for an answer.
+  requests: new Map(),
+  // The groups of the account (XEP-0402), or null until they were read.
+  bookmarks: null,
   // Where older messages of a conversation can still come from.
   olderMessages: new Map(),
   unreadablePeers: new Set(),
@@ -644,6 +660,8 @@ async function retryEncryptedOutbound(id, { automatic = true } = {}) {
   if (!current || current.deliveryState === 'terminal') return;
   if (Number(current.retryCount || 0) > OUTBOX_MAX_SERVER_RETRIES) return;
   if (!state.xmpp || state.intentionalLogout || state.xmpp.phase !== 'online') return;
+  // A room accepts messages from its occupants only; joining it comes back here.
+  if (current.type === 'groupchat' && !state.rooms.get(current.to)?.joined) return;
   state.outboxRetries.add(id);
   try {
     const attempt = prepareFreshProofAttempt(current);
@@ -678,7 +696,18 @@ async function retryEncryptedOutbound(id, { automatic = true } = {}) {
   }
 }
 
+async function replayRoomOutbox(room) {
+  for (const record of [...state.encryptedOutbox.values()]) {
+    if (record.type !== 'groupchat' || record.to !== room.jid || state.xmpp.isStanzaPending(record.id)) continue;
+    await retryEncryptedOutbound(record.id, { automatic: false });
+  }
+}
+
 async function handleEncryptedMessageError(detail) {
+  if (detail.id?.startsWith('invite-')) {
+    toast(`无法发送群聊邀请：${humanError(detail.condition || detail.error)}`, { type: 'error' });
+    return;
+  }
   const record = state.encryptedOutbox.get(detail.id);
   if (!record || bareJid(detail.from) !== bareJid(record.to)) return;
   if (detail.proofChallengeId && record.proofChallengeId
@@ -762,6 +791,8 @@ function bindInterface() {
   $('#new-group-button').addEventListener('click', openGroupDialog);
   $('#group-form').addEventListener('submit', joinGroup);
   $('#leave-room-button').addEventListener('click', leaveSelectedRoom);
+  $('#destroy-room-button').addEventListener('click', destroySelectedRoom);
+  $('#room-invite-form').addEventListener('submit', inviteRoomMember);
   $('#contact-form').addEventListener('submit', saveContact);
   document.querySelectorAll('[data-close-dialog]').forEach((button) => button.addEventListener('click', () => {
     document.getElementById(button.dataset.closeDialog)?.close();
@@ -1102,6 +1133,7 @@ function bindXmppEvents(xmpp) {
     state.omemo?.handlePepEvent(event.detail.from, event.detail.event);
     const avatarItems = child(event.detail.event, 'items', `${NS.PUBSUB}#event`);
     if (avatarItems?.getAttribute('node') === NS.AVATAR_METADATA) loadAvatar(event.detail.from, event.detail.from === state.account).catch(() => {});
+    if (avatarItems?.getAttribute('node') === NS.BOOKMARKS && event.detail.from === state.account) followBookmarks(avatarItems);
     if (event.detail.from === state.selected) refreshSecurity(false);
   });
   xmpp.addEventListener('blocking-change', (event) => {
@@ -1238,13 +1270,13 @@ async function enterChat() {
     subscribeOmemoDeviceEvents(contact.jid);
     subscribeAvatarEvents(contact.jid);
   }
-  restoreRooms();
-  for (const room of state.rooms.values()) requestRoomJoin(room);
   $('#auth-view').classList.add('hidden');
   $('#chat-view').classList.remove('hidden');
   state.reconnectAttempts = 0;
   renderConversations();
-  syncArchive();
+  renderRequests();
+  syncArchive(state.archive);
+  syncRooms();
 }
 
 function mergeRoster(items) {
@@ -1256,6 +1288,8 @@ function mergeRoster(items) {
     }
     const previous = state.contacts.get(item.jid) || {};
     state.contacts.set(item.jid, { ...previous, ...item, transient: false });
+    // Answered here or by another client of this account.
+    if (['from', 'both'].includes(item.subscription)) dropRequest('contact', item.jid);
     if (state.omemo?.ready) {
       subscribeOmemoDeviceEvents(item.jid);
       subscribeAvatarEvents(item.jid);
@@ -1323,38 +1357,144 @@ function openContactDialog() {
   $('#contact-jid').focus();
 }
 
-function roomStorageKey() {
-  return `northstar:rooms:${state.account}`;
-}
-
-function persistRooms() {
-  const rooms = [...state.rooms.values()].map(({ jid, name, nick }) => ({ jid, name, nick }));
-  localStorage.setItem(roomStorageKey(), JSON.stringify(rooms));
-}
-
-function restoreRooms() {
-  let rooms = [];
-  try { rooms = JSON.parse(localStorage.getItem(roomStorageKey()) || '[]'); } catch {}
-  for (const room of Array.isArray(rooms) ? rooms : []) {
-    const jid = bareJid(room.jid);
-    if (!jid.endsWith(`@conference.${state.config.domain}`) || !room.nick) continue;
-    state.rooms.set(jid, {
-      jid,
-      name: room.name || localpart(jid),
-      nick: room.nick,
-      members: new Map(),
-      affiliates: new Map(),
-      affiliatesReady: false,
-      omemoRoomVerified: false,
-      omemoRoomError: 'Room encryption context has not been verified yet',
-      joined: false,
-      joinState: 'idle',
-      joinError: '',
-      joinAttempt: 0,
-      unread: 0,
-      kind: 'group',
+// The list of groups belongs to the account, so that every client of the
+// account has the same groups and nothing stays behind in this browser.
+async function syncRooms() {
+  const { messageLanes: session, xmpp } = state;
+  try {
+    const bookmarks = await readBookmarks(xmpp);
+    if (session !== state.messageLanes || xmpp !== state.xmpp) return;
+    const previous = state.bookmarks;
+    state.bookmarks = bookmarks;
+    for (const jid of previous?.keys() || []) if (!bookmarks.has(jid)) dropRoom(jid);
+    for (const bookmark of bookmarks.values()) applyBookmark(bookmark);
+    xmpp.subscribePep(state.account, NS.BOOKMARKS).catch((error) => {
+      if (error.condition !== 'item-not-found') console.warn('Changes of the group list will not arrive by themselves', error);
     });
+  } catch (error) {
+    if (session !== state.messageLanes || xmpp !== state.xmpp) return;
+    console.warn('The group list of the account could not be read', error);
   }
+  for (const room of state.rooms.values()) {
+    if (room.joined) saveBookmark(room);
+    else if (room.joinState === 'idle') requestRoomJoin(room, { automatic: true });
+  }
+}
+
+async function readBookmarks(xmpp) {
+  let iq;
+  try {
+    iq = await xmpp.getPep(state.account, NS.BOOKMARKS);
+  } catch (error) {
+    if (error.condition === 'item-not-found') return new Map();
+    throw error;
+  }
+  const pubsub = child(iq, 'pubsub', NS.PUBSUB);
+  const items = pubsub && child(pubsub, 'items', NS.PUBSUB);
+  return new Map([...(items?.children || [])].map(parseBookmark).filter(Boolean).map((bookmark) => [bookmark.jid, bookmark]));
+}
+
+// XEP-0402: a client joins and leaves together with the other clients.
+function applyBookmark(bookmark) {
+  if (!bookmark.autojoin) {
+    dropRoom(bookmark.jid);
+    return null;
+  }
+  const known = state.rooms.get(bookmark.jid);
+  if (!known) return addRoom(bookmark.jid, bookmark);
+  known.password = bookmark.password;
+  if (nameRoom(known, { givenName: bookmark.name })) showRoomName(known);
+  return known;
+}
+
+function followBookmarks(items) {
+  if (!state.bookmarks) return;
+  for (const node of items.children) {
+    if (node.localName === 'retract') {
+      const jid = bareJid(node.getAttribute('id'));
+      state.bookmarks.delete(jid);
+      dropRoom(jid);
+      continue;
+    }
+    const bookmark = parseBookmark(node);
+    if (!bookmark) continue;
+    state.bookmarks.set(bookmark.jid, bookmark);
+    const room = applyBookmark(bookmark);
+    if (room?.joinState === 'idle' && !room.joined) requestRoomJoin(room, { automatic: true });
+  }
+}
+
+async function saveBookmark(room) {
+  const { bookmarks, xmpp } = state;
+  if (!bookmarks) return;
+  const saved = bookmarks.get(room.jid);
+  const name = room.name === localpart(room.jid) ? '' : room.name;
+  if (saved?.autojoin && saved.nick && saved.name === name && saved.password === room.password) return;
+  const bookmark = {
+    jid: room.jid,
+    name,
+    nick: saved?.nick || room.wantedNick,
+    password: room.password,
+    autojoin: true,
+    extensions: saved?.extensions || null,
+  };
+  bookmarks.set(room.jid, bookmark);
+  try {
+    await xmpp.publishPep(NS.BOOKMARKS, room.jid, bookmarkPayload(bookmark), { accessModel: 'whitelist' });
+    // The first bookmark creates the list, which can only then be followed.
+    if (bookmarks.size === 1) await xmpp.subscribePep(state.account, NS.BOOKMARKS);
+  } catch (error) {
+    console.warn('The group could not be saved for the other clients of this account', error);
+  }
+}
+
+function addRoom(jid, { name = '', nick = '', password = '' } = {}) {
+  const kept = state.history?.peer(jid);
+  const room = roomRecord(jid, { name, nick: nick || localpart(state.account), password });
+  room.archive = archiveFollower(jid, kept?.cursor);
+  room.unread = kept?.unread || 0;
+  state.rooms.set(jid, room);
+  dropRequest('group', jid);
+  // The archive of the room only continues where this browser stopped reading.
+  const { history } = state;
+  if (kept) {
+    history.page(jid, { limit: 1 }).then((newest) => {
+      if (state.rooms.get(jid) !== room) return;
+      mergeMessages(jid, newest.messages);
+      renderConversations();
+    }).catch((error) => { if (state.history === history) historyFailed(error); });
+  }
+  renderConversations();
+  return room;
+}
+
+function dropRoom(jid) {
+  const room = state.rooms.get(jid);
+  if (!room) return;
+  room.joinAttempt += 1;
+  if (room.joined) {
+    try { state.xmpp.leaveRoom(room.jid, room.nick); } catch (error) { console.warn('The group was not left properly', error); }
+  }
+  room.joined = false;
+  Object.assign(room.archive, { run: null, synced: false });
+  state.rooms.delete(jid);
+  state.history?.forgetPeer(jid);
+  if (state.selected === jid) {
+    state.selected = null;
+    if ($('#room-actions-dialog').open) $('#room-actions-dialog').close();
+    $('#chat-view').classList.remove('conversation-open');
+    $('#active-conversation').classList.add('hidden');
+    $('#empty-state').classList.remove('hidden');
+  }
+  renderConversations();
+}
+
+function showRoomName(room) {
+  if (state.selected === room.jid) {
+    $('#peer-name').textContent = displayName(room);
+    if ($('#room-actions-dialog').open) $('#room-actions-name').textContent = displayName(room);
+  }
+  renderConversations();
 }
 
 function openGroupDialog() {
@@ -1368,79 +1508,139 @@ function openGroupDialog() {
 
 async function joinGroup(event) {
   event.preventDefault();
-  const local = $('#group-room').value.trim().toLowerCase();
   const name = $('#group-name').value.trim();
   const nick = $('#group-nick').value.trim();
-  if (!/^[a-z0-9_.-]{1,64}$/.test(local) || !nick || /[<>&/]/.test(nick)) {
+  let jid = '';
+  try { jid = roomAddress($('#group-room').value, `conference.${state.config.domain}`); } catch {}
+  if (!jid || !validNick(nick)) {
     showMessage($('#group-error'), '房间名称或昵称格式不正确');
     return;
   }
-  const jid = `${local}@conference.${state.config.domain}`;
-  setBusy($('#join-group-button'), true, '加入中…');
-  try {
-    const room = state.rooms.get(jid) || {
-      jid,
-      members: new Map(),
-      affiliates: new Map(),
-      affiliatesReady: false,
-      omemoRoomVerified: false,
-      omemoRoomError: 'Room encryption context has not been verified yet',
-      joinState: 'idle',
-      joinError: '',
-      joinAttempt: 0,
-      unread: 0,
-      kind: 'group',
-    };
-    Object.assign(room, { name: name || room.name || local, nick, joined: false });
-    state.rooms.set(jid, room);
-    persistRooms();
+  const room = state.rooms.get(jid) || addRoom(jid, { name, nick });
+  if (!room.joined) {
+    Object.assign(room, { nick, wantedNick: nick, mayCreate: true });
+    if (name) nameRoom(room, { givenName: name });
     requestRoomJoin(room);
-    $('#group-dialog').close();
-    await selectConversation(jid);
+  }
+  $('#group-dialog').close();
+  await selectConversation(jid);
+}
+
+async function requestRoomJoin(room, { automatic = false } = {}) {
+  const { xmpp } = state;
+  const attempt = room.joinAttempt + 1;
+  Object.assign(room, {
+    joinAttempt: attempt,
+    joinState: 'joining',
+    joinError: '',
+    joinErrorCondition: '',
+    joined: false,
+    affiliatesReady: false,
+    omemoRoomVerified: false,
+    nick: room.wantedNick,
+    nickAttempt: 0,
+    automatic,
+  });
+  room.members.clear();
+  if (state.selected === room.jid) updatePeerPresence();
+  renderConversations();
+  const current = () => attempt === room.joinAttempt && xmpp === state.xmpp && state.rooms.get(room.jid) === room;
+  try {
+    const { features, name } = await xmpp.getDiscoInfo(room.jid);
+    if (!current()) return;
+    room.features = features;
+    if (nameRoom(room, { roomName: name })) showRoomName(room);
   } catch (error) {
-    showMessage($('#group-error'), humanError(error));
-  } finally {
-    setBusy($('#join-group-button'), false);
+    if (!current()) return;
+    if (xmpp.phase !== 'online') {
+      room.joinState = 'idle';
+      return;
+    }
+    // Joining a room that is gone would silently create an empty one.
+    if (error.condition === 'item-not-found' && !room.mayCreate) {
+      failRoomJoin(room, error, attempt);
+      return;
+    }
+    room.features = new Set();
+  }
+  enterRoom(room);
+}
+
+function enterRoom(room) {
+  try {
+    // An archive says what is new; replayed history could not.
+    state.xmpp.joinRoom(room.jid, room.nick, { password: room.password, history: !room.features.has(NS.MAM) });
+  } catch (error) {
+    failRoomJoin(room, error);
   }
 }
 
-function requestRoomJoin(room) {
-  room.joinAttempt = Number(room.joinAttempt || 0) + 1;
-  room.joinState = 'joining';
-  room.joinError = '';
-  room.joinErrorCondition = '';
-  room.joined = false;
-  room.affiliatesReady = false;
-  room.omemoRoomVerified = false;
-  state.xmpp.joinRoom(room.jid, room.nick);
-  if (state.selected === room.jid) updatePeerPresence();
-  renderConversations();
+function roomJoinError(error) {
+  const reasons = {
+    'registration-required': '此群聊仅限受邀成员加入',
+    forbidden: '你已被禁止进入此群聊',
+    'not-authorized': '此群聊需要密码',
+    'item-not-found': '群聊不存在，或尚未完成创建',
+    conflict: '群昵称已被占用',
+    'service-unavailable': '群聊人数已满，或暂时不可用',
+    'not-allowed': '服务器不允许你创建群聊',
+  };
+  const reason = reasons[error?.condition || error?.message];
+  return reason ? translate(reason) : humanError(error);
 }
 
 function failRoomJoin(room, error, attempt = room.joinAttempt) {
   if (attempt !== room.joinAttempt) return;
-  room.joined = false;
-  room.joinState = 'error';
-  room.joinError = humanError(error);
-  room.joinErrorCondition = String(error?.condition || error?.message || '');
-  room.affiliatesReady = false;
-  room.omemoRoomVerified = false;
-  room.omemoRoomError = room.joinError;
+  closeRoom(room, roomJoinError(error), String(error?.condition || error?.message || ''));
+  // Somebody who just signed in did not ask for this.
+  if (!room.automatic) toast(`无法加入 ${room.jid}：${room.joinError}`, { type: 'error' });
+}
+
+function closeRoom(room, reason, condition) {
+  Object.assign(room, {
+    joined: false,
+    joinState: 'error',
+    joinError: reason,
+    joinErrorCondition: condition,
+    affiliatesReady: false,
+    omemoRoomVerified: false,
+    omemoRoomError: reason,
+  });
+  room.members.clear();
   if (state.selected === room.jid) updatePeerPresence();
   renderConversations();
-  toast(`无法加入 ${room.jid}：${room.joinError}`, { type: 'error' });
+}
+
+// The room ended this visit. Returning at once would only repeat it.
+function endRoomVisit(room, presence) {
+  const status = new Set(presence.statusCodes);
+  const reason = presence.destroyed ? '群聊已被解散'
+    : status.has('301') ? '你已被禁止进入此群聊'
+    : status.has('321') || status.has('322') ? '你已不再是此群聊的成员'
+    : status.has('307') && !status.has('333') ? '你已被移出此群聊'
+    : '';
+  room.joinAttempt += 1;
+  if (!reason) {
+    Object.assign(room, { joined: false, joinState: 'idle' });
+    room.members.clear();
+    return;
+  }
+  closeRoom(room, translate(reason), presence.destroyed ? 'gone' : 'forbidden');
+  toast(`群聊“${displayName(room)}”：${room.joinError}`, { type: 'error' });
 }
 
 async function finishRoomJoin(room, presence) {
   const attempt = room.joinAttempt;
+  room.nick = presence.nick;
   if (room.joinCompletionAttempt === attempt) return;
   room.joinCompletionAttempt = attempt;
-  if (presence.statusCodes.includes('201')) {
+  const created = presence.statusCodes.includes('201');
+  if (created) {
     room.joinState = 'configuring';
     room.joined = false;
     if (state.selected === room.jid) updatePeerPresence();
     try {
-      await state.xmpp.configureInstantRoom(room.jid);
+      await state.xmpp.configureRoom(room.jid, privateRoomForm(room.givenName || localpart(room.jid)));
     } catch (error) {
       failRoomJoin(room, error, attempt);
       return;
@@ -1451,45 +1651,152 @@ async function finishRoomJoin(room, presence) {
   room.joinState = 'joined';
   room.joinError = '';
   room.joinErrorCondition = '';
+  room.mayCreate = false;
   if (state.selected === room.jid) updatePeerPresence();
   try {
     await refreshRoomAffiliations(room);
   } catch (error) {
     console.warn('MUC affiliation refresh failed', error);
   }
+  if (attempt !== room.joinAttempt || !room.joined) return;
+  if (room.features.has(NS.MAM)) syncArchive(room.archive);
+  saveBookmark(room);
+  // A new group is empty until somebody is invited.
+  if (created && state.selected === room.jid && !document.querySelector('dialog[open]')) openRoomActions(room);
+  await replayRoomOutbox(room);
+}
+
+const AFFILIATION_ORDER = ['owner', 'admin', 'member', 'none'];
+
+function ownAffiliation(room) {
+  return room.affiliates.get(state.account)
+    || [...room.members.values()].find((member) => member.jid === state.account)?.affiliation
+    || 'none';
+}
+
+// Everybody who belongs to the group, whether present or not.
+function roomPeople(room) {
+  const people = new Map();
+  for (const [jid, affiliation] of room.affiliates) people.set(jid, { jid, affiliation, nick: '', role: '', present: false });
+  for (const member of room.members.values()) {
+    const key = member.jid || `/${member.nick}`;
+    if (people.get(key)?.present) continue;
+    people.set(key, { ...member, affiliation: member.affiliation || 'none', present: true });
+  }
+  const name = (person) => person.nick || localpart(person.jid);
+  return [...people.values()].map((person) => ({ ...person, name: name(person) })).sort((left, right) => (
+    Number(right.present) - Number(left.present)
+    || AFFILIATION_ORDER.indexOf(left.affiliation) - AFFILIATION_ORDER.indexOf(right.affiliation)
+    || left.name.localeCompare(right.name, 'zh-CN')
+  ));
 }
 
 function openRoomActions(room) {
+  const affiliation = room.joined ? ownAffiliation(room) : 'none';
+  const manages = ['owner', 'admin'].includes(affiliation);
   $('#room-actions-name').textContent = displayName(room);
+  $('#room-actions-address').textContent = room.jid;
+  $('#room-invite').classList.toggle('hidden', !manages);
+  $('#destroy-room-button').classList.toggle('hidden', affiliation !== 'owner');
+  const people = roomPeople(room);
+  $('#room-invite-contacts').replaceChildren(...[...state.contacts.values()]
+    .filter((contact) => !contact.transient && !people.some((person) => person.jid === contact.jid && person.affiliation !== 'none'))
+    .map((contact) => {
+      const option = document.createElement('option');
+      option.value = contact.jid;
+      option.label = displayName(contact);
+      return option;
+    }));
   const list = $('#room-member-list');
-  list.replaceChildren();
-  for (const member of [...room.members.values()].sort((a, b) => a.nick.localeCompare(b.nick, 'zh-CN'))) {
+  list.replaceChildren(...people.map((person) => {
     const card = document.createElement('section');
     card.className = 'member-card';
+    card.dataset.present = String(person.present);
     const avatar = document.createElement('span');
     avatar.className = 'avatar';
-    avatar.textContent = member.nick.slice(0, 1).toUpperCase();
+    avatar.textContent = person.name.slice(0, 1).toUpperCase();
     const copy = document.createElement('span');
     copy.className = 'member-copy';
     const nick = document.createElement('strong');
-    nick.textContent = member.nick;
+    nick.dataset.userContent = '';
+    nick.textContent = person.name;
     const jid = document.createElement('span');
-    jid.textContent = member.jid || '身份未公开';
+    jid.textContent = person.jid || '身份未公开';
     copy.append(nick, jid);
+    const side = document.createElement('span');
+    side.className = 'member-side';
     const role = document.createElement('span');
     role.className = 'member-role';
-    role.textContent = member.affiliation === 'owner' ? '房主' : member.role === 'moderator' ? '管理员' : '成员';
-    card.append(avatar, copy, role);
-    list.append(card);
-  }
-  if (!room.members.size) {
+    role.textContent = person.affiliation === 'owner' ? '房主'
+      : person.affiliation === 'admin' || person.role === 'moderator' ? '管理员' : '成员';
+    side.append(role);
+    if (!person.present) {
+      const away = document.createElement('span');
+      away.className = 'member-away';
+      away.textContent = '离线';
+      side.append(away);
+    }
+    if (manages && person.jid && person.jid !== state.account && person.affiliation === 'member') {
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.className = 'member-remove';
+      remove.textContent = '移除';
+      remove.addEventListener('click', () => removeRoomMember(room, person));
+      side.append(remove);
+    }
+    card.append(avatar, copy, side);
+    return card;
+  }));
+  if (!people.length) {
     const empty = document.createElement('p');
     empty.className = 'muted';
     empty.textContent = '尚未收到成员列表。';
     list.append(empty);
   }
   const dialog = $('#room-actions-dialog');
-  if (!dialog.open) dialog.showModal();
+  if (dialog.open) return;
+  showMessage($('#room-actions-error'), '');
+  $('#room-invite-jid').value = '';
+  dialog.showModal();
+}
+
+async function inviteRoomMember(event) {
+  event.preventDefault();
+  const room = state.rooms.get(state.selected);
+  if (!room || $('#room-invite').classList.contains('hidden')) return;
+  const input = $('#room-invite-jid');
+  const text = input.value.trim();
+  showMessage($('#room-actions-error'), '');
+  setBusy($('#room-invite-button'), true, '发送中…');
+  try {
+    const jid = contactJid(text.includes('@') ? text : `${text}@${state.config.domain}`);
+    if (!['owner', 'admin', 'member'].includes(room.affiliates.get(jid))) {
+      await state.xmpp.setMucAffiliation(room.jid, jid, 'member');
+      room.affiliates.set(jid, 'member');
+    }
+    state.xmpp.inviteToRoom(room.jid, jid);
+    input.value = '';
+    toast('群聊邀请已发送');
+    await refreshRoomAffiliations(room).catch((error) => console.warn('MUC affiliation refresh failed', error));
+    if ($('#room-actions-dialog').open && state.selected === room.jid) openRoomActions(room);
+  } catch (error) {
+    showMessage($('#room-actions-error'), error.condition === 'item-not-found' ? translate('没有找到这个用户') : humanError(error));
+  } finally {
+    setBusy($('#room-invite-button'), false);
+  }
+}
+
+async function removeRoomMember(room, person) {
+  if (!confirm(translate(`将 ${person.name} 移出群聊？`))) return;
+  showMessage($('#room-actions-error'), '');
+  try {
+    await state.xmpp.setMucAffiliation(room.jid, person.jid, 'none');
+    room.affiliates.delete(person.jid);
+    await refreshRoomAffiliations(room).catch((error) => console.warn('MUC affiliation refresh failed', error));
+    if ($('#room-actions-dialog').open && state.selected === room.jid) openRoomActions(room);
+  } catch (error) {
+    showMessage($('#room-actions-error'), humanError(error));
+  }
 }
 
 async function refreshRoomAffiliations(room, { refreshUi = true } = {}) {
@@ -1497,21 +1804,23 @@ async function refreshRoomAffiliations(room, { refreshUi = true } = {}) {
   room.affiliatesReady = false;
   room.omemoRoomVerified = false;
   try {
-    const [features, ...lists] = await Promise.all([
-      state.xmpp.getDiscoFeatures(room.jid),
-      ...['owner', 'admin', 'member'].map(async (affiliation) => ({
-        affiliation,
-        jids: await state.xmpp.getMucAffiliations(room.jid, affiliation),
-      })),
+    const [info, ...lists] = await Promise.all([
+      state.xmpp.getDiscoInfo(room.jid),
+      ...['owner', 'admin', 'member'].map(async (affiliation) => {
+        try {
+          return { affiliation, jids: await state.xmpp.getMucAffiliations(room.jid, affiliation) };
+        } catch (error) {
+          if (error.condition !== 'forbidden') throw error;
+          return { affiliation, error };
+        }
+      }),
     ]);
-    if (!features.has('muc_nonanonymous')) {
+    room.features = info.features;
+    if (nameRoom(room, { roomName: info.name })) showRoomName(room);
+    if (!room.features.has('muc_nonanonymous')) {
       throw new Error('OMEMO group chats require a non-anonymous room');
     }
-    const next = new Map();
-    for (const result of lists) {
-      for (const jid of result.jids) next.set(jid, result.affiliation);
-    }
-    room.affiliates = next;
+    room.affiliates = roomReaders(room, lists);
     room.affiliatesReady = true;
     room.omemoRoomVerified = true;
     room.omemoRoomError = '';
@@ -1524,15 +1833,140 @@ async function refreshRoomAffiliations(room, { refreshUi = true } = {}) {
 
 async function leaveSelectedRoom() {
   const room = state.rooms.get(state.selected);
-  if (!room) return;
-  $('#room-actions-dialog').close();
-  if (room.joined) state.xmpp.leaveRoom(room.jid, room.nick);
-  state.rooms.delete(room.jid);
-  persistRooms();
-  state.selected = null;
-  $('#active-conversation').classList.add('hidden');
-  $('#empty-state').classList.remove('hidden');
-  renderConversations();
+  if (!room || !confirm(translate('退出这个群聊？你的其他设备也会一起退出。'))) return;
+  await forgetRoom(room);
+}
+
+async function destroySelectedRoom() {
+  const room = state.rooms.get(state.selected);
+  if (!room || !confirm(translate('为所有成员解散这个群聊？此操作无法撤销。'))) return;
+  showMessage($('#room-actions-error'), '');
+  try {
+    await state.xmpp.destroyRoom(room.jid);
+  } catch (error) {
+    showMessage($('#room-actions-error'), humanError(error));
+    return;
+  }
+  room.joined = false;
+  await forgetRoom(room);
+}
+
+async function forgetRoom(room) {
+  const { bookmarks, xmpp } = state;
+  dropRoom(room.jid);
+  for (const record of [...state.encryptedOutbox.values()]) {
+    if (record.type === 'groupchat' && record.to === room.jid) state.encryptedOutbox.delete(record.id);
+  }
+  try {
+    await persistEncryptedOutbox();
+    if (bookmarks?.delete(room.jid)) await xmpp.retractPep(NS.BOOKMARKS, room.jid);
+  } catch (error) {
+    if (error.condition !== 'item-not-found') toast(humanError(error), { type: 'error' });
+  }
+}
+
+// --- Contact requests and group invitations ---------------------------------
+
+function addRequest(request) {
+  const key = `${request.kind}:${request.jid}`;
+  if (!state.requests.has(key) && state.requests.size >= MAX_REQUESTS) return;
+  state.requests.set(key, request);
+  if (request.kind === 'group') state.history?.keepInvitation(request.invitation);
+  renderRequests();
+}
+
+function dropRequest(kind, jid) {
+  if (kind === 'group') state.history?.dropInvitation(jid);
+  if (state.requests.delete(`${kind}:${jid}`)) renderRequests();
+}
+
+function receiveContactRequest(jid) {
+  const contact = state.contacts.get(jid);
+  // This user asked first, so the answer is known.
+  if (contact?.ask === 'subscribe' || ['to', 'both'].includes(contact?.subscription)) {
+    state.xmpp.approveSubscription(jid);
+    return;
+  }
+  addRequest({ kind: 'contact', jid });
+}
+
+function receiveInvitation(invitation) {
+  const { jid, from, password } = invitation;
+  if (from === state.account || state.blocked.has(from) || state.blocked.has(jid)) return;
+  const room = state.rooms.get(jid);
+  if (!room) {
+    addRequest({ kind: 'group', jid, invitation });
+  } else if (!room.joined && room.joinState === 'error') {
+    room.password ||= password;
+    requestRoomJoin(room, { automatic: true });
+  }
+}
+
+async function acceptRequest({ kind, jid, invitation }) {
+  if (kind === 'contact') {
+    await state.xmpp.setRosterItem(jid, state.contacts.get(jid)?.name || '');
+    state.xmpp.approveSubscription(jid);
+    state.xmpp.subscribe(jid);
+    Object.assign(ensureContact(jid), { subscription: 'from', ask: 'subscribe', transient: false });
+    dropRequest(kind, jid);
+    renderConversations();
+    toast('联系人请求已接受');
+    return;
+  }
+  const room = state.rooms.get(jid) || addRoom(jid, { password: invitation.password });
+  dropRequest(kind, jid);
+  await selectConversation(jid);
+  if (!room.joined && room.joinState !== 'joining') await requestRoomJoin(room);
+}
+
+function declineRequest({ kind, jid, invitation }) {
+  if (kind === 'contact') state.xmpp.declineSubscription(jid);
+  else if (invitation.mediated && invitation.from) state.xmpp.declineRoomInvitation(jid, invitation.from);
+  dropRequest(kind, jid);
+}
+
+function renderRequests() {
+  $('#request-list').replaceChildren(...[...state.requests.values()].map((request) => {
+    const { kind, jid, invitation } = request;
+    const card = document.createElement('section');
+    card.className = 'request-card';
+    card.dataset.kind = kind;
+    card.dataset.jid = jid;
+    const text = document.createElement('p');
+    text.textContent = kind === 'contact' ? `${jid} 希望添加你为联系人`
+      : invitation.from ? `${invitation.from} 邀请你加入群聊 ${jid}` : `你被邀请加入群聊 ${jid}`;
+    card.append(text);
+    if (invitation?.reason) {
+      const reason = document.createElement('p');
+      reason.className = 'muted';
+      reason.dataset.userContent = '';
+      reason.textContent = invitation.reason;
+      card.append(reason);
+    }
+    const actions = document.createElement('div');
+    actions.className = 'request-actions';
+    for (const [label, className, answer] of [
+      ['接受', 'primary-button', acceptRequest],
+      ['拒绝', 'secondary-button', declineRequest],
+    ]) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = className;
+      button.textContent = label;
+      button.addEventListener('click', async () => {
+        for (const other of actions.children) other.disabled = true;
+        try {
+          await answer(request);
+        } catch (error) {
+          for (const other of actions.children) other.disabled = false;
+          toast(humanError(error), { type: 'error' });
+        }
+      });
+      actions.append(button);
+    }
+    card.append(actions);
+    return card;
+  }));
 }
 
 async function removeSelectedContact() {
@@ -1868,7 +2302,7 @@ function renderConversations() {
       preview.append(lock);
     }
     const previewText = document.createElement('span');
-    previewText.textContent = message?.body || (contact.kind === 'group' ? translate(`群聊 · ${contact.members.size} 人在线`) : contact.ask ? translate('联系人请求已发送') : contact.jid);
+    previewText.textContent = message?.body || (contact.kind === 'group' ? (contact.joinState === 'error' ? translate('无法加入群聊') : translate(`群聊 · ${contact.members.size} 人在线`)) : contact.ask ? translate('联系人请求已发送') : contact.jid);
     preview.append(previewText);
     main.append(line, preview);
     button.append(avatar, main);
@@ -1928,9 +2362,9 @@ function updatePeerPresence() {
       retry.dataset.roomJoinRetry = '';
       retry.textContent = '重试加入';
       retry.addEventListener('click', () => requestRoomJoin(room));
-      status.append(dot, `Unable to join: ${room.joinError || 'XMPP request failed'} `, retry);
+      status.append(dot, `无法加入：${room.joinError}`, retry);
     } else {
-      const pending = room.joinState === 'configuring' ? 'Configuring new room' : 'Joining group chat';
+      const pending = room.joinState === 'configuring' ? '正在创建群聊' : '正在加入群聊';
       status.append(dot, room.joined ? `${room.members.size} 人在线` : pending);
     }
     return;
@@ -1951,6 +2385,13 @@ function processPresence(presence) {
   const room = state.rooms.get(presence.bareFrom);
   if (room) {
     if (presence.type === 'error') {
+      // Another client of this account can already use the nickname.
+      if (presence.error?.condition === 'conflict' && !room.joined && room.nickAttempt < MAX_NICK_ATTEMPTS) {
+        room.nickAttempt += 1;
+        room.nick = nextNick(room.wantedNick, room.nickAttempt);
+        enterRoom(room);
+        return;
+      }
       failRoomJoin(room, presence.error || new Error('XMPP room join failed'));
       return;
     }
@@ -1971,8 +2412,8 @@ function processPresence(presence) {
     }
     if (presence.statusCodes.includes('110')) {
       if (presence.type === 'unavailable') {
-        room.joined = false;
-        room.joinState = 'idle';
+        // 303 announces a new nickname; the next presence carries it.
+        if (!presence.statusCodes.includes('303')) endRoomVisit(room, presence);
       } else {
         finishRoomJoin(room, presence).catch((error) => failRoomJoin(room, error));
       }
@@ -1987,21 +2428,7 @@ function processPresence(presence) {
   }
   if (!presence.bareFrom || presence.bareFrom === state.account) return;
   if (presence.type === 'subscribe') {
-    ensureContact(presence.bareFrom);
-    toast(`${presence.bareFrom} 希望添加你为联系人`, {
-      action: {
-        label: '接受',
-        run: async () => {
-          await state.xmpp.setRosterItem(presence.bareFrom);
-          state.xmpp.approveSubscription(presence.bareFrom);
-          state.xmpp.subscribe(presence.bareFrom);
-          const contact = ensureContact(presence.bareFrom);
-          Object.assign(contact, { subscription: 'from', ask: 'subscribe', transient: false });
-          renderConversations();
-          toast('联系人请求已接受');
-        },
-      },
-    });
+    receiveContactRequest(presence.bareFrom);
     return;
   }
   if (['subscribed', 'unsubscribe', 'unsubscribed'].includes(presence.type)) return;
@@ -2052,19 +2479,24 @@ function queueMessage(detail) {
   }
   const lanes = state.messageLanes;
   const lane = messageLane(detail.element);
-  if (!detail.archived) state.newestArchiveId = archiveStamp(detail.element, state.account) || state.newestArchiveId;
+  const room = detail.element.getAttribute('type') === 'groupchat' ? state.rooms.get(lane) : null;
+  const archive = room?.archive || state.archive;
+  if (!detail.archived) archive.newest = archiveStamp(detail.element, room?.jid || state.account) || archive.newest;
   const next = (lanes.get(lane) || Promise.resolve())
     .then(() => processMessage(detail, lanes))
     .catch((error) => console.error('Failed to process a message', error))
     .finally(() => {
       if (lanes.get(lane) === next) lanes.delete(lane);
-      if (!lanes.size && lanes === state.messageLanes && state.archiveSynced) moveArchiveCursor(state.newestArchiveId);
+      if (lanes !== state.messageLanes) return;
+      if (!lanes.size && state.archive.synced) moveArchiveCursor(state.archive, state.archive.newest);
+      if (room && !lanes.has(lane) && archive.synced) moveArchiveCursor(archive, archive.newest);
     });
   lanes.set(lane, next);
 }
 
-async function messageLanesIdle(lanes = state.messageLanes) {
-  while (lanes.size) await Promise.all(lanes.values());
+// Waits for one conversation, or for all of them.
+async function messageLanesIdle(lanes, lane = null) {
+  while (lane ? lanes.has(lane) : lanes.size) await (lane ? lanes.get(lane) : Promise.all(lanes.values()));
 }
 
 // The id under which `archive` stored a message it delivered live.
@@ -2075,10 +2507,18 @@ function archiveStamp(element, archive) {
   return id && id.length <= 256 ? id : null;
 }
 
-function moveArchiveCursor(archiveId) {
+// How far this browser has read an archive: the one of the account or the one
+// of a room. `cursor` is the newest entry before which nothing is missing.
+function archiveFollower(room = null, cursor = null) {
+  return { room, cursor: cursor || null, run: null, synced: false, newest: null };
+}
+
+function moveArchiveCursor(archive, archiveId) {
   if (!archiveId) return;
-  state.archiveCursor = archiveId;
-  if (state.history?.writable()) state.history.cursor = archiveId;
+  archive.cursor = archiveId;
+  if (!state.history?.writable()) return;
+  if (archive.room) state.history.updatePeer(archive.room, { kind: 'group', cursor: archiveId });
+  else state.history.cursor = archiveId;
 }
 
 async function startMessageProcessing() {
@@ -2097,7 +2537,11 @@ async function openMessageHistory() {
   try {
     await history.open();
     if (state.history !== history) return;
-    state.archiveCursor = history.cursor;
+    state.archive.cursor = history.cursor;
+    for (const value of history.invitations()) {
+      const invitation = storedInvitation(value);
+      if (invitation) state.requests.set(`group:${invitation.jid}`, { kind: 'group', jid: invitation.jid, invitation });
+    }
     await Promise.all(history.peers().map(async ([jid, { kind, unread }]) => {
       if (kind !== 'chat') return;
       const newest = await history.page(jid, { limit: 1 });
@@ -2134,7 +2578,9 @@ async function toggleMessageHistory(event) {
     await history.setEnabled(enabled);
     if (!enabled || lanes !== state.messageLanes) return;
     // What is on screen belongs to the history from now on.
-    if (state.archiveSynced) moveArchiveCursor(state.archiveCursor);
+    for (const archive of [state.archive, ...[...state.rooms.values()].map((room) => room.archive)]) {
+      if (archive.synced) moveArchiveCursor(archive, archive.cursor);
+    }
     for (const [peer, messages] of state.messages) {
       for (const message of messages) if (!message.subject) await storeMessage(history, peer, message);
       if (messages.length && history.writable()) history.updatePeer(peer, { kind: state.rooms.has(peer) ? 'group' : 'chat' });
@@ -2163,10 +2609,9 @@ function closeMessageSession() {
   state.messages.clear();
   messageRows.clear();
   state.hydratedPeers.clear();
-  state.archiveCursor = null;
-  state.archiveSync = null;
-  state.archiveSynced = false;
-  state.newestArchiveId = null;
+  state.archive = archiveFollower();
+  state.requests.clear();
+  state.bookmarks = null;
   state.olderMessages.clear();
   state.unreadablePeers.clear();
   state.resyncRequired = false;
@@ -2176,47 +2621,49 @@ function closeMessageSession() {
   return messageLanesIdle(lanes).then(() => history?.close());
 }
 
-// Reads what reached the account archive since this browser last looked, so
-// that nothing is missed between two sessions.
-async function syncArchive() {
+// Reads what reached an archive since this browser last looked, so that
+// nothing is missed between two sessions.
+async function syncArchive(archive) {
   const { xmpp, messageLanes: lanes } = state;
   const run = Symbol('archive sync');
-  state.archiveSync = run;
-  state.archiveSynced = false;
-  const current = () => state.archiveSync === run && state.xmpp === xmpp;
+  archive.run = run;
+  archive.synced = false;
+  const current = () => archive.run === run && state.xmpp === xmpp && state.messageLanes === lanes;
   const readPage = async (options) => {
-    state.newestArchiveId = null;
-    const page = await xmpp.queryMam(null, options);
-    await messageLanesIdle(lanes);
+    archive.newest = null;
+    const page = await xmpp.queryMam(null, { ...options, room: archive.room });
+    await messageLanesIdle(lanes, archive.room);
     // Messages that could not be processed without a connection are read again.
     if (current() && xmpp.phase !== 'online') throw new Error('XMPP 连接已关闭');
     return page;
   };
   try {
     let page = null;
-    while (state.archiveCursor) {
-      const after = state.archiveCursor;
+    while (archive.cursor) {
+      const after = archive.cursor;
       try {
         page = await readPage({ after, purpose: 'catchup' });
       } catch (error) {
         if (error.condition !== 'item-not-found') throw error;
         // The server no longer keeps that entry.
-        if (current()) state.archiveCursor = null;
+        if (current()) archive.cursor = null;
         page = null;
       }
       if (!current()) return;
       if (!page) break;
-      moveArchiveCursor(page.last);
+      moveArchiveCursor(archive, page.last);
       if (page.complete || !page.last || page.last === after) break;
     }
-    if (!state.archiveCursor) page = await readPage({ purpose: 'first' });
+    if (!archive.cursor) page = await readPage({ purpose: 'first' });
     if (!current()) return;
-    moveArchiveCursor(state.newestArchiveId || page?.last);
-    state.archiveSynced = true;
+    moveArchiveCursor(archive, archive.newest || page?.last);
+    archive.synced = true;
   } catch (error) {
     // Without a connection, the next one starts over.
     if (!current() || xmpp.phase !== 'online') return;
-    toast(`历史记录读取失败：${humanError(error)}`, { type: 'error' });
+    // A room can keep its archive to itself.
+    if (archive.room) console.warn('The archive of a room could not be read', error);
+    else toast(`历史记录读取失败：${humanError(error)}`, { type: 'error' });
   }
 }
 
@@ -2331,6 +2778,12 @@ async function processMessage({
   const groupchat = element.getAttribute('type') === 'groupchat';
   const room = groupchat ? state.rooms.get(from) : null;
   if (groupchat && !room) return;
+  const invitation = groupchat ? null : parseInvitation(element);
+  if (invitation) {
+    // Older ones were answered, here or by another client.
+    if (!archived || purpose === 'catchup') receiveInvitation(invitation);
+    return;
+  }
   // A room message is identified by the archive of the room.
   if (archived && archiveRoom !== (room?.jid || null)) return;
   const senderNick = room && fromFull.includes('/') ? fromFull.slice(fromFull.indexOf('/') + 1) : '';
@@ -2448,7 +2901,7 @@ async function processMessage({
       if (state.xmpp.phase !== 'online') {
         // The connection broke meanwhile. The archive is read again from the
         // same place once it is back.
-        state.archiveSynced = false;
+        (room?.archive || state.archive).synced = false;
         if (archived) return;
       }
       if (historical) {
@@ -2937,6 +3390,8 @@ async function refreshSecurity(refresh) {
   const composer = $('.composer-security');
   const banner = $('#security-banner');
   banner.dataset.securityState = 'checking';
+  const unreadable = $('#security-unreadable');
+  unreadable.textContent = '';
   const securityMode = state.securityModes.get(state.selected);
   if (securityMode === 'blocked-optout') {
     banner.dataset.securityState = 'blocked-optout';
@@ -2957,8 +3412,14 @@ async function refreshSecurity(refresh) {
       throw new Error('有设备尚未验证、身份已变化或公钥包不可用；请先检查设备指纹');
     }
     const usable = devices.filter((device) => device.fingerprint && ['verified', 'tofu'].includes(device.trustState));
-    const peersWithoutTrustedDevices = encryptionPeers().filter(
-      (peer) => !usable.some((device) => device.jid === peer),
+    const peers = encryptionPeers();
+    // One member without any encryption must not silence the whole group.
+    const withoutDevices = state.rooms.has(state.selected)
+      ? peers.filter((peer) => !devices.some((device) => device.jid === peer))
+      : [];
+    if (withoutDevices.length === peers.length) throw new Error('群聊中还没有其他可加密的成员');
+    const peersWithoutTrustedDevices = peers.filter(
+      (peer) => !withoutDevices.includes(peer) && !usable.some((device) => device.jid === peer),
     );
     if (peersWithoutTrustedDevices.length) {
       banner.dataset.securityState = 'no-trusted-recipient';
@@ -2976,6 +3437,7 @@ async function refreshSecurity(refresh) {
       : distrusted
       ? `将向 ${usable.length} 台设备加密；已排除 ${distrusted} 台明确不信任的设备。`
       : `已发现 ${usable.length} 台接收设备；服务器只能保存密文。`;
+    if (withoutDevices.length) unreadable.textContent = `${withoutDevices.length} 位成员没有加密设备，无法阅读此群聊的加密消息。`;
     banner.dataset.securityState = 'ready';
   } catch (error) {
     if (banner.dataset.securityState === 'checking') banner.dataset.securityState = 'unavailable';
@@ -3191,9 +3653,8 @@ async function reconnect() {
       await state.xmpp.getRoster().then(mergeRoster);
       state.blocked = new Set(await state.xmpp.getBlocklist());
       for (const room of state.rooms.values()) {
-        room.joined = false;
+        Object.assign(room, { joined: false, joinState: 'idle', joinAttempt: room.joinAttempt + 1 });
         room.members.clear();
-        requestRoomJoin(room);
       }
       state.resyncRequired = false;
     }
@@ -3202,7 +3663,12 @@ async function reconnect() {
     updateBlockedState();
     setConnection('online', '在线 · OMEMO 已启用');
     state.reconnectAttempts = 0;
-    if (!resumed || !state.archiveSynced) syncArchive();
+    if (!resumed || !state.archive.synced) syncArchive(state.archive);
+    if (!resumed) syncRooms();
+    else for (const room of state.rooms.values()) {
+      if (room.joinState === 'idle') requestRoomJoin(room, { automatic: true });
+      else if (room.joined && !room.archive.synced && room.features.has(NS.MAM)) syncArchive(room.archive);
+    }
   } catch (error) {
     if (ended()) return;
     console.warn('Reconnecting failed', error);
@@ -3626,20 +4092,20 @@ function clearSensitiveSessionUi() {
   clearPasswordAndTransferInputs();
   for (const selector of [
     '#passkey-password', '#passkey-name', '#login-username', '#register-username', '#register-invitation', '#contact-search',
-    '#contact-jid', '#contact-name', '#group-room', '#group-name', '#group-nick',
+    '#contact-jid', '#contact-name', '#group-room', '#group-name', '#group-nick', '#room-invite-jid',
     '#report-description', '#message-input', '#attachment-input', '#avatar-input',
   ]) {
     const element = $(selector);
     if (element) element.value = '';
   }
   for (const selector of [
-    '#message-list', '#fingerprint-list', '#conversation-list', '#room-member-list',
+    '#message-list', '#fingerprint-list', '#conversation-list', '#request-list', '#room-member-list', '#room-invite-contacts',
     '#passkey-list', '#report-message-list', '#report-history-list',
   ]) {
     $(selector)?.replaceChildren();
   }
   for (const selector of [
-    '#self-name', '#peer-name', '#peer-address', '#peer-status', '#room-actions-name',
+    '#self-name', '#peer-name', '#peer-address', '#peer-status', '#room-actions-name', '#room-actions-address',
     '#contact-actions-name', '#security-title', '#security-copy',
   ]) {
     const element = $(selector);

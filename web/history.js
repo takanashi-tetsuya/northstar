@@ -47,12 +47,16 @@ async function createKeys() {
   };
 }
 
+function emptyState() {
+  return { cursor: null, peers: {}, invitations: {} };
+}
+
 export class MessageHistory {
   constructor(account) {
     this.account = account;
     this.enabled = false;
     this.keys = null;
-    this.state = { cursor: null, peers: {} };
+    this.state = emptyState();
     this.stateWrite = null;
     this.stateChanged = false;
     this.closed = false;
@@ -84,6 +88,7 @@ export class MessageHistory {
       this.state = {
         cursor: typeof state.cursor === 'string' ? state.cursor : null,
         peers: state.peers && typeof state.peers === 'object' ? state.peers : {},
+        invitations: state.invitations && typeof state.invitations === 'object' ? state.invitations : {},
       };
     }
     return this;
@@ -222,6 +227,21 @@ export class MessageHistory {
     this.saveState();
   }
 
+  // Group invitations that still wait for an answer. The server delivers each
+  // of them only once.
+  invitations() { return Object.values(this.state.invitations); }
+
+  keepInvitation(invitation) {
+    this.state.invitations[invitation.jid] = invitation;
+    return this.saveState();
+  }
+
+  dropInvitation(jid) {
+    if (!Object.hasOwn(this.state.invitations, jid)) return undefined;
+    delete this.state.invitations[jid];
+    return this.saveState();
+  }
+
   // Changes made while a write is running are written by one more round.
   saveState() {
     this.stateChanged = true;
@@ -259,7 +279,7 @@ export class MessageHistory {
     await this.stateWrite;
     const keys = this.keys;
     this.keys = null;
-    this.state = { cursor: null, peers: {} };
+    this.state = emptyState();
     if (!keys && !this.enabled) return;
     await deleteValue('preferences', this.keysName());
     await deleteValue('preferences', this.stateName());

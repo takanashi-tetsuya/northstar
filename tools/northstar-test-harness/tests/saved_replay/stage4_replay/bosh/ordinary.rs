@@ -42,7 +42,8 @@ async fn actual_selection_of_p_u_keeps_genuine_b_queued_until_teardown() {
     .split();
     let b_before = b_read.live_snapshot();
     let b_joins_before = b_read.publication_joins();
-    let p_open = "<presence><status>";
+    // With its namespace: the edge adds a missing one, which counts as well.
+    let p_open = "<presence xmlns='jabber:client'><status>";
     let p_close = "</status></presence>";
     let padding = 16384usize - 256 - u.stanza.len() - p_open.len() - p_close.len();
     let p = format!("{p_open}{}{p_close}", "x".repeat(padding));

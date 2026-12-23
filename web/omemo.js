@@ -37,14 +37,14 @@ import {
   parseAxolotlMessage,
 } from './omemo-axolotl.js';
 import { decryptRatchetMessage, repairSessionRecord } from './omemo-sessions.js';
-import { deleteValue, getValue, setValue } from './storage.js?v=20261223-2';
-import { NS, bareJid, child, descendant, xmlEscape } from './xmpp.js?v=20261223-2';
+import { deleteValue, getValue, setValue } from './storage.js?v=20261223-3';
+import { NS, bareJid, child, descendant, xmlEscape } from './xmpp.js?v=20261223-3';
 import {
   omemoConsumerCommitmentHex,
   omemoReplacementJournalMatches,
   validateOmemoTransferSecret,
 } from './omemo-recovery.mjs';
-import { validateTransferredOmemoState } from './omemo-state-validation.mjs?v=20261223-2';
+import { validateTransferredOmemoState } from './omemo-state-validation.mjs?v=20261223-3';
 import {
   createOmemoTransferPackageInWorker,
   openOmemoTransferPackageInWorker,
@@ -1069,6 +1069,10 @@ async function decryptEnvelope(keyAndTag, payload, {
     receiptReceivedId,
     chatState: chatStates[0]?.localName || null,
   } : bodyText;
+}
+
+function awaitingDecision(message) {
+  return Object.assign(new Error(message), { awaitsDecision: true });
 }
 
 function peerError(peer, reason, group) {
@@ -2580,15 +2584,15 @@ export class OmemoManager {
           continue;
         }
         if (identity.trustState === 'changed') {
-          throw new Error(`设备 ${descriptor.id} 的身份密钥已变化；请先核对并明确处理新指纹`);
+          throw awaitingDecision(`设备 ${descriptor.id} 的身份密钥已变化；请先核对并明确处理新指纹`);
         }
         if (!['verified', 'tofu'].includes(identity.trustState)) {
-          throw new Error(`设备 ${descriptor.jid}#${descriptor.id} 尚未作出信任决定；发送已暂停`);
+          throw awaitingDecision(`设备 ${descriptor.jid}#${descriptor.id} 尚未作出信任决定；发送已暂停`);
         }
         if (establishSessions) await this.ensureSession(bundle);
         bundles.push(bundle);
       } catch (error) {
-        failures.push({ ...descriptor, error: error.message });
+        failures.push({ ...descriptor, error: error.message, awaitsDecision: error.awaitsDecision === true });
       }
     }
     for (const peer of peers) {
@@ -2600,6 +2604,9 @@ export class OmemoManager {
       throw peerError(peer, reason, group);
     }
     if (failures.length) {
+      // The user can settle this one; a missing key only the other side can.
+      const undecided = failures.find(({ awaitsDecision }) => awaitsDecision);
+      if (undecided) throw new Error(undecided.error);
       const failed = failures.map(({ jid, id }) => `${jid}#${id}`).join(', ');
       throw new Error(`设备列表与公钥包不一致，已停止发送以避免遗漏设备：${failed}`);
     }

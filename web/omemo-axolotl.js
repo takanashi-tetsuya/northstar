@@ -18,7 +18,7 @@ import {
   canonicalBase64,
   parseUint32,
 } from './omemo-encoding.js';
-import { NS, child } from './xmpp.js?v=20261223-2';
+import { NS, child } from './xmpp.js?v=20261223-3';
 
 const KEY_BYTES = 16;
 const TAG_BYTES = 16;

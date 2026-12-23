@@ -1,4 +1,4 @@
-import { currentLocale, initializeI18n, translate } from './i18n.js?v=20261223-2';
+import { currentLocale, initializeI18n, translate } from './i18n.js?v=20261223-3';
 
 initializeI18n();
 

@@ -24,6 +24,21 @@ function exactKeys(value, allowed, required, label) {
   }
 }
 
+function sameContent(left, right) {
+  if (left === right) return true;
+  if (!left || !right || typeof left !== 'object' || typeof right !== 'object'
+    || Array.isArray(left) !== Array.isArray(right)) return false;
+  const keys = Object.keys(left);
+  return keys.length === Object.keys(right).length
+    && keys.every((key) => Object.hasOwn(right, key) && sameContent(left[key], right[key]));
+}
+
+// The library writes a session that it has just built with its keys in another
+// order than a session that it has read before. Both are the same session.
+function sameJson(left, right) {
+  return left === right || sameContent(JSON.parse(left), JSON.parse(right));
+}
+
 function integer(value, minimum, maximum, label) {
   if (!Number.isSafeInteger(value) || value < minimum || value > maximum) {
     throw new Error(`${label} is invalid`);
@@ -213,7 +228,7 @@ function validateKeys(state, profile, deserializeSession) {
     try { decoded = deserializeSession(serialized); } catch {
       throw new Error('Transferred OMEMO session cannot be decoded');
     }
-    if (!decoded || decoded.canonical !== serialized) {
+    if (!decoded || !sameJson(decoded.canonical, serialized)) {
       throw new Error('Transferred OMEMO session is not canonical');
     }
     if (!Array.isArray(decoded.ratchets) || !decoded.ratchets.length || decoded.ratchets.length > 40) {

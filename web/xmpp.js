@@ -2,6 +2,7 @@ export const NS = Object.freeze({
   CLIENT: 'jabber:client',
   STANZAS: 'urn:ietf:params:xml:ns:xmpp-stanzas',
   PING: 'urn:xmpp:ping',
+  STREAM_LIMITS: 'urn:xmpp:stream-limits:0',
   FRAMING: 'urn:ietf:params:xml:ns:xmpp-framing',
   SASL2: 'urn:xmpp:sasl:2',
   BIND2: 'urn:xmpp:bind:0',
@@ -286,6 +287,12 @@ function xmppError(iq) {
   return result;
 }
 
+// What a server allows that does not say it, and how often this client looks.
+// A browser runs the timers of a hidden page once a minute only.
+const DEFAULT_IDLE_SECONDS = 300;
+const KEEPALIVE_CHECK_MS = 30_000;
+const PROBE_TIMEOUT_MS = 15_000;
+
 export class XmppClient extends EventTarget {
   constructor({ domain, websocketUrl }) {
     super();
@@ -313,6 +320,11 @@ export class XmppClient extends EventTarget {
     this.lastConnectResumed = false;
     this.connectPromise = null;
     this.intentionalClose = false;
+    this.idleSeconds = DEFAULT_IDLE_SECONDS;
+    this.lastSentAt = 0;
+    this.keepaliveTimer = null;
+    this.probing = null;
+    this.answerProbe = null;
   }
 
   emit(type, detail = {}) {
@@ -372,6 +384,7 @@ export class XmppClient extends EventTarget {
       const current = (handler) => (event) => { if (this.socket === socket) handler(event); };
       socket.addEventListener('open', current(() => this.openStream()));
       socket.addEventListener('message', current((event) => {
+        this.answerProbe?.(true);
         if (this.phase !== 'closed') this.receive(String(event.data));
       }));
       socket.addEventListener('error', current(() => this.failConnect(new Error('无法连接 XMPP WebSocket'))));
@@ -395,6 +408,7 @@ export class XmppClient extends EventTarget {
       throw new Error('XMPP 未确认发送队列已达安全上限');
     }
     this.socket.send(xml);
+    this.lastSentAt = Date.now();
     if (smCounted) {
       this.smOutbound = (this.smOutbound + 1) >>> 0;
       const match = xml.match(/^<(iq|message|presence)\b[^>]*\sid=['"]([^'"]+)['"]/);
@@ -522,6 +536,9 @@ export class XmppClient extends EventTarget {
       return;
     }
     if (this.phase === 'sasl2-complete') {
+      const limits = child(features, 'limits', NS.STREAM_LIMITS);
+      const idle = limits && child(limits, 'idle-seconds', NS.STREAM_LIMITS)?.textContent.trim();
+      this.idleSeconds = /^[1-9][0-9]{0,8}$/.test(idle || '') ? Number(idle) : DEFAULT_IDLE_SECONDS;
       this.finishSasl2Session();
     }
   }
@@ -783,6 +800,7 @@ export class XmppClient extends EventTarget {
     if (!this.lastConnectResumed) {
       this.sendRaw(`<presence xmlns='${NS.CLIENT}'><show>chat</show></presence>`);
     }
+    this.startKeepalive();
     this.resolveConnect?.(this.jid);
     this.resolveConnect = null;
     this.rejectConnect = null;
@@ -791,6 +809,54 @@ export class XmppClient extends EventTarget {
       bareJid: bareJid(this.jid),
       resumed: this.lastConnectResumed,
     });
+  }
+
+  // XEP-0478: the server ends a stream on which it hears nothing for the
+  // announced time, and somebody who only reads sends nothing.
+  startKeepalive() {
+    this.stopKeepalive();
+    const quiet = (this.idleSeconds * 1000) / 3;
+    this.keepaliveTimer = setInterval(() => {
+      if (Date.now() - this.lastSentAt >= quiet) this.keepAlive();
+    }, Math.min(KEEPALIVE_CHECK_MS, quiet));
+  }
+
+  stopKeepalive() {
+    clearInterval(this.keepaliveTimer);
+    this.keepaliveTimer = null;
+    this.answerProbe?.(false);
+  }
+
+  /**
+   * Asks the server for a sign of life and resolves to whether one arrived. A
+   * connection can die without any event, for example while a laptop sleeps.
+   */
+  probe(timeout = PROBE_TIMEOUT_MS) {
+    if (this.phase !== 'online') return Promise.resolve(false);
+    this.probing ||= new Promise((resolve) => {
+      const timer = setTimeout(() => this.answerProbe?.(false), timeout);
+      this.answerProbe = (alive) => {
+        clearTimeout(timer);
+        this.probing = null;
+        this.answerProbe = null;
+        resolve(alive);
+      };
+      try {
+        this.sendRaw(this.smEnabled ? `<r xmlns='${NS.SM}'/>`
+          : `<iq xmlns='${NS.CLIENT}' type='get' id='${randomId('ping')}'><ping xmlns='${NS.PING}'/></iq>`);
+      } catch {
+        setTimeout(() => this.answerProbe?.(false));
+      }
+    });
+    return this.probing;
+  }
+
+  /** Keeps a working stream open and gives up on a dead one. */
+  async keepAlive(timeout) {
+    const { socket } = this;
+    if (await this.probe(timeout)) return true;
+    if (this.phase === 'online' && this.socket === socket) this.abandonStream();
+    return false;
   }
 
   handleStreamAck(value) {
@@ -1068,6 +1134,7 @@ export class XmppClient extends EventTarget {
     // stream, so a failed reconnect keeps it for the next attempt.
     const canResume = !this.intentionalClose && Boolean(this.smResumeId && this.jid);
     this.phase = 'closed';
+    this.stopKeepalive();
     this.clearAuthenticationSecret();
     if (!canResume) this.dropPreviousStream(new Error('XMPP 连接已关闭'));
     this.smEnabled = false;

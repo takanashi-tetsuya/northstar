@@ -1,6 +1,6 @@
 import { passkeysAvailable, createPasskey, authenticatePasskey } from './passkeys.js';
-import { XmppClient, NS, bareJid, child, contactJid, localpart, randomId, xmlEscape } from './xmpp.js?v=20261223-2';
-import { deleteValue, getValue, setValue } from './storage.js?v=20261223-2';
+import { XmppClient, NS, bareJid, child, contactJid, localpart, randomId, xmlEscape } from './xmpp.js?v=20261223-3';
+import { deleteValue, getValue, setValue } from './storage.js?v=20261223-3';
 import { MessageHistory, eraseMessageHistory, sameMessage } from './history.js';
 import {
   bookmarkPayload,
@@ -15,7 +15,7 @@ import {
   storedInvitation,
   validNick,
 } from './rooms.js';
-import { currentLocale, initializeI18n, translate, hasTranslation } from './i18n.js?v=20261223-2';
+import { currentLocale, initializeI18n, translate, hasTranslation } from './i18n.js?v=20261223-3';
 import { acquireProof, httpPowIntent, xmppPowIntent } from './pow.js?v=20260829-1';
 import {
   AckSettlementWindow,
@@ -45,7 +45,7 @@ const {
   isOmemoMessage,
   buildEncryptedFileContent,
   validateEncryptedAttachmentUrl,
-} = await import('./omemo.js?v=20261223-2');
+} = await import('./omemo.js?v=20261223-3');
 
 const $ = (selector) => document.querySelector(selector);
 const MAX_REQUESTS = 50;
@@ -845,7 +845,8 @@ function bindInterface() {
   $('#report-history-list').addEventListener('click', handleAppealClick);
   $('#toggle-block-button').addEventListener('click', toggleSelectedBlock);
   $('#remove-contact-button').addEventListener('click', removeSelectedContact);
-  window.addEventListener('online', () => maybeReconnect());
+  window.addEventListener('online', checkConnection);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) checkConnection(); });
   window.addEventListener('offline', () => setConnection('offline', '网络已断开'));
   window.addEventListener('pagehide', handlePageHide);
   window.addEventListener('pageshow', handlePageShow);
@@ -3697,6 +3698,20 @@ function scheduleReconnect() {
     state.reconnectTimer = null;
     maybeReconnect();
   }, delay);
+}
+
+// After a change of the network or a sleep, the connection may be dead although
+// nobody said so. A dead one ends here and is then replaced like any other.
+async function checkConnection() {
+  const { xmpp } = state;
+  if (xmpp?.phase !== 'online') {
+    maybeReconnect();
+    return;
+  }
+  const alive = await xmpp.keepAlive();
+  if (alive && xmpp === state.xmpp && !state.reconnecting && state.omemo?.ready && navigator.onLine) {
+    setConnection('online', '在线 · OMEMO 已启用');
+  }
 }
 
 // One attempt at a time; whoever asks meanwhile waits for the running one.

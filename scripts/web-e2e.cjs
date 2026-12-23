@@ -566,7 +566,7 @@ async function main() {
       'OMEMO private state was not sealed with a non-exportable browser key',
     );
     const strictOmemoParser = await alicePage.evaluate(async () => {
-      const { OmemoManager, cryptoUtilities, buildEncryptedFileContent } = await import('/omemo.js?v=20261223-2');
+      const { OmemoManager, cryptoUtilities, buildEncryptedFileContent } = await import('/omemo.js?v=20261223-3');
       const documentFor = (xml) => new DOMParser().parseFromString(xml, 'application/xml');
       const valid = cryptoUtilities.parseDeviceList(
         documentFor("<devices xmlns='urn:xmpp:omemo:2'><device id='1' label='Phone' labelsig='ignored-until-verified'/><device id='2'/></devices>").documentElement,

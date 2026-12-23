@@ -156,7 +156,7 @@ class MockXmlElement {
   }
 }
 
-function parseMockXml(xml) {
+function parseMockXml(xml, inherited = null) {
   xml = xml.trim();
   const tagStart = xml.indexOf('<');
   if (tagStart === -1) return new MockXmlElement('text', null, {}, xml, []);
@@ -171,7 +171,7 @@ function parseMockXml(xml) {
   const localName = rawTag.includes(':') ? rawTag.split(':')[1] : rawTag;
 
   const attributes = {};
-  let namespaceURI = null;
+  let namespaceURI = rawTag.includes(':') ? null : inherited;
   const attrRegex = /([A-Za-z0-9_:-]+)=(?:'([^']*)'|"([^"]*)")/g;
   let match;
   while ((match = attrRegex.exec(attrStr)) !== null) {
@@ -210,7 +210,7 @@ function parseMockXml(xml) {
       }
     }
     if (endIdx > 0) {
-      children.push(parseMockXml(remaining.slice(0, endIdx)));
+      children.push(parseMockXml(remaining.slice(0, endIdx), namespaceURI));
       remaining = remaining.slice(endIdx).trim();
     } else {
       break;
@@ -374,7 +374,7 @@ function toBase64(bytes) {
 
   await new Promise((resolve) => setTimeout(resolve, 20));
   // Server sends post-auth features
-  ws.serverPush(`<stream:features xmlns:stream='http://etherx.jabber.org/streams'/>`);
+  ws.serverPush(`<stream:features xmlns:stream='http://etherx.jabber.org/streams'><limits xmlns='urn:xmpp:stream-limits:0'><max-bytes>1048576</max-bytes><idle-seconds>120</idle-seconds></limits></stream:features>`);
 
   const jid = await connectPromise;
   assert.equal(jid, 'alice@example.com/Northstar-Web');
@@ -386,8 +386,23 @@ function toBase64(bytes) {
   assert.equal(client.smEnabled, true);
   assert.equal(client.canReconnect(), false, 'canReconnect is false while online');
 
+  // Somebody who only reads must not run into the idle limit of the server.
+  assert.equal(client.idleSeconds, 120, 'the announced idle limit is not used');
+  assert.ok(client.keepaliveTimer, 'nothing keeps a quiet stream open');
+  const asked = ws.sent.length;
+  const answered = client.keepAlive(1000);
+  assert.deepEqual(ws.sent.slice(asked), [`<r xmlns='${NS.SM}'/>`]);
+  ws.serverPush(`<a xmlns='${NS.SM}' h='1'/>`);
+  assert.equal(await answered, true);
+  assert.equal(client.phase, 'online');
+  let disconnected = 0;
+  client.addEventListener('disconnected', () => { disconnected += 1; });
+  assert.equal(await client.keepAlive(20), false, 'a dead connection was taken for a working one');
+  assert.equal(disconnected, 1);
+  assert.equal(client.keepaliveTimer, null);
+  assert.equal(client.probing, null);
+
   // Verify disconnect cleans up
-  client.closed();
   assert.equal(client.phase, 'closed');
   assert.equal(client.canReconnect(), true, 'canReconnect is true after normal disconnect');
   assert.equal(client.canResume(), true, 'canResume is true after normal disconnect');
@@ -1590,5 +1605,8 @@ function toBase64(bytes) {
     assert.throws(() => client.installFastCredential(id, value));
   }
 }
+
+// A client that is still online keeps its stream open, and Node.js with it.
+for (const socket of MockWebSocket.instances) socket.close();
 
 console.log('Web authentication security and unit tests passed successfully');

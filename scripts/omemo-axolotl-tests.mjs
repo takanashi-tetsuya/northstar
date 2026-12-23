@@ -8,7 +8,9 @@ process.setMaxListeners(0);
 globalThis.require = createRequire(import.meta.url);
 globalThis.__WASM_BASE__ = `${fileURLToPath(new URL('../web/crypto/', import.meta.url))}/`;
 globalThis.fetch = undefined;
-globalThis.DOMParser = class DOMParser {};
+globalThis.DOMParser = class DOMParser {
+  parseFromString(xml) { return { documentElement: parseXml(xml), querySelector: () => null }; }
+};
 globalThis.Node = { TEXT_NODE: 3 };
 globalThis.location = new URL('https://example.test/client.html');
 
@@ -332,10 +334,30 @@ const BOB = 'bob@example.test';
   await alice.setDeviceTrust(BOB, 201, changed.identityKey, 'verified', changed);
   assert.equal((await alice.inspectDevices(BOB, true))[0].trustState, 'verified');
   await nativeClient(pep, BOB, 203);
-  await assert.rejects(alice.encrypt(BOB, 'x'), /尚未作出信任决定|设备列表与公钥包不一致/);
+  await assert.rejects(alice.encrypt(BOB, 'x'), /203 尚未作出信任决定/);
   await webClient(pep, BOB, 204);
   assert.equal((await alice.inspectDevices(BOB, true)).find(({ id }) => id === 204).trustState, 'untrusted',
     'a verified device of the older version does not make the account strict');
+}
+
+{
+  // Somebody reads a first message, does not answer and signs in again.
+  const pep = new PepService();
+  const reader = await webClient(pep, ALICE, 101);
+  const web = await webClient(pep, BOB, 201);
+  assert.equal((await reader.decrypt(stanza((await web.encrypt(ALICE, 'first')).xml), BOB)).body, 'first');
+  const CAROL = 'carol@example.test';
+  const native = await nativeClient(pep, CAROL, 301);
+  assert.equal((await reader.decrypt(stanza(await native.encrypt(ALICE, 101, 'first')), CAROL)).body, 'first');
+  const stored = JSON.parse(JSON.stringify(reader.state));
+  assert.equal(Object.keys(stored.sessions).length, 1);
+  assert.equal(Object.keys(stored.axolotl.sessions).length, 1);
+  cryptoUtilities.validatePersistedOmemoState(stored);
+  const [address] = Object.keys(stored.sessions);
+  const foreign = JSON.parse(stored.sessions[address]);
+  foreign.unknown = 1;
+  stored.sessions[address] = JSON.stringify(foreign);
+  assert.throws(() => cryptoUtilities.validatePersistedOmemoState(stored), /not canonical/);
 }
 
 {

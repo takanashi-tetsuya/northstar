@@ -153,9 +153,13 @@ recipients must handle possible duplicates.
 ## End-to-end confidentiality
 
 The browser implements OMEMO 2 device/bundle publication, X3DH, Double Ratchet,
-explicit trust/TOFU, multi-device repair/retirement, direct/group encryption,
-Stanza Content Encryption and encrypted file sources. Private identity/session
-material remains in browser storage; the server stores only public PEP material
+trust on first use, multi-device repair/retirement, direct/group encryption,
+Stanza Content Encryption and encrypted file sources. The first key of a device
+is accepted automatically; a changed key blocks, and a contact with one verified
+device needs confirmation for every further one. Devices that announce only
+OMEMO 0.3 are addressed in that version, which authenticates neither the sender
+nor the room or time inside the message. Private identity/session material and
+the sealed local message history remain in browser storage; the server stores only public PEP material
 and encrypted envelopes. Encrypted upload bytes are AES-GCM ciphertext and the
 key/IV/name/type metadata travels inside OMEMO/SCE.
 

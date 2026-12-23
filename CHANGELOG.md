@@ -6,6 +6,64 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
 
 ## Unreleased
 
+- Web client: keep conversations across reloads and new sign-ins. Decrypted
+  messages are stored in the browser, sealed with keys of the same browser
+  profile. They stay after signing out; **Remove this device and erase
+  local encryption keys**, a remote retirement of the device and the switch
+  **Keep message history in this browser** erase them. Earlier versions stored
+  no decrypted text.
+- Web client: accept the first key of a contact's device automatically, so
+  that new users can talk before they compare fingerprints. This is less
+  strict than before: a server that lies about the first key is not noticed
+  until the fingerprints are compared. Changed keys still block, and once one
+  device of a contact is verified, every new device of that contact needs
+  confirmation.
+- Web client: exchange OMEMO messages with applications that only implement
+  the older version 0.3 (`eu.siacs.conversations.axolotl`), such as Gajim
+  2.6.0. Each device is addressed in the newest version it announces.
+- Web client: add group invitations, a member list, removal of members and
+  account bookmarks. Groups created there are private rooms in which every
+  member can write.
+- Web client: open the encryption keys again after a first message was read but
+  not answered. 0.2.0 refused them at the next sign-in with "Transferred OMEMO
+  session is not canonical", and that browser could not sign in any more. The
+  stored keys are intact and work again after the upgrade.
+- Web client: stay connected while nobody types. The server ends a stream on
+  which it hears nothing for `C2S_IDLE_TIMEOUT_SECONDS`, so a quiet page lost
+  its connection and its groups every five minutes. A connection that died
+  silently, for example during a sleep, is noticed and replaced.
+- Web client: ask for a decision when a verified contact uses a new device,
+  instead of reporting missing keys.
+- Web client: change the password in the settings, localize dates and the
+  remaining texts, fetch the newest messages missed while away, and reconnect
+  with increasing delays instead of signing out after one failure.
+- Send the web files with `Cache-Control: no-cache`, and confirm a browser's
+  copy only when it carries the time of the installed file. A browser that kept
+  files of 0.2.0 may need one reload after the upgrade.
+- Add an [upgrade guide](docs/UPGRADE_FROM_0.2.0.md). With separate database
+  roles, 0.2.0 needs the migrations first and
+  `scripts/reconcile-database-roles.sh --apply` afterwards, which creates the
+  new logins `northstar_storage` and `northstar_auth`.
+- Accept a registration form that a client returns together with its labels, as
+  Gajim does. Keep the stream open for up to 300 seconds while somebody fills
+  it in, and answer pings meanwhile. Explain a refused registration or password
+  change in words.
+- Name the `jabber:client` namespace on stanzas sent over WebSocket and BOSH.
+- Offer the room archive as `muc#roomconfig_enablearchiving` instead of
+  `muc#roomconfig_enablelogging`, which means public logs. Gajim switches the
+  latter off in every private room, which left those rooms without history.
+  Owners of such rooms can switch the archive on again. The fields of the room
+  configuration now have labels.
+- Send a resumed stream (XEP-0198) the roster changes it missed (migration
+  0254). The first roster change after a resumption used to close the
+  connection, which could lose the request that caused it, such as accepting
+  a contact.
+- Keep the type and label of an emptied secret field in a returned form, so
+  that clients do not show the next password in clear text.
+- Give the lease of a REST request back after lock contention. A sign-in or
+  registration that met one was refused for up to 180 seconds.
+- Accept `localhost`, `127.0.0.1` and `[::1]` alike as the browser origin when
+  `PUBLIC_URL` names one of them over plain HTTP.
 - Update SQLx to 0.9.1 and object_store to 0.14.3. The lock file now carries
   `libsqlite3-sys` 0.40 and no longer carries `humantime`, so the RustSec
   ignores for RUSTSEC-2026-0459 and RUSTSEC-2026-0542 are removed; only the

@@ -196,14 +196,23 @@ Use a compatible client such as Gajim or Conversations and sign in as
 client explicitly supports XMPP Direct TLS. The certificate must be valid for
 the XMPP domain.
 
+The web client and Gajim 2.6.0 exchange encrypted messages in both directions:
+the web client uses OMEMO 2 and speaks the older version 0.3 to devices that
+announce nothing else. It accepts the first key of a contact's device
+automatically; compare the fingerprints in **Devices and fingerprints**
+to be sure that nobody is in between. Files sent from the web client need an HTTPS server
+address before a native client can open them.
+
 Northstar provides the PEP, discovery and non-anonymous room information needed
 by OMEMO clients. Device trust and key verification remain client decisions. If
 a contact's trust list is empty, confirm that both clients published their
 device bundles and refresh discovery before clearing client caches.
 
-The browser client stores OMEMO private state in the browser profile. Removing
-that profile may permanently lose keys and access to old ciphertext; the server
-does not escrow recovery keys. Its encrypted device-transfer package is local,
+The browser client stores OMEMO private state and the messages it has read in
+the browser profile. Both stay after signing out. **Remove this device and erase
+local encryption keys** erases them, and switching off **Keep message history in
+this browser** erases the messages. Do that on a computer you share. Removing the profile may permanently lose keys and
+access to old ciphertext; the server does not escrow recovery keys. Its encrypted device-transfer package is local,
 one-time and passphrase-protected, is never uploaded, and resets contact trust
 when imported. See [the device-transfer guide](docs/OMEMO_DEVICE_TRANSFER.md).
 

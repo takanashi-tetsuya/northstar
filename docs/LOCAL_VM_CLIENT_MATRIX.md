@@ -9,9 +9,14 @@ has been sealed. It tests the frozen Northstar binary on the isolated
 The host has Gajim `2.6.0-2`, `python3-nbxmpp` `7.4.0-1`, Firefox and
 QEMU/libvirt. Gajim's installed OMEMO implementation uses the legacy
 `eu.siacs.conversations.axolotl` namespace. It does not provide an OMEMO 2
-(`urn:xmpp:omemo:2`) or XEP-0434 Trust Messages test. Its installed code does
-include Carbons, MAM and XEP-0198 Stream Management paths; actual negotiation
-with the candidate remains untested. No XEP-0352 CSI path was found in this
+(`urn:xmpp:omemo:2`) or XEP-0434 Trust Messages test. The web client speaks
+that namespace since S105, so Gajim tests OMEMO between both. On 2026-12-23 an
+isolated Gajim 2.6.0 profile and the web client were run by hand against a
+development build on one loopback server (self-signed certificate, no lab CA):
+registration, one-to-one and group messages in both directions, two devices of
+one account, Carbons, messages missed while away and a group invitation. That
+run is no candidate evidence; Carbons, MAM and XEP-0198 still need the run
+below. No XEP-0352 CSI path was found in this
 installed Gajim/nbxmpp build, so record CSI as unsupported unless a live trace
 shows otherwise.
 
@@ -86,7 +91,7 @@ private keys, OMEMO session databases or plaintext encrypted-message content.
 | Client | Run if prepared | Do not claim from this client |
 | --- | --- | --- |
 | Northstar web in a pinned browser | Login over a secure origin; two-device OMEMO 2 send/receive, fingerprint/trust change and XEP-0434 propagation; Carbons, CSI/SM reconnect, MAM paging and encrypted archive replay | Independent native-client interoperability; the web client is part of this repository |
-| Gajim 2.6.0 | CA-verified login, two-resource Carbons, XEP-0198 resume, MAM history/paging; legacy OMEMO exchange only as a separate compatibility observation | OMEMO 2, XEP-0434 trust or CSI without a negotiated live trace |
+| Gajim 2.6.0 | CA-verified login, two-resource Carbons, XEP-0198 resume, MAM history/paging; OMEMO 0.3 messages with the web client, one-to-one and in a private group | OMEMO 2, XEP-0434 trust or CSI without a negotiated live trace |
 | Dino | Record version and repeat login, OMEMO profile, Carbons, SM/CSI and MAM only after obtaining and installing a pinned package | Any result now: no Dino installation was found |
 | Conversations | Run in a version-pinned Android VM only after obtaining the APK and emulator image; cover login, supported OMEMO/trust profile, Carbons, CSI/SM and MAM | Any result now: no Android runner or APK was found |
 | Monal | Run only with a compatible Apple device connected to the isolated network | Any result now: no suitable device has been provided |

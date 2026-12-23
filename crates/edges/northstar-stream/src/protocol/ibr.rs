@@ -194,7 +194,7 @@ impl<H: SessionHost> ProtocolSession<H> {
                 super::misc::registration_retry_seconds(requirement)
             )
         } else {
-            "Choose a username and a password of at least 10 UTF-8 octets.".to_owned()
+            super::misc::REGISTRATION_INSTRUCTIONS.to_owned()
         };
         let mut form = XmlElement::namespaced("x", "jabber:x:data")
             .attr("type", "form")

@@ -51,6 +51,17 @@ pub async fn websocket_upgrade<H: WebSocketHost>(
         host.public_url(),
         host.websocket_allowed_origins(),
     ) {
+        // The browser only tells its page that the connection failed, so the
+        // log is where an operator learns that the page's address is missing
+        // from the configuration.
+        let origin = headers.get(header::ORIGIN).map(|origin| {
+            String::from_utf8_lossy(&origin.as_bytes()[..origin.len().min(256)]).into_owned()
+        });
+        tracing::info!(
+            ?origin,
+            public_url = host.public_url(),
+            "refused a WebSocket from a web page that is neither at PUBLIC_URL nor in WEBSOCKET_ALLOWED_ORIGINS"
+        );
         return (
             axum::http::StatusCode::FORBIDDEN,
             "the WebSocket Origin is not permitted",

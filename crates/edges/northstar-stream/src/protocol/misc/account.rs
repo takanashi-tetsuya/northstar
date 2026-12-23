@@ -17,6 +17,19 @@ use northstar_xml_builder::XmlElement;
 use roxmltree::Node;
 use zeroize::Zeroizing;
 
+/// What a person needs to know before filling in a registration form.
+pub(crate) const REGISTRATION_INSTRUCTIONS: &str =
+    "Choose a username and a password of at least 10 characters.";
+
+const FORM_REFUSED: &str = "The registration form could not be read.";
+const USERNAME_OR_PASSWORD_MISSING: &str = "Enter both a username and a password.";
+const PASSWORD_REFUSED: &str = "The password must have 10 to 1024 characters.";
+const USERNAME_REFUSED: &str = "This username cannot be used. Choose another one.";
+const USERNAME_TAKEN: &str = "This username is already taken. Choose another one.";
+const INVITATION_REFUSED: &str = "The invitation is not valid or has already been used.";
+const REGISTRATION_CLOSED: &str = "This server does not accept new accounts.";
+const REGISTRATION_BUSY: &str = "Too many registrations right now. Try again later.";
+
 impl<H: SessionHost> ProtocolSession<H> {
     pub async fn registration_form(&self, id: &str, query: Node<'_, '_>) -> Result<Action> {
         if !self.secure_transport {
@@ -60,6 +73,8 @@ impl<H: SessionHost> ProtocolSession<H> {
         // username/password-only submission can succeed.
         let mut form = XmlElement::namespaced("x", "jabber:x:data")
             .attr("type", "form")
+            .child(XmlElement::new("title").text("Account registration"))
+            .child(XmlElement::new("instructions").text(REGISTRATION_INSTRUCTIONS))
             .child(xdata_value_field(
                 "FORM_TYPE",
                 "hidden",
@@ -87,9 +102,8 @@ impl<H: SessionHost> ProtocolSession<H> {
             "hidden",
             "0",
         ));
-        let mut query = XmlElement::namespaced("query", "jabber:iq:register").child(
-            XmlElement::new("instructions").text("Choose a username and a password of at least 10 UTF-8 octets. If registration is rate limited, wait before trying again."),
-        );
+        let mut query = XmlElement::namespaced("query", "jabber:iq:register")
+            .child(XmlElement::new("instructions").text(REGISTRATION_INSTRUCTIONS));
         if !self.host.registration_requires_invitation() {
             query.push_child(XmlElement::new("username"));
             query.push_child(XmlElement::new("password"));
@@ -106,7 +120,11 @@ impl<H: SessionHost> ProtocolSession<H> {
         // The repository refuses a closed registration from the live setting
         // (C9-09); the cached hint only withholds the form above.
         if self.host.registration_is_locked() {
-            return Ok(Action::Send(iq_registration_error(id, "not-allowed")));
+            return Ok(Action::Send(iq_registration_refusal(
+                id,
+                "not-allowed",
+                REGISTRATION_CLOSED,
+            )));
         }
         if self.negotiation.registration_completed() {
             return Ok(Action::Send(iq_registration_error(id, "not-acceptable")));
@@ -118,7 +136,11 @@ impl<H: SessionHost> ProtocolSession<H> {
                 !child.is_element() && child.text().is_some_and(|text| !text.trim().is_empty())
             })
         {
-            return Ok(Action::Send(iq_registration_error(id, "bad-request")));
+            return Ok(Action::Send(iq_registration_refusal(
+                id,
+                "bad-request",
+                FORM_REFUSED,
+            )));
         }
         let mut form_nodes = query.children().filter(|node| {
             node.is_element()
@@ -127,13 +149,21 @@ impl<H: SessionHost> ProtocolSession<H> {
         });
         let form = form_nodes.next();
         if form.is_some() && form_nodes.next().is_some() {
-            return Ok(Action::Send(iq_registration_error(id, "bad-request")));
+            return Ok(Action::Send(iq_registration_refusal(
+                id,
+                "bad-request",
+                FORM_REFUSED,
+            )));
         }
 
         let (username, password, invitation_token, pow_challenge_id, pow_nonce, pow_enabled) =
             if let Some(x_form) = form {
                 if query.children().filter(|node| node.is_element()).count() != 1 {
-                    return Ok(Action::Send(iq_registration_error(id, "bad-request")));
+                    return Ok(Action::Send(iq_registration_refusal(
+                        id,
+                        "bad-request",
+                        FORM_REFUSED,
+                    )));
                 }
                 let fields = match northstar_xml_builder::xdata::strict_xdata_submit(
                     x_form,
@@ -148,20 +178,36 @@ impl<H: SessionHost> ProtocolSession<H> {
                     ],
                 ) {
                     Ok(fields) => fields,
-                    Err(_) => return Ok(Action::Send(iq_registration_error(id, "bad-request"))),
+                    Err(_) => {
+                        return Ok(Action::Send(iq_registration_refusal(
+                            id,
+                            "bad-request",
+                            FORM_REFUSED,
+                        )))
+                    }
                 };
 
                 let pow_enabled = match fields.get("urn:northstar:pow:version").map(String::as_str)
                 {
                     None | Some("0") => false,
                     Some("2") => true,
-                    _ => return Ok(Action::Send(iq_registration_error(id, "bad-request"))),
+                    _ => {
+                        return Ok(Action::Send(iq_registration_refusal(
+                            id,
+                            "bad-request",
+                            FORM_REFUSED,
+                        )))
+                    }
                 };
                 if !pow_enabled
                     && (fields.contains_key("urn:northstar:pow:challenge-id")
                         || fields.contains_key("urn:northstar:pow:nonce"))
                 {
-                    return Ok(Action::Send(iq_registration_error(id, "bad-request")));
+                    return Ok(Action::Send(iq_registration_refusal(
+                        id,
+                        "bad-request",
+                        FORM_REFUSED,
+                    )));
                 }
                 (
                     fields.get("username").cloned().unwrap_or_default(),
@@ -176,7 +222,13 @@ impl<H: SessionHost> ProtocolSession<H> {
             } else {
                 match parse_legacy_register(query) {
                     Ok((username, password)) => (username, password, None, None, None, false),
-                    Err(_) => return Ok(Action::Send(iq_registration_error(id, "bad-request"))),
+                    Err(_) => {
+                        return Ok(Action::Send(iq_registration_refusal(
+                            id,
+                            "bad-request",
+                            FORM_REFUSED,
+                        )))
+                    }
                 }
             };
 
@@ -186,7 +238,11 @@ impl<H: SessionHost> ProtocolSession<H> {
             .filter(|token| !token.is_empty())
             .map(Zeroizing::new);
         if username.is_empty() || password.is_empty() {
-            return Ok(Action::Send(iq_registration_error(id, "not-acceptable")));
+            return Ok(Action::Send(iq_registration_refusal(
+                id,
+                "not-acceptable",
+                USERNAME_OR_PASSWORD_MISSING,
+            )));
         }
         let proof = match (pow_challenge_id, pow_nonce) {
             (Some(challenge_id), Some(nonce)) if !nonce.is_empty() => Some(PowProof {
@@ -197,7 +253,11 @@ impl<H: SessionHost> ProtocolSession<H> {
         };
 
         if auth::validate_password(&password).is_err() {
-            return Ok(Action::Send(iq_registration_error(id, "not-acceptable")));
+            return Ok(Action::Send(iq_registration_refusal(
+                id,
+                "not-acceptable",
+                PASSWORD_REFUSED,
+            )));
         }
         let intent = PowIntent::xmpp_registration(
             &username,
@@ -272,33 +332,42 @@ impl<H: SessionHost> ProtocolSession<H> {
                     challenge.as_ref(),
                 )))
             }
-            RegistrationOutcome::InvalidUsername => {
-                Ok(Action::Send(iq_registration_error(id, "not-acceptable")))
-            }
-            RegistrationOutcome::InvitationRejected => {
-                Ok(Action::Send(iq_registration_error(id, "not-acceptable")))
-            }
-            RegistrationOutcome::UsernameTaken => {
-                Ok(Action::Send(iq_registration_error(id, "conflict")))
-            }
-            RegistrationOutcome::RateLimited => Ok(Action::Send(iq_registration_error(
+            RegistrationOutcome::InvalidUsername => Ok(Action::Send(iq_registration_refusal(
+                id,
+                "not-acceptable",
+                USERNAME_REFUSED,
+            ))),
+            RegistrationOutcome::InvitationRejected => Ok(Action::Send(iq_registration_refusal(
+                id,
+                "not-acceptable",
+                INVITATION_REFUSED,
+            ))),
+            RegistrationOutcome::UsernameTaken => Ok(Action::Send(iq_registration_refusal(
+                id,
+                "conflict",
+                USERNAME_TAKEN,
+            ))),
+            RegistrationOutcome::RateLimited => Ok(Action::Send(iq_registration_refusal(
                 id,
                 "resource-constraint",
+                REGISTRATION_BUSY,
             ))),
             RegistrationOutcome::CapacityExhausted => {
                 self.host.registration_telemetry().capacity_rejected();
-                Ok(Action::Send(iq_registration_error(
+                Ok(Action::Send(iq_registration_refusal(
                     id,
                     "resource-constraint",
+                    REGISTRATION_BUSY,
                 )))
             }
-            RegistrationOutcome::PasswordWorkOverloaded => Ok(Action::Send(iq_registration_error(
+            RegistrationOutcome::PasswordWorkOverloaded => Ok(Action::Send(
+                iq_registration_refusal(id, "resource-constraint", REGISTRATION_BUSY),
+            )),
+            RegistrationOutcome::Closed => Ok(Action::Send(iq_registration_refusal(
                 id,
-                "resource-constraint",
+                "not-allowed",
+                REGISTRATION_CLOSED,
             ))),
-            RegistrationOutcome::Closed => {
-                Ok(Action::Send(iq_registration_error(id, "not-allowed")))
-            }
         }
     }
 }
@@ -328,9 +397,15 @@ impl<H: SessionHost> ProtocolSession<H> {
         let password = Zeroizing::new(password);
         if !northstar_xmpp_types::jid::prepare_localpart(&username)
             .is_ok_and(|username| username == user.username)
-            || auth::validate_password(&password).is_err()
         {
             return Ok(Action::Send(iq_registration_error(id, "not-acceptable")));
+        }
+        if auth::validate_password(&password).is_err() {
+            return Ok(Action::Send(iq_registration_refusal(
+                id,
+                "not-acceptable",
+                PASSWORD_REFUSED,
+            )));
         }
         let actors = vec![
             northstar_auth_application::abuse_identity::ip_actor(self.peer_ip),
@@ -538,6 +613,17 @@ pub(crate) fn account_backend_failure(
 /// RFC 6120 stanza condition. Keep this compatibility surface scoped to
 /// `jabber:iq:register` instead of reintroducing deprecated codes globally.
 pub(super) fn iq_registration_error(id: &str, condition: &str) -> String {
+    registration_error(id, condition, None)
+}
+
+/// A refused registration that tells the person what to change. Clients show
+/// this text next to the form; the condition alone cannot tell a short
+/// password from an unusable username.
+fn iq_registration_refusal(id: &str, condition: &str, text: &str) -> String {
+    registration_error(id, condition, Some(text))
+}
+
+fn registration_error(id: &str, condition: &str, text: Option<&str>) -> String {
     let code = match condition {
         "bad-request" | "jid-malformed" | "unexpected-request" => 400,
         "not-authorized" => 401,
@@ -555,15 +641,21 @@ pub(super) fn iq_registration_error(id: &str, condition: &str) -> String {
     let condition = XmlElement::dynamic(condition)
         .unwrap_or_else(|_| XmlElement::new("undefined-condition"))
         .attr("xmlns", "urn:ietf:params:xml:ns:xmpp-stanzas");
+    let mut error = XmlElement::new("error")
+        .attr("code", code)
+        .attr("type", error_type)
+        .child(condition);
+    if let Some(text) = text {
+        error.push_child(
+            XmlElement::namespaced("text", "urn:ietf:params:xml:ns:xmpp-stanzas")
+                .attr("xml:lang", "en")
+                .text(text),
+        );
+    }
     XmlElement::namespaced("iq", "jabber:client")
         .attr("type", "error")
         .attr("id", id)
-        .child(
-            XmlElement::new("error")
-                .attr("code", code)
-                .attr("type", error_type)
-                .child(condition),
-        )
+        .child(error)
         .finish()
 }
 

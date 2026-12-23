@@ -26,8 +26,18 @@ impl<E: AuthenticationEffects> PostgresAuthenticationRepository<E> {
         // BEGIN here could silently retain READ COMMITTED isolation.
         connection.close_on_drop();
         let (result, clean) = async {
-            if let Err(error) = sqlx::query("ROLLBACK").execute(&mut *connection).await {
-                return (AuthenticationResult::BackendFailure(error.into()), false);
+            // A lone ROLLBACK warns on every sign-in, because normally there is
+            // nothing to reset; paired with BEGIN it only warns when there is.
+            // BEGIN fails in an aborted transaction, which the second ROLLBACK
+            // still ends.
+            if sqlx::raw_sql("BEGIN; ROLLBACK")
+                .execute(&mut *connection)
+                .await
+                .is_err()
+            {
+                if let Err(error) = sqlx::query("ROLLBACK").execute(&mut *connection).await {
+                    return (AuthenticationResult::BackendFailure(error.into()), false);
+                }
             }
             let mut transaction = match connection
                 .begin_with("BEGIN ISOLATION LEVEL REPEATABLE READ")

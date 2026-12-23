@@ -1038,6 +1038,78 @@ async fn a_cached_registration_closure_withholds_offers_but_never_refuses_a_subm
     );
 }
 
+/// Gajim registers by sending the offered form back with the answers in it:
+/// the descriptions and `required` markers stay, and the optional invitation
+/// it left blank has no value.
+#[tokio::test]
+async fn a_client_registers_by_sending_the_offered_form_back() {
+    let host = TestHost::new();
+    let mut session = host.session();
+    let empty = roxmltree::Document::parse("<query xmlns='jabber:iq:register'/>").unwrap();
+    let Action::Send(offered) = session
+        .registration_form("form", empty.root_element())
+        .await
+        .unwrap()
+    else {
+        panic!("form request answered")
+    };
+    let offered = roxmltree::Document::parse(&offered).unwrap();
+    let form = offered
+        .descendants()
+        .find(|node| node.has_tag_name(("jabber:x:data", "x")))
+        .expect("registration offers a data form");
+    assert!(form
+        .children()
+        .any(|node| node.has_tag_name(("jabber:x:data", "instructions"))));
+
+    let answer = |password: &str| {
+        let form = &offered.input_text()[form.range()];
+        let filled = form
+            .replacen("type=\"form\"", "type=\"submit\"", 1)
+            .replacen("type='form'", "type='submit'", 1)
+            .replace(
+                "label=\"Username\">",
+                "label=\"Username\"><value>fixture</value>",
+            )
+            .replace(
+                "label='Username'>",
+                "label='Username'><value>fixture</value>",
+            )
+            .replace(
+                "label=\"Password\">",
+                &format!("label=\"Password\"><value>{password}</value>"),
+            )
+            .replace(
+                "label='Password'>",
+                &format!("label='Password'><value>{password}</value>"),
+            );
+        format!("<query xmlns='jabber:iq:register'>{filled}</query>")
+    };
+    let short = answer("too-short");
+    let short = roxmltree::Document::parse(&short).unwrap();
+    let Action::Send(refused) = session
+        .register("short", short.root_element())
+        .await
+        .unwrap()
+    else {
+        panic!("submission answered")
+    };
+    assert!(refused.contains("not-acceptable"), "{refused}");
+    assert!(refused.contains("10 to 1024 characters"), "{refused}");
+    assert!(host.events.lock().unwrap().is_empty());
+
+    let accepted = answer("correct-horse-battery");
+    let accepted = roxmltree::Document::parse(&accepted).unwrap();
+    session
+        .register("filled", accepted.root_element())
+        .await
+        .unwrap();
+    assert_eq!(
+        host.events.lock().unwrap().as_slice(),
+        ["registration guard"]
+    );
+}
+
 #[tokio::test]
 async fn replacement_notifications_filter_local_routes_and_forward_captured_remote_identity() {
     use crate::auth_publication::{NotificationIntent, PublicationPort as _};

@@ -1178,6 +1178,47 @@ fn web_origin_admission_returns_the_origin_as_sent() {
 }
 
 #[test]
+fn a_loopback_public_url_admits_the_other_names_of_its_port() {
+    use super::{admit_web_origin, WebOriginAdmission};
+    use axum::http::{header, HeaderMap, HeaderValue};
+
+    let admitted = |public_url: &str, origin: &'static str| {
+        let mut headers = HeaderMap::new();
+        headers.insert(header::ORIGIN, HeaderValue::from_static(origin));
+        admit_web_origin(&headers, public_url, &[])
+            == WebOriginAdmission::Admitted(HeaderValue::from_static(origin))
+    };
+    for public_url in [
+        "http://127.0.0.1:8080",
+        "http://localhost:8080/client",
+        "http://[::1]:8080",
+    ] {
+        for origin in [
+            "http://127.0.0.1:8080",
+            "http://localhost:8080",
+            "http://[::1]:8080",
+        ] {
+            assert!(admitted(public_url, origin), "{public_url} {origin}");
+        }
+        for origin in [
+            "http://localhost",
+            "http://localhost:8081",
+            "https://localhost:8080",
+            "http://127.0.0.2:8080",
+            "http://other.localhost:8080",
+            "http://localhost.example:8080",
+        ] {
+            assert!(!admitted(public_url, origin), "{public_url} {origin}");
+        }
+    }
+    assert!(!admitted("https://chat.example", "http://localhost:8080"));
+    assert!(!admitted(
+        "https://localhost:8080",
+        "https://127.0.0.1:8080"
+    ));
+}
+
+#[test]
 fn the_ipv6_admission_prefix_defaults_to_64_and_is_validated() {
     let values = development_example();
     let defaults: Vec<(&str, &str)> = values

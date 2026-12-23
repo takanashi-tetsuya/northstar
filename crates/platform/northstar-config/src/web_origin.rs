@@ -28,7 +28,9 @@ pub fn canonical_public_web_origin(value: &str) -> Option<String> {
 
 /// How a browser request's `Origin` stands against the deployment's web
 /// origins: the origin of `PUBLIC_URL` and the exact origins in
-/// `WEBSOCKET_ALLOWED_ORIGINS`. The WebSocket upgrade and BOSH both apply it.
+/// `WEBSOCKET_ALLOWED_ORIGINS`. A development `PUBLIC_URL` on plain HTTP
+/// loopback also admits the other names of the same loopback port. The
+/// WebSocket upgrade and BOSH both apply it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WebOriginAdmission {
     /// No `Origin` header: a native client, not a cross-origin browser request.
@@ -58,7 +60,8 @@ pub fn admit_web_origin(
         .ok()
         .and_then(canonical_web_origin)
         .is_some_and(|origin| {
-            canonical_public_web_origin(public_url).as_ref() == Some(&origin)
+            canonical_public_web_origin(public_url)
+                .is_some_and(|public| public == origin || same_loopback_service(&public, &origin))
                 || configured_origins
                     .iter()
                     .any(|configured| configured == &origin)
@@ -68,6 +71,21 @@ pub fn admit_web_origin(
     } else {
         WebOriginAdmission::Rejected
     }
+}
+
+/// Whether two canonical origins name the same plain-HTTP port on this
+/// machine. A person who opens `http://localhost:8080` on a server whose
+/// `PUBLIC_URL` says `http://127.0.0.1:8080` has reached the same listener.
+fn same_loopback_service(left: &str, right: &str) -> bool {
+    let port = |origin: &str| {
+        let authority = origin.strip_prefix("http://")?;
+        ["localhost", "127.0.0.1", "[::1]"]
+            .iter()
+            .find_map(|host| authority.strip_prefix(host))
+            .filter(|rest| rest.is_empty() || rest.starts_with(':'))
+            .map(str::to_owned)
+    };
+    port(left).is_some_and(|left| port(right) == Some(left))
 }
 
 pub(super) fn canonical_origin_uri(uri: &axum::http::Uri) -> Option<String> {

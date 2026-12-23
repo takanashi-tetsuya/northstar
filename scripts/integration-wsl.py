@@ -5388,7 +5388,7 @@ def run() -> None:
         "<field var='muc#roomconfig_changesubject'><value>1</value></field>"
         "<field var='muc#roomconfig_allowinvites'><value>1</value></field>"
         "<field var='muc#roomconfig_allowregister'><value>1</value></field>"
-        "<field var='muc#roomconfig_enablelogging'><value>1</value></field>"
+        "<field var='muc#roomconfig_enablearchiving'><value>1</value></field>"
         "<field var='muc#roomconfig_whois'><value>anyone</value></field>"
         "</x></query></iq>"
     )

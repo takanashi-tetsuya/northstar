@@ -172,7 +172,7 @@ pub fn parse_federated_owner_action(
     let allow_subject_change =
         read_bool("muc#roomconfig_changesubject", room.allow_subject_change)?;
     let allow_invites = read_bool("muc#roomconfig_allowinvites", room.allow_invites)?;
-    let logging_enabled = read_bool("muc#roomconfig_enablelogging", room.logging_enabled)?;
+    let logging_enabled = read_bool("muc#roomconfig_enablearchiving", room.logging_enabled)?;
     let allow_registration = read_bool("muc#roomconfig_allowregister", room.allow_registration)?;
     let non_anonymous = match xdata_field(child, "muc#roomconfig_whois") {
         None => room.non_anonymous,

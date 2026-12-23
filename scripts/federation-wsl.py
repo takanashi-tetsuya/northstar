@@ -1069,13 +1069,11 @@ def run(server_pids: tuple[int, ...] = ()) -> None:
     )
     room_config, _ = alice.receive_until("fed-muc-config-check", timeout=20)
     fixture.check(
-        "muc#roomconfig_enablelogging" in room_config
-        and (
-            "muc#roomconfig_enablelogging' type='boolean'><value>1</value>"
-            in room_config
-            or "muc#roomconfig_enablelogging' type='boolean'><value>true</value>"
-            in room_config
-        ),
+        re.search(
+            r"var='muc#roomconfig_enablearchiving'[^>]*><value>(?:1|true)</value>",
+            room_config,
+        )
+        is not None,
         f"instant federated MUC unexpectedly disabled history logging: {room_config}",
     )
     for index in (1, 2):

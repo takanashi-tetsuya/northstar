@@ -9,24 +9,45 @@ pub fn muc_xdata_option(value: &'static str, label: Option<&'static str>) -> Xml
         .child(XmlElement::new("value").text(value))
 }
 
+/// One option of the form with the text that clients show for it. Without a
+/// label they show the name of the field.
+fn config_field(
+    variable: &'static str,
+    label: &'static str,
+    kind: &'static str,
+    value: impl ToString,
+) -> XmlElement {
+    xdata_value_field(variable, kind, value).attr("label", label)
+}
+
 pub fn muc_room_configuration_form(room: &MucRoom, whois: &str) -> String {
     let allow_private_messages = if room.allow_private_messages {
         "anyone"
     } else {
         "none"
     };
-    let allow_pm = xdata_value_field(
+    let allow_pm = config_field(
         "muc#roomconfig_allowpm",
+        "Private messages between occupants",
         "list-single",
         allow_private_messages,
     )
-    .child(muc_xdata_option("anyone", None))
-    .child(muc_xdata_option("none", None));
-    let whois_field = xdata_value_field("muc#roomconfig_whois", "list-single", whois)
-        .child(muc_xdata_option("anyone", Some("Anyone")))
-        .child(muc_xdata_option("moderators", Some("Moderators only")));
-    let mut max_users =
-        xdata_value_field("muc#roomconfig_maxusers", "list-single", room.max_occupants);
+    .child(muc_xdata_option("anyone", Some("Allowed")))
+    .child(muc_xdata_option("none", Some("Not allowed")));
+    let whois_field = config_field(
+        "muc#roomconfig_whois",
+        "Who may see the addresses of the occupants",
+        "list-single",
+        whois,
+    )
+    .child(muc_xdata_option("anyone", Some("Anyone")))
+    .child(muc_xdata_option("moderators", Some("Moderators only")));
+    let mut max_users = config_field(
+        "muc#roomconfig_maxusers",
+        "Maximum number of occupants",
+        "list-single",
+        room.max_occupants,
+    );
     for value in ["10", "20", "50", "100", "500", "1000"] {
         max_users.push_child(muc_xdata_option(value, None));
     }
@@ -38,66 +59,78 @@ pub fn muc_room_configuration_form(room: &MucRoom, whois: &str) -> String {
             "hidden",
             "http://jabber.org/protocol/muc#roomconfig",
         ))
-        .child(xdata_value_field(
+        .child(config_field(
             "muc#roomconfig_roomname",
+            "Name",
             "text-single",
             room.title.as_deref().unwrap_or(&room.localpart),
         ))
-        .child(xdata_value_field(
+        .child(config_field(
             "muc#roomconfig_roomdesc",
+            "Description",
             "text-single",
             room.description.as_deref().unwrap_or_default(),
         ))
-        .child(xdata_value_field(
+        .child(config_field(
             "muc#roomconfig_persistentroom",
+            "Keep the room when everybody has left",
             "boolean",
             bool_value(room.persistent),
         ))
-        .child(xdata_value_field(
+        .child(config_field(
             "muc#roomconfig_membersonly",
+            "Only members may enter",
             "boolean",
             bool_value(room.members_only),
         ))
-        .child(xdata_value_field(
+        .child(config_field(
             "muc#roomconfig_publicroom",
+            "List the room in the public directory",
             "boolean",
             bool_value(room.public),
         ))
-        .child(xdata_value_field(
+        .child(config_field(
             "muc#roomconfig_moderatedroom",
+            "Only occupants with voice may write",
             "boolean",
             bool_value(room.moderated),
         ))
-        .child(xdata_value_field(
+        .child(config_field(
             "muc#roomconfig_changesubject",
+            "Everybody may change the subject",
             "boolean",
             bool_value(room.allow_subject_change),
         ))
-        .child(xdata_value_field(
+        .child(config_field(
             "muc#roomconfig_allowinvites",
+            "Members may invite others",
             "boolean",
             bool_value(room.allow_invites),
         ))
         .child(allow_pm)
-        .child(xdata_value_field(
-            "muc#roomconfig_enablelogging",
+        .child(config_field(
+            "muc#roomconfig_enablearchiving",
+            "Keep message history for the members",
             "boolean",
             bool_value(room.logging_enabled),
         ))
-        .child(xdata_value_field(
+        .child(config_field(
             "muc#roomconfig_allowregister",
+            "Users may register with the room",
             "boolean",
             bool_value(room.allow_registration),
         ))
         .child(whois_field)
         .child(max_users)
-        .child(xdata_value_field(
+        .child(config_field(
             "muc#roomconfig_passwordprotectedroom",
+            "A password is required to enter",
             "boolean",
             bool_value(room.password_hash.is_some()),
         ))
-        .child(xdata_value_field(
+        .child(config_field(
             "muc#roomconfig_roomsecret",
+            "Password",
             "text-private",
             "",
         ));
@@ -480,7 +513,10 @@ pub async fn muc_owner_set(
             Some("none") => false,
             Some(_) => return Ok(MucAction::Send(iq_error_from(id, room_jid, "bad-request"))),
         };
-        let logging_enabled = match xdata_bool(form, "muc#roomconfig_enablelogging") {
+        // Not `muc#roomconfig_enablelogging`, which publishes a room on a web
+        // page. Clients switch that off in every private room they create,
+        // and a room without an archive loses the messages of absent members.
+        let logging_enabled = match xdata_bool(form, "muc#roomconfig_enablearchiving") {
             Ok(value) => value.unwrap_or(room.logging_enabled),
             Err(_) => return Ok(MucAction::Send(iq_error_from(id, room_jid, "bad-request"))),
         };

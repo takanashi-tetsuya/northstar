@@ -125,7 +125,9 @@ pub struct RoomConfig {
     pub allow_invites: bool,
     /// Private messaging policy (`muc#roomconfig_allowpm`).
     pub allow_private_messages: PrivateMessagePolicy,
-    /// Whether message history logging is active (`muc#roomconfig_enablelogging`).
+    /// Whether the room keeps a message archive for its members
+    /// (`muc#roomconfig_enablearchiving`). The field for public logs,
+    /// `muc#roomconfig_enablelogging`, is neither offered nor read.
     pub logging_enabled: bool,
     /// Whether users may register nicknames with the room (`muc#roomconfig_allowregister`).
     pub allow_registration: bool,
@@ -279,7 +281,7 @@ pub fn build_room_configuration_form(config: &RoomConfig, fallback_room_name: &s
         .child(allow_pm_field)
         .child(
             xdata_value_field(
-                "muc#roomconfig_enablelogging",
+                "muc#roomconfig_enablearchiving",
                 "boolean",
                 bool_str(config.logging_enabled),
             )
@@ -416,8 +418,8 @@ pub fn parse_room_configuration_submit(
     if let Some(val) = field_values.get("muc#roomconfig_allowinvites") {
         result.allow_invites = parse_bool(val, "muc#roomconfig_allowinvites")?;
     }
-    if let Some(val) = field_values.get("muc#roomconfig_enablelogging") {
-        result.logging_enabled = parse_bool(val, "muc#roomconfig_enablelogging")?;
+    if let Some(val) = field_values.get("muc#roomconfig_enablearchiving") {
+        result.logging_enabled = parse_bool(val, "muc#roomconfig_enablearchiving")?;
     }
     if let Some(val) = field_values.get("muc#roomconfig_allowregister") {
         result.allow_registration = parse_bool(val, "muc#roomconfig_allowregister")?;
@@ -517,6 +519,19 @@ mod tests {
         assert_eq!(parsed.allow_private_messages, PrivateMessagePolicy::None);
         assert!(!parsed.logging_enabled);
         assert!(parsed.allow_registration);
+    }
+
+    #[test]
+    fn a_public_log_setting_does_not_touch_the_archive() {
+        let xml = "<x xmlns='jabber:x:data' type='submit'>\
+                <field var='FORM_TYPE'><value>http://jabber.org/protocol/muc#roomconfig</value></field>\
+                <field var='muc#roomconfig_enablelogging'><value>0</value></field>\
+            </x>";
+        let document = Document::parse(xml).unwrap();
+        let config = RoomConfig::default();
+        assert!(config.logging_enabled);
+        let parsed = parse_room_configuration_submit(document.root_element(), &config).unwrap();
+        assert!(parsed.logging_enabled);
     }
 
     #[test]

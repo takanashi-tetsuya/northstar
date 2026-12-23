@@ -1011,3 +1011,28 @@ fn message_stages_preserve_authority_through_fanout() {
 mod addressed_delivery;
 mod read_snapshots;
 mod time_sources;
+
+#[test]
+fn the_room_form_offers_an_archive_and_no_public_log() {
+    let form = muc_room_configuration_form(&room(), "anyone");
+    let document = roxmltree::Document::parse(&form).unwrap();
+    let fields = document
+        .descendants()
+        .filter(|node| node.tag_name().name() == "field")
+        .collect::<Vec<_>>();
+    let variables = fields
+        .iter()
+        .filter_map(|field| field.attribute("var"))
+        .collect::<Vec<_>>();
+    // Clients that create a private room switch off every public log they are
+    // offered. Offering one for the archive cost these rooms their history.
+    assert!(variables.contains(&"muc#roomconfig_enablearchiving"));
+    assert!(!variables.contains(&"muc#roomconfig_enablelogging"));
+    for field in fields {
+        assert!(
+            field.attribute("type") == Some("hidden") || field.has_attribute("label"),
+            "{:?} would be shown by its technical name",
+            field.attribute("var")
+        );
+    }
+}

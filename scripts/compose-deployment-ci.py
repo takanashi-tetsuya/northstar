@@ -124,6 +124,10 @@ def issue_certificates(directory):
             "x509", "-req", "-in", directory / f"{name}.csr", *authority, "-days", "90",
             "-sha256", "-extfile", extensions, "-out", directory / f"{name}.crt",
         )
+        # A full chain, as certificate authorities deliver it. For a localhost
+        # domain the server takes the last certificate as the trust anchor.
+        with (directory / f"{name}.crt").open("a") as chain:
+            chain.write((directory / "ca.crt").read_text())
 
 
 def trust_authority(directory):

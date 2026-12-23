@@ -3925,6 +3925,8 @@ S105 之後檢視功能與安全，使用者決定先補四項再準備發佈：
 | WP-1020 | 管理員重設密碼：管理頁按鈕、`POST /api/v1/admin/users/{id}/password`（definer `northstar_user_reset_password_api`，migration 0255，綁定管理員 bearer，不能用於自己的帳號）與主機上的 `xmpp-server admin reset-password`（migrator 憑證）。同一筆交易撤銷所有工作階段、FAST token 與恢復 token；Passkey、裝置金鑰與訊息保留。沒有 Redis 的伺服器原本不會發現程序外的撤銷，已連線的串流繼續可用；新的受監督 worker `standalone-session-authority` 每 15 秒核對，與叢集維護共用同一個函式。 |
 | WP-1021 | [安裝說明](../INSTALL.md)改寫為公開伺服器的完整步驟：DNS（含 SRV）、連接埠、憑證與自動續期、第一位管理員、邀請、未加密訊息的處理、忘記密碼、登入限制與 fail2ban。程序收到 `SIGHUP` 時重新載入憑證；`scripts/install-certificate.sh` 驗證後原地寫入掛載的檔案並通知伺服器，可作為 certbot 的 deploy hook；`scripts/check-deployment.sh` 由發行檢查分出，在主機上檢查設定、密鑰與憑證，不需要 Rust 或 Node。OpenSSL 4 的輸出格式使橢圓曲線憑證一律被拒，已修正。CI 的容器工作以 `scripts/compose-deployment-ci.py` 依說明架起整組服務，實際走過邀請、註冊、重設密碼與憑證更新。 |
 | WP-1022 | CI 第一次照說明架設就找到兩個錯誤：複製 `.env.example` 之後，其中的 `LOG_DIR=logs` 會讓容器無法啟動（0.2.0 也有），Compose 現在固定使用容器內的路徑；管理頁的綁定規則原本在設定與 `northstar-web-surface` 各判斷一次，後者仍拒絕所有非 loopback 位址，現在只在後者判斷，並要求 proxy 與 token 兩者。 |
+| WP-1023 | 準備 0.3.0：版本號、[0.3 摘要](../changelog/v0.3.md)、[發行說明](../releases/0.3.0.md)與 CHANGELOG 標題。發行包內的安裝說明是單獨附上的，連結改指向對應版本的原始碼；文件檢查依套件版本找出摘要與發行說明。這一步不發布任何東西。 |
+| WP-1024 | 架設測試的憑證改為完整鏈：對 localhost 網域，伺服器以鏈中最後一張憑證為信任根，只給伺服器憑證就無法啟動。實際的憑證機構本來就提供完整鏈，產品行為不變。 |
 
 剩餘限制：與擁有者共用同一公開位址的人仍能用完該位址對這個帳號的計數；沒有掛載 `ABUSE_STATE_HMAC_KEY` 的開發模式在重新啟動後忘記已知位址。Docker 預設把 IPv6 連線都轉成同一個內部位址，因此說明要求只有在 Docker 網路啟用 IPv6 時才發布 AAAA。
 

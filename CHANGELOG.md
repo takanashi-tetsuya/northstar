@@ -4,7 +4,10 @@ All notable Northstar changes are documented here. Protocol support claims are
 normative only in [XEP_MATRIX.md](docs/XEP_MATRIX.md), and unresolved release
 boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
 
-## Unreleased
+## [0.3.0] - Release notes (publication date: GitHub Releases)
+
+[The 0.3 summary](docs/changelog/v0.3.md) describes the changes for users and
+operators. This list contains all of them.
 
 - Count failed logins for each pair of address and account. In 0.2.0 anybody
   could lock an account out by repeating wrong passwords for it. Addresses that

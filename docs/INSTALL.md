@@ -1,4 +1,4 @@
-# Install Northstar 0.2.0
+# Install Northstar 0.3.0
 
 - [Packages and local evaluation](#packages-and-local-evaluation)
 - [Public server with Docker Compose](#public-server-with-docker-compose)
@@ -9,8 +9,8 @@
 Packages become available on [GitHub Releases](https://github.com/takanashi-tetsuya/northstar/releases)
 when the maintainer publishes the Release.
 
-Use the complete archive for your platform: `northstar-0.2.0-linux-amd64.tar.gz`
-or `northstar-0.2.0-windows-amd64.zip`. Both include the Web client, Swagger UI,
+Use the complete archive for your platform: `northstar-0.3.0-linux-amd64.tar.gz`
+or `northstar-0.3.0-windows-amd64.zip`. Both include the Web client, Swagger UI,
 configuration examples and license notices. The raw executable requires these
 same files beside it. Run Northstar with the extracted directory as its working
 directory. Windows x64 is a development/evaluation target; Linux x64 and the
@@ -26,12 +26,12 @@ verification; `SHA256SUMS` covers that evidence alongside the downloads.
 
 On Linux, extract into a new directory and run `./xmpp-server --version`. On
 Windows, extract the ZIP and run `.\xmpp-server.exe --version` in PowerShell.
-The output must be `xmpp-server 0.2.0`. Linux packages target x86-64 GNU/Linux
+The output must be `xmpp-server 0.3.0`. Linux packages target x86-64 GNU/Linux
 with glibc 2.35 or newer. A native Windows installation requires Windows x64;
 the release workflow verifies the archive on Windows Server 2022.
 
 For a local evaluation, install PostgreSQL 15 or newer and follow the explicit
-[local database bootstrap](DATABASE_ROLES.md#localhost-owner-only-development-mode).
+[local database bootstrap](https://github.com/takanashi-tetsuya/northstar/blob/v0.3.0/docs/DATABASE_ROLES.md#localhost-owner-only-development-mode).
 The dedicated local login must directly own both the database and `public`
 schema: PostgreSQL 15+ normally gives `public` to `pg_database_owner`, so creating
 a database with `OWNER` alone does not satisfy the migration contract.
@@ -56,7 +56,7 @@ loads `.env`.
 For production without containers, configure independent PostgreSQL roles,
 mounted secrets and a publicly trusted TLS certificate using `.env.example` and
 the matching version of the
-[production operations guide](https://github.com/takanashi-tetsuya/northstar/blob/v0.2.0/docs/PRODUCTION_OPERATIONS.md).
+[production operations guide](https://github.com/takanashi-tetsuya/northstar/blob/v0.3.0/docs/PRODUCTION_OPERATIONS.md).
 Migration is an explicit stopped-writer operation where required by that guide;
 starting the application never silently upgrades the database. The process loads
 a renewed certificate when it receives `SIGHUP`.
@@ -99,7 +99,7 @@ address.
 The Compose files and the scripts are in the repository, not in the archives:
 
 ```sh
-sudo git clone --branch v0.2.0 --depth 1 \
+sudo git clone --branch v0.3.0 --depth 1 \
   https://github.com/takanashi-tetsuya/northstar.git /srv/northstar
 cd /srv/northstar
 sudo cp .env.example .env
@@ -256,16 +256,16 @@ After five wrong passwords within a minute, an address has to wait before it can
 try the same account again. A stranger cannot lock you out: your own address
 and your signed-in applications are counted separately. Every refused sign-in
 is a log line with the address; [production
-operations](PRODUCTION_OPERATIONS.md#login-limits-and-the-login-log) shows how
+operations](https://github.com/takanashi-tetsuya/northstar/blob/v0.3.0/docs/PRODUCTION_OPERATIONS.md#login-limits-and-the-login-log) shows how
 fail2ban can use it.
 
 ### Backups and upgrades
 
-- [Backup security](BACKUP_SECURITY.md) and
-  [production operations](PRODUCTION_OPERATIONS.md#online-backup) describe
+- [Backup security](https://github.com/takanashi-tetsuya/northstar/blob/v0.3.0/docs/BACKUP_SECURITY.md) and
+  [production operations](https://github.com/takanashi-tetsuya/northstar/blob/v0.3.0/docs/PRODUCTION_OPERATIONS.md#online-backup) describe
   backup, verification and restore. A backup exists only after you have
   restored it once.
-- Read the [upgrade guide](UPGRADE_FROM_0.2.0.md) before starting a new version
+- Read the [upgrade guide](https://github.com/takanashi-tetsuya/northstar/blob/v0.3.0/docs/UPGRADE_FROM_0.2.0.md) before starting a new version
   on an existing database. Starting the server never changes the database
   schema silently.
 - Verify the provenance of the published images as described above for the

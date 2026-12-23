@@ -84,7 +84,7 @@ ignored `.local/` directory. Keep private configuration and runtime data out of 
 - [Crate tiers and XEP switches](LIBRARY_SPLIT_LEDGER.md), [modularization status](MODULARIZATION_PROGRESS_REPORT.md) and [execution plan](MODULARIZATION_EXECUTION_PLAN.md).
 - [Implementation and test coverage](TRACEABILITY.md).
 - [Release checklist](RELEASE_CHECKLIST.md) and [release responsibilities](governance/release-roles.md).
-- [Changelog](../CHANGELOG.md), [detailed 0.2 history](changelog/v0.2.md) and [0.2.0 release notes](releases/0.2.0.md).
+- [Changelog](../CHANGELOG.md), [0.3 summary](changelog/v0.3.md) and [0.3.0 release notes](releases/0.3.0.md); for 0.2.0, the [detailed history](changelog/v0.2.md) and [release notes](releases/0.2.0.md).
 - [Published releases](https://github.com/takanashi-tetsuya/northstar/releases).
 
 Update the compatibility matrix when protocol behavior changes and the OpenAPI

@@ -13,6 +13,7 @@ const currentDocuments = [
   'docs/architecture/overview.md',
   'docs/XEP_MATRIX.md',
   'docs/changelog/v0.2.md',
+  'docs/changelog/v0.3.md',
   'docs/README.md',
   'docs/ARCHITECTURE.md',
   'docs/PROGRAM_RESPONSIBILITIES.md',
@@ -66,6 +67,7 @@ const cargoManifest = read('Cargo.toml');
 const packageSection = cargoManifest.split(/^\[dependencies\]/m, 1)[0];
 const packageVersion = packageSection.match(/^version = "([^"]+)"$/m)?.[1];
 if (!packageVersion) throw new Error('Cargo.toml package version is missing');
+const releaseSeries = packageVersion.replace(/\.[^.]*$/, '');
 const openApiVersion = read('docs/openapi.yaml').match(/^  version: ([^\s]+)$/m)?.[1];
 if (openApiVersion !== packageVersion) {
   throw new Error(`OpenAPI version ${openApiVersion ?? 'missing'} does not match Cargo ${packageVersion}`);
@@ -82,7 +84,8 @@ for (const relativePath of [
 for (const [relativePath, marker] of [
   ['.env.example', `NORTHSTAR_VERSION=${packageVersion}`],
   ['docker-compose.yml', `NORTHSTAR_VERSION:-${packageVersion}`],
-  ['docs/changelog/v0.2.md', `**Package version:** \`${packageVersion}\``],
+  [`docs/changelog/v${releaseSeries}.md`, `**Package version:** \`${packageVersion}\``],
+  [`docs/releases/${packageVersion}.md`, `Northstar ${packageVersion} `],
 ]) {
   if (!read(relativePath).includes(marker)) {
     throw new Error(`${relativePath} does not carry release version ${packageVersion}`);

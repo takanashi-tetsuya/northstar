@@ -15,7 +15,7 @@ RUN cargo build -p northstar-server --release --locked
 
 FROM docker.io/library/postgres:17-bookworm@sha256:84560e3b9c6874893fc4e2854f5dc3e7c1a37bc9d1dfd7a8c641310ae22ba5ad
 
-ARG NORTHSTAR_VERSION=0.2.0
+ARG NORTHSTAR_VERSION=0.3.0
 ARG VCS_REF=unknown
 LABEL org.opencontainers.image.title="Northstar Backup Utility" \
       org.opencontainers.image.description="Signed and encrypted Northstar backup utility" \

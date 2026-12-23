@@ -151,7 +151,7 @@ zeroize = "1.8"
 
 [package]
 name = "northstar-server"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 rust-version = "1.97"
 license = "AGPL-3.0-only"

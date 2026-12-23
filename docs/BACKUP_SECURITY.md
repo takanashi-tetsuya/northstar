@@ -199,7 +199,7 @@ scripts/backup.sh \
   --signing-key-file /run/secrets/backup_signing_key \
   --age-recipient-file /run/secrets/backup_age_recipients \
   --plaintext-staging-dir /secure-ephemeral-scratch \
-  --northstar-version 0.2.0
+  --northstar-version 0.3.0
 ```
 
 For S3, replace `--upload-dir` with `--storage-backend s3` and export the

@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+import tomllib
 import unittest
 import zipfile
 
@@ -87,6 +88,18 @@ class PackageTests(unittest.TestCase):
                     if target in (source, str(Path(source).parent) + '/'):
                         installed.add(source)
             self.assertLessEqual(linked, installed, image)
+
+    def test_the_installation_guide_links_work_outside_a_checkout(self):
+        # The guide ships alone, so a relative link would lead nowhere.
+        version = tomllib.loads((PACKAGE.ROOT / 'Cargo.toml').read_text())['package']['version']
+        text = (PACKAGE.ROOT / 'docs/INSTALL.md').read_text()
+        release = f'https://github.com/takanashi-tetsuya/northstar/blob/v{version}/'
+        for link in re.findall(r'\]\(([^)]+)\)', text):
+            with self.subTest(link=link):
+                if link.startswith(release):
+                    self.assertTrue((PACKAGE.ROOT / link.removeprefix(release).split('#')[0]).is_file())
+                else:
+                    self.assertTrue(link.startswith('#') or link.endswith('/northstar/releases'))
 
     def test_packaged_readmes_link_to_included_files_or_the_matching_release(self):
         for target in PACKAGE.TARGETS:

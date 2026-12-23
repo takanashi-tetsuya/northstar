@@ -1,10 +1,10 @@
 # Northstar 開發與本地驗收交接
 
-更新日期：2026-10-13 UTC。本文只記錄不屬於其他權威文件的現況：分支與推送、本機 VM 實驗室及接手步驟。結構、領域收斂、實驗重建、產品限制與發佈的狀態各有一份權威文件，見[狀態地圖](README.md#status-map)；本文只連結，不重述。接手時以 `git`、GitHub Actions、systemd 與原始證據重新核對，不把本文的快照當成即時結果。
+更新日期：2026-12-23 UTC。本文只記錄不屬於其他權威文件的現況：分支與推送、本機 VM 實驗室及接手步驟。結構、領域收斂、實驗重建、產品限制與發佈的狀態各有一份權威文件，見[狀態地圖](README.md#status-map)；本文只連結，不重述。接手時以 `git`、GitHub Actions、systemd 與原始證據重新核對，不把本文的快照當成即時結果。
 
 ## 分支與推送
 
-`main` 為 `07870ce`（2026-09-21），[`v0.2.0`](https://github.com/takanashi-tetsuya/northstar/releases/tag/v0.2.0) 已於 2026-09-20 發佈。開發在 `dev`；遠端 `dev` 仍是結構工作的基線 `10d5982`，之後的結構工作提交只在本機 `dev`，尚未推送。推送後以該 HEAD 的完整 CI 為準，不沿用舊綠燈。本機以 `node scripts/run-ci-offline.mjs` 執行 CI 中不需外部服務的步驟（見[工程結構藍圖](architecture/engineering-structure.zh-TW.md)第 6 節）。
+`main` 為 `07870ce`（2026-09-21），[`v0.2.0`](https://github.com/takanashi-tetsuya/northstar/releases/tag/v0.2.0) 已於 2026-09-20 發佈。開發在 `dev`，完成的工作直接推送到遠端 `dev`，不開 PR；以該 HEAD 的完整 CI 為準，不沿用舊綠燈。`dev` 已備妥 `0.3.0` 的版本號與[發行說明](releases/0.3.0.md)，但尚未合併到 `main`、建立 tag 或發佈；步驟見[發行檢查表](RELEASE_CHECKLIST.md)。本機以 `node scripts/run-ci-offline.mjs` 執行 CI 中不需外部服務的步驟（見[工程結構藍圖](architecture/engineering-structure.zh-TW.md)第 6 節）。
 
 ## 本機 VM 實驗室
 

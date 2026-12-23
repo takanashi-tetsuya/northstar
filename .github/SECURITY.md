@@ -12,9 +12,10 @@ and [release checklist](../docs/RELEASE_CHECKLIST.md).
 
 ## Supported versions
 
-Security fixes are developed for the current pre-1.0 `0.2.x` line. The `0.1.0`
-baseline and point-in-time validation reports are historical records, not
-supported release contracts.
+Security fixes are developed for the current pre-1.0 `0.3.x` line. Earlier
+versions, among them `0.2.0`, receive none: upgrade to the current one.
+Point-in-time validation reports are historical records, not supported release
+contracts.
 
 ## Reporting a vulnerability
 

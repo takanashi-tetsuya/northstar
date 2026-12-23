@@ -226,7 +226,7 @@ body:has(#chat-view:not(.hidden)) > .machine-translation-notice {
 }
 
 .auth-language {
-  position: fixed;
+  position: absolute;
   top: 16px;
   right: 18px;
   z-index: 80;

@@ -112,6 +112,8 @@ requirePattern(omemo, /identity\.trustState === 'distrusted'/, 'distrusted OMEMO
 requirePattern(omemo, /decision\?\.identity === encodedIdentity && decision\.state === 'tofu' && decision\.accepted === true/, 'TOFU acceptance is not distinguished from an undecided first-seen key');
 requirePattern(omemo, /explicitlyTofu[\s\S]+decision\.accepted === true[\s\S]+trustState:/, 'incoming opt-out can treat an undecided first-seen key as explicit TOFU');
 requirePattern(omemo, /!\['verified', 'tofu'\]\.includes\(identity\.trustState\)[\s\S]+发送已暂停/, 'devices without an explicit trust decision can still receive outbound content keys');
+requirePattern(omemo, /async acceptFirstUse\(bundle\)[\s\S]+trustState !== 'untrusted'[\s\S]+decision\.identity !== encodedIdentity[\s\S]+this\.hasVerifiedDevice\(bundle\.jid\)\) return identity/, 'trust on first use can accept a changed key or a new device of a verified contact');
+requirePattern(omemo, /if \(announced === true\) await this\.acceptFirstMessage\(senderAddress\)/, 'a sender that is missing from its device list can gain trust by writing first');
 requirePattern(omemo, /assertEncryptable\(peer\)[\s\S]+establishSessions: false/, 'direct-message trust preflight can advance an OMEMO ratchet');
 requirePattern(omemo, /assertGroupEncryptable\(peers, roomJid\)[\s\S]+establishSessions: false/, 'group-message trust preflight can advance an OMEMO ratchet');
 requirePattern(omemo, /async groupRecipients\(peers\)[\s\S]+fetchDeviceIds\(peer, false\)/, 'a group message can be encrypted from a stale device list');

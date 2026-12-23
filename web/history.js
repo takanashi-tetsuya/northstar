@@ -18,7 +18,7 @@ import {
 const VERSION = 1;
 const PAGE = 100;
 const FIELDS = [
-  'id', 'archiveId', 'clientMessageId', 'body', 'encrypted', 'authenticated',
+  'id', 'archiveId', 'clientMessageId', 'body', 'encrypted', 'authenticated', 'trust',
   'outgoing', 'failed', 'timestamp', 'senderNick', 'senderJid', 'attachment',
 ];
 const encoder = new TextEncoder();

@@ -15,7 +15,7 @@ import {
   storedInvitation,
   validNick,
 } from './rooms.js';
-import { currentLocale, initializeI18n, translate } from './i18n.js?v=20261223-1';
+import { currentLocale, initializeI18n, translate, hasTranslation } from './i18n.js?v=20261223-1';
 import { acquireProof, httpPowIntent, xmppPowIntent } from './pow.js?v=20260829-1';
 import {
   AckSettlementWindow,
@@ -49,6 +49,7 @@ const {
 
 const $ = (selector) => document.querySelector(selector);
 const MAX_REQUESTS = 50;
+const PASSWORD_CHANGE_FIELDS = ['#password-current', '#password-new', '#password-repeat'];
 const MAX_NICK_ATTEMPTS = 3;
 let avatarCropper = null;
 let powQueue = Promise.resolve();
@@ -317,7 +318,11 @@ function humanError(error) {
     'feature-not-implemented': '服务器暂不支持这项操作',
     'conflict': '资源冲突，请重试',
   };
-  return translate(translations[value] || value);
+  const text = translations[value] || value;
+  if (hasTranslation(text)) return translate(text);
+  // Details about malformed protocol data are only written in Chinese.
+  console.warn(text);
+  return translate('收到的加密数据或服务器响应无效');
 }
 
 function setBusy(button, busy, label) {
@@ -337,25 +342,15 @@ function showMessage(element, text) {
   element.classList.toggle('hidden', !text);
 }
 
-function toast(message, { type = 'info', action = null, code = null } = {}) {
+function toast(message, { type = 'info', code = null } = {}) {
   const node = document.createElement('div');
   node.className = `toast ${type}`;
   if (code) node.dataset.code = code;
   const text = document.createElement('span');
   text.textContent = message;
   node.append(text);
-  if (action) {
-    node.classList.add('actionable');
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.textContent = action.label;
-    button.addEventListener('click', async () => {
-      try { await action.run(); node.remove(); } catch (error) { toast(humanError(error), { type: 'error' }); }
-    });
-    node.append(button);
-  }
   $('#toast-region').append(node);
-  if (!action) setTimeout(() => node.remove(), 5000);
+  setTimeout(() => node.remove(), 5000);
 }
 
 function setConnection(mode, label) {
@@ -609,7 +604,7 @@ function updatePowStatus(selector, event) {
   } else if (event.phase === 'working') {
     const rate = event.elapsedMs > 250 ? Math.round(event.hashes / (event.elapsedMs / 1000)) : 0;
     message = `正在进行工作量证明… ${Number(event.hashes || 0).toLocaleString(currentLocale())} 次${rate ? ` · ${rate.toLocaleString(currentLocale())}/秒` : ''}`;
-  } else if (event.phase === 'solved') {
+  } else if (event.phase === 'solved' && event.elapsedMs >= 1000) {
     message = `工作量证明完成，用时 ${(event.elapsedMs / 1000).toFixed(1)} 秒。`;
   }
   element.textContent = translate(message);
@@ -627,8 +622,8 @@ function queuedProof(action, selector, context = {}) {
   return task;
 }
 
-async function queuedHttpProof(action, selector, path, body, identity = {}) {
-  const intent = await httpPowIntent(path, body);
+async function queuedHttpProof(action, selector, path, body, identity = {}, method = 'POST') {
+  const intent = await httpPowIntent(path, body, method);
   return queuedProof(action, selector, { ...identity, intent });
 }
 
@@ -730,8 +725,8 @@ async function handleEncryptedMessageError(detail) {
     return;
   }
   const reason = disposition.exhausted
-    ? `已达到 ${OUTBOX_MAX_SERVER_RETRIES} 次自动重试上限`
-    : '该错误不可安全自动重试';
+    ? translate(`已达到 ${OUTBOX_MAX_SERVER_RETRIES} 次自动重试上限`)
+    : translate('该错误不可安全自动重试');
   toast(`服务器拒绝了消息（${condition}）；密文已保留但不会继续自动发送：${reason}。`, { type: 'error' });
 }
 
@@ -778,6 +773,15 @@ function bindInterface() {
   $('#login-form').addEventListener('submit', login);
   $('#passkey-login').addEventListener('click', (event) => login(event, true));
   $('#add-passkey').addEventListener('click', () => managePasskey());
+  $('#change-password').addEventListener('click', changePassword);
+  for (const selector of PASSWORD_CHANGE_FIELDS) {
+    // Enter would submit the settings dialog, which closes it.
+    $(selector).addEventListener('keydown', (event) => {
+      if (event.key !== 'Enter' || event.isComposing) return;
+      event.preventDefault();
+      changePassword();
+    });
+  }
   $('#register-form').addEventListener('submit', register);
   document.querySelectorAll('[data-reveal]').forEach((button) => button.addEventListener('click', () => {
     const input = document.getElementById(button.dataset.reveal);
@@ -880,6 +884,7 @@ async function register(event) {
   }
   setBusy(button, true, '正在创建…');
   showMessage($('#auth-error'), '');
+  showMessage($('#auth-success'), '');
   let requestBody = null;
   try {
     requestBody = {
@@ -935,6 +940,7 @@ async function login(event, usePasskey = false) {
   $('#login-password').value = '';
   setBusy(button, true, '正在建立安全会话…');
   showMessage($('#auth-error'), '');
+  showMessage($('#auth-success'), '');
   state.intentionalLogout = false;
   state.pageLifecycleLocked = false;
   let requestBody = null;
@@ -1022,7 +1028,7 @@ async function login(event, usePasskey = false) {
     });
     $('#chat-view').classList.add('hidden');
     $('#auth-view').classList.remove('hidden');
-    showMessage($('#auth-error'), humanError(error));
+    showMessage($('#auth-error'), error.status === 401 && !usePasskey ? '用户名或密码错误。' : humanError(error));
   } finally {
     if (requestBody) {
       requestBody.password = '';
@@ -1092,6 +1098,38 @@ async function managePasskey(id = null) {
     body.password = '';
     if (state.passkeyAbortController === controller) state.passkeyAbortController = null;
     $('#passkey-password').value = '';
+  }
+}
+
+async function changePassword() {
+  const button = $('#change-password');
+  if (button.disabled) return;
+  const status = $('#password-status');
+  const [current, replacement, repeated] = PASSWORD_CHANGE_FIELDS.map((selector) => $(selector).value);
+  if ([...replacement].length < 10) {
+    showMessage(status, '新密码至少需要 10 个字符。');
+    return;
+  }
+  if (replacement !== repeated) {
+    showMessage(status, '两次输入的新密码不一致。');
+    return;
+  }
+  for (const selector of PASSWORD_CHANGE_FIELDS) $(selector).value = '';
+  const path = '/api/v1/me/password';
+  const body = { current_password: current, new_password: replacement };
+  setBusy(button, true, '请稍候…');
+  showMessage(status, '');
+  try {
+    const pow = await queuedHttpProof('password_change', '#password-status', path, body, {}, 'PATCH');
+    await request(path, { method: 'PATCH', body: JSON.stringify({ ...body, pow }) });
+    // The server has ended every session of the account, this one included.
+    logout({ message: '密码已修改，请用新密码重新登录。' });
+  } catch (error) {
+    showMessage(status, error.status === 401 ? '当前密码不正确。' : humanError(error));
+  } finally {
+    body.current_password = '';
+    body.new_password = '';
+    setBusy(button, false);
   }
 }
 
@@ -1301,12 +1339,15 @@ function mergeRoster(items) {
 
 function subscribeOmemoDeviceEvents(jid) {
   state.xmpp?.subscribePep(jid, NS.OMEMO2_DEVICES).catch((error) => {
+    // The contact has not published anything yet.
+    if (error.condition === 'item-not-found') return;
     console.warn('OMEMO device-list subscription was not accepted; the client will refetch before sending', error);
   });
 }
 
 function subscribeAvatarEvents(jid) {
   state.xmpp?.subscribePep(jid, NS.AVATAR_METADATA).catch((error) => {
+    if (error.condition === 'item-not-found') return;
     console.warn('Avatar metadata subscription was not accepted; the client will refetch when the contact is opened', error);
   });
 }
@@ -2025,10 +2066,10 @@ function openReportDialog() {
     copy.className = 'evidence-copy';
     const metadata = document.createElement('span');
     const unavailableReason = message.failed
-      ? ' · 解密失败，不能作为可验证证据'
-      : !message.archiveId ? ' · 尚未同步到历史记录'
-        : !message.body?.trim() ? ' · 没有可提交的文本' : '';
-    metadata.textContent = `${message.outgoing ? translate('我') : displayName(state.contacts.get(state.selected))} · ${new Date(message.timestamp).toLocaleString(currentLocale())}${unavailableReason}`;
+      ? '解密失败，不能作为可验证证据'
+      : !message.archiveId ? '尚未同步到历史记录'
+        : !message.body?.trim() ? '没有可提交的文本' : '';
+    metadata.textContent = `${message.outgoing ? translate('我') : displayName(state.contacts.get(state.selected))} · ${new Date(message.timestamp).toLocaleString(currentLocale())}${unavailableReason && ` · ${translate(unavailableReason)}`}`;
     if (!reportable) label.title = message.archiveId
       ? '这条记录不能作为可验证证据。'
       : '请先同步历史记录，获取服务器签发的归档 ID。';
@@ -2155,7 +2196,7 @@ function renderReportHistory(reports) {
       const reasonValue = document.createElement('span');
       reasonValue.dataset.userContent = '';
       reasonValue.textContent = report.appeal.reason;
-      reason.append(document.createTextNode(`申诉（${reportStatus(report.appeal.status)}）：`), reasonValue);
+      reason.append(document.createTextNode(`申诉（${translate(reportStatus(report.appeal.status))}）：`), reasonValue);
       appeal.append(reason);
       if (report.appeal.resolution) {
         const result = document.createElement('p');
@@ -2842,6 +2883,7 @@ async function processMessage({
   let body = '';
   let encrypted = false;
   let authenticated = false;
+  let trust = 'untrusted';
   let failed = false;
   let subject = '';
   let attachment = null;
@@ -2869,7 +2911,8 @@ async function processMessage({
       }
       body = decrypted.body;
       attachment = decrypted.attachment || null;
-      authenticated = decrypted.authenticated && (decrypted.announced || archived);
+      if (decrypted.announced || archived) trust = decrypted.trustState;
+      authenticated = decrypted.authenticated && trust === 'verified';
       if (current()) {
         if (decrypted.chatState && !archived) showTyping(peer, decrypted.chatState);
         if (decrypted.receiptRequest && receiptId && !room && !outgoing && !archived) {
@@ -2928,6 +2971,7 @@ async function processMessage({
     body,
     encrypted,
     authenticated,
+    trust: encrypted ? trust : null,
     failed,
     outgoing,
     timestamp: timestamp || new Date().toISOString(),
@@ -3287,7 +3331,7 @@ function renderMessages({ follow = false } = {}) {
       previousDay = day;
     }
     const row = document.createElement('article');
-    row.className = `message-row ${message.outgoing ? 'outgoing' : 'incoming'} ${message.encrypted && message.authenticated !== true ? 'unverified' : ''}`;
+    row.className = `message-row ${message.outgoing ? 'outgoing' : 'incoming'}`;
     const block = document.createElement('div');
     block.className = 'message-block';
     if (!message.outgoing && state.rooms.has(state.selected) && message.senderNick) {
@@ -3313,7 +3357,7 @@ function renderMessages({ follow = false } = {}) {
       card.append(name, details, download);
       bubble.append(card);
     } else {
-      bubble.textContent = message.body;
+      bubble.textContent = message.failed ? translate(message.body) : message.body;
     }
     const meta = document.createElement('div');
     meta.className = 'message-meta';
@@ -3321,19 +3365,11 @@ function renderMessages({ follow = false } = {}) {
     time.textContent = new Date(message.timestamp).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' });
     meta.append(time);
     const security = document.createElement('span');
-    security.className = message.failed || (message.encrypted && message.authenticated !== true)
-      ? 'failed'
-      : message.encrypted ? 'encrypted' : 'failed';
-    security.textContent = message.failed
-      ? '解密失败'
-      : message.encrypted && message.authenticated !== true
-        ? '◇ 已加密，但发送设备尚未验证'
-        : message.encrypted ? '◇ 端到端加密' : '未加密';
-    security.dataset.securityState = message.failed
-      ? 'decryption-failed'
-      : message.encrypted && message.authenticated !== true
-        ? 'encrypted-unverified'
-        : message.encrypted ? 'encrypted-authenticated' : 'plaintext';
+    const { state: securityState, className, label, title } = messageSecurity(message);
+    security.className = className;
+    security.textContent = label;
+    if (title) security.title = title;
+    security.dataset.securityState = securityState;
     meta.append(security);
     block.append(bubble, meta);
     row.append(block);
@@ -3367,6 +3403,33 @@ function roomEncryptionPeers(room) {
 function encryptionPeers() {
   const room = state.rooms.get(state.selected);
   return room ? roomEncryptionPeers(room) : state.selected ? [state.selected] : [];
+}
+
+// What a message says about its own encryption. A device accepted on first
+// use is the ordinary case; one that still needs a decision stands out.
+function messageSecurity(message) {
+  if (message.failed) return { state: 'decryption-failed', className: 'failed', label: '解密失败' };
+  if (!message.encrypted) return { state: 'plaintext', className: 'failed', label: '未加密' };
+  if (message.trust === 'verified') {
+    return {
+      state: 'encrypted-authenticated',
+      className: 'encrypted',
+      label: '◆ 端到端加密 · 已验证',
+      title: '发送设备的指纹已通过可信渠道验证',
+    };
+  }
+  if (message.authenticated === true) {
+    return { state: 'encrypted-authenticated', className: 'encrypted', label: '◇ 端到端加密' };
+  }
+  if (message.trust === 'tofu') {
+    return {
+      state: 'encrypted-tofu',
+      className: 'encrypted',
+      label: '◇ 端到端加密',
+      title: '发送设备在首次使用时被自动信任；核对指纹后可标记为已验证',
+    };
+  }
+  return { state: 'encrypted-unverified', className: 'undecided', label: '◇ 已加密，但发送设备尚未验证' };
 }
 
 async function inspectConversationDevices(refresh) {
@@ -4091,7 +4154,7 @@ function clearPasswordAndTransferInputs() {
 function clearSensitiveSessionUi() {
   clearPasswordAndTransferInputs();
   for (const selector of [
-    '#passkey-password', '#passkey-name', '#login-username', '#register-username', '#register-invitation', '#contact-search',
+    ...PASSWORD_CHANGE_FIELDS, '#passkey-password', '#passkey-name', '#login-username', '#register-username', '#register-invitation', '#contact-search',
     '#contact-jid', '#contact-name', '#group-room', '#group-name', '#group-nick', '#room-invite-jid',
     '#report-description', '#message-input', '#attachment-input', '#avatar-input',
   ]) {
@@ -4110,6 +4173,9 @@ function clearSensitiveSessionUi() {
   ]) {
     const element = $(selector);
     if (element) element.textContent = '';
+  }
+  for (const selector of ['#auth-pow-status', '#pow-status', '#passkey-status', '#password-status']) {
+    showMessage($(selector), '');
   }
   document.querySelectorAll('dialog[open]').forEach((dialog) => dialog.close());
   $('#toast-region')?.replaceChildren();

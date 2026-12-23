@@ -165,11 +165,12 @@ fixture_wait_for_readiness "$project_dir" "$readiness_file" "$readiness_nonce" "
 xmpp_port="$(fixture_readiness_port "$FIXTURE_READINESS_OUTPUT" xmpp)"
 xmpps_port="$(fixture_readiness_port "$FIXTURE_READINESS_OUTPUT" xmpps)"
 http_port="$(fixture_readiness_port "$FIXTURE_READINESS_OUTPUT" http)"
+admin_url="http://127.0.0.1:$(fixture_readiness_port "$FIXTURE_READINESS_OUTPUT" web-admin)"
 fixture_publish_relay_target "$relay_target_file" "$http_port"
 curl --silent --fail "http://127.0.0.1:$http_port/readyz" >/dev/null
 if [[ "$browser_mode" == "external" ]]; then
   state_tmp="$control_dir/state.json.tmp"
-  printf '{"url":"%s","schema":"%s"}\n' "$browser_url" "$schema" >"$state_tmp"
+  printf '{"url":"%s","admin_url":"%s","schema":"%s"}\n' "$browser_url" "$admin_url" "$schema" >"$state_tmp"
   mv -- "$state_tmp" "$control_dir/state.json"
   for _ in $(seq 1 $((browser_timeout_seconds * 10))); do
     [[ -f "$control_dir/result.status" ]] && break
@@ -190,7 +191,7 @@ if [[ "$browser_mode" == "external" ]]; then
   }
 else
   "$windows_curl" --silent --fail --output NUL "$browser_url/readyz"
-  "$node_exe" "$(wslpath -w "$project_dir/scripts/web-e2e.cjs")" "$browser_url"
+  "$node_exe" "$(wslpath -w "$project_dir/scripts/web-e2e.cjs")" "$browser_url" "$admin_url"
 fi
 kill "$server_pid"
 wait "$server_pid"

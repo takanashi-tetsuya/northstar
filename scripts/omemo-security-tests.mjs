@@ -601,6 +601,46 @@ async function persistedStateFixture({ recoveryTransfer } = {}) {
 }
 
 {
+  // Trust on first use: automatic until one device of the owner is verified,
+  // and never for a key that contradicts an earlier decision.
+  const manager = managerFor();
+  let persists = 0;
+  manager.store = { persist: async () => { persists += 1; } };
+  const key = (fill) => Buffer.alloc(32, fill).toString('base64');
+  const bundle = (id, fill, jid = 'bob@example.test') => ({ jid, id, identityKey: key(fill) });
+  const trust = async (...args) => (await manager.acceptFirstUse(bundle(...args))).trustState;
+
+  assert.equal(await trust(1, 1), 'tofu', 'the first key of a contact device needs no question');
+  assert.equal(manager.identityState(bundle(1, 1)).trustState, 'tofu');
+  assert.equal(manager.state.trustDecisions['bob@example.test.1'].automatic, true);
+  assert.equal(persists, 1);
+  assert.equal(await trust(1, 1), 'tofu');
+  assert.equal(persists, 1, 'an accepted device is not written again');
+  assert.equal(await trust(1, 2), 'changed', 'a changed key must never be accepted automatically');
+  assert.equal(manager.state.identities['bob@example.test.1'], key(1));
+
+  manager.state.trustDecisions['bob@example.test.2'] = { identity: key(3), state: 'distrusted' };
+  assert.equal(await trust(2, 3), 'distrusted');
+  assert.equal(await trust(2, 4), 'untrusted',
+    'a new key under a distrusted device id must not be accepted automatically');
+
+  manager.state.identities['bob@example.test.3'] = key(5);
+  manager.state.trustDecisions['bob@example.test.3'] = { identity: key(5), state: 'tofu' };
+  await manager.acceptFirstMessage('bob@example.test.3');
+  assert.equal(manager.identityState(bundle(3, 5)).trustState, 'tofu', 'a device that writes first is accepted');
+
+  manager.state.trustDecisions['bob@example.test.1'].state = 'verified';
+  assert.equal(await trust(4, 6), 'untrusted', 'a verified contact must not gain devices silently');
+  manager.state.identities['bob@example.test.5'] = key(7);
+  manager.state.trustDecisions['bob@example.test.5'] = { identity: key(7), state: 'tofu' };
+  await manager.acceptFirstMessage('bob@example.test.5');
+  assert.equal(manager.identityState(bundle(5, 7)).trustState, 'untrusted',
+    'a new device must not gain trust from a verified contact by writing first');
+  assert.equal(manager.identityState(bundle(3, 5)).trustState, 'tofu', 'devices accepted earlier stay accepted');
+  assert.equal(await trust(6, 8, 'carol@example.test'), 'tofu', 'verification of one contact concerns only that contact');
+}
+
+{
   // Device provisioning publishes a healthy reserve instead of the protocol
   // minimum, and replenishment must never reuse a still-retained one-time key.
   const manager = managerFor();

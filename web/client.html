@@ -7,7 +7,7 @@
   <meta name="theme-color" content="#07110f">
   <title>Northstar 私密聊天</title>
   <link rel="stylesheet" href="/client.css?v=20261223-1">
-  <link rel="stylesheet" href="/i18n.css?v=20260813-3">
+  <link rel="stylesheet" href="/i18n.css?v=20261223-1">
 </head>
 <body>
   <noscript>此客户端需要启用 JavaScript。</noscript>
@@ -201,7 +201,7 @@
   <dialog id="verify-dialog" class="modal wide-modal">
     <form method="dialog">
       <header><div><p class="eyebrow">OMEMO</p><h2>设备与指纹</h2></div><button class="icon-button" value="cancel" aria-label="关闭">×</button></header>
-      <p class="modal-copy">请通过另一条可信渠道比对指纹，并明确标记为已验证或不信任。首次看到的密钥可按 TOFU 使用；身份密钥变化后，客户端会暂停发送，直到你处理新指纹。</p>
+      <p class="modal-copy">首次见到的设备密钥会自动信任，因此可以立即对话。要排除冒充，请通过另一条可信渠道比对指纹并标记为已验证；此后该联系人的新设备都需要你确认。身份密钥变化后，客户端会暂停发送，直到你处理新指纹。</p>
       <div id="fingerprint-list" class="fingerprint-list"></div>
       <div class="modal-actions"><button class="secondary-button" value="cancel">关闭</button><button id="refresh-devices" class="primary-button compact-button" value="default">重新检查</button></div>
     </form>
@@ -219,6 +219,15 @@
         <button id="add-passkey" class="secondary-button" type="button">添加通行密钥</button>
         <div id="passkey-list"></div>
         <p id="passkey-status" class="form-message hidden" role="status"></p>
+      </section>
+      <section class="settings-section">
+        <h3>修改密码</h3>
+        <p>修改后，所有设备都需要用新密码重新登录。</p>
+        <label>当前密码<input id="password-current" type="password" autocomplete="current-password" maxlength="1024"></label>
+        <label>新密码（至少 10 个字符）<input id="password-new" type="password" autocomplete="new-password" maxlength="1024"></label>
+        <label>再次输入新密码<input id="password-repeat" type="password" autocomplete="new-password" maxlength="1024"></label>
+        <button id="change-password" class="secondary-button" type="button">修改密码</button>
+        <p id="password-status" class="form-message hidden" role="status"></p>
       </section>
       <section class="settings-section"><h3>头像</h3><p>可选择最高 50 MiB 的常见图片。原图只在当前浏览器中读取，裁切、旋转、转码并压缩到 256 KiB 以下后才会发布为标准 XMPP 头像与 vCard 照片。</p><div class="avatar-setting"><div id="settings-avatar" class="avatar large">N</div><button id="avatar-button" class="secondary-button" type="button">选择并裁切头像</button><input id="avatar-input" class="hidden" type="file" accept="image/*,.avif,.bmp,.dib,.gif,.heic,.heif,.ico,.jfif,.jpe,.jpeg,.jpg,.png,.svg,.tif,.tiff,.webp"></div></section>
       <section class="settings-section"><h3>举报与申诉</h3><p>查看举报处理结果，并在已处理的举报上提交一次申诉。申诉采用更严格的账号限流和工作量证明。</p><button id="report-history-button" class="secondary-button" type="button">查看举报与申诉</button></section>

@@ -4,6 +4,8 @@
 const { createHash } = require('node:crypto');
 
 const baseUrl = process.argv[2] || process.env.NORTHSTAR_URL || 'http://127.0.0.1:18080';
+// The administration page has its own listener (WEB_ADMIN_BIND).
+const adminUrl = process.argv[3] || process.env.NORTHSTAR_ADMIN_URL || baseUrl;
 const executablePath = process.env.NORTHSTAR_CHROME
   || 'C:/Program Files/Google/Chrome/Application/chrome.exe';
 const password = 'web-e2e-password-123';
@@ -363,29 +365,22 @@ async function verifyAllVisibleOmemoDevices(page, expectedCount) {
   check(verified === expectedCount, `expected ${expectedCount} verified OMEMO devices, got ${verified}`);
 }
 
-async function acceptAllVisibleOmemoDevicesTofu(page, expectedCount) {
+// Devices of a contact nobody verified are accepted on first use.
+async function assertDevicesTrustedOnFirstUse(page, expectedCount) {
   await page.locator('#verify-button').click();
   await waitForVerificationIdle(page);
   await page.locator('#refresh-devices').click();
   await waitForVerificationIdle(page);
   await page.waitForFunction(
-    (expected) => document.querySelectorAll('#fingerprint-list .fingerprint-card').length === expected,
+    (expected) => document.querySelectorAll('#fingerprint-list .fingerprint-card').length === expected
+      && document.querySelectorAll(
+        '#fingerprint-list .fingerprint-card[data-trust-state="tofu"]',
+      ).length === expected,
     expectedCount,
     { timeout: 30_000 },
   );
-  for (let index = 0; index < expectedCount; index += 1) {
-    await page.locator('#fingerprint-list .omemo-trust-tofu').first().click();
-    await waitForVerificationIdle(page);
-    await page.waitForFunction(
-      ({ expected, tofu }) => document.querySelectorAll(
-        '#fingerprint-list .fingerprint-card',
-      ).length === expected && document.querySelectorAll(
-        '#fingerprint-list .fingerprint-card[data-trust-state="tofu"]',
-      ).length === tofu,
-      { expected: expectedCount, tofu: index + 1 },
-      { timeout: 30_000 },
-    );
-  }
+  await page.keyboard.press('Escape');
+  await page.locator('#verify-dialog').waitFor({ state: 'hidden' });
 }
 
 async function persistedEncryptedOutboxSummary(page) {
@@ -732,7 +727,7 @@ async function main() {
       const zeros = btoa(String.fromCharCode(...new Uint8Array(32)));
       const encryptedFile = buildEncryptedFileContent({
         id: 'standard-file',
-        url: 'http://127.0.0.1/test.encrypted',
+        url: `${location.origin}/test.encrypted`,
         name: 'probe.txt',
         type: 'text/plain',
         size: 5,
@@ -910,7 +905,7 @@ async function main() {
     await bobConversationOnSecond.click();
     await aliceConversation.waitFor({ timeout: 20_000 });
     await aliceConversation.click();
-    await assertUnverifiedDevicesBlockSend(bobPage, `TOFU block Bob ${suffix}`);
+    await assertDevicesTrustedOnFirstUse(bobPage, 2);
     await verifyAllVisibleOmemoDevices(bobPage, 2);
     check(
       await bobPage.locator('#fingerprint-list .fingerprint-card[data-trust-state="verified"]').count() === 2,
@@ -945,13 +940,9 @@ async function main() {
     const bobConversationOnAlice = alicePage.locator(`.conversation-item[data-jid="${bob}@localhost"]`);
     await bobConversationOnAlice.waitFor({ timeout: 20_000 });
     await bobConversationOnAlice.click();
-    await assertUnverifiedDevicesBlockSend(alicePage, `TOFU block Alice ${suffix}`);
-    // Alice explicitly accepts Bob and Alice's other browser profile using
-    // TOFU. A freshly seen key was blocked above and is only eligible after
-    // this user decision; it remains visibly distinct from verification.
-    await acceptAllVisibleOmemoDevicesTofu(alicePage, 2);
-    await alicePage.keyboard.press('Escape');
-    await alicePage.locator('#verify-dialog').waitFor({ state: 'hidden' });
+    // Alice compares nothing, so Bob's device and her own other browser are
+    // accepted on first use and stay distinct from verified ones.
+    await assertDevicesTrustedOnFirstUse(alicePage, 2);
 
     const directMessage = `OMEMO direct ${suffix}`;
     await sendText(alicePage, directMessage);
@@ -962,11 +953,11 @@ async function main() {
     const reply = `OMEMO reply ${suffix}`;
     await sendText(bobPage, reply);
     await alicePage.locator('.message-row.incoming .message-bubble', { hasText: reply }).waitFor({ timeout: 30_000 });
-    const unverifiedReply = aliceSecondPage.locator('.message-row.incoming', { hasText: reply });
-    await unverifiedReply.locator('.message-bubble').waitFor({ timeout: 30_000 });
+    const firstUseReply = aliceSecondPage.locator('.message-row.incoming', { hasText: reply });
+    await firstUseReply.locator('.message-bubble').waitFor({ timeout: 30_000 });
     check(
-      await unverifiedReply.locator(
-        '.message-meta [data-security-state="encrypted-unverified"]',
+      await firstUseReply.locator(
+        '.message-meta [data-security-state="encrypted-tofu"]',
       ).count() === 1,
       'incoming OMEMO from a TOFU device was presented as authenticated',
     );
@@ -1040,12 +1031,12 @@ async function main() {
     await alicePage.locator('#avatar-editor-dialog').waitFor({ state: 'visible', timeout: 20_000 });
     await alicePage.locator('#avatar-save').click();
     await alicePage.locator('#avatar-editor-dialog').waitFor({ state: 'hidden', timeout: 30_000 });
-    await alicePage.waitForFunction(() => document.querySelector('#self-avatar')?.style.backgroundImage.startsWith('url('), null, { timeout: 20_000 });
+    await alicePage.waitForFunction(() => document.querySelector('#self-avatar img')?.src.startsWith('data:image/'), null, { timeout: 20_000 });
 
     const adminContext = await browser.newContext();
     const adminPage = await adminContext.newPage();
     adminPage.on('pageerror', (error) => failures.push(`admin page error: ${error.message}`));
-    await adminPage.goto(baseUrl, { waitUntil: 'domcontentloaded' });
+    await adminPage.goto(adminUrl, { waitUntil: 'domcontentloaded' });
     await adminPage.locator('#admin-username').fill(process.env.NORTHSTAR_ADMIN_USER || 'admin_it');
     await adminPage.locator('#admin-password').fill(process.env.NORTHSTAR_ADMIN_PASSWORD || 'integration-admin-password-123');
     await adminPage.locator('#admin-form button[type="submit"]').click();
@@ -1062,15 +1053,17 @@ async function main() {
     check(await adminPage.locator('#panic-disconnect').isVisible(), 'administration emergency disconnect control is missing');
     const adminToken = await adminPage.evaluate(() => sessionStorage.getItem('admin_token'));
     check(Boolean(adminToken), 'administration bearer session was not established');
+    const adminStatus = (token) => adminPage.evaluate(async (value) => {
+      const response = await fetch('/api/v1/admin/stats', { headers: { Authorization: `Bearer ${value}` } });
+      return response.status;
+    }, token);
+    check(await adminStatus(adminToken) === 200, 'administration bearer token was refused before logout');
     const logoutResponse = adminPage.waitForResponse(
       (response) => response.url().endsWith('/api/v1/session') && response.request().method() === 'DELETE',
     );
     await adminPage.locator('#admin-logout').click();
     check((await logoutResponse).status() === 200, 'administration logout did not revoke the server session');
-    const revokedStatus = await adminPage.evaluate(async (token) => {
-      const response = await fetch('/api/v1/me', { headers: { Authorization: `Bearer ${token}` } });
-      return response.status;
-    }, adminToken);
+    const revokedStatus = await adminStatus(adminToken);
     check(revokedStatus === 401, 'revoked administration bearer token remained usable');
 
     const mobileContext = await browser.newContext({ viewport: { width: 390, height: 844 } });
@@ -1153,13 +1146,24 @@ async function main() {
     );
     await bobConversationOnSecond.waitFor({ timeout: 20_000 });
     await bobConversationOnSecond.click();
-    await assertUnverifiedDevicesBlockSend(aliceSecondPage, `Fresh device trust block ${suffix}`);
+    // The new browser can write at once. Bob has verified Alice, so for him
+    // each new device of hers needs a decision before he answers.
+    const freshDeviceMessage = `From a new device ${suffix}`;
+    await sendText(aliceSecondPage, freshDeviceMessage);
+    const undecidedMessage = bobPage.locator('.message-row.incoming', { hasText: freshDeviceMessage });
+    await undecidedMessage.locator('.message-bubble').waitFor({ timeout: 30_000 });
+    check(
+      await undecidedMessage.locator('.message-meta [data-security-state="encrypted-unverified"]').count() === 1,
+      'a new device of a verified contact was presented as trusted',
+    );
+    await assertUnverifiedDevicesBlockSend(bobPage, `New device trust block ${suffix}`);
 
     // The second browser never joined the group itself; the bookmark brings it.
     await aliceSecondPage.locator(`.conversation-item[data-jid="${room}@conference.localhost"]`).waitFor({ timeout: 20_000 });
     // Earlier versions kept the list of rooms outside the sealed storage.
     const legacyRoomKey = `northstar:rooms:${alice}@localhost`;
     await alicePage.evaluate((key) => localStorage.setItem(key, '[]'), legacyRoomKey);
+    await alicePage.locator('#settings-button').click();
     const logoutRevocation = alicePage.waitForRequest((request) => (
       request.url() === `${baseUrl}/api/v1/session` && request.method() === 'DELETE'
     ));
@@ -1197,7 +1201,7 @@ async function main() {
     );
 
     check(failures.length === 0, failures.join('\n'));
-    console.log('web-e2e: concurrent/replaced OMEMO devices, explicit trust, remote revocation, multi-device direct delivery, group messages, encrypted upload/download, avatar, admin session revocation, dashboard and mobile layout passed');
+    console.log('web-e2e: concurrent/replaced OMEMO devices, trust on first use, strict trust after verification, remote revocation, multi-device direct delivery, group messages, encrypted upload/download, avatar, admin session revocation, dashboard and mobile layout passed');
   } finally {
     await browser.close();
   }

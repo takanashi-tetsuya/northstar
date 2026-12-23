@@ -23,9 +23,11 @@
 
 html, body { min-height: 100%; }
 
+/* Only the chat has scroll areas of its own; the sign-in page needs this one. */
+body:has(#chat-view:not(.hidden)) { overflow: hidden; }
+
 body {
   margin: 0;
-  overflow: hidden;
   background: var(--bg);
   color: var(--text);
   font-family: var(--sans);
@@ -118,7 +120,7 @@ input::placeholder, textarea::placeholder { color: #667b72; }
 .security-note { display: flex; align-items: center; gap: 11px; color: #b5c8bf; font-size: 13px; }
 .status-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--success); box-shadow: 0 0 0 5px rgba(125, 227, 170, .08), 0 0 16px rgba(125, 227, 170, .45); }
 
-.auth-panel { display: grid; min-height: 100vh; place-items: center; padding: 40px; }
+.auth-panel { display: grid; min-height: 100vh; place-items: center; padding: 84px 40px 40px; }
 .auth-card { width: min(440px, 100%); padding: 38px; border: 1px solid var(--line); border-radius: 24px; background: rgba(11, 23, 20, .72); box-shadow: var(--shadow); backdrop-filter: blur(22px); }
 .auth-heading h2, .modal h2 { margin: 0 0 9px; font-family: Georgia, serif; font-size: 34px; font-weight: 400; }
 .auth-heading > p:last-child { margin: 0; font-size: 13px; }
@@ -154,7 +156,7 @@ input::placeholder, textarea::placeholder { color: #667b72; }
 .pow-status { margin: 3px 0; color: var(--warning); font-size: 10px; line-height: 1.5; }
 .pow-status.compact { overflow: hidden; max-width: 250px; text-overflow: ellipsis; white-space: nowrap; }
 
-.chat-view { display: grid; height: 100vh; grid-template-columns: 340px minmax(0, 1fr); background: #081310; }
+.chat-view { display: grid; height: 100vh; height: 100dvh; grid-template-columns: 340px minmax(0, 1fr); background: #081310; }
 .sidebar { display: flex; min-width: 0; flex-direction: column; border-right: 1px solid var(--line); background: #091511; }
 .sidebar-header { display: flex; height: 70px; align-items: center; justify-content: space-between; padding: 0 20px; border-bottom: 1px solid var(--line); }
 .home-link.compact { font-size: 14px; }
@@ -233,6 +235,7 @@ input::placeholder, textarea::placeholder { color: #667b72; }
 .message-meta { display: flex; align-items: center; gap: 7px; margin-top: 5px; padding: 0 3px; color: #60766c; font-size: 8px; }
 .outgoing .message-meta { justify-content: flex-end; }
 .message-meta .encrypted { color: #80cfa3; }
+.message-meta .undecided { color: var(--warning); }
 .message-meta .failed { color: var(--danger); }
 .message-sender { margin: 0 0 5px; padding: 0 3px; color: var(--accent); font-size: 9px; font-weight: 750; }
 .message-system { width: min(620px, 88%); margin: 14px auto; padding: 9px 12px; border: 1px dashed var(--line); border-radius: 10px; color: var(--muted); font-size: 10px; text-align: center; }
@@ -337,10 +340,8 @@ input::placeholder, textarea::placeholder { color: #667b72; }
 .appeal-box { display: grid; gap: 8px; padding-top: 9px; border-top: 1px solid var(--line); }
 .appeal-box textarea { min-height: 88px; }
 
-.toast-region { position: fixed; right: 20px; bottom: 20px; z-index: 100; display: grid; width: min(340px, calc(100vw - 40px)); gap: 9px; pointer-events: none; }
+.toast-region { position: fixed; top: 84px; right: 20px; z-index: 100; display: grid; width: min(340px, calc(100vw - 40px)); gap: 9px; pointer-events: none; }
 .toast { padding: 12px 14px; border: 1px solid var(--line-strong); border-radius: 12px; background: #13241f; box-shadow: 0 14px 40px rgba(0,0,0,.3); color: #dcebe4; font-size: 11px; line-height: 1.45; animation: toast-in .22s ease; }
-.toast.actionable { display: flex; align-items: center; justify-content: space-between; gap: 12px; pointer-events: auto; }
-.toast.actionable button { flex: 0 0 auto; padding: 6px 10px; border: 1px solid rgba(154,232,189,.24); border-radius: 8px; background: rgba(154,232,189,.09); color: var(--accent); cursor: pointer; }
 .toast.error { border-color: rgba(255,159,153,.25); color: #ffc3bf; }
 @keyframes toast-in { from { transform: translateY(8px); opacity: 0; } }
 
@@ -354,14 +355,13 @@ input::placeholder, textarea::placeholder { color: #667b72; }
 }
 
 @media (max-width: 680px) {
-  body { overflow: hidden; }
   .brand-panel { min-height: 270px; padding: 25px; }
   .brand-copy h1 { font-size: 36px; }
   .brand-copy > p:last-child { font-size: 14px; }
   .security-note { margin-top: 25px; font-size: 11px; }
   .auth-card { padding: 25px; }
   .chat-view { display: block; }
-  .sidebar { width: 100%; height: 100vh; border-right: 0; }
+  .sidebar { width: 100%; height: 100%; border-right: 0; }
   .conversation-pane { display: none; position: absolute; inset: 0; background: var(--bg); }
   .chat-view.conversation-open .sidebar { display: none; }
   .chat-view.conversation-open .conversation-pane { display: block; }

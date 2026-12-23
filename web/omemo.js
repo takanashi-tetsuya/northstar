@@ -2099,6 +2099,52 @@ export class OmemoManager {
     return { address, encodedIdentity, trustState: 'untrusted' };
   }
 
+  // Comparing one fingerprint of an account makes that account strict: from
+  // then on each new device of it needs a decision.
+  hasVerifiedDevice(jid) {
+    const owner = bareJid(jid);
+    return Object.entries(this.state.trustDecisions).some(
+      ([address, decision]) => decision?.state === 'verified' && this.addressOwner(address) === owner,
+    );
+  }
+
+  // Trust on first use. The first key seen for a device is accepted without a
+  // question, as in other OMEMO clients, so that people can talk before they
+  // compare fingerprints. A device with a decision about another key, a
+  // changed key and a distrusted key are never accepted here.
+  async acceptFirstUse(bundle) {
+    const identity = this.identityState(bundle);
+    const { address, encodedIdentity, trustState } = identity;
+    const decision = this.state.trustDecisions[address];
+    if (trustState !== 'untrusted'
+      || (decision && decision.identity !== encodedIdentity)
+      || this.hasVerifiedDevice(bundle.jid)) return identity;
+    this.state.identities[address] = encodedIdentity;
+    await this.storeFirstUse(address, encodedIdentity);
+    return { ...identity, trustState: 'tofu' };
+  }
+
+  // The same for a device that wrote first. Its key was recorded, still
+  // without a decision, when its message opened the session.
+  async acceptFirstMessage(address) {
+    const decision = this.state.trustDecisions[address];
+    if (decision?.state !== 'tofu' || decision.accepted === true
+      || decision.identity !== this.state.identities[address]
+      || this.hasVerifiedDevice(this.addressOwner(address))) return;
+    await this.storeFirstUse(address, decision.identity);
+  }
+
+  storeFirstUse(address, identity) {
+    this.state.trustDecisions[address] = {
+      identity,
+      state: 'tofu',
+      accepted: true,
+      automatic: true,
+      updatedAt: new Date().toISOString(),
+    };
+    return this.store.persist();
+  }
+
   async setDeviceTrust(peer, deviceId, expectedIdentity, state) {
     if (!['tofu', 'verified', 'distrusted'].includes(state)) throw new Error('OMEMO 信任状态无效');
     const bundle = await this.fetchBundle(bareJid(peer), Number(deviceId));
@@ -2367,7 +2413,7 @@ export class OmemoManager {
     for (const descriptor of descriptors) {
       try {
         const bundle = await this.fetchBundle(descriptor.jid, descriptor.id);
-        const identity = this.identityState(bundle);
+        const identity = await this.acceptFirstUse(bundle);
         if (identity.trustState === 'distrusted') {
           excluded.push(descriptor);
           continue;
@@ -2560,6 +2606,8 @@ export class OmemoManager {
       }
       throw error;
     }
+    // Only for a device that the sender's own device list still names.
+    if (announced === true) await this.acceptFirstMessage(senderAddress);
     const savedIdentity = this.state.identities[senderAddress];
     const decision = this.state.trustDecisions[senderAddress];
     const explicitlyTofu = decision?.state === 'tofu'
@@ -2620,7 +2668,7 @@ export class OmemoManager {
         const bundle = await this.fetchBundle(peer, id);
         const address = new OMEMOAddress(bareJid(peer), id).toString();
         const encodedIdentity = bytesToBase64(base64ToBuffer(bundle.identityKey));
-        const identity = this.identityState(bundle);
+        const identity = await this.acceptFirstUse(bundle);
         devices.push({
           id,
           identityKey: encodedIdentity,

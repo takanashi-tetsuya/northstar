@@ -566,7 +566,7 @@ async function main() {
       'OMEMO private state was not sealed with a non-exportable browser key',
     );
     const strictOmemoParser = await alicePage.evaluate(async () => {
-      const { OmemoManager, cryptoUtilities, buildEncryptedFileContent } = await import('/omemo.js?v=20261223-3');
+      const { OmemoManager, cryptoUtilities, buildEncryptedFileContent } = await import('/omemo.js?v=20261223-4');
       const documentFor = (xml) => new DOMParser().parseFromString(xml, 'application/xml');
       const valid = cryptoUtilities.parseDeviceList(
         documentFor("<devices xmlns='urn:xmpp:omemo:2'><device id='1' label='Phone' labelsig='ignored-until-verified'/><device id='2'/></devices>").documentElement,
@@ -1033,6 +1033,8 @@ async function main() {
     await alicePage.locator('#avatar-editor-dialog').waitFor({ state: 'hidden', timeout: 30_000 });
     await alicePage.waitForFunction(() => document.querySelector('#self-avatar img')?.src.startsWith('data:image/'), null, { timeout: 20_000 });
 
+    const forgetful = `reset_${suffix}`;
+    await register(forgetful);
     const adminContext = await browser.newContext();
     const adminPage = await adminContext.newPage();
     adminPage.on('pageerror', (error) => failures.push(`admin page error: ${error.message}`));
@@ -1051,6 +1053,22 @@ async function main() {
     check(await adminPage.locator('#registration-toggle').isChecked(), 'administration runtime controls did not reflect open registration');
     check(await adminPage.locator('#reload-tls').isVisible(), 'administration TLS reload control is missing');
     check(await adminPage.locator('#panic-disconnect').isVisible(), 'administration emergency disconnect control is missing');
+    const ownRow = adminPage.locator('#users tr', { hasText: process.env.NORTHSTAR_ADMIN_USER || 'admin_it' });
+    check(await ownRow.locator('button[data-reset-password]').count() === 0, 'administration offered to reset its own password');
+    const passwordStatus = async (candidate) => (await fetch(`${baseUrl}/api/v1/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ username: forgetful, password: candidate }),
+    })).status;
+    check(await passwordStatus(password) === 200, 'the original password was refused before its reset');
+    adminPage.once('dialog', (dialog) => dialog.accept());
+    await adminPage.locator('#users tr', { hasText: forgetful }).locator('button[data-reset-password]').click();
+    await adminPage.locator('#user-password:not(.hidden)').waitFor({ timeout: 20_000 });
+    const announcement = await adminPage.locator('#user-password').textContent();
+    const temporary = announcement.match(/[0-9a-z]{5}(?:-[0-9a-z]{5}){3}/)?.[0];
+    check(Boolean(temporary) && announcement.includes(forgetful), 'administration did not show the temporary password');
+    check(await passwordStatus(password) === 401, 'the original password survived its reset');
+    check(await passwordStatus(temporary) === 200, 'the temporary password was refused');
     const adminToken = await adminPage.evaluate(() => sessionStorage.getItem('admin_token'));
     check(Boolean(adminToken), 'administration bearer session was not established');
     const adminStatus = (token) => adminPage.evaluate(async (value) => {
@@ -1063,6 +1081,7 @@ async function main() {
     );
     await adminPage.locator('#admin-logout').click();
     check((await logoutResponse).status() === 200, 'administration logout did not revoke the server session');
+    check(await adminPage.locator('#user-password').textContent() === '', 'administration logout left the temporary password on the page');
     const revokedStatus = await adminStatus(adminToken);
     check(revokedStatus === 401, 'revoked administration bearer token remained usable');
 

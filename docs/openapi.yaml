@@ -761,6 +761,30 @@ paths:
         "200": { description: Account updated }
         "202": { $ref: "#/components/responses/AcceptedOperation", description: Account disabled durably; session cleanup was queued }
         "403": { $ref: "#/components/responses/Error" }
+  /api/v1/admin/users/{id}/password:
+    post:
+      summary: Replace the forgotten password of another account
+      description: Ends the account's API, FAST and resumable sessions in the same transaction. The caller chooses the password; tell the account's owner to change it after signing in. Passkeys and unconsumed OMEMO transfers stay; use revoke_credentials for a compromised account. An administrator cannot name the account authorizing the request.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [password]
+              properties:
+                password: { type: string, format: password, minLength: 10, maxLength: 1024 }
+      responses:
+        "202": { $ref: "#/components/responses/AcceptedOperation", description: Password replaced durably; session cleanup was queued }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
   /api/v1/admin/users/{id}/revoke_credentials:
     post:
       summary: Revoke a compromised account's sessions, passkeys and unconsumed OMEMO transfers

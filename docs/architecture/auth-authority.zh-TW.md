@@ -117,6 +117,7 @@ runtime 讀不到授權表，也拿不到授權 id 以外的材料：bearer 與 
 | `northstar_api_session_hold`／`logout`／`revoke_account`／`cleanup`（0174） | session 的鎖與撤銷 | 留 | 只鎖住或結束 session |
 | `northstar_fast_candidates`／`advance`／`finalize`／`revoke_account`／`cleanup`（0173） | FAST 驗證流程 | 留 | 不寫入新的 token 材料：推進計數、把 `new` 升為目前槽位或撤銷 |
 | `northstar_user_set_status_api`、`northstar_user_revoke_compromised_credentials_api`（0237） | 停用與撤銷 | 留 | 綁定管理員 bearer，只撤銷 |
+| `northstar_user_reset_password_api`（0255） | 管理員重設他人密碼 | 留 | 綁定管理員 bearer；拒絕自己的帳號與刪除中的帳號，同時撤銷該帳號的 session、FAST token 與恢復 token |
 | `northstar_sm_create` 等 XEP-0198 capability（0114） | 恢復 token | 留 | `northstar_sm_claim` 要求已認證的帳號 id，恢復 token 不能單獨登入 |
 | XEP-0133 的 runtime capability（`northstar_admin_command_create_user`、`reset_user_password` 等） | 管理指令 | 留（階段 3 綁定串流憑證） | 要求 `northstar_commands` 發出的 claim token；actor 由串流提供，階段 3 改為由串流憑證核對 |
 | `northstar_api_idempotency_session_bind`（0213） | 把 session 綁到冪等回應 | 留 | 不發出憑證 |

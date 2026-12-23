@@ -63,6 +63,9 @@ services:
       NORTHSTAR_DISABLE_DOTENV: "true"
       XMPP_DOMAIN: ${XMPP_DOMAIN:-localhost}
       MIGRATOR_DATABASE_URL_FILE: /run/secrets/migrator_database_url
+      # Read by "admin reset-password", which derives a password verifier.
+      SCRAM_ITERATIONS: ${SCRAM_ITERATIONS:-600000}
+      SCRAM_SHA1_ENABLED: ${SCRAM_SHA1_ENABLED:-false}
     # Bypass the normal server entrypoint: this job has a read-only root
     # filesystem and deliberately mounts neither upload nor log storage.
     entrypoint: ["/usr/local/bin/xmpp-server"]

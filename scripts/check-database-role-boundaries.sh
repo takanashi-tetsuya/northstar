@@ -793,6 +793,9 @@ for capability in northstar_sm_record_roster_version northstar_sm_claimed_roster
   require_manifest_workload "$capability" runtime \
     "the stream roster version must stay in the runtime allowlist: $capability"
 done
+# Migration 0255: the administrator password reset is runtime.
+require_manifest_workload northstar_user_reset_password_api runtime \
+  "the administrator password reset must stay in the runtime allowlist"
 # Migration 0246: the report row barriers only the legal hold capabilities
 # call are private; report and appeal filing stays runtime but bearer-bound.
 for capability in northstar_abuse_report_evidence_lock_record northstar_abuse_report_key_share; do

@@ -76,7 +76,7 @@ NON_RUNTIME_LOCKS: dict[str, tuple[str, dict[str, int]]] = {
         {"users": 1},
     ),
     "crates/contexts/workflows/northstar-workflows/src/account_lifecycle/break_glass.rs": (
-        "`admin promote` break-glass connects with the migrator role",
+        "the `admin` break-glass commands connect with the migrator role",
         {"users": 1},
     ),
 }
@@ -239,12 +239,12 @@ NON_RUNTIME_WRITES: dict[str, tuple[str, dict[str, int]]] = {
         },
     ),
     "crates/contexts/workflows/northstar-workflows/src/account_lifecycle/break_glass.rs": (
-        "`admin promote` break-glass connects with the migrator role",
+        "the `admin` break-glass commands connect with the migrator role",
         {
             "DELETE api_sessions": 1,
             "UPDATE fast_tokens": 1,
             "UPDATE sm_resume_sessions": 1,
-            "UPDATE users": 1,
+            "UPDATE users": 2,
         },
     ),
     "crates/contexts/workflows/northstar-workflows/src/identity_migration/authorization_identity.rs": (

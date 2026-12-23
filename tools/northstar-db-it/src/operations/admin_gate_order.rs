@@ -60,11 +60,11 @@ async fn repository(pool: &PgPool) -> PostgresAccountAdminRepository {
         northstar_operations_postgres::api_control::ApiControlKeyring::new(secret.as_bytes(), None)
             .unwrap(),
     );
-    PostgresAccountAdminRepository::new(AdminMutationStore::new(
-        pool.clone(),
-        keyring,
-        cluster.admission(),
-    ))
+    PostgresAccountAdminRepository::new(
+        AdminMutationStore::new(pool.clone(), keyring, cluster.admission()),
+        4_096,
+        false,
+    )
 }
 
 /// `PATCH /api/v1/admin/users/{target}` with `{"admin":true}`: a no-op for

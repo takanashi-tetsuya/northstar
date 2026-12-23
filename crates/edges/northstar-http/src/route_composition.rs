@@ -69,6 +69,10 @@ pub(super) fn administrator_command_routes<H: HttpHost>(
                     patch(admin_update_user::<H::Repositories>),
                 )
                 .route(
+                    "/api/v1/admin/users/{id}/password",
+                    post(admin_reset_user_password::<H::Repositories>),
+                )
+                .route(
                     "/api/v1/admin/users/{id}/revoke_credentials",
                     post(admin_revoke_user_credentials::<H::Repositories>),
                 )

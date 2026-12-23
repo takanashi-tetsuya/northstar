@@ -1,6 +1,6 @@
 import { passkeysAvailable, createPasskey, authenticatePasskey } from './passkeys.js';
-import { XmppClient, NS, bareJid, child, contactJid, localpart, randomId, xmlEscape } from './xmpp.js?v=20261223-3';
-import { deleteValue, getValue, setValue } from './storage.js?v=20261223-3';
+import { XmppClient, NS, bareJid, child, contactJid, localpart, randomId, xmlEscape } from './xmpp.js?v=20261223-4';
+import { deleteValue, getValue, setValue } from './storage.js?v=20261223-4';
 import { MessageHistory, eraseMessageHistory, sameMessage } from './history.js';
 import {
   bookmarkPayload,
@@ -15,7 +15,7 @@ import {
   storedInvitation,
   validNick,
 } from './rooms.js';
-import { currentLocale, initializeI18n, translate, hasTranslation } from './i18n.js?v=20261223-3';
+import { currentLocale, initializeI18n, translate, hasTranslation } from './i18n.js?v=20261223-4';
 import { acquireProof, httpPowIntent, xmppPowIntent } from './pow.js?v=20260829-1';
 import {
   AckSettlementWindow,
@@ -45,7 +45,7 @@ const {
   isOmemoMessage,
   buildEncryptedFileContent,
   validateEncryptedAttachmentUrl,
-} = await import('./omemo.js?v=20261223-3');
+} = await import('./omemo.js?v=20261223-4');
 
 const $ = (selector) => document.querySelector(selector);
 const MAX_REQUESTS = 50;

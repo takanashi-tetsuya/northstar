@@ -1,4 +1,4 @@
-//! Cluster bus, authority, revocation and standalone MUC workers.
+//! Cluster bus, authority, revocation and standalone MUC and session-authority workers.
 
 use crate::node::{adapters::cluster_adapters::PostgresClusterAdapters, ServerNode};
 use northstar_cluster::{
@@ -7,7 +7,9 @@ use northstar_cluster::{
     standalone_muc_maintenance::StandaloneMucMaintenanceContext,
 };
 use northstar_runtime::workers::{WorkerCriticality, WorkerMode};
+use northstar_session_application::session_authority_sweep::SessionAuthoritySweepService;
 use northstar_stream::local_routes::session::AccountRevocationRoutes;
+use northstar_workflows::session_authority_sweep_repository::PostgresSessionAuthoritySweepRepository;
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 
@@ -203,6 +205,27 @@ pub(super) fn start(state: &Arc<ServerNode>, cancel: &CancellationToken) {
             },
         );
     } else {
+        let authority_context = Arc::new(
+            northstar_cluster::session_authority::StandaloneSessionAuthorityContext {
+                locals: state.cluster_maintenance_locals(),
+                sweep: session_authority_sweep(state),
+            },
+        );
+        let authority_cancel = cancel.clone();
+        worker_registry.supervise(
+            "standalone-session-authority",
+            WorkerCriticality::Restartable,
+            WorkerMode::Continuous,
+            Some(std::time::Duration::from_secs(45)),
+            cancel.clone(),
+            move |heartbeat| {
+                northstar_cluster::session_authority::run(
+                    Arc::clone(&authority_context),
+                    authority_cancel.clone(),
+                    heartbeat,
+                )
+            },
+        );
         let maintenance_context = Arc::new(standalone_muc_maintenance_context(state));
         let maintenance_cancel = cancel.clone();
         worker_registry.supervise(
@@ -276,6 +299,14 @@ fn standalone_muc_maintenance_context(
     )
 }
 
+fn session_authority_sweep(
+    state: &ServerNode,
+) -> SessionAuthoritySweepService<PostgresSessionAuthoritySweepRepository> {
+    SessionAuthoritySweepService::new(PostgresSessionAuthoritySweepRepository::new(
+        state.pool.clone(),
+    ))
+}
+
 fn cluster_maintenance_context(
     state: &ServerNode,
 ) -> ClusterMaintenanceContext<PostgresClusterAdapters> {
@@ -289,11 +320,7 @@ fn cluster_maintenance_context(
         locals: state.cluster_maintenance_locals(),
         direct_spool_wake: state.direct_spool_wake_consumer(replay_wake.clone()),
         replay_wake,
-        session_authority: northstar_session_application::session_authority_sweep::SessionAuthoritySweepService::new(
-            northstar_workflows::session_authority_sweep_repository::PostgresSessionAuthoritySweepRepository::new(
-                state.pool.clone(),
-            ),
-        ),
+        session_authority: session_authority_sweep(state),
         cluster_authority: state.session.cluster_authority_service().clone(),
         muc_occupancy: state.room.cluster_muc_occupancy_maintenance_service().clone(),
     }

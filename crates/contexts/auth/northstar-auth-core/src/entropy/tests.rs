@@ -38,6 +38,17 @@ fn alphanumeric_maps_accepted_bytes_and_rejects_the_biased_tail() {
 }
 
 #[test]
+fn a_temporary_password_is_readable_and_satisfies_the_password_policy() {
+    let password = temporary_password(&Counting::from(8));
+    assert_eq!(password.as_str(), "89abc-defgh-jkmnp-qrstv");
+    crate::password::validate_password(&password).unwrap();
+    assert_ne!(
+        temporary_password(&OsEntropy),
+        temporary_password(&OsEntropy)
+    );
+}
+
+#[test]
 fn password_material_is_drawn_from_the_given_source() {
     let password = "correct horse battery staple";
     let hash = |start| {

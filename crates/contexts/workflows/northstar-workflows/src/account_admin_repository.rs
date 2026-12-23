@@ -15,10 +15,21 @@ use uuid::Uuid;
 #[derive(Clone)]
 pub struct PostgresAccountAdminRepository {
     mutations: AdminMutationStore,
+    scram_iterations: u32,
+    scram_sha1_enabled: bool,
 }
 impl PostgresAccountAdminRepository {
-    pub fn new(mutations: AdminMutationStore) -> Self {
-        Self { mutations }
+    /// The SCRAM settings are those of every other password verifier.
+    pub fn new(
+        mutations: AdminMutationStore,
+        scram_iterations: u32,
+        scram_sha1_enabled: bool,
+    ) -> Self {
+        Self {
+            mutations,
+            scram_iterations,
+            scram_sha1_enabled,
+        }
     }
 }
 
@@ -131,6 +142,90 @@ impl AccountAdminRepository for PostgresAccountAdminRepository {
             // The revocation committed with the reservation; disconnecting the
             // streams that authenticated at the old generation is its durable
             // consequence, exactly as for a disable.
+            let target = format!("user:{user_id}:generation:{previous_auth_generation}");
+            let (response, _) = enqueue_operation_response_in_tx(
+                &mut tx,
+                &admission,
+                &lease,
+                AdminOperationIntent {
+                    kind: "admin.user_session_cleanup",
+                    target: Some(&target),
+                    policy: AuthorizationPolicy::CommittedConsequence,
+                    payload: &json!({"user_id":user_id,"auth_generation":previous_auth_generation}),
+                },
+            )
+            .await?;
+            self.mutations.finish(tx, &lease, response).await
+        }
+        .await;
+        self.mutations.settle(&lease, outcome).await
+    }
+
+    async fn reset_password(
+        &self,
+        admission: AdminMutationAdmission<'_>,
+        user_id: Uuid,
+        password: &str,
+    ) -> Result<ApiMutationOutcome<StoredApiResponse>> {
+        use northstar_auth_postgres::users::PasswordResetError as Error;
+        // The verifier work runs before the transaction, which holds the
+        // account-authority gate.
+        let password = zeroize::Zeroizing::new(password.to_owned());
+        let (iterations, sha1_enabled) = (self.scram_iterations, self.scram_sha1_enabled);
+        let hashed = northstar_security::password_work::run(move || {
+            northstar_auth_core::hash_password(&password, true, iterations, sha1_enabled)
+        })
+        .await;
+        let credentials = match hashed {
+            Ok(credentials) => credentials,
+            Err(error) => {
+                let error = anyhow::Error::from(error);
+                if northstar_security::password_work::is_overloaded(&error) {
+                    return Ok(ApiMutationOutcome::Rejected(
+                        ApiMutationRejection::Unavailable(
+                            "password capacity is temporarily exhausted; retry later".into(),
+                        ),
+                    ));
+                }
+                return Err(error.context("password hashing task failed"));
+            }
+        };
+        let (mut tx, lease) = match self.mutations.start_account_authority(&admission).await? {
+            AdminMutationStart::Ready(tx, lease) => (tx, lease),
+            AdminMutationStart::Finished(outcome) => return Ok(outcome),
+        };
+        let outcome = async {
+            let actor = &admission.authority;
+            let previous_auth_generation =
+                match northstar_auth_postgres::users::reset_password_admin_in_tx(
+                    &mut tx,
+                    actor.user_id,
+                    actor.auth_generation,
+                    actor.session_token,
+                    user_id,
+                    &credentials,
+                    Some(lease.request_id),
+                )
+                .await
+                {
+                    Ok(generation) => generation,
+                    Err(error) => {
+                        // As for status changes, a refusal keeps no reservation.
+                        let rejection = match error {
+                            Error::NotFound => ApiMutationRejection::BadRequest("user does not exist"),
+                            Error::SelfMutation => ApiMutationRejection::BadRequest(
+                                "change your own password in the account settings, where the current one is checked",
+                            ),
+                            Error::PendingDeletion => {
+                                ApiMutationRejection::Conflict(error.to_string())
+                            }
+                            Error::Unauthorized => ApiMutationRejection::Forbidden,
+                            Error::Internal(error) => return Err(error),
+                        };
+                        tx.rollback().await?;
+                        return Ok(ApiMutationOutcome::Rejected(rejection));
+                    }
+                };
             let target = format!("user:{user_id}:generation:{previous_auth_generation}");
             let (response, _) = enqueue_operation_response_in_tx(
                 &mut tx,

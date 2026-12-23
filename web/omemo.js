@@ -37,14 +37,14 @@ import {
   parseAxolotlMessage,
 } from './omemo-axolotl.js';
 import { decryptRatchetMessage, repairSessionRecord } from './omemo-sessions.js';
-import { deleteValue, getValue, setValue } from './storage.js?v=20261223-3';
-import { NS, bareJid, child, descendant, xmlEscape } from './xmpp.js?v=20261223-3';
+import { deleteValue, getValue, setValue } from './storage.js?v=20261223-4';
+import { NS, bareJid, child, descendant, xmlEscape } from './xmpp.js?v=20261223-4';
 import {
   omemoConsumerCommitmentHex,
   omemoReplacementJournalMatches,
   validateOmemoTransferSecret,
 } from './omemo-recovery.mjs';
-import { validateTransferredOmemoState } from './omemo-state-validation.mjs?v=20261223-3';
+import { validateTransferredOmemoState } from './omemo-state-validation.mjs?v=20261223-4';
 import {
   createOmemoTransferPackageInWorker,
   openOmemoTransferPackageInWorker,

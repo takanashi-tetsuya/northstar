@@ -25,7 +25,11 @@ function fixture() {
   const reply = (body, status = 200) => ({ ok: status === 200, status, headers: new Headers(), text: async () => JSON.stringify(body) });
   const f = { element, calls, reply, intercept: null };
   const context = vm.createContext({
-    document: { querySelector: element }, window: { addEventListener() {} },
+    document: {
+      querySelector: element,
+      querySelectorAll: () => ['#invitation-token', '#user-password'].map(element),
+    },
+    window: { addEventListener() {} },
     location: { hostname: 'example.test' }, sessionStorage: { getItem() { return null; }, removeItem() {} },
     initializeI18n() {}, currentLocale: () => 'en', translate: (value) => value,
     URLSearchParams, Date, crypto: { randomUUID: () => 'fixture' }, setTimeout, clearTimeout,
@@ -112,7 +116,9 @@ test('double clicks, refresh and logout cannot apply an obsolete page', async ()
   f.intercept = () => new Promise((resolve) => { complete = resolve; });
   const logoutPending = f.run("changeAdminPage('users', 'next')");
   f.intercept = null;
+  f.element('#user-password').textContent = 'a temporary password';
   await f.run('logoutAdmin()');
+  assert.equal(f.element('#user-password').textContent, '');
   complete(f.reply({ users: [{ username: 'after-logout' }] }));
   await logoutPending;
   assert.equal(f.element('#users').innerHTML, '');

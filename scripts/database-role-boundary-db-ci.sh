@@ -7438,13 +7438,18 @@ SELECT public.northstar_upload_retry_dead_letter('00000000-0000-0000-0000-000000
    AND public.northstar_upload_retry_dead_letter('00000000-0000-0000-0000-000000000012',(SELECT auth_generation FROM public.users WHERE id='00000000-0000-0000-0000-000000000012'),repeat('R',64),'storage_job',9223372036854775807,NULL,gen_random_uuid())='unavailable';
 SELECT public.northstar_user_revoke_compromised_credentials_api('00000000-0000-0000-0000-000000000012',(SELECT auth_generation FROM public.users WHERE id='00000000-0000-0000-0000-000000000012'),repeat('A',64),'00000000-0000-0000-0000-000000000013')=-2
    AND public.northstar_user_revoke_compromised_credentials_api('00000000-0000-0000-0000-000000000012',(SELECT auth_generation FROM public.users WHERE id='00000000-0000-0000-0000-000000000012'),repeat('R',64),'00000000-0000-0000-0000-000000000013')>=0;
+SELECT pg_catalog.array_agg(public.northstar_user_reset_password_api('00000000-0000-0000-0000-000000000012',(SELECT auth_generation FROM public.users WHERE id='00000000-0000-0000-0000-000000000012'),attempt.bearer,attempt.target::pg_catalog.uuid,'$argon2id$' || repeat('x',64),pg_catalog.decode(repeat('01',16),'hex'),4096,pg_catalog.decode(repeat('02',32),'hex'),pg_catalog.decode(repeat('03',32),'hex'),NULL,NULL,NULL,NULL,NULL)>=0 ORDER BY attempt.step)='{f,f,t}'
+  FROM (VALUES
+         (1,(SELECT pg_catalog.encode(session.token_hash,'hex') FROM public.api_sessions session WHERE session.id='00000000-0000-0000-0000-000000000236'),'00000000-0000-0000-0000-000000000013'),
+         (2,repeat('R',64),'00000000-0000-0000-0000-000000000012'),
+         (3,repeat('R',64),'00000000-0000-0000-0000-000000000013')) AS attempt(step,bearer,target);
 SELECT public.northstar_api_operation_reconcile(gen_random_uuid(),'00000000-0000-0000-0000-000000000012',(SELECT auth_generation FROM public.users WHERE id='00000000-0000-0000-0000-000000000012'),TRUE,NULL,NULL,repeat('R',64))='not_found'
    AND EXISTS (SELECT 1 FROM public.northstar_api_operation_target_reconcile(
          gen_random_uuid(),'00000000-0000-0000-0000-000000000012',(SELECT auth_generation FROM public.users WHERE id='00000000-0000-0000-0000-000000000012'),TRUE,NULL,NULL,repeat('R',64)) WHERE outcome='not_found');
 ROLLBACK;
 PSQL
 )
-[[ "$admin_session_binding_rest_walk_ok" == $'t\nt\nt\nt\nt\nt\nt\nt' ]] \
+[[ "$admin_session_binding_rest_walk_ok" == $'t\nt\nt\nt\nt\nt\nt\nt\nt' ]] \
   || fail "0237 a capability acted without the administrator's own live API session bearer: $admin_session_binding_rest_walk_ok"
 
 # Migration 0216: runtime keeps SELECT on api_operation_journal,
@@ -10742,6 +10747,39 @@ PSQL
 expect_insufficient_privilege "$runtime_role" "$runtime_password" \
   "0254 runtime reads the roster version column directly" \
   "SELECT roster_version FROM public.sm_resume_sessions"
+
+# Migration 0255 (administrator password reset): one pinned runtime definer
+# that acts only with the administrator's own live API session bearer.
+admin_password_reset_acl_failures=$(control_psql --dbname="$database_name" \
+  --tuples-only --no-align <<'PSQL'
+WITH expected(signature) AS (VALUES
+  ('public.northstar_user_reset_password_api(uuid,bigint,text,uuid,text,bytea,integer,bytea,bytea,bytea,integer,bytea,bytea,uuid)')),
+failures(failure) AS (
+  SELECT expected.signature || ' is missing'
+    FROM expected
+   WHERE pg_catalog.to_regprocedure(expected.signature) IS NULL
+  UNION ALL
+  SELECT expected.signature || ' is not a pinned migrator definer'
+    FROM expected
+    JOIN pg_catalog.pg_proc routine ON routine.oid=pg_catalog.to_regprocedure(expected.signature)
+   WHERE NOT routine.prosecdef
+      OR pg_catalog.pg_get_userbyid(routine.proowner)<>'northstar_migrator'
+      OR routine.proconfig IS DISTINCT FROM ARRAY['search_path=pg_catalog, public, pg_temp']::pg_catalog.text[]
+  UNION ALL
+  SELECT expected.signature || ' EXECUTE for ' || other.name
+    FROM expected
+    JOIN pg_catalog.pg_proc routine ON routine.oid=pg_catalog.to_regprocedure(expected.signature)
+   CROSS JOIN pg_catalog.unnest(ARRAY[
+       'northstar_runtime','northstar_storage','northstar_commands','northstar_auth','northstar_backup'
+     ]::pg_catalog.text[]) AS other(name)
+   WHERE pg_catalog.has_function_privilege(other.name,routine.oid,'EXECUTE')
+         IS DISTINCT FROM (other.name='northstar_runtime'))
+SELECT COALESCE(pg_catalog.string_agg(failure, '; ' ORDER BY failure), '')
+  FROM failures;
+PSQL
+)
+[[ -z "$admin_password_reset_acl_failures" ]] \
+  || fail "0255 administrator password reset is not exactly partitioned: $admin_password_reset_acl_failures"
 
 # Migration 0234: runtime keeps SELECT on the MIX-PAM operation journal and
 # updates or row-locks it only through eleven pinned capabilities.

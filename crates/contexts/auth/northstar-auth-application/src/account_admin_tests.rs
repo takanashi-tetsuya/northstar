@@ -192,6 +192,14 @@ impl AccountAdminRepository for NoAdmission {
     ) -> Result<ApiMutationOutcome<StoredApiResponse>> {
         panic!("unused fixture method")
     }
+    async fn reset_password(
+        &self,
+        _: AdminMutationAdmission<'_>,
+        _: Uuid,
+        _: &str,
+    ) -> Result<ApiMutationOutcome<StoredApiResponse>> {
+        panic!("invalid input reached admission")
+    }
     async fn clear_offline_messages(
         &self,
         _: AdminMutationAdmission<'_>,
@@ -241,4 +249,25 @@ async fn empty_patch_and_nil_connection_fail_before_admission() {
             "connection id must not be nil"
         ))
     ));
+}
+
+#[tokio::test]
+async fn an_unusable_reset_password_fails_before_admission() {
+    let accounts = AccountAdminService::new(NoAdmission);
+    for password in [
+        "",
+        "too-short",
+        "bell\u{7}-in-the-password",
+        &"x".repeat(1_025),
+    ] {
+        assert!(matches!(
+            accounts
+                .reset_password(admission(), Uuid::new_v4(), password)
+                .await
+                .unwrap(),
+            ApiMutationOutcome::Rejected(ApiMutationRejection::BadRequest(
+                "password input is invalid"
+            ))
+        ));
+    }
 }

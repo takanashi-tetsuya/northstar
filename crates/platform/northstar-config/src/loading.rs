@@ -651,13 +651,7 @@ impl Config {
             }
         }
         validate_runtime_pool_budget(raw.database_max_connections, raw.database_min_connections)?;
-        if !(MIN_SCRAM_ITERATIONS..=MAX_SCRAM_ITERATIONS).contains(&raw.scram_iterations) {
-            anyhow::bail!(
-                "SCRAM_ITERATIONS must be between {} and {}",
-                MIN_SCRAM_ITERATIONS,
-                MAX_SCRAM_ITERATIONS
-            );
-        }
+        validate_scram_iterations(raw.scram_iterations)?;
         validate_shared_runtime_secret("FAST_TOKEN_SECRET", raw.fast_token_secret.as_deref())?;
         validate_shared_runtime_secret(
             "DUMMY_SCRAM_SECRET",

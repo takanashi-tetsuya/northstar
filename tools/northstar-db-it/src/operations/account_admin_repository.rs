@@ -81,6 +81,7 @@ impl<'a> Request<'a> {
     }
 }
 mod compromise;
+mod password_reset;
 
 async fn fixture() -> (PgPool, AdminMutationStore, Uuid, String) {
     let pool = crate::support::operation_mutation_pool().await;
@@ -265,7 +266,11 @@ async fn registration_command_repository_commits_200_and_replays_without_reapply
 #[ignore = "requires an isolated TEST_DATABASE_URL PostgreSQL database"]
 async fn account_disable_commits_exact_old_generation_and_rolls_back_failed_cleanup_enqueue() {
     let (pool, store, actor, session) = fixture().await;
-    let service = AccountAdminService::new(PostgresAccountAdminRepository::new(store.clone()));
+    let service = AccountAdminService::new(PostgresAccountAdminRepository::new(
+        store.clone(),
+        4_096,
+        false,
+    ));
     let target_user = user(&pool, 17).await;
     northstar_auth_postgres::users::create_api_session(&pool, target_user, 1)
         .await
@@ -561,7 +566,8 @@ async fn session_kick_snapshots_after_replay_and_retains_missing_session_respons
 #[ignore = "requires an isolated TEST_DATABASE_URL PostgreSQL database"]
 async fn offline_clear_preserves_transport_owned_queue_and_retries_the_rolled_back_key() {
     let (pool, store, actor, session) = fixture().await;
-    let service = AccountAdminService::new(PostgresAccountAdminRepository::new(store));
+    let service =
+        AccountAdminService::new(PostgresAccountAdminRepository::new(store, 4_096, false));
     let recipient = user(&pool, 0).await;
     // This isolated fixture runs serially; earlier operation tests do not own
     // transports. Preserve the queue's own enqueue and claim checks here.

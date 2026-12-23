@@ -1,4 +1,4 @@
-import { currentLocale, initializeI18n, translate } from './i18n.js?v=20261223-3';
+import { currentLocale, initializeI18n, translate } from './i18n.js?v=20261223-4';
 
 initializeI18n();
 
@@ -210,13 +210,32 @@ async function changeAdminPage(name, direction) {
   }
 }
 
+// The server refuses to reset the password of the account that asks.
+function isOwnAccount(user) {
+  return state.jid?.slice(0, state.jid.lastIndexOf('@')) === user.username;
+}
+
+// 100 random bits in characters that are hard to misread: no i, l, o or u.
+function temporaryPassword() {
+  const alphabet = '0123456789abcdefghjkmnpqrstvwxyz';
+  const characters = Array.from(crypto.getRandomValues(new Uint8Array(20)), (byte) => alphabet[byte % 32]);
+  return characters.join('').match(/.{5}/g).join('-');
+}
+
+function hideOneTimeSecrets() {
+  for (const element of document.querySelectorAll('.one-time-token')) {
+    element.textContent = '';
+    element.classList.add('hidden');
+  }
+}
+
 function renderUsers(data) {
   $('#users').innerHTML = (data.users || []).map((user) => `<tr>
     <td><strong>${esc(user.username)}</strong></td>
     <td>${user.is_admin ? '管理员' : '用户'}</td>
     <td>${user.is_disabled ? '已停用' : '正常'}</td>
     <td>${new Date(user.created_at).toLocaleDateString(currentLocale())}</td>
-    <td><button data-user="${user.id}" data-action="disabled" data-value="${!user.is_disabled}">${user.is_disabled ? '启用' : '停用'}</button><button data-user="${user.id}" data-action="admin" data-value="${!user.is_admin}">${user.is_admin ? '撤销管理' : '设为管理'}</button></td>
+    <td><button data-user="${user.id}" data-action="disabled" data-value="${!user.is_disabled}">${user.is_disabled ? '启用' : '停用'}</button><button data-user="${user.id}" data-action="admin" data-value="${!user.is_admin}">${user.is_admin ? '撤销管理' : '设为管理'}</button>${isOwnAccount(user) ? '' : `<button data-reset-password="${user.id}" data-username="${esc(user.username)}">重置密码</button>`}</td>
   </tr>`).join('');
 }
 
@@ -524,6 +543,7 @@ async function logoutAdmin() {
   state.token = null;
   adminGeneration += 1;
   clearAdminPages();
+  hideOneTimeSecrets();
   state.jid = null;
   sessionStorage.removeItem('admin_token');
   sessionStorage.removeItem('admin_jid');
@@ -593,6 +613,30 @@ $('#users').addEventListener('click', async (event) => {
     await loadAdmin();
   } catch (error) {
     $('#admin-error').textContent = error.message;
+    button.disabled = false;
+  }
+});
+
+$('#users').addEventListener('click', async (event) => {
+  const button = event.target.closest('button[data-reset-password]');
+  if (!button) return;
+  const { username } = button.dataset;
+  if (!window.confirm(translate(`为 ${username} 设置新的临时密码？该账户的所有登录都会失效。`))) return;
+  button.disabled = true;
+  hideOneTimeSecrets();
+  $('#admin-error').textContent = '';
+  try {
+    const password = temporaryPassword();
+    await api(`/api/v1/admin/users/${button.dataset.resetPassword}/password`, {
+      method: 'POST',
+      body: JSON.stringify({ password }),
+    });
+    $('#user-password').textContent = `${username} 的临时密码（仅显示一次）：${password}`;
+    $('#user-password').classList.remove('hidden');
+    await loadAdmin();
+  } catch (error) {
+    $('#admin-error').textContent = error.message;
+  } finally {
     button.disabled = false;
   }
 });

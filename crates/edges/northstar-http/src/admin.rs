@@ -105,6 +105,36 @@ pub async fn admin_update_user<R: HttpRepositories>(
     admin_mutation_response(outcome)
 }
 
+/// Replace the forgotten password of another account and end its sessions.
+/// The caller chooses the password, so no response carries one.
+pub async fn admin_reset_user_password<R: HttpRepositories>(
+    State(state): State<crate::contexts::AccountAdminContext<R>>,
+    actor: ApiAdmin,
+    ApiPath(id): ApiPath<Uuid>,
+    mut request: ApiJson<PasswordReset>,
+) -> Result<Response, AppError> {
+    let password = zeroize::Zeroizing::new(std::mem::take(&mut request.value.password));
+    let mut idempotency = request.idempotency(
+        Some(actor.id),
+        actor.id.as_bytes(),
+        northstar_operations_core::api_mutations::ApiPrincipalKind::Admin,
+        "POST",
+        "/api/v1/admin/users/{id}/password",
+    );
+    idempotency.target_scope = id.as_bytes();
+    let outcome = state
+        .reset_password(
+            northstar_operations_core::api_mutations::AdminMutationAdmission {
+                authority: actor.read_authority(),
+                idempotency,
+            },
+            id,
+            &password,
+        )
+        .await?;
+    admin_mutation_response(outcome)
+}
+
 /// Revoke a compromised account's sessions, passkeys and unconsumed OMEMO
 /// transfers. The password and the enabled and administrator flags stay;
 /// an operator resets or disables them separately.

@@ -4365,6 +4365,33 @@ if [ "$(grep -c '^CREATE FUNCTION ' "$sm_roster_version_migration")" -ne 2 ] \
 fi
 echo "migration 0254 records the roster version of a resumable stream"
 
+# Migration 0255 adds the REST password reset of another account. It takes
+# the administrator's own bearer and refuses the authorizing account.
+admin_password_reset_migration="migrations/0255_admin_password_reset.sql"
+for required_fragment in \
+    'IF NOT northstar_user_credentials_valid(' \
+    "presented_bearer !~ '^[0-9A-Za-z]{64}\$'" \
+    'PERFORM pg_catalog.pg_advisory_xact_lock(5645368709120101);' \
+    "AND session.token_hash=pg_catalog.sha256(pg_catalog.convert_to(presented_bearer,'UTF8'))" \
+    'IF requested_actor_id=requested_target_id THEN RETURN -3; END IF;' \
+    'auth_generation=auth_generation+1' \
+    "'admin.user.password.change'" \
+    "'ALTER FUNCTION %I.%s SECURITY DEFINER SET search_path TO pg_catalog, %I, pg_temp'" \
+    "'REVOKE ALL ON FUNCTION %I.%s FROM PUBLIC'"
+do
+    if ! grep -Fq -- "$required_fragment" "$admin_password_reset_migration"; then
+        echo "migration 0255 is missing: $required_fragment" >&2
+        exit 1
+    fi
+done
+if [ "$(grep -c '^CREATE FUNCTION ' "$admin_password_reset_migration")" -ne 1 ] \
+    || grep -q '^ALTER TABLE \|^CREATE TABLE \|^CREATE OR REPLACE \|^DROP ' "$admin_password_reset_migration" \
+    || grep -Eiq '^[[:space:]]*GRANT\b' "$admin_password_reset_migration"; then
+    echo "migration 0255 must only add the administrator password reset" >&2
+    exit 1
+fi
+echo "migration 0255 lets an administrator reset the password of another account"
+
 # Versions 0001-0013 form the published 0.1.0 baseline that predates the 0.2.0
 # development line. They are immutable: SQLx will reject changed content in an
 # existing database, and this repository-side manifest catches the same mistake

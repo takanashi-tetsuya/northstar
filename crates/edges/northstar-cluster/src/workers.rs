@@ -1,7 +1,6 @@
 //! Cluster maintenance, account revocation, direct spool wake, pubsub listener and failure supervisor loops.
 
 use super::*;
-use northstar_session_application::session_authority_sweep::StaleAuthority;
 use northstar_stream::transport::TerminationReason;
 
 /// Read committed account fences independently of Redis and cluster maintenance.
@@ -194,39 +193,7 @@ pub(super) async fn maintenance_once<A: ClusterAdapters>(
     let control = &context.control;
     let redis = &context.redis;
     let locals = &context.locals;
-    // PostgreSQL is authoritative for credential generations and device
-    // epochs. One bounded batch statement provides a Redis-independent safety
-    // net for lost controls, node restarts and rolling upgrades; both
-    // decisions come from its one snapshot, and a failed read cancels nothing.
-    let snapshots = locals.session_authority_snapshots();
-    let authority_snapshots = snapshots
-        .iter()
-        .map(|snapshot| snapshot.authority)
-        .collect::<Vec<_>>();
-    let stale_sessions = context
-        .session_authority
-        .stale_sessions(&authority_snapshots)
-        .await?;
-    for (snapshot, stale) in snapshots.iter().zip(stale_sessions) {
-        let full_jid = &snapshot.full_jid;
-        let user_id = snapshot.authority.user_id;
-        let reason = match stale {
-            None => continue,
-            Some(StaleAuthority::Credential) => {
-                let generation = snapshot.authority.auth_generation;
-                tracing::warn!(%full_jid, %user_id, auth_generation = generation.get(), "disconnecting credential-stale live session");
-                TerminationReason::CredentialRevoked
-            }
-            Some(StaleAuthority::ReplacedDevice) => {
-                let device_id = snapshot.authority.device_id;
-                let epoch = snapshot.authority.device_epoch;
-                tracing::warn!(%full_jid, %user_id, ?device_id, ?epoch, "disconnecting replaced user-agent session");
-                TerminationReason::Replaced
-            }
-        };
-        snapshot.termination.record(reason);
-        snapshot.disconnect.cancel();
-    }
+    super::session_authority::disconnect_stale_sessions(locals, &context.session_authority).await?;
     if !control.enabled {
         return Ok(());
     }

@@ -17,7 +17,10 @@ mod password;
 mod quiesce;
 mod registration;
 
-pub use break_glass::{promote_administrator_break_glass, BreakGlassPromotion};
+pub use break_glass::{
+    promote_administrator_break_glass, reset_password_break_glass, BreakGlassPasswordReset,
+    BreakGlassPromotion,
+};
 pub use delete_federation::AccountDeletionFederation;
 #[cfg(any(test, feature = "test-support"))]
 pub use delete_projection::delete_user_with_roster;

@@ -154,7 +154,8 @@ async fn retained_state(pool: &PgPool, account: Uuid, live: Uuid) -> (i64, i64, 
 #[ignore = "requires an isolated TEST_DATABASE_URL PostgreSQL database"]
 async fn compromise_revocation_removes_credentials_that_routine_changes_keep() {
     let (pool, store, actor, session) = fixture().await;
-    let service = AccountAdminService::new(PostgresAccountAdminRepository::new(store));
+    let service =
+        AccountAdminService::new(PostgresAccountAdminRepository::new(store, 4_096, false));
     let target_user = user(&pool, 5).await;
     let retained = retained_credentials(&pool, target_user, 5).await;
 

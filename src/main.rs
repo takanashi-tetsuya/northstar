@@ -148,6 +148,43 @@ async fn promote_administrator(username: &str) -> Result<()> {
     }
 }
 
+/// Break-glass: give an account a new random password with the migrator
+/// credentials and print it once. The password is generated here so that none
+/// has to pass through a command line, a shell history or an environment.
+async fn reset_password(username: &str) -> Result<()> {
+    use northstar_workflows::account_lifecycle::{
+        reset_password_break_glass, BreakGlassPasswordReset,
+    };
+    let username = northstar_auth_core::normalize_username(username)
+        .context("USERNAME is not a valid account name")?;
+    let settings = northstar_config::PasswordVerifierSettings::from_environment()?;
+    let environment = migration_environment()?;
+    let password = northstar_auth_core::temporary_password(&northstar_auth_core::OsEntropy);
+    let credentials = northstar_auth_core::hash_password(
+        &password,
+        true,
+        settings.scram_iterations,
+        settings.scram_sha1_enabled,
+    )?;
+    let pool = connect_migrator_pool(&environment).await?;
+    let outcome = reset_password_break_glass(&pool, &username, &credentials).await;
+    pool.close().await;
+    match outcome? {
+        BreakGlassPasswordReset::Applied { disabled } => {
+            println!("new password of {username}: {}", password.as_str());
+            println!("its sessions were revoked; change this password after signing in");
+            if disabled {
+                println!("{username} is disabled and has to be enabled before it can sign in");
+            }
+            Ok(())
+        }
+        BreakGlassPasswordReset::PendingDeletion => {
+            anyhow::bail!("{username} is being deleted; its password cannot be reset")
+        }
+        BreakGlassPasswordReset::Missing => anyhow::bail!("no account is named {username}"),
+    }
+}
+
 fn install_crypto_provider() -> Result<()> {
     tokio_rustls::rustls::crypto::aws_lc_rs::default_provider()
         .install_default()
@@ -185,7 +222,7 @@ async fn run() -> Result<()> {
     let arguments = std::env::args().skip(1).collect::<Vec<_>>();
     if matches!(arguments.first().map(String::as_str), Some("--help" | "-h")) {
         anyhow::ensure!(arguments.len() == 1, "usage: xmpp-server --help");
-        println!("Northstar XMPP server\n\n  xmpp-server serve core         Start protocol/session/administration server\n  xmpp-server serve maintenance  Start isolated retention and subscription maintenance server\n  xmpp-server serve standalone   Start the compatible combined server (default)\n  xmpp-server --subservers       Show process responsibility inventory\n  xmpp-server migrate           Apply migrations with explicit migrator credentials\n  xmpp-server admin promote USERNAME  Restore an administrator with migrator credentials\n  xmpp-server storage migrate --from local|s3 --to s3|local --all-nodes-stopped\n  xmpp-server storage backup-object export|import ...\n  xmpp-server --healthcheck [IP:PORT]\n  xmpp-server --version");
+        println!("Northstar XMPP server\n\n  xmpp-server serve core         Start protocol/session/administration server\n  xmpp-server serve maintenance  Start isolated retention and subscription maintenance server\n  xmpp-server serve standalone   Start the compatible combined server (default)\n  xmpp-server --subservers       Show process responsibility inventory\n  xmpp-server migrate           Apply migrations with explicit migrator credentials\n  xmpp-server admin promote USERNAME  Restore an administrator with migrator credentials\n  xmpp-server admin reset-password USERNAME  Set and print a new random password with migrator credentials\n  xmpp-server storage migrate --from local|s3 --to s3|local --all-nodes-stopped\n  xmpp-server storage backup-object export|import ...\n  xmpp-server --healthcheck [IP:PORT]\n  xmpp-server --version");
         return Ok(());
     }
     if arguments.first().map(String::as_str) == Some("--subservers") {
@@ -262,12 +299,11 @@ async fn run() -> Result<()> {
         return run_migrations().await;
     }
     if arguments.first().map(String::as_str) == Some("admin") {
-        let ["admin", "promote", username] =
-            arguments.iter().map(String::as_str).collect::<Vec<_>>()[..]
-        else {
-            anyhow::bail!("usage: xmpp-server admin promote USERNAME");
+        return match arguments.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+            ["admin", "promote", username] => promote_administrator(username).await,
+            ["admin", "reset-password", username] => reset_password(username).await,
+            _ => anyhow::bail!("usage: xmpp-server admin promote|reset-password USERNAME"),
         };
-        return promote_administrator(username).await;
     }
     if arguments.first().map(String::as_str) == Some("storage") {
         match arguments.get(1).map(String::as_str) {

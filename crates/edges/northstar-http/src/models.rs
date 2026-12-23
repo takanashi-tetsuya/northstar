@@ -270,6 +270,18 @@ pub struct UserPatch {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct PasswordReset {
+    pub password: String,
+}
+
+impl Drop for PasswordReset {
+    fn drop(&mut self) {
+        self.password.zeroize();
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ModerationPatch {
     pub status: String,
     pub resolution: Option<String>,

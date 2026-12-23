@@ -27,6 +27,14 @@ pub trait AccountAdminRepository: Send + Sync {
         admission: AdminMutationAdmission<'_>,
         user_id: Uuid,
     ) -> impl std::future::Future<Output = Result<ApiMutationOutcome<StoredApiResponse>>> + Send;
+    /// Replace the forgotten password of another account and end its
+    /// sessions. `password` already satisfies the password policy.
+    fn reset_password(
+        &self,
+        admission: AdminMutationAdmission<'_>,
+        user_id: Uuid,
+        password: &str,
+    ) -> impl std::future::Future<Output = Result<ApiMutationOutcome<StoredApiResponse>>> + Send;
     fn clear_offline_messages(
         &self,
         admission: AdminMutationAdmission<'_>,
@@ -61,6 +69,24 @@ impl<R: AccountAdminRepository> AccountAdminService<R> {
     ) -> Result<ApiMutationOutcome<StoredApiResponse>> {
         self.repository
             .revoke_compromised_credentials(admission, user_id)
+            .await
+    }
+    pub async fn reset_password(
+        &self,
+        admission: AdminMutationAdmission<'_>,
+        user_id: Uuid,
+        password: &str,
+    ) -> Result<ApiMutationOutcome<StoredApiResponse>> {
+        if northstar_auth_core::validate_password(password).is_err()
+            || !northstar_auth_core::prepare_password(password)
+                .is_ok_and(|prepared| northstar_auth_core::validate_password(&prepared).is_ok())
+        {
+            return Ok(ApiMutationOutcome::Rejected(
+                ApiMutationRejection::BadRequest("password input is invalid"),
+            ));
+        }
+        self.repository
+            .reset_password(admission, user_id, password)
             .await
     }
     pub async fn clear_offline_messages(

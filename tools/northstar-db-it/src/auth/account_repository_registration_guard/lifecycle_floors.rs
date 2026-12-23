@@ -4,7 +4,8 @@
 
 use super::*;
 use northstar_workflows::account_lifecycle::{
-    promote_administrator_break_glass, BreakGlassPromotion,
+    promote_administrator_break_glass, reset_password_break_glass, BreakGlassPasswordReset,
+    BreakGlassPromotion,
 };
 
 fn floor_guard(pool: &sqlx::PgPool) -> Arc<northstar_abuse_application::guard::AbuseGuard> {
@@ -265,6 +266,84 @@ async fn a_pending_deletion_cannot_be_reenabled_by_either_administrator_transpor
 
     sqlx::query("DELETE FROM users WHERE id=ANY($1)")
         .bind([admin, deleting, disabled])
+        .execute(&pool)
+        .await
+        .unwrap();
+    pool.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires the ordinary-role random schema and TEST_DATABASE_URL"]
+async fn break_glass_resets_a_password_and_revokes_the_sessions() {
+    let pool = crate::support::operation_mutation_pool().await;
+    let (member, disabled, deleting) = (
+        Uuid::from_u128(0x573_216631),
+        Uuid::from_u128(0x573_216632),
+        Uuid::from_u128(0x573_216633),
+    );
+    insert_account(&pool, member, "reset-member", false).await;
+    insert_account(&pool, disabled, "reset-paused", false).await;
+    insert_account(&pool, deleting, "reset-leaving", false).await;
+    sqlx::query("UPDATE users SET is_disabled=TRUE WHERE id=$1")
+        .bind(disabled)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let quiesced: bool = sqlx::query_scalar("SELECT northstar_user_quiesce_deletion($1,0)")
+        .bind(deleting)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert!(quiesced);
+    northstar_auth_postgres::users::create_api_session(&pool, member, 1)
+        .await
+        .unwrap();
+
+    let password = northstar_auth_core::temporary_password(&northstar_auth_core::OsEntropy);
+    let credentials = northstar_auth_core::hash_password(&password, true, 4_096, true).unwrap();
+    for (username, expected) in [
+        ("reset-nobody", BreakGlassPasswordReset::Missing),
+        ("reset-leaving", BreakGlassPasswordReset::PendingDeletion),
+        (
+            "reset-paused",
+            BreakGlassPasswordReset::Applied { disabled: true },
+        ),
+        (
+            "reset-member",
+            BreakGlassPasswordReset::Applied { disabled: false },
+        ),
+    ] {
+        assert_eq!(
+            reset_password_break_glass(&pool, username, &credentials)
+                .await
+                .unwrap(),
+            expected,
+            "{username}"
+        );
+    }
+    let (verifier, generation, is_disabled, sessions): (String, i64, bool, i64) = sqlx::query_as(
+        "SELECT account.password_hash,account.auth_generation,account.is_disabled,
+                (SELECT count(*) FROM api_sessions session WHERE session.user_id=account.id)
+           FROM users account WHERE account.id=$1",
+    )
+    .bind(member)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(northstar_auth_core::verify_password(&verifier, &password).unwrap());
+    assert_eq!((generation, is_disabled, sessions), (1, false, 0));
+    let audits: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_log
+          WHERE actor_id IS NULL AND action='operator.user.password.reset' AND target=ANY($1)",
+    )
+    .bind([member, disabled, deleting].map(|id| id.to_string()))
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(audits, 2, "only applied resets are audited");
+
+    sqlx::query("DELETE FROM users WHERE id=ANY($1)")
+        .bind([member, disabled, deleting])
         .execute(&pool)
         .await
         .unwrap();

@@ -207,6 +207,8 @@ impl AuthModule {
             northstar_auth_application::account_admin::AccountAdminService::new(
                 northstar_workflows::account_admin_repository::PostgresAccountAdminRepository::new(
                     admin_mutations.clone(),
+                    config.scram_iterations,
+                    config.scram_sha1_enabled,
                 ),
             );
         let registration =

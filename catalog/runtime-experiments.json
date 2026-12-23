@@ -1265,6 +1265,12 @@
           "interpretation": "Registration and ownership are checked by the architecture gate; family experiments prove only their stated assertions, not every business path."
         },
         {
+          "id": "worker:standalone-session-authority",
+          "owner": "src/node/workers/cluster.rs",
+          "coverage": "static_boundary",
+          "interpretation": "Registration and ownership are checked by the architecture gate; family experiments prove only their stated assertions, not every business path."
+        },
+        {
           "id": "worker:standalone-muc-occupancy",
           "owner": "src/node/workers/cluster.rs",
           "coverage": "static_boundary",

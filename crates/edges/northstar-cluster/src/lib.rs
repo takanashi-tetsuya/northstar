@@ -73,6 +73,7 @@ pub mod recovery_replay_wake;
 pub mod roster_reconcile;
 mod routing;
 pub mod s2s_routing;
+pub mod session_authority;
 pub mod session_route;
 pub mod standalone_muc_maintenance;
 pub mod startup_authority;

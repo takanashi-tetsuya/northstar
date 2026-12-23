@@ -62,6 +62,26 @@ pub fn alphanumeric(entropy: &dyn CredentialEntropy, len: usize) -> String {
     out
 }
 
+/// Digits and lower-case letters without `i`, `l`, `o` and `u`, which are
+/// easily misread or mistyped. 32 characters carry five bits each.
+const READABLE: &[u8; 32] = b"0123456789abcdefghjkmnpqrstvwxyz";
+
+/// A password of 100 random bits that a person can read out and type, such
+/// as `7k2mq-x9v4d-0hw3t-bn8rc`.
+pub fn temporary_password(entropy: &dyn CredentialEntropy) -> zeroize::Zeroizing<String> {
+    let mut block = [0_u8; 20];
+    entropy.fill(&mut block);
+    let mut password = zeroize::Zeroizing::new(String::with_capacity(23));
+    for (index, byte) in block.iter().enumerate() {
+        if index > 0 && index % 5 == 0 {
+            password.push('-');
+        }
+        password.push(char::from(READABLE[usize::from(byte % 32)]));
+    }
+    block.zeroize();
+    password
+}
+
 /// A random (version 4) UUID drawn from `entropy`.
 pub fn random_uuid(entropy: &dyn CredentialEntropy) -> Uuid {
     let mut bytes = [0_u8; 16];

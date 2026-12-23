@@ -746,7 +746,7 @@ returns `-5` or `pending_deletion`. Quiesce takes the administrator advisory
 lock before the account row and raises SQLSTATE `55000` with constraint
 `northstar_last_enabled_administrator` for the last enabled administrator.
 The migration also deletes intents of accounts that are not disabled.
-`xmpp-server admin promote` runs as the migrator, which owns the tables; the
+`xmpp-server admin` (`promote`, `reset-password`) runs as the migrator, which owns the tables; the
 runtime role gains nothing.
 [Migration `0167`](../migrations/0167_mix_role_account_incarnation.sql) adds
 `mix_channel_roles.local_user_id`, a nullable reference to `users` with
@@ -2501,6 +2501,12 @@ connection or time. No table or grant changes.
 grant. `northstar_sm_record_roster_version` writes it for the exact stream and connection, in the
 transaction of that stream's checkpoint, and `northstar_sm_claimed_roster_version` reads it for
 the exact resume claim. No other table or grant changes.
+
+[Migration `0255`](../migrations/0255_admin_password_reset.sql) adds
+`northstar_user_reset_password_api`, the REST password reset of another account. The runtime
+calls it with the administrator's own API session bearer, as for the capabilities of `0237`; it
+refuses the account that authorizes the request, ends the sessions of the target account and
+writes `admin.user.password.change`. No table or grant changes.
 
 The [authentication authority design](architecture/auth-authority.zh-TW.md) lists every
 capability that issues or changes authentication material and decides, for each, whether

@@ -8,6 +8,7 @@ import {
   ed25519PubKeyToCurvePubKey,
   util,
 } from './crypto/libomemo.js';
+import { decryptRatchetMessage, repairSessionRecord } from './omemo-sessions.js';
 import { deleteValue, getValue, setValue } from './storage.js';
 import { NS, bareJid, child, descendant, xmlEscape } from './xmpp.js';
 import {
@@ -1759,6 +1760,13 @@ export class OmemoManager {
       this.state.deviceIdExpanded = true;
       this.state.sessions = {};
     }
+    for (const [address, serialized] of Object.entries(this.state.sessions)) {
+      let repaired;
+      // A record that cannot be read at all is refused by the state validator.
+      try { repaired = repairSessionRecord(serialized); } catch { continue; }
+      if (repaired === null) delete this.state.sessions[address];
+      else this.state.sessions[address] = repaired;
+    }
     const highest = [...Object.keys(this.state.prekeys), ...Object.keys(this.state.retiredPrekeys)]
       .map(Number)
       .filter((id) => Number.isInteger(id) && id > 0 && id <= MAX_KEY_ID)
@@ -2489,6 +2497,14 @@ export class OmemoManager {
     if (!encrypted) return null;
     const parsed = parseEncryptedElement(encrypted);
     const { payload, senderDevice } = parsed;
+    const ownKeys = parsed.groups.find(({ jid }) => jid === this.account);
+    const key = ownKeys?.keys.find(({ recipientDevice }) => recipientDevice === Number(this.state.deviceId));
+    if (!key) {
+      const error = new Error('这条消息没有加密给当前设备');
+      error.code = 'OMEMO_NOT_FOR_THIS_DEVICE';
+      error.ownDevice = bareJid(sender) === this.account && senderDevice === Number(this.state.deviceId);
+      throw error;
+    }
     // Refresh stale PEP state when a stanza references an unknown sender id.
     // Retired devices can still occur in MAM, so absence after the refresh is
     // surfaced to the caller but is not treated as a decryption oracle.
@@ -2505,21 +2521,18 @@ export class OmemoManager {
     if (this.state.trustDecisions[senderAddress]?.state === 'distrusted') {
       throw new Error('消息来自已标记为不信任的 OMEMO 设备');
     }
-    const ownKeys = parsed.groups.find(({ jid }) => jid === this.account);
-    const key = ownKeys?.keys.find(({ recipientDevice }) => recipientDevice === Number(this.state.deviceId));
-    if (!key) throw new Error('这条消息没有加密给当前设备');
     const keyBytes = key.bytes;
     const isKeyExchange = key.kex;
     const address = new OMEMOAddress(bareJid(sender), senderDevice);
     let result;
     try {
       result = await this.withSessionOperation(address, async () => {
-        const cipher = new SessionCipher(this.store, address, PROFILE);
         if (isKeyExchange) {
           requireOmemoKeyExchangePreKey(keyBytes);
-          return cipher.decryptPreKeyWhisperMessage(keyBytes, 'binary');
+          return new SessionCipher(this.store, address, PROFILE)
+            .decryptPreKeyWhisperMessage(keyBytes, 'binary');
         }
-        return cipher.decryptWhisperMessage(keyBytes, 'binary');
+        return decryptRatchetMessage(this.store, address, PROFILE, keyBytes);
       });
       // The plaintext is already authenticated at this point. A temporary
       // PEP outage must not turn a successfully decrypted message into a

@@ -202,8 +202,8 @@ input::placeholder, textarea::placeholder { color: #667b72; }
 .empty-state > p:not(.eyebrow) { max-width: 540px; margin: 0 0 26px; color: var(--muted); font-size: 14px; line-height: 1.75; }
 .empty-orbit { display: grid; width: 94px; height: 94px; place-items: center; margin-bottom: 27px; border: 1px solid rgba(154, 232, 189, .12); border-radius: 50%; box-shadow: 0 0 0 18px rgba(154, 232, 189, .025), 0 0 0 38px rgba(154, 232, 189, .014); }
 .empty-orbit span { display: grid; width: 48px; height: 48px; place-items: center; border: 1px solid rgba(154, 232, 189, .35); border-radius: 50%; color: var(--accent); font-family: Georgia, serif; font-size: 22px; }
-.active-conversation { display: grid; height: 100%; grid-template-rows: 70px auto minmax(0, 1fr) auto auto; }
-.conversation-header { display: flex; align-items: center; gap: 12px; padding: 0 24px; border-bottom: 1px solid var(--line); background: rgba(8, 19, 16, .88); backdrop-filter: blur(18px); }
+.active-conversation { display: flex; height: 100%; flex-direction: column; }
+.conversation-header { display: flex; flex: 0 0 70px; align-items: center; gap: 12px; padding: 0 24px; border-bottom: 1px solid var(--line); background: rgba(8, 19, 16, .88); backdrop-filter: blur(18px); }
 .conversation-tools { display: flex; align-items: center; gap: 7px; margin-left: auto; }
 .security-button { display: flex; min-height: 35px; align-items: center; gap: 8px; padding: 0 12px; border: 1px solid rgba(154, 232, 189, .15); background: rgba(154, 232, 189, .05); color: var(--accent); font-size: 10px; }
 .security-button.warning { border-color: rgba(241,213,138,.28); color: var(--warning); }
@@ -214,7 +214,7 @@ input::placeholder, textarea::placeholder { color: #667b72; }
 .security-banner span:not(.shield) { color: var(--muted); font-size: 9px; }
 .security-banner .icon-button { width: 28px; height: 28px; }
 
-.message-list { min-height: 0; overflow-x: hidden; overflow-y: auto; padding: 25px max(24px, 7vw) 18px; scroll-behavior: smooth; scrollbar-width: thin; scrollbar-color: #29453a transparent; }
+.message-list { min-height: 0; flex: 1 1 0; overflow-x: hidden; overflow-y: auto; padding: 25px max(24px, 7vw) 18px; scroll-behavior: smooth; scrollbar-width: thin; scrollbar-color: #29453a transparent; }
 .day-separator { display: flex; align-items: center; gap: 13px; margin: 5px 0 23px; color: #61786d; font-size: 9px; text-transform: uppercase; letter-spacing: .12em; }
 .day-separator::before, .day-separator::after { height: 1px; flex: 1; background: var(--line); content: ""; }
 .message-row { display: flex; margin: 7px 0; }
@@ -229,7 +229,7 @@ input::placeholder, textarea::placeholder { color: #667b72; }
 .message-sender { margin: 0 0 5px; padding: 0 3px; color: var(--accent); font-size: 9px; font-weight: 750; }
 .message-system { width: min(620px, 88%); margin: 14px auto; padding: 9px 12px; border: 1px dashed var(--line); border-radius: 10px; color: var(--muted); font-size: 10px; text-align: center; }
 .typing-indicator { min-height: 22px; padding: 0 max(24px, 7vw); color: var(--muted); font-size: 10px; }
-.history-button { justify-self: center; margin-bottom: 4px; padding: 8px 12px; border: 1px solid var(--line); background: transparent; color: var(--muted); font-size: 9px; }
+.history-button { align-self: center; margin-top: 10px; padding: 8px 12px; border: 1px solid var(--line); background: transparent; color: var(--muted); font-size: 9px; }
 
 .composer { margin: 0 max(20px, 6vw) 24px; border: 1px solid var(--line-strong); border-radius: 15px; background: #0d1a17; box-shadow: 0 14px 45px rgba(0,0,0,.16); }
 .composer textarea { min-height: 53px; max-height: 160px; border: 0; background: transparent; box-shadow: none; }
@@ -266,6 +266,8 @@ input::placeholder, textarea::placeholder { color: #667b72; }
 .fingerprint-actions button { min-height: 30px; padding: 6px 10px; font-size: 9px; }
 .settings-section { margin: 18px 0; padding: 16px; border: 1px solid var(--line); border-radius: 13px; }
 .settings-section h3 { margin: 0 0 13px; font-size: 12px; }
+.setting-switch { display: flex; align-items: center; gap: 10px; font-size: 11px; cursor: pointer; }
+.setting-switch input { width: 16px; height: 16px; flex: none; margin: 0; accent-color: var(--accent); }
 .settings-section dl { margin: 0; }
 .settings-section dl div { display: grid; grid-template-columns: 120px 1fr; gap: 14px; padding: 8px 0; }
 .settings-section dt { color: var(--muted); font-size: 10px; }

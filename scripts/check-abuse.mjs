@@ -120,7 +120,7 @@ assert.match(submitReportSource, /archive_id:\s*message\.archiveId[\s\S]*client_
   'report evidence must carry the authoritative archive ID and only user-verifiable fields');
 assert.doesNotMatch(submitReportSource, /sender_jid|sent_at|encrypted\s*:/,
   'the browser must not submit server-authoritative report metadata');
-assert.match(client, /if \(archiveId && !duplicate\.archiveId\) duplicate\.archiveId = archiveId/,
+assert.match(client, /if \(archiveId && !known\.archiveId\) \{[\s\S]{0,200}known\.archiveId = archiveId/,
   'MAM duplicate processing must enrich live messages with the authoritative archive ID');
 assert.match(client, /checkbox\.disabled = !reportable/,
   'unarchived or otherwise unverifiable messages must not be selectable as evidence');

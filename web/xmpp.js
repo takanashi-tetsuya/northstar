@@ -362,10 +362,15 @@ export class XmppClient extends EventTarget {
     this.connectPromise = new Promise((resolve, reject) => {
       this.resolveConnect = resolve;
       this.rejectConnect = reject;
-      socket.addEventListener('open', () => this.openStream());
-      socket.addEventListener('message', (event) => this.receive(String(event.data)));
-      socket.addEventListener('error', () => this.failConnect(new Error('无法连接 XMPP WebSocket')));
-      socket.addEventListener('close', () => this.closed());
+      // A socket that was given up on may still report events after the next
+      // attempt has begun. Those must not touch the newer connection.
+      const current = (handler) => (event) => { if (this.socket === socket) handler(event); };
+      socket.addEventListener('open', current(() => this.openStream()));
+      socket.addEventListener('message', current((event) => {
+        if (this.phase !== 'closed') this.receive(String(event.data));
+      }));
+      socket.addEventListener('error', current(() => this.failConnect(new Error('无法连接 XMPP WebSocket'))));
+      socket.addEventListener('close', current(() => this.closed()));
     });
     return this.connectPromise;
   }
@@ -867,6 +872,10 @@ export class XmppClient extends EventTarget {
     return Boolean(account) && (from === null || (from && !from.includes('/') && bareJid(from) === account));
   }
 
+  isArchiveSource(from, query) {
+    return query.room ? from === query.room : this.isAccountSource(from, query.archive);
+  }
+
   isIqResponseSource(from, to, type) {
     const account = bareJid(this.jid || `${this.username}@${this.domain}`);
     if (!to) return this.isAccountSource(from, account) || from === this.domain;
@@ -921,7 +930,7 @@ export class XmppClient extends EventTarget {
       const queryId = mamResult.getAttribute('queryid') || '';
       const archiveId = mamResult.getAttribute('id') || '';
       const query = this.mamQueries.get(queryId);
-      if (!query || !this.isAccountSource(message.getAttribute('from'), query.archive)
+      if (!query || !this.isArchiveSource(message.getAttribute('from'), query)
         || !archiveId || archiveId.length > 256) {
         this.emit('protocol-error', { error: new Error('拒绝了未经请求或缺少稳定 ID 的 MAM 结果'), raw });
         return;
@@ -935,7 +944,14 @@ export class XmppClient extends EventTarget {
         this.emit('protocol-error', { error: new Error('MAM forwarded 结构无效'), raw });
         return;
       }
-      this.emit('message', { element: messages[0], archived: true, timestamp: delays[0]?.getAttribute('stamp') || null, archiveId });
+      this.emit('message', {
+        element: messages[0],
+        archived: true,
+        timestamp: delays[0]?.getAttribute('stamp') || null,
+        archiveId,
+        room: query.room,
+        purpose: query.purpose,
+      });
       return;
     }
     const carbon = child(message, 'sent', NS.CARBONS) || child(message, 'received', NS.CARBONS);
@@ -1003,6 +1019,12 @@ export class XmppClient extends EventTarget {
 
   failConnect(error) {
     this.clearAuthenticationSecret();
+    if (this.phase !== 'online') {
+      // The attempt is over now, not when the browser reports the close. The
+      // caller sees the rejection first and must be able to ask canReconnect().
+      this.phase = 'closed';
+      this.connectPromise = null;
+    }
     this.rejectConnect?.(error);
     this.resolveConnect = null;
     this.rejectConnect = null;
@@ -1034,7 +1056,9 @@ export class XmppClient extends EventTarget {
 
   closed() {
     const wasOnline = this.phase === 'online';
-    const canResume = wasOnline && !this.intentionalClose && Boolean(this.smResumeId && this.jid);
+    // An attempt that never reached the server says nothing about the detached
+    // stream, so a failed reconnect keeps it for the next attempt.
+    const canResume = !this.intentionalClose && Boolean(this.smResumeId && this.jid);
     this.phase = 'closed';
     this.clearAuthenticationSecret();
     if (!canResume) this.dropPreviousStream(new Error('XMPP 连接已关闭'));
@@ -1057,6 +1081,16 @@ export class XmppClient extends EventTarget {
     try { this.sendRaw(`<presence xmlns='${NS.CLIENT}' type='unavailable'/>`); } catch {}
     try { this.sendRaw(`<close xmlns='${NS.FRAMING}'/>`); } catch {}
     this.socket?.close();
+  }
+
+  // Ends the current stream but keeps the credentials, so that the caller can
+  // connect again. disconnect() is the one that ends the session.
+  abandonStream() {
+    const { socket } = this;
+    // Whatever the old socket still reports no longer concerns this client.
+    this.socket = null;
+    socket?.close();
+    this.closed();
   }
 
   canResume() {
@@ -1229,12 +1263,29 @@ export class XmppClient extends EventTarget {
     this.sendRaw(`<message xmlns='${NS.CLIENT}' to='${xmlEscape(bareJid(to))}' type='chat'><${state} xmlns='${NS.CHAT_STATES}'/><no-store xmlns='${NS.HINTS}'/></message>`);
   }
 
-  async queryMam(withJid, max = 100) {
+  // Reads one page of the account archive, or of a room archive. RSM counts from
+  // the oldest entry, so without a position this asks for the newest page.
+  async queryMam(withJid = null, { max = 100, before = null, after = null, room = null, purpose = null } = {}) {
+    if (before !== null && after !== null) throw new Error('MAM 查询只能指定一个方向');
+    const archive = bareJid(room || this.jid || '');
     const queryId = randomId('mam-query');
-    const payload = `<query xmlns='${NS.MAM}' queryid='${queryId}'><x xmlns='jabber:x:data' type='submit'><field var='FORM_TYPE' type='hidden'><value>${NS.MAM}</value></field><field var='with'><value>${xmlEscape(bareJid(withJid))}</value></field></x><set xmlns='${NS.RSM}'><max>${Math.min(100, Math.max(1, max))}</max></set></query>`;
-    this.mamQueries.set(queryId, { withJid: bareJid(withJid), archive: bareJid(this.jid) });
+    const position = after !== null
+      ? `<after>${xmlEscape(after)}</after>`
+      : (before !== null ? `<before>${xmlEscape(before)}</before>` : '<before/>');
+    const filter = withJid ? `<field var='with'><value>${xmlEscape(bareJid(withJid))}</value></field>` : '';
+    const payload = `<query xmlns='${NS.MAM}' queryid='${queryId}'><x xmlns='jabber:x:data' type='submit'><field var='FORM_TYPE' type='hidden'><value>${NS.MAM}</value></field>${filter}</x><set xmlns='${NS.RSM}'><max>${Math.min(100, Math.max(1, max))}</max>${position}</set></query>`;
+    this.mamQueries.set(queryId, { archive, room: room ? archive : null, purpose });
     try {
-      return await this.sendIq(payload, { type: 'set', id: queryId, timeout: 20000 });
+      const iq = await this.sendIq(payload, {
+        type: 'set', id: queryId, timeout: 20000, to: room ? archive : null,
+      });
+      const fin = child(iq, 'fin', NS.MAM);
+      const set = fin && child(fin, 'set', NS.RSM);
+      return {
+        complete: fin?.getAttribute('complete') === 'true',
+        first: (set && child(set, 'first', NS.RSM)?.textContent) || null,
+        last: (set && child(set, 'last', NS.RSM)?.textContent) || null,
+      };
     } finally {
       this.mamQueries.delete(queryId);
     }

@@ -6,7 +6,7 @@
   <meta name="description" content="Northstar 私密 XMPP 网页客户端">
   <meta name="theme-color" content="#07110f">
   <title>Northstar 私密聊天</title>
-  <link rel="stylesheet" href="/client.css?v=20260826-3">
+  <link rel="stylesheet" href="/client.css?v=20261223-1">
   <link rel="stylesheet" href="/i18n.css?v=20260813-3">
 </head>
 <body>
@@ -130,8 +130,8 @@
           <button id="dismiss-security" class="icon-button" type="button" aria-label="关闭提示">×</button>
         </div>
 
-        <div id="message-list" class="message-list" aria-live="polite"></div>
         <button id="load-history-button" class="history-button hidden" type="button">查看更早的加密消息</button>
+        <div id="message-list" class="message-list" aria-live="polite"></div>
 
         <div id="typing-indicator" class="typing-indicator hidden"></div>
 
@@ -214,6 +214,7 @@
       </section>
       <section class="settings-section"><h3>头像</h3><p>可选择最高 50 MiB 的常见图片。原图只在当前浏览器中读取，裁切、旋转、转码并压缩到 256 KiB 以下后才会发布为标准 XMPP 头像与 vCard 照片。</p><div class="avatar-setting"><div id="settings-avatar" class="avatar large">N</div><button id="avatar-button" class="secondary-button" type="button">选择并裁切头像</button><input id="avatar-input" class="hidden" type="file" accept="image/*,.avif,.bmp,.dib,.gif,.heic,.heif,.ico,.jfif,.jpe,.jpeg,.jpg,.png,.svg,.tif,.tiff,.webp"></div></section>
       <section class="settings-section"><h3>举报与申诉</h3><p>查看举报处理结果，并在已处理的举报上提交一次申诉。申诉采用更严格的账号限流和工作量证明。</p><button id="report-history-button" class="secondary-button" type="button">查看举报与申诉</button></section>
+      <section class="settings-section"><h3>消息记录</h3><label class="setting-switch"><input id="history-enabled" type="checkbox"><span>在此浏览器中保存消息记录</span></label><p>已解密的消息会保存在此浏览器中，退出登录后仍会保留。记录在写入前会加密，但密钥也在同一浏览器中：能使用此浏览器配置文件的人就能读取。关闭后会立即删除已保存的记录。</p></section>
       <section class="settings-section danger-zone"><h3>会话</h3><p>退出后账号密码会从内存清除；加密封装的 OMEMO 状态仍保存在当前浏览器中。</p><button id="logout-button" class="danger-button" value="default">退出登录</button></section>
       <div class="modal-actions"><button class="secondary-button" value="cancel">关闭</button></div>
     </form>
@@ -266,6 +267,6 @@
   </dialog>
 
   <div id="toast-region" class="toast-region" aria-live="polite" aria-atomic="true"></div>
-  <script type="module" src="/client.js?v=20260829-3"></script>
+  <script type="module" src="/client.js?v=20261223-1"></script>
 </body>
 </html>

@@ -1,9 +1,8 @@
 import { passkeysAvailable, createPasskey, authenticatePasskey } from './passkeys.js';
 import { XmppClient, NS, bareJid, child, contactJid, localpart, randomId, xmlEscape } from './xmpp.js';
-import {
-  deleteValue, getValue, loadCachedMessages, saveCachedMessage, setValue,
-} from './storage.js';
-import { currentLocale, initializeI18n, translate } from './i18n.js?v=20260813-6';
+import { deleteValue, getValue, setValue } from './storage.js';
+import { MessageHistory, eraseMessageHistory, sameMessage } from './history.js';
+import { currentLocale, initializeI18n, translate } from './i18n.js?v=20261223-1';
 import { acquireProof, httpPowIntent, xmppPowIntent } from './pow.js?v=20260829-1';
 import {
   AckSettlementWindow,
@@ -33,7 +32,7 @@ const {
   isOmemoMessage,
   buildEncryptedFileContent,
   validateEncryptedAttachmentUrl,
-} = await import('./omemo.js?v=20260829-1');
+} = await import('./omemo.js?v=20261223-1');
 
 const $ = (selector) => document.querySelector(selector);
 let avatarCropper = null;
@@ -50,11 +49,26 @@ const state = {
   presence: new Map(),
   messages: new Map(),
   hydratedPeers: new Set(),
+  history: null,
+  historyWarned: false,
+  // Processing order per conversation. The map itself identifies the session.
+  messageLanes: new Map(),
+  messagesReady: false,
+  // Newest account archive entry up to which every message was processed.
+  archiveCursor: null,
+  archiveSync: null,
+  archiveSynced: false,
+  newestArchiveId: null,
+  // Where older messages of a conversation can still come from.
+  olderMessages: new Map(),
+  unreadablePeers: new Set(),
   blocked: new Set(),
   selected: null,
   typingTimer: null,
   reconnectTimer: null,
   reconnectAttempts: 0,
+  reconnecting: null,
+  resyncRequired: false,
   intentionalLogout: false,
   pendingMessages: [],
   encryptedOutbox: new Map(),
@@ -767,7 +781,10 @@ function bindInterface() {
   $('#dismiss-security').addEventListener('click', () => $('#security-banner').classList.add('hidden'));
   $('#verify-button').addEventListener('click', handleSecurityButton);
   $('#refresh-devices').addEventListener('click', (event) => { event.preventDefault(); openVerification(true); });
+  $('#load-history-button').addEventListener('click', loadOlderMessages);
+  $('#history-enabled').addEventListener('change', toggleMessageHistory);
   $('#settings-button').addEventListener('click', () => {
+    updateHistorySwitch();
     $('#settings-dialog').showModal();
     if (state.config.capabilities?.passkeys && passkeysAvailable()) {
       loadPasskeys().catch((error) => showMessage($('#passkey-status'), humanError(error)));
@@ -967,6 +984,11 @@ async function login(event, usePasskey = false) {
     state.account = null;
     state.xmpp?.clearAuthenticationSecret();
     state.xmpp?.disconnect();
+    state.contacts.clear();
+    state.rooms.clear();
+    await closeMessageSession().catch((closeError) => {
+      console.error('Failed to close the message history after login initialization failure', closeError);
+    });
     $('#chat-view').classList.add('hidden');
     $('#auth-view').classList.remove('hidden');
     showMessage($('#auth-error'), humanError(error));
@@ -1069,7 +1091,7 @@ async function connectXmpp(secret = null, fastBootstrap = null) {
 }
 
 function bindXmppEvents(xmpp) {
-  xmpp.addEventListener('message', (event) => processMessage(event.detail));
+  xmpp.addEventListener('message', (event) => queueMessage(event.detail));
   xmpp.addEventListener('message-error', (event) => {
     handleEncryptedMessageError(event.detail)
       .catch((error) => console.error('Failed to retain rejected encrypted message', error));
@@ -1091,14 +1113,17 @@ function bindXmppEvents(xmpp) {
     updateBlockedState();
     renderConversations();
   });
-  xmpp.addEventListener('connection-error', (event) => toast(humanError(event.detail.error), { type: 'error' }));
+  xmpp.addEventListener('connection-error', (event) => {
+    // The next attempt follows by itself; the status line shows the state.
+    if (!state.reconnecting) toast(humanError(event.detail.error), { type: 'error' });
+  });
   xmpp.addEventListener('stanza-acked', (event) => {
     settleEncryptedOutbound(event.detail.id, event.detail.xml);
   });
   xmpp.addEventListener('disconnected', () => {
     if (xmpp !== state.xmpp || state.intentionalLogout) return;
     setConnection('offline', '连接已断开');
-    scheduleReconnect();
+    if (!state.reconnecting) scheduleReconnect();
   });
 }
 
@@ -1125,6 +1150,7 @@ async function enterChat() {
       try {
         state.intentionalLogout = true;
         await erasePersistentEncryptedOutbox(account);
+        await eraseLocalHistory(account);
       } finally {
         logout({
           message: keyErasureComplete
@@ -1203,6 +1229,7 @@ async function enterChat() {
   $('#own-device-id').textContent = ownDevice.id;
   $('#own-fingerprint').textContent = ownDevice.fingerprint;
   setConnection('online', '在线 · OMEMO 已启用');
+  await startMessageProcessing();
   await loadEncryptedOutbox();
   await replayEncryptedOutbox();
   loadAvatar(state.account, true).catch(() => {});
@@ -1211,14 +1238,13 @@ async function enterChat() {
     subscribeOmemoDeviceEvents(contact.jid);
     subscribeAvatarEvents(contact.jid);
   }
-  const queuedMessages = state.pendingMessages.splice(0);
-  for (const message of queuedMessages) await processMessage(message);
   restoreRooms();
   for (const room of state.rooms.values()) requestRoomJoin(room);
   $('#auth-view').classList.add('hidden');
   $('#chat-view').classList.remove('hidden');
   state.reconnectAttempts = 0;
   renderConversations();
+  syncArchive();
 }
 
 function mergeRoster(items) {
@@ -1510,17 +1536,21 @@ async function leaveSelectedRoom() {
 }
 
 async function removeSelectedContact() {
-  if (!state.selected) return;
-  const contact = state.contacts.get(state.selected);
+  const jid = state.selected;
+  if (!jid) return;
+  const contact = state.contacts.get(jid);
   if (contact?.transient) return;
   if (!confirm(`从联系人中移除 ${displayName(contact)}？`)) return;
   try {
     $('#contact-actions-dialog').close();
-    await state.xmpp.removeRosterItem(state.selected);
-    state.contacts.delete(state.selected);
-    state.selected = null;
-    $('#active-conversation').classList.add('hidden');
-    $('#empty-state').classList.remove('hidden');
+    await state.xmpp.removeRosterItem(jid);
+    state.contacts.delete(jid);
+    state.history?.forgetPeer(jid);
+    if (state.selected === jid) {
+      state.selected = null;
+      $('#active-conversation').classList.add('hidden');
+      $('#empty-state').classList.remove('hidden');
+    }
     renderConversations();
   } catch (error) {
     toast(humanError(error), { type: 'error' });
@@ -1868,17 +1898,11 @@ async function selectConversation(jid) {
   updatePeerPresence();
   updateBlockedState();
   renderConversations();
+  if (state.history?.peer(jid)) state.history.updatePeer(jid, { unread: 0 });
+  renderMessages({ follow: true });
   if (!state.hydratedPeers.has(jid)) {
     state.hydratedPeers.add(jid);
-    const cached = await loadCachedMessages(state.account, jid);
-    const current = state.messages.get(jid) || [];
-    const merged = new Map(cached.map((message) => [message.id, message]));
-    for (const message of current) merged.set(message.id, message);
-    state.messages.set(jid, [...merged.values()].sort((a, b) => new Date(a.timestamp) - new Date(b.timestamp)));
-    renderMessages();
-    if (!room) state.xmpp.queryMam(jid, 100).catch((error) => toast(`历史记录读取失败：${humanError(error)}`, { type: 'error' }));
-  } else {
-    renderMessages();
+    hydrateConversation(jid);
   }
   if (room && !room.joined && (!room.joinState || room.joinState === 'idle')) requestRoomJoin(room);
   refreshSecurity(false);
@@ -2013,21 +2037,314 @@ function stableMessageId(element, { archiveId, peer, sender }) {
   return scopedWireMessageId(sender, wireId);
 }
 
-async function processMessage({ element, archived, timestamp, archiveId }) {
-  if (!state.omemo?.ready) {
-    state.pendingMessages.push({ element, archived, timestamp, archiveId });
+// Messages of one conversation are processed in order, because each one can
+// change the encryption session the next one needs. Conversations do not wait
+// for each other.
+function messageLane(element) {
+  const from = bareJid(element.getAttribute('from'));
+  return from === state.account ? bareJid(element.getAttribute('to')) || from : from;
+}
+
+function queueMessage(detail) {
+  if (!state.omemo?.ready || !state.messagesReady) {
+    state.pendingMessages.push(detail);
     return;
   }
+  const lanes = state.messageLanes;
+  const lane = messageLane(detail.element);
+  if (!detail.archived) state.newestArchiveId = archiveStamp(detail.element, state.account) || state.newestArchiveId;
+  const next = (lanes.get(lane) || Promise.resolve())
+    .then(() => processMessage(detail, lanes))
+    .catch((error) => console.error('Failed to process a message', error))
+    .finally(() => {
+      if (lanes.get(lane) === next) lanes.delete(lane);
+      if (!lanes.size && lanes === state.messageLanes && state.archiveSynced) moveArchiveCursor(state.newestArchiveId);
+    });
+  lanes.set(lane, next);
+}
+
+async function messageLanesIdle(lanes = state.messageLanes) {
+  while (lanes.size) await Promise.all(lanes.values());
+}
+
+// The id under which `archive` stored a message it delivered live.
+function archiveStamp(element, archive) {
+  const stamps = [...element.children].filter((node) => node.localName === 'stanza-id'
+    && node.namespaceURI === NS.STANZA_ID && bareJid(node.getAttribute('by')) === archive);
+  const id = stamps.length === 1 ? stamps[0].getAttribute('id') || '' : '';
+  return id && id.length <= 256 ? id : null;
+}
+
+function moveArchiveCursor(archiveId) {
+  if (!archiveId) return;
+  state.archiveCursor = archiveId;
+  if (state.history?.writable()) state.history.cursor = archiveId;
+}
+
+async function startMessageProcessing() {
+  if (!state.messagesReady) {
+    const lanes = state.messageLanes;
+    await openMessageHistory();
+    if (lanes !== state.messageLanes) return;
+    state.messagesReady = true;
+  }
+  for (const detail of state.pendingMessages.splice(0)) queueMessage(detail);
+}
+
+async function openMessageHistory() {
+  const history = new MessageHistory(state.account);
+  state.history = history;
+  try {
+    await history.open();
+    if (state.history !== history) return;
+    state.archiveCursor = history.cursor;
+    await Promise.all(history.peers().map(async ([jid, { kind, unread }]) => {
+      if (kind !== 'chat') return;
+      const newest = await history.page(jid, { limit: 1 });
+      const contact = state.history === history ? ensureContact(jid) : null;
+      if (!contact) return;
+      contact.unread = unread || 0;
+      mergeMessages(jid, newest.messages);
+    }));
+  } catch (error) {
+    historyFailed(error);
+  }
+}
+
+function historyFailed(error) {
+  console.warn('The local message history is not available', error);
+  if (state.historyWarned) return;
+  state.historyWarned = true;
+  toast('无法使用此浏览器中的消息记录；重新登录后，本次会话的消息可能无法再次显示。', { type: 'error' });
+}
+
+function updateHistorySwitch() {
+  const { history } = state;
+  $('#history-enabled').checked = Boolean(history?.enabled);
+  $('#history-enabled').disabled = !history || history.closed;
+}
+
+async function toggleMessageHistory(event) {
+  const { history, messageLanes: lanes } = state;
+  const enabled = event.currentTarget.checked;
+  event.currentTarget.disabled = true;
+  try {
+    if (!history) return;
+    if (!enabled && !confirm(translate('关闭后会立即永久删除此浏览器中已保存的消息，加密消息无法再次从服务器读取。是否继续？'))) return;
+    await history.setEnabled(enabled);
+    if (!enabled || lanes !== state.messageLanes) return;
+    // What is on screen belongs to the history from now on.
+    if (state.archiveSynced) moveArchiveCursor(state.archiveCursor);
+    for (const [peer, messages] of state.messages) {
+      for (const message of messages) if (!message.subject) await storeMessage(history, peer, message);
+      if (messages.length && history.writable()) history.updatePeer(peer, { kind: state.rooms.has(peer) ? 'group' : 'chat' });
+    }
+  } catch (error) {
+    toast(humanError(error), { type: 'error' });
+  } finally {
+    updateHistorySwitch();
+  }
+}
+
+async function eraseLocalHistory(account) {
+  const { history } = state;
+  await (history?.account === account ? history.erase() : eraseMessageHistory(account));
+}
+
+// Ends message processing for the current session. A message that is being
+// decrypted right now is still stored: its key cannot be used again.
+function closeMessageSession() {
+  const { history, messageLanes: lanes } = state;
+  state.history = null;
+  state.historyWarned = false;
+  state.messageLanes = new Map();
+  state.messagesReady = false;
+  state.pendingMessages = [];
+  state.messages.clear();
+  messageRows.clear();
+  state.hydratedPeers.clear();
+  state.archiveCursor = null;
+  state.archiveSync = null;
+  state.archiveSynced = false;
+  state.newestArchiveId = null;
+  state.olderMessages.clear();
+  state.unreadablePeers.clear();
+  state.resyncRequired = false;
+  state.reconnectAttempts = 0;
+  clearTimeout(state.reconnectTimer);
+  state.reconnectTimer = null;
+  return messageLanesIdle(lanes).then(() => history?.close());
+}
+
+// Reads what reached the account archive since this browser last looked, so
+// that nothing is missed between two sessions.
+async function syncArchive() {
+  const { xmpp, messageLanes: lanes } = state;
+  const run = Symbol('archive sync');
+  state.archiveSync = run;
+  state.archiveSynced = false;
+  const current = () => state.archiveSync === run && state.xmpp === xmpp;
+  const readPage = async (options) => {
+    state.newestArchiveId = null;
+    const page = await xmpp.queryMam(null, options);
+    await messageLanesIdle(lanes);
+    // Messages that could not be processed without a connection are read again.
+    if (current() && xmpp.phase !== 'online') throw new Error('XMPP 连接已关闭');
+    return page;
+  };
+  try {
+    let page = null;
+    while (state.archiveCursor) {
+      const after = state.archiveCursor;
+      try {
+        page = await readPage({ after, purpose: 'catchup' });
+      } catch (error) {
+        if (error.condition !== 'item-not-found') throw error;
+        // The server no longer keeps that entry.
+        if (current()) state.archiveCursor = null;
+        page = null;
+      }
+      if (!current()) return;
+      if (!page) break;
+      moveArchiveCursor(page.last);
+      if (page.complete || !page.last || page.last === after) break;
+    }
+    if (!state.archiveCursor) page = await readPage({ purpose: 'first' });
+    if (!current()) return;
+    moveArchiveCursor(state.newestArchiveId || page?.last);
+    state.archiveSynced = true;
+  } catch (error) {
+    // Without a connection, the next one starts over.
+    if (!current() || xmpp.phase !== 'online') return;
+    toast(`历史记录读取失败：${humanError(error)}`, { type: 'error' });
+  }
+}
+
+function mergeMessages(peer, messages) {
+  const list = state.messages.get(peer) || [];
+  for (const message of messages) {
+    if (!list.some((known) => sameMessage(known, message))) list.push(message);
+  }
+  list.sort((a, b) => new Date(a.timestamp) - new Date(b.timestamp));
+  state.messages.set(peer, list);
+}
+
+async function storeMessage(history, peer, message) {
+  try {
+    await history?.append(peer, message);
+  } catch (error) {
+    if (state.history === history) historyFailed(error);
+  }
+}
+
+// Shows the stored messages of a conversation that is opened for the first
+// time in this session.
+async function hydrateConversation(peer) {
+  const { history, messageLanes: lanes } = state;
+  const older = { local: false, archive: true, position: null, loading: true };
+  state.olderMessages.set(peer, older);
+  try {
+    if (history?.writable()) {
+      const page = await history.page(peer);
+      if (lanes !== state.messageLanes) return;
+      mergeMessages(peer, page.messages);
+      older.local = page.more;
+      if (state.selected === peer) renderMessages({ follow: true });
+    }
+    if (!state.messages.get(peer)?.length && !state.rooms.has(peer)) await readOlderArchive(peer, older);
+  } catch (error) {
+    if (lanes === state.messageLanes) toast(`历史记录读取失败：${humanError(error)}`, { type: 'error' });
+  } finally {
+    older.loading = false;
+    if (state.selected === peer) updateHistoryButton();
+  }
+}
+
+async function readOlderArchive(peer, older) {
+  const { messageLanes: lanes } = state;
+  const room = state.rooms.has(peer);
+  const shown = state.messages.get(peer)?.length || 0;
+  // A page can hold nothing that this device can show. Look a little further
+  // before leaving it to the user to ask again.
+  for (let pages = 0; pages < 5 && older.archive; pages += 1) {
+    const before = older.position
+      || state.messages.get(peer)?.find((message) => message.archiveId)?.archiveId
+      || null;
+    let page;
+    try {
+      page = await state.xmpp.queryMam(room ? null : peer, { before, room: room ? peer : null, purpose: 'older' });
+    } catch (error) {
+      if (error.condition !== 'item-not-found' || !before) throw error;
+      page = { complete: true, first: null };
+    }
+    await messageLanesIdle(lanes);
+    if (lanes !== state.messageLanes) return;
+    older.position = page.first || older.position;
+    older.archive = Boolean(page.first) && !page.complete;
+    if ((state.messages.get(peer)?.length || 0) > shown) return;
+  }
+}
+
+async function loadOlderMessages() {
+  const peer = state.selected;
+  const older = state.olderMessages.get(peer);
+  if (!older || older.loading) return;
+  const { history, messageLanes: lanes } = state;
+  older.loading = true;
+  updateHistoryButton();
+  try {
+    if (older.local && history?.writable()) {
+      const page = await history.page(peer, { before: state.messages.get(peer)?.[0] || null });
+      if (lanes !== state.messageLanes) return;
+      mergeMessages(peer, page.messages);
+      older.local = page.more;
+      if (state.selected === peer) renderMessages();
+    } else {
+      older.local = false;
+      await readOlderArchive(peer, older);
+    }
+  } catch (error) {
+    if (lanes === state.messageLanes) toast(`历史记录读取失败：${humanError(error)}`, { type: 'error' });
+  } finally {
+    older.loading = false;
+    if (state.selected === peer) updateHistoryButton();
+  }
+}
+
+function updateHistoryButton() {
+  const older = state.olderMessages.get(state.selected);
+  const button = $('#load-history-button');
+  button.classList.toggle('hidden', !older?.local && !older?.archive);
+  button.disabled = Boolean(older?.loading);
+}
+
+async function processMessage({
+  element, archived, timestamp, archiveId: archiveEntryId = null, room: archiveRoom = null, purpose = null,
+}, lanes) {
+  // The session can end while this message waits, is decrypted or is stored.
+  const { account, history, omemo } = state;
+  const current = () => lanes === state.messageLanes;
+  if (!current()) return;
   const fromFull = element.getAttribute('from') || '';
   const from = bareJid(fromFull);
   const to = bareJid(element.getAttribute('to'));
-  const room = element.getAttribute('type') === 'groupchat' ? state.rooms.get(from) : null;
+  const groupchat = element.getAttribute('type') === 'groupchat';
+  const room = groupchat ? state.rooms.get(from) : null;
+  if (groupchat && !room) return;
+  // A room message is identified by the archive of the room.
+  if (archived && archiveRoom !== (room?.jid || null)) return;
   const senderNick = room && fromFull.includes('/') ? fromFull.slice(fromFull.indexOf('/') + 1) : '';
-  const archivedSender = child(element, 'x', NS.MUC_SENDER)?.getAttribute('jid') || '';
-  const senderJid = room?.members.get(senderNick)?.jid || bareJid(archivedSender);
-  const outgoing = room ? senderJid === state.account || senderNick === room.nick : from === state.account;
+  const recordedSender = bareJid(child(element, 'x', NS.MUC_SENDER)?.getAttribute('jid') || '');
+  const presentSender = room?.members.get(senderNick)?.jid || '';
+  // Somebody else may use the nickname by now.
+  const senderJid = archived ? recordedSender || presentSender : presentSender || recordedSender;
+  const outgoing = room
+    ? senderJid === account || (senderNick === room.nick && !(archived && senderJid))
+    : from === account;
   const peer = room ? room.jid : outgoing ? to : from;
-  if (!peer || (!room && peer === state.account)) return;
+  if (!peer || (!room && peer === account)) return;
+  // Old messages, as opposed to those that arrived since the last session.
+  const historical = archived ? purpose !== 'catchup' : Boolean(room && timestamp);
 
   const encryptedEnvelope = isOmemoMessage(element);
   const chatState = !encryptedEnvelope
@@ -2040,6 +2357,7 @@ async function processMessage({ element, archived, timestamp, archiveId }) {
 
   const receiptRequest = !encryptedEnvelope ? child(element, 'request', NS.RECEIPTS) : null;
   const receiptId = element.getAttribute('id') || '';
+  const archiveId = archiveEntryId || archiveStamp(element, room ? room.jid : account);
   const archivedClientMessageId = clientMessageId(element);
   const id = stableMessageId(element, { archiveId, peer, sender: room ? senderJid || from : from });
   if (!room && receiptRequest && !outgoing && !archived) {
@@ -2047,75 +2365,104 @@ async function processMessage({ element, archived, timestamp, archiveId }) {
   }
   if (!encryptedEnvelope && child(element, 'received', NS.RECEIPTS)) return;
 
-  if (!room) ensureContact(peer);
-  const list = state.messages.get(peer) || [];
-  const duplicate = list.find((message) => message.id === id)
-    || (archiveId && archivedClientMessageId
-      ? list.find((message) => message.clientMessageId === archivedClientMessageId
-        && message.outgoing === outgoing)
-      : null);
-  if (duplicate) {
+  const incoming = {
+    id,
+    archiveId,
+    clientMessageId: archivedClientMessageId,
+    senderJid: room ? senderJid : outgoing ? account : from,
+  };
+  const known = state.messages.get(peer)?.find((message) => sameMessage(message, incoming))
+    || await history?.find(peer, incoming).catch((error) => { if (current()) historyFailed(error); })
+    || null;
+  if (known && !(known.failed && archived)) {
     // MAM is authoritative only for immutable archive and client stanza IDs.
     // Never replace an already displayed/decrypted body, attachment, trust
     // decision or failure state when enriching a live/carbon duplicate.
-    if (archiveId && !duplicate.archiveId) duplicate.archiveId = archiveId;
-    if (archivedClientMessageId && !duplicate.clientMessageId) {
-      duplicate.clientMessageId = archivedClientMessageId;
+    if (archiveId && !known.archiveId) {
+      await history?.addArchiveId(peer, known, archiveId).catch((error) => { if (current()) historyFailed(error); });
+      known.archiveId = archiveId;
     }
-    if (state.selected === peer) renderMessages();
+    if (archivedClientMessageId && !known.clientMessageId) known.clientMessageId = archivedClientMessageId;
     return;
   }
+  if (!current()) return;
   let body = '';
   let encrypted = false;
   let authenticated = false;
   let failed = false;
+  let subject = '';
   let attachment = null;
   if (encryptedEnvelope) {
     encrypted = true;
+    // Receipts and session replies carry nothing to show, readable or not.
+    const silent = /^(?:receipt|omemo-empty)-/.test(receiptId);
+    const noteUnreadable = () => {
+      if (silent || known || state.unreadablePeers.has(peer)) return;
+      state.unreadablePeers.add(peer);
+      if (state.selected === peer) renderMessages();
+    };
     try {
       if (room && (!senderJid || !senderJid.includes('@'))) {
         throw new Error('OMEMO group message has no authenticated real-JID sender mapping');
       }
-      const decrypted = await state.omemo.decrypt(element, room ? senderJid : from, {
+      const decrypted = await omemo.decrypt(element, room ? senderJid : from, {
         roomJid: room?.jid || null,
-        toJid: room ? room.jid : outgoing ? peer : state.account,
+        toJid: room ? room.jid : outgoing ? peer : account,
         stanzaTimestamp: timestamp,
       });
+      if (decrypted.duplicate) {
+        if (archived && current()) noteUnreadable();
+        return;
+      }
       body = decrypted.body;
       attachment = decrypted.attachment || null;
       authenticated = decrypted.authenticated && (decrypted.announced || archived);
-      if (decrypted.chatState && !archived) showTyping(peer, decrypted.chatState);
-      if (decrypted.receiptRequest && receiptId && !room && !outgoing && !archived) {
-        sendEncryptedReceipt(peer, receiptId)
-          .catch((error) => console.warn('Failed to send encrypted message receipt', error));
-      }
-      if (decrypted.optOut) {
-        if (room) throw new Error('OMEMO plaintext opt-out is not valid for a group chat');
-        if (!['verified', 'tofu'].includes(decrypted.trustState)) {
-          throw new Error('Ignored an OMEMO plaintext opt-out from a device without a trust decision');
+      if (current()) {
+        if (decrypted.chatState && !archived) showTyping(peer, decrypted.chatState);
+        if (decrypted.receiptRequest && receiptId && !room && !outgoing && !archived) {
+          sendEncryptedReceipt(peer, receiptId)
+            .catch((error) => console.warn('Failed to send encrypted message receipt', error));
         }
-        handleOmemoOptOut(peer, decrypted.optOut.reason);
-      } else if (['verified', 'tofu'].includes(decrypted.trustState)
-        && state.securityModes.has(peer)) {
-        state.securityModes.delete(peer);
-        if (state.selected === peer) refreshSecurity(false);
-      }
-      if (decrypted.needsReply && !room && !outgoing && !archived) {
-        try {
-          const reply = await state.omemo.encryptEmpty(peer, decrypted.senderDevice);
-          state.xmpp.sendMessage(peer, reply, randomId('omemo-empty'));
-        } catch (error) {
-          console.warn('Failed to send OMEMO session acknowledgement/heartbeat', error);
+        if (decrypted.optOut && !historical) {
+          if (room) throw new Error('OMEMO plaintext opt-out is not valid for a group chat');
+          if (!['verified', 'tofu'].includes(decrypted.trustState)) {
+            throw new Error('Ignored an OMEMO plaintext opt-out from a device without a trust decision');
+          }
+          handleOmemoOptOut(peer, decrypted.optOut.reason);
+        } else if (['verified', 'tofu'].includes(decrypted.trustState)
+          && state.securityModes.has(peer) && !historical) {
+          state.securityModes.delete(peer);
+          if (state.selected === peer) refreshSecurity(false);
+        }
+        if (decrypted.needsReply && !room && !outgoing && !archived) {
+          try {
+            const reply = await omemo.encryptEmpty(peer, decrypted.senderDevice);
+            state.xmpp.sendMessage(peer, reply, randomId('omemo-empty'));
+          } catch (error) {
+            console.warn('Failed to send OMEMO session acknowledgement/heartbeat', error);
+          }
         }
       }
     } catch (error) {
+      if (!current()) return;
+      if (state.xmpp.phase !== 'online') {
+        // The connection broke meanwhile. The archive is read again from the
+        // same place once it is back.
+        state.archiveSynced = false;
+        if (archived) return;
+      }
+      if (historical) {
+        noteUnreadable();
+        return;
+      }
+      if (silent || known || error?.ownDevice) return;
       body = `[无法解密：${humanError(error)}]`;
       failed = true;
     }
   } else {
     body = child(element, 'body', NS.CLIENT)?.textContent || child(element, 'body')?.textContent || '';
-    if (!body && room) {
-      const subject = child(element, 'subject', NS.CLIENT)?.textContent || child(element, 'subject')?.textContent;
+    if (!body && room && !archived) {
+      subject = child(element, 'subject', NS.CLIENT)?.textContent || child(element, 'subject')?.textContent || '';
       if (subject) body = `群主题：${subject}`;
     }
   }
@@ -2123,9 +2470,8 @@ async function processMessage({ element, archived, timestamp, archiveId }) {
   attachment ||= decodeAttachment(body);
   if (attachment) body = `📎 ${attachment.name}`;
   const message = {
-    id,
-    archiveId: archiveId || null,
-    clientMessageId: archivedClientMessageId,
+    ...incoming,
+    id: known?.id || id,
     body,
     encrypted,
     authenticated,
@@ -2134,16 +2480,22 @@ async function processMessage({ element, archived, timestamp, archiveId }) {
     timestamp: timestamp || new Date().toISOString(),
     archived,
     senderNick,
-    senderJid: room ? senderJid : outgoing ? state.account : from,
     attachment,
   };
-  list.push(message);
-  list.sort((a, b) => new Date(a.timestamp) - new Date(b.timestamp));
-  state.messages.set(peer, list);
-  if (!failed) await saveCachedMessage(state.account, peer, message);
-  if (state.selected !== peer && !outgoing && !archived) {
-    const conversation = room || state.contacts.get(peer);
+  if (!subject) await storeMessage(history, peer, message);
+  if (!current()) return;
+  const conversation = room || ensureContact(peer);
+  const list = state.messages.get(peer) || [];
+  // The room repeats its subject every time this client joins.
+  if (subject && list.findLast((entry) => entry.subject)?.subject === subject) return;
+  if (subject) message.subject = subject;
+  if (known) state.messages.set(peer, list.filter((entry) => !sameMessage(entry, message)));
+  mergeMessages(peer, [message]);
+  if (state.selected !== peer && !outgoing && !subject && (!archived || purpose === 'catchup')) {
     conversation.unread = (conversation.unread || 0) + 1;
+  }
+  if (history?.writable()) {
+    history.updatePeer(peer, { kind: room ? 'group' : 'chat', unread: conversation.unread || 0 });
   }
   if (state.selected === peer) renderMessages();
   renderConversations();
@@ -2164,78 +2516,80 @@ async function sendEncryptedReceipt(peer, receiptId) {
   });
 }
 
+// Queues an encrypted message and shows it in its conversation. A queued
+// message is delivered even if the connection breaks now, so it is shown and
+// kept in that case too; the error is returned instead of thrown.
+async function deliverEncrypted(peer, room, { id, xml, body, attachment = null }) {
+  const { account, history, messageLanes: lanes } = state;
+  const type = room ? 'groupchat' : 'chat';
+  let interrupted = null;
+  try {
+    const proof = await queuedMessageProof(peer, type, xml, id);
+    await sendDurableEncrypted({ id, to: peer, type, payload: `${xml}${powXml(proof)}` });
+  } catch (error) {
+    if (!state.encryptedOutbox.has(id)) throw error;
+    interrupted = error;
+  }
+  const message = {
+    id: scopedWireMessageId(account, id),
+    archiveId: null,
+    clientMessageId: id,
+    body,
+    attachment,
+    encrypted: true,
+    authenticated: true,
+    outgoing: true,
+    failed: false,
+    senderNick: room?.nick || '',
+    senderJid: account,
+    timestamp: new Date().toISOString(),
+    archived: false,
+  };
+  await storeMessage(history, peer, message);
+  if (lanes !== state.messageLanes) return interrupted;
+  mergeMessages(peer, [message]);
+  if (history?.writable()) history.updatePeer(peer, { kind: room ? 'group' : 'chat' });
+  if (state.selected === peer) renderMessages({ follow: true });
+  renderConversations();
+  return interrupted;
+}
+
 async function sendMessage(event) {
   event.preventDefault();
   const input = $('#message-input');
   const body = input.value.trim();
-  if (!body || !state.selected || state.blocked.has(state.selected)) return;
+  // Another conversation can be opened while this one is still sending.
+  const peer = state.selected;
+  if (!body || !peer || state.blocked.has(peer)) return;
   setBusy($('#send-button'), true, '加密中…');
-  let staged = false;
-  let outboundId = null;
   try {
-    const id = randomId('message');
-    outboundId = id;
-    const room = state.rooms.get(state.selected);
+    const room = state.rooms.get(peer);
     if (room) await refreshRoomAffiliations(room, { refreshUi: false });
-    const securityMode = room ? 'omemo' : state.securityModes.get(state.selected) || 'omemo';
+    const securityMode = room ? 'omemo' : state.securityModes.get(peer) || 'omemo';
     if (securityMode === 'blocked-optout') {
       throw new Error('Sending is blocked until you reject the plaintext downgrade request and continue using OMEMO');
     }
     const recipients = room ? roomEncryptionPeers(room) : [];
     if (room) await state.omemo.assertGroupEncryptable(recipients, room.jid);
-    else await state.omemo.assertEncryptable(state.selected);
+    else await state.omemo.assertEncryptable(peer);
     const encrypted = room
       ? await state.omemo.encryptGroup(recipients, body, room.jid)
-      : await state.omemo.encrypt(state.selected, body, {
+      : await state.omemo.encrypt(peer, body, {
         contentXml: `<body xmlns='${NS.CLIENT}'>${xmlEscape(body)}</body><request xmlns='${NS.RECEIPTS}'/>`,
       });
-    const proof = await queuedMessageProof(
-      state.selected,
-      room ? 'groupchat' : 'chat',
-      encrypted.xml,
-      id,
-    );
-    const payload = room
-      ? `${encrypted.xml}${powXml(proof)}`
-      : `${encrypted.xml}${powXml(proof)}`;
-    await sendDurableEncrypted({
-      id,
-      to: state.selected,
-      type: room ? 'groupchat' : 'chat',
-      payload,
-    });
-    staged = true;
-    const message = {
-      id: scopedWireMessageId(state.account, id),
-      archiveId: null,
-      clientMessageId: id,
+    const interrupted = await deliverEncrypted(peer, room, {
+      id: randomId('message'),
+      xml: encrypted.xml,
       body,
-      encrypted: true,
-      authenticated: true,
-      outgoing: true,
-      failed: false,
-      senderNick: room?.nick || '',
-      senderJid: state.account,
-      timestamp: new Date().toISOString(),
-      archived: false,
-    };
-    const list = state.messages.get(state.selected) || [];
-    list.push(message);
-    state.messages.set(state.selected, list);
-    await saveCachedMessage(state.account, state.selected, message);
-    input.value = '';
-    resizeComposer();
-    renderMessages();
-    renderConversations();
-    if (encrypted.failures.length) toast(`${encrypted.failures.length} 个其他设备未收到消息`, { type: 'error' });
-  } catch (error) {
-    staged ||= Boolean(outboundId && state.encryptedOutbox.has(outboundId));
-    toast(staged
-      ? `连接在发送时中断；密文已安全排队：${humanError(error)}`
-      : `消息没有发送：${humanError(error)}`, {
-      type: 'error',
-      code: staged ? 'encrypted-outbox-staged' : 'send-failed-closed',
     });
+    if (input.value.trim() === body) input.value = '';
+    resizeComposer();
+    if (encrypted.failures.length) toast(`${encrypted.failures.length} 个其他设备未收到消息`, { type: 'error' });
+    if (interrupted) {
+      toast(`连接在发送时中断；密文已安全排队：${humanError(interrupted)}`, { type: 'error', code: 'encrypted-outbox-staged' });
+    }
+  } catch (error) {
+    toast(`消息没有发送：${humanError(error)}`, { type: 'error', code: 'send-failed-closed' });
   } finally {
     setBusy($('#send-button'), false);
     setTimeout(() => showMessage($('#pow-status'), ''), 2500);
@@ -2246,14 +2600,15 @@ async function sendMessage(event) {
 async function sendAttachment(event) {
   const input = event.currentTarget;
   const file = input.files?.[0];
-  if (!file || !state.selected) return;
+  const peer = state.selected;
+  if (!file || !peer) return;
   if (!state.config.capabilities?.upload_admission
       || !Number.isSafeInteger(state.config.upload_max_bytes)) {
     toast('服务器当前不接受新的文件上传。', { type: 'error' });
     input.value = '';
     return;
   }
-  if (state.securityModes.get(state.selected) === 'blocked-optout') {
+  if (state.securityModes.get(peer) === 'blocked-optout') {
     toast('选择会话安全模式前无法发送。', { type: 'error' });
     input.value = '';
     return;
@@ -2264,14 +2619,12 @@ async function sendAttachment(event) {
     return;
   }
   setBusy($('#attachment-button'), true, '加密上传中…');
-  let staged = false;
-  let outboundId = null;
   try {
-    const room = state.rooms.get(state.selected);
+    const room = state.rooms.get(peer);
     if (room) await refreshRoomAffiliations(room, { refreshUi: false });
     const recipients = room ? roomEncryptionPeers(room) : [];
     if (room) await state.omemo.assertGroupEncryptable(recipients, room.jid);
-    else await state.omemo.assertEncryptable(state.selected);
+    else await state.omemo.assertEncryptable(peer);
     const keyBytes = crypto.getRandomValues(new Uint8Array(32));
     const iv = crypto.getRandomValues(new Uint8Array(12));
     const key = await crypto.subtle.importKey('raw', keyBytes, 'AES-GCM', false, ['encrypt']);
@@ -2309,54 +2662,21 @@ async function sendAttachment(event) {
     const protectedPayload = buildEncryptedFileContent(attachment);
     const encrypted = room
       ? await state.omemo.encryptGroup(recipients, protectedPayload.body, room.jid, { contentXml: protectedPayload.contentXml })
-      : await state.omemo.encrypt(state.selected, protectedPayload.body, {
+      : await state.omemo.encrypt(peer, protectedPayload.body, {
         contentXml: `${protectedPayload.contentXml}<request xmlns='${NS.RECEIPTS}'/>`,
       });
-    const id = randomId('attachment');
-    outboundId = id;
-    const proof = await queuedMessageProof(
-      state.selected,
-      room ? 'groupchat' : 'chat',
-      encrypted.xml,
-      id,
-    );
-    const payload = room
-      ? `${encrypted.xml}${powXml(proof)}`
-      : `${encrypted.xml}${powXml(proof)}`;
-    await sendDurableEncrypted({
-      id,
-      to: state.selected,
-      type: room ? 'groupchat' : 'chat',
-      payload,
-    });
-    staged = true;
-    const message = {
-      id: scopedWireMessageId(state.account, id),
-      archiveId: null,
-      clientMessageId: id,
+    const interrupted = await deliverEncrypted(peer, room, {
+      id: randomId('attachment'),
+      xml: encrypted.xml,
       body: `📎 ${attachment.name}`,
       attachment,
-      encrypted: true,
-      authenticated: true,
-      outgoing: true,
-      failed: false,
-      senderNick: room?.nick || '',
-      senderJid: state.account,
-      timestamp: new Date().toISOString(),
-      archived: false,
-    };
-    const list = state.messages.get(state.selected) || [];
-    list.push(message);
-    state.messages.set(state.selected, list);
-    await saveCachedMessage(state.account, state.selected, message);
-    renderMessages();
-    renderConversations();
+    });
     if (encrypted.failures.length) toast(`${encrypted.failures.length} 个设备未收到文件密钥`, { type: 'error' });
+    if (interrupted) {
+      toast(`连接在发送时中断；加密文件消息已安全排队：${humanError(interrupted)}`, { type: 'error', code: 'encrypted-outbox-staged' });
+    }
   } catch (error) {
-    staged ||= Boolean(outboundId && state.encryptedOutbox.has(outboundId));
-    toast(staged
-      ? `连接在发送时中断；加密文件消息已安全排队：${humanError(error)}`
-      : `文件没有发送：${humanError(error)}`, { type: 'error' });
+    toast(`文件没有发送：${humanError(error)}`, { type: 'error' });
   } finally {
     setBusy($('#attachment-button'), false);
     setTimeout(() => showMessage($('#pow-status'), ''), 2500);
@@ -2481,13 +2801,31 @@ function showTyping(peer, mode) {
   }
 }
 
-function renderMessages() {
+// The rows on screen, by message.
+const messageRows = new Map();
+
+// `follow` jumps to the newest message. Otherwise the view stays where the
+// user is reading, unless that already is the end of the conversation.
+function renderMessages({ follow = false } = {}) {
   const container = $('#message-list');
   const messages = state.messages.get(state.selected) || [];
+  const locale = currentLocale();
+  const atEnd = container.scrollHeight - container.scrollTop - container.clientHeight < 80;
+  const top = container.getBoundingClientRect().top;
+  const anchor = follow || atEnd ? null
+    : [...messageRows].map(([message, row]) => ({ message, offset: row.getBoundingClientRect() }))
+      .find(({ offset }) => offset.bottom > top);
+  messageRows.clear();
   container.replaceChildren();
+  if (state.unreadablePeers.has(state.selected)) {
+    const note = document.createElement('div');
+    note.className = 'message-system';
+    note.textContent = '部分较早的消息无法在此设备上显示：它们没有加密给此设备，或其一次性密钥已被使用。';
+    container.append(note);
+  }
   let previousDay = '';
   for (const message of messages) {
-    const day = new Date(message.timestamp).toLocaleDateString('zh-CN', { year: 'numeric', month: 'long', day: 'numeric' });
+    const day = new Date(message.timestamp).toLocaleDateString(locale, { year: 'numeric', month: 'long', day: 'numeric' });
     if (day !== previousDay) {
       const separator = document.createElement('div');
       separator.className = 'day-separator';
@@ -2527,7 +2865,7 @@ function renderMessages() {
     const meta = document.createElement('div');
     meta.className = 'message-meta';
     const time = document.createElement('time');
-    time.textContent = new Date(message.timestamp).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
+    time.textContent = new Date(message.timestamp).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' });
     meta.append(time);
     const security = document.createElement('span');
     security.className = message.failed || (message.encrypted && message.authenticated !== true)
@@ -2547,8 +2885,15 @@ function renderMessages() {
     block.append(bubble, meta);
     row.append(block);
     container.append(row);
+    messageRows.set(message, row);
   }
-  requestAnimationFrame(() => { container.scrollTop = container.scrollHeight; });
+  const anchorRow = anchor && messageRows.get(anchor.message);
+  container.scrollTo({
+    top: anchorRow
+      ? container.scrollTop + anchorRow.getBoundingClientRect().top - anchor.offset.top
+      : container.scrollHeight,
+    behavior: 'instant',
+  });
 }
 
 function roomEncryptionPeers(room) {
@@ -2804,8 +3149,8 @@ function handleSecurityButton() {
 function compactTime(value) {
   const date = new Date(value);
   const today = new Date();
-  if (date.toDateString() === today.toDateString()) return date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
-  return date.toLocaleDateString('zh-CN', { month: '2-digit', day: '2-digit' });
+  if (date.toDateString() === today.toDateString()) return date.toLocaleTimeString(currentLocale(), { hour: '2-digit', minute: '2-digit' });
+  return date.toLocaleDateString(currentLocale(), { month: '2-digit', day: '2-digit' });
 }
 
 function scheduleReconnect() {
@@ -2818,16 +3163,31 @@ function scheduleReconnect() {
   }, delay);
 }
 
-async function maybeReconnect() {
-  if (state.intentionalLogout || !navigator.onLine || !state.account || !state.xmpp?.canReconnect() || state.xmpp?.phase === 'online') return;
+// One attempt at a time; whoever asks meanwhile waits for the running one.
+function maybeReconnect() {
+  state.reconnecting ||= reconnect().finally(() => { state.reconnecting = null; });
+  return state.reconnecting;
+}
+
+async function reconnect() {
+  if (state.intentionalLogout || !navigator.onLine || !state.account || !state.xmpp?.canReconnect()) return;
+  const { messageLanes: session, omemo } = state;
+  const ended = () => state.intentionalLogout || session !== state.messageLanes;
+  clearTimeout(state.reconnectTimer);
+  state.reconnectTimer = null;
   try {
     setConnection('away', '正在重新连接');
     await connectXmpp();
-    state.omemo.xmpp = state.xmpp;
-    await state.omemo.validateRecoveryAuthority();
-    if (!state.xmpp.lastConnectResumed) {
-      await state.omemo.publishBundle();
-      await state.omemo.ensureDeviceAnnouncement();
+    if (ended()) return;
+    omemo.xmpp = state.xmpp;
+    await omemo.validateRecoveryAuthority();
+    if (ended()) return;
+    await startMessageProcessing();
+    const resumed = state.xmpp.lastConnectResumed && !state.resyncRequired;
+    if (!resumed) {
+      state.resyncRequired = true;
+      await omemo.publishBundle();
+      await omemo.ensureDeviceAnnouncement();
       await state.xmpp.getRoster().then(mergeRoster);
       state.blocked = new Set(await state.xmpp.getBlocklist());
       for (const room of state.rooms.values()) {
@@ -2835,15 +3195,24 @@ async function maybeReconnect() {
         room.members.clear();
         requestRoomJoin(room);
       }
+      state.resyncRequired = false;
     }
     await replayEncryptedOutbox();
+    if (ended()) return;
     updateBlockedState();
     setConnection('online', '在线 · OMEMO 已启用');
     state.reconnectAttempts = 0;
+    if (!resumed || !state.archiveSynced) syncArchive();
   } catch (error) {
+    if (ended()) return;
+    console.warn('Reconnecting failed', error);
+    // The stream works but the session is not restored: start over.
+    if (state.xmpp?.phase === 'online') {
+      state.resyncRequired = true;
+      setConnection('offline', '连接已断开');
+      state.xmpp.abandonStream();
+    }
     if (!state.xmpp?.canReconnect()) {
-      setConnection('offline', '安全会话已过期，请重新登录');
-      toast('安全会话已过期，请重新输入密码登录', { type: 'error' });
       logout({ message: '安全会话已过期，请重新登录。' });
       return;
     }
@@ -2854,13 +3223,14 @@ async function maybeReconnect() {
 async function forgetOmemoDevice(event) {
   event.preventDefault();
   if (!state.omemo?.ready) return;
-  if (!confirm(translate('从账户移除此浏览器设备并永久删除其本地 OMEMO 密钥？加密历史记录无法恢复这些棘轮密钥。'))) return;
+  if (!confirm(translate('从账户移除此浏览器设备，并永久删除其本地 OMEMO 密钥和此浏览器中的消息记录？删除后无法恢复。'))) return;
   const button = event.currentTarget;
   setBusy(button, true, '移除中…');
   try {
     const account = state.account;
     await state.omemo.retireAndEraseLocalState();
     await erasePersistentEncryptedOutbox(account);
+    await eraseLocalHistory(account);
     setBusy(button, false);
     logout({ message: '此浏览器设备及其本地 OMEMO 密钥已永久移除。' });
   } catch (error) {
@@ -3320,7 +3690,6 @@ function endBrowserSession({
   state.pageLifecycleLocked = lifecycleLocked;
   state.outboxErasing = true;
   state.outboxGeneration += 1;
-  clearTimeout(state.reconnectTimer);
   state.authAbortController?.abort();
   state.passkeyAbortController?.abort();
   state.omemoTransferAbortController?.abort();
@@ -3330,7 +3699,7 @@ function endBrowserSession({
   const currentCleanup = Promise.resolve(omemo?.destroy()).catch((error) => {
     console.error('Failed to flush OMEMO state during browser teardown', error);
   });
-  state.lifecycleCleanup = Promise.allSettled([previousCleanup, currentCleanup]).then(() => {});
+  state.lifecycleCleanup = Promise.allSettled([previousCleanup, currentCleanup, closeMessageSession()]).then(() => {});
   if (revokeApiSession) revokeApiSessionKeepalive(apiToken);
   clearPersistedRoomMetadata(account);
   state.apiToken = null;
@@ -3340,11 +3709,8 @@ function endBrowserSession({
   state.selfProfile = {};
   state.contacts.clear();
   state.rooms.clear();
-  state.messages.clear();
-  state.hydratedPeers.clear();
   state.blocked.clear();
   state.presence.clear();
-  state.pendingMessages = [];
   state.outboxAckWindow.clear();
   state.outboxRetries.clear();
   state.encryptedOutbox.clear();
@@ -3356,6 +3722,7 @@ function endBrowserSession({
   $('#active-conversation').classList.add('hidden');
   $('#empty-state').classList.remove('hidden');
   $('#chat-view').classList.add('hidden');
+  $('#chat-view').classList.remove('conversation-open');
   $('#auth-view').classList.remove('hidden');
   clearSensitiveSessionUi();
   $('#own-device-id').textContent = '—';

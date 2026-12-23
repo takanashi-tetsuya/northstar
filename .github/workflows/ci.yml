@@ -317,6 +317,8 @@ jobs:
           node --check web/pow.js
           node --check web/pow-worker.js
           node --check web/storage.js
+          node --check web/history.js
+          node --check web/omemo-sessions.js
           node --check web/passkeys.js
           node --check third_party/swagger-ui/dist/northstar-swagger-initializer.js
           node --check scripts/web-e2e.cjs
@@ -339,6 +341,7 @@ jobs:
           node scripts/check-omemo.mjs
           node scripts/check-omemo-recovery.mjs
           node scripts/check-outbox-delivery.mjs
+          node scripts/check-history.mjs
           node scripts/check-web-auth.mjs
           node --test scripts/test-admin-pagination.mjs
           node scripts/check-process-isolation.mjs

@@ -27,6 +27,7 @@ assert.throws(
   'cross-origin HTTPS attachment redirect endpoint must be rejected',
 );
 const { validateTransferredOmemoState } = await import('../web/omemo-state-validation.mjs');
+const { decryptRatchetMessage, repairSessionRecord } = await import('../web/omemo-sessions.js');
 const {
   InMemoryStore,
   KeyHelper,
@@ -728,6 +729,96 @@ async function persistedStateFixture({ recoveryTransfer } = {}) {
   assert.equal(calls[1][2], '7');
   assert.equal(manager.ready, false);
   assert.equal(manager.retiring, true);
+}
+
+{
+  // Both devices start a conversation at the same moment, so each holds two
+  // sessions for the other. A message that belongs to the closed one must not
+  // damage the open one, which the library alone would do.
+  const device = async (id) => {
+    const identity = await KeyHelper.generateIdentityKeyPair();
+    const signed = await KeyHelper.generateSignedPreKey(identity, 1, PROFILE);
+    const prekey = await KeyHelper.generatePreKey(1);
+    const store = new InMemoryStore();
+    store.put('identityKey', identity);
+    store.put('registrationId', id);
+    await store.storePreKey(1, prekey.keyPair);
+    await store.storeSignedPreKey(1, signed.keyPair);
+    return {
+      store,
+      address: new OMEMOAddress(`device${id}@example.test`, id),
+      bundle: {
+        registrationId: id,
+        identityKey: await curvePubKeyToEd25519PubKey(identity.pubKey),
+        signedPreKey: { keyId: 1, publicKey: signed.keyPair.pubKey, signature: signed.signature },
+        preKey: { keyId: 1, publicKey: prekey.keyPair.pubKey },
+      },
+    };
+  };
+  const bytesOf = (text) => new TextEncoder().encode(text).buffer;
+  const textOf = (result) => new TextDecoder().decode(result.plaintext);
+  const encrypt = async (from, to, text) => new SessionCipher(from.store, to.address, PROFILE)
+    .encrypt(bytesOf(text));
+  const sessionsOf = async (own, peer) => SessionRecord
+    .deserialize(await own.store.loadSession(peer.address.toString())).getSessions();
+  const crossedDevices = async () => {
+    const alice = await device(11);
+    const bob = await device(12);
+    await new SessionBuilder(alice.store, bob.address, PROFILE).processPreKey(bob.bundle);
+    await new SessionBuilder(bob.store, alice.address, PROFILE).processPreKey(alice.bundle);
+    const fromAlice = await encrypt(alice, bob, 'alice starts');
+    const fromBob = await encrypt(bob, alice, 'bob starts');
+    assert.equal(textOf(await new SessionCipher(bob.store, alice.address, PROFILE)
+      .decryptPreKeyWhisperMessage(fromAlice.body, 'binary')), 'alice starts');
+    assert.equal(textOf(await new SessionCipher(alice.store, bob.address, PROFILE)
+      .decryptPreKeyWhisperMessage(fromBob.body, 'binary')), 'bob starts');
+    assert.equal((await sessionsOf(alice, bob)).length, 2, 'the crossed start did not create two sessions');
+    return { alice, bob };
+  };
+  const damaged = (sessions) => sessions.some((session) => session.currentRatchet.previousCounter < 0);
+
+  const { alice: plain, bob: peer } = await crossedDevices();
+  const reply = await encrypt(peer, plain, 'reply');
+  const repliedToClosedSession = reply.type !== 3;
+  await new SessionCipher(plain.store, peer.address, PROFILE)[repliedToClosedSession
+    ? 'decryptWhisperMessage' : 'decryptPreKeyWhisperMessage'](reply.body, 'binary');
+  assert.equal(damaged(await sessionsOf(plain, peer)), true,
+    'the library no longer damages the losing session; reconsider web/omemo-sessions.js');
+
+  const damagedRecord = await plain.store.loadSession(peer.address.toString());
+  const repairedRecord = repairSessionRecord(damagedRecord);
+  const repaired = SessionRecord.deserialize(repairedRecord);
+  assert.equal(repaired.getSessions().length, 1, 'the damaged session was kept');
+  assert.equal(repaired.hasOpenSession(), true, 'the repaired record cannot be used for sending');
+  assert.equal(damaged(repaired.getSessions()), false);
+  assert.equal(repairSessionRecord(repairedRecord), repairedRecord, 'a healthy record was changed');
+  await plain.store.storeSession(peer.address.toString(), repairedRecord);
+  assert.equal(textOf(await decryptRatchetMessage(peer.store, plain.address, PROFILE,
+    (await encrypt(plain, peer, 'after the repair')).body)), 'after the repair');
+
+  const { alice, bob } = await crossedDevices();
+  const turns = [[bob, alice], [alice, bob], [alice, bob], [bob, alice], [alice, bob], [bob, alice]];
+  for (const [index, [from, to]] of turns.entries()) {
+    const message = await encrypt(from, to, `turn ${index}`);
+    assert.notEqual(message.type, 3, 'a crossed session still sends key exchanges');
+    assert.equal(textOf(await decryptRatchetMessage(to.store, from.address, PROFILE, message.body)),
+      `turn ${index}`);
+    const sessions = await sessionsOf(to, from);
+    assert.equal(sessions.length, 2, 'a healthy session was dropped');
+    assert.equal(damaged(sessions), false, 'a healthy session was damaged');
+    assert.equal(sessions.filter((session) => session.indexInfo.closed === -1).length, 1);
+    await assert.rejects(
+      decryptRatchetMessage(to.store, from.address, PROFILE, message.body),
+      { name: 'MessageCounterError' },
+      'a repeated message was not recognised as a duplicate',
+    );
+    const before = await to.store.loadSession(from.address.toString());
+    const forged = new Uint8Array(message.body.slice(0));
+    forged[forged.length - 1] ^= 1;
+    await assert.rejects(decryptRatchetMessage(to.store, from.address, PROFILE, forged));
+    assert.equal(await to.store.loadSession(from.address.toString()), before,
+      'a forged message changed the stored sessions');
+  }
 }
 
 console.log('OMEMO security behavior tests passed');

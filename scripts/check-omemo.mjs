@@ -175,7 +175,8 @@ requirePattern(client, /room\.affiliates\.keys\(\)/, 'offline MUC owners, admins
 requirePattern(client, /Promise\.all\(\[[\s\S]+getDiscoFeatures[\s\S]+getMucAffiliations/, 'MUC encryption does not require a complete room discovery and affiliation snapshot');
 requirePattern(client, /features\.has\('muc_nonanonymous'\)/, 'MUC encryption does not reject anonymous rooms');
 requirePattern(client, /!room\.omemoRoomVerified \|\| !room\.affiliatesReady/, 'MUC encryption can proceed with an incomplete recipient list');
-requirePattern(xmpp, /mamQueries\.get\(queryId\)[\s\S]+!query \|\| !this\.isAccountSource/, 'MAM results are not bound to an active query and its archive');
+requirePattern(xmpp, /mamQueries\.get\(queryId\)[\s\S]+!query \|\| !this\.isArchiveSource/, 'MAM results are not bound to an active query and its archive');
+requirePattern(xmpp, /isArchiveSource\(from, query\) \{\s+return query\.room \? from === query\.room : this\.isAccountSource\(from, query\.archive\);/, 'MAM results are accepted from an entity other than the queried archive');
 requirePattern(xmpp, /来源不匹配的 Message Carbon/, 'Message Carbon outer senders are not authenticated');
 requirePattern(xmpp, /origin-id xmlns=/, 'outgoing messages do not carry XEP-0359 origin ids');
 requirePattern(client, /sid:\$\{stanzaIds\[0\]\.by\}/, 'message deduplication is not scoped by XEP-0359 assigning entity');
@@ -221,11 +222,11 @@ requirePattern(xmpp, /MAX_SM_UNACKED_STANZAS[\s\S]+MAX_SM_UNACKED_BYTES/, 'the b
 requirePattern(xmpp, /this\.emit\('stanza-acked',/, 'XEP-0198 acknowledgements are not exposed to the encrypted outbox');
 requirePattern(client, /function persistEncryptedOutbox\(\)/, 'persistent encrypted outbox is missing');
 requirePattern(client, /async function sendDurableEncrypted[\s\S]+await stageEncryptedOutbound\(pending\)[\s\S]+sendGroupMessage/, 'encrypted payload is not durably staged before transport');
-requirePattern(client, /state\.omemo\.encrypt[\s\S]+queuedMessageProof\([\s\S]+encrypted\.xml[\s\S]+sendDurableEncrypted/,
+requirePattern(client, /async function deliverEncrypted\(peer, room, \{ id, xml, [\s\S]+?await queuedMessageProof\(peer, type, xml, id\);\s+await sendDurableEncrypted\(\{ id, to: peer, type, payload: `\$\{xml\}\$\{powXml\(proof\)\}` \}\)/,
   'PoW v2 must commit to completed OMEMO ciphertext before durable staging and transport');
-requirePattern(client, /assertEncryptable\(state\.selected\)[\s\S]+state\.omemo\.encrypt[\s\S]+queuedMessageProof/,
+requirePattern(client, /async function sendMessage\(event\) \{[\s\S]+?const peer = state\.selected;[\s\S]+?assertEncryptable\(peer\)[\s\S]+?state\.omemo\.encrypt\(peer,[\s\S]+?deliverEncrypted\(peer, room, \{[\s\S]+?xml: encrypted\.xml/,
   'direct-message trust preflight must run before encryption and its bound proof');
-requirePattern(client, /assertGroupEncryptable\(recipients, room\.jid\)[\s\S]+state\.omemo\.encryptGroup[\s\S]+queuedMessageProof/,
+requirePattern(client, /async function sendMessage\(event\) \{[\s\S]+?assertGroupEncryptable\(recipients, room\.jid\)[\s\S]+?state\.omemo\.encryptGroup\(recipients, body, room\.jid\)[\s\S]+?deliverEncrypted\(peer, room, \{/,
   'group-message trust preflight must run before encryption and its bound proof');
 requirePattern(client, /contentXml: `<body xmlns='\$\{NS\.CLIENT\}'[\s\S]+<request xmlns='\$\{NS\.RECEIPTS\}'\/>`/, 'XEP-0184 receipt requests leak outside SCE');
 requirePattern(client, /async function sendEncryptedReceipt[\s\S]+state\.omemo\.encrypt[\s\S]+sendDurableEncrypted/, 'XEP-0184 receipt responses bypass OMEMO or the durable encrypted outbox');

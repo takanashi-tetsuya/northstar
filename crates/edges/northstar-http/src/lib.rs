@@ -81,10 +81,12 @@ const WEB_CLIENT_STATIC_FILES: &[(&str, &str)] = &[
     ("/xmpp.js", "web/xmpp.js"),
     ("/passkeys.js", "web/passkeys.js"),
     ("/storage.js", "web/storage.js"),
+    ("/history.js", "web/history.js"),
     ("/pow.js", "web/pow.js"),
     ("/pow-worker.js", "web/pow-worker.js"),
     ("/outbox-delivery.js", "web/outbox-delivery.js"),
     ("/omemo.js", "web/omemo.js"),
+    ("/omemo-sessions.js", "web/omemo-sessions.js"),
     ("/omemo-recovery.mjs", "web/omemo-recovery.mjs"),
     (
         "/omemo-recovery-worker-client.mjs",

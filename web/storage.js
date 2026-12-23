@@ -1,23 +1,57 @@
 const DB_NAME = 'northstar-client';
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 const STORES = ['crypto', 'messages', 'preferences'];
+const HISTORY = 'history';
 
 let databasePromise;
 
+function upgrade(request, oldVersion) {
+  const db = request.result;
+  for (const name of STORES) {
+    if (!db.objectStoreNames.contains(name)) db.createObjectStore(name);
+  }
+  // Version 1 cached decrypted message bodies in clear. Nothing may read them
+  // back; readable history lives sealed in the store below (see history.js).
+  request.transaction.objectStore('messages').clear();
+  if (oldVersion < 3) {
+    const history = db.createObjectStore(HISTORY, { keyPath: ['owner', 'scope', 'id'] });
+    history.createIndex('byOrder', ['owner', 'scope', 'at', 'id'], { unique: true });
+    history.createIndex('byTag', 'tags', { multiEntry: true });
+  }
+}
+
+function openDatabase() {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open(DB_NAME, DB_VERSION);
+    let refused = false;
+    request.onupgradeneeded = (event) => upgrade(request, event.oldVersion);
+    request.onblocked = () => {
+      refused = true;
+      reject(new Error('另一个标签页仍在使用旧版本的本机存储；请关闭它后重试'));
+    };
+    request.onerror = () => reject(request.error || new Error('无法打开本机安全存储'));
+    request.onsuccess = () => {
+      const db = request.result;
+      if (refused) {
+        db.close();
+        return;
+      }
+      // Let a newer version of this client in another tab upgrade the database.
+      db.onversionchange = () => {
+        db.close();
+        databasePromise = null;
+      };
+      resolve(db);
+    };
+  });
+}
+
 function database() {
   if (!databasePromise) {
-    databasePromise = new Promise((resolve, reject) => {
-      const request = indexedDB.open(DB_NAME, DB_VERSION);
-      request.onupgradeneeded = () => {
-        for (const name of STORES) {
-          if (!request.result.objectStoreNames.contains(name)) request.result.createObjectStore(name);
-        }
-        // Version 1 cached decrypted message bodies. Purge them: durable history must
-        // be reloaded as ciphertext from MAM and decrypted only in memory.
-        request.transaction.objectStore('messages').clear();
-      };
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => reject(request.error || new Error('无法打开本机安全存储'));
+    const opening = openDatabase();
+    databasePromise = opening;
+    opening.catch(() => {
+      if (databasePromise === opening) databasePromise = null;
     });
   }
   return databasePromise;
@@ -73,12 +107,36 @@ export function getAllEntries(storeName) {
   }));
 }
 
-export async function saveCachedMessage(account, peer, message) {
-  // Do not persist decrypted chat bodies in IndexedDB. OMEMO identity/session
-  // material remains durable, while message plaintext exists only in memory.
-  return message.id || crypto.randomUUID();
+// History records are sealed by history.js. Only the owner account, keyed tags
+// and the time that orders them are visible here.
+
+export function putHistoryRecord(record) {
+  return transact(HISTORY, 'readwrite', (store) => store.put(record));
 }
 
-export async function loadCachedMessages(account, peer, limit = 200) {
-  return [];
+export function findHistoryRecord(tag) {
+  return transact(HISTORY, 'readonly', (store) => store.index('byTag').get(tag));
+}
+
+// Returns up to `limit` records older than `before`, newest first.
+export function readHistoryRecords(owner, scope, { before = null, limit = 100 } = {}) {
+  const upper = before ? [owner, scope, before.at, before.id] : [owner, scope, []];
+  const range = IDBKeyRange.bound([owner, scope], upper, false, true);
+  return database().then((db) => new Promise((resolve, reject) => {
+    const transaction = db.transaction(HISTORY, 'readonly');
+    const request = transaction.objectStore(HISTORY).index('byOrder').openCursor(range, 'prev');
+    const records = [];
+    request.onsuccess = () => {
+      const cursor = request.result;
+      if (!cursor || records.length >= limit) return;
+      records.push(cursor.value);
+      if (records.length < limit) cursor.continue();
+    };
+    transaction.oncomplete = () => resolve(records);
+    transaction.onerror = () => reject(transaction.error || new Error('读取本机存储失败'));
+  }));
+}
+
+export function deleteHistoryRecords(owner) {
+  return transact(HISTORY, 'readwrite', (store) => store.delete(IDBKeyRange.bound([owner], [owner, []])));
 }

@@ -10,16 +10,22 @@ const machineCodes = LANGUAGES.map(({ code }) => code).filter((code) => !HUMAN_C
 const translationCodes = Object.keys(MACHINE_TRANSLATIONS).sort();
 const templateCodes = Object.keys(MACHINE_TEMPLATES).sort();
 const i18nSource = fs.readFileSync(new URL('../web/i18n.js', import.meta.url), 'utf8');
-const rowsStart = i18nSource.indexOf('const ROWS = ');
-const rowsEnd = i18nSource.indexOf('\n];', rowsStart);
-assert.ok(rowsStart >= 0 && rowsEnd > rowsStart, 'could not parse the canonical ROWS catalog');
-const rows = Array.from(
-  vm.runInNewContext(i18nSource.slice(i18nSource.indexOf('[', rowsStart), rowsEnd + 2)),
-  (row) => Array.from(row),
-);
+function readCatalog(name) {
+  const start = i18nSource.indexOf(`const ${name} = `);
+  const end = i18nSource.indexOf('\n];', start);
+  assert.ok(start >= 0 && end > start, `could not parse the ${name} catalog`);
+  return Array.from(
+    vm.runInNewContext(i18nSource.slice(i18nSource.indexOf('[', start), end + 2)),
+    (row) => Array.from(row),
+  );
+}
+const rows = readCatalog('ROWS');
+// Shown in English by the languages that only have a generated pack.
+const laterRows = readCatalog('LATER_ROWS');
 const expectedSources = rows.map((row) => row[0]).sort();
-assert.equal(new Set(expectedSources).size, expectedSources.length, 'ROWS contains duplicate source keys');
-for (const [index, row] of rows.entries()) {
+const allSources = [...rows, ...laterRows].map((row) => row[0]);
+assert.equal(new Set(allSources).size, allSources.length, 'the interface catalogs contain duplicate source keys');
+for (const [index, row] of [...rows, ...laterRows].entries()) {
   assert.equal(row.length, 8, `ROWS[${index}] must contain Simplified Chinese plus seven recommended-language translations`);
   for (const value of row) assert.ok(typeof value === 'string' && value.trim(), `ROWS[${index}] contains an empty translation`);
   assert.match(row[0], /[\u3400-\u9fff]/u, `ROWS[${index}] must use a Simplified-Chinese UI source key`);

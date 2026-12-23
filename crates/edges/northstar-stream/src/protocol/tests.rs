@@ -7,6 +7,7 @@ mod bind2_metadata;
 mod deletion_outcome;
 mod fast_advertisement;
 mod host;
+mod received_roster;
 mod repository;
 mod sasl2_failure_profile;
 mod session_entropy;

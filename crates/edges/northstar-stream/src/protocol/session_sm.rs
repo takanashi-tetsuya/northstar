@@ -159,7 +159,7 @@ impl<H: SessionHost> ProtocolSession<H> {
 /// push up to the cursor is part of the stream. Otherwise the last recorded
 /// version stays the lower bound: a resumed stream then sees some roster
 /// pushes again but never misses one.
-fn received_roster_version(
+pub(super) fn received_roster_version(
     gate: &northstar_roster_core::RosterSyncGate,
     outbound: &crate::outbound::OutboundSender,
 ) -> Option<i64> {
@@ -182,33 +182,4 @@ pub(crate) fn durable_delivery_managed_by_sm(
     has_durable_delivery: bool,
 ) -> bool {
     sm_enabled && has_durable_delivery && is_counted_stanza(stanza)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::received_roster_version;
-    use crate::outbound::OutboundSender;
-    use northstar_roster_core::{RosterFlushBatch, RosterSyncGate};
-    use std::sync::atomic::AtomicBool;
-
-    #[test]
-    fn only_a_taken_roster_push_counts_as_received() {
-        let (inner, mut transport) = tokio::sync::mpsc::channel(4);
-        let outbound = OutboundSender::new(inner);
-        let gate = RosterSyncGate::default();
-        let (requested, annotations) = (AtomicBool::new(false), AtomicBool::new(false));
-        assert_eq!(received_roster_version(&gate, &outbound), None);
-
-        let sync = gate.begin(&requested, &annotations, false).unwrap();
-        assert_eq!(received_roster_version(&gate, &outbound), None);
-        assert_eq!(gate.start_flush(sync, 7), RosterFlushBatch::Complete);
-        assert_eq!(received_roster_version(&gate, &outbound), Some(7));
-
-        gate.route(&requested, &annotations, 8, "<iq/>".into(), None, |push| {
-            outbound.try_send(push).is_ok()
-        });
-        assert_eq!(received_roster_version(&gate, &outbound), None);
-        transport.try_recv().unwrap();
-        assert_eq!(received_roster_version(&gate, &outbound), Some(8));
-    }
 }

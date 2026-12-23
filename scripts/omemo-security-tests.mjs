@@ -779,11 +779,11 @@ async function persistedStateFixture({ recoveryTransfer } = {}) {
   // sessions for the other. A message that belongs to the closed one must not
   // damage the open one, which the library alone would do.
   const device = async (id) => {
-    const identity = await KeyHelper.generateIdentityKeyPair();
-    const signed = await KeyHelper.generateSignedPreKey(identity, 1, PROFILE);
+    const ownKeys = await KeyHelper.generateIdentityKeyPair();
+    const signed = await KeyHelper.generateSignedPreKey(ownKeys, 1, PROFILE);
     const prekey = await KeyHelper.generatePreKey(1);
     const store = new InMemoryStore();
-    store.put('identityKey', identity);
+    store.put('identityKey', ownKeys);
     store.put('registrationId', id);
     await store.storePreKey(1, prekey.keyPair);
     await store.storeSignedPreKey(1, signed.keyPair);
@@ -792,7 +792,7 @@ async function persistedStateFixture({ recoveryTransfer } = {}) {
       address: new OMEMOAddress(`device${id}@example.test`, id),
       bundle: {
         registrationId: id,
-        identityKey: await curvePubKeyToEd25519PubKey(identity.pubKey),
+        identityKey: await curvePubKeyToEd25519PubKey(ownKeys.pubKey),
         signedPreKey: { keyId: 1, publicKey: signed.keyPair.pubKey, signature: signed.signature },
         preKey: { keyId: 1, publicKey: prekey.keyPair.pubKey },
       },

@@ -1,0 +1,107 @@
+# Upgrade from 0.2.0
+
+This guide covers an installation of 0.2.0, whose database ends at migration
+`0143`. The upgrade needs a short stop: nodes of 0.2.0 and of the new version
+cannot run on the same database at the same time.
+
+## Before you start
+
+- Create and verify a backup with the tools of 0.2.0. Migrations only go
+  forward: the way back to 0.2.0 is to restore this backup.
+- Tell the users of the Web client to finish their work. The upgrade signs them
+  out.
+- Read the notes on [changed settings](#changed-settings) below.
+
+## Docker Compose
+
+1. Stop everything that uses the database, but keep the volumes:
+
+   ```sh
+   docker compose stop
+   ```
+
+2. Check out the new version in the deployment directory and keep your `.env`.
+
+3. Create the secrets that 0.2.0 did not have. The script leaves existing
+   secrets unchanged:
+
+   ```sh
+   sudo sh scripts/create-production-secrets.sh
+   ```
+
+4. Start PostgreSQL alone and apply the migrations:
+
+   ```sh
+   docker compose up -d --wait postgres
+   docker compose run --rm migrate
+   ```
+
+5. Create the two new database logins, `northstar_storage` and
+   `northstar_auth`, and apply the permissions of the new version:
+
+   ```sh
+   docker compose run --rm --no-deps \
+     --volume "$PWD:/workspace:ro" --workdir /workspace \
+     --entrypoint bash postgres \
+     scripts/reconcile-database-roles.sh --apply
+   ```
+
+   The last line must be `Northstar database role audit passed.` If this step
+   runs before the migrations, it stops and asks for them; apply them and
+   repeat it.
+
+6. Start the other services:
+
+   ```sh
+   docker compose up -d
+   ```
+
+Add `-f docker-compose.yml -f deploy/docker-compose.release.yml` to every
+command if you use the published images.
+
+## Native package
+
+1. Stop the server and every maintenance process.
+2. Unpack the new version into a new directory. Do not copy the new files over
+   the old ones: the `web` directory must contain the files of one version
+   only. Take over your `.env`, certificates, secrets and the upload directory.
+3. Run `xmpp-server migrate` with the migrator configuration.
+4. With separate database roles, run `scripts/reconcile-database-roles.sh
+   --apply` from a checkout of the new version, with the password files named in
+   its `--help`. Then set `STORAGE_DATABASE_URL_FILE` and
+   `AUTH_DATABASE_URL_FILE` for the server. A local evaluation with one
+   unrestricted database role needs neither.
+5. Start the server.
+
+## After the upgrade
+
+- Open `/client.html` and sign in. A browser that used 0.2.0 may still show the
+  old page; reload it once.
+- Contacts, device keys, trust decisions, offline messages, uploads and rooms
+  are kept. Messages that the Web client had already shown in 0.2.0 cannot be
+  shown again, because 0.2.0 did not store them and their keys work only once.
+  From now on the browser keeps them, sealed.
+- A browser in which 0.2.0 refused the sign-in with "Transferred OMEMO session
+  is not canonical" works again.
+- Groups that the Web client of 0.2.0 created are temporary: the server removes
+  one as soon as nobody is in it. Create such a group again in the new Web
+  client, whose groups stay. Join other groups once more with their address,
+  because 0.2.0 forgot the list at every sign-out; they then stay in the list on
+  every device.
+- Rooms that Gajim created on 0.2.0 may have their archive switched off. An
+  owner can switch it on in the room configuration.
+- Do not restore a database backup that is older than the key of a browser: the
+  Web client treats a key that the server does not list as removed and erases
+  it, together with the messages it kept.
+
+## Changed settings
+
+| Setting | Change |
+| --- | --- |
+| `STORAGE_DATABASE_URL_FILE`, `AUTH_DATABASE_URL_FILE` | New. Required when the database roles are separated; Compose sets them. |
+| `RUST_LOG` | The server's log target is `northstar_server`, no longer `rust_xmpp_server`. |
+| Values with spaces in `.env` | Need quotes, for example `SERVER_NAME="My server"`. |
+| `monitoring/` | Moved to `deploy/monitoring/`; Compose uses the new place. |
+
+`.env.example` lists the other new settings with their defaults. None of them
+needs a value for an upgrade.

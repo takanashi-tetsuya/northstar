@@ -489,10 +489,10 @@ and Docker artifacts and their provenance. They do not repeat source CI.
   upgrade every node together, then run role reconciliation once so the
   runtime role logs no bound parameters (or confirm statement logging is off).
 - [ ] Before [migration `0239`](../migrations/0239_auth_issuance_grants.sql),
-  create the `northstar_auth` role and its `auth_database_url` secret with
-  role reconciliation and mount it as `AUTH_DATABASE_URL_FILE`; apply the
-  migration, reconcile exact grants right after it and upgrade every node
-  together.
+  create the `auth_database_url` secret and mount it as
+  `AUTH_DATABASE_URL_FILE`; apply the migration, run role reconciliation right
+  after the last migration (it creates the `northstar_auth` role and applies
+  the exact grants) and upgrade every node together.
 - [ ] Apply [migration `0240`](../migrations/0240_stream_credentials.sql),
   which binds XEP-0133 command sessions to stream credentials from the
   authentication login; reconcile exact grants right after it and upgrade

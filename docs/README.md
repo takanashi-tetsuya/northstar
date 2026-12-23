@@ -25,6 +25,7 @@ to it instead of restating it.
 ## Deployment
 
 - [Production operations](PRODUCTION_OPERATIONS.md): configuration, TLS, migrations and recovery.
+- [Upgrade from 0.2.0](UPGRADE_FROM_0.2.0.md): stopping, migrating, new database logins and what users notice.
 - [Database roles](DATABASE_ROLES.md): migrator, runtime, storage, command and backup permissions.
 - [Known limitations](KNOWN_ISSUES.md): current issues and deployment constraints.
 - [Core and maintenance processes](SUBSERVERS.md): separate processes over shared PostgreSQL.

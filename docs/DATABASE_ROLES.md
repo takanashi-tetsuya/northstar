@@ -241,6 +241,11 @@ The upgrade tool defaults to a read-only audit:
 bash scripts/reconcile-database-roles.sh --audit
 ```
 
+A deployment that already has `northstar_bootstrap` applies the migrations of the
+new version first and then runs the tool with `--apply`: it creates the missing
+logins and applies the exact grants. The [upgrade guide](UPGRADE_FROM_0.2.0.md)
+has the command for Docker Compose.
+
 For an old deployment whose only superuser is `xmpp`, perform the first explicit
 apply while connecting as that existing role:
 

@@ -1698,11 +1698,12 @@ changes no data. It adds `auth_issuance_grants`, the grant capabilities and
 the `northstar_auth` workload, and recreates API session creation, FAST
 issuance and the login SCRAM upgrade with a trailing grant argument. Before
 upgrading, create the `northstar_auth_password` and `auth_database_url`
-secrets (`scripts/create-production-secrets.sh` creates missing ones), run
-`scripts/reconcile-database-roles.sh --apply --auth-password-file ...` so the
-role exists, and mount `auth_database_url` into every server as
-`AUTH_DATABASE_URL_FILE`; a production node refuses to start without it.
-Run exact grant reconciliation right after the migration. An older node calls
+secrets (`scripts/create-production-secrets.sh` creates missing ones) and
+mount `auth_database_url` into every server as `AUTH_DATABASE_URL_FILE`; a
+production node refuses to start without it. After the last migration, run
+`scripts/reconcile-database-roles.sh --apply --auth-password-file ...`: it
+creates the role and applies the exact grants, and it refuses a database that
+still lacks migrations. An older node calls
 the dropped signatures and fails REST login, FAST issuance and SCRAM upgrades
 with `42883`, so upgrade every node together.
 
@@ -1945,8 +1946,10 @@ after it: it removes the runtime's writes on `pubsub_nodes`, `pubsub_items`,
 fails PubSub node creation, configuration, publishing, retraction, purge,
 deletion and collection changes with `42501`. Upgrade every node together.
 On an existing volume, stop every old server process, generate the new storage
-password and URL secrets, reconcile the new role, run migrations and exact
-grants, then start the new binary. The older binary's exact role/ACL audit does
+password and URL secrets, run the migrations, reconcile the roles (which also
+applies the exact grants), then start the new binary; the
+[upgrade guide](UPGRADE_FROM_0.2.0.md) has the commands. The older binary's
+exact role/ACL audit does
 not accept the new catalog. Enabled and draining upload modes require
 `STORAGE_DATABASE_URL_FILE`; disabled mode uses no storage connection.
 Budget PostgreSQL `max_connections` across every node's primary and reserved

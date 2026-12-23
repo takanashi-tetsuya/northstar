@@ -238,7 +238,8 @@ BEGIN
      AND (NOT context.migration_0114 OR NOT context.migration_0115
           OR NOT ledger_matches_exact) THEN
     RAISE EXCEPTION
-      'exact grant phase requires the complete repository-authenticated migration ledger, including successful migrations 0114 and 0115';
+      'exact grant phase requires the complete repository-authenticated migration ledger, including successful migrations 0114 and 0115'
+      USING HINT='Run "xmpp-server migrate" of this release first, then repeat this step.';
   END IF;
 
   UPDATE pg_temp.northstar_grant_phase_context

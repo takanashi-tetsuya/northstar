@@ -199,7 +199,7 @@ The HTTP deployment model has four independently enabled listeners:
 | --- | --- | --- |
 | XMPP HTTP | WebSocket, BOSH, host-meta and protocol companion routes | loopback behind a trusted reverse proxy |
 | Web client | end-user static assets and end-user REST API | loopback behind a trusted reverse proxy |
-| Web administration | administrator assets and administrator REST API | loopback only |
+| Web administration | administrator assets and administrator REST API | loopback, or a trusted reverse proxy that presents the gateway token |
 | observability | health/readiness/metrics according to the endpoint policy | loopback/private monitoring network |
 
 Each surface has its own router, bind address, body limits, CSP, authentication

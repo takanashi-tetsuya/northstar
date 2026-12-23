@@ -3921,9 +3921,10 @@ S105 之後檢視功能與安全，使用者決定先補四項再準備發佈：
 | WP | 內容 |
 | --- | --- |
 | WP-1018 | 登入失敗改以「位址＋帳號」計數（每分鐘 5 次）。原本只以帳號計數，任何人重複輸入錯誤密碼就能讓擁有者登不進去；同一位址又能逐一嘗試許多帳號。另有兩個共用訊號：同一位址對所有帳號 20 次、同一帳號來自所有位址 50 次；帳號在 30 天內登入過的位址（`abuse_actor_states` 中以金鑰雜湊記錄）與 FAST token 只看自己的計數。等待期間的嘗試不檢查密碼，也不延長等待。每次拒絕寫一行日誌（target `northstar_login`：位址、帳號、機制、原因）。 |
-| WP-1019 | `INVITATION_REQUIRED` 預設改為 `true`，Compose 的 `RUST_LOG` 預設改為 `info`。邀請碼要由管理頁建立，而管理頁在 Compose 下原本無法連到：`WEB_ADMIN_BIND` 不再限於 loopback，但非 loopback 時必須設定 `WEB_ADMIN_GATEWAY_TOKEN_FILE`；Compose 由 Caddy 帶上該 token 轉送，只發布在主機的 `127.0.0.1:8081`。 |
+| WP-1019 | `INVITATION_REQUIRED` 預設改為 `true`，Compose 的 `RUST_LOG` 預設改為 `info`。邀請碼要由管理頁建立，而管理頁在 Compose 下原本無法連到：`WEB_ADMIN_BIND` 不再限於 loopback，但非 loopback 時必須同時設定 `TRUSTED_PROXY_IPS` 與 `WEB_ADMIN_GATEWAY_TOKEN_FILE`，每個要求都要由該 proxy 帶 token 轉送；Compose 由 Caddy 帶上該 token 轉送，只發布在主機的 `127.0.0.1:8081`。 |
 | WP-1020 | 管理員重設密碼：管理頁按鈕、`POST /api/v1/admin/users/{id}/password`（definer `northstar_user_reset_password_api`，migration 0255，綁定管理員 bearer，不能用於自己的帳號）與主機上的 `xmpp-server admin reset-password`（migrator 憑證）。同一筆交易撤銷所有工作階段、FAST token 與恢復 token；Passkey、裝置金鑰與訊息保留。沒有 Redis 的伺服器原本不會發現程序外的撤銷，已連線的串流繼續可用；新的受監督 worker `standalone-session-authority` 每 15 秒核對，與叢集維護共用同一個函式。 |
 | WP-1021 | [安裝說明](../INSTALL.md)改寫為公開伺服器的完整步驟：DNS（含 SRV）、連接埠、憑證與自動續期、第一位管理員、邀請、未加密訊息的處理、忘記密碼、登入限制與 fail2ban。程序收到 `SIGHUP` 時重新載入憑證；`scripts/install-certificate.sh` 驗證後原地寫入掛載的檔案並通知伺服器，可作為 certbot 的 deploy hook；`scripts/check-deployment.sh` 由發行檢查分出，在主機上檢查設定、密鑰與憑證，不需要 Rust 或 Node。OpenSSL 4 的輸出格式使橢圓曲線憑證一律被拒，已修正。CI 的容器工作以 `scripts/compose-deployment-ci.py` 依說明架起整組服務，實際走過邀請、註冊、重設密碼與憑證更新。 |
+| WP-1022 | CI 第一次照說明架設就找到兩個錯誤：複製 `.env.example` 之後，其中的 `LOG_DIR=logs` 會讓容器無法啟動（0.2.0 也有），Compose 現在固定使用容器內的路徑；管理頁的綁定規則原本在設定與 `northstar-web-surface` 各判斷一次，後者仍拒絕所有非 loopback 位址，現在只在後者判斷，並要求 proxy 與 token 兩者。 |
 
 剩餘限制：與擁有者共用同一公開位址的人仍能用完該位址對這個帳號的計數；沒有掛載 `ABUSE_STATE_HMAC_KEY` 的開發模式在重新啟動後忘記已知位址。Docker 預設把 IPv6 連線都轉成同一個內部位址，因此說明要求只有在 Docker 網路啟用 IPv6 時才發布 AAAA。
 

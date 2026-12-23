@@ -95,17 +95,18 @@ pub fn resolve_web_surface(
         }
     };
 
-    // 3. Administration is a local control-plane surface.  A forwarded
-    // scheme assertion and an application token cannot make a plaintext
-    // non-loopback socket equivalent to a local socket or mTLS/Unix-domain
-    // transport, so this release refuses every non-loopback bind.
+    // 3. Administration speaks plain HTTP. Loopback is safe by itself. Any
+    // other bind, such as the private network of a Compose deployment, needs
+    // a gateway credential and a trusted proxy, which vouches for the
+    // transport of the administrator; every request must prove both.
     if requested.web_admin {
-        let admin_ip = requested.listeners.admin_addr.ip();
-        if !admin_ip.is_loopback() {
+        let security = requested.listeners.admin_security;
+        if !requested.listeners.admin_addr.ip().is_loopback() && !security.is_non_loopback_allowed()
+        {
             return Err(ResolutionError::UnsafeNonLoopbackAdminExposure {
                 bind_addr: requested.listeners.admin_addr,
-                missing_trusted_proxy: false,
-                missing_gateway_credential: false,
+                missing_trusted_proxy: !security.trusted_proxy,
+                missing_gateway_credential: !security.gateway_credential_present,
             });
         }
     }
@@ -626,8 +627,8 @@ mod tests {
             err1,
             ResolutionError::UnsafeNonLoopbackAdminExposure {
                 bind_addr: non_loopback,
-                missing_trusted_proxy: false,
-                missing_gateway_credential: false,
+                missing_trusted_proxy: true,
+                missing_gateway_credential: true,
             }
         );
 
@@ -635,10 +636,7 @@ mod tests {
             ListenerConfiguration::new(addr(0, 0, 0, 0, 5280), non_loopback)
                 .with_admin_security(AdminSecurityContext::new(true, true)),
         );
-        assert!(matches!(
-            resolve_web_surface(&req_both),
-            Err(ResolutionError::UnsafeNonLoopbackAdminExposure { .. })
-        ));
+        assert!(resolve_web_surface(&req_both).is_ok());
     }
 
     #[test]

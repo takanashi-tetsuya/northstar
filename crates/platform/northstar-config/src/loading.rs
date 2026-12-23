@@ -63,6 +63,7 @@ impl Config {
                 xep_0461: raw.xep_0461_enabled,
             },
         ));
+        raw.web_admin_gateway_token_file = non_empty_path(raw.web_admin_gateway_token_file.take());
         let web_capabilities = Arc::new(resolve_web_capability_plan(&raw)?);
         let invitation_policy_disabled_with_web_client = matches!(
             web_capabilities.registration.lock,
@@ -215,7 +216,6 @@ impl Config {
         if !raw.metrics_bind.ip().is_loopback() && metrics_bearer_token.is_none() {
             anyhow::bail!("a non-loopback METRICS_BIND requires METRICS_BEARER_TOKEN_FILE");
         }
-        raw.web_admin_gateway_token_file = non_empty_path(raw.web_admin_gateway_token_file.take());
         let web_admin_gateway_token = if raw.web_admin_enabled {
             raw.web_admin_gateway_token_file
                 .as_ref()
@@ -1030,11 +1030,6 @@ impl Config {
             .map(|s| s.parse())
             .collect::<Result<Vec<IpAddr>, _>>()
             .context("invalid trusted proxy IPs")?;
-        validate_web_admin_exposure(
-            raw.web_admin_enabled,
-            raw.web_admin_bind,
-            web_admin_gateway_token.is_some(),
-        )?;
         if raw.bosh_enabled && trusted_proxy_ips.is_empty() {
             anyhow::bail!("BOSH_ENABLED requires at least one TRUSTED_PROXY_IPS entry");
         }

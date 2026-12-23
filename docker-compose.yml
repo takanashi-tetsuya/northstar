@@ -295,7 +295,8 @@ services:
       ABUSE_WINDOW_SECONDS: ${ABUSE_WINDOW_SECONDS:-60}
       ABUSE_COOLDOWN_SECONDS: ${ABUSE_COOLDOWN_SECONDS:-60}
       ABUSE_MAX_WAIT_SECONDS: ${ABUSE_MAX_WAIT_SECONDS:-900}
-      LOG_DIR: ${LOG_DIR:-/data/logs}
+      # A path in the container. LOG_DIR of .env.example is for a native server.
+      LOG_DIR: /data/logs
       LOG_ROTATION: ${LOG_ROTATION:-daily}
       LOG_FORMAT: ${LOG_FORMAT:-json}
       LOG_RETENTION_FILES: ${LOG_RETENTION_FILES:-30}

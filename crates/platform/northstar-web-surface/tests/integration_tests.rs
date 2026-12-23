@@ -305,8 +305,8 @@ fn test_non_loopback_admin_requirements() {
         err,
         ResolutionError::UnsafeNonLoopbackAdminExposure {
             bind_addr: non_loopback,
-            missing_trusted_proxy: false,
-            missing_gateway_credential: false,
+            missing_trusted_proxy: true,
+            missing_gateway_credential: true,
         }
     );
 
@@ -321,7 +321,7 @@ fn test_non_loopback_admin_requirements() {
         ResolutionError::UnsafeNonLoopbackAdminExposure {
             bind_addr: non_loopback,
             missing_trusted_proxy: false,
-            missing_gateway_credential: false,
+            missing_gateway_credential: true,
         }
     );
 
@@ -335,26 +335,17 @@ fn test_non_loopback_admin_requirements() {
         err,
         ResolutionError::UnsafeNonLoopbackAdminExposure {
             bind_addr: non_loopback,
-            missing_trusted_proxy: false,
+            missing_trusted_proxy: true,
             missing_gateway_credential: false,
         }
     );
 
-    // 4. Proxy assertions and an application credential do not make a
-    // plaintext non-loopback listener equivalent to a local control plane.
+    // 4. A trusted proxy that knows the gateway credential -> succeeds
     let req = RequestedWebCapabilities::default().with_listeners(
         ListenerConfiguration::new(v4(0, 0, 0, 0, 5280), non_loopback)
             .with_admin_security(AdminSecurityContext::new(true, true)),
     );
-    let err = req.resolve().unwrap_err();
-    assert_eq!(
-        err,
-        ResolutionError::UnsafeNonLoopbackAdminExposure {
-            bind_addr: non_loopback,
-            missing_trusted_proxy: false,
-            missing_gateway_credential: false,
-        }
-    );
+    assert!(req.resolve().is_ok());
 
     // 5. IPv6 loopback [::1] succeeds without special credentials
     let req_v6 = RequestedWebCapabilities::default()

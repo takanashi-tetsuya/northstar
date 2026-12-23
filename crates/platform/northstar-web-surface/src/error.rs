@@ -74,9 +74,15 @@ impl fmt::Display for ResolutionError {
             } => {
                 write!(
                     f,
-                    "Unsafe non-loopback admin exposure at {}: this release requires WEB_ADMIN_BIND to use a loopback address; forwarded transport assertions and gateway credentials do not relax that boundary (legacy_flags={}, {})",
-                    bind_addr, missing_trusted_proxy, missing_gateway_credential
-                )
+                    "Unsafe non-loopback admin exposure at {bind_addr}: use a loopback WEB_ADMIN_BIND, or set"
+                )?;
+                if *missing_gateway_credential {
+                    f.write_str(" WEB_ADMIN_GATEWAY_TOKEN_FILE")?;
+                }
+                if *missing_trusted_proxy {
+                    f.write_str(" TRUSTED_PROXY_IPS")?;
+                }
+                Ok(())
             }
             Self::ListenerAddressCollision {
                 first,

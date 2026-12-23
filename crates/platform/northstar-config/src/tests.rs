@@ -9,11 +9,10 @@ use super::{
     storage_connection_budget_manifest, valid_http_bearer_secret, validate_cluster_dialback_secret,
     validate_cluster_fast_secret, validate_component_capacity, validate_component_transport,
     validate_redis_transport, validate_runtime_pool_budget, validate_shared_runtime_secret,
-    validate_web_admin_exposure, AdminCommandPoolMode, AuthPoolMode, ComponentConnectionMode,
-    ComponentCredential, StoragePoolMode, DATABASE_MAX_CONNECTIONS_LIMIT,
-    DATABASE_PRIMARY_POOL_MIN_CONNECTIONS, RUNTIME_ROLE_CONNECTION_LIMIT,
-    RUNTIME_ROLE_RESERVED_CONNECTIONS, STORAGE_MAX_ENABLED_NODES, STORAGE_POOL_MAX_CONNECTIONS,
-    STORAGE_ROLE_CONNECTION_LIMIT,
+    AdminCommandPoolMode, AuthPoolMode, ComponentConnectionMode, ComponentCredential,
+    StoragePoolMode, DATABASE_MAX_CONNECTIONS_LIMIT, DATABASE_PRIMARY_POOL_MIN_CONNECTIONS,
+    RUNTIME_ROLE_CONNECTION_LIMIT, RUNTIME_ROLE_RESERVED_CONNECTIONS, STORAGE_MAX_ENABLED_NODES,
+    STORAGE_POOL_MAX_CONNECTIONS, STORAGE_ROLE_CONNECTION_LIMIT,
 };
 
 fn web_dependency_fixture() -> super::RawConfig {
@@ -549,13 +548,19 @@ fn storage_pool_is_required_only_for_enabled_or_draining_production_uploads() {
 }
 
 #[test]
-fn administration_off_loopback_needs_the_gateway_token() {
-    let public = "0.0.0.0:8081".parse().unwrap();
-    let loopback = "127.0.0.1:8081".parse().unwrap();
-    assert!(validate_web_admin_exposure(true, loopback, false).is_ok());
-    assert!(validate_web_admin_exposure(false, public, false).is_ok());
-    assert!(validate_web_admin_exposure(true, public, false).is_err());
-    assert!(validate_web_admin_exposure(true, public, true).is_ok());
+fn administration_off_loopback_needs_a_proxy_and_the_gateway_token() {
+    let accepted = |bind: &str, proxies: &str, token: Option<&str>| {
+        let mut raw = web_dependency_fixture();
+        raw.web_admin_bind = bind.parse().unwrap();
+        raw.trusted_proxy_ips = proxies.to_owned();
+        raw.web_admin_gateway_token_file = token.map(Into::into);
+        resolve_web_capability_plan(&raw).is_ok()
+    };
+    assert!(accepted("127.0.0.1:8081", "", None));
+    assert!(!accepted("0.0.0.0:8081", "", None));
+    assert!(!accepted("0.0.0.0:8081", "172.31.240.2", None));
+    assert!(!accepted("0.0.0.0:8081", "", Some("token")));
+    assert!(accepted("0.0.0.0:8081", "172.31.240.2", Some("token")));
 }
 
 #[test]

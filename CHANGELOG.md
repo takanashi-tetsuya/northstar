@@ -18,7 +18,11 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   `POST /api/v1/admin/users/{id}/password`, or on the host with
   `xmpp-server admin reset-password USERNAME` (migration 0255).
 - Publish the administration page under Compose, on the loopback address of the
-  host only.
+  host only. `WEB_ADMIN_BIND` may leave the loopback interface if
+  `TRUSTED_PROXY_IPS` and `WEB_ADMIN_GATEWAY_TOKEN_FILE` are set; every request
+  must then come through that proxy with the token.
+- Start under Compose with a copy of `.env.example`. Its `LOG_DIR` named a
+  directory that the container does not have, and the server never started.
 - Load a renewed certificate on `SIGHUP`. `scripts/install-certificate.sh`
   verifies and installs one for the Compose deployment and works as a certbot
   deploy hook. Certificates with elliptic-curve keys pass the check with

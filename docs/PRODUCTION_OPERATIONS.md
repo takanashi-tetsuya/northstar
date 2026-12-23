@@ -484,7 +484,8 @@ Every refused login writes one line with the log target `northstar_login`:
 
 fail2ban can read these lines from the system journal. The Compose files keep
 the logs in Docker's own format, so send those of the server to the journal
-with an override file and add it to `COMPOSE_FILE` in `.env`:
+with an override file and add it to `COMPOSE_FILE` in `.env`. Set
+`LOG_FORMAT=json` there too, because the filter below expects the JSON form:
 
 ```yaml
 services:

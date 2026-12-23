@@ -421,7 +421,7 @@ S34 後（[工程結構藍圖](engineering-structure.zh-TW.md) 5.30）：`Server
 | S103 兩個真實程序的故障證據（H 第三部分） | CI 以兩個真實 `northstar-server` 程序證明：遺失的 groupchat、MUC 私訊、名冊推送、訂閱請求與 unavailable presence 都由收件節點補送且只送一次；`durable_direct_only` 下 Redis 停止時只有 bare chat 進入 spool，LISTEN 中斷也不影響，恢復後送到另一個程序上的原連線 | 只改測試夾具與驅動程式，產品程式不變；遺失在夾具的 Redis TLS 前端注入，官方建置不含測試掛鉤；需要隔離 VM 的項目仍屬於 K 的 `EXT-CLUSTER` |
 | S104 移除兩個 RustSec 例外（J） | SQLx 0.9.1 與 `object_store` 0.14.3 讓 `cargo audit` 與 `cargo deny` 只剩 RUSTSEC-2026-0543（chrono）一個例外 | 版本由使用者批准；產品程式不變；chrono 在 `object_store` 移除之前仍是例外 |
 | S105 0.3 的使用者可用性 | 網頁端與 Gajim 2.6.0 從註冊到群組都能實際使用；對話在重新整理後仍在 | 首次使用即信任與瀏覽器內的密封訊息紀錄放寬了兩個安全預設，已寫入 README；migration 0254 記錄可恢復串流已收到的名冊版本，可逐台升級；沒有相依套件或叢集協定變更；不取代 `EXT-CLIENT` |
-| S106 0.3 發佈前的登入、邀請與架設 | 陌生人不能把帳號鎖在門外；忘記密碼可由管理員處理；依安裝說明能架起可用的公開伺服器，CI 每次都實際架設一次 | 新部署預設需要邀請碼；migration 0255 可逐台升級；管理頁可綁定非 loopback 位址，但必須設定 gateway token；沒有相依套件或叢集協定變更 |
+| S106 0.3 發佈前的登入、邀請與架設 | 陌生人不能把帳號鎖在門外；忘記密碼可由管理員處理；依安裝說明能架起可用的公開伺服器，CI 每次都實際架設一次 | 新部署預設需要邀請碼；migration 0255 可逐台升級；管理頁可綁定非 loopback 位址，但必須設定受信任的 proxy 與 gateway token；沒有相依套件或叢集協定變更 |
 
 與其他計劃的關係：模組化執行計劃的 C1（PubSub）與 C2（MAM）是語義上的重構，在對應上下文搬進新 crate 後於新
 結構中進行；D1 由 S18 與 S30 吸收；R1–R3 不受影響。

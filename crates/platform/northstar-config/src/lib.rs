@@ -45,8 +45,8 @@ use std::{
 use zeroize::{Zeroize, Zeroizing};
 
 use northstar_web_surface::{
-    DownloadCeiling, ListenerConfiguration, RegistrationDependencyLock, RequestedWebCapabilities,
-    ResolvedWebCapabilities, UploadRuntimeFacts,
+    AdminSecurityContext, DownloadCeiling, ListenerConfiguration, RegistrationDependencyLock,
+    RequestedWebCapabilities, ResolvedWebCapabilities, UploadRuntimeFacts,
 };
 pub use northstar_web_surface::{RegistrationMode, UploadMode};
 

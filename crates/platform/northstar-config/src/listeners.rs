@@ -34,25 +34,14 @@ pub(super) fn resolve_web_capability_plan(raw: &RawConfig) -> Result<ResolvedWeb
         .with_observability(true)
         .with_listeners(
             ListenerConfiguration::new(raw.http_bind, raw.web_admin_bind)
-                .with_observability_addr(Some(raw.metrics_bind)),
+                .with_observability_addr(Some(raw.metrics_bind))
+                .with_admin_security(AdminSecurityContext::new(
+                    !raw.trusted_proxy_ips.trim().is_empty(),
+                    raw.web_admin_gateway_token_file.is_some(),
+                )),
         )
         .resolve()
         .map_err(anyhow::Error::new)
-}
-
-/// The administration listener speaks plain HTTP. Off the loopback interface
-/// it accepts only a proxy that knows the gateway token, and
-/// `TRUSTED_PROXY_IPS` must name that proxy, which vouches for its transport.
-pub(super) fn validate_web_admin_exposure(
-    enabled: bool,
-    bind: SocketAddr,
-    gateway_token: bool,
-) -> Result<()> {
-    anyhow::ensure!(
-        !enabled || bind.ip().is_loopback() || gateway_token,
-        "a non-loopback WEB_ADMIN_BIND requires WEB_ADMIN_GATEWAY_TOKEN_FILE"
-    );
-    Ok(())
 }
 
 pub(super) fn listener_addresses_overlap(left: SocketAddr, right: SocketAddr) -> bool {

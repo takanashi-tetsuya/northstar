@@ -10691,6 +10691,58 @@ expect_sqlstate "$runtime_role" "$runtime_password" 22023 \
   "0253 session liveness refuses more than 2048 full JIDs" \
   "SELECT * FROM public.northstar_session_leases_alive(ARRAY(SELECT 'u' || n || '@ci.northstar.invalid/x' FROM pg_catalog.generate_series(1,2049) AS n))"
 
+# Migration 0254 (stream roster version): two pinned runtime definers are the
+# only access to the new column of sm_resume_sessions.
+sm_roster_version_acl_failures=$(control_psql --dbname="$database_name" \
+  --tuples-only --no-align <<'PSQL'
+WITH expected(signature) AS (VALUES
+  ('public.northstar_sm_record_roster_version(uuid,uuid,bigint)'),
+  ('public.northstar_sm_claimed_roster_version(uuid,uuid)')),
+failures(failure) AS (
+  SELECT expected.signature || ' is missing'
+    FROM expected
+   WHERE pg_catalog.to_regprocedure(expected.signature) IS NULL
+  UNION ALL
+  SELECT expected.signature || ' is not a pinned migrator definer'
+    FROM expected
+    JOIN pg_catalog.pg_proc routine ON routine.oid=pg_catalog.to_regprocedure(expected.signature)
+   WHERE NOT routine.prosecdef
+      OR pg_catalog.pg_get_userbyid(routine.proowner)<>'northstar_migrator'
+      OR routine.proconfig IS DISTINCT FROM ARRAY['search_path=pg_catalog, public, pg_temp']::pg_catalog.text[]
+  UNION ALL
+  SELECT expected.signature || ' EXECUTE for ' || other.name
+    FROM expected
+    JOIN pg_catalog.pg_proc routine ON routine.oid=pg_catalog.to_regprocedure(expected.signature)
+   CROSS JOIN pg_catalog.unnest(ARRAY[
+       'northstar_runtime','northstar_storage','northstar_commands','northstar_auth','northstar_backup'
+     ]::pg_catalog.text[]) AS other(name)
+   WHERE pg_catalog.has_function_privilege(other.name,routine.oid,'EXECUTE')
+         IS DISTINCT FROM (other.name='northstar_runtime')
+  UNION ALL
+  SELECT 'runtime column ' || access.privilege
+    FROM pg_catalog.unnest(ARRAY['SELECT','INSERT','UPDATE']::pg_catalog.text[]) AS access(privilege)
+   WHERE pg_catalog.has_column_privilege('northstar_runtime','public.sm_resume_sessions',
+                                         'roster_version',access.privilege))
+SELECT COALESCE(pg_catalog.string_agg(failure, '; ' ORDER BY failure), '')
+  FROM failures;
+PSQL
+)
+[[ -z "$sm_roster_version_acl_failures" ]] \
+  || fail "0254 stream roster version is not exactly partitioned: $sm_roster_version_acl_failures"
+sm_roster_version_walk_ok=$(psql_as "$runtime_role" "$runtime_password" \
+  --quiet --tuples-only --no-align <<'PSQL'
+SELECT NOT public.northstar_sm_record_roster_version(
+         '00000000-0000-4000-8000-000000000254','00000000-0000-4000-8000-000000000255',-1)
+   AND public.northstar_sm_claimed_roster_version(
+         '00000000-0000-4000-8000-000000000254','00000000-0000-4000-8000-000000000255') IS NULL;
+PSQL
+)
+[[ "$sm_roster_version_walk_ok" == 't' ]] \
+  || fail "0254 runtime stream roster version calls failed: $sm_roster_version_walk_ok"
+expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+  "0254 runtime reads the roster version column directly" \
+  "SELECT roster_version FROM public.sm_resume_sessions"
+
 # Migration 0234: runtime keeps SELECT on the MIX-PAM operation journal and
 # updates or row-locks it only through eleven pinned capabilities.
 mix_pam_operation_acl_ok=$(control_psql --dbname="$database_name" \

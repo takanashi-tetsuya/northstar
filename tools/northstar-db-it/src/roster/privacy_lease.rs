@@ -152,6 +152,7 @@ fn snapshot(list: Option<&str>) -> SmSessionSnapshot {
         priority: 0,
         blocklist_requested: false,
         roster_requested: false,
+        roster_version: None,
         active_privacy_list: list.map(str::to_owned),
         privacy_requested: true,
         peer_ip: "192.0.2.44".parse().unwrap(),

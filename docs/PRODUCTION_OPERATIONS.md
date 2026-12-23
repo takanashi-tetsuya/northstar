@@ -1850,6 +1850,12 @@ within about three minutes. Watch
 `xmpp_cluster_presence_ghosts_cleared_total`. Nodes can be upgraded one by
 one.
 
+[Migration `0254`](../migrations/0254_sm_roster_version.sql) records which
+roster version a resumable stream had received; reconcile exact grants right
+after it. A resumed stream then receives the roster changes it missed. A
+stream suspended by an older version has no recorded version and receives its
+whole roster once. Nodes can be upgraded one by one.
+
 The runtime sends API session bearers to PostgreSQL as statement parameters
 (migrations `0236`–`0238`). PostgreSQL does not log parameters unless statement
 logging is on, but `log_min_duration_statement`,

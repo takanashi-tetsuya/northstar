@@ -23,6 +23,7 @@ fn snapshot(unacked: Vec<SmUnackedStanza>) -> SmSessionSnapshot {
         priority: 0,
         blocklist_requested: false,
         roster_requested: false,
+        roster_version: None,
         active_privacy_list: None,
         privacy_requested: false,
         peer_ip: "127.0.0.1".parse().unwrap(),

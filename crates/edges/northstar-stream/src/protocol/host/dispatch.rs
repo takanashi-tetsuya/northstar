@@ -47,6 +47,16 @@ pub trait SessionDispatchHost: Send + Sync + 'static {
     ) -> impl std::future::Future<Output = Result<Option<Action>>> + Send
     where
         Self: SessionHost;
+    /// Brings the roster of a resumed stream up to date after the replay:
+    /// queues the changes made since `received`, then lets live pushes
+    /// through again. Live pushes wait behind `permit` until then.
+    fn resume_roster(
+        session: &mut ProtocolSession<Self>,
+        permit: northstar_roster_core::RosterSyncPermit,
+        received: Option<i64>,
+    ) -> Result<()>
+    where
+        Self: SessionHost;
     /// The IQ routes the client dispatch hands requests to.
     fn iq_routes() -> &'static IqRouter<ClientIqRoute<Self>>
     where

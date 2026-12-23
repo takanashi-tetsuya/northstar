@@ -31,6 +31,7 @@ pub struct SmSnapshotView<'a> {
     pub priority: &'a AtomicI16,
     pub blocklist_requested: &'a AtomicBool,
     pub roster_requested: &'a AtomicBool,
+    pub roster_version: Option<i64>,
     pub privacy_active: &'a RwLock<Option<String>>,
     pub privacy_requested: &'a AtomicBool,
     pub peer_ip: &'a IpAddr,
@@ -57,6 +58,7 @@ impl SmSnapshotView<'_> {
             priority: self.priority.load(Ordering::Relaxed),
             blocklist_requested: self.blocklist_requested.load(Ordering::Relaxed),
             roster_requested: self.roster_requested.load(Ordering::Relaxed),
+            roster_version: self.roster_version,
             active_privacy_list: self
                 .privacy_active
                 .read()

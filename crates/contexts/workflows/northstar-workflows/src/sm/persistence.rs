@@ -109,9 +109,11 @@ pub(crate) async fn update_snapshot(
 ) -> Result<bool> {
     let (joined_rooms, directed_presence) = canonical_snapshot_identities(snapshot)?;
     Ok(sqlx::query_scalar(
-        "SELECT northstar_sm_update_snapshot(
+        "SELECT CASE WHEN northstar_sm_update_snapshot(
             $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::inet,$14,$15,$16,
-            $17,$18,$19,$20)",
+            $17,$18,$19,$20)
+          THEN $21::bigint IS NULL OR northstar_sm_record_roster_version($1,$2,$21)
+          ELSE FALSE END",
     )
     .bind(id)
     .bind(connection_id)
@@ -133,6 +135,7 @@ pub(crate) async fn update_snapshot(
     .bind(suspend)
     .bind(live_lease)
     .bind(ttl)
+    .bind(snapshot.roster_version)
     .fetch_one(&mut **transaction)
     .await?)
 }

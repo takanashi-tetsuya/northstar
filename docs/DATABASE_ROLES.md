@@ -2491,6 +2491,12 @@ presence (design 4.6). `northstar_session_leases_alive` takes at most 2,048 full
 those that hold an unexpired row in `deployment_session_leases`; it returns no account,
 connection or time. No table or grant changes.
 
+[Migration `0254`](../migrations/0254_sm_roster_version.sql) adds the column `roster_version` to
+`sm_resume_sessions`, the roster version a resumable stream had received. The column has no
+grant. `northstar_sm_record_roster_version` writes it for the exact stream and connection, in the
+transaction of that stream's checkpoint, and `northstar_sm_claimed_roster_version` reads it for
+the exact resume claim. No other table or grant changes.
+
 The [authentication authority design](architecture/auth-authority.zh-TW.md) lists every
 capability that issues or changes authentication material and decides, for each, whether
 it moves to a separate `northstar_auth` login, stays with the runtime, or must consume a

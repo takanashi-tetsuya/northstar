@@ -183,6 +183,7 @@ async fn install_authorization_test_sm(
         priority: 7,
         blocklist_requested: true,
         roster_requested: true,
+        roster_version: None,
         active_privacy_list: None,
         privacy_requested: false,
         peer_ip: "192.0.2.33".parse().unwrap(),
@@ -381,6 +382,7 @@ fn snapshot_identity_keys_are_canonical_and_resources_remain_case_sensitive() {
         priority: 0,
         blocklist_requested: false,
         roster_requested: false,
+        roster_version: None,
         active_privacy_list: None,
         privacy_requested: false,
         peer_ip: "192.0.2.10".parse().unwrap(),
@@ -579,6 +581,7 @@ async fn durable_delivery_fence_survives_checkpoint_resume_and_revocation() {
             priority: 0,
             blocklist_requested: false,
             roster_requested: false,
+            roster_version: None,
             active_privacy_list: None,
             privacy_requested: false,
             peer_ip,
@@ -807,6 +810,7 @@ async fn strict_same_device_claim_rejects_legacy_and_null_claimant() {
         priority: 0,
         blocklist_requested: false,
         roster_requested: false,
+        roster_version: None,
         active_privacy_list: None,
         privacy_requested: false,
         peer_ip,
@@ -1002,6 +1006,7 @@ async fn durable_claim_is_single_consumer_and_revocable() {
         priority: 1,
         blocklist_requested: false,
         roster_requested: true,
+        roster_version: None,
         active_privacy_list: None,
         privacy_requested: true,
         peer_ip: "192.0.2.10".parse().unwrap(),
@@ -1049,6 +1054,23 @@ async fn durable_claim_is_single_consumer_and_revocable() {
             .unwrap();
     assert_eq!(stored, hash);
     assert_ne!(stored, bearer);
+    // A checkpoint records the received roster version; one that does not
+    // know it, like the suspension below, keeps the recorded one.
+    let received = SmSessionSnapshot {
+        roster_version: Some(41),
+        ..snapshot.clone()
+    };
+    let checkpoint = checkpoint_sm_session_with_ownership_resolution(
+        &pool,
+        id,
+        connection_id,
+        &received,
+        300,
+        30,
+        8,
+        4096,
+    );
+    assert!(checkpoint.await.unwrap().updated);
     assert!(
         suspend_sm_session(&pool, id, connection_id, &snapshot, 300, 8, 4096)
             .await
@@ -1085,6 +1107,7 @@ async fn durable_claim_is_single_consumer_and_revocable() {
     let claim = claims.into_iter().flatten().next().unwrap();
     assert_eq!(claim.unacked, snapshot.unacked);
     assert!(claim.roster_requested);
+    assert_eq!(claim.roster_version, Some(41));
     release_sm_claim(&pool, claim.session_id, claim.claim_token)
         .await
         .unwrap();

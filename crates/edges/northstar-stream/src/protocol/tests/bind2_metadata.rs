@@ -79,4 +79,23 @@ async fn an_inline_resume_never_reads_the_metadata_of_its_unused_bind2() {
         0
     );
     assert!(!events(&host).contains(&"archive boundaries"));
+
+    // The roster catches up from the version the old stream had received.
+    // Until it did, a live push waits instead of closing the connection.
+    assert_eq!(
+        *host.resumed_rosters.lock().unwrap(),
+        [(Some(41), Some("fixture@example.test/captured".to_owned()))]
+    );
+    let annotations = std::sync::atomic::AtomicBool::new(false);
+    assert_eq!(
+        session.roster_sync.route(
+            &session.roster_requested,
+            &annotations,
+            43,
+            "<iq/>".to_owned(),
+            None,
+            |_| panic!("a push must not overtake the missed changes"),
+        ),
+        northstar_roster_core::RosterPushDisposition::Buffered
+    );
 }

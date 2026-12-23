@@ -294,7 +294,7 @@ impl<P: SessionCleanupPorts> SessionCleanupService<P> {
                 (
                     Some(DurableSuspension {
                         session_id,
-                        snapshot,
+                        snapshot: *snapshot,
                         ttl_seconds,
                         endpoints,
                         capacity,

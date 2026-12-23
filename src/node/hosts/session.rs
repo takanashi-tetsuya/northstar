@@ -15,7 +15,7 @@ use northstar_mix_xmpp::MixHandlers;
 use northstar_muc_xmpp::MucHandlers;
 use northstar_pubsub_xmpp::PubSubHandlers;
 use northstar_room_application::muc_service::LocalMucOccupantIdentity;
-use northstar_roster_xmpp::PresenceHandlers;
+use northstar_roster_xmpp::{PresenceHandlers, RosterHandlers};
 use northstar_session_application::sm::{SmBufferLimits, SmSessionPolicy};
 use northstar_session_core::JoinedMucMembership;
 use northstar_session_core::LocalCapsEpoch;
@@ -847,6 +847,14 @@ impl SessionDispatchHost for ServerNode {
 
     async fn dispatch_mix_iq(session: &ClientSession, raw: &str) -> Result<Option<Action>> {
         session.try_mix_iq(raw).await
+    }
+
+    fn resume_roster(
+        session: &mut ClientSession,
+        permit: northstar_roster_core::RosterSyncPermit,
+        received: Option<i64>,
+    ) -> Result<()> {
+        session.roster_resume(permit, received)
     }
 
     fn iq_routes() -> &'static IqRouter<ClientIqRoute<ServerNode>> {

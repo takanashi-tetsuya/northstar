@@ -2879,6 +2879,83 @@ def bosh_to_websocket_sm_resume_conformance() -> None:
         resumed.close()
 
 
+def roster_resume_conformance() -> None:
+    """A resumed stream receives the roster changes it missed, then live ones."""
+
+    device_id = "5f0c6a51-6f5f-4c57-8f0e-0d3a51f6a0b7"
+    seen, missed, live = (f"{name}@{DOMAIN}" for name in ("seen-it", "missed-it", "live-it"))
+
+    def set_contact(client: XmppWebSocket, contact: str, attributes: str = "") -> list[str]:
+        request = f"roster-resume-{contact.split('@')[0]}-{os.urandom(4).hex()}"
+        client.send(
+            f"<iq xmlns='jabber:client' type='set' id='{request}'>"
+            f"<query xmlns='jabber:iq:roster'><item jid='{contact}'{attributes}/></query></iq>"
+        )
+        frames: list[str] = []
+        # The push and the result may arrive in either order.
+        while not (
+            any(f"id='{request}'" in frame for frame in frames)
+            and any(f"jid='{contact}'" in frame for frame in frames)
+        ):
+            frames.append(client.receive(10))
+        reply = next(frame for frame in frames if f"id='{request}'" in frame)
+        check("type='result'" in reply, f"roster set for {contact} failed: {reply}")
+        return frames
+
+    original = XmppWebSocket(
+        ALICE, PASSWORD, "RosterResume", sasl2=True, initial_presence=False, device_id=device_id
+    )
+    resume_id = original.sasl2_resume_id
+    check(resume_id is not None, "WebSocket session with a roster was not resumable")
+    original.send(
+        "<iq xmlns='jabber:client' type='get' id='roster-resume-get'>"
+        "<query xmlns='jabber:iq:roster'/></iq>"
+    )
+    _, frames = original.receive_until("roster-resume-get")
+    frames += set_contact(original, seen)
+    handled = sum(frame.startswith(("<iq", "<message", "<presence")) for frame in frames)
+    original.send(f"<a xmlns='urn:xmpp:sm:3' h='{handled}'/>")
+    original.send("<r xmlns='urn:xmpp:sm:3'/>")
+    original.receive_until("<a ")
+    original.abort()
+    time.sleep(0.25)
+
+    editor = XmppWebSocket(ALICE, PASSWORD, "RosterEditor", initial_presence=False)
+    editor.send(
+        "<iq xmlns='jabber:client' type='get' id='roster-editor-get'>"
+        "<query xmlns='jabber:iq:roster'/></iq>"
+    )
+    editor.receive_until("roster-editor-get")
+    set_contact(editor, missed)
+    resumed = XmppWebSocket(
+        ALICE,
+        PASSWORD,
+        "IgnoredRosterResumeBind",
+        sasl2=True,
+        sasl2_resume=(resume_id, handled),
+        initial_presence=False,
+        device_id=device_id,
+    )
+    try:
+        outcome = resumed.sasl2_resume_outcome or ""
+        if f"jid='{missed}'" not in outcome:
+            _, frames = resumed.receive_until(f"jid='{missed}'")
+            outcome += "".join(frames)
+        check(
+            f"jid='{seen}'" not in outcome and outcome.count(f"jid='{missed}'") == 1,
+            f"the resumed stream did not get exactly the missed roster change: {outcome}",
+        )
+        # The next change used to close a resumed stream.
+        set_contact(editor, live)
+        push, _ = resumed.receive_until(f"jid='{live}'")
+        check("type='set'" in push, f"the resumed stream got no live roster push: {push}")
+        for contact in (seen, missed, live):
+            set_contact(resumed, contact, " subscription='remove'")
+    finally:
+        resumed.close()
+        editor.close()
+
+
 def websocket_sasl2_resume_conformance() -> None:
     original = XmppWebSocket(ALICE, PASSWORD, "Sasl2Web", sasl2=True)
     resume_id = original.sasl2_resume_id
@@ -3078,6 +3155,7 @@ def run() -> None:
         bosh_sasl2_bind_conformance()
         bosh_sm_cross_transport_resume_conformance()
         bosh_to_websocket_sm_resume_conformance()
+        roster_resume_conformance()
         print(
             "integration: STARTTLS/Direct TLS, deferred PLAIN/SCRAM, "
             "SASL2/SCRAM-PLUS/Bind2/FAST over TCP, WebSocket and BOSH, "
@@ -3210,6 +3288,7 @@ def run() -> None:
     bosh_sasl2_bind_conformance()
     bosh_sm_cross_transport_resume_conformance()
     bosh_to_websocket_sm_resume_conformance()
+    roster_resume_conformance()
 
     # The SASL core fixture deliberately disables and re-enables Bob while it
     # verifies dummy-SCRAM and account-state behavior. That security transition

@@ -396,6 +396,7 @@ async fn sm_expiry_captures_directed_only_grants_from_an_unavailable_source() {
         priority: 0,
         blocklist_requested: false,
         roster_requested: false,
+        roster_version: None,
         active_privacy_list: None,
         privacy_requested: false,
         peer_ip: "127.0.0.1".parse().unwrap(),

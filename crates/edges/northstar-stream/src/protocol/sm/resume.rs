@@ -284,6 +284,18 @@ impl<H: SessionHost> ProtocolSession<H> {
         ));
         let roster_requested = Arc::new(std::sync::atomic::AtomicBool::new(claim.roster_requested));
         let roster_sync = Arc::new(northstar_roster_core::RosterSyncGate::default());
+        // The suspended stream saw no roster pushes. The fence therefore
+        // starts closed: live pushes wait until the changes made meanwhile
+        // were queued behind the replay.
+        let roster_resume = if claim.roster_requested {
+            let annotations = std::sync::atomic::AtomicBool::new(false);
+            let permit = roster_sync
+                .begin(&roster_requested, &annotations, false)
+                .map_err(|error| anyhow::anyhow!("a new roster fence cannot open: {error:?}"))?;
+            Some(permit)
+        } else {
+            None
+        };
         let privacy_active = Arc::new(std::sync::RwLock::new(claim.active_privacy_list.clone()));
         let privacy_requested =
             Arc::new(std::sync::atomic::AtomicBool::new(claim.privacy_requested));
@@ -661,6 +673,7 @@ impl<H: SessionHost> ProtocolSession<H> {
                 priority: claim.priority,
                 blocklist_requested: claim.blocklist_requested,
                 roster_requested: claim.roster_requested,
+                roster_version: None,
                 active_privacy_list: claim.active_privacy_list.clone(),
                 privacy_requested: claim.privacy_requested,
                 peer_ip: self.peer_ip,
@@ -1032,6 +1045,12 @@ impl<H: SessionHost> ProtocolSession<H> {
                 .await;
             });
             if let Err(error) = deferred {
+                self.abort_queued_muc_resume(&restored_muc).await;
+                return Err(error);
+            }
+        }
+        if let Some(permit) = roster_resume {
+            if let Err(error) = H::resume_roster(self, permit, claim.roster_version) {
                 self.abort_queued_muc_resume(&restored_muc).await;
                 return Err(error);
             }

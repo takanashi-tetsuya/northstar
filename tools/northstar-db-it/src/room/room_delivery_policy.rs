@@ -329,6 +329,7 @@ async fn suspended_muc_delivery_uses_the_sm_selection_and_room_blocks() {
         priority: 0,
         blocklist_requested: false,
         roster_requested: false,
+        roster_version: None,
         active_privacy_list: Some("sm-list".into()),
         privacy_requested: true,
         peer_ip: "192.0.2.1".parse().unwrap(),

@@ -34,6 +34,9 @@ pub struct SmSessionSnapshot {
     pub priority: i16,
     pub blocklist_requested: bool,
     pub roster_requested: bool,
+    /// The roster version this stream has certainly received, or `None`
+    /// when the last recorded one stays the best known lower bound.
+    pub roster_version: Option<i64>,
     pub active_privacy_list: Option<String>,
     pub privacy_requested: bool,
     pub peer_ip: IpAddr,
@@ -101,6 +104,8 @@ pub struct SmResumeClaim {
     pub priority: i16,
     pub blocklist_requested: bool,
     pub roster_requested: bool,
+    /// The last recorded roster version the suspended stream had received.
+    pub roster_version: Option<i64>,
     pub active_privacy_list: Option<String>,
     pub privacy_requested: bool,
     pub user_agent_id: Option<Uuid>,

@@ -730,6 +730,7 @@ impl From<&crate::sm::SmSessionSnapshot> for SmSessionSnapshot {
             priority: value.priority,
             blocklist_requested: value.blocklist_requested,
             roster_requested: value.roster_requested,
+            roster_version: value.roster_version,
             active_privacy_list: value.active_privacy_list.clone(),
             privacy_requested: value.privacy_requested,
             peer_ip: value.peer_ip,
@@ -752,6 +753,7 @@ impl From<&SmSessionSnapshot> for crate::sm::SmSessionSnapshot {
             priority: value.priority,
             blocklist_requested: value.blocklist_requested,
             roster_requested: value.roster_requested,
+            roster_version: value.roster_version,
             active_privacy_list: value.active_privacy_list.clone(),
             privacy_requested: value.privacy_requested,
             peer_ip: value.peer_ip,
@@ -779,6 +781,7 @@ impl From<crate::sm::SmResumeClaim> for SmResumeClaim {
             priority: value.priority,
             blocklist_requested: value.blocklist_requested,
             roster_requested: value.roster_requested,
+            roster_version: value.roster_version,
             active_privacy_list: value.active_privacy_list,
             privacy_requested: value.privacy_requested,
             user_agent_id: value.user_agent_id,
@@ -853,6 +856,7 @@ fn database_projection(
         priority,
         blocklist_requested,
         roster_requested,
+        roster_version,
         active_privacy_list,
         privacy_requested,
         peer_ip,
@@ -871,6 +875,7 @@ fn database_projection(
         priority: *priority,
         blocklist_requested: *blocklist_requested,
         roster_requested: *roster_requested,
+        roster_version: *roster_version,
         active_privacy_list,
         privacy_requested: *privacy_requested,
         peer_ip: *peer_ip,
@@ -900,6 +905,7 @@ mod sm_owner_tests {
             priority: 7,
             blocklist_requested: true,
             roster_requested: true,
+            roster_version: Some(41),
             active_privacy_list: Some("private-list".to_owned()),
             privacy_requested: true,
             peer_ip: "192.0.2.1".parse().unwrap(),
@@ -951,7 +957,7 @@ mod sm_owner_tests {
             )
             .unwrap();
         let before = observation.snapshot();
-        for field in 0..16 {
+        for field in 0..17 {
             let mut changed = crate::sm::SmSessionSnapshot::from(&snapshot);
             match field {
                 0 => changed.inbound_h += 1,
@@ -969,6 +975,7 @@ mod sm_owner_tests {
                 12 => changed.joined_rooms.clear(),
                 13 => changed.directed_presence.clear(),
                 14 => changed.last_presence = None,
+                15 => changed.roster_version = None,
                 _ => changed.unacked[0].stanza.push_str("changed"),
             }
             assert!(prepared

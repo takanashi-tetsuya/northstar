@@ -114,6 +114,12 @@ pub async fn claim_sm_session_status(
         return Ok(SmClaimStatus::Rejected);
     }
     let unacked = fetch_queue(&mut transaction, session_id).await?;
+    let roster_version: Option<i64> =
+        sqlx::query_scalar("SELECT northstar_sm_claimed_roster_version($1,$2)")
+            .bind(session_id)
+            .bind(claim_token)
+            .fetch_one(&mut *transaction)
+            .await?;
     let memberships = serde_json::from_value(row.try_get::<serde_json::Value, _>("joined_rooms")?)
         .context("invalid durable SM MUC membership JSON")?;
     let directed_presence =
@@ -150,6 +156,7 @@ pub async fn claim_sm_session_status(
         priority: row.try_get("priority")?,
         blocklist_requested: row.try_get("blocklist_requested")?,
         roster_requested: row.try_get("roster_requested")?,
+        roster_version,
         active_privacy_list: row.try_get("active_privacy_list")?,
         privacy_requested: row.try_get("privacy_requested")?,
         user_agent_id: row.try_get("user_agent_id")?,

@@ -203,6 +203,7 @@ async fn resume_credential_receipts_keep_activation_privacy_and_fast_rollback_si
             priority: 0,
             blocklist_requested: false,
             roster_requested: true,
+            roster_version: None,
             active_privacy_list: None,
             privacy_requested: false,
             peer_ip,

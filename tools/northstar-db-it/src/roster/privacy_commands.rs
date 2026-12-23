@@ -885,6 +885,7 @@ async fn default_and_remove_observe_suspended_lease_and_sm_transfer() {
         priority: 0,
         blocklist_requested: false,
         roster_requested: false,
+        roster_version: None,
         active_privacy_list: Some("sm-list".into()),
         privacy_requested: true,
         peer_ip: "192.0.2.57".parse().unwrap(),

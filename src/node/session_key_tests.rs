@@ -171,6 +171,7 @@ fn sm_snapshot(
         priority: 0,
         blocklist_requested: false,
         roster_requested: false,
+        roster_version: None,
         active_privacy_list: None,
         privacy_requested: false,
         peer_ip: std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),

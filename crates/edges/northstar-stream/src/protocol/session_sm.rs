@@ -66,6 +66,7 @@ impl<H: SessionHost> ProtocolSession<H> {
             priority: &self.priority,
             blocklist_requested: &self.blocklist_requested,
             roster_requested: &self.roster_requested,
+            roster_version: received_roster_version(&self.roster_sync, &self.outbound),
             privacy_active: &self.privacy_active,
             privacy_requested: &self.privacy_requested,
             peer_ip: &self.peer_ip,
@@ -79,8 +80,10 @@ impl<H: SessionHost> ProtocolSession<H> {
     pub(super) fn sm_transport_turn(
         &mut self,
     ) -> sm_owner::SmTransportTurn<'_, impl sm_owner::SmOwnerPort + '_> {
-        // Constructing the borrowed view performs no atomic reads or cloning.
-        // Snapshot/accounting sampling remains at its original call sites.
+        // Constructing the borrowed view performs no cloning, and snapshot and
+        // accounting sampling remains at its original call sites. Only the
+        // received roster version is read here: an earlier reading is a lower
+        // one, which is always safe.
         sm_owner::SmTransportTurn {
             sm: &mut self.sm,
             view: sm_owner::SmSnapshotView {
@@ -89,6 +92,7 @@ impl<H: SessionHost> ProtocolSession<H> {
                 priority: &self.priority,
                 blocklist_requested: &self.blocklist_requested,
                 roster_requested: &self.roster_requested,
+                roster_version: received_roster_version(&self.roster_sync, &self.outbound),
                 privacy_active: &self.privacy_active,
                 privacy_requested: &self.privacy_requested,
                 peer_ip: &self.peer_ip,
@@ -150,6 +154,19 @@ impl<H: SessionHost> ProtocolSession<H> {
     }
 }
 
+/// The roster version this stream has certainly taken over. The gate moves
+/// its cursor after it queued a push, so with an empty outbound queue every
+/// push up to the cursor is part of the stream. Otherwise the last recorded
+/// version stays the lower bound: a resumed stream then sees some roster
+/// pushes again but never misses one.
+fn received_roster_version(
+    gate: &northstar_roster_core::RosterSyncGate,
+    outbound: &crate::outbound::OutboundSender,
+) -> Option<i64> {
+    let cursor = gate.cursor()?;
+    outbound.is_drained().then_some(cursor)
+}
+
 pub(crate) fn apply_sm_ownership_resolution_to_unacked(
     stanzas: &mut VecDeque<crate::outbound::SmUnackedStanza>,
     resolution: &northstar_session_application::sm::SmQueueOwnershipResolution,
@@ -165,4 +182,33 @@ pub(crate) fn durable_delivery_managed_by_sm(
     has_durable_delivery: bool,
 ) -> bool {
     sm_enabled && has_durable_delivery && is_counted_stanza(stanza)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::received_roster_version;
+    use crate::outbound::OutboundSender;
+    use northstar_roster_core::{RosterFlushBatch, RosterSyncGate};
+    use std::sync::atomic::AtomicBool;
+
+    #[test]
+    fn only_a_taken_roster_push_counts_as_received() {
+        let (inner, mut transport) = tokio::sync::mpsc::channel(4);
+        let outbound = OutboundSender::new(inner);
+        let gate = RosterSyncGate::default();
+        let (requested, annotations) = (AtomicBool::new(false), AtomicBool::new(false));
+        assert_eq!(received_roster_version(&gate, &outbound), None);
+
+        let sync = gate.begin(&requested, &annotations, false).unwrap();
+        assert_eq!(received_roster_version(&gate, &outbound), None);
+        assert_eq!(gate.start_flush(sync, 7), RosterFlushBatch::Complete);
+        assert_eq!(received_roster_version(&gate, &outbound), Some(7));
+
+        gate.route(&requested, &annotations, 8, "<iq/>".into(), None, |push| {
+            outbound.try_send(push).is_ok()
+        });
+        assert_eq!(received_roster_version(&gate, &outbound), None);
+        transport.try_recv().unwrap();
+        assert_eq!(received_roster_version(&gate, &outbound), Some(8));
+    }
 }

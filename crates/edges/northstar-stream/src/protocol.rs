@@ -737,7 +737,7 @@ impl<H: SessionHost> ProtocolSession<H> {
             let snapshot = self.take_sm_snapshot();
             crate::session_cleanup::SessionSmCleanup::Suspend {
                 session_id: sm_session_id.expect("resumable session has an SM id"),
-                snapshot,
+                snapshot: Box::new(snapshot),
                 ttl_seconds: self.sm.resume_timeout_seconds.max(1),
                 capacity: self
                     .sm

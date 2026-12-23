@@ -760,6 +760,7 @@ async fn offline_retention_and_admin_clear_respect_sm_and_bosh_owners() {
         priority: 0,
         blocklist_requested: false,
         roster_requested: false,
+        roster_version: None,
         active_privacy_list: None,
         privacy_requested: false,
         peer_ip: "192.0.2.80".parse().unwrap(),

@@ -97,6 +97,7 @@ impl SmMetadata {
             priority: &self.priority,
             blocklist_requested: &self.blocklist,
             roster_requested: &self.roster,
+            roster_version: None,
             privacy_active: &self.privacy,
             privacy_requested: &self.privacy_requested,
             peer_ip: self

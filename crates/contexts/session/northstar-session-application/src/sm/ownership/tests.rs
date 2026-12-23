@@ -28,6 +28,7 @@ fn prepared_checkpoint_rejects_each_changed_projection_and_retired_turn() {
         priority: -3,
         blocklist_requested: true,
         roster_requested: true,
+        roster_version: None,
         active_privacy_list: Some("friends".into()),
         privacy_requested: true,
         peer_ip: "192.0.2.1".parse().unwrap(),

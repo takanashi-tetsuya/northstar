@@ -334,6 +334,12 @@ impl OutboundSender {
         self.backpressure_disconnect.clone()
     }
 
+    /// Whether the transport has taken every accepted stanza. A send that
+    /// still waits for room, or a closed transport, counts as not taken.
+    pub fn is_drained(&self) -> bool {
+        self.inner.is_drained()
+    }
+
     pub fn disconnect_backpressured_transport(&self) {
         self.backpressure_disconnect.cancel();
     }
@@ -622,6 +628,13 @@ impl OrderedOutboundSink<OutboundItem> for TokioOutboundSink {
 }
 
 impl VolatilePolicySink for TokioOutboundSink {
+    fn is_drained(&self) -> bool {
+        // A dropped receiver discards its queue and returns the room, so the
+        // capacity is read first: it only counts while the queue is open.
+        let empty = self.inner.capacity() == self.inner.max_capacity();
+        empty && !self.inner.is_closed()
+    }
+
     fn enqueue_with_policy<'a>(
         &'a self,
         item: OutboundItem,
@@ -691,6 +704,21 @@ fn map_try_send_error(
 mod tests {
     use super::*;
     use uuid::Uuid;
+
+    #[test]
+    fn a_queue_is_drained_only_while_the_transport_took_everything() {
+        let (inner, mut transport) = mpsc::channel(2);
+        let sender = OutboundSender::new(inner);
+        assert!(sender.is_drained());
+        sender.try_send("<presence/>".to_owned()).unwrap();
+        assert!(!sender.is_drained());
+        transport.try_recv().unwrap();
+        assert!(sender.is_drained());
+        // A lost transport drops its queue without taking the stanzas.
+        sender.try_send("<presence/>".to_owned()).unwrap();
+        drop(transport);
+        assert!(!sender.is_drained());
+    }
 
     #[test]
     fn recovers_only_the_recipient_authoritative_identity() {

@@ -22,7 +22,7 @@ pub const CLEANUP_STEP_BUDGET: Duration = Duration::from_secs(2);
 pub enum SessionSmCleanup {
     Suspend {
         session_id: Uuid,
-        snapshot: northstar_session_application::sm::SmSessionSnapshot,
+        snapshot: Box<northstar_session_application::sm::SmSessionSnapshot>,
         ttl_seconds: u64,
         capacity: northstar_session_application::sm_capacity::SmCapacityLease,
     },

@@ -523,6 +523,9 @@ and Docker artifacts and their provenance. They do not repeat source CI.
   which binds abuse report and appeal creation to the reporter's REST bearer,
   drops the two old signatures and makes two report row locks private;
   reconcile exact grants right after it and upgrade every node together.
+- [ ] Apply [migration `0254`](../migrations/0254_sm_roster_version.sql),
+  which records the roster version of resumable streams; reconcile exact
+  grants right after it. Nodes can be upgraded one by one.
 - [ ] Apply [migration `0253`](../migrations/0253_presence_liveness.sql),
   which adds the bounded session lease liveness read; reconcile exact grants
   right after it. Nodes can be upgraded one by one.

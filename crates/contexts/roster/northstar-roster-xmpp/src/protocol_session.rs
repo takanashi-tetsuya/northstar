@@ -469,6 +469,9 @@ pub trait RosterHandlers {
     ) -> Result<Action>;
 
     async fn roster_set(&self, id: &str, iq: Node<'_, '_>, query: Node<'_, '_>) -> Result<Action>;
+
+    /// Queues the roster changes a resumed stream missed since `received`.
+    fn roster_resume(&mut self, permit: RosterSyncPermit, received: Option<i64>) -> Result<()>;
 }
 
 impl<H: SessionHost + RosterSessionHost> RosterHandlers for ProtocolSession<H> {
@@ -504,6 +507,15 @@ impl<H: SessionHost + RosterSessionHost> RosterHandlers for ProtocolSession<H> {
         crate::roster::roster_set(self, id, iq, query)
             .await
             .map(Action::Send)
+    }
+
+    fn roster_resume(&mut self, permit: RosterSyncPermit, received: Option<i64>) -> Result<()> {
+        let target = self.full_jid.clone().unwrap_or_default();
+        let drain = prepare_roster_sync(self, permit, target)?;
+        let requested_version = permit.requested_version(received);
+        self.defer_after_transport("resumed-roster-sync", async move {
+            drain.resume_roster_sync(permit, requested_version).await;
+        })
     }
 }
 

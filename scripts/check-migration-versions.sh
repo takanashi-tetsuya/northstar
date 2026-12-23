@@ -4339,6 +4339,32 @@ if [ "$(grep -c '^CREATE FUNCTION ' "$presence_liveness_migration")" -ne 1 ] \
 fi
 echo "migration 0253 bounds the session lease liveness read"
 
+# Migration 0254 records which roster version a resumable stream had
+# received. It adds one ungranted column and two exact-stream capabilities.
+sm_roster_version_migration="migrations/0254_sm_roster_version.sql"
+for required_fragment in \
+    'ADD COLUMN roster_version BIGINT' \
+    'CONSTRAINT sm_resume_sessions_roster_version_range CHECK (roster_version >= 0);' \
+    'AND stream.connection_id = requested_connection' \
+    'AND stream.claim_token IS NULL' \
+    'AND stream.claim_token = requested_claim;' \
+    "'ALTER FUNCTION %I.%s SECURITY DEFINER SET search_path TO pg_catalog, %I, pg_temp'" \
+    "'REVOKE ALL ON FUNCTION %I.%s FROM PUBLIC'"
+do
+    if ! grep -Fq -- "$required_fragment" "$sm_roster_version_migration"; then
+        echo "migration 0254 is missing: $required_fragment" >&2
+        exit 1
+    fi
+done
+if [ "$(grep -c '^CREATE FUNCTION ' "$sm_roster_version_migration")" -ne 2 ] \
+    || [ "$(grep -c '^ALTER TABLE ' "$sm_roster_version_migration")" -ne 1 ] \
+    || grep -q '^CREATE TABLE \|^CREATE OR REPLACE \|^DROP ' "$sm_roster_version_migration" \
+    || grep -Eiq '^[[:space:]]*GRANT\b' "$sm_roster_version_migration"; then
+    echo "migration 0254 must only add the stream roster version" >&2
+    exit 1
+fi
+echo "migration 0254 records the roster version of a resumable stream"
+
 # Versions 0001-0013 form the published 0.1.0 baseline that predates the 0.2.0
 # development line. They are immutable: SQLx will reject changed content in an
 # existing database, and this repository-side manifest catches the same mistake

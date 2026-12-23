@@ -845,6 +845,18 @@ mod host_ports {
         {
             Ok(None)
         }
+        fn resume_roster(
+            session: &mut ProtocolSession<Self>,
+            permit: northstar_roster_core::RosterSyncPermit,
+            received: Option<i64>,
+        ) -> Result<()>
+        where
+            Self: SessionHost,
+        {
+            let mut resumed = session.host.resumed_rosters.lock().unwrap();
+            resumed.push((permit.requested_version(received), session.full_jid.clone()));
+            Ok(())
+        }
         #[allow(clippy::too_many_arguments)]
         fn iq_routes() -> &'static IqRouter<ClientIqRoute<Self>>
         where
@@ -1025,6 +1037,7 @@ pub(super) struct TestHost {
     replay_service: northstar_session_application::replay::ReplayService<UnusedRepository>,
     governor: Arc<northstar_session_application::sm_capacity::SmMemoryGovernor>,
     pub(super) messages: Mutex<Vec<(String, String, Uuid)>>,
+    pub(super) resumed_rosters: Mutex<Vec<(Option<i64>, Option<String>)>>,
     pub(super) frames: Mutex<Vec<crate::frame_execution::FrameExecution>>,
     pub(super) caps: northstar_protocol_runtime::caps::CapsResourceIndex,
     caps_gates: northstar_protocol_runtime::caps::FederatedCapsGateIndex,
@@ -1086,6 +1099,7 @@ impl TestHost {
             workers: northstar_runtime::workers::WorkerRegistry::new(),
             counter: AtomicU64::new(0),
             messages: Mutex::new(Vec::new()),
+            resumed_rosters: Mutex::new(Vec::new()),
             frames: Mutex::new(Vec::new()),
             caps: northstar_protocol_runtime::caps::CapsResourceIndex::new(),
             caps_gates: northstar_protocol_runtime::caps::FederatedCapsGateIndex::new(),

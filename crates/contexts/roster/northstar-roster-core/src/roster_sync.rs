@@ -139,6 +139,13 @@ impl RosterSyncGate {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
+    /// The roster version up to which every push was handed to the
+    /// resource's outbound queue, or `None` before the first completed
+    /// synchronization.
+    pub fn cursor(&self) -> Option<i64> {
+        self.lock().cursor.map(|cursor| cursor.0)
+    }
+
     pub fn set_repair_scheduler(
         &self,
         permit: RosterSyncPermit,

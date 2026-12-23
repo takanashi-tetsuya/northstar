@@ -197,6 +197,7 @@ impl super::SmRepository for ResumeRepository {
                 priority: 0,
                 blocklist_requested: false,
                 roster_requested: false,
+                roster_version: None,
                 active_privacy_list: None,
                 privacy_requested: false,
                 user_agent_id: Some(self.device),

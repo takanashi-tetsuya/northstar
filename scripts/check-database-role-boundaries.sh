@@ -788,6 +788,11 @@ done
 # Migration 0253: the session lease liveness read is runtime.
 require_manifest_workload northstar_session_leases_alive runtime \
   "the session liveness read must stay in the runtime allowlist"
+# Migration 0254: the roster version of a resumable stream is runtime.
+for capability in northstar_sm_record_roster_version northstar_sm_claimed_roster_version; do
+  require_manifest_workload "$capability" runtime \
+    "the stream roster version must stay in the runtime allowlist: $capability"
+done
 # Migration 0246: the report row barriers only the legal hold capabilities
 # call are private; report and appeal filing stays runtime but bearer-bound.
 for capability in northstar_abuse_report_evidence_lock_record northstar_abuse_report_key_share; do

@@ -1,10 +1,10 @@
 use crate::roster::{roster_change_item_element, roster_push_xml};
 use crate::{PostAcceptFailureTelemetry, RosterJournalReader, RosterSessionHost, SessionIdentity};
 use anyhow::Result;
-use northstar_roster_application::SystemRosterEvents;
+use northstar_roster_application::{RosterGetCommand, SystemRosterEvents};
 use northstar_roster_core::{
-    RosterActor, RosterEventSource as _, RosterFlushBatch, RosterGap, RosterReadSnapshot,
-    RosterSyncGate, RosterSyncPermit,
+    RosterActor, RosterAuthorization, RosterEventSource as _, RosterFlushBatch, RosterGap,
+    RosterReadSnapshot, RosterSyncGate, RosterSyncPermit,
 };
 use northstar_stream::outbound::OutboundSender;
 use northstar_stream::protocol::{ProtocolSession, SessionHost};
@@ -61,7 +61,62 @@ pub(super) fn prepare_roster_sync<H: SessionHost + RosterSessionHost>(
     Ok(drain)
 }
 
+/// The pushes that bring a resumed stream up to `snapshot`: the changes since
+/// the version it had received or, when the journal cannot prove them, every
+/// current item. A client applies a push of an item it already has without
+/// effect.
+fn resumed_roster_pushes(actor: &RosterActor, snapshot: RosterReadSnapshot) -> Vec<String> {
+    snapshot
+        .changes
+        .unwrap_or(snapshot.items)
+        .into_iter()
+        .map(|change| {
+            let item = roster_change_item_element(&change, None);
+            roster_push_xml(
+                actor.bare_jid(),
+                &actor.full_jid,
+                change.version,
+                item,
+                SystemRosterEvents.new_protocol_id(),
+            )
+        })
+        .collect()
+}
+
 impl<H: SessionHost + RosterSessionHost> RosterSyncDrain<H> {
+    /// Completes the synchronization a resumed stream opened: reads what
+    /// changed since `requested_version` and flushes it before live pushes.
+    pub(super) async fn resume_roster_sync(
+        &self,
+        permit: RosterSyncPermit,
+        requested_version: Option<i64>,
+    ) {
+        let (Some(gate), Some(host)) = (self.gate.upgrade(), self.host.upgrade()) else {
+            return;
+        };
+        let read = host
+            .roster_service()
+            .execute_roster_get(RosterGetCommand {
+                owner_id: self.actor.account_id,
+                expected_auth_generation: self.actor.auth_generation,
+                requested_version,
+                annotations_requested: false,
+            })
+            .await;
+        match read {
+            Ok(RosterAuthorization::Authorized(snapshot)) => {
+                let version = snapshot.version;
+                let pushes = resumed_roster_pushes(&self.actor, snapshot);
+                self.flush_roster_sync(permit, version, pushes).await;
+            }
+            Ok(RosterAuthorization::Unauthorized) => self.resync(&gate, permit),
+            Err(error) => {
+                tracing::warn!(?error, "could not read the roster of a resumed stream");
+                self.resync(&gate, permit);
+            }
+        }
+    }
+
     pub(super) async fn flush_roster_sync(
         &self,
         permit: RosterSyncPermit,
@@ -185,5 +240,88 @@ impl<H: SessionHost + RosterSessionHost> RosterSyncDrain<H> {
             self.failure_telemetry.record_failure();
             tracing::warn!(target = %self.actor.full_jid, "roster synchronization could not prove or deliver an ordered delta; forcing a full resync");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::resumed_roster_pushes;
+    use northstar_roster_core::{RosterActor, RosterChange, RosterReadSnapshot};
+    use std::collections::HashMap;
+    use uuid::Uuid;
+
+    fn change(version: i64, contact: &str, removed: bool) -> RosterChange {
+        RosterChange {
+            version,
+            contact_jid: contact.to_owned(),
+            display_name: None,
+            subscription: (!removed).then(|| "both".to_owned()),
+            ask: None,
+            groups: vec![],
+            approved: false,
+            removed,
+            owner_authority: None,
+        }
+    }
+
+    fn pushed(snapshot: RosterReadSnapshot) -> Vec<(String, String, String)> {
+        let actor = RosterActor {
+            account_id: Uuid::from_u128(1),
+            auth_generation: 1,
+            connection_id: Uuid::from_u128(2),
+            full_jid: "alice@example.test/phone".to_owned(),
+        };
+        resumed_roster_pushes(&actor, snapshot)
+            .iter()
+            .map(|stanza| {
+                let document = roxmltree::Document::parse(stanza).unwrap();
+                let iq = document.root_element();
+                assert_eq!(iq.attribute("type"), Some("set"));
+                assert_eq!(iq.attribute("to"), Some("alice@example.test/phone"));
+                let query = iq.first_element_child().unwrap();
+                let item = query.first_element_child().unwrap();
+                let value = |name| item.attribute(name).unwrap_or_default().to_owned();
+                let version = query.attribute("ver").unwrap().to_owned();
+                (version, value("jid"), value("subscription"))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_resumed_stream_gets_the_changes_it_missed() {
+        let entry = |version: &str, contact: &str, subscription: &str| {
+            (version.into(), contact.into(), subscription.into())
+        };
+        let items = vec![change(9, "bob@example.test", false)];
+        let missed = RosterReadSnapshot {
+            version: 11,
+            items: items.clone(),
+            changes: Some(vec![
+                change(10, "carol@example.test", true),
+                change(11, "bob@example.test", false),
+            ]),
+            mix_participants: HashMap::new(),
+        };
+        assert_eq!(
+            pushed(missed),
+            [
+                entry("10", "carol@example.test", "remove"),
+                entry("11", "bob@example.test", "both"),
+            ]
+        );
+        let unchanged = RosterReadSnapshot {
+            version: 11,
+            items: items.clone(),
+            changes: Some(vec![]),
+            mix_participants: HashMap::new(),
+        };
+        assert!(pushed(unchanged).is_empty());
+        let unknown = RosterReadSnapshot {
+            version: 11,
+            items,
+            changes: None,
+            mix_participants: HashMap::new(),
+        };
+        assert_eq!(pushed(unknown), [entry("9", "bob@example.test", "both")]);
     }
 }

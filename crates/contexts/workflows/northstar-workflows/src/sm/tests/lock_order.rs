@@ -46,6 +46,7 @@ fn plain_snapshot() -> SmSessionSnapshot {
         priority: 0,
         blocklist_requested: false,
         roster_requested: false,
+        roster_version: None,
         active_privacy_list: None,
         privacy_requested: false,
         peer_ip: "192.0.2.44".parse().unwrap(),

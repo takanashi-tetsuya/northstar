@@ -5,6 +5,9 @@ pub(super) type FinalOutboundPolicy<'a> = Pin<Box<dyn Future<Output = bool> + Se
 pub(super) type FinalOutboundAdmission<'a> = Box<dyn FnOnce() -> bool + Send + 'a>;
 
 pub(super) trait VolatilePolicySink: OrderedOutboundSink<OutboundItem> {
+    /// Whether the transport has taken every accepted stanza.
+    fn is_drained(&self) -> bool;
+
     fn enqueue_with_policy<'a>(
         &'a self,
         item: OutboundItem,

@@ -244,6 +244,7 @@ mod tests {
             priority: 0,
             blocklist_requested: false,
             roster_requested: false,
+            roster_version: None,
             active_privacy_list: Some("allow".to_owned()),
             privacy_requested: true,
             peer_ip: "192.0.2.44".parse().unwrap(),

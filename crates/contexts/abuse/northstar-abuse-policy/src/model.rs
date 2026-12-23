@@ -10,6 +10,8 @@ pub const POW_BODY_DIGEST_BYTES: usize = 32;
 pub const POW_INTENT_PATH_MAX_BYTES: usize = 512;
 
 pub const MAX_PENALTY_LEVEL: u32 = 10;
+/// Failed logins a primary actor may make in one window.
+pub const LOGIN_FREE_BURST: usize = 5;
 pub const MAX_ACTIVE_POW_CHALLENGES_GLOBAL: usize = 50_000;
 pub const MAX_ACTIVE_POW_CHALLENGES_PER_ACTOR: usize = 8;
 pub const MAX_ACTIVE_POW_CHALLENGES_PER_IP: usize = 256;
@@ -72,6 +74,109 @@ impl std::fmt::Display for AbuseAction {
     }
 }
 
+/// How the events of a signal that several unrelated parties feed count against the burst of a primary actor. A
+/// shared signal carries no penalty and no waiting time of its own.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SharedSignal {
+    events_per_count: usize,
+    max_count: usize,
+}
+
+impl SharedSignal {
+    /// A source address next to an authenticated account.
+    pub const ADDRESS: Self = Self {
+        events_per_count: 20,
+        max_count: usize::MAX,
+    };
+    /// A source address of failed logins: 20 failures in one window, over all accounts, use the burst up.
+    pub const LOGIN_ADDRESS: Self = Self {
+        events_per_count: 4,
+        max_count: usize::MAX,
+    };
+    /// The target account of failed logins: 50 failures in one window, over all sources, use the burst up. The
+    /// count stops below the first step that waits.
+    pub const LOGIN_ACCOUNT: Self = Self {
+        events_per_count: 10,
+        max_count: LOGIN_FREE_BURST + 2,
+    };
+
+    pub const fn count(self, events: usize) -> usize {
+        let count = events / self.events_per_count;
+        if count > self.max_count {
+            self.max_count
+        } else {
+            count
+        }
+    }
+}
+
+/// The actors of one login attempt.
+///
+/// The budget belongs to the pair of source address and account, so a stranger who keeps failing against an account
+/// uses up their own budget and not the owner's. The address and the account alone are shared signals against one
+/// source that tries many accounts and many sources that try one account.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct LoginActors {
+    address: String,
+    target: Option<LoginTarget>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct LoginTarget {
+    source: String,
+    account: String,
+    known: String,
+}
+
+impl LoginActors {
+    /// `address` is the anti-abuse form of the client address and `account_digest` the digest of the normalized
+    /// account name.
+    pub fn new(address: &str, account_digest: &str) -> Self {
+        Self {
+            address: format!("ip:{address}"),
+            target: Some(LoginTarget {
+                source: format!("login-source:{address}:{account_digest}"),
+                account: format!("login-account:{account_digest}"),
+                known: format!("login-known:{address}:{account_digest}"),
+            }),
+        }
+    }
+
+    /// An attempt that names no usable account.
+    pub fn address_only(address: &str) -> Self {
+        Self {
+            address: format!("ip:{address}"),
+            target: None,
+        }
+    }
+
+    /// Every actor: the address, the pair and the account.
+    pub fn all(&self) -> Vec<String> {
+        match &self.target {
+            Some(target) => vec![
+                self.address.clone(),
+                target.source.clone(),
+                target.account.clone(),
+            ],
+            None => vec![self.address.clone()],
+        }
+    }
+
+    /// The primary actor alone.
+    pub fn primary(&self) -> Vec<String> {
+        vec![self
+            .target
+            .as_ref()
+            .map_or(&self.address, |target| &target.source)
+            .clone()]
+    }
+
+    /// The mark that this address has logged in to this account before.
+    pub fn known_mark(&self) -> Option<&str> {
+        self.target.as_ref().map(|target| target.known.as_str())
+    }
+}
+
 /// Strongly-typed actor dimension representing pseudonymized identity components.
 ///
 /// Raw IP addresses, account passwords, and unpseudonymized personal identifiers
@@ -84,7 +189,9 @@ pub enum ActorDimension {
     Account(String),
     /// Behavioral clustering dimension (persists across distinct action families)
     Behavior(String),
-    /// Login-specific target account tag
+    /// One network source trying one account: the primary actor of a login
+    LoginSource(String),
+    /// Login-specific target account tag, over every source
     LoginAccount(String),
     /// Custom dimension with an explicit prefix
     Custom { prefix: String, tag: String },
@@ -99,6 +206,8 @@ impl ActorDimension {
             Self::Account(user.to_owned())
         } else if let Some(behavior) = actor_str.strip_prefix("behavior:") {
             Self::Behavior(behavior.to_owned())
+        } else if let Some(source) = actor_str.strip_prefix("login-source:") {
+            Self::LoginSource(source.to_owned())
         } else if let Some(login) = actor_str.strip_prefix("login-account:") {
             Self::LoginAccount(login.to_owned())
         } else if let Some((prefix, tag)) = actor_str.split_once(':') {
@@ -117,6 +226,7 @@ impl ActorDimension {
             Self::Ip(tag) => format!("ip:{tag}"),
             Self::Account(tag) => format!("user:{tag}"),
             Self::Behavior(tag) => format!("behavior:{tag}"),
+            Self::LoginSource(tag) => format!("login-source:{tag}"),
             Self::LoginAccount(tag) => format!("login-account:{tag}"),
             Self::Custom { prefix, tag } => format!("{prefix}:{tag}"),
         }
@@ -130,14 +240,24 @@ impl ActorDimension {
         matches!(self, Self::Behavior(_))
     }
 
-    /// Whether this actor represents a shared IP address for multi-actor actions.
+    /// How this actor counts when several unrelated parties feed it, or `None` for a primary actor.
     ///
-    /// Registration actions treat the source IP as primary. Authenticated multi-actor
-    /// actions (e.g. messaging with account + IP + behavior) treat the IP as a shared
-    /// carrier-grade NAT signal that receives high-threshold burst protection without
-    /// exhausting NAT peers.
-    pub fn is_shared_ip(&self, action: AbuseAction, total_actors_count: usize) -> bool {
-        action != AbuseAction::Registration && total_actors_count > 1 && self.is_ip()
+    /// Registration treats the source address as primary. Every action that names other actors as well treats it
+    /// as a shared carrier-grade NAT signal with a higher threshold, so NAT peers do not exhaust each other. The
+    /// target account of a login is fed by anyone who knows its name: it may ask for proof of work, but it never
+    /// makes its owner wait.
+    pub fn shared_signal(
+        &self,
+        action: AbuseAction,
+        total_actors_count: usize,
+    ) -> Option<SharedSignal> {
+        match self {
+            Self::Ip(_) if action == AbuseAction::Registration || total_actors_count <= 1 => None,
+            Self::Ip(_) if action == AbuseAction::Login => Some(SharedSignal::LOGIN_ADDRESS),
+            Self::Ip(_) => Some(SharedSignal::ADDRESS),
+            Self::LoginAccount(_) => Some(SharedSignal::LOGIN_ACCOUNT),
+            _ => None,
+        }
     }
 
     /// Canonical state key for this actor dimension and action.
@@ -173,6 +293,13 @@ pub struct WorkRequirement {
     pub cooldown_seconds: u64,
     pub approximate_max_device_seconds: u64,
     pub notice: String,
+}
+
+impl WorkRequirement {
+    /// Whether the actor must prove work or wait before its next attempt.
+    pub fn is_pending(&self) -> bool {
+        self.work_factor > 1 || self.retry_after_seconds > 0
+    }
 }
 
 /// Errors occurring during PoW intent creation or validation. The display text
@@ -644,14 +771,21 @@ mod tests {
     }
 
     #[test]
-    fn actor_dimension_parsing_and_shared_ip_classification() {
+    fn actor_dimension_parsing_and_shared_signal_classification() {
         let ip = ActorDimension::parse("ip:198.51.100.1");
         assert!(ip.is_ip());
         assert!(!ip.is_behavior());
         assert_eq!(ip.to_prefixed_string(), "ip:198.51.100.1");
-        assert!(ip.is_shared_ip(AbuseAction::Message, 3));
-        assert!(!ip.is_shared_ip(AbuseAction::Registration, 3));
-        assert!(!ip.is_shared_ip(AbuseAction::Message, 1));
+        assert_eq!(
+            ip.shared_signal(AbuseAction::Message, 3),
+            Some(SharedSignal::ADDRESS)
+        );
+        assert_eq!(
+            ip.shared_signal(AbuseAction::Login, 3),
+            Some(SharedSignal::LOGIN_ADDRESS)
+        );
+        assert_eq!(ip.shared_signal(AbuseAction::Registration, 3), None);
+        assert_eq!(ip.shared_signal(AbuseAction::Message, 1), None);
 
         let user = ActorDimension::parse("user:00000000-0000-0000-0000-000000000001");
         assert!(!user.is_ip());
@@ -670,6 +804,49 @@ mod tests {
             behavior.canonical_state_key(AbuseAction::Login),
             "behavior:session-cluster-1"
         );
+    }
+
+    #[test]
+    fn a_login_is_charged_to_the_pair_of_address_and_account() {
+        let actors = LoginActors::new("198.51.100.1", "digest");
+        assert_eq!(
+            actors.all(),
+            [
+                "ip:198.51.100.1",
+                "login-source:198.51.100.1:digest",
+                "login-account:digest"
+            ]
+        );
+        assert_eq!(actors.primary(), ["login-source:198.51.100.1:digest"]);
+        assert_eq!(actors.known_mark(), Some("login-known:198.51.100.1:digest"));
+        let shared =
+            |actor: &str| ActorDimension::parse(actor).shared_signal(AbuseAction::Login, 3);
+        assert_eq!(shared(&actors.primary()[0]), None);
+        assert_eq!(
+            shared("login-account:digest"),
+            Some(SharedSignal::LOGIN_ACCOUNT)
+        );
+
+        let unnamed = LoginActors::address_only("198.51.100.1");
+        assert_eq!(unnamed.all(), ["ip:198.51.100.1"]);
+        assert_eq!(unnamed.primary(), unnamed.all());
+        assert_eq!(unnamed.known_mark(), None);
+    }
+
+    #[test]
+    fn a_shared_account_signal_stops_below_the_first_waiting_step() {
+        assert_eq!(SharedSignal::LOGIN_ACCOUNT.count(49), 4);
+        assert_eq!(SharedSignal::LOGIN_ACCOUNT.count(50), LOGIN_FREE_BURST);
+        let step = crate::escalation::step_from_events(
+            SharedSignal::LOGIN_ACCOUNT.count(4_096),
+            LOGIN_FREE_BURST,
+        );
+        assert_eq!(
+            crate::escalation::hard_wait_seconds(AbuseAction::Login, step, 0),
+            0
+        );
+        assert_eq!(SharedSignal::LOGIN_ADDRESS.count(20), LOGIN_FREE_BURST);
+        assert_eq!(SharedSignal::ADDRESS.count(4_096), 204);
     }
 
     #[test]

@@ -187,10 +187,22 @@ pub async fn login<R: HttpRepositories>(
             intent: &pow_intent,
         })
         .await?;
+    let refused = |reason| {
+        northstar_auth_application::login_log::RefusedLogin {
+            address: peer_ip,
+            username: Some(&request.value.username),
+            mechanism: "HTTP",
+            reason,
+        }
+        .log();
+    };
     match outcome {
         Outcome::Committed(response) => {
             let status = StatusCode::from_u16(response.status)
                 .map_err(|error| AppError::Internal(error.into()))?;
+            if status == StatusCode::UNAUTHORIZED {
+                refused("not-authorized");
+            }
             let mut result = Response::builder().status(status);
             for (name, value) in response.headers {
                 result = result.header(name, value);
@@ -200,8 +212,12 @@ pub async fn login<R: HttpRepositories>(
                 .map_err(|error| AppError::Internal(error.into()))
         }
         Outcome::Replay(response) => idempotency_replay_response(response),
-        Outcome::Unauthorized => Err(AppError::Unauthorized),
+        Outcome::Unauthorized => {
+            refused("not-authorized");
+            Err(AppError::Unauthorized)
+        }
         Outcome::AbuseDenied(error) => {
+            refused("rate-limited");
             context.abuse_denied();
             Err(rate_limited(error))
         }

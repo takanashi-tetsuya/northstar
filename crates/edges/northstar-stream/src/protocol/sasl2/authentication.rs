@@ -3,7 +3,7 @@
 use super::*;
 use crate::protocol::legacy_auth::SaslProfile;
 use crate::protocol::SessionHost;
-use northstar_abuse_application::login::LoginAdmission;
+use northstar_abuse_application::login::{LoginAdmission, LoginCredential};
 use northstar_auth_application::attempt_disposition::AttemptDisposition;
 
 pub(crate) fn authentication_feature_xml<H: SessionHost>(session: &ProtocolSession<H>) -> String {
@@ -122,9 +122,16 @@ impl<H: SessionHost> ProtocolSession<H> {
             return Ok(Action::Send(failure_xml("not-authorized", None)));
         };
         let stream_identity_mismatch = authcid != stream_username;
-        match self.admit_sasl_login(&authcid).await {
+        match self
+            .admit_sasl_login(&authcid, LoginCredential::Token)
+            .await
+        {
             Ok(LoginAdmission::Limited) => {
-                return Ok(self.sasl_rate_limit_failure(SaslProfile::Sasl2))
+                return Ok(self.sasl_rate_limit_failure(
+                    SaslProfile::Sasl2,
+                    &request.mechanism,
+                    Some(&authcid),
+                ))
             }
             Ok(LoginAdmission::Admitted) => {}
             Err(error) => {
@@ -222,6 +229,7 @@ impl<H: SessionHost> ProtocolSession<H> {
                 return Ok(Action::Send(failure_xml("temporary-auth-failure", None)));
             }
         };
+        self.remember_login_source(&authcid).await;
         request.initial_response = None;
         self.sasl2_state = Some(Sasl2Context {
             request,
@@ -248,20 +256,34 @@ impl<H: SessionHost> ProtocolSession<H> {
         disposition: AttemptDisposition,
     ) -> Action {
         if disposition.charges_login_failure() {
-            if let Err(error) = self.record_sasl_failure(Some(authcid)).await {
-                return self.authentication_backend_failure(
-                    SaslProfile::Sasl2,
-                    mechanism,
-                    authcid,
-                    "record invalid FAST login",
-                    &error,
-                );
+            match self
+                .record_sasl_failure(Some(authcid), LoginCredential::Token)
+                .await
+            {
+                Ok(LoginAdmission::Admitted) => {}
+                Ok(LoginAdmission::Limited) => {
+                    return self.sasl_rate_limit_failure(
+                        SaslProfile::Sasl2,
+                        mechanism,
+                        Some(authcid),
+                    );
+                }
+                Err(error) => {
+                    return self.authentication_backend_failure(
+                        SaslProfile::Sasl2,
+                        mechanism,
+                        authcid,
+                        "record invalid FAST login",
+                        &error,
+                    );
+                }
             }
         }
         let condition = match disposition {
             AttemptDisposition::CredentialsExpired => "credentials-expired",
             _ => "not-authorized",
         };
+        self.log_refused_login(mechanism, Some(authcid), condition);
         Action::Send(failure_xml(condition, None))
     }
 }

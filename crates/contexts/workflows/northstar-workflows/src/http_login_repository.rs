@@ -385,7 +385,10 @@ impl Drop for LoginSessionResponse {
 
 impl HttpLoginRepository for PostgresHttpLoginRepository {
     async fn record_invalid_login(&self, actors: &[String]) -> Result<()> {
-        self.abuse.record_failure(AbuseAction::Login, actors).await
+        self.abuse
+            .record_failure(AbuseAction::Login, actors)
+            .await
+            .map(drop)
     }
 
     async fn login(&self, request: HttpLoginRequest<'_>) -> Result<HttpLoginOutcome> {

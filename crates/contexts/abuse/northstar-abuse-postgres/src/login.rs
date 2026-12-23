@@ -4,7 +4,7 @@ use anyhow::Result;
 use northstar_abuse_application::guard::AbuseGuard;
 use northstar_abuse_application::login::{PasskeyLoginAbuseRepository, SaslLoginAbuseRepository};
 use northstar_abuse_policy::{AbuseAction, GuardError, PowIntent, PowProof, WorkRequirement};
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 pub struct PostgresSaslLoginAbuseRepository {
     guard: Arc<AbuseGuard>,
@@ -23,8 +23,18 @@ impl SaslLoginAbuseRepository for PostgresSaslLoginAbuseRepository {
             .await
     }
 
-    async fn record_failure(&self, actors: &[String]) -> Result<()> {
+    async fn record_failure(&self, actors: &[String]) -> Result<WorkRequirement> {
         self.guard.record_failure(AbuseAction::Login, actors).await
+    }
+
+    async fn marked_beyond(&self, mark: &str, remaining: Duration) -> Result<bool> {
+        self.guard
+            .marked_beyond(AbuseAction::Login, mark, remaining)
+            .await
+    }
+
+    async fn mark(&self, mark: &str, lifetime: Duration) -> Result<()> {
+        self.guard.mark(AbuseAction::Login, mark, lifetime).await
     }
 }
 

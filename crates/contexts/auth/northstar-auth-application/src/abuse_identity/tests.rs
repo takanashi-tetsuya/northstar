@@ -13,6 +13,17 @@ fn login_pow_identity_is_bound_to_ip_and_normalized_account() {
 }
 
 #[test]
+fn http_and_sasl_logins_share_their_actors() {
+    let ip: IpAddr = "203.0.113.9".parse().unwrap();
+    assert_eq!(
+        login_actors(ip, "Alice").all(),
+        login_abuse_identity(ip, "alice").unwrap().1
+    );
+    assert_eq!(login_actors(ip, "").all(), [ip_actor(ip)]);
+    assert_eq!(login_actors(ip, &"a".repeat(1025)).all(), [ip_actor(ip)]);
+}
+
+#[test]
 fn ip_budgets_fold_mapped_ipv4_and_share_one_ipv6_prefix() {
     let ipv4: IpAddr = "203.0.113.9".parse().unwrap();
     let mapped: IpAddr = "::ffff:203.0.113.9".parse().unwrap();

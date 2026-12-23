@@ -18,6 +18,9 @@ if [[ "$scope" != "reports" && "$scope" != "atomic" && "$scope" != "legacy" ]]; 
   cargo test --locked --offline -p northstar-db-it \
     abuse::guard::postgres_accepts_one_thousand_independent_actor_decisions \
     -- --ignored --nocapture
+  cargo test --locked --offline -p northstar-db-it \
+    abuse::guard::postgres_strangers_cannot_lock_an_account_out \
+    -- --ignored --nocapture
 fi
 if [[ "$scope" != "abuse" && "$scope" != "atomic" ]]; then
   cargo test --locked --offline -p northstar-db-it \

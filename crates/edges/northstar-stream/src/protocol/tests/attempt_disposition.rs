@@ -1,6 +1,7 @@
 //! One stream-identity check and one abuse charge rule for every SASL profile
 //! and FAST (C8-05, C8-18).
 
+use super::repository::AuthFault;
 use super::*;
 use base64::Engine;
 use std::sync::Arc;
@@ -82,7 +83,14 @@ async fn legacy_sasl_authenticates_a_matching_or_absent_stream_identity() {
         assert!(session.authenticated.is_some(), "{from:?}");
         assert_eq!(
             events(&host),
-            ["advance_requirement", "authenticate_plain"],
+            [
+                "advance_requirement",
+                "authenticate_plain",
+                // A password that proved right is admitted once more: the
+                // budget may have been spent while it was checked.
+                "advance_requirement",
+                "remember_source"
+            ],
             "{from:?}"
         );
     }
@@ -197,4 +205,30 @@ async fn a_fast_proof_without_a_count_is_refused_before_any_port_call() {
     assert!(session.authenticated.is_none());
     assert!(session.sasl2_state.is_none());
     assert_eq!(events(&host), ["authentication timer"]);
+}
+
+/// Attempts that were admitted together get one answer once the budget is
+/// spent, so the answer does not tell which of them carried the right
+/// credential.
+#[tokio::test]
+async fn a_spent_budget_hides_whether_the_credential_was_right() {
+    let answer = |username: &'static str, from: &'static str| async move {
+        let host = TestHost::recording_authentication();
+        *host.repository.auth_fault.lock().unwrap() = AuthFault::BudgetSpentMeanwhile;
+        let (session, reply) = sasl2(&host, from, "PLAIN", plain_response(username), false).await;
+        assert!(session.authenticated.is_none());
+        assert!(session.sasl2_state.is_none());
+        assert!(!events(&host).contains(&"remember_source"));
+        reply
+    };
+    let right = answer("fixture", "fixture").await;
+    let wrong = answer("fixture", "mallory").await;
+    assert_eq!(right, wrong);
+    assert_eq!(
+        right,
+        crate::wire::sasl2::failure_xml(
+            "temporary-auth-failure",
+            Some("login rate limit active; retry after cooldown")
+        )
+    );
 }

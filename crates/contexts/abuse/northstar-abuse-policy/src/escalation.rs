@@ -1,6 +1,6 @@
 use crate::config::AbuseConfig;
 use crate::cooldown::penalty_cooldown_interval;
-use crate::model::{AbuseAction, WorkRequirement};
+use crate::model::{AbuseAction, WorkRequirement, LOGIN_FREE_BURST};
 
 /// Internal policy envelope detailing free burst allowance and base work factor.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -29,7 +29,7 @@ pub fn policy(action: AbuseAction, base: u64, message_free_burst: usize) -> Poli
             base_work: base.saturating_mul(8),
         },
         AbuseAction::Login => Policy {
-            free_burst: 5,
+            free_burst: LOGIN_FREE_BURST,
             base_work: base,
         },
         AbuseAction::PasswordChange => Policy {

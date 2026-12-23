@@ -3,8 +3,10 @@
 use super::*;
 use crate::protocol::SessionHost;
 use crate::wire::sasl2::{legacy_sasl_auth, legacy_sasl_payload};
-use northstar_abuse_application::login::LoginAdmission;
+use northstar_abuse_application::login::{LoginAdmission, LoginCredential};
+use northstar_abuse_policy::LoginActors;
 use northstar_auth_application::attempt_disposition::AttemptDisposition;
+use northstar_auth_application::login_log::RefusedLogin;
 
 /// The SASL profile an authentication attempt runs under, which decides the
 /// namespace of its failure. A SASL2 attempt (including FAST, which keeps no
@@ -262,10 +264,17 @@ impl<H: SessionHost> ProtocolSession<H> {
             let algorithm = sasl_mech
                 .scram_algorithm()
                 .expect("only SCRAM mechanisms request stored credentials");
-            match self.admit_sasl_login(username).await {
+            match self
+                .admit_sasl_login(username, LoginCredential::Password)
+                .await
+            {
                 Ok(LoginAdmission::Limited) => {
                     self.sasl_state = None;
-                    return Ok(self.sasl_rate_limit_failure(self.sasl_exchange_profile()));
+                    return Ok(self.sasl_rate_limit_failure(
+                        self.sasl_exchange_profile(),
+                        sasl_mech.name(),
+                        Some(username),
+                    ));
                 }
                 Ok(LoginAdmission::Admitted) => {}
                 Err(error) => {
@@ -328,7 +337,10 @@ impl<H: SessionHost> ProtocolSession<H> {
             northstar_auth_core::SaslStep::Success(username, mut data_opt) => {
                 let authenticated_with_external = sasl_mech.name() == "EXTERNAL";
                 self.legacy_sasl_awaiting_initial_response = false;
-                match self.admit_sasl_login(&username).await {
+                match self
+                    .admit_sasl_login(&username, LoginCredential::Password)
+                    .await
+                {
                     Ok(LoginAdmission::Limited) => {
                         if let Some(password) =
                             data_opt.as_mut().filter(|_| sasl_mech.name() == "PLAIN")
@@ -336,7 +348,11 @@ impl<H: SessionHost> ProtocolSession<H> {
                             password.zeroize();
                         }
                         self.sasl_state = None;
-                        return Ok(self.sasl_rate_limit_failure(self.sasl_exchange_profile()));
+                        return Ok(self.sasl_rate_limit_failure(
+                            self.sasl_exchange_profile(),
+                            sasl_mech.name(),
+                            Some(&username),
+                        ));
                     }
                     Ok(LoginAdmission::Admitted) => {}
                     Err(error) => {
@@ -437,9 +453,39 @@ impl<H: SessionHost> ProtocolSession<H> {
                     }
                 };
 
+                // A password is checked in one step, so several guesses can be
+                // admitted before the first of them is charged. The right one
+                // among them must not get through once the budget is spent.
+                // SCRAM passed the admission above after its proof.
+                if user.is_some() && sasl_mech.name() == "PLAIN" {
+                    match self
+                        .admit_sasl_login(&username, LoginCredential::Password)
+                        .await
+                    {
+                        Ok(LoginAdmission::Limited) => {
+                            return Ok(self.sasl_rate_limit_failure(
+                                self.sasl_exchange_profile(),
+                                sasl_mech.name(),
+                                Some(&username),
+                            ));
+                        }
+                        Ok(LoginAdmission::Admitted) => {}
+                        Err(error) => {
+                            return Ok(self.authentication_backend_failure(
+                                self.sasl_exchange_profile(),
+                                sasl_mech.name(),
+                                &username,
+                                "recheck login abuse state",
+                                &error,
+                            ));
+                        }
+                    }
+                }
+
                 match user {
                     Some(user) => {
                         self.sasl_scram_fence = None;
+                        self.remember_login_source(&username).await;
                         tracing::info!(username = %user.username, "XMPP authentication succeeded");
                         if self.sasl2_state.is_some() {
                             let additional_data = if sasl_mech.name().starts_with("SCRAM-") {
@@ -502,21 +548,32 @@ impl<H: SessionHost> ProtocolSession<H> {
                 ))
             }
             northstar_auth_core::SaslStep::Failure(err) => {
-                tracing::warn!("SASL authentication failed: {}", err);
+                tracing::debug!(diagnostic = %err, "SASL exchange failed");
                 let condition = err.condition();
                 let attempted_username = sasl_mech.attempted_username().map(str::to_owned);
-                if let Err(error) = self
-                    .record_sasl_failure(attempted_username.as_deref())
+                match self
+                    .record_sasl_failure(attempted_username.as_deref(), LoginCredential::Password)
                     .await
                 {
-                    return Ok(self.authentication_backend_failure(
-                        self.sasl_exchange_profile(),
-                        sasl_mech.name(),
-                        attempted_username.as_deref().unwrap_or("[unparsed]"),
-                        "record malformed login",
-                        &error,
-                    ));
+                    Ok(LoginAdmission::Admitted) => {}
+                    Ok(LoginAdmission::Limited) => {
+                        return Ok(self.sasl_rate_limit_failure(
+                            self.sasl_exchange_profile(),
+                            sasl_mech.name(),
+                            attempted_username.as_deref(),
+                        ));
+                    }
+                    Err(error) => {
+                        return Ok(self.authentication_backend_failure(
+                            self.sasl_exchange_profile(),
+                            sasl_mech.name(),
+                            attempted_username.as_deref().unwrap_or("[unparsed]"),
+                            "record malformed login",
+                            &error,
+                        ));
+                    }
                 }
+                self.log_refused_login(sasl_mech.name(), attempted_username.as_deref(), condition);
                 self.sasl_state = None;
                 self.sasl_scram_fence = None;
                 self.legacy_sasl_awaiting_initial_response = false;
@@ -542,35 +599,65 @@ impl<H: SessionHost> ProtocolSession<H> {
 }
 
 impl<H: SessionHost> ProtocolSession<H> {
-    pub(super) fn sasl_abuse_actors(&self, username: Option<&str>) -> Vec<String> {
-        username
-            .and_then(|username| {
-                northstar_auth_application::abuse_identity::login_abuse_identity(
-                    self.peer_ip,
-                    username,
-                )
-            })
-            .map(|(_, actors)| actors)
-            .unwrap_or_else(|| {
-                vec![northstar_auth_application::abuse_identity::ip_actor(
-                    self.peer_ip,
-                )]
-            })
+    fn login_actors(&self, username: Option<&str>) -> LoginActors {
+        northstar_auth_application::abuse_identity::login_actors(
+            self.peer_ip,
+            username.unwrap_or_default(),
+        )
     }
 
     /// Admit one credential attempt for `username`. Admission advances the
-    /// persistent abuse state, so each attempt calls it exactly once.
-    pub(super) async fn admit_sasl_login(&self, username: &str) -> Result<LoginAdmission> {
-        let actors = self.sasl_abuse_actors(Some(username));
-        self.host.sasl_login_abuse_service().admit(&actors).await
-    }
-
-    pub(super) async fn record_sasl_failure(&self, username: Option<&str>) -> Result<()> {
-        let actors = self.sasl_abuse_actors(username);
+    /// persistent abuse state, so each attempt calls it exactly once, and a
+    /// PLAIN attempt once more after its password proved right.
+    pub(super) async fn admit_sasl_login(
+        &self,
+        username: &str,
+        credential: LoginCredential,
+    ) -> Result<LoginAdmission> {
+        let actors = self.login_actors(Some(username));
         self.host
             .sasl_login_abuse_service()
-            .record_failure(&actors)
+            .admit(&actors, credential)
             .await
+    }
+
+    /// Charge one failed attempt. `Limited` means the budget was spent before
+    /// this failure arrived; the answer then says so instead of telling the
+    /// client that its credential was wrong.
+    pub(super) async fn record_sasl_failure(
+        &self,
+        username: Option<&str>,
+        credential: LoginCredential,
+    ) -> Result<LoginAdmission> {
+        let actors = self.login_actors(username);
+        self.host
+            .sasl_login_abuse_service()
+            .record_failure(&actors, credential)
+            .await
+    }
+
+    /// Remember the address of a login that succeeded. The login stands
+    /// whether or not this works.
+    pub(super) async fn remember_login_source(&self, username: &str) {
+        let actors = self.login_actors(Some(username));
+        if let Err(error) = self
+            .host
+            .sasl_login_abuse_service()
+            .remember_source(&actors)
+            .await
+        {
+            tracing::warn!(?error, "could not remember the address of a login");
+        }
+    }
+
+    pub(super) fn log_refused_login(&self, mechanism: &str, username: Option<&str>, reason: &str) {
+        RefusedLogin {
+            address: self.peer_ip,
+            username,
+            mechanism,
+            reason,
+        }
+        .log();
     }
 
     /// Refuse a completed SASL exchange that did not authenticate. The
@@ -587,16 +674,30 @@ impl<H: SessionHost> ProtocolSession<H> {
             tracing::debug!(%username, mechanism, "SASL identity does not match the stream's from address");
         }
         if disposition.charges_login_failure() {
-            if let Err(error) = self.record_sasl_failure(Some(username)).await {
-                return Ok(self.authentication_backend_failure(
-                    self.sasl_exchange_profile(),
-                    mechanism,
-                    username,
-                    "record failed login",
-                    &error,
-                ));
+            match self
+                .record_sasl_failure(Some(username), LoginCredential::Password)
+                .await
+            {
+                Ok(LoginAdmission::Admitted) => {}
+                Ok(LoginAdmission::Limited) => {
+                    return Ok(self.sasl_rate_limit_failure(
+                        self.sasl_exchange_profile(),
+                        mechanism,
+                        Some(username),
+                    ));
+                }
+                Err(error) => {
+                    return Ok(self.authentication_backend_failure(
+                        self.sasl_exchange_profile(),
+                        mechanism,
+                        username,
+                        "record failed login",
+                        &error,
+                    ));
+                }
             }
         }
+        self.log_refused_login(mechanism, Some(username), "not-authorized");
         self.host
             .c2s_authentication_telemetry()
             .authentication_failed();
@@ -647,8 +748,14 @@ impl<H: SessionHost> ProtocolSession<H> {
         }
     }
 
-    pub(super) fn sasl_rate_limit_failure(&mut self, profile: SaslProfile) -> Action {
+    pub(super) fn sasl_rate_limit_failure(
+        &mut self,
+        profile: SaslProfile,
+        mechanism: &str,
+        username: Option<&str>,
+    ) -> Action {
         self.host.c2s_authentication_telemetry().rate_limited();
+        self.log_refused_login(mechanism, username, "rate-limited");
         // RFC 6120 failures carry no text here; SASL2 explains the cooldown.
         let text = match profile {
             SaslProfile::Sasl2 => Some("login rate limit active; retry after cooldown"),

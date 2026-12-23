@@ -1,4 +1,6 @@
 use super::*;
+use northstar_abuse_policy::LoginActors;
+use std::collections::HashSet;
 
 #[test]
 fn guard_retains_only_the_optional_shared_persistence_port() {
@@ -904,22 +906,131 @@ fn password_change_failures_get_a_separate_strict_policy() {
     assert_eq!(requirement.hard_wait_seconds, 0);
 }
 
-#[test]
-fn sasl_failures_are_account_primary_and_do_not_lock_a_nat_peer() {
-    let guard = guard();
-    let ip = "ip:203.0.113.20".to_owned();
-    let account_a = vec![ip.clone(), "login-account:a".to_owned()];
-    let account_b = vec![ip, "login-account:b".to_owned()];
-    for _ in 0..5 {
-        guard.record_failure_memory(AbuseAction::Login, &account_a);
+fn login_requirement(guard: &AbuseGuard, actors: &LoginActors) -> WorkRequirement {
+    guard.requirement(AbuseAction::Login, &actors.all(), Instant::now())
+}
+
+fn fail_login(guard: &AbuseGuard, actors: &LoginActors, times: usize) {
+    for _ in 0..times {
+        guard.record_failure_memory(AbuseAction::Login, &actors.all());
     }
-    let limited = guard.requirement(AbuseAction::Login, &account_a, Instant::now());
+}
+
+#[test]
+fn login_failures_belong_to_the_pair_of_address_and_account() {
+    let guard = guard();
+    let stranger = LoginActors::new("203.0.113.20", "alice");
+    fail_login(&guard, &stranger, 5);
+    let limited = login_requirement(&guard, &stranger);
     assert_eq!(limited.step, 1);
     assert!(limited.work_factor > 1);
-    let peer = guard.requirement(AbuseAction::Login, &account_b, Instant::now());
-    assert_eq!(peer.step, 0);
-    assert_eq!(peer.work_factor, 1);
-    assert_eq!(peer.retry_after_seconds, 0);
+    // Neither the owner at another address nor a neighbour behind the same
+    // address answers for them.
+    for free in [
+        LoginActors::new("198.51.100.7", "alice"),
+        LoginActors::new("203.0.113.20", "bob"),
+    ] {
+        let requirement = login_requirement(&guard, &free);
+        assert_eq!(requirement.step, 0, "{free:?}");
+        assert_eq!(requirement.work_factor, 1, "{free:?}");
+        assert_eq!(requirement.retry_after_seconds, 0, "{free:?}");
+    }
+}
+
+#[test]
+fn one_address_cannot_try_many_accounts() {
+    let guard = guard();
+    let spray = |index: usize| LoginActors::new("203.0.113.21", &format!("account-{index}"));
+    for index in 0..19 {
+        fail_login(&guard, &spray(index), 1);
+    }
+    assert_eq!(login_requirement(&guard, &spray(19)).work_factor, 1);
+    fail_login(&guard, &spray(19), 1);
+    assert!(login_requirement(&guard, &spray(20)).work_factor > 1);
+}
+
+#[test]
+fn many_addresses_against_one_account_ask_for_work_but_never_for_a_wait() {
+    let guard = guard();
+    let bot = |index: usize| LoginActors::new(&format!("bot-{index}"), "alice");
+    let owner = LoginActors::new("198.51.100.7", "alice");
+    for index in 0..49 {
+        fail_login(&guard, &bot(index), 1);
+    }
+    assert_eq!(login_requirement(&guard, &owner).work_factor, 1);
+    for index in 49..1_000 {
+        fail_login(&guard, &bot(index), 1);
+    }
+    let pressed = login_requirement(&guard, &owner);
+    assert!(pressed.work_factor > 1);
+    assert_eq!(pressed.hard_wait_seconds, 0);
+    assert_eq!(pressed.retry_after_seconds, 0);
+}
+
+#[test]
+fn a_failure_reports_the_requirement_it_arrived_under() {
+    let guard = guard();
+    let actors = LoginActors::new("203.0.113.22", "alice").all();
+    let works = (0..7)
+        .map(|_| {
+            guard
+                .record_failure_memory(AbuseAction::Login, &actors)
+                .work_factor
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(works[..5], [1; 5]);
+    assert!(works[5] > 1 && works[6] > 1);
+}
+
+#[test]
+fn one_address_adds_no_more_than_its_budget_to_the_account_signal() {
+    let guard = guard();
+    fail_login(&guard, &LoginActors::new("203.0.113.25", "alice"), 1_000);
+    let owner = LoginActors::new("198.51.100.7", "alice");
+    assert_eq!(login_requirement(&guard, &owner).work_factor, 1);
+    let account = guard
+        .states
+        .get(&state_key(AbuseAction::Login, "login-account:alice"))
+        .unwrap()
+        .events
+        .len();
+    assert_eq!(account, 5);
+}
+
+#[test]
+fn strangers_cannot_use_up_the_challenges_of_an_account() {
+    let guard = guard();
+    let actors = LoginActors::new("203.0.113.23", "alice").all();
+    let account = opaque_challenge_capacity_key(
+        AbuseAction::Login,
+        "login-account:alice",
+        &guard.actor_key_secret,
+    );
+    for groups in [
+        guard.challenge_capacity_groups(AbuseAction::Login, &actors),
+        guard.challenge_issue_groups(AbuseAction::Login, &actors),
+    ] {
+        assert_eq!(groups.len(), 2);
+        assert!(!groups
+            .iter()
+            .flat_map(|(keys, _)| keys)
+            .any(|key| key.contains(&account)));
+    }
+}
+
+#[tokio::test]
+async fn a_mark_lasts_for_its_lifetime_and_is_no_event() {
+    let guard = guard();
+    let actors = LoginActors::new("203.0.113.24", "alice");
+    let mark = actors.known_mark().unwrap();
+    let day = Duration::from_secs(24 * 60 * 60);
+    let beyond = |remaining| guard.marked_beyond(AbuseAction::Login, mark, remaining);
+    assert!(!beyond(Duration::ZERO).await.unwrap());
+    guard.mark(AbuseAction::Login, mark, day * 2).await.unwrap();
+    assert!(beyond(Duration::ZERO).await.unwrap());
+    assert!(beyond(day).await.unwrap());
+    assert!(!beyond(day * 3).await.unwrap());
+    assert_eq!(login_requirement(&guard, &actors).work_factor, 1);
 }
 
 #[test]
@@ -996,11 +1107,19 @@ impl AbusePersistence for UnusedPersistence {
         unreachable!()
     }
 
-    fn record_failure<'a>(
+    fn update_states<'a>(
         &'a self,
         _: &'a [String],
-        _: FailurePolicy<'a>,
+        _: StateUpdate<'a>,
     ) -> AbusePersistenceFuture<'a, ()> {
+        unreachable!()
+    }
+
+    fn marked_beyond<'a>(
+        &'a self,
+        _: &'a [String],
+        _: Duration,
+    ) -> AbusePersistenceFuture<'a, bool> {
         unreachable!()
     }
 

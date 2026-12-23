@@ -8,13 +8,14 @@ use northstar_abuse_policy::canonical_json_body_digest;
 use northstar_abuse_policy::PowIntentRequest;
 use northstar_abuse_policy::{action_accepts_intent, ContentIdentityPurpose};
 use northstar_abuse_policy::{
-    AbuseAction, AbuseConfig, GuardError, MessageAdmissionRequest, MessageDedupeCandidate,
-    MessageDedupeIdentity, PowChallenge, PowIntent, PowProof, WorkRequirement,
+    AbuseAction, AbuseConfig, ActorDimension, GuardError, MessageAdmissionRequest,
+    MessageDedupeCandidate, MessageDedupeIdentity, PowChallenge, PowIntent, PowProof, SharedSignal,
+    WorkRequirement,
 };
 use rand::RngCore;
 use sha2::{Digest, Sha256};
 use std::{
-    collections::{HashSet, VecDeque},
+    collections::{HashMap, VecDeque},
     future::Future,
     pin::Pin,
     sync::{Arc, Mutex},
@@ -29,7 +30,9 @@ mod key_management;
 mod persistence;
 pub mod records;
 
-use self::challenges::{build_requirement, decayed_penalty, max_penalty_decay_horizon};
+use self::challenges::{
+    build_requirement, decayed_penalty, max_penalty_decay_horizon, shared_signal,
+};
 #[cfg(any(test, feature = "test-support"))]
 use self::key_management::{actor_key_id, derive_actor_key_secret};
 use self::key_management::{
@@ -248,7 +251,7 @@ pub type RequirementPolicy<'a> = Box<
         + Send
         + 'a,
 >;
-pub type FailurePolicy<'a> =
+pub type StateUpdate<'a> =
     Box<dyn FnOnce(&mut [DbActorState], northstar_time::DateTime<northstar_time::Utc>) + Send + 'a>;
 
 /// Persistence operations own their transactions and connection pool. Policy,
@@ -277,11 +280,20 @@ pub trait AbusePersistence: Send + Sync {
         decide: RequirementPolicy<'a>,
     ) -> AbusePersistenceFuture<'a, WorkRequirement>;
 
-    fn record_failure<'a>(
+    /// Apply `update` to the locked actor states and persist them.
+    fn update_states<'a>(
         &'a self,
         actor_state_keys: &'a [String],
-        decide: FailurePolicy<'a>,
+        update: StateUpdate<'a>,
     ) -> AbusePersistenceFuture<'a, ()>;
+
+    /// Whether one of the states is a mark that stays valid for longer than
+    /// `remaining`. Takes no lock and creates no state.
+    fn marked_beyond<'a>(
+        &'a self,
+        actor_state_keys: &'a [String],
+        remaining: Duration,
+    ) -> AbusePersistenceFuture<'a, bool>;
 
     fn begin_message_admission<'a, 'r: 'a>(
         &'a self,

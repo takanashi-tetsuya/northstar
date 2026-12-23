@@ -3,8 +3,8 @@
 use crate::effects::AbuseEffects;
 use crate::{actor_state, challenge_cleanup, challenge_issuance, message_admission, verification};
 use northstar_abuse_application::guard::{
-    AbuseGuard, AbusePersistence, AbusePersistenceFuture, FailurePolicy, IssueDecision,
-    MessageAdmissionCandidate, RequirementPolicy, VerificationPolicy,
+    AbuseGuard, AbusePersistence, AbusePersistenceFuture, IssueDecision, MessageAdmissionCandidate,
+    RequirementPolicy, StateUpdate, VerificationPolicy,
 };
 use northstar_abuse_policy::admission_execution::AdmissionCommitObserver;
 use northstar_abuse_policy::message_admission::MessageAdmissionStart;
@@ -60,14 +60,25 @@ impl<E: AbuseEffects> AbusePersistence for PostgresAbusePersistence<E> {
         })
     }
 
-    fn record_failure<'a>(
+    fn update_states<'a>(
         &'a self,
         actor_state_keys: &'a [String],
-        decide: FailurePolicy<'a>,
+        update: StateUpdate<'a>,
     ) -> AbusePersistenceFuture<'a, ()> {
         Box::pin(
-            async move { actor_state::record_failure(&self.pool, actor_state_keys, decide).await },
+            async move { actor_state::update_states(&self.pool, actor_state_keys, update).await },
         )
+    }
+
+    fn marked_beyond<'a>(
+        &'a self,
+        actor_state_keys: &'a [String],
+        remaining: std::time::Duration,
+    ) -> AbusePersistenceFuture<'a, bool> {
+        Box::pin(async move {
+            let remaining = i64::try_from(remaining.as_secs())?;
+            actor_state::marked_beyond(&self.pool, actor_state_keys, remaining).await
+        })
     }
 
     fn begin_message_admission<'a, 'r: 'a>(

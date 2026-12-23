@@ -30,6 +30,8 @@ pub(super) enum AuthFault {
     None,
     /// The login abuse budget is exhausted.
     RateLimited,
+    /// Other attempts spent the budget after this one was admitted.
+    BudgetSpentMeanwhile,
     /// The login abuse state cannot be read.
     AbuseBackend,
     /// PLAIN finds a stored verifier it cannot reproduce.
@@ -401,6 +403,21 @@ mod login_ports {
     use anyhow::Result;
     use northstar_abuse_application::login::*;
     use northstar_abuse_policy::WorkRequirement;
+    use std::time::Duration;
+
+    fn requirement(limited: bool) -> WorkRequirement {
+        WorkRequirement {
+            action: "sasl_login".to_owned(),
+            step: 0,
+            work_factor: if limited { 2 } else { 1 },
+            max_work_factor: 1,
+            hard_wait_seconds: 0,
+            retry_after_seconds: 0,
+            cooldown_seconds: 0,
+            approximate_max_device_seconds: 0,
+            notice: String::new(),
+        }
+    }
 
     impl SaslLoginAbuseRepository for UnusedRepository {
         #[allow(clippy::too_many_arguments)]
@@ -409,29 +426,37 @@ mod login_ports {
                 self.auth_attempts,
                 "unexpected port call: advance_requirement"
             );
-            self.events.lock().unwrap().push("advance_requirement");
-            let fault = *self.auth_fault.lock().unwrap();
-            if fault == super::AuthFault::AbuseBackend {
-                anyhow::bail!("login abuse store offline");
-            }
-            let limited = fault == super::AuthFault::RateLimited;
-            Ok(WorkRequirement {
-                action: "sasl_login".to_owned(),
-                step: 0,
-                work_factor: if limited { 2 } else { 1 },
-                max_work_factor: 1,
-                hard_wait_seconds: 0,
-                retry_after_seconds: 0,
-                cooldown_seconds: 0,
-                approximate_max_device_seconds: 0,
-                notice: String::new(),
-            })
+            let advanced_before = {
+                let mut events = self.events.lock().unwrap();
+                let before = events.contains(&"advance_requirement");
+                events.push("advance_requirement");
+                before
+            };
+            Ok(requirement(match *self.auth_fault.lock().unwrap() {
+                super::AuthFault::AbuseBackend => anyhow::bail!("login abuse store offline"),
+                super::AuthFault::RateLimited => true,
+                super::AuthFault::BudgetSpentMeanwhile => advanced_before,
+                _ => false,
+            }))
         }
 
-        #[allow(clippy::too_many_arguments)]
-        async fn record_failure(&self, _actors: &[String]) -> Result<()> {
+        async fn record_failure(&self, _actors: &[String]) -> Result<WorkRequirement> {
             assert!(self.auth_attempts, "unexpected port call: record_failure");
             self.events.lock().unwrap().push("record_failure");
+            Ok(requirement(
+                *self.auth_fault.lock().unwrap() == super::AuthFault::BudgetSpentMeanwhile,
+            ))
+        }
+
+        async fn marked_beyond(&self, mark: &str, _remaining: Duration) -> Result<bool> {
+            assert!(self.auth_attempts, "unexpected port call: marked_beyond");
+            assert!(mark.starts_with("login-known:"), "{mark}");
+            Ok(false)
+        }
+
+        async fn mark(&self, _mark: &str, _lifetime: Duration) -> Result<()> {
+            assert!(self.auth_attempts, "unexpected port call: mark");
+            self.events.lock().unwrap().push("remember_source");
             Ok(())
         }
     }

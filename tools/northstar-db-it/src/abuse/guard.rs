@@ -1994,3 +1994,99 @@ async fn postgres_accepts_one_thousand_independent_actor_decisions() {
     assert!(state_rows >= 1_000);
     pool.close().await;
 }
+
+/// The owner of an account keeps logging in while strangers fail against it, and failures that were admitted
+/// together are charged one after the other.
+#[tokio::test]
+#[ignore = "requires an isolated TEST_DATABASE_URL PostgreSQL database"]
+async fn postgres_strangers_cannot_lock_an_account_out() {
+    use northstar_abuse_application::login::{
+        LoginAdmission::{self, Admitted, Limited},
+        LoginCredential::Password,
+        SaslLoginAbuseService,
+    };
+    use northstar_abuse_postgres::login::PostgresSaslLoginAbuseRepository;
+
+    let database_url = std::env::var("TEST_DATABASE_URL").expect("TEST_DATABASE_URL");
+    let pool = PgPool::connect(&database_url).await.unwrap();
+    crate::support::migrate(&pool).await.unwrap();
+    let guard = Arc::new(persistent_guard(
+        test_config(),
+        pool.clone(),
+        Some(b"test-only-login-abuse-state-key-32-bytes"),
+        None,
+    ));
+    let service = Arc::new(SaslLoginAbuseService::new(
+        PostgresSaslLoginAbuseRepository::new(guard),
+    ));
+    let account = Uuid::new_v4().simple().to_string();
+    let run = Uuid::new_v4().simple().to_string();
+    let from = |address: &str| LoginActors::new(&format!("{run}-{address}"), &account);
+    let charge = |actors: LoginActors| {
+        let service = Arc::clone(&service);
+        async move { service.record_failure(&actors, Password).await }
+    };
+
+    // Ten guesses answered at the same time: five are judged, five only learn that the budget is spent.
+    let stranger = from("stranger");
+    let mut judged = tokio::task::JoinSet::new();
+    for _ in 0..10 {
+        judged.spawn(charge(stranger.clone()));
+    }
+    let answers: Vec<LoginAdmission> = judged
+        .join_all()
+        .await
+        .into_iter()
+        .map(Result::unwrap)
+        .collect();
+    assert_eq!(
+        answers.iter().filter(|answer| **answer == Admitted).count(),
+        5
+    );
+    assert_eq!(service.admit(&stranger, Password).await.unwrap(), Limited);
+
+    // The owner is not affected and is remembered.
+    let owner = from("owner");
+    assert_eq!(service.admit(&owner, Password).await.unwrap(), Admitted);
+    service.remember_source(&owner).await.unwrap();
+
+    // One address is not enough to press the account, however often it tries.
+    for _ in 0..60 {
+        charge(stranger.clone()).await.unwrap();
+    }
+    assert_eq!(
+        service.admit(&from("travelling"), Password).await.unwrap(),
+        Admitted
+    );
+
+    // Many addresses together: a new address has to wait, a known one does not.
+    for index in 0..50 {
+        charge(from(&format!("bot-{index}"))).await.unwrap();
+    }
+    assert_eq!(
+        service.admit(&from("new-device"), Password).await.unwrap(),
+        Limited
+    );
+    assert_eq!(service.admit(&owner, Password).await.unwrap(), Admitted);
+
+    // The mark is one row, written once, that the stale state cleanup leaves alone.
+    let marks = || async {
+        sqlx::query_as::<_, (i64, i64)>(
+            "SELECT count(*), coalesce(max(sequence), 0) FROM abuse_actor_states
+              WHERE blocked_until > clock_timestamp() + INTERVAL '29 days'
+                AND blocked_until <= clock_timestamp() + INTERVAL '30 days'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap()
+    };
+    let before = marks().await;
+    assert!(before.0 >= 1);
+    service.remember_source(&owner).await.unwrap();
+    assert_eq!(marks().await, before);
+    sqlx::query("SELECT northstar_abuse_actor_states_delete_stale(1)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(marks().await, before);
+}

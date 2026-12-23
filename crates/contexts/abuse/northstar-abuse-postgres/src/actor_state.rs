@@ -116,18 +116,36 @@ pub(crate) async fn persist_db_states(
     }
 }
 
-/// Lock, apply an application decision, persist, and commit one failure as a
+/// Lock, apply an application decision, persist, and commit one update as a
 /// unit. The callback is synchronous, so it cannot hold row locks across
 /// unrelated I/O; all policy and key-rotation decisions stay in the caller.
-pub(crate) async fn record_failure(
+pub(crate) async fn update_states(
     pool: &PgPool,
     keys: &[String],
-    decide: impl FnOnce(&mut [DbActorState], DateTime<Utc>),
+    update: impl FnOnce(&mut [DbActorState], DateTime<Utc>),
 ) -> Result<()> {
     let mut tx = pool.begin().await?;
-    apply_in_tx(&mut tx, keys, decide).await?;
+    apply_in_tx(&mut tx, keys, update).await?;
     tx.commit().await?;
     Ok(())
+}
+
+/// Whether one of the states is a mark that stays valid for longer than
+/// `remaining_seconds`. A plain read: it takes no gate and creates no row.
+pub(crate) async fn marked_beyond(
+    pool: &PgPool,
+    keys: &[String],
+    remaining_seconds: i64,
+) -> Result<bool> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM abuse_actor_states
+                         WHERE state_key = ANY($1)
+                           AND blocked_until > clock_timestamp() + $2 * INTERVAL '1 second')",
+    )
+    .bind(keys)
+    .bind(remaining_seconds)
+    .fetch_one(pool)
+    .await?)
 }
 
 /// Advance actor states and persist them with their requirement under the

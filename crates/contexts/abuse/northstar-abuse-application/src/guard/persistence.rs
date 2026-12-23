@@ -59,7 +59,7 @@ pub(super) fn decay_db_states(
 pub(super) fn requirement_from_db(
     action: AbuseAction,
     states: &[DbActorState],
-    shared_ip_keys: &HashSet<String>,
+    shared_signals: &HashMap<String, SharedSignal>,
     now: northstar_time::DateTime<northstar_time::Utc>,
     config: &AbuseConfig,
 ) -> WorkRequirement {
@@ -67,26 +67,26 @@ pub(super) fn requirement_from_db(
     let event_count = states
         .iter()
         .map(|state| {
-            if shared_ip_keys.contains(&state.key) {
-                // Authenticated users behind a carrier-grade NAT must not
-                // consume each other's normal burst. The shared source is a
-                // high-volume safety signal; account/behaviour remain primary.
-                state.events.len() / 20
-            } else {
-                state.events.len()
-            }
+            // Users behind a carrier-grade NAT must not consume each other's
+            // normal burst. A shared actor is a high-volume safety signal;
+            // account/behaviour remain primary.
+            shared_signals
+                .get(&state.key)
+                .map_or(state.events.len(), |shared| {
+                    shared.count(state.events.len())
+                })
         })
         .max()
         .unwrap_or(0);
     let penalty = states
         .iter()
-        .filter(|state| !shared_ip_keys.contains(&state.key))
+        .filter(|state| !shared_signals.contains_key(&state.key))
         .map(|state| state.penalty_level)
         .max()
         .unwrap_or(0);
     let retry_after = states
         .iter()
-        .filter(|state| !shared_ip_keys.contains(&state.key))
+        .filter(|state| !shared_signals.contains_key(&state.key))
         .map(|state| {
             let millis = state
                 .blocked_until
@@ -105,7 +105,7 @@ pub(super) fn requirement_from_db(
 
 pub(super) fn record_db_states(
     states: &mut [DbActorState],
-    shared_ip_keys: &HashSet<String>,
+    shared_signals: &HashMap<String, SharedSignal>,
     now: northstar_time::DateTime<northstar_time::Utc>,
     requirement: &WorkRequirement,
 ) {
@@ -113,7 +113,7 @@ pub(super) fn record_db_states(
         state.events.push(now);
         state.sequence = state.sequence.saturating_add(1);
         state.last_activity = now;
-        if requirement.hard_wait_seconds > 0 && !shared_ip_keys.contains(&state.key) {
+        if requirement.hard_wait_seconds > 0 && !shared_signals.contains_key(&state.key) {
             state.blocked_until =
                 now + time_delta(Duration::from_secs(requirement.hard_wait_seconds));
         }
@@ -122,7 +122,7 @@ pub(super) fn record_db_states(
 
 pub(super) fn punish_db_states(
     states: &mut [DbActorState],
-    shared_ip_keys: &HashSet<String>,
+    shared_signals: &HashMap<String, SharedSignal>,
     now: northstar_time::DateTime<northstar_time::Utc>,
     config: &AbuseConfig,
 ) {
@@ -130,7 +130,7 @@ pub(super) fn punish_db_states(
         state.events.push(now);
         state.sequence = state.sequence.saturating_add(1);
         state.last_activity = now;
-        if shared_ip_keys.contains(&state.key) {
+        if shared_signals.contains_key(&state.key) {
             continue;
         }
         state.penalty_level = state.penalty_level.saturating_add(1).min(10);
@@ -170,22 +170,25 @@ impl AbuseGuard {
         guards
     }
 
-    pub(super) fn persistent_shared_ip_keys(
+    pub(super) fn persistent_shared_signals(
         &self,
         action: AbuseAction,
         actors: &[String],
-    ) -> HashSet<String> {
-        if action == AbuseAction::Registration || actors.len() <= 1 {
-            return HashSet::new();
-        }
-        let mut keys = HashSet::new();
-        for actor in actors.iter().filter(|actor| actor.starts_with("ip:")) {
-            keys.insert(opaque_actor_key(action, actor, &self.actor_key_secret));
+    ) -> HashMap<String, SharedSignal> {
+        let mut signals = HashMap::new();
+        for actor in actors {
+            let Some(shared) = shared_signal(action, actors, actor) else {
+                continue;
+            };
+            signals.insert(
+                opaque_actor_key(action, actor, &self.actor_key_secret),
+                shared,
+            );
             if let Some(previous) = self.previous_actor_key_secret.as_deref() {
-                keys.insert(opaque_actor_key(action, actor, previous));
+                signals.insert(opaque_actor_key(action, actor, previous), shared);
             }
         }
-        keys
+        signals
     }
 
     /// Seed a newly rotated HMAC row from its previous opaque row. Mutations
@@ -240,10 +243,10 @@ impl AbuseGuard {
         states: &mut [DbActorState],
         now: northstar_time::DateTime<northstar_time::Utc>,
     ) -> WorkRequirement {
-        let shared_ip_keys = self.persistent_shared_ip_keys(action, actors);
+        let shared_signals = self.persistent_shared_signals(action, actors);
         decay_db_states(states, now, &self.config);
         self.merge_previous_actor_states(action, actors, states);
-        requirement_from_db(action, states, &shared_ip_keys, now, &self.config)
+        requirement_from_db(action, states, &shared_signals, now, &self.config)
     }
 
     pub fn record_failure_decision(
@@ -253,9 +256,9 @@ impl AbuseGuard {
         states: &mut [DbActorState],
         now: northstar_time::DateTime<northstar_time::Utc>,
     ) {
-        let shared_ip_keys = self.persistent_shared_ip_keys(action, actors);
+        let shared_signals = self.persistent_shared_signals(action, actors);
         let requirement = self.advance_requirement_decision(action, actors, states, now);
-        record_db_states(states, &shared_ip_keys, now, &requirement);
+        record_db_states(states, &shared_signals, now, &requirement);
     }
 
     pub(super) async fn issue_persistent_bound(
@@ -275,7 +278,7 @@ impl AbuseGuard {
             actor_state_keys: self.persistent_actor_state_keys(action, actors),
             window: self.config.window,
         };
-        let shared_ip_keys = self.persistent_shared_ip_keys(action, actors);
+        let shared_signals = self.persistent_shared_signals(action, actors);
         let (primary_key_id, primary_secret) = self.primary_actor_key();
         let subject_hash = subject_hash(action, subject, primary_secret);
         let primary_actor_state_keys = actor_state_keys(action, actors, primary_secret);
@@ -286,7 +289,7 @@ impl AbuseGuard {
                     decay_db_states(states, now, &self.config);
                     self.merge_previous_actor_states(action, actors, states);
                     let requirement =
-                        requirement_from_db(action, states, &shared_ip_keys, now, &self.config);
+                        requirement_from_db(action, states, &shared_signals, now, &self.config);
                     let mut random = [0_u8; 18];
                     rand::thread_rng().fill_bytes(&mut random);
                     let id = Uuid::new_v4();
@@ -320,7 +323,7 @@ impl AbuseGuard {
                             .iter()
                             .filter(|state| {
                                 primary_actor_state_keys.contains(&state.key)
-                                    && !shared_ip_keys.contains(&state.key)
+                                    && !shared_signals.contains_key(&state.key)
                             })
                             .map(|state| {
                                 (state.key.clone(), serde_json::Value::from(state.sequence))
@@ -360,14 +363,14 @@ impl AbuseGuard {
         let persistence = self.persistence.as_ref().expect("persistent abuse storage");
         let _db_state_gates = self.acquire_db_state_gates(action, actors).await;
         let keys = self.persistent_actor_state_keys(action, actors);
-        let shared_ip_keys = self.persistent_shared_ip_keys(action, actors);
+        let shared_signals = self.persistent_shared_signals(action, actors);
         persistence
             .advance_requirement(
                 &keys,
                 Box::new(|states, now| {
                     decay_db_states(states, now, &self.config);
                     self.merge_previous_actor_states(action, actors, states);
-                    requirement_from_db(action, states, &shared_ip_keys, now, &self.config)
+                    requirement_from_db(action, states, &shared_signals, now, &self.config)
                 }),
             )
             .await
@@ -377,15 +380,45 @@ impl AbuseGuard {
         &self,
         action: AbuseAction,
         actors: &[String],
-    ) -> anyhow::Result<()> {
+    ) -> anyhow::Result<WorkRequirement> {
         let persistence = self.persistence.as_ref().expect("persistent abuse storage");
         let _db_state_gates = self.acquire_db_state_gates(action, actors).await;
         let keys = self.persistent_actor_state_keys(action, actors);
         persistence
-            .record_failure(
+            .advance_requirement(
                 &keys,
                 Box::new(|states, now| {
-                    self.record_failure_decision(action, actors, states, now);
+                    let shared_signals = self.persistent_shared_signals(action, actors);
+                    let requirement =
+                        self.advance_requirement_decision(action, actors, states, now);
+                    if !requirement.is_pending() {
+                        record_db_states(states, &shared_signals, now, &requirement);
+                    }
+                    requirement
+                }),
+            )
+            .await
+    }
+
+    pub(super) async fn mark_persistent(
+        &self,
+        action: AbuseAction,
+        actor: &str,
+        lifetime: Duration,
+    ) -> anyhow::Result<()> {
+        let persistence = self.persistence.as_ref().expect("persistent abuse storage");
+        let actors = [actor.to_owned()];
+        let _db_state_gates = self.acquire_db_state_gates(action, &actors).await;
+        let keys = self.persistent_actor_state_keys(action, &actors);
+        persistence
+            .update_states(
+                &keys,
+                Box::new(|states, now| {
+                    for state in states {
+                        state.sequence = state.sequence.saturating_add(1);
+                        state.last_activity = now;
+                        state.blocked_until = now + time_delta(lifetime);
+                    }
                 }),
             )
             .await
@@ -454,27 +487,27 @@ impl AbuseGuard {
             intent,
         } = input;
 
-        let shared_ip_keys = self.persistent_shared_ip_keys(action, actors);
+        let shared_signals = self.persistent_shared_signals(action, actors);
         decay_db_states(states, now, &self.config);
         self.merge_previous_actor_states(action, actors, states);
-        let current = requirement_from_db(action, states, &shared_ip_keys, now, &self.config);
+        let current = requirement_from_db(action, states, &shared_signals, now, &self.config);
 
         let Some(proof) = proof else {
             if current.work_factor <= 1 && current.retry_after_seconds == 0 {
-                record_db_states(states, &shared_ip_keys, now, &current);
+                record_db_states(states, &shared_signals, now, &current);
                 return Ok(VerificationDecision {
                     outcome: Ok(current),
                     persist_states: true,
                 });
             }
-            punish_db_states(states, &shared_ip_keys, now, &self.config);
+            punish_db_states(states, &shared_signals, now, &self.config);
             return Ok(VerificationDecision {
                 outcome: Err(GuardError::Required(current)),
                 persist_states: true,
             });
         };
         let Some(challenge) = challenge else {
-            punish_db_states(states, &shared_ip_keys, now, &self.config);
+            punish_db_states(states, &shared_signals, now, &self.config);
             return Ok(VerificationDecision {
                 outcome: Err(GuardError::Invalid(
                     "proof-of-work challenge is missing or already used",
@@ -546,7 +579,7 @@ impl AbuseGuard {
                 intent_matches,
                 "rejected a PoW v2 challenge whose operation binding changed"
             );
-            punish_db_states(states, &shared_ip_keys, now, &self.config);
+            punish_db_states(states, &shared_signals, now, &self.config);
             return Ok(VerificationDecision {
                 outcome: Err(GuardError::Invalid(
                     "proof-of-work challenge does not match this operation",
@@ -586,7 +619,7 @@ impl AbuseGuard {
                 .find(|state| state.key == *key)
                 .is_some_and(|state| {
                     sequence.as_i64() == Some(state.sequence)
-                        && !shared_ip_keys.contains(&state.key)
+                        && !shared_signals.contains_key(&state.key)
                 })
         });
         if !sequences_match
@@ -608,7 +641,7 @@ impl AbuseGuard {
             || proof.nonce.len() > 64
             || !proof.nonce.bytes().all(|byte| byte.is_ascii_digit())
         {
-            punish_db_states(states, &shared_ip_keys, now, &self.config);
+            punish_db_states(states, &shared_signals, now, &self.config);
             return Ok(VerificationDecision {
                 outcome: Err(GuardError::Invalid(
                     "proof-of-work nonce is invalid",
@@ -624,7 +657,7 @@ impl AbuseGuard {
         let value = u64::from_be_bytes(digest[..8].try_into().expect("SHA-256 prefix"));
         let work_factor = u64::try_from(challenge.work_factor).unwrap_or(u64::MAX);
         if value > u64::MAX / work_factor.max(1) {
-            punish_db_states(states, &shared_ip_keys, now, &self.config);
+            punish_db_states(states, &shared_signals, now, &self.config);
             return Ok(VerificationDecision {
                 outcome: Err(GuardError::Invalid(
                     "proof of work is insufficient",
@@ -633,7 +666,7 @@ impl AbuseGuard {
                 persist_states: true,
             });
         }
-        record_db_states(states, &shared_ip_keys, now, &challenge_requirement);
+        record_db_states(states, &shared_signals, now, &challenge_requirement);
         Ok(VerificationDecision {
             outcome: Ok(challenge_requirement),
             persist_states: true,

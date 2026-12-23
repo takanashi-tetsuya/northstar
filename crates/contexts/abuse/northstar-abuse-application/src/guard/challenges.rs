@@ -2,14 +2,33 @@
 
 use super::*;
 
+/// The actors whose challenges are counted. Anyone can ask for a challenge for
+/// a login name, so the target account of a login has no budget of its own that
+/// strangers could use up; the pair of address and account has one.
+fn challenge_actors(action: AbuseAction, actors: &[String]) -> impl Iterator<Item = &String> {
+    actors.iter().filter(move |actor| {
+        !matches!(
+            ActorDimension::parse(actor),
+            ActorDimension::LoginAccount(_)
+        ) || action != AbuseAction::Login
+    })
+}
+
+pub(super) fn shared_signal(
+    action: AbuseAction,
+    actors: &[String],
+    actor: &str,
+) -> Option<SharedSignal> {
+    ActorDimension::parse(actor).shared_signal(action, actors.len())
+}
+
 impl AbuseGuard {
     pub(super) fn challenge_capacity_groups(
         &self,
         action: AbuseAction,
         actors: &[String],
     ) -> Vec<(Vec<String>, usize)> {
-        let mut groups = actors
-            .iter()
+        let mut groups = challenge_actors(action, actors)
             .map(|actor| {
                 let mut keys = vec![opaque_challenge_capacity_key(
                     action,
@@ -39,8 +58,7 @@ impl AbuseGuard {
         action: AbuseAction,
         actors: &[String],
     ) -> Vec<(Vec<String>, usize)> {
-        let mut groups = actors
-            .iter()
+        let mut groups = challenge_actors(action, actors)
             .map(|actor| {
                 let mut keys = vec![format!(
                     "challenge:{}",
@@ -77,10 +95,6 @@ impl AbuseGuard {
         groups.sort_by(|left, right| left.0.cmp(&right.0));
         groups.dedup_by(|left, right| left.0 == right.0);
         groups
-    }
-
-    pub(super) fn is_shared_ip_actor(action: AbuseAction, actors_len: usize, actor: &str) -> bool {
-        action != AbuseAction::Registration && actors_len > 1 && actor.starts_with("ip:")
     }
 
     pub async fn issue(
@@ -250,7 +264,7 @@ impl AbuseGuard {
         );
         let actor_sequences = actors
             .iter()
-            .filter(|actor| !Self::is_shared_ip_actor(action, actors.len(), actor))
+            .filter(|actor| shared_signal(action, actors, actor).is_none())
             .map(|actor| {
                 let key = state_key(action, actor);
                 let sequence = self
@@ -484,24 +498,76 @@ impl AbuseGuard {
         }
     }
 
+    /// Charge one failure and return the requirement that applied before it.
+    /// Both happen under the same locks: of the attempts that were admitted
+    /// together, only as many as the budget had left see it unspent. The
+    /// others are refused without being judged and are not charged, so one
+    /// actor cannot fill a shared signal beyond its own budget.
     pub async fn record_failure(
         &self,
         action: AbuseAction,
         actors: &[String],
-    ) -> anyhow::Result<()> {
+    ) -> anyhow::Result<WorkRequirement> {
         if self.persistence.is_some() {
             self.record_failure_persistent(action, actors).await
         } else {
-            self.record_failure_memory(action, actors);
-            Ok(())
+            Ok(self.record_failure_memory(action, actors))
         }
     }
 
-    pub(super) fn record_failure_memory(&self, action: AbuseAction, actors: &[String]) {
+    pub(super) fn record_failure_memory(
+        &self,
+        action: AbuseAction,
+        actors: &[String],
+    ) -> WorkRequirement {
         self.maybe_cleanup();
         let now = Instant::now();
         let requirement = self.requirement(action, actors, now);
-        self.record(action, actors, now, &requirement);
+        if !requirement.is_pending() {
+            self.record(action, actors, now, &requirement);
+        }
+        requirement
+    }
+
+    /// Whether `actor` is marked for longer than `remaining` from now.
+    pub async fn marked_beyond(
+        &self,
+        action: AbuseAction,
+        actor: &str,
+        remaining: Duration,
+    ) -> anyhow::Result<bool> {
+        if let Some(persistence) = self.persistence.as_ref() {
+            let keys = self.persistent_actor_state_keys(action, &[actor.to_owned()]);
+            persistence.marked_beyond(&keys, remaining).await
+        } else {
+            Ok(self
+                .states
+                .get(&state_key(action, actor))
+                .is_some_and(|state| state.blocked_until > Instant::now() + remaining))
+        }
+    }
+
+    /// Mark `actor` for `lifetime`. A mark is a state row without events: its
+    /// `blocked_until` is the time the mark ends, which also keeps the stale
+    /// state cleanup away from it until then.
+    pub async fn mark(
+        &self,
+        action: AbuseAction,
+        actor: &str,
+        lifetime: Duration,
+    ) -> anyhow::Result<()> {
+        if self.persistence.is_some() {
+            return self.mark_persistent(action, actor, lifetime).await;
+        }
+        let now = Instant::now();
+        let mut state = self
+            .states
+            .entry(state_key(action, actor))
+            .or_insert_with(|| ActorState::new(now));
+        state.sequence = state.sequence.wrapping_add(1);
+        state.last_activity = now;
+        state.blocked_until = now + lifetime;
+        Ok(())
     }
 
     pub(super) fn requirement(
@@ -519,7 +585,7 @@ impl AbuseGuard {
         let mut penalty = 0_u32;
         let mut retry_after = 0_u64;
         for actor in actors {
-            let is_shared_ip = Self::is_shared_ip_actor(action, actors.len(), actor);
+            let shared = shared_signal(action, actors, actor);
             let key = state_key(action, actor);
             if let Some(mut state) = self.states.get_mut(&key) {
                 decay(
@@ -528,12 +594,10 @@ impl AbuseGuard {
                     self.config.window,
                     self.config.cooldown_step,
                 );
-                event_count = event_count.max(if is_shared_ip {
-                    state.events.len() / 20
-                } else {
-                    state.events.len()
-                });
-                if !is_shared_ip {
+                event_count = event_count.max(shared.map_or(state.events.len(), |shared| {
+                    shared.count(state.events.len())
+                }));
+                if shared.is_none() {
                     penalty = penalty.max(state.penalty_level);
                     retry_after = retry_after
                         .max(state.blocked_until.saturating_duration_since(now).as_secs());
@@ -558,7 +622,7 @@ impl AbuseGuard {
         requirement: &WorkRequirement,
     ) {
         for actor in actors {
-            let is_shared_ip = Self::is_shared_ip_actor(action, actors.len(), actor);
+            let shared = shared_signal(action, actors, actor);
             let key = state_key(action, actor);
             let mut state = self
                 .states
@@ -573,7 +637,7 @@ impl AbuseGuard {
             state.events.push_back(now);
             state.sequence = state.sequence.wrapping_add(1);
             state.last_activity = now;
-            if requirement.hard_wait_seconds > 0 && !is_shared_ip {
+            if requirement.hard_wait_seconds > 0 && shared.is_none() {
                 state.blocked_until = now + Duration::from_secs(requirement.hard_wait_seconds);
             }
         }
@@ -581,7 +645,7 @@ impl AbuseGuard {
 
     pub(super) fn punish(&self, action: AbuseAction, actors: &[String], now: Instant) {
         for actor in actors {
-            let is_shared_ip = Self::is_shared_ip_actor(action, actors.len(), actor);
+            let shared = shared_signal(action, actors, actor);
             let key = state_key(action, actor);
             let mut state = self
                 .states
@@ -596,7 +660,7 @@ impl AbuseGuard {
             state.events.push_back(now);
             state.sequence = state.sequence.wrapping_add(1);
             state.last_activity = now;
-            if is_shared_ip {
+            if shared.is_some() {
                 continue;
             }
             state.penalty_level = state.penalty_level.saturating_add(1).min(10);

@@ -34,9 +34,9 @@ pub use escalation::{
 pub use model::{
     action_accepts_intent, canonical_json_body_digest, canonical_pow_path, AbuseAction,
     ActorDimension, ContentIdentityAuthenticator, ContentIdentityAuthenticators,
-    ContentIdentityPurpose, GuardError, IntentError, MessageAdmissionRequest,
+    ContentIdentityPurpose, GuardError, IntentError, LoginActors, MessageAdmissionRequest,
     MessageDedupeCandidate, MessageDedupeIdentity, PowChallenge, PowIntent, PowIntentRequest,
-    PowIntentView, PowProof, WorkRequirement, ABUSE_STATE_ADVISORY_HASH_SEED,
+    PowIntentView, PowProof, SharedSignal, WorkRequirement, ABUSE_STATE_ADVISORY_HASH_SEED,
     ABUSE_STATE_GATE_SHARDS, CHALLENGE_CAPACITY_ADVISORY_LOCK,
     MAX_ACTIVE_MESSAGE_ADMISSIONS_PER_SHARD, MAX_ACTIVE_MESSAGE_ADMISSIONS_PER_USER,
     MAX_ACTIVE_POW_CHALLENGES_GLOBAL, MAX_ACTIVE_POW_CHALLENGES_PER_ACTOR,

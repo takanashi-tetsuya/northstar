@@ -5,6 +5,7 @@
 //! Acquisition authorizes the replay: the stored fingerprint covers the
 //! password-bearing body and the exact recorded session must still be live.
 
+use northstar_abuse_application::guard::AbuseGuard;
 use northstar_abuse_policy::{AbuseAction, AbuseConfig, PowIntent};
 use northstar_auth_application::http_login::{
     HttpLoginOutcome, HttpLoginPolicy, HttpLoginRepository, HttpLoginRequest, LoginFailureMetrics,
@@ -52,8 +53,8 @@ async fn replay_pool() -> PgPool {
     pool
 }
 
-fn repository(pool: &PgPool, failures: Arc<VerifierFailures>) -> PostgresHttpLoginRepository {
-    let guard = northstar_workflows::abuse_effects::persistent_guard(
+fn abuse_guard(pool: &PgPool) -> AbuseGuard {
+    northstar_workflows::abuse_effects::persistent_guard(
         AbuseConfig {
             base_work_factor: 2,
             max_work_factor: 64,
@@ -66,10 +67,13 @@ fn repository(pool: &PgPool, failures: Arc<VerifierFailures>) -> PostgresHttpLog
         pool.clone(),
         Some(b"login-replay-test-abuse-key-0000001"),
         None,
-    );
+    )
+}
+
+fn repository(pool: &PgPool, failures: Arc<VerifierFailures>) -> PostgresHttpLoginRepository {
     PostgresHttpLoginRepository::new(
         pool.clone(),
-        Arc::new(guard),
+        Arc::new(abuse_guard(pool)),
         Arc::new(ApiControlKeyring::new(b"login-replay-test-control-key-000001", None).unwrap()),
         HttpLoginPolicy {
             domain: "replay.test".to_owned(),
@@ -87,11 +91,23 @@ async fn login(
     username: &str,
     password: &str,
 ) -> HttpLoginOutcome {
+    try_login(repository, username, password).await.unwrap()
+}
+
+fn login_actors(username: &str) -> Vec<String> {
+    vec!["ip:192.0.2.80".to_owned(), format!("account:{username}")]
+}
+
+async fn try_login(
+    repository: &PostgresHttpLoginRepository,
+    username: &str,
+    password: &str,
+) -> anyhow::Result<HttpLoginOutcome> {
     let body = serde_json::json!({ "password": password, "username": username });
     let bytes = serde_json::to_vec(&body).unwrap();
     let intent = PowIntent::http_json(AbuseAction::Login, "/api/v1/login", &body);
     let subject = format!("account:{username}");
-    let actors = vec!["ip:192.0.2.80".to_owned(), subject.clone()];
+    let actors = login_actors(username);
     repository
         .login(HttpLoginRequest {
             idempotency: IdempotencyRequest {
@@ -116,7 +132,6 @@ async fn login(
             intent: &intent,
         })
         .await
-        .unwrap()
 }
 
 async fn sessions(pool: &PgPool, user_id: Uuid) -> i64 {
@@ -212,4 +227,53 @@ async fn a_completed_login_replays_its_session_without_repeating_the_password_pr
     ));
     assert_eq!(sessions(&pool, user.id).await, 0);
     assert_eq!(failures.count(), 0);
+}
+
+/// Two people behind one address sign in at the same moment: the second login
+/// finds the shared anti-abuse state held and is told to retry. That retry
+/// repeats its key, so the failed attempt must not still own the request.
+#[tokio::test]
+#[ignore = "requires an isolated TEST_DATABASE_URL PostgreSQL database"]
+async fn a_login_that_met_contention_can_be_retried_at_once() {
+    let pool = replay_pool().await;
+    let suffix = Uuid::new_v4().simple().to_string();
+    let username = format!("retry{}", &suffix[..10]);
+    let user = northstar_auth_postgres::users::create_user(
+        &pool,
+        &username,
+        PASSWORD,
+        false,
+        true,
+        northstar_auth_core::MIN_SCRAM_ITERATIONS,
+        false,
+    )
+    .await
+    .unwrap();
+    let repository = repository(&pool, Arc::new(VerifierFailures::default()));
+
+    let mut neighbour = pool.begin().await.unwrap();
+    northstar_abuse_postgres::transaction::advance_requirement_in_tx(
+        &mut neighbour,
+        &abuse_guard(&pool),
+        AbuseAction::Login,
+        &login_actors(&username),
+    )
+    .await
+    .unwrap();
+    let Err(error) = try_login(&repository, &username, PASSWORD).await else {
+        panic!("a held anti-abuse state must defer the login");
+    };
+    assert!(
+        northstar_abuse_policy::message_admission::is_abuse_state_busy(&error),
+        "{error:?}"
+    );
+    assert_eq!(sessions(&pool, user.id).await, 0);
+    neighbour.rollback().await.unwrap();
+
+    let HttpLoginOutcome::Committed(response) = login(&repository, &username, PASSWORD).await
+    else {
+        panic!("the retry must own the request");
+    };
+    assert_eq!(response.status, 200);
+    assert_eq!(sessions(&pool, user.id).await, 1);
 }

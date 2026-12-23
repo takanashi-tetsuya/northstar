@@ -101,6 +101,26 @@ impl<E: northstar_roster_postgres::RosterTransactionEffects> PostgresAccountRepo
         }
         reservation.commit().await?;
 
+        let outcome = self
+            .register_with_lease(keyring, &request, &policy, &lease)
+            .await;
+        northstar_operations_postgres::idempotency_reservation::yield_after_failure(
+            &self.pool, &lease, outcome,
+        )
+        .await
+    }
+
+    /// The registration behind a reserved lease. An error leaves the lease to
+    /// the caller, which gives it back.
+    async fn register_with_lease(
+        &self,
+        keyring: &northstar_operations_postgres::api_control::ApiControlKeyring,
+        request: &HttpRegistrationRequest<'_>,
+        policy: &AccountPolicy,
+        lease: &northstar_operations_postgres::api_control::IdempotencyLease,
+    ) -> Result<HttpRegistrationOutcome> {
+        use HttpRegistrationOutcome as Outcome;
+
         if !lease.guard_verified {
             match self
                 .verify_registration_guard(RegistrationGuardRequest {
@@ -136,7 +156,7 @@ impl<E: northstar_roster_postgres::RosterTransactionEffects> PostgresAccountRepo
         {
             Ok(prepared) => prepared,
             Err(error) => {
-                if !self.yield_http_registration_lease(&lease).await? {
+                if !self.yield_http_registration_lease(lease).await? {
                     return Ok(Outcome::LeaseLost);
                 }
                 return match error {
@@ -158,7 +178,7 @@ impl<E: northstar_roster_postgres::RosterTransactionEffects> PostgresAccountRepo
         let mut publication = self.pool.begin().await?;
         if !northstar_operations_postgres::api_control::resume_idempotency_lease_in_tx(
             &mut publication,
-            &lease,
+            lease,
             request.idempotency.lease_seconds,
         )
         .await?
@@ -184,7 +204,7 @@ impl<E: northstar_roster_postgres::RosterTransactionEffects> PostgresAccountRepo
             Ok(outcome) => outcome,
             Err(error) => {
                 publication.rollback().await?;
-                if !self.yield_http_registration_lease(&lease).await? {
+                if !self.yield_http_registration_lease(lease).await? {
                     return Ok(Outcome::LeaseLost);
                 }
                 return Err(error).context("guarded HTTP registration failed");
@@ -197,13 +217,13 @@ impl<E: northstar_roster_postgres::RosterTransactionEffects> PostgresAccountRepo
                 user.password_hash.zeroize();
                 user.password_hash.clear();
                 anyhow::ensure!(
-                    northstar_operations_postgres::api_control::mark_idempotency_guard_verified_in_tx(&mut publication, &lease).await?,
+                    northstar_operations_postgres::api_control::mark_idempotency_guard_verified_in_tx(&mut publication, lease).await?,
                     "registration idempotency guard marker changed"
                 );
                 anyhow::ensure!(
                     northstar_operations_postgres::api_control::bind_idempotency_actor_in_tx(
                         &mut publication,
-                        &lease,
+                        lease,
                         user_id
                     )
                     .await?,
@@ -216,7 +236,7 @@ impl<E: northstar_roster_postgres::RosterTransactionEffects> PostgresAccountRepo
                     northstar_operations_postgres::api_control::complete_idempotency_in_tx(
                         keyring,
                         &mut publication,
-                        &lease,
+                        lease,
                         201,
                         &northstar_operations_core::api_mutations::json_replay_headers(),
                         &body,
@@ -230,7 +250,7 @@ impl<E: northstar_roster_postgres::RosterTransactionEffects> PostgresAccountRepo
             crate::account_lifecycle::GuardedRegistrationOutcome::AbuseDenied(error) => {
                 if !northstar_operations_postgres::api_control::abandon_idempotency_lease_in_tx(
                     &mut publication,
-                    &lease,
+                    lease,
                 )
                 .await?
                 {
@@ -269,7 +289,7 @@ impl<E: northstar_roster_postgres::RosterTransactionEffects> PostgresAccountRepo
                     northstar_operations_postgres::api_control::complete_idempotency_in_tx(
                         keyring,
                         &mut publication,
-                        &lease,
+                        lease,
                         400,
                         &northstar_operations_core::api_mutations::json_replay_headers(),
                         &body,
@@ -288,13 +308,13 @@ impl<E: northstar_roster_postgres::RosterTransactionEffects> PostgresAccountRepo
                 let released = if refusal_keeps_proof_marker(&error) {
                     northstar_operations_postgres::api_control::yield_idempotency_lease_in_tx(
                         &mut publication,
-                        &lease,
+                        lease,
                     )
                     .await?
                 } else {
                     northstar_operations_postgres::api_control::abandon_idempotency_lease_in_tx(
                         &mut publication,
-                        &lease,
+                        lease,
                     )
                     .await?
                 };

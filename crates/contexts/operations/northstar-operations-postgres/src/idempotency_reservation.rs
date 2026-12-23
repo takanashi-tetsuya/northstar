@@ -121,6 +121,28 @@ pub async fn release(pool: &PgPool, lease: &IdempotencyLease) {
     }
 }
 
+/// Give the lease back after a request failed without an answer, such as on
+/// database contention. The exact retry can then start at once; otherwise it
+/// would be told, until the full lease ends, that the request is in progress.
+/// A committed anti-abuse marker stays, so that retry needs no second proof.
+/// The lease token fences a committed response and a newer owner.
+pub async fn yield_after_failure<T>(
+    pool: &PgPool,
+    lease: &IdempotencyLease,
+    outcome: Result<T>,
+) -> Result<T> {
+    if outcome.is_err() {
+        if let Err(error) = yield_idempotency_lease(pool, lease).await {
+            tracing::warn!(
+                record_id = %lease.record_id,
+                ?error,
+                "failed request could not give its idempotency lease back"
+            );
+        }
+    }
+    outcome
+}
+
 /// End a mutation that holds `lease`: anything but a committed response
 /// releases the reservation.
 pub async fn settle<T, E>(

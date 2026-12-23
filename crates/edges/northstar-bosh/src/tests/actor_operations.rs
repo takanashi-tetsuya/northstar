@@ -170,8 +170,10 @@ async fn request_and_outbound_children_use_the_actor_operation_created_before_io
             delivery_id: Uuid::from_u128(12001),
             lease_token: Uuid::from_u128(12002),
         };
-        let (item, mut handoff) =
-            OutboundItem::durable_mix("<message id='original'/>".to_owned(), source);
+        let (item, mut handoff) = OutboundItem::durable_mix(
+            "<message xmlns='jabber:client' id='original'/>".to_owned(),
+            source,
+        );
         let original = ItemFacts::new(&item);
         let kind = if label == "request item" {
             harness.host.frame_items.lock().unwrap().push(item);
@@ -323,8 +325,10 @@ async fn actor_preserves_original_item_and_only_skips_record_supersession() {
             delivery_id: Uuid::from_u128(13001),
             lease_token: Uuid::from_u128(13002),
         };
-        let (mut item, mut handoff) =
-            OutboundItem::durable_mix("<message id='exact-item'/>".to_owned(), source);
+        let (mut item, mut handoff) = OutboundItem::durable_mix(
+            "<message xmlns='jabber:client' id='exact-item'/>".to_owned(),
+            source,
+        );
         let (receipt, mut delivered) = tokio::sync::mpsc::unbounded_channel();
         item.transport_receipt = Some(receipt);
         let alias = item.clone();

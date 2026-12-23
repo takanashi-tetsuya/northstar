@@ -3,6 +3,7 @@
 use crate::escape::attr_escape;
 use crate::{ValidatedXmlFragment, XmlElement};
 use roxmltree::{Document, Node};
+use std::borrow::Cow;
 
 mod presence_avatar;
 pub use presence_avatar::project_presence_avatar;
@@ -77,6 +78,46 @@ pub fn set_client_namespace(raw: &str) -> String {
         &format!(" {namespace_attribute}='jabber:client'"),
     );
     rewritten
+}
+
+const CLIENT_NAMESPACE_DECLARATION: &str = " xmlns='jabber:client'";
+
+/// Where a stanza that relies on the default namespace of its TCP stream has
+/// to declare it. `None` when it is no stanza, has a prefix or declares its
+/// own default namespace.
+fn inherited_client_namespace(raw: &str) -> Option<usize> {
+    let opening = parse_root_opening(raw)?;
+    let inherits = matches!(opening.element_name.as_str(), "message" | "presence" | "iq")
+        && !opening
+            .attributes
+            .iter()
+            .any(|attribute| attribute.name == "xmlns");
+    inherits.then_some(opening.insertion)
+}
+
+/// A stanza as it is sent where no stream element declares `jabber:client`
+/// for it: every WebSocket message is a document of its own (RFC 7395
+/// section 3.3.3), and the `<body/>` of BOSH declares its own namespace
+/// (XEP-0206 section 4). Anything else is returned unchanged.
+pub fn stanza_without_stream(raw: &str) -> Cow<'_, str> {
+    match inherited_client_namespace(raw) {
+        Some(position) => {
+            let mut declared =
+                String::with_capacity(raw.len() + CLIENT_NAMESPACE_DECLARATION.len());
+            declared.push_str(&raw[..position]);
+            declared.push_str(CLIENT_NAMESPACE_DECLARATION);
+            declared.push_str(&raw[position..]);
+            Cow::Owned(declared)
+        }
+        None => Cow::Borrowed(raw),
+    }
+}
+
+/// The number of bytes [`stanza_without_stream`] takes for `raw`.
+pub fn stanza_without_stream_len(raw: &str) -> usize {
+    let declaration =
+        inherited_client_namespace(raw).map_or(0, |_| CLIENT_NAMESPACE_DECLARATION.len());
+    raw.len().saturating_add(declaration)
 }
 
 /// Removes the default namespace declaration (`xmlns='…'`) from the start

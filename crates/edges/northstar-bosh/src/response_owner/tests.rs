@@ -356,7 +356,7 @@ impl Harness {
 }
 fn durable_item(id: u128) -> OutboundItem {
     OutboundItem::durable(
-        format!("<message id='{id}'><body>private payload</body></message>"),
+        format!("<message xmlns='jabber:client' id='{id}'><body>private payload</body></message>"),
         c2s(id),
     )
 }
@@ -407,9 +407,9 @@ async fn actual_bounded_selection_publishes_unbound_u_without_taking_queued_bind
     let u_association = u_holder.join_observation().snapshot().introduced.unwrap();
     let limit = 16 * 1024;
     let padding_bytes = limit - 256 - u_bytes.len();
-    let wrapper = "<presence><status></status></presence>";
+    let wrapper = "<presence xmlns='jabber:client'><status></status></presence>";
     let prefix = format!(
-        "<presence><status>{}</status></presence>",
+        "<presence xmlns='jabber:client'><status>{}</status></presence>",
         "x".repeat(padding_bytes - wrapper.len())
     );
     let mut harness = Harness::new([
@@ -498,7 +498,7 @@ async fn actual_bounded_selection_publishes_unbound_u_without_taking_queued_bind
 async fn selected_facts_keep_actual_fifo_bytes_sources_and_distinct_same_byte_controls() {
     use sha2::{Digest, Sha256};
     let control = "<success note='é'/>";
-    let plain = "<presence><status>é</status></presence>";
+    let plain = "<presence xmlns='jabber:client'><status>é</status></presence>";
     let (first, first_publication) = fixture_control(control, AUTH_CONNECTION);
     let (second, second_publication) = fixture_control(control, AUTH_CONNECTION);
     let introduced = [
@@ -1085,7 +1085,7 @@ async fn auth_publication_selected_prefix_has_same_input_old_gate_witness() {
     let operation = operation();
     let port = FakeReplay::default();
     let prefix = OutboundItem::plain(format!(
-        "<presence><status>{}</status></presence>",
+        "<presence xmlns='jabber:client'><status>{}</status></presence>",
         "x".repeat(64)
     ));
     let limit = prefix.stanza.len() + 256;
@@ -1243,7 +1243,7 @@ async fn auth_remote_stream_error_uses_actual_selected_control() {
         let operation = operation();
         let port = FakeReplay::default();
         let prefix = OutboundItem::plain(format!(
-            "<presence><status>{}</status></presence>",
+            "<presence xmlns='jabber:client'><status>{}</status></presence>",
             "x".repeat(64)
         ));
         let limit = prefix.stanza.len() + 256;
@@ -2217,7 +2217,7 @@ async fn each_cached_rid_keeps_its_selected_bytes_sources_and_receipt_channel() 
     let mut first_item = durable_item(601);
     first_item.transport_receipt = Some(first_receipt);
     let first_text = first_item.stanza.clone();
-    let second_text = "<message id='second-rid'/>";
+    let second_text = "<message xmlns='jabber:client' id='second-rid'/>";
     let (mut second_item, _handoff) = OutboundItem::durable_mix(second_text.to_owned(), mix());
     second_item.transport_receipt = Some(second_receipt);
     let control = "<success xmlns='urn:xmpp:sasl:2'/>";

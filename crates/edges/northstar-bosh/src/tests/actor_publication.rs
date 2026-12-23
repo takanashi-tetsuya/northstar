@@ -39,7 +39,7 @@ async fn selected_authentication_publishes_in_fifo_after_exposure_and_before_cac
         controls.sort_by_key(|(_, (_, observation))| Reverse(observation.snapshot().control));
         let mut observations = Vec::new();
         let mut joins = Vec::new();
-        let mut payload = "<presence id='prefix'/>".to_owned();
+        let mut payload = "<presence xmlns='jabber:client' id='prefix'/>".to_owned();
         harness.queue(OutboundItem::plain(payload.clone()));
         let operation = harness
             .actor

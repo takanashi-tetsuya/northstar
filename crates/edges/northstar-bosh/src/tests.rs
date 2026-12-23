@@ -571,7 +571,11 @@ fn response_payload_preserves_durable_fences_until_rid_binding() {
     let governor = response_test_governor();
     let (payload, sources, receipts, holds, selected) =
         take_response_payload(&mut output, &mut bytes, 4_096, &governor).unwrap();
-    assert_eq!(payload, format!("{}{}", first.stanza, second.stanza));
+    // BOSH declares its own default namespace, so each stanza carries its own.
+    assert_eq!(
+        payload,
+        "<message id='durable' xmlns='jabber:client'/><presence xmlns='jabber:client'/>"
+    );
     assert_eq!(
         sources,
         vec![northstar_stream::outbound::TransportOwnershipSource::C2s(
@@ -642,7 +646,9 @@ fn superseded_bosh_source_is_removed_without_losing_other_response_items() {
         take_response_payload(&mut output, &mut bytes, 4_096, &response_test_governor()).unwrap();
     assert_eq!(
         payload,
-        "<presence id='before'/><message id='survivor'/><presence id='after'/>"
+        "<presence id='before' xmlns='jabber:client'/>\
+         <message id='survivor' xmlns='jabber:client'/>\
+         <presence id='after' xmlns='jabber:client'/>"
     );
     assert_eq!(
         sources,
@@ -694,7 +700,10 @@ fn response_payload_keeps_typed_mix_source_until_durable_rid_binding() {
     let (payload, sources, receipts, holds, selected) =
         take_response_payload(&mut output, &mut bytes, 4_096, &response_test_governor()).unwrap();
 
-    assert_eq!(payload, format!("{}{}", c2s_item.stanza, mix_item.stanza));
+    assert_eq!(
+        payload,
+        "<message id='c2s' xmlns='jabber:client'/><message id='mix' xmlns='jabber:client'/>"
+    );
     assert_eq!(
         sources,
         vec![
@@ -730,7 +739,11 @@ fn response_payload_keeps_resume_control_and_replay_before_late_suffix() {
         take_response_payload(&mut output, &mut bytes, 4_096, &response_test_governor()).unwrap();
     assert_eq!(
         payload,
-        format!("{}{}{}", control.stanza, replay.stanza, suffix.stanza)
+        format!(
+            "{}<message id='durable-replay' xmlns='jabber:client'><body>old</body></message>\
+             <message id='volatile-suffix' xmlns='jabber:client'><body>new</body></message>",
+            control.stanza
+        )
     );
 }
 

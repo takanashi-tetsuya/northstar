@@ -1,6 +1,9 @@
 //! Hostile-input regressions for the parse-based start-tag rewrites.
 
-use super::{element_for_context, remove_default_namespace_declarations};
+use super::{
+    element_for_context, remove_default_namespace_declarations, stanza_without_stream,
+    stanza_without_stream_len,
+};
 use roxmltree::Document;
 
 const NS: &str = "http://jabber.org/protocol/pubsub";
@@ -181,4 +184,47 @@ fn moved_element_escapes_declared_uris() {
         fragment,
         "<extensions xmlns:x='urn:a&apos;b&amp;c'><x:y/></extensions>"
     );
+}
+
+#[test]
+fn a_stanza_without_its_stream_declares_the_client_namespace_once() {
+    for (raw, sent) in [
+        ("<presence/>", "<presence xmlns='jabber:client'/>"),
+        (
+            "<message from='room@muc.example' note=\"a>b xmlns='x'\"><x xmlns='urn:x'/></message>",
+            "<message from='room@muc.example' note=\"a>b xmlns='x'\" xmlns='jabber:client'><x xmlns='urn:x'/></message>",
+        ),
+        (
+            "<iq type='result' xmlns:a='urn:a'/>",
+            "<iq type='result' xmlns:a='urn:a' xmlns='jabber:client'/>",
+        ),
+    ] {
+        assert_eq!(stanza_without_stream(raw), sent);
+        assert_eq!(stanza_without_stream_len(raw), sent.len());
+        assert_eq!(
+            Document::parse(sent).unwrap().root_element().tag_name().namespace(),
+            Some("jabber:client")
+        );
+        // A second transport boundary changes nothing.
+        assert_eq!(stanza_without_stream(sent), sent);
+    }
+}
+
+#[test]
+fn stream_elements_and_declared_namespaces_are_sent_unchanged() {
+    for raw in [
+        "<message xmlns='jabber:client'/>",
+        "<message xmlns=''/>",
+        "<c:message xmlns:c='jabber:client'/>",
+        "<r xmlns='urn:xmpp:sm:3'/>",
+        "<messages/>",
+        "<iqs/>",
+        " ",
+        "",
+        "text",
+        "<message",
+    ] {
+        assert_eq!(stanza_without_stream(raw), raw);
+        assert_eq!(stanza_without_stream_len(raw), raw.len());
+    }
 }

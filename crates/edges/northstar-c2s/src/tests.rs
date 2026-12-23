@@ -1192,11 +1192,10 @@ async fn native_writers_preserve_receipts_cancellation_and_authentication_order(
                 .await;
                 assert_eq!(result, cancel == 0, "{label}");
                 if cancel == 0 {
-                    assert_eq!(
-                        read_websocket_text(&mut client).await,
-                        item.stanza,
-                        "{label}"
-                    );
+                    // Every frame is a document of its own and names its
+                    // namespace; the recorded stanza stays as it was stored.
+                    let sent = item.stanza.replace("/>", " xmlns='jabber:client'/>");
+                    assert_eq!(read_websocket_text(&mut client).await, sent, "{label}");
                     assert_eq!(
                         trace.events(),
                         [

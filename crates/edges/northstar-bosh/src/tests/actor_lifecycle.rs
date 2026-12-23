@@ -91,7 +91,7 @@ async fn request_payloads_enter_the_frame_runner_once_in_order_and_stop_on_failu
         if label == "completed frames" {
             assert_eq!(
                 body,
-                "<body xmlns='http://jabber.org/protocol/httpbind'><presence id='frame-result'/></body>",
+                "<body xmlns='http://jabber.org/protocol/httpbind'><presence id='frame-result' xmlns='jabber:client'/></body>",
                 "{label}"
             );
             assert_eq!(harness.actor.replay.len(), 1, "{label}");

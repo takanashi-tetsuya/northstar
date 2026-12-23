@@ -3,11 +3,11 @@
 use super::direct_delivery::DirectWritePort;
 use super::websocket::{
     websocket_fatal_error, websocket_orderly_close, websocket_record_and_send_item,
-    websocket_send_live, websocket_send_many_and_close, WebSocketTerminalSequence,
+    websocket_send_live, websocket_send_many_and_close, websocket_text, WebSocketTerminalSequence,
 };
 use super::LiveWriteCancellation;
 use anyhow::Result;
-use axum::extract::ws::{Message, WebSocket};
+use axum::extract::ws::WebSocket;
 use northstar_stream::session::StreamSession;
 use northstar_stream::transport::Action;
 use northstar_xml_builder::stream::StreamErrorCondition;
@@ -37,7 +37,7 @@ pub(super) async fn apply<P: StreamSession + DirectWritePort>(
                 .await;
                 return false;
             }
-            if !websocket_send_live(socket, Message::Text(reply.into()), send_cancellation).await {
+            if !websocket_send_live(socket, websocket_text(&reply), send_cancellation).await {
                 // A broken transport remains eligible for XEP-0198 resume.
                 return false;
             }
@@ -59,9 +59,7 @@ pub(super) async fn apply<P: StreamSession + DirectWritePort>(
                     .await;
                     return false;
                 }
-                if !websocket_send_live(socket, Message::Text(reply.into()), send_cancellation)
-                    .await
-                {
+                if !websocket_send_live(socket, websocket_text(&reply), send_cancellation).await {
                     return false;
                 }
             }
@@ -116,12 +114,8 @@ pub(super) async fn apply<P: StreamSession + DirectWritePort>(
                     {
                         return false;
                     }
-                } else if !websocket_send_live(
-                    socket,
-                    Message::Text(reply.into()),
-                    send_cancellation,
-                )
-                .await
+                } else if !websocket_send_live(socket, websocket_text(&reply), send_cancellation)
+                    .await
                 {
                     return false;
                 }
@@ -191,7 +185,7 @@ pub(super) async fn apply<P: StreamSession + DirectWritePort>(
                 {
                     return false;
                 }
-            } else if !websocket_send_live(socket, Message::Text(control.into()), send_cancellation)
+            } else if !websocket_send_live(socket, websocket_text(&control), send_cancellation)
                 .await
             {
                 return false;
@@ -201,16 +195,12 @@ pub(super) async fn apply<P: StreamSession + DirectWritePort>(
                     session.forbid_sm_resume();
                     return false;
                 }
-                if !websocket_send_live(socket, Message::Text(nonza.into()), send_cancellation)
-                    .await
-                {
+                if !websocket_send_live(socket, websocket_text(&nonza), send_cancellation).await {
                     return false;
                 }
             }
             for stanza in replay {
-                if !websocket_send_live(socket, Message::Text(stanza.into()), send_cancellation)
-                    .await
-                {
+                if !websocket_send_live(socket, websocket_text(&stanza), send_cancellation).await {
                     return false;
                 }
                 session.record_replayed();
@@ -231,7 +221,7 @@ pub(super) async fn apply<P: StreamSession + DirectWritePort>(
         Ok(Action::StartTls) => {
             if !websocket_send_live(
                 socket,
-                Message::Text(northstar_xml_builder::stream::starttls_unexpected_request().into()),
+                websocket_text(&northstar_xml_builder::stream::starttls_unexpected_request()),
                 send_cancellation,
             )
             .await
@@ -267,7 +257,7 @@ async fn write_auth_control(
 ) -> Option<northstar_stream::auth_publication::OwnedPublication> {
     holder
         .write(control, |control| async move {
-            if websocket_send_live(socket, Message::Text(control.into()), cancellation).await {
+            if websocket_send_live(socket, websocket_text(&control), cancellation).await {
                 Ok(())
             } else {
                 anyhow::bail!("authentication control WebSocket write did not complete")

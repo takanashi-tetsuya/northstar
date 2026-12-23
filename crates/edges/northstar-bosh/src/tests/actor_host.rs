@@ -33,7 +33,7 @@ use uuid::Uuid;
 
 pub(super) const CONNECTION: Uuid = Uuid::from_u128(9001);
 pub(super) const DELIVERY_SESSION: Uuid = Uuid::from_u128(9002);
-pub(super) const CHECKPOINT_REPLY: &str = "<message id='checkpoint-reply'/>";
+pub(super) const CHECKPOINT_REPLY: &str = "<message xmlns='jabber:client' id='checkpoint-reply'/>";
 pub(super) const SUPERSEDED_MESSAGE: Uuid = Uuid::from_u128(9004);
 pub(super) const CONTENT_TYPE: &str = "application/xmpp+xml; charset=utf-8";
 /// The deployment origin the test host admits browsers from.

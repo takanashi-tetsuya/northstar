@@ -1,6 +1,7 @@
 //! Own bounded response buffers, resume output, cached replay and XML response rendering.
 
 use super::*;
+use northstar_xml_builder::rewrite::{stanza_without_stream, stanza_without_stream_len};
 
 pub(super) fn superseded_bosh_message_id(error: &anyhow::Error) -> Option<uuid::Uuid> {
     error
@@ -152,20 +153,20 @@ pub(super) fn take_response_payload(
     let mut selected = 0usize;
     let mut selected_bytes = 0usize;
     for stanza in output.iter() {
+        let stanza_bytes = stanza_without_stream_len(&stanza.stanza);
         if selected > 0
             && selected_bytes
-                .saturating_add(stanza.stanza.len())
+                .saturating_add(stanza_bytes)
                 .saturating_add(WRAPPER_RESERVE)
                 > max_response_bytes
         {
             break;
         }
-        if selected == 0 && stanza.stanza.len().saturating_add(WRAPPER_RESERVE) > max_response_bytes
-        {
+        if selected == 0 && stanza_bytes.saturating_add(WRAPPER_RESERVE) > max_response_bytes {
             anyhow::bail!("one BOSH output stanza exceeds the response byte limit");
         }
         selected_bytes = selected_bytes
-            .checked_add(stanza.stanza.len())
+            .checked_add(stanza_bytes)
             .context("BOSH response payload byte count overflow")?;
         selected += 1;
     }
@@ -205,7 +206,8 @@ pub(super) fn take_response_payload(
         *output_bytes = output_bytes
             .checked_sub(stanza.stanza.len())
             .context("BOSH output byte accounting underflow")?;
-        payload.push_str(&stanza.stanza);
+        // The default namespace inside `<body/>` is the one of BOSH.
+        payload.push_str(&stanza_without_stream(&stanza.stanza));
         if let Some(receipt) = &stanza.transport_receipt {
             transport_receipts.push(receipt.clone());
         }

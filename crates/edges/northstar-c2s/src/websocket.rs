@@ -18,6 +18,7 @@ use northstar_stream::transport_parsing::{
     websocket_has_invalid_stream_header_namespace, WEBSOCKET_FRAMING_NS,
 };
 use northstar_stream::MAX_XMPP_FRAME_BYTES;
+use northstar_xml_builder::rewrite::stanza_without_stream;
 use northstar_xml_builder::stream::StreamErrorCondition;
 use northstar_xml_framing::XmlEntityFramer;
 use std::{future::Future, panic::AssertUnwindSafe, sync::Arc, time::Duration};
@@ -37,6 +38,12 @@ pub(super) fn websocket_close() -> String {
     northstar_xml_builder::XmlElement::new("close")
         .attr("xmlns", WEBSOCKET_FRAMING_NS)
         .finish()
+}
+
+/// One message of the stream. It is a document of its own, so a stanza names
+/// the namespace that a TCP stream declares once for all of them.
+pub(super) fn websocket_text(xml: &str) -> Message {
+    Message::Text(stanza_without_stream(xml).into_owned().into())
 }
 
 pub(super) async fn websocket_send_live(
@@ -118,15 +125,14 @@ pub(super) async fn websocket_fatal_error(
     // RFC 7395 section 3.5 requires a server opening frame before an error
     // raised while the peer's opening frame is being processed.
     if opening
-        && !websocket_send_terminal(socket, Message::Text(websocket_server_open(domain).into()))
-            .await
+        && !websocket_send_terminal(socket, websocket_text(&websocket_server_open(domain))).await
     {
         return;
     }
-    if !websocket_send_terminal(socket, Message::Text(error.into())).await {
+    if !websocket_send_terminal(socket, websocket_text(&error)).await {
         return;
     }
-    if !websocket_send_terminal(socket, Message::Text(websocket_close().into())).await {
+    if !websocket_send_terminal(socket, websocket_text(&websocket_close())).await {
         return;
     }
     // Sending the XMPP <close/> is not the WebSocket closing handshake.
@@ -189,9 +195,9 @@ pub(super) fn websocket_terminal_messages(
     stream_opened: bool,
 ) -> Vec<Message> {
     let mut messages = Vec::with_capacity(replies.len() + usize::from(stream_opened) + 1);
-    messages.extend(replies.into_iter().map(|reply| Message::Text(reply.into())));
+    messages.extend(replies.iter().map(|reply| websocket_text(reply)));
     if stream_opened {
-        messages.push(Message::Text(websocket_close().into()));
+        messages.push(websocket_text(&websocket_close()));
     }
     messages.push(Message::Close(None));
     messages
@@ -561,12 +567,7 @@ pub(super) async fn websocket_record_and_send_item<
         let written = match lease
             .write(|stanza| async move {
                 anyhow::ensure!(
-                    websocket_send_live(
-                        socket,
-                        Message::Text(stanza.to_owned().into()),
-                        cancellation
-                    )
-                    .await,
+                    websocket_send_live(socket, websocket_text(stanza), cancellation).await,
                     "native WebSocket write did not complete"
                 );
                 Ok(())

@@ -25,10 +25,20 @@ fn public_and_administrator_static_manifests_are_explicitly_isolated() {
     }
 }
 
-#[tokio::test]
-async fn browsers_revalidate_every_static_web_file() {
+async fn get_static_file(address: std::net::SocketAddr, route: &str, headers: &str) -> String {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
+    let mut socket = tokio::net::TcpStream::connect(address).await.unwrap();
+    let request =
+        format!("GET {route} HTTP/1.1\r\nHost: localhost\r\n{headers}Connection: close\r\n\r\n");
+    socket.write_all(request.as_bytes()).await.unwrap();
+    let mut response = Vec::new();
+    socket.read_to_end(&mut response).await.unwrap();
+    String::from_utf8_lossy(&response).into_owned()
+}
+
+#[tokio::test]
+async fn browsers_revalidate_every_static_web_file() {
     for (router, routes) in [
         (
             web_client_static_routes(),
@@ -40,13 +50,7 @@ async fn browsers_revalidate_every_static_web_file() {
         let address = listener.local_addr().unwrap();
         let server = tokio::spawn(async move { axum::serve(listener, router).await });
         for route in routes {
-            let mut socket = tokio::net::TcpStream::connect(address).await.unwrap();
-            let request =
-                format!("GET {route} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
-            socket.write_all(request.as_bytes()).await.unwrap();
-            let mut response = Vec::new();
-            socket.read_to_end(&mut response).await.unwrap();
-            let response = String::from_utf8_lossy(&response).to_ascii_lowercase();
+            let response = get_static_file(address, route, "").await;
             assert!(
                 response.contains("\r\ncache-control: no-cache\r\n"),
                 "{route}"
@@ -54,6 +58,37 @@ async fn browsers_revalidate_every_static_web_file() {
         }
         server.abort();
     }
+}
+
+#[tokio::test]
+async fn only_the_same_web_file_is_confirmed_as_not_modified() {
+    // Tests run in the directory of the crate, which has no web files.
+    let router = super::route_composition::revalidated_web_files(
+        Router::new().route_service("/page", ServeFile::new("Cargo.toml")),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move { axum::serve(listener, router).await });
+
+    let response = get_static_file(address, "/page", "").await;
+    assert!(response.starts_with("HTTP/1.1 200 "));
+    let modified = response
+        .lines()
+        .find_map(|line| line.strip_prefix("last-modified: "))
+        .unwrap();
+
+    let same = format!("If-Modified-Since: {modified}\r\n");
+    let confirmed = get_static_file(address, "/page", &same).await;
+    assert!(confirmed.starts_with("HTTP/1.1 304 "));
+    assert!(confirmed.contains("\r\ncache-control: no-cache\r\n"));
+    assert!(confirmed.ends_with("\r\n\r\n"));
+
+    // The page of an installation whose files carry a later time.
+    let later = "If-Modified-Since: Fri, 31 Dec 2100 00:00:00 GMT\r\n";
+    let replaced = get_static_file(address, "/page", later).await;
+    assert!(replaced.starts_with("HTTP/1.1 200 "));
+    assert!(replaced.contains("northstar-http"));
+    server.abort();
 }
 
 #[test]

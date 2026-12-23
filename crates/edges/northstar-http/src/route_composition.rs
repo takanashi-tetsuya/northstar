@@ -204,7 +204,7 @@ pub(super) fn web_client_static_routes() -> Router {
     for &(route, file) in WEB_CLIENT_STATIC_FILES {
         router = router.route_service(route, ServeFile::new(file));
     }
-    router.route_layer(revalidated_web_files())
+    revalidated_web_files(router)
 }
 
 pub(super) fn administrator_static_routes() -> Router {
@@ -214,13 +214,36 @@ pub(super) fn administrator_static_routes() -> Router {
     for &(route, file) in WEB_ADMIN_STATIC_FILES {
         router = router.route_service(route, ServeFile::new(file));
     }
-    router.route_layer(revalidated_web_files())
+    revalidated_web_files(router)
 }
 
 /// Without this, a browser may keep running the pages of the previous release
 /// after an upgrade, or mix files of both.
-fn revalidated_web_files() -> SetResponseHeaderLayer<HeaderValue> {
-    SetResponseHeaderLayer::overriding(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"))
+pub(super) fn revalidated_web_files(router: Router) -> Router {
+    router
+        .route_layer(middleware::from_fn(confirm_only_the_same_file))
+        .route_layer(SetResponseHeaderLayer::overriding(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("no-cache"),
+        ))
+}
+
+/// The file services answer "not modified" to every browser whose copy is not
+/// older than the file. After an installation whose files carry earlier times
+/// than the ones it replaced, the browser would keep the previous pages, even
+/// on a reload. Only the time that this server gave out confirms a copy.
+async fn confirm_only_the_same_file(mut request: Request, next: Next) -> Response {
+    let held = request.headers_mut().remove(header::IF_MODIFIED_SINCE);
+    let response = next.run(request).await;
+    let Some(held) = held else {
+        return response;
+    };
+    if response.status() != StatusCode::OK
+        || response.headers().get(header::LAST_MODIFIED) != Some(&held)
+    {
+        return response;
+    }
+    (StatusCode::NOT_MODIFIED, [(header::LAST_MODIFIED, held)]).into_response()
 }
 
 pub(super) fn authentication_routes<H: HttpHost>(

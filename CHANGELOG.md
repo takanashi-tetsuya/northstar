@@ -58,6 +58,9 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
   0254). The first roster change after a resumption used to close the
   connection, which could lose the request that caused it, such as accepting
   a contact.
+- Cluster: deliver a lost private message of a room also when the node of its
+  recipient takes up the retry. That attempt was wasted before, and with bad
+  luck every one until the message expired after 120 seconds.
 - Keep the type and label of an emptied secret field in a returned form, so
   that clients do not show the next password in clear text.
 - Give the lease of a REST request back after lock contention. A sign-in or

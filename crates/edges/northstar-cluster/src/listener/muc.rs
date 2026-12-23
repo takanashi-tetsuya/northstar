@@ -5,7 +5,9 @@ use crate::muc_private_outbox::PrivateDeliveryOutcome;
 use crate::{
     listener_dispatch::ClusterListenerDispatch, muc_delivery_endpoints::ClusterMucDeliveryEndpoints,
 };
-use northstar_room_application::muc_delivery::MucDeliveryRepository;
+use northstar_room_application::{
+    muc_delivery::MucDeliveryRepository, muc_service::private_outbox::ClaimedPrivateDelivery,
+};
 use northstar_telemetry::cluster_reliability_counters::{record, ReliabilityCounter};
 
 mod private_route;
@@ -117,18 +119,38 @@ pub(super) async fn deliver_muc_private_stanza<A: ClusterAdapters>(
         &address,
         target,
         stanza,
-        muc_senders,
+        muc_senders.get(1).map(String::as_str),
         outbox_id,
     )
     .await;
     if outcome == PrivateDeliveryOutcome::Delivered {
         turn.delivered += 1;
     }
-    if let (Some(id), PrivateDeliveryOutcome::Delivered | PrivateDeliveryOutcome::Dropped) =
-        (outbox_id, outcome)
-    {
-        muc_endpoints.private_outbox.acknowledge(id);
+    if let Some(id) = outbox_id {
+        muc_endpoints.private_outbox.settle(id, outcome);
     }
+}
+
+/// Deliver an outbox row whose route is on this node, as the listener does
+/// with the envelope of another node.
+pub(crate) async fn deliver_private_row<A: ClusterAdapters>(
+    muc_endpoints: &ClusterMucDeliveryEndpoints,
+    muc_delivery: &ClusterMucDelivery<A>,
+    row: &ClaimedPrivateDelivery,
+) -> PrivateDeliveryOutcome {
+    deliver_private::<A>(
+        muc_endpoints,
+        muc_delivery,
+        &private_route::PrivateRoute::Exact {
+            route: row.route.clone(),
+            require_moderator: row.require_moderator,
+        },
+        &row.room_jid,
+        &row.stanza,
+        Some(&row.real_sender),
+        Some(row.id),
+    )
+    .await
 }
 
 async fn deliver_private<A: ClusterAdapters>(
@@ -137,7 +159,7 @@ async fn deliver_private<A: ClusterAdapters>(
     address: &private_route::PrivateRoute<'_>,
     target: &str,
     stanza: &str,
-    muc_senders: &[String],
+    real_sender: Option<&str>,
     outbox_id: Option<uuid::Uuid>,
 ) -> PrivateDeliveryOutcome {
     use PrivateDeliveryOutcome::{Delivered, Dropped, Retry};
@@ -176,12 +198,7 @@ async fn deliver_private<A: ClusterAdapters>(
     }
     let delivery = set_to(stanza, &session.full_jid);
     if !muc_delivery
-        .deliver_to_muc_occupant_from(
-            &session,
-            delivery,
-            None,
-            muc_senders.get(1).map(String::as_str),
-        )
+        .deliver_to_muc_occupant_from(&session, delivery, None, real_sender)
         .await
     {
         return Retry;

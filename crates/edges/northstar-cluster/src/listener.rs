@@ -12,6 +12,7 @@ mod session;
 
 use self::acknowledge::{acknowledge_listener_command, ListenerAckContext};
 use self::envelope::{ListenerCommand, ListenerCommandFlags, VerifiedListenerEnvelope};
+pub(crate) use self::muc::deliver_private_row;
 #[cfg(test)]
 pub(crate) use self::presence::test_federated_presence_control;
 pub use self::presence::FederatedPresenceOwner;

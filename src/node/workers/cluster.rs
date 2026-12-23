@@ -103,9 +103,13 @@ pub(super) fn start(state: &Arc<ServerNode>, cancel: &CancellationToken) {
         );
 
         let private_outbox = Arc::new(
-            northstar_cluster::muc_private_outbox::ClusterPrivateOutboxContext {
+            northstar_cluster::muc_private_outbox::ClusterPrivateOutboxContext::<
+                PostgresClusterAdapters,
+                _,
+            > {
                 cluster: state.cluster.clone(),
-                state: Arc::clone(&state.room.private_outbox),
+                endpoints: state.cluster_muc_delivery_endpoints(),
+                delivery: state.muc_delivery_context(),
                 repository: northstar_workflows::room_effects::PostgresMucRepository::new(
                     state.pool.clone(),
                 ),

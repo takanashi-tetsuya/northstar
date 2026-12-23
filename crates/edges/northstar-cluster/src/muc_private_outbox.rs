@@ -3,15 +3,19 @@
 //! deliveries already handed to a route, the acknowledgements waiting for
 //! the database, and the worker that retries unacknowledged rows.
 
-use crate::ClusterManager;
+use crate::{
+    muc_delivery_endpoints::ClusterMucDeliveryEndpoints, ClusterAdapters, ClusterManager,
+    ClusterMucDelivery,
+};
 use anyhow::Result;
 use northstar_room_application::muc_service::private_outbox::{
-    MucPrivateOutboxRepository, PRIVATE_OUTBOX_ACK_BATCH, PRIVATE_OUTBOX_CLAIM_LIMIT,
-    PRIVATE_OUTBOX_REAP_LIMIT,
+    ClaimedPrivateDelivery, MucPrivateOutboxRepository, PRIVATE_OUTBOX_ACK_BATCH,
+    PRIVATE_OUTBOX_CLAIM_LIMIT, PRIVATE_OUTBOX_REAP_LIMIT,
 };
 use northstar_runtime::workers::WorkerHeartbeat;
 use northstar_telemetry::cluster_reliability_counters::{record, ReliabilityCounter};
 use std::collections::{HashMap, VecDeque};
+use std::future::Future;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio_util::sync::CancellationToken;
@@ -27,7 +31,7 @@ pub const PRIVATE_PENDING_ACKS: usize = 4_096;
 /// Rounds between receiver renewals and reaps (about 30 seconds).
 const MAINTENANCE_EVERY_ROUNDS: u32 = 30;
 
-/// What the listener decided for one outbox delivery.
+/// What the node of the route decided for one outbox delivery.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PrivateDeliveryOutcome {
     /// Handed to the route's queue; acknowledge.
@@ -83,6 +87,13 @@ impl PrivateOutboxState {
         }
     }
 
+    /// Acknowledge a delivery unless it is to be tried again.
+    pub fn settle(&self, outbox_id: Uuid, outcome: PrivateDeliveryOutcome) {
+        if outcome != PrivateDeliveryOutcome::Retry {
+            self.acknowledge(outbox_id);
+        }
+    }
+
     fn take_acks(&self) -> Vec<Uuid> {
         std::mem::take(
             &mut *self
@@ -114,10 +125,46 @@ impl PrivateOutboxState {
     }
 }
 
-pub struct ClusterPrivateOutboxContext<R> {
+pub struct ClusterPrivateOutboxContext<A: ClusterAdapters, R> {
     pub cluster: ClusterManager,
-    pub state: Arc<PrivateOutboxState>,
+    pub endpoints: ClusterMucDeliveryEndpoints,
+    pub delivery: ClusterMucDelivery<A>,
     pub repository: R,
+}
+
+/// The two ways to a route. Every node claims due rows, so the node that owns
+/// the route claims its own ones too, and it accepts no envelope of its own.
+trait PrivateResend {
+    fn node(&self) -> &str;
+    fn publish(&self, row: &ClaimedPrivateDelivery) -> impl Future<Output = Result<()>> + Send;
+    fn deliver_here(
+        &self,
+        row: &ClaimedPrivateDelivery,
+    ) -> impl Future<Output = PrivateDeliveryOutcome> + Send;
+}
+
+impl<A: ClusterAdapters, R: Send + Sync> PrivateResend for ClusterPrivateOutboxContext<A, R> {
+    fn node(&self) -> &str {
+        self.cluster.muc_cluster_node_id()
+    }
+
+    async fn publish(&self, row: &ClaimedPrivateDelivery) -> Result<()> {
+        self.cluster
+            .send_muc_private_to_node(
+                &row.target_node_id,
+                &row.room_jid,
+                &row.route,
+                &row.stanza,
+                &row.real_sender,
+                row.require_moderator,
+                row.id,
+            )
+            .await
+    }
+
+    async fn deliver_here(&self, row: &ClaimedPrivateDelivery) -> PrivateDeliveryOutcome {
+        crate::listener::deliver_private_row::<A>(&self.endpoints, &self.delivery, row).await
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -127,15 +174,17 @@ pub struct PrivateOutboxRound {
     pub reaped: u64,
 }
 
-/// Flush acknowledgements, then publish due rows again to their target node.
-pub async fn outbox_round<R: MucPrivateOutboxRepository>(
-    context: &ClusterPrivateOutboxContext<R>,
+/// Flush acknowledgements, then send due rows again to the node of their route.
+async fn outbox_round<R: MucPrivateOutboxRepository, S: PrivateResend>(
+    repository: &R,
+    state: &PrivateOutboxState,
+    resend: &S,
 ) -> Result<PrivateOutboxRound> {
     let mut round = PrivateOutboxRound::default();
-    let node = context.cluster.muc_cluster_node_id();
-    let acks = context.state.take_acks();
+    let node = resend.node();
+    let acks = state.take_acks();
     for (index, batch) in acks.chunks(PRIVATE_OUTBOX_ACK_BATCH).enumerate() {
-        match context.repository.ack_private_deliveries(batch, node).await {
+        match repository.ack_private_deliveries(batch, node).await {
             Ok(removed) => round.acknowledged += removed,
             Err(error) => {
                 // Unflushed acknowledgements only cost a duplicate send that
@@ -149,51 +198,42 @@ pub async fn outbox_round<R: MucPrivateOutboxRepository>(
             }
         }
     }
-    for row in context
-        .repository
+    for row in repository
         .claim_private_deliveries(PRIVATE_OUTBOX_CLAIM_LIMIT)
         .await?
     {
-        if context
-            .cluster
-            .send_muc_private_to_node(
-                &row.target_node_id,
-                &row.room_jid,
-                &row.route,
-                &row.stanza,
-                &row.real_sender,
-                row.require_moderator,
-                row.id,
-            )
-            .await
-            .is_ok()
-        {
+        if row.target_node_id == node {
+            let outcome = resend.deliver_here(&row).await;
+            state.settle(row.id, outcome);
+            round.resent += usize::from(outcome == PrivateDeliveryOutcome::Delivered);
+        } else if resend.publish(&row).await.is_ok() {
             round.resent += 1;
         }
     }
     Ok(round)
 }
 
-async fn maintain<R: MucPrivateOutboxRepository>(
-    context: &ClusterPrivateOutboxContext<R>,
+async fn maintain<A: ClusterAdapters, R: MucPrivateOutboxRepository>(
+    context: &ClusterPrivateOutboxContext<A, R>,
 ) -> Result<u64> {
     context
         .repository
         .renew_private_receiver(context.cluster.muc_cluster_node_id())
         .await?;
-    context.state.prune();
+    context.endpoints.private_outbox.prune();
     context
         .repository
         .reap_private_deliveries(PRIVATE_OUTBOX_REAP_LIMIT)
         .await
 }
 
-pub async fn run<R>(
-    context: Arc<ClusterPrivateOutboxContext<R>>,
+pub async fn run<A, R>(
+    context: Arc<ClusterPrivateOutboxContext<A, R>>,
     cancel: CancellationToken,
     heartbeat: WorkerHeartbeat,
 ) -> Result<()>
 where
+    A: ClusterAdapters,
     R: MucPrivateOutboxRepository + 'static,
 {
     let mut interval = tokio::time::interval(PRIVATE_OUTBOX_INTERVAL);
@@ -213,7 +253,7 @@ where
         rounds = rounds.wrapping_add(1);
         let outcome = tokio::select! {
             _ = cancel.cancelled() => return Ok(()),
-            outcome = outbox_round(&context) => outcome,
+            outcome = outbox_round(&context.repository, &context.endpoints.private_outbox, &*context) => outcome,
         };
         match outcome {
             Ok(round) => {
@@ -231,6 +271,109 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+    use northstar_room_application::muc_service::private_outbox::PrivateOutboxEnqueue;
+    use northstar_room_core::occupancy::MucOccupantRoute;
+
+    fn row(id: u128, node: &str) -> ClaimedPrivateDelivery {
+        ClaimedPrivateDelivery {
+            id: Uuid::from_u128(id),
+            room_jid: "room@conference.example.test".to_owned(),
+            route: MucOccupantRoute {
+                nick: "bob".to_owned(),
+                full_jid: "bob@example.test/desk".to_owned(),
+                connection_id: Uuid::from_u128(1),
+                cluster_epoch: Uuid::from_u128(2),
+            },
+            target_node_id: node.to_owned(),
+            require_moderator: false,
+            real_sender: "alice@example.test/desk".to_owned(),
+            stanza: "<message/>".to_owned(),
+            attempts: 1,
+        }
+    }
+
+    #[derive(Default)]
+    struct Rows {
+        due: Mutex<Vec<ClaimedPrivateDelivery>>,
+        acknowledged: Mutex<Vec<(Uuid, String)>>,
+    }
+
+    impl MucPrivateOutboxRepository for Rows {
+        async fn enqueue_private_delivery(
+            &self,
+            _: PrivateOutboxEnqueue<'_>,
+        ) -> Result<Option<String>> {
+            Ok(None)
+        }
+        async fn ack_private_deliveries(&self, ids: &[Uuid], node: &str) -> Result<u64> {
+            let mut acknowledged = self.acknowledged.lock().unwrap();
+            acknowledged.extend(ids.iter().map(|id| (*id, node.to_owned())));
+            Ok(ids.len() as u64)
+        }
+        async fn claim_private_deliveries(&self, _: i32) -> Result<Vec<ClaimedPrivateDelivery>> {
+            Ok(std::mem::take(&mut *self.due.lock().unwrap()))
+        }
+        async fn reap_private_deliveries(&self, _: i32) -> Result<u64> {
+            Ok(0)
+        }
+        async fn renew_private_receiver(&self, _: &str) -> Result<bool> {
+            Ok(true)
+        }
+    }
+
+    struct NodeA {
+        outcome: PrivateDeliveryOutcome,
+        published: Mutex<Vec<Uuid>>,
+        delivered: Mutex<Vec<Uuid>>,
+    }
+
+    impl PrivateResend for NodeA {
+        fn node(&self) -> &str {
+            "node-a"
+        }
+        async fn publish(&self, row: &ClaimedPrivateDelivery) -> Result<()> {
+            self.published.lock().unwrap().push(row.id);
+            Ok(())
+        }
+        async fn deliver_here(&self, row: &ClaimedPrivateDelivery) -> PrivateDeliveryOutcome {
+            self.delivered.lock().unwrap().push(row.id);
+            self.outcome
+        }
+    }
+
+    /// Whichever node claims a due row, the attempt must reach the route: the
+    /// node of the route cannot send itself an envelope, so it delivers.
+    #[tokio::test]
+    async fn the_node_of_the_route_delivers_a_row_it_claims_itself() {
+        let (own, other) = (Uuid::from_u128(10), Uuid::from_u128(11));
+        for (outcome, resent, settled) in [
+            (PrivateDeliveryOutcome::Delivered, 2, true),
+            (PrivateDeliveryOutcome::Dropped, 1, true),
+            (PrivateDeliveryOutcome::Retry, 1, false),
+        ] {
+            let rows = Rows::default();
+            *rows.due.lock().unwrap() = vec![row(10, "node-a"), row(11, "node-b")];
+            let state = PrivateOutboxState::default();
+            let node = NodeA {
+                outcome,
+                published: Mutex::default(),
+                delivered: Mutex::default(),
+            };
+            let round = outbox_round(&rows, &state, &node).await.unwrap();
+            assert_eq!(*node.delivered.lock().unwrap(), [own]);
+            assert_eq!(*node.published.lock().unwrap(), [other]);
+            assert_eq!(round.resent, resent, "{outcome:?}");
+            // The database learns of it with the next round, and only from
+            // the node of the route.
+            outbox_round(&rows, &state, &node).await.unwrap();
+            let expected = settled.then(|| (own, "node-a".to_owned()));
+            assert_eq!(
+                *rows.acknowledged.lock().unwrap(),
+                expected.into_iter().collect::<Vec<_>>(),
+                "{outcome:?}"
+            );
+        }
+    }
 
     #[test]
     fn a_connection_remembers_a_bounded_number_of_deliveries() {

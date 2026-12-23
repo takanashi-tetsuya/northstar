@@ -25,6 +25,37 @@ fn public_and_administrator_static_manifests_are_explicitly_isolated() {
     }
 }
 
+#[tokio::test]
+async fn browsers_revalidate_every_static_web_file() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    for (router, routes) in [
+        (
+            web_client_static_routes(),
+            ["/", "/client.js", "/crypto/libomemo.js"].as_slice(),
+        ),
+        (administrator_static_routes(), ["/", "/app.js"].as_slice()),
+    ] {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, router).await });
+        for route in routes {
+            let mut socket = tokio::net::TcpStream::connect(address).await.unwrap();
+            let request =
+                format!("GET {route} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+            socket.write_all(request.as_bytes()).await.unwrap();
+            let mut response = Vec::new();
+            socket.read_to_end(&mut response).await.unwrap();
+            let response = String::from_utf8_lossy(&response).to_ascii_lowercase();
+            assert!(
+                response.contains("\r\ncache-control: no-cache\r\n"),
+                "{route}"
+            );
+        }
+        server.abort();
+    }
+}
+
 #[test]
 fn public_router_never_merges_administrator_routes() {
     let source = super::module_source();

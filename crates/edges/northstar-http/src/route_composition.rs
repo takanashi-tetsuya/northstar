@@ -204,7 +204,7 @@ pub(super) fn web_client_static_routes() -> Router {
     for &(route, file) in WEB_CLIENT_STATIC_FILES {
         router = router.route_service(route, ServeFile::new(file));
     }
-    router
+    router.route_layer(revalidated_web_files())
 }
 
 pub(super) fn administrator_static_routes() -> Router {
@@ -214,7 +214,13 @@ pub(super) fn administrator_static_routes() -> Router {
     for &(route, file) in WEB_ADMIN_STATIC_FILES {
         router = router.route_service(route, ServeFile::new(file));
     }
-    router
+    router.route_layer(revalidated_web_files())
+}
+
+/// Without this, a browser may keep running the pages of the previous release
+/// after an upgrade, or mix files of both.
+fn revalidated_web_files() -> SetResponseHeaderLayer<HeaderValue> {
+    SetResponseHeaderLayer::overriding(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"))
 }
 
 pub(super) fn authentication_routes<H: HttpHost>(

@@ -40,13 +40,19 @@ pub(super) fn resolve_web_capability_plan(raw: &RawConfig) -> Result<ResolvedWeb
         .map_err(anyhow::Error::new)
 }
 
-pub(super) fn validate_web_admin_exposure(enabled: bool, bind: SocketAddr) -> Result<()> {
-    if !enabled || bind.ip().is_loopback() {
-        return Ok(());
-    }
-    anyhow::bail!(
-        "WEB_ADMIN_BIND must be loopback-only in this release; use a local reverse proxy, SSH tunnel, or future mTLS/Unix-socket transport"
-    )
+/// The administration listener speaks plain HTTP. Off the loopback interface
+/// it accepts only a proxy that knows the gateway token, and
+/// `TRUSTED_PROXY_IPS` must name that proxy, which vouches for its transport.
+pub(super) fn validate_web_admin_exposure(
+    enabled: bool,
+    bind: SocketAddr,
+    gateway_token: bool,
+) -> Result<()> {
+    anyhow::ensure!(
+        !enabled || bind.ip().is_loopback() || gateway_token,
+        "a non-loopback WEB_ADMIN_BIND requires WEB_ADMIN_GATEWAY_TOKEN_FILE"
+    );
+    Ok(())
 }
 
 pub(super) fn listener_addresses_overlap(left: SocketAddr, right: SocketAddr) -> bool {

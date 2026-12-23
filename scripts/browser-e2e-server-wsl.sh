@@ -123,7 +123,7 @@ nohup env \
   UPLOAD_DIR="$project_dir/data/browser-$schema" \
   TLS_CERT_PATH="$project_dir/certs/browser-e2e.crt" \
   TLS_KEY_PATH="$project_dir/certs/browser-e2e.key" \
-  OPEN_REGISTRATION=true \
+  OPEN_REGISTRATION=true INVITATION_REQUIRED=false \
   REQUIRE_ENCRYPTED_ARCHIVE=true \
   REGISTRATION_RATE_PER_HOUR=20 \
   BOOTSTRAP_ADMIN_USERNAME=admin_it \

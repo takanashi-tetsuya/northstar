@@ -166,7 +166,7 @@ start_server() {
     TEST_LISTENER_ACTIVATION=true TEST_READINESS_FILE="$readiness_file" TEST_READINESS_NONCE="$readiness_nonce" \
     PUBLIC_URL="http://127.0.0.1:$component_http_relay_port" UPLOAD_DIR="$runtime_dir/uploads" \
     TLS_CERT_PATH="$runtime_dir/server.crt" TLS_KEY_PATH="$runtime_dir/server.key" \
-    OPEN_REGISTRATION=true REQUIRE_ENCRYPTED_ARCHIVE=false REGISTRATION_RATE_PER_HOUR=20 \
+    OPEN_REGISTRATION=true INVITATION_REQUIRED=false REQUIRE_ENCRYPTED_ARCHIVE=false REGISTRATION_RATE_PER_HOUR=20 \
     FEDERATION_ENABLED="$federation_enabled" FEDERATION_ALLOWLIST=allowed.remote.invalid \
     DIALBACK_ENABLED=false S2S_SASL_EXTERNAL_ENABLED=true \
     DIALBACK_SECRET_FILE= DIALBACK_SECRET= \

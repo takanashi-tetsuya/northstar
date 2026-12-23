@@ -79,7 +79,7 @@ nohup env \
   UPLOAD_DIR="$project_dir/data/browser-uploads" \
   TLS_CERT_PATH="$project_dir/certs/browser.crt" \
   TLS_KEY_PATH="$project_dir/certs/browser.key" \
-  OPEN_REGISTRATION=true \
+  OPEN_REGISTRATION=true INVITATION_REQUIRED=false \
   REQUIRE_ENCRYPTED_ARCHIVE=true \
   FEDERATION_ENABLED=false \
   REGISTRATION_RATE_PER_HOUR=20 \

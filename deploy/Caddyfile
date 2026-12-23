@@ -57,3 +57,15 @@
         Permissions-Policy "camera=(), microphone=(), geolocation=()"
     }
 }
+
+# The administration page. Compose publishes this port on the loopback
+# interface of the host only; reach it there or through an SSH tunnel. That
+# path is private, so Caddy may vouch for it, and the token shows Northstar
+# that the request came through here. Naming the hosts keeps a web page from
+# reaching this port under a name of its own (DNS rebinding).
+http://localhost:8081, http://127.0.0.1:8081 {
+    reverse_proxy xmpp:8081 {
+        header_up X-Forwarded-Proto https
+        header_up X-Northstar-Admin-Gateway-Token {file./run/secrets/caddy_admin_gateway_token}
+    }
+}

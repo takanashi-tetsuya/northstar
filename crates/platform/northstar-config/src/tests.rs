@@ -100,6 +100,16 @@ fn message_free_burst_defaults_to_sixty() {
 }
 
 #[test]
+fn registration_needs_an_invitation_unless_configured_otherwise() {
+    let raw = web_dependency_fixture();
+    assert!(raw.open_registration && raw.invitation_required);
+    assert_eq!(
+        super::requested_registration_mode(&raw),
+        super::RegistrationMode::InvitationOnly
+    );
+}
+
+#[test]
 fn passkey_login_needs_the_web_client_and_fast_tokens() {
     for (web_client_enabled, fast_token_enabled, expected) in [
         (false, false, false),
@@ -539,12 +549,13 @@ fn storage_pool_is_required_only_for_enabled_or_draining_production_uploads() {
 }
 
 #[test]
-fn administration_is_strictly_loopback_only() {
+fn administration_off_loopback_needs_the_gateway_token() {
     let public = "0.0.0.0:8081".parse().unwrap();
     let loopback = "127.0.0.1:8081".parse().unwrap();
-    assert!(validate_web_admin_exposure(true, loopback).is_ok());
-    assert!(validate_web_admin_exposure(false, public).is_ok());
-    assert!(validate_web_admin_exposure(true, public).is_err());
+    assert!(validate_web_admin_exposure(true, loopback, false).is_ok());
+    assert!(validate_web_admin_exposure(false, public, false).is_ok());
+    assert!(validate_web_admin_exposure(true, public, false).is_err());
+    assert!(validate_web_admin_exposure(true, public, true).is_ok());
 }
 
 #[test]

@@ -191,7 +191,7 @@ task whose disappearance would change accepted behavior.
 | `external component` | `components::serve` | component stream authentication, route registration and delivery attempts | process-fatal | granting a component unconfigured domains |
 | `durable operation worker` | `northstar_operations_xmpp::operation_runtime::serve` | administrator operation journal claims and bounded execution | unexpected task exit is process-fatal; repeated in-loop database/business errors currently log and sleep without WorkerRegistry heartbeat, an explicit supervision debt | HTTP authentication or inventing completion after an indeterminate effect |
 | `HTTP` | `api::serve` | REST/static/BOSH/WebSocket/upload request admission and response lifecycle | process-fatal | bootstrap/migrator access or XMPP session state-machine shortcuts |
-| `Web administration` | `api::serve_administration` | loopback-only administrator API and static administration client lifecycle | process-fatal when enabled | public web-client serving, metrics, XMPP session shortcuts or non-loopback exposure |
+| `Web administration` | `api::serve_administration` | administrator API and static administration client lifecycle; loopback, or behind a proxy that presents the gateway token | process-fatal when enabled | public web-client serving, metrics, XMPP session shortcuts or non-loopback exposure without the gateway token |
 | `metrics` | `api::serve_metrics` | private observability listener and cached bounded snapshots | process-fatal | business mutation or unrestricted database probing |
 
 Long-lived C2S, BOSH, WebSocket, S2S and external-component actors are

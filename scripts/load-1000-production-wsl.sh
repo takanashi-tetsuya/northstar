@@ -193,7 +193,7 @@ env \
   LOG_DIR="$runtime_dir/logs" \
   TLS_CERT_PATH="$runtime_dir/server.crt" \
   TLS_KEY_PATH="$runtime_dir/server.key" \
-  OPEN_REGISTRATION=true \
+  OPEN_REGISTRATION=true INVITATION_REQUIRED=false \
   REQUIRE_ENCRYPTED_ARCHIVE=false \
   FEDERATION_ENABLED=false \
   REGISTRATION_RATE_PER_HOUR=100 \

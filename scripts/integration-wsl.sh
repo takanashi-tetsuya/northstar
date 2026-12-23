@@ -239,7 +239,7 @@ start_server() {
     TLS_CERT_PATH="$runtime_dir/integration.crt" \
     TLS_KEY_PATH="$runtime_dir/integration.key" \
     C2S_CLIENT_TRUST_ROOT_CERT_PATH="$runtime_dir/client-ca.crt" \
-    OPEN_REGISTRATION=true \
+    OPEN_REGISTRATION=true INVITATION_REQUIRED=false \
     REQUIRE_ENCRYPTED_ARCHIVE=true \
     SCRAM_ITERATIONS=4096 \
     SCRAM_SHA1_ENABLED=true \

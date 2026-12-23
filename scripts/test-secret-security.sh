@@ -31,7 +31,7 @@ lock_file="$work_dir/.northstar-secrets.lock"
 [[ "$(stat -c '%a' "$lock_file")" == 600 ]]
 [[ "$(stat -c '%u:%g' "$lock_file")" == 0:0 ]]
 
-secret_names='postgres_bootstrap_password northstar_migrator_password northstar_runtime_password northstar_storage_password northstar_command_password northstar_auth_password northstar_backup_password migrator_database_url runtime_database_url storage_database_url command_database_url auth_database_url backup_database_url bootstrap_admin_password grafana_admin_password dialback_secret fast_token_secret dummy_scram_secret abuse_state_hmac_key api_control_secret metrics_bearer_token prometheus_metrics_bearer_token backup_signing_ed25519.pem backup_signing_ed25519.pub.pem backup_age_recipients.txt backup_age_identity.txt'
+secret_names='postgres_bootstrap_password northstar_migrator_password northstar_runtime_password northstar_storage_password northstar_command_password northstar_auth_password northstar_backup_password migrator_database_url runtime_database_url storage_database_url command_database_url auth_database_url backup_database_url bootstrap_admin_password grafana_admin_password dialback_secret fast_token_secret dummy_scram_secret abuse_state_hmac_key api_control_secret metrics_bearer_token prometheus_metrics_bearer_token web_admin_gateway_token caddy_admin_gateway_token backup_signing_ed25519.pem backup_signing_ed25519.pub.pem backup_age_recipients.txt backup_age_identity.txt'
 for name in $secret_names; do
   path="$secret_dir/$name"
   [[ -f "$path" && ! -L "$path" ]]
@@ -43,12 +43,14 @@ for name in postgres_bootstrap_password northstar_migrator_password northstar_ru
   [[ "$(stat -c '%u:%g' "$secret_dir/$name")" == 70:70 ]]
 done
 [[ "$(stat -c '%u:%g' "$secret_dir/grafana_admin_password")" == 472:0 ]]
-for name in migrator_database_url runtime_database_url storage_database_url command_database_url auth_database_url backup_database_url bootstrap_admin_password dialback_secret fast_token_secret dummy_scram_secret abuse_state_hmac_key api_control_secret metrics_bearer_token backup_signing_ed25519.pem backup_signing_ed25519.pub.pem backup_age_recipients.txt backup_age_identity.txt; do
+for name in migrator_database_url runtime_database_url storage_database_url command_database_url auth_database_url backup_database_url bootstrap_admin_password dialback_secret fast_token_secret dummy_scram_secret abuse_state_hmac_key api_control_secret metrics_bearer_token web_admin_gateway_token backup_signing_ed25519.pem backup_signing_ed25519.pub.pem backup_age_recipients.txt backup_age_identity.txt; do
   [[ "$(stat -c '%u:%g' "$secret_dir/$name")" == 10001:10001 ]]
 done
 [[ "$(stat -c '%u:%g' "$secret_dir/prometheus_metrics_bearer_token")" == 65534:65534 ]]
 cmp -s "$secret_dir/metrics_bearer_token" "$secret_dir/prometheus_metrics_bearer_token"
-for name in postgres_bootstrap_password northstar_migrator_password northstar_runtime_password northstar_storage_password northstar_command_password northstar_auth_password northstar_backup_password dialback_secret fast_token_secret dummy_scram_secret abuse_state_hmac_key api_control_secret metrics_bearer_token; do
+[[ "$(stat -c '%u:%g' "$secret_dir/caddy_admin_gateway_token")" == 0:0 ]]
+cmp -s "$secret_dir/web_admin_gateway_token" "$secret_dir/caddy_admin_gateway_token"
+for name in postgres_bootstrap_password northstar_migrator_password northstar_runtime_password northstar_storage_password northstar_command_password northstar_auth_password northstar_backup_password dialback_secret fast_token_secret dummy_scram_secret abuse_state_hmac_key api_control_secret metrics_bearer_token web_admin_gateway_token; do
   [[ "$(tr -d '\r\n' < "$secret_dir/$name")" =~ ^[0-9a-f]{64}$ ]]
 done
 command_password=$(tr -d '\r\n' < "$secret_dir/northstar_command_password")
@@ -104,6 +106,9 @@ grep -Fq 'NORTHSTAR_SECRET_DIR:-/etc/northstar/secrets}/metrics_bearer_token' "$
 grep -Fq 'METRICS_BIND: 0.0.0.0:9091' "$compose"
 grep -Fq 'credentials_file: /run/secrets/prometheus_metrics_bearer_token' "$source_project/deploy/monitoring/prometheus.yml"
 grep -Fq 'NORTHSTAR_SECRET_DIR:-/etc/northstar/secrets}/prometheus_metrics_bearer_token' "$compose"
+grep -Fq 'WEB_ADMIN_GATEWAY_TOKEN_FILE: /run/secrets/web_admin_gateway_token' "$compose"
+grep -Fq '"127.0.0.1:8081:8081"' "$compose"
+grep -Fq '{file./run/secrets/caddy_admin_gateway_token}' "$source_project/deploy/Caddyfile"
 grep -Fq 'targets: ["xmpp:9091"]' "$source_project/deploy/monitoring/prometheus.yml"
 grep -Fq 'POSTGRES_USER: northstar_bootstrap' "$compose"
 grep -Fq 'NORTHSTAR_STORAGE_PASSWORD_FILE: /run/secrets/northstar_storage_password' "$compose"

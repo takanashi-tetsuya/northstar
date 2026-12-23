@@ -154,7 +154,7 @@ env NORTHSTAR_DISABLE_DOTENV=true XMPP_DOMAIN=localhost \
   FAST_TOKEN_SECRET_FILE="$runtime_dir/fast-token.secret" \
   DUMMY_SCRAM_SECRET_FILE="$runtime_dir/dummy-scram.secret" \
   UPLOAD_DIR="$runtime_dir/uploads" TLS_CERT_PATH="$runtime_dir/server.crt" \
-  TLS_KEY_PATH="$runtime_dir/server.key" OPEN_REGISTRATION=true REQUIRE_ENCRYPTED_ARCHIVE=true \
+  TLS_KEY_PATH="$runtime_dir/server.key" OPEN_REGISTRATION=true INVITATION_REQUIRED=false REQUIRE_ENCRYPTED_ARCHIVE=true \
   REGISTRATION_RATE_PER_HOUR=20 BOOTSTRAP_ADMIN_USERNAME=admin_it \
   BOOTSTRAP_ADMIN_PASSWORD=integration-admin-password-123 FEDERATION_ENABLED=false \
   LOG_FORMAT=json RUST_LOG="${RUST_LOG:-northstar_server=debug}" \

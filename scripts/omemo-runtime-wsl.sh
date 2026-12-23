@@ -145,7 +145,7 @@ start_server() {
     PUBLIC_URL="$public_url" WEBSOCKET_ALLOWED_ORIGINS="http://localhost,$public_url" \
     API_CONTROL_ALLOW_EPHEMERAL=true ABUSE_STATE_ALLOW_EPHEMERAL=true FAST_TOKEN_SECRET_FILE="$runtime_dir/fast-token.secret" DUMMY_SCRAM_SECRET_FILE="$runtime_dir/dummy-scram.secret" UPLOAD_DIR="$runtime_dir/uploads" \
     TLS_CERT_PATH="$runtime_dir/server.crt" TLS_KEY_PATH="$runtime_dir/server.key" \
-    OPEN_REGISTRATION=true REQUIRE_ENCRYPTED_ARCHIVE=true REGISTRATION_RATE_PER_HOUR=20 \
+    OPEN_REGISTRATION=true INVITATION_REQUIRED=false REQUIRE_ENCRYPTED_ARCHIVE=true REGISTRATION_RATE_PER_HOUR=20 \
     PEP_MAX_NODES_PER_ACCOUNT=20 PEP_MAX_STORAGE_BYTES_PER_ACCOUNT=16777216 \
     FEDERATION_ENABLED=false LOG_FORMAT=json RUST_LOG=northstar_server=info \
     "$binary" >>"$runtime_dir/server.log" 2>&1 &

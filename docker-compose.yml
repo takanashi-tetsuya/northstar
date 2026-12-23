@@ -151,6 +151,10 @@ services:
       API_CONTROL_SECRET_FILE: /run/secrets/api_control_secret
       METRICS_BIND: 0.0.0.0:9091
       METRICS_BEARER_TOKEN_FILE: /run/secrets/metrics_bearer_token
+      # Only Caddy knows the token, and publishes the page on the loopback
+      # interface of the host.
+      WEB_ADMIN_BIND: 0.0.0.0:8081
+      WEB_ADMIN_GATEWAY_TOKEN_FILE: /run/secrets/web_admin_gateway_token
       FAST_TOKEN_TTL_DAYS: ${FAST_TOKEN_TTL_DAYS:-30}
       FAST_TOKEN_ROTATION_DAYS: ${FAST_TOKEN_ROTATION_DAYS:-7}
       FAST_STRONG_REAUTH_MAX_DAYS: ${FAST_STRONG_REAUTH_MAX_DAYS:-90}
@@ -277,7 +281,7 @@ services:
       TLS_KEY_PATH: /run/secrets/northstar/server.key
       TLS_OCSP_RESPONSE_PATH: ${TLS_OCSP_RESPONSE_PATH:-}
       OPEN_REGISTRATION: ${OPEN_REGISTRATION:-true}
-      INVITATION_REQUIRED: ${INVITATION_REQUIRED:-false}
+      INVITATION_REQUIRED: ${INVITATION_REQUIRED:-true}
       REQUIRE_ENCRYPTED_ARCHIVE: ${REQUIRE_ENCRYPTED_ARCHIVE:-true}
       REGISTRATION_RATE_PER_HOUR: ${REGISTRATION_RATE_PER_HOUR:-20}
       POW_BASE_WORK_FACTOR: ${POW_BASE_WORK_FACTOR:-1024}
@@ -292,7 +296,7 @@ services:
       LOG_ROTATION: ${LOG_ROTATION:-daily}
       LOG_FORMAT: ${LOG_FORMAT:-json}
       LOG_RETENTION_FILES: ${LOG_RETENTION_FILES:-30}
-      RUST_LOG: ${RUST_LOG:-northstar_server=info,tower_http=info}
+      RUST_LOG: ${RUST_LOG:-info}
       ENABLE_XMPP_SERVICE_CONTROL: ${ENABLE_XMPP_SERVICE_CONTROL:-false}
       ADMIN_IDLE_SECONDS: ${ADMIN_IDLE_SECONDS:-900}
     ports:
@@ -330,6 +334,7 @@ services:
       - abuse_state_hmac_key
       - api_control_secret
       - metrics_bearer_token
+      - web_admin_gateway_token
     restart: on-failure
     stop_grace_period: 15s
     read_only: true
@@ -357,10 +362,13 @@ services:
     ports:
       - "80:80"
       - "443:443"
+      - "127.0.0.1:8081:8081"
     volumes:
       - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-data:/data
       - caddy-config:/config
+    secrets:
+      - caddy_admin_gateway_token
     restart: unless-stopped
     read_only: true
     tmpfs:
@@ -627,6 +635,10 @@ secrets:
     file: ${METRICS_BEARER_TOKEN_HOST_FILE:-${NORTHSTAR_SECRET_DIR:-/etc/northstar/secrets}/metrics_bearer_token}
   prometheus_metrics_bearer_token:
     file: ${PROMETHEUS_METRICS_BEARER_TOKEN_HOST_FILE:-${NORTHSTAR_SECRET_DIR:-/etc/northstar/secrets}/prometheus_metrics_bearer_token}
+  web_admin_gateway_token:
+    file: ${WEB_ADMIN_GATEWAY_TOKEN_HOST_FILE:-${NORTHSTAR_SECRET_DIR:-/etc/northstar/secrets}/web_admin_gateway_token}
+  caddy_admin_gateway_token:
+    file: ${CADDY_ADMIN_GATEWAY_TOKEN_HOST_FILE:-${NORTHSTAR_SECRET_DIR:-/etc/northstar/secrets}/caddy_admin_gateway_token}
   grafana_admin_password:
     file: ${GRAFANA_ADMIN_PASSWORD_SECRET_FILE:-${NORTHSTAR_SECRET_DIR:-/etc/northstar/secrets}/grafana_admin_password}
 

@@ -115,7 +115,7 @@ env NORTHSTAR_DISABLE_DOTENV=true XMPP_DOMAIN=localhost \
   DUMMY_SCRAM_SECRET_FILE="$runtime_dir/dummy-scram.secret" \
   UPLOAD_DIR="$runtime_dir/uploads" LOG_DIR="$runtime_dir/logs" \
   TLS_CERT_PATH="$runtime_dir/server.crt" TLS_KEY_PATH="$runtime_dir/server.key" \
-  OPEN_REGISTRATION=true REQUIRE_ENCRYPTED_ARCHIVE=false REGISTRATION_RATE_PER_HOUR=20 \
+  OPEN_REGISTRATION=true INVITATION_REQUIRED=false REQUIRE_ENCRYPTED_ARCHIVE=false REGISTRATION_RATE_PER_HOUR=20 \
   BOOTSTRAP_ADMIN_USERNAME=mix_runtime_admin BOOTSTRAP_ADMIN_PASSWORD=mix-runtime-admin-password-123 \
   FEDERATION_ENABLED=false LOG_FORMAT=json RUST_LOG=northstar_server=debug \
   "$binary" >"$runtime_dir/server.log" 2>&1 &

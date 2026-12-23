@@ -46,7 +46,7 @@ Enabling one ephemeral switch does not enable any other.
 | `CLUSTER_SIGNING_PRIVATE_KEY_FILE`, plus previous and staged-next public keys | Ed25519 signatures on Redis control-plane commands | Prepare, activate, retire with `CLUSTER_SIGNING_KEY_EPOCH` |
 | `API_CONTROL_SECRET_FILE`, `API_CONTROL_PREVIOUS_SECRET_FILE` | Root of the REST idempotency and pagination-cursor keyrings | Current and previous secret overlap |
 | `TURN_SHARED_SECRET_FILE` | XEP-0215 TURN credential derivation | Coordinate with the TURN server |
-| `METRICS_BEARER_TOKEN_FILE`, `WEB_ADMIN_GATEWAY_TOKEN_FILE` | Bearer tokens for `/metrics` and the web administration gateway | Replace and restart |
+| `METRICS_BEARER_TOKEN_FILE`, `WEB_ADMIN_GATEWAY_TOKEN_FILE` | Bearer tokens for `/metrics` and the web administration gateway | Replace together with the copy of Prometheus or Caddy, and restart |
 | `UPLOAD_S3_*_FILE` | Object-store credentials and optional SSE-KMS key ID | Provider-managed |
 
 Database connection strings (`*_DATABASE_URL_FILE`), the Redis URL, TLS

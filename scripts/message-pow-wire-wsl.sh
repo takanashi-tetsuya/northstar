@@ -191,7 +191,7 @@ start_server() {
     TLS_CERT_PATH="$runtime_dir/server.crt" \
     TLS_KEY_PATH="$runtime_dir/server.key" \
     UPLOAD_DIR="$runtime_dir/uploads" \
-    OPEN_REGISTRATION=true \
+    OPEN_REGISTRATION=true INVITATION_REQUIRED=false \
     REQUIRE_ENCRYPTED_ARCHIVE=false \
     REGISTRATION_RATE_PER_HOUR=100 \
     POW_BASE_WORK_FACTOR=2 \

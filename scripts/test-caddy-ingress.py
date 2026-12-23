@@ -9,6 +9,7 @@ import argparse
 import base64
 import concurrent.futures
 import hashlib
+import http.client
 import http.server
 import json
 import os
@@ -52,6 +53,16 @@ class Backend(http.server.BaseHTTPRequestHandler):
     do_PUT = do_POST
 
     def do_GET(self):
+        if self.path == "/administration":
+            content = json.dumps({
+                name: self.headers.get_all(name)
+                for name in ("X-Forwarded-Proto", "X-Northstar-Admin-Gateway-Token")
+            }).encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(content)))
+            self.end_headers()
+            self.wfile.write(content)
+            return
         assert self.path == "/xmpp-websocket"
         accept = base64.b64encode(hashlib.sha1((self.headers["Sec-WebSocket-Key"] + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest()).decode()
         self.send_response(101)
@@ -133,6 +144,25 @@ def tls_socket(port, certificate, timeout=3):
     return context.wrap_socket(socket.create_connection(("127.0.0.1", port), timeout=timeout), server_hostname="localhost")
 
 
+def plain_get(port, host, headers):
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
+    try:
+        connection.request("GET", "/administration", headers={"Host": host, **headers})
+        return connection.getresponse().read()
+    finally:
+        connection.close()
+
+
+def check_administration(port, token):
+    # The page is plain HTTP on a loopback port of the host. Caddy vouches for
+    # that path and proves itself with the token, whatever the client claims.
+    forged = {"X-Forwarded-Proto": "http", "X-Northstar-Admin-Gateway-Token": "forged"}
+    for host in ("localhost", "127.0.0.1"):
+        seen = json.loads(plain_get(port, f"{host}:{port}", forged))
+        assert seen == {"X-Forwarded-Proto": ["https"], "X-Northstar-Admin-Gateway-Token": [token]}, seen
+    assert plain_get(port, f"rebound.example:{port}", forged) == b""
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--caddy", required=True)
@@ -143,7 +173,10 @@ def main():
     if args.backend_port is not None:
         assert 0 < args.backend_port < 65536 and args.admin_port and 0 < args.admin_port < 65536
     template = (Path(__file__).resolve().parents[1] / "deploy/Caddyfile").read_text()
-    assert template.count("{$XMPP_DOMAIN}") == template.count("xmpp:8080") == 1
+    administration = "http://localhost:8081, http://127.0.0.1:8081 {"
+    gateway_token = "/run/secrets/caddy_admin_gateway_token"
+    for fragment in ("{$XMPP_DOMAIN}", "xmpp:8080", "xmpp:8081", administration, gateway_token):
+        assert template.count(fragment) == 1, fragment
     backend = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Backend)
     thread = threading.Thread(target=backend.serve_forever, daemon=True)
     thread.start()
@@ -151,20 +184,24 @@ def main():
     try:
         with tempfile.TemporaryDirectory(prefix="northstar-caddy-ingress-") as directory:
             directory = Path(directory)
-            port = free_port()
+            port, administration_port = free_port(), free_port()
+            token = "0123456789abcdef" * 4
+            (directory / "gateway-token").write_text(token + "\n")
             certificate, key = directory / "tls.crt", directory / "tls.key"
             subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost,IP:127.0.0.1", "-keyout", str(key), "-out", str(certificate)], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             config = template.replace("{$XMPP_DOMAIN}", f"https://127.0.0.1:{port}").replace("xmpp:8080", f"127.0.0.1:{args.backend_port or backend.server_port}")
             config = config.replace("{\n", "{\n    admin off\n    auto_https disable_redirects\n", 1)
             config = config.replace(f"https://127.0.0.1:{port} {{", f"https://127.0.0.1:{port} {{\n    bind 127.0.0.1\n    tls {certificate} {key}")
+            config = config.replace(administration, f"http://localhost:{administration_port}, http://127.0.0.1:{administration_port} {{\n    bind 127.0.0.1")
+            config = config.replace("xmpp:8081", f"127.0.0.1:{backend.server_port}").replace(gateway_token, str(directory / "gateway-token"))
             path = directory / "Caddyfile"
             path.write_text(config)
             env = dict(os.environ, XDG_CONFIG_HOME=str(directory / "config"), XDG_DATA_HOME=str(directory / "data"))
             adapted = subprocess.check_output([caddy, "adapt", "--config", str(path), "--adapter", "caddyfile"], env=env)
             servers = json.loads(adapted)["apps"]["http"]["servers"]
-            assert len(servers) == 1
-            settings = next(iter(servers.values()))
-            assert settings["listen"] == [f"127.0.0.1:{port}"]
+            by_listener = {tuple(server["listen"]): server for server in servers.values()}
+            assert set(by_listener) == {(f"127.0.0.1:{port}",), (f"127.0.0.1:{administration_port}",)}
+            settings = by_listener[(f"127.0.0.1:{port}",)]
             assert settings["read_header_timeout"] == 10_000_000_000
             assert settings["read_timeout"] == 20_000_000_000
             assert settings["idle_timeout"] == 60_000_000_000
@@ -194,6 +231,7 @@ def main():
                             if process.poll() is not None or time.monotonic() >= deadline:
                                 raise RuntimeError("Caddy fixture did not start")
                             time.sleep(0.05)
+                    check_administration(administration_port, token)
                     for status in (408, 413, 429):
                         if args.backend_port is not None:
                             break

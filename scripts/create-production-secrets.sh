@@ -194,7 +194,7 @@ cleanup_temporary_material() {
 trap cleanup_temporary_material EXIT
 trap 'exit 1' HUP INT TERM
 
-secret_names="postgres_bootstrap_password northstar_migrator_password northstar_runtime_password northstar_storage_password northstar_command_password northstar_auth_password northstar_backup_password migrator_database_url runtime_database_url storage_database_url command_database_url auth_database_url backup_database_url bootstrap_admin_password grafana_admin_password dialback_secret fast_token_secret dummy_scram_secret abuse_state_hmac_key api_control_secret metrics_bearer_token prometheus_metrics_bearer_token backup_signing_ed25519.pem backup_signing_ed25519.pub.pem backup_age_recipients.txt backup_age_identity.txt"
+secret_names="postgres_bootstrap_password northstar_migrator_password northstar_runtime_password northstar_storage_password northstar_command_password northstar_auth_password northstar_backup_password migrator_database_url runtime_database_url storage_database_url command_database_url auth_database_url backup_database_url bootstrap_admin_password grafana_admin_password dialback_secret fast_token_secret dummy_scram_secret abuse_state_hmac_key api_control_secret metrics_bearer_token prometheus_metrics_bearer_token web_admin_gateway_token caddy_admin_gateway_token backup_signing_ed25519.pem backup_signing_ed25519.pub.pem backup_age_recipients.txt backup_age_identity.txt"
 optional_hex_names="api_control_previous_secret abuse_state_hmac_previous_key"
 
 # A previous interrupted version may have left plaintext probes or private-key
@@ -213,6 +213,7 @@ expected_owner() {
             printf '%s' "$postgres_uid:$postgres_gid" ;;
         grafana_admin_password) printf '%s' "$grafana_uid:$grafana_gid" ;;
         prometheus_metrics_bearer_token) printf '%s' "$prometheus_uid:$prometheus_gid" ;;
+        caddy_admin_gateway_token) printf '0:0' ;;
         *) printf '%s' "$northstar_uid:$northstar_gid" ;;
     esac
 }
@@ -331,17 +332,26 @@ create_random_hex dummy_scram_secret 32
 create_random_hex abuse_state_hmac_key 32
 create_random_hex api_control_secret 32
 create_random_hex metrics_bearer_token 32
-if [ ! -e "$secret_dir/prometheus_metrics_bearer_token" ]; then
-    temporary=$(mktemp "$secret_dir/.prometheus_metrics_bearer_token.tmp.XXXXXX")
-    cp -- "$secret_dir/metrics_bearer_token" "$temporary"
+create_random_hex web_admin_gateway_token 32
+
+# A Compose secret keeps the owner of its host file, so a token that two
+# containers read exists once for each.
+copy_secret() {
+    source=$1
+    copy=$2
+    [ ! -e "$secret_dir/$copy" ] || return 0
+    temporary=$(mktemp "$secret_dir/.$copy.tmp.XXXXXX")
+    cp -- "$secret_dir/$source" "$temporary"
     chmod 0600 "$temporary"
-    if ! ln "$temporary" "$secret_dir/prometheus_metrics_bearer_token"; then
+    if ! ln "$temporary" "$secret_dir/$copy"; then
         rm -f -- "$temporary"
-        fail "metrics token copy appeared concurrently; refusing to overwrite"
+        fail "$copy appeared concurrently; refusing to overwrite"
     fi
     rm -f -- "$temporary"
-    created="$created prometheus_metrics_bearer_token"
-fi
+    created="$created $copy"
+}
+copy_secret metrics_bearer_token prometheus_metrics_bearer_token
+copy_secret web_admin_gateway_token caddy_admin_gateway_token
 
 require_pair_state backup_signing_ed25519.pem backup_signing_ed25519.pub.pem
 if [ ! -e "$secret_dir/backup_signing_ed25519.pem" ]; then
@@ -409,7 +419,8 @@ validate_hex_secret() {
 for name in postgres_bootstrap_password northstar_migrator_password \
     northstar_runtime_password northstar_storage_password northstar_command_password northstar_auth_password northstar_backup_password dialback_secret \
     fast_token_secret dummy_scram_secret abuse_state_hmac_key api_control_secret \
-    metrics_bearer_token prometheus_metrics_bearer_token; do
+    metrics_bearer_token prometheus_metrics_bearer_token \
+    web_admin_gateway_token caddy_admin_gateway_token; do
     validate_hex_secret "$name" 64
 done
 validate_hex_secret bootstrap_admin_password 96
@@ -440,9 +451,11 @@ verify_database_url backup_database_url northstar_backup northstar_backup_passwo
 
 cmp -s "$secret_dir/metrics_bearer_token" "$secret_dir/prometheus_metrics_bearer_token" \
     || fail "Northstar and Prometheus metrics bearer-token files must contain the same value"
+cmp -s "$secret_dir/web_admin_gateway_token" "$secret_dir/caddy_admin_gateway_token" \
+    || fail "Northstar and Caddy administration gateway-token files must contain the same value"
 
 # Reuse between independent capabilities is rejected even for existing files.
-distinct_names="postgres_bootstrap_password northstar_migrator_password northstar_runtime_password northstar_storage_password northstar_command_password northstar_auth_password northstar_backup_password bootstrap_admin_password grafana_admin_password dialback_secret fast_token_secret dummy_scram_secret abuse_state_hmac_key api_control_secret metrics_bearer_token"
+distinct_names="postgres_bootstrap_password northstar_migrator_password northstar_runtime_password northstar_storage_password northstar_command_password northstar_auth_password northstar_backup_password bootstrap_admin_password grafana_admin_password dialback_secret fast_token_secret dummy_scram_secret abuse_state_hmac_key api_control_secret metrics_bearer_token web_admin_gateway_token"
 for name in $optional_hex_names; do
     [ ! -e "$secret_dir/$name" ] || distinct_names="$distinct_names $name"
 done
@@ -533,6 +546,7 @@ chown "$postgres_uid:$postgres_gid" \
     "$secret_dir/northstar_backup_password"
 chown "$grafana_uid:$grafana_gid" "$secret_dir/grafana_admin_password"
 chown "$prometheus_uid:$prometheus_gid" "$secret_dir/prometheus_metrics_bearer_token"
+chown 0:0 "$secret_dir/caddy_admin_gateway_token"
 chown "$northstar_uid:$northstar_gid" \
     "$secret_dir/migrator_database_url" \
     "$secret_dir/runtime_database_url" \
@@ -547,6 +561,7 @@ chown "$northstar_uid:$northstar_gid" \
     "$secret_dir/abuse_state_hmac_key" \
     "$secret_dir/api_control_secret" \
     "$secret_dir/metrics_bearer_token" \
+    "$secret_dir/web_admin_gateway_token" \
     "$secret_dir/backup_signing_ed25519.pem" \
     "$secret_dir/backup_signing_ed25519.pub.pem" \
     "$secret_dir/backup_age_recipients.txt" \

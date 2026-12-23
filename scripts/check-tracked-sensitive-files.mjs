@@ -37,6 +37,8 @@ const NORTHSTAR_SECRET_BASENAMES = new Set([
   'api_control_previous_secret',
   'metrics_bearer_token',
   'prometheus_metrics_bearer_token',
+  'web_admin_gateway_token',
+  'caddy_admin_gateway_token',
   'turn_shared_secret',
   'upload_s3_secret_access_key',
   'backup_age_identity.txt',

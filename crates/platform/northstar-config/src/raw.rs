@@ -335,7 +335,7 @@ pub struct RawConfig {
     #[serde(default = "default_registration_rate")]
     pub registration_rate_per_hour: u32,
 
-    #[serde(default = "default_false")]
+    #[serde(default = "default_true")]
     pub invitation_required: bool,
 
     #[serde(default = "default_pow_base")]

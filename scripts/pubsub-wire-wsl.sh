@@ -135,7 +135,7 @@ start_server() {
     FAST_TOKEN_SECRET_FILE="$runtime_dir/fast-token.secret" \
     DUMMY_SCRAM_SECRET_FILE="$runtime_dir/dummy-scram.secret" \
     UPLOAD_DIR="$runtime_dir/uploads" TLS_CERT_PATH="$runtime_dir/server.crt" TLS_KEY_PATH="$runtime_dir/server.key" \
-    OPEN_REGISTRATION=true REQUIRE_ENCRYPTED_ARCHIVE=false REGISTRATION_RATE_PER_HOUR=20 \
+    OPEN_REGISTRATION=true INVITATION_REQUIRED=false REQUIRE_ENCRYPTED_ARCHIVE=false REGISTRATION_RATE_PER_HOUR=20 \
     PUBSUB_MAX_NODES_PER_OWNER=10 BOOTSTRAP_ADMIN_USERNAME=pubsub_wire_admin \
     BOOTSTRAP_ADMIN_PASSWORD=pubsub-wire-admin-password-123 FEDERATION_ENABLED=false \
     LOG_FORMAT=json RUST_LOG=northstar_server=info \

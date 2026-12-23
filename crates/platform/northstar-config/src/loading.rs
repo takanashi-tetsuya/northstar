@@ -1036,7 +1036,11 @@ impl Config {
             .map(|s| s.parse())
             .collect::<Result<Vec<IpAddr>, _>>()
             .context("invalid trusted proxy IPs")?;
-        validate_web_admin_exposure(raw.web_admin_enabled, raw.web_admin_bind)?;
+        validate_web_admin_exposure(
+            raw.web_admin_enabled,
+            raw.web_admin_bind,
+            web_admin_gateway_token.is_some(),
+        )?;
         if raw.bosh_enabled && trusted_proxy_ips.is_empty() {
             anyhow::bail!("BOSH_ENABLED requires at least one TRUSTED_PROXY_IPS entry");
         }

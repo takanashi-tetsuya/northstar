@@ -322,7 +322,7 @@ start_a() {
     PUBLIC_URL="https://127.0.0.1:$relay_a_http_port" WEBSOCKET_ALLOWED_ORIGINS=http://localhost \
     API_CONTROL_SECRET_FILE="$runtime_dir/api-control-a.secret" FAST_TOKEN_SECRET_FILE="$runtime_dir/fast-token-a.secret" DUMMY_SCRAM_SECRET_FILE="$runtime_dir/dummy-scram-a.secret" \
     UPLOAD_DIR="$runtime_dir/uploads-a" LOG_DIR="$runtime_dir/logs-a" TLS_CERT_PATH="$runtime_dir/certs/a.crt" TLS_KEY_PATH="$runtime_dir/certs/a.key" \
-    OPEN_REGISTRATION=true REQUIRE_ENCRYPTED_ARCHIVE=false REGISTRATION_RATE_PER_HOUR=20 \
+    OPEN_REGISTRATION=true INVITATION_REQUIRED=false REQUIRE_ENCRYPTED_ARCHIVE=false REGISTRATION_RATE_PER_HOUR=20 \
     FEDERATION_ENABLED=true FEDERATION_ALLOW_PRIVATE_IPS=true S2S_SASL_EXTERNAL_ENABLED="${S2S_SASL_EXTERNAL_ENABLED:-true}" DIALBACK_ENABLED=true DIALBACK_SECRET_FILE="$runtime_dir/dialback-a.secret" \
     FEDERATION_DNS_OVERRIDES="remote.localhost=xmpps://127.0.0.1:$relay_b_tls_port,mix.remote.localhost=xmpps://127.0.0.1:$relay_b_tls_port" \
     FEDERATION_EXTRA_ROOT_CERT_PATH="$runtime_dir/certs/ca.crt" LOG_FORMAT=json RUST_LOG="$fixture_rust_log" \
@@ -351,7 +351,7 @@ start_b() {
     PUBLIC_URL="https://127.0.0.1:$relay_b_http_port" WEBSOCKET_ALLOWED_ORIGINS=http://localhost \
     API_CONTROL_SECRET_FILE="$runtime_dir/api-control-b.secret" FAST_TOKEN_SECRET_FILE="$runtime_dir/fast-token-b.secret" DUMMY_SCRAM_SECRET_FILE="$runtime_dir/dummy-scram-b.secret" \
     UPLOAD_DIR="$runtime_dir/uploads-b" LOG_DIR="$runtime_dir/logs-b" TLS_CERT_PATH="$runtime_dir/certs/b.crt" TLS_KEY_PATH="$runtime_dir/certs/b.key" \
-    OPEN_REGISTRATION=true REQUIRE_ENCRYPTED_ARCHIVE=false REGISTRATION_RATE_PER_HOUR=20 \
+    OPEN_REGISTRATION=true INVITATION_REQUIRED=false REQUIRE_ENCRYPTED_ARCHIVE=false REGISTRATION_RATE_PER_HOUR=20 \
     FEDERATION_ENABLED=true FEDERATION_ALLOW_PRIVATE_IPS=true S2S_SASL_EXTERNAL_ENABLED="${S2S_SASL_EXTERNAL_ENABLED:-true}" DIALBACK_ENABLED=true DIALBACK_SECRET_FILE="$runtime_dir/dialback-b.secret" \
     FEDERATION_DNS_OVERRIDES="localhost=xmpps://127.0.0.1:$relay_a_tls_port,mix.localhost=xmpps://127.0.0.1:$relay_a_tls_port" \
     FEDERATION_EXTRA_ROOT_CERT_PATH="$runtime_dir/certs/ca.crt" LOG_FORMAT=json RUST_LOG="$fixture_rust_log" \

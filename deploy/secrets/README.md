@@ -84,6 +84,11 @@ pairs or concurrent replacement, and never prints a value:
   owned by Prometheus' fixed UID/GID. Compose bind-mounted secrets cannot remap
   ownership, so the generator keeps two owner-only files instead of weakening
   either file to group/world-readable. Rotate both copies atomically.
+- `web_admin_gateway_token` and its byte-identical copy
+  `caddy_admin_gateway_token`: show Northstar that a request for the
+  administration page came through Caddy, which publishes the page on the
+  loopback interface of the host only. The first belongs to Northstar, the
+  second to the root user of the Caddy container.
 
 The generator deliberately does not create any `*_previous_*` file. A previous
 key is sensitive retained history, not a fresh random value: create and mount it

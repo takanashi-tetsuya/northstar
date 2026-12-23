@@ -156,7 +156,9 @@ they never retry a business operation or extend a runtime health deadline.
 
 | Entry point | Purpose |
 | --- | --- |
-| `release-preflight.sh` | Full repository quality/dependency policy plus optional Compose production certificate, secret, role and image checks; `--production` requires Docker |
+| `release-preflight.sh` | Full repository quality and dependency policy; `--production` adds `check-deployment.sh` and the alert rules and requires Docker |
+| `check-deployment.sh` | Settings, secrets, certificate and Compose configuration of a deployment, on its host and without development tools |
+| `install-certificate.sh` | Check a new certificate, write it into the files that the Compose deployment mounts and signal the running server; also a certbot deploy hook |
 | `.github/workflows/release.yml` | `main` / `codex/release-*` pushes and manual runs build a preview. A qualified version tag publishes three GHCR images, generates packages, `SHA256SUMS`, `IMAGE_DIGESTS`, `RELEASE-EVIDENCE.json` and provenance, and prepares a draft Release |
 | `release-runtime-validation.sh` | Umbrella runtime suite; do not run unattended in a sensitive environment |
 | `create-production-secrets.sh` | Create the file-backed production secret set in a protected external directory |

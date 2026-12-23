@@ -549,6 +549,13 @@ async fn run() -> Result<()> {
         ),
     );
 
+    #[cfg(unix)]
+    spawn_service_task(
+        &mut service_tasks,
+        "TLS reload signal",
+        runtime::tls_reload_signal::serve(state.operation_tls_reload_effects(), cancel.clone()),
+    );
+
     let shutdown_state = state.clone();
     spawn_service_task(
         &mut service_tasks,

@@ -1,9 +1,9 @@
 # Runtime ownership and experiment map
 
 Start with `catalog/runtime-experiments.json` when localizing a problem. It
-indexes the supported in-process runtime. Sixteen families account for all 76 identities from
-the already-validated production inventory: 32 role-qualified workers, two
-health observers, nine top-level tasks and 33 context-module service accessors.
+indexes the supported in-process runtime. Sixteen families account for all 78 identities from
+the already-validated production inventory: 33 role-qualified workers, two
+health observers, ten top-level tasks and 33 context-module service accessors.
 
 ## How to use the map
 

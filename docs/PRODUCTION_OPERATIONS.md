@@ -282,8 +282,10 @@ the WSL debug integration gate accepted 1,000 independent durable actor decision
 in 1.89 seconds (528/s) on the validation host. This is evidence for the 1,000
 session design, not a latency or production-capacity guarantee.
 
-The default free bursts are: registration 1/IP, SASL/REST login 5/account,
-password or account change 3/account, and messages 60/account/window. Reports
+The default free bursts are: registration 1/IP, failed SASL/REST logins 5 for
+each pair of address and account (see
+[login limits](#login-limits-and-the-login-log)), password or account change
+3/account, and messages 60/account/window. Reports
 and appeals require PoW immediately; appeal work has the stricter base and a
 minimum 15-second wait. Authenticated shared-IP message/login activity is a
 20:1 high-volume signal and cannot inherit account penalties or invalidate a
@@ -448,6 +450,72 @@ from independently consuming the same retry identity. Capacity is released in
 the same transaction as deletion, including account cascade. Alert on admission
 capacity, cleanup failures and backend errors: fail-closed admission protects
 correctness but can deny messages while PostgreSQL is unavailable.
+
+### Login limits and the login log
+
+Failed logins of one minute are counted three times:
+
+| Counted for | Failures before further ones wait | Effect |
+| --- | --- | --- |
+| address and account together | 5 | this address waits before it can try this account again |
+| address, over all accounts | 20 | this address waits; it stops one address that tries many accounts |
+| account, over all addresses | 50 | addresses that the account has not used wait; it slows down a distributed attack |
+
+A login that must wait is refused with `temporary-auth-failure`, without
+checking the password. It does not make the wait longer. The two shared counts do not apply
+to an address from which the account signed in during the last 30 days, nor to a
+FAST token, so a stranger cannot lock out the owner of an account. Two people
+behind the same public address share the first count for the same account.
+
+The addresses are remembered in `abuse_actor_states` as an HMAC with
+`ABUSE_STATE_HMAC_KEY`, never in plain text, and are deleted after 30 days
+without a login. Without a mounted key, which is possible only in development,
+they are lost at a restart.
+
+Every refused login writes one line with the log target `northstar_login`:
+
+```json
+{"level":"WARN","fields":{"message":"login refused","client_ip":"203.0.113.7","account":"alice","mechanism":"SCRAM-SHA-256","reason":"not-authorized"},"target":"northstar_login"}
+```
+
+`client_ip` is the address behind a proxy only if the proxy is listed in
+`TRUSTED_PROXY_IPS`. A `RUST_LOG` that names single targets must include
+`northstar_login=warn`; the default `info` does.
+
+fail2ban can read these lines from the system journal. The Compose files keep
+the logs in Docker's own format, so send those of the server to the journal
+with an override file and add it to `COMPOSE_FILE` in `.env`:
+
+```yaml
+services:
+  xmpp:
+    logging:
+      driver: journald
+```
+
+Match only the two reasons below: an expired credential, for example, is not an
+attack.
+
+```ini
+# /etc/fail2ban/filter.d/northstar.conf
+[Definition]
+failregex = "message":"login refused","client_ip":"<HOST>",.*"reason":"(?:not-authorized|rate-limited)"
+
+# /etc/fail2ban/jail.d/northstar.conf
+[northstar]
+enabled = true
+backend = systemd
+journalmatch = CONTAINER_NAME=northstar-xmpp-1
+maxretry = 20
+findtime = 600
+bantime = 3600
+port = 80,443,5222,5223
+chain = DOCKER-USER
+```
+
+Docker forwards published ports without passing the `INPUT` chain, so a ban
+there has no effect. Check the container name with `docker compose ps`, and the
+filter with `fail2ban-regex` before you rely on it.
 
 ## Online message acceptance and crash semantics
 
@@ -629,6 +697,29 @@ Passkeys protect against phishing through RP ID and Origin verification. They
 do not expose a TLS exporter to JavaScript, replace HTTPS or prevent same-origin
 script compromise. OMEMO device keys remain independent of login credentials.
 
+### Forgotten passwords
+
+An administrator sets a new password with the button on the administration page
+or with `POST /api/v1/admin/users/{id}/password` and an `Idempotency-Key`. The
+body is `{"password":"..."}` with 10 to 1,024 bytes; the response is `202` with
+the operation that disconnects the sessions of the account. The change ends API
+bearers, FAST tokens and resumable streams, and it is recorded as
+`admin.user.password.change` without the password. Passkeys, encryption keys,
+messages and contacts stay. Administrators cannot reset their own password this
+way: they change it in their settings, which asks for the old one.
+
+If nobody can sign in as administrator, run this on the host. It uses the
+migrator credentials, like `admin promote`:
+
+```sh
+docker compose run --rm migrate admin reset-password USERNAME
+xmpp-server admin reset-password USERNAME   # without Compose
+```
+
+It prints a new random password once, ends the sessions and records
+`operator.user.password.reset`. Connected streams end within 20 seconds.
+Disabled accounts and accounts being deleted are refused.
+
 ### Compromised accounts
 
 Changing a password keeps the account's Passkeys and any OMEMO device transfer
@@ -644,8 +735,8 @@ every unconsumed OMEMO transfer, whose source poll capability then lasts at
 most 24 hours. The response is `202` with the session-cleanup operation that
 disconnects streams authenticated before the revocation. The password, the
 enabled and administrator flags, consumed transfers and the consumed-generation
-high-water mark do not change: reset the password or disable the account
-separately. An administrator cannot name the account authorizing the request.
+high-water mark do not change: [reset the password](#forgotten-passwords) or
+disable the account separately. An administrator cannot name the account authorizing the request.
 The audit log records `admin.user.credentials.revoke` with the number of
 Passkeys and transfers removed.
 
@@ -942,6 +1033,12 @@ an explicitly configured `FEDERATION_EXTRA_ROOT_CERT_PATH` is loaded into the
 same atomic TLS snapshot for controlled private-PKI federation. Its certificates
 must be currently valid CA certificates with certificate-signing key usage.
 
+On a Compose host, `sudo sh scripts/install-certificate.sh FULLCHAIN KEY` does
+everything in this section: it verifies the certificate, writes it into the two
+mounted files and signals the server. It also works as a certbot deploy hook;
+see [installation](INSTALL.md#4-certificate). The rest of this section explains
+the reload and is needed for other deployments.
+
 Certificate reload is fail-safe and atomic across C2S STARTTLS, C2S Direct TLS,
 S2S STARTTLS, S2S Direct TLS, outbound S2S client authentication, federation
 trust roots, and RFC 5929 channel-binding data. Build the new full chain and key
@@ -951,9 +1048,12 @@ as protected regular temporary files, validate them with:
 sh scripts/verify-production-certificate.sh /secure/new-fullchain.pem /secure/new-key.pem example.org
 ```
 
-Then replace the configured regular files with same-filesystem renames and call
-the authenticated `POST /api/v1/admin/tls/reload` endpoint. Concurrent reloads
-are serialized. A read race, mismatch, or validation failure increments
+Then replace the configured regular files with same-filesystem renames and send
+`SIGHUP` to the server process, or call the authenticated
+`POST /api/v1/admin/tls/reload` endpoint. The files of a container that mounts
+them one by one must be overwritten in place: after a rename the container still
+sees the old file. The server logs `loaded the TLS certificate again after
+SIGHUP`, or the reason why it kept the previous one. Concurrent reloads are serialized. A read race, mismatch, or validation failure increments
 `xmpp_tls_reload_failures_total` and leaves the complete previous in-memory
 identity active. Monitor `xmpp_tls_certificate_seconds_until_expiry`; the
 included alert fires at 14 days. Existing connections keep the cryptographic
@@ -1259,7 +1359,8 @@ usable administrator remains, run `xmpp-server admin promote USERNAME` with
 It promotes an enabled account under the administrator lock, revokes that
 account's sessions so it signs in again, and records `operator.user.promote`
 in the audit log with no actor. Disabled accounts and accounts being deleted
-are refused.
+are refused. If the administrator forgot the password, see
+[forgotten passwords](#forgotten-passwords).
 [Migration `0167`](../migrations/0167_mix_role_account_incarnation.sql) binds
 each hosted MIX owner or administrator role of a local address to that exact
 account. Deleting the account removes its roles, and a new account registered
@@ -1856,6 +1957,10 @@ roster version a resumable stream had received; reconcile exact grants right
 after it. A resumed stream then receives the roster changes it missed. A
 stream suspended by an older version has no recorded version and receives its
 whole roster once. Nodes can be upgraded one by one.
+
+[Migration `0255`](../migrations/0255_admin_password_reset.sql) adds the
+password reset by an administrator; reconcile exact grants right after it.
+Older nodes do not use it, so nodes can be upgraded one by one.
 
 The runtime sends API session bearers to PostgreSQL as statement parameters
 (migrations `0236`–`0238`). PostgreSQL does not log parameters unless statement
@@ -2580,12 +2685,13 @@ DANE public DNS and CA-specific CRL rotation are intentionally operator checks,
 not facts established by the isolated runtime gate. Record external preflight,
 served-chain, revocation/reload and third-party-client evidence separately.
 
-Run `sudo sh scripts/release-preflight.sh --production` against the real ignored
-`.env` and protected external secret root before exposing traffic. In addition to DNS name, expiry and key-match
-checks it rejects self-signed/SHA-1/weak-key certificates and private-key modes
-other than `0400`/`0600`. It also rejects mutable GitHub Action references,
-unpinned container images, secret symlinks and mismatched Compose database
-credentials. This is a local gate, not a substitute for testing the served
+Run `sudo sh scripts/check-deployment.sh` against the real ignored `.env` and
+protected external secret root before exposing traffic. In addition to DNS name,
+expiry and key-match checks it rejects self-signed/SHA-1/weak-key certificates
+and private-key modes other than `0400`/`0600`, secret symlinks and mismatched
+Compose database credentials. `release-preflight.sh --production` runs the same
+check after the source checks, which also reject mutable GitHub Action
+references and unpinned container images. This is a local gate, not a substitute for testing the served
 chain, CRL rotation, DNSSEC/SRV/TLSA, SNI and reverse proxy from an external
 network. OCSP/AIA retrieval is not implemented.
 

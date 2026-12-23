@@ -123,7 +123,7 @@ public_key_algorithm=$(openssl x509 -in "$certificate_path" -noout -text \
     | sed -n 's/^[[:space:]]*Public Key Algorithm: //p' | head -n 1)
 public_key_bits=$(openssl x509 -in "$certificate_path" -pubkey -noout \
     | openssl pkey -pubin -text -noout \
-    | sed -n 's/^Public-Key: (\([0-9][0-9]*\) bit)$/\1/p' | head -n 1)
+    | sed -n 's/^Public-Key: (\([0-9][0-9]*\) bit.*)$/\1/p' | head -n 1)
 case "$public_key_algorithm" in
     rsaEncryption)
         [ -n "$public_key_bits" ] && [ "$public_key_bits" -ge 3072 ] \

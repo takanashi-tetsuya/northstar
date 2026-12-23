@@ -170,7 +170,8 @@ canonical, commented reference is [.env.example](.env.example).
 - **Database:** separate migrator, runtime and administrator-command PostgreSQL
   identities are required in production; see [Database roles](docs/DATABASE_ROLES.md).
 - **Registration:** `OPEN_REGISTRATION` controls public registration;
-  `INVITATION_REQUIRED` decides whether every registration needs an invitation.
+  `INVITATION_REQUIRED` (default `true`) decides whether every registration
+  needs an invitation.
 - **Authentication:** configure SCRAM cost and protected FAST/dummy-SCRAM secret
   files. Benchmark SCRAM settings on the deployment host.
 - **Storage and capacity:** local or S3-compatible uploads, upload/archive/offline
@@ -376,38 +377,41 @@ reviewed digests before exposing traffic.
 
 ### First production start
 
-Install the real TLS certificate/key and create the protected external secret
-tree. The generator assigns mode-`0600` files to their numeric container
-consumers; do not copy secrets into the source checkout or relax their modes.
+Follow [Public server with Docker Compose](docs/INSTALL.md#public-server-with-docker-compose):
+DNS records, settings, certificate with automatic renewal, first administrator
+and invitations. In short:
 
 ```sh
-sudo install -d -o root -g root -m 0700 /etc/northstar
-sudo env NORTHSTAR_SECRET_DIR=/etc/northstar/secrets \
-  sh scripts/create-production-secrets.sh
-sudo sh scripts/release-preflight.sh --production
+sudo install -d -o root -g root -m 0700 /etc/northstar /etc/northstar/tls
+sudo sh scripts/create-production-secrets.sh
+sudo sh scripts/install-certificate.sh fullchain.pem privkey.pem
+sudo sh scripts/check-deployment.sh
 ```
 
-Use the bootstrap overlay only for the first administrator:
+The bootstrap overlay creates the first administrator, `admin`. Its password is
+in `/etc/northstar/secrets/bootstrap_admin_password`:
 
 ```sh
 sudo docker compose \
   -f docker-compose.yml \
   -f deploy/docker-compose.bootstrap.yml \
-  up -d postgres migrate database-grants xmpp caddy
+  up -d xmpp caddy
 
 sudo docker compose ps --all
 sudo docker compose logs --tail=200 migrate database-grants xmpp caddy
-curl -fsS http://127.0.0.1:8080/healthz
 curl -fsS http://127.0.0.1:8080/readyz
 ```
 
-Immediately change the bootstrap administrator password, recreate `xmpp` using
-the base Compose file, and securely remove the host
-`bootstrap_admin_password` file:
+Sign in, change the password at once, start the server again without the overlay
+and delete the password file:
 
 ```sh
-sudo docker compose up -d --force-recreate xmpp caddy
+sudo docker compose up -d xmpp caddy
+sudo rm /etc/northstar/secrets/bootstrap_admin_password
 ```
+
+The administration page is at `http://127.0.0.1:8081` on the host itself; reach
+it from elsewhere through an SSH tunnel.
 
 Existing databases created with an older PostgreSQL superuser layout require the
 stopped role-migration procedure in
@@ -460,8 +464,8 @@ The most commonly changed Compose inputs are:
 | Logging | `LOG_FORMAT`, `LOG_ROTATION`, `LOG_RETENTION_FILES`, `RUST_LOG` |
 
 `OPEN_REGISTRATION=false` closes public REST and XEP-0077 registration.
-`INVITATION_REQUIRED=true` requires a valid invitation while retaining PoW and
-rate limits. Long-lived credentials belong in protected `*_FILE` inputs, not
+`INVITATION_REQUIRED=true`, the default, requires a valid invitation while
+retaining PoW and rate limits; with `false` everybody can register. Long-lived credentials belong in protected `*_FILE` inputs, not
 inline in `.env`. Compose passes only explicitly mapped variables; verify any
 custom override with `docker compose config --quiet` so rendered environment
 values are not printed into logs.

@@ -445,6 +445,7 @@ jobs:
         run: |
           bash scripts/ci-install-ubuntu-packages.sh age
           bash scripts/test-certificate-security.sh
+          sudo bash scripts/test-certificate-install.sh
           sudo bash scripts/test-secret-security.sh
           bash scripts/test-log-security.sh
 
@@ -587,6 +588,9 @@ jobs:
           assert_effective_container_identity Prometheus \
             prom/prometheus:v3.12.0@sha256:69f5241418838263316593f7274a304b095c40bcf22e57272865da91bd60a8ac \
             '' 65534 65534
+          # Install and use the deployment as docs/INSTALL.md describes it.
+          bash scripts/ci-install-ubuntu-packages.sh age
+          python3 scripts/compose-deployment-ci.py
           CONTAINER_CI
 
   database-role-boundary:

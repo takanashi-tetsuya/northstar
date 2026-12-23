@@ -3914,6 +3914,21 @@ S103 補上[叢集故障證據](cluster-fault-evidence.zh-TW.md)第 5 節列為�
 
 驗證：單元測試與 clippy、`scripts/web-e2e.cjs` 對本機伺服器完整執行、網頁檢查 14 項；以 0.2.0 的執行檔、網頁與兩個瀏覽器設定檔建立帳號、聯絡人、訊息、群組與上傳，升級後以舊帳號實際登入、互傳並由管理頁讀取，另以分離角色的 PostgreSQL 17 重做一次；Gajim 2.6.0 實際完成慢速註冊、錯誤後重填、一對一與群組雙向訊息、同帳號兩個裝置、離線補收與群組邀請。限制：只有一個原生客戶端、loopback 與自簽憑證，不取代 `EXT-CLIENT`；原生客戶端拒絕 `http://` 的上傳網址，檔案互傳需要 HTTPS；重新整理仍需重新輸入密碼（頁面離開即結束工作階段是既有決定）。
 
+### 5.102 S106：0.3 發佈前的登入、邀請與架設
+
+S105 之後檢視功能與安全，使用者決定先補四項再準備發佈：陌生人能把帳號鎖在門外、公開伺服器預設任何人可註冊、忘記密碼沒有辦法處理、架設說明不足以架起公開伺服器。本片由 Claude（本機工作階段）實作並直接推送 dev。新增 migration 0255；沒有相依套件或叢集協定變更。
+
+| WP | 內容 |
+| --- | --- |
+| WP-1018 | 登入失敗改以「位址＋帳號」計數（每分鐘 5 次）。原本只以帳號計數，任何人重複輸入錯誤密碼就能讓擁有者登不進去；同一位址又能逐一嘗試許多帳號。另有兩個共用訊號：同一位址對所有帳號 20 次、同一帳號來自所有位址 50 次；帳號在 30 天內登入過的位址（`abuse_actor_states` 中以金鑰雜湊記錄）與 FAST token 只看自己的計數。等待期間的嘗試不檢查密碼，也不延長等待。每次拒絕寫一行日誌（target `northstar_login`：位址、帳號、機制、原因）。 |
+| WP-1019 | `INVITATION_REQUIRED` 預設改為 `true`，Compose 的 `RUST_LOG` 預設改為 `info`。邀請碼要由管理頁建立，而管理頁在 Compose 下原本無法連到：`WEB_ADMIN_BIND` 不再限於 loopback，但非 loopback 時必須設定 `WEB_ADMIN_GATEWAY_TOKEN_FILE`；Compose 由 Caddy 帶上該 token 轉送，只發布在主機的 `127.0.0.1:8081`。 |
+| WP-1020 | 管理員重設密碼：管理頁按鈕、`POST /api/v1/admin/users/{id}/password`（definer `northstar_user_reset_password_api`，migration 0255，綁定管理員 bearer，不能用於自己的帳號）與主機上的 `xmpp-server admin reset-password`（migrator 憑證）。同一筆交易撤銷所有工作階段、FAST token 與恢復 token；Passkey、裝置金鑰與訊息保留。沒有 Redis 的伺服器原本不會發現程序外的撤銷，已連線的串流繼續可用；新的受監督 worker `standalone-session-authority` 每 15 秒核對，與叢集維護共用同一個函式。 |
+| WP-1021 | [安裝說明](../INSTALL.md)改寫為公開伺服器的完整步驟：DNS（含 SRV）、連接埠、憑證與自動續期、第一位管理員、邀請、未加密訊息的處理、忘記密碼、登入限制與 fail2ban。程序收到 `SIGHUP` 時重新載入憑證；`scripts/install-certificate.sh` 驗證後原地寫入掛載的檔案並通知伺服器，可作為 certbot 的 deploy hook；`scripts/check-deployment.sh` 由發行檢查分出，在主機上檢查設定、密鑰與憑證，不需要 Rust 或 Node。OpenSSL 4 的輸出格式使橢圓曲線憑證一律被拒，已修正。CI 的容器工作以 `scripts/compose-deployment-ci.py` 依說明架起整組服務，實際走過邀請、註冊、重設密碼與憑證更新。 |
+
+剩餘限制：與擁有者共用同一公開位址的人仍能用完該位址對這個帳號的計數；沒有掛載 `ABUSE_STATE_HMAC_KEY` 的開發模式在重新啟動後忘記已知位址。Docker 預設把 IPv6 連線都轉成同一個內部位址，因此說明要求只有在 Docker 網路啟用 IPv6 時才發布 AAAA。
+
+驗證：單元測試、clippy、資料庫角色邊界與 conformance 測試；本機伺服器上實際模擬陌生人猜密碼、噴灑多帳號與擁有者登入，確認有無邀請碼的 REST 與 XEP-0077 註冊、主機端重設密碼後串流中斷、`SIGHUP` 換證與不相符的憑證被拒；`scripts/web-e2e.cjs` 新增管理頁重設密碼的步驟並完整通過。
+
 ## 6. 委派與驗收協議
 
 角色：**架構負責人**撰寫 WP 規格、執行全部驗證並審閱差異；**程式修改**由 Antigravity CLI（`agy`）執行，S8–S13 改由 Codex CLI 執行（第 8 點），S14 起回到 agy（第 9 點），S31 的 WP-483 起 agy 額度用盡，再改由 Codex CLI 執行（第 10 點）。

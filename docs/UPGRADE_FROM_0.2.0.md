@@ -99,7 +99,9 @@ command if you use the published images.
 | Setting | Change |
 | --- | --- |
 | `STORAGE_DATABASE_URL_FILE`, `AUTH_DATABASE_URL_FILE` | New. Required when the database roles are separated; Compose sets them. |
-| `RUST_LOG` | The server's log target is `northstar_server`, no longer `rust_xmpp_server`. |
+| `INVITATION_REQUIRED` | The default is now `true`: a new account needs an invitation. An existing `.env` that says `false` keeps open registration; one that does not name the setting now requires invitations. |
+| `RUST_LOG` | The server's log target is `northstar_server`, no longer `rust_xmpp_server`. The default is now `info`. A filter that names single targets should include `northstar_login=warn`, which reports refused logins. |
+| `WEB_ADMIN_BIND`, `WEB_ADMIN_GATEWAY_TOKEN_FILE` | Compose sets both and publishes the administration page on `127.0.0.1:8081` of the host. Step 3 creates the token files. |
 | Values with spaces in `.env` | Need quotes, for example `SERVER_NAME="My server"`. |
 | `monitoring/` | Moved to `deploy/monitoring/`; Compose uses the new place. |
 

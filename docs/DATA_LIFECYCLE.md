@@ -20,6 +20,13 @@ A zero content ceiling disables inherited cleanup. It does not mean "delete
 immediately". A user may still opt into a finite, shorter content period. Audit
 retention is always finite and must be between 30 and 36,500 days.
 
+Login records are not content and have their own fixed limits. The database
+keeps, for each account, a keyed hash of every address that signed in, until 30
+days after its last login; it is used only to let the owner sign in while
+strangers guess the password. The server's log names the address and the
+account of every refused login and is subject to the rotation of the logs. See
+[login limits](PRODUCTION_OPERATIONS.md#login-limits-and-the-login-log).
+
 `user_retention_policies` stores optional personal-MAM, offline, and moderation
 evidence overrides. `muc_retention_policies` stores one optional override for a
 room's shared archive. At the exact SQL statement which locks cleanup

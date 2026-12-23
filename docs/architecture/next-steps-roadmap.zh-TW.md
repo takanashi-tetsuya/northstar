@@ -102,7 +102,7 @@
 - Cargo.lock 492 個套件；migration 到 `0253`；`cargo audit` 與 `cargo deny` 只忽略 RUSTSEC-2026-0543（chrono 仍是
   `object_store` 的必要依賴）；RUSTSEC-2026-0459 與 RUSTSEC-2026-0542 的例外在 S104 移除。
 
-## 3. 已完成的任務（S0–S105）
+## 3. 已完成的任務（S0–S106）
 
 細節見工程結構藍圖第 5 節的階段表與各盤點小節。
 
@@ -177,6 +177,7 @@
 | S103 | H 的第三部分：兩個真實程序的故障證據。CI 的 `scripts/cluster-wsl.sh` 讓夾具的 Redis TLS 前端可在 Redis 算過訂閱者之後丟掉一則指定的信封；新的驅動程式 `scripts/cluster-reliability-wsl.py` 證明 groupchat 與 MUC 私訊的遺失由收件節點補送且兩個節點都不降級，名冊推送、訂閱請求與 unavailable presence 的遺失讓寄件節點失敗關閉再恢復、收件節點自行收斂，每種補送只送一次；兩個程序改以 `durable_direct_only` 重啟後，Redis 停止期間只有 bare chat 進入 spool，LISTEN 連線全部中斷，恢復後這則訊息送到另一個程序上收件人原本的連線一次。H 的程式面完成，其餘屬於 K。 | 5.99 |
 | S104 | J：移除兩個 RustSec 例外（使用者批准新版本）。SQLx 0.9.0 升到 0.9.1，Cargo.lock 的 `libsqlite3-sys` 由 0.30.1 升到 0.40.0（仍只記在 lock、不連結），RUSTSEC-2026-0459 的忽略移除；`object_store` 0.14.1 升到 0.14.3，不再引入 humantime，RUSTSEC-2026-0542 的例外移除。chrono 仍是 `object_store` 的必要依賴，RUSTSEC-2026-0543 保留。工作區最低版本改為 `sqlx = "0.9.1"`、`object_store = "0.14.3"`，fuzz 工作區的 libc 對齊 0.2.192。 | 5.100 |
 | S105 | 0.3 的使用者可用性（使用者 2026-12-23 要求 0.3 幾乎能正常使用）：實際操作網頁端與 Gajim 2.6.0，修正註冊、對話保存、首次使用即信任、群組邀請與成員、OMEMO 0.3 互通、房間封存、註冊填寫時間、恢復串流後的名冊（migration 0254）、閒置斷線、讀過首則訊息後無法登入，並演練由 0.2.0 升級，共 54 項紀錄中的阻擋項目。 | 5.101 |
+| S106 | 0.3 發佈前四項（使用者 2026-12-23 同意）：登入失敗以位址＋帳號計數，陌生人不能再鎖住帳號，並記錄每次拒絕；公開部署預設需要邀請碼，管理頁在 Compose 下可由主機連到；管理員重設密碼（migration 0255）與無 Redis 時的工作階段核對；完整的公開伺服器安裝說明、憑證續期（`SIGHUP`、`install-certificate.sh`）與 CI 中實際架設一次。 | 5.102 |
 
 ## 4. 待辦總表
 

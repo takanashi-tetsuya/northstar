@@ -53,7 +53,7 @@ private_loopback_fixture="$project_dir/scripts/private-loopback-postgres-wsl.sh"
 n08_database_receipt="$project_dir/scripts/n08-db-receipt-wsl.sh"
 n08_loopback_receipt="$project_dir/scripts/n08-loopback-fixture-runner-wsl.sh"
 secret_generator="$project_dir/scripts/create-production-secrets.sh"
-release_preflight="$project_dir/scripts/release-preflight.sh"
+deployment_check="$project_dir/scripts/check-deployment.sh"
 ci_workflow="$project_dir/.github/workflows/ci.yml"
 
 fail() {
@@ -129,7 +129,7 @@ for file in "$compose" "$init_script" "$grant_policy" "$grant_boundary" "$grant_
   "$disaster_fixture" "$message_pow_fixture" "$database_acceptance" "$loopback_fixture" \
   "$database_acceptance_local" "$private_loopback_fixture" "$n08_database_receipt" \
   "$n08_loopback_receipt" \
-  "$secret_generator" "$release_preflight" \
+  "$secret_generator" "$deployment_check" \
   "$ci_workflow"; do
   [[ -f "$file" ]] || fail "required policy file is missing: ${file#$project_dir/}"
 done
@@ -243,7 +243,7 @@ for command_preflight_boundary in \
   'check_secret_file "$command_password_path" northstar_command_password 70:70' \
   'check_secret_file "$command_database_url_path" command_database_url 10001:10001' \
   'verify_role_url "$command_database_url_path" "$command_password_path" northstar_commands command_database_url'; do
-  require_literal "$release_preflight" "$command_preflight_boundary" \
+  require_literal "$deployment_check" "$command_preflight_boundary" \
     "production preflight is missing command-role boundary: $command_preflight_boundary"
 done
 for auth_preflight_boundary in \
@@ -252,7 +252,7 @@ for auth_preflight_boundary in \
   'check_secret_file "$auth_password_path" northstar_auth_password 70:70' \
   'check_secret_file "$auth_database_url_path" auth_database_url 10001:10001' \
   'verify_role_url "$auth_database_url_path" "$auth_password_path" northstar_auth auth_database_url'; do
-  require_literal "$release_preflight" "$auth_preflight_boundary" \
+  require_literal "$deployment_check" "$auth_preflight_boundary" \
     "production preflight is missing auth-role boundary: $auth_preflight_boundary"
 done
 for storage_preflight_boundary in \
@@ -261,11 +261,11 @@ for storage_preflight_boundary in \
   'check_secret_file "$storage_password_path" northstar_storage_password 70:70' \
   'check_secret_file "$storage_database_url_path" storage_database_url 10001:10001' \
   'verify_role_url "$storage_database_url_path" "$storage_password_path" northstar_storage storage_database_url'; do
-  require_literal "$release_preflight" "$storage_preflight_boundary" \
+  require_literal "$deployment_check" "$storage_preflight_boundary" \
     "production preflight is missing storage-role boundary: $storage_preflight_boundary"
 done
-require_literal "$release_preflight" \
-  'Docker is required for --production because this mode validates the Compose deployment profile' \
+require_literal "$deployment_check" \
+  'Docker is required because this check validates the Compose deployment profile' \
   'production Compose preflight must fail closed when Docker is unavailable'
 for capability in northstar_admin_command_issue_delete_cleanup \
   northstar_claim_admin_session_cleanup northstar_renew_admin_session_cleanup \

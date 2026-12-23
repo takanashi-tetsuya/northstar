@@ -99,6 +99,6 @@ fi
 "$node_exe" scripts/omemo-axolotl-tests.mjs
 bash scripts/browser-e2e-wsl.sh
 
-echo "NOTE: production certificate/secret preflight is intentionally separate: run scripts/release-preflight.sh --production on the deployment host."
+echo "NOTE: production certificate/secret preflight is intentionally separate: run scripts/check-deployment.sh on the deployment host."
 echo "NOTE: scripts/production-encryption-probe.sh is intentionally excluded because it inspects an operator-selected account in the production database."
 echo "release runtime validation passed"

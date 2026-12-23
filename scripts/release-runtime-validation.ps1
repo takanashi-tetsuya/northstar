@@ -122,6 +122,6 @@ if ($LASTEXITCODE -ne 0) {
     throw "Browser E2E validation failed"
 }
 
-Write-Output "NOTE: production certificate/secret preflight is intentionally separate; run scripts/release-preflight.sh --production on the deployment host."
+Write-Output "NOTE: production certificate/secret preflight is intentionally separate; run scripts/check-deployment.sh on the deployment host."
 Write-Output "NOTE: scripts/production-encryption-probe.sh is intentionally excluded because it inspects an operator-selected account in the production database."
 Write-Output "release runtime validation passed"

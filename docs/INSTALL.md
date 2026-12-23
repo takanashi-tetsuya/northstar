@@ -1,5 +1,11 @@
 # Install Northstar 0.2.0
 
+- [Packages and local evaluation](#packages-and-local-evaluation)
+- [Public server with Docker Compose](#public-server-with-docker-compose)
+- [Running the server](#running-the-server)
+
+## Packages and local evaluation
+
 Packages become available on [GitHub Releases](https://github.com/takanashi-tetsuya/northstar/releases)
 when the maintainer publishes the Release.
 
@@ -47,30 +53,220 @@ comes from the process environment. Set `NORTHSTAR_DISABLE_DOTENV=true` in that
 environment to disable this lookup. The isolated maintenance process never
 loads `.env`.
 
-For production, configure independent PostgreSQL roles, mounted secrets and a
-publicly trusted TLS certificate using `.env.example` and the matching version
-of the [production operations guide](https://github.com/takanashi-tetsuya/northstar/blob/v0.2.0/docs/PRODUCTION_OPERATIONS.md).
+For production without containers, configure independent PostgreSQL roles,
+mounted secrets and a publicly trusted TLS certificate using `.env.example` and
+the matching version of the
+[production operations guide](https://github.com/takanashi-tetsuya/northstar/blob/v0.2.0/docs/PRODUCTION_OPERATIONS.md).
 Migration is an explicit stopped-writer operation where required by that guide;
-starting the application never silently upgrades the database.
+starting the application never silently upgrades the database. The process loads
+a renewed certificate when it receives `SIGHUP`.
 
-## Docker
+## Public server with Docker Compose
 
-First obtain the matching repository checkout. The Compose files and deployment
-scripts are in the repository, not in the native archives:
+This is the supported way to run a public server. You need a Linux AMD64 host
+with a public address, Docker with Compose 2.24 or newer, and a domain name.
+Install `git`, `openssl`, `python3`, `age` and `certbot` on the host.
+
+The commands use `chat.example.org` as the domain and `/srv/northstar` as the
+directory. Replace both. Every user address ends with the domain
+(`alice@chat.example.org`), and the Web client is served on the same name, so
+do not use a name that already has a website. The domain cannot be changed
+later.
+
+### 1. DNS and ports
+
+| Name | Type | Value | Needed for |
+| --- | --- | --- | --- |
+| `chat.example.org` | A | address of the host | everything |
+| `conference.chat.example.org` | A | address of the host | groups, from other servers, and the certificate |
+| `_xmpp-client._tcp.chat.example.org` | SRV | `5 0 5222 chat.example.org.` | applications |
+| `_xmpps-client._tcp.chat.example.org` | SRV | `5 0 5223 chat.example.org.` | applications that use direct TLS |
+| `_xmpp-server._tcp.chat.example.org` | SRV | `5 0 5269 chat.example.org.` | other servers |
+| `_xmpps-server._tcp.chat.example.org` | SRV | `5 0 5270 chat.example.org.` | other servers that use direct TLS |
+| `_xmpp-server._tcp.conference.chat.example.org` | SRV | `5 0 5269 chat.example.org.` | groups, from other servers |
+
+Open the TCP ports 80, 443, 5222, 5223, 5269 and 5270. Without contact to other
+servers, set `FEDERATION_ENABLED=false` and leave out the server records, the
+name `conference.chat.example.org` and the ports 5269 and 5270.
+
+Publish an AAAA record only if Docker forwards IPv6 to the containers with the
+original address. By default Docker accepts IPv6 on the host and hands it on
+from one internal address. All IPv6 users would then share the limits for one
+address.
+
+### 2. Source and settings
+
+The Compose files and the scripts are in the repository, not in the archives:
 
 ```sh
-git clone --branch v0.2.0 --depth 1 \
-  https://github.com/takanashi-tetsuya/northstar.git
-cd northstar
+sudo git clone --branch v0.2.0 --depth 1 \
+  https://github.com/takanashi-tetsuya/northstar.git /srv/northstar
+cd /srv/northstar
+sudo cp .env.example .env
 ```
 
-Configure the deployment using `.env.example` and the production operations
-guide above. Run Docker Compose from this checkout, with both `docker-compose.yml`
-and `deploy/docker-compose.release.yml`.
+Change these lines in `.env`:
 
-Docker deployments use the three immutable image references in `IMAGE_DIGESTS`
-with [the release Compose override](https://github.com/takanashi-tetsuya/northstar/blob/v0.2.0/deploy/docker-compose.release.yml)
-and this checkout's deployment configuration. Verify image provenance
-and replace the convenient version tags with those exact digest references.
-Application, backup and database-grants images have separate responsibilities;
-the application container does not receive migration or bootstrap credentials.
+```dotenv
+XMPP_DOMAIN=chat.example.org
+SERVER_NAME="Example chat"
+TLS_CERT_HOST_PATH=/etc/northstar/tls/fullchain.pem
+TLS_KEY_HOST_PATH=/etc/northstar/tls/privkey.pem
+COMPOSE_FILE=docker-compose.yml:deploy/docker-compose.release.yml
+```
+
+`COMPOSE_FILE` selects the published images. Replace the three
+`NORTHSTAR_*_IMAGE_REF` values with the digests of `IMAGE_DIGESTS` from the
+release: a tag can move, a digest cannot. Leave `COMPOSE_FILE` out to build the
+images from the source instead.
+
+### 3. Secrets
+
+```sh
+sudo install -d -m 0700 /etc/northstar /etc/northstar/tls
+sudo sh scripts/create-production-secrets.sh
+```
+
+The script writes every password and key to `/etc/northstar/secrets` and
+changes none that exists. Keep a copy of this directory in a safe place: a
+database backup cannot be read without the backup keys in it.
+
+### 4. Certificate
+
+Caddy obtains the certificate of the Web client by itself. Applications and
+other servers connect to Northstar directly, which needs its own certificate.
+This command obtains it from Let's Encrypt, installs it, and repeats both
+before it expires:
+
+```sh
+sudo certbot certonly --standalone --key-type ecdsa \
+  -d chat.example.org -d conference.chat.example.org \
+  --pre-hook 'cd /srv/northstar && docker compose ps -q caddy | xargs -r docker stop' \
+  --post-hook 'cd /srv/northstar && docker compose ps -aq caddy | xargs -r docker start' \
+  --deploy-hook 'sh /srv/northstar/scripts/install-certificate.sh'
+```
+
+certbot answers the check of Let's Encrypt on port 80, so the hooks stop Caddy
+for some seconds. The Web client is not available during that time; connected
+applications notice nothing. The first run finds no container and stops
+nothing.
+
+`scripts/install-certificate.sh` checks a certificate, writes it into the
+existing files and lets the running server load it. With a certificate from
+another source, run it yourself, now and after every renewal:
+
+```sh
+sudo sh scripts/install-certificate.sh fullchain.pem privkey.pem
+```
+
+Do not replace the two files under `/etc/northstar/tls` by renaming or linking
+other files to their place: a running container keeps the old file.
+
+### 5. First start
+
+```sh
+sudo sh scripts/check-deployment.sh
+sudo docker compose -f docker-compose.yml -f deploy/docker-compose.release.yml \
+  -f deploy/docker-compose.bootstrap.yml up -d xmpp caddy
+```
+
+The first command checks the settings, the secrets and the certificate; repair
+what it reports. The second also creates the account `admin`. Its password is in
+`/etc/northstar/secrets/bootstrap_admin_password`. Leave out
+`-f deploy/docker-compose.release.yml` if you build the images yourself.
+
+Sign in at `https://chat.example.org/client.html` as `admin` and change the
+password in the settings. Then restart the server without the first password
+and remove the file:
+
+```sh
+sudo docker compose up -d xmpp caddy
+sudo rm /etc/northstar/secrets/bootstrap_admin_password
+```
+
+### 6. Administration page
+
+The page is published on the host itself only, never on the public address.
+From another computer, open an SSH tunnel and then `http://127.0.0.1:8081`:
+
+```sh
+ssh -L 8081:127.0.0.1:8081 user@chat.example.org
+```
+
+Never forward port 8081 to the public. The page shows the users, groups,
+reports and connections of the server.
+
+### 7. Users
+
+Nobody can register without an invitation. Create one on the administration
+page and give it to the new user, who enters it when registering in the Web
+client or in an application that shows the registration form of the server.
+One invitation can serve several users if you allow more than one use.
+
+`INVITATION_REQUIRED=false` lets everybody register who can reach the server.
+Automated registrations and abuse then have to be expected, and somebody has to
+read the reports. `OPEN_REGISTRATION=false` turns registration off, with or
+without an invitation.
+
+After a change of `.env`, run `sudo docker compose up -d`.
+
+## Running the server
+
+### Messages without encryption
+
+The server does not store the text of an unencrypted message
+(`REQUIRE_ENCRYPTED_ARCHIVE=true`). Such a message reaches a contact who is
+online, but it is missing from the history on other devices, and it is refused
+if the contact is offline. The Web client always encrypts. In other
+applications, turn on OMEMO, or this looks like lost messages.
+
+`REQUIRE_ENCRYPTED_ARCHIVE=false` stores unencrypted messages as well. Everyone
+with access to the database can then read them.
+
+### A forgotten password
+
+Open the administration page and use the button for a new password beside the
+user. The page shows a temporary password once. All sessions of the user end;
+the user signs in with it and changes it in the settings.
+
+If no administrator can sign in, reset the password on the host:
+
+```sh
+sudo docker compose run --rm migrate admin reset-password admin
+```
+
+The Web client keeps its encryption keys and its history in the browser, so
+both stay after a reset. They are lost if the user also loses the browser
+profile.
+
+### Certificate renewal
+
+The certbot package renews on its own. Test it once, and look at the date that
+the server uses:
+
+```sh
+sudo certbot renew --dry-run
+openssl s_client -connect chat.example.org:5223 -servername chat.example.org \
+  -alpn xmpp-client </dev/null 2>/dev/null | openssl x509 -noout -enddate
+```
+
+### Repeated wrong passwords
+
+After five wrong passwords within a minute, an address has to wait before it can
+try the same account again. A stranger cannot lock you out: your own address
+and your signed-in applications are counted separately. Every refused sign-in
+is a log line with the address; [production
+operations](PRODUCTION_OPERATIONS.md#login-limits-and-the-login-log) shows how
+fail2ban can use it.
+
+### Backups and upgrades
+
+- [Backup security](BACKUP_SECURITY.md) and
+  [production operations](PRODUCTION_OPERATIONS.md#online-backup) describe
+  backup, verification and restore. A backup exists only after you have
+  restored it once.
+- Read the [upgrade guide](UPGRADE_FROM_0.2.0.md) before starting a new version
+  on an existing database. Starting the server never changes the database
+  schema silently.
+- Verify the provenance of the published images as described above for the
+  archives.

@@ -50,7 +50,7 @@ The default policies are:
 | Action | Normal allowance | Escalation |
 | --- | --- | --- |
 | Registration | One attempt per window | Strict IP policy and invitation validation when enabled |
-| Login/SASL | Five attempts | Account-primary failure penalty; shared IP is only a high-volume signal |
+| Login/SASL | Five failures per address and account | One address waits after 20 failures over all accounts, one account after 50 over all addresses; addresses the account used in the last 30 days and FAST tokens answer only for the pair |
 | Password/account change | Three attempts | Separate high-value-operation policy |
 | Message | 60 per window (`ABUSE_MESSAGE_FREE_BURST`) | Operation `n` after the burst costs `n^2 * base` |
 | Report | No free attempt | Proof-of-work starts at twice the base factor |
@@ -108,7 +108,9 @@ transaction. A rollback cannot consume a token without creating the account.
 Plain, SCRAM-SHA-256, SCRAM-SHA-256-PLUS, SASL2 and FAST authentication paths
 all enter the login policy. Failed passwords, malformed exchanges and invalid
 proofs record failures. Database outages remain distinguishable in server
-metrics and do not appear in logs as mass incorrect-password events.
+metrics and do not appear in logs as mass incorrect-password events. Each
+refused login is one log line with the address, the account and the reason
+(target `northstar_login`).
 
 Password changes and account removal enter a separate high-value-operation
 policy. REST clients may submit a challenge solution; ordinary XMPP clients

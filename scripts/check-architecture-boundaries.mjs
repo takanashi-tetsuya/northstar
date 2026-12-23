@@ -2933,6 +2933,7 @@ const serviceTaskNames = [
   'federation outbox',
   'external component',
   'durable operation worker',
+  'TLS reload signal',
   'HTTP',
   'Web administration',
   'metrics',

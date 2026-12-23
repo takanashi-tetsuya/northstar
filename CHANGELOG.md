@@ -6,6 +6,29 @@ boundaries are normative only in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
 
 ## Unreleased
 
+- Count failed logins for each pair of address and account. In 0.2.0 anybody
+  could lock an account out by repeating wrong passwords for it. Addresses that
+  the owner used in the last 30 days and FAST tokens are not affected by the
+  failures of others, and one address can no longer try many accounts.
+- Log every refused login with the address, the account and the reason, for
+  example for fail2ban. The default of `RUST_LOG` is now `info`.
+- **Changed default:** a new account needs an invitation
+  (`INVITATION_REQUIRED=true`). Set it to `false` to keep open registration.
+- Reset a forgotten password on the administration page, with
+  `POST /api/v1/admin/users/{id}/password`, or on the host with
+  `xmpp-server admin reset-password USERNAME` (migration 0255).
+- Publish the administration page under Compose, on the loopback address of the
+  host only.
+- Load a renewed certificate on `SIGHUP`. `scripts/install-certificate.sh`
+  verifies and installs one for the Compose deployment and works as a certbot
+  deploy hook. Certificates with elliptic-curve keys pass the check with
+  OpenSSL 4 as well.
+- Check a deployment on its host with `scripts/check-deployment.sh`, which
+  needs no development tools. `release-preflight.sh --production` includes it.
+- End the connections of an account on a server without Redis when its sessions
+  were revoked by a command on the host.
+- Describe the installation of a public server from DNS to daily operation in
+  the [installation guide](docs/INSTALL.md).
 - Web client: keep conversations across reloads and new sign-ins. Decrypted
   messages are stored in the browser, sealed with keys of the same browser
   profile. They stay after signing out; **Remove this device and erase

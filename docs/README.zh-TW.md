@@ -137,7 +137,7 @@ OMEMO 加密由相容的用戶端完成。正確加密時，Northstar 只路由�
 - **資料庫：** 正式環境應使用分離的 migrator、runtime 及 admin-command
   PostgreSQL 身分；請參閱[資料庫角色](DATABASE_ROLES.md)。
 - **註冊：** `OPEN_REGISTRATION` 控制公開註冊；
-  `INVITATION_REQUIRED` 控制是否每次註冊都必須提供邀請碼。
+  `INVITATION_REQUIRED`（預設 `true`）控制是否每次註冊都必須提供邀請碼。
 - **認證：** 設定 SCRAM 成本及受保護的 FAST／dummy-SCRAM secret files；
   正式部署前應在目標主機 benchmark SCRAM。
 - **儲存及容量：** 本機或 S3-compatible upload、upload/archive/offline
@@ -320,37 +320,38 @@ override 會移除本機 `build:` 定義，不得靜默退回目前 checkout。�
 
 ### 第一次正式啟動
 
-安裝真實 TLS 憑證與私鑰，並建立受保護的外部 secret 目錄。
-產生器會以各 container 使用者的數字 UID 建立 mode-`0600` 檔案；
-不要把 secrets 複製到 repository，也不要放寬其權限。
+完整步驟見[以 Docker Compose 架設公開伺服器](INSTALL.md#public-server-with-docker-compose)（英文）：
+DNS 記錄、設定、憑證與自動續期、第一位管理員、邀請碼。摘要如下：
 
 ```sh
-sudo install -d -o root -g root -m 0700 /etc/northstar
-sudo env NORTHSTAR_SECRET_DIR=/etc/northstar/secrets \
-  sh scripts/create-production-secrets.sh
-sudo sh scripts/release-preflight.sh --production
+sudo install -d -o root -g root -m 0700 /etc/northstar /etc/northstar/tls
+sudo sh scripts/create-production-secrets.sh
+sudo sh scripts/install-certificate.sh fullchain.pem privkey.pem
+sudo sh scripts/check-deployment.sh
 ```
 
-Bootstrap overlay 只能用於建立第一位管理員：
+Bootstrap overlay 會建立第一位管理員 `admin`，密碼在
+`/etc/northstar/secrets/bootstrap_admin_password`：
 
 ```sh
 sudo docker compose \
   -f docker-compose.yml \
   -f deploy/docker-compose.bootstrap.yml \
-  up -d postgres migrate database-grants xmpp caddy
+  up -d xmpp caddy
 
 sudo docker compose ps --all
 sudo docker compose logs --tail=200 migrate database-grants xmpp caddy
-curl -fsS http://127.0.0.1:8080/healthz
 curl -fsS http://127.0.0.1:8080/readyz
 ```
 
-立即更換 bootstrap 管理員密碼，以基本 Compose 檔重新建立 `xmpp`，
-並安全刪除主機上的 `bootstrap_admin_password` 檔：
+登入後立即更改密碼，再以不含 overlay 的設定重新啟動，並刪除密碼檔：
 
 ```sh
-sudo docker compose up -d --force-recreate xmpp caddy
+sudo docker compose up -d xmpp caddy
+sudo rm /etc/northstar/secrets/bootstrap_admin_password
 ```
+
+管理頁面只在主機本身的 `http://127.0.0.1:8081` 提供；從其他電腦請透過 SSH tunnel 連線。
 
 較舊的 PostgreSQL 超級使用者部署不能只替換 Compose 檔；
 請依照[正式環境維運](PRODUCTION_OPERATIONS.md)執行停機角色遷移。
@@ -399,7 +400,8 @@ sudo docker compose --profile backup run --rm backup
 | 日誌 | `LOG_FORMAT`、`LOG_ROTATION`、`LOG_RETENTION_FILES`、`RUST_LOG` |
 
 `OPEN_REGISTRATION=false` 會關閉公開 REST 與 XEP-0077 註冊。
-`INVITATION_REQUIRED=true` 要求有效邀請，但仍會保留 PoW 與 rate limits。
+`INVITATION_REQUIRED=true`（預設）要求有效邀請，但仍會保留 PoW 與 rate limits；
+設為 `false` 則任何人都能註冊。
 長期 credentials 應放在受保護的 `*_FILE` 輸入，而不是直接寫進 `.env`。
 Compose 只傳入明確映射的變數；自訂 override 後應以
 `docker compose config --quiet` 驗證，避免把展開後的環境內容寫入日誌。

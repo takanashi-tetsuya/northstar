@@ -406,6 +406,10 @@ impl StreamSession for RecordingSession {
         self.trace.push(Event::Read("authentication deadline"));
         false
     }
+    fn registration_deadline(&self) -> Option<Instant> {
+        None
+    }
+
     fn resource_bind_deadline(&self) -> Option<Instant> {
         self.trace.push(Event::Read("resource bind deadline"));
         None

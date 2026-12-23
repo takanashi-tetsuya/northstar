@@ -188,31 +188,58 @@ fn unauthenticated_deadline_is_inclusive_and_stops_after_authentication() {
         false,
         connected_at,
         timeout,
+        None,
         connected_at + timeout - std::time::Duration::from_nanos(1),
     ));
     assert!(unauthenticated_timed_out_for(
         false,
         connected_at,
         timeout,
+        None,
         connected_at + timeout,
     ));
     assert!(!unauthenticated_timed_out_for(
         true,
         connected_at,
         timeout,
+        None,
         connected_at + timeout + std::time::Duration::from_secs(1),
     ));
     assert!(!unauthenticated_timed_out_for(
         false,
         connected_at,
         timeout,
+        None,
         connected_at - std::time::Duration::from_secs(1),
     ));
     assert!(unauthenticated_timed_out_for(
         false,
         connected_at,
         std::time::Duration::from_secs(5),
+        None,
         connected_at + std::time::Duration::from_secs(5),
+    ));
+}
+
+#[test]
+fn a_registration_form_keeps_an_unauthenticated_stream_open_until_its_deadline() {
+    let connected_at = crate::transport_clock::Instant::now();
+    let timeout = std::time::Duration::from_secs(30);
+    let form_deadline = connected_at + std::time::Duration::from_secs(300);
+    let timed_out =
+        |now| unauthenticated_timed_out_for(false, connected_at, timeout, Some(form_deadline), now);
+    assert!(!timed_out(connected_at + timeout));
+    assert!(!timed_out(
+        form_deadline - std::time::Duration::from_nanos(1)
+    ));
+    assert!(timed_out(form_deadline));
+    // A form that was given out early never shortens the ordinary limit.
+    assert!(!unauthenticated_timed_out_for(
+        false,
+        connected_at,
+        timeout,
+        Some(connected_at + std::time::Duration::from_secs(1)),
+        connected_at + std::time::Duration::from_secs(2),
     ));
 }
 

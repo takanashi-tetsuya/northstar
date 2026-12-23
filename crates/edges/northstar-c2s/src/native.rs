@@ -405,6 +405,7 @@ where
             transport_clock::Instant::now(),
         );
         let resource_bind_deadline = session.resource_bind_deadline();
+        let idle_deadline = peer_idle.close_at(session.registration_deadline());
         tokio::select! {
             _ = actor_shutdown.cancelled() => {
                 // Process shutdown is a transport loss, not a policy revoke;
@@ -419,7 +420,7 @@ where
                 tcp_terminate(&mut io, session, signals.revocation_reason()).await;
                 return Ok(DriveOutcome::Done);
             }
-            _ = tokio::time::sleep_until(peer_idle.deadline) => {
+            _ = tokio::time::sleep_until(idle_deadline) => {
                 session.forbid_sm_resume();
                 tracing::debug!(peer_ip = %session.peer_ip(), authenticated = session.is_authenticated(), "closed byte-idle XMPP connection at the advertised XEP-0478 limit");
                 let opening = !session.is_stream_open();

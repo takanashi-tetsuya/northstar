@@ -31,7 +31,7 @@ const REGISTRATION_CLOSED: &str = "This server does not accept new accounts.";
 const REGISTRATION_BUSY: &str = "Too many registrations right now. Try again later.";
 
 impl<H: SessionHost> ProtocolSession<H> {
-    pub async fn registration_form(&self, id: &str, query: Node<'_, '_>) -> Result<Action> {
+    pub async fn registration_form(&mut self, id: &str, query: Node<'_, '_>) -> Result<Action> {
         if !self.secure_transport {
             return Ok(Action::Send(iq_registration_error(id, "not-authorized")));
         }
@@ -109,6 +109,7 @@ impl<H: SessionHost> ProtocolSession<H> {
             query.push_child(XmlElement::new("password"));
         }
         query.push_child(form);
+        self.allow_time_for_registration();
         let payload = query.finish();
         Ok(Action::Send(iq_result(id, &payload)))
     }

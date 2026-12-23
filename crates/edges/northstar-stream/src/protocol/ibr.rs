@@ -33,6 +33,7 @@ impl<H: SessionHost> ProtocolSession<H> {
         }
         self.ibr_flow = Some(IbrFlowTransport::Stream);
         self.ibr_pow_enabled = pow_flow_selected(node);
+        self.allow_time_for_registration();
         Ok(Action::Send(self.ibr_challenge(None, None)))
     }
 
@@ -109,6 +110,7 @@ impl<H: SessionHost> ProtocolSession<H> {
         }
         self.ibr_flow = Some(IbrFlowTransport::Iq);
         self.ibr_pow_enabled = pow_flow_selected(node);
+        self.allow_time_for_registration();
         Ok(Action::Send(iq_result(id, &self.ibr_challenge(None, None))))
     }
 

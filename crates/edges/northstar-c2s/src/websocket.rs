@@ -246,6 +246,7 @@ pub async fn websocket_connection<H: C2sHost>(
             transport_clock::Instant::now(),
         );
         let resource_bind_deadline = session.resource_bind_deadline();
+        let idle_deadline = peer_idle.close_at(session.registration_deadline());
         tokio::select! {
             _ = actor_shutdown.cancelled() => {
                 let reason = send_cancellation
@@ -264,7 +265,7 @@ pub async fn websocket_connection<H: C2sHost>(
                 websocket_terminate(&mut socket, &session, reason, &mut terminal_sequence).await;
                 break;
             }
-            _ = tokio::time::sleep_until(peer_idle.deadline) => {
+            _ = tokio::time::sleep_until(idle_deadline) => {
                 session.forbid_sm_resume();
                 tracing::debug!(%peer_ip, authenticated = session.is_authenticated(), "closed byte-idle WebSocket XMPP connection at the advertised XEP-0478 limit");
                 let opening = !session.is_stream_open();

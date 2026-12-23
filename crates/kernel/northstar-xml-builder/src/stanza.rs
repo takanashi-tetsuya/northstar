@@ -348,21 +348,19 @@ pub fn reflected_stanza_error(root: Node<'_, '_>, error: &str) -> String {
                 Some(XmlElement::namespaced("password", "jabber:iq:register").finish())
             } else if node.tag_name().name() == "field"
                 && node.tag_name().namespace() == Some("jabber:x:data")
-                && node.attribute("var").is_some_and(|variable| {
-                    matches!(
-                        variable,
-                        "password"
-                            | "password-verify"
-                            | "old_password"
-                            | "urn:northstar:invite:token"
-                    )
-                })
+                && (node.attribute("type") == Some("text-private")
+                    || node.attribute("var").is_some_and(|variable| {
+                        matches!(
+                            variable,
+                            "password"
+                                | "password-verify"
+                                | "old_password"
+                                | "urn:northstar:invite:token"
+                                | "muc#roomconfig_roomsecret"
+                        )
+                    }))
             {
-                Some(
-                    XmlElement::namespaced("field", "jabber:x:data")
-                        .attr("var", node.attribute("var").unwrap_or_default())
-                        .finish(),
-                )
+                Some(emptied_form_field(node))
             } else {
                 None
             }?;
@@ -388,6 +386,25 @@ pub fn reflected_stanza_error(root: Node<'_, '_>, error: &str) -> String {
         reflected = set_root_attribute(&reflected, "to", &to);
     }
     append_root_validated_fragment(&reflected, error).unwrap_or(reflected)
+}
+
+/// A data form field without its value. The rest stays: clients show the form
+/// in the error again, and a password field that lost its type would show what
+/// the user types.
+fn emptied_form_field(field: Node<'_, '_>) -> String {
+    let required = field.children().any(|child| {
+        child.is_element()
+            && child.tag_name().name() == "required"
+            && child.tag_name().namespace() == Some("jabber:x:data")
+    });
+    let mut emptied = XmlElement::namespaced("field", "jabber:x:data")
+        .optional_attr("var", field.attribute("var"))
+        .optional_attr("type", field.attribute("type"))
+        .optional_attr("label", field.attribute("label"));
+    if required {
+        emptied.push_child(XmlElement::new("required"));
+    }
+    emptied.finish()
 }
 
 /// Turn a handler-generated IQ error into the RFC 6120 reflected form. This

@@ -187,7 +187,9 @@ first-level XML limit plus a 15-second pre-authentication and five-minute
 post-authentication byte-idle window, set by
 `C2S_NEGOTIATION_IDLE_TIMEOUT_SECONDS` and `C2S_IDLE_TIMEOUT_SECONDS`. Only
 bytes received from the peer refresh that window; local delivery and timer work
-do not. A TLS handshake, direct or after STARTTLS, must finish within
+do not. A stream that asked for the registration form is given up to 300 seconds
+in all, because a person has to fill it in; that time starts with the first form
+and asking again does not extend it. A TLS handshake, direct or after STARTTLS, must finish within
 `C2S_TLS_HANDSHAKE_TIMEOUT_SECONDS` (15 by default). BOSH deliberately omits the
 feature because its independently configurable HTTP request and XEP-0124
 inactivity limits include body-envelope overhead and are authoritative.

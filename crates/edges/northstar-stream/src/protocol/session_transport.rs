@@ -3,6 +3,9 @@
 use super::*;
 use crate::protocol::SessionHost;
 
+/// How long a person may take over a registration form.
+const REGISTRATION_FORM_TIME: std::time::Duration = std::time::Duration::from_secs(300);
+
 pub(super) fn stream_features_element() -> XmlElement {
     XmlElement::new("stream:features").attr("xmlns:stream", "http://etherx.jabber.org/streams")
 }
@@ -98,8 +101,23 @@ impl<H: SessionHost> ProtocolSession<H> {
             self.is_authenticated(),
             self.connected_at,
             self.host.unauthenticated_timeout(),
+            self.registration_deadline,
             now,
         )
+    }
+
+    /// Until when the transport keeps a silent stream open for the person who
+    /// fills in its registration form.
+    pub(crate) fn registration_deadline(&self) -> Option<crate::transport_clock::Instant> {
+        self.registration_deadline
+            .filter(|_| !self.is_authenticated())
+    }
+
+    /// The other limits before authentication are made for programs. Somebody
+    /// who has to think of a name and a password needs more than seconds.
+    pub(crate) fn allow_time_for_registration(&mut self) {
+        self.registration_deadline
+            .get_or_insert_with(|| crate::transport_clock::Instant::now() + REGISTRATION_FORM_TIME);
     }
 
     pub(crate) fn uses_websocket_framing(&self) -> bool {
@@ -129,6 +147,7 @@ impl<H: SessionHost> ProtocolSession<H> {
             stream_limits,
             peer_ip,
             connected_at: crate::transport_clock::Instant::now(),
+            registration_deadline: None,
             last_activity: Arc::new(std::sync::RwLock::new(std::time::Instant::now())),
             negotiation: northstar_session_core::StreamNegotiation::default(),
             authenticated: None,
@@ -296,9 +315,12 @@ pub(crate) fn unauthenticated_timed_out_for(
     authenticated: bool,
     connected_at: crate::transport_clock::Instant,
     timeout: std::time::Duration,
+    registration_deadline: Option<crate::transport_clock::Instant>,
     now: crate::transport_clock::Instant,
 ) -> bool {
-    !authenticated && now.saturating_duration_since(connected_at) >= timeout
+    !authenticated
+        && now.saturating_duration_since(connected_at) >= timeout
+        && registration_deadline.is_none_or(|deadline| now >= deadline)
 }
 
 pub(crate) fn resource_bind_deadline_for(

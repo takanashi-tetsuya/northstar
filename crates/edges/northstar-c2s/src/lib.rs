@@ -67,6 +67,12 @@ impl PeerIdleTracker {
         self.authenticated = authenticated;
         self.deadline = now + self.limits.idle_timeout(authenticated);
     }
+
+    /// When the silence of the client ends the stream. Somebody who fills in
+    /// a registration form may take until `registration_deadline`.
+    fn close_at(&self, registration_deadline: Option<Instant>) -> Instant {
+        registration_deadline.map_or(self.deadline, |deadline| deadline.max(self.deadline))
+    }
 }
 
 #[cfg(test)]

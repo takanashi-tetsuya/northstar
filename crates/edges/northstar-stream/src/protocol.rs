@@ -150,6 +150,9 @@ pub struct ProtocolSession<H: SessionHost> {
     stream_limits: Option<StreamLimits>,
     pub peer_ip: IpAddr,
     connected_at: crate::transport_clock::Instant,
+    /// Until when somebody may fill in the registration form this stream was
+    /// given. Fixed by the first form, so asking again does not extend it.
+    registration_deadline: Option<crate::transport_clock::Instant>,
     pub(crate) last_activity: Arc<std::sync::RwLock<std::time::Instant>>,
     /// Whether this transport has a currently open XML stream. STARTTLS and
     /// legacy SASL both invalidate it and require a fresh opening tag before

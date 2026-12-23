@@ -40,6 +40,10 @@ impl<H: SessionHost> StreamSession for ProtocolSession<H> {
         ProtocolSession::unauthenticated_timed_out(self, now)
     }
 
+    fn registration_deadline(&self) -> Option<Instant> {
+        ProtocolSession::registration_deadline(self)
+    }
+
     fn resource_bind_deadline(&self) -> Option<Instant> {
         ProtocolSession::resource_bind_deadline(self)
     }

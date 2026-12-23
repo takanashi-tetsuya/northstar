@@ -1,8 +1,8 @@
 use super::full_jid_iq::{full_jid_iq_visible, missing_full_jid_iq_needs_error};
 use super::{
     authoritative_client_stanza, is_caps_disco_get, is_stream_close, pre_auth_registration_iq,
-    resource_binding_iq, tls_failure, valid_bind_payload, valid_client_stanza_namespace,
-    valid_empty_iq_payload, xmpp_version_os,
+    resource_binding_iq, server_ping_iq, tls_failure, valid_bind_payload,
+    valid_client_stanza_namespace, valid_empty_iq_payload, xmpp_version_os,
 };
 use northstar_xml_builder::stanza_validation::validate_client_stanza;
 use roxmltree::Document;
@@ -237,6 +237,26 @@ fn negotiation_phase_helpers_allow_only_registration_and_binding() {
         "<iq type='result' id='r'><query xmlns='jabber:iq:register'/></iq>",
     ] {
         with_root(denied, |root| assert!(!pre_auth_registration_iq(root)));
+    }
+    for allowed in [
+        "<iq type='get' id='p'><ping xmlns='urn:xmpp:ping'/></iq>",
+        "<iq type='get' id='p' to='example.test'><ping xmlns='urn:xmpp:ping'/></iq>",
+    ] {
+        with_root(allowed, |root| {
+            assert!(server_ping_iq(root, "example.test"))
+        });
+    }
+    for denied in [
+        "<iq type='set' id='p'><ping xmlns='urn:xmpp:ping'/></iq>",
+        "<iq type='get' id='p' to='alice@example.test'><ping xmlns='urn:xmpp:ping'/></iq>",
+        "<iq type='get' id='p' to='remote.test'><ping xmlns='urn:xmpp:ping'/></iq>",
+        "<iq type='get' id='p'><ping xmlns='urn:xmpp:ping'/><ping xmlns='urn:xmpp:ping'/></iq>",
+        "<iq type='get' id='p'><query xmlns='http://jabber.org/protocol/disco#info'/></iq>",
+        "<message><ping xmlns='urn:xmpp:ping'/></message>",
+    ] {
+        with_root(denied, |root| {
+            assert!(!server_ping_iq(root, "example.test"))
+        });
     }
 
     with_root(

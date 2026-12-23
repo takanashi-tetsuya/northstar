@@ -33,6 +33,10 @@ pub trait StreamSession: Send {
     /// The authentication clock belongs to the session; the transport decides how to close.
     fn unauthenticated_timed_out(&self, now: Instant) -> bool;
 
+    /// Until when a silent stream stays open because somebody fills in the
+    /// registration form it was given.
+    fn registration_deadline(&self) -> Option<Instant>;
+
     fn resource_bind_deadline(&self) -> Option<Instant>;
 
     fn termination_signals(&self) -> SessionTerminationSignals;

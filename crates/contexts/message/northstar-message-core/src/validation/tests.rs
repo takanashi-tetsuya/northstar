@@ -469,6 +469,41 @@ fn reflected_errors_never_echo_registration_or_form_secrets() {
 }
 
 #[test]
+fn a_form_in_an_error_can_be_shown_again_without_its_secrets() {
+    let request = Document::parse(
+        "<iq xmlns='jabber:client' type='set' id='reg1'><query xmlns='jabber:iq:register'><x xmlns='jabber:x:data' type='submit'><field var='username' type='text-single' label='Username'><required/><value>alice</value></field><field var='password' type='text-private' label='Your &quot;password&quot;'><required/><value>first-secret</value></field><field var='pin' type='text-private'><value>second-secret</value></field><field var='muc#roomconfig_roomsecret'><value>third-secret</value></field></x></query></iq>",
+    )
+    .unwrap();
+    let reflected = reflect_iq_error_response(
+        request.root_element(),
+        "<iq xmlns='jabber:client' type='error' id='reg1'><error type='modify'><not-acceptable xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'/></error></iq>",
+    )
+    .unwrap();
+    assert!(!reflected.contains("-secret"));
+    let document = Document::parse(&reflected).unwrap();
+    let field = |variable: &str| {
+        document
+            .descendants()
+            .find(|node| node.attribute("var") == Some(variable))
+            .unwrap()
+    };
+    assert_eq!(
+        field("username").descendants().find_map(|node| node.text()),
+        Some("alice")
+    );
+    // Without its type the client shows the next password in clear text.
+    let password = field("password");
+    assert_eq!(password.attribute("type"), Some("text-private"));
+    assert_eq!(password.attribute("label"), Some("Your \"password\""));
+    assert!(password.children().any(|child| {
+        child.tag_name().name() == "required"
+            && child.tag_name().namespace() == Some("jabber:x:data")
+    }));
+    assert!(!field("pin").has_children());
+    assert!(!field("muc#roomconfig_roomsecret").has_children());
+}
+
+#[test]
 fn stanza_ids_are_well_formed_and_unique_per_canonical_issuer() {
     for valid in [
         "<message><origin-id xmlns='urn:xmpp:sid:0' id='client-1'/><stanza-id xmlns='urn:xmpp:sid:0' id='server-1' by='Alice@Example.test'/><stanza-id xmlns='urn:xmpp:sid:0' id='remote-1' by='remote.test'/><referenced-stanza xmlns='urn:xmpp:sid:0' id='older' by='room@conference.example.test'/></message>",

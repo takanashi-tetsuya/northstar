@@ -1038,6 +1038,38 @@ async fn a_cached_registration_closure_withholds_offers_but_never_refuses_a_subm
     );
 }
 
+#[tokio::test]
+async fn a_ping_is_answered_while_somebody_fills_in_the_registration_form() {
+    let host = TestHost::new();
+    let mut session = host.session();
+    session.negotiation.open(None, None);
+    let ping = "<iq xmlns='jabber:client' type='get' id='p1'><ping xmlns='urn:xmpp:ping'/></iq>";
+    assert!(matches!(
+        session.handle(ping).await.unwrap(),
+        Action::CloseWith(error) if error.contains("not-authorized")
+    ));
+
+    let mut session = host.session();
+    session.negotiation.open(None, None);
+    let empty = roxmltree::Document::parse("<query xmlns='jabber:iq:register'/>").unwrap();
+    session
+        .registration_form("form", empty.root_element())
+        .await
+        .unwrap();
+    let Action::Send(pong) = session.handle(ping).await.unwrap() else {
+        panic!("ping answered")
+    };
+    let pong = roxmltree::Document::parse(&pong).unwrap();
+    assert_eq!(pong.root_element().attribute("type"), Some("result"));
+    assert_eq!(pong.root_element().attribute("id"), Some("p1"));
+    let message =
+        "<message xmlns='jabber:client' to='alice@example.test'><body>hi</body></message>";
+    assert!(matches!(
+        session.handle(message).await.unwrap(),
+        Action::CloseWith(error) if error.contains("not-authorized")
+    ));
+}
+
 /// Gajim registers by sending the offered form back with the answers in it:
 /// the descriptions and `required` markers stay, and the optional invitation
 /// it left blank has no value.
@@ -1053,6 +1085,15 @@ async fn a_client_registers_by_sending_the_offered_form_back() {
     else {
         panic!("form request answered")
     };
+    // The person has time to fill it in, and asking again gives no more.
+    let deadline = session.registration_deadline().unwrap();
+    let left = deadline.duration_since(crate::transport_clock::Instant::now());
+    assert!(left > std::time::Duration::from_secs(290), "{left:?}");
+    session
+        .registration_form("again", empty.root_element())
+        .await
+        .unwrap();
+    assert_eq!(session.registration_deadline(), Some(deadline));
     let offered = roxmltree::Document::parse(&offered).unwrap();
     let form = offered
         .descendants()

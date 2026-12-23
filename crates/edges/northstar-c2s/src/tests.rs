@@ -128,6 +128,22 @@ fn peer_idle_deadline_changes_only_for_peer_traffic_or_authentication() {
 }
 
 #[test]
+fn a_registration_form_gives_the_silent_client_more_time() {
+    let started = tokio::time::Instant::now();
+    let limits = native_stream_limits(&TransportLimits::DEFAULT);
+    let tracker = PeerIdleTracker::new(limits, false, started);
+    let idle = started + TransportLimits::DEFAULT.negotiation_idle;
+    assert_eq!(tracker.close_at(None), idle);
+    let form = started + Duration::from_secs(300);
+    assert_eq!(tracker.close_at(Some(form)), form);
+    // Traffic shortly before the end of that time still counts.
+    assert_eq!(
+        tracker.close_at(Some(started + Duration::from_secs(1))),
+        idle
+    );
+}
+
+#[test]
 fn peer_idle_deadline_uses_transport_supplied_limits() {
     let limits = northstar_stream::transport::StreamLimits {
         max_bytes: 128,
@@ -625,6 +641,10 @@ impl StreamSession for RecordingSession {
     fn unauthenticated_timed_out(&self, _: northstar_stream::transport_clock::Instant) -> bool {
         false
     }
+    fn registration_deadline(&self) -> Option<northstar_stream::transport_clock::Instant> {
+        None
+    }
+
     fn resource_bind_deadline(&self) -> Option<northstar_stream::transport_clock::Instant> {
         None
     }

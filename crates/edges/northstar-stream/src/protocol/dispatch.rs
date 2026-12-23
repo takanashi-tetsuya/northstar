@@ -11,8 +11,8 @@ use northstar_xml_builder::rewrite::{
     root_resets_default_namespace, set_from, set_root_attribute, set_to,
 };
 use northstar_xml_builder::stanza::{
-    blocked_stanza_error, iq_error, iq_error_from, iq_result_from, reflect_iq_error_response,
-    stanza_error,
+    blocked_stanza_error, iq_error, iq_error_from, iq_result, iq_result_from,
+    reflect_iq_error_response, stanza_error,
 };
 use northstar_xml_builder::stream::{stream_error, StreamErrorCondition};
 use northstar_xmpp_types::jid_text::bare_jid;
@@ -223,6 +223,17 @@ impl<H: SessionHost> ProtocolSession<H> {
             // stream. Before STARTTLS, RFC 6120 mandatory negotiation permits
             // no application stanza exception: terminate instead of returning
             // an IQ error on the plaintext stream.
+            // Clients also ping a silent connection while somebody fills in the
+            // registration form; Gajim does so after a minute.
+            if self.secure_transport
+                && self.registration_deadline().is_some()
+                && server_ping_iq(root, self.host.local_domain())
+            {
+                return Ok(Action::Send(iq_result(
+                    root.attribute("id").unwrap_or_default(),
+                    "",
+                )));
+            }
             if self.authenticated.is_none()
                 && !(self.secure_transport && pre_auth_registration_iq(root))
             {
@@ -783,6 +794,21 @@ fn pre_auth_registration_iq(root: Node<'_, '_>) -> bool {
             (child.tag_name().name(), child.tag_name().namespace()),
             ("query", Some("jabber:iq:register")) | ("register", Some(crate::wire::ibr::IBR2_NS))
         )
+}
+
+/// An XEP-0199 ping of the server itself.
+fn server_ping_iq(root: Node<'_, '_>, local_domain: &str) -> bool {
+    if root.tag_name().name() != "iq"
+        || root.attribute("type") != Some("get")
+        || root.attribute("to").is_some_and(|to| to != local_domain)
+    {
+        return false;
+    }
+    let mut children = root.children().filter(|child| child.is_element());
+    let Some(child) = children.next() else {
+        return false;
+    };
+    children.next().is_none() && northstar_xep_0199::parse_ping_element(child).is_ok()
 }
 
 fn resource_binding_iq(root: Node<'_, '_>) -> bool {

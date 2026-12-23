@@ -132,6 +132,8 @@ if [[ "$scope" == "all" || "$scope" == "api-control" ]]; then
     operations::api_control::concurrent_register_and_login_execute_once_per_idempotency_key
   run_exact_ignored \
     auth::login_replay::a_completed_login_replays_its_session_without_repeating_the_password_proof
+  run_exact_ignored \
+    auth::login_replay::a_login_that_met_contention_can_be_retried_at_once
 fi
 if [[ "$scope" == "all" || "$scope" == "admin-sync" ]]; then
   run_exact_ignored \

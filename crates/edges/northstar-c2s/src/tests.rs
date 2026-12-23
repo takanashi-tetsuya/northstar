@@ -466,6 +466,16 @@ impl tracing::Subscriber for NativeSubscriber {
     }
 }
 
+/// A subscriber that reliably hears the events of its own thread. While a
+/// process has only one, `tracing` asks the thread that first reaches an event
+/// whether anybody listens, and a test without a subscriber then silences the
+/// event for every thread. With a second one it asks all of them.
+fn listening(trace: &Arc<NativeTrace>) -> tracing::Dispatch {
+    static SECOND: std::sync::OnceLock<tracing::Dispatch> = std::sync::OnceLock::new();
+    SECOND.get_or_init(|| tracing::Dispatch::new(NativeSubscriber(Arc::default())));
+    tracing::Dispatch::new(NativeSubscriber(trace.clone()))
+}
+
 struct RecordDrop(Arc<NativeTrace>);
 
 impl Drop for RecordDrop {
@@ -904,7 +914,7 @@ fn authentication_action(
 }
 
 fn poll_native<F: Future>(trace: &Arc<NativeTrace>, future: Pin<&mut F>) -> Poll<F::Output> {
-    tracing::subscriber::with_default(NativeSubscriber(trace.clone()), || {
+    tracing::dispatcher::with_default(&listening(trace), || {
         future.poll(&mut TaskContext::from_waker(futures::task::noop_waker_ref()))
     })
 }
@@ -913,7 +923,7 @@ fn cancel_record<F: Future>(trace: &Arc<NativeTrace>, future: F, label: &str) {
     let mut future = Box::pin(future);
     assert!(poll_native(trace, future.as_mut()).is_pending(), "{label}");
     assert!(trace.summaries.lock().unwrap().is_empty(), "{label}");
-    tracing::subscriber::with_default(NativeSubscriber(trace.clone()), || drop(future));
+    tracing::dispatcher::with_default(&listening(trace), || drop(future));
     assert!(
         trace.events().contains(&NativeEvent::RecordDropped),
         "{label}"
@@ -1088,7 +1098,7 @@ async fn native_writers_preserve_receipts_cancellation_and_authentication_order(
                     "{label}: {error}",
                 );
             }
-            tracing::subscriber::with_default(NativeSubscriber(trace.clone()), || drop(future));
+            tracing::dispatcher::with_default(&listening(&trace), || drop(future));
             let events = trace.events();
             assert_eq!(
                 events[0],
@@ -1208,7 +1218,7 @@ async fn native_writers_preserve_receipts_cancellation_and_authentication_order(
                     &mut terminal,
                     &cancellation,
                 )
-                .with_subscriber(NativeSubscriber(trace.clone()))
+                .with_subscriber(listening(&trace))
                 .await;
                 assert_eq!(result, cancel == 0, "{label}");
                 if cancel == 0 {

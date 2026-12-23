@@ -5,6 +5,8 @@ const MAX_IDENTITIES = 8192;
 const MAX_SESSIONS = 8192;
 const MAX_SESSION_BYTES = 1024 * 1024;
 const STATE_VERSION = 5;
+const CURRENT_PROFILE = 'urn:xmpp:omemo:2';
+const AXOLOTL_PROFILE = 'eu.siacs.conversations.axolotl';
 
 function object(value, label) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
@@ -86,18 +88,22 @@ function buffer(value, length, label, { optional = false } = {}) {
   }
 }
 
-function validateSession(session) {
+function validateSession(session, profile) {
+  const axolotl = profile === AXOLOTL_PROFILE;
   const fixed = ['registrationId', 'protocolVersion', 'ad', 'currentRatchet', 'indexInfo', 'oldRatchetList'];
   const optional = ['pendingPreKey'];
   object(session, 'OMEMO session');
   for (const key of fixed) {
+    // The older version derives its associated data from the identity keys.
+    if (key === 'ad' && axolotl) continue;
     if (!Object.hasOwn(session, key) || session[key] === undefined) {
       throw new Error(`OMEMO session is missing ${key}`);
     }
   }
-  integer(session.registrationId, 1, 0xffffffff, 'OMEMO remote registration ID');
-  if (session.protocolVersion !== 'urn:xmpp:omemo:2') throw new Error('OMEMO session profile is invalid');
-  buffer(session.ad, 64, 'OMEMO associated data');
+  integer(session.registrationId, axolotl ? 0 : 1, 0xffffffff, 'OMEMO remote registration ID');
+  if (session.protocolVersion !== profile) throw new Error('OMEMO session profile is invalid');
+  if (!axolotl) buffer(session.ad, 64, 'OMEMO associated data');
+  else if (session.ad !== undefined) throw new Error('OMEMO associated data is invalid');
 
   exactKeys(session.currentRatchet,
     ['rootKey', 'lastRemoteEphemeralKey', 'previousCounter', 'ephemeralKeyPair'],
@@ -132,9 +138,10 @@ function validateSession(session) {
   if (session.pendingPreKey !== undefined) {
     exactKeys(session.pendingPreKey, ['signedKeyId', 'baseKey', 'preKeyId'],
       ['signedKeyId', 'baseKey'], 'OMEMO pending prekey');
-    integer(session.pendingPreKey.signedKeyId, 1, MAX_DEVICE_ID, 'OMEMO pending signed-prekey ID');
+    const lowestId = axolotl ? 0 : 1;
+    integer(session.pendingPreKey.signedKeyId, lowestId, MAX_DEVICE_ID, 'OMEMO pending signed-prekey ID');
     if (session.pendingPreKey.preKeyId !== undefined) {
-      integer(session.pendingPreKey.preKeyId, 1, MAX_DEVICE_ID, 'OMEMO pending prekey ID');
+      integer(session.pendingPreKey.preKeyId, lowestId, MAX_DEVICE_ID, 'OMEMO pending prekey ID');
     }
     buffer(session.pendingPreKey.baseKey, 33, 'OMEMO pending base key');
   }
@@ -159,21 +166,9 @@ function validateSession(session) {
   }
 }
 
-export function validateTransferredOmemoState(state, expectedDeviceId, deserializeSession) {
-  const required = [
-    'version', 'deviceId', 'deviceIdExpanded', 'identityKeyPair', 'signedPreKey',
-    'prekeys', 'retiredPrekeys', 'identities', 'trustDecisions',
-    'pendingTrustMessages', 'lastTrustTimestamps', 'sessions', 'nextPreKeyId',
-    'oldSignedPreKeys',
-  ];
-  exactKeys(state, [...required, 'legacyDeviceId'], required, 'Transferred OMEMO state');
-  if (state.version !== STATE_VERSION) throw new Error('Transferred OMEMO state version is unsupported');
-  integer(state.deviceId, 1, MAX_DEVICE_ID, 'Transferred OMEMO device ID');
-  if (state.deviceId !== Number(expectedDeviceId) || state.deviceIdExpanded !== true) {
-    throw new Error('Transferred OMEMO device identity is inconsistent');
-  }
-  if (state.legacyDeviceId !== undefined) integer(state.legacyDeviceId, 0, MAX_DEVICE_ID, 'Legacy device ID');
-  keyPair(state.identityKeyPair, 'OMEMO identity key pair');
+/** The keys, sessions and trust decisions of one protocol version. */
+function validateKeys(state, profile, deserializeSession) {
+  const identityLengths = profile === AXOLOTL_PROFILE ? [33] : [32, 33];
   signedPreKey(state.signedPreKey);
   if (!Array.isArray(state.oldSignedPreKeys) || state.oldSignedPreKeys.length > 3) {
     throw new Error('Transferred OMEMO retired signed prekeys are invalid');
@@ -200,7 +195,7 @@ export function validateTransferredOmemoState(state, expectedDeviceId, deseriali
   if (identities.length > MAX_IDENTITIES) throw new Error('Transferred OMEMO identity count is invalid');
   for (const [address, identity] of identities) {
     addressKey(address, 'OMEMO identity address');
-    base64Bytes(identity, [32, 33], 'OMEMO remote identity');
+    base64Bytes(identity, identityLengths, 'OMEMO remote identity');
   }
 
   const sessions = Object.entries(object(state.sessions, 'OMEMO sessions'));
@@ -224,12 +219,9 @@ export function validateTransferredOmemoState(state, expectedDeviceId, deseriali
     if (!Array.isArray(decoded.ratchets) || !decoded.ratchets.length || decoded.ratchets.length > 40) {
       throw new Error('Transferred OMEMO session set is invalid');
     }
-    for (const session of decoded.ratchets) validateSession(session);
+    for (const session of decoded.ratchets) validateSession(session, profile);
   }
 
-  if (!Array.isArray(state.pendingTrustMessages) || state.pendingTrustMessages.length > 64) {
-    throw new Error('Transferred OMEMO pending trust messages are invalid');
-  }
   const decisions = Object.entries(object(state.trustDecisions, 'OMEMO trust decisions'));
   if (decisions.length > MAX_IDENTITIES) throw new Error('Transferred OMEMO trust decisions are oversized');
   for (const [address, decision] of decisions) {
@@ -238,12 +230,42 @@ export function validateTransferredOmemoState(state, expectedDeviceId, deseriali
       ['identity', 'state', 'accepted', 'updatedAt', 'automatic', 'source', 'recoveryReverification'],
       ['state', 'updatedAt'], 'OMEMO trust decision');
     if (!['tofu', 'verified', 'distrusted'].includes(decision.state)) throw new Error('OMEMO trust state is invalid');
-    if (decision.identity !== undefined) base64Bytes(decision.identity, [32, 33], 'OMEMO trusted identity');
+    if (decision.identity !== undefined) base64Bytes(decision.identity, identityLengths, 'OMEMO trusted identity');
     for (const key of ['accepted', 'automatic', 'recoveryReverification']) {
       if (decision[key] !== undefined && typeof decision[key] !== 'boolean') throw new Error(`OMEMO trust ${key} is invalid`);
     }
     if (decision.source !== undefined) addressKey(decision.source, 'OMEMO trust source');
     timestamp(decision.updatedAt, 'OMEMO trust update time');
+  }
+}
+
+export function validateTransferredOmemoState(state, expectedDeviceId, deserializeSession) {
+  const required = [
+    'version', 'deviceId', 'deviceIdExpanded', 'identityKeyPair', 'signedPreKey',
+    'prekeys', 'retiredPrekeys', 'identities', 'trustDecisions',
+    'pendingTrustMessages', 'lastTrustTimestamps', 'sessions', 'nextPreKeyId',
+    'oldSignedPreKeys',
+  ];
+  exactKeys(state, [...required, 'legacyDeviceId', 'axolotl'], required, 'Transferred OMEMO state');
+  if (state.version !== STATE_VERSION) throw new Error('Transferred OMEMO state version is unsupported');
+  integer(state.deviceId, 1, MAX_DEVICE_ID, 'Transferred OMEMO device ID');
+  if (state.deviceId !== Number(expectedDeviceId) || state.deviceIdExpanded !== true) {
+    throw new Error('Transferred OMEMO device identity is inconsistent');
+  }
+  if (state.legacyDeviceId !== undefined) integer(state.legacyDeviceId, 0, MAX_DEVICE_ID, 'Legacy device ID');
+  keyPair(state.identityKeyPair, 'OMEMO identity key pair');
+  validateKeys(state, CURRENT_PROFILE, deserializeSession);
+  if (state.axolotl !== undefined) {
+    const keys = [
+      'signedPreKey', 'oldSignedPreKeys', 'prekeys', 'retiredPrekeys', 'nextPreKeyId',
+      'identities', 'trustDecisions', 'sessions',
+    ];
+    exactKeys(state.axolotl, keys, keys, 'Transferred OMEMO 0.3 keys');
+    validateKeys(state.axolotl, AXOLOTL_PROFILE, deserializeSession);
+  }
+
+  if (!Array.isArray(state.pendingTrustMessages) || state.pendingTrustMessages.length > 64) {
+    throw new Error('Transferred OMEMO pending trust messages are invalid');
   }
   const timestamps = Object.entries(object(state.lastTrustTimestamps, 'OMEMO trust timestamps'));
   if (timestamps.length > MAX_IDENTITIES) throw new Error('Transferred OMEMO trust timestamps are oversized');

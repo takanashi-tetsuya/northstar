@@ -64,6 +64,8 @@ node scripts/check-web-auth.mjs \
     || fail "browser authentication invariants failed"
 node scripts/omemo-security-tests.mjs \
     || fail "OMEMO security behavior model failed"
+node scripts/omemo-axolotl-tests.mjs \
+    || fail "OMEMO 0.3 compatibility tests failed"
 node scripts/check-i18n.mjs \
     || fail "recommended-language localization inventory failed"
 node scripts/check-locales.mjs \

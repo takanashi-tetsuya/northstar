@@ -125,6 +125,8 @@ function managerFor(account = 'alice@example.test') {
     sessions: {},
   };
   manager.store = { persist: async () => {} };
+  // Without devices of the older protocol version, unless a test adds some.
+  manager.fetchAxolotlDeviceIds = async () => [];
   return manager;
 }
 
@@ -626,14 +628,14 @@ async function persistedStateFixture({ recoveryTransfer } = {}) {
 
   manager.state.identities['bob@example.test.3'] = key(5);
   manager.state.trustDecisions['bob@example.test.3'] = { identity: key(5), state: 'tofu' };
-  await manager.acceptFirstMessage('bob@example.test.3');
+  await manager.acceptFirstMessage(manager.state, 'bob@example.test.3');
   assert.equal(manager.identityState(bundle(3, 5)).trustState, 'tofu', 'a device that writes first is accepted');
 
   manager.state.trustDecisions['bob@example.test.1'].state = 'verified';
   assert.equal(await trust(4, 6), 'untrusted', 'a verified contact must not gain devices silently');
   manager.state.identities['bob@example.test.5'] = key(7);
   manager.state.trustDecisions['bob@example.test.5'] = { identity: key(7), state: 'tofu' };
-  await manager.acceptFirstMessage('bob@example.test.5');
+  await manager.acceptFirstMessage(manager.state, 'bob@example.test.5');
   assert.equal(manager.identityState(bundle(5, 7)).trustState, 'untrusted',
     'a new device must not gain trust from a verified contact by writing first');
   assert.equal(manager.identityState(bundle(3, 5)).trustState, 'tofu', 'devices accepted earlier stay accepted');
@@ -765,8 +767,9 @@ async function persistedStateFixture({ recoveryTransfer } = {}) {
   };
   manager.xmpp = { retractPep: async (node, id) => calls.push(['retract', node, id]) };
   await manager.retireOwnDevice();
-  assert.deepEqual(calls[0], ['list', [4, 9]]);
-  assert.equal(calls[1][2], '7');
+  assert.deepEqual(calls[0], ['retract', 'eu.siacs.conversations.axolotl.bundles:7', 'current']);
+  assert.deepEqual(calls[1], ['list', [4, 9]]);
+  assert.equal(calls[2][2], '7');
   assert.equal(manager.ready, false);
   assert.equal(manager.retiring, true);
 }

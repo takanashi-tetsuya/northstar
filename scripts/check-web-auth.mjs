@@ -15,6 +15,22 @@ function requirePattern(source, pattern, message) {
   if (!pattern.test(source)) throw new Error(message);
 }
 
+// Two addresses of one module are two modules, each with a state of its own.
+{
+  const addresses = new Map();
+  const directory = new URL('../web/', import.meta.url);
+  for (const name of fs.readdirSync(directory).filter((file) => /\.m?js$/.test(file))) {
+    const source = fs.readFileSync(new URL(name, directory), 'utf8');
+    for (const [, address] of source.matchAll(/^(?:import|\}) .*?from '(\.\/[^']+)';$/gm)) {
+      const [module] = address.split('?');
+      const known = addresses.get(module);
+      if (known && known !== address) throw new Error(`${name} imports ${address}, another module imports ${known}`);
+      addresses.set(module, address);
+    }
+  }
+  assert.ok(addresses.size > 10, 'the module imports of the web client were not recognised');
+}
+
 // ---------------------------------------------------------------------------
 // 1. Static Security & Lifecycle Pattern Assertions
 // ---------------------------------------------------------------------------

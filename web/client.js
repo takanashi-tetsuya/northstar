@@ -1,6 +1,6 @@
 import { passkeysAvailable, createPasskey, authenticatePasskey } from './passkeys.js';
-import { XmppClient, NS, bareJid, child, contactJid, localpart, randomId, xmlEscape } from './xmpp.js';
-import { deleteValue, getValue, setValue } from './storage.js';
+import { XmppClient, NS, bareJid, child, contactJid, localpart, randomId, xmlEscape } from './xmpp.js?v=20261223-2';
+import { deleteValue, getValue, setValue } from './storage.js?v=20261223-2';
 import { MessageHistory, eraseMessageHistory, sameMessage } from './history.js';
 import {
   bookmarkPayload,
@@ -15,7 +15,7 @@ import {
   storedInvitation,
   validNick,
 } from './rooms.js';
-import { currentLocale, initializeI18n, translate, hasTranslation } from './i18n.js?v=20261223-1';
+import { currentLocale, initializeI18n, translate, hasTranslation } from './i18n.js?v=20261223-2';
 import { acquireProof, httpPowIntent, xmppPowIntent } from './pow.js?v=20260829-1';
 import {
   AckSettlementWindow,
@@ -45,7 +45,7 @@ const {
   isOmemoMessage,
   buildEncryptedFileContent,
   validateEncryptedAttachmentUrl,
-} = await import('./omemo.js?v=20261223-1');
+} = await import('./omemo.js?v=20261223-2');
 
 const $ = (selector) => document.querySelector(selector);
 const MAX_REQUESTS = 50;
@@ -133,20 +133,26 @@ async function drainEncryptedOutboxWrites() {
   }
 }
 
+// Every queued message carries an encrypted element of some OMEMO version.
+function carriesCiphertext(payload) {
+  return payload.includes(`<encrypted xmlns='${NS.OMEMO2}'`)
+    || payload.includes(`<encrypted xmlns='${NS.AXOLOTL}'`);
+}
+
 async function stageEncryptedOutbound(record) {
   if (state.outboxErasing) throw new Error('Encrypted outbox is being securely erased');
   const generation = state.outboxGeneration;
   if (typeof record?.payload !== 'string' || !record.payload
     || record.payload.length > OUTBOX_MAX_PAYLOAD_BYTES
     || /[^\x00-\x7f]/.test(record.payload)
-    || !record.payload.includes(NS.OMEMO2)
+    || !carriesCiphertext(record.payload)
     || /<body\b/i.test(record.payload)
     || (record.basePayload !== undefined
       && (typeof record.basePayload !== 'string'
         || !record.basePayload
         || record.basePayload.length > OUTBOX_MAX_PAYLOAD_BYTES
         || /[^\x00-\x7f]/.test(record.basePayload)
-        || !record.basePayload.includes(NS.OMEMO2)
+        || !carriesCiphertext(record.basePayload)
         || /<body\b/i.test(record.basePayload)))) {
     throw new Error('Encrypted outbox payload exceeds the safe local/server bound');
   }
@@ -217,13 +223,13 @@ async function loadEncryptedOutbox() {
       && record.payload.length > 0
       && record.payload.length <= OUTBOX_MAX_PAYLOAD_BYTES
       && !/[^\x00-\x7f]/.test(record.payload)
-      && record.payload.includes(`xmlns='${NS.OMEMO2}'`)
+      && carriesCiphertext(record.payload)
       && !/<body\b/i.test(record.payload)
       && typeof record.basePayload === 'string'
       && record.basePayload.length > 0
       && record.basePayload.length <= OUTBOX_MAX_PAYLOAD_BYTES
       && !/[^\x00-\x7f]/.test(record.basePayload)
-      && record.basePayload.includes(`xmlns='${NS.OMEMO2}'`)
+      && carriesCiphertext(record.basePayload)
       && !/<body\b/i.test(record.basePayload)
       && (record.powPending === undefined || typeof record.powPending === 'boolean')
       && (record.deliveryState === undefined
@@ -1296,6 +1302,9 @@ async function enterChat() {
   // it another authenticated endpoint could revoke this device without this
   // page promptly erasing its local key material.
   await state.xmpp.subscribePep(state.account, NS.OMEMO2_DEVICES);
+  await state.xmpp.subscribePep(state.account, NS.AXOLOTL_DEVICES).catch((error) => {
+    console.warn('OMEMO 0.3 device-list subscription was not accepted', error);
+  });
   $('#own-device-id').textContent = ownDevice.id;
   $('#own-fingerprint').textContent = ownDevice.fingerprint;
   setConnection('online', '在线 · OMEMO 已启用');
@@ -1338,11 +1347,13 @@ function mergeRoster(items) {
 }
 
 function subscribeOmemoDeviceEvents(jid) {
-  state.xmpp?.subscribePep(jid, NS.OMEMO2_DEVICES).catch((error) => {
-    // The contact has not published anything yet.
-    if (error.condition === 'item-not-found') return;
-    console.warn('OMEMO device-list subscription was not accepted; the client will refetch before sending', error);
-  });
+  for (const node of [NS.OMEMO2_DEVICES, NS.AXOLOTL_DEVICES]) {
+    state.xmpp?.subscribePep(jid, node).catch((error) => {
+      // The contact has not published anything yet.
+      if (error.condition === 'item-not-found') return;
+      console.warn('OMEMO device-list subscription was not accepted; the client will refetch before sending', error);
+    });
+  }
 }
 
 function subscribeAvatarEvents(jid) {
@@ -2932,7 +2943,7 @@ async function processMessage({
         }
         if (decrypted.needsReply && !room && !outgoing && !archived) {
           try {
-            const reply = await omemo.encryptEmpty(peer, decrypted.senderDevice);
+            const reply = await omemo.encryptEmpty(peer, decrypted.senderDevice, decrypted);
             state.xmpp.sendMessage(peer, reply, randomId('omemo-empty'));
           } catch (error) {
             console.warn('Failed to send OMEMO session acknowledgement/heartbeat', error);
@@ -3575,7 +3586,7 @@ async function openVerificationLocked(refresh) {
           button.addEventListener('click', async () => {
             button.disabled = true;
             try {
-              await state.omemo.setDeviceTrust(device.jid, device.id, device.identityKey, decision);
+              await state.omemo.setDeviceTrust(device.jid, device.id, device.identityKey, decision, device);
               toast(decision === 'verified'
                 ? '设备指纹已标记为通过可信渠道验证'
                 : decision === 'distrusted'
@@ -3601,7 +3612,7 @@ async function openVerificationLocked(refresh) {
           if (!confirm(translate(`确定替换 ${device.jid} · 设备 ${device.id} 的 OMEMO 会话吗？`))) return;
           reset.disabled = true;
           try {
-            await state.omemo.resetSession(device.jid, device.id);
+            await state.omemo.resetSession(device.jid, device.id, device);
             toast('旧会话已移除；下次发送将重新建立加密会话');
           } catch (error) {
             toast(humanError(error), { type: 'error' });

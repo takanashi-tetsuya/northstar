@@ -34,6 +34,9 @@ export const NS = Object.freeze({
   OMEMO2: 'urn:xmpp:omemo:2',
   OMEMO2_DEVICES: 'urn:xmpp:omemo:2:devices',
   OMEMO2_BUNDLES: 'urn:xmpp:omemo:2:bundles',
+  AXOLOTL: 'eu.siacs.conversations.axolotl',
+  AXOLOTL_DEVICES: 'eu.siacs.conversations.axolotl.devicelist',
+  AXOLOTL_BUNDLES: 'eu.siacs.conversations.axolotl.bundles',
   STANZA_ID: 'urn:xmpp:sid:0',
   SM: 'urn:xmpp:sm:3',
 });

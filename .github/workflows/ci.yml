@@ -319,6 +319,8 @@ jobs:
           node --check web/storage.js
           node --check web/history.js
           node --check web/rooms.js
+          node --check web/omemo-axolotl.js
+          node --check web/omemo-encoding.js
           node --check web/omemo-sessions.js
           node --check web/passkeys.js
           node --check third_party/swagger-ui/dist/northstar-swagger-initializer.js
@@ -381,6 +383,7 @@ jobs:
           python3 scripts/test-cluster-signing-envelope.py
           node scripts/check-stateful-database-ci.mjs
           node scripts/omemo-security-tests.mjs
+          node scripts/omemo-axolotl-tests.mjs
           node scripts/check-i18n.mjs
           node scripts/check-locales.mjs
 

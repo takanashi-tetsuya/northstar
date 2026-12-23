@@ -96,6 +96,7 @@ if [[ ! -x "$node_exe" ]]; then
   exit 2
 fi
 "$node_exe" scripts/omemo-security-tests.mjs
+"$node_exe" scripts/omemo-axolotl-tests.mjs
 bash scripts/browser-e2e-wsl.sh
 
 echo "NOTE: production certificate/secret preflight is intentionally separate: run scripts/release-preflight.sh --production on the deployment host."

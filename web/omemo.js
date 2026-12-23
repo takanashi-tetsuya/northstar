@@ -8,15 +8,43 @@ import {
   ed25519PubKeyToCurvePubKey,
   util,
 } from './crypto/libomemo.js';
+import {
+  MAX_KEY_ID,
+  MAX_OMEMO_DEVICES,
+  MAX_OMEMO_KEY_BYTES,
+  MAX_OMEMO_PAYLOAD_BYTES,
+  MAX_OMEMO_PREKEYS,
+  MAX_OMEMO_TOTAL_KEYS,
+  base64ToBuffer,
+  boundedBase64,
+  bytesToBase64,
+  canonicalBase64,
+  parseUint32,
+  requireAttributes,
+  requireLeaf,
+  requireNoText,
+} from './omemo-encoding.js';
+import {
+  axolotlBundleNode,
+  axolotlBundleXml,
+  axolotlDeviceListXml,
+  axolotlKeyBytes,
+  axolotlMessageXml,
+  decryptAxolotlPayload,
+  encryptAxolotlPayload,
+  parseAxolotlBundle,
+  parseAxolotlDeviceList,
+  parseAxolotlMessage,
+} from './omemo-axolotl.js';
 import { decryptRatchetMessage, repairSessionRecord } from './omemo-sessions.js';
-import { deleteValue, getValue, setValue } from './storage.js';
-import { NS, bareJid, child, descendant, xmlEscape } from './xmpp.js';
+import { deleteValue, getValue, setValue } from './storage.js?v=20261223-2';
+import { NS, bareJid, child, descendant, xmlEscape } from './xmpp.js?v=20261223-2';
 import {
   omemoConsumerCommitmentHex,
   omemoReplacementJournalMatches,
   validateOmemoTransferSecret,
 } from './omemo-recovery.mjs';
-import { validateTransferredOmemoState } from './omemo-state-validation.mjs';
+import { validateTransferredOmemoState } from './omemo-state-validation.mjs?v=20261223-2';
 import {
   createOmemoTransferPackageInWorker,
   openOmemoTransferPackageInWorker,
@@ -26,17 +54,10 @@ const STORE_VERSION = 5;
 const PREKEY_COUNT = 100;
 const RETIRED_PREKEY_RETENTION_MS = 60 * 60 * 1000;
 const MAX_RETIRED_PREKEYS = PREKEY_COUNT;
-const MAX_KEY_ID = 0x7fffffff;
 const SIGNED_PREKEY_ROTATION_MS = 30 * 24 * 60 * 60 * 1000;
 const OLD_SIGNED_PREKEY_RETENTION_MS = 45 * 24 * 60 * 60 * 1000;
-const MAX_XMPP_UINT32 = 0xffffffff;
-const MAX_OMEMO_KEY_BYTES = 64 * 1024;
-const MAX_OMEMO_PAYLOAD_BYTES = 1024 * 1024;
 const MAX_OMEMO_KEY_GROUPS = 1024;
 const MAX_OMEMO_KEYS_PER_GROUP = 1024;
-const MAX_OMEMO_TOTAL_KEYS = 8192;
-const MAX_OMEMO_DEVICES = 512;
-const MAX_OMEMO_PREKEYS = 1000;
 const MAX_TRUST_CLOCK_SKEW_MS = 5 * 60 * 1000;
 const MAX_SCE_TIME_SKEW_MS = 10 * 60 * 1000;
 const SCE_MINIMUM_ENVELOPE_CHARACTERS = 512;
@@ -46,6 +67,10 @@ const MAX_PENDING_TRUST_MESSAGES = 64;
 const DEVICE_ANNOUNCEMENT_ATTEMPTS = 8;
 const DEVICE_ANNOUNCEMENT_STABLE_READS = 2;
 const PROFILE = NS.OMEMO2;
+// The library names its protocol versions by namespace.
+const AXOLOTL_PROFILE = NS.AXOLOTL;
+// What a server answers for a node that is missing or not meant for us.
+const UNAVAILABLE_NODE = new Set(['item-not-found', 'forbidden', 'not-authorized', 'not-allowed']);
 const SCE = 'urn:xmpp:sce:1';
 const EME = 'urn:xmpp:eme:0';
 const SFS = 'urn:xmpp:sfs:0';
@@ -69,48 +94,6 @@ const RECOVERY_PHASES = new Set([
   'consume-uncertain', 'consumed-confirmed', 'retirement-complete',
 ]);
 
-function bytesToBase64(value) {
-  const bytes = value instanceof Uint8Array ? value : new Uint8Array(value);
-  let binary = '';
-  for (let index = 0; index < bytes.length; index += 0x8000) {
-    binary += String.fromCharCode(...bytes.subarray(index, index + 0x8000));
-  }
-  return btoa(binary);
-}
-
-function base64ToBuffer(value) {
-  const binary = atob(String(value || '').replaceAll(/\s/g, ''));
-  const bytes = new Uint8Array(binary.length);
-  for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index);
-  return bytes.buffer;
-}
-
-function protocolAttributes(element) {
-  return [...(element?.attributes || [])]
-    .filter((attribute) => attribute.namespaceURI !== 'http://www.w3.org/2000/xmlns/');
-}
-
-function requireAttributes(element, allowed, required = allowed) {
-  const attributes = protocolAttributes(element);
-  if (attributes.some((attribute) => attribute.namespaceURI || !allowed.includes(attribute.localName))) {
-    throw new Error(`OMEMO ${element.localName} 包含不支持的属性`);
-  }
-  for (const name of required) if (!element.hasAttribute(name)) throw new Error(`OMEMO ${element.localName} 缺少 ${name}`);
-}
-
-function requireLeaf(element) {
-  if ([...(element?.children || [])].length) throw new Error(`OMEMO ${element.localName} 不能包含子元素`);
-}
-
-function parseUint32(value, label, { positive = false, maximum = MAX_XMPP_UINT32 } = {}) {
-  if (!/^(?:0|[1-9][0-9]*)$/.test(value || '')) throw new Error(`${label} 不是有效整数`);
-  const parsed = Number(value);
-  if (!Number.isSafeInteger(parsed) || parsed > maximum || (positive && parsed === 0)) {
-    throw new Error(`${label} 超出允许范围`);
-  }
-  return parsed;
-}
-
 function strictBareJid(value, label) {
   const raw = String(value || '');
   const at = raw.indexOf('@');
@@ -125,37 +108,6 @@ function strictBareJid(value, label) {
 function validXmppTimestamp(value) {
   return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(value || '')
     && Number.isFinite(Date.parse(value));
-}
-
-function canonicalBase64(value, expectedBytes, label) {
-  const normalized = String(value || '').replaceAll(/\s/g, '');
-  if (!normalized || normalized.length > expectedBytes * 2) throw new Error(`${label} 长度无效`);
-  let decoded;
-  try {
-    decoded = base64ToBuffer(normalized);
-  } catch {
-    throw new Error(`${label} 不是有效的 Base64`);
-  }
-  if (decoded.byteLength !== expectedBytes) throw new Error(`${label} 长度无效`);
-  return bytesToBase64(decoded);
-}
-
-function boundedBase64(value, { minBytes = 1, maxBytes, label }) {
-  const normalized = String(value || '').replaceAll(/\s/g, '');
-  if (!normalized || normalized.length > Math.ceil(maxBytes / 3) * 4 + 4) {
-    throw new Error(`${label} 长度无效`);
-  }
-  let decoded;
-  try {
-    decoded = base64ToBuffer(normalized);
-  } catch {
-    throw new Error(`${label} 不是有效的 Base64`);
-  }
-  if (decoded.byteLength < minBytes || decoded.byteLength > maxBytes) throw new Error(`${label} 长度无效`);
-  if (bytesToBase64(decoded).replace(/=+$/, '') !== normalized.replace(/=+$/, '')) {
-    throw new Error(`${label} 不是规范的 Base64`);
-  }
-  return decoded;
 }
 
 function protobufVarint(bytes, offset) {
@@ -235,13 +187,6 @@ function requireOmemoKeyExchangePreKey(value) {
     || !fixedBytes(3, 32) || !fixedBytes(4, 32)
     || fields.get(5)?.wire !== 2 || fields.get(5).contents.length === 0) {
     throw new Error('OMEMO key exchange is missing a valid one-time PreKey or required key material');
-  }
-}
-
-function requireNoText(element, label) {
-  if ([...(element?.childNodes || [])]
-    .some((node) => node.nodeType === Node.TEXT_NODE && node.textContent.trim())) {
-    throw new Error(`${label} 包含无效文本`);
   }
 }
 
@@ -1126,6 +1071,14 @@ async function decryptEnvelope(keyAndTag, payload, {
   } : bodyText;
 }
 
+function peerError(peer, reason, group) {
+  return new Error(group ? `${peer}：${reason}` : reason);
+}
+
+function sessionQueue(address, axolotl) {
+  return axolotl ? `${NS.AXOLOTL} ${address}` : address.toString();
+}
+
 function pruneRetiredPrekeys(state, now = Date.now()) {
   const retained = Object.entries(state.retiredPrekeys || {})
     .filter(([, value]) => value?.keyPair
@@ -1245,6 +1198,21 @@ class PersistentOmemoStore {
   }
 }
 
+// The keys of the older protocol version. They are a part of the same sealed
+// state and belong to the same device and identity, but nothing else is shared:
+// a session, a prekey or a trust decision is valid in one version only.
+class AxolotlOmemoStore extends PersistentOmemoStore {
+  constructor(store) {
+    super(store.account, store.state.axolotl, null);
+    this.whole = store;
+  }
+
+  persist() { return this.whole.persist(); }
+  flush() { return this.whole.flush(); }
+  getIdentityKeyPair() { return this.whole.getIdentityKeyPair(); }
+  getLocalRegistrationId() { return this.whole.getLocalRegistrationId(); }
+}
+
 export class OmemoManager {
   constructor(xmpp, account, {
     prepareOutbound = null,
@@ -1260,11 +1228,14 @@ export class OmemoManager {
     this.account = bareJid(account);
     this.state = null;
     this.store = null;
+    this.axolotlStore = null;
     this.deviceCache = new Map();
+    this.axolotlDeviceCache = new Map();
     this.ready = false;
     this.fresh = false;
     this.deviceRepair = Promise.resolve();
     this.deviceAnnouncement = Promise.resolve();
+    this.axolotlAnnouncement = Promise.resolve();
     this.bundleRepair = Promise.resolve();
     this.bundleOperation = Promise.resolve();
     this.trustFanout = Promise.resolve();
@@ -1411,6 +1382,7 @@ export class OmemoManager {
       await this.ensurePrekeys();
       await this.rotateSignedPreKeyIfNeeded();
     }
+    await this.ensureAxolotlKeys();
 
     const existing = await this.fetchDeviceIds(this.account, false);
     if (this.fresh) {
@@ -1431,9 +1403,14 @@ export class OmemoManager {
         throw retired;
       }
     }
+    // Contacts whose app speaks only the older version need its bundle. The
+    // account works without it, so a failure is retried at the next sign-in.
+    const axolotl = this.announceAxolotlDevice()
+      .catch((error) => console.warn('OMEMO 0.3 device announcement failed', error));
     await this.publishBundle();
     const announced = await this.ensureDeviceAnnouncement(existing);
     await this.cleanupLegacyDeviceId(announced);
+    await axolotl;
     this.ready = true;
     return this.getOwnDevice();
   }
@@ -1447,6 +1424,7 @@ export class OmemoManager {
     const operations = [
       this.deviceRepair,
       this.deviceAnnouncement,
+      this.axolotlAnnouncement,
       this.bundleRepair,
       this.bundleOperation,
       this.trustFanout,
@@ -1459,8 +1437,10 @@ export class OmemoManager {
       .finally(() => {
         if (this.store === store) {
           this.store = null;
+          this.axolotlStore = null;
           this.state = null;
           this.deviceCache.clear();
+          this.axolotlDeviceCache.clear();
           this.sessionOperations.clear();
         }
         release?.();
@@ -1476,6 +1456,7 @@ export class OmemoManager {
     const operations = [
       this.deviceRepair,
       this.deviceAnnouncement,
+      this.axolotlAnnouncement,
       this.bundleRepair,
       this.bundleOperation,
       this.trustFanout,
@@ -1730,6 +1711,7 @@ export class OmemoManager {
     this.state.prekeys ||= {};
     this.state.retiredPrekeys ||= {};
     pruneRetiredPrekeys(this.state);
+    if (this.state.axolotl) pruneRetiredPrekeys(this.state.axolotl);
     this.state.identities ||= {};
     this.state.trustDecisions ||= {};
     this.state.pendingTrustMessages = Array.isArray(this.state.pendingTrustMessages)
@@ -1794,37 +1776,66 @@ export class OmemoManager {
     await this.store.persist();
   }
 
-  async ensurePrekeys() {
-    const missingCount = Math.max(0, PREKEY_COUNT - Object.keys(this.state.prekeys).length);
+  // The keys, sessions and trust decisions of one protocol version.
+  keysOf(axolotl) { return axolotl ? this.state.axolotl : this.state; }
+  storeOf(axolotl) { return axolotl ? this.axolotlStore : this.store; }
+
+  async ensureAxolotlKeys() {
+    if (!this.state.axolotl) {
+      const keys = {
+        signedPreKey: null,
+        oldSignedPreKeys: [],
+        prekeys: {},
+        retiredPrekeys: {},
+        nextPreKeyId: 1,
+        identities: {},
+        trustDecisions: {},
+        sessions: {},
+      };
+      // The state on disk must never contain half of this section.
+      await this.ensurePrekeys(keys);
+      await this.rotateSignedPreKeyIfNeeded(keys);
+      this.state.axolotl = keys;
+      await this.store.persist();
+    } else {
+      await this.ensurePrekeys(this.state.axolotl);
+      await this.rotateSignedPreKeyIfNeeded(this.state.axolotl);
+    }
+    this.axolotlStore = new AxolotlOmemoStore(this.store);
+  }
+
+  async ensurePrekeys(keys = this.state) {
+    const missingCount = Math.max(0, PREKEY_COUNT - Object.keys(keys.prekeys).length);
     if (!missingCount) return false;
-    const ids = Array.from({ length: missingCount }, () => this.allocatePreKeyId());
+    const ids = Array.from({ length: missingCount }, () => this.allocatePreKeyId(keys));
     const generated = await Promise.all(ids.map((id) => KeyHelper.generatePreKey(id)));
-    for (const prekey of generated) this.state.prekeys[String(prekey.keyId)] = pairToJson(prekey.keyPair);
+    for (const prekey of generated) keys.prekeys[String(prekey.keyId)] = pairToJson(prekey.keyPair);
     await this.store.persist();
     return true;
   }
 
-  async rotateSignedPreKeyIfNeeded() {
+  async rotateSignedPreKeyIfNeeded(keys = this.state) {
     const now = Date.now();
-    const current = this.state.signedPreKey;
-    this.state.oldSignedPreKeys = (this.state.oldSignedPreKeys || [])
+    const current = keys.signedPreKey;
+    keys.oldSignedPreKeys = (keys.oldSignedPreKeys || [])
       .filter((candidate) => Date.parse(candidate.expiresAt || '') > now)
       .slice(-3);
     if (current && now - Date.parse(current.createdAt || 0) < SIGNED_PREKEY_ROTATION_MS) return false;
     const identity = pairFromJson(this.state.identityKeyPair);
     let id = current ? Number(current.id) + 1 : 1;
     if (id <= 0 || id > MAX_KEY_ID) id = 1;
-    while (this.state.oldSignedPreKeys.some((candidate) => Number(candidate.id) === id)) {
+    while (keys.oldSignedPreKeys.some((candidate) => Number(candidate.id) === id)) {
       id = id === MAX_KEY_ID ? 1 : id + 1;
     }
-    const next = await KeyHelper.generateSignedPreKey(identity, id, PROFILE);
+    const profile = keys === this.state ? PROFILE : AXOLOTL_PROFILE;
+    const next = await KeyHelper.generateSignedPreKey(identity, id, profile);
     if (current) {
-      this.state.oldSignedPreKeys.push({
+      keys.oldSignedPreKeys.push({
         ...current,
         expiresAt: new Date(now + OLD_SIGNED_PREKEY_RETENTION_MS).toISOString(),
       });
     }
-    this.state.signedPreKey = {
+    keys.signedPreKey = {
       id: next.keyId,
       keyPair: pairToJson(next.keyPair),
       signature: bytesToBase64(next.signature),
@@ -1849,24 +1860,25 @@ export class OmemoManager {
     await this.store.persist();
   }
 
-  scheduleBundleRepair() {
+  scheduleBundleRepair(axolotl = false) {
     if (!this.ready || this.retiring) return this.bundleRepair;
     this.bundleRepair = this.bundleRepair
       .catch(() => {})
       .then(async () => {
-        await this.publishBundle();
+        if (axolotl) await this.publishAxolotlBundle();
+        else await this.publishBundle();
       })
       .catch((error) => console.error('OMEMO bundle replenishment failed; retrying after the next key exchange', error));
     return this.bundleRepair;
   }
 
-  allocatePreKeyId() {
-    let candidate = Number(this.state.nextPreKeyId) || 1;
+  allocatePreKeyId(keys = this.state) {
+    let candidate = Number(keys.nextPreKeyId) || 1;
     for (let attempts = 0; attempts < MAX_KEY_ID; attempts += 1) {
       if (candidate <= 0 || candidate > MAX_KEY_ID) candidate = 1;
-      this.state.nextPreKeyId = candidate === MAX_KEY_ID ? 1 : candidate + 1;
-      if (!this.state.prekeys[String(candidate)] && !this.state.retiredPrekeys[String(candidate)]) return candidate;
-      candidate = this.state.nextPreKeyId;
+      keys.nextPreKeyId = candidate === MAX_KEY_ID ? 1 : candidate + 1;
+      if (!keys.prekeys[String(candidate)] && !keys.retiredPrekeys[String(candidate)]) return candidate;
+      candidate = keys.nextPreKeyId;
     }
     throw new Error('OMEMO 预密钥编号空间已耗尽');
   }
@@ -1887,6 +1899,46 @@ export class OmemoManager {
     const prekeys = Object.entries(this.state.prekeys).map(([id, pair]) => `<pk id='${id}'>${bytesToBase64(stripCurvePrefix(pairFromJson(pair).pubKey))}</pk>`).join('');
     const payload = `<bundle xmlns='${NS.OMEMO2}'><spk id='${signed.id}'>${bytesToBase64(stripCurvePrefix(pairFromJson(signed.keyPair).pubKey))}</spk><spks>${signed.signature}</spks><ik>${bytesToBase64(edIdentity)}</ik><prekeys>${prekeys}</prekeys></bundle>`;
     await this.xmpp.publishPep(NS.OMEMO2_BUNDLES, String(this.state.deviceId), payload, { accessModel: 'open', maxItems: 'max' });
+  }
+
+  publishAxolotlBundle() {
+    this.bundleOperation = this.bundleOperation
+      .catch(() => {})
+      .then(async () => {
+        const keys = this.state.axolotl;
+        await this.ensurePrekeys(keys);
+        await this.rotateSignedPreKeyIfNeeded(keys);
+        const payload = axolotlBundleXml({
+          identityKey: this.state.identityKeyPair.pubKey,
+          signedPreKey: { ...keys.signedPreKey, key: keys.signedPreKey.keyPair.pubKey },
+          prekeys: Object.entries(keys.prekeys).map(([id, pair]) => ({ id, key: pair.pubKey })),
+        });
+        await this.xmpp.publishPep(axolotlBundleNode(this.state.deviceId), 'current', payload, { accessModel: 'open' });
+      });
+    return this.bundleOperation;
+  }
+
+  publishAxolotlDeviceList(ids) {
+    return this.xmpp.publishPep(NS.AXOLOTL_DEVICES, 'current', axolotlDeviceListXml(ids), { accessModel: 'open' });
+  }
+
+  // Every client of the account edits the same list, and some write it without
+  // reading it first, so this reads the list again after writing it.
+  announceAxolotlDevice() {
+    this.axolotlAnnouncement = this.axolotlAnnouncement
+      .catch(() => {})
+      .then(async () => {
+        await this.publishAxolotlBundle();
+        const ownId = Number(this.state.deviceId);
+        for (let attempt = 0; attempt < DEVICE_ANNOUNCEMENT_ATTEMPTS; attempt += 1) {
+          const ids = await this.fetchAxolotlDeviceIds(this.account, false);
+          if (ids.includes(ownId)) return;
+          await this.publishAxolotlDeviceList([...ids, ownId].sort((left, right) => left - right));
+          await this.deviceAnnouncementDelay(attempt);
+        }
+        throw new Error('The OMEMO 0.3 device list did not converge');
+      });
+    return this.axolotlAnnouncement;
   }
 
   publishDeviceList(ids) {
@@ -1990,8 +2042,71 @@ export class OmemoManager {
     return this.deviceCache.get(jid);
   }
 
+  async fetchAxolotlDeviceIds(jid, useCache = true) {
+    jid = bareJid(jid);
+    if (useCache && this.axolotlDeviceCache.has(jid)) return this.axolotlDeviceCache.get(jid);
+    let iq = null;
+    try {
+      iq = await this.xmpp.getPep(jid, NS.AXOLOTL_DEVICES);
+    } catch (error) {
+      if (!UNAVAILABLE_NODE.has(error?.message)) throw error;
+    }
+    const ids = parseAxolotlDeviceList(child(this.newestPepItem(iq), 'list', NS.AXOLOTL));
+    this.axolotlDeviceCache.set(jid, ids);
+    return ids;
+  }
+
+  // Clients disagree about the item name in the nodes of the older version.
+  newestPepItem(iq) {
+    const items = [...(descendant(iq, 'items', NS.PUBSUB)?.children || [])]
+      .filter((node) => node.localName === 'item' && node.namespaceURI === NS.PUBSUB);
+    return items.find((node) => node.getAttribute('id') === 'current') || items.at(-1) || null;
+  }
+
+  handleAxolotlDevices(owner, items) {
+    const item = [...items.children]
+      .findLast((node) => node.localName === 'item' && node.namespaceURI === NS.PUBSUB_EVENT);
+    let ids;
+    try {
+      ids = parseAxolotlDeviceList(child(item, 'list', NS.AXOLOTL));
+    } catch (error) {
+      console.warn('Ignored malformed OMEMO 0.3 device-list event', error);
+      return;
+    }
+    this.axolotlDeviceCache.set(owner, ids);
+    if (owner !== this.account || !this.ready || this.retiring || ids.includes(Number(this.state.deviceId))) return;
+    // Another client dropped this device from the list. If the device is being
+    // removed from the account, its other list says so within the grace period.
+    this.deviceRepair = this.deviceRepair
+      .catch(() => {})
+      .then(async () => {
+        await this.deviceRetirementGrace();
+        if (this.retiring || !this.state) return;
+        if (!(await this.fetchDeviceIds(this.account, false)).includes(Number(this.state.deviceId))) return;
+        await this.announceAxolotlDevice();
+      })
+      .catch((error) => console.error('OMEMO 0.3 device-list repair failed', error));
+  }
+
+  // The devices of one account in both protocol versions. A device that speaks
+  // both is addressed in the current one only.
+  async devicesOf(jid, useCache = true) {
+    const [ids, axolotlIds] = await Promise.all([
+      this.fetchDeviceIds(jid, useCache),
+      this.fetchAxolotlDeviceIds(jid, useCache),
+    ]);
+    return [
+      ...ids.map((id) => ({ jid, id, axolotl: false })),
+      ...axolotlIds.filter((id) => !ids.includes(id)).map((id) => ({ jid, id, axolotl: true })),
+    ];
+  }
+
   handlePepEvent(from, event) {
     const items = child(event, 'items', `${NS.PUBSUB}#event`);
+    if (items?.getAttribute('node') === NS.AXOLOTL_DEVICES) {
+      this.handleAxolotlDevices(bareJid(from), items);
+      return;
+    }
     if (!items || items.getAttribute('node') !== NS.OMEMO2_DEVICES) return;
     const owner = bareJid(from);
     let normalized;
@@ -2057,11 +2172,30 @@ export class OmemoManager {
     return parseBundleElement(child(item, 'bundle', NS.OMEMO2), jid, deviceId);
   }
 
+  // Old devices are rarely removed from the list of the older version, and
+  // their keys are often gone. Such a device cannot read anything any more.
+  async fetchAxolotlBundle(jid, deviceId) {
+    let item = null;
+    try {
+      item = this.newestPepItem(await this.xmpp.getPep(jid, axolotlBundleNode(deviceId)));
+      return parseAxolotlBundle(child(item, 'bundle', NS.AXOLOTL), bareJid(jid), deviceId);
+    } catch (error) {
+      if (!item && !UNAVAILABLE_NODE.has(error?.message)) throw error;
+      console.warn('Skipped an OMEMO 0.3 device without a usable bundle', jid, deviceId, error?.message);
+      return null;
+    }
+  }
+
+  fetchDeviceBundle({ jid, id, axolotl }) {
+    return axolotl ? this.fetchAxolotlBundle(jid, id) : this.fetchBundle(jid, id);
+  }
+
   async ensureSessionUnlocked(bundle) {
     const address = new OMEMOAddress(bundle.jid, bundle.id);
-    if (await this.store.loadSession(address.toString())) return;
+    const store = this.storeOf(bundle.axolotl);
+    if (await store.loadSession(address.toString())) return;
     const prekey = bundle.prekeys[randomIndex(bundle.prekeys.length)];
-    const builder = new SessionBuilder(this.store, address, PROFILE);
+    const builder = new SessionBuilder(store, address, bundle.axolotl ? AXOLOTL_PROFILE : PROFILE);
     await builder.processPreKey({
       registrationId: bundle.id,
       identityKey: base64ToBuffer(bundle.identityKey),
@@ -2076,14 +2210,18 @@ export class OmemoManager {
 
   async ensureSession(bundle) {
     const address = new OMEMOAddress(bundle.jid, bundle.id);
-    return this.withSessionOperation(address, () => this.ensureSessionUnlocked(bundle));
+    return this.withSessionOperation(
+      sessionQueue(address, bundle.axolotl),
+      () => this.ensureSessionUnlocked(bundle),
+    );
   }
 
   identityState(bundle) {
     const address = new OMEMOAddress(bundle.jid, bundle.id).toString();
     const encodedIdentity = bytesToBase64(base64ToBuffer(bundle.identityKey));
-    const savedIdentity = this.state.identities[address];
-    const decision = this.state.trustDecisions[address];
+    const keys = this.keysOf(bundle.axolotl);
+    const savedIdentity = keys.identities[address];
+    const decision = keys.trustDecisions[address];
     if (decision?.identity === encodedIdentity && decision.state === 'distrusted') {
       return { address, encodedIdentity, trustState: 'distrusted' };
     }
@@ -2100,12 +2238,12 @@ export class OmemoManager {
   }
 
   // Comparing one fingerprint of an account makes that account strict: from
-  // then on each new device of it needs a decision.
+  // then on each new device of it needs a decision, in both protocol versions.
   hasVerifiedDevice(jid) {
     const owner = bareJid(jid);
-    return Object.entries(this.state.trustDecisions).some(
+    return [this.state, this.state.axolotl].some((keys) => Object.entries(keys?.trustDecisions || {}).some(
       ([address, decision]) => decision?.state === 'verified' && this.addressOwner(address) === owner,
-    );
+    ));
   }
 
   // Trust on first use. The first key seen for a device is accepted without a
@@ -2115,27 +2253,28 @@ export class OmemoManager {
   async acceptFirstUse(bundle) {
     const identity = this.identityState(bundle);
     const { address, encodedIdentity, trustState } = identity;
-    const decision = this.state.trustDecisions[address];
+    const keys = this.keysOf(bundle.axolotl);
+    const decision = keys.trustDecisions[address];
     if (trustState !== 'untrusted'
       || (decision && decision.identity !== encodedIdentity)
       || this.hasVerifiedDevice(bundle.jid)) return identity;
-    this.state.identities[address] = encodedIdentity;
-    await this.storeFirstUse(address, encodedIdentity);
+    keys.identities[address] = encodedIdentity;
+    await this.storeFirstUse(keys, address, encodedIdentity);
     return { ...identity, trustState: 'tofu' };
   }
 
   // The same for a device that wrote first. Its key was recorded, still
   // without a decision, when its message opened the session.
-  async acceptFirstMessage(address) {
-    const decision = this.state.trustDecisions[address];
+  async acceptFirstMessage(keys, address) {
+    const decision = keys.trustDecisions[address];
     if (decision?.state !== 'tofu' || decision.accepted === true
-      || decision.identity !== this.state.identities[address]
+      || decision.identity !== keys.identities[address]
       || this.hasVerifiedDevice(this.addressOwner(address))) return;
-    await this.storeFirstUse(address, decision.identity);
+    await this.storeFirstUse(keys, address, decision.identity);
   }
 
-  storeFirstUse(address, identity) {
-    this.state.trustDecisions[address] = {
+  storeFirstUse(keys, address, identity) {
+    keys.trustDecisions[address] = {
       identity,
       state: 'tofu',
       accepted: true,
@@ -2145,15 +2284,17 @@ export class OmemoManager {
     return this.store.persist();
   }
 
-  async setDeviceTrust(peer, deviceId, expectedIdentity, state) {
+  async setDeviceTrust(peer, deviceId, expectedIdentity, state, { axolotl = false } = {}) {
     if (!['tofu', 'verified', 'distrusted'].includes(state)) throw new Error('OMEMO 信任状态无效');
-    const bundle = await this.fetchBundle(bareJid(peer), Number(deviceId));
+    const bundle = await this.fetchDeviceBundle({ jid: bareJid(peer), id: Number(deviceId), axolotl });
+    if (!bundle) throw new Error(`设备 ${deviceId} 的 OMEMO 公钥包不存在`);
+    const keys = this.keysOf(axolotl);
     const currentIdentity = bytesToBase64(base64ToBuffer(bundle.identityKey));
     if (currentIdentity !== expectedIdentity) {
       throw new Error('设备身份密钥在确认期间再次变化；请刷新并重新核对指纹');
     }
     const address = new OMEMOAddress(bundle.jid, bundle.id).toString();
-    this.state.trustDecisions[address] = {
+    keys.trustDecisions[address] = {
       identity: currentIdentity,
       state,
       accepted: state === 'tofu',
@@ -2162,9 +2303,11 @@ export class OmemoManager {
     // An explicit trust decision for the current key replaces an old TOFU
     // identity and session. Distrust deliberately leaves the last accepted
     // identity in place so no library callback can silently accept the key.
-    if (state !== 'distrusted') this.state.identities[address] = currentIdentity;
-    delete this.state.sessions[address];
+    if (state !== 'distrusted') keys.identities[address] = currentIdentity;
+    delete keys.sessions[address];
     await this.store.persist();
+    // Automatic trust management exists in the current version only.
+    if (axolotl) return;
     if (state === 'verified') await this.processPendingTrustMessages(address);
     if (state !== 'tofu') this.scheduleTrustPropagation(bundle.jid, currentIdentity, state);
   }
@@ -2384,35 +2527,53 @@ export class OmemoManager {
     }
   }
 
-  async resetSession(peer, deviceId) {
+  async resetSession(peer, deviceId, { axolotl = false } = {}) {
     peer = bareJid(peer);
     deviceId = parseUint32(String(deviceId), 'OMEMO 设备 ID', { positive: true, maximum: MAX_KEY_ID });
     const address = new OMEMOAddress(peer, deviceId).toString();
-    await this.store.removeSession(address);
+    await this.storeOf(axolotl).removeSession(address);
   }
 
-  async devicesForChat(peer, { refresh = false, establishSessions = true } = {}) {
-    peer = bareJid(peer);
-    if (refresh) this.deviceCache.delete(peer);
-    const recipientIds = await this.fetchDeviceIds(peer, !refresh);
-    if (!recipientIds.length) throw new Error('对方尚未发布 OMEMO 设备，不能安全发送消息');
+  async devicesForChat(peer, options = {}) {
+    return this.devicesForPeers([bareJid(peer)], options);
+  }
+
+  // The bundles of every device that must be able to read a message to these
+  // accounts: all their devices, and the other devices of this account.
+  async devicesForPeers(peers, { refresh = false, establishSessions = true, group = false } = {}) {
+    const recipients = (await Promise.all(peers.map(async (peer) => {
+      if (refresh) this.deviceCache.delete(peer);
+      const devices = await this.devicesOf(peer, !refresh);
+      if (!devices.length) throw peerError(peer, '对方尚未发布 OMEMO 设备，不能安全发送消息', group);
+      return devices;
+    }))).flat();
     // A send must use one coherent, freshly fetched view for both the peer
     // and our other endpoints. Depending only on a self-PEP event here can
     // omit a just-added own device if that notification was delayed/lost.
     let announcedOwnIds = await this.fetchDeviceIds(this.account, false);
     announcedOwnIds = await this.ensureOwnDeviceForSend(announcedOwnIds);
-    const ownIds = announcedOwnIds
-      .filter((id) => id !== Number(this.state.deviceId));
+    const ownAxolotlIds = (await this.fetchAxolotlDeviceIds(this.account, false))
+      .filter((id) => !announcedOwnIds.includes(id));
     const descriptors = [
-      ...recipientIds.map((id) => ({ jid: peer, id })),
-      ...ownIds.map((id) => ({ jid: this.account, id })),
-    ];
+      ...recipients,
+      ...announcedOwnIds.map((id) => ({ jid: this.account, id, axolotl: false })),
+      ...ownAxolotlIds.map((id) => ({ jid: this.account, id, axolotl: true })),
+    ].filter(({ jid, id }) => jid !== this.account || id !== Number(this.state.deviceId));
+    const fetched = await Promise.all(descriptors.map(async (descriptor) => {
+      try {
+        return { bundle: await this.fetchDeviceBundle(descriptor) };
+      } catch (error) {
+        return { error };
+      }
+    }));
     const bundles = [];
     const failures = [];
     const excluded = [];
-    for (const descriptor of descriptors) {
+    for (const [index, descriptor] of descriptors.entries()) {
       try {
-        const bundle = await this.fetchBundle(descriptor.jid, descriptor.id);
+        const { bundle, error } = fetched[index];
+        if (error) throw error;
+        if (!bundle) continue;
         const identity = await this.acceptFirstUse(bundle);
         if (identity.trustState === 'distrusted') {
           excluded.push(descriptor);
@@ -2430,8 +2591,13 @@ export class OmemoManager {
         failures.push({ ...descriptor, error: error.message });
       }
     }
-    if (!bundles.some((bundle) => bundle.jid === peer)) {
-      throw new Error(failures[0]?.error || '对方的所有 OMEMO 设备均已标记为不信任');
+    for (const peer of peers) {
+      if (bundles.some((bundle) => bundle.jid === peer)) continue;
+      const reason = failures.find((failure) => failure.jid === peer)?.error
+        || (excluded.some((device) => device.jid === peer)
+          ? '对方的所有 OMEMO 设备均已标记为不信任'
+          : '对方尚未发布 OMEMO 设备，不能安全发送消息');
+      throw peerError(peer, reason, group);
     }
     if (failures.length) {
       const failed = failures.map(({ jid, id }) => `${jid}#${id}`).join(', ');
@@ -2450,14 +2616,14 @@ export class OmemoManager {
   // the conversation says that this member cannot read it.
   async groupRecipients(peers) {
     const members = [...new Set(peers.map(bareJid).filter((jid) => jid && jid !== this.account))];
-    const recipients = [];
-    for (const peer of members) {
+    const readable = await Promise.all(members.map(async (peer) => {
       try {
-        if ((await this.fetchDeviceIds(peer, false)).length) recipients.push(peer);
+        return (await this.devicesOf(peer, false)).length > 0;
       } catch (error) {
-        throw new Error(`${peer}：${error.message}`);
+        throw peerError(peer, error.message, true);
       }
-    }
+    }));
+    const recipients = members.filter((_, index) => readable[index]);
     if (!recipients.length) throw new Error('群聊中还没有其他可加密的成员');
     return recipients;
   }
@@ -2466,18 +2632,15 @@ export class OmemoManager {
     if (!this.ready) throw new Error('OMEMO 尚未初始化');
     if (!roomJid || !bareJid(roomJid)) throw new Error('OMEMO 群聊缺少房间上下文');
     const recipients = await this.groupRecipients(peers);
-    for (const peer of recipients) {
-      try {
-        await this.devicesForChat(peer, { establishSessions: false });
-      } catch (error) {
-        throw new Error(`${peer}：${error.message}`);
-      }
-    }
+    await this.devicesForPeers(recipients, { establishSessions: false, group: true });
   }
 
   async encrypt(peer, plaintext, { contentXml = null } = {}) {
     if (!this.ready) throw new Error('OMEMO 尚未初始化');
     const { bundles, failures } = await this.devicesForChat(peer, { refresh: true });
+    if (!plaintext && !bundles.some((bundle) => bundle.jid === bareJid(peer) && !bundle.axolotl)) {
+      throw new Error('对方的应用无法接收这类加密内容');
+    }
     return this.encryptWithBundles(bundles, failures, plaintext, { from: this.account, contentXml });
   }
 
@@ -2494,131 +2657,109 @@ export class OmemoManager {
     if (!this.ready) throw new Error('OMEMO 尚未初始化');
     if (!roomJid || !bareJid(roomJid)) throw new Error('OMEMO 群聊缺少房间上下文');
     const recipients = await this.groupRecipients(peers);
-    const bundlesByAddress = new Map();
-    const failures = [];
-    for (const peer of recipients) {
-      try {
-        // MUC participants are often not roster contacts and therefore do not
-        // reliably receive PEP device-list events. groupRecipients() refetched
-        // the lists for this send, so a newly added or removed device cannot be
-        // silently omitted.
-        const result = await this.devicesForChat(peer);
-        for (const bundle of result.bundles) bundlesByAddress.set(`${bundle.jid}\0${bundle.id}`, bundle);
-        failures.push(...result.failures);
-      } catch (error) {
-        throw new Error(`${peer}：${error.message}`);
-      }
-    }
-    return this.encryptWithBundles([...bundlesByAddress.values()], failures, plaintext, {
+    // MUC participants are often not roster contacts and therefore do not
+    // reliably receive PEP device-list events. groupRecipients() refetched
+    // the lists for this send, so a newly added or removed device cannot be
+    // silently omitted.
+    const { bundles, failures } = await this.devicesForPeers(recipients, { group: true });
+    return this.encryptWithBundles(bundles, failures, plaintext, {
       from: this.account,
       to: bareJid(roomJid),
       contentXml,
     });
   }
 
+  // One stanza carries the message once for each protocol version in use.
+  // Receipts, trust messages and other contents without a plain text exist in
+  // the current version only; the other devices are reported as failures.
   async encryptWithBundles(bundles, failures, plaintext, context) {
+    const current = bundles.filter((bundle) => !bundle.axolotl);
+    const axolotl = bundles.filter((bundle) => bundle.axolotl);
+    const elements = [];
+    if (current.length) elements.push(await this.encryptCurrent(current, plaintext, context));
+    if (axolotl.length && plaintext) elements.push(await this.encryptAxolotl(axolotl, plaintext));
+    if (!elements.length) throw new Error('对方的应用无法接收这类加密内容');
+    const missed = plaintext ? [] : axolotl
+      .map(({ jid, id }) => ({ jid, id, error: '对方的应用无法接收这类加密内容' }));
+    // XEP-0380 allows one hint, for clients that can read neither element.
+    return {
+      xml: `${elements.join('')}<encryption xmlns='${EME}' namespace='${current.length ? NS.OMEMO2 : NS.AXOLOTL}' name='OMEMO'/><store xmlns='${NS.HINTS}'/>`,
+      failures: [...failures, ...missed],
+    };
+  }
+
+  async encryptCurrent(bundles, plaintext, context) {
     const { keyAndTag, payload } = await encryptEnvelope(plaintext, context);
     const grouped = new Map();
     for (const bundle of bundles) {
-      const address = new OMEMOAddress(bundle.jid, bundle.id);
-      const result = await this.withSessionOperation(address, async () => {
-        await this.ensureSessionUnlocked(bundle);
-        const cipher = new SessionCipher(this.store, address, PROFILE);
-        return cipher.encrypt(keyAndTag);
-      });
-      const key = `<key rid='${bundle.id}'${result.kex ? " kex='true'" : ''}>${btoa(result.body)}</key>`;
+      const result = await this.encryptKey(bundle, keyAndTag);
+      const key = `<key rid='${bundle.id}'${result.kex ? " kex='true'" : ''}>${result.body}</key>`;
       if (!grouped.has(bundle.jid)) grouped.set(bundle.jid, []);
       grouped.get(bundle.jid).push(key);
     }
     const keyGroups = [...grouped.entries()].map(([jid, keys]) => `<keys jid='${xmlEscape(jid)}'>${keys.join('')}</keys>`).join('');
-    return {
-      xml: `<encrypted xmlns='${NS.OMEMO2}'><header sid='${this.state.deviceId}'>${keyGroups}</header><payload>${payload}</payload></encrypted><encryption xmlns='${EME}' namespace='${NS.OMEMO2}' name='OMEMO'/><store xmlns='${NS.HINTS}'/>`,
-      failures,
-    };
+    return `<encrypted xmlns='${NS.OMEMO2}'><header sid='${this.state.deviceId}'>${keyGroups}</header><payload>${payload}</payload></encrypted>`;
   }
 
-  async encryptEmpty(peer, recipientDevice) {
+  async encryptAxolotl(bundles, plaintext) {
+    const { keyAndTag, iv, payload } = await encryptAxolotlPayload(plaintext);
+    const keys = [];
+    for (const bundle of bundles) keys.push({ id: bundle.id, ...await this.encryptKey(bundle, keyAndTag) });
+    return axolotlMessageXml({ senderDevice: this.state.deviceId, keys, iv, payload });
+  }
+
+  // Encrypts the key of one message for one device: a complete bundle, or only
+  // its address when a session usually exists.
+  async encryptKey(device, keyBytes) {
+    const { jid, id, axolotl = false } = device;
+    const address = new OMEMOAddress(jid, id);
+    return this.withSessionOperation(sessionQueue(address, axolotl), async () => {
+      const store = this.storeOf(axolotl);
+      if (!await store.loadSession(address.toString())) {
+        const bundle = device.prekeys ? device : await this.fetchDeviceBundle({ jid, id, axolotl });
+        if (!bundle) throw new Error(`设备 ${id} 的 OMEMO 公钥包不存在`);
+        await this.ensureSessionUnlocked(bundle);
+      }
+      const cipher = new SessionCipher(store, address, axolotl ? AXOLOTL_PROFILE : PROFILE);
+      const result = await cipher.encrypt(keyBytes);
+      // The library reports a key exchange as message type 3 in the older version.
+      return { body: btoa(result.body), kex: axolotl ? result.type === 3 : result.kex === true };
+    });
+  }
+
+  async encryptEmpty(peer, recipientDevice, { axolotl = false } = {}) {
     if (!this.ready) throw new Error('OMEMO 尚未初始化');
     peer = bareJid(peer);
     recipientDevice = parseUint32(String(recipientDevice), 'OMEMO 接收设备 ID', { positive: true, maximum: MAX_KEY_ID });
-    const address = new OMEMOAddress(peer, recipientDevice);
-    const result = await this.withSessionOperation(address, async () => {
-      if (!await this.store.loadSession(address.toString())) {
-        const bundle = await this.fetchBundle(peer, recipientDevice);
-        await this.ensureSessionUnlocked(bundle);
-      }
-      const cipher = new SessionCipher(this.store, address, PROFILE);
-      return cipher.encrypt(new Uint8Array(32).buffer);
-    });
-    return `<encrypted xmlns='${NS.OMEMO2}'><header sid='${this.state.deviceId}'><keys jid='${xmlEscape(peer)}'><key rid='${recipientDevice}'${result.kex ? " kex='true'" : ''}>${btoa(result.body)}</key></keys></header></encrypted><encryption xmlns='${EME}' namespace='${NS.OMEMO2}' name='OMEMO'/><no-store xmlns='${NS.HINTS}'/>`;
+    const device = { jid: peer, id: recipientDevice, axolotl };
+    let element;
+    if (axolotl) {
+      const { keyAndTag, iv } = await encryptAxolotlPayload('');
+      const key = { id: recipientDevice, ...await this.encryptKey(device, keyAndTag) };
+      element = axolotlMessageXml({ senderDevice: this.state.deviceId, keys: [key], iv });
+    } else {
+      const result = await this.encryptKey(device, new Uint8Array(32).buffer);
+      element = `<encrypted xmlns='${NS.OMEMO2}'><header sid='${this.state.deviceId}'><keys jid='${xmlEscape(peer)}'><key rid='${recipientDevice}'${result.kex ? " kex='true'" : ''}>${result.body}</key></keys></header></encrypted>`;
+    }
+    return `${element}<encryption xmlns='${EME}' namespace='${axolotl ? NS.AXOLOTL : NS.OMEMO2}' name='OMEMO'/><no-store xmlns='${NS.HINTS}'/>`;
   }
 
   async decrypt(message, sender, { roomJid = null, toJid = null, stanzaTimestamp = null } = {}) {
     if (!this.ready) throw new Error('OMEMO device is frozen or not initialized');
     const encrypted = child(message, 'encrypted', NS.OMEMO2);
-    if (!encrypted) return null;
+    const older = child(message, 'encrypted', NS.AXOLOTL);
+    if (!encrypted) return older ? this.decryptAxolotl(older, sender) : null;
     const parsed = parseEncryptedElement(encrypted);
     const { payload, senderDevice } = parsed;
     const ownKeys = parsed.groups.find(({ jid }) => jid === this.account);
     const key = ownKeys?.keys.find(({ recipientDevice }) => recipientDevice === Number(this.state.deviceId));
     if (!key) {
-      const error = new Error('这条消息没有加密给当前设备');
-      error.code = 'OMEMO_NOT_FOR_THIS_DEVICE';
-      error.ownDevice = bareJid(sender) === this.account && senderDevice === Number(this.state.deviceId);
-      throw error;
+      if (older) return this.decryptAxolotl(older, sender);
+      throw this.notForThisDevice(sender, senderDevice);
     }
-    // Refresh stale PEP state when a stanza references an unknown sender id.
-    // Retired devices can still occur in MAM, so absence after the refresh is
-    // surfaced to the caller but is not treated as a decryption oracle.
-    let announced = null;
-    try {
-      const announcedDevices = await this.fetchDeviceIds(sender, false);
-      announced = announcedDevices.includes(senderDevice);
-    } catch (error) {
-      const cached = this.deviceCache.get(bareJid(sender));
-      if (cached) announced = cached.includes(senderDevice);
-      console.warn('OMEMO device-list refresh failed during decryption; continuing with authenticated ratchet state', error);
-    }
-    const senderAddress = new OMEMOAddress(bareJid(sender), senderDevice).toString();
-    if (this.state.trustDecisions[senderAddress]?.state === 'distrusted') {
-      throw new Error('消息来自已标记为不信任的 OMEMO 设备');
-    }
-    const keyBytes = key.bytes;
-    const isKeyExchange = key.kex;
-    const address = new OMEMOAddress(bareJid(sender), senderDevice);
-    let result;
-    try {
-      result = await this.withSessionOperation(address, async () => {
-        if (isKeyExchange) {
-          requireOmemoKeyExchangePreKey(keyBytes);
-          return new SessionCipher(this.store, address, PROFILE)
-            .decryptPreKeyWhisperMessage(keyBytes, 'binary');
-        }
-        return decryptRatchetMessage(this.store, address, PROFILE, keyBytes);
-      });
-      // The plaintext is already authenticated at this point. A temporary
-      // PEP outage must not turn a successfully decrypted message into a
-      // visible failure; replenishment is serialized and retried later.
-      if (isKeyExchange) this.scheduleBundleRepair();
-    } catch (error) {
-      if (error?.name === 'MessageCounterError') {
-        return { body: '', duplicate: true, senderDevice, announced, authenticated: false, trustState: 'unknown' };
-      }
-      throw error;
-    }
-    // Only for a device that the sender's own device list still names.
-    if (announced === true) await this.acceptFirstMessage(senderAddress);
-    const savedIdentity = this.state.identities[senderAddress];
-    const decision = this.state.trustDecisions[senderAddress];
-    const explicitlyTofu = decision?.state === 'tofu'
-      && decision.accepted === true
-      && decision.identity === savedIdentity;
-    const trust = {
-      authenticated: decision?.state === 'verified' && decision.identity === savedIdentity,
-      trustState: decision?.state === 'verified' && decision.identity === savedIdentity
-        ? 'verified'
-        : explicitlyTofu ? 'tofu' : 'untrusted',
-    };
+    const opened = await this.openMessageKey(sender, senderDevice, key);
+    if (opened.duplicate) return opened;
+    const { result, senderAddress, isKeyExchange, announced, trust } = opened;
     if (!payload) {
       const emptyKey = new Uint8Array(result.plaintext);
       if (emptyKey.byteLength !== 32 || emptyKey.some((byte) => byte !== 0)) {
@@ -2660,27 +2801,132 @@ export class OmemoManager {
     };
   }
 
+  notForThisDevice(sender, senderDevice) {
+    const error = new Error('这条消息没有加密给当前设备');
+    error.code = 'OMEMO_NOT_FOR_THIS_DEVICE';
+    error.ownDevice = bareJid(sender) === this.account && senderDevice === Number(this.state.deviceId);
+    return error;
+  }
+
+  // Opens the message key that one device encrypted for this device, and says
+  // how far the sending device is trusted.
+  async openMessageKey(sender, senderDevice, key, axolotl = false) {
+    // Refresh stale PEP state when a stanza references an unknown sender id.
+    // Retired devices can still occur in MAM, so absence after the refresh is
+    // surfaced to the caller but is not treated as a decryption oracle.
+    let announced = null;
+    try {
+      const announcedDevices = axolotl
+        ? await this.fetchAxolotlDeviceIds(sender, false)
+        : await this.fetchDeviceIds(sender, false);
+      announced = announcedDevices.includes(senderDevice);
+    } catch (error) {
+      const cached = (axolotl ? this.axolotlDeviceCache : this.deviceCache).get(bareJid(sender));
+      if (cached) announced = cached.includes(senderDevice);
+      console.warn('OMEMO device-list refresh failed during decryption; continuing with authenticated ratchet state', error);
+    }
+    const address = new OMEMOAddress(bareJid(sender), senderDevice);
+    const senderAddress = address.toString();
+    const keys = this.keysOf(axolotl);
+    const store = this.storeOf(axolotl);
+    if (keys.trustDecisions[senderAddress]?.state === 'distrusted') {
+      throw new Error('消息来自已标记为不信任的 OMEMO 设备');
+    }
+    const keyBytes = key.bytes;
+    const isKeyExchange = key.kex;
+    const profile = axolotl ? AXOLOTL_PROFILE : PROFILE;
+    let result;
+    try {
+      result = await this.withSessionOperation(sessionQueue(address, axolotl), async () => {
+        if (isKeyExchange) {
+          if (!axolotl) requireOmemoKeyExchangePreKey(keyBytes);
+          return new SessionCipher(store, address, profile)
+            .decryptPreKeyWhisperMessage(keyBytes, 'binary');
+        }
+        return decryptRatchetMessage(store, address, profile, keyBytes);
+      });
+      // The plaintext is already authenticated at this point. A temporary
+      // PEP outage must not turn a successfully decrypted message into a
+      // visible failure; replenishment is serialized and retried later.
+      if (isKeyExchange) this.scheduleBundleRepair(axolotl);
+    } catch (error) {
+      if (error?.name === 'MessageCounterError') {
+        return { body: '', duplicate: true, senderDevice, announced, authenticated: false, trustState: 'unknown' };
+      }
+      throw error;
+    }
+    // Only for a device that the sender's own device list still names.
+    if (announced === true) await this.acceptFirstMessage(keys, senderAddress);
+    const savedIdentity = keys.identities[senderAddress];
+    const decision = keys.trustDecisions[senderAddress];
+    const explicitlyTofu = decision?.state === 'tofu'
+      && decision.accepted === true
+      && decision.identity === savedIdentity;
+    const trust = {
+      authenticated: decision?.state === 'verified' && decision.identity === savedIdentity,
+      trustState: decision?.state === 'verified' && decision.identity === savedIdentity
+        ? 'verified'
+        : explicitlyTofu ? 'tofu' : 'untrusted',
+    };
+    return { result, senderAddress, isKeyExchange, announced, trust };
+  }
+
+  // A message of the older version. Its text is a plain string, so the sender
+  // is known from the session and the room only from the stanza around it.
+  async decryptAxolotl(encrypted, sender) {
+    const parsed = parseAxolotlMessage(encrypted);
+    const { senderDevice, payload } = parsed;
+    const key = parsed.keys.find(({ recipientDevice }) => recipientDevice === Number(this.state.deviceId));
+    const nothing = { body: '', empty: true, senderDevice, axolotl: true, authenticated: false, trustState: 'unknown' };
+    // Without a payload this only maintains a session, maybe of another device.
+    if (!key && payload === null) return nothing;
+    if (!key) throw this.notForThisDevice(sender, senderDevice);
+    let opened;
+    try {
+      opened = await this.openMessageKey(sender, senderDevice, { bytes: axolotlKeyBytes(key), kex: key.kex }, true);
+    } catch (error) {
+      if (payload !== null) throw error;
+      console.warn('Ignored an unreadable OMEMO 0.3 session message', error);
+      return nothing;
+    }
+    if (opened.duplicate) return opened;
+    const text = payload === null ? '' : await decryptAxolotlPayload(opened.result.plaintext, parsed);
+    return {
+      body: text,
+      attachment: parseAesGcmBody(text),
+      empty: payload === null,
+      needsReply: opened.isKeyExchange || Number(opened.result.ratchet?.counter) >= 53,
+      senderDevice,
+      axolotl: true,
+      announced: opened.announced,
+      ...opened.trust,
+    };
+  }
+
   async inspectDevices(peer, refresh = false) {
-    const ids = await this.fetchDeviceIds(peer, !refresh);
-    const devices = [];
-    for (const id of ids) {
+    const found = await this.devicesOf(bareJid(peer), !refresh);
+    const inspected = await Promise.all(found.map(async (device) => {
+      const { id, axolotl } = device;
       try {
-        const bundle = await this.fetchBundle(peer, id);
-        const address = new OMEMOAddress(bareJid(peer), id).toString();
-        const encodedIdentity = bytesToBase64(base64ToBuffer(bundle.identityKey));
+        const bundle = await this.fetchDeviceBundle(device);
+        if (!bundle) return null;
         const identity = await this.acceptFirstUse(bundle);
-        devices.push({
+        const identityKey = base64ToBuffer(bundle.identityKey);
+        return {
           id,
-          identityKey: encodedIdentity,
-          fingerprint: fingerprint(await ed25519PubKeyToCurvePubKey(base64ToBuffer(bundle.identityKey))),
+          axolotl,
+          identityKey: bytesToBase64(identityKey),
+          fingerprint: fingerprint(axolotl
+            ? stripCurvePrefix(identityKey)
+            : await ed25519PubKeyToCurvePubKey(identityKey)),
           trusted: identity.trustState === 'verified',
           trustState: identity.trustState,
-        });
+        };
       } catch (error) {
-        devices.push({ id, fingerprint: null, trusted: false, error: error.message });
+        return { id, axolotl, fingerprint: null, trusted: false, error: error.message };
       }
-    }
-    return devices;
+    }));
+    return inspected.filter(Boolean);
   }
 
   async getOwnDevice() {
@@ -2927,15 +3173,17 @@ export class OmemoManager {
       phase: 'destination-installed',
     };
     restored.pendingTrustMessages = [];
-    restored.trustDecisions = Object.fromEntries(
-      Object.entries(restored.identities || {}).map(([address, identity]) => [address, {
-        identity,
-        state: 'distrusted',
-        accepted: false,
-        recoveryReverification: true,
-        updatedAt: new Date().toISOString(),
-      }]),
-    );
+    for (const keys of [restored, restored.axolotl].filter(Boolean)) {
+      keys.trustDecisions = Object.fromEntries(
+        Object.entries(keys.identities || {}).map(([address, identity]) => [address, {
+          identity,
+          state: 'distrusted',
+          accepted: false,
+          recoveryReverification: true,
+          updatedAt: new Date().toISOString(),
+        }]),
+      );
+    }
 
     const wrappingKey = await loadWrappingKey(this.account, { create: true });
     try {
@@ -2994,6 +3242,7 @@ export class OmemoManager {
     this.retiring = true;
     const ownId = Number(this.state.deviceId);
     try {
+      await this.withdrawAxolotlDevice(ownId);
       const current = await this.fetchDeviceIds(this.account, false);
       const remaining = current.filter((id) => id !== ownId);
       await this.publishDeviceList(remaining);
@@ -3007,6 +3256,14 @@ export class OmemoManager {
       this.retiring = false;
       throw error;
     }
+  }
+
+  async withdrawAxolotlDevice(deviceId) {
+    const ids = await this.fetchAxolotlDeviceIds(this.account, false);
+    if (ids.includes(deviceId)) await this.publishAxolotlDeviceList(ids.filter((id) => id !== deviceId));
+    await this.xmpp.retractPep(axolotlBundleNode(deviceId), 'current').catch((error) => {
+      if (error?.message !== 'item-not-found') throw error;
+    });
   }
 
   async convergeRetiredDeviceId(deviceId) {
@@ -3044,7 +3301,10 @@ export class OmemoManager {
       throw new Error('不能通过此操作移除当前 OMEMO 设备');
     }
     const current = await this.fetchDeviceIds(this.account, false);
-    if (!current.includes(deviceId)) return;
+    if (!current.includes(deviceId)) {
+      await this.retireOtherAxolotlDevice(deviceId);
+      return;
+    }
     const address = new OMEMOAddress(this.account, deviceId).toString();
     let identity = this.state.trustDecisions[address]?.identity || this.state.identities[address];
     try {
@@ -3069,11 +3329,30 @@ export class OmemoManager {
       updatedAt: new Date().toISOString(),
     };
     await this.store.removeAllSessions(`${this.account}.`);
+    // Last, so that the removed device already knows that it was removed when
+    // it notices the change of this second list.
+    await this.retireOtherAxolotlDevice(deviceId);
+  }
+
+  async retireOtherAxolotlDevice(deviceId) {
+    if (!(await this.fetchAxolotlDeviceIds(this.account, false)).includes(deviceId)) return;
+    const address = new OMEMOAddress(this.account, deviceId).toString();
+    const keys = this.state.axolotl;
+    const identity = (await this.fetchAxolotlBundle(this.account, deviceId))?.identityKey
+      || keys.trustDecisions[address]?.identity || keys.identities[address];
+    await this.withdrawAxolotlDevice(deviceId);
+    keys.trustDecisions[address] = {
+      ...(identity ? { identity } : {}),
+      state: 'distrusted',
+      accepted: false,
+      updatedAt: new Date().toISOString(),
+    };
+    await this.axolotlStore.removeSession(address);
   }
 }
 
 export function isOmemoMessage(message) {
-  return Boolean(child(message, 'encrypted', NS.OMEMO2));
+  return Boolean(child(message, 'encrypted', NS.OMEMO2) || child(message, 'encrypted', NS.AXOLOTL));
 }
 
 export function fingerprint(buffer) {

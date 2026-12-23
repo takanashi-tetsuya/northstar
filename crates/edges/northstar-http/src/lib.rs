@@ -87,6 +87,8 @@ const WEB_CLIENT_STATIC_FILES: &[(&str, &str)] = &[
     ("/pow-worker.js", "web/pow-worker.js"),
     ("/outbox-delivery.js", "web/outbox-delivery.js"),
     ("/omemo.js", "web/omemo.js"),
+    ("/omemo-axolotl.js", "web/omemo-axolotl.js"),
+    ("/omemo-encoding.js", "web/omemo-encoding.js"),
     ("/omemo-sessions.js", "web/omemo-sessions.js"),
     ("/omemo-recovery.mjs", "web/omemo-recovery.mjs"),
     (

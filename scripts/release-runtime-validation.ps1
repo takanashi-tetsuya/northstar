@@ -112,6 +112,10 @@ if (-not $nodeExe) {
 if ($LASTEXITCODE -ne 0) {
     throw "Standalone OMEMO security validation failed"
 }
+& $nodeExe (Join-Path $PSScriptRoot "omemo-axolotl-tests.mjs")
+if ($LASTEXITCODE -ne 0) {
+    throw "Standalone OMEMO 0.3 compatibility validation failed"
+}
 
 & (Join-Path $PSScriptRoot "browser-e2e-windows.ps1") -Distro $Distro
 if ($LASTEXITCODE -ne 0) {

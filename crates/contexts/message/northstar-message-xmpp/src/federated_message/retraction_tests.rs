@@ -28,7 +28,7 @@ async fn no_store_retraction_returns_wait_service_unavailable_before_admission()
     let error = response
         .root_element()
         .children()
-        .find(|node| node.has_tag_name(("jabber:server", "error")))
+        .find(|node| node.has_tag_name(("jabber:client", "error")))
         .unwrap();
     assert_eq!(error.attribute("type"), Some("wait"));
     assert!(error

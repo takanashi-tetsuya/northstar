@@ -198,6 +198,18 @@ operators. This list contains all of them.
 - Limit the messages that a user can get from other servers: 200 an hour from
   all strangers together, 3,600 from one contact. Beyond that the sender gets
   an error; group chats that the user joined are not concerned.
+- Deliver the error of a message that another Northstar server refused. It was
+  dropped as malformed, so nobody learned that the address does not exist or
+  that a limit was reached. A server that writes the namespace on every element
+  is understood as well.
+- Hand the answers of the MIX service of another server to the client that
+  asked it. Asking for the channels and reading the archive of a channel got no
+  answer, and errors and private messages of a channel were lost.
+- Never store the pages of another archive that a client reads. Without
+  `REQUIRE_ENCRYPTED_ARCHIVE`, reading the history of a room on another server
+  filled the archive of the reader with copies.
+- Name the cause when a backup image of another version refuses the database,
+  and say in the upgrade guide that every image has to be built again.
 - Do not tell other servers which names have an account when they ask for a
   vCard or for features.
 - Keep the change log of one contact list below 8 MiB (migration 0264).

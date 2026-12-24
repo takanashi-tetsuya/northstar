@@ -1273,6 +1273,21 @@ def setup() -> None:
         "type='error'" in refused and "<forbidden" in refused,
         f"a user of another server created a channel: {refused}",
     )
+    alice.send(
+        "<message xmlns='jabber:client' type='chat' id='fed-missing' to='nobody@remote.localhost'>"
+        "<body>is anybody there</body></message>"
+    )
+    missing = alice.wait("id='fed-missing'")
+    check(
+        "type='error'" in missing and "<service-unavailable" in missing,
+        f"the error of the other server did not come back: {missing}",
+    )
+    alice.send(
+        "<iq xmlns='jabber:client' type='get' id='fed-info' to='mix.remote.localhost'>"
+        "<query xmlns='http://jabber.org/protocol/disco#info'/></iq>"
+    )
+    info = alice.wait("id='fed-info'")
+    check("type='result'" in info and f"var='{CORE}'" in info, f"remote MIX service did not answer: {info}")
     nodes = "".join(
         f"<subscribe node='{node}'/>"
         for node in (
@@ -1301,9 +1316,20 @@ def setup() -> None:
     )
     live = alice.wait("federated MIX live")
     check("type='groupchat'" in live, f"reverse federated MIX delivery failed: {live}")
+    # The archive of a channel on another server is read with the channel
+    # itself, and its pages come from there.
+    page = iq(
+        alice,
+        "fed-archive",
+        CHANNEL,
+        "<query xmlns='urn:xmpp:mam:2' queryid='fed-archive-query'><x xmlns='jabber:x:data' type='submit'><field var='FORM_TYPE'><value>urn:xmpp:mam:2</value></field></x></query>",
+    )
+    check("<fin " in page, f"remote MIX archive query failed: {page}")
+    entry = alice.wait("queryid='fed-archive-query'")
+    check("federated MIX live" in entry, f"remote MIX archive lacks the message: {entry}")
     alice.close()
     bob.close()
-    print("MIX federation setup: create/local-PAM/remote-PAM/reverse-delivery PASS")
+    print("MIX federation setup: create/remote-query/local-PAM/remote-PAM/reverse-delivery/remote-archive PASS")
 
 
 def enqueue() -> None:

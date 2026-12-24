@@ -218,6 +218,27 @@ async fn the_account_of_the_recipient_tells_who_a_sender_is() {
 }
 
 #[tokio::test]
+async fn reading_an_archive_does_not_use_up_the_allowance_for_messages() {
+    let host = Host::new(State::default());
+    let page = "<message><result xmlns='urn:xmpp:mam:2' queryid='q'><forwarded xmlns='urn:xmpp:forward:0'/></result></message>";
+    let room = "room@conference.remote.test";
+    assert_eq!(
+        sender_of(&host, page, room, PHONE).await,
+        name(Sender::Archive)
+    );
+    let text = page.replace("</message>", "<body>buy</body></message>");
+    assert_eq!(sender_of(&host, &text, room, PHONE).await, name(STRANGER));
+
+    let allowance = FederatedMessageAllowance::default();
+    let now = Instant::now();
+    assert_eq!(
+        admitted(&allowance, RECIPIENT, Sender::Archive, SMALL, 40_000, now),
+        36_000
+    );
+    assert!(allowance.admit(RECIPIENT, STRANGER, SMALL, now));
+}
+
+#[tokio::test]
 async fn joined_rooms_are_told_apart_by_the_presence_of_the_client() {
     let room = "room@conference.remote.test";
     let host = Host::new(State::default());
@@ -250,8 +271,9 @@ async fn joined_rooms_are_told_apart_by_the_presence_of_the_client() {
 }
 
 async fn deliver(host: &Host, origin: InboundMessageOrigin, kind: &str) -> Option<String> {
-    let raw =
-        format!("<message from='{FROM}' to='{TARGET}' type='{kind}'><body>hello</body></message>");
+    let raw = format!(
+        "<message xmlns='jabber:client' from='{FROM}' to='{TARGET}' type='{kind}'><body>hello</body></message>"
+    );
     let document = Document::parse(&raw).unwrap();
     route_inbound_message(
         host,
@@ -292,7 +314,7 @@ async fn a_message_over_the_allowance_is_refused_before_it_is_stored() {
     let refusal = Document::parse(&refusal).unwrap();
     let error = refusal
         .descendants()
-        .find(|node| node.has_tag_name(("jabber:server", "error")))
+        .find(|node| node.has_tag_name(("jabber:client", "error")))
         .unwrap();
     assert_eq!(error.attribute("type"), Some("wait"));
     assert!(error.children().any(|condition| {

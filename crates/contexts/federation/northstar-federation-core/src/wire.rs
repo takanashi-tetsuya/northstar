@@ -234,6 +234,10 @@ pub fn server_namespace(raw: &str) -> String {
     stanza_namespace(raw, "jabber:client", "jabber:server")
 }
 
+/// Moves a stanza from the namespace of one kind of stream to that of another.
+/// The body, the subject, the error and whatever else belongs to the stanza
+/// itself may declare the namespace once more; they move with it. Anything
+/// deeper is opaque: a forwarded stanza keeps the namespace it was sent in.
 pub fn stanza_namespace(raw: &str, source: &str, target: &str) -> String {
     let Ok(document) = roxmltree::Document::parse(raw) else {
         return raw.to_owned();
@@ -247,16 +251,28 @@ pub fn stanza_namespace(raw: &str, source: &str, target: &str) -> String {
     let Some((name_end, default_namespace)) = root_opening_namespace(raw) else {
         return raw.to_owned();
     };
+    let mut namespaced = raw.to_owned();
+    let declarations = root
+        .children()
+        .filter(|child| child.is_element() && child.tag_name().namespace() == Some(source))
+        .filter_map(|child| {
+            let start = child.range().start;
+            let (_, declared) = root_opening_namespace(raw.get(child.range())?)?;
+            declared.map(|(value_start, value_end)| start + value_start..start + value_end)
+        })
+        .filter(|declared| raw.get(declared.clone()) == Some(source))
+        .collect::<Vec<_>>();
+    for declared in declarations.into_iter().rev() {
+        namespaced.replace_range(declared, target);
+    }
     if namespace == Some(source) {
         let Some((value_start, value_end)) = default_namespace else {
             return raw.to_owned();
         };
-        let mut namespaced = raw.to_owned();
         namespaced.replace_range(value_start..value_end, target);
         return namespaced;
     }
 
-    let mut namespaced = raw.to_owned();
     namespaced.insert_str(name_end, &format!(" xmlns='{target}'"));
     namespaced
 }
@@ -264,7 +280,7 @@ pub fn stanza_namespace(raw: &str, source: &str, target: &str) -> String {
 /// Return the end of the root element name and the byte range of its default
 /// namespace value. XML has already been validated by `roxmltree`; this small
 /// lexical pass exists only so conversion preserves the stanza byte-for-byte
-/// apart from the root namespace declaration.
+/// apart from the namespace declarations it changes.
 fn root_opening_namespace(raw: &str) -> Option<(usize, Option<(usize, usize)>)> {
     let bytes = raw.as_bytes();
     let mut cursor = raw.len() - raw.trim_start().len();
@@ -348,8 +364,8 @@ pub fn s2s_stanza_error(
     error_type: StanzaErrorType,
     condition: StanzaErrorCondition,
 ) -> String {
+    // The error is in the namespace of the stanza, whichever that is.
     let error = XmlElement::new("error")
-        .attr("xmlns", "jabber:server")
         .attr("type", error_type.as_str())
         .child(
             XmlElement::new(condition.as_str())
@@ -618,6 +634,52 @@ mod stanza_namespace_tests {
             client_namespace(stanza),
             "<message xmlns = \"jabber:client\" note=\"xmlns='jabber:server'\"><forwarded xmlns='urn:xmpp:forward:0'><message xmlns='jabber:server'><body>xmlns='jabber:server'</body></message></forwarded></message>"
         );
+    }
+
+    #[test]
+    fn the_parts_of_a_stanza_move_with_it() {
+        // Servers may write the namespace on every element.
+        assert_eq!(
+            client_namespace(
+                "<message xmlns='jabber:server'><body xmlns='jabber:server'>a</body><thread>t</thread><error xmlns=\"jabber:server\"/></message>"
+            ),
+            "<message xmlns='jabber:client'><body xmlns='jabber:client'>a</body><thread>t</thread><error xmlns=\"jabber:client\"/></message>"
+        );
+        assert_eq!(
+            server_namespace("<message><body xmlns='jabber:client'>a</body></message>"),
+            "<message xmlns='jabber:server'><body xmlns='jabber:server'>a</body></message>"
+        );
+        assert_eq!(
+            client_namespace(
+                "<message xmlns='jabber:server'><x xmlns='jabber:x:data'><body xmlns='jabber:server'/></x></message>"
+            ),
+            "<message xmlns='jabber:client'><x xmlns='jabber:x:data'><body xmlns='jabber:server'/></x></message>"
+        );
+    }
+
+    /// The error of another Northstar was dropped as malformed, and the sender
+    /// of a refused message never learned about it.
+    #[test]
+    fn a_federation_error_is_an_error_for_the_other_server_too() {
+        let long = "x".repeat(super::S2S_REFLECTED_ERROR_MAX_BYTES);
+        for body in ["hello", &long] {
+            let request = format!("<message xmlns='jabber:client' type='chat' id='1' from='alice@remote.test/a' to='bob@local.test'><body>{body}</body></message>");
+            let document = Document::parse(&request).unwrap();
+            let error = s2s_stanza_error(
+                document.root_element(),
+                StanzaErrorType::Wait,
+                StanzaErrorCondition::ResourceConstraint,
+            );
+            let received = client_namespace(&server_namespace(&error));
+            let document = Document::parse(&received).unwrap();
+            assert_eq!(
+                northstar_xml_builder::stanza_validation::validate_client_stanza(
+                    document.root_element()
+                ),
+                Ok(()),
+                "{received}"
+            );
+        }
     }
 
     #[test]

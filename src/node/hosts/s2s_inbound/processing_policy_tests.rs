@@ -77,7 +77,7 @@ async fn component_message_wire_effects_require_validation_and_live_acceptance()
                 assert_eq!(root.attribute("type"), Some("error"));
                 let error = root
                     .children()
-                    .find(|node| node.has_tag_name(("jabber:server", "error")))
+                    .find(|node| node.has_tag_name(("jabber:client", "error")))
                     .unwrap();
                 assert_eq!(error.attribute("type"), Some(kind));
                 assert!(error

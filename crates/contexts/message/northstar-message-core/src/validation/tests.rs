@@ -1168,3 +1168,26 @@ fn local_domain_identity_sanitization_removes_every_forged_account() {
     assert!(!cleaned.contains("id='two'"));
     assert!(cleaned.contains("id='remote'"));
 }
+
+#[test]
+fn a_page_of_another_archive_is_not_stored_again() {
+    let result = "<result xmlns='urn:xmpp:mam:2' id='1' queryid='q'><forwarded xmlns='urn:xmpp:forward:0'><message xmlns='jabber:client' type='groupchat'><body>old</body></message></forwarded></result>";
+    let store = "<store xmlns='urn:xmpp:hints'/>";
+    for (payload, stored) in [
+        (result.to_owned(), false),
+        (format!("{result}{store}"), false),
+        // Something to read beside it makes it a message like any other.
+        (format!("{result}<body>new</body>"), true),
+    ] {
+        let stanza = format!("<message xmlns='jabber:client'>{payload}</message>");
+        let document = Document::parse(&stanza).unwrap();
+        assert_eq!(
+            message_storage_policy(document.root_element()).unwrap(),
+            MessageStoragePolicy {
+                temporary: stored,
+                permanent: stored,
+            },
+            "{payload}"
+        );
+    }
+}

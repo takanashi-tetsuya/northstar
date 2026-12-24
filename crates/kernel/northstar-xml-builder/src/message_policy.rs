@@ -143,7 +143,7 @@ pub fn message_storage_policy(root: Node<'_, '_>) -> Result<MessageStoragePolicy
             _ => unreachable!(),
         }
     }
-    if no_store {
+    if no_store || is_archive_result(root) {
         return Ok(MessageStoragePolicy {
             temporary: false,
             permanent: false,
@@ -196,6 +196,24 @@ pub fn is_signal_only_message(root: Node<'_, '_>) -> bool {
         return false;
     }
     found_signal
+}
+
+/// Whether the message is one page entry of an XEP-0313 query and nothing else.
+/// The answer to a query is for the client that asked, while it waits; stored,
+/// it would be a copy of what another archive keeps already.
+pub fn is_archive_result(root: Node<'_, '_>) -> bool {
+    let mut found_result = false;
+    for node in root.children().filter(Node::is_element) {
+        if node.has_tag_name(("urn:xmpp:mam:2", "result")) {
+            found_result = true;
+        } else if !matches!(
+            node.tag_name().namespace().unwrap_or_default(),
+            "urn:xmpp:hints" | "urn:xmpp:sid:0" | "urn:xmpp:delay"
+        ) {
+            return false;
+        }
+    }
+    found_result
 }
 
 /// Whether the message only confirms that another one arrived. Clients send

@@ -525,6 +525,7 @@ one hour from the first message on:
 | the same senders | their domain, all recipients together | 2,000 messages |
 | a contact, or an address that a client of the recipient has sent presence to | this sender and recipient | 3,600 messages, 64 MiB |
 | a PubSub service that is not a contact, with notifications that contain no text | the recipient, all services together | 3,600 messages, 16 MiB |
+| any archive that a client reads, page by page | the recipient, all archives together | 36,000 messages, 64 MiB |
 
 Ten receipts, chat states or errors count as one message, but their size counts
 in full. A message over a limit is refused with `wait/resource-constraint`, and

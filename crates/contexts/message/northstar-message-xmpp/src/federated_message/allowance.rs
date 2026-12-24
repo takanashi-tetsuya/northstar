@@ -10,7 +10,7 @@
 
 use crate::ports::FederatedMessageHost;
 use anyhow::Result;
-use northstar_xml_builder::message_policy::is_signal_only_message;
+use northstar_xml_builder::message_policy::{is_archive_result, is_signal_only_message};
 use northstar_xmpp_types::jid::CanonicalJid;
 use northstar_xmpp_types::jid_text::bare_jid;
 use roxmltree::Node;
@@ -70,6 +70,14 @@ const DISTANT_ROOMS: Limit = Limit {
     bytes: 64 * MIB,
 };
 
+/// Pages of the archives of other servers that a client reads. They are not
+/// stored here, and somebody who comes back to a busy room reads thousands of
+/// messages at once.
+const ARCHIVES: Limit = Limit {
+    messages: 36_000,
+    bytes: 64 * MIB,
+};
+
 /// Counters of one table. Contacts, accounts and domains have a table each:
 /// other servers can invent names for the last one only, and those must not
 /// push out the counters of contacts.
@@ -88,6 +96,7 @@ enum Sender<'a> {
     },
     Service,
     DistantRoom,
+    Archive,
 }
 
 #[derive(Clone, Copy)]
@@ -200,6 +209,7 @@ impl FederatedMessageAllowance {
             ],
             Sender::Service => vec![account("services", SERVICES)],
             Sender::DistantRoom => vec![account("rooms", DISTANT_ROOMS)],
+            Sender::Archive => vec![account("archives", ARCHIVES)],
         }
     }
 
@@ -320,6 +330,9 @@ async fn identify<'a, H: FederatedMessageHost>(
     to: &str,
     recipient: Uuid,
 ) -> Result<Option<Sender<'a>>> {
+    if is_archive_result(root) {
+        return Ok(Some(Sender::Archive));
+    }
     let sessions = state.session_entries_for(to);
     // Joining a room is directed presence to an address in it, and a client
     // can show its presence to somebody else in the same way.

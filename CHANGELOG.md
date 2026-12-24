@@ -152,6 +152,17 @@ operators. This list contains all of them.
 - Accept presence from other servers when the index of capabilities is full. A
   server that floods it displaces its own entries, and an application that
   never answers no longer blocks others of the same kind.
+- Bound the memory for one connection: at most 4 MiB wait for an application
+  that does not read or acknowledge. After five minutes the connection ends and
+  can be resumed. Pages of an archive end at 1 MiB, lists of published items at
+  4 MiB; the application asks for the rest.
+- Check room passwords apart from account passwords, so that joins cannot block
+  logins, and refuse more attempts for a while after five wrong passwords.
+- Count every message of an application against its allowance, also those with
+  unknown content, and large ones once for each 16 KiB. Delivery receipts,
+  which others cause, have an allowance of their own.
+- Remove an archive id that claims to come from this server from a message to a
+  room.
 - Do not tell strangers which names have an account: about half of the unknown
   names were answered with an SCRAM iteration count that no account has.
 - Let applications with ordinary SASL resume a session after a short

@@ -6,8 +6,8 @@
   <meta name="description" content="Northstar 私密 XMPP 网页客户端">
   <meta name="theme-color" content="#07110f">
   <title>Northstar 私密聊天</title>
-  <link rel="stylesheet" href="/client.css?v=20261223-4">
-  <link rel="stylesheet" href="/i18n.css?v=20261223-4">
+  <link rel="stylesheet" href="/client.css?v=20261224-1">
+  <link rel="stylesheet" href="/i18n.css?v=20261224-1">
 </head>
 <body>
   <noscript>此客户端需要启用 JavaScript。</noscript>
@@ -79,6 +79,7 @@
   </main>
 
   <main id="chat-view" class="chat-view hidden">
+    <div id="device-notices" class="device-notices" role="region" aria-label="新设备" aria-live="polite"></div>
     <aside class="sidebar">
       <header class="sidebar-header">
         <a class="home-link compact" href="/" aria-label="返回 Northstar 首页"><span class="brand-mark" aria-hidden="true">N</span><span>Northstar</span></a>
@@ -202,6 +203,7 @@
     <form method="dialog">
       <header><div><p class="eyebrow">OMEMO</p><h2>设备与指纹</h2></div><button class="icon-button" value="cancel" aria-label="关闭">×</button></header>
       <p class="modal-copy">首次见到的设备密钥会自动信任，因此可以立即对话。要排除冒充，请通过另一条可信渠道比对指纹并标记为已验证；此后该联系人的新设备都需要你确认。身份密钥变化后，客户端会暂停发送，直到你处理新指纹。</p>
+      <p class="modal-copy">你自己的账户新增设备时，在你确认之前，新消息不会加密给该设备。</p>
       <div id="fingerprint-list" class="fingerprint-list"></div>
       <div class="modal-actions"><button class="secondary-button" value="cancel">关闭</button><button id="refresh-devices" class="primary-button compact-button" value="default">重新检查</button></div>
     </form>
@@ -284,6 +286,6 @@
   </dialog>
 
   <div id="toast-region" class="toast-region" aria-live="polite" aria-atomic="true"></div>
-  <script type="module" src="/client.js?v=20261223-4"></script>
+  <script type="module" src="/client.js?v=20261224-1"></script>
 </body>
 </html>

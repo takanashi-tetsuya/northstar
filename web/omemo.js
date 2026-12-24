@@ -37,14 +37,14 @@ import {
   parseAxolotlMessage,
 } from './omemo-axolotl.js';
 import { decryptRatchetMessage, repairSessionRecord } from './omemo-sessions.js';
-import { deleteValue, getValue, setValue } from './storage.js?v=20261223-4';
-import { NS, bareJid, child, descendant, xmlEscape } from './xmpp.js?v=20261223-4';
+import { deleteValue, getValue, setValue } from './storage.js?v=20261224-1';
+import { NS, bareJid, child, descendant, xmlEscape } from './xmpp.js?v=20261224-1';
 import {
   omemoConsumerCommitmentHex,
   omemoReplacementJournalMatches,
   validateOmemoTransferSecret,
 } from './omemo-recovery.mjs';
-import { validateTransferredOmemoState } from './omemo-state-validation.mjs?v=20261223-4';
+import { validateTransferredOmemoState } from './omemo-state-validation.mjs?v=20261224-1';
 import {
   createOmemoTransferPackageInWorker,
   openOmemoTransferPackageInWorker,
@@ -61,6 +61,8 @@ const MAX_OMEMO_KEYS_PER_GROUP = 1024;
 const MAX_TRUST_CLOCK_SKEW_MS = 5 * 60 * 1000;
 const MAX_SCE_TIME_SKEW_MS = 10 * 60 * 1000;
 const SCE_MINIMUM_ENVELOPE_CHARACTERS = 512;
+const MAX_KNOWN_DEVICE_OWNERS = 8192;
+const MAX_KNOWN_DEVICES = 2 * MAX_OMEMO_DEVICES;
 const MAX_TRUST_OWNERS = 1024;
 const MAX_TRUST_ENTRIES = 8192;
 const MAX_PENDING_TRUST_MESSAGES = 64;
@@ -1222,6 +1224,7 @@ export class OmemoManager {
     prepareOutbound = null,
     sendEncrypted = null,
     onRemoteRetired = null,
+    onNewDevice = null,
     lookupRecoveryAuthority = null,
     lookupRecoveryTransfer = null,
     retryPendingRecoveryConsume = null,
@@ -1252,6 +1255,7 @@ export class OmemoManager {
     this.prepareOutbound = prepareOutbound;
     this.sendEncrypted = sendEncrypted;
     this.onRemoteRetired = onRemoteRetired;
+    this.onNewDevice = onNewDevice;
     this.lookupRecoveryAuthority = lookupRecoveryAuthority;
     this.lookupRecoveryTransfer = lookupRecoveryTransfer;
     this.retryPendingRecoveryConsume = retryPendingRecoveryConsume;
@@ -1388,7 +1392,12 @@ export class OmemoManager {
     }
     await this.ensureAxolotlKeys();
 
-    const existing = await this.fetchDeviceIds(this.account, false);
+    // Without the older list the first look at both of them is still to come.
+    const [existing, olderIds] = await Promise.all([
+      this.fetchDeviceIds(this.account, false),
+      this.fetchAxolotlDeviceIds(this.account, false)
+        .catch((error) => console.warn('The OMEMO 0.3 device list of this account could not be read', error)),
+    ]);
     if (this.fresh) {
       let attempts = 0;
       while (existing.includes(Number(this.state.deviceId)) && attempts < 10) {
@@ -1407,6 +1416,7 @@ export class OmemoManager {
         throw retired;
       }
     }
+    if (olderIds) this.noteDevices(this.account, [...existing, ...olderIds]);
     // Contacts whose app speaks only the older version need its bundle. The
     // account works without it, so a failure is retried at the next sign-in.
     const axolotl = this.announceAxolotlDevice()
@@ -2078,6 +2088,7 @@ export class OmemoManager {
       return;
     }
     this.axolotlDeviceCache.set(owner, ids);
+    this.noteAnnouncedDevices(owner, ids);
     if (owner !== this.account || !this.ready || this.retiring || ids.includes(Number(this.state.deviceId))) return;
     // Another client dropped this device from the list. If the device is being
     // removed from the account, its other list says so within the grace period.
@@ -2099,10 +2110,39 @@ export class OmemoManager {
       this.fetchDeviceIds(jid, useCache),
       this.fetchAxolotlDeviceIds(jid, useCache),
     ]);
+    this.noteDevices(bareJid(jid), [...ids, ...axolotlIds]);
     return [
       ...ids.map((id) => ({ jid, id, axolotl: false })),
       ...axolotlIds.filter((id) => !ids.includes(id)).map((id) => ({ jid, id, axolotl: true })),
     ];
+  }
+
+  // Remembers which devices of an account this browser has met, and when. The
+  // first look at both lists is the start: whatever is on them is `initial`.
+  // Only a device that appears later is a new one.
+  noteDevices(owner, ids) {
+    if (!this.state || this.retiring) return;
+    const own = owner === this.account;
+    const owners = this.state.knownDevices ||= {};
+    const known = owners[owner];
+    const added = ids.filter((id) => !known?.[id] && !(own && id === Number(this.state.deviceId)));
+    if (known && !added.length) return;
+    // A contact without any device yet has not started.
+    if (!known && ((!own && !ids.length) || Object.keys(owners).length >= MAX_KNOWN_DEVICE_OWNERS)) return;
+    const since = new Date().toISOString();
+    const met = { ...known };
+    for (const id of added) met[id] = known ? { since } : { since, initial: true };
+    // A list that changes all the time must not fill the storage.
+    owners[owner] = Object.keys(met).length <= MAX_KNOWN_DEVICES
+      ? met
+      : Object.fromEntries(Object.entries(met).filter(([id]) => ids.includes(Number(id))));
+    this.store?.persist().catch((error) => console.warn('The known OMEMO devices could not be saved', error));
+    if (own && known) this.onNewDevice?.({ jid: owner });
+  }
+
+  // An event carries one of the two lists, which is not enough for a start.
+  noteAnnouncedDevices(owner, ids) {
+    if (this.state?.knownDevices?.[owner]) this.noteDevices(owner, ids);
   }
 
   handlePepEvent(from, event) {
@@ -2130,6 +2170,7 @@ export class OmemoManager {
       return;
     }
     this.deviceCache.set(owner, normalized);
+    this.noteAnnouncedDevices(owner, normalized);
     if (owner !== this.account || !this.state || this.retiring || normalized.includes(Number(this.state.deviceId))) return;
 
     // XEP-0384 explicitly requires a device to reannounce itself if a
@@ -2253,7 +2294,8 @@ export class OmemoManager {
   // Trust on first use. The first key seen for a device is accepted without a
   // question, as in other OMEMO clients, so that people can talk before they
   // compare fingerprints. A device with a decision about another key, a
-  // changed key and a distrusted key are never accepted here.
+  // changed key and a distrusted key are never accepted here, and neither is
+  // a device that joined this account later.
   async acceptFirstUse(bundle) {
     const identity = this.identityState(bundle);
     const { address, encodedIdentity, trustState } = identity;
@@ -2261,6 +2303,7 @@ export class OmemoManager {
     const decision = keys.trustDecisions[address];
     if (trustState !== 'untrusted'
       || (decision && decision.identity !== encodedIdentity)
+      || this.awaitsConfirmation(keys, address)
       || this.hasVerifiedDevice(bundle.jid)) return identity;
     keys.identities[address] = encodedIdentity;
     await this.storeFirstUse(keys, address, encodedIdentity);
@@ -2270,14 +2313,23 @@ export class OmemoManager {
   // The same for a device that wrote first. Its key was recorded, still
   // without a decision, when its message opened the session.
   async acceptFirstMessage(keys, address) {
-    const decision = keys.trustDecisions[address];
-    if (decision?.state !== 'tofu' || decision.accepted === true
-      || decision.identity !== keys.identities[address]
-      || this.hasVerifiedDevice(this.addressOwner(address))) return;
-    await this.storeFirstUse(keys, address, decision.identity);
+    const acceptable = () => {
+      const decision = keys.trustDecisions[address];
+      return decision?.state === 'tofu' && decision.accepted !== true
+        && decision.identity === keys.identities[address]
+        && !this.awaitsConfirmation(keys, address)
+        && !this.hasVerifiedDevice(this.addressOwner(address));
+    };
+    if (!acceptable()) return;
+    // Often this is the first look at the sender, whose other devices are no
+    // news when they are met later.
+    await this.devicesOf(this.addressOwner(address))
+      .catch((error) => console.warn('The OMEMO device lists of a sender could not be read', error));
+    // The user may have decided meanwhile.
+    if (acceptable()) await this.storeFirstUse(keys, address, keys.identities[address]);
   }
 
-  storeFirstUse(keys, address, identity) {
+  async storeFirstUse(keys, address, identity) {
     keys.trustDecisions[address] = {
       identity,
       state: 'tofu',
@@ -2285,7 +2337,44 @@ export class OmemoManager {
       automatic: true,
       updatedAt: new Date().toISOString(),
     };
-    return this.store.persist();
+    const jid = this.addressOwner(address);
+    const known = this.state.knownDevices?.[jid]?.[this.addressDevice(address)];
+    const news = jid !== this.account && known && !known.initial && !known.automatic;
+    if (news) known.automatic = true;
+    this.settleOwnDevice(address);
+    await this.store.persist();
+    if (news) this.onNewDevice?.({ jid });
+  }
+
+  // The devices of a contact that were accepted without a question although
+  // the contact already had others.
+  newDevicesOf(jid) {
+    return Object.entries(this.state?.knownDevices?.[bareJid(jid)] || {})
+      .filter(([, known]) => known.automatic)
+      .map(([id, { since }]) => ({ id: Number(id), since }));
+  }
+
+  // Everybody who has the password, and the server, can add a device to this
+  // account. One that joined after this browser therefore gets no message
+  // until the user accepts it. The other devices are served meanwhile; only an
+  // account with a verified device stops for every undecided one.
+  awaitsConfirmation(keys, address) {
+    const id = this.addressDevice(address);
+    const decision = keys.trustDecisions[address];
+    return this.addressOwner(address) === this.account
+      && id !== Number(this.state.deviceId)
+      && !this.state.knownDevices?.[this.account]?.[id]?.initial
+      && decision?.accepted !== true
+      && decision?.state !== 'distrusted'
+      && !this.hasVerifiedDevice(this.account);
+  }
+
+  // Being there from the start counts for one key only. The same device id
+  // with a key of the other protocol version is a new device.
+  settleOwnDevice(address) {
+    if (this.addressOwner(address) !== this.account) return;
+    const known = this.state.knownDevices?.[this.account]?.[this.addressDevice(address)];
+    if (known) delete known.initial;
   }
 
   async setDeviceTrust(peer, deviceId, expectedIdentity, state, { axolotl = false } = {}) {
@@ -2309,6 +2398,7 @@ export class OmemoManager {
     // identity in place so no library callback can silently accept the key.
     if (state !== 'distrusted') keys.identities[address] = currentIdentity;
     delete keys.sessions[address];
+    this.settleOwnDevice(address);
     await this.store.persist();
     // Automatic trust management exists in the current version only.
     if (axolotl) return;
@@ -2319,6 +2409,10 @@ export class OmemoManager {
   addressOwner(address) {
     const separator = String(address).lastIndexOf('.');
     return separator > 0 ? bareJid(String(address).slice(0, separator)) : '';
+  }
+
+  addressDevice(address) {
+    return Number(String(address).slice(String(address).lastIndexOf('.') + 1));
   }
 
   async verifiedIdentityMap() {
@@ -2558,11 +2652,13 @@ export class OmemoManager {
     announcedOwnIds = await this.ensureOwnDeviceForSend(announcedOwnIds);
     const ownAxolotlIds = (await this.fetchAxolotlDeviceIds(this.account, false))
       .filter((id) => !announcedOwnIds.includes(id));
+    this.noteDevices(this.account, [...announcedOwnIds, ...ownAxolotlIds]);
     const descriptors = [
       ...recipients,
       ...announcedOwnIds.map((id) => ({ jid: this.account, id, axolotl: false })),
       ...ownAxolotlIds.map((id) => ({ jid: this.account, id, axolotl: true })),
-    ].filter(({ jid, id }) => jid !== this.account || id !== Number(this.state.deviceId));
+    ].filter(({ jid, id, axolotl }) => jid !== this.account || (id !== Number(this.state.deviceId)
+      && !this.awaitsConfirmation(this.keysOf(axolotl), new OMEMOAddress(jid, id).toString())));
     const fetched = await Promise.all(descriptors.map(async (descriptor) => {
       try {
         return { bundle: await this.fetchDeviceBundle(descriptor) };
@@ -2911,9 +3007,23 @@ export class OmemoManager {
   }
 
   async inspectDevices(peer, refresh = false) {
-    const found = await this.devicesOf(bareJid(peer), !refresh);
+    return this.inspectListed(await this.devicesOf(bareJid(peer), !refresh));
+  }
+
+  // The devices that joined this account later and wait for the user.
+  async unconfirmedOwnDevices(refresh = false) {
+    const waiting = (await this.devicesOf(this.account, !refresh)).filter(({ jid, id, axolotl }) => (
+      this.awaitsConfirmation(this.keysOf(axolotl), new OMEMOAddress(jid, id).toString())));
+    return this.inspectListed(waiting);
+  }
+
+  async inspectListed(found) {
     const inspected = await Promise.all(found.map(async (device) => {
-      const { id, axolotl } = device;
+      const { jid, id, axolotl } = device;
+      const joined = () => ({
+        awaitsConfirmation: this.awaitsConfirmation(this.keysOf(axolotl), new OMEMOAddress(jid, id).toString()),
+        since: this.state.knownDevices?.[jid]?.[id]?.since || null,
+      });
       try {
         const bundle = await this.fetchDeviceBundle(device);
         if (!bundle) return null;
@@ -2928,9 +3038,10 @@ export class OmemoManager {
             : await ed25519PubKeyToCurvePubKey(identityKey)),
           trusted: identity.trustState === 'verified',
           trustState: identity.trustState,
+          ...joined(),
         };
       } catch (error) {
-        return { id, axolotl, fingerprint: null, trusted: false, error: error.message };
+        return { id, axolotl, fingerprint: null, trusted: false, error: error.message, ...joined() };
       }
     }));
     return inspected.filter(Boolean);

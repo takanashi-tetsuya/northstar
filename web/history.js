@@ -1,7 +1,7 @@
 import {
   deleteHistoryRecords, deleteValue, findHistoryRecord, getValue, putHistoryRecord,
   readHistoryRecords, setValue,
-} from './storage.js?v=20261223-4';
+} from './storage.js?v=20261224-1';
 
 // Readable message history for one account in this browser.
 //

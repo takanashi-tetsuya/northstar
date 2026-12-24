@@ -156,7 +156,14 @@ input::placeholder, textarea::placeholder { color: #667b72; }
 .pow-status { margin: 3px 0; color: var(--warning); font-size: 10px; line-height: 1.5; }
 .pow-status.compact { overflow: hidden; max-width: 250px; text-overflow: ellipsis; white-space: nowrap; }
 
-.chat-view { display: grid; height: 100vh; height: 100dvh; grid-template-columns: 340px minmax(0, 1fr); background: #081310; }
+.chat-view { display: grid; height: 100vh; height: 100dvh; grid-template-columns: 340px minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); background: #081310; }
+.device-notices { display: grid; grid-column: 1 / -1; max-height: 45vh; overflow-y: auto; }
+.device-notice { display: grid; gap: 6px; padding: 14px 20px; border-bottom: 1px solid rgba(241, 213, 138, .28); background: #1a1d13; }
+.device-notice strong { color: var(--warning); font-size: 13px; }
+.device-notice p { max-width: 900px; margin: 0; font-size: 11px; line-height: 1.5; }
+.device-notice code { color: #bfeacf; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 10px; line-height: 1.7; overflow-wrap: anywhere; }
+.device-notice-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+.device-notice-actions button { width: auto; min-height: 34px; padding: 6px 14px; font-size: 11px; }
 .sidebar { display: flex; min-width: 0; flex-direction: column; border-right: 1px solid var(--line); background: #091511; }
 .sidebar-header { display: flex; height: 70px; align-items: center; justify-content: space-between; padding: 0 20px; border-bottom: 1px solid var(--line); }
 .home-link.compact { font-size: 14px; }
@@ -360,9 +367,9 @@ input::placeholder, textarea::placeholder { color: #667b72; }
   .brand-copy > p:last-child { font-size: 14px; }
   .security-note { margin-top: 25px; font-size: 11px; }
   .auth-card { padding: 25px; }
-  .chat-view { display: block; }
-  .sidebar { width: 100%; height: 100%; border-right: 0; }
-  .conversation-pane { display: none; position: absolute; inset: 0; background: var(--bg); }
+  .chat-view { grid-template-columns: minmax(0, 1fr); }
+  .sidebar { border-right: 0; }
+  .conversation-pane { display: none; background: var(--bg); }
   .chat-view.conversation-open .sidebar { display: none; }
   .chat-view.conversation-open .conversation-pane { display: block; }
   .mobile-only { display: grid !important; }

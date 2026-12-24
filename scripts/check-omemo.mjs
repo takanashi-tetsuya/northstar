@@ -148,6 +148,9 @@ requirePattern(omemo, /MAX_OMEMO_PAYLOAD_BYTES/, 'incoming OMEMO payloads are no
 requirePattern(omemo, /emptyKey\.byteLength !== 32[\s\S]+byte !== 0/, 'empty OMEMO messages do not require the standard zero key');
 requirePattern(omemo, /encryptEmpty\(peer, recipientDevice, /, 'OMEMO key-exchange acknowledgements and heartbeats are missing');
 requirePattern(omemo, /resetSession\(peer, deviceId, /, 'manual OMEMO session replacement is missing');
+requirePattern(client, /\[NS\.OMEMO2_DEVICES, NS\.AXOLOTL_DEVICES\]\.includes\([\s\S]{0,60}\)\) \{\s+refreshDeviceNotices\(\);/, 'a device can join this account without a notice');
+requirePattern(client, /async function refreshSecurity\(refresh\)[\s\S]+?const unresolved = devices\.filter\(\(device\) => !device\.awaitsConfirmation/, 'an unconfirmed device of this account stops every conversation');
+requirePattern(client, /function clearSensitiveSessionUi\(\)[\s\S]+?'#device-notices'/, 'the notices about new devices stay on screen after the session');
 requirePattern(client, /omemo-session-reset/, 'manual OMEMO session replacement is not exposed in the web client');
 requirePattern(omemo, /MessageCounterError[\s\S]+duplicate: true/, 'duplicate ratchet messages are not silently ignored');
 requirePattern(omemo, /withSessionOperation\(address, operation\)/, 'ratchet operations are not serialized per remote device');

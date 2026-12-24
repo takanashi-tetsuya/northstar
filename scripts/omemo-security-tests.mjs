@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import vm from 'node:vm';
 
 process.setMaxListeners(0);
 globalThis.require = createRequire(import.meta.url);
@@ -608,6 +610,7 @@ async function persistedStateFixture({ recoveryTransfer } = {}) {
   const manager = managerFor();
   let persists = 0;
   manager.store = { persist: async () => { persists += 1; } };
+  manager.devicesOf = async () => [];
   const key = (fill) => Buffer.alloc(32, fill).toString('base64');
   const bundle = (id, fill, jid = 'bob@example.test') => ({ jid, id, identityKey: key(fill) });
   const trust = async (...args) => (await manager.acceptFirstUse(bundle(...args))).trustState;
@@ -640,6 +643,35 @@ async function persistedStateFixture({ recoveryTransfer } = {}) {
     'a new device must not gain trust from a verified contact by writing first');
   assert.equal(manager.identityState(bundle(3, 5)).trustState, 'tofu', 'devices accepted earlier stay accepted');
   assert.equal(await trust(6, 8, 'carol@example.test'), 'tofu', 'verification of one contact concerns only that contact');
+
+  // A decision made while the device lists are read counts.
+  const dave = 'dave@example.test.9';
+  manager.state.identities[dave] = key(9);
+  manager.state.trustDecisions[dave] = { identity: key(9), state: 'tofu' };
+  manager.devicesOf = async () => { manager.state.trustDecisions[dave] = { identity: key(9), state: 'distrusted' }; };
+  await manager.acceptFirstMessage(manager.state, dave);
+  assert.equal(manager.state.trustDecisions[dave].state, 'distrusted', 'a first message overrode the decision of the user');
+}
+
+{
+  // The memory of known devices has a limit, and what falls out of it can only
+  // become a new device again.
+  const manager = managerFor();
+  const own = 'alice@example.test';
+  manager.store = { persist: async () => {} };
+  manager.noteDevices(own, []);
+  assert.deepEqual(manager.state.knownDevices, { [own]: {} }, 'an account without other devices has seen its first list');
+  manager.noteDevices('bob@example.test', []);
+  assert.equal(manager.state.knownDevices['bob@example.test'], undefined);
+  for (let round = 0; round < 5; round += 1) {
+    manager.noteDevices(own, Array.from({ length: 512 }, (_, index) => 1 + round * 512 + index));
+  }
+  const known = manager.state.knownDevices[own];
+  assert.ok(Object.keys(known).length <= 1024 && known[2560] && !known[2560].initial);
+  assert.equal(manager.awaitsConfirmation(manager.state, `${own}.1`), true);
+  manager.retiring = true;
+  manager.noteDevices(own, [9999]);
+  assert.equal(manager.state.knownDevices[own][9999], undefined, 'a removed device writes nothing any more');
 }
 
 {
@@ -862,6 +894,112 @@ async function persistedStateFixture({ recoveryTransfer } = {}) {
     assert.equal(await to.store.loadSession(from.address.toString()), before,
       'a forged message changed the stored sessions');
   }
+}
+
+// What the page shows about new devices, from its own functions.
+function devicePage({ state, omemo }) {
+  const source = fs.readFileSync(new URL('../web/client.js', import.meta.url), 'utf8');
+  const excerpt = (from, to) => {
+    assert.ok(source.includes(from) && source.includes(to), `the page has no ${from}`);
+    return source.slice(source.indexOf(from), source.indexOf(to));
+  };
+  const element = (tag) => {
+    const node = {
+      tag,
+      dataset: {},
+      children: [],
+      listeners: {},
+      scrollHeight: 0, scrollTop: 0, clientHeight: 0,
+      append: (...nodes) => node.children.push(...nodes),
+      replaceChildren: (...nodes) => { node.children = nodes; },
+      addEventListener: (name, listener) => { node.listeners[name] = listener; },
+      getBoundingClientRect: () => ({ top: 0, bottom: 0 }),
+      scrollTo() {},
+    };
+    return node;
+  };
+  const elements = new Map();
+  const calls = [];
+  const context = {
+    Date, Promise, Map, console,
+    $: (selector) => elements.get(selector) || elements.set(selector, element(selector)).get(selector),
+    document: { createElement: element },
+    currentLocale: () => 'en-GB',
+    displayName: (contact) => contact.name,
+    formatBytes: String,
+    humanError: (error) => error.message,
+    messageSecurity: () => ({ state: 'encrypted-tofu', className: '', label: '' }),
+    openVerification: (...options) => calls.push(['dialog', ...options]),
+    refreshSecurity: async () => {},
+    toast: (text) => calls.push(['toast', text]),
+    translate: String,
+    state: { newDevices: [], newDevicesRun: 0, rooms: new Map(), unreadablePeers: new Set(), omemo, ...state },
+  };
+  const functions = vm.runInNewContext([
+    excerpt('async function refreshDeviceNotices(', 'async function removeSelectedContact()'),
+    excerpt('const messageRows = new Map();', 'function roomEncryptionPeers('),
+    '({ refreshDeviceNotices, renderMessages });',
+  ].join('\n'), context);
+  const texts = (node) => [node.textContent, ...node.children.flatMap(texts)].filter(Boolean);
+  return { calls, elements, texts, ...functions };
+}
+
+{
+  // A new device of this account stays on screen until the user decides.
+  const account = 'alice@example.test';
+  const laptop = { id: 102, axolotl: false, identityKey: 'key', fingerprint: 'aabb ccdd', since: '2026-12-24T10:15:00Z' };
+  const incomplete = { id: 103, axolotl: true, fingerprint: null, since: '2026-12-24T11:15:00Z' };
+  let waiting = [laptop, incomplete];
+  const decisions = [];
+  const omemo = {
+    ready: true,
+    unconfirmedOwnDevices: async () => waiting,
+    setDeviceTrust: async (...decision) => { decisions.push(decision); waiting = [incomplete]; },
+  };
+  const { calls, elements, refreshDeviceNotices, texts } = devicePage({ state: { account }, omemo });
+  await refreshDeviceNotices();
+  const region = elements.get('#device-notices');
+  const [first, second] = region.children;
+  assert.equal(region.children.length, 2);
+  assert.ok(texts(first).includes('aabb ccdd'), 'the notice does not show the fingerprint');
+  assert.ok(texts(first).some((text) => text.includes('设备 102') && text.includes('24 December 2026')), 'the notice has no date');
+  assert.ok(texts(first).some((text) => text.includes('修改密码')), 'the notice gives no advice');
+  const buttons = (card) => card.children.at(-1).children;
+  assert.deepEqual(buttons(second).map(({ textContent }) => textContent), ['打开设备列表'],
+    'a device without a readable key can be trusted');
+  await buttons(first)[1].listeners.click();
+  assert.deepEqual(calls, [['dialog', true, 'account']], 'the device list needs an open conversation');
+  await refreshDeviceNotices();
+  assert.equal(region.children[0], first, 'an unchanged notice was replaced');
+  await buttons(first)[0].listeners.click();
+  assert.deepEqual(decisions, [[account, 102, 'key', 'tofu', laptop]], 'the button must accept exactly the key on screen');
+  assert.deepEqual(region.children.map(({ dataset }) => dataset.deviceId), ['103']);
+}
+
+{
+  // One line for each new device of a contact, at its place in the time.
+  const jid = 'bob@example.test';
+  const at = (hour) => `2026-12-24T${hour}:00:00.000Z`;
+  const state = {
+    selected: jid,
+    contacts: new Map([[jid, { jid, name: 'Bob' }]]),
+    messages: new Map([[jid, [{ body: 'one', timestamp: at('10') }, { body: 'two', timestamp: at('12') }]]]),
+  };
+  const omemo = { newDevicesOf: () => [{ id: 9, since: at('13') }, { id: 7, since: at('09') }, { id: 8, since: at('11') }] };
+  const { elements, renderMessages } = devicePage({ state, omemo });
+  renderMessages();
+  const rows = () => elements.get('#message-list').children
+    .filter(({ className }) => className !== 'day-separator')
+    .map(({ dataset, textContent }) => (dataset.newDevice ? [dataset.newDevice, textContent] : 'message'));
+  assert.deepEqual(rows(), [
+    'message',
+    ['8', 'Bob 使用了新设备（24 December 2026）'],
+    'message',
+    ['9', 'Bob 使用了新设备（24 December 2026）'],
+  ]);
+  state.messages.clear();
+  renderMessages();
+  assert.deepEqual(rows(), [], 'a conversation without messages tells about devices');
 }
 
 console.log('OMEMO security behavior tests passed');

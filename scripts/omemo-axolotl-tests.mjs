@@ -13,6 +13,36 @@ globalThis.DOMParser = class DOMParser {
 };
 globalThis.Node = { TEXT_NODE: 3 };
 globalThis.location = new URL('https://example.test/client.html');
+Object.defineProperty(globalThis, 'navigator', {
+  value: { locks: { request: (name, options, held) => held({ name }) } },
+});
+
+// As much of IndexedDB as the values of one browser need.
+const browser = new Map(['crypto', 'preferences'].map((name) => [name, new Map()]));
+const clearBrowser = () => { for (const values of browser.values()) values.clear(); };
+globalThis.indexedDB = {
+  open() {
+    const answer = (request, result) => queueMicrotask(() => { request.result = result; request.onsuccess?.(); });
+    const request = {};
+    answer(request, {
+      transaction(name) {
+        const values = browser.get(name);
+        const transaction = {};
+        const run = (result) => {
+          setImmediate(() => transaction.oncomplete());
+          return { result };
+        };
+        transaction.objectStore = () => ({
+          get: (key) => run(structuredClone(values.get(key))),
+          put: (value, key) => run(values.set(key, structuredClone(value)) && key),
+          delete: (key) => run(void values.delete(key)),
+        });
+        return transaction;
+      },
+    });
+    return request;
+  },
+};
 
 const { OmemoManager, cryptoUtilities } = await import('../web/omemo.js');
 const axolotl = await import('../web/omemo-axolotl.js');
@@ -120,6 +150,26 @@ async function webClient(pep, account, deviceId) {
   await manager.announceAxolotlDevice();
   manager.ready = true;
   return manager;
+}
+
+// The web client in the one browser of these tests, from its real sign-in.
+async function signIn(pep, account, options = {}) {
+  const manager = new OmemoManager({ sendMessage: () => {}, ...pep.client(account) }, account, options);
+  manager.deviceAnnouncementDelay = async () => {};
+  manager.deviceRetirementGrace = async () => {};
+  await manager.initialize();
+  return manager;
+}
+
+// Tells a client what the server announces after a change of a device list.
+function announceLists(pep, owner, manager) {
+  for (const node of [NS.OMEMO2_DEVICES, NS.AXOLOTL_DEVICES]) {
+    const [payload] = pep.nodes.get(`${owner} ${node}`)?.values() || [];
+    if (payload) {
+      manager.handlePepEvent(owner,
+        parseXml(`<event xmlns='${NS.PUBSUB_EVENT}'><items node='${node}'><item id='current'>${payload}</item></items></event>`));
+    }
+  }
 }
 
 // The store of the web client without IndexedDB underneath.
@@ -338,6 +388,173 @@ const BOB = 'bob@example.test';
   await webClient(pep, BOB, 204);
   assert.equal((await alice.inspectDevices(BOB, true)).find(({ id }) => id === 204).trustState, 'untrusted',
     'a verified device of the older version does not make the account strict');
+}
+
+{
+  // A device that joins the account after this browser gets nothing until the
+  // user confirms it, and everything else goes on meanwhile.
+  clearBrowser();
+  const pep = new PepService();
+  const bob = await nativeClient(pep, BOB, 201);
+  const phone = await nativeClient(pep, ALICE, 900);
+  let announced = 0;
+  const options = { onNewDevice: ({ jid }) => { assert.equal(jid, ALICE); announced += 1; } };
+  let alice = await signIn(pep, ALICE, options);
+  const waiting = async () => (await alice.unconfirmedOwnDevices()).map(({ id }) => id);
+  const send = async (text) => {
+    const { xml } = await alice.encrypt(BOB, text);
+    assert.equal(await bob.decrypt(ALICE, xml), text);
+    return xml;
+  };
+  assert.equal(await phone.decrypt(ALICE, await send('to the phone')), 'to the phone',
+    'a device that was there before this browser needs no question');
+  assert.deepEqual(await waiting(), []);
+  assert.equal(announced, 0, 'the first list is no news');
+
+  const laptop = await webClient(pep, ALICE, 102);
+  await nativeClient(pep, ALICE, 901);
+  announceLists(pep, ALICE, alice);
+  assert.equal(announced, 2, 'the new devices were not announced');
+  assert.deepEqual(await waiting(), [102, 901]);
+  const toLaptop = (xml) => xml.includes("rid='102'");
+  const toApp = (xml) => xml.includes("rid='901'");
+  let xml = await send('one');
+  assert.ok(!toLaptop(xml) && !toApp(xml), 'an unconfirmed device can read along');
+  assert.equal(await phone.decrypt(ALICE, xml), 'one');
+  xml = (await alice.encryptGroup([BOB], 'room', 'room@conference.example.test')).xml;
+  assert.ok(!toLaptop(xml) && !toApp(xml), 'an unconfirmed device can read along in a room');
+
+  // It gains nothing by writing first.
+  const own = await alice.decrypt(stanza((await laptop.encrypt(BOB, 'let me in')).xml), ALICE);
+  assert.equal(own.body, 'let me in');
+  assert.equal(own.trustState, 'untrusted');
+  assert.ok(!toLaptop(await send('two')), 'a new device confirmed itself with a message');
+
+  // The browser is closed and opened again.
+  await alice.destroy();
+  alice = await signIn(pep, ALICE, options);
+  const [device, app] = await alice.unconfirmedOwnDevices();
+  assert.deepEqual([device.id, app.id], [102, 901], 'a new sign-in confirms the device');
+  assert.equal(device.fingerprint, (await laptop.getOwnDevice()).fingerprint);
+  assert.ok(Math.abs(Date.now() - Date.parse(device.since)) < 60_000);
+  assert.equal(device.trustState, 'untrusted');
+  assert.ok(!toLaptop(await send('three')));
+  assert.equal(announced, 2, 'a known device was announced again');
+
+  await alice.setDeviceTrust(ALICE, 102, device.identityKey, 'tofu', device);
+  xml = await send('four');
+  assert.ok(toLaptop(xml) && !toApp(xml), 'the user confirmed one of the two devices');
+  assert.deepEqual(await waiting(), [901]);
+  await alice.retireOtherOwnDevice(901);
+  assert.deepEqual(await waiting(), [], 'a removed device still asks');
+
+  // The keys of an unconfirmed device may be missing, or change.
+  pep.nodes.get(`${ALICE} ${NS.OMEMO2_DEVICES}`).set('current',
+    `<devices xmlns='${NS.OMEMO2}'>${[102, 103, alice.state.deviceId].map((id) => `<device id='${id}'/>`).join('')}</devices>`);
+  assert.ok(!(await send('five')).includes("rid='103'"));
+  const [incomplete] = await alice.unconfirmedOwnDevices();
+  assert.equal(incomplete.id, 103);
+  assert.equal(incomplete.fingerprint, null);
+
+  // With a verified device the account waits for every decision, as before.
+  await alice.setDeviceTrust(ALICE, 102, device.identityKey, 'verified', device);
+  assert.deepEqual(await waiting(), []);
+  await webClient(pep, ALICE, 104);
+  announceLists(pep, ALICE, alice);
+  await assert.rejects(alice.encrypt(BOB, 'x'), /104 尚未作出信任决定/);
+  await alice.destroy();
+}
+
+{
+  // The server cannot use a confirmed or known device id for a second key.
+  clearBrowser();
+  const pep = new PepService();
+  await nativeClient(pep, BOB, 201);
+  await webClient(pep, ALICE, 102);
+  const alice = await signIn(pep, ALICE);
+  // The first list is the one at the sign-in, not the one of the first message.
+  await webClient(pep, ALICE, 105);
+  const first = (await alice.encrypt(BOB, 'x')).xml;
+  assert.match(first, /<key rid='102'/);
+  assert.doesNotMatch(first, /<key rid='105'/);
+  const devices = pep.nodes.get(`${ALICE} ${NS.OMEMO2_DEVICES}`);
+  devices.set('current', `<devices xmlns='${NS.OMEMO2}'><device id='${alice.state.deviceId}'/></devices>`);
+  await nativeClient(pep, ALICE, 102);
+  assert.doesNotMatch((await alice.encrypt(BOB, 'x')).xml, /<key rid='102'/);
+  assert.deepEqual((await alice.unconfirmedOwnDevices()).map(({ id, axolotl: older }) => [id, older]), [[102, true], [105, true]]);
+  await alice.destroy();
+}
+
+{
+  // A move to another browser carries the open question along.
+  clearBrowser();
+  const pep = new PepService();
+  const source = await signIn(pep, ALICE);
+  await webClient(pep, ALICE, 102);
+  announceLists(pep, ALICE, source);
+  assert.deepEqual((await source.unconfirmedOwnDevices()).map(({ id }) => id), [102]);
+  const state = JSON.parse(JSON.stringify(source.state));
+  await source.destroy();
+  clearBrowser();
+  const destination = await signIn(pep, ALICE);
+  assert.deepEqual(await destination.unconfirmedOwnDevices(), []);
+  await destination.installDeviceTransfer({
+    state,
+    sha256: 'ab'.repeat(32),
+    metadata: {
+      account: ALICE, transfer_id: '8a4f0f0e-5a0e-4a53-9b61-3f5d1c1f7a10', generation: 1, source_device_id: state.deviceId,
+    },
+  }, Buffer.alloc(32, 7).toString('base64url'));
+  assert.equal(destination.state.deviceId, state.deviceId);
+  assert.equal(destination.awaitsConfirmation(destination.state, `${ALICE}.102`), true);
+  await destination.destroy();
+}
+
+{
+  // A contact gains devices without a question, and the conversation can say
+  // so: once for each device, but not for those that were there at the start.
+  clearBrowser();
+  const pep = new PepService();
+  const CAROL = 'carol@example.test';
+  const news = [];
+  const options = { onNewDevice: ({ jid }) => news.push(jid) };
+  let alice = await signIn(pep, ALICE, options);
+  const newDevices = (jid) => alice.newDevicesOf(jid).map(({ id }) => id);
+  await webClient(pep, BOB, 201);
+  await nativeClient(pep, BOB, 202);
+  await alice.encrypt(BOB, 'one');
+  assert.deepEqual(newDevices(BOB), []);
+  const tablet = await nativeClient(pep, BOB, 203);
+  announceLists(pep, BOB, alice);
+  assert.deepEqual(newDevices(BOB), [], 'the device is not accepted yet');
+  assert.equal(await tablet.decrypt(ALICE, (await alice.encrypt(BOB, 'two')).xml), 'two');
+  assert.deepEqual(newDevices(BOB), [203]);
+  assert.ok(Math.abs(Date.now() - Date.parse(alice.newDevicesOf(BOB)[0].since)) < 60_000);
+  await alice.encrypt(BOB, 'three');
+
+  // A contact who writes first, from one of two devices and later from a third.
+  await webClient(pep, CAROL, 301);
+  const app = await nativeClient(pep, CAROL, 302);
+  await alice.decrypt(stanza(await app.encrypt(ALICE, alice.state.deviceId, 'hello')), CAROL);
+  assert.deepEqual(newDevices(CAROL), []);
+  const other = await nativeClient(pep, CAROL, 303);
+  const opened = await alice.decrypt(stanza(await other.encrypt(ALICE, alice.state.deviceId, 'from the new one')), CAROL);
+  assert.equal(opened.trustState, 'tofu');
+  assert.deepEqual(newDevices(CAROL), [303]);
+  assert.deepEqual(news, [BOB, CAROL], 'each new device is news once');
+
+  await alice.destroy();
+  alice = await signIn(pep, ALICE, options);
+  await alice.encrypt(BOB, 'four');
+  assert.deepEqual([newDevices(BOB), newDevices(CAROL)], [[203], [303]], 'the new devices were forgotten');
+  assert.equal(news.length, 2);
+
+  const [verified] = await alice.inspectDevices(BOB);
+  await alice.setDeviceTrust(BOB, verified.id, verified.identityKey, 'verified', verified);
+  await nativeClient(pep, BOB, 204);
+  await assert.rejects(alice.encrypt(BOB, 'x'), /204 尚未作出信任决定/);
+  assert.deepEqual(newDevices(BOB), [203]);
+  await alice.destroy();
 }
 
 {

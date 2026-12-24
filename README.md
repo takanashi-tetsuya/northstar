@@ -201,8 +201,11 @@ The web client and Gajim 2.6.0 exchange encrypted messages in both directions:
 the web client uses OMEMO 2 and speaks the older version 0.3 to devices that
 announce nothing else. It accepts the first key of a contact's device
 automatically; compare the fingerprints in **Devices and fingerprints**
-to be sure that nobody is in between. Files sent from the web client need an HTTPS server
-address before a native client can open them.
+to be sure that nobody is in between. When a device is added to your own
+account, the browsers you already use show a notice and send it nothing until
+you confirm it. If the device is not yours, remove it and change your password.
+Files sent from the web client need an HTTPS server address before a native
+client can open them.
 
 Northstar provides the PEP, discovery and non-anonymous room information needed
 by OMEMO clients. Device trust and key verification remain client decisions. If

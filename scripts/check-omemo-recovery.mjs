@@ -60,6 +60,18 @@ const strictState = {
 assert.equal(validateTransferredOmemoState(strictState, 424242), strictState);
 assert.throws(() => validateTransferredOmemoState({ ...strictState, version: 6 }, 424242), /version is unsupported/);
 assert.throws(() => validateTransferredOmemoState({ ...strictState, futureRatchet: {} }, 424242), /unsupported schema/);
+const since = new Date(now).toISOString();
+const withKnownDevices = {
+  ...strictState,
+  knownDevices: { 'alice@example.org': {}, 'bob@example.org': { 7: { since, initial: true }, 8: { since, automatic: true }, 9: { since } } },
+};
+assert.equal(validateTransferredOmemoState(withKnownDevices, 424242), withKnownDevices);
+for (const devices of [
+  [], { 7: { initial: true } }, { 7: { since: 'yesterday' } }, { 7: { since, initial: 'yes' } }, { 7: { since, trusted: true } },
+  { 0: { since } }, { x: { since } }, Object.fromEntries(Array.from({ length: 1025 }, (_, index) => [index + 1, { since }])),
+]) {
+  assert.throws(() => validateTransferredOmemoState({ ...strictState, knownDevices: { 'bob@example.org': devices } }, 424242));
+}
 assert.throws(() => validateTransferredOmemoState({
   ...strictState,
   identityKeyPair: { ...strictState.identityKeyPair, privKey: b64(31, 2) },

@@ -1,6 +1,6 @@
 import { passkeysAvailable, createPasskey, authenticatePasskey } from './passkeys.js';
-import { XmppClient, NS, bareJid, child, contactJid, localpart, randomId, xmlEscape } from './xmpp.js?v=20261223-4';
-import { deleteValue, getValue, setValue } from './storage.js?v=20261223-4';
+import { XmppClient, NS, bareJid, child, contactJid, localpart, randomId, xmlEscape } from './xmpp.js?v=20261224-1';
+import { deleteValue, getValue, setValue } from './storage.js?v=20261224-1';
 import { MessageHistory, eraseMessageHistory, sameMessage } from './history.js';
 import {
   bookmarkPayload,
@@ -16,7 +16,7 @@ import {
   storedInvitation,
   validNick,
 } from './rooms.js';
-import { currentLocale, initializeI18n, translate, hasTranslation } from './i18n.js?v=20261223-4';
+import { currentLocale, initializeI18n, translate, hasTranslation } from './i18n.js?v=20261224-1';
 import { acquireProof, httpPowIntent, xmppPowIntent } from './pow.js?v=20260829-1';
 import {
   AckSettlementWindow,
@@ -46,7 +46,7 @@ const {
   isOmemoMessage,
   buildEncryptedFileContent,
   validateEncryptedAttachmentUrl,
-} = await import('./omemo.js?v=20261223-4');
+} = await import('./omemo.js?v=20261224-1');
 
 const $ = (selector) => document.querySelector(selector);
 const MAX_REQUESTS = 50;
@@ -75,6 +75,9 @@ const state = {
   archive: archiveFollower(),
   // Contact requests and group invitations that wait for an answer.
   requests: new Map(),
+  // Devices that joined this account and wait for the user.
+  newDevices: [],
+  newDevicesRun: 0,
   // The groups of the account (XEP-0402), or null until they were read.
   bookmarks: null,
   // Where older messages of a conversation can still come from.
@@ -858,6 +861,7 @@ function bindInterface() {
       updateBlockedState();
       renderMessages();
     }
+    renderDeviceNotices();
   });
 }
 
@@ -1181,6 +1185,12 @@ function bindXmppEvents(xmpp) {
     if (avatarItems?.getAttribute('node') === NS.AVATAR_METADATA) loadAvatar(event.detail.from, event.detail.from === state.account).catch(() => {});
     if (avatarItems?.getAttribute('node') === NS.BOOKMARKS && event.detail.from === state.account) followBookmarks(avatarItems);
     if (event.detail.from === state.selected) refreshSecurity(false);
+    if (event.detail.from === state.account
+      && [NS.OMEMO2_DEVICES, NS.AXOLOTL_DEVICES].includes(avatarItems?.getAttribute('node'))) {
+      refreshDeviceNotices();
+      // An app may announce its device before it publishes the keys.
+      setTimeout(refreshDeviceNotices, 10_000);
+    }
   });
   xmpp.addEventListener('blocking-change', (event) => {
     if (event.detail.action === 'unblock' && event.detail.jids.length === 0) state.blocked.clear();
@@ -1236,6 +1246,10 @@ async function enterChat() {
             : `OMEMO device ${deviceId} was removed remotely and disabled, but local key erasure did not complete. Clear this site's local data before using this browser again.`,
         });
       }
+    },
+    onNewDevice: ({ jid }) => {
+      if (jid === state.account) refreshDeviceNotices();
+      else if (jid === state.selected) renderMessages();
     },
     lookupRecoveryAuthority: () => request('/api/v1/me/omemo-recovery-authority'),
     lookupRecoveryTransfer: (transferId) => request(`/api/v1/me/omemo-recovery-transfers/${transferId}`),
@@ -1324,6 +1338,7 @@ async function enterChat() {
   state.reconnectAttempts = 0;
   renderConversations();
   renderRequests();
+  refreshDeviceNotices(true);
   syncArchive(state.archive);
   syncRooms();
 }
@@ -2021,6 +2036,73 @@ function renderRequests() {
     card.append(actions);
     return card;
   }));
+}
+
+// --- New devices of this account --------------------------------------------
+
+async function refreshDeviceNotices(refresh = false) {
+  const { omemo } = state;
+  if (!omemo?.ready) return;
+  const run = ++state.newDevicesRun;
+  try {
+    const devices = await omemo.unconfirmedOwnDevices(refresh);
+    if (run !== state.newDevicesRun || omemo !== state.omemo) return;
+    // What did not change is neither read aloud again nor replaced under a click.
+    if (JSON.stringify(devices) === JSON.stringify(state.newDevices)) return;
+    state.newDevices = devices;
+    renderDeviceNotices();
+  } catch (error) {
+    console.warn('The new devices of this account could not be read', error);
+  }
+}
+
+function renderDeviceNotices() {
+  $('#device-notices').replaceChildren(...state.newDevices.map((device) => {
+    const card = document.createElement('section');
+    card.className = 'device-notice';
+    card.dataset.deviceId = String(device.id);
+    const title = document.createElement('strong');
+    title.textContent = '你的账户添加了新设备';
+    const seen = document.createElement('p');
+    const since = new Date(device.since).toLocaleString(currentLocale(), { dateStyle: 'long', timeStyle: 'short' });
+    seen.textContent = `设备 ${device.id} · 首次见到：${since}`;
+    const fingerprint = document.createElement(device.fingerprint ? 'code' : 'p');
+    fingerprint.textContent = device.fingerprint || '暂时无法读取此设备的指纹。';
+    const advice = document.createElement('p');
+    advice.textContent = '在你确认之前，新消息不会加密给此设备。如果它不是你的，请在设备列表中移除它，并立即修改密码。';
+    const actions = document.createElement('div');
+    actions.className = 'device-notice-actions';
+    if (device.fingerprint) {
+      const trust = document.createElement('button');
+      trust.type = 'button';
+      trust.className = 'primary-button device-notice-trust';
+      trust.textContent = '信任此设备';
+      trust.addEventListener('click', () => trustNewDevice(device, trust));
+      actions.append(trust);
+    }
+    const list = document.createElement('button');
+    list.type = 'button';
+    list.className = 'secondary-button device-notice-list';
+    list.textContent = '打开设备列表';
+    list.addEventListener('click', () => openVerification(true, 'account'));
+    actions.append(list);
+    card.append(title, seen, fingerprint, advice, actions);
+    return card;
+  }));
+}
+
+// Accepts the key without calling it compared: a verified device would make
+// this account strict for every device that follows.
+async function trustNewDevice(device, button) {
+  button.disabled = true;
+  try {
+    await state.omemo.setDeviceTrust(state.account, device.id, device.identityKey, 'tofu', device);
+    toast('此设备已受信任，新消息也会加密给它。');
+  } catch (error) {
+    button.disabled = false;
+    toast(humanError(error), { type: 'error' });
+  }
+  await Promise.all([refreshDeviceNotices(), refreshSecurity(false)]);
 }
 
 async function removeSelectedContact() {
@@ -3361,7 +3443,9 @@ function renderMessages({ follow = false } = {}) {
     container.append(note);
   }
   let previousDay = '';
+  const news = newDeviceLines(messages);
   for (const message of messages) {
+    while (news.length && news[0].time <= Date.parse(message.timestamp)) container.append(news.shift().line);
     const day = new Date(message.timestamp).toLocaleDateString(locale, { year: 'numeric', month: 'long', day: 'numeric' });
     if (day !== previousDay) {
       const separator = document.createElement('div');
@@ -3416,6 +3500,7 @@ function renderMessages({ follow = false } = {}) {
     container.append(row);
     messageRows.set(message, row);
   }
+  container.append(...news.map(({ line }) => line));
   const anchorRow = anchor && messageRows.get(anchor.message);
   container.scrollTo({
     top: anchorRow
@@ -3423,6 +3508,25 @@ function renderMessages({ follow = false } = {}) {
       : container.scrollHeight,
     behavior: 'instant',
   });
+}
+
+// One line for each device that the contact added since the first message on
+// screen. It was accepted without a question, so the conversation says it.
+function newDeviceLines(messages) {
+  const contact = state.contacts.get(state.selected);
+  if (!contact || !messages.length) return [];
+  return (state.omemo?.newDevicesOf(state.selected) || [])
+    .map(({ id, since }) => ({ id, time: Date.parse(since) }))
+    .filter(({ time }) => time > Date.parse(messages[0].timestamp))
+    .sort((left, right) => left.time - right.time)
+    .map(({ id, time }) => {
+      const line = document.createElement('div');
+      line.className = 'message-system';
+      line.dataset.newDevice = String(id);
+      const date = new Date(time).toLocaleDateString(currentLocale(), { year: 'numeric', month: 'long', day: 'numeric' });
+      line.textContent = `${displayName(contact)} 使用了新设备（${date}）`;
+      return { time, line };
+    });
 }
 
 function roomEncryptionPeers(room) {
@@ -3472,9 +3576,9 @@ function messageSecurity(message) {
   return { state: 'encrypted-unverified', className: 'undecided', label: '◇ 已加密，但发送设备尚未验证' };
 }
 
-async function inspectConversationDevices(refresh) {
-  const peers = encryptionPeers();
-  if (!peers.length) throw new Error('群聊中还没有其他成员');
+async function inspectConversationDevices(refresh, scope = 'conversation') {
+  const peers = scope === 'account' ? [] : encryptionPeers();
+  if (!peers.length && scope !== 'account') throw new Error('群聊中还没有其他成员');
   const ownDevice = await state.omemo.getOwnDevice();
   const inspectionPeers = [...new Set([...peers, state.account])];
   const groups = await Promise.all(inspectionPeers.map(async (jid) => {
@@ -3509,7 +3613,9 @@ async function refreshSecurity(refresh) {
   label.textContent = '检查中';
   try {
     const devices = await inspectConversationDevices(refresh);
-    const unresolved = devices.filter((device) => !device.fingerprint || !['verified', 'tofu', 'distrusted'].includes(device.trustState));
+    // A new device of this account is left out until the user confirms it.
+    const unresolved = devices.filter((device) => !device.awaitsConfirmation
+      && (!device.fingerprint || !['verified', 'tofu', 'distrusted'].includes(device.trustState)));
     if (unresolved.length) {
       banner.dataset.securityState = 'unresolved-devices';
       throw new Error('有设备尚未验证、身份已变化或公钥包不可用；请先检查设备指纹');
@@ -3555,8 +3661,11 @@ async function refreshSecurity(refresh) {
 }
 
 let verificationOperation = Promise.resolve();
+// The dialog lists the devices of the conversation, or only those of this account.
+let verificationScope = 'conversation';
 
-function openVerification(refresh) {
+function openVerification(refresh, scope = verificationScope) {
+  verificationScope = scope;
   const operation = verificationOperation
     .catch(() => {})
     .then(() => openVerificationLocked(refresh));
@@ -3565,7 +3674,8 @@ function openVerification(refresh) {
 }
 
 async function openVerificationLocked(refresh) {
-  if (!state.selected) return;
+  const scope = verificationScope;
+  if (scope === 'conversation' && !state.selected) return;
   const list = $('#fingerprint-list');
   list.dataset.loading = 'true';
   const refreshButton = $('#refresh-devices');
@@ -3577,7 +3687,7 @@ async function openVerificationLocked(refresh) {
   list.append(loading);
   if (!$('#verify-dialog').open) $('#verify-dialog').showModal();
   try {
-    const devices = await inspectConversationDevices(refresh);
+    const devices = await inspectConversationDevices(refresh, scope);
     list.replaceChildren();
     for (const device of devices) {
       const card = document.createElement('section');
@@ -3676,10 +3786,10 @@ async function openVerificationLocked(refresh) {
     if (!devices.length) {
       const empty = document.createElement('div');
       empty.className = 'fingerprint-card';
-      empty.textContent = '对方尚未发布 OMEMO 设备。';
+      empty.textContent = scope === 'account' ? '你的账户没有其他 OMEMO 设备。' : '对方尚未发布 OMEMO 设备。';
       list.append(empty);
     }
-    await refreshSecurity(refresh);
+    await Promise.all([refreshSecurity(refresh), refreshDeviceNotices()]);
   } catch (error) {
     list.replaceChildren();
     const card = document.createElement('div');
@@ -3703,7 +3813,7 @@ function handleOmemoOptOut(peer, reason) {
 function handleSecurityButton() {
   const mode = state.securityModes.get(state.selected);
   if (!mode) {
-    openVerification(false);
+    openVerification(false, 'conversation');
     return;
   }
   if (!confirm(translate('继续使用 OMEMO 并拒绝降级为明文的请求？'))) return;
@@ -3781,6 +3891,7 @@ async function reconnect() {
     setConnection('online', '在线 · OMEMO 已启用');
     state.reconnectAttempts = 0;
     if (!resumed || !state.archive.synced) syncArchive(state.archive);
+    if (!resumed) refreshDeviceNotices(true);
     if (!resumed) syncRooms();
     else for (const room of state.rooms.values()) {
       if (room.joinState === 'idle') requestRoomJoin(room, { automatic: true });
@@ -4216,7 +4327,7 @@ function clearSensitiveSessionUi() {
     if (element) element.value = '';
   }
   for (const selector of [
-    '#message-list', '#fingerprint-list', '#conversation-list', '#request-list', '#room-member-list', '#room-invite-contacts',
+    '#message-list', '#fingerprint-list', '#conversation-list', '#request-list', '#device-notices', '#room-member-list', '#room-invite-contacts',
     '#passkey-list', '#report-message-list', '#report-history-list',
   ]) {
     $(selector)?.replaceChildren();
@@ -4305,6 +4416,7 @@ function endBrowserSession({
   state.omemoTransferId = null;
   state.omemoTransferGeneration = null;
   state.selected = null;
+  state.newDevices = [];
   $('#active-conversation').classList.add('hidden');
   $('#empty-state').classList.remove('hidden');
   $('#chat-view').classList.add('hidden');

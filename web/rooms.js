@@ -1,6 +1,6 @@
 // Group chat protocol parts without any user interface: addresses, the owner
 // form of a private group, invitations and XEP-0402 bookmarks.
-import { NS, bareJid, child, contactJid, localpart, xmlEscape } from './xmpp.js?v=20261223-4';
+import { NS, bareJid, child, contactJid, localpart, xmlEscape } from './xmpp.js?v=20261224-1';
 
 const MAX_NAME_CHARACTERS = 120;
 const MAX_NICK_CHARACTERS = 64;

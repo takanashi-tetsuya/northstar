@@ -60,6 +60,10 @@ const samples = [
   ['alice@example.test 正在输入…', 'ko', 'alice@example.test 님이 입력 중…'],
   ['文件下载失败 (503)', 'fr', 'Échec du téléchargement du fichier (503)'],
   ['设备 42', 'es', 'Dispositivo 42'],
+  ['设备 42 · 首次见到：24 December 2026 at 10:15', 'en', 'Device 42 · first seen 24 December 2026 at 10:15'],
+  ['Bob 使用了新设备（2026年12月24日）', 'zh-TW', 'Bob 使用了新裝置（2026年12月24日）'],
+  ['Bob 使用了新设备（24 December 2026）', 'de', 'Bob nutzt ein neues Gerät (24 December 2026)'],
+  ['你的账户添加了新设备', 'fr', 'Un nouvel appareil a été ajouté à votre compte'],
   ['OMEMO 完整性校验失败', 'en', 'OMEMO integrity verification failed'],
   ['OMEMO 完整性校验失败', 'fr', 'Échec de la vérification d’intégrité OMEMO'],
 ];

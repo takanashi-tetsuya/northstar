@@ -154,13 +154,17 @@ recipients must handle possible duplicates.
 
 The browser implements OMEMO 2 device/bundle publication, X3DH, Double Ratchet,
 trust on first use, multi-device repair/retirement, direct/group encryption,
-Stanza Content Encryption and encrypted file sources. The first key of a device
-is accepted automatically; a changed key blocks, and a contact with one verified
-device needs confirmation for every further one. Devices that announce only
-OMEMO 0.3 are addressed in that version, which authenticates neither the sender
-nor the room or time inside the message. Private identity/session material and
-the sealed local message history remain in browser storage; the server stores only public PEP material
-and encrypted envelopes. Encrypted upload bytes are AES-GCM ciphertext and the
+Stanza Content Encryption and encrypted file sources. The first key of a
+contact's device is accepted automatically, and the conversation notes each
+device that the contact adds later. A changed key blocks, and an account with
+one verified device needs confirmation for every further one. A device that
+joins the user's own account after this browser gets no message until the user
+confirms it; the devices on the first list that the browser reads count as known.
+Devices that announce only OMEMO 0.3 are addressed in that version, which
+authenticates neither the sender nor the room or time inside the message.
+Private identity/session material and the sealed local message history remain in
+browser storage; the server stores only public PEP material and encrypted
+envelopes. Encrypted upload bytes are AES-GCM ciphertext and the
 key/IV/name/type metadata travels inside OMEMO/SCE.
 
 `REQUIRE_ENCRYPTED_ARCHIVE=true` prevents plaintext message bodies from being

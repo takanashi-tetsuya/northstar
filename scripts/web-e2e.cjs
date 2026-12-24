@@ -400,6 +400,36 @@ async function assertDevicesTrustedOnFirstUse(page, expectedCount) {
   await page.locator('#verify-dialog').waitFor({ state: 'hidden' });
 }
 
+const ownDeviceNotice = (page, deviceId) => (
+  page.locator(`#device-notices .device-notice[data-device-id="${deviceId}"]`)
+);
+
+async function trustOwnDevice(page, deviceId) {
+  const notice = ownDeviceNotice(page, deviceId);
+  await notice.waitFor({ timeout: 30_000 });
+  await notice.locator('.device-notice-trust').click();
+  await notice.waitFor({ state: 'detached', timeout: 30_000 });
+}
+
+// Two browsers of one account that sign in at the same time: whoever finds the
+// other one in the first device list accepts it, otherwise the user is asked.
+async function acceptConcurrentOwnDevice(page, deviceId) {
+  await page.locator('#verify-button').click();
+  await waitForVerificationIdle(page);
+  await page.locator('#refresh-devices').click();
+  await waitForVerificationIdle(page);
+  const trustState = await page.locator(`#fingerprint-list .fingerprint-card[data-device-id="${deviceId}"]`)
+    .getAttribute('data-trust-state', { timeout: 30_000 });
+  await page.keyboard.press('Escape');
+  await page.locator('#verify-dialog').waitFor({ state: 'hidden' });
+  if (trustState === 'tofu') {
+    check(await ownDeviceNotice(page, deviceId).count() === 0, 'an accepted own device still asks for a decision');
+    return;
+  }
+  check(trustState === 'untrusted', `the other own device has the unexpected trust state ${trustState}`);
+  await trustOwnDevice(page, deviceId);
+}
+
 async function persistedEncryptedOutboxSummary(page) {
   return page.evaluate(async () => {
     const account = document.querySelector('#self-name')?.textContent?.trim() || '';
@@ -583,7 +613,7 @@ async function main() {
       'OMEMO private state was not sealed with a non-exportable browser key',
     );
     const strictOmemoParser = await alicePage.evaluate(async () => {
-      const { OmemoManager, cryptoUtilities, buildEncryptedFileContent } = await import('/omemo.js?v=20261223-4');
+      const { OmemoManager, cryptoUtilities, buildEncryptedFileContent } = await import('/omemo.js?v=20261224-1');
       const documentFor = (xml) => new DOMParser().parseFromString(xml, 'application/xml');
       const valid = cryptoUtilities.parseDeviceList(
         documentFor("<devices xmlns='urn:xmpp:omemo:2'><device id='1' label='Phone' labelsig='ignored-until-verified'/><device id='2'/></devices>").documentElement,
@@ -957,8 +987,11 @@ async function main() {
     const bobConversationOnAlice = alicePage.locator(`.conversation-item[data-jid="${bob}@localhost"]`);
     await bobConversationOnAlice.waitFor({ timeout: 20_000 });
     await bobConversationOnAlice.click();
-    // Alice compares nothing, so Bob's device and her own other browser are
-    // accepted on first use and stay distinct from verified ones.
+    // Alice compares nothing, so Bob's device is accepted on first use. Her own
+    // other browser may need her word. Both stay distinct from verified ones.
+    const deviceIdOf = async (page) => (await page.locator('#own-device-id').textContent()).trim();
+    await acceptConcurrentOwnDevice(alicePage, await deviceIdOf(aliceSecondPage));
+    await acceptConcurrentOwnDevice(aliceSecondPage, await deviceIdOf(alicePage));
     await assertDevicesTrustedOnFirstUse(alicePage, 2);
 
     const directMessage = `OMEMO direct ${suffix}`;
@@ -1244,6 +1277,28 @@ async function main() {
     );
     await bobConversationOnSecond.waitFor({ timeout: 20_000 });
     await bobConversationOnSecond.click();
+    // Alice's first browser asks before the new one can read along, and other
+    // conversations go on meanwhile.
+    const replacementNotice = ownDeviceNotice(alicePage, replacementDeviceId.trim());
+    await replacementNotice.waitFor({ timeout: 30_000 });
+    check(
+      (await replacementNotice.locator('code').textContent()).trim()
+        === (await aliceSecondPage.locator('#own-fingerprint').textContent()).trim(),
+      'the notice about a new own device shows another fingerprint',
+    );
+    check(await ownDeviceNotice(aliceSecondPage, await deviceIdOf(alicePage)).count() === 0,
+      'a fresh browser asked about the devices that were there before it');
+    const beforeConfirmation = `Before the confirmation ${suffix}`;
+    await sendText(alicePage, beforeConfirmation);
+    await bobPage.locator('.message-row.incoming .message-bubble', { hasText: beforeConfirmation }).waitFor({ timeout: 30_000 });
+    await trustOwnDevice(alicePage, replacementDeviceId.trim());
+    const afterConfirmation = `After the confirmation ${suffix}`;
+    await sendText(alicePage, afterConfirmation);
+    await aliceSecondPage.locator('.message-row.outgoing .message-bubble', { hasText: afterConfirmation }).waitFor({ timeout: 30_000 });
+    check(
+      await aliceSecondPage.locator('.message-row .message-bubble', { hasText: beforeConfirmation }).count() === 0,
+      'an unconfirmed device of the account could read a message',
+    );
     // The new browser can write at once. Bob has verified Alice, so for him
     // each new device of hers needs a decision before he answers.
     const freshDeviceMessage = `From a new device ${suffix}`;
@@ -1299,7 +1354,7 @@ async function main() {
     );
 
     check(failures.length === 0, failures.join('\n'));
-    console.log('web-e2e: concurrent/replaced OMEMO devices, trust on first use, strict trust after verification, remote revocation, multi-device direct delivery, group messages, a group archive whose author left, private messages inside a group, encrypted upload/download, avatar, admin session revocation, dashboard and mobile layout passed');
+    console.log('web-e2e: concurrent/replaced OMEMO devices, trust on first use, confirmation of new own devices, strict trust after verification, remote revocation, multi-device direct delivery, group messages, a group archive whose author left, private messages inside a group, encrypted upload/download, avatar, admin session revocation, dashboard and mobile layout passed');
   } finally {
     await browser.close();
   }

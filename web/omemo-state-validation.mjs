@@ -2,6 +2,7 @@ const MAX_DEVICE_ID = 0x7fffffff;
 const MAX_PREKEYS = 1000;
 const MAX_RETIRED_PREKEYS = 100;
 const MAX_IDENTITIES = 8192;
+const MAX_KNOWN_DEVICES = 1024;
 const MAX_SESSIONS = 8192;
 const MAX_SESSION_BYTES = 1024 * 1024;
 const STATE_VERSION = 5;
@@ -261,7 +262,7 @@ export function validateTransferredOmemoState(state, expectedDeviceId, deseriali
     'pendingTrustMessages', 'lastTrustTimestamps', 'sessions', 'nextPreKeyId',
     'oldSignedPreKeys',
   ];
-  exactKeys(state, [...required, 'legacyDeviceId', 'axolotl'], required, 'Transferred OMEMO state');
+  exactKeys(state, [...required, 'legacyDeviceId', 'axolotl', 'knownDevices'], required, 'Transferred OMEMO state');
   if (state.version !== STATE_VERSION) throw new Error('Transferred OMEMO state version is unsupported');
   integer(state.deviceId, 1, MAX_DEVICE_ID, 'Transferred OMEMO device ID');
   if (state.deviceId !== Number(expectedDeviceId) || state.deviceIdExpanded !== true) {
@@ -287,6 +288,25 @@ export function validateTransferredOmemoState(state, expectedDeviceId, deseriali
   for (const [address, value] of timestamps) {
     addressKey(address, 'OMEMO trust timestamp address');
     integer(value, 0, Number.MAX_SAFE_INTEGER, 'OMEMO trust timestamp');
+  }
+
+  if (state.knownDevices !== undefined) {
+    const owners = Object.entries(object(state.knownDevices, 'Known OMEMO devices'));
+    if (owners.length > MAX_IDENTITIES) throw new Error('Transferred known OMEMO devices are oversized');
+    for (const [owner, devices] of owners) {
+      const known = Object.entries(object(devices, 'Known OMEMO devices of an account'));
+      if (!owner || owner.length > 3100 || known.length > MAX_KNOWN_DEVICES) {
+        throw new Error('Known OMEMO devices of an account are invalid');
+      }
+      for (const [id, device] of known) {
+        keyId(id, 'Known OMEMO device ID');
+        exactKeys(device, ['since', 'initial', 'automatic'], ['since'], 'Known OMEMO device');
+        timestamp(device.since, 'Known OMEMO device time');
+        for (const key of ['initial', 'automatic']) {
+          if (device[key] !== undefined && device[key] !== true) throw new Error(`Known OMEMO device ${key} is invalid`);
+        }
+      }
+    }
   }
   return state;
 }

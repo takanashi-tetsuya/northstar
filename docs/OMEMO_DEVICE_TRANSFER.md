@@ -183,6 +183,12 @@ outbound content-key distribution until the user re-verifies fingerprints.
 The destination's old encrypted outbox is erased because those ciphertexts were
 created by the replaced device state.
 
+The temporary device of the destination joins the account when the destination
+signs in, so the source may show it as a new device. It needs no confirmation:
+the import removes it. The moved state also contains the devices that the source
+knew, so a device that waited for confirmation there gets nothing after the move
+either.
+
 If local installation succeeds but server consumption is definitively rejected,
 the destination copy and its wrapping key are erased and the user must sign in
 to create a fresh temporary device before retrying. If the HTTP result is

@@ -571,8 +571,9 @@ async fn retract_graph_outcast_and_last_item_snapshots_are_linearizable() {
     );
 
     // Owner batch subscription reads the retained item while holding the
-    // same node lock and emits one transition plus one last-item row.
-    let last_jid = format!("last-{suffix}@example.test/tablet");
+    // same node lock and emits one transition plus one last-item row. An
+    // owner adds only their own JIDs.
+    let last_jid = format!("{owner}/tablet");
     let (last_tx, mut last_rx) = tokio::sync::mpsc::unbounded_channel();
     let last_renderer = RaceMutationRenderer {
         inner: PubSubEventRenderer::new("example.test"),

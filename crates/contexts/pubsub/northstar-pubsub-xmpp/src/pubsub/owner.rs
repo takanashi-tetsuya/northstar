@@ -370,6 +370,12 @@ async fn handle_owner_set_operation<
                             "too-many-subscriptions",
                         )));
                     }
+                    // XEP-0060 section 8.8: an owner decides about requests
+                    // and existing subscriptions, not for somebody who did not
+                    // subscribe.
+                    SetSubscriptionsOutcome::NotSubscribed => {
+                        return Ok(PubSubReply::Error("not-acceptable"));
+                    }
                     SetSubscriptionsOutcome::InvalidSubid => {
                         return Ok(PubSubReply::ExtendedError(PubSubError::new(
                             "not-acceptable",
@@ -437,6 +443,9 @@ async fn handle_owner_set_operation<
                 match service.execute_pubsub_set_affiliations(cmd).await?.outcome {
                     SetAffiliationsOutcome::LastOwner => {
                         return Ok(PubSubReply::Error("not-acceptable"));
+                    }
+                    SetAffiliationsOutcome::LimitExceeded => {
+                        return Ok(PubSubReply::Error("policy-violation"));
                     }
                     SetAffiliationsOutcome::NotFound => {
                         return Ok(PubSubReply::Error("item-not-found"));

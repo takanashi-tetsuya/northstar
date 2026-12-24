@@ -132,6 +132,8 @@ pub enum PubSubConfigOutcome {
 pub enum SetSubscriptionsOutcome {
     Updated(Vec<(String, String, String)>),
     LimitExceeded,
+    /// An owner tried to subscribe somebody else.
+    NotSubscribed,
     InvalidSubid,
     NotFound,
     Forbidden,
@@ -144,6 +146,7 @@ pub enum SetAffiliationsOutcome {
         approved_subscriptions: Vec<(String, String)>,
     },
     LastOwner,
+    LimitExceeded,
     NotFound,
     Forbidden,
 }

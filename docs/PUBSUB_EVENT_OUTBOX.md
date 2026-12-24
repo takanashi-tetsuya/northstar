@@ -7,8 +7,8 @@ The authoritative tables are introduced by migration `0085`:
 - `pubsub_event_outbox` stores one immutable row per recipient;
 - `pubsub_event_streams` assigns a monotonic sequence to each
   source/recipient stream;
-- sharded and per-domain capacity tables fail the originating mutation closed
-  before an unbounded queue can be accepted;
+- sharded, per-domain and per-publisher capacity tables fail the originating
+  mutation closed before an unbounded queue can be accepted;
 - `pubsub_event_dead_letters` retains terminal metadata and the SHA-256 payload
   digest, but deliberately does not retain another copy of the stanza body.
 
@@ -59,6 +59,13 @@ process; an obsolete worker cannot acknowledge, retry or dead-letter it, and a
 lapsed lease is never renewed. Since migration `0225` the runtime role
 reaches these tables only through the capabilities described in
 [database roles](DATABASE_ROLES.md). Routing failures use bounded exponential backoff.
+A notification for an address of this server that has no session on any node is
+retried only until it is two minutes old, so that a client can reconnect, and is
+then dropped without a dead letter; the two minutes start no earlier than the
+start of the delivering process. Later notifications for the same recipient wait
+behind it and do not wait again. A session that exists but does not take the
+notification (a full queue, a presence state the subscriber did not choose) and
+every remote domain keep all attempts.
 Expired rows and rows reaching the attempt limit move to dead-letter metadata.
 Payload-binding failures are terminal immediately.
 
@@ -77,8 +84,28 @@ acknowledge a PostgreSQL event row.
 The schema bounds each of 64 uniformly selected shards to 10,000 rows and
 64 MiB. Per-domain accounting uses the same 64 shards with 781 rows each, for
 a hard 49,984-row target-domain maximum without forcing every concurrent
-publisher to wait on one domain-wide PostgreSQL row lock. A capacity error
-rolls back the originating mutation. Event payloads are capped at 4 MiB and
+publisher to wait on one domain-wide PostgreSQL row lock.
+
+Within these limits nobody can take the place of the others:
+
+- Each publisher has a share. The publisher of a PEP event is the account; for a
+  node of the PubSub service it is the creator of the node; and all nodes that
+  users of one other server created have one share together. PEP and the PubSub
+  service are counted apart, because others can publish into an open node of the
+  same person. A publish is refused when earlier publishes of the publisher
+  still hold 97 rows (an eighth of the 781 of a target domain) or 8 MiB (an
+  eighth) in one of the shards it needs, about 6,200 rows in all. The size of
+  the publish itself does not count, so one publish to the 10,000 subscribers of
+  a full node passes; with it a publisher holds at most 390 rows and 32 MiB in a
+  shard.
+- All nodes of the PubSub service together hold at most half: 5,000 rows and
+  32 MiB of a shard, and 390 of the 781 rows of a target domain. The other half
+  is always left to PEP.
+
+A share is free again when its rows are delivered, dropped, expired or
+dead-lettered. A capacity error rolls back the originating mutation, and the
+publisher gets `resource-constraint` with type `wait`. Event payloads are capped
+at 4 MiB and
 default to a seven-day TTL. Dead-letter metadata is purged after 30 days.
 Idle ordering-stream counters with no queued recipient are likewise removed
 after 30 days, so churn through deleted node names cannot grow metadata forever.
@@ -93,7 +120,16 @@ coalescing key.
 
 Alert on any dead letter or capacity rejection. A sustained pending row/byte
 increase indicates downstream socket, cluster, federation, policy or database
-health trouble. Relevant metrics are:
+health trouble. A rejection without such a backlog is one publisher over its
+share; this query shows who holds the outbox:
+
+```sql
+SELECT publisher, sum(queued_rows) AS rows, sum(queued_bytes) AS bytes
+  FROM pubsub_event_outbox_publisher_capacity
+ GROUP BY publisher ORDER BY rows DESC LIMIT 20;
+```
+
+Relevant metrics are:
 
 - `xmpp_pubsub_event_outbox_pending_rows`;
 - `xmpp_pubsub_event_outbox_pending_bytes`;

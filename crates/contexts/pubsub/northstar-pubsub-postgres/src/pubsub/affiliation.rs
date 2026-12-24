@@ -197,6 +197,29 @@ pub async fn set_affiliations_with_renderer(
         transaction.rollback().await?;
         return Ok(SetAffiliationsOutcome::LastOwner);
     }
+    // A node has at most 10,000 affiliations; one above the limit can shrink.
+    let (stored, stored_changed): (i64, Vec<String>) = sqlx::query_as(
+        "SELECT COUNT(*), COALESCE(array_agg(jid) FILTER (WHERE jid = ANY($2)), '{}')
+           FROM pubsub_affiliations WHERE node_id = $1",
+    )
+    .bind(node_id)
+    .bind(&changed_jids)
+    .fetch_one(&mut *transaction)
+    .await?;
+    let growth = changes
+        .iter()
+        .map(
+            |(jid, affiliation)| match (*affiliation == "none", stored_changed.contains(jid)) {
+                (true, true) => -1,
+                (false, false) => 1,
+                _ => 0,
+            },
+        )
+        .sum::<i64>();
+    if growth > 0 && stored + growth > 10_000 {
+        transaction.rollback().await?;
+        return Ok(SetAffiliationsOutcome::LimitExceeded);
+    }
     if expected_revoked.is_some_and(|expected| expected != revoked_subscriptions)
         || expected_approved.is_some_and(|expected| expected != approved_subscriptions)
     {

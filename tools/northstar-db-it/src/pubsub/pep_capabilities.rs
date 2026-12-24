@@ -628,3 +628,60 @@ async fn pep_subscription_insert_waits_for_a_concurrent_insert_into_the_same_nod
         .await
         .unwrap();
 }
+
+/// One domain that this server does not host holds at most a quarter of the
+/// 10,000 places of a PEP node.
+#[tokio::test]
+#[ignore = "requires TEST_DATABASE_URL pointing to an isolated PostgreSQL database"]
+async fn pep_one_remote_domain_takes_a_quarter_of_the_places() {
+    let pool = crate::support::operation_mutation_pool().await;
+    let mut transaction = pool.begin().await.unwrap();
+    let tx = &mut *transaction;
+    let (owner, owner_name) = account(tx, "pep-quarter-owner", false).await;
+    let owner_credential =
+        crate::support::stream_credential_in(tx, owner, &format!("{owner_name}@{DOMAIN}/pep"))
+            .await;
+    assert_eq!(
+        create_node(
+            tx,
+            owner,
+            "quarter",
+            "open",
+            2,
+            true,
+            Some(&owner_credential)
+        )
+        .await,
+        Some(true)
+    );
+    sqlx::query(
+        "INSERT INTO pep_subscriptions(owner_id,node,subscriber_jid,subid) \
+         SELECT $1,'quarter','q-'||n||'@remote.test','pep-quarter-'||n \
+           FROM pg_catalog.generate_series(1,2499) n",
+    )
+    .bind(owner)
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    for (jid, accepted) in [
+        ("last@remote.test", true),
+        ("late@remote.test", false),
+        ("somebody@other.test", true),
+    ] {
+        assert_eq!(
+            subscribe(
+                tx,
+                owner,
+                "quarter",
+                jid,
+                &format!("pep-quarter-{jid}"),
+                None,
+                Some(crate::support::remote_peer_secret())
+            )
+            .await,
+            Some(accepted),
+            "{jid}"
+        );
+    }
+    transaction.rollback().await.unwrap();
+}

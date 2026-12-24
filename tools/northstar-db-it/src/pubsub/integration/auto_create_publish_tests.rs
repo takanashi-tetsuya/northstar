@@ -266,8 +266,16 @@ async fn auto_create_publish_outbox_capacity_rolls_back_creation() {
     // Migration 0225: the enqueue capability counts the domain under its
     // capacity row lock and refuses with FALSE instead of tripping the
     // counter's CHECK constraint.
-    let error = format!("{:#}", outcome.unwrap_err());
-    assert!(error.contains("pubsub_event_outbox_capacity"), "{error}");
+    let error = outcome.unwrap_err();
+    assert!(
+        format!("{error:#}").contains("pubsub_event_outbox_capacity"),
+        "{error:#}"
+    );
+    // The publisher is told to try again later.
+    assert!(
+        northstar_pubsub_application::is_pubsub_mutation_busy(&error),
+        "{error:#}"
+    );
     fixture.assert_rolled_back(&pool).await;
 }
 

@@ -542,6 +542,10 @@ and Docker artifacts and their provenance. They do not repeat source CI.
 - [ ] Apply [migration `0261`](../migrations/0261_account_enumeration_and_passkey_authority.sql),
   which closes a denial and an enumeration of Passkey logins and registrations
   and protects stored Passkey keys. Nodes can be upgraded one by one.
+- [ ] Apply [migration `0262`](../migrations/0262_pubsub_publisher_shares.sql),
+  which gives each publisher a share of the PubSub event outbox and lets node
+  owners add only their own subscriptions; reconcile exact grants right after
+  it. Nodes can be upgraded one by one.
 - [ ] Apply [migration `0255`](../migrations/0255_admin_password_reset.sql),
   which adds the password reset by an administrator; reconcile exact grants
   right after it. Nodes can be upgraded one by one.

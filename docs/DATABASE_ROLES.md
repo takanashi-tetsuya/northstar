@@ -1694,7 +1694,8 @@ JID. A subscriber subscribes, reconfigures and unsubscribes only its own JID.
 Affiliation changes, owner subscription changes, approving or denying a
 pending subscription and narrowing a node to its whitelist require an owner
 and take the node row `FOR UPDATE`, which also serializes the last-owner rule
-and the node's limit of 10,000 subscriptions. Making an entity an outcast or
+and the node's limit of 10,000 subscriptions. Since `0262` an owner adds only
+the owner's own JIDs. Making an entity an outcast or
 publish-only, or removing a whitelist member, deletes its subscriptions and
 queued digests. All three digest enqueue paths take the recipient lock
 (`hashtextextended(<subscriber JID>, 3)`) before checking the limits of
@@ -1908,7 +1909,7 @@ an earlier delivery of the same event, derives the capacity shard from the
 delivery id, and counts the shard (10,000 rows, 64 MiB) and the target
 domain (781 rows per shard) under the capacity rows `FOR UPDATE`, the rows and
 the order the `0085` trigger already locks; a full shard or domain returns
-`FALSE`. `northstar_pubsub_outbox_claim` takes due stream heads `FOR UPDATE
+`FALSE`, and since `0262` a publisher's full share does too. `northstar_pubsub_outbox_claim` takes due stream heads `FOR UPDATE
 SKIP LOCKED` and draws the lease token in the database; acknowledge, renew,
 retry and dead-letter match that token, renewal also needs an unexpired lease
 and delivery, and a dead letter records only `expired`, `attempt-limit` or
@@ -2561,6 +2562,29 @@ runtime capabilities under the same signatures, owners and grants:
   passkey are counted apart (four for an account, 4,096 for the deployment), under an advisory
   lock of the account that only a caller with a live bearer of it reaches.
 - `northstar_user_register` (`0242`) judges the invitation before it looks at the username.
+
+[Migration `0262`](../migrations/0262_pubsub_publisher_shares.sql) keeps one publisher, one other server and
+one node owner from using up what all users of PubSub and PEP share:
+
+- `northstar_pubsub_outbox_enqueue` (`0225`) also counts the publisher's share and the half of
+  the PubSub service, in the new table `pubsub_event_outbox_publisher_capacity` (the runtime can
+  only read it) and in new counter columns. The database derives the publisher from the node or
+  the PEP account, not from the caller. It now locks the shard row before the stream row. See
+  [PUBSUB_EVENT_OUTBOX.md](PUBSUB_EVENT_OUTBOX.md) for the limits.
+- `northstar_pubsub_outbox_shards_lock` is new: a transaction that enqueues several deliveries
+  first locks all their shard rows in ascending order. Without it two publishes to many recipients
+  could deadlock. The delete trigger accounts for a statement's rows in the same order.
+- `northstar_pubsub_subscriptions_owner_set` (`0244`) lets an owner approve, refuse, change and
+  remove the subscriptions that exist, and add only JIDs of the owner. A request with any other
+  new subscriber returns `FALSE` and changes nothing; before, an owner could subscribe people who
+  had not asked.
+- `northstar_pubsub_subscribe` (`0244`) and `northstar_pep_subscription_insert` (`0244`) refuse the
+  2,501st subscription of one domain that is not the hosted one, a quarter of a node's places.
+- `northstar_pubsub_affiliations_apply` (`0244`) keeps a node at 10,000 affiliations.
+
+The replaced functions keep their signatures and grants. The three trigger functions of the outbox
+are private `SECURITY DEFINER` functions now. What is above a new limit stays; only growth is
+refused.
 
 The [authentication authority design](architecture/auth-authority.zh-TW.md) lists every
 capability that issues or changes authentication material and decides, for each, whether

@@ -165,6 +165,7 @@ pub enum SetAffiliationsOutcome {
         approved_subscriptions: Vec<(String, String)>,
     },
     LastOwner,
+    LimitExceeded,
     NotFound,
     Forbidden,
 }
@@ -174,6 +175,8 @@ pub enum SetSubscriptionsOutcome {
     /// Canonical JID, new state and stable SubID for each actual transition.
     Updated(Vec<(String, String, String)>),
     LimitExceeded,
+    /// An owner tried to subscribe somebody else.
+    NotSubscribed,
     InvalidSubid,
     NotFound,
     Forbidden,

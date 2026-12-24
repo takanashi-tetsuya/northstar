@@ -37,22 +37,27 @@ pub async fn create_node_and_publish_items_with_renderer(
     )
     .await?
     {
-        CreateNodeInTransactionOutcome::Created(created) => match publish_items_in_transaction(
-            &mut transaction,
-            &created,
-            &publisher_jid,
-            items,
-            None,
-            max_storage_bytes_per_owner,
-            renderer,
-            PublishPolicyScope::AutoCreate(config),
-            actor_credential,
-        )
-        .await?
-        {
-            PublishItemsOutcome::Published => AutoCreatePublishOutcome::Published,
-            outcome => AutoCreatePublishOutcome::Publish(outcome.into()),
-        },
+        CreateNodeInTransactionOutcome::Created(created, create_event) => {
+            match publish_items_in_transaction(
+                &mut transaction,
+                &created,
+                &publisher_jid,
+                items,
+                None,
+                max_storage_bytes_per_owner,
+                renderer,
+                PublishPolicyScope::AutoCreate {
+                    config,
+                    create_event,
+                },
+                actor_credential,
+            )
+            .await?
+            {
+                PublishItemsOutcome::Published => AutoCreatePublishOutcome::Published,
+                outcome => AutoCreatePublishOutcome::Publish(outcome.into()),
+            }
+        }
         CreateNodeInTransactionOutcome::NodeExists => AutoCreatePublishOutcome::NodeExists,
         CreateNodeInTransactionOutcome::Failed(outcome) => {
             AutoCreatePublishOutcome::Create(outcome.into())

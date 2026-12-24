@@ -887,6 +887,8 @@ impl PepSubscriptionMutationRepository for PostgresPubSubRepository {
             ))
         .fetch_one(&mut *transaction)
         .await?;
+        // Refused as well when the subscriber's domain, not this server's, holds
+        // a quarter of the node's places.
         if inserted != Some(true) {
             transaction.rollback().await?;
             return Ok(PepSubscribeResult::from(PepSubscribeOutcome::LimitExceeded));

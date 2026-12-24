@@ -430,6 +430,25 @@ async fn subscribe_locked(
             transaction.rollback().await?;
             return Ok(PubSubSubscribeOutcome::LimitExceeded);
         }
+        // One other domain holds at most a quarter of these places.
+        let domain = requester.canonical().domainpart();
+        if domain != local_domain {
+            let domain_count: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM pubsub_subscriptions
+                  WHERE node_id = $1 AND (expire IS NULL OR expire > $2)
+                    AND (split_part(jid, '/', 1) = $3
+                         OR right(split_part(jid, '/', 1), length($3) + 1) = '@' || $3)",
+            )
+            .bind(node_id)
+            .bind(event_time)
+            .bind(domain)
+            .fetch_one(&mut *transaction)
+            .await?;
+            if domain_count >= 2_500 {
+                transaction.rollback().await?;
+                return Ok(PubSubSubscribeOutcome::LimitExceeded);
+            }
+        }
     }
     let subscribed: Option<bool> = sqlx::query_scalar(
         "SELECT northstar_pubsub_subscribe($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)",

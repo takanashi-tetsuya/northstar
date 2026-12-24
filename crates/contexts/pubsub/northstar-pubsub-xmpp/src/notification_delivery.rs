@@ -14,6 +14,18 @@ use northstar_xmpp_types::jid::CanonicalJid;
 use std::{future::Future, sync::atomic::Ordering};
 use uuid::Uuid;
 
+/// The recipient is an address of this server and has no session on any node.
+#[derive(Debug)]
+pub struct RecipientWithoutSession;
+
+impl std::fmt::Display for RecipientWithoutSession {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the notification's recipient has no session")
+    }
+}
+
+impl std::error::Error for RecipientWithoutSession {}
+
 /// Recipient policy, cluster routes and federation shared by PubSub and PEP delivery.
 pub trait PubSubNotificationPorts: NotificationAdmission {
     fn remote_nodes(&self, recipient: &str) -> impl Future<Output = Result<Vec<String>>> + Send;
@@ -72,7 +84,9 @@ impl<P: PubSubNotificationPorts> PubSubNotificationDelivery<P> {
             let mut delivered = false;
             let mut show_eligible = 0_usize;
             let mut policy_eligible = 0_usize;
-            for (full_jid, session) in session_entries_for_in(&self.sessions, recipient) {
+            let targets = session_entries_for_in(&self.sessions, recipient);
+            let has_local_session = !targets.is_empty();
+            for (full_jid, session) in targets {
                 if !show_matches(session.show.load(Ordering::Relaxed), show_values)
                     || !bare_recipient_eligible(bare_target, &session)
                 {
@@ -132,7 +146,10 @@ impl<P: PubSubNotificationPorts> PubSubNotificationDelivery<P> {
                 local_terminal || remote.suppressed,
                 local_retry || remote.retry,
             ) {
-                anyhow::bail!("no eligible PubSub resource accepted the notification");
+                return Err(undelivered(
+                    has_local_session || remote.has_session,
+                    "no eligible PubSub resource accepted the notification",
+                ));
             }
             return Ok(());
         }
@@ -196,7 +213,10 @@ impl<P: PubSubNotificationPorts> PubSubNotificationDelivery<P> {
                 suppressed || remote.suppressed,
                 retry || remote.retry,
             ) {
-                anyhow::bail!("no PubSub resource accepted the notification");
+                return Err(undelivered(
+                    !targets.is_empty() || remote.has_session,
+                    "no PubSub resource accepted the notification",
+                ));
             }
         } else if self.ports.federation_domain_allowed(target_domain) {
             if !self
@@ -219,6 +239,8 @@ impl<P: PubSubNotificationPorts> PubSubNotificationDelivery<P> {
 /// notification.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(super) struct RemoteFanout {
+    /// Some other node holds a session of the recipient.
+    pub(super) has_session: bool,
     pub(super) accepted: bool,
     pub(super) suppressed: bool,
     pub(super) retry: bool,
@@ -239,6 +261,7 @@ pub(super) async fn fan_out_to_remote_nodes<P: PubSubNotificationPorts>(
 ) -> Result<RemoteFanout> {
     let mut outcome = RemoteFanout::default();
     for node_id in ports.remote_nodes(recipient).await? {
+        outcome.has_session = true;
         match ports
             .send_pubsub_notification(&node_id, recipient, message, expected_account, show_values)
             .await
@@ -317,6 +340,15 @@ pub(super) fn with_current_notification_route<T>(
 
 pub(super) fn notification_requires_retry(delivered: bool, suppressed: bool, retry: bool) -> bool {
     !delivered && (retry || !suppressed)
+}
+
+/// The error of a notification that no session of a local recipient took.
+pub(super) fn undelivered(has_session: bool, reason: &'static str) -> anyhow::Error {
+    if has_session {
+        anyhow::anyhow!(reason)
+    } else {
+        RecipientWithoutSession.into()
+    }
 }
 
 #[cfg(test)]

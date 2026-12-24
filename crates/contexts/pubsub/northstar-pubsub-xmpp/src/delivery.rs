@@ -13,6 +13,7 @@ use northstar_pubsub_core::{
     PubSubOutboxDeliveryKind,
 };
 use northstar_telemetry::metrics::{DurationHistogram, DurationTimer};
+use northstar_time::{DateTime, Utc};
 use northstar_xml_builder::XmlElement;
 use std::future::Future;
 use std::sync::{
@@ -21,6 +22,8 @@ use std::sync::{
 };
 use std::time::Duration;
 use uuid::Uuid;
+
+use crate::notification_delivery::RecipientWithoutSession;
 
 /// The stanza routes a PubSub delivery outside a client request uses; the
 /// composition root binds them to its local, cluster and federation routes.
@@ -127,10 +130,33 @@ impl<R: PubSubOutboxRepository, N: PubSubDeliveryRoutes> PubSubDigestWorkerConte
     }
 }
 
+/// How long a local recipient without a session may take to come back, after a
+/// short disconnection or a restart of this server.
+const SESSION_TOLERANCE_SECONDS: i64 = 120;
+
+/// Whether a failed delivery is given up because its local recipient stays
+/// away. Later notifications for the recipient wait behind this one, and every
+/// waiting row uses the publisher's share of the outbox. The age of the row
+/// decides rather than its attempts, so that those behind it do not each wait
+/// again. A recipient with a session, and every remote one, keeps the retries.
+fn recipient_stayed_away(
+    error: &anyhow::Error,
+    created_at: DateTime<Utc>,
+    delivering_since: DateTime<Utc>,
+    now: DateTime<Utc>,
+) -> bool {
+    error.is::<RecipientWithoutSession>()
+        && now
+            .signed_duration_since(created_at.max(delivering_since))
+            .num_seconds()
+            >= SESSION_TOLERANCE_SECONDS
+}
+
 /// Durable PubSub event delivery and its exact routing and metrics capabilities.
 pub struct PubSubEventOutboxWorkerContext<R, N> {
     service: PubSubService<R>,
     notification: N,
+    delivering_since: DateTime<Utc>,
     delivery_duration: Arc<DurationHistogram>,
     pending_rows: Arc<AtomicU64>,
     pending_bytes: Arc<AtomicU64>,
@@ -147,6 +173,7 @@ impl<R: PubSubOutboxRepository, N: PubSubDeliveryRoutes> PubSubEventOutboxWorker
         dead_letter_rows: Arc<AtomicU64>,
     ) -> Self {
         Self {
+            delivering_since: service.time_sources().now(),
             service,
             notification,
             delivery_duration,
@@ -192,8 +219,26 @@ impl<R: PubSubOutboxRepository, N: PubSubDeliveryRoutes> PubSubEventOutboxWorker
         Ok(())
     }
 
-    pub async fn retry(&self, item: &ClaimedPubSubOutboxDelivery, error: &str) -> Result<()> {
-        self.service.retry_pubsub_outbox(item, error).await?;
+    /// Schedules another attempt, or drops the notification of a recipient that
+    /// stayed away.
+    pub async fn retry(
+        &self,
+        item: &ClaimedPubSubOutboxDelivery,
+        error: &anyhow::Error,
+    ) -> Result<()> {
+        let now = self.service.time_sources().now();
+        if recipient_stayed_away(error, item.created_at, self.delivering_since, now) {
+            tracing::debug!(
+                delivery_id = %item.delivery_id,
+                event_id = %item.event_id,
+                "dropping a PubSub notification whose recipient has no session"
+            );
+            self.acknowledge(item).await?;
+            return Ok(());
+        }
+        self.service
+            .retry_pubsub_outbox(item, &error.to_string())
+            .await?;
         Ok(())
     }
 
@@ -462,7 +507,7 @@ pub fn start_pubsub_event_outbox_delivery<R, N>(
                                     .await?;
                             }
                             Err(error) => {
-                                context.retry(&item, &error.to_string()).await?;
+                                context.retry(&item, &error).await?;
                             }
                         }
                     }
@@ -577,8 +622,9 @@ mod tests {
     use super::*;
     use northstar_pubsub_application::{ReplayDigestIntent, ReplayDigestOutcome};
     use northstar_pubsub_core::{
-        FixedPubSubClock, PresenceReplayPage, PubSubItem, PubSubSubscription, PubSubTimeSources,
-        SequentialPubSubIds,
+        DuePubSubDigest, FixedPubSubClock, PepOutboxAuthorizationOutcome, PresenceReplayPage,
+        PubSubItem, PubSubOutboxFailureDisposition, PubSubOutboxSnapshot, PubSubSubscription,
+        PubSubTimeSources, SequentialPubSubIds,
     };
     use northstar_runtime::durable_outbox::DurableOutboxDatabaseAdmission;
     use northstar_stream::outbound::OutboundSender;
@@ -725,5 +771,200 @@ mod tests {
             ),
         );
         assert!(receiver.try_recv().is_err());
+    }
+
+    /// A repository that records how a delivery was settled.
+    #[derive(Default)]
+    struct Settlements(Arc<Mutex<Vec<&'static str>>>);
+
+    impl PubSubOutboxRepository for Settlements {
+        async fn acknowledge_pubsub_outbox(&self, _: Uuid, _: Uuid) -> Result<bool> {
+            self.0.lock().unwrap().push("acknowledged");
+            Ok(true)
+        }
+        async fn retry_pubsub_outbox(
+            &self,
+            _: &ClaimedPubSubOutboxDelivery,
+            _: &str,
+        ) -> Result<PubSubOutboxFailureDisposition> {
+            self.0.lock().unwrap().push("retried");
+            Ok(PubSubOutboxFailureDisposition::Retry)
+        }
+        async fn cleanup_idle_pubsub_event_streams(&self, _: i64) -> Result<u64> {
+            unreachable!()
+        }
+        async fn cleanup_pubsub_dead_letters(&self, _: i64) -> Result<u64> {
+            unreachable!()
+        }
+        async fn outbox_get_subscription(
+            &self,
+            _: Uuid,
+            _: &str,
+        ) -> Result<Option<PubSubSubscription>> {
+            unreachable!()
+        }
+        async fn authorize_pep_outbox_delivery(
+            &self,
+            _: &ClaimedPubSubOutboxDelivery,
+        ) -> Result<PepOutboxAuthorizationOutcome> {
+            unreachable!()
+        }
+        async fn claim_pubsub_outbox(&self, _: i64) -> Result<Vec<ClaimedPubSubOutboxDelivery>> {
+            unreachable!()
+        }
+        async fn renew_pubsub_outbox_lease(&self, _: Uuid, _: Uuid) -> Result<bool> {
+            unreachable!()
+        }
+        async fn dead_letter_pubsub_outbox(
+            &self,
+            _: Uuid,
+            _: Uuid,
+            _: &str,
+            _: &str,
+        ) -> Result<PubSubOutboxFailureDisposition> {
+            unreachable!()
+        }
+        async fn expire_pubsub_outbox(&self, _: i64) -> Result<u64> {
+            unreachable!()
+        }
+        async fn pubsub_outbox_snapshot(&self) -> Result<PubSubOutboxSnapshot> {
+            unreachable!()
+        }
+        async fn enqueue_pubsub_digest_snapshot(
+            &self,
+            _: Uuid,
+            _: Uuid,
+            _: &str,
+            _: &str,
+            _: i32,
+            _: &[String],
+        ) -> Result<()> {
+            unreachable!()
+        }
+        async fn enqueue_pubsub_digest(&self, _: Uuid, _: &str, _: &str, _: i32) -> Result<bool> {
+            unreachable!()
+        }
+        async fn claim_due_pubsub_digests(&self, _: i64) -> Result<Vec<DuePubSubDigest>> {
+            unreachable!()
+        }
+        async fn release_pubsub_digests(&self, _: &[Uuid]) -> Result<()> {
+            unreachable!()
+        }
+        async fn acknowledge_pubsub_digests(&self, _: &[Uuid]) -> Result<()> {
+            unreachable!()
+        }
+    }
+
+    struct NoRoutes;
+
+    impl PubSubDeliveryRoutes for NoRoutes {
+        fn service_domain(&self) -> String {
+            unreachable!()
+        }
+        async fn route_children(
+            &self,
+            _: &str,
+            _: &str,
+            _: Option<&[String]>,
+            _: Uuid,
+        ) -> Result<()> {
+            unreachable!()
+        }
+        async fn route_service_message(&self, _: &str, _: &str, _: String) -> Result<()> {
+            unreachable!()
+        }
+        async fn route_pep_message(
+            &self,
+            _: &str,
+            _: &str,
+            _: String,
+            _: Option<Uuid>,
+        ) -> Result<()> {
+            unreachable!()
+        }
+    }
+
+    /// A clock that the test moves, in seconds since the epoch.
+    #[derive(Debug)]
+    struct MovingClock(std::sync::atomic::AtomicI64);
+
+    impl northstar_pubsub_core::PubSubClock for MovingClock {
+        fn now(&self) -> DateTime<Utc> {
+            DateTime::<Utc>::from_timestamp(self.0.load(Ordering::Relaxed), 0).unwrap()
+        }
+    }
+
+    #[tokio::test]
+    async fn a_notification_is_dropped_when_its_recipient_stays_away() {
+        const STARTED: i64 = 1_800_000_000;
+        let clock = Arc::new(MovingClock(STARTED.into()));
+        let settlements = Settlements::default();
+        let seen = settlements.0.clone();
+        let service = PubSubService::new_with_durable_outbox_database_admission(
+            settlements,
+            2,
+            DurableOutboxDatabaseAdmission::for_primary_pool(2),
+        )
+        .with_time_sources(PubSubTimeSources::new(
+            clock.clone(),
+            Arc::new(SequentialPubSubIds::default()),
+        ));
+        let context = PubSubEventOutboxWorkerContext::new(
+            service,
+            NoRoutes,
+            Arc::default(),
+            Arc::default(),
+            Arc::default(),
+            Arc::default(),
+        );
+        let item = |created: i64| ClaimedPubSubOutboxDelivery {
+            delivery_id: Uuid::from_u128(1),
+            event_id: Uuid::from_u128(2),
+            ordering_key: "pubsub:reader@example.test".into(),
+            event_sequence: 1,
+            source: northstar_pubsub_core::PubSubOutboxSource::PubSub,
+            source_node: "news".into(),
+            delivery_kind: PubSubOutboxDeliveryKind::PubSubChildren,
+            recipient_jid: "reader@example.test".into(),
+            target_domain: "example.test".into(),
+            payload_xml: "<event/>".into(),
+            payload_digest: [0; 32],
+            show_values: None,
+            subscription_node_id: None,
+            digest_frequency_ms: None,
+            attempt_count: 1,
+            lease_token: Uuid::from_u128(3),
+            created_at: DateTime::<Utc>::from_timestamp(created, 0).unwrap(),
+            expires_at: DateTime::<Utc>::from_timestamp(STARTED + 3_600, 0).unwrap(),
+            security_sensitive: false,
+            pep_subject: None,
+            legacy_unverifiable: false,
+        };
+        let absent = || anyhow::Error::from(RecipientWithoutSession);
+        let busy = || anyhow::anyhow!("no PubSub resource accepted the notification");
+        for (created, now, error, expected) in [
+            // The recipient has two minutes to come back.
+            (STARTED + 10, STARTED + 129, absent(), "retried"),
+            (STARTED + 10, STARTED + 130, absent(), "acknowledged"),
+            // After a restart of this server they count from its start.
+            (STARTED - 600, STARTED + 119, absent(), "retried"),
+            (STARTED - 600, STARTED + 120, absent(), "acknowledged"),
+            (
+                STARTED - 600,
+                STARTED + 120,
+                absent().context("routing the notification"),
+                "acknowledged",
+            ),
+            // A session that takes nothing, and another server, keep the retries.
+            (STARTED - 600, STARTED + 3_000, busy(), "retried"),
+        ] {
+            clock.0.store(now, Ordering::Relaxed);
+            context.retry(&item(created), &error).await.unwrap();
+            assert_eq!(
+                std::mem::take(&mut *seen.lock().unwrap()),
+                [expected],
+                "{created} {now} {error:#}"
+            );
+        }
     }
 }

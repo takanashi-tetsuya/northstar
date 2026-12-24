@@ -78,7 +78,11 @@ pub async fn publish_items_with_options_and_renderer(
 
 pub(super) enum PublishPolicyScope<'a> {
     Existing,
-    AutoCreate(&'a PubSubNodeConfig),
+    AutoCreate {
+        config: &'a PubSubNodeConfig,
+        /// The deliveries of the create event, enqueued before the items'.
+        create_event: Vec<super::super::PubSubOutboxInsert>,
+    },
     #[cfg(any(test, feature = "test-support"))]
     Fixture,
 }
@@ -159,7 +163,7 @@ pub(super) async fn publish_items_in_transaction(
     if !authorized {
         return Ok(PublishItemsOutcome::Forbidden);
     }
-    match policy {
+    let mut outbox = match policy {
         PublishPolicyScope::Existing => {
             if let Some(rejection) = northstar_pubsub_application::publish_policy_rejection(
                 &fresh.config(),
@@ -168,26 +172,31 @@ pub(super) async fn publish_items_in_transaction(
             ) {
                 return Ok(PublishItemsOutcome::Rejected(rejection));
             }
+            Vec::new()
         }
         // Auto-create prevalidates the requested config in the service and
         // compares that config in full after reloading the inserted row.
-        PublishPolicyScope::AutoCreate(config) => {
+        PublishPolicyScope::AutoCreate {
+            config,
+            create_event,
+        } => {
             if config != &fresh.config() {
                 return Ok(PublishItemsOutcome::PreconditionFailed);
             }
+            create_event
         }
         #[cfg(any(test, feature = "test-support"))]
-        PublishPolicyScope::Fixture => {}
-    }
+        PublishPolicyScope::Fixture => Vec::new(),
+    };
     let audience =
         notification_audience_in_transaction(transaction, &fresh, "items", event_time).await?;
-    let outbox = renderer.render_items(
+    outbox.extend(renderer.render_items(
         &fresh,
         items,
         &audience,
         renderer.new_event_id(),
         event_time,
-    )?;
+    )?);
     if !fresh.persist_items {
         enqueue_locked_mutation_outbox(transaction, &outbox, event_time).await?;
         return Ok(PublishItemsOutcome::Published);

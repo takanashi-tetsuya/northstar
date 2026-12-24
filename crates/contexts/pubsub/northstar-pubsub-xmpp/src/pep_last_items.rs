@@ -12,7 +12,8 @@ use std::sync::{atomic::Ordering, Arc};
 
 use crate::notification_delivery::{
     bare_recipient_eligible, fan_out_to_remote_nodes, notification_recipient,
-    notification_requires_retry, with_current_notification_route, PubSubNotificationPorts,
+    notification_requires_retry, undelivered, with_current_notification_route,
+    PubSubNotificationPorts,
 };
 use northstar_stream::local_routes::notification_admission::NotificationSource;
 use uuid::Uuid;
@@ -197,11 +198,12 @@ impl<R, P: PepLastItemsPorts> PepLastItemsContext<R, P> {
                 delivered |= remote.accepted;
                 suppressed |= remote.suppressed;
                 retry |= remote.retry;
-            }
-            if expected_local_epoch.is_none()
-                && notification_requires_retry(delivered, suppressed, retry)
-            {
-                anyhow::bail!("no local PEP resource accepted the notification");
+                if notification_requires_retry(delivered, suppressed, retry) {
+                    return Err(undelivered(
+                        !targets.is_empty() || remote.has_session,
+                        "no local PEP resource accepted the notification",
+                    ));
+                }
             }
         } else if self.federation_domain_allowed(domain) {
             if !self.ports.send_federated(domain, message, None).await {

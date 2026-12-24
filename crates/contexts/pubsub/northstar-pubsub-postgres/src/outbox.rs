@@ -18,7 +18,8 @@ const PUBSUB_OUTBOX_LEASE_SECONDS: i32 = 30;
 
 /// Insert an immutable audience snapshot inside the caller's mutation
 /// transaction. A capacity error aborts the mutation: accepting a state change
-/// without its required event is never an allowed degradation.
+/// without its required event is never an allowed degradation. One transaction
+/// enqueues once, because the shards of a batch are locked together.
 pub async fn enqueue_pubsub_outbox_in_transaction(
     transaction: &mut Transaction<'_, Postgres>,
     deliveries: &[PubSubOutboxInsert],
@@ -39,6 +40,25 @@ pub(crate) async fn enqueue_pubsub_outbox_at(
     if deliveries.is_empty() {
         return Ok(());
     }
+    if deliveries.len() > 1 {
+        // The shards of the deliveries are random. Taking their locks in one
+        // order keeps two publishers from waiting for each other.
+        let ids = deliveries
+            .iter()
+            .map(|delivery| delivery.delivery_id)
+            .collect::<Vec<_>>();
+        let locked: Option<bool> =
+            sqlx::query_scalar("SELECT northstar_pubsub_outbox_shards_lock($1)")
+                .bind(&ids)
+                .fetch_one(&mut **transaction)
+                .await
+                .context("failed to lock the PubSub outbox capacity")?;
+        anyhow::ensure!(
+            locked == Some(true),
+            "the PubSub outbox lock capability rejected {} deliveries",
+            ids.len()
+        );
+    }
     let mut sequences = HashMap::<(String, Uuid), i64>::new();
     for delivery in deliveries {
         anyhow::ensure!(
@@ -58,9 +78,9 @@ pub(crate) async fn enqueue_pubsub_outbox_at(
         let key = (delivery.ordering_key.clone(), delivery.event_id);
         let subject = delivery.pep_subject.as_ref();
         // Migration 0225: runtime has no write on the outbox, its streams or
-        // its capacity counters. The capability takes the stream row, then
-        // the shard and target-domain capacity rows FOR UPDATE, and answers
-        // FALSE when either is full.
+        // its capacity counters. The capability takes the shard, target-domain
+        // and publisher capacity rows, then the stream row, and answers FALSE
+        // when the outbox or the publisher's share of it is full.
         let (stored, sequence) = sqlx::query_as::<_, (Option<bool>, Option<i64>)>(
             "SELECT stored,event_sequence FROM northstar_pubsub_outbox_enqueue(
                  $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,
@@ -100,9 +120,13 @@ pub(crate) async fn enqueue_pubsub_outbox_at(
             }
             (Some(false), _) => {
                 PUBSUB_OUTBOX_CAPACITY_REJECTIONS_TOTAL.fetch_add(1, Ordering::Relaxed);
-                anyhow::bail!(
-                    "failed to atomically project PubSub notification outbox: \
-                     pubsub_event_outbox_capacity is exhausted or the delivery is not admissible"
+                // The client can repeat the request when some of the queue is
+                // delivered, so this is the retryable error.
+                return Err(
+                    anyhow::Error::from(northstar_pubsub_application::PubSubMutationBusy).context(
+                        "failed to atomically project PubSub notification outbox: \
+                         pubsub_event_outbox_capacity is exhausted or the delivery is not admissible",
+                    ),
                 );
             }
             _ => anyhow::bail!(
@@ -123,16 +147,14 @@ pub async fn claim_pubsub_outbox(
         "invalid PubSub outbox claim limit"
     );
     // Migration 0225: the capability claims due rows FOR UPDATE SKIP LOCKED
-    // and draws the lease token itself.
+    // and draws the lease token itself. A row that was stored while the claim
+    // ran is not visible to the outer query; it is new.
     let rows = sqlx::query(
-        "SELECT delivery_id,event_id,ordering_key,event_sequence,source_kind,source_node,delivery_kind,
-                recipient_jid,target_domain,payload_xml,payload_digest,show_values,
-                subscription_node_id,digest_frequency_ms,
-                attempt_count,lease_token,expires_at,security_sensitive,
-                pep_sender_account_id,pep_sender_bare_jid,pep_sender_connection_id,
-                pep_recipient_account_id,pep_recipient_is_local,pep_event_kind,pep_authorization_mode,
-                pep_legacy_unverifiable
-           FROM northstar_pubsub_outbox_claim($1,$2)",
+        "SELECT claimed.*,
+                COALESCE((SELECT queued.created_at FROM pubsub_event_outbox queued
+                           WHERE queued.delivery_id = claimed.delivery_id),
+                         clock_timestamp()) AS created_at
+           FROM northstar_pubsub_outbox_claim($1,$2) claimed",
     )
     .bind(i32::try_from(limit)?)
     .bind(PUBSUB_OUTBOX_LEASE_SECONDS)
@@ -201,6 +223,7 @@ fn row_to_claim(row: sqlx::postgres::PgRow) -> Result<ClaimedPubSubOutboxDeliver
         digest_frequency_ms: row.get("digest_frequency_ms"),
         attempt_count: row.get("attempt_count"),
         lease_token: row.get("lease_token"),
+        created_at: row.get("created_at"),
         expires_at: row.get("expires_at"),
         security_sensitive: row.get("security_sensitive"),
         pep_subject,
@@ -538,6 +561,7 @@ mod tests {
             digest_frequency_ms: None,
             attempt_count: 1,
             lease_token: Uuid::new_v4(),
+            created_at: Utc::now(),
             expires_at: insert.expires_at,
             security_sensitive: insert.security_sensitive,
             pep_subject: insert.pep_subject,

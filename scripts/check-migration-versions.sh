@@ -4549,6 +4549,47 @@ if [ "$(grep -c '^CREATE OR REPLACE FUNCTION ' "$account_authority_migration")" 
 fi
 echo "migration 0261 closes the passkey and registration gaps"
 
+# Migration 0262 gives each publisher a share of the PubSub event outbox, lets
+# an owner add only the owner's own JIDs, and limits the places of one remote
+# domain and the affiliations of a node. Every path locks the shard rows in
+# ascending order, and the shard row comes before the stream row.
+publisher_shares_migration="migrations/0262_pubsub_publisher_shares.sql"
+for required_fragment in \
+    'CREATE TABLE pubsub_event_outbox_publisher_capacity (' \
+    'CREATE FUNCTION northstar_pubsub_outbox_publisher(' \
+    'CREATE FUNCTION northstar_pubsub_outbox_shards_lock(' \
+    'CREATE FUNCTION account_pubsub_event_outbox_deletions()' \
+    'CREATE OR REPLACE FUNCTION northstar_pubsub_outbox_enqueue(' \
+    'CREATE OR REPLACE FUNCTION northstar_pubsub_affiliations_apply(' \
+    'CREATE OR REPLACE FUNCTION northstar_pubsub_subscriptions_owner_set(' \
+    'CREATE OR REPLACE FUNCTION northstar_pubsub_subscribe(' \
+    'CREATE OR REPLACE FUNCTION northstar_pep_subscription_insert(' \
+    'IF publisher_row.earlier_rows >= 97' \
+    'OR publisher_row.earlier_bytes >= 8388608' \
+    'OR generic * (domain_row.generic_rows + 1) > 390 THEN' \
+    "AND pg_catalog.split_part(change.jid, '/', 1) <> requested_requester" \
+    'IF live_count >= 2500 THEN' \
+    'IF node_subscriptions >= 2500 THEN' \
+    "'ALTER FUNCTION %I.%s SECURITY DEFINER SET search_path TO pg_catalog, %I, pg_temp'" \
+    "'REVOKE ALL ON FUNCTION %I.%s FROM PUBLIC'"
+do
+    if ! grep -Fq -- "$required_fragment" "$publisher_shares_migration"; then
+        echo "migration 0262 is missing: $required_fragment" >&2
+        exit 1
+    fi
+done
+shard_lock_line=$(grep -n 'SELECT \* INTO shard_row' "$publisher_shares_migration" | cut -d: -f1)
+stream_row_line=$(grep -n 'INSERT INTO pubsub_event_streams AS stream' "$publisher_shares_migration" | cut -d: -f1)
+if [ "$(grep -c 'ORDER BY capacity.shard' "$publisher_shares_migration")" -ne 2 ] \
+    || [ -z "$shard_lock_line" ] || [ -z "$stream_row_line" ] \
+    || [ "$stream_row_line" -le "$shard_lock_line" ] \
+    || grep -q '^DROP FUNCTION \|^DROP TABLE ' "$publisher_shares_migration" \
+    || grep -Eiq '^[[:space:]]*GRANT\b' "$publisher_shares_migration"; then
+    echo "migration 0262 must keep the outbox lock order, the signatures and the grants" >&2
+    exit 1
+fi
+echo "migration 0262 shares the PubSub event outbox and a node's places between publishers"
+
 # Versions 0001-0013 form the published 0.1.0 baseline that predates the 0.2.0
 # development line. They are immutable: SQLx will reject changed content in an
 # existing database, and this repository-side manifest catches the same mistake

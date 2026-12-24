@@ -331,6 +331,27 @@ pub async fn set_subscriptions_with_renderer(
         transaction.rollback().await?;
         return Ok(SetSubscriptionsOutcome::LimitExceeded);
     }
+    // XEP-0060 section 8.8 lets an owner manage the subscriptions of a node;
+    // only the owner's own JIDs may be new, so that nobody gets messages they
+    // did not ask for.
+    let subscribed: Vec<String> = sqlx::query_scalar(
+        "SELECT jid FROM pubsub_subscriptions
+          WHERE node_id = $1 AND jid = ANY($2) AND (expire IS NULL OR expire > $3)",
+    )
+    .bind(node_id)
+    .bind(&changed_jids)
+    .bind(event_time)
+    .fetch_all(&mut *transaction)
+    .await?;
+    for (jid, state, _) in &changes {
+        if *state != "none"
+            && !subscribed.contains(jid)
+            && northstar_xmpp_types::jid::canonical_bare_key(jid)? != requester
+        {
+            transaction.rollback().await?;
+            return Ok(SetSubscriptionsOutcome::NotSubscribed);
+        }
+    }
     for (jid, _, expected_subid) in &changes {
         if let Some(expected_subid) = expected_subid {
             let actual: Option<String> = sqlx::query_scalar(
@@ -405,8 +426,15 @@ pub async fn set_subscriptions_with_renderer(
             ))
             .fetch_one(&mut *transaction)
             .await?;
-    if applied != Some(true) {
-        anyhow::bail!("PubSub owner subscription change was refused after its prechecks passed");
+    match applied {
+        Some(true) => {}
+        // Everything else was checked above under the node lock, so the
+        // remaining refusal is the share of places of the owner's domain.
+        Some(false) => {
+            transaction.rollback().await?;
+            return Ok(SetSubscriptionsOutcome::LimitExceeded);
+        }
+        None => anyhow::bail!("PubSub owner subscription change was refused as invalid input"),
     }
     let mut rendered_transitions = Vec::with_capacity(changes.len());
     for (((jid, _, _), removed), written) in changes.iter().zip(removed).zip(written) {

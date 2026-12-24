@@ -83,6 +83,7 @@ impl From<crate::SetSubscriptionsOutcome> for SetSubscriptionsOutcome {
         match value {
             crate::SetSubscriptionsOutcome::Updated(transitions) => Self::Updated(transitions),
             crate::SetSubscriptionsOutcome::LimitExceeded => Self::LimitExceeded,
+            crate::SetSubscriptionsOutcome::NotSubscribed => Self::NotSubscribed,
             crate::SetSubscriptionsOutcome::InvalidSubid => Self::InvalidSubid,
             crate::SetSubscriptionsOutcome::NotFound => Self::NotFound,
             crate::SetSubscriptionsOutcome::Forbidden => Self::Forbidden,
@@ -101,6 +102,7 @@ impl From<crate::SetAffiliationsOutcome> for SetAffiliationsOutcome {
                 approved_subscriptions,
             },
             crate::SetAffiliationsOutcome::LastOwner => Self::LastOwner,
+            crate::SetAffiliationsOutcome::LimitExceeded => Self::LimitExceeded,
             crate::SetAffiliationsOutcome::NotFound => Self::NotFound,
             crate::SetAffiliationsOutcome::Forbidden => Self::Forbidden,
         }

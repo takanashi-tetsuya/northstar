@@ -525,17 +525,10 @@ async fn pubsub_owner_subscription_changes_keep_the_node_limit() {
     let owner = bare("owner");
     let node = Uuid::new_v4();
     create_node(&mut transaction, node, &owner, "open").await;
-    sqlx::query(
-        "INSERT INTO pubsub_subscriptions(node_id,jid,state,subid) \
-         SELECT $1,'member-'||n||'@remote.test/a','subscribed',$2||'-'||n \
-           FROM pg_catalog.generate_series(1,10000) n",
-    )
-    .bind(node)
-    .bind(subid("fill"))
-    .execute(&mut *transaction)
-    .await
-    .unwrap();
-    let newcomer = format!("{}/a", bare("newcomer"));
+    let fill = format!("fill-{}", &Uuid::new_v4().simple().to_string()[..12]);
+    fill_node(&mut transaction, node, &fill, 10_000, 0).await;
+    let first_member = format!("{fill}-1@{DOMAIN}/a");
+    let newcomer = format!("{owner}/a");
     let newcomer_subid = subid("newcomer");
 
     assert_eq!(
@@ -560,7 +553,7 @@ async fn pubsub_owner_subscription_changes_keep_the_node_limit() {
             node,
             &owner,
             &[
-                ("member-1@remote.test/a", "none", None),
+                (&first_member, "none", None),
                 (&newcomer, "subscribed", Some(&newcomer_subid)),
             ]
         )
@@ -581,6 +574,364 @@ async fn pubsub_owner_subscription_changes_keep_the_node_limit() {
             .as_deref(),
         Some("subscribed")
     );
+    transaction.rollback().await.unwrap();
+}
+
+/// An owner decides about the subscriptions that exist and adds only their own
+/// JIDs (XEP-0060 section 8.8): nobody gets the events of a node without
+/// having asked for them.
+#[tokio::test]
+#[ignore = "requires TEST_DATABASE_URL pointing to an isolated PostgreSQL database"]
+async fn pubsub_an_owner_adds_only_their_own_subscriptions() {
+    let pool = crate::support::operation_mutation_pool().await;
+    crate::support::hosted_domain_recorded(&pool).await;
+    let mut transaction = pool.begin().await.unwrap();
+    let tx = &mut *transaction;
+    let owner = bare("adding-owner");
+    let node = Uuid::new_v4();
+    create_node(tx, node, &owner, "authorize").await;
+    let requester = bare("asked");
+    let pending = format!("{requester}/a");
+    let pending_subid = subid("asked");
+    assert_eq!(
+        subscribe(
+            tx,
+            node,
+            &requester,
+            &pending,
+            "pending",
+            &pending_subid,
+            10
+        )
+        .await
+        .unwrap(),
+        Some(true)
+    );
+
+    // An entity that did not ask is refused in every state, and the valid
+    // change beside it is not made either. Another resource of a subscriber
+    // did not ask either, nor did a JID that only looks like the owner's.
+    let new_subid = subid("new");
+    for stranger in [
+        format!("{}/a", bare("stranger")),
+        bare("stranger"),
+        format!("{requester}/b"),
+        requester.clone(),
+        format!("{owner}.example/a"),
+        DOMAIN.to_owned(),
+    ] {
+        for state in ["subscribed", "pending", "unconfigured"] {
+            assert_eq!(
+                owner_set(
+                    tx,
+                    node,
+                    &owner,
+                    &[
+                        (&pending, "subscribed", Some(&pending_subid)),
+                        (&stranger, state, Some(&new_subid)),
+                    ]
+                )
+                .await
+                .unwrap(),
+                Some(false),
+                "{stranger} {state}"
+            );
+            assert_eq!(subscription_state(tx, node, &stranger).await, None);
+            assert_eq!(
+                subscription_state(tx, node, &pending).await.as_deref(),
+                Some("pending")
+            );
+        }
+    }
+
+    // Approving the request, and adding the owner's own JIDs, works.
+    let own_full = format!("{owner}/desk");
+    let own_subids = [subid("own"), subid("own")];
+    assert_eq!(
+        owner_set(
+            tx,
+            node,
+            &owner,
+            &[
+                (&pending, "subscribed", Some(&pending_subid)),
+                (&owner, "subscribed", Some(&own_subids[0])),
+                (&own_full, "subscribed", Some(&own_subids[1])),
+            ]
+        )
+        .await
+        .unwrap(),
+        Some(true)
+    );
+    for jid in [&pending, &owner, &own_full] {
+        assert_eq!(
+            subscription_state(tx, node, jid).await.as_deref(),
+            Some("subscribed"),
+            "{jid}"
+        );
+    }
+
+    // An owner removes a subscription and cannot bring it back; removing one
+    // that is not there stays harmless.
+    assert_eq!(
+        owner_set(tx, node, &owner, &[(&pending, "none", None)])
+            .await
+            .unwrap(),
+        Some(true)
+    );
+    assert_eq!(
+        owner_set(tx, node, &owner, &[(&pending, "none", None)])
+            .await
+            .unwrap(),
+        Some(true)
+    );
+    assert_eq!(
+        owner_set(
+            tx,
+            node,
+            &owner,
+            &[(&pending, "subscribed", Some(&new_subid))]
+        )
+        .await
+        .unwrap(),
+        Some(false)
+    );
+
+    // A lease that ran out is no subscription any more.
+    let lapsed = format!("{}/a", bare("lapsed"));
+    sqlx::query(
+        "INSERT INTO pubsub_subscriptions(node_id,jid,state,subid,expire) \
+         VALUES($1,$2,'subscribed',$3,pg_catalog.clock_timestamp()-interval '1 minute')",
+    )
+    .bind(node)
+    .bind(&lapsed)
+    .bind(subid("lapsed"))
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    assert_eq!(
+        owner_set(
+            tx,
+            node,
+            &owner,
+            &[(&lapsed, "subscribed", Some(&new_subid))]
+        )
+        .await
+        .unwrap(),
+        Some(false)
+    );
+    transaction.rollback().await.unwrap();
+}
+
+/// One domain that this server does not host holds at most a quarter of the
+/// 10,000 places, whether its users subscribe or an owner adds their own JIDs.
+#[tokio::test]
+#[ignore = "requires TEST_DATABASE_URL pointing to an isolated PostgreSQL database"]
+async fn pubsub_one_remote_domain_takes_a_quarter_of_the_places() {
+    let pool = crate::support::operation_mutation_pool().await;
+    crate::support::hosted_domain_recorded(&pool).await;
+    let mut transaction = pool.begin().await.unwrap();
+    let tx = &mut *transaction;
+    let owner = "quarter-owner@other.test".to_owned();
+    let node = Uuid::new_v4();
+    create_node(tx, node, &owner, "open").await;
+    // 2,499 places of the domain itself; an expired lease, a subdomain and a
+    // domain with the same ending do not count.
+    sqlx::query(
+        "INSERT INTO pubsub_subscriptions(node_id,jid,state,subid,expire) \
+         SELECT $1,CASE WHEN n = 1 THEN 'other.test/a' ELSE 'q-'||n||'@other.test/a' END, \
+                'subscribed','quarter-'||n,NULL::timestamptz \
+           FROM pg_catalog.generate_series(1,2499) n \
+          UNION ALL VALUES \
+                ($1,'lapsed@other.test/a','subscribed','quarter-lapsed', \
+                 pg_catalog.clock_timestamp()-interval '1 minute'), \
+                ($1,'q@sub.other.test/a','subscribed','quarter-sub',NULL), \
+                ($1,'q@another.test/a','subscribed','quarter-another',NULL)",
+    )
+    .bind(node)
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+
+    let mut subscribed = Vec::new();
+    for (bare_jid, accepted) in [
+        ("last@other.test", true),
+        ("late@other.test", false),
+        ("somebody@remote.test", true),
+    ] {
+        let place = subid("quarter");
+        assert_eq!(
+            subscribe(
+                tx,
+                node,
+                bare_jid,
+                &format!("{bare_jid}/a"),
+                "subscribed",
+                &place,
+                10
+            )
+            .await
+            .unwrap(),
+            Some(accepted),
+            "{bare_jid}"
+        );
+        subscribed.push(place);
+    }
+    // Who already holds a place subscribes again without needing another.
+    assert_eq!(
+        subscribe(
+            tx,
+            node,
+            "last@other.test",
+            "last@other.test/a",
+            "subscribed",
+            &subscribed[0],
+            10
+        )
+        .await
+        .unwrap(),
+        Some(true)
+    );
+
+    // The owner's own JID counts for the same domain; a place that the same
+    // request gives back can be used.
+    let own = format!("{owner}/a");
+    let own_subid = subid("own");
+    assert_eq!(
+        owner_set(tx, node, &owner, &[(&own, "subscribed", Some(&own_subid))])
+            .await
+            .unwrap(),
+        Some(false)
+    );
+    assert_eq!(
+        owner_set(
+            tx,
+            node,
+            &owner,
+            &[
+                (&own, "subscribed", Some(&own_subid)),
+                ("q-2@other.test/a", "none", None),
+            ]
+        )
+        .await
+        .unwrap(),
+        Some(true)
+    );
+    let held: i64 = sqlx::query_scalar(
+        "SELECT pg_catalog.count(*) FROM pubsub_subscriptions \
+          WHERE node_id=$1 AND pg_catalog.split_part(jid,'/',1) ~ '(^|@)other[.]test$'",
+    )
+    .bind(node)
+    .fetch_one(&mut *tx)
+    .await
+    .unwrap();
+    assert_eq!(held, 2_500);
+    transaction.rollback().await.unwrap();
+
+    // Users of this server are not limited by their domain.
+    let local_owner = bare("quarter-owner");
+    let local_node = committed_node(&pool, &local_owner, "open").await;
+    sqlx::query(
+        "INSERT INTO pubsub_subscriptions(node_id,jid,state,subid) \
+         SELECT $1,'q-'||n||'@local.test/a','subscribed','quarter-'||n \
+           FROM pg_catalog.generate_series(1,2500) n",
+    )
+    .bind(local_node)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let local = format!("quarter-{}@local.test", Uuid::new_v4().simple());
+    let account = crate::support::local_account(&pool, &local).await;
+    let mut connection = pool.acquire().await.unwrap();
+    let credential =
+        crate::support::stream_credential_in(&mut connection, account, &format!("{local}/a")).await;
+    let accepted: Option<bool> = sqlx::query_scalar(
+        "SELECT northstar_pubsub_subscribe($1,$2,$2||'/a','subscribed',$3,10,'local.test',FALSE,\
+         NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,pg_catalog.clock_timestamp(),$4)",
+    )
+    .bind(local_node)
+    .bind(&local)
+    .bind(subid("quarter"))
+    .bind(&credential)
+    .fetch_one(&mut *connection)
+    .await
+    .unwrap();
+    assert_eq!(accepted, Some(true));
+    drop(connection);
+    delete_node(&pool, local_node).await;
+    sqlx::query("DELETE FROM users WHERE id=$1")
+        .bind(account)
+        .execute(&pool)
+        .await
+        .unwrap();
+}
+
+/// A node has at most 10,000 affiliations; a full node still takes changes
+/// that do not add one.
+#[tokio::test]
+#[ignore = "requires TEST_DATABASE_URL pointing to an isolated PostgreSQL database"]
+async fn pubsub_a_node_has_at_most_ten_thousand_affiliations() {
+    let pool = crate::support::operation_mutation_pool().await;
+    crate::support::hosted_domain_recorded(&pool).await;
+    let mut transaction = pool.begin().await.unwrap();
+    let tx = &mut *transaction;
+    let owner = bare("affiliation-owner");
+    let node = Uuid::new_v4();
+    create_node(tx, node, &owner, "open").await;
+    // With the owner: 9,999.
+    sqlx::query(
+        "INSERT INTO pubsub_affiliations(node_id,jid,affiliation) \
+         SELECT $1,'aff-'||n||'@remote.test','member' FROM pg_catalog.generate_series(1,9998) n",
+    )
+    .bind(node)
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    type Change = (&'static str, &'static str);
+    let steps: [(&[Change], bool, i64); 6] = [
+        (
+            &[
+                ("new-1@remote.test", "member"),
+                ("new-2@remote.test", "outcast"),
+            ],
+            false,
+            9_999,
+        ),
+        (&[("new-1@remote.test", "member")], true, 10_000),
+        (&[("new-2@remote.test", "outcast")], false, 10_000),
+        // Another role, and removing one that is not there, need no place.
+        (
+            &[
+                ("aff-1@remote.test", "publisher"),
+                ("nobody@remote.test", "none"),
+            ],
+            true,
+            10_000,
+        ),
+        (
+            &[
+                ("new-2@remote.test", "outcast"),
+                ("aff-2@remote.test", "none"),
+            ],
+            true,
+            10_000,
+        ),
+        (&[("aff-3@remote.test", "none")], true, 9_999),
+    ];
+    for (changes, accepted, expected) in steps {
+        assert_eq!(
+            affiliations_apply(tx, node, &owner, changes).await,
+            Some(accepted),
+            "{changes:?}"
+        );
+        let held: i64 = sqlx::query_scalar(
+            "SELECT pg_catalog.count(*) FROM pubsub_affiliations WHERE node_id=$1",
+        )
+        .bind(node)
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+        assert_eq!(held, expected, "{changes:?}");
+    }
     transaction.rollback().await.unwrap();
 }
 
@@ -796,6 +1147,9 @@ async fn pubsub_digest_release_and_acknowledge_touch_only_claimed_rows() {
 
 /// Fills `node` with `live` live subscriptions and `expired` expired leases,
 /// each of a distinct account, the way the owner-limit test fills its node.
+/// Fills a node from nine domains, because one remote domain gets at most a
+/// quarter of the places. The first member and the expired ones are from
+/// `DOMAIN`.
 async fn fill_node(
     connection: &mut PgConnection,
     node: Uuid,
@@ -805,7 +1159,9 @@ async fn fill_node(
 ) {
     sqlx::query(
         "INSERT INTO pubsub_subscriptions(node_id,jid,state,subid,expire) \
-         SELECT $1,$2||'-'||n||'@remote.test/a','subscribed',$2||'-sub-'||n, \
+         SELECT $1,$2||'-'||n||'@'||CASE WHEN n = 1 OR n > $3 THEN 'remote.test' \
+                                         ELSE 'fill-'||(n % 8)||'.test' END||'/a', \
+                'subscribed',$2||'-sub-'||n, \
                 CASE WHEN n > $3 THEN pg_catalog.clock_timestamp() - interval '1 minute' END \
            FROM pg_catalog.generate_series(1,$3+$4) n",
     )

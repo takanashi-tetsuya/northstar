@@ -178,10 +178,57 @@ mod routing {
         let sessions = LocalSessionTable::default();
         let _bound = resource(&sessions, "bound", false, 0, SessionShowState::Unavailable);
         let delivery = delivery(&sessions, Ports::new(&[], &[]));
-        assert!(delivery
+        let error = delivery
             .route_children(BARE, EVENT, None, Uuid::from_u128(3))
             .await
-            .is_err());
+            .unwrap_err();
+        assert!(
+            !error.is::<RecipientWithoutSession>(),
+            "the recipient has a session"
+        );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_recipient_without_any_session_is_told_apart() {
+        let sessions = LocalSessionTable::default();
+        let show = vec!["online".to_owned()];
+        let absent = delivery(&sessions, Ports::new(&[], &[]));
+        for (recipient, show_values) in [
+            (BARE.to_owned(), None),
+            (format!("{BARE}/phone"), None),
+            (BARE.to_owned(), Some(show.as_slice())),
+        ] {
+            let error = absent
+                .route_children(&recipient, EVENT, show_values, Uuid::from_u128(9))
+                .await
+                .unwrap_err();
+            assert!(error.is::<RecipientWithoutSession>(), "{recipient}");
+        }
+        // A session on another node that did not take the event is a session.
+        for show_values in [None, Some(show.as_slice())] {
+            let elsewhere = delivery(
+                &sessions,
+                Ports::new(&["node-b"], &[NotificationHandoff::Retry]),
+            );
+            let error = elsewhere
+                .route_children(BARE, EVENT, show_values, Uuid::from_u128(10))
+                .await
+                .unwrap_err();
+            assert!(!error.is::<RecipientWithoutSession>());
+        }
+        // So is one here whose presence state the subscriber did not choose.
+        let _away = resource(&sessions, "away", true, 0, SessionShowState::Away);
+        let error = delivery(&sessions, Ports::new(&[], &[]))
+            .route_children(BARE, EVENT, Some(&show), Uuid::from_u128(11))
+            .await
+            .unwrap_err();
+        assert!(!error.is::<RecipientWithoutSession>());
+        // The answer of another server says nothing about sessions.
+        let error = delivery(&LocalSessionTable::default(), Ports::new(&[], &[]))
+            .route_children("reader@remote.test", EVENT, None, Uuid::from_u128(12))
+            .await
+            .unwrap_err();
+        assert!(!error.is::<RecipientWithoutSession>());
     }
 
     #[tokio::test(flavor = "current_thread")]

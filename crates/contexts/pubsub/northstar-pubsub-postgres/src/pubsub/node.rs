@@ -49,7 +49,7 @@ pub async fn create_node_with_renderer(
     )
     .await?
     {
-        CreateNodeInTransactionOutcome::Created(created) => {
+        CreateNodeInTransactionOutcome::Created(created, _) => {
             transaction.commit().await?;
             return Ok(CreateNodeOutcome::Created(created.id));
         }
@@ -81,7 +81,8 @@ pub(super) async fn lock_collection_graph(
 }
 
 pub(super) enum CreateNodeInTransactionOutcome {
-    Created(Box<PubSubNode>),
+    /// The node, and its create event when a publication follows.
+    Created(Box<PubSubNode>, Vec<super::super::PubSubOutboxInsert>),
     NodeExists,
     Failed(CreateNodeOutcome),
 }
@@ -284,8 +285,12 @@ pub(super) async fn create_node_in_transaction(
         notification_audience_in_transaction(transaction, &created, "nodes", event_time).await?;
     let outbox =
         renderer.render_create(&created, &audience, renderer.new_event_id(), event_time)?;
+    // A transaction enqueues once, so the publication takes the create event.
+    if for_publish {
+        return Ok(Created(Box::new(created), outbox));
+    }
     enqueue_locked_mutation_outbox(transaction, &outbox, event_time).await?;
-    Ok(Created(Box::new(created)))
+    Ok(Created(Box::new(created), Vec::new()))
 }
 
 pub async fn get_node(pool: &PgPool, node: &str) -> Result<Option<PubSubNode>> {
@@ -1090,6 +1095,9 @@ pub async fn delete_node_as_owner_with_redirect_and_outbox(
         renderer.new_event_id(),
         event_time,
     )?;
+    // The outbox charges the event to the node's creator, so the node must
+    // still exist here.
+    enqueue_locked_mutation_outbox(&mut transaction, &outbox, event_time).await?;
     let deleted: Option<bool> =
         sqlx::query_scalar("SELECT northstar_pubsub_node_delete($1, $2, $3, $4,$5)")
             .bind(node.id)
@@ -1105,7 +1113,6 @@ pub async fn delete_node_as_owner_with_redirect_and_outbox(
         deleted == Some(true),
         "PubSub node delete was refused after its prechecks passed"
     );
-    enqueue_locked_mutation_outbox(&mut transaction, &outbox, event_time).await?;
     transaction.commit().await?;
     Ok(OwnerMutationOutcome::Applied)
 }

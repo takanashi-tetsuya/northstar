@@ -656,7 +656,7 @@ fn map_database_busy(error: anyhow::Error) -> anyhow::Error {
                     sqlx::Error::PoolTimedOut => true,
                     sqlx::Error::Database(error) => error
                         .code()
-                        .is_some_and(|code| matches!(code.as_ref(), "55P03" | "57014")),
+                        .is_some_and(|code| matches!(code.as_ref(), "55P03" | "57014" | "40P01")),
                     _ => false,
                 })
     }) {

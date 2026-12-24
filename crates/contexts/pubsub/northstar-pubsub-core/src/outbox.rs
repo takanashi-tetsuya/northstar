@@ -403,6 +403,7 @@ pub struct ClaimedPubSubOutboxDelivery {
     pub digest_frequency_ms: Option<i32>,
     pub attempt_count: i32,
     pub lease_token: Uuid,
+    pub created_at: DateTime<Utc>,
     pub expires_at: DateTime<Utc>,
     pub security_sensitive: bool,
     pub pep_subject: Option<PepOutboxSubject>,

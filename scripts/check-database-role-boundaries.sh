@@ -918,6 +918,8 @@ require_module_literal crates/contexts/workflows/northstar-workflows/src/profile
 # which count capacity under the trigger's row locks and own the lease token.
 require_module_literal crates/contexts/pubsub/northstar-pubsub-postgres/src/outbox.rs 'SELECT stored,event_sequence FROM northstar_pubsub_outbox_enqueue(' \
   'PubSub outbox enqueue does not use the outbox capability'
+require_module_literal crates/contexts/pubsub/northstar-pubsub-postgres/src/outbox.rs 'SELECT northstar_pubsub_outbox_shards_lock($1)' \
+  'PubSub outbox batches do not lock their shards in one order'
 require_module_literal crates/contexts/pubsub/northstar-pubsub-postgres/src/outbox.rs 'FROM northstar_pubsub_outbox_claim($1,$2)' \
   'PubSub outbox claim does not use the claim capability'
 require_module_literal crates/contexts/pubsub/northstar-pubsub-postgres/src/outbox.rs 'SELECT northstar_pubsub_outbox_acknowledge($1,$2)' \

@@ -7,7 +7,8 @@
 //! database derives the capacity shard and counts the shard and domain under
 //! the same row locks the capacity trigger takes, a claim skips locked rows
 //! and the database draws its lease token, and every later write matches
-//! that token without bringing a lapsed lease back.
+//! that token without bringing a lapsed lease back. Each publisher has a share
+//! of the outbox, and the PubSub service leaves half of it to PEP.
 
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
@@ -469,4 +470,524 @@ async fn pubsub_outbox_claims_skip_locked_rows_and_fence_their_token() {
     );
     assert!(!queued(&mut other, held_id).await);
     assert!(!queued(&mut other, other_id).await);
+}
+
+/// Whose deliveries a test enqueues.
+#[derive(Clone)]
+struct Source {
+    node: String,
+    pep_account: Option<Uuid>,
+}
+
+/// A node of the PubSub service that `creator` made.
+async fn node_of(pool: &PgPool, creator: &str) -> Source {
+    let id = Uuid::new_v4();
+    let node = format!("urn:example:share:{}", id.simple());
+    sqlx::query("INSERT INTO pubsub_nodes(id,node,creator_jid) VALUES($1,$2,$3)")
+        .bind(id)
+        .bind(&node)
+        .bind(creator)
+        .execute(pool)
+        .await
+        .unwrap();
+    Source {
+        node,
+        pep_account: None,
+    }
+}
+
+async fn pep_of(pool: &PgPool, bare_jid: &str) -> Source {
+    Source {
+        node: "urn:example:share:pep".to_owned(),
+        pep_account: Some(crate::support::local_account(pool, bare_jid).await),
+    }
+}
+
+fn local_jid(prefix: &str) -> String {
+    format!("{prefix}-{}@local.test", Uuid::new_v4().simple())
+}
+
+/// Delivery ids of one shard.
+fn ids_in(shard: u8, count: usize) -> Vec<Uuid> {
+    (0..count)
+        .map(|_| Delivery::direct(shard).delivery_id)
+        .collect()
+}
+
+/// The ids of one publish: the shards of random ids, evenly.
+fn publish_ids(count: usize) -> Vec<Uuid> {
+    (0..count)
+        .map(|index| Delivery::direct(u8::try_from(index % 256).unwrap()).delivery_id)
+        .collect()
+}
+
+/// Enqueues one delivery per id, each with its own ordering key, and returns
+/// how many were stored. Without a domain each recipient has their own, so
+/// that no domain limit is reached.
+async fn enqueue_all(
+    connection: &mut PgConnection,
+    source: &Source,
+    ids: &[Uuid],
+    domain: Option<&str>,
+    payload_bytes: i32,
+) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT pg_catalog.count(*) FILTER (WHERE result.stored)
+           FROM (SELECT requested.id,
+                        COALESCE($2,'d'||requested.n||'.example') AS domain,
+                        'share:'||pg_catalog.gen_random_uuid() AS ordering_key
+                   FROM pg_catalog.unnest($1::UUID[]) WITH ORDINALITY requested(id,n)) delivery
+          CROSS JOIN LATERAL northstar_pubsub_outbox_enqueue(
+                delivery.id,delivery.id,delivery.ordering_key,NULL,
+                CASE WHEN $4::UUID IS NULL THEN 'pubsub' ELSE 'pep' END,$3,
+                CASE WHEN $4::UUID IS NULL THEN 'pubsub-direct' ELSE 'pep-stanza' END,
+                'subscriber@'||delivery.domain,delivery.domain,pg_catalog.repeat('x',$5),
+                pg_catalog.decode(pg_catalog.repeat('07',32),'hex'),NULL,NULL,NULL,FALSE,NULL,
+                NULL,clock_timestamp()+INTERVAL '1 hour',
+                $4,CASE WHEN $4::UUID IS NOT NULL THEN 'owner@local.test' END,NULL,NULL,
+                CASE WHEN $4::UUID IS NOT NULL THEN FALSE END,
+                CASE WHEN $4::UUID IS NOT NULL THEN 'publish' END,
+                CASE WHEN $4::UUID IS NOT NULL THEN 'causal-audience' END) result",
+    )
+    .bind(ids)
+    .bind(domain)
+    .bind(&source.node)
+    .bind(source.pep_account)
+    .bind(payload_bytes)
+    .fetch_one(&mut *connection)
+    .await
+}
+
+/// One more delivery, in a transaction of its own.
+async fn one_more(pool: &PgPool, source: &Source, shard: u8) -> bool {
+    let mut transaction = pool.begin().await.unwrap();
+    let stored = enqueue_all(&mut transaction, source, &ids_in(shard, 1), None, 10)
+        .await
+        .unwrap();
+    if stored == 1 {
+        transaction.commit().await.unwrap();
+    } else {
+        transaction.rollback().await.unwrap();
+    }
+    stored == 1
+}
+
+/// An empty outbox: the tests of this suite run one after another.
+async fn empty_outbox(pool: &PgPool) {
+    for statement in [
+        "DELETE FROM pubsub_event_outbox",
+        "UPDATE pubsub_event_outbox_capacity
+            SET queued_rows=0,queued_bytes=0,generic_rows=0,generic_bytes=0",
+        "DELETE FROM pubsub_event_outbox_domain_capacity",
+        "DELETE FROM pubsub_event_outbox_publisher_capacity",
+    ] {
+        sqlx::query(statement).execute(pool).await.unwrap();
+    }
+}
+
+/// Every counter is the sum of the rows that are queued.
+async fn assert_counters_match(pool: &PgPool) {
+    for statement in [
+        "SELECT pg_catalog.count(*) FROM pubsub_event_outbox_capacity held
+           LEFT JOIN (SELECT capacity_shard,pg_catalog.count(*) AS row_count,
+                             pg_catalog.sum(pg_catalog.octet_length(payload_xml)) AS byte_count,
+                             pg_catalog.count(*) FILTER (WHERE source_kind='pubsub') AS generic_rows,
+                             pg_catalog.sum(pg_catalog.octet_length(payload_xml))
+                                 FILTER (WHERE source_kind='pubsub') AS generic_bytes
+                        FROM pubsub_event_outbox GROUP BY capacity_shard) queued
+             ON queued.capacity_shard=held.shard
+          WHERE held.queued_rows<>COALESCE(queued.row_count,0)
+             OR held.queued_bytes<>COALESCE(queued.byte_count,0)
+             OR held.generic_rows<>COALESCE(queued.generic_rows,0)
+             OR held.generic_bytes<>COALESCE(queued.generic_bytes,0)",
+        "SELECT pg_catalog.count(*) FROM pubsub_event_outbox_domain_capacity held
+           FULL JOIN (SELECT target_domain,capacity_shard,pg_catalog.count(*) AS row_count,
+                             pg_catalog.count(*) FILTER (WHERE source_kind='pubsub') AS generic_rows
+                        FROM pubsub_event_outbox GROUP BY target_domain,capacity_shard) queued
+          USING (target_domain,capacity_shard)
+          WHERE COALESCE(held.queued_rows,0)<>COALESCE(queued.row_count,0)
+             OR COALESCE(held.generic_rows,0)<>COALESCE(queued.generic_rows,0)",
+        "SELECT pg_catalog.count(*) FROM pubsub_event_outbox_publisher_capacity held
+           FULL JOIN (SELECT publisher,capacity_shard,pg_catalog.count(*) AS row_count,
+                             pg_catalog.sum(pg_catalog.octet_length(payload_xml)) AS byte_count
+                        FROM pubsub_event_outbox GROUP BY publisher,capacity_shard) queued
+          USING (publisher,capacity_shard)
+          WHERE COALESCE(held.queued_rows,0)<>COALESCE(queued.row_count,0)
+             OR COALESCE(held.queued_bytes,0)<>COALESCE(queued.byte_count,0)",
+    ] {
+        let wrong: i64 = sqlx::query_scalar(statement).fetch_one(pool).await.unwrap();
+        assert_eq!(wrong, 0, "{statement}");
+    }
+}
+
+/// A publisher whose earlier publishes still hold their share waits until some
+/// are delivered; everybody else, and the same person's PEP, publishes on.
+#[tokio::test]
+#[ignore = "requires TEST_DATABASE_URL pointing to an isolated PostgreSQL database"]
+async fn pubsub_outbox_gives_each_publisher_a_share() {
+    let pool = crate::support::operation_mutation_pool().await;
+    crate::support::hosted_domain_recorded(&pool).await;
+    empty_outbox(&pool).await;
+    let creator = local_jid("share-one");
+    let one = node_of(&pool, &creator).await;
+    let other_node_of_one = node_of(&pool, &creator).await;
+    let two = node_of(&pool, &local_jid("share-two")).await;
+    let pep = pep_of(&pool, &creator).await;
+    const SHARD: u8 = 20;
+
+    // 96 deliveries and one whose time is up already.
+    let ids = ids_in(SHARD, 96);
+    let mut setup = pool.begin().await.unwrap();
+    assert_eq!(
+        enqueue_all(&mut setup, &one, &ids, None, 10).await.unwrap(),
+        96
+    );
+    setup.commit().await.unwrap();
+    let expired = ids_in(SHARD, 1)[0];
+    let stored: Option<bool> = sqlx::query_scalar(
+        "SELECT stored FROM northstar_pubsub_outbox_enqueue(
+             $1,$1,'share:'||$1,NULL,'pubsub',$2,'pubsub-direct','late@outbox.example',
+             'outbox.example','<message/>',pg_catalog.decode(pg_catalog.repeat('07',32),'hex'),
+             NULL,NULL,NULL,FALSE,NULL,clock_timestamp()-INTERVAL '10 seconds',
+             clock_timestamp()-INTERVAL '1 second',NULL,NULL,NULL,NULL,NULL,NULL,NULL)",
+    )
+    .bind(expired)
+    .bind(&one.node)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(stored, Some(true));
+    assert_counters_match(&pool).await;
+
+    // The share is full for all nodes of this creator, and only for them.
+    assert!(!one_more(&pool, &one, SHARD).await);
+    assert!(!one_more(&pool, &other_node_of_one, SHARD).await);
+    assert!(one_more(&pool, &two, SHARD).await);
+    assert!(one_more(&pool, &pep, SHARD).await);
+
+    // Each way a delivery ends gives its place back; a retry does not.
+    let mut connection = pool.acquire().await.unwrap();
+    let tokens: std::collections::HashMap<Uuid, Uuid> = claim(&mut connection, 1_000, 30)
+        .await
+        .into_iter()
+        .collect();
+    let retried = call(&mut connection, RETRY, ids[0], tokens[&ids[0]]).await;
+    assert_eq!(retried, Some(true));
+    assert!(!one_more(&pool, &one, SHARD).await);
+    for (statement, id) in [(ACK, ids[1]), (DEAD, ids[2])] {
+        assert_eq!(
+            call(&mut connection, statement, id, tokens[&id]).await,
+            Some(true)
+        );
+        assert_counters_match(&pool).await;
+        assert!(one_more(&pool, &one, SHARD).await, "{statement}");
+        assert!(!one_more(&pool, &one, SHARD).await, "{statement}");
+    }
+    let moved: Option<i64> = sqlx::query_scalar("SELECT northstar_pubsub_outbox_expire(100)")
+        .fetch_one(&mut *connection)
+        .await
+        .unwrap();
+    assert_eq!(moved, Some(1));
+    assert_counters_match(&pool).await;
+    assert!(one_more(&pool, &one, SHARD).await);
+    assert!(!one_more(&pool, &one, SHARD).await);
+
+    // Bytes count as well: two payloads of 4 MiB are an eighth of a shard.
+    let mut large = pool.begin().await.unwrap();
+    assert_eq!(
+        enqueue_all(&mut large, &two, &ids_in(21, 2), None, 4_194_304)
+            .await
+            .unwrap(),
+        2
+    );
+    large.commit().await.unwrap();
+    assert!(!one_more(&pool, &two, 21).await);
+    assert!(one_more(&pool, &one, 21).await);
+
+    // One transaction can hold more, but not more than half of what a target
+    // domain has in the shard.
+    let mut huge = pool.begin().await.unwrap();
+    assert_eq!(
+        enqueue_all(&mut huge, &one, &ids_in(22, 391), None, 10)
+            .await
+            .unwrap(),
+        390
+    );
+    huge.rollback().await.unwrap();
+    empty_outbox(&pool).await;
+}
+
+/// All nodes of the PubSub service together hold half of a shard and of a
+/// target domain at most; PEP can use the rest.
+#[tokio::test]
+#[ignore = "requires TEST_DATABASE_URL pointing to an isolated PostgreSQL database"]
+async fn pubsub_outbox_leaves_half_of_the_capacity_to_pep() {
+    let pool = crate::support::operation_mutation_pool().await;
+    crate::support::hosted_domain_recorded(&pool).await;
+    let generic = node_of(&pool, &local_jid("half")).await;
+    let pep = pep_of(&pool, &local_jid("half-pep")).await;
+    for (preset, domain) in [
+        (
+            "UPDATE pubsub_event_outbox_capacity SET generic_rows=5000,queued_rows=5000
+              WHERE shard=23",
+            "any.example",
+        ),
+        (
+            "UPDATE pubsub_event_outbox_capacity
+                SET generic_bytes=33554432,queued_bytes=33554432 WHERE shard=23",
+            "any.example",
+        ),
+        (
+            "INSERT INTO pubsub_event_outbox_domain_capacity(
+                 target_domain,capacity_shard,queued_rows,generic_rows)
+             VALUES('half.example',23,390,390)",
+            "half.example",
+        ),
+    ] {
+        let mut transaction = pool.begin().await.unwrap();
+        sqlx::query(preset)
+            .execute(&mut *transaction)
+            .await
+            .unwrap();
+        for (source, expected) in [(&generic, 0), (&pep, 1)] {
+            assert_eq!(
+                enqueue_all(&mut transaction, source, &ids_in(23, 1), Some(domain), 10)
+                    .await
+                    .unwrap(),
+                expected,
+                "{preset}"
+            );
+        }
+        transaction.rollback().await.unwrap();
+    }
+}
+
+/// One publish to every place of a full node fits into an empty outbox, also
+/// when all subscribers are on this server, and PEP can do the same beside it.
+#[tokio::test]
+#[ignore = "requires TEST_DATABASE_URL pointing to an isolated PostgreSQL database"]
+async fn pubsub_outbox_takes_one_publish_to_a_full_node() {
+    let pool = crate::support::operation_mutation_pool().await;
+    crate::support::hosted_domain_recorded(&pool).await;
+    empty_outbox(&pool).await;
+    let creator = local_jid("full");
+    let one = node_of(&pool, &creator).await;
+    let two = node_of(&pool, &local_jid("full-other")).await;
+    let pep = pep_of(&pool, &creator).await;
+    for source in [&one, &pep] {
+        let mut publish = pool.begin().await.unwrap();
+        assert_eq!(
+            enqueue_all(
+                &mut publish,
+                source,
+                &publish_ids(10_000),
+                Some("local.test"),
+                100
+            )
+            .await
+            .unwrap(),
+            10_000
+        );
+        publish.commit().await.unwrap();
+    }
+    assert_counters_match(&pool).await;
+    // Now both shares are used in every shard, and other publishers are not
+    // concerned.
+    let mut connection = pool.acquire().await.unwrap();
+    for (source, expected) in [(&one, 0), (&pep, 0), (&two, 64)] {
+        assert_eq!(
+            enqueue_all(
+                &mut connection,
+                source,
+                &publish_ids(64),
+                Some("local.test"),
+                100
+            )
+            .await
+            .unwrap(),
+            expected,
+            "{}",
+            source.node
+        );
+    }
+    drop(connection);
+    empty_outbox(&pool).await;
+}
+
+/// All users of one other server have one share together.
+#[tokio::test]
+#[ignore = "requires TEST_DATABASE_URL pointing to an isolated PostgreSQL database"]
+async fn pubsub_outbox_gives_one_share_to_each_other_server() {
+    let pool = crate::support::operation_mutation_pool().await;
+    crate::support::hosted_domain_recorded(&pool).await;
+    empty_outbox(&pool).await;
+    const SHARD: u8 = 24;
+    let first = node_of(&pool, "first@other.test").await;
+    let second = node_of(&pool, "second@other.test").await;
+    let service = node_of(&pool, "other.test").await;
+    let elsewhere = node_of(&pool, "first@remote.test").await;
+    let mut setup = pool.begin().await.unwrap();
+    assert_eq!(
+        enqueue_all(&mut setup, &first, &ids_in(SHARD, 97), None, 10)
+            .await
+            .unwrap(),
+        97
+    );
+    setup.commit().await.unwrap();
+    for (source, accepted) in [
+        (&first, false),
+        (&second, false),
+        (&service, false),
+        (&elsewhere, true),
+    ] {
+        assert_eq!(
+            one_more(&pool, source, SHARD).await,
+            accepted,
+            "{}",
+            source.node
+        );
+    }
+    empty_outbox(&pool).await;
+}
+
+/// Publishes to many recipients, deliveries and an expiry run at the same
+/// time without waiting for each other in a circle, and the counters stay
+/// the sum of the rows, also when an account with deliveries is deleted.
+#[tokio::test(flavor = "multi_thread", worker_threads = 6)]
+#[ignore = "requires TEST_DATABASE_URL pointing to an isolated PostgreSQL database"]
+async fn pubsub_outbox_counters_stay_right_under_concurrency() {
+    let pool = crate::support::operation_mutation_pool().await;
+    crate::support::hosted_domain_recorded(&pool).await;
+    empty_outbox(&pool).await;
+    let pep_jid = local_jid("race-pep");
+    let sources = [
+        node_of(&pool, &local_jid("race-one")).await,
+        node_of(&pool, &local_jid("race-two")).await,
+        node_of(&pool, "race@other.test").await,
+        pep_of(&pool, &pep_jid).await,
+    ];
+    let mut tasks = Vec::new();
+    for source in sources.clone() {
+        let pool = pool.clone();
+        tasks.push(tokio::spawn(async move {
+            for _ in 0..25 {
+                let ids: Vec<Uuid> = (0..60).map(|_| Uuid::new_v4()).collect();
+                let mut transaction = pool.begin().await.unwrap();
+                let locked: Option<bool> =
+                    sqlx::query_scalar("SELECT northstar_pubsub_outbox_shards_lock($1)")
+                        .bind(&ids)
+                        .fetch_one(&mut *transaction)
+                        .await
+                        .unwrap();
+                assert_eq!(locked, Some(true));
+                enqueue_all(&mut transaction, &source, &ids, Some("race.example"), 50)
+                    .await
+                    .unwrap();
+                transaction.commit().await.unwrap();
+            }
+        }));
+    }
+    for _ in 0..2 {
+        let pool = pool.clone();
+        tasks.push(tokio::spawn(async move {
+            let mut connection = pool.acquire().await.unwrap();
+            for _ in 0..20 {
+                for (index, (id, token)) in
+                    claim(&mut connection, 40, 30).await.into_iter().enumerate()
+                {
+                    let statement = [ACK, DEAD, RETRY][index % 3];
+                    assert_eq!(
+                        call(&mut connection, statement, id, token).await,
+                        Some(true)
+                    );
+                }
+            }
+        }));
+    }
+    let expiring = pool.clone();
+    tasks.push(tokio::spawn(async move {
+        for _ in 0..20 {
+            // One statement that takes rows of many shards, as an expiry does.
+            sqlx::query(
+                "DELETE FROM pubsub_event_outbox WHERE delivery_id IN (
+                     SELECT delivery_id FROM pubsub_event_outbox
+                      WHERE lease_token IS NULL ORDER BY delivery_id DESC LIMIT 50
+                        FOR UPDATE SKIP LOCKED)",
+            )
+            .execute(&expiring)
+            .await
+            .unwrap();
+        }
+    }));
+    for task in tasks {
+        task.await.unwrap();
+    }
+    assert_counters_match(&pool).await;
+
+    let account = sources[3].pep_account.unwrap();
+    let ids = publish_ids(64);
+    let mut last = pool.begin().await.unwrap();
+    enqueue_all(&mut last, &sources[3], &ids, None, 50)
+        .await
+        .unwrap();
+    last.commit().await.unwrap();
+    sqlx::query("DELETE FROM users WHERE id=$1")
+        .bind(account)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_counters_match(&pool).await;
+    let held: i64 = sqlx::query_scalar(
+        "SELECT pg_catalog.count(*) FROM pubsub_event_outbox_publisher_capacity
+          WHERE publisher='pep:'||$1::UUID AND queued_rows>0",
+    )
+    .bind(account)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(held, 0);
+    empty_outbox(&pool).await;
+}
+
+/// The lock of a batch holds the shard of every id, and only those.
+#[tokio::test]
+#[ignore = "requires TEST_DATABASE_URL pointing to an isolated PostgreSQL database"]
+async fn pubsub_outbox_shards_lock_holds_the_shards_of_a_batch() {
+    let pool = crate::support::operation_mutation_pool().await;
+    let mut holder = pool.begin().await.unwrap();
+    for invalid in [None, Some(vec![]), Some(vec![Some(Uuid::new_v4()), None])] {
+        let locked: Option<bool> =
+            sqlx::query_scalar("SELECT northstar_pubsub_outbox_shards_lock($1::UUID[])")
+                .bind(invalid)
+                .fetch_one(&mut *holder)
+                .await
+                .unwrap();
+        assert_eq!(locked, None);
+    }
+    let batch = [Delivery::direct(41), Delivery::direct(40)];
+    let locked: Option<bool> = sqlx::query_scalar("SELECT northstar_pubsub_outbox_shards_lock($1)")
+        .bind(batch.each_ref().map(|delivery| delivery.delivery_id))
+        .fetch_one(&mut *holder)
+        .await
+        .unwrap();
+    assert_eq!(locked, Some(true));
+    for (shard, waits) in [(40, true), (41, true), (42, false)] {
+        let mut other = pool.begin().await.unwrap();
+        sqlx::query("SET LOCAL lock_timeout = '300ms'")
+            .execute(&mut *other)
+            .await
+            .unwrap();
+        let result = enqueue(&mut other, &Delivery::direct(shard)).await;
+        match result {
+            Err(error) if waits => {
+                assert_eq!(sqlstate(&error).as_deref(), Some("55P03"), "{error}");
+            }
+            result => {
+                assert!(!waits, "shard {shard} was not locked");
+                assert_eq!(result.unwrap(), (Some(true), Some(1)));
+            }
+        }
+        other.rollback().await.unwrap();
+    }
+    holder.rollback().await.unwrap();
 }

@@ -240,10 +240,10 @@ groups:
       - alert: NorthstarPubSubOutboxCapacityRejected
         expr: increase(xmpp_pubsub_event_outbox_capacity_rejections_total[5m]) > 0
         labels:
-          severity: critical
+          severity: warning
         annotations:
           summary: A PubSub or PEP mutation was rejected by event-outbox capacity
-          description: The mutation was rolled back rather than accepted without its notification. Drain the affected shard/domain and review abuse or downstream availability.
+          description: The mutation was rolled back rather than accepted without its notification. Without a backlog alert it is one publisher over their share; otherwise drain the affected shard/domain. PUBSUB_EVENT_OUTBOX.md shows how to find whose rows wait.
       - alert: NorthstarPubSubMutationAdmissionPressure
         expr: increase(xmpp_pubsub_mutation_admission_rejections_total[5m]) > 0
         for: 2m

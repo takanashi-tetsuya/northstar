@@ -2125,6 +2125,20 @@ refused registration whether a username is taken, and protects the stored
 public keys of Passkeys from the runtime login. No grant changes, and nodes can
 be upgraded one by one.
 
+[Migration `0262`](../migrations/0262_pubsub_publisher_shares.sql) gives each publisher a
+share of the PubSub and PEP event outbox; reconcile exact grants right after
+it, because it adds a table and a function. It rewrites the queued rows of
+`pubsub_event_outbox`, so let a large backlog drain first. Nodes can be upgraded
+one by one; an older node closes the stream of a publisher that is over its
+share, and an upgraded one answers `resource-constraint`. Node owners can no
+longer subscribe other people to a node: a request that does gets
+`not-acceptable`, and the subscriber has to subscribe. One other server holds at
+most 2,500 subscriptions of a node, and a node has at most 10,000 affiliations;
+what is above a limit stays. The alert `NorthstarPubSubOutboxCapacityRejected`
+now also fires when one publisher is over its share; see
+[PUBSUB_EVENT_OUTBOX.md](PUBSUB_EVENT_OUTBOX.md) for the query that shows whose
+rows wait.
+
 The runtime sends API session bearers to PostgreSQL as statement parameters
 (migrations `0236`–`0238`). PostgreSQL does not log parameters unless statement
 logging is on, but `log_min_duration_statement`,

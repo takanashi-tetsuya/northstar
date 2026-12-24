@@ -820,6 +820,25 @@ async fn mix_access_lists_and_open_invitations_have_a_limit() {
     let tx = &mut *transaction;
     let (_, owner) = account(tx, "mix-limit-owner", false, false).await;
     let channel = new_channel(tx, &owner).await;
+    // Only a channel with this access model accepts invitations.
+    let current = revision(tx, channel).await;
+    assert_eq!(
+        configure(
+            tx,
+            channel,
+            &owner,
+            "allowlist",
+            "visible",
+            true,
+            current,
+            None,
+            None,
+            false
+        )
+        .await
+        .as_deref(),
+        Some("applied")
+    );
     for (table, banned, own) in [
         ("mix_allowed", false, "friend@remote.test"),
         ("mix_banned", true, "enemy@remote.test"),

@@ -816,6 +816,7 @@ pub(super) async fn deliver_cluster_muc_event<A: ClusterAdapters>(
             .deliver_reserved_muc_item_with_receipt(
                 &recipient,
                 stanza,
+                context.actor_full_jid.as_deref(),
                 context
                     .target
                     .as_ref()

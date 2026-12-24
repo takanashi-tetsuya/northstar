@@ -509,16 +509,17 @@ fn a_full_index_forgets_the_resources_of_ended_streams_first() {
     assert!(observe("cat@one.test/a", 2, 3));
     assert!(index.owner("ann@one.test/a").is_none());
     assert_eq!(index.federated_counts("one.test"), (2, 2));
-    // Resources of open streams are never displaced.
+    // A server does not get more than its share for its open streams.
     assert!(!observe("dot@one.test/a", 2, 4));
     assert!(observe("eve@two.test/a", 3, 5));
-    assert!(!observe("fay@three.test/a", 4, 6));
+    // When every stream is open, the server with the most resources makes room.
+    assert!(observe("fay@three.test/a", 4, 6));
+    assert!(index.owner("bea@one.test/a").is_none());
     index.mark_federated_stream_ended(uuid::Uuid::from_u128(3));
-    assert!(observe("fay@three.test/a", 4, 7));
+    assert!(observe("bea@one.test/a", 5, 7));
     assert!(index.owner("eve@two.test/a").is_none());
     // An unreachable server loses only what no open stream has announced.
     index.mark_federated_stream_ended(uuid::Uuid::from_u128(2));
-    assert!(observe("bea@one.test/a", 5, 8));
     index.remove_ended_of_domain("one.test");
     assert!(index.owner("cat@one.test/a").is_none());
     assert_eq!(index.federated_counts("one.test"), (2, 1));

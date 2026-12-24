@@ -186,6 +186,16 @@ pub async fn federated_mix_iq(
     Ok(false)
 }
 
+/// Queues an answer to a peer's stanza. A peer decides how many of them there
+/// are, so they use the smaller reply budget that keeps capacity for local
+/// senders. An answer that the outbox refuses is lost.
+async fn admit_reply(state: &Arc<impl MixHost>, reply: FederationAdmission) {
+    let _ = state
+        .federation_outbox()
+        .admit(reply.budget(OutboxBudget::PeerReply))
+        .await;
+}
+
 /// Answers a federated MIX IQ the parser or actor check refused with
 /// `bad-request`, through the same outbox as every other MIX reply. Failing
 /// the call instead would tear down the inbound S2S stream, and the peer
@@ -208,7 +218,7 @@ async fn refuse_malformed_federated_iq(
             .enqueue_s2s_response_batch(
                 authenticated_domain,
                 &[response],
-                state.federation_outbox().outbox_policy(),
+                state.federation_outbox().outbox_policy().for_peer_replies(),
             )
             .await?;
         state.federation_outbox().wake_outbox();
@@ -248,13 +258,11 @@ pub async fn federated_mix_iq_relay(
         }
         let response = handle_channel_relay_request(state, &request, &request.from).await?;
         if !response.is_empty() {
-            let _ = state
-                .federation_outbox()
-                .admit(FederationAdmission::server_assigned(
-                    authenticated_domain,
-                    response,
-                ))
-                .await;
+            admit_reply(
+                state,
+                FederationAdmission::server_assigned(authenticated_domain, response),
+            )
+            .await;
         }
         return Ok(true);
     }
@@ -302,13 +310,11 @@ pub async fn federated_mix_iq_relay(
             result = MixRelayProfileResult::Denied(MixRelayProfileDenial::Forbidden);
         }
         let response = relay_profile_reply(&request.id, &request.to, &request.from, result)?;
-        let _ = state
-            .federation_outbox()
-            .admit(FederationAdmission::server_assigned(
-                authenticated_domain,
-                response,
-            ))
-            .await;
+        admit_reply(
+            state,
+            FederationAdmission::server_assigned(authenticated_domain, response),
+        )
+        .await;
         return Ok(true);
     }
     Ok(false)
@@ -383,13 +389,11 @@ pub async fn federated_mix_message(
     if let Some((error_type, condition)) = validation_error {
         if kind != "error" {
             let response = message_error(&id, &to, &from, error_type, condition);
-            let _ = state
-                .federation_outbox()
-                .admit(FederationAdmission::unstamped(
-                    authenticated_domain,
-                    response,
-                ))
-                .await;
+            admit_reply(
+                &state,
+                FederationAdmission::unstamped(authenticated_domain, response),
+            )
+            .await;
         }
         return Ok(true);
     }
@@ -406,10 +410,11 @@ pub async fn federated_mix_message(
         )
         .await?
         {
-            let _ = state
-                .federation_outbox()
-                .admit(FederationAdmission::unstamped(authenticated_domain, error))
-                .await;
+            admit_reply(
+                &state,
+                FederationAdmission::unstamped(authenticated_domain, error),
+            )
+            .await;
         }
         return Ok(true);
     }
@@ -505,13 +510,12 @@ pub async fn federated_mix_presence(
                     .attr("from", &full_jid)
                     .attr("to", channel.to_string())
                     .finish();
-                let _ = state
-                    .federation_outbox()
-                    .admit(
-                        FederationAdmission::server_assigned(authenticated_domain, response)
-                            .bounce_to(to.clone()),
-                    )
-                    .await;
+                admit_reply(
+                    &state,
+                    FederationAdmission::server_assigned(authenticated_domain, response)
+                        .bounce_to(to.clone()),
+                )
+                .await;
             }
         }
         return Ok(true);
@@ -536,10 +540,11 @@ pub async fn federated_mix_presence(
         }
         let actor_bare = northstar_xmpp_types::jid::CanonicalJid::parse(&actor)?.bare();
         if let Some(error) = process_channel_presence(&state, &actor_bare, &actor, &raw).await? {
-            let _ = state
-                .federation_outbox()
-                .admit(FederationAdmission::unstamped(authenticated_domain, error))
-                .await;
+            admit_reply(
+                &state,
+                FederationAdmission::unstamped(authenticated_domain, error),
+            )
+            .await;
         }
         return Ok(true);
     }

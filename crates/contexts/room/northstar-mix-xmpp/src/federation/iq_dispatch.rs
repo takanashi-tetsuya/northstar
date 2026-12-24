@@ -11,13 +11,11 @@ pub(super) async fn dispatch_disco_info(
 ) -> Result<bool> {
     let requester = authenticated_mix_disco_requester(&request.from, authenticated_domain)?;
     let response = federated_mix_disco_info(state, request, &requester).await?;
-    let _ = state
-        .federation_outbox()
-        .admit(FederationAdmission::server_assigned(
-            authenticated_domain,
-            response,
-        ))
-        .await;
+    admit_reply(
+        state,
+        FederationAdmission::server_assigned(authenticated_domain, response),
+    )
+    .await;
     Ok(true)
 }
 
@@ -43,12 +41,11 @@ pub(super) async fn dispatch_mam(
     ) {
         Ok(command) => command,
         Err(response) => {
-            let _ = outbox
-                .admit(FederationAdmission::unstamped(
-                    authenticated_domain,
-                    response,
-                ))
-                .await;
+            admit_reply(
+                state,
+                FederationAdmission::unstamped(authenticated_domain, response),
+            )
+            .await;
             return Ok(true);
         }
     };
@@ -73,8 +70,9 @@ pub(super) async fn dispatch_mam(
                 "federated MIX MAM stream was rejected atomically"
             );
             if error.downcast_ref::<S2sOutboxCapacityExceeded>().is_none() {
-                let _ = outbox
-                    .admit(FederationAdmission::unstamped(
+                admit_reply(
+                    state,
+                    FederationAdmission::unstamped(
                         authenticated_domain,
                         iq_error_to(
                             &request.id,
@@ -83,8 +81,9 @@ pub(super) async fn dispatch_mam(
                             "wait",
                             "remote-server-timeout",
                         ),
-                    ))
-                    .await;
+                    ),
+                )
+                .await;
             }
         }
     }
@@ -109,7 +108,7 @@ pub(super) async fn dispatch_channel_iq(
         request_digest,
         addressed: to_jid.to_string(),
         reply_to: actor.reply_to.clone(),
-        policy: state.federation_outbox().outbox_policy(),
+        policy: state.federation_outbox().outbox_policy().for_peer_replies(),
     });
     if mutation {
         match state
@@ -226,7 +225,7 @@ pub(super) async fn dispatch_channel_iq(
                         &request.id,
                         &request_digest,
                         &response,
-                        state.federation_outbox().outbox_policy(),
+                        state.federation_outbox().outbox_policy().for_peer_replies(),
                     )
                     .await?
                 {
@@ -241,13 +240,11 @@ pub(super) async fn dispatch_channel_iq(
             }
         }
     } else {
-        let _ = state
-            .federation_outbox()
-            .admit(FederationAdmission::server_assigned(
-                authenticated_domain,
-                response,
-            ))
-            .await;
+        admit_reply(
+            state,
+            FederationAdmission::server_assigned(authenticated_domain, response),
+        )
+        .await;
     }
     Ok(true)
 }
@@ -283,7 +280,7 @@ async fn enqueue_result(
         .enqueue_s2s_response_batch(
             authenticated_domain,
             &[response],
-            state.federation_outbox().outbox_policy(),
+            state.federation_outbox().outbox_policy().for_peer_replies(),
         )
         .await?;
     state.federation_outbox().wake_outbox();

@@ -1391,6 +1391,11 @@ pub async fn ingress_contracts() {
                 ),
                 1,
             ));
+            assert_eq!(
+                *context.state.outbox_budgets.lock().unwrap(),
+                [northstar_federation_core::OutboxBudget::PeerReply],
+                "{label}: an answer to a peer must leave room for local senders"
+            );
         }
         assert_eq!(context.state.calls(), expected, "{label}");
     }

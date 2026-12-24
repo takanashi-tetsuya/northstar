@@ -335,7 +335,11 @@ pub(super) async fn handle_channel_relay_request_for(
     let outbound = relay_iq_xml(request, &relay_id, &requester_encoded, &target_jid);
     if let FederationAdmissionOutcome::Rejected(rejection) = state
         .federation_outbox()
-        .admit(FederationAdmission::server_assigned(target_domain, outbound).bounce_to(channel_jid))
+        .admit(
+            FederationAdmission::server_assigned(target_domain, outbound)
+                .bounce_to(channel_jid)
+                .budget(OutboxBudget::for_sender(actor_full, state.local_domain())),
+        )
         .await
     {
         state.pending_mix_iq().remove(&relay_id);

@@ -3,7 +3,7 @@ mod hosted_disco;
 use northstar_abuse_policy::ContentIdentityAuthenticators;
 use northstar_federation_core::{
     FederationAdmission, FederationAdmissionOutcome, FederationOutboxAdmission,
-    FederationStanzaIdentity, S2sOutboxPolicy,
+    FederationStanzaIdentity, OutboxBudget, S2sOutboxPolicy,
 };
 use northstar_room_application::mix_service::*;
 use northstar_time::{DateTime, Utc};
@@ -88,6 +88,7 @@ pub struct State {
     pub preference_commit: Mutex<Option<CommittedPreference>>,
     pub reject_mam: AtomicBool,
     pub outbox_wakes: std::sync::atomic::AtomicUsize,
+    pub outbox_budgets: Mutex<Vec<OutboxBudget>>,
     pub publisher_visibility: Mutex<VecDeque<&'static str>>,
     pub publisher_mismatches: Mutex<VecDeque<bool>>,
     pub publisher_writes: Mutex<Vec<PublisherWrite>>,
@@ -419,8 +420,14 @@ impl MixRepository for Repository {
         &self,
         target_domain: &str,
         responses: &[String],
-        _policy: S2sOutboxPolicy,
+        policy: S2sOutboxPolicy,
     ) -> Result<()> {
+        assert_eq!(
+            policy,
+            Federation(Arc::clone(&self.0))
+                .outbox_policy()
+                .for_peer_replies()
+        );
         self.0.record(Call::S2sResponses(
             target_domain.to_owned(),
             responses.to_vec(),
@@ -646,6 +653,7 @@ pub struct Federation(pub Arc<State>);
 impl FederationOutboxAdmission for Federation {
     async fn admit(&self, admission: FederationAdmission) -> FederationAdmissionOutcome {
         assert!(admission.bounce_to.is_none());
+        self.0.outbox_budgets.lock().unwrap().push(admission.budget);
         self.0.record(Call::Federation(
             admission.identity,
             admission.target_domain,
@@ -725,6 +733,7 @@ impl Context {
             preference_commit: Mutex::new(None),
             reject_mam: AtomicBool::new(false),
             outbox_wakes: std::sync::atomic::AtomicUsize::new(0),
+            outbox_budgets: Mutex::new(Vec::new()),
             publisher_visibility: Mutex::new(VecDeque::new()),
             publisher_mismatches: Mutex::new(VecDeque::new()),
             publisher_writes: Mutex::new(Vec::new()),

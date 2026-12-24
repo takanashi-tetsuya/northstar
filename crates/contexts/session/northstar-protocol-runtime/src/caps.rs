@@ -177,6 +177,11 @@ pub struct CapsObservation {
     pub retry_at: Instant,
     pub consecutive_failures: u32,
     pub touched_at: Instant,
+    /// Since when the resource advertises `key`. Repeating the presence does
+    /// not change it.
+    pub advertised_at: Instant,
+    /// When the resource was last asked what `key` means.
+    pub asked_at: Option<Instant>,
     pub federated_domain: Option<String>,
     /// The S2S stream that carried the presence has ended. The remote resource
     /// may well be online still, so this only makes the entry the first to go
@@ -236,9 +241,10 @@ pub struct CapsEffectJob {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum FederatedCapsObservationResult {
+    /// The presence may be used. Its capabilities are known unless the index
+    /// had no room for them.
     Accepted,
     InvalidResource,
-    Saturated,
 }
 
 pub struct CapsEffectQueue {

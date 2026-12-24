@@ -1,7 +1,8 @@
 //! Handle non-groupchat messages and route mediated invitations.
 
 use super::*;
-use crate::muc::request_facts::offline_delay;
+use crate::muc::{message::MAX_INVITATIONS_PER_MESSAGE, request_facts::offline_delay};
+use northstar_federation_core::OutboxBudget;
 use northstar_room_application::muc_service::{
     LocalMediatedInvitation, LocalMediatedInvitationOutcome,
 };
@@ -40,6 +41,14 @@ pub(super) async fn handle_non_groupchat<S: MucHost>(
     } = address;
     let RoomOccupancy { own, room: _ } = occupancy;
     if request.stanza.kind.as_deref() != Some("groupchat") {
+        if request.invites.len() > MAX_INVITATIONS_PER_MESSAGE {
+            return Ok(MessageStep::Done(federated_error(
+                &request.stanza,
+                from,
+                "modify",
+                "not-acceptable",
+            )));
+        }
         let mut delivered_invitation = false;
         for invite in &request.invites {
             let Some(invitee_raw) = invite.invitee.as_deref() else {
@@ -529,6 +538,9 @@ pub(super) async fn admit_federated_invitation<S: MucHost>(
         })
     };
     let grant = state.federated_muc_admit_mutation();
+    let outbox_policy = state
+        .federation_outbox_policy()
+        .within(OutboxBudget::PeerDelivery);
     let outcome = if let Some(authority) = &cluster_authority {
         state
             .muc_service()
@@ -539,7 +551,7 @@ pub(super) async fn admit_federated_invitation<S: MucHost>(
                 stanza: invitation,
                 bounce_to: room_jid,
                 grant_available: grant.is_ok(),
-                policy: state.federation_outbox_policy(),
+                policy: outbox_policy,
                 authority,
             })
             .await
@@ -552,7 +564,7 @@ pub(super) async fn admit_federated_invitation<S: MucHost>(
                 invitee_domain,
                 invitation,
                 Some(room_jid),
-                state.federation_outbox_policy(),
+                outbox_policy,
                 None,
             )
             .await
@@ -573,7 +585,12 @@ pub(super) async fn admit_federated_invitation<S: MucHost>(
         }
         Ok(Outcome::Open) => {
             if !state
-                .send_federated(invitee_domain, invitation.clone(), Some(room_jid.clone()))
+                .send_federated(
+                    invitee_domain,
+                    invitation.clone(),
+                    Some(room_jid.clone()),
+                    OutboxBudget::PeerDelivery,
+                )
                 .await
             {
                 return Ok(MessageStep::Done(federated_error(

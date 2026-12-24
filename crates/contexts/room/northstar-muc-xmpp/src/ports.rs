@@ -11,7 +11,7 @@ use northstar_archive_core::{
     FederatedMamStreamRequest, MamMetadataResult, MamRoomAccessOutcome, MamRoomReadAuthority,
 };
 use northstar_delivery_core::{node_delivery::NodeDeliveryReceipt, DurableDelivery};
-use northstar_federation_core::S2sOutboxPolicy;
+use northstar_federation_core::{OutboxBudget, S2sOutboxPolicy};
 use northstar_message_core::{DirectPostCommitMode, OfflineDeliveryLimits};
 use northstar_room_application::discussion;
 use northstar_room_application::mix_service::{MixRepository, MixService};
@@ -129,6 +129,7 @@ pub trait MucHost:
         target_domain: &str,
         stanza: String,
         bounce_to: Option<String>,
+        budget: OutboxBudget,
     ) -> impl Future<Output = bool> + Send;
 
     fn federated_mam_room_visible(
@@ -178,6 +179,13 @@ pub trait MucHost:
         durable: Option<DurableDelivery>,
     ) -> impl Future<Output = Option<NodeDeliveryReceipt>> + Send;
     fn deliver_to_muc_occupant(
+        &self,
+        occupant: &Occupant<Self>,
+        stanza: String,
+    ) -> impl Future<Output = bool> + Send;
+    /// As `deliver_to_muc_occupant`, for a stanza that an occupant on another
+    /// server caused: it may use only a part of the federation outbox.
+    fn deliver_to_muc_occupant_for_peer(
         &self,
         occupant: &Occupant<Self>,
         stanza: String,

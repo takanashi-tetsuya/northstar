@@ -368,7 +368,9 @@ pub async fn federated_muc_owner<H: MucHost>(
                         alternate.as_deref(),
                         reason.as_deref(),
                     );
-                    let _ = state.deliver_to_muc_occupant(&occupant, unavailable).await;
+                    let _ = state
+                        .deliver_to_muc_occupant_for_peer(&occupant, unavailable)
+                        .await;
                 }
             }
             if let Some(operation_id) = cluster_operation {
@@ -638,7 +640,9 @@ pub async fn federated_muc_owner<H: MucHost>(
                     .attr("type", "groupchat")
                     .child(extension)
                     .finish();
-                let _ = state.deliver_to_muc_occupant(&recipient, notice).await;
+                let _ = state
+                    .deliver_to_muc_occupant_for_peer(&recipient, notice)
+                    .await;
             }
         }
     }

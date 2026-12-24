@@ -2,7 +2,7 @@
 
 use crate::ports::{MixFederationPolicy, MixIqRelayRoutePort};
 use dashmap::DashMap;
-use northstar_federation_core::{FederationAdmission, FederationRoute};
+use northstar_federation_core::{FederationAdmission, FederationRoute, OutboxBudget};
 use northstar_room_core::mix_iq_relay::RelayReturnRoute;
 use northstar_stream::local_routes::session::OnlineSession;
 use northstar_stream::local_routes::session_table::session_entries_for_in;
@@ -77,7 +77,10 @@ impl<F: FederationRoute, P: MixFederationPolicy> MixIqRelayRoutePort for MixIqRe
                 if domain != self.local_domain && self.policy.prepared_domain_allowed(domain) {
                     let _ = self
                         .federation
-                        .admit(FederationAdmission::server_assigned(domain, stanza))
+                        .admit(
+                            FederationAdmission::server_assigned(domain, stanza)
+                                .budget(OutboxBudget::PeerReply),
+                        )
                         .await;
                 }
             }

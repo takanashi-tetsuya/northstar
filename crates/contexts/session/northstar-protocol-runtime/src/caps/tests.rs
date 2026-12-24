@@ -546,3 +546,124 @@ fn remove_local_caps_epoch_removes_both_indexes_and_preserves_other_epochs() {
         Some(CapsObservationOwner::Local(other_epoch))
     );
 }
+
+fn shared_key() -> CapsKey {
+    CapsKey {
+        algorithm: "sha-1".to_owned(),
+        node: "https://client.example".to_owned(),
+        version: "new-release".to_owned(),
+    }
+}
+
+fn announce(
+    index: &CapsResourceIndex,
+    full_jid: &str,
+    key: Option<CapsKey>,
+    now: Instant,
+) -> Option<CapsObservationOwner> {
+    let domain = full_jid.split(['@', '/']).nth(1).unwrap().to_owned();
+    index.observe_federated(
+        full_jid.to_owned(),
+        Uuid::from_u128(1),
+        domain,
+        key,
+        None,
+        now,
+    )
+}
+
+#[test]
+fn a_flood_of_resources_displaces_itself() {
+    let index = CapsResourceIndex::with_limits(6, 5);
+    let start = Instant::now();
+    let at = |seconds| start + Duration::from_secs(seconds);
+    assert!(announce(&index, "ann@one.test/a", None, at(0)).is_some());
+    for resource in 0..5 {
+        let full_jid = format!("x@flood.test/{resource}");
+        assert!(announce(&index, &full_jid, None, at(1 + resource)).is_some());
+    }
+    assert_eq!(index.federated_counts("flood.test"), (6, 5));
+
+    // Another server still finds room, although no stream has ended.
+    assert!(announce(&index, "bob@two.test/a", None, at(10)).is_some());
+    assert!(index.owner("x@flood.test/0").is_none());
+    assert_eq!(index.federated_counts("flood.test"), (6, 4));
+    // The flood goes on and only turns over its own share.
+    for resource in 5..50 {
+        let full_jid = format!("x@flood.test/{resource}");
+        assert!(announce(&index, &full_jid, None, at(20 + resource)).is_some());
+    }
+    assert_eq!(index.federated_counts("flood.test"), (6, 4));
+    assert!(index.owner("ann@one.test/a").is_some());
+    assert!(index.owner("bob@two.test/a").is_some());
+    assert!(index.owner("x@flood.test/49").is_some());
+}
+
+#[test]
+fn a_full_domain_does_not_displace_the_ended_streams_of_others() {
+    let index = CapsResourceIndex::with_limits(3, 2);
+    let now = Instant::now();
+    assert!(announce(&index, "ann@one.test/a", None, now).is_some());
+    index.mark_federated_stream_ended(Uuid::from_u128(1));
+    assert!(announce(&index, "x@flood.test/0", None, now).is_some());
+    assert!(announce(&index, "x@flood.test/1", None, now).is_some());
+    assert!(announce(&index, "x@flood.test/2", None, now).is_none());
+    assert!(index.owner("ann@one.test/a").is_some());
+}
+
+#[test]
+fn a_silent_resource_waits_behind_the_others_with_the_same_capabilities() {
+    let index = CapsResourceIndex::with_limits(4, 4);
+    let start = Instant::now();
+    let at = |seconds| start + Duration::from_secs(seconds);
+    let key = shared_key();
+    let (silent, honest) = ("silent@one.test/a", "honest@two.test/a");
+    let ask = |full_jid: &str, id: &str, now: Instant| {
+        let owner = index.owner(full_jid).unwrap();
+        assert!(index.begin_query(full_jid, owner, &key, id.to_owned()));
+        index.mark_asked(full_jid, owner, now);
+        PendingCaps {
+            full_jid: full_jid.to_owned(),
+            key: key.clone(),
+            owner,
+            expires_at: now + PENDING_TTL,
+        }
+    };
+    assert!(announce(&index, silent, Some(key.clone()), at(0)).is_some());
+    assert!(announce(&index, honest, Some(key.clone()), at(1)).is_some());
+    assert!(announce(&index, "other@two.test/a", None, at(0)).is_some());
+    index.entries.get_mut(honest).unwrap().retry_at = at(500);
+
+    // First come, first asked.
+    assert_eq!(index.earlier_query_turn(silent, &key, at(2)), None);
+    let pending = ask(silent, "first", at(2));
+    assert!(index.rearm_expired("first", &pending, at(32)));
+    assert_eq!(
+        index.earlier_query_turn(silent, &key, at(32)),
+        Some((honest.to_owned(), false))
+    );
+    assert_eq!(index.entries.get(honest).unwrap().retry_at, at(32));
+
+    // Neither repeating the presence nor leaving and coming back helps.
+    assert!(announce(&index, silent, Some(key.clone()), at(33)).is_some());
+    assert!(index.earlier_query_turn(silent, &key, at(33)).is_some());
+    index.remove_federated_resource(silent);
+    assert!(announce(&index, silent, Some(key.clone()), at(34)).is_some());
+    assert!(index.earlier_query_turn(silent, &key, at(34)).is_some());
+    // The one that waits does not lose its place by a repeated presence.
+    assert!(announce(&index, honest, Some(key.clone()), at(35)).is_some());
+    assert!(index.earlier_query_turn(silent, &key, at(35)).is_some());
+    assert_eq!(index.earlier_query_turn(honest, &key, at(35)), None);
+
+    // If it does not answer either, it is the turn of the first again.
+    let pending = ask(honest, "second", at(36));
+    assert_eq!(index.earlier_query_turn(silent, &key, at(36)), None);
+    assert!(index.rearm_expired("second", &pending, at(66)));
+    assert_eq!(
+        index.earlier_query_turn(honest, &key, at(66)),
+        Some((silent.to_owned(), false))
+    );
+    // Capabilities that nobody else has are asked for again right away.
+    index.remove_federated_resource(silent);
+    assert_eq!(index.earlier_query_turn(honest, &key, at(66)), None);
+}

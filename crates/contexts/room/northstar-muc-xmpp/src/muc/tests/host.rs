@@ -285,7 +285,7 @@ impl MucHost for Host {
     unused_async_ports! {
         fn rearm_unrouted_live_direct(&self, recipient_id: Uuid, message_id: Uuid, claim_id: &mut Option<Uuid>);
         fn send_received_carbons(&self, recipient: &str, delivered: Option<&str>, forwarded: &str);
-        fn send_federated(&self, target_domain: &str, stanza: String, bounce_to: Option<String>) -> bool;
+        fn send_federated(&self, target_domain: &str, stanza: String, bounce_to: Option<String>, budget: northstar_federation_core::OutboxBudget) -> bool;
         fn federated_mam_room_visible(&self, localpart: &str, viewer_full_jid: &str) -> Result<bool>;
         fn authorize_federated_room(&self, localpart: &str, authority: &MamRoomReadAuthority) -> Result<MamRoomAccessOutcome>;
         fn execute_federated_mam_metadata(&self, command: FederatedMamMetadataCommand) -> Result<MamMetadataResult>;
@@ -293,6 +293,7 @@ impl MucHost for Host {
         fn cached_muc_cluster_occupants(&self, room: &str) -> Result<HashMap<String, String>>;
         fn deliver_muc_primary_to_remote_node(&self, target: &str, stanza: &str, durable: Option<DurableDelivery>) -> Option<NodeDeliveryReceipt>;
         fn deliver_to_muc_occupant(&self, occupant: &Occupant<Self>, stanza: String) -> bool;
+        fn deliver_to_muc_occupant_for_peer(&self, occupant: &Occupant<Self>, stanza: String) -> bool;
         fn dispatch_push_notification(&self, recipient_id: Uuid) -> Result<()>;
         fn federated_muc_change_occupant_policy(&self, room_jid: &str, occupant: &SerializableMucOccupant, role: &str, room_non_anonymous: bool) -> Result<MucRoleChange>;
         fn federated_muc_evict_occupant(&self, occupant: &SerializableMucOccupant, status: u16, actor_nick: Option<&str>, reason: Option<&str>) -> Result<bool>;

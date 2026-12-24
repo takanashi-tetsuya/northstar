@@ -307,7 +307,9 @@ pub(super) async fn update<H: MucHost>(
                 nick,
                 request.stanza.id.as_deref(),
             );
-            let _ = state.deliver_to_muc_occupant(&recipient, unavailable).await;
+            let _ = state
+                .deliver_to_muc_occupant_for_peer(&recipient, unavailable)
+                .await;
             let self_presence = recipient.full_jid == actor_full_jid;
             let available = muc_presence_stanza(
                 &new_serializable,
@@ -318,7 +320,9 @@ pub(super) async fn update<H: MucHost>(
                 request.stanza.id.as_deref(),
                 room.non_anonymous || self_presence || recipient.role == "moderator",
             );
-            let _ = state.deliver_to_muc_occupant(&recipient, available).await;
+            let _ = state
+                .deliver_to_muc_occupant_for_peer(&recipient, available)
+                .await;
         }
         return Ok(None);
     }
@@ -401,7 +405,9 @@ pub(super) async fn update<H: MucHost>(
             request.stanza.id.as_deref(),
             serializable.room_non_anonymous || self_presence || recipient.role == "moderator",
         );
-        let _ = state.deliver_to_muc_occupant(&recipient, update).await;
+        let _ = state
+            .deliver_to_muc_occupant_for_peer(&recipient, update)
+            .await;
     }
     if request.muc_join {
         let Some(room) = state
@@ -444,7 +450,7 @@ pub(super) async fn update<H: MucHost>(
                 room.non_anonymous || occupant.role == "moderator",
             );
             let _ = state
-                .deliver_to_muc_occupant(&occupant, roster_presence)
+                .deliver_to_muc_occupant_for_peer(&occupant, roster_presence)
                 .await;
         }
         for json in state
@@ -470,7 +476,7 @@ pub(super) async fn update<H: MucHost>(
                 room.non_anonymous || occupant.role == "moderator",
             );
             let _ = state
-                .deliver_to_muc_occupant(&occupant, roster_presence)
+                .deliver_to_muc_occupant_for_peer(&occupant, roster_presence)
                 .await;
         }
         let self_presence = muc_presence_stanza(
@@ -483,7 +489,7 @@ pub(super) async fn update<H: MucHost>(
             true,
         );
         let _ = state
-            .deliver_to_muc_occupant(&occupant, self_presence)
+            .deliver_to_muc_occupant_for_peer(&occupant, self_presence)
             .await;
         let mut history = Vec::new();
         if history_request.max_stanzas != 0 && room.logging_enabled {
@@ -500,10 +506,14 @@ pub(super) async fn update<H: MucHost>(
             }
         }
         for delivery in crate::muc::apply_muc_history_bounds(history, history_request) {
-            let _ = state.deliver_to_muc_occupant(&occupant, delivery).await;
+            let _ = state
+                .deliver_to_muc_occupant_for_peer(&occupant, delivery)
+                .await;
         }
         let subject = crate::muc::current_muc_subject_stanza(&room, &room_jid, &actor_full_jid);
-        let _ = state.deliver_to_muc_occupant(&occupant, subject).await;
+        let _ = state
+            .deliver_to_muc_occupant_for_peer(&occupant, subject)
+            .await;
     }
     Ok(None)
 }

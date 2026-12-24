@@ -10,7 +10,7 @@ use crate::local_routes::muc_table::{
 use crate::local_routes::session::OnlineSession;
 use crate::local_routes::session_table::session_entries_for_in;
 use dashmap::DashMap;
-use northstar_federation_core::{FederationAdmission, FederationRoute};
+use northstar_federation_core::{FederationAdmission, FederationRoute, OutboxBudget};
 use northstar_room_application::cluster_muc_receipt_claim::ClusterMucReceiptClaimRepository;
 use northstar_room_application::cluster_muc_receipt_claim::ClusterMucReceiptClaimService;
 use northstar_room_application::muc_delivery::MucDeliveryRepository;
@@ -95,21 +95,57 @@ where
             .await
     }
 
+    /// As [`Self::deliver_to_muc_occupant`], for a stanza that exists because
+    /// of an occupant on another server.
+    pub async fn deliver_to_muc_occupant_for_peer(
+        &self,
+        occupant: &MucOccupant,
+        stanza: String,
+    ) -> bool {
+        log_failed_delivery(
+            self.deliver_with_policy(
+                occupant,
+                stanza,
+                (None, None),
+                OutboxBudget::PeerDelivery,
+                None,
+                None,
+            )
+            .await,
+        )
+    }
+
+    /// The outbox budget of a room stanza that `sender` caused, if any did.
+    fn budget_for(&self, sender: Option<&str>) -> OutboxBudget {
+        sender.map_or(OutboxBudget::Local, |sender| {
+            OutboxBudget::for_sender(sender, &self.local_domain)
+        })
+    }
+
     /// Deliver an item already reserved against its exact outbox claim and wait until the endpoint
     /// owns it recoverably (SM/BOSH/suspended storage) or its socket write has
     /// completed. A successful `try_send` alone is deliberately insufficient.
     /// A federation receipt confirms durable enqueue, not deduplication of a retry.
     /// Any other outcome than `Sent` tells whether trying again can help.
+    /// `actor` is who caused the event; `real_peer` is whom it is about.
     pub async fn deliver_reserved_muc_item_with_receipt(
         &self,
         occupant: &MucOccupant,
         stanza: String,
+        actor: Option<&str>,
         real_peer: Option<&str>,
         delivery: &ClusterMucOutboxDelivery,
     ) -> anyhow::Result<MucDelivery> {
         let (receipt, mut received) = tokio::sync::mpsc::unbounded_channel();
         let accepted = self
-            .deliver_with_policy(occupant, stanza, (None, real_peer), Some(receipt), None)
+            .deliver_with_policy(
+                occupant,
+                stanza,
+                (None, real_peer),
+                self.budget_for(actor),
+                Some(receipt),
+                None,
+            )
             .await?;
         if accepted != MucDelivery::Sent {
             return Ok(accepted);
@@ -133,13 +169,17 @@ where
         receipt: Option<tokio::sync::mpsc::UnboundedSender<()>>,
         write_receipt: Option<tokio::sync::mpsc::UnboundedSender<()>>,
     ) -> bool {
-        self.deliver_with_policy(occupant, stanza, (None, None), receipt, write_receipt)
-            .await
-            .map(MucDelivery::was_sent)
-            .unwrap_or_else(|error| {
-                tracing::warn!(?error, "failed to deliver a MUC stanza");
-                false
-            })
+        log_failed_delivery(
+            self.deliver_with_policy(
+                occupant,
+                stanza,
+                (None, None),
+                OutboxBudget::Local,
+                receipt,
+                write_receipt,
+            )
+            .await,
+        )
     }
 
     /// Carry the server-known sender alongside the stanza without exposing it on the wire.
@@ -150,13 +190,17 @@ where
         visible_peer: Option<&str>,
         real_peer: Option<&str>,
     ) -> bool {
-        self.deliver_with_policy(occupant, stanza, (visible_peer, real_peer), None, None)
-            .await
-            .map(MucDelivery::was_sent)
-            .unwrap_or_else(|error| {
-                tracing::warn!(?error, "failed to deliver a MUC stanza");
-                false
-            })
+        log_failed_delivery(
+            self.deliver_with_policy(
+                occupant,
+                stanza,
+                (visible_peer, real_peer),
+                self.budget_for(real_peer),
+                None,
+                None,
+            )
+            .await,
+        )
     }
 
     /// Batch XEP-0191 filter for MUC fan-out. Database failure is fail-closed
@@ -198,9 +242,16 @@ where
         occupant: &MucOccupant,
         stanza: String,
     ) -> anyhow::Result<bool> {
-        self.deliver_with_policy(occupant, stanza, (None, None), None, None)
-            .await
-            .map(MucDelivery::was_sent)
+        self.deliver_with_policy(
+            occupant,
+            stanza,
+            (None, None),
+            OutboxBudget::Local,
+            None,
+            None,
+        )
+        .await
+        .map(MucDelivery::was_sent)
     }
 
     async fn deliver_with_policy(
@@ -208,6 +259,7 @@ where
         occupant: &MucOccupant,
         stanza: String,
         peers: (Option<&str>, Option<&str>),
+        budget: OutboxBudget,
         receipt: Option<tokio::sync::mpsc::UnboundedSender<()>>,
         write_receipt: Option<tokio::sync::mpsc::UnboundedSender<()>>,
     ) -> anyhow::Result<MucDelivery> {
@@ -400,10 +452,10 @@ where
             } => {
                 anyhow::ensure!(
                     self.federation_outbox
-                        .admit(FederationAdmission::preassigned(
-                            authenticated_domain,
-                            stanza
-                        ))
+                        .admit(
+                            FederationAdmission::preassigned(authenticated_domain, stanza)
+                                .budget(budget)
+                        )
                         .await
                         .is_admitted(),
                     "federation queue rejected MUC stanza"
@@ -591,6 +643,13 @@ where
     }
 }
 
+fn log_failed_delivery(outcome: anyhow::Result<MucDelivery>) -> bool {
+    outcome.map(MucDelivery::was_sent).unwrap_or_else(|error| {
+        tracing::warn!(?error, "failed to deliver a MUC stanza");
+        false
+    })
+}
+
 fn try_send_muc(sender: &crate::outbound::OutboundSender, stanza: String) -> anyhow::Result<bool> {
     match sender.try_send(stanza) {
         Ok(()) => Ok(true),
@@ -600,3 +659,6 @@ fn try_send_muc(sender: &crate::outbound::OutboundSender, stanza: String) -> any
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

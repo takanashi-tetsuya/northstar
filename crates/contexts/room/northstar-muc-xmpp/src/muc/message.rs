@@ -1,5 +1,6 @@
 use super::request_facts::offline_delay;
 use super::*;
+use northstar_federation_core::OutboxBudget;
 use northstar_room_application::muc_service::{
     LocalMediatedInvitation, LocalMediatedInvitationOutcome, MucAddressedOutcome,
     MucAddressedRequest,
@@ -176,7 +177,12 @@ pub async fn handle_muc_invitation_decline(
         .xmpp_external_route_domain_allowed(target.domainpart())
         || !session
             .host()
-            .send_federated(target.domainpart(), forwarded, Some(room_jid.clone()))
+            .send_federated(
+                target.domainpart(),
+                forwarded,
+                Some(room_jid.clone()),
+                OutboxBudget::Local,
+            )
             .await
     {
         return Ok(MucAction::Send(muc_stanza_error(
@@ -505,6 +511,25 @@ pub(super) async fn handle_local_voice_request(
     Ok(MucAction::None)
 }
 
+/// The most accounts one message can invite. Every invitation becomes a stored
+/// message or a row of the federation outbox, so a single stanza must not be
+/// able to ask for thousands.
+pub(crate) const MAX_INVITATIONS_PER_MESSAGE: usize = 20;
+
+/// The invitations a message asks a room to forward (XEP-0045 section 7.8.2).
+pub(crate) fn mediated_invitations<'a, 'input: 'a>(
+    root: Node<'a, 'input>,
+) -> impl Iterator<Item = Node<'a, 'input>> {
+    root.children()
+        .filter(|node| {
+            node.is_element()
+                && node.tag_name().name() == "x"
+                && node.tag_name().namespace() == Some("http://jabber.org/protocol/muc#user")
+        })
+        .flat_map(|extension| extension.children())
+        .filter(|node| node.is_element() && node.tag_name().name() == "invite")
+}
+
 pub async fn handle_muc_invitation<S: MucSession>(
     session: &S,
     root: Node<'_, '_>,
@@ -514,6 +539,14 @@ pub async fn handle_muc_invitation<S: MucSession>(
     own: &Occupant<S::Host>,
     facts: MucRequestFacts,
 ) -> Result<MucAction> {
+    if mediated_invitations(root).count() > MAX_INVITATIONS_PER_MESSAGE {
+        return Ok(MucAction::Send(muc_stanza_error(
+            root,
+            from,
+            "modify",
+            "not-acceptable",
+        )));
+    }
     let mut has_invites = false;
     if let Some(room) = session
         .host()

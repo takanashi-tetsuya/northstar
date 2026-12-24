@@ -369,7 +369,7 @@ pub(super) async fn join(
                 room.non_anonymous || occupant.role == "moderator",
             );
             let _ = state
-                .deliver_to_muc_occupant(&occupant, roster_presence)
+                .deliver_to_muc_occupant_for_peer(&occupant, roster_presence)
                 .await;
         }
     }
@@ -385,7 +385,7 @@ pub(super) async fn join(
                 room.non_anonymous || occupant.role == "moderator",
             );
             let _ = state
-                .deliver_to_muc_occupant(&occupant, roster_presence)
+                .deliver_to_muc_occupant_for_peer(&occupant, roster_presence)
                 .await;
         }
         if cluster_event_id.is_none() {
@@ -398,7 +398,9 @@ pub(super) async fn join(
                 None,
                 room.non_anonymous || present.role == "moderator",
             );
-            let _ = state.deliver_to_muc_occupant(present, joined).await;
+            let _ = state
+                .deliver_to_muc_occupant_for_peer(present, joined)
+                .await;
         }
     }
     let self_presence = muc_presence_stanza(
@@ -411,7 +413,7 @@ pub(super) async fn join(
         true,
     );
     let _ = state
-        .deliver_to_muc_occupant(&occupant, self_presence)
+        .deliver_to_muc_occupant_for_peer(&occupant, self_presence)
         .await;
     let mut history = Vec::new();
     let legacy_history;
@@ -434,9 +436,13 @@ pub(super) async fn join(
         ));
     }
     for delivery in crate::muc::apply_muc_history_bounds(history, history_request) {
-        let _ = state.deliver_to_muc_occupant(&occupant, delivery).await;
+        let _ = state
+            .deliver_to_muc_occupant_for_peer(&occupant, delivery)
+            .await;
     }
     let subject = crate::muc::current_muc_subject_stanza(&room, &room_jid, &actor_full_jid);
-    let _ = state.deliver_to_muc_occupant(&occupant, subject).await;
+    let _ = state
+        .deliver_to_muc_occupant_for_peer(&occupant, subject)
+        .await;
     Ok(None)
 }

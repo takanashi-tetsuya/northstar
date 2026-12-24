@@ -273,7 +273,10 @@ pub async fn federated_muc_moderate<H: MucHost>(
             continue;
         };
         let delivery = set_to(&notice, &occupant.full_jid);
-        if !state.deliver_to_muc_occupant(&occupant, delivery).await {
+        if !state
+            .deliver_to_muc_occupant_for_peer(&occupant, delivery)
+            .await
+        {
             record_federated_muc_post_commit_failure(
                 state,
                 &moderator.room_jid,

@@ -1079,6 +1079,7 @@ fn message_stages_preserve_authority_through_fanout() {
 
 #[cfg(test)]
 mod addressed_delivery;
+mod invitation_limit;
 mod read_snapshots;
 mod time_sources;
 

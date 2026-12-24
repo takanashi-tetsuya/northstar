@@ -53,7 +53,10 @@ impl CapsEffectPorts for CapsEffectAdapters {
         self.federation_outbox
             .admit(
                 northstar_federation_core::FederationAdmission::server_assigned(domain, query)
-                    .bounce_to(local_domain),
+                    .bounce_to(local_domain)
+                    // The peer's presence raised the question, and an answer
+                    // is of no use after the query has timed out.
+                    .budget(northstar_federation_core::OutboxBudget::PeerReply),
             )
             .await
             .is_admitted()

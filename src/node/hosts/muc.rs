@@ -7,7 +7,7 @@ use northstar_archive_core::{
     FederatedMamStreamRequest, MamMetadataResult, MamRoomAccessOutcome, MamRoomReadAuthority,
 };
 use northstar_delivery_core::node_delivery::NodeDeliveryReceipt;
-use northstar_federation_core::S2sOutboxPolicy;
+use northstar_federation_core::{OutboxBudget, S2sOutboxPolicy};
 use northstar_message_core::{DirectPostCommitMode, OfflineDeliveryLimits};
 use northstar_muc_xmpp::ports::MucHost;
 use northstar_room_application::mix_service::MixService;
@@ -84,11 +84,13 @@ impl MucHost for ServerNode {
         target_domain: &str,
         stanza: String,
         bounce_to: Option<String>,
+        budget: OutboxBudget,
     ) -> bool {
         self.federation
             .federation_outbox
             .admit(northstar_federation_core::FederationAdmission {
                 bounce_to,
+                budget,
                 ..northstar_federation_core::FederationAdmission::server_assigned(
                     target_domain,
                     stanza,
@@ -190,6 +192,16 @@ impl MucHost for ServerNode {
     async fn deliver_to_muc_occupant(&self, occupant: &MucOccupant, stanza: String) -> bool {
         self.muc_delivery_context()
             .deliver_to_muc_occupant(occupant, stanza)
+            .await
+    }
+
+    async fn deliver_to_muc_occupant_for_peer(
+        &self,
+        occupant: &MucOccupant,
+        stanza: String,
+    ) -> bool {
+        self.muc_delivery_context()
+            .deliver_to_muc_occupant_for_peer(occupant, stanza)
             .await
     }
 

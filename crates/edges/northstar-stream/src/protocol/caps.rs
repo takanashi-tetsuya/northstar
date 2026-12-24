@@ -526,11 +526,14 @@ pub async fn observe_federated_caps<
     if state
         .caps_by_jid()
         .observe_federated(full_jid.clone(), connection_id, domain, key, cached, now)
-        .is_none()
+        .is_some()
     {
-        return FederatedCapsObservationResult::Saturated;
+        hint_caps_effects(state, full_jid);
+    } else {
+        // Capabilities only select what else the resource is sent. The
+        // presence itself must arrive whether or not they can be kept.
+        tracing::debug!(resource = %full_jid, "no room to keep the capabilities of a remote resource");
     }
-    hint_caps_effects(state, full_jid);
     FederatedCapsObservationResult::Accepted
 }
 

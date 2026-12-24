@@ -340,17 +340,7 @@ impl FederatedMessageRequest {
         let validation_error = validation
             .err()
             .map(|condition| (stanza_error_type(condition), condition));
-        let invites = root
-            .children()
-            .filter(|node| {
-                node.is_element()
-                    && node.tag_name().name() == "x"
-                    && node.tag_name().namespace() == Some("http://jabber.org/protocol/muc#user")
-            })
-            .flat_map(|x| {
-                x.children()
-                    .filter(|node| node.is_element() && node.tag_name().name() == "invite")
-            })
+        let invites = super::muc::message::mediated_invitations(root)
             .map(|invite| FederatedInvite {
                 invitee: invite.attribute("to").map(str::to_owned),
                 reason: child_text(invite, "reason").map(str::to_owned),
@@ -765,7 +755,10 @@ async fn unregister_remote_occupant<H: MucHost>(
             None,
             None,
         );
-        if !state.deliver_to_muc_occupant(&departed, notice).await {
+        if !state
+            .deliver_to_muc_occupant_for_peer(&departed, notice)
+            .await
+        {
             tracing::debug!(room=%room_jid, nick=%departed.nick,
                 "a removed federated MUC occupant could not be told");
         }
@@ -828,7 +821,9 @@ async fn unregister_remote_occupant<H: MucHost>(
             None,
             None,
         );
-        let _ = state.deliver_to_muc_occupant(&recipient, presence).await;
+        let _ = state
+            .deliver_to_muc_occupant_for_peer(&recipient, presence)
+            .await;
     }
     Ok(())
 }

@@ -8,6 +8,7 @@ use super::{
 };
 use dashmap::DashMap;
 use northstar_session_core::LocalCapsEpoch;
+use std::cmp::Reverse;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -87,16 +88,8 @@ impl CapsResourceIndex {
             .admission
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let (previous_summary_bytes, previous_summary) =
-            self.entries.get(&full_jid).map_or((0, None), |entry| {
-                let summary = (entry.key.as_ref() == key.as_ref())
-                    .then(|| match &entry.verification {
-                        CapsVerification::Verified(summary) => Some(Arc::clone(summary)),
-                        _ => None,
-                    })
-                    .flatten();
-                (entry.summary_bytes, summary)
-            });
+        let (previous_summary_bytes, previous_summary, turn) =
+            self.carried_over(&full_jid, key.as_ref());
         let cached = admit_observation_summary(
             &admission,
             previous_summary_bytes,
@@ -106,15 +99,17 @@ impl CapsResourceIndex {
         let summary_bytes = cached
             .as_deref()
             .map_or(0, VerifiedCapsSummary::resident_charge);
-        if let Some(previous) = self.entries.insert(
-            full_jid,
-            new_caps_observation(CapsObservationOwner::Local(epoch), key, cached, None, now),
-        ) {
+        let mut observation =
+            new_caps_observation(CapsObservationOwner::Local(epoch), key, cached, None, now);
+        observation.keep_query_turn(turn);
+        if let Some(previous) = self.entries.insert(full_jid, observation) {
             release_observation_admission(&mut admission, &previous);
         }
         admission.summary_bytes += summary_bytes;
     }
 
+    /// Records what a remote resource advertises. Returns `None` when there is
+    /// no room for it: its domain holds its full share for open streams.
     pub fn observe_federated(
         &self,
         full_jid: String,
@@ -145,25 +140,18 @@ impl CapsResourceIndex {
         };
         if domain_is_full(&admission) {
             self.evict_oldest_ended(&mut admission, Some(&domain));
+            if domain_is_full(&admission) {
+                return None;
+            }
         }
         if adds_federated && admission.federated >= self.max_federated {
             self.evict_oldest_ended(&mut admission, None);
         }
-        if (adds_federated && admission.federated >= self.max_federated)
-            || domain_is_full(&admission)
-        {
-            return None;
+        if adds_federated && admission.federated >= self.max_federated {
+            self.evict_oldest_of_largest_domain(&mut admission);
         }
-        let (previous_summary_bytes, previous_summary) =
-            self.entries.get(&full_jid).map_or((0, None), |entry| {
-                let summary = (entry.key.as_ref() == key.as_ref())
-                    .then(|| match &entry.verification {
-                        CapsVerification::Verified(summary) => Some(Arc::clone(summary)),
-                        _ => None,
-                    })
-                    .flatten();
-                (entry.summary_bytes, summary)
-            });
+        let (previous_summary_bytes, previous_summary, turn) =
+            self.carried_over(&full_jid, key.as_ref());
         let cached = admit_observation_summary(
             &admission,
             previous_summary_bytes,
@@ -177,10 +165,9 @@ impl CapsResourceIndex {
             connection_id,
             observation_id: uuid::Uuid::new_v4(),
         };
-        let previous = self.entries.insert(
-            full_jid,
-            new_caps_observation(owner, key, cached, Some(domain.clone()), now),
-        );
+        let mut observation = new_caps_observation(owner, key, cached, Some(domain.clone()), now);
+        observation.keep_query_turn(turn);
+        let previous = self.entries.insert(full_jid, observation);
         if let Some(previous) = previous.as_ref() {
             release_observation_admission(&mut admission, previous);
         }
@@ -188,6 +175,27 @@ impl CapsResourceIndex {
         admission.federated += 1;
         *admission.federated_per_domain.entry(domain).or_default() += 1;
         Some(owner)
+    }
+
+    /// What a new observation of `full_jid` takes the place of: the bytes of
+    /// the previous summary and, when it still advertises `key`, that summary
+    /// and the place in the order of queries.
+    fn carried_over(
+        &self,
+        full_jid: &str,
+        key: Option<&CapsKey>,
+    ) -> (usize, Option<Arc<VerifiedCapsSummary>>, Option<QueryTurn>) {
+        let Some(entry) = self.entries.get(full_jid) else {
+            return (0, None, None);
+        };
+        if entry.key.as_ref() != key {
+            return (entry.summary_bytes, None, None);
+        }
+        let summary = match &entry.verification {
+            CapsVerification::Verified(summary) => Some(Arc::clone(summary)),
+            _ => None,
+        };
+        (entry.summary_bytes, summary, Some(entry.query_turn()))
     }
 
     /// Makes room for a new observation at the expense of the one that was not
@@ -206,6 +214,27 @@ impl CapsResourceIndex {
             self.entries
                 .remove_if(&full_jid, |_, entry| entry.stream_ended)
         }) {
+            release_observation_admission(admission, &observation);
+        }
+    }
+
+    /// Makes room at the expense of the domain with the most observations, so
+    /// that a server which floods the index displaces its own resources and
+    /// not those of the others.
+    fn evict_oldest_of_largest_domain(&self, admission: &mut CapsResourceAdmission) {
+        let oldest = self
+            .entries
+            .iter()
+            .filter(|entry| entry.federated_domain.is_some())
+            .min_by_key(|entry| {
+                let count = entry
+                    .federated_domain
+                    .as_deref()
+                    .and_then(|domain| admission.federated_per_domain.get(domain));
+                (Reverse(count.copied()), entry.touched_at)
+            })
+            .map(|entry| entry.key().clone());
+        if let Some((_, observation)) = oldest.and_then(|full_jid| self.entries.remove(&full_jid)) {
             release_observation_admission(admission, &observation);
         }
     }
@@ -314,6 +343,46 @@ impl CapsResourceIndex {
         }
         entry.verification = CapsVerification::Querying { id };
         true
+    }
+
+    /// Records that the resource had its turn, whether or not the query can
+    /// reach it.
+    pub fn mark_asked(&self, full_jid: &str, owner: CapsObservationOwner, now: Instant) {
+        if let Some(mut entry) = self.entries.get_mut(full_jid) {
+            if entry.owner == owner {
+                entry.asked_at = Some(now);
+            }
+        }
+    }
+
+    /// Finds the resource to ask for `key` before `full_jid`: one that also
+    /// waits for the answer and either was never asked or was asked longer
+    /// ago. It becomes due at once.
+    ///
+    /// Only one resource is asked at a time. Without this order a resource
+    /// that never answers could take every turn, and nobody with the same
+    /// client would ever have verified capabilities.
+    pub fn earlier_query_turn(
+        &self,
+        full_jid: &str,
+        key: &CapsKey,
+        now: Instant,
+    ) -> Option<(String, bool)> {
+        let own_turn = self.entries.get(full_jid)?.query_turn();
+        let first = self
+            .entries
+            .iter()
+            .filter(|entry| {
+                entry.key.as_ref() == Some(key)
+                    && matches!(entry.verification, CapsVerification::NeedsDisco)
+                    && (entry.pending_effects | entry.running_effects) & EFFECT_DISCO_QUERY != 0
+                    && entry.query_turn() < own_turn
+            })
+            .min_by_key(|entry| entry.query_turn())
+            .map(|entry| entry.key().clone())?;
+        let mut entry = self.entries.get_mut(&first)?;
+        entry.retry_at = now;
+        Some((first.clone(), entry.owner.is_local()))
     }
 
     pub fn mark_query_failed(&self, full_jid: &str, owner: CapsObservationOwner, id: &str) {
@@ -704,9 +773,30 @@ fn new_caps_observation(
         retry_at: now,
         consecutive_failures: 0,
         touched_at: now,
+        advertised_at: now,
+        asked_at: None,
         federated_domain,
         stream_ended: false,
         summary_bytes,
+    }
+}
+
+/// Orders the resources that wait for the same query: first those that were
+/// never asked, then by when they were asked, then by how long they wait.
+type QueryTurn = (Option<Instant>, Instant);
+
+impl CapsObservation {
+    fn query_turn(&self) -> QueryTurn {
+        (self.asked_at, self.advertised_at)
+    }
+
+    /// Keeps the place in that order when the resource repeats what it
+    /// advertised before, so that nobody gains or loses a turn by it.
+    fn keep_query_turn(&mut self, turn: Option<QueryTurn>) {
+        if let Some((asked_at, advertised_at)) = turn {
+            self.asked_at = asked_at;
+            self.advertised_at = advertised_at;
+        }
     }
 }
 

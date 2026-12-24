@@ -6,7 +6,7 @@ use tokio::sync::mpsc;
 
 use northstar_federation_core::{
     FederationAdmission, FederationAdmissionOutcome, FederationAdmissionRejection,
-    FederationOutboxAdmission, FederationRoute, S2sOutboxPolicy,
+    FederationOutboxAdmission, FederationRoute, OutboxBudget, S2sOutboxPolicy,
 };
 
 pub trait FederationOutboxRepository: Clone + Send + Sync {
@@ -63,25 +63,18 @@ impl<R: FederationOutboxRepository> FederationOutboxService<R> {
         )
     }
 
-    pub async fn admit(&self, admission: FederationAdmission) -> FederationAdmissionOutcome {
-        self.admit_under(admission, self.policy).await
-    }
-
     /// Admit a reply to a peer's stanza under the smaller reply budget, so
     /// remote peers cannot take the capacity that local senders need.
     pub async fn admit_peer_reply(
         &self,
         admission: FederationAdmission,
     ) -> FederationAdmissionOutcome {
-        self.admit_under(admission, self.policy.for_peer_replies())
-            .await
+        self.admit(admission.budget(OutboxBudget::PeerReply)).await
     }
 
-    async fn admit_under(
-        &self,
-        admission: FederationAdmission,
-        policy: S2sOutboxPolicy,
-    ) -> FederationAdmissionOutcome {
+    /// Admit a stanza within the budget it names.
+    pub async fn admit(&self, admission: FederationAdmission) -> FederationAdmissionOutcome {
+        let policy = self.policy.within(admission.budget);
         match self.repository.enqueue(&admission, policy).await {
             Ok(()) => {
                 self.wake_admitted_route(&admission.target_domain);
@@ -234,6 +227,44 @@ mod tests {
             FederationAdmissionOutcome::Rejected(FederationAdmissionRejection::Unavailable)
         );
         assert!(wake.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn every_admission_is_checked_against_its_own_budget() {
+        #[derive(Clone, Default)]
+        struct Policies(Arc<Mutex<Vec<S2sOutboxPolicy>>>);
+        impl FederationOutboxRepository for Policies {
+            async fn enqueue<'a>(
+                &'a self,
+                _admission: &'a FederationAdmission,
+                policy: S2sOutboxPolicy,
+            ) -> anyhow::Result<()> {
+                self.0.lock().unwrap().push(policy);
+                Ok(())
+            }
+        }
+        let repository = Policies::default();
+        let policy = S2sOutboxPolicy::new(86_400, 100, 1_000_000, 100);
+        let (service, _wake) = FederationOutboxService::channel(
+            repository.clone(),
+            policy,
+            Arc::new(NoComponents),
+            HashSet::new(),
+        );
+        let stanza =
+            || FederationAdmission::server_assigned("remote.example", "<message/>".to_owned());
+        for admission in [stanza(), stanza().budget(OutboxBudget::PeerDelivery)] {
+            assert!(service.admit(admission).await.is_admitted());
+        }
+        assert!(service.admit_peer_reply(stanza()).await.is_admitted());
+        assert_eq!(
+            *repository.0.lock().unwrap(),
+            [
+                policy,
+                policy.for_peer_deliveries(),
+                policy.for_peer_replies()
+            ]
+        );
     }
 
     #[test]

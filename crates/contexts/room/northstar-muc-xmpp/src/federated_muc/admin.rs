@@ -159,7 +159,9 @@ pub async fn publish_occupant_change<H: MucHost>(
                 Some(actor_nick),
                 change.reason,
             );
-            let _ = state.deliver_to_muc_occupant(&recipient, presence).await;
+            let _ = state
+                .deliver_to_muc_occupant_for_peer(&recipient, presence)
+                .await;
         }
         let self_presence = muc_presence_stanza_with_status(
             &serializable,
@@ -173,7 +175,9 @@ pub async fn publish_occupant_change<H: MucHost>(
             Some(actor_nick),
             change.reason,
         );
-        let _ = state.deliver_to_muc_occupant(&target, self_presence).await;
+        let _ = state
+            .deliver_to_muc_occupant_for_peer(&target, self_presence)
+            .await;
     } else {
         let Some(updated) = (if let Some(affiliation) = change.affiliation {
             state.set_local_muc_affiliation_exact(
@@ -213,7 +217,9 @@ pub async fn publish_occupant_change<H: MucHost>(
                 None,
                 target.room_non_anonymous || self_presence || recipient.role == "moderator",
             );
-            let _ = state.deliver_to_muc_occupant(&recipient, presence).await;
+            let _ = state
+                .deliver_to_muc_occupant_for_peer(&recipient, presence)
+                .await;
         }
     }
     Ok(())

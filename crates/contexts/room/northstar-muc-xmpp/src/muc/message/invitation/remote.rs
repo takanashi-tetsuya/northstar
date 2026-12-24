@@ -94,7 +94,12 @@ pub(in crate::muc::message) async fn deliver<S: MucSession>(
         Ok(Outcome::Open) => {
             if !session
                 .host()
-                .send_federated(invitee_domain, forwarded, Some(room_jid.to_owned()))
+                .send_federated(
+                    invitee_domain,
+                    forwarded,
+                    Some(room_jid.to_owned()),
+                    OutboxBudget::Local,
+                )
                 .await
             {
                 return Ok(Some(MucAction::Send(muc_stanza_error(

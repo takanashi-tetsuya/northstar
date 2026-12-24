@@ -75,7 +75,7 @@ pub use self::workers::presence_recovery::start_mix_presence_recovery;
 use anyhow::{Context, Result};
 use northstar_federation_core::{
     FederationAdmission, FederationAdmissionOutcome, FederationAdmissionRejection,
-    FederationOutboxAdmission, FederationRoute,
+    FederationOutboxAdmission, FederationRoute, OutboxBudget,
 };
 use northstar_room_application::mix_service::outbox;
 use northstar_room_application::mix_service::outbox::core as mix_worker;

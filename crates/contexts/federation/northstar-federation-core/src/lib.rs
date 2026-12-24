@@ -16,7 +16,7 @@ pub mod wire;
 
 pub use admission::{
     FederationAdmission, FederationAdmissionOutcome, FederationAdmissionRejection,
-    FederationStanzaIdentity, S2sOutboxInvalidAdmission,
+    FederationStanzaIdentity, OutboxBudget, S2sOutboxInvalidAdmission,
 };
 
 /// What became of a durable outbox row whose delivery attempt failed.
@@ -83,10 +83,15 @@ impl S2sOutboxPolicy {
         }
     }
 
-    /// Byte budget of one remote domain: the same share of `max_bytes` that
-    /// `max_per_domain` is of `max_rows`. Without it one peer could fill the
-    /// global byte budget with a few large stanzas (for example reflected
-    /// errors) and block federation to every other domain.
+    /// The part of this policy that a stanza of `budget` may use.
+    pub fn within(&self, budget: OutboxBudget) -> Self {
+        match budget {
+            OutboxBudget::Local => *self,
+            OutboxBudget::PeerDelivery => self.for_peer_deliveries(),
+            OutboxBudget::PeerReply => self.for_peer_replies(),
+        }
+    }
+
     /// Policy for replies to a peer's stanzas on a unidirectional inbound
     /// stream. Those rows exist because the peer asked for them, and nothing
     /// limits how many remote domains can ask: ten domains at their own
@@ -104,6 +109,22 @@ impl S2sOutboxPolicy {
         }
     }
 
+    /// Policy for deliveries to others that a peer's stanza caused, such as a
+    /// room message or an invitation: one stanza can become a row for each of
+    /// many recipients. They leave the same half to local senders as replies
+    /// do, but keep the configured TTL, because a room message has to survive
+    /// the outage of a member's server.
+    pub fn for_peer_deliveries(&self) -> Self {
+        Self {
+            ttl_seconds: self.ttl_seconds,
+            ..self.for_peer_replies()
+        }
+    }
+
+    /// Byte budget of one remote domain: the same share of `max_bytes` that
+    /// `max_per_domain` is of `max_rows`. Without it one peer could fill the
+    /// global byte budget with a few large stanzas (for example reflected
+    /// errors) and block federation to every other domain.
     pub fn max_bytes_per_domain(&self) -> i64 {
         if self.max_rows <= 0 {
             return self.max_bytes;
@@ -315,6 +336,38 @@ mod tests {
         let short_replies = short.for_peer_replies();
         assert_eq!(short_replies.ttl_seconds, 60);
         assert_eq!(short_replies.max_per_domain, 5);
+    }
+
+    #[test]
+    fn peer_deliveries_use_half_of_the_outbox_for_the_full_lifetime() {
+        let policy = S2sOutboxPolicy::new(7 * 24 * 3600, 100_000, 1 << 30, 10_000);
+        let deliveries = policy.within(OutboxBudget::PeerDelivery);
+        assert_eq!(
+            deliveries,
+            S2sOutboxPolicy::new(7 * 24 * 3600, 50_000, 1 << 29, 10_000)
+        );
+        assert_eq!(
+            policy.within(OutboxBudget::PeerReply),
+            policy.for_peer_replies()
+        );
+        assert_eq!(policy.within(OutboxBudget::Local), policy);
+    }
+
+    #[test]
+    fn only_senders_of_this_server_have_the_local_budget() {
+        for (sender, budget) in [
+            ("alice@example.test/phone", OutboxBudget::Local),
+            ("Alice@EXAMPLE.test", OutboxBudget::Local),
+            ("alice@remote.test/phone", OutboxBudget::PeerDelivery),
+            ("alice@sub.example.test", OutboxBudget::PeerDelivery),
+            ("", OutboxBudget::PeerDelivery),
+        ] {
+            assert_eq!(
+                OutboxBudget::for_sender(sender, "example.test"),
+                budget,
+                "{sender}"
+            );
+        }
     }
 
     #[test]

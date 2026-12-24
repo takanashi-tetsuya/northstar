@@ -55,6 +55,11 @@ impl PendingCapsIndex {
         true
     }
 
+    /// Whether some resource is being asked for `key`.
+    pub fn is_asking(&self, key: &CapsKey) -> bool {
+        self.entries.iter().any(|pending| pending.key == *key)
+    }
+
     pub fn take(&self, id: &str) -> Option<PendingCaps> {
         let _admission = self
             .admission

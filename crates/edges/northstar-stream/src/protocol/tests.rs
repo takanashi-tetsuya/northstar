@@ -7,6 +7,7 @@ mod attempt_disposition;
 mod bind2_metadata;
 mod deletion_outcome;
 mod fast_advertisement;
+mod federated_caps_admission;
 mod host;
 mod received_roster;
 mod repository;

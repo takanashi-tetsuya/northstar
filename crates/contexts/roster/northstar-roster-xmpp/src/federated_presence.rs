@@ -115,18 +115,10 @@ pub async fn route_inbound_presence<H: FederatedPresenceHost + FederatedPresence
         return Ok(None);
     }
     if let Some(resource_epoch) = federated_presence_epoch.as_ref() {
-        match observe_federated_caps(state, root, from, connection_id, resource_epoch).await {
-            FederatedCapsObservationResult::Accepted => {}
-            FederatedCapsObservationResult::InvalidResource => {
-                return Ok(None);
-            }
-            FederatedCapsObservationResult::Saturated => {
-                return Ok(Some(s2s_stanza_error(
-                    root,
-                    StanzaErrorType::Wait,
-                    StanzaErrorCondition::ResourceConstraint,
-                )));
-            }
+        if observe_federated_caps(state, root, from, connection_id, resource_epoch).await
+            == FederatedCapsObservationResult::InvalidResource
+        {
+            return Ok(None);
         }
     }
     if subscription_kind {

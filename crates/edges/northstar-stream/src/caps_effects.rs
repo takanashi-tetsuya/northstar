@@ -208,6 +208,17 @@ async fn send_caps_disco_query<P: CapsEffectPorts>(
             }
         };
     }
+    let now = context.ports.caps_now();
+    if !context.pending.is_asking(key) {
+        if let Some((first, local)) =
+            context
+                .observations
+                .earlier_query_turn(&job.full_jid, key, now)
+        {
+            let _ = context.dispatcher.hint(first, local, &context.telemetry());
+            anyhow::bail!("another resource with the same capabilities is asked first");
+        }
+    }
     let (id, expires_at) = caps_query_correlation(&context.ports);
     if !context
         .observations
@@ -227,6 +238,9 @@ async fn send_caps_disco_query<P: CapsEffectPorts>(
             .mark_query_failed(&job.full_jid, job.owner, &id);
         anyhow::bail!("caps IQ correlation ID or semantic key is already in flight");
     }
+    context
+        .observations
+        .mark_asked(&job.full_jid, job.owner, now);
     let query = caps_disco_request(
         context.local_domain(),
         &job.full_jid,
@@ -575,8 +589,9 @@ mod tests {
 
     struct RecordingCapsPorts(Arc<std::sync::Mutex<Vec<String>>>);
     impl CapsEffectPorts for RecordingCapsPorts {
-        async fn send_federated_disco(&self, _: &str, _: String, _: &str) -> bool {
-            panic!("retry fixture has no disco work")
+        async fn send_federated_disco(&self, domain: &str, _: String, _: &str) -> bool {
+            self.0.lock().unwrap().push(format!("disco to {domain}"));
+            true
         }
         async fn deliver_explicit_pep_last_items_for_resource(
             &self,
@@ -609,6 +624,73 @@ mod tests {
         }
     }
 
+    fn recording_context(
+        calls: &Arc<std::sync::Mutex<Vec<String>>>,
+    ) -> CapsEffectDispatchContext<RecordingCapsPorts> {
+        CapsEffectDispatchContext {
+            observations: Arc::new(CapsResourceIndex::with_limits(4, 4)),
+            pending: Arc::new(PendingCapsIndex::new()),
+            cache: Arc::new(CapsCacheIndex::new()),
+            dispatcher: CapsEffectDispatcher::with_limits(4, 2),
+            counters: CapsEffectCounters {
+                coalesced: Arc::new(AtomicU64::new(0)),
+                queue_saturated: Arc::new(AtomicU64::new(0)),
+                failures: Arc::new(AtomicU64::new(0)),
+                latency: Arc::new(DurationHistogram::default()),
+            },
+            federated_gates: Arc::new(FederatedCapsGateIndex::new()),
+            sessions: Arc::new(DashMap::new()),
+            local_domain: "example.test".to_owned(),
+            ports: RecordingCapsPorts(Arc::clone(calls)),
+        }
+    }
+
+    #[tokio::test]
+    async fn after_a_timeout_another_resource_with_the_same_capabilities_is_asked() {
+        let calls = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let context = recording_context(&calls);
+        let now = Instant::now();
+        let mut jobs = ["silent@one.test/a", "honest@two.test/a"].map(|resource| {
+            context
+                .observations
+                .observe_federated(
+                    resource.to_owned(),
+                    Uuid::from_u128(901),
+                    resource.split(['@', '/']).nth(1).unwrap().to_owned(),
+                    Some(northstar_protocol_runtime::caps::CapsKey {
+                        algorithm: "sha-1".to_owned(),
+                        node: "https://client.example".to_owned(),
+                        version: "new-release".to_owned(),
+                    }),
+                    None,
+                    now,
+                )
+                .unwrap();
+            context.observations.claim_effects(resource, now).unwrap()
+        });
+        let [silent, honest] = &mut jobs;
+        send_caps_disco_query(&context, silent).await.unwrap();
+        // Only one of them is asked at a time.
+        assert!(send_caps_disco_query(&context, honest).await.is_err());
+        assert_eq!(*calls.lock().unwrap(), ["disco to one.test"]);
+
+        let expired = context.pending.take_expired(now + 2 * PENDING_TTL);
+        let [(id, pending)] = expired.as_slice() else {
+            panic!("one query must have timed out");
+        };
+        assert!(context.observations.rearm_expired(id, pending, now));
+        assert!(send_caps_disco_query(&context, silent).await.is_err());
+        assert_eq!(
+            context.dispatcher.take_hint().as_deref(),
+            Some("honest@two.test/a")
+        );
+        send_caps_disco_query(&context, honest).await.unwrap();
+        assert_eq!(
+            *calls.lock().unwrap(),
+            ["disco to one.test", "disco to two.test"]
+        );
+    }
+
     #[tokio::test(start_paused = true)]
     async fn caps_dispatcher_wakes_at_the_earlier_retry_or_pending_expiration() {
         use northstar_protocol_runtime::caps::CapsKey;
@@ -637,22 +719,7 @@ mod tests {
             );
             let heartbeat = receiver.await.unwrap();
             let calls = Arc::new(std::sync::Mutex::new(Vec::new()));
-            let context = Arc::new(CapsEffectDispatchContext {
-                observations: Arc::new(CapsResourceIndex::with_limits(4, 4)),
-                pending: Arc::new(PendingCapsIndex::new()),
-                cache: Arc::new(CapsCacheIndex::new()),
-                dispatcher: CapsEffectDispatcher::with_limits(4, 2),
-                counters: CapsEffectCounters {
-                    coalesced: Arc::new(AtomicU64::new(0)),
-                    queue_saturated: Arc::new(AtomicU64::new(0)),
-                    failures: Arc::new(AtomicU64::new(0)),
-                    latency: Arc::new(DurationHistogram::default()),
-                },
-                federated_gates: Arc::new(FederatedCapsGateIndex::new()),
-                sessions: Arc::new(DashMap::new()),
-                local_domain: "example.test".to_owned(),
-                ports: RecordingCapsPorts(Arc::clone(&calls)),
-            });
+            let context = Arc::new(recording_context(&calls));
             let now = tokio::time::Instant::now().into_std();
             let early = now + Duration::from_secs(1);
             let late = now + Duration::from_secs(2);

@@ -19,6 +19,33 @@ pub enum FederationStanzaIdentity {
     Unstamped,
 }
 
+/// Whose demand a stanza answers, which decides how much of the outbox it may
+/// use; see [`crate::S2sOutboxPolicy::within`].
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum OutboxBudget {
+    /// A local user or this server itself.
+    #[default]
+    Local,
+    /// A delivery to others that somebody on another server caused, such as a
+    /// room message or an invitation.
+    PeerDelivery,
+    /// An answer to a peer, or a question that its stanza raised.
+    PeerReply,
+}
+
+impl OutboxBudget {
+    /// The budget of a delivery that `sender` caused.
+    pub fn for_sender(sender: &str, local_domain: &str) -> Self {
+        let is_local = northstar_xmpp_types::jid::CanonicalJid::parse(sender)
+            .is_ok_and(|sender| sender.domainpart() == local_domain);
+        if is_local {
+            Self::Local
+        } else {
+            Self::PeerDelivery
+        }
+    }
+}
+
 /// One stanza a caller asks the durable federation outbox to accept.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct FederationAdmission {
@@ -27,6 +54,7 @@ pub struct FederationAdmission {
     /// The local entity a delivery failure is reflected to, if any.
     pub bounce_to: Option<String>,
     pub identity: FederationStanzaIdentity,
+    pub budget: OutboxBudget,
 }
 
 impl FederationAdmission {
@@ -59,12 +87,19 @@ impl FederationAdmission {
             stanza,
             bounce_to: None,
             identity,
+            budget: OutboxBudget::Local,
         }
     }
 
     /// Reflect a delivery failure to `bounce_to`.
     pub fn bounce_to(mut self, bounce_to: impl Into<String>) -> Self {
         self.bounce_to = Some(bounce_to.into());
+        self
+    }
+
+    /// Admit the stanza within `budget` instead of that of a local sender.
+    pub fn budget(mut self, budget: OutboxBudget) -> Self {
+        self.budget = budget;
         self
     }
 }

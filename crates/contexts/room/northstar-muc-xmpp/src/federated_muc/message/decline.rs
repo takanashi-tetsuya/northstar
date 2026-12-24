@@ -3,6 +3,7 @@
 use super::*;
 use crate::muc::message::addressed::{self, AddressedDeliveryKind};
 use crate::muc::request_facts::offline_delay;
+use northstar_federation_core::OutboxBudget;
 use northstar_room_application::muc_service::{MucAddressedOutcome, MucAddressedRequest};
 
 pub(super) async fn handle_invitation_decline<S: MucHost>(
@@ -182,7 +183,12 @@ pub(super) async fn handle_invitation_decline<S: MucHost>(
         }
         if !state.xmpp_external_route_domain_allowed(target.domainpart())
             || !state
-                .send_federated(target.domainpart(), forwarded, Some(room_jid.clone()))
+                .send_federated(
+                    target.domainpart(),
+                    forwarded,
+                    Some(room_jid.clone()),
+                    OutboxBudget::PeerDelivery,
+                )
                 .await
         {
             return Ok(MessageStep::Done(federated_error(

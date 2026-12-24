@@ -181,6 +181,26 @@ operators. This list contains all of them.
 - Limit the rooms that users of other servers can create: one remote user as
   many as an account, one remote domain a tenth of `MAX_MUC_ROOMS_TOTAL`, all
   remote users half of it. Existing rooms are not affected (migration 0259).
+- Give each publisher of PubSub and PEP events, and all users of one other
+  server together, at most an eighth of the event outbox, and PubSub nodes half
+  of it. One account could fill it, and avatars, bookmarks and OMEMO device
+  lists of everybody else then failed for an hour (migration 0262).
+- Node owners can approve, change and remove the subscriptions of others but no
+  longer subscribe people who did not ask for it. One other server holds at
+  most a quarter of the subscriptions of a node.
+- **Changed default:** users of other servers can no longer create PubSub nodes
+  and MIX channels here (`FEDERATED_CREATION_ENABLED=false`). What they have
+  keeps working, and MUC rooms are not concerned.
+- Apply the block list of a user to the people who write in a MIX channel too,
+  not only to the channel. Whoever is taken off the list of allowed addresses
+  of a channel leaves it, and its lists and open invitations have a limit
+  (migration 0263).
+- Limit the messages that a user can get from other servers: 200 an hour from
+  all strangers together, 3,600 from one contact. Beyond that the sender gets
+  an error; group chats that the user joined are not concerned.
+- Do not tell other servers which names have an account when they ask for a
+  vCard or for features.
+- Keep the change log of one contact list below 8 MiB (migration 0264).
 - Limit inbound connections of other servers in total, per address and in the
   time before they authenticate, and limit Dialback verifications.
 - Retry after temporary Dialback errors instead of returning messages, and keep

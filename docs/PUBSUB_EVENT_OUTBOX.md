@@ -60,9 +60,10 @@ lapsed lease is never renewed. Since migration `0225` the runtime role
 reaches these tables only through the capabilities described in
 [database roles](DATABASE_ROLES.md). Routing failures use bounded exponential backoff.
 A notification for an address of this server that has no session on any node is
-retried only until it is two minutes old, so that a client can reconnect, and is
-then dropped without a dead letter; the two minutes start no earlier than the
-start of the delivering process. Later notifications for the same recipient wait
+retried until it is one minute older than `SM_RESUME_TIMEOUT_SECONDS` (six
+minutes by default), so that a client that resumes its stream still gets it, and
+is then dropped without a dead letter; the time starts no earlier than the start
+of the delivering process. Later notifications for the same recipient wait
 behind it and do not wait again. A session that exists but does not take the
 notification (a full queue, a presence state the subscriber did not choose) and
 every remote domain keep all attempts.

@@ -130,9 +130,11 @@ impl<R: PubSubOutboxRepository, N: PubSubDeliveryRoutes> PubSubDigestWorkerConte
     }
 }
 
-/// How long a local recipient without a session may take to come back, after a
-/// short disconnection or a restart of this server.
-const SESSION_TOLERANCE_SECONDS: i64 = 120;
+/// How much longer than a stream can be resumed a local recipient without a
+/// session may take to come back. A client that resumes its stream does not ask
+/// again for what it missed, such as a changed device list, so an attempt has
+/// to fall into the time after the resumption.
+const RESUMPTION_MARGIN_SECONDS: u64 = 60;
 
 /// Whether a failed delivery is given up because its local recipient stays
 /// away. Later notifications for the recipient wait behind this one, and every
@@ -143,13 +145,14 @@ fn recipient_stayed_away(
     error: &anyhow::Error,
     created_at: DateTime<Utc>,
     delivering_since: DateTime<Utc>,
+    tolerance_seconds: i64,
     now: DateTime<Utc>,
 ) -> bool {
     error.is::<RecipientWithoutSession>()
         && now
             .signed_duration_since(created_at.max(delivering_since))
             .num_seconds()
-            >= SESSION_TOLERANCE_SECONDS
+            >= tolerance_seconds
 }
 
 /// Durable PubSub event delivery and its exact routing and metrics capabilities.
@@ -157,6 +160,7 @@ pub struct PubSubEventOutboxWorkerContext<R, N> {
     service: PubSubService<R>,
     notification: N,
     delivering_since: DateTime<Utc>,
+    session_tolerance_seconds: i64,
     delivery_duration: Arc<DurationHistogram>,
     pending_rows: Arc<AtomicU64>,
     pending_bytes: Arc<AtomicU64>,
@@ -164,9 +168,12 @@ pub struct PubSubEventOutboxWorkerContext<R, N> {
 }
 
 impl<R: PubSubOutboxRepository, N: PubSubDeliveryRoutes> PubSubEventOutboxWorkerContext<R, N> {
+    /// `resume_timeout_seconds` is how long a disconnected stream can be
+    /// resumed.
     pub fn new(
         service: PubSubService<R>,
         notification: N,
+        resume_timeout_seconds: u64,
         delivery_duration: Arc<DurationHistogram>,
         pending_rows: Arc<AtomicU64>,
         pending_bytes: Arc<AtomicU64>,
@@ -174,6 +181,10 @@ impl<R: PubSubOutboxRepository, N: PubSubDeliveryRoutes> PubSubEventOutboxWorker
     ) -> Self {
         Self {
             delivering_since: service.time_sources().now(),
+            session_tolerance_seconds: i64::try_from(
+                resume_timeout_seconds.saturating_add(RESUMPTION_MARGIN_SECONDS),
+            )
+            .unwrap_or(i64::MAX),
             service,
             notification,
             delivery_duration,
@@ -227,7 +238,13 @@ impl<R: PubSubOutboxRepository, N: PubSubDeliveryRoutes> PubSubEventOutboxWorker
         error: &anyhow::Error,
     ) -> Result<()> {
         let now = self.service.time_sources().now();
-        if recipient_stayed_away(error, item.created_at, self.delivering_since, now) {
+        if recipient_stayed_away(
+            error,
+            item.created_at,
+            self.delivering_since,
+            self.session_tolerance_seconds,
+            now,
+        ) {
             tracing::debug!(
                 delivery_id = %item.delivery_id,
                 event_id = %item.event_id,
@@ -912,6 +929,7 @@ mod tests {
         let context = PubSubEventOutboxWorkerContext::new(
             service,
             NoRoutes,
+            300,
             Arc::default(),
             Arc::default(),
             Arc::default(),
@@ -943,15 +961,15 @@ mod tests {
         let absent = || anyhow::Error::from(RecipientWithoutSession);
         let busy = || anyhow::anyhow!("no PubSub resource accepted the notification");
         for (created, now, error, expected) in [
-            // The recipient has two minutes to come back.
-            (STARTED + 10, STARTED + 129, absent(), "retried"),
-            (STARTED + 10, STARTED + 130, absent(), "acknowledged"),
+            // The recipient can still resume its stream for five minutes.
+            (STARTED + 10, STARTED + 369, absent(), "retried"),
+            (STARTED + 10, STARTED + 370, absent(), "acknowledged"),
             // After a restart of this server they count from its start.
-            (STARTED - 600, STARTED + 119, absent(), "retried"),
-            (STARTED - 600, STARTED + 120, absent(), "acknowledged"),
+            (STARTED - 600, STARTED + 359, absent(), "retried"),
+            (STARTED - 600, STARTED + 360, absent(), "acknowledged"),
             (
                 STARTED - 600,
-                STARTED + 120,
+                STARTED + 360,
                 absent().context("routing the notification"),
                 "acknowledged",
             ),

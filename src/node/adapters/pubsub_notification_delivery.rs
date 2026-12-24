@@ -51,6 +51,7 @@ impl ServerNode {
         PubSubEventOutboxWorkerContext::new(
             self.pubsub.pubsub_service.clone(),
             self.pubsub_root_routes(),
+            self.config.sm_resume_timeout_seconds,
             Arc::clone(&self.metrics.outbox_delivery_duration_seconds),
             Arc::clone(&self.metrics.pubsub_event_outbox_pending_rows),
             Arc::clone(&self.metrics.pubsub_event_outbox_pending_bytes),

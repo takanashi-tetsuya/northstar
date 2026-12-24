@@ -78,7 +78,7 @@
 
 | 事件 | 傳輸 | 持久 | 遺失時 | 收斂 |
 | --- | --- | --- | --- | --- |
-| PubSub／PEP 事件通知 | 請求／確認 | `pubsub_event_outbox` 每收件者一列，在變更交易內 | 延遲 | outbox 重試、7 天 TTL、死信；本站收件者在任何節點都沒有連線時，兩分鐘後放棄 |
+| PubSub／PEP 事件通知 | 請求／確認 | `pubsub_event_outbox` 每收件者一列，在變更交易內 | 延遲 | outbox 重試、7 天 TTL、死信；本站收件者在任何節點都沒有連線時，超過可恢復連線的時間（預設六分鐘）後放棄 |
 | MIX 投遞 | 請求／確認，確認要帶 socket／SM／BOSH 已接手的證明 | `mix_delivery_*` outbox | 延遲 | outbox 重試 |
 
 觀察（盤點時不在本工作範圍）：PubSub 通知送到 bare JID 時，本機有任一資源接受就不送遠端節點，遠端節點中

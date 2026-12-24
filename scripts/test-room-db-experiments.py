@@ -105,6 +105,18 @@ class PathAndPlanTests(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 DB.parse_arguments(['--suite', 'unreviewed.sh'])
 
+    def test_each_exact_run_of_a_suite_names_one_test(self):
+        # libtest filters are positional arguments of its own: cargo accepts
+        # a single name and refuses the command when a second one follows.
+        for _, script in DB.SUITES:
+            commands = (ROOT / script).read_text().replace('\\\n', ' ').splitlines()
+            for command in commands:
+                if not command.startswith('cargo test ') or ' --exact' not in command:
+                    continue
+                names = [word for word in command.split(' -- ')[0].split() if '::' in word]
+                with self.subTest(script=script, names=names):
+                    self.assertLessEqual(len(names), 1)
+
     def test_timeout_must_be_finite_and_bounded(self):
         for value in ('nan', 'inf', '0', '-1', '7201'):
             with self.subTest(value=value), contextlib.redirect_stderr(io.StringIO()):

@@ -756,6 +756,14 @@ async fn sessions_of_a_stopped_process_can_be_resumed_or_bound_again_at_once() {
         .await
         .unwrap());
     second.close().await.unwrap();
+    // The suite shares one schema: end what the tests before this one left,
+    // and give back its place in the capacity of one session.
+    abandoned_sessions::end_abandoned_sessions(&pool)
+        .await
+        .unwrap();
+    northstar_session_postgres::capacity::try_cleanup_expired_live_session_leases(&pool, 100)
+        .await
+        .unwrap();
 
     let user_id = Uuid::new_v4();
     let username = format!("smcrash{}", user_id.simple());

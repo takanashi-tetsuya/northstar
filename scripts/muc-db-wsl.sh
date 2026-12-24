@@ -287,6 +287,8 @@ cargo test --locked --offline -p northstar-db-it \
   -- --ignored --exact --nocapture
 cargo test --locked --offline -p northstar-db-it \
   room::muc_live_audience::a_new_connection_of_the_same_full_jid_replaces_its_earlier_occupancy \
+  -- --ignored --exact --nocapture
+cargo test --locked --offline -p northstar-db-it \
   room::muc_live_audience::a_restarted_server_ends_the_occupancies_that_cannot_be_resumed \
   -- --ignored --exact --nocapture
 cargo test --locked --offline -p northstar-db-it \

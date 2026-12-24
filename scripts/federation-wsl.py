@@ -763,6 +763,8 @@ def verify_room_occupancy_outlives_streams(alice, bob) -> None:
         departed in renamed and "nick='Visitor'" in renamed,
         f"a member could not change its nickname over another stream: {renamed}",
     )
+    # A message may overtake the second half of the change.
+    alice.receive_until(f"from='{room}/Visitor'", timeout=20)
     everyone_receives("after-the-stream-of-the-new-nickname")
     left = send_over_a_stream_of_its_own(
         f"<presence xmlns='jabber:server' type='unavailable' from='{member}' to='{room}/Visitor'/>",

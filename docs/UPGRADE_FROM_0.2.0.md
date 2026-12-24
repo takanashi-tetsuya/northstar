@@ -26,6 +26,14 @@ cannot run on the same database at the same time.
    the digests of the new release. With the old lines, published images would
    start 0.2.0 again.
 
+   If you build the images yourself, build all of them now. Otherwise Compose
+   goes on with the old ones, and a backup image of another version refuses the
+   upgraded database:
+
+   ```sh
+   docker compose --profile backup --profile restore build
+   ```
+
 3. Create the secrets that 0.2.0 did not have. The script leaves existing
    secrets unchanged:
 

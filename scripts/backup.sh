@@ -408,6 +408,7 @@ PY
   migration_count=${result#*|}
   [[ "$accepted" == true && "$migration_count" =~ ^[1-9][0-9]*$ ]] || {
     echo 'backup refused: database migration ledger differs by version, description, success, or SHA-384 checksum' >&2
+    echo 'The backup tools and the server must be of the same release: pull or build the backup image again, or finish the migrations.' >&2
     return 1
   }
 }

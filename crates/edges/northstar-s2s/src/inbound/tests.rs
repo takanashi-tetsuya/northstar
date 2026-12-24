@@ -1,4 +1,4 @@
-use super::dispatch::{unbound_mix_dispatch, MixDispatch};
+use super::dispatch::{passes_on_to_account, unbound_mix_dispatch, MixDispatch};
 use super::*;
 use crate::test_host::{dns_server, DnsAnswer, TestHost};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -47,6 +47,43 @@ fn unbound_mix_retraction_does_not_fall_through_to_personal_delivery() {
         if !mix_command && !suppressed {
             assert!(matches!(dispatch, Some(MixDispatch::NotMix)));
         }
+    }
+}
+
+#[test]
+fn a_mix_service_can_answer_and_write_to_a_local_account() {
+    for (stanza, passed_on) in [
+        ("<iq type='result' id='1' to='bob@local.test/phone'/>", true),
+        (
+            "<iq type='error' id='1' to='bob@local.test/phone'><error/></iq>",
+            true,
+        ),
+        (
+            "<message to='bob@local.test/phone'><result xmlns='urn:xmpp:mam:2'/></message>",
+            true,
+        ),
+        (
+            "<message type='error' to='bob@local.test/phone'><error/></message>",
+            true,
+        ),
+        (
+            "<message type='chat' to='bob@local.test'><body>private</body></message>",
+            true,
+        ),
+        // Requests and presence of a MIX service keep their own rules, and so
+        // does everything for the MIX service of this server.
+        ("<iq type='get' id='1' to='bob@local.test/phone'/>", false),
+        ("<presence to='bob@local.test'/>", false),
+        ("<iq type='result' id='1' to='mix.local.test'/>", false),
+        ("<message to='room@mix.local.test'/>", false),
+        ("<message to='bob@other.test'/>", false),
+    ] {
+        let document = Document::parse(stanza).unwrap();
+        assert_eq!(
+            passes_on_to_account(document.root_element(), "local.test"),
+            passed_on,
+            "{stanza}"
+        );
     }
 }
 

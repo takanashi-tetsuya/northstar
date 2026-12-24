@@ -1213,6 +1213,40 @@ async fn forged_federated_mix_relay_result_is_dropped_without_failing_the_stream
     assert_eq!(context.state.outbox_wakes.load(Ordering::SeqCst), 0);
 }
 
+/// A client may ask the MIX service of another server itself. The answers were
+/// taken for requests to this service, so the client waited in vain.
+#[tokio::test]
+async fn answers_to_a_client_are_left_to_its_session() {
+    for (from, to, payload) in [
+        (
+            "mix.remote.test",
+            "alice@local.test/phone",
+            "<query xmlns='http://jabber.org/protocol/disco#info'/>",
+        ),
+        (
+            "room@mix.remote.test",
+            "alice@local.test/phone",
+            "<fin xmlns='urn:xmpp:mam:2'/>",
+        ),
+        (
+            "mix.remote.test",
+            "local.test",
+            "<query xmlns='http://jabber.org/protocol/disco#info'/>",
+        ),
+    ] {
+        let context = Context::new(1);
+        let host = Arc::new(Host {
+            context: context.clone(),
+            relay: MixIqRelayIndex::new(),
+        });
+        let answer = format!("<iq type='result' id='ask-1' from='{from}' to='{to}'>{payload}</iq>");
+        let consumed = federated_mix_iq(host, "mix.remote.test", None, answer).await;
+        assert!(matches!(consumed, Ok(false)), "{from} {to}: {consumed:?}");
+        assert!(context.state.calls().is_empty(), "{from} {to}");
+        assert_eq!(context.state.outbox_wakes.load(Ordering::SeqCst), 0);
+    }
+}
+
 /// The client path answered a malformed MIX request by failing the frame,
 /// which closed the client's own stream with an internal error.
 #[tokio::test]

@@ -94,6 +94,20 @@ pub fn federated_mix_iq_is_mutation(request: &OwnedIq) -> bool {
     request.operation.is_channel_command(&request.kind)
 }
 
+/// Whether an IQ answers something that a client of this server, or the server
+/// itself, asked another MIX service. Only the answers to a join or leave that
+/// the server sent for an account go to its bare address.
+fn answers_a_client(raw: &str, local_domain: &str) -> Result<bool> {
+    let document = Document::parse(raw).context("malformed federated MIX IQ")?;
+    let root = document.root_element();
+    Ok(root.tag_name().name() == "iq"
+        && matches!(root.attribute("type"), Some("result" | "error"))
+        && CanonicalJid::parse(root.attribute("to").unwrap_or_default()).is_ok_and(|to| {
+            same_jid_domain(to.domainpart(), local_domain)
+                && (to.localpart().is_none() || to.resourcepart().is_some())
+        }))
+}
+
 /// S2S entry point.  The S2S layer must call this only after authenticating
 /// `authenticated_domain`; the function independently verifies the stanza's
 /// asserted `from` before creating or mutating a remote participant actor.
@@ -109,6 +123,9 @@ pub async fn federated_mix_iq(
         if federated_mix_iq_relay(&state, authenticated_domain, &raw, request).await? {
             return Ok(true);
         }
+    }
+    if answers_a_client(&raw, state.local_domain())? {
+        return Ok(false);
     }
     if let Some(request) = parse_mix_disco_info(&raw)? {
         return iq_dispatch::dispatch_disco_info(&state, authenticated_domain, &request).await;

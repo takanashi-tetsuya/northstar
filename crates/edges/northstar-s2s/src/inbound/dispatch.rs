@@ -247,6 +247,7 @@ pub(super) async fn route_inbound_mix<H: InboundHost>(
         ))));
     }
     let stanza_name = root.tag_name().name().to_owned();
+    let passes_on = passes_on_to_account(root, state.local_domain());
     let unsupported_error = s2s_stanza_error(
         root,
         StanzaErrorType::Cancel,
@@ -282,9 +283,27 @@ pub(super) async fn route_inbound_mix<H: InboundHost>(
         }
         _ => false,
     };
+    if !consumed && passes_on {
+        return Ok(MixDispatch::NotMix);
+    }
     Ok(MixDispatch::Handled(
         (!consumed).then_some(unsupported_error),
     ))
+}
+
+/// Whether a stanza that is not part of the traffic of a channel goes to the
+/// local account like that of any other service. A client gets answers to what
+/// it asked a MIX service itself, pages of the archive of a channel, private
+/// messages of participants and errors this way.
+pub(super) fn passes_on_to_account(root: roxmltree::Node<'_, '_>, local_domain: &str) -> bool {
+    let carries_something_for_a_client = match root.tag_name().name() {
+        "iq" => matches!(root.attribute("type"), Some("result" | "error")),
+        "message" => true,
+        _ => false,
+    };
+    carries_something_for_a_client
+        && CanonicalJid::parse(root.attribute("to").unwrap_or_default())
+            .is_ok_and(|to| same_s2s_domain(to.domainpart(), local_domain))
 }
 
 pub(super) fn unbound_mix_dispatch(

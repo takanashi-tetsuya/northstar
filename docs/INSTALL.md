@@ -89,6 +89,13 @@ Open the TCP ports 80, 443, 5222, 5223, 5269 and 5270. Without contact to other
 servers, set `FEDERATION_ENABLED=false` and leave out the server records, the
 name `conference.chat.example.org` and the ports 5269 and 5270.
 
+Few applications use MIX channels or PubSub nodes. If users of other servers
+shall reach yours, add the names `mix.chat.example.org` and
+`pubsub.chat.example.org` in the same way as `conference.chat.example.org`, here
+and in the certificate of step 4. Without them, only your own users can use
+these two services. Everything else, such as avatars, encryption keys and
+bookmarks, works without them.
+
 Some systems, for example the Ubuntu images of Oracle Cloud, also have a
 firewall on the host. Docker opens it for its own ports, but not port 80 for
 the certificate in step 4, because certbot answers there itself. Allow port 80

@@ -8,6 +8,8 @@ use northstar_delivery_core::{
 use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
+mod live_hold;
+pub use live_hold::LiveMessageHold;
 mod volatile_policy;
 use volatile_policy::{FinalOutboundAdmission, FinalOutboundPolicy, VolatilePolicySink};
 
@@ -300,6 +302,8 @@ impl MixTransportHandoff {
 #[derive(Clone)]
 pub struct OutboundSender {
     inner: std::sync::Arc<dyn VolatilePolicySink>,
+    /// Live messages that wait behind an offline replay; shared by every clone.
+    live: std::sync::Arc<live_hold::LiveLine>,
     /// A full durable queue is a transport failure, not an offline-routing
     /// decision.  Every clone shares this latch so the owning transport is
     /// torn down before a later stanza can cross the delivery gap.
@@ -322,6 +326,10 @@ impl OutboundSender {
     pub fn new(inner: mpsc::Sender<OutboundItem>) -> Self {
         let backpressure_disconnect = CancellationToken::new();
         Self {
+            live: std::sync::Arc::new(live_hold::LiveLine::new(
+                inner.clone(),
+                backpressure_disconnect.clone(),
+            )),
             inner: std::sync::Arc::new(TokioOutboundSink {
                 inner,
                 backpressure_disconnect: backpressure_disconnect.clone(),
@@ -337,7 +345,13 @@ impl OutboundSender {
     /// Whether the transport has taken every accepted stanza. A send that
     /// still waits for room, or a closed transport, counts as not taken.
     pub fn is_drained(&self) -> bool {
-        self.inner.is_drained()
+        self.inner.is_drained() && self.live.is_empty()
+    }
+
+    /// Let live messages with a durable source wait until the hold ends, so
+    /// that an offline replay can queue older messages before them.
+    pub fn hold_live_messages(&self) -> LiveMessageHold {
+        self.live.hold()
     }
 
     pub fn disconnect_backpressured_transport(&self) {
@@ -494,7 +508,8 @@ impl OutboundSender {
     /// Queue one durable delivery only while its caller-owned routing fence is
     /// still current. The predicate is evaluated before waiting for channel
     /// capacity and again after capacity is reserved, immediately before the
-    /// item crosses the in-memory transport boundary.
+    /// item crosses the in-memory transport boundary. It does not wait behind
+    /// [`Self::hold_live_messages`]: this is the replay's own path.
     ///
     /// `Ok(false)` means the routing fence changed and the item was not queued;
     /// the caller still owns its durable database projection and must release
@@ -561,7 +576,9 @@ impl OutboundSender {
         if self.backpressure_disconnect.is_cancelled() {
             return Err(mpsc::error::TrySendError::Closed(item));
         }
-        self.inner.try_enqueue(item).map_err(map_queue_error)
+        self.live
+            .offer(item, |item| self.inner.try_enqueue(item))
+            .map_err(map_queue_error)
     }
 
     async fn send_item(
@@ -582,7 +599,18 @@ impl OutboundSender {
     where
         F: Fn() -> bool + Send + Sync,
     {
-        match self.inner.enqueue_if_current(item, &is_current).await {
+        let replayed = item.c2s_delivery();
+        let admit = || {
+            if let Some(delivery) = replayed {
+                self.live.replayed(delivery.message_id);
+            }
+            true
+        };
+        match self
+            .inner
+            .enqueue_with_policy(item, &is_current, None, Some(Box::new(admit)))
+            .await
+        {
             Ok(GuardedEnqueue::Queued) => Ok(true),
             Ok(GuardedEnqueue::Stale(_)) => Ok(false),
             Err(error) => Err(mpsc::error::SendError(error.into_item())),

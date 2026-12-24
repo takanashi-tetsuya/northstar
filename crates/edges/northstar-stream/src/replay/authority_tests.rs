@@ -31,6 +31,9 @@ impl ReplayAuthorityRepository for ReplayRepositoryFake {
     ) -> Result<AuthorizedReplayClaim> {
         {
             let mut calls = self.0.lock().unwrap();
+            if let Some(script) = &mut calls.script {
+                return Ok(script.next_page());
+            }
             if let Some(cut) = &calls.authority_cut {
                 assert_eq!(session.route(), &*cut.route.lock().unwrap());
                 assert!((authority.is_current)());
@@ -67,6 +70,11 @@ impl ReplayAuthorityRepository for ReplayRepositoryFake {
         request: ReplayMessageAuthority<'_>,
     ) -> Result<ReplayPreparation> {
         let calls = self.0.lock().unwrap();
+        if calls.script.is_some() {
+            return Ok(ReplayPreparation::Ready(
+                RecoveryReplayAuthorizationGuard::new(TestGuard),
+            ));
+        }
         let cut = calls
             .authority_cut
             .as_ref()

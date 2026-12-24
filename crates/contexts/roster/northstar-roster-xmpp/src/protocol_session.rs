@@ -589,6 +589,9 @@ impl<H: RosterSessionHost + PresenceRouting> PresenceHandlers for ProtocolSessio
             // per-channel suppression for this resource.
             self.presence.mix_presence_fallback_suppressed.clear();
         }
+        // Others can send to this resource from here on. Their messages wait
+        // until the offline queue, which is older, has been handed over.
+        let live_hold = (kind == "available").then(|| self.outbound.hold_live_messages());
         let StagedAvailability {
             now_available,
             was_available,
@@ -636,6 +639,7 @@ impl<H: RosterSessionHost + PresenceRouting> PresenceHandlers for ProtocolSessio
         } else {
             None
         };
+        let live_hold = live_hold.filter(|_| offline_replay_cutoff.is_some());
 
         match H::forward_presence_to_mix(self, root, kind, &from, raw).await {
             Ok(false) => return Ok(Action::None),
@@ -656,7 +660,8 @@ impl<H: RosterSessionHost + PresenceRouting> PresenceHandlers for ProtocolSessio
             let replay_service = self.host().replay_service().clone();
             let outbound = self.outbound.clone();
             let replay_target =
-                northstar_stream::replay::ReplayTarget::for_session(self, user, &from);
+                northstar_stream::replay::ReplayTarget::for_session(self, user, &from)
+                    .with_live_hold(live_hold);
             let available = self
                 .available
                 .as_ref()
@@ -693,7 +698,8 @@ impl<H: RosterSessionHost + PresenceRouting> PresenceHandlers for ProtocolSessio
             let replay_service = self.host().replay_service().clone();
             let outbound = self.outbound.clone();
             let replay_target =
-                northstar_stream::replay::ReplayTarget::for_session(self, user, &from);
+                northstar_stream::replay::ReplayTarget::for_session(self, user, &from)
+                    .with_live_hold(live_hold);
             let available = self
                 .available
                 .as_ref()

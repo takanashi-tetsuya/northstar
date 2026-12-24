@@ -1029,7 +1029,8 @@ impl<H: SessionHost> ProtocolSession<H> {
         if resumed_offline_replay_eligible(claim.available, claim.priority) {
             let replay_service = self.host.replay_service().clone();
             let replay_outbound = self.outbound.clone();
-            let replay_target = crate::replay::ReplayTarget::for_session(self, &current_user, &key);
+            let replay_target = crate::replay::ReplayTarget::for_session(self, &current_user, &key)
+                .with_live_hold(Some(self.outbound.hold_live_messages()));
             let replay_available = self
                 .available
                 .as_ref()

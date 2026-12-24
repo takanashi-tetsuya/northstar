@@ -170,7 +170,46 @@ async fn release_unsent_suffix(
     }
 }
 
+/// Replay the durable queue of one resource before the live messages that
+/// arrive meanwhile.
+///
+/// A Bind 2 catch-up holds nothing: it deletes the rows that the client reads
+/// from its archive instead, and could delete the row of a waiting message
+/// that the client no longer asks for.
 async fn drain_offline(
+    service: &ReplayService<impl ReplayAuthorityRepository>,
+    outbound: &crate::outbound::OutboundSender,
+    target: &ReplayTarget,
+    bind2_mam_catchup: bool,
+    explicit_cutoff: Option<northstar_time::DateTime<northstar_time::Utc>>,
+    availability: Option<&AvailabilityFence>,
+    recovery: bool,
+) -> Result<(usize, bool)> {
+    let started =
+        (!bind2_mam_catchup && target.live_hold.is_none()).then(|| outbound.hold_live_messages());
+    let hold = target.live_hold.as_ref().or(started.as_ref());
+    let mut replay = std::pin::pin!(drain_leased_offline(
+        service,
+        outbound,
+        target,
+        bind2_mam_catchup,
+        explicit_cutoff,
+        availability,
+        recovery,
+    ));
+    let Some(hold) = hold else {
+        return replay.await;
+    };
+    let result = tokio::select! {
+        biased;
+        result = &mut replay => result,
+        () = hold.expire() => replay.await,
+    };
+    hold.release().await;
+    result
+}
+
+async fn drain_leased_offline(
     service: &ReplayService<impl ReplayAuthorityRepository>,
     outbound: &crate::outbound::OutboundSender,
     target: &ReplayTarget,

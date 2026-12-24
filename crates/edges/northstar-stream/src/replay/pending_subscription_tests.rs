@@ -19,7 +19,15 @@ impl PendingPresenceRepository for ReplayRepositoryFake {
         _: Option<&PendingPresenceCursor>,
         _: &str,
     ) -> Result<PendingPresencePage> {
-        panic!("unexpected pending presence page")
+        assert!(
+            self.0.lock().unwrap().script.is_some(),
+            "unexpected pending presence page"
+        );
+        Ok(PendingPresencePage {
+            items: Vec::new(),
+            next_cursor: None,
+            complete: true,
+        })
     }
 
     async fn pending_presence_is_current(

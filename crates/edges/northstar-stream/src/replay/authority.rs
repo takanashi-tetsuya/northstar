@@ -3,6 +3,7 @@ use crate::local_routes::{
     pending_subscription::{deliver_pending_subscription, LiveSubscription},
     session::OnlineSession,
 };
+use crate::outbound::LiveMessageHold;
 use northstar_session_application::replay::{
     pending_presence::PendingPresenceAuthority, PendingPresenceReplay, ReplayMessage,
     ReplayPreparation,
@@ -19,6 +20,7 @@ pub struct ReplayTarget {
     privacy_active: Arc<RwLock<Option<String>>>,
     is_current: Arc<dyn Fn() -> bool + Send + Sync>,
     pub(super) pending_route: Option<OnlineSession>,
+    pub(super) live_hold: Option<LiveMessageHold>,
 }
 
 impl ReplayTarget {
@@ -32,6 +34,7 @@ impl ReplayTarget {
             privacy_active,
             is_current,
             pending_route: None,
+            live_hold: None,
         }
     }
 
@@ -87,6 +90,13 @@ impl ReplayTarget {
         if matches_route(&self.route, &session) {
             self.pending_route = Some(session);
         }
+        self
+    }
+
+    /// Keep live messages behind this replay from before it starts, for a
+    /// resource that others can already reach.
+    pub fn with_live_hold(mut self, hold: Option<LiveMessageHold>) -> Self {
+        self.live_hold = hold;
         self
     }
 

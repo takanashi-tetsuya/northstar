@@ -180,6 +180,7 @@ struct ReplayCalls {
     authority_cut: Option<authority::AuthorityCut>,
     released_suffix: Vec<Uuid>,
     pending_rechecks: usize,
+    script: Option<live_order::ReplayScript>,
 }
 
 #[derive(Clone)]
@@ -207,7 +208,7 @@ impl northstar_session_application::replay::ReplayLeaseRepository for ReplayRepo
         assert!(!owner_token.is_nil());
         assert_eq!(lease_seconds, 90);
         let mut calls = self.0.lock().unwrap();
-        if calls.authority_cut.is_none() {
+        if calls.authority_cut.is_none() && calls.script.is_none() {
             assert_eq!(cutoff, None);
         }
         calls.acquisitions.push(tokio::time::Instant::now());
@@ -253,9 +254,13 @@ impl ReplayRepository for ReplayRepositoryFake {
         self.0.lock().unwrap().releases += 1;
         Ok(true)
     }
-    async fn renew_before_send(&self, _: &ReplaySession, _: Uuid, _: &[Uuid]) -> Result<bool> {
+    async fn renew_before_send(&self, _: &ReplaySession, _: Uuid, ids: &[Uuid]) -> Result<bool> {
+        let mut calls = self.0.lock().unwrap();
+        if let Some(script) = &mut calls.script {
+            return (script.before_send)(ids[0].as_u128());
+        }
         assert!(
-            self.0.lock().unwrap().authority_cut.is_some(),
+            calls.authority_cut.is_some(),
             "empty replay must not renew a page"
         );
         Ok(true)
@@ -263,7 +268,7 @@ impl ReplayRepository for ReplayRepositoryFake {
     async fn release_unsent(&self, _: &ReplaySession, token: Uuid, ids: &[Uuid]) -> Result<u64> {
         let mut calls = self.0.lock().unwrap();
         assert!(
-            calls.authority_cut.is_some(),
+            calls.authority_cut.is_some() || calls.script.is_some(),
             "empty replay must not release a suffix"
         );
         assert_eq!(token, authority::CLAIM_TOKEN);
@@ -439,6 +444,9 @@ async fn bind2_busy_recovery_retries_then_claims_and_releases_the_same_resource(
 #[cfg(test)]
 #[path = "replay/authority_tests.rs"]
 mod authority;
+#[cfg(test)]
+#[path = "replay/live_order_tests.rs"]
+mod live_order;
 #[cfg(test)]
 #[path = "replay/pending_subscription_tests.rs"]
 mod pending_subscription;

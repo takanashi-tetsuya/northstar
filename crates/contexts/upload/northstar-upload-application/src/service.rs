@@ -6,6 +6,7 @@
 
 use crate::maintenance::{CommittedUploadIdentity, PromotedUploadProjection};
 use crate::safety::UploadSafetyGate;
+use crate::store::UploadStore;
 use crate::{
     validate_upload_slot_request, UploadIoClass, UploadRepository, UploadReservationOutcome,
     UploadSlotAdmission, UploadSlotRequest, UploadSlotRequestCommand,
@@ -247,15 +248,23 @@ impl<R: UploadRepository<Error = anyhow::Error>> UploadService<R> {
     pub async fn execute_upload_slot_reservation(
         &self,
         command: UploadSlotRequestCommand<'_>,
+        store: &dyn UploadStore,
     ) -> Result<UploadSlotAdmission> {
         if let Err(err) = validate_upload_slot_request(&command, self.max_upload_bytes) {
             anyhow::bail!("invalid upload slot request: {:?}", err);
         }
-        self.reserve_slot(command).await
+        self.reserve_slot(command, store).await
     }
 
-    async fn reserve_slot(&self, request: UploadSlotRequest<'_>) -> Result<UploadSlotAdmission> {
+    async fn reserve_slot(
+        &self,
+        request: UploadSlotRequest<'_>,
+        store: &dyn UploadStore,
+    ) -> Result<UploadSlotAdmission> {
         self.safety_gate.permit(UploadIoClass::NewWrite)?;
+        if !store.has_room_for(request.size).await? {
+            return Ok(UploadSlotAdmission::CapacityExceeded);
+        }
         let bearer_token = auth::new_session_token();
         let token_hash = auth::token_hash(&bearer_token);
         Ok(
@@ -442,6 +451,7 @@ impl<R: UploadLifecycleRepository> UploadService<R> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::store::fake::FakeStore;
     use crate::UploadAuthorityGeneration;
     use std::sync::Mutex;
     use uuid::Uuid;
@@ -912,6 +922,7 @@ mod tests {
     #[tokio::test]
     async fn reservation_preserves_safety_denial_and_token_ownership() {
         let safety = UploadSafetyGate::new();
+        let store = FakeStore::default();
         let service = UploadService::new(Repository::default(), safety.clone(), 1024);
         let request = UploadSlotRequest {
             user_id: Uuid::new_v4(),
@@ -926,21 +937,24 @@ mod tests {
             max_pending_jobs: 128,
         };
         assert!(service
-            .execute_upload_slot_reservation(request)
+            .execute_upload_slot_reservation(request, &store)
             .await
             .is_err());
         assert!(service.repository.hashes.lock().unwrap().is_empty());
         safety.establish(UploadAuthorityGeneration::new(1, 1), false);
         assert!(service
-            .execute_upload_slot_reservation(UploadSlotRequest {
-                filename: "../escape",
-                ..request
-            })
+            .execute_upload_slot_reservation(
+                UploadSlotRequest {
+                    filename: "../escape",
+                    ..request
+                },
+                &store,
+            )
             .await
             .is_err());
         assert!(service.repository.hashes.lock().unwrap().is_empty());
         let UploadSlotAdmission::Reserved { id, bearer_token } = service
-            .execute_upload_slot_reservation(request)
+            .execute_upload_slot_reservation(request, &store)
             .await
             .unwrap()
         else {
@@ -954,7 +968,7 @@ mod tests {
         *service.repository.outcome.lock().unwrap() = 1;
         assert_eq!(
             service
-                .execute_upload_slot_reservation(request)
+                .execute_upload_slot_reservation(request, &store)
                 .await
                 .unwrap(),
             UploadSlotAdmission::CapacityExceeded
@@ -962,7 +976,7 @@ mod tests {
         *service.repository.outcome.lock().unwrap() = 2;
         assert_eq!(
             service
-                .execute_upload_slot_reservation(request)
+                .execute_upload_slot_reservation(request, &store)
                 .await
                 .unwrap(),
             UploadSlotAdmission::Busy
@@ -970,7 +984,7 @@ mod tests {
         *service.repository.outcome.lock().unwrap() = 3;
         assert_eq!(
             service
-                .execute_upload_slot_reservation(request)
+                .execute_upload_slot_reservation(request, &store)
                 .await
                 .unwrap(),
             UploadSlotAdmission::OwnerInactive
@@ -978,12 +992,43 @@ mod tests {
         *service.repository.outcome.lock().unwrap() = 4;
         assert_eq!(
             service
-                .execute_upload_slot_reservation(request)
+                .execute_upload_slot_reservation(request, &store)
                 .await
                 .unwrap_err()
                 .to_string(),
             "reservation interrupted"
         );
         assert_eq!(service.repository.hashes.lock().unwrap().len(), 5);
+    }
+
+    #[tokio::test]
+    async fn a_nearly_full_volume_reserves_no_slot() {
+        let safety = UploadSafetyGate::new();
+        safety.establish(UploadAuthorityGeneration::new(1, 1), false);
+        let service = UploadService::new(Repository::default(), safety, 1024);
+        let store = FakeStore {
+            full: true,
+            ..FakeStore::default()
+        };
+        let request = UploadSlotRequest {
+            user_id: Uuid::new_v4(),
+            filename: "image.png",
+            content_type: "image/png",
+            size: 64,
+            max_files_per_user: 10,
+            max_bytes_per_user: 1024,
+            storage_backend: "local",
+            max_retained_files: 100,
+            max_retained_bytes: 10240,
+            max_pending_jobs: 128,
+        };
+        assert_eq!(
+            service
+                .execute_upload_slot_reservation(request, &store)
+                .await
+                .unwrap(),
+            UploadSlotAdmission::CapacityExceeded
+        );
+        assert!(service.repository.hashes.lock().unwrap().is_empty());
     }
 }

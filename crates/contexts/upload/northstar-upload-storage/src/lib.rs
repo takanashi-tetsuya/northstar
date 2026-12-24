@@ -1,7 +1,8 @@
 //! Upload object storage adapter: the local-disk and S3 upload stores behind the
 //! application crate's store port, and the offline object backup and migration tools.
 
-#![forbid(unsafe_code)]
+// `disk_space` asks the operating system for the free space of a volume.
+#![deny(unsafe_code)]
 
 use anyhow::{Context, Result};
 use sha2::{Digest, Sha256};
@@ -14,13 +15,14 @@ use zeroize::{Zeroize, Zeroizing};
 
 use northstar_upload_application::safety::UploadSafetyGate;
 use northstar_upload_application::store::{
-    StageCleanup, StagedUpload, StoreFuture, StoredUpload, StoredUploadReader,
+    StageCleanup, StageStream, StagedUpload, StoreFuture, StoredUpload, StoredUploadReader,
     UploadIntegrityError, UploadStore,
 };
 use northstar_upload_application::{UploadAuthorityGeneration, UploadIoClass};
 
 pub mod backup;
 pub mod config_settings;
+mod disk_space;
 mod s3;
 pub mod storage_migration;
 
@@ -241,22 +243,6 @@ pub fn upload_storage_namespace_id(
     Ok(digest.finalize().into())
 }
 
-const MAX_STARTUP_DIRECTORY_ENTRIES: usize = 16_384;
-const MAX_STARTUP_STAGING_ATTEMPTS: usize = 4_096;
-
-fn push_startup_staging_attempt(
-    attempts: &mut Vec<(uuid::Uuid, uuid::Uuid)>,
-    object: uuid::Uuid,
-    attempt: uuid::Uuid,
-) -> Result<()> {
-    anyhow::ensure!(
-        attempts.len() < MAX_STARTUP_STAGING_ATTEMPTS,
-        "upload staging scan exceeded the hard recoverable-attempt limit"
-    );
-    attempts.push((object, attempt));
-    Ok(())
-}
-
 /// Removes an abandoned local stage file.
 struct LocalStageCleanup(PathBuf);
 
@@ -279,6 +265,7 @@ impl StageCleanup for LocalStageCleanup {
 
 pub struct LocalUploadStore {
     root: PathBuf,
+    disk_space: disk_space::DiskSpaceGuard,
     safety_gate: Option<Arc<UploadSafetyGate>>,
 }
 
@@ -292,6 +279,15 @@ fn parse_object_key(key: &str) -> Result<(uuid::Uuid, uuid::Uuid)> {
     Ok((
         uuid::Uuid::parse_str(id).context("upload object key has an invalid UUID")?,
         uuid::Uuid::parse_str(attempt).context("upload object key has an invalid attempt UUID")?,
+    ))
+}
+
+/// Object and attempt of a `<object>.<attempt>.part` name.
+fn parse_stage_name(name: &str) -> Option<(uuid::Uuid, uuid::Uuid)> {
+    let (object, attempt) = name.strip_suffix(".part")?.split_once('.')?;
+    Some((
+        uuid::Uuid::parse_str(object).ok()?,
+        uuid::Uuid::parse_str(attempt).ok()?,
     ))
 }
 
@@ -368,6 +364,7 @@ impl Drop for TemporaryObject {
 impl LocalUploadStore {
     pub fn new(root: PathBuf) -> Self {
         Self {
+            disk_space: disk_space::DiskSpaceGuard::new(root.clone()),
             root,
             safety_gate: None,
         }
@@ -405,7 +402,7 @@ impl LocalUploadStore {
         Ok(self.root.join(format!("{id}.{attempt}.part")))
     }
 
-    async fn ensure_private_root(&self) -> Result<()> {
+    pub(crate) async fn ensure_private_root(&self) -> Result<()> {
         tokio::fs::create_dir_all(&self.root)
             .await
             .with_context(|| {
@@ -432,71 +429,38 @@ impl LocalUploadStore {
         }
         Ok(())
     }
-
-    /// Enumerate only a bounded set of staging names owned by this backend.
-    /// Exceeding either limit aborts the scan before the caller can delete
-    /// anything; operators must then quarantine/reconcile the directory
-    /// offline instead of letting crash debris consume unbounded memory.
-    /// The caller must
-    /// compare each `(object_id, claim_token)` with PostgreSQL before removal:
-    /// during a rolling restart another process may still own a live lease in
-    /// the same shared upload directory.
-    pub async fn staging_attempts(&self) -> Result<Vec<(uuid::Uuid, uuid::Uuid)>> {
-        let permit = self
-            .safety_gate
-            .as_ref()
-            .map(|gate| gate.permit(UploadIoClass::Recovery))
-            .transpose()?;
-        self.ensure_private_root().await?;
-        if let Some(permit) = &permit {
-            permit.ensure_current()?;
-        }
-        let mut entries = match tokio::fs::read_dir(&self.root).await {
-            Ok(entries) => entries,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-            Err(error) => return Err(error.into()),
-        };
-        let mut attempts = Vec::new();
-        let mut inspected = 0_usize;
-        while let Some(entry) = entries.next_entry().await? {
-            inspected = inspected.saturating_add(1);
-            anyhow::ensure!(
-                inspected <= MAX_STARTUP_DIRECTORY_ENTRIES,
-                "upload staging scan exceeded the hard directory-entry limit"
-            );
-            if let Some(permit) = &permit {
-                permit.ensure_current()?;
-            }
-            if !entry.file_type().await?.is_file() {
-                continue;
-            }
-            let name = entry.file_name();
-            let Some(staged) = name.to_str().and_then(|name| name.strip_suffix(".part")) else {
-                continue;
-            };
-            let mut parts = staged.split('.');
-            let (Some(object), Some(attempt), None) = (parts.next(), parts.next(), parts.next())
-            else {
-                continue;
-            };
-            let (Ok(object), Ok(attempt)) = (
-                uuid::Uuid::parse_str(object),
-                uuid::Uuid::parse_str(attempt),
-            ) else {
-                continue;
-            };
-            push_startup_staging_attempt(&mut attempts, object, attempt)?;
-        }
-        if let Some(permit) = &permit {
-            permit.ensure_current()?;
-        }
-        Ok(attempts)
-    }
 }
 
 impl UploadStore for LocalUploadStore {
     fn backend(&self) -> &'static str {
         "local"
+    }
+
+    fn has_room_for<'a>(&'a self, size: u64) -> StoreFuture<'a, bool> {
+        Box::pin(async move { Ok(self.disk_space.has_room_for(size).await) })
+    }
+
+    /// Committed objects lie in the same directory, in any number. They cost
+    /// a look at their name and nothing is kept of them.
+    fn stages<'a>(&'a self) -> StageStream<'a> {
+        Box::pin(futures::stream::try_unfold(
+            None::<tokio::fs::ReadDir>,
+            move |entries| async move {
+                let mut entries = match entries {
+                    Some(entries) => entries,
+                    None => tokio::fs::read_dir(&self.root).await?,
+                };
+                while let Some(entry) = entries.next_entry().await? {
+                    let Some(stage) = entry.file_name().to_str().and_then(parse_stage_name) else {
+                        continue;
+                    };
+                    if entry.file_type().await.is_ok_and(|kind| kind.is_file()) {
+                        return Ok(Some((stage, Some(entries))));
+                    }
+                }
+                Ok(None)
+            },
+        ))
     }
 
     fn put<'a>(

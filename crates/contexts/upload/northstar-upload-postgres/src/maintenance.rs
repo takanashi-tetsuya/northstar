@@ -53,6 +53,9 @@ impl UploadMaintenanceRepository for PostgresUploadMaintenanceRepository {
     async fn reconcile_upload_capacity_ledger(&self) -> Result<UploadCapacityReconciliation> {
         crate::reconcile_upload_capacity_ledger(&self.pool).await
     }
+    async fn upload_claim_is_live(&self, object_id: Uuid, claim_token: Uuid) -> Result<bool> {
+        crate::upload_claim_is_live(&self.pool, object_id, claim_token).await
+    }
     async fn cleanup_expired_upload_slots(&self) -> Result<Vec<Uuid>> {
         crate::cleanup_expired_upload_slots(&self.pool).await
     }

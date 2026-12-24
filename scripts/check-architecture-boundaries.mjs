@@ -2440,7 +2440,7 @@ const workerResponsibilityEvidence = {
 };
 const workerDocumentBehaviorEvidence = {
   'abuse-key-deployment-authority': ['first returned validation error/timeout'],
-  'upload-storage-reconciliation': ['three consecutive DB/provider/backlog reports', 'waiting ticks only pulse'],
+  'upload-storage-reconciliation': ['three consecutive unproven-authority reports', 'a backlog are logged, counted and alerted but never cancel it', 'waiting ticks only pulse'],
   'cluster-maintenance': ['authentication or user-agent login generation'],
   'standalone-session-authority': ['every 15 s', 'operator command'],
   'standalone-muc-occupancy': ['90 s lease deadline', '128-actor batches'],

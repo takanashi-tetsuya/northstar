@@ -1,6 +1,7 @@
 //! The upload maintenance worker: startup and periodic capacity audits, storage jobs, queued cleanup
 //! and stage removal, run through the maintenance repository and the store under the upload safety
-//! gate.
+//! gate. Only a lost or unproven authority ends the worker, and with it the server. Work that fails
+//! or waits for long is logged, counted and tried again.
 
 use crate::maintenance::*;
 use crate::safety::UploadSafetyGate;
@@ -9,6 +10,7 @@ use anyhow::{Context, Result};
 use futures::{stream, StreamExt};
 use northstar_runtime::workers::WorkerHeartbeat;
 use std::{
+    convert::Infallible,
     sync::{atomic::Ordering, Arc},
     time::Duration,
 };
@@ -59,6 +61,8 @@ const CAPACITY_AUTHORITY_AUDIT_RETRY_INTERVAL: Duration = Duration::from_secs(15
 const CAPACITY_LEDGER_AUDIT_INTERVAL: Duration = Duration::from_secs(60 * 60);
 const CAPACITY_LEDGER_AUDIT_DEGRADED_INTERVAL: Duration = Duration::from_secs(5 * 60);
 const CAPACITY_LEDGER_AUDIT_RETRY_INTERVAL: Duration = Duration::from_secs(60);
+const STAGE_SWEEP_RETRY_INTERVAL: Duration = Duration::from_secs(60);
+const BACKLOG_LOG_INTERVAL: Duration = Duration::from_secs(15 * 60);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum CapacityAuditProof {
@@ -313,9 +317,88 @@ pub async fn serve<R: UploadMaintenanceRepository>(
     cancel: CancellationToken,
     heartbeat: WorkerHeartbeat,
 ) -> Result<()> {
+    tokio::select! {
+        result = reconcile(Arc::clone(&context), cancel, heartbeat) => result,
+        never = sweep_abandoned_stages(&context) => match never {},
+    }
+}
+
+/// Goes through the stages of the store once, then rests. How many files there
+/// are and how fast the disk is are unknown, so this runs beside the
+/// reconciliation: it delays neither the start nor any other work.
+async fn sweep_abandoned_stages<R: UploadMaintenanceRepository>(
+    context: &UploadMaintenanceContext<R>,
+) -> Infallible {
+    while let Err(error) = remove_abandoned_stages(context).await {
+        tracing::warn!(
+            ?error,
+            "could not go through the upload staging files; trying again in a minute"
+        );
+        tokio::time::sleep(STAGE_SWEEP_RETRY_INTERVAL).await;
+    }
+    std::future::pending().await
+}
+
+/// Removes the stages that no upload owns: a crash or an earlier version left
+/// them. One file is handled at a time, and PostgreSQL is asked about it only
+/// after it was seen, because this and other nodes go on uploading. An upload
+/// claims its attempt before it creates the file.
+async fn remove_abandoned_stages<R: UploadMaintenanceRepository>(
+    context: &UploadMaintenanceContext<R>,
+) -> Result<()> {
+    let mut abandoned_stages = 0_u64;
+    let mut failed_stages = 0_u64;
+    let mut last_failure = None;
+    let mut stages = context.store.stages();
+    while let Some(stage) = stages.next().await {
+        let (object_id, attempt) = stage.context("failed to enumerate upload staging files")?;
+        if context
+            .repository
+            .upload_claim_is_live(object_id, attempt)
+            .await
+            .context("failed to verify an upload staging lease")?
+        {
+            continue;
+        }
+        match context
+            .store
+            .abort(&object_id.to_string(), &attempt.to_string(), None)
+            .await
+        {
+            Ok(removed) => abandoned_stages += u64::from(removed),
+            Err(error) if crate::store::is_upload_safety_error(&error) => return Err(error),
+            // One file that cannot be removed must not keep the others.
+            Err(error) => {
+                failed_stages += 1;
+                last_failure = Some(error);
+            }
+        }
+    }
+    if let Some(error) = last_failure {
+        tracing::warn!(
+            failed_stages,
+            ?error,
+            "some abandoned upload stages could not be removed"
+        );
+    }
+    if abandoned_stages > 0 {
+        tracing::warn!(
+            abandoned_stages,
+            "removed upload stages left by a previous process"
+        );
+    }
+    Ok(())
+}
+
+async fn reconcile<R: UploadMaintenanceRepository>(
+    context: Arc<UploadMaintenanceContext<R>>,
+    cancel: CancellationToken,
+    heartbeat: WorkerHeartbeat,
+) -> Result<()> {
     let mut interval = tokio::time::interval(Duration::from_secs(5));
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut credential_ticks = 0_u8;
+    let mut backlog_logged_at: Option<tokio::time::Instant> = None;
     let mut startup_audits = context.startup_audits.take();
     let mut capacity_authority_audit =
         CapacityAuthorityAuditProgress::new(tokio::time::Instant::now());
@@ -329,7 +412,6 @@ pub async fn serve<R: UploadMaintenanceRepository>(
             _ = cancel.cancelled() => return Ok(()),
             _ = interval.tick() => {}
         }
-        let mut failures = 0_u64;
         context
             .metrics
             .upload_storage_safety_gate_state
@@ -507,7 +589,6 @@ pub async fn serve<R: UploadMaintenanceRepository>(
             .store(context.safety_gate.metric_code(), Ordering::Relaxed);
         if let Err(error) = context.repository.cleanup_expired_upload_slots().await {
             tracing::error!(?error, "failed to queue expired upload storage cleanup");
-            failures += 1;
             note_reconciliation_failure(&context);
         }
 
@@ -552,7 +633,6 @@ pub async fn serve<R: UploadMaintenanceRepository>(
                         Err(error) => {
                             if crate::store::is_upload_safety_error(&error) {
                                 if let Err(db_error) = returned {
-                                    failures += 1;
                                     note_reconciliation_failure(&context);
                                     tracing::error!(
                                         job_id = job.id,
@@ -562,11 +642,9 @@ pub async fn serve<R: UploadMaintenanceRepository>(
                                 }
                                 continue;
                             }
-                            failures += 1;
                             note_storage_job_failure(&context, &job.action, &error);
                             tracing::error!(job_id=job.id, upload_id=%job.object_id, action=%job.action, ?error, "upload storage reconciliation failed");
                             if let Err(db_error) = returned {
-                                failures += 1;
                                 note_reconciliation_failure(&context);
                                 tracing::error!(
                                     job_id = job.id,
@@ -579,7 +657,6 @@ pub async fn serve<R: UploadMaintenanceRepository>(
                 }
             }
             Err(error) => {
-                failures += 1;
                 note_reconciliation_failure(&context);
                 tracing::error!(?error, "failed to claim upload storage jobs");
             }
@@ -627,13 +704,11 @@ pub async fn serve<R: UploadMaintenanceRepository>(
                         Err(error) => {
                             if crate::store::is_upload_safety_error(&error) {
                                 if let Err(db_error) = returned {
-                                    failures += 1;
                                     note_reconciliation_failure(&context);
                                     tracing::error!(upload_id=%job.object_id, ?db_error, "failed to defer upload cleanup after authority invalidation");
                                 }
                                 continue;
                             }
-                            failures += 1;
                             note_reconciliation_failure(&context);
                             context
                                 .metrics
@@ -647,7 +722,6 @@ pub async fn serve<R: UploadMaintenanceRepository>(
                             }
                             tracing::error!(upload_id=%job.object_id, ?error, "upload object deletion failed");
                             if let Err(db_error) = returned {
-                                failures += 1;
                                 note_reconciliation_failure(&context);
                                 tracing::error!(upload_id=%job.object_id, ?db_error, "failed to release upload cleanup job");
                             }
@@ -656,7 +730,6 @@ pub async fn serve<R: UploadMaintenanceRepository>(
                 }
             }
             Err(error) => {
-                failures += 1;
                 note_reconciliation_failure(&context);
                 tracing::error!(?error, "failed to claim upload cleanup jobs");
             }
@@ -675,7 +748,6 @@ pub async fn serve<R: UploadMaintenanceRepository>(
                     );
                 }
                 Err(error) => {
-                    failures += 1;
                     note_reconciliation_failure(&context);
                     context
                         .metrics
@@ -718,7 +790,6 @@ pub async fn serve<R: UploadMaintenanceRepository>(
                                         .fetch_add(1, Ordering::Relaxed);
                                 }
                                 Ok(false) | Err(_) => {
-                                    failures += 1;
                                     note_reconciliation_failure(&context);
                                     context
                                         .metrics
@@ -733,13 +804,11 @@ pub async fn serve<R: UploadMaintenanceRepository>(
                                 .defer_upload_scrub(job.object_id, job.claim_token)
                                 .await
                             {
-                                failures += 1;
                                 note_reconciliation_failure(&context);
                                 tracing::error!(upload_id=%job.object_id, ?db_error, "failed to defer upload scrub after authority invalidation");
                             }
                         }
                         Ok(_) | Err(_) => {
-                            failures += 1;
                             note_reconciliation_failure(&context);
                             context
                                 .metrics
@@ -756,7 +825,6 @@ pub async fn serve<R: UploadMaintenanceRepository>(
                 }
             }
             Err(error) => {
-                failures += 1;
                 note_reconciliation_failure(&context);
                 tracing::error!(?error, "failed to claim upload manifest scrub jobs");
             }
@@ -836,40 +904,47 @@ pub async fn serve<R: UploadMaintenanceRepository>(
                     || reserved_recovery >= context.policy.max_pending_jobs as u64
                     || snapshot.oldest_pending_age_seconds > 900
                 {
-                    failures += 1;
                     note_reconciliation_failure(&context);
-                    tracing::error!(
-                        pending,
-                        cleanup_obligation_debt = snapshot.cleanup_obligation_debt,
-                        legacy_overcommit_draining = snapshot.legacy_overcommit_draining,
-                        recovery_retained_files = snapshot.recovery_retained_files,
-                        recovery_retained_bytes = snapshot.recovery_retained_bytes,
-                        recovery_overcommit_draining = snapshot.recovery_overcommit_draining,
-                        reserved_recovery,
-                        dead_letters_capped = snapshot.dead_letter_jobs_capped,
-                        scrub_failures_capped = snapshot.scrub_failures_capped,
-                        scrub_due_capped = snapshot.scrub_due_capped,
-                        scrub_oldest_overdue_seconds = snapshot.scrub_oldest_overdue_seconds,
-                        cleanup_obligations_due_capped = snapshot.cleanup_obligations_due_capped,
-                        cleanup_oldest_overdue_seconds = snapshot.cleanup_oldest_overdue_seconds,
-                        oldest_seconds = snapshot.oldest_pending_age_seconds,
-                        "persistent upload-storage backlog makes the worker unhealthy"
-                    );
+                    // The gauges above and their alerts carry the state from
+                    // one pass to the next; the log only repeats it at times.
+                    if backlog_logged_at
+                        .is_none_or(|logged_at| logged_at.elapsed() >= BACKLOG_LOG_INTERVAL)
+                    {
+                        backlog_logged_at = Some(tokio::time::Instant::now());
+                        tracing::error!(
+                            pending,
+                            cleanup_obligation_debt = snapshot.cleanup_obligation_debt,
+                            legacy_overcommit_draining = snapshot.legacy_overcommit_draining,
+                            recovery_retained_files = snapshot.recovery_retained_files,
+                            recovery_retained_bytes = snapshot.recovery_retained_bytes,
+                            recovery_overcommit_draining = snapshot.recovery_overcommit_draining,
+                            reserved_recovery,
+                            dead_letters_capped = snapshot.dead_letter_jobs_capped,
+                            scrub_failures_capped = snapshot.scrub_failures_capped,
+                            scrub_due_capped = snapshot.scrub_due_capped,
+                            scrub_oldest_overdue_seconds = snapshot.scrub_oldest_overdue_seconds,
+                            cleanup_obligations_due_capped =
+                                snapshot.cleanup_obligations_due_capped,
+                            cleanup_oldest_overdue_seconds =
+                                snapshot.cleanup_oldest_overdue_seconds,
+                            oldest_seconds = snapshot.oldest_pending_age_seconds,
+                            "upload storage work is overdue, failed for good or fills its queue"
+                        );
+                    }
+                } else if backlog_logged_at.take().is_some() {
+                    tracing::info!("the upload storage backlog is gone");
                 }
             }
             Err(error) => {
-                failures += 1;
                 note_reconciliation_failure(&context);
                 tracing::error!(?error, "failed to refresh upload-storage queue metrics");
             }
         }
-        if failures == 0 {
-            heartbeat.ok();
-        } else {
-            heartbeat.error(format!(
-                "{failures} storage reconciliation operations failed"
-            ));
-        }
+        // The authority was proven in this pass. Three errors in a row would
+        // stop the server, and neither an object store that is down nor a
+        // backlog may do that: chat does not depend on them, and the next
+        // process would find the same work.
+        heartbeat.ok();
     }
 }
 
@@ -1244,5 +1319,7 @@ async fn process_cleanup_job<R: UploadMaintenanceRepository>(
     Ok(CleanupOutcome::Completed)
 }
 
+#[cfg(test)]
+mod storage_work_tests;
 #[cfg(test)]
 mod tests;

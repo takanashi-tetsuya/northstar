@@ -173,14 +173,18 @@ pub async fn validate_upload_capacity_policy(
     retained_files_limit: i64,
     retained_bytes_limit: i64,
 ) -> Result<(i64, bool)> {
-    let row = sqlx::query(
-        "SELECT policy_generation,recovery_draining
-           FROM northstar_upload_bind_capacity_policy($1,$2,$3)",
-    )
-    .bind(pending_limit)
-    .bind(retained_files_limit)
-    .bind(retained_bytes_limit)
-    .fetch_one(pool)
+    // Uploads through another node hold the ledger row again and again. One
+    // such moment must not end the start of this node.
+    let row = retry_contention(|| {
+        sqlx::query(
+            "SELECT policy_generation,recovery_draining
+               FROM northstar_upload_bind_capacity_policy($1,$2,$3)",
+        )
+        .bind(pending_limit)
+        .bind(retained_files_limit)
+        .bind(retained_bytes_limit)
+        .fetch_one(pool)
+    })
     .await?;
     Ok((
         row.try_get("policy_generation")?,

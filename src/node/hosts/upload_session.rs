@@ -32,7 +32,7 @@ impl UploadSessionHost for ServerNode {
     ) -> anyhow::Result<UploadSlotAdmission> {
         self.upload
             .upload_service()
-            .execute_upload_slot_reservation(command)
+            .execute_upload_slot_reservation(command, self.upload_store())
             .await
     }
 }

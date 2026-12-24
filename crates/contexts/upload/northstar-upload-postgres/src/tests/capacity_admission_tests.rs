@@ -1001,3 +1001,40 @@ async fn upload_quota_reservation_is_serialized_and_expiry_releases_capacity() {
         .await
         .unwrap();
 }
+
+/// Every upload through another node takes the ledger row for a moment.
+#[tokio::test]
+#[ignore = "requires an isolated TEST_DATABASE_URL PostgreSQL database"]
+async fn binding_the_capacity_policy_waits_for_a_short_ledger_lock() {
+    let url = std::env::var("TEST_DATABASE_URL")
+        .expect("set TEST_DATABASE_URL to an isolated PostgreSQL database");
+    let pool = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(4)
+        .connect(&url)
+        .await
+        .unwrap();
+    northstar_postgres::MIGRATOR.run(&pool).await.unwrap();
+    let bind = || {
+        validate_upload_capacity_policy(
+            &pool,
+            TEST_UPLOAD_PENDING_LIMIT,
+            TEST_UPLOAD_RETAINED_FILES_LIMIT,
+            TEST_UPLOAD_RETAINED_BYTES_LIMIT,
+        )
+    };
+    let first = bind().await.unwrap();
+
+    let mut other_node = pool.begin().await.unwrap();
+    sqlx::query(
+        "SELECT singleton FROM upload_storage_capacity_ledger
+             WHERE singleton FOR UPDATE",
+    )
+    .fetch_one(&mut *other_node)
+    .await
+    .unwrap();
+    let (bound, ()) = tokio::join!(bind(), async {
+        tokio::time::sleep(std::time::Duration::from_millis(15)).await;
+        other_node.rollback().await.unwrap();
+    });
+    assert_eq!(bound.unwrap(), first);
+}

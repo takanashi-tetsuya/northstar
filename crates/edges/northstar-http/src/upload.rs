@@ -78,6 +78,17 @@ pub async fn upload_put<R: HttpRepositories>(
         None => None,
     };
     validate_upload_framing_headers(&headers)?;
+    // Before the claim, because every claim uses up one of the few attempts
+    // that a slot has.
+    if !state
+        .store()
+        .has_room_for(content_length.unwrap_or(0))
+        .await?
+    {
+        return Err(AppError::Unavailable(
+            "upload storage is short of free space; try again later".into(),
+        ));
+    }
     let claim = state
         .service()
         .claim_slot(id, &token_hash, UPLOAD_LEASE_SECONDS)

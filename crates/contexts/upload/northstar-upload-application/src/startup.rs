@@ -1,12 +1,10 @@
-//! Startup authority proofs and reconciliation for the upload context.
+//! Startup authority proofs for the upload context.
 
-use std::{future::Future, sync::Arc, time::Duration};
+use std::{future::Future, sync::Arc};
 
 use anyhow::{Context, Result};
-use uuid::Uuid;
 
 use crate::safety::UploadSafetyGate;
-use crate::store::UploadStore;
 use crate::worker::StartupAuditHandoff;
 use crate::UploadAuthorityGeneration;
 
@@ -28,11 +26,6 @@ pub trait UploadStartupRepository: Send + Sync {
     ) -> impl Future<Output = Result<u64>> + Send;
     /// Number of ledger rows that differ from durable facts.
     fn reconcile_capacity_ledger(&self) -> impl Future<Output = Result<u64>> + Send;
-    fn claim_is_live(
-        &self,
-        object_id: Uuid,
-        claim_token: Uuid,
-    ) -> impl Future<Output = Result<bool>> + Send;
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -121,59 +114,6 @@ pub async fn establish_upload_authority(
     })
 }
 
-pub async fn reconcile_abandoned_stages(
-    repository: &impl UploadStartupRepository,
-    store: &dyn UploadStore,
-    staging_attempts: impl Future<Output = Result<Vec<(Uuid, Uuid)>>> + Send,
-) -> Result<()> {
-    // This bounded local enumeration is retained only for legacy
-    // pre-0091 partials. S3 reconciliation never lists a bucket;
-    // every stage is represented by a PostgreSQL job.
-    let mut abandoned_stages = 0_u64;
-    let startup_stages = tokio::time::timeout(Duration::from_secs(10), staging_attempts)
-        .await
-        .context("upload staging scan exceeded its startup time budget")?
-        .context("failed to enumerate upload staging files")?;
-    // Enumeration is bounded above, but every candidate still
-    // needs an authoritative lease lookup and may need one exact
-    // unlink. Keep the complete reconciliation phase under one
-    // wall-clock budget so thousands of crash remnants cannot
-    // hold readiness indefinitely through sequential queries.
-    let startup_cleanup_deadline = tokio::time::Instant::now() + Duration::from_secs(30);
-    for (object_id, claim_token) in startup_stages {
-        let remaining = startup_cleanup_deadline
-            .checked_duration_since(tokio::time::Instant::now())
-            .context("upload staging reconciliation exceeded its startup time budget")?;
-        if tokio::time::timeout(remaining, repository.claim_is_live(object_id, claim_token))
-            .await
-            .context("upload staging lease verification exceeded its startup time budget")?
-            .context("failed to verify an upload staging lease")?
-        {
-            continue;
-        }
-        let remaining = startup_cleanup_deadline
-            .checked_duration_since(tokio::time::Instant::now())
-            .context("upload staging reconciliation exceeded its startup time budget")?;
-        if tokio::time::timeout(
-            remaining,
-            store.abort(&object_id.to_string(), &claim_token.to_string(), None),
-        )
-        .await
-        .context("upload staging deletion exceeded its startup time budget")?
-        .context("failed to remove an abandoned upload stage")?
-        {
-            abandoned_stages = abandoned_stages.saturating_add(1);
-        }
-    }
-    if abandoned_stages > 0 {
-        tracing::warn!(
-            abandoned_stages,
-            "removed upload stages left by a previous process"
-        );
-    }
-    Ok(())
-}
-
 pub async fn ensure_disabled_upload_state_empty(
     durable_state_exists: impl Future<Output = Result<bool>> + Send,
 ) -> Result<()> {
@@ -193,12 +133,8 @@ pub async fn ensure_disabled_upload_state_empty(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{collections::VecDeque, sync::Mutex};
+    use std::sync::Mutex;
 
-    use tokio::io::AsyncRead;
-    use tracing::instrument::WithSubscriber;
-
-    use crate::store::{StagedUpload, StoreFuture, StoredUpload, StoredUploadReader};
     use crate::{UploadIoClass, UploadSafetyState};
 
     const LIMITS: UploadCapacityLimits = UploadCapacityLimits {
@@ -211,36 +147,12 @@ mod tests {
         capacity_policy: 11,
     };
 
-    struct LeaseCheck {
-        result: Result<bool>,
-        advance: Duration,
-    }
-
     #[derive(Default)]
     struct FakeRepository {
         violations: u64,
         mismatches: u64,
         recovery_draining: bool,
         calls: Mutex<Vec<&'static str>>,
-        claims: Mutex<Vec<(Uuid, Uuid)>>,
-        leases: Mutex<VecDeque<LeaseCheck>>,
-    }
-
-    impl FakeRepository {
-        fn with_leases(results: impl IntoIterator<Item = Result<bool>>) -> Self {
-            Self {
-                leases: Mutex::new(
-                    results
-                        .into_iter()
-                        .map(|result| LeaseCheck {
-                            result,
-                            advance: Duration::ZERO,
-                        })
-                        .collect(),
-                ),
-                ..Self::default()
-            }
-        }
     }
 
     fn assert_limits(limits: UploadCapacityLimits) {
@@ -280,125 +192,6 @@ mod tests {
             self.calls.lock().unwrap().push("ledger");
             Ok(self.mismatches)
         }
-
-        async fn claim_is_live(&self, object_id: Uuid, claim_token: Uuid) -> Result<bool> {
-            self.claims.lock().unwrap().push((object_id, claim_token));
-            let lease = self.leases.lock().unwrap().pop_front().unwrap();
-            if !lease.advance.is_zero() {
-                // Model a lease lookup that completes after the wall clock has
-                // advanced. Timeout polls the result first; the next candidate
-                // must still observe the original shared cleanup deadline.
-                tokio::time::advance(lease.advance).await;
-            }
-            lease.result
-        }
-    }
-
-    #[derive(Default)]
-    struct FakeStore {
-        aborts: Mutex<Vec<(String, String, Option<String>)>>,
-        results: Mutex<VecDeque<Result<bool>>>,
-    }
-
-    impl UploadStore for FakeStore {
-        fn backend(&self) -> &'static str {
-            "local"
-        }
-
-        fn put<'a>(
-            &'a self,
-            _key: &'a str,
-            _attempt: &'a str,
-            _stream: Box<dyn AsyncRead + Send + Unpin + 'a>,
-            _max_size: u64,
-        ) -> StoreFuture<'a, StagedUpload> {
-            Box::pin(async { anyhow::bail!("unused put") })
-        }
-
-        fn commit<'a>(
-            &'a self,
-            _key: &'a str,
-            _attempt: &'a str,
-            _expected_stage_version: Option<&'a str>,
-            _expected_size: u64,
-            _expected_sha256: &'a [u8; 32],
-        ) -> StoreFuture<'a, StoredUpload> {
-            Box::pin(async { anyhow::bail!("unused commit") })
-        }
-
-        fn abort<'a>(
-            &'a self,
-            key: &'a str,
-            attempt: &'a str,
-            stage_version: Option<&'a str>,
-        ) -> StoreFuture<'a, bool> {
-            Box::pin(async move {
-                self.aborts.lock().unwrap().push((
-                    key.to_owned(),
-                    attempt.to_owned(),
-                    stage_version.map(str::to_owned),
-                ));
-                self.results.lock().unwrap().pop_front().unwrap()
-            })
-        }
-
-        fn get<'a>(
-            &'a self,
-            _object_key: &'a str,
-            _object_version: Option<&'a str>,
-        ) -> StoreFuture<'a, Option<StoredUploadReader>> {
-            Box::pin(async { anyhow::bail!("unused get") })
-        }
-
-        fn delete<'a>(
-            &'a self,
-            _object_key: &'a str,
-            _object_version: Option<&'a str>,
-        ) -> StoreFuture<'a, bool> {
-            Box::pin(async { anyhow::bail!("unused delete") })
-        }
-
-        fn clear<'a>(&'a self) -> StoreFuture<'a, u64> {
-            Box::pin(async { anyhow::bail!("unused clear") })
-        }
-    }
-
-    struct StageCounts(Arc<Mutex<Vec<u64>>>);
-
-    impl tracing::field::Visit for StageCounts {
-        fn record_u64(&mut self, field: &tracing::field::Field, value: u64) {
-            if field.name() == "abandoned_stages" {
-                self.0.lock().unwrap().push(value);
-            }
-        }
-
-        fn record_debug(&mut self, _field: &tracing::field::Field, _value: &dyn std::fmt::Debug) {}
-    }
-
-    impl tracing::Subscriber for StageCounts {
-        fn enabled(&self, _metadata: &tracing::Metadata<'_>) -> bool {
-            true
-        }
-
-        fn new_span(&self, _attributes: &tracing::span::Attributes<'_>) -> tracing::span::Id {
-            tracing::span::Id::from_u64(1)
-        }
-
-        fn record(&self, _span: &tracing::span::Id, _values: &tracing::span::Record<'_>) {}
-
-        fn record_follows_from(&self, _span: &tracing::span::Id, _follows: &tracing::span::Id) {}
-
-        fn event(&self, event: &tracing::Event<'_>) {
-            event.record(&mut StageCounts(Arc::clone(&self.0)));
-        }
-
-        fn enter(&self, _span: &tracing::span::Id) {}
-
-        fn exit(&self, _span: &tracing::span::Id) {}
-    }
-
-    fn stages() -> Vec<(Uuid, Uuid)> {
-        (0..3).map(|_| (Uuid::new_v4(), Uuid::new_v4())).collect()
     }
 
     #[tokio::test]
@@ -483,102 +276,6 @@ mod tests {
             assert!(authority.startup_audits.take().is_some());
             assert!(authority.startup_audits.take().is_none());
         }
-    }
-
-    #[tokio::test]
-    async fn live_stage_is_kept_and_abandoned_stage_is_aborted_and_counted() {
-        let repository = FakeRepository::with_leases([Ok(true), Ok(false), Ok(false)]);
-        let store = FakeStore {
-            results: Mutex::new(VecDeque::from([Ok(true), Ok(false)])),
-            ..FakeStore::default()
-        };
-        let candidates = stages();
-        let counts = Arc::new(Mutex::new(Vec::new()));
-        reconcile_abandoned_stages(&repository, &store, async { Ok(candidates.clone()) })
-            .with_subscriber(StageCounts(Arc::clone(&counts)))
-            .await
-            .unwrap();
-        assert_eq!(*repository.claims.lock().unwrap(), candidates);
-        assert_eq!(
-            *store.aborts.lock().unwrap(),
-            candidates[1..]
-                .iter()
-                .map(|(object_id, claim_token)| (
-                    object_id.to_string(),
-                    claim_token.to_string(),
-                    None
-                ))
-                .collect::<Vec<_>>(),
-        );
-        assert_eq!(*counts.lock().unwrap(), [1]);
-    }
-
-    #[tokio::test]
-    async fn abort_error_and_lease_error_stop_reconciliation() {
-        for lease_error in [false, true] {
-            let repository = FakeRepository::with_leases([if lease_error {
-                Err(anyhow::anyhow!("injected lease error"))
-            } else {
-                Ok(false)
-            }]);
-            let store = FakeStore {
-                results: Mutex::new(VecDeque::from([Err(anyhow::anyhow!(
-                    "injected abort error"
-                ))])),
-                ..FakeStore::default()
-            };
-            let candidates = stages();
-            let error =
-                reconcile_abandoned_stages(&repository, &store, async { Ok(candidates.clone()) })
-                    .await
-                    .unwrap_err();
-            assert_eq!(
-                error.to_string(),
-                if lease_error {
-                    "failed to verify an upload staging lease"
-                } else {
-                    "failed to remove an abandoned upload stage"
-                },
-            );
-            assert_eq!(
-                error.root_cause().to_string(),
-                if lease_error {
-                    "injected lease error"
-                } else {
-                    "injected abort error"
-                },
-            );
-            assert_eq!(*repository.claims.lock().unwrap(), candidates[..1]);
-            assert_eq!(
-                store.aborts.lock().unwrap().len(),
-                usize::from(!lease_error)
-            );
-        }
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn stage_reconciliation_shares_one_thirty_second_deadline() {
-        let repository = FakeRepository {
-            leases: Mutex::new(VecDeque::from([LeaseCheck {
-                result: Ok(true),
-                advance: Duration::from_secs(31),
-            }])),
-            ..FakeRepository::default()
-        };
-        let store = FakeStore::default();
-        let candidates = stages();
-        let started = tokio::time::Instant::now();
-        let error =
-            reconcile_abandoned_stages(&repository, &store, async { Ok(candidates.clone()) })
-                .await
-                .unwrap_err();
-        assert_eq!(
-            error.to_string(),
-            "upload staging reconciliation exceeded its startup time budget",
-        );
-        assert_eq!(started.elapsed(), Duration::from_secs(31));
-        assert_eq!(*repository.claims.lock().unwrap(), candidates[..1]);
-        assert!(store.aborts.lock().unwrap().is_empty());
     }
 
     #[tokio::test]

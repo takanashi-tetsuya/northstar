@@ -5,7 +5,6 @@ use std::sync::Arc;
 use anyhow::Context;
 use northstar_config::{Config, RawConfig};
 use northstar_upload_application::safety::UploadSafetyGate;
-use northstar_upload_application::startup::{reconcile_abandoned_stages, UploadStartupRepository};
 use northstar_upload_application::store::{GuardedUploadStore, UploadStore};
 
 use crate::{LocalUploadStore, S3CleanupMode, S3UploadSettings, S3UploadStore};
@@ -71,19 +70,18 @@ fn namespace_id_from_raw(config: &RawConfig) -> anyhow::Result<[u8; 32]> {
     )
 }
 
-pub async fn start_upload_store<R: UploadStartupRepository>(
+pub async fn start_upload_store(
     config: &Config,
-    startup: &R,
     gate: &Arc<UploadSafetyGate>,
 ) -> anyhow::Result<Arc<dyn UploadStore>> {
     let upload_store: Arc<dyn UploadStore> = match config.upload_storage_backend.as_str() {
         "local" => {
-            let local = Arc::new(
-                LocalUploadStore::new(config.upload_dir.clone()).with_safety_gate(Arc::clone(gate)),
-            );
-            let guarded = Arc::new(GuardedUploadStore::new(local.clone(), Arc::clone(gate)));
-            reconcile_abandoned_stages(startup, guarded.as_ref(), local.staging_attempts()).await?;
-            guarded
+            let local =
+                LocalUploadStore::new(config.upload_dir.clone()).with_safety_gate(Arc::clone(gate));
+            // The files in the directory are not looked at here: there may be
+            // any number of them. The maintenance worker removes old stages.
+            local.ensure_private_root().await?;
+            Arc::new(GuardedUploadStore::new(Arc::new(local), Arc::clone(gate)))
         }
         "s3" => {
             let inner: Arc<dyn UploadStore> = Arc::new(

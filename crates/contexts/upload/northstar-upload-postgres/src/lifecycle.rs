@@ -128,9 +128,9 @@ pub async fn release_upload_claim(pool: &PgPool, id: Uuid, claim_token: Uuid) ->
     .await?)
 }
 
-/// Used by startup recovery before removing a well-formed staging file. This
-/// exact token check preserves a live writer owned by another process during a
-/// rolling restart while still allowing expired crash remnants to be cleaned.
+/// Used by the maintenance worker before removing a well-formed staging file.
+/// This exact token check preserves a live writer of this or another process
+/// while still allowing expired crash remnants to be cleaned.
 pub async fn upload_claim_is_live(pool: &PgPool, id: Uuid, claim_token: Uuid) -> Result<bool> {
     Ok(
         sqlx::query_scalar::<_, bool>("SELECT northstar_upload_claim_is_live($1,$2)")

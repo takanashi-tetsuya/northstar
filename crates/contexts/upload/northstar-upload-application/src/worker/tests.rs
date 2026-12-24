@@ -52,7 +52,7 @@ struct AuditStep {
     next_audit: Duration,
 }
 
-fn reconciliation(mismatch: bool) -> UploadCapacityReconciliation {
+pub(super) fn reconciliation(mismatch: bool) -> UploadCapacityReconciliation {
     UploadCapacityReconciliation {
         ledger_retained_files: 1,
         fact_retained_files: if mismatch { 2 } else { 1 },

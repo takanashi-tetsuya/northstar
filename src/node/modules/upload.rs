@@ -38,8 +38,8 @@ impl UploadModule {
             .expect("upload routes require an enabled or draining storage runtime")
     }
 
-    /// Opens the upload storage pool, proves the durable upload authority, reconciles the ledger
-    /// and staging files, and builds the store, the slot service and the HTTP admission.
+    /// Opens the upload storage pool, proves the durable upload authority, reconciles the ledger,
+    /// and builds the store, the slot service and the HTTP admission.
     pub(in crate::node) async fn start(config: &Config, pool: &PgPool) -> anyhow::Result<Self> {
         let upload_startup_phase =
             northstar_telemetry::logging::StartupPhase::begin("upload_storage_initialization");
@@ -97,8 +97,7 @@ impl UploadModule {
                 )
                 .await?;
                 let upload_authority_generation = authority.generation;
-                let upload_store =
-                    start_upload_store(config, &startup, &upload_safety_gate).await?;
+                let upload_store = start_upload_store(config, &upload_safety_gate).await?;
                 upload_startup_audits = authority.startup_audits;
                 (
                     upload_safety_gate,

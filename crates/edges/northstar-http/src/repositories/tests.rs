@@ -883,6 +883,7 @@ struct VersionedStore {
     calls: Arc<Mutex<Vec<UploadCall>>>,
     returned_version: &'static str,
     corrupt_bytes: bool,
+    room: u64,
     stalled_reader: Mutex<Option<StalledReader>>,
 }
 
@@ -920,6 +921,10 @@ mod object_store {
     impl UploadStore for VersionedStore {
         fn backend(&self) -> &'static str {
             "s3"
+        }
+
+        fn has_room_for<'a>(&'a self, size: u64) -> StoreFuture<'a, bool> {
+            Box::pin(async move { Ok(size <= self.room) })
         }
 
         fn get<'a>(
@@ -989,7 +994,7 @@ mod object_store {
 }
 
 #[tokio::test]
-async fn put_replay_reads_exact_object_version() {
+async fn put_checks_the_free_space_and_replay_reads_exact_object_version() {
     use axum::{
         body::Body,
         extract::{ConnectInfo, State},
@@ -1004,16 +1009,25 @@ async fn put_replay_reads_exact_object_version() {
     use sha2::{Digest, Sha256};
     use std::time::Duration;
 
-    for (label, returned_version, corrupt_bytes, expected_error) in [
-        ("committed version replay", "committed-version", false, None),
+    for (label, room, returned_version, corrupt_bytes, expected_error) in [
+        (
+            "committed version replay",
+            8,
+            "committed-version",
+            false,
+            None,
+        ),
+        ("no room", 7, "committed-version", false, None),
         (
             "different returned version",
+            8,
             "current-version",
             false,
             Some("committed upload object version is inconsistent"),
         ),
         (
             "stored digest mismatch",
+            8,
             "committed-version",
             true,
             Some("stored upload content does not match its committed digest"),
@@ -1043,6 +1057,7 @@ async fn put_replay_reads_exact_object_version() {
                     calls: calls.clone(),
                     returned_version,
                     corrupt_bytes,
+                    room,
                     stalled_reader: Mutex::new(None),
                 }),
                 gate.clone(),
@@ -1083,6 +1098,15 @@ async fn put_replay_reads_exact_object_version() {
             Body::from("original"),
         )
         .await;
+        if room < 8 {
+            assert!(
+                matches!(result, Err(crate::error::AppError::Unavailable(_))),
+                "{label}"
+            );
+            // The slot keeps all of its attempts.
+            assert!(calls.lock().unwrap().is_empty(), "{label}");
+            continue;
+        }
         let token_hash = northstar_auth_core::token_hash(&token);
         let mut expected = vec![
             UploadCall::Claim(id, token_hash.to_vec(), 90),
@@ -1277,6 +1301,7 @@ async fn download_keeps_streaming_permits_until_the_stalled_reader_deadline() {
             calls: calls.clone(),
             returned_version: "committed-version",
             corrupt_bytes: false,
+            room: 0,
             stalled_reader: Mutex::new(Some(StalledReader {
                 started: Some(started),
                 dropped: Some(dropped),

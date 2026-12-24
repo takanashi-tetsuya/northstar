@@ -3,7 +3,6 @@
 use anyhow::Result;
 use northstar_upload_application::startup::{UploadCapacityLimits, UploadStartupRepository};
 use sqlx::PgPool;
-use uuid::Uuid;
 
 pub struct PostgresUploadStartupRepository {
     pool: PgPool,
@@ -49,9 +48,5 @@ impl UploadStartupRepository for PostgresUploadStartupRepository {
         Ok(crate::reconcile_upload_capacity_ledger(&self.pool)
             .await?
             .mismatch_count())
-    }
-
-    async fn claim_is_live(&self, object_id: Uuid, claim_token: Uuid) -> Result<bool> {
-        crate::upload_claim_is_live(&self.pool, object_id, claim_token).await
     }
 }

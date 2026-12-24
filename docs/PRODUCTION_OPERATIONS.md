@@ -288,6 +288,38 @@ retain them on access-controlled WORM storage. See
 [DATA_LIFECYCLE.md](DATA_LIFECYCLE.md) before reducing policy values or handling
 a deletion blocked by a hold.
 
+### Upload directory and free disk space
+
+These rules concern `UPLOAD_STORAGE_BACKEND=local`. An object store has its own
+limits.
+
+The upload directory and the database often lie on one volume; the Compose
+deployment does this by default. PostgreSQL stops when that volume is full, so
+Northstar keeps a reserve free: 5 % of the volume, but not more than 1 GiB. It
+refuses an upload that would go below the reserve. A request for an upload slot
+then gets the temporary XMPP error `resource-constraint`, and a PUT for a slot
+that was given out earlier gets HTTP 503 and may be repeated later. Downloads,
+deletions and chat go on. The free space is read at most every three seconds.
+The log has one warning when uploads stop and one when they are accepted again.
+Uploads that already run are not cut off, so on a volume of less than 20 GiB
+many large uploads at the same moment can still use a part of the reserve.
+
+The reserve only limits uploads. Watch the volume with the monitoring of the
+host as well, because the database, its write-ahead log and other programs can
+fill it too. Where the free space cannot be read, on Windows or after an error,
+uploads are not limited by it; an error is logged.
+
+The start does not depend on the number of files in the upload directory. Files
+of interrupted uploads are removed in the background after the start; the log
+tells how many. Late or failed upload maintenance does not stop the server
+either. It is visible in the log, the metrics and the upload alerts.
+
+`UPLOAD_STORAGE_MAX_RETAINED_FILES` is 1,000,000 by default, but
+`UPLOAD_STORAGE_MAX_PENDING_JOBS` ends the admission much earlier: each kept
+file reserves one later removal there, and new uploads stop at 75 % of the
+value. With the highest possible value of 100,000 this is about 75,000 files.
+Users then get the same temporary error until older files expire.
+
 ## Durable anti-abuse state and calibration
 
 Actor windows, penalties, issue windows and one-use PoW challenges are durable
@@ -1187,8 +1219,8 @@ moderation, and PEP item activity. Runtime gauges additionally expose:
   failure is critical: preserve the PostgreSQL locator and immutable object
   evidence, stop promotion for the affected namespace and investigate before
   retrying or deleting anything. A nonzero dead-letter or persistent scrub
-  failure also degrades readiness and requires fenced reconciliation rather
-  than a blind queue reset;
+  failure requires fenced reconciliation rather than a blind queue reset. It
+  raises an alert but does not change readiness;
 - pending reports, appeals and invitations, including stricter appeal abuse
   decisions, so moderation queues and deliberately delayed work are visible;
 - Redis connection/maintenance failures and legacy cross-node payload use when

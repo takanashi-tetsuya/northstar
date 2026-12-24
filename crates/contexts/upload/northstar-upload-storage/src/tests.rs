@@ -1,7 +1,5 @@
-use super::{
-    push_startup_staging_attempt, LocalUploadStore, UploadAuthorityGeneration, UploadSafetyGate,
-    MAX_STARTUP_STAGING_ATTEMPTS,
-};
+use super::{LocalUploadStore, UploadAuthorityGeneration, UploadSafetyGate};
+use futures::TryStreamExt;
 use northstar_upload_application::store::{GuardedUploadStore, UploadStore};
 use sha2::Digest;
 use std::pin::Pin;
@@ -164,41 +162,80 @@ async fn dropping_an_unpromoted_exact_stage_removes_only_that_attempt() {
 }
 
 #[tokio::test]
-async fn startup_scan_and_cleanup_target_only_well_formed_abandoned_stages() {
+async fn stage_scan_and_cleanup_target_only_well_formed_abandoned_stages() {
     let root = test_root();
     tokio::fs::create_dir_all(&root).await.unwrap();
     let object = uuid::Uuid::new_v4();
     let attempt = uuid::Uuid::new_v4();
     let owned = root.join(format!("{object}.{attempt}.part"));
-    let operator_file = root.join("operator-data.part");
-    let malformed = root.join(format!("{object}.not-a-uuid.part"));
+    let others = [
+        "operator-data.part".to_owned(),
+        format!("{object}.not-a-uuid.part"),
+        format!("{object}.{attempt}.more.part"),
+        format!("{object}.{attempt}.object"),
+        object.to_string(),
+    ];
     tokio::fs::write(&owned, b"abandoned").await.unwrap();
-    tokio::fs::write(&operator_file, b"keep").await.unwrap();
-    tokio::fs::write(&malformed, b"keep").await.unwrap();
+    for name in &others {
+        tokio::fs::write(root.join(name), b"keep").await.unwrap();
+    }
+    let directory = format!("{attempt}.{object}.part");
+    tokio::fs::create_dir(root.join(&directory)).await.unwrap();
 
     let store = LocalUploadStore::new(root.clone());
     assert_eq!(
-        store.staging_attempts().await.unwrap(),
-        vec![(object, attempt)]
+        store.stages().try_collect::<Vec<_>>().await.unwrap(),
+        [(object, attempt)]
     );
     assert!(store
         .abort(&object.to_string(), &attempt.to_string(), None)
         .await
         .unwrap());
     assert!(!tokio::fs::try_exists(owned).await.unwrap());
-    assert!(tokio::fs::try_exists(operator_file).await.unwrap());
-    assert!(tokio::fs::try_exists(malformed).await.unwrap());
+    for name in others.iter().chain([&directory]) {
+        assert!(tokio::fs::try_exists(root.join(name)).await.unwrap());
+    }
 
     tokio::fs::remove_dir_all(root).await.unwrap();
 }
 
-#[test]
-fn startup_scan_rejects_stage_overflow_before_growing_the_result() {
-    let object = uuid::Uuid::new_v4();
-    let attempt = uuid::Uuid::new_v4();
-    let mut attempts = vec![(object, attempt); MAX_STARTUP_STAGING_ATTEMPTS];
-    assert!(push_startup_staging_attempt(&mut attempts, object, attempt).is_err());
-    assert_eq!(attempts.len(), MAX_STARTUP_STAGING_ATTEMPTS);
+/// Committed files share the directory with the stages, and a server keeps
+/// them for a month. The numbers are above every limit that the scan once had.
+#[tokio::test]
+async fn stage_scan_has_no_limit_for_committed_files_or_stages() {
+    const COMMITTED: usize = 20_000;
+    const STAGES: usize = 5_000;
+    let root = test_root();
+    std::fs::create_dir_all(&root).unwrap();
+    let mut expected = std::collections::HashSet::new();
+    for index in 0..COMMITTED {
+        let object = uuid::Uuid::new_v4();
+        std::fs::File::create(root.join(object.to_string())).unwrap();
+        if index < STAGES {
+            let attempt = uuid::Uuid::new_v4();
+            std::fs::File::create(root.join(format!("{object}.{attempt}.part"))).unwrap();
+            expected.insert((object, attempt));
+        }
+    }
+
+    let gate = UploadSafetyGate::new();
+    gate.establish(UploadAuthorityGeneration::new(17, 23), false);
+    let store = GuardedUploadStore::new(
+        Arc::new(LocalUploadStore::new(root.clone())),
+        Arc::clone(&gate),
+    );
+    let started = std::time::Instant::now();
+    let found: Vec<_> = store.stages().try_collect().await.unwrap();
+    println!("scan of {COMMITTED} files: {:?}", started.elapsed());
+    assert_eq!(found.len(), STAGES);
+    assert_eq!(
+        found.into_iter().collect::<std::collections::HashSet<_>>(),
+        expected
+    );
+
+    gate.mark_ledger_mismatch("injected mismatch");
+    assert!(store.stages().try_collect::<Vec<_>>().await.is_err());
+    std::fs::remove_dir_all(root).unwrap();
 }
 
 #[tokio::test]

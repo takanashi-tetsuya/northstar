@@ -535,7 +535,7 @@ fn upload_capability_lock_scope_matches_cleanup_debt_invariant() {
     for (name, next, capability) in [
         (
             "release_upload_claim",
-            "/// Used by startup recovery",
+            "/// Used by the maintenance worker",
             "northstar_upload_release_claim",
         ),
         (

@@ -85,10 +85,10 @@ manifest rows per pass (therefore at most twice `UPLOAD_MAX_BYTES` of scrub
 input per pass) and re-verifies the exact version, full size and SHA-256
 without listing the bucket. Twenty-four hours is the next-due target, not a
 claim that the defaults can scrub one million maximum-sized objects per day.
-Due depth is counted with a capped indexed query and an oldest-overdue item
-beyond 24 hours degrades readiness. Successful rows are scheduled 24 hours later;
-failed rows remain committed but make worker health fail closed for operator
-investigation. GET validates the exact version and size but deliberately does
+Due depth is counted with a capped indexed query; an oldest-overdue item
+beyond 24 hours is logged and raises an alert, and the server goes on.
+Successful rows are scheduled 24 hours later; failed rows remain committed and
+stay visible in the metrics for operator investigation. GET validates the exact version and size but deliberately does
 not hash the whole object on every download.
 
 ## Fencing, retries and crash behavior
@@ -137,19 +137,27 @@ claim and `northstar_upload_record_stage` re-verifies them, so those locator
 columns carry no authority.
 
 The worker scans bounded PostgreSQL queues (`LIMIT 4` per queue claim and a
-bounded expired-row batch). It never lists an S3 bucket. Local startup retains
-one bounded, canonical `.part` name scan solely to upgrade/recover legacy local
-stages. The worker is registered as a security-critical continuous worker.
-Transient provider failures remain inside its bounded retry loop and degrade
-readiness, but a stopped worker or expired heartbeat triggers supervised
-service shutdown because proven namespace-authority drift can cause
-wrong-prefix deletion. Transient database/provider errors do not stop it: they
-are retried and degrade readiness. Its liveness silence budget is 600 seconds,
-longer than a bounded scrub batch containing 180-second storage operations. Retries are finite;
-exhausted rows are dead-lettered for operator
-repair rather than retried forever. Dead letters, an oldest pending age over
-the SLO, or a full persistent queue keep readiness degraded even while
-exponential backoff means no row is presently due.
+bounded expired-row batch). It never lists an S3 bucket.
+
+With the local back end the worker also goes once through the upload directory
+after every start. It looks for canonical `.part` names that a crash or an
+earlier version left, asks PostgreSQL about each one, and removes it unless an
+upload still owns it. This runs beside the other work and one file at a time:
+the number of files in the directory has no limit and does not delay the start.
+A committed object never has a `.part` name.
+
+The worker is registered as a security-critical continuous worker. A stopped
+worker, an expired heartbeat, a proven change of the namespace or capacity
+authority, or three passes in a row that cannot prove this authority trigger
+supervised service shutdown, because namespace-authority drift can cause
+wrong-prefix deletion. Everything else is work that is late: provider failures,
+dead letters, an oldest pending age over the SLO, overdue scrubs or a full
+persistent queue. It is logged, counted and covered by alerts, but neither
+stops the server nor takes away its readiness, since chat does not depend on it
+and a new process would find the same work. The liveness silence budget is 600
+seconds, longer than a bounded scrub batch containing 180-second storage
+operations. Retries are finite; exhausted rows are dead-lettered for operator
+repair rather than retried forever.
 
 Migration 0091 maintains an O(1), trigger-protected physical capacity ledger
 covering slot rows, orphaned cleanup projections, bytes, both durable queue
@@ -185,7 +193,7 @@ bounded pass rather than creating untracked work. Per-account quotas include
 expired/deleting rows until physical reconciliation: their bytes and cleanup
 debt are real until the worker confirms removal, so a deleted file returns its
 quota only after its storage cleanup completes. Due cleanup debt and its
-oldest age are queried through bounded indexed windows and affect readiness.
+oldest age are queried through bounded indexed windows and raise alerts.
 During migration, legacy cleanup rows obtain `expected_size` from their
 matching slot. If any orphan has no recoverable size, migration fails with an
 operator-repair error; it never records unknown historical debt as zero.
@@ -206,7 +214,7 @@ PUT window.
 A legacy migration is allowed to discover more obligations than either the
 requested deployment limit or the absolute disaster ceiling. Binding the
 policy never silently raises either authority: PostgreSQL persists
-`legacy_overcommit_draining`, readiness stays degraded, alerts fire, and all
+`legacy_overcommit_draining`, alerts fire, and all
 fresh admission/non-converting queue work remains blocked. An existing debt
 may still convert atomically to pending because that operation leaves
 `pending + debt` unchanged. Exact confirmed deletion then reduces the total
@@ -231,8 +239,8 @@ end-to-end encrypted blobs with their own retention, so a deployment that must
 preserve them under a hold needs provider retention for that namespace.
 Provider Object Lock, retention and
 backup policies must be aligned with the application's legal policy; a
-provider-enforced retention error keeps the cleanup row pending and readiness
-observable rather than pretending deletion completed.
+provider-enforced retention error keeps the cleanup row pending and visible in
+the metrics rather than pretending deletion completed.
 
 S3 versioning deserves special treatment. `object_store` 0.14.1 can read an
 exact S3 version but its generic delete API can create a current-key delete
@@ -419,8 +427,9 @@ check succeeds. Never grant this function to the ordinary runtime role.
 
 ## Observability and release gates
 
-Alert on the common worker-registry readiness signal and on all of the
-following conditions once the corresponding Prometheus series are enabled:
+A backlog or a provider failure does not change readiness, so alert on the
+common worker-registry readiness signal and also on all of the following
+conditions once the corresponding Prometheus series are enabled:
 
 - storage reconciliation or credential-refresh failures;
 - any nonzero dead-letter or persistent manifest-scrub-failure gauge;

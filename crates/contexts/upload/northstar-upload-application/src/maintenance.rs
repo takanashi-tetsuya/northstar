@@ -196,6 +196,13 @@ pub trait UploadMaintenanceRepository: Send + Sync {
     fn reconcile_upload_capacity_ledger(
         &self,
     ) -> impl std::future::Future<Output = Result<UploadCapacityReconciliation>> + Send;
+    /// Whether this attempt still owns its staged bytes: its lease is running
+    /// or its promotion is recorded.
+    fn upload_claim_is_live(
+        &self,
+        object_id: Uuid,
+        claim_token: Uuid,
+    ) -> impl std::future::Future<Output = Result<bool>> + Send;
     fn cleanup_expired_upload_slots(
         &self,
     ) -> impl std::future::Future<Output = Result<Vec<Uuid>>> + Send;

@@ -5,7 +5,9 @@
 use std::{future::Future, pin::Pin, sync::Arc, task::Poll};
 
 use anyhow::Result;
+use futures::{Stream, StreamExt};
 use tokio::io::AsyncRead;
+use uuid::Uuid;
 
 use crate::safety::{UploadIoPermit, UploadSafetyError, UploadSafetyGate};
 use crate::{UploadAuthorityGeneration, UploadIoClass};
@@ -29,6 +31,9 @@ pub fn is_upload_safety_error(error: &anyhow::Error) -> bool {
 }
 
 pub type StoreFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T>> + Send + 'a>>;
+
+/// Object and attempt of each stage in a store, read while the caller goes on.
+pub type StageStream<'a> = Pin<Box<dyn Stream<Item = Result<(Uuid, Uuid)>> + Send + 'a>>;
 
 /// Removes a staged object that was never durably recorded. A store gives each stage that owns bytes its
 /// own cleanup, and `StagedUpload` runs it when it is dropped.
@@ -166,6 +171,18 @@ pub struct StoredUploadReader {
 pub trait UploadStore: Send + Sync {
     fn backend(&self) -> &'static str;
 
+    /// Whether a new object of `size` bytes leaves the free space that the
+    /// volume of this store has to keep. An object store has no such volume.
+    fn has_room_for<'a>(&'a self, _size: u64) -> StoreFuture<'a, bool> {
+        Box::pin(async { Ok(true) })
+    }
+
+    /// The stages that lie in this store, whoever owns them. A store whose
+    /// stages are all recorded in PostgreSQL names none.
+    fn stages<'a>(&'a self) -> StageStream<'a> {
+        Box::pin(futures::stream::empty())
+    }
+
     fn put<'a>(
         &'a self,
         key: &'a str,
@@ -284,6 +301,23 @@ impl AsyncRead for GuardedUploadReader {
 impl UploadStore for GuardedUploadStore {
     fn backend(&self) -> &'static str {
         self.inner.backend()
+    }
+
+    fn has_room_for<'a>(&'a self, size: u64) -> StoreFuture<'a, bool> {
+        self.inner.has_room_for(size)
+    }
+
+    fn stages<'a>(&'a self) -> StageStream<'a> {
+        let permit = match self.gate.permit(UploadIoClass::Recovery) {
+            Ok(permit) => permit,
+            Err(error) => {
+                return Box::pin(futures::stream::once(async move { Err(error.into()) }));
+            }
+        };
+        Box::pin(self.inner.stages().map(move |stage| {
+            permit.ensure_current()?;
+            stage
+        }))
     }
 
     fn put<'a>(
@@ -417,3 +451,6 @@ impl UploadStore for GuardedUploadStore {
         Box::pin(Self::run(permit, operation))
     }
 }
+
+#[cfg(test)]
+pub(crate) mod fake;

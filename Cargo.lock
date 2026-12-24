@@ -3255,6 +3255,7 @@ dependencies = [
  "axum",
  "bytes",
  "futures",
+ "libc",
  "northstar-config",
  "northstar-security",
  "northstar-upload-application",

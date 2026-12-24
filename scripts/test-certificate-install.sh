@@ -64,7 +64,7 @@ install_certificate "$work_dir/first.crt" "$work_dir/first.key" "$work_dir/root.
 installed first
 [[ "$(stat -c '%u:%g:%a' "$project/certs/private.key")" == 10001:10001:400 ]]
 [[ "$(stat -c '%u:%g:%a' "$project/certs/server.crt")" == 0:0:644 ]]
-! grep -Fq kill "$DOCKER_CALLS"
+! grep -Fq HUP "$DOCKER_CALLS"
 
 # A renewal keeps the files that the container has mounted, and signals it.
 export RUNNING=1
@@ -75,7 +75,8 @@ install_certificate "$work_dir/live/fullchain.pem" "$work_dir/live/privkey.pem" 
 installed second
 [[ "$(stat -c '%i' "$project/certs/private.key" "$project/certs/server.crt")" == "$identity" ]]
 [[ "$(stat -c '%u:%g:%a' "$project/certs/private.key")" == 10001:10001:400 ]]
-grep -Fxq "$project: compose kill --signal HUP xmpp" "$DOCKER_CALLS"
+grep -Fxq "$project: compose exec -T xmpp sh -c kill -HUP 1" "$DOCKER_CALLS"
+! grep -Fq "compose kill" "$DOCKER_CALLS"
 
 # A refused certificate changes nothing and signals nobody.
 : >"$DOCKER_CALLS"

@@ -67,6 +67,8 @@ chmod 0644 "$certificate"
 echo "installed the certificate for $domain"
 
 if [ -n "$(docker compose ps --quiet --status running xmpp)" ]; then
-    docker compose kill --signal HUP xmpp
+    # Not "docker compose kill": Docker takes any signal it sends itself for a
+    # manual stop and would not start the server again after a reboot.
+    docker compose exec -T xmpp sh -c 'kill -HUP 1' </dev/null
     echo "asked the running server to load it"
 fi

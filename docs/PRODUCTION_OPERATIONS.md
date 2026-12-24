@@ -182,9 +182,10 @@ accepted only for loopback development. This policy limits cross-site
 WebSocket hijacking and browser-assisted login abuse even though the endpoint
 does not use a cookie-authenticated XMPP session.
 Both WebSocket frames and reassembled messages are capped at 1 MiB.
-Native C2S TCP and WebSocket streams advertise and enforce XEP-0478's 1 MiB
-first-level XML limit plus a 15-second pre-authentication and five-minute
-post-authentication byte-idle window, set by
+Native C2S TCP and WebSocket streams advertise and enforce XEP-0478's
+first-level XML limit, 64 KiB before and 1 MiB after authentication, plus a
+15-second pre-authentication and five-minute post-authentication byte-idle
+window, set by
 `C2S_NEGOTIATION_IDLE_TIMEOUT_SECONDS` and `C2S_IDLE_TIMEOUT_SECONDS`. Only
 bytes received from the peer refresh that window; local delivery and timer work
 do not. A stream that asked for the registration form is given up to 300 seconds
@@ -1062,8 +1063,11 @@ Then replace the configured regular files with same-filesystem renames and send
 `SIGHUP` to the server process, or call the authenticated
 `POST /api/v1/admin/tls/reload` endpoint. The files of a container that mounts
 them one by one must be overwritten in place: after a rename the container still
-sees the old file. The server logs `loaded the TLS certificate again after
-SIGHUP`, or the reason why it kept the previous one. Concurrent reloads are serialized. A read race, mismatch, or validation failure increments
+sees the old file. In a container send the signal with
+`docker compose exec -T xmpp sh -c 'kill -HUP 1'`: after `docker kill` or
+`docker compose kill`, whatever the signal, Docker treats the container as
+stopped by hand and does not start it again after a reboot. The server logs
+`loaded the TLS certificate again after SIGHUP`, or the reason why it kept the previous one. Concurrent reloads are serialized. A read race, mismatch, or validation failure increments
 `xmpp_tls_reload_failures_total` and leaves the complete previous in-memory
 identity active. Monitor `xmpp_tls_certificate_seconds_until_expiry`; the
 included alert fires at 14 days. Existing connections keep the cryptographic

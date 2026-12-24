@@ -137,7 +137,7 @@ impl HttpRepositories for Repositories {
         northstar_auth_postgres::api_session_repository::PostgresApiSessionRepository;
     type Challenges = Unused;
     type Governance = Unused;
-    type HttpLogin = Unused;
+    type HttpLogin = Logins;
     type InvitationAdmin = Unused;
     type MetricsSnapshot = Unused;
     type OmemoRecovery =
@@ -194,9 +194,20 @@ impl operations::admin_dispatch::AdminDispatchRepository for Unused {
     }
 }
 
-impl auth::http_login::HttpLoginRepository for Unused {
+/// Refuses every login and records the actors it was charged to.
+#[derive(Clone, Default)]
+struct Logins(Arc<Mutex<Vec<Vec<String>>>>);
+
+impl auth::http_login::HttpLoginRepository for Logins {
+    async fn login(
+        &self,
+        request: auth::http_login::HttpLoginRequest<'_>,
+    ) -> anyhow::Result<auth::http_login::HttpLoginOutcome> {
+        self.0.lock().unwrap().push(request.actors.to_vec());
+        Ok(auth::http_login::HttpLoginOutcome::Unauthorized)
+    }
+
     unused_methods! {
-        async fn login(&self, request: auth::http_login::HttpLoginRequest<'_>) -> anyhow::Result<auth::http_login::HttpLoginOutcome>;
         async fn record_invalid_login(&self, actors: &[String]) -> anyhow::Result<()>;
     }
 }
@@ -432,6 +443,44 @@ fn api_json<T>(value: T) -> crate::ApiJson<T> {
         request_fingerprint: [19; 32],
         idempotency_key: "registration-fixture-key".into(),
     }
+}
+
+/// The administration page offers no proof of work, so an administrator there
+/// does not answer for what strangers do to the account on public listeners.
+#[tokio::test]
+async fn a_login_on_the_private_listener_answers_only_for_its_address() {
+    use axum::extract::{ConnectInfo, State};
+
+    let repository = Logins::default();
+    let public = crate::contexts::HttpLoginEndpointContext::<Repositories> {
+        service: auth::http_login::HttpLoginService::new(repository.clone()),
+        trusted_proxies: vec![],
+        counters: crate::contexts::http_login_endpoint::HttpLoginEndpointCounters {
+            rate_limited: Arc::default(),
+            backend_failures: Arc::default(),
+        },
+        private_listener: false,
+    };
+    for context in [public.clone(), public.on_private_listener()] {
+        let refused = crate::login::<Repositories>(
+            State(context),
+            ConnectInfo("192.0.2.10:4321".parse().unwrap()),
+            axum::http::HeaderMap::new(),
+            api_json(crate::Credentials {
+                username: "admin".into(),
+                password: "fixture-password-123!".into(),
+                pow: None,
+            }),
+        )
+        .await;
+        assert!(matches!(refused, Err(crate::AppError::Unauthorized)));
+    }
+    let all = auth::abuse_identity::login_actors("192.0.2.10".parse().unwrap(), "admin").all();
+    assert_eq!(
+        *repository.0.lock().unwrap(),
+        [all.clone(), all[..2].to_vec()]
+    );
+    assert!(all[2].starts_with("login-account:"));
 }
 
 #[tokio::test]

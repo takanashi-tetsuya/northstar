@@ -679,15 +679,15 @@ async fn postgres_challenges_are_one_use_restart_safe_and_deidentified() {
     .unwrap();
     assert_eq!(after_limit, vec![30, 30]);
 
-    // A cleanup pass is bounded to 1000 rows; a second pass drains the
-    // remainder. This keeps maintenance latency bounded under attack.
+    // One deletion is bounded to 1000 rows, and a cleanup pass repeats it
+    // until the backlog is gone.
     let cleanup_prefix = format!("cleanup-{marker}-");
     sqlx::query(
         "INSERT INTO abuse_actor_states (state_key,last_activity,blocked_until)
          SELECT $1 || value::text,
                 clock_timestamp() - INTERVAL '10 days',
                 clock_timestamp() - INTERVAL '10 days'
-         FROM generate_series(1,1001) AS value",
+         FROM generate_series(1,3500) AS value",
     )
     .bind(&cleanup_prefix)
     .execute(&pool)
@@ -700,8 +700,7 @@ async fn postgres_challenges_are_one_use_restart_safe_and_deidentified() {
             .fetch_one(&pool)
             .await
             .unwrap();
-    assert_eq!(remaining, 1);
-    rotated.cleanup_challenges().await.unwrap();
+    assert_eq!(remaining, 0);
 
     for key in actor_state_keys(AbuseAction::Report, &actors, restarted.actor_key_secret()) {
         sqlx::query("DELETE FROM abuse_actor_states WHERE state_key=$1")
@@ -2156,5 +2155,134 @@ async fn postgres_large_messages_use_more_of_the_budget() {
         MessageAdmissionStart::Proceed { .. }
     ));
     assert_eq!(events(format!("user:{neighbour}")).await, 1);
+    pool.close().await;
+}
+
+/// Asking whether a login may proceed stores nothing, however many accounts a stranger names. Only a failure stores
+/// the actors it is charged to, and failures that arrive in several processes at once are all counted.
+#[tokio::test]
+#[ignore = "requires an isolated TEST_DATABASE_URL PostgreSQL database"]
+async fn postgres_actor_states_are_stored_when_something_is_charged() {
+    use northstar_abuse_policy::message_admission::is_abuse_state_busy;
+
+    let database_url = std::env::var("TEST_DATABASE_URL").expect("TEST_DATABASE_URL");
+    let pool = PgPool::connect(&database_url).await.unwrap();
+    crate::support::migrate(&pool).await.unwrap();
+    let secret = b"test-only-login-abuse-state-key-32-bytes";
+    let guard = || {
+        Arc::new(persistent_guard(
+            test_config(),
+            pool.clone(),
+            Some(secret),
+            None,
+        ))
+    };
+    let run = Uuid::new_v4().simple().to_string();
+    let states = |actors: Vec<String>| {
+        let keys = guard().persistent_actor_state_keys(AbuseAction::Login, &actors);
+        let pool = pool.clone();
+        async move {
+            sqlx::query_as::<_, (i64, i64)>(
+                "SELECT cardinality(event_times)::int8, sequence FROM abuse_actor_states
+                  WHERE state_key = ANY($1)",
+            )
+            .bind(keys)
+            .fetch_all(&pool)
+            .await
+            .unwrap()
+        }
+    };
+
+    let stranger = guard();
+    for account in 0..20 {
+        let actors = LoginActors::new(&run, &format!("{run}-{account}")).all();
+        let admitted = stranger
+            .advance_requirement(AbuseAction::Login, &actors)
+            .await
+            .unwrap();
+        assert!(!admitted.is_pending());
+        assert_eq!(states(actors).await, []);
+    }
+
+    // Each task has a guard of its own, as another process has, so only the database keeps their first charges apart.
+    let actors = LoginActors::new(&run, &run).all();
+    let mut failures = tokio::task::JoinSet::new();
+    for _ in 0..8 {
+        let guard = guard();
+        let actors = actors.clone();
+        failures.spawn(async move {
+            loop {
+                match guard.record_failure(AbuseAction::Login, &actors).await {
+                    Ok(requirement) => break requirement.is_pending(),
+                    Err(error) => assert!(is_abuse_state_busy(&error), "{error:?}"),
+                }
+                tokio::time::sleep(Duration::from_millis(2)).await;
+            }
+        });
+    }
+    let refused = failures.join_all().await;
+    assert_eq!(refused.iter().filter(|pending| !**pending).count(), 5);
+    assert_eq!(states(actors).await, [(5, 5); 3]);
+    pool.close().await;
+}
+
+/// A stranger who sends requests without a solved proof of work, or with an invented one, pays with the budget of their
+/// own address. The account itself is charged only for a password that was wrong.
+#[tokio::test]
+#[ignore = "requires an isolated TEST_DATABASE_URL PostgreSQL database"]
+async fn postgres_requests_without_a_checked_password_do_not_press_the_account() {
+    let database_url = std::env::var("TEST_DATABASE_URL").expect("TEST_DATABASE_URL");
+    let pool = PgPool::connect(&database_url).await.unwrap();
+    crate::support::migrate(&pool).await.unwrap();
+    let guard = persistent_guard(
+        test_config(),
+        pool.clone(),
+        Some(b"test-only-login-abuse-state-key-32-bytes"),
+        None,
+    );
+    let account = Uuid::new_v4().simple().to_string();
+    let run = Uuid::new_v4().simple().to_string();
+    let stranger = LoginActors::new(&format!("{run}-stranger"), &account);
+    let path = "/api/v1/passkeys/login/start";
+    let intent = PowIntent::http_json(
+        AbuseAction::Login,
+        path,
+        &serde_json::json!({"username": account}),
+    );
+    for attempt in 0..80 {
+        let invented = PowProof {
+            challenge_id: Uuid::new_v4(),
+            nonce: "1".to_owned(),
+        };
+        let _ = guard
+            .verify_or_allow_v2(
+                AbuseAction::Login,
+                "login:stranger",
+                &stranger.all(),
+                (attempt % 2 == 0).then_some(&invented),
+                &intent,
+            )
+            .await
+            .unwrap();
+    }
+    let requirement = |actors: Vec<String>| {
+        let guard = &guard;
+        async move {
+            guard
+                .advance_requirement(AbuseAction::Login, &actors)
+                .await
+                .unwrap()
+        }
+    };
+    assert!(requirement(stranger.primary()).await.is_pending());
+    let new_device = LoginActors::new(&format!("{run}-new-device"), &account);
+    assert!(!requirement(new_device.all()).await.is_pending());
+    let charged: Vec<String> =
+        sqlx::query_scalar("SELECT state_key FROM abuse_actor_states WHERE state_key = ANY($1)")
+            .bind(guard.persistent_actor_state_keys(AbuseAction::Login, &stranger.all()[2..]))
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(charged, Vec::<String>::new());
     pool.close().await;
 }

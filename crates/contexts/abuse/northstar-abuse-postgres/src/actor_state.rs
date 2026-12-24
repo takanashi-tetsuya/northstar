@@ -18,11 +18,11 @@ pub(crate) async fn lock_db_states(
     keys.sort();
     keys.dedup();
 
-    // Migration 0218: the capability try-locks every key's advisory gate (a
-    // hot account or NAT address is busy, not a reason to wait), creates
-    // first-use rows, and locks them with NOWAIT, recreating one that the
-    // bounded cleanup removed in between. Both kinds of contention surface
-    // as SQLSTATE 55P03, a retryable busy outcome.
+    // The capability try-locks every key's advisory gate (a hot account or
+    // NAT address is busy, not a reason to wait) and locks the stored rows
+    // with NOWAIT. A key without a row comes back as an empty state; the gate
+    // keeps every other transaction from storing one meanwhile. Both kinds of
+    // contention surface as SQLSTATE 55P03, a retryable busy outcome.
     let rows = sqlx::query(
         "SELECT state_key, event_times, penalty_level, last_activity, blocked_until, sequence
          FROM northstar_abuse_actor_states_lock($1, $2)",
@@ -96,8 +96,9 @@ pub(crate) async fn persist_db_states(
         .iter()
         .map(|state| state.sequence)
         .collect::<Vec<_>>();
-    // Migration 0218 writes only keys whose gate this transaction holds,
-    // never winds a sequence back, and bounds every field.
+    // The capability writes only keys whose gate this transaction holds,
+    // never winds a sequence back, and bounds every field. It stores a state
+    // without a row only if something was charged to it.
     let persisted: Option<bool> =
         sqlx::query_scalar("SELECT northstar_abuse_actor_states_persist($1,$2,$3,$4,$5,$6,$7)")
             .bind(&keys)

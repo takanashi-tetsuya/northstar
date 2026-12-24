@@ -152,6 +152,7 @@ MIGRATIONS = {
     "0255": ROOT / "migrations/0255_admin_password_reset.sql",
     "0256": ROOT / "migrations/0256_own_password_change.sql",
     "0257": ROOT / "migrations/0257_abandoned_session_leases.sql",
+    "0260": ROOT / "migrations/0260_abuse_actor_states_on_charge.sql",
     "0189": ROOT / "migrations/0189_admin_service_message_claim_purge_index.sql",
 }
 
@@ -177,6 +178,12 @@ RESECURED_BY_MIGRATION = {
         "northstar_mix_participant_require(uuid,uuid,text)",
         "northstar_pep_subscriber_require(text,uuid,text)",
         "northstar_pep_subscription_actor_require(uuid,text,text)",
+    },
+    # Migration 0260 re-pins the two 0218 actor state capabilities, which now
+    # store a row only for a charged state.
+    "0260": {
+        "northstar_abuse_actor_states_lock(text[],timestamptz)",
+        "northstar_abuse_actor_states_persist(text[],timestamptz[],int4[],int4[],timestamptz[],timestamptz[],int8[])",
     },
     "0127": {
         "northstar_sm_claim(bytea,uuid,inet,uuid,text,bool,uuid,int8)",

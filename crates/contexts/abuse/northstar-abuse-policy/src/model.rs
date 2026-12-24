@@ -80,6 +80,7 @@ impl std::fmt::Display for AbuseAction {
 pub struct SharedSignal {
     events_per_count: usize,
     max_count: usize,
+    wrong_credentials_only: bool,
 }
 
 impl SharedSignal {
@@ -87,17 +88,21 @@ impl SharedSignal {
     pub const ADDRESS: Self = Self {
         events_per_count: 20,
         max_count: usize::MAX,
+        wrong_credentials_only: false,
     };
     /// A source address of failed logins: 20 failures in one window, over all accounts, use the burst up.
     pub const LOGIN_ADDRESS: Self = Self {
         events_per_count: 4,
         max_count: usize::MAX,
+        wrong_credentials_only: false,
     };
     /// The target account of failed logins: 50 failures in one window, over all sources, use the burst up. The
-    /// count stops below the first step that waits.
+    /// count stops below the first step that waits. Only wrong credentials count: an attempt that is refused before
+    /// its credential is checked costs a stranger nothing, and one address could press the account with those alone.
     pub const LOGIN_ACCOUNT: Self = Self {
         events_per_count: 10,
         max_count: LOGIN_FREE_BURST + 2,
+        wrong_credentials_only: true,
     };
 
     pub const fn count(self, events: usize) -> usize {
@@ -106,6 +111,31 @@ impl SharedSignal {
             self.max_count
         } else {
             count
+        }
+    }
+
+    /// Whether `charge` counts for this signal.
+    pub const fn counts(self, charge: AbuseCharge) -> bool {
+        !self.wrong_credentials_only || matches!(charge, AbuseCharge::Failure)
+    }
+}
+
+/// What an actor is charged for.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AbuseCharge {
+    /// An attempt, before the operation it asks for has run: it was admitted, or its proof of work was missing or
+    /// invalid. A large message uses several units of the allowance of its sender.
+    Attempt { units: usize },
+    /// An operation that ran and failed, such as a login whose credential was wrong.
+    Failure,
+}
+
+impl AbuseCharge {
+    /// How many events the charge is.
+    pub const fn units(self) -> usize {
+        match self {
+            Self::Attempt { units } => units,
+            Self::Failure => 1,
         }
     }
 }
@@ -175,6 +205,21 @@ impl LoginActors {
     pub fn known_mark(&self) -> Option<&str> {
         self.target.as_ref().map(|target| target.known.as_str())
     }
+}
+
+/// The login `actors` without the target account, for a login that neither feeds the shared signal of the account nor
+/// answers for it.
+pub fn without_login_account(actors: &[String]) -> Vec<String> {
+    actors
+        .iter()
+        .filter(|actor| {
+            !matches!(
+                ActorDimension::parse(actor),
+                ActorDimension::LoginAccount(_)
+            )
+        })
+        .cloned()
+        .collect()
 }
 
 /// Strongly-typed actor dimension representing pseudonymized identity components.
@@ -846,6 +891,32 @@ mod tests {
         assert_eq!(unnamed.all(), ["ip:198.51.100.1"]);
         assert_eq!(unnamed.primary(), unnamed.all());
         assert_eq!(unnamed.known_mark(), None);
+    }
+
+    #[test]
+    fn a_login_without_its_account_keeps_the_address_and_the_pair() {
+        let actors = without_login_account(&LoginActors::new("198.51.100.1", "digest").all());
+        assert_eq!(
+            actors,
+            ["ip:198.51.100.1", "login-source:198.51.100.1:digest"]
+        );
+        // The address stays a shared signal next to the pair.
+        assert_eq!(
+            ActorDimension::parse(&actors[0]).shared_signal(AbuseAction::Login, actors.len()),
+            Some(SharedSignal::LOGIN_ADDRESS)
+        );
+    }
+
+    #[test]
+    fn only_wrong_credentials_count_for_the_account() {
+        for (signal, attempts) in [
+            (SharedSignal::ADDRESS, true),
+            (SharedSignal::LOGIN_ADDRESS, true),
+            (SharedSignal::LOGIN_ACCOUNT, false),
+        ] {
+            assert_eq!(signal.counts(AbuseCharge::Attempt { units: 1 }), attempts, "{signal:?}");
+            assert!(signal.counts(AbuseCharge::Failure), "{signal:?}");
+        }
     }
 
     #[test]

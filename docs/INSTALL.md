@@ -94,10 +94,12 @@ firewall on the host. Docker opens it for its own ports, but not port 80 for
 the certificate in step 4, because certbot answers there itself. Allow port 80
 in that firewall as well.
 
-Publish an AAAA record only if Docker forwards IPv6 to the containers with the
-original address. By default Docker accepts IPv6 on the host and hands it on
-from one internal address. All IPv6 users would then share the limits for one
-address.
+Leave out the AAAA record: the public ports are published on IPv4 only.
+Without IPv6 inside its networks, Docker would hand all IPv6 connections on
+from one internal address, and all IPv6 users would share the limits for one
+address. If you have configured IPv6 for Docker so that the containers see the
+original address, set `PUBLIC_BIND_ADDRESS=` (empty) in `.env` and publish the
+AAAA record.
 
 ### 2. Source and settings
 
@@ -258,8 +260,10 @@ openssl s_client -connect chat.example.org:5223 -servername chat.example.org \
 ### Repeated wrong passwords
 
 After five wrong passwords within a minute, an address has to wait before it can
-try the same account again. A stranger cannot lock you out: your own address
-and your signed-in applications are counted separately. Every refused sign-in
+try the same account again. The Web client solves a small calculation instead.
+A single stranger cannot lock you out. Many addresses together can make a new
+device wait and the Web client calculate, but not an XMPP application on an
+address that you used in the last 30 days. Every refused sign-in
 is a log line with the address; [production
 operations](https://github.com/takanashi-tetsuya/northstar/blob/v0.3.0/docs/PRODUCTION_OPERATIONS.md#login-limits-and-the-login-log) shows how
 fail2ban can use it.

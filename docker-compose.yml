@@ -303,11 +303,14 @@ services:
       RUST_LOG: ${RUST_LOG:-info}
       ENABLE_XMPP_SERVICE_CONTROL: ${ENABLE_XMPP_SERVICE_CONTROL:-false}
       ADMIN_IDLE_SECONDS: ${ADMIN_IDLE_SECONDS:-900}
+    # IPv4 only by default: without IPv6 inside the containers, Docker hands
+    # every IPv6 connection on from one internal address, and all those
+    # clients would share the limits of one address. See .env.example.
     ports:
-      - "5222:5222"
-      - "5223:5223"
-      - "5269:5269"
-      - "5270:5270"
+      - "${PUBLIC_BIND_ADDRESS-0.0.0.0}:5222:5222"
+      - "${PUBLIC_BIND_ADDRESS-0.0.0.0}:5223:5223"
+      - "${PUBLIC_BIND_ADDRESS-0.0.0.0}:5269:5269"
+      - "${PUBLIC_BIND_ADDRESS-0.0.0.0}:5270:5270"
       - "127.0.0.1:8080:8080"
     volumes:
       - type: bind
@@ -366,8 +369,8 @@ services:
     environment:
       XMPP_DOMAIN: ${XMPP_DOMAIN:-localhost}
     ports:
-      - "80:80"
-      - "443:443"
+      - "${PUBLIC_BIND_ADDRESS-0.0.0.0}:80:80"
+      - "${PUBLIC_BIND_ADDRESS-0.0.0.0}:443:443"
       - "127.0.0.1:8081:8081"
     volumes:
       - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro

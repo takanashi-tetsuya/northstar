@@ -366,7 +366,7 @@ impl AbuseGuard {
         let now = Instant::now();
         let current = self.requirement(action, actors, now);
         if current.work_factor <= 1 && current.retry_after_seconds == 0 && proof.is_none() {
-            self.record(action, actors, now, &current, units);
+            self.record(action, actors, now, &current, AbuseCharge::Attempt { units });
             return Ok(current);
         }
         let Some(proof) = proof else {
@@ -479,14 +479,21 @@ impl AbuseGuard {
                 current,
             ));
         }
-        self.record(action, actors, now, &challenge.requirement, units);
+        self.record(
+            action,
+            actors,
+            now,
+            &challenge.requirement,
+            AbuseCharge::Attempt { units },
+        );
         Ok(challenge.requirement)
     }
 
     /// Advance the actors' state for `action` to now and return the work it
     /// requires. Enforcement calls this once per attempt: it decays state,
-    /// and with persistent storage it also creates missing actor rows,
-    /// carries state across an abuse key rotation and persists the result.
+    /// and with persistent storage it also carries state across an abuse key
+    /// rotation and persists the result. An actor without a row has an empty
+    /// state and gets no row, so naming actors costs no storage.
     /// It is not an observation and must not authorize anything but the
     /// attempt that called it (C8-20).
     pub async fn advance_requirement(
@@ -502,7 +509,7 @@ impl AbuseGuard {
     }
 
     /// Charge one failure and return the requirement that applied before it.
-    /// Both happen under the same locks: of the attempts that were admitted
+    /// Both happen under the same locks: of the logins that were admitted
     /// together, only as many as the budget had left see it unspent. The
     /// others are refused without being judged and are not charged, so one
     /// actor cannot fill a shared signal beyond its own budget.
@@ -526,8 +533,8 @@ impl AbuseGuard {
         self.maybe_cleanup();
         let now = Instant::now();
         let requirement = self.requirement(action, actors, now);
-        if !requirement.is_pending() {
-            self.record(action, actors, now, &requirement, 1);
+        if action != AbuseAction::Login || !requirement.is_pending() {
+            self.record(action, actors, now, &requirement, AbuseCharge::Failure);
         }
         requirement
     }
@@ -623,10 +630,13 @@ impl AbuseGuard {
         actors: &[String],
         now: Instant,
         requirement: &WorkRequirement,
-        units: usize,
+        charge: AbuseCharge,
     ) {
         for actor in actors {
             let shared = shared_signal(action, actors, actor);
+            if shared.is_some_and(|shared| !shared.counts(charge)) {
+                continue;
+            }
             let key = state_key(action, actor);
             let mut state = self
                 .states
@@ -638,7 +648,7 @@ impl AbuseGuard {
                 self.config.window,
                 self.config.cooldown_step,
             );
-            let units = if shared.is_none() { units } else { 1 };
+            let units = if shared.is_none() { charge.units() } else { 1 };
             state.events.extend(std::iter::repeat_n(now, units));
             state.sequence = state.sequence.wrapping_add(1);
             state.last_activity = now;
@@ -648,9 +658,13 @@ impl AbuseGuard {
         }
     }
 
+    /// Charge an attempt whose proof of work was missing or invalid.
     pub(super) fn punish(&self, action: AbuseAction, actors: &[String], now: Instant) {
         for actor in actors {
             let shared = shared_signal(action, actors, actor);
+            if shared.is_some_and(|shared| !shared.counts(AbuseCharge::Attempt { units: 1 })) {
+                continue;
+            }
             let key = state_key(action, actor);
             let mut state = self
                 .states

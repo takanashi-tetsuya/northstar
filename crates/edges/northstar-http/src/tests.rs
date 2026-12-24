@@ -94,13 +94,14 @@ async fn only_the_same_web_file_is_confirmed_as_not_modified() {
 #[test]
 fn public_router_never_merges_administrator_routes() {
     let source = super::module_source();
-    let public = source
+    let (public, private) = source
         .split_once("pub fn public_router")
         .unwrap()
         .1
         .split_once("pub fn administrator_router")
-        .unwrap()
-        .0;
+        .unwrap();
+    assert!(public.contains("authentication_routes(&state, Listener::Public)"));
+    assert!(private.contains("authentication_routes(&state, Listener::Private)"));
     assert!(public.contains("public_rest_routes"));
     assert!(public.contains("web_client_static_routes"));
     assert!(!public.contains("administrator_api_routes"));

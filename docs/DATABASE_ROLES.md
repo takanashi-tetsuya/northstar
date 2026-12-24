@@ -1329,12 +1329,14 @@ moves `abuse_actor_states`, `abuse_pow_challenges` and
 keeps only `SELECT` on the three tables.
 `northstar_abuse_actor_states_lock` takes each actor's transaction advisory
 lock with a try-lock, in key order, and raises `55P03` when another
-transaction holds it, so contention stays a retryable busy outcome; a
-first-use row that cleanup removed between the insert and the row lock is
-inserted and locked again. `northstar_abuse_actor_states_persist` writes only
+transaction holds it, so contention stays a retryable busy outcome.
+`northstar_abuse_actor_states_persist` writes only
 rows whose advisory lock this transaction holds (checked by the private
 `northstar_abuse_actor_state_lock_held`) and never moves a row back to an
-older sequence. `northstar_abuse_challenge_issue_reserve` and
+older sequence. Since
+[migration `0260`](../migrations/0260_abuse_actor_states_on_charge.sql) the
+lock returns an empty state for an actor without a row and inserts nothing;
+persist inserts the row once the state is charged. `northstar_abuse_challenge_issue_reserve` and
 `northstar_abuse_pow_challenge_insert` take the same capacity advisory lock as
 the runtime did, lock the issue windows `FOR UPDATE` and check the per-window
 limits and the global limit of 50,000 active challenges under that lock.

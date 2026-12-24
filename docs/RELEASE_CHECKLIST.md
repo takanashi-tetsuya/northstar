@@ -530,6 +530,9 @@ and Docker artifacts and their provenance. They do not repeat source CI.
 - [ ] Apply [migration `0257`](../migrations/0257_abandoned_session_leases.sql),
   which lets clients back in at once after a crash of a single server;
   reconcile exact grants right after it. Nodes can be upgraded one by one.
+- [ ] Apply [migration `0260`](../migrations/0260_abuse_actor_states_on_charge.sql),
+  which stores an anti-abuse state only when something is charged to it.
+  Grants do not change. Nodes can be upgraded one by one.
 - [ ] Apply [migration `0255`](../migrations/0255_admin_password_reset.sql),
   which adds the password reset by an administrator; reconcile exact grants
   right after it. Nodes can be upgraded one by one.

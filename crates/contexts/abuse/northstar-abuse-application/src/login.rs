@@ -12,9 +12,9 @@ const KNOWN_SOURCE_RENEWAL: Duration = Duration::from_secs(24 * 60 * 60);
 
 pub trait SaslLoginAbuseRepository: Send + Sync {
     /// Advance the actors' abuse state to now and return the work it
-    /// requires. This is an admission command, not an observation: it creates
-    /// missing actor state, applies decay and carries state across an abuse
-    /// key rotation, and persists the result (C8-20).
+    /// requires. This is an admission command, not an observation: it applies
+    /// decay and carries state across an abuse key rotation, and persists the
+    /// result (C8-20). It creates no state for an actor that has none.
     fn advance_requirement(
         &self,
         actors: &[String],

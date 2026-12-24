@@ -53,7 +53,7 @@ use self::route_composition::{
     authentication_routes, discovery_routes, omemo_recovery_routes, personal_credential_routes,
     personal_policy_routes, public_authorized_routes, public_capability_routes,
     public_query_routes, public_rest_routes, public_upload_read_routes, upload_http_routes,
-    web_client_static_routes,
+    web_client_static_routes, Listener,
 };
 
 mod body_limits;
@@ -421,7 +421,7 @@ pub fn public_router<H: HttpHost>(state: Arc<H>, xmpp_transports: Router) -> Rou
     if policy.rest_api_enabled {
         router = router
             .merge(public_rest_routes())
-            .merge(authentication_routes(&state, true))
+            .merge(authentication_routes(&state, Listener::Public))
             .merge(public_query_routes::<H::Repositories>(
                 state.api_query_context(),
                 policy.mam_enabled,
@@ -480,7 +480,7 @@ pub fn administrator_router<H: HttpHost>(state: Arc<H>) -> Router {
             state.api_query_context(),
             policy.upload_mode.keeps_storage_runtime(),
         ))
-        .merge(authentication_routes(&state, false))
+        .merge(authentication_routes(&state, Listener::Private))
         .merge(discovery_routes(discovery.clone(), true, false, false))
         .merge(administrator_static_routes());
     common_http_layers(

@@ -4,7 +4,7 @@
 //! work.
 use anyhow::{anyhow, Result};
 use northstar_abuse_application::guard::{AbuseGuard, TransactionalGuardOutcome};
-use northstar_abuse_policy::AbuseAction;
+use northstar_abuse_policy::{AbuseAction, GuardError};
 use northstar_auth_application::http_login::{
     HttpLoginOutcome, HttpLoginPolicy, HttpLoginRepository, HttpLoginRequest, LoginFailureMetrics,
 };
@@ -76,6 +76,27 @@ impl PostgresHttpLoginRepository {
         }
     }
 
+    /// Refuse a login that must wait or prove work first, whatever its
+    /// credential was. The answer is not recorded, so the request may be
+    /// repeated with a proof under the same key.
+    async fn refuse(
+        &self,
+        mut tx: Transaction<'_, Postgres>,
+        lease: &northstar_operations_postgres::api_control::IdempotencyLease,
+        error: GuardError,
+    ) -> Result<HttpLoginOutcome> {
+        if !northstar_operations_postgres::api_control::abandon_idempotency_lease_in_tx(
+            &mut tx, lease,
+        )
+        .await?
+        {
+            tx.rollback().await?;
+            return Ok(HttpLoginOutcome::LeaseLost);
+        }
+        tx.commit().await?;
+        Ok(HttpLoginOutcome::AbuseDenied(error))
+    }
+
     async fn complete_failure(
         &self,
         mut tx: Transaction<'_, Postgres>,
@@ -84,13 +105,18 @@ impl PostgresHttpLoginRepository {
         attempt_already_recorded: bool,
     ) -> Result<HttpLoginOutcome> {
         if !attempt_already_recorded {
-            northstar_abuse_postgres::transaction::record_failure_in_tx(
+            let requirement = northstar_abuse_postgres::transaction::record_failure_in_tx(
                 &mut tx,
                 &self.abuse,
                 AbuseAction::Login,
                 actors,
             )
             .await?;
+            if requirement.is_pending() {
+                return self
+                    .refuse(tx, lease, GuardError::Required(requirement))
+                    .await;
+            }
         }
         if !northstar_operations_postgres::api_control::mark_idempotency_guard_verified_in_tx(
             &mut tx, lease,
@@ -136,8 +162,13 @@ impl PostgresHttpLoginRepository {
         lease: &northstar_operations_postgres::api_control::IdempotencyLease,
     ) -> Result<HttpLoginOutcome> {
         use HttpLoginOutcome as Outcome;
-        let mut proof_recorded_attempt = false;
-        if !lease.guard_verified {
+        // An accepted proof of work has paid for this attempt and charged it.
+        let mut proof_accepted = lease.guard_verified;
+        if !proof_accepted {
+            let _gates = self
+                .abuse
+                .acquire_db_state_gates(AbuseAction::Login, request.actors)
+                .await;
             let mut guard_tx = self.pool.begin().await?;
             if !northstar_operations_postgres::api_control::resume_idempotency_lease_in_tx(
                 &mut guard_tx,
@@ -156,21 +187,11 @@ impl PostgresHttpLoginRepository {
                 request.actors,
             )
             .await?;
-            if requirement.work_factor > 1 || requirement.retry_after_seconds > 0 {
+            if requirement.is_pending() {
                 if request.proof.is_none() {
-                    if !northstar_operations_postgres::api_control::abandon_idempotency_lease_in_tx(
-                        &mut guard_tx,
-                        lease,
-                    )
-                    .await?
-                    {
-                        guard_tx.rollback().await?;
-                        return Ok(Outcome::LeaseLost);
-                    }
-                    guard_tx.commit().await?;
-                    return Ok(Outcome::AbuseDenied(
-                        northstar_abuse_policy::GuardError::Required(requirement),
-                    ));
+                    return self
+                        .refuse(guard_tx, lease, GuardError::Required(requirement))
+                        .await;
                 }
                 match northstar_abuse_postgres::transaction::verify_in_tx(
                     &mut guard_tx,
@@ -184,19 +205,14 @@ impl PostgresHttpLoginRepository {
                 .await?
                 {
                     TransactionalGuardOutcome::Allowed => {
-                        proof_recorded_attempt = true;
+                        proof_accepted = true;
                         if !northstar_operations_postgres::api_control::mark_idempotency_guard_verified_in_tx(&mut guard_tx, lease).await? {
                             guard_tx.rollback().await?;
                             return Ok(Outcome::LeaseLost);
                         }
                     }
                     TransactionalGuardOutcome::DeniedNeedsCommit(error) => {
-                        if !northstar_operations_postgres::api_control::abandon_idempotency_lease_in_tx(&mut guard_tx, lease).await? {
-                            guard_tx.rollback().await?;
-                            return Ok(Outcome::LeaseLost);
-                        }
-                        guard_tx.commit().await?;
-                        return Ok(Outcome::AbuseDenied(error));
+                        return self.refuse(guard_tx, lease, error).await;
                     }
                 }
             }
@@ -250,6 +266,10 @@ impl PostgresHttpLoginRepository {
             }
         };
         let Some(prepared) = prepared else {
+            let _gates = self
+                .abuse
+                .acquire_db_state_gates(AbuseAction::Login, request.actors)
+                .await;
             let mut tx = self.pool.begin().await?;
             if !northstar_operations_postgres::api_control::resume_idempotency_lease_in_tx(
                 &mut tx,
@@ -262,14 +282,24 @@ impl PostgresHttpLoginRepository {
                 return Ok(Outcome::LeaseLost);
             }
             return self
-                .complete_failure(
-                    tx,
-                    lease,
-                    request.actors,
-                    lease.guard_verified || proof_recorded_attempt,
-                )
+                .complete_failure(tx, lease, request.actors, proof_accepted)
                 .await;
         };
+        // Several guesses can be admitted before the first of them is charged.
+        // The right one among them must not get through once the budget is
+        // spent, as with PLAIN.
+        if !proof_accepted {
+            let requirement = self
+                .abuse
+                .advance_requirement(AbuseAction::Login, request.actors)
+                .await?;
+            if requirement.is_pending() {
+                let tx = self.pool.begin().await?;
+                return self
+                    .refuse(tx, lease, GuardError::Required(requirement))
+                    .await;
+            }
+        }
         let user_id = prepared.user.id;
         let username = prepared.user.username.clone();
         let is_admin = prepared.user.is_admin;
@@ -305,12 +335,7 @@ impl PostgresHttpLoginRepository {
         };
         if !login_applied {
             return self
-                .complete_failure(
-                    tx,
-                    lease,
-                    request.actors,
-                    lease.guard_verified || proof_recorded_attempt,
-                )
+                .complete_failure(tx, lease, request.actors, proof_accepted)
                 .await;
         }
         if !northstar_operations_postgres::api_control::bind_idempotency_actor_in_tx(
@@ -385,6 +410,8 @@ impl Drop for LoginSessionResponse {
 
 impl HttpLoginRepository for PostgresHttpLoginRepository {
     async fn record_invalid_login(&self, actors: &[String]) -> Result<()> {
+        // No password was checked, so the target account is not charged.
+        let actors = &northstar_abuse_policy::without_login_account(actors);
         self.abuse
             .record_failure(AbuseAction::Login, actors)
             .await

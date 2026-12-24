@@ -151,5 +151,26 @@ printf '%s\n' "$backup_block" | grep -Fq 'BACKUP_SECURITY_POLICY: production' \
         failures=$((failures + 1))
     }
 
+# Without IPv6 inside the networks, a port published on IPv6 gives all IPv6
+# clients one address and so one set of limits. Every published port names its
+# host address: the loopback one, or the documented one for the public ports.
+published_ports=$(grep -E '^ +- "[^"]*:[0-9]+"$' docker-compose.yml || true)
+for port in 80 443 5222 5223 5269 5270; do
+    if ! printf '%s\n' "$published_ports" \
+        | grep -Fq -- "- \"\${PUBLIC_BIND_ADDRESS-0.0.0.0}:$port:$port\""; then
+        echo "docker-compose.yml must publish port $port on PUBLIC_BIND_ADDRESS" >&2
+        failures=$((failures + 1))
+    fi
+done
+if printf '%s\n' "$published_ports" \
+    | grep -Ev '"(\$\{PUBLIC_BIND_ADDRESS-0\.0\.0\.0\}|127\.0\.0\.1):[^"]*:[0-9]+"$'; then
+    echo "docker-compose.yml publishes a port without a host address" >&2
+    failures=$((failures + 1))
+fi
+if ! grep -Fxq 'PUBLIC_BIND_ADDRESS=0.0.0.0' .env.example; then
+    echo ".env.example must document PUBLIC_BIND_ADDRESS" >&2
+    failures=$((failures + 1))
+fi
+
 [ "$failures" -eq 0 ] || exit 1
 echo "Compose security and protocol configuration mappings are complete"

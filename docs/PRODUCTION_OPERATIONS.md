@@ -476,19 +476,38 @@ the place of a login.
 
 ### Login limits and the login log
 
-Failed logins of one minute are counted three times:
+Wrong passwords of one minute are counted three times:
 
 | Counted for | Failures before further ones wait | Effect |
 | --- | --- | --- |
-| address and account together | 5 | this address waits before it can try this account again |
-| address, over all accounts | 20 | this address waits; it stops one address that tries many accounts |
-| account, over all addresses | 50 | addresses that the account has not used wait; it slows down a distributed attack |
+| address and account together | 5 | this address must wait or solve work before it can try this account again |
+| address, over all accounts | 20 | the same for this address; it stops one address that tries many accounts |
+| account, over all addresses | 50 | the same for addresses that the account has not used; it slows down a distributed attack |
 
-A login that must wait is refused with `temporary-auth-failure`, without
-checking the password. It does not make the wait longer. The two shared counts do not apply
-to an address from which the account signed in during the last 30 days, nor to a
-FAST token, so a stranger cannot lock out the owner of an account. Two people
-behind the same public address share the first count for the same account.
+Only a password that was checked and wrong, within the limits of its address,
+counts for the account. A request without a checked password, for example one
+with an invalid proof of work, counts for the address and for the address and
+account together. One address alone therefore cannot use up the count of an
+account.
+
+An XMPP login over a limit is refused with `temporary-auth-failure`, whether or
+not the password is right, and has to wait. It does not make the wait longer.
+The Web client and the REST API answer 429 instead, and a login that solves the
+proof of work is accepted. The limits are looked at again after the password
+was checked, so several guesses at once get no more tries than one after the
+other.
+
+The two shared counts do not apply to an XMPP login from an address from which
+the account signed in with XMPP during the last 30 days, nor to a FAST token.
+Two people behind the same public address share the first count for the same
+account. The administration page on `127.0.0.1:8081` cannot solve work and does
+not use the count of the account; the other two apply to it, for all of its
+users together, because all of them connect through the host itself.
+
+One limit remains: ten or more addresses together can use up the count of an
+account. A new device, and the Web client on any device, then has to solve work,
+and a new XMPP device has to wait. XMPP devices on a known address are not
+affected.
 
 The addresses are remembered in `abuse_actor_states` as an HMAC with
 `ABUSE_STATE_HMAC_KEY`, never in plain text, and are deleted after 30 days
@@ -2026,6 +2045,11 @@ other servers are told to join again, and stanzas that the ended process had
 claimed for other servers are sent at once. With a cluster the sessions of a failed
 node still end with their lease, after `CAPACITY_SESSION_LEASE_SECONDS`, and
 its room members from other servers after 90 seconds without a notice.
+
+[Migration `0260`](../migrations/0260_abuse_actor_states_on_charge.sql) stores
+an anti-abuse state for an address or account only when something is charged to
+it, no longer for every login that asks. Grants do not change, and nodes can be
+upgraded one by one.
 
 The runtime sends API session bearers to PostgreSQL as statement parameters
 (migrations `0236`–`0238`). PostgreSQL does not log parameters unless statement

@@ -56,7 +56,7 @@ class Backend(http.server.BaseHTTPRequestHandler):
         if self.path == "/administration":
             content = json.dumps({
                 name: self.headers.get_all(name)
-                for name in ("X-Forwarded-Proto", "X-Northstar-Admin-Gateway-Token")
+                for name in ("X-Forwarded-For", "X-Forwarded-Proto", "X-Northstar-Admin-Gateway-Token")
             }).encode()
             self.send_response(200)
             self.send_header("Content-Length", str(len(content)))
@@ -156,10 +156,10 @@ def plain_get(port, host, headers):
 def check_administration(port, token):
     # The page is plain HTTP on a loopback port of the host. Caddy vouches for
     # that path and proves itself with the token, whatever the client claims.
-    forged = {"X-Forwarded-Proto": "http", "X-Northstar-Admin-Gateway-Token": "forged"}
+    forged = {"X-Forwarded-For": "203.0.113.7", "X-Forwarded-Proto": "http", "X-Northstar-Admin-Gateway-Token": "forged"}
     for host in ("localhost", "127.0.0.1"):
         seen = json.loads(plain_get(port, f"{host}:{port}", forged))
-        assert seen == {"X-Forwarded-Proto": ["https"], "X-Northstar-Admin-Gateway-Token": [token]}, seen
+        assert seen == {"X-Forwarded-For": ["127.0.0.1"], "X-Forwarded-Proto": ["https"], "X-Northstar-Admin-Gateway-Token": [token]}, seen
     assert plain_get(port, f"rebound.example:{port}", forged) == b""
 
 

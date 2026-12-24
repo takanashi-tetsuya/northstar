@@ -143,6 +143,7 @@ impl HttpHost for ServerNode {
                 rate_limited: Arc::clone(&self.metrics.rate_limited_total),
                 backend_failures: Arc::clone(&self.metrics.authentication_backend_failures_total),
             },
+            private_listener: false,
         }
     }
 

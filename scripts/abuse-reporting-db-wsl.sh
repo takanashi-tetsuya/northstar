@@ -21,6 +21,12 @@ if [[ "$scope" != "reports" && "$scope" != "atomic" && "$scope" != "legacy" ]]; 
   cargo test --locked --offline -p northstar-db-it \
     abuse::guard::postgres_strangers_cannot_lock_an_account_out \
     -- --ignored --nocapture
+  cargo test --locked --offline -p northstar-db-it \
+    abuse::guard::postgres_actor_states_are_stored_when_something_is_charged \
+    -- --ignored --nocapture
+  cargo test --locked --offline -p northstar-db-it \
+    abuse::guard::postgres_requests_without_a_checked_password_do_not_press_the_account \
+    -- --ignored --nocapture
 fi
 if [[ "$scope" != "abuse" && "$scope" != "atomic" ]]; then
   cargo test --locked --offline -p northstar-db-it \

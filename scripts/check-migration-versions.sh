@@ -4464,6 +4464,34 @@ if [ "$(grep -c '^CREATE OR REPLACE FUNCTION ' "$members_only_registration_migra
 fi
 echo "migration 0258 keeps registration from opening a members-only room"
 
+# Migration 0260 stores an anti-abuse actor state only when something is
+# charged to it: the lock inserts nothing, and persist skips an uncharged
+# state without a row. The advisory lock of each actor stays the gate.
+charged_states_migration="migrations/0260_abuse_actor_states_on_charge.sql"
+for required_fragment in \
+    'CREATE OR REPLACE FUNCTION northstar_abuse_actor_states_lock(' \
+    'CREATE OR REPLACE FUNCTION northstar_abuse_actor_states_persist(' \
+    "RAISE EXCEPTION 'anti-abuse actor state is busy' USING ERRCODE = '55P03';" \
+    'LEFT JOIN abuse_actor_states state ON state.state_key = requested.state_key' \
+    'northstar_abuse_actor_state_lock_held(' \
+    'WHERE incoming.sequence > 0' \
+    "'ALTER FUNCTION %I.%s SECURITY DEFINER SET search_path TO pg_catalog, %I, pg_temp'" \
+    "'REVOKE ALL ON FUNCTION %I.%s FROM PUBLIC'"
+do
+    if ! grep -Fq -- "$required_fragment" "$charged_states_migration"; then
+        echo "migration 0260 is missing: $required_fragment" >&2
+        exit 1
+    fi
+done
+if [ "$(grep -c '^CREATE OR REPLACE FUNCTION ' "$charged_states_migration")" -ne 2 ] \
+    || [ "$(grep -c 'INSERT INTO ' "$charged_states_migration")" -ne 1 ] \
+    || grep -q '^CREATE FUNCTION \|^CREATE TABLE \|^DROP \|^ALTER TABLE ' "$charged_states_migration" \
+    || grep -Eiq '^[[:space:]]*GRANT\b' "$charged_states_migration"; then
+    echo "migration 0260 must only replace the two actor state capabilities" >&2
+    exit 1
+fi
+echo "migration 0260 stores an anti-abuse actor state only when something is charged to it"
+
 # Versions 0001-0013 form the published 0.1.0 baseline that predates the 0.2.0
 # development line. They are immutable: SQLx will reject changed content in an
 # existing database, and this repository-side manifest catches the same mistake

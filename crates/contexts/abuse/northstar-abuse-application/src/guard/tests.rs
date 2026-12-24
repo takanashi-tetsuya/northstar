@@ -863,7 +863,13 @@ fn shared_ip_is_a_high_threshold_signal_not_a_nat_wide_penalty() {
         notice: String::new(),
     };
     for _ in 0..60 {
-        guard.record(AbuseAction::Message, &user_a, now, &free, 1);
+        guard.record(
+            AbuseAction::Message,
+            &user_a,
+            now,
+            &free,
+            AbuseCharge::Attempt { units: 1 },
+        );
     }
     let b = guard.requirement(AbuseAction::Message, &user_b, now);
     assert_eq!(
@@ -874,7 +880,13 @@ fn shared_ip_is_a_high_threshold_signal_not_a_nat_wide_penalty() {
     // The shared IP still acts as a high-volume circuit breaker.  At 20x
     // the account burst it begins contributing a rate-limit step.
     for _ in 0..80 {
-        guard.record(AbuseAction::Message, &user_a, now, &free, 1);
+        guard.record(
+            AbuseAction::Message,
+            &user_a,
+            now,
+            &free,
+            AbuseCharge::Attempt { units: 1 },
+        );
     }
     let b = guard.requirement(AbuseAction::Message, &user_b, now);
     assert_eq!(b.step, 2);
@@ -1117,6 +1129,120 @@ fn one_address_adds_no_more_than_its_budget_to_the_account_signal() {
         .events
         .len();
     assert_eq!(account, 5);
+}
+
+/// A proof for a challenge that was never issued.
+fn invented_proof() -> PowProof {
+    PowProof {
+        challenge_id: Uuid::new_v4(),
+        nonce: "1".to_owned(),
+    }
+}
+
+#[test]
+fn attempts_without_a_checked_credential_never_press_the_account() {
+    let guard = guard();
+    let stranger = LoginActors::new("203.0.113.26", "alice").all();
+    for _ in 0..1_000 {
+        let _ = guard.verify_memory(AbuseAction::Login, "login:stranger", &stranger, None);
+        assert!(guard
+            .verify_memory(
+                AbuseAction::Login,
+                "login:stranger",
+                &stranger,
+                Some(&invented_proof()),
+            )
+            .is_err());
+    }
+    assert!(!guard
+        .states
+        .contains_key(&state_key(AbuseAction::Login, "login-account:alice")));
+    // The address and the pair paid for every one of them.
+    assert!(
+        guard
+            .requirement(AbuseAction::Login, &stranger, Instant::now())
+            .retry_after_seconds
+            > 0
+    );
+    let owner = LoginActors::new("198.51.100.7", "alice");
+    assert_eq!(login_requirement(&guard, &owner).work_factor, 1);
+}
+
+#[test]
+fn stored_states_charge_the_account_only_for_wrong_credentials_within_the_budget() {
+    let guard = guard();
+    let actors = LoginActors::new("203.0.113.27", "alice").all();
+    let now = northstar_time::Utc::now();
+    let mut states = guard
+        .persistent_actor_state_keys(AbuseAction::Login, &actors)
+        .into_iter()
+        .map(|key| DbActorState {
+            key,
+            events: Vec::new(),
+            penalty_level: 0,
+            last_activity: now,
+            blocked_until: now,
+            sequence: 0,
+        })
+        .collect::<Vec<_>>();
+    // Events of the address, the pair and the account.
+    let events = |states: &[DbActorState]| {
+        actors
+            .iter()
+            .map(|actor| {
+                let key = opaque_actor_key(AbuseAction::Login, actor, &guard.actor_key_secret);
+                states
+                    .iter()
+                    .find(|state| state.key == key)
+                    .unwrap()
+                    .events
+                    .len()
+            })
+            .collect::<Vec<_>>()
+    };
+    for _ in 0..10 {
+        guard.record_failure_decision(AbuseAction::Login, &actors, &mut states, now);
+    }
+    assert_eq!(events(&states), [5, 5, 5]);
+
+    let proof = invented_proof();
+    let mut verify = |proof| {
+        let decision = guard
+            .decide_persistent_verification(
+                PersistentVerificationInput {
+                    action: AbuseAction::Login,
+                    subject: "login:stranger",
+                    actors: &actors,
+                    proof,
+                    intent: None,
+                },
+                &mut states,
+                now,
+                None,
+            )
+            .unwrap();
+        assert!(decision.outcome.is_err());
+        assert!(decision.persist_states);
+    };
+    verify(None);
+    verify(Some(&proof));
+    assert_eq!(events(&states), [7, 7, 5]);
+}
+
+#[test]
+fn a_failed_password_change_is_charged_even_over_the_budget() {
+    let guard = guard();
+    let actors = vec!["user:1".to_owned()];
+    let failures = |times: usize| {
+        for _ in 0..times {
+            guard.record_failure_memory(AbuseAction::PasswordChange, &actors);
+        }
+        guard
+            .requirement(AbuseAction::PasswordChange, &actors, Instant::now())
+            .step
+    };
+    assert_eq!(failures(3), 1);
+    assert_eq!(failures(2), 3);
 }
 
 #[test]

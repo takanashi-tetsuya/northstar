@@ -64,12 +64,14 @@ pub async fn advance_requirement_in_tx(
     .await
 }
 
+/// [`AbuseGuard::record_failure_decision`] inside the caller's transaction:
+/// the charge commits or rolls back with it.
 pub async fn record_failure_in_tx(
     tx: &mut Transaction<'_, Postgres>,
     guard: &AbuseGuard,
     action: AbuseAction,
     actors: &[String],
-) -> Result<()> {
+) -> Result<WorkRequirement> {
     anyhow::ensure!(
         guard.persistent_storage_enabled(),
         "transactional abuse decisions require persistent storage"

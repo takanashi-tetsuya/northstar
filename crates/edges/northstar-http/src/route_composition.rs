@@ -250,18 +250,27 @@ async fn confirm_only_the_same_file(mut request: Request, next: Next) -> Respons
     (StatusCode::NOT_MODIFIED, [(header::LAST_MODIFIED, held)]).into_response()
 }
 
-pub(super) fn authentication_routes<H: HttpHost>(
-    state: &Arc<H>,
-    registration_enabled: bool,
-) -> Router {
+/// The listener that serves the authentication routes.
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(super) enum Listener {
+    Public,
+    /// The administration listener, which offers no registration.
+    Private,
+}
+
+pub(super) fn authentication_routes<H: HttpHost>(state: &Arc<H>, listener: Listener) -> Router {
+    let login_context = match listener {
+        Listener::Public => state.http_login_endpoint_context(),
+        Listener::Private => state.http_login_endpoint_context().on_private_listener(),
+    };
     let login = Router::new()
         .route("/api/v1/login", post(login::<H::Repositories>))
-        .with_state(state.http_login_endpoint_context());
+        .with_state(login_context);
     let logout = Router::new()
         .route("/api/v1/session", delete(logout::<H::Repositories>))
         .with_state(state.api_session_http_context());
     let mut router = login.merge(logout);
-    if registration_enabled {
+    if listener == Listener::Public {
         router = router.merge(
             Router::new()
                 .route("/api/v1/register", post(register::<H::Repositories>))

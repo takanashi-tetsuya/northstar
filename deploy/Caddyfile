@@ -63,8 +63,15 @@
 # path is private, so Caddy may vouch for it, and the token shows Northstar
 # that the request came through here. Naming the hosts keeps a web page from
 # reaching this port under a name of its own (DNS rebinding).
+#
+# Docker hands these connections on from an internal address, which can also be
+# the one it uses for public clients that it cannot forward with their own.
+# The loopback address keeps the two apart in the login limits and the login
+# log: every client here comes through the loopback interface of the host, and
+# no public client can have that address.
 http://localhost:8081, http://127.0.0.1:8081 {
     reverse_proxy xmpp:8081 {
+        header_up X-Forwarded-For 127.0.0.1
         header_up X-Forwarded-Proto https
         header_up X-Northstar-Admin-Gateway-Token {file./run/secrets/caddy_admin_gateway_token}
     }

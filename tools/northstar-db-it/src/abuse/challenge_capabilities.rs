@@ -31,6 +31,14 @@ async fn lock_states(connection: &mut PgConnection, keys: &[String]) -> Result<u
     Ok(rows.len())
 }
 
+async fn stored_rows(connection: &mut PgConnection, keys: &[String]) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM abuse_actor_states WHERE state_key=ANY($1)")
+        .bind(keys)
+        .fetch_one(&mut *connection)
+        .await
+        .unwrap()
+}
+
 async fn persist(
     connection: &mut PgConnection,
     keys: &[String],
@@ -122,17 +130,27 @@ async fn abuse_actor_states_are_written_only_under_their_gate_and_never_wound_ba
     let second = key("second");
     let keys = vec![first.clone(), second.clone()];
 
-    // First use creates both rows and returns them in byte order.
-    assert_eq!(lock_states(tx, &keys).await.unwrap(), 2);
-    let stored: Vec<(String, i64)> = sqlx::query_as(
-        "SELECT state_key,sequence FROM abuse_actor_states WHERE state_key=ANY($1) ORDER BY 1",
+    // An actor without a row is an empty state. Neither the lock nor a
+    // persist without a charge, whose sequence is still zero, stores one.
+    let empty: Vec<(String, i64, i32, i64)> = sqlx::query_as(
+        "SELECT state_key,cardinality(event_times)::int8,penalty_level,sequence
+           FROM northstar_abuse_actor_states_lock($1, clock_timestamp())",
     )
     .bind(&keys)
     .fetch_all(&mut *tx)
     .await
     .unwrap();
-    assert_eq!(stored.len(), 2);
-    assert!(stored.iter().all(|(_, sequence)| *sequence == 0));
+    let mut expected = keys
+        .iter()
+        .map(|key| (key.clone(), 0, 0, 0))
+        .collect::<Vec<_>>();
+    expected.sort();
+    assert_eq!(empty, expected);
+    assert_eq!(
+        persist(tx, &keys, &[0, 0], &[0, 0], &[0, 0]).await,
+        Some(true)
+    );
+    assert_eq!(stored_rows(tx, &keys).await, 0);
 
     // Events are sliced per key from the flat array, including an empty one.
     assert_eq!(
@@ -233,6 +251,10 @@ async fn abuse_actor_state_contention_is_a_retryable_busy_outcome_not_a_wait() {
             .unwrap(),
         1
     );
+    assert_eq!(
+        persist(&mut holder, std::slice::from_ref(&state), &[1], &[0], &[1]).await,
+        Some(true)
+    );
     let mut contender = pool.begin().await.unwrap();
     let started = std::time::Instant::now();
     let error = lock_states(&mut contender, std::slice::from_ref(&state))
@@ -259,21 +281,30 @@ async fn abuse_actor_state_contention_is_a_retryable_busy_outcome_not_a_wait() {
     contender.rollback().await.unwrap();
     holder.rollback().await.unwrap();
 
-    // Holding the gate alone is what persist checks: a transaction that
-    // took the advisory lock by hand but not through the capability still
-    // cannot write a row it never locked if the row is gone.
+    // The gate is what persist checks. It alone keeps two first charges of
+    // one actor apart: while one transaction holds it without a stored row,
+    // another can neither read the empty state nor store its own.
     let mut writer = pool.begin().await.unwrap();
-    let gated = key("gated-without-row");
+    let gated = [key("gated-without-row")];
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, $2))")
-        .bind(&gated)
+        .bind(&gated[0])
         .bind(ABUSE_STATE_ADVISORY_HASH_SEED)
         .execute(&mut *writer)
         .await
         .unwrap();
+    let mut contender = pool.begin().await.unwrap();
     assert_eq!(
-        persist(&mut writer, &[gated], &[0], &[0], &[1]).await,
+        persist(&mut contender, &gated, &[0], &[0], &[1]).await,
         Some(false)
     );
+    let error = lock_states(&mut contender, &gated).await.unwrap_err();
+    assert_eq!(sqlstate(&error).as_deref(), Some("55P03"), "{error}");
+    contender.rollback().await.unwrap();
+    assert_eq!(
+        persist(&mut writer, &gated, &[1], &[0], &[1]).await,
+        Some(true)
+    );
+    assert_eq!(stored_rows(&mut writer, &gated).await, 1);
     writer.rollback().await.unwrap();
 
     // After the holder ended, the same key locks at once.
@@ -289,7 +320,7 @@ async fn abuse_actor_state_contention_is_a_retryable_busy_outcome_not_a_wait() {
 
 #[tokio::test]
 #[ignore = "requires TEST_DATABASE_URL pointing to an isolated PostgreSQL database"]
-async fn abuse_first_use_actor_state_is_recreated_after_a_concurrent_cleanup() {
+async fn abuse_actor_state_removed_by_cleanup_starts_empty_again() {
     let pool = crate::support::operation_mutation_pool().await;
     let state = key("relock");
     let mut setup = pool.begin().await.unwrap();
@@ -306,7 +337,7 @@ async fn abuse_first_use_actor_state_is_recreated_after_a_concurrent_cleanup() {
     setup.commit().await.unwrap();
 
     // The bounded cleanup deletes the row without the gate; the next lock
-    // recreates it fresh instead of leaving the caller without a row.
+    // returns an empty state instead of leaving the caller without one.
     sqlx::query(
         "UPDATE abuse_actor_states SET last_activity=clock_timestamp()-INTERVAL '30 days',
                 blocked_until=clock_timestamp()-INTERVAL '30 days' WHERE state_key=$1",
@@ -322,18 +353,13 @@ async fn abuse_first_use_actor_state_is_recreated_after_a_concurrent_cleanup() {
             .unwrap();
     assert!(deleted.unwrap() >= 1);
     let mut relock = pool.begin().await.unwrap();
-    assert_eq!(
-        lock_states(&mut relock, std::slice::from_ref(&state))
-            .await
-            .unwrap(),
-        1
-    );
-    let (penalty, sequence): (i32, i64) =
-        sqlx::query_as("SELECT penalty_level,sequence FROM abuse_actor_states WHERE state_key=$1")
-            .bind(&state)
-            .fetch_one(&mut *relock)
-            .await
-            .unwrap();
+    let (penalty, sequence): (i32, i64) = sqlx::query_as(
+        "SELECT penalty_level,sequence FROM northstar_abuse_actor_states_lock($1, clock_timestamp())",
+    )
+    .bind(std::slice::from_ref(&state))
+    .fetch_one(&mut *relock)
+    .await
+    .unwrap();
     assert_eq!((penalty, sequence), (0, 0));
     relock.rollback().await.unwrap();
 

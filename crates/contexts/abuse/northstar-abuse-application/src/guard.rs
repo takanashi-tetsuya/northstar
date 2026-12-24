@@ -8,7 +8,7 @@ use northstar_abuse_policy::canonical_json_body_digest;
 use northstar_abuse_policy::PowIntentRequest;
 use northstar_abuse_policy::{action_accepts_intent, ContentIdentityPurpose};
 use northstar_abuse_policy::{
-    missing_proof_is_punished, AbuseAction, AbuseConfig, ActorDimension, GuardError,
+    missing_proof_is_punished, AbuseAction, AbuseCharge, AbuseConfig, ActorDimension, GuardError,
     MessageAdmissionRequest, MessageDedupeCandidate, MessageDedupeIdentity, PowChallenge,
     PowIntent, PowProof, SharedSignal, WorkRequirement,
 };

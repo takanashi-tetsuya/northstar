@@ -12,6 +12,8 @@ pub struct HttpLoginEndpointContext<R: HttpRepositories> {
     pub service: HttpLoginService<R::HttpLogin>,
     pub trusted_proxies: Vec<IpAddr>,
     pub counters: HttpLoginEndpointCounters,
+    /// Whether the endpoint belongs to the private administration listener.
+    pub private_listener: bool,
 }
 
 #[derive(Clone)]
@@ -33,6 +35,27 @@ impl HttpLoginEndpointCounters {
 impl<R: HttpRepositories> HttpLoginEndpointContext<R> {
     pub fn service(&self) -> &HttpLoginService<R::HttpLogin> {
         &self.service
+    }
+
+    /// The same endpoint on the private administration listener.
+    pub fn on_private_listener(self) -> Self {
+        Self {
+            private_listener: true,
+            ..self
+        }
+    }
+
+    /// The actors this listener holds a login to.
+    ///
+    /// The administration page offers no proof of work, so what strangers do
+    /// to the account of an administrator on the public listeners must not
+    /// count here. The address and its pair with the account still do.
+    pub fn abuse_actors(&self, actors: Vec<String>) -> Vec<String> {
+        if self.private_listener {
+            northstar_abuse_policy::without_login_account(&actors)
+        } else {
+            actors
+        }
     }
 
     pub fn trusted_proxies(&self) -> &[IpAddr] {

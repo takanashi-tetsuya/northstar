@@ -162,6 +162,7 @@ pub async fn login<R: HttpRepositories>(
     let login_identity = login_abuse_identity(peer_ip, &request.value.username);
     let (subject, actors) =
         login_identity.unwrap_or_else(|| (String::new(), vec![ip_actor(peer_ip)]));
+    let actors = context.abuse_actors(actors);
     let pow_intent = request.value.pow_intent();
     let password = Zeroizing::new(std::mem::take(&mut request.value.password));
     // The service rejects invalid credential bounds before the repository

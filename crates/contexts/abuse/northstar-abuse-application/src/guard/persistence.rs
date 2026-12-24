@@ -114,14 +114,18 @@ pub(super) fn record_db_states(
     shared_signals: &HashMap<String, SharedSignal>,
     now: northstar_time::DateTime<northstar_time::Utc>,
     requirement: &WorkRequirement,
-    units: usize,
+    charge: AbuseCharge,
 ) {
     for state in states {
-        let units = if shared_signals.contains_key(&state.key) {
+        let shared = shared_signals.get(&state.key);
+        if shared.is_some_and(|shared| !shared.counts(charge)) {
+            continue;
+        }
+        let units = if shared.is_some() {
             1
         } else {
             let free = MAX_ACTOR_EVENTS.saturating_sub(state.events.len());
-            units.min(free).max(1)
+            charge.units().min(free).max(1)
         };
         state.events.extend(std::iter::repeat_n(now, units));
         state.sequence = state.sequence.saturating_add(1);
@@ -133,6 +137,7 @@ pub(super) fn record_db_states(
     }
 }
 
+/// Charge an attempt whose proof of work was missing or invalid.
 pub(super) fn punish_db_states(
     states: &mut [DbActorState],
     shared_signals: &HashMap<String, SharedSignal>,
@@ -140,6 +145,12 @@ pub(super) fn punish_db_states(
     config: &AbuseConfig,
 ) {
     for state in states {
+        if shared_signals
+            .get(&state.key)
+            .is_some_and(|shared| !shared.counts(AbuseCharge::Attempt { units: 1 }))
+        {
+            continue;
+        }
         state.events.push(now);
         state.sequence = state.sequence.saturating_add(1);
         state.last_activity = now;
@@ -155,7 +166,11 @@ pub(super) fn punish_db_states(
 }
 
 impl AbuseGuard {
-    pub(super) async fn acquire_db_state_gates(
+    /// Queue behind the other local work on the states of `actors`, until the
+    /// returned guards are dropped. The database refuses a state that another
+    /// transaction holds instead of waiting for it. Take the gates before the
+    /// connection, so that a waiter holds none.
+    pub async fn acquire_db_state_gates(
         &self,
         action: AbuseAction,
         actors: &[String],
@@ -262,16 +277,31 @@ impl AbuseGuard {
         requirement_from_db(action, states, &shared_signals, now, &self.config)
     }
 
+    /// Charge one failure to locked persistent states and return the
+    /// requirement that applied before it.
+    ///
+    /// A login that finds the budget spent is not charged, because its caller
+    /// refuses it without telling whether the credential was right. A failed
+    /// password change is always charged: its answer tells the client.
     pub fn record_failure_decision(
         &self,
         action: AbuseAction,
         actors: &[String],
         states: &mut [DbActorState],
         now: northstar_time::DateTime<northstar_time::Utc>,
-    ) {
+    ) -> WorkRequirement {
         let shared_signals = self.persistent_shared_signals(action, actors);
         let requirement = self.advance_requirement_decision(action, actors, states, now);
-        record_db_states(states, &shared_signals, now, &requirement, 1);
+        if action != AbuseAction::Login || !requirement.is_pending() {
+            record_db_states(
+                states,
+                &shared_signals,
+                now,
+                &requirement,
+                AbuseCharge::Failure,
+            );
+        }
+        requirement
     }
 
     pub(super) async fn issue_persistent_bound(
@@ -400,15 +430,7 @@ impl AbuseGuard {
         persistence
             .advance_requirement(
                 &keys,
-                Box::new(|states, now| {
-                    let shared_signals = self.persistent_shared_signals(action, actors);
-                    let requirement =
-                        self.advance_requirement_decision(action, actors, states, now);
-                    if !requirement.is_pending() {
-                        record_db_states(states, &shared_signals, now, &requirement, 1);
-                    }
-                    requirement
-                }),
+                Box::new(|states, now| self.record_failure_decision(action, actors, states, now)),
             )
             .await
     }
@@ -505,7 +527,13 @@ impl AbuseGuard {
 
         let Some(proof) = proof else {
             if current.work_factor <= 1 && current.retry_after_seconds == 0 {
-                record_db_states(states, &shared_signals, now, &current, units);
+                record_db_states(
+                    states,
+                    &shared_signals,
+                    now,
+                    &current,
+                    AbuseCharge::Attempt { units },
+                );
                 return Ok(VerificationDecision {
                     outcome: Ok(current),
                     persist_states: true,
@@ -680,7 +708,13 @@ impl AbuseGuard {
                 persist_states: true,
             });
         }
-        record_db_states(states, &shared_signals, now, &challenge_requirement, units);
+        record_db_states(
+            states,
+            &shared_signals,
+            now,
+            &challenge_requirement,
+            AbuseCharge::Attempt { units },
+        );
         Ok(VerificationDecision {
             outcome: Ok(challenge_requirement),
             persist_states: true,

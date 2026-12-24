@@ -100,7 +100,7 @@ pub async fn compensate_unpublished_cluster_muc_join<H: MucHost>(
                     state.muc_cluster_node_id(),
                     None,
                     None,
-                    occupant.sm_session_id,
+                    None,
                     std::time::Duration::from_secs(90),
                 )
                 .await

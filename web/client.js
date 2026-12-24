@@ -2835,7 +2835,8 @@ function isOccupantAddress(jid) {
     && (state.rooms.has(bare) || bare.endsWith(`@conference.${state.config.domain}`));
 }
 
-// A receipt tells that its sender is online, so only those who may know get one.
+// Every automatic answer tells that its sender is online, so only those who may
+// know that get a receipt or the empty message that confirms an OMEMO session.
 function mayKnowPresence(jid) {
   return ['from', 'both'].includes(state.contacts.get(jid)?.subscription);
 }
@@ -2969,7 +2970,7 @@ async function processMessage({
           state.securityModes.delete(peer);
           if (state.selected === peer) refreshSecurity(false);
         }
-        if (decrypted.needsReply && !room && !outgoing && !archived) {
+        if (decrypted.needsReply && receiptAllowed) {
           try {
             const reply = await omemo.encryptEmpty(peer, decrypted.senderDevice, decrypted);
             state.xmpp.sendMessage(peer, reply, randomId('omemo-empty'));

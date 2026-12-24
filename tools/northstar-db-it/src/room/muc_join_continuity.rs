@@ -544,6 +544,20 @@ async fn elapsed_exact_departure_still_removes_its_row() {
     .unwrap()
     .unwrap();
     assert_eq!(lookup, target);
+    // The database would silently ignore this leave.
+    cluster_muc::transition_cluster_muc_occupancy(
+        &fixture.pool,
+        Uuid::new_v4(),
+        &lookup,
+        MucOccupancyTransition::Leave,
+        NODE,
+        None,
+        None,
+        Some(Uuid::new_v4()),
+        LEASE,
+    )
+    .await
+    .unwrap_err();
     assert_eq!(
         cluster_muc::transition_cluster_muc_occupancy(
             &fixture.pool,

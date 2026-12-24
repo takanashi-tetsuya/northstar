@@ -112,6 +112,16 @@ operators. This list contains all of them.
   Typing notifications and read markers count as well, so a lively conversation
   in an ordinary application ran into the limit, and every further typing
   notification prolonged the refusal, up to hours.
+- Deliver messages from the time offline before new ones that arrive during the
+  sign-in. A new message could overtake older ones of the same sender.
+- Show group messages in the web client whose author has left the group since,
+  and never attribute them to whoever uses the nickname now.
+- Take a person who leaves a room out of it at once. With an application that
+  uses XEP-0198 the server kept the place for up to 90 seconds, and whoever
+  joined meanwhile saw the person as present.
+- Do not show private messages inside a group as group messages in the web
+  client, and send delivery receipts and other automatic answers only to
+  contacts who may see your presence.
 - Deliver receipts and read markers to a person who is offline. The sender got
   an error for each, and the ticks stayed missing.
 - Send the current presence when a contact on another server is accepted. It
@@ -128,6 +138,8 @@ operators. This list contains all of them.
   the room, on the same server or another, and so opened the room and its
   archive. 0.2.0 has the same defect: check the member lists of such rooms
   after the upgrade (migration 0258).
+- Remove the author and room data that a member adds to a group message, so
+  that nobody can pose as another author.
 - Do not name the people in a hidden or members-only room to other accounts of
   the server that ask for the list.
 - Bound the work for one XML frame. Many nested namespace declarations in a

@@ -658,6 +658,12 @@ async fn transition_cluster_muc_occupancy_with_status(
             "MUC suspend requires an exact SM session"
         );
     }
+    // The database ignores a leave that names an SM session, and the occupant
+    // would stay in the room for others until the lease ends.
+    anyhow::ensure!(
+        transition != Leave || sm_session_id.is_none(),
+        "a MUC leave names no SM session"
+    );
     if transition == Rebind {
         anyhow::ensure!(
             new_connection_uuid

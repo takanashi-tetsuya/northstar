@@ -45,7 +45,7 @@ pub async fn handle_muc_unavailable_presence(
                     session.host().muc_cluster_node_id(),
                     None,
                     None,
-                    session.sm_db_id(),
+                    None,
                     std::time::Duration::from_secs(90),
                 )
                 .await?

@@ -1,5 +1,7 @@
 use super::*;
-use northstar_room_application::mix_service::{IssueMixInvitation, PreparedMixInvitationToken};
+use northstar_room_application::mix_service::{
+    IssueMixInvitation, MixChannelListFull, PreparedMixInvitationToken,
+};
 use northstar_room_core::mix::{MixChannelAddress, MixChannelId, MixRealJid};
 
 #[allow(clippy::too_many_arguments)]
@@ -21,11 +23,24 @@ pub(super) async fn invite(
         actor_credential: actor_credential.cloned(),
     };
     let token = PreparedMixInvitationToken::prepare(Uuid::new_v4);
-    if !state
+    let issued = match state
         .mix_service()
         .execute_mix_invitation(&command, &token, federated)
-        .await?
+        .await
     {
+        Ok(issued) => issued,
+        Err(error) if error.is::<MixChannelListFull>() => {
+            return Ok(iq_error_to(
+                &request.id,
+                &channel.jid(),
+                reply_to,
+                "wait",
+                "resource-constraint",
+            ));
+        }
+        Err(error) => return Err(error),
+    };
+    if !issued {
         return Ok(iq_error_to(
             &request.id,
             &channel.jid(),

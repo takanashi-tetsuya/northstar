@@ -27,6 +27,8 @@ mod collection_graph;
 mod digest_lease;
 #[path = "integration/discovery_snapshot_tests.rs"]
 mod discovery_snapshot;
+#[path = "integration/federated_creation_tests.rs"]
+mod federated_creation;
 #[path = "integration/item_snapshot_tests.rs"]
 mod item_snapshot;
 #[path = "integration/lock_measure_tests.rs"]

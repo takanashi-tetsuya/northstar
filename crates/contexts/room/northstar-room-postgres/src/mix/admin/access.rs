@@ -1,5 +1,5 @@
 use super::super::*;
-use northstar_room_application::mix_service::CommittedMixChange;
+use northstar_room_application::mix_service::{CommittedMixChange, MixChannelListFull};
 use northstar_room_core::mix::{MixChannelAddress, MixChannelId, MixLocalParticipantId};
 
 pub async fn authorized_mix_access_entries(
@@ -60,7 +60,9 @@ pub async fn set_mix_access_entry(
     );
     let (mut transaction, delivery_fence) = begin_mix_delivery_admission(pool).await?;
     guard_federated_mix_mutation_tx(&mut transaction, federated).await?;
-    let accounts = if banned && present {
+    // A ban and a withdrawn allowance may both remove participants.
+    let grants_access = present != banned;
+    let accounts = if !grants_access {
         lock_hosted_pam_accounts_tx(&mut transaction, &MixChannelId::new(channel_id), None, None)
             .await?
     } else {
@@ -87,7 +89,6 @@ pub async fn set_mix_access_entry(
     .await?;
     // A frozen channel admits no one new: administrators may still ban or
     // withdraw an allowance, but neither allow nor unban until it has owners.
-    let grants_access = present != banned;
     if !authorized || (grants_access && mix_channel_owner_frozen(&channel_row)) {
         transaction.rollback().await?;
         return Ok(None);
@@ -124,6 +125,7 @@ pub async fn set_mix_access_entry(
     let access_payload = payloads.access_payload(&pattern);
     let mut access_event_id = None;
     let mut access_retract = false;
+    let mut removed = Vec::new();
     let mut removed_details = Vec::<(
         MixParticipant,
         MixParticipantPreference,
@@ -156,56 +158,11 @@ pub async fn set_mix_access_entry(
             );
             // Migration 0214: the capability locks and removes the
             // participants the stored ban entry matches.
-            let removed =
-                sqlx::query("SELECT * FROM northstar_mix_banned_participants_remove($1, $2)")
-                    .bind(channel_id)
-                    .bind(&pattern)
-                    .fetch_all(&mut *transaction)
-                    .await?;
-            for row in removed {
-                let participant_id: Uuid = row.get("participant_id");
-                let participant = participant_from_row(&row);
-                let preference = MixParticipantPreference {
-                    jid_visibility: row.get("jid_visibility"),
-                    private_messages: row.get("private_messages"),
-                    vcard: row.get("vcard"),
-                    share_presence: row.get("share_presence"),
-                };
-                outcome.removed_participants.push(participant_id);
-                let presence_items =
-                    remove_mix_presence_tx(&mut transaction, channel_id, participant_id).await?;
-                remove_mix_event_tx(
-                    &mut transaction,
-                    channel_id,
-                    NODE_PARTICIPANTS,
-                    &participant_id.to_string(),
-                )
+            removed = sqlx::query("SELECT * FROM northstar_mix_banned_participants_remove($1, $2)")
+                .bind(channel_id)
+                .bind(&pattern)
+                .fetch_all(&mut *transaction)
                 .await?;
-                let local_users = delete_departed_pam_tx(
-                    &mut transaction,
-                    channel_id,
-                    Some(&MixLocalParticipantId::new(participant_id)),
-                    None,
-                )
-                .await?;
-                outcome.removed_local_users.extend(&local_users);
-                roster.extend(
-                    committed_pam_removals_tx(
-                        &mut transaction,
-                        &address,
-                        &accounts,
-                        local_users,
-                        false,
-                    )
-                    .await?,
-                );
-                if !presence_items.is_empty() {
-                    outcome
-                        .removed_presence
-                        .push((participant.clone(), presence_items.clone()));
-                }
-                removed_details.push((participant, preference, presence_items));
-            }
         } else {
             let changed = remove_mix_access_entry_tx(
                 &mut transaction,
@@ -260,7 +217,57 @@ pub async fn set_mix_access_entry(
         if changed {
             access_event_id = Some(Uuid::new_v4());
             access_retract = true;
+            // Who was in the channel through this entry alone leaves with it.
+            // The capability keeps owners, administrators and everybody whom
+            // another entry allows, and does nothing for other access models.
+            removed = sqlx::query(
+                "SELECT * FROM northstar_mix_disallowed_participants_remove($1, $2, $3, $4)",
+            )
+            .bind(channel_id)
+            .bind(&pattern)
+            .bind(&actor)
+            .bind(actor_credential.map(MixActorCredential::as_str))
+            .fetch_all(&mut *transaction)
+            .await?;
         }
+    }
+    for row in removed {
+        let participant_id: Uuid = row.get("participant_id");
+        let participant = participant_from_row(&row);
+        let preference = MixParticipantPreference {
+            jid_visibility: row.get("jid_visibility"),
+            private_messages: row.get("private_messages"),
+            vcard: row.get("vcard"),
+            share_presence: row.get("share_presence"),
+        };
+        outcome.removed_participants.push(participant_id);
+        let presence_items =
+            remove_mix_presence_tx(&mut transaction, channel_id, participant_id).await?;
+        remove_mix_event_tx(
+            &mut transaction,
+            channel_id,
+            NODE_PARTICIPANTS,
+            &participant_id.to_string(),
+        )
+        .await?;
+        let local_users = delete_departed_pam_tx(
+            &mut transaction,
+            channel_id,
+            Some(&MixLocalParticipantId::new(participant_id)),
+            None,
+        )
+        .await?;
+        outcome.removed_local_users.extend(&local_users);
+        roster.extend(
+            committed_pam_removals_tx(&mut transaction, &address, &accounts, local_users, false)
+                .await?,
+        );
+        if !presence_items.is_empty() {
+            outcome
+                .removed_presence
+                .push((participant.clone(), presence_items.clone()));
+        }
+        removed_details.push((participant, preference, presence_items));
     }
     if let Some(event_id) = access_event_id {
         enqueue_mix_node_event_tx(
@@ -329,7 +336,8 @@ pub async fn set_mix_access_entry(
 
 /// Store an access list entry through migration 0211's capability. The caller
 /// has already checked the actor's role, the frozen state and the opposite
-/// list under the channel lock, so any refusal here is an invariant breach.
+/// list under the channel lock, so any refusal here except a full list is an
+/// invariant breach.
 async fn put_mix_access_entry_tx(
     transaction: &mut Transaction<'_, Postgres>,
     channel_id: Uuid,
@@ -349,11 +357,11 @@ async fn put_mix_access_entry_tx(
             .bind(actor_credential.map(MixActorCredential::as_str))
             .fetch_one(&mut **transaction)
             .await?;
-    anyhow::ensure!(
-        outcome.as_deref() == Some("stored"),
-        "MIX access entry capability returned {outcome:?}"
-    );
-    Ok(())
+    match outcome.as_deref() {
+        Some("stored") => Ok(()),
+        Some("full") => Err(MixChannelListFull.into()),
+        _ => anyhow::bail!("MIX access entry capability returned {outcome:?}"),
+    }
 }
 
 /// Remove an access list entry through migration 0211's capability; `true`

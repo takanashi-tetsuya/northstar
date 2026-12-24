@@ -2,10 +2,9 @@ use anyhow::Result;
 use northstar_abuse_policy::ContentIdentityAuthenticators;
 use northstar_delivery_core::MixDelivery;
 use northstar_room_application::mix_service::{
-    foreground, MixPublicationRepository, MixRealJid, PreparedMessage, PublicationRenderer,
-    StoreMixMessageAdmission,
+    foreground, ClaimedMixRecipient, MixPublicationRepository, MixRealJid, PreparedMessage,
+    PublicationRenderer, StoreMixMessageAdmission,
 };
-use uuid::Uuid;
 
 impl MixPublicationRepository for super::UnusedPorts {
     async fn publish_message(
@@ -22,7 +21,7 @@ impl MixPublicationRepository for super::UnusedPorts {
         &self,
         _source: MixDelivery,
         _address: &MixRealJid,
-    ) -> Result<Option<Uuid>> {
+    ) -> Result<Option<ClaimedMixRecipient>> {
         panic!("unexpected repository call: claimed_recipient_account")
     }
 }

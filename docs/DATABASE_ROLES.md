@@ -2586,6 +2586,24 @@ The replaced functions keep their signatures and grants. The three trigger funct
 are private `SECURITY DEFINER` functions now. What is above a new limit stays; only growth is
 refused.
 
+[Migration `0263`](../migrations/0263_mix_peer_controls.sql) closes three gaps of MIX channels:
+
+- `northstar_mix_delivery_event_insert` (`0230`) takes the real bare JID of the participant who
+  sent the message or presence and stores it in the new column `mix_delivery_events.sender_jid`;
+  the old signature is dropped. `northstar_mix_delivery_dead_letter_move` and
+  `northstar_mix_delivery_dead_letter_requeue` carry it along. The runtime compares it with the
+  block list of the recipient (XEP-0191) and sends it to nobody. It is an argument of the caller,
+  like the stanza.
+- The new runtime capability `northstar_mix_disallowed_participants_remove` removes the
+  participants whom a withdrawn entry of the allowed list let in and whom no other entry allows.
+  It proves an owner or administrator with their stream credential, acts only in a channel with
+  the `allowlist` access model and only after the entry is gone, and keeps owners and
+  administrators.
+- `northstar_mix_access_entry_put` (`0245`) answers `full` for a new entry when the list has
+  10,000. `northstar_mix_invitation_issue` (`0245`) refuses when the channel has 1,000 open
+  invitations, and `northstar_mix_invitation_consume` (`0211`) leaves an invitation unspent while
+  the allowed list it would add to is full.
+
 The [authentication authority design](architecture/auth-authority.zh-TW.md) lists every
 capability that issues or changes authentication material and decides, for each, whether
 it moves to a separate `northstar_auth` login, stays with the runtime, or must consume a

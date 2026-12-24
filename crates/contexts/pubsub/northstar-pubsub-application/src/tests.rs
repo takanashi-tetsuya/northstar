@@ -287,6 +287,7 @@ fn pubsub_publish_validation() {
         publish_options: None,
         max_storage_bytes_per_owner: 1024,
         max_nodes_per_owner: 10,
+        may_create_node: true,
         actor_credential: None,
     };
     let cmd = PubSubPublishCommand::from(write);
@@ -299,6 +300,7 @@ fn pubsub_publish_validation() {
         publish_options: None,
         max_storage_bytes_per_owner: 1024,
         max_nodes_per_owner: 10,
+        may_create_node: true,
         actor_credential: None,
     };
     assert!(validate_pubsub_publish_command(&PubSubPublishCommand::from(invalid_write)).is_err());

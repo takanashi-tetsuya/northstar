@@ -538,6 +538,9 @@ pub(super) async fn handle_entity_set<H: PubSubHost>(
             if !has_only_attributes(primary, &["node"]) || !has_no_element_content(primary) {
                 return Ok(PubSubReply::Error("bad-request"));
             }
+            if !may_create_nodes(host, &requester) {
+                return Ok(PubSubReply::Error("forbidden"));
+            }
             let service = host.pubsub_application_service();
             let node_name =
                 match create_node_name(primary.attribute("node"), service.time_sources()) {
@@ -676,6 +679,7 @@ pub(super) async fn handle_entity_set<H: PubSubHost>(
                 publish_options: publish_options.as_ref(),
                 max_storage_bytes_per_owner: limits.max_storage_bytes,
                 max_nodes_per_owner: limits.max_nodes,
+                may_create_node: may_create_nodes(host, &requester),
                 actor_credential,
             });
             let result = service.execute_pubsub_publish(cmd).await?;

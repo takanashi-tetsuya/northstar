@@ -1,4 +1,5 @@
 use super::*;
+use northstar_room_application::mix_service::MixChannelListFull;
 use northstar_room_core::mix::{MixChannelId, MixRealJid};
 
 pub(super) async fn get(
@@ -65,40 +66,19 @@ pub(super) async fn publish(
     );
     let pattern =
         northstar_room_application::mix_service::canonical_mix_access_pattern(&item_ids[0])?;
-    let committed = state
-        .mix_service()
-        .set_mix_access_entry_committed(
-            &MixChannelId::new(channel.id),
-            &MixRealJid::parse(actor)?,
-            &pattern,
-            if node == NODE_BANNED {
-                MixAccessList::Banned
-            } else {
-                MixAccessList::Allowed
-            },
-            MixAccessEntryOperation::Publish { reason: None },
-            federated,
-            actor_credential,
-        )
-        .await?;
-    if committed.outcome.is_none() {
-        return Ok(iq_error_to(
-            &request.id,
-            &channel.jid(),
-            reply_to,
-            "auth",
-            "forbidden",
-        ));
-    }
-    for delta in &committed.roster {
-        push_mix_roster_update(state, delta).await?;
-    }
-    Ok(iq_result_to(
-        &request.id,
-        &channel.jid(),
+    change(
+        state,
+        request,
+        channel,
+        actor,
         reply_to,
-        &mix_empty_pubsub(),
-    ))
+        node,
+        &pattern,
+        MixAccessEntryOperation::Publish { reason: None },
+        federated,
+        actor_credential,
+    )
+    .await
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -115,25 +95,66 @@ pub(super) async fn retract(
 ) -> Result<String> {
     let pattern =
         northstar_room_application::mix_service::canonical_mix_access_pattern(&item_ids[0])?;
-    let Some(_) = state
+    change(
+        state,
+        request,
+        channel,
+        actor,
+        reply_to,
+        node,
+        &pattern,
+        MixAccessEntryOperation::Retract,
+        federated,
+        actor_credential,
+    )
+    .await
+}
+
+/// Both a ban and a withdrawn allowance can remove participants, whose own
+/// accounts then get a roster change.
+#[allow(clippy::too_many_arguments)]
+async fn change(
+    state: &Arc<impl MixHost>,
+    request: &OwnedIq,
+    channel: &MixChannel,
+    actor: &str,
+    reply_to: &str,
+    node: &str,
+    pattern: &str,
+    operation: MixAccessEntryOperation<'_>,
+    federated: Option<&FederatedMixMutation>,
+    actor_credential: Option<&MixActorCredential>,
+) -> Result<String> {
+    let committed = match state
         .mix_service()
-        .set_mix_access_entry(
-            MixAccessEntryUpdate {
-                channel_id: channel.id,
-                actor,
-                pattern: &pattern,
-                list: if node == NODE_BANNED {
-                    MixAccessList::Banned
-                } else {
-                    MixAccessList::Allowed
-                },
-                operation: MixAccessEntryOperation::Retract,
-                actor_credential,
+        .set_mix_access_entry_committed(
+            &MixChannelId::new(channel.id),
+            &MixRealJid::parse(actor)?,
+            pattern,
+            if node == NODE_BANNED {
+                MixAccessList::Banned
+            } else {
+                MixAccessList::Allowed
             },
+            operation,
             federated,
+            actor_credential,
         )
-        .await?
-    else {
+        .await
+    {
+        Ok(committed) => committed,
+        Err(error) if error.is::<MixChannelListFull>() => {
+            return Ok(iq_error_to(
+                &request.id,
+                &channel.jid(),
+                reply_to,
+                "wait",
+                "resource-constraint",
+            ));
+        }
+        Err(error) => return Err(error),
+    };
+    if committed.outcome.is_none() {
         return Ok(iq_error_to(
             &request.id,
             &channel.jid(),
@@ -141,7 +162,10 @@ pub(super) async fn retract(
             "auth",
             "forbidden",
         ));
-    };
+    }
+    for delta in &committed.roster {
+        push_mix_roster_update(state, delta).await?;
+    }
     Ok(iq_result_to(
         &request.id,
         &channel.jid(),

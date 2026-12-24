@@ -64,6 +64,10 @@ is a remote domain too.
   the old ones are destroyed.
 - Rooms that existed before the limits count for the first remote owner on their
   affiliation list.
+- PubSub nodes and MIX channels have no such shares. Users of other servers
+  cannot create them unless `FEDERATED_CREATION_ENABLED=true`; then the limits
+  for each address apply, but nothing limits how many addresses a remote domain
+  uses.
 
 ## Contention model
 

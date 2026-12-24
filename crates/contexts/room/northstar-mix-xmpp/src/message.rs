@@ -148,6 +148,7 @@ pub async fn process_private_message(
             delivery_id: None,
             mix_source: None,
             channel_jid: &channel.jid(),
+            sender: Some(&sender.jid),
             recipient: &recipient,
             stanza: delivery.finish(),
             authoritative_stanza_id: None,

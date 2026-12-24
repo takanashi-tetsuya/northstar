@@ -224,6 +224,7 @@ async fn apply_info_update(
             authoritative_stanza_id: None,
             archive: false,
             encrypted: false,
+            sender: None,
         },
     )
     .await?;
@@ -571,6 +572,7 @@ async fn apply_config_update(
             authoritative_stanza_id: None,
             archive: false,
             encrypted: false,
+            sender: None,
         },
     )
     .await?;

@@ -12,6 +12,17 @@ pub(super) async fn create_channel(
     federated: Option<&FederatedMixMutation>,
     actor_credential: Option<&MixActorCredential>,
 ) -> Result<String> {
+    // The limit of channels counts bare JIDs, and a remote domain can invent
+    // any number of those.
+    if federated.is_some() && !state.federated_creation_enabled() {
+        return Ok(iq_error_to(
+            &request.id,
+            mix_domain,
+            reply_to,
+            "auth",
+            "forbidden",
+        ));
+    }
     let (outcome, localpart) = state
         .mix_service()
         .create_mix_channel(

@@ -233,7 +233,9 @@ pub(super) async fn handoff_mix_delivery<A: ClusterAdapters>(
         .outbox_claimed_recipient_account(source, &address)
         .await
     {
-        Ok(Some(account_id)) if account_id == session.user_id => {}
+        // The node that claimed the delivery has compared the block list with
+        // the channel and the sender.
+        Ok(Some(claimed)) if claimed.account_id == session.user_id => {}
         Ok(Some(_)) => return DirectDeliverySend::Accepted(false),
         Ok(None) => return DirectDeliverySend::StopFanout,
         Err(error) => {

@@ -666,6 +666,14 @@ pub struct RawConfig {
     #[serde(default = "default_true")]
     pub federation_enabled: bool,
 
+    /// Lets users of other servers and of external components create PubSub
+    /// nodes and MIX channels. The limits per owner count bare JIDs, and a
+    /// hostile domain can invent any number of those, so only a deployment
+    /// that trusts its peers should enable it. What they already own keeps
+    /// working either way.
+    #[serde(default = "default_false")]
+    pub federated_creation_enabled: bool,
+
     /// Prefer certificate-authenticated SASL EXTERNAL for S2S. This switch is
     /// primarily useful for interoperability tests and legacy deployments.
     #[serde(default = "default_true")]

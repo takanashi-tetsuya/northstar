@@ -135,6 +135,7 @@ command if you use the published images.
 | --- | --- |
 | `STORAGE_DATABASE_URL_FILE`, `AUTH_DATABASE_URL_FILE` | New. Required when the database roles are separated; Compose sets them. |
 | `INVITATION_REQUIRED` | The default is now `true`: a new account needs an invitation. An existing `.env` that says `false` keeps open registration; one that does not name the setting now requires invitations. |
+| `FEDERATED_CREATION_ENABLED` | New, and `false`: users of other servers and of external components can no longer create PubSub nodes and MIX channels. The ones they have keep working. Set it to `true` only if you trust every server that can connect. |
 | `SM_MAX_UNACKED_STANZAS` | The default is now `2048`. An existing `512` keeps working. |
 | `ABUSE_MESSAGE_FREE_BURST` | The default is now `240`, and an `.env` from 0.2.0 says `60`. Raise it: typing notifications and read markers count as well, and only the Web client can send more. |
 | `S2S_OUTBOX_RETRY_MAX_SECONDS`, `S2S_OUTBOX_MAX_ATTEMPTS` | The defaults are now `300` and `2500`, and an `.env` from 0.2.0 says `3600` and `200`. With the old values, messages can wait an hour after another server came back. Change both together. |

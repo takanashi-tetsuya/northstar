@@ -376,6 +376,7 @@ pub async fn retract_mix_message(
             authoritative_stanza_id: Some(retraction_id),
             archive: true,
             encrypted: false,
+            sender: Some(&sender),
         },
     )
     .await?;

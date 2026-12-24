@@ -28,13 +28,22 @@ async fn count(connection: &mut PgConnection, sql: &'static str) -> i64 {
         .unwrap()
 }
 
+async fn sender(connection: &mut PgConnection, sql: &'static str, event: Uuid) -> String {
+    sqlx::query_scalar(sql)
+        .bind(event)
+        .fetch_one(&mut *connection)
+        .await
+        .unwrap()
+}
+
 /// Queue one leased recipient through the capabilities and return
 /// `(event, delivery, lease token)`.
 async fn leased_delivery(connection: &mut PgConnection, recipient: &str) -> (Uuid, Uuid, Uuid) {
     let event = Uuid::new_v4();
     let created: Option<bool> = sqlx::query_scalar(
         "SELECT northstar_mix_delivery_event_insert($1,$2,'queue@mix.example.test',
-                '<message xmlns=''jabber:client'' type=''groupchat''/>',NULL,FALSE,FALSE)",
+                '<message xmlns=''jabber:client'' type=''groupchat''/>',NULL,FALSE,FALSE,
+                'sender@remote.test')",
     )
     .bind(event)
     .bind(Uuid::new_v4())
@@ -140,11 +149,12 @@ async fn mix_delivery_queue_capabilities_refuse_malformed_input() {
 
     // Invalid input answers NULL or an empty set and writes nothing.
     for sql in [
-        "SELECT northstar_mix_delivery_event_insert(NULL,gen_random_uuid(),'m@x.test','<m/>',NULL,FALSE,FALSE)",
-        "SELECT northstar_mix_delivery_event_insert(gen_random_uuid(),gen_random_uuid(),'m','<m/>',NULL,FALSE,FALSE)",
-        "SELECT northstar_mix_delivery_event_insert(gen_random_uuid(),gen_random_uuid(),'m@x.test','',NULL,FALSE,FALSE)",
-        "SELECT northstar_mix_delivery_event_insert(gen_random_uuid(),gen_random_uuid(),'m@x.test','<m/>',NULL,TRUE,FALSE)",
-        "SELECT northstar_mix_delivery_event_insert(gen_random_uuid(),gen_random_uuid(),'m@x.test','<m/>',gen_random_uuid(),FALSE,FALSE)",
+        "SELECT northstar_mix_delivery_event_insert(NULL,gen_random_uuid(),'m@x.test','<m/>',NULL,FALSE,FALSE,NULL)",
+        "SELECT northstar_mix_delivery_event_insert(gen_random_uuid(),gen_random_uuid(),'m','<m/>',NULL,FALSE,FALSE,NULL)",
+        "SELECT northstar_mix_delivery_event_insert(gen_random_uuid(),gen_random_uuid(),'m@x.test','',NULL,FALSE,FALSE,NULL)",
+        "SELECT northstar_mix_delivery_event_insert(gen_random_uuid(),gen_random_uuid(),'m@x.test','<m/>',NULL,TRUE,FALSE,NULL)",
+        "SELECT northstar_mix_delivery_event_insert(gen_random_uuid(),gen_random_uuid(),'m@x.test','<m/>',gen_random_uuid(),FALSE,FALSE,NULL)",
+        "SELECT northstar_mix_delivery_event_insert(gen_random_uuid(),gen_random_uuid(),'m@x.test','<m/>',NULL,FALSE,FALSE,'s@x.test/pc')",
         "SELECT northstar_mix_delivery_capacity_reserve(ARRAY[]::int2[],ARRAY[]::int8[],ARRAY[]::int8[])",
         "SELECT northstar_mix_delivery_capacity_reserve(ARRAY[64]::int2[],ARRAY[1]::int8[],ARRAY[1]::int8[])",
         "SELECT northstar_mix_delivery_capacity_reserve(ARRAY[3,3]::int2[],ARRAY[1,1]::int8[],ARRAY[1,1]::int8[])",
@@ -243,7 +253,7 @@ async fn mix_delivery_events_sequences_and_dead_letters_follow_the_queue() {
 
     let (event, delivery, token) = leased_delivery(connection, &recipient).await;
     let again: Option<bool> = sqlx::query_scalar(
-        "SELECT northstar_mix_delivery_event_insert($1,gen_random_uuid(),'queue@mix.example.test','<m/>',NULL,FALSE,FALSE)",
+        "SELECT northstar_mix_delivery_event_insert($1,gen_random_uuid(),'queue@mix.example.test','<m/>',NULL,FALSE,FALSE,NULL)",
     )
     .bind(event)
     .fetch_one(&mut *connection)
@@ -277,6 +287,15 @@ async fn mix_delivery_events_sequences_and_dead_letters_follow_the_queue() {
     .fetch_one(&mut *connection)
     .await
     .unwrap();
+    assert_eq!(
+        sender(
+            connection,
+            "SELECT sender_jid::text FROM mix_delivery_dead_letters WHERE event_id=$1",
+            event
+        )
+        .await,
+        "sender@remote.test"
+    );
     let live: i64 =
         sqlx::query_scalar("SELECT count(*) FROM mix_delivery_recipients WHERE event_id=$1")
             .bind(event)
@@ -321,6 +340,15 @@ async fn mix_delivery_events_sequences_and_dead_letters_follow_the_queue() {
             .await
             .unwrap();
     assert_eq!(requeued.as_deref(), Some("requeued"));
+    assert_eq!(
+        sender(
+            connection,
+            "SELECT sender_jid::text FROM mix_delivery_events WHERE event_id=$1",
+            event
+        )
+        .await,
+        "sender@remote.test"
+    );
     let tail: i64 = sqlx::query_scalar(
         "SELECT delivery_sequence FROM mix_delivery_recipients WHERE event_id=$1 AND recipient_jid=$2",
     )

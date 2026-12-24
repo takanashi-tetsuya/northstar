@@ -107,6 +107,7 @@ impl Fixture {
                 authoritative_stanza_id: None,
                 archive: false,
                 encrypted: false,
+                sender: None,
             },
         )
         .await?
@@ -178,8 +179,10 @@ async fn reassigned_address_does_not_receive_the_old_accounts_delivery() -> Resu
         let row = fixture.claim(id).await?;
         let address = MixRealJid::parse(LOCAL)?;
         assert_eq!(
-            claimed_recipient_account(&fixture.pool, source(&row), &address).await?,
-            Some(original)
+            claimed_recipient_account(&fixture.pool, source(&row), &address)
+                .await?
+                .map(|claimed| (claimed.account_id, claimed.sender)),
+            Some((original, None))
         );
         sqlx::query("DELETE FROM users WHERE id=$1")
             .bind(original)

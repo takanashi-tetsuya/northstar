@@ -32,26 +32,31 @@ impl crate::ports::MixChannelPolicyReader for Context {
         queries: &[RoomDeliveryPolicyQuery<'_>],
         lane: ChannelStanzaDatabaseLane,
     ) -> Result<Vec<RoomDeliveryDecision>> {
-        if let [query] = queries {
-            if query.kind.is_none() {
-                let owner_id = query.route.account_id;
-                let blocked = match lane {
-                    ChannelStanzaDatabaseLane::LiveIngress => {
-                        self.service
-                            .is_blocked(owner_id, query.visible_peer)
-                            .await?
-                    }
-                    ChannelStanzaDatabaseLane::DurableOutbox => {
-                        self.service
-                            .outbox_is_blocked(owner_id, query.visible_peer)
-                            .await?
-                    }
-                };
-                if blocked {
-                    return Ok(vec![RoomDeliveryDecision::Blocked]);
+        let mut decisions = Vec::with_capacity(queries.len());
+        for query in queries {
+            let owner_id = query.route.account_id;
+            let blocked = match (query.kind, query.real_peer, lane) {
+                (Some(_), _, _) => false,
+                (None, Some(sender), _) => {
+                    self.state.blocked_sender.lock().unwrap().as_deref() == Some(sender)
                 }
-            }
+                (None, None, ChannelStanzaDatabaseLane::LiveIngress) => {
+                    self.service
+                        .is_blocked(owner_id, query.visible_peer)
+                        .await?
+                }
+                (None, None, ChannelStanzaDatabaseLane::DurableOutbox) => {
+                    self.service
+                        .outbox_is_blocked(owner_id, query.visible_peer)
+                        .await?
+                }
+            };
+            decisions.push(if blocked {
+                RoomDeliveryDecision::Blocked
+            } else {
+                RoomDeliveryDecision::Allow
+            });
         }
-        Ok(vec![RoomDeliveryDecision::Allow; queries.len()])
+        Ok(decisions)
     }
 }

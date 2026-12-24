@@ -1268,6 +1268,11 @@ def setup() -> None:
         bob = connect(B, BOB, "setup-b")
     created = iq(bob, "fed-create", "mix.remote.localhost", f"<create xmlns='{CORE}' channel='fedruntime'/>")
     check("type='result'" in created, f"remote channel create failed: {created}")
+    refused = iq(alice, "fed-create-refused", "mix.remote.localhost", f"<create xmlns='{CORE}' channel='fedrefused'/>")
+    check(
+        "type='error'" in refused and "<forbidden" in refused,
+        f"a user of another server created a channel: {refused}",
+    )
     nodes = "".join(
         f"<subscribe node='{node}'/>"
         for node in (

@@ -45,8 +45,8 @@ pub use self::contracts::{
     AccessChangeOutcome, BeginRemotePamJoin, BeginRemotePamLeave, ClaimedMixDelivery,
     ClaimedPamResult, CreateChannelOutcome, FederatedMixIqReplay, FederatedMixMutation,
     JoinChannelOutcome, JoinMixRequest, LeaveMixOutcome, MixAccessEntryOperation,
-    MixAccessEntryUpdate, MixAccessList, MixAccount, MixChannel, MixConfigUpdate,
-    MixDeliveryDeadLetter, MixInfoUpdate, MixInvitationProof, MixMucLinkOutcome,
+    MixAccessEntryUpdate, MixAccessList, MixAccount, MixChannel, MixChannelListFull,
+    MixConfigUpdate, MixDeliveryDeadLetter, MixInfoUpdate, MixInvitationProof, MixMucLinkOutcome,
     MixMutationAdmission, MixMutationOutcome, MixParticipantPreference,
     MixParticipantPreferenceUpdateOutcome, MixReflectionKind, MixRelayProfileDenial,
     MixRelayProfileKind, MixRelayProfileQuery, MixRelayProfileRequester, MixRelayProfileResult,
@@ -91,8 +91,8 @@ pub use self::presence_recovery_repository::{
     RecoveryProbeTarget, RecoveryProgress, RECOVERY_PRESENCE_PAGE_CAP,
 };
 pub use self::publication_repository::{
-    LockedPublisher, MixDeliveryRecipientAuthority, MixPublicationRepository, PreparedMessage,
-    PublicationOutcome, PublicationRenderer,
+    ClaimedMixRecipient, LockedPublisher, MixDeliveryRecipientAuthority, MixPublicationRepository,
+    PreparedMessage, PublicationOutcome, PublicationRenderer,
 };
 pub use self::relay_return_repository::{MixRelayReturnRepository, RelayProfileSnapshot};
 pub use self::wake::{MixDeliveryWakeBroker, MixDeliveryWakeSubscription};

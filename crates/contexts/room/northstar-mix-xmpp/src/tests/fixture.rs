@@ -36,6 +36,8 @@ pub enum Call {
     Register,
     Replay(bool),
     Channel(String, String),
+    Create(String, String),
+    Access(String, bool),
     Member(Uuid, String),
     Preference(Uuid, String),
     PreferenceWrite(Uuid, String, PreferencePatch),
@@ -92,6 +94,11 @@ pub struct State {
     pub publisher_visibility: Mutex<VecDeque<&'static str>>,
     pub publisher_mismatches: Mutex<VecDeque<bool>>,
     pub publisher_writes: Mutex<Vec<PublisherWrite>>,
+    pub federated_creation: AtomicBool,
+    /// The participant whose message or presence the claimed delivery is.
+    pub claimed_sender: Mutex<Option<MixRealJid>>,
+    /// The only real address that the recipient blocks.
+    pub blocked_sender: Mutex<Option<String>>,
 }
 
 impl State {
@@ -383,9 +390,56 @@ impl MixRepository for Repository {
         })
     }
 
+    async fn create_mix_channel(
+        &self,
+        _service_domain: &str,
+        requested_localpart: Option<&str>,
+        creator_jid: &str,
+        _max_channels_per_owner: i64,
+        _federated: Option<&FederatedMixMutation>,
+        _actor_credential: Option<&northstar_room_application::mix_service::MixActorCredential>,
+    ) -> Result<(CreateChannelOutcome, String)> {
+        let localpart = requested_localpart.unwrap_or_default().to_owned();
+        self.0
+            .record(Call::Create(creator_jid.into(), localpart.clone()));
+        Ok((
+            CreateChannelOutcome::Created(Uuid::from_u128(93)),
+            localpart,
+        ))
+    }
+
+    /// Every list of the recorded channel is full.
+    async fn set_mix_access_entry(
+        &self,
+        update: MixAccessEntryUpdate<'_>,
+        _federated: Option<&FederatedMixMutation>,
+    ) -> Result<Option<AccessChangeOutcome>> {
+        self.0.record(Call::Access(
+            update.pattern.to_owned(),
+            update.list == MixAccessList::Banned,
+        ));
+        Err(MixChannelListFull.into())
+    }
+
+    async fn mix_private_message_recipient(
+        &self,
+        _channel_id: Uuid,
+        sender: &str,
+        recipient_id: Uuid,
+    ) -> Result<Option<(MixParticipant, MixParticipant)>> {
+        let participant = |participant_id, jid: &str| MixParticipant {
+            participant_id,
+            jid: jid.into(),
+            nick: None,
+        };
+        Ok(Some((
+            participant(Uuid::from_u128(96), sender),
+            participant(recipient_id, "bob@local.test"),
+        )))
+    }
+
     unused_repository_methods! {
         link_local_muc_mirror(mix_domain: &str, localpart: &str, actor_bare_jid: &str, local_domain: &str) -> MixMucLinkOutcome;
-        create_mix_channel(service_domain: &str, requested_localpart: Option<&str>, creator_jid: &str, max_channels_per_owner: i64, federated: Option<&FederatedMixMutation>, actor_credential: Option<&northstar_room_application::mix_service::MixActorCredential>) -> (CreateChannelOutcome, String);
         discoverable_mix_channel_page(service_domain: &str, requester: &str, after: Option<&str>, before: Option<Option<&str>>, max: i64) -> Option<MixDiscoPage>;
         mix_role(channel_id: Uuid, jid: &str) -> Option<String>;
         mix_channel_discoverable_to(channel: &MixChannel, actor: &str) -> bool;
@@ -402,12 +456,10 @@ impl MixRepository for Repository {
         authorized_mix_access_entries(channel_id: Uuid, actor: &str, banned: bool, limit: i64) -> MixReadOutcome<Vec<String>>;
         update_mix_info(channel_id: Uuid, actor: &str, update: MixInfoUpdate, federated: Option<&FederatedMixMutation>, actor_credential: Option<&northstar_room_application::mix_service::MixActorCredential>) -> MixMutationOutcome;
         update_mix_config(channel_id: Uuid, actor: &str, update: MixConfigUpdate, roles: MixRoleUpdate, federated: Option<&FederatedMixMutation>, actor_credential: Option<&northstar_room_application::mix_service::MixActorCredential>) -> MixMutationOutcome;
-        set_mix_access_entry(update: MixAccessEntryUpdate<'_>, federated: Option<&FederatedMixMutation>) -> Option<AccessChangeOutcome>;
         register_mix_nick(service_domain: &str, actor: &str, nick: &str, federated: Option<&FederatedMixMutation>, actor_credential: Option<&northstar_room_application::mix_service::MixActorCredential>) -> RegisterMixNickOutcome;
         update_mix_participant_preference(channel_id: Uuid, actor: &str, preference: &MixParticipantPreference, federated: Option<&FederatedMixMutation>, actor_credential: Option<&northstar_room_application::mix_service::MixActorCredential>) -> Option<MixParticipantPreferenceUpdateOutcome>;
         authorized_mix_jid_map_entries(channel_id: Uuid, actor: &str, limit: i64) -> MixReadOutcome<Vec<(String, String)>>;
         issue_mix_invitation(channel_id: Uuid, inviter: &str, invitee: &str, token: &str, lifetime: northstar_time::Duration, federated: Option<&FederatedMixMutation>, actor_credential: Option<&northstar_room_application::mix_service::MixActorCredential>) -> bool;
-        mix_private_message_recipient(channel_id: Uuid, sender: &str, recipient_id: Uuid) -> Option<(MixParticipant, MixParticipant)>;
         relay_profile_snapshot(query: MixRelayProfileQuery) -> MixRelayProfileResult;
         latest_roster_change_for_contact(user_id: Uuid, contact_jid: &str) -> Option<northstar_roster_core::RosterChange>;
         mix_muc_mirror_for_mix(mix_channel_id: Uuid) -> Option<MixMucMirror>;
@@ -737,6 +789,9 @@ impl Context {
             publisher_visibility: Mutex::new(VecDeque::new()),
             publisher_mismatches: Mutex::new(VecDeque::new()),
             publisher_writes: Mutex::new(Vec::new()),
+            federated_creation: AtomicBool::new(false),
+            claimed_sender: Mutex::new(None),
+            blocked_sender: Mutex::new(None),
         });
         let generations = Arc::new(Vec::new());
         let service = MixService::new_with_outbox_database_admission(

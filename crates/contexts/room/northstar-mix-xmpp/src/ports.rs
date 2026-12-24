@@ -298,6 +298,8 @@ pub trait MixHost: MixRelayPolicyReader + 'static {
     fn pending_mix_iq(&self) -> &MixIqRelayIndex;
     fn federation_domain_allowed(&self, domain: &str) -> bool;
     fn mix_muc_mirror_enabled(&self) -> bool;
+    /// Whether users of other domains may create channels.
+    fn federated_creation_enabled(&self) -> bool;
     fn xmpp_extension_enabled(&self, id: XepId) -> bool;
     fn session_entries_for(&self, jid: &str) -> Vec<(String, Self::Session)>;
     fn sessions_for(&self, jid: &str) -> Vec<Self::Session>;

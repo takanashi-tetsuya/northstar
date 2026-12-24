@@ -1660,6 +1660,24 @@ def run(server_pids: tuple[int, ...] = ()) -> None:
         "</x></configure></pubsub></iq>"
     )
     alice.receive_until("federated-pubsub-create")
+    for request_id, operation in (
+        ("remote-pubsub-create", "<create node='federation/remote'/>"),
+        ("remote-pubsub-instant", "<create/>"),
+        (
+            "remote-pubsub-publish",
+            "<publish node='federation/remote'><item id='a'>"
+            "<value xmlns='urn:northstar:federation'>refused</value></item></publish>",
+        ),
+    ):
+        bob.send(
+            f"<iq xmlns='jabber:client' type='set' id='{request_id}' to='{local_pubsub}'>"
+            f"<pubsub xmlns='http://jabber.org/protocol/pubsub'>{operation}</pubsub></iq>"
+        )
+        refused, _ = bob.receive_until(request_id, timeout=20)
+        fixture.check(
+            "type='error'" in refused and "<forbidden" in refused,
+            f"a user of another server created a PubSub node ({request_id}): {refused}",
+        )
     bob.send(
         f"<iq xmlns='jabber:client' type='set' id='federated-pubsub-subscribe' to='{local_pubsub}'>"
         "<pubsub xmlns='http://jabber.org/protocol/pubsub'>"

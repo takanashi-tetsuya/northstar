@@ -12,6 +12,8 @@ pub struct PubSubPublishWrite<'a> {
     pub publish_options: Option<&'a PubSubNodeConfig>,
     pub max_storage_bytes_per_owner: i64,
     pub max_nodes_per_owner: i64,
+    /// Whether the publisher may create the node when it does not exist.
+    pub may_create_node: bool,
 }
 
 pub struct PubSubSubscribeWrite<'a> {

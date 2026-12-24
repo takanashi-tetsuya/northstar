@@ -109,6 +109,13 @@ impl<
         }
         let mut node = self.get_node(write.node).await?;
         if node.is_none() {
+            // The same answer as for a node of somebody else, so it does not
+            // tell whether the node exists.
+            if !write.may_create_node {
+                return Ok(PubSubPublishResult {
+                    outcome: PubSubPublishOutcome::Forbidden,
+                });
+            }
             let requested_config = write
                 .publish_options
                 .cloned()

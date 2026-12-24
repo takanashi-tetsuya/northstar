@@ -52,6 +52,8 @@ pub trait PubSubHost: Sync {
     fn pubsub_server_name(&self) -> &str;
     /// The node and storage limits of one node owner.
     fn pubsub_node_owner_limits(&self) -> PubSubOwnerLimits;
+    /// Whether users of other domains may create nodes.
+    fn pubsub_federated_creation_enabled(&self) -> bool;
     /// The PubSub application service, over the repository the composition root binds.
     fn pubsub_application_service(&self) -> &PubSubService<impl crate::PubSubRepositories>;
 }
@@ -63,6 +65,15 @@ pub struct PubSubOwnerLimits {
     pub max_nodes: i64,
     /// The most bytes of item storage one owner's nodes may hold.
     pub max_storage_bytes: i64,
+}
+
+/// Whether a requester may create nodes, also by publishing to a missing one.
+/// The limits count bare JIDs, and a remote domain can invent any number of
+/// those, so only the users of this server may unless configured otherwise.
+fn may_create_nodes<H: PubSubHost>(host: &H, requester: &str) -> bool {
+    host.pubsub_federated_creation_enabled()
+        || northstar_xmpp_types::jid::CanonicalJid::parse(requester)
+            .is_ok_and(|jid| jid.domainpart() == host.pubsub_local_domain())
 }
 
 #[derive(Clone, Debug)]

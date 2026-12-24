@@ -810,3 +810,99 @@ async fn mix_channel_configure_waits_for_a_concurrent_change_or_shared_lock() {
     }
     cleanup(&pool, &owner, user).await;
 }
+
+#[tokio::test]
+#[ignore = "requires TEST_DATABASE_URL pointing to an isolated PostgreSQL database"]
+async fn mix_access_lists_and_open_invitations_have_a_limit() {
+    let pool = crate::support::operation_mutation_pool().await;
+    crate::support::mix_hosted_elsewhere(&pool).await;
+    let mut transaction = pool.begin().await.unwrap();
+    let tx = &mut *transaction;
+    let (_, owner) = account(tx, "mix-limit-owner", false, false).await;
+    let channel = new_channel(tx, &owner).await;
+    for (table, banned, own) in [
+        ("mix_allowed", false, "friend@remote.test"),
+        ("mix_banned", true, "enemy@remote.test"),
+    ] {
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "INSERT INTO {table}(channel_id,jid_pattern,added_by)
+             SELECT $1,'{table}-'||n||'@remote.test',$2 FROM generate_series(1,9999) n"
+        )))
+        .bind(channel)
+        .bind(&owner)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+        for (pattern, expected) in [
+            (own, "stored"),
+            ("late@remote.test", "full"),
+            // An entry of a full list can still be written again.
+            (own, "stored"),
+        ] {
+            assert_eq!(
+                access_put(tx, channel, banned, pattern, &owner)
+                    .await
+                    .as_deref(),
+                Some(expected),
+                "{table} {pattern}"
+            );
+        }
+    }
+
+    // An invitation adds its invitee to the allowed list. While that is full
+    // it stays unspent, except for somebody who is on the list already.
+    for (invitee, token) in [("late@remote.test", 1), ("friend@remote.test", 2)] {
+        assert_eq!(issue(tx, channel, &owner, invitee, token).await, Some(true));
+    }
+    assert_eq!(
+        consume(tx, channel, &owner, "late@remote.test", 1).await,
+        Some(false)
+    );
+    assert_eq!(
+        consume(tx, channel, &owner, "friend@remote.test", 2).await,
+        Some(true)
+    );
+    assert_eq!(
+        access_remove(tx, channel, false, "friend@remote.test", &owner)
+            .await
+            .as_deref(),
+        Some("removed")
+    );
+    assert_eq!(
+        consume(tx, channel, &owner, "late@remote.test", 1).await,
+        Some(true)
+    );
+
+    // Expired and spent invitations do not count.
+    for (count, age, prefix) in [(998, "0 hours", "open"), (5, "2 hours", "expired")] {
+        sqlx::query(
+            "INSERT INTO mix_invitations(id,channel_id,inviter_jid,invitee_jid,token_hash,created_at,expires_at)
+             SELECT gen_random_uuid(),$1,$2,$3||n||'@remote.test',sha256(convert_to($3||n,'UTF8')),
+                    clock_timestamp()-$4::interval,clock_timestamp()-$4::interval+interval '1 hour'
+               FROM generate_series(1,$5) n",
+        )
+        .bind(channel)
+        .bind(&owner)
+        .bind(prefix)
+        .bind(age)
+        .bind(count)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    }
+    for (token, expected) in [(3, true), (4, true), (5, false)] {
+        assert_eq!(
+            issue(tx, channel, &owner, "guest@remote.test", token).await,
+            Some(expected),
+            "invitation {token}"
+        );
+    }
+    // The limit belongs to one channel.
+    let other = new_channel(tx, &owner).await;
+    assert_eq!(
+        issue(tx, other, &owner, "guest@remote.test", 6).await,
+        Some(true)
+    );
+    transaction.rollback().await.unwrap();
+    pool.close().await;
+}

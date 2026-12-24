@@ -118,6 +118,7 @@ pub async fn enqueue_mix_presence_event_tx(
             authoritative_stanza_id: None,
             archive: false,
             encrypted: false,
+            sender: Some(participant),
         },
     )
     .await?;
@@ -296,6 +297,7 @@ pub async fn enqueue_mix_node_event_tx(
             authoritative_stanza_id: None,
             archive: false,
             encrypted: false,
+            sender: None,
         },
     )
     .await?;

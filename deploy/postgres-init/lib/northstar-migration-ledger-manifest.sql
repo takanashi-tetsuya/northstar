@@ -272,6 +272,7 @@ INSERT INTO pg_temp.northstar_migration_ledger_manifest(
   (259,'remote muc room limits',pg_catalog.decode('0887fd3feb1262b20c684a5d5d11a4b9e18329637c38da79209f64da9d9428992fa0c1e4b357c4297f17b560ad9c82df','hex')),
   (260,'abuse actor states on charge',pg_catalog.decode('e919c125b592b31502e9e281c82f96542a24c257e18812469d1128b7e5833a039ab23fa6405bd3fc9ea444abb0ff1d5a','hex')),
   (261,'account enumeration and passkey authority',pg_catalog.decode('e54adbd9bd969af971da8dc37b8a89fc91b35f9b8f7035311a854c37ca9bc4bcbe86904a588f1ff45c8d426201f058da','hex')),
-  (262,'pubsub publisher shares',pg_catalog.decode('7ec71f72c7209cc79c5aa4f48ac7d1c6de0bccabaadb872b0f9dd77b444c522ed0d9ce70b7b975de1bc9b428f8537c9d','hex'));
+  (262,'pubsub publisher shares',pg_catalog.decode('7ec71f72c7209cc79c5aa4f48ac7d1c6de0bccabaadb872b0f9dd77b444c522ed0d9ce70b7b975de1bc9b428f8537c9d','hex')),
+  (263,'mix peer controls',pg_catalog.decode('0c50779ad31c8966382448ea66d80cfef104d8b139af3cde554042c19726b9f8c99e33e24df8b1951b1ac9d7263120bd','hex'));
 
 \set northstar_migration_ledger_manifest_is_loaded true

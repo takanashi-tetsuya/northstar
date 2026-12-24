@@ -280,6 +280,7 @@ async fn admit_message(
                     authoritative_stanza_id: Some(authoritative_id),
                     archive: true,
                     encrypted,
+                    sender: Some(&participant),
                 },
             )
             .await?;

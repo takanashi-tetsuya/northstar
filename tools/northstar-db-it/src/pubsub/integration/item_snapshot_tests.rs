@@ -35,6 +35,10 @@ impl PubSubHost for SnapshotHost {
         }
     }
 
+    fn pubsub_federated_creation_enabled(&self) -> bool {
+        false
+    }
+
     fn pubsub_application_service(
         &self,
     ) -> &PubSubService<impl northstar_pubsub_xmpp::PubSubRepositories> {

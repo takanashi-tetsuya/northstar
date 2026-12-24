@@ -2139,6 +2139,15 @@ now also fires when one publisher is over its share; see
 [PUBSUB_EVENT_OUTBOX.md](PUBSUB_EVENT_OUTBOX.md) for the query that shows whose
 rows wait.
 
+[Migration `0263`](../migrations/0263_mix_peer_controls.sql) makes a block
+(XEP-0191) also stop what the blocked person sends through a MIX channel,
+removes participants whose allowance is withdrawn, and limits the allowed and
+banned lists (10,000 entries each) and the open invitations (1,000) of a
+channel. Reconcile exact grants right after it and upgrade every node together:
+an older node cannot queue a MIX delivery any more. Lists above the limit stay.
+Deliveries that were queued before the migration do not name their sender and
+are delivered as before.
+
 The runtime sends API session bearers to PostgreSQL as statement parameters
 (migrations `0236`–`0238`). PostgreSQL does not log parameters unless statement
 logging is on, but `log_min_duration_statement`,

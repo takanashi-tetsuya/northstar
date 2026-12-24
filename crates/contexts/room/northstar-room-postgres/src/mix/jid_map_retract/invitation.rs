@@ -1,6 +1,6 @@
 use super::*;
 use northstar_room_application::mix_service::{
-    FederatedMixOutcome, IssueMixInvitation, PreparedMixInvitationToken,
+    FederatedMixOutcome, IssueMixInvitation, MixChannelListFull, PreparedMixInvitationToken,
 };
 use northstar_room_core::mix::MixChannelAddress;
 
@@ -102,10 +102,13 @@ pub(super) async fn store_mix_invitation(
             .bind(write.actor_credential.map(MixActorCredential::as_str))
             .fetch_one(&mut *transaction)
             .await?;
-    anyhow::ensure!(
-        issued == Some(true),
-        "MIX invitation capability returned {issued:?}"
-    );
+    match issued {
+        Some(true) => {}
+        // The inviter's right was checked above under the channel lock, so
+        // only the limit of open invitations is left as a reason.
+        Some(false) => return Err(MixChannelListFull.into()),
+        None => anyhow::bail!("MIX invitation capability refused its arguments"),
+    }
     finalize_federated_mix_mutation_tx(
         effects,
         &mut transaction,

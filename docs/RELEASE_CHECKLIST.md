@@ -546,6 +546,11 @@ and Docker artifacts and their provenance. They do not repeat source CI.
   which gives each publisher a share of the PubSub event outbox and lets node
   owners add only their own subscriptions; reconcile exact grants right after
   it. Nodes can be upgraded one by one.
+- [ ] Apply [migration `0263`](../migrations/0263_mix_peer_controls.sql),
+  which applies block lists to the senders of MIX messages, removes
+  participants with a withdrawn allowance, limits the lists of a channel and
+  drops one old signature; reconcile exact grants right after it and upgrade
+  every node together.
 - [ ] Apply [migration `0255`](../migrations/0255_admin_password_reset.sql),
   which adds the password reset by an administrator; reconcile exact grants
   right after it. Nodes can be upgraded one by one.

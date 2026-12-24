@@ -114,6 +114,9 @@ run_exact_ignored \
   room::mix_pam_projection::destroy_racing_join_returns_a_removal_for_every_committed_member
 
 run_exact_ignored \
+  room::mix_pam_projection::a_withdrawn_allowance_removes_the_roster_item_of_a_member
+
+run_exact_ignored \
   room::mix_pam_projection::ban_then_rejoin_pairs_each_roster_version_with_its_annotation
 
 run_exact_ignored \
@@ -196,6 +199,15 @@ run_exact_ignored \
 
 run_exact_ignored \
   room::mix_role_incarnation::a_frozen_channel_refuses_new_access_but_still_bans_and_lets_participants_leave
+
+run_exact_ignored \
+  room::mix_peer_controls::withdrawing_an_allowance_removes_whom_no_other_entry_allows
+
+run_exact_ignored \
+  room::mix_peer_controls::the_removal_needs_a_withdrawn_entry_and_a_channel_administrator
+
+run_exact_ignored \
+  room::mix_peer_controls::a_delivery_names_its_sender_to_the_claiming_worker_only
 
 run_exact_ignored \
   room::mix_delivery_capacity::bound_delivery_ack_releases_original_capacity

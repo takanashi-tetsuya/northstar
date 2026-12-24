@@ -51,6 +51,10 @@ impl MixHost for ServerNode {
         self.config.mix_muc_mirror_enabled
     }
 
+    fn federated_creation_enabled(&self) -> bool {
+        self.config.federated_creation_enabled
+    }
+
     fn xmpp_extension_enabled(&self, id: northstar_xep_core::XepId) -> bool {
         self.config.xmpp_extension_enabled(id)
     }

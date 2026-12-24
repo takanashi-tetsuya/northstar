@@ -82,6 +82,10 @@ impl northstar_pubsub_xmpp::pubsub::PubSubHost for ServerNode {
         }
     }
 
+    fn pubsub_federated_creation_enabled(&self) -> bool {
+        self.config.federated_creation_enabled
+    }
+
     fn pubsub_application_service(
         &self,
     ) -> &PubSubService<impl northstar_pubsub_xmpp::PubSubRepositories> {

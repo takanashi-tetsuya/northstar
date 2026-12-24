@@ -815,7 +815,7 @@ for required_source_fragment in \
     "('mix_delivery_capacity'::regclass)::oid::text" \
     'SELECT pg_advisory_xact_lock(' \
     'begin_mix_delivery_admission(pool).await?' \
-    'SELECT northstar_mix_delivery_event_insert($1,$2,$3,$4,$5,$6,$7)' \
+    'SELECT northstar_mix_delivery_event_insert($1,$2,$3,$4,$5,$6,$7,$8)' \
     'FROM northstar_mix_delivery_sequences_allocate($1)' \
     'SELECT northstar_mix_delivery_capacity_reserve($1,$2,$3)' \
     'SELECT northstar_mix_delivery_events_prune($1)' \
@@ -4589,6 +4589,42 @@ if [ "$(grep -c 'ORDER BY capacity.shard' "$publisher_shares_migration")" -ne 2 
     exit 1
 fi
 echo "migration 0262 shares the PubSub event outbox and a node's places between publishers"
+
+# Migration 0263 records the sender of a MIX delivery for the block lists of
+# the recipients, removes participants with a withdrawn allowance, and limits
+# the access lists and open invitations of a channel. The functions it takes
+# over from 0230 keep the concurrency invariants checked there.
+mix_peer_controls_migration="migrations/0263_mix_peer_controls.sql"
+for required_fragment in \
+    'ALTER TABLE mix_delivery_events ADD COLUMN sender_jid VARCHAR(3071);' \
+    'ALTER TABLE mix_delivery_dead_letters ADD COLUMN sender_jid VARCHAR(3071);' \
+    'DROP FUNCTION northstar_mix_delivery_event_insert(uuid,uuid,text,text,uuid,bool,bool);' \
+    'CREATE FUNCTION northstar_mix_delivery_event_insert(' \
+    'ON CONFLICT (event_id) DO NOTHING' \
+    'WHERE event.event_id = letter.event_id' \
+    'OR existing.sender_jid IS DISTINCT FROM letter.sender_jid' \
+    'CREATE FUNCTION northstar_mix_disallowed_participants_remove(' \
+    "AND channel.access_model = 'allowlist'" \
+    'PERFORM northstar_stream_jid_require(requested_actor, presented_credential);' \
+    'AND invitation.consumed_at IS NULL) >= 1000 THEN' \
+    "'ALTER FUNCTION %I.%s SECURITY DEFINER SET search_path TO pg_catalog, %I, pg_temp'" \
+    "'REVOKE ALL ON FUNCTION %I.%s FROM PUBLIC'"
+do
+    if ! grep -Fq -- "$required_fragment" "$mix_peer_controls_migration"; then
+        echo "migration 0263 is missing: $required_fragment" >&2
+        exit 1
+    fi
+done
+if [ "$(grep -c '^CREATE OR REPLACE FUNCTION ' "$mix_peer_controls_migration")" -ne 5 ] \
+    || [ "$(grep -c '^CREATE FUNCTION ' "$mix_peer_controls_migration")" -ne 2 ] \
+    || [ "$(grep -c '>= 10000 THEN' "$mix_peer_controls_migration")" -ne 3 ] \
+    || [ "$(grep -c '^DROP ' "$mix_peer_controls_migration")" -ne 1 ] \
+    || [ "$(grep -c '^ALTER TABLE ' "$mix_peer_controls_migration")" -ne 2 ] \
+    || grep -Eiq '^[[:space:]]*(GRANT|CREATE[[:space:]]+(TABLE|TRIGGER|INDEX))\b' "$mix_peer_controls_migration"; then
+    echo "migration 0263 must only record the sender and change the MIX capabilities it names" >&2
+    exit 1
+fi
+echo "migration 0263 closes the MIX gaps for blocked, withdrawn and unlimited peers"
 
 # Versions 0001-0013 form the published 0.1.0 baseline that predates the 0.2.0
 # development line. They are immutable: SQLx will reject changed content in an

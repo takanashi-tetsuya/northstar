@@ -65,7 +65,7 @@ impl<E: RoomEffects> MixPublicationRepository for PostgresMixRepository<E> {
         &self,
         source: northstar_delivery_core::MixDelivery,
         address: &MixRealJid,
-    ) -> Result<Option<Uuid>> {
+    ) -> Result<Option<ClaimedMixRecipient>> {
         crate::mix::claimed_recipient_account(&self.pool, source, address).await
     }
 }

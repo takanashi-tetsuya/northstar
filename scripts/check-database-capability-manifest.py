@@ -156,6 +156,7 @@ MIGRATIONS = {
     "0260": ROOT / "migrations/0260_abuse_actor_states_on_charge.sql",
     "0261": ROOT / "migrations/0261_account_enumeration_and_passkey_authority.sql",
     "0262": ROOT / "migrations/0262_pubsub_publisher_shares.sql",
+    "0263": ROOT / "migrations/0263_mix_peer_controls.sql",
     "0189": ROOT / "migrations/0189_admin_service_message_claim_purge_index.sql",
 }
 
@@ -172,6 +173,14 @@ RESECURED_BY_MIGRATION = {
         "northstar_pubsub_subscriptions_owner_set(uuid,text,text[],text[],text[],timestamptz,text)",
         "northstar_pubsub_subscribe(uuid,text,text,text,text,int8,text,bool,bool,bool,int4,timestamptz,bool,text[],text,int4,timestamptz,text)",
         "northstar_pep_subscription_insert(uuid,text,text,text,uuid,text)",
+    },
+    # Migration 0263 replaces five MIX capabilities with the same signatures.
+    "0263": {
+        "northstar_mix_access_entry_put(uuid,bool,text,text,text,text)",
+        "northstar_mix_delivery_dead_letter_move(uuid,uuid,text,text)",
+        "northstar_mix_delivery_dead_letter_requeue(uuid)",
+        "northstar_mix_invitation_consume(uuid,text,text,bytea)",
+        "northstar_mix_invitation_issue(uuid,uuid,text,text,bytea,int8,text)",
     },
     # Migration 0261 replaces two passkey capabilities and the registration
     # with the same signatures.
@@ -328,6 +337,8 @@ RESECURED_BY_MIGRATION = {
 # manifest no longer lists it. Each entry names the dropping migration, which
 # must contain the exact DROP.
 RETIRED_BY_LATER_MIGRATION = {
+    # Migration 0263 adds the sender to the MIX delivery event insert.
+    "0230": [("0263", {"northstar_mix_delivery_event_insert(uuid,uuid,text,text,uuid,bool,bool)"})],
     # Migration 0245 binds the C2S MIX actors to stream credentials and drops
     # the caller-trusted identities.
     "0211": [("0245", {
@@ -528,7 +539,7 @@ REPLACEMENT_HARDENING_SUCCESSORS = {
 
 ROW = re.compile(
     r"^\s*\('([^']+\([^']*\))','(runtime|storage|command|auth|private)',"
-    r"'(baseline-0111|0112|0113|0114|0126|0127|0128|0131|0144|0145|0146|0149|0150|0151|0153|0154|0155|0156|0157|0161|0162|0170|0171|0173|0174|0175|0176|0177|0178|0179|0180|0181|0182|0183|0184|0185|0187|0188|0193|0194|0196|0197|0198|0200|0201|0202|0203|0204|0206|0208|0209|0210|0211|0212|0213|0214|0215|0216|0217|0218|0219|0220|0221|0222|0223|0224|0225|0226|0227|0228|0229|0230|0231|0232|0233|0234|0236|0237|0238|0239|0240|0241|0242|0243|0244|0245|0246|0247|0248|0250|0251|0252|0253|0254|0255|0256|0257|0262)'\)[,;]\s*$",
+    r"'(baseline-0111|0112|0113|0114|0126|0127|0128|0131|0144|0145|0146|0149|0150|0151|0153|0154|0155|0156|0157|0161|0162|0170|0171|0173|0174|0175|0176|0177|0178|0179|0180|0181|0182|0183|0184|0185|0187|0188|0193|0194|0196|0197|0198|0200|0201|0202|0203|0204|0206|0208|0209|0210|0211|0212|0213|0214|0215|0216|0217|0218|0219|0220|0221|0222|0223|0224|0225|0226|0227|0228|0229|0230|0231|0232|0233|0234|0236|0237|0238|0239|0240|0241|0242|0243|0244|0245|0246|0247|0248|0250|0251|0252|0253|0254|0255|0256|0257|0262|0263)'\)[,;]\s*$",
     re.MULTILINE,
 )
 RELATION_ROW = re.compile(
@@ -1360,7 +1371,7 @@ by_workload = {
 }
 by_origin = {
     origin: {signature for signature, _, row_origin in rows if row_origin == origin}
-    for origin in ("baseline-0111", "0112", "0113", "0114", "0126", "0127", "0128", "0131", "0144", "0145", "0146", "0149", "0150", "0151", "0153", "0154", "0155", "0156", "0157", "0161", "0162", "0170", "0171", "0173", "0174", "0175", "0176", "0177", "0178", "0179", "0180", "0181", "0182", "0183", "0184", "0185", "0187", "0188", "0193", "0194", "0196", "0197", "0198", "0200", "0201", "0202", "0203", "0204", "0206", "0208", "0209", "0210", "0211", "0212", "0213", "0214", "0215", "0216", "0217", "0218", "0219", "0220", "0221", "0222", "0223", "0224", "0225", "0226", "0227", "0228", "0229", "0230", "0231", "0232", "0233", "0234", "0236", "0237", "0238", "0239", "0240", "0241", "0242", "0243", "0244", "0245", "0246", "0247", "0248", "0250", "0251", "0252", "0253", "0254", "0255", "0256", "0257", "0262")
+    for origin in ("baseline-0111", "0112", "0113", "0114", "0126", "0127", "0128", "0131", "0144", "0145", "0146", "0149", "0150", "0151", "0153", "0154", "0155", "0156", "0157", "0161", "0162", "0170", "0171", "0173", "0174", "0175", "0176", "0177", "0178", "0179", "0180", "0181", "0182", "0183", "0184", "0185", "0187", "0188", "0193", "0194", "0196", "0197", "0198", "0200", "0201", "0202", "0203", "0204", "0206", "0208", "0209", "0210", "0211", "0212", "0213", "0214", "0215", "0216", "0217", "0218", "0219", "0220", "0221", "0222", "0223", "0224", "0225", "0226", "0227", "0228", "0229", "0230", "0231", "0232", "0233", "0234", "0236", "0237", "0238", "0239", "0240", "0241", "0242", "0243", "0244", "0245", "0246", "0247", "0248", "0250", "0251", "0252", "0253", "0254", "0255", "0256", "0257", "0262", "0263")
 }
 
 # The table's CHECK constraint is what a live database enforces, so it must
@@ -2225,7 +2236,6 @@ if not MIX_EVENT_CAPABILITIES - MIX_EVENT_RETIRED_BY_0245 <= by_workload["runtim
 # events, recipient sequences, capacity ledger, dead letters and remote-node
 # hand-off fences and writes or locks them only through these capabilities.
 MIX_DELIVERY_CAPABILITIES = {
-    "northstar_mix_delivery_event_insert(uuid,uuid,text,text,uuid,bool,bool)",
     "northstar_mix_delivery_sequences_allocate(text[])",
     "northstar_mix_delivery_capacity_reserve(int2[],int8[],int8[])",
     "northstar_mix_delivery_dead_letter_move(uuid,uuid,text,text)",
@@ -2241,6 +2251,16 @@ MIX_DELIVERY_CAPABILITIES = {
 require_exact("MIX delivery capability introduction", by_origin["0230"], MIX_DELIVERY_CAPABILITIES)
 if not MIX_DELIVERY_CAPABILITIES <= by_workload["runtime"]:
     fail("MIX delivery capabilities must remain in the runtime capability partition")
+
+# Migration 0263: a delivery event records its sender for the block lists, and
+# a withdrawn allowance removes participants.  The old event insert is dropped.
+MIX_PEER_CONTROL_CAPABILITIES = {
+    "northstar_mix_delivery_event_insert(uuid,uuid,text,text,uuid,bool,bool,text)",
+    "northstar_mix_disallowed_participants_remove(uuid,text,text,text)",
+}
+require_exact("MIX peer control introduction", by_origin["0263"], MIX_PEER_CONTROL_CAPABILITIES)
+if not MIX_PEER_CONTROL_CAPABILITIES <= by_workload["runtime"]:
+    fail("MIX peer control capabilities must remain in the runtime capability partition")
 
 # Migration 0231: MIX slice four, second part.  Runtime keeps SELECT on the
 # business-intent replay journal, federated IQ results and source retraction

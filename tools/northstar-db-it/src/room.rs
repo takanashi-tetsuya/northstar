@@ -31,6 +31,7 @@ mod mix_pam_membership_capabilities;
 mod mix_pam_operation_capabilities;
 mod mix_pam_projection;
 mod mix_participant_capabilities;
+mod mix_peer_controls;
 mod mix_preference_roster_lock;
 mod mix_presence_recovery;
 mod mix_publisher_visibility;

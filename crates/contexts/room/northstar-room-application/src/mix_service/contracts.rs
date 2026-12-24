@@ -315,11 +315,24 @@ pub struct MixParticipantPreferenceUpdateOutcome {
 pub struct AccessChangeOutcome {
     pub removed_participants: Vec<Uuid>,
     pub removed_local_users: Vec<Uuid>,
-    /// Current presence items removed as a consequence of a ban.  The
-    /// protocol layer uses these to publish the mandatory unavailable
+    /// Current presence items removed as a consequence of a ban or a withdrawn
+    /// allowance.  The protocol layer uses these to publish the mandatory unavailable
     /// transition instead of leaving subscribers with a ghost resource.
     pub removed_presence: Vec<(MixParticipant, Vec<MixPresenceItem>)>,
 }
+
+/// A channel already holds as many entries of its allowed or banned list, or as
+/// many open invitations, as one channel may. Nothing was stored.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct MixChannelListFull;
+
+impl std::fmt::Display for MixChannelListFull {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("MIX channel list is full")
+    }
+}
+
+impl std::error::Error for MixChannelListFull {}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SetNickError {

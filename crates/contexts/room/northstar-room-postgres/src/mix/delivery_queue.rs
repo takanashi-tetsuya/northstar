@@ -13,6 +13,10 @@ pub struct MixDeliveryProjection<'a> {
     pub authoritative_stanza_id: Option<Uuid>,
     pub archive: bool,
     pub encrypted: bool,
+    /// The participant whose message or presence this is; `None` for an event
+    /// of the channel itself. Their real address is stored for the block lists
+    /// of the recipients and appears in no stanza.
+    pub sender: Option<&'a MixParticipant>,
 }
 
 pub async fn enqueue_mix_deliveries_tx(
@@ -37,6 +41,7 @@ pub async fn enqueue_mix_deliveries_tx_with_facts(
         authoritative_stanza_id,
         archive,
         encrypted,
+        sender,
     } = projection;
     if recipients.is_empty() {
         return Ok(None);
@@ -118,7 +123,7 @@ pub async fn enqueue_mix_deliveries_tx_with_facts(
     // The capability takes the admission fence again (a no-op here: every
     // producer holds it from transaction start) before it stores the event.
     let stored: Option<bool> =
-        sqlx::query_scalar("SELECT northstar_mix_delivery_event_insert($1,$2,$3,$4,$5,$6,$7)")
+        sqlx::query_scalar("SELECT northstar_mix_delivery_event_insert($1,$2,$3,$4,$5,$6,$7,$8)")
             .bind(event_id)
             .bind(channel.id)
             .bind(channel.jid())
@@ -126,6 +131,7 @@ pub async fn enqueue_mix_deliveries_tx_with_facts(
             .bind(authoritative_stanza_id)
             .bind(archive)
             .bind(encrypted)
+            .bind(sender.map(|participant| participant.jid.as_str()))
             .fetch_one(&mut **transaction)
             .await?;
     anyhow::ensure!(stored == Some(true), "MIX delivery event was not stored");

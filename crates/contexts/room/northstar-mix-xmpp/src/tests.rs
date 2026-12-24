@@ -12,6 +12,7 @@ use tokio_util::sync::CancellationToken;
 
 mod contracts;
 pub(crate) mod fixture;
+mod peer_controls;
 mod policy;
 
 pub(crate) use contracts::reflection_host;
@@ -751,6 +752,7 @@ async fn durable_channel_uses_only_outbox_authority() {
                 delivery_id: durable.then_some(source.delivery_id),
                 mix_source: durable.then_some(source),
                 channel_jid: "room@mix.local.test",
+                sender: None,
                 recipient: &recipient,
                 stanza: stanza.clone(),
                 authoritative_stanza_id: Some(Uuid::from_u128(95)),

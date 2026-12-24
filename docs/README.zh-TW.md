@@ -396,7 +396,7 @@ sudo docker compose --profile backup run --rm backup
 | 認證 | `SCRAM_ITERATIONS`、`SCRAM_SHA1_ENABLED`、FAST secret-file selectors |
 | 容量 | `MAX_CLIENT_CONNECTIONS`、`MAX_CONNECTIONS_PER_IP`、`CONNECTIONS_PER_IP_IPV6_PREFIX`、`MAX_SESSIONS_PER_ACCOUNT` |
 | 儲存 | `UPLOAD_STORAGE_BACKEND`、上傳限制、S3 檔案型 credentials |
-| 聯邦 | `FEDERATION_ENABLED`、allow/deny lists、DANE、信任與 CRL 路徑 |
+| 聯邦 | `FEDERATION_ENABLED`、`FEDERATED_CREATION_ENABLED`、allow/deny lists、DANE、信任與 CRL 路徑 |
 | 日誌 | `LOG_FORMAT`、`LOG_ROTATION`、`LOG_RETENTION_FILES`、`RUST_LOG` |
 
 `OPEN_REGISTRATION=false` 會關閉公開 REST 與 XEP-0077 註冊。

@@ -29,11 +29,22 @@ pub enum PublicationOutcome {
     TooLarge,
 }
 
+/// What an exact routing lease says about its local recipient.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ClaimedMixRecipient {
+    pub account_id: Uuid,
+    /// Real address of the participant whose message or presence is delivered,
+    /// `None` when the channel itself is the sender. Only the block list of
+    /// the recipient may be compared with it; in a channel with hidden
+    /// addresses neither side may learn it.
+    pub sender: Option<MixRealJid>,
+}
+
 #[derive(Debug, Eq, PartialEq)]
 pub enum MixDeliveryRecipientAuthority {
     Local {
         address: MixRealJid,
-        account_id: Uuid,
+        recipient: ClaimedMixRecipient,
     },
     Remote(MixRealJid),
 }
@@ -51,7 +62,7 @@ pub trait MixPublicationRepository: Send + Sync {
         &self,
         source: northstar_delivery_core::MixDelivery,
         address: &MixRealJid,
-    ) -> impl std::future::Future<Output = Result<Option<Uuid>>> + Send;
+    ) -> impl std::future::Future<Output = Result<Option<ClaimedMixRecipient>>> + Send;
 }
 
 impl<R: MixRepository> MixService<R> {
@@ -113,7 +124,7 @@ impl<R: MixRepository> MixService<R> {
         &self,
         source: northstar_delivery_core::MixDelivery,
         address: &MixRealJid,
-    ) -> Result<Option<Uuid>> {
+    ) -> Result<Option<ClaimedMixRecipient>> {
         let _permit = self.outbox_db_admission_guard().await;
         self.repository
             .claimed_recipient_account(source, address)

@@ -452,6 +452,57 @@ async fn destroy_racing_join_returns_a_removal_for_every_committed_member() -> R
 
 #[tokio::test]
 #[ignore = "requires an isolated TEST_DATABASE_URL PostgreSQL database"]
+async fn a_withdrawn_allowance_removes_the_roster_item_of_a_member() -> Result<()> {
+    let fixture = Fixture::new().await?;
+    let result = async {
+        let channel = fixture.channel().await?;
+        let (user, _, actor) = fixture.user("member").await?;
+        let service = fixture.service()?;
+        sqlx::query("UPDATE mix_channels SET access_model='allowlist' WHERE id=$1")
+            .bind(channel.as_uuid())
+            .execute(&fixture.pool)
+            .await?;
+        let owner = MixRealJid::parse(OWNER)?;
+        let owner_credential = crate::support::mix_actor(&fixture.pool, OWNER).await;
+        let change = |operation| {
+            service.set_mix_access_entry_committed(
+                &channel,
+                &owner,
+                actor.as_str(),
+                MixAccessList::Allowed,
+                operation,
+                None,
+                owner_credential.as_ref(),
+            )
+        };
+        change(MixAccessEntryOperation::Publish { reason: None }).await?;
+        let joined = join(
+            &service,
+            &channel,
+            &actor,
+            Some(user),
+            pam_credential(&fixture.pool, &actor, Some(user)).await,
+        )
+        .await?;
+        let removed = change(MixAccessEntryOperation::Retract).await?;
+        assert_eq!(removed.outcome.expect("owner").removed_local_users, [user]);
+        assert_eq!(removed.roster.len(), 1);
+        assert!(removed.roster[0].change.removed);
+        assert_eq!(removed.roster[0].version, joined.roster[0].version + 1);
+        assert!(
+            db::local_pam_users_for_channel(&fixture.pool, address()?.as_str())
+                .await?
+                .is_empty()
+        );
+        Ok(())
+    }
+    .await;
+    fixture.close().await?;
+    result
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated TEST_DATABASE_URL PostgreSQL database"]
 async fn ban_then_rejoin_pairs_each_roster_version_with_its_annotation() -> Result<()> {
     let fixture = Fixture::new().await?;
     let result = async {

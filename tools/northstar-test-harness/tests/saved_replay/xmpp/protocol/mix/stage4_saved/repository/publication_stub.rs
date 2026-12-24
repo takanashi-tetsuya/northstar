@@ -18,11 +18,15 @@ impl MixPublicationRepository for ControlledRepository {
         &self,
         _source: northstar_delivery_core::MixDelivery,
         _address: &MixRealJid,
-    ) -> Result<Option<Uuid>> {
+    ) -> Result<Option<ClaimedMixRecipient>> {
         Ok(self
             .0
             .lock()
             .unwrap_or_else(|error| error.into_inner())
-            .account)
+            .account
+            .map(|account_id| ClaimedMixRecipient {
+                account_id,
+                sender: None,
+            }))
     }
 }

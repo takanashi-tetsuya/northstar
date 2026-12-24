@@ -62,11 +62,15 @@ impl MixPublicationRepository for Repository {
         &self,
         _source: MixDelivery,
         address: &MixRealJid,
-    ) -> Result<Option<Uuid>> {
-        Ok(match address.as_str() {
-            "legacy@local.test" => None,
-            "reassigned@local.test" => Some(Uuid::from_u128(82)),
-            _ => Some(Uuid::from_u128(81)),
-        })
+    ) -> Result<Option<ClaimedMixRecipient>> {
+        let account_id = match address.as_str() {
+            "legacy@local.test" => return Ok(None),
+            "reassigned@local.test" => Uuid::from_u128(82),
+            _ => Uuid::from_u128(81),
+        };
+        Ok(Some(ClaimedMixRecipient {
+            account_id,
+            sender: self.0.claimed_sender.lock().unwrap().clone(),
+        }))
     }
 }

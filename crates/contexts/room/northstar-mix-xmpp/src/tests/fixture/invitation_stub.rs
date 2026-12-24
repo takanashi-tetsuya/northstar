@@ -1,9 +1,11 @@
 use super::Repository;
 use anyhow::Result;
 use northstar_room_application::mix_service::{
-    FederatedMixMutation, IssueMixInvitation, MixInvitationRepository, PreparedMixInvitationToken,
+    FederatedMixMutation, IssueMixInvitation, MixChannelListFull, MixInvitationRepository,
+    PreparedMixInvitationToken,
 };
 
+/// The recorded channel has as many open invitations as one may have.
 impl MixInvitationRepository for Repository {
     async fn execute_mix_invitation(
         &self,
@@ -11,6 +13,6 @@ impl MixInvitationRepository for Repository {
         _token: &PreparedMixInvitationToken,
         _federated: Option<&FederatedMixMutation>,
     ) -> Result<bool> {
-        panic!("unexpected repository call: execute_mix_invitation")
+        Err(MixChannelListFull.into())
     }
 }

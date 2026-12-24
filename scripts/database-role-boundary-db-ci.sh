@@ -1549,7 +1549,7 @@ BEGIN;
 SELECT public.northstar_mix_delivery_event_insert(
   '00000000-0000-0000-0000-00000000d133',
   '00000000-0000-0000-0000-00000000d134',
-  'mix-trigger@ci.northstar.invalid','<message/>',NULL,FALSE,FALSE
+  'mix-trigger@ci.northstar.invalid','<message/>',NULL,FALSE,FALSE,NULL
 );
 SELECT pg_catalog.count(*) FROM public.northstar_mix_delivery_sequences_allocate(
   ARRAY['mix-trigger-runtime@ci.northstar.invalid']::text[]
@@ -8965,7 +8965,7 @@ PSQL
 # configuration capability stays pinned after its replacement.
 mix_participant_acl_ok=$(control_psql --dbname="$database_name" \
   --tuples-only --no-align <<'PSQL'
-SELECT pg_catalog.count(*)=10
+SELECT pg_catalog.count(*)=11
    AND pg_catalog.bool_and(
      routine.prosecdef
      AND pg_catalog.pg_get_userbyid(routine.proowner)='northstar_migrator'
@@ -9013,6 +9013,7 @@ SELECT pg_catalog.count(*)=10
    'public.northstar_mix_subscriptions_change(uuid,uuid,text[],text[],text)'::pg_catalog.regprocedure,
    'public.northstar_mix_participant_leave(uuid,text,text)'::pg_catalog.regprocedure,
    'public.northstar_mix_banned_participants_remove(uuid,text)'::pg_catalog.regprocedure,
+   'public.northstar_mix_disallowed_participants_remove(uuid,text,text,text)'::pg_catalog.regprocedure,
    'public.northstar_mix_channel_configure(uuid,text,text,text,bool,int4,int4,bool,bool,bool,text,bool,int8,text[],text[],bool,text)'::pg_catalog.regprocedure);
 PSQL
 )
@@ -9074,6 +9075,7 @@ SELECT (SELECT share_presence FROM public.mix_participant_preferences pref JOIN 
    AND EXISTS (SELECT 1 FROM public.mix_subscriptions s JOIN public.mix_participants p USING (channel_id,participant_id) WHERE p.jid='peer@remote.invalid' AND s.node='urn:xmpp:mix:nodes:info')
    AND (SELECT nick FROM public.mix_registered_nicks WHERE service_domain='mix.ci.northstar.invalid' AND jid='peer@remote.invalid')='peer2';
 SELECT (SELECT pg_catalog.count(*) FROM public.northstar_mix_banned_participants_remove('00000000-0000-0000-0000-000000000220','remote.invalid'))=0
+   AND (SELECT pg_catalog.count(*) FROM public.northstar_mix_disallowed_participants_remove('00000000-0000-0000-0000-000000000220','remote.invalid','role-ci-admin@ci.northstar.invalid','Mix0245ActorMix0245ActorMix0245ActorMix0245ActorMix0245ActorMix0'))=0
    AND public.northstar_mix_access_entry_put('00000000-0000-0000-0000-000000000220',TRUE,'remote.invalid','role-ci-admin@ci.northstar.invalid',NULL,'Mix0245ActorMix0245ActorMix0245ActorMix0245ActorMix0245ActorMix0')='stored'
    AND (SELECT pg_catalog.array_agg(jid) FROM public.northstar_mix_banned_participants_remove('00000000-0000-0000-0000-000000000220','remote.invalid'))=ARRAY['peer@remote.invalid'];
 SELECT (SELECT pg_catalog.count(*) FROM public.mix_participants WHERE channel_id='00000000-0000-0000-0000-000000000220')=1
@@ -9873,7 +9875,7 @@ SELECT pg_catalog.count(*)=12
             'public.mix_cluster_delivery_fences']::pg_catalog.text[]) AS relation)
   FROM pg_catalog.pg_proc routine
  WHERE routine.oid IN (
-   'public.northstar_mix_delivery_event_insert(uuid,uuid,text,text,uuid,boolean,boolean)'::pg_catalog.regprocedure,
+   'public.northstar_mix_delivery_event_insert(uuid,uuid,text,text,uuid,boolean,boolean,text)'::pg_catalog.regprocedure,
    'public.northstar_mix_delivery_sequences_allocate(text[])'::pg_catalog.regprocedure,
    'public.northstar_mix_delivery_capacity_reserve(smallint[],bigint[],bigint[])'::pg_catalog.regprocedure,
    'public.northstar_mix_delivery_dead_letter_move(uuid,uuid,text,text)'::pg_catalog.regprocedure,
@@ -9915,10 +9917,11 @@ done
 mix_delivery_walk_ok=$(psql_as "$runtime_role" "$runtime_password" \
   --quiet --tuples-only --no-align <<'PSQL'
 BEGIN;
-SELECT public.northstar_mix_delivery_event_insert('00000000-0000-0000-0000-000000002220','00000000-0000-0000-0000-000000002221','mix.ci.northstar.invalid','<message/>',NULL,FALSE,FALSE) IS TRUE;
-SELECT public.northstar_mix_delivery_event_insert('00000000-0000-0000-0000-000000002220','00000000-0000-0000-0000-000000002221','mix.ci.northstar.invalid','<message/>',NULL,FALSE,FALSE) IS FALSE
-   AND public.northstar_mix_delivery_event_insert('00000000-0000-0000-0000-000000002222','00000000-0000-0000-0000-000000002221','mix.ci.northstar.invalid','<message/>',NULL,TRUE,FALSE) IS NULL
-   AND public.northstar_mix_delivery_event_insert('00000000-0000-0000-0000-000000002222','00000000-0000-0000-0000-000000002221','mix.ci.northstar.invalid','',NULL,FALSE,FALSE) IS NULL
+SELECT public.northstar_mix_delivery_event_insert('00000000-0000-0000-0000-000000002220','00000000-0000-0000-0000-000000002221','mix.ci.northstar.invalid','<message/>',NULL,FALSE,FALSE,'sender@remote.invalid') IS TRUE;
+SELECT public.northstar_mix_delivery_event_insert('00000000-0000-0000-0000-000000002220','00000000-0000-0000-0000-000000002221','mix.ci.northstar.invalid','<message/>',NULL,FALSE,FALSE,NULL) IS FALSE
+   AND public.northstar_mix_delivery_event_insert('00000000-0000-0000-0000-000000002222','00000000-0000-0000-0000-000000002221','mix.ci.northstar.invalid','<message/>',NULL,TRUE,FALSE,NULL) IS NULL
+   AND public.northstar_mix_delivery_event_insert('00000000-0000-0000-0000-000000002222','00000000-0000-0000-0000-000000002221','mix.ci.northstar.invalid','',NULL,FALSE,FALSE,NULL) IS NULL
+   AND public.northstar_mix_delivery_event_insert('00000000-0000-0000-0000-000000002222','00000000-0000-0000-0000-000000002221','mix.ci.northstar.invalid','<message/>',NULL,FALSE,FALSE,'sender@remote.invalid/pc') IS NULL
    AND (SELECT pg_catalog.count(*) FROM public.northstar_mix_delivery_sequences_allocate(ARRAY['b@ci.northstar.invalid','a@ci.northstar.invalid']))=2;
 SELECT (SELECT delivery_sequence FROM public.northstar_mix_delivery_sequences_allocate(ARRAY['a@ci.northstar.invalid']))=2
    AND (SELECT pg_catalog.count(*) FROM public.northstar_mix_delivery_sequences_allocate(ARRAY['a@ci.northstar.invalid','a@ci.northstar.invalid']))=0

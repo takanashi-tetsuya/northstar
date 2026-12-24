@@ -848,6 +848,12 @@ impl MixHost for Host {
     fn mix_muc_mirror_enabled(&self) -> bool {
         false
     }
+    fn federated_creation_enabled(&self) -> bool {
+        self.context
+            .state
+            .federated_creation
+            .load(std::sync::atomic::Ordering::SeqCst)
+    }
     fn xmpp_extension_enabled(&self, _id: northstar_xep_core::XepId) -> bool {
         true
     }

@@ -11,6 +11,7 @@ const PUBLISHER: &str = "publisher@example.test/mobile";
 
 struct PublishRepository {
     auto_create: AutoCreatePublishOutcome,
+    existing: Option<PubSubNode>,
     reloaded: Option<PubSubNode>,
     authorized: bool,
     owner_node_id: Option<Uuid>,
@@ -21,6 +22,7 @@ impl PublishRepository {
     fn new(auto_create: AutoCreatePublishOutcome) -> Self {
         Self {
             auto_create,
+            existing: None,
             reloaded: None,
             authorized: false,
             owner_node_id: None,
@@ -50,7 +52,7 @@ impl PubSubNodeQueryRepository for PublishRepository {
         let initial_lookup = calls.is_empty();
         calls.push("get_node");
         if initial_lookup {
-            Ok(None)
+            Ok(self.existing.clone())
         } else {
             Ok(self.reloaded.clone())
         }
@@ -259,6 +261,13 @@ fn published() -> PubSubPublishOutcome {
 }
 
 async fn publish(repository: PublishRepository) -> (PubSubPublishOutcome, Vec<&'static str>) {
+    publish_as(repository, true).await
+}
+
+async fn publish_as(
+    repository: PublishRepository,
+    may_create_node: bool,
+) -> (PubSubPublishOutcome, Vec<&'static str>) {
     let service = PubSubService::new_with_durable_outbox_database_admission(
         repository,
         2,
@@ -272,6 +281,7 @@ async fn publish(repository: PublishRepository) -> (PubSubPublishOutcome, Vec<&'
             publish_options: Some(&PubSubNodeConfig::default()),
             max_nodes_per_owner: 20,
             max_storage_bytes_per_owner: 1_000,
+            may_create_node,
             actor_credential: None,
         }))
         .await
@@ -334,6 +344,25 @@ async fn missing_node_publish_maps_combined_outcomes_without_split_mutations() {
             "{combined:?}"
         );
     }
+}
+
+#[tokio::test]
+async fn a_publisher_without_creation_right_only_publishes_to_existing_nodes() {
+    let (outcome, calls) = publish_as(
+        PublishRepository::new(AutoCreatePublishOutcome::Published),
+        false,
+    )
+    .await;
+    assert_eq!(outcome, PubSubPublishOutcome::Forbidden);
+    assert_eq!(calls, ["get_node"]);
+
+    let mut repository = PublishRepository::new(AutoCreatePublishOutcome::Published);
+    repository.existing = Some(renderer_node(Uuid::new_v4(), NODE, "leaf"));
+    repository.reloaded = repository.existing.clone();
+    repository.authorized = true;
+    let (outcome, calls) = publish_as(repository, false).await;
+    assert_eq!(outcome, published());
+    assert_eq!(calls, ["get_node", "can_publish", "publish_items"]);
 }
 
 #[tokio::test]

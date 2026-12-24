@@ -463,7 +463,7 @@ The most commonly changed Compose inputs are:
 | Authentication | `SCRAM_ITERATIONS`, `SCRAM_SHA1_ENABLED`, FAST secret-file selectors |
 | Capacity | `MAX_CLIENT_CONNECTIONS`, `MAX_CONNECTIONS_PER_IP`, `CONNECTIONS_PER_IP_IPV6_PREFIX`, `MAX_SESSIONS_PER_ACCOUNT` |
 | Storage | `UPLOAD_STORAGE_BACKEND`, upload limits, S3 file-backed credentials |
-| Federation | `FEDERATION_ENABLED`, allow/deny lists, DANE and trust/CRL paths |
+| Federation | `FEDERATION_ENABLED`, `FEDERATED_CREATION_ENABLED`, allow/deny lists, DANE and trust/CRL paths |
 | Logging | `LOG_FORMAT`, `LOG_ROTATION`, `LOG_RETENTION_FILES`, `RUST_LOG` |
 
 `OPEN_REGISTRATION=false` closes public REST and XEP-0077 registration.

@@ -109,6 +109,17 @@ fn registration_needs_an_invitation_unless_configured_otherwise() {
 }
 
 #[test]
+fn users_of_other_servers_create_nothing_unless_configured_otherwise() {
+    assert!(!web_dependency_fixture().federated_creation_enabled);
+    let configured = envy::from_iter::<_, super::RawConfig>([(
+        "FEDERATED_CREATION_ENABLED".to_owned(),
+        "true".to_owned(),
+    )])
+    .unwrap();
+    assert!(configured.federated_creation_enabled);
+}
+
+#[test]
 fn passkey_login_needs_the_web_client_and_fast_tokens() {
     for (web_client_enabled, fast_token_enabled, expected) in [
         (false, false, false),

@@ -9,7 +9,7 @@ use northstar_room_application::room_delivery_policy::{
 use northstar_room_core::mix::MixRealJid;
 
 mod recipient_authority;
-use self::recipient_authority::{check_route_account, resolve_recipient_authority};
+use self::recipient_authority::{check_route_account, claimed_sender, resolve_recipient_authority};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ChannelStanzaDatabaseLane {
@@ -34,6 +34,10 @@ pub struct ChannelStanzaDelivery<'a> {
     /// may be transferred to a recoverable transport or acknowledged.
     pub mix_source: Option<northstar_delivery_core::MixDelivery>,
     pub channel_jid: &'a str,
+    /// Real address of the participant who sent a live stanza. It decides
+    /// only whether the recipient blocks them. A claimed delivery reads it
+    /// with its lease instead.
+    pub sender: Option<&'a str>,
     pub recipient: &'a MixParticipant,
     pub stanza: String,
     pub authoritative_stanza_id: Option<Uuid>,
@@ -96,6 +100,7 @@ pub async fn deliver_claimed_channel_stanza(
             delivery_id: Some(row.source.delivery_id),
             mix_source: Some(row.source),
             channel_jid: &row.channel_jid,
+            sender: None,
             recipient: &recipient,
             stanza: request.stanza().to_owned(),
             authoritative_stanza_id: row.authoritative_stanza_id,
@@ -157,6 +162,7 @@ pub async fn deliver_channel_stanza_inner(
         delivery_id,
         mix_source,
         channel_jid,
+        sender,
         recipient,
         stanza,
         authoritative_stanza_id,
@@ -255,7 +261,7 @@ pub async fn deliver_channel_stanza_inner(
         if let Some(delivery_id) = durable_delivery_id {
             tracing::debug!(delivery_id = %delivery_id, "MIX durable delivery evaluating recipient block policy");
         }
-        let archive_policy = RoomDeliveryPolicyQuery {
+        let mut policies = vec![RoomDeliveryPolicyQuery {
             route: RoomPolicyRoute {
                 account_id: user.id,
                 auth_generation: None,
@@ -265,12 +271,23 @@ pub async fn deliver_channel_stanza_inner(
             real_peer: None,
             kind: None,
             recipient_jid: &recipient.jid,
-        };
-        let decision = match context
-            .read_channel_delivery_policies(&[archive_policy], database_lane)
+        }];
+        // XEP-0191 is about people as well: what a blocked person sends must
+        // not arrive through a channel. The stanza shows the channel or a
+        // participant id, so the block list is compared with the real address.
+        if let Some(sender) = claimed_sender(authority.as_ref()).or(sender) {
+            policies.push(RoomDeliveryPolicyQuery {
+                real_peer: Some(sender),
+                ..policies[0]
+            });
+        }
+        let (decision, sender_decision) = match context
+            .read_channel_delivery_policies(&policies, database_lane)
             .await
         {
-            Ok(decisions) if decisions.len() == 1 => decisions[0],
+            Ok(decisions) if decisions.len() == policies.len() => {
+                (decisions[0], decisions[policies.len() - 1])
+            }
             result => {
                 let error = result
                     .err()
@@ -303,6 +320,14 @@ pub async fn deliver_channel_stanza_inner(
                 };
                 return Err(permanent_mix_delivery_error(code, detail));
             }
+            return Ok(ChannelStanzaDeliveryOutcome::CompletedByClaimingWorker);
+        }
+        if !sender_decision.allows() {
+            // The recipient wants nothing from this sender. That is settled,
+            // not failed: a dead letter for every message would raise an alarm
+            // and push the real failures out of the journal. Nobody is told,
+            // because an answer would reveal the block or, in a channel with
+            // hidden addresses, who the sender is.
             return Ok(ChannelStanzaDeliveryOutcome::CompletedByClaimingWorker);
         }
         if archive {

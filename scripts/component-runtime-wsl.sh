@@ -168,6 +168,7 @@ start_server() {
     TLS_CERT_PATH="$runtime_dir/server.crt" TLS_KEY_PATH="$runtime_dir/server.key" \
     OPEN_REGISTRATION=true INVITATION_REQUIRED=false REQUIRE_ENCRYPTED_ARCHIVE=false REGISTRATION_RATE_PER_HOUR=20 \
     FEDERATION_ENABLED="$federation_enabled" FEDERATION_ALLOWLIST=allowed.remote.invalid \
+    FEDERATED_CREATION_ENABLED=true \
     DIALBACK_ENABLED=false S2S_SASL_EXTERNAL_ENABLED=true \
     DIALBACK_SECRET_FILE= DIALBACK_SECRET= \
     COMPONENTS_ENABLED=true COMPONENTS_CONFIG_FILE="$runtime_dir/components.json" \

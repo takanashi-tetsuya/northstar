@@ -4442,6 +4442,28 @@ if [ "$(grep -c '^CREATE FUNCTION ' "$abandoned_leases_migration")" -ne 3 ] \
 fi
 echo "migration 0257 ends the session leases of a stopped process"
 
+# Migration 0258 replaces the authority check of 0243 only to keep registration
+# from opening a members-only room.
+members_only_registration_migration="migrations/0258_muc_members_only_registration.sql"
+for required_fragment in \
+    'CREATE OR REPLACE FUNCTION northstar_muc_authority_require(' \
+    'SELECT room.allow_registration AND NOT room.members_only,' \
+    "'ALTER FUNCTION %I.%s SECURITY DEFINER SET search_path TO pg_catalog, %I, pg_temp'" \
+    "'REVOKE ALL ON FUNCTION %I.%s FROM PUBLIC'"
+do
+    if ! grep -Fq -- "$required_fragment" "$members_only_registration_migration"; then
+        echo "migration 0258 is missing: $required_fragment" >&2
+        exit 1
+    fi
+done
+if [ "$(grep -c '^CREATE OR REPLACE FUNCTION ' "$members_only_registration_migration")" -ne 1 ] \
+    || grep -q '^CREATE TABLE \|^CREATE FUNCTION \|^DROP \|^ALTER TABLE \|DELETE FROM' "$members_only_registration_migration" \
+    || grep -Eiq '^[[:space:]]*GRANT\b' "$members_only_registration_migration"; then
+    echo "migration 0258 must only replace the authority check" >&2
+    exit 1
+fi
+echo "migration 0258 keeps registration from opening a members-only room"
+
 # Versions 0001-0013 form the published 0.1.0 baseline that predates the 0.2.0
 # development line. They are immutable: SQLx will reject changed content in an
 # existing database, and this repository-side manifest catches the same mistake

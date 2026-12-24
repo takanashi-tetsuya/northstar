@@ -208,6 +208,31 @@ pub(crate) async fn affiliation_entries(
     .collect())
 }
 
+/// Whether a local account is affiliated with the room or in it now.
+async fn belongs_to_room(
+    transaction: &mut PgConnection,
+    room: &MucRoom,
+    viewer: MucRoomViewer<'_>,
+) -> Result<bool> {
+    let Some(principal @ MucReadPrincipal::Local { user_id, .. }) = viewer.principal else {
+        return Ok(false);
+    };
+    let (affiliation, _) = affiliation_and_reservation(transaction, room.id, principal).await?;
+    if matches!(affiliation.as_str(), "owner" | "admin" | "member") {
+        return Ok(true);
+    }
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM cluster_muc_occupancies
+          WHERE room_id=$1 AND room_epoch=$2 AND identity_kind='local' AND local_user_id=$3
+            AND state IN ('active','suspended') AND lease_until > transaction_timestamp())",
+    )
+    .bind(room.id)
+    .bind(room.room_epoch)
+    .bind(user_id)
+    .fetch_one(transaction)
+    .await?)
+}
+
 impl<E: RoomEffects> MucReadRepository for PostgresMucRepository<E> {
     async fn read_room(&self, localpart: &str) -> Result<Option<MucRoomRead>> {
         read_muc_room(&self.pool, localpart).await
@@ -250,7 +275,14 @@ impl<E: RoomEffects> MucReadRepository for PostgresMucRepository<E> {
                 }
                 #[cfg(any(test, feature = "test-support"))]
                 crate::muc::maybe_pause_muc_authorization_for_test("room_items_snapshot").await;
-                nicks = sqlx::query_scalar(
+                // The occupants of a hidden or closed room are its own affair.
+                let named = viewer.federated
+                    || (room.public && !room.members_only)
+                    || belongs_to_room(&mut transaction, room, viewer).await?;
+                nicks = if !named {
+                    Vec::new()
+                } else {
+                    sqlx::query_scalar(
                     "SELECT nick FROM cluster_muc_occupancies WHERE room_id=$1 AND room_epoch=$2
                       AND state IN ('active','suspended') AND lease_until > transaction_timestamp()
                       ORDER BY nick COLLATE \"C\"",
@@ -258,7 +290,8 @@ impl<E: RoomEffects> MucReadRepository for PostgresMucRepository<E> {
                 .bind(room.id)
                 .bind(room.room_epoch)
                 .fetch_all(&mut *transaction)
-                .await?;
+                .await?
+                };
             }
             MucRoomViewKind::Registration if !room.allow_registration => {}
             MucRoomViewKind::Registration | MucRoomViewKind::ReservedNick => {

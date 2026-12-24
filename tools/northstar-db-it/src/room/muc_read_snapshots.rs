@@ -474,6 +474,112 @@ async fn registration_view_serializes_against_unregister() {
     harness.finish().await;
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires TEST_DATABASE_URL; uses and removes a random isolated schema"]
+async fn a_closed_room_admits_nobody_by_registration_and_does_not_name_its_occupants() {
+    let _pauses = PAUSES.lock().await;
+    let harness = Harness::new().await;
+    let room = harness.room(true).await;
+    harness.owner_route(&room, "Owner").await;
+    harness.remote_route(&room, "Guest").await;
+    let stranger = Uuid::new_v4();
+    sqlx::query("INSERT INTO users(id,username,password_hash) VALUES ($1,'stranger','test')")
+        .bind(stranger)
+        .execute(&harness.pool)
+        .await
+        .unwrap();
+    let register = |user_id: Uuid, name: &'static str, nick: &'static str| {
+        let pool = harness.pool.clone();
+        async move {
+            let room = muc_room(&pool, ROOM).await.unwrap().unwrap();
+            let full_jid = format!("{name}@local.test/phone");
+            northstar_room_postgres::cluster_muc::mutate_cluster_muc_registration(
+                &pool,
+                Uuid::new_v4(),
+                room.id,
+                room.room_epoch,
+                room.config_version,
+                &ClusterMucPrincipal::Local {
+                    user_id,
+                    bare_jid: format!("{name}@local.test"),
+                },
+                &full_jid,
+                Some(nick),
+                crate::support::muc_actor(&pool, &full_jid).await.as_ref(),
+            )
+            .await
+            .unwrap()
+        }
+    };
+    use northstar_room_postgres::cluster_muc::ClusterMucRegistrationOutcome as Outcome;
+    assert!(matches!(
+        register(harness.member, "member", "First").await,
+        Outcome::Applied { .. }
+    ));
+
+    let repo = PostgresMucRepository::new(harness.pool.clone());
+    let names = |user_id: Uuid, bare_jid: &'static str, full_jid: &'static str| {
+        let repo = repo.clone();
+        async move {
+            let viewer = local_viewer(user_id, bare_jid, full_jid);
+            let view = repo
+                .room_view(ROOM, viewer, MucRoomViewKind::Items)
+                .await
+                .unwrap();
+            let MucRoomView::Found { nicks, .. } = view else {
+                panic!("an existing room was not found");
+            };
+            nicks
+        }
+    };
+    let outsider = (stranger, "stranger@local.test", "stranger@local.test/phone");
+    let everybody = ["Guest", "Owner"];
+    for (members_only, public, visible) in [
+        (false, true, true),
+        (true, true, false),
+        (false, false, false),
+        (true, false, false),
+    ] {
+        sqlx::query("UPDATE muc_rooms SET members_only=$2,public=$3 WHERE id=$1")
+            .bind(room.id)
+            .bind(members_only)
+            .bind(public)
+            .execute(&harness.pool)
+            .await
+            .unwrap();
+        let seen = names(outsider.0, outsider.1, outsider.2).await;
+        assert_eq!(seen.len(), if visible { 2 } else { 0 });
+        assert_eq!(
+            names(
+                harness.member,
+                "member@local.test",
+                "member@local.test/tablet"
+            )
+            .await,
+            everybody
+        );
+        assert_eq!(
+            names(harness.owner, "owner@local.test", OWNER).await,
+            everybody
+        );
+    }
+
+    // Now the room is members-only: nobody else gets in, and a member may
+    // still choose the reserved nickname.
+    assert_eq!(
+        register(stranger, "stranger", "Thief").await,
+        Outcome::NotAllowed
+    );
+    let affiliation =
+        northstar_room_postgres::muc::muc_affiliation(&harness.pool, room.id, stranger);
+    assert_eq!(affiliation.await.unwrap(), None);
+    assert!(matches!(
+        register(harness.member, "member", "Second").await,
+        Outcome::Applied { .. }
+    ));
+    harness.finish().await;
+}
+
 fn federated_manager(route: &MucOccupantRoute) -> MucManagementViewer<'_> {
     MucManagementViewer {
         principal: MucReadPrincipal::Federated {

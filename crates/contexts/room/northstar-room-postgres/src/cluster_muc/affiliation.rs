@@ -267,6 +267,12 @@ async fn mutate_cluster_muc_affiliation_in_tx(
         actor_affiliation = affiliation_in_tx(tx, room_id, actor)
             .await?
             .unwrap_or_else(|| "none".to_owned());
+        // Registration makes the sender a member at once, without an owner or
+        // admin, so it cannot open a room that only its members may enter.
+        if room.members_only && !matches!(actor_affiliation.as_str(), "member" | "admin" | "owner")
+        {
+            return Ok(ClusterMucAffiliationMutationOutcome::NotAllowed);
+        }
         actor_role = None;
     } else {
         actor_affiliation = affiliation_in_tx(tx, room_id, actor)

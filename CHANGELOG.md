@@ -123,6 +123,17 @@ operators. This list contains all of them.
   refused with an internal error.
 - Send the result of a password change or an account removal before the
   connection ends. With XEP-0198 the application only saw a lost connection.
+- Do not let strangers register themselves as members of a members-only room.
+  The registration of XEP-0045 made anybody a member who knew the address of
+  the room, on the same server or another, and so opened the room and its
+  archive. 0.2.0 has the same defect: check the member lists of such rooms
+  after the upgrade (migration 0258).
+- Do not name the people in a hidden or members-only room to other accounts of
+  the server that ask for the list.
+- Bound the work for one XML frame. Many nested namespace declarations in a
+  small frame kept a processor busy for up to minutes, even before signing in.
+  At most 64 declarations are now in scope at once, and a client that has not
+  signed in may send at most 64 KiB in one element.
 - Do not tell strangers which names have an account: about half of the unknown
   names were answered with an SCRAM iteration count that no account has.
 - Let applications with ordinary SASL resume a session after a short

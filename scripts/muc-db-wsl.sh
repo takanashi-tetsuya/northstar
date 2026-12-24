@@ -316,6 +316,9 @@ cargo test --locked --offline -p northstar-db-it \
   room::muc_read_snapshots::a_recreated_creator_does_not_inherit_a_locked_room_view \
   -- --ignored --exact --nocapture
 cargo test --locked --offline -p northstar-db-it \
+  room::muc_read_snapshots::a_closed_room_admits_nobody_by_registration_and_does_not_name_its_occupants \
+  -- --ignored --exact --nocapture
+cargo test --locked --offline -p northstar-db-it \
   room::muc_read_snapshots::registration_view_serializes_against_unregister \
   -- --ignored --exact --nocapture
 cargo test --locked --offline -p northstar-db-it \

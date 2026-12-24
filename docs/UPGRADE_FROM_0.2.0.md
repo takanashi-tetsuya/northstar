@@ -97,6 +97,31 @@ command if you use the published images.
   every device.
 - Rooms that Gajim created on 0.2.0 may have their archive switched off. An
   owner can switch it on in the room configuration.
+- 0.2.0 let anybody who knew the address of a members-only room register as a
+  member of it, and so read its archive. The new version refuses that, but it
+  keeps the members it finds. This lists the members that registered themselves;
+  an owner can remove those who do not belong there:
+
+  ```sh
+  docker compose exec -T postgres sh -c \
+    'PGPASSWORD=$(cat /run/secrets/postgres_bootstrap_password) \
+     psql -U northstar_bootstrap -d xmpp' <<'SQL'
+  SELECT room.localpart AS room, member.name, member.updated_at
+  FROM muc_rooms room
+  JOIN (
+    SELECT affiliation.room_id, users.username AS name, affiliation.updated_at,
+           affiliation.affiliation, affiliation.reserved_nick
+    FROM muc_affiliations affiliation
+    JOIN users ON users.id = affiliation.user_id
+    UNION ALL
+    SELECT room_id, jid, updated_at, affiliation, reserved_nick
+    FROM muc_external_affiliations
+  ) member ON member.room_id = room.id
+  WHERE room.members_only AND member.affiliation = 'member'
+    AND member.reserved_nick IS NOT NULL
+  ORDER BY room, member.updated_at;
+  SQL
+  ```
 - Do not restore a database backup that is older than the key of a browser: the
   Web client treats a key that the server does not list as removed and erases
   it, together with the messages it kept.

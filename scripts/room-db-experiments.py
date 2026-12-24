@@ -79,6 +79,7 @@ EXPECTED_TESTS = {
         'room::muc_read_snapshots::room_reads_do_not_write',
         'room::muc_read_snapshots::room_items_snapshot_binds_one_room_incarnation',
         'room::muc_read_snapshots::a_recreated_creator_does_not_inherit_a_locked_room_view',
+        'room::muc_read_snapshots::a_closed_room_admits_nobody_by_registration_and_does_not_name_its_occupants',
         'room::muc_read_snapshots::registration_view_serializes_against_unregister',
         'room::muc_read_snapshots::federated_admin_list_uses_committed_requester_authority',
         'room::muc_read_snapshots::owner_form_rejects_a_requester_who_lost_ownership',

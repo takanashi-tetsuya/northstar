@@ -267,6 +267,7 @@ INSERT INTO pg_temp.northstar_migration_ledger_manifest(
   (254,'sm roster version',pg_catalog.decode('b894d91fcabb7ce34ad147a3682276b12fb2cc1a074db43c2e51364fab5dc3b6fd11932200711ae9d49d9127dcb97b75','hex')),
   (255,'admin password reset',pg_catalog.decode('86080e11f92c461f0c7879baf8c30dc3da2ed3cb97eda81fde3034a86ceda68f2af9ab41b00b54dd0c0bb8525432abab','hex')),
   (256,'own password change',pg_catalog.decode('5b18120aaababcb604131a19e8e4fb1041ee660790cf5fb75d932f2bec86ff2c5680fe10882ac32e0c0abd50d146bba6','hex')),
-  (257,'abandoned session leases',pg_catalog.decode('bb2affa82b12ba65138d2ce1fe2024f351081df690db28fbdafa7e38359e08f9baab8a648f66d3fc223575cce6c0829e','hex'));
+  (257,'abandoned session leases',pg_catalog.decode('bb2affa82b12ba65138d2ce1fe2024f351081df690db28fbdafa7e38359e08f9baab8a648f66d3fc223575cce6c0829e','hex')),
+  (258,'muc members only registration',pg_catalog.decode('cd1661fe34e07656ad528b855a36922d3b649142c75b7dc70efcc409037dec5f849af84d6c9b17f8e634f30a833709e7','hex'));
 
 \set northstar_migration_ledger_manifest_is_loaded true

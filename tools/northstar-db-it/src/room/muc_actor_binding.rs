@@ -261,5 +261,21 @@ async fn muc_changes_need_a_proven_actor_with_the_privilege() {
     assert!(change(member_credential.clone(), owner_jid, "admin")
         .await
         .is_err());
+
+    // Anybody may register as a member of an open room, but not of a room
+    // that only its members may enter.
+    change(owner_credential.clone(), owner_jid, "none")
+        .await
+        .unwrap();
+    for (members_only, admitted) in [(true, false), (false, true)] {
+        sqlx::query("UPDATE muc_rooms SET members_only=$2 WHERE id=$1")
+            .bind(room.id)
+            .bind(members_only)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let registered = change(member_credential.clone(), member_jid, "member").await;
+        assert_eq!(registered.is_ok(), admitted, "{registered:?}");
+    }
     pool.close().await;
 }

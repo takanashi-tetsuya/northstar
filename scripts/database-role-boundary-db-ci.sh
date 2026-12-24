@@ -8756,11 +8756,12 @@ PSQL
   || fail "0221 runtime vCard and private XML capabilities misbehaved: $profile_storage_walk_ok"
 
 # Migration 0225: runtime keeps SELECT on the PubSub event outbox tables and
-# writes or locks them only through nine pinned capabilities.  Every probe
+# writes or locks them only through ten pinned capabilities (0262 added the
+# lock of the shards).  Every probe
 # runs as runtime inside BEGIN ... ROLLBACK.
 pubsub_outbox_acl_ok=$(control_psql --dbname="$database_name" \
   --tuples-only --no-align <<'PSQL'
-SELECT pg_catalog.count(*)=9
+SELECT pg_catalog.count(*)=10
    AND pg_catalog.bool_and(
      routine.prosecdef
      AND pg_catalog.pg_get_userbyid(routine.proowner)='northstar_migrator'
@@ -8848,7 +8849,7 @@ SELECT EXISTS (SELECT 1 FROM public.pubsub_event_dead_letters
 ROLLBACK;
 PSQL
 )
-[[ "$pubsub_outbox_walk_ok" == $'t\nt\nt\nt\nt\nt\nt\nt\nt\nt' ]] \
+[[ "$pubsub_outbox_walk_ok" == $'t\nt\nt\nt\nt\nt\nt\nt\nt\nt\nt' ]] \
   || fail "0225 runtime PubSub outbox capabilities misbehaved: $pubsub_outbox_walk_ok"
 
 # Migration 0226: runtime keeps SELECT on the S2S outbox and its generation row
@@ -11027,8 +11028,11 @@ PSQL
 [[ "$pubsub_node_limit_node_ok" == 't' ]] \
   || fail "0235 runtime could not create the PubSub node-limit fixture node: $pubsub_node_limit_node_ok"
 control_psql --dbname="$database_name" --quiet <<'PSQL'
+-- One other server holds at most 2,500 places of a node (0262).
 INSERT INTO public.pubsub_subscriptions(node_id,jid,state,subid)
-SELECT '00000000-0000-0000-0000-00000000e351','ci-0235-'||n||'@remote.invalid/a','subscribed','ci-0235-sub-'||n
+SELECT '00000000-0000-0000-0000-00000000e351',
+       'ci-0235-'||n||'@'||CASE WHEN n=1 THEN 'remote.invalid' ELSE 'remote-'||n%4||'.invalid' END||'/a',
+       'subscribed','ci-0235-sub-'||n
   FROM pg_catalog.generate_series(1,9999) n;
 PSQL
 issue_ci_remote_peer

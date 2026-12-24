@@ -202,6 +202,9 @@ EXPECTED_TESTS = {
         'auth::passkeys::ceremonies_are_single_use_and_key_removal_fences_sessions',
         'auth::passkeys::password_step::passkey_password_verification_never_prepares_or_publishes_a_login_upgrade',
         'auth::passkeys::issue_fence::a_challenge_is_issued_only_while_its_credential_snapshot_is_current',
+        'auth::passkeys::sign_in::a_sign_in_changes_only_the_counter_and_backup_flags_of_its_passkey',
+        'auth::passkeys::sign_in::strangers_neither_block_nor_replace_the_ceremonies_of_an_account',
+        'auth::passkeys::sign_in::a_start_answers_alike_for_accounts_with_and_without_passkeys',
     ),
 }
 

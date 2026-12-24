@@ -158,6 +158,31 @@ operators. This list contains all of them.
   4 MiB; the application asks for the rest.
 - Check room passwords apart from account passwords, so that joins cannot block
   logins, and refuse more attempts for a while after five wrong passwords.
+- Count only checked, wrong passwords against an account, so that a stranger
+  who sends other requests in its name cannot slow its owner down, and store
+  nothing for logins that merely ask (migration 0260). The administration page
+  no longer depends on the count of an account.
+- **Changed default:** publish the public ports of the Compose deployment on
+  IPv4 only (`PUBLIC_BIND_ADDRESS`). Docker hands on IPv6 connections from one
+  internal address, and all their users shared the limits for one address. The
+  installation guide shows how to publish IPv6.
+- Do not let strangers block the passkey login of an account by starting many
+  logins in its name, and do not tell them which names have an account when a
+  passkey login starts or a registration is refused. The database now protects
+  the stored public keys of passkeys as well (migration 0261).
+- Start the server however many files the upload directory has; more than
+  16,384 kept it from starting. Failed or late storage work no longer stops
+  the server either, and an upload is refused before the volume is full: 5 % of
+  it, at most 1 GiB, stays free for the database.
+- Limit the rooms that users of other servers can create: one remote user as
+  many as an account, one remote domain a tenth of `MAX_MUC_ROOMS_TOTAL`, all
+  remote users half of it. Existing rooms are not affected (migration 0259).
+- Limit inbound connections of other servers in total, per address and in the
+  time before they authenticate, and limit Dialback verifications.
+- Retry after temporary Dialback errors instead of returning messages, and keep
+  room members of other servers when this server is short of capacity.
+- Return messages to a domain that does not exist after three attempts, not
+  after up to seven days.
 - Count every message of an application against its allowance, also those with
   unknown content, and large ones once for each 16 KiB. Delivery receipts,
   which others cause, have an allowance of their own.

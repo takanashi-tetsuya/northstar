@@ -16,6 +16,9 @@ pub(super) fn actor_state_keys(
     keys
 }
 
+/// How many events the database stores for one actor.
+const MAX_ACTOR_EVENTS: usize = 4_096;
+
 pub(super) fn trim_db_events(
     events: &mut Vec<northstar_time::DateTime<northstar_time::Utc>>,
     now: northstar_time::DateTime<northstar_time::Utc>,
@@ -25,8 +28,8 @@ pub(super) fn trim_db_events(
     events.retain(|event| *event >= cutoff && *event <= now);
     // Independent of configuration mistakes or clock jumps, keep the row
     // bounded.  Counts above this cap already map to the maximum step.
-    if events.len() > 4_096 {
-        events.drain(..events.len() - 4_096);
+    if events.len() > MAX_ACTOR_EVENTS {
+        events.drain(..events.len() - MAX_ACTOR_EVENTS);
     }
 }
 
@@ -103,14 +106,24 @@ pub(super) fn requirement_from_db(
     build_requirement(action, policy, event_count, penalty, retry_after, config)
 }
 
+/// Count an admitted operation as `units` events of its primary actors. A
+/// shared signal counts operations, so one large message says no more about
+/// an address than a small one.
 pub(super) fn record_db_states(
     states: &mut [DbActorState],
     shared_signals: &HashMap<String, SharedSignal>,
     now: northstar_time::DateTime<northstar_time::Utc>,
     requirement: &WorkRequirement,
+    units: usize,
 ) {
     for state in states {
-        state.events.push(now);
+        let units = if shared_signals.contains_key(&state.key) {
+            1
+        } else {
+            let free = MAX_ACTOR_EVENTS.saturating_sub(state.events.len());
+            units.min(free).max(1)
+        };
+        state.events.extend(std::iter::repeat_n(now, units));
         state.sequence = state.sequence.saturating_add(1);
         state.last_activity = now;
         if requirement.hard_wait_seconds > 0 && !shared_signals.contains_key(&state.key) {
@@ -258,7 +271,7 @@ impl AbuseGuard {
     ) {
         let shared_signals = self.persistent_shared_signals(action, actors);
         let requirement = self.advance_requirement_decision(action, actors, states, now);
-        record_db_states(states, &shared_signals, now, &requirement);
+        record_db_states(states, &shared_signals, now, &requirement, 1);
     }
 
     pub(super) async fn issue_persistent_bound(
@@ -392,7 +405,7 @@ impl AbuseGuard {
                     let requirement =
                         self.advance_requirement_decision(action, actors, states, now);
                     if !requirement.is_pending() {
-                        record_db_states(states, &shared_signals, now, &requirement);
+                        record_db_states(states, &shared_signals, now, &requirement, 1);
                     }
                     requirement
                 }),
@@ -432,39 +445,36 @@ impl AbuseGuard {
         proof: Option<&PowProof>,
         intent: Option<&PowIntent>,
     ) -> anyhow::Result<std::result::Result<WorkRequirement, GuardError>> {
-        self.verify_persistent_bound_observed(action, subject, actors, proof, intent, None)
-            .await
+        self.verify_persistent_bound_observed(
+            PersistentVerificationInput {
+                action,
+                subject,
+                actors,
+                proof,
+                intent,
+                units: 1,
+            },
+            None,
+        )
+        .await
     }
 
     pub(super) async fn verify_persistent_bound_observed(
         &self,
-        action: AbuseAction,
-        subject: &str,
-        actors: &[String],
-        proof: Option<&PowProof>,
-        intent: Option<&PowIntent>,
+        input: PersistentVerificationInput<'_>,
         witness: Option<&dyn AdmissionCommitObserver>,
     ) -> anyhow::Result<std::result::Result<WorkRequirement, GuardError>> {
         let persistence = self.persistence.as_ref().expect("persistent abuse storage");
-        let _db_state_gates = self.acquire_db_state_gates(action, actors).await;
-        let keys = self.persistent_actor_state_keys(action, actors);
+        let _db_state_gates = self
+            .acquire_db_state_gates(input.action, input.actors)
+            .await;
+        let keys = self.persistent_actor_state_keys(input.action, input.actors);
         persistence
             .verify(
                 &keys,
-                proof.map(|proof| proof.challenge_id),
+                input.proof.map(|proof| proof.challenge_id),
                 Box::new(|states, now, challenge| {
-                    self.decide_persistent_verification(
-                        PersistentVerificationInput {
-                            action,
-                            subject,
-                            actors,
-                            proof,
-                            intent,
-                        },
-                        states,
-                        now,
-                        challenge,
-                    )
+                    self.decide_persistent_verification(input, states, now, challenge)
                 }),
                 witness,
             )
@@ -485,6 +495,7 @@ impl AbuseGuard {
             actors,
             proof,
             intent,
+            units,
         } = input;
 
         let shared_signals = self.persistent_shared_signals(action, actors);
@@ -494,7 +505,7 @@ impl AbuseGuard {
 
         let Some(proof) = proof else {
             if current.work_factor <= 1 && current.retry_after_seconds == 0 {
-                record_db_states(states, &shared_signals, now, &current);
+                record_db_states(states, &shared_signals, now, &current, units);
                 return Ok(VerificationDecision {
                     outcome: Ok(current),
                     persist_states: true,
@@ -669,7 +680,7 @@ impl AbuseGuard {
                 persist_states: true,
             });
         }
-        record_db_states(states, &shared_signals, now, &challenge_requirement);
+        record_db_states(states, &shared_signals, now, &challenge_requirement, units);
         Ok(VerificationDecision {
             outcome: Ok(challenge_requirement),
             persist_states: true,

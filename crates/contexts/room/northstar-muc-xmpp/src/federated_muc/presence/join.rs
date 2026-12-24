@@ -3,6 +3,7 @@
 //! subject delivery.
 
 use super::*;
+use crate::room_password::{check_join_password, Joiner, PasswordVerdict};
 
 pub(super) async fn join(
     state: &impl MucHost,
@@ -81,40 +82,19 @@ pub(super) async fn join(
         return Ok(federated_error(&request.stanza, from, "auth", "forbidden"));
     }
     if let Some(password_hash) = room.password_hash.as_deref() {
-        let supplied = zeroize::Zeroizing::new(request.password.clone());
-        let password_hash = zeroize::Zeroizing::new(password_hash.to_owned());
-        let valid = match northstar_security::password_work::run(move || {
-            Ok(
-                northstar_room_application::muc_service::verify_room_password(
-                    &password_hash,
-                    &supplied,
-                ),
-            )
-        })
-        .await
-        {
-            Ok(valid) => valid,
-            Err(error) if error.is_overloaded() => {
-                return Ok(federated_error(
-                    &request.stanza,
-                    from,
-                    "wait",
-                    "resource-constraint",
-                ));
-            }
-            Err(error) => {
-                return Err(anyhow::anyhow!(
-                    "room password verification task failed: {error}"
-                ));
-            }
+        let domain = canonical_authenticated_domain(authenticated_domain);
+        let joiner = Joiner {
+            bare_jid: &actor_bare_jid,
+            remote_domain: Some(&domain),
         };
-        if !valid {
-            return Ok(federated_error(
-                &request.stanza,
-                from,
-                "auth",
-                "not-authorized",
-            ));
+        let refusal =
+            match check_join_password(room.id, password_hash, joiner, &request.password).await? {
+                PasswordVerdict::Accepted => None,
+                PasswordVerdict::Wrong => Some(("auth", "not-authorized")),
+                PasswordVerdict::Later => Some(("wait", "resource-constraint")),
+            };
+        if let Some((kind, condition)) = refusal {
+            return Ok(federated_error(&request.stanza, from, kind, condition));
         }
     }
     let (mut room, affiliation) = { (room, affiliation) };

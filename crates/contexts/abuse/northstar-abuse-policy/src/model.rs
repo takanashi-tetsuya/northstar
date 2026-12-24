@@ -699,6 +699,21 @@ pub struct MessageAdmissionRequest<'a> {
     pub proof: Option<&'a PowProof>,
 }
 
+/// The size of a message that uses one unit of the message budget.
+pub const MESSAGE_UNIT_BYTES: usize = 16 * 1024;
+
+impl MessageAdmissionRequest<'_> {
+    /// How many units of its sender's budget the message uses: one for each
+    /// started [`MESSAGE_UNIT_BYTES`]. The budget bounds what one account can
+    /// make others receive and store, which is bytes as well as messages.
+    pub fn budget_units(&self) -> usize {
+        self.normalized_payload
+            .len()
+            .div_ceil(MESSAGE_UNIT_BYTES)
+            .max(1)
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct MessageDedupeCandidate {
     pub key_id: String,

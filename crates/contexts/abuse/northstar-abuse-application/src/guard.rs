@@ -222,6 +222,8 @@ pub struct PersistentVerificationInput<'a> {
     pub actors: &'a [String],
     pub proof: Option<&'a PowProof>,
     pub intent: Option<&'a PowIntent>,
+    /// How many events an admitted operation counts as.
+    pub units: usize,
 }
 
 pub type AbusePersistenceFuture<'a, T> =
@@ -461,11 +463,14 @@ impl AbuseGuard {
             // This may commit proof/actor state, but never a reservation row.
             let result = if self.persistence.is_some() {
                 self.verify_persistent_bound_observed(
-                    AbuseAction::Message,
-                    request.subject,
-                    request.actors,
-                    request.proof,
-                    Some(&intent),
+                    PersistentVerificationInput {
+                        action: AbuseAction::Message,
+                        subject: request.subject,
+                        actors: request.actors,
+                        proof: request.proof,
+                        intent: Some(&intent),
+                        units: request.budget_units(),
+                    },
                     Some(witness),
                 )
                 .await?
@@ -476,6 +481,7 @@ impl AbuseGuard {
                     request.actors,
                     request.proof,
                     Some(&intent),
+                    request.budget_units(),
                 )
             };
             return Ok(match result {
@@ -498,6 +504,7 @@ impl AbuseGuard {
                 request.actors,
                 request.proof,
                 Some(&intent),
+                request.budget_units(),
             );
             return Ok(match result {
                 Ok(requirement) => MessageAdmissionStart::Proceed {
@@ -551,7 +558,7 @@ impl AbuseGuard {
         actors: &[String],
         proof: Option<&PowProof>,
     ) -> Result<WorkRequirement, GuardError> {
-        self.verify_memory_bound(action, subject, actors, proof, None)
+        self.verify_memory_bound(action, subject, actors, proof, None, 1)
     }
 }
 

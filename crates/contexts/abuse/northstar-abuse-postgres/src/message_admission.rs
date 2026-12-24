@@ -187,6 +187,7 @@ pub(crate) async fn begin_message_admission(
                     actors: request.actors,
                     proof: request.proof,
                     intent: Some(&intent),
+                    units: request.budget_units(),
                 },
                 states,
                 now,

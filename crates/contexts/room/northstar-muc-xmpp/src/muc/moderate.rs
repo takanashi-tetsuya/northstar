@@ -195,7 +195,7 @@ pub async fn muc_moderate(
     let original_root = original_document.root_element();
     if original_root.tag_name().name() != "message"
         || original_root.attribute("type") != Some("groupchat")
-        || !is_abuse_rated_message(original_root)
+        || !has_known_payload(original_root)
     {
         return Ok(MucAction::Send(iq_error_from(
             id,

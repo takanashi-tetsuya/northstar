@@ -349,7 +349,7 @@ impl AbuseGuard {
             self.verify_persistent_bound(action, subject, actors, proof, intent)
                 .await
         } else {
-            Ok(self.verify_memory_bound(action, subject, actors, proof, intent))
+            Ok(self.verify_memory_bound(action, subject, actors, proof, intent, 1))
         }
     }
 
@@ -360,12 +360,13 @@ impl AbuseGuard {
         actors: &[String],
         proof: Option<&PowProof>,
         intent: Option<&PowIntent>,
+        units: usize,
     ) -> Result<WorkRequirement, GuardError> {
         self.maybe_cleanup();
         let now = Instant::now();
         let current = self.requirement(action, actors, now);
         if current.work_factor <= 1 && current.retry_after_seconds == 0 && proof.is_none() {
-            self.record(action, actors, now, &current);
+            self.record(action, actors, now, &current, units);
             return Ok(current);
         }
         let Some(proof) = proof else {
@@ -478,7 +479,7 @@ impl AbuseGuard {
                 current,
             ));
         }
-        self.record(action, actors, now, &challenge.requirement);
+        self.record(action, actors, now, &challenge.requirement, units);
         Ok(challenge.requirement)
     }
 
@@ -526,7 +527,7 @@ impl AbuseGuard {
         let now = Instant::now();
         let requirement = self.requirement(action, actors, now);
         if !requirement.is_pending() {
-            self.record(action, actors, now, &requirement);
+            self.record(action, actors, now, &requirement, 1);
         }
         requirement
     }
@@ -622,6 +623,7 @@ impl AbuseGuard {
         actors: &[String],
         now: Instant,
         requirement: &WorkRequirement,
+        units: usize,
     ) {
         for actor in actors {
             let shared = shared_signal(action, actors, actor);
@@ -636,7 +638,8 @@ impl AbuseGuard {
                 self.config.window,
                 self.config.cooldown_step,
             );
-            state.events.push_back(now);
+            let units = if shared.is_none() { units } else { 1 };
+            state.events.extend(std::iter::repeat_n(now, units));
             state.sequence = state.sequence.wrapping_add(1);
             state.last_activity = now;
             if requirement.hard_wait_seconds > 0 && shared.is_none() {

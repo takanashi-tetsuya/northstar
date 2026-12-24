@@ -1,6 +1,7 @@
 //! Preflight admission and the room consistency recheck before a new join.
 
 use super::*;
+use crate::room_password::{check_join_password, Joiner, PasswordVerdict};
 use tokio::sync::OwnedMutexGuard;
 
 pub(super) struct PreparedJoin {
@@ -135,39 +136,19 @@ pub(super) async fn check_join_admission<S: MucSession>(
             })
             .and_then(|x| child_text(x, "password"))
             .unwrap_or_default();
-        let password_hash = zeroize::Zeroizing::new(password_hash.to_owned());
-        let supplied_password = zeroize::Zeroizing::new(supplied_password.to_owned());
-        let password_valid = match northstar_security::password_work::run(move || {
-            Ok(
-                northstar_room_application::muc_service::verify_room_password(
-                    &password_hash,
-                    &supplied_password,
-                ),
-            )
-        })
-        .await
-        {
-            Ok(valid) => valid,
-            Err(error) if error.is_overloaded() => {
-                return Ok(JoinStep::Done(MucAction::Send(muc_stanza_error(
-                    root,
-                    full_jid,
-                    "wait",
-                    "resource-constraint",
-                ))));
-            }
-            Err(error) => {
-                return Err(anyhow::anyhow!(
-                    "room password verification task failed: {error}"
-                ));
-            }
+        let joiner = Joiner {
+            bare_jid: bare_jid(full_jid),
+            remote_domain: None,
         };
-        if !password_valid {
+        let refusal =
+            match check_join_password(room.id, password_hash, joiner, supplied_password).await? {
+                PasswordVerdict::Accepted => None,
+                PasswordVerdict::Wrong => Some(("auth", "not-authorized")),
+                PasswordVerdict::Later => Some(("wait", "resource-constraint")),
+            };
+        if let Some((kind, condition)) = refusal {
             return Ok(JoinStep::Done(MucAction::Send(muc_stanza_error(
-                root,
-                full_jid,
-                "auth",
-                "not-authorized",
+                root, full_jid, kind, condition,
             ))));
         }
     }

@@ -863,7 +863,7 @@ fn shared_ip_is_a_high_threshold_signal_not_a_nat_wide_penalty() {
         notice: String::new(),
     };
     for _ in 0..60 {
-        guard.record(AbuseAction::Message, &user_a, now, &free);
+        guard.record(AbuseAction::Message, &user_a, now, &free, 1);
     }
     let b = guard.requirement(AbuseAction::Message, &user_b, now);
     assert_eq!(
@@ -874,11 +874,130 @@ fn shared_ip_is_a_high_threshold_signal_not_a_nat_wide_penalty() {
     // The shared IP still acts as a high-volume circuit breaker.  At 20x
     // the account burst it begins contributing a rate-limit step.
     for _ in 0..80 {
-        guard.record(AbuseAction::Message, &user_a, now, &free);
+        guard.record(AbuseAction::Message, &user_a, now, &free, 1);
     }
     let b = guard.requirement(AbuseAction::Message, &user_b, now);
     assert_eq!(b.step, 2);
     assert_eq!(b.work_factor, 400);
+}
+
+#[test]
+fn a_message_uses_one_unit_for_each_started_16_kib() {
+    let units = |bytes: usize| {
+        let payload = "x".repeat(bytes);
+        MessageAdmissionRequest {
+            actor_id: Uuid::from_u128(1),
+            account_bare: "alice@example.test",
+            normalized_target: "bob@example.test",
+            origin_id: None,
+            normalized_payload: &payload,
+            pow_intent_payload: &payload,
+            subject: "message:alice",
+            actors: &[],
+            proof: None,
+        }
+        .budget_units()
+    };
+    for (bytes, expected) in [
+        (0, 1),
+        (1, 1),
+        (16 * 1024, 1),
+        (16 * 1024 + 1, 2),
+        (1024 * 1024, 64),
+    ] {
+        assert_eq!(units(bytes), expected, "{bytes}");
+    }
+}
+
+#[test]
+fn large_messages_use_up_the_budget_of_their_sender_only() {
+    let guard = guard();
+    let ip = "ip:198.51.100.10".to_owned();
+    let sender = vec![ip.clone(), "user:a".to_owned()];
+    let neighbour = vec![ip, "user:b".to_owned()];
+    let send = |units| {
+        guard.verify_memory_bound(
+            AbuseAction::Message,
+            "message:a",
+            &sender,
+            None,
+            None,
+            units,
+        )
+    };
+    // The burst is six. A message is admitted while one unit is left.
+    assert!(send(5).is_ok());
+    assert!(send(64).is_ok());
+    assert!(matches!(send(1), Err(GuardError::Required(_))));
+    assert_eq!(guard.states.get("message:user:a").unwrap().events.len(), 69);
+    assert_eq!(
+        guard
+            .states
+            .get("message:ip:198.51.100.10")
+            .unwrap()
+            .events
+            .len(),
+        2,
+        "an address counts messages"
+    );
+    let requirement = guard.requirement(AbuseAction::Message, &neighbour, Instant::now());
+    assert_eq!(requirement.step, 0);
+}
+
+#[test]
+fn stored_actor_states_take_the_units_of_a_message() {
+    let mut config = guard().config;
+    config.message_free_burst = 10_000;
+    let guard = AbuseGuard::new(config);
+    let actors = vec!["ip:198.51.100.10".to_owned(), "user:a".to_owned()];
+    let ip_key = opaque_actor_key(AbuseAction::Message, &actors[0], &guard.actor_key_secret);
+    let now = northstar_time::Utc::now();
+    let mut states = guard
+        .persistent_actor_state_keys(AbuseAction::Message, &actors)
+        .into_iter()
+        .map(|key| DbActorState {
+            key,
+            events: Vec::new(),
+            penalty_level: 0,
+            last_activity: now,
+            blocked_until: now,
+            sequence: 0,
+        })
+        .collect::<Vec<_>>();
+    // The database refuses a state of more than 4096 events.
+    for (message, expected) in [(1, 64), (2, 128), (3, 4_096)] {
+        if message == 3 {
+            for state in states.iter_mut().filter(|state| state.key != ip_key) {
+                state.events.resize(4_090, now);
+            }
+        }
+        let decision = guard
+            .decide_persistent_verification(
+                PersistentVerificationInput {
+                    action: AbuseAction::Message,
+                    subject: "message:a",
+                    actors: &actors,
+                    proof: None,
+                    intent: None,
+                    units: 64,
+                },
+                &mut states,
+                now,
+                None,
+            )
+            .unwrap();
+        assert!(decision.outcome.is_ok());
+        assert!(decision.persist_states);
+        for state in &states {
+            let count = if state.key == ip_key {
+                message
+            } else {
+                expected
+            };
+            assert_eq!(state.events.len(), count);
+            assert_eq!(state.sequence, i64::try_from(message).unwrap());
+        }
+    }
 }
 
 #[test]

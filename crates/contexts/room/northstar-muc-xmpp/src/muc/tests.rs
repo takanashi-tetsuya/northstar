@@ -673,6 +673,9 @@ fn an_occupant_cannot_claim_another_author_in_a_room_message() {
         <m:x xmlns:m='http://jabber.org/protocol/muc#user'><m:item affiliation='owner' jid='victim@example.test'/></m:x>\
         <body>hello</body>\
         <occupant-id xmlns='urn:xmpp:occupant-id:0' id='victim'/>\
+        <stanza-id xmlns='urn:xmpp:sid:0' by='victim@LOCAL.test' id='victim'/>\
+        <s:stanza-id xmlns:s='urn:xmpp:sid:0' by='victim@conference.local.test' id='victim'/>\
+        <stanza-id xmlns='urn:xmpp:sid:0' by='room@elsewhere.test' id='kept'/>\
         <s:x xmlns:s='urn:northstar:muc:sender:0' jid='victim@example.test'/>\
         <x xmlns='jabber:x:oob'><url>https://example.test/</url></x>";
     for federated in [false, true] {
@@ -730,6 +733,9 @@ fn an_occupant_cannot_claim_another_author_in_a_room_message() {
             assert_eq!(count(("urn:xmpp:occupant-id:0", "occupant-id")), 1);
             assert_eq!(count(("jabber:x:oob", "x")), 1);
             assert_eq!(count((namespace, "body")), 1);
+            // The id of the room and the one of another server.
+            assert_eq!(count(("urn:xmpp:sid:0", "stanza-id")), 2, "{stanza}");
+            assert!(stanza.contains("id='kept'"), "{stanza}");
             copies += 1;
         }
         // The archive, the other nodes and at least one occupant.

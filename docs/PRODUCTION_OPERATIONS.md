@@ -286,8 +286,12 @@ session design, not a latency or production-capacity guarantee.
 The default free bursts are: registration 1/IP, failed SASL/REST logins 5 for
 each pair of address and account (see
 [login limits](#login-limits-and-the-login-log)), password or account change
-3/account, and messages 240/account/window. Typing notifications, reactions
-and read markers count as messages. Reports
+3/account, and messages 240/account/window. Every message stanza that a client
+sends counts, typing notifications, reactions and read markers included. A
+message counts once for each started 16 KiB, so a stanza of 1 MiB uses 64 of
+the 240; it is accepted as long as one is left. Delivery receipts have a budget
+of the same size of their own: clients send them by themselves, so a contact who
+writes a lot could otherwise use up the budget of the recipient. Reports
 and appeals require PoW immediately; appeal work has the stricter base and a
 minimum 15-second wait. Authenticated shared-IP message/login activity is a
 20:1 high-volume signal and cannot inherit account penalties or invalidate a
@@ -452,6 +456,16 @@ from independently consuming the same retry identity. Capacity is released in
 the same transaction as deletion, including account cascade. Alert on admission
 capacity, cleanup failures and backend errors: fail-closed admission protects
 correctness but can deny messages while PostgreSQL is unavailable.
+
+### Room passwords
+
+Wrong room passwords have a limit of their own: five a minute for one bare JID
+and one room, and for occupants of other servers also 20 a minute for one domain
+and one room. After that the join is refused with `wait/resource-constraint`,
+even with the right password, until the minute is over. The counters live in
+the memory of each process and do not survive a restart. Hashing for rooms, which
+includes setting a room password, runs on two workers of its own and never takes
+the place of a login.
 
 ### Login limits and the login log
 

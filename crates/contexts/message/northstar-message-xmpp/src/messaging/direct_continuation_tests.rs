@@ -101,11 +101,6 @@ fn prepared<'command>(
 ) -> PreparedLocalDirect<'command, 'static> {
     let request = admission_fixture::request();
     let live = live_for(mode);
-    let parsed = roxmltree::Document::parse(live).unwrap();
-    assert_eq!(
-        northstar_xml_builder::message_policy::is_abuse_rated_message(parsed.root_element()),
-        mode != Admission::NotRated,
-    );
     let command = ValidatedPersonalMessage {
         local_actor_id: Some(request.actor_id),
         local_actor_fence: None,

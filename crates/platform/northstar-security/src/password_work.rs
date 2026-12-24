@@ -15,8 +15,16 @@ use tokio::sync::Semaphore;
 const ACTIVE_PASSWORD_WORK: usize = 8;
 const TOTAL_PASSWORD_WORK: usize = 32;
 
+/// Every account may join rooms and set the password of its own, so this work
+/// must not take the place of a login. A burst of joins, for example when all
+/// clients return after a restart, waits here instead of on the processors.
+const ACTIVE_ROOM_PASSWORD_WORK: usize = 2;
+const TOTAL_ROOM_PASSWORD_WORK: usize = 64;
+
 static PASSWORD_WORK: LazyLock<PasswordWorkGate> =
     LazyLock::new(|| PasswordWorkGate::new(ACTIVE_PASSWORD_WORK, TOTAL_PASSWORD_WORK));
+static ROOM_PASSWORD_WORK: LazyLock<PasswordWorkGate> =
+    LazyLock::new(|| PasswordWorkGate::new(ACTIVE_ROOM_PASSWORD_WORK, TOTAL_ROOM_PASSWORD_WORK));
 static PASSWORD_WORK_STARTED: LazyLock<std::time::Instant> = LazyLock::new(std::time::Instant::now);
 static PASSWORD_WORK_WARNING_BUCKET: AtomicU64 = AtomicU64::new(0);
 static PASSWORD_WORK_SUPPRESSED_WARNINGS: AtomicU64 = AtomicU64::new(0);
@@ -202,6 +210,20 @@ pub async fn reserve() -> std::result::Result<PasswordWorkReservation, PasswordW
     PASSWORD_WORK.reserve().await
 }
 
+/// Hash the password of a room, apart from the passwords of accounts.
+pub async fn run_room<T, F>(work: F) -> std::result::Result<T, PasswordWorkError>
+where
+    T: Send + 'static,
+    F: FnOnce() -> Result<T> + Send + 'static,
+{
+    ROOM_PASSWORD_WORK.run(work).await
+}
+
+/// [`admit`] for the password of a room.
+pub fn admit_room() -> std::result::Result<PasswordWorkAdmission, PasswordWorkError> {
+    ROOM_PASSWORD_WORK.admit()
+}
+
 /// Recognize overload through `anyhow::Context` layers at protocol boundaries.
 pub fn is_overloaded(error: &anyhow::Error) -> bool {
     error.chain().any(|cause| {
@@ -321,6 +343,27 @@ mod tests {
         })
         .await
         .expect("blocking completion released admission");
+    }
+
+    #[tokio::test]
+    async fn room_passwords_do_not_take_the_place_of_logins() {
+        let rooms = std::iter::repeat_with(admit_room)
+            .take(TOTAL_ROOM_PASSWORD_WORK)
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .expect("the room gate was free");
+        assert!(admit_room().is_err_and(|error| error.is_overloaded()));
+        assert!(run_room(|| Ok(()))
+            .await
+            .is_err_and(|error| error.is_overloaded()));
+        let login = tokio::time::timeout(Duration::from_secs(5), run(|| Ok(7)))
+            .await
+            .expect("a login does not wait for rooms");
+        assert_eq!(login.unwrap(), 7);
+        drop(rooms);
+        tokio::time::timeout(Duration::from_secs(5), run_room(|| Ok(())))
+            .await
+            .expect("the room gate is free again")
+            .unwrap();
     }
 
     #[test]

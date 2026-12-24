@@ -52,7 +52,7 @@ The default policies are:
 | Registration | One attempt per window | Strict IP policy and invitation validation when enabled |
 | Login/SASL | Five failures per address and account | One address waits after 20 failures over all accounts, one account after 50 over all addresses; addresses the account used in the last 30 days and FAST tokens answer only for the pair |
 | Password/account change | Three attempts | Separate high-value-operation policy |
-| Message, typing notification, reaction and read marker | 240 per window and account (`ABUSE_MESSAGE_FREE_BURST`) | Operation `n` after the burst costs `n^2 * base` |
+| Any message stanza of a client, once for each started 16 KiB | 240 per window and account (`ABUSE_MESSAGE_FREE_BURST`); delivery receipts have the same allowance again | Operation `n` after the burst costs `n^2 * base` |
 | Report | No free attempt | Proof-of-work starts at twice the base factor |
 | Appeal | No free attempt | Eight times the base factor and at least a 15-second wait |
 

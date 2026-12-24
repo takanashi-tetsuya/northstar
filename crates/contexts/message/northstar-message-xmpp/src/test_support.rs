@@ -908,8 +908,8 @@ impl MessageSession for Session {
     fn joined_room_nick(&self, _: &str) -> Option<String> {
         None
     }
-    async fn pubsub_authorization_response(&self, _: Node<'_, '_>) -> Result<bool> {
-        Ok(false)
+    async fn pubsub_authorization_response(&self, root: Node<'_, '_>) -> Result<bool> {
+        Ok(root.attribute("to") == Some("pubsub.example.test"))
     }
     async fn push_disable_message(&self, _: Node<'_, '_>, _: &str, _: &str) -> Result<bool> {
         Ok(false)

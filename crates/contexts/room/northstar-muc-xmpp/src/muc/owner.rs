@@ -533,7 +533,7 @@ pub async fn muc_owner_set(
                 // Argon2 is intentionally outside the room writer gate.
                 // Reacquire and validate the exact room/config/owner
                 // snapshot before committing the prepared hash.
-                let password_hash = match northstar_security::password_work::run(move || {
+                let password_hash = match northstar_security::password_work::run_room(move || {
                     northstar_room_application::muc_service::hash_room_password(&secret)
                 })
                 .await

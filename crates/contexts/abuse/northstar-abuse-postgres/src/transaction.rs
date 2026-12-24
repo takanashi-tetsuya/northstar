@@ -28,6 +28,7 @@ pub async fn verify_in_tx(
         actors,
         proof,
         intent,
+        units: 1,
     };
     let result = verification::verify_in_tx(
         tx,

@@ -47,9 +47,9 @@ use northstar_room_core::stanza::*;
 use northstar_room_core::MucJoinSnapshotError;
 use northstar_xep_0045::MucRoomJid;
 use northstar_xep_0280::should_copy as should_carbon;
-use northstar_xep_0359::add_stanza_id;
+use northstar_xep_0359::{add_stanza_id, strip_stanza_ids_by_domain};
 use northstar_xml_builder::message_policy::{
-    add_delay_from, has_no_store_hint, is_abuse_rated_message, offline_storage_permitted,
+    add_delay_from, has_known_payload, has_no_store_hint, offline_storage_permitted,
     processing_hints_fragment,
 };
 use northstar_xml_builder::rewrite::{set_from, set_to};
@@ -803,6 +803,15 @@ pub async fn authorized_muc_occupant<S: MucSession>(
 
 pub fn muc_domain(session: &impl MucSession) -> String {
     muc_service_domain(session.host().local_domain())
+}
+
+/// What an occupant sends to the whole room, without the claims that only the
+/// room or this server makes: `muc#user` data, and a stanza id of an address
+/// here. A reader would take such an id for one of its own archive.
+pub(crate) fn strip_service_claims(stanza: &str, local_domain: &str) -> String {
+    let stanza = strip_muc_user_claims(stanza);
+    let stanza = strip_stanza_ids_by_domain(&stanza, local_domain);
+    strip_stanza_ids_by_domain(&stanza, &muc_service_domain(local_domain))
 }
 
 /// The MUC service domain of the node serving `local_domain`.

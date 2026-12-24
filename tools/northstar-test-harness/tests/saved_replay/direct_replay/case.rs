@@ -74,7 +74,7 @@ impl Case {
             {
                 return Err(Rejection::IdentityBinding);
             }
-            if northstar_xml_builder::message_policy::is_abuse_rated_message(root)
+            if northstar_xml_builder::message_policy::has_known_payload(root)
                 != matches!(self.admission[index], Admission::Reserved { .. })
                 || northstar_xml_builder::stanza::is_encrypted(root) != policy.encrypted
             {

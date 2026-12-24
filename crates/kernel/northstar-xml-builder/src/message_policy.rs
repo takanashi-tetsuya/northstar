@@ -1,6 +1,6 @@
 //! Pure judgments and projections of one message stanza: XEP-0334 processing
 //! hints, the XEP-0203 delay, the end-to-end encrypted archive projection and
-//! the abuse-rated payload test.
+//! what kind of payload it carries.
 
 use crate::rewrite::{append_root_element, append_root_validated_fragment};
 use crate::stanza::{is_encrypted, is_encryption_node};
@@ -38,7 +38,9 @@ pub fn add_delay_from(
     append_root_element(&delayed, &delay).unwrap_or_else(|| stanza.to_owned())
 }
 
-pub fn is_abuse_rated_message(root: Node<'_, '_>) -> bool {
+/// Whether the message carries a payload that this server knows. Only such a
+/// room message can be the target of a moderator.
+pub fn has_known_payload(root: Node<'_, '_>) -> bool {
     is_encrypted(root)
         || root.children().any(|node| {
             node.is_element()
@@ -194,6 +196,16 @@ pub fn is_signal_only_message(root: Node<'_, '_>) -> bool {
         return false;
     }
     found_signal
+}
+
+/// Whether the message only confirms that another one arrived. Clients send
+/// these by themselves, one for each message that somebody else sends them.
+pub fn is_delivery_receipt(root: Node<'_, '_>) -> bool {
+    is_signal_only_message(root)
+        && root.children().any(|node| {
+            node.has_tag_name(("urn:xmpp:receipts", "received"))
+                || node.has_tag_name(("urn:xmpp:chat-markers:0", "received"))
+        })
 }
 
 pub fn encrypted_archive_stanza(stanza: &str) -> String {

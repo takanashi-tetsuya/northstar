@@ -4,7 +4,7 @@ use super::*;
 use crate::federated_muc::message::archive_eligibility::{
     archive_eligible, archive_payload, cluster_subject_archive,
 };
-use northstar_room_core::stanza::{apply_muc_discussion_reflection, strip_muc_user_claims};
+use northstar_room_core::stanza::apply_muc_discussion_reflection;
 
 mod author_retraction;
 mod subject;
@@ -302,7 +302,10 @@ pub async fn muc_message(
     let mut rewritten = set_muc_occupant_id(
         &add_stanza_id(
             &set_to(
-                &set_from(&strip_muc_user_claims(raw), &room_from),
+                &set_from(
+                    &strip_service_claims(raw, session.host().local_domain()),
+                    &room_from,
+                ),
                 &room_jid,
             ),
             &room_jid,

@@ -10,6 +10,7 @@ pub mod muc;
 pub mod ports;
 mod protocol_session;
 pub mod resume;
+mod room_password;
 pub mod shutdown;
 pub mod sm_teardown_projection;
 pub use self::protocol_session::MucHandlers;

@@ -383,7 +383,7 @@ pub async fn federated_muc_owner<H: MucHost>(
         FederatedOwnerAction::Configure(config) => {
             let replacement_password_hash = if let Some(secret) = config.password_secret {
                 let secret = zeroize::Zeroizing::new(secret);
-                match northstar_security::password_work::run(move || {
+                match northstar_security::password_work::run_room(move || {
                     northstar_room_application::muc_service::hash_room_password(&secret)
                 })
                 .await

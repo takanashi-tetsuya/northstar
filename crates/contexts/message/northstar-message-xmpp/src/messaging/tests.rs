@@ -396,9 +396,9 @@ async fn client_admission_preserves_commitment_before_routed_effects() {
     use northstar_abuse_policy::message_admission::acceptance_fence;
     use northstar_stream::transport::Action;
 
-    for (label, payload, rated, refused, retained, finalize_error) in [
+    for (label, payload, remembered, refused, retained, finalize_error) in [
         (
-            "rated_content",
+            "content",
             "<body>original content</body>",
             true,
             false,
@@ -422,7 +422,7 @@ async fn client_admission_preserves_commitment_before_routed_effects() {
             false,
         ),
         (
-            "unrated_receipt",
+            "receipt",
             "<received xmlns='urn:xmpp:receipts' id='earlier'/>",
             false,
             false,
@@ -476,11 +476,7 @@ async fn client_admission_preserves_commitment_before_routed_effects() {
                 _ => None,
             })
             .collect();
-        assert_eq!(
-            begins.len(),
-            usize::from(rated),
-            "{label}: begin_before_effects"
-        );
+        assert_eq!(begins.len(), 1, "{label}: begin_before_effects");
         if let Some((request, used_retained)) = begins.first() {
             assert_eq!(*used_retained, retained, "{label}: originating_begin");
             assert_eq!(request.actor_id, ACTOR, "{label}: actor");
@@ -491,7 +487,7 @@ async fn client_admission_preserves_commitment_before_routed_effects() {
             assert_eq!(request.normalized_target, TARGET, "{label}: target");
             assert_eq!(
                 request.origin_id.as_deref(),
-                Some("original"),
+                remembered.then_some("original"),
                 "{label}: origin"
             );
             assert_eq!(
@@ -568,46 +564,40 @@ async fn client_admission_preserves_commitment_before_routed_effects() {
                 .iter()
                 .filter(|event| matches!(event, Event::Finalize(..)))
                 .collect();
+            assert_eq!(finalizes.len(), 1, "{label}: accepted_finalize");
             assert_eq!(
-                finalizes.len(),
-                usize::from(rated),
-                "{label}: accepted_finalize"
+                finalizes[0],
+                &Event::Finalize(
+                    acceptance_fence(&crate::test_support::lease().acceptance()),
+                    retained
+                ),
+                "{label}: exact_finalize"
             );
-            if rated {
-                assert_eq!(
-                    finalizes[0],
-                    &Event::Finalize(
-                        acceptance_fence(&crate::test_support::lease().acceptance()),
-                        retained
-                    ),
-                    "{label}: exact_finalize"
-                );
-                let begin = events
-                    .iter()
-                    .position(|event| matches!(event, Event::Begin(..)))
-                    .unwrap();
-                let route = events
-                    .iter()
-                    .position(|event| matches!(event, Event::Mix(_)))
-                    .unwrap();
-                let followup = events
-                    .iter()
-                    .position(|event| *event == Event::Stage(MessageFrameStage::Followup))
-                    .unwrap();
-                let finalize = events
-                    .iter()
-                    .position(|event| matches!(event, Event::Finalize(..)))
-                    .unwrap();
-                assert!(
-                    begin < route && route < followup && followup < finalize,
-                    "{label}: begin_route_finalize_order"
-                );
-                assert_eq!(
-                    events.contains(&Event::Finalized),
-                    !finalize_error,
-                    "{label}: finalization_result"
-                );
-            }
+            let begin = events
+                .iter()
+                .position(|event| matches!(event, Event::Begin(..)))
+                .unwrap();
+            let route = events
+                .iter()
+                .position(|event| matches!(event, Event::Mix(_)))
+                .unwrap();
+            let followup = events
+                .iter()
+                .position(|event| *event == Event::Stage(MessageFrameStage::Followup))
+                .unwrap();
+            let finalize = events
+                .iter()
+                .position(|event| matches!(event, Event::Finalize(..)))
+                .unwrap();
+            assert!(
+                begin < route && route < followup && followup < finalize,
+                "{label}: begin_route_finalize_order"
+            );
+            assert_eq!(
+                events.contains(&Event::Finalized),
+                !finalize_error,
+                "{label}: finalization_result"
+            );
         }
         assert_eq!(
             session.host.counters[3].load(Ordering::Relaxed),

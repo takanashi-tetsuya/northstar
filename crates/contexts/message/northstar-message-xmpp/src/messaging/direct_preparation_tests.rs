@@ -63,24 +63,22 @@ impl MessageAdmissionRepository for MemoryGuard {
 
 async fn owner(source: &OriginalDirectMessage<'_>) -> DirectOperationHandle {
     let owner = DirectOperationHandle::new(Uuid::new_v4());
-    if let Some(payload) = source.rated_payload() {
-        let request = MessageAdmissionRequest {
-            actor_id: source.actor_id,
-            account_bare: bare_jid(source.sender),
-            normalized_target: source.target,
-            origin_id: source.origin_id.as_deref(),
-            normalized_payload: payload,
-            pow_intent_payload: source.routed_raw,
-            subject: "message",
-            actors: &[],
-            proof: None,
-        };
-        let effect = owner.begin(&request).unwrap();
-        MessageAdmissionService::new(MemoryGuard)
-            .begin_message_admission_retained(&request, &effect)
-            .await
-            .unwrap();
-    }
+    let request = MessageAdmissionRequest {
+        actor_id: source.actor_id,
+        account_bare: bare_jid(source.sender),
+        normalized_target: source.target,
+        origin_id: source.admission_origin_id(),
+        normalized_payload: &source.admission_payload,
+        pow_intent_payload: source.routed_raw,
+        subject: "message",
+        actors: &[],
+        proof: None,
+    };
+    let effect = owner.begin(&request).unwrap();
+    MessageAdmissionService::new(MemoryGuard)
+        .begin_message_admission_retained(&request, &effect)
+        .await
+        .unwrap();
     owner
 }
 
@@ -124,15 +122,16 @@ fn authority(target: &str, own: bool) -> LocalProjectionAuthority<'_> {
 }
 
 #[tokio::test]
-async fn preparation_preserves_full_bare_delayed_live_self_and_unrated_controls() {
-    for (raw, target, own, rated) in [
-        ("<message to='bob@EXAMPLE.test/phone'><body>hello</body><origin-id xmlns='urn:xmpp:sid:0' id='origin'/></message>", "bob@example.test/phone", false, true),
-        ("<message to='bob@example.test'><store xmlns='urn:xmpp:hints'/></message>", "bob@example.test", false, false),
-        ("<message to='alice@example.test'><body>self</body></message>", "alice@example.test", true, true),
+async fn preparation_preserves_full_bare_delayed_live_self_and_receipt_controls() {
+    for (raw, target, own, remembered) in [
+        ("<message to='bob@EXAMPLE.test/phone'><body>hello</body><origin-id xmlns='urn:xmpp:sid:0' id='origin'/></message>", "bob@example.test/phone", false, Some("origin")),
+        ("<message to='bob@example.test'><store xmlns='urn:xmpp:hints'/></message>", "bob@example.test", false, None),
+        ("<message to='bob@example.test'><received xmlns='urn:xmpp:receipts' id='one'/><store xmlns='urn:xmpp:hints'/><origin-id xmlns='urn:xmpp:sid:0' id='origin'/></message>", "bob@example.test", false, None),
+        ("<message to='alice@example.test'><body>self</body></message>", "alice@example.test", true, None),
     ] {
         let document = roxmltree::Document::parse(raw).unwrap();
         let source = OriginalDirectMessage::capture(document.root_element(), Uuid::from_u128(1), "alice@example.test/device", target, raw);
-        assert_eq!(source.rated_payload().is_some(), rated);
+        assert_eq!(source.admission_origin_id(), remembered);
         let owner = owner(&source).await;
         let local = source.project_local(authority(target, own), false, None);
         let delayed = local.delayed(northstar_time::DateTime::from_timestamp(100, 0).unwrap(), LocalArchiveEligibility::default());
@@ -141,11 +140,11 @@ async fn preparation_preserves_full_bare_delayed_live_self_and_unrated_controls(
         let command = command(&local, &delayed);
         if let Some(identity) = command.identity {
             assert_eq!(identity.target_scope, bare_jid(target));
-            assert_ne!(identity.payload, source.rated_payload().unwrap());
+            assert_ne!(identity.payload, source.admission_payload);
         }
         let prepared = delayed.bind(owner.clone(), command, DirectSpoolEligibility::Eligible).unwrap();
         assert_eq!(*prepared.command(), command);
-        assert_eq!(owner.snapshot().reservation.is_some(), rated);
+        assert!(owner.snapshot().reservation.is_some());
         assert!(owner.snapshot().direct.is_some());
     }
 }
@@ -236,40 +235,6 @@ async fn changed_prepared_identity_payload_or_stored_projection_is_rejected_befo
             .is_err());
         assert_eq!(owner.snapshot(), before);
     }
-}
-
-#[tokio::test]
-async fn valid_unrated_frame_does_not_acquire_the_rated_normalized_payload_limit() {
-    let prefix = "<message to='bob@example.test'><store xmlns='urn:xmpp:hints'/><!--";
-    let suffix = "--></message>";
-    let raw = format!(
-        "{prefix}{}{suffix}",
-        "x".repeat(1_048_576 - prefix.len() - suffix.len())
-    );
-    let document = roxmltree::Document::parse(&raw).unwrap();
-    let source = OriginalDirectMessage::capture(
-        document.root_element(),
-        Uuid::from_u128(1),
-        "alice@example.test/device",
-        "bob@example.test",
-        &raw,
-    );
-    assert!(source.rated_payload().is_none());
-    let owner = owner(&source).await;
-    let local = source.project_local(authority(source.target, false), false, None);
-    let delayed = local.delayed(
-        northstar_time::DateTime::from_timestamp(100, 0).unwrap(),
-        LocalArchiveEligibility::default(),
-    );
-    assert!(delayed.stanza.len() > 1_048_576);
-    delayed
-        .bind(
-            owner.clone(),
-            command(&local, &delayed),
-            DirectSpoolEligibility::Eligible,
-        )
-        .unwrap();
-    assert!(owner.snapshot().reservation.is_none());
 }
 
 #[tokio::test]

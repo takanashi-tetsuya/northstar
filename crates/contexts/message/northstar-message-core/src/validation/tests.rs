@@ -7,7 +7,7 @@ use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
 use northstar_xep_0280::should_copy as should_carbon;
 use northstar_xep_0359::{add_stanza_id, strip_stanza_ids_by_domain};
 use northstar_xml_builder::message_policy::{
-    add_delay_from, encrypted_archive_stanza, has_no_store_hint, is_abuse_rated_message,
+    add_delay_from, encrypted_archive_stanza, has_known_payload, has_no_store_hint,
     mam_storage_eligible, message_storage_policy, offline_storage_permitted,
     processing_hints_fragment, MessageStoragePolicy,
 };
@@ -535,7 +535,7 @@ fn stickers_require_one_bounded_stateless_file_share() {
         let document = Document::parse(valid).unwrap();
         let root = document.root_element();
         assert_eq!(validate_modern_message_payloads(root), Ok(()), "{valid}");
-        assert!(is_abuse_rated_message(root));
+        assert!(has_known_payload(root));
     }
     for (invalid, condition) in [
         ("<message><sticker xmlns='urn:xmpp:stickers:0'/></message>", "bad-request"),
@@ -562,7 +562,7 @@ fn plaintext_trust_messages_are_bounded_and_unambiguous() {
         validate_modern_message_payloads(document.root_element()),
         Ok(())
     );
-    assert!(is_abuse_rated_message(document.root_element()));
+    assert!(has_known_payload(document.root_element()));
 
     for (invalid, condition) in [
         ("<message><trust-message xmlns='urn:xmpp:tm:1' encryption='urn:xmpp:omemo:2'><key-owner jid='alice@example.test'><trust>AQIDBA==</trust></key-owner></trust-message></message>", "bad-request"),
@@ -655,7 +655,7 @@ fn jingle_message_signalling_is_abuse_rated() {
         "<message type='chat'><ringing xmlns='urn:xmpp:jingle-message:0' id='call-1'/><store xmlns='urn:xmpp:hints'/></message>",
     )
     .unwrap();
-    assert!(is_abuse_rated_message(document.root_element()));
+    assert!(has_known_payload(document.root_element()));
 }
 
 #[test]
@@ -1024,7 +1024,7 @@ fn encrypted_archive_preserves_ciphertext_and_eme_but_not_fallback_text() {
     )
     .unwrap();
     assert!(!is_encrypted(marker_only.root_element()));
-    assert!(is_abuse_rated_message(marker_only.root_element()));
+    assert!(has_known_payload(marker_only.root_element()));
 
     let omemo2 = "<message><encrypted xmlns='urn:xmpp:omemo:2'><header sid='7'><keys jid='alice@example.test'><key rid='9'>AQ==</key></keys></header><payload>Ag==</payload></encrypted><encryption xmlns='urn:xmpp:eme:0' namespace='urn:xmpp:omemo:2'/><store xmlns='urn:xmpp:hints'/></message>";
     let archived = encrypted_archive_stanza(omemo2);

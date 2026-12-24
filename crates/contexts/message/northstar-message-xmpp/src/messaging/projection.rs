@@ -2,8 +2,8 @@
 
 use super::*;
 
-/// One validated original. Rating is selected here by the existing predicate;
-/// callers cannot manufacture a no-admission branch by supplying a boolean.
+/// One validated original. Every message of a client needs an admission; there
+/// is no payload that a sender could use to go around the budget.
 pub struct OriginalDirectMessage<'a> {
     pub actor_id: uuid::Uuid,
     pub sender: &'a str,
@@ -12,12 +12,10 @@ pub struct OriginalDirectMessage<'a> {
     pub routed_raw: &'a str,
     pub origin_id: Option<String>,
     pub stanza_id: Option<&'a str>,
-    pub admission: OriginalAdmissionKind,
-}
-
-pub enum OriginalAdmissionKind {
-    Rated(String),
-    NoAdmissionRequired,
+    /// A receipt that the client sent by itself, see [`is_delivery_receipt`].
+    pub is_receipt: bool,
+    /// The stanza that the admission of this message covers.
+    pub admission_payload: String,
 }
 
 impl<'a> OriginalDirectMessage<'a> {
@@ -28,15 +26,6 @@ impl<'a> OriginalDirectMessage<'a> {
         target: &'a str,
         routed_raw: &'a str,
     ) -> Self {
-        let admission = if is_abuse_rated_message(root) {
-            OriginalAdmissionKind::Rated(set_root_attribute(
-                &set_from(routed_raw, bare_jid(sender)),
-                "to",
-                target,
-            ))
-        } else {
-            OriginalAdmissionKind::NoAdmissionRequired
-        };
         Self {
             actor_id,
             sender,
@@ -45,14 +34,20 @@ impl<'a> OriginalDirectMessage<'a> {
             routed_raw,
             origin_id: direct_origin_id(root),
             stanza_id: root.attribute("id"),
-            admission,
+            is_receipt: is_delivery_receipt(root),
+            admission_payload: set_root_attribute(
+                &set_from(routed_raw, bare_jid(sender)),
+                "to",
+                target,
+            ),
         }
     }
-    pub fn rated_payload(&self) -> Option<&str> {
-        match &self.admission {
-            OriginalAdmissionKind::Rated(payload) => Some(payload),
-            OriginalAdmissionKind::NoAdmissionRequired => None,
-        }
+    /// The identity under which the admission remembers this message for
+    /// hours, to suppress a repetition. An account has a limited number of
+    /// these records. Receipts take none: others decide how many a client
+    /// sends, and could use up all records of the account.
+    pub fn admission_origin_id(&self) -> Option<&str> {
+        self.origin_id.as_deref().filter(|_| !self.is_receipt)
     }
     pub fn project_local<'b>(
         &'b self,
@@ -217,18 +212,13 @@ impl<'source, 'local, 'live> DelayedLocalProjection<'source, 'local, 'live> {
                     .as_slice(),
             "prepared direct archive candidates mismatch"
         );
-        let admission = match &source.admission {
-            OriginalAdmissionKind::Rated(payload) => {
-                PreparationAdmission::Rated(OriginalAdmission {
-                    actor_id: source.actor_id,
-                    account_bare: bare_jid(source.sender),
-                    normalized_target: source.target,
-                    origin_id: source.origin_id.as_deref(),
-                    normalized_payload: payload,
-                })
-            }
-            OriginalAdmissionKind::NoAdmissionRequired => PreparationAdmission::NoAdmissionRequired,
-        };
+        let admission = PreparationAdmission::Rated(OriginalAdmission {
+            actor_id: source.actor_id,
+            account_bare: bare_jid(source.sender),
+            normalized_target: source.target,
+            origin_id: source.admission_origin_id(),
+            normalized_payload: &source.admission_payload,
+        });
         PreparedLocalDirect::bind(
             owner,
             LocalPreparation {

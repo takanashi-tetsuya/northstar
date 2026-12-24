@@ -50,9 +50,6 @@ pub async fn message<S: MessageSession>(
     };
     let personal_retraction = personal_retraction_target.is_some();
     let to = canonical_to.as_str();
-    if session.pubsub_authorization_response(root).await? {
-        return Ok(S::Action::none());
-    }
     let proof = root
         .children()
         .find(|node| {
@@ -66,11 +63,6 @@ pub async fn message<S: MessageSession>(
                 nonce: node.attribute("nonce")?.to_owned(),
             })
         });
-    let actors = vec![
-        northstar_abuse_policy::client_ip::ip_actor(session.peer_ip()),
-        format!("user:{}", user_id),
-        format!("behavior:{}", user_id),
-    ];
     // The legacy XEP-0280 `<private/>` control applies independently at
     // the sender and recipient servers.  Preserve it on the routed copy;
     // removing it here would let the remote recipient server create a
@@ -79,6 +71,19 @@ pub async fn message<S: MessageSession>(
     let routed_raw = strip_untrusted_direct_delays(&strip_pow_element(raw), None);
     let pow_intent_payload = message_pow_intent_payload(client_raw);
     let original_direct = OriginalDirectMessage::capture(root, user_id, from, to, &routed_raw);
+    let address = northstar_abuse_policy::client_ip::ip_actor(session.peer_ip());
+    let actors = if original_direct.is_receipt && proof.is_none() {
+        // Whoever writes to this account makes its client send receipts. They
+        // have a budget of their own, so that nobody can use up the budget
+        // the owner writes with.
+        vec![address, format!("receipts:{user_id}")]
+    } else {
+        vec![
+            address,
+            format!("user:{user_id}"),
+            format!("behavior:{user_id}"),
+        ]
+    };
     let mut message_admission_lease = None;
     if let Some(action) = rated_admission::begin(
         session,
@@ -98,6 +103,10 @@ pub async fn message<S: MessageSession>(
         return Ok(action);
     }
     session.enter_frame_stage(MessageFrameStage::Policy);
+    if session.pubsub_authorization_response(root).await? {
+        finalize_message_admission(session, &mut message_admission_lease, "pubsub").await;
+        return Ok(S::Action::none());
+    }
     let invitation_room = direct_invite_admission(session, root);
     let active_privacy = session.active_privacy();
     let sender_selection = message_actor.as_ref().map(|actor| PrivacySelection {
@@ -129,6 +138,7 @@ pub async fn message<S: MessageSession>(
         ControlFlow::Break(action) => return Ok(action),
     };
     if session.push_disable_message(root, from, to).await? {
+        finalize_message_admission(session, &mut message_admission_lease, "push").await;
         return Ok(S::Action::none());
     }
     let invitation_admission::OutboundAuthorization {

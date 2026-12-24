@@ -2090,3 +2090,71 @@ async fn postgres_strangers_cannot_lock_an_account_out() {
         .unwrap();
     assert_eq!(marks().await, before);
 }
+
+/// Large messages use up the stored budget of their sender by their size, and of nobody else behind the address.
+#[tokio::test]
+#[ignore = "requires an isolated TEST_DATABASE_URL PostgreSQL database"]
+async fn postgres_large_messages_use_more_of_the_budget() {
+    let database_url = std::env::var("TEST_DATABASE_URL").expect("TEST_DATABASE_URL");
+    let pool = PgPool::connect(&database_url).await.unwrap();
+    crate::support::migrate(&pool).await.unwrap();
+    let config = AbuseConfig {
+        message_free_burst: 240,
+        ..test_config()
+    };
+    let secret = b"test-only-large-message-key-32-bytes";
+    let guard = persistent_guard(config, pool.clone(), Some(secret), None);
+    let address = format!("ip:{}", Uuid::new_v4());
+    let (writer, neighbour) = (Uuid::new_v4(), Uuid::new_v4());
+    let large = "x".repeat(1024 * 1024);
+    let send = |account: Uuid, payload: String| {
+        let (guard, address) = (&guard, address.clone());
+        async move {
+            let request = MessageAdmissionRequest {
+                actor_id: account,
+                account_bare: "writer@example.test",
+                normalized_target: "reader@example.test",
+                origin_id: None,
+                normalized_payload: &payload,
+                pow_intent_payload: &payload,
+                subject: "message:writer",
+                actors: &[address, format!("user:{account}")],
+                proof: None,
+            };
+            guard.begin_message_admission(&request).await.unwrap()
+        }
+    };
+    let events = |actor: String| {
+        let keys = actor_state_keys(AbuseAction::Message, &[actor], guard.actor_key_secret());
+        let pool = &pool;
+        async move {
+            sqlx::query_scalar::<_, i32>(
+                "SELECT cardinality(event_times) FROM abuse_actor_states WHERE state_key=$1",
+            )
+            .bind(&keys[0])
+            .fetch_one(pool)
+            .await
+            .unwrap()
+        }
+    };
+
+    // The fourth one finds a rest of 48 units, which is enough to be accepted.
+    for _ in 0..4 {
+        assert!(matches!(
+            send(writer, large.clone()).await,
+            MessageAdmissionStart::Proceed { .. }
+        ));
+    }
+    assert_eq!(events(format!("user:{writer}")).await, 256);
+    assert_eq!(events(address.clone()).await, 4);
+    assert!(matches!(
+        send(writer, "short".to_owned()).await,
+        MessageAdmissionStart::Denied(GuardError::Required(_))
+    ));
+    assert!(matches!(
+        send(neighbour, "short".to_owned()).await,
+        MessageAdmissionStart::Proceed { .. }
+    ));
+    assert_eq!(events(format!("user:{neighbour}")).await, 1);
+    pool.close().await;
+}

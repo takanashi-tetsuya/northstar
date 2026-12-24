@@ -5,11 +5,9 @@ use super::archive_eligibility::{
 };
 use super::*;
 use crate::muc::discussion::{live_recipients, refresh_live_recipient};
+use crate::muc::strip_service_claims;
 use northstar_room_application::muc_service::LiveAudience;
-use northstar_room_core::{
-    stanza::{apply_muc_discussion_reflection, strip_muc_user_claims},
-    ClusterMucOccupancyTarget,
-};
+use northstar_room_core::{stanza::apply_muc_discussion_reflection, ClusterMucOccupancyTarget};
 use tokio::sync::OwnedMutexGuard;
 
 pub(super) struct GroupchatAuthority<S: MucHost> {
@@ -241,7 +239,7 @@ pub(super) fn prepare_groupchat<'a, S: MucHost>(
         &add_stanza_id(
             &set_to(
                 &set_from(
-                    &strip_muc_user_claims(&request.stanza.raw),
+                    &strip_service_claims(&request.stanza.raw, state.local_domain()),
                     &format!("{room_jid}/{}", own.nick),
                 ),
                 room_jid,

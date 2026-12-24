@@ -302,14 +302,13 @@ pub(super) async fn run_original(
             &original.target,
             &original.xml,
         );
-        let mut lease = None;
-        if let Some(payload) = source.rated_payload() {
+        let mut lease = {
             let request = MessageAdmissionRequest {
                 actor_id: source.actor_id,
                 account_bare: bare_jid(source.sender),
                 normalized_target: source.target,
-                origin_id: source.origin_id.as_deref(),
-                normalized_payload: payload,
+                origin_id: source.admission_origin_id(),
+                normalized_payload: &source.admission_payload,
                 pow_intent_payload: source.routed_raw,
                 subject: "message",
                 actors: &[],
@@ -325,9 +324,9 @@ pub(super) async fn run_original(
             else {
                 anyhow::bail!("unexpected controlled admission result");
             };
-            lease = returned;
             log.prefix();
-        }
+            returned
+        };
         let local = source.project_local(
             LocalProjectionAuthority {
                 recipient_id: case.identities.recipient_id.0,
@@ -403,8 +402,8 @@ pub(super) async fn run_original(
             projection = Some(wire::Projection {
                 message_type: source.message_type.to_owned(),
                 origin_id: source.origin_id.clone(),
-                rated: source.rated_payload().is_some(),
-                normalized_payload: source.rated_payload().map(str::to_owned),
+                rated: true,
+                normalized_payload: Some(source.admission_payload.clone()),
                 live_xml: local.recipient_delivery.clone(),
                 stored_xml: delayed.stanza.clone(),
                 archives: command

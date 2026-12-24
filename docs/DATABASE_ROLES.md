@@ -1480,7 +1480,8 @@ runtime keeps only `SELECT` on the four tables. Every roster change
 (`northstar_roster_item_set_client`, `northstar_roster_item_set_subscription`,
 `northstar_roster_item_set_mix` and `northstar_roster_item_remove`) locks the
 owner's `users` row `FOR UPDATE`, bumps the roster version, journals the change
-and trims the journal to its last 10,000 versions in the same call; a removal
+and trims the journal to its last 10,000 versions and to less than 8 MiB in the
+same call; a removal
 of an absent item is journalled only when the caller asks for a MIX-PAM
 tombstone. A new client item is refused when the owner already holds the
 limit the caller passes, counted under that row lock, which is the lock the
@@ -2603,6 +2604,13 @@ refused.
   10,000. `northstar_mix_invitation_issue` (`0245`) refuses when the channel has 1,000 open
   invitations, and `northstar_mix_invitation_consume` (`0211`) leaves an invitation unspent while
   the allowed list it would add to is full.
+
+[Migration `0264`](../migrations/0264_roster_log_size.sql) limits the roster journal of one account
+to less than 8 MiB of addresses, names and groups. The generated column
+`roster_change_log.entry_bytes` holds the size of a version, and the row trigger
+`northstar_roster_log_trim` removes the oldest versions after each insert, but never the one just
+written. The trigger function is `SECURITY INVOKER`: it runs with the rights of the capability that
+writes the journal, and nobody else can execute it. Grants do not change.
 
 The [authentication authority design](architecture/auth-authority.zh-TW.md) lists every
 capability that issues or changes authentication material and decides, for each, whether

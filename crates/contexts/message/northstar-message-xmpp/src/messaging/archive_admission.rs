@@ -94,7 +94,8 @@ mod tests {
             &inbound,
             remote,
             TARGET,
-            "remote.test"
+            "remote.test",
+            northstar_federation_core::InboundMessageOrigin::Peer,
         )
         .await
         .unwrap()

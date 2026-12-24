@@ -4626,6 +4626,30 @@ if [ "$(grep -c '^CREATE OR REPLACE FUNCTION ' "$mix_peer_controls_migration")" 
 fi
 echo "migration 0263 closes the MIX gaps for blocked, withdrawn and unlimited peers"
 
+# Migration 0264 bounds the roster change log of one account by its size. The
+# trigger runs as the writer and must never remove the version just written.
+roster_log_migration="migrations/0264_roster_log_size.sql"
+for required_fragment in \
+    'ADD COLUMN entry_bytes INTEGER NOT NULL GENERATED ALWAYS AS (' \
+    'AFTER INSERT ON roster_change_log' \
+    'AND entry.version < NEW.version' \
+    'AND since.bytes >= 8388608' \
+    "'ALTER FUNCTION %I.northstar_roster_log_trim() SET search_path TO pg_catalog, %I, pg_temp'" \
+    "'REVOKE ALL ON FUNCTION %I.northstar_roster_log_trim() FROM PUBLIC'"
+do
+    if ! grep -Fq -- "$required_fragment" "$roster_log_migration"; then
+        echo "migration 0264 is missing: $required_fragment" >&2
+        exit 1
+    fi
+done
+if [ "$(grep -c '^CREATE FUNCTION ' "$roster_log_migration")" -ne 1 ] \
+    || grep -q 'SECURITY DEFINER\|^CREATE OR REPLACE FUNCTION \|^CREATE TABLE \|^DROP ' "$roster_log_migration" \
+    || grep -Eiq '^[[:space:]]*GRANT\b' "$roster_log_migration"; then
+    echo "migration 0264 must only add the size limit of the roster change log" >&2
+    exit 1
+fi
+echo "migration 0264 bounds the roster change log of one account by its size"
+
 # Versions 0001-0013 form the published 0.1.0 baseline that predates the 0.2.0
 # development line. They are immutable: SQLx will reject changed content in an
 # existing database, and this repository-side manifest catches the same mistake

@@ -25,6 +25,9 @@ pub(in crate::node) struct MessageModule {
         northstar_workflows::push_repository::PostgresPushRepository,
     >,
     pub(in crate::node) extdisco_service: northstar_message_application::extdisco::ExtDiscoService,
+    /// What other servers have sent to local accounts lately.
+    pub(in crate::node) federated_message_allowance:
+        northstar_message_xmpp::federated_message::allowance::FederatedMessageAllowance,
 }
 
 /// What the message context's services are built from.
@@ -119,6 +122,7 @@ impl MessageModule {
                 northstar_workflows::push_repository::PostgresPushRepository::new(pool.clone()),
             ),
             extdisco_service,
+            federated_message_allowance: Default::default(),
         }
     }
 }

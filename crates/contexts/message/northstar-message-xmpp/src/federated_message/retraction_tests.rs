@@ -19,6 +19,7 @@ async fn no_store_retraction_returns_wait_service_unavailable_before_admission()
         sender,
         TARGET,
         "remote.test",
+        northstar_federation_core::InboundMessageOrigin::Peer,
     )
     .await
     .unwrap()

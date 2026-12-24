@@ -215,6 +215,83 @@ async fn roster_capabilities_bump_the_version_and_journal_every_change() {
 
 #[tokio::test]
 #[ignore = "requires TEST_DATABASE_URL pointing to an isolated PostgreSQL database"]
+async fn the_roster_log_of_one_account_stays_below_its_size_limit() {
+    const LIMIT: i64 = 8 * 1024 * 1024;
+    let pool = crate::support::operation_mutation_pool().await;
+    let mut transaction = pool.begin().await.unwrap();
+    let owner = account(&mut transaction, "roster-log-owner", false).await;
+    let other = account(&mut transaction, "roster-log-other", false).await;
+    let start = roster_version(&mut transaction, owner).await;
+    let untouched = set_client(&mut transaction, other, "a@remote.test", "[]", 5).await;
+
+    // The largest groups that a client may send: 128 names of 1,024 bytes.
+    let groups = serde_json::to_string(
+        &(0..128)
+            .map(|number| format!("{number:0>1024}"))
+            .collect::<Vec<_>>(),
+    )
+    .unwrap();
+    let mut newest = start;
+    for _ in 0..80 {
+        newest = set_client(&mut transaction, owner, "a@remote.test", &groups, 5)
+            .await
+            .expect("the change is returned after the log was trimmed");
+    }
+    assert_eq!(newest, start + 80);
+
+    let bytes: i64 =
+        sqlx::query_scalar("SELECT SUM(entry_bytes) FROM roster_change_log WHERE owner_id=$1")
+            .bind(owner)
+            .fetch_one(&mut *transaction)
+            .await
+            .unwrap();
+    assert!(bytes < LIMIT, "{bytes}");
+    // Another version of this size would not have fitted.
+    assert!(bytes + 2 * groups.len() as i64 > LIMIT, "{bytes}");
+    let versions = journal(&mut transaction, owner)
+        .await
+        .into_iter()
+        .map(|(version, _, _)| version)
+        .collect::<Vec<_>>();
+    let oldest = versions[0];
+    assert!(oldest > start + 1);
+    assert_eq!(versions, (oldest..=newest).collect::<Vec<_>>());
+    assert_eq!(
+        journal(&mut transaction, other).await,
+        [(untouched.unwrap(), "a@remote.test".to_owned(), false)]
+    );
+
+    // A client that knows an older version gets the full roster.
+    for (known, delta) in [
+        (oldest - 1, true),
+        (newest - 1, true),
+        (oldest - 2, false),
+        (start, false),
+    ] {
+        let changes = northstar_roster_postgres::roster::roster_changes_since_in_transaction(
+            &mut transaction,
+            owner,
+            known,
+            newest,
+        )
+        .await
+        .unwrap();
+        assert_eq!(changes.is_some(), delta, "{known}");
+    }
+
+    // One version that is larger than the whole limit still is recorded.
+    let huge = serde_json::to_string(&["x".repeat(9 * 1024 * 1024)]).unwrap();
+    let last = set_client(&mut transaction, owner, "a@remote.test", &huge, 5).await;
+    assert_eq!(last, Some(newest + 1));
+    assert_eq!(
+        journal(&mut transaction, owner).await,
+        [(newest + 1, "a@remote.test".to_owned(), false)]
+    );
+    transaction.rollback().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires TEST_DATABASE_URL pointing to an isolated PostgreSQL database"]
 async fn presence_requests_require_enabled_accounts_and_federated_caps_hold() {
     let pool = crate::support::operation_mutation_pool().await;
     let mut transaction = pool.begin().await.unwrap();

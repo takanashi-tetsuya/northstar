@@ -1,5 +1,6 @@
 //! Recording ports for the actual client and federation message pipelines.
 
+use crate::federated_message::allowance::FederatedMessageAllowance;
 use crate::ports::{FederatedMessageHost, MessageFrameStage, MessageHost, MessageSession};
 use anyhow::Result;
 use northstar_abuse_policy::admission_execution::{
@@ -131,6 +132,7 @@ pub(crate) enum Event {
     VolatileFederation,
     Retraction(Vec<Uuid>),
     WakeOutbox,
+    Refused,
 }
 
 pub(crate) struct State {
@@ -151,6 +153,8 @@ pub(crate) struct State {
     pub sessions: Vec<(String, OnlineSession)>,
     pub deny_connection: Option<Uuid>,
     pub fallback_error: bool,
+    /// The bare address with which the recipient shares presence.
+    pub contact: Option<&'static str>,
 }
 
 impl State {
@@ -514,6 +518,7 @@ pub(crate) struct Host {
     admissions: MessageAdmissionService<Repository>,
     retractions: RetractionService<Repository>,
     message_events: TestMessageEvents,
+    allowance: FederatedMessageAllowance,
     histogram: DurationHistogram,
     pub counters: [AtomicU64; 9],
 }
@@ -534,6 +539,7 @@ impl Host {
             ),
             message_events: TestMessageEvents::default(),
             state,
+            allowance: FederatedMessageAllowance::default(),
             histogram: DurationHistogram::default(),
             counters: std::array::from_fn(|_| AtomicU64::new(0)),
         }
@@ -570,6 +576,7 @@ impl Default for State {
             sessions,
             deny_connection: Some(Uuid::from_u128(23)),
             fallback_error: false,
+            contact: None,
         }
     }
 }
@@ -812,6 +819,16 @@ impl FederatedMessageHost for Host {
     }
     async fn handle_push_disable(&self, _: Node<'_, '_>, _: &str, _: &str) -> Result<bool> {
         Ok(false)
+    }
+    fn federated_message_allowance(&self) -> &FederatedMessageAllowance {
+        &self.allowance
+    }
+    async fn shares_presence(&self, account_id: Uuid, contact: &str) -> Result<bool> {
+        assert_eq!(account_id, RECIPIENT);
+        Ok(self.state.contact == Some(contact))
+    }
+    fn record_s2s_message_refused(&self) {
+        self.state.record(Event::Refused);
     }
     fn record_s2s_post_accept_failure(&self) {
         self.state.record(Event::PostAcceptFailed);

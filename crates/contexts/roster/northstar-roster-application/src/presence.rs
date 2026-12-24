@@ -360,6 +360,16 @@ impl<R: PresenceRepository> PresenceService<R> {
         self.repository.roster_subscription(owner_id, contact).await
     }
 
+    /// Whether the account and the bare address `contact` have a presence
+    /// subscription, in either direction.
+    pub async fn shares_presence(&self, owner_id: Uuid, contact: &str) -> Result<bool> {
+        let subscription = self.roster_subscription(owner_id, contact).await?;
+        Ok(matches!(
+            subscription.as_deref(),
+            Some("to" | "from" | "both")
+        ))
+    }
+
     /// Use the repository clock as the durable replay fence.
     pub async fn replay_cutoff(&self) -> Result<DateTime<Utc>> {
         self.repository.replay_cutoff().await

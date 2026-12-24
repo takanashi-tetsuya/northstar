@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::inbound_host::{InboundPepRequest, PubSubReply};
+use northstar_pubsub_application::profile::PublicVCard;
 use northstar_stream::protocol::iq_visibility::LocalIqAdmission;
 
 pub(super) fn is_xep0357_notification_publish(pubsub: roxmltree::Node<'_, '_>) -> bool {
@@ -29,6 +30,89 @@ pub(super) fn bare_account_iq_may_route_to_service_resource(
     target.localpart().is_some()
         && target.resourcepart().is_none()
         && is_xep0357_notification_publish(payload)
+}
+
+/// What an entity of another server learns about a bare account address.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum AccountAccess {
+    /// The two share a presence subscription: every answer is the true one.
+    Contact,
+    /// Only what the account has published for everybody. A name without an
+    /// account belongs here too, so that nothing tells the two apart.
+    Public,
+    /// The account has blocked the entity.
+    Blocked,
+}
+
+/// Reads the same facts for a name without an account, which would otherwise
+/// be answered noticeably faster.
+async fn account_access<H: InboundHost>(
+    state: &H,
+    username: &str,
+    from: &str,
+) -> Result<AccountAccess> {
+    let recipient = state.find_enabled_presence_user(username).await?;
+    let account_id = recipient
+        .as_ref()
+        .map_or(uuid::Uuid::nil(), |recipient| recipient.id);
+    let account_name = recipient
+        .as_ref()
+        .map_or(username, |recipient| recipient.username.as_str());
+    let account_bare = format!("{account_name}@{}", state.local_domain());
+    let blocked = state
+        .is_blocked_for_account(account_id, &account_bare, from)
+        .await?;
+    let contact = state
+        .shares_presence(account_id, northstar_xmpp_types::jid_text::bare_jid(from))
+        .await?;
+    Ok(if recipient.is_none() {
+        AccountAccess::Public
+    } else if blocked {
+        AccountAccess::Blocked
+    } else if contact {
+        AccountAccess::Contact
+    } else {
+        AccountAccess::Public
+    })
+}
+
+/// Whether the answer can be something that the account has published for
+/// everybody: its vCard, a PEP node, or the description of such a node.
+/// Notifications for a push service that is an account go to its client.
+fn asks_for_published_data(child: Option<roxmltree::Node<'_, '_>>, kind: &str) -> bool {
+    child.is_some_and(|child| {
+        match (
+            child.tag_name().name(),
+            child.tag_name().namespace().unwrap_or_default(),
+        ) {
+            ("vCard", "vcard-temp") => kind == "get",
+            ("pubsub", "http://jabber.org/protocol/pubsub") => true,
+            (
+                "query",
+                "http://jabber.org/protocol/disco#info" | "http://jabber.org/protocol/disco#items",
+            ) => kind == "get" && child.attribute("node").is_some(),
+            _ => false,
+        }
+    })
+}
+
+/// The one error for whatever a bare account address does not tell. For PEP
+/// it is the answer for a missing node, which clients take for "has no keys".
+fn undisclosed_condition(child: Option<roxmltree::Node<'_, '_>>) -> StanzaErrorCondition {
+    let node_request = child.is_some_and(|child| {
+        child.has_tag_name(("http://jabber.org/protocol/pubsub", "pubsub"))
+            && !is_xep0357_notification_publish(child)
+    });
+    if node_request {
+        StanzaErrorCondition::ItemNotFound
+    } else {
+        StanzaErrorCondition::ServiceUnavailable
+    }
+}
+
+fn is_error_reply(reply: &str) -> bool {
+    Document::parse(reply)
+        .is_ok_and(|reply| reply.root_element().attribute("type") == Some("error"))
 }
 
 pub(super) async fn route_inbound_iq<H: InboundHost>(
@@ -90,6 +174,7 @@ pub(super) async fn route_inbound_iq<H: InboundHost>(
     } else {
         None
     };
+    let mut undisclosed = None;
     let remote_route = if full_target && local_admission.is_none() && recipient_name.is_some() {
         state.capture_remote_iq_route(to).await?
     } else {
@@ -121,15 +206,13 @@ pub(super) async fn route_inbound_iq<H: InboundHost>(
         return Ok(unavailable());
     } else if let Some(username) = recipient_name {
         // Bare account IQ service policy remains account scoped.
-        let Some(recipient) = state.find_enabled_presence_user(username).await? else {
-            return Ok(unavailable());
-        };
-        let recipient_bare = format!("{}@{}", recipient.username, state.local_domain());
-        if state
-            .is_blocked_for_account(recipient.id, &recipient_bare, from)
-            .await?
-        {
-            return Ok(unavailable());
+        let refusal = s2s_iq_error(id, to, from, undisclosed_condition(child));
+        match account_access(state, username, from).await? {
+            AccountAccess::Contact => {}
+            AccountAccess::Public if asks_for_published_data(child, kind) => {
+                undisclosed = Some(refusal);
+            }
+            AccountAccess::Public | AccountAccess::Blocked => return Ok(Some(refusal)),
         }
     }
 
@@ -149,6 +232,16 @@ pub(super) async fn route_inbound_iq<H: InboundHost>(
         },
     )
     .await?;
+    if let Some(refusal) = undisclosed {
+        // Why something is refused would tell that the account exists.
+        return Ok(reply.map(|reply| {
+            if is_error_reply(&reply) {
+                refusal
+            } else {
+                reply
+            }
+        }));
+    }
     if reply.is_some() {
         let current = if let Some(admission) = local_admission.as_ref() {
             state.local_iq_handoff(admission, None)
@@ -270,23 +363,14 @@ async fn answer_or_forward_iq<H: InboundHost>(
                     StanzaErrorCondition::ItemNotFound,
                 )));
             };
-            let payload = match state.public_vcard(owner_name).await? {
-                northstar_pubsub_application::profile::PublicVCard::MissingAccount => {
-                    return Ok(Some(s2s_iq_error(
-                        id,
-                        to,
-                        from,
-                        StanzaErrorCondition::ItemNotFound,
-                    )));
+            // XEP-0054 requires the same response for a nonexistent account
+            // and an existing account without a public vCard.
+            Ok(Some(match state.public_vcard(owner_name).await? {
+                PublicVCard::Profile(Some(payload)) => s2s_iq_result(id, to, from, &payload),
+                PublicVCard::Profile(None) | PublicVCard::MissingAccount => {
+                    s2s_iq_error(id, to, from, StanzaErrorCondition::ServiceUnavailable)
                 }
-                northstar_pubsub_application::profile::PublicVCard::Profile(Some(payload)) => {
-                    payload
-                }
-                northstar_pubsub_application::profile::PublicVCard::Profile(None) => {
-                    XmlElement::namespaced("vCard", "vcard-temp").finish()
-                }
-            };
-            Ok(Some(s2s_iq_result(id, to, from, &payload)))
+            }))
         }
         ("pubsub", "http://jabber.org/protocol/pubsub", "get") => Ok(Some(
             state

@@ -514,6 +514,32 @@ the memory of each process and do not survive a restart. Hashing for rooms, whic
 includes setting a room password, runs on two workers of its own and never takes
 the place of a login.
 
+### Messages from other servers
+
+What other servers send to a local account is counted before it is stored, for
+one hour from the first message on:
+
+| Sender | Counted for | Limit in an hour |
+|---|---|---|
+| without a presence subscription in either direction | the recipient, all such senders together | 200 messages, 8 MiB |
+| the same senders | their domain, all recipients together | 2,000 messages |
+| a contact, or an address that a client of the recipient has sent presence to | this sender and recipient | 3,600 messages, 64 MiB |
+| a PubSub service that is not a contact, with notifications that contain no text | the recipient, all services together | 3,600 messages, 16 MiB |
+
+Ten receipts, chat states or errors count as one message, but their size counts
+in full. A message over a limit is refused with `wait/resource-constraint`, and
+the federation stream stays open. Group chat of a room that the client has joined
+is not limited. In a cluster, the node with the federation stream does not know
+the rooms of a client on another node; that group chat is limited to 36,000
+messages and 64 MiB for one recipient. Messages of components and errors that
+this server creates itself are not counted.
+
+The limits are fixed. The counters live in the memory of each process, do not
+survive a restart, and each node of a cluster counts for itself.
+`xmpp_federated_messages_refused_total` counts the refused messages, and at most
+once a minute a log line names the domain of the last one. To stop such a server
+altogether, block its domain with the federation rules.
+
 ### Login limits and the login log
 
 Wrong passwords of one minute are counted three times:
@@ -2147,6 +2173,14 @@ channel. Reconcile exact grants right after it and upgrade every node together:
 an older node cannot queue a MIX delivery any more. Lists above the limit stay.
 Deliveries that were queued before the migration do not name their sender and
 are delivered as before.
+
+[Migration `0264`](../migrations/0264_roster_log_size.sql) keeps the roster
+change log of one account below 8 MiB. It adds a stored column to
+`roster_change_log`, which rewrites that table under an exclusive lock, and then
+removes what exceeds the limit; look at its size before the upgrade with
+`SELECT pg_size_pretty(pg_total_relation_size('roster_change_log'))`. A client
+that knows only a removed version gets the full roster once. Grants do not
+change, and nodes can be upgraded one by one.
 
 The runtime sends API session bearers to PostgreSQL as statement parameters
 (migrations `0236`–`0238`). PostgreSQL does not log parameters unless statement

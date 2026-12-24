@@ -254,6 +254,7 @@ async fn federated_delivery_uses_the_hosts_event_source() {
         sender,
         TARGET,
         "remote.test",
+        northstar_federation_core::InboundMessageOrigin::Peer,
     )
     .await
     .unwrap();
@@ -563,6 +564,7 @@ async fn federated_routes_preserve_envelopes_refusals_and_acceptance() {
             sender,
             target,
             "remote.test",
+            northstar_federation_core::InboundMessageOrigin::Peer,
         ));
         let mut events = Vec::new();
         if pending {
@@ -782,6 +784,7 @@ async fn federated_routes_preserve_envelopes_refusals_and_acceptance() {
         "alice@remote.test/phone",
         "bob@example.test/missing",
         "remote.test",
+        northstar_federation_core::InboundMessageOrigin::Peer,
     ));
     let result = tracing::dispatcher::with_default(&dispatcher, || poll_once(route.as_mut()));
     let std::task::Poll::Ready(result) = result else {

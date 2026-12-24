@@ -87,6 +87,7 @@ async fn message_wire_and_persistence_follow_policy_on_remote_and_local_routes()
             from_remote,
             TARGET,
             "remote.test",
+            northstar_federation_core::InboundMessageOrigin::Peer,
         )
         .await
         .unwrap();

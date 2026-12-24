@@ -145,6 +145,13 @@ impl InboundRouteAuthority {
             Self::OutboxBounce => None,
         }
     }
+
+    fn message_origin(self) -> InboundMessageOrigin {
+        match self {
+            Self::Federation { .. } => InboundMessageOrigin::Peer,
+            Self::Component { .. } | Self::OutboxBounce => InboundMessageOrigin::Own,
+        }
+    }
 }
 
 /// Route the error for a stanza the outbox gave up on (`error`, in the
@@ -475,7 +482,14 @@ pub(super) async fn route_inbound_scoped<H: InboundHost>(
     if to_is_component {
         if root.has_tag_name(("jabber:client", "message")) {
             return state
-                .route_inbound_message(root, &client_raw, &from, &to, authenticated_domain)
+                .route_inbound_message(
+                    root,
+                    &client_raw,
+                    &from,
+                    &to,
+                    authenticated_domain,
+                    authority.message_origin(),
+                )
                 .await;
         }
         return if state.send_to_component(to_domain, client_raw.clone()).await {
@@ -508,7 +522,14 @@ pub(super) async fn route_inbound_scoped<H: InboundHost>(
         }
         "message" => {
             state
-                .route_inbound_message(root, &client_raw, &from, &to, authenticated_domain)
+                .route_inbound_message(
+                    root,
+                    &client_raw,
+                    &from,
+                    &to,
+                    authenticated_domain,
+                    authority.message_origin(),
+                )
                 .await
         }
         "iq" => route_inbound_iq(state, root, &client_raw, &from, &to, connection_id).await,

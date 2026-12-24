@@ -3,6 +3,7 @@
 use crate::node::ServerNode;
 use anyhow::Result;
 use northstar_federation_core::wire::{s2s_stanza_error, StanzaErrorCondition, StanzaErrorType};
+use northstar_federation_core::InboundMessageOrigin;
 use northstar_message_core::processing_policy::{
     classify_message_effects, validation_refusal, MessageDirection, MessageEffects,
 };
@@ -144,6 +145,7 @@ impl InboundHost for ServerNode {
         from: &str,
         to: &str,
         authenticated_domain: &str,
+        origin: InboundMessageOrigin,
     ) -> Result<Option<String>> {
         if let Some(target) = CanonicalJid::parse(to)
             .ok()
@@ -174,6 +176,7 @@ impl InboundHost for ServerNode {
             from,
             to,
             authenticated_domain,
+            origin,
         )
         .await
     }
@@ -215,6 +218,13 @@ impl InboundHost for ServerNode {
         self.roster
             .presence_service()
             .is_blocked_for_account(account_id, account_bare, from)
+            .await
+    }
+
+    async fn shares_presence(&self, account_id: Uuid, contact: &str) -> Result<bool> {
+        self.roster
+            .presence_service()
+            .shares_presence(account_id, contact)
             .await
     }
 

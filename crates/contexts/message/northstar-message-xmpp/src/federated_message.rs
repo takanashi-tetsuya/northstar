@@ -4,6 +4,7 @@ use crate::messaging::archive_admission::archive_candidate;
 use crate::ports::FederatedMessageHost;
 use anyhow::Result;
 use northstar_federation_core::wire::{s2s_stanza_error, same_s2s_domain};
+use northstar_federation_core::InboundMessageOrigin;
 use northstar_message_application::messaging::{
     ArchiveDirection, DirectMessageRouter, DirectRouteDelivery, DirectRouteOutcome,
     DirectRouteRejection, DirectRouteRequest, DirectRouteTarget, FullJidFallbackPort,
@@ -28,6 +29,7 @@ use self::degraded::{
 };
 use self::route_port::FederatedDirectRoute;
 
+pub mod allowance;
 mod continuation;
 mod degraded;
 mod durable_commit;
@@ -42,6 +44,7 @@ pub async fn route_inbound_message<H: FederatedMessageHost>(
     from: &str,
     to: &str,
     authenticated_domain: &str,
+    origin: InboundMessageOrigin,
 ) -> Result<Option<String>> {
     if let Err(condition) = state.validate_routed_message(root) {
         let condition = StanzaErrorCondition::from_name_or_undefined(condition);
@@ -175,6 +178,15 @@ pub async fn route_inbound_message<H: FederatedMessageHost>(
         ControlFlow::Continue(policy) => policy,
         ControlFlow::Break(action) => return Ok(action),
     };
+    if origin == InboundMessageOrigin::Peer
+        && !allowance::admits(state, root, raw.len(), &from_jid, to, recipient.id).await?
+    {
+        return Ok(inbound_message_error(
+            root,
+            StanzaErrorType::Wait,
+            StanzaErrorCondition::ResourceConstraint,
+        ));
+    }
     let stable_id = state.message_events().new_stanza_id();
     let recipient_by = format!("{}@{}", recipient.username, state.local_domain());
     let authoritative_raw = strip_stanza_ids_by_domain(

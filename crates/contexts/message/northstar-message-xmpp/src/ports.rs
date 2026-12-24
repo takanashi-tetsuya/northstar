@@ -1,5 +1,6 @@
 //! What the message handlers ask of the client session and of the node around it.
 
+use crate::federated_message::allowance::FederatedMessageAllowance;
 use anyhow::Result;
 use northstar_federation_core::S2sOutboxPolicy;
 use northstar_message_application::message_admission::witness::DirectOperationHandle;
@@ -123,6 +124,16 @@ pub trait FederatedMessageHost:
         from: &str,
         to: &str,
     ) -> impl Future<Output = Result<bool>> + Send;
+    /// What other servers have sent to local accounts lately.
+    fn federated_message_allowance(&self) -> &FederatedMessageAllowance;
+    /// Whether the account and the bare address `contact` have a presence subscription, in either direction.
+    fn shares_presence(
+        &self,
+        account_id: Uuid,
+        contact: &str,
+    ) -> impl Future<Output = Result<bool>> + Send;
+    /// Counts a federated message refused because it exceeds the allowance of its sender.
+    fn record_s2s_message_refused(&self);
     /// Counts a side effect that failed after a federated stanza was accepted.
     fn record_s2s_post_accept_failure(&self);
     /// Counts a federated message routed to a local recipient.

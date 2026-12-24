@@ -9,12 +9,24 @@ use uuid::Uuid;
 
 const FROM: &str = "alice@remote.test/Phone";
 const TO: &str = "bob@example.test/Desktop";
+const BARE: &str = "bob@example.test";
+const ACCOUNT: Uuid = Uuid::from_u128(7);
 const DISCO: &str = "<iq type='get' id='caps'><query xmlns='http://jabber.org/protocol/disco#info' node='client#hash'/></iq>";
 
 struct Host {
     allows: bool,
     current: bool,
+    /// What the bare address of the recipient stands for.
+    account: Option<Account>,
     calls: Mutex<Vec<&'static str>>,
+}
+
+#[derive(Clone, Copy, Default)]
+struct Account {
+    contact: bool,
+    blocked: bool,
+    /// Its vCard and its PEP node can be read by everybody.
+    published: bool,
 }
 
 impl Host {
@@ -22,8 +34,35 @@ impl Host {
         Self {
             allows,
             current,
+            account: None,
             calls: Mutex::default(),
         }
+    }
+
+    fn with_account(account: Option<Account>) -> Self {
+        Self {
+            account,
+            ..Self::new(true, true)
+        }
+    }
+
+    /// The reply of a PEP handler, which has an error of its own for an
+    /// account that does not publish the node.
+    fn pep_reply(&self, request: &InboundPepRequest<'_, '_>) -> String {
+        let InboundPepRequest { id, to, from, .. } = request;
+        match self.account {
+            None => s2s_iq_error(id, to, from, StanzaErrorCondition::ItemNotFound),
+            Some(Account {
+                published: false, ..
+            }) => s2s_iq_error(id, to, from, StanzaErrorCondition::NotAuthorized),
+            Some(_) => s2s_iq_result(id, to, from, "<pubsub/>"),
+        }
+    }
+
+    fn pep_description(&self, node: Option<&str>) -> Option<String> {
+        self.account
+            .filter(|account| node.is_none() || account.published)
+            .map(|_| "<query/>".to_owned())
     }
 
     fn record(&self, call: &'static str) {
@@ -145,15 +184,18 @@ impl InboundHost for Host {
     }
     async fn route_inbound_message(
         &self,
-        root: Node<'_, '_>,
+        _: Node<'_, '_>,
         _: &str,
         from: &str,
         to: &str,
         verified_peer: &str,
+        origin: InboundMessageOrigin,
     ) -> Result<Option<String>> {
-        assert_eq!(root.attribute("type"), Some("error"));
         assert_eq!((from, to, verified_peer), (BOUNCER, TO, "remote.test"));
-        self.record("message");
+        self.record(match origin {
+            InboundMessageOrigin::Own => "message",
+            InboundMessageOrigin::Peer => "peer message",
+        });
         Ok(None)
     }
     async fn route_inbound_presence(
@@ -171,11 +213,24 @@ impl InboundHost for Host {
         // The router's answer to a bounce is dropped.
         Ok(Some("<presence type='error'/>".to_owned()))
     }
-    async fn find_enabled_presence_user(&self, _: &str) -> Result<Option<PresenceAccount>> {
-        unreachable!()
+    async fn find_enabled_presence_user(&self, name: &str) -> Result<Option<PresenceAccount>> {
+        assert_eq!(name, "bob");
+        self.record("account");
+        Ok(self.account.map(|_| PresenceAccount {
+            id: ACCOUNT,
+            username: "bob".to_owned(),
+            auth_generation: 1,
+        }))
     }
-    async fn is_blocked_for_account(&self, _: Uuid, _: &str, _: &str) -> Result<bool> {
-        unreachable!()
+    async fn is_blocked_for_account(&self, id: Uuid, bare: &str, from: &str) -> Result<bool> {
+        assert_eq!((bare, from), (BARE, FROM));
+        self.record("blocklist");
+        Ok(id == ACCOUNT && self.account.is_some_and(|account| account.blocked))
+    }
+    async fn shares_presence(&self, id: Uuid, contact: &str) -> Result<bool> {
+        assert_eq!(contact, "alice@remote.test");
+        self.record("roster");
+        Ok(id == ACCOUNT && self.account.is_some_and(|account| account.contact))
     }
     async fn handle_federated_caps_response(
         &self,
@@ -203,10 +258,17 @@ impl InboundHost for Host {
         unreachable!()
     }
     async fn route_s2s_iq_request_remote(&self, _: &str, _: &str, _: bool) -> bool {
-        unreachable!()
+        false
     }
     async fn public_vcard(&self, _: &str) -> Result<PublicVCard> {
-        unreachable!()
+        Ok(match self.account {
+            None => PublicVCard::MissingAccount,
+            Some(account) => PublicVCard::Profile(
+                account
+                    .published
+                    .then(|| "<vCard xmlns='vcard-temp'><FN>Bob</FN></vCard>".to_owned()),
+            ),
+        })
     }
     async fn handle_pubsub_request(
         &self,
@@ -223,17 +285,25 @@ impl InboundHost for Host {
     async fn pubsub_disco_items(&self, _: &str, _: Node<'_, '_>) -> Result<PubSubReply> {
         unreachable!()
     }
-    async fn federated_pep_items(&self, _: InboundPepRequest<'_, '_>) -> Result<String> {
-        unreachable!()
+    async fn federated_pep_items(&self, request: InboundPepRequest<'_, '_>) -> Result<String> {
+        Ok(self.pep_reply(&request))
     }
-    async fn federated_pep_subscription(&self, _: InboundPepRequest<'_, '_>) -> Result<String> {
-        unreachable!()
+    async fn federated_pep_subscription(
+        &self,
+        request: InboundPepRequest<'_, '_>,
+    ) -> Result<String> {
+        Ok(self.pep_reply(&request))
     }
-    async fn pep_disco_info(&self, _: &str, _: &str, _: Option<&str>) -> Result<Option<String>> {
-        unreachable!()
+    async fn pep_disco_info(&self, _: &str, _: &str, node: Option<&str>) -> Result<Option<String>> {
+        Ok(self.pep_description(node))
     }
-    async fn pep_disco_items(&self, _: &str, _: &str, _: Option<&str>) -> Result<Option<String>> {
-        unreachable!()
+    async fn pep_disco_items(
+        &self,
+        _: &str,
+        _: &str,
+        node: Option<&str>,
+    ) -> Result<Option<String>> {
+        Ok(self.pep_description(node))
     }
 }
 
@@ -307,6 +377,127 @@ async fn denied_uncorrelated_responses_do_not_emit_errors() {
         assert!(host.route(&raw, TO).await.is_none());
     }
     assert_eq!(*host.calls.lock().unwrap(), ["forward", "forward"]);
+}
+
+/// Every kind of request that the router answers for a bare account address,
+/// some that it does not know and some that are malformed.
+const BARE_REQUESTS: [&str; 16] = [
+    "<iq type='get' id='q'><ping xmlns='urn:xmpp:ping'/></iq>",
+    "<iq type='get' id='q'><vCard xmlns='vcard-temp'/></iq>",
+    "<iq type='get' id='q'><query xmlns='jabber:iq:last'/></iq>",
+    "<iq type='get' id='q'><query xmlns='jabber:iq:version'/></iq>",
+    "<iq type='get' id='q'><time xmlns='urn:xmpp:time'/></iq>",
+    "<iq type='get' id='q'><query xmlns='http://jabber.org/protocol/disco#info'/></iq>",
+    "<iq type='get' id='q'><query xmlns='http://jabber.org/protocol/disco#info' node='n'/></iq>",
+    "<iq type='get' id='q'><query xmlns='http://jabber.org/protocol/disco#items'/></iq>",
+    "<iq type='get' id='q'><query xmlns='http://jabber.org/protocol/disco#items' node='n'/></iq>",
+    "<iq type='get' id='q'><pubsub xmlns='http://jabber.org/protocol/pubsub'><items node='n'/></pubsub></iq>",
+    "<iq type='set' id='q'><pubsub xmlns='http://jabber.org/protocol/pubsub'><subscribe node='n' jid='alice@remote.test'/></pubsub></iq>",
+    "<iq type='set' id='q'><pubsub xmlns='http://jabber.org/protocol/pubsub'><publish node='n'><item><notification xmlns='urn:xmpp:push:0'/></item></publish></pubsub></iq>",
+    "<iq type='set' id='q'><vCard xmlns='vcard-temp'/></iq>",
+    "<iq type='set' id='q'><jingle xmlns='urn:xmpp:jingle:1'/></iq>",
+    "<iq type='set' id='q'><unknown xmlns='test:unknown'/></iq>",
+    "<iq type='get' id='q'/>",
+];
+
+#[tokio::test]
+async fn strangers_cannot_tell_whether_an_account_exists() {
+    for request in BARE_REQUESTS {
+        let missing = Host::with_account(None);
+        let answer = missing.route(request, BARE).await.unwrap();
+        assert!(is_error_reply(&answer), "{request}: {answer}");
+        let lookups = missing.calls.lock().unwrap().clone();
+        assert_eq!(lookups, ["account", "blocklist", "roster"], "{request}");
+
+        for account in [
+            Account::default(),
+            Account {
+                blocked: true,
+                ..Account::default()
+            },
+            Account {
+                blocked: true,
+                contact: true,
+                published: true,
+            },
+        ] {
+            let host = Host::with_account(Some(account));
+            assert_eq!(
+                host.route(request, BARE).await.as_ref(),
+                Some(&answer),
+                "{request}"
+            );
+            assert_eq!(*host.calls.lock().unwrap(), lookups, "{request}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_account_without_a_vcard_answers_contacts_like_a_missing_one() {
+    let request = BARE_REQUESTS[1];
+    let missing = Host::with_account(None).route(request, BARE).await;
+    let contact = Host::with_account(Some(Account {
+        contact: true,
+        ..Account::default()
+    }));
+    assert_eq!(contact.route(request, BARE).await, missing);
+    assert!(missing.unwrap().contains("<service-unavailable "));
+}
+
+#[tokio::test]
+async fn published_data_and_the_answers_for_contacts_stay_available() {
+    let results = |account: Account| async move {
+        let mut results = Vec::new();
+        for (index, request) in BARE_REQUESTS.iter().enumerate() {
+            let host = Host::with_account(Some(account));
+            let answer = host.route(request, BARE).await.unwrap();
+            if !is_error_reply(&answer) {
+                results.push(index);
+            }
+        }
+        results
+    };
+    let published = Account {
+        published: true,
+        ..Account::default()
+    };
+    assert_eq!(results(published).await, [1, 6, 8, 9, 10]);
+    let contact = Account {
+        contact: true,
+        ..Account::default()
+    };
+    assert_eq!(results(contact).await, [0, 5, 7]);
+}
+
+#[tokio::test]
+async fn the_answer_for_a_missing_node_is_the_one_that_clients_expect() {
+    let host = Host::with_account(None);
+    let answer = host.route(BARE_REQUESTS[9], BARE).await.unwrap();
+    assert!(answer.contains("<item-not-found "), "{answer}");
+    let answer = host.route(BARE_REQUESTS[11], BARE).await.unwrap();
+    assert!(answer.contains("<service-unavailable "), "{answer}");
+}
+
+#[tokio::test]
+async fn only_messages_of_other_servers_count_as_those_of_a_peer() {
+    let host = Arc::new(Host::new(true, true));
+    let raw = format!(
+        "<message xmlns='jabber:server' from='{BOUNCER}' to='{TO}'><body>hello</body></message>"
+    );
+    let connection = Uuid::from_u128(3);
+    crate::inbound::route_inbound_for_connection(
+        &host,
+        "remote.test",
+        "example.test",
+        connection,
+        &raw,
+    )
+    .await
+    .unwrap();
+    crate::inbound::route_inbound_component(&host, "remote.test", connection, &raw)
+        .await
+        .unwrap();
+    assert_eq!(*host.calls.lock().unwrap(), ["peer message", "message"]);
 }
 
 // Outbox bounces enter the same router, so this host also observes them.

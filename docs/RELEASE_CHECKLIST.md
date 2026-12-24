@@ -551,6 +551,9 @@ and Docker artifacts and their provenance. They do not repeat source CI.
   participants with a withdrawn allowance, limits the lists of a channel and
   drops one old signature; reconcile exact grants right after it and upgrade
   every node together.
+- [ ] Apply [migration `0264`](../migrations/0264_roster_log_size.sql),
+  which limits the size of the roster change log of an account and rewrites that
+  table once. Grants do not change. Nodes can be upgraded one by one.
 - [ ] Apply [migration `0255`](../migrations/0255_admin_password_reset.sql),
   which adds the password reset by an administrator; reconcile exact grants
   right after it. Nodes can be upgraded one by one.

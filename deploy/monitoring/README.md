@@ -69,6 +69,10 @@ reason or add IP/account/transfer labels. Sustained admission rejection should
 be handled at the edge and investigated as abuse, not by increasing the
 PostgreSQL connection pool.
 
+`xmpp_federated_messages_refused_total` counts messages of other servers that
+exceeded their allowance and were not stored. It has no labels; the log names
+the domain of the last refused message at most once a minute.
+
 Experimental cluster metrics deliberately expose only fixed-cardinality state
 and counters. Operational state `0` is single-node/disabled and `2` is healthy;
 states `1`, `3`, `4` and `5` all make `/readyz` fail. State `4` is the bounded

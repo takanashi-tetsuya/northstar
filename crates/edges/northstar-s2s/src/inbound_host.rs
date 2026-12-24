@@ -1,6 +1,7 @@
 //! The application and local/cluster routing ports used after an inbound stream authenticates.
 
 use anyhow::Result;
+use northstar_federation_core::InboundMessageOrigin;
 use northstar_pubsub_application::profile::PublicVCard;
 use northstar_roster_core::PresenceAccount;
 use northstar_stream::local_routes::session::OnlineSession;
@@ -94,6 +95,7 @@ pub trait InboundHost:
         from: &str,
         to: &str,
         authenticated_domain: &str,
+        origin: InboundMessageOrigin,
     ) -> impl Future<Output = Result<Option<String>>> + Send;
     fn route_inbound_presence(
         &self,
@@ -114,6 +116,13 @@ pub trait InboundHost:
         account_id: Uuid,
         account_bare: &str,
         from: &str,
+    ) -> impl Future<Output = Result<bool>> + Send;
+    /// Whether the account and the bare address `contact` have a presence
+    /// subscription, in either direction.
+    fn shares_presence(
+        &self,
+        account_id: Uuid,
+        contact: &str,
     ) -> impl Future<Output = Result<bool>> + Send;
 
     fn handle_federated_caps_response(

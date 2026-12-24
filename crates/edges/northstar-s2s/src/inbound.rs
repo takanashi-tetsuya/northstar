@@ -15,8 +15,9 @@ use northstar_federation_application::FederationEnvelope;
 use northstar_federation_core::dialback::*;
 use northstar_federation_core::wire::*;
 use northstar_federation_core::{
-    classify_hosted_domain, AdvertisedStreamLimits, DialbackOutcome, HostedDomain, DIALBACK_NS,
-    IO_TIMEOUT, S2S_AUTHENTICATED_IDLE_TIMEOUT, STREAM_LIMITS_NS,
+    classify_hosted_domain, AdvertisedStreamLimits, DialbackOutcome, HostedDomain,
+    InboundMessageOrigin, DIALBACK_NS, IO_TIMEOUT, S2S_AUTHENTICATED_IDLE_TIMEOUT,
+    STREAM_LIMITS_NS,
 };
 use northstar_xml_builder::stanza::{StanzaErrorCondition, StanzaErrorType};
 use northstar_xml_builder::stream::stream_id;

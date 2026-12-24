@@ -177,6 +177,7 @@ conformance_tests=(
   roster::roster_capabilities::presence_requests_require_enabled_accounts_and_federated_caps_hold
   roster::roster_capabilities::roster_additions_serialize_on_the_owner_row_for_the_limit
   roster::roster_capabilities::federated_admissions_wait_for_a_concurrent_admission_to_the_recipient
+  roster::roster_capabilities::the_roster_log_of_one_account_stays_below_its_size_limit
   roster::blocklist_capabilities::blocklist_capabilities_journal_every_change_and_hold_the_quota
   roster::blocklist_capabilities::blocklist_blocks_serialize_on_the_owner_row_for_the_quota
   roster::blocklist_capabilities::blocklist_changes_wait_for_the_block_policy_lock

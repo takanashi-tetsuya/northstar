@@ -10,6 +10,7 @@ use northstar_message_application::telemetry::PersonalMessageTelemetry;
 use northstar_message_application::SystemMessageEvents;
 use northstar_message_core::{MessageEventSource, OfflineDeliveryLimits};
 use northstar_message_xmpp::extdisco::ExtDiscoHost;
+use northstar_message_xmpp::federated_message::allowance::FederatedMessageAllowance;
 use northstar_message_xmpp::ports::{FederatedMessageHost, MessageHost};
 use northstar_room_core::{ClusterMucAffiliationSubject, ClusterMucInviteAuthority};
 use northstar_session_application::RemoteRoutePort;
@@ -19,6 +20,7 @@ use northstar_workflows::message_admission_port::AbuseMessageAdmissionPort;
 use northstar_workflows::message_repository::PostgresMessageRepository;
 use northstar_workflows::retraction_repository::PostgresRetractionRepository;
 use roxmltree::Node;
+use std::sync::atomic::Ordering;
 
 impl MessageHost for ServerNode {
     type Messages = PostgresMessageRepository;
@@ -156,6 +158,23 @@ impl FederatedMessageHost for ServerNode {
 
     async fn handle_push_disable(&self, root: Node<'_, '_>, from: &str, to: &str) -> Result<bool> {
         northstar_stream::protocol::misc::handle_push_disable(self, root, from, to).await
+    }
+
+    fn federated_message_allowance(&self) -> &FederatedMessageAllowance {
+        &self.message.federated_message_allowance
+    }
+
+    async fn shares_presence(&self, account_id: uuid::Uuid, contact: &str) -> Result<bool> {
+        self.roster
+            .presence_service()
+            .shares_presence(account_id, contact)
+            .await
+    }
+
+    fn record_s2s_message_refused(&self) {
+        self.metrics
+            .federated_messages_refused_total
+            .fetch_add(1, Ordering::Relaxed);
     }
 
     fn record_s2s_post_accept_failure(&self) {

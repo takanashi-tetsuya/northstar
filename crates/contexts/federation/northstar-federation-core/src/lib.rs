@@ -33,6 +33,16 @@ pub enum OutboxFailureDisposition {
     LeaseLost,
 }
 
+/// Where a message that enters the inbound router comes from.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum InboundMessageOrigin {
+    /// Another server, over an authenticated stream.
+    Peer,
+    /// A component of this server, or this server itself: the error for a
+    /// stanza that it could not deliver.
+    Own,
+}
+
 pub const DIALBACK_NS: &str = "jabber:server:dialback";
 pub const STREAM_LIMITS_NS: &str = "urn:xmpp:stream-limits:0";
 /// The hard stanza-size boundary enforced by every S2S reader.  Keep the

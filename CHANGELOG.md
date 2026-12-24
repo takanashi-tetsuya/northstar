@@ -146,6 +146,12 @@ operators. This list contains all of them.
   small frame kept a processor busy for up to minutes, even before signing in.
   At most 64 declarations are now in scope at once, and a client that has not
   signed in may send at most 64 KiB in one element.
+- Limit what other servers can use up: a room message asks for at most 20
+  invitations, and what their users cause in rooms may fill half of the
+  federation queue, so that local users can always send.
+- Accept presence from other servers when the index of capabilities is full. A
+  server that floods it displaces its own entries, and an application that
+  never answers no longer blocks others of the same kind.
 - Do not tell strangers which names have an account: about half of the unknown
   names were answered with an SCRAM iteration count that no account has.
 - Let applications with ordinary SASL resume a session after a short

@@ -12,7 +12,7 @@ mod dialback_verify;
 mod transport;
 
 use self::connection::run_outbound_connection;
-pub use self::dialback_verify::verify_remote;
+pub use self::dialback_verify::{verification_error_condition, verify_remote};
 use self::transport::{
     authenticate_transport, connect_secure_endpoint_group, AuthenticatedTransport,
 };
@@ -28,9 +28,6 @@ const IO_TIMEOUT: Duration = Duration::from_secs(15);
 const VOLATILE_DELIVERY_TIMEOUT: Duration = Duration::from_secs(16);
 // One shared budget for all recovery observations and conditional writes.
 const AUTHENTICATED_ROUTE_RECOVERY_DEADLINE: Duration = Duration::from_secs(5);
-/// A stanza that failed this often has waited about 15 minutes with the
-/// default backoff. Rooms then stop counting on the occupants of that server.
-const UNREACHABLE_PEER_ATTEMPTS: i32 = 9;
 const HAPPY_EYEBALLS_DELAY: Duration = Duration::from_millis(250);
 const HAPPY_EYEBALLS_MAX_IN_FLIGHT: usize = 4;
 
@@ -88,6 +85,18 @@ enum DialbackAuthorizationFailure {
     Error(String),
 }
 
+/// A delivery failed for a reason in this server. The stanza waits for its
+/// next attempt, and the failure says nothing about the peer.
+#[derive(Clone, Copy, Debug, thiserror::Error)]
+pub enum LocalDeliveryFailure {
+    #[error("federation connection capacity is exhausted")]
+    ConnectionCapacity,
+    #[error("local federation worker queue is saturated")]
+    QueueSaturated,
+    #[error("S2S route moved to resumed stream")]
+    RouteMoved,
+}
+
 impl std::fmt::Display for PeerStanzaLimitExceeded {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
@@ -101,6 +110,24 @@ impl std::fmt::Display for PeerStanzaLimitExceeded {
 impl std::error::Error for PeerStanzaLimitExceeded {}
 
 impl DialbackAuthorizationFailure {
+    /// Whether the peer refused this server for good. Any other error, known
+    /// or not, tells of a problem that the peer had while it verified the key,
+    /// and the next attempt can succeed.
+    fn is_refusal(&self) -> bool {
+        match self {
+            Self::Invalid => true,
+            Self::Error(condition) => matches!(
+                condition.as_str(),
+                "forbidden"
+                    | "host-unknown"
+                    | "item-not-found"
+                    | "not-allowed"
+                    | "not-authorized"
+                    | "policy-violation"
+            ),
+        }
+    }
+
     fn bounce_condition(&self) -> StanzaErrorCondition {
         match self {
             Self::Invalid => StanzaErrorCondition::InternalServerError,
@@ -127,10 +154,14 @@ pub fn is_peer_stanza_limit_error(error: &anyhow::Error) -> bool {
     error.downcast_ref::<PeerStanzaLimitExceeded>().is_some()
 }
 
-fn is_dialback_authorization_error(error: &anyhow::Error) -> bool {
+fn is_dialback_refusal(error: &anyhow::Error) -> bool {
     error
         .downcast_ref::<DialbackAuthorizationFailure>()
-        .is_some()
+        .is_some_and(DialbackAuthorizationFailure::is_refusal)
+}
+
+fn is_local_failure<H: S2sHost>(state: &H, error: &anyhow::Error) -> bool {
+    error.is::<LocalDeliveryFailure>() || state.connection_actors().shutdown_token().is_cancelled()
 }
 
 fn outbound_cancellation_message(server_shutting_down: bool, phase: &str) -> String {
@@ -162,7 +193,7 @@ pub fn get_or_create_outbound<H: S2sHost>(
     {
         return Some(sender);
     }
-    let connection_permit = state.try_acquire_s2s_connection().ok()?;
+    let connection_permit = state.s2s_admission().try_acquire_connection().ok()?;
     let (tx, rx) = mpsc::channel(256);
     let connection_id = uuid::Uuid::new_v4();
     let actors = state.connection_actors().clone();
@@ -520,7 +551,14 @@ async fn fail_envelope_with<H: S2sHost>(
         }
         Ok(OutboxFailureDisposition::RetryScheduled) => {
             effects.telemetry().retry();
-            if envelope.attempt_count >= UNREACHABLE_PEER_ATTEMPTS {
+            let failures = state.s2s_peer_failures();
+            if is_local_failure(state.as_ref(), error) {
+                failures.local(&envelope.target_domain, envelope.outbox_id);
+            } else if failures.unreachable(
+                &envelope.target_domain,
+                envelope.outbox_id,
+                envelope.attempt_count,
+            ) {
                 if let Err(error) = state
                     .federated_peer_unreachable(&envelope.target_domain)
                     .await
@@ -541,10 +579,13 @@ async fn fail_envelope_with<H: S2sHost>(
     }
 }
 
-pub async fn connect_secure_stream_from<H: S2sHost>(
+/// Connects to `target_domain`, trying at most `endpoints_per_method` of its
+/// endpoints for each connection method (Direct TLS and STARTTLS).
+async fn connect_secure_stream_from<H: S2sHost>(
     state: &H,
     source_domain: &str,
     target_domain: &str,
+    endpoints_per_method: usize,
 ) -> Result<SecureS2sConnection> {
     let source_domain =
         prepare_domainpart(source_domain).context("invalid local federation domain")?;
@@ -553,8 +594,9 @@ pub async fn connect_secure_stream_from<H: S2sHost>(
     if state.island_mode_enabled() || !state.federation_domain_allowed(&target_domain) {
         anyhow::bail!("target domain is denied by federation policy");
     }
-    let endpoints =
+    let mut endpoints =
         resolve_federation_endpoints(state.federation_dns_context(), &target_domain).await?;
+    limit_endpoints(&mut endpoints, endpoints_per_method);
     let mut last_error = None;
     let mut group_start = 0;
     while group_start < endpoints.len() {
@@ -583,6 +625,21 @@ pub async fn connect_secure_stream_from<H: S2sHost>(
         group_start = group_end;
     }
     Err(last_error.unwrap_or_else(|| anyhow::anyhow!("DNS returned no federation endpoints")))
+}
+
+/// Keeps the first `per_method` endpoints of each connection method, so that
+/// many addresses for one method do not hide the other.
+fn limit_endpoints(endpoints: &mut Vec<FederationEndpoint>, per_method: usize) {
+    let (mut direct_tls, mut starttls) = (0, 0);
+    endpoints.retain(|endpoint| {
+        let kept = if endpoint.direct_tls {
+            &mut direct_tls
+        } else {
+            &mut starttls
+        };
+        *kept += 1;
+        *kept <= per_method
+    });
 }
 
 /// A newly authenticated bidirectional stream may recover one matching FIFO
@@ -755,7 +812,7 @@ pub async fn dispatch_due_outbox<H: S2sHost>(
                 context.failure(),
                 actor_state,
                 &envelope,
-                &anyhow::anyhow!("federation connection capacity is exhausted"),
+                &LocalDeliveryFailure::ConnectionCapacity.into(),
                 false,
             )
             .await;
@@ -767,7 +824,7 @@ pub async fn dispatch_due_outbox<H: S2sHost>(
                 context.failure(),
                 actor_state,
                 &envelope,
-                &anyhow::anyhow!("local federation worker queue is saturated"),
+                &LocalDeliveryFailure::QueueSaturated.into(),
                 false,
             )
             .await;

@@ -7,8 +7,10 @@
 //! outbound connection actors stay generic over it, so they never name the node's state. External
 //! components (XEP-0114 and XEP-0225) need [`ComponentHost`] on top of it.
 
+use crate::admission::S2sAdmission;
 use crate::dns::FederationDnsContext;
 use crate::outbox::{OutboxBounce, S2sOutboxDispatchContext, S2sOutboxFailureEffects};
+use crate::peer_failures::PeerFailures;
 use crate::resume;
 use hickory_resolver::TokioResolver;
 use northstar_config::ComponentCredential;
@@ -98,11 +100,11 @@ pub trait S2sHost: Send + Sync + 'static {
     /// The registry that owns and drains connection tasks.
     fn connection_actors(&self) -> &ConnectionActorRegistry;
 
-    /// Admits one more S2S connection, or refuses it at the configured capacity.
-    fn try_acquire_s2s_connection(&self) -> Result<OwnedSemaphorePermit, TryAcquireError>;
+    /// The shares of the configured S2S connection capacity.
+    fn s2s_admission(&self) -> &S2sAdmission;
 
-    /// Admits one more dialback verification, or refuses it at the configured capacity.
-    fn try_acquire_dialback_verification(&self) -> Result<OwnedSemaphorePermit, TryAcquireError>;
+    /// What this process remembers about failed deliveries to peers.
+    fn s2s_peer_failures(&self) -> &PeerFailures;
 
     /// Waits for an outbound connection attempt slot.
     fn acquire_s2s_connection_attempt(

@@ -367,6 +367,10 @@ def open_starttls_s2s(
     try:
         features = begin_s2s(raw, "remote.localhost")
         fixture.check("<starttls" in features and "<required" in features, "S2S STARTTLS was not required")
+        fixture.check(
+            "<max-bytes>65536</max-bytes>" in features,
+            f"S2S stream before STARTTLS did not advertise its 64 KiB limit: {features}",
+        )
         raw.sendall(b"<starttls xmlns='urn:ietf:params:xml:ns:xmpp-tls'/>")
         proceed = receive_tls_until(raw, "/>")
         fixture.check("<proceed xmlns='urn:ietf:params:xml:ns:xmpp-tls'/>" in proceed, "S2S STARTTLS was rejected")
@@ -552,9 +556,11 @@ def verify_s2s_transport_boundaries() -> None:
             f"S2S Direct TLS did not reject a {label} SNI with host-unknown: {response!r}",
         )
 
-    # XEP-0478's advertised max-bytes is an enforced byte boundary, not just a
-    # discovery hint. Exercise it after TLS and stream establishment but before
-    # either EXTERNAL or Dialback authenticates the peer. The exact terminal
+    # A peer that has not authenticated is held to 64 KiB. The features that
+    # offer Dialback announce the 1 MiB of an authenticated peer, because no
+    # other features follow Dialback. Exercise the smaller limit after TLS and
+    # stream establishment but before either EXTERNAL or Dialback authenticates
+    # the peer. The exact terminal
     # response also proves that oversized first-level XML cannot fall through
     # into a generic SASL failure or leave the stream reusable.
     stream = open_direct_s2s(certificate, key)
@@ -562,11 +568,11 @@ def verify_s2s_transport_boundaries() -> None:
         features = begin_s2s(stream, "remote.localhost")
         fixture.check(
             "<max-bytes>1048576</max-bytes>" in features,
-            "pre-authentication S2S stream did not advertise its 1 MiB limit",
+            "S2S stream that offers Dialback did not advertise its 1 MiB limit",
         )
         oversized = (
             b"<auth xmlns='urn:ietf:params:xml:ns:xmpp-sasl' mechanism='EXTERNAL'>"
-            + b"A" * (1024 * 1024)
+            + b"A" * (64 * 1024)
             + b"</auth>"
         )
         stream.sendall(oversized)

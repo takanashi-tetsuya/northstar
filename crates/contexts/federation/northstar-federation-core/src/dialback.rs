@@ -1,8 +1,8 @@
 use crate::sm;
 use crate::wire::same_s2s_domain;
 use crate::{
-    AdvertisedStreamLimits, DialbackOutcome, DIALBACK_NS, IO_TIMEOUT, MAX_S2S_STANZA_BYTES,
-    S2S_AUTHENTICATED_IDLE_TIMEOUT, STREAM_LIMITS_NS,
+    AdvertisedStreamLimits, DialbackOutcome, DIALBACK_NS, IO_TIMEOUT, MAX_S2S_NEGOTIATION_BYTES,
+    MAX_S2S_STANZA_BYTES, S2S_AUTHENTICATED_IDLE_TIMEOUT, STREAM_LIMITS_NS,
 };
 use anyhow::{Context, Result};
 use northstar_xml_builder::XmlElement;
@@ -11,17 +11,18 @@ use std::borrow::Cow;
 use std::time::Duration;
 
 pub fn stream_limits_feature() -> String {
-    stream_limits_feature_for_idle(S2S_AUTHENTICATED_IDLE_TIMEOUT)
+    stream_limits(MAX_S2S_STANZA_BYTES, S2S_AUTHENTICATED_IDLE_TIMEOUT)
 }
 
+/// The limits of a stream before authentication.
 pub fn negotiation_stream_limits_feature() -> String {
-    stream_limits_feature_for_idle(IO_TIMEOUT)
+    stream_limits(MAX_S2S_NEGOTIATION_BYTES, IO_TIMEOUT)
 }
 
-fn stream_limits_feature_for_idle(idle_timeout: Duration) -> String {
+fn stream_limits(max_bytes: usize, idle_timeout: Duration) -> String {
     XmlElement::new("limits")
         .attr("xmlns", STREAM_LIMITS_NS)
-        .child(XmlElement::new("max-bytes").text(MAX_S2S_STANZA_BYTES.to_string()))
+        .child(XmlElement::new("max-bytes").text(max_bytes.to_string()))
         .child(XmlElement::new("idle-seconds").text(idle_timeout.as_secs().to_string()))
         .finish()
 }
@@ -58,10 +59,19 @@ pub fn features(policy: S2sFeaturePolicy, external_available: bool) -> String {
     if policy.bidi {
         features = features.child(XmlElement::new("bidi").attr("xmlns", "urn:xmpp:features:bidi"));
     }
+    // SASL restarts the stream, and the features of the new stream carry the
+    // limits of an authenticated peer. Dialback does not: a peer that uses it
+    // keeps to these limits for good, and would refuse to send any stanza
+    // larger than the negotiation limit.
+    let limits = if policy.dialback {
+        stream_limits(MAX_S2S_STANZA_BYTES, IO_TIMEOUT)
+    } else {
+        negotiation_stream_limits_feature()
+    };
     features
         .validated_fragment(&sm::feature())
         .expect("static stream management feature is valid XML")
-        .validated_fragment(&negotiation_stream_limits_feature())
+        .validated_fragment(&limits)
         .expect("server-generated stream limits must be valid XML")
         .finish()
 }
@@ -380,6 +390,9 @@ fn is_stanza_error_condition(condition: &str) -> bool {
             | "feature-not-implemented"
             | "forbidden"
             | "gone"
+            // Not a stanza error of RFC 6120, but peers use it for a stream
+            // domain they do not serve.
+            | "host-unknown"
             | "internal-server-error"
             | "item-not-found"
             | "jid-malformed"
@@ -390,6 +403,7 @@ fn is_stanza_error_condition(condition: &str) -> bool {
             | "recipient-unavailable"
             | "redirect"
             | "registration-required"
+            | "remote-connection-failed"
             | "remote-server-not-found"
             | "remote-server-timeout"
             | "resource-constraint"
@@ -404,7 +418,10 @@ fn stanza_error_type(condition: &str) -> &'static str {
     match condition {
         "forbidden" | "not-authorized" => "auth",
         "bad-request" | "jid-malformed" | "not-acceptable" => "modify",
-        "internal-server-error" | "remote-server-timeout" | "resource-constraint" => "wait",
+        "internal-server-error"
+        | "remote-connection-failed"
+        | "remote-server-timeout"
+        | "resource-constraint" => "wait",
         _ => "cancel",
     }
 }
@@ -489,10 +506,26 @@ mod tests {
         assert_eq!(
             advertised_stream_limits(&negotiation_stream_limits_feature()),
             Some(AdvertisedStreamLimits {
-                max_bytes: Some(MAX_S2S_STANZA_BYTES),
+                max_bytes: Some(MAX_S2S_NEGOTIATION_BYTES),
                 idle_seconds: Some(IO_TIMEOUT.as_secs() as u32),
             })
         );
+        // A Dialback peer never receives other features than the first ones.
+        for (dialback, max_bytes) in [
+            (true, MAX_S2S_STANZA_BYTES),
+            (false, MAX_S2S_NEGOTIATION_BYTES),
+        ] {
+            let policy = S2sFeaturePolicy {
+                sasl_external: true,
+                dialback,
+                bidi: true,
+            };
+            assert_eq!(
+                advertised_stream_limits(&features(policy, true))
+                    .and_then(|limits| limits.max_bytes),
+                Some(max_bytes)
+            );
+        }
         assert_eq!(
             advertised_stream_limits(
                 "<stream:features><limits xmlns='urn:xmpp:stream-limits:0'><max-bytes>4096</max-bytes><idle-seconds>20</idle-seconds></limits></stream:features>"

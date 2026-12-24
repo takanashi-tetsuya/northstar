@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_host::{dns_server, DnsAnswer, TestHost, LOCAL_DOMAIN, SRV};
 
 type DispatchService = S2sOutboxDispatchService<
     northstar_federation_postgres::dispatch_repository::PostgresS2sOutboxDispatchRepository,
@@ -568,27 +569,212 @@ fn peer_stream_limit_is_applied_after_server_namespace_serialization() {
 }
 
 #[test]
-fn dialback_authorization_failures_use_xep_0220_bounce_conditions() {
-    let invalid = anyhow::Error::new(DialbackAuthorizationFailure::Invalid);
-    let timeout = anyhow::Error::new(DialbackAuthorizationFailure::Error(
-        "remote-server-not-found".to_owned(),
-    ));
-    assert!(is_dialback_authorization_error(&invalid));
-    assert!(is_dialback_authorization_error(&timeout));
+fn only_a_refusal_of_the_dialback_key_is_permanent() {
+    let failure = |condition: &str| DialbackAuthorizationFailure::Error(condition.to_owned());
+    let invalid = DialbackAuthorizationFailure::Invalid;
     assert_eq!(
-        invalid
-            .downcast_ref::<DialbackAuthorizationFailure>()
-            .unwrap()
-            .bounce_condition(),
+        invalid.bounce_condition(),
         StanzaErrorCondition::InternalServerError
     );
+    assert!(is_dialback_refusal(&invalid.into()));
+    for condition in [
+        "forbidden",
+        "host-unknown",
+        "item-not-found",
+        "not-allowed",
+        "not-authorized",
+        "policy-violation",
+    ] {
+        assert!(
+            is_dialback_refusal(&failure(condition).into()),
+            "{condition}"
+        );
+    }
+    for condition in [
+        "internal-server-error",
+        "remote-connection-failed",
+        "remote-server-not-found",
+        "remote-server-timeout",
+        "resource-constraint",
+        "service-unavailable",
+        "undefined-condition",
+    ] {
+        assert!(
+            !is_dialback_refusal(&failure(condition).into()),
+            "{condition}"
+        );
+    }
     assert_eq!(
-        timeout
-            .downcast_ref::<DialbackAuthorizationFailure>()
-            .unwrap()
-            .bounce_condition(),
+        failure("remote-server-not-found").bounce_condition(),
         StanzaErrorCondition::RemoteServerTimeout
     );
+}
+
+/// What this server answers when it cannot verify a key must not make another
+/// Northstar server return the stanzas of its users.
+#[tokio::test(start_paused = true)]
+async fn a_failed_verification_asks_the_peer_to_try_again() {
+    let key = "0".repeat(64);
+    let client = std::net::IpAddr::from([192, 0, 2, 1]);
+    let verify = |host: &Arc<TestHost>| {
+        let (host, key) = (Arc::clone(host), key.clone());
+        async move {
+            verify_remote(host, client, "remote.test", LOCAL_DOMAIN, "stream", &key)
+                .await
+                .expect_err("no authoritative server answers")
+        }
+    };
+    let answer = |error: &anyhow::Error| {
+        let condition = verification_error_condition(error);
+        let answer = result_error("local.test", "remote.test", condition);
+        let outcome = parse_result_response(&answer, "local.test", "remote.test").unwrap();
+        assert_eq!(outcome, DialbackOutcome::Error(condition.to_owned()));
+        assert!(!is_dialback_refusal(
+            &DialbackAuthorizationFailure::Error(condition.to_owned()).into()
+        ));
+        condition
+    };
+
+    let missing = dns_server(|_, _| DnsAnswer::NoSuchName { soa: true }).await;
+    let host = TestHost::new(16, missing);
+    assert_eq!(answer(&verify(&host).await), "remote-server-not-found");
+    let places: Vec<_> =
+        std::iter::from_fn(|| host.admission.try_admit_verification(client)).collect();
+    assert_eq!(places.len(), 8);
+    assert_eq!(answer(&verify(&host).await), "resource-constraint");
+    drop(places);
+    let places: Vec<_> =
+        std::iter::from_fn(|| host.admission.try_acquire_connection().ok()).collect();
+    assert_eq!(answer(&verify(&host).await), "resource-constraint");
+    drop(places);
+
+    let failing = dns_server(|_, _| DnsAnswer::ServerFailure).await;
+    let error = verify(&TestHost::new(16, failing)).await;
+    assert_eq!(answer(&error), "remote-connection-failed");
+
+    // Many hosts whose addresses never arrive, one after the other.
+    let slow = dns_server(|_, kind| match kind {
+        SRV => DnsAnswer::Srv((0..20).map(|host| format!("h{host}.remote.test")).collect()),
+        _ => DnsAnswer::Silence,
+    })
+    .await;
+    let host = TestHost::new(16, slow);
+    let started = tokio::time::Instant::now();
+    assert_eq!(answer(&verify(&host).await), "remote-server-timeout");
+    assert_eq!(started.elapsed().as_secs(), 30);
+    assert!(host.admission.try_admit_verification(client).is_some());
+}
+
+#[test]
+fn a_verification_tries_a_few_endpoints_of_each_method() {
+    let endpoint = |port: u16, direct_tls| FederationEndpoint {
+        address: std::net::SocketAddr::from(([192, 0, 2, 1], port)),
+        direct_tls,
+        tls_server_name: "remote.test".to_owned(),
+        delegated_identity: false,
+        public_key_pins: Vec::new(),
+        selection_group: 0,
+        dane_srv_binding: None,
+    };
+    let mut endpoints: Vec<_> = (0..100)
+        .map(|port| endpoint(port, true))
+        .chain((100..200).map(|port| endpoint(port, false)))
+        .collect();
+    limit_endpoints(&mut endpoints, 3);
+    let ports: Vec<_> = endpoints
+        .iter()
+        .map(|endpoint| endpoint.address.port())
+        .collect();
+    assert_eq!(ports, [0, 1, 2, 100, 101, 102]);
+}
+
+#[tokio::test]
+async fn failures_in_this_server_do_not_empty_the_rooms_of_a_peer() {
+    let host = TestHost::new(16, dns_server(|_, _| DnsAnswer::Silence).await);
+    let mut envelope = TestHost::envelope("remote.test", 0);
+    let local: [anyhow::Error; 3] = [
+        LocalDeliveryFailure::ConnectionCapacity.into(),
+        LocalDeliveryFailure::QueueSaturated.into(),
+        anyhow::Error::from(LocalDeliveryFailure::ConnectionCapacity).context("connecting"),
+    ];
+    for error in local.iter().cycle().take(30) {
+        envelope.attempt_count += 1;
+        fail_envelope(&host, &envelope, error, false).await;
+    }
+    let peer = anyhow::anyhow!("connection refused");
+    for _ in 0..8 {
+        envelope.attempt_count += 1;
+        fail_envelope(&host, &envelope, &peer, false).await;
+    }
+    assert!(host.unreachable.lock().unwrap().is_empty());
+    envelope.attempt_count += 1;
+    fail_envelope(&host, &envelope, &peer, false).await;
+    assert_eq!(*host.unreachable.lock().unwrap(), ["remote.test"]);
+
+    // Whatever a stream ends with during shutdown, the shutdown is the reason.
+    host.unreachable.lock().unwrap().clear();
+    host.actors.begin_shutdown();
+    envelope.attempt_count += 1;
+    fail_envelope(&host, &envelope, &peer, false).await;
+    assert!(host.unreachable.lock().unwrap().is_empty());
+    let failures = host.outbox.failures.lock().unwrap();
+    assert_eq!(failures.len(), 40);
+    assert!(failures.iter().all(|(_, permanent)| !permanent));
+}
+
+async fn attempt_delivery(host: &Arc<TestHost>, domain: &str, attempt: i32) {
+    let (sender, receiver) = mpsc::channel(1);
+    sender
+        .try_send(TestHost::envelope(domain, attempt))
+        .unwrap();
+    run_outbound_connection(
+        Arc::clone(host),
+        LOCAL_DOMAIN.to_owned(),
+        domain.to_owned(),
+        receiver,
+        Arc::default(),
+        uuid::Uuid::new_v4(),
+        tokio_util::sync::CancellationToken::new(),
+    )
+    .await
+    .expect_err("the peer has no endpoint");
+}
+
+#[tokio::test(start_paused = true)]
+async fn stanzas_to_a_domain_that_does_not_exist_return_to_their_sender() {
+    let resolver = dns_server(|name, _| {
+        if name.ends_with("typo.test") {
+            DnsAnswer::NoSuchName { soa: true }
+        } else {
+            DnsAnswer::ServerFailure
+        }
+    })
+    .await;
+    let host = TestHost::new(16, resolver);
+    let returned = |host: &TestHost| host.bounces.lock().unwrap().len();
+    for attempt in 1..=2 {
+        attempt_delivery(&host, "typo.test", attempt).await;
+        assert_eq!(returned(&host), 0);
+    }
+    attempt_delivery(&host, "typo.test", 3).await;
+    assert_eq!(returned(&host), 1);
+    let bounce = host.bounces.lock().unwrap()[0].clone();
+    assert_eq!(bounce.target_domain, "typo.test");
+    assert!(bounce.error.contains("<remote-server-not-found "));
+    assert!(bounce.error.contains("to='alice@local.test'"));
+    // The stanzas behind it do not wait again.
+    attempt_delivery(&host, "typo.test", 1).await;
+    assert_eq!(returned(&host), 2);
+
+    // A name server that fails says nothing about the domain.
+    for attempt in 1..=12 {
+        attempt_delivery(&host, "broken.test", attempt).await;
+    }
+    assert_eq!(returned(&host), 2);
+    // It also interrupts the row of answers.
+    host.s2s_peer_failures().exists("typo.test");
+    attempt_delivery(&host, "typo.test", 1).await;
+    assert_eq!(returned(&host), 2);
 }
 
 #[test]

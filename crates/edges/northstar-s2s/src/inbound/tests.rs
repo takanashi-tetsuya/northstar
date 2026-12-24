@@ -1,5 +1,7 @@
 use super::dispatch::{unbound_mix_dispatch, MixDispatch};
 use super::*;
+use crate::test_host::{dns_server, DnsAnswer, TestHost};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 #[test]
 fn unbound_mix_retraction_does_not_fall_through_to_personal_delivery() {
@@ -455,4 +457,78 @@ fn authenticated_sender_cannot_escape_the_peer_domain() {
         "alice@conference.remote.example.evil/phone",
         "remote.example"
     ));
+}
+
+async fn listen(host: &Arc<TestHost>, direct_tls: bool) -> std::net::SocketAddr {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let (state, cancel) = (Arc::clone(host), tokio_util::sync::CancellationToken::new());
+    tokio::spawn(async move {
+        if direct_tls {
+            serve_s2s_tls(state, cancel, Some(listener)).await
+        } else {
+            serve(state, cancel, Some(listener)).await
+        }
+    });
+    address
+}
+
+#[tokio::test]
+async fn one_address_cannot_take_every_connection() {
+    for direct_tls in [false, true] {
+        let resolver = dns_server(|_, _| DnsAnswer::Silence).await;
+        let host = TestHost::new(16, resolver);
+        let address = listen(&host, direct_tls).await;
+        let mut admitted = Vec::new();
+        for _ in 0..4 {
+            admitted.push(TcpStream::connect(address).await.unwrap());
+        }
+        let mut refused = TcpStream::connect(address).await.unwrap();
+        let read = tokio::time::timeout(Duration::from_secs(5), refused.read(&mut [0; 1]))
+            .await
+            .expect("a refused connection is closed at once");
+        assert!(matches!(read, Ok(0) | Err(_)));
+        for stream in &mut admitted {
+            let mut byte = [0; 1];
+            let waiting = tokio::time::timeout(Duration::from_millis(50), stream.read(&mut byte));
+            assert!(waiting.await.is_err(), "an admitted connection stays open");
+        }
+        assert!(host.admission.try_acquire_connection().is_ok());
+    }
+}
+
+#[tokio::test]
+async fn a_peer_that_has_not_authenticated_sends_small_frames_only() {
+    let resolver = dns_server(|_, _| DnsAnswer::Silence).await;
+    let host = TestHost::new(16, resolver);
+    let mut stream = TcpStream::connect(listen(&host, false).await)
+        .await
+        .unwrap();
+    let opening = "<stream:stream xmlns='jabber:server' xmlns:stream='http://etherx.jabber.org/streams' from='remote.test' to='local.test' version='1.0'>";
+    stream.write_all(opening.as_bytes()).await.unwrap();
+    let mut input = S2sInputState::before_authentication();
+    timed_read_frame(&mut stream, &mut input).await.unwrap();
+    let features = timed_read_frame(&mut stream, &mut input).await.unwrap();
+    assert!(
+        features.contains("<max-bytes>65536</max-bytes>"),
+        "{features}"
+    );
+    let oversized = format!("<starttls id='{}'", "a".repeat(64 * 1024));
+    stream.write_all(oversized.as_bytes()).await.unwrap();
+    let error = timed_read_frame(&mut stream, &mut input).await.unwrap();
+    assert!(error.contains("<policy-violation "), "{error}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_connection_has_a_minute_to_authenticate_a_domain() {
+    let started = tokio::time::Instant::now();
+    let slow_steps = async {
+        for _ in 0..10 {
+            tokio::time::sleep(Duration::from_secs(14)).await;
+        }
+        Ok(())
+    };
+    assert!(within_negotiation_deadline(slow_steps).await.is_err());
+    assert_eq!(started.elapsed().as_secs(), 60);
+    assert!(within_negotiation_deadline(async { Ok(()) }).await.is_ok());
 }

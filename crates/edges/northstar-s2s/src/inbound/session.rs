@@ -35,8 +35,8 @@ pub async fn serve_s2s_tls<H: S2sHost>(
                 || listener.accept(),
             ) => {
                 let Some((stream, peer)) = accepted? else { return Ok(()) };
-                let Ok(connection_permit) = state.try_acquire_s2s_connection() else {
-                    tracing::debug!(%peer, "rejected XMPPS federation connection at the configured capacity limit");
+                let Some(connection_permit) = state.s2s_admission().try_admit_inbound(peer.ip()) else {
+                    tracing::debug!(%peer, "rejected XMPPS federation connection at a capacity limit");
                     continue;
                 };
                 let (tls_config, tls_generation) = s2s_server_config(state.tls_context(), true)?;
@@ -95,8 +95,8 @@ pub async fn serve<H: S2sHost>(
                 || listener.accept(),
             ) => {
                 let Some((stream, peer)) = accepted? else { return Ok(()) };
-                let Ok(connection_permit) = state.try_acquire_s2s_connection() else {
-                    tracing::debug!(%peer, "rejected federation connection at the configured capacity limit");
+                let Some(connection_permit) = state.s2s_admission().try_admit_inbound(peer.ip()) else {
+                    tracing::debug!(%peer, "rejected federation connection at a capacity limit");
                     continue;
                 };
                 let (tls_config, tls_generation) = s2s_server_config(state.tls_context(), false)?;
@@ -132,13 +132,14 @@ pub async fn inbound_xmpps_actor<H: S2sHost>(
     state: Arc<H>,
     acceptor: TlsAcceptor,
     tls_generation: u64,
-    connection_permit: tokio::sync::OwnedSemaphorePermit,
+    connection_permit: crate::admission::InboundConnectionPermit,
     actor_shutdown: tokio_util::sync::CancellationToken,
 ) {
     let _connection_permit = connection_permit;
     state.s2s_inbound_connection_telemetry().started();
     let connection = AssertUnwindSafe(inbound_xmpps_connection(
         stream,
+        peer.ip(),
         Arc::clone(&state),
         acceptor,
         tls_generation,
@@ -166,13 +167,14 @@ pub async fn inbound_starttls_actor<H: S2sHost>(
     state: Arc<H>,
     acceptor: TlsAcceptor,
     tls_generation: u64,
-    connection_permit: tokio::sync::OwnedSemaphorePermit,
+    connection_permit: crate::admission::InboundConnectionPermit,
     actor_shutdown: tokio_util::sync::CancellationToken,
 ) {
     let _connection_permit = connection_permit;
     state.s2s_inbound_connection_telemetry().started();
     let connection = AssertUnwindSafe(inbound_connection(
         stream,
+        peer.ip(),
         Arc::clone(&state),
         acceptor,
         tls_generation,
@@ -242,6 +244,7 @@ pub async fn drive_authenticated_inbound<H: S2sHost>(
             },
         )
         .await;
+    state.s2s_peer_failures().exists(&domain);
     let dispatch = state.s2s_outbox_dispatch_context();
     if let Err(error) =
         crate::outbound::retry_after_peer_returned(dispatch.service(), &dispatch.registry, &domain)
@@ -554,7 +557,7 @@ pub async fn drive_authenticated_inbound_inner<H: S2sHost>(
                             };
                             state.s2s_connection_registry().remove_bidirectional_if_connection(&route_key, connection_id);
                             while let Ok(envelope) = outgoing.try_recv() {
-                                fail_envelope(&state, &envelope, &anyhow::anyhow!("S2S route moved to resumed stream"), false).await;
+                                fail_envelope(&state, &envelope, &LocalDeliveryFailure::RouteMoved.into(), false).await;
                             }
                             let (reply, response) = tokio::sync::oneshot::channel();
                             let request = crate::resume::Request { transport: transport.take().expect("active transport"), h, epoch, result: reply };

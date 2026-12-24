@@ -78,7 +78,8 @@ pub async fn run_outbound_connection<H: S2sHost>(
         // resume after the kill switch is lifted.
         let permanent = !state.federation_domain_allowed(&target_domain)
             || is_peer_stanza_limit_error(error)
-            || is_dialback_authorization_error(error);
+            || is_dialback_refusal(error)
+            || domain_is_given_up(state.as_ref(), &target_domain, error).await;
         if !first_delivered {
             fail_envelope(&state, &first, error, permanent).await;
         }
@@ -87,6 +88,26 @@ pub async fn run_outbound_connection<H: S2sHost>(
         }
     }
     result
+}
+
+/// Whether so many attempts in a row found that the domain does not exist that
+/// its stanzas, this one and those still waiting, return to their senders.
+async fn domain_is_given_up<H: S2sHost>(state: &H, domain: &str, error: &anyhow::Error) -> bool {
+    let failures = state.s2s_peer_failures();
+    if !error.is::<crate::dns::NoSuchDomain>() {
+        if !is_local_failure(state, error) {
+            failures.exists(domain);
+        }
+        return false;
+    }
+    let missing = failures.missing(domain);
+    if missing.unreachable {
+        if let Err(error) = state.federated_peer_unreachable(domain).await {
+            tracing::warn!(peer_domain = %domain, ?error,
+                "failed to remove the room occupants of a server that no longer exists");
+        }
+    }
+    missing.give_up
 }
 
 pub async fn renew_first_envelope_lease<R: S2sOutboxDispatchRepository + Clone + 'static>(
@@ -246,6 +267,7 @@ pub async fn connect_and_multiplex_inner<H: S2sHost>(
         bidi: bidi_enabled,
         certificate: mut certificate_session,
     } = authenticate_transport(state, source_domain, target_domain, &disconnect).await?;
+    state.s2s_peer_failures().exists(target_domain);
     if bidi_enabled {
         // XEP-0288 lets the target send stanzas back on this connection, and
         // they reach the same remote-actor checks as an inbound connection's.

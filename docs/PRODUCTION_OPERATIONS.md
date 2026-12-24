@@ -800,9 +800,20 @@ candidate list. Northstar preserves SRV priority/weight ordering, races IPv6 and
 IPv4 addresses within the selected endpoint group with a 250 ms stagger, and
 caps both per-worker and process-wide connection attempts. Authenticated inbound
 streams have a five-minute idle-read deadline; negotiated XEP-0478 limits expose
-that deadline and the enforced serialized-stanza limit. A peer stream error is
+that deadline and the enforced serialized-stanza limit. Before a peer has
+authenticated, one of its XML elements may have 64 KiB at most. The features of
+an encrypted stream that offers Dialback announce 1 MiB nevertheless, because a
+peer that uses Dialback receives no other announcement. A peer stream error is
 consumed and logged even on a unidirectional outbound stream, while a stanza sent
 in the reverse direction without negotiated XEP-0288 terminates that stream.
+
+`MAX_S2S_CONNECTIONS` counts inbound and outbound federation connections and
+Dialback callbacks together. Inbound connections use at most three quarters of
+it, and those from one IPv4 address or one IPv6 /64 network at most one eighth,
+but at least four, so that outbound connections always find room. Further
+connections are closed at once and logged at debug level. An inbound connection
+that has not authenticated a domain ends after 60 seconds. A Dialback callback
+ends after 30 seconds; at most 64 run at a time, eight of them for one address.
 
 The PostgreSQL S2S outbox survives worker and process restart, preserves the
 head-of-line order for each remote domain, and retries expired claims. At first
@@ -822,7 +833,13 @@ connection to this server meanwhile, its oldest row is tried at once. Members of
 a room that belong to another server keep their place while no connection to that
 server exists. They lose it when a row for that domain failed nine times, about
 15 minutes with the defaults, and are told with status 333 when their server can
-be reached again.
+be reached again. Failures of this server itself, such as an exhausted
+`MAX_S2S_CONNECTIONS` or a shutdown, are repeated too but do not count.
+
+A domain that does not exist is not waited for. When DNS answers three attempts
+in a row with NXDOMAIN, for both SRV names and for the domain itself, its waiting
+stanzas return to their senders with `remote-server-not-found`. A time-out, a
+failing name server or a domain without records is not such an answer.
 
 ### DNSSEC and DANE
 

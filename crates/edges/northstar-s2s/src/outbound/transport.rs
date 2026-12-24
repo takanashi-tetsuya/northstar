@@ -30,7 +30,8 @@ pub async fn authenticate_transport<H: S2sHost>(
         "target domain is denied by federation policy"
     );
     let (mut secure, mut opening, mut features, mut input, peer_certificates, tls_generation) =
-        connect_secure_stream_from(state.as_ref(), source_domain, target_domain).await?;
+        connect_secure_stream_from(state.as_ref(), source_domain, target_domain, usize::MAX)
+            .await?;
     let mut peer_limits = advertised_stream_limits(&features).unwrap_or_default();
     let mut external = state.s2s_sasl_external_enabled() && sasl_external_advertised(&features);
     let bidi_enabled = request_bidi_if_advertised(&mut secure, &features).await?;
@@ -100,6 +101,7 @@ pub async fn authenticate_transport<H: S2sHost>(
         ));
     }
 
+    input.accept_stanzas();
     Ok(AuthenticatedTransport {
         stream: secure,
         input,
@@ -122,7 +124,7 @@ pub async fn connect_secure_endpoint_group<H: S2sHost>(
             let _global_permit =
                 tokio::time::timeout(CONNECT_TIMEOUT, state.acquire_s2s_connection_attempt())
                     .await
-                    .context("global S2S connection-attempt limiter timed out")?
+                    .context(LocalDeliveryFailure::ConnectionCapacity)?
                     .context("global S2S connection-attempt limiter closed")?;
             // Revalidate immediately before connect so resolver/cache changes
             // cannot bypass the DNS-rebinding and private-network boundary.
@@ -240,7 +242,7 @@ pub async fn connect_secure_endpoint<H: S2sHost>(
         .context("S2S TCP connection timed out")??;
     stream.set_nodelay(true)?;
     let mut stream = stream;
-    let mut input = S2sInputState::default();
+    let mut input = S2sInputState::before_authentication();
     let server_name = ServerName::try_from(endpoint.tls_server_name.clone())
         .context("invalid federation TLS SNI domain")?;
     let (secure, tls_generation) = if endpoint.direct_tls {

@@ -6,6 +6,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod admission;
 pub mod components;
 pub mod dns;
 pub mod host;
@@ -14,8 +15,11 @@ pub mod inbound_host;
 pub mod outbound;
 pub mod outbox;
 pub mod outbox_worker;
+pub mod peer_failures;
 pub mod resume;
 mod sm;
+#[cfg(test)]
+mod test_host;
 pub mod tls;
 pub mod util;
 

@@ -16,9 +16,11 @@ use northstar_federation_postgres::dispatch_repository::PostgresS2sOutboxDispatc
 use northstar_federation_postgres::outbox_repository::PostgresFederationOutboxRepository;
 use northstar_federation_postgres::sm_outbox_repository::PostgresSmOutboxRepository;
 use northstar_runtime::connection_actors::ConnectionActorRegistry;
+use northstar_s2s::admission::S2sAdmission;
 use northstar_s2s::dns::FederationDnsContext;
 use northstar_s2s::host::{ComponentHost, ComponentRuntimePolicy, InboundFederationRoute, S2sHost};
 use northstar_s2s::outbox::{OutboxBounce, S2sOutboxDispatchContext, S2sOutboxFailureEffects};
+use northstar_s2s::peer_failures::PeerFailures;
 use northstar_s2s::resume;
 use northstar_security::dane::DaneMode;
 use northstar_security::tls::TlsContext;
@@ -101,12 +103,12 @@ impl S2sHost for ServerNode {
         ServerNode::connection_actors(self)
     }
 
-    fn try_acquire_s2s_connection(&self) -> Result<OwnedSemaphorePermit, TryAcquireError> {
-        ServerNode::try_acquire_s2s_connection(self)
+    fn s2s_admission(&self) -> &S2sAdmission {
+        &self.federation.s2s_admission
     }
 
-    fn try_acquire_dialback_verification(&self) -> Result<OwnedSemaphorePermit, TryAcquireError> {
-        ServerNode::try_acquire_dialback_verification(self)
+    fn s2s_peer_failures(&self) -> &PeerFailures {
+        &self.federation.s2s_peer_failures
     }
 
     async fn acquire_s2s_connection_attempt(&self) -> Result<OwnedSemaphorePermit, AcquireError> {
@@ -333,22 +335,6 @@ impl ServerNode {
     /// Locally validating resolver dedicated to DANE policy construction.
     pub(crate) fn s2s_dnssec_resolver(&self) -> Option<&TokioResolver> {
         self.federation.s2s_dnssec_resolver.as_ref()
-    }
-
-    /// Admit one bounded authoritative dialback verification without exposing
-    /// or allowing replacement of the underlying global semaphore.
-    pub(crate) fn try_acquire_dialback_verification(
-        &self,
-    ) -> std::result::Result<OwnedSemaphorePermit, tokio::sync::TryAcquireError> {
-        Arc::clone(&self.federation.dialback_verifications).try_acquire_owned()
-    }
-
-    /// Admit one process-local federation connection while keeping the global
-    /// capacity semaphore replace-proof and unavailable to unrelated code.
-    pub(crate) fn try_acquire_s2s_connection(
-        &self,
-    ) -> std::result::Result<OwnedSemaphorePermit, tokio::sync::TryAcquireError> {
-        Arc::clone(&self.federation.s2s_connections).try_acquire_owned()
     }
 
     /// Wait for one bounded outbound federation dial attempt. Returning the

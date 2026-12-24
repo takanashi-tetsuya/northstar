@@ -26,6 +26,7 @@ use roxmltree::Document;
 use std::panic::AssertUnwindSafe;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
+use std::{net::IpAddr, time::Duration};
 use tokio::{
     io::{AsyncRead, AsyncWrite},
     net::{TcpListener, TcpStream},
@@ -61,7 +62,7 @@ use self::iq::{bare_account_iq_may_route_to_service_resource, is_xep0357_notific
 #[cfg(test)]
 use self::negotiation::{
     authenticated_verify_request, parse_bidi_request, valid_external_auth_shape,
-    valid_starttls_request, BidiRequest,
+    valid_starttls_request, within_negotiation_deadline, BidiRequest,
 };
 #[cfg(test)]
 use self::session::{initial_bidi_route_admissible, wait_for_federation_shutdown};

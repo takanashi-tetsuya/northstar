@@ -5,6 +5,9 @@ use northstar_xml_builder::XmlElement;
 
 use super::*;
 
+/// The time a connection has to authenticate a domain.
+const NEGOTIATION_DEADLINE: Duration = Duration::from_secs(60);
+
 pub fn hosted_s2s_domain(local_domain: &str, target: &str) -> bool {
     northstar_federation_core::classify_hosted_domain(local_domain, target)
         .is_some_and(northstar_federation_core::HostedDomain::accepts_s2s_stream_target)
@@ -108,12 +111,89 @@ pub async fn read_s2s_negotiation_frame<S: AsyncRead + AsyncWrite + Unpin + Send
     }
 }
 
+/// An inbound connection whose peer has authenticated a domain.
+struct NegotiatedInbound {
+    stream: tokio_rustls::server::TlsStream<TcpStream>,
+    input: S2sInputState,
+    authentication: InboundAuthentication,
+    target: String,
+    peer_certificates: Vec<tokio_rustls::rustls::pki_types::CertificateDer<'static>>,
+}
+
+/// Every step of a negotiation has its own deadline, but a peer that uses each
+/// of them up, or never authenticates, must not keep its place for long.
+pub async fn within_negotiation_deadline<T>(
+    negotiation: impl std::future::Future<Output = Result<T>>,
+) -> Result<T> {
+    tokio::time::timeout(NEGOTIATION_DEADLINE, negotiation)
+        .await
+        .context("inbound S2S connection did not authenticate a domain in time")?
+}
+
+async fn drive_negotiated<H: S2sHost>(
+    negotiated: Option<NegotiatedInbound>,
+    state: Arc<H>,
+    tls_generation: u64,
+) -> Result<()> {
+    let Some(mut negotiated) = negotiated else {
+        return Ok(());
+    };
+    negotiated.input.accept_stanzas();
+    drive_authenticated_inbound(
+        negotiated.stream,
+        state,
+        negotiated.authentication.domain,
+        negotiated.target,
+        negotiated.authentication.bidi_enabled,
+        negotiated.authentication.peer_limits,
+        negotiated.input,
+        negotiated.authentication.via_external,
+        negotiated.peer_certificates,
+        tls_generation,
+    )
+    .await
+}
+
 pub async fn inbound_xmpps_connection<H: S2sHost>(
     stream: TcpStream,
+    client: IpAddr,
     state: Arc<H>,
     acceptor: TlsAcceptor,
     tls_generation: u64,
 ) -> Result<()> {
+    let negotiated = within_negotiation_deadline(negotiate_direct_tls(
+        stream,
+        client,
+        Arc::clone(&state),
+        acceptor,
+    ))
+    .await?;
+    drive_negotiated(negotiated, state, tls_generation).await
+}
+
+pub async fn inbound_connection<H: S2sHost>(
+    stream: TcpStream,
+    client: IpAddr,
+    state: Arc<H>,
+    acceptor: TlsAcceptor,
+    tls_generation: u64,
+) -> Result<()> {
+    let negotiated = within_negotiation_deadline(negotiate_starttls(
+        stream,
+        client,
+        Arc::clone(&state),
+        acceptor,
+    ))
+    .await?;
+    drive_negotiated(negotiated, state, tls_generation).await
+}
+
+async fn negotiate_direct_tls<H: S2sHost>(
+    stream: TcpStream,
+    client: IpAddr,
+    state: Arc<H>,
+    acceptor: TlsAcceptor,
+) -> Result<Option<NegotiatedInbound>> {
     stream.set_nodelay(true)?;
     let mut secure = tokio::time::timeout(IO_TIMEOUT, acceptor.accept(stream))
         .await
@@ -134,11 +214,11 @@ pub async fn inbound_xmpps_connection<H: S2sHost>(
         .map(|certificates| certificates.to_vec())
         .unwrap_or_default();
 
-    let mut input = S2sInputState::default();
+    let mut input = S2sInputState::before_authentication();
 
     let Some(opening) = read_s2s_opening(&mut secure, state.local_domain(), &mut input).await?
     else {
-        return Ok(());
+        return Ok(None);
     };
     let asserted_domain = opening.from;
     let target = opening.to;
@@ -184,6 +264,7 @@ pub async fn inbound_xmpps_connection<H: S2sHost>(
     .await?;
     let Some(authentication) = authenticate_secure_inbound(
         &mut secure,
+        client,
         Arc::clone(&state),
         asserted_domain.clone(),
         target.clone(),
@@ -193,35 +274,29 @@ pub async fn inbound_xmpps_connection<H: S2sHost>(
     )
     .await?
     else {
-        return Ok(());
+        return Ok(None);
     };
     tracing::info!(peer_domain = %asserted_domain, "S2S inbound XMPPS federation authenticated");
-    drive_authenticated_inbound(
-        secure,
-        state,
-        authentication.domain,
-        target,
-        authentication.bidi_enabled,
-        authentication.peer_limits,
+    Ok(Some(NegotiatedInbound {
+        stream: secure,
         input,
-        authentication.via_external,
+        authentication,
+        target,
         peer_certificates,
-        tls_generation,
-    )
-    .await
+    }))
 }
 
-pub async fn inbound_connection<H: S2sHost>(
+async fn negotiate_starttls<H: S2sHost>(
     mut stream: TcpStream,
+    client: IpAddr,
     state: Arc<H>,
     acceptor: TlsAcceptor,
-    tls_generation: u64,
-) -> Result<()> {
+) -> Result<Option<NegotiatedInbound>> {
     stream.set_nodelay(true)?;
-    let mut input = S2sInputState::default();
+    let mut input = S2sInputState::before_authentication();
     let Some(opening) = read_s2s_opening(&mut stream, state.local_domain(), &mut input).await?
     else {
-        return Ok(());
+        return Ok(None);
     };
     let claimed_domain = opening.from;
     let target = opening.to;
@@ -286,7 +361,7 @@ pub async fn inbound_connection<H: S2sHost>(
     input.reset_entity();
     let Some(opening) = read_s2s_opening(&mut secure, state.local_domain(), &mut input).await?
     else {
-        return Ok(());
+        return Ok(None);
     };
     let asserted_domain = opening.from;
     let target = opening.to;
@@ -322,6 +397,7 @@ pub async fn inbound_connection<H: S2sHost>(
     .await?;
     let Some(authentication) = authenticate_secure_inbound(
         &mut secure,
+        client,
         Arc::clone(&state),
         asserted_domain.clone(),
         target.clone(),
@@ -331,22 +407,15 @@ pub async fn inbound_connection<H: S2sHost>(
     )
     .await?
     else {
-        return Ok(());
+        return Ok(None);
     };
-
-    drive_authenticated_inbound(
-        secure,
-        state,
-        authentication.domain,
-        target,
-        authentication.bidi_enabled,
-        authentication.peer_limits,
+    Ok(Some(NegotiatedInbound {
+        stream: secure,
         input,
-        authentication.via_external,
+        authentication,
+        target,
         peer_certificates,
-        tls_generation,
-    )
-    .await
+    }))
 }
 
 pub struct InboundAuthentication {
@@ -359,6 +428,7 @@ pub struct InboundAuthentication {
 #[allow(clippy::too_many_arguments)]
 pub async fn authenticate_secure_inbound<H: S2sHost>(
     secure: &mut tokio_rustls::server::TlsStream<TcpStream>,
+    client: IpAddr,
     state: Arc<H>,
     asserted_domain: String,
     target: String,
@@ -548,6 +618,7 @@ pub async fn authenticate_secure_inbound<H: S2sHost>(
             }
             let verification = verify_remote_owned(
                 Arc::clone(&state),
+                client,
                 asserted_domain.clone(),
                 target.clone(),
                 receiving_stream_id.clone(),
@@ -593,7 +664,11 @@ pub async fn authenticate_secure_inbound<H: S2sHost>(
                     );
                     write_xml(
                         secure,
-                        &result_error(&target, &asserted_domain, "remote-server-not-found"),
+                        &result_error(
+                            &target,
+                            &asserted_domain,
+                            verification_error_condition(&error),
+                        ),
                     )
                     .await?;
                     Ok(None)
@@ -676,6 +751,7 @@ pub fn answer_authenticated_verify<H: S2sHost>(
 
 pub async fn verify_remote_owned<H: S2sHost>(
     state: Arc<H>,
+    client: IpAddr,
     originating_domain: String,
     receiving_domain: String,
     stream_id: String,
@@ -683,6 +759,7 @@ pub async fn verify_remote_owned<H: S2sHost>(
 ) -> Result<DialbackOutcome> {
     verify_remote(
         state,
+        client,
         &originating_domain,
         &receiving_domain,
         &stream_id,

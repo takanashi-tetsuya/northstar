@@ -48,7 +48,9 @@ impl FederationDnsContext<'_> {
 
 const HOST_META_CONNECT_TIMEOUT: Duration = Duration::from_secs(8);
 const HOST_META_IO_TIMEOUT: Duration = Duration::from_secs(12);
-const HOST_META_DISCOVERY_TIMEOUT: Duration = Duration::from_secs(45);
+/// Leaves a dialback verification, which has 30 seconds in total, time to fall
+/// back to DNS when the web server of a domain does not answer.
+const HOST_META_DISCOVERY_TIMEOUT: Duration = Duration::from_secs(15);
 const HOST_META_MAX_RESPONSE_BYTES: usize = HOST_META_MAX_HEADER_BYTES + HOST_META_MAX_BODY_BYTES;
 const HOST_META_MAX_REDIRECTS: usize = 3;
 const HOST_META_MAX_HTTPS_ADDRESSES: usize = 16;
@@ -58,6 +60,13 @@ const DNS_MAX_SRV_RECORDS: usize = 128;
 const DNS_MAX_IPS_PER_SRV_TARGET: usize = 32;
 const DNS_MAX_ENDPOINTS: usize = 256;
 const DNS_LOOKUP_TIMEOUT: Duration = Duration::from_secs(8);
+
+/// DNS says with authority that the domain does not exist: neither its SRV
+/// names nor its own name. A time-out, a server failure or a name without
+/// records is not that answer.
+#[derive(Debug, thiserror::Error)]
+#[error("the federation domain does not exist in DNS")]
+pub struct NoSuchDomain;
 
 #[derive(Clone, Debug)]
 struct CachedHostMeta {
@@ -227,6 +236,7 @@ async fn resolve_dns_endpoints(
         lookup_srv(dns.resolver, &dns_domain, "_xmpp-server")
     );
     let srv_lookup_failed = direct_result.is_err() || starttls_result.is_err();
+    let srv_names_missing = matches!((&direct_result, &starttls_result), (Ok(None), Ok(None)));
     if let Err(error) = &direct_result {
         tracing::debug!(%domain, ?error, "Direct-TLS federation SRV lookup failed");
     }
@@ -236,8 +246,8 @@ async fn resolve_dns_endpoints(
     if direct_result.is_err() && starttls_result.is_err() {
         anyhow::bail!("both federation SRV connection-method lookups failed");
     }
-    let direct_records = direct_result.unwrap_or_default();
-    let starttls_records = starttls_result.unwrap_or_default();
+    let direct_records = direct_result.ok().flatten().unwrap_or_default();
+    let starttls_records = starttls_result.ok().flatten().unwrap_or_default();
     let srv_was_published = !direct_records.is_empty() || !starttls_records.is_empty();
 
     // XEP-0368 permits an implementation to prefer one transport.  Northstar
@@ -295,13 +305,22 @@ async fn resolve_dns_endpoints(
         );
     }
     if dns.dane_required {
+        if srv_names_missing && name_does_not_exist(dns.resolver, &dns_domain).await {
+            return Err(NoSuchDomain.into());
+        }
         anyhow::bail!("DANE is required but no XMPP SRV relationship was published");
     }
 
     let lookup = tokio::time::timeout(DNS_LOOKUP_TIMEOUT, dns.resolver.lookup_ip(&dns_domain))
         .await
-        .context("federation address lookup timed out")?
-        .context("federation address lookup failed")?;
+        .context("federation address lookup timed out")?;
+    let lookup = match lookup {
+        Ok(lookup) => lookup,
+        Err(_) if srv_names_missing && name_does_not_exist(dns.resolver, &dns_domain).await => {
+            return Err(NoSuchDomain.into());
+        }
+        Err(error) => return Err(error).context("federation address lookup failed"),
+    };
     let addresses = interleave_ip_families(lookup.iter())
         .into_iter()
         .take(DNS_MAX_ENDPOINTS)
@@ -498,23 +517,25 @@ async fn resolve_srv_records(
     Ok(addresses)
 }
 
+/// The records of one SRV name, or `None` if that name does not exist.
 async fn lookup_srv(
     resolver: &TokioResolver,
     domain: &str,
     service: &str,
-) -> Result<Vec<SrvRecord>> {
+) -> Result<Option<Vec<SrvRecord>>> {
     let name = format!("{service}._tcp.{}.", domain.trim_end_matches('.'));
     let lookup = match tokio::time::timeout(DNS_LOOKUP_TIMEOUT, resolver.srv_lookup(name.clone()))
         .await
         .with_context(|| format!("DNS SRV lookup timed out for {name}"))?
     {
         Ok(lookup) => lookup,
-        Err(error) if no_records(&error) => return Ok(Vec::new()),
+        Err(error) if name_missing(&error) => return Ok(None),
+        Err(error) if no_records(&error) => return Ok(Some(Vec::new())),
         Err(error) => {
             return Err(error).with_context(|| format!("DNS SRV lookup failed for {name}"));
         }
     };
-    Ok(lookup
+    let records = lookup
         .answers()
         .iter()
         .take(DNS_MAX_SRV_RECORDS)
@@ -531,7 +552,26 @@ async fn lookup_srv(
             }),
             _ => None,
         })
-        .collect())
+        .collect();
+    Ok(Some(records))
+}
+
+/// Asks for the fully qualified name, so that the answer cannot be about a
+/// name that the resolver completed from its search list.
+async fn name_does_not_exist(resolver: &TokioResolver, domain: &str) -> bool {
+    let name = format!("{}.", domain.trim_end_matches('.'));
+    matches!(
+        tokio::time::timeout(DNS_LOOKUP_TIMEOUT, resolver.lookup_ip(name)).await,
+        Ok(Err(error)) if name_missing(&error)
+    )
+}
+
+fn name_missing(error: &NetError) -> bool {
+    matches!(
+        error,
+        NetError::Dns(DnsError::NoRecordsFound(no_records))
+            if no_records.response_code == ResponseCode::NXDomain
+    )
 }
 
 fn no_records(error: &NetError) -> bool {
@@ -547,3 +587,6 @@ fn no_records(error: &NetError) -> bool {
 pub fn validate_endpoint(dns: FederationDnsContext<'_>, address: SocketAddr) -> Result<()> {
     validate_address_policy(dns.private_addresses_allowed, address)
 }
+
+#[cfg(test)]
+mod tests;

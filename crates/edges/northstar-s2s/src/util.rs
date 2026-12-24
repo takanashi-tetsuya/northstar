@@ -5,7 +5,7 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use northstar_federation_core::wire::stream_error_element;
-use northstar_federation_core::{IO_TIMEOUT, MAX_S2S_STANZA_BYTES};
+use northstar_federation_core::{IO_TIMEOUT, MAX_S2S_NEGOTIATION_BYTES, MAX_S2S_STANZA_BYTES};
 
 // A peer can write at the advertised boundary while TLS or socket readiness
 // needs another scheduler turn. Do not extend the activity clock; only allow
@@ -19,14 +19,48 @@ const S2S_IDLE_READ_GRACE: Duration = Duration::from_secs(1);
 /// after the first frame has been drained and have it mistaken for the start
 /// of a new entity. The same state also preserves coalesced frames which were
 /// read together with stream features or an authentication response.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct S2sInputState {
     buffer: String,
     pending_utf8: Vec<u8>,
     framer: XmlEntityFramer,
+    max_frame_bytes: usize,
+}
+
+impl Default for S2sInputState {
+    fn default() -> Self {
+        Self {
+            buffer: String::new(),
+            pending_utf8: Vec::new(),
+            framer: XmlEntityFramer::default(),
+            max_frame_bytes: MAX_S2S_STANZA_BYTES,
+        }
+    }
 }
 
 impl S2sInputState {
+    /// The input of a stream whose peer has not authenticated yet, limited to
+    /// small frames until [`Self::accept_stanzas`].
+    pub fn before_authentication() -> Self {
+        Self {
+            max_frame_bytes: MAX_S2S_NEGOTIATION_BYTES,
+            ..Self::default()
+        }
+    }
+
+    /// The peer has authenticated: accept stanzas of the full size.
+    pub fn accept_stanzas(&mut self) {
+        self.max_frame_bytes = MAX_S2S_STANZA_BYTES;
+    }
+
+    fn append(&mut self, bytes: &[u8]) -> Result<()> {
+        append_s2s_input(&mut self.buffer, &mut self.pending_utf8, bytes)?;
+        if self.buffer.len() + self.pending_utf8.len() > self.max_frame_bytes {
+            return Err(S2sReadError::FrameTooLarge.into());
+        }
+        Ok(())
+    }
+
     /// Start a genuinely new XML entity after TLS or successful legacy SASL.
     /// Bytes from the previous negotiation entity cannot be reinterpreted in
     /// the new security context.
@@ -92,7 +126,7 @@ async fn read_frame_until_deadline<S: AsyncRead + Unpin>(
         if count == 0 {
             return Err(S2sReadError::Ended.into());
         }
-        append_s2s_input(&mut input.buffer, &mut input.pending_utf8, &bytes[..count])?;
+        input.append(&bytes[..count])?;
     }
 }
 
@@ -109,7 +143,7 @@ pub async fn read_entity_frame<S: AsyncRead + Unpin>(
         if count == 0 {
             return Err(S2sReadError::Ended.into());
         }
-        append_s2s_input(&mut input.buffer, &mut input.pending_utf8, &bytes[..count])?;
+        input.append(&bytes[..count])?;
     }
 }
 
@@ -154,7 +188,7 @@ pub async fn read_frame_until_idle_deadline<S: AsyncRead + Unpin>(
             return Err(S2sReadError::Ended.into());
         }
         *idle_deadline = tokio::time::Instant::now() + idle_timeout;
-        append_s2s_input(&mut input.buffer, &mut input.pending_utf8, &bytes[..count])?;
+        input.append(&bytes[..count])?;
     }
 }
 
@@ -173,9 +207,6 @@ fn append_s2s_input(buffer: &mut String, pending_utf8: &mut Vec<u8>, bytes: &[u8
             pending_utf8.drain(..valid);
         }
         Err(_) => return Err(S2sReadError::InvalidUtf8.into()),
-    }
-    if buffer.len() + pending_utf8.len() > MAX_S2S_STANZA_BYTES {
-        return Err(S2sReadError::FrameTooLarge.into());
     }
     Ok(())
 }
@@ -297,6 +328,30 @@ mod stream_open_tests {
             s2s_read_stream_error_condition(&anyhow::Error::new(S2sReadError::Ended)),
             None
         );
+    }
+
+    #[test]
+    fn an_authenticated_peer_may_send_larger_frames() {
+        let part = vec![b'a'; 32 * 1024];
+        let mut input = S2sInputState::before_authentication();
+        input.append(&part).unwrap();
+        input.append(&part).unwrap();
+        let error = input.append(b"a").unwrap_err();
+        assert_eq!(
+            s2s_read_stream_error_condition(&error),
+            Some("policy-violation")
+        );
+
+        input.reset_entity();
+        input.append(&part).unwrap();
+        input.append(&part).unwrap();
+        assert!(input.append(b"a").is_err(), "a new entity keeps the limit");
+
+        input.accept_stanzas();
+        for _ in 0..29 {
+            input.append(&part).unwrap();
+        }
+        assert!(input.append(&part).is_err());
     }
 
     #[tokio::test]

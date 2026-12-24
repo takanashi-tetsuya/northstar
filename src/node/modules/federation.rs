@@ -33,11 +33,8 @@ pub(in crate::node) struct FederationModule {
     /// XEP-0487 host-meta documents and negative entries, owned by this node.
     pub(in crate::node) host_meta_cache: northstar_s2s::dns::HostMetaCache,
     pub(in crate::node) dialback_secret: Zeroizing<Vec<u8>>,
-    pub(in crate::node) dialback_verifications: Arc<Semaphore>,
-    /// The unauthenticated OMEMO source completion capability is bounded
-    /// independently from the general API and database pool. Keys are trusted-
-    /// proxy-resolved IP addresses and expire from the one-minute window.
-    pub(in crate::node) s2s_connections: Arc<Semaphore>,
+    pub(in crate::node) s2s_admission: northstar_s2s::admission::S2sAdmission,
+    pub(in crate::node) s2s_peer_failures: northstar_s2s::peer_failures::PeerFailures,
     pub(in crate::node) s2s_connection_attempts: Arc<Semaphore>,
     pub(in crate::node) component_connections: Arc<Semaphore>,
     /// Linearization gate for the federation kill switch. Application
@@ -144,8 +141,8 @@ impl FederationModule {
             s2s_dnssec_resolver: resolvers.dnssec,
             host_meta_cache: northstar_s2s::dns::HostMetaCache::default(),
             dialback_secret,
-            dialback_verifications: Arc::new(Semaphore::new(64)),
-            s2s_connections: Arc::new(Semaphore::new(config.max_s2s_connections)),
+            s2s_admission: northstar_s2s::admission::S2sAdmission::new(config.max_s2s_connections),
+            s2s_peer_failures: northstar_s2s::peer_failures::PeerFailures::default(),
             s2s_connection_attempts: Arc::new(Semaphore::new(config.max_s2s_connections)),
             component_connections: Arc::new(Semaphore::new(config.max_component_connections)),
             federation_write_policy: Arc::new(FederationWritePolicy::new(island_mode)),

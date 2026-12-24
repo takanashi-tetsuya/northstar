@@ -270,12 +270,25 @@ pub fn mam_first_index(
     }
 }
 
-/// Turn the extra fetched row into the RSM completion flag and restore wire
-/// order for backward pages. The SQL adapters still choose rows in one snapshot.
-pub fn finish_mam_page<T>(mut rows: Vec<T>, max: i64, descending: bool) -> (Vec<T>, bool) {
+/// A page ends before the row that would take its stored stanzas past this
+/// many bytes, but has one row at least. The client asks for the rest with the
+/// next page. The rows of a page do not wait for the acknowledgements of the
+/// client (XEP-0198), so they must fit beside what it already owes.
+pub const MAM_PAGE_BYTES: i64 = 1024 * 1024;
+
+/// Turn the extra row into the RSM completion flag and restore wire order for
+/// backward pages. `selected` counts the rows the query found, up to one more
+/// than `max`; `rows` lacks those that [`MAM_PAGE_BYTES`] cut off. The SQL
+/// adapters still choose rows in one snapshot.
+pub fn finish_mam_page<T>(
+    mut rows: Vec<T>,
+    selected: i64,
+    max: i64,
+    descending: bool,
+) -> (Vec<T>, bool) {
     let limit = usize::try_from(max.max(0)).unwrap_or(usize::MAX);
-    let complete = rows.len() <= limit;
     rows.truncate(limit);
+    let complete = i64::try_from(rows.len()).is_ok_and(|returned| returned >= selected);
     if descending {
         rows.reverse();
     }
@@ -893,11 +906,23 @@ mod tests {
 
     #[test]
     fn page_completion_and_wire_order_share_one_policy() {
-        assert_eq!(finish_mam_page(vec![3, 2, 1], 2, true), (vec![2, 3], false));
-        assert_eq!(finish_mam_page(vec![1, 2], 2, false), (vec![1, 2], true));
         assert_eq!(
-            finish_mam_page(vec![1], 0, false),
+            finish_mam_page(vec![3, 2, 1], 3, 2, true),
+            (vec![2, 3], false)
+        );
+        assert_eq!(finish_mam_page(vec![1, 2], 2, 2, false), (vec![1, 2], true));
+        assert_eq!(
+            finish_mam_page(vec![1], 1, 0, false),
             (Vec::<i32>::new(), false)
+        );
+        assert_eq!(
+            finish_mam_page(Vec::<i32>::new(), 0, 2, false),
+            (Vec::new(), true)
+        );
+        assert_eq!(
+            finish_mam_page(vec![3, 2], 3, 5, true),
+            (vec![2, 3], false),
+            "the byte limit cut one row off"
         );
     }
 

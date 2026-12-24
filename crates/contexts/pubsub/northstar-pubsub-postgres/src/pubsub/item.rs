@@ -245,6 +245,33 @@ pub async fn get_items(
     get_items_with_executor(pool, node_id, item_ids, limit).await
 }
 
+/// The IDs of the selected items with the size of their XML, which PostgreSQL
+/// knows without reading it.
+pub(super) async fn item_sizes_with_executor<'e>(
+    executor: impl sqlx::Executor<'e, Database = Postgres>,
+    node_id: Uuid,
+    item_ids: &[String],
+    limit: i64,
+) -> Result<Vec<(String, usize)>> {
+    let rows = sqlx::query(
+        "SELECT item_id, octet_length(xml_payload) AS xml_bytes FROM pubsub_items
+          WHERE node_id = $1 AND (cardinality($2::TEXT[]) = 0 OR item_id = ANY($2))
+          ORDER BY created_at DESC, id DESC LIMIT $3",
+    )
+    .bind(node_id)
+    .bind(item_ids)
+    .bind(limit.clamp(1, 1_000))
+    .fetch_all(executor)
+    .await?;
+    Ok(rows
+        .iter()
+        .map(|row| {
+            let bytes: i32 = row.get("xml_bytes");
+            (row.get("item_id"), usize::try_from(bytes).unwrap_or(0))
+        })
+        .collect())
+}
+
 pub(super) async fn get_items_with_executor<'e>(
     executor: impl sqlx::Executor<'e, Database = Postgres>,
     node_id: Uuid,

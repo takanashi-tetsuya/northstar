@@ -404,6 +404,8 @@ where
             session.is_authenticated(),
             transport_clock::Instant::now(),
         );
+        let sm_window_open = session.sm_window_open();
+        peer_idle.synchronize_sm_window(sm_window_open, transport_clock::Instant::now());
         let resource_bind_deadline = session.resource_bind_deadline();
         let idle_deadline = peer_idle.close_at(session.registration_deadline());
         let probe_at = peer_idle.probe_at();
@@ -623,8 +625,9 @@ where
                     session.start_post_action_tasks();
                 }
             }
-            outgoing = rx.recv(), if session.sm_window_open() => {
-                let Some(outgoing) = outgoing else { return Ok(DriveOutcome::Done); };
+            outgoing = rx.recv(), if sm_window_open => {
+                let Some(mut outgoing) = outgoing else { return Ok(DriveOutcome::Done); };
+                outgoing.leave_queue();
                 let outgoing = session.csi_filter_outbound(outgoing);
                 if let Some(outgoing) = outgoing {
                     if !tcp_record_and_send_item(

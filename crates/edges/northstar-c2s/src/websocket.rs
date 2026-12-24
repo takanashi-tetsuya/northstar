@@ -245,6 +245,8 @@ pub async fn websocket_connection<H: C2sHost>(
             session.is_authenticated(),
             transport_clock::Instant::now(),
         );
+        let sm_window_open = session.sm_window_open();
+        peer_idle.synchronize_sm_window(sm_window_open, transport_clock::Instant::now());
         let resource_bind_deadline = session.resource_bind_deadline();
         let idle_deadline = peer_idle.close_at(session.registration_deadline());
         let probe_at = peer_idle.probe_at();
@@ -506,8 +508,9 @@ pub async fn websocket_connection<H: C2sHost>(
                     _ => {}
                 }
             }
-            outgoing = rx.recv(), if session.sm_window_open() => {
-                let Some(outgoing) = outgoing else { break; };
+            outgoing = rx.recv(), if sm_window_open => {
+                let Some(mut outgoing) = outgoing else { break; };
+                outgoing.leave_queue();
                 let outgoing = session.csi_filter_outbound(outgoing);
                 if let Some(outgoing) = outgoing {
                     let opening = !session.is_stream_open();

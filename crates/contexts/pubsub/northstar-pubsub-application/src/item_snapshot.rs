@@ -1,5 +1,6 @@
 //! Authorized service item and subscription-options snapshots.
 
+use crate::{PubSubListPage, PubSubListPageQuery};
 use anyhow::Result;
 use northstar_pubsub_core::{CollectionVisibleItem, PubSubItem, PubSubSubscription};
 use northstar_xep_0060::PubSubError;
@@ -20,6 +21,9 @@ pub struct PubSubLeafItemSelection<'a> {
     /// An empty slice selects items by recency. An explicit ID list can also be capped.
     pub item_ids: &'a [String],
     pub max_items: Option<i64>,
+    /// The part of the list the client asked for (XEP-0059).
+    pub page: Option<PubSubListPageQuery<'a>>,
+    pub max_xml_bytes: i64,
 }
 
 #[derive(Clone, Copy)]
@@ -38,10 +42,10 @@ pub enum PubSubItemRead {
     NonPersistent,
     BadRequest,
     CollectionRsmUnsupported,
-    Leaf {
-        max_items: i32,
-        items: Vec<PubSubItem>,
-    },
+    /// A requested item or the cursor of the requested page does not exist.
+    MissingItem,
+    /// The page can be shorter than requested, because of `max_xml_bytes`.
+    Leaf(PubSubListPage<PubSubItem>),
     Collection {
         items: Vec<CollectionVisibleItem>,
     },

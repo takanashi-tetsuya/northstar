@@ -9,7 +9,7 @@ use northstar_delivery_core::bosh_ownership::{
     response::{Knowledge, ResponseKind},
     OperationKind, Terminal,
 };
-use northstar_stream::outbound::OutboundItem;
+use northstar_stream::outbound::{OutboundItem, OutboundSender};
 use northstar_stream::transport_clock::Instant;
 use northstar_stream::transport_entropy::TransportEntropy;
 use sha1::{Digest, Sha1};
@@ -653,4 +653,20 @@ async fn http_names_only_an_admitted_origin_and_refuses_the_others() {
     );
     assert_eq!(admitted.headers()[header::VARY], "Origin");
     assert_eq!(host.manager.inner.sessions.len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn output_that_waits_for_a_request_makes_room_in_the_queue() {
+    let mut h = Harness::new(1);
+    h.actor.max_output_bytes = 64 * 1024 * 1024;
+    let sender = OutboundSender::new(h.outbound.clone());
+    let large = format!("<message>{}</message>", "x".repeat(1024 * 1024));
+    let mut queued = 0;
+    while sender.try_send(large.clone()).is_ok() {
+        queued += 1;
+    }
+    assert!(queued < h.actor.max_output_stanzas);
+    assert!(h.pump());
+    assert_eq!(h.actor.output.len(), queued);
+    sender.try_send(large).unwrap();
 }

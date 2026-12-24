@@ -31,6 +31,10 @@ const XMPP_WRITE_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long a client may leave an XEP-0198 `<r/>` unanswered without sending anything else. Its connection is then
 /// dead: the stream closes resumable, so stored messages reach another device or a push service instead of waiting.
 const SM_ACK_TIMEOUT: Duration = Duration::from_secs(60);
+/// How long queued stanzas may wait in memory because the client owes too many XEP-0198 acknowledgements, whatever else
+/// it sends: as long as a client may be silent by default. A slow mobile network needs less for the half of the
+/// unacknowledged queue that is on the way then.
+const SM_WINDOW_TIMEOUT: Duration = TransportLimits::DEFAULT.authenticated_idle;
 /// Pause of a client listener after `accept` ran out of descriptors, buffers or memory.
 const CLIENT_ACCEPT_RESOURCE_BACKOFF: Duration = Duration::from_secs(1);
 const WEBSOCKET_TERMINAL_WRITE_TIMEOUT: Duration = Duration::from_secs(2);
@@ -50,6 +54,8 @@ struct PeerIdleTracker {
     deadline: Instant,
     last_traffic: Instant,
     probed: bool,
+    /// Since when queued stanzas wait because the client owes too many acknowledgements (XEP-0198).
+    window_closed_at: Option<Instant>,
 }
 
 impl PeerIdleTracker {
@@ -60,6 +66,7 @@ impl PeerIdleTracker {
             deadline: now + limits.idle_timeout(authenticated),
             last_traffic: now,
             probed: false,
+            window_closed_at: None,
         }
     }
 
@@ -87,10 +94,24 @@ impl PeerIdleTracker {
         self.probed = true;
     }
 
+    fn synchronize_sm_window(&mut self, open: bool, now: Instant) {
+        if open {
+            self.window_closed_at = None;
+        } else {
+            self.window_closed_at.get_or_insert(now);
+        }
+    }
+
     /// When an `<r/>` that is still unanswered proves the connection dead. Any byte from the client counts as life,
-    /// because its `<a/>` can stand behind a large upload or a slow download.
+    /// because its `<a/>` can stand behind a large upload or a slow download. But neither other traffic nor an `<a/>`
+    /// that covers too little moves the end of a window that stays closed.
     fn ack_overdue_at(&self, requested_at: Option<Instant>) -> Option<Instant> {
-        requested_at.map(|requested| requested.max(self.last_traffic) + SM_ACK_TIMEOUT)
+        let unanswered =
+            requested_at.map(|requested| requested.max(self.last_traffic) + SM_ACK_TIMEOUT);
+        let stalled = self
+            .window_closed_at
+            .map(|closed| closed + SM_WINDOW_TIMEOUT);
+        unanswered.into_iter().chain(stalled).min()
     }
 
     /// When the silence of the client ends the stream. Somebody who fills in

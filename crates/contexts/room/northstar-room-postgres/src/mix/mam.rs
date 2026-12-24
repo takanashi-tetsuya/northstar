@@ -160,8 +160,18 @@ pub(crate) async fn mix_mam_page_tx(
 
     let max = query.max.clamp(0, MAX_MAM_PAGE_SIZE);
     let window = resolved.plan.page_window(resolved.page, max);
+    let order = if window.descending {
+        "created_at DESC, id DESC"
+    } else {
+        "created_at ASC, id ASC"
+    };
+    // The page ends at its byte limit inside PostgreSQL, which knows the size
+    // of a stored payload without reading it.
     let mut page_builder = QueryBuilder::<Postgres>::new(
-        "SELECT authoritative_id AS id, item_id, payload, created_at FROM mix_events",
+        "SELECT * FROM (SELECT selected.*, COUNT(*) OVER () AS selected_rows, \
+         ROW_NUMBER() OVER page_order AS page_row, \
+         SUM(octet_length(selected.payload)::BIGINT) OVER page_order AS page_bytes FROM (\
+         SELECT authoritative_id AS id, item_id, payload, created_at FROM mix_events",
     );
     push_mix_mam_scope(
         &mut page_builder,
@@ -180,7 +190,15 @@ pub(crate) async fn mix_mam_page_tx(
     if let Some(index) = window.offset {
         page_builder.push(" OFFSET ").push_bind(index);
     }
+    page_builder
+        .push(") AS selected WINDOW page_order AS (ORDER BY ")
+        .push(order)
+        .push(" ROWS UNBOUNDED PRECEDING)) AS bounded WHERE page_row = 1 OR page_bytes <= ")
+        .push_bind(northstar_archive_core::MAM_PAGE_BYTES)
+        .push(" ORDER BY ")
+        .push(order);
     let rows = page_builder.build().fetch_all(&mut **transaction).await?;
+    let selected = rows.first().map_or(0, |row| row.get("selected_rows"));
     let (events, complete) = finish_mam_page(
         rows.iter()
             .map(|row| MixEvent {
@@ -190,6 +208,7 @@ pub(crate) async fn mix_mam_page_tx(
                 created_at: row.get("created_at"),
             })
             .collect(),
+        selected,
         max,
         window.descending,
     );

@@ -8,7 +8,7 @@
 //! presence, errors, Carbons, group chat, MIX and messages that must not be
 //! stored) has no such copy and is queued at once.
 
-use super::OutboundItem;
+use super::{bounded_queue::BoundedQueue, OutboundItem};
 use northstar_delivery_core::OutboundQueueError;
 use std::{
     collections::{HashSet, VecDeque},
@@ -26,7 +26,7 @@ use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 /// The same bytes as the stanzas deferred for an inactive client (XEP-0352).
-/// The number is bounded by the capacity of the transport queue.
+/// The number is bounded by the item capacity of the transport queue.
 const MAX_WAITING_BYTES: usize = 2 * 1024 * 1024;
 
 /// How long live messages wait behind one replay at most. A replay that takes
@@ -36,7 +36,7 @@ const LIMIT: Duration = Duration::from_secs(5);
 type Offered = Result<(), OutboundQueueError<OutboundItem>>;
 
 pub(super) struct LiveLine {
-    queue: mpsc::Sender<OutboundItem>,
+    queue: BoundedQueue,
     backpressure_disconnect: CancellationToken,
     waiting: Mutex<Waiting>,
 }
@@ -54,25 +54,30 @@ struct Waiting {
 }
 
 impl Waiting {
-    fn pop(&mut self) -> Option<OutboundItem> {
-        while let Some(item) = self.items.pop_front() {
-            self.bytes -= item.stanza.len();
+    /// The size of the message that [`Self::pop`] takes next.
+    fn next_bytes(&mut self) -> Option<usize> {
+        while let Some(item) = self.items.front() {
+            let bytes = item.stanza.len();
             if !item
                 .c2s_delivery()
                 .is_some_and(|delivery| self.replayed.contains(&delivery.message_id))
             {
-                return Some(item);
+                return Some(bytes);
             }
+            self.items.pop_front();
+            self.bytes -= bytes;
         }
         None
+    }
+
+    fn pop(&mut self) -> Option<OutboundItem> {
+        self.bytes -= self.next_bytes()?;
+        self.items.pop_front()
     }
 }
 
 impl LiveLine {
-    pub(super) fn new(
-        queue: mpsc::Sender<OutboundItem>,
-        backpressure_disconnect: CancellationToken,
-    ) -> Self {
+    pub(super) fn new(queue: BoundedQueue, backpressure_disconnect: CancellationToken) -> Self {
         Self {
             queue,
             backpressure_disconnect,
@@ -109,7 +114,7 @@ impl LiveLine {
             drop(waiting);
             return send(item);
         }
-        while waiting.items.len() >= self.queue.max_capacity()
+        while waiting.items.len() >= self.queue.max_items()
             || waiting.bytes.saturating_add(item.stanza.len()) > MAX_WAITING_BYTES
             || waiting.until.is_some_and(|until| until <= Instant::now())
         {
@@ -173,16 +178,22 @@ impl LiveMessageHold {
     /// be cancelled and called again.
     pub async fn release(&self) {
         while !self.leave() {
+            let Some(bytes) = self.line.lock().next_bytes() else {
+                continue;
+            };
             let place = tokio::select! {
                 biased;
                 () = self.line.backpressure_disconnect.cancelled() => return,
-                place = self.line.queue.reserve() => place,
+                place = self.line.queue.reserve(bytes) => place,
             };
-            let Ok(place) = place else { return };
-            // Under the lock, so that no later message can go first.
+            let Some(place) = place else { return };
+            // Under the lock, so that no later message can go first. The
+            // message this place was made for may have gone out already.
             let mut waiting = self.line.lock();
-            if let Some(item) = waiting.pop() {
-                place.send(item);
+            if waiting.next_bytes() == Some(bytes) {
+                if let Some(item) = waiting.pop() {
+                    place.send(item);
+                }
             }
         }
     }

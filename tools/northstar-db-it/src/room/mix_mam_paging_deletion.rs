@@ -54,6 +54,18 @@ async fn insert_event(
     public_id: Uuid,
     second: i32,
 ) {
+    let payload = format!("<message id='{public_id}'/>");
+    insert_payload(pool, channel, storage_id, public_id, second, payload).await;
+}
+
+async fn insert_payload(
+    pool: &PgPool,
+    channel: Uuid,
+    storage_id: Uuid,
+    public_id: Uuid,
+    second: i32,
+    payload: String,
+) {
     sqlx::query(
         "INSERT INTO mix_events(id,channel_id,node,item_id,publisher_jid,payload,created_at)
          VALUES($1,$2,$3,$4,'publisher@example.test',$5,
@@ -63,7 +75,7 @@ async fn insert_event(
     .bind(channel)
     .bind(NODE_MESSAGES)
     .bind(public_id.to_string())
-    .bind(format!("<message id='{public_id}'/>"))
+    .bind(payload)
     .bind(second)
     .execute(pool)
     .await
@@ -154,6 +166,50 @@ async fn mix_mam_paging_across_deletion_preserves_surviving_cursors() {
     check(First, 0, &[], 4, 0, false).await;
     check(After(g), 0, &[], 4, 0, true).await;
     check(Before(a), 0, &[], 4, 0, true).await;
+    delete_channel(&pool, channel).await;
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated TEST_DATABASE_URL PostgreSQL database"]
+async fn mix_mam_pages_end_at_the_byte_limit_in_both_directions() {
+    use MamRsmPage::{After, Before, First, Last};
+
+    let (pool, channel) = create_fixture().await;
+    let ids = [(); 6].map(|()| Uuid::new_v4());
+    // Two messages fit one page, but not three; the fourth fills a page alone.
+    let sizes = [600, 300, 200, 1024, 10, 10].map(|kib| kib * 1024);
+    for ((id, bytes), second) in ids.into_iter().zip(sizes).zip(0..) {
+        let payload = "x".repeat(bytes);
+        insert_payload(&pool, channel, Uuid::new_v4(), id, second, payload).await;
+    }
+    for (page, max, expected, first_index, complete) in [
+        (First, 100, 0..2, 0, false),
+        (After(ids[1]), 100, 2..3, 2, false),
+        (After(ids[2]), 100, 3..4, 3, false),
+        (After(ids[3]), 100, 4..6, 4, true),
+        (Last, 100, 4..6, 4, false),
+        (Before(ids[4]), 100, 3..4, 3, false),
+        (Before(ids[3]), 100, 1..3, 1, false),
+        (Before(ids[1]), 100, 0..1, 0, true),
+        (Last, 0, 0..0, 0, false),
+    ] {
+        let result = mix_mam_page(&pool, channel, &query(page, max))
+            .await
+            .unwrap()
+            .expect("every cursor is visible");
+        let events: Vec<_> = result
+            .events
+            .iter()
+            .map(|event| (event.id, event.payload.len()))
+            .collect();
+        let expected: Vec<_> = expected.map(|index| (ids[index], sizes[index])).collect();
+        assert_eq!(events, expected, "{page:?}");
+        assert_eq!(
+            (result.total, result.first_index, result.complete),
+            (Some(6), Some(first_index), complete),
+            "{page:?}"
+        );
+    }
     delete_channel(&pool, channel).await;
 }
 

@@ -4,22 +4,21 @@ use anyhow::Result;
 use northstar_pubsub_application::{
     PubSubAuthorizeSubscriptionCommand, PubSubCollectionEdgeCommand, PubSubCollectionEdgeOperation,
     PubSubCollectionEdgeResult, PubSubConfigureNodeCommand, PubSubCreateNodeCommand,
-    PubSubDeleteNodeCommand, PubSubListPageQuery, PubSubNodeInfo, PubSubNodeInfoQuery,
-    PubSubNodeItems, PubSubNodeItemsQuery, PubSubOwnerRead, PubSubOwnerReadKind,
-    PubSubPublishCommand, PubSubPurgeNodeCommand, PubSubRetractCommand, PubSubRootDiscoQuery,
-    PubSubSelfList, PubSubSelfListQuery, PubSubService, PubSubSetAffiliationsCommand,
-    PubSubSetSubscriptionsCommand, PubSubSubscribeCommand, PubSubUnsubscribeCommand,
-    PubSubUpdateSubscriptionOptionsCommand,
+    PubSubDeleteNodeCommand, PubSubListPage, PubSubListPageQuery, PubSubNodeInfo,
+    PubSubNodeInfoQuery, PubSubNodeItems, PubSubNodeItemsQuery, PubSubOwnerRead,
+    PubSubOwnerReadKind, PubSubPublishCommand, PubSubPurgeNodeCommand, PubSubRetractCommand,
+    PubSubRootDiscoQuery, PubSubSelfList, PubSubSelfListQuery, PubSubService,
+    PubSubSetAffiliationsCommand, PubSubSetSubscriptionsCommand, PubSubSubscribeCommand,
+    PubSubUnsubscribeCommand, PubSubUpdateSubscriptionOptionsCommand,
 };
 use northstar_pubsub_core::{
     CollectionUpdateOutcome, CreateNodeOutcome, OwnerMutationOutcome, PubSubAffiliation,
     PubSubConfigOutcome, PubSubConfigureNodeWrite, PubSubCreateNodeWrite, PubSubDeleteNodeWrite,
-    PubSubItem, PubSubNode, PubSubNodeConfig, PubSubNodeMetadata, PubSubPublishOutcome,
-    PubSubPublishWrite, PubSubPurgeNodeWrite, PubSubRetractOutcome, PubSubRetractWrite,
-    PubSubSetAffiliationsWrite, PubSubSetSubscriptionsWrite, PubSubSubscribeOutcome,
-    PubSubSubscribeWrite, PubSubSubscription, PubSubSubscriptionOptions, PubSubUnsubscribeOutcome,
-    PubSubUnsubscribeWrite, SetAffiliationsOutcome, SetSubscriptionsOutcome,
-    SubscriptionOptionsOutcome,
+    PubSubNode, PubSubNodeConfig, PubSubNodeMetadata, PubSubPublishOutcome, PubSubPublishWrite,
+    PubSubPurgeNodeWrite, PubSubRetractOutcome, PubSubRetractWrite, PubSubSetAffiliationsWrite,
+    PubSubSetSubscriptionsWrite, PubSubSubscribeOutcome, PubSubSubscribeWrite, PubSubSubscription,
+    PubSubSubscriptionOptions, PubSubUnsubscribeOutcome, PubSubUnsubscribeWrite,
+    SetAffiliationsOutcome, SetSubscriptionsOutcome, SubscriptionOptionsOutcome,
 };
 use northstar_stream::protocol::discovery::PubSubDiscoItemsReply;
 use northstar_xml_builder::XmlElement;
@@ -824,12 +823,20 @@ fn parse_pubsub_rsm(set: Node<'_, '_>) -> std::result::Result<PubSubRsmRequest, 
     parsing::parse_pubsub_rsm(set).map_err(PubSubReply::Error)
 }
 
-fn pubsub_rsm_page(
-    items: Vec<PubSubItem>,
-    request: &PubSubRsmRequest,
-    fallback_max: usize,
-) -> std::result::Result<(Vec<PubSubItem>, String), PubSubReply> {
-    page_with_rsm(items, request, fallback_max, |item| &item.item_id)
+fn rsm_page_query(request: &PubSubRsmRequest) -> PubSubListPageQuery<'_> {
+    PubSubListPageQuery {
+        max: request.max,
+        after: request.after.as_deref(),
+        before: request.before.as_ref().map(|before| before.as_deref()),
+    }
+}
+
+fn page_rsm_set<T>(page: &PubSubListPage<T>) -> XmlElement {
+    rsm_set_element(
+        page.first.as_ref().map(|(index, id)| (*index, id.as_str())),
+        page.last.as_deref(),
+        page.total,
+    )
 }
 
 fn disco_rsm_page(
@@ -848,21 +855,12 @@ fn page_with_rsm<T>(
 ) -> std::result::Result<(Vec<T>, String), PubSubReply> {
     let page = northstar_pubsub_application::page_pubsub_list(
         items,
-        PubSubListPageQuery {
-            max: request.max,
-            after: request.after.as_deref(),
-            before: request.before.as_ref().map(|before| before.as_deref()),
-        },
+        rsm_page_query(request),
         fallback_max,
         id,
     )
     .map_err(|_| PubSubReply::Error("item-not-found"))?;
-    let rsm = rsm_set_element(
-        page.first.as_ref().map(|(index, id)| (*index, id.as_str())),
-        page.last.as_deref(),
-        page.total,
-    )
-    .finish();
+    let rsm = page_rsm_set(&page).finish();
     Ok((page.items, rsm))
 }
 

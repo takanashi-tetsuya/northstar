@@ -79,6 +79,7 @@ for test_name in \
   mam_read_authority_tests::personal_mam_reads_work_on_read_only_connections \
   mam_read_authority_tests::federated_mam_projection_failure_never_admits_a_prefix \
   mam_read_authority_tests::muc_mam_blocklist_never_filters_by_hidden_real_jids \
+  mam_read_authority_tests::mam_pages_end_at_the_byte_limit_in_both_directions \
   mam_read_authority_tests::mam_counts_stop_at_the_limit_and_keep_rsm_flags \
   mam_read_authority_tests::personal_archive_rows_are_stamped_after_the_account_lock_wait \
   mam_preference_capabilities::a_replacement_requires_the_current_account_and_replaces_both_lists \

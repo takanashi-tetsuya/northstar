@@ -3,14 +3,15 @@
 use super::{
     affiliation::affiliation_for_bare_jid,
     collection::collection_visible_items_with_executor,
-    item::get_items_with_executor,
+    item::{get_items_with_executor, item_sizes_with_executor},
     node::{get_node_with_executor, node_redirect_with_executor},
     subscription::{get_subscription_with_executor, subscriptions_for_bare_jid},
 };
 use anyhow::Result;
 use northstar_pubsub_application::{
-    subscription_options_precheck, PubSubCollectionItemSelection, PubSubItemQuery, PubSubItemRead,
-    PubSubOptionsNode, PubSubOptionsQuery, PubSubOptionsRead, PubSubSubscriptionOptionsPrecheck,
+    page_pubsub_list_within, subscription_options_precheck, PubSubCollectionItemSelection,
+    PubSubItemQuery, PubSubItemRead, PubSubListPage, PubSubOptionsNode, PubSubOptionsQuery,
+    PubSubOptionsRead, PubSubSubscriptionOptionsPrecheck,
 };
 use northstar_pubsub_core::item_retrieval_access;
 use northstar_time::{DateTime, Utc};
@@ -111,11 +112,39 @@ async fn read_items(
     };
     let node_limit = i64::from(node.max_items);
     let limit = selection.max_items.unwrap_or(node_limit).min(node_limit);
-    let items = get_items_with_executor(connection, node.id, selection.item_ids, limit).await?;
-    Ok(PubSubItemRead::Leaf {
-        max_items: node.max_items,
+    let sizes =
+        item_sizes_with_executor(&mut *connection, node.id, selection.item_ids, limit).await?;
+    if !selection.item_ids.is_empty() && sizes.len() != selection.item_ids.len() {
+        return Ok(PubSubItemRead::MissingItem);
+    }
+    let fallback_max = if selection.page.is_some() {
+        usize::try_from(node.max_items).unwrap_or(0)
+    } else {
+        sizes.len()
+    };
+    let Ok(page) = page_pubsub_list_within(
+        sizes,
+        selection.page.unwrap_or_default(),
+        fallback_max,
+        |(item_id, _)| item_id,
+        usize::try_from(selection.max_xml_bytes).unwrap_or(0),
+        |(_, bytes)| *bytes,
+    ) else {
+        return Ok(PubSubItemRead::MissingItem);
+    };
+    // Only the items of the page are loaded, from the same snapshot.
+    let item_ids: Vec<_> = page.items.into_iter().map(|(item_id, _)| item_id).collect();
+    let items = if item_ids.is_empty() {
+        Vec::new()
+    } else {
+        get_items_with_executor(connection, node.id, &item_ids, item_ids.len() as i64).await?
+    };
+    Ok(PubSubItemRead::Leaf(PubSubListPage {
         items: items.into_iter().map(Into::into).collect(),
-    })
+        first: page.first,
+        last: page.last,
+        total: page.total,
+    }))
 }
 
 async fn read_options(

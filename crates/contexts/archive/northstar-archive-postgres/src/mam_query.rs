@@ -261,6 +261,26 @@ fn push_mam_count_cap(query_builder: &mut QueryBuilder<Postgres>) {
         .push(") AS capped");
 }
 
+/// Begin a page query of which [`push_mam_page_end`] keeps only the rows that
+/// fit [`MAM_PAGE_BYTES`]. `selected_rows` tells how many rows there were.
+fn push_mam_page_start(query_builder: &mut QueryBuilder<Postgres>) {
+    query_builder.push(
+        "SELECT * FROM (SELECT selected.*, COUNT(*) OVER () AS selected_rows, \
+         ROW_NUMBER() OVER page_order AS page_row, \
+         SUM(octet_length(selected.stanza)::BIGINT) OVER page_order AS page_bytes FROM (SELECT ",
+    );
+}
+
+/// The size of a stored stanza is known without reading it, so PostgreSQL
+/// neither loads nor sends the stanzas behind the end of the page.
+fn push_mam_page_end(query_builder: &mut QueryBuilder<Postgres>, order: &'static str) {
+    query_builder
+        .push(") AS selected WINDOW page_order AS (ORDER BY ")
+        .push(order)
+        .push(" ROWS UNBOUNDED PRECEDING)) AS bounded WHERE page_row = 1 OR page_bytes <= ")
+        .push_bind(MAM_PAGE_BYTES);
+}
+
 pub async fn mam_archive_page_for(
     pool: &PgPool,
     source: MamArchiveSource,
@@ -326,14 +346,16 @@ pub async fn mam_archive_page_for_in_transaction(
     let page = plan.page_window(resolved.page, max);
 
     let personal = matches!(source, MamArchiveSource::User(_));
-    let mut page_builder = QueryBuilder::<Postgres>::new(if personal {
-        PERSONAL_DISPLAY_SELECT
+    let order = if page.descending {
+        "created_at DESC, id DESC"
     } else {
-        "SELECT "
-    });
+        "created_at ASC, id ASC"
+    };
+    let mut page_builder = QueryBuilder::<Postgres>::new("");
     if personal {
-        page_builder.push("(SELECT ");
+        page_builder.push(PERSONAL_DISPLAY_SELECT).push("(");
     }
+    push_mam_page_start(&mut page_builder);
     page_builder.push(source.select_columns());
     if personal {
         page_builder.push(", source_by, source_stanza_id");
@@ -346,15 +368,12 @@ pub async fn mam_archive_page_for_in_transaction(
         &blocked_patterns,
         page.bounds(),
     );
-    page_builder.push(if page.descending {
-        " ORDER BY created_at DESC, id DESC LIMIT "
-    } else {
-        " ORDER BY created_at ASC, id ASC LIMIT "
-    });
+    page_builder.push(" ORDER BY ").push(order).push(" LIMIT ");
     page_builder.push_bind(page.fetch_limit);
     if let Some(index) = page.offset {
         page_builder.push(" OFFSET ").push_bind(index);
     }
+    push_mam_page_end(&mut page_builder, order);
     if personal {
         page_builder
             .push(")")
@@ -364,8 +383,11 @@ pub async fn mam_archive_page_for_in_transaction(
             } else {
                 " ORDER BY page.created_at ASC, page.id ASC"
             });
+    } else {
+        page_builder.push(" ORDER BY ").push(order);
     }
     let fetched = page_builder.build().fetch_all(&mut **transaction).await?;
+    let selected = fetched.first().map_or(0, |row| row.get("selected_rows"));
     let (rows, complete) = finish_mam_page(
         fetched
             .iter()
@@ -385,6 +407,7 @@ pub async fn mam_archive_page_for_in_transaction(
                 }
             })
             .collect(),
+        selected,
         max,
         page.descending,
     );

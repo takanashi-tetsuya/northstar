@@ -8,6 +8,8 @@ use northstar_delivery_core::{
 use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
+mod bounded_queue;
+use bounded_queue::BoundedQueue;
 mod live_hold;
 pub use live_hold::LiveMessageHold;
 mod volatile_policy;
@@ -71,6 +73,8 @@ pub struct OutboundItem {
     pub transient_sm_capacity: Option<std::sync::Arc<Vec<crate::sm_capacity::SmCapacityLease>>>,
     snapshot_push_fence: Option<CancellationToken>,
     pub presence_delivery: Option<PresenceDelivery>,
+    /// The item's share of the byte bound of the queue it waits in.
+    queued_bytes: Option<std::sync::Arc<tokio::sync::OwnedSemaphorePermit>>,
 }
 
 pub type RouteEnqueue = northstar_message_core::route_item::RouteEnqueue<OutboundItem>;
@@ -107,6 +111,7 @@ impl OutboundItem {
             transient_sm_capacity: None,
             snapshot_push_fence: None,
             presence_delivery: None,
+            queued_bytes: None,
         }
     }
 
@@ -122,6 +127,7 @@ impl OutboundItem {
             transient_sm_capacity: None,
             snapshot_push_fence: None,
             presence_delivery: None,
+            queued_bytes: None,
         }
     }
 
@@ -142,6 +148,7 @@ impl OutboundItem {
                 transient_sm_capacity: None,
                 snapshot_push_fence: None,
                 presence_delivery: None,
+                queued_bytes: None,
             },
             receiver,
         )
@@ -184,6 +191,7 @@ impl OutboundItem {
             transient_sm_capacity: None,
             snapshot_push_fence: None,
             presence_delivery: None,
+            queued_bytes: None,
         }
     }
 
@@ -212,7 +220,14 @@ impl OutboundItem {
             transient_sm_capacity: Some(capacity),
             snapshot_push_fence: None,
             presence_delivery: None,
+            queued_bytes: None,
         }
+    }
+
+    /// The transport took the item: it makes room for the next one, also when
+    /// the transport keeps it (XEP-0352, BOSH) under a bound of its own.
+    pub fn leave_queue(&mut self) {
+        self.queued_bytes = None;
     }
 
     pub fn is_bosh_auth_control(&self) -> bool {
@@ -325,13 +340,14 @@ impl std::fmt::Debug for OutboundSender {
 impl OutboundSender {
     pub fn new(inner: mpsc::Sender<OutboundItem>) -> Self {
         let backpressure_disconnect = CancellationToken::new();
+        let queue = BoundedQueue::new(inner);
         Self {
             live: std::sync::Arc::new(live_hold::LiveLine::new(
-                inner.clone(),
+                queue.clone(),
                 backpressure_disconnect.clone(),
             )),
             inner: std::sync::Arc::new(TokioOutboundSink {
-                inner,
+                queue,
                 backpressure_disconnect: backpressure_disconnect.clone(),
             }),
             backpressure_disconnect,
@@ -619,7 +635,7 @@ impl OutboundSender {
 }
 
 struct TokioOutboundSink {
-    inner: mpsc::Sender<OutboundItem>,
+    queue: BoundedQueue,
     backpressure_disconnect: CancellationToken,
 }
 
@@ -628,7 +644,7 @@ impl OrderedOutboundSink<OutboundItem> for TokioOutboundSink {
         if self.backpressure_disconnect.is_cancelled() {
             return Err(OutboundQueueError::Closed(item));
         }
-        self.inner.try_send(item).map_err(|error| match error {
+        self.queue.try_send(item).map_err(|error| match error {
             mpsc::error::TrySendError::Full(item) => OutboundQueueError::Backpressured(item),
             mpsc::error::TrySendError::Closed(item) => OutboundQueueError::Closed(item),
         })
@@ -657,10 +673,7 @@ impl OrderedOutboundSink<OutboundItem> for TokioOutboundSink {
 
 impl VolatilePolicySink for TokioOutboundSink {
     fn is_drained(&self) -> bool {
-        // A dropped receiver discards its queue and returns the room, so the
-        // capacity is read first: it only counts while the queue is open.
-        let empty = self.inner.capacity() == self.inner.max_capacity();
-        empty && !self.inner.is_closed()
+        self.queue.is_drained()
     }
 
     fn enqueue_with_policy<'a>(
@@ -674,14 +687,14 @@ impl VolatilePolicySink for TokioOutboundSink {
             if !is_current() {
                 return Ok(GuardedEnqueue::Stale(item));
             }
-            let permit = tokio::select! {
+            let place = tokio::select! {
                 biased;
                 _ = self.backpressure_disconnect.cancelled() => {
                     return Err(OutboundQueueError::Closed(item));
                 }
-                result = self.inner.reserve() => match result {
-                    Ok(permit) => permit,
-                    Err(_) => return Err(OutboundQueueError::Closed(item)),
+                place = self.queue.reserve(item.stanza.len()) => match place {
+                    Some(place) => place,
+                    None => return Err(OutboundQueueError::Closed(item)),
                 },
             };
             if self.backpressure_disconnect.is_cancelled() {
@@ -704,7 +717,7 @@ impl VolatilePolicySink for TokioOutboundSink {
             if admit.is_some_and(|admit| !admit()) {
                 return Ok(GuardedEnqueue::Stale(item));
             }
-            permit.send(item);
+            place.send(item);
             Ok(GuardedEnqueue::Queued)
         })
     }

@@ -127,7 +127,8 @@ impl<H: BoshHost> BoshActor<H> {
                 }
                 stanza = self.outbound.recv(), if self.has_output_capacity() && self.protocol.sm_window_open() => {
                     match stanza {
-                        Some(stanza) => {
+                        Some(mut stanza) => {
+                            stanza.leave_queue();
                             let operation = self.begin_ownership_operation(northstar_delivery_core::bosh_ownership::OperationKind::Outbound);
                             if !matches!(
                                 ownership::OperationRunner::new(operation.clone(), tokio::time::timeout(
@@ -556,9 +557,10 @@ impl<H: BoshHost> BoshActor<H> {
             }
         }
         while self.has_output_capacity() {
-            let Ok(stanza) = self.outbound.try_recv() else {
+            let Ok(mut stanza) = self.outbound.try_recv() else {
                 break;
             };
+            stanza.leave_queue();
             if !self.queue_outbound(stanza, operation).await {
                 let _ = self
                     .finish_pending(

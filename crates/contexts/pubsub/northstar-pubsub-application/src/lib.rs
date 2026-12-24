@@ -23,7 +23,10 @@ pub use discovery_snapshot::*;
 mod owner_preflight;
 pub use owner_preflight::PubSubOwnerPreflightRepository;
 mod list_page;
-pub use list_page::{page_pubsub_list, PubSubListPage, PubSubListPageError, PubSubListPageQuery};
+pub use list_page::{
+    page_pubsub_list, page_pubsub_list_within, PubSubListPage, PubSubListPageError,
+    PubSubListPageQuery,
+};
 mod root_discovery;
 pub use root_discovery::{discover_roots, PubSubRootDiscoQuery, PubSubRootDiscoResult};
 mod publish_policy;

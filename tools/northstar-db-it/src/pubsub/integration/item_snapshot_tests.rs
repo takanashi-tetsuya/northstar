@@ -463,6 +463,43 @@ async fn collection_caps_and_leaf_rsm_preserve_item_order() {
         replied_item_ids(host.request("get", &collection_request).await),
         ["large-0", "large-1", "large-2", "large-3"]
     );
+
+    // A leaf has the same byte limit. It names the rest of the list, and the
+    // client can continue there in both directions.
+    let page = async |operation: &str, controls: &str| {
+        let request = format!("<items node='{}'>{operation}</items>{controls}", leaf.node);
+        let xml = result_xml(host.request("get", &request).await);
+        let set = xml.find("<set").map_or("", |start| &xml[start..]);
+        let set = set.trim_end_matches("</pubsub>").to_owned();
+        (replied_item_ids(PubSubReply::Result(xml)), set)
+    };
+    let set = |index: usize, first: &str, last: &str, count: usize| {
+        format!(
+            "<set xmlns='{NS_RSM}'><first index='{index}'>{first}</first>\
+             <last>{last}</last><count>{count}</count></set>"
+        )
+    };
+    let (ids, rsm) = page("", "").await;
+    assert_eq!(ids, ["large-0", "large-1", "large-2", "large-3"]);
+    assert_eq!(rsm, set(0, "large-0", "large-3", 105));
+    let (ids, rsm) = page(
+        "",
+        &format!("<set xmlns='{NS_RSM}'><after>large-0</after></set>"),
+    )
+    .await;
+    assert_eq!(ids, ["large-1", "large-2", "large-3", "large-4"]);
+    assert_eq!(rsm, set(1, "large-1", "large-4", 105));
+    let (ids, rsm) = page(
+        "",
+        &format!("<set xmlns='{NS_RSM}'><before>small-001</before></set>"),
+    )
+    .await;
+    assert_eq!(ids, ["large-2", "large-3", "large-4", "small-000"]);
+    assert_eq!(rsm, set(2, "large-2", "small-000", 105));
+    let requested: String = (0..5).map(|n| format!("<item id='large-{n}'/>")).collect();
+    let (ids, rsm) = page(&requested, "").await;
+    assert_eq!(ids, ["large-0", "large-1", "large-2", "large-3"]);
+    assert_eq!(rsm, set(0, "large-0", "large-3", 5));
     pool.close().await;
 }
 

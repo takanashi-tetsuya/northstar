@@ -71,6 +71,7 @@ done
 
 for test_name in \
   mix_mam_paging_across_deletion_preserves_surviving_cursors \
+  mix_mam_pages_end_at_the_byte_limit_in_both_directions \
   mix_mam_count_pruning_uses_storage_uuid_for_timestamp_ties; do
   if ! output="$(TEST_DATABASE_URL="$(northstar_test_database_url_for_schema "$test_schema")" \
     cargo test --locked --offline -p northstar-db-it \

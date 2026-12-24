@@ -2,18 +2,18 @@ use super::{
     collection_edge_reply, config_equivalent, data_form_fields, disco_item_xml, disco_rsm_page,
     entity::{item_read_reply, subscription_options_reply},
     error_condition, node_config_form, node_disco_items, node_info_reply, normalized_bare,
-    parse_node_config, parse_publish_options, parse_pubsub_rsm, parse_subscription_options,
-    publish_batch_size_allowed, pubsub_policy_suppression_is_terminal, pubsub_rsm_page,
-    reply_error, self_affiliations_reply, self_subscriptions_reply, serialize_pubsub_item,
-    subscription_options_form, subscription_payload, valid_item_id, valid_node_id, DiscoItem,
-    PubSubError, PubSubReply, MAX_PUBLISH_ITEMS, NODE_CONFIG_FORM, PUBLISH_OPTIONS_FORM,
-    SERVICE_FEATURES, SUBSCRIBE_OPTIONS_FORM,
+    page_with_rsm, parse_node_config, parse_publish_options, parse_pubsub_rsm,
+    parse_subscription_options, publish_batch_size_allowed, pubsub_policy_suppression_is_terminal,
+    reply_error, rsm_page_query, self_affiliations_reply, self_subscriptions_reply,
+    serialize_pubsub_item, subscription_options_form, subscription_payload, valid_item_id,
+    valid_node_id, DiscoItem, PubSubError, PubSubReply, MAX_PUBLISH_ITEMS, NODE_CONFIG_FORM,
+    PUBLISH_OPTIONS_FORM, SERVICE_FEATURES, SUBSCRIBE_OPTIONS_FORM,
 };
 use northstar_pubsub_application::{
     PubSubCollectionDiscoChild, PubSubCollectionDiscoSnapshot, PubSubCollectionEdgeResult,
     PubSubCollectionItemSelection, PubSubItemQuery, PubSubItemRead, PubSubLeafDiscoSnapshot,
-    PubSubLeafItemSelection, PubSubNodeInfo, PubSubNodeItems, PubSubOptionsNode, PubSubOptionsRead,
-    PubSubSelfList,
+    PubSubLeafItemSelection, PubSubListPage, PubSubNodeInfo, PubSubNodeItems, PubSubOptionsNode,
+    PubSubOptionsRead, PubSubSelfList,
 };
 use northstar_pubsub_core::{
     CollectionUpdateOutcome, CollectionVisibleItem, PubSubAffiliation, PubSubItem,
@@ -382,6 +382,8 @@ fn snapshot_item_query(item_ids: &[String]) -> PubSubItemQuery<'_> {
         leaf: Some(PubSubLeafItemSelection {
             item_ids,
             max_items: None,
+            page: None,
+            max_xml_bytes: super::MAX_PUBLISH_XML_BYTES as i64,
         }),
         collection: PubSubCollectionItemSelection::Items {
             max_items: 100,
@@ -402,7 +404,7 @@ fn item_snapshot_errors_preserve_conditions_and_extensions() {
         PubSubError::new("not-allowed", "closed-node"),
         PubSubError::new("not-authorized", "not-subscribed"),
     ] {
-        let reply = item_read_reply(PubSubItemRead::Denied(denial.clone()), &query, None).unwrap();
+        let reply = item_read_reply(PubSubItemRead::Denied(denial.clone()), &query).unwrap();
         assert!(matches!(reply, PubSubReply::ExtendedError(error) if error == denial));
     }
 
@@ -428,54 +430,56 @@ fn item_snapshot_errors_preserve_conditions_and_extensions() {
             PubSubError::unsupported("rsm"),
         ),
     ] {
-        let reply = item_read_reply(read, &query, None).unwrap();
+        let reply = item_read_reply(read, &query).unwrap();
         assert_eq!(reply_error(&reply).as_ref(), &expected);
     }
 }
 
 #[test]
 fn item_snapshot_replies_preserve_leaf_rsm_and_collection_grouping() {
-    let query = snapshot_item_query(&[]);
-    let leaf_items = || {
-        ["newer", "older"]
-            .into_iter()
-            .map(|id| PubSubItem {
-                item_id: id.to_owned(),
-                xml_payload: format!("<item id='{id}'/>"),
-                created_at: DateTime::UNIX_EPOCH,
-            })
-            .collect()
+    let mut query = snapshot_item_query(&[]);
+    let leaf_page = |items: &[&str], first: usize, total| {
+        PubSubItemRead::Leaf(PubSubListPage {
+            items: items
+                .iter()
+                .map(|id| PubSubItem {
+                    item_id: (*id).to_owned(),
+                    xml_payload: format!("<item id='{id}'/>"),
+                    created_at: DateTime::UNIX_EPOCH,
+                })
+                .collect(),
+            first: items.first().map(|id| (first, (*id).to_owned())),
+            last: items.last().map(|id| (*id).to_owned()),
+            total,
+        })
     };
+    let reply = item_read_reply(leaf_page(&["newer", "older"], 0, 2), &query).unwrap();
+    assert!(matches!(reply, PubSubReply::Result(xml) if xml == concat!(
+        "<pubsub xmlns='http://jabber.org/protocol/pubsub'><items node='n'>",
+        "<item id='newer'/><item id='older'/></items></pubsub>"
+    )));
+    let reply = item_read_reply(leaf_page(&["newer"], 0, 2), &query).unwrap();
+    assert!(
+        matches!(reply, PubSubReply::Result(xml) if xml == concat!(
+            "<pubsub xmlns='http://jabber.org/protocol/pubsub'><items node='n'><item id='newer'/></items>",
+            "<set xmlns='http://jabber.org/protocol/rsm'><first index='0'>newer</first>",
+            "<last>newer</last><count>2</count></set></pubsub>"
+        )),
+        "a truncated list says so"
+    );
+
     let rsm =
         Document::parse("<set xmlns='http://jabber.org/protocol/rsm'><after>newer</after></set>")
             .unwrap();
     let rsm = parse_pubsub_rsm(rsm.root_element()).unwrap();
-    let reply = item_read_reply(
-        PubSubItemRead::Leaf {
-            max_items: 2,
-            items: leaf_items(),
-        },
-        &query,
-        Some(&rsm),
-    )
-    .unwrap();
+    query.leaf.as_mut().unwrap().page = Some(rsm_page_query(&rsm));
+    let reply = item_read_reply(leaf_page(&["older"], 1, 2), &query).unwrap();
     assert!(matches!(reply, PubSubReply::Result(xml) if xml == concat!(
         "<pubsub xmlns='http://jabber.org/protocol/pubsub'><items node='n'><item id='older'/></items>",
         "<set xmlns='http://jabber.org/protocol/rsm'><first index='1'>older</first>",
         "<last>older</last><count>2</count></set></pubsub>"
     )));
-
-    let requested_ids = ["newer".to_owned(), "older".to_owned(), "missing".to_owned()];
-    let query_with_missing_id = snapshot_item_query(&requested_ids);
-    let reply = item_read_reply(
-        PubSubItemRead::Leaf {
-            max_items: 2,
-            items: leaf_items(),
-        },
-        &query_with_missing_id,
-        None,
-    )
-    .unwrap();
+    let reply = item_read_reply(PubSubItemRead::MissingItem, &query).unwrap();
     assert!(matches!(reply, PubSubReply::Error("item-not-found")));
 
     let read = PubSubItemRead::Collection {
@@ -487,7 +491,7 @@ fn item_snapshot_replies_preserve_leaf_rsm_and_collection_grouping() {
             })
             .collect(),
     };
-    let reply = item_read_reply(read, &query, None).unwrap();
+    let reply = item_read_reply(read, &query).unwrap();
     assert!(matches!(reply, PubSubReply::Result(xml) if xml == concat!(
         "<pubsub xmlns='http://jabber.org/protocol/pubsub'><items node='a'>",
         "<item id='newer'/><item id='older'/></items><items node='b'><item id='newer'/></items></pubsub>"
@@ -927,6 +931,9 @@ fn rsm_pages_have_stable_bounds_counts_and_strict_cursors() {
             .into_iter()
             .map(make_item)
             .collect::<Vec<_>>()
+    };
+    let pubsub_rsm_page = |items: Vec<PubSubItem>, request: &_, fallback_max| {
+        page_with_rsm(items, request, fallback_max, |item| &item.item_id)
     };
 
     let document = Document::parse(

@@ -47,6 +47,7 @@ pub async fn pep_nodes<'e>(
     Ok(rows.iter().map(|row| row.get("node")).collect())
 }
 
+/// The newest items of a node, or the one with this ID.
 pub async fn pep_items<'e>(
     executor: impl Executor<'e, Database = Postgres>,
     owner_id: Uuid,
@@ -54,17 +55,8 @@ pub async fn pep_items<'e>(
     item_id: Option<&str>,
     limit: i64,
 ) -> Result<Vec<(String, String)>> {
-    let rows = sqlx::query("SELECT item_id, payload FROM pep_items WHERE owner_id = $1 AND node = $2 AND ($3::text IS NULL OR item_id = $3) ORDER BY updated_at DESC LIMIT $4")
-        .bind(owner_id)
-        .bind(node)
-        .bind(item_id)
-        .bind(limit.clamp(1, i64::from(PEP_MAX_ITEMS)))
-        .fetch_all(executor)
-        .await?;
-    Ok(rows
-        .iter()
-        .map(|row| (row.get("item_id"), row.get("payload")))
-        .collect())
+    let item_ids = item_id.map(|id| vec![id.to_owned()]);
+    newest_items(executor, owner_id, node, item_ids.as_deref(), limit).await
 }
 
 pub async fn pep_items_by_ids<'e>(
@@ -74,13 +66,36 @@ pub async fn pep_items_by_ids<'e>(
     item_ids: &[String],
     limit: i64,
 ) -> Result<Vec<(String, String)>> {
+    newest_items(executor, owner_id, node, Some(item_ids), limit).await
+}
+
+/// The newest of the selected items that fit the byte limit of an item reply,
+/// one at least. PostgreSQL knows the size of a payload without reading it, so
+/// it loads no more than that.
+async fn newest_items<'e>(
+    executor: impl Executor<'e, Database = Postgres>,
+    owner_id: Uuid,
+    node: &str,
+    item_ids: Option<&[String]>,
+    limit: i64,
+) -> Result<Vec<(String, String)>> {
     let rows = sqlx::query(
-        "SELECT item_id, payload FROM pep_items WHERE owner_id=$1 AND node=$2 AND item_id=ANY($3) ORDER BY updated_at DESC, item_id DESC LIMIT $4",
+        "SELECT item_id, payload FROM (
+             SELECT selected.*, ROW_NUMBER() OVER newest AS item_rank,
+                    SUM(octet_length(payload)::BIGINT) OVER newest AS cumulative_bytes
+               FROM (SELECT item_id, payload, updated_at FROM pep_items
+                      WHERE owner_id=$1 AND node=$2 AND ($3::TEXT[] IS NULL OR item_id=ANY($3))
+                      ORDER BY updated_at DESC, item_id DESC LIMIT $4) AS selected
+             WINDOW newest AS (ORDER BY updated_at DESC, item_id DESC ROWS UNBOUNDED PRECEDING)
+         ) AS bounded
+          WHERE item_rank=1 OR cumulative_bytes<=$5
+          ORDER BY updated_at DESC, item_id DESC",
     )
     .bind(owner_id)
     .bind(node)
     .bind(item_ids)
     .bind(limit.clamp(1, i64::from(PEP_MAX_ITEMS)))
+    .bind(northstar_xep_0060::MAX_PUBLISH_XML_BYTES as i64)
     .fetch_all(executor)
     .await?;
     Ok(rows

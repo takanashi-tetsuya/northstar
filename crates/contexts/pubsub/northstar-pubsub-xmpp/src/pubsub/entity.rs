@@ -159,11 +159,11 @@ pub(super) async fn handle_entity_get<H: PubSubHost>(
                 operation,
                 node_name,
                 &requester,
-                rsm.is_some(),
+                rsm.as_ref(),
                 requested_ids.as_deref(),
             );
             let read = host.pubsub_application_service().read_items(&query).await?;
-            item_read_reply(read, &query, rsm.as_ref())
+            item_read_reply(read, &query)
         }
         "subscriptions" => {
             if !has_only_attributes(operation, &["node"]) || !has_no_element_content(operation) {
@@ -231,7 +231,7 @@ fn item_query<'a>(
     operation: Node<'a, '_>,
     node: &'a str,
     requester: &'a str,
-    rsm_requested: bool,
+    rsm: Option<&'a PubSubRsmRequest>,
     requested_ids: Option<&'a [String]>,
 ) -> PubSubItemQuery<'a> {
     let max_items = operation
@@ -248,16 +248,18 @@ fn item_query<'a>(
     // and persistence before reporting the relevant selection error.
     let leaf = match (max_items, requested_ids) {
         (Ok(max_items), Some(item_ids))
-            if !rsm_requested || (max_items.is_none() && item_ids.is_empty()) =>
+            if rsm.is_none() || (max_items.is_none() && item_ids.is_empty()) =>
         {
             Some(PubSubLeafItemSelection {
                 item_ids,
                 max_items,
+                page: rsm.map(rsm_page_query),
+                max_xml_bytes: MAX_PUBLISH_XML_BYTES as i64,
             })
         }
         _ => None,
     };
-    let collection = if rsm_requested {
+    let collection = if rsm.is_some() {
         PubSubCollectionItemSelection::RsmUnsupported
     } else if operation.children().any(|child| child.is_element()) {
         PubSubCollectionItemSelection::BadRequest
@@ -284,7 +286,6 @@ fn item_query<'a>(
 pub(super) fn item_read_reply(
     read: PubSubItemRead,
     query: &PubSubItemQuery<'_>,
-    rsm: Option<&PubSubRsmRequest>,
 ) -> Result<PubSubReply> {
     match read {
         PubSubItemRead::Missing { redirect } => Ok(missing_node_reply_from_redirect(redirect)),
@@ -296,27 +297,20 @@ pub(super) fn item_read_reply(
         PubSubItemRead::CollectionRsmUnsupported => {
             Ok(PubSubReply::ExtendedError(PubSubError::unsupported("rsm")))
         }
-        PubSubItemRead::Leaf { max_items, items } => {
+        PubSubItemRead::MissingItem => Ok(PubSubReply::Error("item-not-found")),
+        PubSubItemRead::Leaf(page) => {
             let Some(selection) = query.leaf else {
                 return Ok(PubSubReply::Error("bad-request"));
             };
-            let (stored, rsm_xml) = if let Some(rsm) = rsm {
-                match pubsub_rsm_page(items, rsm, max_items as usize) {
-                    Ok(page) => page,
-                    Err(reply) => return Ok(reply),
-                }
-            } else {
-                (items, String::new())
-            };
-            if !selection.item_ids.is_empty() && stored.len() != selection.item_ids.len() {
-                return Ok(PubSubReply::Error("item-not-found"));
-            }
             let mut items = XmlElement::new("items").attr("node", query.node);
-            for item in stored {
+            for item in &page.items {
                 items.push_validated_fragment(&item.xml_payload)?;
             }
             let mut pubsub = XmlElement::namespaced("pubsub", NS_PUBSUB).child(items);
-            pubsub.push_validated_fragment(&rsm_xml)?;
+            // A truncated list says so as well (XEP-0060 section 6.5.4).
+            if selection.page.is_some() || page.items.len() < page.total {
+                pubsub.push_child(page_rsm_set(&page));
+            }
             Ok(PubSubReply::Result(pubsub.finish()))
         }
         PubSubItemRead::Collection { items } => {

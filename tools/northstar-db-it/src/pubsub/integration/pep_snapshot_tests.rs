@@ -100,6 +100,52 @@ fn item_query(owner_username: &str) -> PepItemQuery<'_> {
     }
 }
 
+#[tokio::test]
+#[ignore = "requires an isolated TEST_DATABASE_URL PostgreSQL database"]
+async fn an_item_read_returns_the_newest_items_that_fit_the_byte_limit() {
+    use northstar_xep_0060::{MAX_ITEM_XML_BYTES, MAX_PUBLISH_XML_BYTES};
+
+    let (_, pool) = integration_pool(2).await;
+    let service = test_pubsub_service(pool.clone(), DOMAIN);
+    let owner = insert_owner(&pool).await;
+    insert_node(&pool, owner.id, NODE, "open").await;
+    let all: Vec<_> = (0..6).map(|age| format!("item-{age}")).collect();
+    for (age, item_id) in (0_i32..).zip(&all) {
+        sqlx::query(
+            "INSERT INTO pep_items(owner_id,node,item_id,payload,updated_at)
+             VALUES($1,$2,$3,$4,NOW() - $5::integer * INTERVAL '1 second')",
+        )
+        .bind(owner.id)
+        .bind(NODE)
+        .bind(item_id)
+        .bind("x".repeat(MAX_ITEM_XML_BYTES))
+        .bind(age)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    let fitting = MAX_PUBLISH_XML_BYTES / MAX_ITEM_XML_BYTES;
+    for (item_ids, max_items, expected) in [
+        (Vec::new(), 100, &all[..fitting]),
+        (Vec::new(), 2, &all[..2]),
+        (all[1..].to_vec(), 100, &all[1..=fitting]),
+        (vec![all[5].clone()], 100, &all[5..]),
+    ] {
+        let mut query = item_query(&owner.username);
+        query.selection = Some(PepItemSelection {
+            item_ids,
+            max_items,
+        });
+        let read = service.pep_items_read(&query).await.unwrap();
+        let PepItemRead::Items { items, .. } = read else {
+            panic!("an open node is readable");
+        };
+        assert!(items.iter().map(|(item_id, _)| item_id).eq(expected.iter()));
+    }
+    delete_owner(&pool, owner.id).await;
+    pool.close().await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "requires an isolated TEST_DATABASE_URL PostgreSQL database"]
 async fn item_read_never_combines_revoked_access_with_a_new_publication() {

@@ -1276,6 +1276,102 @@ async fn mam_counts_stop_at_the_limit_and_keep_rsm_flags() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires TEST_DATABASE_URL; uses and removes a random isolated schema"]
+async fn mam_pages_end_at_the_byte_limit_in_both_directions() {
+    use northstar_archive_core::MAM_PAGE_BYTES;
+    use northstar_archive_postgres::{mam_archive_page_for, MamArchiveSource};
+    use MamRsmPage::{After, Before, First, Index, Last};
+
+    let fixture = Fixture::new().await;
+    let pool = &fixture.pool;
+    let owner = account(pool, "large-messages").await.id;
+    let room = password_room(pool, "large-messages").await;
+    // Two messages fit one page, but not three; the fourth is larger than a page.
+    let sizes = [600, 300, 200, 1100, 10, 10].map(|kib: i64| kib * 1024);
+    assert!(sizes[3] > MAM_PAGE_BYTES);
+    let mut personal = Vec::new();
+    let mut discussion = Vec::new();
+    for (second, bytes) in (0_i32..).zip(sizes) {
+        let stanza = "x".repeat(usize::try_from(bytes).unwrap());
+        for (ids, owner, insert) in [
+            (
+                &mut personal,
+                owner,
+                "INSERT INTO message_archive(id,owner_id,peer_jid,peer_full_jid,stanza,encrypted,created_at)
+                 VALUES(gen_random_uuid(),$1,'peer@example.test','peer@example.test',$2,FALSE,
+                        TIMESTAMPTZ '2026-01-01 00:00:00Z' + $3::integer * INTERVAL '1 second')
+                 RETURNING id",
+            ),
+            (
+                &mut discussion,
+                room,
+                "INSERT INTO muc_messages(id,room_id,sender_jid,nick,stanza,encrypted,message_kind,actor_scope,created_at)
+                 VALUES(gen_random_uuid(),$1,'sender@remote.test/Phone','Sender',$2,FALSE,
+                        'discussion','sender@remote.test',
+                        TIMESTAMPTZ '2026-01-01 00:00:00Z' + $3::integer * INTERVAL '1 second')
+                 RETURNING id",
+            ),
+        ] {
+            ids.push(
+                sqlx::query_scalar::<_, Uuid>(insert)
+                    .bind(owner)
+                    .bind(&stanza)
+                    .bind(second)
+                    .fetch_one(pool)
+                    .await
+                    .unwrap(),
+            );
+        }
+    }
+
+    for (source, ids) in [
+        (MamArchiveSource::User(owner), personal),
+        (MamArchiveSource::Muc(room), discussion),
+    ] {
+        for (page, max, expected, first_index, complete) in [
+            (First, 100, 0..2, 0, false),
+            (After(ids[1]), 100, 2..3, 2, false),
+            (After(ids[2]), 100, 3..4, 3, false),
+            (After(ids[3]), 100, 4..6, 4, true),
+            (Last, 100, 4..6, 4, false),
+            (Before(ids[4]), 100, 3..4, 3, false),
+            (Before(ids[3]), 100, 1..3, 1, false),
+            (Before(ids[1]), 100, 0..1, 0, true),
+            (Index(1), 100, 1..3, 1, false),
+            (After(ids[3]), 1, 4..5, 4, false),
+            (Last, 0, 0..0, 0, false),
+        ] {
+            let result = mam_archive_page_for(
+                pool,
+                source,
+                None,
+                &MamArchiveQuery {
+                    page,
+                    max,
+                    ..query()
+                },
+            )
+            .await
+            .unwrap()
+            .expect("every cursor is visible");
+            let rows: Vec<_> = result
+                .rows
+                .iter()
+                .map(|row| (row.id, row.stanza.len() as i64))
+                .collect();
+            let expected: Vec<_> = expected.map(|index| (ids[index], sizes[index])).collect();
+            assert_eq!(rows, expected, "{page:?}");
+            assert_eq!(
+                (result.total, result.first_index, result.complete),
+                (Some(6), Some(first_index), complete),
+                "{page:?}"
+            );
+        }
+    }
+    fixture.cleanup().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires TEST_DATABASE_URL; uses and removes a random isolated schema"]
 async fn personal_archive_rows_are_stamped_after_the_account_lock_wait() {
     use northstar_message_postgres::personal_history::{
         PersonalArchiveWrite, PersonalHistoryAdmission,

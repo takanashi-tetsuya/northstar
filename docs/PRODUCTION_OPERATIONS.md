@@ -195,6 +195,13 @@ and asking again does not extend it. A TLS handshake, direct or after STARTTLS, 
 feature because its independently configurable HTTP request and XEP-0124
 inactivity limits include body-envelope overhead and are authoritative.
 
+At most 512 stanzas (BOSH: `BOSH_MAX_OUTPUT_STANZAS`) and 4 MiB wait in memory
+for one client connection. A client with XEP-0198 stream management gets no
+further queued stanzas while half of `SM_MAX_UNACKED_STANZAS` or
+`SM_MAX_UNACKED_BYTES` is unacknowledged. On TCP and WebSocket it has five
+minutes to acknowledge enough of them, whatever else it sends; then the stream
+closes with `connection-timeout` and stays resumable.
+
 ## BOSH reverse proxy
 
 XEP-0124/XEP-0206 is disabled by default. When it is required, set
@@ -2775,7 +2782,9 @@ by XMPP MAM. Bare and full `with` filters, inclusive `start`/`end`, extended
 pages are evaluated with XEP-0191 visibility and cursor ownership inside one
 repeatable-read PostgreSQL snapshot. Direct MAM pages are chronological unless
 `flip=true`; `first`, `last` and `first_index` remain chronological regardless
-of response order. Existing `with`/`limit`/opaque-`cursor` callers remain
+of response order. A page also ends at 1 MiB of stored messages, with one
+message at least; `complete` is then false and the next page continues there.
+Existing `with`/`limit`/opaque-`cursor` callers remain
 newest-first. Do not add a direction filter until archive admission persists an
 authoritative direction and an upgrade can represent old rows honestly; the
 current API rejects that unknown parameter.

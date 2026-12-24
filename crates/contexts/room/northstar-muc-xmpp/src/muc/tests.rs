@@ -668,6 +668,76 @@ fn federated_discussion_reflection_uses_committed_archive_outcome() {
 }
 
 #[test]
+fn an_occupant_cannot_claim_another_author_in_a_room_message() {
+    let claims = "<x xmlns='urn:northstar:muc:sender:0' jid='victim@example.test'/>\
+        <m:x xmlns:m='http://jabber.org/protocol/muc#user'><m:item affiliation='owner' jid='victim@example.test'/></m:x>\
+        <body>hello</body>\
+        <occupant-id xmlns='urn:xmpp:occupant-id:0' id='victim'/>\
+        <s:x xmlns:s='urn:northstar:muc:sender:0' jid='victim@example.test'/>\
+        <x xmlns='jabber:x:oob'><url>https://example.test/</url></x>";
+    for federated in [false, true] {
+        let (namespace, from) = if federated {
+            ("jabber:server", format!(" from='{REMOTE_SENDER}'"))
+        } else {
+            ("jabber:client", String::new())
+        };
+        let raw = format!(
+            "<message xmlns='{namespace}'{from} to='{ROOM_JID}' type='groupchat'>{claims}</message>"
+        );
+        let document = roxmltree::Document::parse(&raw).unwrap();
+        let mut session = Session::new(Admission::Stored, false);
+        session.host.federated = federated;
+        session
+            .host
+            .state
+            .remote_actor
+            .store(federated, Ordering::Relaxed);
+        if federated {
+            let reply = ready(crate::federated_muc::federated_muc_message(
+                &session.host,
+                "remote.test",
+                CONNECTION_ID,
+                document.root_element(),
+                &raw,
+            ))
+            .unwrap();
+            assert!(reply.is_none(), "{reply:?}");
+        } else {
+            let action = ready(groupchat::muc_message(
+                &session,
+                document.root_element(),
+                &raw,
+            ))
+            .unwrap();
+            assert!(matches!(action, MucAction::None));
+        }
+        let mut copies = 0;
+        for event in session.host.state.events() {
+            let stanza = match event {
+                Event::Cluster(_, stanza, _) | Event::Deliver(_, stanza) => stanza,
+                Event::Observed(command) | Event::Legacy(command) => command.stanza,
+                _ => continue,
+            };
+            assert!(!stanza.contains("victim"), "{stanza}");
+            let document = roxmltree::Document::parse(&stanza).unwrap();
+            let count = |name: (&str, &str)| {
+                document
+                    .root_element()
+                    .children()
+                    .filter(|child| child.has_tag_name(name))
+                    .count()
+            };
+            assert_eq!(count(("urn:xmpp:occupant-id:0", "occupant-id")), 1);
+            assert_eq!(count(("jabber:x:oob", "x")), 1);
+            assert_eq!(count((namespace, "body")), 1);
+            copies += 1;
+        }
+        // The archive, the other nodes and at least one occupant.
+        assert!(copies > 2, "{copies}");
+    }
+}
+
+#[test]
 fn message_stages_preserve_authority_through_fanout() {
     let raw = "<message xmlns='jabber:client' to='room@conference.local.test' type='groupchat' id='original'><body>hello</body><origin-id xmlns='urn:xmpp:sid:0' id='original-origin'/></message>";
     let document = roxmltree::Document::parse(raw).unwrap();

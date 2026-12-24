@@ -1,7 +1,7 @@
 use crate::muc_service::SerializableMucOccupant;
 use northstar_room_core::stanza::{
-    add_muc_user_status, muc_occupant_id, muc_occupant_key, muc_presence_stanza_with_status,
-    prepare_muc_nick, set_muc_occupant_id, valid_muc_nick,
+    add_muc_sender, add_muc_user_status, muc_occupant_id, muc_occupant_key,
+    muc_presence_stanza_with_status, prepare_muc_nick, set_muc_occupant_id, valid_muc_nick,
 };
 use roxmltree::Document;
 
@@ -25,6 +25,18 @@ fn authoritative_occupant_id_replaces_client_spoofing() {
     assert!(!stanza.contains("spoofed"));
     assert!(stanza.contains("id='authoritative'"));
     assert_eq!(stanza.matches("urn:xmpp:occupant-id:0").count(), 1);
+}
+
+#[test]
+fn room_history_names_only_the_author_the_room_recorded() {
+    // Rows from before the room removed the element on arrival can hold it.
+    let stored = "<message><s:x xmlns:s='urn:northstar:muc:sender:0' jid='forged@example.test'/><body>hello</body></message>";
+    let hidden = set_muc_occupant_id(stored, "authoritative");
+    assert!(!hidden.contains("urn:northstar:muc:sender:0"), "{hidden}");
+    let disclosed = add_muc_sender(&hidden, "alice@example.test/phone");
+    assert!(!disclosed.contains("forged"));
+    assert_eq!(disclosed.matches("urn:northstar:muc:sender:0").count(), 1);
+    assert!(disclosed.contains("jid='alice@example.test'"));
 }
 
 #[test]

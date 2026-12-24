@@ -252,6 +252,23 @@ async function sendText(page, text) {
   await page.locator('.message-row.outgoing .message-bubble', { hasText: text }).waitFor({ timeout: 30_000 });
 }
 
+// This client sends no private messages inside a group, but others do. The next
+// encrypted message of the page leaves as one, so the stream still counts it.
+async function sendNextMessagePrivately(page, occupant, text) {
+  await page.evaluate(({ to, body }) => {
+    const original = WebSocket.prototype.send;
+    WebSocket.prototype.send = function sendPrivately(data) {
+      if (typeof data !== 'string' || !/^<message\b/.test(data) || !data.includes('<encrypted')) {
+        return original.call(this, data);
+      }
+      WebSocket.prototype.send = original;
+      const id = data.match(/\sid='([^']+)'/)[1];
+      return original.call(this, `<message xmlns='jabber:client' to='${to}' type='chat' id='${id}'>`
+        + `<body>${body}</body><request xmlns='urn:xmpp:receipts'/></message>`);
+    };
+  }, { to: occupant, body: text });
+}
+
 // A new group is empty, so its creator gets the member list at once.
 async function inviteToNewGroup(page, localpart) {
   await page.locator('#room-actions-dialog').waitFor({ state: 'visible', timeout: 20_000 });
@@ -1026,6 +1043,68 @@ async function main() {
     await sendText(alicePage, groupMessage);
     await bobPage.locator('.message-row.incoming .message-bubble', { hasText: groupMessage }).waitFor({ timeout: 30_000 });
 
+    // What Bob missed comes from the archive of the group. Alice has left when
+    // he reads it, so her nickname no longer leads to her keys.
+    const roomJid = `${room}@conference.localhost`;
+    const roomOnAlice = alicePage.locator(`.conversation-item[data-jid="${roomJid}"]`);
+    const roomOnBob = bobPage.locator(`.conversation-item[data-jid="${roomJid}"]`);
+    await bobPage.locator('#settings-button').click();
+    await bobPage.locator('#logout-button').click();
+    await bobPage.locator('#auth-view:not(.hidden)').waitFor({ timeout: 10_000 });
+    await waitForGroupMemberCount(alicePage, 1);
+    const missedMessage = `OMEMO group while away ${suffix}`;
+    await sendText(alicePage, missedMessage);
+    await alicePage.locator('#contact-menu-button').click();
+    alicePage.once('dialog', (dialog) => dialog.accept());
+    await alicePage.locator('#leave-room-button').click();
+    await roomOnAlice.waitFor({ state: 'detached', timeout: 20_000 });
+    await login(bobPage, bob);
+    await roomOnBob.waitFor({ timeout: 20_000 });
+    await roomOnBob.click();
+    await waitForRoomJoinState(bobPage, 'joined');
+    await waitForGroupMemberCount(bobPage, 1);
+    const missedRow = bobPage.locator('.message-row.incoming', { hasText: missedMessage });
+    try {
+      await missedRow.locator('.message-bubble').waitFor({ timeout: 30_000 });
+    } catch (error) {
+      const shown = await bobPage.locator('.message-row .message-bubble').allTextContents();
+      throw new Error(`the message of an absent group member could not be read: ${JSON.stringify(shown)}`, { cause: error });
+    }
+    check(
+      await missedRow.locator('.message-sender').textContent() === 'Alice',
+      'the message of an absent group member lost the nickname of its author',
+    );
+    await joinGroup(alicePage, room, 'Alice');
+    await waitForRoomJoinState(alicePage, 'joined');
+    await Promise.all([
+      waitForGroupMemberCount(alicePage, 2),
+      waitForGroupMemberCount(bobPage, 2),
+    ]);
+
+    // A private message of a member is not part of the group, and answering it
+    // would tell its author that Bob is online.
+    const privateMessage = `Private in the group ${suffix}`;
+    const framesBeforePrivate = pageTransportCounters.get(bobPage).sentMessageFrames;
+    await bobConversationOnAlice.click();
+    await sendNextMessagePrivately(alicePage, `${roomJid}/Bob`, privateMessage);
+    await sendText(alicePage, `Sent as a private message ${suffix}`);
+    await roomOnAlice.click();
+    const laterGroupMessage = `OMEMO group after the private message ${suffix}`;
+    await sendText(alicePage, laterGroupMessage);
+    await bobPage.locator('.message-row.incoming .message-bubble', { hasText: laterGroupMessage }).waitFor({ timeout: 30_000 });
+    check(
+      pageDiagnostics.get(bobPage).some((event) => event.startsWith('bob WS < ') && event.includes(privateMessage)),
+      'the private message did not reach the browser of the group member',
+    );
+    check(
+      await bobPage.locator('.message-row .message-bubble', { hasText: privateMessage }).count() === 0,
+      'a private message was shown as a message of the group',
+    );
+    check(
+      pageTransportCounters.get(bobPage).sentMessageFrames === framesBeforePrivate,
+      'a private message inside a group was answered',
+    );
+
     const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Zf8sAAAAASUVORK5CYII=', 'base64');
     await alicePage.locator('#avatar-input').setInputFiles({ name: 'avatar.png', mimeType: 'image/png', buffer: png });
     await alicePage.locator('#avatar-editor-dialog').waitFor({ state: 'visible', timeout: 20_000 });
@@ -1220,7 +1299,7 @@ async function main() {
     );
 
     check(failures.length === 0, failures.join('\n'));
-    console.log('web-e2e: concurrent/replaced OMEMO devices, trust on first use, strict trust after verification, remote revocation, multi-device direct delivery, group messages, encrypted upload/download, avatar, admin session revocation, dashboard and mobile layout passed');
+    console.log('web-e2e: concurrent/replaced OMEMO devices, trust on first use, strict trust after verification, remote revocation, multi-device direct delivery, group messages, a group archive whose author left, private messages inside a group, encrypted upload/download, avatar, admin session revocation, dashboard and mobile layout passed');
   } finally {
     await browser.close();
   }

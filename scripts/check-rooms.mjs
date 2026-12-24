@@ -1,14 +1,19 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import vm from 'node:vm';
 
 globalThis.DOMParser = class DOMParser {};
 globalThis.XMLSerializer = class XMLSerializer {
   serializeToString(element) { return `<${element.localName}/>`; }
 };
 
-const { NS, XmppClient } = await import('../web/xmpp.js');
+const {
+  NS, XmppClient, bareJid, child, randomId, xmlEscape,
+} = await import('../web/xmpp.js');
+const { sameMessage } = await import('../web/history.js');
 const {
   ROOM_CONFIG, bookmarkPayload, nameRoom, nextNick, parseBookmark, parseInvitation, privateRoomForm,
-  roomAddress, roomReaders, roomRecord, storedInvitation, validNick,
+  roomAddress, roomMessageAuthor, roomReaders, roomRecord, storedInvitation, validNick,
 } = await import('../web/rooms.js');
 
 const element = (localName, namespaceURI, attributes = {}, ...content) => ({
@@ -111,5 +116,151 @@ assert.ok(client.inviteToRoom(ROOM, BOB).startsWith('invite-'));
 assert.ok(sent.pop().includes(`<invite to='${BOB}'/>`));
 client.declineRoomInvitation(ROOM, ALICE);
 assert.ok(sent.pop().includes(`<decline to='${ALICE}'/>`));
+
+// Who wrote a group message. The archive names the author; live, the nickname
+// belongs to whom the room announced; only a replay carries the room's element.
+const CAROL = 'carol@example.com';
+const claim = (jid) => element('x', NS.MUC_SENDER, { jid });
+const archivedAuthor = (jid) => element('x', NS.MUC_USER, {}, element('item', NS.MUC_USER, jid ? { jid } : {}));
+const author = (children, options) => roomMessageAuthor(
+  element('message', NS.CLIENT, { from: `${ROOM}/nick` }, ...children),
+  { archived: false, replayed: false, encrypted: false, occupant: BOB, ...options },
+);
+assert.equal(author([claim(CAROL), archivedAuthor(`${ALICE}/phone`)], { archived: true }), ALICE);
+assert.equal(author([], { archived: true, encrypted: true }), '', 'an archive that hides addresses leaves the nickname');
+assert.equal(author([claim(CAROL), archivedAuthor('')], { archived: true }), '');
+assert.equal(author([claim(CAROL), archivedAuthor(CAROL)]), BOB, 'a member named another author');
+assert.equal(author([claim(CAROL)], { occupant: '' }), '');
+assert.equal(author([claim(CAROL), claim(ALICE)], { replayed: true }), ALICE, 'the room adds its element last');
+assert.equal(author([], { replayed: true }), '');
+assert.equal(author([], { replayed: true, encrypted: true }), BOB);
+
+// Run the current functions of the page on incoming messages.
+const pageSource = fs.readFileSync(new URL('../web/client.js', import.meta.url), 'utf8');
+const excerpt = (from, to) => pageSource.slice(pageSource.indexOf(from), pageSource.indexOf(to));
+const messageSource = [
+  excerpt('function scopedWireMessageId(', '// Waits for one conversation, or for all of them.'),
+  excerpt('// The id under which `archive` stored', '// How far this browser has read an archive'),
+  excerpt('function resourcepart(', 'async function sendEncryptedReceipt('),
+].join('\n');
+
+function page({ subscription = 'both' } = {}) {
+  const group = roomRecord(ROOM, { name: 'Team', nick: 'bob' });
+  group.archive = { synced: true, newest: null };
+  group.members.set('bob', { nick: 'bob', jid: BOB });
+  const state = {
+    account: BOB,
+    config: { domain: 'example.com' },
+    archive: { synced: true, newest: null },
+    contacts: new Map([[ALICE, { jid: ALICE, subscription }]]),
+    messageLanes: new Map(),
+    messages: new Map(),
+    messagesReady: true,
+    pendingMessages: [],
+    rooms: new Map([[ROOM, group]]),
+    securityModes: new Map(),
+    unreadablePeers: new Set(),
+  };
+  const calls = { decrypted: [], receipts: [], invitations: [] };
+  state.omemo = {
+    ready: true,
+    async decrypt(message, sender) {
+      calls.decrypted.push(sender);
+      if (sender !== ALICE) throw new Error('not a session of this sender');
+      return { body: 'secret', trustState: 'tofu', receiptRequest: true };
+    },
+  };
+  state.xmpp = { phase: 'online', sendMessage: (to) => calls.receipts.push(['readable', to]) };
+  const context = {
+    NS, bareJid, child, console, parseInvitation, randomId, roomMessageAuthor, sameMessage, state, xmlEscape,
+    decodeAttachment: () => null,
+    ensureContact: (jid) => {
+      if (!state.contacts.has(jid)) state.contacts.set(jid, { jid, subscription: 'none', transient: true });
+      return state.contacts.get(jid);
+    },
+    humanError: (error) => error.message,
+    isOmemoMessage: (message) => Boolean(child(message, 'encrypted', NS.OMEMO2)),
+    mergeMessages: (peer, messages) => state.messages.set(peer, [...state.messages.get(peer) || [], ...messages]),
+    moveArchiveCursor() {},
+    receiveInvitation: (invitation) => calls.invitations.push(invitation),
+    renderConversations() {},
+    renderMessages() {},
+    sendEncryptedReceipt: async (to) => { calls.receipts.push(['encrypted', to]); },
+    showTyping() {},
+    storeMessage: async () => {},
+  };
+  const queueMessage = vm.runInNewContext(`${messageSource}\nqueueMessage;`, context);
+  const receive = async (message, detail = {}) => {
+    queueMessage({ element: message, archived: false, timestamp: null, ...detail });
+    while (state.messageLanes.size) await Promise.all(state.messageLanes.values());
+  };
+  return { calls, group, queueMessage, receive, state };
+}
+
+let messageNumber = 0;
+const message = (from, type, ...content) => element('message', NS.CLIENT, {
+  from, to: BOB, type, id: `message-${messageNumber += 1}`,
+}, ...content);
+const encrypted = element('encrypted', NS.OMEMO2);
+const text = (value) => element('body', NS.CLIENT, {}, value);
+const catchup = { archived: true, purpose: 'catchup', room: ROOM, timestamp: '2026-12-24T10:00:00Z' };
+
+// The author left, and somebody else has the nickname now.
+{
+  const { calls, group, receive, state } = page();
+  group.members.set('alice', { nick: 'alice', jid: CAROL });
+  await receive(message(`${ROOM}/alice`, 'groupchat', encrypted, archivedAuthor(ALICE)), { ...catchup, archiveId: 'a1' });
+  await receive(message(`${ROOM}/bob`, 'groupchat', encrypted, archivedAuthor(ALICE)), { ...catchup, archiveId: 'a2' });
+  await receive(message(`${ROOM}/alice`, 'groupchat', text('readable')), { ...catchup, archiveId: 'a3' });
+  assert.deepEqual(calls.decrypted, [ALICE, ALICE]);
+  assert.deepEqual(
+    state.messages.get(ROOM).map(({ body, failed, outgoing, senderJid, senderNick }) => [body, failed, outgoing, senderJid, senderNick]),
+    [['secret', false, false, ALICE, 'alice'], ['secret', false, false, ALICE, 'bob'], ['readable', false, false, '', 'alice']],
+  );
+  assert.deepEqual(calls.receipts, [], 'a receipt went to a group');
+}
+
+// Live, the author is the occupant at the time of arrival, whatever the message claims.
+{
+  const { calls, group, queueMessage, receive, state } = page();
+  group.members.set('alice', { nick: 'alice', jid: ALICE });
+  queueMessage({ element: message(`${ROOM}/alice`, 'groupchat', encrypted), archived: false, timestamp: null });
+  group.members.delete('alice');
+  group.members.set('carol', { nick: 'carol', jid: CAROL });
+  await receive(message(`${ROOM}/carol`, 'groupchat', claim(ALICE), text('forged')));
+  await receive(message(`${ROOM}/carol`, 'groupchat', claim(BOB), text('not mine')));
+  assert.deepEqual(calls.decrypted, [ALICE]);
+  assert.deepEqual(
+    state.messages.get(ROOM).map(({ body, outgoing, senderJid }) => [body, outgoing, senderJid]),
+    [['secret', false, ALICE], ['forged', false, CAROL], ['not mine', false, CAROL]],
+  );
+}
+
+// A private message inside a group belongs to no conversation, also after
+// leaving and on another client of its author. Nobody gets an answer.
+{
+  const { calls, receive, state } = page();
+  const request = element('request', NS.RECEIPTS);
+  await receive(message(`${ROOM}/alice`, 'chat', text('psst'), request));
+  await receive(message(`${ROOM}/alice`, 'chat', element('x', NS.MUC_USER, {}, element('invite', NS.MUC_USER, { from: CAROL }))));
+  state.rooms.clear();
+  await receive(message(`${ROOM}/alice`, 'chat', text('psst'), request));
+  await receive(element('message', NS.CLIENT, { from: BOB, to: `${ROOM}/alice`, type: 'chat', id: 'sent' }, text('psst')));
+  assert.equal(state.messages.size, 0);
+  assert.deepEqual([...state.contacts.keys()], [ALICE]);
+  assert.deepEqual([calls.receipts, calls.invitations], [[], []]);
+  await receive(message(ROOM, 'normal', element('x', NS.MUC_USER, {}, element('invite', NS.MUC_USER, { from: ALICE }))));
+  assert.equal(calls.invitations.length, 1, 'an invitation of the room itself was dropped');
+}
+
+// A receipt shows that this user is online.
+for (const [subscription, answered] of [['both', true], ['from', true], ['to', false], ['none', false], [undefined, false]]) {
+  const { calls, receive, state } = page({ subscription });
+  if (!subscription) state.contacts.clear();
+  await receive(message(`${ALICE}/phone`, 'chat', text('hello'), element('request', NS.RECEIPTS)));
+  await receive(message(`${ALICE}/phone`, 'chat', encrypted));
+  assert.equal(state.messages.get(ALICE).length, 2);
+  assert.deepEqual(calls.receipts, answered ? [['readable', ALICE], ['encrypted', ALICE]] : [], `subscription ${subscription}`);
+}
 
 console.log('browser group chat unit checks passed');

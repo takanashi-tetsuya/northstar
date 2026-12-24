@@ -10,6 +10,7 @@ import {
   parseInvitation,
   privateRoomForm,
   roomAddress,
+  roomMessageAuthor,
   roomReaders,
   roomRecord,
   storedInvitation,
@@ -2526,13 +2527,17 @@ function messageLane(element) {
 }
 
 function queueMessage(detail) {
+  const lanes = state.messageLanes;
+  const lane = messageLane(detail.element);
+  const room = detail.element.getAttribute('type') === 'groupchat' ? state.rooms.get(lane) : null;
+  // The author can leave while the message still waits for its turn.
+  if (room && !detail.archived) {
+    detail.occupant ??= room.members.get(resourcepart(detail.element.getAttribute('from')))?.jid || '';
+  }
   if (!state.omemo?.ready || !state.messagesReady) {
     state.pendingMessages.push(detail);
     return;
   }
-  const lanes = state.messageLanes;
-  const lane = messageLane(detail.element);
-  const room = detail.element.getAttribute('type') === 'groupchat' ? state.rooms.get(lane) : null;
   const archive = room?.archive || state.archive;
   if (!detail.archived) archive.newest = archiveStamp(detail.element, room?.jid || state.account) || archive.newest;
   const next = (lanes.get(lane) || Promise.resolve())
@@ -2818,8 +2823,26 @@ function updateHistoryButton() {
   button.disabled = Boolean(older?.loading);
 }
 
+function resourcepart(jid) {
+  const text = String(jid || '');
+  return text.includes('/') ? text.slice(text.indexOf('/') + 1) : '';
+}
+
+// `room@service/nick`: somebody in a group, not a contact.
+function isOccupantAddress(jid) {
+  const bare = bareJid(jid);
+  return Boolean(resourcepart(jid))
+    && (state.rooms.has(bare) || bare.endsWith(`@conference.${state.config.domain}`));
+}
+
+// A receipt tells that its sender is online, so only those who may know get one.
+function mayKnowPresence(jid) {
+  return ['from', 'both'].includes(state.contacts.get(jid)?.subscription);
+}
+
 async function processMessage({
-  element, archived, timestamp, archiveId: archiveEntryId = null, room: archiveRoom = null, purpose = null,
+  element, archived, timestamp, occupant = '', archiveId: archiveEntryId = null, room: archiveRoom = null,
+  purpose = null,
 }, lanes) {
   // The session can end while this message waits, is decrypted or is stored.
   const { account, history, omemo } = state;
@@ -2831,6 +2854,10 @@ async function processMessage({
   const groupchat = element.getAttribute('type') === 'groupchat';
   const room = groupchat ? state.rooms.get(from) : null;
   if (groupchat && !room) return;
+  // A private message inside a group reaches one member, readable for the
+  // server and without an address. It is neither part of the group nor of a
+  // conversation with a contact, and nothing here could answer it.
+  if (!groupchat && isOccupantAddress(from === account ? element.getAttribute('to') : fromFull)) return;
   const invitation = groupchat ? null : parseInvitation(element);
   if (invitation) {
     // Older ones were answered, here or by another client.
@@ -2839,20 +2866,19 @@ async function processMessage({
   }
   // A room message is identified by the archive of the room.
   if (archived && archiveRoom !== (room?.jid || null)) return;
-  const senderNick = room && fromFull.includes('/') ? fromFull.slice(fromFull.indexOf('/') + 1) : '';
-  const recordedSender = bareJid(child(element, 'x', NS.MUC_SENDER)?.getAttribute('jid') || '');
-  const presentSender = room?.members.get(senderNick)?.jid || '';
-  // Somebody else may use the nickname by now.
-  const senderJid = archived ? recordedSender || presentSender : presentSender || recordedSender;
+  const encryptedEnvelope = isOmemoMessage(element);
+  const senderNick = room ? resourcepart(fromFull) : '';
+  const senderJid = room ? roomMessageAuthor(element, {
+    archived, replayed: Boolean(timestamp), encrypted: encryptedEnvelope, occupant,
+  }) : '';
   const outgoing = room
-    ? senderJid === account || (senderNick === room.nick && !(archived && senderJid))
+    ? (senderJid ? senderJid === account : senderNick === room.nick)
     : from === account;
   const peer = room ? room.jid : outgoing ? to : from;
   if (!peer || (!room && peer === account)) return;
   // Old messages, as opposed to those that arrived since the last session.
   const historical = archived ? purpose !== 'catchup' : Boolean(room && timestamp);
 
-  const encryptedEnvelope = isOmemoMessage(element);
   const chatState = !encryptedEnvelope
     ? [...element.children].find((node) => node.namespaceURI === NS.CHAT_STATES)
     : null;
@@ -2866,7 +2892,8 @@ async function processMessage({
   const archiveId = archiveEntryId || archiveStamp(element, room ? room.jid : account);
   const archivedClientMessageId = clientMessageId(element);
   const id = stableMessageId(element, { archiveId, peer, sender: room ? senderJid || from : from });
-  if (!room && receiptRequest && !outgoing && !archived) {
+  const receiptAllowed = !room && !outgoing && !archived && mayKnowPresence(peer);
+  if (receiptRequest && receiptAllowed) {
     if (receiptId) state.xmpp.sendMessage(peer, `<received xmlns='${NS.RECEIPTS}' id='${xmlEscape(receiptId)}'/><no-store xmlns='${NS.HINTS}'/>`, randomId('receipt'));
   }
   if (!encryptedEnvelope && child(element, 'received', NS.RECEIPTS)) return;
@@ -2927,7 +2954,7 @@ async function processMessage({
       authenticated = decrypted.authenticated && trust === 'verified';
       if (current()) {
         if (decrypted.chatState && !archived) showTyping(peer, decrypted.chatState);
-        if (decrypted.receiptRequest && receiptId && !room && !outgoing && !archived) {
+        if (decrypted.receiptRequest && receiptId && receiptAllowed) {
           sendEncryptedReceipt(peer, receiptId)
             .catch((error) => console.warn('Failed to send encrypted message receipt', error));
         }

@@ -1,6 +1,6 @@
 // Group chat protocol parts without any user interface: addresses, the owner
 // form of a private group, invitations and XEP-0402 bookmarks.
-import { NS, child, contactJid, localpart, xmlEscape } from './xmpp.js?v=20261223-4';
+import { NS, bareJid, child, contactJid, localpart, xmlEscape } from './xmpp.js?v=20261223-4';
 
 const MAX_NAME_CHARACTERS = 120;
 const MAX_NICK_CHARACTERS = 64;
@@ -162,6 +162,27 @@ export function bookmarkPayload({ jid, name, nick, password, extensions }) {
 
 export function nextNick(nick, attempt) {
   return `${[...nick].slice(0, MAX_NICK_CHARACTERS - 4).join('')}-${attempt + 1}`;
+}
+
+// The real address of the author of a group message, or '' where the room does
+// not tell it. A nickname is no answer for an old message: somebody else may
+// use it by now.
+export function roomMessageAuthor(message, { archived, replayed, encrypted, occupant }) {
+  const named = (name, namespace) => [...message.children]
+    .filter((node) => node.localName === name && node.namespaceURI === namespace)
+    .at(-1);
+  // The archive names the author itself and stores no such claim of a member.
+  if (archived) {
+    const item = child(named('x', NS.MUC_USER), 'item', NS.MUC_USER);
+    return bareJid(item?.getAttribute('jid') || '');
+  }
+  // The room announced who has the nickname. Only what it replays to somebody
+  // who joins carries the author, behind anything that the author wrote.
+  if (!replayed) return occupant;
+  const author = bareJid(named('x', NS.MUC_SENDER)?.getAttribute('jid') || '');
+  // Not every service names it. The keys of the present occupant prove whether
+  // an encrypted message is theirs; nothing proves it for a readable one.
+  return author || (encrypted ? occupant : '');
 }
 
 // Everybody who can read the room. A members-only room lists them all; in an

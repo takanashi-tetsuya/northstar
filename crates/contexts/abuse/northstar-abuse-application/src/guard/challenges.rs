@@ -366,7 +366,13 @@ impl AbuseGuard {
         let now = Instant::now();
         let current = self.requirement(action, actors, now);
         if current.work_factor <= 1 && current.retry_after_seconds == 0 && proof.is_none() {
-            self.record(action, actors, now, &current, AbuseCharge::Attempt { units });
+            self.record(
+                action,
+                actors,
+                now,
+                &current,
+                AbuseCharge::Attempt { units },
+            );
             return Ok(current);
         }
         let Some(proof) = proof else {

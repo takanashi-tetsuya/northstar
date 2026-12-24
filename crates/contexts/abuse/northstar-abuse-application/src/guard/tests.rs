@@ -1215,6 +1215,7 @@ fn stored_states_charge_the_account_only_for_wrong_credentials_within_the_budget
                     actors: &actors,
                     proof,
                     intent: None,
+                    units: 1,
                 },
                 &mut states,
                 now,

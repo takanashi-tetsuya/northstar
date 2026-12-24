@@ -914,7 +914,11 @@ mod tests {
             (SharedSignal::LOGIN_ADDRESS, true),
             (SharedSignal::LOGIN_ACCOUNT, false),
         ] {
-            assert_eq!(signal.counts(AbuseCharge::Attempt { units: 1 }), attempts, "{signal:?}");
+            assert_eq!(
+                signal.counts(AbuseCharge::Attempt { units: 1 }),
+                attempts,
+                "{signal:?}"
+            );
             assert!(signal.counts(AbuseCharge::Failure), "{signal:?}");
         }
     }

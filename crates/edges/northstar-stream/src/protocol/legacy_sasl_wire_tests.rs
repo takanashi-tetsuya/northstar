@@ -252,7 +252,7 @@ fn stream_limits_use_transport_supplied_policy() {
     });
     assert_eq!(
         client_stream_limits_feature(limits, false),
-        "<limits xmlns='urn:xmpp:stream-limits:0'><max-bytes>1048576</max-bytes><idle-seconds>15</idle-seconds></limits>"
+        "<limits xmlns='urn:xmpp:stream-limits:0'><max-bytes>65536</max-bytes><idle-seconds>15</idle-seconds></limits>"
     );
     assert_eq!(
         client_stream_limits_feature(limits, true),

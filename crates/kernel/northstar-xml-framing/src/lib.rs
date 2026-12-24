@@ -24,6 +24,11 @@ pub const MAX_XML_DEPTH: usize = 256;
 pub const MAX_XML_ELEMENTS: usize = 16_384;
 pub const MAX_XML_ATTRIBUTES_PER_ELEMENT: usize = 128;
 pub const MAX_XML_START_TAG_BYTES: usize = 64 * 1024;
+// The parser gives every element that declares a namespace its own copy of all
+// namespaces in scope and compares each with the others, so the work grows
+// with the square of this number. Without a bound, a quarter of a megabyte
+// keeps a core busy for more than half a minute, before any authentication.
+pub const MAX_XML_NAMESPACES_IN_SCOPE: usize = 64;
 pub const MAX_XML_DECLARATION_BYTES: usize = 1_024;
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -102,10 +107,18 @@ struct FrameScanState {
     /// First byte which has not yet been inspected. Offsets remain valid while
     /// an incomplete frame stays at the front of the caller-owned buffer.
     cursor: usize,
-    elements: Vec<String>,
+    elements: Vec<OpenElement>,
     element_count: usize,
+    /// Namespace declarations of all open elements together.
+    namespaces_in_scope: usize,
     root_started: bool,
     mode: ScanMode,
+}
+
+#[derive(Debug)]
+struct OpenElement {
+    name: String,
+    namespaces: usize,
 }
 
 impl FrameScanState {
@@ -113,6 +126,7 @@ impl FrameScanState {
         self.cursor = 0;
         self.elements.clear();
         self.element_count = 0;
+        self.namespaces_in_scope = 0;
         self.root_started = false;
         self.mode = ScanMode::Text;
     }
@@ -490,9 +504,13 @@ fn finish_tag(
         let Some(expected) = entity.scan.elements.pop() else {
             bail!("unexpected XML closing tag");
         };
-        if name != expected {
-            bail!("mismatched XML closing tag: expected </{expected}>, found </{name}>");
+        if name != expected.name {
+            bail!(
+                "mismatched XML closing tag: expected </{}>, found </{name}>",
+                expected.name
+            );
         }
+        entity.scan.namespaces_in_scope -= expected.namespaces;
         if entity.scan.elements.is_empty() {
             entity.declaration_forbidden = true;
             return drain_entity_frame(buffer, entity, end + 1);
@@ -524,6 +542,11 @@ fn finish_tag(
     if entity.scan.element_count > MAX_XML_ELEMENTS {
         return Err(resource_limit("element count"));
     }
+    let namespaces = namespace_declarations(&buffer[name_start + name.len()..end]);
+    let namespaces_in_scope = entity.scan.namespaces_in_scope + namespaces;
+    if namespaces_in_scope > MAX_XML_NAMESPACES_IN_SCOPE {
+        return Err(resource_limit("namespaces in scope"));
+    }
     entity.scan.root_started = true;
     if is_self_closing(buffer, end) {
         if entity.scan.elements.is_empty() {
@@ -534,7 +557,8 @@ fn finish_tag(
         // Most extension-heavy payloads use self-closing leaf nodes. Do not
         // allocate and immediately discard a QName for every leaf; only open
         // elements need ownership in the balancing stack.
-        entity.scan.elements.push(name);
+        entity.scan.elements.push(OpenElement { name, namespaces });
+        entity.scan.namespaces_in_scope = namespaces_in_scope;
         if entity.scan.elements.len() > MAX_XML_DEPTH {
             return Err(resource_limit("nesting depth"));
         }
@@ -747,6 +771,33 @@ fn element_name(xml: &str, start: usize, tag_end: usize) -> Result<&str> {
     Ok(&xml[start..end])
 }
 
+/// The number of namespace declarations among the attributes of a start tag.
+/// Its size and its number of attributes are already bounded.
+fn namespace_declarations(attributes: &str) -> usize {
+    if !attributes.contains("xmlns") {
+        return 0;
+    }
+    let mut declarations = 0;
+    let mut quote = None;
+    let mut name_start = 0;
+    for (index, character) in attributes.char_indices() {
+        match quote {
+            Some(delimiter) if character == delimiter => {
+                quote = None;
+                name_start = index + 1;
+            }
+            Some(_) => {}
+            None if matches!(character, '\'' | '"') => quote = Some(character),
+            None if character == '=' => {
+                let name = attributes[name_start..index].trim_matches(is_xml_whitespace);
+                declarations += usize::from(name == "xmlns" || name.starts_with("xmlns:"));
+            }
+            None => {}
+        }
+    }
+    declarations
+}
+
 fn is_self_closing(xml: &str, tag_end: usize) -> bool {
     xml.as_bytes()[..tag_end]
         .iter()
@@ -923,7 +974,8 @@ mod tests {
         let mut data = "<message data='a>b'><body>hel".to_owned();
         assert!(framer.take_frame(&mut data).unwrap().is_none());
         assert_eq!(framer.scan.cursor, data.len());
-        assert_eq!(framer.scan.elements, ["message", "body"]);
+        let open: Vec<_> = framer.scan.elements.iter().map(|open| &open.name).collect();
+        assert_eq!(open, ["message", "body"]);
         assert!(matches!(framer.scan.mode, ScanMode::Text));
 
         data.push_str("lo<![CDA");
@@ -1123,6 +1175,45 @@ mod tests {
         let error = take_frame(&mut oversized_start_tag).unwrap_err();
         assert_eq!(failure_kind(&error), "limit");
         assert!(error.to_string().contains("start-tag bytes"));
+    }
+
+    #[test]
+    fn namespaces_in_scope_are_bounded_and_end_with_their_element() {
+        fn declare(count: usize) -> String {
+            (0..count)
+                .map(|index| format!(" xmlns:n{index}='u'"))
+                .collect()
+        }
+        let limit = MAX_XML_NAMESPACES_IN_SCOPE;
+
+        let mut nested = String::from("<message>");
+        for _ in 0..=limit {
+            nested.push_str("<x xmlns='u'>");
+        }
+        for mut hostile in [
+            nested,
+            format!("<message{}/>", declare(limit + 1)),
+            format!("<message{}><x xmlns = 'u'/></message>", declare(limit)),
+        ] {
+            let error = take_frame(&mut hostile).unwrap_err();
+            assert_eq!(failure_kind(&error), "limit");
+            assert!(error.to_string().contains("namespaces in scope"));
+        }
+
+        // Siblings do not add up, and text that looks like a declaration is none.
+        let siblings = format!(
+            "<message{}><x xmlns='u'><y/></x>{}</message>",
+            declare(limit - 1),
+            "<x xmlns='u' a='xmlns=1' xmlnsa='u'></x>".repeat(limit * 4)
+        );
+        assert_eq!(
+            take_frame(&mut siblings.clone()).unwrap().as_deref(),
+            Some(siblings.as_str())
+        );
+        let mut framer = XmlEntityFramer::default();
+        let mut stanzas = format!("<message{0}/><message{0}/>", declare(limit));
+        assert!(framer.take_frame(&mut stanzas).unwrap().is_some());
+        assert!(framer.take_frame(&mut stanzas).unwrap().is_some());
     }
 
     #[test]

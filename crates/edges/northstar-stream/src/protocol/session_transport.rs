@@ -33,8 +33,11 @@ pub(crate) fn client_stream_limits_feature(
     let Some(limits) = limits else {
         return String::new();
     };
+    let max_bytes = limits
+        .max_bytes
+        .min(crate::max_xmpp_frame_bytes(authenticated));
     XmlElement::namespaced("limits", "urn:xmpp:stream-limits:0")
-        .child(XmlElement::new("max-bytes").text(limits.max_bytes.to_string()))
+        .child(XmlElement::new("max-bytes").text(max_bytes.to_string()))
         .child(
             XmlElement::new("idle-seconds")
                 .text(limits.idle_timeout(authenticated).as_secs().to_string()),

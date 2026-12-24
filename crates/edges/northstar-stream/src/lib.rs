@@ -29,6 +29,18 @@ pub mod wire;
 
 /// The largest XMPP frame any transport accepts and any cluster node forwards.
 pub const MAX_XMPP_FRAME_BYTES: usize = 1024 * 1024;
+/// Stream negotiation, authentication and registration need a few kilobytes.
+pub const MAX_UNAUTHENTICATED_XMPP_FRAME_BYTES: usize = 64 * 1024;
+
+/// The size of one XML frame that a connection may send. A stranger cannot
+/// make the server hold and parse as much as a signed-in user.
+pub fn max_xmpp_frame_bytes(authenticated: bool) -> usize {
+    if authenticated {
+        MAX_XMPP_FRAME_BYTES
+    } else {
+        MAX_UNAUTHENTICATED_XMPP_FRAME_BYTES
+    }
+}
 
 pub use handler::{HandlerFuture, IqHandler};
 pub use iq::{DuplicateIqRoute, IqKind, IqRequest, IqRoute, IqRouter};

@@ -11,12 +11,12 @@ use anyhow::{Context, Result};
 use futures::FutureExt;
 use northstar_runtime::accept::accept_or_back_off;
 use northstar_stream::frame_execution::FrameFailure;
+use northstar_stream::max_xmpp_frame_bytes;
 use northstar_stream::session::StreamSession;
 use northstar_stream::transport::{
     ClientTransport, SessionTerminationSignals, StreamLimits, TerminationReason, TlsSessionEvidence,
 };
 use northstar_stream::transport_clock;
-use northstar_stream::MAX_XMPP_FRAME_BYTES;
 use northstar_xml_builder::stream::StreamErrorCondition;
 use northstar_xml_framing::XmlEntityFramer;
 use std::{net::SocketAddr, panic::AssertUnwindSafe, sync::Arc, time::Duration};
@@ -514,8 +514,8 @@ where
                     }
                     let frame = match framer.take_frame(&mut buffer) {
                         Ok(Some(frame)) => {
-                            if frame.len() > MAX_XMPP_FRAME_BYTES {
-                                tracing::debug!(peer_ip = %session.peer_ip(), "XMPP frame exceeded 1 MiB");
+                            if frame.len() > max_xmpp_frame_bytes(session.is_authenticated()) {
+                                tracing::debug!(peer_ip = %session.peer_ip(), "XMPP frame exceeded the size limit");
                                 session.forbid_sm_resume();
                                 let opening = !session.is_stream_open();
                                 tcp_fatal_error(
@@ -533,8 +533,8 @@ where
                             // Bound only the incomplete top-level element.
                             // Several coalesced, individually valid stanzas
                             // must not be rejected as one oversized stanza.
-                            if buffer.len() + pending_utf8.len() > MAX_XMPP_FRAME_BYTES {
-                                tracing::debug!(peer_ip = %session.peer_ip(), "incomplete XMPP frame exceeded 1 MiB");
+                            if buffer.len() + pending_utf8.len() > max_xmpp_frame_bytes(session.is_authenticated()) {
+                                tracing::debug!(peer_ip = %session.peer_ip(), "incomplete XMPP frame exceeded the size limit");
                                 session.forbid_sm_resume();
                                 let opening = !session.is_stream_open();
                                 tcp_fatal_error(

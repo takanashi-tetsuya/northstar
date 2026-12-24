@@ -213,7 +213,7 @@ def verify_c2s_transport_boundaries() -> None:
             features = begin_c2s(stream)
             fixture.check(
                 "<limits xmlns='urn:xmpp:stream-limits:0'>" in features
-                and "<max-bytes>1048576</max-bytes>" in features
+                and "<max-bytes>65536</max-bytes>" in features
                 and "<idle-seconds>15</idle-seconds>" in features,
                 f"C2S Direct TLS omitted the enforced pre-authentication XEP-0478 limits: {features}",
             )
@@ -233,7 +233,7 @@ def verify_c2s_transport_boundaries() -> None:
             )
             features = begin_c2s(stream)
             fixture.check(
-                "<max-bytes>1048576</max-bytes>" in features
+                "<max-bytes>65536</max-bytes>" in features
                 and "<idle-seconds>15</idle-seconds>" in features,
                 f"C2S STARTTLS omitted the enforced XEP-0478 limits: {features}",
             )
@@ -275,12 +275,12 @@ def verify_c2s_transport_boundaries() -> None:
     try:
         features = begin_c2s(stream)
         fixture.check(
-            "<max-bytes>1048576</max-bytes>" in features,
-            "pre-authentication C2S stream did not advertise its 1 MiB limit",
+            "<max-bytes>65536</max-bytes>" in features,
+            "pre-authentication C2S stream did not advertise its 64 KiB limit",
         )
         oversized = (
             b"<auth xmlns='urn:ietf:params:xml:ns:xmpp-sasl' mechanism='PLAIN'>"
-            + b"A" * (1024 * 1024)
+            + b"A" * (64 * 1024)
             + b"</auth>"
         )
         stream.sendall(oversized)

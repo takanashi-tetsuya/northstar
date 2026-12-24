@@ -10,6 +10,7 @@ use super::{
 use axum::extract::ws::{Message, WebSocket};
 use futures::FutureExt;
 use northstar_stream::frame_execution::FrameFailure;
+use northstar_stream::max_xmpp_frame_bytes;
 use northstar_stream::session::StreamSession;
 use northstar_stream::transport::{ClientTransport, TerminationReason};
 use northstar_stream::transport_clock;
@@ -17,7 +18,6 @@ use northstar_stream::transport_parsing::{
     take_websocket_frame, websocket_close_has_content,
     websocket_has_invalid_stream_header_namespace, WEBSOCKET_FRAMING_NS,
 };
-use northstar_stream::MAX_XMPP_FRAME_BYTES;
 use northstar_xml_builder::rewrite::stanza_without_stream;
 use northstar_xml_builder::stream::StreamErrorCondition;
 use northstar_xml_framing::XmlEntityFramer;
@@ -359,7 +359,7 @@ pub async fn websocket_connection<H: C2sHost>(
                         let frame = match take_websocket_frame(
                             text.as_str(),
                             &mut framer,
-                            MAX_XMPP_FRAME_BYTES,
+                            max_xmpp_frame_bytes(session.is_authenticated()),
                         ) {
                             Ok(frame) => frame,
                             Err(error) => {
